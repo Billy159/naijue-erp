@@ -62,6 +62,14 @@ function entryTotalPieces(entry: CartStoreEntry): number {
   return collectEntryLines(entry).reduce((sum, l) => sum + l.quantity, 0);
 }
 
+function cartHallPrefix(accountId: string): string {
+  return `naijue:dispatch-cart-hall:v1:${accountId}:`;
+}
+
+function cartHallKey(accountId: string, hallId: string): string {
+  return `${cartHallPrefix(accountId)}${hallId}`;
+}
+
 function pendingStoragePrefix(accountId: string): string {
   return `naijue:dispatch-pending:v1:${accountId}:`;
 }
@@ -103,63 +111,102 @@ function loadPendingTransfer(accountId: string, hallId: string): PendingTransfer
   }
 }
 
-function savePendingTransfer(accountId: string, hallId: string, pending: PendingTransferDraft | null) {
+function savePendingTransfer(accountId: string, hallId: string, pending: PendingTransferDraft | null): boolean {
   try {
     const key = pendingStorageKey(accountId, hallId);
     if (!pending) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(pending));
+    return true;
   } catch {
-    /* ignore storage quota */
+    return false;
+  }
+}
+
+function parseHallEntry(accountId: string, hallId: string, rawObj: unknown): CartStoreEntry | null {
+  if (!rawObj || typeof rawObj !== 'object') return null;
+  const e = rawObj as { hallName?: unknown; productIds?: unknown; qtyByProduct?: unknown; pendingTransfer?: unknown };
+  const productIds = Array.isArray(e.productIds) ? [...new Set(e.productIds.filter((x): x is string => typeof x === 'string' && x.length > 0))].slice(0, MAX_CART_PRODUCTS_PER_STORE) : [];
+  if (!productIds.length) return null;
+  const pidSet = new Set(productIds);
+  const qtyByProduct: Record<string, Record<string, number>> = {};
+  if (e.qtyByProduct && typeof e.qtyByProduct === 'object') {
+    for (const [pid, sm] of Object.entries(e.qtyByProduct as Record<string, unknown>)) {
+      if (!pidSet.has(pid) || !sm || typeof sm !== 'object') continue;
+      const cleanMap: Record<string, number> = {};
+      for (const [sid, q] of Object.entries(sm as Record<string, unknown>)) {
+        if (typeof q === 'number' && Number.isInteger(q) && q > 0) cleanMap[sid] = q;
+      }
+      if (Object.keys(cleanMap).length) qtyByProduct[pid] = cleanMap;
+    }
+  }
+  const pendingTransfer = loadPendingTransfer(accountId, hallId) ?? parsePendingTransfer(e.pendingTransfer);
+  return { hallName: String(e.hallName ?? ''), productIds, qtyByProduct, ...(pendingTransfer ? { pendingTransfer } : {}) };
+}
+
+function loadCartHall(accountId: string, hallId: string): CartStoreEntry | null {
+  try {
+    const raw = localStorage.getItem(cartHallKey(accountId, hallId));
+    if (!raw) return null;
+    return parseHallEntry(accountId, hallId, JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function saveCartHall(accountId: string, hallId: string, entry: CartStoreEntry | null): boolean {
+  try {
+    const key = cartHallKey(accountId, hallId);
+    if (!entry || entry.productIds.length === 0) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, JSON.stringify({
+        hallName: entry.hallName,
+        productIds: entry.productIds,
+        qtyByProduct: entry.qtyByProduct,
+      }));
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 
 function loadCart(accountId: string): DispatchCartState {
   try {
-    const raw = localStorage.getItem(cartStorageKey(accountId));
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object') return {};
     const out: Record<string, CartStoreEntry> = {};
-    for (const [hallId, entry] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!entry || typeof entry !== 'object') continue;
-      const e = entry as { hallName?: unknown; productIds?: unknown; qtyByProduct?: unknown; pendingTransfer?: unknown };
-      const productIds = Array.isArray(e.productIds) ? [...new Set(e.productIds.filter((x): x is string => typeof x === 'string' && x.length > 0))].slice(0, MAX_CART_PRODUCTS_PER_STORE) : [];
-      if (!productIds.length) continue;
-      const pidSet = new Set(productIds);
-      const qtyByProduct: Record<string, Record<string, number>> = {};
-      if (e.qtyByProduct && typeof e.qtyByProduct === 'object') {
-        for (const [pid, sm] of Object.entries(e.qtyByProduct as Record<string, unknown>)) {
-          if (!pidSet.has(pid) || !sm || typeof sm !== 'object') continue;
-          const cleanMap: Record<string, number> = {};
-          for (const [sid, q] of Object.entries(sm as Record<string, unknown>)) {
-            if (typeof q === 'number' && Number.isInteger(q) && q > 0) cleanMap[sid] = q;
+    const prefix = cartHallPrefix(accountId);
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(prefix)) continue;
+      const hallId = k.slice(prefix.length);
+      if (!hallId) continue;
+      const entry = loadCartHall(accountId, hallId);
+      if (entry) out[hallId] = entry;
+    }
+    // 兼容一次性迁移旧版单 key 存储
+    const legacyRaw = localStorage.getItem(cartStorageKey(accountId));
+    if (legacyRaw) {
+      try {
+        const parsed = JSON.parse(legacyRaw) as unknown;
+        if (parsed && typeof parsed === 'object') {
+          for (const [hallId, rawEntry] of Object.entries(parsed as Record<string, unknown>)) {
+            if (out[hallId]) continue;
+            const entry = parseHallEntry(accountId, hallId, rawEntry);
+            if (entry) {
+              out[hallId] = entry;
+              saveCartHall(accountId, hallId, entry);
+              if (entry.pendingTransfer) savePendingTransfer(accountId, hallId, entry.pendingTransfer);
+            }
           }
-          if (Object.keys(cleanMap).length) qtyByProduct[pid] = cleanMap;
         }
+      } catch {
+        /* ignore legacy parse error */
       }
-      const pendingTransfer = loadPendingTransfer(accountId, hallId) ?? parsePendingTransfer(e.pendingTransfer);
-      out[hallId] = { hallName: String(e.hallName ?? ''), productIds, qtyByProduct, ...(pendingTransfer ? { pendingTransfer } : {}) };
+      localStorage.removeItem(cartStorageKey(accountId));
     }
     return out;
   } catch {
     return {};
-  }
-}
-
-function saveCart(accountId: string, cart: DispatchCartState) {
-  try {
-    // pendingTransfer 独立保存在按门店隔离的 key 中，编辑其他门店绝不覆写任何店的 pendingTransfer
-    const stripped: Record<string, { readonly hallName: string; readonly productIds: readonly string[]; readonly qtyByProduct: Readonly<Record<string, Readonly<Record<string, number>>>> }> = {};
-    for (const [hallId, entry] of Object.entries(cart)) {
-      stripped[hallId] = {
-        hallName: entry.hallName,
-        productIds: entry.productIds,
-        qtyByProduct: entry.qtyByProduct,
-      };
-    }
-    localStorage.setItem(cartStorageKey(accountId), JSON.stringify(stripped));
-  } catch {
-    /* ignore storage quota */
   }
 }
 
@@ -220,30 +267,24 @@ export function DispatchReferencePage(p: {
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [drawerSort, setDrawerSort] = useState<'sold' | 'stock' | 'price'>('sold');
 
-  // 按门店粒度读取最新 localStorage 后合并落盘，避免跨标签页编辑 B 店覆盖 A 店已写入的 pendingTransfer
+  // 按门店独立 localStorage key 读写，编辑 B 店绝不触碰或覆盖 A 店的配货车及待回执锁
   const mutateCartHall = (targetHallId: string, updater: (cur: CartStoreEntry | undefined) => CartStoreEntry | null | undefined) => {
-    const disk = loadCart(p.accountId);
-    const cur = disk[targetHallId];
+    const cur = loadCartHall(p.accountId, targetHallId) ?? undefined;
     const updated = updater(cur);
-    if (updated === cur) {
-      cartRef.current = disk;
-      setCart(disk);
-      return;
+    if (updated !== cur) {
+      saveCartHall(p.accountId, targetHallId, updated ?? null);
     }
-    const next: Record<string, CartStoreEntry> = { ...disk };
-    if (!updated) delete next[targetHallId];
-    else next[targetHallId] = updated;
-    cartRef.current = next;
-    saveCart(p.accountId, next);
-    setCart(next);
+    const synced = loadCart(p.accountId);
+    cartRef.current = synced;
+    setCart(synced);
   };
 
   // 跨标签页同步配货车与待回执锁，防止同一账号双标签页重复建单
   useEffect(() => {
-    const key = cartStorageKey(p.accountId);
+    const hallPrefix = cartHallPrefix(p.accountId);
     const pendingPrefix = pendingStoragePrefix(p.accountId);
     const onStorage = (e: StorageEvent) => {
-      if (e.key !== key && !(e.key && e.key.startsWith(pendingPrefix))) return;
+      if (e.key !== null && !e.key.startsWith(hallPrefix) && !e.key.startsWith(pendingPrefix)) return;
       const synced = loadCart(p.accountId);
       cartRef.current = synced;
       setCart(synced);
@@ -515,9 +556,12 @@ export function DispatchReferencePage(p: {
       p.notify('配货车内存在未收到回执的调拨单提交，请先重试或放弃原提交后再清空');
       return;
     }
-    cartRef.current = {};
-    saveCart(p.accountId, {});
-    setCart({});
+    for (const hid of Object.keys(disk)) {
+      saveCartHall(p.accountId, hid, null);
+    }
+    const synced = loadCart(p.accountId);
+    cartRef.current = synced;
+    setCart(synced);
     p.notify('已清空配货车');
   };
 
@@ -576,6 +620,12 @@ export function DispatchReferencePage(p: {
       if (!skuMatrix || skuMatrix.hallId !== targetHallId || skuLoading || skuError) {
         return { error: skuError ? '当前 SKU 库存读取失败，请先关闭重开后再试' : '正在核对最新 SKU 库存，请稍候再点生成' } as const;
       }
+      const matrixProdIds = new Set(skuMatrix.products.map(pr => pr.productId));
+      if (entry.productIds.some(pid => !matrixProdIds.has(pid))) {
+        cartRef.current = diskCart;
+        setCart(diskCart);
+        return { error: '配货车内款号已更新，正在刷新最新 SKU 库存，请稍候再点生成' } as const;
+      }
       const liveStockBySku = new Map<string, number>();
       for (const prod of skuMatrix.products) {
         for (const row of prod.rows) {
@@ -597,11 +647,10 @@ export function DispatchReferencePage(p: {
       const fromWarehouseId = skuMatrix.sourceWarehouseId;
       const toWarehouseId = skuMatrix.targetWarehouseId;
       const pendingDraft: PendingTransferDraft = { sig, requestKey, businessDate, fromWarehouseId, toWarehouseId, lines };
-      savePendingTransfer(p.accountId, targetHallId, pendingDraft);
-      const withPending: DispatchCartState = {
-        ...diskCart,
-        [targetHallId]: { ...entry, pendingTransfer: pendingDraft },
-      };
+      if (!savePendingTransfer(p.accountId, targetHallId, pendingDraft)) {
+        return { error: '浏览器本地存储空间不足，无法锁定防重提交键，请清理缓存后重试' } as const;
+      }
+      const withPending = loadCart(p.accountId);
       cartRef.current = withPending;
       setCart(withPending);
       return {
@@ -638,17 +687,11 @@ export function DispatchReferencePage(p: {
       await runWithCartLock(targetHallId, () => {
         if (loadPendingTransfer(p.accountId, targetHallId)?.requestKey === requestKey) {
           savePendingTransfer(p.accountId, targetHallId, null);
-          const latestCart = loadCart(p.accountId);
-          const nextCart: Record<string, CartStoreEntry> = { ...latestCart };
-          delete nextCart[targetHallId];
-          cartRef.current = nextCart;
-          saveCart(p.accountId, nextCart);
-          setCart(nextCart);
-        } else {
-          const latestCart = loadCart(p.accountId);
-          cartRef.current = latestCart;
-          setCart(latestCart);
+          saveCartHall(p.accountId, targetHallId, null);
         }
+        const latestCart = loadCart(p.accountId);
+        cartRef.current = latestCart;
+        setCart(latestCart);
       });
       p.onWritingChange?.(false);
       setSubmittingHall(null);

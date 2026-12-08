@@ -195,6 +195,13 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       } else {
         // 首次提交或首次请求未送达服务端时，一律按当前最新有效仓库配置核对
         if (!wh?.fromWarehouseId || !wh?.toWarehouseId) {
+          if (isRetry) {
+            throw new DispatchReferenceError(
+              "WAREHOUSE_UNAVAILABLE_RETRY",
+              "当前总仓或目标门店仓库暂不可用，请稍后重试或确认未生成草稿后再点击「放弃原提交」",
+              409,
+            );
+          }
           throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
         }
         if ((reqFromWh && reqFromWh !== wh.fromWarehouseId) || (reqToWh && reqToWh !== wh.toWarehouseId)) {
