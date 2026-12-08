@@ -5,6 +5,8 @@
 -- Transaction 1: DDL, RLS policies, grants, and import-sync guard trigger.
 BEGIN ISOLATION LEVEL READ COMMITTED;
 
+SELECT pg_advisory_xact_lock(hashtextextended('naijue:inventory-cutoff', 0));
+
 CREATE TABLE IF NOT EXISTS naijue_erp.document_number_monthly_counter (
     document_kind text NOT NULL,
     year_month text NOT NULL,
