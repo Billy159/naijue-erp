@@ -385,16 +385,23 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       }, () => { if (!p.scope.signal.aborted && seq === searchSeq.current) setSearchLoading(false); });
     }, 160);
   };
+  const activePendingCol: ReplenishmentProductStockColorDto | null = pendingProd
+    ? (pendingProd.colors.find(c => c.colorName === pendingColor && c.fitName === pendingFit) ?? pendingProd.colors.find(c => c.colorName === pendingColor) ?? pendingProd.colors[0] ?? null)
+    : null;
+  const flushPendingToRows = (): boolean => {
+    if (!pendingProd || !activePendingCol || !Object.values(pendingQty).some(q => q > 0)) return true;
+    const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
+    if (merged.overflow) { p.notify('同规格补货总数不能超过 9999 件，请调整数量后再试'); return false; }
+    setRows(merged.rows);
+    setQtyBySku(merged.qtyBySku);
+    setPendingQty({});
+    return true;
+  };
   const onSearchChange = (v: string) => {
     if (formLocked) return;
     if (pendingProd) {
-      if (activePendingCol && Object.values(pendingQty).some(q => q > 0)) {
-        const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
-        if (merged.overflow) { p.notify('同规格补货总数不能超过 9999 件，请调整数量后再试'); return; }
-        setRows(merged.rows);
-        setQtyBySku(merged.qtyBySku);
-      }
-      setPendingProd(null); setPendingColor(''); setPendingFit(null); setPendingQty({});
+      if (!flushPendingToRows()) return;
+      setPendingProd(null); setPendingColor(''); setPendingFit(null);
     }
     setSearch(v);
     setEditSpec(null);
@@ -402,6 +409,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   };
   const chooseProduct = (pr: ReplenishmentProductStockDto) => {
     if (formLocked) return;
+    if (pendingProd && !flushPendingToRows()) return;
     productCacheRef.current.set(pr.productId, pr);
     const first = pr.colors[0];
     setPendingProd(pr);
@@ -416,10 +424,6 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     });
   };
   const clearPending = () => { setPendingProd(null); setPendingColor(''); setPendingFit(null); setPendingQty({}); setSearch(''); setAnchor(null); };
-
-  const activePendingCol: ReplenishmentProductStockColorDto | null = pendingProd
-    ? (pendingProd.colors.find(c => c.colorName === pendingColor && c.fitName === pendingFit) ?? pendingProd.colors.find(c => c.colorName === pendingColor) ?? pendingProd.colors[0] ?? null)
-    : null;
   const commitPending = (nextFocusSize?: string) => {
     if (!pendingProd || !activePendingCol) return false;
     const hasPositive = Object.values(pendingQty).some(q => q > 0);
@@ -581,14 +585,14 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
                   if (kind === 'color') {
                     const cn = String(v);
                     if (cn !== pendingColor) {
+                      if (!flushPendingToRows()) { setAnchor(null); return; }
                       setPendingColor(cn);
                       const firstFit = pendingProd?.colors.find(c => c.colorName === cn)?.fitName ?? null;
                       setPendingFit(firstFit);
-                      setPendingQty({});
                     }
                   } else if (v !== pendingFit) {
+                    if (!flushPendingToRows()) { setAnchor(null); return; }
                     setPendingFit(v);
-                    setPendingQty({});
                   }
                   setAnchor(null);
                   requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>(kind === 'color' ? '[data-replenish-spec="fit"]' : '[data-replenish-pending="true"]')?.focus());
