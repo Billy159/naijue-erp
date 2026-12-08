@@ -123,16 +123,15 @@ export function lookupExcelStandardSize(
   const tok = normalizeSizeToken(sizeName);
   if (!tok.height && !tok.alpha && !tok.num) return null;
 
-  // 1. 女装（上装胸围与下装腰围不同，仅在明确选择上装或下装时填入）
+  // 1. 女装（上装胸围与下装腰围不同，仅支持 A/B/C 版且需明确选择上装或下装）
   if (grp.includes('女')) {
-    if (garmentScope === 'ALL') return null;
+    if (garmentScope === 'ALL' || grade === 'D') return null;
     const row = WOMEN_SIZES.find(([h, a]) => (tok.height && h === tok.height) || (tok.alpha && a === tok.alpha));
     if (!row) return null;
     const [h, a, topBase, bottomBase] = row;
     const step = grade === 'C' ? 4 : grade === 'B' ? 2 : 0;
-    const letter = grade === 'D' ? 'C' : grade;
     const base = garmentScope === 'BOTTOM' ? bottomBase : topBase;
-    return { offlineModel: `${h}/${base + step}${letter}`, offlineSpec: a };
+    return { offlineModel: `${h}/${base + step}${grade}`, offlineSpec: a };
   }
 
   // 2. 男装裤子（29–40 / 42 数字码）与按身高档下装（旧西裤 801–830）；裤装未命中或选仅上装时不回退
