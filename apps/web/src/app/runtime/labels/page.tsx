@@ -118,6 +118,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
 
   useEffect(() => {
     if (!selectedProductId) return;
+    // 同款在价格牌/洗水唛间切换时有意保留已填张数（先打价格牌再切洗水唛同批打印），仅切换货号时清空
     const changedProduct = prevProductIdRef.current !== selectedProductId;
     prevProductIdRef.current = selectedProductId;
     void loadWorkspace(selectedProductId, labelKind, changedProduct);
