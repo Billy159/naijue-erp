@@ -299,8 +299,7 @@ function mergeColorRow(baseRows: readonly EditorRow[], baseQty: Readonly<Record<
   for (const [skuId, q] of Object.entries(addQty)) {
     if (q > 0 && (nextQty[skuId] ?? 0) + q > 9999) return { rows: nextRows, qtyBySku: nextQty, overflow: true };
   }
-  const colSkus = new Set(col.sizes.map(s => s.skuId));
-  const idx = nextRows.findIndex(r => (r.productId === pr.productId && r.colorName === col.colorName && r.fitName === col.fitName) || r.sizes.some(s => colSkus.has(s.skuId)));
+  const idx = nextRows.findIndex(r => r.productId === pr.productId && r.colorName === col.colorName && r.fitName === col.fitName);
   const fresh = col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock }));
   let targetIdx = idx;
   if (idx >= 0) {
@@ -359,25 +358,26 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         productCacheRef.current.set(pr.productId, pr);
         for (const col of pr.colors) for (const s of col.sizes) skuCatalog.set(s.skuId, { pr, col });
       }
-      const rebuilt = new Map<string, EditorRow>();
-      for (const l of p.initialPrefill!.lines) {
-        const hit = skuCatalog.get(l.skuId);
-        if (hit) {
-          const k = `${hit.pr.productId}|${hit.col.colorName}|${hit.col.fitName ?? ''}`;
-          const prev = rebuilt.get(k), nextSizes = prev ? [...prev.sizes] : [];
-          for (const s of hit.col.sizes) if (!nextSizes.some(x => x.skuId === s.skuId)) nextSizes.push({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock });
-          rebuilt.set(k, { productId: hit.pr.productId, productCode: hit.pr.productCode, productName: hit.pr.productName, colorName: hit.col.colorName, fitName: hit.col.fitName, sizes: nextSizes });
-        } else {
-          const k = `${l.productId}|${l.colorName}|${l.fitName ?? ''}`;
-          if (!rebuilt.has(k)) rebuilt.set(k, { productId: l.productId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, fitName: l.fitName, sizes: [] });
-          const row = rebuilt.get(k)!;
-          if (!row.sizes.some(s => s.skuId === l.skuId)) rebuilt.set(k, { ...row, sizes: [...row.sizes, { skuId: l.skuId, sizeName: l.sizeName, stock: l.sourceStock ?? null }] });
-        }
-      }
       const initialSkuSet = new Set(p.initialPrefill!.lines.map(l => l.skuId));
       setRows(cur => {
         const curSkus = new Set(cur.flatMap(row => row.sizes.map(s => s.skuId)));
-        const activeRebuilt = [...rebuilt.values()].filter(row => row.sizes.some(s => curSkus.has(s.skuId)));
+        const rebuilt = new Map<string, EditorRow>();
+        for (const l of p.initialPrefill!.lines) {
+          if (!curSkus.has(l.skuId)) continue;
+          const hit = skuCatalog.get(l.skuId);
+          if (hit) {
+            const k = `${hit.pr.productId}|${hit.col.colorName}|${hit.col.fitName ?? ''}`;
+            const prev = rebuilt.get(k), nextSizes = prev ? [...prev.sizes] : [];
+            for (const s of hit.col.sizes) if (!nextSizes.some(x => x.skuId === s.skuId)) nextSizes.push({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock });
+            rebuilt.set(k, { productId: hit.pr.productId, productCode: hit.pr.productCode, productName: hit.pr.productName, colorName: hit.col.colorName, fitName: hit.col.fitName, sizes: nextSizes });
+          } else {
+            const k = `${l.productId}|${l.colorName}|${l.fitName ?? ''}`;
+            if (!rebuilt.has(k)) rebuilt.set(k, { productId: l.productId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, fitName: l.fitName, sizes: [] });
+            const row = rebuilt.get(k)!;
+            if (!row.sizes.some(s => s.skuId === l.skuId)) rebuilt.set(k, { ...row, sizes: [...row.sizes, { skuId: l.skuId, sizeName: l.sizeName, stock: l.sourceStock ?? null }] });
+          }
+        }
+        const activeRebuilt = [...rebuilt.values()];
         const activeRebuiltSkus = new Set(activeRebuilt.flatMap(row => row.sizes.map(s => s.skuId)));
         const extra = cur
           .map(row => ({ ...row, sizes: row.sizes.filter(s => !activeRebuiltSkus.has(s.skuId) && !initialSkuSet.has(s.skuId)) }))
