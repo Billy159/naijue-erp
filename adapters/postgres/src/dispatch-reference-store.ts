@@ -150,8 +150,8 @@ function salesNetLinesCte(daysParam: string): string {
            base_net_amt
            - CASE
                WHEN unalloc_discount > 0 AND alloc_total > 0
-               THEN div(SUM(alloc_weight) OVER (PARTITION BY sales_id ORDER BY product_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) * unalloc_discount * 200 + alloc_total, 2 * alloc_total) / 100.0
-                  - div((SUM(alloc_weight) OVER (PARTITION BY sales_id ORDER BY product_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) - alloc_weight) * unalloc_discount * 200 + alloc_total, 2 * alloc_total) / 100.0
+               THEN div(SUM(alloc_weight) OVER (PARTITION BY sales_id ORDER BY product_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) * unalloc_discount * 200 + alloc_total, 2 * alloc_total) * 0.01::numeric
+                  - div((SUM(alloc_weight) OVER (PARTITION BY sales_id ORDER BY product_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) - alloc_weight) * unalloc_discount * 200 + alloc_total, 2 * alloc_total) * 0.01::numeric
                ELSE 0
              END AS net_line_amt
     FROM sales_prod_raw
@@ -632,10 +632,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     filtered.sort((a, b) => {
       const tie = String(a.product_id).localeCompare(String(b.product_id));
       if (!targetHallId && filter.tab === "bad") {
-        return num(b.all_store_stock) - num(a.all_store_stock) || num(a.sold) - num(b.sold) || tie;
+        return compareDecimalDesc(a.all_store_stock, b.all_store_stock) || compareDecimalDesc(b.sold, a.sold) || tie;
       }
       if (targetHallId && filter.tab === "existing") {
-        if (filter.sortBy === "storeStock") return num(b.store_known_stock) - num(a.store_known_stock) || num(b.store_sold) - num(a.store_sold) || tie;
+        if (filter.sortBy === "storeStock") return compareDecimalDesc(a.store_known_stock, b.store_known_stock) || compareDecimalDesc(a.store_sold, b.store_sold) || tie;
         if (filter.sortBy === "priceDiff") {
           const sa = makeAvgRational(a.store_net_amt_exact, a.store_sold);
           const aa = makeAvgRational(a.net_amt_exact, a.sold);
@@ -643,7 +643,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           const ab = makeAvgRational(b.net_amt_exact, b.sold);
           const da = sa && aa ? subRational(sa, aa) : null;
           const db = sb && ab ? subRational(sb, ab) : null;
-          return compareRationalDesc(da, db) || num(b.store_sold) - num(a.store_sold) || tie;
+          return compareRationalDesc(da, db) || compareDecimalDesc(a.store_sold, b.store_sold) || tie;
         }
         if (filter.sortBy === "avgPrice") {
           return compareRationalDesc(
@@ -651,16 +651,16 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
             makeAvgRational(b.store_net_amt_exact, b.store_sold),
           ) || tie;
         }
-        return num(b.store_sold) - num(a.store_sold) || num(b.store_known_stock) - num(a.store_known_stock) || tie;
+        return compareDecimalDesc(a.store_sold, b.store_sold) || compareDecimalDesc(a.store_known_stock, b.store_known_stock) || tie;
       }
-      if (filter.sortBy === "sold") return num(b.sold) - num(a.sold) || compareDecimalDesc(a.net_amt_rank, b.net_amt_rank) || tie;
+      if (filter.sortBy === "sold") return compareDecimalDesc(a.sold, b.sold) || compareDecimalDesc(a.net_amt_rank, b.net_amt_rank) || tie;
       if (filter.sortBy === "avgPrice") {
         return compareRationalDesc(
           makeAvgRational(a.net_amt_exact, a.sold),
           makeAvgRational(b.net_amt_exact, b.sold),
-        ) || num(b.sold) - num(a.sold) || tie;
+        ) || compareDecimalDesc(a.sold, b.sold) || tie;
       }
-      return compareDecimalDesc(a.net_amt_rank, b.net_amt_rank) || num(b.sold) - num(a.sold) || tie;
+      return compareDecimalDesc(a.net_amt_rank, b.net_amt_rank) || compareDecimalDesc(a.sold, b.sold) || tie;
     });
 
     const total = filtered.length;
