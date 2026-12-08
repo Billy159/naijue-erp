@@ -36,6 +36,7 @@ export interface DispatchReferenceItemDto {
   readonly productName: string;
   readonly categoryName: string | null;
   readonly whStock: number;
+  readonly whStockPartial?: boolean;
   readonly allStoreStock: number;
   readonly allStoreStockPartial?: boolean;
   readonly sold: number;
@@ -85,6 +86,7 @@ export interface DispatchProductHallRowDto {
   readonly defaultWarehouseId: string | null;
   readonly sold: number;
   readonly stock: number | null;
+  readonly knownStock?: number;
   readonly avgPrice: number | null;
 }
 
@@ -94,6 +96,7 @@ export interface DispatchProductHallsDto {
   readonly productName: string;
   readonly categoryName: string | null;
   readonly whStock: number;
+  readonly whStockPartial?: boolean;
   readonly allStoreStock: number;
   readonly allStoreStockPartial?: boolean;
   readonly sold: number;

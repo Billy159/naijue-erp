@@ -85,7 +85,7 @@ function salesNetLinesCte(daysParam: string): string {
   ),
   sales_net_lines AS (
     SELECT ot.hall_id, s.product_id,
-           SUM(sl.quantity)::bigint AS quantity,
+           SUM(CASE WHEN COALESCE(sl.is_gift, false) THEN 0 ELSE sl.quantity END)::bigint AS quantity,
            false AS is_gift,
            SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))
            - CASE
@@ -96,7 +96,6 @@ function salesNetLinesCte(daysParam: string): string {
     FROM sales_order_totals ot
     JOIN naijue_erp.sales_line sl ON sl.sales_id = ot.sales_id AND sl.is_current = true
     JOIN naijue_erp.sku s ON s.id = sl.sku_id
-    WHERE COALESCE(sl.is_gift, false) = false
     GROUP BY ot.sales_id, ot.hall_id, ot.unalloc_discount, ot.unalloc_pos_sum, s.product_id
   )`;
 }
@@ -461,6 +460,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       topPrice: DispatchTopStoreDto[];
       topPress: DispatchTopStoreDto[];
       hasUnknownStoreStock: boolean;
+      hasUnknownWhStock: boolean;
     }>();
 
     if (!targetHallId && pageProductIds.length > 0) {
@@ -539,7 +539,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         });
       }
 
-      // 对当前页商品独立检查全部启用门店的库存覆盖完整性（包含无销量且无余额记录的门店）
+      // 对当前页商品独立检查总仓与全部启用门店的库存覆盖完整性（包含无销量且无余额记录的门店）
       const covRes = await this.query(
         `WITH retail_halls AS (
            SELECT id FROM naijue_erp.hall
@@ -560,13 +560,25 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                     WHERE ib2.sku_id IS NULL
                       AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
                   )
-                ) AS has_unknown
+                ) AS has_unknown,
+                (
+                  $3::uuid IS NULL
+                  OR EXISTS (
+                    SELECT 1
+                    FROM naijue_erp.sku s2
+                    LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = $3::uuid AND ib2.sku_id = s2.id
+                    WHERE s2.product_id = pid AND s2.enabled = true AND ib2.sku_id IS NULL
+                      AND naijue_erp.standard_inventory_key_proof($3::uuid, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                  )
+                ) AS wh_has_unknown
          FROM unnest($2::uuid[]) AS pid`,
-        [src.hallId, pageProductIds],
+        [src.hallId, pageProductIds, src.warehouseId],
       );
       const unknownByPid = new Set<string>();
+      const whUnknownByPid = new Set<string>();
       for (const r of covRes.rows) {
         if (r.has_unknown) unknownByPid.add(String(r.product_id));
+        if (r.wh_has_unknown) whUnknownByPid.add(String(r.product_id));
       }
 
       for (const pid of pageProductIds) {
@@ -576,7 +588,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         const topPrice = [...list].filter(s => s.sold >= 2 && s.avgPrice !== null).sort((a, b) => (b.avgPrice ?? 0) - (a.avgPrice ?? 0) || b.sold - a.sold).slice(0, 2).map(strip);
         const topPress = [...list].filter(s => s._knownStock > 0).sort((a, b) => b._knownStock - a._knownStock || a.sold - b.sold).slice(0, 2).map(strip);
         const hasUnknownStoreStock = unknownByPid.has(pid) || list.some(s => s.stock === null);
-        topByProduct.set(pid, { topSold, topPrice, topPress, hasUnknownStoreStock });
+        const hasUnknownWhStock = whUnknownByPid.has(pid);
+        topByProduct.set(pid, { topSold, topPrice, topPress, hasUnknownStoreStock, hasUnknownWhStock });
       }
     }
 
@@ -592,6 +605,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         productName: String(r.product_name),
         categoryName: r.category_name ? String(r.category_name) : null,
         whStock: num(r.wh_stock),
+        ...(top?.hasUnknownWhStock ? { whStockPartial: true } : {}),
         allStoreStock: num(r.all_store_stock),
         ...(top?.hasUnknownStoreStock ? { allStoreStockPartial: true } : {}),
         sold: num(r.sold),
@@ -636,6 +650,16 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
                 WHERE s.product_id = p.id AND $2::uuid IS NOT NULL AND ib.warehouse_id = $2::uuid
               ), 0) AS wh_stock,
+              (
+                $2::uuid IS NULL
+                OR EXISTS (
+                  SELECT 1
+                  FROM naijue_erp.sku s2
+                  LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = $2::uuid AND ib2.sku_id = s2.id
+                  WHERE s2.product_id = p.id AND s2.enabled = true AND ib2.sku_id IS NULL
+                    AND naijue_erp.standard_inventory_key_proof($2::uuid, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                )
+              ) AS wh_has_unknown,
               (
                 EXISTS (
                   SELECT 1 FROM naijue_erp.hall rh2
@@ -757,6 +781,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null,
           sold,
           stock,
+          ...(stock === null && knownStock > 0 ? { knownStock } : {}),
           avgPrice: nullableNum(r.avg_price),
         });
       }
@@ -768,6 +793,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       productName: String(p.name),
       categoryName: p.category_name ? String(p.category_name) : null,
       whStock: num(p.wh_stock),
+      ...(p.wh_has_unknown ? { whStockPartial: true } : {}),
       allStoreStock: totalStock,
       ...(hasUnknownStock ? { allStoreStockPartial: true } : {}),
       sold: totalSold,
