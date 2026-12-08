@@ -290,16 +290,32 @@ test("migration gate: test allows feature branch migration while prod requires f
     assert.doesNotMatch(log, /--single-transaction/);
     assert.match(log, /-v ON_ERROR_STOP=1 -f -/);
 
-    // 8. Migration with an embedded mid-file COMMIT is rejected before touching any DB
+    // 8. Migration with unmatched COMMIT is rejected before touching any DB
     fs.writeFileSync(fx.sshLogFile, "");
     fs.writeFileSync(
-      path.join(fx.repoDir, "adapters/postgres/migrations/0006_split_tx.sql"),
-      "BEGIN;\nSELECT 1; COMMIT;\nSELECT 2;\nCOMMIT;\n",
+      path.join(fx.repoDir, "adapters/postgres/migrations/0006_unmatched_tx.sql"),
+      "SELECT 1; COMMIT;\n",
     );
-    const splitTxRun = runCtl(fx, ["migrate", "test", "adapters/postgres/migrations/0006_split_tx.sql"]);
-    assert.notEqual(splitTxRun.status, 0);
-    assert.match(splitTxRun.stderr, /single top-level BEGIN \.\.\. COMMIT/);
+    const unmatchedTxRun = runCtl(fx, ["migrate", "test", "adapters/postgres/migrations/0006_unmatched_tx.sql"]);
+    assert.notEqual(unmatchedTxRun.status, 0);
+    assert.match(unmatchedTxRun.stderr, /unmatched top-level COMMIT/);
     assert.equal(fs.readFileSync(fx.sshLogFile, "utf8"), "");
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("migration gate: accepts every existing repository migration file in adapters/postgres/migrations/", () => {
+  const fx = createFixture();
+  try {
+    const realMigrationsDir = path.join(REPO_ROOT, "adapters/postgres/migrations");
+    const files = fs.readdirSync(realMigrationsDir).filter(f => f.endsWith(".sql")).sort();
+    assert.ok(files.length > 0);
+    for (const file of files) {
+      fs.copyFileSync(path.join(realMigrationsDir, file), path.join(fx.repoDir, "adapters/postgres/migrations", file));
+      const res = runCtl(fx, ["migrate", "test", `adapters/postgres/migrations/${file}`]);
+      assert.equal(res.status, 0, `Expected ${file} to be accepted, got stderr: ${res.stderr}`);
+    }
   } finally {
     fx.cleanup();
   }

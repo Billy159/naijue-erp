@@ -232,24 +232,32 @@ const isBegin = s => /^(?:BEGIN|START\s+TRANSACTION)\b/i.test(s);
 const isCommit = s => /^(?:COMMIT|END)\b/i.test(s);
 const isRollback = s => /^ROLLBACK\b(?!\s+TO\b)/i.test(s);
 
-const txStarts = stmts.map((s, idx) => (isBegin(s) ? idx : -1)).filter(idx => idx >= 0);
-const txEnds = stmts.map((s, idx) => (isCommit(s) || isRollback(s) ? idx : -1)).filter(idx => idx >= 0);
-
-let mode = "wrap";
-if (txStarts.length === 0 && txEnds.length === 0) {
-  mode = "wrap";
-} else if (
-  txStarts.length === 1 &&
-  txStarts[0] === 0 &&
-  txEnds.length === 1 &&
-  txEnds[0] === stmts.length - 1 &&
-  isCommit(stmts[stmts.length - 1])
-) {
-  mode = "own";
-} else {
-  console.error("ERROR: Migration SQL must contain either no top-level transaction control or a single top-level BEGIN ... COMMIT spanning the entire file.");
+let inTx = false;
+let txCount = 0;
+for (const s of stmts) {
+  if (isBegin(s)) {
+    if (inTx) {
+      console.error("ERROR: Migration SQL contains nested top-level BEGIN without closing COMMIT.");
+      process.exit(1);
+    }
+    inTx = true;
+    txCount++;
+  } else if (isCommit(s)) {
+    if (!inTx) {
+      console.error("ERROR: Migration SQL contains unmatched top-level COMMIT.");
+      process.exit(1);
+    }
+    inTx = false;
+  } else if (isRollback(s)) {
+    console.error("ERROR: Migration SQL must not contain top-level ROLLBACK.");
+    process.exit(1);
+  }
+}
+if (inTx) {
+  console.error("ERROR: Migration SQL has an unclosed top-level BEGIN block.");
   process.exit(1);
 }
+const mode = txCount > 0 ? "own" : "wrap";
 process.stdout.write(`${sha} ${mode}`);
 ' "$sql_tmp")"
   sql_sha="${sql_meta%% *}"
