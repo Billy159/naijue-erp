@@ -532,8 +532,8 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     for (const s of r.sizes) {
       const liveSz = liveSizeBySku.get(s.skuId);
       const q = qtyBySku[s.skuId] ?? 0;
-      if (q > 0 && liveSz !== undefined && liveSz !== s.sizeName) {
-        p.notify('该行商品尺码资料已变更，请先删行后重新选择');
+      if (q > 0 && liveSz !== s.sizeName) {
+        p.notify('该行包含已停用或尺码已变更的商品规格，请先删行后重新选择');
         setEditSpec(null);
         return;
       }
