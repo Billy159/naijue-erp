@@ -342,9 +342,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const lockedWhRes = await client.query(
       `SELECT id, name, hall_id, enabled
        FROM naijue_erp.warehouse
-       WHERE id IN ($1::uuid, $2::uuid)
-          OR ($3::uuid IS NOT NULL AND id = $3::uuid)
-          OR ($3::uuid IS NULL AND name LIKE '%多立方%')
+       WHERE $3::uuid IS NULL
+          OR id IN ($1::uuid, $2::uuid, $3::uuid)
        ORDER BY id ASC
        FOR SHARE`,
       [fromWarehouseId, toWarehouseId, cfgSourceId],
@@ -400,30 +399,30 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     if (qtyBySku && qtyBySku.size > 0) {
       const skuIds = [...qtyBySku.keys()].filter(id => UUID_RE.test(id)).sort();
       if (skuIds.length > 0) {
-        // 先锁定已存在的库存余额行（按 sku_id 升序防死锁），再读取当前最新余额，阻断并发出库绕过现存校验
-        await client.query(
-          `SELECT sku_id FROM naijue_erp.inventory_balance
+        // 单条语句锁定并读取已存在的库存余额行（按 sku_id 升序防死锁），杜绝两次查询之间新建余额未被加锁
+        const balRes = await client.query(
+          `SELECT sku_id, quantity::numeric AS qty
+           FROM naijue_erp.inventory_balance
            WHERE warehouse_id = $1::uuid AND sku_id = ANY($2::uuid[])
            ORDER BY sku_id ASC
            FOR SHARE`,
           [fromWarehouseId, skuIds],
         );
-        const balRes = await client.query(
-          `SELECT s.id AS sku_id,
-                  CASE
-                    WHEN ib.quantity IS NOT NULL THEN ib.quantity::numeric
-                    WHEN naijue_erp.standard_inventory_key_proof($1::uuid, s.id)->>'state' = 'EXPLICIT_ZERO' THEN 0::numeric
-                    ELSE NULL
-                  END AS qty
-           FROM naijue_erp.sku s
-           LEFT JOIN naijue_erp.inventory_balance ib
-             ON ib.warehouse_id = $1::uuid AND ib.sku_id = s.id
-           WHERE s.id = ANY($2::uuid[])
-           ORDER BY s.id ASC`,
-          [fromWarehouseId, skuIds],
-        );
         const availBySku = new Map<string, number | null>();
         for (const r of balRes.rows) availBySku.set(String(r.sku_id), nullableNum(r.qty));
+        const missingSkus = skuIds.filter(id => !availBySku.has(id));
+        if (missingSkus.length > 0) {
+          const proofRes = await client.query(
+            `SELECT s.id AS sku_id,
+                    (naijue_erp.standard_inventory_key_proof($1::uuid, s.id)->>'state' = 'EXPLICIT_ZERO') AS is_zero
+             FROM naijue_erp.sku s
+             WHERE s.id = ANY($2::uuid[])`,
+            [fromWarehouseId, missingSkus],
+          );
+          for (const r of proofRes.rows) {
+            availBySku.set(String(r.sku_id), r.is_zero ? 0 : null);
+          }
+        }
         for (const [skuId, totalQty] of qtyBySku.entries()) {
           const avail = availBySku.has(skuId) ? availBySku.get(skuId) : 0;
           if (avail !== null && avail !== undefined && totalQty > avail) {
