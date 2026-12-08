@@ -581,14 +581,14 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                 {loading && !report ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>正在计算往来余额…</td></tr>
                   : !report || report.rows.length === 0 ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>暂无符合条件的往来单位</td></tr>
                   : report.rows.map(row => {
-                    const openBal = formatSignedBalance(row.openingNetReceivable), closeBal = formatSignedBalance(row.closingNetReceivable), periodNum = Number(row.periodNetDelta);
+                    const openBal = formatSignedBalance(row.openingNetReceivable), closeBal = formatSignedBalance(row.closingNetReceivable), periodMinor = toMinorBig(row.periodNetDelta);
                     const refParty = refs?.parties.find(p => p.kind === row.partyKind && p.id === row.partyId);
                     return (
                       <tr key={`${row.partyKind}:${row.partyId}`}>
                         <td><span className={`fin-tag ${row.partyKind === 'SUPPLIER' ? 'amber' : 'blue'}`}>{PARTY_KIND_LABELS[row.partyKind]}</span></td>
                         <td className="fin-muted">{row.code}</td><td><strong>{row.name}</strong></td>
                         <td className="fin-num">{openBal.shortText}</td>
-                        <td className={`fin-num ${periodNum > 0 ? 'fin-pos' : periodNum < 0 ? 'fin-neg' : 'fin-muted'}`}>{periodNum === 0 ? '—' : `${periodNum > 0 ? '+' : '-'}¥${formatMoney(Math.abs(periodNum))}`}</td>
+                        <td className={`fin-num ${periodMinor > 0n ? 'fin-pos' : periodMinor < 0n ? 'fin-neg' : 'fin-muted'}`}>{periodMinor === 0n ? '—' : formatYuanExact(row.periodNetDelta, true)}</td>
                         <td className="fin-num"><span className={`fin-tag ${closeBal.tone === 'payable' ? 'red' : closeBal.tone === 'receivable' ? 'blue' : 'gray'}`}>{closeBal.text}</span></td>
                         <td className="fin-center"><button type="button" className="fin-link-btn" onClick={() => openPartyLedger({ partyKind: row.partyKind, partyId: row.partyId, code: row.code, name: row.name, isRetail: refParty?.isRetail })}>对账明细</button></td>
                       </tr>
@@ -676,7 +676,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
   const [ledger, setLedger] = useState<FundAccountLedgerReport | null>(null);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [expandedDays, setExpandedDays] = useState<Record<string, readonly FundAccountSalesDayItem[] | 'loading'>>({});
-  const ledgerReqSeqRef = useRef(0), loadReqSeqRef = useRef(0);
+  const ledgerReqSeqRef = useRef(0), loadReqSeqRef = useRef(0), dayToggleEpochRef = useRef(0), dayToggleGenRef = useRef(0);
   const dayToggleSeqRef = useRef<Record<string, number>>({});
   const lastLedgerQueryRef = useRef<{ dateFrom: string; dateTo: string; collapse: boolean } | null>(null);
 
@@ -718,7 +718,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
       });
       if (reqSeq === ledgerReqSeqRef.current && selectedAccountIdRef.current === accId) {
         setLedger(res);
-        dayToggleSeqRef.current = {};
+        ++dayToggleEpochRef.current;
         setExpandedDays({});
         setLedgerPage(res.page ?? reqPage);
         setLedgerPageSize((res.pageSize ?? reqPageSize) as 50 | 100 | 200);
@@ -734,24 +734,24 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
     finally { if (reqSeq === ledgerReqSeqRef.current) setLedgerLoading(false); }
   }, [client, collapseDailySales, applied.dateFrom, applied.dateTo, ledgerPage, ledgerPageSize, handleErr]);
 
-  const openAccountLedger = (accId: string) => { selectedAccountIdRef.current = accId; lastLedgerQueryRef.current = null; dayToggleSeqRef.current = {}; setSelectedAccountId(accId); setLedgerPage(1); setLedger(null); setExpandedDays({}); void loadLedger(accId, { page: 1 }); };
-  const exitAccountLedger = () => { ++ledgerReqSeqRef.current; selectedAccountIdRef.current = null; lastLedgerQueryRef.current = null; dayToggleSeqRef.current = {}; setSelectedAccountId(null); setLedger(null); setExpandedDays({}); };
+  const openAccountLedger = (accId: string) => { selectedAccountIdRef.current = accId; lastLedgerQueryRef.current = null; ++dayToggleEpochRef.current; setSelectedAccountId(accId); setLedgerPage(1); setLedger(null); setExpandedDays({}); void loadLedger(accId, { page: 1 }); };
+  const exitAccountLedger = () => { ++ledgerReqSeqRef.current; selectedAccountIdRef.current = null; lastLedgerQueryRef.current = null; ++dayToggleEpochRef.current; setSelectedAccountId(null); setLedger(null); setExpandedDays({}); };
 
   const toggleDay = async (day: string) => {
-    const accId = selectedAccountIdRef.current;
+    const accId = selectedAccountIdRef.current, epoch = dayToggleEpochRef.current;
     if (!accId) return;
     if (expandedDays[day]) {
-      dayToggleSeqRef.current[day] = (dayToggleSeqRef.current[day] ?? 0) + 1;
+      dayToggleSeqRef.current[day] = ++dayToggleGenRef.current;
       setExpandedDays(prev => { const next = { ...prev }; delete next[day]; return next; });
       return;
     }
-    const daySeq = (dayToggleSeqRef.current[day] = (dayToggleSeqRef.current[day] ?? 0) + 1);
+    const daySeq = (dayToggleSeqRef.current[day] = ++dayToggleGenRef.current);
     setExpandedDays(prev => ({ ...prev, [day]: 'loading' }));
     try {
       const items = await client.queryFundAccountSalesDay({ accountId: accId, businessDate: day });
-      if (selectedAccountIdRef.current === accId && dayToggleSeqRef.current[day] === daySeq) setExpandedDays(prev => ({ ...prev, [day]: items }));
+      if (selectedAccountIdRef.current === accId && dayToggleEpochRef.current === epoch && dayToggleSeqRef.current[day] === daySeq) setExpandedDays(prev => ({ ...prev, [day]: items }));
     } catch (err) {
-      if (selectedAccountIdRef.current === accId && dayToggleSeqRef.current[day] === daySeq) {
+      if (selectedAccountIdRef.current === accId && dayToggleEpochRef.current === epoch && dayToggleSeqRef.current[day] === daySeq) {
         setExpandedDays(prev => { const next = { ...prev }; delete next[day]; return next; });
         handleErr(err);
       }
