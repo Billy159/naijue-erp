@@ -1247,11 +1247,13 @@ export class SalesProposalSession {
       return true;
     }
     const isSp = this.#scope.identity.role === 'SALESPERSON';
+    const recalcDealPriceForProduct = (updated: CurrentFormProduct): string =>
+      defaultDealPriceForProduct(updated, nextCustomer, isSp) || (productReferencePrice(updated) ?? '');
     const updateProductPrice = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
       const updated = refreshed.get(row.product.id);
       if (!updated) return row;
       if (row.isGift === true) return { ...row, product: updated };
-      const autoDeal = defaultDealPriceForProduct(updated, nextCustomer, isSp);
+      const autoDeal = recalcDealPriceForProduct(updated);
       return { ...row, product: updated, dealPrice: autoDeal, pricingRule: 'UNIT_PRICE', discount: '' };
     };
     const lineMap = new Map<string, SalesProposalLine>();
@@ -1264,7 +1266,7 @@ export class SalesProposalSession {
       const nextProduct = retainHistoricalIdentity ? row.product : updated;
       const nextRow = row.isGift === true
         ? { ...base, product: nextProduct }
-        : { ...base, product: nextProduct, dealPrice: defaultDealPriceForProduct(updated, nextCustomer, isSp), pricingRule: 'UNIT_PRICE' as const, discount: '' };
+        : { ...base, product: nextProduct, dealPrice: recalcDealPriceForProduct(updated), pricingRule: 'UNIT_PRICE' as const, discount: '' };
       lineMap.set(row.key, nextRow);
       return nextRow;
     });
