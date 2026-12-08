@@ -721,7 +721,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                       {detailBaseWs.fits.length > 0 && (
                         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ca-ink-2)' }}>
                           <span>当前版型：</span>
-                          <select className="lp-inline-select" value={detailFitId} onChange={e => switchDetailFit(e.target.value)}>
+                          <select className="lp-inline-select" disabled={savingDetail} value={detailFitId} onChange={e => switchDetailFit(e.target.value)}>
                             {detailBaseWs.fits.map(f => <option key={f.fitId} value={f.fitId}>{f.fitName}</option>)}
                           </select>
                         </label>
@@ -749,8 +749,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                             <tr key={sz.sizeId}>
                               <td style={{ fontWeight: 600 }}>{sz.sizeName}</td>
                               <td className="lp-muted">{cur?.offlineModel || '跟随默认'}</td>
-                              <td><input type="text" className="lp-inline-input" disabled={!p.canManageTemplates} placeholder={cur?.offlineModel ? `当前：${cur.offlineModel}` : '留空跟随默认'} value={draftModel} onChange={e => setDetailDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: e.target.value, offlineSpec: prev[sz.sizeId]?.offlineSpec ?? '' } }))} /></td>
-                              <td><input type="text" className="lp-inline-input" style={{ width: 110 }} disabled={!p.canManageTemplates} placeholder={cur?.offlineSpec ? `当前：${cur.offlineSpec}` : sz.sizeName} value={draftSpec} onChange={e => setDetailDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: prev[sz.sizeId]?.offlineModel ?? '', offlineSpec: e.target.value } }))} /></td>
+                              <td><input type="text" className="lp-inline-input" disabled={!p.canManageTemplates || savingDetail} placeholder={cur?.offlineModel ? `当前：${cur.offlineModel}` : '留空跟随默认'} value={draftModel} onChange={e => setDetailDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: e.target.value, offlineSpec: prev[sz.sizeId]?.offlineSpec ?? '' } }))} /></td>
+                              <td><input type="text" className="lp-inline-input" style={{ width: 110 }} disabled={!p.canManageTemplates || savingDetail} placeholder={cur?.offlineSpec ? `当前：${cur.offlineSpec}` : sz.sizeName} value={draftSpec} onChange={e => setDetailDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: prev[sz.sizeId]?.offlineModel ?? '', offlineSpec: e.target.value } }))} /></td>
                               <td className="lp-mono" style={{ color: 'var(--ca-ink-2)' }}>{previewText}</td>
                             </tr>
                           );
