@@ -799,7 +799,7 @@ class FinanceImporter:
                             last_snum = snum
                         elif last_snum and (
                             clean_str(pick(srec, "存货名称", "存货编码", "商品编码", "商品名称"))
-                            or pick(srec, "含税金额", "折后金额", "金额") not in (None, "")
+                            or pick(srec, "含税金额", "价税合计", "折后金额", "金额") not in (None, "")
                         ):
                             snum = last_snum
                         if not snum:
@@ -3050,6 +3050,7 @@ class FinanceImporter:
         assert_has_any_column(po_rows, ("含税金额", "金额", "价税合计", "含税总金额"), fpath.name)
         grouped: dict[tuple[str, str | None], list[dict[str, Any]]] = defaultdict(list)
         suppliers_for_num_in_wb: dict[str, set[str]] = defaultdict(set)
+        claimed_bridge_keys: dict[tuple[str, str], str] = {}
         last_group_key: tuple[str, str | None] | None = None
         for rec in po_rows:
             num = clean_str(pick(rec, "单据编号"))
@@ -3212,6 +3213,14 @@ class FinanceImporter:
                             raise ValueError(
                                 f"进货单 {num} 存在多个历史改派目标供应商 ({sorted(audit_targets)})，无法唯一归属采购桥接"
                             )
+                    if bridge_supplier_id:
+                        bkey = (num, bridge_supplier_id)
+                        prev_src_sup = claimed_bridge_keys.get(bkey)
+                        if prev_src_sup is not None and prev_src_sup != supplier_id:
+                            raise ValueError(
+                                f"进货单 {num} 的多个原始供应商 ({prev_src_sup}, {supplier_id}) 均映射到同一目标供应商 ({bridge_supplier_id})，无法唯一合并采购桥接，请人工核查"
+                            )
+                        claimed_bridge_keys[bkey] = supplier_id
             with self.conn.cursor() as cur:
                 if not supplier_id and payable == 0 and cash_paid == 0:
                     cur.execute("SELECT supplier_id::text FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s", (num,))
