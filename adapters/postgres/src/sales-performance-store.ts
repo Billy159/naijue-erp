@@ -14,8 +14,8 @@ import { isoDate, toMinor } from "./finance-query-reader.ts";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, DETAIL_LINE_LIMIT = 1000;
 interface PerformanceActor { readonly accountId: string; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE"; }
 
-async function assertPerformanceActor(query: PgQuery, actor: ActorContext, adminOnly = false): Promise<PerformanceActor> {
-  const rows = (await query(`/* sales_performance:identity */ SELECT a.id AS account_id, a.login_enabled, s.role, s.roles, s.employment_status, s.hall_id, h.enabled AS hall_enabled FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id LEFT JOIN naijue_erp.hall h ON h.id = s.hall_id WHERE a.id = $1::uuid LIMIT 2`, [actor.accountId])).rows;
+async function assertPerformanceActor(query: PgQuery, actor: ActorContext, adminOnly = false, lockIdentity = false): Promise<PerformanceActor> {
+  const rows = (await query(`/* sales_performance:identity */ SELECT a.id AS account_id, a.login_enabled, s.role, s.roles, s.employment_status, s.hall_id, h.enabled AS hall_enabled FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id LEFT JOIN naijue_erp.hall h ON h.id = s.hall_id WHERE a.id = $1::uuid LIMIT 2${lockIdentity ? " FOR KEY SHARE OF a, s" : ""}`, [actor.accountId])).rows;
   if (rows.length !== 1) throw new DomainError("FORBIDDEN", "当前账号无权访问业绩报告");
   const row = rows[0]!;
   let resolvedRoles: readonly ("ADMIN" | "WAREHOUSE" | "FINANCE" | "SALESPERSON")[];
@@ -51,9 +51,9 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   async #flushPendingLogFinalizations(): Promise<void> {
     for (const [id, entry] of this.#pendingLogFinalizations.entries()) {
       try {
-        await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid AND status = 'SENDING'`, [id, entry.status, entry.errorMessage]); });
+        await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [id, entry.status, entry.errorMessage]); });
         this.#pendingLogFinalizations.delete(id);
-      } catch { break; }
+      } catch { return; }
     }
     await runTx(this.#pool, async query => {
       await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = 'FAILED', error_message = '服务在推送期间异常重启，为防重复发送已停止自动重发，请核对企微群后按需手动补发' WHERE status = 'SENDING' AND created_at < now() - interval '2 minutes'`);
@@ -199,7 +199,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     const nextWebhookRaw = typeof input.webhookUrl === "string" ? input.webhookUrl.trim() : "", validatedWebhook = !clearWebhook && nextWebhookRaw ? validateWecomWebhookUrl(nextWebhookRaw) : null;
     return runTx(this.#pool, async query => {
       await query(`INSERT INTO naijue_erp.sales_performance_wecom_config (id) VALUES ('default') ON CONFLICT (id) DO NOTHING`);
-      const current = await this.#readRawWecomConfig(query, true), verified = await assertPerformanceActor(query, actor, true), finalWebhook = clearWebhook ? null : (validatedWebhook ?? current.webhookUrl);
+      const current = await this.#readRawWecomConfig(query, true), verified = await assertPerformanceActor(query, actor, true, true), finalWebhook = clearWebhook ? null : (validatedWebhook ?? current.webhookUrl);
       if ((dailyEnabled || weeklyEnabled || monthlyEnabled) && !finalWebhook) throw new DomainError("INVALID_PERFORMANCE_INPUT", "开启自动推送前，请先配置企业微信群机器人地址");
       await query(`INSERT INTO naijue_erp.sales_performance_wecom_config (id, webhook_url, daily_enabled, weekly_enabled, monthly_enabled, push_time, updated_by_account_id, updated_at) VALUES ('default', $1, $2, $3, $4, $5, $6::uuid, now()) ON CONFLICT (id) DO UPDATE SET webhook_url = EXCLUDED.webhook_url, daily_enabled = EXCLUDED.daily_enabled, weekly_enabled = EXCLUDED.weekly_enabled, monthly_enabled = EXCLUDED.monthly_enabled, push_time = EXCLUDED.push_time, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = now()`, [finalWebhook, dailyEnabled, weeklyEnabled, monthlyEnabled, pushTime, verified.accountId]);
       return this.#toSettingsView(await this.#readRawWecomConfig(query), await this.#readLastWecomLog(query));
@@ -212,7 +212,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     const { report, snapshotAt, accountId } = await this.#snapshot(undefined, async query => { const verified = await assertPerformanceActor(query, actor, true), cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); const computed = await this.#computeReportWithSnapshot(query, period); return { report: computed.report, snapshotAt: computed.snapshotAt, accountId: verified.accountId }; });
     const { logId, webhookUrl } = await runTx(this.#pool, async query => {
       const cfg = await this.#readRawWecomConfig(query, true);
-      const verified = await assertPerformanceActor(query, actor, true);
+      const verified = await assertPerformanceActor(query, actor, true, true);
       requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "企业微信群机器人地址已清空，请重新配置后再推送");
       const id = randomUUID();
       await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, $2, $3, $4, 'SENDING', NULL, $5::uuid, now())`, [id, triggerKind, period.mode, period.periodKey, verified.accountId]);
