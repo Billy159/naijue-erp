@@ -218,6 +218,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const [statement, setStatement] = useState<PartyStatementReport | null>(null);
   const [stmtLoading, setStmtLoading] = useState(false);
   const stmtReqSeqRef = useRef(0), loadReqSeqRef = useRef(0);
+  const lastStmtQueryRef = useRef<{ dateFrom: string; dateTo: string; hideCashSettled: boolean; page: number; pageSize: 50 | 100 | 200 } | null>(null);
 
   const [debtListOpen, setDebtListOpen] = useState(false);
   const [debtRecords, setDebtRecords] = useState<readonly FinanceDocumentListItem[]>([]);
@@ -260,6 +261,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const reqDateFrom = opts?.dateFrom ?? applied.dateFrom, reqDateTo = opts?.dateTo ?? applied.dateTo;
     const reqHide = opts?.hideCashSettled ?? hideCashSettled;
     const reqPage = opts?.page ?? stmtPage, reqPageSize = opts?.pageSize ?? stmtPageSize;
+    lastStmtQueryRef.current = { dateFrom: reqDateFrom, dateTo: reqDateTo, hideCashSettled: reqHide, page: reqPage, pageSize: reqPageSize };
     const isCurrent = () => selectedPartyRef.current?.partyKind === target.partyKind && selectedPartyRef.current?.partyId === target.partyId;
     setStmtLoading(true); setError(null);
     try {
@@ -287,7 +289,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     setSelectedParty(target); setHideCashSettled(defaultHide); setStmtPage(1); setStatement(null);
     void loadStatement(target, { hideCashSettled: defaultHide, page: 1 });
   };
-  const exitPartyLedger = () => { ++stmtReqSeqRef.current; selectedPartyRef.current = null; setSelectedParty(null); setStatement(null); };
+  const exitPartyLedger = () => { ++stmtReqSeqRef.current; selectedPartyRef.current = null; lastStmtQueryRef.current = null; setSelectedParty(null); setStatement(null); };
 
   const partyOptions = useMemo<readonly FinanceSelectOption[]>(() => {
     const sorted = [...(refs?.parties ?? []).filter(p => partyKind === 'ALL' || p.kind === partyKind)].sort((a, b) => {
@@ -356,7 +358,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       setDebtModalOpen(false);
       await load();
       if (partyAtCommit && stmtReqSeqRef.current === stmtSeqAtCommit && selectedPartyRef.current?.partyKind === partyAtCommit.partyKind && selectedPartyRef.current?.partyId === partyAtCommit.partyId) {
-        await latestLoadStatementRef.current(partyAtCommit);
+        await latestLoadStatementRef.current(partyAtCommit, lastStmtQueryRef.current ?? undefined);
       }
       if (debtListOpen) await loadDebtList();
     } catch (err) {
@@ -376,7 +378,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       setDebtModalOpen(false);
       await load();
       if (partyAtCommit && stmtReqSeqRef.current === stmtSeqAtCommit && selectedPartyRef.current?.partyKind === partyAtCommit.partyKind && selectedPartyRef.current?.partyId === partyAtCommit.partyId) {
-        await latestLoadStatementRef.current(partyAtCommit);
+        await latestLoadStatementRef.current(partyAtCommit, lastStmtQueryRef.current ?? undefined);
       }
       if (debtListOpen) await loadDebtList();
     } catch (err) { handleErr(err); }
@@ -793,8 +795,8 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
                           </tr>
                           {dayExpanded === 'loading' && <tr className="fin-sub-row"><td colSpan={7} style={{ paddingLeft: 24 }}>正在展开 {entry.businessDate} 销货明细…</td></tr>}
                           {Array.isArray(dayExpanded) && dayExpanded.map(item => {
-                            const sd = Number(item.delta);
-                            return <tr key={item.salesId} className="fin-sub-row"><td style={{ paddingLeft: 22 }}>↳ {item.businessTime || '当日'}</td><td>销货单</td><td><button type="button" className="fin-link-btn" onClick={() => onNavigate(`sales/view/${encodeURIComponent(item.salesId)}`)}>{item.number}</button></td><td className="fin-wrap">{item.customerName}{item.splitSummary ? `（${item.splitSummary}）` : ''}</td><td className="fin-num fin-pos">{sd > 0.005 ? formatMoney(sd) : ''}</td><td className="fin-num fin-neg">{sd < -0.005 ? formatMoney(Math.abs(sd)) : ''}</td><td className="fin-num fin-muted">—</td></tr>;
+                            const sd = Number(item.delta), sIn = item.inflow !== undefined ? Number(item.inflow) : Math.max(sd, 0), sOut = item.outflow !== undefined ? Number(item.outflow) : Math.max(-sd, 0);
+                            return <tr key={item.salesId} className="fin-sub-row"><td style={{ paddingLeft: 22 }}>↳ {item.businessTime || '当日'}</td><td>销货单</td><td><button type="button" className="fin-link-btn" onClick={() => onNavigate(`sales/view/${encodeURIComponent(item.salesId)}`)}>{item.number}</button></td><td className="fin-wrap">{item.customerName}{item.splitSummary ? `（${item.splitSummary}）` : ''}</td><td className="fin-num fin-pos">{sIn > 0.005 ? formatMoney(sIn) : ''}</td><td className="fin-num fin-neg">{sOut > 0.005 ? formatMoney(sOut) : ''}</td><td className="fin-num fin-muted">—</td></tr>;
                           })}
                         </Fragment>
                       );

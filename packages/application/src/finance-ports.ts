@@ -428,6 +428,8 @@ export interface FundAccountSalesDayItem {
   readonly businessTime: string;
   readonly customerName: string;
   readonly delta: string;
+  readonly inflow?: string;
+  readonly outflow?: string;
   readonly splitSummary: string | null;
 }
 

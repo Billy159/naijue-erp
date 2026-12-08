@@ -109,8 +109,7 @@ const PARTY_MOVEMENTS_CTE = `
     SELECT 'SUPPLIER'::text AS party_kind, ph.supplier_id AS party_id, ph.business_date, 'PURCHASE'::text AS source_kind,
       ph.id AS document_id, true AS has_detail_page, ph.number,
       CASE ph.business_type WHEN 'RETURN' THEN '采购退货' ELSE '采购进货' END
-        || COALESCE(' · ' || w.name, '')
-        || COALESCE(' · ' || NULLIF(BTRIM(ph.note), ''), '') AS summary,
+        || COALESCE(' · ' || w.name, '') AS summary,
       ABS(ph.total_amount)::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
       (CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END)::numeric(18,2) AS settled_amount,
       (-(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END))::numeric(18,2) AS net_delta, 1 AS sort_rank
@@ -1224,6 +1223,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         SELECT h.id AS sales_id, h.number, COALESCE(h.approved_at, h.created_at) AS ts,
                COALESCE(c.name, '零售') AS customer_name,
                SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END)::text AS delta,
+               SUM(CASE WHEN ss.direction = 'REFUND' THEN 0 ELSE ss.amount END)::text AS inflow,
+               SUM(CASE WHEN ss.direction = 'REFUND' THEN ss.amount ELSE 0 END)::text AS outflow,
                (
                  SELECT CASE WHEN COUNT(DISTINCT ss2.payment_account_id) > 1 THEN
                    '拆单：' || string_agg(
@@ -1247,14 +1248,21 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         ORDER BY COALESCE(h.approved_at, h.created_at) DESC, h.number DESC
       `, [q.accountId, q.businessDate]);
 
-      return res.rows.map(r => ({
-        salesId: String(r.sales_id),
-        number: String(r.number),
-        businessTime: hhmm(r.ts),
-        customerName: String(r.customer_name),
-        delta: formatMinorMoney(toMinor(r.delta)),
-        splitSummary: r.split_summary ? String(r.split_summary) : null,
-      }));
+      return res.rows.map(r => {
+        const delta = toMinor(r.delta);
+        const inflow = r.inflow !== undefined && r.inflow !== null ? toMinor(r.inflow) : (delta > 0n ? delta : 0n);
+        const outflow = r.outflow !== undefined && r.outflow !== null ? toMinor(r.outflow) : (delta < 0n ? -delta : 0n);
+        return {
+          salesId: String(r.sales_id),
+          number: String(r.number),
+          businessTime: hhmm(r.ts),
+          customerName: String(r.customer_name),
+          delta: formatMinorMoney(delta),
+          inflow: formatMinorMoney(inflow),
+          outflow: formatMinorMoney(outflow),
+          splitSummary: r.split_summary ? String(r.split_summary) : null,
+        };
+      });
     });
   }
 
