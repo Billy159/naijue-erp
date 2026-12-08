@@ -39,7 +39,11 @@ test("native sales rules: original transaction capability is mandatory, never us
 test("native sales rules: unknown minimum is not known absent; exact minimum remains authoritative", async () => {
   const draft = liveDraft(); const facts = nativeFacts();
   await assert.rejects(async () => rules.assertDraftChange(undefined, draft, txFacts({ ...facts, products: [{ ...facts.products[0]!, minimumPrice: undefined } as never] })), { code: "PRODUCT_PRICING_UNAVAILABLE" });
-  await assert.rejects(async () => rules.assertDraftChange(undefined, draft, txFacts({ ...facts, products: [{ ...facts.products[0]!, minimumPrice: minorAmount("126") }] })), { code: "BELOW_MINIMUM_PRICE" });
+  await rules.assertDraftChange(undefined, draft, txFacts({ ...facts, products: [{ ...facts.products[0]!, minimumPrice: minorAmount("126") }] }));
+  const asDoc = { ...draft, header: { ...draft.header, status: "DRAFT" as const, version: version(1), createdByAccountId: null, createdHallId: null, createdAt: null, updatedAt: null, approvedByAccountId: null, approvedAt: null, responsibleStaffId: null } };
+  await assert.rejects(async () => rules.assertReferencesAndEconomics(asDoc, txFacts({ ...facts, actorRole: "SALESPERSON", products: [{ ...facts.products[0]!, minimumPrice: minorAmount("126") }] })), { code: "BELOW_MINIMUM_PRICE" });
+  await rules.assertReferencesAndEconomics(asDoc, txFacts({ ...facts, actorRole: "WAREHOUSE", products: [{ ...facts.products[0]!, minimumPrice: minorAmount("126") }] }));
+  await rules.assertReferencesAndEconomics(asDoc, txFacts({ ...facts, actorRole: "ADMIN", products: [{ ...facts.products[0]!, minimumPrice: minorAmount("126") }] }));
   await rules.assertDraftChange(undefined, draft, txFacts(facts));
 });
 test("native sales rules: enabled same-hall refs and actual method are required; staff role/hall and account hall are not invented", async () => {

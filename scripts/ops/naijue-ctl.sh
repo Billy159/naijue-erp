@@ -17,6 +17,8 @@ PG_BIN="/opt/naijue-erp/fresh35-combined-v1/runtime/pg/usr/lib/postgresql/17/bin
 PG_LD="/opt/naijue-erp/fresh35-combined-v1/runtime/pg/usr/lib/x86_64-linux-gnu:/opt/naijue-erp/fresh35-combined-v1/runtime/pg/lib/x86_64-linux-gnu"
 DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0003_finance_schema.sql"
+  "adapters/postgres/migrations/0009_sales_credit_and_customer_pricing.sql"
+  "adapters/postgres/migrations/0010_sales_ar_balance_and_history_index.sql"
   "adapters/postgres/migrations/0011_salesperson_cross_hall_retail.sql"
 )
 

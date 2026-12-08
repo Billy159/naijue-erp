@@ -224,7 +224,7 @@ export class SalesCommandWorkspace {
       this.#publish({ ...this.#state, write: Object.freeze({ ...this.#state.write, phase: uncertain ? 'uncertain' : 'rejected', error: safe }),
         notice: uncertain ? '网络响应较慢，正在自动确认保存结果，请稍候。' : safe.code === 'VERSION_CONFLICT' ? '这张单刚被其他人改过，已保留您填的内容，请刷新查看最新单据后再保存。'
           : safe.code === 'HISTORICAL_HALL_PROVENANCE_REQUIRED' ? (command.action === 'SAVE' ? '这张销货单的营业厅信息无法核实，本次未保存。' : '这张销货单的营业厅信息无法核实，本次操作未完成。')
-          : safe.code === 'BELOW_MINIMUM_PRICE' ? '有商品的成交单价低于最低限价，请调高单价后再保存。'
+          : safe.code === 'BELOW_MINIMUM_PRICE' ? '有商品成交单价低于最低售价，营业员无法审核，请先保存草稿并联系仓库人员或管理员审核。'
           : safe.code === 'SKU_UNAVAILABLE' ? '单据里有已停用或不存在的商品规格，请核对后重选。'
           : safe.code === 'SALES_REFERENCE_UNAVAILABLE' ? '所选营业厅、客户、仓库、营业员或收款账户已停用，请重新选择。'
           : safe.code === 'INSUFFICIENT_STOCK' ? '出库仓库存不足，暂时无法审核。'

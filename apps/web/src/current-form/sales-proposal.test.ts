@@ -5,7 +5,7 @@ import type { CurrentFormPage, CurrentFormProduct, CurrentFormSku, CurrentSalesR
 import { ReadContext } from '../loading/read-scope.ts';
 import { createCurrentFormHttpReader } from './http-reader.ts';
 import { HttpQueryError } from '../transport/http-query.ts';
-import { SalesProposalSession, type SalesProposalReader } from './sales-proposal.ts';
+import { SalesProposalSession, salesProposalBelowMinimumLines, type SalesProposalReader } from './sales-proposal.ts';
 import * as pricing from './sales-proposal.ts';
 const uuid = (n: number) => `00000000-0000-4000-8000-${n.toString().padStart(12, '0')}`;
 const hallId = entityId('hall', uuid(1));
@@ -1036,7 +1036,7 @@ test('selectProductWithAutoSpecs auto-selects unique color/fit/size and fills de
     assert.equal(entry.fit?.id, sku.fitId);
     assert.equal(entry.size?.id, sku.sizeId);
     assert.equal(entry.sku?.id, sku.id);
-    assert.equal(entry.dealPrice, product.retailPrice);
+    assert.equal(entry.dealPrice, '');
     session.dispose();
 });
 test('applyCustomerSelection(keep prices) freezes new DISCOUNT lines to fixed UNIT_PRICE', async () => {
@@ -1255,5 +1255,64 @@ test('stale in-flight customer price recalculation cannot overwrite a later cust
     assert.equal(await firstSwitch, false);
     assert.equal(session.getSnapshot().draft.customer?.id, wholesaleB.id);
     assert.equal(session.getSnapshot().draft.lines[0]!.dealPrice, '70.00');
+    session.dispose();
+});
+test('switching between same-tier non-retail customers refreshes lastDealPrice/lastDealDate without leaking previous customer history', async () => {
+    const wholesaleA = ref(21, { priceTier: 'wholesale5_price', isHallDefaultCustomer: false });
+    const wholesaleB = ref(22, { priceTier: 'wholesale5_price', isHallDefaultCustomer: false });
+    const { session } = setup({
+        async readSalesReferences(query) {
+            if (query.kind === 'hall') return page([hall]);
+            if (query.kind === 'warehouse') return page([ref(10, { hallId, hallName: 'TEST hall' })]);
+            if (query.kind === 'customer') return page([wholesaleA, wholesaleB]);
+            return page([ref(11)]);
+        },
+        async readProducts(query) {
+            if (query.customerId === wholesaleA.id) {
+                return page([{ ...product, retailPrice: '100.00', customerPrice: '80.00', lastDealPrice: '75.00', lastDealDate: '2026-11-01' }]);
+            }
+            if (query.customerId === wholesaleB.id) {
+                return page([{ ...product, retailPrice: '100.00', customerPrice: '80.00', lastDealPrice: '82.00', lastDealDate: '2026-11-15' }]);
+            }
+            return page([{ ...product, retailPrice: '100.00', customerPrice: '100.00' }]);
+        },
+    }, '100.00');
+    await session.openPicker('hall');
+    await session.select(hall.id);
+    await session.openPicker('customer');
+    await session.select(wholesaleA.id);
+    await session.openEntryPicker('OUT', 'product');
+    await session.selectProductWithAutoSpecs(product.id);
+    assert.equal(session.getSnapshot().entries.OUT[0]!.product?.lastDealPrice, '75.00');
+    assert.equal(session.getSnapshot().entries.OUT[0]!.product?.lastDealDate, '2026-11-01');
+    const entryKey = session.getSnapshot().entries.OUT[0]!.key;
+    session.updateEntry('OUT', { pricingRule: 'DISCOUNT', discount: '8' }, entryKey);
+    await session.openPicker('customer');
+    assert.equal(await session.applyCustomerSelection(wholesaleB.id, false), true);
+    assert.equal(session.getSnapshot().draft.customer?.id, wholesaleB.id);
+    assert.equal(session.getSnapshot().entries.OUT[0]!.product?.lastDealPrice, '82.00');
+    assert.equal(session.getSnapshot().entries.OUT[0]!.product?.lastDealDate, '2026-11-15');
+    assert.equal(session.getSnapshot().entries.OUT[0]!.pricingRule, 'DISCOUNT');
+    assert.equal(session.getSnapshot().entries.OUT[0]!.discount, '8');
+    session.dispose();
+});
+test('barcode scan hydrates minimumPrice so salesperson below-minimum check catches scanned lines before save', async () => {
+    const { session } = setup({
+        async readBarcode(query) {
+            return { state: 'FOUND', barcode: query.barcode, binding: { id: uuid(80), kind: 'MAIN' }, sku };
+        },
+        async readProducts() {
+            return page([{ ...product, retailPrice: '500.00', minimumPrice: '380.00' }]);
+        },
+    });
+    const scanner = session.createScanner('OUT');
+    assert.equal(await scanner.scan('0000123'), true);
+    const scannedLine = session.getSnapshot().draft.lines[0]!;
+    assert.equal(scannedLine.product.minimumPrice, '380.00');
+    session.updateLine(scannedLine.key, { dealPrice: '300.00' });
+    const below = salesProposalBelowMinimumLines(session.getSnapshot().draft, session.getSnapshot().entries, session.getSnapshot().lineEdit);
+    assert.equal(below.length, 1);
+    assert.equal(below[0]!.minimumPrice, '380.00');
+    scanner.dispose();
     session.dispose();
 });

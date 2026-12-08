@@ -395,7 +395,7 @@ test("current forms: exact native nullable retail only; absent minimum is explic
         const client = new Client([begin(), identity(), selectedHall(), total(), page([{ id: productId, product_code: "SYNTHETIC ORIGINAL CODE", name: "SYNTHETIC 完整商品", retail_price: retail, enabled: true, size_group_id: sid("sizeGroup", 997), category_id: sid("category", 1800), category_name: "SYNTHETIC LEAF" }], (values, sql) => {
                 assert.deepEqual(values, ["", 20, 0]);
                 assert.match(sql, /p.retail_price::text/);
-                assert.ok(!/minimum_price|sales_header|sku/.test(sql));
+                assert.ok(!/sales_header|sku/.test(sql));
             }), commit()]);
         const result = await reader(client).readProducts(actor, { ...search, context }, signal());
         assert.equal(result.items[0]!.retailPrice, retail);

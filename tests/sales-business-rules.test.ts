@@ -88,7 +88,11 @@ test("candidate adapter / synthetic: ordinary zero requires confirmation and sti
   const confirmed = { ...zero, lines: zero.lines.map(row => ({ ...row, zeroConfirmed: true })) };
   assert.doesNotThrow(() => check(confirmed));
   const minimum = createCandidateSalesBusinessRules(facts({ productPricing: id => ({ id, enabled: true, referencePrice: money(200), minimumPrice: money(1) }) }));
-  assert.throws(() => minimum.assertDraftChange(undefined, confirmed), { code: "BELOW_MINIMUM_PRICE" });
+  assert.doesNotThrow(() => minimum.assertDraftChange(undefined, confirmed));
+  const asDoc = { ...confirmed, header: { ...confirmed.header, status: 'DRAFT' as const, version: version(1), createdByAccountId: null, createdHallId: null, createdAt: null, updatedAt: null, approvedByAccountId: null, approvedAt: null, responsibleStaffId: null } };
+  assert.throws(() => minimum.assertReferencesAndEconomics(asDoc), { code: "BELOW_MINIMUM_PRICE" });
+  const adminMinimum = createCandidateSalesBusinessRules(facts({ enforceMinimumPriceOnApprove: false, productPricing: id => ({ id, enabled: true, referencePrice: money(200), minimumPrice: money(1) }) }));
+  assert.doesNotThrow(() => adminMinimum.assertReferencesAndEconomics(asDoc));
   assert.doesNotThrow(() => minimum.assertDraftChange(undefined, { ...zero, lines: zero.lines.map(row => ({ ...row, isGift: true })) }));
   assert.throws(() => check(draft("SALE", [line(0, "1", 1, { isGift: true })])), { code: "INVALID_GIFT_PRICE" });
 });

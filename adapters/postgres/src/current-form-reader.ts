@@ -1,4 +1,4 @@
-import { DEFAULT_CUSTOMER_PRICE_TIER, isCustomerPriceTier, type CustomerPriceTier } from "../../../packages/application/src/customer-pricing.ts";
+import { customerPriceTierShortLabel, DEFAULT_CUSTOMER_PRICE_TIER, isCustomerPriceTier, type CustomerPriceTier } from "../../../packages/application/src/customer-pricing.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from './ordinary-document-list-reader.ts';
 import { historicalCustomerExclusionEnabled } from "./party-read-reader.ts";
 import type { HistoricalCustomerExclusionCapability } from "./party-read-reader.ts";
@@ -6,7 +6,7 @@ import { readCurrentRecentAccount } from "./current-account-recommendations.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { CurrentFormBarcodeQuery, CurrentFormBarcodeResult, CurrentFormAuthorization, CurrentFormLineContext, CurrentFormIdentity, CurrentFormIntent, CurrentFormPage,
   CurrentFormProduct, CurrentFormProductQuery, CurrentFormProductSkuQuery, CurrentFormReader, CurrentFormReadGrant,
-  CurrentFormSku, CurrentFormSkuBatchQuery, CurrentFormSavedEditSkuBatch, CurrentFormSavedEditProduct, CurrentSalesReferenceItem, CurrentSalesReferenceQuery,
+  CurrentFormSku, CurrentFormSkuBatchQuery, CurrentFormSavedEditSkuBatch, CurrentFormSavedEditProduct, CurrentFormWholesalePrice, CurrentSalesReferenceItem, CurrentSalesReferenceQuery,
   CurrentTransferWarehouse, CurrentTransferWarehouseQuery } from "../../../packages/application/src/current-form-ports.ts";
 import { activeCurrentFormRead, checkedCurrentFormActor, checkedCurrentFormGrant, parseCurrentFormProductQuery,
   parseCurrentFormProductSkuQuery, parseCurrentFormSkuBatchQuery, parseCurrentSalesReferenceQuery,
@@ -38,10 +38,20 @@ function signedPrice(value: unknown): string {
     "INVALID_DATABASE_VALUE", "Expected signed exact decimal(18,2) customer balance");
   return value;
 }
-function product(row: Record<string, unknown>, tier?: CustomerPriceTier): CurrentFormProduct {
+const WHOLESALE_PRICE_TIERS: readonly CustomerPriceTier[] = [
+  "wholesale5_price", "wholesale6_price", "wholesale7_price", "wholesale8_price", "wholesale9_price", "wholesale10_price",
+];
+function product(row: Record<string, unknown>, tier?: CustomerPriceTier, includeWholesale = false): CurrentFormProduct {
   requireDomain(row.enabled === true, "INVALID_DATABASE_VALUE", "Ineligible current product");
   const retailPrice = price(row.retail_price);
-  let pricingExtras: { readonly customerPrice?: string | null; readonly priceFallbackToRetail?: boolean } = {};
+  const minimumPrice = row.minimum_price === undefined ? undefined : price(row.minimum_price);
+  let pricingExtras: {
+    readonly customerPrice?: string | null;
+    readonly priceFallbackToRetail?: boolean;
+    readonly wholesalePrices?: readonly CurrentFormWholesalePrice[];
+    readonly lastDealPrice?: string | null;
+    readonly lastDealDate?: string | null;
+  } = {};
   if (tier !== undefined) {
     if (tier === "retail_price") {
       pricingExtras = { customerPrice: retailPrice, priceFallbackToRetail: false };
@@ -52,7 +62,39 @@ function product(row: Record<string, unknown>, tier?: CustomerPriceTier): Curren
         : { customerPrice: null, priceFallbackToRetail: true };
     }
   }
-  return Object.freeze({ id: id("product", row.id), code: text(row.product_code), name: text(row.name), retailPrice, minimumPriceAvailability: "UNAVAILABLE", sizeGroupId: id("sizeGroup", row.size_group_id),
+  if (includeWholesale) {
+    const options: CurrentFormWholesalePrice[] = [];
+    for (const wt of WHOLESALE_PRICE_TIERS) {
+      const val = row[wt] === undefined ? null : price(row[wt]);
+      if (val !== null) {
+        options.push(Object.freeze({ tier: wt, label: customerPriceTierShortLabel(wt), price: val }));
+      }
+    }
+    options.sort((a, b) => {
+      const [aw, af = "00"] = a.price.split("."), [bw, bf = "00"] = b.price.split(".");
+      const diff = (BigInt(bw!) * 100n + BigInt(bf)) - (BigInt(aw!) * 100n + BigInt(af));
+      return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+    });
+    let lastDealPrice: string | null = null;
+    let lastDealDate: string | null = null;
+    if (typeof row.last_deal_info === "string" && row.last_deal_info.includes("|")) {
+      const [rawP, rawD] = row.last_deal_info.split("|");
+      const parsedP = price(rawP ?? null);
+      if (parsedP !== null && rawD && /^\d{4}-\d{2}-\d{2}$/.test(rawD)) {
+        lastDealPrice = parsedP;
+        lastDealDate = rawD;
+      }
+    }
+    pricingExtras = {
+      ...pricingExtras,
+      wholesalePrices: Object.freeze(options),
+      lastDealPrice,
+      lastDealDate,
+    };
+  }
+  return Object.freeze({ id: id("product", row.id), code: text(row.product_code), name: text(row.name), retailPrice, minimumPriceAvailability: "UNAVAILABLE",
+    ...(minimumPrice !== undefined ? { minimumPrice } : {}),
+    sizeGroupId: id("sizeGroup", row.size_group_id),
     ...pricingExtras,
     category: Object.freeze({ id: id("category", row.category_id), label: nullableText(row.category_name) }) });
 }
@@ -277,8 +319,13 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
             const accountParam = values.length + orderValues.length;
             balanceNative = `(sh.hall_id = $${hallParam}::uuid OR sh.created_by_account_id = $${accountParam}::uuid)`;
           }
-          const balanceSql = `ROUND(COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER' AND ${balanceScope} AND ${balanceNative}), 0)::numeric, 2)::text AS customer_balance`;
-          columns = `${baseColumns}, ${balanceSql}`;
+          const canReadFinanceLedger = grant.kind === "all" && (identity.role === "ADMIN" || (identity.role as string) === "FINANCE");
+          const financeExtraSql = canReadFinanceLedger
+            ? ` + COALESCE((SELECT SUM(op.net_receivable) FROM naijue_erp.finance_opening_party op WHERE op.party_kind = 'CUSTOMER' AND op.party_id = r.id), 0) + COALESCE((SELECT SUM(CASE d.doc_kind WHEN 'PAYMENT' THEN (d.total_amount + d.discount_amount) WHEN 'RECEIPT' THEN -(d.total_amount + d.discount_amount) WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0)) ELSE 0 END) FROM naijue_erp.finance_document d WHERE d.status = 'APPROVED' AND d.party_kind = 'CUSTOMER' AND d.party_id = r.id AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')), 0)`
+            : "";
+          const balanceSql = `ROUND((COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND ${balanceScope} AND ${balanceNative}), 0)${financeExtraSql})::numeric, 2)::text AS customer_balance`;
+          const hallDefaultSql = `EXISTS (SELECT 1 FROM naijue_erp.hall hh WHERE hh.default_customer_id = r.id) AS is_hall_default_customer`;
+          columns = `${baseColumns}, ${balanceSql}, ${hallDefaultSql}`;
           break;
         }
         case "salesperson":
@@ -331,15 +378,16 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         requireDomain((paymentMethodId === null) === (paymentMethodName === null)
           && (parameters.kind === "paymentAccount" ? paymentMethodId === parameters.paymentMethodId : paymentMethodId === null), "INVALID_DATABASE_VALUE", "Native payment method identity/label mismatch");
         requireDomain(parameters.kind === "customer" ? row.code !== null : row.code === null, "INVALID_DATABASE_VALUE", "Unexpected native reference code shape");
-        let customerExtras: { readonly priceTier?: CustomerPriceTier; readonly creditLimit?: string | null; readonly balance?: string; readonly balanceScoped?: boolean } = {};
+        let customerExtras: { readonly priceTier?: CustomerPriceTier; readonly creditLimit?: string | null; readonly balance?: string; readonly balanceScoped?: boolean; readonly isHallDefaultCustomer?: boolean } = {};
         if (parameters.kind === "customer") {
           const tier = row.price_tier === undefined ? DEFAULT_CUSTOMER_PRICE_TIER : row.price_tier;
           requireDomain(isCustomerPriceTier(tier), "INVALID_DATABASE_VALUE", "Invalid customer price_tier");
           const creditLimit = row.credit_limit === undefined || row.credit_limit === null ? null : price(row.credit_limit);
           const balance = row.customer_balance === undefined ? "0.00" : signedPrice(row.customer_balance);
-          const balanceScoped = grant.kind !== "all" || identity.role === "SALESPERSON";
+          const balanceScoped = grant.kind !== "all" || (identity.role !== "ADMIN" && (identity.role as string) !== "FINANCE");
           const visibleTier = identity.role === "SALESPERSON" ? DEFAULT_CUSTOMER_PRICE_TIER : tier;
-          customerExtras = { priceTier: visibleTier, creditLimit, balance, ...(balanceScoped ? { balanceScoped: true } : {}) };
+          const isHallDefaultCustomer = row.is_hall_default_customer === undefined ? undefined : booleanValue(row.is_hall_default_customer);
+          customerExtras = { priceTier: visibleTier, creditLimit, balance, ...(balanceScoped ? { balanceScoped: true } : {}), ...(isHallDefaultCustomer !== undefined ? { isHallDefaultCustomer } : {}) };
         }
         const hasHallRecommendation = (parameters.kind === "customer" || parameters.kind === "warehouse") && parameters.hallId !== null;
         return Object.freeze({ id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName, ...(hasHallRecommendation ? { isRecommended: booleanValue(row.is_recommended) } : {}), ...customerExtras });
@@ -399,18 +447,32 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
                 WHERE ib.status<>'IMPORTED' AND src.entity_type='BARCODE'
                   AND src.field_provenance->>'native_sku_id'=s.id::text AND src.field_provenance->>'native_barcode'=b.barcode)`})))`;
       let customerTier: CustomerPriceTier | undefined;
+      let includeWholesale = false;
+      const productOrderValues: unknown[] = [];
+      let historyHallScopeSql = "";
       if (parameters.customerId && (parameters.context.kind === "SALES" || parameters.context.kind === "SALES_DRAFT") && identity.role !== "SALESPERSON") {
-        const cRows = (await query("/* current-form:customer-tier */ SELECT price_tier FROM naijue_erp.customer WHERE id = $1::uuid AND enabled LIMIT 1", [parameters.customerId])).rows;
+        const cRows = (await query("/* current-form:customer-tier */ SELECT c.price_tier, EXISTS (SELECT 1 FROM naijue_erp.hall hh WHERE hh.default_customer_id = c.id) AS is_hall_default FROM naijue_erp.customer c WHERE c.id = $1::uuid AND c.enabled LIMIT 1", [parameters.customerId])).rows;
         const rawTier = cRows[0]?.price_tier;
         customerTier = isCustomerPriceTier(rawTier) ? rawTier : DEFAULT_CUSTOMER_PRICE_TIER;
+        if (cRows.length === 1 && cRows[0]?.is_hall_default !== true) {
+          includeWholesale = true;
+          productOrderValues.push(parameters.customerId);
+          if (grant.kind === "halls") {
+            productOrderValues.push(grant.hallIds);
+            historyHallScopeSql = ` AND sh.hall_id = ANY($${1 + productOrderValues.length}::uuid[])`;
+          }
+        }
       }
       const tierColSql = customerTier && customerTier !== "retail_price" ? `, p.${customerTier}::text AS tier_price` : "";
+      const wholesaleColsSql = includeWholesale
+        ? `, p.wholesale5_price::text, p.wholesale6_price::text, p.wholesale7_price::text, p.wholesale8_price::text, p.wholesale9_price::text, p.wholesale10_price::text, (SELECT l.deal_price::text || '|' || to_char(sh.business_date, 'YYYY-MM-DD') FROM naijue_erp.sales_header sh JOIN naijue_erp.sales_line l ON l.sales_id = sh.id AND l.is_current JOIN naijue_erp.sku ls ON ls.id = l.sku_id WHERE sh.customer_id = $2::uuid AND sh.status = 'APPROVED'${historyHallScopeSql} AND ls.product_id = p.id AND l.is_gift IS NOT TRUE AND l.quantity > 0 AND l.deal_price > 0 ORDER BY sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC LIMIT 1) AS last_deal_info`
+        : "";
       return this.page(query, parameters, "FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id=p.category_id", `p.enabled AND
         ${this.runtime27Ordinary ? `${PRODUCT_RETAINED27} AND` : ""}
         ${this.runtime27Ordinary ? 'TRUE' : `NOT EXISTS (SELECT 1 FROM naijue_erp.import_source_row src JOIN naijue_erp.import_batch ib ON ib.id=src.batch_id
           WHERE ib.status<>'IMPORTED' AND src.entity_type='PRODUCT' AND src.field_provenance->>'native_product_id'=p.id::text)`} AND
         (strpos(lower(p.product_code), lower($1::text)) > 0 OR strpos(lower(p.name), lower($1::text)) > 0${codes})`,
-        `p.id, p.product_code, p.name, p.retail_price::text${tierColSql}, p.enabled, p.size_group_id, p.category_id, pc.name AS category_name`, `(lower(p.product_code) = lower($1::text)) DESC, p.product_code COLLATE "C", p.id`, [parameters.search], row => product(row, customerTier));
+        `p.id, p.product_code, p.name, p.retail_price::text, p.minimum_price::text AS minimum_price${tierColSql}${wholesaleColsSql}, p.enabled, p.size_group_id, p.category_id, pc.name AS category_name`, `(lower(p.product_code) = lower($1::text)) DESC, p.product_code COLLATE "C", p.id`, [parameters.search], row => product(row, customerTier, includeWholesale), productOrderValues);
     });
   }
   readProductSkus(actor: ActorContext, input: CurrentFormProductSkuQuery, signal: AbortSignal, includeStandardFit = false): Promise<CurrentFormPage<CurrentFormSku>> {

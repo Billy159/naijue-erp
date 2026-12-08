@@ -16,6 +16,7 @@ export interface SalesRuleFactResolver {
   sku(skuId: EntityId<"sku">): Pick<SkuRow, "id" | "productId" | "enabled"> | undefined;
   productPricing(productId: EntityId<"product">): ProductSalesPricingFacts | undefined;
   assertDocumentReferences(document: SalesDraft | SalesDocument): void;
+  readonly enforceMinimumPriceOnApprove?: boolean;
 }
 export function sameSalesLinePricingFacts(left: SalesLineRow, right: SalesLineRow): boolean {
   return sameSalesLine(left, { ...right, lineNo: left.lineNo });
@@ -33,7 +34,7 @@ export function allocateCurrentSalesDiscount(lines: readonly Pick<SalesLineRow, 
 function validPrice(value: unknown): value is MinorAmount | null {
   return value === null || (typeof value === "bigint" && value >= 0n);
 }
-function checkPricing(line: SalesLineRow, product: ProductSalesPricingFacts, preservedAllocation = false): void {
+function checkPricing(line: SalesLineRow, product: ProductSalesPricingFacts, preservedAllocation = false, enforceMinimumPrice = false): void {
   requireDomain(line.pricingRule === "UNIT_PRICE" || line.pricingRule === "DISCOUNT", "UNKNOWN_PRICING_FACTS", "Pricing intent must be explicit, never reconstructed from a price ratio");
   requireDomain(typeof line.isGift === "boolean" && (line.allocatedDiscount !== null || preservedAllocation), "UNKNOWN_PRICING_FACTS", "Gift and discount allocation facts must be explicit for active new economics");
   requireDomain(typeof line.zeroConfirmed === "boolean", "UNKNOWN_PRICING_FACTS", "Zero confirmation must be explicit, never inferred from an old zero amount");
@@ -50,11 +51,13 @@ function checkPricing(line: SalesLineRow, product: ProductSalesPricingFacts, pre
   requireDomain(!line.isGift || line.dealPrice === 0n, "INVALID_GIFT_PRICE", "Gift unit price must be zero");
   if (!line.isGift) {
     requireDomain(line.dealPrice !== 0n || line.zeroConfirmed === true, "ZERO_PRICE_NOT_CONFIRMED", "An ordinary zero-price line needs explicit confirmation");
-    requireDomain(product.minimumPrice === null || line.dealPrice >= product.minimumPrice, "BELOW_MINIMUM_PRICE", "Zero confirmation does not bypass the product minimum price");
+    if (enforceMinimumPrice && line.quantity > 0n) {
+      requireDomain(product.minimumPrice === null || line.dealPrice >= product.minimumPrice, "BELOW_MINIMUM_PRICE", "Zero confirmation does not bypass the product minimum price");
+    }
   }
 }
 
-function checkRetainedPricing(line: SalesLineRow, product: ProductSalesPricingFacts): void {
+function checkRetainedPricing(line: SalesLineRow, product: ProductSalesPricingFacts, enforceMinimumPrice = false): void {
   requireDomain(line.dealPrice >= 0n && validPrice(line.referencePrice), "INVALID_PRICE", "Retained monetary facts must remain exact and nonnegative");
   if (line.pricingRule === "UNIT_PRICE") requireDomain(line.discountTenths === null, "INVALID_LINE_DISCOUNT", "Direct unit price cannot carry an entered discount");
   if (line.discountTenths !== null) requireDomain(Number.isInteger(line.discountTenths) && line.discountTenths >= 0 && line.discountTenths <= 100,
@@ -63,7 +66,7 @@ function checkRetainedPricing(line: SalesLineRow, product: ProductSalesPricingFa
     requireDomain(discountUnitPrice(line.referencePrice, line.discountTenths) === line.dealPrice, "DISCOUNT_PRICE_MISMATCH", "Known retained discount facts must agree");
   requireDomain(line.isGift !== true || line.dealPrice === 0n, "INVALID_GIFT_PRICE", "Known gift unit price must be zero");
   if (line.isGift === false && line.zeroConfirmed === false) requireDomain(line.dealPrice !== 0n, "ZERO_PRICE_NOT_CONFIRMED", "Known ordinary zero-price intent still needs confirmation");
-  if (line.isGift !== true) requireDomain(product.minimumPrice === null || line.dealPrice >= product.minimumPrice,
+  if (enforceMinimumPrice && line.isGift !== true && line.quantity > 0n) requireDomain(product.minimumPrice === null || line.dealPrice >= product.minimumPrice,
     "BELOW_MINIMUM_PRICE", "Retained approval does not invent a gift exception to the current minimum");
 }
 
@@ -93,7 +96,7 @@ export function preservesHistoricalSignedSale(previous: SalesDocument | undefine
 export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver): SalesBusinessRules {
   requireDomain(facts && typeof facts.sku === "function" && typeof facts.productPricing === "function"
     && typeof facts.assertDocumentReferences === "function", "MISSING_SALES_FACT_PROVIDER", "Explicit trusted catalogue/reference providers are required");
-  function assertEconomics(document: SalesDraft | SalesDocument, retained = false, historicalSigned = false, previous?: SalesDocument, draftIncomplete = false): void {
+  function assertEconomics(document: SalesDraft | SalesDocument, retained = false, historicalSigned = false, previous?: SalesDocument, draftIncomplete = false, enforceMinimumPrice = false): void {
     const lines = document.lines.filter(line => line.isCurrent);
     facts.assertDocumentReferences({ ...document, lines });
     requireDomain(lines.length > 0, "INVALID_LINES", "At least one actual sales line is required");
@@ -114,7 +117,7 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
         products.set(sku.productId, product);
       }
       const unchanged = previous?.lines.some(old => old.isCurrent && sameSalesLinePricingFacts(old, line));
-      if (retained || unchanged || draftIncomplete && (line.pricingRule===null || line.isGift===null || line.zeroConfirmed===null)) checkRetainedPricing(line, product); else checkPricing(line, product, historicalSigned && previous?.lines.some(old=>old.id===line.id && old.allocatedDiscount===line.allocatedDiscount));
+      if (retained || unchanged || draftIncomplete && (line.pricingRule===null || line.isGift===null || line.zeroConfirmed===null)) checkRetainedPricing(line, product, enforceMinimumPrice); else checkPricing(line, product, historicalSigned && previous?.lines.some(old=>old.id===line.id && old.allocatedDiscount===line.allocatedDiscount), enforceMinimumPrice);
       requireDomain(line.lineAmount === multiplyMoney(line.dealPrice, line.quantity), "LINE_AMOUNT_MISMATCH", "Line amount is signed gross quantity times discounted unit price");
     }
     const gross = minorAmount(lines.reduce((sum, line) => sum + line.lineAmount, 0n).toString());
@@ -143,7 +146,7 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
     assertReferencesAndEconomics(document, tx, retained, stockBasis) {
       const priorApproved = retained ? retainedSalesApprovalSnapshot(retained, document, tx) : undefined;
       const historicalSigned=isHistoricalSignedSale(document,stockBasis,tx);
-      assertEconomics(document, retained !== undefined || historicalSigned, historicalSigned, priorApproved);
+      assertEconomics(document, retained !== undefined || historicalSigned, historicalSigned, priorApproved, false, facts.enforceMinimumPriceOnApprove !== false);
     }
   };
 }

@@ -54,7 +54,8 @@ test('CURRENT browser proposals: exact bigint counts, count-page consistency, un
 test('CURRENT browser proposals: product zero distinct from unknown, no invented minima', async () => {
  assert.equal((await setup(page([product])).reader.readProducts(productQuery, signal())).items[0]!.retailPrice, null);
  assert.equal((await setup(page([{ ...product, retailPrice: '0.00' }])).reader.readProducts(productQuery, signal())).items[0]!.retailPrice, '0.00');
- for (const change of [{ retailPrice: 0 }, { retailPrice: '1.234' }, { minimumPriceAvailability: 'AVAILABLE' }, { minimumPrice: '0.00' }])
+ assert.equal((await setup(page([{ ...product, minimumPrice: '10.00' }])).reader.readProducts(productQuery, signal())).items[0]!.minimumPrice, '10.00');
+ for (const change of [{ retailPrice: 0 }, { retailPrice: '1.234' }, { minimumPriceAvailability: 'AVAILABLE' }, { minimumPrice: '1.234' }])
   await assert.rejects(() => setup(page([{ ...product, ...change }])).reader.readProducts(productQuery, signal()), { kind: 'malformed-response' });
 });
 test('CURRENT browser proposals: SKU page binds product and batch binds exact order/set', async () => {
@@ -92,7 +93,7 @@ test('customer recommendation opt-in accepts legacy pages and only proven boolea
  const query={...reference,kind:'customer' as const,hallId:hall};
  const customer={...item,id:uuid(12),name:'真实默认客户',code:'C12',hallId:null,hallName:null};
  for(const payload of [page([customer]),page([{...customer,isRecommended:true}],{recommendationAvailability:'AVAILABLE'})]){
-  const f=setup(payload),result=await f.reader.readSalesReferences(query,signal());assert.equal(new Headers(f.requests[0]!.init.headers).get('x-naijue-current-form-recommendation'),'customer-v2');
+  const f=setup(payload),result=await f.reader.readSalesReferences(query,signal());assert.equal(new Headers(f.requests[0]!.init.headers).get('x-naijue-current-form-recommendation'),'customer-v3');
   assert.equal(result.items[0]!.isRecommended,'recommendationAvailability'in payload?true:undefined);
  }
  for(const payload of [page([{...customer,isRecommended:true}]),page([{...customer,isRecommended:true}],{recommendationAvailability:'UNAVAILABLE'}),page([{...customer,isRecommended:'true'}],{recommendationAvailability:'AVAILABLE'}),page([customer],{recommendationAvailability:'GUESS'})])await assert.rejects(setup(payload).reader.readSalesReferences(query,signal()));
@@ -108,7 +109,7 @@ test('warehouse-v1 negotiates genuine default hints while preserving bounded que
  assert.deepEqual(JSON.parse(f.requests[0]!.init.body as string),query);
  const legacy=setup(page([{...item,id:uuid(80)}]));assert.equal((await legacy.reader.readSalesReferences(query,signal())).recommendationAvailability,undefined);
  const customer=setup(page([{...item,id:uuid(81),hallId:null,hallName:null,code:'KH',isRecommended:true}],{recommendationAvailability:'AVAILABLE'}));
- await customer.reader.readSalesReferences({...reference,kind:'customer',hallId:hall},signal());assert.equal(new Headers(customer.requests[0]!.init.headers).get('x-naijue-current-form-recommendation'),'customer-v2');
+ await customer.reader.readSalesReferences({...reference,kind:'customer',hallId:hall},signal());assert.equal(new Headers(customer.requests[0]!.init.headers).get('x-naijue-current-form-recommendation'),'customer-v3');
  const paged=setup(page([{...warehouse,isRecommended:false}],{page:2,exactTotal:'21',recommendationAvailability:'AVAILABLE'}));assert.equal((await paged.reader.readSalesReferences({...query,page:2},signal())).items[0]!.isRecommended,false);
 });
 test('warehouse-v1 rejects wrong-hall, invalid/missing/ambiguous hints and preserves denied access',async()=>{
