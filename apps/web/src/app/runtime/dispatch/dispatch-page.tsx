@@ -1423,6 +1423,7 @@ export function DispatchReferencePage(p: {
                   ))}
 
                   {skuMatrix && !skuLoading && !skuError && (() => {
+                    const queriedSet = new Set(skuMatrixQueriedIds);
                     const liveProdSet = new Set(skuMatrix.products.map(pr => pr.productId));
                     const liveSkuSet = new Set<string>();
                     for (const pr of skuMatrix.products) {
@@ -1430,10 +1431,11 @@ export function DispatchReferencePage(p: {
                         for (const sz of row.sizes) liveSkuSet.add(sz.skuId);
                       }
                     }
-                    const missingIds = activeCartEntry.productIds.filter(pid => !liveProdSet.has(pid));
+                    // 仅针对当前矩阵已查询过的款号判定失效，避免把其他标签页并发新增的款误判为停用
+                    const missingIds = activeCartEntry.productIds.filter(pid => queriedSet.has(pid) && !liveProdSet.has(pid));
                     let staleSkuCount = 0;
                     for (const pid of activeCartEntry.productIds) {
-                      if (!liveProdSet.has(pid)) continue;
+                      if (!queriedSet.has(pid) || !liveProdSet.has(pid)) continue;
                       const sm = activeCartEntry.qtyByProduct[pid];
                       if (!sm) continue;
                       for (const [sid, qty] of Object.entries(sm)) {

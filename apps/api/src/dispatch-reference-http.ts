@@ -271,6 +271,8 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         if (fromWarehouseId === toWarehouseId) {
           throw new DispatchReferenceError("SAME_WAREHOUSE", "调出仓库与调入仓库不能相同", 422);
         }
+        // 调拨单草稿（SAVE）本身不扣减库存（真正加锁扣减在 APPROVE 审核阶段由 transfer-service 执行）；
+        // 此处仅做提交前实时余量提示拦截，避免配货车长时间未刷新导致草稿明显超填
         if (!hasExistingReceipt && store.getWarehouseSkuStocks) {
           const liveStocks = await store.getWarehouseSkuStocks(fromWarehouseId, lines.map(l => l.skuId));
           const qtyBySku = new Map<string, number>();

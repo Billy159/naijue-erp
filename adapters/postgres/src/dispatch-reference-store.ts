@@ -184,7 +184,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [lockKey]);
       const res = await client.query(
         `SELECT target_id FROM naijue_erp.operation_receipt
-         WHERE actor_account_id = $1::uuid AND request_key = $2
+         WHERE actor_account_id = $1::uuid AND request_key = $2 AND target_type = 'TRANSFER'
          LIMIT 1`,
         [actorAccountId, key],
       );
