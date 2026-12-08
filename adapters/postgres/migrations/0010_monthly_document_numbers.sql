@@ -22,6 +22,7 @@ ALTER TABLE naijue_erp.runtime_document_number_allocation
 
 CREATE OR REPLACE FUNCTION naijue_erp.next_monthly_document_number(p_kind text, p_business_date date) RETURNS text
     LANGUAGE plpgsql
+    SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
     AS $$
 DECLARE
@@ -35,6 +36,9 @@ DECLARE
     candidate text;
     taken boolean;
 BEGIN
+    IF NOT naijue_erp.standard_business_ready() THEN
+        RAISE EXCEPTION 'Standard published runtime is not ready' USING ERRCODE = '42501';
+    END IF;
     IF p_kind = 'SALES' THEN
         prefix := 'SA';
     ELSIF p_kind = 'TRANSFER' THEN
@@ -63,29 +67,29 @@ BEGIN
 
     IF p_kind = 'SALES' THEN
         SELECT GREATEST(
-            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.sales_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806), 0),
-            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'SALES' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806), 0)
+            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.sales_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0),
+            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'SALES' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0)
         ) INTO seeded_seq;
     ELSIF p_kind = 'TRANSFER' THEN
         SELECT GREATEST(
-            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.transfer_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806), 0),
-            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'TRANSFER' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806), 0)
+            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.transfer_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0),
+            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'TRANSFER' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0)
         ) INTO seeded_seq;
     ELSIF p_kind = 'PURCHASE' THEN
         SELECT GREATEST(
-            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.purchase_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806), 0),
-            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'PURCHASE' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806), 0)
+            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.purchase_header WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0),
+            COALESCE((SELECT MAX(substring(number FROM pattern)::bigint) FROM naijue_erp.runtime_document_number_allocation WHERE document_kind = 'PURCHASE' AND number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807), 0)
         ) INTO seeded_seq;
     ELSIF p_kind = 'STOCKTAKE' THEN
         SELECT COALESCE(MAX(substring(number FROM pattern)::bigint), 0)
           INTO seeded_seq
           FROM naijue_erp.stocktake_header
-         WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806;
+         WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807;
     ELSE
         SELECT COALESCE(MAX(substring(number FROM pattern)::bigint), 0)
           INTO seeded_seq
           FROM naijue_erp.replenishment_order
-         WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775806;
+         WHERE number ~ pattern AND substring(number FROM pattern)::numeric <= 9223372036854775807;
     END IF;
 
     IF NOT counter_exists THEN
@@ -98,10 +102,9 @@ BEGIN
 
     LOOP
         IF current_seq >= 9223372036854775807 THEN
-            current_seq := 1;
-        ELSE
-            current_seq := current_seq + 1;
+            RAISE EXCEPTION 'Monthly document number sequence exhausted for % %', p_kind, ym USING ERRCODE = '23514';
         END IF;
+        current_seq := current_seq + 1;
         candidate := prefix || '-' || ym || '-' || lpad(current_seq::text, greatest(4, length(current_seq::text)), '0');
 
         IF p_kind = 'SALES' THEN
