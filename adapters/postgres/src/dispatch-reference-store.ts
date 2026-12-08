@@ -534,7 +534,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        FROM retail_halls rh
        LEFT JOIN st_stock ss ON ss.hall_id = rh.id
        LEFT JOIN st_sales sl ON sl.hall_id = rh.id
-       WHERE COALESCE(sl.sold, 0) <> 0 OR COALESCE(ss.qty, 0) <> 0
+       WHERE COALESCE(sl.sold, 0) <> 0 OR COALESCE(ss.qty, 0) <> 0 OR COALESCE(sl.net_amt, 0) <> 0
        ORDER BY COALESCE(sl.sold, 0) DESC, COALESCE(ss.qty, 0) DESC, rh.name ASC`,
       [src.hallId, productId, days],
     );
@@ -543,7 +543,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     let totalAmt = 0;
     let totalStock = 0;
     let soldHalls = 0;
-    const stores = hRes.rows.map(r => {
+    const stores: DispatchProductHallsDto["stores"][number][] = [];
+    for (const r of hRes.rows) {
       const sold = num(r.sold);
       const stock = num(r.stock);
       const amt = num(r.net_amt);
@@ -551,15 +552,17 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       totalAmt += amt;
       totalStock += stock;
       if (sold > 0) soldHalls++;
-      return {
-        hallId: String(r.hall_id),
-        hallName: String(r.hall_name),
-        defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null,
-        sold,
-        stock,
-        avgPrice: nullableNum(r.avg_price),
-      };
-    });
+      if (sold !== 0 || stock !== 0) {
+        stores.push({
+          hallId: String(r.hall_id),
+          hallName: String(r.hall_name),
+          defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null,
+          sold,
+          stock,
+          avgPrice: nullableNum(r.avg_price),
+        });
+      }
+    }
 
     return {
       productId: String(p.id),

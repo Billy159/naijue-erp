@@ -175,8 +175,23 @@ export function DispatchReferencePage(p: {
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [drawerSort, setDrawerSort] = useState<'sold' | 'stock' | 'price'>('sold');
 
-  // 持久化配货车
-  useEffect(() => { saveCart(p.accountId, cart); }, [p.accountId, cart]);
+  // 按门店粒度读取最新 localStorage 后合并落盘，避免跨标签页编辑 B 店覆盖 A 店已写入的 pendingTransfer
+  const mutateCartHall = (targetHallId: string, updater: (cur: CartStoreEntry | undefined) => CartStoreEntry | null | undefined) => {
+    const disk = loadCart(p.accountId);
+    const cur = disk[targetHallId];
+    const updated = updater(cur);
+    if (updated === cur) {
+      cartRef.current = disk;
+      setCart(disk);
+      return;
+    }
+    const next: Record<string, CartStoreEntry> = { ...disk };
+    if (!updated) delete next[targetHallId];
+    else next[targetHallId] = updated;
+    cartRef.current = next;
+    saveCart(p.accountId, next);
+    setCart(next);
+  };
 
   // 跨标签页同步配货车与待回执锁，防止同一账号双标签页重复建单
   useEffect(() => {
@@ -322,7 +337,8 @@ export function DispatchReferencePage(p: {
         if (signal.aborted) return;
         setSkuMatrix(res);
         setSkuLoading(false);
-        // 同步清理已停用或超过当前总仓库存的旧配货数量（存在未确认回执的待重试提交时不改写）
+        // 同步清理已停用或超过当前总仓库存的旧配货数量（仅清理本次查询覆盖到的款号，不误删并发新增款）
+        const queriedSet = new Set(productIds);
         const validStockByProd = new Map<string, Map<string, number>>();
         for (const prod of res.products) {
           const sm = new Map<string, number>();
@@ -331,17 +347,19 @@ export function DispatchReferencePage(p: {
           }
           validStockByProd.set(prod.productId, sm);
         }
-        setCart(prev => {
-          const cur = prev[activeCartHallId];
-          if (!cur || cur.pendingTransfer) return prev;
+        mutateCartHall(activeCartHallId, cur => {
+          if (!cur || cur.pendingTransfer) return cur;
           let changed = false;
-          // 自动移除已停用/已删除/全部 SKU 停用的失效商品，防止卡在配货车无法单款删除
-          const nextProductIds = cur.productIds.filter(pid => validStockByProd.has(pid));
+          const nextProductIds = cur.productIds.filter(pid => !queriedSet.has(pid) || validStockByProd.has(pid));
           if (nextProductIds.length !== cur.productIds.length) changed = true;
           const nextQtyByProduct: Record<string, Record<string, number>> = {};
           for (const pid of nextProductIds) {
             const curMap = cur.qtyByProduct[pid];
             if (!curMap) continue;
+            if (!queriedSet.has(pid)) {
+              nextQtyByProduct[pid] = curMap;
+              continue;
+            }
             const liveMap = validStockByProd.get(pid);
             const cleaned: Record<string, number> = {};
             for (const [sid, qty] of Object.entries(curMap)) {
@@ -354,12 +372,9 @@ export function DispatchReferencePage(p: {
             if (Object.keys(cleaned).length > 0) nextQtyByProduct[pid] = cleaned;
             else if (Object.keys(curMap).length > 0) changed = true;
           }
-          if (!changed) return prev;
-          const next: Record<string, CartStoreEntry> = { ...prev };
-          if (nextProductIds.length === 0) delete next[activeCartHallId];
-          else next[activeCartHallId] = { ...cur, productIds: nextProductIds, qtyByProduct: nextQtyByProduct };
-          cartRef.current = next;
-          return next;
+          if (!changed) return cur;
+          if (nextProductIds.length === 0) return null;
+          return { ...cur, productIds: nextProductIds, qtyByProduct: nextQtyByProduct };
         });
       },
       err => {
@@ -377,104 +392,91 @@ export function DispatchReferencePage(p: {
     Boolean(cart[targetHallId]?.productIds.includes(productId));
 
   const toggleCartProduct = (targetHallId: string, targetHallName: string, productId: string, productCode: string) => {
-    if (cart[targetHallId]?.pendingTransfer) {
-      p.notify(`「${targetHallName}」存在未收到回执的调拨单提交，请先打开配货车重试或放弃原提交`);
-      return;
-    }
-    setCart(prev => {
-      const cur = prev[targetHallId];
-      if (cur?.pendingTransfer) return prev;
+    let notice = '';
+    mutateCartHall(targetHallId, cur => {
+      if (cur?.pendingTransfer) {
+        notice = `「${targetHallName}」存在未收到回执的调拨单提交，请先打开配货车重试或放弃原提交`;
+        return cur;
+      }
       if (cur?.productIds.includes(productId)) {
         const nextIds = cur.productIds.filter(id => id !== productId);
         const nextQty = { ...cur.qtyByProduct };
         delete nextQty[productId];
-        const next = { ...prev };
-        if (nextIds.length === 0) delete next[targetHallId];
-        else next[targetHallId] = { ...cur, productIds: nextIds, qtyByProduct: nextQty };
-        p.notify(`已从「${targetHallName}」配货车移除 ${productCode}`);
-        return next;
+        notice = `已从「${targetHallName}」配货车移除 ${productCode}`;
+        if (nextIds.length === 0) return null;
+        return { ...cur, productIds: nextIds, qtyByProduct: nextQty };
       }
       if ((cur?.productIds.length ?? 0) >= MAX_CART_PRODUCTS_PER_STORE) {
-        p.notify(`单家门店配货车最多添加 ${MAX_CART_PRODUCTS_PER_STORE} 款，请先生成调拨单后再继续添加`);
-        return prev;
+        notice = `单家门店配货车最多添加 ${MAX_CART_PRODUCTS_PER_STORE} 款，请先生成调拨单后再继续添加`;
+        return cur;
       }
-      const nextIds = [...(cur?.productIds ?? []), productId];
-      p.notify(`已加入「${targetHallName}」配货车（${productCode}）`);
+      notice = `已加入「${targetHallName}」配货车（${productCode}）`;
       return {
-        ...prev,
-        [targetHallId]: {
-          hallName: targetHallName,
-          productIds: nextIds,
-          qtyByProduct: cur?.qtyByProduct ?? {},
-        },
+        hallName: targetHallName,
+        productIds: [...(cur?.productIds ?? []), productId],
+        qtyByProduct: cur?.qtyByProduct ?? {},
       };
     });
+    if (notice) p.notify(notice);
   };
 
   const removeStoreFromCart = (targetHallId: string) => {
-    if (cart[targetHallId]?.pendingTransfer) {
-      p.notify('该店存在未收到回执的调拨单提交，请先点击「放弃原提交」再移除门店');
-      return;
-    }
-    const name = cart[targetHallId]?.hallName ?? '';
-    setCart(prev => {
-      const next = { ...prev };
-      delete next[targetHallId];
-      return next;
+    let notice = '';
+    mutateCartHall(targetHallId, cur => {
+      if (!cur) return cur;
+      if (cur.pendingTransfer) {
+        notice = '该店存在未收到回执的调拨单提交，请先点击「放弃原提交」再移除门店';
+        return cur;
+      }
+      notice = `已移除「${cur.hallName}」整组配货`;
+      return null;
     });
-    p.notify(`已移除「${name}」整组配货`);
+    if (notice) p.notify(notice);
   };
 
   const removeProductFromCart = (targetHallId: string, productId: string) => {
-    if (cart[targetHallId]?.pendingTransfer) return;
-    setCart(prev => {
-      const cur = prev[targetHallId];
-      if (!cur || cur.pendingTransfer) return prev;
+    mutateCartHall(targetHallId, cur => {
+      if (!cur || cur.pendingTransfer) return cur;
       const nextIds = cur.productIds.filter(id => id !== productId);
       const nextQty = { ...cur.qtyByProduct };
       delete nextQty[productId];
-      const next = { ...prev };
-      if (nextIds.length === 0) delete next[targetHallId];
-      else next[targetHallId] = { ...cur, productIds: nextIds, qtyByProduct: nextQty };
-      return next;
+      if (nextIds.length === 0) return null;
+      return { ...cur, productIds: nextIds, qtyByProduct: nextQty };
     });
   };
 
   const setSkuQty = (targetHallId: string, productId: string, skuId: string, raw: string, maxWh: number) => {
-    if (cart[targetHallId]?.pendingTransfer) return;
     const trimmed = raw.trim();
     if (trimmed !== '' && !/^\d+$/.test(trimmed)) return;
     const n = trimmed === '' ? 0 : Math.min(maxWh, MAX_SKU_QTY, Math.max(0, Number.parseInt(trimmed, 10) || 0));
-    setCart(prev => {
-      const cur = prev[targetHallId];
-      if (!cur || cur.pendingTransfer || !cur.productIds.includes(productId)) return prev;
+    mutateCartHall(targetHallId, cur => {
+      if (!cur || cur.pendingTransfer || !cur.productIds.includes(productId)) return cur;
       const nextProdMap = { ...(cur.qtyByProduct[productId] ?? {}) };
       if (n <= 0) delete nextProdMap[skuId];
       else nextProdMap[skuId] = n;
       const nextQty = { ...cur.qtyByProduct };
       if (Object.keys(nextProdMap).length === 0) delete nextQty[productId];
       else nextQty[productId] = nextProdMap;
-      return { ...prev, [targetHallId]: { ...cur, qtyByProduct: nextQty } };
+      return { ...cur, qtyByProduct: nextQty };
     });
   };
 
   const clearCart = () => {
-    if (cartHalls.some(hid => Boolean(cart[hid]?.pendingTransfer))) {
+    const disk = loadCart(p.accountId);
+    if (Object.values(disk).some(entry => Boolean(entry.pendingTransfer))) {
+      cartRef.current = disk;
+      setCart(disk);
       p.notify('配货车内存在未收到回执的调拨单提交，请先重试或放弃原提交后再清空');
       return;
     }
+    cartRef.current = {};
+    saveCart(p.accountId, {});
     setCart({});
     p.notify('已清空配货车');
   };
 
   const discardPendingTransfer = (targetHallId: string) => {
-    setCart(prev => {
-      const cur = prev[targetHallId];
-      if (!cur) return prev;
-      const next: DispatchCartState = { ...prev, [targetHallId]: { ...cur, pendingTransfer: null } };
-      saveCart(p.accountId, next);
-      return next;
-    });
+    mutateCartHall(targetHallId, cur => (cur ? { ...cur, pendingTransfer: null } : cur));
     p.notify('已清除原提交锁，可重新核对数量后提交');
   };
 
@@ -597,14 +599,19 @@ export function DispatchReferencePage(p: {
       p.onWritingChange?.(false);
       setSubmittingHall(null);
       if (err instanceof DispatchReferenceHttpError && (err.status === 400 || err.status === 404 || err.status === 422)) {
-        // 明确的参数或业务校验失败，服务端未入库，自动释放待回执锁方便直接修正
-        setCart(prev => {
-          const cur = prev[targetHallId];
-          if (!cur) return prev;
-          const next: DispatchCartState = { ...prev, [targetHallId]: { ...cur, pendingTransfer: null } };
-          cartRef.current = next;
-          saveCart(p.accountId, next);
-          return next;
+        // 明确的参数或业务校验失败，仅释放与本次 requestKey 匹配的待回执锁，防止迟到失败响应误清同店新提交
+        await runWithCartLock(targetHallId, () => {
+          const latestCart = loadCart(p.accountId);
+          const cur = latestCart[targetHallId];
+          if (cur?.pendingTransfer?.requestKey === requestKey) {
+            const next: DispatchCartState = { ...latestCart, [targetHallId]: { ...cur, pendingTransfer: null } };
+            cartRef.current = next;
+            saveCart(p.accountId, next);
+            setCart(next);
+          } else {
+            cartRef.current = latestCart;
+            setCart(latestCart);
+          }
         });
       }
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
