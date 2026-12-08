@@ -43,7 +43,8 @@ interface EditorState {
   readonly creatorName: string | null;
   readonly docKind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME';
   readonly businessDate: string;
-  readonly scopeValue: string; // 'HQ' | 'WAREHOUSE' | 'HALL:<id>'
+  readonly scopeValue: string; // '' | 'HQ' | 'WAREHOUSE' | 'HALL:<id>'
+  readonly scopeAutoInferred: boolean;
   readonly unpaidCredit: boolean;
   readonly partyKey: string; // '' | 'SUPPLIER:<id>' | 'CUSTOMER:<id>'
   readonly discountAmount: string;
@@ -112,6 +113,7 @@ function makeBlankEditor(kind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME
     docKind: kind,
     businessDate: todayIso(),
     scopeValue: '',
+    scopeAutoInferred: false,
     unpaidCredit: false,
     partyKey: '',
     discountAmount: '',
@@ -141,6 +143,7 @@ function detailToEditor(d: FinanceDocumentDetail): EditorState {
     docKind: kind,
     businessDate: d.businessDate,
     scopeValue,
+    scopeAutoInferred: false,
     unpaidCredit: kind === 'EXPENSE' && d.settlements.length === 0 && !!d.partyId,
     partyKey: d.partyKind && d.partyId ? `${d.partyKind}:${d.partyId}` : '',
     discountAmount: Number(d.discountAmount) > 0 ? d.discountAmount : '',
@@ -846,7 +849,7 @@ export function FinanceBookkeepingPage(props: {
                     className="fin-select"
                     disabled={editor.scopeValue === 'HQ'}
                     value={editor.scopeValue === 'HQ' ? '' : editor.scopeValue}
-                    onChange={e => setEditor({ ...editor, scopeValue: e.target.value })}
+                    onChange={e => setEditor({ ...editor, scopeValue: e.target.value, scopeAutoInferred: false })}
                   >
                     <option value="">{editor.scopeValue === 'HQ' ? '已勾选总部公摊' : '请选择具体门店或总仓'}</option>
                     <optgroup label="营业厅 / 门店">
@@ -860,7 +863,7 @@ export function FinanceBookkeepingPage(props: {
                     <input
                       type="checkbox"
                       checked={editor.scopeValue === 'HQ'}
-                      onChange={e => setEditor({ ...editor, scopeValue: e.target.checked ? 'HQ' : '' })}
+                      onChange={e => setEditor({ ...editor, scopeValue: e.target.checked ? 'HQ' : '', scopeAutoInferred: false })}
                     />
                     总部公摊
                   </label>
@@ -1057,12 +1060,22 @@ export function FinanceBookkeepingPage(props: {
                               const nextAccId = e.target.value;
                               setEditor(prev => {
                                 if (!prev) return prev;
-                                const inferredScope = prev.docKind === 'EXPENSE' && !prev.scopeValue
-                                  ? inferHallScopeFromAccount(nextAccId, refs)
-                                  : null;
+                                let nextScope = prev.scopeValue;
+                                let nextAuto = prev.scopeAutoInferred;
+                                if (prev.docKind === 'EXPENSE' && (!prev.scopeValue || prev.scopeAutoInferred)) {
+                                  const inferredScope = inferHallScopeFromAccount(nextAccId, refs);
+                                  if (inferredScope) {
+                                    nextScope = inferredScope;
+                                    nextAuto = true;
+                                  } else if (prev.scopeAutoInferred) {
+                                    nextScope = '';
+                                    nextAuto = false;
+                                  }
+                                }
                                 return {
                                   ...prev,
-                                  scopeValue: inferredScope ?? prev.scopeValue,
+                                  scopeValue: nextScope,
+                                  scopeAutoInferred: nextAuto,
                                   settlements: prev.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: nextAccId } : x),
                                 };
                               });

@@ -423,6 +423,7 @@ export interface ProfitReportRow {
   readonly grossProfit: string;
   readonly grossMarginPct: string | null;
   readonly operatingExpense: string;
+  readonly expenseLines: number;
   readonly netContribution: string;
   readonly netMarginPct: string | null;
   readonly missingCostLines: number;

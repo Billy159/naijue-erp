@@ -466,16 +466,36 @@ test("finance query reader: profit report excludes non-operating expenses and re
             return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
           }
           if (sql.includes("FROM naijue_erp.hall")) {
-            return { rows: [{ id: ID_HALL, name: "大西洋银泰ST", enabled: true }] };
+            return {
+              rows: [
+                { id: ID_HALL, name: "大西洋银泰ST", enabled: true },
+                { id: "00000000-0000-4000-8000-000000000099", name: "退换抵消店", enabled: true },
+              ],
+            };
           }
           if (sql.includes("FROM naijue_erp.sales_header h")) {
-            return { rows: [{ hall_id: ID_HALL, net_sales: "1000.00" }] };
+            return {
+              rows: [
+                { hall_id: ID_HALL, net_sales: "1000.00" },
+                { hall_id: "00000000-0000-4000-8000-000000000099", net_sales: "0.00" },
+              ],
+            };
           }
           if (sql.includes("FROM naijue_erp.sales_line sl")) {
-            return { rows: [{ hall_id: ID_HALL, ref_cost: "400.00", total_lines: 10, priced_lines: 8, missing_lines: 2 }] };
+            return {
+              rows: [
+                { hall_id: ID_HALL, ref_cost: "400.00", total_lines: 10, priced_lines: 8, missing_lines: 2 },
+                { hall_id: "00000000-0000-4000-8000-000000000099", ref_cost: "0.00", total_lines: 2, priced_lines: 0, missing_lines: 2 },
+              ],
+            };
           }
           if (sql.includes("AS expense_total")) {
-            return { rows: [{ scope_kind: "HALL", hall_id: ID_HALL, expense_total: "250.00" }] };
+            return {
+              rows: [
+                { scope_kind: "HALL", hall_id: ID_HALL, expense_total: "250.00", expense_lines: 2 },
+                { scope_kind: "HALL", hall_id: "00000000-0000-4000-8000-000000000099", expense_total: "0.00", expense_lines: 2 },
+              ],
+            };
           }
           if (sql.includes("AS other_income_total")) {
             return { rows: [{ other_income_total: "50.00" }] };
@@ -494,11 +514,15 @@ test("finance query reader: profit report excludes non-operating expenses and re
     new AbortController().signal,
   );
 
-  assert.equal(report.rows.length, 1);
+  assert.equal(report.rows.length, 2);
   assert.equal(report.rows[0]!.unitName, "大西洋银泰ST");
   assert.equal(report.rows[0]!.netContribution, "350.00");
   assert.equal(report.rows[0]!.netMarginPct, "35.0%");
   assert.equal(report.rows[0]!.missingCostLines, 2);
+  assert.equal(report.rows[0]!.expenseLines, 2);
+  assert.equal(report.rows[1]!.unitName, "退换抵消店");
+  assert.equal(report.rows[1]!.missingCostLines, 2);
+  assert.equal(report.rows[1]!.expenseLines, 2);
   assert.equal(report.summary.netProfit, "400.00");
   assert.equal(report.summary.netMarginPct, "40.0%");
 

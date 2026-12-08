@@ -282,7 +282,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
                 {report.rows.map(row => {
                   const contrib = Number(row.netContribution);
                   const exp = Number(row.operatingExpense);
-                  const hasSalesNoExpense = row.scopeKind === 'HALL' && Number(row.netSales) > 0 && exp === 0;
+                  const hasSalesNoExpense = row.scopeKind === 'HALL' && Number(row.netSales) > 0 && row.expenseLines === 0;
                   return (
                     <tr key={row.unitKey} className={drillUnitKey === row.unitKey ? 'fin-selected-row' : ''}>
                       <td>
@@ -301,7 +301,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
                       <td className="fin-num">{Number(row.netSales) !== 0 || Number(row.grossProfit) !== 0 ? `¥${formatMoney(row.grossProfit)}` : <span className="fin-muted">—</span>}</td>
                       <td className="fin-num">{row.grossMarginPct ?? <span className="fin-muted">—</span>}</td>
                       <td className="fin-num">
-                        {exp !== 0 ? (
+                        {exp !== 0 || row.expenseLines > 0 ? (
                           <button type="button" className="fin-link-btn" onClick={() => setDrillUnitKey(row.unitKey)}>¥{formatMoney(row.operatingExpense)}</button>
                         ) : <span className="fin-muted">—</span>}
                       </td>

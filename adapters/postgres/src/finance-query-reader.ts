@@ -1167,7 +1167,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           GROUP BY h.hall_id
         `, [q.dateFrom, q.dateTo]);
       const expenseRes = await query(`
-          SELECT d.scope_kind, d.hall_id, COALESCE(SUM(l.amount), 0)::text AS expense_total
+          SELECT d.scope_kind, d.hall_id,
+                 COALESCE(SUM(l.amount), 0)::text AS expense_total,
+                 COUNT(*)::int AS expense_lines
           FROM naijue_erp.finance_document_line l
           JOIN naijue_erp.finance_document d ON d.id = l.document_id
           JOIN naijue_erp.finance_category c ON c.id = l.category_id
@@ -1197,6 +1199,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         netSales: bigint;
         refCost: bigint;
         operatingExpense: bigint;
+        expenseLines: number;
         missingCostLines: number;
       }>();
 
@@ -1213,6 +1216,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             netSales: 0n,
             refCost: 0n,
             operatingExpense: 0n,
+            expenseLines: 0,
             missingCostLines: 0,
           };
           unitMap.set(key, u);
@@ -1242,6 +1246,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         const hallId = r.hall_id ? String(r.hall_id) : null;
         const u = getUnit(scope, hallId);
         u.operatingExpense += toMinor(r.expense_total);
+        u.expenseLines += Number(r.expense_lines ?? 0);
       }
 
       const otherIncomeTotal = toMinor(otherIncRes.rows[0]?.other_income_total ?? 0);
@@ -1260,7 +1265,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       });
 
       for (const [unitKey, u] of sortedEntries) {
-        if (u.netSales === 0n && u.refCost === 0n && u.operatingExpense === 0n) continue;
+        if (u.netSales === 0n && u.refCost === 0n && u.operatingExpense === 0n && u.expenseLines === 0 && u.missingCostLines === 0) continue;
         if (needle && !u.unitName.toLowerCase().includes(needle)) continue;
         const grossProfit = u.netSales - u.refCost;
         const netContribution = grossProfit - u.operatingExpense;
@@ -1284,6 +1289,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           grossProfit: formatMinorMoney(grossProfit),
           grossMarginPct,
           operatingExpense: formatMinorMoney(u.operatingExpense),
+          expenseLines: u.expenseLines,
           netContribution: formatMinorMoney(netContribution),
           netMarginPct,
           missingCostLines: u.missingCostLines,
