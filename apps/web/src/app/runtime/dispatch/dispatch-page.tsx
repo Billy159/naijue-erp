@@ -647,22 +647,19 @@ export function DispatchReferencePage(p: {
           }
         }
         const rawLines = collectEntryLines(entry);
-        const hasOverStock = rawLines.some(l => {
+        const allPositiveLines = rawLines.filter(l => l.quantity > 0);
+        if (!allPositiveLines.length) {
+          p.notify(`请先在「${entry.hallName}」的尺码矩阵中填写至少一件有效配货数量`);
+          return;
+        }
+        lines = allPositiveLines.slice(0, 200);
+        const hasOverStock = lines.some(l => {
           if (!liveStockBySku.has(l.skuId)) return true;
           const avail = liveStockBySku.get(l.skuId);
           return (avail !== null && avail !== undefined && l.quantity > avail) || l.quantity > MAX_SKU_QTY;
         });
         if (hasOverStock) {
           p.notify('部分规格配货件数超出当前总仓现存（已标红），请核对调整后再生成调拨单');
-          return;
-        }
-        lines = rawLines.filter(l => l.quantity > 0);
-        if (!lines.length) {
-          p.notify(`请先在「${entry.hallName}」的尺码矩阵中填写至少一件有效配货数量`);
-          return;
-        }
-        if (lines.length > 200) {
-          p.notify(`当前共填写 ${lines.length} 条规格明细，单张调拨单最多支持 200 条，请分批生成`);
           return;
         }
         const sig = canonicalLinesSig(lines);
@@ -694,10 +691,41 @@ export function DispatchReferencePage(p: {
           ...(toWarehouseId ? { toWarehouseId } : {}),
           note: `配货参考合单（发往${entry.hallName}）`,
         }, p.scope.signal);
-        // 先删除门店配货车再删除待回执键，防止两步之间页面中断留下无锁旧车导致重复建单
+        // 仅清理本次已提交的规格明细，超出 200 条的剩余明细保留在配货车中继续分批建单
+        let remainingLineCount = 0;
         if (loadPendingTransfer(p.accountId, targetHallId)?.requestKey === requestKey) {
-          saveCartHall(p.accountId, targetHallId, null);
-          savePendingTransfer(p.accountId, targetHallId, null);
+          const curHall = loadCart(p.accountId)[targetHallId];
+          const submittedSkus = new Set(lines.map(l => l.skuId));
+          let nextHall: CartStoreEntry | null = null;
+          if (curHall) {
+            const nextQtyByProduct: Record<string, Record<string, number>> = {};
+            const nextProductIds: string[] = [];
+            for (const pid of curHall.productIds) {
+              const skuMap = curHall.qtyByProduct[pid];
+              if (!skuMap) continue;
+              const rem: Record<string, number> = {};
+              for (const [skuId, qty] of Object.entries(skuMap)) {
+                if (!submittedSkus.has(skuId) && Number.isInteger(qty) && qty > 0) {
+                  rem[skuId] = qty;
+                  remainingLineCount += 1;
+                }
+              }
+              if (Object.keys(rem).length > 0) {
+                nextProductIds.push(pid);
+                nextQtyByProduct[pid] = rem;
+              }
+            }
+            if (nextProductIds.length > 0) {
+              nextHall = {
+                hallName: curHall.hallName,
+                productIds: nextProductIds,
+                qtyByProduct: nextQtyByProduct,
+              };
+            }
+          }
+          if (saveCartHall(p.accountId, targetHallId, nextHall)) {
+            savePendingTransfer(p.accountId, targetHallId, null);
+          }
         }
         const latestCart = loadCart(p.accountId);
         cartRef.current = latestCart;
@@ -705,7 +733,11 @@ export function DispatchReferencePage(p: {
         p.onWritingChange?.(false);
         setSubmittingHall(null);
         setCartOpen(false);
-        p.notify(`已生成「${res.hallName}」调拨单草稿（${res.lineCount} 条规格明细）`);
+        p.notify(
+          remainingLineCount > 0
+            ? `已生成「${res.hallName}」本批调拨单草稿（${res.lineCount} 条规格明细），该店剩余 ${remainingLineCount} 条已保留在配货车`
+            : `已生成「${res.hallName}」调拨单草稿（${res.lineCount} 条规格明细）`,
+        );
         p.openTransferEdit(res.transferId);
       } catch (err) {
         p.onWritingChange?.(false);

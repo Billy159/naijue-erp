@@ -57,13 +57,38 @@ function compareDecimalDesc(a: unknown, b: unknown): number {
   return pa.neg ? cmpMag : -cmpMag;
 }
 
-function compareNullableDecimalDesc(a: unknown, b: unknown): number {
-  const aNull = a === null || a === undefined || a === "";
-  const bNull = b === null || b === undefined || b === "";
-  if (aNull && bNull) return 0;
-  if (aNull) return 1;
-  if (bNull) return -1;
-  return compareDecimalDesc(a, b);
+type Rational = { readonly num: bigint; readonly den: bigint };
+
+function parseDecimalToRational(v: unknown): Rational {
+  const raw = String(v ?? "0").trim();
+  const neg = raw.startsWith("-");
+  const unsigned = neg || raw.startsWith("+") ? raw.slice(1) : raw;
+  const [iRaw = "0", fRaw = ""] = unsigned.split(".");
+  const digits = (iRaw + fRaw).replace(/^0+(?=\d)/, "") || "0";
+  const den = 10n ** BigInt(fRaw.length);
+  const n = BigInt(digits);
+  return { num: neg && n !== 0n ? -n : n, den };
+}
+
+function makeAvgRational(netAmt: unknown, sold: unknown): Rational | null {
+  const s = BigInt(Math.trunc(num(sold)));
+  if (s <= 0n) return null;
+  const r = parseDecimalToRational(netAmt);
+  return { num: r.num, den: r.den * s };
+}
+
+function subRational(a: Rational, b: Rational): Rational {
+  return { num: a.num * b.den - b.num * a.den, den: a.den * b.den };
+}
+
+function compareRationalDesc(a: Rational | null, b: Rational | null): number {
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  const lhs = a.num * b.den;
+  const rhs = b.num * a.den;
+  if (lhs === rhs) return 0;
+  return lhs > rhs ? -1 : 1;
 }
 
 function dateStr(v: unknown): string | null {
@@ -381,9 +406,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 CASE WHEN COALESCE(sl_all.sold, 0) > 0
                      THEN ROUND(ROUND(sl_all.net_amt, 12) / sl_all.sold, 1)
                      ELSE NULL END AS avg_price,
-                CASE WHEN COALESCE(sl_all.sold, 0) > 0
-                     THEN sl_all.net_amt / sl_all.sold
-                     ELSE NULL END AS raw_avg_price,
+                sl_all.net_amt AS net_amt_exact,
                 ROUND(COALESCE(sl_all.net_amt, 0), 12) AS net_amt_rank,
                 ls.last_ship_date,
                 CASE WHEN ls.last_ship_date IS NOT NULL
@@ -411,10 +434,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                      THEN ROUND(ROUND(sl_one.net_amt, 12) / sl_one.sold, 1)
                      ELSE NULL END AS store_avg_price,
                 CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0
-                     THEN ROUND(sl_one.net_amt / sl_one.sold, 12)
-                     ELSE NULL END AS raw_store_avg_price,
+                     THEN sl_one.net_amt
+                     ELSE NULL END AS store_net_amt_exact,
                 CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0 AND COALESCE(sl_all.sold, 0) > 0
-                     THEN ROUND((sl_one.net_amt / sl_one.sold) - (sl_all.net_amt / sl_all.sold), 12)
+                     THEN (sl_one.net_amt / sl_one.sold) - (sl_all.net_amt / sl_all.sold)
                      ELSE NULL END AS raw_price_diff
          FROM naijue_erp.product p
          LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
@@ -487,13 +510,29 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       if (targetHallId && filter.tab === "existing") {
         if (filter.sortBy === "storeStock") return num(b.store_known_stock) - num(a.store_known_stock) || num(b.store_sold) - num(a.store_sold) || tie;
         if (filter.sortBy === "priceDiff") {
-          return compareNullableDecimalDesc(a.raw_price_diff, b.raw_price_diff) || num(b.store_sold) - num(a.store_sold) || tie;
+          const sa = makeAvgRational(a.store_net_amt_exact, a.store_sold);
+          const aa = makeAvgRational(a.net_amt_exact, a.sold);
+          const sb = makeAvgRational(b.store_net_amt_exact, b.store_sold);
+          const ab = makeAvgRational(b.net_amt_exact, b.sold);
+          const da = sa && aa ? subRational(sa, aa) : null;
+          const db = sb && ab ? subRational(sb, ab) : null;
+          return compareRationalDesc(da, db) || num(b.store_sold) - num(a.store_sold) || tie;
         }
-        if (filter.sortBy === "avgPrice") return compareNullableDecimalDesc(a.raw_store_avg_price, b.raw_store_avg_price) || tie;
+        if (filter.sortBy === "avgPrice") {
+          return compareRationalDesc(
+            makeAvgRational(a.store_net_amt_exact, a.store_sold),
+            makeAvgRational(b.store_net_amt_exact, b.store_sold),
+          ) || tie;
+        }
         return num(b.store_sold) - num(a.store_sold) || num(b.store_known_stock) - num(a.store_known_stock) || tie;
       }
       if (filter.sortBy === "sold") return num(b.sold) - num(a.sold) || compareDecimalDesc(a.net_amt_rank, b.net_amt_rank) || tie;
-      if (filter.sortBy === "avgPrice") return compareNullableDecimalDesc(a.raw_avg_price, b.raw_avg_price) || num(b.sold) - num(a.sold) || tie;
+      if (filter.sortBy === "avgPrice") {
+        return compareRationalDesc(
+          makeAvgRational(a.net_amt_exact, a.sold),
+          makeAvgRational(b.net_amt_exact, b.sold),
+        ) || num(b.sold) - num(a.sold) || tie;
+      }
       return compareDecimalDesc(a.net_amt_rank, b.net_amt_rank) || num(b.sold) - num(a.sold) || tie;
     });
 
@@ -656,7 +695,21 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       const top = topByProduct.get(pid);
       const avgP = nullableNum(r.avg_price);
       const stAvgP = nullableNum(r.store_avg_price);
-      const priceDiff = avgP !== null && stAvgP !== null ? Math.round((stAvgP - avgP) * 10) / 10 : null;
+      const stAvgRat = makeAvgRational(r.store_net_amt_exact, r.store_sold);
+      const allAvgRat = makeAvgRational(r.net_amt_exact, r.sold);
+      const diffRat = stAvgRat && allAvgRat ? subRational(stAvgRat, allAvgRat) : null;
+      const rawDiff = nullableNum(r.raw_price_diff);
+      const priceDiff = diffRat !== null && rawDiff !== null
+        ? (() => {
+            const rounded = Math.round(rawDiff * 10) / 10;
+            // 仅当精确未舍入价差绝对值确实达到 ¥15 时才允许跨过展示阈值
+            const absNum = diffRat.num < 0n ? -diffRat.num : diffRat.num;
+            if (absNum < 15n * diffRat.den && Math.abs(rounded) >= 15) {
+              return diffRat.num < 0n ? -14.9 : 14.9;
+            }
+            return rounded;
+          })()
+        : null;
       return {
         productId: pid,
         productCode: String(r.product_code),
