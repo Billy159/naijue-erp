@@ -59,7 +59,18 @@ async function readFallbackProductMetadata(product: InventoryProduct, read: Para
     const result = await productReader.barcodes.read({ ...entity, parameters: { productId: entityId("product",product.id), view: 'SKU', page, pageSize: 100 } });
     if (!result || !('kind' in result) || result.kind !== 'SKU_PAGE' || result.productId !== product.id || result.page !== page || (version !== undefined && (result.version !== version || result.totalSkus !== total))) throw new Error('条码资料已变化，请重试。');
     version=result.version;total=result.totalSkus;
-    for (const sku of result.items) { if (seen.has(sku.skuId)) throw new Error('条码资料重复，请重试。'); seen.add(sku.skuId); const code = sku.main?.enabled && sku.main.kind === 'MAIN' ? sku.main.barcode : sku.firstConfirmedOld?.enabled ? sku.firstConfirmedOld.barcode : undefined; if (code) barcodes.set(sku.skuId, code); }
+    for (const sku of result.items) {
+      if (seen.has(sku.skuId)) throw new Error('条码资料重复，请重试。'); seen.add(sku.skuId);
+      let code = sku.main?.enabled && sku.main.kind === 'MAIN' ? sku.main.barcode : sku.firstConfirmedOld?.enabled ? sku.firstConfirmedOld.barcode : undefined;
+      for (let bp = 1; !code && sku.confirmedOldCount > 1; bp++) {
+        read.signal.throwIfAborted();
+        const rec = await productReader.barcodes.read({ ...entity, parameters: { productId: entityId("product", product.id), skuId: entityId("sku", sku.skuId), page: bp, pageSize: 100 } });
+        if (!rec || 'kind' in rec || rec.productId !== product.id || rec.version !== version) throw new Error('条码资料已变化，请重试。');
+        code = rec.items.find(x => x.kind === 'CONFIRMED_OLD' && x.enabled)?.barcode;
+        if (code || bp * rec.pageSize >= rec.total || !rec.items.length) break;
+      }
+      if (code) barcodes.set(sku.skuId, code);
+    }
     if (seen.size === total) break;
     if (!result.items.length || seen.size > total) throw new Error('条码资料不完整，请重试。');
   }
