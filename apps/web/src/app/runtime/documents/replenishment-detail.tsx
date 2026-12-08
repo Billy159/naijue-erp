@@ -184,12 +184,12 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const [search, setSearch] = useState(''), [loadedQuery, setLoadedQuery] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]), [searchLoading, setSearchLoading] = useState(false), [previewId, setPreviewId] = useState<string | null>(null);
   const [anchor, setAnchor] = useState<'PRODUCT' | 'color' | 'fit' | null>(null);
   const [pendingProd, setPendingProd] = useState<ReplenishmentProductStockDto | null>(null), [pendingColor, setPendingColor] = useState(''), [pendingFit, setPendingFit] = useState<string | null | undefined>(undefined), [pendingQty, setPendingQty] = useState<Record<string, number>>({});
-  const [editSpec, setEditSpec] = useState<{ rowKey: string; kind: 'color' | 'fit' } | null>(null), [prefillLoading, setPrefillLoading] = useState(() => Boolean(p.initialPrefill?.lines.length)), [cacheTick, setCacheTick] = useState(0);
+  const [editSpec, setEditSpec] = useState<{ rowKey: string; kind: 'color' | 'fit' } | null>(null), [prefillLoading, setPrefillLoading] = useState(() => Boolean(p.initialPrefill?.lines.length)), [specSwitching, setSpecSwitching] = useState(false), [cacheTick, setCacheTick] = useState(0);
   const [rows, setRows] = useState<EditorRow[]>(() => savedPending?.rows ?? []), [qtyBySku, setQtyBySku] = useState<Record<string, number>>(() => savedPending?.qtyBySku ?? {}), [submitting, setSubmitting] = useState(false), [pendingSubmit, setPendingSubmit] = useState(() => Boolean(savedPending));
   const timer = useRef<number | undefined>(undefined), searchSeq = useRef(0), submitKey = useRef(savedPending?.key ?? `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const rootRef = useRef<HTMLElement>(null), productInputRef = useRef<HTMLInputElement>(null), productCacheRef = useRef<Map<string, ReplenishmentProductStockDto>>(new Map());
-  const specSwitchSeq = useRef(0), rowsRef = useRef(rows), qtyBySkuRef = useRef(qtyBySku), formLockedRef = useRef(false);
-  rowsRef.current = rows; qtyBySkuRef.current = qtyBySku; formLockedRef.current = submitting || pendingSubmit;
+  const rowsRef = useRef(rows), qtyBySkuRef = useRef(qtyBySku), submitLockedRef = useRef(false), specSwitchingRef = useRef(false);
+  rowsRef.current = rows; qtyBySkuRef.current = qtyBySku; submitLockedRef.current = submitting || pendingSubmit;
 
   useEffect(() => { p.onWritingChange?.(submitting || pendingSubmit); }, [submitting, pendingSubmit]);
   useEffect(() => { if (!pendingSubmit) submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, qtyBySku, pendingQty, pendingSubmit]);
@@ -243,7 +243,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     return () => { cancelled = true; };
   }, [p.initialPrefill]);
 
-  const formLocked = submitting || pendingSubmit;
+  const formLocked = submitting || pendingSubmit || specSwitching;
   const focusProduct = () => requestAnimationFrame(() => { productInputRef.current?.focus({ preventScroll: true }); productInputRef.current?.select(); });
   const runSearch = (q: string) => {
     window.clearTimeout(timer.current); const trimmed = q.trim();
@@ -299,10 +299,10 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const applyRowSpecChange = (rowKey: string, kind: 'color' | 'fit', nextVal: string | null) => {
     const r0 = rowsRef.current.find(row => rowIdentity(row) === rowKey);
     setEditSpec(null);
-    if (!r0 || formLockedRef.current) return;
-    const seq = ++specSwitchSeq.current;
+    if (!r0 || submitLockedRef.current || specSwitchingRef.current) return;
+    specSwitchingRef.current = true; setSpecSwitching(true);
     void p.client.searchProductStock(r0.productCode, p.scope.signal).then(res => {
-      if (p.scope.signal.aborted || seq !== specSwitchSeq.current || formLockedRef.current) return;
+      if (p.scope.signal.aborted || submitLockedRef.current) return;
       for (const item of res.items) productCacheRef.current.set(item.productId, item);
       const pr = res.items.find(item => item.productId === r0.productId);
       if (!pr) { productCacheRef.current.delete(r0.productId); setCacheTick(t => t + 1); p.notify('该商品已停用或规格已变更，请先删行后重新选择'); return; }
@@ -337,7 +337,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       const merged = mergeColorRow(remaining, cleanedQty, pr, targetCol, mappedAdd);
       if (merged.overflow) { p.notify('合并后单规格补货总数超过 9999 件，请先调整数量再切换规格'); return; }
       setRows(merged.rows); setQtyBySku(merged.qtyBySku);
-    }, () => { if (!p.scope.signal.aborted && seq === specSwitchSeq.current) p.notify('刷新商品最新规格失败，请重试'); });
+    }, () => { if (!p.scope.signal.aborted) p.notify('刷新商品最新规格失败，请重试'); }).finally(() => { specSwitchingRef.current = false; if (!p.scope.signal.aborted) setSpecSwitching(false); });
   };
 
   const handleQtyKey = (event: KeyboardEvent<HTMLInputElement>, isPendingCell: boolean) => {
@@ -360,6 +360,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const styleCount = styleIds.size;
 
   const submit = async () => {
+    if (submitting || specSwitchingRef.current) return;
     let finalRows = rows, finalQty = qtyBySku;
     if (pendingProd && activePendingCol && Object.values(pendingQty).some(q => q > 0)) {
       const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
@@ -514,7 +515,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         <span id="tc-save-state">· {submitting ? '正在提交' : pendingSubmit ? '待确认提交结果' : rows.length > 0 || pendingTotal > 0 || note.trim() ? '有未提交内容' : '未提交'}</span>
         <div className="actions">
           <button type="button" className="btn" disabled={formLocked} onClick={p.back}>取消</button>
-          <button type="button" className="btn primary" disabled={submitting} onClick={() => void submit()}>{submitting ? '提交中…' : pendingSubmit ? '重试确认提交' : `提交补货单${storeName ? `（${storeName}）` : ''}`}</button>
+          <button type="button" className="btn primary" disabled={submitting || specSwitching} onClick={() => void submit()}>{specSwitching ? '更新规格中…' : submitting ? '提交中…' : pendingSubmit ? '重试确认提交' : `提交补货单${storeName ? `（${storeName}）` : ''}`}</button>
         </div>
       </div>
       {pendingSubmit && !submitting && <div role="status" style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 4, background: '#fff7e8', border: '1px solid #ffd591', color: '#ad4e00', fontSize: 12 }}>上次提交未收到服务器确认，已锁定当前明细与请求键；请直接点击「重试确认提交」核实结果，避免重复建单。</div>}
