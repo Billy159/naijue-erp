@@ -21,6 +21,7 @@ import { registerReplenishmentRoutes } from "./routes/replenishment-routes.ts";
 import { registerDispatchReferenceRoutes } from "./routes/dispatch-reference-routes.ts";
 import { registerSettingsRoutes } from "./routes/settings-routes.ts";
 import { registerFinanceRoutes } from "./routes/finance-routes.ts";
+import { registerSalesPerformanceRoutes } from "./routes/sales-performance-routes.ts";
 import type {
   PostgresApplicationApi,
   PostgresApplicationApiOptions,
@@ -133,6 +134,7 @@ export async function createPostgresRuntime35ApplicationApi(
     registerProductRoutes(app, { pool, options, auth, capacity, issuer, maintenanceProof, policies, extensions, media });
     registerInventoryRoutes(app, { pool, authenticate: auth.authenticate, authorization: policies.inventory, issuer, outputSpool: options.inventoryOutputSpool });
     registerSalesRoutes(app, { pool, auth, authorization: policies.sales, issuer, now: authConfig.now, currentForms: options.currentForms, documentCommands: options.documentCommands });
+    registerSalesPerformanceRoutes(app, { pool, auth, appOrigin: authConfig.trustedOrigin });
     const transferDependencies = registerTransferRoutes(app, { pool, auth, authorization: policies.transfers, issuer, now: authConfig.now, documentCommands: options.documentCommands });
     registerFinanceRoutes(app, { pool, auth, now: authConfig.now });
     registerPurchaseRoutes(app, { pool, auth, issuer, now: authConfig.now, documentCommands: options.documentCommands });

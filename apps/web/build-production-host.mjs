@@ -34,6 +34,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
       'basic-settings-v2.css',
       'runtime/settings/settings-runtime.css',
       'runtime/finance/finance.css',
+      'runtime/sales-performance/sales-performance.css',
       'runtime/common/account-password.css',
     ].map(name => path.join(frontend, name)),
     ...['standard-controls.css', 'standard-overlay.css', 'standard-status-tag.css', 'document-output.css'].map(name =>
