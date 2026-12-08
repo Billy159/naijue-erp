@@ -1168,13 +1168,13 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         `, [q.dateFrom, q.dateTo]);
       const expenseRes = await query(`
           SELECT d.scope_kind, d.hall_id,
-                 COALESCE(SUM(l.amount), 0)::text AS expense_total,
-                 COUNT(*)::int AS expense_lines
+                 COALESCE(SUM(l.amount) FILTER (WHERE d.exclude_from_profit = false AND c.include_in_profit = true), 0)::text AS expense_total,
+                 COUNT(*) FILTER (WHERE d.exclude_from_profit = false AND c.include_in_profit = true)::int AS expense_lines,
+                 COUNT(*)::int AS total_expense_lines
           FROM naijue_erp.finance_document_line l
           JOIN naijue_erp.finance_document d ON d.id = l.document_id
           JOIN naijue_erp.finance_category c ON c.id = l.category_id
           WHERE d.status = 'APPROVED' AND d.doc_kind = 'EXPENSE'
-            AND d.exclude_from_profit = false AND c.include_in_profit = true
             AND ($1::date IS NULL OR d.business_date >= $1::date)
             AND ($2::date IS NULL OR d.business_date <= $2::date)
           GROUP BY d.scope_kind, d.hall_id
@@ -1200,6 +1200,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         refCost: bigint;
         operatingExpense: bigint;
         expenseLines: number;
+        totalExpenseLines: number;
         missingCostLines: number;
       }>();
 
@@ -1217,6 +1218,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             refCost: 0n,
             operatingExpense: 0n,
             expenseLines: 0,
+            totalExpenseLines: 0,
             missingCostLines: 0,
           };
           unitMap.set(key, u);
@@ -1247,6 +1249,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         const u = getUnit(scope, hallId);
         u.operatingExpense += toMinor(r.expense_total);
         u.expenseLines += Number(r.expense_lines ?? 0);
+        u.totalExpenseLines += Number(r.total_expense_lines ?? r.expense_lines ?? 0);
       }
 
       const otherIncomeTotal = toMinor(otherIncRes.rows[0]?.other_income_total ?? 0);
@@ -1290,6 +1293,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           grossMarginPct,
           operatingExpense: formatMinorMoney(u.operatingExpense),
           expenseLines: u.expenseLines,
+          totalExpenseLines: u.totalExpenseLines,
           netContribution: formatMinorMoney(netContribution),
           netMarginPct,
           missingCostLines: u.missingCostLines,

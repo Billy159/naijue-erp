@@ -492,8 +492,8 @@ test("finance query reader: profit report excludes non-operating expenses and re
           if (sql.includes("AS expense_total")) {
             return {
               rows: [
-                { scope_kind: "HALL", hall_id: ID_HALL, expense_total: "250.00", expense_lines: 2 },
-                { scope_kind: "HALL", hall_id: "00000000-0000-4000-8000-000000000099", expense_total: "0.00", expense_lines: 2 },
+                { scope_kind: "HALL", hall_id: ID_HALL, expense_total: "250.00", expense_lines: 2, total_expense_lines: 3 },
+                { scope_kind: "HALL", hall_id: "00000000-0000-4000-8000-000000000099", expense_total: "0.00", expense_lines: 2, total_expense_lines: 2 },
               ],
             };
           }
@@ -520,6 +520,7 @@ test("finance query reader: profit report excludes non-operating expenses and re
   assert.equal(report.rows[0]!.netMarginPct, "35.0%");
   assert.equal(report.rows[0]!.missingCostLines, 2);
   assert.equal(report.rows[0]!.expenseLines, 2);
+  assert.equal(report.rows[0]!.totalExpenseLines, 3);
   assert.equal(report.rows[1]!.unitName, "退换抵消店");
   assert.equal(report.rows[1]!.missingCostLines, 2);
   assert.equal(report.rows[1]!.expenseLines, 2);

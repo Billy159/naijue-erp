@@ -291,7 +291,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
                 {report.rows.map(row => {
                   const contrib = Number(row.netContribution);
                   const exp = Number(row.operatingExpense);
-                  const hasSalesNoExpense = row.scopeKind === 'HALL' && Number(row.netSales) > 0 && row.expenseLines === 0;
+                  const hasSalesNoExpense = row.scopeKind === 'HALL' && Number(row.netSales) > 0 && row.totalExpenseLines === 0;
                   return (
                     <tr key={row.unitKey} className={drillUnitKey === row.unitKey ? 'fin-selected-row' : ''}>
                       <td>

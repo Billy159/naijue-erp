@@ -106,8 +106,12 @@ function inferHallScopeFromSettlements(
   if (!refs) return null;
   const matched = new Set<string>();
   for (const s of settlements) {
+    if (!s.paymentAccountId) continue;
+    const acc = refs.accounts.find(a => a.id === s.paymentAccountId);
+    if (!acc || acc.group !== 'MALL_COUNTER') continue;
     const scope = inferHallScopeFromAccount(s.paymentAccountId, refs);
-    if (scope) matched.add(scope);
+    if (!scope) return null;
+    matched.add(scope);
   }
   return matched.size === 1 ? [...matched][0]! : null;
 }
