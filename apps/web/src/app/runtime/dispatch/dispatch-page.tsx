@@ -1154,7 +1154,7 @@ export function DispatchReferencePage(p: {
                     const stStock = item.storeStock;
                     const stSold = item.storeSold ?? 0;
                     const diff = item.priceDiff;
-                    const isOut = stStock === 0 && stSold > 0;
+                    const isOut = stStock === 0 && !item.storeHasPosSku && stSold > 0;
                     return (
                       <tr key={item.productId}>
                         <td>
@@ -1307,7 +1307,7 @@ export function DispatchReferencePage(p: {
                               <td><span className={'dr-rank' + (i < 3 ? ' top' : '')}>{i + 1}</span></td>
                               <td>
                                 <strong>{s.hallName}</strong>
-                                {s.stock === 0 && s.sold > 0 && <span className="dr-danger" style={{ marginLeft: 4 }}>断货</span>}
+                                {s.stock === 0 && !s.hasPosSku && s.sold > 0 && <span className="dr-danger" style={{ marginLeft: 4 }}>断货</span>}
                               </td>
                               <td className="num"><strong>{s.sold}</strong> 件</td>
                               <td className={'num' + ((s.stock ?? s.knownStock ?? 0) >= 15 && s.sold === 0 ? ' dr-danger' : '')}>{s.stock === null ? (s.knownStock ? <span className="muted">已知 {s.knownStock}+ 件</span> : <span className="muted">未知</span>) : `${s.stock} 件`}</td>

@@ -944,6 +944,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         topPriceStores: top?.topPrice ?? [],
         topPressStores: top?.topPress ?? [],
         storeStock: nullableNum(r.store_stock),
+        ...(r.store_has_pos_sku ? { storeHasPosSku: true } : {}),
         storeSold: nullableNum(r.store_sold),
         storeAvgPrice: stAvgP,
         priceDiff,
@@ -1041,7 +1042,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          WHERE h.enabled = true AND ($1::uuid IS NULL OR h.id <> $1::uuid)
        ),
        st_stock AS (
-         SELECT w.hall_id, SUM(ib.quantity)::numeric AS qty
+         SELECT w.hall_id, SUM(ib.quantity)::numeric AS qty, BOOL_OR(ib.quantity > 0) AS has_pos_sku
          FROM naijue_erp.inventory_balance ib
          JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true
          JOIN retail_halls rh ON rh.id = w.hall_id
@@ -1075,6 +1076,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 ) THEN NULL
                 ELSE COALESCE(ss.qty, 0)::numeric
               END AS stock,
+              COALESCE(ss.has_pos_sku, false) AS has_pos_sku,
               COALESCE(sl.net_amt, 0) AS net_amt,
               CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(ROUND(sl.net_amt, 12) / sl.sold, 1) ELSE NULL END AS avg_price,
               CASE WHEN COALESCE(sl.sold, 0) > 0 THEN sl.net_amt / sl.sold ELSE NULL END AS raw_avg_price,
@@ -1124,6 +1126,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         sold,
         stock,
         ...(stock === null && knownStock > 0 ? { knownStock } : {}),
+        ...(r.has_pos_sku ? { hasPosSku: true } : {}),
         avgPrice: nullableNum(r.avg_price),
         rawAvgPrice: nullableNum(r.raw_avg_price),
       });

@@ -50,6 +50,7 @@ export interface DispatchReferenceItemDto {
   readonly topPriceStores: readonly DispatchTopStoreDto[];
   readonly topPressStores: readonly DispatchTopStoreDto[];
   readonly storeStock: number | null;
+  readonly storeHasPosSku?: boolean;
   readonly storeSold: number | null;
   readonly storeAvgPrice: number | null;
   readonly priceDiff: number | null;
@@ -88,6 +89,7 @@ export interface DispatchProductHallRowDto {
   readonly sold: number;
   readonly stock: number | null;
   readonly knownStock?: number;
+  readonly hasPosSku?: boolean;
   readonly avgPrice: number | null;
   readonly rawAvgPrice?: number | null;
   readonly priceRank?: number | null;
