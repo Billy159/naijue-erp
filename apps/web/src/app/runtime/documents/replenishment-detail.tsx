@@ -316,11 +316,11 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         if (!targetCol) { const sameColor = pr.colors.filter(c => c.colorName === nextVal); if (sameColor.length === 1) targetCol = sameColor[0]; else if (sameColor.length > 1) { p.notify(`颜色「${String(nextVal)}」不含原版型且有多个版型，请先删行后重新选择目标颜色与版型`); return; } }
       } else targetCol = pr.colors.find(c => c.colorName === r.colorName && c.fitName === nextVal);
       if (!targetCol || (targetCol.colorName === r.colorName && targetCol.fitName === r.fitName)) return;
-      const liveSizeBySku = new Map<string, string>(); for (const c of pr.colors) for (const ls of c.sizes) liveSizeBySku.set(ls.skuId, ls.sizeName);
+      const liveSkuInfo = new Map<string, { sizeName: string; colorName: string; fitName: string | null }>(); for (const c of pr.colors) for (const ls of c.sizes) liveSkuInfo.set(ls.skuId, { sizeName: ls.sizeName, colorName: c.colorName, fitName: c.fitName });
       const qtyBySizeName = new Map<string, number>(), srcSizeCounts = new Map<string, number>(), tgtSizeCounts = new Map<string, number>();
       for (const s of r.sizes) {
-        const liveSz = liveSizeBySku.get(s.skuId), q = curQty[s.skuId] ?? 0;
-        if (q > 0 && liveSz !== s.sizeName) { p.notify('该行包含已停用或尺码已变更的商品规格，请先删行后重新选择'); return; }
+        const live = liveSkuInfo.get(s.skuId), q = curQty[s.skuId] ?? 0;
+        if (q > 0 && (!live || live.sizeName !== s.sizeName || live.colorName !== r.colorName || live.fitName !== r.fitName)) { p.notify('该行包含已停用或规格已变更的商品，请先删行后重新选择'); return; }
         srcSizeCounts.set(s.sizeName, (srcSizeCounts.get(s.sizeName) ?? 0) + 1);
         if (q > 0) qtyBySizeName.set(s.sizeName, (qtyBySizeName.get(s.sizeName) ?? 0) + q);
       }
