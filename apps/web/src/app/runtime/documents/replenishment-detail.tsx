@@ -361,7 +361,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const styleCount = styleIds.size;
 
   const submit = async () => {
-    if (submitting || specSwitchingRef.current) return;
+    if (submitting || specSwitchingRef.current || prefillLoading) return;
     let finalRows = rows, finalQty = qtyBySku, hasDraftMerge = false;
     if (pendingProd && activePendingCol && Object.values(pendingQty).some(q => q > 0)) {
       const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
@@ -369,21 +369,13 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       if (merged.staleSpec) { p.notify('同货号已有行的规格与最新商品资料不一致，请先删行后重新选择'); return; }
       finalRows = merged.rows; finalQty = merged.qtyBySku; hasDraftMerge = true;
     }
-    const finalVisible = new Set(finalRows.flatMap(r => r.sizes.map(s => s.skuId))), items = Object.entries(finalQty).filter(([id, q]) => finalVisible.has(id) && q > 0).map(([skuId, quantity]) => ({ skuId, quantity }));
+    const specBySku = new Map<string, { expectedProductId: string; expectedColorName: string; expectedFitName: string | null; expectedSizeName: string }>();
+    for (const r of finalRows) for (const s of r.sizes) if (!specBySku.has(s.skuId)) specBySku.set(s.skuId, { expectedProductId: r.productId, expectedColorName: r.colorName, expectedFitName: r.fitName, expectedSizeName: s.sizeName });
+    const items = Object.entries(finalQty).filter(([id, q]) => specBySku.has(id) && q > 0).map(([skuId, quantity]) => ({ skuId, quantity, ...specBySku.get(skuId)! }));
     if (!hallId) { p.notify('请选择申请营业厅'); return; }
     if (!items.length && !note.trim()) { p.notify('请至少填写一件补货商品，或在备注栏写明需求'); return; }
-    setSubmitting(true);
-    if (!pendingSubmit && items.length) {
-      const activeIds = new Set(items.map(i => i.skuId)), codes = [...new Set(finalRows.filter(r => r.sizes.some(s => activeIds.has(s.skuId))).map(r => r.productCode))];
-      try {
-        const rs = await Promise.all(codes.map(c => p.client.searchProductStock(c, p.scope.signal))); if (p.scope.signal.aborted) return;
-        const liveMap = new Map<string, { productId: string; colorName: string; fitName: string | null; sizeName: string }>();
-        for (const r of rs) for (const pr of r.items) { productCacheRef.current.set(pr.productId, pr); for (const c of pr.colors) for (const ls of c.sizes) liveMap.set(ls.skuId, { productId: pr.productId, colorName: c.colorName, fitName: c.fitName, sizeName: ls.sizeName }); }
-        for (const r of finalRows) for (const s of r.sizes) if (activeIds.has(s.skuId)) { const l = liveMap.get(s.skuId); if (!l || l.productId !== r.productId || l.colorName !== r.colorName || l.fitName !== r.fitName || l.sizeName !== s.sizeName) { p.notify(`商品 ${r.productCode}（${r.colorName}${r.fitName ? ` / ${r.fitName}` : ''} ${s.sizeName}）已停用或规格已变更，请删行重选后再提交`); setSubmitting(false); return; } }
-      } catch (e) { setSubmitting(false); if (e instanceof HttpQueryError && e.kind === 'unauthenticated') { p.denied(e); return; } p.notify('校验最新商品规格失败，请重试'); return; }
-    }
     if (hasDraftMerge) { setRows(finalRows); setQtyBySku(finalQty); clearPending(); }
-    setPendingSubmit(true); p.onWritingChange?.(true);
+    setSubmitting(true); setPendingSubmit(true); p.onWritingChange?.(true);
     const reqKey = submitKey.current; saveErpPendingCreate(p.accountId, { key: reqKey, hallId, authorName, note, rows: finalRows, qtyBySku: finalQty });
     let stillPending = true;
     try {
@@ -528,7 +520,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         <span id="tc-save-state">· {submitting ? '正在提交' : pendingSubmit ? '待确认提交结果' : rows.length > 0 || pendingTotal > 0 || note.trim() ? '有未提交内容' : '未提交'}</span>
         <div className="actions">
           <button type="button" className="btn" disabled={formLocked} onClick={p.back}>取消</button>
-          <button type="button" className="btn primary" disabled={submitting || specSwitching} onClick={() => void submit()}>{specSwitching ? '更新规格中…' : submitting ? '提交中…' : pendingSubmit ? '重试确认提交' : `提交补货单${storeName ? `（${storeName}）` : ''}`}</button>
+          <button type="button" className="btn primary" disabled={submitting || specSwitching || prefillLoading} onClick={() => void submit()}>{prefillLoading ? '加载原单中…' : specSwitching ? '更新规格中…' : submitting ? '提交中…' : pendingSubmit ? '重试确认提交' : `提交补货单${storeName ? `（${storeName}）` : ''}`}</button>
         </div>
       </div>
       {pendingSubmit && !submitting && <div role="status" style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 4, background: '#fff7e8', border: '1px solid #ffd591', color: '#ad4e00', fontSize: 12 }}>上次提交未收到服务器确认，已锁定当前明细与请求键；请直接点击「重试确认提交」核实结果，避免重复建单。</div>}

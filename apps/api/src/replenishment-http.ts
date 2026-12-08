@@ -15,10 +15,9 @@ function limiter(max: number) {
 const parseItems = (raw: unknown) => {
   if (!Array.isArray(raw)) return [];
   return raw.map(x => {
-    const skuId = x && typeof x === "object" ? String((x as { skuId?: unknown }).skuId ?? "").trim() : "";
-    const rawQ = x && typeof x === "object" ? (x as { quantity?: unknown }).quantity : undefined;
+    const o = x && typeof x === "object" ? (x as Record<string, unknown>) : null, skuId = o ? String(o.skuId ?? "").trim() : "", rawQ = o?.quantity;
     if (!skuId || typeof rawQ !== "number" || !Number.isInteger(rawQ) || rawQ <= 0 || rawQ > 9999) throw new ReplenishmentError("INVALID_QUANTITY", "补货数量须为 1 至 9999 的正整数");
-    return { skuId, quantity: rawQ };
+    return { skuId, quantity: rawQ, ...(typeof o?.expectedProductId === "string" ? { expectedProductId: o.expectedProductId } : {}), ...(typeof o?.expectedColorName === "string" ? { expectedColorName: o.expectedColorName } : {}), ...(o && "expectedFitName" in o && (o.expectedFitName === null || typeof o.expectedFitName === "string") ? { expectedFitName: o.expectedFitName as string | null } : {}), ...(typeof o?.expectedSizeName === "string" ? { expectedSizeName: o.expectedSizeName } : {}) };
   });
 };
 const parseTrackings = (raw: unknown) => {
