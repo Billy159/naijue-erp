@@ -117,6 +117,14 @@ function parsePage(r: Record<string, unknown>): { page: number; pageSize: 20 | 5
   return { page, pageSize };
 }
 
+function parseLedgerPage(r: Record<string, unknown>): { page: number; pageSize: 0 | 50 | 100 | 200 } {
+  const page = r.page === undefined ? 1 : r.page;
+  const pageSize = r.pageSize === undefined ? 200 : r.pageSize;
+  if (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1) bad("页码无效");
+  if (pageSize !== 0 && pageSize !== 50 && pageSize !== 100 && pageSize !== 200) bad("每页条数仅支持 50 / 100 / 200 或全部");
+  return { page, pageSize };
+}
+
 export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraftValues {
   const r = asObj(input, "单据内容");
   const docKind = checkEnum<FinanceDocKind>(r.docKind, FINANCE_DOC_KINDS, "单据类型");
@@ -134,7 +142,7 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
     : parseNonZeroMoney(r.totalAmount, "单据金额");
   const discountMinor = r.discountAmount === undefined || r.discountAmount === "" || r.discountAmount === null
     ? 0n
-    : parseNonNegativeMoney(r.discountAmount, "抹零/折让金额");
+    : parseNonNegativeMoney(r.discountAmount, "抹零金额");
   const excludeFromProfit = Boolean(r.excludeFromProfit);
   const note = optText(r.note, 2000);
 
@@ -170,18 +178,18 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
     requireDomain(settlements.length >= 1, "INVALID_FINANCE_INPUT", "请至少选择一个资金账户");
     requireDomain(settleSum === totalMinor, "INVALID_FINANCE_INPUT", "账户金额合计必须等于单据总金额");
     if (totalMinor < 0n) {
-      requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "红字退款不能填写抹零折让");
+      requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "红字退款不能填写抹零");
     }
   } else if (docKind === "PARTY_ADJUST") {
     requireDomain(partyKind !== null && partyId !== null && adjustDirection !== null, "INVALID_FINANCE_INPUT", "请选择往来单位和欠款方向");
-    requireDomain(lines.length === 0 && settlements.length === 0 && discountMinor === 0n, "INVALID_FINANCE_INPUT", "登记欠账不涉及资金账户或折让");
+    requireDomain(lines.length === 0 && settlements.length === 0 && discountMinor === 0n, "INVALID_FINANCE_INPUT", "登记欠账不涉及资金账户或抹零");
     requireDomain(scopeKind === null && hallId === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "登记欠账字段不匹配");
   } else if (docKind === "EXPENSE") {
     requireDomain((partyKind === null) === (partyId === null), "INVALID_FINANCE_INPUT", "往来单位信息不完整");
     requireDomain(adjustDirection === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "日常费用不需要转账账户或欠款方向");
     requireDomain(scopeKind !== null, "INVALID_FINANCE_INPUT", "请选择费用归属（营业厅、多立方总仓或总部公摊）");
     requireDomain(scopeKind === "HALL" ? hallId !== null : hallId === null, "INVALID_FINANCE_INPUT", scopeKind === "HALL" ? "请选择归属营业厅" : "总仓或总部公摊费用不能再指定营业厅");
-    requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "日常费用不设置折让金额");
+    requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "日常费用不设置抹零金额");
     requireDomain(lines.length >= 1, "INVALID_FINANCE_INPUT", "请至少添加一行费用明细");
     requireDomain(lineSum === totalMinor, "INVALID_FINANCE_INPUT", "费用明细合计必须等于单据总金额");
     if (settlements.length === 0) {
@@ -196,7 +204,7 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
     }
   } else if (docKind === "OTHER_INCOME") {
     requireDomain(partyKind === null && partyId === null && adjustDirection === null && scopeKind === null && hallId === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "其他收入不需要往来单位、门店或转账账户");
-    requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "其他收入不设置折让金额");
+    requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "其他收入不设置抹零金额");
     requireDomain(lines.length >= 1, "INVALID_FINANCE_INPUT", "请至少添加一行收入项目");
     requireDomain(lineSum === totalMinor, "INVALID_FINANCE_INPUT", "收入明细合计必须等于单据总金额");
     requireDomain(settlements.length >= 1, "INVALID_FINANCE_INPUT", "请选择收款账户");
@@ -205,7 +213,7 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
     requireDomain(partyKind === null && partyId === null && adjustDirection === null && scopeKind === null && hallId === null, "INVALID_FINANCE_INPUT", "账户转账不涉及往来单位或门店");
     requireDomain(fromAccountId !== null && toAccountId !== null, "INVALID_FINANCE_INPUT", "请选择转出账户和转入账户");
     requireDomain(fromAccountId !== toAccountId, "INVALID_FINANCE_INPUT", "转出账户和转入账户不能相同");
-    requireDomain(lines.length === 0 && settlements.length === 0 && discountMinor === 0n, "INVALID_FINANCE_INPUT", "账户转账为等额互转，无明细或折让");
+    requireDomain(lines.length === 0 && settlements.length === 0 && discountMinor === 0n, "INVALID_FINANCE_INPUT", "账户转账为等额互转，无明细或抹零");
   }
 
   return {
@@ -303,6 +311,7 @@ export function parseFinanceDocumentListQuery(input: unknown): FinanceDocumentLi
     dateTo,
     partyKind: optEnum<FinancePartyKind>(r.partyKind, FINANCE_PARTY_KINDS, "往来类型"),
     partyId: optUuid(r.partyId, "往来单位"),
+    paymentMethodId: optUuid(r.paymentMethodId, "支付方式"),
     accountId: optUuid(r.accountId, "资金账户"),
     scopeKind: optEnum<FinanceScopeKind>(r.scopeKind, FINANCE_SCOPE_KINDS, "费用归属"),
     hallId: optUuid(r.hallId, "营业厅"),
@@ -340,11 +349,15 @@ export function parsePartyStatementQuery(input: unknown): PartyStatementQuery {
   const dateFrom = optDate(r.dateFrom, "开始");
   const dateTo = optDate(r.dateTo, "结束");
   if (dateFrom && dateTo && dateFrom > dateTo) bad("开始日期不能晚于结束日期");
+  const { page, pageSize } = parseLedgerPage(r);
   return {
     partyKind: checkEnum<FinancePartyKind>(r.partyKind, FINANCE_PARTY_KINDS, "往来类型"),
     partyId: reqUuid(r.partyId, "往来单位"),
     dateFrom,
     dateTo,
+    hideCashSettled: Boolean(r.hideCashSettled),
+    page,
+    pageSize,
   };
 }
 
@@ -367,11 +380,14 @@ export function parseFundAccountLedgerQuery(input: unknown): FundAccountLedgerQu
   const dateFrom = optDate(r.dateFrom, "开始");
   const dateTo = optDate(r.dateTo, "结束");
   if (dateFrom && dateTo && dateFrom > dateTo) bad("开始日期不能晚于结束日期");
+  const { page, pageSize } = parseLedgerPage(r);
   return {
     accountId: reqUuid(r.accountId, "资金账户"),
     dateFrom,
     dateTo,
     collapseDailySales: r.collapseDailySales === undefined ? true : Boolean(r.collapseDailySales),
+    page,
+    pageSize,
   };
 }
 

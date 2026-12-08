@@ -163,7 +163,7 @@ test("finance validation: supports signed lines, WAREHOUSE scope, unpaid credit 
     totalAmount: "-500.00",
     discountAmount: "50.00",
     settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: null, amount: "-500.00" }],
-  }), /不能填写抹零折让/);
+  }), /不能填写抹零/);
 
   // Reject SAVE_DRAFT on ACCOUNT_TRANSFER and PARTY_ADJUST
   assert.throws(() => parseFinanceDocumentCommand({
@@ -440,6 +440,21 @@ test("finance query reader: supplier statement counts EXPENSE and PURCHASE cash 
   assert.equal(stmt.periodIncreaseDebt, "400.00");
   assert.equal(stmt.periodSettled, "190.00");
   assert.equal(stmt.closingNetReceivable, "-210.00");
+  assert.equal(stmt.periodDueTotal, "400.00");
+  assert.equal(stmt.periodPaidTotal, "190.00");
+  assert.equal(stmt.totalEntries, 3);
+
+  // hideCashSettled skips zero-delta cash-settled PO-2 while preserving closing balance and due-paid identity
+  const filtered = await reader.queryPartyStatement(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "SUPPLIER", partyId: ID_PARTY, dateFrom: "2026-12-01", dateTo: "2026-12-31", hideCashSettled: true, page: 1, pageSize: 50 },
+    new AbortController().signal,
+  );
+  assert.equal(filtered.totalEntries, 2);
+  assert.equal(filtered.entries.length, 2);
+  assert.equal(filtered.periodDueTotal, "300.00");
+  assert.equal(filtered.periodPaidTotal, "90.00");
+  assert.equal(filtered.closingNetReceivable, "-210.00");
 });
 
 test("finance accounting guard: sales_header.net_due stays natively signed without -ABS(net_due) coercion", () => {
