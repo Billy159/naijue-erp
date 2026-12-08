@@ -131,6 +131,12 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     const nextKey = computeStorageKey(activeItems.length > 0 ? activeItems : nextReq);
     storageKeyRef.current = nextKey;
     const existing = loadSavedSessionForKey(nextKey);
+    const resumed = Object.values(existing.counts).some(v => v > 0) || Object.keys(existing.attempted).length > 0;
+    if (resumed) {
+      const syncedInputs: Record<string, string> = {};
+      for (const it of curBatch.readyItems) syncedInputs[it.skuId] = String(it.skuId === skuId ? nextQty : it.quantity);
+      setQtyInputs(syncedInputs);
+    }
     setBatchSessionId(existing.id);
     setPrintedCounts(existing.counts);
     attemptedJobsRef.current = new Map(Object.entries(existing.attempted));

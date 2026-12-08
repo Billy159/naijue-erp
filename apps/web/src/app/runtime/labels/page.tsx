@@ -378,6 +378,10 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
 
   const handleFillExcelReference = () => {
     if (!activeGroup) return;
+    if (activeGroup.sizeGroupName.includes('女') && activeScope === 'ALL') {
+      notify('女装上装胸围与下装腰围不同，请先切换为「仅上装」或「仅裤装」后再填入国标参考');
+      return;
+    }
     const fitName = activeGroup.fits.find(f => f.fitId === activeFitId)?.fitName ?? '';
     let filled = 0;
     const next: Record<string, { offlineModel: string; offlineSpec: string }> = { ...defaultDraft };
@@ -726,15 +730,20 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                           const cur = detailBaseWs.fitSizeMappings.find(f => f.fitId === detailFitId)?.items.find(i => i.sizeId === sz.sizeId);
                           const draftModel = detailDraft[sz.sizeId]?.offlineModel ?? '';
                           const draftSpec = detailDraft[sz.sizeId]?.offlineSpec ?? '';
-                          const effModel = draftModel.trim() || cur?.offlineModel || '';
-                          const effSpec = draftSpec.trim() || cur?.offlineSpec || '';
+                          const clearedModel = !draftModel.trim() && Boolean(cur?.overrideModel);
+                          const clearedSpec = !draftSpec.trim() && Boolean(cur?.overrideSpec);
+                          const effModel = draftModel.trim() || (clearedModel ? '' : (cur?.offlineModel || ''));
+                          const effSpec = draftSpec.trim() || (clearedSpec ? '' : (cur?.offlineSpec || ''));
+                          const previewText = (clearedModel || clearedSpec)
+                            ? `${effModel || '（沿用默认号型）'}${effSpec ? `(${effSpec})` : clearedSpec ? '（沿用默认规格）' : ''}`
+                            : formatLabelSizeText(effModel, effSpec, sz.sizeName);
                           return (
                             <tr key={sz.sizeId}>
                               <td style={{ fontWeight: 600 }}>{sz.sizeName}</td>
                               <td className="lp-muted">{cur?.offlineModel || '跟随默认'}</td>
-                              <td><input type="text" className="lp-inline-input" disabled={!p.canManageTemplates} placeholder={cur?.offlineModel ? `沿用 ${cur.offlineModel}` : '留空跟随默认'} value={draftModel} onChange={e => setDetailDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: e.target.value, offlineSpec: prev[sz.sizeId]?.offlineSpec ?? '' } }))} /></td>
-                              <td><input type="text" className="lp-inline-input" style={{ width: 110 }} disabled={!p.canManageTemplates} placeholder={cur?.offlineSpec ? `沿用 ${cur.offlineSpec}` : sz.sizeName} value={draftSpec} onChange={e => setDetailDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: prev[sz.sizeId]?.offlineModel ?? '', offlineSpec: e.target.value } }))} /></td>
-                              <td className="lp-mono" style={{ color: 'var(--ca-ink-2)' }}>{formatLabelSizeText(effModel, effSpec, sz.sizeName)}</td>
+                              <td><input type="text" className="lp-inline-input" disabled={!p.canManageTemplates} placeholder={cur?.offlineModel ? `当前：${cur.offlineModel}` : '留空跟随默认'} value={draftModel} onChange={e => setDetailDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: e.target.value, offlineSpec: prev[sz.sizeId]?.offlineSpec ?? '' } }))} /></td>
+                              <td><input type="text" className="lp-inline-input" style={{ width: 110 }} disabled={!p.canManageTemplates} placeholder={cur?.offlineSpec ? `当前：${cur.offlineSpec}` : sz.sizeName} value={draftSpec} onChange={e => setDetailDraft(prev => ({ ...prev, [sz.sizeId]: { offlineModel: prev[sz.sizeId]?.offlineModel ?? '', offlineSpec: e.target.value } }))} /></td>
+                              <td className="lp-mono" style={{ color: 'var(--ca-ink-2)' }}>{previewText}</td>
                             </tr>
                           );
                         })}

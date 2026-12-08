@@ -121,8 +121,9 @@ export function lookupExcelStandardSize(
   const tok = normalizeSizeToken(sizeName);
   if (!tok.height && !tok.alpha && !tok.num) return null;
 
-  // 1. 女装（区分上装胸围 / 下装腰围，以及 A/B/C 版型）
+  // 1. 女装（上装胸围与下装腰围不同，仅在明确选择上装或下装时填入）
   if (grp.includes('女')) {
+    if (garmentScope === 'ALL') return null;
     const row = WOMEN_SIZES.find(([h, a]) => (tok.height && h === tok.height) || (tok.alpha && a === tok.alpha));
     if (!row) return null;
     const [h, a, topBase, bottomBase] = row;
