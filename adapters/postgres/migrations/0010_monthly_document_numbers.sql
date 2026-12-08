@@ -176,6 +176,7 @@ ALTER FUNCTION naijue_erp.assign_runtime_document_number() OWNER TO erp35_owner_
 
 CREATE OR REPLACE FUNCTION naijue_erp.guard_runtime_document_number() RETURNS trigger
     LANGUAGE plpgsql
+    SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
     AS $$
 DECLARE kind text;
@@ -186,8 +187,18 @@ BEGIN
     END IF;
     RETURN NEW;
   END IF;
-  IF NEW.stock_basis<>'RUNTIME_LEDGER' THEN RETURN NEW; END IF;
   kind:=CASE TG_TABLE_NAME WHEN 'sales_header' THEN 'SALES' WHEN 'transfer_header' THEN 'TRANSFER' WHEN 'purchase_header' THEN 'PURCHASE' END;
+  IF NEW.stock_basis<>'RUNTIME_LEDGER' THEN
+    IF kind IS NOT NULL AND (
+      EXISTS(SELECT 1 FROM naijue_erp.runtime_document_number_allocation a WHERE a.document_kind=kind AND a.number=NEW.number)
+      OR (kind='SALES' AND EXISTS(SELECT 1 FROM naijue_erp.sales_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
+      OR (kind='TRANSFER' AND EXISTS(SELECT 1 FROM naijue_erp.transfer_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
+      OR (kind='PURCHASE' AND EXISTS(SELECT 1 FROM naijue_erp.purchase_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
+    ) THEN
+      RAISE EXCEPTION 'Imported document number conflicts with an allocated runtime document' USING ERRCODE='23505';
+    END IF;
+    RETURN NEW;
+  END IF;
   IF kind IS NULL OR NOT EXISTS(SELECT 1 FROM naijue_erp.runtime_document_number_allocation a
     WHERE a.document_kind=kind AND a.document_id=NEW.id AND a.number=NEW.number AND a.actor_account_id=NEW.created_by_account_id
       AND (a.business_date IS NULL OR to_char(a.business_date, 'YYYY-MM') = to_char(NEW.business_date, 'YYYY-MM'))) THEN
