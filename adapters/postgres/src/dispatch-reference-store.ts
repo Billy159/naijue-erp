@@ -437,7 +437,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                      THEN sl_one.net_amt
                      ELSE NULL END AS store_net_amt_exact,
                 CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0 AND COALESCE(sl_all.sold, 0) > 0
-                     THEN (sl_one.net_amt / sl_one.sold) - (sl_all.net_amt / sl_all.sold)
+                     THEN ROUND((sl_one.net_amt / sl_one.sold) - (sl_all.net_amt / sl_all.sold), 6)
                      ELSE NULL END AS raw_price_diff
          FROM naijue_erp.product p
          LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
@@ -695,21 +695,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       const top = topByProduct.get(pid);
       const avgP = nullableNum(r.avg_price);
       const stAvgP = nullableNum(r.store_avg_price);
-      const stAvgRat = makeAvgRational(r.store_net_amt_exact, r.store_sold);
-      const allAvgRat = makeAvgRational(r.net_amt_exact, r.sold);
-      const diffRat = stAvgRat && allAvgRat ? subRational(stAvgRat, allAvgRat) : null;
-      const rawDiff = nullableNum(r.raw_price_diff);
-      const priceDiff = diffRat !== null && rawDiff !== null
-        ? (() => {
-            const rounded = Math.round(rawDiff * 10) / 10;
-            // 仅当精确未舍入价差绝对值确实达到 ¥15 时才允许跨过展示阈值
-            const absNum = diffRat.num < 0n ? -diffRat.num : diffRat.num;
-            if (absNum < 15n * diffRat.den && Math.abs(rounded) >= 15) {
-              return diffRat.num < 0n ? -14.9 : 14.9;
-            }
-            return rounded;
-          })()
-        : null;
+      const priceDiff = nullableNum(r.raw_price_diff);
       return {
         productId: pid,
         productCode: String(r.product_code),
