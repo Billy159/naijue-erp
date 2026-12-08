@@ -1316,3 +1316,28 @@ test('barcode scan hydrates minimumPrice so salesperson below-minimum check catc
     scanner.dispose();
     session.dispose();
 });
+test('barcode scan auto-fills dealPrice for non-retail customer using history or wholesale tier price', async () => {
+    const wholesaleCust = ref(21, { priceTier: 'wholesale5_price', isHallDefaultCustomer: false });
+    const { session } = setup({
+        async readSalesReferences(query) {
+            if (query.kind === 'hall') return page([hall]);
+            if (query.kind === 'customer') return page([wholesaleCust]);
+            return page([ref(11)]);
+        },
+        async readBarcode(query) {
+            return { state: 'FOUND', barcode: query.barcode, binding: { id: uuid(80), kind: 'MAIN' }, sku };
+        },
+        async readProducts() {
+            return page([{ ...product, retailPrice: '500.00', customerPrice: '144.00', priceFallbackToRetail: false, lastDealPrice: '139.00', lastDealDate: '2026-11-05' }]);
+        },
+    });
+    await session.openPicker('customer');
+    await session.select(wholesaleCust.id);
+    const scanner = session.createScanner('OUT');
+    assert.equal(await scanner.scan('0000123'), true);
+    const scannedLine = session.getSnapshot().draft.lines[0]!;
+    assert.equal(scannedLine.dealPrice, '139.00');
+    assert.equal(pricing.productReferencePrice(scannedLine.product), '500.00');
+    scanner.dispose();
+    session.dispose();
+});

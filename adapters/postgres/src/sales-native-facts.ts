@@ -188,12 +188,9 @@ export class PostgresNativeSalesFacts {
     // Real verifier must query persisted creation/import evidence here, on this
     // original transaction. Schema version or nullable values alone are not proof.
     await this.verifier(Object.freeze({ productIds: Object.freeze([...productIds]), query: this.query })); this.checkScope(h.id);
-    const effectiveTier = this.getActorRole?.() === "SALESPERSON" ? DEFAULT_CUSTOMER_PRICE_TIER : customerTier;
     const productFacts = [...products].map(([productId, row]) => {
       for (const field of CATALOGUE_PRICE_KEYS) amount(row[field]);
-      const tierPrice = effectiveTier !== "retail_price" ? amount(row[effectiveTier]) : null;
-      const referencePrice = tierPrice !== null ? tierPrice : amount(row.retail_price);
-      return Object.freeze({ id: productId, enabled: booleanValue(row.enabled), referencePrice, minimumPrice: amount(row.minimum_price) });
+      return Object.freeze({ id: productId, enabled: booleanValue(row.enabled), referencePrice: amount(row.retail_price), minimumPrice: amount(row.minimum_price) });
     });
     const rawCodes = unique(current.flatMap(line => line.snapshot.barcode === null ? [] : [stringValue(line.snapshot.barcode)]));
     const barcodes: NativeSalesReferenceFacts["barcodes"][number][] = [];

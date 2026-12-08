@@ -79,8 +79,8 @@ function signedAmount(raw: string | null | undefined): bigint {
   const abs = amount(neg ? trimmed.slice(1) : trimmed);
   return neg ? -abs : abs;
 }
-export function productReferencePrice(product: Pick<CurrentFormProduct, 'retailPrice' | 'customerPrice'>): string | null {
-  return product.customerPrice !== undefined && product.customerPrice !== null ? product.customerPrice : product.retailPrice;
+export function productReferencePrice(product: Pick<CurrentFormProduct, 'retailPrice'>): string | null {
+  return product.retailPrice;
 }
 export function effectiveLineEditProduct(edit: NonNullable<SalesProposalSnapshot['lineEdit']>): CurrentFormProduct {
   return edit.original.sourceLine && edit.sku?.id === edit.original.sourceLine.skuId ? edit.original.product : edit.product;
@@ -869,7 +869,7 @@ export class SalesProposalSession {
         if (alreadyInDraft) return result;
         const remainingMs = 2_500 - (Date.now() - startedAt);
         if (remainingMs <= 150) return result;
-        const lookupBudgetMs = Math.min(800, remainingMs);
+        const lookupBudgetMs = Math.min(1_200, remainingMs);
         const expectedCustomerId = this.#state.draft.customer?.id ?? null;
         const customerId = expectedCustomerId ? entityId('customer', expectedCustomerId) : undefined;
         const local = new AbortController();
@@ -915,10 +915,11 @@ export class SalesProposalSession {
             ...(sameCustomer && hydrated.product.lastDealDate !== undefined ? { lastDealDate: hydrated.product.lastDealDate } : {}),
           };
           const lineKey = `local-line-${++this.#nextLine}`;
+          const autoDealPrice = defaultDealPriceForProduct(product, draft.customer, this.#scope.identity.role === 'SALESPERSON');
           const ok = this.#edit({ ...draft, lines: existing ? draft.lines.map(row => row === existing ? { ...row, quantity: next } : row)
-            : [...draft.lines, { key: lineKey, sku: result.sku, product, quantity: next, dealPrice: '', pricingRule: 'UNIT_PRICE', discount: '', isGift: false, zeroConfirmed: false }] });
+            : [...draft.lines, { key: lineKey, sku: result.sku, product, quantity: next, dealPrice: autoDealPrice, pricingRule: 'UNIT_PRICE', discount: '', isGift: false, zeroConfirmed: false }] });
           if (ok && inlineEntryKey) this.clearEntry(direction, inlineEntryKey);
-          return { ok, message: ok ? `已录入 ${result.sku.skuCode}，数量 ${next}。${existing ? '' : '请填写成交价。'}` : '当前草稿已关闭，未录入。' };
+          return { ok, message: ok ? `已录入 ${result.sku.skuCode}，数量 ${next}。${existing ? '' : autoDealPrice ? `已自动带入单价 ¥${autoDealPrice}。` : '请填写成交价。'}` : '当前草稿已关闭，未录入。' };
         } catch { return { ok: false, message: '原行数量尚未有效或已达上限，请先修正原行；未覆盖输入。' }; }
       },
     });
@@ -1109,7 +1110,7 @@ export class SalesProposalSession {
     };
     const freezeDiscountToUnitPrice = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
       if (row.isGift === true || row.pricingRule !== 'DISCOUNT') return row;
-      const refPrice = row.product.customerPrice ?? row.product.retailPrice;
+      const refPrice = productReferencePrice(row.product);
       const rawDiscount = row.discount.trim();
       if (refPrice === null || !/^\d{1,2}(?:\.\d)?$/.test(rawDiscount)) return row;
       try {
