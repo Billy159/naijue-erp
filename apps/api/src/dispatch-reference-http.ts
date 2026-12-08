@@ -14,11 +14,18 @@ import { hasAnyStaffRole, type RoleSubject } from "../../../packages/domain/src/
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { resolveSessionPrincipal, type AuthenticationHttpOptions } from "./authentication.ts";
 
+export interface DispatchTransferWarehouseCheck {
+  readonly hallId: string;
+  readonly fromWarehouseId: string;
+  readonly toWarehouseId: string;
+  readonly isRetry: boolean;
+}
+
 export interface DispatchReferenceHttpOptions {
   readonly authentication: AuthenticationHttpOptions;
   readonly store: DispatchReferenceStorePort;
   readonly now: () => string;
-  readonly executeTransferCommand?: (command: TransferCommand) => Promise<TransferResult>;
+  readonly executeTransferCommand?: (command: TransferCommand, warehouseCheck?: DispatchTransferWarehouseCheck) => Promise<TransferResult>;
 }
 
 const beijingDate = (iso: string) => new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString().slice(0, 10);
@@ -324,7 +331,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
           ? rawNote.slice(0, 200)
           : `配货参考合单（发往${hallName}）`;
 
-        const runSave = () => options.executeTransferCommand!({
+        const res = await options.executeTransferCommand({
           actor,
           action: "SAVE",
           requestKey,
@@ -341,10 +348,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
               quantity: String(l.quantity),
             })),
           },
-        });
-        const res = !hasExistingReceipt && store.withTransferWarehouseLock
-          ? await store.withTransferWarehouseLock(hallId, fromWarehouseId, toWarehouseId, isRetry, runSave)
-          : await runSave();
+        }, hasExistingReceipt ? undefined : { hallId, fromWarehouseId, toWarehouseId, isRetry });
         return { transferId: String(res.transferId), hallId, hallName, lineCount: lines.length };
       } finally {
         if (inFlightByKey.get(flightKey) === flightPromise) inFlightByKey.delete(flightKey);
