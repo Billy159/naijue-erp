@@ -89,12 +89,32 @@ export const ACCOUNT_GROUP_LABELS: Readonly<Record<FundAccountGroup, string>> = 
 });
 
 export function formatMoney(value: string | number | null | undefined): string {
+  if (typeof value === 'string') {
+    const m = /^\s*(-)?(\d+)(?:\.(\d+))?\s*$/.exec(value);
+    if (m) {
+      const fracRaw = m[3] ?? '';
+      if (fracRaw.length <= 2) {
+        const frac2 = fracRaw.padEnd(2, '0');
+        const neg = Boolean(m[1]) && (BigInt(m[2]!) !== 0n || BigInt(frac2) !== 0n);
+        const intPart = BigInt(m[2]!).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+        return `${neg ? '-' : ''}${intPart}.${frac2}`;
+      }
+    }
+  }
   const num = Number(value ?? 0);
   if (!Number.isFinite(num)) return '0.00';
   return num.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 export function formatSignedBalance(value: string): { readonly text: string; readonly shortText: string; readonly tone: 'payable' | 'receivable' | 'zero' } {
+  const m = /^\s*(-)?(\d+)(?:\.(\d{1,2}))?\s*$/.exec(value);
+  if (m) {
+    const minor = BigInt(m[2]!) * 100n + BigInt((m[3] ?? '').padEnd(2, '0'));
+    if (minor === 0n) return { text: '已结清', shortText: '已结清', tone: 'zero' };
+    const abs = formatMoney(`${m[2]!}.${(m[3] ?? '').padEnd(2, '0')}`);
+    if (m[1]) return { text: `我欠对方 ¥${abs}`, shortText: `我欠 ${abs}`, tone: 'payable' };
+    return { text: `对方欠我 ¥${abs}`, shortText: `对方欠 ${abs}`, tone: 'receivable' };
+  }
   const num = Number(value);
   if (!Number.isFinite(num) || Math.abs(num) < 0.005) return { text: '已结清', shortText: '已结清', tone: 'zero' };
   const abs = formatMoney(Math.abs(num));

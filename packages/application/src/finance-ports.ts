@@ -127,6 +127,7 @@ export interface FinanceCategoryRecord {
 
 export interface FinanceReferencesResult {
   readonly halls: readonly { readonly id: string; readonly name: string; readonly enabled: boolean }[];
+  readonly paymentMethods?: readonly { readonly id: string; readonly name: string; readonly enabled: boolean }[];
   readonly accounts: readonly {
     readonly id: string;
     readonly name: string;
@@ -145,6 +146,8 @@ export interface FinanceReferencesResult {
     readonly name: string;
     readonly enabled: boolean;
     readonly netReceivable: string;
+    readonly isRetail?: boolean;
+    readonly txCount?: number;
   }[];
 }
 
@@ -156,6 +159,7 @@ export interface FinanceDocumentListQuery {
   readonly dateTo: string | null;
   readonly partyKind: FinancePartyKind | null;
   readonly partyId: string | null;
+  readonly paymentMethodId?: string | null;
   readonly accountId: string | null;
   readonly scopeKind: FinanceScopeKind | null;
   readonly hallId: string | null;
@@ -291,7 +295,9 @@ export interface PartyReconciliationReport {
   readonly rows: readonly PartyReconciliationRow[];
   readonly summary: {
     readonly totalSupplierPayable: string;
+    readonly totalSupplierReceivable?: string;
     readonly totalCustomerReceivable: string;
+    readonly totalCustomerPayable?: string;
     readonly activePartyCount: number;
     readonly debtAdjustCount: number;
   };
@@ -302,15 +308,22 @@ export interface PartyStatementQuery {
   readonly partyId: string;
   readonly dateFrom: string | null;
   readonly dateTo: string | null;
+  readonly hideCashSettled?: boolean;
+  readonly page?: number;
+  readonly pageSize?: 0 | 50 | 100 | 200;
 }
 
 export interface PartyStatementEntry {
   readonly businessDate: string;
   readonly sourceKind: "OPENING" | "PURCHASE" | "SALES" | "PAYMENT" | "RECEIPT" | "PARTY_ADJUST" | "EXPENSE";
   readonly documentId: string | null;
+  readonly hasDetailPage?: boolean;
   readonly number: string;
   readonly summary: string;
   readonly amount: string;
+  readonly settledAmount?: string;
+  readonly dueDelta?: string;
+  readonly paidDelta?: string;
   readonly discountAmount: string;
   readonly netDelta: string;
   readonly runningNetReceivable: string;
@@ -324,8 +337,14 @@ export interface PartyStatementReport {
   readonly openingNetReceivable: string;
   readonly periodIncreaseDebt: string;
   readonly periodSettled: string;
+  readonly periodDueTotal?: string;
+  readonly periodPaidTotal?: string;
+  readonly periodDiscountTotal?: string;
   readonly periodNetDelta: string;
   readonly closingNetReceivable: string;
+  readonly totalEntries?: number;
+  readonly page?: number;
+  readonly pageSize?: number;
   readonly entries: readonly PartyStatementEntry[];
 }
 
@@ -367,6 +386,8 @@ export interface FundAccountLedgerQuery {
   readonly dateFrom: string | null;
   readonly dateTo: string | null;
   readonly collapseDailySales: boolean;
+  readonly page?: number;
+  readonly pageSize?: 0 | 50 | 100 | 200;
 }
 
 export interface FundAccountLedgerEntry {
@@ -376,6 +397,8 @@ export interface FundAccountLedgerEntry {
   readonly number: string;
   readonly counterpartyOrSummary: string;
   readonly delta: string;
+  readonly inflow?: string;
+  readonly outflow?: string;
   readonly runningBalance: string;
   readonly salesCount?: number;
 }
@@ -388,6 +411,9 @@ export interface FundAccountLedgerReport {
   readonly periodInflow: string;
   readonly periodOutflow: string;
   readonly closingBalance: string;
+  readonly totalEntries?: number;
+  readonly page?: number;
+  readonly pageSize?: number;
   readonly entries: readonly FundAccountLedgerEntry[];
 }
 
@@ -402,6 +428,8 @@ export interface FundAccountSalesDayItem {
   readonly businessTime: string;
   readonly customerName: string;
   readonly delta: string;
+  readonly inflow?: string;
+  readonly outflow?: string;
   readonly splitSummary: string | null;
 }
 
