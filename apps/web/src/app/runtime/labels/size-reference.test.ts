@@ -12,6 +12,7 @@ test('lookupExcelStandardSize maps men top A/B/C/D fits accurately', () => {
 
 test('lookupExcelStandardSize maps men pants numeric and women top/bottom scopes', () => {
   assert.deepEqual(lookupExcelStandardSize('男装裤子尺码', 'A版', 'ALL', '30'), { offlineModel: '170/76A', offlineSpec: '30' });
+  assert.equal(lookupExcelStandardSize('男装裤子尺码', 'A版', 'TOP', '30'), null);
   assert.deepEqual(lookupExcelStandardSize('男装裤子尺码', 'A版', 'ALL', '38'), { offlineModel: '185/104C', offlineSpec: '38' });
   assert.equal(lookupExcelStandardSize('男装裤子尺码', 'A版', 'BOTTOM', '44'), null);
   assert.equal(lookupExcelStandardSize('男装裤子尺码', 'A版', 'ALL', '44'), null);

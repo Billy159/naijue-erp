@@ -45,7 +45,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const [detailPriceWs, setDetailPriceWs] = useState<LabelProductWorkspace | null>(null);
   const [detailCareWs, setDetailCareWs] = useState<LabelProductWorkspace | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [detailCareWidth, setDetailCareWidth] = useState('6.5cm');
+  const [detailCareWidth, setDetailCareWidth] = useState('');
   const [detailFitId, setDetailFitId] = useState('');
   const [detailDraft, setDetailDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({});
   const [savingDetail, setSavingDetail] = useState(false);
@@ -117,10 +117,11 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     void loadWorkspace(selectedProductId, labelKind, changedProduct);
   }, [selectedProductId, labelKind]);
 
-  const loadProductDetail = async (productId: string, keepFitId?: string) => {
+  const loadProductDetail = async (productId: string, keepFitId?: string, preserveDraft = false) => {
     const seq = ++detailSeqRef.current;
     setDetailLoading(true);
-    if ((detailPriceWs?.productId ?? detailCareWs?.productId) !== productId) {
+    const sameProduct = (detailPriceWs?.productId ?? detailCareWs?.productId) === productId;
+    if (!sameProduct) {
       setDetailPriceWs(null);
       setDetailCareWs(null);
       setDetailFitId('');
@@ -134,14 +135,16 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       if (detailSeqRef.current !== seq) return;
       setDetailPriceWs(priceWs);
       setDetailCareWs(careWs);
-      setDetailCareWidth(careWs.template?.careWidth || '6.5cm');
+      setDetailCareWidth(careWs.template?.careWidth ?? '');
       const fitId = keepFitId && priceWs.fits.some(f => f.fitId === keepFitId) ? keepFitId : (priceWs.fits[0]?.fitId ?? '');
       setDetailFitId(fitId);
-      const draft: Record<string, { offlineModel: string; offlineSpec: string }> = {};
-      for (const item of priceWs.fitSizeMappings.find(f => f.fitId === fitId)?.items ?? []) {
-        draft[item.sizeId] = { offlineModel: item.overrideModel, offlineSpec: item.overrideSpec };
+      if (!preserveDraft || !sameProduct) {
+        const draft: Record<string, { offlineModel: string; offlineSpec: string }> = {};
+        for (const item of priceWs.fitSizeMappings.find(f => f.fitId === fitId)?.items ?? []) {
+          draft[item.sizeId] = { offlineModel: item.overrideModel, offlineSpec: item.overrideSpec };
+        }
+        setDetailDraft(draft);
       }
-      setDetailDraft(draft);
     } catch (err) {
       if (detailSeqRef.current === seq) notify(err instanceof Error ? err.message : '加载模板与号型配置失败');
     } finally {
@@ -275,7 +278,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       await api.uploadTemplate({ productId: editSession.productId, labelKind: editSession.labelKind, fileName: editSession.fileName, careWidth: null, expectedTemplateId: editSession.initialTemplateId, expectedSha256: editSession.initialSha256, expectedVersion: editSession.initialVersion, bytes: base64ToUint8(latest.bytesBase64) });
       const { productId: pid, labelKind: kind } = editSession; setEditSession(null); notify('模板修改已同步回 ERP 模板库');
       if (selectedProductIdRef.current === pid && labelKindRef.current === kind) void loadWorkspace(pid, kind, false);
-      if (view === 'detail' && selectedProductIdRef.current === pid) void loadProductDetail(pid, detailFitId);
+      if (view === 'detail' && selectedProductIdRef.current === pid) void loadProductDetail(pid, detailFitId, true);
     } catch (err) { notify(err instanceof Error ? err.message : '同步模板失败'); }
     finally { setSyncingEdit(false); }
   };
@@ -287,7 +290,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       notify(`已上传「${meta.fileName}」(v${meta.version})${meta.detectedFields.warning ? ` · 提示：${meta.detectedFields.warning}` : ''}`);
       if (selectedProductIdRef.current === productId) {
         void loadWorkspace(productId, labelKindRef.current, false);
-        if (view === 'detail') void loadProductDetail(productId, detailFitId);
+        if (view === 'detail') void loadProductDetail(productId, detailFitId, true);
       }
     } catch (err) { notify(err instanceof Error ? err.message : '上传模板失败'); }
     finally { setUploadingKind(null); }
@@ -303,7 +306,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       await api.uploadTemplate({ productId: pid, labelKind: 'CARE_LABEL', fileName: tpl.fileName, careWidth: detailCareWidth.trim(), expectedTemplateId: tpl.id, expectedSha256: dl.sha256 ?? tpl.sha256, expectedVersion: tpl.version, bytes: dl.bytes });
       notify(`洗水唛宽度已更新为 ${detailCareWidth.trim()}`);
       if (selectedProductIdRef.current === pid) {
-        void loadProductDetail(pid, detailFitId);
+        void loadProductDetail(pid, detailFitId, true);
         void loadWorkspace(pid, labelKindRef.current, false);
       }
     } catch (err) { notify(err instanceof Error ? err.message : '更新宽度失败'); }
@@ -317,7 +320,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       notify('已删除模板');
       if (selectedProductIdRef.current === productId) {
         void loadWorkspace(productId, labelKindRef.current, false);
-        if (view === 'detail') void loadProductDetail(productId, detailFitId);
+        if (view === 'detail') void loadProductDetail(productId, detailFitId, true);
       }
     } catch (err) { notify(err instanceof Error ? err.message : '删除失败'); }
   };
@@ -353,8 +356,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       await api.saveProductSizeOverrides({ productId: pid, fitId: detailFitId, items: baseWs.sizes.map(sz => ({ sizeId: sz.sizeId, offlineModel: detailDraft[sz.sizeId]?.offlineModel ?? '', offlineSpec: detailDraft[sz.sizeId]?.offlineSpec ?? '' })) });
       notify('已保存本款号型配置');
       if (selectedProductIdRef.current === pid) {
-        void loadProductDetail(pid, detailFitId);
-        void loadWorkspace(pid, labelKindRef.current, false);
+        await loadProductDetail(pid, detailFitId, false);
+        if (selectedProductIdRef.current === pid) void loadWorkspace(pid, labelKindRef.current, false);
       }
     } catch (err) { notify(err instanceof Error ? err.message : '保存本款号型失败'); }
     finally { setSavingDetail(false); }

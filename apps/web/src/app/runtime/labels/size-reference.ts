@@ -134,8 +134,9 @@ export function lookupExcelStandardSize(
     return { offlineModel: `${h}/${base + step}${letter}`, offlineSpec: a };
   }
 
-  // 2. 男装裤子（29–40 / 42 数字码）与按身高档下装（旧西裤 801–830）；裤装未命中时不回退男装上衣胸围
+  // 2. 男装裤子（29–40 / 42 数字码）与按身高档下装（旧西裤 801–830）；裤装未命中或选仅上装时不回退
   if (grp.includes('裤') || garmentScope === 'BOTTOM') {
+    if (garmentScope === 'TOP') return null;
     if (tok.num && MEN_PANTS_NUMERIC[tok.num]) {
       return { offlineModel: MEN_PANTS_NUMERIC[tok.num]!, offlineSpec: tok.num };
     }
