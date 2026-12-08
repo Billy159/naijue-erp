@@ -49,13 +49,15 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   readonly #pendingLogFinalizations = new Map<string, { readonly status: "SENT" | "FAILED"; readonly errorMessage: string | null }>();
   constructor(pool: PgPool, options?: SalesPerformanceStoreOptions) { this.#pool = pool; this.#appOrigin = options?.appOrigin ?? null; this.#sender = options?.sender ?? defaultWecomWebhookSender; this.#now = options?.now ?? (() => new Date()); }
   async #flushPendingLogFinalizations(): Promise<void> {
-    if (this.#pendingLogFinalizations.size === 0) return;
     for (const [id, entry] of this.#pendingLogFinalizations.entries()) {
       try {
         await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid AND status = 'SENDING'`, [id, entry.status, entry.errorMessage]); });
         this.#pendingLogFinalizations.delete(id);
       } catch { break; }
     }
+    await runTx(this.#pool, async query => {
+      await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = 'FAILED', error_message = '服务在推送期间异常重启，为防重复发送已停止自动重发，请核对企微群后按需手动补发' WHERE status = 'SENDING' AND created_at < now() - interval '2 minutes'`);
+    }).catch(() => {});
   }
   async #finalizeWecomLog(id: string, status: "SENT" | "FAILED", errorMessage: string | null): Promise<void> {
     const delays = [0, 150, 400];
@@ -196,9 +198,8 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     const input = rawInput as Partial<SaveWecomPerformanceSettingsInput>, pushTime = validatePushTime(input.pushTime ?? "22:00"), dailyEnabled = Boolean(input.dailyEnabled), weeklyEnabled = Boolean(input.weeklyEnabled), monthlyEnabled = Boolean(input.monthlyEnabled), clearWebhook = input.clearWebhook === true;
     const nextWebhookRaw = typeof input.webhookUrl === "string" ? input.webhookUrl.trim() : "", validatedWebhook = !clearWebhook && nextWebhookRaw ? validateWecomWebhookUrl(nextWebhookRaw) : null;
     return runTx(this.#pool, async query => {
-      const verified = await assertPerformanceActor(query, actor, true);
       await query(`INSERT INTO naijue_erp.sales_performance_wecom_config (id) VALUES ('default') ON CONFLICT (id) DO NOTHING`);
-      const current = await this.#readRawWecomConfig(query, true), finalWebhook = clearWebhook ? null : (validatedWebhook ?? current.webhookUrl);
+      const current = await this.#readRawWecomConfig(query, true), verified = await assertPerformanceActor(query, actor, true), finalWebhook = clearWebhook ? null : (validatedWebhook ?? current.webhookUrl);
       if ((dailyEnabled || weeklyEnabled || monthlyEnabled) && !finalWebhook) throw new DomainError("INVALID_PERFORMANCE_INPUT", "开启自动推送前，请先配置企业微信群机器人地址");
       await query(`INSERT INTO naijue_erp.sales_performance_wecom_config (id, webhook_url, daily_enabled, weekly_enabled, monthly_enabled, push_time, updated_by_account_id, updated_at) VALUES ('default', $1, $2, $3, $4, $5, $6::uuid, now()) ON CONFLICT (id) DO UPDATE SET webhook_url = EXCLUDED.webhook_url, daily_enabled = EXCLUDED.daily_enabled, weekly_enabled = EXCLUDED.weekly_enabled, monthly_enabled = EXCLUDED.monthly_enabled, push_time = EXCLUDED.push_time, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = now()`, [finalWebhook, dailyEnabled, weeklyEnabled, monthlyEnabled, pushTime, verified.accountId]);
       return this.#toSettingsView(await this.#readRawWecomConfig(query), await this.#readLastWecomLog(query));
@@ -224,9 +225,6 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   }
   async getRawConfigForScheduler(): Promise<WecomRawConfig> { await this.#flushPendingLogFinalizations(); return this.#snapshot(undefined, query => this.#readRawWecomConfig(query)); }
   async runScheduledPushIfDue(period: PerformancePeriodResolved, _webhookUrl: string, expectedPushTime: string): Promise<boolean> {
-    await runTx(this.#pool, async query => {
-      await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = 'FAILED', error_message = '服务在推送期间异常重启，为防重复发送已停止自动重发，请核对企微群后按需手动补发' WHERE trigger_kind = 'SCHEDULED' AND period_kind = $1 AND period_key = $2 AND status = 'SENDING' AND created_at < now() - interval '2 minutes'`, [period.mode, period.periodKey]);
-    }).catch(() => {});
     const readyAndUnclaimed = await this.#snapshot(undefined, async query => {
       const readyRes = await query(`SELECT naijue_erp.standard_business_ready() AS ready`);
       if (readyRes.rows[0]?.ready !== true) return false;
