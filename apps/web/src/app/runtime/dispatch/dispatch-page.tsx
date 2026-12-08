@@ -235,7 +235,8 @@ function loadCart(accountId: string): DispatchCartState {
   }
 }
 
-function fmtMoney(v: number | null | undefined): string {
+function fmtMoney(v: number | null | undefined, text?: string | null): string {
+  if (text !== undefined && text !== null && text !== '') return `¥${text}`;
   if (v === null || v === undefined) return '—';
   return Number.isInteger(v) ? `¥${v}` : `¥${v.toFixed(1)}`;
 }
@@ -1099,7 +1100,7 @@ export function DispatchReferencePage(p: {
                           <div className="dr-sub">{item.soldHalls} 店出单</div>
                         </td>
                         <td className="num muted">{fmtPurchasePrice(item.purchasePrice, item.purchasePriceText)}</td>
-                        <td className="num"><strong>{fmtMoney(item.avgPrice)}</strong></td>
+                        <td className="num"><strong>{fmtMoney(item.avgPrice, item.avgPriceText)}</strong></td>
                         <td>
                           {item.topSoldStores.length ? item.topSoldStores.map(s => (
                             <div key={s.hallId}>
@@ -1110,7 +1111,7 @@ export function DispatchReferencePage(p: {
                         <td>
                           {item.topPriceStores.length ? item.topPriceStores.map(s => (
                             <div key={s.hallId}>
-                              <strong>{s.hallName}</strong> {fmtMoney(s.avgPrice)} <span className="muted">(卖{s.soldText ?? s.sold})</span>
+                              <strong>{s.hallName}</strong> {fmtMoney(s.avgPrice, s.avgPriceText)} <span className="muted">(卖{s.soldText ?? s.sold})</span>
                             </div>
                           )) : <span className="muted">—</span>}
                         </td>
@@ -1171,7 +1172,7 @@ export function DispatchReferencePage(p: {
                         <td className="num"><strong>{item.storeSoldText ?? stSold}</strong> 件</td>
                         <td className="num muted">{fmtPurchasePrice(item.purchasePrice, item.purchasePriceText)}</td>
                         <td className="num">
-                          {item.storeAvgPrice !== null ? <strong>{fmtMoney(item.storeAvgPrice)}</strong> : <span className="muted">未售出</span>}
+                          {item.storeAvgPrice !== null ? <strong>{fmtMoney(item.storeAvgPrice, item.storeAvgPriceText)}</strong> : <span className="muted">未售出</span>}
                         </td>
                         <td className="num">
                           {diff === null ? <span className="muted">—</span>
@@ -1217,7 +1218,7 @@ export function DispatchReferencePage(p: {
                         <div className="dr-sub">{item.soldHalls} 店出单</div>
                       </td>
                       <td className="num muted">{fmtPurchasePrice(item.purchasePrice, item.purchasePriceText)}</td>
-                      <td className="num"><strong>{fmtMoney(item.avgPrice)}</strong></td>
+                      <td className="num"><strong>{fmtMoney(item.avgPrice, item.avgPriceText)}</strong></td>
                       <td>
                         <div style={{ display: 'flex', gap: 4 }}>
                           {p.canWriteTransfer && hallId && (
@@ -1282,7 +1283,7 @@ export function DispatchReferencePage(p: {
                   <div className="dr-kpi-grid">
                     <div className="dr-kpi-box"><div className="k">{drawerData.whStockPartial ? '总仓已知剩' : '总仓剩'} / {drawerData.allStoreStockPartial ? '门店已知剩' : '门店共剩'}</div><div className="v">{drawerData.whStockText ?? drawerData.whStock}{drawerData.whStockPartial ? '+' : ''} / {drawerData.allStoreStockText ?? drawerData.allStoreStock}{drawerData.allStoreStockPartial ? '+ 件' : ' 件'}</div></div>
                     <div className="dr-kpi-box"><div className="k">近{days}天销量（出单店数）</div><div className="v">{drawerData.soldText ?? drawerData.sold} 件（{drawerData.soldHalls}店）</div></div>
-                    <div className="dr-kpi-box"><div className="k">进价 / 全盘平均售价</div><div className="v">{fmtPurchasePrice(drawerData.purchasePrice, drawerData.purchasePriceText)} → {fmtMoney(drawerData.avgPrice)}</div></div>
+                    <div className="dr-kpi-box"><div className="k">进价 / 全盘平均售价</div><div className="v">{fmtPurchasePrice(drawerData.purchasePrice, drawerData.purchasePriceText)} → {fmtMoney(drawerData.avgPrice, drawerData.avgPriceText)}</div></div>
                   </div>
                   <div className="muted" style={{ fontSize: 12 }}>点击表头「销量 / 现存 / 平均售价」排序；点「+ 配货车」加入后进配货车按 SKU 色码填件数</div>
                   <div className="table-scroll" style={{ border: '1px solid var(--ca-line)', borderRadius: 4 }}>
@@ -1315,7 +1316,7 @@ export function DispatchReferencePage(p: {
                               </td>
                               <td className="num"><strong>{s.soldText ?? s.sold}</strong> 件</td>
                               <td className={'num' + ((s.stock ?? s.knownStock ?? 0) >= 15 && s.sold === 0 ? ' dr-danger' : '')}>{s.stock === null ? (s.knownStock ? <span className="muted">已知 {s.knownStockText ?? s.knownStock}+ 件</span> : <span className="muted">未知</span>) : `${s.stockText ?? s.stock} 件`}</td>
-                              <td className="num">{s.avgPrice !== null ? <strong>{fmtMoney(s.avgPrice)}</strong> : <span className="muted">—</span>}</td>
+                              <td className="num">{s.avgPrice !== null ? <strong>{fmtMoney(s.avgPrice, s.avgPriceText)}</strong> : <span className="muted">—</span>}</td>
                               {p.canWriteTransfer && (
                                 <td>
                                   <button

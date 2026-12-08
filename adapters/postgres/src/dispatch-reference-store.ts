@@ -61,6 +61,19 @@ function roundRationalIntAbs(r: Rational): string {
   return ((absNum * 2n + r.den) / (2n * r.den)).toString();
 }
 
+function roundRational1Decimal(r: Rational | null): { readonly value: number; readonly text: string } | null {
+  if (!r) return null;
+  const neg = r.num < 0n;
+  const absNum = neg ? -r.num : r.num;
+  // 精确半入舍入到角（0.1 元）：floor((20 * |num| + den) / (2 * den))，避免中间有限小数除法跨过舍入边界
+  const tenths = (absNum * 20n + r.den) / (2n * r.den);
+  const intPart = tenths / 10n;
+  const fracDigit = tenths % 10n;
+  const sign = neg && tenths !== 0n ? "-" : "";
+  const text = fracDigit === 0n ? `${sign}${intPart}` : `${sign}${intPart}.${fracDigit}`;
+  return { value: Number(text), text };
+}
+
 // 精确比较 PostgreSQL numeric 字符串，避免超大净额转为 JS Number 时丢失排序精度
 function compareDecimalDesc(a: unknown, b: unknown): number {
   const parse = (v: unknown): { neg: boolean; intPart: string; fracPart: string } => {
@@ -912,6 +925,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         if (!arr) { arr = []; byP.set(pid, arr); }
         const stock = nullableNum(r.stock);
         const knownStock = num(r.known_stock);
+        const avgRat = makeAvgRational(r.net_amt_exact, r.sold);
+        const avgRounded = roundRational1Decimal(avgRat);
         arr.push({
           hallId: String(r.hall_id),
           hallName: String(r.hall_name),
@@ -921,12 +936,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           stockText: nullableIntText(r.stock),
           ...(stock === null && knownStock > 0 ? { knownStock, knownStockText: intText(r.known_stock) } : {}),
           ...(r.has_pos_sku ? { hasPosSku: true } : {}),
-          avgPrice: nullableNum(r.avg_price),
+          avgPrice: avgRounded?.value ?? null,
+          avgPriceText: avgRounded?.text ?? null,
           _knownStock: knownStock,
           _rawSold: r.sold,
           _rawStock: r.stock,
           _rawKnownStock: r.known_stock,
-          _avgRat: makeAvgRational(r.net_amt_exact, r.sold),
+          _avgRat: avgRat,
         });
       }
 
@@ -953,10 +969,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const items: DispatchReferenceItemDto[] = pageRows.map(r => {
       const pid = String(r.product_id);
       const top = topByProduct.get(pid);
-      const avgP = nullableNum(r.avg_price);
-      const stAvgP = nullableNum(r.store_avg_price);
       const stAvgRat = makeAvgRational(r.store_net_amt_exact, r.store_sold);
       const allAvgRat = makeAvgRational(r.net_amt_exact, r.sold);
+      const avgRounded = roundRational1Decimal(allAvgRat);
+      const stAvgRounded = roundRational1Decimal(stAvgRat);
       const diffRat = stAvgRat && allAvgRat ? subRational(stAvgRat, allAvgRat) : null;
       const rawDiff = nullableNum(r.raw_price_diff);
       const priceDiff = diffRat !== null && rawDiff !== null
@@ -991,7 +1007,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         soldHalls: num(r.sold_halls),
         purchasePrice: nullableNum(r.purchase_price),
         purchasePriceText: nullableMoney2Text(r.purchase_price),
-        avgPrice: avgP,
+        avgPrice: avgRounded?.value ?? null,
+        avgPriceText: avgRounded?.text ?? null,
         lastShipDate: dateStr(r.last_ship_date),
         daysSinceShip: nullableNum(r.days_since_ship),
         topSoldStores: top?.topSold ?? [],
@@ -1002,7 +1019,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         ...(r.store_has_pos_sku ? { storeHasPosSku: true } : {}),
         storeSold: nullableNum(r.store_sold),
         storeSoldText: nullableIntText(r.store_sold),
-        storeAvgPrice: stAvgP,
+        storeAvgPrice: stAvgRounded?.value ?? null,
+        storeAvgPriceText: stAvgRounded?.text ?? null,
         priceDiff,
         priceDiffText,
       };
@@ -1140,11 +1158,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
               END AS stock,
               COALESCE(ss.has_pos_sku, false) AS has_pos_sku,
               COALESCE(sl.net_amt, 0) AS net_amt,
-              CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(ROUND(sl.net_amt, 12) / sl.sold, 1) ELSE NULL END AS avg_price,
+              SUM(COALESCE(sl.net_amt, 0)) OVER () AS total_net_amt,
               CASE WHEN COALESCE(sl.sold, 0) > 0 THEN sl.net_amt / sl.sold ELSE NULL END AS raw_avg_price,
-              CASE WHEN SUM(COALESCE(sl.sold, 0)) OVER () > 0
-                   THEN ROUND(SUM(COALESCE(sl.net_amt, 0)) OVER () / SUM(COALESCE(sl.sold, 0)) OVER (), 1)
-                   ELSE NULL END AS all_avg_price,
               SUM(COALESCE(sl.sold, 0)) OVER () AS total_sold,
               SUM(COALESCE(ss.qty, 0)) OVER () AS total_stock,
               (
@@ -1173,12 +1188,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const totalStock = hRes.rows[0] ? num(hRes.rows[0].total_stock) : 0;
     let soldHalls = 0;
     let hasUnknownStock = Boolean(p.any_retail_unknown || hRes.rows[0]?.any_retail_unknown);
-    const allAvgPrice = hRes.rows[0] ? nullableNum(hRes.rows[0].all_avg_price) : null;
+    const allAvgRounded = hRes.rows[0] ? roundRational1Decimal(makeAvgRational(hRes.rows[0].total_net_amt, hRes.rows[0].total_sold)) : null;
     const stores: DispatchProductHallsDto["stores"][number][] = [];
     for (const r of hRes.rows) {
       const sold = num(r.sold);
       const knownStock = num(r.known_stock);
       const stock = nullableNum(r.stock);
+      const avgRounded = roundRational1Decimal(makeAvgRational(r.net_amt, r.sold));
       if (stock === null) hasUnknownStock = true;
       if (sold > 0) soldHalls++;
       stores.push({
@@ -1191,7 +1207,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         stockText: nullableIntText(r.stock),
         ...(stock === null && knownStock > 0 ? { knownStock, knownStockText: intText(r.known_stock) } : {}),
         ...(r.has_pos_sku ? { hasPosSku: true } : {}),
-        avgPrice: nullableNum(r.avg_price),
+        avgPrice: avgRounded?.value ?? null,
+        avgPriceText: avgRounded?.text ?? null,
         rawAvgPrice: nullableNum(r.raw_avg_price),
       });
     }
@@ -1265,7 +1282,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       soldHalls,
       purchasePrice: nullableNum(p.purchase_price),
       purchasePriceText: nullableMoney2Text(p.purchase_price),
-      avgPrice: allAvgPrice,
+      avgPrice: allAvgRounded?.value ?? null,
+      avgPriceText: allAvgRounded?.text ?? null,
       stores: rankedStores,
     };
     });
@@ -1494,8 +1512,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 ELSE COALESCE(ss.qty, 0)::numeric
               END AS store_stock,
               COALESCE(ss.has_pos_sku, false) AS store_has_pos_sku,
-              CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(ROUND(sl.net_amt, 12) / sl.sold, 1) ELSE NULL END AS store_avg_price,
-              CASE WHEN COALESCE(asl.sold, 0) > 0 THEN ROUND(ROUND(asl.net_amt, 12) / asl.sold, 1) ELSE NULL END AS all_avg_price,
+              COALESCE(sl.net_amt, 0) AS store_net_amt,
+              COALESCE(asl.net_amt, 0) AS all_net_amt,
+              COALESCE(asl.sold, 0)::numeric AS all_sold,
               ls.last_ship_date,
               CASE WHEN ls.last_ship_date IS NOT NULL THEN ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ls.last_ship_date)::int ELSE NULL END AS days_since_ship
        FROM unnest($3::uuid[]) AS pid
@@ -1506,17 +1525,23 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       [src.hallId, hallId, validIds, days],
     );
 
-    return res.rows.map(r => ({
-      productId: String(r.product_id),
-      storeSold: num(r.store_sold),
-      storeSoldText: intText(r.store_sold),
-      storeStock: nullableNum(r.store_stock),
-      storeStockText: nullableIntText(r.store_stock),
-      storeHasPosSku: Boolean(r.store_has_pos_sku),
-      storeAvgPrice: nullableNum(r.store_avg_price),
-      allAvgPrice: nullableNum(r.all_avg_price),
-      lastShipDate: dateStr(r.last_ship_date),
-      daysSinceShip: nullableNum(r.days_since_ship),
-    }));
+    return res.rows.map(r => {
+      const stAvgRounded = roundRational1Decimal(makeAvgRational(r.store_net_amt, r.store_sold));
+      const allAvgRounded = roundRational1Decimal(makeAvgRational(r.all_net_amt, r.all_sold));
+      return {
+        productId: String(r.product_id),
+        storeSold: num(r.store_sold),
+        storeSoldText: intText(r.store_sold),
+        storeStock: nullableNum(r.store_stock),
+        storeStockText: nullableIntText(r.store_stock),
+        storeHasPosSku: Boolean(r.store_has_pos_sku),
+        storeAvgPrice: stAvgRounded?.value ?? null,
+        storeAvgPriceText: stAvgRounded?.text ?? null,
+        allAvgPrice: allAvgRounded?.value ?? null,
+        allAvgPriceText: allAvgRounded?.text ?? null,
+        lastShipDate: dateStr(r.last_ship_date),
+        daysSinceShip: nullableNum(r.days_since_ship),
+      };
+    });
   }
 }

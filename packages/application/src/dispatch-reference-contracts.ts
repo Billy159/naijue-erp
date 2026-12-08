@@ -32,6 +32,7 @@ export interface DispatchTopStoreDto {
   readonly knownStockText?: string;
   readonly hasPosSku?: boolean;
   readonly avgPrice: number | null;
+  readonly avgPriceText?: string | null;
 }
 
 export interface DispatchReferenceItemDto {
@@ -52,6 +53,7 @@ export interface DispatchReferenceItemDto {
   readonly purchasePrice: number | null;
   readonly purchasePriceText?: string | null;
   readonly avgPrice: number | null;
+  readonly avgPriceText?: string | null;
   readonly lastShipDate: string | null;
   readonly daysSinceShip: number | null;
   readonly topSoldStores: readonly DispatchTopStoreDto[];
@@ -63,6 +65,7 @@ export interface DispatchReferenceItemDto {
   readonly storeSold: number | null;
   readonly storeSoldText?: string | null;
   readonly storeAvgPrice: number | null;
+  readonly storeAvgPriceText?: string | null;
   readonly priceDiff: number | null;
   readonly priceDiffText?: string | null;
 }
@@ -105,6 +108,7 @@ export interface DispatchProductHallRowDto {
   readonly knownStockText?: string;
   readonly hasPosSku?: boolean;
   readonly avgPrice: number | null;
+  readonly avgPriceText?: string | null;
   readonly rawAvgPrice?: number | null;
   readonly priceRank?: number | null;
   readonly soldRank?: number | null;
@@ -129,6 +133,7 @@ export interface DispatchProductHallsDto {
   readonly purchasePrice: number | null;
   readonly purchasePriceText?: string | null;
   readonly avgPrice: number | null;
+  readonly avgPriceText?: string | null;
   readonly stores: readonly DispatchProductHallRowDto[];
 }
 
@@ -177,7 +182,9 @@ export interface DispatchReplenishmentHintDto {
   readonly storeStockText?: string | null;
   readonly storeHasPosSku?: boolean;
   readonly storeAvgPrice: number | null;
+  readonly storeAvgPriceText?: string | null;
   readonly allAvgPrice: number | null;
+  readonly allAvgPriceText?: string | null;
   readonly lastShipDate: string | null;
   readonly daysSinceShip: number | null;
 }
