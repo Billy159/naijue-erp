@@ -63,7 +63,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
          COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) >= 0) THEN sl.quantity::numeric ELSE 0 END), 0) AS doc_sales_qty,
          COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) >= 0) THEN (sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0) AS doc_sales_amt,
          COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN ABS(sl.quantity::numeric) ELSE 0 END), 0) AS doc_return_qty,
-         COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN ABS(sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0) AS doc_return_amt
+         COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN -(sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0) AS doc_return_amt
          FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true
          WHERE h.status = 'APPROVED' AND h.business_date >= $1::date AND h.business_date <= $2::date GROUP BY h.id, h.hall_id, h.business_type, h.net_due
        ), adjusted AS (SELECT hall_id, doc_sales_qty, doc_return_qty,

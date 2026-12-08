@@ -101,18 +101,26 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
 
   const exportReport = async () => {
     if (!report || loading) return;
-    const reportTitle = MODE_LABELS[report.period.mode];
-    const rows: string[][] = [['营业厅', '销售额', '件数', '退货件数', '退货金额', '净销售额', '净件数'], ...visibleRows.map(r => [r.hallName + (!r.enabled && r.hallId !== null ? '（已撤柜）' : ''), r.salesAmount, String(r.salesQty), String(r.returnQty), r.returnAmount, r.netSalesAmount, String(r.netQty)]), [selectedHalls.length > 0 ? '所选营业厅合计' : '全公司合计', filteredSummary.salesAmount, String(filteredSummary.salesQty), String(filteredSummary.returnQty), filteredSummary.returnAmount, filteredSummary.netSalesAmount, String(filteredSummary.netQty)]];
-    await downloadFinanceWorkbook(createWorkbook, rows, reportTitle, `${reportTitle}_${report.period.periodKey}.xlsx`);
+    try {
+      const reportTitle = MODE_LABELS[report.period.mode];
+      const rows: string[][] = [['营业厅', '销售额', '件数', '退货件数', '退货金额', '净销售额', '净件数'], ...visibleRows.map(r => [r.hallName + (!r.enabled && r.hallId !== null ? '（已撤柜）' : ''), r.salesAmount, String(r.salesQty), String(r.returnQty), r.returnAmount, r.netSalesAmount, String(r.netQty)]), [selectedHalls.length > 0 ? '所选营业厅合计' : '全公司合计', filteredSummary.salesAmount, String(filteredSummary.salesQty), String(filteredSummary.returnQty), filteredSummary.returnAmount, filteredSummary.netSalesAmount, String(filteredSummary.netQty)]];
+      await downloadFinanceWorkbook(createWorkbook, rows, reportTitle, `${reportTitle}_${report.period.periodKey}.xlsx`);
+    } catch (err) {
+      notify(err instanceof Error && err.message ? `导出失败：${err.message}` : '导出失败，请缩小筛选范围后重试');
+    }
   };
   const exportDetail = async () => {
     if (!detail) return;
-    const safeHall = detail.hallName.replace(/[\\/:*?"<>|]/g, '_');
-    if (detailView === 'style') await downloadFinanceWorkbook(createWorkbook, [['款号', '品名', '颜色', '尺码', '销件', '退件', '净件数', '净销售额'], ...filteredStyles.map(s => [s.productCode, s.productName, s.colorName, s.sizeName, String(s.salesQty), String(s.returnQty), String(s.netQty), s.netAmount])], '款式汇总', `${safeHall}_款式汇总_${detail.period.periodKey}.xlsx`);
-    else {
-      const docRows: string[][] = [['日期', '销货单号', '类型', '款号', '品名', '颜色', '尺码', '件数', '单价', '净额'], ...filteredLines.map(l => [l.businessDate, l.documentNumber, l.kind === 'RETURN' ? '退货' : '销售', l.productCode, l.productName, l.colorName, l.sizeName, String(l.quantity), l.dealPrice, l.netAmount])];
-      if (detail.truncated) docRows.push([`注：本期共 ${detail.totalLines} 条单据明细，当前导出为最近 1000 条；完整汇总请导出「按款式汇总」`, '', '', '', '', '', '', '', '', '']);
-      await downloadFinanceWorkbook(createWorkbook, docRows, '单据明细', `${safeHall}_单据明细_${detail.period.periodKey}${detail.truncated ? '_前1000条' : ''}.xlsx`);
+    try {
+      const safeHall = detail.hallName.replace(/[\\/:*?"<>|]/g, '_');
+      if (detailView === 'style') await downloadFinanceWorkbook(createWorkbook, [['款号', '品名', '颜色', '尺码', '销件', '退件', '净件数', '净销售额'], ...filteredStyles.map(s => [s.productCode, s.productName, s.colorName, s.sizeName, String(s.salesQty), String(s.returnQty), String(s.netQty), s.netAmount])], '款式汇总', `${safeHall}_款式汇总_${detail.period.periodKey}.xlsx`);
+      else {
+        const docRows: string[][] = [['日期', '销货单号', '类型', '款号', '品名', '颜色', '尺码', '件数', '单价', '净额'], ...filteredLines.map(l => [l.businessDate, l.documentNumber, l.kind === 'RETURN' ? '退货' : '销售', l.productCode, l.productName, l.colorName, l.sizeName, String(l.quantity), l.dealPrice, l.netAmount])];
+        if (detail.truncated) docRows.push([`注：本期共 ${detail.totalLines} 条单据明细，当前导出为最近 1000 条；完整汇总请导出「按款式汇总」`, '', '', '', '', '', '', '', '', '']);
+        await downloadFinanceWorkbook(createWorkbook, docRows, '单据明细', `${safeHall}_单据明细_${detail.period.periodKey}${detail.truncated ? '_前1000条' : ''}.xlsx`);
+      }
+    } catch (err) {
+      notify(err instanceof Error && err.message ? `导出失败：${err.message}` : '导出失败，请缩小筛选范围后重试');
     }
   };
   const wecomScheduleText = useMemo(() => {
