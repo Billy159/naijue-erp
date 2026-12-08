@@ -358,6 +358,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         productCacheRef.current.set(pr.productId, pr);
         for (const col of pr.colors) for (const s of col.sizes) skuCatalog.set(s.skuId, { pr, col });
       }
+      if (!skuCatalog.size) return;
       const initialSkuSet = new Set(p.initialPrefill!.lines.map(l => l.skuId));
       setRows(cur => {
         const curSkus = new Set(cur.flatMap(row => row.sizes.map(s => s.skuId)));
@@ -377,12 +378,21 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
             if (!row.sizes.some(s => s.skuId === l.skuId)) rebuilt.set(k, { ...row, sizes: [...row.sizes, { skuId: l.skuId, sizeName: l.sizeName, stock: l.sourceStock ?? null }] });
           }
         }
-        const activeRebuilt = [...rebuilt.values()];
-        const activeRebuiltSkus = new Set(activeRebuilt.flatMap(row => row.sizes.map(s => s.skuId)));
-        const extra = cur
-          .map(row => ({ ...row, sizes: row.sizes.filter(s => !activeRebuiltSkus.has(s.skuId) && !initialSkuSet.has(s.skuId)) }))
-          .filter(row => row.sizes.length > 0);
-        return [...activeRebuilt, ...extra];
+        const activeRebuiltSkus = new Set([...rebuilt.values()].flatMap(row => row.sizes.map(s => s.skuId)));
+        for (const row of cur) {
+          const leftover = row.sizes.filter(s => !activeRebuiltSkus.has(s.skuId) && !initialSkuSet.has(s.skuId));
+          if (!leftover.length) continue;
+          const k = `${row.productId}|${row.colorName}|${row.fitName ?? ''}`;
+          const existing = rebuilt.get(k);
+          if (existing) {
+            const mergedSizes = [...existing.sizes];
+            for (const s of leftover) if (!mergedSizes.some(x => x.skuId === s.skuId)) mergedSizes.push(s);
+            rebuilt.set(k, { ...existing, sizes: mergedSizes });
+          } else {
+            rebuilt.set(k, { ...row, sizes: leftover });
+          }
+        }
+        return [...rebuilt.values()];
       });
       setEditSpec(null);
       setCacheTick(t => t + 1);
