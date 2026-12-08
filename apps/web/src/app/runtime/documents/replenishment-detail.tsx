@@ -218,8 +218,8 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         const curSkus = new Set(cur.flatMap(row => row.sizes.map(s => s.skuId))), rebuilt = new Map<string, EditorRow>();
         for (const l of p.initialPrefill!.lines) {
           if (!curSkus.has(l.skuId)) continue;
-          const hit = skuCatalog.get(l.skuId);
-          if (hit) {
+          const hit = skuCatalog.get(l.skuId), sameSpec = hit && hit.pr.productId === l.productId && hit.col.colorName === l.colorName && hit.col.fitName === l.fitName && hit.col.sizes.some(s => s.skuId === l.skuId && s.sizeName === l.sizeName);
+          if (sameSpec) {
             const k = `${hit.pr.productId}|${hit.col.colorName}|${hit.col.fitName ?? ''}`, prev = rebuilt.get(k), nextSizes = prev ? [...prev.sizes] : [];
             for (const s of hit.col.sizes) if ((!initialSkuSet.has(s.skuId) || curSkus.has(s.skuId)) && !nextSizes.some(x => x.skuId === s.skuId)) nextSizes.push({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock });
             rebuilt.set(k, { productId: hit.pr.productId, productCode: hit.pr.productCode, productName: hit.pr.productName, colorName: hit.col.colorName, fitName: hit.col.fitName, sizes: nextSizes });
