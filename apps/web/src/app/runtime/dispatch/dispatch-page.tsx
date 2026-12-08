@@ -508,11 +508,11 @@ export function DispatchReferencePage(p: {
     });
   };
 
-  const setSkuQty = (targetHallId: string, productId: string, skuId: string, raw: string, maxWh: number | null) => {
+  const setSkuQty = (targetHallId: string, productId: string, skuId: string, raw: string) => {
     const trimmed = raw.trim();
     if (trimmed !== '' && !/^\d+$/.test(trimmed)) return;
-    const cap = maxWh === null ? MAX_SKU_QTY : Math.min(maxWh, MAX_SKU_QTY);
-    const n = trimmed === '' ? 0 : Math.min(cap, Math.max(0, Number.parseInt(trimmed, 10) || 0));
+    // 保留用户实际录入件数（上限 9999），超出总仓现存时由输入框标红并在提交时明确阻断，避免静默截断
+    const n = trimmed === '' ? 0 : Math.min(MAX_SKU_QTY, Math.max(0, Number.parseInt(trimmed, 10) || 0));
     mutateCartHall(targetHallId, cur => {
       if (!cur || cur.pendingTransfer || !cur.productIds.includes(productId)) return cur;
       const nextProdMap = { ...(cur.qtyByProduct[productId] ?? {}) };
@@ -1399,7 +1399,7 @@ export function DispatchReferencePage(p: {
                                         style={isOverStock ? { borderColor: '#dc2626', color: '#dc2626' } : undefined}
                                         disabled={(isKnownZero && val <= 0) || !!submittingHall || !!activeCartEntry.pendingTransfer}
                                         aria-label={`${r.productCode} ${r.colorName} ${col.sizeName} 配货件数`}
-                                        onChange={e => setSkuQty(activeCartHallId, r.productId, cell.skuId, e.target.value, cell.whStock)}
+                                        onChange={e => setSkuQty(activeCartHallId, r.productId, cell.skuId, e.target.value)}
                                       />
                                     </td>
                                   );
