@@ -329,6 +329,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const [anchor, setAnchor] = useState<'PRODUCT' | 'color' | 'fit' | null>(null);
   const [pendingProd, setPendingProd] = useState<ReplenishmentProductStockDto | null>(null), [pendingColor, setPendingColor] = useState(''), [pendingFit, setPendingFit] = useState<string | null | undefined>(undefined), [pendingQty, setPendingQty] = useState<Record<string, number>>({});
   const [editSpec, setEditSpec] = useState<{ rowKey: string; kind: 'color' | 'fit' } | null>(null);
+  const [prefillLoading, setPrefillLoading] = useState(() => Boolean(p.initialPrefill?.lines.length));
   const [cacheTick, setCacheTick] = useState(0);
   const [rows, setRows] = useState<EditorRow[]>(() => savedPending?.rows ?? []), [qtyBySku, setQtyBySku] = useState<Record<string, number>>(() => savedPending?.qtyBySku ?? {}), [submitting, setSubmitting] = useState(false), [pendingSubmit, setPendingSubmit] = useState(() => Boolean(savedPending));
   const timer = useRef<number | undefined>(undefined), searchSeq = useRef(0), submitKey = useRef(savedPending?.key ?? `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
@@ -339,7 +340,8 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   useEffect(() => { if (!pendingSubmit) submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, qtyBySku, pendingQty, pendingSubmit]);
   useEffect(() => { void p.client.listStores(p.scope.signal).then(r => { if (!p.scope.signal.aborted) { setStores(r.stores); if (!hallId && r.stores[0]) setHallId(r.stores[0].hallId); } }, () => {}); }, [p.scope]);
   useEffect(() => {
-    if (!p.initialPrefill?.lines.length) return;
+    if (!p.initialPrefill?.lines.length) { setPrefillLoading(false); return; }
+    setPrefillLoading(true);
     const init: Record<string, number> = {}, baseMap = new Map<string, EditorRow>();
     for (const l of p.initialPrefill.lines) {
       init[l.skuId] = (init[l.skuId] ?? 0) + l.quantity;
@@ -358,7 +360,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         productCacheRef.current.set(pr.productId, pr);
         for (const col of pr.colors) for (const s of col.sizes) skuCatalog.set(s.skuId, { pr, col });
       }
-      if (!skuCatalog.size) return;
+      if (!skuCatalog.size) { setPrefillLoading(false); return; }
       const initialSkuSet = new Set(p.initialPrefill!.lines.map(l => l.skuId));
       setRows(cur => {
         const curSkus = new Set(cur.flatMap(row => row.sizes.map(s => s.skuId)));
@@ -395,6 +397,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         return [...rebuilt.values()];
       });
       setEditSpec(null);
+      setPrefillLoading(false);
       setCacheTick(t => t + 1);
     });
     return () => { cancelled = true; };
@@ -489,7 +492,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
 
   const rowIdentity = (r: EditorRow) => `${r.productId}|${r.colorName}|${r.fitName ?? ''}|${r.sizes[0]?.skuId ?? ''}`;
   const openRowSpec = (rowKey: string, kind: 'color' | 'fit') => {
-    if (formLocked) return;
+    if (formLocked || prefillLoading) return;
     setAnchor(null);
     const r = rows.find(row => rowIdentity(row) === rowKey);
     if (!r) return;
@@ -522,11 +525,19 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       targetCol = pr.colors.find(c => c.colorName === r.colorName && c.fitName === nextVal);
     }
     if (!targetCol || (targetCol.colorName === r.colorName && targetCol.fitName === r.fitName)) { setEditSpec(null); return; }
+    const liveSizeBySku = new Map<string, string>();
+    for (const c of pr.colors) for (const ls of c.sizes) liveSizeBySku.set(ls.skuId, ls.sizeName);
     const qtyBySizeName = new Map<string, number>();
     const srcSizeCounts = new Map<string, number>(), tgtSizeCounts = new Map<string, number>();
     for (const s of r.sizes) {
-      srcSizeCounts.set(s.sizeName, (srcSizeCounts.get(s.sizeName) ?? 0) + 1);
+      const liveSz = liveSizeBySku.get(s.skuId);
       const q = qtyBySku[s.skuId] ?? 0;
+      if (q > 0 && liveSz !== undefined && liveSz !== s.sizeName) {
+        p.notify('该行商品尺码资料已变更，请先删行后重新选择');
+        setEditSpec(null);
+        return;
+      }
+      srcSizeCounts.set(s.sizeName, (srcSizeCounts.get(s.sizeName) ?? 0) + 1);
       if (q > 0) qtyBySizeName.set(s.sizeName, (qtyBySizeName.get(s.sizeName) ?? 0) + q);
     }
     for (const ns of targetCol.sizes) tgtSizeCounts.set(ns.sizeName, (tgtSizeCounts.get(ns.sizeName) ?? 0) + 1);
@@ -819,7 +830,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
               </div>
             </div>
           )}>
-            <button type="button" className="mx-spec-edit" disabled={formLocked} onClick={() => openRowSpec(rowKey, 'color')}>
+            <button type="button" className="mx-spec-edit" disabled={formLocked || prefillLoading} onClick={() => openRowSpec(rowKey, 'color')}>
               <span className="mx-spec-edit-value">{r.colorName}</span>
               <span className="mx-spec-edit-mark" aria-hidden>改</span>
             </button>
@@ -837,7 +848,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
               </div>
             </div>
           )}>
-            <button type="button" className="mx-spec-edit" disabled={formLocked} onClick={() => openRowSpec(rowKey, 'fit')}>
+            <button type="button" className="mx-spec-edit" disabled={formLocked || prefillLoading} onClick={() => openRowSpec(rowKey, 'fit')}>
               <span className="mx-spec-edit-value">{r.fitName || '默认'}</span>
               <span className="mx-spec-edit-mark" aria-hidden>改</span>
             </button>
