@@ -58,12 +58,14 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [printedCounts, setPrintedCounts] = useState<Readonly<Record<string, number>>>(() => savedInit.counts);
   const remQtyFor = (skuId: string, total: number, counts: Readonly<Record<string, number>> = printedCounts) => Math.max(0, total - Math.max(0, counts[skuId] ?? 0));
   const persistSession = (id: string, counts: Readonly<Record<string, number>>, reqItems: readonly { readonly skuId: string; readonly quantity: number }[] = requestedItemsState) => {
-    const activeItems = reqItems.filter(it => it.quantity > 0);
-    const nextKey = computeStorageKey(activeItems.length > 0 ? activeItems : reqItems);
-    const prevKey = storageKeyRef.current;
-    if (prevKey !== nextKey) {
-      try { sessionStorage.removeItem(prevKey); } catch { /* ignore */ }
-      storageKeyRef.current = nextKey;
+    if (onQuantityChange) {
+      const activeItems = reqItems.filter(it => it.quantity > 0);
+      const nextKey = computeStorageKey(activeItems.length > 0 ? activeItems : reqItems);
+      const prevKey = storageKeyRef.current;
+      if (prevKey !== nextKey) {
+        try { sessionStorage.removeItem(prevKey); } catch { /* ignore */ }
+        storageKeyRef.current = nextKey;
+      }
     }
     if (reqItems.length > 0 && reqItems.every(it => remQtyFor(it.skuId, it.quantity, counts) === 0)) {
       try { sessionStorage.removeItem(storageKeyRef.current); } catch { /* ignore */ }

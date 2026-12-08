@@ -96,7 +96,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const loadWorkspace = async (productId: string, kind: LabelKind, resetQty: boolean) => {
     const seq = ++wsSeqRef.current;
     setWsLoading(true); setWsError(null);
-    if (resetQty) setQtyMap({});
+    if (resetQty) { setWorkspace(null); setQtyMap({}); setPrintBatch(null); }
     try {
       const ws = await api.readProductWorkspace(productId, kind);
       if (wsSeqRef.current === seq) {
@@ -233,9 +233,20 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
 
   const handleResolveAndOpenModal = async (items: readonly { skuId: string; quantity: number }[]) => {
     if (items.length === 0) { notify('请先填写至少一个尺码的打印张数'); return; }
+    const reqProductId = selectedProductIdRef.current;
+    const reqKind = labelKindRef.current;
     setResolvingBatch(true); setWsError(null);
-    try { setPrintBatch({ res: await api.resolvePrintBatch({ labelKind, items }), items }); }
-    catch (err) { setWsError(err instanceof Error ? err.message : '准备打印数据失败'); }
+    try {
+      const res = await api.resolvePrintBatch({ labelKind: reqKind, items });
+      if (selectedProductIdRef.current === reqProductId && labelKindRef.current === reqKind) {
+        setPrintBatch({ res, items });
+      }
+    }
+    catch (err) {
+      if (selectedProductIdRef.current === reqProductId && labelKindRef.current === reqKind) {
+        setWsError(err instanceof Error ? err.message : '准备打印数据失败');
+      }
+    }
     finally { setResolvingBatch(false); }
   };
 
@@ -284,12 +295,12 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
 
   const handleUpdateCareWidth = async () => {
     const tpl = detailCareWs?.template;
-    if (!detailCareWs || !tpl || !p.canManageTemplates) return;
+    if (!detailCareWs || !tpl || !p.canManageTemplates || !detailCareWidth.trim()) return;
     setUploadingKind('CARE_LABEL');
     try {
       const dl = await api.downloadTemplateBytes(detailCareWs.productId, 'CARE_LABEL');
-      await api.uploadTemplate({ productId: detailCareWs.productId, labelKind: 'CARE_LABEL', fileName: tpl.fileName, careWidth: detailCareWidth || null, expectedTemplateId: tpl.id, expectedSha256: dl.sha256 ?? tpl.sha256, expectedVersion: tpl.version, bytes: dl.bytes });
-      notify(`洗水唛宽度已更新为 ${detailCareWidth || '未标注'}`);
+      await api.uploadTemplate({ productId: detailCareWs.productId, labelKind: 'CARE_LABEL', fileName: tpl.fileName, careWidth: detailCareWidth.trim(), expectedTemplateId: tpl.id, expectedSha256: dl.sha256 ?? tpl.sha256, expectedVersion: tpl.version, bytes: dl.bytes });
+      notify(`洗水唛宽度已更新为 ${detailCareWidth.trim()}`);
       void loadProductDetail(detailCareWs.productId, detailFitId);
       if (selectedProductIdRef.current === detailCareWs.productId) void loadWorkspace(detailCareWs.productId, labelKindRef.current, false);
     } catch (err) { notify(err instanceof Error ? err.message : '更新宽度失败'); }
@@ -645,7 +656,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                       <tbody>
                         {([['PRICE_TAG', '价格牌模板', detailPriceWs?.template ?? null], ['CARE_LABEL', '洗水唛模板', detailCareWs?.template ?? null]] as const).map(([kind, label, tpl]) => {
                           const isCare = kind === 'CARE_LABEL';
-                          const widthDirty = isCare && tpl && (tpl.careWidth || '') !== detailCareWidth;
+                          const widthDirty = Boolean(isCare && tpl && detailCareWidth.trim() && (tpl.careWidth || '') !== detailCareWidth.trim());
                           return (
                             <tr key={kind}>
                               <td style={{ fontWeight: 600, width: 110 }}>{label}</td>
@@ -658,7 +669,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                                 {isCare ? (
                                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                                     <select className="lp-inline-select" disabled={!p.canManageTemplates || uploadingKind !== null} value={detailCareWidth} onChange={e => setDetailCareWidth(e.target.value)}>
-                                      <option value="">未标注</option>
+                                      {(!tpl || !tpl.careWidth) && <option value="">未标注</option>}
                                       {CARE_WIDTH_OPTIONS.map(w => <option key={w} value={w}>{w}</option>)}
                                     </select>
                                     {widthDirty && p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null} onClick={() => void handleUpdateCareWidth()}>更新宽度</button>}
