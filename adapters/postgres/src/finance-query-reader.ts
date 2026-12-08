@@ -1023,7 +1023,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           UNION ALL
           SELECT business_date, 'SALES_DAILY'::text AS source_kind, NULL::uuid AS document_id,
                  '销货日合计'::text AS number,
-                 COALESCE(NULLIF(SPLIT_PART(MIN(summary), ' · ', 1), ''), '门店') || ' · 当日零售收银' AS summary,
+                 CASE
+                   WHEN COUNT(DISTINCT COALESCE(NULLIF(SPLIT_PART(summary, ' · ', 1), ''), '门店')) = 1
+                     THEN COALESCE(NULLIF(SPLIT_PART(MIN(summary), ' · ', 1), ''), '门店') || ' · 当日零售收银'
+                   ELSE '多门店 · 当日零售收银'
+                 END AS summary,
                  SUM(delta)::numeric(18,2) AS delta, 1 AS sort_rank, COUNT(DISTINCT document_id)::int AS sales_count
           FROM in_range
           WHERE $4::boolean AND source_kind = 'SALES'

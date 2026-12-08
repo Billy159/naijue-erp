@@ -617,7 +617,7 @@ class FinanceImporter:
         self.purchase_cash_docs_by_sig: dict[tuple[str, str, str, tuple[tuple[str, int, Decimal], ...]], list[dict[str, Any]]] = defaultdict(list)
         self.live_po_totals: dict[tuple[str, str], Decimal] = {}
         self.all_po_keys: set[tuple[str, str]] = set()
-        self.reassigned_po_old_keys: set[tuple[str, str]] = set()
+        self.reassigned_po_targets: dict[tuple[str, str], set[str]] = defaultdict(set)
         self.imported_expense_nums: set[str] = set()
         self.imported_po_nums: set[str] = set()
         self.db_po_cash_nums: set[str] = set()
@@ -901,7 +901,8 @@ class FinanceImporter:
             cur.execute(
                 """
                 SELECT DISTINCT ph.number,
-                       COALESCE(ac.before_values->>'supplierId', ac.before_values->'header'->>'supplierId') AS prior_sup
+                       COALESCE(ac.before_values->>'supplierId', ac.before_values->'header'->>'supplierId') AS prior_sup,
+                       ph.supplier_id::text AS current_sup
                 FROM naijue_erp.purchase_header ph
                 JOIN naijue_erp.audit_change ac
                   ON ac.object_type = 'PURCHASE' AND ac.object_id = ph.id
@@ -909,10 +910,10 @@ class FinanceImporter:
                   AND COALESCE(ac.before_values->>'supplierId', ac.before_values->'header'->>'supplierId') <> ph.supplier_id::text
                 """
             )
-            for pnum, prior_sup in cur.fetchall():
-                pn, ps = clean_str(pnum), clean_str(prior_sup)
-                if pn and ps:
-                    self.reassigned_po_old_keys.add((pn, ps))
+            for pnum, prior_sup, cur_sup in cur.fetchall():
+                pn, ps, cs = clean_str(pnum), clean_str(prior_sup), clean_str(cur_sup)
+                if pn and ps and cs:
+                    self.reassigned_po_targets[(pn, ps)].add(cs)
 
             cur.execute("SELECT DISTINCT number FROM naijue_erp.finance_purchase_ap_bridge WHERE cash_paid_amount <> 0")
             for (pnum,) in cur.fetchall():
@@ -3147,6 +3148,7 @@ class FinanceImporter:
             # Guard against conflicting bridge rows under another supplier (or unattributed zero-reset) BEFORE any zero/live/outlier skip or delete
             allowed_other_sups = suppliers_for_num_in_wb.get(num, set())
             reassigned_live_po = False
+            bridge_supplier_id = supplier_id
             with self.conn.cursor() as cur:
                 if supplier_id:
                     cur.execute(
@@ -3162,13 +3164,20 @@ class FinanceImporter:
                         raise ValueError(
                             f"进货单 {num} 在采购桥接表中已关联到其他历史供应商 ({other_sups[0]})，与当前供应商 ({supplier_id}) 冲突；请先人工核查并清理旧桥接记录后再重导"
                         )
-                    reassigned_live_po = (
-                        (num, supplier_id) not in self.all_po_keys
-                        and (
-                            (num, supplier_id) in getattr(self, "reassigned_po_old_keys", set())
-                            or any(s not in allowed_other_sups and (num, s) in self.all_po_keys for s in bridge_other_sups)
-                        )
+                    has_moved_live_bridge = any(
+                        s not in allowed_other_sups and (num, s) in self.all_po_keys for s in bridge_other_sups
                     )
+                    audit_targets = getattr(self, "reassigned_po_targets", {}).get((num, supplier_id), set()) - allowed_other_sups
+                    if (num, supplier_id) not in self.all_po_keys:
+                        if has_moved_live_bridge or (audit_targets and cash_paid == 0):
+                            reassigned_live_po = True
+                        elif len(audit_targets) == 1 and cash_paid != 0:
+                            # PO supplier was edited A -> B before the first finance import; record historical cash under B.
+                            bridge_supplier_id = next(iter(audit_targets))
+                        elif len(audit_targets) > 1 and cash_paid != 0:
+                            raise ValueError(
+                                f"进货单 {num} 存在多个历史改派目标供应商 ({sorted(audit_targets)})，无法唯一归属首导采购现付 ({cash_paid})"
+                            )
             if reassigned_live_po:
                 # Live ERP purchase_header already moved this PO number to another supplier (and trigger moved its bridge row).
                 # Keep the live ERP reassignment untouched while still indexing the original workbook row for mirror dedup.
@@ -3272,7 +3281,7 @@ class FinanceImporter:
                          warehouse_name = EXCLUDED.warehouse_name,
                          note = EXCLUDED.note""",
                     (
-                        str(uuid.uuid4()), num, bdate, btype, supplier_id, payable,
+                        str(uuid.uuid4()), num, bdate, btype, bridge_supplier_id, payable,
                         cash_paid, acc_id, clean_str(pick(head, "仓库")) or None, po_note,
                     ),
                 )
