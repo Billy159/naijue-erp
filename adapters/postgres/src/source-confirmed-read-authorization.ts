@@ -29,7 +29,7 @@ export interface SourceConfirmedPostgresReadAuthorization {
 }
 export const NATIVE_READ_MAX_AUTHORIZED_WAREHOUSES = 1000;
 type Role = "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON";
-export interface CurrentIdentity { readonly role: Role; readonly hallId: EntityId<"hall"> | null }
+export interface CurrentIdentity { readonly accountId: EntityId<"account">; readonly role: Role; readonly hallId: EntityId<"hall"> | null }
 type Query = (sql: string, values?: unknown[]) => Promise<PgReadAuthorizationResult>;
 
 function denied(): never { throw new DomainError("FORBIDDEN", "Current account is not authorized for business reads"); }
@@ -55,7 +55,7 @@ export async function readActiveAccountIdentity(query: PgQuery, actor: ActorCont
   if (hallId !== actor.hallId || (row.role === "SALESPERSON" && hallId === null)
     || (hallId === null && (row.native_hall_id !== null || row.hall_enabled !== null))
     || (hallId !== null && (nativeId("hall", row.native_hall_id) !== hallId || row.hall_enabled !== true))) denied();
-  return Object.freeze({ role: row.role, hallId });
+  return Object.freeze({ accountId: nativeId("account", row.account_id), role: row.role, hallId });
 }
 
 export async function sourceConfirmedReadIdentityOn(client: Pick<PgReadAuthorizationClient, "query">, actor: ActorContext, signal: AbortSignal): Promise<CurrentIdentity> {
@@ -106,7 +106,7 @@ export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAutho
       return snapshot(trusted, signal, activeSalesRead, async identity => {
         if (identity.role !== "SALESPERSON") return Object.freeze({ kind: "all" as const });
         if (identity.hallId === null) denied();
-        return Object.freeze({ kind: "restricted" as const, clauses: Object.freeze([Object.freeze({ hallId: identity.hallId })]) });
+        return Object.freeze({ kind: "restricted" as const, clauses: Object.freeze([Object.freeze({ hallId: identity.hallId }), Object.freeze({ createdByAccountId: identity.accountId })]) });
       });
     } }),
     products: Object.freeze<ProductQueryAuthorization>({ async authorize(actor, intent, signal) {

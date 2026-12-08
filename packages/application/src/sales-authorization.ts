@@ -16,8 +16,8 @@ export function assertSalesActionAllowed(actor: ActorContext, action: SalesActio
   "FORBIDDEN", "Current account is not authorized for sales actions");
   requireDomain(["SAVE", "APPROVE", "UNAPPROVE", "VOID"].includes(action), "FORBIDDEN", "Unsupported sales action");
   if (identity.role !== "SALESPERSON") return;
-  requireDomain(identity.hallId !== null && document.header.hallId === identity.hallId,
-    "FORBIDDEN", "Salesperson actions require their current hall");
+  requireDomain(identity.hallId !== null && document.header.hallId !== null,
+    "FORBIDDEN", "Salesperson actions require an assigned hall and a known document hall");
   requireDomain(action !== "UNAPPROVE", "FORBIDDEN", "Salespeople cannot unapprove sales");
   if (mode === "RECEIPT") return;
   if ("status" in document.header) {

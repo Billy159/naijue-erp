@@ -86,7 +86,8 @@ export async function addOrdinaryDetailScopeOn(
   if (identity.role === 'SALESPERSON') {
     requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required');
     const hall = `${predicate.parameter(identity.hallId)}::uuid`;
-    predicate.parts.push(kind === 'sales' ? `h.hall_id=${hall}`
+    const account = `${predicate.parameter(identity.accountId)}::uuid`;
+    predicate.parts.push(kind === 'sales' ? `(h.hall_id=${hall} OR h.created_by_account_id=${account})`
       : `(fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))`);
   }
   return identity;
@@ -211,7 +212,8 @@ class Predicate {
     if (scope.kind === 'restricted') this.parts.push(`(${scope.clauses.map(clause => `(${Object.entries(clause).map(([key, value]) => `${columns[key]}=${this.bind(value)}::${key === 'createdRole' ? 'text' : 'uuid'}`).join(' AND ')})`).join(' OR ')})`);
     if (identity.role === 'SALESPERSON') {
       requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); const hall = `${this.bind(identity.hallId)}::uuid`;
-      this.parts.push(kind === 'sales' ? `h.hall_id=${hall}` : `(fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))`);
+      const account = `${this.bind(identity.accountId)}::uuid`;
+      this.parts.push(kind === 'sales' ? `(h.hall_id=${hall} OR h.created_by_account_id=${account})` : `(fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))`);
     }
     const filter = parameters.filter;
     for (const [date, operator] of [[filter.startDate, '>='], [filter.endDate, '<=']] as const) if (date !== null) this.parts.push(`h.business_date${operator}${this.bind(date)}::date`);

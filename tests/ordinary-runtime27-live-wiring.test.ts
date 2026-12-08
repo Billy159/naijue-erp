@@ -57,11 +57,11 @@ test('runtime27 ordinary count and page bind one authorized snapshot; only the v
     assert.deepEqual(result.items.map(row => row.id), [historicalRow.id]);
     assert.equal(result.items[0]?.categorySummary.basis, 'UNKNOWN');
     const count = calls.find(x => x.sql.includes('ordinary-document:count'))!, page = calls.find(x => x.sql.includes('ordinary-document:page'))!;
-    assert.deepEqual(count.values, [warehouse, hall, number]);
+    assert.deepEqual(count.values, [warehouse, hall, id(1), number]);
     assert.deepEqual(page.values, [...count.values, 20, '20']);
     const where = normalized(count.sql).split(' WHERE ')[1]!;
-    assert.match(where, /standard_business_ready\(\).*h\.warehouse_id=\$1::uuid.*h\.hall_id=\$2::uuid.*lower\(\$3::text\)/);
-    assert.ok(normalized(page.sql).includes(`WHERE ${where} ORDER BY h.created_at DESC NULLS LAST,h.id ASC LIMIT $4 OFFSET $5::bigint`));
+    assert.match(where, /standard_business_ready\(\).*h\.warehouse_id=\$1::uuid.*\(h\.hall_id=\$2::uuid OR h\.created_by_account_id=\$3::uuid\).*lower\(\$4::text\)/);
+    assert.ok(normalized(page.sql).includes(`WHERE ${where} ORDER BY h.created_at DESC NULLS LAST,h.id ASC LIMIT $5 OFFSET $6::bigint`));
     assert.deepEqual(nativeTables(count.sql), new Set(['sales_header']));
     assert.doesNotMatch(count.sql, /import_|audit_change|operation_receipt|historical_hall|LIMIT|OFFSET/i);
     for (const table of nativeTables(page.sql))

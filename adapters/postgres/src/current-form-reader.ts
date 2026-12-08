@@ -142,8 +142,8 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       return work(query, identity, grant);
     });
   }
-  private async salesHall(query: Query, identity: CurrentFormIdentity, grant: CurrentFormReadGrant, hallId: EntityId<"hall">): Promise<void> {
-    if ((identity.role === "SALESPERSON" && identity.hallId !== hallId) || (grant.kind === "halls" && !grant.hallIds.includes(hallId))) denied();
+  private async salesHall(query: Query, _identity: CurrentFormIdentity, grant: CurrentFormReadGrant, hallId: EntityId<"hall">): Promise<void> {
+    if (grant.kind === "halls" && !grant.hallIds.includes(hallId)) denied();
     const rows = (await query("/* current-form:sales-hall */ SELECT id, enabled FROM naijue_erp.hall WHERE id = $1::uuid LIMIT 2", [hallId])).rows;
     if (rows.length !== 1 || rows[0]!.id !== hallId || rows[0]!.enabled !== true) denied();
   }
@@ -182,6 +182,12 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
     // Eligibility/count is authoritative and independent of every optional hint.
     const total = count((await query(`/* current-form:count */ SELECT count(*)::text AS total ${from} WHERE ${where}`, values)).rows);
     const offset = (parameters.page - 1) * 20; let rows: Record<string, unknown>[]; let recommendationAvailability: "AVAILABLE" | "UNAVAILABLE";
+    if (parameters.hallId === null) {
+      rows = (await query(`/* current-form:eligible-account-no-hall */ SELECT ${columns} ${from} WHERE ${where}
+        ORDER BY r.id LIMIT $3 OFFSET $4`, [...values, 20, offset])).rows;
+      recommendationAvailability = "UNAVAILABLE";
+      return Object.freeze({ ...this.decodedPage(parameters, total, rows, decode), recommendationAvailability });
+    }
     await query("SAVEPOINT current_account_recommendation");
     try {
       const settings = (await query("/* current-form:recommendation-timeout */ SELECT current_setting('statement_timeout') AS statement_timeout")).rows;
@@ -231,18 +237,40 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         case "hall": {
           from = "FROM naijue_erp.hall r";
           const scope = hallPredicate("r.id", grant, values);
-          let native = "TRUE"; if (identity.role === "SALESPERSON") { values.push(identity.hallId); native = `r.id = $${values.length}::uuid`; }
-          where = `r.enabled AND ${scope} AND ${native} AND ${match("r.name")}`;
+          where = `r.enabled AND ${scope} AND ${match("r.name")}`;
+          if (identity.hallId !== null) {
+            orderValues.push(identity.hallId);
+            order = `(r.id = $${values.length + orderValues.length}::uuid) DESC, ${order}`;
+          }
           columns = `r.id, r.name, NULL::text AS code, r.id AS hall_id, r.name AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name`; break;
         }
         case "customer": {
-          values.push(parameters.hallId); from = "FROM naijue_erp.customer r JOIN naijue_erp.hall selected_hall ON selected_hall.id=$2::uuid AND selected_hall.enabled"; order = `is_recommended DESC, ${order}`; where = `r.enabled AND (${match("r.name")} OR ${match("r.code")})`
-            + (this.excludeHistoricalCustomers ? " AND NOT naijue_erp.is_exact_historical_customer_only(r.id)" : "");
+          const isSalesperson = identity.role === "SALESPERSON";
           let balanceScope = "TRUE";
           if (grant.kind !== "all") { orderValues.push(grant.hallIds); balanceScope = `sh.hall_id = ANY($${values.length + orderValues.length}::uuid[])`; }
           let balanceNative = "TRUE";
-          if (identity.role === "SALESPERSON") { orderValues.push(identity.hallId); balanceNative = `sh.hall_id = $${values.length + orderValues.length}::uuid`; }
-          columns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=selected_hall.default_customer_id,FALSE) AS is_recommended, r.price_tier, r.credit_limit::text AS credit_limit, ROUND(COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER' AND ${balanceScope} AND ${balanceNative}), 0)::numeric, 2)::text AS customer_balance`; break;
+          if (isSalesperson && identity.hallId !== null) { orderValues.push(identity.hallId); balanceNative = `sh.hall_id = $${values.length + orderValues.length}::uuid`; }
+          const balanceSql = `ROUND(COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND sh.stock_basis = 'RUNTIME_LEDGER' AND ${balanceScope} AND ${balanceNative}), 0)::numeric, 2)::text AS customer_balance`;
+          const historicalFilter = this.excludeHistoricalCustomers ? " AND NOT naijue_erp.is_exact_historical_customer_only(r.id)" : "";
+          if (parameters.hallId !== null) {
+            values.push(parameters.hallId);
+            from = isSalesperson
+              ? "FROM naijue_erp.customer r JOIN naijue_erp.hall selected_hall ON selected_hall.id=$2::uuid AND selected_hall.enabled AND selected_hall.default_customer_id = r.id"
+              : "FROM naijue_erp.customer r JOIN naijue_erp.hall selected_hall ON selected_hall.id=$2::uuid AND selected_hall.enabled";
+            order = `is_recommended DESC, ${order}`;
+            where = `r.enabled AND (${match("r.name")} OR ${match("r.code")})${historicalFilter}`;
+            columns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=selected_hall.default_customer_id,FALSE) AS is_recommended, r.price_tier, r.credit_limit::text AS credit_limit, ${balanceSql}`;
+          } else if (isSalesperson) {
+            const scope = hallPredicate("h.id", grant, values);
+            from = `FROM naijue_erp.customer r JOIN LATERAL (SELECT h.id, h.name, COUNT(*) OVER () AS hall_count FROM naijue_erp.hall h WHERE h.enabled AND ${scope} AND h.default_customer_id = r.id ORDER BY h.name COLLATE "C", h.id LIMIT 1) h ON TRUE`;
+            where = `r.enabled AND (${match("r.name")} OR ${match("r.code")} OR ${match("h.name")})${historicalFilter}`;
+            columns = `r.id, r.name, r.code, CASE WHEN h.hall_count = 1 THEN h.id ELSE NULL::uuid END AS hall_id, CASE WHEN h.hall_count = 1 THEN h.name ELSE NULL::text END AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, r.price_tier, r.credit_limit::text AS credit_limit, ${balanceSql}`;
+          } else {
+            from = "FROM naijue_erp.customer r";
+            where = `r.enabled AND (${match("r.name")} OR ${match("r.code")})${historicalFilter}`;
+            columns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, r.price_tier, r.credit_limit::text AS credit_limit, ${balanceSql}`;
+          }
+          break;
         }
         case "salesperson":
           from = "FROM naijue_erp.staff r LEFT JOIN naijue_erp.hall h ON h.id = r.hall_id";
@@ -252,9 +280,17 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           order = `(r.id = $${values.length + 1}::uuid) DESC, ${order}`;
           columns = `r.id, r.name, NULL::text AS code, r.hall_id, h.name AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name`; break;
         case "warehouse":
-          from = "FROM naijue_erp.warehouse r JOIN naijue_erp.hall h ON h.id = r.hall_id"; values.push(parameters.hallId); order = `is_recommended DESC, ${order}`;
-          where = `r.enabled AND h.enabled AND r.hall_id = $${values.length}::uuid AND ${match("r.name")}`;
-          columns = `r.id, r.name, NULL::text AS code, r.hall_id, h.name AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=h.default_sales_warehouse_id,FALSE) AS is_recommended`; break;
+          from = "FROM naijue_erp.warehouse r JOIN naijue_erp.hall h ON h.id = r.hall_id";
+          if (parameters.hallId !== null) {
+            values.push(parameters.hallId); order = `is_recommended DESC, ${order}`;
+            where = `r.enabled AND h.enabled AND r.hall_id = $${values.length}::uuid AND ${match("r.name")}`;
+            columns = `r.id, r.name, NULL::text AS code, r.hall_id, h.name AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=h.default_sales_warehouse_id,FALSE) AS is_recommended`;
+          } else {
+            const scope = hallPredicate("r.hall_id", grant, values);
+            where = `r.enabled AND h.enabled AND ${scope} AND (${match("r.name")} OR ${match("h.name")})`;
+            columns = `r.id, r.name, NULL::text AS code, r.hall_id, h.name AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name`;
+          }
+          break;
         case "paymentMethod":
           from = "FROM naijue_erp.payment_method r";
           // Online methodOptions shows enabled native methods with at least one
@@ -276,9 +312,9 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         const hallId = row.hall_id === null ? null : id("hall", row.hall_id); const hallName = nullableText(row.hall_name);
         requireDomain((hallId === null) === (hallName === null), "INVALID_DATABASE_VALUE", "Native hall identity/label mismatch");
         const nativeId = id(kind, row.id);
-        if (parameters.kind === "hall") requireDomain(nativeId === hallId && (identity.role !== "SALESPERSON" || hallId === identity.hallId)
+        if (parameters.kind === "hall") requireDomain(nativeId === hallId
           && (grant.kind === "all" || (hallId !== null && grant.hallIds.includes(hallId))), "INVALID_DATABASE_VALUE", "Native hall candidate exceeds the authorized scope");
-        if (parameters.kind === "warehouse") requireDomain(hallId === parameters.hallId, "INVALID_DATABASE_VALUE", "Native warehouse exceeds the proposed sales hall");
+        if (parameters.kind === "warehouse") requireDomain(parameters.hallId !== null ? hallId === parameters.hallId : hallId !== null && (grant.kind === "all" || grant.hallIds.includes(hallId)), "INVALID_DATABASE_VALUE", "Native warehouse exceeds the proposed sales hall");
         if (parameters.kind === "paymentMethod") requireDomain(hallId === null && row.method_enabled === true,
           "INVALID_DATABASE_VALUE", "Native payment method is not an enabled shared candidate");
         const paymentMethodId = row.payment_method_id === null ? null : id("paymentMethod", row.payment_method_id);
@@ -296,7 +332,8 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           const visibleTier = identity.role === "SALESPERSON" ? DEFAULT_CUSTOMER_PRICE_TIER : tier;
           customerExtras = { priceTier: visibleTier, creditLimit, balance, ...(balanceScoped ? { balanceScoped: true } : {}) };
         }
-        return Object.freeze({ id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName, ...((parameters.kind==="customer"||parameters.kind==="warehouse")?{isRecommended:booleanValue(row.is_recommended)}:{}), ...customerExtras });
+        const hasHallRecommendation = (parameters.kind === "customer" || parameters.kind === "warehouse") && parameters.hallId !== null;
+        return Object.freeze({ id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName, ...(hasHallRecommendation ? { isRecommended: booleanValue(row.is_recommended) } : {}), ...customerExtras });
       };
       if (self) {
         // One primary-key lookup, using only the staff ID resolved on this
@@ -309,7 +346,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       }
       if (parameters.kind === "paymentAccount") return this.paymentAccounts(query, parameters, signal, from, where, columns, values, decode);
       const result=await this.page(query, parameters, from, where, columns, order, values, decode, orderValues);
-      return (parameters.kind==="customer"||parameters.kind==="warehouse")?Object.freeze({...result,recommendationAvailability:"AVAILABLE" as const}):result;
+      return (parameters.kind==="customer"||parameters.kind==="warehouse")?Object.freeze({...result,recommendationAvailability:parameters.hallId!==null?"AVAILABLE" as const:"UNAVAILABLE" as const}):result;
     });
   }
   readTransferWarehouses(actor: ActorContext, input: CurrentTransferWarehouseQuery, signal: AbortSignal): Promise<CurrentFormPage<CurrentTransferWarehouse>> {
@@ -353,7 +390,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
                 WHERE ib.status<>'IMPORTED' AND src.entity_type='BARCODE'
                   AND src.field_provenance->>'native_sku_id'=s.id::text AND src.field_provenance->>'native_barcode'=b.barcode)`})))`;
       let customerTier: CustomerPriceTier | undefined;
-      if (parameters.customerId && parameters.context.kind === "SALES" && identity.role !== "SALESPERSON") {
+      if (parameters.customerId && (parameters.context.kind === "SALES" || parameters.context.kind === "SALES_DRAFT") && identity.role !== "SALESPERSON") {
         const cRows = (await query("/* current-form:customer-tier */ SELECT price_tier FROM naijue_erp.customer WHERE id = $1::uuid AND enabled LIMIT 1", [parameters.customerId])).rows;
         const rawTier = cRows[0]?.price_tier;
         customerTier = isCustomerPriceTier(rawTier) ? rawTier : DEFAULT_CUSTOMER_PRICE_TIER;

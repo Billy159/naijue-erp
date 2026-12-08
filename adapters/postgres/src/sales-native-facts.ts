@@ -101,7 +101,7 @@ export class PostgresNativeSalesFacts {
     const current = document.lines.filter(line => line.isCurrent);
     const schema = one((await this.query("/* native-sales-facts:schema */ SELECT EXISTS (SELECT 1 FROM naijue_erp.schema_migration WHERE version = 10) AS installed")).rows);
     requireDomain(schema.installed === true, "NATIVE_CATALOGUE_FACTS_UNAVAILABLE", "Current native sales schema including the original-method snapshot has not been installed");
-    const hall = h.hallId === null ? null : one((await this.query("/* native-sales-facts:hall */ SELECT id, enabled FROM naijue_erp.hall WHERE id = $1::uuid FOR SHARE", [h.hallId])).rows);
+    const hall = h.hallId === null ? null : one((await this.query("/* native-sales-facts:hall */ SELECT id, enabled, default_customer_id FROM naijue_erp.hall WHERE id = $1::uuid FOR SHARE", [h.hallId])).rows);
     const warehouse = one((await this.query("/* native-sales-facts:warehouse */ SELECT id, hall_id, enabled FROM naijue_erp.warehouse WHERE id = $1::uuid FOR SHARE", [h.warehouseId])).rows);
     const customer = one((await this.query(`/* native-sales-facts:customer */ SELECT id, enabled, price_tier, credit_limit::text AS credit_limit FROM naijue_erp.customer WHERE id = $1::uuid${this.excludeHistoricalCustomers ? " AND NOT naijue_erp.is_exact_historical_customer_only(customer.id)" : ""} FOR SHARE`, [h.customerId])).rows);
     const customerTier = customer.price_tier === undefined ? DEFAULT_CUSTOMER_PRICE_TIER : customer.price_tier;
@@ -195,8 +195,11 @@ export class PostgresNativeSalesFacts {
     this.checkScope(h.id);
     requireDomain((hall?.id ?? null) === h.hallId && warehouse.id === h.warehouseId && customer.id === h.customerId,
       "INVALID_DATABASE_VALUE", "Mismatched native header reference targets");
+    const rawRole = this.getActorRole?.();
+    const actorRole = rawRole === "ADMIN" || rawRole === "WAREHOUSE" || rawRole === "SALESPERSON" ? rawRole : undefined;
     return Object.freeze({ salesId: h.id,
-      hall: hall === null ? null : Object.freeze({ id: id("hall", hall.id), enabled: booleanValue(hall.enabled) }),
+      ...(actorRole ? { actorRole } : {}),
+      hall: hall === null ? null : Object.freeze({ id: id("hall", hall.id), enabled: booleanValue(hall.enabled), defaultCustomerId: hall.default_customer_id === null || hall.default_customer_id === undefined ? null : id("customer", hall.default_customer_id) }),
       warehouse: Object.freeze({ id: id("warehouse", warehouse.id), hallId: id("hall", warehouse.hall_id), enabled: booleanValue(warehouse.enabled) }),
       customer: Object.freeze({ id: id("customer", customer.id), enabled: booleanValue(customer.enabled), priceTier: customerTier, creditLimit: customerCreditLimit, existingBalance }), salesperson,
       paymentAccounts: Object.freeze([...accountRows].map(([accountId, row]) => { const methodId = id("paymentMethod", row.payment_method_id); return Object.freeze({ id: accountId,

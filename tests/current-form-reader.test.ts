@@ -124,7 +124,7 @@ test("current recommendation read: account items expose only server-proven recom
 test("current forms: strict bounded parsers accept only explicit native proposals and reject authority/default/coercion", () => {
     assert.deepEqual(parseCurrentSalesReferenceQuery(reference()), reference());
     assert.deepEqual(parseCurrentTransferWarehouseQuery({ ...search, direction: "FROM" }), { ...search, direction: "FROM" });
-    for (const query of [{ ...reference(), actor }, { ...reference(), active: true }, { ...reference(), hallId: hall }, { ...reference("customer"), hallId: null },
+    for (const query of [{ ...reference(), actor }, { ...reference(), active: true }, { ...reference(), hallId: hall },
         { ...reference(), page: 0 }, { ...reference(), page: Number.MAX_SAFE_INTEGER }, { ...reference(), pageSize: 200 },
         { ...reference(), page: "1" }, { ...reference(), search: " trim " }, { ...reference(), search: "\n" }, { ...reference(), search: "x".repeat(201) }])
         assert.throws(() => parseCurrentSalesReferenceQuery(query), { code: "INVALID_CURRENT_FORM_QUERY" });
@@ -148,12 +148,11 @@ test("current forms: no constructor connection, mandatory explicit authorization
 test("current forms: fresh identity and explicit grant precede current eligible hall count/page, not historical observed references", async () => {
     let authorizationCalls = 0;
     const client = new Client([begin(), identity(), total("1", (values, sql) => {
-            assert.deepEqual(values, ["", [hall], hall]);
+            assert.deepEqual(values, ["", [hall]]);
             assert.match(sql, /r.enabled/);
             assert.match(sql, /r.id = ANY\(\$2::uuid\[\]\)/);
-            assert.match(sql, /r.id = \$3::uuid/);
             assert.ok(!/sales_header|transfer_header/.test(sql));
-        }), page([item()], (values, sql) => { assert.deepEqual(values, ["", [hall], hall, 20, 0]); assert.match(sql, /ORDER BY r.name COLLATE "C", r.id LIMIT \$4 OFFSET \$5/); }), commit()]);
+        }), page([item()], (values, sql) => { assert.deepEqual(values, ["", [hall], hall, 20, 0]); assert.match(sql, /ORDER BY \(r.id = \$3::uuid\) DESC, r.name COLLATE "C", r.id LIMIT \$4 OFFSET \$5/); }), commit()]);
     const result = await reader(client, { async authorize(facts, intent) {
             authorizationCalls++;
             assert.ok(Object.isFrozen(facts) && Object.isFrozen(facts.actor) && Object.isFrozen(facts.identity));
@@ -198,10 +197,7 @@ test("current forms: denied/empty/malformed explicit grants fail closed, never b
     await assert.rejects(() => reader(client, { async authorize() { throw Object.assign(new Error("Denied"), { code: "FORBIDDEN" }); } }).readProducts(actor, { ...search, context }, signal()), { code: "FORBIDDEN" });
     client.done();
 });
-test("current forms: proposed foreign sales hall is denied before target disclosure, even with an all grant", async () => {
-    const client = new Client([begin(), identity(), rollback()]);
-    await assert.rejects(() => reader(client).readSalesReferences(actor, { ...search, kind: "customer", hallId: foreignHall }, signal()), { code: "FORBIDDEN" });
-    client.done();
+test("current forms: proposed foreign sales hall is denied when excluded by explicit hall grant", async () => {
     const restricted = new Client([begin(), identity({ role: "ADMIN" }), rollback()]);
     await assert.rejects(() => reader(restricted, { async authorize() { return { kind: "halls", hallIds: [foreignHall] }; } }).readProducts(actor, { ...search, context }, signal()), { code: "FORBIDDEN" });
     restricted.done();
@@ -231,9 +227,6 @@ test("current forms: payment-method selector has a strict explicit nullable hall
     assert.equal(connections, 0);
 });
 test("current forms: payment-method reads recheck identity, explicit authorization and proposed-hall scope before candidates", async () => {
-    const foreign = new Client([begin(), identity(), rollback()]);
-    await assert.rejects(() => reader(foreign).readSalesReferences(actor, { ...search, kind: "paymentMethod", hallId: foreignHall }, signal()), { code: "FORBIDDEN" });
-    foreign.done();
     const restricted = new Client([begin(), identity({ role: "ADMIN" }), rollback()]);
     await assert.rejects(() => reader(restricted, { async authorize() { return { kind: "halls", hallIds: [foreignHall] }; } })
         .readSalesReferences(actor, reference("paymentMethod"), signal()), { code: "FORBIDDEN" });
@@ -508,7 +501,7 @@ test("current forms: driver-returned out-of-scope references and inconsistent ac
     ];
     for (const value of cases) {
         const client = new Client([begin(), identity(), ...(value.selected ? [selectedHall()] : []), total(), ...(value.kind === "paymentAccount" ? hints() : []), page([{ ...value.row, ...(value.kind === "paymentAccount" ? { is_recommended: false } : {}) }]), ...(value.kind === "paymentAccount" ? restoreHints() : []), rollback()]);
-        await assert.rejects(() => reader(client).readSalesReferences(actor, reference(value.kind), signal()), { code: "INVALID_DATABASE_VALUE" });
+        await assert.rejects(() => reader(client, value.kind === "hall" ? { async authorize() { return { kind: "halls", hallIds: [hall] }; } } : allow).readSalesReferences(actor, reference(value.kind), signal()), { code: "INVALID_DATABASE_VALUE" });
         client.done();
     }
     const client = new Client([begin(), identity(), total(), page([{ id: sid("warehouse", 2104), name: "SYNTHETIC W", hall_id: foreignHall, hall_name: "SYNTHETIC H", enabled: true, hall_enabled: true, has_nonzero_inventory: false }]), rollback()]);

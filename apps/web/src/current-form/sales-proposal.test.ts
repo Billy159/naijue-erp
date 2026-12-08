@@ -58,7 +58,7 @@ test('SALE proposal only reads explicit current picks; prices are never defaulte
     const { session, queries } = setup();
     assert.equal(queries.length, 0);
     await session.openPicker('customer');
-    assert.equal(queries.length, 0);
+    assert.equal(queries.length, 1);
     await fill(session);
     assert.equal(session.getSnapshot().draft.lines[0]!.dealPrice, '');
     assert.equal(session.validate(), null);
@@ -73,19 +73,18 @@ test('SALE proposal only reads explicit current picks; prices are never defaulte
     assert.equal('id' in draft, false);
     assert.ok(Object.isFrozen(draft));
 });
-test('hall changes never silently retain stale dependent references/lines; confirmed reset is required', async () => {
+test('hall changes keep customer, salesperson, lines and settlements while clearing mismatched warehouse', async () => {
     const { session } = setup();
     await fill(session);
     await session.openPicker('hall');
-    assert.equal(await session.select(otherHall.id), false);
-    assert.equal(session.getSnapshot().draft.hall?.id, hall.id);
+    assert.equal(await session.select(otherHall.id), true);
+    assert.equal(session.getSnapshot().draft.hall?.id, otherHall.id);
+    assert.equal(session.getSnapshot().draft.customer?.id, uuid(11));
+    assert.equal(session.getSnapshot().draft.salesperson?.id, uuid(11));
+    assert.equal(session.getSnapshot().draft.warehouse, null);
     assert.equal(session.getSnapshot().draft.lines.length, 1);
     assert.equal(session.reset(), false);
     assert.equal(session.reset(true), true);
-    await session.openPicker('hall');
-    assert.equal(await session.select(otherHall.id), true);
-    assert.equal(session.getSnapshot().draft.customer, null);
-    assert.equal(session.getSnapshot().draft.warehouse, null);
     assert.equal(session.getSnapshot().draft.lines.length, 0);
 });
 test('domain discount uses exact half-up pennies, order discounts bounded by gross, totals invalidate on every edit', async () => {
@@ -555,40 +554,29 @@ test('late customer recommendation from previous hall cannot replace current hal
     assert.equal(session.getSnapshot().draft.customer, null);
     session.dispose();
 });
-test('hall change is explicit, atomic and stale confirmation cannot discard a newer draft', async () => {
+test('switching or clearing hall preserves draft lines, customer, salesperson and settlements without destructive reset', async () => {
     const { session } = setup();
     await fill(session);
     session.setHeader({ note: '保留备注', orderDiscount: '2.00' });
     await session.openPicker('hall');
-    const before = session.getSnapshot();
-    assert.equal(session.hallChangeRequiresReset(otherHall.id), true);
-    assert.equal(await session.select(otherHall.id), false);
-    assert.equal(session.getSnapshot().draft, before.draft);
-    const confirm = session.prepareHallChange(otherHall.id);
-    assert.ok(confirm);
-    assert.equal(confirm(), true);
-    assert.equal(confirm(), false);
+    assert.equal(session.hallChangeRequiresReset(otherHall.id), false);
+    assert.equal(await session.select(otherHall.id), true);
     const changed = session.getSnapshot();
     assert.equal(changed.draft.hall?.id, otherHall.id);
     assert.equal(changed.draft.note, '保留备注');
     assert.equal(changed.draft.businessDate, '2026-10-21');
-    assert.equal(changed.draft.customer, null);
-    assert.equal(changed.draft.salesperson, null);
+    assert.equal(changed.draft.customer?.id, uuid(11));
+    assert.equal(changed.draft.salesperson?.id, uuid(11));
     assert.equal(changed.draft.warehouse, null);
-    assert.deepEqual(changed.draft.lines, []);
-    assert.deepEqual(changed.draft.settlements, []);
-    assert.equal(changed.draft.orderDiscount, '0.00');
+    assert.equal(changed.draft.lines.length, 1);
+    assert.equal(changed.draft.orderDiscount, '2.00');
     assert.equal(changed.picker, null);
-    const next = setup();
-    await fill(next.session);
-    await next.session.openPicker('hall');
-    const captured = next.session.prepareHallChange(otherHall.id);
-    assert.ok(captured);
-    next.session.setHeader({ note: '较新的输入' });
-    assert.equal(captured(), false);
-    assert.equal(next.session.getSnapshot().draft.hall?.id, hall.id);
-    assert.equal(next.session.getSnapshot().draft.note, '较新的输入');
-    assert.equal(next.session.getSnapshot().draft.lines.length, 1);
+    session.clearReference('hall');
+    assert.equal(session.getSnapshot().draft.hall, null);
+    assert.equal(session.getSnapshot().draft.warehouse, null);
+    assert.equal(session.getSnapshot().draft.customer?.id, uuid(11));
+    assert.equal(session.getSnapshot().draft.salesperson?.id, uuid(11));
+    assert.equal(session.getSnapshot().draft.lines.length, 1);
 });
 test('trusted initial salesperson default does not turn a clean untouched draft dirty', () => { const { session } = setup(); const draft = session.getSnapshot().draft; assert.equal(session.applyDefaultSalesperson(ref(11), uuid(11), draft), true); assert.equal(session.getSnapshot().dirty, false); });
 test('pure return editing and cancelling preserve exact line and pending-entry identity', async () => {
@@ -616,10 +604,11 @@ test('pure return editing and cancelling preserve exact line and pending-entry i
     assert.ok(!h.session.getSnapshot().entries.OUT.some(x => x.product));
     h.context.clear();
 });
-test('DOC01 staff is selectable before hall through the existing nullable-hall read, manual intent blocks defaults', async () => {
-    const calls: unknown[] = [], staff = ref(15), wire = createCurrentFormHttpReader({ origin: 'https://staff.synthetic.test', basePath: '/api', fetch: async (_url, init) => { assert.equal(init.credentials, 'same-origin'); const query = JSON.parse(init.body as string) as {
+test('DOC01 staff, customer and warehouse are selectable before hall; picking warehouse auto-fills hall', async () => {
+    const calls: unknown[] = [], staff = ref(15), cust = ref(17, { code: 'C017' }), wh = ref(18, { hallId, hallName: 'TEST hall' });
+    const wire = createCurrentFormHttpReader({ origin: 'https://staff.synthetic.test', basePath: '/api', fetch: async (_url, init) => { assert.equal(init.credentials, 'same-origin'); const query = JSON.parse(init.body as string) as {
             kind: string;
-        }; calls.push(query); return Response.json({ page: 1, pageSize: 20, exactTotal: '1', items: query.kind === 'hall' ? [hall] : [staff] }); } }), h = setup({ readSalesReferences: wire.readSalesReferences });
+        }; calls.push(query); return Response.json({ page: 1, pageSize: 20, exactTotal: '1', ...(query.kind === 'customer' || query.kind === 'warehouse' ? { recommendationAvailability: 'UNAVAILABLE' } : {}), items: query.kind === 'hall' ? [hall] : query.kind === 'customer' ? [cust] : query.kind === 'warehouse' ? [wh] : [staff] }); } }), h = setup({ readSalesReferences: wire.readSalesReferences });
     await h.session.openPicker('salesperson');
     assert.equal(h.session.getSnapshot().picker?.phase, 'ready');
     assert.deepEqual(calls[0], { kind: 'salesperson', hallId: null, search: '', page: 1, pageSize: 20 });
@@ -628,12 +617,18 @@ test('DOC01 staff is selectable before hall through the existing nullable-hall r
     assert.equal(h.session.getSnapshot().draft.salesperson?.id, staff.id);
     assert.equal(h.session.applyDefaultSalesperson(ref(16), uuid(16), h.session.getSnapshot().draft), false);
     await h.session.openPicker('customer');
+    assert.equal(h.session.getSnapshot().picker?.phase, 'ready');
+    assert.equal(await h.session.select(cust.id), true);
+    assert.equal(h.session.getSnapshot().draft.customer?.id, cust.id);
+    assert.equal(h.session.getSnapshot().draft.hall, null);
     await h.session.openPicker('warehouse');
-    assert.equal(calls.length, 1, 'required hall context is not widened');
-    await h.session.openPicker('hall');
-    await h.session.select(hall.id);
-    assert.equal(h.session.getSnapshot().draft.salesperson?.id, staff.id, 'selecting a hall preserves the manual staff');
-    assert.equal(h.session.saveProposal(null), null, 'staff alone never bypasses ordinary save requirements');
+    assert.equal(h.session.getSnapshot().picker?.phase, 'ready');
+    assert.equal(await h.session.select(wh.id), true);
+    assert.equal(h.session.getSnapshot().draft.warehouse?.id, wh.id);
+    assert.equal(h.session.getSnapshot().draft.hall?.id, hall.id, 'selecting a warehouse without hall auto-fills its hall');
+    assert.equal(h.session.getSnapshot().draft.salesperson?.id, staff.id, 'auto-filling hall preserves manual staff');
+    assert.equal(h.session.getSnapshot().draft.customer?.id, cust.id, 'auto-filling hall preserves manual customer');
+    assert.equal(h.session.saveProposal(null), null, 'incomplete lines never bypass ordinary save requirements');
     h.context.clear();
 });
 test('DOC01 nullable-hall staff reads preserve cancellation, superseding search and identity invalidation', async () => {

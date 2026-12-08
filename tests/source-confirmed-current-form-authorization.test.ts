@@ -36,18 +36,16 @@ const transferIntents = (): CurrentFormIntent[] => [
     parameters: { direction, search: "", page: 1, pageSize: 20 as const } })), ...intents(transfer)
 ];
 const forbidden = (error: unknown) => error instanceof DomainError && error.code === "FORBIDDEN";
-test("SYNTHETIC CURRENT policy: salesperson sales is own-hall scoped, shared facts are not record-owned", async () => {
+test("SYNTHETIC CURRENT policy: salesperson sales allows cross-hall form lookup with explicit grant", async () => {
   const policy = createSourceConfirmedCurrentFormAuthorization(); assert.equal(Object.isFrozen(policy), true);
-  for (const intent of salesIntents()) {
+  for (const intent of [...salesIntents(), ...intents({ kind: "SALES", hallId: foreignHall })]) {
     const grant = await policy.authorize(context(), intent, signal);
-    assert.deepEqual(grant, { kind: "halls", hallIds: [ids.hall] }); assert.equal(Object.isFrozen(grant), true);
-    if (grant.kind === "halls") assert.equal(Object.isFrozen(grant.hallIds), true);
+    assert.deepEqual(grant, { kind: "all" }); assert.equal(Object.isFrozen(grant), true);
   }
-  for (const intent of intents({ kind: "SALES", hallId: foreignHall })) await assert.rejects(policy.authorize(context(), intent, signal), forbidden);
   for (const kind of ["customer", "salesperson", "warehouse", "paymentMethod", "paymentAccount"] as const) {
     const parameters = { kind, hallId: foreignHall, search: "", page: 1, pageSize: 20 as const,
       ...(kind === "paymentAccount" ? { paymentMethodId: paymentMethodId } : {}) };
-    await assert.rejects(policy.authorize(context(), { kind: "sales-references", parameters } as CurrentFormIntent, signal), forbidden);
+    assert.deepEqual(await policy.authorize(context(), { kind: "sales-references", parameters } as CurrentFormIntent, signal), { kind: "all" });
   }
 });
 test("SYNTHETIC CURRENT policy: all canonical roles may propose cross-hall transfer endpoints/products", async () => {

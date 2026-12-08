@@ -99,7 +99,7 @@ function pgFixture(options: { count?: number; priceChange?: Record<string, unkno
     assert.equal(active, true); calls.push({ sql, values: structuredClone(values) }); assert.ok(!/BEGIN|COMMIT|ROLLBACK|password|token|session|INSERT|UPDATE|DELETE/.test(sql));
     let rows: Record<string, unknown>[];
     if (sql.includes("native-sales-facts:schema")) rows = [{ installed: options.schema !== false }];
-    else if (sql.includes("native-sales-facts:hall")) rows = [{ id: ids.hall, enabled: true }];
+    else if (sql.includes("native-sales-facts:hall")) rows = [{ id: ids.hall, enabled: true, default_customer_id: ids.customer }];
     else if (sql.includes("native-sales-facts:warehouse")) rows = [{ id: ids.warehouse, hall_id: ids.hall, enabled: true }];
     else if (sql.includes("native-sales-facts:staff")) rows = [{ id: draft.header.salespersonId, employment_status: "在职" }];
     else if (sql.includes("native-sales-facts:customer")) rows = [{ id: ids.customer, enabled: true }];
@@ -197,6 +197,16 @@ test("native sales UoW/service: real seam uses one original scripted client thro
   assert.equal(calls.filter(sql => /^INSERT INTO naijue_erp.operation_receipt/.test(sql)).length, 1);
   assert.ok(!calls.some(sql => /INSERT INTO naijue_erp.inventory_balance|inventory_ledger/.test(sql)));
   await assert.rejects(async () => escapedQuery!("SELECT 1"), { code: "TRANSACTION_CLOSED" });
+});
+test("native sales rules: salesperson SAVE/APPROVE enforce hall default retail customer while ADMIN/WAREHOUSE allow any enabled customer", async () => {
+  const draft = liveDraft();
+  const base = nativeFacts(draft);
+  const otherCustomer = sid("customer", 999);
+  await rules.assertDraftChange(undefined, draft, txFacts({ ...base, actorRole: "SALESPERSON", hall: { id: ids.hall, enabled: true, defaultCustomerId: ids.customer } }));
+  await assert.rejects(async () => rules.assertDraftChange(undefined, draft, txFacts({ ...base, actorRole: "SALESPERSON", hall: { id: ids.hall, enabled: true, defaultCustomerId: otherCustomer } })), { code: "SALES_REFERENCE_UNAVAILABLE" });
+  await assert.rejects(async () => rules.assertDraftChange(undefined, draft, txFacts({ ...base, actorRole: "SALESPERSON", hall: { id: ids.hall, enabled: true, defaultCustomerId: null } })), { code: "SALES_REFERENCE_UNAVAILABLE" });
+  await rules.assertDraftChange(undefined, draft, txFacts({ ...base, actorRole: "ADMIN", hall: { id: ids.hall, enabled: true, defaultCustomerId: otherCustomer } }));
+  await rules.assertDraftChange(undefined, draft, txFacts({ ...base, actorRole: "WAREHOUSE", hall: { id: ids.hall, enabled: true, defaultCustomerId: null } }));
 });
 test("native sales UoW/service: unproven complete prices reject before native writes and roll back the same client", async () => {
   const f = pgFixture(); const calls: string[] = []; let releases = 0, sequence = 9500;

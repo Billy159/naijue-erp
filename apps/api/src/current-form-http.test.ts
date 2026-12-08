@@ -220,7 +220,7 @@ test('default warehouse read: warehouse-v1 negotiates hints and strict legacy cl
         assert.equal(body.items[0].id, id);
     }
 });
-test('REBUILT prehall method keeps authentication, trusted actor and no-store; account still requires hall', async (t) => {
+test('REBUILT prehall method and account keep authentication, trusted actor and no-store', async (t) => {
     const f = await setup(t), url = routes[0][0], query = { kind: 'paymentMethod', hallId: null, search: '', page: 1, pageSize: 20 };
     const response = await f.post(url, query);
     assert.equal(response.statusCode, 200);
@@ -234,6 +234,7 @@ test('REBUILT prehall method keeps authentication, trusted actor and no-store; a
     const no = await denied.post(url, query);
     assert.equal(no.statusCode, 403);
     assert.ok(!no.body.includes('PRIVATE'));
-    assert.equal((await f.post(url, { ...query, kind: 'paymentAccount', paymentMethodId: id })).statusCode, 400);
-    assert.equal(f.calls.length, 1);
+    const acctRes = await f.post(url, { ...query, kind: 'paymentAccount', paymentMethodId: id });
+    assert.equal(acctRes.statusCode, 200);
+    assert.equal(f.calls.length, 2);
 });

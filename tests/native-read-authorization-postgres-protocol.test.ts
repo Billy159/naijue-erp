@@ -98,7 +98,7 @@ test("native read authorization: ALL sales intents are current-hall-only for sal
   for (const role of roles) for (const intent of salesIntents) {
     const client = new Client([begin(), identityStep([identity(role)]), commit()]);
     const scope = await policies(client).sales.authorize({ ...actor, role: "ADMIN" } as ActorContext, intent, signal());
-    assert.deepEqual(scope, role === "SALESPERSON" ? { kind: "restricted", clauses: [{ hallId: actor.hallId }] } : { kind: "all" });
+    assert.deepEqual(scope, role === "SALESPERSON" ? { kind: "restricted", clauses: [{ hallId: actor.hallId }, { createdByAccountId: actor.accountId }] } : { kind: "all" });
     assert.equal(client.calls.length, 3); client.done();
   }
 });
@@ -140,7 +140,7 @@ test("native read authorization: each invocation re-reads identity, without muta
   const clients = [first, second, third]; let connects = 0;
   const p = createSourceConfirmedPostgresReadAuthorization({ async connect() { return clients[connects++]!; } });
   assert.deepEqual(await p.sales.authorize(actor, salesIntents[0]!, signal()), { kind: "all" });
-  assert.deepEqual(await p.sales.authorize(actor, salesIntents[0]!, signal()), { kind: "restricted", clauses: [{ hallId: ids.hall }] });
+  assert.deepEqual(await p.sales.authorize(actor, salesIntents[0]!, signal()), { kind: "restricted", clauses: [{ hallId: ids.hall }, { createdByAccountId: actor.accountId }] });
   await assert.rejects(() => p.sales.authorize(actor, salesIntents[0]!, signal()), { code: "FORBIDDEN" });
   assert.equal(connects, 3); clients.forEach(client => client.done());
 });
@@ -217,7 +217,7 @@ test("native read authorization: services await fresh authorization before reade
   for (const method of ["readList", "readDetail", "readHistory", "readReferences"] as const) {
     const client = new Client([begin(), identityStep(), commit()]); let reads = 0; const stopped = new Error("Synthetic business read boundary");
     const read = async (value: { scope: unknown }) => { reads++; assert.deepEqual(client.calls.map(call => call.sql === "COMMIT" ? "COMMIT" : "select"), ["select", "select", "COMMIT"]);
-      assert.deepEqual(value.scope, { kind: "restricted", clauses: [{ hallId: ids.hall }] }); throw stopped; };
+      assert.deepEqual(value.scope, { kind: "restricted", clauses: [{ hallId: ids.hall }, { createdByAccountId: actor.accountId }] }); throw stopped; };
     const service = createSalesQueryService({ authorization: policies(client).sales, reader: { readList: read, readDetail: read, readHistory: read, readReferences: read } });
     const input = method === "readReferences" ? { kind: "hall", search: "", page: 1, pageSize: 20 } : method === "readDetail" ? { salesId: ids.sales }
       : method === "readHistory" ? { salesId: ids.sales, page: 1, pageSize: 20 } : salesQuery;

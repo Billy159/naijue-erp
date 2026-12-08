@@ -13,9 +13,9 @@ export interface CurrentFormSearch { readonly search: string; readonly page: num
 export type CurrentSalesReferenceQuery = CurrentFormSearch & (
   { readonly kind: "hall"; readonly hallId: null }
   | { readonly kind: "salesperson"; readonly hallId: EntityId<"hall"> | null }
-  | { readonly kind: "customer" | "warehouse"; readonly hallId: EntityId<"hall"> }
+  | { readonly kind: "customer" | "warehouse"; readonly hallId: EntityId<"hall"> | null }
   | { readonly kind: "paymentMethod"; readonly hallId: EntityId<"hall"> | null }
-  | { readonly kind: "paymentAccount"; readonly hallId: EntityId<"hall">; readonly paymentMethodId: EntityId<"paymentMethod"> }
+  | { readonly kind: "paymentAccount"; readonly hallId: EntityId<"hall"> | null; readonly paymentMethodId: EntityId<"paymentMethod"> }
 );
 export interface CurrentSalesReferenceItem {
   readonly id: string; readonly name: string; readonly code: string | null;

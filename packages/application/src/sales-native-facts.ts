@@ -15,7 +15,8 @@ export const SALES_NATIVE_FACT_QUERY_BATCH_SIZE = 200;
 export type NativeSalesReferenceMode = "RETAIN_HISTORICAL_UNKNOWN_HALL_SAVE";
 export interface NativeSalesReferenceFacts {
   readonly salesId: EntityId<"sales">;
-  readonly hall: { readonly id: EntityId<"hall">; readonly enabled: boolean } | null;
+  readonly actorRole?: "ADMIN" | "WAREHOUSE" | "SALESPERSON";
+  readonly hall: { readonly id: EntityId<"hall">; readonly enabled: boolean; readonly defaultCustomerId?: EntityId<"customer"> | null } | null;
   readonly warehouse: { readonly id: EntityId<"warehouse">; readonly hallId: EntityId<"hall">; readonly enabled: boolean };
   readonly customer: { readonly id: EntityId<"customer">; readonly enabled: boolean; readonly priceTier?: CustomerPriceTier; readonly creditLimit?: MinorAmount | null; readonly existingBalance?: MinorAmount };
   readonly salesperson: { readonly id: EntityId<"staff">; readonly employmentStatus: string } | null;
@@ -46,6 +47,10 @@ function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesRefere
         && h.warehouseId === facts.warehouse.id && facts.warehouse.enabled === true && (retainedHall || facts.warehouse.hallId === h.hallId)
         && h.customerId === facts.customer.id && (facts.customer.enabled === true || unchangedApprovedCustomer),
       "SALES_REFERENCE_UNAVAILABLE", "Native sales hall, same-hall warehouse and customer must remain enabled");
+      if (facts.actorRole === "SALESPERSON" && facts.hall !== null && facts.hall.defaultCustomerId !== undefined) {
+        requireDomain(facts.hall.defaultCustomerId !== null && h.customerId === facts.hall.defaultCustomerId,
+          "SALES_REFERENCE_UNAVAILABLE", "Salespeople may only save or approve sales for the selected hall's default retail customer");
+      }
       requireDomain(h.salespersonId === null ? facts.salesperson === null
         : facts.salesperson?.id === h.salespersonId && (facts.salesperson.employmentStatus === "在职" || unchangedApprovedSalesperson),
       "SALES_REFERENCE_UNAVAILABLE", "Optional native staff must remain in employment; no invented role or staff-hall restriction");

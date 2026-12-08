@@ -39,13 +39,13 @@ test("staff reference parser accepts explicit null or existing nonnull hall and 
   for (const input of [missing, { ...query, hallId: undefined }, { ...query, hallId: "" }])
     assert.throws(() => parseCurrentSalesReferenceQuery(input), { code: "INVALID_CURRENT_FORM_QUERY" });
 });
-test("hall-dependent reference kinds keep their hall rules; shared payment method permits explicit null", () => {
-  for (const kind of ["customer", "warehouse", "paymentAccount"] as const) {
+test("sales reference parser accepts explicit null or nonnull hall for customer, warehouse, paymentAccount, paymentMethod", () => {
+  for (const kind of ["customer", "warehouse", "paymentAccount", "paymentMethod"] as const) {
     const extra = kind === "paymentAccount" ? { paymentMethodId: methodId } : {};
-    assert.throws(() => parseCurrentSalesReferenceQuery({ ...query, kind, ...extra }), { code: "INVALID_CURRENT_FORM_QUERY" });
-    assert.deepEqual(parseCurrentSalesReferenceQuery({ ...query, kind, hallId, ...extra }), { ...query, kind, hallId, ...extra });
+    for (const selectedHall of [null, hallId]) {
+      assert.deepEqual(parseCurrentSalesReferenceQuery({ ...query, kind, hallId: selectedHall, ...extra }), { ...query, kind, hallId: selectedHall, ...extra });
+    }
   }
-  for (const selectedHall of [null,hallId]) assert.deepEqual(parseCurrentSalesReferenceQuery({ ...query, kind: "paymentMethod", hallId:selectedHall }),{ ...query, kind:"paymentMethod", hallId:selectedHall });
   assert.deepEqual(parseCurrentSalesReferenceQuery({ ...query, kind: "hall" }), { ...query, kind: "hall" });
   assert.throws(() => parseCurrentSalesReferenceQuery({ ...query, kind: "hall", hallId }), { code: "INVALID_CURRENT_FORM_QUERY" });
 });
@@ -72,13 +72,10 @@ test("nonnull employee queries still run the original selected-hall guard", asyn
     assert.equal(f.calls.some(c => c.sql.includes("current-form:count")), false);assert.equal(f.calls.at(-1)!.sql, "ROLLBACK");
   }
 });
-test("global employee candidates retain original native role/login and own-hall authorization", async () => {
+test("global employee candidates retain original native role/login authorization", async () => {
   for (const options of [{ role: "UNKNOWN", loginEnabled: true }, { role: "WAREHOUSE", loginEnabled: false }]) {
     const f = scripted(options.role, { loginEnabled: options.loginEnabled });
     await assert.rejects(f.reader.readSalesReferences(f.actor, query, signal()), { code: "FORBIDDEN" });
     assert.equal(f.calls.some(c => c.sql.includes("current-form:count")), false);assert.equal(f.calls.at(-1)!.sql, "ROLLBACK");
   }
-  const f = scripted("SALESPERSON");
-  await assert.rejects(f.reader.readSalesReferences(f.actor, { ...query, hallId: foreignHall }, signal()), { code: "FORBIDDEN" });
-  assert.equal(f.calls.some(c => c.sql.includes("current-form:count") || c.sql.includes("current-form:sales-hall")), false);
 });
