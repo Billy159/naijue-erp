@@ -310,11 +310,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        FROM naijue_erp.warehouse
        WHERE id IN ($1::uuid, $2::uuid)
           OR ($3::uuid IS NOT NULL AND id = $3::uuid)
-          OR hall_id = $4::uuid
-          OR (enabled = true AND name LIKE '%多立方%')
        ORDER BY id ASC
        FOR SHARE`,
-      [fromWarehouseId, toWarehouseId, cfgSourceId, hallId],
+      [fromWarehouseId, toWarehouseId, cfgSourceId],
     );
     const whById = new Map<string, { readonly id: string; readonly name: string; readonly hallId: string; readonly enabled: boolean }>();
     for (const r of lockedWhRes.rows) {
@@ -325,15 +323,12 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         enabled: Boolean(r.enabled),
       });
     }
-    let currentFromId: string | null = null;
-    if (cfgSourceId && whById.get(cfgSourceId)?.enabled) {
-      currentFromId = cfgSourceId;
-    } else {
-      const fallbackFrom = [...whById.values()]
-        .filter(w => w.enabled && w.name.includes("多立方"))
-        .sort((a, b) => a.name.localeCompare(b.name))[0];
-      if (fallbackFrom) currentFromId = fallbackFrom.id;
-    }
+    const fromWh = whById.get(fromWarehouseId);
+    const toWh = whById.get(toWarehouseId);
+    const fromValid = cfgSourceId
+      ? cfgSourceId === fromWarehouseId && Boolean(fromWh?.enabled)
+      : Boolean(fromWh?.enabled && fromWh.name.includes("多立方"));
+
     const hRes = await client.query(
       `SELECT default_sales_warehouse_id
        FROM naijue_erp.hall
@@ -342,16 +337,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       [hallId],
     );
     const hRow = hRes.rows[0];
-    const defId = hRow?.default_sales_warehouse_id ? String(hRow.default_sales_warehouse_id) : null;
-    const defWh = defId ? whById.get(defId) : undefined;
-    let currentToId: string | null = defWh && defWh.enabled && defWh.hallId === hallId ? defWh.id : null;
-    if (!currentToId && hRow) {
-      const fallbackTo = [...whById.values()]
-        .filter(w => w.enabled && w.hallId === hallId)
-        .sort((a, b) => a.name.localeCompare(b.name))[0];
-      if (fallbackTo) currentToId = fallbackTo.id;
-    }
-    if (!currentFromId || !currentToId) {
+    if (!hRow || !fromWh?.enabled || !toWh?.enabled) {
       throw new DispatchReferenceError(
         isRetry ? "WAREHOUSE_UNAVAILABLE_RETRY" : "WAREHOUSE_UNAVAILABLE",
         isRetry
@@ -360,7 +346,11 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         isRetry ? 409 : 422,
       );
     }
-    if (currentFromId !== fromWarehouseId || currentToId !== toWarehouseId) {
+    const defId = hRow.default_sales_warehouse_id ? String(hRow.default_sales_warehouse_id) : null;
+    const toValid = defId
+      ? defId === toWarehouseId && toWh.hallId === hallId
+      : toWh.hallId === hallId;
+    if (!fromValid || !toValid) {
       throw new DispatchReferenceError(
         isRetry ? "WAREHOUSE_CONFIG_CHANGED_RETRY" : "WAREHOUSE_CONFIG_CHANGED",
         isRetry
