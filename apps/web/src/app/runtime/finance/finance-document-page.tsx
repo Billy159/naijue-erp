@@ -767,7 +767,17 @@ export function FinanceBookkeepingPage(props: {
           : Math.abs(unpaidRemainder) >= 0.005
             ? `${accNames} ${settleSum >= 0 ? '-' : '+'}¥${formatMoney(Math.abs(settleSum))}，余款挂账「${selectedParty?.name ?? '往来单位'}」${unpaidRemainder >= 0 ? '+' : ''}¥${formatMoney(unpaidRemainder)}`
             : `${accNames} ${effectiveTotal >= 0 ? '-' : '+'}¥${formatMoney(Math.abs(effectiveTotal))}`;
-        return `保存后：${cashPart} ｜ ${unitLabel}门店支出 ${effectiveTotal >= 0 ? '+' : ''}¥${formatMoney(effectiveTotal)}`;
+        const profitLineSum = sumNums(editor.lines.filter(l => {
+          const cat = refs?.categories.find(c => c.id === l.categoryId);
+          return cat ? cat.includeInProfit : true;
+        }));
+        const excludedLineSum = Math.round((effectiveTotal - profitLineSum) * 100) / 100;
+        const profitPart = Math.abs(excludedLineSum) < 0.005
+          ? `${unitLabel}门店支出 ${profitLineSum >= 0 ? '+' : ''}¥${formatMoney(profitLineSum)}`
+          : Math.abs(profitLineSum) < 0.005
+            ? `${unitLabel}不计入经营利润（¥${formatMoney(excludedLineSum)}）`
+            : `${unitLabel}门店支出 ${profitLineSum >= 0 ? '+' : ''}¥${formatMoney(profitLineSum)}（另含不计利润 ¥${formatMoney(excludedLineSum)}）`;
+        return `保存后：${cashPart} ｜ ${profitPart}`;
       }
       if (editor.docKind === 'PAYMENT') {
         const partyDelta = effectiveTotal + discountNum;
