@@ -646,7 +646,7 @@ test('runtime shell places 进货单 right below 调拨单 and blocks SALESPERSO
   assert.match(html, /data-route="transfer">调拨单<\/a><a class="nav child" href="#purchase" data-route="purchase">进货单<\/a>/);
   const hostSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/common/runtime-host.tsx'), 'utf8');
   assert.match(hostSrc, /target !== 'purchase' && !target\.startsWith\('purchase\/'\)/);
-  assert.match(hostSrc, /kind === 'PURCHASE' && \(!options\.routes\.transfers \|\| principal\.role === 'SALESPERSON'\)/);
+  assert.match(hostSrc, /kind === 'PURCHASE' && \(!options\.routes\.transfers \|\| !hasAnyStaffRole\(principal, 'ADMIN', 'WAREHOUSE'\)\)/);
   const ledgerSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/inventory/ledger.tsx'), 'utf8');
   assert.match(ledgerSrc, /p\.scope\.identity\.role==='SALESPERSON'&&entry\.source\.kind==='PURCHASE'/);
   const purchaseFeatureSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/documents/purchases-feature.tsx'), 'utf8');

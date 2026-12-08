@@ -453,3 +453,88 @@ test("finance accounting guard: sales_header.net_due stays natively signed witho
     );
   }
 });
+
+test("finance query reader: profit report excludes non-operating expenses and returns netMarginPct & missingCostLines", async () => {
+  const executedSqls: string[] = [];
+  const mockPool: PgPool = {
+    async query() { throw new Error("unexpected direct pool.query"); },
+    async connect() {
+      return {
+        async query(sql: string) {
+          executedSqls.push(sql);
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.hall")) {
+            return {
+              rows: [
+                { id: ID_HALL, name: "大西洋银泰ST", enabled: true },
+                { id: "00000000-0000-4000-8000-000000000099", name: "退换抵消店", enabled: true },
+              ],
+            };
+          }
+          if (sql.includes("FROM naijue_erp.sales_header h")) {
+            return {
+              rows: [
+                { hall_id: ID_HALL, net_sales: "1000.00", sales_count: 5 },
+                { hall_id: "00000000-0000-4000-8000-000000000099", net_sales: "0.00", sales_count: 2 },
+              ],
+            };
+          }
+          if (sql.includes("FROM naijue_erp.sales_line sl")) {
+            return {
+              rows: [
+                { hall_id: ID_HALL, ref_cost: "400.00", total_lines: 10, priced_lines: 8, missing_lines: 2 },
+                { hall_id: "00000000-0000-4000-8000-000000000099", ref_cost: "0.00", total_lines: 2, priced_lines: 0, missing_lines: 2 },
+              ],
+            };
+          }
+          if (sql.includes("AS expense_total")) {
+            return {
+              rows: [
+                { scope_kind: "HALL", hall_id: ID_HALL, expense_total: "250.00", expense_lines: 2, total_expense_lines: 3 },
+                { scope_kind: "HALL", hall_id: "00000000-0000-4000-8000-000000000099", expense_total: "0.00", expense_lines: 2, total_expense_lines: 2 },
+              ],
+            };
+          }
+          if (sql.includes("AS other_income_total")) {
+            return { rows: [{ other_income_total: "50.00" }] };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  const report = await reader.queryProfitReport(
+    { accountId: ID_ACTOR, hallId: null },
+    { dateFrom: "2026-11-01", dateTo: "2026-11-30", search: "", drillUnitKey: `HALL:${ID_HALL}` },
+    new AbortController().signal,
+  );
+
+  assert.equal(report.rows.length, 2);
+  assert.equal(report.rows[0]!.unitName, "大西洋银泰ST");
+  assert.equal(report.rows[0]!.netContribution, "350.00");
+  assert.equal(report.rows[0]!.netMarginPct, "35.0%");
+  assert.equal(report.rows[0]!.missingCostLines, 2);
+  assert.equal(report.rows[0]!.expenseLines, 2);
+  assert.equal(report.rows[0]!.totalExpenseLines, 3);
+  assert.equal(report.rows[0]!.salesCount, 5);
+  assert.equal(report.rows[1]!.salesCount, 2);
+  assert.equal(report.rows[1]!.unitName, "退换抵消店");
+  assert.equal(report.rows[1]!.missingCostLines, 2);
+  assert.equal(report.rows[1]!.expenseLines, 2);
+  assert.equal(report.summary.netProfit, "400.00");
+  assert.equal(report.summary.netMarginPct, "40.0%");
+
+  const expenseSqls = executedSqls.filter(s => s.includes("doc_kind = 'EXPENSE'"));
+  assert.ok(expenseSqls.length >= 3, "expected main expense query and drilldown queries");
+  for (const s of expenseSqls) {
+    assert.ok(
+      s.includes("exclude_from_profit = false") && s.includes("include_in_profit = true"),
+      `profit EXPENSE query must exclude non-operating items:\n${s}`,
+    );
+  }
+});

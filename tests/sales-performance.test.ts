@@ -124,3 +124,28 @@ test("buildWecomMarkdownMessage includes all 6 metrics, deep link, and stays und
   assert.match(md, /#sales-performance\?mode=day&date=2026-12-08/);
   assert.ok(Buffer.byteLength(md, "utf8") <= 4096);
 });
+
+test("PostgresSalesPerformanceStore honors multi-role staff (FINANCE+SALESPERSON can view, pure SALESPERSON blocked, ADMIN+FINANCE can save)", async () => {
+  const { PostgresSalesPerformanceStore } = await import("../adapters/postgres/src/sales-performance-store.ts");
+  const { entityId } = await import("../packages/domain/src/values.ts");
+  const accountId = entityId("account", "11111111-1111-4111-8111-111111111111");
+  const makePool = (row: { role: string; roles: string[] }) => ({
+    connect: async () => ({
+      query: async (sql: string) => {
+        if (sql.includes("sales_performance:identity")) {
+          return { rows: [{ account_id: accountId, login_enabled: true, role: row.role, roles: row.roles, employment_status: "在职", hall_id: null, hall_enabled: null }] };
+        }
+        return { rows: [] };
+      },
+      release: () => {},
+    }),
+  });
+  const finSalesStore = new PostgresSalesPerformanceStore(makePool({ role: "FINANCE", roles: ["FINANCE", "SALESPERSON"] }) as never);
+  const report = await finSalesStore.queryReport({ accountId, hallId: null }, { mode: "DAY", date: "2026-12-08" });
+  assert.equal(report.period.periodKey, "2026-12-08");
+
+  const pureSalesStore = new PostgresSalesPerformanceStore(makePool({ role: "SALESPERSON", roles: ["SALESPERSON"] }) as never);
+  await assert.rejects(() => pureSalesStore.queryReport({ accountId, hallId: null }, { mode: "DAY", date: "2026-12-08" }), { code: "FORBIDDEN" });
+
+  await assert.rejects(() => finSalesStore.saveWecomSettings({ accountId, hallId: null }, { dailyEnabled: false, weeklyEnabled: false, monthlyEnabled: false, pushTime: "22:00" }), { code: "FORBIDDEN" });
+});

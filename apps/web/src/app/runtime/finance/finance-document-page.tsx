@@ -43,7 +43,7 @@ interface EditorState {
   readonly creatorName: string | null;
   readonly docKind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME';
   readonly businessDate: string;
-  readonly scopeValue: string; // 'HQ' | 'WAREHOUSE' | 'HALL:<id>'
+  readonly scopeValue: string; // '' | 'HQ' | 'WAREHOUSE' | 'HALL:<id>'
   readonly unpaidCredit: boolean;
   readonly partyKey: string; // '' | 'SUPPLIER:<id>' | 'CUSTOMER:<id>'
   readonly discountAmount: string;
@@ -86,7 +86,9 @@ function sumNums(items: readonly { readonly amount: string }[]): number {
 }
 
 function makeBlankEditor(kind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME', refs: FinanceReferencesResult | null): EditorState {
-  const firstAccount = refs?.accounts.find(a => a.enabled)?.id ?? '';
+  const firstAccount = refs?.accounts.find(a => a.enabled && a.group !== 'MALL_COUNTER')?.id
+    ?? refs?.accounts.find(a => a.enabled)?.id
+    ?? '';
   const firstExpCat = refs?.recentExpenseCategoryIds[0] ?? refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '';
   const firstIncCat = refs?.categories.find(c => c.kind === 'INCOME' && c.enabled)?.id ?? '';
   return {
@@ -98,7 +100,7 @@ function makeBlankEditor(kind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME
     creatorName: null,
     docKind: kind,
     businessDate: todayIso(),
-    scopeValue: 'HQ',
+    scopeValue: '',
     unpaidCredit: false,
     partyKey: '',
     discountAmount: '',
@@ -372,7 +374,7 @@ export function FinanceBookkeepingPage(props: {
   };
 
   // Save expense / payment / receipt / other income
-  const submitEditor = async (action: 'SAVE_AND_APPROVE' | 'SAVE_DRAFT') => {
+  const submitEditor = async (action: 'SAVE_AND_APPROVE' | 'SAVE_DRAFT', keepNext = false) => {
     if (!editor || saving) return;
     setError(null);
 
@@ -435,13 +437,20 @@ export function FinanceBookkeepingPage(props: {
     let scopeKind: FinanceScopeKind | null = null;
     let hallId: string | null = null;
     if (editor.docKind === 'EXPENSE') {
+      if (!editor.scopeValue) {
+        setError('请选择费用归属（具体门店、多立方总仓或勾选总部公摊）');
+        return;
+      }
       if (editor.scopeValue.startsWith('HALL:')) {
         scopeKind = 'HALL';
         hallId = editor.scopeValue.slice(5);
       } else if (editor.scopeValue === 'WAREHOUSE') {
         scopeKind = 'WAREHOUSE';
-      } else {
+      } else if (editor.scopeValue === 'HQ') {
         scopeKind = 'HQ';
+      } else {
+        setError('请选择有效的费用归属');
+        return;
       }
     }
 
@@ -495,7 +504,25 @@ export function FinanceBookkeepingPage(props: {
       setUncertainAction(null);
       settled = true;
       notify(action === 'SAVE_DRAFT' ? `已暂存草稿 ${res.number}` : `已保存 ${res.number}`);
-      setEditor(null);
+      if (keepNext && action === 'SAVE_AND_APPROVE' && editor.docKind === 'EXPENSE') {
+        const preservedCats = parsedLines.map(l => l.categoryId).filter(Boolean);
+        const firstAccId = editor.unpaidCredit ? '' : (parsedSettlements[0]?.paymentAccountId ?? '');
+        const firstAcc = refs?.accounts.find(a => a.id === firstAccId);
+        const preservedAccount = firstAcc && firstAcc.group !== 'MALL_COUNTER' ? firstAccId : '';
+        setEditor({
+          ...makeBlankEditor('EXPENSE', refs),
+          businessDate: editor.businessDate,
+          scopeValue: '',
+          unpaidCredit: editor.unpaidCredit,
+          partyKey: editor.unpaidCredit ? editor.partyKey : '',
+          lines: preservedCats.length > 0
+            ? preservedCats.map(categoryId => ({ key: nextKey(), categoryId, amount: '', purpose: '' }))
+            : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '', amount: '', purpose: '' }],
+          settlements: [{ key: nextKey(), paymentAccountId: preservedAccount, amount: '' }],
+        });
+      } else {
+        setEditor(null);
+      }
       await loadRefs();
       await loadList();
     } catch (err) {
@@ -682,14 +709,24 @@ export function FinanceBookkeepingPage(props: {
         ? '不动银行账户'
         : editor.settlements.filter(s => s.paymentAccountId).map(s => refs?.accounts.find(a => a.id === s.paymentAccountId)?.name ?? '账户').join('、') || '付款账户';
       if (editor.docKind === 'EXPENSE') {
-        const unitLabel = editor.scopeValue === 'HQ' ? '总部公摊' : editor.scopeValue === 'WAREHOUSE' ? '多立方总仓' : (refs?.halls.find(h => `HALL:${h.id}` === editor.scopeValue)?.name ?? '营业厅');
+        const unitLabel = editor.scopeValue === 'HQ' ? '总部公摊' : editor.scopeValue === 'WAREHOUSE' ? '多立方总仓' : editor.scopeValue.startsWith('HALL:') ? (refs?.halls.find(h => `HALL:${h.id}` === editor.scopeValue)?.name ?? '营业厅') : '未选归属';
         const unpaidRemainder = Math.round((effectiveTotal - settleSum) * 100) / 100;
         const cashPart = editor.unpaidCredit
           ? `挂账到「${selectedParty?.name ?? '往来单位'}」应付 ${effectiveTotal >= 0 ? '+' : ''}¥${formatMoney(effectiveTotal)}`
           : Math.abs(unpaidRemainder) >= 0.005
             ? `${accNames} ${settleSum >= 0 ? '-' : '+'}¥${formatMoney(Math.abs(settleSum))}，余款挂账「${selectedParty?.name ?? '往来单位'}」${unpaidRemainder >= 0 ? '+' : ''}¥${formatMoney(unpaidRemainder)}`
             : `${accNames} ${effectiveTotal >= 0 ? '-' : '+'}¥${formatMoney(Math.abs(effectiveTotal))}`;
-        return `保存后：${cashPart} ｜ ${unitLabel}营业费用 ${effectiveTotal >= 0 ? '+' : ''}¥${formatMoney(effectiveTotal)}`;
+        const profitLineSum = sumNums(editor.lines.filter(l => {
+          const cat = refs?.categories.find(c => c.id === l.categoryId);
+          return cat ? cat.includeInProfit : true;
+        }));
+        const excludedLineSum = Math.round((effectiveTotal - profitLineSum) * 100) / 100;
+        const profitPart = Math.abs(excludedLineSum) < 0.005
+          ? `${unitLabel}门店支出 ${profitLineSum >= 0 ? '+' : ''}¥${formatMoney(profitLineSum)}`
+          : Math.abs(profitLineSum) < 0.005
+            ? `${unitLabel}不计入经营利润（¥${formatMoney(excludedLineSum)}）`
+            : `${unitLabel}门店支出 ${profitLineSum >= 0 ? '+' : ''}¥${formatMoney(profitLineSum)}（另含不计利润 ¥${formatMoney(excludedLineSum)}）`;
+        return `保存后：${cashPart} ｜ ${profitPart}`;
       }
       if (editor.docKind === 'PAYMENT') {
         const partyDelta = effectiveTotal + discountNum;
@@ -752,6 +789,17 @@ export function FinanceBookkeepingPage(props: {
                 {uncertainAction === 'SAVE_DRAFT' ? '重试暂存' : '暂存草稿'}
               </button>
             )}
+            {!editor.id && editor.docKind === 'EXPENSE' && (
+              <button
+                type="button"
+                className="btn"
+                disabled={saving || (uncertainAction !== null && uncertainAction !== 'SAVE_AND_APPROVE')}
+                onClick={() => void submitEditor('SAVE_AND_APPROVE', true)}
+                title="保存当前单据并保留日期、付款账户与费用项目，继续录入下一家门店"
+              >
+                保存并下一笔
+              </button>
+            )}
             <button
               type="button"
               className="btn primary"
@@ -795,12 +843,31 @@ export function FinanceBookkeepingPage(props: {
                 <input type="date" className="fin-input" value={editor.businessDate} onChange={e => setEditor({ ...editor, businessDate: e.target.value })} />
               </div>
               <div className="fin-field">
-                <label>* 费用归属</label>
-                <select className="fin-select" value={editor.scopeValue} onChange={e => setEditor({ ...editor, scopeValue: e.target.value })}>
-                  <option value="HQ">总部公摊</option>
-                  <option value="WAREHOUSE">多立方总仓</option>
-                  {refs?.halls.map(h => <option key={h.id} value={`HALL:${h.id}`}>{h.name}{h.enabled ? '' : '（已撤柜）'}</option>)}
-                </select>
+                <label>* 费用归属（门店 / 总仓分开选，不选则勾公摊）</label>
+                <div className="fin-scope-inline">
+                  <select
+                    className="fin-select"
+                    disabled={editor.scopeValue === 'HQ'}
+                    value={editor.scopeValue === 'HQ' ? '' : editor.scopeValue}
+                    onChange={e => setEditor({ ...editor, scopeValue: e.target.value })}
+                  >
+                    <option value="">{editor.scopeValue === 'HQ' ? '已勾选总部公摊' : '请选择具体门店或总仓'}</option>
+                    <optgroup label="营业厅 / 门店">
+                      {refs?.halls.map(h => <option key={h.id} value={`HALL:${h.id}`}>{h.name}{h.enabled ? '' : '（已撤柜）'}</option>)}
+                    </optgroup>
+                    <optgroup label="仓库">
+                      <option value="WAREHOUSE">多立方总仓</option>
+                    </optgroup>
+                  </select>
+                  <label className="fin-check-label">
+                    <input
+                      type="checkbox"
+                      checked={editor.scopeValue === 'HQ'}
+                      onChange={e => setEditor({ ...editor, scopeValue: e.target.checked ? 'HQ' : '' })}
+                    />
+                    总部公摊
+                  </label>
+                </div>
               </div>
               {editor.partyKey && !editor.unpaidCredit && (
                 <div className="fin-field">
@@ -905,7 +972,30 @@ export function FinanceBookkeepingPage(props: {
                           <input className="fin-input" value={line.purpose} onChange={e => updateLine(line.key, { purpose: e.target.value })} placeholder="选填说明" />
                         </td>
                         <td>
-                          {editor.lines.length > 1 && <button type="button" className="fin-link-btn danger" onClick={() => setEditor({ ...editor, lines: editor.lines.filter(l => l.key !== line.key) })}>删</button>}
+                          {editor.lines.length > 1 && (
+                            <button
+                              type="button"
+                              className="fin-link-btn danger"
+                              onClick={() => setEditor(prev => {
+                                if (!prev) return prev;
+                                const prevLineSum = sumNums(prev.lines);
+                                const nextLines = prev.lines.filter(l => l.key !== line.key);
+                                let nextSettlements = prev.settlements;
+                                if (!prev.unpaidCredit && prev.settlements.length === 1) {
+                                  const curStr = prev.settlements[0]!.amount.trim();
+                                  const curVal = Number(curStr);
+                                  const tracksFullTotal = curStr === '' || (Number.isFinite(curVal) && Math.abs(curVal - prevLineSum) < 0.005);
+                                  if (tracksFullTotal) {
+                                    const sum = sumNums(nextLines);
+                                    nextSettlements = [{ ...prev.settlements[0]!, amount: sum !== 0 ? sum.toFixed(2) : '' }];
+                                  }
+                                }
+                                return { ...prev, lines: nextLines, settlements: nextSettlements };
+                              })}
+                            >
+                              删
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -963,7 +1053,14 @@ export function FinanceBookkeepingPage(props: {
                       <tr key={s.key}>
                         <td>{idx + 1}</td>
                         <td>
-                          <select className="fin-select" value={s.paymentAccountId} onChange={e => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: e.target.value } : x) })}>
+                          <select
+                            className="fin-select"
+                            value={s.paymentAccountId}
+                            onChange={e => {
+                              const nextAccId = e.target.value;
+                              setEditor(prev => prev ? { ...prev, settlements: prev.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: nextAccId } : x) } : prev);
+                            }}
+                          >
                             <option value="">请选择账户</option>
                             {refs?.accounts.map(a => <option key={a.id} value={a.id}>{a.name}（余额 ¥{formatMoney(a.currentBalance)}）</option>)}
                           </select>

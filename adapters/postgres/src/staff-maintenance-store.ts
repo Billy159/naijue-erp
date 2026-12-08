@@ -1,5 +1,6 @@
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
+import { hasStaffRole, requiresHallForRoles, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
 import type { StaffMaintenanceAggregate, StaffMaintenanceRecord, StaffMaintenanceTransaction, StaffMaintenanceUnitOfWork } from "../../../packages/application/src/staff-maintenance-service.ts";
 import type { AccountMaintenanceRecord } from "../../../packages/application/src/account-maintenance-service.ts";
 import type { MaintenancePgContext, MaintenancePgUnitOfWork } from "./maintenance-command-unit-of-work.ts";
@@ -13,7 +14,11 @@ function accountRecord(r: Record<string, unknown>): AccountMaintenanceRecord {
   return { id: uuid(r.id), staffId: uuid(r.staff_id), loginName: stringValue(r.login_name), loginEnabled: booleanValue(r.login_enabled), authVersion: versionFromSql(r.auth_version), version: versionFromSql(r.version), createdAt, updatedAt };
 }
 function staffRecord(r: Record<string, unknown>): StaffMaintenanceRecord {
-  return { id: uuid(r.id), name: stringValue(r.name), role: stringValue(r.role), hallId: nullableId(r.hall_id), contact: nullableString(r.contact), employmentStatus: stringValue(r.employment_status), version: versionFromSql(r.version) };
+  const role = stringValue(r.role);
+  const rawRoles = Array.isArray(r.roles) ? r.roles.map(stringValue) : undefined;
+  const normalized = tryNormalizeStaffRoles(rawRoles ?? [role]);
+  const roles = normalized ?? (rawRoles && rawRoles.length === 1 && rawRoles[0] === role ? Object.freeze([role]) : Object.freeze([role]));
+  return { id: uuid(r.id), name: stringValue(r.name), role: roles[0]!, roles, hallId: nullableId(r.hall_id), contact: nullableString(r.contact), employmentStatus: stringValue(r.employment_status), version: versionFromSql(r.version) };
 }
 export class PostgresStaffMaintenanceUnitOfWork implements StaffMaintenanceUnitOfWork {
   private readonly driver: MaintenancePgUnitOfWork;
@@ -34,7 +39,7 @@ class StaffSqlTransaction implements StaffMaintenanceTransaction {
     // standalone account maintenance; a linked account cannot be rebound here.
     const accounts = (await this.query(`SELECT id,staff_id,login_name,login_enabled,auth_version,version,${stamp("created_at")},${stamp("updated_at")}
       FROM naijue_erp.user_account WHERE staff_id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [[id]])).rows;
-    const staff = (await this.query("SELECT id,name,role,hall_id,contact,employment_status,version FROM naijue_erp.staff WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE", [[id]])).rows;
+    const staff = (await this.query("SELECT id,name,role,roles,hall_id,contact,employment_status,version FROM naijue_erp.staff WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE", [[id]])).rows;
     requireDomain(accounts.length <= 1 && staff.length <= 1 && (staff.length === 1 || accounts.length === 0), "INVALID_DATABASE_VALUE", "Actual staff/account ownership must be unique");
     if (!staff[0]) return undefined;
     const row = staffRecord(staff[0]), account = accounts[0] ? accountRecord(accounts[0]) : null;
@@ -51,22 +56,23 @@ class StaffSqlTransaction implements StaffMaintenanceTransaction {
     const hallSelectionChanged = previous === undefined || previous.staff.hallId !== next.staff.hallId;
     const reinstating = previous !== undefined && previous.staff.employmentStatus !== "在职" && next.staff.employmentStatus === "在职";
     requireDomain(!(hallSelectionChanged || reinstating) || enabled(next.staff.hallId), "STAFF_REFERENCE_UNAVAILABLE", "New or reinstated hall must be enabled");
-    const supportedRole = next.staff.role === "ADMIN" || next.staff.role === "FINANCE" || next.staff.role === "WAREHOUSE" || next.staff.role === "SALESPERSON" && next.staff.hallId !== null;
+    const normalizedNextRoles = tryNormalizeStaffRoles(next.staff.roles);
+    const supportedRole = normalizedNextRoles !== null && (!requiresHallForRoles(normalizedNextRoles) || next.staff.hallId !== null);
     requireDomain(!next.account?.loginEnabled || next.staff.employmentStatus === "在职" && supportedRole && enabled(next.staff.hallId), "STAFF_REFERENCE_UNAVAILABLE", "Login requires active staff and an actual supported enabled scope");
-    const wasAdmin = previous?.staff.role === "ADMIN" && previous.staff.employmentStatus === "在职" && previous.account?.loginEnabled === true && enabled(previous.staff.hallId);
-    const remainsAdmin = next.staff.role === "ADMIN" && next.staff.employmentStatus === "在职" && next.account?.loginEnabled === true && enabled(next.staff.hallId);
+    const wasAdmin = previous !== undefined && hasStaffRole(previous.staff, "ADMIN") && previous.staff.employmentStatus === "在职" && previous.account?.loginEnabled === true && enabled(previous.staff.hallId);
+    const remainsAdmin = hasStaffRole(next.staff, "ADMIN") && next.staff.employmentStatus === "在职" && next.account?.loginEnabled === true && enabled(next.staff.hallId);
     if (wasAdmin && !remainsAdmin) {
       const others = (await this.query(`/* staff-maintenance:other-admin */ SELECT EXISTS(SELECT 1 FROM naijue_erp.user_account a
         JOIN naijue_erp.staff s ON s.id=a.staff_id LEFT JOIN naijue_erp.hall h ON h.id=s.hall_id
-        WHERE a.id<>$1::uuid AND a.login_enabled AND s.employment_status='在职' AND s.role='ADMIN' AND (s.hall_id IS NULL OR h.enabled)) AS available`, [previous!.account!.id])).rows;
+        WHERE a.id<>$1::uuid AND a.login_enabled AND s.employment_status='在职' AND 'ADMIN' = ANY(s.roles) AND (s.hall_id IS NULL OR h.enabled)) AS available`, [previous!.account!.id])).rows;
       requireDomain(others.length === 1 && others[0]!.available === true, "LAST_AVAILABLE_ADMIN", "At least one usable administrator must remain");
     }
   }
   async putStaff(previous: StaffMaintenanceRecord | undefined, next: StaffMaintenanceRecord): Promise<void> {
     requireDomain(!this.staffWritten && next.id === this.loaded && next.version === (previous?.version ?? 0) + 1, "TRANSACTION_SCOPE", "One actual staff version increment required");
-    const values = [next.id, next.name, next.role, next.hallId, next.contact, next.employmentStatus, next.version];
-    const result = previous ? await this.query("UPDATE naijue_erp.staff SET name=$2,role=$3,hall_id=$4::uuid,contact=$5,employment_status=$6,version=$7 WHERE id=$1::uuid AND version=$8", [...values, previous.version])
-      : await this.query("INSERT INTO naijue_erp.staff(id,name,role,hall_id,contact,employment_status,version) VALUES($1::uuid,$2,$3,$4::uuid,$5,$6,$7)", values);
+    const values = [next.id, next.name, next.role, [...next.roles], next.hallId, next.contact, next.employmentStatus, next.version];
+    const result = previous ? await this.query("UPDATE naijue_erp.staff SET name=$2,role=$3,roles=$4::text[],hall_id=$5::uuid,contact=$6,employment_status=$7,version=$8 WHERE id=$1::uuid AND version=$9", [...values, previous.version])
+      : await this.query("INSERT INTO naijue_erp.staff(id,name,role,roles,hall_id,contact,employment_status,version) VALUES($1::uuid,$2,$3,$4::text[],$5::uuid,$6,$7,$8)", values);
     requireDomain(result.rowCount === 1, "VERSION_CONFLICT", "Staff save did not match actual version"); this.staffWritten = true;
   }
   async putAccount(previous: AccountMaintenanceRecord | null, next: AccountMaintenanceRecord, passwordHash: string | null): Promise<void> {

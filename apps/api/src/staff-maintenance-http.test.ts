@@ -16,7 +16,7 @@ test("staff HTTP: exact authenticated contract, credential readiness and no-cach
                             throw new DomainError("FORBIDDEN", "PRIVATE"); return undefined; }, async prepare() { if (!preparationReady)
                             throw new DomainError("MAINTENANCE_PREPARE_NOT_READY", "PRIVATE PROVIDER"); }, async complete(c) { if (fault)
                             throw Error("PRIVATE SQL"); return { operationId: c.operationId, kind: c.kind, targetId: c.targetId, version: c.newVersion }; }
-                    }, async load(id) { return { staff: { id, name: "合成员工", role: "WAREHOUSE", hallId: null, contact: null, employmentStatus: "在职", version: 1 }, account: null }; }, async validateChange() { }, async putStaff() { }, async putAccount() { } });
+                    }, async load(id) { return { staff: { id, name: "合成员工", role: "WAREHOUSE", roles: ["WAREHOUSE"], hallId: null, contact: null, employmentStatus: "在职", version: 1 }, account: null }; }, async validateChange() { }, async putStaff() { }, async putAccount() { } });
             } } };
     const app = Fastify({ logger: false });
     t.after(() => app.close());

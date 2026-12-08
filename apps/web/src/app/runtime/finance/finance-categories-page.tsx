@@ -101,7 +101,7 @@ export function FinanceCategoriesSettingsPage(props: {
           expectedVersion: editing.version,
           name: name.trim(),
           statGroup: editing.kind === 'INCOME' ? 'INCOME_OTHER' : statGroup,
-          includeInProfit: editing.kind === 'INCOME' ? includeInProfit : true,
+          includeInProfit,
           description: description.trim() || null,
           enabled: editing.enabled,
         });
@@ -115,7 +115,7 @@ export function FinanceCategoriesSettingsPage(props: {
           name: name.trim(),
           parentId: null,
           statGroup: tab === 'INCOME' ? 'INCOME_OTHER' : statGroup,
-          includeInProfit: tab === 'INCOME' ? includeInProfit : true,
+          includeInProfit,
           description: description.trim() || null,
           enabled: true,
         });
@@ -191,7 +191,12 @@ export function FinanceCategoriesSettingsPage(props: {
                 <td><strong>{item.name}</strong></td>
                 <td>
                   {tab === 'EXPENSE'
-                    ? STAT_GROUP_LABELS[item.statGroup]
+                    ? (
+                      <>
+                        {STAT_GROUP_LABELS[item.statGroup]}
+                        {!item.includeInProfit && <span className="fin-tag gray" style={{ marginLeft: 6 }}>不计利润</span>}
+                      </>
+                    )
                     : item.includeInProfit
                       ? <span className="fin-tag green">计入经营利润</span>
                       : <span className="fin-tag gray">不计经营利润</span>}
@@ -257,19 +262,20 @@ export function FinanceCategoriesSettingsPage(props: {
                   <input className="fin-input" value={name} onChange={e => setName(e.target.value)} placeholder="如 抖音投流推广费" />
                 </div>
               </div>
-              {(editing ? editing.kind : tab) === 'EXPENSE' ? (
+              {(editing ? editing.kind : tab) === 'EXPENSE' && (
                 <div className="fin-field">
                   <label>* 利润表大类</label>
                   <select className="fin-select" value={statGroup} onChange={e => setStatGroup(e.target.value as FinanceStatGroup)}>
                     {STAT_GROUP_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
                   </select>
                 </div>
-              ) : (
-                <label className="fin-check-label">
-                  <input type="checkbox" checked={includeInProfit} onChange={e => setIncludeInProfit(e.target.checked)} />
-                  计入「经营利润表」其他经营收入（如利息、租金；贷款类请取消勾选）
-                </label>
               )}
+              <label className="fin-check-label">
+                <input type="checkbox" checked={includeInProfit} onChange={e => setIncludeInProfit(e.target.checked)} />
+                {(editing ? editing.kind : tab) === 'EXPENSE'
+                  ? '计入「经营利润表」门店/经营支出（押金、保证金、还贷本金可取消勾选）'
+                  : '计入「经营利润表」其他经营收入（如利息、租金；贷款类请取消勾选）'}
+              </label>
               <div className="fin-field">
                 <label>用途说明（选填）</label>
                 <input className="fin-input" value={description} onChange={e => setDescription(e.target.value)} placeholder="帮助财务录单时快速对应" />

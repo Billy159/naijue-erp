@@ -1,4 +1,5 @@
 import {DocumentDetailBack} from './document-detail-back.tsx';
+import {effectiveOperationalRole} from '../../../../../../packages/domain/src/roles.ts';
 import {AsyncLeaf} from '../common/async-leaf.tsx';
 import {PageLoadingSkeleton} from '../common/loading-states.tsx';
 import {isLegacyExchangeSale} from '../../../current-form/sales-business-mode.ts';
@@ -51,7 +52,7 @@ export default function ReadDocument(p:Options&{id:string}){
  const submit=async()=>{const intent=action,shown=state.success?.data;setAction(null);if(!intent||!shown)return;const result=await submitDisplayedSalesAction(p.session,shown,intent);if(result==='committed')await refresh();else if(result==='changed'){p.view.reload=true;await query.run({salesId:entityId('sales',p.id)});setNotice('单据已更新，请核对最新内容后再操作。');}else setNotice(p.session.editor.getSnapshot().command.notice??'状态操作尚未完成，请核对当前提示或原回执。');};
  useEffect(()=>{void query.run({salesId:entityId('sales',p.id)});return()=>query.dispose();},[query,p.id]);
  useEffect(()=>{if(state.error instanceof HttpQueryError&&['unauthenticated','forbidden'].includes(state.error.kind))p.denied(state.error);},[state.error]);
- const detail=state.success?.data,h=detail?.document.header,role=p.principal.role;
+ const detail=state.success?.data,h=detail?.document.header,role=effectiveOperationalRole(p.principal)??p.principal.role;
  const ownsDraft=!!h&&(role!=='SALESPERSON'||(p.principal.hallId!==null&&h.hallId!==null&&h.createdByAccountId===p.principal.accountId));
  const retiredExchange=!!detail&&isLegacyExchangeSale(detail.document);
  const legacyFallback=!!detail&&!!h&&(h.hallId===null||(detail.stockBasis==='CUTOFF_HISTORY'&&h.businessType==='SALE'&&detail.document.lines.some(row=>row.quantity.startsWith('-')))||detail.document.lines.some(row=>row.pricingRule===null||row.zeroConfirmed===null||row.isGift===null||row.allocatedDiscount===null)||detail.document.settlements.some(row=>row.paymentMethodId===null));

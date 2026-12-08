@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
+import { hasAnyStaffRole, hasStaffRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
 import {
   FINANCE_DOC_PREFIX,
   formatFinanceDocumentNumber,
@@ -24,7 +25,7 @@ import type { PgPool, PgQuery } from "./pg-transactions.ts";
 
 export async function assertFinanceActor(query: PgQuery, actor: ActorContext, lock = false): Promise<FinanceActorIdentity> {
   const rows = (await query(
-    `/* finance:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled, s.name AS staff_name, s.role, s.employment_status, s.hall_id, h.enabled AS hall_enabled
+    `/* finance:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled, s.name AS staff_name, s.role, s.roles, s.employment_status, s.hall_id, h.enabled AS hall_enabled
      FROM naijue_erp.user_account a
      JOIN naijue_erp.staff s ON s.id = a.staff_id
      LEFT JOIN naijue_erp.hall h ON h.id = s.hall_id
@@ -33,11 +34,13 @@ export async function assertFinanceActor(query: PgQuery, actor: ActorContext, lo
   )).rows;
   if (rows.length !== 1) throw new DomainError("FORBIDDEN", "当前账号无权访问财务模块");
   const row = rows[0]!;
+  const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
+  const subject = { role: String(row.role), roles: roles ?? undefined };
   if (
     row.account_id !== actor.accountId
     || row.login_enabled !== true
     || row.employment_status !== "在职"
-    || (row.role !== "ADMIN" && row.role !== "FINANCE")
+    || !hasAnyStaffRole(subject, "ADMIN", "FINANCE")
     || (row.hall_id !== null && row.hall_enabled !== true)
   ) {
     throw new DomainError("FORBIDDEN", "当前账号角色无权访问财务模块");
@@ -46,7 +49,7 @@ export async function assertFinanceActor(query: PgQuery, actor: ActorContext, lo
     accountId: String(row.account_id),
     staffId: String(row.staff_id),
     staffName: String(row.staff_name),
-    role: row.role as "ADMIN" | "FINANCE",
+    role: hasStaffRole(subject, "ADMIN") ? "ADMIN" : "FINANCE",
   });
 }
 
