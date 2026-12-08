@@ -705,16 +705,16 @@ export function DispatchReferencePage(p: {
           p.notify(`请先在「${entry.hallName}」的尺码矩阵中填写至少一件有效配货数量`);
           return;
         }
-        lines = allPositiveLines.slice(0, 200);
-        const hasOverStock = lines.some(l => {
+        const hasOverStock = allPositiveLines.some(l => {
           if (!liveStockBySku.has(l.skuId)) return true;
           const avail = liveStockBySku.get(l.skuId);
           return (avail !== null && avail !== undefined && l.quantity > avail) || l.quantity > MAX_SKU_QTY;
         });
         if (hasOverStock) {
-          p.notify('部分规格配货件数超出当前总仓现存（已标红），请核对调整后再生成调拨单');
+          p.notify('部分规格配货件数超出当前总仓现存或单行上限（已标红），请核对调整后再生成调拨单');
           return;
         }
+        lines = allPositiveLines.slice(0, 200);
         const sig = canonicalLinesSig(lines);
         isRetry = false;
         requestKey = p.newRequestKey();

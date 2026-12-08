@@ -180,9 +180,12 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     }
   }
 
-  private async resolveSourceWarehouse(): Promise<SourceWarehouseInfo> {
-    try {
-      const cfg = await this.query(
+  private async resolveSourceWarehouse(
+    q: (sql: string, params?: unknown[]) => Promise<{ readonly rows: readonly Record<string, unknown>[] }> = (sql, params) => this.query(sql, params),
+  ): Promise<SourceWarehouseInfo> {
+    const reg = await q(`SELECT to_regclass('naijue_erp.replenishment_config') IS NOT NULL AS exists`);
+    if (reg.rows[0]?.exists) {
+      const cfg = await q(
         `SELECT w.id, w.name, w.hall_id
          FROM naijue_erp.replenishment_config c
          JOIN naijue_erp.warehouse w ON w.id = c.source_warehouse_id AND w.enabled = true
@@ -196,10 +199,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           hallId: String(cfg.rows[0].hall_id),
         };
       }
-    } catch {
-      // Fallback if replenishment_config is absent in minimal test schemas.
     }
-    const wh = await this.query(
+    const wh = await q(
       `SELECT id, name, hall_id
        FROM naijue_erp.warehouse
        WHERE enabled = true AND name LIKE '%多立方%'
@@ -335,7 +336,6 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
   }
 
   async queryList(filter: DispatchReferenceListFilter): Promise<DispatchReferenceListDto> {
-    const src = await this.resolveSourceWarehouse();
     const targetHallId = filter.hallId && UUID_RE.test(filter.hallId) ? filter.hallId : null;
     const catId = filter.categoryId && UUID_RE.test(filter.categoryId) ? filter.categoryId : null;
     const kw = (filter.keyword ?? "").trim();
@@ -344,6 +344,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const pageSize = filter.pageSize === 20 || filter.pageSize === 100 ? filter.pageSize : 50;
 
     return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "DispatchReferenceList" }, async (q) => {
+    const src = await this.resolveSourceWarehouse(q);
     let targetHallName: string | null = null;
     if (targetHallId) {
       const hr = await q(`SELECT name FROM naijue_erp.hall WHERE id = $1::uuid AND enabled = true`, [targetHallId]);
@@ -603,6 +604,38 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       hasUnknownStoreStock: boolean;
     }>();
 
+    const unknownStoreByPid = new Set<string>();
+    if (pageProductIds.length > 0) {
+      // 对当前页商品独立检查全部启用门店的库存覆盖完整性（全盘与单店模式均适用）
+      const covRes = await q(
+        `WITH retail_halls AS (
+           SELECT id FROM naijue_erp.hall
+           WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
+         )
+         SELECT pid AS product_id,
+                (
+                  EXISTS (
+                    SELECT 1 FROM retail_halls rh
+                    WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = rh.id AND w2.enabled = true)
+                  )
+                  OR EXISTS (
+                    SELECT 1
+                    FROM retail_halls rh
+                    JOIN naijue_erp.warehouse w2 ON w2.hall_id = rh.id AND w2.enabled = true
+                    JOIN naijue_erp.sku s2 ON s2.product_id = pid AND s2.enabled = true
+                    LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
+                    WHERE ib2.sku_id IS NULL
+                      AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                  )
+                ) AS has_unknown
+         FROM unnest($2::uuid[]) AS pid`,
+        [src.hallId, pageProductIds],
+      );
+      for (const r of covRes.rows) {
+        if (r.has_unknown) unknownStoreByPid.add(String(r.product_id));
+      }
+    }
+
     if (!targetHallId && pageProductIds.length > 0) {
       const detailRes = await q(
         `WITH retail_halls AS (
@@ -681,43 +714,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         });
       }
 
-      // 对当前页商品独立检查全部启用门店的库存覆盖完整性（包含无销量且无余额记录的门店）
-      const covRes = await q(
-        `WITH retail_halls AS (
-           SELECT id FROM naijue_erp.hall
-           WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
-         )
-         SELECT pid AS product_id,
-                (
-                  EXISTS (
-                    SELECT 1 FROM retail_halls rh
-                    WHERE NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = rh.id AND w2.enabled = true)
-                  )
-                  OR EXISTS (
-                    SELECT 1
-                    FROM retail_halls rh
-                    JOIN naijue_erp.warehouse w2 ON w2.hall_id = rh.id AND w2.enabled = true
-                    JOIN naijue_erp.sku s2 ON s2.product_id = pid AND s2.enabled = true
-                    LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
-                    WHERE ib2.sku_id IS NULL
-                      AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
-                  )
-                ) AS has_unknown
-         FROM unnest($2::uuid[]) AS pid`,
-        [src.hallId, pageProductIds],
-      );
-      const unknownByPid = new Set<string>();
-      for (const r of covRes.rows) {
-        if (r.has_unknown) unknownByPid.add(String(r.product_id));
-      }
-
       for (const pid of pageProductIds) {
         const list = byP.get(pid) ?? [];
         const strip = ({ _knownStock: _, _avgRat: __, ...dto }: DispatchTopStoreDto & { readonly _knownStock: number; readonly _avgRat: Rational | null }): DispatchTopStoreDto => dto;
         const topSold = [...list].filter(s => s.sold > 0).sort((a, b) => b.sold - a.sold || (a.stock ?? Number.MAX_SAFE_INTEGER) - (b.stock ?? Number.MAX_SAFE_INTEGER)).slice(0, 2).map(strip);
         const topPrice = [...list].filter(s => s.sold >= 2 && s._avgRat !== null).sort((a, b) => compareRationalDesc(a._avgRat, b._avgRat) || b.sold - a.sold).slice(0, 2).map(strip);
         const topPress = [...list].filter(s => s._knownStock > 0).sort((a, b) => b._knownStock - a._knownStock || a.sold - b.sold).slice(0, 2).map(strip);
-        const hasUnknownStoreStock = unknownByPid.has(pid) || list.some(s => s.stock === null);
+        const hasUnknownStoreStock = unknownStoreByPid.has(pid) || list.some(s => s.stock === null);
         topByProduct.set(pid, { topSold, topPrice, topPress, hasUnknownStoreStock });
       }
     }
@@ -737,7 +740,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         ...(whUnknownByPid.has(pid) ? { whStockPartial: true } : {}),
         whCanDispatch: Boolean(r.wh_can_dispatch),
         allStoreStock: num(r.all_store_stock),
-        ...(top?.hasUnknownStoreStock ? { allStoreStockPartial: true } : {}),
+        ...((top?.hasUnknownStoreStock || unknownStoreByPid.has(pid)) ? { allStoreStockPartial: true } : {}),
         sold: num(r.sold),
         soldHalls: num(r.sold_halls),
         purchasePrice: nullableNum(r.purchase_price),
@@ -772,8 +775,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
   async getProductHalls(productId: string, days: DispatchDays): Promise<DispatchProductHallsDto | null> {
     if (!UUID_RE.test(productId)) return null;
-    const src = await this.resolveSourceWarehouse();
     return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "DispatchProductHalls" }, async (q) => {
+    const src = await this.resolveSourceWarehouse(q);
     const pRes = await q(
       `SELECT p.id, p.product_code, p.name, pc.name AS category_name, p.purchase_price,
               COALESCE((
