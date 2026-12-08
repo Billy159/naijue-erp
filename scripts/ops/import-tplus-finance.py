@@ -134,9 +134,19 @@ def parse_excel_ts(val: Any) -> float | None:
     if re.match(r"^\d{5}(\.\d+)?$", s):
         v = float(s)
         return v if 20000 <= v <= 80000 else None
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+    iso_s = s.replace("/", "-")
+    if iso_s.endswith(("Z", "z")):
+        iso_s = iso_s[:-1] + "+00:00"
+    iso_s = re.sub(r"\.(\d+)", lambda m: "." + m.group(1)[:6].ljust(6, "0"), iso_s)
+    try:
+        d = dt.datetime.fromisoformat(iso_s)
+        local_dt = d.astimezone(dt.timezone(dt.timedelta(hours=8))).replace(tzinfo=None) if d.tzinfo is not None else d
+        return (local_dt - dt.datetime(1899, 12, 30)).total_seconds() / 86400.0
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
         try:
-            d = dt.datetime.strptime(s[:19], fmt)
+            d = dt.datetime.strptime(iso_s, fmt)
             return (d - dt.datetime(1899, 12, 30)).total_seconds() / 86400.0
         except ValueError:
             continue
@@ -252,6 +262,8 @@ def assert_has_any_column(rows: list[dict[str, Any]], expected_cols: tuple[str, 
 def read_cash_settlement_sheet(
     path: Path,
     expected_amount_cols: tuple[str, ...] = ("付款金额", "收款金额", "现结金额", "实付金额", "实收金额", "金额"),
+    *,
+    require_non_empty: bool = True,
 ) -> tuple[bool, dict[str, list[dict[str, Any]]]]:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
@@ -283,7 +295,7 @@ def read_cash_settlement_sheet(
                 if raw_amt is None or clean_str(raw_amt) == "" or amt == 0:
                     continue
                 grouped[doc_num].append(rec)
-        return (bool(grouped), grouped)
+        return (bool(grouped) if require_non_empty else True, grouped)
     finally:
         wb.close()
 
@@ -747,7 +759,11 @@ class FinanceImporter:
                         continue
                     sf_path = Path(sf_str)
                     has_sa_cash, sa_cash_by_num = (
-                        read_cash_settlement_sheet(sf_path, ("收款金额", "现结金额", "实收金额", "金额"))
+                        read_cash_settlement_sheet(
+                            sf_path,
+                            ("收款金额", "现结金额", "实收金额", "金额"),
+                            require_non_empty=False,
+                        )
                         if unsealed_nums
                         else (False, {})
                     )
@@ -760,7 +776,7 @@ class FinanceImporter:
                             sts = parse_excel_ts(pick(srec, "创建时间"))
                             if sts is not None:
                                 sales_ts_by_num[snum] = sts
-                        if has_sa_cash and snum in unsealed_nums and snum in sa_cash_by_num and snum not in seen_in_file:
+                        if has_sa_cash and snum in unsealed_nums and snum not in seen_in_file:
                             seen_in_file.add(snum)
                             if snum in raw_sales_xlsx_by_num:
                                 ambiguous_xlsx_sales_nums.add(snum)
@@ -771,7 +787,8 @@ class FinanceImporter:
                                     "raw_name": pick(srec, "结算客户", "客户"),
                                     "raw_dept": pick(srec, "部门", "业务部门", "营业厅"),
                                     "raw_note": clean_str(pick(srec, "备注", "表头备注")),
-                                    "cash_rows": sa_cash_by_num[snum],
+                                    "header_cash": pick(srec, "现结金额", "实收金额", "收款金额"),
+                                    "cash_rows": sa_cash_by_num.get(snum, []),
                                 }
 
             for entry in sales_grouped.values():
@@ -813,6 +830,8 @@ class FinanceImporter:
                             entry["hall_id"] = sa_scope[1]
                         entry["note"] = xraw["raw_note"]
                         entry["settlements"] = sa_settlements
+                    elif sa_ok and not sa_settlements and to_dec(xraw.get("header_cash")) == 0:
+                        entry["settlements"] = []
                 sig = settlement_signature(entry["settlements"])
                 if not sig:
                     continue
