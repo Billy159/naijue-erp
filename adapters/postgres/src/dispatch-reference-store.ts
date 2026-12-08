@@ -310,9 +310,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        FROM naijue_erp.warehouse
        WHERE id IN ($1::uuid, $2::uuid)
           OR ($3::uuid IS NOT NULL AND id = $3::uuid)
+          OR hall_id = $4::uuid
        ORDER BY id ASC
        FOR SHARE`,
-      [fromWarehouseId, toWarehouseId, cfgSourceId],
+      [fromWarehouseId, toWarehouseId, cfgSourceId, hallId],
     );
     const whById = new Map<string, { readonly id: string; readonly name: string; readonly hallId: string; readonly enabled: boolean }>();
     for (const r of lockedWhRes.rows) {
@@ -325,8 +326,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     }
     const fromWh = whById.get(fromWarehouseId);
     const toWh = whById.get(toWarehouseId);
-    const fromValid = cfgSourceId
-      ? cfgSourceId === fromWarehouseId && Boolean(fromWh?.enabled)
+    const activeCfgSourceId = cfgSourceId && whById.get(cfgSourceId)?.enabled ? cfgSourceId : null;
+    const fromValid = activeCfgSourceId
+      ? activeCfgSourceId === fromWarehouseId
       : Boolean(fromWh?.enabled && fromWh.name.includes("多立方"));
 
     const hRes = await client.query(
@@ -347,9 +349,16 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       );
     }
     const defId = hRow.default_sales_warehouse_id ? String(hRow.default_sales_warehouse_id) : null;
-    const toValid = defId
-      ? defId === toWarehouseId && toWh.hallId === hallId
-      : toWh.hallId === hallId;
+    const activeDefId = defId && whById.get(defId)?.enabled && whById.get(defId)?.hallId === hallId ? defId : null;
+    let expectedToId = activeDefId;
+    if (!expectedToId) {
+      const fbTo = await client.query(
+        `SELECT id FROM naijue_erp.warehouse WHERE hall_id = $1::uuid AND enabled = true ORDER BY name ASC LIMIT 1`,
+        [hallId],
+      );
+      expectedToId = fbTo.rows[0] ? String(fbTo.rows[0].id) : null;
+    }
+    const toValid = expectedToId === toWarehouseId && toWh.hallId === hallId;
     if (!fromValid || !toValid) {
       throw new DispatchReferenceError(
         isRetry ? "WAREHOUSE_CONFIG_CHANGED_RETRY" : "WAREHOUSE_CONFIG_CHANGED",
