@@ -348,14 +348,18 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     void Promise.allSettled(codes.map(c => p.client.searchProductStock(c, p.scope.signal))).then(rs => {
       if (p.scope.signal.aborted) return;
       const merged = new Map(baseMap);
+      const ownedByKey = new Map<string, string>();
+      for (const [mk, mv] of merged.entries()) for (const ps of mv.sizes) ownedByKey.set(ps.skuId, mk);
       for (const r of rs) if (r.status === 'fulfilled') for (const pr of r.value.items) {
         productCacheRef.current.set(pr.productId, pr);
         if (codes.includes(pr.productCode)) for (const col of pr.colors) {
-          const k = `${pr.productId}|${col.colorName}|${col.fitName ?? ''}`, prev = merged.get(k);
-          if (!prev) continue;
-          const sizes = col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock }));
+          const matchEntry = [...merged.entries()].find(([, mv]) => mv.productId === pr.productId && col.sizes.some(s => mv.sizes.some(ps => ps.skuId === s.skuId)));
+          if (!matchEntry) continue;
+          const [mk, prev] = matchEntry;
+          const sizes = col.sizes.filter(s => !ownedByKey.has(s.skuId) || ownedByKey.get(s.skuId) === mk).map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock }));
           for (const ps of prev.sizes) if (!sizes.some(s => s.skuId === ps.skuId)) sizes.push(ps);
-          merged.set(k, { ...prev, sizes });
+          for (const s of sizes) ownedByKey.set(s.skuId, mk);
+          merged.set(mk, { ...prev, colorName: col.colorName, fitName: col.fitName, sizes });
         }
       }
       setRows(cur => cur.map(row => merged.get(`${row.productId}|${row.colorName}|${row.fitName ?? ''}`) ?? row));
@@ -489,6 +493,11 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     const oldSkus = new Set(r.sizes.map(s => s.skuId));
     const remaining = rows.filter((_, i) => i !== rowIndex);
     const keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId)));
+    if (r.sizes.some(s => (qtyBySku[s.skuId] ?? 0) > 0 && keepSkus.has(s.skuId))) {
+      p.notify('该行包含与其他行重复的商品规格，无法直接切换，请先删行后重新选择');
+      setEditSpec(null);
+      return;
+    }
     const cleanedQty: Record<string, number> = { ...qtyBySku };
     for (const sid of oldSkus) if (!keepSkus.has(sid)) delete cleanedQty[sid];
     const mappedAdd: Record<string, number> = {};
