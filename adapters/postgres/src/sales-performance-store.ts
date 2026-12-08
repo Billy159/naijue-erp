@@ -73,16 +73,23 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     const snapshotAt = readyChecked ? this.#now() : await this.#assertBusinessReadyAndSnapshotAt(query);
     const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
     const linesRes = await query(
-      `WITH per_doc AS (SELECT h.id, h.hall_id, h.business_type, h.net_due,
-         COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) >= 0) THEN sl.quantity::numeric ELSE 0 END), 0) AS doc_sales_qty,
-         COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) >= 0) THEN (sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0) AS doc_sales_amt,
-         COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN ABS(sl.quantity::numeric) ELSE 0 END), 0) AS doc_return_qty,
-         COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN -(sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0) AS doc_return_amt
+      `WITH line_rows AS (
+         SELECT h.id, h.hall_id, h.business_type, h.net_due, sl.quantity, (sl.line_amount - COALESCE(sl.allocated_discount, 0)) AS line_net
          FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true
-         WHERE h.status = 'APPROVED' AND h.business_date >= $1::date AND h.business_date <= $2::date GROUP BY h.id, h.hall_id, h.business_type, h.net_due
-       ), adjusted AS (SELECT hall_id, doc_sales_qty, doc_return_qty,
-         CASE WHEN business_type = 'RETURN' THEN doc_sales_amt ELSE doc_sales_amt + (net_due - (doc_sales_amt - doc_return_amt)) END AS adj_sales_amt,
-         CASE WHEN business_type = 'RETURN' THEN doc_return_amt - (net_due - (doc_sales_amt - doc_return_amt)) ELSE doc_return_amt END AS adj_return_amt FROM per_doc)
+         WHERE h.status = 'APPROVED' AND h.business_date >= $1::date AND h.business_date <= $2::date
+       ), per_doc AS (
+         SELECT id, hall_id, business_type, net_due,
+                COALESCE(SUM(CASE WHEN quantity > 0 OR (quantity = 0 AND line_net >= 0) THEN quantity::numeric ELSE 0 END), 0) AS doc_sales_qty,
+                COALESCE(SUM(CASE WHEN quantity > 0 OR (quantity = 0 AND line_net >= 0) THEN line_net ELSE 0 END), 0) AS doc_sales_amt,
+                COALESCE(SUM(CASE WHEN quantity < 0 OR (quantity = 0 AND line_net < 0) THEN ABS(quantity::numeric) ELSE 0 END), 0) AS doc_return_qty,
+                COALESCE(SUM(CASE WHEN quantity < 0 OR (quantity = 0 AND line_net < 0) THEN -line_net ELSE 0 END), 0) AS doc_return_amt
+         FROM line_rows GROUP BY id, hall_id, business_type, net_due
+       ), adjusted AS (
+         SELECT hall_id, doc_sales_qty, doc_return_qty,
+                CASE WHEN business_type = 'RETURN' THEN doc_sales_amt ELSE doc_sales_amt + (net_due - (doc_sales_amt - doc_return_amt)) END AS adj_sales_amt,
+                CASE WHEN business_type = 'RETURN' THEN doc_return_amt - (net_due - (doc_sales_amt - doc_return_amt)) ELSE doc_return_amt END AS adj_return_amt
+         FROM per_doc
+       )
        SELECT hall_id, COALESCE(SUM(doc_sales_qty), 0)::text AS sales_qty, COALESCE(SUM(adj_sales_amt), 0)::text AS sales_amount, COALESCE(SUM(doc_return_qty), 0)::text AS return_qty, COALESCE(SUM(adj_return_amt), 0)::text AS return_amount FROM adjusted GROUP BY hall_id`,
       [period.dateFrom, period.dateTo],
     );
