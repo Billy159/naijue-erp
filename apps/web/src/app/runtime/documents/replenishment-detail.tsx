@@ -345,26 +345,38 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     }
     setQtyBySku(init); setRows([...baseMap.values()]);
     const codes = [...new Set(p.initialPrefill.lines.map(l => l.productCode))];
+    let cancelled = false;
     void Promise.allSettled(codes.map(c => p.client.searchProductStock(c, p.scope.signal))).then(rs => {
-      if (p.scope.signal.aborted) return;
-      const merged = new Map(baseMap);
-      const ownedByKey = new Map<string, string>();
-      for (const [mk, mv] of merged.entries()) for (const ps of mv.sizes) ownedByKey.set(ps.skuId, mk);
+      if (p.scope.signal.aborted || cancelled) return;
+      const skuCatalog = new Map<string, { pr: ReplenishmentProductStockDto; col: ReplenishmentProductStockColorDto }>();
       for (const r of rs) if (r.status === 'fulfilled') for (const pr of r.value.items) {
         productCacheRef.current.set(pr.productId, pr);
-        if (codes.includes(pr.productCode)) for (const col of pr.colors) {
-          const matchEntry = [...merged.entries()].find(([, mv]) => mv.productId === pr.productId && col.sizes.some(s => mv.sizes.some(ps => ps.skuId === s.skuId)));
-          if (!matchEntry) continue;
-          const [mk, prev] = matchEntry;
-          const sizes = col.sizes.filter(s => !ownedByKey.has(s.skuId) || ownedByKey.get(s.skuId) === mk).map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock }));
-          for (const ps of prev.sizes) if (!sizes.some(s => s.skuId === ps.skuId)) sizes.push(ps);
-          for (const s of sizes) ownedByKey.set(s.skuId, mk);
-          merged.set(mk, { ...prev, colorName: col.colorName, fitName: col.fitName, sizes });
+        for (const col of pr.colors) for (const s of col.sizes) skuCatalog.set(s.skuId, { pr, col });
+      }
+      const rebuilt = new Map<string, EditorRow>();
+      for (const l of p.initialPrefill!.lines) {
+        const hit = skuCatalog.get(l.skuId);
+        if (hit) {
+          const k = `${hit.pr.productId}|${hit.col.colorName}|${hit.col.fitName ?? ''}`;
+          if (!rebuilt.has(k)) rebuilt.set(k, { productId: hit.pr.productId, productCode: hit.pr.productCode, productName: hit.pr.productName, colorName: hit.col.colorName, fitName: hit.col.fitName, sizes: hit.col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock })) });
+        } else {
+          const k = `hist|${l.productId}|${l.colorName}|${l.fitName ?? ''}`;
+          if (!rebuilt.has(k)) rebuilt.set(k, { productId: l.productId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, fitName: l.fitName, sizes: [] });
+          const row = rebuilt.get(k)!;
+          if (!row.sizes.some(s => s.skuId === l.skuId)) rebuilt.set(k, { ...row, sizes: [...row.sizes, { skuId: l.skuId, sizeName: l.sizeName, stock: l.sourceStock ?? null }] });
         }
       }
-      setRows(cur => cur.map(row => merged.get(`${row.productId}|${row.colorName}|${row.fitName ?? ''}`) ?? row));
+      const initialSkuSet = new Set(p.initialPrefill!.lines.map(l => l.skuId));
+      setRows(cur => {
+        const curSkus = new Set(cur.flatMap(row => row.sizes.map(s => s.skuId)));
+        const activeRebuilt = [...rebuilt.values()].filter(row => row.sizes.some(s => curSkus.has(s.skuId)));
+        const activeRebuiltSkus = new Set(activeRebuilt.flatMap(row => row.sizes.map(s => s.skuId)));
+        const extra = cur.filter(row => row.sizes.some(s => !activeRebuiltSkus.has(s.skuId) && !initialSkuSet.has(s.skuId)));
+        return [...activeRebuilt, ...extra];
+      });
       setCacheTick(t => t + 1);
     });
+    return () => { cancelled = true; };
   }, [p.initialPrefill]);
 
   const formLocked = submitting || pendingSubmit;
