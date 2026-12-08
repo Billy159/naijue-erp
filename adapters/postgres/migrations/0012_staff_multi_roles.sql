@@ -49,6 +49,8 @@ DROP TRIGGER IF EXISTS a_staff_sync_roles ON naijue_erp.staff;
 CREATE TRIGGER a_staff_sync_roles BEFORE INSERT OR UPDATE ON naijue_erp.staff
   FOR EACH ROW EXECUTE FUNCTION naijue_erp.sync_staff_roles_before_write();
 
+GRANT INSERT (roles), UPDATE (roles) ON TABLE naijue_erp.staff TO erp_unified27_runtime_2393dbc6db9581c2;
+
 -- Upgrade existing DB trigger functions in place to evaluate multi-role unions on staff.roles
 DO $$
 DECLARE fn_def text; next_def text;
@@ -110,6 +112,12 @@ BEGIN
     next_def := replace(next_def, 'IF NOT FOUND OR (current_actor.role=''SALESPERSON'' AND parent_hall IS NULL) THEN', 'IF NOT FOUND OR (NOT (''ADMIN''=ANY(current_actor.roles) OR ''WAREHOUSE''=ANY(current_actor.roles)) AND ''SALESPERSON''=ANY(current_actor.roles) AND parent_hall IS NULL) THEN');
     next_def := replace(next_def, 'AND (current_actor.role IN (''ADMIN'',''WAREHOUSE'') OR f.hall_id=current_actor.hall_id OR t.hall_id=current_actor.hall_id', 'AND ((''ADMIN''=ANY(current_actor.roles) OR ''WAREHOUSE''=ANY(current_actor.roles)) OR f.hall_id=current_actor.hall_id OR t.hall_id=current_actor.hall_id');
     next_def := replace(next_def, 'AND current_actor.role IN (''ADMIN'',''WAREHOUSE'');', 'AND (''ADMIN''=ANY(current_actor.roles) OR ''WAREHOUSE''=ANY(current_actor.roles));');
+    EXECUTE next_def;
+  END IF;
+
+  SELECT pg_catalog.pg_get_functiondef('naijue_erp.standard_import_row_intent(text,jsonb)'::regprocedure) INTO fn_def;
+  IF fn_def IS NOT NULL AND position('canonical_staff_roles' IN fn_def) = 0 THEN
+    next_def := replace(fn_def, 'IF expected=native_row THEN', 'IF kind=''STAFF'' AND expected->''roles''=''null''::jsonb AND expected->>''role'' IS NOT NULL THEN expected:=expected || jsonb_build_object(''roles'',to_jsonb(naijue_erp.canonical_staff_roles(ARRAY[expected->>''role'']))); END IF; IF expected=native_row THEN');
     EXECUTE next_def;
   END IF;
 END $$;

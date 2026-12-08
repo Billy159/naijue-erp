@@ -148,3 +148,43 @@ test("StaffSettingsController supports toggling multiple roles and enforces hall
   assert.ok(controller.validate().role);
   ctx.clear();
 });
+
+test("single-role staff maintenance replay preserves pre-multi-role requestHash", async () => {
+  const { createStaffMaintenanceService } = await import("../packages/application/src/staff-maintenance-service.ts");
+  const { requestHash } = await import("../packages/application/src/request-hash.ts");
+  const actorAccountId = "00000000-0000-0000-0000-000000000001";
+  const staffId = "00000000-0000-0000-0000-000000000010";
+  const legacyCommand = {
+    action: "EDIT" as const,
+    requestKey: "legacy-replay-1",
+    id: staffId,
+    expectedVersion: 1,
+    values: { name: "老员工", role: "WAREHOUSE" as const, hallId: null, contact: null },
+    account: null,
+  };
+  const legacyHash = requestHash({ actorAccountId, kind: "STAFF", command: legacyCommand });
+  const expectedResult = { operationId: "00000000-0000-0000-0000-000000000099", kind: "STAFF" as const, targetId: staffId, version: 2 };
+  const service = createStaffMaintenanceService({
+    credentials: null,
+    now: () => "2026-12-08T00:00:00Z",
+    newId: () => "00000000-0000-0000-0000-000000000088",
+    unitOfWork: {
+      async transaction(work) {
+        return work({
+          evidence: {
+            async assertAllowed() {},
+            async getReceipt() { return { requestHash: legacyHash, action: "EDIT", result: expectedResult, completedAt: "2026-12-08T00:00:00Z" }; },
+            async prepare() { throw new Error("should replay"); },
+            async complete() { throw new Error("should replay"); },
+          },
+          async load() { throw new Error("should replay"); },
+          async validateChange() {},
+          async putStaff() {},
+          async putAccount() {},
+        });
+      },
+    },
+  });
+  const replayed = await service.execute({ accountId: actorAccountId as never, hallId: null }, legacyCommand);
+  assert.deepEqual(replayed, expectedResult);
+});

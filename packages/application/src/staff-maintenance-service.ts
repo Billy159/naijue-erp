@@ -16,10 +16,13 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
   return Object.freeze({
     async execute(actorInput, input) {
       const actor = checkedActor(actorInput), command = parseStaffMaintenanceCommand(input), full = command.action === "CREATE" || command.action === "EDIT", accountInput = full ? command.account : null, password = accountInput?.password ?? null;
-      let fingerprint: unknown = command;
+      const hashValues = full && command.values.roles.length === 1
+        ? { name: command.values.name, role: command.values.role, hallId: command.values.hallId, contact: command.values.contact }
+        : full ? command.values : undefined;
+      let fingerprint: unknown = full ? { ...command, values: hashValues } : command;
       if (password !== null) {
         requireDomain(credentials !== null, "ACCOUNT_CREDENTIALS_NOT_READY", "Trusted credential providers unavailable"); const tag = credentials.credentialRequestTag(password); requireDomain(/^[0-9a-f]{64}$/.test(tag), "INVALID_CREDENTIAL_PROVIDER", "Private stable credential tag required");
-        const { password: _password, ...safe } = accountInput!; fingerprint = { ...command, account: { ...safe, credentialTag: tag } };
+        const { password: _password, ...safe } = accountInput!; fingerprint = { ...(fingerprint as Record<string, unknown>), account: { ...safe, credentialTag: tag } };
       }
       const hash = requestHash({ actorAccountId: actor.accountId, kind: "STAFF", command: fingerprint });
       let encoded: string | null = null;
