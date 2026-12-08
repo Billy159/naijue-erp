@@ -1127,7 +1127,7 @@ export class SalesProposalSession {
       : null;
     if (autoHall) this.#touchedDefaults.add('hall');
     const customerChanged = (draft.customer?.id ?? null) !== nextCustomer.id;
-    const hasProducts = draft.lines.some(row => !row.sourceLine)
+    const hasProducts = draft.lines.length > 0
       || Object.values(this.#state.entries).flat().some(e => !!e.product)
       || !!this.#state.lineEdit;
     const hasStaleCustomerPricing = customerChanged && hasProducts && (
@@ -1154,12 +1154,12 @@ export class SalesProposalSession {
     const collectTargetProducts = (): Map<string, CurrentFormProduct> => {
       const map = new Map<string, CurrentFormProduct>();
       for (const line of this.#state.draft.lines) {
-        if (recalculatePrices || !line.sourceLine) map.set(line.product.id, line.product);
+        if (recalculatePrices || !line.sourceLine || hasStaleCustomerPricing) map.set(line.product.id, line.product);
       }
       for (const entry of Object.values(this.#state.entries).flat()) {
         if (entry.product) map.set(entry.product.id, entry.product);
       }
-      if (this.#state.lineEdit && (recalculatePrices || !this.#state.lineEdit.original.sourceLine || this.#state.lineEdit.sku?.id !== this.#state.lineEdit.original.sourceLine.skuId)) {
+      if (this.#state.lineEdit && (recalculatePrices || hasStaleCustomerPricing || !this.#state.lineEdit.original.sourceLine || this.#state.lineEdit.sku?.id !== this.#state.lineEdit.original.sourceLine.skuId)) {
         map.set(this.#state.lineEdit.product.id, this.#state.lineEdit.product);
       }
       return map;
@@ -1199,31 +1199,33 @@ export class SalesProposalSession {
       }
     }
     if (!recalculatePrices) {
-      const keepPriceWithNewRef = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
+      const attachPopoverMetadata = <T extends { readonly product: CurrentFormProduct }>(row: T): T => {
         const updated = refreshed.get(row.product.id);
-        if (!tierChanged) {
-          if (!updated) return row;
-          return {
-            ...row,
-            product: {
-              ...row.product,
-              ...(updated.minimumPrice !== undefined ? { minimumPrice: updated.minimumPrice } : {}),
-              ...(updated.wholesalePrices !== undefined ? { wholesalePrices: updated.wholesalePrices } : {}),
-              lastDealPrice: updated.lastDealPrice ?? null,
-              lastDealDate: updated.lastDealDate ?? null,
-            },
-          };
+        if (!updated) {
+          return customerChanged && (row.product.lastDealPrice != null || row.product.lastDealDate != null)
+            ? { ...row, product: { ...row.product, lastDealPrice: null, lastDealDate: null } }
+            : row;
         }
+        return {
+          ...row,
+          product: {
+            ...row.product,
+            ...(updated.minimumPrice !== undefined ? { minimumPrice: updated.minimumPrice } : {}),
+            ...(updated.wholesalePrices !== undefined ? { wholesalePrices: updated.wholesalePrices } : {}),
+            lastDealPrice: updated.lastDealPrice ?? null,
+            lastDealDate: updated.lastDealDate ?? null,
+          },
+        };
+      };
+      const keepPriceWithNewRef = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
+        if (!tierChanged) return attachPopoverMetadata(row);
+        const updated = refreshed.get(row.product.id);
         const frozen = freezeDiscountToUnitPrice(row);
         return updated ? { ...frozen, product: updated } : frozen;
       };
       const lineMap = new Map<string, SalesProposalLine>();
       const nextLines = this.#state.draft.lines.map(row => {
-        const nextRow = row.sourceLine
-          ? (customerChanged && (row.product.lastDealPrice != null || row.product.lastDealDate != null)
-            ? { ...row, product: { ...row.product, lastDealPrice: null, lastDealDate: null } }
-            : row)
-          : keepPriceWithNewRef(row);
+        const nextRow = row.sourceLine ? attachPopoverMetadata(row) : keepPriceWithNewRef(row);
         lineMap.set(row.key, nextRow);
         return nextRow;
       });
@@ -1249,7 +1251,7 @@ export class SalesProposalSession {
     const isSp = this.#scope.identity.role === 'SALESPERSON';
     const recalcDealPriceForProduct = (updated: CurrentFormProduct): string =>
       defaultDealPriceForProduct(updated, nextCustomer, isSp)
-      || (!isNonRetailCustomer(nextCustomer) ? (productReferencePrice(updated) ?? '') : '');
+      || (!isNonRetailCustomer(nextCustomer) ? (updated.retailPrice ?? '') : '');
     const updateProductPrice = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
       const updated = refreshed.get(row.product.id);
       if (!updated) return row;
