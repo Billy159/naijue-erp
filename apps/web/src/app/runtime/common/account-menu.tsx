@@ -13,7 +13,7 @@ export interface ReplicaAccountEmployee {
   readonly role: string;
 }
 
-const roleLabel = (role: string) => ({ ADMIN: '管理员', WAREHOUSE: '仓库人员', SALESPERSON: '营业员' })[role] ?? role;
+const roleLabel = (role: string) => ({ ADMIN: '管理员', FINANCE: '财务人员', WAREHOUSE: '仓库人员', SALESPERSON: '营业员' })[role] ?? role;
 
 export function AccountMenuView({ employee, onChangePassword, onLogout }: { readonly employee: ReplicaAccountEmployee; readonly onChangePassword: () => void; readonly onLogout: () => void }) {
   const name = employee.name.trim();

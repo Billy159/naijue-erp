@@ -56,5 +56,5 @@ export function validateAccountReadback(row: AccountSettingsRecord | null, resul
   return safeAccountRecord(row);
 }
 export function mayEnableLogin(staff: { readonly employmentStatus: string; readonly role: string; readonly hallId: string | null }): boolean {
-  return staff.employmentStatus === '在职' && (staff.role === 'ADMIN' || staff.role === 'WAREHOUSE' || staff.role === 'SALESPERSON' && staff.hallId !== null);
+  return staff.employmentStatus === '在职' && (staff.role === 'ADMIN' || staff.role === 'FINANCE' || staff.role === 'WAREHOUSE' || staff.role === 'SALESPERSON' && staff.hallId !== null);
 }

@@ -32,7 +32,7 @@ function checkedActor(value: PurchaseActor): PurchaseActor {
     if (!value || typeof value !== "object" || !Object.hasOwn(value, "accountId") || !Object.hasOwn(value, "hallId") || !Object.hasOwn(value, "role")) {
       throw new Error("Invalid actor");
     }
-    if (!["ADMIN", "WAREHOUSE", "SALESPERSON"].includes(value.role)) throw new Error("Invalid role");
+    if (!["ADMIN", "FINANCE", "WAREHOUSE", "SALESPERSON"].includes(value.role)) throw new Error("Invalid role");
     return Object.freeze({ accountId: entityId("account", value.accountId), hallId: value.hallId === null ? null : entityId("hall", value.hallId), role: value.role });
   } catch { throw new Error("Invalid trusted authentication result"); }
 }

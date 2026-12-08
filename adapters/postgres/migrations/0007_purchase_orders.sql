@@ -972,4 +972,16 @@ GRANT SELECT, INSERT, UPDATE ON TABLE naijue_erp.purchase_header TO erp_unified2
 GRANT SELECT, INSERT, UPDATE ON TABLE naijue_erp.purchase_line TO erp_unified27_runtime_2393dbc6db9581c2;
 GRANT SELECT, USAGE, UPDATE ON SEQUENCE naijue_erp.runtime_purchase_document_number_seq TO erp_unified27_runtime_2393dbc6db9581c2;
 
+DO $$
+BEGIN
+  IF to_regprocedure('naijue_erp.sync_finance_purchase_bridge_supplier()') IS NOT NULL THEN
+    DROP TRIGGER IF EXISTS sync_finance_purchase_bridge_supplier ON naijue_erp.purchase_header;
+    CREATE TRIGGER sync_finance_purchase_bridge_supplier
+      AFTER UPDATE OF supplier_id ON naijue_erp.purchase_header
+      FOR EACH ROW
+      WHEN (OLD.supplier_id IS DISTINCT FROM NEW.supplier_id)
+      EXECUTE FUNCTION naijue_erp.sync_finance_purchase_bridge_supplier();
+  END IF;
+END $$;
+
 COMMIT;

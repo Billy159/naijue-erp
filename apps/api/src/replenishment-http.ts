@@ -58,8 +58,8 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
       }
       return reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: "补货表请求处理失败，请稍后重试" } });
     });
-    const reqActor = async (req: FastifyRequest, reply: FastifyReply) => { const a = await authenticate({ headers: req.headers, method: req.method, url: req.url, ip: req.ip ?? "" }); if (!a) { await reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "请先登录系统" } }); return null; } return a; };
-    const reqWh = async (req: FastifyRequest, reply: FastifyReply) => { const a = await reqActor(req, reply); if (!a) return null; if (a.role === "SALESPERSON") { await reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权执行此操作" } }); return null; } return a; };
+    const reqActor = async (req: FastifyRequest, reply: FastifyReply) => { const a = await authenticate({ headers: req.headers, method: req.method, url: req.url, ip: req.ip ?? "" }); if (!a) { await reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "请先登录系统" } }); return null; } if (a.role === "FINANCE") { await reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权访问补货表" } }); return null; } return a; };
+    const reqWh = async (req: FastifyRequest, reply: FastifyReply) => { const a = await reqActor(req, reply); if (!a) return null; if (a.role !== "ADMIN" && a.role !== "WAREHOUSE") { await reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权执行此操作" } }); return null; } return a; };
     const reqPub = async (req: FastifyRequest, reply: FastifyReply, write = false) => {
       const qh = String((req.query as { hallId?: string } | undefined)?.hallId ?? "").trim();
       const bh = req.body && typeof req.body === "object" ? String((req.body as { hallId?: unknown }).hallId ?? "").trim() : "";

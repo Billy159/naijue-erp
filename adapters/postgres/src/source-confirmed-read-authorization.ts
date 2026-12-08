@@ -28,7 +28,7 @@ export interface SourceConfirmedPostgresReadAuthorization {
   readonly products: ProductQueryAuthorization;
 }
 export const NATIVE_READ_MAX_AUTHORIZED_WAREHOUSES = 1000;
-type Role = "ADMIN" | "WAREHOUSE" | "SALESPERSON";
+type Role = "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON";
 export interface CurrentIdentity { readonly role: Role; readonly hallId: EntityId<"hall"> | null }
 type Query = (sql: string, values?: unknown[]) => Promise<PgReadAuthorizationResult>;
 
@@ -49,7 +49,7 @@ export async function readActiveAccountIdentity(query: PgQuery, actor: ActorCont
   if (rows.length !== 1) denied();
   const row = rows[0]!;
   if (nativeId("account", row.account_id) !== actor.accountId || row.login_enabled !== true || row.employment_status !== "在职"
-    || (row.role !== "ADMIN" && row.role !== "WAREHOUSE" && row.role !== "SALESPERSON")) denied();
+    || (row.role !== "ADMIN" && row.role !== "FINANCE" && row.role !== "WAREHOUSE" && row.role !== "SALESPERSON")) denied();
   nativeId("staff", row.staff_id);
   const hallId = row.hall_id === null ? null : nativeId("hall", row.hall_id);
   if (hallId !== actor.hallId || (row.role === "SALESPERSON" && hallId === null)

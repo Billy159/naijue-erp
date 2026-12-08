@@ -14,6 +14,8 @@ const RUNTIME_ROLE = 'erp_unified27_runtime_2393dbc6db9581c2';
 
 export const REQUIRED_NAIJUE_TABLES: readonly string[] = Object.freeze([
   'audit_change', 'auth_session', 'barcode_scheme', 'color', 'customer',
+  'finance_category', 'finance_document', 'finance_document_line', 'finance_document_settlement',
+  'finance_opening_fund', 'finance_opening_party', 'finance_operation', 'finance_purchase_ap_bridge',
   'fit', 'hall', 'import_batch', 'import_record', 'inventory_balance',
   'inventory_ledger', 'operation_receipt', 'payment_account', 'payment_account_hall', 'payment_method',
   'product', 'product_category', 'product_image', 'purchase_header', 'purchase_line', 'runtime_document_number_allocation', 'sales_header',

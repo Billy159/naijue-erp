@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
@@ -74,6 +74,15 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
     logLevel: 'warning',
   });
 
+  await mkdir(path.join(stageDir, 'migrations'), { recursive: true });
+  const migrationFiles = ['0003_finance_schema.sql'];
+  for (const name of migrationFiles) {
+    await copyFile(
+      path.join(ROOT, 'adapters/postgres/migrations', name),
+      path.join(stageDir, 'migrations', name),
+    );
+  }
+
   const manifest = {
     schemaVersion: 1,
     buildId,
@@ -82,6 +91,7 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
     entry: 'backend/serve-main.mjs',
     webRoot: 'web',
     webOutputs: web.outputs.length,
+    migrations: migrationFiles.map(name => `migrations/${name}`),
   };
   await writeFile(path.join(stageDir, 'release.json'), JSON.stringify(manifest, null, 2) + '\n');
 

@@ -33,7 +33,7 @@ function checkedActor(value: TransferActor): TransferActor {
   try {
     if (!value || typeof value !== "object" || !Object.hasOwn(value, "accountId") || !Object.hasOwn(value, "hallId") || !Object.hasOwn(value, "role")) throw new Error("Invalid actor");
     const { accountId, hallId, role } = value;
-    if (!["ADMIN", "WAREHOUSE", "SALESPERSON"].includes(role)) throw new Error("Invalid actor");
+    if (!["ADMIN", "FINANCE", "WAREHOUSE", "SALESPERSON"].includes(role)) throw new Error("Invalid actor");
     return Object.freeze({ accountId: entityId("account", accountId), hallId: hallId === null ? null : entityId("hall", hallId), role });
   } catch { throw new Error("Invalid trusted authentication result"); }
 }

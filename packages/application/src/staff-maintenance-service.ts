@@ -87,7 +87,7 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
   } satisfies StaffMaintenanceService);
 }
 
-export interface StaffWriteValues { readonly name: string; readonly role: "ADMIN" | "WAREHOUSE" | "SALESPERSON"; readonly hallId: string | null; readonly contact: string | null }
+export interface StaffWriteValues { readonly name: string; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON"; readonly hallId: string | null; readonly contact: string | null }
 export interface StaffMaintenanceRecord { readonly id: string; readonly name: string; readonly role: string; readonly hallId: string | null; readonly contact: string | null; readonly employmentStatus: string; readonly version: number }
 export interface StaffMaintenanceAggregate { readonly staff: StaffMaintenanceRecord; readonly account: AccountMaintenanceRecord | null }
 export interface StaffAccountInput { readonly id: string | null; readonly expectedVersion: number | null; readonly loginName: string; readonly loginEnabled: boolean; readonly password: string | null }
@@ -126,7 +126,7 @@ export function parseStaffMaintenanceCommand(input: unknown): StaffMaintenanceCo
   const target = action === "CREATE" ? null : id(r.id), expected = action === "CREATE" ? null : version(r.expectedVersion);
   if (!full) return { action, requestKey, id: target!, expectedVersion: expected! };
   const v = object(r.values, ["name", "role", "hallId", "contact"]);
-  if (v.role !== "ADMIN" && v.role !== "WAREHOUSE" && v.role !== "SALESPERSON") invalid();
+  if (v.role !== "ADMIN" && v.role !== "FINANCE" && v.role !== "WAREHOUSE" && v.role !== "SALESPERSON") invalid();
   if (v.contact !== null && (typeof v.contact !== "string" || v.contact.includes("\0") || v.contact.length > 2048)) invalid();
   const values: StaffWriteValues = { name: checkedNonBlankName(v.name), role: v.role, hallId: v.hallId === null ? null : id(v.hallId), contact: v.contact };
   if (values.role === "SALESPERSON" && values.hallId === null) invalid();

@@ -19,7 +19,7 @@ const statuses: Readonly<Record<string, number>> = {
   INVENTORY_NOT_READY: 409, INVENTORY_INTEGRITY_FAILED: 500,
 };
 function checkedActor(value: TransferActor): TransferActor {
-  if (!value || typeof value !== "object" || !["ADMIN", "WAREHOUSE", "SALESPERSON"].includes(value.role)) throw new Error("Invalid trusted authentication result");
+  if (!value || typeof value !== "object" || !["ADMIN", "FINANCE", "WAREHOUSE", "SALESPERSON"].includes(value.role)) throw new Error("Invalid trusted authentication result");
   return Object.freeze({ accountId: entityId("account", value.accountId), hallId: value.hallId === null ? null : entityId("hall", value.hallId), role: value.role });
 }
 function assertStocktakeActor(actor: TransferActor): void {

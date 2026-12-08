@@ -1,0 +1,455 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { PostgresFinanceQueryReader, isoDate, toMinor } from "../adapters/postgres/src/finance-query-reader.ts";
+import { PostgresFinanceStore } from "../adapters/postgres/src/finance-store.ts";
+import {
+  classifyFundAccountGroup,
+  formatFinanceDocumentNumber,
+  formatMinorMoney,
+  fundAccountDeltaForDoc,
+  parseNonNegativeMoney,
+  parseNonZeroMoney,
+  parsePositiveMoney,
+  partyNetReceivableDelta,
+} from "../packages/domain/src/finance.ts";
+import {
+  parseFinanceCategoryCommand,
+  parseFinanceDocumentCommand,
+  parseFinanceDocumentValues,
+  parseProfitReportQuery,
+} from "../packages/application/src/finance-service.ts";
+import type { PgPool } from "../adapters/postgres/src/pg-transactions.ts";
+import { entityId } from "../packages/domain/src/values.ts";
+
+const ID_PARTY = "00000000-0000-4000-8000-000000000011";
+const ID_ACC_A = "00000000-0000-4000-8000-000000000021";
+const ID_ACC_B = "00000000-0000-4000-8000-000000000022";
+const ID_HALL = "00000000-0000-4000-8000-000000000031";
+const ID_CAT = "00000000-0000-4000-8000-000000000041";
+const ID_DOC = "00000000-0000-4000-8000-000000000051";
+const ID_ACTOR = entityId("account", "00000000-0000-4000-8000-000000000099");
+
+test("finance domain: Option A numbering, signed red-ink conservation, and unpaid credit expense delta", () => {
+  // Option A unified numbering prefixes
+  assert.equal(formatFinanceDocumentNumber("EXPENSE", "2026-12-07", 18), "ZC-2026-12-0018");
+  assert.equal(formatFinanceDocumentNumber("PAYMENT", "2026-12-07", 17), "ZC-2026-12-0017");
+  assert.equal(formatFinanceDocumentNumber("RECEIPT", "2026-12-07", 3), "SK-2026-12-0003");
+  assert.equal(formatFinanceDocumentNumber("OTHER_INCOME", "2026-12-07", 4), "SK-2026-12-0004");
+  assert.equal(formatFinanceDocumentNumber("ACCOUNT_TRANSFER", "2026-12-07", 42), "ZZ-2026-12-0042");
+  assert.equal(formatFinanceDocumentNumber("PARTY_ADJUST", "2026-12-07", 5), "QZ-2026-12-0005");
+
+  // Positive supplier payment + discount
+  const opening = -1_000_000n;
+  const payDelta = partyNetReceivableDelta("PAYMENT", null, parsePositiveMoney("3000.00"), parseNonNegativeMoney("100.00"));
+  assert.equal(payDelta, 310_000n);
+  assert.equal(formatMinorMoney(opening + payDelta), "-6900.00");
+
+  // Negative supplier refund (red-ink payment): bank increases, net receivable decreases
+  const refundMinor = parseNonZeroMoney("-137209.00");
+  assert.equal(fundAccountDeltaForDoc("PAYMENT", refundMinor), 13_720_900n);
+  assert.equal(partyNetReceivableDelta("PAYMENT", null, refundMinor, 0n), -13_720_900n);
+
+  // Borrowing cash from supplier (305程杨 +269,563): bank increases, company owes supplier more
+  const borrowMinor = parsePositiveMoney("269563.00");
+  assert.equal(fundAccountDeltaForDoc("RECEIPT", borrowMinor), 26_956_300n);
+  assert.equal(partyNetReceivableDelta("RECEIPT", null, borrowMinor, 0n), -26_956_300n);
+
+  // Customer overpayment refund (red-ink receipt -1200): bank decreases, net receivable increases
+  const custRefund = parseNonZeroMoney("-1200.00");
+  assert.equal(fundAccountDeltaForDoc("RECEIPT", custRefund), -120_000n);
+  assert.equal(partyNetReceivableDelta("RECEIPT", null, custRefund, 0n), 120_000n);
+
+  // Expense refund (-194.80): bank increases
+  assert.equal(fundAccountDeltaForDoc("EXPENSE", parseNonZeroMoney("-194.80")), 19_480n);
+  // Loan repayment via OTHER_INCOME (-2340.50): bank decreases
+  assert.equal(fundAccountDeltaForDoc("OTHER_INCOME", parseNonZeroMoney("-2340.50")), -234_050n);
+
+  // Unpaid credit expense vs fully paid party expense (zero double count)
+  assert.equal(partyNetReceivableDelta("EXPENSE", null, 50_000n, 0n, 50_000n), 0n);
+  assert.equal(partyNetReceivableDelta("EXPENSE", null, 50_000n, 0n, 0n), -50_000n);
+
+  // 4-way PARTY_ADJUST directions
+  assert.equal(partyNetReceivableDelta("PARTY_ADJUST", "RECEIVABLE_UP", 50_000n, 0n), 50_000n);
+  assert.equal(partyNetReceivableDelta("PARTY_ADJUST", "PAYABLE_DOWN", 50_000n, 0n), 50_000n);
+  assert.equal(partyNetReceivableDelta("PARTY_ADJUST", "PAYABLE_UP", 50_000n, 0n), -50_000n);
+  assert.equal(partyNetReceivableDelta("PARTY_ADJUST", "RECEIVABLE_DOWN", 50_000n, 0n), -50_000n);
+  assert.equal(fundAccountDeltaForDoc("PARTY_ADJUST", 50_000n), 0n);
+
+  // Account grouping & reader helpers
+  assert.equal(classifyFundAccountGroup("91101大西洋银泰ST收银台"), "MALL_COUNTER");
+  assert.equal(classifyFundAccountGroup("10301支付宝-多立方1881"), "WECHAT_ALIPAY_CASH");
+  assert.equal(classifyFundAccountGroup("20101工行陈春祥4203"), "BANK_PUBLIC");
+  assert.equal(toMinor("123.45"), 12345n);
+  assert.equal(isoDate("2026-12-07T00:00:00Z"), "2026-12-07");
+});
+
+test("finance validation: supports signed lines, WAREHOUSE scope, unpaid credit expense, and locks red-ink discount to 0", () => {
+  // Mixed positive + negative red-ink EXPENSE lines on HALL
+  const mixedExp = parseFinanceDocumentValues({
+    docKind: "EXPENSE",
+    businessDate: "2026-12-07",
+    scopeKind: "HALL",
+    hallId: ID_HALL,
+    totalAmount: "29820.00",
+    lines: [
+      { categoryId: ID_CAT, amount: "26800.00", purpose: "商场扣点" },
+      { categoryId: ID_CAT, amount: "3320.00", purpose: "电费" },
+      { categoryId: ID_CAT, amount: "-300.00", purpose: "退订房费" },
+    ],
+    settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: null, amount: "29820.00" }],
+  });
+  assert.equal(mixedExp.totalAmount, "29820.00");
+  assert.equal(mixedExp.lines[2]!.amount, "-300.00");
+
+  // WAREHOUSE scope (多立方总仓) with null hallId
+  const whExp = parseFinanceDocumentValues({
+    docKind: "EXPENSE",
+    businessDate: "2026-12-07",
+    scopeKind: "WAREHOUSE",
+    hallId: null,
+    totalAmount: "11400.00",
+    lines: [{ categoryId: ID_CAT, amount: "11400.00", purpose: "顺丰运费" }],
+    settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: null, amount: "11400.00" }],
+  });
+  assert.equal(whExp.scopeKind, "WAREHOUSE");
+  assert.equal(whExp.hallId, null);
+
+  // Unpaid credit EXPENSE (no settlements, party specified)
+  const unpaidExp = parseFinanceDocumentValues({
+    docKind: "EXPENSE",
+    businessDate: "2026-12-07",
+    scopeKind: "HQ",
+    hallId: null,
+    partyKind: "SUPPLIER",
+    partyId: ID_PARTY,
+    totalAmount: "5000.00",
+    lines: [{ categoryId: ID_CAT, amount: "5000.00", purpose: "挂账快递费" }],
+    settlements: [],
+  });
+  assert.equal(unpaidExp.partyId, ID_PARTY);
+  assert.equal(unpaidExp.settlements.length, 0);
+
+  // Reject overpaid credit EXPENSE (150 paid > 100 expense)
+  assert.throws(() => parseFinanceDocumentValues({
+    docKind: "EXPENSE",
+    businessDate: "2026-12-07",
+    scopeKind: "HQ",
+    hallId: null,
+    partyKind: "SUPPLIER",
+    partyId: ID_PARTY,
+    totalAmount: "100.00",
+    lines: [{ categoryId: ID_CAT, amount: "100.00", purpose: "快递费" }],
+    settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: null, amount: "150.00" }],
+  }), /不能超过费用明细合计/);
+
+  // Reject OTHER_PARTY (deleted)
+  assert.throws(() => parseFinanceDocumentValues({
+    docKind: "PAYMENT",
+    businessDate: "2026-12-07",
+    partyKind: "OTHER_PARTY",
+    partyId: ID_PARTY,
+    totalAmount: "100.00",
+    settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: null, amount: "100.00" }],
+  }), /选项无效/);
+
+  // Reject non-zero discount on red-ink PAYMENT
+  assert.throws(() => parseFinanceDocumentValues({
+    docKind: "PAYMENT",
+    businessDate: "2026-12-07",
+    partyKind: "SUPPLIER",
+    partyId: ID_PARTY,
+    totalAmount: "-500.00",
+    discountAmount: "50.00",
+    settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: null, amount: "-500.00" }],
+  }), /不能填写抹零折让/);
+
+  // Reject SAVE_DRAFT on ACCOUNT_TRANSFER and PARTY_ADJUST
+  assert.throws(() => parseFinanceDocumentCommand({
+    action: "SAVE_DRAFT",
+    requestKey: "rk-tr-draft",
+    id: null,
+    expectedVersion: null,
+    values: { docKind: "ACCOUNT_TRANSFER", businessDate: "2026-12-07", fromAccountId: ID_ACC_A, toAccountId: ID_ACC_B, totalAmount: "100.00" },
+  }), /不支持暂存草稿/);
+
+  // Profit report drillUnitKey validation
+  assert.equal(parseProfitReportQuery({ drillUnitKey: "WAREHOUSE" }).drillUnitKey, "WAREHOUSE");
+  assert.equal(parseProfitReportQuery({ drillUnitKey: `HALL:${ID_HALL}` }).drillUnitKey, `HALL:${ID_HALL}`);
+  assert.throws(() => parseProfitReportQuery({ drillUnitKey: "HALL:bad" }), /标识格式无效/);
+
+  // Category command validation
+  const catCmd = parseFinanceCategoryCommand({
+    action: "CREATE",
+    requestKey: "rk-cat-1",
+    kind: "INCOME",
+    code: "004",
+    name: "贷款",
+    includeInProfit: false,
+  });
+  assert.equal(catCmd.action, "CREATE");
+  if (catCmd.action === "CREATE") assert.equal(catCmd.includeInProfit, false);
+});
+
+test("finance store: supports direct in-place edit on APPROVED documents without UNAPPROVE and rejects cross-family docKind change", async () => {
+  const queries: string[] = [];
+  const fakeDoc = {
+    id: ID_DOC,
+    number: "ZC-2026-12-0001",
+    doc_kind: "EXPENSE",
+    business_date: "2026-12-07",
+    status: "APPROVED",
+    total_amount: "100.00",
+    version: 1,
+  };
+
+  const mockPool: PgPool = {
+    async query() { return { rows: [] }; },
+    async connect() {
+      return {
+        async query(sql: string) {
+          queries.push(sql);
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.finance_operation")) return { rows: [] };
+          if (sql.includes("FROM naijue_erp.supplier")) return { rows: [{ id: ID_PARTY }] };
+          if (sql.includes("FROM naijue_erp.payment_account")) return { rows: [{ id: ID_ACC_A, payment_method_id: null }] };
+          if (sql.includes("FROM naijue_erp.finance_document WHERE id =")) return { rows: [fakeDoc] };
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const store = new PostgresFinanceStore(mockPool);
+  // Direct in-place edit on APPROVED EXPENSE -> switching to PAYMENT (same ZC family) succeeds without UNAPPROVE
+  const res = await store.executeDocumentCommand(
+    { accountId: ID_ACTOR, hallId: null },
+    {
+      action: "SAVE_AND_APPROVE",
+      requestKey: "rk-direct-edit",
+      id: ID_DOC,
+      expectedVersion: 1,
+      values: {
+        docKind: "PAYMENT",
+        businessDate: "2026-12-07",
+        partyKind: "SUPPLIER",
+        partyId: ID_PARTY,
+        adjustDirection: null,
+        scopeKind: null,
+        hallId: null,
+        fromAccountId: null,
+        toAccountId: null,
+        totalAmount: "200.00",
+        discountAmount: "0.00",
+        note: "直接改单",
+        lines: [],
+        settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: null, amount: "200.00" }],
+      },
+    },
+    "2026-12-07T10:00:00.000Z",
+  );
+  assert.equal(res.status, "APPROVED");
+  assert.equal(res.version, 2);
+  assert.equal(res.number, "ZC-2026-12-0001");
+  assert.ok(queries.some(q => q.includes("INSERT INTO naijue_erp.finance_operation")), "Must audit-log direct edit");
+
+  // Cross-family switch (EXPENSE ZC- -> RECEIPT SK-) must be rejected
+  await assert.rejects(() => store.executeDocumentCommand(
+    { accountId: ID_ACTOR, hallId: null },
+    {
+      action: "SAVE_AND_APPROVE",
+      requestKey: "rk-cross-family",
+      id: ID_DOC,
+      expectedVersion: 1,
+      values: {
+        docKind: "RECEIPT",
+        businessDate: "2026-12-07",
+        partyKind: "SUPPLIER",
+        partyId: ID_PARTY,
+        adjustDirection: null,
+        scopeKind: null,
+        hallId: null,
+        fromAccountId: null,
+        toAccountId: null,
+        totalAmount: "200.00",
+        discountAmount: "0.00",
+        note: null,
+        lines: [],
+        settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: null, amount: "200.00" }],
+      },
+    },
+    "2026-12-07T10:01:00.000Z",
+  ), /不能跨单据大类修改单据类型/);
+});
+
+test("finance query reader: executes every snapshot query strictly sequentially on a single bounded connection", async () => {
+  const createSequentialPool = (): PgPool => ({
+    async query() { throw new Error("unexpected direct pool.query"); },
+    async connect() {
+      let inFlight = false;
+      return {
+        async query(sql: string) {
+          if (inFlight) throw new Error(`Concurrent query rejected on single connection: ${sql.slice(0, 60)}`);
+          inFlight = true;
+          await new Promise(resolve => setTimeout(resolve, 1));
+          try {
+            if (sql.includes("FROM naijue_erp.user_account")) {
+              return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+            }
+            if (sql.includes("COUNT(*)::int AS total")) {
+              return { rows: [{ total: 0, active_count: 0, draft_count: 0, total_amount: "0.00", settled_amount: "0.00", primary_amount: "0.00", secondary_amount: "0.00", total_discount: "0.00" }] };
+            }
+            if (sql.includes("AS expense_cnt")) {
+              return { rows: [{ expense_cnt: 0, receipt_cnt: 0, transfer_cnt: 0, adjust_cnt: 0 }] };
+            }
+            if (sql.includes("WHERE d.id = $1::uuid")) {
+              return { rows: [{ id: ID_DOC, number: "ZC-2026-12-0001", doc_kind: "EXPENSE", business_date: "2026-12-07", status: "APPROVED", origin_kind: "NATIVE", source_number: null, party_kind: null, party_id: null, party_name: null, adjust_direction: null, scope_kind: "HQ", hall_id: null, hall_name: null, from_account_id: null, from_account_name: null, to_account_id: null, to_account_name: null, total_amount: "100.00", discount_amount: "0.00", exclude_from_profit: false, note: null, creator_name: "陈春祥", created_at: "2026-12-07T00:00:00Z", updated_at: "2026-12-07T00:00:00Z", version: 1 }] };
+            }
+            if (sql.includes("FROM naijue_erp.payment_account WHERE id = $1::uuid")) {
+              return { rows: [{ id: ID_ACC_A, name: "96110温岭银泰收银台" }] };
+            }
+            if (sql.includes("period_totals AS")) {
+              // Collapsed daily sales net +70 from +100 sale and -30 refund, yet period_inflow=100, period_outflow=30
+              return { rows: [{ opening_bal: "0.00", period_inflow: "100.00", period_outflow: "30.00", business_date: "2026-12-07", source_kind: "SALES_DAILY", document_id: null, number: "销货日合计", summary: "温岭 · 当日零售收银", delta: "70.00", sort_rank: 1, sales_count: 2 }] };
+            }
+            if (sql.includes("AS staff_payroll")) {
+              return { rows: [{ staff_payroll: "501.00", rent_utility: "0.00", other_expense: "0.00", total_amount: "501.00" }] };
+            }
+            return { rows: [] };
+          } finally {
+            inFlight = false;
+          }
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool);
+
+  const reader = new PostgresFinanceQueryReader(createSequentialPool());
+  const actor = { accountId: ID_ACTOR, hallId: null };
+  const signal = new AbortController().signal;
+
+  await reader.readReferences(actor, signal);
+  await reader.listDocuments(actor, { docKind: "ALL", docKinds: ["EXPENSE", "PAYMENT"], status: "ALL", dateFrom: null, dateTo: null, partyKind: null, partyId: null, accountId: null, scopeKind: null, hallId: null, search: "", page: 1, pageSize: 20 }, signal);
+  await reader.getDocumentDetail(actor, ID_DOC, signal);
+  await reader.queryPartyReconciliation(actor, { partyKind: "ALL", search: "", dateFrom: null, dateTo: null, onlyNonZero: true }, signal);
+
+  const ledger = await reader.queryFundAccountLedger(actor, { accountId: ID_ACC_A, dateFrom: "2026-12-01", dateTo: "2026-12-07", collapseDailySales: true }, signal);
+  assert.equal(ledger.periodInflow, "100.00");
+  assert.equal(ledger.periodOutflow, "30.00");
+  assert.equal(ledger.closingBalance, "70.00");
+
+  const profit = await reader.queryProfitReport(actor, { dateFrom: "2026-12-01", dateTo: "2026-12-07", search: "", drillUnitKey: "HQ" }, signal);
+  assert.equal(profit.drilldown?.groupSummary.staffPayroll, "501.00");
+});
+
+test("finance query reader: party statement excludes bad-debt/returns/discounts from periodSettled and keeps mid-period OPENING chronological", async () => {
+  const mockPool: PgPool = {
+    async query() { throw new Error("unexpected direct pool.query"); },
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.customer WHERE id = $1::uuid")) {
+            return { rows: [{ id: ID_PARTY, code: "C-001", name: "测试客户" }] };
+          }
+          if (sql.includes("FROM party_movements")) {
+            return {
+              rows: [
+                // 07-10: sales unpaid +500
+                { business_date: "2024-07-10", source_kind: "SALES", document_id: ID_DOC, number: "SA-1", summary: "销货挂账", amount: "500.00", discount_amount: "0.00", net_delta: "500.00", sort_rank: 2 },
+                // 07-15: mid-period opening carry-over +100 (MUST NOT inflate 07-10 running balance)
+                { business_date: "2024-07-15", source_kind: "OPENING", document_id: null, number: "期初结转", summary: "期初往来结余", amount: "100.00", discount_amount: "0.00", net_delta: "100.00", sort_rank: 0 },
+                // 07-18: bad-debt write-off -100 (MUST NOT count as cash periodSettled)
+                { business_date: "2024-07-18", source_kind: "PARTY_ADJUST", document_id: ID_DOC, number: "QZ-1", summary: "坏账核销", amount: "100.00", discount_amount: "0.00", net_delta: "-100.00", sort_rank: 3 },
+                // 07-20: sales return -50 (MUST NOT count as cash periodSettled)
+                { business_date: "2024-07-20", source_kind: "SALES", document_id: ID_DOC, number: "SA-RET", summary: "销售退货", amount: "50.00", discount_amount: "0.00", net_delta: "-50.00", sort_rank: 2 },
+                // 07-25: cash receipt 300 + discount 20 (net_delta = -320, cash periodSettled = 300 only)
+                { business_date: "2024-07-25", source_kind: "RECEIPT", document_id: ID_DOC, number: "SK-1", summary: "回款", amount: "300.00", discount_amount: "20.00", net_delta: "-320.00", sort_rank: 3 },
+              ],
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  const stmt = await reader.queryPartyStatement(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "CUSTOMER", partyId: ID_PARTY, dateFrom: "2024-07-01", dateTo: "2024-07-31" },
+    new AbortController().signal,
+  );
+  // Mid-period opening on 07-15 MUST NOT be pre-added to 07-01 opening balance
+  assert.equal(stmt.openingNetReceivable, "0.00");
+  assert.equal(stmt.entries[0]?.businessDate, "2024-07-10");
+  assert.equal(stmt.entries[0]?.runningNetReceivable, "500.00");
+  assert.equal(stmt.entries[1]?.sourceKind, "OPENING");
+  assert.equal(stmt.entries[1]?.runningNetReceivable, "600.00");
+  // Cash settled MUST exclude bad-debt (-100), return (-50), and discount (20) -> strictly 300.00
+  assert.equal(stmt.periodIncreaseDebt, "500.00");
+  assert.equal(stmt.periodSettled, "300.00");
+  assert.equal(stmt.closingNetReceivable, "130.00");
+});
+
+test("finance query reader: supplier statement counts EXPENSE and PURCHASE cash paid in periodSettled and gross debt in periodIncreaseDebt", async () => {
+  const mockPool: PgPool = {
+    async query() { return { rows: [] }; },
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.supplier WHERE id")) {
+            return { rows: [{ id: ID_PARTY, code: "S-001", name: "测试供应商" }] };
+          }
+          if (sql.includes("FROM party_movements")) {
+            return {
+              rows: [
+                // Partially paid expense: total 100, cash paid 40, unpaid 60
+                { business_date: "2026-12-01", source_kind: "EXPENSE", document_id: ID_DOC, number: "ZC-1", summary: "运费", amount: "100.00", discount_amount: "0.00", settled_amount: "40.00", net_delta: "-60.00", sort_rank: 3 },
+                // Partially paid purchase bridge: payable 200, cash paid 50, unpaid 150
+                { business_date: "2026-12-02", source_kind: "PURCHASE", document_id: ID_DOC, number: "PO-1", summary: "采购进货", amount: "200.00", discount_amount: "0.00", settled_amount: "50.00", net_delta: "-150.00", sort_rank: 1 },
+                // Fully cash-settled purchase: payable 100, cash paid 100, net_delta 0
+                { business_date: "2026-12-03", source_kind: "PURCHASE", document_id: ID_DOC, number: "PO-2", summary: "采购进货", amount: "100.00", discount_amount: "0.00", settled_amount: "100.00", net_delta: "0.00", sort_rank: 1 },
+              ],
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  const stmt = await reader.queryPartyStatement(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "SUPPLIER", partyId: ID_PARTY, dateFrom: "2026-12-01", dateTo: "2026-12-31" },
+    new AbortController().signal,
+  );
+  assert.equal(stmt.periodIncreaseDebt, "400.00");
+  assert.equal(stmt.periodSettled, "190.00");
+  assert.equal(stmt.closingNetReceivable, "-210.00");
+});
+
+test("finance accounting guard: sales_header.net_due stays natively signed without -ABS(net_due) coercion", () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  for (const rel of ["adapters/postgres/src/finance-query-reader.ts", "scripts/ops/import-tplus-finance.py"]) {
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.equal(
+      /-ABS\(\s*h\.net_due\s*\)/i.test(src),
+      false,
+      `${rel} must use natively signed h.net_due directly (positive-net legacy RETURN exchanges must not be sign-flipped)`,
+    );
+  }
+});

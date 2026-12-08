@@ -48,7 +48,7 @@ export function parseOrganizationListQuery(input: unknown, kind: OrganizationMai
   if (Object.keys(r).length !== keys.length || !keys.every(k => Object.hasOwn(r, k)) || typeof r.search !== "string" || r.search.length > 200 || r.search.includes("\0")
     || !["normal", "disabled", "all"].includes(r.status as string) || typeof r.page !== "number" || !Number.isSafeInteger(r.page) || r.page < 1
     || (r.pageSize !== 20 && r.pageSize !== 50 && r.pageSize !== 100) || !Number.isSafeInteger((r.page - 1) * r.pageSize)) invalid();
-  if (filtered && r.role !== "" && r.role !== "ADMIN" && r.role !== "WAREHOUSE" && r.role !== "SALESPERSON") invalid();
+  if (filtered && r.role !== "" && r.role !== "ADMIN" && r.role !== "FINANCE" && r.role !== "WAREHOUSE" && r.role !== "SALESPERSON") invalid();
   if (loginFiltered && r.loginStatus !== "" && r.loginStatus !== "open" && r.loginStatus !== "closed") invalid();
   let hallId: string | null = null;
   try { if (r.hallId !== null) { if (typeof r.hallId !== "string") invalid(); hallId = entityId("hall", r.hallId); } } catch { invalid(); }

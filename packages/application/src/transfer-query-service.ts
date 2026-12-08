@@ -11,6 +11,7 @@ function checkedActor(actor: TransferActor): TransferActor {
 export function createSourceConfirmedTransferQueryAuthorization(): TransferQueryAuthorization {
   return { async authorize(actor, _intent, signal) {
     const trusted = checkedActor(actor); activeTransferRead(signal);
+    requireDomain(trusted.role !== "FINANCE", "FORBIDDEN", "Finance role is not permitted to access transfers");
     if (trusted.role !== "SALESPERSON") return { kind: "all" };
     requireDomain(trusted.hallId !== null, "FORBIDDEN", "Salesperson requires an authoritative current hall");
     return { kind: "restricted", clauses: [{ fromHallId: trusted.hallId }, { toHallId: trusted.hallId },

@@ -24,8 +24,10 @@ export function parseSettingsAuditQuery(input: unknown): SettingsAuditQuery {
   } catch { return invalid(); }
 }
 export function settingsAuditModulesFor(role: string, query: SettingsAuditQuery): readonly SettingsAuditModule[] {
-  requireDomain(role === "ADMIN" || role === "WAREHOUSE", "FORBIDDEN", "Current role cannot read settings logs");
-  const allowed = SETTINGS_AUDIT_MODULES.filter(kind => role === "ADMIN" || (kind !== "STAFF" && kind !== "ACCOUNT"));
+  requireDomain(role === "ADMIN" || role === "WAREHOUSE" || role === "FINANCE", "FORBIDDEN", "Current role cannot read settings logs");
+  const allowed = SETTINGS_AUDIT_MODULES.filter(kind => role === "ADMIN"
+    || (role === "WAREHOUSE" && kind !== "STAFF" && kind !== "ACCOUNT")
+    || (role === "FINANCE" && (kind === "PAYMENT_METHOD" || kind === "PAYMENT_ACCOUNT" || kind === "CUSTOMER" || kind === "SUPPLIER")));
   requireDomain(query.module === "ALL" || allowed.includes(query.module), "FORBIDDEN", "Current role cannot read this module log");
   return query.module === "ALL" ? allowed : [query.module];
 }

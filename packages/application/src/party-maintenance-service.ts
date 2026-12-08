@@ -120,6 +120,6 @@ export function createPartyMaintenanceService(dependencies: PartyDependencies) {
 export function createSourcePartyAuthorization(): PartyAuthorization {
   return { async assertAllowed(actor, kind, intent) {
     const current = checkedPartyActor(actor); partyKind(kind);
-    requireDomain(intent === "CANDIDATES" || current.role === "ADMIN" || current.role === "WAREHOUSE", "FORBIDDEN", "Party maintenance requires an approved maintenance role");
+    requireDomain(intent === "CANDIDATES" || current.role === "ADMIN" || current.role === "FINANCE" || current.role === "WAREHOUSE", "FORBIDDEN", "Party maintenance requires an approved maintenance role");
   } };
 }

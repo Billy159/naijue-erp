@@ -5,7 +5,7 @@ export function validateStaffSettingsDraft(draft: Readonly<StaffSettingsDraft>, 
   const errors: Record<string, string> = {}, name = validateSettingsName(draft.name);
   if (name || draft.name.includes('\0')) errors.name = name ?? '名称包含不可用字符。';
   const role = roles.find(item => item.value === draft.role);
-  if (!role || !['ADMIN', 'WAREHOUSE', 'SALESPERSON'].includes(draft.role)) errors.role = '请选择已开放的角色。';
+  if (!role || !['ADMIN', 'FINANCE', 'WAREHOUSE', 'SALESPERSON'].includes(draft.role)) errors.role = '请选择已开放的角色。';
   if ((role?.requiresHall || draft.role === 'SALESPERSON') && !draft.hall) errors.hall = '请选择所属营业厅。';
   if ((record?.account || draft.loginEnabled) && !draft.loginName.trim()) errors.loginName = '请输入登录账号。';
   if (draft.contact.length > 2048 || draft.contact.includes('\0')) errors.contact = '联系方式过长或包含不可用字符。';
@@ -44,7 +44,7 @@ export function validateStaffCommand(value: unknown): StaffCommand {
   if (action === 'LEAVE' || action === 'REINSTATE') return { action, requestKey: row.requestKey, id: row.id as string, expectedVersion: row.expectedVersion as number };
   const v = exact(row.values, ['name', 'role', 'hallId', 'contact']);
   if (typeof v.name !== 'string' || !v.name.trim() || v.name.length > 2048 || v.name.includes('\0')
-    || v.role !== 'ADMIN' && v.role !== 'WAREHOUSE' && v.role !== 'SALESPERSON'
+    || v.role !== 'ADMIN' && v.role !== 'FINANCE' && v.role !== 'WAREHOUSE' && v.role !== 'SALESPERSON'
     || v.hallId !== null && !uuid(v.hallId) || v.role === 'SALESPERSON' && v.hallId === null
     || v.contact !== null && (typeof v.contact !== 'string' || v.contact.length > 2048 || v.contact.includes('\0'))) throw new TypeError('Invalid staff values');
   const values: Extract<StaffCommand, { action: 'CREATE' }>['values'] = { name: v.name, role: v.role, hallId: v.hallId, contact: v.contact };

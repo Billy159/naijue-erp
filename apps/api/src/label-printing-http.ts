@@ -13,7 +13,8 @@ export interface LabelPrintingHttpOptions {
 }
 const statuses: Readonly<Record<string, number>> = { FORBIDDEN: 403, NOT_FOUND: 404, VERSION_CONFLICT: 409, SERVICE_UNAVAILABLE: 503, INVALID_HTTP_INPUT: 400, INVALID_ID: 400, INVALID_QUERY: 400, INVALID_QUANTITY: 400, INVALID_UPLOAD: 400, MEDIA_TOO_LARGE: 413, FST_ERR_CTP_BODY_TOO_LARGE: 413 };
 function checkedActor(v: TransferActor): TransferActor {
-  if (!v || typeof v !== "object" || !["ADMIN", "WAREHOUSE", "SALESPERSON"].includes(v.role)) throw new Error("Invalid trusted authentication result");
+  if (!v || typeof v !== "object" || !["ADMIN", "WAREHOUSE", "SALESPERSON", "FINANCE"].includes(v.role)) throw new Error("Invalid trusted authentication result");
+  if (v.role === "FINANCE") throw new DomainError("FORBIDDEN", "当前账号无权执行该标签打印操作");
   return Object.freeze({ accountId: entityId("account", v.accountId), hallId: v.hallId === null ? null : entityId("hall", v.hallId), role: v.role });
 }
 const asObject = (v: unknown): Record<string, unknown> => { requireDomain(v !== null && typeof v === "object" && !Array.isArray(v), "INVALID_HTTP_INPUT", "Expected JSON object body"); return v as Record<string, unknown>; };

@@ -16,7 +16,7 @@ export function createTransferSessionAuthenticator(options: AuthenticationHttpOp
     if (sessionActor === null) return null;
     let role: TransferRole;
     switch (sessionActor.role) {
-      case "ADMIN": case "WAREHOUSE": case "SALESPERSON": role = sessionActor.role; break;
+      case "ADMIN": case "FINANCE": case "WAREHOUSE": case "SALESPERSON": role = sessionActor.role; break;
       default: throw new Error("Invalid trusted transfer session role");
     }
     try {
