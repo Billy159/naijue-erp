@@ -10,7 +10,7 @@ import { quantity, version } from "../packages/domain/src/values.ts";
 import { actor, draft as syntheticDraft, fixture, ids, sid } from "./support/synthetic-transfer.ts";
 // This file creates its own synthetic NEW SAVE documents. The real PG adapter
 // validates their explicit persisted allocation; shared legacy fixtures stay unchanged.
-const allocatedNumber = "V2-DB-000000000001";
+const allocatedNumber = "AL-2026-10-0001";
 const draft: typeof syntheticDraft = (...args) => {
     const value = syntheticDraft(...args);
     return { ...value, header: { ...value.header, number: allocatedNumber } };

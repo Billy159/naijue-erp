@@ -172,7 +172,7 @@ test("native sales UoW/service: real seam uses one original scripted client thro
   let escapedQuery: NativeSalesFactQuery | undefined;
   const client: PgSalesClient = { async query(sql, values = []) {
     calls.push(sql);
-    if (sql.includes("document-number:validate")) return { rows: [{ number: "V2-XS-000000000001", actor_account_id: actor.accountId }], rowCount: 1 };
+    if (sql.includes("document-number:validate")) return { rows: [{ number: "SA-2026-10-0001", actor_account_id: actor.accountId }], rowCount: 1 };
     if (sql.includes("native-sales-facts:customer")) assert.match(sql, /NOT naijue_erp\.is_exact_historical_customer_only\(customer\.id\)/);
     if (sql.includes("sales:current-schema")) return { rows: [{ current_sales_schema_ready: true }], rowCount: 1 };
     if (sql.includes("native-sales-facts:") || sql.includes("SYNTHETIC-persisted-completeness")) return f.query(sql, values);
@@ -188,7 +188,7 @@ test("native sales UoW/service: real seam uses one original scripted client thro
   const service = createSalesService({ unitOfWork: uow, rules, authorization: { async assertAllowed(context, _action, doc, tx) {
     assert.equal(context.accountId, actor.accountId); assert.equal(doc.header.hallId, ids.hall); const identity = await tx!.getCurrentSalesIdentity(context.accountId); assert.equal(identity?.loginEnabled, true);
   } }, now: () => "2026-10-20T12:00:00Z", newId: kind => sid(kind, sequence++) });
-  const result = await service.execute({ actor, action: "SAVE", requestKey: "SYNTHETIC-native-original-client", expectedVersion: null, draft: { ...liveDraft(), header: { ...liveDraft().header, number: "V2-XS-000000000001" } } });
+  const result = await service.execute({ actor, action: "SAVE", requestKey: "SYNTHETIC-native-original-client", expectedVersion: null, draft: { ...liveDraft(), header: { ...liveDraft().header, number: "SA-2026-10-0001" } } });
   assert.equal(result.status, "DRAFT"); assert.equal(connections, 1); assert.equal(released, 1); assert.equal(completeCalls, 1);
   assert.equal(calls[0], "BEGIN ISOLATION LEVEL READ COMMITTED"); assert.equal(calls.at(-1), "COMMIT");
   assert.equal(calls.filter(sql => sql.includes("sales-authorization:identity")).length, 1);
