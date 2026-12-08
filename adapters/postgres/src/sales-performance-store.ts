@@ -187,9 +187,11 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     const { report, snapshotAt, accountId } = await this.#snapshot(undefined, async query => { const verified = await assertPerformanceActor(query, actor, true), cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); const computed = await this.#computeReportWithSnapshot(query, period); return { report: computed.report, snapshotAt: computed.snapshotAt, accountId: verified.accountId }; });
     const latestCfg = await this.#snapshot(undefined, query => this.#readRawWecomConfig(query));
     requireDomain(Boolean(latestCfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "企业微信群机器人地址已清空，请重新配置后再推送");
+    const logId = randomUUID();
+    await runTx(this.#pool, async query => { await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, $2, $3, $4, 'SENDING', NULL, $5::uuid, now())`, [logId, triggerKind, period.mode, period.periodKey, accountId]); });
     const hhmm = this.#beijingHhmm(snapshotAt), sendRes = await this.#sender(latestCfg.webhookUrl!, buildWecomMarkdownMessage(report, { appOrigin: this.#appOrigin, cutoffNote: `${triggerKind === "TEST" ? "测试推送" : "手动补发"} · 截至 ${hhmm} 已审核数据` })), status = sendRes.ok ? "SENT" : "FAILED";
     const sentAt = this.#now().toISOString();
-    await runTx(this.#pool, async query => { await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::uuid, now())`, [randomUUID(), triggerKind, period.mode, period.periodKey, status, sendRes.errorMessage, accountId]); });
+    await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [logId, status, sendRes.errorMessage]); }).catch(() => {});
     return { ok: sendRes.ok, period, status, errorMessage: sendRes.errorMessage, sentAt };
   }
   async getRawConfigForScheduler(): Promise<WecomRawConfig> { return this.#snapshot(undefined, query => this.#readRawWecomConfig(query)); }
@@ -216,7 +218,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     if (!claim) return false;
     try {
       const sendRes = await this.#sender(claim.webhookUrl, markdown);
-      await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [claim.id, sendRes.ok ? "SENT" : "FAILED", sendRes.errorMessage]); });
+      await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [claim.id, sendRes.ok ? "SENT" : "FAILED", sendRes.errorMessage]); }).catch(() => {});
       return sendRes.ok;
     } catch (err) {
       await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = 'FAILED', error_message = $2 WHERE id = $1::uuid`, [claim.id, err instanceof Error ? err.message.slice(0, 180) : "定时推送执行异常"]); }).catch(() => {});
