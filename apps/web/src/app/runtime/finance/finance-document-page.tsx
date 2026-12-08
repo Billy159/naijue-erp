@@ -801,7 +801,16 @@ export function FinanceBookkeepingPage(props: {
                 <>
                   <button type="button" className={`fin-seg-btn ${editor.docKind === 'EXPENSE' ? 'active' : ''}`}
                     disabled={saving || uncertainAction !== null}
-                    onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'EXPENSE', lines: prev.lines.length ? prev.lines : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '', amount: '', purpose: '' }] } : prev)}>
+                    onClick={() => setEditor(prev => {
+                      if (!prev) return prev;
+                      const nextBase: EditorState = {
+                        ...prev,
+                        docKind: 'EXPENSE',
+                        lines: prev.lines.length ? prev.lines : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '', amount: '', purpose: '' }],
+                      };
+                      const synced = syncAutoScopeForSettlements(nextBase, nextBase.settlements, nextBase.unpaidCredit, refs);
+                      return { ...nextBase, ...synced };
+                    })}>
                     日常费用
                   </button>
                   <button type="button" className={`fin-seg-btn ${editor.docKind === 'PAYMENT' ? 'active' : ''}`}
