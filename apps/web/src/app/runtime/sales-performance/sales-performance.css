@@ -1,3 +1,38 @@
+/* 单层平铺布局，与「销货单列表 / 调拨单列表」保持同一视觉层级 */
+.fin-workbench.sp-workbench {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+  min-height: calc(100vh - 80px);
+}
+.sp-workbench .fin-head {
+  padding: 0 0 12px;
+  border-bottom: none;
+}
+.sp-workbench .fin-head h1 {
+  font-size: 20px;
+}
+.sp-workbench .fin-filters {
+  padding: 0 0 10px;
+  background: transparent;
+  border-bottom: none;
+}
+.sp-workbench .fin-query-note {
+  padding: 0 0 8px;
+  background: transparent;
+  border-bottom: none;
+}
+.sp-workbench > .fin-table-wrap {
+  border: 1px solid var(--ca-line, #e1e4e8);
+  border-radius: 4px;
+  overflow-x: auto;
+}
+.sp-workbench > .fin-foot {
+  padding: 10px 0 0;
+  background: transparent;
+  border-top: none;
+}
 .sp-workbench .fin-seg {
   height: 30px;
   align-items: center;
