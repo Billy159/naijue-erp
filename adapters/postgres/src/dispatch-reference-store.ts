@@ -319,17 +319,16 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                      ELSE NULL END AS days_since_ship,
                 CASE
                   WHEN $6::uuid IS NULL THEN NULL
-                  WHEN ss_one.qty IS NOT NULL THEN ss_one.qty::bigint
-                  WHEN EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = $6::uuid AND w2.enabled = true)
-                   AND NOT EXISTS (
-                     SELECT 1
-                     FROM naijue_erp.sku s2
-                     JOIN naijue_erp.warehouse w2 ON w2.hall_id = $6::uuid AND w2.enabled = true
-                     LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
-                     WHERE s2.product_id = p.id AND s2.enabled = true AND ib2.sku_id IS NULL
-                       AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
-                   ) THEN 0::bigint
-                  ELSE NULL
+                  WHEN NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = $6::uuid AND w2.enabled = true) THEN NULL
+                  WHEN EXISTS (
+                    SELECT 1
+                    FROM naijue_erp.sku s2
+                    JOIN naijue_erp.warehouse w2 ON w2.hall_id = $6::uuid AND w2.enabled = true
+                    LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
+                    WHERE s2.product_id = p.id AND s2.enabled = true AND ib2.sku_id IS NULL
+                      AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                  ) THEN NULL
+                  ELSE COALESCE(ss_one.qty, 0)::bigint
                 END AS store_stock,
                 CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sold, 0)::bigint ELSE NULL END AS store_sold,
                 CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0
@@ -850,7 +849,18 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        )
        SELECT pid AS product_id,
               COALESCE(sl.sold, 0)::bigint AS store_sold,
-              COALESCE(ss.qty, 0)::bigint AS store_stock,
+              CASE
+                WHEN NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = $2::uuid AND w2.enabled = true) THEN NULL
+                WHEN EXISTS (
+                  SELECT 1
+                  FROM naijue_erp.sku s2
+                  JOIN naijue_erp.warehouse w2 ON w2.hall_id = $2::uuid AND w2.enabled = true
+                  LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
+                  WHERE s2.product_id = pid AND s2.enabled = true AND ib2.sku_id IS NULL
+                    AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                ) THEN NULL
+                ELSE COALESCE(ss.qty, 0)::bigint
+              END AS store_stock,
               CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS store_avg_price,
               CASE WHEN COALESCE(asl.sold, 0) > 0 THEN ROUND(asl.net_amt / asl.sold, 1) ELSE NULL END AS all_avg_price,
               ls.last_ship_date,
@@ -866,7 +876,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     return res.rows.map(r => ({
       productId: String(r.product_id),
       storeSold: num(r.store_sold),
-      storeStock: num(r.store_stock),
+      storeStock: nullableNum(r.store_stock),
       storeAvgPrice: nullableNum(r.store_avg_price),
       allAvgPrice: nullableNum(r.all_avg_price),
       lastShipDate: dateStr(r.last_ship_date),

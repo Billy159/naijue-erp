@@ -138,7 +138,7 @@ export interface DispatchSkuMatrixResultDto {
 export interface DispatchReplenishmentHintDto {
   readonly productId: string;
   readonly storeSold: number;
-  readonly storeStock: number;
+  readonly storeStock: number | null;
   readonly storeAvgPrice: number | null;
   readonly allAvgPrice: number | null;
   readonly lastShipDate: string | null;

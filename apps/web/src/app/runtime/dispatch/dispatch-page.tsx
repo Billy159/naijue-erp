@@ -1084,9 +1084,10 @@ export function DispatchReferencePage(p: {
                   }
                   if (hallId && tab === 'existing') {
                     const added = isInCart(hallId, item.productId);
-                    const stStock = item.storeStock ?? 0;
+                    const stStock = item.storeStock;
                     const stSold = item.storeSold ?? 0;
                     const diff = item.priceDiff;
+                    const isOut = stStock === 0 && stSold > 0;
                     return (
                       <tr key={item.productId}>
                         <td>
@@ -1095,8 +1096,8 @@ export function DispatchReferencePage(p: {
                         </td>
                         <td className="num">
                           <div>总仓 <strong>{item.whStock}</strong> 件</div>
-                          <div className={'dr-sub' + (stStock === 0 && stSold > 0 ? ' dr-danger' : '')}>
-                            {selectedStoreName} {stStock} 件{stStock === 0 && stSold > 0 ? '（断货）' : ''}
+                          <div className={'dr-sub' + (isOut ? ' dr-danger' : '')}>
+                            {selectedStoreName} {stStock === null ? '库存未知' : `${stStock} 件`}{isOut ? '（断货）' : ''}
                           </div>
                         </td>
                         <td className="num"><strong>{stSold}</strong> 件</td>

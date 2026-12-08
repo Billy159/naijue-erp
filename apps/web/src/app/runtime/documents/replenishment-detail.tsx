@@ -142,12 +142,13 @@ export function ReplenishmentDetail(p: { id: string; accountId: string; role: 'A
                       <span className="mx-product-line"><strong>{r.productCode}</strong><span>{r.productName}</span></span>
                       {!isSales && hintsByProduct[r.productId] && (() => {
                         const h = hintsByProduct[r.productId]!;
-                        const isPress = h.storeStock >= 10 && h.storeSold === 0 && (h.daysSinceShip === null || h.daysSinceShip >= 30);
+                        const isPress = h.storeStock !== null && h.storeStock >= 10 && h.storeSold === 0 && (h.daysSinceShip === null || h.daysSinceShip >= 30);
                         const isOut = h.storeStock === 0 && h.storeSold > 0;
                         const priceText = h.storeAvgPrice !== null ? ` · 均价 ¥${Number.isInteger(h.storeAvgPrice) ? h.storeAvgPrice : h.storeAvgPrice.toFixed(1)}` : '';
+                        const stockText = h.storeStock === null ? '现存未知' : `现存 ${h.storeStock} 件${isOut ? '（断货）' : ''}`;
                         const text = isPress
                           ? `提醒：本店现压 ${h.storeStock} 件${h.daysSinceShip !== null ? `（${h.daysSinceShip}天前铺货）` : ''}，近90天卖 0 件`
-                          : `近90天本店卖 ${h.storeSold} 件${priceText} · 现存 ${h.storeStock} 件${isOut ? '（断货）' : ''}`;
+                          : `近90天本店卖 ${h.storeSold} 件${priceText} · ${stockText}`;
                         return <div style={{ fontSize: 11, marginTop: 2, color: isPress ? 'var(--ca-critical)' : isOut ? 'var(--ca-success)' : 'var(--ca-ink-3)' }}>{text}</div>;
                       })()}
                     </td>
