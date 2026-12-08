@@ -29,7 +29,6 @@ const STATEMENT_LABELS: Readonly<Record<PartyStatementEntry['sourceKind'], strin
 const FUND_LABELS: Readonly<Record<FundAccountLedgerReport['entries'][number]['sourceKind'], string>> = {
   OPENING: '期初余额', SALES: '销货单', SALES_DAILY: '销货日合计', PURCHASE: '进货现付', PAYMENT: '往来付款', RECEIPT: '往来回款', EXPENSE: '日常费用', OTHER_INCOME: '其他收入', ACCOUNT_TRANSFER: '账户转账',
 };
-const formatPlainSigned = (num: number) => Math.abs(num) < 0.005 ? '0.00' : num < 0 ? `-${formatMoney(Math.abs(num))}` : formatMoney(num);
 const isZeroDecimal = (s: string | undefined | null) => !s || /^-?0+(?:\.0+)?$/.test(s.trim());
 const absDecimal = (s: string) => { const t = s.trim(); return t.startsWith('-') ? t.slice(1) : t; };
 const negateDecimal = (s: string) => { const t = s.trim(); return isZeroDecimal(t) ? '0.00' : t.startsWith('-') ? t.slice(1) : `-${t}`; };
@@ -493,7 +492,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
             <button type="button" className="btn" onClick={() => { setDateFrom(''); setDateTo(''); void loadStatement(selectedParty, { dateFrom: '', dateTo: '', page: 1 }); }}>重置</button>
           </div>
         </div>
-        <div className="fin-query-note"><span>{isSup ? '红字表示退货或退款；有抹零的付款同行注明「含抹零」确保每行算式严丝合缝；蓝色单号可穿透查看原单。' : '正数余额为对方欠我，负数自动标「我欠对方」防看反；勾选「隐藏当场现结单」可过滤零售大户现结流水。'}</span></div>
+        <div className="fin-query-note"><span>{isSup ? '红字表示退货或退款；有抹零的付款同行注明「另抹零」确保每行算式严丝合缝；蓝色单号可穿透查看原单。' : '正数余额为对方欠我，负数自动标「我欠对方」防看反；勾选「隐藏当场现结单」可过滤零售大户现结流水。'}</span></div>
         {error && <div className="fin-impact-bar error">{error}</div>}
         <div className="fin-table-wrap">
           <table className="fin-table tplus-grid">
@@ -524,7 +523,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                           <td className={`fin-num ${dueMinor < 0n ? 'fin-neg' : ''}`}>{dueMinor !== 0n ? formatExactMoney(dueMinor) : ''}</td>
                           <td className={`fin-num ${paidMinor > 0n ? 'fin-pos' : paidMinor < 0n ? 'fin-neg' : ''}`}>
                             {paidMinor !== 0n ? formatExactMoney(paidMinor) : ''}
-                            {discMinor !== 0n && <span className="fin-sub-note">含抹零 {formatExactMoney(discMinor)}</span>}
+                            {discMinor !== 0n && <span className="fin-sub-note">另抹零 {formatExactMoney(discMinor)}</span>}
                           </td>
                           {renderBalCell(balMinor)}
                         </tr>
