@@ -369,7 +369,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       await api.resetProductSizeOverrides(pid, detailFitId);
       notify('已恢复当前版型的尺码组默认号型');
       if (selectedProductIdRef.current === pid) {
-        void loadProductDetail(pid, detailFitId);
+        setDetailDraft({});
+        await loadProductDetail(pid, detailFitId);
         void loadWorkspace(pid, labelKindRef.current, false);
       }
     } catch (err) { notify(err instanceof Error ? err.message : '恢复默认失败'); }
@@ -648,7 +649,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
               <div className="actions iw-head-actions">
                 <button type="button" className="btn" onClick={() => setView('print')}>返回打标</button>
                 {p.canManageTemplates && detailBaseWs && detailFitId && (
-                  <button type="button" className="btn primary" disabled={savingDetail} onClick={() => void handleSaveDetailOverrides()}>{savingDetail ? '保存中…' : '保存号型'}</button>
+                  <button type="button" className="btn primary" disabled={savingDetail || detailLoading} onClick={() => void handleSaveDetailOverrides()}>{savingDetail ? '保存中…' : '保存号型'}</button>
                 )}
               </div>
             </div>
@@ -719,7 +720,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                         </label>
                       )}
                     </div>
-                    {p.canManageTemplates && detailFitId && <button type="button" className="btn" disabled={savingDetail} onClick={() => void handleResetDetailOverrides()}>恢复当前版型默认</button>}
+                    {p.canManageTemplates && detailFitId && <button type="button" className="btn" disabled={savingDetail || detailLoading} onClick={() => void handleResetDetailOverrides()}>恢复当前版型默认</button>}
                   </div>
                   <small className="lp-muted" style={{ display: 'block', margin: '0 0 8px' }}>一般货号沿用尺码组默认无需填写；仅特例款在此覆盖，只影响标签打印显示。</small>
                   <div className="pc-detail-table" style={{ maxWidth: 980 }}>

@@ -146,7 +146,9 @@ export function lookupExcelStandardSize(
     return null;
   }
 
-  // 3. 男装上衣（160/XS–205/6XL 或 44–62，按 A/B/C/D 版型胸围 +4cm 递增）
+  // 3. 男装上衣（仅限男装/上衣/西服/衬衫/通用尺码组，绝不误填鞋码、童装、配饰等）
+  const isMenTopGroup = (grp.includes('男') || grp.includes('上衣') || grp.includes('西服') || grp.includes('衬衫') || grp.includes('通用')) && !grp.includes('鞋') && !grp.includes('童') && !grp.includes('配饰');
+  if (!isMenTopGroup) return null;
   const row = MEN_TOP_HEIGHTS.find(([h, a, eu]) => (tok.height && h === tok.height) || (tok.alpha && a === tok.alpha) || (tok.num && eu === tok.num));
   if (row) {
     const [h, , eu, chestA] = row;
