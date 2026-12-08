@@ -283,7 +283,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        store_sales_by_hall AS (
          SELECT sn.product_id, sn.hall_id,
                 SUM(sn.quantity)::bigint AS sold,
-                SUM(sn.net_line_amt)::numeric(18,2) AS net_amt
+                SUM(sn.net_line_amt) AS net_amt
          FROM sales_net_lines sn
          JOIN retail_halls rh ON rh.id = sn.hall_id
          WHERE COALESCE(sn.is_gift, false) = false
@@ -433,7 +433,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          st_sales AS (
            SELECT sn.product_id, sn.hall_id,
                   SUM(sn.quantity)::bigint AS sold,
-                  SUM(sn.net_line_amt)::numeric(18,2) AS net_amt
+                  SUM(sn.net_line_amt) AS net_amt
            FROM sales_net_lines sn
            JOIN retail_halls rh ON rh.id = sn.hall_id
            WHERE COALESCE(sn.is_gift, false) = false
@@ -571,7 +571,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        st_sales AS (
          SELECT sn.hall_id,
                 SUM(sn.quantity)::bigint AS sold,
-                SUM(sn.net_line_amt)::numeric(18,2) AS net_amt
+                SUM(sn.net_line_amt) AS net_amt
          FROM sales_net_lines sn
          JOIN retail_halls rh ON rh.id = sn.hall_id
          WHERE COALESCE(sn.is_gift, false) = false
@@ -795,7 +795,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        st_sales AS (
          SELECT sn.product_id,
                 SUM(sn.quantity)::bigint AS sold,
-                SUM(sn.net_line_amt)::numeric(18,2) AS net_amt
+                SUM(sn.net_line_amt) AS net_amt
          FROM sales_net_lines sn
          WHERE sn.hall_id = $2::uuid
            AND COALESCE(sn.is_gift, false) = false
@@ -805,7 +805,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        all_sales AS (
          SELECT sn.product_id,
                 SUM(sn.quantity)::bigint AS sold,
-                SUM(sn.net_line_amt)::numeric(18,2) AS net_amt
+                SUM(sn.net_line_amt) AS net_amt
          FROM sales_net_lines sn
          JOIN retail_halls rh ON rh.id = sn.hall_id
          WHERE COALESCE(sn.is_gift, false) = false
