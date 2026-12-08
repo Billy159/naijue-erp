@@ -88,7 +88,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   }
   async queryReport(actor: ActorContext, input: { readonly mode?: unknown; readonly date?: unknown }, signal?: AbortSignal): Promise<SalesPerformanceReport> {
     const period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now());
-    return this.#snapshot(signal, async query => { await assertPerformanceActor(query, actor, false); return (await this.#computeReportWithSnapshot(query, period, signal)).report; });
+    return this.#snapshot(signal, async query => { await this.#assertBusinessReadyAndSnapshotAt(query); await assertPerformanceActor(query, actor, false); return (await this.#computeReportWithSnapshot(query, period, signal, true)).report; });
   }
   async queryReportSystem(period: PerformancePeriodResolved): Promise<SalesPerformanceReport> { return (await this.#queryReportSystemWithSnapshot(period)).report; }
   async #queryReportSystemWithSnapshot(period: PerformancePeriodResolved): Promise<{ readonly report: SalesPerformanceReport; readonly snapshotAt: Date }> { return this.#snapshot(undefined, query => this.#computeReportWithSnapshot(query, period)); }
@@ -146,8 +146,8 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     requireDomain(rawHallKey === "UNASSIGNED" || UUID_RE.test(rawHallKey), "INVALID_PERFORMANCE_INPUT", "营业厅标识无效");
     const hallKey = rawHallKey === "UNASSIGNED" ? "UNASSIGNED" : rawHallKey.toLowerCase();
     return this.#snapshot(signal, async query => {
-      await assertPerformanceActor(query, actor, false);
       await this.#assertBusinessReadyAndSnapshotAt(query);
+      await assertPerformanceActor(query, actor, false);
       let hallName = "未指定营业厅", enabled = false; const hallId = hallKey === "UNASSIGNED" ? null : hallKey;
       if (hallId) { const hallRes = await query(`SELECT name, enabled FROM naijue_erp.hall WHERE id = $1::uuid LIMIT 1`, [hallId]); if (hallRes.rows.length > 0) { hallName = String(hallRes.rows[0]!.name); enabled = Boolean(hallRes.rows[0]!.enabled); } else hallName = "历史营业厅"; }
       const hallPredicate = hallId ? `h.hall_id = $3::uuid` : `h.hall_id IS NULL`, params = hallId ? [period.dateFrom, period.dateTo, hallId] : [period.dateFrom, period.dateTo];
@@ -209,7 +209,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     requireDomain(rawInput !== null && typeof rawInput === "object", "INVALID_PERFORMANCE_INPUT", "推送参数不能为空");
     await this.#flushPendingLogFinalizations();
     const input = rawInput as Partial<PushWecomPerformanceInput>, period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now()), triggerKind = input.triggerKind === "TEST" ? "TEST" : "MANUAL";
-    const { report, snapshotAt, accountId } = await this.#snapshot(undefined, async query => { const verified = await assertPerformanceActor(query, actor, true), cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); const computed = await this.#computeReportWithSnapshot(query, period); return { report: computed.report, snapshotAt: computed.snapshotAt, accountId: verified.accountId }; });
+    const { report, snapshotAt } = await this.#snapshot(undefined, async query => { const snapAt = await this.#assertBusinessReadyAndSnapshotAt(query); await assertPerformanceActor(query, actor, true); const cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); const computed = await this.#computeReportWithSnapshot(query, period, undefined, true); return { report: computed.report, snapshotAt: snapAt }; });
     const { logId, webhookUrl } = await runTx(this.#pool, async query => {
       const cfg = await this.#readRawWecomConfig(query, true);
       const verified = await assertPerformanceActor(query, actor, true, true);

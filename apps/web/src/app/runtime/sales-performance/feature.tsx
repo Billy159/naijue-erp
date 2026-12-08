@@ -22,11 +22,12 @@ async function createPerformanceWorkbook(rows: readonly (readonly PerformanceWor
     let cells = '';
     for (let j = 0; j < row.length; j++) {
       const cell = row[j]!, ref = `${colName(j)}${r}`;
-      if (typeof cell === 'object' && cell !== null && NUMERIC_RE.test(cell.num.trim())) {
-        cells += `<c r="${ref}" s="${cell.money ? 1 : 0}"><v>${cell.num.trim()}</v></c>`;
+      if (typeof cell === 'object' && cell !== null) {
+        const trimmed = cell.num.trim(), sigDigits = trimmed.replace(/^-/, '').replace('.', '').replace(/^0+/, '').length;
+        if (NUMERIC_RE.test(trimmed) && sigDigits <= 15) cells += `<c r="${ref}" s="${cell.money ? 1 : 0}"><v>${trimmed}</v></c>`;
+        else cells += trimmed === '' ? `<c r="${ref}" s="2"/>` : `<c r="${ref}" s="2" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(trimmed)}</t></is></c>`;
       } else {
-        const text = typeof cell === 'string' ? cell : cell.num;
-        cells += text === '' ? `<c r="${ref}" s="2"/>` : `<c r="${ref}" s="2" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(text)}</t></is></c>`;
+        cells += cell === '' ? `<c r="${ref}" s="2"/>` : `<c r="${ref}" s="2" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(cell)}</t></is></c>`;
       }
     }
     return `<row r="${r}">${cells}</row>`;
