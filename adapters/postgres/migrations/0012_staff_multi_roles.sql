@@ -148,6 +148,24 @@ BEGIN
       EXECUTE next_def;
     END IF;
   END LOOP;
+
+  FOR proc_oid IN
+    SELECT p.oid FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'naijue_erp' AND p.proname IN ('standard_whole_package_verify_v2', 'standard_import_verify')
+  LOOP
+    SELECT pg_catalog.pg_get_functiondef(proc_oid) INTO fn_def;
+    IF fn_def IS NOT NULL AND position('canonical_staff_roles' IN fn_def) = 0 THEN
+      next_def := replace(fn_def, 'IF row_value IS DISTINCT FROM prior_value THEN', 'IF source_row.target_type=''STAFF'' AND prior_value->''roles''=''null''::jsonb AND prior_value->>''role'' IS NOT NULL THEN prior_value:=prior_value || jsonb_build_object(''roles'',to_jsonb(naijue_erp.canonical_staff_roles(ARRAY[prior_value->>''role'']))); END IF; IF row_value IS DISTINCT FROM prior_value THEN');
+      EXECUTE next_def;
+    END IF;
+  END LOOP;
+
+  SELECT pg_catalog.pg_get_functiondef('naijue_erp.standard_admin_provision_proof_v1(boolean)'::regprocedure) INTO fn_def;
+  IF fn_def IS NOT NULL AND position('s-''roles''' IN fn_def) = 0 THEN
+    next_def := replace(fn_def, 'a.after_values-ARRAY[''accounts'',''account_credentials''] IS DISTINCT FROM s', 'a.after_values-ARRAY[''accounts'',''account_credentials'',''roles''] IS DISTINCT FROM (s-''roles'')');
+    EXECUTE next_def;
+  END IF;
 END $$;
 
 COMMIT;
