@@ -194,14 +194,6 @@ BEGIN
   END IF;
   kind:=CASE TG_TABLE_NAME WHEN 'sales_header' THEN 'SALES' WHEN 'transfer_header' THEN 'TRANSFER' WHEN 'purchase_header' THEN 'PURCHASE' END;
   IF NEW.stock_basis<>'RUNTIME_LEDGER' THEN
-    IF kind IS NOT NULL AND (
-      EXISTS(SELECT 1 FROM naijue_erp.runtime_document_number_allocation a WHERE a.document_kind=kind AND a.number=NEW.number)
-      OR (kind='SALES' AND EXISTS(SELECT 1 FROM naijue_erp.sales_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
-      OR (kind='TRANSFER' AND EXISTS(SELECT 1 FROM naijue_erp.transfer_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
-      OR (kind='PURCHASE' AND EXISTS(SELECT 1 FROM naijue_erp.purchase_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
-    ) THEN
-      RAISE EXCEPTION 'Imported document number conflicts with an allocated runtime document' USING ERRCODE='23505';
-    END IF;
     IF kind IS NOT NULL THEN
       prefix:=CASE kind WHEN 'SALES' THEN 'SA' WHEN 'TRANSFER' THEN 'AL' ELSE 'PS' END;
       matched:=regexp_match(NEW.number, '^' || prefix || '-([0-9]{4}-(?:0[1-9]|1[0-2]))-([0-9]+)$');
@@ -210,10 +202,20 @@ BEGIN
         imported_num:=matched[2]::numeric;
         imported_seq:=CASE WHEN imported_num >= 9223372036854775807 THEN 9223372036854775807 ELSE imported_num::bigint END;
         PERFORM pg_advisory_xact_lock(hashtextextended('monthly-doc-num:' || kind || ':' || imported_ym, 0));
-        UPDATE naijue_erp.document_number_monthly_counter
-           SET last_seq = GREATEST(last_seq, imported_seq)
-         WHERE document_kind = kind AND year_month = imported_ym;
       END IF;
+    END IF;
+    IF kind IS NOT NULL AND (
+      EXISTS(SELECT 1 FROM naijue_erp.runtime_document_number_allocation a WHERE a.document_kind=kind AND a.number=NEW.number)
+      OR (kind='SALES' AND EXISTS(SELECT 1 FROM naijue_erp.sales_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
+      OR (kind='TRANSFER' AND EXISTS(SELECT 1 FROM naijue_erp.transfer_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
+      OR (kind='PURCHASE' AND EXISTS(SELECT 1 FROM naijue_erp.purchase_header WHERE stock_basis='RUNTIME_LEDGER' AND number=NEW.number))
+    ) THEN
+      RAISE EXCEPTION 'Imported document number conflicts with an allocated runtime document' USING ERRCODE='23505';
+    END IF;
+    IF kind IS NOT NULL AND matched IS NOT NULL THEN
+      UPDATE naijue_erp.document_number_monthly_counter
+         SET last_seq = GREATEST(last_seq, imported_seq)
+       WHERE document_kind = kind AND year_month = imported_ym;
     END IF;
     RETURN NEW;
   END IF;
