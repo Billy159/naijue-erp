@@ -57,6 +57,9 @@ BEGIN
     ym := to_char(effective_date, 'YYYY-MM');
     pattern := '^' || prefix || '-' || ym || '-([0-9]{1,19})$';
 
+    IF p_kind IN ('SALES', 'TRANSFER') THEN
+        PERFORM pg_advisory_xact_lock_shared(hashtextextended('naijue:inventory-cutoff', 0));
+    END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('monthly-doc-num:' || p_kind || ':' || ym, 0));
 
     SELECT last_seq INTO current_seq
