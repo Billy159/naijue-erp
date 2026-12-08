@@ -360,7 +360,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
           const k = `${hit.pr.productId}|${hit.col.colorName}|${hit.col.fitName ?? ''}`;
           if (!rebuilt.has(k)) rebuilt.set(k, { productId: hit.pr.productId, productCode: hit.pr.productCode, productName: hit.pr.productName, colorName: hit.col.colorName, fitName: hit.col.fitName, sizes: hit.col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock })) });
         } else {
-          const k = `hist|${l.productId}|${l.colorName}|${l.fitName ?? ''}`;
+          const k = `${l.productId}|${l.colorName}|${l.fitName ?? ''}`;
           if (!rebuilt.has(k)) rebuilt.set(k, { productId: l.productId, productCode: l.productCode, productName: l.productName, colorName: l.colorName, fitName: l.fitName, sizes: [] });
           const row = rebuilt.get(k)!;
           if (!row.sizes.some(s => s.skuId === l.skuId)) rebuilt.set(k, { ...row, sizes: [...row.sizes, { skuId: l.skuId, sizeName: l.sizeName, stock: l.sourceStock ?? null }] });
@@ -456,7 +456,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     if (restoreFocus) {
       requestAnimationFrame(() => {
         if (nextFocusSkuId) {
-          const el = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('[data-replenish-row][data-replenish-sku]') ?? []).find(i => i.dataset.replenishRow === rowKey && i.dataset.replenishSku === nextFocusSkuId);
+          const el = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('[data-replenish-row][data-replenish-sku]') ?? []).find(i => i.dataset.replenishSku === nextFocusSkuId);
           if (el) { el.focus({ preventScroll: true }); el.select(); return; }
         }
         focusProduct();
@@ -465,10 +465,11 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     return true;
   };
 
+  const rowIdentity = (r: EditorRow) => `${r.productId}|${r.colorName}|${r.fitName ?? ''}|${r.sizes[0]?.skuId ?? ''}`;
   const openRowSpec = (rowKey: string, kind: 'color' | 'fit') => {
     if (formLocked) return;
     setAnchor(null);
-    const r = rows.find(row => `${row.productId}|${row.colorName}|${row.fitName ?? ''}` === rowKey);
+    const r = rows.find(row => rowIdentity(row) === rowKey);
     if (!r) return;
     setEditSpec(cur => (cur?.rowKey === rowKey && cur.kind === kind ? null : { rowKey, kind }));
     if (!productCacheRef.current.has(r.productId)) {
@@ -480,7 +481,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     }
   };
   const applyRowSpecChange = (rowKey: string, kind: 'color' | 'fit', nextVal: string | null) => {
-    const rowIndex = rows.findIndex(row => `${row.productId}|${row.colorName}|${row.fitName ?? ''}` === rowKey);
+    const rowIndex = rows.findIndex(row => rowIdentity(row) === rowKey);
     const r = rowIndex >= 0 ? rows[rowIndex] : undefined, pr = r ? productCacheRef.current.get(r.productId) : undefined;
     if (!r || !pr) { setEditSpec(null); return; }
     const targetCol = kind === 'color'
@@ -765,7 +766,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const renderCommittedRow = (r: EditorRow, ri: number, sizeCols: readonly string[]) => {
     void cacheTick;
     const rt = r.sizes.reduce((a, s) => a + (qtyBySku[s.skuId] ?? 0), 0);
-    const rowKey = `${r.productId}|${r.colorName}|${r.fitName ?? ''}`;
+    const rowKey = rowIdentity(r);
     const cachedProd = productCacheRef.current.get(r.productId);
     const colorChoices = cachedProd ? [...new Set(cachedProd.colors.map(c => c.colorName))] : [r.colorName];
     const fitChoices = cachedProd ? [...new Set(cachedProd.colors.filter(c => c.colorName === r.colorName).map(c => c.fitName))] : [r.fitName];
