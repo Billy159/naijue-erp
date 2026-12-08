@@ -171,33 +171,43 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
   }
 
   async hasOperationReceipt(actorAccountId: string, requestKey: string): Promise<boolean> {
-    return (await this.findTransferReceipt(actorAccountId, requestKey)) !== null;
-  }
-
-  async findTransferReceipt(actorAccountId: string, requestKey: string): Promise<string | null> {
     const key = requestKey.trim();
-    if (!UUID_RE.test(actorAccountId) || !key) return null;
+    if (!UUID_RE.test(actorAccountId) || !key) return false;
     const lockKey = `naijue:receipt:${JSON.stringify([actorAccountId, key])}`;
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      // 与 transfer-unit-of-work 共享同一 (actor, requestKey) 事务级咨询锁，等待在途建单事务落盘后再读回执
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [lockKey]);
       const res = await client.query(
-        `SELECT target_id FROM naijue_erp.operation_receipt
+        `SELECT 1 FROM naijue_erp.operation_receipt
          WHERE actor_account_id = $1::uuid AND request_key = $2
          LIMIT 1`,
         [actorAccountId, key],
       );
       await client.query("COMMIT");
-      const tid = (res.rows[0] as Record<string, unknown> | undefined)?.target_id;
-      return tid ? String(tid) : null;
+      return res.rows.length > 0;
     } catch (err) {
       try { await client.query("ROLLBACK"); } catch { /* ignore */ }
       throw err;
     } finally {
       client.release();
     }
+  }
+
+  async getWarehouseSkuStocks(warehouseId: string, skuIds: readonly string[]): Promise<Readonly<Record<string, number>>> {
+    if (!UUID_RE.test(warehouseId) || !skuIds.length) return {};
+    const validSkus = [...new Set(skuIds.filter(id => UUID_RE.test(id)))];
+    if (!validSkus.length) return {};
+    const res = await this.query(
+      `SELECT ib.sku_id, ib.quantity::bigint AS qty
+       FROM naijue_erp.inventory_balance ib
+       JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true
+       WHERE ib.warehouse_id = $1::uuid AND ib.sku_id = ANY($2::uuid[])`,
+      [warehouseId, validSkus],
+    );
+    const out: Record<string, number> = {};
+    for (const r of res.rows) out[String(r.sku_id)] = num(r.qty);
+    return out;
   }
 
   async queryList(filter: DispatchReferenceListFilter): Promise<DispatchReferenceListDto> {

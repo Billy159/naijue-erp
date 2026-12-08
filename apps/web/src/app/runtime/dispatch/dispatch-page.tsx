@@ -460,7 +460,7 @@ export function DispatchReferencePage(p: {
     let notice = '';
     mutateCartHall(targetHallId, cur => {
       if (cur?.pendingTransfer) {
-        notice = `「${targetHallName}」存在未收到回执的调拨单提交，请先打开配货车重试或放弃原提交`;
+        notice = `「${targetHallName}」存在未收到回执的调拨单提交，请先打开配货车点击重试`;
         return cur;
       }
       if (cur?.productIds.includes(productId)) {
@@ -489,7 +489,7 @@ export function DispatchReferencePage(p: {
     mutateCartHall(targetHallId, cur => {
       if (!cur) return cur;
       if (cur.pendingTransfer) {
-        notice = '该店存在未收到回执的调拨单提交，请先点击「放弃原提交」再移除门店';
+        notice = '该店存在未收到回执的调拨单提交，请先点击重试确认回执';
         return cur;
       }
       notice = `已移除「${cur.hallName}」整组配货`;
@@ -544,48 +544,6 @@ export function DispatchReferencePage(p: {
       } else {
         p.notify('已清空配货车');
       }
-    })();
-  };
-
-  const discardPendingTransfer = (targetHallId: string, expectedRequestKey: string) => {
-    void (async () => {
-      const res = await runWithCartLock(targetHallId, async () => {
-        const curPending = loadPendingTransfer(p.accountId, targetHallId);
-        if (curPending?.requestKey !== expectedRequestKey) {
-          const synced = loadCart(p.accountId);
-          cartRef.current = synced;
-          setCart(synced);
-          return { kind: 'stale' as const };
-        }
-        // 放弃前先向服务端确认该 requestKey 是否已经落库建单，防止弱网丢回执后误放弃导致重复建单
-        try {
-          const receipt = await p.client.checkReceipt(expectedRequestKey, p.scope.signal);
-          if (receipt.transferId) {
-            saveCartHall(p.accountId, targetHallId, null);
-            savePendingTransfer(p.accountId, targetHallId, null);
-            const synced = loadCart(p.accountId);
-            cartRef.current = synced;
-            setCart(synced);
-            return { kind: 'exists' as const, transferId: receipt.transferId };
-          }
-          savePendingTransfer(p.accountId, targetHallId, null);
-          const synced = loadCart(p.accountId);
-          cartRef.current = synced;
-          setCart(synced);
-          return { kind: 'discarded' as const };
-        } catch (err) {
-          if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-          return { kind: 'network_error' as const };
-        }
-      }, true);
-      if (res === 'busy') p.notify('该门店正在提交调拨单，请等待当前请求返回后再操作');
-      else if (res.kind === 'exists') {
-        setCartOpen(false);
-        p.notify('检测到原提交已成功生成调拨单草稿，正在为您打开');
-        p.openTransferEdit(res.transferId);
-      } else if (res.kind === 'discarded') p.notify('已确认服务端未建单并清除原提交锁，可重新核对数量后提交');
-      else if (res.kind === 'network_error') p.notify('网络异常，无法确认原提交是否已建单，请稍后重试');
-      else p.notify('原提交状态已更新，已同步最新配货车状态');
     })();
   };
 
@@ -1342,7 +1300,6 @@ export function DispatchReferencePage(p: {
                   {activeCartEntry.pendingTransfer && (
                     <div className="notice warning" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 0 }}>
                       <span>上次提交尚未收到回执，点击「重试原提交」可按原明细（{activeCartEntry.pendingTransfer.lines.length} 条规格）安全找回草稿，不会重复建单。</span>
-                      <button type="button" className="btn" style={{ height: 26, minHeight: 26, flexShrink: 0 }} disabled={!!submittingHall} onClick={() => activeCartEntry.pendingTransfer && discardPendingTransfer(activeCartHallId, activeCartEntry.pendingTransfer.requestKey)}>放弃原提交</button>
                     </div>
                   )}
 
@@ -1423,13 +1380,28 @@ export function DispatchReferencePage(p: {
                   ))}
 
                   {skuMatrix && !skuLoading && !skuError && (() => {
-                    const liveSet = new Set(skuMatrix.products.map(pr => pr.productId));
-                    const missingIds = activeCartEntry.productIds.filter(pid => !liveSet.has(pid));
-                    if (!missingIds.length) return null;
+                    const liveProdSet = new Set(skuMatrix.products.map(pr => pr.productId));
+                    const liveSkuSet = new Set<string>();
+                    for (const pr of skuMatrix.products) {
+                      for (const row of pr.rows) {
+                        for (const sz of row.sizes) liveSkuSet.add(sz.skuId);
+                      }
+                    }
+                    const missingIds = activeCartEntry.productIds.filter(pid => !liveProdSet.has(pid));
+                    let staleSkuCount = 0;
+                    for (const pid of activeCartEntry.productIds) {
+                      if (!liveProdSet.has(pid)) continue;
+                      const sm = activeCartEntry.qtyByProduct[pid];
+                      if (!sm) continue;
+                      for (const [sid, qty] of Object.entries(sm)) {
+                        if (qty > 0 && !liveSkuSet.has(sid)) staleSkuCount++;
+                      }
+                    }
+                    if (!missingIds.length && staleSkuCount === 0) return null;
                     return (
                       <div className="dr-cart-bar" style={{ marginTop: 10 }}>
                         <span className="muted" style={{ fontSize: 12 }}>
-                          另有 {missingIds.length} 款商品已停用或无可用规格，生成调拨单时会自动跳过
+                          检测到{missingIds.length > 0 ? ` ${missingIds.length} 款已停用商品` : ''}{missingIds.length > 0 && staleSkuCount > 0 ? '及' : ''}{staleSkuCount > 0 ? ` ${staleSkuCount} 条已停用规格` : ''}，请先清理后再生成调拨单
                         </span>
                         <button
                           type="button"
@@ -1437,18 +1409,26 @@ export function DispatchReferencePage(p: {
                           style={{ height: 26, minHeight: 26, fontSize: 12 }}
                           disabled={!!submittingHall || !!activeCartEntry.pendingTransfer}
                           onClick={() => {
-                            const drop = new Set(missingIds);
+                            const dropProd = new Set(missingIds);
                             mutateCartHall(activeCartHallId, cur => {
                               if (!cur || cur.pendingTransfer) return cur;
-                              const nextIds = cur.productIds.filter(pid => !drop.has(pid));
-                              const nextQty = { ...cur.qtyByProduct };
-                              for (const pid of missingIds) delete nextQty[pid];
+                              const nextIds = cur.productIds.filter(pid => !dropProd.has(pid));
+                              const nextQty: Record<string, Record<string, number>> = {};
+                              for (const pid of nextIds) {
+                                const sm = cur.qtyByProduct[pid];
+                                if (!sm) continue;
+                                const cleaned: Record<string, number> = {};
+                                for (const [sid, q] of Object.entries(sm)) {
+                                  if (liveSkuSet.has(sid) && q > 0) cleaned[sid] = q;
+                                }
+                                if (Object.keys(cleaned).length > 0) nextQty[pid] = cleaned;
+                              }
                               if (nextIds.length === 0) return null;
                               return { ...cur, productIds: nextIds, qtyByProduct: nextQty };
                             });
                           }}
                         >
-                          移除失效款
+                          清理失效项
                         </button>
                       </div>
                     );

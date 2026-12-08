@@ -157,7 +157,7 @@ export interface DispatchReferenceStorePort {
     readonly hallName: string;
   } | null>;
   hasOperationReceipt?(actorAccountId: string, requestKey: string): Promise<boolean>;
-  findTransferReceipt?(actorAccountId: string, requestKey: string): Promise<string | null>;
+  getWarehouseSkuStocks?(warehouseId: string, skuIds: readonly string[]): Promise<Readonly<Record<string, number>>>;
 }
 
 export class DispatchReferenceError extends Error {

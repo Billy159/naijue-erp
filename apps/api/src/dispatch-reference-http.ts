@@ -155,18 +155,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       return { hints: await store.getReplenishmentHints(hallId, productIds, days) };
     });
 
-    app.get("/dispatch-reference/receipt", async (req, reply) => {
-      const actor = await requireWriteActor(req, reply);
-      if (!actor) return;
-      const q = (req.query ?? {}) as Record<string, unknown>;
-      const requestKey = typeof q.requestKey === "string" ? q.requestKey.trim().slice(0, 80) : "";
-      if (!requestKey) throw new DispatchReferenceError("INVALID_REQUEST_KEY", "缺少 requestKey 参数");
-      const transferId = store.findTransferReceipt
-        ? await store.findTransferReceipt(String(actor.accountId), requestKey)
-        : null;
-      return { transferId };
-    });
-
     app.post("/dispatch-reference/create-transfer", async (req, reply) => {
       const actor = await requireWriteActor(req, reply);
       if (!actor) return;
@@ -235,6 +223,17 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       if (!fromWarehouseId || !toWarehouseId) throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
       if (fromWarehouseId === toWarehouseId) {
         throw new DispatchReferenceError("SAME_WAREHOUSE", "调出仓库与调入仓库不能相同", 422);
+      }
+      if (!hasExistingReceipt && store.getWarehouseSkuStocks) {
+        const liveStocks = await store.getWarehouseSkuStocks(fromWarehouseId, lines.map(l => l.skuId));
+        const qtyBySku = new Map<string, number>();
+        for (const l of lines) qtyBySku.set(l.skuId, (qtyBySku.get(l.skuId) ?? 0) + l.quantity);
+        for (const [skuId, totalQty] of qtyBySku.entries()) {
+          const avail = liveStocks[skuId] ?? 0;
+          if (totalQty > avail) {
+            throw new DispatchReferenceError("INSUFFICIENT_STOCK", "部分规格总仓现存不足，请重新打开配货车核对最新库存后再提交", 422);
+          }
+        }
       }
 
       const requestKey = rawReqKey || `dispatch-ref:${randomUUID()}`;
