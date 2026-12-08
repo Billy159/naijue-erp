@@ -255,7 +255,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       const origBySku = new Map(requestedItemsState.map(it => [it.skuId, it.quantity]));
       const nextReady = [...curBatch.readyItems.filter(it => remQtyFor(it.skuId, it.quantity, confirmedCounts) === 0), ...fresh.readyItems.map(r => ({ ...r, quantity: origBySku.get(r.skuId) ?? r.quantity }))];
       setCurBatch(prev => ({ ...prev, readyItems: nextReady, missingTemplates: fresh.missingTemplates, missingBarcodes: fresh.missingBarcodes }));
-      setQtyInputs(prev => { const next = { ...prev }; for (const r of nextReady) next[r.skuId] = String(r.quantity); return next; });
+      setQtyInputs(prev => { const next = { ...prev }; for (const r of nextReady) if (!(r.skuId in next)) next[r.skuId] = String(r.quantity); return next; });
       setStaleDetected(false);
       setSuccessMsg('已刷新剩余未打印规格的最新状态（已核对小助手回执，已打印张数不会重复打印）');
     } catch (err) {
