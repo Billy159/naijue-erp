@@ -312,11 +312,12 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 CASE WHEN COALESCE(sl_all.sold, 0) > 0
                      THEN ROUND(sl_all.net_amt / sl_all.sold, 1)
                      ELSE NULL END AS avg_price,
-                COALESCE(sl_all.net_amt, 0)::numeric(18,2) AS net_amt,
+                COALESCE(sl_all.net_amt, 0) AS net_amt,
                 ls.last_ship_date,
                 CASE WHEN ls.last_ship_date IS NOT NULL
                      THEN ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ls.last_ship_date)::int
                      ELSE NULL END AS days_since_ship,
+                CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(ss_one.qty, 0)::bigint ELSE NULL END AS store_known_stock,
                 CASE
                   WHEN $6::uuid IS NULL THEN NULL
                   WHEN NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = $6::uuid AND w2.enabled = true) THEN NULL
@@ -367,7 +368,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       const dss = nullableNum(r.days_since_ship);
       return press >= 15 && sold <= 3 && (dss === null || dss >= 30);
     };
-    const isStoreExisting = (r: Record<string, unknown>) => num(r.store_sold) > 0 || (nullableNum(r.store_stock) ?? 0) > 0;
+    const isStoreExisting = (r: Record<string, unknown>) => num(r.store_sold) > 0 || num(r.store_known_stock) > 0;
     const isStoreUnpushed = (r: Record<string, unknown>) => {
       const stStock = nullableNum(r.store_stock);
       const stSold = num(r.store_sold);
@@ -460,7 +461,18 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          SELECT pr.product_id,
                 rh.id AS hall_id, rh.name AS hall_name,
                 COALESCE(sl.sold, 0)::bigint AS sold,
-                COALESCE(ss.qty, 0)::bigint AS stock,
+                CASE
+                  WHEN NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = rh.id AND w2.enabled = true) THEN NULL
+                  WHEN EXISTS (
+                    SELECT 1
+                    FROM naijue_erp.sku s2
+                    JOIN naijue_erp.warehouse w2 ON w2.hall_id = rh.id AND w2.enabled = true
+                    LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
+                    WHERE s2.product_id = pr.product_id AND s2.enabled = true AND ib2.sku_id IS NULL
+                      AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                  ) THEN NULL
+                  ELSE COALESCE(ss.qty, 0)::bigint
+                END AS stock,
                 CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS avg_price
          FROM pairs pr
          JOIN retail_halls rh ON rh.id = pr.hall_id
@@ -481,16 +493,16 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           hallId: String(r.hall_id),
           hallName: String(r.hall_name),
           sold: num(r.sold),
-          stock: num(r.stock),
+          stock: nullableNum(r.stock),
           avgPrice: nullableNum(r.avg_price),
         });
       }
 
       for (const pid of pageProductIds) {
         const list = byP.get(pid) ?? [];
-        const topSold = [...list].filter(s => s.sold > 0).sort((a, b) => b.sold - a.sold || a.stock - b.stock).slice(0, 2);
+        const topSold = [...list].filter(s => s.sold > 0).sort((a, b) => b.sold - a.sold || (a.stock ?? Number.MAX_SAFE_INTEGER) - (b.stock ?? Number.MAX_SAFE_INTEGER)).slice(0, 2);
         const topPrice = [...list].filter(s => s.sold >= 2 && s.avgPrice !== null).sort((a, b) => (b.avgPrice ?? 0) - (a.avgPrice ?? 0) || b.sold - a.sold).slice(0, 2);
-        const topPress = [...list].filter(s => s.stock > 0).sort((a, b) => b.stock - a.stock || a.sold - b.sold).slice(0, 2);
+        const topPress = [...list].filter(s => s.stock !== null && s.stock > 0).sort((a, b) => (b.stock ?? 0) - (a.stock ?? 0) || a.sold - b.sold).slice(0, 2);
         topByProduct.set(pid, { topSold, topPrice, topPress });
       }
     }
@@ -592,8 +604,20 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        )
        SELECT rh.id AS hall_id, rh.name AS hall_name, rh.default_warehouse_id,
               COALESCE(sl.sold, 0)::bigint AS sold,
-              COALESCE(ss.qty, 0)::bigint AS stock,
-              COALESCE(sl.net_amt, 0)::numeric(18,2) AS net_amt,
+              COALESCE(ss.qty, 0)::bigint AS known_stock,
+              CASE
+                WHEN NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = rh.id AND w2.enabled = true) THEN NULL
+                WHEN EXISTS (
+                  SELECT 1
+                  FROM naijue_erp.sku s2
+                  JOIN naijue_erp.warehouse w2 ON w2.hall_id = rh.id AND w2.enabled = true
+                  LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
+                  WHERE s2.product_id = $2::uuid AND s2.enabled = true AND ib2.sku_id IS NULL
+                    AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                ) THEN NULL
+                ELSE COALESCE(ss.qty, 0)::bigint
+              END AS stock,
+              COALESCE(sl.net_amt, 0) AS net_amt,
               CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS avg_price,
               CASE WHEN SUM(COALESCE(sl.sold, 0)) OVER () > 0
                    THEN ROUND(SUM(COALESCE(sl.net_amt, 0)) OVER () / SUM(COALESCE(sl.sold, 0)) OVER (), 1)
@@ -613,11 +637,12 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const stores: DispatchProductHallsDto["stores"][number][] = [];
     for (const r of hRes.rows) {
       const sold = num(r.sold);
-      const stock = num(r.stock);
+      const knownStock = num(r.known_stock);
+      const stock = nullableNum(r.stock);
       totalSold += sold;
-      totalStock += stock;
+      totalStock += knownStock;
       if (sold > 0) soldHalls++;
-      if (sold !== 0 || stock !== 0) {
+      if (sold !== 0 || knownStock !== 0) {
         stores.push({
           hallId: String(r.hall_id),
           hallName: String(r.hall_name),

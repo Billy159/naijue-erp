@@ -761,8 +761,8 @@ export function DispatchReferencePage(p: {
     if (!drawerData) return [];
     return [...drawerData.stores].sort((a, b) => {
       if (drawerSort === 'price') return (b.avgPrice ?? -1) - (a.avgPrice ?? -1) || b.sold - a.sold;
-      if (drawerSort === 'stock') return b.stock - a.stock || a.sold - b.sold;
-      return b.sold - a.sold || b.stock - a.stock;
+      if (drawerSort === 'stock') return (b.stock ?? -1) - (a.stock ?? -1) || a.sold - b.sold;
+      return b.sold - a.sold || (b.stock ?? -1) - (a.stock ?? -1);
     });
   }, [drawerData, drawerSort]);
 
@@ -1035,7 +1035,7 @@ export function DispatchReferencePage(p: {
                         <td>
                           {item.topSoldStores.length ? item.topSoldStores.map(s => (
                             <div key={s.hallId}>
-                              <strong>{s.hallName}</strong> 卖{s.sold}·{s.stock === 0 ? <span className="dr-danger">断货</span> : `剩${s.stock}`}
+                              <strong>{s.hallName}</strong> 卖{s.sold}·{s.stock === null ? <span className="muted">未知</span> : s.stock === 0 ? <span className="dr-danger">断货</span> : `剩${s.stock}`}
                             </div>
                           )) : <span className="muted">—</span>}
                         </td>
@@ -1243,7 +1243,7 @@ export function DispatchReferencePage(p: {
                                 {s.stock === 0 && s.sold > 0 && <span className="dr-danger" style={{ marginLeft: 4 }}>断货</span>}
                               </td>
                               <td className="num"><strong>{s.sold}</strong> 件</td>
-                              <td className={'num' + (s.stock >= 15 && s.sold === 0 ? ' dr-danger' : '')}>{s.stock} 件</td>
+                              <td className={'num' + (s.stock !== null && s.stock >= 15 && s.sold === 0 ? ' dr-danger' : '')}>{s.stock === null ? <span className="muted">未知</span> : `${s.stock} 件`}</td>
                               <td className="num">{s.avgPrice !== null ? <strong>{fmtMoney(s.avgPrice)}</strong> : <span className="muted">—</span>}</td>
                               {p.canWriteTransfer && (
                                 <td>

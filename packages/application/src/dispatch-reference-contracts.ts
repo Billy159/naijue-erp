@@ -25,7 +25,7 @@ export interface DispatchTopStoreDto {
   readonly hallId: string;
   readonly hallName: string;
   readonly sold: number;
-  readonly stock: number;
+  readonly stock: number | null;
   readonly avgPrice: number | null;
 }
 
@@ -82,7 +82,7 @@ export interface DispatchProductHallRowDto {
   readonly hallName: string;
   readonly defaultWarehouseId: string | null;
   readonly sold: number;
-  readonly stock: number;
+  readonly stock: number | null;
   readonly avgPrice: number | null;
 }
 
