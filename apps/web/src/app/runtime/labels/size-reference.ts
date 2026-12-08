@@ -132,6 +132,7 @@ export function lookupExcelStandardSize(
   const isExplicitTopGroup = /(上衣|上装|西服|衬衫|外套|夹克|大衣|毛衣|针织|T恤|卫衣|马甲)/.test(grp);
   if (isExplicitBottomGroup && !isExplicitTopGroup && garmentScope === 'TOP') return null;
   if (isExplicitTopGroup && !isExplicitBottomGroup && garmentScope === 'BOTTOM') return null;
+  if (isExplicitTopGroup === isExplicitBottomGroup && garmentScope === 'ALL') return null;
   const isWomenGroup = grp.includes('女装') || (grp.includes('女') && (isExplicitTopGroup || isExplicitBottomGroup));
   const isMenPantsGroup = !isWomenGroup && isExplicitBottomGroup && !isExplicitTopGroup;
   const isMenTopGroup = !isWomenGroup && !isMenPantsGroup && (grp.includes('男装') || isExplicitTopGroup);
