@@ -791,8 +791,16 @@ class FinanceImporter:
                         else (False, {})
                     )
                     file_rows_by_num: dict[str, list[dict[str, Any]]] = defaultdict(list)
+                    last_snum = ""
                     for srec in read_sheet_rows(sf_path, required_col_groups=(("单据编号",),)):
                         snum = clean_str(pick(srec, "单据编号"))
+                        if snum:
+                            last_snum = snum
+                        elif last_snum and (
+                            clean_str(pick(srec, "存货名称", "存货编码", "商品编码", "商品名称"))
+                            or pick(srec, "含税金额", "折后金额", "金额") not in (None, "")
+                        ):
+                            snum = last_snum
                         if not snum:
                             continue
                         if snum not in sales_ts_by_num:
@@ -1985,6 +1993,15 @@ class FinanceImporter:
                 raise ValueError(
                     f"付款单.xlsx 含「普通付款」记录，必须与 {missing_deps} 同目录联导才能准确执行源单镜像去重，拒绝单独导入以防重复记账"
                 )
+            empty_deps = []
+            if not self.imported_expense_nums:
+                empty_deps.append("费用单.xlsx")
+            if not self.imported_po_nums:
+                empty_deps.append("进货单.xlsx")
+            if empty_deps:
+                raise ValueError(
+                    f"付款单.xlsx 含「普通付款」记录，但依赖源表 {empty_deps} 未解析出任何有效单据，拒绝在空源表下导入普通付款以防镜像重复记账"
+                )
             db_expense_nums = {
                 k.split(":", 1)[1]
                 for k in (*self.existing_by_source.keys(), *self.legacy_companions_by_base.keys())
@@ -2994,21 +3011,35 @@ class FinanceImporter:
         has_cash_sheet, cash_by_num = read_cash_settlement_sheet(fpath, ("付款金额", "现结金额", "实付金额", "金额"))
         po_rows = read_sheet_rows(fpath, required_col_groups=(("单据编号",), ("含税金额", "金额", "价税合计", "含税总金额")))
         assert_has_any_column(po_rows, ("含税金额", "金额", "价税合计", "含税总金额"), fpath.name)
-        grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        last_num = ""
+        grouped: dict[tuple[str, str | None], list[dict[str, Any]]] = defaultdict(list)
+        suppliers_for_num_in_wb: dict[str, set[str]] = defaultdict(set)
+        last_group_key: tuple[str, str | None] | None = None
         for rec in po_rows:
             num = clean_str(pick(rec, "单据编号"))
             if num:
-                last_num = num
-            elif last_num and (clean_str(pick(rec, "存货名称", "存货编码")) or pick(rec, "含税金额", "金额", "价税合计") not in (None, "")):
-                num = last_num
-            if not num:
-                row_amt = to_dec(pick(rec, "含税金额", "金额", "价税合计", "含税总金额", "现结金额", "付款金额", "实付金额"))
-                if row_amt != 0:
-                    raise ValueError(f"进货单.xlsx 存在缺少单据编号的非零行 (金额={row_amt})")
+                raw_sc = pick(rec, "供应商编码", "往来单位编码")
+                raw_sn = pick(rec, "供应商", "往来单位")
+                row_sup = self.resolve_supplier(raw_sc, raw_sn)
+                if row_sup is None and (clean_str(raw_sc) or clean_str(raw_sn)):
+                    row_sup_key: str | None = f"UNRESOLVED:{clean_str(raw_sc)}|{clean_str(raw_sn)}"
+                else:
+                    row_sup_key = row_sup
+                group_key: tuple[str, str | None] = (num, row_sup_key)
+                last_group_key = group_key
+                grouped[group_key].append(rec)
+                if row_sup:
+                    suppliers_for_num_in_wb[num].add(row_sup)
                 continue
-            grouped[num].append(rec)
-        for num, rows in grouped.items():
+            if last_group_key is not None and (
+                clean_str(pick(rec, "存货名称", "存货编码"))
+                or pick(rec, "含税金额", "金额", "价税合计") not in (None, "")
+            ):
+                grouped[last_group_key].append(rec)
+                continue
+            row_amt = to_dec(pick(rec, "含税金额", "金额", "价税合计", "含税总金额", "现结金额", "付款金额", "实付金额"))
+            if row_amt != 0:
+                raise ValueError(f"进货单.xlsx 存在缺少单据编号的非零行 (金额={row_amt})")
+        for (num, _group_sup_key), rows in grouped.items():
             self.imported_po_nums.add(num)
             head = rows[0]
             bdate = parse_date(pick(head, "单据日期"))
@@ -3033,6 +3064,8 @@ class FinanceImporter:
             acc_id: str | None = None
             po_cash_legs: list[tuple[str, Decimal]] = []
             if has_cash_sheet and cash_by_num.get(num):
+                if len(suppliers_for_num_in_wb.get(num, set())) > 1:
+                    raise ValueError(f"进货单 {num} 存在多个不同供应商且现结页存在非零现结，无法按单号唯一归属现结账户，请人工拆分")
                 xj_rows = cash_by_num.get(num, [])
                 distinct_accs: set[str] = set()
                 raw_xj_cash_sum = Decimal("0.00")
@@ -3080,7 +3113,8 @@ class FinanceImporter:
                         "SELECT supplier_id::text FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id <> %s::uuid",
                         (num, supplier_id),
                     )
-                    other_sups = [str(r[0]) for r in cur.fetchall() if (num, str(r[0])) not in self.all_po_keys]
+                    allowed_other_sups = suppliers_for_num_in_wb.get(num, set())
+                    other_sups = [str(r[0]) for r in cur.fetchall() if str(r[0]) not in allowed_other_sups]
                     if other_sups:
                         raise ValueError(
                             f"进货单 {num} 在采购桥接表中已关联到其他历史供应商 ({other_sups[0]})，与当前供应商 ({supplier_id}) 冲突；请先人工核查并清理旧桥接记录后再重导"
@@ -3190,7 +3224,7 @@ class FinanceImporter:
         if has_cash_sheet:
             orphans = [
                 n for n, xj_rows in cash_by_num.items()
-                if n not in grouped and any(to_dec(pick(r, "付款金额", "现结金额", "实付金额", "金额")) != 0 for r in xj_rows)
+                if n not in self.imported_po_nums and any(to_dec(pick(r, "付款金额", "现结金额", "实付金额", "金额")) != 0 for r in xj_rows)
             ]
             if orphans:
                 raise ValueError(f"进货单.xlsx 现结页存在无法匹配主表单据编号的非零付款行: {orphans[:5]}")

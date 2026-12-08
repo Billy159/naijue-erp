@@ -531,4 +531,71 @@ BEGIN
   END IF;
 END $$;
 
+-- Keep finance_purchase_ap_bridge.supplier_id synchronized when a live purchase_header changes supplier
+-- so editing a PO's supplier never resurrects the old supplier's bridge AP or orphans historical cash paid.
+CREATE OR REPLACE FUNCTION naijue_erp.sync_finance_purchase_bridge_supplier() RETURNS trigger
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
+AS $$
+DECLARE
+  v_old_bridge naijue_erp.finance_purchase_ap_bridge%ROWTYPE;
+  v_new_bridge naijue_erp.finance_purchase_ap_bridge%ROWTYPE;
+BEGIN
+  IF OLD.supplier_id IS NOT DISTINCT FROM NEW.supplier_id THEN
+    RETURN NULL;
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('naijue:finance-po-bridge:' || OLD.number, 0));
+  IF EXISTS (
+    SELECT 1 FROM naijue_erp.purchase_header ph
+    WHERE ph.id <> NEW.id AND ph.number = OLD.number AND ph.supplier_id = OLD.supplier_id
+  ) THEN
+    RETURN NULL;
+  END IF;
+  SELECT * INTO v_old_bridge
+    FROM naijue_erp.finance_purchase_ap_bridge
+   WHERE number = OLD.number AND supplier_id = OLD.supplier_id
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  SELECT * INTO v_new_bridge
+    FROM naijue_erp.finance_purchase_ap_bridge
+   WHERE number = NEW.number AND supplier_id = NEW.supplier_id
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    UPDATE naijue_erp.finance_purchase_ap_bridge
+       SET supplier_id = NEW.supplier_id
+     WHERE id = v_old_bridge.id;
+  ELSIF v_old_bridge.cash_paid_amount = 0 THEN
+    DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE id = v_old_bridge.id;
+  ELSIF v_new_bridge.cash_paid_amount = 0 THEN
+    UPDATE naijue_erp.finance_purchase_ap_bridge
+       SET cash_paid_amount = v_old_bridge.cash_paid_amount,
+           payment_account_id = v_old_bridge.payment_account_id
+     WHERE id = v_new_bridge.id;
+    DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE id = v_old_bridge.id;
+  ELSE
+    RAISE EXCEPTION 'FINANCE_PURCHASE_BRIDGE_SUPPLIER_CONFLICT'
+      USING ERRCODE = '23514',
+            DETAIL = 'number=' || OLD.number;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+ALTER FUNCTION naijue_erp.sync_finance_purchase_bridge_supplier() OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.sync_finance_purchase_bridge_supplier() FROM PUBLIC;
+
+DO $$
+BEGIN
+  IF to_regclass('naijue_erp.purchase_header') IS NOT NULL THEN
+    DROP TRIGGER IF EXISTS sync_finance_purchase_bridge_supplier ON naijue_erp.purchase_header;
+    CREATE TRIGGER sync_finance_purchase_bridge_supplier
+      AFTER UPDATE OF supplier_id ON naijue_erp.purchase_header
+      FOR EACH ROW
+      WHEN (OLD.supplier_id IS DISTINCT FROM NEW.supplier_id)
+      EXECUTE FUNCTION naijue_erp.sync_finance_purchase_bridge_supplier();
+  END IF;
+END $$;
+
 COMMIT;
