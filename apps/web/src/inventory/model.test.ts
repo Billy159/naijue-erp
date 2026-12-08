@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ReadContext } from '../loading/read-scope.ts';
-import { assertInventoryPage, createInventoryQuery, formatQuantity, totalLabel, totalOf } from './model.ts';
+import { assertInventoryPage, createInventoryQuery, formatQuantity, matrixCellLabel, matrixTotalLabel, totalLabel, totalOf } from './model.ts';
 import { emptyInventoryFilter, type InventoryPage, type StockCell, type InventoryParameters } from './contracts.ts';
 import { createSyntheticInventoryReader } from '../../tests/synthetic-reader.ts';
 const identity = { accountId: 'SYNTHETIC-ACCOUNT', sessionRevision: 'SYNTHETIC-SESSION', permissionRevision: 'SYNTHETIC-PERMISSION' };
@@ -73,6 +73,18 @@ test('candidate fixture is paged and independent from inventory reads', async ()
   const s = setup(103);
   const result = await s.reader.readCandidates({ parameters: { kind: 'product', search: '', page: 1, pageSize: 20, selectedIds: ['test-product-103'], categoryIds: [] }, signal: s.scope.signal, identity: s.scope.identity, routeInstanceId: s.scope.routeInstanceId, entityId: null });
   assert.equal(result.items.length, 20); assert.equal(result.exactTotal, 103); assert.deepEqual(s.reads, ['product']); assert.equal(s.query.getSnapshot().phase, 'idle'); s.context.clear();
+});
+
+test('matrixCellLabel and matrixTotalLabel render complete zero as empty string while preserving non-zero and unknown values', () => {
+  assert.equal(matrixCellLabel({ state: 'known', quantity: '0' }), '');
+  assert.equal(matrixCellLabel({ state: 'known', quantity: '-2' }), '-2');
+  assert.equal(matrixCellLabel({ state: 'known', quantity: '1200' }), '1,200');
+  assert.equal(matrixCellLabel({ state: 'unknown', skuId: 'SYNTHETIC-U' }), '未知');
+  assert.equal(matrixCellLabel({ state: 'unknown', knownQuantity: '0', unknownCells: 1 }), '已知 0（1格未知）');
+  assert.equal(matrixTotalLabel({ knownQuantity: '0', unknownCells: 0, completeness: 'complete' }), '');
+  assert.equal(matrixTotalLabel({ knownQuantity: '-1', unknownCells: 0, completeness: 'complete' }), '-1');
+  assert.equal(matrixTotalLabel({ knownQuantity: '85', unknownCells: 0, completeness: 'complete' }), '85');
+  assert.equal(matrixTotalLabel({ knownQuantity: '0', unknownCells: 2, completeness: 'incomplete' }), '已知 0（2格未知）');
 });
 
 test('unready complete-source read rejects the entire query and preserves prior facts without filling holes', async () => {

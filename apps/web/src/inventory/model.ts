@@ -24,9 +24,18 @@ export function cellLabel(cell: { readonly state: 'known'; readonly quantity: st
   if (cell.state === 'known') return formatQuantity(cell.quantity);
   return 'knownQuantity' in cell ? totalLabel({ knownQuantity: cell.knownQuantity, unknownCells: cell.unknownCells, completeness: 'incomplete' }) : '未知';
 }
+export function matrixCellLabel(cell: Parameters<typeof cellLabel>[0]): string {
+  if (cell.state === 'known' && cell.quantity === '0') return '';
+  return cellLabel(cell);
+}
 export function totalLabel(total: StockTotal): string {
   assertTotal(total);
   return total.completeness === 'complete' ? formatQuantity(total.knownQuantity) : `已知 ${formatQuantity(total.knownQuantity)}（${total.unknownCells}格未知）`;
+}
+export function matrixTotalLabel(total: StockTotal): string {
+  assertTotal(total);
+  if (total.completeness === 'complete' && total.knownQuantity === '0') return '';
+  return totalLabel(total);
 }
 function assertTotal(total: StockTotal): void {
   if (!total || !Number.isSafeInteger(total.unknownCells) || total.unknownCells < 0 || (total.unknownCells === 0 ? total.completeness !== 'complete' : total.completeness !== 'incomplete')) throw new TypeError('库存汇总完整性未核实，不能发布部分结果。');
