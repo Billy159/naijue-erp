@@ -376,6 +376,7 @@ export function DispatchReferencePage(p: {
     if (!drawerProductId) { setDrawerData(null); return; }
     const ac = new AbortController();
     const signal = AbortSignal.any([p.scope.signal, ac.signal]);
+    setDrawerData(null);
     setDrawerLoading(true);
     void p.client.getProductHalls(drawerProductId, days, signal).then(
       res => { if (!signal.aborted) { setDrawerData(res); setDrawerLoading(false); } },
