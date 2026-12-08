@@ -344,9 +344,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 COALESCE(sl_all.sold, 0)::bigint AS sold,
                 COALESCE(sl_all.sold_halls, 0)::int AS sold_halls,
                 CASE WHEN COALESCE(sl_all.sold, 0) > 0
-                     THEN ROUND(sl_all.net_amt / sl_all.sold, 1)
+                     THEN ROUND(ROUND(sl_all.net_amt, 8) / sl_all.sold, 1)
                      ELSE NULL END AS avg_price,
-                ROUND(COALESCE(sl_all.net_amt, 0), 2) AS net_amt_rank,
+                ROUND(ROUND(COALESCE(sl_all.net_amt, 0), 8), 2) AS net_amt_rank,
                 ls.last_ship_date,
                 CASE WHEN ls.last_ship_date IS NOT NULL
                      THEN ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ls.last_ship_date)::int
