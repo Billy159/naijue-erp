@@ -36,19 +36,17 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     return `naijue_lbl_batch:${routeScope}:${p.sessionScope ?? ''}:${batch.labelKind}:${p.title ?? 'manual'}:${items.map(it => `${it.skuId}=${it.quantity}`).sort().join(',')}`;
   };
   const storageKeyRef = useRef<string>(computeStorageKey(requestedItemsState));
-  const loadSavedSession = () => {
+  const loadSavedSessionForKey = (key: string) => {
     try {
-      const raw = sessionStorage.getItem(storageKeyRef.current);
+      const raw = sessionStorage.getItem(key);
       if (raw) {
         const parsed = JSON.parse(raw) as { id?: string; counts?: Record<string, number>; attempted?: Record<string, string[]> };
         if (typeof parsed.id === 'string' && parsed.id) return { id: parsed.id, counts: parsed.counts && typeof parsed.counts === 'object' ? parsed.counts : {}, attempted: parsed.attempted && typeof parsed.attempted === 'object' ? parsed.attempted : {} };
       }
     } catch { /* ignore */ }
-    const fresh = { id: `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, counts: {} as Record<string, number>, attempted: {} as Record<string, string[]> };
-    try { sessionStorage.setItem(storageKeyRef.current, JSON.stringify(fresh)); } catch { /* ignore */ }
-    return fresh;
+    return { id: `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, counts: {} as Record<string, number>, attempted: {} as Record<string, string[]> };
   };
-  const [savedInit] = useState(loadSavedSession);
+  const [savedInit] = useState(() => loadSavedSessionForKey(storageKeyRef.current));
   const [batchSessionId, setBatchSessionId] = useState(savedInit.id);
   const [printing, setPrinting] = useState(false), printAbortRef = useRef<AbortController | null>(null);
   useEffect(() => () => { printAbortRef.current?.abort(); p.onPrintingChange?.(false); }, []);
@@ -58,15 +56,8 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [printedCounts, setPrintedCounts] = useState<Readonly<Record<string, number>>>(() => savedInit.counts);
   const remQtyFor = (skuId: string, total: number, counts: Readonly<Record<string, number>> = printedCounts) => Math.max(0, total - Math.max(0, counts[skuId] ?? 0));
   const persistSession = (id: string, counts: Readonly<Record<string, number>>, reqItems: readonly { readonly skuId: string; readonly quantity: number }[] = requestedItemsState) => {
-    if (onQuantityChange) {
-      const activeItems = reqItems.filter(it => it.quantity > 0);
-      const nextKey = computeStorageKey(activeItems.length > 0 ? activeItems : reqItems);
-      const prevKey = storageKeyRef.current;
-      if (prevKey !== nextKey) {
-        try { sessionStorage.removeItem(prevKey); } catch { /* ignore */ }
-        storageKeyRef.current = nextKey;
-      }
-    }
+    const hasProgress = Object.values(counts).some(v => v > 0) || attemptedJobsRef.current.size > 0;
+    if (!hasProgress) return;
     if (reqItems.length > 0 && reqItems.every(it => remQtyFor(it.skuId, it.quantity, counts) === 0)) {
       try { sessionStorage.removeItem(storageKeyRef.current); } catch { /* ignore */ }
       return;
@@ -122,7 +113,11 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   };
   const hasInvalidModalQty = useMemo(() => effectiveItems.some(it => !isValidRowQty(it.skuId, qtyInputs[it.skuId] ?? String(it.quantity))), [effectiveItems, qtyInputs, printedCounts]);
 
+  const hasAnyPrintProgress = Object.values(printedCounts).some(v => v > 0) || attemptedJobsRef.current.size > 0;
+  const canEditQty = Boolean(onQuantityChange) && !printing && !syncingEdit && !refreshingStale && uncertainSkuIds.length === 0 && !hasAnyPrintProgress;
+
   const handleRowQtyInput = (skuId: string, raw: string) => {
+    if (!canEditQty) return;
     setQtyInputs(prev => ({ ...prev, [skuId]: raw }));
     setErrorMsg(null);
     if (!isValidRowQty(skuId, raw)) return;
@@ -132,7 +127,13 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       : [...requestedItemsState, { skuId, quantity: nextQty }];
     setCurBatch(prev => ({ ...prev, readyItems: prev.readyItems.map(it => it.skuId === skuId ? { ...it, quantity: nextQty } : it) }));
     setRequestedItemsState(nextReq);
-    persistSession(batchSessionId, printedCounts, nextReq);
+    const activeItems = nextReq.filter(it => it.quantity > 0);
+    const nextKey = computeStorageKey(activeItems.length > 0 ? activeItems : nextReq);
+    storageKeyRef.current = nextKey;
+    const existing = loadSavedSessionForKey(nextKey);
+    setBatchSessionId(existing.id);
+    setPrintedCounts(existing.counts);
+    attemptedJobsRef.current = new Map(Object.entries(existing.attempted));
     onQuantityChange?.(skuId, nextQty);
   };
 
@@ -332,8 +333,6 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     } finally { if (printAbortRef.current === ctrl) printAbortRef.current = null; if (!ctrl.signal.aborted) { setPrinting(false); setPrintProgress(null); } }
   };
 
-  const qtyEditLocked = printing || syncingEdit || refreshingStale || uncertainSkuIds.length > 0;
-
   return (
     <div className="lp-modal-backdrop" role="dialog" aria-modal="true" aria-label={p.title ?? `${kindLabel}打印确认`}>
       <div className="lp-modal-card">
@@ -368,30 +367,32 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
           <div className="lp-pane-left">
             {visibleItems.length === 0 ? <div className="lp-empty" style={{ border: 0 }}>没有可打印的就绪明细，请先补齐模板或主条码。</div> : (
               <table className="lp-table">
-                <thead><tr><th>款号 / 商品</th><th>颜色 / 版型</th><th>尺码</th><th>线下号型</th>{isPrice ? <th>主条码</th> : <th>宽度</th>}<th className="num">张数（可改）</th></tr></thead>
+                <thead><tr><th>款号 / 商品</th><th>颜色 / 版型</th><th>尺码</th><th>线下号型</th>{isPrice ? <th>主条码</th> : <th>宽度</th>}<th className="num">{onQuantityChange ? '张数（可改）' : '张数'}</th></tr></thead>
                 <tbody>{visibleItems.map((it, idx) => {
                   const rawVal = qtyInputs[it.skuId] ?? String(it.quantity);
                   const valid = isValidRowQty(it.skuId, rawVal);
-                  const doneCnt = printedCounts[it.skuId] ?? 0;
-                  const rowPendingReceipt = (attemptedJobsRef.current.get(it.skuId)?.length ?? 0) > 0;
                   return (
                     <tr key={`${it.skuId}-${idx}`} className={idx === selectedIdx ? 'selected' : ''} onClick={() => setSelectedIdx(idx)}>
                       <td><div className="lp-code">{it.productCode}</div><div className="lp-muted">{it.productName}</div></td>
                       <td>{it.colorName} / {it.fitName}</td><td><strong>{it.sizeName}</strong></td>
                       <td>{formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName)}</td>
                       {isPrice ? <td className="lp-mono">{it.mainBarcode}</td> : <td>{it.template.careWidth || '—'}</td>}
-                      <td className="num" onClick={e => e.stopPropagation()}>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          aria-label={`${it.productCode} ${it.colorName} ${it.sizeName} 张数`}
-                          className={`lp-qty-input ${valid && Number(rawVal.trim()) > 0 ? 'has-qty' : ''}`}
-                          style={{ width: 56, height: 26, ...(!valid ? { borderColor: '#f53f3f', color: '#cb2634' } : {}) }}
-                          disabled={qtyEditLocked || rowPendingReceipt}
-                          value={rawVal}
-                          title={rowPendingReceipt ? '该规格存在待核对的打印回执，请先重试或刷新核对' : doneCnt > 0 ? `已出纸 ${doneCnt} 张，张数不能小于 ${doneCnt}` : '修改张数将同步回主页面'}
-                          onChange={e => handleRowQtyInput(it.skuId, e.target.value)}
-                        />
+                      <td className="num" onClick={e => { if (onQuantityChange) e.stopPropagation(); }}>
+                        {onQuantityChange ? (
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            aria-label={`${it.productCode} ${it.colorName} ${it.sizeName} 张数`}
+                            className={`lp-qty-input ${valid && Number(rawVal.trim()) > 0 ? 'has-qty' : ''}`}
+                            style={{ width: 56, height: 26, ...(!valid ? { borderColor: '#f53f3f', color: '#cb2634' } : {}) }}
+                            disabled={!canEditQty}
+                            value={rawVal}
+                            title={hasAnyPrintProgress ? '本批已开始出标，张数已锁定以防重打' : '修改张数将同步回主页面'}
+                            onChange={e => handleRowQtyInput(it.skuId, e.target.value)}
+                          />
+                        ) : (
+                          <strong>{it.quantity}</strong>
+                        )}
                       </td>
                     </tr>
                   );
