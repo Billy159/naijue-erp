@@ -42,31 +42,13 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const [qtyMap, setQtyMap] = useState<Record<string, string>>({});
   const [printBatch, setPrintBatch] = useState<{ res: LabelPrintBatchResult; items: readonly { skuId: string; quantity: number }[] } | null>(null), [resolvingBatch, setResolvingBatch] = useState(false);
 
-  // 二级详情页：价格牌 & 洗水唛并列 + 本款号型
-  const [detailPriceWs, setDetailPriceWs] = useState<LabelProductWorkspace | null>(null);
-  const [detailCareWs, setDetailCareWs] = useState<LabelProductWorkspace | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailCareWidth, setDetailCareWidth] = useState('');
-  const [detailFitId, setDetailFitId] = useState('');
-  const [detailDraft, setDetailDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({});
-  const [savingDetail, setSavingDetail] = useState(false);
-  const [uploadingKind, setUploadingKind] = useState<LabelKind | null>(null);
-  const priceFileRef = useRef<HTMLInputElement | null>(null), careFileRef = useRef<HTMLInputElement | null>(null);
-
-  // 批量导入弹窗
-  const [batchModalOpen, setBatchModalOpen] = useState(false);
-  const [batchKind, setBatchKind] = useState<LabelKind>('PRICE_TAG');
-  const [batchCareWidth, setBatchCareWidth] = useState('');
-  const [batchProgress, setBatchProgress] = useState<string | null>(null);
-  const batchFileRef = useRef<HTMLInputElement | null>(null);
-
-  // BarTender 编辑会话
+  const [detailPriceWs, setDetailPriceWs] = useState<LabelProductWorkspace | null>(null), [detailCareWs, setDetailCareWs] = useState<LabelProductWorkspace | null>(null), [detailLoading, setDetailLoading] = useState(false), [detailCareWidth, setDetailCareWidth] = useState(''), [detailFitId, setDetailFitId] = useState('');
+  const [detailDraft, setDetailDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingDetail, setSavingDetail] = useState(false), [uploadingKind, setUploadingKind] = useState<LabelKind | null>(null);
+  const priceFileRef = useRef<HTMLInputElement | null>(null), careFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null);
+  const [batchModalOpen, setBatchModalOpen] = useState(false), [batchKind, setBatchKind] = useState<LabelKind>('PRICE_TAG'), [batchCareWidth, setBatchCareWidth] = useState(''), [batchProgress, setBatchProgress] = useState<string | null>(null);
   const [editSession, setEditSession] = useState<{ editId: string; productId: string; labelKind: LabelKind; fileName: string; initialTemplateId: string; initialSha256: string; initialVersion: number; changed: boolean; bytesBase64?: string } | null>(null), [syncingEdit, setSyncingEdit] = useState(false);
-
-  // 尺码组默认号型
   const [defaultGroups, setDefaultGroups] = useState<readonly LabelSizeDefaultGroup[]>([]), [defaultsLoading, setDefaultsLoading] = useState(false), [activeGroupId, setActiveGroupId] = useState(''), [activeFitId, setActiveFitId] = useState(''), [activeScope, setActiveScope] = useState<GarmentScope>('ALL');
   const [defaultDraft, setDefaultDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingDefaults, setSavingDefaults] = useState(false);
-
   const wsSeqRef = useRef(0), detailSeqRef = useRef(0), resolveSeqRef = useRef(0), prevProductIdRef = useRef<string | null>(null);
   const labelKindRef = useRef<LabelKind>(labelKind); labelKindRef.current = labelKind;
   const selectedProductIdRef = useRef<string | null>(selectedProductId); selectedProductIdRef.current = selectedProductId;
@@ -165,22 +147,13 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     }
   };
 
-  const openProductDetail = () => {
-    if (!selectedProductId) return;
-    setView('detail');
-    void loadProductDetail(selectedProductId, undefined, false, true);
-  };
-
+  const openProductDetail = () => { if (!selectedProductId) return; setView('detail'); void loadProductDetail(selectedProductId, undefined, false, true); };
   const switchDetailFit = (fitId: string) => {
     setDetailFitId(fitId);
-    const src = detailPriceWs ?? detailCareWs;
-    const draft: Record<string, { offlineModel: string; offlineSpec: string }> = {};
-    for (const item of src?.fitSizeMappings.find(f => f.fitId === fitId)?.items ?? []) {
-      draft[item.sizeId] = { offlineModel: item.overrideModel, offlineSpec: item.overrideSpec };
-    }
+    const src = detailPriceWs ?? detailCareWs, draft: Record<string, { offlineModel: string; offlineSpec: string }> = {};
+    for (const item of src?.fitSizeMappings.find(f => f.fitId === fitId)?.items ?? []) draft[item.sizeId] = { offlineModel: item.overrideModel, offlineSpec: item.overrideSpec };
     setDetailDraft(draft);
   };
-
   const loadDefaultMappings = async () => {
     setDefaultsLoading(true);
     try {
@@ -190,7 +163,6 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     finally { setDefaultsLoading(false); }
   };
   useEffect(() => { if (view === 'defaults') void loadDefaultMappings(); }, [view]);
-
   const activeGroup = useMemo(() => defaultGroups.find(g => g.sizeGroupId === activeGroupId) ?? null, [defaultGroups, activeGroupId]);
   useEffect(() => {
     if (!activeGroup) return;
@@ -201,7 +173,6 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     }
     setDefaultDraft(draft);
   }, [activeGroup, activeFitId, activeScope]);
-
   useEffect(() => {
     if (!editSession || editSession.changed) return;
     const currentEditId = editSession.editId;
@@ -211,69 +182,41 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     }, 2500);
     return () => window.clearInterval(timer);
   }, [editSession]);
-
   const isValidQtyText = (v: string) => { const t = v.trim(); return t === '' || (/^[0-9]+$/.test(t) && Number(t) <= 1_000_000); };
   const activeSkuSet = useMemo(() => {
-    const s = new Set<string>();
-    const visibleSizeIds = new Set((workspace?.sizes ?? []).map(sz => sz.sizeId));
-    for (const row of workspace?.rows ?? []) {
-      for (const c of row.cells) {
-        if (!visibleSizeIds.has(c.sizeId)) continue;
-        if (labelKind === 'PRICE_TAG' && !c.mainBarcode) continue;
-        s.add(c.skuId);
-      }
-    }
+    const s = new Set<string>(), visibleSizeIds = new Set((workspace?.sizes ?? []).map(sz => sz.sizeId));
+    for (const row of workspace?.rows ?? []) for (const c of row.cells) if (visibleSizeIds.has(c.sizeId) && (labelKind !== 'PRICE_TAG' || c.mainBarcode)) s.add(c.skuId);
     return s;
   }, [workspace, labelKind]);
   const hasInvalidQty = useMemo(() => Object.entries(qtyMap).some(([id, v]) => activeSkuSet.has(id) && !isValidQtyText(v)), [qtyMap, activeSkuSet]);
   const totalSelectedQty = useMemo(() => Object.entries(qtyMap).reduce((s, [id, v]) => {
     if (!activeSkuSet.has(id)) return s;
-    const t = v.trim(); if (!/^[0-9]+$/.test(t)) return s;
-    const n = Number(t); return Number.isSafeInteger(n) && n > 0 && n <= 1_000_000 ? s + n : s;
+    const t = v.trim(), n = /^[0-9]+$/.test(t) ? Number(t) : 0; return Number.isSafeInteger(n) && n > 0 && n <= 1_000_000 ? s + n : s;
   }, 0), [qtyMap, activeSkuSet]);
   const selectedSkuCount = useMemo(() => Object.entries(qtyMap).filter(([id, v]) => {
     if (!activeSkuSet.has(id)) return false;
-    const t = v.trim(); if (!/^[0-9]+$/.test(t)) return false;
-    const n = Number(t); return Number.isSafeInteger(n) && n > 0 && n <= 1_000_000;
+    const t = v.trim(), n = /^[0-9]+$/.test(t) ? Number(t) : 0; return Number.isSafeInteger(n) && n > 0 && n <= 1_000_000;
   }).length, [qtyMap, activeSkuSet]);
-  const exceedsBatchLimit = selectedSkuCount > MAX_PRINT_BATCH_SKUS;
-  const bridgeReady = bridge.connected && (bridge.version ?? 0) >= 9 && bridge.bartenderReady === true;
-
+  const exceedsBatchLimit = selectedSkuCount > MAX_PRINT_BATCH_SKUS, bridgeReady = bridge.connected && (bridge.version ?? 0) >= 9 && bridge.bartenderReady === true;
   const handleBumpAllPlus2 = () => {
     if (!workspace) return;
-    if (activeSkuSet.size > MAX_PRINT_BATCH_SKUS) {
-      notify(`该商品可打印规格（${activeSkuSet.size} 个）超过单次打印上限 ${MAX_PRINT_BATCH_SKUS} 个，请分批填写`);
-      return;
-    }
+    if (activeSkuSet.size > MAX_PRINT_BATCH_SKUS) { notify(`该商品可打印规格（${activeSkuSet.size} 个）超过单次打印上限 ${MAX_PRINT_BATCH_SKUS} 个，请分批填写`); return; }
     setQtyMap(prev => {
       const next = { ...prev };
-      for (const skuId of activeSkuSet) {
-        const cur = (prev[skuId] ?? '').trim();
-        const base = /^[0-9]+$/.test(cur) ? Number(cur) : 0;
-        next[skuId] = String(Math.min(1_000_000, base + 2));
-      }
+      for (const skuId of activeSkuSet) { const cur = (prev[skuId] ?? '').trim(); next[skuId] = String(Math.min(1_000_000, (/^[0-9]+$/.test(cur) ? Number(cur) : 0) + 2)); }
       return next;
     });
   };
-
   const handleResolveAndOpenModal = async (items: readonly { skuId: string; quantity: number }[]) => {
     if (items.length === 0) { notify('请先填写至少一个尺码的打印张数'); return; }
-    const seq = ++resolveSeqRef.current;
-    const reqProductId = selectedProductIdRef.current;
-    const reqKind = labelKindRef.current;
+    const seq = ++resolveSeqRef.current, reqProductId = selectedProductIdRef.current, reqKind = labelKindRef.current;
     setResolvingBatch(true); setWsError(null);
     try {
       const res = await api.resolvePrintBatch({ labelKind: reqKind, items });
-      if (resolveSeqRef.current === seq && selectedProductIdRef.current === reqProductId && labelKindRef.current === reqKind) {
-        setPrintBatch({ res, items });
-      }
-    }
-    catch (err) {
-      if (resolveSeqRef.current === seq && selectedProductIdRef.current === reqProductId && labelKindRef.current === reqKind) {
-        setWsError(err instanceof Error ? err.message : '准备打印数据失败');
-      }
-    }
-    finally { if (resolveSeqRef.current === seq) setResolvingBatch(false); }
+      if (resolveSeqRef.current === seq && selectedProductIdRef.current === reqProductId && labelKindRef.current === reqKind) setPrintBatch({ res, items });
+    } catch (err) {
+      if (resolveSeqRef.current === seq && selectedProductIdRef.current === reqProductId && labelKindRef.current === reqKind) setWsError(err instanceof Error ? err.message : '准备打印数据失败');
+    } finally { if (resolveSeqRef.current === seq) setResolvingBatch(false); }
   };
 
   const handleOpenTemplateInBarTender = async (productId: string, kind: LabelKind, template: NonNullable<LabelProductWorkspace['template']>) => {
@@ -500,37 +443,25 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
             <div className="lp-query-field">
               <label className="lp-query-label" htmlFor="lp-product-search">商品</label>
               <div className="lp-search-wrap">
-                <input
-                  id="lp-product-search"
-                  type="text"
-                  className="lp-search-input"
-                  placeholder="搜索货号、尾号或商品名称（如 5351 / 休闲西服）"
-                  value={searchText}
-                  onFocus={() => setSearchOpen(true)}
-                  onBlur={() => window.setTimeout(() => setSearchOpen(false), 180)}
-                  onChange={e => { setSearchText(e.target.value); setSearchOpen(true); }}
-                />
+                <input id="lp-product-search" type="text" className="lp-search-input" placeholder="搜索货号、尾号或商品名称（如 5351 / 休闲西服）" value={searchText} onFocus={() => setSearchOpen(true)} onBlur={() => window.setTimeout(() => setSearchOpen(false), 180)} onChange={e => { setSearchText(e.target.value); setSearchOpen(true); }} />
                 {searchOpen && (
                   <div className="lp-pop lp-dropdown">
                     <div className="lp-dropdown-head">{searchText.trim() ? '搜索结果' : recentProducts.length > 0 ? '最近打印' : '商品列表'}</div>
                     {!searchText.trim() && recentProducts.length > 0 && recentProducts.map(item => (
                       <div key={`recent-${item.productId}`} className="lp-dropdown-item" onMouseDown={e => { e.preventDefault(); setSelectedProductId(item.productId); setSearchText(`${item.productCode} ${item.productName}`); setSearchOpen(false); }}>
-                        <div><span className="lp-code">{item.productCode}</span> <span>{item.productName}</span>{item.categoryName && <span className="lp-muted"> · {item.categoryName}</span>}</div>
-                        <span className="lp-muted">最近</span>
+                        <div><span className="lp-code">{item.productCode}</span> <span>{item.productName}</span>{item.categoryName && <span className="lp-muted"> · {item.categoryName}</span>}</div><span className="lp-muted">最近</span>
                       </div>
                     ))}
-                    {(searchText.trim() || recentProducts.length === 0) && (
-                      <>
-                        {searching && <div className="lp-dropdown-item lp-muted">搜索中…</div>}
-                        {!searching && searchResults.length === 0 && <div className="lp-dropdown-item lp-muted">未找到匹配商品</div>}
-                        {!searching && searchResults.map(item => (
-                          <div key={item.productId} className="lp-dropdown-item" onMouseDown={e => { e.preventDefault(); setSelectedProductId(item.productId); setSearchText(`${item.productCode} ${item.productName}`); setSearchOpen(false); }}>
-                            <div><span className="lp-code">{item.productCode}</span> <span>{item.productName}</span>{item.categoryName && <span className="lp-muted"> · {item.categoryName}</span>}</div>
-                            <span className={`lp-badge ${item.template ? 'lp-badge-ok' : 'lp-badge-warn'}`}>{item.template ? `已传 v${item.template.version}` : '未传'}</span>
-                          </div>
-                        ))}
-                      </>
-                    )}
+                    {(searchText.trim() || recentProducts.length === 0) && (<>
+                      {searching && <div className="lp-dropdown-item lp-muted">搜索中…</div>}
+                      {!searching && searchResults.length === 0 && <div className="lp-dropdown-item lp-muted">未找到匹配商品</div>}
+                      {!searching && searchResults.map(item => (
+                        <div key={item.productId} className="lp-dropdown-item" onMouseDown={e => { e.preventDefault(); setSelectedProductId(item.productId); setSearchText(`${item.productCode} ${item.productName}`); setSearchOpen(false); }}>
+                          <div><span className="lp-code">{item.productCode}</span> <span>{item.productName}</span>{item.categoryName && <span className="lp-muted"> · {item.categoryName}</span>}</div>
+                          <span className={`lp-badge ${item.template ? 'lp-badge-ok' : 'lp-badge-warn'}`}>{item.template ? `已传 v${item.template.version}` : '未传'}</span>
+                        </div>
+                      ))}
+                    </>)}
                   </div>
                 )}
               </div>
@@ -615,20 +546,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                             return (
                               <td key={sz.sizeId}>
                                 <div className="lp-cell-box">
-                                  {missingBc ? (
-                                    <input type="text" className="lp-qty-input" value="无条码" disabled title="该尺码缺少主条码，无法打印价格牌；切至洗水唛可正常打印" />
-                                  ) : (
-                                    <input
-                                      type="text"
-                                      inputMode="numeric"
-                                      aria-label={`${row.colorName} ${row.fitName} ${sz.sizeName} 张数`}
-                                      className={`lp-qty-input ${valid && Number(val.trim()) > 0 ? 'has-qty' : ''}`}
-                                      style={!valid ? { borderColor: '#f53f3f', color: '#cb2634' } : undefined}
-                                      placeholder="0"
-                                      disabled={resolvingBatch}
-                                      value={val}
-                                      onChange={e => setQtyMap(prev => ({ ...prev, [cell.skuId]: e.target.value }))}
-                                    />
+                                  {missingBc ? <input type="text" className="lp-qty-input" value="无条码" disabled title="该尺码缺少主条码，无法打印价格牌；切至洗水唛可正常打印" /> : (
+                                    <input type="text" inputMode="numeric" aria-label={`${row.colorName} ${row.fitName} ${sz.sizeName} 张数`} className={`lp-qty-input ${valid && Number(val.trim()) > 0 ? 'has-qty' : ''}`} style={!valid ? { borderColor: '#f53f3f', color: '#cb2634' } : undefined} placeholder="0" disabled={resolvingBatch} value={val} onChange={e => setQtyMap(prev => ({ ...prev, [cell.skuId]: e.target.value }))} />
                                   )}
                                   <span className="lp-cell-model" title={sizeText}>{sizeText}</span>
                                 </div>
@@ -642,7 +561,6 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                   </tbody>
                 </table>
               </div>
-
               <div className="lp-foot">
                 <div className="lp-foot-left">
                   <span className="lp-total">合计：<strong>{totalSelectedQty}</strong> 张</span>
@@ -651,21 +569,10 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                   {hasInvalidQty && <span style={{ color: '#cb2634', fontSize: 12 }}>存在无效或超限数量（需为 0~1,000,000 整数）</span>}
                   {exceedsBatchLimit && <span style={{ color: '#cb2634', fontSize: 12 }}>单次最多打印 {MAX_PRINT_BATCH_SKUS} 个规格（当前 {selectedSkuCount} 个），请分批填数</span>}
                 </div>
-                <button
-                  type="button"
-                  className="btn primary"
-                  disabled={hasInvalidQty || exceedsBatchLimit || totalSelectedQty === 0 || !activeTemplate || resolvingBatch}
-                  onClick={() => {
-                    if (hasInvalidQty) { setWsError('存在无效或超限打印张数，请修正后再打印'); return; }
-                    const items = Object.entries(qtyMap)
-                      .filter(([skuId]) => activeSkuSet.has(skuId))
-                      .map(([skuId, raw]) => ({ skuId, quantity: Number(raw.trim()) }))
-                      .filter(it => Number.isSafeInteger(it.quantity) && it.quantity > 0);
-                    void handleResolveAndOpenModal(items);
-                  }}
-                >
-                  {resolvingBatch ? '准备中…' : '打印预览'}
-                </button>
+                <button type="button" className="btn primary" disabled={hasInvalidQty || exceedsBatchLimit || totalSelectedQty === 0 || !activeTemplate || resolvingBatch} onClick={() => {
+                  if (hasInvalidQty) { setWsError('存在无效或超限打印张数，请修正后再打印'); return; }
+                  void handleResolveAndOpenModal(Object.entries(qtyMap).filter(([skuId]) => activeSkuSet.has(skuId)).map(([skuId, raw]) => ({ skuId, quantity: Number(raw.trim()) })).filter(it => Number.isSafeInteger(it.quantity) && it.quantity > 0));
+                }}>{resolvingBatch ? '准备中…' : '打印预览'}</button>
               </div>
             </>
           )}
@@ -889,19 +796,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
         </div>
       )}
 
-      {printBatch && (
-        <LabelPrintModal
-          api={api}
-          batch={printBatch.res}
-          requestedItems={printBatch.items}
-          canManageTemplates={p.canManageTemplates}
-          {...(p.onPrintingChange ? { onPrintingChange: p.onPrintingChange } : {})}
-          onClose={() => setPrintBatch(null)}
-          onPrinted={cnt => notify(`已发送 ${cnt} 张标签到打印机`)}
-          onQuantityChange={(skuId, qty) => setQtyMap(prev => ({ ...prev, [skuId]: qty > 0 ? String(qty) : '' }))}
-          onTemplateSynced={() => { if (selectedProductId) void loadWorkspace(selectedProductId, labelKind, false); }}
-        />
-      )}
+      {printBatch && <LabelPrintModal api={api} batch={printBatch.res} requestedItems={printBatch.items} canManageTemplates={p.canManageTemplates} {...(p.onPrintingChange ? { onPrintingChange: p.onPrintingChange } : {})} onClose={() => setPrintBatch(null)} onPrinted={cnt => notify(`已发送 ${cnt} 张标签到打印机`)} onQuantityChange={(skuId, qty) => setQtyMap(prev => ({ ...prev, [skuId]: qty > 0 ? String(qty) : '' }))} onTemplateSynced={() => { if (selectedProductId) void loadWorkspace(selectedProductId, labelKind, false); }} />}
     </div>
   );
 }
