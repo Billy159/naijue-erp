@@ -787,8 +787,14 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         [src.hallId, pageProductIds, days],
       );
 
-      // 由于 FULL OUTER JOIN 可能在 rh 未匹配时缺失 hall_name，直接改为显式 CROSS/UNION 更安全
-      const byP = new Map<string, (DispatchTopStoreDto & { readonly _knownStock: number; readonly _avgRat: Rational | null })[]>();
+      type TopStoreCandidate = DispatchTopStoreDto & {
+        readonly _knownStock: number;
+        readonly _rawSold: unknown;
+        readonly _rawStock: unknown;
+        readonly _rawKnownStock: unknown;
+        readonly _avgRat: Rational | null;
+      };
+      const byP = new Map<string, TopStoreCandidate[]>();
       for (const r of detailRes.rows) {
         if (!r.hall_id || !r.hall_name) continue;
         const pid = String(r.product_id);
@@ -804,16 +810,28 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           ...(stock === null && knownStock > 0 ? { knownStock } : {}),
           avgPrice: nullableNum(r.avg_price),
           _knownStock: knownStock,
+          _rawSold: r.sold,
+          _rawStock: r.stock,
+          _rawKnownStock: r.known_stock,
           _avgRat: makeAvgRational(r.net_amt_exact, r.sold),
         });
       }
 
+      const cmpStockAsc = (a: unknown, b: unknown): number => {
+        const aNull = a === null || a === undefined || a === "";
+        const bNull = b === null || b === undefined || b === "";
+        if (aNull && bNull) return 0;
+        if (aNull) return 1;
+        if (bNull) return -1;
+        return compareDecimalDesc(b, a);
+      };
+
       for (const pid of pageProductIds) {
         const list = byP.get(pid) ?? [];
-        const strip = ({ _knownStock: _, _avgRat: __, ...dto }: DispatchTopStoreDto & { readonly _knownStock: number; readonly _avgRat: Rational | null }): DispatchTopStoreDto => dto;
-        const topSold = [...list].filter(s => s.sold > 0).sort((a, b) => b.sold - a.sold || (a.stock ?? Number.MAX_SAFE_INTEGER) - (b.stock ?? Number.MAX_SAFE_INTEGER)).slice(0, 2).map(strip);
-        const topPrice = [...list].filter(s => s.sold >= 2 && s._avgRat !== null).sort((a, b) => compareRationalDesc(a._avgRat, b._avgRat) || b.sold - a.sold).slice(0, 2).map(strip);
-        const topPress = [...list].filter(s => s._knownStock > 0).sort((a, b) => b._knownStock - a._knownStock || a.sold - b.sold).slice(0, 2).map(strip);
+        const strip = ({ _knownStock: _1, _rawSold: _2, _rawStock: _3, _rawKnownStock: _4, _avgRat: _5, ...dto }: TopStoreCandidate): DispatchTopStoreDto => dto;
+        const topSold = [...list].filter(s => s.sold > 0).sort((a, b) => compareDecimalDesc(a._rawSold, b._rawSold) || cmpStockAsc(a._rawStock, b._rawStock)).slice(0, 2).map(strip);
+        const topPrice = [...list].filter(s => s.sold >= 2 && s._avgRat !== null).sort((a, b) => compareRationalDesc(a._avgRat, b._avgRat) || compareDecimalDesc(a._rawSold, b._rawSold)).slice(0, 2).map(strip);
+        const topPress = [...list].filter(s => s._knownStock > 0).sort((a, b) => compareDecimalDesc(a._rawKnownStock, b._rawKnownStock) || compareDecimalDesc(b._rawSold, a._rawSold)).slice(0, 2).map(strip);
         const hasUnknownStoreStock = unknownStoreByPid.has(pid) || list.some(s => s.stock === null);
         topByProduct.set(pid, { topSold, topPrice, topPress, hasUnknownStoreStock });
       }
@@ -824,7 +842,18 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       const top = topByProduct.get(pid);
       const avgP = nullableNum(r.avg_price);
       const stAvgP = nullableNum(r.store_avg_price);
-      const priceDiff = nullableNum(r.raw_price_diff);
+      const stAvgRat = makeAvgRational(r.store_net_amt_exact, r.store_sold);
+      const allAvgRat = makeAvgRational(r.net_amt_exact, r.sold);
+      const diffRat = stAvgRat && allAvgRat ? subRational(stAvgRat, allAvgRat) : null;
+      const rawDiff = nullableNum(r.raw_price_diff);
+      const priceDiff = diffRat !== null && rawDiff !== null
+        ? (() => {
+            const absNum = diffRat.num < 0n ? -diffRat.num : diffRat.num;
+            // 用精确有理数分子分母判定是否达到 ±¥15 阈值，防止 15 - ε 转 Number 时误进位成 15
+            if (absNum < 15n * diffRat.den) return 0;
+            return rawDiff;
+          })()
+        : null;
       return {
         productId: pid,
         productCode: String(r.product_code),
