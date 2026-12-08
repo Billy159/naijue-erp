@@ -434,6 +434,104 @@ def match_max_bipartite(doc_ids: list[str], adj: dict[str, list[str]]) -> dict[s
     return {doc_id: cand_id for cand_id, doc_id in match_to_doc.items()}
 
 
+MIRROR_TS_WINDOW_DAYS = 10.0 / 86400.0  # 10 seconds in Excel serial days (parse_excel_ts unit)
+
+
+def find_infeasible_cap_item(
+    cap_items: list[tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]]]],
+    cap_remaining: dict[str, Decimal],
+) -> tuple[dict[str, Any], str, Decimal, Decimal, list[dict[str, Any]], Decimal] | None:
+    """Verify via exact Edmonds-Karp max-flow whether all items fit within source-doc remaining capacities."""
+    if not cap_items:
+        return None
+    items = sorted(cap_items, key=lambda x: x[0]["num"])
+    all_decs: list[Decimal] = [item[3] for item in items] + list(cap_remaining.values())
+    scale_exp = max(
+        (
+            -d.as_tuple().exponent
+            for d in all_decs
+            if isinstance(d.as_tuple().exponent, int) and d.as_tuple().exponent < 0
+        ),
+        default=2,
+    )
+    factor = Decimal(10) ** max(scale_exp, 2)
+
+    def to_units(d: Decimal) -> int:
+        return int((d * factor).to_integral_value())
+
+    cand_ids = sorted(cap_remaining.keys())
+    cand_idx = {cid: i for i, cid in enumerate(cand_ids)}
+    m = len(items)
+    k = len(cand_ids)
+    source = 0
+    sink = m + k + 1
+    adj: list[list[list[int]]] = [[] for _ in range(sink + 1)]
+
+    def add_edge(u: int, v: int, cap: int) -> list[int]:
+        fwd = [v, cap, len(adj[v])]
+        rev = [u, 0, len(adj[u])]
+        adj[u].append(fwd)
+        adj[v].append(rev)
+        return fwd
+
+    doc_edges: list[list[int]] = []
+    total_need = 0
+    for i, (_doc, _ref_label, _dir_amt, need_amt, matched_cands) in enumerate(items):
+        need_u = to_units(need_amt)
+        total_need += need_u
+        doc_node = 1 + i
+        doc_edges.append(add_edge(source, doc_node, need_u))
+        for cand in matched_cands:
+            c_u = to_units(cap_remaining[cand["id"]])
+            if c_u > 0:
+                add_edge(doc_node, 1 + m + cand_idx[cand["id"]], min(need_u, c_u))
+    for cid, idx in cand_idx.items():
+        c_u = to_units(cap_remaining[cid])
+        if c_u > 0:
+            add_edge(1 + m + idx, sink, c_u)
+
+    flow = 0
+    while flow < total_need:
+        parent_node = [-1] * (sink + 1)
+        parent_edge = [-1] * (sink + 1)
+        parent_node[source] = source
+        q: deque[int] = deque([source])
+        while q and parent_node[sink] < 0:
+            u = q.popleft()
+            for ei, (v, cap, _rev) in enumerate(adj[u]):
+                if cap > 0 and parent_node[v] < 0:
+                    parent_node[v] = u
+                    parent_edge[v] = ei
+                    q.append(v)
+        if parent_node[sink] < 0:
+            break
+        push = total_need - flow
+        v = sink
+        while v != source:
+            u = parent_node[v]
+            cap = adj[u][parent_edge[v]][1]
+            if cap < push:
+                push = cap
+            v = u
+        v = sink
+        while v != source:
+            u = parent_node[v]
+            e = adj[u][parent_edge[v]]
+            e[1] -= push
+            adj[v][e[2]][1] += push
+            v = u
+        flow += push
+
+    if flow == total_need:
+        return None
+    for i, item in enumerate(items):
+        if doc_edges[i][1] > 0:
+            avail = sum((cap_remaining[c["id"]] for c in item[4]), Decimal("0.00"))
+            return (*item, avail)
+    avail = sum((cap_remaining[c["id"]] for c in items[0][4]), Decimal("0.00"))
+    return (*items[0], avail)
+
+
 class FinanceImporter:
     def __init__(self, conn: psycopg.Connection, data_dir: Path, opening_dir: Path | None, include_outlier: bool):
         self.conn = conn
@@ -2008,7 +2106,7 @@ class FinanceImporter:
             if (
                 cand["created_ts"] is not None
                 and doc["created_ts"] is not None
-                and -0.0001 <= (doc["created_ts"] - cand["created_ts"]) <= 10.0
+                and -0.0001 <= (doc["created_ts"] - cand["created_ts"]) <= MIRROR_TS_WINDOW_DAYS
             ):
                 return True
             if is_pass1 and abs(c_cash) + pay_cand_ref_totals.get(cand["id"], Decimal("0.00")) > abs(c_tot):
@@ -2133,20 +2231,13 @@ class FinanceImporter:
                         pay_cap_remaining[cid] = Decimal("0.00")
             ref_label = ",".join(rn for _, rn in doc["explicit_refs"])
             pay_cap_items.append((doc, ref_label, dir_amt, need_amt, matched_cands))
-        for doc, ref_num, dir_amt, need_amt, matched_cands in sorted(pay_cap_items, key=lambda x: (len(x[4]), x[0]["num"])):
-            need = need_amt
-            avail = sum((pay_cap_remaining[c["id"]] for c in matched_cands), Decimal("0.00"))
-            if need > avail:
-                c0 = matched_cands[0]
-                raise ValueError(
-                    f"付款单 {doc['num']} (冲抵 {need_amt}, 方向 {dir_amt}) 明确引用了当日同往来方已存在现结 ({c0['cash_total']}) 的源单 {ref_num} (总额 {c0['doc_total']})，累计付款超出源单剩余可付额度 ({avail})，疑似源单现结页残缺或镜像冲突，拒绝入账以防重复付款"
-                )
-            for cand in sorted(matched_cands, key=lambda c: (-pay_cap_remaining[c["id"]], c["id"])):
-                if need <= 0:
-                    break
-                take = min(pay_cap_remaining[cand["id"]], need)
-                pay_cap_remaining[cand["id"]] -= take
-                need -= take
+        infeasible_pay = find_infeasible_cap_item(pay_cap_items, pay_cap_remaining)
+        if infeasible_pay is not None:
+            doc, ref_num, dir_amt, need_amt, matched_cands, avail = infeasible_pay
+            c0 = matched_cands[0]
+            raise ValueError(
+                f"付款单 {doc['num']} (冲抵 {need_amt}, 方向 {dir_amt}) 明确引用了当日同往来方已存在现结 ({c0['cash_total']}) 的源单 {ref_num} (总额 {c0['doc_total']})，累计付款超出源单剩余可付额度 ({avail})，疑似源单现结页残缺或镜像冲突，拒绝入账以防重复付款"
+            )
 
         for doc in parsed_docs:
             num, src_key, head, bdate, party, settlements, disc_raw = (
@@ -2406,7 +2497,7 @@ class FinanceImporter:
             if (
                 cand["created_ts"] is not None
                 and doc["created_ts"] is not None
-                and -0.0001 <= (doc["created_ts"] - cand["created_ts"]) <= 10.0
+                and -0.0001 <= (doc["created_ts"] - cand["created_ts"]) <= MIRROR_TS_WINDOW_DAYS
             ):
                 return True
             if is_pass1 and abs(c_cash) + rcpt_cand_ref_totals.get(cand["id"], Decimal("0.00")) > abs(c_tot):
@@ -2512,20 +2603,13 @@ class FinanceImporter:
                         rcpt_cap_remaining[cid] = Decimal("0.00")
             ref_label = ",".join(rn for _, rn in doc["explicit_refs"])
             rcpt_cap_items.append((doc, ref_label, dir_amt, need_amt, matched_cands))
-        for doc, ref_num, dir_amt, need_amt, matched_cands in sorted(rcpt_cap_items, key=lambda x: (len(x[4]), x[0]["num"])):
-            need = need_amt
-            avail = sum((rcpt_cap_remaining[c["id"]] for c in matched_cands), Decimal("0.00"))
-            if need > avail:
-                c0 = matched_cands[0]
-                raise ValueError(
-                    f"收款单 {doc['num']} (冲抵 {need_amt}, 方向 {dir_amt}) 明确引用了当日同客户已存在现结 ({c0['cash_total']}) 的销货单 {ref_num} (应结 {c0['doc_total']})，累计收款超出销货剩余可收额度 ({avail})，疑似现结数据残缺或镜像冲突，拒绝入账以防重复收款"
-                )
-            for cand in sorted(matched_cands, key=lambda c: (-rcpt_cap_remaining[c["id"]], c["id"])):
-                if need <= 0:
-                    break
-                take = min(rcpt_cap_remaining[cand["id"]], need)
-                rcpt_cap_remaining[cand["id"]] -= take
-                need -= take
+        infeasible_rcpt = find_infeasible_cap_item(rcpt_cap_items, rcpt_cap_remaining)
+        if infeasible_rcpt is not None:
+            doc, ref_num, dir_amt, need_amt, matched_cands, avail = infeasible_rcpt
+            c0 = matched_cands[0]
+            raise ValueError(
+                f"收款单 {doc['num']} (冲抵 {need_amt}, 方向 {dir_amt}) 明确引用了当日同客户已存在现结 ({c0['cash_total']}) 的销货单 {ref_num} (应结 {c0['doc_total']})，累计收款超出销货剩余可收额度 ({avail})，疑似现结数据残缺或镜像冲突，拒绝入账以防重复收款"
+            )
 
         for doc in parsed_docs:
             num, src_key, head, bdate, party, settlements, disc_raw, sk_note = (
