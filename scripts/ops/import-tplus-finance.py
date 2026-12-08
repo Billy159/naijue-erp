@@ -1030,11 +1030,12 @@ class FinanceImporter:
             row = cur.fetchone()
             if row:
                 cid = str(row[0])
+                preserve_expense_opt_out = kind == "EXPENSE" and include_in_profit is True
                 cur.execute(
                     """UPDATE naijue_erp.finance_category
                        SET name = %s,
                            stat_group = %s,
-                           include_in_profit = %s,
+                           include_in_profit = CASE WHEN %s THEN include_in_profit ELSE %s END,
                            description = COALESCE(%s, description),
                            enabled = %s,
                            version = version + 1
@@ -1042,13 +1043,13 @@ class FinanceImporter:
                          AND (
                            name IS DISTINCT FROM %s
                            OR stat_group IS DISTINCT FROM %s
-                           OR include_in_profit IS DISTINCT FROM %s
+                           OR (NOT %s AND include_in_profit IS DISTINCT FROM %s)
                            OR description IS DISTINCT FROM COALESCE(%s, description)
                            OR enabled IS DISTINCT FROM %s
                          )""",
                     (
-                        name, stat_group, include_in_profit, description, enabled, cid,
-                        name, stat_group, include_in_profit, description, enabled,
+                        name, stat_group, preserve_expense_opt_out, include_in_profit, description, enabled, cid,
+                        name, stat_group, preserve_expense_opt_out, include_in_profit, description, enabled,
                     ),
                 )
             else:

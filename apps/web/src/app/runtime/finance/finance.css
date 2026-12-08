@@ -149,6 +149,11 @@
 .fin-ghost-btn { border: none !important; background: transparent !important; color: var(--ca-ink-2, #4f596b) !important; padding: 0 8px !important; font-weight: 400 !important; }
 .fin-ghost-btn:hover { color: var(--ca-primary-ink, #0d5dce) !important; }
 .fin-check-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ca-ink-2, #4f596b); cursor: pointer; height: 32px; white-space: nowrap; }
+.fin-scope-inline { display: flex; align-items: center; gap: 8px; }
+.fin-scope-inline > .fin-fms-host { flex: 1 1 0; min-width: 0; }
+.fin-cell-badge { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 3px; font-size: 11px; font-weight: 500; vertical-align: 1px; }
+.fin-cell-badge.warn { background: #fff7e6; color: #b25c00; border: 1px solid #ffd591; }
+.fin-cell-badge.gray { background: var(--ca-surface-subtle, #f6f7f8); color: var(--ca-ink-3, #667085); border: 1px solid var(--ca-line, #e1e4e8); }
 
 @media (max-width: 1180px) {
   .fin-kpi-strip.cols-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }

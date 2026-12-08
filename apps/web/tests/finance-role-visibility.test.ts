@@ -53,7 +53,7 @@ test("finance UI guards: retry lock hygiene, role-gated purchase links, confirme
     const matches = editorBody.match(new RegExp(`${tag}[\\s\\S]*?\\/>`, "g")) ?? [];
     assert.ok(matches.length > 0, `Expected ${tag} inside editor`);
     for (const m of matches) {
-      assert.ok(m.includes("disabled={editorLocked}"), `Editor picker must pass disabled={editorLocked}: ${m}`);
+      assert.ok(m.includes("disabled={editorLocked"), `Editor picker must pass disabled={editorLocked}: ${m}`);
     }
   }
 

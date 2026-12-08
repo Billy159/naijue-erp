@@ -56,7 +56,7 @@ test("finance HTTP: enforces 401 unauthenticated, 403 for WAREHOUSE/SALESPERSON,
       return {
         rows: [],
         otherIncomeTotal: "0.00",
-        summary: { netSales: "0.00", refCost: "0.00", grossProfit: "0.00", grossMarginPct: null, operatingExpense: "0.00", otherIncomeTotal: "0.00", netProfit: "0.00", totalSalesLines: 0, pricedSalesLines: 0 },
+        summary: { netSales: "0.00", refCost: "0.00", grossProfit: "0.00", grossMarginPct: null, operatingExpense: "0.00", otherIncomeTotal: "0.00", netProfit: "0.00", netMarginPct: null, totalSalesLines: 0, pricedSalesLines: 0 },
         drilldown: null,
       };
     },

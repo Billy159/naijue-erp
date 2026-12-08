@@ -67,10 +67,10 @@ export function FinanceCategoriesSettingsPage(props: {
     setBusy(true); setError(null);
     try {
       if (editing) {
-        await client.executeCategoryCommand({ action: 'EDIT', requestKey: newRequestKey(), id: editing.id, expectedVersion: editing.version, name: name.trim(), statGroup: editing.kind === 'INCOME' ? 'INCOME_OTHER' : statGroup, includeInProfit: editing.kind === 'INCOME' ? includeInProfit : true, description: description.trim() || null, enabled: editing.enabled });
+        await client.executeCategoryCommand({ action: 'EDIT', requestKey: newRequestKey(), id: editing.id, expectedVersion: editing.version, name: name.trim(), statGroup: editing.kind === 'INCOME' ? 'INCOME_OTHER' : statGroup, includeInProfit, description: description.trim() || null, enabled: editing.enabled });
         notify('已保存修改');
       } else {
-        await client.executeCategoryCommand({ action: 'CREATE', requestKey: newRequestKey(), kind: tab, code: code.trim(), name: name.trim(), parentId: null, statGroup: tab === 'INCOME' ? 'INCOME_OTHER' : statGroup, includeInProfit: tab === 'INCOME' ? includeInProfit : true, description: description.trim() || null, enabled: true });
+        await client.executeCategoryCommand({ action: 'CREATE', requestKey: newRequestKey(), kind: tab, code: code.trim(), name: name.trim(), parentId: null, statGroup: tab === 'INCOME' ? 'INCOME_OTHER' : statGroup, includeInProfit, description: description.trim() || null, enabled: true });
         notify('已新增项目');
       }
       setModalOpen(false); await load();
@@ -123,7 +123,7 @@ export function FinanceCategoriesSettingsPage(props: {
                 {activeList.map(item => (
                   <tr key={item.id}>
                     <td className="fin-muted">{item.code}</td><td><strong>{item.name}</strong></td>
-                    <td>{tab === 'EXPENSE' ? STAT_GROUP_LABELS[item.statGroup] : item.includeInProfit ? <span className="fin-tag green">计入经营利润</span> : <span className="fin-tag gray">不计经营利润</span>}</td>
+                    <td>{tab === 'EXPENSE' ? <>{STAT_GROUP_LABELS[item.statGroup]}{!item.includeInProfit && <span className="fin-tag sm gray" style={{ marginLeft: 6 }}>不计利润</span>}</> : item.includeInProfit ? <span className="fin-tag green">计入经营利润</span> : <span className="fin-tag gray">不计经营利润</span>}</td>
                     <td><span className="fin-tag green">启用</span></td><td className="fin-muted fin-wrap">{item.description ?? '—'}</td>
                     <td className="fin-center"><button type="button" className="fin-link-btn" onClick={() => openEdit(item)}>编辑</button><button type="button" className="fin-link-btn" disabled={busy} onClick={() => void toggleEnabled(item)}>停用</button></td>
                   </tr>
@@ -149,11 +149,10 @@ export function FinanceCategoriesSettingsPage(props: {
                 <div className="fin-field"><label>项目编码<span className="fin-req">*</span></label><input className="fin-input is-white" value={code} disabled={!!editing} onChange={e => setCode(e.target.value)} placeholder="如 0316" /></div>
                 <div className="fin-field"><label>项目名称<span className="fin-req">*</span></label><input className="fin-input is-white" value={name} onChange={e => setName(e.target.value)} placeholder="如 抖音投流推广费" /></div>
               </div>
-              {(editing ? editing.kind : tab) === 'EXPENSE' ? (
+              {(editing ? editing.kind : tab) === 'EXPENSE' && (
                 <div className="fin-field"><label>利润表大类<span className="fin-req">*</span></label><select className="fin-select is-white" value={statGroup} onChange={e => setStatGroup(e.target.value as FinanceStatGroup)}>{STAT_GROUP_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}</select></div>
-              ) : (
-                <label className="fin-check-label"><input type="checkbox" checked={includeInProfit} onChange={e => setIncludeInProfit(e.target.checked)} />计入「经营利润表」其他经营收入（如利息、租金；贷款类请取消勾选）</label>
               )}
+              <label className="fin-check-label"><input type="checkbox" checked={includeInProfit} onChange={e => setIncludeInProfit(e.target.checked)} />{(editing ? editing.kind : tab) === 'EXPENSE' ? '计入「经营利润表」门店/经营支出（押金、保证金、还贷本金可取消勾选）' : '计入「经营利润表」其他经营收入（如利息、租金；贷款类请取消勾选）'}</label>
               <div className="fin-field"><label>用途说明（选填）</label><input className="fin-input is-white" value={description} onChange={e => setDescription(e.target.value)} placeholder="帮助财务录单时快速对应" /></div>
             </div>
             <div className="fin-modal-foot"><button type="button" className="btn" disabled={busy} onClick={() => setModalOpen(false)}>取消</button><button type="button" className="btn primary" disabled={busy} onClick={() => void saveModal()}>{busy ? '保存中…' : '保存'}</button></div>
