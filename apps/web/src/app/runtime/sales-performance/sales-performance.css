@@ -1,12 +1,19 @@
 .sp-picker-group {
   display: inline-flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
 }
-.sp-step-btn.arco-btn {
-  padding: 0 8px;
+.sp-step-btn {
+  padding: 0 8px !important;
   min-width: 28px;
-  height: 30px;
+  height: 30px !important;
+  flex: none;
+}
+.sp-arco-picker-wrap {
+  display: inline-flex;
+  align-items: center;
 }
 .sp-arco-picker-wrap .arco-picker {
   height: 30px;
@@ -16,14 +23,6 @@
 }
 .sp-arco-picker-wrap .arco-picker-focused {
   border-color: var(--ca-primary, #1978ff);
-}
-.sp-summary-bar {
-  padding: 8px 16px 0;
-  background: var(--ca-surface, #fff);
-}
-.sp-summary-strip {
-  justify-content: flex-start;
-  gap: 18px;
 }
 .sp-clickable-row {
   cursor: pointer;

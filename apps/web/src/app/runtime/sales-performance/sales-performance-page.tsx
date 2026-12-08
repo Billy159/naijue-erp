@@ -8,7 +8,6 @@ import {
   type SalesPerformanceReport,
   type WecomPerformanceSettingsView,
 } from '../../../../../../packages/application/src/sales-performance-ports.ts';
-import { UIButton, UIInput } from '../../../components/standard-controls.tsx';
 import { StandardOverlay } from '../../../components/standard-overlay.tsx';
 import { downloadFinanceWorkbook, todayIso } from '../../../finance/client.ts';
 import {
@@ -395,13 +394,13 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
         <h1>业绩报告</h1>
         <div className="fin-actions">
           {isAdmin && (
-            <UIButton disabled={!wecomSettings} onClick={openWecomModal}>
+            <button type="button" className="btn" disabled={!wecomSettings} onClick={openWecomModal}>
               企微推送设置
-            </UIButton>
+            </button>
           )}
-          <UIButton disabled={!report || loading || Boolean(error)} onClick={() => void exportReport()}>
+          <button type="button" className="btn" disabled={!report || loading || Boolean(error)} onClick={() => void exportReport()}>
             导出 Excel
-          </UIButton>
+          </button>
         </div>
       </div>
 
@@ -429,13 +428,14 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
         <div className="fin-field" style={{ minWidth: 'auto' }}>
           <label>{mode === 'DAY' ? '业务日期' : mode === 'WEEK' ? '统计周（周一至周日）' : '统计月份'}</label>
           <div className="sp-picker-group">
-            <UIButton
-              className="sp-step-btn"
+            <button
+              type="button"
+              className="btn sp-step-btn"
               aria-label="上一周期"
               onClick={() => { setAnchorDate(prev => shiftAnchorDate(mode, prev, -1)); closeDetail(); }}
             >
               ‹
-            </UIButton>
+            </button>
             <div className="sp-arco-picker-wrap">
               {mode === 'DAY' && (
                 <DatePicker
@@ -466,56 +466,43 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
                 />
               )}
             </div>
-            <UIButton
-              className="sp-step-btn"
+            <button
+              type="button"
+              className="btn sp-step-btn"
               aria-label="下一周期"
               onClick={() => { setAnchorDate(prev => shiftAnchorDate(mode, prev, 1)); closeDetail(); }}
             >
               ›
-            </UIButton>
+            </button>
           </div>
         </div>
 
         <div className="fin-field grow">
           <label>营业厅搜索</label>
-          <UIInput
+          <input
+            className="fin-input"
             value={search}
-            allowClear
             placeholder="搜索营业厅名称"
-            onChange={val => setSearch(val)}
+            onChange={e => setSearch(e.target.value)}
           />
         </div>
 
         <div className="fin-filter-actions">
-          <UIButton onClick={() => { setAnchorDate(todayIso()); setSearch(''); closeDetail(); }}>
+          <button type="button" className="btn" onClick={() => { setAnchorDate(todayIso()); setSearch(''); closeDetail(); }}>
             回到本期
-          </UIButton>
+          </button>
         </div>
       </div>
 
-      {/* 3. 一行紧凑核心摘要条 + 口径说明 */}
-      <div className="sp-summary-bar">
-        <div className="fin-info-strip sp-summary-strip">
-          <span>
-            全公司净销售额 <strong className="fin-blue">¥{formatMoney(filteredSummary.netSalesAmount)}</strong>
-            <span className="fin-muted">（净 {filteredSummary.netQty} 件）</span>
-          </span>
-          <span>
-            销售额 <strong>¥{formatMoney(filteredSummary.salesAmount)}</strong>
-            <span className="fin-muted">（{filteredSummary.salesQty} 件）</span>
-          </span>
-          <span>
-            退货金额 <strong className={Number(filteredSummary.returnAmount) > 0 ? 'fin-neg' : ''}>¥{formatMoney(filteredSummary.returnAmount)}</strong>
-            <span className="fin-muted">（{filteredSummary.returnQty} 件）</span>
-          </span>
-          <span className="fin-muted">
-            {report ? `${report.period.displayLabel} · ` : ''}共 {filteredSummary.hallCount} 个营业厅（无业绩 {filteredSummary.zeroHallCount} 个）
-          </span>
-        </div>
-      </div>
-
+      {/* 3. 单行口径与统计说明 */}
       <div className="fin-query-note">
-        <span>统计口径：仅统计已审核销货单，按折后行净额计算（销售额 - 退货金额 = 净销售额，与《经营利润表》一致）；点击任意营业厅行可右侧查看商品明细。</span>
+        <span>
+          {report ? <>区间：<strong>{report.period.displayLabel}</strong> · </> : ''}
+          仅统计已审核销货单，按折后行净额计算（销售额 - 退货金额 = 净销售额）；点击任意营业厅可右侧查看商品明细。
+        </span>
+        <span>
+          共 <strong>{filteredSummary.hallCount}</strong> 个营业厅（无业绩 {filteredSummary.zeroHallCount} 个）
+        </span>
       </div>
 
       {error && <div className="fin-impact-bar error" style={{ margin: '10px 16px 0' }}>{error}</div>}
@@ -553,7 +540,6 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
                     >
                       <td>
                         <strong>{row.hallName}</strong>
-                        {isZero && <span className="fin-tag gray" style={{ marginLeft: 6 }}>暂无开单</span>}
                         {!row.enabled && row.hallId !== null && <span className="fin-tag gray" style={{ marginLeft: 6 }}>已撤柜</span>}
                       </td>
                       <td className={`fin-num ${mutedCls}`}>¥{formatMoney(row.salesAmount)}</td>
@@ -590,18 +576,16 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
         </table>
       </div>
 
-      {/* 5. 底栏：企微自动推送状态 + 快捷预览/补发 */}
+      {/* 5. 底栏：全公司汇总 + 企微自动推送状态 */}
       <div className="fin-foot">
         <div className="fin-totals">
-          <span>
-            企业微信推送：<strong>{wecomScheduleText}</strong>
+          <span>净销售额 <strong className="fin-blue">¥{formatMoney(filteredSummary.netSalesAmount)}</strong>（{filteredSummary.netQty} 件）</span>
+          <span>销售额 <strong>¥{formatMoney(filteredSummary.salesAmount)}</strong>（{filteredSummary.salesQty} 件）</span>
+          <span>退货 <strong className={Number(filteredSummary.returnAmount) > 0 ? 'fin-neg' : ''}>¥{formatMoney(filteredSummary.returnAmount)}</strong>（{filteredSummary.returnQty} 件）</span>
+          <span className="fin-muted">
+            企微推送：<strong>{wecomScheduleText}</strong>
+            {wecomSettings?.lastLog ? ` · 上次 ${formatLogTime(wecomSettings.lastLog.createdAt)}（${wecomSettings.lastLog.status === 'SENT' ? '成功' : '失败'}）` : ''}
           </span>
-          {wecomSettings?.lastLog && (
-            <span className="fin-muted">
-              最近一次：{formatLogTime(wecomSettings.lastLog.createdAt)} {MODE_LABELS[wecomSettings.lastLog.periodKind]}
-              （{wecomSettings.lastLog.status === 'SENT' ? '成功' : '失败'}）
-            </span>
-          )}
         </div>
         {isAdmin && (
           <button type="button" className="fin-link-btn" disabled={!wecomSettings} onClick={openWecomModal}>
@@ -634,7 +618,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
                 <span>退货 <strong className={Number(detail.summary.returnAmount) > 0 ? 'fin-neg' : ''}>¥{formatMoney(detail.summary.returnAmount)}</strong>（{detail.summary.returnQty} 件）</span>
                 <span>净销售额 <strong className="fin-blue">¥{formatMoney(detail.summary.netSalesAmount)}</strong>（{detail.summary.netQty} 件）</span>
                 <div style={{ marginLeft: 'auto' }}>
-                  <UIButton disabled={detailLoading} onClick={() => void exportDetail()}>导出明细</UIButton>
+                  <button type="button" className="btn" disabled={detailLoading} onClick={() => void exportDetail()}>导出明细</button>
                 </div>
               </div>
             )}
@@ -673,11 +657,11 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
                 )}
               </div>
               <div style={{ width: 196 }}>
-                <UIInput
+                <input
+                  className="fin-input"
                   value={detailSearch}
-                  allowClear
                   placeholder="搜款号 / 品名 / 颜色"
-                  onChange={val => setDetailSearch(val)}
+                  onChange={e => setDetailSearch(e.target.value)}
                 />
               </div>
             </div>
@@ -786,18 +770,20 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
           title="企业微信群机器人推送设置"
           footer={(
             <div className="sp-modal-footer">
-              <UIButton
+              <button
+                type="button"
+                className="btn"
                 disabled={wecomPushing || wecomSaving || !wecomSettings?.webhookConfigured || draftClearWebhook || Boolean(draftWebhook.trim())}
                 title={draftWebhook.trim() ? '请先保存新的群机器人地址后再补发' : undefined}
                 onClick={() => void handlePushNow()}
               >
                 {wecomPushing ? '发送中…' : draftWebhook.trim() ? '请先保存地址再补发' : `立即补发当前${mode === 'DAY' ? '日报' : mode === 'WEEK' ? '周报' : '月报'}`}
-              </UIButton>
+              </button>
               <div className="fin-actions">
-                <UIButton disabled={wecomSaving} onClick={() => setWecomOpen(false)}>取消</UIButton>
-                <UIButton variant="primary" disabled={wecomSaving} onClick={() => void handleSaveWecom()}>
+                <button type="button" className="btn" disabled={wecomSaving} onClick={() => setWecomOpen(false)}>取消</button>
+                <button type="button" className="btn primary" disabled={wecomSaving} onClick={() => void handleSaveWecom()}>
                   {wecomSaving ? '保存中…' : '保存设置'}
-                </UIButton>
+                </button>
               </div>
             </div>
           )}
@@ -808,12 +794,12 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
 
               <div className="fin-field">
                 <label>群机器人 Webhook 地址</label>
-                <UIInput
+                <input
+                  className="fin-input"
                   value={draftWebhook}
-                  allowClear
                   disabled={draftClearWebhook}
                   placeholder={wecomSettings?.webhookMasked ? `已配置：${wecomSettings.webhookMasked}（留空保持不变）` : 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'}
-                  onChange={val => setDraftWebhook(val)}
+                  onChange={e => setDraftWebhook(e.target.value)}
                 />
                 {wecomSettings?.webhookConfigured && (
                   <div className="sp-webhook-hint">
