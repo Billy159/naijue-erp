@@ -288,6 +288,18 @@ export class PostgresSalesPerformanceStore {
       if (row) rows.push(row);
     }
 
+    // Sort active halls first by netSalesAmount DESC (tie-break salesAmount DESC, then hallName), zero-activity halls after.
+    rows.sort((a, b) => {
+      const aActive = a.salesQty !== 0 || a.returnQty !== 0 || toMinor(a.salesAmount) !== 0n || toMinor(a.returnAmount) !== 0n;
+      const bActive = b.salesQty !== 0 || b.returnQty !== 0 || toMinor(b.salesAmount) !== 0n || toMinor(b.returnAmount) !== 0n;
+      if (aActive !== bActive) return aActive ? -1 : 1;
+      const netDiff = toMinor(b.netSalesAmount) - toMinor(a.netSalesAmount);
+      if (netDiff !== 0n) return netDiff > 0n ? 1 : -1;
+      const salesDiff = toMinor(b.salesAmount) - toMinor(a.salesAmount);
+      if (salesDiff !== 0n) return salesDiff > 0n ? 1 : -1;
+      return a.hallName.localeCompare(b.hallName, "zh-CN");
+    });
+
     let totalSalesMinor = 0n;
     let totalReturnMinor = 0n;
     let totalSalesQty = 0;

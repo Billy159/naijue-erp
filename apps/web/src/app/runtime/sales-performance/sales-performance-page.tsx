@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DatePicker, Select, Switch } from '@arco-design/web-react';
+import { Select, Switch } from '@arco-design/web-react';
 import dayjs from 'dayjs';
 import {
   formatExactMoney as formatMoney,
@@ -49,6 +49,11 @@ function shiftAnchorDate(mode: PerformancePeriodMode, anchorDate: string, delta:
   if (mode === 'DAY') return base.add(delta, 'day').format('YYYY-MM-DD');
   if (mode === 'WEEK') return base.add(delta * 7, 'day').format('YYYY-MM-DD');
   return base.add(delta, 'month').startOf('month').format('YYYY-MM-DD');
+}
+
+function quickAnchorDate(mode: PerformancePeriodMode, preset: 'CURRENT' | 'PREVIOUS'): string {
+  const now = todayIso();
+  return preset === 'CURRENT' ? now : shiftAnchorDate(mode, now, -1);
 }
 
 function parseMinorCents(value: string): bigint {
@@ -404,7 +409,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
         </div>
       </div>
 
-      {/* 2. 筛选栏：分段切日/周/月 + 真 Arco 日期/周/月选择器 + 搜索 */}
+      {/* 2. 筛选栏：与经营利润表 100% 同款干净控件（30px 严格等高，无拼装箭头） */}
       <div className="fin-filters">
         <div className="fin-field" style={{ minWidth: 'auto' }}>
           <label>报告周期</label>
@@ -426,54 +431,48 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
         </div>
 
         <div className="fin-field" style={{ minWidth: 'auto' }}>
-          <label>{mode === 'DAY' ? '业务日期' : mode === 'WEEK' ? '统计周（周一至周日）' : '统计月份'}</label>
-          <div className="sp-picker-group">
-            <button
-              type="button"
-              className="btn sp-step-btn"
-              aria-label="上一周期"
-              onClick={() => { setAnchorDate(prev => shiftAnchorDate(mode, prev, -1)); closeDetail(); }}
-            >
-              ‹
-            </button>
-            <div className="sp-arco-picker-wrap">
-              {mode === 'DAY' && (
-                <DatePicker
-                  value={anchorDate}
-                  allowClear={false}
-                  format="YYYY-MM-DD"
-                  style={{ width: 148 }}
-                  onChange={val => { if (val) { setAnchorDate(val); closeDetail(); } }}
-                />
-              )}
-              {mode === 'WEEK' && (
-                <DatePicker.WeekPicker
-                  value={anchorDate}
-                  allowClear={false}
-                  dayStartOfWeek={1}
-                  format="YYYY-MM-DD"
-                  style={{ width: 156 }}
-                  onChange={(_str, d) => { if (d) { setAnchorDate(d.format('YYYY-MM-DD')); closeDetail(); } }}
-                />
-              )}
-              {mode === 'MONTH' && (
-                <DatePicker.MonthPicker
-                  value={anchorDate}
-                  allowClear={false}
-                  format="YYYY年MM月"
-                  style={{ width: 148 }}
-                  onChange={(_str, d) => { if (d) { setAnchorDate(d.startOf('month').format('YYYY-MM-DD')); closeDetail(); } }}
-                />
-              )}
-            </div>
-            <button
-              type="button"
-              className="btn sp-step-btn"
-              aria-label="下一周期"
-              onClick={() => { setAnchorDate(prev => shiftAnchorDate(mode, prev, 1)); closeDetail(); }}
-            >
-              ›
-            </button>
+          <label>{mode === 'DAY' ? '业务日期' : mode === 'WEEK' ? '周内任选一天' : '统计月份'}</label>
+          {mode === 'MONTH' ? (
+            <input
+              type="month"
+              className="fin-input sp-date-input"
+              value={anchorDate.slice(0, 7)}
+              onChange={e => { if (e.target.value) { setAnchorDate(`${e.target.value}-01`); closeDetail(); } }}
+            />
+          ) : (
+            <input
+              type="date"
+              className="fin-input sp-date-input"
+              value={anchorDate}
+              onChange={e => { if (e.target.value) { setAnchorDate(e.target.value); closeDetail(); } }}
+            />
+          )}
+        </div>
+
+        <div className="fin-field" style={{ minWidth: 'auto' }}>
+          <label>快捷切换</label>
+          <div className="fin-seg">
+            {([
+              ['CURRENT', mode === 'DAY' ? '今天' : mode === 'WEEK' ? '本周' : '本月'],
+              ['PREVIOUS', mode === 'DAY' ? '昨天' : mode === 'WEEK' ? '上周' : '上月'],
+            ] as const).map(([preset, label]) => {
+              const targetDate = quickAnchorDate(mode, preset);
+              const isActive = mode === 'MONTH'
+                ? anchorDate.slice(0, 7) === targetDate.slice(0, 7)
+                : mode === 'WEEK'
+                  ? report?.period.dateFrom === dayjs(targetDate).subtract((dayjs(targetDate).day() + 6) % 7, 'day').format('YYYY-MM-DD')
+                  : anchorDate === targetDate;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  className={`fin-seg-btn ${isActive ? 'active' : ''}`}
+                  onClick={() => { setAnchorDate(targetDate); closeDetail(); }}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -489,7 +488,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
 
         <div className="fin-filter-actions">
           <button type="button" className="btn" onClick={() => { setAnchorDate(todayIso()); setSearch(''); closeDetail(); }}>
-            回到本期
+            重置
           </button>
         </div>
       </div>
@@ -498,10 +497,10 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
       <div className="fin-query-note">
         <span>
           {report ? <>区间：<strong>{report.period.displayLabel}</strong> · </> : ''}
-          仅统计已审核销货单，按折后行净额计算（销售额 - 退货金额 = 净销售额）；点击任意营业厅可右侧查看商品明细。
+          仅统计已审核销货单，按折后行净额计算（销售额 - 退货金额 = 净销售额），按净销售额从高到低排列。
         </span>
         <span>
-          共 <strong>{filteredSummary.hallCount}</strong> 个营业厅（无业绩 {filteredSummary.zeroHallCount} 个）
+          共 <strong>{filteredSummary.hallCount}</strong> 个营业厅（有业绩 {filteredSummary.hallCount - filteredSummary.zeroHallCount} 个 · 无业绩 {filteredSummary.zeroHallCount} 个）
         </span>
       </div>
 
@@ -529,38 +528,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
               <tr><td colSpan={8} className="fin-muted" style={{ textAlign: 'center', padding: 28 }}>暂无匹配的营业厅</td></tr>
             ) : (
               <>
-                {visibleRows.map(row => {
-                  const isZero = row.salesQty === 0 && row.returnQty === 0 && Number(row.salesAmount) === 0 && Number(row.returnAmount) === 0;
-                  const mutedCls = isZero ? 'fin-muted' : '';
-                  return (
-                    <tr
-                      key={row.hallKey}
-                      className={`sp-clickable-row ${selectedHallKey === row.hallKey ? 'fin-selected-row' : ''}`}
-                      onClick={() => void openHallDetail(row.hallKey)}
-                    >
-                      <td>
-                        <strong>{row.hallName}</strong>
-                        {!row.enabled && row.hallId !== null && <span className="fin-tag gray" style={{ marginLeft: 6 }}>已撤柜</span>}
-                      </td>
-                      <td className={`fin-num ${mutedCls}`}>¥{formatMoney(row.salesAmount)}</td>
-                      <td className={`fin-num ${mutedCls}`}>{row.salesQty}</td>
-                      <td className={`fin-num ${row.returnQty > 0 ? 'fin-neg' : 'fin-muted'}`}>{row.returnQty}</td>
-                      <td className={`fin-num ${Number(row.returnAmount) > 0 ? 'fin-neg' : 'fin-muted'}`}>¥{formatMoney(row.returnAmount)}</td>
-                      <td className={`fin-num ${mutedCls}`}><strong>¥{formatMoney(row.netSalesAmount)}</strong></td>
-                      <td className={`fin-num ${mutedCls}`}><strong>{row.netQty}</strong></td>
-                      <td className="fin-num">
-                        <button
-                          type="button"
-                          className="fin-link-btn"
-                          onClick={e => { e.stopPropagation(); void openHallDetail(row.hallKey); }}
-                        >
-                          {isZero ? '查看 (0)' : '看商品明细 ›'}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-                <tr className="fin-total-row">
+                <tr className="sp-total-top-row">
                   <td>全公司合计</td>
                   <td className="fin-num">¥{formatMoney(filteredSummary.salesAmount)}</td>
                   <td className="fin-num">{filteredSummary.salesQty}</td>
@@ -570,6 +538,41 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
                   <td className="fin-num">{filteredSummary.netQty}</td>
                   <td className="fin-num fin-muted" style={{ fontWeight: 400 }}>—</td>
                 </tr>
+                {visibleRows.map(row => {
+                  const isZero = row.salesQty === 0 && row.returnQty === 0 && Number(row.salesAmount) === 0 && Number(row.returnAmount) === 0;
+                  const mutedCls = isZero ? 'fin-muted' : '';
+                  return (
+                    <tr
+                      key={row.hallKey}
+                      className={`${isZero ? '' : 'sp-clickable-row'} ${selectedHallKey === row.hallKey ? 'fin-selected-row' : ''}`}
+                      onClick={() => { if (!isZero) void openHallDetail(row.hallKey); }}
+                    >
+                      <td>
+                        <strong className={mutedCls}>{row.hallName}</strong>
+                        {!row.enabled && row.hallId !== null && <span className="fin-tag gray" style={{ marginLeft: 6 }}>已撤柜</span>}
+                      </td>
+                      <td className={`fin-num ${mutedCls}`}>¥{formatMoney(row.salesAmount)}</td>
+                      <td className={`fin-num ${mutedCls}`}>{row.salesQty}</td>
+                      <td className={`fin-num ${row.returnQty > 0 ? 'fin-neg' : 'fin-muted'}`}>{row.returnQty}</td>
+                      <td className={`fin-num ${Number(row.returnAmount) > 0 ? 'fin-neg' : 'fin-muted'}`}>¥{formatMoney(row.returnAmount)}</td>
+                      <td className={`fin-num ${mutedCls}`}><strong>¥{formatMoney(row.netSalesAmount)}</strong></td>
+                      <td className={`fin-num ${mutedCls}`}><strong>{row.netQty}</strong></td>
+                      <td className="fin-num">
+                        {isZero ? (
+                          <span className="fin-muted">—</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="fin-link-btn"
+                            onClick={e => { e.stopPropagation(); void openHallDetail(row.hallKey); }}
+                          >
+                            看明细 ›
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </>
             )}
           </tbody>
