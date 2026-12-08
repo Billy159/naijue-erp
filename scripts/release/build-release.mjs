@@ -31,11 +31,9 @@ function git(args) {
 }
 
 export async function buildRelease({ buildId, outDir, allowDirty = false }) {
-  if (!allowDirty) {
-    const dirty = git(['status', '--porcelain']);
-    if (dirty) {
-      throw new Error(`Working tree has uncommitted changes. Commit before building release:\n${dirty}`);
-    }
+  const dirty = git(['status', '--porcelain']);
+  if (!allowDirty && dirty) {
+    throw new Error(`Working tree has uncommitted changes. Commit before building release:\n${dirty}`);
   }
   const sourceCommit = git(['rev-parse', 'HEAD']);
   if (!/^[0-9a-f]{40}$/.test(sourceCommit)) {
@@ -87,6 +85,7 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
     schemaVersion: 1,
     buildId,
     sourceCommit,
+    dirty: Boolean(dirty),
     builtAt: new Date().toISOString(),
     entry: 'backend/serve-main.mjs',
     webRoot: 'web',
