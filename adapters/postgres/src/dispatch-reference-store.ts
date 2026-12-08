@@ -71,7 +71,8 @@ function parseDecimalToRational(v: unknown): Rational {
 }
 
 function makeAvgRational(netAmt: unknown, sold: unknown): Rational | null {
-  const s = BigInt(Math.trunc(num(sold)));
+  const rawSold = String(sold ?? "0").trim();
+  const s = /^-?\d+$/.test(rawSold) ? BigInt(rawSold) : BigInt(Math.trunc(num(sold)));
   if (s <= 0n) return null;
   const r = parseDecimalToRational(netAmt);
   return { num: r.num, den: r.den * s };

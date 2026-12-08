@@ -258,8 +258,8 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       try {
         const wh = await store.resolveTransferWarehouses(hallId);
         const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        const reqFromWh = typeof b.fromWarehouseId === "string" && uuidRe.test(b.fromWarehouseId.trim()) ? b.fromWarehouseId.trim() : null;
-        const reqToWh = typeof b.toWarehouseId === "string" && uuidRe.test(b.toWarehouseId.trim()) ? b.toWarehouseId.trim() : null;
+        const reqFromWh = typeof b.fromWarehouseId === "string" && uuidRe.test(b.fromWarehouseId.trim()) ? b.fromWarehouseId.trim().toLowerCase() : null;
+        const reqToWh = typeof b.toWarehouseId === "string" && uuidRe.test(b.toWarehouseId.trim()) ? b.toWarehouseId.trim().toLowerCase() : null;
         const isRetry = b.isRetry === true;
         const hasExistingReceipt = Boolean(
           isRetry && rawReqKey && store.hasOperationReceipt && (await store.hasOperationReceipt(String(actor.accountId), rawReqKey)),
