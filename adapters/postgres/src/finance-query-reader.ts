@@ -1114,9 +1114,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           FROM in_range
         ),
         collapsed AS (
-          SELECT business_date, source_kind, document_id, number, summary, delta,
-                 GREATEST(delta, 0)::numeric(18,2) AS inflow,
-                 GREATEST(-delta, 0)::numeric(18,2) AS outflow,
+          SELECT business_date, source_kind, document_id, number, summary, delta::numeric AS delta,
+                 GREATEST(delta, 0)::numeric AS inflow,
+                 GREATEST(-delta, 0)::numeric AS outflow,
                  sort_rank, tie_key, 1::int AS sales_count
           FROM in_range
           WHERE NOT $4::boolean OR source_kind <> 'SALES'
@@ -1128,9 +1128,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                      THEN COALESCE(NULLIF(SPLIT_PART(MIN(summary), ' · ', 1), ''), '门店') || ' · 当日零售收银'
                    ELSE '多门店 · 当日零售收银'
                  END AS summary,
-                 SUM(delta)::numeric(18,2) AS delta,
-                 SUM(GREATEST(delta, 0))::numeric(18,2) AS inflow,
-                 SUM(GREATEST(-delta, 0))::numeric(18,2) AS outflow,
+                 SUM(delta)::numeric AS delta,
+                 SUM(GREATEST(delta, 0))::numeric AS inflow,
+                 SUM(GREATEST(-delta, 0))::numeric AS outflow,
                  1 AS sort_rank, '1:daily:' || business_date::text AS tie_key, COUNT(DISTINCT document_id)::int AS sales_count
           FROM in_range
           WHERE $4::boolean AND source_kind = 'SALES'

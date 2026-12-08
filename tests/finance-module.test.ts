@@ -507,7 +507,7 @@ test("finance query reader: fund account ledger clamps out-of-range page and ord
   assert.equal(ledger.entries[0]?.outflow, "30.00");
   assert.equal(ledger.entries[0]?.runningBalance, "170.00");
   assert.ok(capturedSql.includes("ORDER BY business_date ASC, sort_rank ASC, number ASC, tie_key ASC"), "fund ledger query must include tie_key in ORDER BY");
-  assert.ok(capturedSql.includes("SUM(GREATEST(delta, 0))::numeric(18,2) AS inflow"), "SALES_DAILY must preserve gross inflow separately from outflow");
+  assert.ok(capturedSql.includes("SUM(GREATEST(delta, 0))::numeric AS inflow"), "SALES_DAILY must preserve gross inflow separately from outflow");
 });
 
 test("finance accounting guard: sales_header.net_due stays natively signed without -ABS(net_due) coercion", () => {

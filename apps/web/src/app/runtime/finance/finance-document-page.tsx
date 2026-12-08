@@ -662,7 +662,7 @@ export function FinanceBookkeepingPage(props: {
                     <td>{scopeDisplay(item)}</td>
                     <td className="fin-wrap">{item.docKind === 'EXPENSE' ? (item.categorySummary || item.note || '—') : (item.note || '—')}</td>
                     <td>{item.accountSummary}</td>
-                    <td className={`fin-num ${neg ? 'fin-neg' : ''}`}><strong>{neg ? `-¥${formatMoney(Math.abs(settledNum))}` : `¥${formatMoney(item.settledAmount)}`}</strong>{hasDiffTotal && <span className="fin-sub-note">{settledNum === 0 ? `挂账 ${formatMoney(item.totalAmount)}` : `总额 ${formatMoney(item.totalAmount)}`}</span>}{hasDiscount && <span className="fin-sub-note">抹零 {formatMoney(item.discountAmount)}</span>}</td>
+                    <td className={`fin-num ${neg ? 'fin-neg' : ''}`}><strong>{neg ? `-¥${formatMoney(Math.abs(settledNum))}` : `¥${formatMoney(item.settledAmount)}`}</strong>{hasDiffTotal && <span className="fin-sub-note">{!applied.paymentMethodId && !applied.accountId && settledNum === 0 ? `挂账 ${formatMoney(item.totalAmount)}` : `总额 ${formatMoney(item.totalAmount)}`}</span>}{hasDiscount && <span className="fin-sub-note">抹零 {formatMoney(item.discountAmount)}</span>}</td>
                     <td className="fin-center"><button type="button" className="fin-link-btn" onClick={() => void openDocument(item)}>编辑</button></td>
                   </tr>
                 );
