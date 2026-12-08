@@ -315,9 +315,13 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         }
 
         const rawBizDate = typeof b.businessDate === "string" ? b.businessDate.trim() : "";
+        const rawNote = typeof b.note === "string" ? b.note.trim() : "";
+        if (isRetry && (!rawReqKey || !/^\d{4}-\d{2}-\d{2}$/.test(rawBizDate) || !rawNote)) {
+          throw new DispatchReferenceError("INVALID_RETRY_PAYLOAD", "重试请求缺少原始单据日期、备注或幂等键，请点击「核对并解锁」后重新提交", 400);
+        }
         const businessDate = /^\d{4}-\d{2}-\d{2}$/.test(rawBizDate) ? rawBizDate : beijingDate(now());
-        const note = typeof b.note === "string" && b.note.trim()
-          ? b.note.trim().slice(0, 200)
+        const note = rawNote
+          ? rawNote.slice(0, 200)
           : `配货参考合单（发往${hallName}）`;
 
         const res = await options.executeTransferCommand({

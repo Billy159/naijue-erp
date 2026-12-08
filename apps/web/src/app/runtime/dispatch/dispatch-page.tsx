@@ -18,6 +18,7 @@ interface PendingTransferDraft {
   readonly businessDate: string;
   readonly fromWarehouseId: string | null;
   readonly toWarehouseId: string | null;
+  readonly note?: string;
   readonly lines: readonly { readonly skuId: string; readonly quantity: number }[];
 }
 
@@ -124,7 +125,7 @@ function pendingStorageKey(accountId: string, hallId: string): string {
 
 function parsePendingTransfer(rawVal: unknown): PendingTransferDraft | null {
   const pt = rawVal && typeof rawVal === 'object'
-    ? (rawVal as { sig?: unknown; requestKey?: unknown; businessDate?: unknown; fromWarehouseId?: unknown; toWarehouseId?: unknown; lines?: unknown })
+    ? (rawVal as { sig?: unknown; requestKey?: unknown; businessDate?: unknown; fromWarehouseId?: unknown; toWarehouseId?: unknown; note?: unknown; lines?: unknown })
     : null;
   if (!pt) return null;
   const ptLines = Array.isArray(pt.lines)
@@ -139,6 +140,7 @@ function parsePendingTransfer(rawVal: unknown): PendingTransferDraft | null {
       businessDate: pt.businessDate,
       fromWarehouseId: typeof pt.fromWarehouseId === 'string' && pt.fromWarehouseId ? pt.fromWarehouseId : null,
       toWarehouseId: typeof pt.toWarehouseId === 'string' && pt.toWarehouseId ? pt.toWarehouseId : null,
+      ...(typeof pt.note === 'string' && pt.note.trim() ? { note: pt.note.trim() } : {}),
       lines: ptLines,
     };
   }
@@ -667,6 +669,7 @@ export function DispatchReferencePage(p: {
       let businessDate: string;
       let fromWarehouseId: string | null;
       let toWarehouseId: string | null;
+      let note: string;
 
       if (entry.pendingTransfer) {
         cartRef.current = diskCart;
@@ -677,6 +680,7 @@ export function DispatchReferencePage(p: {
         businessDate = entry.pendingTransfer.businessDate;
         fromWarehouseId = entry.pendingTransfer.fromWarehouseId;
         toWarehouseId = entry.pendingTransfer.toWarehouseId;
+        note = entry.pendingTransfer.note ?? `配货参考合单（发往${entry.hallName}）`;
       } else {
         if (!skuMatrix || skuMatrix.hallId !== targetHallId || skuLoading || skuError) {
           p.notify(skuError ? '当前 SKU 库存读取失败，请先关闭重开后再试' : '正在核对最新 SKU 库存，请稍候再点生成');
@@ -721,7 +725,8 @@ export function DispatchReferencePage(p: {
         businessDate = todayBeijingDate();
         fromWarehouseId = skuMatrix.sourceWarehouseId;
         toWarehouseId = skuMatrix.targetWarehouseId;
-        const pendingDraft: PendingTransferDraft = { sig, requestKey, businessDate, fromWarehouseId, toWarehouseId, lines };
+        note = `配货参考合单（发往${entry.hallName}）`;
+        const pendingDraft: PendingTransferDraft = { sig, requestKey, businessDate, fromWarehouseId, toWarehouseId, note, lines };
         if (!savePendingTransfer(p.accountId, targetHallId, pendingDraft)) {
           p.notify('浏览器本地存储空间不足，无法锁定防重提交键，请清理缓存后重试');
           return;
@@ -742,7 +747,7 @@ export function DispatchReferencePage(p: {
           isRetry,
           ...(fromWarehouseId ? { fromWarehouseId } : {}),
           ...(toWarehouseId ? { toWarehouseId } : {}),
-          note: `配货参考合单（发往${entry.hallName}）`,
+          note,
         }, p.scope.signal);
         // 仅清理本次已提交的规格明细，超出 200 条的剩余明细保留在配货车中继续分批建单
         let remainingLineCount = 0;
