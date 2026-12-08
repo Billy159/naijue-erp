@@ -108,7 +108,15 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       const linesRes = await query(`SELECT sl.id AS line_id, h.id AS sales_id, h.number AS document_number, h.business_date, COALESCE(NULLIF(sl.product_code_snapshot, ''), p.code, '') AS product_code, COALESCE(NULLIF(sl.product_name_snapshot, ''), p.name, '未命名商品') AS product_name, COALESCE(NULLIF(sl.color_name_snapshot, ''), '') AS color_name, COALESCE(NULLIF(sl.size_name_snapshot, ''), '') AS size_name, sl.quantity::bigint AS quantity, sl.deal_price::text AS deal_price, (sl.line_amount - COALESCE(sl.allocated_discount, 0))::text AS net_amount FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate} ORDER BY h.business_date DESC, h.number DESC, sl.line_no ASC LIMIT ${DETAIL_LINE_LIMIT}`, params);
       const hallRow = (await this.#computeReport(query, period, signal)).rows.find(r => r.hallKey === hallKey);
       const byStyle: SalesPerformanceStyleItem[] = styleRes.rows.map((r, idx) => ({ styleKey: `${r.product_code}|${r.product_name}|${r.color_name}|${r.size_name}|${idx}`, productCode: String(r.product_code), productName: String(r.product_name), colorName: String(r.color_name), sizeName: String(r.size_name), salesQty: Number(r.sales_qty ?? 0), returnQty: Number(r.return_qty ?? 0), netQty: Number(r.net_qty ?? 0), netAmount: formatMinorToMoney(toMinor(r.net_amount)) }));
+      const styleSumMinor = byStyle.reduce((acc, item) => acc + toMinor(item.netAmount), 0n);
+      const unallocatedMinor = toMinor(hallRow?.netSalesAmount ?? "0.00") - styleSumMinor;
+      if (unallocatedMinor !== 0n) {
+        byStyle.push({ styleKey: "UNALLOCATED_HEADER_DISCOUNT", productCode: "", productName: "历史整单未分摊折让", colorName: "", sizeName: "", salesQty: 0, returnQty: 0, netQty: 0, netAmount: formatMinorToMoney(unallocatedMinor) });
+      }
       const lines: SalesPerformanceLineItem[] = linesRes.rows.map(r => { const qty = Number(r.quantity ?? 0), netMinor = toMinor(r.net_amount); return { lineId: String(r.line_id), salesId: String(r.sales_id), documentNumber: String(r.document_number), businessDate: isoDate(r.business_date), kind: (qty < 0 || (qty === 0 && netMinor < 0n)) ? "RETURN" : "SALE", productCode: String(r.product_code), productName: String(r.product_name), colorName: String(r.color_name), sizeName: String(r.size_name), quantity: qty, dealPrice: formatMinorToMoney(toMinor(r.deal_price)), netAmount: formatMinorToMoney(netMinor) }; });
+      if (unallocatedMinor !== 0n && totalLines <= DETAIL_LINE_LIMIT) {
+        lines.push({ lineId: "UNALLOCATED_HEADER_DISCOUNT", salesId: "", documentNumber: "整单折让差额", businessDate: period.dateTo, kind: unallocatedMinor < 0n ? "RETURN" : "SALE", productCode: "", productName: "历史整单未分摊折让", colorName: "", sizeName: "", quantity: 0, dealPrice: "0.00", netAmount: formatMinorToMoney(unallocatedMinor) });
+      }
       return { period, hallKey, hallId, hallName, enabled, summary: { salesAmount: hallRow?.salesAmount ?? "0.00", salesQty: hallRow?.salesQty ?? 0, returnQty: hallRow?.returnQty ?? 0, returnAmount: hallRow?.returnAmount ?? "0.00", netSalesAmount: hallRow?.netSalesAmount ?? "0.00", netQty: hallRow?.netQty ?? 0 }, byStyle, lines, totalLines, truncated: totalLines > DETAIL_LINE_LIMIT };
     });
   }
@@ -147,15 +155,20 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     return { ok: sendRes.ok, period, status, errorMessage: sendRes.errorMessage, sentAt: now.toISOString() };
   }
   async getRawConfigForScheduler(): Promise<WecomRawConfig> { return this.#snapshot(undefined, query => this.#readRawWecomConfig(query)); }
-  async runScheduledPushIfDue(period: PerformancePeriodResolved, webhookUrl: string, pushTime: string): Promise<boolean> {
+  async runScheduledPushIfDue(period: PerformancePeriodResolved, webhookUrl: string, _pushTime: string): Promise<boolean> {
+    const alreadyClaimed = await this.#snapshot(undefined, async query => (await query(`SELECT 1 FROM naijue_erp.sales_performance_wecom_log WHERE trigger_kind = 'SCHEDULED' AND period_kind = $1 AND period_key = $2 LIMIT 1`, [period.mode, period.periodKey])).rows.length > 0);
+    if (alreadyClaimed) return false;
+    const report = await this.queryReportSystem(period);
+    const now = this.#now(), bj = new Date(now.getTime() + 8 * 3600 * 1000), actualHhmm = `${String(bj.getUTCHours()).padStart(2, "0")}:${String(bj.getUTCMinutes()).padStart(2, "0")}`;
+    const markdown = buildWecomMarkdownMessage(report, { appOrigin: this.#appOrigin, cutoffNote: `定时推送 · 截至 ${actualHhmm} 已审核数据` });
     const claimId = await runTx(this.#pool, async query => { const ins = await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, 'SCHEDULED', $2, $3, 'SENDING', NULL, NULL, now()) ON CONFLICT (period_kind, period_key) WHERE trigger_kind = 'SCHEDULED' DO NOTHING RETURNING id`, [randomUUID(), period.mode, period.periodKey]); return ins.rows.length === 1 ? String(ins.rows[0]!.id) : null; });
     if (!claimId) return false;
     try {
-      const sendRes = await this.#sender(webhookUrl, buildWecomMarkdownMessage(await this.queryReportSystem(period), { appOrigin: this.#appOrigin, cutoffNote: `定时推送 · 截至 ${pushTime} 已审核数据` }));
+      const sendRes = await this.#sender(webhookUrl, markdown);
       await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [claimId, sendRes.ok ? "SENT" : "FAILED", sendRes.errorMessage]); });
       return sendRes.ok;
     } catch (err) {
-      await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = 'FAILED', error_message = $2 WHERE id = $1::uuid`, [claimId, err instanceof Error ? err.message.slice(0, 180) : "定时推送执行异常"]); });
+      await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = 'FAILED', error_message = $2 WHERE id = $1::uuid`, [claimId, err instanceof Error ? err.message.slice(0, 180) : "定时推送执行异常"]); }).catch(() => {});
       return false;
     }
   }
