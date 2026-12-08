@@ -257,7 +257,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         `SELECT id, name, hall_id, enabled
          FROM naijue_erp.warehouse
          WHERE name LIKE '%多立方%'
-         ORDER BY enabled DESC, name ASC
+         ORDER BY enabled DESC, name ASC, id ASC
          LIMIT 1`,
       );
       if (fbWh.rows[0]?.enabled) {
@@ -270,7 +270,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       let excludedHallId = fbWh.rows[0]?.hall_id ? String(fbWh.rows[0].hall_id) : null;
       if (!excludedHallId) {
         const fbHallByName = await q(
-          `SELECT id FROM naijue_erp.hall WHERE name LIKE '%多立方%' ORDER BY enabled DESC, name ASC LIMIT 1`,
+          `SELECT id FROM naijue_erp.hall WHERE name LIKE '%多立方%' ORDER BY enabled DESC, name ASC, id ASC LIMIT 1`,
         );
         if (fbHallByName.rows[0]?.id) excludedHallId = String(fbHallByName.rows[0].id);
       }
@@ -280,7 +280,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       `SELECT id, name, hall_id
        FROM naijue_erp.warehouse
        WHERE enabled = true AND name LIKE '%多立方%'
-       ORDER BY name ASC
+       ORDER BY name ASC, id ASC
        LIMIT 1`,
     );
     if (wh.rows[0]) {
@@ -410,7 +410,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     let expectedFromId: string | null = cfgSourceId;
     if (expectedFromId === null) {
       const fbFrom = await client.query(
-        `SELECT id FROM naijue_erp.warehouse WHERE enabled = true AND name LIKE '%多立方%' ORDER BY name ASC LIMIT 1`,
+        `SELECT id FROM naijue_erp.warehouse WHERE enabled = true AND name LIKE '%多立方%' ORDER BY name ASC, id ASC LIMIT 1`,
       );
       expectedFromId = fbFrom.rows[0] ? String(fbFrom.rows[0].id) : null;
     }
