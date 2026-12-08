@@ -9,6 +9,7 @@ import {
   type WecomPerformanceSettingsView,
 } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { StandardOverlay } from '../../../components/standard-overlay.tsx';
+import { SourceMulti } from '../documents/source-controls.tsx';
 import { downloadFinanceWorkbook, todayIso } from '../../../finance/client.ts';
 import {
   SalesPerformanceHttpError,
@@ -85,7 +86,8 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
 
   const [mode, setMode] = useState<PerformancePeriodMode>(initialMode);
   const [anchorDate, setAnchorDate] = useState<string>(initialDate || todayIso());
-  const [search, setSearch] = useState('');
+  const [selectedHalls, setSelectedHalls] = useState<readonly { readonly id: string; readonly label: string }[]>([]);
+  const [hallFilterResetKey, setHallFilterResetKey] = useState(0);
 
   const [report, setReport] = useState<SalesPerformanceReport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -260,12 +262,20 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
     }
   };
 
+  const hallOptions = useMemo(() => {
+    if (!report) return [];
+    return report.rows.map(r => ({
+      id: r.hallKey,
+      label: r.hallName + (!r.enabled && r.hallId !== null ? '（已撤柜）' : ''),
+    }));
+  }, [report]);
+
   const visibleRows = useMemo(() => {
     if (!report) return [];
-    const q = search.trim().toLowerCase();
-    if (!q) return report.rows;
-    return report.rows.filter(r => r.hallName.toLowerCase().includes(q));
-  }, [report, search]);
+    if (selectedHalls.length === 0) return report.rows;
+    const selectedSet = new Set(selectedHalls.map(h => h.id));
+    return report.rows.filter(r => selectedSet.has(r.hallKey));
+  }, [report, selectedHalls]);
 
   const filteredSummary = useMemo(() => {
     let salesCents = 0n;
@@ -476,18 +486,34 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
           </div>
         </div>
 
-        <div className="fin-field grow">
-          <label>营业厅搜索</label>
-          <input
-            className="fin-input"
-            value={search}
-            placeholder="搜索营业厅名称"
-            onChange={e => setSearch(e.target.value)}
-          />
+        <div className="fin-field sp-hall-filter-field">
+          <label>营业厅</label>
+          <span className="sp-hall-multi-host">
+            <SourceMulti
+              resetKey={hallFilterResetKey}
+              label="营业厅"
+              allLabel="全部营业厅"
+              searchPlaceholder="搜索营业厅名称…"
+              countUnit="个营业厅"
+              summaryUnit="厅"
+              selected={selectedHalls}
+              items={hallOptions}
+              change={next => setSelectedHalls(next)}
+            />
+          </span>
         </div>
 
         <div className="fin-filter-actions">
-          <button type="button" className="btn" onClick={() => { setAnchorDate(todayIso()); setSearch(''); closeDetail(); }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setAnchorDate(todayIso());
+              setSelectedHalls([]);
+              setHallFilterResetKey(k => k + 1);
+              closeDetail();
+            }}
+          >
             重置
           </button>
         </div>
@@ -529,7 +555,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
             ) : (
               <>
                 <tr className="sp-total-top-row">
-                  <td>全公司合计</td>
+                  <td>{selectedHalls.length > 0 ? '所选营业厅合计' : '全公司合计'}</td>
                   <td className="fin-num">¥{formatMoney(filteredSummary.salesAmount)}</td>
                   <td className="fin-num">{filteredSummary.salesQty}</td>
                   <td className={`fin-num ${filteredSummary.returnQty > 0 ? 'fin-neg' : ''}`}>{filteredSummary.returnQty}</td>

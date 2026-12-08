@@ -43,6 +43,14 @@
 .sp-date-input {
   width: 146px;
 }
+.sp-hall-filter-field {
+  min-width: 220px;
+  max-width: 300px;
+}
+.sp-hall-multi-host {
+  display: block;
+  min-height: 30px;
+}
 .sp-clickable-row {
   cursor: pointer;
 }
