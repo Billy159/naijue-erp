@@ -70,10 +70,11 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
     } catch (err) { handleHttpError(err, '保存设置失败，请稍后重试', setWecomError); } finally { setWecomSaving(false); }
   };
   const handlePushNow = async () => {
+    if (!report || loading || error) return;
     setWecomPushing(true); setWecomError(null);
     try {
-      const res = await client.pushWecom({ mode, date: anchorDate, triggerKind: 'MANUAL' }); await loadWecomSettings();
-      if (res.ok) notify(`已推送【${MODE_LABELS[mode]}】到企业微信群`); else setWecomError(res.errorMessage ?? '企业微信推送失败');
+      const res = await client.pushWecom({ mode: report.period.mode, date: report.period.anchorDate, triggerKind: 'MANUAL' }); await loadWecomSettings();
+      if (res.ok) notify(`已推送【${MODE_LABELS[report.period.mode]}】到企业微信群`); else setWecomError(res.errorMessage ?? '企业微信推送失败');
     } catch (err) { handleHttpError(err, '推送失败，请稍后重试', setWecomError); } finally { setWecomPushing(false); }
   };
 
@@ -173,7 +174,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
       )}
       {wecomOpen && isAdmin && (
         <StandardOverlay kind="modal" width={760} closePlacement="header" closeLabel="关闭企业微信推送设置" close={() => setWecomOpen(false)} className="sp-wecom-modal" title="企业微信群机器人推送设置"
-          footer={<div className="sp-modal-footer"><button type="button" className="btn" disabled={wecomPushing || wecomSaving || !wecomSettings?.webhookConfigured || draftClearWebhook || Boolean(draftWebhook.trim())} title={draftWebhook.trim() ? '请先保存新的群机器人地址后再补发' : undefined} onClick={() => void handlePushNow()}>{wecomPushing ? '发送中…' : draftWebhook.trim() ? '请先保存地址再补发' : `立即补发当前${mode === 'DAY' ? '日报' : mode === 'WEEK' ? '周报' : '月报'}`}</button><div className="fin-actions"><button type="button" className="btn" disabled={wecomSaving} onClick={() => setWecomOpen(false)}>取消</button><button type="button" className="btn primary" disabled={wecomSaving} onClick={() => void handleSaveWecom()}>{wecomSaving ? '保存中…' : '保存设置'}</button></div></div>}>
+          footer={<div className="sp-modal-footer"><button type="button" className="btn" disabled={wecomPushing || wecomSaving || loading || !report || Boolean(error) || !wecomSettings?.webhookConfigured || draftClearWebhook || Boolean(draftWebhook.trim())} title={draftWebhook.trim() ? '请先保存新的群机器人地址后再补发' : undefined} onClick={() => void handlePushNow()}>{wecomPushing ? '发送中…' : draftWebhook.trim() ? '请先保存地址再补发' : `立即补发当前${(report?.period.mode ?? mode) === 'DAY' ? '日报' : (report?.period.mode ?? mode) === 'WEEK' ? '周报' : '月报'}`}</button><div className="fin-actions"><button type="button" className="btn" disabled={wecomSaving} onClick={() => setWecomOpen(false)}>取消</button><button type="button" className="btn primary" disabled={wecomSaving} onClick={() => void handleSaveWecom()}>{wecomSaving ? '保存中…' : '保存设置'}</button></div></div>}>
           <div className="sp-wecom-grid">
             <div className="sp-wecom-form">
               {wecomError && <div className="fin-impact-bar error">{wecomError}</div>}
@@ -184,7 +185,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
             <div className="sp-wecom-preview">
               <div className="sp-preview-head"><strong>企微群消息效果预览</strong><span className="fin-muted">每天 {draftPushTime} 自动发送</span></div>
               <div className="sp-preview-bubble">
-                <div className="sp-preview-title">【{MODE_LABELS[mode]}】{report?.period.displayLabel ?? anchorDate}</div>
+                <div className="sp-preview-title">【{MODE_LABELS[report?.period.mode ?? mode]}】{report?.period.displayLabel ?? anchorDate}</div>
                 <div className="sp-preview-total"><div><strong>全公司合计</strong>：净销 <strong className="fin-blue">¥{formatMoney(report?.summary.netSalesAmount ?? '0.00')}</strong>（{report?.summary.netQty ?? 0}件）</div><div className="fin-muted">销 ¥{formatMoney(report?.summary.salesAmount ?? '0.00')}（{report?.summary.salesQty ?? 0}件）｜退 ¥{formatMoney(report?.summary.returnAmount ?? '0.00')}（{report?.summary.returnQty ?? 0}件）</div></div>
                 <div className="sp-preview-halls">{(report?.rows ?? []).slice(0, 5).map(r => { const isZero = BigInt(r.salesQty) === 0n && BigInt(r.returnQty) === 0n && parseMinorCents(r.salesAmount) === 0n; return <div key={r.hallKey} className={`sp-preview-hall ${isZero ? 'zero' : ''}`}><div><strong>{r.hallName}{!r.enabled && r.hallId !== null ? '（已撤柜）' : ''}</strong>：净 <strong>¥{formatMoney(r.netSalesAmount)}</strong>（{r.netQty}件）</div><div className="fin-muted">销 ¥{formatMoney(r.salesAmount)}（{r.salesQty}件）｜退 ¥{formatMoney(r.returnAmount)}（{r.returnQty}件）</div></div>; })}{(report?.rows.length ?? 0) > 5 && <div className="fin-muted">… 其余 {(report?.rows.length ?? 0) - 5} 个营业厅（共 {report?.rows.length} 个）</div>}</div>
                 <div className="fin-muted" style={{ fontSize: 11 }}>定时推送 · 截至 {draftPushTime} 已审核数据</div><div className="fin-blue" style={{ fontSize: 12 }}>点此打开系统查看各营业厅商品明细 ›</div>

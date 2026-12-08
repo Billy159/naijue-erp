@@ -159,7 +159,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     return { ok: sendRes.ok, period, status, errorMessage: sendRes.errorMessage, sentAt: now.toISOString() };
   }
   async getRawConfigForScheduler(): Promise<WecomRawConfig> { return this.#snapshot(undefined, query => this.#readRawWecomConfig(query)); }
-  async runScheduledPushIfDue(period: PerformancePeriodResolved, _webhookUrl: string, _pushTime: string): Promise<boolean> {
+  async runScheduledPushIfDue(period: PerformancePeriodResolved, _webhookUrl: string, expectedPushTime: string): Promise<boolean> {
     const alreadyClaimed = await this.#snapshot(undefined, async query => (await query(`SELECT 1 FROM naijue_erp.sales_performance_wecom_log WHERE trigger_kind = 'SCHEDULED' AND period_kind = $1 AND period_key = $2 LIMIT 1`, [period.mode, period.periodKey])).rows.length > 0);
     if (alreadyClaimed) return false;
     const report = await this.queryReportSystem(period);
@@ -168,7 +168,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     const claim = await runTx(this.#pool, async query => {
       const cfg = await this.#readRawWecomConfig(query, true);
       const stillEnabled = period.mode === "DAY" ? cfg.dailyEnabled : period.mode === "WEEK" ? cfg.weeklyEnabled : cfg.monthlyEnabled;
-      if (!cfg.webhookUrl || !stillEnabled) return null;
+      if (!cfg.webhookUrl || !stillEnabled || cfg.pushTime !== expectedPushTime) return null;
       const ins = await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, 'SCHEDULED', $2, $3, 'SENDING', NULL, NULL, now()) ON CONFLICT (period_kind, period_key) WHERE trigger_kind = 'SCHEDULED' DO NOTHING RETURNING id`, [randomUUID(), period.mode, period.periodKey]);
       return ins.rows.length === 1 ? { id: String(ins.rows[0]!.id), webhookUrl: cfg.webhookUrl } : null;
     });
