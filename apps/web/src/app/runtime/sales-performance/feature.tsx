@@ -1,19 +1,18 @@
 import { createRoot, type Root } from 'react-dom/client';
 import { hasAnyStaffRole, hasStaffRole } from '../../../../../../packages/domain/src/roles.ts';
-import type { PerformancePeriodMode } from '../../../../../../packages/application/src/sales-performance-ports.ts';
+import { beijingTodayIso, type PerformancePeriodMode } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { FeatureRuntime, MountedReplicaPage, Navigate, ReadyPageOptions } from '../common/feature-contracts.ts';
 import { createSalesPerformanceHttpClient } from '../../../sales-performance/client.ts';
-import { todayIso } from '../../../finance/client.ts';
 import '../finance/finance.css';
 import './sales-performance.css';
 
 function parseRouteParams(route: string): { readonly mode: PerformancePeriodMode; readonly date: string } {
   const qIdx = route.indexOf('?');
-  if (qIdx === -1) return { mode: 'DAY', date: todayIso() };
+  if (qIdx === -1) return { mode: 'DAY', date: beijingTodayIso() };
   const params = new URLSearchParams(route.slice(qIdx + 1)), rawMode = (params.get('mode') ?? '').toUpperCase(), rawDate = (params.get('date') ?? '').trim();
   const mode: PerformancePeriodMode = rawMode === 'WEEK' ? 'WEEK' : rawMode === 'MONTH' ? 'MONTH' : 'DAY';
-  return { mode, date: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : /^\d{4}-\d{2}$/.test(rawDate) ? `${rawDate}-01` : todayIso() };
+  return { mode, date: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : /^\d{4}-\d{2}$/.test(rawDate) ? `${rawDate}-01` : beijingTodayIso() };
 }
 export function createSalesPerformanceFeature(options: ReadyPageOptions, navigate: Navigate): FeatureRuntime {
   const { session } = options, client = createSalesPerformanceHttpClient(session.http), access = (kind: 'unauthenticated' | 'forbidden') => session.onAccessFailure({ kind }), notify = options.notify ?? (() => {});
