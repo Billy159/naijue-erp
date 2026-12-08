@@ -186,20 +186,28 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const reg = await q(`SELECT to_regclass('naijue_erp.replenishment_config') IS NOT NULL AS exists`);
     if (reg.rows[0]?.exists) {
       const cfg = await q(
-        `SELECT w.id, w.name, w.hall_id
+        `SELECT w.id, w.name, w.hall_id, w.enabled
          FROM naijue_erp.replenishment_config c
-         JOIN naijue_erp.warehouse w ON w.id = c.source_warehouse_id AND w.enabled = true
+         LEFT JOIN naijue_erp.warehouse w ON w.id = c.source_warehouse_id
          WHERE c.id = 1
          LIMIT 1`,
       );
-      if (cfg.rows[0]) {
+      if (cfg.rows[0]?.id && cfg.rows[0].enabled) {
         return {
           warehouseId: String(cfg.rows[0].id),
           warehouseName: String(cfg.rows[0].name),
           hallId: String(cfg.rows[0].hall_id),
         };
       }
-      return { warehouseId: null, warehouseName: "总仓", hallId: null };
+      // 总仓配置未启用或为空时，写路径仍禁止建单（warehouseId=null），但读统计仍排除总仓所属营业厅
+      let excludedHallId = cfg.rows[0]?.hall_id ? String(cfg.rows[0].hall_id) : null;
+      if (!excludedHallId) {
+        const fbHall = await q(
+          `SELECT hall_id FROM naijue_erp.warehouse WHERE enabled = true AND name LIKE '%多立方%' ORDER BY name ASC LIMIT 1`,
+        );
+        if (fbHall.rows[0]?.hall_id) excludedHallId = String(fbHall.rows[0].hall_id);
+      }
+      return { warehouseId: null, warehouseName: "总仓", hallId: excludedHallId };
     }
     const wh = await q(
       `SELECT id, name, hall_id
