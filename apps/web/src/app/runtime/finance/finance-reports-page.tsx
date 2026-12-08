@@ -278,6 +278,8 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     } catch (err) { if (reqSeq === stmtReqSeqRef.current && isCurrent()) handleErr(err); }
     finally { if (reqSeq === stmtReqSeqRef.current) setStmtLoading(false); }
   }, [client, applied.dateFrom, applied.dateTo, hideCashSettled, stmtPage, stmtPageSize, handleErr]);
+  const latestLoadStatementRef = useRef(loadStatement);
+  latestLoadStatementRef.current = loadStatement;
 
   const openPartyLedger = (target: SelectedPartyTarget) => {
     const defaultHide = Boolean(target.isRetail);
@@ -349,8 +351,14 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
         values: { docKind: 'PARTY_ADJUST', businessDate: debtDate, partyKind: pk as FinancePartyKind, partyId: pid!, adjustDirection: debtDirection, scopeKind: null, hallId: null, fromAccountId: null, toAccountId: null, totalAmount: formattedAmt, discountAmount: '0.00', note: debtNote.trim() || null, lines: [], settlements: [] },
       });
       clearPendingDebtKey(debtSlot); activeDebtSlotRef.current = null; setUncertainDebt(false);
-      notify(`已保存欠账单 ${res.number}`); setDebtModalOpen(false);
-      await load(); const currentParty = selectedPartyRef.current; if (currentParty) await loadStatement(currentParty); if (debtListOpen) await loadDebtList();
+      notify(`已保存欠账单 ${res.number}`);
+      const stmtSeqAtCommit = stmtReqSeqRef.current, partyAtCommit = selectedPartyRef.current;
+      setDebtModalOpen(false);
+      await load();
+      if (partyAtCommit && stmtReqSeqRef.current === stmtSeqAtCommit && selectedPartyRef.current?.partyKind === partyAtCommit.partyKind && selectedPartyRef.current?.partyId === partyAtCommit.partyId) {
+        await latestLoadStatementRef.current(partyAtCommit);
+      }
+      if (debtListOpen) await loadDebtList();
     } catch (err) {
       const isClientReject = err instanceof FinanceHttpError && err.code !== 'IDEMPOTENCY_CONFLICT' && ['invalid', 'conflict', 'not-found', 'unauthenticated', 'forbidden'].includes(err.kind);
       if (isClientReject) { clearPendingDebtKey(debtSlot); activeDebtSlotRef.current = null; setUncertainDebt(false); } else setUncertainDebt(true);
@@ -363,8 +371,14 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     setDebtBusy(true);
     try {
       await client.executeDocumentCommand({ action: 'VOID', requestKey: newRequestKey(), id: debtEditing.id, expectedVersion: debtEditing.version });
-      notify(`已删除欠账单 ${debtEditing.number}`); setDebtModalOpen(false);
-      await load(); const currentParty = selectedPartyRef.current; if (currentParty) await loadStatement(currentParty); if (debtListOpen) await loadDebtList();
+      notify(`已删除欠账单 ${debtEditing.number}`);
+      const stmtSeqAtCommit = stmtReqSeqRef.current, partyAtCommit = selectedPartyRef.current;
+      setDebtModalOpen(false);
+      await load();
+      if (partyAtCommit && stmtReqSeqRef.current === stmtSeqAtCommit && selectedPartyRef.current?.partyKind === partyAtCommit.partyKind && selectedPartyRef.current?.partyId === partyAtCommit.partyId) {
+        await latestLoadStatementRef.current(partyAtCommit);
+      }
+      if (debtListOpen) await loadDebtList();
     } catch (err) { handleErr(err); }
     finally { setDebtBusy(false); }
   };
@@ -473,7 +487,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                           <td className={`fin-num ${dueNum < -0.005 ? 'fin-neg' : ''}`}>{Math.abs(dueNum) >= 0.005 ? formatPlainSigned(dueNum) : ''}</td>
                           <td className={`fin-num ${paidNum > 0.005 ? 'fin-pos' : paidNum < -0.005 ? 'fin-neg' : ''}`}>
                             {Math.abs(paidNum) >= 0.005 ? formatPlainSigned(paidNum) : ''}
-                            {Math.abs(discNum) >= 0.005 && <span className="fin-sub-note">含抹零 {formatMoney(Math.abs(discNum))}</span>}
+                            {Math.abs(discNum) >= 0.005 && <span className="fin-sub-note">含抹零 {formatPlainSigned(discNum)}</span>}
                           </td>
                           {renderBalCell(balNum)}
                         </tr>
@@ -482,7 +496,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                   <tr className="fin-total-row">
                     <td className="fin-center">合计</td><td /><td /><td /><td>期间共 {totalEntries} 笔业务</td>
                     <td className="fin-num">{formatPlainSigned(dueTotal)}</td>
-                    <td className="fin-num">{formatPlainSigned(paidTotal)}{Math.abs(discTotal) >= 0.005 && <span className="fin-sub-note">抹零 {formatMoney(Math.abs(discTotal))}</span>}</td>
+                    <td className="fin-num">{formatPlainSigned(paidTotal)}{Math.abs(discTotal) >= 0.005 && <span className="fin-sub-note">抹零 {formatPlainSigned(discTotal)}</span>}</td>
                     <td className="fin-num">{formatPlainSigned(closeDisplay)}</td>
                   </tr>
                 </>}
@@ -701,7 +715,12 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
       const rows: string[][] = [
         ['日期', '业务类型', '单据编号', '对方/摘要', '收入(+)', '支出(-)', '账户余额'],
         [applied.dateFrom || '期初', '期初余额', '', '期初资金结转', '', '', full.openingBalance],
-        ...full.entries.map(e => { const d = Number(e.delta); return [e.businessDate, FUND_LABELS[e.sourceKind], e.number, e.counterpartyOrSummary, d > 0 ? d.toFixed(2) : '', d < 0 ? Math.abs(d).toFixed(2) : '', e.runningBalance]; }),
+        ...full.entries.map(e => {
+          const d = Number(e.delta);
+          const inVal = e.inflow !== undefined ? Number(e.inflow) : Math.max(d, 0);
+          const outVal = e.outflow !== undefined ? Number(e.outflow) : Math.max(-d, 0);
+          return [e.businessDate, FUND_LABELS[e.sourceKind], e.number, e.counterpartyOrSummary, inVal > 0.005 ? inVal.toFixed(2) : '', outVal > 0.005 ? outVal.toFixed(2) : '', e.runningBalance];
+        }),
       ];
       await downloadFinanceWorkbook(createWorkbook, rows, `${full.accountName}流水`, `${full.accountName}_流水_${todayIso()}.xlsx`);
     } catch (err) { handleErr(err); }
@@ -754,7 +773,8 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
                   {displayedPage === 1 && <tr className="fin-opening-row"><td>{applied.dateFrom || '期初'}</td><td>期初余额</td><td /><td>期初资金结转</td><td className="fin-num" /><td className="fin-num" /><td className="fin-num" style={{ fontWeight: 600 }}>{formatMoney(ledger.openingBalance)}</td></tr>}
                   {ledger.entries.length === 0 ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>本期暂无账户流水</td></tr>
                     : ledger.entries.map((entry, idx) => {
-                      const d = Number(entry.delta), dayExpanded = entry.sourceKind === 'SALES_DAILY' ? expandedDays[entry.businessDate] : undefined;
+                      const d = Number(entry.delta), inVal = entry.inflow !== undefined ? Number(entry.inflow) : Math.max(d, 0), outVal = entry.outflow !== undefined ? Number(entry.outflow) : Math.max(-d, 0);
+                      const dayExpanded = entry.sourceKind === 'SALES_DAILY' ? expandedDays[entry.businessDate] : undefined;
                       return (
                         <Fragment key={`${entry.businessDate}-${entry.number}-${idx}`}>
                           <tr>
@@ -767,8 +787,8 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
                                 : <span className="fin-muted">{entry.number}</span>}
                             </td>
                             <td className="fin-wrap fin-muted">{entry.counterpartyOrSummary}</td>
-                            <td className="fin-num fin-pos">{d > 0.005 ? formatMoney(d) : ''}</td>
-                            <td className="fin-num fin-neg">{d < -0.005 ? formatMoney(Math.abs(d)) : ''}</td>
+                            <td className="fin-num fin-pos">{inVal > 0.005 ? formatMoney(inVal) : ''}</td>
+                            <td className="fin-num fin-neg">{outVal > 0.005 ? formatMoney(outVal) : ''}</td>
                             <td className="fin-num">{formatMoney(entry.runningBalance)}</td>
                           </tr>
                           {dayExpanded === 'loading' && <tr className="fin-sub-row"><td colSpan={7} style={{ paddingLeft: 24 }}>正在展开 {entry.businessDate} 销货明细…</td></tr>}

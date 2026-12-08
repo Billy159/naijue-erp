@@ -397,6 +397,8 @@ export interface FundAccountLedgerEntry {
   readonly number: string;
   readonly counterpartyOrSummary: string;
   readonly delta: string;
+  readonly inflow?: string;
+  readonly outflow?: string;
   readonly runningBalance: string;
   readonly salesCount?: number;
 }

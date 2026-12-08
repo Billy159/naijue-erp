@@ -483,7 +483,7 @@ test("finance query reader: fund account ledger clamps out-of-range page and ord
             capturedSql = sql;
             return {
               rows: [
-                { opening_bal: "100.00", period_inflow: "50.00", period_outflow: "0.00", business_date: "2026-12-01", source_kind: "RECEIPT", document_id: ID_DOC, number: "SK-1", summary: "收款", delta: "50.00", sort_rank: 3, sales_count: 1 },
+                { opening_bal: "100.00", period_inflow: "100.00", period_outflow: "30.00", business_date: "2026-12-01", source_kind: "SALES_DAILY", document_id: null, number: "销货日合计", summary: "大西洋银泰 · 当日零售收银", delta: "70.00", inflow: "100.00", outflow: "30.00", sort_rank: 1, sales_count: 3 },
               ],
             };
           }
@@ -503,7 +503,11 @@ test("finance query reader: fund account ledger clamps out-of-range page and ord
   assert.equal(ledger.page, 1);
   assert.equal(ledger.totalEntries, 1);
   assert.equal(ledger.entries.length, 1);
+  assert.equal(ledger.entries[0]?.inflow, "100.00");
+  assert.equal(ledger.entries[0]?.outflow, "30.00");
+  assert.equal(ledger.entries[0]?.runningBalance, "170.00");
   assert.ok(capturedSql.includes("ORDER BY business_date ASC, sort_rank ASC, number ASC, tie_key ASC"), "fund ledger query must include tie_key in ORDER BY");
+  assert.ok(capturedSql.includes("SUM(GREATEST(delta, 0))::numeric(18,2) AS inflow"), "SALES_DAILY must preserve gross inflow separately from outflow");
 });
 
 test("finance accounting guard: sales_header.net_due stays natively signed without -ABS(net_due) coercion", () => {

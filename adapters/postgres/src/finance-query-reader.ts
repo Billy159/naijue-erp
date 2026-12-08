@@ -1115,7 +1115,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           FROM in_range
         ),
         collapsed AS (
-          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank, tie_key, 1::int AS sales_count
+          SELECT business_date, source_kind, document_id, number, summary, delta,
+                 GREATEST(delta, 0)::numeric(18,2) AS inflow,
+                 GREATEST(-delta, 0)::numeric(18,2) AS outflow,
+                 sort_rank, tie_key, 1::int AS sales_count
           FROM in_range
           WHERE NOT $4::boolean OR source_kind <> 'SALES'
           UNION ALL
@@ -1126,7 +1129,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                      THEN COALESCE(NULLIF(SPLIT_PART(MIN(summary), ' · ', 1), ''), '门店') || ' · 当日零售收银'
                    ELSE '多门店 · 当日零售收银'
                  END AS summary,
-                 SUM(delta)::numeric(18,2) AS delta, 1 AS sort_rank, '1:daily:' || business_date::text AS tie_key, COUNT(DISTINCT document_id)::int AS sales_count
+                 SUM(delta)::numeric(18,2) AS delta,
+                 SUM(GREATEST(delta, 0))::numeric(18,2) AS inflow,
+                 SUM(GREATEST(-delta, 0))::numeric(18,2) AS outflow,
+                 1 AS sort_rank, '1:daily:' || business_date::text AS tie_key, COUNT(DISTINCT document_id)::int AS sales_count
           FROM in_range
           WHERE $4::boolean AND source_kind = 'SALES'
           GROUP BY business_date
@@ -1134,7 +1140,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         SELECT (SELECT opening_bal FROM opening_agg) AS opening_bal,
                (SELECT period_inflow FROM period_totals) AS period_inflow,
                (SELECT period_outflow FROM period_totals) AS period_outflow,
-               business_date, source_kind, document_id, number, summary, delta::text, sort_rank, sales_count
+               business_date, source_kind, document_id, number, summary, delta::text, inflow::text, outflow::text, sort_rank, sales_count
         FROM collapsed
         ORDER BY business_date ASC, sort_rank ASC, number ASC, tie_key ASC
       `, [q.accountId, q.dateFrom, q.dateTo, q.collapseDailySales]);
@@ -1170,6 +1176,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
 
       for (const r of res.rows) {
         const delta = toMinor(r.delta);
+        const inflow = r.inflow !== undefined && r.inflow !== null ? toMinor(r.inflow) : (delta > 0n ? delta : 0n);
+        const outflow = r.outflow !== undefined && r.outflow !== null ? toMinor(r.outflow) : (delta < 0n ? -delta : 0n);
         running += delta;
         const sk = String(r.source_kind) as FundAccountLedgerEntry["sourceKind"];
         entries.push({
@@ -1179,6 +1187,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           number: String(r.number),
           counterpartyOrSummary: String(r.summary),
           delta: formatMinorMoney(delta),
+          inflow: formatMinorMoney(inflow),
+          outflow: formatMinorMoney(outflow),
           runningBalance: formatMinorMoney(running),
           ...(sk === "SALES_DAILY" ? { salesCount: Number(r.sales_count) } : {}),
         });
