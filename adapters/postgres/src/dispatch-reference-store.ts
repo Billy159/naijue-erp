@@ -57,6 +57,15 @@ function compareDecimalDesc(a: unknown, b: unknown): number {
   return pa.neg ? cmpMag : -cmpMag;
 }
 
+function compareNullableDecimalDesc(a: unknown, b: unknown): number {
+  const aNull = a === null || a === undefined || a === "";
+  const bNull = b === null || b === undefined || b === "";
+  if (aNull && bNull) return 0;
+  if (aNull) return 1;
+  if (bNull) return -1;
+  return compareDecimalDesc(a, b);
+}
+
 function dateStr(v: unknown): string | null {
   if (!v) return null;
   if (v instanceof Date) {
@@ -402,8 +411,11 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                      THEN ROUND(ROUND(sl_one.net_amt, 12) / sl_one.sold, 1)
                      ELSE NULL END AS store_avg_price,
                 CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0
-                     THEN sl_one.net_amt / sl_one.sold
-                     ELSE NULL END AS raw_store_avg_price
+                     THEN ROUND(sl_one.net_amt / sl_one.sold, 12)
+                     ELSE NULL END AS raw_store_avg_price,
+                CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0 AND COALESCE(sl_all.sold, 0) > 0
+                     THEN ROUND((sl_one.net_amt / sl_one.sold) - (sl_all.net_amt / sl_all.sold), 12)
+                     ELSE NULL END AS raw_price_diff
          FROM naijue_erp.product p
          LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
          LEFT JOIN wh_stock ws ON ws.product_id = p.id
@@ -475,15 +487,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       if (targetHallId && filter.tab === "existing") {
         if (filter.sortBy === "storeStock") return num(b.store_known_stock) - num(a.store_known_stock) || num(b.store_sold) - num(a.store_sold) || tie;
         if (filter.sortBy === "priceDiff") {
-          const da = nullableNum(a.store_avg_price) !== null && nullableNum(a.avg_price) !== null ? num(a.store_avg_price) - num(a.avg_price) : -999999;
-          const db = nullableNum(b.store_avg_price) !== null && nullableNum(b.avg_price) !== null ? num(b.store_avg_price) - num(b.avg_price) : -999999;
-          return db - da || num(b.store_sold) - num(a.store_sold) || tie;
+          return compareNullableDecimalDesc(a.raw_price_diff, b.raw_price_diff) || num(b.store_sold) - num(a.store_sold) || tie;
         }
-        if (filter.sortBy === "avgPrice") return (nullableNum(b.raw_store_avg_price) ?? Number.NEGATIVE_INFINITY) - (nullableNum(a.raw_store_avg_price) ?? Number.NEGATIVE_INFINITY) || tie;
+        if (filter.sortBy === "avgPrice") return compareNullableDecimalDesc(a.raw_store_avg_price, b.raw_store_avg_price) || tie;
         return num(b.store_sold) - num(a.store_sold) || num(b.store_known_stock) - num(a.store_known_stock) || tie;
       }
       if (filter.sortBy === "sold") return num(b.sold) - num(a.sold) || compareDecimalDesc(a.net_amt_rank, b.net_amt_rank) || tie;
-      if (filter.sortBy === "avgPrice") return (nullableNum(b.raw_avg_price) ?? Number.NEGATIVE_INFINITY) - (nullableNum(a.raw_avg_price) ?? Number.NEGATIVE_INFINITY) || num(b.sold) - num(a.sold) || tie;
+      if (filter.sortBy === "avgPrice") return compareNullableDecimalDesc(a.raw_avg_price, b.raw_avg_price) || num(b.sold) - num(a.sold) || tie;
       return compareDecimalDesc(a.net_amt_rank, b.net_amt_rank) || num(b.sold) - num(a.sold) || tie;
     });
 
