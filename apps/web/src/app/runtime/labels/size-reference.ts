@@ -127,7 +127,7 @@ export function lookupExcelStandardSize(
   sizeName: string,
 ): SizeReferenceEntry | null {
   const grp = sizeGroupName.trim();
-  if (grp.includes('鞋') || grp.includes('童') || grp.includes('配饰') || grp.includes('包')) return null;
+  if (/[鞋童配饰包帽袜带巾伞表镜]/.test(grp)) return null;
   if (grp.includes('裤') && garmentScope === 'TOP') return null;
   const isWomenGroup = grp.includes('女装') || (grp.includes('女') && (grp.includes('上衣') || grp.includes('裤') || grp.includes('西服') || grp.includes('衬衫')));
   const isMenPantsGroup = !isWomenGroup && grp.includes('裤');

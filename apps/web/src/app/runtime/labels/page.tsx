@@ -67,7 +67,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const [defaultGroups, setDefaultGroups] = useState<readonly LabelSizeDefaultGroup[]>([]), [defaultsLoading, setDefaultsLoading] = useState(false), [activeGroupId, setActiveGroupId] = useState(''), [activeFitId, setActiveFitId] = useState(''), [activeScope, setActiveScope] = useState<GarmentScope>('ALL');
   const [defaultDraft, setDefaultDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingDefaults, setSavingDefaults] = useState(false);
 
-  const wsSeqRef = useRef(0), detailSeqRef = useRef(0), prevProductIdRef = useRef<string | null>(null);
+  const wsSeqRef = useRef(0), detailSeqRef = useRef(0), resolveSeqRef = useRef(0), prevProductIdRef = useRef<string | null>(null);
   const labelKindRef = useRef<LabelKind>(labelKind); labelKindRef.current = labelKind;
   const selectedProductIdRef = useRef<string | null>(selectedProductId); selectedProductIdRef.current = selectedProductId;
   const detailFitIdRef = useRef<string>(detailFitId); detailFitIdRef.current = detailFitId;
@@ -98,6 +98,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
 
   const loadWorkspace = async (productId: string, kind: LabelKind, resetQty: boolean) => {
     const seq = ++wsSeqRef.current;
+    resolveSeqRef.current++;
     setWsLoading(true); setWsError(null);
     if (resetQty) { setWorkspace(null); setQtyMap({}); setPrintBatch(null); }
     try {
@@ -252,21 +253,22 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
 
   const handleResolveAndOpenModal = async (items: readonly { skuId: string; quantity: number }[]) => {
     if (items.length === 0) { notify('请先填写至少一个尺码的打印张数'); return; }
+    const seq = ++resolveSeqRef.current;
     const reqProductId = selectedProductIdRef.current;
     const reqKind = labelKindRef.current;
     setResolvingBatch(true); setWsError(null);
     try {
       const res = await api.resolvePrintBatch({ labelKind: reqKind, items });
-      if (selectedProductIdRef.current === reqProductId && labelKindRef.current === reqKind) {
+      if (resolveSeqRef.current === seq && selectedProductIdRef.current === reqProductId && labelKindRef.current === reqKind) {
         setPrintBatch({ res, items });
       }
     }
     catch (err) {
-      if (selectedProductIdRef.current === reqProductId && labelKindRef.current === reqKind) {
+      if (resolveSeqRef.current === seq && selectedProductIdRef.current === reqProductId && labelKindRef.current === reqKind) {
         setWsError(err instanceof Error ? err.message : '准备打印数据失败');
       }
     }
-    finally { setResolvingBatch(false); }
+    finally { if (resolveSeqRef.current === seq) setResolvingBatch(false); }
   };
 
   const handleOpenTemplateInBarTender = async (productId: string, kind: LabelKind, template: NonNullable<LabelProductWorkspace['template']>) => {
