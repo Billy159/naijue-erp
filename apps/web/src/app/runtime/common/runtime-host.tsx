@@ -18,7 +18,7 @@ import { isLabelPrintActive, setDefaultLabelApiBase } from '../labels/api.ts';
 
 const emptyPasswords = (): OwnPasswordFields => ({ currentPassword: '', newPassword: '', confirmation: '' });
 const captions: Readonly<Record<string, string>> = {
- transfer:'库存管理 / 调拨单列表','transfer/new':'库存管理 / 新增调拨单',purchase:'库存管理 / 进货单列表','purchase/new':'库存管理 / 新增进货单',replenish:'库存管理 / 补货表列表','replenish/new':'库存管理 / 新增补货单',sales:'销售管理 / 销货单列表','sales/new':'销售管理 / 新增销货单',products:'商品管理 / 商品信息',
+ transfer:'库存管理 / 调拨单列表','transfer/new':'库存管理 / 新增调拨单',purchase:'库存管理 / 进货单列表','purchase/new':'库存管理 / 新增进货单',replenish:'库存管理 / 补货表列表','replenish/new':'库存管理 / 新增补货单',sales:'销售管理 / 销货单列表','sales/new':'销售管理 / 新增销货单','sales-performance':'销售管理 / 业绩报告',products:'商品管理 / 商品信息',
  inventory: '库存管理 / 库存状况表', 'label-printing': '商品管理 / 标签打印', 'product-categories': '商品管理 / 商品分类', 'product-settings': '商品管理 / 商品设置', 'barcode-schemes': '商品管理 / 条码方案',
  'settings/stores': '基础设置 / 营业厅与仓库', 'settings/warehouses': '基础设置 / 营业厅与仓库', 'settings/parties': '基础设置 / 往来单位', customers: '基础设置 / 往来单位', suppliers: '基础设置 / 往来单位',
  'settings/staff': '基础设置 / 员工与账号', 'settings/accounts': '基础设置 / 员工与账号', 'settings/payments': '基础设置 / 收款配置', 'settings/fundAccounts': '基础设置 / 收款配置', 'settings/finance-categories': '基础设置 / 费用与收入项目',
@@ -179,19 +179,21 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
  const clearPage = () => { sourceNavigation?.abort(); sourceNavigation = null; dismissLeave();serial++; current?.dispose(); current = null; scope?.dispose(); scope = null; presentation.clear(); page.replaceChildren(); };
  const status = (message: string, retry?: () => void, retryLabel = '重试加载资料') => { page.replaceChildren(); const box = document.createElement('div'); box.className = 'iw-state'; box.setAttribute('role', retry ? 'alert' : 'status'); box.textContent = message; if (retry) { const button = document.createElement('button'); button.className = 'btn'; button.textContent = retryLabel; button.onclick = retry; box.append(' ', button); } page.append(box); };
  const canAccessRouteForRole = (target: string, role: string): boolean => {
-  if (role === 'SALESPERSON') return !target.startsWith('finance/') && !target.startsWith('settings/') && target !== 'customers' && target !== 'suppliers' && target !== 'purchase' && !target.startsWith('purchase/');
-  if (role === 'WAREHOUSE') return !target.startsWith('finance/') && target !== 'settings/finance-categories' && target !== 'settings/staff' && target !== 'settings/accounts';
+  const base = target.split('?')[0] ?? target;
+  if (role === 'SALESPERSON') return !target.startsWith('finance/') && !base.startsWith('settings/') && base !== 'sales-performance' && target !== 'customers' && target !== 'suppliers' && target !== 'purchase' && !target.startsWith('purchase/');
+  if (role === 'WAREHOUSE') return !target.startsWith('finance/') && base !== 'settings/finance-categories' && base !== 'settings/staff' && base !== 'settings/accounts';
   if (role === 'FINANCE') {
-   return target.startsWith('finance/')
-    || target === 'inventory'
-    || target === 'sales'
-    || target.startsWith('sales/view/')
-    || target === 'settings/parties'
-    || target === 'customers'
-    || target === 'suppliers'
-    || target === 'settings/payments'
-    || target === 'settings/fundAccounts'
-    || target === 'settings/finance-categories';
+   return base.startsWith('finance/')
+    || base === 'inventory'
+    || base === 'sales'
+    || base === 'sales-performance'
+    || base.startsWith('sales/view/')
+    || base === 'settings/parties'
+    || base === 'customers'
+    || base === 'suppliers'
+    || base === 'settings/payments'
+    || base === 'settings/fundAccounts'
+    || base === 'settings/finance-categories';
   }
   return true;
  };
@@ -224,9 +226,10 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
   }
   if (!canLeave()) { if(isLabelPrintActive())toast('标签正在打印中，请等待当前批次完成后再离开页面。');else if(!pages.hasUnresolvedWrite()&&current?.canDiscard?.())askLeave(next,replace,historyDelta);else toast('请先保存或取消当前编辑，当前输入已保留。');return false; }
   clearPage(); route = next; presentation.activate(next); const request = serial;
-  const pageCaption = (Object.hasOwn(captions, next) ? captions[next] : undefined) ?? (next.startsWith('finance/bookkeeping/')?'财务管理 / 财务记账':next.startsWith('finance/')?'财务管理':next.startsWith('transfer/')?'库存管理 / 调拨单':next.startsWith('purchase/')?'库存管理 / 进货单':next.startsWith('replenish/')?'库存管理 / 补货表':next.startsWith('sales/')?'销售管理 / 销货单':next.startsWith('products/')?'商品管理 / 商品信息':'业务页面');
+  const baseNext = next.split('?')[0] ?? next;
+  const pageCaption = (Object.hasOwn(captions, next) ? captions[next] : Object.hasOwn(captions, baseNext) ? captions[baseNext] : undefined) ?? (baseNext.startsWith('finance/bookkeeping/')?'财务管理 / 财务记账':baseNext.startsWith('finance/')?'财务管理':baseNext.startsWith('transfer/')?'库存管理 / 调拨单':baseNext.startsWith('purchase/')?'库存管理 / 进货单':baseNext.startsWith('replenish/')?'库存管理 / 补货表':baseNext.startsWith('sales/')?'销售管理 / 销货单':baseNext.startsWith('products/')?'商品管理 / 商品信息':'业务页面');
   breadcrumb.textContent = pageCaption;
-  document.querySelectorAll<HTMLAnchorElement>('.sidebar a[data-route]').forEach(link => { const selected = link.dataset.route === next || (next === 'customers' || next === 'suppliers') && link.dataset.route === 'settings/parties' || next === 'settings/accounts' && link.dataset.route === 'settings/staff' || next.startsWith('transfer/') && link.dataset.route==='transfer' || next.startsWith('purchase/') && link.dataset.route==='purchase' || next.startsWith('replenish/') && link.dataset.route==='replenish' || next.startsWith('sales/') && link.dataset.route==='sales' || next.startsWith('products/') && link.dataset.route==='products' || (link.dataset.route === 'finance/bookkeeping' && (next === 'finance' || next.startsWith('finance/bookkeeping/'))); link.classList.toggle('selected', selected); if (selected) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current'); });
+  document.querySelectorAll<HTMLAnchorElement>('.sidebar a[data-route]').forEach(link => { const selected = link.dataset.route === baseNext || (baseNext === 'customers' || baseNext === 'suppliers') && link.dataset.route === 'settings/parties' || baseNext === 'settings/accounts' && link.dataset.route === 'settings/staff' || baseNext.startsWith('transfer/') && link.dataset.route==='transfer' || baseNext.startsWith('purchase/') && link.dataset.route==='purchase' || baseNext.startsWith('replenish/') && link.dataset.route==='replenish' || baseNext.startsWith('sales/') && link.dataset.route==='sales' || baseNext.startsWith('products/') && link.dataset.route==='products' || (link.dataset.route === 'finance/bookkeeping' && (baseNext === 'finance' || baseNext.startsWith('finance/bookkeeping/'))); link.classList.toggle('selected', selected); if (selected) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current'); });
   if(replace){currentPosition=routePosition()??currentPosition;history.replaceState({replicaRoutePosition:currentPosition},'','#'+next);}
   else if(location.hash!=='#'+next){currentPosition++;history.pushState({replicaRoutePosition:currentPosition},'','#'+next);}
   else if(routePosition()===null)history.replaceState({replicaRoutePosition:currentPosition},'','#'+next);
