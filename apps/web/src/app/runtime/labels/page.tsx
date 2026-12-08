@@ -716,9 +716,9 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                               </td>
                               <td className="lp-muted" style={{ width: 165 }}>{tpl ? `${tpl.updatedAt.slice(0, 16).replace('T', ' ')}（${tpl.updatedByName}）` : '—'}</td>
                               <td style={{ width: 185, whiteSpace: 'nowrap' }}>
-                                {tpl && <button type="button" className="btn" onClick={() => void handleOpenTemplateInBarTender(detailBaseWs.productId, kind, tpl)}>BarTender 打开</button>}
-                                {p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null} onClick={() => (isCare ? careFileRef : priceFileRef).current?.click()}>{uploadingKind === kind ? '上传中…' : tpl ? '替换' : '上传 .btw'}</button>}
-                                {tpl && p.canManageTemplates && <button type="button" className="btn" style={{ color: 'var(--ca-critical,#b23d42)' }} onClick={() => void handleDeleteTemplate(detailBaseWs.productId, detailBaseWs.productCode, kind)}>删除</button>}
+                                {tpl && <button type="button" className="btn" disabled={detailLoading} onClick={() => void handleOpenTemplateInBarTender(detailBaseWs.productId, kind, tpl)}>BarTender 打开</button>}
+                                {p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading} onClick={() => (isCare ? careFileRef : priceFileRef).current?.click()}>{uploadingKind === kind ? '上传中…' : tpl ? '替换' : '上传 .btw'}</button>}
+                                {tpl && p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading} style={{ color: 'var(--ca-critical,#b23d42)' }} onClick={() => void handleDeleteTemplate(detailBaseWs.productId, detailBaseWs.productCode, kind)}>删除</button>}
                               </td>
                             </tr>
                           );
