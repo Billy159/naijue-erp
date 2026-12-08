@@ -28,6 +28,7 @@ export function registerDispatchReferenceRoutes(app: FastifyInstance, input: Dis
               warehouseCheck.fromWarehouseId,
               warehouseCheck.toWarehouseId,
               warehouseCheck.isRetry,
+              warehouseCheck.qtyBySku,
             ),
           );
           return createTransferService({ ...transferDeps, unitOfWork: guardedUow }).execute(command);

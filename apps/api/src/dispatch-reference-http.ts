@@ -19,6 +19,7 @@ export interface DispatchTransferWarehouseCheck {
   readonly fromWarehouseId: string;
   readonly toWarehouseId: string;
   readonly isRetry: boolean;
+  readonly qtyBySku: ReadonlyMap<string, number>;
 }
 
 export interface DispatchReferenceHttpOptions {
@@ -308,12 +309,11 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         if (fromWarehouseId === toWarehouseId) {
           throw new DispatchReferenceError("SAME_WAREHOUSE", "调出仓库与调入仓库不能相同", 422);
         }
-        // 调拨单草稿（SAVE）本身不扣减库存（真正加锁扣减在 APPROVE 审核阶段由 transfer-service 执行）；
-        // 此处仅做提交前实时余量提示拦截，避免配货车长时间未刷新导致草稿明显超填
+        const qtyBySku = new Map<string, number>();
+        for (const l of lines) qtyBySku.set(l.skuId, (qtyBySku.get(l.skuId) ?? 0) + l.quantity);
+        // 调拨单草稿（SAVE）本身不扣减库存；此处先做快速预检，真实 Postgres 写入时还会于同一写事务内加 FOR SHARE 复核余额
         if (!hasExistingReceipt && store.getWarehouseSkuStocks) {
           const liveStocks = await store.getWarehouseSkuStocks(fromWarehouseId, lines.map(l => l.skuId));
-          const qtyBySku = new Map<string, number>();
-          for (const l of lines) qtyBySku.set(l.skuId, (qtyBySku.get(l.skuId) ?? 0) + l.quantity);
           for (const [skuId, totalQty] of qtyBySku.entries()) {
             const avail = skuId in liveStocks ? liveStocks[skuId] : 0;
             if (avail !== null && avail !== undefined && totalQty > avail) {
@@ -355,7 +355,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
               quantity: String(l.quantity),
             })),
           },
-        }, hasExistingReceipt ? undefined : { hallId, fromWarehouseId, toWarehouseId, isRetry });
+        }, hasExistingReceipt ? undefined : { hallId, fromWarehouseId, toWarehouseId, isRetry, qtyBySku });
         return { transferId: String(res.transferId), hallId, hallName, lineCount: lines.length };
       } finally {
         if (inFlightByKey.get(flightKey) === flightPromise) inFlightByKey.delete(flightKey);

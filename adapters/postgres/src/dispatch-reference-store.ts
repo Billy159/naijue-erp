@@ -200,14 +200,30 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           hallId: String(cfg.rows[0].hall_id),
         };
       }
-      // 总仓配置未启用或为空时，写路径仍禁止建单（warehouseId=null），但读统计仍排除总仓所属营业厅
-      let excludedHallId = cfg.rows[0]?.hall_id ? String(cfg.rows[0].hall_id) : null;
-      if (!excludedHallId) {
-        const fbHall = await q(
-          `SELECT hall_id FROM naijue_erp.warehouse WHERE name LIKE '%多立方%' ORDER BY enabled DESC, name ASC LIMIT 1`,
-        );
-        if (fbHall.rows[0]?.hall_id) excludedHallId = String(fbHall.rows[0].hall_id);
+      // 若配置表存在且明确指定了 source_warehouse_id 但该仓已停用，则禁止自动回退到其他仓；
+      // 若 source_warehouse_id 为空（如先迁移后录入仓库），则与补货模块一致按「多立方」查找启用总仓
+      if (cfg.rows[0]?.id) {
+        return {
+          warehouseId: null,
+          warehouseName: "总仓",
+          hallId: cfg.rows[0].hall_id ? String(cfg.rows[0].hall_id) : null,
+        };
       }
+      const fbWh = await q(
+        `SELECT id, name, hall_id, enabled
+         FROM naijue_erp.warehouse
+         WHERE name LIKE '%多立方%'
+         ORDER BY enabled DESC, name ASC
+         LIMIT 1`,
+      );
+      if (fbWh.rows[0]?.enabled) {
+        return {
+          warehouseId: String(fbWh.rows[0].id),
+          warehouseName: String(fbWh.rows[0].name),
+          hallId: String(fbWh.rows[0].hall_id),
+        };
+      }
+      let excludedHallId = fbWh.rows[0]?.hall_id ? String(fbWh.rows[0].hall_id) : null;
       if (!excludedHallId) {
         const fbHallByName = await q(
           `SELECT id FROM naijue_erp.hall WHERE name LIKE '%多立方%' ORDER BY enabled DESC, name ASC LIMIT 1`,
@@ -304,6 +320,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     fromWarehouseId: string,
     toWarehouseId: string,
     isRetry: boolean,
+    qtyBySku?: ReadonlyMap<string, number>,
   ): Promise<void> {
     if (!UUID_RE.test(hallId) || !UUID_RE.test(fromWarehouseId) || !UUID_RE.test(toWarehouseId)) {
       throw new DispatchReferenceError("WAREHOUSE_UNAVAILABLE", "未找到可用的总仓或目标门店仓库", 422);
@@ -342,7 +359,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     }
     const fromWh = whById.get(fromWarehouseId);
     const toWh = whById.get(toWarehouseId);
-    const fromValid = hasCfgTable
+    const fromValid = cfgSourceId !== null
       ? cfgSourceId === fromWarehouseId && Boolean(fromWh?.enabled)
       : Boolean(fromWh?.enabled && fromWh.name.includes("多立方"));
 
@@ -373,6 +390,47 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           : "配货总仓或目标门店默认仓配置已变更，请重新打开配货车核对库存后再提交",
         isRetry ? 409 : 422,
       );
+    }
+    if (qtyBySku && qtyBySku.size > 0) {
+      const skuIds = [...qtyBySku.keys()].filter(id => UUID_RE.test(id)).sort();
+      if (skuIds.length > 0) {
+        // 先锁定已存在的库存余额行（按 sku_id 升序防死锁），再读取当前最新余额，阻断并发出库绕过现存校验
+        await client.query(
+          `SELECT sku_id FROM naijue_erp.inventory_balance
+           WHERE warehouse_id = $1::uuid AND sku_id = ANY($2::uuid[])
+           ORDER BY sku_id ASC
+           FOR SHARE`,
+          [fromWarehouseId, skuIds],
+        );
+        const balRes = await client.query(
+          `SELECT s.id AS sku_id,
+                  CASE
+                    WHEN ib.quantity IS NOT NULL THEN ib.quantity::numeric
+                    WHEN naijue_erp.standard_inventory_key_proof($1::uuid, s.id)->>'state' = 'EXPLICIT_ZERO' THEN 0::numeric
+                    ELSE NULL
+                  END AS qty
+           FROM naijue_erp.sku s
+           LEFT JOIN naijue_erp.inventory_balance ib
+             ON ib.warehouse_id = $1::uuid AND ib.sku_id = s.id
+           WHERE s.id = ANY($2::uuid[])
+           ORDER BY s.id ASC`,
+          [fromWarehouseId, skuIds],
+        );
+        const availBySku = new Map<string, number | null>();
+        for (const r of balRes.rows) availBySku.set(String(r.sku_id), nullableNum(r.qty));
+        for (const [skuId, totalQty] of qtyBySku.entries()) {
+          const avail = availBySku.has(skuId) ? availBySku.get(skuId) : 0;
+          if (avail !== null && avail !== undefined && totalQty > avail) {
+            throw new DispatchReferenceError(
+              isRetry ? "INSUFFICIENT_STOCK_RETRY" : "INSUFFICIENT_STOCK",
+              isRetry
+                ? "部分规格总仓现存已不足，请点击「核对并解锁」调整数量后再提交"
+                : "部分规格总仓现存不足，请重新打开配货车核对最新库存后再提交",
+              isRetry ? 409 : 422,
+            );
+          }
+        }
+      }
     }
   }
 
