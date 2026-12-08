@@ -216,48 +216,30 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
         </div>
       </div>
 
-      {report && (
-        <div className="fin-kpi-strip">
-          <div className="fin-kpi-cell">
-            <span className="fin-kpi-label">销售净额</span>
-            <span className="fin-kpi-val">¥{formatMoney(report.summary.netSales)}</span>
-            <span className="fin-kpi-sub">已审销货单净额</span>
+      {report && (() => {
+        const expVal = Number(report.summary.operatingExpense);
+        const incVal = Number(report.summary.otherIncomeTotal);
+        const netVal = Number(report.summary.netProfit);
+        const signed = (v: number) => `${v >= 0 ? '+' : '-'}¥${formatMoney(Math.abs(v))}`;
+        const cards = [
+          { label: '销售净额', val: `¥${formatMoney(report.summary.netSales)}`, cls: '', sub: '已审销货单净额' },
+          { label: '参考毛利', val: `¥${formatMoney(report.summary.grossProfit)}`, cls: '', sub: `毛利率 ${report.summary.grossMarginPct ?? '—'}（标准进价）` },
+          { label: '总支出', val: expVal > 0 ? `-¥${formatMoney(expVal)}` : expVal < 0 ? `+¥${formatMoney(Math.abs(expVal))}` : `¥${formatMoney(0)}`, cls: expVal > 0 ? 'fin-neg' : expVal < 0 ? 'fin-pos' : '', sub: '已排除设为不计利润的费用项' },
+          { label: '其他经营收入', val: signed(incVal), cls: incVal >= 0 ? 'fin-pos' : 'fin-neg', sub: '公司级利息、租金收入' },
+          { label: '参考经营净利', val: signed(netVal), cls: netVal >= 0 ? 'fin-pos' : 'fin-neg', sub: `净利率 ${report.summary.netMarginPct ?? '—'}` },
+        ];
+        return (
+          <div className="fin-kpi-strip">
+            {cards.map(c => (
+              <div key={c.label} className="fin-kpi-cell">
+                <span className="fin-kpi-label">{c.label}</span>
+                <span className={`fin-kpi-val ${c.cls}`}>{c.val}</span>
+                <span className="fin-kpi-sub">{c.sub}</span>
+              </div>
+            ))}
           </div>
-          <div className="fin-kpi-cell">
-            <span className="fin-kpi-label">参考毛利</span>
-            <span className="fin-kpi-val">¥{formatMoney(report.summary.grossProfit)}</span>
-            <span className="fin-kpi-sub">毛利率 {report.summary.grossMarginPct ?? '—'}（标准进价）</span>
-          </div>
-          <div className="fin-kpi-cell">
-            <span className="fin-kpi-label">总支出</span>
-            {(() => {
-              const expVal = Number(report.summary.operatingExpense);
-              const expCls = expVal > 0 ? 'fin-neg' : expVal < 0 ? 'fin-pos' : '';
-              const expText = expVal > 0
-                ? `-¥${formatMoney(expVal)}`
-                : expVal < 0
-                  ? `+¥${formatMoney(Math.abs(expVal))}`
-                  : `¥${formatMoney(0)}`;
-              return <span className={`fin-kpi-val ${expCls}`}>{expText}</span>;
-            })()}
-            <span className="fin-kpi-sub">已排除设为不计利润的费用项</span>
-          </div>
-          <div className="fin-kpi-cell">
-            <span className="fin-kpi-label">其他经营收入</span>
-            <span className={`fin-kpi-val ${Number(report.summary.otherIncomeTotal) >= 0 ? 'fin-pos' : 'fin-neg'}`}>
-              {Number(report.summary.otherIncomeTotal) >= 0 ? `+¥${formatMoney(report.summary.otherIncomeTotal)}` : `-¥${formatMoney(Math.abs(Number(report.summary.otherIncomeTotal)))}`}
-            </span>
-            <span className="fin-kpi-sub">公司级利息、租金收入</span>
-          </div>
-          <div className="fin-kpi-cell">
-            <span className="fin-kpi-label">参考经营净利</span>
-            <span className={`fin-kpi-val ${Number(report.summary.netProfit) >= 0 ? 'fin-pos' : 'fin-neg'}`}>
-              {Number(report.summary.netProfit) >= 0 ? `+¥${formatMoney(report.summary.netProfit)}` : `-¥${formatMoney(Math.abs(Number(report.summary.netProfit)))}`}
-            </span>
-            <span className="fin-kpi-sub">净利率 {report.summary.netMarginPct ?? '—'}</span>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       <div className="fin-query-note">
         <span>
