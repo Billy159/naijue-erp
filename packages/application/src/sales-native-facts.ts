@@ -30,7 +30,7 @@ export interface NativeSalesReferenceFacts {
 }
 const fields = ["productCode", "productName", "colorName", "fitName", "sizeName", "barcode"] as const;
 function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesReferenceFacts, previous?: SalesDocument, owner?:SalesTransaction,
-  retainedHallProof?:()=>void, retainedReceiveAmount = false, priorApproved?: SalesDocument): SalesRuleFactResolver {
+  retainedHallProof?:()=>void, retainedReceiveAmount = false, priorApproved?: SalesDocument, enforceSalespersonDefaultCustomer = false): SalesRuleFactResolver {
   const skus = new Map(facts.skus.map(row => [row.id, row])); const products = new Map(facts.products.map(row => [row.id, row]));
   const accounts = new Map(facts.paymentAccounts.map(row => [row.id, row])); const retained = new Map(facts.retainedLines.map(row => [row.id, row]));
   requireDomain(skus.size === facts.skus.length && products.size === facts.products.length && accounts.size === facts.paymentAccounts.length
@@ -47,7 +47,8 @@ function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesRefere
         && h.warehouseId === facts.warehouse.id && facts.warehouse.enabled === true && (retainedHall || facts.warehouse.hallId === h.hallId)
         && h.customerId === facts.customer.id && (facts.customer.enabled === true || unchangedApprovedCustomer),
       "SALES_REFERENCE_UNAVAILABLE", "Native sales hall, same-hall warehouse and customer must remain enabled");
-      if (facts.actorRole === "SALESPERSON" && facts.hall !== null && facts.hall.defaultCustomerId !== undefined) {
+      const unchangedDraftHallCustomer = previous !== undefined && h.hallId === previous.header.hallId && h.customerId === previous.header.customerId;
+      if (enforceSalespersonDefaultCustomer && !unchangedDraftHallCustomer && facts.actorRole === "SALESPERSON" && facts.hall !== null && facts.hall.defaultCustomerId !== undefined) {
         requireDomain(facts.hall.defaultCustomerId !== null && h.customerId === facts.hall.defaultCustomerId,
           "SALES_REFERENCE_UNAVAILABLE", "Salespeople may only save or approve sales for the selected hall's default retail customer");
       }
@@ -126,7 +127,7 @@ export function createNativeTransactionSalesBusinessRules(): SalesBusinessRules 
       const retainedReceiveAmount=stockBasis==='CUTOFF_HISTORY'&&previous!==undefined&&tx!==undefined&&soleReceipt!==undefined
         && currentMethod!==undefined&&currentMethod!==soleReceipt.paymentMethodId
         && await provesHistoricalReceiveAmountSave(previous,draft,tx);
-      await createCandidateSalesBusinessRules(resolver(draft, current, previous, tx, hallProof, retainedReceiveAmount)).assertDraftChange(previous, draft, tx, stockBasis);
+      await createCandidateSalesBusinessRules(resolver(draft, current, previous, tx, hallProof, retainedReceiveAmount, undefined, true)).assertDraftChange(previous, draft, tx, stockBasis);
     },
     async assertReferencesAndEconomics(document, tx, retained, stockBasis) {
       const priorApproved = retained ? retainedSalesApprovalSnapshot(retained, document, tx) : undefined;
