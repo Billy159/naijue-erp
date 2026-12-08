@@ -254,7 +254,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        store_sales_by_hall AS (
          SELECT s.product_id, sh.hall_id,
                 SUM(sl.quantity)::bigint AS sold,
-                SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))::numeric(18,2) AS net_amt
+                SUM(sl.line_amount - COALESCE(sl.allocated_discount, CASE WHEN COALESCE(sh.order_discount, 0) > 0 AND COALESCE(sh.gross_amount, 0) <> 0 THEN (sl.line_amount / sh.gross_amount) * sh.order_discount ELSE 0 END))::numeric(18,2) AS net_amt
          FROM naijue_erp.sales_header sh
          JOIN retail_halls rh ON rh.id = sh.hall_id
          JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
@@ -408,7 +408,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
          st_sales AS (
            SELECT s.product_id, sh.hall_id,
                   SUM(sl.quantity)::bigint AS sold,
-                  SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))::numeric(18,2) AS net_amt
+                  SUM(sl.line_amount - COALESCE(sl.allocated_discount, CASE WHEN COALESCE(sh.order_discount, 0) > 0 AND COALESCE(sh.gross_amount, 0) <> 0 THEN (sl.line_amount / sh.gross_amount) * sh.order_discount ELSE 0 END))::numeric(18,2) AS net_amt
            FROM naijue_erp.sales_header sh
            JOIN retail_halls rh ON rh.id = sh.hall_id
            JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
@@ -550,7 +550,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        st_sales AS (
          SELECT sh.hall_id,
                 SUM(sl.quantity)::bigint AS sold,
-                SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))::numeric(18,2) AS net_amt
+                SUM(sl.line_amount - COALESCE(sl.allocated_discount, CASE WHEN COALESCE(sh.order_discount, 0) > 0 AND COALESCE(sh.gross_amount, 0) <> 0 THEN (sl.line_amount / sh.gross_amount) * sh.order_discount ELSE 0 END))::numeric(18,2) AS net_amt
          FROM naijue_erp.sales_header sh
          JOIN retail_halls rh ON rh.id = sh.hall_id
          JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
@@ -774,7 +774,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        st_sales AS (
          SELECT s.product_id,
                 SUM(sl.quantity)::bigint AS sold,
-                SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))::numeric(18,2) AS net_amt
+                SUM(sl.line_amount - COALESCE(sl.allocated_discount, CASE WHEN COALESCE(sh.order_discount, 0) > 0 AND COALESCE(sh.gross_amount, 0) <> 0 THEN (sl.line_amount / sh.gross_amount) * sh.order_discount ELSE 0 END))::numeric(18,2) AS net_amt
          FROM naijue_erp.sales_header sh
          JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
          JOIN naijue_erp.sku s ON s.id = sl.sku_id
@@ -789,7 +789,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
        all_sales AS (
          SELECT s.product_id,
                 SUM(sl.quantity)::bigint AS sold,
-                SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))::numeric(18,2) AS net_amt
+                SUM(sl.line_amount - COALESCE(sl.allocated_discount, CASE WHEN COALESCE(sh.order_discount, 0) > 0 AND COALESCE(sh.gross_amount, 0) <> 0 THEN (sl.line_amount / sh.gross_amount) * sh.order_discount ELSE 0 END))::numeric(18,2) AS net_amt
          FROM naijue_erp.sales_header sh
          JOIN retail_halls rh ON rh.id = sh.hall_id
          JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true

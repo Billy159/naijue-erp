@@ -829,7 +829,7 @@ export function DispatchReferencePage(p: {
 
   const activeCartEntry = activeCartHallId ? cart[activeCartHallId] ?? null : null;
   const activeCartPieces = activeCartEntry ? entryTotalPieces(activeCartEntry) : 0;
-  const matchedListData = listData && listData.hallId === hallId && listData.tab === tab ? listData : null;
+  const matchedListData = listData && listData.hallId === hallId && listData.tab === tab && listData.days === days ? listData : null;
 
   return (
     <section className="dr-page">
