@@ -69,6 +69,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const wsSeqRef = useRef(0), detailSeqRef = useRef(0), prevProductIdRef = useRef<string | null>(null);
   const labelKindRef = useRef<LabelKind>(labelKind); labelKindRef.current = labelKind;
   const selectedProductIdRef = useRef<string | null>(selectedProductId); selectedProductIdRef.current = selectedProductId;
+  const detailFitIdRef = useRef<string>(detailFitId); detailFitIdRef.current = detailFitId;
 
   const notify = (msg: string) => p.onToast?.(msg);
   useEffect(() => { ensureLabelPrintingStyles(); void probeLocalPrintBridge().then(setBridge); }, []);
@@ -136,8 +137,11 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       setDetailPriceWs(priceWs);
       setDetailCareWs(careWs);
       setDetailCareWidth(careWs.template?.careWidth ?? '');
-      const fitId = keepFitId && priceWs.fits.some(f => f.fitId === keepFitId) ? keepFitId : (priceWs.fits[0]?.fitId ?? '');
-      setDetailFitId(fitId);
+      const desiredFitId = preserveDraft && sameProduct ? detailFitIdRef.current : keepFitId;
+      const fitId = desiredFitId && priceWs.fits.some(f => f.fitId === desiredFitId) ? desiredFitId : (priceWs.fits[0]?.fitId ?? '');
+      if (!preserveDraft || !sameProduct || detailFitIdRef.current !== fitId) {
+        setDetailFitId(fitId);
+      }
       if (!preserveDraft || !sameProduct) {
         const draft: Record<string, { offlineModel: string; offlineSpec: string }> = {};
         for (const item of priceWs.fitSizeMappings.find(f => f.fitId === fitId)?.items ?? []) {

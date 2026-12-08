@@ -131,18 +131,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     setCurBatch(prev => ({ ...prev, readyItems: prev.readyItems.map(it => it.skuId === skuId ? { ...it, quantity: nextQty } : it) }));
     setRequestedItemsState(nextReq);
     const activeItems = nextReq.filter(it => it.quantity > 0);
-    const nextKey = computeStorageKey(activeItems.length > 0 ? activeItems : nextReq);
-    storageKeyRef.current = nextKey;
-    const existing = loadSavedSessionForKey(nextKey);
-    const resumed = Object.values(existing.counts).some(v => v > 0) || Object.keys(existing.attempted).length > 0;
-    if (resumed) {
-      const syncedInputs: Record<string, string> = {};
-      for (const it of curBatch.readyItems) syncedInputs[it.skuId] = String(it.skuId === skuId ? nextQty : it.quantity);
-      setQtyInputs(syncedInputs);
-    }
-    setBatchSessionId(existing.id);
-    setPrintedCounts(existing.counts);
-    attemptedJobsRef.current = new Map(Object.entries(existing.attempted));
+    storageKeyRef.current = computeStorageKey(activeItems.length > 0 ? activeItems : nextReq);
     onQuantityChange?.(skuId, nextQty);
   };
 
@@ -232,9 +221,9 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   };
 
   const hasRemainingRequested = requestedItemsState.some(it => remQtyFor(it.skuId, it.quantity) > 0);
-  const reconcileAttemptedJobs = async (signal?: AbortSignal): Promise<Readonly<Record<string, number>>> => {
+  const reconcileAttemptedJobs = async (signal?: AbortSignal, baseCounts: Readonly<Record<string, number>> = printedCounts, sessionId: string = batchSessionId): Promise<Readonly<Record<string, number>>> => {
     const entries = [...attemptedJobsRef.current.entries()].filter(([, keys]) => keys.length > 0);
-    if (entries.length === 0) return printedCounts;
+    if (entries.length === 0) return baseCounts;
     const status = await checkLabelBridgeCompletedJobs(entries.flatMap(([, keys]) => keys), signal);
     const done = new Set(status.completed), unc = new Set(status.uncertain);
     const uncSkus = entries.filter(([, keys]) => keys.some(k => unc.has(k))).map(([skuId]) => skuId);
@@ -243,7 +232,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       setUncertainConfirmed(prev => { const next = { ...prev }; for (const id of uncSkus) if (!(id in next)) next[id] = '0'; return next; });
       throw new Error(`检测到 ${uncSkus.length} 个规格上次打印中途异常中断，无法确认是否已出纸，已阻止自动重打；请填写实际已出纸张数后确认续打剩余`);
     }
-    const next: Record<string, number> = { ...printedCounts };
+    const next: Record<string, number> = { ...baseCounts };
     let changed = false;
     for (const [skuId, keys] of entries) {
       const doneKey = keys.find(k => done.has(k));
@@ -256,7 +245,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         changed = true;
       }
     }
-    if (changed) { setPrintedCounts(next); persistSession(batchSessionId, next); }
+    if (changed) { setPrintedCounts(next); persistSession(sessionId, next); }
     return next;
   };
   const handleRefreshRemaining = async () => {
@@ -286,7 +275,19 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     const ctrl = new AbortController(); printAbortRef.current = ctrl;
     let sentThisRun = 0;
     try {
-      const confirmedCounts = await reconcileAttemptedJobs(ctrl.signal);
+      let activeSessionId = batchSessionId;
+      let baseCounts: Readonly<Record<string, number>> = printedCounts;
+      if (!hasAnyPrintProgress) {
+        const existing = loadSavedSessionForKey(storageKeyRef.current);
+        if (Object.values(existing.counts).some(v => v > 0) || Object.keys(existing.attempted).length > 0) {
+          activeSessionId = existing.id;
+          baseCounts = existing.counts;
+          setBatchSessionId(existing.id);
+          setPrintedCounts(existing.counts);
+          attemptedJobsRef.current = new Map(Object.entries(existing.attempted));
+        }
+      }
+      const confirmedCounts = await reconcileAttemptedJobs(ctrl.signal, baseCounts, activeSessionId);
       const pending = visibleItems.filter(it => remQtyFor(it.skuId, it.quantity, confirmedCounts) > 0);
       if (pending.length === 0) { setSuccessMsg('经小助手核对，当前列表规格均已打印完成，无需重复出标'); return; }
       savePreferredLabelPrinter(batch.labelKind, printerName);
@@ -312,15 +313,15 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
         const sizeText = formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName);
         const bcVal = isPrice ? it.mainBarcode : null;
         const printedBefore = Math.max(0, runningCounts[it.skuId] ?? 0);
-        const jobKey = `${batchSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${printedBefore}:${needQty}`;
+        const jobKey = `${activeSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${printedBefore}:${needQty}`;
         const prevKeys = attemptedJobsRef.current.get(it.skuId) ?? [];
-        if (!prevKeys.includes(jobKey)) { attemptedJobsRef.current.set(it.skuId, [...prevKeys, jobKey]); persistSession(batchSessionId, runningCounts); }
+        if (!prevKeys.includes(jobKey)) { attemptedJobsRef.current.set(it.skuId, [...prevKeys, jobKey]); persistSession(activeSessionId, runningCounts); }
         try {
           const res = await printLabelsViaBridge({ jobKey, printerName, labelKind: curBatch.labelKind, items: [{ sha256: actualSha, barcode: bcVal, sizeText, colorText: it.colorName, fitText: it.fitName, quantity: needQty }] }, ctrl.signal);
           sentThisRun += res.printedCount;
           runningCounts[it.skuId] = Math.min(it.quantity, (runningCounts[it.skuId] ?? 0) + needQty);
           attemptedJobsRef.current.delete(it.skuId);
-          if (!ctrl.signal.aborted) { const snap = { ...runningCounts }; setPrintedCounts(snap); persistSession(batchSessionId, snap); }
+          if (!ctrl.signal.aborted) { const snap = { ...runningCounts }; setPrintedCounts(snap); persistSession(activeSessionId, snap); }
         } catch (printErr) {
           const pm = printErr instanceof Error ? printErr.message : '';
           if (pm.includes('阻止自动重打') || pm.includes('超时')) {
