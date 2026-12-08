@@ -99,6 +99,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const loadWorkspace = async (productId: string, kind: LabelKind, resetQty: boolean) => {
     const seq = ++wsSeqRef.current;
     resolveSeqRef.current++;
+    setResolvingBatch(false);
     setWsLoading(true); setWsError(null);
     if (resetQty) { setWorkspace(null); setQtyMap({}); setPrintBatch(null); }
     try {
