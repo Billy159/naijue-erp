@@ -62,7 +62,8 @@ function createMemoryPurchaseUow() {
         async reserveRuntimeDocumentNumber(input) {
           const existing = numbers.get(input.documentId);
           if (existing) return existing;
-          const allocated = `V2-JH-${String(seq++).padStart(12, "0")}`;
+          const ym = (input.businessDate ?? "2026-12-01").slice(0, 7);
+          const allocated = `PS-${ym}-${String(seq++).padStart(4, "0")}`;
           numbers.set(input.documentId, allocated);
           return allocated;
         },
@@ -171,7 +172,7 @@ test("purchase service: mixed in/out netting, approve/unapprove exact stock reve
   assert.deepEqual(replayed, saved);
 
   const stored = env.docs.get(saved.purchaseId)!;
-  assert.match(stored.document.header.number, /^V2-JH-\d{12}$/);
+  assert.match(stored.document.header.number, /^PS-\d{4}-\d{2}-\d{4}$/);
   assert.equal(stored.document.header.totalAmount, 84000n);
 
   // Approve posts +10 to skuA (5 -> 15) and -2 to skuB (10 -> 8)

@@ -17,7 +17,7 @@ import { actor, ids, sid, syntheticDraft, SYNTHETIC_RULES } from "./support/synt
 // the canonical database-issued family/positive bigint suffix.
 const allocatedDraft: typeof syntheticDraft = (...args) => {
   const draft = syntheticDraft(...args);
-  return {...draft, header: {...draft.header, number: 'V2-XS-000000000001'}};
+  return {...draft, header: {...draft.header, number: 'SA-2026-10-0001'}};
 };
 
 interface Step {

@@ -198,10 +198,10 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
           const number = previous
             ? previous.header.number
             : tx.reserveRuntimeDocumentNumber
-              ? await tx.reserveRuntimeDocumentNumber({ kind: "PURCHASE", documentId: purchaseId, actorAccountId: submitted.actor.accountId })
-              : `V2-JH-${purchaseId.slice(0, 8)}`;
+              ? await tx.reserveRuntimeDocumentNumber({ kind: "PURCHASE", documentId: purchaseId, actorAccountId: submitted.actor.accountId, businessDate: businessDate(proposal.businessDate) })
+              : `PS-${proposal.businessDate.slice(0, 7)}-${purchaseId.slice(0, 8)}`;
           if (!previous && tx.assertRuntimeDocumentNumber) {
-            await tx.assertRuntimeDocumentNumber({ kind: "PURCHASE", documentId: purchaseId, actorAccountId: submitted.actor.accountId, number });
+            await tx.assertRuntimeDocumentNumber({ kind: "PURCHASE", documentId: purchaseId, actorAccountId: submitted.actor.accountId, number, businessDate: businessDate(proposal.businessDate) });
           }
 
           let totalMinor = 0n;

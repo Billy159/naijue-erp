@@ -296,8 +296,7 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
           requireDomain(command.expectedVersion === null, "VERSION_CONFLICT", "新建盘点单时 expectedVersion 必须为空");
           await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:stocktake-draft:${warehouseId}`]);
           stocktakeId = entityId("stocktake", randomUUID());
-          const seq = String((await client.query(`SELECT nextval('naijue_erp.stocktake_number_seq')::text AS seq`)).rows[0]!.seq).padStart(4, "0");
-          docNumber = `PD-${bizDate.slice(0, 7)}-${seq}`; newVersion = 1;
+          docNumber = String((await client.query(`SELECT naijue_erp.next_monthly_document_number('STOCKTAKE', $1::date) AS number`, [bizDate])).rows[0]!.number); newVersion = 1;
         }
 
         const allSkuIds = [...new Set(draft.lines.map(l => entityId("sku", l.skuId)))];
