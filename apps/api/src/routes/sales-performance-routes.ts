@@ -10,10 +10,21 @@ export interface SalesPerformanceRoutesOptions {
 }
 const CATCHUP_WINDOW_MINUTES = 120;
 
+function isDefaultSchedulerOrigin(appOrigin: string): boolean {
+  try {
+    const host = new URL(appOrigin).hostname;
+    if (!host || host === "localhost" || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(":")) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function registerSalesPerformanceRoutes(app: FastifyInstance, input: SalesPerformanceRoutesOptions): void {
   const store = new PostgresSalesPerformanceStore(input.pool, { appOrigin: input.appOrigin });
   app.register(createSalesPerformanceHttpPlugin({ authenticate: input.auth.authenticate, store }));
-  const schedulerEnabled = input.enableScheduler ?? (process.env.WECOM_REPORT_SCHEDULER_ENABLED === "true");
+  const envFlag = process.env.WECOM_REPORT_SCHEDULER_ENABLED;
+  const schedulerEnabled = input.enableScheduler ?? (envFlag === "true" ? true : envFlag === "false" ? false : isDefaultSchedulerOrigin(input.appOrigin));
   if (!schedulerEnabled) return;
   let running = false;
   const tick = async () => {

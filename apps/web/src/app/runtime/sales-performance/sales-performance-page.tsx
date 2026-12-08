@@ -109,7 +109,11 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
     if (!detail) return;
     const safeHall = detail.hallName.replace(/[\\/:*?"<>|]/g, '_');
     if (detailView === 'style') await downloadFinanceWorkbook(createWorkbook, [['款号', '品名', '颜色', '尺码', '销件', '退件', '净件数', '净销售额'], ...filteredStyles.map(s => [s.productCode, s.productName, s.colorName, s.sizeName, String(s.salesQty), String(s.returnQty), String(s.netQty), s.netAmount])], '款式汇总', `${safeHall}_款式汇总_${detail.period.periodKey}.xlsx`);
-    else await downloadFinanceWorkbook(createWorkbook, [['日期', '销货单号', '类型', '款号', '品名', '颜色', '尺码', '件数', '单价', '净额'], ...filteredLines.map(l => [l.businessDate, l.documentNumber, l.kind === 'RETURN' ? '退货' : '销售', l.productCode, l.productName, l.colorName, l.sizeName, String(l.quantity), l.dealPrice, l.netAmount])], '单据明细', `${safeHall}_单据明细_${detail.period.periodKey}.xlsx`);
+    else {
+      const docRows: string[][] = [['日期', '销货单号', '类型', '款号', '品名', '颜色', '尺码', '件数', '单价', '净额'], ...filteredLines.map(l => [l.businessDate, l.documentNumber, l.kind === 'RETURN' ? '退货' : '销售', l.productCode, l.productName, l.colorName, l.sizeName, String(l.quantity), l.dealPrice, l.netAmount])];
+      if (detail.truncated) docRows.push([`注：本期共 ${detail.totalLines} 条单据明细，当前导出为最近 1000 条；完整汇总请导出「按款式汇总」`, '', '', '', '', '', '', '', '', '']);
+      await downloadFinanceWorkbook(createWorkbook, docRows, '单据明细', `${safeHall}_单据明细_${detail.period.periodKey}${detail.truncated ? '_前1000条' : ''}.xlsx`);
+    }
   };
   const wecomScheduleText = useMemo(() => {
     if (!wecomSettings) return '读取中…'; if (!wecomSettings.webhookConfigured) return '未配置群机器人';
@@ -176,7 +180,7 @@ export function SalesPerformancePage(props: SalesPerformancePageProps) {
       )}
       {wecomOpen && isAdmin && (
         <StandardOverlay kind="modal" width={760} closePlacement="header" closeLabel="关闭企业微信推送设置" close={() => setWecomOpen(false)} className="sp-wecom-modal" title="企业微信群机器人推送设置"
-          footer={<div className="sp-modal-footer"><button type="button" className="btn" disabled={wecomPushing || wecomSaving || loading || !report || Boolean(error) || !wecomSettings?.webhookConfigured || draftClearWebhook || Boolean(draftWebhook.trim())} title={draftWebhook.trim() ? '请先保存新的群机器人地址后再补发' : undefined} onClick={() => void handlePushNow()}>{wecomPushing ? '发送中…' : draftWebhook.trim() ? '请先保存地址再补发' : `立即补发当前${(report?.period.mode ?? mode) === 'DAY' ? '日报' : (report?.period.mode ?? mode) === 'WEEK' ? '周报' : '月报'}`}</button><div className="fin-actions"><button type="button" className="btn" disabled={wecomSaving} onClick={() => setWecomOpen(false)}>取消</button><button type="button" className="btn primary" disabled={wecomSaving} onClick={() => void handleSaveWecom()}>{wecomSaving ? '保存中…' : '保存设置'}</button></div></div>}>
+          footer={<div className="sp-modal-footer"><button type="button" className="btn" disabled={wecomPushing || wecomSaving || loading || !report || Boolean(error) || !wecomSettings?.webhookConfigured || draftClearWebhook || Boolean(draftWebhook.trim())} title={draftWebhook.trim() ? '请先保存新的群机器人地址后再补发' : undefined} onClick={() => void handlePushNow()}>{wecomPushing ? '发送中…' : draftWebhook.trim() ? '请先保存地址再补发' : `立即补发当前${(report?.period.mode ?? mode) === 'DAY' ? '日报' : (report?.period.mode ?? mode) === 'WEEK' ? '周报' : '月报'}`}</button><div className="fin-actions"><button type="button" className="btn" disabled={wecomSaving || wecomPushing} onClick={() => setWecomOpen(false)}>取消</button><button type="button" className="btn primary" disabled={wecomSaving || wecomPushing} onClick={() => void handleSaveWecom()}>{wecomSaving ? '保存中…' : '保存设置'}</button></div></div>}>
           <div className="sp-wecom-grid">
             <div className="sp-wecom-form">
               {wecomError && <div className="fin-impact-bar error">{wecomError}</div>}

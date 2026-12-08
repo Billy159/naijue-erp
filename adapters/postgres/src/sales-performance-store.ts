@@ -162,9 +162,11 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   async pushManual(actor: ActorContext, rawInput: unknown): Promise<PushWecomPerformanceResult> {
     requireDomain(rawInput !== null && typeof rawInput === "object", "INVALID_PERFORMANCE_INPUT", "推送参数不能为空");
     const input = rawInput as Partial<PushWecomPerformanceInput>, period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now()), triggerKind = input.triggerKind === "TEST" ? "TEST" : "MANUAL";
-    const { webhookUrl, report, accountId } = await this.#snapshot(undefined, async query => { const verified = await assertPerformanceActor(query, actor, true), cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); return { webhookUrl: cfg.webhookUrl!, report: await this.#computeReport(query, period), accountId: verified.accountId }; });
+    const { report, accountId } = await this.#snapshot(undefined, async query => { const verified = await assertPerformanceActor(query, actor, true), cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); return { report: await this.#computeReport(query, period), accountId: verified.accountId }; });
+    const latestCfg = await this.#snapshot(undefined, query => this.#readRawWecomConfig(query));
+    requireDomain(Boolean(latestCfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "企业微信群机器人地址已清空，请重新配置后再推送");
     const now = this.#now(), bj = new Date(now.getTime() + 8 * 3600 * 1000), hhmm = `${String(bj.getUTCHours()).padStart(2, "0")}:${String(bj.getUTCMinutes()).padStart(2, "0")}`;
-    const sendRes = await this.#sender(webhookUrl, buildWecomMarkdownMessage(report, { appOrigin: this.#appOrigin, cutoffNote: `${triggerKind === "TEST" ? "测试推送" : "手动补发"} · 截至 ${hhmm} 已审核数据` })), status = sendRes.ok ? "SENT" : "FAILED";
+    const sendRes = await this.#sender(latestCfg.webhookUrl!, buildWecomMarkdownMessage(report, { appOrigin: this.#appOrigin, cutoffNote: `${triggerKind === "TEST" ? "测试推送" : "手动补发"} · 截至 ${hhmm} 已审核数据` })), status = sendRes.ok ? "SENT" : "FAILED";
     await runTx(this.#pool, async query => { await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::uuid, now())`, [randomUUID(), triggerKind, period.mode, period.periodKey, status, sendRes.errorMessage, accountId]); });
     return { ok: sendRes.ok, period, status, errorMessage: sendRes.errorMessage, sentAt: now.toISOString() };
   }
