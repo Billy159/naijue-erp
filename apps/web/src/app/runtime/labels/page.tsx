@@ -334,6 +334,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
 
   const handleDeleteTemplate = async (productId: string, productCode: string, kind: LabelKind) => {
     if (!window.confirm(`确认删除 ${productCode} 的${kind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板吗？`)) return;
+    setUploadingKind(kind);
     try {
       await api.deleteTemplate(productId, kind);
       notify('已删除模板');
@@ -342,6 +343,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
         if (viewRef.current === 'detail') void loadProductDetail(productId, detailFitIdRef.current, true, kind === 'CARE_LABEL');
       }
     } catch (err) { notify(err instanceof Error ? err.message : '删除失败'); }
+    finally { setUploadingKind(null); }
   };
 
   const handleBatchUploadFiles = async (files: FileList | null) => {
@@ -712,6 +714,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                                     <select className="lp-inline-select" disabled={!p.canManageTemplates || uploadingKind !== null || detailLoading || savingDetail} value={detailCareWidth} onChange={e => setDetailCareWidth(e.target.value)}>
                                       {(!tpl || !tpl.careWidth) && <option value="">未标注</option>}
+                                      {detailCareWidth && !(CARE_WIDTH_OPTIONS as readonly string[]).includes(detailCareWidth) && <option value={detailCareWidth}>{detailCareWidth}</option>}
+                                      {tpl?.careWidth && tpl.careWidth !== detailCareWidth && !(CARE_WIDTH_OPTIONS as readonly string[]).includes(tpl.careWidth) && <option value={tpl.careWidth}>{tpl.careWidth}</option>}
                                       {CARE_WIDTH_OPTIONS.map(w => <option key={w} value={w}>{w}</option>)}
                                     </select>
                                     {widthDirty && p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading || savingDetail} onClick={() => void handleUpdateCareWidth()}>更新宽度</button>}
