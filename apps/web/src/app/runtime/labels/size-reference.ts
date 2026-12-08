@@ -129,6 +129,7 @@ export function lookupExcelStandardSize(
   const grp = sizeGroupName.trim();
   if (/[鞋童配饰包帽袜带巾伞表镜]/.test(grp)) return null;
   if (grp.includes('裤') && garmentScope === 'TOP') return null;
+  if ((grp.includes('上衣') || grp.includes('西服') || grp.includes('衬衫')) && garmentScope === 'BOTTOM') return null;
   const isWomenGroup = grp.includes('女装') || (grp.includes('女') && (grp.includes('上衣') || grp.includes('裤') || grp.includes('西服') || grp.includes('衬衫')));
   const isMenPantsGroup = !isWomenGroup && grp.includes('裤');
   const isMenTopGroup = !isWomenGroup && !isMenPantsGroup && (grp.includes('男装') || grp.includes('上衣') || grp.includes('西服') || grp.includes('衬衫'));
