@@ -706,19 +706,19 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                               <td style={{ width: 165 }}>
                                 {isCare ? (
                                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                    <select className="lp-inline-select" disabled={!p.canManageTemplates || uploadingKind !== null || detailLoading} value={detailCareWidth} onChange={e => setDetailCareWidth(e.target.value)}>
+                                    <select className="lp-inline-select" disabled={!p.canManageTemplates || uploadingKind !== null || detailLoading || savingDetail} value={detailCareWidth} onChange={e => setDetailCareWidth(e.target.value)}>
                                       {(!tpl || !tpl.careWidth) && <option value="">未标注</option>}
                                       {CARE_WIDTH_OPTIONS.map(w => <option key={w} value={w}>{w}</option>)}
                                     </select>
-                                    {widthDirty && p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading} onClick={() => void handleUpdateCareWidth()}>更新宽度</button>}
+                                    {widthDirty && p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading || savingDetail} onClick={() => void handleUpdateCareWidth()}>更新宽度</button>}
                                   </span>
                                 ) : <span className="lp-muted">—</span>}
                               </td>
                               <td className="lp-muted" style={{ width: 165 }}>{tpl ? `${tpl.updatedAt.slice(0, 16).replace('T', ' ')}（${tpl.updatedByName}）` : '—'}</td>
                               <td style={{ width: 185, whiteSpace: 'nowrap' }}>
-                                {tpl && <button type="button" className="btn" disabled={detailLoading} onClick={() => void handleOpenTemplateInBarTender(detailBaseWs.productId, kind, tpl)}>BarTender 打开</button>}
-                                {p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading} onClick={() => (isCare ? careFileRef : priceFileRef).current?.click()}>{uploadingKind === kind ? '上传中…' : tpl ? '替换' : '上传 .btw'}</button>}
-                                {tpl && p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading} style={{ color: 'var(--ca-critical,#b23d42)' }} onClick={() => void handleDeleteTemplate(detailBaseWs.productId, detailBaseWs.productCode, kind)}>删除</button>}
+                                {tpl && <button type="button" className="btn" disabled={detailLoading || savingDetail} onClick={() => void handleOpenTemplateInBarTender(detailBaseWs.productId, kind, tpl)}>BarTender 打开</button>}
+                                {p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading || savingDetail} onClick={() => (isCare ? careFileRef : priceFileRef).current?.click()}>{uploadingKind === kind ? '上传中…' : tpl ? '替换' : '上传 .btw'}</button>}
+                                {tpl && p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading || savingDetail} style={{ color: 'var(--ca-critical,#b23d42)' }} onClick={() => void handleDeleteTemplate(detailBaseWs.productId, detailBaseWs.productCode, kind)}>删除</button>}
                               </td>
                             </tr>
                           );
