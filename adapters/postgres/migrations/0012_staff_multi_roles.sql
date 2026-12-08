@@ -97,9 +97,9 @@ BEGIN
 
   SELECT pg_catalog.pg_get_functiondef('naijue_erp.assign_runtime_document_number()'::regprocedure) INTO fn_def;
   IF fn_def IS NOT NULL AND position('s.roles' IN fn_def) = 0 THEN
-    next_def := replace(fn_def, 'SELECT a.login_enabled, s.role, s.employment_status, s.hall_id INTO STRICT identity_row', 'SELECT a.login_enabled, s.role, s.roles, s.employment_status, s.hall_id INTO STRICT identity_row');
-    next_def := replace(next_def, 'identity_row.role NOT IN (''ADMIN'', ''WAREHOUSE'', ''SALESPERSON'')', 'NOT (''ADMIN''=ANY(identity_row.roles) OR ''WAREHOUSE''=ANY(identity_row.roles) OR ''SALESPERSON''=ANY(identity_row.roles))');
-    next_def := replace(next_def, '(identity_row.role = ''SALESPERSON'' AND', '(NOT (''ADMIN''=ANY(identity_row.roles) OR ''WAREHOUSE''=ANY(identity_row.roles)) AND ''SALESPERSON''=ANY(identity_row.roles) AND');
+    next_def := regexp_replace(fn_def, 'SELECT\s+a\.login_enabled,\s*s\.role,\s*s\.employment_status,\s*s\.hall_id\s+INTO\s+STRICT\s+identity_row', 'SELECT a.login_enabled, s.role, s.roles, s.employment_status, s.hall_id INTO STRICT identity_row');
+    next_def := regexp_replace(next_def, 'identity_row\.role\s+NOT\s+IN\s*\(''ADMIN'',\s*''WAREHOUSE'',\s*''SALESPERSON''\)', 'NOT (''ADMIN''=ANY(identity_row.roles) OR ''WAREHOUSE''=ANY(identity_row.roles) OR ''SALESPERSON''=ANY(identity_row.roles))');
+    next_def := regexp_replace(next_def, '\(identity_row\.role\s*=\s*''SALESPERSON''\s+AND', '(NOT (''ADMIN''=ANY(identity_row.roles) OR ''WAREHOUSE''=ANY(identity_row.roles)) AND ''SALESPERSON''=ANY(identity_row.roles) AND');
     EXECUTE next_def;
   END IF;
 
@@ -136,7 +136,7 @@ BEGIN
   FOR proc_oid IN
     SELECT p.oid FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-    WHERE n.nspname = 'naijue_erp' AND p.proname IN ('standard_whole_package_command_v2', 'standard_import_master_chunk')
+    WHERE n.nspname = 'naijue_erp' AND p.proname IN ('standard_whole_package_command_v2', 'standard_import_master_chunk', 'standard_import_command')
   LOOP
     SELECT pg_catalog.pg_get_functiondef(proc_oid) INTO fn_def;
     IF fn_def IS NOT NULL AND position('attname=''roles''' IN fn_def) = 0 THEN
