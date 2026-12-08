@@ -3103,9 +3103,11 @@ class FinanceImporter:
             acc_id: str | None = None
             po_cash_legs: list[tuple[str, Decimal]] = []
             if has_cash_sheet and cash_by_num.get(num):
-                if len(suppliers_for_num_in_wb.get(num, set())) > 1:
-                    raise ValueError(f"进货单 {num} 存在多个不同供应商且现结页存在非零现结，无法按单号唯一归属现结账户，请人工拆分")
                 xj_rows = cash_by_num.get(num, [])
+                if len(suppliers_for_num_in_wb.get(num, set())) > 1 and any(
+                    to_dec(pick(xj, "付款金额", "现结金额", "实付金额", "金额")) != 0 for xj in xj_rows
+                ):
+                    raise ValueError(f"进货单 {num} 存在多个不同供应商且现结页存在非零现结，无法按单号唯一归属现结账户，请人工拆分")
                 distinct_accs: set[str] = set()
                 raw_xj_cash_sum = Decimal("0.00")
                 for xj in xj_rows:
@@ -3174,10 +3176,11 @@ class FinanceImporter:
                         """,
                         (num, supplier_id, supplier_id),
                     )
-                    for (cur_sup,) in cur.fetchall():
-                        cs = clean_str(cur_sup)
-                        if cs:
-                            self.reassigned_po_targets[(num, supplier_id)].add(cs)
+                    refreshed_targets = {clean_str(r[0]) for r in cur.fetchall() if clean_str(r[0])}
+                    if refreshed_targets:
+                        self.reassigned_po_targets[(num, supplier_id)] = refreshed_targets
+                    else:
+                        self.reassigned_po_targets.pop((num, supplier_id), None)
                     cur.execute(
                         "SELECT supplier_id::text FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id <> %s::uuid",
                         (num, supplier_id),
