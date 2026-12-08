@@ -1248,7 +1248,8 @@ export class SalesProposalSession {
     }
     const isSp = this.#scope.identity.role === 'SALESPERSON';
     const recalcDealPriceForProduct = (updated: CurrentFormProduct): string =>
-      defaultDealPriceForProduct(updated, nextCustomer, isSp) || (productReferencePrice(updated) ?? '');
+      defaultDealPriceForProduct(updated, nextCustomer, isSp)
+      || (!isNonRetailCustomer(nextCustomer) ? (productReferencePrice(updated) ?? '') : '');
     const updateProductPrice = <T extends { readonly product: CurrentFormProduct; readonly dealPrice: string; readonly isGift: boolean | null; readonly pricingRule: SalesProposalLine['pricingRule']; readonly discount: string }>(row: T): T => {
       const updated = refreshed.get(row.product.id);
       if (!updated) return row;
