@@ -42,10 +42,8 @@ export function createSourceConfirmedCurrentFormAuthorization(): CurrentFormAuth
         : typeof identity.hallId === "string" ? entityId("hall", identity.hallId) : denied();
       if (hallId !== actor.hallId || (identity.role !== "ADMIN" && identity.role !== "WAREHOUSE" && identity.role !== "SALESPERSON")
         || (identity.role === "SALESPERSON" && hallId === null)) denied();
-      const target = formContext(intent);
-      if (identity.role !== "SALESPERSON" || (target?.kind === "TRANSFER" || target?.kind === "TRANSFER_DRAFT")) return Object.freeze({ kind: "all" as const });
-      if (hallId === null || (target?.kind === "SALES" && target.hallId !== hallId)) denied();
-      return Object.freeze({ kind: "halls" as const, hallIds: Object.freeze([hallId]) });
+      formContext(intent);
+      return Object.freeze({ kind: "all" as const });
     } catch { return denied(); }
   } });
 }

@@ -55,7 +55,7 @@ function salesReference(value: unknown, parameters: CurrentSalesReferenceQuery, 
   const nativeId = id(kind, row.id), hallId = row.hallId === null ? null : id('hall', row.hallId), hallName = nullableText(row.hallName);
   const paymentMethodId = row.paymentMethodId === null ? null : id('paymentMethod', row.paymentMethodId), paymentMethodName = nullableText(row.paymentMethodName);
   if ((hallId === null) !== (hallName === null) || (paymentMethodId === null) !== (paymentMethodName === null)) invalid();
-  if (parameters.kind === 'hall' ? hallId !== nativeId : parameters.kind === 'warehouse' ? hallId !== parameters.hallId : parameters.kind === 'salesperson' ? false : hallId !== null) invalid();
+  if (parameters.kind === 'hall' ? hallId !== nativeId : parameters.kind === 'warehouse' ? (parameters.hallId !== null ? hallId !== parameters.hallId : hallId === null) : parameters.kind === 'salesperson' || (parameters.kind === 'customer' && parameters.hallId === null) ? false : hallId !== null) invalid();
   if (parameters.kind === 'paymentAccount' ? paymentMethodId !== parameters.paymentMethodId : paymentMethodId !== null) invalid();
   if (parameters.kind === 'customer' ? row.code === null : parameters.kind !== 'paymentAccount' && row.code !== null) invalid();
   if (Object.hasOwn(row, 'isRecommended') && (parameters.kind !== 'paymentAccount' && parameters.kind !== 'customer' && parameters.kind !== 'warehouse' || recommendation !== 'AVAILABLE' || typeof row.isRecommended !== 'boolean')) invalid();

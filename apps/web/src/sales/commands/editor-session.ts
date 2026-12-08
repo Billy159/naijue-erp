@@ -129,7 +129,7 @@ export class SalesEditorSession {
     const header = editor.detail?.document.header ?? editor.draft?.header;
     if (!header || editor.detail && isLegacyExchangeSale(editor.detail.document)) return false;
     if (principal.role !== 'SALESPERSON') return true;
-    if (principal.hallId === null || principal.hallId !== header.hallId || action === 'UNAPPROVE') return false;
+    if (principal.hallId === null || header.hallId === null || action === 'UNAPPROVE') return false;
     if (editor.detail) return editor.detail.document.header.createdByAccountId === principal.accountId;
     return action === 'SAVE';
   }

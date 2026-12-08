@@ -133,7 +133,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       if (this.ordinaryDetail?.profile === 'source-confirmed-unified-native-v1') {
         await this.ordinaryDetail.runtime27.assertReady(client, 'ORDINARY_DOCUMENT_READ');
         const identity = await sourceConfirmedReadIdentityOn({query}, read.actor, read.signal);
-        if (identity.role === 'SALESPERSON') { requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); p.parts.push(`h.hall_id=${p.parameter(identity.hallId)}::uuid`); }
+        if (identity.role === 'SALESPERSON') { requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); p.parts.push(`(h.hall_id=${p.parameter(identity.hallId)}::uuid OR h.created_by_account_id=${p.parameter(identity.accountId)}::uuid)`); }
       }
       const source = `FROM naijue_erp.${table} r WHERE ${activeFilter} AND EXISTS (SELECT 1 FROM naijue_erp.sales_header h WHERE ${p.where()} AND h.${column} = r.id) AND ${searched}`;
       const exactTotal = count(rowOf(await query(`SELECT COUNT(*)::text AS exact_total ${source}`, [...p.values])).exact_total);
@@ -282,7 +282,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       if (this.ordinaryDetail?.profile === 'source-confirmed-unified-native-v1') {
         await this.ordinaryDetail.runtime27.assertReady(client, 'ORDINARY_DOCUMENT_READ');
         const identity = await sourceConfirmedReadIdentityOn({query}, read.actor, read.signal);
-        if (identity.role === 'SALESPERSON') { requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); p.parts.push(`h.hall_id=${p.parameter(identity.hallId)}::uuid`); }
+        if (identity.role === 'SALESPERSON') { requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); p.parts.push(`(h.hall_id=${p.parameter(identity.hallId)}::uuid OR h.created_by_account_id=${p.parameter(identity.accountId)}::uuid)`); }
       }
       requireDomain((await query(`SELECT h.id FROM naijue_erp.sales_header h WHERE ${p.where()}`, [...p.values])).rows.length === 1, "DOCUMENT_NOT_FOUND", "Sales document is unavailable");
       const businessActions = this.ordinaryDetail?.profile === 'source-confirmed-unified-native-v1' ? " AND a.action IN ('SAVE','APPROVE','UNAPPROVE','VOID')" : '';

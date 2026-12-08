@@ -35,7 +35,7 @@ apply_db_migrations() {
       ;;
   esac
   local migration_name
-  for migration_name in 0003_finance_schema.sql; do
+  for migration_name in 0003_finance_schema.sql 0011_salesperson_cross_hall_retail.sql; do
     local migration_file="$ROOT/adapters/postgres/migrations/${migration_name}"
     if [[ ! -f "$migration_file" ]]; then
       echo "Missing migration file: ${migration_file}" >&2

@@ -531,7 +531,6 @@ export class SalesProposalSession {
     if (this.#state.draft.businessType === 'RETURN' && direction === 'OUT') return;
     const entry = this.#entry(direction, key);
     if (this.#state.disposed || !entry || this.#state.lineEdit || kind === 'sku' && !entry.product) return;
-    if (this.#seeded&&!this.#state.draft.hall) { this.closePicker(); this.#publish({ notice: '请先选择营业厅，再查询商品；已输入的搜索内容已保留。' }); return; }
     this.#entryTarget = { direction, key: entry.key }; this.#settlementTarget = null; this.#inlineSettlement = false;
     await this.#read(kind, kind === 'product' ? entry.query : '', kind === 'sku' ? entry.skuPage : 1, kind === 'sku' ? entry.product : null, null);
   }
@@ -699,7 +698,7 @@ export class SalesProposalSession {
     const draft = this.#state.draft;
     if (this.#state.disposed) return false;
     this.#touchedDefaults.add('settlement');
-    if (!draft.hall || draft.settlements.length >= 3) { this.#publish({ notice: !draft.hall ? '请先选择营业厅，再添加收退款。' : '最多添加3笔收退款，原输入已保留。' }); return false; }
+    if (draft.settlements.length >= 3) { this.#publish({ notice: '最多添加3笔收退款，原输入已保留。' }); return false; }
     let existingSettled = 0n;
     try {
       for (const row of draft.settlements) existingSettled += (row.direction === 'RECEIVE' ? 1n : -1n) * amount(row.amount);
@@ -731,7 +730,7 @@ export class SalesProposalSession {
   }
   async openPaymentPicker(key: string | null, kind: 'paymentMethod' | 'paymentAccount'): Promise<void> {
     const row = this.#state.draft.settlements.find(row => row.key === key);
-    if (this.#state.disposed || this.#state.lineEdit || key !== null && !row || kind === 'paymentAccount' && (!this.#state.draft.hall || !row?.method)) return;
+    if (this.#state.disposed || this.#state.lineEdit || key !== null && !row || kind === 'paymentAccount' && !row?.method) return;
     this.#touchedDefaults.add('settlement');
     this.#entryTarget = null; this.#settlementTarget = key; this.#inlineSettlement = true;
     await this.#read(kind, '', 1, null, kind === 'paymentAccount' ? row!.method : null);
@@ -775,7 +774,7 @@ export class SalesProposalSession {
     const draft = this.#state.draft;
     if (kind === 'salesperson') this.#salespersonDefaultClosed = true;
     if (kind === 'paymentMethod' || kind === 'paymentAccount') { if (paymentKey && paymentKey === this.#defaultAutoSettlementKey) this.#defaultAutoSettlementKey = null; this.#touchedDefaults.add('settlement'); return this.#edit({ ...draft, settlements: draft.settlements.map(row => row.key === paymentKey ? { ...row, account: null, ...(kind === 'paymentMethod' ? { method: null } : {}) } : row) }); }
-    if (kind === 'hall') { this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = draft.customer?.priceTier ?? this.#lastCustomerTier; this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('customer'); this.#touchedDefaults.add('warehouse'); this.#touchedDefaults.add('settlement'); this.#publish({ customerRefreshing: false }); return this.#edit({ ...draft, hall: null, salesperson: null, customer: null, warehouse: null, settlements: draft.settlements.map(row => ({ ...row, method: null, account: null })) }); }
+    if (kind === 'hall') { this.#touchedDefaults.add('hall'); this.#touchedDefaults.add('warehouse'); this.#savedWarehouse = null; return this.#edit({ ...draft, hall: null, warehouse: null }); }
     if (kind === 'customer') { this.#customerRefreshSeq++; this.#customerRefreshing = false; this.#lastCustomerTier = draft.customer?.priceTier ?? this.#lastCustomerTier; this.#touchedDefaults.add('customer'); this.#publish({ customerRefreshing: false }); }
     if (kind === 'warehouse') this.#touchedDefaults.add(kind);
     return this.#edit({ ...draft, [kind]: null });
@@ -785,7 +784,7 @@ export class SalesProposalSession {
     const hall = this.#state.draft.hall;
     return hall ? { kind: 'SALES', hallId: entityId('hall', hall.id) } : { kind: 'SALES_DRAFT' };
   }
-  get canScan(): boolean { return !this.#state.disposed && !!this.#reader.readBarcode && (!this.#seeded || !!this.#state.draft.hall && !!this.#state.draft.warehouse); }
+  get canScan(): boolean { return !this.#state.disposed && !!this.#reader.readBarcode; }
   readonly #loadingScanners = new Set<DocumentScanController>();
   createScanner(direction: 'IN' | 'OUT', inlineEntryKey?: string): DocumentScanController {
     const controller = new DocumentScanController({ timeoutMs: 3_000, scope: this.#scope, ...(this.#onAccessFailure ? { onAccessFailure: this.#onAccessFailure } : {}),
@@ -830,12 +829,11 @@ export class SalesProposalSession {
     if (kind === 'salesperson') this.#salespersonDefaultClosed = true;
     if (kind === 'hall' || kind === 'customer' || kind === 'warehouse') this.#touchedDefaults.add(kind);
     if (kind === 'paymentMethod') this.#touchedDefaults.add('settlement');
-    if (kind !== 'hall' && kind !== 'salesperson' && (kind !== 'product' || this.#seeded) && !this.#state.draft.hall) { this.#publish({ notice: '请先选择营业厅。' }); return; }
     this.#settlementTarget = null; this.#entryTarget = null; this.#inlineSettlement = false;
     await this.#read(kind, '', 1, null, null);
   }
   async openSettlementPicker(key: string): Promise<void> {
-    if (this.#state.disposed || !this.#state.draft.hall || !this.#state.draft.settlements.some(row => row.key === key)) return;
+    if (this.#state.disposed || !this.#state.draft.settlements.some(row => row.key === key)) return;
     if (this.#state.lineEdit) { this.#publish({ notice: '请先确认或取消当前行的改选。' }); return; }
     this.#touchedDefaults.add('settlement');
     this.#settlementTarget = key; this.#entryTarget = null; this.#inlineSettlement = false;
@@ -918,8 +916,8 @@ export class SalesProposalSession {
       else {
         const query: CurrentSalesReferenceQuery = kind === 'hall' ? { kind, hallId: null, search, page, pageSize: 20 }
           : kind === 'salesperson' || kind === 'paymentMethod' ? { kind, hallId, search, page, pageSize: 20 }
-          : kind === 'paymentAccount' ? { kind, hallId: hallId!, paymentMethodId: entityId('paymentMethod', method!.id), search, page, pageSize: 20 }
-          : { kind, hallId: hallId!, search, page, pageSize: 20 };
+          : kind === 'paymentAccount' ? { kind, hallId, paymentMethodId: entityId('paymentMethod', method!.id), search, page, pageSize: 20 }
+          : { kind, hallId, search, page, pageSize: 20 };
         result = await this.#reader.readSalesReferences(query, signal);
       }
       if (signal.aborted || sequence !== this.#sequence || this.#state.disposed) return;
@@ -930,9 +928,8 @@ export class SalesProposalSession {
       this.#publish({ picker: { kind, search, page, product, method, phase: 'error', result: previousCandidates, ...(previousCandidates ? { appendingCandidates: true } : {}) }, notice: error instanceof Error && error.message.startsWith('CURRENT_PRODUCT_SIZE_GROUP_') ? candidateSizeGroupFailure : candidateReadFailure });
     } finally { if (this.#request === request) this.#request = null; }
   }
-  hallChangeRequiresReset(id: string): boolean {
-    const { draft } = this.#state;
-    return !!(draft.hall && draft.hall.id !== id && (draft.customer || draft.salesperson || draft.warehouse || draft.lines.length || draft.settlements.length || this.#state.lineEdit || Object.values(this.#state.entries).flat().some(entry => entry.product || entry.query.trim())));
+  hallChangeRequiresReset(_id: string): boolean {
+    return false;
   }
   /** Capture a validated candidate before closing its menu; confirmation never trusts a later picker. */
   prepareHallChange(id: string): (() => boolean) | null {
@@ -969,7 +966,7 @@ export class SalesProposalSession {
     this.closePicker();
     let consumed = false;
     return (recalculatePrices: boolean) => {
-      if (consumed || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return Promise.resolve(false);
+      if (consumed || this.#state.disposed || !this.#scope.active || (this.#state.draft.hall?.id ?? null) !== expectedHallId) return Promise.resolve(false);
       consumed = true;
       return this.#applyCustomerCandidate(nextCustomer, recalculatePrices);
     };
@@ -1015,13 +1012,17 @@ export class SalesProposalSession {
         return row;
       }
     };
+    const autoHall: CurrentSalesReferenceItem | null = !draft.hall && nextCustomer.hallId && nextCustomer.hallName
+      ? Object.freeze({ id: nextCustomer.hallId, name: nextCustomer.hallName, code: null, hallId: nextCustomer.hallId, hallName: nextCustomer.hallName, paymentMethodId: null, paymentMethodName: null })
+      : null;
+    if (autoHall) this.#touchedDefaults.add('hall');
     const tierChanged = oldTier !== nextTier || (draft.customer === null && nextTier !== 'retail_price');
     if (!recalculatePrices && !tierChanged) {
       const settlements = pruneUntouchedAutoForNonRetail(draft.settlements);
       this.#lastCustomerTier = nextTier;
       this.#revision++;
       const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(draft.businessType));
-      const synced = this.#syncAutoSettlements({ ...draft, businessType, customer: nextCustomer, settlements }, this.#state.entries, this.#state.lineEdit);
+      const synced = this.#syncAutoSettlements({ ...draft, ...(autoHall ? { hall: autoHall } : {}), businessType, customer: nextCustomer, settlements }, this.#state.entries, this.#state.lineEdit);
       this.#publish({ draft: synced, dirty: true, errors: [], notice: null, totals: null, customerRefreshing: false });
       return true;
     }
@@ -1052,14 +1053,14 @@ export class SalesProposalSession {
           try {
             for (let page = 1; page <= 50; page++) {
               const res = await this.#reader.readProducts({ context, search: prod.code, page, pageSize: 20, customerId }, this.#scope.signal);
-              if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
+              if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || (this.#state.draft.hall?.id ?? null) !== expectedHallId) return false;
               const found = res.items.find(item => item.id === pid);
               if (found) { refreshed.set(pid, found); break; }
               if (res.items.length < 20 || BigInt(page * 20) >= res.exactTotal) break;
             }
           } catch { /* Handled below when any target product is missing from refreshed */ }
         }
-        if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || this.#state.draft.hall?.id !== expectedHallId) return false;
+        if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || (this.#state.draft.hall?.id ?? null) !== expectedHallId) return false;
       }
     } finally {
       if (refreshSeq === this.#customerRefreshSeq) {
@@ -1101,7 +1102,7 @@ export class SalesProposalSession {
       this.#revision++;
       const businessType = this.#savedSignedSale ? 'SALE' : salesBusinessType(salesBusinessMode(this.#state.draft.businessType));
       const latestSettlements = pruneUntouchedAutoForNonRetail(this.#state.draft.settlements);
-      const synced = this.#syncAutoSettlements({ ...this.#state.draft, businessType, customer: nextCustomer, lines: nextLines, settlements: latestSettlements }, nextEntries, nextLineEdit);
+      const synced = this.#syncAutoSettlements({ ...this.#state.draft, ...(autoHall && !this.#state.draft.hall ? { hall: autoHall } : {}), businessType, customer: nextCustomer, lines: nextLines, settlements: latestSettlements }, nextEntries, nextLineEdit);
       this.#publish({ draft: synced, entries: nextEntries, lineEdit: nextLineEdit, dirty: true, errors: [], notice: null, totals: null });
       return true;
     }
@@ -1207,15 +1208,29 @@ export class SalesProposalSession {
       if (draft.settlements.length >= 3) { this.#publish({ notice: '收退明细已达原生单据 3 行上限。' }); return false; }
       this.closePicker(); return this.#edit({ ...draft, settlements: [...draft.settlements, { key: `local-settlement-${++this.#nextSettlement}`, method: p.method!, account: item as CurrentSalesReferenceItem, direction: 'RECEIVE', amount: '' }] });
     }
-    if (p.kind === 'hall' && this.hallChangeRequiresReset(id)) {
-      this.#publish({ notice: '切换营业厅会改变候选范围。请先确认重置草稿，再选择新厅。' }); return false;
-    }
     if (p.kind === 'customer') {
       return this.applyCustomerSelection(id, false);
     }
     if (p.kind === 'salesperson') this.#salespersonDefaultClosed = true;
-    if (p.kind === 'hall' || p.kind === 'warehouse') this.#touchedDefaults.add(p.kind);
-    this.closePicker(); return this.#edit({ ...draft, [p.kind]: item });
+    if (p.kind === 'hall') {
+      this.#touchedDefaults.add('hall');
+      const nextHall = item as CurrentSalesReferenceItem;
+      const keepWarehouse = draft.warehouse && (draft.warehouse.hallId === nextHall.id || (this.#savedWarehouse?.hallId === nextHall.id && this.#savedWarehouse.warehouseId === draft.warehouse.id));
+      if (!keepWarehouse) { this.#touchedDefaults.add('warehouse'); this.#savedWarehouse = null; }
+      this.closePicker();
+      return this.#edit({ ...draft, hall: nextHall, warehouse: keepWarehouse ? draft.warehouse : null });
+    }
+    if (p.kind === 'warehouse') {
+      this.#touchedDefaults.add('warehouse');
+      const nextWarehouse = item as CurrentSalesReferenceItem;
+      const autoHall: CurrentSalesReferenceItem | null = !draft.hall && nextWarehouse.hallId && nextWarehouse.hallName
+        ? Object.freeze({ id: nextWarehouse.hallId, name: nextWarehouse.hallName, code: null, hallId: nextWarehouse.hallId, hallName: nextWarehouse.hallName, paymentMethodId: null, paymentMethodName: null })
+        : null;
+      if (autoHall) this.#touchedDefaults.add('hall');
+      this.closePicker();
+      return this.#edit({ ...draft, ...(autoHall ? { hall: autoHall } : {}), warehouse: nextWarehouse });
+    }
+    this.closePicker(); return this.#edit({ ...draft, [p.kind]: item as CurrentSalesReferenceItem });
   }
   get hasSpecificationInputs(): boolean {
     return this.#state.draft.lines.some(row => row.sku === null) || !!this.#state.lineEdit && !this.#state.lineEdit.sku || Object.values(this.#state.entries).flat().some(entry => (entry.product || entry.query.trim()) && !entry.sku);

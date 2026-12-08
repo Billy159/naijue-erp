@@ -57,16 +57,36 @@ test('runtime27 ordinary count and page bind one authorized snapshot; only the v
     assert.deepEqual(result.items.map(row => row.id), [historicalRow.id]);
     assert.equal(result.items[0]?.categorySummary.basis, 'UNKNOWN');
     const count = calls.find(x => x.sql.includes('ordinary-document:count'))!, page = calls.find(x => x.sql.includes('ordinary-document:page'))!;
-    assert.deepEqual(count.values, [warehouse, hall, number]);
+    assert.deepEqual(count.values, [warehouse, hall, id(1), number]);
     assert.deepEqual(page.values, [...count.values, 20, '20']);
     const where = normalized(count.sql).split(' WHERE ')[1]!;
-    assert.match(where, /standard_business_ready\(\).*h\.warehouse_id=\$1::uuid.*h\.hall_id=\$2::uuid.*lower\(\$3::text\)/);
-    assert.ok(normalized(page.sql).includes(`WHERE ${where} ORDER BY h.created_at DESC NULLS LAST,h.id ASC LIMIT $4 OFFSET $5::bigint`));
+    assert.match(where, /standard_business_ready\(\).*h\.warehouse_id=\$1::uuid.*\(h\.hall_id=\$2::uuid OR h\.created_by_account_id=\$3::uuid\).*lower\(\$4::text\)/);
+    assert.ok(normalized(page.sql).includes(`WHERE ${where} ORDER BY h.created_at DESC NULLS LAST,h.id ASC LIMIT $5 OFFSET $6::bigint`));
     assert.deepEqual(nativeTables(count.sql), new Set(['sales_header']));
     assert.doesNotMatch(count.sql, /import_|audit_change|operation_receipt|historical_hall|LIMIT|OFFSET/i);
     for (const table of nativeTables(page.sql))
         assert.ok(['sales_header', 'sales_line', 'hall', 'warehouse', 'customer', 'staff', 'sku', 'product', 'product_category'].includes(table), `unexpected source/table lookup: ${table}`);
     assert.doesNotMatch(page.sql, /\b(?:import_source\w*|raw_fields|source_file|history_(?:sales|transfer)\w*)\b|\bFOR (?:UPDATE|SHARE)\b/i);
+});
+test('runtime27 ordinary transfer list binds contiguous SQL parameters for SALESPERSON without unused accountId hole', async () => {
+    const calls: { sql: string; values: unknown[] }[] = [];
+    const client = { async query(sql: string, values: unknown[] = []) {
+        calls.push({ sql, values: [...values] });
+        if (sql.startsWith('BEGIN') || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('read-authorization:identity')) return { rows: [{ account_id: id(1), staff_id: id(3), login_enabled: true, role: 'SALESPERSON', employment_status: '在职', hall_id: id(2), native_hall_id: id(2), hall_enabled: true }], rowCount: 1 };
+        if (sql.includes('ordinary-document:revision')) return { rows: [{ read_snapshot: '100:110:101', database_started_at: '2026-01-01T00:00:00Z', database_identity: 'node:5432:100:erp', business_ready: true }], rowCount: 1 };
+        if (sql.includes('ordinary-document:count:')) return { rows: [{ exact_total: '0' }], rowCount: 1 };
+        if (sql.includes('ordinary-document:page:')) return { rows: [], rowCount: 0 };
+        throw new Error('unexpected transfer-list query: ' + sql);
+    }, release() {} };
+    const reader = new PostgresOrdinaryDocumentListReader({ async connect() { return client; } }, { profile: 'source-confirmed-unified-native-v1', runtime27: { profile: 'EXACT27', contract: 'UNIFIED_ORDINARY_RUNTIME27_V1', async assertReady() {} } });
+    const hall = entityId('hall', id(2));
+    await reader.readTransferList({ actor: { accountId: entityId('account', id(1)), hallId: hall, role: 'SALESPERSON' }, scope: { kind: 'all' }, parameters: { page: 2, pageSize: 20, filter: { startDate: null, endDate: null, statuses: [], fromWarehouseIds: [], toWarehouseIds: [], number: null } }, signal: new AbortController().signal });
+    const count = calls.find(x => x.sql.includes('ordinary-document:count:'))!;
+    const page = calls.find(x => x.sql.includes('ordinary-document:page:'))!;
+    assert.deepEqual(count.values, [hall]);
+    assert.deepEqual(page.values, [hall, 20, '20']);
+    assert.ok(normalized(page.sql).includes('LIMIT $2 OFFSET $3::bigint'));
 });
 import { PostgresSalesQueryReader } from '../adapters/postgres/src/sales-query-reader.ts';
 import { PostgresTransferQueryReader } from '../adapters/postgres/src/transfer-query-reader.ts';
