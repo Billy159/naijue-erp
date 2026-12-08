@@ -294,8 +294,11 @@ function removeErpPendingCreate(accountId: string, key: string) {
   try { window.localStorage.removeItem(`${erpPendingCreatePrefix(accountId)}${key}`); } catch {}
 }
 
-function mergeColorRow(baseRows: readonly EditorRow[], baseQty: Readonly<Record<string, number>>, pr: ReplenishmentProductStockDto, col: ReplenishmentProductStockColorDto, addQty: Readonly<Record<string, number>>): { rows: EditorRow[]; qtyBySku: Record<string, number> } {
+function mergeColorRow(baseRows: readonly EditorRow[], baseQty: Readonly<Record<string, number>>, pr: ReplenishmentProductStockDto, col: ReplenishmentProductStockColorDto, addQty: Readonly<Record<string, number>>): { rows: EditorRow[]; qtyBySku: Record<string, number>; overflow: boolean } {
   const nextRows = [...baseRows], nextQty: Record<string, number> = { ...baseQty };
+  for (const [skuId, q] of Object.entries(addQty)) {
+    if (q > 0 && (nextQty[skuId] ?? 0) + q > 9999) return { rows: nextRows, qtyBySku: nextQty, overflow: true };
+  }
   const colSkus = new Set(col.sizes.map(s => s.skuId));
   const idx = nextRows.findIndex(r => (r.productId === pr.productId && r.colorName === col.colorName && r.fitName === col.fitName) || r.sizes.some(s => colSkus.has(s.skuId)));
   const fresh = col.sizes.map(s => ({ skuId: s.skuId, sizeName: s.sizeName, stock: s.stock }));
@@ -307,9 +310,9 @@ function mergeColorRow(baseRows: readonly EditorRow[], baseQty: Readonly<Record<
     nextRows.push({ productId: pr.productId, productCode: pr.productCode, productName: pr.productName, colorName: col.colorName, fitName: col.fitName, sizes: fresh });
   }
   for (const [skuId, q] of Object.entries(addQty)) {
-    if (q > 0) nextQty[skuId] = Math.min(9999, (nextQty[skuId] ?? 0) + q);
+    if (q > 0) nextQty[skuId] = (nextQty[skuId] ?? 0) + q;
   }
-  return { rows: nextRows, qtyBySku: nextQty };
+  return { rows: nextRows, qtyBySku: nextQty, overflow: false };
 }
 
 export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAREHOUSE' | 'SALESPERSON'; defaultHallId: string | null; defaultAuthorName: string; initialPrefill: ReplenishmentOrderDetailDto | null; scope: ReadScope; client: ReplenishmentHttpClient; productReader: ProductReadOnlyReader; viewProduct?: (product: { id: string; label: string }) => void; onWritingChange?: (writing: boolean) => void; back: () => void; onCreated: (order: ReplenishmentOrderDetailDto) => void; notify: (msg: string) => void; denied: (error: HttpQueryError) => void }) {
@@ -317,7 +320,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const savedPending = useRef(p.initialPrefill ? null : loadErpPendingCreate(p.accountId)).current;
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]), [hallId, setHallId] = useState(savedPending?.hallId ?? p.initialPrefill?.hallId ?? p.defaultHallId ?? '');
   const [authorName, setAuthorName] = useState(savedPending?.authorName ?? p.initialPrefill?.authorName ?? p.defaultAuthorName), [note, setNote] = useState(savedPending?.note ?? p.initialPrefill?.note ?? '');
-  const [search, setSearch] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]), [searchLoading, setSearchLoading] = useState(false), [previewId, setPreviewId] = useState<string | null>(null);
+  const [search, setSearch] = useState(''), [loadedQuery, setLoadedQuery] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]), [searchLoading, setSearchLoading] = useState(false), [previewId, setPreviewId] = useState<string | null>(null);
   const [anchor, setAnchor] = useState<'PRODUCT' | 'color' | 'fit' | null>(null);
   const [pendingProd, setPendingProd] = useState<ReplenishmentProductStockDto | null>(null), [pendingColor, setPendingColor] = useState(''), [pendingFit, setPendingFit] = useState<string | null>(null), [pendingQty, setPendingQty] = useState<Record<string, number>>({});
   const [editSpec, setEditSpec] = useState<{ rowIndex: number; kind: 'color' | 'fit' } | null>(null);
@@ -365,15 +368,19 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const runSearch = (q: string) => {
     window.clearTimeout(timer.current);
     const trimmed = q.trim();
-    if (!trimmed) { setSuggestions([]); setSearchLoading(false); return; }
+    if (!trimmed) { setSuggestions([]); setPreviewId(null); setLoadedQuery(''); setSearchLoading(false); return; }
     const seq = ++searchSeq.current;
+    setSuggestions([]);
+    setPreviewId(null);
+    setLoadedQuery('');
     setSearchLoading(true);
     timer.current = window.setTimeout(() => {
       void p.client.searchProductStock(trimmed, p.scope.signal).then(r => {
         if (p.scope.signal.aborted || seq !== searchSeq.current) return;
         for (const pr of r.items) productCacheRef.current.set(pr.productId, pr);
         setSuggestions(r.items);
-        setPreviewId(cur => (cur && r.items.some(i => i.productId === cur) ? cur : (r.items[0]?.productId ?? null)));
+        setLoadedQuery(trimmed);
+        setPreviewId(r.items[0]?.productId ?? null);
         setSearchLoading(false);
       }, () => { if (!p.scope.signal.aborted && seq === searchSeq.current) setSearchLoading(false); });
     }, 160);
@@ -410,6 +417,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     const hasPositive = Object.values(pendingQty).some(q => q > 0);
     if (!hasPositive) return false;
     const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
+    if (merged.overflow) { p.notify('同规格补货总数不能超过 9999 件，请调整数量后再试'); return false; }
     const rowKey = `${pendingProd.productId}|${activePendingCol.colorName}|${activePendingCol.fitName ?? ''}`;
     setRows(merged.rows);
     setQtyBySku(merged.qtyBySku);
@@ -447,6 +455,13 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     if (!targetCol || (targetCol.colorName === r.colorName && targetCol.fitName === r.fitName)) { setEditSpec(null); return; }
     const qtyBySizeName = new Map<string, number>();
     for (const s of r.sizes) { const q = qtyBySku[s.skuId] ?? 0; if (q > 0) qtyBySizeName.set(s.sizeName, (qtyBySizeName.get(s.sizeName) ?? 0) + q); }
+    const targetSizeNames = new Set(targetCol.sizes.map(ns => ns.sizeName));
+    const missingSizes = [...qtyBySizeName.keys()].filter(sz => !targetSizeNames.has(sz));
+    if (missingSizes.length) {
+      p.notify(`目标规格缺少尺码 ${missingSizes.join('、')}，无法直接切换，请先调整数量或删行重选`);
+      setEditSpec(null);
+      return;
+    }
     const oldSkus = new Set(r.sizes.map(s => s.skuId));
     const remaining = rows.filter((_, i) => i !== rowIndex);
     const keepSkus = new Set(remaining.flatMap(row => row.sizes.map(s => s.skuId)));
@@ -458,6 +473,11 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       if (q > 0 && mappedAdd[ns.skuId] === undefined) { mappedAdd[ns.skuId] = q; qtyBySizeName.delete(ns.sizeName); }
     }
     const merged = mergeColorRow(remaining, cleanedQty, pr, targetCol, mappedAdd);
+    if (merged.overflow) {
+      p.notify('合并后单规格补货总数超过 9999 件，请先调整数量再切换规格');
+      setEditSpec(null);
+      return;
+    }
     setRows(merged.rows);
     setQtyBySku(merged.qtyBySku);
     setEditSpec(null);
@@ -496,6 +516,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     let finalRows = rows, finalQty = qtyBySku;
     if (pendingProd && activePendingCol && Object.values(pendingQty).some(q => q > 0)) {
       const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
+      if (merged.overflow) { p.notify('同规格补货总数不能超过 9999 件，请调整数量后再提交'); return; }
       finalRows = merged.rows;
       finalQty = merged.qtyBySku;
       setRows(finalRows);
@@ -635,11 +656,12 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
               if (ev.nativeEvent.isComposing || ev.keyCode === 229) return;
               if (ev.key === 'Enter' || ev.key === 'ArrowDown') {
                 ev.preventDefault();
-                if (anchor === 'PRODUCT') {
+                const freshReady = anchor === 'PRODUCT' && !searchLoading && loadedQuery === search.trim() && suggestions.length > 0;
+                if (freshReady) {
                   const opts = rootRef.current?.ownerDocument.querySelectorAll<HTMLButtonElement>('[data-transfer-candidate]');
                   if (ev.key === 'Enter' && opts?.length === 1) opts[0]?.click();
                   else opts?.[0]?.focus();
-                } else if (ev.key === 'Enter' && search.trim()) { setAnchor('PRODUCT'); runSearch(search); }
+                } else if (ev.key === 'Enter' && search.trim() && !searchLoading) { setAnchor('PRODUCT'); runSearch(search); }
               } else if (ev.key === 'Escape') { ev.preventDefault(); setAnchor(null); }
             }} />
             {pendingProd && <span className="mx-inline-name" title={pendingProd.productName}>{pendingProd.productName}</span>}
