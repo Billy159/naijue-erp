@@ -71,6 +71,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const labelKindRef = useRef<LabelKind>(labelKind); labelKindRef.current = labelKind;
   const selectedProductIdRef = useRef<string | null>(selectedProductId); selectedProductIdRef.current = selectedProductId;
   const detailFitIdRef = useRef<string>(detailFitId); detailFitIdRef.current = detailFitId;
+  const viewRef = useRef<PageView>(view); viewRef.current = view;
 
   const notify = (msg: string) => p.onToast?.(msg);
   useEffect(() => { ensureLabelPrintingStyles(); void probeLocalPrintBridge().then(setBridge); }, []);
@@ -293,7 +294,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       await api.uploadTemplate({ productId: editSession.productId, labelKind: editSession.labelKind, fileName: editSession.fileName, careWidth: null, expectedTemplateId: editSession.initialTemplateId, expectedSha256: editSession.initialSha256, expectedVersion: editSession.initialVersion, bytes: base64ToUint8(latest.bytesBase64) });
       const { productId: pid, labelKind: kind } = editSession; setEditSession(null); notify('模板修改已同步回 ERP 模板库');
       if (selectedProductIdRef.current === pid && labelKindRef.current === kind) void loadWorkspace(pid, kind, false);
-      if (view === 'detail' && selectedProductIdRef.current === pid) void loadProductDetail(pid, detailFitId, true);
+      if (viewRef.current === 'detail' && selectedProductIdRef.current === pid) void loadProductDetail(pid, detailFitIdRef.current, true);
     } catch (err) { notify(err instanceof Error ? err.message : '同步模板失败'); }
     finally { setSyncingEdit(false); }
   };
@@ -305,7 +306,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       notify(`已上传「${meta.fileName}」(v${meta.version})${meta.detectedFields.warning ? ` · 提示：${meta.detectedFields.warning}` : ''}`);
       if (selectedProductIdRef.current === productId) {
         void loadWorkspace(productId, labelKindRef.current, false);
-        if (view === 'detail') void loadProductDetail(productId, detailFitId, true, kind === 'CARE_LABEL');
+        if (viewRef.current === 'detail') void loadProductDetail(productId, detailFitIdRef.current, true, kind === 'CARE_LABEL');
       }
     } catch (err) { notify(err instanceof Error ? err.message : '上传模板失败'); }
     finally { setUploadingKind(null); }
@@ -335,7 +336,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       notify('已删除模板');
       if (selectedProductIdRef.current === productId) {
         void loadWorkspace(productId, labelKindRef.current, false);
-        if (view === 'detail') void loadProductDetail(productId, detailFitId, true, kind === 'CARE_LABEL');
+        if (viewRef.current === 'detail') void loadProductDetail(productId, detailFitIdRef.current, true, kind === 'CARE_LABEL');
       }
     } catch (err) { notify(err instanceof Error ? err.message : '删除失败'); }
   };
