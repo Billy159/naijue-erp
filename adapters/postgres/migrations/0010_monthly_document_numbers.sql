@@ -2,26 +2,78 @@
 -- (SA/AL/PS/PD/BH-YYYY-MM-NNNN) with automatic continuation after imported numbers
 -- and monthly reset from 0001.
 
--- Transaction 1: DDL, RLS policies, grants, and import-sync guard trigger.
+-- Step 1: Ensure monthly counter table and its RLS/grants exist (single table scope).
 BEGIN ISOLATION LEVEL READ COMMITTED;
 
-SELECT pg_advisory_xact_lock(hashtextextended('naijue:inventory-cutoff', 0));
+DO $$
+BEGIN
+    IF to_regclass('naijue_erp.document_number_monthly_counter') IS NULL THEN
+        CREATE TABLE naijue_erp.document_number_monthly_counter (
+            document_kind text NOT NULL,
+            year_month text NOT NULL,
+            last_seq bigint NOT NULL DEFAULT 0,
+            CONSTRAINT document_number_monthly_counter_pkey PRIMARY KEY (document_kind, year_month),
+            CONSTRAINT document_number_monthly_counter_kind_check CHECK (
+                document_kind = ANY (ARRAY['SALES'::text, 'TRANSFER'::text, 'PURCHASE'::text, 'STOCKTAKE'::text, 'REPLENISHMENT'::text])
+            ),
+            CONSTRAINT document_number_monthly_counter_ym_check CHECK (year_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
+            CONSTRAINT document_number_monthly_counter_seq_check CHECK (last_seq >= 0)
+        );
+        ALTER TABLE naijue_erp.document_number_monthly_counter OWNER TO erp35_owner_20261110_r3;
+        ALTER TABLE naijue_erp.document_number_monthly_counter ENABLE ROW LEVEL SECURITY;
+        CREATE POLICY standard_published_runtime ON naijue_erp.document_number_monthly_counter
+            TO erp_unified27_runtime_2393dbc6db9581c2
+            USING ((SELECT naijue_erp.standard_business_ready() AS standard_business_ready))
+            WITH CHECK (naijue_erp.standard_business_ready());
+        REVOKE ALL ON TABLE naijue_erp.document_number_monthly_counter FROM PUBLIC;
+        GRANT SELECT, INSERT, UPDATE ON TABLE naijue_erp.document_number_monthly_counter TO erp_unified27_runtime_2393dbc6db9581c2;
+    END IF;
+END $$;
 
-CREATE TABLE IF NOT EXISTS naijue_erp.document_number_monthly_counter (
-    document_kind text NOT NULL,
-    year_month text NOT NULL,
-    last_seq bigint NOT NULL DEFAULT 0,
-    CONSTRAINT document_number_monthly_counter_pkey PRIMARY KEY (document_kind, year_month),
-    CONSTRAINT document_number_monthly_counter_kind_check CHECK (
-        document_kind = ANY (ARRAY['SALES'::text, 'TRANSFER'::text, 'PURCHASE'::text, 'STOCKTAKE'::text, 'REPLENISHMENT'::text])
-    ),
-    CONSTRAINT document_number_monthly_counter_ym_check CHECK (year_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
-    CONSTRAINT document_number_monthly_counter_seq_check CHECK (last_seq >= 0)
-);
-ALTER TABLE naijue_erp.document_number_monthly_counter OWNER TO erp35_owner_20261110_r3;
+COMMIT;
 
-ALTER TABLE naijue_erp.runtime_document_number_allocation
-    ADD COLUMN IF NOT EXISTS business_date date;
+-- Step 2: Ensure allocation table has business_date column (no lock when already present).
+BEGIN ISOLATION LEVEL READ COMMITTED;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+          FROM information_schema.columns
+         WHERE table_schema = 'naijue_erp'
+           AND table_name = 'runtime_document_number_allocation'
+           AND column_name = 'business_date'
+    ) THEN
+        ALTER TABLE naijue_erp.runtime_document_number_allocation ADD COLUMN business_date date;
+    END IF;
+END $$;
+
+COMMIT;
+
+-- Step 3: Ensure function owner can read stocktake_header and replenishment_order under RLS.
+BEGIN ISOLATION LEVEL READ COMMITTED;
+
+GRANT SELECT ON TABLE naijue_erp.stocktake_header, naijue_erp.replenishment_order TO erp35_owner_20261110_r3;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies
+         WHERE schemaname = 'naijue_erp' AND tablename = 'stocktake_header' AND policyname = 'monthly_number_owner_read'
+    ) THEN
+        CREATE POLICY monthly_number_owner_read ON naijue_erp.stocktake_header FOR SELECT TO erp35_owner_20261110_r3 USING (true);
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies
+         WHERE schemaname = 'naijue_erp' AND tablename = 'replenishment_order' AND policyname = 'monthly_number_owner_read'
+    ) THEN
+        CREATE POLICY monthly_number_owner_read ON naijue_erp.replenishment_order FOR SELECT TO erp35_owner_20261110_r3 USING (true);
+    END IF;
+END $$;
+
+COMMIT;
+
+-- Step 4: Install import-sync guard trigger (no table DDL locks).
+BEGIN ISOLATION LEVEL READ COMMITTED;
 
 CREATE OR REPLACE FUNCTION naijue_erp.guard_runtime_document_number() RETURNS trigger
     LANGUAGE plpgsql
@@ -81,24 +133,9 @@ BEGIN
 END $$;
 ALTER FUNCTION naijue_erp.guard_runtime_document_number() OWNER TO erp35_owner_20261110_r3;
 
-ALTER TABLE naijue_erp.document_number_monthly_counter ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS standard_published_runtime ON naijue_erp.document_number_monthly_counter;
-CREATE POLICY standard_published_runtime ON naijue_erp.document_number_monthly_counter
-    TO erp_unified27_runtime_2393dbc6db9581c2
-    USING ((SELECT naijue_erp.standard_business_ready() AS standard_business_ready))
-    WITH CHECK (naijue_erp.standard_business_ready());
-
-REVOKE ALL ON TABLE naijue_erp.document_number_monthly_counter FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE ON TABLE naijue_erp.document_number_monthly_counter TO erp_unified27_runtime_2393dbc6db9581c2;
-GRANT SELECT ON TABLE naijue_erp.stocktake_header, naijue_erp.replenishment_order TO erp35_owner_20261110_r3;
-DROP POLICY IF EXISTS monthly_number_owner_read ON naijue_erp.stocktake_header;
-CREATE POLICY monthly_number_owner_read ON naijue_erp.stocktake_header FOR SELECT TO erp35_owner_20261110_r3 USING (true);
-DROP POLICY IF EXISTS monthly_number_owner_read ON naijue_erp.replenishment_order;
-CREATE POLICY monthly_number_owner_read ON naijue_erp.replenishment_order FOR SELECT TO erp35_owner_20261110_r3 USING (true);
-
 COMMIT;
 
--- Transaction 2: Reconcile any existing counters without holding DDL table locks,
+-- Step 5: Reconcile any existing counters without holding DDL table locks,
 -- then atomically publish the O(1) allocator and assignment trigger in the same transaction.
 BEGIN ISOLATION LEVEL READ COMMITTED;
 
