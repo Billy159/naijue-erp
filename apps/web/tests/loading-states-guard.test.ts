@@ -44,6 +44,13 @@ test('global shell and entry loading states use unified skeletons instead of raw
 
   const matrix = readAppFile('runtime/inventory/matrix.tsx');
   assert.match(matrix, /<TableAreaSkeleton\b/, 'inventory matrix loading must render TableAreaSkeleton');
+
+  const buildHost = fs.readFileSync(path.resolve(WEB_APP_ROOT, '../../build-production-host.mjs'), 'utf8');
+  assert.match(buildHost, /nj-startup-card/, 'initial HTML startup shell must render branded startup card matching BootLoadingCard');
+  assert.doesNotMatch(buildHost, /系统正在加载；若页面未能显示/, 'initial HTML startup shell must not render bare unstyled loading text');
+
+  const replenishDetail = readAppFile('runtime/documents/replenishment-detail.tsx');
+  assert.match(replenishDetail, /<PageLoadingSkeleton\b/, 'replenishment detail loading must render PageLoadingSkeleton');
 });
 
 test('settings modals and document history dialogs use ModalLoadingSkeleton instead of bare loading paragraphs', () => {

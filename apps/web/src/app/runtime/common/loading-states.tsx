@@ -255,7 +255,9 @@ export function isDocumentFormRoute(route: string): boolean {
     || route.startsWith('transfer/view/')
     || route === 'purchase/new'
     || route.startsWith('purchase/edit/')
-    || route.startsWith('purchase/view/');
+    || route.startsWith('purchase/view/')
+    || route === 'replenish/new'
+    || route.startsWith('replenish/view/');
 }
 
 function el(tag: string, className?: string, style?: string): HTMLElement {

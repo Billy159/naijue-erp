@@ -178,10 +178,38 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     .map(name => `<!--frozen-style:${name}-->` + (replicaCommonStyles.includes(name) ? `<link rel="stylesheet" data-frozen-style="${name}" href="${attribute(releaseAssetReference(checked, 'source-styles/' + name))}">` : ''))
     .join('');
   const sharedArcoStyle = `<link rel="stylesheet" href="${attribute(releaseAssetReference(checked, 'source-styles/arco.css'))}">`;
+  const startupStyle = '<style id="replica-startup-style">'
+    + 'html[data-replica-starting] .app{visibility:hidden}'
+    + '@keyframes nj-boot-spin{to{transform:rotate(360deg)}}'
+    + '@keyframes nj-boot-bar{0%{transform:translateX(-110%) scaleX(.45)}50%{transform:translateX(45%) scaleX(.75)}100%{transform:translateX(260%) scaleX(.45)}}'
+    + '@keyframes nj-boot-retry{from{opacity:0;pointer-events:none}to{opacity:1;pointer-events:auto}}'
+    + '#replica-startup{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 50% 32%,#ffffff 0%,#f4f7fc 58%,#eef2f8 100%);font:13px/1.5 Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:#232a36}'
+    + '#replica-startup[role="alert"]{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}'
+    + '#replica-startup[role="alert"] a{color:#0d5dce;text-decoration:none;padding:6px 14px;border:1px solid #c9ced6;border-radius:4px;background:#fff;font-size:13px}'
+    + '.nj-startup-card{width:min(340px,92vw);padding:36px 32px 30px;background:#fff;border:1px solid #e5e8ee;border-radius:12px;box-shadow:0 12px 36px rgb(22 34 52 / 8%);display:flex;flex-direction:column;align-items:center;text-align:center}'
+    + '.nj-startup-logo{width:52px;height:52px;border-radius:12px;background:#1978ff;color:#fff;display:grid;place-items:center;font-size:28px;font-weight:700;line-height:1;box-shadow:0 6px 16px rgb(25 120 255 / 24%);margin-bottom:14px}'
+    + '.nj-startup-name{font-size:18px;font-weight:700;color:#232a36;line-height:1.3;margin-bottom:4px}'
+    + '.nj-startup-sub{font-size:12px;color:#626d7d;margin-bottom:24px}'
+    + '.nj-startup-progress{width:100%;height:4px;border-radius:999px;background:#edf1f7;overflow:hidden;margin-bottom:14px}'
+    + '.nj-startup-progress-fill{width:46%;height:100%;border-radius:999px;background:linear-gradient(90deg,#5ea2ff,#1978ff);animation:nj-boot-bar 1.4s cubic-bezier(.4,0,.2,1) infinite}'
+    + '.nj-startup-status{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#4f596b}'
+    + '.nj-startup-spinner{box-sizing:border-box;width:12px;height:12px;border-radius:50%;border:2px solid rgb(25 120 255 / 22%);border-top-color:#1978ff;animation:nj-boot-spin .75s linear infinite}'
+    + '#replica-startup-retry{margin-top:16px;font-size:12px;color:#0d5dce;text-decoration:none;animation:nj-boot-retry .25s ease-out 5s both}'
+    + '#replica-startup-retry:hover{text-decoration:underline}'
+    + '@media (prefers-reduced-motion:reduce){.nj-startup-progress-fill,#replica-startup-retry{animation:none;opacity:1;pointer-events:auto}}'
+    + '</style>';
+  const startupMarkup = '<div id="replica-startup" role="status"><div class="nj-startup-card">'
+    + '<div class="nj-startup-logo" aria-hidden="true">奈</div>'
+    + '<div class="nj-startup-name">奈爵服饰</div>'
+    + '<div class="nj-startup-sub">业务管理系统</div>'
+    + '<div class="nj-startup-progress" aria-hidden="true"><div class="nj-startup-progress-fill"></div></div>'
+    + '<div class="nj-startup-status"><span class="nj-startup-spinner" aria-hidden="true"></span><span>正在加载系统…</span></div>'
+    + '<a id="replica-startup-retry" href="./">重新加载</a>'
+    + '</div></div>';
   html = html
-    .replace('</head>', sharedArcoStyle + shellStyles + '<style id="replica-startup-style">html[data-replica-starting] .app{visibility:hidden}#replica-startup{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;gap:12px;background:#fff;color:#4e5969;font:14px system-ui,sans-serif}#replica-startup a{color:#1677ff}</style></head>')
+    .replace('</head>', sharedArcoStyle + shellStyles + startupStyle + '</head>')
     .replace('<html lang="zh-CN"', '<html data-replica-starting="" lang="zh-CN"')
-    .replace('<body>', '<body><div id="replica-startup" role="status"><span>系统正在加载；若页面未能显示，请重新加载。</span><a id="replica-startup-retry" href="./">重新加载</a></div>');
+    .replace('<body>', '<body>' + startupMarkup);
   await writeFile(path.join(outdir, 'index.html'), html);
 
   const sourceInputs = [];
