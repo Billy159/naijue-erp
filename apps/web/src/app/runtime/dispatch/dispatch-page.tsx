@@ -240,7 +240,8 @@ function fmtMoney(v: number | null | undefined): string {
   return Number.isInteger(v) ? `¥${v}` : `¥${v.toFixed(1)}`;
 }
 
-function fmtPurchasePrice(v: number | null | undefined): string {
+function fmtPurchasePrice(v: number | null | undefined, text?: string | null): string {
+  if (text !== undefined && text !== null && text !== '') return `¥${text}`;
   if (v === null || v === undefined) return '—';
   return `¥${Number(v.toFixed(2))}`;
 }
@@ -1097,7 +1098,7 @@ export function DispatchReferencePage(p: {
                           <div><strong>{item.soldText ?? item.sold}</strong> 件</div>
                           <div className="dr-sub">{item.soldHalls} 店出单</div>
                         </td>
-                        <td className="num muted">{fmtPurchasePrice(item.purchasePrice)}</td>
+                        <td className="num muted">{fmtPurchasePrice(item.purchasePrice, item.purchasePriceText)}</td>
                         <td className="num"><strong>{fmtMoney(item.avgPrice)}</strong></td>
                         <td>
                           {item.topSoldStores.length ? item.topSoldStores.map(s => (
@@ -1132,7 +1133,7 @@ export function DispatchReferencePage(p: {
                           <div className="dr-danger">{item.allStoreStockPartial ? `门店已知压 ${item.allStoreStockText ?? item.allStoreStock} 件+` : `门店压 ${item.allStoreStockText ?? item.allStoreStock} 件`}</div>
                         </td>
                         <td className="num"><strong>{item.soldText ?? item.sold}</strong> 件</td>
-                        <td className="num muted">{fmtPurchasePrice(item.purchasePrice)}</td>
+                        <td className="num muted">{fmtPurchasePrice(item.purchasePrice, item.purchasePriceText)}</td>
                         <td>
                           {item.lastShipDate
                             ? <>{item.lastShipDate} {item.daysSinceShip !== null && <span className="badge error">{item.daysSinceShip}天前</span>}</>
@@ -1168,12 +1169,15 @@ export function DispatchReferencePage(p: {
                           </div>
                         </td>
                         <td className="num"><strong>{item.storeSoldText ?? stSold}</strong> 件</td>
-                        <td className="num muted">{fmtPurchasePrice(item.purchasePrice)}</td>
+                        <td className="num muted">{fmtPurchasePrice(item.purchasePrice, item.purchasePriceText)}</td>
                         <td className="num">
                           {item.storeAvgPrice !== null ? <strong>{fmtMoney(item.storeAvgPrice)}</strong> : <span className="muted">未售出</span>}
                         </td>
                         <td className="num">
                           {diff === null ? <span className="muted">—</span>
+                            : item.priceDiffText && item.priceDiffText.startsWith('+') ? <span className="dr-success">{item.priceDiffText}</span>
+                            : item.priceDiffText && item.priceDiffText.startsWith('-') ? <span className="dr-danger">{item.priceDiffText}</span>
+                            : item.priceDiffText === '0' ? <span className="muted">持平</span>
                             : diff >= 15 ? <span className="dr-success">+¥{Math.round(diff)}</span>
                             : diff <= -15 ? <span className="dr-danger">-¥{Math.round(Math.abs(diff))}</span>
                             : <span className="muted">持平</span>}
@@ -1212,7 +1216,7 @@ export function DispatchReferencePage(p: {
                         <div><strong>{item.soldText ?? item.sold}</strong> 件</div>
                         <div className="dr-sub">{item.soldHalls} 店出单</div>
                       </td>
-                      <td className="num muted">{fmtPurchasePrice(item.purchasePrice)}</td>
+                      <td className="num muted">{fmtPurchasePrice(item.purchasePrice, item.purchasePriceText)}</td>
                       <td className="num"><strong>{fmtMoney(item.avgPrice)}</strong></td>
                       <td>
                         <div style={{ display: 'flex', gap: 4 }}>
@@ -1278,7 +1282,7 @@ export function DispatchReferencePage(p: {
                   <div className="dr-kpi-grid">
                     <div className="dr-kpi-box"><div className="k">{drawerData.whStockPartial ? '总仓已知剩' : '总仓剩'} / {drawerData.allStoreStockPartial ? '门店已知剩' : '门店共剩'}</div><div className="v">{drawerData.whStockText ?? drawerData.whStock}{drawerData.whStockPartial ? '+' : ''} / {drawerData.allStoreStockText ?? drawerData.allStoreStock}{drawerData.allStoreStockPartial ? '+ 件' : ' 件'}</div></div>
                     <div className="dr-kpi-box"><div className="k">近{days}天销量（出单店数）</div><div className="v">{drawerData.soldText ?? drawerData.sold} 件（{drawerData.soldHalls}店）</div></div>
-                    <div className="dr-kpi-box"><div className="k">进价 / 全盘平均售价</div><div className="v">{fmtPurchasePrice(drawerData.purchasePrice)} → {fmtMoney(drawerData.avgPrice)}</div></div>
+                    <div className="dr-kpi-box"><div className="k">进价 / 全盘平均售价</div><div className="v">{fmtPurchasePrice(drawerData.purchasePrice, drawerData.purchasePriceText)} → {fmtMoney(drawerData.avgPrice)}</div></div>
                   </div>
                   <div className="muted" style={{ fontSize: 12 }}>点击表头「销量 / 现存 / 平均售价」排序；点「+ 配货车」加入后进配货车按 SKU 色码填件数</div>
                   <div className="table-scroll" style={{ border: '1px solid var(--ca-line)', borderRadius: 4 }}>

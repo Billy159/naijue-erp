@@ -42,6 +42,25 @@ function nullableIntText(v: unknown): string | null {
   return intText(v);
 }
 
+function nullableMoney2Text(v: unknown): string | null {
+  if (v === null || v === undefined || v === "") return null;
+  const raw = String(v).trim();
+  if (!raw) return null;
+  const neg = raw.startsWith("-");
+  const unsigned = neg || raw.startsWith("+") ? raw.slice(1) : raw;
+  const [iRaw = "0", fRaw = ""] = unsigned.split(".");
+  const intPart = iRaw.replace(/^0+(?=\d)/, "") || "0";
+  const fracPart = fRaw.slice(0, 2).replace(/0+$/, "");
+  const sign = neg && !(intPart === "0" && fracPart === "") ? "-" : "";
+  return fracPart ? `${sign}${intPart}.${fracPart}` : `${sign}${intPart}`;
+}
+
+function roundRationalIntAbs(r: Rational): string {
+  const absNum = r.num < 0n ? -r.num : r.num;
+  // 精确半入舍入：(2 * |num| + den) / (2 * den)，避免先转 JS Number 在半元边界多进 1 元
+  return ((absNum * 2n + r.den) / (2n * r.den)).toString();
+}
+
 // 精确比较 PostgreSQL numeric 字符串，避免超大净额转为 JS Number 时丢失排序精度
 function compareDecimalDesc(a: unknown, b: unknown): number {
   const parse = (v: unknown): { neg: boolean; intPart: string; fracPart: string } => {
@@ -948,6 +967,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
             return rawDiff;
           })()
         : null;
+      const priceDiffText = diffRat !== null && rawDiff !== null
+        ? (() => {
+            const absNum = diffRat.num < 0n ? -diffRat.num : diffRat.num;
+            if (absNum < 15n * diffRat.den) return "0";
+            return `${diffRat.num < 0n ? "-" : "+"}¥${roundRationalIntAbs(diffRat)}`;
+          })()
+        : null;
       return {
         productId: pid,
         productCode: String(r.product_code),
@@ -964,6 +990,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         soldText: intText(r.sold),
         soldHalls: num(r.sold_halls),
         purchasePrice: nullableNum(r.purchase_price),
+        purchasePriceText: nullableMoney2Text(r.purchase_price),
         avgPrice: avgP,
         lastShipDate: dateStr(r.last_ship_date),
         daysSinceShip: nullableNum(r.days_since_ship),
@@ -977,6 +1004,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         storeSoldText: nullableIntText(r.store_sold),
         storeAvgPrice: stAvgP,
         priceDiff,
+        priceDiffText,
       };
     });
 
@@ -1236,6 +1264,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       soldText: hRes.rows[0] ? intText(hRes.rows[0].total_sold) : "0",
       soldHalls,
       purchasePrice: nullableNum(p.purchase_price),
+      purchasePriceText: nullableMoney2Text(p.purchase_price),
       avgPrice: allAvgPrice,
       stores: rankedStores,
     };

@@ -50,6 +50,7 @@ export interface DispatchReferenceItemDto {
   readonly soldText?: string;
   readonly soldHalls: number;
   readonly purchasePrice: number | null;
+  readonly purchasePriceText?: string | null;
   readonly avgPrice: number | null;
   readonly lastShipDate: string | null;
   readonly daysSinceShip: number | null;
@@ -63,6 +64,7 @@ export interface DispatchReferenceItemDto {
   readonly storeSoldText?: string | null;
   readonly storeAvgPrice: number | null;
   readonly priceDiff: number | null;
+  readonly priceDiffText?: string | null;
 }
 
 export interface DispatchReferenceListFilter {
@@ -125,6 +127,7 @@ export interface DispatchProductHallsDto {
   readonly soldText?: string;
   readonly soldHalls: number;
   readonly purchasePrice: number | null;
+  readonly purchasePriceText?: string | null;
   readonly avgPrice: number | null;
   readonly stores: readonly DispatchProductHallRowDto[];
 }
