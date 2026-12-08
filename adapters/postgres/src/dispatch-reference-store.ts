@@ -367,7 +367,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 END AS store_stock,
                 CASE WHEN $6::uuid IS NOT NULL THEN COALESCE(sl_one.sold, 0)::bigint ELSE NULL END AS store_sold,
                 CASE WHEN $6::uuid IS NOT NULL AND COALESCE(sl_one.sold, 0) > 0
-                     THEN ROUND(sl_one.net_amt / sl_one.sold, 1)
+                     THEN ROUND(ROUND(sl_one.net_amt, 8) / sl_one.sold, 1)
                      ELSE NULL END AS store_avg_price
          FROM naijue_erp.product p
          LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
@@ -531,7 +531,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                   ) THEN NULL
                   ELSE COALESCE(ss.qty, 0)::bigint
                 END AS stock,
-                CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS avg_price
+                CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(ROUND(sl.net_amt, 8) / sl.sold, 1) ELSE NULL END AS avg_price
          FROM pairs pr
          JOIN retail_halls rh ON rh.id = pr.hall_id
          LEFT JOIN st_stock ss ON ss.product_id = pr.product_id AND ss.hall_id = pr.hall_id
@@ -741,9 +741,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 ELSE COALESCE(ss.qty, 0)::bigint
               END AS stock,
               COALESCE(sl.net_amt, 0) AS net_amt,
-              CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS avg_price,
+              CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(ROUND(sl.net_amt, 8) / sl.sold, 1) ELSE NULL END AS avg_price,
               CASE WHEN SUM(COALESCE(sl.sold, 0)) OVER () > 0
-                   THEN ROUND(SUM(COALESCE(sl.net_amt, 0)) OVER () / SUM(COALESCE(sl.sold, 0)) OVER (), 1)
+                   THEN ROUND(ROUND(SUM(COALESCE(sl.net_amt, 0)) OVER (), 8) / SUM(COALESCE(sl.sold, 0)) OVER (), 1)
                    ELSE NULL END AS all_avg_price,
               (
                 EXISTS (
@@ -1029,8 +1029,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                 ) THEN NULL
                 ELSE COALESCE(ss.qty, 0)::bigint
               END AS store_stock,
-              CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS store_avg_price,
-              CASE WHEN COALESCE(asl.sold, 0) > 0 THEN ROUND(asl.net_amt / asl.sold, 1) ELSE NULL END AS all_avg_price,
+              CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(ROUND(sl.net_amt, 8) / sl.sold, 1) ELSE NULL END AS store_avg_price,
+              CASE WHEN COALESCE(asl.sold, 0) > 0 THEN ROUND(ROUND(asl.net_amt, 8) / asl.sold, 1) ELSE NULL END AS all_avg_price,
               ls.last_ship_date,
               CASE WHEN ls.last_ship_date IS NOT NULL THEN ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ls.last_ship_date)::int ELSE NULL END AS days_since_ship
        FROM unnest($3::uuid[]) AS pid
