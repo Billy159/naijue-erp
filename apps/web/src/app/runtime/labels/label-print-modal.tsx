@@ -31,14 +31,14 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [openingPrefs, setOpeningPrefs] = useState(false);
 
-  const [batchStorageKey] = useState(() => {
+  const computeStorageKey = (items: readonly { readonly skuId: string; readonly quantity: number }[]) => {
     const routeScope = typeof window !== 'undefined' ? window.location.hash : '';
-    const productIds = [...new Set(batch.readyItems.map(it => it.productId))].sort().join(',');
-    return `naijue_lbl_batch:${routeScope}:${p.sessionScope ?? ''}:${batch.labelKind}:${p.title ?? 'manual'}:${productIds}`;
-  });
+    return `naijue_lbl_batch:${routeScope}:${p.sessionScope ?? ''}:${batch.labelKind}:${p.title ?? 'manual'}:${items.map(it => `${it.skuId}=${it.quantity}`).sort().join(',')}`;
+  };
+  const storageKeyRef = useRef<string>(computeStorageKey(requestedItemsState));
   const loadSavedSession = () => {
     try {
-      const raw = sessionStorage.getItem(batchStorageKey);
+      const raw = sessionStorage.getItem(storageKeyRef.current);
       if (raw) {
         const parsed = JSON.parse(raw) as { id?: string; counts?: Record<string, number>; attempted?: Record<string, string[]> };
         if (typeof parsed.id === 'string' && parsed.id) return { id: parsed.id, counts: parsed.counts && typeof parsed.counts === 'object' ? parsed.counts : {}, attempted: parsed.attempted && typeof parsed.attempted === 'object' ? parsed.attempted : {} };
@@ -58,14 +58,14 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const persistSession = (id: string, counts: Readonly<Record<string, number>>, reqItems: readonly { readonly skuId: string; readonly quantity: number }[] = requestedItemsState) => {
     const hasProgress = Object.values(counts).some(v => v > 0) || attemptedJobsRef.current.size > 0;
     if (!hasProgress) {
-      try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
+      try { sessionStorage.removeItem(storageKeyRef.current); } catch { /* ignore */ }
       return;
     }
     if (reqItems.length > 0 && reqItems.every(it => remQtyFor(it.skuId, it.quantity, counts) === 0)) {
-      try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
+      try { sessionStorage.removeItem(storageKeyRef.current); } catch { /* ignore */ }
       return;
     }
-    try { sessionStorage.setItem(batchStorageKey, JSON.stringify({ id, counts, attempted: Object.fromEntries(attemptedJobsRef.current.entries()) })); } catch { /* ignore */ }
+    try { sessionStorage.setItem(storageKeyRef.current, JSON.stringify({ id, counts, attempted: Object.fromEntries(attemptedJobsRef.current.entries()) })); } catch { /* ignore */ }
   };
   const [uncertainSkuIds, setUncertainSkuIds] = useState<readonly string[]>([]);
   const [uncertainConfirmed, setUncertainConfirmed] = useState<Record<string, string>>({});
@@ -114,10 +114,9 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     const min = Math.max(0, printedCounts[skuId] ?? 0);
     return Number.isSafeInteger(n) && n >= min && n <= 1_000_000;
   };
-  const hasInvalidModalQty = useMemo(() => effectiveItems.some(it => !isValidRowQty(it.skuId, qtyInputs[it.skuId] ?? String(it.quantity))), [effectiveItems, qtyInputs, printedCounts]);
-
   const hasAnyPrintProgress = Object.values(printedCounts).some(v => v > 0) || attemptedJobsRef.current.size > 0;
   const canEditQty = Boolean(onQuantityChange) && !printing && !syncingEdit && !refreshingStale && uncertainSkuIds.length === 0 && !hasAnyPrintProgress;
+  const hasInvalidModalQty = useMemo(() => canEditQty && effectiveItems.some(it => !isValidRowQty(it.skuId, qtyInputs[it.skuId] ?? String(it.quantity))), [canEditQty, effectiveItems, qtyInputs, printedCounts]);
 
   const handleRowQtyInput = (skuId: string, raw: string) => {
     if (!canEditQty) return;
@@ -269,6 +268,23 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
     if (syncingEdit || refreshingStale || hasInvalidModalQty) return;
     if (!bridgeReady) { setErrorMsg('本机打印小助手未连接或未检测到 BarTender 10.1，请先安装/启动最新版 Windows 小助手'); return; }
     if (!printerName) { setErrorMsg('请先选择标签打印机'); return; }
+    if (onQuantityChange && !hasAnyPrintProgress) {
+      const activeItems = requestedItemsState.filter(it => it.quantity > 0);
+      const nextKey = computeStorageKey(activeItems.length > 0 ? activeItems : requestedItemsState);
+      if (nextKey !== storageKeyRef.current) {
+        try {
+          const existingRaw = sessionStorage.getItem(nextKey);
+          if (existingRaw) {
+            const parsed = JSON.parse(existingRaw) as { id?: string; counts?: Record<string, number>; attempted?: Record<string, string[]> };
+            if (parsed.id && parsed.id !== batchSessionId && (Object.values(parsed.counts ?? {}).some(v => v > 0) || Object.keys(parsed.attempted ?? {}).length > 0)) {
+              setErrorMsg('该张数组合存在未完成的打印回执，请关闭弹窗并重新打开以核对续打进度');
+              return;
+            }
+          }
+        } catch { /* ignore */ }
+        storageKeyRef.current = nextKey;
+      }
+    }
     setPrinting(true); setErrorMsg(null); setSuccessMsg(null); setStaleDetected(false);
     const ctrl = new AbortController(); printAbortRef.current = ctrl;
     let sentThisRun = 0;
@@ -319,7 +335,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       }
       if (!ctrl.signal.aborted) {
         if (requestedItemsState.length > 0 && requestedItemsState.every(it => remQtyFor(it.skuId, it.quantity, runningCounts) === 0)) {
-          try { sessionStorage.removeItem(batchStorageKey); } catch { /* ignore */ }
+          try { sessionStorage.removeItem(storageKeyRef.current); } catch { /* ignore */ }
         }
         setSuccessMsg(`已发送 ${sentThisRun} 张${kindLabel}到打印机「${printerName}」`); onPrinted?.(sentThisRun);
       }
