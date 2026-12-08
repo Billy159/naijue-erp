@@ -25,7 +25,7 @@ export function createSalesPerformanceFeature(options: ReadyPageOptions, navigat
     const workbook = (rows: readonly (readonly string[])[], title: string, signal?: AbortSignal) => options.inventory.createWorkbook((async function* () { for (const row of rows) yield row; })(), title, signal ?? new AbortController().signal);
     const { mode, date } = parseRouteParams(route);
     let root: Root | null = createRoot(host);
-    root.render(<mod.SalesPerformancePage client={client} isAdmin={hasStaffRole(principal, 'ADMIN')} initialMode={mode} initialDate={date} createWorkbook={workbook} onAccessFailure={access} onNavigate={next => void navigate(next)} notify={notify} />);
+    root.render(<mod.SalesPerformancePage client={client} isAdmin={hasStaffRole(principal, 'ADMIN')} initialMode={mode} initialDate={date} createWorkbook={workbook} onAccessFailure={kind => { if (scope.active) access(kind); }} onNavigate={next => { if (scope.active) void navigate(next); }} notify={notify} />);
     return { dispose() { root?.unmount(); root = null; }, canLeave: () => true };
   }
   return { prepare: () => import('./sales-performance-page.tsx'), mount, hasUnresolvedWrite: () => false, dispose() {} };
