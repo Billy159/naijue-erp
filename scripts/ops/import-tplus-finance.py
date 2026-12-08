@@ -3147,7 +3147,6 @@ class FinanceImporter:
 
             # Guard against conflicting bridge rows under another supplier (or unattributed zero-reset) BEFORE any zero/live/outlier skip or delete
             allowed_other_sups = suppliers_for_num_in_wb.get(num, set())
-            reassigned_live_po = False
             bridge_supplier_id = supplier_id
             with self.conn.cursor() as cur:
                 if supplier_id:
@@ -3166,41 +3165,17 @@ class FinanceImporter:
                         )
                     audit_targets = getattr(self, "reassigned_po_targets", {}).get((num, supplier_id), set())
                     if (num, supplier_id) not in self.all_po_keys and audit_targets:
-                        if cash_paid == 0:
-                            reassigned_live_po = True
-                        elif len(audit_targets) == 1:
+                        if len(audit_targets) == 1:
                             target_sup = next(iter(audit_targets))
                             if target_sup in allowed_other_sups:
                                 raise ValueError(
-                                    f"进货单 {num} 已由供应商 ({supplier_id}) 改派给 ({target_sup})，但本次工作簿同时包含 ({target_sup}) 的同号独立进货单，无法唯一合并现付 ({cash_paid})，请人工核查"
+                                    f"进货单 {num} 已由供应商 ({supplier_id}) 改派给 ({target_sup})，但本次工作簿同时包含 ({target_sup}) 的同号独立进货单，无法唯一合并，请人工核查"
                                 )
-                            if target_sup in bridge_other_sups:
-                                reassigned_live_po = True
-                            else:
-                                bridge_supplier_id = target_sup
+                            bridge_supplier_id = target_sup
                         else:
                             raise ValueError(
-                                f"进货单 {num} 存在多个历史改派目标供应商 ({sorted(audit_targets)})，无法唯一归属采购现付 ({cash_paid})"
+                                f"进货单 {num} 存在多个历史改派目标供应商 ({sorted(audit_targets)})，无法唯一归属采购桥接"
                             )
-            if reassigned_live_po:
-                # Live ERP purchase_header already moved this PO number to another supplier (and trigger moved its bridge row).
-                # Keep the live ERP reassignment untouched while still indexing the original workbook row for mirror dedup.
-                po_sig = settlement_signature(po_cash_legs) if (cash_paid != 0 and acc_id) else ()
-                if bdate and (po_sig or payable != 0):
-                    po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
-                    po_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
-                    entry = {
-                        "id": f"PO:{num}:{supplier_id}", "number": num, "bdate": bdate,
-                        "party_kind": "SUPPLIER", "party_id": supplier_id, "sig": po_sig,
-                        "dept": po_dept, "has_dept_col": po_has_dept_col, "note": clean_str(pick(head, "备注")) or "",
-                        "created_ts": parse_excel_ts(pick(head, "创建时间")),
-                        "doc_total": payable, "cash_total": cash_paid,
-                    }
-                    self.purchase_cash_docs_by_num[num].append(entry)
-                    if po_sig:
-                        self.purchase_cash_docs_by_sig[(bdate, "SUPPLIER", supplier_id, po_sig)].append(entry)
-                self.stats["skipped_reassigned_po_bridge"] += 1
-                continue
             with self.conn.cursor() as cur:
                 if not supplier_id and payable == 0 and cash_paid == 0:
                     cur.execute("SELECT supplier_id::text FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s", (num,))
@@ -3231,12 +3206,12 @@ class FinanceImporter:
 
             # If already in live purchase_header for the same supplier AND has NO T+ cash settlement, purchase_header covers AP completely;
             # if it HAS T+ cash_paid != 0, keep the bridge row so cash outflow & net AP remain exact!
-            po_key = (num, supplier_id) if supplier_id else None
-            if po_key is not None and po_key in self.live_po_totals and cash_paid == 0:
+            po_key = (num, bridge_supplier_id) if bridge_supplier_id else None
+            if po_key is not None and po_key in self.all_po_keys and cash_paid == 0:
                 self.retire_legacy_po_cash(num, supplier_id, allowed_other_sups)
                 with self.conn.cursor() as cur:
-                    cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
-                orig_po_tot = payable if payable != 0 else self.live_po_totals[po_key]
+                    cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, bridge_supplier_id))
+                orig_po_tot = payable if payable != 0 else self.live_po_totals.get(po_key, Decimal("0.00"))
                 if bdate and supplier_id and orig_po_tot != 0:
                     po_dept = clean_str(pick(head, "部门", "业务部门", "营业厅"))
                     po_has_dept_col = any(k in head for k in ("部门", "业务部门", "营业厅"))
@@ -3253,9 +3228,9 @@ class FinanceImporter:
 
             if payable == 0 and cash_paid == 0:
                 self.retire_legacy_po_cash(num, supplier_id, allowed_other_sups)
-                if supplier_id:
+                if bridge_supplier_id:
                     with self.conn.cursor() as cur:
-                        cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
+                        cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, bridge_supplier_id))
                 self.stats["skipped_zero"] += 1
                 continue
             if not bdate:
@@ -3265,7 +3240,7 @@ class FinanceImporter:
             if abs(payable) >= OUTLIER_ABS_THRESHOLD and not self.include_outlier:
                 self.retire_legacy_po_cash(num, supplier_id, allowed_other_sups)
                 with self.conn.cursor() as cur:
-                    cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, supplier_id))
+                    cur.execute("DELETE FROM naijue_erp.finance_purchase_ap_bridge WHERE number = %s AND supplier_id = %s::uuid", (num, bridge_supplier_id))
                 self.warnings.append(f"Skipped outlier purchase {num} payable={payable}")
                 continue
             po_note = clean_str(pick(head, "备注")) or None
