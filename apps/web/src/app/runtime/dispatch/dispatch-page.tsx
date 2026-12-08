@@ -509,9 +509,9 @@ export function DispatchReferencePage(p: {
 
   const setSkuQty = (targetHallId: string, productId: string, skuId: string, raw: string) => {
     const trimmed = raw.trim();
-    if (trimmed !== '' && !/^\d+$/.test(trimmed)) return;
-    // 保留用户实际录入件数（上限 9999），超出总仓现存时由输入框标红并在提交时明确阻断，避免静默截断
-    const n = trimmed === '' ? 0 : Math.min(MAX_SKU_QTY, Math.max(0, Number.parseInt(trimmed, 10) || 0));
+    if (trimmed !== '' && !/^\d{1,7}$/.test(trimmed)) return;
+    // 保留用户实际录入件数，超出总仓现存或单条上限（9999）时由输入框标红并在提交时明确阻断，避免静默改写
+    const n = trimmed === '' ? 0 : Math.max(0, Number.parseInt(trimmed, 10) || 0);
     mutateCartHall(targetHallId, cur => {
       if (!cur || cur.pendingTransfer || !cur.productIds.includes(productId)) return cur;
       const nextProdMap = { ...(cur.qtyByProduct[productId] ?? {}) };
@@ -760,7 +760,7 @@ export function DispatchReferencePage(p: {
     if (!drawerData) return [];
     const effStock = (s: { readonly stock: number | null; readonly knownStock?: number }) => s.stock ?? s.knownStock ?? -1;
     return [...drawerData.stores].sort((a, b) => {
-      if (drawerSort === 'price') return (b.avgPrice ?? -1) - (a.avgPrice ?? -1) || b.sold - a.sold;
+      if (drawerSort === 'price') return (b.rawAvgPrice ?? b.avgPrice ?? -1) - (a.rawAvgPrice ?? a.avgPrice ?? -1) || b.sold - a.sold;
       if (drawerSort === 'stock') return effStock(b) - effStock(a) || a.sold - b.sold;
       return b.sold - a.sold || effStock(b) - effStock(a);
     });
@@ -1385,7 +1385,7 @@ export function DispatchReferencePage(p: {
                                   const cell = r.cellBySizeId.get(col.sizeId);
                                   if (!cell) return <td key={col.sizeId} className="sz-cell muted">—</td>;
                                   const val = prodQtyMap[cell.skuId] ?? 0;
-                                  const isOverStock = cell.whStock !== null && val > cell.whStock;
+                                  const isOverStock = val > MAX_SKU_QTY || (cell.whStock !== null && val > cell.whStock);
                                   const isKnownZero = cell.whStock !== null && cell.whStock <= 0;
                                   return (
                                     <td key={col.sizeId} className="sz-cell">

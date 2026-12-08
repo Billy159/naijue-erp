@@ -88,6 +88,7 @@ export interface DispatchProductHallRowDto {
   readonly stock: number | null;
   readonly knownStock?: number;
   readonly avgPrice: number | null;
+  readonly rawAvgPrice?: number | null;
 }
 
 export interface DispatchProductHallsDto {

@@ -750,6 +750,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
               END AS stock,
               COALESCE(sl.net_amt, 0) AS net_amt,
               CASE WHEN COALESCE(sl.sold, 0) > 0 THEN ROUND(sl.net_amt / sl.sold, 1) ELSE NULL END AS avg_price,
+              CASE WHEN COALESCE(sl.sold, 0) > 0 THEN sl.net_amt / sl.sold ELSE NULL END AS raw_avg_price,
               CASE WHEN SUM(COALESCE(sl.sold, 0)) OVER () > 0
                    THEN ROUND(SUM(COALESCE(sl.net_amt, 0)) OVER () / SUM(COALESCE(sl.sold, 0)) OVER (), 1)
                    ELSE NULL END AS all_avg_price,
@@ -799,6 +800,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
           stock,
           ...(stock === null && knownStock > 0 ? { knownStock } : {}),
           avgPrice: nullableNum(r.avg_price),
+          rawAvgPrice: nullableNum(r.raw_avg_price),
         });
       }
     }
