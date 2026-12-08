@@ -35,6 +35,7 @@ function projection(column: "before_values" | "after_values", modules: readonly 
         ${rows.length ? `WHEN k IN (${rows.join(",")}) THEN CASE WHEN a.${column}->k='null'::jsonb THEN 'null'::jsonb
           WHEN jsonb_typeof(a.${column}->k)='array' THEN jsonb_build_object('rowCount',jsonb_array_length(a.${column}->k))
           ELSE '{"invalid":true}'::jsonb END` : ""}
+        WHEN k='roles' AND jsonb_typeof(a.${column}->k)='array' THEN to_jsonb((SELECT string_agg(val, ', ') FROM jsonb_array_elements_text(a.${column}->k) AS t(val)))
         WHEN octet_length((a.${column}->k)::text)>131072 THEN '{"invalid":true}'::jsonb
         ELSE a.${column}->k END), '{}'::jsonb)
         FROM unnest(ARRAY[${keys}]::text[]) AS f(k) WHERE a.${column} ? k)`;
