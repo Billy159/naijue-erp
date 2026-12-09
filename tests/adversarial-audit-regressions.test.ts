@@ -680,7 +680,7 @@ test("P1-06, P1-07, P2-01, P2-02, P2-04: stocktake HTTP/navigation/routes, OOXML
   assert.ok(reportPageSrc.includes("page: debtPage, pageSize: debtPageSize") && reportPageSrc.includes("selectLabel=\"每页欠账笔数\""), "Debt records tab must paginate server-side");
 
   const labelsPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/labels/page.tsx"), "utf8");
-  assert.ok(labelsPageSrc.includes("batchFailures.length > 0") && labelsPageSrc.includes("复制清单"), "Labels batch upload must render persistent full failure list");
+  assert.ok(!labelsPageSrc.includes("handleBatchUploadFiles") && labelsPageSrc.includes("查看模板"), "Labels frontend batch upload is retired in favor of single-product upload/preview");
 
   const stocktakePageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/stocktake/stocktake-page.tsx"), "utf8");
   assert.ok(stocktakePageSrc.includes("countedQuantity: '1'"), "First barcode scan must start countedQuantity at 1 rather than bookQuantity");

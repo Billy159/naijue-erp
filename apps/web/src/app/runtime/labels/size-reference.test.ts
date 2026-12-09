@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lookupExcelStandardSize } from './size-reference.ts';
+import { lookupExcelStandardSize, lookupStandardPresetSize } from './size-reference.ts';
 
 test('lookupExcelStandardSize maps men top A/B/C/D fits accurately', () => {
   assert.deepEqual(lookupExcelStandardSize('男装上衣尺码', 'A版', 'ALL', '175/L'), { offlineModel: '175/92A', offlineSpec: '50' });
@@ -58,4 +58,23 @@ test('lookupExcelStandardSize maps men pants numeric and women top/bottom scopes
   assert.equal(lookupExcelStandardSize('男装尺码', 'A版', 'ALL', '175/L'), null);
   assert.deepEqual(lookupExcelStandardSize('男装尺码', 'A版', 'TOP', '175/L'), { offlineModel: '175/92A', offlineSpec: '50' });
   assert.deepEqual(lookupExcelStandardSize('男装尺码', 'A版', 'BOTTOM', '175/L'), { offlineModel: '175/82A', offlineSpec: '48' });
+});
+
+test('lookupStandardPresetSize covers all 7 company presets accurately', () => {
+  assert.deepEqual(lookupStandardPresetSize('MEN_TOP_STD', 'A版', '175/L'), { offlineModel: '175/92A', offlineSpec: '50' });
+  assert.deepEqual(lookupStandardPresetSize('MEN_SUIT_42', 'A版', '175/L'), { offlineModel: '175/92A', offlineSpec: '48' });
+  assert.deepEqual(lookupStandardPresetSize('MEN_SUIT_42', 'B版', '48'), { offlineModel: '175/96B', offlineSpec: '48' });
+  assert.deepEqual(lookupStandardPresetSize('MEN_PANTS_EURO', 'A版', '175/L'), { offlineModel: '175/82A', offlineSpec: '48' });
+  assert.deepEqual(lookupStandardPresetSize('MEN_PANTS_EURO', 'B版', '48'), { offlineModel: '175/84B', offlineSpec: '48' });
+  assert.equal(lookupStandardPresetSize('MEN_PANTS_EURO', 'D版', '175/L'), null);
+  assert.equal(lookupStandardPresetSize('MEN_PANTS_INCH', 'A版', '175/L'), null);
+  assert.deepEqual(lookupStandardPresetSize('MEN_PANTS_INCH', 'A版', '32'), { offlineModel: '175/84A', offlineSpec: '32' });
+  assert.equal(lookupStandardPresetSize('MEN_PANTS_INCH', 'A版', '42'), null);
+  assert.equal(lookupStandardPresetSize('MEN_PANTS_INCH', 'B版', '32'), null);
+  assert.equal(lookupStandardPresetSize('MEN_PANTS_INCH', '修身版', '32'), null);
+  assert.deepEqual(lookupStandardPresetSize('MEN_SHIRT', 'A版', '40'), { offlineModel: '175/92A', offlineSpec: '40' });
+  assert.deepEqual(lookupStandardPresetSize('MEN_SHIRT', 'A版', '175/L'), { offlineModel: '175/92A', offlineSpec: '40' });
+  assert.deepEqual(lookupStandardPresetSize('WOMEN_TOP', 'B版', '160/M'), { offlineModel: '160/86B', offlineSpec: 'M' });
+  assert.deepEqual(lookupStandardPresetSize('WOMEN_PANTS', 'C版', '160/M'), { offlineModel: '160/72C', offlineSpec: 'M' });
+  assert.equal(lookupStandardPresetSize('WOMEN_PANTS', 'D版', '160/M'), null);
 });

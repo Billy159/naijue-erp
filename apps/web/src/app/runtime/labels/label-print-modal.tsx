@@ -426,7 +426,15 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
                     </div>
                   )}
                 </div>
-                <div className="lp-preview-foot">点击左侧任意一行可切换核对；左侧改张数同步回主页面；打印深度可点上方「打印深度/首选项」调起驱动设置，价格严格沿用 .btw 原模板。</div>
+                <div className="lp-replace-strip">
+                  <div className="lp-muted">本行自动替换字段（成分、价格与静态表沿用原 .btw 不动）</div>
+                  <div className="lp-replace-grid">
+                    <div className="lp-replace-cell"><small>颜色 / 版型</small><strong>{selectedItem.colorName} · {selectedItem.fitName}</strong></div>
+                    <div className="lp-replace-cell"><small>线下号型 / 规格</small><strong>{formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName)}</strong></div>
+                    <div className="lp-replace-cell"><small>{isPrice ? '主条码' : '洗水唛带宽'}</small><strong>{isPrice ? (selectedItem.mainBarcode || '无条码') : (selectedItem.template.careWidth || '未标注')}</strong></div>
+                  </div>
+                </div>
+                <div className="lp-preview-foot">点击左侧任意一行可切换核对；打印深度可点上方「打印深度/首选项」调起驱动设置。</div>
               </>
             ) : <div className="lp-empty" style={{ border: 0 }}>暂无可预览的规格</div>}
           </div>
