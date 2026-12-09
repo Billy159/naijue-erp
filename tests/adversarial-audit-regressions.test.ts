@@ -551,7 +551,7 @@ test("P1-02, P1-03, P1-04, P1-05, P2-03: replenishment validation, IP rate limit
   storeSqls.length = 0;
   const renewRes = await repStore.markPrinted(uid(88), { mode: "claim", expectedClaimedAt: "2026-12-08T08:00:00.000Z" });
   assert.equal(renewRes.claimedAt, "2026-12-08T08:00:00.000Z");
-  const renewCall = storeSqls.find(c => c.sql.includes("SET print_claimed_at=$2::timestamptz WHERE"))!;
+  const renewCall = storeSqls.find(c => c.sql.includes("SET print_claimed_at=$2::timestamptz") && c.sql.includes("WHERE id=$1"))!;
   assert.equal(renewCall.params?.[1], "2026-12-08T08:00:45.000Z");
   assert.equal(renewCall.params?.[2], "2026-12-08T08:00:00.000Z");
 
