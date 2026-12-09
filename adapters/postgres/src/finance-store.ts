@@ -228,13 +228,14 @@ async function insertNewFinanceDocument(
           WHERE number ~ '^[A-Z]+-[0-9]{4}-[0-9]{2}-[0-9]+$'`,
       )).rows[0];
       const maxTail = BigInt(String(maxRow?.max_tail ?? "0"));
-      const gap = maxTail > seq ? maxTail - seq : 0n;
-      if (gap > 0n) {
-        const steps = gap > 50000n ? 50000 : Number(gap);
+      let remaining = maxTail > seq ? maxTail - seq : 0n;
+      while (remaining > 0n) {
+        const steps = remaining > 50000n ? 50000 : Number(remaining);
         await query(
           `SELECT nextval('naijue_erp.finance_document_number_seq') FROM generate_series(1, $1::int)`,
           [steps],
         );
+        remaining -= BigInt(steps);
       }
     }
   }
