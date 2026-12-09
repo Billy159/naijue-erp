@@ -4,6 +4,7 @@ import type { PurchaseActor, PurchaseCommand, PurchaseDependencies } from "../..
 import { createPurchaseService, parsePurchaseSaveProposal } from "../../../packages/application/src/purchase-service.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId, version } from "../../../packages/domain/src/values.ts";
+import { executeBatchApprove, parseBatchApproveRequest, trackClientDisconnect } from "./batch-approve.ts";
 import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 import { assertNoQuery, parseRequestKey } from "./input.ts";
 import { exactJson } from "./sales-http.ts";
@@ -66,9 +67,13 @@ export function createPurchaseHttpPlugin(options: PurchaseHttpOptions): FastifyP
       authenticate: options.authenticate, mapActor: checkedActor, pragmaNoCache: false, statuses, exactSerialize: exactJson,
       authFailureMessage: "Trusted authentication failed",
       missingContextMessage: "Missing trusted actor",
-      domainErrorMessage: (code, status, error) => code === "INVALID_RESPONSIBLE_STAFF" || code === "RESPONSIBLE_STAFF_UNAVAILABLE"
-        ? error.message
-        : (status === 403 ? "无权操作进货单" : "进货单操作被拒绝"),
+      domainErrorMessage: (code, status, error) => {
+        if (status === 403) return "无权操作进货单";
+        if (code in statuses && typeof error.message === "string" && error.message.trim().length > 0 && /[\u4e00-\u9fff]/.test(error.message)) {
+          return error.message;
+        }
+        return "进货单操作被拒绝";
+      },
       internalErrorMessage: "进货单请求处理失败",
     });
     app.post("/purchases/commands", { bodyLimit: DOCUMENT_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {
@@ -76,6 +81,35 @@ export function createPurchaseHttpPlugin(options: PurchaseHttpOptions): FastifyP
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       const result = await service.execute(parsePurchaseCommand(request.body, getActor(request)));
       return reply.type("application/json").send(exactJson(result));
+    });
+    app.post("/purchases/batch-approve", { bodyLimit: DOCUMENT_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {
+      assertNoQuery(request.query);
+      if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
+      const actor = getActor(request);
+      requireDomain(actor.role === "ADMIN" || actor.role === "WAREHOUSE", "FORBIDDEN", "进货单仅限管理员与仓库人员审核");
+      const batch = parseBatchApproveRequest(request.body);
+      const disconnect = trackClientDisconnect(reply.raw);
+      try {
+        const result = await executeBatchApprove({
+          requestKey: batch.requestKey,
+          items: batch.items,
+          docLabel: "进货单",
+          shouldStop: disconnect.isDisconnected,
+          approveOne: async (item, itemRequestKey) => {
+            const res = await service.execute({
+              actor,
+              action: "APPROVE",
+              requestKey: itemRequestKey,
+              purchaseId: entityId("purchase", item.id),
+              expectedVersion: version(item.expectedVersion),
+            }, { shouldAbort: disconnect.isDisconnected });
+            return { version: res.version, operationId: res.operationId };
+          },
+        });
+        return reply.type("application/json").send(exactJson(result));
+      } finally {
+        disconnect.cleanup();
+      }
     });
     app.get<{ Params: { requestKey: string } }>("/purchases/receipts/:requestKey", async (request, reply) => {
       assertNoQuery(request.query);

@@ -3,6 +3,7 @@ export interface ReadIdentity {
   readonly sessionRevision: string;
   readonly permissionRevision: string;
   readonly role?: string;
+  readonly roles?: readonly string[];
 }
 
 export class ReadScope {
@@ -65,6 +66,7 @@ function validatedIdentity(identity: ReadIdentity): ReadIdentity {
     sessionRevision: identity.sessionRevision,
     permissionRevision: identity.permissionRevision,
     ...(identity.role === undefined ? {} : { role: identity.role }),
+    ...(Array.isArray(identity.roles) ? { roles: Object.freeze([...identity.roles]) } : {}),
   });
 }
 

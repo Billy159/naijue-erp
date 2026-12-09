@@ -648,7 +648,7 @@ test('runtime shell places 进货单 right below 调拨单 and blocks SALESPERSO
   assert.match(hostSrc, /target !== 'purchase' && !target\.startsWith\('purchase\/'\)/);
   assert.match(hostSrc, /kind === 'PURCHASE' && \(!options\.routes\.transfers \|\| !hasAnyStaffRole\(principal, 'ADMIN', 'WAREHOUSE'\)\)/);
   const ledgerSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/inventory/ledger.tsx'), 'utf8');
-  assert.match(ledgerSrc, /p\.scope\.identity\.role==='SALESPERSON'&&entry\.source\.kind==='PURCHASE'/);
+  assert.match(ledgerSrc, /entry\.source\.kind==='PURCHASE'&&!\(p\.scope\.identity\.role&&hasAnyStaffRole\(\{role:p\.scope\.identity\.role,roles:p\.scope\.identity\.roles\},'ADMIN','WAREHOUSE'\)\)/);
   const purchaseFeatureSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/documents/purchases-feature.tsx'), 'utf8');
   assert.doesNotMatch(purchaseFeatureSrc, /createResponsibleCapability/, 'Purchase feature must use purchase-only ADMIN/WAREHOUSE responsible staff endpoint instead of generic all-staff capability');
   assert.match(purchaseFeatureSrc, /client\.readResponsibleStaff/);

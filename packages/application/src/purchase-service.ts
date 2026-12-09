@@ -130,12 +130,12 @@ function auditValues(document: PurchaseDocument, changedLineIds: ReadonlySet<str
 }
 
 export function createPurchaseService(dependencies: PurchaseDependencies): {
-  execute(command: PurchaseCommand): Promise<PurchaseResult>;
+  execute(command: PurchaseCommand, options?: { readonly shouldAbort?: () => boolean }): Promise<PurchaseResult>;
   receipt(actor: PurchaseActor, requestKey: string): Promise<PurchaseReceiptView>;
 } {
   const { unitOfWork, now, newId } = dependencies;
   return {
-    async execute(input) {
+    async execute(input, options) {
       const submitted = structuredClone(input);
       assertPurchaseRole(submitted.actor);
       requireDomain(submitted.requestKey.length > 0, "INVALID_REQUEST_KEY", "缺少操作请求键");
@@ -318,6 +318,7 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
           const ledgerIds = orderedIntents.map(() => newId("ledger")).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
           const effects: readonly InventoryLedgerRow[] = orderedIntents.map(({ intentKey: _intentKey, ...intent }, idx) => ({ ...intent, id: ledgerIds[idx]!, postedAt: timestamp }));
           await assertPostingCoverage(tx, effects);
+          requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
           for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }
         } else if (isPostingAction) {
           const rawTime = now();
@@ -331,6 +332,7 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
               approvedAt: submitted.action === "APPROVE" ? timestamp : null,
             },
           };
+          requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
         }
         await tx.putRuntimePurchase(next);
         const oldLines = new Map(previous?.lines.map(l => [l.id, l]) ?? []);

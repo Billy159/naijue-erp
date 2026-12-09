@@ -188,3 +188,30 @@ test("single-role staff maintenance replay preserves pre-multi-role requestHash"
   const replayed = await service.execute({ accountId: actorAccountId as never, hallId: null }, legacyCommand);
   assert.deepEqual(replayed, expectedResult);
 });
+
+test("ReadContext authentication lifecycle preserves multi-role array on ReadScope.identity for FINANCE+SALESPERSON", async () => {
+  const { ReadContext } = await import("../apps/web/src/loading/read-scope.ts");
+  const { readContextAuthenticationLifecycle } = await import("../apps/web/src/authentication/model.ts");
+  const { entityId } = await import("../packages/domain/src/values.ts");
+  const ctx = new ReadContext();
+  const lifecycle = readContextAuthenticationLifecycle(ctx);
+  lifecycle({
+    reason: "login",
+    sessionRevision: "1",
+    principal: {
+      accountId: entityId("account", "00000000-0000-0000-0000-000000000001"),
+      staffId: entityId("staff", "00000000-0000-0000-0000-000000000002"),
+      loginName: "fin-sales",
+      role: "FINANCE",
+      roles: ["FINANCE", "SALESPERSON"],
+      hallId: entityId("hall", "00000000-0000-0000-0000-000000000003"),
+      authVersion: 1,
+    },
+  });
+  const scope = ctx.createScope("test-route");
+  assert.equal(scope.identity.role, "FINANCE");
+  assert.deepEqual(scope.identity.roles, ["FINANCE", "SALESPERSON"]);
+  assert.equal(effectiveOperationalRole({ role: scope.identity.role!, roles: scope.identity.roles }), "SALESPERSON");
+  assert.equal(hasAnyStaffRole({ role: scope.identity.role!, roles: scope.identity.roles }, "ADMIN", "WAREHOUSE"), false);
+  scope.dispose();
+});

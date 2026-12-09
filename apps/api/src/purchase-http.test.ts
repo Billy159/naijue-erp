@@ -238,3 +238,33 @@ test("PostgresPurchaseQueryReader populates categorySummary for list and detail 
     });
   } finally { await app.close(); }
 });
+
+test("purchase HTTP: surfaces Chinese domain rejection reasons instead of generic rejection message", async () => {
+  const app = Fastify({ logger: false });
+  await app.register(createPurchaseHttpPlugin({
+    authenticate: async () => warehouse,
+    dependencies: {
+      now: () => "2026-12-09T02:00:00.000Z",
+      newId: (kind) => entityId(kind, "00000000-0000-4000-8000-0000000000aa") as never,
+      unitOfWork: {
+        async transaction() {
+          throw new DomainError("MISSING_POSTING_PROVENANCE", "缺少原始库存过账记录，无法弃审");
+        },
+      },
+    },
+  }));
+  await app.ready();
+  try {
+    const res = await app.inject({
+      method: "POST",
+      url: "/purchases/commands",
+      payload: { action: "UNAPPROVE", requestKey: "unapprove-msg-1", purchaseId, expectedVersion: 1 },
+    });
+    assert.equal(res.statusCode, 409);
+    const body = JSON.parse(res.body);
+    assert.equal(body.error.code, "MISSING_POSTING_PROVENANCE");
+    assert.equal(body.error.message, "缺少原始库存过账记录，无法弃审");
+  } finally {
+    await app.close();
+  }
+});

@@ -89,6 +89,7 @@ export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOpti
       : baseSales;
     app.register(createSalesHttpPlugin({
       authenticate,
+      authenticateBatchApprove: auth.authenticateTransfer,
       dependencies,
       preparation: createNativeSalesPreparation(dependencies),
       existingPreparation: createNativeSalesExistingPreparation(dependencies),

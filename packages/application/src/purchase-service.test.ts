@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../../domain/src/inventory.ts";
-import { entityId, quantity, version } from "../../domain/src/values.ts";
+import { businessDate, entityId, minorAmount, quantity, version } from "../../domain/src/values.ts";
 import type { EntityId, EntityKind } from "../../domain/src/values.ts";
 import type {
   PurchaseActor, PurchaseAuditRow, PurchaseDocument, PurchaseReceiptRow,
@@ -138,7 +138,7 @@ function createMemoryPurchaseUow() {
   const admin: PurchaseActor = { accountId: accountAdmin, hallId: null, role: "ADMIN" };
   const warehouse: PurchaseActor = { accountId: accountWarehouse, hallId: null, role: "WAREHOUSE" };
   const salesperson: PurchaseActor = { accountId: accountSales, hallId, role: "SALESPERSON" };
-  return { service, admin, warehouse, salesperson, staffAdmin, staffWarehouse, staffSales, staffResignedWarehouse, staffFacts, supplierId, warehouseId, skuA, skuB, docs, balances, ledger, audits, warehouseState };
+  return { service, unitOfWork: uow, admin, warehouse, salesperson, staffAdmin, staffWarehouse, staffSales, staffResignedWarehouse, staffFacts, supplierId, warehouseId, skuA, skuB, docs, balances, ledger, audits, warehouseState };
 }
 
 test("purchase service: mixed in/out netting, approve/unapprove exact stock reversal, idempotent replay, and void", async () => {
@@ -457,4 +457,68 @@ test("purchase service: responsibleStaffId only allows active ADMIN or WAREHOUSE
     },
   });
   assert.equal(edited.version, 2);
+});
+
+test("purchase service: CUTOFF_HISTORY approved purchase unapproves via baseline anchor and reverses stock", async () => {
+  const { planPublishedDocumentInventoryAnchor, canonicalDocumentInventorySnapshot } = await import("../../domain/src/document-inventory-effects.ts");
+  const { decodeInventorySnapshot } = await import("../../../adapters/postgres/src/document-inventory-anchor-reader.ts");
+  const env = createMemoryPurchaseUow();
+  const purchaseId = ID("purchase", 777);
+  const lineId = ID("purchaseLine", 778);
+  const anchorOpId = ID("operation", 779);
+  const doc = {
+    header: {
+      id: purchaseId, number: "PS-2026-12-0006", businessType: "PURCHASE" as const,
+      businessDate: businessDate("2026-12-07"), supplierId: env.supplierId, warehouseId: env.warehouseId,
+      status: "APPROVED" as const, version: version(1), totalAmount: minorAmount("20000"),
+      responsibleStaffId: null, note: null, createdByAccountId: null, createdByStaffId: null,
+      approvedByStaffId: null, createdHallId: null, createdAt: null, updatedAt: "2026-12-07T05:30:04.000Z",
+      approvedByAccountId: null, approvedAt: "2026-12-07T05:30:04.000Z",
+    },
+    lines: [{
+      id: lineId, purchaseId, lineNo: 1, skuId: env.skuA, quantity: quantity("4"),
+      unitPrice: minorAmount("5000"), lineAmount: minorAmount("20000"), isCurrent: true,
+      snapshot: { productCode: "P001", productName: "外套", colorName: "黑", fitName: "A", sizeName: "L", barcode: null },
+    }],
+  };
+  env.docs.set(purchaseId, { document: structuredClone(doc), stockBasis: "CUTOFF_HISTORY" });
+  env.balances.set(`${env.warehouseId}|${env.skuA}`, {
+    warehouseId: env.warehouseId, skuId: env.skuA, quantity: quantity("10"),
+    version: version(1), lastOperationId: null, updatedAt: "2026-12-07T05:30:04.000Z",
+  });
+  const decoded = decodeInventorySnapshot({
+    header: { id: purchaseId, business_type: "PURCHASE", business_date: "2026-12-07", warehouse_id: env.warehouseId, status: "APPROVED", version: 1 },
+    lines: [{ id: lineId, purchase_id: purchaseId, line_no: 1, sku_id: env.skuA, quantity: 4, is_current: true }],
+    settlements: [],
+  }, "PURCHASE", purchaseId);
+  const anchor = planPublishedDocumentInventoryAnchor({
+    snapshot: decoded,
+    receipt: { id: anchorOpId, action: "MIGRATE_DOCUMENT", status: "COMMITTED", targetKind: "PURCHASE", targetId: purchaseId, targetVersion: version(1), actorAccountId: env.admin.accountId, completedAt: "2026-12-09T00:00:00.000Z" },
+    audit: { operationId: anchorOpId, actorAccountId: env.admin.accountId, occurredAt: "2026-12-09T00:00:00.000Z", oldVersion: null, newVersion: version(1) },
+    coverage: { state: "CONFIRMED", baselineBatchId: "00000000-0000-4000-8000-000000000111", baselineManifestSha256: "a".repeat(64), cutoffAt: "2026-11-16T03:40:00.000Z", snapshotKey: canonicalDocumentInventorySnapshot(decoded) },
+  });
+  const anchoredService = createPurchaseService({
+    now: () => "2026-12-09T03:00:00.000Z",
+    newId: (() => { let n = 5000; return <K extends Parameters<typeof ID>[0]>(k: K) => ID(k, ++n); })() as never,
+    unitOfWork: {
+      transaction<T>(work: (tx: PurchaseTransaction) => Promise<T>) {
+        return env.unitOfWork.transaction(tx => work({
+          ...tx,
+          async getDocumentInventoryAnchor(kind, id) {
+            assert.equal(kind, "PURCHASE");
+            assert.equal(id, purchaseId);
+            return anchor;
+          },
+        }));
+      },
+    },
+  });
+  const unapproved = await anchoredService.execute({
+    actor: env.warehouse, requestKey: "cutoff-unapprove-1", action: "UNAPPROVE",
+    purchaseId, expectedVersion: version(1),
+  });
+  assert.equal(unapproved.status, "DRAFT");
+  assert.equal(unapproved.version, 2);
+  assert.equal(unapproved.ledgerEntryIds.length, 1);
+  assert.equal(env.balances.get(`${env.warehouseId}|${env.skuA}`)?.quantity, 6n);
 });

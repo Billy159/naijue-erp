@@ -7,13 +7,15 @@ import type { FastifyPluginAsync } from "fastify";
 import type { ActorContext, SalesDependencies } from "../../../packages/application/src/ports.ts";
 import { createSalesService } from "../../../packages/application/src/sales-service.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-import { entityId } from "../../../packages/domain/src/values.ts";
+import { entityId, version } from "../../../packages/domain/src/values.ts";
+import { executeBatchApprove, parseBatchApproveRequest, trackClientDisconnect } from "./batch-approve.ts";
 import { assertNoQuery, parseRequestKey, parseSalesCommand } from "./input.ts";
 import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export type SalesAuthenticationInput = HttpAuthenticationInput;
 export interface SalesHttpOptions {
   readonly authenticate: (input: SalesAuthenticationInput) => Promise<ActorContext | null>;
+  readonly authenticateBatchApprove?: (input: SalesAuthenticationInput) => Promise<{ readonly accountId: string; readonly hallId: string | null; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON" } | null>;
   readonly dependencies: SalesDependencies;
   readonly preparation?: { prepareCreate(actor: ActorContext, proposal: NativeSalesCreateProposal): Promise<SalesDraft> };
   readonly existingPreparation?: { prepareExisting(actor: ActorContext, proposal: NativeSalesExistingProposal): Promise<NativeSalesExistingPrepared> };
@@ -92,6 +94,45 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       return reply.type("application/json").send(exactJson(await service.execute(parseSalesCommand(request.body, getActor(request)))));
+    });
+    app.post("/sales/batch-approve", { bodyLimit: DOCUMENT_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {
+      assertNoQuery(request.query);
+      if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
+      const actor = getActor(request);
+      const disconnect = trackClientDisconnect(reply.raw);
+      try {
+        const assertBatchRole = async () => {
+          requireDomain(typeof options.authenticateBatchApprove === "function", "FORBIDDEN", "销货单批量审核仅限管理员与仓库人员操作");
+          const roleActor = await options.authenticateBatchApprove({ headers: request.headers, ip: request.ip, method: request.method, url: request.url });
+          requireDomain(
+            roleActor !== null && roleActor.accountId === actor.accountId && (roleActor.role === "ADMIN" || roleActor.role === "WAREHOUSE"),
+            "FORBIDDEN",
+            "销货单批量审核仅限管理员与仓库人员操作",
+          );
+        };
+        await assertBatchRole();
+        const batch = parseBatchApproveRequest(request.body);
+        const result = await executeBatchApprove({
+          requestKey: batch.requestKey,
+          items: batch.items,
+          docLabel: "销货单",
+          shouldStop: disconnect.isDisconnected,
+          approveOne: async (item, itemRequestKey) => {
+            const res = await service.execute({
+              actor,
+              action: "APPROVE",
+              requestKey: itemRequestKey,
+              salesId: entityId("sales", item.id),
+              expectedVersion: version(item.expectedVersion),
+              batchApprove: true,
+            }, { shouldAbort: disconnect.isDisconnected });
+            return { version: res.version, operationId: res.operationId };
+          },
+        });
+        return reply.type("application/json").send(exactJson(result));
+      } finally {
+        disconnect.cleanup();
+      }
     });
     app.get<{ Params: { requestKey: string } }>("/sales/receipts/:requestKey", async (request, reply) => {
       assertNoQuery(request.query);
