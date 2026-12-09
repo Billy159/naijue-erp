@@ -120,12 +120,12 @@ export function formatBatchApproveError(docLabel: string, error: DomainError): s
   }
 }
 
-export function trackClientDisconnect(replyRaw: { readonly writableEnded: boolean; once(event: "close", listener: () => void): unknown; off(event: "close", listener: () => void): unknown }) {
-  let disconnected = false;
+export function trackClientDisconnect(replyRaw: { readonly writableEnded: boolean; readonly destroyed: boolean; readonly closed?: boolean; once(event: "close", listener: () => void): unknown; off(event: "close", listener: () => void): unknown }) {
+  let disconnected = (replyRaw.destroyed || replyRaw.closed === true) && !replyRaw.writableEnded;
   const onClose = () => { if (!replyRaw.writableEnded) disconnected = true; };
-  replyRaw.once("close", onClose);
+  if (!disconnected) replyRaw.once("close", onClose);
   return {
-    isDisconnected: () => disconnected,
+    isDisconnected: () => disconnected || ((replyRaw.destroyed || replyRaw.closed === true) && !replyRaw.writableEnded),
     cleanup: () => { replyRaw.off("close", onClose); },
   };
 }

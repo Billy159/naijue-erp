@@ -99,16 +99,16 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       const actor = getActor(request);
-      requireDomain(typeof options.authenticateBatchApprove === "function", "FORBIDDEN", "销货单批量审核仅限管理员与仓库人员操作");
-      const roleActor = await options.authenticateBatchApprove({ headers: request.headers, ip: request.ip, method: request.method, url: request.url });
-      requireDomain(
-        roleActor !== null && roleActor.accountId === actor.accountId && (roleActor.role === "ADMIN" || roleActor.role === "WAREHOUSE"),
-        "FORBIDDEN",
-        "销货单批量审核仅限管理员与仓库人员操作",
-      );
-      const batch = parseBatchApproveRequest(request.body);
       const disconnect = trackClientDisconnect(reply.raw);
       try {
+        requireDomain(typeof options.authenticateBatchApprove === "function", "FORBIDDEN", "销货单批量审核仅限管理员与仓库人员操作");
+        const roleActor = await options.authenticateBatchApprove({ headers: request.headers, ip: request.ip, method: request.method, url: request.url });
+        requireDomain(
+          roleActor !== null && roleActor.accountId === actor.accountId && (roleActor.role === "ADMIN" || roleActor.role === "WAREHOUSE"),
+          "FORBIDDEN",
+          "销货单批量审核仅限管理员与仓库人员操作",
+        );
+        const batch = parseBatchApproveRequest(request.body);
         const result = await executeBatchApprove({
           requestKey: batch.requestKey,
           items: batch.items,
