@@ -488,7 +488,7 @@ test("purchase service: CUTOFF_HISTORY approved purchase unapproves via baseline
   });
   const decoded = decodeInventorySnapshot({
     header: { id: purchaseId, business_type: "PURCHASE", business_date: "2026-12-07", warehouse_id: env.warehouseId, status: "APPROVED", version: 1 },
-    lines: [{ id: lineId, purchase_id: purchaseId, line_no: 1, sku_id: env.skuA, quantity: "4", is_current: true }],
+    lines: [{ id: lineId, purchase_id: purchaseId, line_no: 1, sku_id: env.skuA, quantity: 4, is_current: true }],
     settlements: [],
   }, "PURCHASE", purchaseId);
   const anchor = planPublishedDocumentInventoryAnchor({

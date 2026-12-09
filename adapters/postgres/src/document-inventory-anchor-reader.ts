@@ -147,14 +147,15 @@ export function decodeInventorySnapshot(value: unknown, kind: 'SALES' | 'TRANSFE
     requireDomain(owner === documentId, 'INVALID_BASELINE_ANCHOR', 'Sealed line owner differs');
     return { line, lineNo, lineId };
   });
+  const decodeLineQuantity = (raw: unknown) => quantityFromSql(typeof raw === 'number' && Number.isSafeInteger(raw) ? String(raw) : raw);
   if (kind === 'SALES') return { kind, header: { ...shared, id: id('sales', header.id), businessType: choice(header.business_type, ['SALE','RETURN','EXCHANGE']), warehouseId: id('warehouse', header.warehouse_id) },
-    lines: lines.map(({line,lineNo,lineId}) => ({ id: id('salesLine',lineId), salesId:id('sales',line.sales_id), lineNo, skuId:id('sku',line.sku_id), quantity:quantityFromSql(line.quantity), isCurrent:booleanValue(line.is_current) })) };
+    lines: lines.map(({line,lineNo,lineId}) => ({ id: id('salesLine',lineId), salesId:id('sales',line.sales_id), lineNo, skuId:id('sku',line.sku_id), quantity:decodeLineQuantity(line.quantity), isCurrent:booleanValue(line.is_current) })) };
   if (kind === 'PURCHASE') {
     requireDomain(snapshot.settlements.length === 0, 'INVALID_BASELINE_ANCHOR', 'Purchase migration cannot contain sales settlements');
     return { kind, header: { ...shared, id: id('purchase', header.id), businessType: choice(header.business_type, ['PURCHASE','RETURN']), warehouseId: id('warehouse', header.warehouse_id) },
-      lines: lines.map(({line,lineNo,lineId}) => ({ id: id('purchaseLine',lineId), purchaseId:id('purchase',line.purchase_id), lineNo, skuId:id('sku',line.sku_id), quantity:quantityFromSql(line.quantity), isCurrent:booleanValue(line.is_current) })) };
+      lines: lines.map(({line,lineNo,lineId}) => ({ id: id('purchaseLine',lineId), purchaseId:id('purchase',line.purchase_id), lineNo, skuId:id('sku',line.sku_id), quantity:decodeLineQuantity(line.quantity), isCurrent:booleanValue(line.is_current) })) };
   }
   requireDomain(snapshot.settlements.length === 0, 'INVALID_BASELINE_ANCHOR', 'Transfer migration cannot contain sales settlements');
   return { kind, header: { ...shared, id:id('transfer',header.id), fromWarehouseId:id('warehouse',header.from_warehouse_id), toWarehouseId:id('warehouse',header.to_warehouse_id) },
-    lines: lines.map(({line,lineNo,lineId}) => ({ id:id('transferLine',lineId), transferId:id('transfer',line.transfer_id), lineNo, skuId:id('sku',line.sku_id), quantity:quantityFromSql(line.quantity), isCurrent:booleanValue(line.is_current) })) };
+    lines: lines.map(({line,lineNo,lineId}) => ({ id:id('transferLine',lineId), transferId:id('transfer',line.transfer_id), lineNo, skuId:id('sku',line.sku_id), quantity:decodeLineQuantity(line.quantity), isCurrent:booleanValue(line.is_current) })) };
 }

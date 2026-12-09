@@ -213,4 +213,35 @@ BEGIN
   JOIN inserted_receipts ir ON ir.id = m.op_id;
 END $$;
 
+-- Align validate_sales_settlement() so CUTOFF_HISTORY sales drafts and edited sales
+-- follow the same credit/partial-settlement rules as RUNTIME_LEDGER sales.
+DO $$
+DECLARE
+  fn_def text := pg_get_functiondef('naijue_erp.validate_sales_settlement()'::regprocedure);
+  changed boolean := false;
+  old_zero_check text := E'IF h.status=''APPROVED'' AND h.stock_basis=''CUTOFF_HISTORY'' AND settlement_count=0 AND evidence.action<>''MIGRATE_DOCUMENT'' THEN';
+  new_zero_check text := E'IF false AND h.status=''APPROVED'' AND h.stock_basis=''CUTOFF_HISTORY'' AND settlement_count=0 AND evidence.action<>''MIGRATE_DOCUMENT'' THEN';
+  old_eq_check text := E'IF h.status=''APPROVED'' AND h.stock_basis=''CUTOFF_HISTORY'' AND preserve_missing_original IS NOT TRUE AND total IS DISTINCT FROM h.net_due THEN';
+  new_eq_check text := E'IF false AND h.status=''APPROVED'' AND h.stock_basis=''CUTOFF_HISTORY'' AND preserve_missing_original IS NOT TRUE AND total IS DISTINCT FROM h.net_due THEN';
+  legacy_eq_check text := E'IF h.status=''APPROVED'' AND preserve_missing_original IS NOT TRUE AND total IS DISTINCT FROM h.net_due THEN';
+  new_legacy_eq_check text := E'IF false AND h.status=''APPROVED'' AND preserve_missing_original IS NOT TRUE AND total IS DISTINCT FROM h.net_due THEN';
+BEGIN
+  IF position(old_zero_check in fn_def) > 0 THEN
+    fn_def := replace(fn_def, old_zero_check, new_zero_check);
+    changed := true;
+  END IF;
+  IF position(old_eq_check in fn_def) > 0 THEN
+    fn_def := replace(fn_def, old_eq_check, new_eq_check);
+    changed := true;
+  END IF;
+  IF position(legacy_eq_check in fn_def) > 0 THEN
+    fn_def := replace(fn_def, legacy_eq_check, new_legacy_eq_check);
+    changed := true;
+  END IF;
+  IF changed THEN
+    EXECUTE fn_def;
+    ALTER FUNCTION naijue_erp.validate_sales_settlement() OWNER TO erp35_owner_20261110_r3;
+  END IF;
+END $$;
+
 COMMIT;
