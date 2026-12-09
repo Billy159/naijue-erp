@@ -1341,3 +1341,40 @@ test('barcode scan auto-fills dealPrice for non-retail customer using history or
     scanner.dispose();
     session.dispose();
 });
+test('customer exceeding credit limit still auto-fills historical dealPrice without interruption', async () => {
+    const overLimitCustomer = ref(22, {
+        name: '范文虎',
+        priceTier: 'wholesale5_price',
+        creditLimit: '10000.00',
+        balance: '15000.00',
+        isHallDefaultCustomer: false,
+    });
+    const { session } = setup({
+        async readSalesReferences(query) {
+            if (query.kind === 'hall') return page([hall]);
+            if (query.kind === 'customer') return page([overLimitCustomer]);
+            return page([ref(11)]);
+        },
+        async readProducts(query) {
+            assert.equal(query.customerId, overLimitCustomer.id);
+            return page([{ ...product, retailPrice: '500.00', customerPrice: '180.00', priceFallbackToRetail: false, lastDealPrice: '168.00', lastDealDate: '2026-12-01' }]);
+        },
+    });
+    await session.openPicker('customer');
+    assert.equal(await session.select(overLimitCustomer.id), true);
+    const entryKey = session.getSnapshot().entries.OUT[0]!.key;
+    await session.openEntryPicker('OUT', 'product', entryKey);
+    assert.equal(await session.select(product.id), true);
+    const entry = session.getSnapshot().entries.OUT[0]!;
+    assert.equal(entry.dealPrice, '168.00');
+    assert.equal(entry.product?.lastDealPrice, '168.00');
+    assert.equal(entry.product?.lastDealDate, '2026-12-01');
+    const money = pricing.salesProposalMoney({
+        ...session.getSnapshot().draft,
+        lines: [{ ...entry, product: entry.product! }],
+    });
+    const credit = pricing.salesProposalCreditStatus(session.getSnapshot().draft, money);
+    assert.equal(credit.overLimit, true);
+    assert.equal(session.getSnapshot().notice, null);
+    session.dispose();
+});

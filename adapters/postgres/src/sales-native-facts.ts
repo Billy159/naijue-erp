@@ -2,7 +2,7 @@ import { historicalCustomerExclusionEnabled } from "./party-read-reader.ts";
 import type { HistoricalCustomerExclusionCapability } from "./party-read-reader.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../../packages/domain/src/documents.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
-import { entityId, minorAmount, version } from "../../../packages/domain/src/values.ts";
+import { entityId, version } from "../../../packages/domain/src/values.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { SALES_NATIVE_FACT_MAX_LINES, SALES_NATIVE_FACT_QUERY_BATCH_SIZE } from "../../../packages/application/src/sales-native-facts.ts";
 import type { NativeSalesReferenceFacts, NativeSalesReferenceMode } from "../../../packages/application/src/sales-native-facts.ts";
@@ -107,28 +107,6 @@ export class PostgresNativeSalesFacts {
     const customerTier = customer.price_tier === undefined ? DEFAULT_CUSTOMER_PRICE_TIER : customer.price_tier;
     requireDomain(isCustomerPriceTier(customerTier), "INVALID_DATABASE_VALUE", "Invalid customer price_tier");
     const customerCreditLimit = customer.credit_limit === undefined || customer.credit_limit === null ? null : amount(customer.credit_limit);
-    let existingBalance = amount("0.00")!;
-    if (customerCreditLimit !== null) {
-      // Early non-locking balance read for rich application-level CREDIT_LIMIT_EXCEEDED errors.
-      // Authoritative serialized enforcement happens in the Postgres BEFORE UPDATE OF status trigger
-      // AFTER inventory locks are acquired, keeping lock order identical across APPROVE and UNAPPROVE.
-      const balanceRow = (await this.query(`/* native-sales-facts:credit-balance */ SELECT ROUND((
-        COALESCE((SELECT pbs.net_receivable FROM naijue_erp.party_balance_summary pbs WHERE pbs.party_kind = 'CUSTOMER' AND pbs.party_id = $1::uuid), 0)
-        - COALESCE((
-            SELECT sh.net_due - COALESCE((
-              SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END)
-              FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id
-            ), 0)
-            FROM naijue_erp.sales_header sh
-            WHERE sh.id = $2::uuid AND sh.customer_id = $1::uuid AND sh.status = 'APPROVED'
-          ), 0)
-      )::numeric, 2)::text AS balance`, [h.customerId, h.id])).rows[0];
-      const rawBalance = typeof balanceRow?.balance === "string" ? balanceRow.balance.trim() : "0.00";
-      const balMatch = /^(-?)(0|[1-9]\d*)\.(\d{2})$/.exec(rawBalance);
-      if (!balMatch) throw new Error("INVALID_CUSTOMER_BALANCE");
-      const balMinor = BigInt(balMatch[2]!) * 100n + BigInt(balMatch[3]!);
-      existingBalance = minorAmount((balMatch[1] === "-" ? -balMinor : balMinor).toString());
-    }
     let salesperson: NativeSalesReferenceFacts["salesperson"] = null;
     if (h.salespersonId !== null) {
       const row = one((await this.query("/* native-sales-facts:staff */ SELECT id, employment_status FROM naijue_erp.staff WHERE id = $1::uuid FOR SHARE", [h.salespersonId])).rows);
@@ -209,7 +187,7 @@ export class PostgresNativeSalesFacts {
       ...(actorRole ? { actorRole } : {}),
       hall: hall === null ? null : Object.freeze({ id: id("hall", hall.id), enabled: booleanValue(hall.enabled), defaultCustomerId: hall.default_customer_id === null || hall.default_customer_id === undefined ? null : id("customer", hall.default_customer_id) }),
       warehouse: Object.freeze({ id: id("warehouse", warehouse.id), hallId: id("hall", warehouse.hall_id), enabled: booleanValue(warehouse.enabled) }),
-      customer: Object.freeze({ id: id("customer", customer.id), enabled: booleanValue(customer.enabled), priceTier: customerTier, creditLimit: customerCreditLimit, existingBalance }), salesperson,
+      customer: Object.freeze({ id: id("customer", customer.id), enabled: booleanValue(customer.enabled), priceTier: customerTier, creditLimit: customerCreditLimit }), salesperson,
       paymentAccounts: Object.freeze([...accountRows].map(([accountId, row]) => { const methodId = id("paymentMethod", row.payment_method_id); return Object.freeze({ id: accountId,
         enabled: booleanValue(row.enabled), methodId, methodEnabled: booleanValue(methods.get(methodId)!.enabled) }); })),
       skus: Object.freeze([...skuRows].map(([skuId, row]) => { const productId = id("product", row.product_id), product = products.get(productId)!;
