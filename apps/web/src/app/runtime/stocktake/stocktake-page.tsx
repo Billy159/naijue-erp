@@ -205,7 +205,9 @@ export function StocktakeDocumentPage(p: {
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [syncingBookStock, setSyncingBookStock] = useState(false);
   const [uncertainSave, setUncertainSave] = useState(false);
+  const uncertainSaveRef = useRef(false);
 
   const [warehouseId, setWarehouseId] = useState('');
   const [businessDate, setBusinessDate] = useState(shanghaiToday);
@@ -224,7 +226,8 @@ export function StocktakeDocumentPage(p: {
   const warehouseEpochRef = useRef(0);
   const savedDraftRef = useRef<{ id: string; version: number; number: string } | null>(null);
 
-  const markDirty = (next = true) => { if (next && !uncertainSave) pendingKeyRef.current = null; setDirty(next); p.onDirtyChange(next); };
+  const setUncertain = (v: boolean) => { uncertainSaveRef.current = v; setUncertainSave(v); };
+  const markDirty = (next = true) => { if (next && !uncertainSaveRef.current) pendingKeyRef.current = null; setDirty(next); p.onDirtyChange(next); };
   const markWriting = (next: boolean) => { setSaving(next); p.onWritingChange(next); };
 
   const handleErr = useCallback((err: unknown, fatal = false) => {
@@ -355,18 +358,20 @@ export function StocktakeDocumentPage(p: {
   };
 
   const refreshBookStock = async () => {
-    if (!warehouseId || lines.length === 0) return;
+    if (!warehouseId || lines.length === 0 || formLocked || syncingBookStock) return;
     const reqWarehouseId = warehouseId;
     const reqEpoch = warehouseEpochRef.current;
+    setSyncingBookStock(true);
     setActionError('');
     try {
       const skuIds = lines.map(l => l.skuId);
       const map = new Map<string, { bookQuantity: string; bookStocktakeSeq: number }>();
-      for (let i = 0; i < skuIds.length; i += 2000) {
-        const res = await p.client.readBookStock(reqWarehouseId, skuIds.slice(i, i + 2000), p.scope.signal);
-        if (reqEpoch !== warehouseEpochRef.current || p.scope.signal.aborted) return;
+      for (let i = 0; i < skuIds.length; i += 500) {
+        const res = await p.client.readBookStock(reqWarehouseId, skuIds.slice(i, i + 500), p.scope.signal);
+        if (reqEpoch !== warehouseEpochRef.current || uncertainSaveRef.current || p.scope.signal.aborted) return;
         for (const item of res.items) map.set(item.skuId, item);
       }
+      if (uncertainSaveRef.current) return;
       setLines(prev => prev.map(l => {
         const latest = map.get(l.skuId);
         return latest ? { ...l, bookQuantity: latest.bookQuantity, bookStocktakeSeq: latest.bookStocktakeSeq } : l;
@@ -374,7 +379,9 @@ export function StocktakeDocumentPage(p: {
       markDirty(true);
       p.notify('已同步最新账面库存');
     } catch (err) {
-      if (reqEpoch === warehouseEpochRef.current) handleErr(err);
+      if (reqEpoch === warehouseEpochRef.current && !uncertainSaveRef.current) handleErr(err);
+    } finally {
+      if (!p.scope.signal.aborted) setSyncingBookStock(false);
     }
   };
 
@@ -388,7 +395,7 @@ export function StocktakeDocumentPage(p: {
   }, [lines]);
 
   const executeSave = async (approveAfterSave: boolean) => {
-    if (saving) return;
+    if (saving || syncingBookStock) return;
     if (inFlightScans > 0) { setActionError('扫码查询尚未完成，请稍候再提交'); return; }
     if (!warehouseId) { setActionError('请选择盘点仓库'); return; }
     if (!businessDate) { setActionError('请选择业务日期'); return; }
@@ -398,6 +405,7 @@ export function StocktakeDocumentPage(p: {
       if (c === null || c < 0n) { setActionError(`第 ${i + 1} 行实盘数量须为大于等于 0 的整数`); return; }
     }
     setActionError('');
+    warehouseEpochRef.current += 1;
     const reqKey = pendingKeyRef.current ?? p.newRequestKey();
     pendingKeyRef.current = reqKey;
     markWriting(true);
@@ -419,7 +427,7 @@ export function StocktakeDocumentPage(p: {
         })),
       }, p.scope.signal);
       pendingKeyRef.current = null;
-      setUncertainSave(false);
+      setUncertain(false);
       savedDraftRef.current = { id: saved.stocktakeId, version: saved.version, number: saved.number };
       setDetail(prev => prev ? { ...prev, header: { ...prev.header, number: saved.number, version: saved.version, status: saved.status } } : prev);
       markDirty(false);
@@ -453,9 +461,9 @@ export function StocktakeDocumentPage(p: {
     } catch (err) {
       if (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500) {
         pendingKeyRef.current = null;
-        setUncertainSave(false);
+        setUncertain(false);
       } else {
-        setUncertainSave(true);
+        setUncertain(true);
       }
       markWriting(false);
       handleErr(err);
@@ -465,7 +473,7 @@ export function StocktakeDocumentPage(p: {
   const executeTransition = async (action: 'APPROVE' | 'UNAPPROVE' | 'VOID') => {
     const targetId = savedDraftRef.current?.id ?? detail?.header.id ?? null;
     const targetVersion = savedDraftRef.current?.version ?? detail?.header.version ?? null;
-    if (!targetId || targetVersion === null || saving) return;
+    if (!targetId || targetVersion === null || saving || syncingBookStock) return;
     if (inFlightScans > 0) { setActionError('扫码查询尚未完成，请稍候再提交'); return; }
     setActionError('');
     markWriting(true);
@@ -512,10 +520,10 @@ export function StocktakeDocumentPage(p: {
           <span className="badge">{STATUS_LABELS[status]}</span>
         </div>
         <div className="tc-actions" style={{ display: 'flex', gap: 8 }}>
-          {editable && lines.length > 0 && <button type="button" className="btn" disabled={formLocked || inFlightScans > 0} onClick={() => void refreshBookStock()}>同步最新账面库存</button>}
-          {editable && <button type="button" className="btn" disabled={saving || inFlightScans > 0} onClick={() => void executeSave(false)}>{saving ? '保存中…' : uncertainSave ? '重试确认保存' : '保存草稿'}</button>}
-          {editable && <button type="button" className="btn primary" disabled={saving || inFlightScans > 0} onClick={() => void (detail && !dirty && !uncertainSave ? executeTransition('APPROVE') : executeSave(true))}>{saving ? '处理中…' : '审核过账'}</button>}
-          {editable && detail && <button type="button" className="btn danger" disabled={formLocked || inFlightScans > 0} onClick={() => setConfirmAction('VOID')}>作废</button>}
+          {editable && lines.length > 0 && <button type="button" className="btn" disabled={formLocked || inFlightScans > 0 || syncingBookStock} onClick={() => void refreshBookStock()}>{syncingBookStock ? '同步中…' : '同步最新账面库存'}</button>}
+          {editable && <button type="button" className="btn" disabled={saving || inFlightScans > 0 || syncingBookStock} onClick={() => void executeSave(false)}>{saving ? '保存中…' : uncertainSave ? '重试确认保存' : '保存草稿'}</button>}
+          {editable && <button type="button" className="btn primary" disabled={saving || inFlightScans > 0 || syncingBookStock} onClick={() => void (detail && !dirty && !uncertainSave ? executeTransition('APPROVE') : executeSave(true))}>{saving ? '处理中…' : '审核过账'}</button>}
+          {editable && detail && <button type="button" className="btn danger" disabled={formLocked || inFlightScans > 0 || syncingBookStock} onClick={() => setConfirmAction('VOID')}>作废</button>}
           {status === 'APPROVED' && detail && <button type="button" className="btn" disabled={saving} onClick={() => setConfirmAction('UNAPPROVE')}>弃审退回草稿</button>}
         </div>
       </div>
