@@ -66,9 +66,13 @@ export function createPurchaseHttpPlugin(options: PurchaseHttpOptions): FastifyP
       authenticate: options.authenticate, mapActor: checkedActor, pragmaNoCache: false, statuses, exactSerialize: exactJson,
       authFailureMessage: "Trusted authentication failed",
       missingContextMessage: "Missing trusted actor",
-      domainErrorMessage: (code, status, error) => code === "INVALID_RESPONSIBLE_STAFF" || code === "RESPONSIBLE_STAFF_UNAVAILABLE"
-        ? error.message
-        : (status === 403 ? "无权操作进货单" : "进货单操作被拒绝"),
+      domainErrorMessage: (code, status, error) => {
+        if (status === 403) return "无权操作进货单";
+        if (code in statuses && typeof error.message === "string" && error.message.trim().length > 0 && /[\u4e00-\u9fff]/.test(error.message)) {
+          return error.message;
+        }
+        return "进货单操作被拒绝";
+      },
       internalErrorMessage: "进货单请求处理失败",
     });
     app.post("/purchases/commands", { bodyLimit: DOCUMENT_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {

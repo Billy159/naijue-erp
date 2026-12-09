@@ -1420,7 +1420,7 @@ export class SalesProposalSession {
       return ['请填写收款金额；若本单挂账请填 0。'];
     }
     return settlements.flatMap((row, index) => {
-      if (!this.#state.draft.isCutoffHistory && isExplicitZeroSettlementRow(row)) return [];
+      if (isExplicitZeroSettlementRow(row)) return [];
       const direction = row.direction === 'REFUND' ? '退款' : row.direction === 'RECEIVE' ? '收款' : '收退款';
       const label = `第 ${index + 1} 笔${direction}`;
       const missingMethod = !row.method && !allowRetainedMethod.has(row.key);
@@ -1482,7 +1482,7 @@ export class SalesProposalSession {
       if (!salesProposalMoney({ ...draft, businessType, lines: pricing })) throw Error();
       const proposal = parseNativeSalesSaveProposal({ ...(draft.responsible ? { responsibleStaffId: draft.responsible.id } : draft.responsible === null ? { responsibleStaffId: null } : {}), salesId, businessType, businessDate: draft.businessDate, note: draft.note === '' ? null : draft.note,
         hallId: draft.hall.id, customerId: draft.customer.id, salespersonId: draft.salesperson?.id ?? null, warehouseId: draft.warehouse.id, orderDiscount: yuan(draft.orderDiscount), lines,
-        settlements: draft.settlements.filter(row => (originalSettlements.has(row.key) && !!row.account) || (draft.isCutoffHistory && !!row.method && !!row.account) || !isExplicitZeroSettlementRow(row)).map(row => { if (!row.account || (!row.method && !originalSettlements.has(row.key)) || row.account.paymentMethodId !== (row.method?.id ?? null)) throw Error(); return { existingSettlementId: originalSettlements.has(row.key) ? row.key : null,
+        settlements: draft.settlements.filter(row => (originalSettlements.has(row.key) && !!row.account) || !isExplicitZeroSettlementRow(row)).map(row => { if (!row.account || (!row.method && !originalSettlements.has(row.key)) || row.account.paymentMethodId !== (row.method?.id ?? null)) throw Error(); return { existingSettlementId: originalSettlements.has(row.key) ? row.key : null,
           paymentAccountId: row.account.id, paymentMethodId: row.method?.id ?? null, direction: row.direction, amount: yuan(row.amount) }; }) });
       this.#publish({ errors: [], notice: null }); return freeze(proposal);
     } catch { this.#publish({ errors: ['请完成当前商品组内的规格、数量、价格及收退款资料；普通零价须确认。'], notice: '保存资料未通过校验，原输入已保留，未发送保存。' }); return null; }

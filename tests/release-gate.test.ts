@@ -80,6 +80,10 @@ function createFixture(): Fixture {
     path.join(migrationsDir, "0013_sales_performance_wecom.sql"),
     "BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 13;\nCOMMIT;\n",
   );
+  fs.writeFileSync(
+    path.join(migrationsDir, "0014_purchase_cutoff_unapprove.sql"),
+    "BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 14;\nCOMMIT;\n",
+  );
   git(repoDir, ["add", "."]);
   git(repoDir, ["commit", "-m", "chore: initial main"]);
   git(repoDir, ["push", "-u", "origin", "main"]);

@@ -133,7 +133,7 @@ export async function readDocumentInventoryAnchor(query:Query,kind:'SALES'|'TRAN
   return (await readVerifiedDocumentMigration(query,kind,documentId))?.anchor;
 }
 
-export function decodeInventorySnapshot(value: unknown, kind: 'SALES' | 'TRANSFER', documentId: EntityId<'sales'> | EntityId<'transfer'>): DocumentInventorySnapshot {
+export function decodeInventorySnapshot(value: unknown, kind: 'SALES' | 'TRANSFER' | 'PURCHASE', documentId: EntityId<'sales'> | EntityId<'transfer'> | EntityId<'purchase'>): DocumentInventorySnapshot {
   const snapshot = jsonObject(value), header = jsonObject(snapshot.header);
   requireDomain(Array.isArray(snapshot.lines) && Array.isArray(snapshot.settlements), 'INVALID_BASELINE_ANCHOR', 'Complete original ordinary detail and settlement arrays required');
   requireDomain(header.id === documentId, 'INVALID_BASELINE_ANCHOR', 'Sealed snapshot document identity differs');
@@ -143,12 +143,17 @@ export function decodeInventorySnapshot(value: unknown, kind: 'SALES' | 'TRANSFE
     const line = jsonObject(value), lineNo = integerValue(line.line_no), lineId = stringValue(line.id);
     requireDomain(lineNo > 0 && !ids.has(lineId) && (!booleanValue(line.is_current) || !positions.has(lineNo)), 'INVALID_BASELINE_ANCHOR', 'Sealed current line identity and position must be unique');
     ids.add(lineId); if (line.is_current) positions.add(lineNo);
-    const owner = kind === 'SALES' ? line.sales_id : line.transfer_id;
+    const owner = kind === 'SALES' ? line.sales_id : kind === 'TRANSFER' ? line.transfer_id : line.purchase_id;
     requireDomain(owner === documentId, 'INVALID_BASELINE_ANCHOR', 'Sealed line owner differs');
     return { line, lineNo, lineId };
   });
   if (kind === 'SALES') return { kind, header: { ...shared, id: id('sales', header.id), businessType: choice(header.business_type, ['SALE','RETURN','EXCHANGE']), warehouseId: id('warehouse', header.warehouse_id) },
     lines: lines.map(({line,lineNo,lineId}) => ({ id: id('salesLine',lineId), salesId:id('sales',line.sales_id), lineNo, skuId:id('sku',line.sku_id), quantity:quantityFromSql(line.quantity), isCurrent:booleanValue(line.is_current) })) };
+  if (kind === 'PURCHASE') {
+    requireDomain(snapshot.settlements.length === 0, 'INVALID_BASELINE_ANCHOR', 'Purchase migration cannot contain sales settlements');
+    return { kind, header: { ...shared, id: id('purchase', header.id), businessType: choice(header.business_type, ['PURCHASE','RETURN']), warehouseId: id('warehouse', header.warehouse_id) },
+      lines: lines.map(({line,lineNo,lineId}) => ({ id: id('purchaseLine',lineId), purchaseId:id('purchase',line.purchase_id), lineNo, skuId:id('sku',line.sku_id), quantity:quantityFromSql(line.quantity), isCurrent:booleanValue(line.is_current) })) };
+  }
   requireDomain(snapshot.settlements.length === 0, 'INVALID_BASELINE_ANCHOR', 'Transfer migration cannot contain sales settlements');
   return { kind, header: { ...shared, id:id('transfer',header.id), fromWarehouseId:id('warehouse',header.from_warehouse_id), toWarehouseId:id('warehouse',header.to_warehouse_id) },
     lines: lines.map(({line,lineNo,lineId}) => ({ id:id('transferLine',lineId), transferId:id('transfer',line.transfer_id), lineNo, skuId:id('sku',line.sku_id), quantity:quantityFromSql(line.quantity), isCurrent:booleanValue(line.is_current) })) };

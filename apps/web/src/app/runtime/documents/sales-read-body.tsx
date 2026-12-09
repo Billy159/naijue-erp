@@ -22,7 +22,7 @@ export function SalesReadBody(p:{detail:SalesDetailDto;deferHistoricalHall?:bool
  const quantity=d.lines.reduce((sum,line)=>sum+BigInt(line.quantity),0n).toString();
  const salesLabelLines:DocumentLabelLineInput[]=h.status==='VOID'?[]:d.lines.map(line=>({skuId:line.skuId,productCode:line.snapshot.productCode??'',productName:line.snapshot.productName??'',colorName:line.snapshot.colorName??'',fitName:line.snapshot.fitName??'',sizeName:line.snapshot.sizeName??'',quantity:line.quantity}));
  const settled=d.settlements.reduce((sum,row)=>sum+(row.direction==='RECEIVE'?1n:-1n)*BigInt(row.amount),0n),difference=BigInt(h.netDue)-settled;
- const paymentSummary=p.detail.stockBasis==='CUTOFF_HISTORY'&&!d.settlements.length?'收退款资料缺失':salesPaymentSummary({grossMinor:h.grossAmount,netDueMinor:h.netDue,orderDiscountMinor:h.orderDiscount,settledMinor:String(settled),differenceMinor:String(difference),balanced:difference===0n});
+ const paymentSummary=p.detail.stockBasis==='CUTOFF_HISTORY'&&h.status==='APPROVED'&&!d.settlements.length?'收退款资料缺失':salesPaymentSummary({grossMinor:h.grossAmount,netDueMinor:h.netDue,orderDiscountMinor:h.orderDiscount,settledMinor:String(settled),differenceMinor:String(difference),balanced:difference===0n});
  const cp=p.detail.customerPricing;
  const refPriceLabel='参考价';
  const balanceNum=cp?Number(cp.balance):0;

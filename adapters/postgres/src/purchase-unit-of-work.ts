@@ -7,9 +7,10 @@ import type {
 } from "../../../packages/application/src/purchase-ports.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
 import type { RuntimeDocumentNumberInput } from "../../../packages/application/src/runtime-document-number.ts";
+import type { DocumentInventoryAnchor } from "../../../packages/domain/src/document-inventory-effects.ts";
 import type { DocumentStatus, PurchaseHeaderRow, PurchaseLineRow } from "../../../packages/domain/src/documents.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-import { effectiveOperationalRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
+import { effectiveOperationalRole, hasAnyStaffRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/domain/src/inventory.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind, Version } from "../../../packages/domain/src/values.ts";
@@ -18,6 +19,7 @@ import {
   stringValue, versionFromSql, versionToSql,
 } from "./codec.ts";
 import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
+import { readPublishedDocumentInventoryAnchor } from "./published-document-inventory-anchor-reader.ts";
 import { resolveNativeDocumentSpecifications } from "./native-document-specification.ts";
 import { assertRuntimeDocumentNumber, reserveRuntimeDocumentNumber } from "./runtime-document-number.ts";
 import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from "./runtime27-command-capability.ts";
@@ -119,6 +121,8 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
   private receiptActor: EntityId<"account"> | undefined;
   private identityLoaded = false;
   private identity: PurchaseCurrentIdentity | undefined;
+  private anchorRead = false;
+  private anchor: DocumentInventoryAnchor | undefined;
   private balancesLocked = false;
   private readonly balances: PostgresPostingBalances;
   private readonly previousLines = new Map<EntityId<"purchaseLine">, PurchaseLineRow>();
@@ -336,6 +340,16 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     requireDomain(this.active && this.balancesLocked, "TRANSACTION_SCOPE", "Lock balances before read");
     return this.balances.get(warehouseId, skuId);
   }
+  async getDocumentInventoryAnchor(kind: "SALES" | "TRANSFER" | "PURCHASE", documentId: EntityId<"sales"> | EntityId<"transfer"> | EntityId<"purchase">): Promise<DocumentInventoryAnchor | undefined> {
+    requireDomain(this.active && kind === "PURCHASE" && this.loaded?.id === documentId, "TRANSACTION_SCOPE", "Anchor must belong to the loaded purchase document");
+    if (!this.anchorRead) {
+      const anchor = await readPublishedDocumentInventoryAnchor((sql, values) => this.query(sql, values), "PURCHASE", documentId);
+      requireDomain(this.active, "TRANSACTION_CLOSED", "Anchor read must remain on its original transaction");
+      this.anchor = anchor;
+      this.anchorRead = true;
+    }
+    return structuredClone(this.anchor);
+  }
   async assertAbsentBalanceIsPublishedZero(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<void> {
     requireDomain(this.active && this.loaded && this.balancesLocked, "TRANSACTION_SCOPE", "Lock balances first");
     await this.balances.assertZero(warehouseId, skuId);
@@ -377,14 +391,15 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     requireDomain(loaded?.id === h.id, "TRANSACTION_SCOPE", "Purchase must be read before write");
     requireDomain(h.version === (loaded.version === null ? 1 : loaded.version + 1), "VERSION_CONFLICT", "Purchase version mismatch");
     if (h.responsibleStaffId !== null) {
-      const responsible = await this.query("SELECT id, role, employment_status FROM naijue_erp.staff WHERE id = $1::uuid FOR SHARE", [h.responsibleStaffId]);
+      const responsible = await this.query("SELECT id, role, roles, employment_status FROM naijue_erp.staff WHERE id = $1::uuid FOR SHARE", [h.responsibleStaffId]);
       requireDomain(responsible.rows.length === 1, "RESPONSIBLE_STAFF_UNAVAILABLE", "负责人不存在");
       if (h.status === "DRAFT" && (loaded.version === null || loaded.status === "DRAFT")) {
-        const role = stringValue(responsible.rows[0]!.role);
-        requireDomain(role === "ADMIN" || role === "WAREHOUSE", "INVALID_RESPONSIBLE_STAFF", "进货单负责人只能是管理员或仓库人员");
+        const respRow = responsible.rows[0]!;
+        const respRoles = tryNormalizeStaffRoles(respRow.roles) ?? tryNormalizeStaffRoles([respRow.role]);
+        requireDomain(hasAnyStaffRole({ role: stringValue(respRow.role), roles: respRoles ?? undefined }, "ADMIN", "WAREHOUSE"), "INVALID_RESPONSIBLE_STAFF", "进货单负责人只能是管理员或仓库人员");
         const isNewOrChanged = loaded.version === null || h.responsibleStaffId !== loaded.responsibleStaffId;
         if (isNewOrChanged) {
-          requireDomain(stringValue(responsible.rows[0]!.employment_status) === "在职", "INVALID_RESPONSIBLE_STAFF", "所选负责人已离职，请重新选择在职管理员或仓库人员");
+          requireDomain(stringValue(respRow.employment_status) === "在职", "INVALID_RESPONSIBLE_STAFF", "所选负责人已离职，请重新选择在职管理员或仓库人员");
         }
       }
     }

@@ -1,4 +1,4 @@
-import { SalesCreditLimitExceededError, SalesSettlementMismatchError } from '../../domain/src/sales-settlement-error.ts';
+import { SalesCreditLimitExceededError } from '../../domain/src/sales-settlement-error.ts';
 import { loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyHistoricalReceiveAmountApproval, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot, SALES_RETAINED_APPROVAL_MAX_HISTORY, type SalesRetainedApprovalHistory } from './sales-retained-approval.ts';
 import { assertActiveSalesWrite, isRetiredSalesExchange, parseNativeSalesSaveProposal, prepareNativeSalesOnTransaction } from './native-sales-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
@@ -7,7 +7,7 @@ import { applyInventoryEntry, assertPostingCoverage, resolvePostLockTimestamp } 
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import type { InventoryLedgerRow } from "../../domain/src/inventory.ts";
-import { addMoney, checkedQuantity, entityId, minorAmount, negateMoney, nextVersion, version } from "../../domain/src/values.ts";
+import { checkedQuantity, entityId, minorAmount, nextVersion, version } from "../../domain/src/values.ts";
 import type { EntityId } from "../../domain/src/values.ts";
 import type { ActorContext, OperationReceiptRow, SalesCommand, LegacySalesCommand, StoredSales, SalesDependencies, SalesResult } from "./ports.ts";
 import { requestHash } from "./request-hash.ts";
@@ -52,10 +52,6 @@ function validateDraft(draft: SalesDraft, previous?: SalesDocument, retainUnknow
     if (row.paymentMethodId !== null) entityId("paymentMethod", row.paymentMethodId);
     ids.add(row.id); positions.add(row.lineNo);
   }
-}
-function validateSettlement(document: SalesDocument): void {
-  const settled = document.settlements.reduce((sum, row) => addMoney(sum, row.direction === "RECEIVE" ? row.amount : negateMoney(row.amount)), minorAmount("0"));
-  if (settled !== document.header.netDue) throw new SalesSettlementMismatchError(document.header.netDue, settled);
 }
 function mergeRetainedLines(previous: SalesDocument | undefined, incoming: readonly SalesLineRow[]): readonly SalesLineRow[] {
   const currentIds = new Set(incoming.map(line => line.id));
@@ -183,11 +179,6 @@ export function createSalesService(dependencies: SalesDependencies): {
             }
             const priorApproved = retained ? retainedSalesApprovalSnapshot(retained, previous, tx) : undefined;
             validateDraft({ header: previous.header, lines: previous.lines.filter(line => line.isCurrent), settlements: previous.settlements }, priorApproved ?? previous, retained !== undefined || isHistoricalSignedSale(previous,stored?.stockBasis,tx), stored?.stockBasis === 'CUTOFF_HISTORY');
-            if (stored?.stockBasis === 'CUTOFF_HISTORY') {
-              if (previous.settlements.length === 0) {
-                requireDomain(retained !== undefined, 'HISTORICAL_SETTLEMENT_FACTS_MISSING', 'Historical settlement records are missing; restoring unchanged approval requires original approval evidence, economic edits require actual receive/refund facts');
-              } else validateSettlement(previous);
-            }
             await rules.assertReferencesAndEconomics(previous, tx, retained, stored?.stockBasis);
             next = { ...previous, header: { ...previous.header, status: "APPROVED", version: nextDocumentVersion, updatedAt: timestamp, approvedByAccountId: command.actor.accountId, approvedByStaffId: actionStaffId, approvedAt: timestamp } };
           } else if (command.action === "UNAPPROVE") {
