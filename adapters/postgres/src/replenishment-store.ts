@@ -76,7 +76,12 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       if (String(ex.status) === "WITHDRAWN") {
         throw new ReplenishmentError("ORDER_WITHDRAWN", "该补货单已被撤回，请重新提交新单", 409);
       }
-      return this.getOrderDetail(String(ex.id), String(ex.hall_id), false);
+      const detail = await this.getOrderDetail(String(ex.id), String(ex.hall_id), true);
+      if (!detail) return null;
+      if (detail.status === "WITHDRAWN") {
+        throw new ReplenishmentError("ORDER_WITHDRAWN", "该补货单已被撤回，请重新提交新单", 409);
+      }
+      return detail;
     };
     const existing = await lookupIdempotent();
     if (existing) return existing;

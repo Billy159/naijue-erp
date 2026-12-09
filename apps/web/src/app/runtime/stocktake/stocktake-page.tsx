@@ -443,16 +443,23 @@ export function StocktakeDocumentPage(p: {
       setDetail(prev => prev ? { ...prev, header: { ...prev.header, number: saved.number, version: saved.version, status: saved.status } } : prev);
       markDirty(false);
       if (approveAfterSave) {
+        const approveKey = p.newRequestKey();
+        pendingTransitionRef.current = { action: 'APPROVE', id: saved.stocktakeId, version: saved.version, key: approveKey };
         try {
-          await p.client.transition('APPROVE', p.newRequestKey(), saved.stocktakeId, saved.version, p.scope.signal);
+          await p.client.transition('APPROVE', approveKey, saved.stocktakeId, saved.version, p.scope.signal);
+          pendingTransitionRef.current = null;
           p.notify(`盘点单 ${saved.number} 已审核过账`);
           markWriting(false);
           void p.navigate(`stocktake/view/${encodeURIComponent(saved.stocktakeId)}`);
           return;
         } catch (approveErr) {
+          if (approveErr instanceof HttpQueryError && approveErr.status !== null && approveErr.status >= 400 && approveErr.status < 500) {
+            pendingTransitionRef.current = null;
+          }
           try {
             const freshDraft = await p.client.readDetail(saved.stocktakeId, p.scope.signal);
             hydrateFromDetail(freshDraft);
+            if (freshDraft.header.status !== 'DRAFT') pendingTransitionRef.current = null;
           } catch {}
           markWriting(false);
           if (!p.stocktakeId) void p.navigate(`stocktake/edit/${encodeURIComponent(saved.stocktakeId)}`);

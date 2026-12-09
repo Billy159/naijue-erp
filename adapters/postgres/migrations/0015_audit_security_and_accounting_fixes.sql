@@ -88,4 +88,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS replenishment_order_scoped_request_key_idx
   )
   WHERE client_request_key IS NOT NULL;
 
+-- 4. Normalize any legacy future-shifted (+13 min) MANUAL print leases back to real claim time.
+UPDATE naijue_erp.replenishment_order
+SET print_claimed_at = print_claimed_at - interval '13 minutes'
+WHERE print_claim_source LIKE 'MANUAL:%'
+  AND print_claimed_at > now() + interval '1 minute';
+
 COMMIT;
