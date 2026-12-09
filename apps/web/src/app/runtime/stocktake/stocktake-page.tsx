@@ -214,6 +214,12 @@ export function StocktakeDocumentPage(p: {
   const [responsibleStaffId, setResponsibleStaffId] = useState(p.currentStaffId ?? '');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<readonly EditableLine[]>([]);
+  const linesRef = useRef<readonly EditableLine[]>([]);
+  const applyLines = useCallback((next: readonly EditableLine[] | ((prev: readonly EditableLine[]) => readonly EditableLine[])) => {
+    const resolved = typeof next === 'function' ? next(linesRef.current) : next;
+    linesRef.current = resolved;
+    setLines(resolved);
+  }, []);
   const [dirty, setDirty] = useState(false);
 
   const [barcodeInput, setBarcodeInput] = useState('');
@@ -245,7 +251,7 @@ export function StocktakeDocumentPage(p: {
     setBusinessDate(d.header.businessDate);
     setResponsibleStaffId(d.header.responsibleStaffId ?? '');
     setNotes(d.header.notes);
-    setLines(d.lines.map(l => ({
+    applyLines(d.lines.map(l => ({
       skuId: l.skuId, skuCode: l.skuCode, productCode: l.productCode, productName: l.productName,
       colorName: l.colorName, fitName: l.fitName, sizeName: l.sizeName,
       bookQuantity: l.bookQuantity, bookStocktakeSeq: l.bookStocktakeSeq,
@@ -284,8 +290,8 @@ export function StocktakeDocumentPage(p: {
     warehouseEpochRef.current += 1;
     setWarehouseId(nextWh);
     setProductResults([]);
-    if (lines.length > 0) {
-      setLines([]);
+    if (linesRef.current.length > 0) {
+      applyLines([]);
       p.notify('切换盘点仓库已清空原仓库明细，请重新添加本仓商品');
     }
     markDirty(true);
@@ -309,22 +315,17 @@ export function StocktakeDocumentPage(p: {
         return;
       }
       const sku = res.sku;
-      let invalidExisting = false;
-      setLines(prev => {
-        const idx = prev.findIndex(x => x.skuId === sku.skuId);
-        if (idx >= 0) {
-          const cur = parseSignedInt(prev[idx]!.countedQuantity);
-          if (cur === null || cur < 0n) {
-            invalidExisting = true;
-            return prev;
-          }
-          return prev.map((x, i) => i === idx ? { ...x, countedQuantity: String(cur + 1n) } : x);
+      const prev = linesRef.current;
+      const idx = prev.findIndex(x => x.skuId === sku.skuId);
+      if (idx >= 0) {
+        const cur = parseSignedInt(prev[idx]!.countedQuantity);
+        if (cur === null || cur < 0n) {
+          setActionError(`${sku.productCode}（${sku.colorName} ${sku.sizeName}）当前实盘数量格式无效，请先修正为非负整数后再扫码`);
+          return;
         }
-        return [...prev, { skuId: sku.skuId, skuCode: sku.skuCode, productCode: sku.productCode, productName: sku.productName, colorName: sku.colorName, fitName: sku.fitName, sizeName: sku.sizeName, bookQuantity: sku.bookQuantity, bookStocktakeSeq: sku.bookStocktakeSeq, countedQuantity: '1', notes: '' }];
-      });
-      if (invalidExisting) {
-        setActionError(`${sku.productCode}（${sku.colorName} ${sku.sizeName}）当前实盘数量格式无效，请先修正为非负整数后再扫码`);
-        return;
+        applyLines(prev.map((x, i) => i === idx ? { ...x, countedQuantity: String(cur + 1n) } : x));
+      } else {
+        applyLines([...prev, { skuId: sku.skuId, skuCode: sku.skuCode, productCode: sku.productCode, productName: sku.productName, colorName: sku.colorName, fitName: sku.fitName, sizeName: sku.sizeName, bookQuantity: sku.bookQuantity, bookStocktakeSeq: sku.bookStocktakeSeq, countedQuantity: '1', notes: '' }]);
       }
       markDirty(true);
     } catch (err) {
@@ -352,7 +353,7 @@ export function StocktakeDocumentPage(p: {
 
   const addProductSkus = (prod: StocktakeProductOption) => {
     if (formLocked) return;
-    setLines(prev => {
+    applyLines(prev => {
       const seen = new Set(prev.map(l => l.skuId));
       const added: EditableLine[] = prod.skus.filter(s => !seen.has(s.skuId)).map(s => ({
         skuId: s.skuId, skuCode: s.skuCode, productCode: prod.productCode, productName: prod.name,
@@ -381,7 +382,7 @@ export function StocktakeDocumentPage(p: {
         for (const item of res.items) map.set(item.skuId, item);
       }
       if (uncertainSaveRef.current) return;
-      setLines(prev => prev.map(l => {
+      applyLines(prev => prev.map(l => {
         const latest = map.get(l.skuId);
         return latest ? { ...l, bookQuantity: latest.bookQuantity, bookStocktakeSeq: latest.bookStocktakeSeq } : l;
       }));
@@ -632,7 +633,7 @@ export function StocktakeDocumentPage(p: {
                         value={line.countedQuantity}
                         onChange={e => {
                           const val = e.target.value;
-                          setLines(prev => prev.map((x, i) => i === idx ? { ...x, countedQuantity: val } : x));
+                          applyLines(prev => prev.map((x, i) => i === idx ? { ...x, countedQuantity: val } : x));
                           markDirty(true);
                         }}
                         style={{ width: 96, height: 30 }}
@@ -650,7 +651,7 @@ export function StocktakeDocumentPage(p: {
                         value={line.notes}
                         onChange={e => {
                           const val = e.target.value;
-                          setLines(prev => prev.map((x, i) => i === idx ? { ...x, notes: val } : x));
+                          applyLines(prev => prev.map((x, i) => i === idx ? { ...x, notes: val } : x));
                           markDirty(true);
                         }}
                         placeholder="选填"
@@ -660,7 +661,7 @@ export function StocktakeDocumentPage(p: {
                   </td>
                   {editable && (
                     <td>
-                      <button type="button" className="btn" disabled={formLocked} onClick={() => { setLines(prev => prev.filter((_, i) => i !== idx)); markDirty(true); }}>移除</button>
+                      <button type="button" className="btn" disabled={formLocked} onClick={() => { applyLines(prev => prev.filter((_, i) => i !== idx)); markDirty(true); }}>移除</button>
                     </td>
                   )}
                 </tr>
