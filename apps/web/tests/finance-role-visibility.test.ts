@@ -30,33 +30,33 @@ test("finance web shell: runtime.html exposes 4 finance routes + finance-categor
   assert.ok(salesDetail.includes("FINANCE"), "sales-detail-page.tsx must enforce FINANCE read-only");
 });
 
-test("finance UI guards: retry lock hygiene, role-gated purchase links, confirmed pagination, and 抹零-only copy", () => {
+test("finance UI guards: unified controls, retry lock hygiene, role-gated purchase/cost links, confirmed pagination, and 抹零-only copy", () => {
   const featureSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/finance/feature.tsx"), "utf8");
   const docSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/finance/finance-document-page.tsx"), "utf8");
   const reportSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/finance/finance-reports-page.tsx"), "utf8");
+  const pickerSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/finance/finance-pickers.tsx"), "utf8");
+  const cssSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/finance/finance.css"), "utf8");
   const serviceSrc = fs.readFileSync(path.join(ROOT, "packages/application/src/finance-service.ts"), "utf8");
 
   assert.ok(featureSrc.includes("canViewPurchase: hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE')"), "feature.tsx must derive canViewPurchase from multi-role ADMIN/WAREHOUSE capability");
   assert.ok(reportSrc.includes("canViewPurchase && canOpen && entry.sourceKind === 'PURCHASE'"), "PURCHASE drill-down link must be gated by canViewPurchase");
-
-  const transferIdx = docSrc.indexOf("fin-transfer-strip");
-  const filtersIdx = docSrc.indexOf("fin-filters", transferIdx);
-  assert.ok(transferIdx > 0 && filtersIdx > transferIdx, "transfer strip section must exist");
-  const transferBlock = docSrc.slice(transferIdx, filtersIdx);
-  assert.ok(!transferBlock.includes("<fieldset"), "Transfer retry button must not be wrapped inside a disabled fieldset");
-  assert.ok(transferBlock.includes("{uncertainTransfer ? '重试保存' : '保存'}"), "Transfer primary button must support retry on uncertainTransfer");
+  assert.ok(reportSrc.includes("{canViewPurchase && (") && reportSrc.includes("补录进价"), "Missing-cost product edit link must be gated by canViewPurchase");
+  assert.ok(!pickerSrc.includes("FinanceAccountPair"), "Legacy split FinanceAccountPair must remain removed");
+  assert.ok(cssSrc.includes("position: sticky;") && cssSrc.includes("top: 0;"), "Finance workbench table headers must remain sticky");
 
   const editorStart = docSrc.indexOf("const editorLocked = saving || uncertainAction !== null;");
   const editorEnd = docSrc.indexOf("</fieldset>", editorStart);
-  assert.ok(editorStart > 0 && editorEnd > editorStart, "Editor must define editorLocked and fieldset");
+  assert.ok(editorStart > 0 && editorEnd > editorStart, "Drawer editor must define editorLocked and fieldset");
   const editorBody = docSrc.slice(editorStart, editorEnd);
-  for (const tag of ["<FinanceDateInput", "<FinanceSingleSelect", "<FinanceAccountPair"]) {
+  for (const tag of ["<FinanceDateInput", "<FinanceSearchSelect", "<FinanceAmountInput"]) {
     const matches = editorBody.match(new RegExp(`${tag}[\\s\\S]*?\\/>`, "g")) ?? [];
-    assert.ok(matches.length > 0, `Expected ${tag} inside editor`);
+    assert.ok(matches.length > 0, `Expected ${tag} inside drawer editor`);
     for (const m of matches) {
-      assert.ok(m.includes("disabled={editorLocked"), `Editor picker must pass disabled={editorLocked}: ${m}`);
+      assert.ok(m.includes("disabled={editorLocked"), `Drawer picker must pass disabled={editorLocked}: ${m}`);
     }
   }
+  assert.ok(docSrc.includes("uncertainAction === 'SAVE_AND_APPROVE' ? '重试保存' : '保存'"), "Drawer primary button must support retry on uncertainAction");
+  assert.ok(docSrc.includes("+ 支出") && docSrc.includes("+ 收入") && docSrc.includes("+ 转账"), "Bookkeeping header must keep all 3 create buttons permanently visible");
 
   assert.ok(reportSrc.includes("const displayedPage = statement?.page ?? 1"), "Statement pagination must derive from confirmed statement response");
   assert.ok(reportSrc.includes("const displayedPage = ledger?.page ?? 1"), "Account ledger pagination must derive from confirmed ledger response");
@@ -65,9 +65,11 @@ test("finance UI guards: retry lock hygiene, role-gated purchase links, confirme
   assert.ok(reportSrc.includes("selectedPartyRef.current"), "Statement reload after debt mutation must read latest selectedPartyRef to prevent cross-party overwrite");
   assert.ok(reportSrc.includes("stmtReqSeqRef.current === stmtSeqAtCommit"), "Debt save/delete refresh must not overwrite newer user statement queries");
   assert.ok(reportSrc.includes("formatExactMoney(discMinor)") && reportSrc.includes("formatExactMoney(discTotal)"), "Statement 抹零 badges and totals must preserve sign in exact minor units");
+  assert.ok(reportSrc.includes("本笔增减") && reportSrc.includes("const changeMinor = isSup ? -toMinorBig(entry.netDelta) : toMinorBig(entry.netDelta)"), "Statement must display exact 本笔增减 column");
   assert.ok(reportSrc.includes("selectedAccountIdRef.current === accId"), "Account ledger reload must guard against stale account switch");
+  assert.ok(reportSrc.includes("隐藏已结清") && !reportSrc.includes("未录支出") && !reportSrc.includes("总部公摊"), "Reports must use 隐藏已结清, drop 未录支出, and rename 总部公摊 -> 总部公共");
 
-  for (const [label, src] of [["finance-document-page.tsx", docSrc], ["finance-reports-page.tsx", reportSrc], ["finance-service.ts", serviceSrc]] as const) {
+  for (const [label, src] of [["finance-document-page.tsx", docSrc], ["finance-reports-page.tsx", reportSrc], ["finance-pickers.tsx", pickerSrc], ["finance-service.ts", serviceSrc]] as const) {
     assert.ok(!src.includes("折让"), `${label} must use 抹零 only (never 折让)`);
   }
 

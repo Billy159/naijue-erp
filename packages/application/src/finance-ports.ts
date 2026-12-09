@@ -163,6 +163,7 @@ export interface FinanceDocumentListQuery {
   readonly accountId: string | null;
   readonly scopeKind: FinanceScopeKind | null;
   readonly hallId: string | null;
+  readonly adjustSign?: "ALL" | "PAYABLE" | "RECEIVABLE";
   readonly search: string;
   readonly page: number;
   readonly pageSize: 0 | 20 | 50 | 100;
@@ -299,6 +300,7 @@ export interface PartyReconciliationReport {
     readonly totalSupplierReceivable?: string;
     readonly totalCustomerReceivable: string;
     readonly totalCustomerPayable?: string;
+    readonly totalPartyCount?: number;
     readonly activePartyCount: number;
     readonly debtAdjustCount: number;
   };
@@ -472,6 +474,19 @@ export interface ProfitReportDrillItem {
   readonly purpose: string | null;
 }
 
+export interface ProfitMissingCostItem {
+  readonly salesId: string;
+  readonly number: string;
+  readonly businessDate: string;
+  readonly productId: string | null;
+  readonly productCode: string;
+  readonly productName: string;
+  readonly colorName: string;
+  readonly sizeName: string;
+  readonly quantity: number;
+  readonly dealPrice: string;
+}
+
 export interface ProfitReport {
   readonly rows: readonly ProfitReportRow[];
   readonly otherIncomeTotal: string;
@@ -497,6 +512,13 @@ export interface ProfitReport {
       readonly otherExpense: string;
     };
     readonly items: readonly ProfitReportDrillItem[];
+    readonly truncated: boolean;
+  } | null;
+  readonly missingCostDrilldown?: {
+    readonly unitKey: string;
+    readonly unitName: string;
+    readonly totalCount: number;
+    readonly items: readonly ProfitMissingCostItem[];
     readonly truncated: boolean;
   } | null;
 }

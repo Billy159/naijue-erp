@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FinanceCategoryRecord } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinanceCategoryKind, FinanceStatGroup } from '../../../../../../packages/domain/src/finance.ts';
 import { FinanceHttpError, STAT_GROUP_LABELS, STAT_GROUP_OPTIONS, type FinanceHttpClient } from '../../../finance/client.ts';
-import { FinanceSingleSelect, type FinanceSelectOption } from './finance-pickers.tsx';
+import { FinanceSearchSelect, type FinanceSelectOption } from './finance-pickers.tsx';
 
 export function FinanceCategoriesSettingsPage(props: {
   readonly client: FinanceHttpClient; readonly newRequestKey: () => string;
@@ -106,7 +106,7 @@ export function FinanceCategoriesSettingsPage(props: {
         </div>
       </div>
       <div className="fin-filters">
-        {tab === 'EXPENSE' && <FinanceSingleSelect options={groupOptions} value={groupFilter} onChange={setGroupFilter} allLabel="全部利润表大类" searchable={false} width={168} popupMinWidth={200} ariaLabel="利润表大类" />}
+        {tab === 'EXPENSE' && <FinanceSearchSelect options={groupOptions} value={groupFilter} onChange={setGroupFilter} allLabel="全部利润表大类" searchable={false} width={168} popupMinWidth={200} ariaLabel="利润表大类" />}
         <input className="fin-input fin-search-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="输入项目编码、名称或说明搜索…" aria-label="搜索收支项目" />
         {totalDisabledForTab > 0 && <label className="fin-check-label"><input type="checkbox" checked={showDisabled} onChange={e => setShowDisabled(e.target.checked)} />显示已停用的历史旧项（{totalDisabledForTab}）</label>}
         {(groupFilter || search || showDisabled) && <div className="fin-filter-actions"><button type="button" className="btn" onClick={() => { setGroupFilter(''); setSearch(''); setShowDisabled(false); }}>重置</button></div>}

@@ -187,8 +187,8 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
   } else if (docKind === "EXPENSE") {
     requireDomain((partyKind === null) === (partyId === null), "INVALID_FINANCE_INPUT", "往来单位信息不完整");
     requireDomain(adjustDirection === null && fromAccountId === null && toAccountId === null, "INVALID_FINANCE_INPUT", "日常费用不需要转账账户或欠款方向");
-    requireDomain(scopeKind !== null, "INVALID_FINANCE_INPUT", "请选择费用归属（营业厅、多立方总仓或总部公摊）");
-    requireDomain(scopeKind === "HALL" ? hallId !== null : hallId === null, "INVALID_FINANCE_INPUT", scopeKind === "HALL" ? "请选择归属营业厅" : "总仓或总部公摊费用不能再指定营业厅");
+    requireDomain(scopeKind !== null, "INVALID_FINANCE_INPUT", "请选择费用归属（营业厅或总部公共）");
+    requireDomain(scopeKind === "HALL" ? hallId !== null : hallId === null, "INVALID_FINANCE_INPUT", scopeKind === "HALL" ? "请选择归属营业厅" : "总部公共费用不能再指定营业厅");
     requireDomain(discountMinor === 0n, "INVALID_FINANCE_INPUT", "日常费用不设置抹零金额");
     requireDomain(lines.length >= 1, "INVALID_FINANCE_INPUT", "请至少添加一行费用明细");
     requireDomain(lineSum === totalMinor, "INVALID_FINANCE_INPUT", "费用明细合计必须等于单据总金额");
@@ -315,6 +315,7 @@ export function parseFinanceDocumentListQuery(input: unknown): FinanceDocumentLi
     accountId: optUuid(r.accountId, "资金账户"),
     scopeKind: optEnum<FinanceScopeKind>(r.scopeKind, FINANCE_SCOPE_KINDS, "费用归属"),
     hallId: optUuid(r.hallId, "营业厅"),
+    adjustSign: r.adjustSign === undefined || r.adjustSign === "ALL" ? "ALL" : checkEnum(r.adjustSign, ["PAYABLE", "RECEIVABLE"] as const, "欠款方向"),
     search: typeof r.search === "string" ? r.search.trim().slice(0, 200) : "",
     page,
     pageSize,
@@ -407,10 +408,12 @@ export function parseProfitReportQuery(input: unknown): ProfitReportQuery {
   let drillUnitKey: string | null = null;
   if (typeof r.drillUnitKey === "string" && r.drillUnitKey.trim().length > 0) {
     const rawKey = r.drillUnitKey.trim();
-    if (rawKey === "WAREHOUSE" || rawKey === "HQ" || rawKey === "OTHER_INCOME") {
+    if (rawKey === "WAREHOUSE" || rawKey === "HQ" || rawKey === "OTHER_INCOME" || rawKey === "MISSING_COST:HQ") {
       drillUnitKey = rawKey;
     } else if (rawKey.startsWith("HALL:")) {
       drillUnitKey = `HALL:${reqUuid(rawKey.slice(5), "营业厅")}`;
+    } else if (rawKey.startsWith("MISSING_COST:HALL:")) {
+      drillUnitKey = `MISSING_COST:HALL:${reqUuid(rawKey.slice(18), "营业厅")}`;
     } else {
       bad("穿透单元标识无效");
     }
