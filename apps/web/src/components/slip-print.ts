@@ -93,7 +93,7 @@ const FIXED_SIZE_SLOTS = 11;
 export const SLIP_PRINTABLE_WIDTH_MM = 180;
 export function slipColumnWidths(showPrice: boolean): readonly number[] {
   const sizes = Array<number>(FIXED_SIZE_SLOTS).fill(showPrice ? 7.0 : 9.6);
-  return showPrice ? [4.5, 19.5, 25.0, 20.0, ...sizes, 8.0, 12.5, 13.5] : [5, 18, 23.5, 17.5, ...sizes, 10.4];
+  return showPrice ? [4.5, 20.0, 24.5, 20.0, ...sizes, 8.0, 12.5, 13.5] : [5, 18, 23.5, 17.5, ...sizes, 10.4];
 }
 export function slipBodyFontPt(slip: SlipPrintDocument, page: SlipRenderedPage): number {
   return slip.kind === 'transfer' && page.entries.length >= 16 ? 8.5 : 9;

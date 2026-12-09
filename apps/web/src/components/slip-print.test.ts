@@ -54,7 +54,7 @@ test('sales and transfer share 241×140mm paper, a 180mm print area and centered
   assert.match(fallback, /\.paper\{padding:11\.5mm 44mm 5\.5mm 17mm\}/);
   assert.doesNotMatch(fallback, /制单人|审核人|打印人|签收人|旧审核签名/);
   for (const [doc, hideSalesPrice, labels, widths] of [
-    [salesDoc, false, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [4.5, 19.5, 25, 20, ...Array(11).fill(7), 8, 12.5, 13.5]],
+    [salesDoc, false, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [4.5, 20, 24.5, 20, ...Array(11).fill(7), 8, 12.5, 13.5]],
     [salesDoc, true, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [5, 18, 23.5, 17.5, ...Array(11).fill(9.6), 10.4]],
     [transferDoc, false, ['单据日期', '单据编号', '备注', '调出仓库', '调入仓库', '负责人'], [5, 18, 23.5, 17.5, ...Array(11).fill(9.6), 10.4]],
   ] as const) {
