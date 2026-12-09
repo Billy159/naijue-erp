@@ -6,6 +6,7 @@ import { createFinanceHttpClient } from '../../../finance/client.ts';
 import './finance.css';
 
 export type BookkeepingTab = 'expenses' | 'receipts' | 'transfers';
+export type FinanceWriteState = 'idle' | 'in-flight' | 'uncertain';
 
 function parseBookkeepingRoute(route: string): {
   readonly tab: BookkeepingTab;
@@ -38,7 +39,8 @@ export function createFinanceFeature(options: ReadyPageOptions, navigate: Naviga
   const access = (kind: 'unauthenticated' | 'forbidden') => session.onAccessFailure({ kind });
   const notify = options.notify ?? (() => {});
   const pendingWriteKeys = new Map<string, string>();
-  let unresolvedWrite = false;
+  let writeState: FinanceWriteState = 'idle';
+  let discardUncertain: (() => void) | null = null;
 
   const prepare = (route: string): Promise<unknown> => {
     if (route === 'settings/finance-categories') return import('./finance-categories-page.tsx');
@@ -58,7 +60,7 @@ export function createFinanceFeature(options: ReadyPageOptions, navigate: Naviga
     }
 
     let root: Root | null = null;
-    const dispose = () => { root?.unmount(); root = null; };
+    const dispose = () => { writeState = 'idle'; discardUncertain = null; root?.unmount(); root = null; };
     const workbook = (rows: readonly (readonly string[])[], title: string, signal?: AbortSignal) =>
       options.inventory.createWorkbook((async function* () { for (const row of rows) yield row; })(), title, signal ?? new AbortController().signal);
 
@@ -76,13 +78,24 @@ export function createFinanceFeature(options: ReadyPageOptions, navigate: Naviga
           createWorkbook={workbook}
           newRequestKey={options.newRequestKey}
           pendingWriteKeys={pendingWriteKeys}
-          onUnresolvedWriteChange={busy => { unresolvedWrite = busy; }}
+          onWriteStateChange={nextState => { writeState = nextState; }}
+          onDiscardUncertainChange={handler => { discardUncertain = handler; }}
           onAccessFailure={access}
           onNavigate={next => void navigate(next)}
           notify={notify}
         />,
       );
-      return { dispose, canLeave: () => !unresolvedWrite };
+      return {
+        dispose,
+        canLeave: () => writeState === 'idle',
+        canDiscard: () => writeState === 'uncertain',
+        discard: () => {
+          if (writeState !== 'uncertain') return false;
+          discardUncertain?.();
+          writeState = 'idle';
+          return true;
+        },
+      };
     }
 
     if (route === 'finance/profit' || route === 'finance/reconciliation' || route === 'finance/accounts') {
@@ -125,9 +138,10 @@ export function createFinanceFeature(options: ReadyPageOptions, navigate: Naviga
   return {
     prepare,
     mount,
-    hasUnresolvedWrite: () => unresolvedWrite,
+    hasUnresolvedWrite: () => writeState === 'in-flight',
     dispose() {
-      unresolvedWrite = false;
+      writeState = 'idle';
+      discardUncertain = null;
       pendingWriteKeys.clear();
     },
   };

@@ -606,3 +606,81 @@ test("finance query reader: profit report excludes non-operating expenses and re
     );
   }
 });
+
+test("PostgresFinanceStore: recovers automatically when finance_document_number_seq collides with imported historical numbers", async () => {
+  const executedSqls: string[] = [];
+  let seq = 0;
+  let insertAttempts = 0;
+
+  const mockPool: PgPool = {
+    async query() { return { rows: [] }; },
+    async connect() {
+      return {
+        async query(sql: string) {
+          executedSqls.push(sql);
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "王桂芝", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.finance_operation")) return { rows: [] };
+          if (sql.includes("FROM naijue_erp.payment_account")) {
+            return { rows: [{ id: ID_ACC_A, enabled: true }, { id: ID_ACC_B, enabled: true }] };
+          }
+          if (sql.includes("nextval('naijue_erp.finance_document_number_seq')")) {
+            seq += 1;
+            return { rows: [{ seq: String(seq) }] };
+          }
+          if (sql.includes("SELECT setval(")) {
+            seq = 242;
+            return { rows: [{ setval: "242" }] };
+          }
+          if (sql.includes("INSERT INTO naijue_erp.finance_document (")) {
+            insertAttempts += 1;
+            if (insertAttempts === 1) {
+              const dupErr = Object.assign(new Error('duplicate key value violates unique constraint "finance_document_number_key"'), {
+                code: "23505",
+                constraint: "finance_document_number_key",
+              });
+              throw dupErr;
+            }
+            return { rows: [] };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const store = new PostgresFinanceStore(mockPool);
+  const res = await store.executeDocumentCommand(
+    { accountId: ID_ACTOR, hallId: null },
+    {
+      action: "SAVE_AND_APPROVE",
+      requestKey: "rk-transfer-seq-recovery",
+      id: null,
+      expectedVersion: null,
+      values: {
+        docKind: "ACCOUNT_TRANSFER",
+        businessDate: "2026-12-09",
+        partyKind: null,
+        partyId: null,
+        adjustDirection: null,
+        scopeKind: null,
+        hallId: null,
+        fromAccountId: ID_ACC_A,
+        toAccountId: ID_ACC_B,
+        totalAmount: "2464.11",
+        discountAmount: "0.00",
+        note: null,
+        lines: [],
+        settlements: [],
+      },
+    },
+    "2026-12-09T05:49:25.000Z",
+  );
+
+  assert.equal(insertAttempts, 2, "Must retry insert after advancing sequence past historical collision");
+  assert.equal(res.number, "ZZ-2026-12-0243", "Recovered transfer must use sequence number after max historical tail");
+  assert.ok(executedSqls.some(s => s.includes("ROLLBACK TO SAVEPOINT finance_doc_insert_num")), "Must rollback savepoint before advancing sequence");
+  assert.ok(executedSqls.some(s => s.includes("SELECT setval(")), "Must advance finance_document_number_seq on collision");
+});

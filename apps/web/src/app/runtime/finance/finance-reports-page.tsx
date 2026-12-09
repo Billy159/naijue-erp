@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FinanceDocumentListItem, FinanceReferencesResult, FundAccountLedgerReport, FundAccountSalesDayItem, FundAccountSummaryReport, PartyReconciliationReport, PartyStatementEntry, PartyStatementReport, ProfitReport } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinanceAdjustDirection, FinancePartyKind, FundAccountGroup } from '../../../../../../packages/domain/src/finance.ts';
-import { ACCOUNT_GROUP_LABELS, ADJUST_DIRECTION_LABELS, FinanceHttpError, PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, todayIso, type FinanceHttpClient } from '../../../finance/client.ts';
+import { ACCOUNT_GROUP_LABELS, ADJUST_DIRECTION_LABELS, FinanceHttpError, PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, isDefiniteFinanceWriteFailure, todayIso, type FinanceHttpClient } from '../../../finance/client.ts';
 import { Pagination } from '../common/ui/pagination.tsx';
 import { FinanceDateInput, FinanceSingleSelect, buildAccountOptions, type FinanceSelectOption } from './finance-pickers.tsx';
 
@@ -396,8 +396,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       }
       if (debtListOpen) await loadDebtList();
     } catch (err) {
-      const isClientReject = err instanceof FinanceHttpError && err.code !== 'IDEMPOTENCY_CONFLICT' && ['invalid', 'conflict', 'not-found', 'unauthenticated', 'forbidden'].includes(err.kind);
-      if (isClientReject) { clearPendingDebtKey(debtSlot); activeDebtSlotRef.current = null; setUncertainDebt(false); } else setUncertainDebt(true);
+      if (isDefiniteFinanceWriteFailure(err)) { clearPendingDebtKey(debtSlot); activeDebtSlotRef.current = null; setUncertainDebt(false); } else setUncertainDebt(true);
       handleErr(err);
     } finally { setDebtBusy(false); }
   };
