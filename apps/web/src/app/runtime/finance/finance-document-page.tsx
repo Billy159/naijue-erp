@@ -256,7 +256,8 @@ export function FinanceBookkeepingPage(props: {
         preservedLineCats = parsedLines.map(l => l.categoryId).filter(Boolean);
       }
       const parsedSettlements: Array<{ paymentAccountId: string; paymentMethodId: string | null; minor: bigint }> = [];
-      if (!editor.unpaidCredit) {
+      const effectiveUnpaid = editor.unpaidCredit && editor.settlements.every(s => !s.paymentAccountId && !s.amount.trim());
+      if (!effectiveUnpaid) {
         const lineSumMinor = parsedLines.reduce((acc, item) => acc + item.minor, 0n);
         for (let i = 0; i < editor.settlements.length; i++) {
           const s = editor.settlements[i]!;
@@ -276,7 +277,7 @@ export function FinanceBookkeepingPage(props: {
       let partyKind: FinancePartyKind | null = null, partyId: string | null = null;
       if (editor.partyKey.includes(':')) { const [pk, pid] = editor.partyKey.split(':'); partyKind = pk as FinancePartyKind; partyId = pid ?? null; }
       if ((editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT') && (!partyKind || !partyId)) { setDrawerErr(editor.docKind === 'PAYMENT' ? '请选择供应商或往来单位' : '请选择付款客户或往来单位'); return; }
-      if (editor.docKind === 'EXPENSE' && editor.unpaidCredit && (!partyKind || !partyId)) { setDrawerErr('挂账费用单必须选择往来单位'); return; }
+      if (editor.docKind === 'EXPENSE' && effectiveUnpaid && (!partyKind || !partyId)) { setDrawerErr('挂账费用单必须选择往来单位'); return; }
       let scopeKind: FinanceScopeKind | null = null, hallId: string | null = null;
       if (editor.docKind === 'EXPENSE') {
         if (editor.scopeMode === 'HALL') { if (!editor.hallId) { setDrawerErr('请选择归属门店'); return; } scopeKind = 'HALL'; hallId = editor.hallId; }
@@ -288,7 +289,7 @@ export function FinanceBookkeepingPage(props: {
         if (discMinor === null || discMinor < 0n) { setDrawerErr('抹零金额格式无效（需为非负且最多保留两位小数）'); return; }
         discountVal = formatMinorDecimal(discMinor);
       }
-      const keepExpenseParty = editor.docKind === 'EXPENSE' && (editor.unpaidCredit || !!editor.partyKey);
+      const keepExpenseParty = editor.docKind === 'EXPENSE' && (effectiveUnpaid || !!editor.partyKey);
       values = {
         docKind: editor.docKind, businessDate: editor.businessDate,
         partyKind: (editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT' || keepExpenseParty) ? partyKind : null,
@@ -447,7 +448,7 @@ export function FinanceBookkeepingPage(props: {
     const addAccountSplit = () => setEditor(prev => {
       if (!prev) return prev;
       const lm = isLineDoc ? sumMinorDrafts(prev.lines) : 0n;
-      const base = prev.settlements.length === 1 && isLineDoc && !prev.settlements[0]!.amount.trim() && lm !== 0n
+      const base = prev.settlements.length === 1 && isLineDoc && !prev.isPartialCredit && !prev.settlements[0]!.amount.trim() && lm !== 0n
         ? [{ ...prev.settlements[0]!, amount: formatMinorDecimal(lm) }] : prev.settlements;
       return { ...prev, settlements: [...base, { key: nextKey(), paymentAccountId: '', amount: '' }] };
     });
