@@ -165,20 +165,19 @@ function buildOrderedSlipSizeGroups(
   };
   const resolved: ResolvedSlipSizeGroup[] = [];
   for (const [key, info] of lineGroups) {
-    const activeSizes = [...info.sizes.keys()].filter(s => info.sizes.get(s));
-    const usedSizes = activeSizes.length ? activeSizes : [...info.sizes.keys()];
+    const allGroupSizes = [...info.sizes.keys()];
     if (info.catalogGroupId && catalogById.has(info.catalogGroupId)) {
       const cg = catalogById.get(info.catalogGroupId)!;
       const orderedMembers = [...cg.members].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)).map(m => m.name);
       const uniqueSizes: string[] = [];
       const seen = new Set<string>();
       for (const s of orderedMembers) { if (!seen.has(s)) { seen.add(s); uniqueSizes.push(s); } }
-      for (const s of info.sizes.keys()) { if (!seen.has(s)) { seen.add(s); uniqueSizes.push(s); } }
+      for (const s of allGroupSizes) { if (!seen.has(s)) { seen.add(s); uniqueSizes.push(s); } }
       resolved.push({ key, code: cg.code, label: cleanInline(cg.name), sizes: uniqueSizes, fallbackRank: 50 });
     } else {
       const family = key.replace(/^fallback:/, '') as ReturnType<typeof classifySize>;
       const meta = fallbackMeta[family] ?? fallbackMeta.other;
-      const ordered = family === 'other' ? usedSizes : [...usedSizes].sort(compareSizes);
+      const ordered = family === 'other' ? allGroupSizes : [...allGroupSizes].sort(compareSizes);
       resolved.push({ key, code: meta.code, label: meta.label, sizes: ordered, fallbackRank: meta.rank });
     }
   }
