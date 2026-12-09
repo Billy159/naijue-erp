@@ -174,7 +174,7 @@ function buildOrderedSlipSizeGroups(
       const seen = new Set<string>();
       for (const s of orderedMembers) { if (!seen.has(s)) { seen.add(s); uniqueSizes.push(s); } }
       for (const s of info.sizes.keys()) { if (!seen.has(s)) { seen.add(s); uniqueSizes.push(s); } }
-      resolved.push({ key, code: cg.code, label: cleanInline(cg.name), sizes: uniqueSizes, fallbackRank: 50 });
+      resolved.push({ key, code: cg.code, label: cleanInline(cg.name).slice(0, 24), sizes: uniqueSizes, fallbackRank: 50 });
     } else {
       const family = key.replace(/^fallback:/, '') as ReturnType<typeof classifySize>;
       const meta = fallbackMeta[family] ?? fallbackMeta.other;
@@ -331,7 +331,7 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
         const counts = slice.map(member => row.quantities.get(row.skus.get(member.sizeId)?.skuId ?? '') ?? 0n);
         const colorLabel = `${cleanInline(row.current.colorName)}/${cleanInline(fitLabelOf(row.current.fitName))}${notesFor(rawSizeLabels, counts.map(Boolean))}`;
         rows.push({
-          groupKey: sharedBand ? 'all' : `${group.sizeGroupId}:${start}`, groupLabel: cleanInline(group.name), sizes: band.sizes,
+          groupKey: sharedBand ? 'all' : `${group.sizeGroupId}:${start}`, groupLabel: cleanInline(group.name).slice(0, 24), sizes: band.sizes,
           productName: cleanInline(row.current.productName), productCode: cleanInline(row.current.productCode), colorLabel, quantities: band.quantities(counts.map(qty => qty ? qty.toString() : '')),
           rowQuantity: counts.reduce((sum, qty) => sum + qty, 0n).toString(), unitPrice: null, rowAmount: null, rowAmountMinor: null,
         });
