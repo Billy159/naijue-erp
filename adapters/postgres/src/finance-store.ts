@@ -193,7 +193,7 @@ async function validateDocumentReferences(
     const catIds = [...new Set(values.lines.map(l => l.categoryId))];
     const expectedKind = values.docKind === "EXPENSE" ? "EXPENSE" : "INCOME";
     const rows = (await query(
-      `SELECT id, kind, enabled, is_leaf FROM naijue_erp.finance_category WHERE id = ANY($1::uuid[])`,
+      `SELECT id, kind, enabled, is_leaf FROM naijue_erp.finance_category WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR SHARE`,
       [catIds],
     )).rows;
     requireDomain(
