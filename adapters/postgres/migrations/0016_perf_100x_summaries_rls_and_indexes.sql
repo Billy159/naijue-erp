@@ -119,6 +119,11 @@ BEGIN
     RETURN;
   END IF;
 
+  -- Acquire ROW EXCLUSIVE on party_balance_summary BEFORE reading source tables so we block
+  -- until any concurrent import_batch publication (holding SHARE ROW EXCLUSIVE) commits,
+  -- while remaining fully compatible with concurrent ordinary postings.
+  LOCK TABLE naijue_erp.party_balance_summary IN ROW EXCLUSIVE MODE;
+
   -- Serialize concurrent postings for the same party BEFORE reading movements
   -- so READ COMMITTED snapshots always observe previously committed rows.
   PERFORM pg_advisory_xact_lock(
@@ -269,10 +274,35 @@ END;
 $$;
 ALTER FUNCTION naijue_erp.trg_sync_party_balance_opening() OWNER TO erp35_owner_20261110_r3;
 
+CREATE OR REPLACE FUNCTION naijue_erp.is_import_batch_published(p_batch_id uuid) RETURNS boolean
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
+AS $$
+  SELECT p_batch_id IS NULL OR EXISTS (
+    SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = p_batch_id AND ib.status = 'IMPORTED'
+  );
+$$;
+ALTER FUNCTION naijue_erp.is_import_batch_published(uuid) OWNER TO erp35_owner_20261110_r3;
+
 CREATE OR REPLACE FUNCTION naijue_erp.trg_sync_party_balance_purchase() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
 AS $$
 BEGIN
+  IF TG_TABLE_NAME = 'purchase_header' THEN
+    IF TG_OP = 'DELETE' THEN
+      IF naijue_erp.is_import_batch_published(OLD.import_batch_id) THEN
+        PERFORM naijue_erp.recompute_party_balance_summary('SUPPLIER', OLD.supplier_id);
+      END IF;
+    ELSIF TG_OP = 'INSERT' THEN
+      IF naijue_erp.is_import_batch_published(NEW.import_batch_id) THEN
+        PERFORM naijue_erp.recompute_party_balance_summary('SUPPLIER', NEW.supplier_id);
+      END IF;
+    ELSE
+      IF naijue_erp.is_import_batch_published(OLD.import_batch_id) OR naijue_erp.is_import_batch_published(NEW.import_batch_id) THEN
+        PERFORM naijue_erp.recompute_party_balance_pair('SUPPLIER', OLD.supplier_id, 'SUPPLIER', NEW.supplier_id);
+      END IF;
+    END IF;
+    RETURN NULL;
+  END IF;
   IF TG_OP = 'DELETE' THEN
     PERFORM naijue_erp.recompute_party_balance_summary('SUPPLIER', OLD.supplier_id);
   ELSIF TG_OP = 'INSERT' THEN
@@ -290,15 +320,16 @@ CREATE OR REPLACE FUNCTION naijue_erp.trg_sync_party_balance_sales_header() RETU
 AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN
-    IF OLD.status = 'APPROVED' THEN
+    IF OLD.status = 'APPROVED' AND naijue_erp.is_import_batch_published(OLD.import_batch_id) THEN
       PERFORM naijue_erp.recompute_party_balance_summary('CUSTOMER', OLD.customer_id);
     END IF;
   ELSIF TG_OP = 'INSERT' THEN
-    IF NEW.status = 'APPROVED' THEN
+    IF NEW.status = 'APPROVED' AND naijue_erp.is_import_batch_published(NEW.import_batch_id) THEN
       PERFORM naijue_erp.recompute_party_balance_summary('CUSTOMER', NEW.customer_id);
     END IF;
   ELSE
-    IF OLD.status = 'APPROVED' OR NEW.status = 'APPROVED' THEN
+    IF (OLD.status = 'APPROVED' AND naijue_erp.is_import_batch_published(OLD.import_batch_id))
+      OR (NEW.status = 'APPROVED' AND naijue_erp.is_import_batch_published(NEW.import_batch_id)) THEN
       PERFORM naijue_erp.recompute_party_balance_pair('CUSTOMER', OLD.customer_id, 'CUSTOMER', NEW.customer_id);
     END IF;
   END IF;
@@ -317,7 +348,7 @@ BEGIN
     SELECT DISTINCT sh.customer_id
     FROM new_rows nr
     JOIN naijue_erp.sales_header sh ON sh.id = nr.sales_id
-    WHERE sh.status = 'APPROVED'
+    WHERE sh.status = 'APPROVED' AND naijue_erp.is_import_batch_published(sh.import_batch_id)
     ORDER BY sh.customer_id
   LOOP
     PERFORM naijue_erp.recompute_party_balance_summary('CUSTOMER', v_cid);
@@ -337,7 +368,7 @@ BEGIN
     SELECT DISTINCT sh.customer_id
     FROM (SELECT sales_id FROM old_rows UNION SELECT sales_id FROM new_rows) s
     JOIN naijue_erp.sales_header sh ON sh.id = s.sales_id
-    WHERE sh.status = 'APPROVED'
+    WHERE sh.status = 'APPROVED' AND naijue_erp.is_import_batch_published(sh.import_batch_id)
     ORDER BY sh.customer_id
   LOOP
     PERFORM naijue_erp.recompute_party_balance_summary('CUSTOMER', v_cid);
@@ -357,7 +388,7 @@ BEGIN
     SELECT DISTINCT sh.customer_id
     FROM old_rows orw
     JOIN naijue_erp.sales_header sh ON sh.id = orw.sales_id
-    WHERE sh.status = 'APPROVED'
+    WHERE sh.status = 'APPROVED' AND naijue_erp.is_import_batch_published(sh.import_batch_id)
     ORDER BY sh.customer_id
   LOOP
     PERFORM naijue_erp.recompute_party_balance_summary('CUSTOMER', v_cid);
@@ -673,6 +704,8 @@ BEGIN
     RETURN;
   END IF;
 
+  LOCK TABLE naijue_erp.customer_product_last_deal IN ROW EXCLUSIVE MODE;
+
   PERFORM pg_advisory_xact_lock(
     hashtextextended('naijue:last-deal:' || p_customer_id::text || ':' || p_product_id::text, 0)
   );
@@ -715,7 +748,7 @@ DECLARE
   v_pid uuid;
 BEGIN
   IF TG_OP = 'DELETE' THEN
-    IF OLD.status = 'APPROVED' THEN
+    IF OLD.status = 'APPROVED' AND naijue_erp.is_import_batch_published(OLD.import_batch_id) THEN
       FOR v_pid IN
         SELECT DISTINCT product_id FROM naijue_erp.customer_product_last_deal WHERE sales_id = OLD.id
         UNION
@@ -725,7 +758,7 @@ BEGIN
       END LOOP;
     END IF;
   ELSIF TG_OP = 'INSERT' THEN
-    IF NEW.status = 'APPROVED' THEN
+    IF NEW.status = 'APPROVED' AND naijue_erp.is_import_batch_published(NEW.import_batch_id) THEN
       FOR v_pid IN
         SELECT DISTINCT ls.product_id FROM naijue_erp.sales_line l JOIN naijue_erp.sku ls ON ls.id = l.sku_id WHERE l.sales_id = NEW.id
       LOOP
@@ -733,7 +766,8 @@ BEGIN
       END LOOP;
     END IF;
   ELSE
-    IF OLD.status = 'APPROVED' OR NEW.status = 'APPROVED' THEN
+    IF (OLD.status = 'APPROVED' AND naijue_erp.is_import_batch_published(OLD.import_batch_id))
+      OR (NEW.status = 'APPROVED' AND naijue_erp.is_import_batch_published(NEW.import_batch_id)) THEN
       FOR v_pid IN
         SELECT DISTINCT ls.product_id FROM naijue_erp.sales_line l JOIN naijue_erp.sku ls ON ls.id = l.sku_id WHERE l.sales_id = NEW.id ORDER BY ls.product_id
       LOOP
@@ -765,7 +799,7 @@ BEGIN
     FROM new_rows nr
     JOIN naijue_erp.sales_header sh ON sh.id = nr.sales_id
     JOIN naijue_erp.sku ls ON ls.id = nr.sku_id
-    WHERE sh.status = 'APPROVED'
+    WHERE sh.status = 'APPROVED' AND naijue_erp.is_import_batch_published(sh.import_batch_id)
     ORDER BY sh.customer_id, ls.product_id
   LOOP
     PERFORM naijue_erp.recompute_customer_product_last_deal(rec.customer_id, rec.product_id);
@@ -786,7 +820,7 @@ BEGIN
     FROM (SELECT sales_id, sku_id FROM old_rows UNION SELECT sales_id, sku_id FROM new_rows) r
     JOIN naijue_erp.sales_header sh ON sh.id = r.sales_id
     JOIN naijue_erp.sku ls ON ls.id = r.sku_id
-    WHERE sh.status = 'APPROVED'
+    WHERE sh.status = 'APPROVED' AND naijue_erp.is_import_batch_published(sh.import_batch_id)
     ORDER BY sh.customer_id, ls.product_id
   LOOP
     PERFORM naijue_erp.recompute_customer_product_last_deal(rec.customer_id, rec.product_id);
@@ -807,7 +841,7 @@ BEGIN
     FROM old_rows orw
     JOIN naijue_erp.sales_header sh ON sh.id = orw.sales_id
     JOIN naijue_erp.sku ls ON ls.id = orw.sku_id
-    WHERE sh.status = 'APPROVED'
+    WHERE sh.status = 'APPROVED' AND naijue_erp.is_import_batch_published(sh.import_batch_id)
     ORDER BY sh.customer_id, ls.product_id
   LOOP
     PERFORM naijue_erp.recompute_customer_product_last_deal(rec.customer_id, rec.product_id);
