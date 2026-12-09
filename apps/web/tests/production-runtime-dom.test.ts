@@ -1487,3 +1487,148 @@ test('PurchasesList renders category tags matching TransfersList instead of raw 
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test('InventoryMatrix renders compact product+category pill layout, size-cell grid hooks, neutral negative stock CSS, and crosshair column hover', async () => {
+  const polishCss = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/styles/pages/inventory-polish.css'), 'utf8');
+  const queryCss = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/styles/shared/inventory-query.css'), 'utf8');
+  assert.match(polishCss, /body\.inventory-workbench\s+\.mx-table\s+:is\(th,\s*td\)\.mx-size-cell\s*\{[\s\S]*?border-right:\s*1px\s+solid\s+var\(--ca-line-subtle\)/);
+  assert.match(polishCss, /body\.inventory-workbench\s+\.mx-table\s+td\.minus[\s\S]*?color:\s*var\(--ca-ink\);[\s\S]*?font-weight:\s*400;[\s\S]*?background:\s*transparent;/);
+  assert.match(polishCss, /body\.inventory-workbench\s+\.mx-table\s+thead\s+th\.mx-size-cell\.mx-col-hover/);
+  assert.match(queryCss, /body\.inventory-workbench\s+\.mx-table\s+\.mx-color\{[^}]*width:92px/);
+
+  const require = createRequire(import.meta.url);
+  const { JSDOM } = require('jsdom') as {
+    JSDOM: new (html: string, opts: { url: string; pretendToBeVisual: boolean }) => {
+      window: Record<string, unknown> & {
+        document: Document;
+        HTMLElement: typeof HTMLElement;
+        Element: typeof Element;
+        MouseEvent: typeof MouseEvent;
+        close: () => void;
+      };
+    };
+  };
+  const dom = new JSDOM('<!doctype html><body class="inventory-workbench"><div id="viewport"><div id="root"></div></div></body>', {
+    url: 'https://erp.example.test/',
+    pretendToBeVisual: true,
+  });
+  const restoreGlobals = installDomGlobals(dom.window);
+  const viewportEl = dom.window.document.getElementById('viewport')!;
+  Object.defineProperty(viewportEl, 'clientWidth', { value: 1280, configurable: true });
+  Object.defineProperty(viewportEl, 'clientHeight', { value: 720, configurable: true });
+  dom.window.Element.prototype.getBoundingClientRect = function (this: Element) {
+    const tag = this.tagName.toLowerCase();
+    const w = this.classList.contains('mx-product') ? 168
+      : this.classList.contains('mx-color') ? 92
+      : this.classList.contains('mx-warehouse') ? 138
+      : this.classList.contains('mx-total-cell') ? 72
+      : this.classList.contains('ui-action-cell') ? 64
+      : tag === 'th' || tag === 'td' ? 62 : 1280;
+    const h = tag === 'h3' ? 30 : tag === 'tr' ? 40 : 36;
+    return { x: 0, y: 0, top: 0, left: 0, right: w, bottom: h, width: w, height: h, toJSON: () => ({}) } as DOMRect;
+  };
+
+  const temp = await mkdtemp(path.join(tmpdir(), 'naijue-prod-inv-matrix-'));
+  await symlink(path.join(REPO_ROOT, 'node_modules'), path.join(temp, 'node_modules'));
+  let root: { render(node: unknown): void; unmount(): void } | undefined;
+  let actFn: ((work: () => Promise<void> | void) => Promise<void>) | undefined;
+  try {
+    const outfile = path.join(temp, 'inv-matrix-entry.mjs');
+    await build({
+      stdin: {
+        contents: `
+          export { createElement, act } from 'react';
+          export { createRoot } from 'react-dom/client';
+          export { InventoryMatrix, defaults } from './apps/web/src/app/runtime/inventory/matrix.tsx';
+          export { inventoryMatrixDimensions } from './apps/web/src/inventory/matrix-geometry.ts';
+        `,
+        resolveDir: REPO_ROOT,
+        sourcefile: 'prod-inv-matrix-entry.tsx',
+      },
+      outfile, bundle: true, platform: 'browser', format: 'esm', jsx: 'automatic',
+      external: ['react', 'react-dom', 'react-dom/*'],
+      banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+      loader: { '.css': 'text' }, logLevel: 'warning',
+    });
+    const mod = await import(pathToFileURL(outfile).href) as {
+      createElement: (type: unknown, props: Record<string, unknown>) => unknown;
+      act: (work: () => Promise<void> | void) => Promise<void>;
+      createRoot: (el: Element) => { render(node: unknown): void; unmount(): void };
+      InventoryMatrix: unknown;
+      defaults: Record<string, boolean>;
+      inventoryMatrixDimensions: (s: Record<string, boolean>) => { compact: boolean; fixedColumns: readonly number[]; fixedWidth: number; minimumSizeWidth: number };
+    };
+    assert.deepEqual(mod.inventoryMatrixDimensions(mod.defaults), {
+      compact: true,
+      fixedColumns: [168, 92, 138, 72, 64],
+      fixedWidth: 534,
+      minimumSizeWidth: 68,
+    });
+    assert.deepEqual(mod.inventoryMatrixDimensions({ ...mod.defaults, supplier: true }).fixedColumns, [208, 92, 138, 72, 64]);
+
+    const total = (q: string) => ({ knownQuantity: q, completeness: 'complete' as const, unknownCells: 0 });
+    const data = {
+      readReference: 'R-1', page: 1, pageSize: 20, exactTotalProducts: 1, warehouseLabels: ['杭州多立方总仓'],
+      allMatchesTotal: total('1'),
+      products: [{
+        id: 'p1', code: '000CS000001', name: '样品衬衫（样衣）', categoryLabel: '长袖衬衫', supplierLabel: '温州厂', seasonLabel: '秋季',
+        sizeGroup: { id: 'sg1', label: '上装标准码' },
+        sizes: [{ id: 's-m', label: '170/M' }, { id: 's-l', label: '175/L' }],
+        colorFits: [{
+          color: { id: 'c1', label: '不分色' }, fit: { id: 'f1', label: '标准' },
+          rows: [{
+            warehouse: { id: 'w1', label: '杭州多立方总仓' },
+            cells: {
+              's-m': { state: 'known', skuId: 'sku-m', quantity: '-2' },
+              's-l': { state: 'known', skuId: 'sku-l', quantity: '3' },
+            },
+            total: total('1'),
+          }],
+          sizeTotals: { 's-m': total('-2'), 's-l': total('3') },
+          total: total('1'),
+        }],
+        sizeTotals: { 's-m': total('-2'), 's-l': total('3') },
+        total: total('1'),
+      }],
+    };
+    actFn = mod.act;
+    root = mod.createRoot(dom.window.document.getElementById('root')!);
+    await actFn(async () => {
+      root!.render(mod.createElement(mod.InventoryMatrix, {
+        data, settings: mod.defaults, visible: true, viewport: { current: viewportEl },
+        foldProducts: new Set<string>(), foldColors: new Set<string>(),
+        toggleProduct: () => {}, toggleColor: () => {}, onCell: () => {}, onProduct: () => {},
+      }));
+    });
+    await actFn(async () => { await new Promise(r => setTimeout(r, 40)); });
+    await actFn(async () => { await new Promise(r => setTimeout(r, 20)); });
+
+    const host = dom.window.document.querySelector('[data-inventory-windowed="measured"]');
+    assert.ok(host, 'InventoryMatrix must finish measurement and render windowed host');
+    assert.equal(host.querySelector('.mx-product-head strong')?.textContent, '000CS000001');
+    assert.equal(host.querySelector('.mx-product-head .mx-product-cat')?.textContent, '长袖衬衫');
+    assert.equal(host.querySelector('.mx-product-name')?.textContent, '样品衬衫（样衣）');
+    assert.equal(host.querySelector('.mx-meta'), null, 'Category pill moves into .mx-product-head; .mx-meta stays omitted when extra fields are off');
+
+    const minusCell = host.querySelector('tbody td.mx-size-cell.minus[data-size-id="s-m"]') as HTMLElement | null;
+    assert.ok(minusCell, 'Negative stock cell must carry both .mx-size-cell and .minus with data-size-id');
+    assert.equal(minusCell.textContent?.trim(), '-2');
+
+    await actFn(async () => {
+      minusCell.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
+    });
+    const hovered = Array.from(host.querySelectorAll('.mx-col-hover')).map(el => `${el.tagName}:${(el as HTMLElement).dataset.sizeId}`);
+    assert.deepEqual(hovered, ['TH:s-m', 'TD:s-m', 'TD:s-m'], 'Hovering a size cell must highlight header, data cell, and product total cell for that size column');
+
+    const productCell = host.querySelector('tbody td.mx-product') as HTMLElement;
+    await actFn(async () => {
+      productCell.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
+    });
+    assert.equal(host.querySelectorAll('.mx-col-hover').length, 0, 'Moving pointer off size columns must clear column hover');
+  } finally {
+    if (root && actFn) await actFn(async () => { root!.unmount(); });
+    dom.window.close();
+    restoreGlobals();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
