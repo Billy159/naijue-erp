@@ -208,7 +208,7 @@ export async function executeBatchApprove(input: {
         earlierSucceeded = true;
         continue;
       }
-      if (!earlierSucceeded || (res.code !== "INSUFFICIENT_STOCK" && res.code !== "SALES_CREDIT_LIMIT_EXCEEDED")) {
+      if (!earlierSucceeded || (res.code !== "INSUFFICIENT_STOCK" && res.code !== "CREDIT_LIMIT_EXCEEDED")) {
         continue;
       }
       if (input.shouldStop?.()) break;
