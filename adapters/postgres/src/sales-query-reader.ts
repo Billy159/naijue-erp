@@ -302,7 +302,8 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
           const memberRows = (await query(`/* sales-detail:size-groups */ SELECT g.id AS size_group_id, g.code AS group_code, g.name AS group_name,
             m.size_id, z.name AS size_name, m.display_order FROM naijue_erp.size_group g
             JOIN naijue_erp.size_group_member m ON m.size_group_id = g.id JOIN naijue_erp.size z ON z.id = m.size_id
-            WHERE g.id = ANY($1::uuid[]) ORDER BY ${sizeGroupRankSql("g")}, g.code COLLATE "C", g.id, m.display_order, z.id LIMIT 1000`, [groupIds])).rows;
+            WHERE g.id = ANY($1::uuid[]) ORDER BY ${sizeGroupRankSql("g")}, g.code COLLATE "C", g.id, m.display_order, z.id LIMIT 1001`, [groupIds])).rows;
+          requireDomain(memberRows.length <= 1000, "SALES_READ_TOO_LARGE", "Sales detail size groups exceed bounded response limit");
           const groupMap = new Map<EntityId<"sizeGroup">, { sizeGroupId: EntityId<"sizeGroup">; code: string; name: string; members: { sizeId: EntityId<"size">; name: string; displayOrder: number }[] }>();
           for (const mr of memberRows) {
             const sgId = id("sizeGroup", mr.size_group_id);
