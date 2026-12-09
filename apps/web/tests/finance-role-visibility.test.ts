@@ -50,7 +50,8 @@ test("finance UI guards: unified controls, retry lock hygiene, role-gated purcha
   assert.ok(docSrc.includes("editor.originalScopeKind === 'WAREHOUSE' ? 'WAREHOUSE' : 'HQ'"), "Editing historical WAREHOUSE expense without changing to HALL must preserve WAREHOUSE scope");
   assert.ok(docSrc.includes("accObj?.paymentMethodId ?? s.paymentMethodId ?? null"), "Editing historical settlement must preserve standalone paymentMethodId when account has no default method");
   assert.ok(pickerSrc.includes("if (e.key === 'Escape' && !e.defaultPrevented") && pickerSrc.includes("e.preventDefault(); e.stopPropagation(); close();"), "Picker Escape must not propagate and close parent drawer");
-  assert.ok(!reportSrc.includes("docKind: 'PARTY_ADJUST', status: 'ALL'") && reportSrc.includes("if (res.total > res.items.length)"), "Debt list/export must filter APPROVED only and notify on >10000 truncation");
+  assert.ok(reportSrc.includes("report?.missingCostDrilldown?.unitKey === drillUnitKey.slice('MISSING_COST:'.length)") && reportSrc.includes("report?.drilldown?.unitKey === drillUnitKey"), "Profit drilldown drawers must match response unitKey against active drillUnitKey");
+  assert.ok(!reportSrc.includes("docKind: 'PARTY_ADJUST', status: 'ALL'") && reportSrc.includes("if (res.total > res.items.length)") && reportSrc.includes("ADJUST_DIRECTION_LABELS[d.adjustDirection]"), "Debt list/export must filter APPROVED only, notify on >10000 truncation, and preserve exact adjustDirection");
   assert.ok(!pickerSrc.includes("FinanceAccountPair"), "Legacy split FinanceAccountPair must remain removed");
   assert.ok(cssSrc.includes("position: sticky;") && cssSrc.includes("top: 0;"), "Finance workbench table headers must remain sticky");
 

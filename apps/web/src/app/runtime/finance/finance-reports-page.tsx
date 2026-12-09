@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FinanceDocumentListItem, FinanceDocumentListPage, FinanceReferencesResult, FundAccountLedgerReport, FundAccountSalesDayItem, FundAccountSummaryReport, PartyReconciliationReport, PartyStatementEntry, PartyStatementReport, ProfitReport } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinanceAdjustDirection, FinancePartyKind, FundAccountGroup } from '../../../../../../packages/domain/src/finance.ts';
-import { ACCOUNT_GROUP_LABELS, FinanceHttpError, PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, formatSignedYuan, isDefiniteFinanceWriteFailure, todayIso, type FinanceHttpClient } from '../../../finance/client.ts';
+import { ACCOUNT_GROUP_LABELS, ADJUST_DIRECTION_LABELS, FinanceHttpError, PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, formatSignedYuan, isDefiniteFinanceWriteFailure, todayIso, type FinanceHttpClient } from '../../../finance/client.ts';
 import { Pagination } from '../common/ui/pagination.tsx';
 import { FinanceAmountInput, FinanceDateInput, FinanceDrawer, FinancePillTabs, FinanceSearchSelect, buildAccountOptions, type FinanceSelectOption } from './finance-pickers.tsx';
 
@@ -145,7 +145,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
           <span className="fin-muted">按单据日期实时计算</span>
         </div>
       )}
-      {drillUnitKey && report?.drilldown && (
+      {drillUnitKey && !drillUnitKey.startsWith('MISSING_COST:') && report?.drilldown?.unitKey === drillUnitKey && (
         <FinanceDrawer wide title={`${report.drilldown.unitName} · 明细`} badge={<span className="fin-tag blue">{formatYuanExact(report.drilldown.totalAmount)}</span>} headerActions={<button type="button" className="btn" onClick={() => void exportDrill()}>导出明细</button>} footerLeft={<span className="fin-muted">共 {report.drilldown.items.length} 笔底层单据</span>} footerRight={<button type="button" className="btn primary" onClick={() => setDrillUnitKey(null)}>关闭</button>} onClose={() => setDrillUnitKey(null)}>
           {report.drilldown.unitKey !== 'OTHER_INCOME' && <div className="fin-info-strip"><span>人工工资社保 <strong>{formatYuanExact(report.drilldown.groupSummary.staffPayroll)}</strong></span><span>房租扣点物业水电 <strong>{formatYuanExact(report.drilldown.groupSummary.rentUtility)}</strong></span><span>其他经营费用 <strong>{formatYuanExact(report.drilldown.groupSummary.otherExpense)}</strong></span></div>}
           <div className="fin-table-wrap" style={{ border: '1px solid var(--ca-line, #e5e6eb)', borderRadius: 4 }}>
@@ -157,7 +157,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
           {report.drilldown.truncated && <div className="fin-muted" style={{ fontSize: 12 }}>仅展示最近 500 条明细，请缩小日期区间查看全部。</div>}
         </FinanceDrawer>
       )}
-      {drillUnitKey && report?.missingCostDrilldown && (
+      {drillUnitKey?.startsWith('MISSING_COST:') && report?.missingCostDrilldown?.unitKey === drillUnitKey.slice('MISSING_COST:'.length) && (
         <FinanceDrawer wide title={`${report.missingCostDrilldown.unitName} · 缺标准进价明细`} badge={<span className="fin-tag amber">{report.missingCostDrilldown.totalCount} 笔</span>} footerLeft={<span className="fin-muted">{canViewPurchase ? '点击右侧「补录进价」可前往商品信息补录标准进价' : '请联系管理员或仓库人员在商品信息中补录标准进价'}</span>} footerRight={<button type="button" className="btn primary" onClick={() => setDrillUnitKey(null)}>关闭</button>} onClose={() => setDrillUnitKey(null)}>
           <div className="fin-table-wrap" style={{ border: '1px solid var(--ca-line, #e5e6eb)', borderRadius: 4 }}>
             <table className="fin-table">
@@ -405,7 +405,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       if (debtApplied.partyKey.includes(':')) { const parts = debtApplied.partyKey.split(':'); pk = parts[0] as FinancePartyKind; pid = parts[1] ?? null; }
       const res = await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'APPROVED', adjustSign: debtSignFilter, partyKind: pk, partyId: pid, dateFrom: debtApplied.dateFrom || null, dateTo: debtApplied.dateTo || null, search: debtApplied.search, page: 1, pageSize: 0 });
       if (res.total > res.items.length) notify(`当前筛选共 ${res.total} 笔，已导出前 ${res.items.length} 笔；建议缩小日期范围分批导出`);
-      const rows: string[][] = [['业务日期', '单据编号', '类型', '往来单位', '欠款方向', '登记金额（-我欠/+对方欠）', '备注说明'], ...res.items.map(d => { const isPay = isDebtPayableDirection(d.adjustDirection); return [d.businessDate, d.number, d.partyKind ? PARTY_KIND_LABELS[d.partyKind] : '', d.partyName ?? '', isPay ? '我欠对方 (-)' : '对方欠我 (+)', isPay ? `-${d.totalAmount}` : d.totalAmount, d.note ?? '']; })];
+      const rows: string[][] = [['业务日期', '单据编号', '类型', '往来单位', '调整方向', '余额影响（-我欠/+对方欠）', '备注说明'], ...res.items.map(d => { const isPay = isDebtPayableDirection(d.adjustDirection); return [d.businessDate, d.number, d.partyKind ? PARTY_KIND_LABELS[d.partyKind] : '', d.partyName ?? '', d.adjustDirection ? ADJUST_DIRECTION_LABELS[d.adjustDirection] : '', isPay ? `-${d.totalAmount}` : d.totalAmount, d.note ?? '']; })];
       await downloadFinanceWorkbook(createWorkbook, rows, '欠账记录', `欠账记录_${todayIso()}.xlsx`);
     } catch (err) { handleErr(err); }
   };
@@ -618,12 +618,20 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                   </tbody>
                 </table>
               </div>
-              {debtPageData && (
-                <div className="fin-foot">
-                  <div className="fin-totals"><span>欠账记录 <strong>{debtPageData.total}</strong> 笔</span><span>我欠对方合计 <strong className="fin-neg">{toMinorBig(debtPageData.summary.primaryAmount) > 0n ? `-¥${formatMoney(debtPageData.summary.primaryAmount)}` : '¥0.00'}</strong></span><span>对方欠我合计 <strong className="fin-blue">{toMinorBig(debtPageData.summary.secondaryAmount) > 0n ? `+¥${formatMoney(debtPageData.summary.secondaryAmount)}` : '¥0.00'}</strong></span></div>
-                  <Pagination page={debtPageData.page} size={debtPageData.pageSize} total={debtPageData.total} busy={debtListLoading} unit="笔" pageSizes={[20, 50, 100]} selectLabel="每页欠账笔数" change={setDebtPage} sizeChange={next => { setDebtPageSize(next as 20 | 50 | 100); setDebtPage(1); }} />
-                </div>
-              )}
+              {debtPageData && (() => {
+                const negM = toMinorBig(debtPageData.summary.primaryAmount), posM = toMinorBig(debtPageData.summary.secondaryAmount), netM = posM - negM;
+                return (
+                  <div className="fin-foot">
+                    <div className="fin-totals">
+                      <span>欠账记录 <strong>{debtPageData.total}</strong> 笔</span>
+                      <span>负向变动 <strong className="fin-neg">{negM > 0n ? `-¥${formatExactMoney(negM)}` : '¥0.00'}</strong></span>
+                      <span>正向变动 <strong className="fin-blue">{posM > 0n ? `+¥${formatExactMoney(posM)}` : '¥0.00'}</strong></span>
+                      <span>净余额影响 <strong className={netM < 0n ? 'fin-neg' : netM > 0n ? 'fin-blue' : ''}>{netM === 0n ? '¥0.00' : `${netM > 0n ? '+' : '-'}¥${formatExactMoney(netM < 0n ? -netM : netM)}`}</strong></span>
+                    </div>
+                    <Pagination page={debtPageData.page} size={debtPageData.pageSize} total={debtPageData.total} busy={debtListLoading} unit="笔" pageSizes={[20, 50, 100]} selectLabel="每页欠账笔数" change={setDebtPage} sizeChange={next => { setDebtPageSize(next as 20 | 50 | 100); setDebtPage(1); }} />
+                  </div>
+                );
+              })()}
             </>
           )}
         </>
