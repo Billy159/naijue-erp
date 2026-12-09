@@ -1294,7 +1294,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           JOIN naijue_erp.sales_header h ON h.id = sl.sales_id
           LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id
           LEFT JOIN naijue_erp.product p ON p.id = sk.product_id
-          WHERE h.status = 'APPROVED' AND sl.is_current = true AND sl.is_gift IS NOT TRUE
+          WHERE h.status = 'APPROVED' AND sl.is_current = true
             AND ($1::date IS NULL OR h.business_date >= $1::date)
             AND ($2::date IS NULL OR h.business_date <= $2::date)
           GROUP BY h.hall_id

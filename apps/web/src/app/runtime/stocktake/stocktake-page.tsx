@@ -220,7 +220,7 @@ export function StocktakeDocumentPage(p: {
   const [confirmAction, setConfirmAction] = useState<'VOID' | 'UNAPPROVE' | null>(null);
   const pendingKeyRef = useRef<string | null>(null);
 
-  const markDirty = (next = true) => { setDirty(next); p.onDirtyChange(next); };
+  const markDirty = (next = true) => { if (next) pendingKeyRef.current = null; setDirty(next); p.onDirtyChange(next); };
   const markWriting = (next: boolean) => { setSaving(next); p.onWritingChange(next); };
 
   const handleErr = useCallback((err: unknown, fatal = false) => {
@@ -298,8 +298,7 @@ export function StocktakeDocumentPage(p: {
           const cur = parseSignedInt(prev[idx]!.countedQuantity) ?? 0n;
           return prev.map((x, i) => i === idx ? { ...x, bookQuantity: sku.bookQuantity, bookStocktakeSeq: sku.bookStocktakeSeq, countedQuantity: String(cur + 1n) } : x);
         }
-        const initCount = (parseSignedInt(sku.bookQuantity) ?? 0n) > 0n ? sku.bookQuantity : '1';
-        return [...prev, { skuId: sku.skuId, skuCode: sku.skuCode, productCode: sku.productCode, productName: sku.productName, colorName: sku.colorName, fitName: sku.fitName, sizeName: sku.sizeName, bookQuantity: sku.bookQuantity, bookStocktakeSeq: sku.bookStocktakeSeq, countedQuantity: initCount, notes: '' }];
+        return [...prev, { skuId: sku.skuId, skuCode: sku.skuCode, productCode: sku.productCode, productName: sku.productName, colorName: sku.colorName, fitName: sku.fitName, sizeName: sku.sizeName, bookQuantity: sku.bookQuantity, bookStocktakeSeq: sku.bookStocktakeSeq, countedQuantity: '1', notes: '' }];
       });
       setBarcodeInput('');
       markDirty(true);
@@ -404,12 +403,19 @@ export function StocktakeDocumentPage(p: {
         }
       }
       p.notify(`已保存盘点草稿 ${saved.number}`);
-      const fresh = await p.client.readDetail(saved.stocktakeId, p.scope.signal);
-      hydrateFromDetail(fresh);
+      try {
+        const fresh = await p.client.readDetail(saved.stocktakeId, p.scope.signal);
+        hydrateFromDetail(fresh);
+      } catch (refreshErr) {
+        markDirty(false);
+        handleErr(refreshErr);
+      }
       markWriting(false);
       if (!p.stocktakeId) void p.navigate(`stocktake/edit/${encodeURIComponent(saved.stocktakeId)}`);
     } catch (err) {
-      pendingKeyRef.current = null;
+      if (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500) {
+        pendingKeyRef.current = null;
+      }
       markWriting(false);
       handleErr(err);
     }

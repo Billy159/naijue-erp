@@ -383,6 +383,7 @@ test("P0-04: profit report uses LEFT JOIN for null-SKU historical sales lines an
   const costSql = executedSqls.find(s => s.includes("FROM naijue_erp.sales_line sl"))!;
   assert.match(costSql, /LEFT JOIN naijue_erp\.sku sk ON sk\.id = sl\.sku_id/);
   assert.match(costSql, /LEFT JOIN naijue_erp\.product p ON p\.id = sk\.product_id/);
+  assert.doesNotMatch(costSql, /is_gift\s+IS\s+NOT\s+TRUE/i);
   assert.equal(report.rows.length, 1);
   assert.equal(report.summary.totalSalesLines, 4);
   assert.equal(report.summary.pricedSalesLines, 3);
@@ -680,4 +681,8 @@ test("P1-06, P1-07, P2-01, P2-02, P2-04: stocktake HTTP/navigation/routes, OOXML
 
   const labelsPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/labels/page.tsx"), "utf8");
   assert.ok(labelsPageSrc.includes("batchFailures.length > 0") && labelsPageSrc.includes("复制清单"), "Labels batch upload must render persistent full failure list");
+
+  const stocktakePageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/stocktake/stocktake-page.tsx"), "utf8");
+  assert.ok(stocktakePageSrc.includes("countedQuantity: '1'"), "First barcode scan must start countedQuantity at 1 rather than bookQuantity");
+  assert.ok(stocktakePageSrc.includes("err.status >= 400 && err.status < 500"), "Uncertain save failures must preserve pendingKeyRef for idempotent retry");
 });
