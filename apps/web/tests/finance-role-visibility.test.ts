@@ -71,10 +71,11 @@ test("finance UI guards: retry lock hygiene, role-gated purchase links, confirme
     assert.ok(!src.includes("折让"), `${label} must use 抹零 only (never 折让)`);
   }
 
-  assert.ok(featureSrc.includes("canDiscard: () => writeState === 'uncertain'"), "finance feature must allow discarding uncertain write via navigation confirmation");
-  assert.ok(featureSrc.includes("hasUnresolvedWrite: () => writeState === 'in-flight'"), "finance feature must only hard-block navigation while write request is in-flight");
+  assert.ok(docSrc.includes('data-finance-uncertain="true"'), "finance-document-page must mark uncertain banners for navigation guidance");
   assert.ok(docSrc.includes("isDefiniteFinanceWriteFailure(err)"), "finance-document-page must classify definite write failures");
   assert.ok(reportSrc.includes("isDefiniteFinanceWriteFailure(err)"), "finance-reports-page must classify definite write failures");
+  const hostSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/common/runtime-host.tsx"), "utf8");
+  assert.ok(hostSrc.includes('data-finance-uncertain="true"'), "runtime-host must guide user to uncertain finance banner when navigation is blocked");
 });
 
 test("isDefiniteFinanceWriteFailure: 4xx client rejections settle immediately, while 500/502/503/504/network/IDEMPOTENCY_CONFLICT keep idempotency key for safe retry", () => {

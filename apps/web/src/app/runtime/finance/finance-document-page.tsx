@@ -3,7 +3,7 @@ import type { FinanceDocumentDetail, FinanceDocumentDraftValues, FinanceDocument
 import type { FinanceDocKind, FinancePartyKind, FinanceScopeKind } from '../../../../../../packages/domain/src/finance.ts';
 import { DOC_KIND_LABELS, FinanceHttpError, STAT_GROUP_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, isDefiniteFinanceWriteFailure, todayIso, type FinanceHttpClient } from '../../../finance/client.ts';
 import { Pagination } from '../common/ui/pagination.tsx';
-import type { BookkeepingTab, FinanceWriteState } from './feature.tsx';
+import type { BookkeepingTab } from './feature.tsx';
 import { FinanceAccountPair, FinanceDateInput, FinanceSingleSelect, buildAccountOptions, type FinanceSelectOption } from './finance-pickers.tsx';
 
 type CreateWorkbookFn = (rows: readonly (readonly string[])[], title: string, signal?: AbortSignal) => Promise<Uint8Array<ArrayBuffer>>;
@@ -73,12 +73,11 @@ export function FinanceBookkeepingPage(props: {
   readonly initialTab: BookkeepingTab; readonly initialDocId: string | null;
   readonly initialCreateKind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME' | null;
   readonly client: FinanceHttpClient; readonly createWorkbook: CreateWorkbookFn; readonly newRequestKey: () => string;
-  readonly pendingWriteKeys: Map<string, string>; readonly onWriteStateChange: (state: FinanceWriteState) => void;
-  readonly onDiscardUncertainChange?: (handler: (() => void) | null) => void;
+  readonly pendingWriteKeys: Map<string, string>; readonly onUnresolvedWriteChange: (busy: boolean) => void;
   readonly onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void; readonly onNavigate: (route: string) => void;
   readonly notify: (message: string) => void;
 }) {
-  const { initialTab, initialDocId, initialCreateKind, client, createWorkbook, newRequestKey, pendingWriteKeys, onWriteStateChange, onDiscardUncertainChange, onAccessFailure, onNavigate, notify } = props;
+  const { initialTab, initialDocId, initialCreateKind, client, createWorkbook, newRequestKey, pendingWriteKeys, onUnresolvedWriteChange, onAccessFailure, onNavigate, notify } = props;
   const [tab, setTab] = useState<BookkeepingTab>(initialTab);
   const [refs, setRefs] = useState<FinanceReferencesResult | null>(null);
   const [pageData, setPageData] = useState<FinanceDocumentListPage | null>(null);
@@ -109,21 +108,6 @@ export function FinanceBookkeepingPage(props: {
   const [uncertainTransfer, setUncertainTransfer] = useState(false);
   const trFromInputRef = useRef<HTMLInputElement | null>(null);
   const openReqSeqRef = useRef(0), listReqSeqRef = useRef(0), writeLockRef = useRef(false);
-  const activeDocKeySlotRef = useRef<string | null>(null);
-  const activeTransferKeySlotRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    onDiscardUncertainChange?.(() => {
-      // Keep pendingWriteKeys intact when leaving the page so returning and re-submitting the same
-      // document/transfer reuses the original requestKey and prevents duplicate posting.
-      writeLockRef.current = false;
-      setUncertainAction(null);
-      setUncertainTransfer(false);
-      setError(null);
-      onWriteStateChange('idle');
-    });
-    return () => { onDiscardUncertainChange?.(null); };
-  }, [onDiscardUncertainChange, onWriteStateChange]);
 
   const handleErr = useCallback((err: unknown) => {
     if (err instanceof FinanceHttpError) {
@@ -279,15 +263,13 @@ export function FinanceBookkeepingPage(props: {
       settlements: parsedSettlements.map(s => ({ paymentAccountId: s.paymentAccountId, paymentMethodId: s.paymentMethodId, amount: formatMinorDecimal(s.minor) })),
     };
 
-    const keySlot = `DOC:${editor.id ?? 'new'}:${editor.version ?? 0}|${action}|${JSON.stringify(values)}`;
-    activeDocKeySlotRef.current = keySlot;
-    const requestKey = pendingWriteKeys.get(keySlot) ?? newRequestKey();
+    const keySlot = `DOC:${editor.id ?? 'new'}`, requestKey = pendingWriteKeys.get(keySlot) ?? newRequestKey();
     pendingWriteKeys.set(keySlot, requestKey); ++openReqSeqRef.current; writeLockRef.current = true;
-    setSaving(true); onWriteStateChange('in-flight');
+    setSaving(true); onUnresolvedWriteChange(true);
     let settled = false;
     try {
       const res = await client.executeDocumentCommand({ action, requestKey, id: editor.id, expectedVersion: editor.version, values });
-      pendingWriteKeys.delete(keySlot); activeDocKeySlotRef.current = null; setUncertainAction(null); settled = true;
+      pendingWriteKeys.delete(keySlot); setUncertainAction(null); settled = true;
       notify(action === 'SAVE_DRAFT' ? `已暂存草稿 ${res.number}` : `已保存 ${res.number}`);
       if (keepNext && action === 'SAVE_AND_APPROVE' && editor.docKind === 'EXPENSE') {
         const preservedCats = parsedLines.map(l => l.categoryId).filter(Boolean);
@@ -310,8 +292,7 @@ export function FinanceBookkeepingPage(props: {
       handleErr(err);
     } finally {
       setSaving(false);
-      if (settled) { writeLockRef.current = false; onWriteStateChange('idle'); }
-      else onWriteStateChange('uncertain');
+      if (settled) { writeLockRef.current = false; onUnresolvedWriteChange(false); }
     }
   };
 
@@ -323,18 +304,16 @@ export function FinanceBookkeepingPage(props: {
     const amtMinor = parseExactMoneyMinor(trAmount);
     if (amtMinor === null) { setError('转账金额格式无效（最多保留两位小数）'); return; }
     if (amtMinor <= 0n) { setError('转账金额必须大于 0'); return; }
-    const keySlot = `TRANSFER:${trEditing?.id ?? 'new'}:${trEditing?.version ?? 0}|${trDate}|${trFromId}|${trToId}|${formatMinorDecimal(amtMinor)}|${trNote.trim()}`;
-    activeTransferKeySlotRef.current = keySlot;
-    const requestKey = pendingWriteKeys.get(keySlot) ?? newRequestKey();
+    const keySlot = `TRANSFER:${trEditing?.id ?? 'new'}`, requestKey = pendingWriteKeys.get(keySlot) ?? newRequestKey();
     pendingWriteKeys.set(keySlot, requestKey); ++openReqSeqRef.current; writeLockRef.current = true;
-    setSaving(true); onWriteStateChange('in-flight');
+    setSaving(true); onUnresolvedWriteChange(true);
     let settled = false;
     try {
       const res = await client.executeDocumentCommand({
         action: 'SAVE_AND_APPROVE', requestKey, id: trEditing?.id ?? null, expectedVersion: trEditing?.version ?? null,
         values: { docKind: 'ACCOUNT_TRANSFER', businessDate: trDate, partyKind: null, partyId: null, adjustDirection: null, scopeKind: null, hallId: null, fromAccountId: trFromId, toAccountId: trToId, totalAmount: formatMinorDecimal(amtMinor), discountAmount: '0.00', note: trNote.trim() || null, lines: [], settlements: [] },
       });
-      pendingWriteKeys.delete(keySlot); activeTransferKeySlotRef.current = null; setUncertainTransfer(false); settled = true;
+      pendingWriteKeys.delete(keySlot); setUncertainTransfer(false); settled = true;
       notify(`已保存转账 ${res.number}`); setTrEditing(null); setTrAmount(''); setTrNote('');
       if (keepNext) { setTrFromId(''); setTimeout(() => trFromInputRef.current?.focus(), 40); } else { setTrFromId(''); setTrToId(''); }
       await loadRefs(); await latestLoadListRef.current();
@@ -343,8 +322,7 @@ export function FinanceBookkeepingPage(props: {
       handleErr(err);
     } finally {
       setSaving(false);
-      if (settled) { writeLockRef.current = false; onWriteStateChange('idle'); }
-      else onWriteStateChange('uncertain');
+      if (settled) { writeLockRef.current = false; onUnresolvedWriteChange(false); }
     }
   };
 
@@ -464,9 +442,9 @@ export function FinanceBookkeepingPage(props: {
         <div className="fin-editor-body">
           {error && <div className="fin-impact-bar error">{error}</div>}
           {uncertainAction && (
-            <div className="fin-impact-bar error">
+            <div className="fin-impact-bar error" data-finance-uncertain="true">
               <span>上次提交结果待确认：表单已锁定为原提交内容，请点击原保存按钮重试取回结果（防重复记账）；若已确认入账，可放弃并返回列表。</span>
-              <button type="button" className="btn" disabled={saving} onClick={() => { if (activeDocKeySlotRef.current) { pendingWriteKeys.delete(activeDocKeySlotRef.current); activeDocKeySlotRef.current = null; } writeLockRef.current = false; setUncertainAction(null); setError(null); onWriteStateChange('idle'); setEditor(null); void loadList(); }}>放弃并返回列表</button>
+              <button type="button" className="btn" disabled={saving} onClick={() => { pendingWriteKeys.delete(`DOC:${editor.id ?? 'new'}`); writeLockRef.current = false; setUncertainAction(null); setError(null); onUnresolvedWriteChange(false); setEditor(null); void loadList(); }}>放弃并返回列表</button>
             </div>
           )}
           <fieldset disabled={editorLocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'contents' }}>
@@ -643,9 +621,9 @@ export function FinanceBookkeepingPage(props: {
       </div>
       {error && <div className="fin-impact-bar error">{error}</div>}
       {uncertainTransfer && (
-        <div className="fin-impact-bar error">
+        <div className="fin-impact-bar error" data-finance-uncertain="true">
           <span>上次转账提交结果待确认：请直接重试以防重复扣款；若已在列表中确认到账，可清除待确认状态。</span>
-          <button type="button" className="btn" disabled={saving} onClick={() => { if (activeTransferKeySlotRef.current) { pendingWriteKeys.delete(activeTransferKeySlotRef.current); activeTransferKeySlotRef.current = null; } writeLockRef.current = false; setUncertainTransfer(false); resetTransferForm(); setError(null); onWriteStateChange('idle'); void loadList(); }}>放弃待确认转账并刷新</button>
+          <button type="button" className="btn" disabled={saving} onClick={() => { pendingWriteKeys.delete(`TRANSFER:${trEditing?.id ?? 'new'}`); writeLockRef.current = false; setUncertainTransfer(false); resetTransferForm(); setError(null); onUnresolvedWriteChange(false); void loadList(); }}>放弃待确认转账并刷新</button>
         </div>
       )}
       {tab === 'transfers' && (
