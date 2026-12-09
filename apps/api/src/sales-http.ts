@@ -119,6 +119,7 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
           shouldStop: disconnect.isDisconnected,
           approveOne: async (item, itemRequestKey) => {
             await assertBatchRole();
+            if (disconnect.isDisconnected()) return null;
             const res = await service.execute({
               actor,
               action: "APPROVE",

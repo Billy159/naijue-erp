@@ -138,7 +138,7 @@ export async function executeBatchApprove(input: {
   readonly approveOne: (
     item: BatchApproveTarget,
     itemRequestKey: string,
-  ) => Promise<{ readonly version: number; readonly operationId: string }>;
+  ) => Promise<{ readonly version: number; readonly operationId: string } | null>;
 }): Promise<BatchApproveResponse> {
   const results: BatchApproveItemResult[] = [];
   let succeededCount = 0;
@@ -149,6 +149,7 @@ export async function executeBatchApprove(input: {
     const itemRequestKey = `${input.requestKey}:${item.id}`;
     try {
       const approved = await input.approveOne(item, itemRequestKey);
+      if (approved === null) break;
       succeededCount += 1;
       results.push({
         id: item.id,
