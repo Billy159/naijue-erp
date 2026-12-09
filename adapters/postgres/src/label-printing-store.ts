@@ -119,7 +119,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
          lt.id AS template_id, lt.label_kind, lt.file_name, lt.care_width, lt.sha256, lt.byte_size, lt.version, lt.detected_fields,
          coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${stamp("lt.updated_at")} END AS updated_at
          FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
-         LEFT JOIN LATERAL (SELECT string_agg(d.name, '、' ORDER BY d.display_order, d.id) AS name FROM naijue_erp.season d WHERE d.id = ANY(p.season_ids)) se ON true
+         LEFT JOIN LATERAL (SELECT string_agg(d.name, '、' ORDER BY d.display_order, d.id) AS name FROM naijue_erp.season d WHERE d.id = ANY(coalesce(p.season_ids, CASE WHEN p.season_id IS NOT NULL THEN ARRAY[p.season_id] ELSE '{}'::uuid[] END))) se ON true
          LEFT JOIN naijue_erp.size_group sg ON sg.id = p.size_group_id
          LEFT JOIN naijue_erp.label_template lt ON lt.product_id = p.id AND lt.label_kind = $1::text
          LEFT JOIN naijue_erp.user_account ua ON ua.id = lt.updated_by_account_id LEFT JOIN naijue_erp.staff st ON st.id = ua.staff_id
