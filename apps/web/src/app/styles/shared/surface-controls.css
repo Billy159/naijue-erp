@@ -101,7 +101,7 @@ body.inventory-workbench .iw-pop[data-kind=pageSize] .iw-single-options .btn[ari
 .tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(1){width:36px}
 .tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(2){width:88px}
 .tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(3){width:148px}
-.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(4){width:70px}
+.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(4){width:74px}
 .tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(5),.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(6){width:144px}
 .tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(7){width:216px}
 .tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(8){width:58px}
