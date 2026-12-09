@@ -171,6 +171,7 @@ BEGIN
     WHERE p_party_kind = 'CUSTOMER'
       AND h.customer_id = p_party_id
       AND h.status = 'APPROVED'
+      AND (h.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = h.import_batch_id AND ib.status = 'IMPORTED'))
       AND (
         h.net_due <> 0
         OR EXISTS (SELECT 1 FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id AND ss.amount <> 0)
@@ -549,6 +550,7 @@ WITH party_movements AS (
          ), 0))::numeric AS net_delta
   FROM naijue_erp.sales_header h
   WHERE h.status = 'APPROVED'
+    AND (h.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = h.import_batch_id AND ib.status = 'IMPORTED'))
     AND (h.net_due <> 0 OR EXISTS (SELECT 1 FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id AND ss.amount <> 0))
 
   UNION ALL
@@ -678,6 +680,7 @@ BEGIN
   JOIN naijue_erp.sku ls ON ls.id = l.sku_id
   WHERE sh.customer_id = p_customer_id
     AND sh.status = 'APPROVED'
+    AND (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = sh.import_batch_id AND ib.status = 'IMPORTED'))
     AND ls.product_id = p_product_id
     AND l.is_gift IS NOT TRUE
     AND l.quantity > 0
@@ -845,10 +848,47 @@ FROM naijue_erp.sales_header sh
 JOIN naijue_erp.sales_line l ON l.sales_id = sh.id AND l.is_current = true
 JOIN naijue_erp.sku ls ON ls.id = l.sku_id
 WHERE sh.status = 'APPROVED'
+  AND (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = sh.import_batch_id AND ib.status = 'IMPORTED'))
   AND l.is_gift IS NOT TRUE
   AND l.quantity > 0
   AND l.deal_price > 0
 ORDER BY sh.customer_id, ls.product_id, sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC;
+
+CREATE OR REPLACE FUNCTION naijue_erp.trg_sync_summaries_on_import_batch_publish() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
+AS $$
+DECLARE
+  v_cid uuid;
+  rec record;
+BEGIN
+  IF OLD.status IS DISTINCT FROM NEW.status AND (OLD.status = 'IMPORTED' OR NEW.status = 'IMPORTED') THEN
+    FOR v_cid IN
+      SELECT DISTINCT sh.customer_id
+      FROM naijue_erp.sales_header sh
+      WHERE sh.import_batch_id = NEW.id AND sh.status = 'APPROVED'
+      ORDER BY sh.customer_id
+    LOOP
+      PERFORM naijue_erp.recompute_party_balance_summary('CUSTOMER', v_cid);
+    END LOOP;
+    FOR rec IN
+      SELECT DISTINCT sh.customer_id, ls.product_id
+      FROM naijue_erp.sales_header sh
+      JOIN naijue_erp.sales_line l ON l.sales_id = sh.id
+      JOIN naijue_erp.sku ls ON ls.id = l.sku_id
+      WHERE sh.import_batch_id = NEW.id AND sh.status = 'APPROVED'
+      ORDER BY sh.customer_id, ls.product_id
+    LOOP
+      PERFORM naijue_erp.recompute_customer_product_last_deal(rec.customer_id, rec.product_id);
+    END LOOP;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+ALTER FUNCTION naijue_erp.trg_sync_summaries_on_import_batch_publish() OWNER TO erp35_owner_20261110_r3;
+DROP TRIGGER IF EXISTS trg_summaries_on_import_batch_publish ON naijue_erp.import_batch;
+CREATE TRIGGER trg_summaries_on_import_batch_publish
+  AFTER UPDATE OF status ON naijue_erp.import_batch
+  FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_sync_summaries_on_import_batch_publish();
 
 ALTER TABLE naijue_erp.customer_product_last_deal ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS standard_published_runtime ON naijue_erp.customer_product_last_deal;
@@ -882,6 +922,7 @@ BEGIN
       ), 0))
       FROM naijue_erp.sales_header sh
       WHERE sh.customer_id = c.id AND sh.status = 'APPROVED'
+        AND (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = sh.import_batch_id AND ib.status = 'IMPORTED'))
     ), 0)
     + COALESCE((
       SELECT SUM(

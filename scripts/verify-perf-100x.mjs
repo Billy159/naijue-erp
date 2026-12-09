@@ -58,7 +58,9 @@ try {
         SELECT 'CUSTOMER'::text, h.customer_id,
                (h.net_due - COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0))::numeric
         FROM naijue_erp.sales_header h
-        WHERE h.status = 'APPROVED' AND (h.net_due <> 0 OR EXISTS (SELECT 1 FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id AND ss.amount <> 0))
+        WHERE h.status = 'APPROVED'
+          AND (h.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = h.import_batch_id AND ib.status = 'IMPORTED'))
+          AND (h.net_due <> 0 OR EXISTS (SELECT 1 FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id AND ss.amount <> 0))
         UNION ALL
         SELECT d.party_kind, d.party_id,
                (CASE d.doc_kind
@@ -94,7 +96,9 @@ try {
         FROM naijue_erp.sales_header sh
         JOIN naijue_erp.sales_line l ON l.sales_id = sh.id AND l.is_current = true
         JOIN naijue_erp.sku ls ON ls.id = l.sku_id
-        WHERE sh.status = 'APPROVED' AND l.is_gift IS NOT TRUE AND l.quantity > 0 AND l.deal_price > 0
+        WHERE sh.status = 'APPROVED'
+          AND (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = sh.import_batch_id AND ib.status = 'IMPORTED'))
+          AND l.is_gift IS NOT TRUE AND l.quantity > 0 AND l.deal_price > 0
         ORDER BY sh.customer_id, ls.product_id, sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC
       )
       SELECT COUNT(*)::int AS diff_count
