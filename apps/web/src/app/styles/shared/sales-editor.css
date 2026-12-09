@@ -22,6 +22,7 @@
 #page .sale-editor .sale-doc-fields .tc-gold-field:has(.sale-recommend){position:relative}
 #page .sale-editor .sale-doc-fields .sale-recommend{position:absolute;top:-2px;right:0;max-width:calc(100% - 48px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;min-height:18px;font-size:11px;line-height:18px}
 #page .sale-editor .sale-doc-fields [data-funds-hint],#page .sale-editor .sale-doc-fields [data-adjustment-hint]{position:static;display:block;min-height:0;margin:1px 0 0;color:var(--ca-ink-3);font-size:11px;line-height:14px;white-space:normal}
+#page .sale-editor #sale-success:not(:empty){margin:0 0 8px;padding:7px 10px;border:1px solid #b7eb8f;border-radius:4px;background:#f6ffed;color:var(--ca-success-ink, #20804a);font-size:12px;line-height:18px}
 #page .sale-editor #sale-error:not(:empty){margin:0 0 8px;padding:7px 10px;border:1px solid #f4c7c3;border-radius:4px;background:#fff4f3;color:var(--ca-danger, #b42318);font-size:12px;line-height:18px}
 #page .sale-editor .sale-entry-section{flex:none;min-height:0}
 #page .sale-editor .sale-section-head.tc-section-head{justify-content:flex-start;gap:10px;height:32px;min-height:32px;margin:0 0 4px}
