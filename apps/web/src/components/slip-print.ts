@@ -280,9 +280,10 @@ export function buildSalesSlipPrint(data: SalesDetailDto): SlipPrintDocument {
         const chunkQty = slice.reduce((sum, size) => sum + (entry.sizeQty.get(size) ?? 0n), 0n);
         const chunkAmt = slice.reduce((sum, size) => sum + (entry.sizeAmount.get(size) ?? 0n), 0n);
         const showZeroCell = !activeMask.some(Boolean);
+        const noteMask = showZeroCell ? slice.map(size => entry.sizeQty.has(size)) : activeMask;
         rows.push({
           groupKey: `${grp.key}:${start}`, groupLabel: grp.label, sizes: band.sizes,
-          productName: entry.productName, productCode: entry.productCode, colorLabel: entry.colorLabel + sizeCompactor.notesFor(slice, activeMask),
+          productName: entry.productName, productCode: entry.productCode, colorLabel: entry.colorLabel + sizeCompactor.notesFor(slice, noteMask),
           quantities: band.quantities(slice.map(size => { const v = entry.sizeQty.get(size); return v ? v.toString() : (showZeroCell && entry.sizeQty.has(size) ? '0' : ''); })),
           rowQuantity: chunkQty.toString(), unitPrice: entry.unitPrice, rowAmount: formatMinorMoney(chunkAmt.toString()), rowAmountMinor: chunkAmt,
         });
@@ -453,9 +454,10 @@ export function buildPurchaseSlipPrint(data: PurchaseDetailDto): SlipPrintDocume
         const chunkQty = slice.reduce((sum, size) => sum + (entry.sizeQty.get(size) ?? 0n), 0n);
         const chunkAmt = slice.reduce((sum, size) => sum + (entry.sizeAmount.get(size) ?? 0n), 0n);
         const showZeroCell = !activeMask.some(Boolean);
+        const noteMask = showZeroCell ? slice.map(size => entry.sizeQty.has(size)) : activeMask;
         rows.push({
           groupKey: `${grp.key}:${start}`, groupLabel: grp.label, sizes: band.sizes,
-          productName: entry.productName, productCode: entry.productCode, colorLabel: entry.colorLabel + sizeCompactor.notesFor(slice, activeMask),
+          productName: entry.productName, productCode: entry.productCode, colorLabel: entry.colorLabel + sizeCompactor.notesFor(slice, noteMask),
           quantities: band.quantities(slice.map(size => { const v = entry.sizeQty.get(size); return v ? v.toString() : (showZeroCell && entry.sizeQty.has(size) ? '0' : ''); })),
           rowQuantity: chunkQty.toString(), unitPrice: entry.unitPrice, rowAmount: formatMinorMoney(chunkAmt.toString()), rowAmountMinor: chunkAmt,
         });
