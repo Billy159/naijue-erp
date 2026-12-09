@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
+import { downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit, previewLabelViaBridge, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
 import { base64ToUint8, createLabelApiClient, formatLabelSizeText, labelTemplateCacheKey, syncTemplatesToLocalBridge, type GarmentScope, type LabelKind, type LabelPrintBatchResult, type LabelProductSearchItem, type LabelProductWorkspace, type LabelSizeDefaultGroup } from './api.ts';
 import { LabelPrintModal } from './label-print-modal.tsx';
-import { lookupExcelStandardSize } from './size-reference.ts';
+import { lookupExcelStandardSize, lookupStandardPresetSize, STANDARD_SIZE_PRESETS, type StandardSizePresetId } from './size-reference.ts';
 import { ensureLabelPrintingStyles } from './styles.ts';
 
 type PageView = 'print' | 'detail' | 'defaults';
-interface RecentProduct { readonly productId: string; readonly productCode: string; readonly productName: string; readonly categoryName: string; }
+interface RecentProduct { readonly productId: string; readonly productCode: string; readonly productName: string; readonly categoryName: string; readonly retailPrice?: string | null; readonly sizeGroupName?: string; }
 const RECENT_STORAGE_KEY = 'naijue_label_recent_products_v1';
 const CARE_WIDTH_OPTIONS = ['6.5cm', '5.5cm', '3.5cm', '3.0cm'] as const;
 const MAX_PRINT_BATCH_SKUS = 2000;
@@ -36,6 +36,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const [helperOpen, setHelperOpen] = useState(false);
 
   const [searchText, setSearchText] = useState(''), [searchOpen, setSearchOpen] = useState(false), [searchResults, setSearchResults] = useState<readonly LabelProductSearchItem[]>([]), [searching, setSearching] = useState(false);
+  const [hoverProdId, setHoverProdId] = useState<string | null>(null), [hoverImgUrl, setHoverImgUrl] = useState<string | null>(null);
+  const imageCacheRef = useRef<Map<string, string | null>>(new Map());
   const [recentProducts, setRecentProducts] = useState<readonly RecentProduct[]>(loadRecentProducts);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<LabelProductWorkspace | null>(null), [wsLoading, setWsLoading] = useState(false), [wsError, setWsError] = useState<string | null>(null);
@@ -44,8 +46,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
 
   const [detailPriceWs, setDetailPriceWs] = useState<LabelProductWorkspace | null>(null), [detailCareWs, setDetailCareWs] = useState<LabelProductWorkspace | null>(null), [detailLoading, setDetailLoading] = useState(false), [detailCareWidth, setDetailCareWidth] = useState(''), [detailFitId, setDetailFitId] = useState('');
   const [detailDraft, setDetailDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingDetail, setSavingDetail] = useState(false), [uploadingKind, setUploadingKind] = useState<LabelKind | null>(null);
-  const priceFileRef = useRef<HTMLInputElement | null>(null), careFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null);
-  const [batchModalOpen, setBatchModalOpen] = useState(false), [batchKind, setBatchKind] = useState<LabelKind>('PRICE_TAG'), [batchCareWidth, setBatchCareWidth] = useState(''), [batchProgress, setBatchProgress] = useState<string | null>(null), [batchFailures, setBatchFailures] = useState<readonly string[]>([]);
+  const priceFileRef = useRef<HTMLInputElement | null>(null), careFileRef = useRef<HTMLInputElement | null>(null);
+  const [viewTpl, setViewTpl] = useState<{ ws: LabelProductWorkspace; template: NonNullable<LabelProductWorkspace['template']> } | null>(null), [viewTplPng, setViewTplPng] = useState<string | null>(null), [viewTplLoading, setViewTplLoading] = useState(false), [viewTplErr, setViewTplErr] = useState<string | null>(null);
   const [editSession, setEditSession] = useState<{ editId: string; productId: string; labelKind: LabelKind; fileName: string; initialTemplateId: string; initialSha256: string; initialVersion: number; changed: boolean; bytesBase64?: string } | null>(null), [syncingEdit, setSyncingEdit] = useState(false);
   const [defaultGroups, setDefaultGroups] = useState<readonly LabelSizeDefaultGroup[]>([]), [defaultsLoading, setDefaultsLoading] = useState(false), [activeGroupId, setActiveGroupId] = useState(''), [activeFitId, setActiveFitId] = useState(''), [activeScope, setActiveScope] = useState<GarmentScope>('ALL');
   const [defaultDraft, setDefaultDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingDefaults, setSavingDefaults] = useState(false);
@@ -84,12 +86,12 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     resolveSeqRef.current++;
     setResolvingBatch(false);
     setWsLoading(true); setWsError(null);
-    if (resetQty) { setWorkspace(null); setQtyMap({}); setPrintBatch(null); }
+    if (resetQty) { setWorkspace(null); setQtyMap({}); setPrintBatch(null); setViewTpl(null); }
     try {
       const ws = await api.readProductWorkspace(productId, kind);
       if (wsSeqRef.current === seq) {
         setWorkspace(ws);
-        setRecentProducts(saveRecentProduct({ productId: ws.productId, productCode: ws.productCode, productName: ws.productName, categoryName: ws.categoryName }));
+        setRecentProducts(saveRecentProduct({ productId: ws.productId, productCode: ws.productCode, productName: ws.productName, categoryName: ws.categoryName, retailPrice: ws.retailPrice, sizeGroupName: ws.sizeGroupName }));
       }
     } catch (err) {
       if (wsSeqRef.current === seq) setWsError(err instanceof Error ? err.message : '加载商品规格失败');
@@ -243,6 +245,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       }
       await api.uploadTemplate({ productId: editSession.productId, labelKind: editSession.labelKind, fileName: editSession.fileName, careWidth: null, expectedTemplateId: editSession.initialTemplateId, expectedSha256: editSession.initialSha256, expectedVersion: editSession.initialVersion, bytes: base64ToUint8(latest.bytesBase64) });
       const { productId: pid, labelKind: kind } = editSession; setEditSession(null); notify('模板修改已同步回 ERP 模板库');
+      setViewTpl(prev => prev && prev.ws.productId === pid && prev.template.labelKind === kind ? null : prev);
       if (selectedProductIdRef.current === pid && labelKindRef.current === kind) void loadWorkspace(pid, kind, false);
       if (viewRef.current === 'detail' && selectedProductIdRef.current === pid) void loadProductDetail(pid, detailFitIdRef.current, true);
     } catch (err) { notify(err instanceof Error ? err.message : '同步模板失败'); }
@@ -254,6 +257,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     try {
       const meta = await api.uploadTemplate({ productId, labelKind: kind, fileName: file.name, careWidth: kind === 'CARE_LABEL' ? careWidth : null, bytes: await file.arrayBuffer() });
       notify(`已上传「${meta.fileName}」(v${meta.version})${meta.detectedFields.warning ? ` · 提示：${meta.detectedFields.warning}` : ''}`);
+      setViewTpl(prev => prev && prev.ws.productId === productId && prev.template.labelKind === kind ? null : prev);
       if (selectedProductIdRef.current === productId) {
         void loadWorkspace(productId, labelKindRef.current, false);
         if (viewRef.current === 'detail') void loadProductDetail(productId, detailFitIdRef.current, true, kind === 'CARE_LABEL');
@@ -287,6 +291,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       notify('已删除模板');
       if (selectedProductIdRef.current === productId) {
         if (kind === 'CARE_LABEL') setDetailCareWidth('');
+        setViewTpl(prev => prev && prev.ws.productId === productId && prev.template.labelKind === kind ? null : prev);
         void loadWorkspace(productId, labelKindRef.current, false);
         if (viewRef.current === 'detail') void loadProductDetail(productId, detailFitIdRef.current, true, kind === 'CARE_LABEL');
       }
@@ -294,28 +299,66 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     finally { setUploadingKind(null); }
   };
 
-  const handleBatchUploadFiles = async (files: FileList | null) => {
-    const btwFiles = files ? Array.from(files).filter(f => /\.btw$/i.test(f.name)) : [];
-    if (btwFiles.length === 0) { notify('请选择 .btw 模板文件'); return; }
-    let ok = 0, skip = 0; const failed: string[] = [];
-    for (let i = 0; i < btwFiles.length; i++) {
-      const file = btwFiles[i]!; setBatchProgress(`正在处理 (${i + 1}/${btwFiles.length})：${file.name}`);
-      const rawCode = file.name.replace(/\.btw$/i, '');
-      if (!rawCode || rawCode.trim() !== rawCode) { skip++; failed.push(`${file.name}(未识别款号)`); continue; }
-      try {
-        const res = await api.searchProducts({ search: rawCode, labelKind: batchKind, page: 1, pageSize: 10 });
-        const exact = res.items.find(it => it.productCode === rawCode) ?? null;
-        if (!exact) { skip++; failed.push(`${file.name}(未匹配到精确款号)`); continue; }
-        await api.uploadTemplate({ productId: exact.productId, labelKind: batchKind, fileName: file.name, careWidth: batchKind === 'CARE_LABEL' ? (batchCareWidth || null) : null, bytes: await file.arrayBuffer() });
-        ok++;
-      } catch (err) { skip++; failed.push(`${file.name}(${err instanceof Error ? err.message : '失败'})`); }
+  const handleApplyPresetToDetail = (presetId: StandardSizePresetId) => {
+    const baseWs = detailPriceWs ?? detailCareWs;
+    if (!baseWs || !detailFitId) return;
+    const fitName = baseWs.fits.find(f => f.fitId === detailFitId)?.fitName ?? '';
+    const presetLabel = STANDARD_SIZE_PRESETS.find(x => x.id === presetId)?.label ?? presetId;
+    let filled = 0;
+    const next: Record<string, { offlineModel: string; offlineSpec: string }> = { ...detailDraft };
+    for (const sz of baseWs.sizes) {
+      const hit = lookupStandardPresetSize(presetId, fitName, sz.sizeName);
+      if (hit) { next[sz.sizeId] = { offlineModel: hit.offlineModel, offlineSpec: hit.offlineSpec }; filled++; }
     }
-    setBatchProgress(null); setBatchModalOpen(false);
-    setBatchFailures(failed);
-    notify(`批量导入完成：成功 ${ok} 个${skip > 0 ? `，跳过/失败 ${skip} 个` : ''}`);
-    if (failed.length > 0 && failed.length <= 5) notify(`未导入：${failed.join('；')}`);
-    if (selectedProductIdRef.current) void loadWorkspace(selectedProductIdRef.current, labelKindRef.current, false);
+    setDetailDraft(next);
+    notify(filled > 0 ? `已按「${presetLabel}」填入 ${filled} 个尺码，可微调后点「保存号型」生效` : `当前尺码组暂无可匹配「${presetLabel}」的尺码`);
   };
+
+  const pickSampleForTemplate = (ws: LabelProductWorkspace, kind: LabelKind) => {
+    const sizeById = new Map(ws.sizes.map(s => [s.sizeId, s.sizeName]));
+    for (const row of ws.rows) for (const c of row.cells) {
+      if (kind === 'PRICE_TAG' && !c.mainBarcode) continue;
+      return { colorName: row.colorName, fitName: row.fitName, sizeName: sizeById.get(c.sizeId) ?? '', offlineModel: c.offlineModel, offlineSpec: c.offlineSpec, mainBarcode: c.mainBarcode };
+    }
+    const firstRow = ws.rows[0], firstCell = firstRow?.cells[0];
+    return { colorName: firstRow?.colorName ?? '标准色', fitName: firstRow?.fitName ?? '标准', sizeName: firstCell ? (sizeById.get(firstCell.sizeId) ?? '') : (ws.sizes[0]?.sizeName ?? ''), offlineModel: firstCell?.offlineModel ?? '', offlineSpec: firstCell?.offlineSpec ?? '', mainBarcode: firstCell?.mainBarcode ?? null };
+  };
+
+  useEffect(() => {
+    if (!viewTpl) { setViewTplPng(null); setViewTplErr(null); setViewTplLoading(false); return; }
+    let cancelled = false; const ctrl = new AbortController();
+    setViewTplPng(null); setViewTplErr(null); setViewTplLoading(true);
+    void (async () => {
+      try {
+        const st = await probeLocalPrintBridge(ctrl.signal);
+        if (cancelled) return;
+        setBridge(st);
+        if (!st.connected || (st.version ?? 0) < 9 || !st.bartenderReady) { setViewTplErr('连接本机 Windows 小助手后将直接渲染 .btw 文件的真实 PNG 样张'); return; }
+        const shaMap = await syncTemplatesToLocalBridge(api, [viewTpl.template], ctrl.signal);
+        const actualSha = shaMap.get(labelTemplateCacheKey(viewTpl.template)) ?? viewTpl.template.sha256;
+        const sample = pickSampleForTemplate(viewTpl.ws, viewTpl.template.labelKind);
+        const res = await previewLabelViaBridge({ sha256: actualSha, barcode: viewTpl.template.labelKind === 'PRICE_TAG' ? sample.mainBarcode : null, sizeText: formatLabelSizeText(sample.offlineModel, sample.offlineSpec, sample.sizeName), colorText: sample.colorName, fitText: sample.fitName }, ctrl.signal);
+        if (!cancelled) setViewTplPng(res.pngDataUrl || null);
+      } catch (err) {
+        if (!cancelled && !ctrl.signal.aborted) setViewTplErr(err instanceof Error ? err.message : '加载样张预览失败');
+      } finally { if (!cancelled) setViewTplLoading(false); }
+    })();
+    return () => { cancelled = true; ctrl.abort(); };
+  }, [api, viewTpl]);
+
+  const hoverCandidateList: readonly (LabelProductSearchItem | RecentProduct)[] = !searchText.trim() && recentProducts.length > 0 ? recentProducts : searchResults;
+  const activeHoverProd = hoverCandidateList.find(it => it.productId === hoverProdId) ?? hoverCandidateList[0] ?? null;
+  const activeHoverProdId = searchOpen ? (activeHoverProd?.productId ?? null) : null;
+  useEffect(() => {
+    if (!activeHoverProdId) { setHoverImgUrl(null); return; }
+    if (imageCacheRef.current.has(activeHoverProdId)) { setHoverImgUrl(imageCacheRef.current.get(activeHoverProdId) ?? null); return; }
+    let cancelled = false; const ctrl = new AbortController(); setHoverImgUrl(null);
+    const base = (p.apiBase ?? '/api').replace(/\/+$/, '');
+    void fetch(`${base}/products/images/query`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productId: activeHoverProdId }), signal: ctrl.signal })
+      .then(async r => { if (!r.ok) return; const data = await r.json() as { images?: readonly { thumbnailUrl?: string }[] } | null; const url = data?.images?.[0]?.thumbnailUrl ?? null; imageCacheRef.current.set(activeHoverProdId, url); if (!cancelled) setHoverImgUrl(url); })
+      .catch(() => { if (!cancelled) setHoverImgUrl(null); });
+    return () => { cancelled = true; ctrl.abort(); };
+  }, [activeHoverProdId, p.apiBase]);
 
   const handleSaveDetailOverrides = async () => {
     const baseWs = detailPriceWs ?? detailCareWs;
@@ -413,8 +456,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
           <div className="lp-head">
             <h1>标签打印</h1>
             <div className="lp-head-actions">
-              {p.canManageTemplates && <button type="button" className="lp-head-action" onClick={() => { setBatchKind(labelKind); setBatchModalOpen(true); }}>批量导入 .btw</button>}
-              <button type="button" className="lp-head-action" onClick={() => setView('defaults')}>尺码组默认号型</button>
+              {p.canManageTemplates && <button type="button" className="lp-head-action" onClick={() => setView('defaults')}>尺码组默认号型</button>}
               <div className="lp-helper-wrap">
                 <button type="button" className="lp-head-action" onClick={() => setHelperOpen(v => !v)}>
                   <span className={`lp-dot ${bridgeReady ? 'ok' : 'warn'}`} />
@@ -439,19 +481,6 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
             </div>
           </div>
 
-          {batchFailures.length > 0 && (
-            <div role="alert" style={{ marginBottom: 12, padding: '10px 14px', border: '1px solid #f7ba1e', borderRadius: 6, background: '#fff7e8', fontSize: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 8 }}>
-                <strong>共 {batchFailures.length} 个 .btw 文件未能导入（请核对文件名是否与商品款号完全一致）：</strong>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button type="button" className="btn" onClick={() => { void navigator.clipboard?.writeText(batchFailures.join('\n')).then(() => notify('已复制失败文件清单'), () => {}); }}>复制清单</button>
-                  <button type="button" className="btn" onClick={() => setBatchFailures([])}>关闭提示</button>
-                </div>
-              </div>
-              <div style={{ maxHeight: 136, overflowY: 'auto', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{batchFailures.join('；')}</div>
-            </div>
-          )}
-
           {/* 第 2 层：独立查询与标签类型行 */}
           <section className="lp-query" aria-label="商品查询与标签类型">
             <div className="lp-query-field">
@@ -459,23 +488,40 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
               <div className="lp-search-wrap">
                 <input id="lp-product-search" type="text" className="lp-search-input" placeholder="搜索货号、尾号或商品名称（如 5351 / 休闲西服）" value={searchText} onFocus={() => setSearchOpen(true)} onBlur={() => window.setTimeout(() => setSearchOpen(false), 180)} onChange={e => { setSearchText(e.target.value); setSearchOpen(true); }} />
                 {searchOpen && (
-                  <div className="lp-pop lp-dropdown">
-                    <div className="lp-dropdown-head">{searchText.trim() ? '搜索结果' : recentProducts.length > 0 ? '最近打印' : '商品列表'}</div>
-                    {!searchText.trim() && recentProducts.length > 0 && recentProducts.map(item => (
-                      <div key={`recent-${item.productId}`} className="lp-dropdown-item" onMouseDown={e => { e.preventDefault(); setSelectedProductId(item.productId); setSearchText(`${item.productCode} ${item.productName}`); setSearchOpen(false); }}>
-                        <div><span className="lp-code">{item.productCode}</span> <span>{item.productName}</span>{item.categoryName && <span className="lp-muted"> · {item.categoryName}</span>}</div><span className="lp-muted">最近</span>
-                      </div>
-                    ))}
-                    {(searchText.trim() || recentProducts.length === 0) && (<>
-                      {searching && <div className="lp-dropdown-item lp-muted">搜索中…</div>}
-                      {!searching && searchResults.length === 0 && <div className="lp-dropdown-item lp-muted">未找到匹配商品</div>}
-                      {!searching && searchResults.map(item => (
-                        <div key={item.productId} className="lp-dropdown-item" onMouseDown={e => { e.preventDefault(); setSelectedProductId(item.productId); setSearchText(`${item.productCode} ${item.productName}`); setSearchOpen(false); }}>
-                          <div><span className="lp-code">{item.productCode}</span> <span>{item.productName}</span>{item.categoryName && <span className="lp-muted"> · {item.categoryName}</span>}</div>
-                          <span className={`lp-badge ${item.template ? 'lp-badge-ok' : 'lp-badge-warn'}`}>{item.template ? `已传 v${item.template.version}` : '未传'}</span>
+                  <div className="lp-picker-pop">
+                    <div className="lp-picker-list">
+                      <div className="lp-dropdown-head">{searchText.trim() ? '搜索结果' : recentProducts.length > 0 ? '最近打印' : '商品列表'}</div>
+                      {!searchText.trim() && recentProducts.length > 0 && recentProducts.map(item => (
+                        <div key={`recent-${item.productId}`} className="lp-dropdown-item" onMouseEnter={() => setHoverProdId(item.productId)} onMouseDown={e => { e.preventDefault(); setSelectedProductId(item.productId); setSearchText(`${item.productCode} ${item.productName}`); setSearchOpen(false); }}>
+                          <div><span className="lp-code">{item.productCode}</span> <span>{item.productName}</span>{item.categoryName && <span className="lp-muted"> · {item.categoryName}</span>}</div><span className="lp-muted">最近</span>
                         </div>
                       ))}
-                    </>)}
+                      {(searchText.trim() || recentProducts.length === 0) && (<>
+                        {searching && <div className="lp-dropdown-item lp-muted">搜索中…</div>}
+                        {!searching && searchResults.length === 0 && <div className="lp-dropdown-item lp-muted">未找到匹配商品</div>}
+                        {!searching && searchResults.map(item => (
+                          <div key={item.productId} className="lp-dropdown-item" onMouseEnter={() => setHoverProdId(item.productId)} onMouseDown={e => { e.preventDefault(); setSelectedProductId(item.productId); setSearchText(`${item.productCode} ${item.productName}`); setSearchOpen(false); }}>
+                            <div><span className="lp-code">{item.productCode}</span> <span>{item.productName}</span>{item.categoryName && <span className="lp-muted"> · {item.categoryName}</span>}</div>
+                            <span className={`lp-badge ${item.template ? 'lp-badge-ok' : 'lp-badge-warn'}`}>{item.template ? `已传 v${item.template.version}` : '未传'}</span>
+                          </div>
+                        ))}
+                      </>)}
+                    </div>
+                    {activeHoverProd && (
+                      <aside className="lp-picker-card" onMouseDown={e => e.preventDefault()}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, fontWeight: 600, color: 'var(--ca-ink-2)' }}>
+                          <span>商品资料</span>
+                          {'seasonName' in activeHoverProd && typeof activeHoverProd.seasonName === 'string' && activeHoverProd.seasonName ? <span className="lp-badge lp-badge-muted">{activeHoverProd.seasonName}</span> : null}
+                        </div>
+                        <div className="lp-picker-photo">{hoverImgUrl ? <img src={hoverImgUrl} alt={activeHoverProd.productName} /> : <span className="lp-muted">暂无款式图</span>}</div>
+                        <div className="lp-picker-meta">
+                          <div><small>款号</small><span className="lp-mono">{activeHoverProd.productCode}</span></div>
+                          <div><small>零售价</small><span>{activeHoverProd.retailPrice ? `¥${activeHoverProd.retailPrice}` : '—'}</span></div>
+                          <div><small>分类</small><span>{activeHoverProd.categoryName || '—'}</span></div>
+                          <div><small>尺码组</small><span>{activeHoverProd.sizeGroupName || '—'}</span></div>
+                        </div>
+                      </aside>
+                    )}
                   </div>
                 )}
               </div>
@@ -516,7 +562,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                   )}
                 </div>
                 <div className="lp-result-actions">
-                  {activeTemplate && <button type="button" className="lp-plain-action" onClick={() => void handleOpenTemplateInBarTender(workspace.productId, activeTemplate.labelKind, activeTemplate)}>在 BarTender 中打开</button>}
+                  {activeTemplate && <button type="button" className="lp-plain-action" onClick={() => setViewTpl({ ws: workspace, template: activeTemplate })}>查看模板</button>}
                   <button type="button" className="lp-plain-action" style={!wsLoading && !activeTemplate ? { fontWeight: 600 } : undefined} onClick={openProductDetail}>{wsLoading || activeTemplate ? '模板与号型' : `上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`}</button>
                 </div>
               </div>
@@ -649,7 +695,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                                 ) : <span className="lp-muted">—</span>}
                               </td>
                               <td className="lp-muted" style={{ width: 165 }}>{tpl ? `${tpl.updatedAt.slice(0, 16).replace('T', ' ')}（${tpl.updatedByName}）` : '—'}</td>
-                              <td style={{ width: 185, whiteSpace: 'nowrap' }}>
+                              <td style={{ width: 250, whiteSpace: 'nowrap' }}>
+                                {tpl && <button type="button" className="btn" disabled={detailLoading || savingDetail} onClick={() => { const srcWs = isCare ? detailCareWs : detailPriceWs; if (srcWs) setViewTpl({ ws: srcWs, template: tpl }); }}>查看模板</button>}
                                 {tpl && <button type="button" className="btn" disabled={detailLoading || savingDetail} onClick={() => void handleOpenTemplateInBarTender(detailBaseWs.productId, kind, tpl)}>BarTender 打开</button>}
                                 {p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading || savingDetail} onClick={() => (isCare ? careFileRef : priceFileRef).current?.click()}>{uploadingKind === kind ? '上传中…' : tpl ? '替换' : '上传 .btw'}</button>}
                                 {tpl && p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading || savingDetail} style={{ color: 'var(--ca-critical,#b23d42)' }} onClick={() => void handleDeleteTemplate(detailBaseWs.productId, detailBaseWs.productCode, kind)}>删除</button>}
@@ -671,6 +718,15 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                           <span>当前版型：</span>
                           <select className="lp-inline-select" disabled={savingDetail || detailLoading || uploadingKind !== null} value={detailFitId} onChange={e => switchDetailFit(e.target.value)}>
                             {detailBaseWs.fits.map(f => <option key={f.fitId} value={f.fitId}>{f.fitName}</option>)}
+                          </select>
+                        </label>
+                      )}
+                      {p.canManageTemplates && detailFitId && (
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ca-ink-2)' }}>
+                          <span>快捷套用：</span>
+                          <select className="lp-inline-select accent" disabled={savingDetail || detailLoading || uploadingKind !== null} value="" onChange={e => { const pid = e.target.value as StandardSizePresetId | ''; if (pid) handleApplyPresetToDetail(pid); }}>
+                            <option value="">一键套用 7 套标准预设…</option>
+                            {STANDARD_SIZE_PRESETS.map(rp => <option key={rp.id} value={rp.id}>套用：{rp.label}</option>)}
                           </select>
                         </label>
                       )}
@@ -773,42 +829,43 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
         </div>
       )}
 
-      {/* ==================== 弹窗：批量导入 .btw ==================== */}
-      {batchModalOpen && (
-        <div className="lp-modal-backdrop" role="dialog" aria-modal="true" aria-label="批量导入模板">
-          <div className="lp-modal-card compact">
-            <div className="lp-modal-head">
-              <h3 className="lp-modal-title">批量导入模板 (.btw)</h3>
-              <button type="button" className="btn" onClick={() => setBatchModalOpen(false)} disabled={batchProgress !== null}>关闭</button>
-            </div>
-            <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <span style={{ color: 'var(--ca-ink-2)' }}>导入类型</span>
-                <div className="lp-seg">
-                  <button type="button" disabled={batchProgress !== null} className={batchKind === 'PRICE_TAG' ? 'active' : ''} onClick={() => setBatchKind('PRICE_TAG')}>价格牌模板</button>
-                  <button type="button" disabled={batchProgress !== null} className={batchKind === 'CARE_LABEL' ? 'active' : ''} onClick={() => setBatchKind('CARE_LABEL')}>洗水唛模板</button>
+      {/* ==================== 弹窗：查看模板（0 填数实景样张核对） ==================== */}
+      {viewTpl && (() => {
+        const sample = pickSampleForTemplate(viewTpl.ws, viewTpl.template.labelKind);
+        const isPrice = viewTpl.template.labelKind === 'PRICE_TAG';
+        return (
+          <div className="lp-modal-backdrop" role="dialog" aria-modal="true" aria-label="查看模板" onClick={() => setViewTpl(null)}>
+            <div className="lp-modal-card compact" onClick={e => e.stopPropagation()}>
+              <div className="lp-modal-head">
+                <div>
+                  <h3 className="lp-modal-title">查看{isPrice ? '价格牌' : '洗水唛'}模板 · {viewTpl.ws.productCode}</h3>
+                  <div className="lp-modal-sub">{viewTpl.template.fileName} (v{viewTpl.template.version}){viewTpl.template.careWidth ? ` · 宽 ${viewTpl.template.careWidth}` : ''}</div>
                 </div>
-                {batchKind === 'CARE_LABEL' && (
-                  <select className="lp-inline-select" disabled={batchProgress !== null} value={batchCareWidth} onChange={e => setBatchCareWidth(e.target.value)}>
-                    <option value="">默认不改宽度</option>
-                    {CARE_WIDTH_OPTIONS.map(w => <option key={w} value={w}>统一宽度 {w}</option>)}
-                  </select>
-                )}
+                <button type="button" className="btn" onClick={() => setViewTpl(null)}>关闭</button>
               </div>
-              <input ref={batchFileRef} type="file" accept=".btw" multiple hidden onChange={e => { const files = e.target.files; void handleBatchUploadFiles(files); e.target.value = ''; }} />
-              <div style={{ border: '1px dashed var(--ca-control-border,#c9ced6)', padding: '22px 16px', textAlign: 'center', background: 'var(--ca-surface-subtle,#f6f7f8)' }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>按文件名精确匹配商品款号批量导入</div>
-                <div className="lp-muted" style={{ marginBottom: 10 }}>例如「501XF5395351.btw」自动绑定到款号 501XF5395351</div>
-                <button type="button" className="btn primary" disabled={batchProgress !== null} onClick={() => batchFileRef.current?.click()}>{batchProgress ? '批量导入中…' : '选择多个 .btw 文件'}</button>
+              <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--ca-surface-subtle,#f6f7f8)', overflowY: 'auto' }}>
+                <div className="lp-preview-stage">
+                  {viewTplLoading && <div className="lp-muted">正在由 BarTender 渲染真实样张…</div>}
+                  {!viewTplLoading && viewTplPng && <img src={viewTplPng} alt="BarTender 实景样张" className="lp-preview-img" />}
+                  {!viewTplLoading && !viewTplPng && <div className="lp-muted">{viewTplErr ?? '连接本机 Windows 小助手后将直接渲染 .btw 文件的真实 PNG 样张'}</div>}
+                </div>
+                <div className="lp-replace-strip">
+                  <div className="lp-muted">样张示例替换字段（成分、价格与静态表沿用原 .btw 不动）</div>
+                  <div className="lp-replace-grid">
+                    <div className="lp-replace-cell"><small>颜色 / 版型</small><strong>{sample.colorName} · {sample.fitName}</strong></div>
+                    <div className="lp-replace-cell"><small>线下号型 / 规格</small><strong>{formatLabelSizeText(sample.offlineModel, sample.offlineSpec, sample.sizeName)}</strong></div>
+                    <div className="lp-replace-cell"><small>{isPrice ? '主条码' : '洗水唛带宽'}</small><strong>{isPrice ? (sample.mainBarcode || '无条码') : (viewTpl.template.careWidth || '未标注')}</strong></div>
+                  </div>
+                </div>
               </div>
-              {batchProgress && <div className="lp-alert lp-alert-ok" style={{ margin: 0 }}>{batchProgress}</div>}
-            </div>
-            <div className="lp-modal-foot">
-              <button type="button" className="btn" onClick={() => setBatchModalOpen(false)} disabled={batchProgress !== null}>关闭</button>
+              <div className="lp-modal-foot">
+                <button type="button" className="btn" onClick={() => void handleOpenTemplateInBarTender(viewTpl.ws.productId, viewTpl.template.labelKind, viewTpl.template)}>在 BarTender 中打开</button>
+                <button type="button" className="btn primary" onClick={() => setViewTpl(null)}>关闭</button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {printBatch && <LabelPrintModal api={api} batch={printBatch.res} requestedItems={printBatch.items} canManageTemplates={p.canManageTemplates} {...(p.onPrintingChange ? { onPrintingChange: p.onPrintingChange } : {})} onClose={() => setPrintBatch(null)} onPrinted={cnt => notify(`已发送 ${cnt} 张标签到打印机`)} onQuantityChange={(skuId, qty) => setQtyMap(prev => ({ ...prev, [skuId]: qty > 0 ? String(qty) : '' }))} onTemplateSynced={() => { if (selectedProductId) void loadWorkspace(selectedProductId, labelKind, false); }} />}
     </div>

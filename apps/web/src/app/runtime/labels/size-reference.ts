@@ -116,3 +116,48 @@ export function lookupExcelStandardSize(sizeGroupName: string, fitName: string, 
 
   return null;
 }
+
+export type StandardSizePresetId = 'MEN_TOP_STD' | 'MEN_SUIT_42' | 'MEN_PANTS_EURO' | 'MEN_PANTS_INCH' | 'MEN_SHIRT' | 'WOMEN_TOP' | 'WOMEN_PANTS';
+export const STANDARD_SIZE_PRESETS: readonly { readonly id: StandardSizePresetId; readonly label: string }[] = [
+  { id: 'MEN_TOP_STD', label: '男上装/西服标准 (44~62)' }, { id: 'MEN_SUIT_42', label: '男西服老组 (42~60)' },
+  { id: 'MEN_PANTS_EURO', label: '男西裤 · 欧码 (42~60)' }, { id: 'MEN_PANTS_INCH', label: '男西裤 · 英寸码 (29~40)' },
+  { id: 'MEN_SHIRT', label: '男衬衫 · 领围 (37~46)' }, { id: 'WOMEN_TOP', label: '女上装 (150/XS~195/6XL)' }, { id: 'WOMEN_PANTS', label: '女裤装 (150/XS~195/6XL)' },
+];
+const MEN_SHIRT_BASE = 37;
+export function lookupStandardPresetSize(presetId: StandardSizePresetId, fitName: string, sizeName: string): SizeReferenceEntry | null {
+  const grade = detectFitGrade(fitName), tok = normalizeSizeToken(sizeName);
+  if (!tok) return null;
+  if (presetId === 'WOMEN_TOP' || presetId === 'WOMEN_PANTS') {
+    if (grade === 'D' || tok.num) return null;
+    const row = WOMEN_SIZES.find(([h, a]) => (!tok.height || h === tok.height) && (!tok.alpha || a === tok.alpha));
+    if (!row) return null;
+    const [h, a, topBase, bottomBase] = row, step = grade === 'C' ? 4 : grade === 'B' ? 2 : 0;
+    return { offlineModel: `${h}/${(presetId === 'WOMEN_PANTS' ? bottomBase : topBase) + step}${grade}`, offlineSpec: a };
+  }
+  if (presetId === 'MEN_PANTS_INCH') {
+    const fn = fitName.trim().toUpperCase();
+    if (fn && !/^(A|A版|A型|标准|标准版|通用|常规|无版型)$/.test(fn)) return null;
+    return tok.num && tok.num !== '42' && !tok.height && !tok.alpha && MEN_PANTS_NUMERIC[tok.num]
+      ? { offlineModel: MEN_PANTS_NUMERIC[tok.num]!, offlineSpec: tok.num }
+      : null;
+  }
+  if (presetId === 'MEN_PANTS_EURO') {
+    if (grade === 'D') return null;
+    const idx = MEN_TOP_HEIGHTS.findIndex(([h, a, eu]) => (!tok.height || h === tok.height) && (!tok.alpha || a === tok.alpha) && (!tok.num || String(Number(eu) - 2) === tok.num));
+    if (idx < 0) return null;
+    const table = grade === 'C' ? MEN_BOTTOM_BY_HEIGHT_C : grade === 'B' ? MEN_BOTTOM_BY_HEIGHT_B : MEN_BOTTOM_BY_HEIGHT_A;
+    const hit = table[MEN_TOP_HEIGHTS[idx]![0]];
+    return hit ? { offlineModel: hit[0], offlineSpec: hit[1] } : null;
+  }
+  if (presetId === 'MEN_SHIRT') {
+    const idx = tok.num && !tok.height && !tok.alpha ? Number(tok.num) - MEN_SHIRT_BASE
+      : !tok.num ? MEN_TOP_HEIGHTS.findIndex(([h, a]) => (!tok.height || h === tok.height) && (!tok.alpha || a === tok.alpha)) : -1;
+    if (idx < 0 || idx >= MEN_TOP_HEIGHTS.length) return null;
+    const [h, , , chestA] = MEN_TOP_HEIGHTS[idx]!, offset = grade === 'D' ? 12 : grade === 'C' ? 8 : grade === 'B' ? 4 : 0;
+    return { offlineModel: `${h}/${chestA + offset}${grade}`, offlineSpec: String(MEN_SHIRT_BASE + idx) };
+  }
+  const idx = MEN_TOP_HEIGHTS.findIndex(([h, a, eu]) => (!tok.height || h === tok.height) && (!tok.alpha || a === tok.alpha) && (!tok.num || (presetId === 'MEN_SUIT_42' ? String(Number(eu) - 2) : eu) === tok.num));
+  if (idx < 0) return null;
+  const [h, , eu, chestA] = MEN_TOP_HEIGHTS[idx]!, offset = grade === 'D' ? 12 : grade === 'C' ? 8 : grade === 'B' ? 4 : 0;
+  return { offlineModel: `${h}/${chestA + offset}${grade}`, offlineSpec: presetId === 'MEN_SUIT_42' ? String(Number(eu) - 2) : eu };
+}
