@@ -298,25 +298,29 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
         }
         const groupIds = [...groupIdSet];
         const sizeGroups: SalesPrintSizeGroup[] = [];
+        let catalogComplete = true;
         if (groupIds.length > 0) {
           const memberRows = (await query(`/* sales-detail:size-groups */ SELECT g.id AS size_group_id, g.code AS group_code, g.name AS group_name,
             m.size_id, z.name AS size_name, m.display_order FROM naijue_erp.size_group g
             JOIN naijue_erp.size_group_member m ON m.size_group_id = g.id JOIN naijue_erp.size z ON z.id = m.size_id
             WHERE g.id = ANY($1::uuid[]) ORDER BY ${sizeGroupRankSql("g")}, g.code COLLATE "C", g.id, m.display_order, z.id LIMIT 1001`, [groupIds])).rows;
-          requireDomain(memberRows.length <= 1000, "SALES_READ_TOO_LARGE", "Sales detail size groups exceed bounded response limit");
-          const groupMap = new Map<EntityId<"sizeGroup">, { sizeGroupId: EntityId<"sizeGroup">; code: string; name: string; members: { sizeId: EntityId<"size">; name: string; displayOrder: number }[] }>();
-          for (const mr of memberRows) {
-            const sgId = id("sizeGroup", mr.size_group_id);
-            let group = groupMap.get(sgId);
-            if (!group) {
-              group = { sizeGroupId: sgId, code: stringValue(mr.group_code), name: stringValue(mr.group_name), members: [] };
-              groupMap.set(sgId, group);
+          if (memberRows.length > 1000) {
+            catalogComplete = false;
+          } else {
+            const groupMap = new Map<EntityId<"sizeGroup">, { sizeGroupId: EntityId<"sizeGroup">; code: string; name: string; members: { sizeId: EntityId<"size">; name: string; displayOrder: number }[] }>();
+            for (const mr of memberRows) {
+              const sgId = id("sizeGroup", mr.size_group_id);
+              let group = groupMap.get(sgId);
+              if (!group) {
+                group = { sizeGroupId: sgId, code: stringValue(mr.group_code), name: stringValue(mr.group_name), members: [] };
+                groupMap.set(sgId, group);
+              }
+              group.members.push({ sizeId: id("size", mr.size_id), name: stringValue(mr.size_name), displayOrder: integerValue(mr.display_order) });
             }
-            group.members.push({ sizeId: id("size", mr.size_id), name: stringValue(mr.size_name), displayOrder: integerValue(mr.display_order) });
+            sizeGroups.push(...groupMap.values());
           }
-          sizeGroups.push(...groupMap.values());
         }
-        printCatalog = { lineSizeGroupIds: Object.freeze(lineSizeGroupIds), sizeGroups };
+        if (catalogComplete) printCatalog = { lineSizeGroupIds: Object.freeze(lineSizeGroupIds), sizeGroups };
       }
       // Product decision: hall-authorized sales detail preserves persisted line prices
       // (and keeps draft editing consistent), while customerPricing.priceTier stays
