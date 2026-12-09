@@ -220,22 +220,22 @@ async function insertNewFinanceDocument(
       }
       await query("ROLLBACK TO SAVEPOINT finance_doc_insert_num");
       await query("RELEASE SAVEPOINT finance_doc_insert_num");
-      await query(
-        `SELECT setval(
-          'naijue_erp.finance_document_number_seq',
-          GREATEST(
-            $1::bigint,
-            (SELECT last_value FROM naijue_erp.finance_document_number_seq),
-            COALESCE((
-              SELECT MAX(substring(number FROM '([0-9]+)$')::bigint)
-                FROM naijue_erp.finance_document
-               WHERE number ~ '^[A-Z]+-[0-9]{4}-[0-9]{2}-[0-9]+$'
-            ), 0)
-          ),
-          true
-        )`,
-        [seq.toString()],
-      );
+      // Advance sequence monotonically via nextval (never setval) so concurrent callers
+      // that invoke nextval without this advisory lock can never have their sequence rewound.
+      const maxRow = (await query(
+        `SELECT COALESCE(MAX(substring(number FROM '([0-9]+)$')::bigint), 0)::bigint AS max_tail
+           FROM naijue_erp.finance_document
+          WHERE number ~ '^[A-Z]+-[0-9]{4}-[0-9]{2}-[0-9]+$'`,
+      )).rows[0];
+      const maxTail = BigInt(String(maxRow?.max_tail ?? "0"));
+      const gap = maxTail > seq ? maxTail - seq : 0n;
+      if (gap > 0n) {
+        const steps = gap > 50000n ? 50000 : Number(gap);
+        await query(
+          `SELECT nextval('naijue_erp.finance_document_number_seq') FROM generate_series(1, $1::int)`,
+          [steps],
+        );
+      }
     }
   }
   throw new Error("Failed to allocate unique finance document number");

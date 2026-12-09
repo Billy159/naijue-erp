@@ -625,13 +625,16 @@ test("PostgresFinanceStore: recovers automatically when finance_document_number_
           if (sql.includes("FROM naijue_erp.payment_account")) {
             return { rows: [{ id: ID_ACC_A, enabled: true }, { id: ID_ACC_B, enabled: true }] };
           }
+          if (sql.includes("FROM generate_series(1, $1::int)")) {
+            seq += 241;
+            return { rows: [] };
+          }
+          if (sql.includes("AS max_tail")) {
+            return { rows: [{ max_tail: "242" }] };
+          }
           if (sql.includes("nextval('naijue_erp.finance_document_number_seq')")) {
             seq += 1;
             return { rows: [{ seq: String(seq) }] };
-          }
-          if (sql.includes("SELECT setval(")) {
-            seq = 242;
-            return { rows: [{ setval: "242" }] };
           }
           if (sql.includes("INSERT INTO naijue_erp.finance_document (")) {
             insertAttempts += 1;
@@ -685,5 +688,6 @@ test("PostgresFinanceStore: recovers automatically when finance_document_number_
   const lockIdx = executedSqls.findIndex(s => s.includes("pg_advisory_xact_lock") && s.includes("hashtextextended"));
   const nextvalIdx = executedSqls.findIndex(s => s.includes("nextval('naijue_erp.finance_document_number_seq')"));
   assert.ok(lockIdx >= 0 && nextvalIdx > lockIdx, "Must acquire advisory lock before nextval so allocation and recovery share the same lock");
-  assert.ok(executedSqls.some(s => s.includes("SELECT setval(") && s.includes("SELECT last_value FROM naijue_erp.finance_document_number_seq")), "Must never rewind finance_document_number_seq below current last_value");
+  assert.ok(executedSqls.some(s => s.includes("FROM generate_series(1, $1::int)")), "Must advance finance_document_number_seq monotonically via nextval");
+  assert.ok(!executedSqls.some(s => s.includes("setval(")), "Must never call setval in runtime recovery so concurrent nextval callers cannot be rewound");
 });
