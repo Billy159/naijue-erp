@@ -59,6 +59,8 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     }
     if (this.#staleSendingCleaned || this.#sendingWritesInFlight > 0) return;
     const hasRemainingSending = await runTx(this.#pool, async query => {
+      const readyRes = await query(`SELECT naijue_erp.standard_business_ready() AS ready`);
+      if (readyRes.rows[0]?.ready !== true) return true;
       const check = await query(`SELECT EXISTS (SELECT 1 FROM naijue_erp.sales_performance_wecom_log WHERE status = 'SENDING') AS has_sending`);
       if (!check.rows[0]?.has_sending) return false;
       await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = 'FAILED', error_message = '服务在推送期间异常重启，为防重复发送已停止自动重发，请核对企微群后按需手动补发' WHERE status = 'SENDING' AND created_at < now() - interval '2 minutes'`);

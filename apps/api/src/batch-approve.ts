@@ -196,6 +196,54 @@ export async function executeBatchApprove(input: {
 
   await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
 
+  // Preserve sequential semantics for stock/credit-dependent batches (e.g. a return listed before a sale of the same SKU):
+  // if concurrency > 1 and a later item failed due to insufficient stock or credit limit while an earlier item succeeded,
+  // retry those failed items once in original order using the exact same itemRequestKey.
+  if (concurrency > 1 && !stopped) {
+    let earlierSucceeded = false;
+    for (let i = 0; i < input.items.length; i += 1) {
+      const res = slotResults[i];
+      if (!res) continue;
+      if (res.status === "APPROVED") {
+        earlierSucceeded = true;
+        continue;
+      }
+      if (!earlierSucceeded || (res.code !== "INSUFFICIENT_STOCK" && res.code !== "SALES_CREDIT_LIMIT_EXCEEDED")) {
+        continue;
+      }
+      if (input.shouldStop?.()) break;
+      const item = input.items[i]!;
+      const itemRequestKey = `${input.requestKey}:${item.id}`;
+      try {
+        const approved = await input.approveOne(item, itemRequestKey);
+        if (approved === null) break;
+        slotResults[i] = {
+          id: item.id,
+          status: "APPROVED",
+          version: approved.version,
+          operationId: approved.operationId,
+        };
+      } catch (error) {
+        if (error instanceof DomainError && error.code === "BATCH_CLIENT_DISCONNECTED") break;
+        if (error instanceof DomainError) {
+          slotResults[i] = {
+            id: item.id,
+            status: "FAILED",
+            code: error.code,
+            message: formatBatchApproveError(input.docLabel, error),
+          };
+        } else {
+          slotResults[i] = {
+            id: item.id,
+            status: "FAILED",
+            code: "INTERNAL_ERROR",
+            message: "审核处理失败，请稍后重试。",
+          };
+        }
+      }
+    }
+  }
+
   const results: BatchApproveItemResult[] = [];
   let succeededCount = 0;
   let failedCount = 0;

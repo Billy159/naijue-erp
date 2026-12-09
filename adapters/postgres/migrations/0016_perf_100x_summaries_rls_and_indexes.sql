@@ -867,6 +867,18 @@ DECLARE
   rec record;
 BEGIN
   IF OLD.status IS DISTINCT FROM NEW.status AND (OLD.status = 'IMPORTED' OR NEW.status = 'IMPORTED') THEN
+    -- Acquire last-deal locks BEFORE party-balance locks to match sales_header AFTER trigger name order
+    -- (trg_last_deal_on_sales_header runs before trg_party_balance_on_sales_header).
+    FOR rec IN
+      SELECT DISTINCT sh.customer_id, ls.product_id
+      FROM naijue_erp.sales_header sh
+      JOIN naijue_erp.sales_line l ON l.sales_id = sh.id
+      JOIN naijue_erp.sku ls ON ls.id = l.sku_id
+      WHERE sh.import_batch_id = NEW.id AND sh.status = 'APPROVED'
+      ORDER BY sh.customer_id, ls.product_id
+    LOOP
+      PERFORM naijue_erp.recompute_customer_product_last_deal(rec.customer_id, rec.product_id);
+    END LOOP;
     FOR v_cid IN
       SELECT DISTINCT sh.customer_id
       FROM naijue_erp.sales_header sh
@@ -882,16 +894,6 @@ BEGIN
       ORDER BY ph.supplier_id
     LOOP
       PERFORM naijue_erp.recompute_party_balance_summary('SUPPLIER', v_sid);
-    END LOOP;
-    FOR rec IN
-      SELECT DISTINCT sh.customer_id, ls.product_id
-      FROM naijue_erp.sales_header sh
-      JOIN naijue_erp.sales_line l ON l.sales_id = sh.id
-      JOIN naijue_erp.sku ls ON ls.id = l.sku_id
-      WHERE sh.import_batch_id = NEW.id AND sh.status = 'APPROVED'
-      ORDER BY sh.customer_id, ls.product_id
-    LOOP
-      PERFORM naijue_erp.recompute_customer_product_last_deal(rec.customer_id, rec.product_id);
     END LOOP;
   END IF;
   RETURN NULL;

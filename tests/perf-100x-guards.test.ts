@@ -196,6 +196,9 @@ test("perf-100x guard: sales-performance hall detail avoids full-company scan an
           if (sql.includes("sales_performance:ready")) {
             return { rows: [{ ready: true, snapshot_at: new Date("2026-12-08T14:00:00.000Z") }], rowCount: 1 };
           }
+          if (sql.includes("standard_business_ready() AS ready")) {
+            return { rows: [{ ready: true }], rowCount: 1 };
+          }
           if (sql.includes("sales_performance:identity")) {
             return {
               rows: [{ account_id: accountId, login_enabled: true, role: "ADMIN", roles: ["ADMIN"], employment_status: "在职", hall_id: null, hall_enabled: null }],
@@ -244,6 +247,9 @@ test("perf-100x guard: sales-performance hall detail avoids full-company scan an
       return {
         async query(sql: string) {
           retrySqlCalls.push(sql);
+          if (sql.includes("standard_business_ready() AS ready")) {
+            return { rows: [{ ready: true }], rowCount: 1 };
+          }
           if (sql.includes("WHERE status = 'SENDING') AS has_sending")) {
             const has = remainingSendingReads > 0;
             remainingSendingReads = Math.max(0, remainingSendingReads - 1);
