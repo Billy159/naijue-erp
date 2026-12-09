@@ -861,40 +861,123 @@ ORDER BY sh.customer_id, ls.product_id, sh.business_date DESC, sh.created_at DES
 CREATE OR REPLACE FUNCTION naijue_erp.trg_sync_summaries_on_import_batch_publish() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
 AS $$
-DECLARE
-  v_cid uuid;
-  v_sid uuid;
-  rec record;
 BEGIN
   IF OLD.status IS DISTINCT FROM NEW.status AND (OLD.status = 'IMPORTED' OR NEW.status = 'IMPORTED') THEN
-    -- Acquire last-deal locks BEFORE party-balance locks to match sales_header AFTER trigger name order
-    -- (trg_last_deal_on_sales_header runs before trg_party_balance_on_sales_header).
-    FOR rec IN
+    -- Acquire table locks in the same order as sales_header AFTER triggers
+    -- (customer_product_last_deal -> party_balance_summary) so large batch publication
+    -- uses O(1) locks instead of exhausting max_locks_per_transaction.
+    LOCK TABLE naijue_erp.customer_product_last_deal IN SHARE ROW EXCLUSIVE MODE;
+    LOCK TABLE naijue_erp.party_balance_summary IN SHARE ROW EXCLUSIVE MODE;
+
+    -- Set-based refresh of affected (customer_id, product_id) pairs in customer_product_last_deal
+    WITH affected_pairs AS (
       SELECT DISTINCT sh.customer_id, ls.product_id
       FROM naijue_erp.sales_header sh
       JOIN naijue_erp.sales_line l ON l.sales_id = sh.id
       JOIN naijue_erp.sku ls ON ls.id = l.sku_id
       WHERE sh.import_batch_id = NEW.id AND sh.status = 'APPROVED'
-      ORDER BY sh.customer_id, ls.product_id
-    LOOP
-      PERFORM naijue_erp.recompute_customer_product_last_deal(rec.customer_id, rec.product_id);
-    END LOOP;
-    FOR v_cid IN
-      SELECT DISTINCT sh.customer_id
+    ),
+    recomputed AS (
+      SELECT DISTINCT ON (sh.customer_id, ls.product_id)
+        sh.customer_id, ls.product_id, l.deal_price, sh.business_date, sh.id AS sales_id
+      FROM affected_pairs ap
+      JOIN naijue_erp.sales_header sh ON sh.customer_id = ap.customer_id AND sh.status = 'APPROVED'
+        AND (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = sh.import_batch_id AND ib.status = 'IMPORTED'))
+      JOIN naijue_erp.sales_line l ON l.sales_id = sh.id AND l.is_current = true AND l.is_gift IS NOT TRUE AND l.quantity > 0 AND l.deal_price > 0
+      JOIN naijue_erp.sku ls ON ls.id = l.sku_id AND ls.product_id = ap.product_id
+      ORDER BY sh.customer_id, ls.product_id, sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC, sh.id DESC, l.id DESC
+    ),
+    del_stale AS (
+      DELETE FROM naijue_erp.customer_product_last_deal cpld
+      USING affected_pairs ap
+      WHERE cpld.customer_id = ap.customer_id AND cpld.product_id = ap.product_id
+        AND NOT EXISTS (SELECT 1 FROM recomputed r WHERE r.customer_id = ap.customer_id AND r.product_id = ap.product_id)
+    )
+    INSERT INTO naijue_erp.customer_product_last_deal (customer_id, product_id, deal_price, business_date, sales_id, updated_at)
+    SELECT customer_id, product_id, deal_price, business_date, sales_id, now()
+    FROM recomputed
+    ON CONFLICT (customer_id, product_id) DO UPDATE
+      SET deal_price = EXCLUDED.deal_price,
+          business_date = EXCLUDED.business_date,
+          sales_id = EXCLUDED.sales_id,
+          updated_at = EXCLUDED.updated_at;
+
+    -- Set-based refresh of affected customers and suppliers in party_balance_summary
+    WITH affected_parties AS (
+      SELECT DISTINCT 'CUSTOMER'::text AS party_kind, sh.customer_id AS party_id
       FROM naijue_erp.sales_header sh
       WHERE sh.import_batch_id = NEW.id AND sh.status = 'APPROVED'
-      ORDER BY sh.customer_id
-    LOOP
-      PERFORM naijue_erp.recompute_party_balance_summary('CUSTOMER', v_cid);
-    END LOOP;
-    FOR v_sid IN
-      SELECT DISTINCT ph.supplier_id
+      UNION
+      SELECT DISTINCT 'SUPPLIER'::text AS party_kind, ph.supplier_id AS party_id
       FROM naijue_erp.purchase_header ph
       WHERE ph.import_batch_id = NEW.id
-      ORDER BY ph.supplier_id
-    LOOP
-      PERFORM naijue_erp.recompute_party_balance_summary('SUPPLIER', v_sid);
-    END LOOP;
+    ),
+    movements AS (
+      SELECT op.party_kind, op.party_id, op.net_receivable::numeric AS net_delta
+      FROM affected_parties ap
+      JOIN naijue_erp.finance_opening_party op ON op.party_kind = ap.party_kind AND op.party_id = ap.party_id
+      UNION ALL
+      SELECT 'SUPPLIER'::text, b.supplier_id, (-(b.payable_amount - b.cash_paid_amount))::numeric
+      FROM affected_parties ap
+      JOIN naijue_erp.finance_purchase_ap_bridge b ON ap.party_kind = 'SUPPLIER' AND b.supplier_id = ap.party_id
+      WHERE b.status = 'APPROVED' AND (b.payable_amount <> 0 OR b.cash_paid_amount <> 0)
+        AND NOT EXISTS (
+          SELECT 1 FROM naijue_erp.purchase_header ph
+          WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id
+            AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = ph.import_batch_id AND ib.status = 'IMPORTED'))
+        )
+      UNION ALL
+      SELECT 'SUPPLIER'::text, ph.supplier_id, (-(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END))::numeric
+      FROM (
+        SELECT ph.id, ph.number, ph.supplier_id, ph.total_amount, b.cash_paid_amount AS bridge_cash,
+               ROW_NUMBER() OVER (PARTITION BY ph.number, ph.supplier_id ORDER BY ph.created_at ASC NULLS LAST, ph.id ASC) AS rn
+        FROM affected_parties ap
+        JOIN naijue_erp.purchase_header ph ON ap.party_kind = 'SUPPLIER' AND ph.supplier_id = ap.party_id
+        LEFT JOIN naijue_erp.finance_purchase_ap_bridge b ON b.number = ph.number AND b.supplier_id = ph.supplier_id AND b.status = 'APPROVED'
+        WHERE ph.status = 'APPROVED'
+          AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = ph.import_batch_id AND ib.status = 'IMPORTED'))
+      ) ph
+      WHERE ph.total_amount <> 0 OR (ph.rn = 1 AND COALESCE(ph.bridge_cash, 0) <> 0)
+      UNION ALL
+      SELECT 'CUSTOMER'::text, h.customer_id,
+             (h.net_due - COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0))::numeric
+      FROM affected_parties ap
+      JOIN naijue_erp.sales_header h ON ap.party_kind = 'CUSTOMER' AND h.customer_id = ap.party_id
+      WHERE h.status = 'APPROVED'
+        AND (h.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = h.import_batch_id AND ib.status = 'IMPORTED'))
+        AND (h.net_due <> 0 OR EXISTS (SELECT 1 FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id AND ss.amount <> 0))
+      UNION ALL
+      SELECT d.party_kind, d.party_id,
+             (CASE d.doc_kind
+               WHEN 'PAYMENT' THEN (d.total_amount + d.discount_amount)
+               WHEN 'RECEIPT' THEN -(d.total_amount + d.discount_amount)
+               WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END
+               WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0))
+               ELSE 0
+             END)::numeric
+      FROM affected_parties ap
+      JOIN naijue_erp.finance_document d ON d.party_kind = ap.party_kind AND d.party_id = ap.party_id
+      WHERE d.status = 'APPROVED' AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')
+    ),
+    recomputed AS (
+      SELECT party_kind, party_id, ROUND(COALESCE(SUM(net_delta), 0)::numeric, 2) AS net_receivable, COUNT(*)::int AS tx_count
+      FROM movements
+      GROUP BY party_kind, party_id
+      HAVING COUNT(*) > 0 OR COALESCE(SUM(net_delta), 0) <> 0
+    ),
+    del_stale AS (
+      DELETE FROM naijue_erp.party_balance_summary pbs
+      USING affected_parties ap
+      WHERE pbs.party_kind = ap.party_kind AND pbs.party_id = ap.party_id
+        AND NOT EXISTS (SELECT 1 FROM recomputed r WHERE r.party_kind = ap.party_kind AND r.party_id = ap.party_id)
+    )
+    INSERT INTO naijue_erp.party_balance_summary (party_kind, party_id, net_receivable, tx_count, updated_at)
+    SELECT party_kind, party_id, net_receivable, tx_count, now()
+    FROM recomputed
+    ON CONFLICT (party_kind, party_id) DO UPDATE
+      SET net_receivable = EXCLUDED.net_receivable,
+          tx_count = EXCLUDED.tx_count,
+          updated_at = EXCLUDED.updated_at;
   END IF;
   RETURN NULL;
 END;
