@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PostgresCurrentFormReader } from "../adapters/postgres/src/current-form-reader.ts";
 import { PostgresSalesQueryReader } from "../adapters/postgres/src/sales-query-reader.ts";
 import { currentCustomerRecommendationWire, currentProductPricingWire } from "../apps/api/src/current-form-http.ts";
 import { defaultDealPriceForProduct, isNonRetailCustomer, productReferencePrice, salesProposalBelowMinimumLines, salesProposalCreditStatus } from "../apps/web/src/current-form/sales-proposal.ts";
@@ -79,12 +80,12 @@ test("sales credit limit blocks approval when projected debt exceeds creditLimit
 
 test("PostgresSalesQueryReader masks customer priceTier to retail_price for SALESPERSON while preserving persisted document line referencePrice", async () => {
   const time = "2026-10-20T12:00:00.000000Z";
-  const makePool = (dbRole: "SALESPERSON" | "ADMIN", customerPriceTier: string, lineReferencePrice: string) => ({
+  const makePool = (dbRole: "SALESPERSON" | "ADMIN" | "WAREHOUSE", customerPriceTier: string, lineReferencePrice: string, capturedBalanceSql?: string[]) => ({
     async connect() {
       return {
         async query(sql: string) {
           if (sql.includes("read-authorization:identity")) {
-            return { rows: [{ account_id: actor.accountId, staff_id: sid("staff", 1), login_enabled: true, role: dbRole, employment_status: "在职", hall_id: actor.hallId, native_hall_id: actor.hallId, hall_enabled: true }], rowCount: 1 };
+            return { rows: [{ account_id: actor.accountId, staff_id: sid("staff", 1), login_enabled: true, role: dbRole, roles: [dbRole], employment_status: "在职", hall_id: actor.hallId, native_hall_id: actor.hallId, hall_enabled: true }], rowCount: 1 };
           }
           if (sql.includes("ordinary-detail:ready")) return { rows: [{ business_ready: true }], rowCount: 1 };
           if (sql.includes("sales-detail:header")) {
@@ -115,7 +116,10 @@ test("PostgresSalesQueryReader masks customer priceTier to retail_price for SALE
             };
           }
           if (sql.includes("sales-detail:settlements")) return { rows: [], rowCount: 0 };
-          if (sql.includes("sales-detail:customer-balance")) return { rows: [{ customer_balance: "1200.00" }], rowCount: 1 };
+          if (sql.includes("sales-detail:customer-balance")) {
+            capturedBalanceSql?.push(sql);
+            return { rows: [{ customer_balance: "1200.00" }], rowCount: 1 };
+          }
           return { rows: [], rowCount: 0 };
         },
         release() {},
@@ -126,7 +130,8 @@ test("PostgresSalesQueryReader masks customer priceTier to retail_price for SALE
     profile: "source-confirmed-unified-native-v1" as const,
     runtime27: { profile: "EXACT27" as const, contract: "UNIFIED_ORDINARY_RUNTIME27_V1" as const, async assertReady() {} },
   };
-  const spDetail = await new PostgresSalesQueryReader(makePool("SALESPERSON", "wholesale5_price", "350.00"), opts).readViewDetail({
+  const spSql: string[] = [];
+  const spDetail = await new PostgresSalesQueryReader(makePool("SALESPERSON", "wholesale5_price", "350.00", spSql), opts).readViewDetail({
     actor,
     scope: { kind: "restricted", clauses: [{ hallId: ids.hall }] },
     parameters: { salesId: ids.sales },
@@ -135,8 +140,24 @@ test("PostgresSalesQueryReader masks customer priceTier to retail_price for SALE
   assert.equal(spDetail.document.lines[0]?.referencePrice, minorAmount("35000"));
   assert.equal(spDetail.customerPricing?.priceTier, "retail_price");
   assert.equal(spDetail.customerPricing?.balance, "1200.00");
+  assert.equal(spDetail.customerPricing?.balanceScoped, true);
+  assert.equal(spSql[0]?.includes("finance_document"), false);
 
-  const adminDetail = await new PostgresSalesQueryReader(makePool("ADMIN", "wholesale5_price", "350.00"), opts).readViewDetail({
+  const whSql: string[] = [];
+  const whDetail = await new PostgresSalesQueryReader(makePool("WAREHOUSE", "wholesale5_price", "350.00", whSql), opts).readViewDetail({
+    actor,
+    scope: { kind: "all" },
+    parameters: { salesId: ids.sales },
+    signal: new AbortController().signal,
+  });
+  assert.equal(whDetail.customerPricing?.priceTier, "wholesale5_price");
+  assert.equal(whDetail.customerPricing?.balance, "1200.00");
+  assert.equal(whDetail.customerPricing?.balanceScoped, undefined);
+  assert.equal(whSql[0]?.includes("finance_opening_party"), true);
+  assert.equal(whSql[0]?.includes("finance_document"), true);
+
+  const adminSql: string[] = [];
+  const adminDetail = await new PostgresSalesQueryReader(makePool("ADMIN", "wholesale5_price", "350.00", adminSql), opts).readViewDetail({
     actor,
     scope: { kind: "all" },
     parameters: { salesId: ids.sales },
@@ -144,6 +165,55 @@ test("PostgresSalesQueryReader masks customer priceTier to retail_price for SALE
   });
   assert.equal(adminDetail.document.lines[0]?.referencePrice, minorAmount("35000"));
   assert.equal(adminDetail.customerPricing?.priceTier, "wholesale5_price");
+  assert.equal(adminDetail.customerPricing?.balanceScoped, undefined);
+  assert.equal(adminSql[0]?.includes("finance_document"), true);
+});
+
+test("PostgresCurrentFormReader includes finance opening & receipts in customer balance for WAREHOUSE (full grant) but keeps SALESPERSON scoped", async () => {
+  const runFor = async (dbRole: "WAREHOUSE" | "SALESPERSON", grant: { readonly kind: "all" } | { readonly kind: "halls"; readonly hallIds: readonly (typeof ids.hall)[] }) => {
+    const capturedPageSql: string[] = [];
+    const pool = {
+      async connect() {
+        return {
+          async query(sql: string) {
+            if (sql.includes("current-form:identity")) {
+              return { rows: [{ account_id: actor.accountId, staff_id: sid("staff", 1), login_enabled: true, role: dbRole, roles: [dbRole], employment_status: "在职", hall_id: ids.hall, native_hall_id: ids.hall, hall_enabled: true }], rowCount: 1 };
+            }
+            if (sql.includes("current-form:sales-hall")) return { rows: [{ id: ids.hall, enabled: true }], rowCount: 1 };
+            if (sql.includes("current-form:count")) return { rows: [{ total: "1" }], rowCount: 1 };
+            if (sql.includes("current-form:page")) {
+              capturedPageSql.push(sql);
+              return {
+                rows: [{
+                  id: ids.customer, name: "方钱江  诸暨", code: "AC-01-0008",
+                  hall_id: null, hall_name: null, payment_method_id: null, payment_method_name: null,
+                  is_recommended: false, price_tier: "retail_price", credit_limit: "10000.00",
+                  customer_balance: "4200.00", is_hall_default_customer: false,
+                }],
+                rowCount: 1,
+              };
+            }
+            return { rows: [], rowCount: 0 };
+          },
+          release() {},
+        };
+      },
+    };
+    const reader = new PostgresCurrentFormReader(pool, { async authorize() { return grant; } });
+    const res = await reader.readSalesReferences(actor, { kind: "customer", hallId: ids.hall, search: "方钱江", page: 1, pageSize: 20 }, new AbortController().signal);
+    return { item: res.items[0]!, pageSql: capturedPageSql[0] ?? "" };
+  };
+
+  const wh = await runFor("WAREHOUSE", { kind: "all" });
+  assert.equal(wh.item.balance, "4200.00");
+  assert.equal(wh.item.balanceScoped, undefined);
+  assert.equal(wh.pageSql.includes("finance_opening_party"), true);
+  assert.equal(wh.pageSql.includes("finance_document"), true);
+
+  const sp = await runFor("SALESPERSON", { kind: "halls", hallIds: [ids.hall] });
+  assert.equal(sp.item.balanceScoped, true);
+  assert.equal(sp.pageSql.includes("finance_opening_party"), false);
+  assert.equal(sp.pageSql.includes("finance_document"), false);
 });
 
 test("retail vs non-retail balance visibility, default deal price priority, minimum price checks, and wire negotiation", () => {
