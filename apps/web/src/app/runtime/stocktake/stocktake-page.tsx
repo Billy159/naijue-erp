@@ -349,7 +349,7 @@ export function StocktakeDocumentPage(p: {
         skuId: s.skuId, skuCode: s.skuCode, productCode: prod.productCode, productName: prod.name,
         colorName: s.colorName, fitName: s.fitName, sizeName: s.sizeName,
         bookQuantity: s.bookQuantity, bookStocktakeSeq: s.bookStocktakeSeq,
-        countedQuantity: (parseSignedInt(s.bookQuantity) ?? 0n) >= 0n ? s.bookQuantity : '0',
+        countedQuantity: '0',
         notes: '',
       }));
       return added.length > 0 ? [...prev, ...added] : prev;
@@ -459,7 +459,7 @@ export function StocktakeDocumentPage(p: {
       markWriting(false);
       if (!p.stocktakeId) void p.navigate(`stocktake/edit/${encodeURIComponent(saved.stocktakeId)}`);
     } catch (err) {
-      if (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500) {
+      if (err instanceof HttpQueryError && ((err.status !== null && err.status >= 400 && err.status < 500) || err.code === 'REQUEST_TOO_LARGE')) {
         pendingKeyRef.current = null;
         setUncertain(false);
       } else {
