@@ -58,7 +58,7 @@ export function createFinanceFeature(options: ReadyPageOptions, navigate: Naviga
     }
 
     let root: Root | null = null;
-    const dispose = () => { root?.unmount(); root = null; };
+    const dispose = () => { unresolvedWrite = false; root?.unmount(); root = null; };
     const workbook = (rows: readonly (readonly string[])[], title: string, signal?: AbortSignal) =>
       options.inventory.createWorkbook((async function* () { for (const row of rows) yield row; })(), title, signal ?? new AbortController().signal);
 

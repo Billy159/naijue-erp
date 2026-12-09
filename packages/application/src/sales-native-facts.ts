@@ -1,5 +1,3 @@
-import { SalesCreditLimitExceededError } from "../../domain/src/sales-settlement-error.ts";
-import { addMoney, minorAmount, negateMoney } from "../../domain/src/values.ts";
 import { hasUnchangedHistoricalSettlement, isHistoricalReceiveAmountCorrection, provesHistoricalReceiveAmountSave, retainedSalesApprovalSnapshot } from './sales-retained-approval.ts';
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
@@ -136,14 +134,6 @@ export function createNativeTransactionSalesBusinessRules(): SalesBusinessRules 
       const hallProof=await historicalHallProof(previous,document,current,tx,stockBasis);
       const retainedReceiveAmount=stockBasis==='CUTOFF_HISTORY'&&priorApproved!==undefined&&isHistoricalReceiveAmountCorrection(priorApproved,document);
       await createCandidateSalesBusinessRules(resolver(document, current, previous,tx,hallProof,retainedReceiveAmount,priorApproved)).assertReferencesAndEconomics(document, tx, retained, stockBasis);
-      if (current.customer.creditLimit !== undefined && current.customer.creditLimit !== null) {
-        const settled = document.settlements.reduce((sum, row) => addMoney(sum, row.direction === "RECEIVE" ? row.amount : negateMoney(row.amount)), minorAmount("0"));
-        const thisUnpaid = document.header.netDue - settled;
-        const existingBalance = current.customer.existingBalance ?? minorAmount("0");
-        if (thisUnpaid > 0n && existingBalance + thisUnpaid > current.customer.creditLimit) {
-          throw new SalesCreditLimitExceededError(existingBalance, thisUnpaid, current.customer.creditLimit);
-        }
-      }
     }
   });
 }

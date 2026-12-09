@@ -225,7 +225,7 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
    if (replace && location.hash !== '#' + next) history.replaceState({ replicaRoutePosition: currentPosition }, '', '#' + next);
    return true;
   }
-  if (!canLeave()) { if(isLabelPrintActive())toast('标签正在打印中，请等待当前批次完成后再离开页面。');else if(!pages.hasUnresolvedWrite()&&current?.canDiscard?.())askLeave(next,replace,historyDelta);else toast('请先保存或取消当前编辑，当前输入已保留。');return false; }
+  if (!canLeave()) { if(isLabelPrintActive())toast('标签正在打印中，请等待当前批次完成后再离开页面。');else if(!pages.hasUnresolvedWrite()&&current?.canDiscard?.())askLeave(next,replace,historyDelta);else { const uncertainBanner = page.querySelector<HTMLElement>('[data-finance-uncertain="true"]'); if (uncertainBanner) { uncertainBanner.scrollIntoView({ behavior: 'smooth', block: 'center' }); toast('当前有待确认的财务提交，请先在页面顶部点击“重试保存”或“放弃待确认”后再切换菜单。'); } else toast('请先保存或取消当前编辑，当前输入已保留。'); } return false; }
   clearPage(); route = next; presentation.activate(next); const request = serial;
   const baseNext = next.split('?')[0] ?? next;
   const pageCaption = (Object.hasOwn(captions, next) ? captions[next] : Object.hasOwn(captions, baseNext) ? captions[baseNext] : undefined) ?? (baseNext.startsWith('finance/bookkeeping/')?'财务管理 / 财务记账':baseNext.startsWith('finance/')?'财务管理':baseNext.startsWith('transfer/')?'库存管理 / 调拨单':baseNext.startsWith('purchase/')?'库存管理 / 进货单':baseNext.startsWith('stocktake/')?'库存管理 / 盘点单':baseNext.startsWith('replenish/')?'库存管理 / 补货表':baseNext.startsWith('sales/')?'销售管理 / 销货单':baseNext.startsWith('products/')?'商品管理 / 商品信息':'业务页面');

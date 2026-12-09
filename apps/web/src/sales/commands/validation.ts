@@ -94,7 +94,12 @@ export function validateSalesDraft(value: unknown, context: SalesDraftValidation
       const row = value as SalesDraftDto['lines'][number];
       if (row.pricingRule !== null && row.zeroConfirmed !== null && row.isGift !== null && row.allocatedDiscount !== null) continue;
       const old = context.previous.lines.find(line => line.id === row.id);
-      if (!old || economicFields.some(key => old[key] !== row[key])) invalid();
+      if (old && economicFields.every(key => old[key] === row[key])) continue;
+      const completeHistoricalMonetary = typeof row.isGift === 'boolean' && row.allocatedDiscount !== null
+        && row.pricingRule !== 'DISCOUNT' && row.discountTenths === null
+        && (row.isGift ? row.dealPrice === '0' : BigInt(row.dealPrice) > 0n);
+      if (completeHistoricalMonetary && BigInt(row.lineAmount) === quantity(row.quantity) * BigInt(row.dealPrice)) continue;
+      invalid();
     }
     if (BigInt(h.grossAmount as string) !== sum || BigInt(h.netDue as string) !== sum - discount) invalid();
   }

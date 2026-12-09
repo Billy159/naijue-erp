@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FinanceDocumentDetail, FinanceDocumentDraftValues, FinanceDocumentListItem, FinanceDocumentListPage, FinanceReferencesResult } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinanceDocKind, FinancePartyKind, FinanceScopeKind } from '../../../../../../packages/domain/src/finance.ts';
-import { DOC_KIND_LABELS, FinanceHttpError, STAT_GROUP_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, todayIso, type FinanceHttpClient } from '../../../finance/client.ts';
+import { DOC_KIND_LABELS, FinanceHttpError, STAT_GROUP_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, isDefiniteFinanceWriteFailure, todayIso, type FinanceHttpClient } from '../../../finance/client.ts';
 import { Pagination } from '../common/ui/pagination.tsx';
 import type { BookkeepingTab } from './feature.tsx';
 import { FinanceAccountPair, FinanceDateInput, FinanceSingleSelect, buildAccountOptions, type FinanceSelectOption } from './finance-pickers.tsx';
@@ -306,8 +306,7 @@ export function FinanceBookkeepingPage(props: {
       } else setEditor(null);
       await loadRefs(); await latestLoadListRef.current();
     } catch (err) {
-      const isClientReject = err instanceof FinanceHttpError && err.code !== 'IDEMPOTENCY_CONFLICT' && ['invalid', 'conflict', 'not-found', 'unauthenticated', 'forbidden'].includes(err.kind);
-      if (isClientReject) { pendingWriteKeys.delete(keySlot); setUncertainAction(null); settled = true; }
+      if (isDefiniteFinanceWriteFailure(err)) { pendingWriteKeys.delete(keySlot); setUncertainAction(null); settled = true; }
       else setUncertainAction(prev => prev ?? action);
       handleErr(err);
     } finally {
@@ -338,8 +337,7 @@ export function FinanceBookkeepingPage(props: {
       if (keepNext) { setTrFromId(''); setTimeout(() => trFromInputRef.current?.focus(), 40); } else { setTrFromId(''); setTrToId(''); }
       await loadRefs(); await latestLoadListRef.current();
     } catch (err) {
-      const isClientReject = err instanceof FinanceHttpError && err.code !== 'IDEMPOTENCY_CONFLICT' && ['invalid', 'conflict', 'not-found', 'unauthenticated', 'forbidden'].includes(err.kind);
-      if (isClientReject) { pendingWriteKeys.delete(keySlot); setUncertainTransfer(false); settled = true; } else setUncertainTransfer(true);
+      if (isDefiniteFinanceWriteFailure(err)) { pendingWriteKeys.delete(keySlot); setUncertainTransfer(false); settled = true; } else setUncertainTransfer(true);
       handleErr(err);
     } finally {
       setSaving(false);
@@ -464,7 +462,7 @@ export function FinanceBookkeepingPage(props: {
         <div className="fin-editor-body">
           {error && <div className="fin-impact-bar error">{error}</div>}
           {uncertainAction && (
-            <div className="fin-impact-bar error">
+            <div className="fin-impact-bar error" data-finance-uncertain="true">
               <span>上次提交结果待确认：表单已锁定为原提交内容，请点击原保存按钮重试取回结果（防重复记账）；若已确认入账，可放弃并返回列表。</span>
               <button type="button" className="btn" disabled={saving} onClick={() => { pendingWriteKeys.delete(`DOC:${editor.id ?? 'new'}`); writeLockRef.current = false; setUncertainAction(null); setError(null); onUnresolvedWriteChange(false); setEditor(null); void loadList(); }}>放弃并返回列表</button>
             </div>
@@ -643,7 +641,7 @@ export function FinanceBookkeepingPage(props: {
       </div>
       {error && <div className="fin-impact-bar error">{error}</div>}
       {uncertainTransfer && (
-        <div className="fin-impact-bar error">
+        <div className="fin-impact-bar error" data-finance-uncertain="true">
           <span>上次转账提交结果待确认：请直接重试以防重复扣款；若已在列表中确认到账，可清除待确认状态。</span>
           <button type="button" className="btn" disabled={saving} onClick={() => { pendingWriteKeys.delete(`TRANSFER:${trEditing?.id ?? 'new'}`); writeLockRef.current = false; setUncertainTransfer(false); resetTransferForm(); setError(null); onUnresolvedWriteChange(false); void loadList(); }}>放弃待确认转账并刷新</button>
         </div>

@@ -230,6 +230,83 @@ async function validateDocumentReferences(
   }
 }
 
+function isFinanceDocumentNumberConflict(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const pgError = error as { code?: unknown; constraint?: unknown };
+  return pgError.code === "23505" && pgError.constraint === "finance_document_number_key";
+}
+
+async function insertNewFinanceDocument(
+  query: PgQuery,
+  input: {
+    readonly docId: string;
+    readonly values: FinanceDocumentDraftValues;
+    readonly targetStatus: FinanceDocStatus;
+    readonly totalStr: string;
+    readonly discountStr: string;
+    readonly identity: FinanceActorIdentity;
+    readonly now: string;
+  },
+): Promise<string> {
+  const { docId, values: v, targetStatus, totalStr, discountStr, identity, now } = input;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const seqRow = (await query(`SELECT nextval('naijue_erp.finance_document_number_seq')::bigint AS seq`)).rows[0]!;
+    const seq = BigInt(String(seqRow.seq));
+    const docNumber = formatFinanceDocumentNumber(v.docKind, v.businessDate, seq);
+    await query("SAVEPOINT finance_doc_insert_num");
+    try {
+      await query(
+        `INSERT INTO naijue_erp.finance_document (
+          id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction,
+          scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount,
+          exclude_from_profit, note, origin_kind, created_by_account_id, created_by_staff_id,
+          approved_by_account_id, approved_by_staff_id, created_at, updated_at, approved_at, version
+        ) VALUES (
+          $1::uuid,$2,$3,$4::date,$5,$6,$7::uuid,$8,$9,$10::uuid,$11::uuid,$12::uuid,$13::numeric,$14::numeric,
+          $15,$16,'NATIVE',$17::uuid,$18::uuid,$19::uuid,$20::uuid,$21::timestamptz,$21::timestamptz,$22::timestamptz,1
+        )`,
+        [
+          docId, docNumber, v.docKind, v.businessDate, targetStatus,
+          v.partyKind, v.partyId, v.adjustDirection,
+          v.scopeKind, v.hallId, v.fromAccountId, v.toAccountId,
+          totalStr, discountStr, Boolean(v.excludeFromProfit), v.note,
+          identity.accountId, identity.staffId,
+          targetStatus === "APPROVED" ? identity.accountId : null,
+          targetStatus === "APPROVED" ? identity.staffId : null,
+          now,
+          targetStatus === "APPROVED" ? now : null,
+        ],
+      );
+      await query("RELEASE SAVEPOINT finance_doc_insert_num");
+      return docNumber;
+    } catch (error) {
+      if (!isFinanceDocumentNumberConflict(error) || attempt >= 4) {
+        throw error;
+      }
+      await query("ROLLBACK TO SAVEPOINT finance_doc_insert_num");
+      await query("RELEASE SAVEPOINT finance_doc_insert_num");
+      // Advance sequence monotonically via nextval (never setval) so concurrent callers
+      // that invoke nextval without this advisory lock can never have their sequence rewound.
+      const maxRow = (await query(
+        `SELECT COALESCE(MAX(substring(number FROM '([0-9]+)$')::bigint), 0)::bigint AS max_tail
+           FROM naijue_erp.finance_document
+          WHERE number ~ '^[A-Z]+-[0-9]{4}-[0-9]{2}-[0-9]+$'`,
+      )).rows[0];
+      const maxTail = BigInt(String(maxRow?.max_tail ?? "0"));
+      let remaining = maxTail > seq ? maxTail - seq : 0n;
+      while (remaining > 0n) {
+        const steps = remaining > 50000n ? 50000 : Number(remaining);
+        await query(
+          `SELECT nextval('naijue_erp.finance_document_number_seq') FROM generate_series(1, $1::int)`,
+          [steps],
+        );
+        remaining -= BigInt(steps);
+      }
+    }
+  }
+  throw new Error("Failed to allocate unique finance document number");
+}
+
 export class PostgresFinanceStore implements FinanceStore {
   private readonly pool: PgPool;
   constructor(pool: PgPool) {
@@ -267,30 +344,15 @@ export class PostgresFinanceStore implements FinanceStore {
             collectCustomerCreditPartyId(targetStatus, v.docKind, v.partyKind, v.partyId),
           ]);
           docId = randomUUID();
-          const seqRow = (await query(`SELECT nextval('naijue_erp.finance_document_number_seq')::bigint AS seq`)).rows[0]!;
-          docNumber = formatFinanceDocumentNumber(v.docKind, v.businessDate, BigInt(String(seqRow.seq)));
-          await query(
-            `INSERT INTO naijue_erp.finance_document (
-              id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction,
-              scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount,
-              exclude_from_profit, note, origin_kind, created_by_account_id, created_by_staff_id,
-              approved_by_account_id, approved_by_staff_id, created_at, updated_at, approved_at, version
-            ) VALUES (
-              $1::uuid,$2,$3,$4::date,$5,$6,$7::uuid,$8,$9,$10::uuid,$11::uuid,$12::uuid,$13::numeric,$14::numeric,
-              $15,$16,'NATIVE',$17::uuid,$18::uuid,$19::uuid,$20::uuid,$21::timestamptz,$21::timestamptz,$22::timestamptz,1
-            )`,
-            [
-              docId, docNumber, v.docKind, v.businessDate, targetStatus,
-              v.partyKind, v.partyId, v.adjustDirection,
-              v.scopeKind, v.hallId, v.fromAccountId, v.toAccountId,
-              totalStr, discountStr, Boolean(v.excludeFromProfit), v.note,
-              identity.accountId, identity.staffId,
-              targetStatus === "APPROVED" ? identity.accountId : null,
-              targetStatus === "APPROVED" ? identity.staffId : null,
-              now,
-              targetStatus === "APPROVED" ? now : null,
-            ],
-          );
+          docNumber = await insertNewFinanceDocument(query, {
+            docId,
+            values: v,
+            targetStatus,
+            totalStr,
+            discountStr,
+            identity,
+            now,
+          });
         } else {
           const lockedCredit = new Set<string>();
           const peekRows = (await query(
