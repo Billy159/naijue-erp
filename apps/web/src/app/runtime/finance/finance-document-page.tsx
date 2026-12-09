@@ -192,7 +192,7 @@ export function FinanceBookkeepingPage(props: {
 
   const openCreateDrawer = (kind: BookkeepingDocKind) => {
     if (saving || uncertainAction !== null || writeLockRef.current) return;
-    setDrawerErr(null); setEditor(makeBlankEditor(kind, refs));
+    ++openReqSeqRef.current; setDrawerErr(null); setEditor(makeBlankEditor(kind, refs));
   };
 
   const openDocument = async (item: FinanceDocumentListItem) => {
@@ -407,7 +407,7 @@ export function FinanceBookkeepingPage(props: {
       if (!prev) return prev;
       const prevLineMinor = sumMinorDrafts(prev.lines), nextLines = prev.lines.map(l => l.key === key ? { ...l, ...patch } : l);
       let nextSettlements = prev.settlements;
-      if (!prev.unpaidCredit && prev.settlements.length === 1 && patch.amount !== undefined) {
+      if (!prev.unpaidCredit && !prev.partyKey && prev.settlements.length === 1 && patch.amount !== undefined) {
         const curStr = prev.settlements[0]!.amount.trim(), curMinor = parseExactMoneyMinor(curStr);
         if (curStr === '' || curMinor === prevLineMinor) {
           const nextSum = sumMinorDrafts(nextLines);
@@ -478,7 +478,7 @@ export function FinanceBookkeepingPage(props: {
                         if (!prev) return prev;
                         const prevLineM = sumMinorDrafts(prev.lines), nextLines = prev.lines.filter(l => l.key !== line.key);
                         let nextSet = prev.settlements;
-                        if (!prev.unpaidCredit && prev.settlements.length === 1) {
+                        if (!prev.unpaidCredit && !prev.partyKey && prev.settlements.length === 1) {
                           const curStr = prev.settlements[0]!.amount.trim(), curM = parseExactMoneyMinor(curStr);
                           if (curStr === '' || curM === prevLineM) { const ns = sumMinorDrafts(nextLines); nextSet = [{ ...prev.settlements[0]!, amount: ns !== 0n ? formatMinorDecimal(ns) : '' }]; }
                         }

@@ -483,7 +483,7 @@ export interface ProfitMissingCostItem {
   readonly productName: string;
   readonly colorName: string;
   readonly sizeName: string;
-  readonly quantity: number;
+  readonly quantity: string;
   readonly dealPrice: string;
 }
 

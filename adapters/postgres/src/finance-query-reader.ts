@@ -1471,7 +1471,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                    COALESCE(p.name, sl.product_name_snapshot, '未命名商品') AS product_name,
                    COALESCE(col.name, sl.color_name_snapshot, '') AS color_name,
                    COALESCE(sz.name, sl.size_name_snapshot, '') AS size_name,
-                   sl.quantity::int AS quantity, sl.deal_price::text AS deal_price
+                   sl.quantity::text AS quantity, sl.deal_price::text AS deal_price
             FROM naijue_erp.sales_line sl
             JOIN naijue_erp.sales_header h ON h.id = sl.sales_id
             LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id
@@ -1498,7 +1498,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             productName: String(r.product_name ?? ""),
             colorName: String(r.color_name ?? ""),
             sizeName: String(r.size_name ?? ""),
-            quantity: Number(r.quantity ?? 0),
+            quantity: String(r.quantity ?? "0"),
             dealPrice: formatMinorMoney(toMinor(r.deal_price)),
           }));
           missingCostDrilldown = {
