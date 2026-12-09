@@ -53,7 +53,21 @@ export function ensureWorktreeNodeModules(
 ): WorktreeNodeModulesStatus {
   const resolvedRoot = path.resolve(rootDir);
   const localModules = path.join(resolvedRoot, "node_modules");
+  const mainRoot = options.mainRoot !== undefined
+    ? (options.mainRoot ? path.resolve(options.mainRoot) : null)
+    : resolveGitCommonWorktreeRoot(resolvedRoot);
+  const sharedModules = mainRoot && mainRoot !== resolvedRoot ? path.join(mainRoot, "node_modules") : null;
+  const localLock = path.join(resolvedRoot, "package-lock.json");
+  const mainLock = mainRoot ? path.join(mainRoot, "package-lock.json") : null;
+
   if (existsSync(localModules)) {
+    if (sharedModules && existsSync(sharedModules) && lstatSync(localModules).isSymbolicLink() && realpathSync(localModules) === realpathSync(sharedModules)) {
+      if (!existsSync(localLock) || !mainLock || !existsSync(mainLock) || sha256File(localLock) !== sha256File(mainLock)) {
+        throw new Error(
+          `Worktree package-lock.json differs from main worktree (${mainRoot}); remove ${localModules} and run 'npm ci' inside ${resolvedRoot}.`,
+        );
+      }
+    }
     return { status: "present", nodeModulesPath: localModules };
   }
   if (hasPathEntry(localModules)) {
@@ -63,16 +77,10 @@ export function ensureWorktreeNodeModules(
     throw new Error(`Broken node_modules symlink at ${localModules}; remove it or run 'npm ci'.`);
   }
 
-  const mainRoot = options.mainRoot !== undefined
-    ? (options.mainRoot ? path.resolve(options.mainRoot) : null)
-    : resolveGitCommonWorktreeRoot(resolvedRoot);
-  if (!mainRoot || mainRoot === resolvedRoot) {
+  if (!mainRoot || mainRoot === resolvedRoot || !sharedModules || !mainLock) {
     return { status: "missing", nodeModulesPath: localModules };
   }
 
-  const sharedModules = path.join(mainRoot, "node_modules");
-  const localLock = path.join(resolvedRoot, "package-lock.json");
-  const mainLock = path.join(mainRoot, "package-lock.json");
   if (!existsSync(sharedModules) || !existsSync(localLock) || !existsSync(mainLock)) {
     return { status: "missing", nodeModulesPath: localModules };
   }

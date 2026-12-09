@@ -100,8 +100,27 @@ CREATE TABLE IF NOT EXISTS naijue_erp.party_balance_summary (
   updated_at timestamp with time zone NOT NULL DEFAULT now(),
   PRIMARY KEY (party_kind, party_id)
 );
-ALTER TABLE naijue_erp.party_balance_summary ALTER COLUMN net_receivable TYPE numeric;
-ALTER TABLE naijue_erp.party_balance_summary OWNER TO erp35_owner_20261110_r3;
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'naijue_erp' AND c.relname = 'party_balance_summary'
+      AND a.attname = 'net_receivable' AND a.atttypmod <> -1
+  ) THEN
+    ALTER TABLE naijue_erp.party_balance_summary ALTER COLUMN net_receivable TYPE numeric;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_catalog.pg_roles r ON r.oid = c.relowner
+    WHERE n.nspname = 'naijue_erp' AND c.relname = 'party_balance_summary'
+      AND r.rolname <> 'erp35_owner_20261110_r3'
+  ) THEN
+    ALTER TABLE naijue_erp.party_balance_summary OWNER TO erp35_owner_20261110_r3;
+  END IF;
+END $$;
 
 CREATE OR REPLACE FUNCTION naijue_erp.recompute_party_balance_summary(
   p_party_kind text,
