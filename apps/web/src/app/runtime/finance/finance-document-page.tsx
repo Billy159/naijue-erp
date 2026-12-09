@@ -263,7 +263,7 @@ export function FinanceBookkeepingPage(props: {
           const s = editor.settlements[i]!;
           if (!s.amount.trim() && !s.paymentAccountId && editor.settlements.length > 1) continue;
           if (!s.paymentAccountId) { setDrawerErr(`第 ${i + 1} 行资金账户尚未选择`); return; }
-          const rawAmt = isLineDoc && editor.settlements.length === 1 && !editor.isPartialCredit && !s.amount.trim() ? formatMinorDecimal(lineSumMinor) : s.amount;
+          const rawAmt = isLineDoc && editor.settlements.length === 1 && !editor.isPartialCredit && !editor.unpaidCredit && !s.amount.trim() ? formatMinorDecimal(lineSumMinor) : s.amount;
           const minor = parseExactMoneyMinor(rawAmt);
           if (minor === null) { setDrawerErr(`第 ${i + 1} 行资金账户金额格式无效（最多保留两位小数）`); return; }
           if (minor === 0n) { setDrawerErr(`第 ${i + 1} 行资金账户请填写非零金额`); return; }
@@ -450,7 +450,7 @@ export function FinanceBookkeepingPage(props: {
     const addAccountSplit = () => setEditor(prev => {
       if (!prev) return prev;
       const lm = isLineDoc ? sumMinorDrafts(prev.lines) : 0n;
-      const base = prev.settlements.length === 1 && isLineDoc && !prev.isPartialCredit && !prev.settlements[0]!.amount.trim() && lm !== 0n
+      const base = prev.settlements.length === 1 && isLineDoc && !prev.isPartialCredit && !prev.unpaidCredit && !prev.settlements[0]!.amount.trim() && lm !== 0n
         ? [{ ...prev.settlements[0]!, amount: formatMinorDecimal(lm) }] : prev.settlements;
       return { ...prev, settlements: [...base, { key: nextKey(), paymentAccountId: '', amount: '' }] };
     });
@@ -582,7 +582,7 @@ export function FinanceBookkeepingPage(props: {
                     </>
                   )}
                 </div>
-                {isExp && editor.isPartialCredit && editor.settlements.length <= 1 && (
+                {isExp && (editor.isPartialCredit || (editor.unpaidCredit && !effectiveUnpaid)) && editor.settlements.length <= 1 && (
                   <div className="fin-grid-main">
                     <div className="fin-field">
                       <div className="fin-field-head"><label>历史往来单位</label></div>
