@@ -137,7 +137,7 @@ export function lookupStandardPresetSize(presetId: StandardSizePresetId, fitName
     return { offlineModel: `${h}/${(presetId === 'WOMEN_PANTS' ? bottomBase : topBase) + step}${grade}`, offlineSpec: a };
   }
   if (presetId === 'MEN_PANTS_INCH') {
-    if (tok.num && !tok.height && !tok.alpha && MEN_PANTS_NUMERIC[tok.num]) return { offlineModel: MEN_PANTS_NUMERIC[tok.num]!, offlineSpec: tok.num };
+    if (tok.num && tok.num !== '42' && !tok.height && !tok.alpha && MEN_PANTS_NUMERIC[tok.num]) return { offlineModel: MEN_PANTS_NUMERIC[tok.num]!, offlineSpec: tok.num };
     const topRow = !tok.num ? MEN_TOP_HEIGHTS.find(([h, a]) => (!tok.height || h === tok.height) && (!tok.alpha || a === tok.alpha)) : undefined;
     const inch = topRow ? MEN_INCH_BY_HEIGHT[topRow[0]] : undefined;
     return inch && MEN_PANTS_NUMERIC[inch] ? { offlineModel: MEN_PANTS_NUMERIC[inch]!, offlineSpec: inch } : null;
