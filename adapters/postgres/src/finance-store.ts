@@ -183,6 +183,7 @@ async function insertNewFinanceDocument(
   },
 ): Promise<string> {
   const { docId, values: v, targetStatus, totalStr, discountStr, identity, now } = input;
+  await query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["naijue:finance:doc-number-seq"]);
   for (let attempt = 0; attempt < 5; attempt++) {
     const seqRow = (await query(`SELECT nextval('naijue_erp.finance_document_number_seq')::bigint AS seq`)).rows[0]!;
     const seq = BigInt(String(seqRow.seq));
@@ -219,7 +220,6 @@ async function insertNewFinanceDocument(
       }
       await query("ROLLBACK TO SAVEPOINT finance_doc_insert_num");
       await query("RELEASE SAVEPOINT finance_doc_insert_num");
-      await query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["naijue:finance:doc-number-seq"]);
       await query(
         `SELECT setval(
           'naijue_erp.finance_document_number_seq',
