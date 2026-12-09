@@ -422,7 +422,7 @@ export function StocktakeDocumentPage(p: {
           skuId: l.skuId,
           bookQuantity: l.bookQuantity,
           bookStocktakeSeq: l.bookStocktakeSeq,
-          countedQuantity: l.countedQuantity.trim(),
+          countedQuantity: (parseSignedInt(l.countedQuantity) ?? 0n).toString(),
           notes: l.notes,
         })),
       }, p.scope.signal);
