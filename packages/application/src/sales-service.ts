@@ -141,6 +141,7 @@ export function createSalesService(dependencies: SalesDependencies): {
             "FORBIDDEN",
             "销货单批量审核仅限管理员与仓库人员操作",
           );
+          if (command.shouldAbort?.()) throw new DomainError("BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
         }
         const actionStaffId = currentIdentity?.staffId ?? null;
         let next: SalesDocument;

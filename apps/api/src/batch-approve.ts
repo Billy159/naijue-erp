@@ -158,6 +158,7 @@ export async function executeBatchApprove(input: {
         operationId: approved.operationId,
       });
     } catch (error) {
+      if (error instanceof DomainError && error.code === "BATCH_CLIENT_DISCONNECTED") break;
       failedCount += 1;
       if (error instanceof DomainError) {
         results.push({
