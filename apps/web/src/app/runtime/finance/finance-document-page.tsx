@@ -201,8 +201,9 @@ export function FinanceBookkeepingPage(props: {
     setExporting(true);
     try {
       const allItems: FinanceDocumentListItem[] = [];
+      const seenIds = new Set<string>();
       const batchSize = 100, maxRows = 10_000;
-      let curPage = 1, total = 0;
+      let curPage = 1, total = 0, firstTotal: number | null = null;
       for (;;) {
         const res = await client.listDocuments({
           docKinds: queryKinds, status: 'ALL',
@@ -210,6 +211,18 @@ export function FinanceBookkeepingPage(props: {
           paymentMethodId: applied.paymentMethodId || null, accountId: applied.accountId || null,
           search: applied.search, page: curPage, pageSize: batchSize,
         });
+        if (firstTotal === null) firstTotal = res.total;
+        else if (res.total !== firstTotal) {
+          notify('导出期间单据列表发生变化，请重新点击导出以保证数据完整');
+          return;
+        }
+        for (const item of res.items) {
+          if (seenIds.has(item.id)) {
+            notify('导出期间单据列表发生变化，请重新点击导出以保证数据完整');
+            return;
+          }
+          seenIds.add(item.id);
+        }
         total = res.total;
         allItems.push(...res.items);
         if (res.items.length < batchSize || allItems.length >= res.total || allItems.length >= maxRows) break;

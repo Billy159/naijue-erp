@@ -205,6 +205,7 @@ export function StocktakeDocumentPage(p: {
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [uncertainSave, setUncertainSave] = useState(false);
 
   const [warehouseId, setWarehouseId] = useState('');
   const [businessDate, setBusinessDate] = useState(shanghaiToday);
@@ -223,7 +224,7 @@ export function StocktakeDocumentPage(p: {
   const warehouseEpochRef = useRef(0);
   const savedDraftRef = useRef<{ id: string; version: number; number: string } | null>(null);
 
-  const markDirty = (next = true) => { if (next) pendingKeyRef.current = null; setDirty(next); p.onDirtyChange(next); };
+  const markDirty = (next = true) => { if (next && !uncertainSave) pendingKeyRef.current = null; setDirty(next); p.onDirtyChange(next); };
   const markWriting = (next: boolean) => { setSaving(next); p.onWritingChange(next); };
 
   const handleErr = useCallback((err: unknown, fatal = false) => {
@@ -273,9 +274,10 @@ export function StocktakeDocumentPage(p: {
 
   const status: StocktakeStatus = detail?.header.status ?? 'DRAFT';
   const editable = status === 'DRAFT';
+  const formLocked = saving || uncertainSave;
 
   const handleWarehouseChange = (nextWh: string) => {
-    if (nextWh === warehouseId || detail !== null || savedDraftRef.current !== null) return;
+    if (formLocked || nextWh === warehouseId || detail !== null || savedDraftRef.current !== null) return;
     warehouseEpochRef.current += 1;
     setWarehouseId(nextWh);
     setProductResults([]);
@@ -287,6 +289,7 @@ export function StocktakeDocumentPage(p: {
   };
 
   const handleScanBarcode = async () => {
+    if (formLocked) return;
     const code = barcodeInput.trim();
     if (!code) return;
     if (!warehouseId) { setActionError('请先选择盘点仓库'); return; }
@@ -307,7 +310,7 @@ export function StocktakeDocumentPage(p: {
         const idx = prev.findIndex(x => x.skuId === sku.skuId);
         if (idx >= 0) {
           const cur = parseSignedInt(prev[idx]!.countedQuantity) ?? 0n;
-          return prev.map((x, i) => i === idx ? { ...x, bookQuantity: sku.bookQuantity, bookStocktakeSeq: sku.bookStocktakeSeq, countedQuantity: String(cur + 1n) } : x);
+          return prev.map((x, i) => i === idx ? { ...x, countedQuantity: String(cur + 1n) } : x);
         }
         return [...prev, { skuId: sku.skuId, skuCode: sku.skuCode, productCode: sku.productCode, productName: sku.productName, colorName: sku.colorName, fitName: sku.fitName, sizeName: sku.sizeName, bookQuantity: sku.bookQuantity, bookStocktakeSeq: sku.bookStocktakeSeq, countedQuantity: '1', notes: '' }];
       });
@@ -320,6 +323,7 @@ export function StocktakeDocumentPage(p: {
   };
 
   const searchProducts = async () => {
+    if (formLocked) return;
     if (!warehouseId) { setActionError('请先选择盘点仓库'); return; }
     const reqWarehouseId = warehouseId;
     const reqEpoch = warehouseEpochRef.current;
@@ -335,6 +339,7 @@ export function StocktakeDocumentPage(p: {
   };
 
   const addProductSkus = (prod: StocktakeProductOption) => {
+    if (formLocked) return;
     setLines(prev => {
       const seen = new Set(prev.map(l => l.skuId));
       const added: EditableLine[] = prod.skus.filter(s => !seen.has(s.skuId)).map(s => ({
@@ -355,11 +360,15 @@ export function StocktakeDocumentPage(p: {
     const reqEpoch = warehouseEpochRef.current;
     setActionError('');
     try {
-      const res = await p.client.readBookStock(reqWarehouseId, lines.map(l => l.skuId), p.scope.signal);
-      if (reqEpoch !== warehouseEpochRef.current || p.scope.signal.aborted) return;
-      const map = new Map(res.items.map(i => [i.skuId, i]));
+      const skuIds = lines.map(l => l.skuId);
+      const map = new Map<string, { bookQuantity: string; bookStocktakeSeq: number }>();
+      for (let i = 0; i < skuIds.length; i += 2000) {
+        const res = await p.client.readBookStock(reqWarehouseId, skuIds.slice(i, i + 2000), p.scope.signal);
+        if (reqEpoch !== warehouseEpochRef.current || p.scope.signal.aborted) return;
+        for (const item of res.items) map.set(item.skuId, item);
+      }
       setLines(prev => prev.map(l => {
-        const latest = map.get(l.skuId as never);
+        const latest = map.get(l.skuId);
         return latest ? { ...l, bookQuantity: latest.bookQuantity, bookStocktakeSeq: latest.bookStocktakeSeq } : l;
       }));
       markDirty(true);
@@ -410,6 +419,7 @@ export function StocktakeDocumentPage(p: {
         })),
       }, p.scope.signal);
       pendingKeyRef.current = null;
+      setUncertainSave(false);
       savedDraftRef.current = { id: saved.stocktakeId, version: saved.version, number: saved.number };
       setDetail(prev => prev ? { ...prev, header: { ...prev.header, number: saved.number, version: saved.version, status: saved.status } } : prev);
       markDirty(false);
@@ -443,6 +453,9 @@ export function StocktakeDocumentPage(p: {
     } catch (err) {
       if (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500) {
         pendingKeyRef.current = null;
+        setUncertainSave(false);
+      } else {
+        setUncertainSave(true);
       }
       markWriting(false);
       handleErr(err);
@@ -499,33 +512,34 @@ export function StocktakeDocumentPage(p: {
           <span className="badge">{STATUS_LABELS[status]}</span>
         </div>
         <div className="tc-actions" style={{ display: 'flex', gap: 8 }}>
-          {editable && lines.length > 0 && <button type="button" className="btn" disabled={saving || inFlightScans > 0} onClick={() => void refreshBookStock()}>同步最新账面库存</button>}
-          {editable && <button type="button" className="btn" disabled={saving || inFlightScans > 0} onClick={() => void executeSave(false)}>{saving ? '保存中…' : '保存草稿'}</button>}
-          {editable && <button type="button" className="btn primary" disabled={saving || inFlightScans > 0} onClick={() => void (detail && !dirty ? executeTransition('APPROVE') : executeSave(true))}>{saving ? '处理中…' : '审核过账'}</button>}
-          {editable && detail && <button type="button" className="btn danger" disabled={saving || inFlightScans > 0} onClick={() => setConfirmAction('VOID')}>作废</button>}
+          {editable && lines.length > 0 && <button type="button" className="btn" disabled={formLocked || inFlightScans > 0} onClick={() => void refreshBookStock()}>同步最新账面库存</button>}
+          {editable && <button type="button" className="btn" disabled={saving || inFlightScans > 0} onClick={() => void executeSave(false)}>{saving ? '保存中…' : uncertainSave ? '重试确认保存' : '保存草稿'}</button>}
+          {editable && <button type="button" className="btn primary" disabled={saving || inFlightScans > 0} onClick={() => void (detail && !dirty && !uncertainSave ? executeTransition('APPROVE') : executeSave(true))}>{saving ? '处理中…' : '审核过账'}</button>}
+          {editable && detail && <button type="button" className="btn danger" disabled={formLocked || inFlightScans > 0} onClick={() => setConfirmAction('VOID')}>作废</button>}
           {status === 'APPROVED' && detail && <button type="button" className="btn" disabled={saving} onClick={() => setConfirmAction('UNAPPROVE')}>弃审退回草稿</button>}
         </div>
       </div>
 
       {actionError && <p role="alert" style={{ color: '#cb2634', marginBottom: 10 }}>{actionError}</p>}
+      {uncertainSave && <p role="status" style={{ color: '#b45309', marginBottom: 10 }}>上次保存尚未收到服务端确认，表单已锁定以防重复建单，请点击「重试确认保存」或返回列表核对。</p>}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, marginBottom: 14, padding: 12, border: '1px solid #e5e6eb', borderRadius: 6, background: '#fff' }}>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
           <span>盘点仓库 *</span>
           {editable && !detail && !savedDraftRef.current ? (
-            <select className="input" disabled={saving} value={warehouseId} onChange={e => handleWarehouseChange(e.target.value)} style={{ height: 32 }}>
+            <select className="input" disabled={formLocked} value={warehouseId} onChange={e => handleWarehouseChange(e.target.value)} style={{ height: 32 }}>
               <option value="">请选择盘点仓库</option>
               {(refs?.warehouses ?? []).map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
             </select>
           ) : <strong>{detail?.header.warehouseName ?? refs?.warehouses.find(w => w.id === warehouseId)?.label ?? '—'}</strong>}
         </label>
         <div>
-          {editable ? <SourceDate label="业务日期" required value={businessDate} disabled={saving} change={v => { setBusinessDate(v); markDirty(true); }} /> : <div style={{ fontSize: 12 }}><span>业务日期</span><div><strong>{detail?.header.businessDate}</strong></div></div>}
+          {editable ? <SourceDate label="业务日期" required value={businessDate} disabled={formLocked} change={v => { setBusinessDate(v); markDirty(true); }} /> : <div style={{ fontSize: 12 }}><span>业务日期</span><div><strong>{detail?.header.businessDate}</strong></div></div>}
         </div>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
           <span>经手人</span>
           {editable ? (
-            <select className="input" disabled={saving} value={responsibleStaffId} onChange={e => { setResponsibleStaffId(e.target.value); markDirty(true); }} style={{ height: 32 }}>
+            <select className="input" disabled={formLocked} value={responsibleStaffId} onChange={e => { setResponsibleStaffId(e.target.value); markDirty(true); }} style={{ height: 32 }}>
               <option value="">未指定</option>
               {(refs?.staff ?? []).map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
             </select>
@@ -533,28 +547,28 @@ export function StocktakeDocumentPage(p: {
         </label>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
           <span>单据备注</span>
-          {editable ? <input className="input" disabled={saving} value={notes} onChange={e => { setNotes(e.target.value); markDirty(true); }} placeholder="盘点原因或区域备注" style={{ height: 32 }} /> : <span>{detail?.header.notes || '—'}</span>}
+          {editable ? <input className="input" disabled={formLocked} value={notes} onChange={e => { setNotes(e.target.value); markDirty(true); }} placeholder="盘点原因或区域备注" style={{ height: 32 }} /> : <span>{detail?.header.notes || '—'}</span>}
         </label>
       </div>
 
       {editable && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 12, padding: 12, border: '1px solid #e5e6eb', borderRadius: 6, background: '#f7f8fa' }}>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input className="input" disabled={saving} value={barcodeInput} onChange={e => setBarcodeInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void handleScanBarcode(); } }} placeholder="扫描或输入条码，回车累加实盘" style={{ width: 240, height: 32 }} />
-            <button type="button" className="btn" disabled={saving} onClick={() => void handleScanBarcode()}>扫码带入</button>
+            <input className="input" disabled={formLocked} value={barcodeInput} onChange={e => setBarcodeInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void handleScanBarcode(); } }} placeholder="扫描或输入条码，回车累加实盘" style={{ width: 240, height: 32 }} />
+            <button type="button" className="btn" disabled={formLocked} onClick={() => void handleScanBarcode()}>扫码带入</button>
           </div>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input className="input" disabled={saving} value={productSearch} onChange={e => setProductSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void searchProducts(); } }} placeholder="按货号或品名搜索添加规格" style={{ width: 240, height: 32 }} />
-            <button type="button" className="btn" disabled={saving || productSearching} onClick={() => void searchProducts()}>{productSearching ? '搜索中…' : '查找商品'}</button>
+            <input className="input" disabled={formLocked} value={productSearch} onChange={e => setProductSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void searchProducts(); } }} placeholder="按货号或品名搜索添加规格" style={{ width: 240, height: 32 }} />
+            <button type="button" className="btn" disabled={formLocked || productSearching} onClick={() => void searchProducts()}>{productSearching ? '搜索中…' : '查找商品'}</button>
           </div>
           {productResults.length > 0 && (
             <div style={{ width: '100%', display: 'flex', flexWrap: 'wrap', gap: 8, paddingTop: 4 }}>
               {productResults.map(prod => (
-                <button key={prod.id} type="button" className="btn" disabled={saving} onClick={() => { if (!saving) addProductSkus(prod); }}>
+                <button key={prod.id} type="button" className="btn" disabled={formLocked} onClick={() => { if (!formLocked) addProductSkus(prod); }}>
                   + {prod.productCode} {prod.name}（{prod.skus.length} 个规格）
                 </button>
               ))}
-              <button type="button" className="btn" onClick={() => setProductResults([])}>收起候选</button>
+              <button type="button" className="btn" disabled={formLocked} onClick={() => setProductResults([])}>收起候选</button>
             </div>
           )}
         </div>
@@ -591,7 +605,7 @@ export function StocktakeDocumentPage(p: {
                     {editable ? (
                       <input
                         className="input"
-                        disabled={saving}
+                        disabled={formLocked}
                         value={line.countedQuantity}
                         onChange={e => {
                           const val = e.target.value;
@@ -609,7 +623,7 @@ export function StocktakeDocumentPage(p: {
                     {editable ? (
                       <input
                         className="input"
-                        disabled={saving}
+                        disabled={formLocked}
                         value={line.notes}
                         onChange={e => {
                           const val = e.target.value;
@@ -623,7 +637,7 @@ export function StocktakeDocumentPage(p: {
                   </td>
                   {editable && (
                     <td>
-                      <button type="button" className="btn" disabled={saving} onClick={() => { setLines(prev => prev.filter((_, i) => i !== idx)); markDirty(true); }}>移除</button>
+                      <button type="button" className="btn" disabled={formLocked} onClick={() => { setLines(prev => prev.filter((_, i) => i !== idx)); markDirty(true); }}>移除</button>
                     </td>
                   )}
                 </tr>
