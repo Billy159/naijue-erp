@@ -3,13 +3,14 @@ import { isCurrentPureReturn } from '../sales/sales-return-display.ts';
 import type { TransferDetailDto } from '../transfers/contracts.ts';
 import { transferMatrix } from '../transfers/matrix.ts';
 import type { PurchaseDetailDto } from '../purchases/contracts.ts';
+import { compareSizeGroupRank } from '../../../../packages/domain/src/size-group-order.ts';
 import type { DocumentOutput } from './document-output-contracts.ts';
 
 export type SlipPreviewViewMode = 'print-only' | 'realistic';
 export interface SlipPrintConfig { readonly printerName: string; readonly viewMode: SlipPreviewViewMode; readonly offsetXMm: number; readonly offsetYMm: number; readonly salesRowsPerPage: number; readonly transferRowsPerPage: number; readonly purchaseRowsPerPage: number; readonly hideSalesPrice: boolean; readonly hidePurchasePrice: boolean; readonly salesTitle: string; readonly transferTitle: string; readonly purchaseTitle: string; readonly showAddress: boolean; readonly addressText: string; }
 export const SLIP_PRINT_STORAGE_KEY = 'naijue.erp.slipPrintConfig.v1';
 export const DEFAULT_SLIP_ADDRESS = '地址：杭州市上城区九堡科兴街多立方公寓16幢8号（杰卫亚服饰）  0571-88951680 18958021881';
-export const DEFAULT_SLIP_PRINT_CONFIG: SlipPrintConfig = Object.freeze({ printerName: '', viewMode: 'print-only', offsetXMm: 0, offsetYMm: 0, salesRowsPerPage: 12, transferRowsPerPage: 20, purchaseRowsPerPage: 16, hideSalesPrice: false, hidePurchasePrice: false, salesTitle: '奈爵服饰 · 销货单', transferTitle: '奈爵服饰 · 调拨单', purchaseTitle: '奈爵服饰 · 进货单', showAddress: true, addressText: DEFAULT_SLIP_ADDRESS });
+export const DEFAULT_SLIP_PRINT_CONFIG: SlipPrintConfig = Object.freeze({ printerName: '', viewMode: 'print-only', offsetXMm: 0, offsetYMm: 0, salesRowsPerPage: 12, transferRowsPerPage: 20, purchaseRowsPerPage: 16, hideSalesPrice: false, hidePurchasePrice: false, salesTitle: '杰卫亚服饰 · 销货单', transferTitle: '杰卫亚服饰 · 调拨单', purchaseTitle: '杰卫亚服饰 · 进货单', showAddress: true, addressText: DEFAULT_SLIP_ADDRESS });
 export interface SlipMatrixRow { readonly groupKey: string; readonly groupLabel: string; readonly sizes: readonly string[]; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly quantities: readonly string[]; readonly rowQuantity: string; readonly unitPrice: string | null; readonly rowAmount: string | null; readonly rowAmountMinor: bigint | null; }
 export interface SlipSettlementRow { readonly methodName: string; readonly accountName: string; readonly amountText: string; }
 export interface SlipPrintDocument {
@@ -26,6 +27,7 @@ export function formatMinorMoney(minor: string): string {
   return `${neg ? '-' : ''}${(abs / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${String(abs % 100n).padStart(2, '0')}`;
 }
 function cleanInline(text: string): string { return text.replace(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/g, '↵'); }
+function normalizeSlipTitle(text: string): string { return cleanInline(text).replaceAll('奈爵服饰', '杰卫亚服饰').slice(0, 60); }
 export function clampSlipConfig(input: Partial<SlipPrintConfig> | null | undefined): SlipPrintConfig {
   const src = input ?? {};
   const legacyRows = (src as { readonly rowsPerPage?: unknown }).rowsPerPage;
@@ -41,9 +43,9 @@ export function clampSlipConfig(input: Partial<SlipPrintConfig> | null | undefin
     purchaseRowsPerPage: clampNum(src.purchaseRowsPerPage ?? legacyRows, 4, 20, DEFAULT_SLIP_PRINT_CONFIG.purchaseRowsPerPage, 1),
     hideSalesPrice: typeof src.hideSalesPrice === 'boolean' ? src.hideSalesPrice : DEFAULT_SLIP_PRINT_CONFIG.hideSalesPrice,
     hidePurchasePrice: typeof src.hidePurchasePrice === 'boolean' ? src.hidePurchasePrice : DEFAULT_SLIP_PRINT_CONFIG.hidePurchasePrice,
-    salesTitle: typeof src.salesTitle === 'string' ? cleanInline(src.salesTitle).slice(0, 60) : DEFAULT_SLIP_PRINT_CONFIG.salesTitle,
-    transferTitle: typeof src.transferTitle === 'string' ? cleanInline(src.transferTitle).slice(0, 60) : DEFAULT_SLIP_PRINT_CONFIG.transferTitle,
-    purchaseTitle: typeof src.purchaseTitle === 'string' ? cleanInline(src.purchaseTitle).slice(0, 60) : DEFAULT_SLIP_PRINT_CONFIG.purchaseTitle,
+    salesTitle: typeof src.salesTitle === 'string' ? normalizeSlipTitle(src.salesTitle) : DEFAULT_SLIP_PRINT_CONFIG.salesTitle,
+    transferTitle: typeof src.transferTitle === 'string' ? normalizeSlipTitle(src.transferTitle) : DEFAULT_SLIP_PRINT_CONFIG.transferTitle,
+    purchaseTitle: typeof src.purchaseTitle === 'string' ? normalizeSlipTitle(src.purchaseTitle) : DEFAULT_SLIP_PRINT_CONFIG.purchaseTitle,
     showAddress: typeof src.showAddress === 'boolean' ? src.showAddress : DEFAULT_SLIP_PRINT_CONFIG.showAddress,
     addressText: typeof src.addressText === 'string' ? cleanInline(src.addressText).slice(0, 160) : DEFAULT_SLIP_PRINT_CONFIG.addressText,
   };
@@ -90,8 +92,8 @@ function buildSizeBand(sizes: readonly string[], slotCount: number, headerOf: (s
 const FIXED_SIZE_SLOTS = 11;
 export const SLIP_PRINTABLE_WIDTH_MM = 180;
 export function slipColumnWidths(showPrice: boolean): readonly number[] {
-  const sizes = Array<number>(FIXED_SIZE_SLOTS).fill(showPrice ? 7.9 : 9.6);
-  return showPrice ? [4.5, 16.5, 19.5, 15.5, ...sizes, 8.1, 14, 15] : [5, 18, 23.5, 17.5, ...sizes, 10.4];
+  const sizes = Array<number>(FIXED_SIZE_SLOTS).fill(showPrice ? 7.2 : 9.6);
+  return showPrice ? [4.5, 20.0, 23.5, 19.0, ...sizes, 7.8, 12.5, 13.5] : [5, 18, 23.5, 17.5, ...sizes, 10.4];
 }
 export function slipBodyFontPt(slip: SlipPrintDocument, page: SlipRenderedPage): number {
   return slip.kind === 'transfer' && page.entries.length >= 16 ? 8.5 : 9;
@@ -141,66 +143,151 @@ function makeSizeHeaderCompactor(rawSizes: Iterable<string>): { readonly headerO
     .filter(entry => entry !== undefined).map(({ tag, detail }) => ` [${tag}:${detail}]`).join('');
   return { headerOf, notesFor };
 }
+interface ResolvedSlipSizeGroup {
+  readonly key: string;
+  readonly code: string;
+  readonly label: string;
+  readonly sizes: readonly string[];
+  readonly fallbackRank: number;
+}
+function isPureNoSizeGroup(sizes: readonly string[]): boolean {
+  return sizes.length === 1 && sizes[0] === '无尺码';
+}
+function buildOrderedSlipSizeGroups(
+  catalogGroups: readonly { readonly sizeGroupId: string; readonly code: string; readonly name: string; readonly members: readonly { readonly name: string; readonly displayOrder?: number }[] }[] | undefined,
+  lineGroups: ReadonlyMap<string, { readonly catalogGroupId: string | null; readonly sizes: Map<string, boolean> }>,
+): readonly ResolvedSlipSizeGroup[] {
+  const catalogById = new Map((catalogGroups ?? []).map(g => [g.sizeGroupId, g]));
+  const fallbackMeta: Readonly<Record<ReturnType<typeof classifySize>, { readonly code: string; readonly label: string; readonly rank: number }>> = {
+    tops: { code: 'UPPER', label: '上装尺码', rank: 1 },
+    numeric: { code: 'PANTS', label: '裤装尺码', rank: 2 },
+    other: { code: '', label: '其他尺码', rank: 99 },
+  };
+  const resolved: ResolvedSlipSizeGroup[] = [];
+  for (const [key, info] of lineGroups) {
+    const activeSizes = [...info.sizes.keys()].filter(s => info.sizes.get(s));
+    const usedSizes = activeSizes.length ? activeSizes : [...info.sizes.keys()];
+    if (info.catalogGroupId && catalogById.has(info.catalogGroupId)) {
+      const cg = catalogById.get(info.catalogGroupId)!;
+      const orderedMembers = [...cg.members].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)).map(m => m.name);
+      const uniqueSizes: string[] = [];
+      const seen = new Set<string>();
+      for (const s of orderedMembers) { if (!seen.has(s)) { seen.add(s); uniqueSizes.push(s); } }
+      for (const s of info.sizes.keys()) { if (!seen.has(s)) { seen.add(s); uniqueSizes.push(s); } }
+      resolved.push({ key, code: cg.code, label: cleanInline(cg.name).slice(0, 24), sizes: uniqueSizes, fallbackRank: 50 });
+    } else {
+      const family = key.replace(/^fallback:/, '') as ReturnType<typeof classifySize>;
+      const meta = fallbackMeta[family] ?? fallbackMeta.other;
+      const ordered = family === 'other' ? usedSizes : [...usedSizes].sort(compareSizes);
+      resolved.push({ key, code: meta.code, label: meta.label, sizes: ordered, fallbackRank: meta.rank });
+    }
+  }
+  resolved.sort((a, b) => {
+    const rankDiff = compareSizeGroupRank({ code: a.code, name: a.label }, { code: b.code, name: b.label });
+    if (rankDiff !== 0) return rankDiff;
+    if (a.fallbackRank !== b.fallbackRank) return a.fallbackRank - b.fallbackRank;
+    return a.label.localeCompare(b.label, 'zh-CN');
+  });
+  return resolved;
+}
 export function buildSalesSlipPrint(data: SalesDetailDto): SlipPrintDocument {
   const { header: h, lines, settlements } = data.document;
   const settleNames = new Map(data.settlementNames.map(item => [item.settlementId, item]));
   const fitLabelOf = buildFitLabels(lines.map(line => line.snapshot.fitName));
+  const lineSizeGroupIds = data.printCatalog?.lineSizeGroupIds;
+  const catalogGroupIds = new Set((data.printCatalog?.sizeGroups ?? []).map(g => g.sizeGroupId));
   interface GroupedSalesRow {
-    readonly family: 'all' | ReturnType<typeof classifySize>; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly unitPrice: string;
+    readonly groupKey: string; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly unitPrice: string;
     readonly sizeSkuIds: Map<string, string>; readonly sizeQty: Map<string, bigint>; readonly sizeAmount: Map<string, bigint>;
   }
-  const sizeActivity = { tops: new Map<string, boolean>(), numeric: new Map<string, boolean>(), other: new Map<string, boolean>() };
-  for (const { snapshot, quantity, lineAmount } of lines) {
-    const size = snapshot.sizeName ?? '\0NULL', sizes = sizeActivity[classifySize(size)];
-    sizes.set(size, sizes.get(size) || BigInt(quantity) !== 0n || BigInt(lineAmount) !== 0n);
-  }
-  const sizesFor = (family: keyof typeof sizeActivity) => {
-    const sizes = sizeActivity[family], active = [...sizes.keys()].filter(size => sizes.get(size));
-    return active.length ? active : [...sizes.keys()];
+  const groupBuckets = new Map<string, { readonly catalogGroupId: string | null; readonly sizes: Map<string, boolean> }>();
+  const resolveLineGroupKey = (line: SalesDetailDto['document']['lines'][number], size: string): { readonly key: string; readonly catalogGroupId: string | null } => {
+    const sgId = lineSizeGroupIds?.[line.id] ?? null;
+    if (sgId && catalogGroupIds.has(sgId)) return { key: `sg:${sgId}`, catalogGroupId: sgId };
+    return { key: `fallback:${classifySize(size)}`, catalogGroupId: null };
   };
-  const tops = sizesFor('tops').sort(compareSizes), numeric = sizesFor('numeric').sort(compareSizes), other = sizesFor('other');
-  const all = [...tops, ...numeric, ...other], slotCount = FIXED_SIZE_SLOTS;
-  const unified = all.length <= slotCount, orderedSizes = { tops, numeric, other, all };
+  for (const line of lines) {
+    const size = line.snapshot.sizeName ?? '\0NULL';
+    const { key, catalogGroupId } = resolveLineGroupKey(line, size);
+    let bucket = groupBuckets.get(key);
+    if (!bucket) { bucket = { catalogGroupId, sizes: new Map() }; groupBuckets.set(key, bucket); }
+    bucket.sizes.set(size, bucket.sizes.get(size) || BigInt(line.quantity) !== 0n || BigInt(line.lineAmount) !== 0n);
+  }
+  const orderedGroups = buildOrderedSlipSizeGroups(data.printCatalog?.sizeGroups, groupBuckets);
+  const slotCount = FIXED_SIZE_SLOTS;
+  // A standalone pure-"无尺码" group can share slot 11 of a single regular group (<=10 sizes) without adding an empty divider.
+  const regularGroups = orderedGroups.filter(g => !isPureNoSizeGroup(g.sizes));
+  const mergePureNoSizeInto = regularGroups.length === 1 && regularGroups[0]!.sizes.length < slotCount ? regularGroups[0]!.key : null;
+  const effectiveGroupOf = (rawKey: string): string => {
+    if (!mergePureNoSizeInto) return rawKey;
+    const grp = orderedGroups.find(g => g.key === rawKey);
+    return grp && isPureNoSizeGroup(grp.sizes) ? mergePureNoSizeInto : rawKey;
+  };
+  const effectiveGroups = orderedGroups
+    .filter(g => !(mergePureNoSizeInto && isPureNoSizeGroup(g.sizes)))
+    .map(g => mergePureNoSizeInto === g.key && orderedGroups.some(other => isPureNoSizeGroup(other.sizes))
+      ? { ...g, sizes: g.sizes.includes('无尺码') ? g.sizes : [...g.sizes, '无尺码'] }
+      : g);
   const grouped = new Map<string, GroupedSalesRow>();
   let totalQuantity = 0n;
   for (const line of lines) {
     const qty = BigInt(line.quantity), amount = BigInt(line.lineAmount);
     totalQuantity += qty;
-    const size = line.snapshot.sizeName ?? '\0NULL', family = unified ? 'all' : classifySize(size);
+    const size = line.snapshot.sizeName ?? '\0NULL';
+    const rawGroup = resolveLineGroupKey(line, size);
+    const groupKey = effectiveGroupOf(rawGroup.key);
     const baseColor = cleanInline(line.snapshot.colorName ?? '未记录'), fitRaw = line.snapshot.fitName;
     const colorLabel = `${baseColor}/${cleanInline(fitLabelOf(fitRaw))}`;
     const displayName = cleanInline((line.snapshot.productName ?? '未记录') + (line.isGift === true ? '（赠品）' : ''));
     const productCode = cleanInline(line.snapshot.productCode ?? '未记录'), sign = qty < 0n ? 'NEG' : 'POS';
     const completeSnapshot = Boolean(line.snapshot.productCode?.trim() && line.snapshot.productName?.trim() && line.snapshot.colorName?.trim() && line.snapshot.fitName?.trim() && line.snapshot.sizeName?.trim());
-    const baseKey = JSON.stringify([family, sign, line.snapshot.productCode, line.snapshot.productName, line.snapshot.colorName, fitRaw ?? null, line.dealPrice, String(line.isGift), completeSnapshot ? '' : line.skuId]);
+    const baseKey = JSON.stringify([groupKey, sign, line.snapshot.productCode, line.snapshot.productName, line.snapshot.colorName, fitRaw ?? null, line.dealPrice, String(line.isGift), completeSnapshot ? '' : line.skuId]);
     const existing = grouped.get(baseKey);
     const rowKey = existing && existing.sizeSkuIds.has(size) && existing.sizeSkuIds.get(size) !== line.skuId ? `${baseKey}:${line.id}` : baseKey;
     let entry = grouped.get(rowKey);
     if (!entry) {
-      entry = { family, productName: displayName, productCode, colorLabel, unitPrice: formatMinorMoney(line.dealPrice), sizeSkuIds: new Map(), sizeQty: new Map(), sizeAmount: new Map() };
+      entry = { groupKey, productName: displayName, productCode, colorLabel, unitPrice: formatMinorMoney(line.dealPrice), sizeSkuIds: new Map(), sizeQty: new Map(), sizeAmount: new Map() };
       grouped.set(rowKey, entry);
     }
     entry.sizeSkuIds.set(size, line.skuId);
     entry.sizeQty.set(size, (entry.sizeQty.get(size) ?? 0n) + qty);
     entry.sizeAmount.set(size, (entry.sizeAmount.get(size) ?? 0n) + amount);
   }
-  const familyLabels = { all: '', tops: '上装尺码', numeric: '裤装尺码', other: '其他尺码' }, rows: SlipMatrixRow[] = [];
-  const sizeCompactor = makeSizeHeaderCompactor(all), sharedBand = unified ? buildSizeBand(all, slotCount, sizeCompactor.headerOf) : null;
+  // Ensure sizes belonging to standalone all-zero rows are never dropped from fallback headers
   for (const entry of grouped.values()) {
-    const allSizes = orderedSizes[entry.family], isMultiChunk = allSizes.length > slotCount;
-    for (let start = 0; start < allSizes.length; start += slotCount) {
-      const slice = allSizes.slice(start, start + slotCount);
-      const activeMask = slice.map(size => (entry.sizeQty.get(size) ?? 0n) !== 0n || (entry.sizeAmount.get(size) ?? 0n) !== 0n);
-      if (isMultiChunk && !activeMask.some(Boolean)) continue;
-      const band = sharedBand ?? buildSizeBand(slice, slotCount, sizeCompactor.headerOf);
-      const chunkQty = slice.reduce((sum, size) => sum + (entry.sizeQty.get(size) ?? 0n), 0n);
-      const chunkAmt = slice.reduce((sum, size) => sum + (entry.sizeAmount.get(size) ?? 0n), 0n);
-      rows.push({
-        groupKey: `${entry.family}:${start}`, groupLabel: familyLabels[entry.family], sizes: band.sizes,
-        productName: entry.productName, productCode: entry.productCode, colorLabel: entry.colorLabel + sizeCompactor.notesFor(slice, activeMask),
-        quantities: band.quantities(slice.map(size => { const v = entry.sizeQty.get(size); return v ? v.toString() : ''; })),
-        rowQuantity: chunkQty.toString(), unitPrice: entry.unitPrice, rowAmount: formatMinorMoney(chunkAmt.toString()), rowAmountMinor: chunkAmt,
-      });
+    const hasNonZero = [...entry.sizeQty.entries()].some(([s, q]) => q !== 0n || (entry.sizeAmount.get(s) ?? 0n) !== 0n);
+    if (!hasNonZero) {
+      const grp = effectiveGroups.find(g => g.key === entry.groupKey);
+      if (grp) {
+        const missing = [...entry.sizeSkuIds.keys()].filter(s => !grp.sizes.includes(s));
+        if (missing.length > 0) (grp as { sizes: readonly string[] }).sizes = [...grp.sizes, ...missing.sort(compareSizes)];
+      }
+    }
+  }
+  const allHeaderSizes = effectiveGroups.flatMap(g => g.sizes);
+  const sizeCompactor = makeSizeHeaderCompactor(allHeaderSizes);
+  const rows: SlipMatrixRow[] = [];
+  for (const grp of effectiveGroups) {
+    const groupEntries = [...grouped.values()].filter(e => e.groupKey === grp.key);
+    const isMultiChunk = grp.sizes.length > slotCount;
+    for (let start = 0; start < grp.sizes.length; start += slotCount) {
+      const slice = grp.sizes.slice(start, start + slotCount);
+      const band = buildSizeBand(slice, slotCount, sizeCompactor.headerOf);
+      for (const entry of groupEntries) {
+        const hasLineInSlice = slice.some(size => entry.sizeSkuIds.has(size));
+        const activeMask = slice.map(size => (entry.sizeQty.get(size) ?? 0n) !== 0n || (entry.sizeAmount.get(size) ?? 0n) !== 0n);
+        if (isMultiChunk && !hasLineInSlice) continue;
+        const chunkQty = slice.reduce((sum, size) => sum + (entry.sizeQty.get(size) ?? 0n), 0n);
+        const chunkAmt = slice.reduce((sum, size) => sum + (entry.sizeAmount.get(size) ?? 0n), 0n);
+        const showZeroCell = !activeMask.some(Boolean);
+        const noteMask = showZeroCell ? slice.map(size => entry.sizeQty.has(size)) : activeMask;
+        rows.push({
+          groupKey: `${grp.key}:${start}`, groupLabel: grp.label, sizes: band.sizes,
+          productName: entry.productName, productCode: entry.productCode, colorLabel: entry.colorLabel + sizeCompactor.notesFor(slice, noteMask),
+          quantities: band.quantities(slice.map(size => { const v = entry.sizeQty.get(size); return v ? v.toString() : (showZeroCell && entry.sizeQty.has(size) ? '0' : ''); })),
+          rowQuantity: chunkQty.toString(), unitPrice: entry.unitPrice, rowAmount: formatMinorMoney(chunkAmt.toString()), rowAmountMinor: chunkAmt,
+        });
+      }
     }
   }
   const giftKnown = lines.every(row => row.isGift !== null);
@@ -232,7 +319,9 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
   unifiedMembers.sort((a, b) => Number(classifySize(a.name) === 'other') - Number(classifySize(b.name) === 'other'));
   const names = unifiedMembers.map(member => member.name);
   const slotCount = FIXED_SIZE_SLOTS, { headerOf, notesFor } = makeSizeHeaderCompactor(names);
-  const sharedBand = unifiedMembers.length <= slotCount && new Set(names).size === unifiedMembers.length ? buildSizeBand(names, slotCount, headerOf) : null;
+  const nonNoSizeMatrices = matrices.filter(section => !isPureNoSizeGroup(section.group.members.map(m => m.name)));
+  const canUnifyTransfer = nonNoSizeMatrices.length <= 1 && unifiedMembers.length <= slotCount && new Set(names).size === unifiedMembers.length;
+  const sharedBand = canUnifyTransfer ? buildSizeBand(names, slotCount, headerOf) : null;
   for (const { group, rows: matrixRows } of matrices) {
     const columns = sharedBand ? unifiedMembers : group.members;
     for (let start = 0; start < columns.length; start += slotCount) {
@@ -242,7 +331,7 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
         const counts = slice.map(member => row.quantities.get(row.skus.get(member.sizeId)?.skuId ?? '') ?? 0n);
         const colorLabel = `${cleanInline(row.current.colorName)}/${cleanInline(fitLabelOf(row.current.fitName))}${notesFor(rawSizeLabels, counts.map(Boolean))}`;
         rows.push({
-          groupKey: sharedBand ? 'all' : `${group.sizeGroupId}:${start}`, groupLabel: cleanInline(group.name), sizes: band.sizes,
+          groupKey: sharedBand ? 'all' : `${group.sizeGroupId}:${start}`, groupLabel: cleanInline(group.name).slice(0, 24), sizes: band.sizes,
           productName: cleanInline(row.current.productName), productCode: cleanInline(row.current.productCode), colorLabel, quantities: band.quantities(counts.map(qty => qty ? qty.toString() : '')),
           rowQuantity: counts.reduce((sum, qty) => sum + qty, 0n).toString(), unitPrice: null, rowAmount: null, rowAmountMinor: null,
         });
@@ -269,30 +358,47 @@ export function buildTransferSlipPrint(data: TransferDetailDto): SlipPrintDocume
 export function buildPurchaseSlipPrint(data: PurchaseDetailDto): SlipPrintDocument {
   const { header: h, lines } = data.document;
   const fitLabelOf = buildFitLabels(lines.map(line => line.snapshot.fitName));
-  const sizeActivity = { tops: new Map<string, boolean>(), numeric: new Map<string, boolean>(), other: new Map<string, boolean>() };
-  for (const { snapshot, quantity } of lines) {
-    const size = snapshot.sizeName ?? '\0NULL', sizes = sizeActivity[classifySize(size)];
-    sizes.set(size, sizes.get(size) || BigInt(quantity) !== 0n);
-  }
-  const sizesFor = (family: keyof typeof sizeActivity) => {
-    const sizes = sizeActivity[family], active = [...sizes.keys()].filter(size => sizes.get(size));
-    return active.length ? active : [...sizes.keys()];
-  };
-  const tops = sizesFor('tops').sort(compareSizes), numeric = sizesFor('numeric').sort(compareSizes), other = sizesFor('other');
-  const all = [...tops, ...numeric, ...other], slotCount = FIXED_SIZE_SLOTS;
-  const unified = all.length <= slotCount, orderedSizes = { tops, numeric, other, all };
   const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(data.catalog.skus.map(s => [s.skuId, s]));
-  const grouped = new Map<string, { readonly family: 'all' | ReturnType<typeof classifySize>; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly unitPrice: string; readonly sizeQty: Map<string, bigint>; readonly sizeAmount: Map<string, bigint>; readonly sizeSku: Map<string, string> }>();
+  const catalogGroupIds = new Set(data.catalog.sizeGroups.map(g => g.sizeGroupId));
+  const groupBuckets = new Map<string, { readonly catalogGroupId: string | null; readonly sizes: Map<string, boolean> }>();
+  const resolveLineGroupKey = (line: PurchaseDetailDto['document']['lines'][number], size: string): { readonly key: string; readonly catalogGroupId: string | null } => {
+    const sgId = skuMap.get(line.skuId)?.sizeGroupId ?? null;
+    if (sgId && catalogGroupIds.has(sgId)) return { key: `sg:${sgId}`, catalogGroupId: sgId };
+    return { key: `fallback:${classifySize(size)}`, catalogGroupId: null };
+  };
+  for (const line of lines) {
+    const size = line.snapshot.sizeName ?? '\0NULL';
+    const { key, catalogGroupId } = resolveLineGroupKey(line, size);
+    let bucket = groupBuckets.get(key);
+    if (!bucket) { bucket = { catalogGroupId, sizes: new Map() }; groupBuckets.set(key, bucket); }
+    bucket.sizes.set(size, bucket.sizes.get(size) || BigInt(line.quantity) !== 0n);
+  }
+  const orderedGroups = buildOrderedSlipSizeGroups(data.catalog.sizeGroups, groupBuckets);
+  const slotCount = FIXED_SIZE_SLOTS;
+  const regularGroups = orderedGroups.filter(g => !isPureNoSizeGroup(g.sizes));
+  const mergePureNoSizeInto = regularGroups.length === 1 && regularGroups[0]!.sizes.length < slotCount ? regularGroups[0]!.key : null;
+  const effectiveGroupOf = (rawKey: string): string => {
+    if (!mergePureNoSizeInto) return rawKey;
+    const grp = orderedGroups.find(g => g.key === rawKey);
+    return grp && isPureNoSizeGroup(grp.sizes) ? mergePureNoSizeInto : rawKey;
+  };
+  const effectiveGroups = orderedGroups
+    .filter(g => !(mergePureNoSizeInto && isPureNoSizeGroup(g.sizes)))
+    .map(g => mergePureNoSizeInto === g.key && orderedGroups.some(other => isPureNoSizeGroup(other.sizes))
+      ? { ...g, sizes: g.sizes.includes('无尺码') ? g.sizes : [...g.sizes, '无尺码'] }
+      : g);
+  const grouped = new Map<string, { readonly groupKey: string; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly unitPrice: string; readonly sizeQty: Map<string, bigint>; readonly sizeAmount: Map<string, bigint>; readonly sizeSku: Map<string, string> }>();
   let totalQuantity = 0n, inQty = 0n, retQty = 0n;
   for (const line of lines) {
     const qty = BigInt(line.quantity), amt = BigInt(line.lineAmount);
     totalQuantity += qty; if (qty > 0n) inQty += qty; else retQty -= qty;
-    const size = line.snapshot.sizeName ?? '\0NULL', family = unified ? 'all' : classifySize(size);
+    const size = line.snapshot.sizeName ?? '\0NULL';
+    const groupKey = effectiveGroupOf(resolveLineGroupKey(line, size).key);
     const colorLabel = `${cleanInline(line.snapshot.colorName ?? '未记录')}/${cleanInline(fitLabelOf(line.snapshot.fitName))}`;
     const sign = qty < 0n ? 'OUT' : 'IN';
     const cat = skuMap.get(line.skuId);
     const baseKey = JSON.stringify([
-      family,
+      groupKey,
       cat?.productId ?? line.snapshot.productCode,
       line.snapshot.productCode,
       line.snapshot.productName,
@@ -303,12 +409,12 @@ export function buildPurchaseSlipPrint(data: PurchaseDetailDto): SlipPrintDocume
       line.unitPrice,
       sign,
     ]);
-    let entry: { readonly family: 'all' | ReturnType<typeof classifySize>; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly unitPrice: string; readonly sizeQty: Map<string, bigint>; readonly sizeAmount: Map<string, bigint>; readonly sizeSku: Map<string, string> } | undefined;
+    let entry: { readonly groupKey: string; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly unitPrice: string; readonly sizeQty: Map<string, bigint>; readonly sizeAmount: Map<string, bigint>; readonly sizeSku: Map<string, string> } | undefined;
     for (let slot = 0; ; slot++) {
       const candidateKey = slot === 0 ? baseKey : `${baseKey}#${slot}`;
       const existing = grouped.get(candidateKey);
       if (!existing) {
-        entry = { family, productName: cleanInline(line.snapshot.productName ?? '未记录'), productCode: cleanInline(line.snapshot.productCode ?? '未记录'), colorLabel, unitPrice: formatMinorMoney(line.unitPrice), sizeQty: new Map(), sizeAmount: new Map(), sizeSku: new Map() };
+        entry = { groupKey, productName: cleanInline(line.snapshot.productName ?? '未记录'), productCode: cleanInline(line.snapshot.productCode ?? '未记录'), colorLabel, unitPrice: formatMinorMoney(line.unitPrice), sizeQty: new Map(), sizeAmount: new Map(), sizeSku: new Map() };
         grouped.set(candidateKey, entry);
         break;
       }
@@ -322,23 +428,40 @@ export function buildPurchaseSlipPrint(data: PurchaseDetailDto): SlipPrintDocume
     entry.sizeQty.set(size, (entry.sizeQty.get(size) ?? 0n) + qty);
     entry.sizeAmount.set(size, (entry.sizeAmount.get(size) ?? 0n) + amt);
   }
-  const familyLabels = { all: '', tops: '上装尺码', numeric: '裤装尺码', other: '其他尺码' }, rows: SlipMatrixRow[] = [];
-  const sizeCompactor = makeSizeHeaderCompactor(all), sharedBand = unified ? buildSizeBand(all, slotCount, sizeCompactor.headerOf) : null;
   for (const entry of grouped.values()) {
-    const allSizes = orderedSizes[entry.family], isMultiChunk = allSizes.length > slotCount;
-    for (let start = 0; start < allSizes.length; start += slotCount) {
-      const slice = allSizes.slice(start, start + slotCount);
-      const activeMask = slice.map(size => (entry.sizeQty.get(size) ?? 0n) !== 0n);
-      if (isMultiChunk && !activeMask.some(Boolean)) continue;
-      const band = sharedBand ?? buildSizeBand(slice, slotCount, sizeCompactor.headerOf);
-      const chunkQty = slice.reduce((sum, size) => sum + (entry.sizeQty.get(size) ?? 0n), 0n);
-      const chunkAmt = slice.reduce((sum, size) => sum + (entry.sizeAmount.get(size) ?? 0n), 0n);
-      rows.push({
-        groupKey: `${entry.family}:${start}`, groupLabel: familyLabels[entry.family], sizes: band.sizes,
-        productName: entry.productName, productCode: entry.productCode, colorLabel: entry.colorLabel + sizeCompactor.notesFor(slice, activeMask),
-        quantities: band.quantities(slice.map(size => { const v = entry.sizeQty.get(size); return v ? v.toString() : ''; })),
-        rowQuantity: chunkQty.toString(), unitPrice: entry.unitPrice, rowAmount: formatMinorMoney(chunkAmt.toString()), rowAmountMinor: chunkAmt,
-      });
+    const hasNonZero = [...entry.sizeQty.values()].some(q => q !== 0n);
+    if (!hasNonZero) {
+      const grp = effectiveGroups.find(g => g.key === entry.groupKey);
+      if (grp) {
+        const missing = [...entry.sizeSku.keys()].filter(s => !grp.sizes.includes(s));
+        if (missing.length > 0) (grp as { sizes: readonly string[] }).sizes = [...grp.sizes, ...missing.sort(compareSizes)];
+      }
+    }
+  }
+  const allHeaderSizes = effectiveGroups.flatMap(g => g.sizes);
+  const sizeCompactor = makeSizeHeaderCompactor(allHeaderSizes);
+  const rows: SlipMatrixRow[] = [];
+  for (const grp of effectiveGroups) {
+    const groupEntries = [...grouped.values()].filter(e => e.groupKey === grp.key);
+    const isMultiChunk = grp.sizes.length > slotCount;
+    for (let start = 0; start < grp.sizes.length; start += slotCount) {
+      const slice = grp.sizes.slice(start, start + slotCount);
+      const band = buildSizeBand(slice, slotCount, sizeCompactor.headerOf);
+      for (const entry of groupEntries) {
+        const hasLineInSlice = slice.some(size => entry.sizeSku.has(size));
+        const activeMask = slice.map(size => (entry.sizeQty.get(size) ?? 0n) !== 0n);
+        if (isMultiChunk && !hasLineInSlice) continue;
+        const chunkQty = slice.reduce((sum, size) => sum + (entry.sizeQty.get(size) ?? 0n), 0n);
+        const chunkAmt = slice.reduce((sum, size) => sum + (entry.sizeAmount.get(size) ?? 0n), 0n);
+        const showZeroCell = !activeMask.some(Boolean);
+        const noteMask = showZeroCell ? slice.map(size => entry.sizeQty.has(size)) : activeMask;
+        rows.push({
+          groupKey: `${grp.key}:${start}`, groupLabel: grp.label, sizes: band.sizes,
+          productName: entry.productName, productCode: entry.productCode, colorLabel: entry.colorLabel + sizeCompactor.notesFor(slice, noteMask),
+          quantities: band.quantities(slice.map(size => { const v = entry.sizeQty.get(size); return v ? v.toString() : (showZeroCell && entry.sizeQty.has(size) ? '0' : ''); })),
+          rowQuantity: chunkQty.toString(), unitPrice: entry.unitPrice, rowAmount: formatMinorMoney(chunkAmt.toString()), rowAmountMinor: chunkAmt,
+        });
+      }
     }
   }
   const qtySummaryText = inQty > 0n && retQty > 0n ? `进货 ${inQty} 件 · 退货 ${retQty} 件 · 净入库 ${totalQuantity} 件` : retQty > 0n ? `退货共 ${retQty} 件` : `进货共 ${inQty} 件`;

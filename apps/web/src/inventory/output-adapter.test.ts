@@ -468,7 +468,7 @@ test('replica rows and print publish nothing until complete AND EOF; post-comple
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(published, false);
     transport.close();
-    assert.deepEqual((await first).value, ['奈爵服饰 库存状况']);
+    assert.deepEqual((await first).value, ['杰卫亚服饰 库存状况']);
     await rows.return(undefined);
     let broken!: ReadableStreamDefaultController<Uint8Array>;
     const failed = reader(async () => new Response(new ReadableStream({ start(controller) { broken = controller; controller.enqueue(encode(frames())); } }), { headers: { 'content-type': 'application/x-ndjson' } }));

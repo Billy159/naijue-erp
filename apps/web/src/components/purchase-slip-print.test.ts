@@ -84,20 +84,20 @@ function samplePurchase(status: "DRAFT" | "APPROVED" | "VOID" = "APPROVED"): Pur
 test("purchase slip print renders title, supplier/warehouse metadata, hidePurchasePrice toggle, void banner, and export filename", () => {
   const out = purchaseDocumentOutput(samplePurchase("APPROVED"));
   assert.equal(out.kind, "purchase");
-  assert.equal(out.title, "奈爵服饰 · 进货单");
+  assert.equal(out.title, "杰卫亚服饰 · 进货单");
   assert.equal(out.number, "V2-JH-000000000001");
   assert.equal(out.slipPrint?.purchase?.supplierName, "杭州华美制衣厂");
   assert.equal(out.slipPrint?.purchase?.warehouseName, "多立方总仓");
   assert.equal(out.slipPrint?.purchase?.totalAmountText, "840.00");
 
   const withPriceHtml = createDocumentPrintHtml(out, { hidePurchasePrice: false });
-  assert.match(withPriceHtml, /奈爵服饰 · 进货单/);
+  assert.match(withPriceHtml, /杰卫亚服饰 · 进货单/);
   assert.match(withPriceHtml, /杭州华美制衣厂/);
   assert.match(withPriceHtml, /多立方总仓/);
   assert.match(withPriceHtml, /840\.00/);
 
   const hiddenPriceHtml = createDocumentPrintHtml(out, { hidePurchasePrice: true });
-  assert.match(hiddenPriceHtml, /奈爵服饰 · 进货单/);
+  assert.match(hiddenPriceHtml, /杰卫亚服饰 · 进货单/);
   assert.doesNotMatch(hiddenPriceHtml, /840\.00/);
   assert.doesNotMatch(hiddenPriceHtml, /1,000\.00/);
 
@@ -171,4 +171,50 @@ test("purchase slip print renders title, supplier/warehouse metadata, hidePurcha
   });
   assert.equal(dupColor.slipPrint?.rows.length, 2, "Distinct catalog colorIds with same colorName must stay separate print rows");
   assert.deepEqual(dupColor.slipPrint?.rows.map(r => r.rowQuantity).sort(), ["2", "5"]);
+
+  // Multi-size-group purchase separates tops and pants and exposes full size-group members
+  const multiGroupBase = samplePurchase("APPROVED");
+  const pantsGroupId = "00000000-0000-4000-8000-000000000972" as never;
+  const pantsSkuId = "00000000-0000-4000-8000-000000000703" as never;
+  const multiGroup = purchaseDocumentOutput({
+    ...multiGroupBase,
+    document: {
+      ...multiGroupBase.document,
+      lines: [
+        multiGroupBase.document.lines[0]!,
+        {
+          ...multiGroupBase.document.lines[0]!,
+          id: "00000000-0000-4000-8000-000000000620",
+          lineNo: 2,
+          skuId: pantsSkuId,
+          quantity: "4",
+          lineAmount: "40000",
+          snapshot: { productCode: "KZ-2601", productName: "休闲裤", colorName: "黑色", fitName: "标准版", sizeName: "31", barcode: null },
+        },
+      ],
+    },
+    catalog: {
+      skus: [
+        multiGroupBase.catalog.skus[0]!,
+        { ...multiGroupBase.catalog.skus[0]!, skuId: pantsSkuId, productId: "00000000-0000-4000-8000-000000000802" as never, productCode: "KZ-2601", productName: "休闲裤", sizeId: "00000000-0000-4000-8000-000000000981" as never, sizeGroupId: pantsGroupId },
+      ],
+      sizeGroups: [
+        { ...multiGroupBase.catalog.sizeGroups[0]!, code: "UPPER", name: "男装上衣尺码" },
+        {
+          sizeGroupId: pantsGroupId,
+          code: "PANTS",
+          name: "男装裤子尺码",
+          members: [
+            { sizeId: "00000000-0000-4000-8000-000000000980" as never, code: "30", name: "30", displayOrder: 1 },
+            { sizeId: "00000000-0000-4000-8000-000000000981" as never, code: "31", name: "31", displayOrder: 2 },
+            { sizeId: "00000000-0000-4000-8000-000000000982" as never, code: "32", name: "32", displayOrder: 3 },
+          ],
+        },
+      ],
+    },
+  });
+  const multiHtml = createDocumentPrintHtml(multiGroup);
+  assert.match(multiHtml, /尺码组切换：男装裤子尺码/);
+  assert.deepEqual(multiGroup.slipPrint?.rows[0]?.sizes.slice(0, 3), ["M", "L", "XL"]);
+  assert.deepEqual(multiGroup.slipPrint?.rows[1]?.sizes.slice(0, 3), ["30", "31", "32"]);
 });

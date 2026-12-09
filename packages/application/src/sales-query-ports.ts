@@ -92,6 +92,21 @@ export interface SalesDetailCustomerPricing {
   readonly balanceScoped?: boolean;
   readonly isHallDefaultCustomer?: boolean;
 }
+export interface SalesPrintSizeGroupMember {
+  readonly sizeId: EntityId<"size">;
+  readonly name: string;
+  readonly displayOrder: number;
+}
+export interface SalesPrintSizeGroup {
+  readonly sizeGroupId: EntityId<"sizeGroup">;
+  readonly code: string;
+  readonly name: string;
+  readonly members: readonly SalesPrintSizeGroupMember[];
+}
+export interface SalesPrintCatalog {
+  readonly lineSizeGroupIds: Readonly<Record<string, EntityId<"sizeGroup"> | null>>;
+  readonly sizeGroups: readonly SalesPrintSizeGroup[];
+}
 export interface SalesDetail {
   readonly historicalHallEvidence?: HistoricalSalesHallEvidence;
   readonly historicalHallDiffersFromCurrent?: boolean;
@@ -99,6 +114,7 @@ export interface SalesDetail {
   readonly productSummary?: DocumentProductSummary; readonly categorySummary?: DocumentCategorySummary;
   readonly customerPricing?: SalesDetailCustomerPricing;
   readonly lineMinimumPrices?: Readonly<Record<string, string | null>>;
+  readonly printCatalog?: SalesPrintCatalog;
   readonly document: SalesDocument; readonly stockBasis: "RUNTIME_LEDGER" | "CUTOFF_HISTORY";
   readonly referenceNames: Pick<SalesSummary, "hallName" | "salespersonName" | "customerName" | "warehouseName" | "responsibleName" | "createdByName">;
   readonly settlementNames: readonly SalesSettlementNames[];

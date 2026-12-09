@@ -64,7 +64,8 @@ export function salesDetailResponse(value: unknown, parameters: Readonly<SalesDe
   const hasOrigin = !!value && typeof value === 'object' && Object.hasOwn(value, 'historicalSaleOrigin');
   const hasCustomerPricing = !!value && typeof value === 'object' && Object.hasOwn(value, 'customerPricing');
   const hasLineMinimumPrices = !!value && typeof value === 'object' && Object.hasOwn(value, 'lineMinimumPrices');
-  const result = record(value, ['document', 'stockBasis', 'referenceNames', 'settlementNames', ...(hasOrigin ? ['historicalSaleOrigin'] : []), ...(hasCustomerPricing ? ['customerPricing'] : []), ...(hasLineMinimumPrices ? ['lineMinimumPrices'] : []), ...historicalHallFields(value), ...(extended ? ['productSummary', 'categorySummary'] : [])]); choice(result.stockBasis, ['RUNTIME_LEDGER', 'CUTOFF_HISTORY']);
+  const hasPrintCatalog = !!value && typeof value === 'object' && Object.hasOwn(value, 'printCatalog');
+  const result = record(value, ['document', 'stockBasis', 'referenceNames', 'settlementNames', ...(hasOrigin ? ['historicalSaleOrigin'] : []), ...(hasCustomerPricing ? ['customerPricing'] : []), ...(hasLineMinimumPrices ? ['lineMinimumPrices'] : []), ...(hasPrintCatalog ? ['printCatalog'] : []), ...historicalHallFields(value), ...(extended ? ['productSummary', 'categorySummary'] : [])]); choice(result.stockBasis, ['RUNTIME_LEDGER', 'CUTOFF_HISTORY']);
   if (hasCustomerPricing) {
     const hasScoped = !!result.customerPricing && typeof result.customerPricing === 'object' && Object.hasOwn(result.customerPricing, 'balanceScoped');
     const hasHallDefault = !!result.customerPricing && typeof result.customerPricing === 'object' && Object.hasOwn(result.customerPricing, 'isHallDefaultCustomer');
@@ -81,6 +82,25 @@ export function salesDetailResponse(value: unknown, parameters: Readonly<SalesDe
     for (const [k, v] of Object.entries(lmp as Record<string, unknown>)) {
       id('salesLine', k);
       if (v !== null && (typeof v !== 'string' || !/^(?:0|[1-9]\d{0,15})\.\d{2}$/.test(v))) invalid();
+    }
+  }
+  if (hasPrintCatalog) {
+    const pc = record(result.printCatalog, ['lineSizeGroupIds', 'sizeGroups']);
+    const lsg = pc.lineSizeGroupIds;
+    if (!lsg || typeof lsg !== 'object' || Array.isArray(lsg)) invalid();
+    for (const [k, v] of Object.entries(lsg as Record<string, unknown>)) {
+      id('salesLine', k);
+      nullableId('sizeGroup', v);
+    }
+    const groups = array(pc.sizeGroups, 1000);
+    for (const g of groups) {
+      const group = record(g, ['sizeGroupId', 'code', 'name', 'members']);
+      id('sizeGroup', group.sizeGroupId); text(group.code); text(group.name);
+      for (const m of array(group.members, 1000)) {
+        const member = record(m, ['sizeId', 'name', 'displayOrder']);
+        id('size', member.sizeId); text(member.name);
+        if (typeof member.displayOrder !== 'number' || !Number.isSafeInteger(member.displayOrder)) invalid();
+      }
     }
   }
   const document = record(result.document, ['header', 'lines', 'settlements']);
