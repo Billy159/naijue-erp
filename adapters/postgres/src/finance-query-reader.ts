@@ -1545,8 +1545,13 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           };
         } else {
           const isHall = q.drillUnitKey.startsWith("HALL:");
+          const isWarehouse = q.drillUnitKey === "WAREHOUSE";
           const drillHallId = isHall ? q.drillUnitKey.slice(5) : null;
-          const scopeCond = isHall ? "d.scope_kind = 'HALL' AND d.hall_id = $3::uuid" : "d.scope_kind IN ('HQ', 'WAREHOUSE')";
+          const scopeCond = isHall
+            ? "d.scope_kind = 'HALL' AND d.hall_id = $3::uuid"
+            : isWarehouse
+              ? "d.scope_kind = 'WAREHOUSE'"
+              : "d.scope_kind IN ('HQ', 'WAREHOUSE')";
           const drillParams = isHall ? [q.dateFrom, q.dateTo, drillHallId] : [q.dateFrom, q.dateTo];
           const groupAggRes = await query(`
             SELECT
@@ -1592,11 +1597,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             amount: formatMinorMoney(toMinor(r.amount)),
             purpose: r.purpose ? String(r.purpose) : null,
           }));
-          const normalizedKey = isHall ? q.drillUnitKey : "HQ";
+          const normalizedKey = isHall ? q.drillUnitKey : isWarehouse ? "WAREHOUSE" : "HQ";
           const unitInfo = unitMap.get(normalizedKey);
           drilldown = {
             unitKey: normalizedKey,
-            unitName: unitInfo?.unitName ?? (isHall ? "营业厅" : "总部公共"),
+            unitName: unitInfo?.unitName ?? (isHall ? "营业厅" : isWarehouse ? "总仓公共" : "总部公共"),
             totalAmount: formatMinorMoney(toMinor(aggRow?.total_amount ?? 0)),
             groupSummary: {
               staffPayroll: formatMinorMoney(toMinor(aggRow?.staff_payroll ?? 0)),

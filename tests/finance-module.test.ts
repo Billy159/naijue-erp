@@ -744,6 +744,12 @@ test("finance v6 rules: WAREHOUSE expenses fold into 总部公共 without losing
               }],
             };
           }
+          if (sql.includes("AS staff_payroll") && sql.includes("d.scope_kind = 'WAREHOUSE'")) {
+            return { rows: [{ staff_payroll: "0.00", rent_utility: "0.00", other_expense: "300.00", total_amount: "300.00" }] };
+          }
+          if (sql.includes("AS staff_payroll") && sql.includes("d.scope_kind IN ('HQ', 'WAREHOUSE')")) {
+            return { rows: [{ staff_payroll: "0.00", rent_utility: "0.00", other_expense: "450.00", total_amount: "450.00" }] };
+          }
           if (sql.includes("doc_kind = 'PARTY_ADJUST' AND status = 'APPROVED'")) {
             return { rows: [{ cnt: 5 }] };
           }
@@ -772,6 +778,21 @@ test("finance v6 rules: WAREHOUSE expenses fold into 总部公共 without losing
   assert.equal(profit.missingCostDrilldown?.items.length, 1);
   assert.equal(profit.missingCostDrilldown?.items[0]!.number, "SA-2026-12-0009");
   assert.equal("purchasePrice" in (profit.missingCostDrilldown?.items[0] ?? {}), false);
+
+  const whDrill = await reader.queryProfitReport(
+    { accountId: ID_ACTOR, hallId: null },
+    { dateFrom: "2026-12-01", dateTo: "2026-12-09", search: "", drillUnitKey: "WAREHOUSE" },
+    new AbortController().signal,
+  );
+  assert.equal(whDrill.drilldown?.unitKey, "WAREHOUSE");
+  assert.equal(whDrill.drilldown?.totalAmount, "300.00");
+  const hqDrill = await reader.queryProfitReport(
+    { accountId: ID_ACTOR, hallId: null },
+    { dateFrom: "2026-12-01", dateTo: "2026-12-09", search: "", drillUnitKey: "HQ" },
+    new AbortController().signal,
+  );
+  assert.equal(hqDrill.drilldown?.unitKey, "HQ");
+  assert.equal(hqDrill.drilldown?.totalAmount, "450.00");
 
   const recon = await reader.queryPartyReconciliation(
     { accountId: ID_ACTOR, hallId: null },
