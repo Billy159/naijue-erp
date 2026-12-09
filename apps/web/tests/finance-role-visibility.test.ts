@@ -94,6 +94,7 @@ test("finance UI guards: unified controls, retry lock hygiene, role-gated purcha
     assert.ok(!src.includes("折让"), `${label} must use 抹零 only (never 折让)`);
   }
 
+  assert.ok(docSrc.includes("setEditor(null); void loadRefs(); void loadList();"), "Abandoning uncertain document write must refresh refs (party/account balances) alongside document list");
   assert.ok(docSrc.includes('data-finance-uncertain="true"'), "finance-document-page must mark uncertain banners for navigation guidance");
   assert.ok(docSrc.includes("isDefiniteFinanceWriteFailure(err)"), "finance-document-page must classify definite write failures");
   assert.ok(reportSrc.includes("isDefiniteFinanceWriteFailure(err)"), "finance-reports-page must classify definite write failures");

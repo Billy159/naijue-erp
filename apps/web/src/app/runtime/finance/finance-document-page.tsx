@@ -517,7 +517,7 @@ export function FinanceBookkeepingPage(props: {
         {uncertainAction && (
           <div className="fin-impact-bar error" data-finance-uncertain="true">
             <span>上次提交结果待确认：表单已锁定原内容，请点「重试保存」取回结果防重复记账；若已确认入账可放弃关闭。</span>
-            <button type="button" className="btn" disabled={saving} onClick={() => { pendingWriteKeys.delete(`DOC:${editor.id ?? 'new'}`); writeLockRef.current = false; setUncertainAction(null); setDrawerErr(null); onUnresolvedWriteChange(false); setEditor(null); void loadList(); }}>放弃并返回列表</button>
+            <button type="button" className="btn" disabled={saving} onClick={() => { pendingWriteKeys.delete(`DOC:${editor.id ?? 'new'}`); writeLockRef.current = false; setUncertainAction(null); setDrawerErr(null); onUnresolvedWriteChange(false); setEditor(null); void loadRefs(); void loadList(); }}>放弃并返回列表</button>
           </div>
         )}
         <fieldset disabled={editorLocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'contents' }}>
