@@ -51,6 +51,13 @@ export function useBatchApproveController<Row>(p: {
   const [banner, setBanner] = useState('');
   const [result, setResult] = useState<{ readonly succeededCount: number; readonly failures: readonly BatchApproveResultFailure[] } | null>(null);
   const requestKeyRef = useRef<string | null>(null);
+  const unmountCtrlRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    unmountCtrlRef.current = ctrl;
+    return () => { ctrl.abort(); };
+  }, []);
 
   useEffect(() => { setSelectedIds(new Set()); setLimitNotice(''); }, [p.resetKey]);
 
@@ -101,10 +108,13 @@ export function useBatchApproveController<Row>(p: {
     const rowById = new Map<string, Row>(snap.map(r => [p.getId(r), r]));
     const requestKey = requestKeyRef.current ?? p.newRequestKey();
     requestKeyRef.current = requestKey;
+    const mountSignal = unmountCtrlRef.current?.signal;
+    const combinedSignal = mountSignal ? AbortSignal.any([p.signal, mountSignal]) : p.signal;
+    const isAlive = () => p.isActive() && !combinedSignal.aborted;
     setSubmitting(true); setError(''); setBanner('');
     try {
-      const res = await postBatchApprove(p.http, p.path, requestKey, snap.map(r => ({ id: p.getId(r), expectedVersion: p.getVersion(r) })), p.signal);
-      if (!p.isActive()) return;
+      const res = await postBatchApprove(p.http, p.path, requestKey, snap.map(r => ({ id: p.getId(r), expectedVersion: p.getVersion(r) })), combinedSignal);
+      if (!isAlive()) return;
       requestKeyRef.current = null;
       setConfirmOpen(false);
       clear();
@@ -116,14 +126,14 @@ export function useBatchApproveController<Row>(p: {
       if (failures.length > 0) setResult({ succeededCount: res.succeededCount, failures });
       else { const msg = `已成功审核 ${res.succeededCount} 张${p.docLabel}。`; setBanner(msg); p.onNotify?.(msg); }
     } catch (err) {
-      if (!p.isActive()) return;
+      if (!isAlive()) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) { setConfirmOpen(false); p.onAccessFailure(err); return; }
       clear();
       p.onRefresh();
       const uncertain = err instanceof HttpQueryError && (err.kind === 'timeout' || err.kind === 'unavailable');
       setError(uncertain ? '网络超时或中断，部分单据可能已完成审核，已自动刷新列表，请核对最新状态。' : (err instanceof Error && err.message ? err.message : '批量审核请求失败，已刷新列表，请核对最新状态。'));
     } finally {
-      if (p.isActive()) setSubmitting(false);
+      if (isAlive()) setSubmitting(false);
     }
   };
 
