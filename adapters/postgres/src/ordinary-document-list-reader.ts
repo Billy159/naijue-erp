@@ -344,7 +344,7 @@ function transferTotalsSql(p: Predicate, maintained = false, statuses: readonly 
   const eff = effectiveTotalsStatusSql(statuses);
   return `/* ordinary-document:totals:transfers */ WITH matched AS MATERIALIZED (SELECT h.id,h.status FROM ${transferFrom} WHERE ${p.where()}),
     effective AS (SELECT h.id FROM matched h WHERE ${eff}),
-    header_totals AS (SELECT (SELECT count(*)::text FROM matched) AS exact_total),
+    header_totals AS (SELECT count(*)::text AS exact_total FROM matched),
     line_totals AS (SELECT coalesce(sum(${maintained ? 'l.total_quantity' : 'l.quantity::numeric'}),0)::text AS total_quantity FROM effective h ${maintained ? 'LEFT JOIN naijue_erp.transfer_maintained_totals_v1 l ON l.document_id=h.id' : 'JOIN naijue_erp.transfer_line l ON l.transfer_id=h.id AND l.is_current'})
     SELECT t.exact_total,q.total_quantity FROM header_totals t CROSS JOIN line_totals q`;
 }

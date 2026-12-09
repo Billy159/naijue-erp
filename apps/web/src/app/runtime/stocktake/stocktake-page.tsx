@@ -550,7 +550,7 @@ export function StocktakeDocumentPage(p: {
           {productResults.length > 0 && (
             <div style={{ width: '100%', display: 'flex', flexWrap: 'wrap', gap: 8, paddingTop: 4 }}>
               {productResults.map(prod => (
-                <button key={prod.id} type="button" className="btn" onClick={() => addProductSkus(prod)}>
+                <button key={prod.id} type="button" className="btn" disabled={saving} onClick={() => { if (!saving) addProductSkus(prod); }}>
                   + {prod.productCode} {prod.name}（{prod.skus.length} 个规格）
                 </button>
               ))}
