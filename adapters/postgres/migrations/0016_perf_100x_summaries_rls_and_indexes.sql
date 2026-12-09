@@ -663,9 +663,11 @@ BEGIN
       v_this_unpaid := NEW.net_due - v_this_settled;
       IF (NEW.status = 'APPROVED' AND v_this_unpaid > 0)
         OR (OLD.status = 'APPROVED' AND NEW.status <> 'APPROVED' AND v_this_unpaid < 0) THEN
-        -- Block until any concurrent import_batch publication (holding SHARE ROW EXCLUSIVE) commits
+        -- Block until any concurrent import_batch publication (holding EXCLUSIVE) commits
         -- so the credit check always reads the post-publication balance.
-        LOCK TABLE naijue_erp.party_balance_summary IN ROW EXCLUSIVE MODE;
+        -- ROW SHARE requires only SELECT privilege on party_balance_summary and stays
+        -- fully compatible with concurrent ordinary postings (ROW EXCLUSIVE / ROW SHARE).
+        LOCK TABLE naijue_erp.party_balance_summary IN ROW SHARE MODE;
         v_old_settled := v_this_settled;
         SELECT
           COALESCE((
@@ -922,9 +924,10 @@ BEGIN
   IF OLD.status IS DISTINCT FROM NEW.status AND (OLD.status = 'IMPORTED' OR NEW.status = 'IMPORTED') THEN
     -- Acquire table locks in global order (party_balance_summary -> customer_product_last_deal)
     -- matching BEFORE lock_customer_credit_on_status_change + AFTER trg_party_balance_on_sales_header
-    -- -> AFTER trg_z_last_deal_on_sales_header so large batch publication uses O(1) locks with zero deadlock.
-    LOCK TABLE naijue_erp.party_balance_summary IN SHARE ROW EXCLUSIVE MODE;
-    LOCK TABLE naijue_erp.customer_product_last_deal IN SHARE ROW EXCLUSIVE MODE;
+    -- -> AFTER trg_z_last_deal_on_sales_header. EXCLUSIVE conflicts with both ROW SHARE and
+    -- ROW EXCLUSIVE while still allowing concurrent plain SELECTs (ACCESS SHARE).
+    LOCK TABLE naijue_erp.party_balance_summary IN EXCLUSIVE MODE;
+    LOCK TABLE naijue_erp.customer_product_last_deal IN EXCLUSIVE MODE;
 
     -- Set-based refresh of affected (customer_id, product_id) pairs in customer_product_last_deal
     WITH affected_pairs AS (
