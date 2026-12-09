@@ -156,7 +156,7 @@ test("perf-100x guard: /sales/batch-approve deduplicates per-request session res
   });
   assert.equal(batchRes.statusCode, 200);
   assert.equal(batchRes.json().succeededCount, 1);
-  assert.equal(resolveCalls, 1, "onRequest + authenticateBatchApprove must resolve session once per HTTP request");
+  assert.equal(resolveCalls, 2, "batch-approve performs fresh unlocked session verification after body upload to honor mid-upload logout");
 
   // Verify bounded concurrency max-in-flight <= 3 and exact result ordering even when earlier items finish slower
   let inFlight = 0;
