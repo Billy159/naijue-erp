@@ -55,14 +55,7 @@ export default function ReadDocument(p:Options&{id:string}){
  const detail=state.success?.data,h=detail?.document.header,role=effectiveOperationalRole(p.principal)??p.principal.role;
  const ownsDraft=!!h&&(role!=='SALESPERSON'||(p.principal.hallId!==null&&h.hallId!==null&&h.createdByAccountId===p.principal.accountId));
  const retiredExchange=!!detail&&isLegacyExchangeSale(detail.document);
- const lineIncomplete=(row:typeof detail extends undefined?never:NonNullable<typeof detail>['document']['lines'][number])=>{
-  if(row.isGift===null||row.allocatedDiscount===null)return true;
-  if(row.pricingRule!==null&&row.zeroConfirmed!==null)return false;
-  if(detail?.stockBasis!=='CUTOFF_HISTORY'||row.pricingRule==='DISCOUNT'||row.discountTenths!==null)return true;
-  return row.isGift?BigInt(row.dealPrice)!==0n:BigInt(row.dealPrice)<=0n;
- };
- const exceedsEditorCapacity=!!detail&&(detail.document.lines.length===0||detail.document.lines.length>200||detail.document.settlements.length>200);
- const legacyFallback=!!detail&&!!h&&(exceedsEditorCapacity||h.hallId===null||(detail.stockBasis==='CUTOFF_HISTORY'&&h.businessType==='SALE'&&detail.document.lines.some(row=>row.quantity.startsWith('-')))||detail.document.lines.some(lineIncomplete)||detail.document.settlements.some(row=>row.paymentMethodId===null));
+ const legacyFallback=!!detail&&!!h&&(h.hallId===null||(detail.stockBasis==='CUTOFF_HISTORY'&&h.businessType==='SALE'&&detail.document.lines.some(row=>row.quantity.startsWith('-')))||detail.document.lines.some(row=>row.pricingRule===null||row.zeroConfirmed===null||row.isGift===null||row.allocatedDiscount===null)||detail.document.settlements.some(row=>row.paymentMethodId===null));
  const canAutoEdit=role!=='FINANCE'&&!!detail&&!!h&&!retiredExchange&&!legacyFallback&&p.existingEdit&&(p.session.ordinary||detail.stockBasis==='RUNTIME_LEDGER')&&h.status==='DRAFT'&&ownsDraft;
  const autoEditRedirected=useRef<string|null>(null);
  useEffect(()=>{
