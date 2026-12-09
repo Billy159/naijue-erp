@@ -84,6 +84,7 @@ test("finance UI guards: unified controls, retry lock hygiene, role-gated purcha
   assert.ok(reportSrc.includes("formatExactMoney(discMinor)") && reportSrc.includes("formatExactMoney(discTotal)"), "Statement 抹零 badges and totals must preserve sign in exact minor units");
   assert.ok(reportSrc.includes("本笔增减") && reportSrc.includes("const changeMinor = isSup ? -toMinorBig(entry.netDelta) : toMinorBig(entry.netDelta)"), "Statement must display exact 本笔增减 column");
   assert.ok(reportSrc.includes("selectedAccountIdRef.current === accId"), "Account ledger reload must guard against stale account switch");
+  assert.ok(reportSrc.includes("reqSeq !== debtOpenReqSeqRef.current || debtWriteLockRef.current") && reportSrc.includes("const target = confirmVoidDebt;") && reportSrc.includes('value={debtPartyKey} onChange={setDebtPartyKey}'), "Debt edit/void must snapshot void target with seq guard and party selection must never overwrite chosen debtSign");
   assert.ok(reportSrc.includes("隐藏已结清") && !reportSrc.includes("未录支出") && !reportSrc.includes("总部公摊"), "Reports must use 隐藏已结清, drop 未录支出, and rename 总部公摊 -> 总部公共");
 
   for (const [label, src] of [["finance-document-page.tsx", docSrc], ["finance-reports-page.tsx", reportSrc], ["finance-pickers.tsx", pickerSrc], ["finance-service.ts", serviceSrc]] as const) {

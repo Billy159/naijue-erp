@@ -241,8 +241,8 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const [debtEditing, setDebtEditing] = useState<{ id: string; version: number; number: string; origPartyKey: string; origDirection: FinanceAdjustDirection; origSignedMinor: bigint } | null>(null);
   const [debtPartyKey, setDebtPartyKey] = useState(''), [debtDate, setDebtDate] = useState(todayIso), [debtSign, setDebtSign] = useState<'PAYABLE' | 'RECEIVABLE'>('PAYABLE');
   const [debtAmount, setDebtAmount] = useState(''), [debtNote, setDebtNote] = useState(''), [debtBusy, setDebtBusy] = useState(false);
-  const [uncertainDebt, setUncertainDebt] = useState(false), [confirmVoidDebt, setConfirmVoidDebt] = useState(false);
-  const activeDebtSlotRef = useRef<string | null>(null);
+  const [uncertainDebt, setUncertainDebt] = useState(false), [confirmVoidDebt, setConfirmVoidDebt] = useState<{ id: string; version: number; number: string } | null>(null);
+  const activeDebtSlotRef = useRef<string | null>(null), debtOpenReqSeqRef = useRef(0), debtWriteLockRef = useRef(false);
 
   const handleErr = useCallback((err: unknown, target: 'page' | 'drawer' = 'page') => {
     if (err instanceof FinanceHttpError) {
@@ -329,25 +329,31 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     if (found) openPartyLedger({ partyKind: found.kind, partyId: found.id, code: found.code, name: found.name, isRetail: found.isRetail });
   };
 
+  const closeDebtDrawer = () => { ++debtOpenReqSeqRef.current; setConfirmVoidDebt(null); setDebtDrawerOpen(false); };
   const openDebtDrawer = (preset?: { kind: FinancePartyKind; id: string } | null) => {
-    setDebtEditing(null); setDebtDrawerErr(null); setConfirmVoidDebt(false);
+    if (debtWriteLockRef.current || debtBusy || uncertainDebt) return;
+    ++debtOpenReqSeqRef.current;
+    setDebtEditing(null); setDebtDrawerErr(null); setConfirmVoidDebt(null);
     setDebtPartyKey(preset ? `${preset.kind}:${preset.id}` : ''); setDebtSign(preset?.kind === 'CUSTOMER' ? 'RECEIVABLE' : 'PAYABLE');
     setDebtDate(todayIso()); setDebtAmount(''); setDebtNote(''); setDebtDrawerOpen(true);
   };
   const openEditDebt = async (docId: string) => {
-    setDebtDrawerErr(null); setConfirmVoidDebt(false);
+    if (debtWriteLockRef.current || debtBusy || uncertainDebt) return;
+    const reqSeq = ++debtOpenReqSeqRef.current;
+    setDebtDrawerErr(null); setConfirmVoidDebt(null);
     try {
       const d = await client.getDocumentDetail(docId);
+      if (reqSeq !== debtOpenReqSeqRef.current || debtWriteLockRef.current) return;
       const origPartyKey = d.partyKind && d.partyId ? `${d.partyKind}:${d.partyId}` : '', origDir = d.adjustDirection ?? 'PAYABLE_UP', amtMinor = toMinorBig(d.totalAmount);
       const origSignedMinor = d.status === 'APPROVED' ? (isDebtPayableDirection(origDir) ? -amtMinor : amtMinor) : 0n;
       setDebtEditing({ id: d.id, version: d.version, number: d.number, origPartyKey, origDirection: origDir, origSignedMinor });
       setDebtPartyKey(origPartyKey); setDebtSign(isDebtPayableDirection(origDir) ? 'PAYABLE' : 'RECEIVABLE');
       setDebtDate(d.businessDate); setDebtAmount(d.totalAmount); setDebtNote(d.note ?? ''); setDebtDrawerOpen(true);
-    } catch (err) { handleErr(err); }
+    } catch (err) { if (reqSeq === debtOpenReqSeqRef.current) handleErr(err); }
   };
 
   const resolveAdjustDirection = (partyKeyStr: string, sign: 'PAYABLE' | 'RECEIVABLE'): FinanceAdjustDirection => {
-    if (debtEditing && isDebtPayableDirection(debtEditing.origDirection) === (sign === 'PAYABLE')) return debtEditing.origDirection;
+    if (debtEditing && debtEditing.origPartyKey.split(':')[0] === partyKeyStr.split(':')[0] && isDebtPayableDirection(debtEditing.origDirection) === (sign === 'PAYABLE')) return debtEditing.origDirection;
     const isSup = partyKeyStr.startsWith('SUPPLIER:');
     return sign === 'PAYABLE' ? (isSup ? 'PAYABLE_UP' : 'RECEIVABLE_DOWN') : (isSup ? 'PAYABLE_DOWN' : 'RECEIVABLE_UP');
   };
@@ -365,10 +371,12 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const debtSlot = `${debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create'}|${pk}:${pid}|${finalDir}|${debtDate}|${formattedAmt}|${debtNote.trim()}`;
     activeDebtSlotRef.current = debtSlot;
     const requestKey = getOrCreatePendingDebtKey(debtSlot, newRequestKey);
+    ++debtOpenReqSeqRef.current; debtWriteLockRef.current = true;
     setDebtBusy(true);
+    let settled = false;
     try {
       const res = await client.executeDocumentCommand({ action: 'SAVE_AND_APPROVE', requestKey, id: debtEditing?.id ?? null, expectedVersion: debtEditing?.version ?? null, values: { docKind: 'PARTY_ADJUST', businessDate: debtDate, partyKind: pk as FinancePartyKind, partyId: pid!, adjustDirection: finalDir, scopeKind: null, hallId: null, fromAccountId: null, toAccountId: null, totalAmount: formattedAmt, discountAmount: '0.00', note: debtNote.trim() || null, lines: [], settlements: [] } });
-      clearPendingDebtKey(debtSlot); activeDebtSlotRef.current = null; setUncertainDebt(false);
+      clearPendingDebtKey(debtSlot); activeDebtSlotRef.current = null; setUncertainDebt(false); settled = true;
       notify(`已保存欠账单 ${res.number}`);
       const stmtSeqAtCommit = stmtReqSeqRef.current, partyAtCommit = selectedPartyRef.current;
       setDebtDrawerOpen(false);
@@ -376,23 +384,25 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       if (partyAtCommit && stmtReqSeqRef.current === stmtSeqAtCommit && selectedPartyRef.current?.partyKind === partyAtCommit.partyKind && selectedPartyRef.current?.partyId === partyAtCommit.partyId) await latestLoadStatementRef.current(partyAtCommit, lastStmtQueryRef.current ?? undefined);
       if (rcTab === 'debts') await latestLoadDebtListRef.current();
     } catch (err) {
-      if (isDefiniteFinanceWriteFailure(err)) { clearPendingDebtKey(debtSlot); activeDebtSlotRef.current = null; setUncertainDebt(false); } else setUncertainDebt(true);
+      if (isDefiniteFinanceWriteFailure(err)) { clearPendingDebtKey(debtSlot); activeDebtSlotRef.current = null; setUncertainDebt(false); settled = true; } else setUncertainDebt(true);
       handleErr(err, 'drawer');
-    } finally { setDebtBusy(false); }
+    } finally { if (settled) debtWriteLockRef.current = false; setDebtBusy(false); }
   };
 
   const deleteDebt = async () => {
-    if (!debtEditing || debtBusy) return;
+    const target = confirmVoidDebt;
+    if (!target || debtBusy) return;
+    ++debtOpenReqSeqRef.current; debtWriteLockRef.current = true;
     setDebtBusy(true); setDebtDrawerErr(null);
     try {
-      await client.executeDocumentCommand({ action: 'VOID', requestKey: newRequestKey(), id: debtEditing.id, expectedVersion: debtEditing.version });
-      notify(`已作废欠账单 ${debtEditing.number}`);
+      await client.executeDocumentCommand({ action: 'VOID', requestKey: newRequestKey(), id: target.id, expectedVersion: target.version });
+      notify(`已作废欠账单 ${target.number}`);
       const stmtSeqAtCommit = stmtReqSeqRef.current, partyAtCommit = selectedPartyRef.current;
-      setConfirmVoidDebt(false); setDebtDrawerOpen(false);
+      setConfirmVoidDebt(null); setDebtDrawerOpen(false);
       await latestLoadRef.current();
       if (partyAtCommit && stmtReqSeqRef.current === stmtSeqAtCommit && selectedPartyRef.current?.partyKind === partyAtCommit.partyKind && selectedPartyRef.current?.partyId === partyAtCommit.partyId) await latestLoadStatementRef.current(partyAtCommit, lastStmtQueryRef.current ?? undefined);
       if (rcTab === 'debts') await latestLoadDebtListRef.current();
-    } catch (err) { handleErr(err, 'drawer'); } finally { setDebtBusy(false); }
+    } catch (err) { handleErr(err, 'drawer'); } finally { debtWriteLockRef.current = false; setDebtBusy(false); }
   };
 
   const exportSummary = async () => {
@@ -638,17 +648,17 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       )}
 
       {debtDrawerOpen && (
-        <FinanceDrawer title={debtEditing ? `编辑欠账单 · ${debtEditing.number}` : '登记欠账'} badge={<span className="fin-tag gray">不动资金账户</span>} closeDisabled={debtLocked} onClose={() => setDebtDrawerOpen(false)} footerLeft={debtEditing ? <button type="button" className="btn fin-btn-danger" disabled={debtLocked} onClick={() => setConfirmVoidDebt(true)}>作废单据</button> : <button type="button" className="btn" disabled={debtLocked} onClick={() => setDebtDrawerOpen(false)}>取消</button>} footerRight={<>{debtEditing && <button type="button" className="btn" disabled={debtLocked} onClick={() => setDebtDrawerOpen(false)}>取消</button>}<button type="button" className="btn primary" disabled={debtBusy} onClick={() => void submitDebt()}>{debtBusy ? '保存中…' : uncertainDebt ? '重试保存' : '保存'}</button></>}>
+        <FinanceDrawer title={debtEditing ? `编辑欠账单 · ${debtEditing.number}` : '登记欠账'} badge={<span className="fin-tag gray">不动资金账户</span>} closeDisabled={debtLocked} onClose={closeDebtDrawer} footerLeft={debtEditing ? <button type="button" className="btn fin-btn-danger" disabled={debtLocked} onClick={() => { ++debtOpenReqSeqRef.current; setConfirmVoidDebt({ id: debtEditing.id, version: debtEditing.version, number: debtEditing.number }); }}>作废单据</button> : <button type="button" className="btn" disabled={debtLocked} onClick={closeDebtDrawer}>取消</button>} footerRight={<>{debtEditing && <button type="button" className="btn" disabled={debtLocked} onClick={closeDebtDrawer}>取消</button>}<button type="button" className="btn primary" disabled={debtBusy} onClick={() => void submitDebt()}>{debtBusy ? '保存中…' : uncertainDebt ? '重试保存' : '保存'}</button></>}>
           {debtDrawerErr && <div className="fin-impact-bar error">{debtDrawerErr}</div>}
           {uncertainDebt && (
             <div className="fin-impact-bar error" data-finance-uncertain="true">
               <span>上次提交结果待确认：表单已锁定原内容，请点「重试保存」取回结果；若确认已入账可放弃关闭。</span>
-              <button type="button" className="btn" disabled={debtBusy} onClick={() => { if (activeDebtSlotRef.current) { clearPendingDebtKey(activeDebtSlotRef.current); activeDebtSlotRef.current = null; } setUncertainDebt(false); setDebtDrawerErr(null); setDebtDrawerOpen(false); void latestLoadRef.current(); }}>放弃并刷新</button>
+              <button type="button" className="btn" disabled={debtBusy} onClick={() => { if (activeDebtSlotRef.current) { clearPendingDebtKey(activeDebtSlotRef.current); activeDebtSlotRef.current = null; } debtWriteLockRef.current = false; setUncertainDebt(false); setDebtDrawerErr(null); closeDebtDrawer(); void latestLoadRef.current(); }}>放弃并刷新</button>
             </div>
           )}
           <fieldset disabled={debtLocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'contents' }}>
             <div className="fin-field"><div className="fin-field-head"><label>欠款方向<span className="fin-req">*</span></label></div><FinancePillTabs size="block" ariaLabel="欠款方向" disabled={debtLocked} value={debtSign} onChange={setDebtSign} items={[{ value: 'PAYABLE', label: '我欠对方 (-)', tone: 'danger' }, { value: 'RECEIVABLE', label: '对方欠我 (+)', tone: 'primary' }]} /></div>
-            <div className="fin-field"><div className="fin-field-head"><label>往来单位<span className="fin-req">*</span></label></div><FinanceSearchSelect options={allPartyOptions} value={debtPartyKey} onChange={next => { setDebtPartyKey(next); if (!debtEditing && next) setDebtSign(next.startsWith('SUPPLIER:') ? 'PAYABLE' : 'RECEIVABLE'); }} placeholder="搜索往来单位名称或编码…" size="lg" variant="white" width="100%" popupMinWidth={380} disabled={debtLocked} ariaLabel="欠账往来单位" /></div>
+            <div className="fin-field"><div className="fin-field-head"><label>往来单位<span className="fin-req">*</span></label></div><FinanceSearchSelect options={allPartyOptions} value={debtPartyKey} onChange={setDebtPartyKey} placeholder="搜索往来单位名称或编码…" size="lg" variant="white" width="100%" popupMinWidth={380} disabled={debtLocked} ariaLabel="欠账往来单位" /></div>
             <div className="fin-grid-main">
               <div className="fin-field"><div className="fin-field-head"><label>登记金额<span className="fin-req">*</span></label></div><FinanceAmountInput value={debtAmount} onChange={setDebtAmount} disabled={debtLocked} ariaLabel="登记欠款金额" autoFocus={!debtEditing} /></div>
               <div className="fin-field"><div className="fin-field-head"><label>业务日期<span className="fin-req">*</span></label></div><FinanceDateInput label="业务日期" required size="lg" variant="white" value={debtDate} onChange={setDebtDate} disabled={debtLocked} width="100%" /></div>
@@ -658,12 +668,12 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
           {debtPreviewAfter && <div className="fin-impact-bar"><span>保存后：「{debtPartyObj?.name}」期末余额将变更为 <strong>{debtPreviewAfter}</strong></span></div>}
         </FinanceDrawer>
       )}
-      {confirmVoidDebt && debtEditing && (
-        <div className="fin-modal-backdrop" onClick={() => !debtBusy && setConfirmVoidDebt(false)}>
+      {confirmVoidDebt && (
+        <div className="fin-modal-backdrop" onClick={() => !debtBusy && setConfirmVoidDebt(null)}>
           <div className="fin-modal" onClick={e => e.stopPropagation()}>
             <div className="fin-modal-head"><h3>确认作废这张欠账单吗？</h3></div>
-            <div className="fin-modal-body"><p>作废后将立即撤回欠账单 <strong>{debtEditing.number}</strong> 对往来余额的影响（后台保留操作留痕）。</p></div>
-            <div className="fin-modal-foot"><button type="button" className="btn" disabled={debtBusy} onClick={() => setConfirmVoidDebt(false)}>取消</button><button type="button" className="btn primary" style={{ background: 'var(--ca-critical, #f53f3f)', borderColor: 'var(--ca-critical, #f53f3f)' }} disabled={debtBusy} onClick={() => void deleteDebt()}>{debtBusy ? '处理中…' : '确认作废'}</button></div>
+            <div className="fin-modal-body"><p>作废后将立即撤回欠账单 <strong>{confirmVoidDebt.number}</strong> 对往来余额的影响（后台保留操作留痕）。</p></div>
+            <div className="fin-modal-foot"><button type="button" className="btn" disabled={debtBusy} onClick={() => setConfirmVoidDebt(null)}>取消</button><button type="button" className="btn primary" style={{ background: 'var(--ca-critical, #f53f3f)', borderColor: 'var(--ca-critical, #f53f3f)' }} disabled={debtBusy} onClick={() => void deleteDebt()}>{debtBusy ? '处理中…' : '确认作废'}</button></div>
           </div>
         </div>
       )}
