@@ -124,6 +124,7 @@ export async function executeBatchApprove(input: {
   readonly requestKey: string;
   readonly items: readonly BatchApproveTarget[];
   readonly docLabel: string;
+  readonly shouldStop?: () => boolean;
   readonly approveOne: (
     item: BatchApproveTarget,
     itemRequestKey: string,
@@ -134,6 +135,7 @@ export async function executeBatchApprove(input: {
   let failedCount = 0;
 
   for (const item of input.items) {
+    if (input.shouldStop?.()) break;
     const itemRequestKey = `${input.requestKey}:${item.id}`;
     try {
       const approved = await input.approveOne(item, itemRequestKey);

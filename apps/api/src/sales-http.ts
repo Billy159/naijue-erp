@@ -111,6 +111,7 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
         requestKey: batch.requestKey,
         items: batch.items,
         docLabel: "销货单",
+        shouldStop: () => request.raw.destroyed || request.socket?.destroyed === true,
         approveOne: async (item, itemRequestKey) => {
           const res = await service.execute({
             actor,

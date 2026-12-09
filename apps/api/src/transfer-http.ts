@@ -111,6 +111,7 @@ export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyP
         requestKey: batch.requestKey,
         items: batch.items,
         docLabel: "调拨单",
+        shouldStop: () => request.raw.destroyed || request.socket?.destroyed === true,
         approveOne: async (item, itemRequestKey) => {
           const res = await service.execute({
             actor,

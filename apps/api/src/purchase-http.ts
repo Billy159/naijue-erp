@@ -88,6 +88,7 @@ export function createPurchaseHttpPlugin(options: PurchaseHttpOptions): FastifyP
         requestKey: batch.requestKey,
         items: batch.items,
         docLabel: "进货单",
+        shouldStop: () => request.raw.destroyed || request.socket?.destroyed === true,
         approveOne: async (item, itemRequestKey) => {
           const res = await service.execute({
             actor,

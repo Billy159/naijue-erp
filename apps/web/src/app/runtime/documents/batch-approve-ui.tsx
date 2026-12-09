@@ -12,7 +12,7 @@ export interface BatchApprovePreviewItem { readonly id: string; readonly number:
 export interface BatchApproveResultFailure { readonly id: string; readonly number: string; readonly summary: string; readonly message: string; readonly onOpen?: () => void }
 
 export async function postBatchApprove(httpOptions: HttpQueryOptions, path: BatchApprovePath, requestKey: string, items: readonly BatchApproveTarget[], signal: AbortSignal): Promise<BatchApproveResponse> {
-  const http = createHttpJsonQuery(httpOptions, 512 * 1024);
+  const http = createHttpJsonQuery({ ...httpOptions, timeoutMs: Math.max(httpOptions.timeoutMs ?? 0, 120_000) }, 512 * 1024);
   return http.post(path, { requestKey, items }, signal, value => {
     const res = value as Partial<BatchApproveResponse> | null;
     if (!res || typeof res !== 'object' || typeof res.totalCount !== 'number' || typeof res.succeededCount !== 'number' || typeof res.failedCount !== 'number' || !Array.isArray(res.results)) {
@@ -118,7 +118,10 @@ export function useBatchApproveController<Row>(p: {
     } catch (err) {
       if (!p.isActive()) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) { setConfirmOpen(false); p.onAccessFailure(err); return; }
-      setError(err instanceof Error && err.message ? err.message : '批量审核请求失败，请稍后重试。');
+      clear();
+      p.onRefresh();
+      const uncertain = err instanceof HttpQueryError && (err.kind === 'timeout' || err.kind === 'unavailable');
+      setError(uncertain ? '网络超时或中断，部分单据可能已完成审核，已自动刷新列表，请核对最新状态。' : (err instanceof Error && err.message ? err.message : '批量审核请求失败，已刷新列表，请核对最新状态。'));
     } finally {
       if (p.isActive()) setSubmitting(false);
     }
