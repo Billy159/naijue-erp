@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import Fastify from "fastify";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import {
   BATCH_APPROVE_MAX_ITEMS,
   executeBatchApprove,
   formatBatchApproveError,
   parseBatchApproveRequest,
+  trackClientDisconnect,
 } from "./batch-approve.ts";
 
 test("parseBatchApproveRequest accepts valid batch input", () => {
@@ -92,4 +94,51 @@ test("formatBatchApproveError covers credit limit and permission errors", () => 
     formatBatchApproveError("调拨单", new DomainError("FORBIDDEN", "denied")),
     /无权审核该调拨单/,
   );
+});
+
+test("trackClientDisconnect does not stop normal multi-item HTTP POST after body stream ends", async () => {
+  const app = Fastify();
+  app.post("/test-batch", async (request, reply) => {
+    const batch = parseBatchApproveRequest(request.body);
+    const disconnect = trackClientDisconnect(reply.raw);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      const res = await executeBatchApprove({
+        requestKey: batch.requestKey,
+        items: batch.items,
+        docLabel: "调拨单",
+        shouldStop: disconnect.isDisconnected,
+        approveOne: async (item) => {
+          await new Promise(resolve => setTimeout(resolve, 5));
+          return { version: item.expectedVersion + 1, operationId: `op-${item.id}` };
+        },
+      });
+      return reply.send(res);
+    } finally {
+      disconnect.cleanup();
+    }
+  });
+  await app.ready();
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/test-batch",
+      payload: {
+        requestKey: "http-batch-1",
+        items: [
+          { id: "d1", expectedVersion: 1 },
+          { id: "d2", expectedVersion: 2 },
+          { id: "d3", expectedVersion: 3 },
+        ],
+      },
+    });
+    assert.equal(response.statusCode, 200);
+    const body = response.json();
+    assert.equal(body.totalCount, 3);
+    assert.equal(body.succeededCount, 3);
+    assert.equal(body.failedCount, 0);
+    assert.equal(body.results.length, 3);
+  } finally {
+    await app.close();
+  }
 });

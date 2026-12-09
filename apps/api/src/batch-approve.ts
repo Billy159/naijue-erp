@@ -120,6 +120,16 @@ export function formatBatchApproveError(docLabel: string, error: DomainError): s
   }
 }
 
+export function trackClientDisconnect(replyRaw: { readonly writableEnded: boolean; once(event: "close", listener: () => void): unknown; off(event: "close", listener: () => void): unknown }) {
+  let disconnected = false;
+  const onClose = () => { if (!replyRaw.writableEnded) disconnected = true; };
+  replyRaw.once("close", onClose);
+  return {
+    isDisconnected: () => disconnected,
+    cleanup: () => { replyRaw.off("close", onClose); },
+  };
+}
+
 export async function executeBatchApprove(input: {
   readonly requestKey: string;
   readonly items: readonly BatchApproveTarget[];

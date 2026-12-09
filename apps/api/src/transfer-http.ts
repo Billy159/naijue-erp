@@ -6,7 +6,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { createTransferService } from "../../../packages/application/src/transfer-service.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId, version } from "../../../packages/domain/src/values.ts";
-import { executeBatchApprove, parseBatchApproveRequest } from "./batch-approve.ts";
+import { executeBatchApprove, parseBatchApproveRequest, trackClientDisconnect } from "./batch-approve.ts";
 import { assertNoQuery, parseRequestKey } from "./input.ts";
 import { exactJson } from "./sales-http.ts";
 import { parseTransferCommand } from "./transfer-input.ts";
@@ -107,23 +107,28 @@ export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyP
       const actor = getActor(request);
       requireDomain(actor.role !== "FINANCE", "FORBIDDEN", "财务角色无权审核调拨单");
       const batch = parseBatchApproveRequest(request.body);
-      const result = await executeBatchApprove({
-        requestKey: batch.requestKey,
-        items: batch.items,
-        docLabel: "调拨单",
-        shouldStop: () => request.raw.destroyed || request.socket?.destroyed === true,
-        approveOne: async (item, itemRequestKey) => {
-          const res = await service.execute({
-            actor,
-            action: "APPROVE",
-            requestKey: itemRequestKey,
-            transferId: entityId("transfer", item.id),
-            expectedVersion: version(item.expectedVersion),
-          });
-          return { version: res.version, operationId: res.operationId };
-        },
-      });
-      return reply.type("application/json").send(exactJson(result));
+      const disconnect = trackClientDisconnect(reply.raw);
+      try {
+        const result = await executeBatchApprove({
+          requestKey: batch.requestKey,
+          items: batch.items,
+          docLabel: "调拨单",
+          shouldStop: disconnect.isDisconnected,
+          approveOne: async (item, itemRequestKey) => {
+            const res = await service.execute({
+              actor,
+              action: "APPROVE",
+              requestKey: itemRequestKey,
+              transferId: entityId("transfer", item.id),
+              expectedVersion: version(item.expectedVersion),
+            });
+            return { version: res.version, operationId: res.operationId };
+          },
+        });
+        return reply.type("application/json").send(exactJson(result));
+      } finally {
+        disconnect.cleanup();
+      }
     });
     app.get<{ Params: { requestKey: string } }>("/transfers/receipts/:requestKey", async (request, reply) => {
       assertNoQuery(request.query);
