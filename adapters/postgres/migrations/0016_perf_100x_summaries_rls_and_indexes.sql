@@ -638,6 +638,19 @@ CREATE POLICY standard_published_runtime ON naijue_erp.party_balance_summary
   USING ((SELECT naijue_erp.standard_business_ready()));
 GRANT SELECT ON TABLE naijue_erp.party_balance_summary TO erp_unified27_runtime_2393dbc6db9581c2;
 
+CREATE OR REPLACE FUNCTION naijue_erp.lock_party_balance_summary_for_read() RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
+AS $$
+BEGIN
+  LOCK TABLE naijue_erp.party_balance_summary IN ROW SHARE MODE;
+END;
+$$;
+ALTER FUNCTION naijue_erp.lock_party_balance_summary_for_read() OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.lock_party_balance_summary_for_read() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION naijue_erp.lock_party_balance_summary_for_read() TO erp_unified27_runtime_2393dbc6db9581c2;
+
 -- Upgrade lock_customer_credit_on_status_change() to O(1) party_balance_summary lookup
 CREATE OR REPLACE FUNCTION naijue_erp.lock_customer_credit_on_status_change() RETURNS trigger
   LANGUAGE plpgsql
@@ -665,9 +678,8 @@ BEGIN
         OR (OLD.status = 'APPROVED' AND NEW.status <> 'APPROVED' AND v_this_unpaid < 0) THEN
         -- Block until any concurrent import_batch publication (holding EXCLUSIVE) commits
         -- so the credit check always reads the post-publication balance.
-        -- ROW SHARE requires only SELECT privilege on party_balance_summary and stays
-        -- fully compatible with concurrent ordinary postings (ROW EXCLUSIVE / ROW SHARE).
-        LOCK TABLE naijue_erp.party_balance_summary IN ROW SHARE MODE;
+        -- Delegated to a SECURITY DEFINER helper so the runtime role keeps SELECT-only privileges.
+        PERFORM naijue_erp.lock_party_balance_summary_for_read();
         v_old_settled := v_this_settled;
         SELECT
           COALESCE((
