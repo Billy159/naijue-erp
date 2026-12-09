@@ -37,8 +37,9 @@ function sumNums(items: readonly { readonly amount: string }[]): number {
 
 function makeBlankEditor(kind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME', refs: FinanceReferencesResult | null): EditorState {
   const firstAcc = refs?.accounts.find(a => a.enabled && a.group !== 'MALL_COUNTER') ?? refs?.accounts.find(a => a.enabled) ?? null;
-  const firstExpCat = refs?.recentExpenseCategoryIds[0] ?? refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '';
-  const firstIncCat = refs?.categories.find(c => c.kind === 'INCOME' && c.enabled)?.id ?? '';
+  const firstExpCat = (refs?.recentExpenseCategoryIds ?? []).find(id => refs?.categories.some(c => c.id === id && c.enabled && c.isLeaf))
+    ?? refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled && c.isLeaf)?.id ?? '';
+  const firstIncCat = refs?.categories.find(c => c.kind === 'INCOME' && c.enabled && c.isLeaf)?.id ?? '';
   return {
     id: null, version: null, status: null, number: null, sourceNumber: null, creatorName: null, docKind: kind,
     businessDate: todayIso(), scopeValue: '', unpaidCredit: false, partyKey: '', discountAmount: '', excludeFromProfit: false, note: '',
@@ -96,6 +97,7 @@ export function FinanceBookkeepingPage(props: {
 
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [uncertainAction, setUncertainAction] = useState<'SAVE_AND_APPROVE' | 'SAVE_DRAFT' | null>(null);
   const [confirmVoid, setConfirmVoid] = useState<FinanceDocumentListItem | EditorState | null>(null);
 
@@ -195,12 +197,29 @@ export function FinanceBookkeepingPage(props: {
   };
 
   const exportList = async () => {
-    if (!pageData) return;
-    const rows: string[][] = tab === 'transfers'
-      ? [['日期', '单据编号', '转出账户', '转入账户', '转账金额', '备注'], ...pageData.items.map(i => [i.businessDate, i.number, i.fromAccountName ?? '', i.toAccountName ?? '', i.totalAmount, i.note ?? ''])]
-      : [['日期', '单据编号', '类型', '对象/归属', '项目/摘要', '账户', tab === 'expenses' ? '实付金额' : '实收金额', '单据总额', '抹零', '备注'], ...pageData.items.map(i => [i.businessDate, i.number, DOC_KIND_LABELS[i.docKind], scopeDisplay(i), i.categorySummary, i.accountSummary, i.settledAmount, i.totalAmount, i.discountAmount, i.note ?? ''])];
-    const title = tab === 'expenses' ? '支出单列表' : tab === 'receipts' ? '收款单列表' : '账户转账列表';
-    await downloadFinanceWorkbook(createWorkbook, rows, title, `${title}_${todayIso()}.xlsx`);
+    if (!pageData || exporting) return;
+    setExporting(true);
+    try {
+      const maxRows = 10_000;
+      const res = await client.listDocuments({
+        docKinds: queryKinds, status: 'ALL',
+        dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null,
+        paymentMethodId: applied.paymentMethodId || null, accountId: applied.accountId || null,
+        search: applied.search, page: 1, pageSize: 0,
+      });
+      const allItems = res.items;
+      if (res.total > maxRows) notify(`当前筛选共 ${res.total} 条，已导出前 ${maxRows} 条；建议缩小日期范围分批导出`);
+      const statusText = (s: FinanceDocumentListItem['status']) => (s === 'DRAFT' ? '草稿' : s === 'VOID' ? '已作废' : '已入账');
+      const rows: string[][] = tab === 'transfers'
+        ? [['日期', '单据编号', '状态', '转出账户', '转入账户', '转账金额', '备注'], ...allItems.map(i => [i.businessDate, i.number, statusText(i.status), i.fromAccountName ?? '', i.toAccountName ?? '', i.totalAmount, i.note ?? ''])]
+        : [['日期', '单据编号', '状态', '类型', '对象/归属', '项目/摘要', '账户', tab === 'expenses' ? '实付金额' : '实收金额', '单据总额', '抹零', '备注'], ...allItems.map(i => [i.businessDate, i.number, statusText(i.status), DOC_KIND_LABELS[i.docKind], scopeDisplay(i), i.categorySummary, i.accountSummary, i.settledAmount, i.totalAmount, i.discountAmount, i.note ?? ''])];
+      const title = tab === 'expenses' ? '支出单列表' : tab === 'receipts' ? '收款单列表' : '账户转账列表';
+      await downloadFinanceWorkbook(createWorkbook, rows, title, `${title}_${todayIso()}.xlsx`);
+    } catch (err) {
+      handleErr(err);
+    } finally {
+      setExporting(false);
+    }
   };
 
   const submitEditor = async (action: 'SAVE_AND_APPROVE' | 'SAVE_DRAFT', keepNext = false) => {
@@ -281,7 +300,7 @@ export function FinanceBookkeepingPage(props: {
           businessDate: editor.businessDate, scopeValue: '', unpaidCredit: editor.unpaidCredit,
           partyKey: editor.unpaidCredit ? editor.partyKey : '',
           lines: preservedCats.length > 0 ? preservedCats.map(categoryId => ({ key: nextKey(), categoryId, amount: '', purpose: '' }))
-            : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '', amount: '', purpose: '' }],
+            : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled && c.isLeaf)?.id ?? '', amount: '', purpose: '' }],
           settlements: [{ key: nextKey(), paymentMethodId: preservedAcc?.paymentMethodId ?? '', paymentAccountId: preservedAcc?.id ?? '', amount: '' }],
         });
       } else setEditor(null);
@@ -341,13 +360,14 @@ export function FinanceBookkeepingPage(props: {
   const availableCategories = useCallback((kind: 'EXPENSE' | 'INCOME', currentIds: readonly string[]) => {
     if (!refs) return [];
     const curSet = new Set(currentIds);
-    return refs.categories.filter(c => c.kind === kind && (c.enabled || curSet.has(c.id)));
+    return refs.categories.filter(c => c.kind === kind && ((c.isLeaf && c.enabled) || curSet.has(c.id)));
   }, [refs]);
 
   const sortedParties = useMemo(() => {
     if (!refs) return [];
     const preferSupplier = editor?.docKind === 'PAYMENT' || editor?.docKind === 'EXPENSE';
-    return [...refs.parties].sort((a, b) => {
+    const curPartyKey = editor?.partyKey ?? '';
+    return refs.parties.filter(p => p.enabled || `${p.kind}:${p.id}` === curPartyKey).sort((a, b) => {
       if (Boolean(a.isRetail) !== Boolean(b.isRetail)) return a.isRetail ? 1 : -1;
       const rank = (k: FinancePartyKind) => preferSupplier ? (k === 'SUPPLIER' ? 0 : 1) : (k === 'CUSTOMER' ? 0 : 1);
       if (rank(a.kind) !== rank(b.kind)) return rank(a.kind) - rank(b.kind);
@@ -355,19 +375,19 @@ export function FinanceBookkeepingPage(props: {
       if ((absA > 0) !== (absB > 0)) return absA > 0 ? -1 : 1;
       return a.name.localeCompare(b.name, 'zh-CN');
     });
-  }, [refs, editor?.docKind]);
+  }, [refs, editor?.docKind, editor?.partyKey]);
 
   const partySelectOptions = useMemo<readonly FinanceSelectOption[]>(() => sortedParties.map(p => {
     const bal = formatSignedBalance(p.netReceivable);
-    return { value: `${p.kind}:${p.id}`, label: p.name, searchText: `${p.code} ${p.name}`, badge: p.isRetail ? '零售' : p.kind === 'SUPPLIER' ? '供应商' : '客户', badgeTone: p.isRetail ? 'neutral' : p.kind === 'SUPPLIER' ? 'warn' : 'info', meta: bal.shortText, metaTone: bal.tone === 'payable' ? 'ap' : bal.tone === 'receivable' ? 'ar' : 'muted', group: p.isRetail ? '零售客户' : undefined, muted: Boolean(p.isRetail) };
+    return { value: `${p.kind}:${p.id}`, label: p.enabled ? p.name : `${p.name}（已停用）`, searchText: `${p.code} ${p.name}`, badge: p.isRetail ? '零售' : p.kind === 'SUPPLIER' ? '供应商' : '客户', badgeTone: p.isRetail ? 'neutral' : p.kind === 'SUPPLIER' ? 'warn' : 'info', meta: bal.shortText, metaTone: bal.tone === 'payable' ? 'ap' : bal.tone === 'receivable' ? 'ar' : 'muted', group: p.isRetail ? '零售客户' : undefined, muted: Boolean(p.isRetail) || !p.enabled };
   }), [sortedParties]);
 
   const scopeOptions = useMemo<readonly FinanceSelectOption[]>(() => [
-    ...(refs?.halls ?? []).map(h => ({ value: `HALL:${h.id}`, label: h.enabled ? h.name : `${h.name}（已撤柜）`, badge: '营业厅', badgeTone: (h.enabled ? 'info' : 'neutral') as 'info' | 'neutral', muted: !h.enabled })),
+    ...(refs?.halls ?? []).filter(h => h.enabled || `HALL:${h.id}` === editor?.scopeValue).map(h => ({ value: `HALL:${h.id}`, label: h.enabled ? h.name : `${h.name}（已撤柜）`, badge: '营业厅', badgeTone: (h.enabled ? 'info' : 'neutral') as 'info' | 'neutral', muted: !h.enabled })),
     { value: 'WAREHOUSE', label: '多立方总仓', badge: '仓库', badgeTone: 'neutral' as const },
-  ], [refs]);
+  ], [refs, editor?.scopeValue]);
 
-  const transferAccountOptions = useMemo(() => buildAccountOptions(refs, { showBalance: true, includeDisabled: !!trEditing }), [refs, trEditing]);
+  const transferAccountOptions = useMemo(() => buildAccountOptions(refs, { showBalance: true, includeDisabled: false, alwaysIncludeAccountIds: trEditing ? [trFromId, trToId] : [] }), [refs, trEditing, trFromId, trToId]);
 
   if (editor) {
     const isExpenseFamily = editor.docKind === 'EXPENSE' || editor.docKind === 'PAYMENT';
@@ -481,11 +501,11 @@ export function FinanceBookkeepingPage(props: {
                     <label>{isExpenseFamily ? '支出类型' : '收款类型'}<span className="fin-req">*</span></label>
                     <div className="fin-seg">
                       {isExpenseFamily ? <>
-                        <button type="button" className="fin-seg-btn" disabled={editorLocked} onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'EXPENSE', lines: prev.lines.length ? prev.lines : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled)?.id ?? '', amount: '', purpose: '' }] } : prev)}>日常费用</button>
+                        <button type="button" className="fin-seg-btn" disabled={editorLocked} onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'EXPENSE', lines: prev.lines.length ? prev.lines : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled && c.isLeaf)?.id ?? '', amount: '', purpose: '' }] } : prev)}>日常费用</button>
                         <button type="button" className="fin-seg-btn active" disabled={editorLocked}>往来付款</button>
                       </> : <>
                         <button type="button" className="fin-seg-btn active" disabled={editorLocked}>往来回款</button>
-                        <button type="button" className="fin-seg-btn" disabled={editorLocked} onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'OTHER_INCOME', lines: prev.lines.length ? prev.lines : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'INCOME' && c.enabled)?.id ?? '', amount: '', purpose: '' }] } : prev)}>其他收入</button>
+                        <button type="button" className="fin-seg-btn" disabled={editorLocked} onClick={() => setEditor(prev => prev ? { ...prev, docKind: 'OTHER_INCOME', lines: prev.lines.length ? prev.lines : [{ key: nextKey(), categoryId: refs?.categories.find(c => c.kind === 'INCOME' && c.enabled && c.isLeaf)?.id ?? '', amount: '', purpose: '' }] } : prev)}>其他收入</button>
                       </>}
                     </div>
                   </div>
@@ -607,7 +627,7 @@ export function FinanceBookkeepingPage(props: {
       <div className="fin-head">
         <h1>财务记账</h1>
         <div className="fin-actions">
-          <button type="button" className="btn fin-ghost-btn" disabled={saving || uncertainTransfer} onClick={() => void exportList()}>导出列表</button>
+          <button type="button" className="btn fin-ghost-btn" disabled={saving || exporting || uncertainTransfer} onClick={() => void exportList()}>{exporting ? '导出中…' : '导出列表'}</button>
           {tab === 'expenses' && <button type="button" className="btn primary" disabled={saving || uncertainTransfer} onClick={() => setEditor(makeBlankEditor(subFilter === 'SECONDARY' ? 'PAYMENT' : 'EXPENSE', refs))}>+ 新建支出单</button>}
           {tab === 'receipts' && <button type="button" className="btn primary" disabled={saving || uncertainTransfer} onClick={() => setEditor(makeBlankEditor(subFilter === 'SECONDARY' ? 'OTHER_INCOME' : 'RECEIPT', refs))}>+ 新建收款单</button>}
         </div>

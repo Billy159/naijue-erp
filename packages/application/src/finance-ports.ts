@@ -165,7 +165,7 @@ export interface FinanceDocumentListQuery {
   readonly hallId: string | null;
   readonly search: string;
   readonly page: number;
-  readonly pageSize: 20 | 50 | 100;
+  readonly pageSize: 0 | 20 | 50 | 100;
 }
 
 export interface FinanceDocumentListItem {
@@ -199,7 +199,8 @@ export interface FinanceDocumentListPage {
   readonly items: readonly FinanceDocumentListItem[];
   readonly total: number;
   readonly page: number;
-  readonly pageSize: 20 | 50 | 100;
+  readonly pageSize: 0 | 20 | 50 | 100;
+  readonly snapshotDigest?: string;
   readonly tabCounts: {
     readonly expense: number;
     readonly receipt: number;

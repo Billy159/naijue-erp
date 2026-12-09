@@ -204,11 +204,12 @@ export function FinanceSingleSelect(p: {
 
 const METHOD_BADGE_TONE: Readonly<Record<string, 'info' | 'warn' | 'ok' | 'neutral'>> = { 转账: 'info', 微信: 'ok', 支付宝: 'info', 商场收银台: 'warn', 现金: 'neutral', 其它: 'neutral' };
 
-export function buildAccountOptions(refs: FinanceReferencesResult | null, opts?: { readonly paymentMethodId?: string; readonly showBalance?: boolean; readonly includeDisabled?: boolean; readonly alwaysIncludeAccountId?: string }): readonly FinanceSelectOption[] {
+export function buildAccountOptions(refs: FinanceReferencesResult | null, opts?: { readonly paymentMethodId?: string; readonly showBalance?: boolean; readonly includeDisabled?: boolean; readonly alwaysIncludeAccountId?: string; readonly alwaysIncludeAccountIds?: readonly string[] }): readonly FinanceSelectOption[] {
   if (!refs) return [];
-  const methodId = opts?.paymentMethodId ?? '', showBalance = opts?.showBalance ?? false, includeDisabled = opts?.includeDisabled ?? true, alwaysId = opts?.alwaysIncludeAccountId ?? '';
+  const methodId = opts?.paymentMethodId ?? '', showBalance = opts?.showBalance ?? false, includeDisabled = opts?.includeDisabled ?? true;
+  const alwaysSet = new Set<string>([...(opts?.alwaysIncludeAccountId ? [opts.alwaysIncludeAccountId] : []), ...(opts?.alwaysIncludeAccountIds ?? []).filter(Boolean)]);
   return refs.accounts
-    .filter(a => a.id === alwaysId || ((includeDisabled || a.enabled) && (!methodId || a.paymentMethodId === methodId)))
+    .filter(a => alwaysSet.has(a.id) || ((includeDisabled || a.enabled) && (!methodId || a.paymentMethodId === methodId)))
     .map(a => ({
       value: a.id,
       label: a.enabled ? a.name : `${a.name}（已停用）`,

@@ -329,7 +329,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           FROM naijue_erp.finance_document_line l
           JOIN naijue_erp.finance_document d ON d.id = l.document_id
           JOIN naijue_erp.finance_category c ON c.id = l.category_id
-          WHERE d.doc_kind = 'EXPENSE' AND d.status = 'APPROVED' AND c.enabled = true
+          WHERE d.doc_kind = 'EXPENSE' AND d.status = 'APPROVED' AND c.enabled = true AND c.is_leaf = true
           GROUP BY l.category_id
           ORDER BY cnt DESC, l.category_id
           LIMIT 8
@@ -467,7 +467,15 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS settled_amount,
             COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED' AND d.doc_kind IN ('EXPENSE', 'RECEIPT')), 0)::text AS primary_amount,
             COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED' AND d.doc_kind IN ('PAYMENT', 'OTHER_INCOME')), 0)::text AS secondary_amount,
-            COALESCE(SUM(d.discount_amount) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS total_discount
+            COALESCE(SUM(d.discount_amount) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS total_discount,
+            md5(
+              COALESCE(string_agg(
+                d.id::text || ':' || d.version::text || ':' || COALESCE(sup.name, cust.name, '') || ':' || COALESCE(hl.name, '') || ':' || COALESCE(fa.name, '') || ':' || COALESCE(ta.name, ''),
+                ',' ORDER BY d.business_date DESC, d.created_at DESC, d.id DESC
+              ), '')
+              || '|' || COALESCE((SELECT string_agg(id::text || ':' || name, ',' ORDER BY id) FROM naijue_erp.payment_account), '')
+              || '|' || COALESCE((SELECT string_agg(id::text || ':' || name, ',' ORDER BY id) FROM naijue_erp.finance_category), '')
+            ) AS snapshot_digest
           ${fromSql} ${whereSql}
         `, params);
       const tabCountsRes = await query(`
@@ -481,8 +489,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const sumRow = summaryRes.rows[0]!;
       const tabRow = tabCountsRes.rows[0]!;
 
-      const limitP = add(q.pageSize);
-      const offsetP = add((q.page - 1) * q.pageSize);
+      const effectiveLimit = q.pageSize === 0 ? 10_000 : q.pageSize;
+      const effectiveOffset = q.pageSize === 0 ? 0 : (q.page - 1) * q.pageSize;
+      const limitP = add(effectiveLimit);
+      const offsetP = add(effectiveOffset);
       const itemsRes = await query(`
         SELECT d.id, d.number, d.doc_kind, d.business_date, d.status, d.origin_kind, d.source_number,
                d.party_kind, d.party_id, COALESCE(sup.name, cust.name) AS party_name,
@@ -547,6 +557,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         total: Number(sumRow.total),
         page: q.page,
         pageSize: q.pageSize,
+        ...(sumRow.snapshot_digest !== undefined ? { snapshotDigest: String(sumRow.snapshot_digest) } : {}),
         tabCounts: {
           expense: Number(tabRow.expense_cnt),
           receipt: Number(tabRow.receipt_cnt),
@@ -1287,8 +1298,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                  COUNT(*) FILTER (WHERE p.purchase_price IS NULL OR p.purchase_price <= 0)::int AS missing_lines
           FROM naijue_erp.sales_line sl
           JOIN naijue_erp.sales_header h ON h.id = sl.sales_id
-          JOIN naijue_erp.sku sk ON sk.id = sl.sku_id
-          JOIN naijue_erp.product p ON p.id = sk.product_id
+          LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id
+          LEFT JOIN naijue_erp.product p ON p.id = sk.product_id
           WHERE h.status = 'APPROVED' AND sl.is_current = true
             AND ($1::date IS NULL OR h.business_date >= $1::date)
             AND ($2::date IS NULL OR h.business_date <= $2::date)
@@ -1331,6 +1342,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         expenseLines: number;
         totalExpenseLines: number;
         missingCostLines: number;
+        totalCostLines: number;
+        pricedCostLines: number;
       }>();
 
       const getUnit = (scopeKind: FinanceScopeKind, hallId: string | null) => {
@@ -1350,6 +1363,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             expenseLines: 0,
             totalExpenseLines: 0,
             missingCostLines: 0,
+            totalCostLines: 0,
+            pricedCostLines: 0,
           };
           unitMap.set(key, u);
         }
@@ -1363,15 +1378,13 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         u.salesCount += Number(r.sales_count ?? 0);
       }
 
-      let totalSalesLines = 0;
-      let pricedSalesLines = 0;
       for (const r of costRes.rows) {
         const hallId = r.hall_id ? String(r.hall_id) : null;
         const u = getUnit(hallId ? "HALL" : "HQ", hallId);
         u.refCost += toMinor(r.ref_cost);
         u.missingCostLines += Number(r.missing_lines);
-        totalSalesLines += Number(r.total_lines);
-        pricedSalesLines += Number(r.priced_lines);
+        u.totalCostLines += Number(r.total_lines);
+        u.pricedCostLines += Number(r.priced_lines);
       }
 
       for (const r of expenseRes.rows) {
@@ -1390,6 +1403,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       let sumSales = 0n;
       let sumCost = 0n;
       let sumExpense = 0n;
+      let totalSalesLines = 0;
+      let pricedSalesLines = 0;
 
       const sortedEntries = [...unitMap.entries()].sort((a, b) => {
         const rank = (s: FinanceScopeKind) => s === "HALL" ? 0 : s === "WAREHOUSE" ? 1 : 2;
@@ -1412,6 +1427,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         sumSales += u.netSales;
         sumCost += u.refCost;
         sumExpense += u.operatingExpense;
+        totalSalesLines += u.totalCostLines;
+        pricedSalesLines += u.pricedCostLines;
         rows.push({
           unitKey,
           scopeKind: u.scopeKind,

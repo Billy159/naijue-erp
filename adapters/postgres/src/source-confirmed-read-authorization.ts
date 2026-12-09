@@ -15,7 +15,7 @@ import type { DictionaryReadAuthorization } from "../../../packages/application/
 import type { PartyReadAuthorization } from "../../../packages/application/src/party-read-service.ts";
 import type { ProductDetailsQueryAuthorization } from "../../../packages/application/src/product-details-query-ports.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import { primaryStaffRole, requiresHallForRoles, tryNormalizeStaffRoles, type StaffRole } from "../../../packages/domain/src/roles.ts";
+import { hasAnyStaffRole, primaryStaffRole, requiresHallForRoles, tryNormalizeStaffRoles, type StaffRole } from "../../../packages/domain/src/roles.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
 
@@ -99,7 +99,13 @@ export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAutho
       if (intent?.kind !== "inventory" && intent?.kind !== "candidates") throw new TypeError("Unsupported inventory read intent");
       return snapshot(trusted, signal, activeInventoryRead, async (identity, query) => {
         const scope = await allInventoryWarehouses(query);
-        return identity.role === "SALESPERSON" ? Object.freeze({ ...scope, hideSupplier: true as const }) : scope;
+        const canSeeSupplyChain = hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE");
+        if (canSeeSupplyChain) return scope;
+        return Object.freeze({
+          ...scope,
+          hideSupplier: true as const,
+          ...(hasAnyStaffRole(identity, "FINANCE") ? { allowCrossHallSales: true as const } : {}),
+        });
       });
     } }),
     sales: Object.freeze<SalesQueryAuthorization>({ async authorize(actor, intent, signal) {
@@ -116,7 +122,7 @@ export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAutho
       if (!["basics", "specifications", "images", "image"].includes(intent?.kind)) throw new TypeError("Unsupported product read intent");
       const target = intent.kind === "image" ? parseProductImageQuery(intent.parameters) : parseProductQuery(intent.parameters);
       return snapshot(trusted, signal, activeProductRead, async identity => Object.freeze({ productId: target.productId,
-        ...(intent.kind === "basics" && identity.role === "SALESPERSON" ? { hideSupplier: true as const, hideYear: true as const } : {}) }));
+        ...(intent.kind === "basics" && !hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE") ? { hideSupplier: true as const, hideYear: true as const } : {}) }));
     } })
   });
 }
@@ -133,7 +139,7 @@ export interface SourceConfirmedApplicationReadAuthorization {
 export function createSourceConfirmedApplicationReadAuthorization(pool: PgReadAuthorizationPool): SourceConfirmedApplicationReadAuthorization {
   if (typeof pool?.connect !== "function") throw new TypeError("Explicit shared native read pool required");
   const allowed = (condition: unknown): void => requireDomain(condition, "FORBIDDEN", "Current native read authority unavailable");
-  async function current(actor: ActorContext, signal: AbortSignal): Promise<Role> {
+  async function current(actor: ActorContext, signal: AbortSignal): Promise<CurrentIdentity> {
     allowed(!signal.aborted);
     entityId("account", actor.accountId);
     if (actor.hallId !== null) entityId("hall", actor.hallId);
@@ -150,22 +156,23 @@ export function createSourceConfirmedApplicationReadAuthorization(pool: PgReadAu
       );
       allowed(!signal.aborted);
       if ("role" in actor) allowed(actor.role === identity.role || identity.roles.includes(actor.role as Role));
-      return identity.role;
+      return identity;
     } finally { release(); }
   }
   return Object.freeze({
     settings: Object.freeze<StoreSettingsReadAuthorization>({
       async authorize(actor, intent, signal) {
         allowed((intent.kind === "stores" || intent.kind === "warehouses") && (intent.operation === "list" || intent.operation === "detail"));
-        allowed(await current(actor, signal) !== "SALESPERSON");
+        const identity = await current(actor, signal);
+        allowed(hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE"));
         return { kind: intent.kind, operation: intent.operation, scope: { kind: "ALL" }, references: "REFERENCES", targetId: intent.operation === "detail" ? intent.parameters.id : null };
       },
     }),
     productManagement: Object.freeze<ProductManagementQueryAuthorization>({
       async authorize(actor, intent, signal) {
         allowed(intent.kind === "list" || intent.kind === "candidates");
-        const role = await current(actor, signal);
-        return { kind: "all", totalStock: "all-warehouses", ...(role === "SALESPERSON" ? { hideSupplier: true as const, hideYear: true as const } : {}) };
+        const identity = await current(actor, signal);
+        return { kind: "all", totalStock: "all-warehouses", ...(!hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE") ? { hideSupplier: true as const, hideYear: true as const } : {}) };
       },
     }),
     catalogueSettings: Object.freeze<CatalogueSettingsReadAuthorization>({
@@ -186,17 +193,17 @@ export function createSourceConfirmedApplicationReadAuthorization(pool: PgReadAu
     party: Object.freeze<PartyReadAuthorization>({
       async authorize(actor, intent, signal) {
         allowed((intent.kind === "CUSTOMER" || intent.kind === "SUPPLIER") && ["LIST", "DETAIL", "CANDIDATES"].includes(intent.operation));
-        const role = await current(actor, signal);
-        allowed(role !== "SALESPERSON" || (intent.kind === "CUSTOMER" && intent.operation === "CANDIDATES"));
+        const identity = await current(actor, signal);
+        allowed(hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE", "FINANCE") || (intent.kind === "CUSTOMER" && intent.operation === "CANDIDATES"));
         return { kind: intent.kind, operation: intent.operation, targetId: intent.operation === "DETAIL" ? intent.id : null };
       },
     }),
     productDetails: Object.freeze<ProductDetailsQueryAuthorization>({
       async authorize(actor, intent, signal) {
         allowed(["prices", "barcodes", "stock"].includes(intent.kind));
-        const role = await current(actor, signal);
+        const identity = await current(actor, signal);
         return { kind: intent.kind, productId: entityId("product", intent.parameters.productId),
-          ...(intent.kind === "prices" && role === "SALESPERSON" ? { hideConfidentialPrices: true as const } : {}) };
+          ...(intent.kind === "prices" && !hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE") ? { hideConfidentialPrices: true as const } : {}) };
       },
     }),
   });

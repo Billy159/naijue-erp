@@ -85,6 +85,10 @@ function createFixture(): Fixture {
     "BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 14;\nCOMMIT;\n",
   );
   fs.writeFileSync(
+    path.join(migrationsDir, "0015_audit_security_and_accounting_fixes.sql"),
+    "BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 15;\nCOMMIT;\n",
+  );
+  fs.writeFileSync(
     path.join(migrationsDir, "0016_perf_100x_summaries_rls_and_indexes.sql"),
     "BEGIN ISOLATION LEVEL READ COMMITTED;\nSELECT 16;\nCOMMIT;\n",
   );

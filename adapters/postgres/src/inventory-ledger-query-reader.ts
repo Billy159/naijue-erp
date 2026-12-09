@@ -129,10 +129,16 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
     checkedInventoryActor(read.actor); const parameters = parseInventoryLedgerQuery(read.parameters); const supplied = checkedInventoryScope(read.scope);
     const warehouse = supplied.warehouses.find(item => item.id === parameters.warehouseId);
     requireDomain(warehouse, "FORBIDDEN", "Requested warehouse is outside authorized inventory scope");
-    const restrictSalespersonHall = supplied.hideSupplier === true;
+    const hideSupplyChain = supplied.hideSupplier === true;
+    const restrictSalespersonHall = hideSupplyChain && supplied.allowCrossHallSales !== true;
     const maskCrossHall = restrictSalespersonHall && warehouse.hallId !== read.actor.hallId;
-    const canSeeStocktake = !restrictSalespersonHall;
-    const scope = checkedInventoryScope({ hallIds: [warehouse.hallId], warehouses: [warehouse], ...(supplied.hideSupplier === true ? { hideSupplier: true as const } : {}) });
+    const canSeeStocktake = !hideSupplyChain;
+    const scope = checkedInventoryScope({
+      hallIds: [warehouse.hallId],
+      warehouses: [warehouse],
+      ...(hideSupplyChain ? { hideSupplier: true as const } : {}),
+      ...(supplied.allowCrossHallSales === true ? { allowCrossHallSales: true as const } : {}),
+    });
     return this.snapshot(read.signal, async (query, client) => {
       if (this.runtime27) { await this.runtime27.assertReady(client, "ORDINARY_DOCUMENT_READ"); activeInventoryLedgerRead(read.signal); }
       const warehouses = await query(`/* inventory-ledger:warehouse */ SELECT w.id, w.hall_id, w.name FROM naijue_erp.warehouse w
@@ -274,7 +280,7 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
         const balanceTransition = decodeInventoryLedgerBalancePair(row.quantity_before, row.quantity_after,
           { eventKind: entry.eventKind, sourceKind: entry.source.kind, quantityDelta: entry.quantityDelta },
           () => { throw new DomainError("INVENTORY_INTEGRITY_FAILED", "Invalid recorded native inventory balance pair"); });
-        const maskPurchaseIdentity = restrictSalespersonHall && entry.source.kind === "PURCHASE";
+        const maskPurchaseIdentity = hideSupplyChain && entry.source.kind === "PURCHASE";
         const maskRow = (!canSeeStocktake && entry.source.kind === "STOCKTAKE") || (restrictSalespersonHall && !maskPurchaseIdentity && (
           maskCrossHall
           || (entry.source.kind === "SALES" && (read.actor.hallId === null || row.source_sales_hall_id !== read.actor.hallId))
