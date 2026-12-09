@@ -465,6 +465,8 @@ export function FinanceBookkeepingPage(props: {
       return { ...prev, lines: nextLines, settlements: nextSet };
     });
     const showLinePurpose = isLineDoc && (editor.lines.length > 1 || editor.lines.some(l => l.purpose.trim() !== ''));
+    const singleSettleMinor = editor.settlements.length === 1 ? parseExactMoneyMinor(editor.settlements[0]!.amount) : null;
+    const showSplitAccounts = editor.settlements.length > 1 || (isLineDoc && !editor.isPartialCredit && !effectiveUnpaid && editor.settlements.length === 1 && editor.settlements[0]!.amount.trim() !== '' && singleSettleMinor !== lineMinor);
     const discDraftMinor = !isNegative ? (parseExactMoneyMinor(editor.discountAmount) ?? 0n) : 0n;
     const offsetTotalMinor = settleMinor > 0n ? settleMinor + discDraftMinor : settleMinor;
     const splitDiffMinor = lineMinor - settleMinor;
@@ -547,10 +549,10 @@ export function FinanceBookkeepingPage(props: {
                 </div>
                 <div className="fin-box">
                   <div className="fin-box-head">
-                    <label>{isExp ? (editor.settlements.length > 1 ? '付款账户拆分' : '付款账户与日期') : (editor.settlements.length > 1 ? '收款账户拆分' : '收款账户与日期')}<span className="fin-req">*</span></label>
+                    <label>{isExp ? (showSplitAccounts ? '付款账户拆分' : '付款账户与日期') : (showSplitAccounts ? '收款账户拆分' : '收款账户与日期')}<span className="fin-req">*</span></label>
                     <button type="button" className="fin-link-btn" disabled={editorLocked} onClick={addAccountSplit}>+ 添加账户拆分</button>
                   </div>
-                  {editor.settlements.length <= 1 ? (
+                  {!showSplitAccounts ? (
                     <div className="fin-grid-main">
                       <FinanceSearchSelect options={editorAccountOptions} value={editor.settlements[0]?.paymentAccountId ?? ''} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map((s, i) => i === 0 ? { ...s, paymentAccountId: v, paymentMethodId: v === s.paymentAccountId ? s.paymentMethodId : null } : s) })} placeholder="搜索账户名称或尾号…" showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel={isExp ? '付款账户' : '收款账户'} />
                       <FinanceDateInput label="单据日期" required size="lg" variant="white" disabled={editorLocked} value={editor.businessDate} onChange={v => setEditor({ ...editor, businessDate: v })} width="100%" />
@@ -561,19 +563,16 @@ export function FinanceBookkeepingPage(props: {
                         <div key={s.key} className="fin-sub-line">
                           <FinanceSearchSelect options={editorAccountOptions} value={s.paymentAccountId} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: v, paymentMethodId: v === x.paymentAccountId ? x.paymentMethodId : null } : x) })} placeholder={`${isExp ? '付款' : '收款'}账户 ${idx + 1}`} showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel={`${isExp ? '付款' : '收款'}账户 ${idx + 1}`} />
                           <FinanceAmountInput value={s.amount} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, amount: v } : x) })} disabled={editorLocked} ariaLabel={`${isExp ? '付款' : '收款'}金额 ${idx + 1}`} />
-                          <button type="button" className="fin-del-icon" title="删除账户" disabled={editorLocked} onClick={() => setEditor(prev => {
+                          {editor.settlements.length > 1 ? <button type="button" className="fin-del-icon" title="删除账户" disabled={editorLocked} onClick={() => setEditor(prev => {
                             if (!prev) return prev;
                             const next = prev.settlements.filter(x => x.key !== s.key);
-                            const lm = sumMinorDrafts(prev.lines);
-                            if (next.length === 1) {
-                              if (prev.docKind === 'EXPENSE' && prev.partyKey) {
-                                const backToUnpaid = prev.unpaidCredit && !next[0]!.paymentAccountId && !next[0]!.amount.trim();
-                                return { ...prev, isPartialCredit: !backToUnpaid && parseExactMoneyMinor(next[0]!.amount) !== lm, settlements: next };
-                              }
-                              if (!prev.isPartialCredit) return { ...prev, settlements: [{ ...next[0]!, amount: lm !== 0n ? formatMinorDecimal(lm) : '' }] };
+                            if (next.length === 1 && prev.docKind === 'EXPENSE' && prev.partyKey) {
+                              const lm = sumMinorDrafts(prev.lines);
+                              const backToUnpaid = prev.unpaidCredit && !next[0]!.paymentAccountId && !next[0]!.amount.trim();
+                              return { ...prev, isPartialCredit: !backToUnpaid && parseExactMoneyMinor(next[0]!.amount) !== lm, settlements: next };
                             }
                             return { ...prev, settlements: next };
-                          })}>×</button>
+                          })}>×</button> : <span />}
                         </div>
                       ))}
                       <div className="fin-box-foot">
