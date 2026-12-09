@@ -140,6 +140,7 @@ BEGIN
       AND NOT EXISTS (
         SELECT 1 FROM naijue_erp.purchase_header ph
         WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id
+          AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = ph.import_batch_id AND ib.status = 'IMPORTED'))
       )
 
     UNION ALL
@@ -156,6 +157,7 @@ BEGIN
       WHERE p_party_kind = 'SUPPLIER'
         AND ph.supplier_id = p_party_id
         AND ph.status = 'APPROVED'
+        AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = ph.import_batch_id AND ib.status = 'IMPORTED'))
     ) ph
     WHERE ph.total_amount <> 0 OR (ph.rn = 1 AND COALESCE(ph.bridge_cash, 0) <> 0)
 
@@ -524,6 +526,7 @@ WITH party_movements AS (
     AND NOT EXISTS (
       SELECT 1 FROM naijue_erp.purchase_header ph
       WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id
+        AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = ph.import_batch_id AND ib.status = 'IMPORTED'))
     )
 
   UNION ALL
@@ -539,6 +542,7 @@ WITH party_movements AS (
     LEFT JOIN naijue_erp.finance_purchase_ap_bridge b
       ON b.number = ph.number AND b.supplier_id = ph.supplier_id AND b.status = 'APPROVED'
     WHERE ph.status = 'APPROVED'
+      AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = ph.import_batch_id AND ib.status = 'IMPORTED'))
   ) ph
   WHERE ph.total_amount <> 0 OR (ph.rn = 1 AND COALESCE(ph.bridge_cash, 0) <> 0)
 
@@ -859,6 +863,7 @@ CREATE OR REPLACE FUNCTION naijue_erp.trg_sync_summaries_on_import_batch_publish
 AS $$
 DECLARE
   v_cid uuid;
+  v_sid uuid;
   rec record;
 BEGIN
   IF OLD.status IS DISTINCT FROM NEW.status AND (OLD.status = 'IMPORTED' OR NEW.status = 'IMPORTED') THEN
@@ -869,6 +874,14 @@ BEGIN
       ORDER BY sh.customer_id
     LOOP
       PERFORM naijue_erp.recompute_party_balance_summary('CUSTOMER', v_cid);
+    END LOOP;
+    FOR v_sid IN
+      SELECT DISTINCT ph.supplier_id
+      FROM naijue_erp.purchase_header ph
+      WHERE ph.import_batch_id = NEW.id
+      ORDER BY ph.supplier_id
+    LOOP
+      PERFORM naijue_erp.recompute_party_balance_summary('SUPPLIER', v_sid);
     END LOOP;
     FOR rec IN
       SELECT DISTINCT sh.customer_id, ls.product_id
