@@ -498,8 +498,7 @@ function formatSizeHeader(label: string): string {
 const cellCapacity = (widthMm: number) => Math.max(4, Math.floor((widthMm - 0.45) / 1.55));
 function estimateRowVisualLines(row: SlipMatrixRow, capacities: readonly number[]): number {
   const cells = ['', row.productName, row.productCode, row.colorLabel, ...row.quantities, row.rowQuantity, row.unitPrice ?? '', row.rowAmount ?? ''];
-  const maxLines = Math.max(...capacities.map((capacity, i) => splitTextByUnits(cells[i] ?? '', capacity).length));
-  return maxLines <= 1 ? 1 : 1 + (maxLines - 1) * 0.65;
+  return Math.max(...capacities.map((capacity, i) => splitTextByUnits(cells[i] ?? '', capacity).length));
 }
 const settlementCapacities = [0.24, 0.40, 0.26].map(ratio => cellCapacity(SLIP_PRINTABLE_WIDTH_MM * 0.58 * ratio));
 function estimateSettlementVisualLines(item: SlipPageSettlementItem): number {
@@ -533,8 +532,8 @@ export function paginateSlipDocument(slip: SlipPrintDocument, config: SlipPrintC
           ? { ...baseRow, productName: nParts[0] ?? '', productCode: cParts[0] ?? '', colorLabel: colParts[0] ?? '' }
           : { ...baseRow, productName: nParts[k] ?? '', productCode: cParts[k] ?? '', colorLabel: colParts[k] ?? '', quantities: emptyQuantities, rowQuantity: '', unitPrice: null, rowAmount: null, rowAmountMinor: null };
         const rowLines = estimateRowVisualLines(row, capacities), needsGroupSwitch = k === 0 && current !== null && row.groupKey !== currentGroupKey;
-        const groupLines = needsGroupSwitch ? 1.5 : 0, neededSlots = groupLines + rowLines;
-        if (current === null || (current.entries.length > 0 && current.visualUsed + neededSlots > maxLines + 1e-6)) {
+        const groupLines = needsGroupSwitch ? 2 : 0, neededSlots = groupLines + rowLines;
+        if (current === null || (current.entries.length > 0 && current.visualUsed + neededSlots > maxLines)) {
           current = { isGoodsPage: true, isLastGoodsPage: false, headerSizes, entries: [], qty: 0n, amountMinor: 0n, visualUsed: 0, settlements: [] };
           pages.push(current); currentGroupKey = row.groupKey;
         } else if (needsGroupSwitch) {

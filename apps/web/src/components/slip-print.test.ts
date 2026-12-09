@@ -868,7 +868,7 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
   const cjkCodeSkus = skus.map(sku => ({ ...sku, productCode: '春季男士修身夹克' }));
   const cjkCodeDoc = transferDocumentOutput({ ...tSource, catalog: { skus: cjkCodeSkus, sizeGroups }, document: { ...tSource.document, lines: twentyLines } });
   const cjkCodePages = paginateSlipDocument(cjkCodeDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
-  assert.deepEqual(cjkCodePages.map(page => page.entries.length), [12, 8], 'Eight CJK characters in a product code wrap proportionally across pages');
+  assert.deepEqual(cjkCodePages.map(page => page.entries.length), [10, 10], 'Eight CJK characters in a product code use two visual lines per row');
   const cjkCodeJob = buildLocalPrintBridgeRequest(cjkCodeDoc.slipPrint!, cjkCodePages, DEFAULT_SLIP_PRINT_CONFIG, '');
   assert.equal(cjkCodeJob.pages[0]!.transferSummary, null);
   assert.equal(cjkCodeJob.pages[1]!.transferSummary?.[1], '整单调拨总数：40 件');
