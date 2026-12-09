@@ -18,7 +18,7 @@
 
 /* Move the search instruction closer to the filters while keeping room for
  * both the normal and unapplied-condition hints (including wrapping). */
-#page > .tc-list > .ui-query-note[data-pending] {
+#page > .tc-list > :is(.ui-query-note[data-pending], .tc-note-bar) {
   box-sizing: border-box;
   min-height: 28px;
   padding-block: 4px;
@@ -35,3 +35,22 @@
   margin-block-end: 4px;
   row-gap: 4px;
 }
+
+/* Batch approve checkbox column, toolbar note & dialog lists */
+.tc-list .tc-note-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.tc-list .tc-note-bar>.ui-query-note{margin:0}
+.tc-list .tc-batch-status{display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;color:var(--ca-ink-2)}
+.tc-list .tc-batch-status-ok{color:var(--ca-ink);font-weight:500}
+.tc-list .tc-batch-status-warn{color:var(--ca-critical)}
+.tc-list th.tc-batch-check,.tc-list td.tc-batch-check{width:38px;min-width:38px;max-width:38px;padding-inline:8px 4px;text-align:center;vertical-align:middle}
+.tc-list .tc-batch-check input[type="checkbox"]{width:16px;height:16px;margin:0;vertical-align:middle;cursor:pointer}
+.tc-list .tc-batch-check input[type="checkbox"]:disabled{cursor:not-allowed;opacity:.38;filter:grayscale(1)}
+.tc-list tbody tr.tc-row-selected{background:color-mix(in srgb,var(--ca-primary-fill) 7%,transparent)}
+:is(#tc-dialog,#sale-dialog).erp-confirm .tc-batch-summary{color:var(--ca-ink);font-weight:500}
+:is(#tc-dialog,#sale-dialog).erp-confirm .tc-batch-error{color:var(--ca-critical);font-size:13px}
+:is(#tc-dialog,#sale-dialog).erp-confirm .tc-batch-preview-list{max-height:220px;overflow:auto;margin-top:8px;border:1px solid var(--ca-popover-border);border-radius:var(--ca-radius-control);background:var(--ca-surface-muted)}
+:is(#tc-dialog,#sale-dialog).erp-confirm :is(.tc-batch-preview-row,.tc-batch-result-row){display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:8px 10px;border-bottom:1px solid var(--ca-popover-border);font-size:13px}
+:is(#tc-dialog,#sale-dialog).erp-confirm :is(.tc-batch-preview-row,.tc-batch-result-row):last-child{border-bottom:0}
+:is(#tc-dialog,#sale-dialog).erp-confirm :is(.tc-batch-preview-main,.tc-batch-result-info){min-width:0;overflow-wrap:anywhere}
+:is(#tc-dialog,#sale-dialog).erp-confirm .tc-batch-preview-meta{color:var(--ca-ink-2)}
+:is(#tc-dialog,#sale-dialog).erp-confirm :is(.tc-batch-preview-metric,.tc-batch-open-btn){flex:0 0 auto;white-space:nowrap}

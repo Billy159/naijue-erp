@@ -169,6 +169,7 @@ export function createPurchasesFeature(options: ReadyPageOptions, navigate: Navi
         root.render(
           <PurchasesList
             scope={scope} client={client} view={listView}
+            batchApprove={{ http: session.http, newRequestKey: options.newRequestKey, notify }}
             create={() => void navigate('purchase/new')}
             open={row => void navigate((row.status === 'DRAFT' ? 'purchase/edit/' : 'purchase/view/') + encodeURIComponent(row.id))}
             denied={denied}

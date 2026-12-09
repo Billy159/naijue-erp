@@ -7,7 +7,8 @@ import {
 } from '../../../purchases/contracts.ts';
 import type { PurchaseHttpClient } from '../../../purchases/http-client.ts';
 import type { TransferWarehouseReference } from '../../../../../../packages/application/src/transfer-query-ports.ts';
-import { HttpQueryError } from '../../../transport/http-query.ts';
+import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
+import { BatchApproveDialogs, BatchSelectHeaderCell, BatchSelectRowCell, BatchStatusBar, disabledReasonForDocument, useBatchApproveController } from './batch-approve-ui.tsx';
 import { transferCount, transferUpdatedMinute } from '../../../transfers/format.ts';
 import { candidateQuery, CandidateScrollStatus, useCandidateScroll } from '../common/ui/candidate-scroll.tsx';
 import { ExpandCaret } from '../common/ui/expand-caret.tsx';
@@ -223,6 +224,11 @@ export function PurchasesList(p: {
   scope: ReadScope;
   client: PurchaseHttpClient;
   view: PurchaseListViewState;
+  batchApprove?: {
+    readonly http: HttpQueryOptions;
+    readonly newRequestKey: () => string;
+    readonly notify?: (msg: string) => void;
+  };
   create: () => void;
   open: (row: PurchaseSummaryDto) => void;
   denied: (error: HttpQueryError) => void;
@@ -312,6 +318,21 @@ export function PurchasesList(p: {
   };
 
   const totalCount = BigInt(pageData?.exactTotal ?? '0');
+  const batchEnabled = !!p.batchApprove;
+  const batch = useBatchApproveController<PurchaseSummaryDto>({
+    enabled: batchEnabled, ...(p.batchApprove ? { http: p.batchApprove.http, newRequestKey: p.batchApprove.newRequestKey, ...(p.batchApprove.notify ? { onNotify: p.batchApprove.notify } : {}) } : {}),
+    path: '/purchases/batch-approve', docLabel: '进货单', signal: p.scope.signal, isActive: () => p.scope.active,
+    rows: pageData?.items ?? [], resetKey: `${listSeq}:${pageData?.page ?? 1}:${pageData?.pageSize ?? p.view.pageSize}`,
+    getId: r => r.id, getVersion: r => r.version, getNumber: r => r.number, getSummary: r => `${r.supplierName} · ${r.warehouseName}`,
+    getMetric: r => formatExactMoney(r.totalAmount), isEligible: r => r.status === 'DRAFT',
+    onRefresh: () => execute(applied, pageData?.page ?? p.view.page, (pageData?.pageSize as 20 | 50 | 100 | 200 | undefined) ?? p.view.pageSize),
+    onOpenRow: p.open, onAccessFailure: p.denied,
+  });
+  const batchSummaryText = useMemo(() => {
+    let netQty = 0n, totalAmount = 0n;
+    for (const r of batch.selectedRows) { netQty += BigInt(r.incomingQuantity) - BigInt(r.returnQuantity); totalAmount += BigInt(r.totalAmount); }
+    return `共 ${batch.selectedRows.length} 张进货单，净入库 ${formatExactCount(netQty.toString())} 件，应付净额合计 ${formatExactMoney(totalAmount.toString())}。`;
+  }, [batch.selectedRows]);
   const activeTotals = listSeq === 0 || !pageData
     ? { phase: 'idle' as const, data: null }
     : pageData.exactTotal === '0'
@@ -331,7 +352,14 @@ export function PurchasesList(p: {
     <section className="tc-workbench tc-list" data-document-list="purchase">
       <div className="tc-head">
         <h1>进货单列表</h1>
-        <button className="btn primary" type="button" onClick={p.create}>新增进货单</button>
+        <div className="actions">
+          {batchEnabled && (
+            <button className="btn" type="button" disabled={batch.selectedRows.length === 0 || batch.submitting || busy} onClick={batch.openConfirm}>
+              {batch.selectedRows.length > 0 ? `批量审核 (${batch.selectedRows.length})` : '批量审核'}
+            </button>
+          )}
+          <button className="btn primary" type="button" onClick={p.create}>新增进货单</button>
+        </div>
       </div>
       <form id="tc-list-filter" className="tc-filters tc-filters-two-row" onSubmit={e => e.preventDefault()}>
         <div className="tc-filter-row tc-filter-primary">
@@ -409,9 +437,12 @@ export function PurchasesList(p: {
           </div>
         )}
       </form>
-      <p className="ui-query-note" role="status" data-pending={changed}>
-        {busy ? '正在读取进货单…' : changed ? '条件已修改，点击“查询”更新结果。' : '修改条件后点击“查询”；“重置”恢复全部结果。'}
-      </p>
+      <div className="tc-note-bar">
+        <p className="ui-query-note" role="status" data-pending={changed}>
+          {busy ? '正在读取进货单…' : changed ? '条件已修改，点击“查询”更新结果。' : '修改条件后点击“查询”；“重置”恢复全部结果。'}
+        </p>
+        {batchEnabled && <BatchStatusBar banner={batch.banner} limitNotice={batch.limitNotice} selectedCount={batch.selectedRows.length} eligibleCount={batch.eligibleCount} onClear={batch.clear} />}
+      </div>
       <div
         className="tc-list-scroll"
         aria-busy={busy}
@@ -431,14 +462,20 @@ export function PurchasesList(p: {
             <table>
               <thead>
                 <tr>
+                  {batchEnabled && <BatchSelectHeaderCell eligibleCount={batch.eligibleCount} allSelected={batch.allEligibleSelected} someSelected={batch.someSelected} disabled={busy || batch.submitting} onToggleAll={batch.toggleAll} />}
                   {['日期', '进货单号', '状态', '业务类型', '供应商', '仓库', '商品信息', '数量', '应付净额', '负责人', '最后更新', '操作'].map(label => (
                     <th key={label} className={label === '操作' ? 'ui-action-cell' : (label === '数量' || label === '应付净额') ? 'tc-num' : undefined}>{label}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {pageData.items.map(row => (
-                  <tr key={row.id}>
+                {pageData.items.map(row => {
+                  const eligible = batchEnabled && row.status === 'DRAFT';
+                  const selected = eligible && batch.selectedIds.has(row.id);
+                  const disabledReason = disabledReasonForDocument(row.status, false, true);
+                  return (
+                  <tr key={row.id} className={selected ? 'tc-row-selected' : undefined}>
+                    {batchEnabled && <BatchSelectRowCell number={row.number} eligible={eligible} checked={selected} {...(disabledReason ? { disabledReason } : {})} submitting={batch.submitting} onToggle={() => batch.toggleRow(row.id)} />}
                     <td>{row.businessDate}</td>
                     <td><button type="button" className="btn tc-link" onClick={() => p.open(row)}>{row.number}</button></td>
                     <td>
@@ -459,7 +496,8 @@ export function PurchasesList(p: {
                     <td>{row.updatedAt ? transferUpdatedMinute(row.updatedAt) : '—'}</td>
                     <td className="ui-action-cell"><button type="button" className="btn tc-link" onClick={() => p.open(row)}>查看</button></td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
             {!pageData.items.length && <div className="tc-empty">没有符合条件的进货单</div>}
@@ -485,6 +523,9 @@ export function PurchasesList(p: {
           />
         ) : <span>分页资料尚未读取</span>}
       </div>
+      <BatchApproveDialogs docLabel="进货单" variant="transfer" summaryText={batchSummaryText} impactText="审核后将逐张按进货/退货明细更新对应仓库库存；单张未通过不会影响其他单据正常审核。"
+        confirmOpen={batch.confirmOpen} submitting={batch.submitting} error={batch.error} items={batch.previewItems} result={batch.result}
+        onCancelConfirm={batch.closeConfirm} onConfirm={() => void batch.submit()} onCloseResult={batch.closeResult} />
     </section>
   );
 }
