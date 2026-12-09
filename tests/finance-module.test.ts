@@ -685,9 +685,7 @@ test("PostgresFinanceStore: recovers automatically when finance_document_number_
   assert.equal(insertAttempts, 2, "Must retry insert after advancing sequence past historical collision");
   assert.equal(res.number, "ZZ-2026-12-0243", "Recovered transfer must use sequence number after max historical tail");
   assert.ok(executedSqls.some(s => s.includes("ROLLBACK TO SAVEPOINT finance_doc_insert_num")), "Must rollback savepoint before advancing sequence");
-  const lockIdx = executedSqls.findIndex(s => s.includes("pg_advisory_xact_lock") && s.includes("hashtextextended"));
-  const nextvalIdx = executedSqls.findIndex(s => s.includes("nextval('naijue_erp.finance_document_number_seq')"));
-  assert.ok(lockIdx >= 0 && nextvalIdx > lockIdx, "Must acquire advisory lock before nextval so allocation and recovery share the same lock");
+  assert.ok(!executedSqls.some(s => s.includes("naijue:finance:doc-number-seq")), "Normal allocation must remain lock-free via atomic nextval");
   assert.ok(executedSqls.some(s => s.includes("FROM generate_series(1, $1::int)")), "Must advance finance_document_number_seq monotonically via nextval");
   assert.ok(!executedSqls.some(s => s.includes("setval(")), "Must never call setval in runtime recovery so concurrent nextval callers cannot be rewound");
 });
