@@ -125,8 +125,7 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
               salesId: entityId("sales", item.id),
               expectedVersion: version(item.expectedVersion),
               batchApprove: true,
-              shouldAbort: disconnect.isDisconnected,
-            });
+            }, { shouldAbort: disconnect.isDisconnected });
             return { version: res.version, operationId: res.operationId };
           },
         });

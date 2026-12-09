@@ -71,12 +71,12 @@ export interface SalesReceiptView {
 }
 
 export function createSalesService(dependencies: SalesDependencies): {
-  execute(command: SalesCommand): Promise<SalesResult>;
+  execute(command: SalesCommand, options?: { readonly shouldAbort?: () => boolean }): Promise<SalesResult>;
   receipt(actor: ActorContext, requestKey: string): Promise<SalesReceiptView>;
 } {
   const { unitOfWork, rules, authorization, now, newId } = dependencies;
   return {
-    async execute(input) {
+    async execute(input, options) {
       const submitted = structuredClone(input);
       if(submitted.action==='SAVE'&&'proposal' in submitted){
         const proposal=parseNativeSalesSaveProposal(submitted.proposal);
@@ -141,7 +141,7 @@ export function createSalesService(dependencies: SalesDependencies): {
             "FORBIDDEN",
             "销货单批量审核仅限管理员与仓库人员操作",
           );
-          if (command.shouldAbort?.()) throw new DomainError("BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
+          if (options?.shouldAbort?.()) throw new DomainError("BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
         }
         const actionStaffId = currentIdentity?.staffId ?? null;
         let next: SalesDocument;
