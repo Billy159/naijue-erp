@@ -483,8 +483,8 @@ export function StocktakeDocumentPage(p: {
       setDetail(prev => prev ? { ...prev, header: { ...prev.header, number: res.number, version: res.version, status: res.status } } : prev);
       setConfirmAction(null);
       markDirty(false);
-      markWriting(false);
       if (action === 'VOID') {
+        markWriting(false);
         p.notify(`盘点单 ${res.number} 已作废`);
         void p.navigate('stocktake');
         return;
@@ -496,6 +496,7 @@ export function StocktakeDocumentPage(p: {
       } catch (refreshErr) {
         handleErr(refreshErr);
       }
+      markWriting(false);
       void p.navigate(`stocktake/${action === 'APPROVE' ? 'view' : 'edit'}/${encodeURIComponent(targetId)}`);
     } catch (err) {
       setConfirmAction(null);

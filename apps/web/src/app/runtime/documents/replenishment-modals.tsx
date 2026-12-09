@@ -47,7 +47,15 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
     const oid = live.id, lease = claimedAt;
     const iv = window.setInterval(() => {
       if (confirmingRef.current || claimedRef.current?.claimedAt !== lease) return;
-      void p.client.markPrinted(oid, undefined, 'claim', lease).catch(() => {});
+      void p.client.markPrinted(oid, undefined, 'claim', lease).catch(e => {
+        if (!mountedRef.current || confirmingRef.current || claimedRef.current?.claimedAt !== lease) return;
+        const msg = e instanceof Error ? e.message : '';
+        if (msg.includes('PRINT_BUSY') || msg.includes('占用') || msg.includes('撤回')) {
+          claimedRef.current = null;
+          setClaimedAt(null);
+          setErr('打印占用已超时或被其他任务接管，请核对是否已出纸后重新操作');
+        }
+      });
     }, 45_000);
     const onPageHide = () => {
       if (confirmingRef.current || claimedRef.current?.claimedAt !== lease) return;
