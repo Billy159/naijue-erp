@@ -219,6 +219,8 @@ export function StocktakeDocumentPage(p: {
   const [productSearching, setProductSearching] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'VOID' | 'UNAPPROVE' | null>(null);
   const pendingKeyRef = useRef<string | null>(null);
+  const warehouseEpochRef = useRef(0);
+  const savedDraftRef = useRef<{ id: string; version: number; number: string } | null>(null);
 
   const markDirty = (next = true) => { if (next) pendingKeyRef.current = null; setDirty(next); p.onDirtyChange(next); };
   const markWriting = (next: boolean) => { setSaving(next); p.onWritingChange(next); };
@@ -231,6 +233,8 @@ export function StocktakeDocumentPage(p: {
   }, [p]);
 
   const hydrateFromDetail = useCallback((d: StocktakeDetailResponse) => {
+    warehouseEpochRef.current += 1;
+    savedDraftRef.current = { id: d.header.id, version: d.header.version, number: d.header.number };
     setDetail(d);
     setWarehouseId(d.header.warehouseId);
     setBusinessDate(d.header.businessDate);
@@ -271,6 +275,7 @@ export function StocktakeDocumentPage(p: {
 
   const handleWarehouseChange = (nextWh: string) => {
     if (nextWh === warehouseId) return;
+    warehouseEpochRef.current += 1;
     setWarehouseId(nextWh);
     setProductResults([]);
     if (lines.length > 0) {
@@ -284,9 +289,13 @@ export function StocktakeDocumentPage(p: {
     const code = barcodeInput.trim();
     if (!code) return;
     if (!warehouseId) { setActionError('请先选择盘点仓库'); return; }
+    const reqWarehouseId = warehouseId;
+    const reqEpoch = warehouseEpochRef.current;
+    setBarcodeInput('');
     setActionError('');
     try {
-      const res = await p.client.scanBarcode(warehouseId, code, p.scope.signal);
+      const res = await p.client.scanBarcode(reqWarehouseId, code, p.scope.signal);
+      if (reqEpoch !== warehouseEpochRef.current || p.scope.signal.aborted) return;
       if (res.state !== 'FOUND' || !res.sku) {
         setActionError(res.state === 'DISABLED' ? `条码 ${code} 对应商品规格已停用` : res.state === 'AMBIGUOUS' ? `条码 ${code} 匹配多个商品规格，请按款号搜索选择` : `未找到条码 ${code} 对应的商品规格`);
         return;
@@ -300,19 +309,25 @@ export function StocktakeDocumentPage(p: {
         }
         return [...prev, { skuId: sku.skuId, skuCode: sku.skuCode, productCode: sku.productCode, productName: sku.productName, colorName: sku.colorName, fitName: sku.fitName, sizeName: sku.sizeName, bookQuantity: sku.bookQuantity, bookStocktakeSeq: sku.bookStocktakeSeq, countedQuantity: '1', notes: '' }];
       });
-      setBarcodeInput('');
       markDirty(true);
-    } catch (err) { handleErr(err); }
+    } catch (err) {
+      if (reqEpoch === warehouseEpochRef.current) handleErr(err);
+    }
   };
 
   const searchProducts = async () => {
     if (!warehouseId) { setActionError('请先选择盘点仓库'); return; }
+    const reqWarehouseId = warehouseId;
+    const reqEpoch = warehouseEpochRef.current;
     setProductSearching(true); setActionError('');
     try {
-      const res = await p.client.readProducts({ warehouseId, search: productSearch.trim(), page: 1, pageSize: 20 }, p.scope.signal);
-      if (!p.scope.signal.aborted) setProductResults(res.items);
-    } catch (err) { handleErr(err); }
-    finally { if (!p.scope.signal.aborted) setProductSearching(false); }
+      const res = await p.client.readProducts({ warehouseId: reqWarehouseId, search: productSearch.trim(), page: 1, pageSize: 20 }, p.scope.signal);
+      if (reqEpoch === warehouseEpochRef.current && !p.scope.signal.aborted) setProductResults(res.items);
+    } catch (err) {
+      if (reqEpoch === warehouseEpochRef.current) handleErr(err);
+    } finally {
+      if (!p.scope.signal.aborted) setProductSearching(false);
+    }
   };
 
   const addProductSkus = (prod: StocktakeProductOption) => {
@@ -332,9 +347,12 @@ export function StocktakeDocumentPage(p: {
 
   const refreshBookStock = async () => {
     if (!warehouseId || lines.length === 0) return;
+    const reqWarehouseId = warehouseId;
+    const reqEpoch = warehouseEpochRef.current;
     setActionError('');
     try {
-      const res = await p.client.readBookStock(warehouseId, lines.map(l => l.skuId), p.scope.signal);
+      const res = await p.client.readBookStock(reqWarehouseId, lines.map(l => l.skuId), p.scope.signal);
+      if (reqEpoch !== warehouseEpochRef.current || p.scope.signal.aborted) return;
       const map = new Map(res.items.map(i => [i.skuId, i]));
       setLines(prev => prev.map(l => {
         const latest = map.get(l.skuId as never);
@@ -342,7 +360,9 @@ export function StocktakeDocumentPage(p: {
       }));
       markDirty(true);
       p.notify('已同步最新账面库存');
-    } catch (err) { handleErr(err); }
+    } catch (err) {
+      if (reqEpoch === warehouseEpochRef.current) handleErr(err);
+    }
   };
 
   const totals = useMemo(() => {
@@ -367,9 +387,11 @@ export function StocktakeDocumentPage(p: {
     const reqKey = pendingKeyRef.current ?? p.newRequestKey();
     pendingKeyRef.current = reqKey;
     markWriting(true);
+    const knownId = detail?.header.id ?? savedDraftRef.current?.id ?? null;
+    const knownVersion = detail?.header.version ?? savedDraftRef.current?.version ?? null;
     try {
-      const saved = await p.client.saveDraft(reqKey, detail?.header.version ?? null, {
-        stocktakeId: detail?.header.id ?? null,
+      const saved = await p.client.saveDraft(reqKey, knownVersion, {
+        stocktakeId: knownId,
         warehouseId,
         businessDate,
         responsibleStaffId: responsibleStaffId || null,
@@ -383,11 +405,12 @@ export function StocktakeDocumentPage(p: {
         })),
       }, p.scope.signal);
       pendingKeyRef.current = null;
+      savedDraftRef.current = { id: saved.stocktakeId, version: saved.version, number: saved.number };
+      markDirty(false);
       if (approveAfterSave) {
         try {
           await p.client.transition('APPROVE', p.newRequestKey(), saved.stocktakeId, saved.version, p.scope.signal);
           p.notify(`盘点单 ${saved.number} 已审核过账`);
-          markDirty(false);
           markWriting(false);
           void p.navigate(`stocktake/view/${encodeURIComponent(saved.stocktakeId)}`);
           return;
@@ -407,7 +430,6 @@ export function StocktakeDocumentPage(p: {
         const fresh = await p.client.readDetail(saved.stocktakeId, p.scope.signal);
         hydrateFromDetail(fresh);
       } catch (refreshErr) {
-        markDirty(false);
         handleErr(refreshErr);
       }
       markWriting(false);
