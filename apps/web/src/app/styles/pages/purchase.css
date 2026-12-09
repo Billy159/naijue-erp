@@ -1,24 +1,41 @@
 /* Purchase Orders styles layered cleanly on transfer workbench rules */
 
-/* Purchase list: 12-column proportions overriding transfer's 10-column nth-child widths */
+/* Purchase list: 12-column (or 13-column with batch checkbox) proportions overriding transfer's nth-child widths */
 #page [data-document-list="purchase"] .tc-list-scroll table { min-width: 1188px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(1) { width: 88px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(2) { width: 140px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(3) { width: 64px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(4) { width: 68px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(5) { width: 118px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(6) { width: 108px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(7) { width: 196px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(8) { width: 76px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(9) { width: 86px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(10) { width: 64px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(11) { width: 124px; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(12) { width: 56px; min-width: 56px !important; }
-#page [data-document-list="purchase"] .tc-list-scroll th:nth-child(7),
-#page [data-document-list="purchase"] .tc-list-scroll td:nth-child(7) { min-width: 0; max-width: none; }
-#page [data-document-list="purchase"] .tc-list-scroll td:nth-child(7) .tc-product-tags { overflow: hidden; }
-#page [data-document-list="purchase"] .tc-list-scroll td:nth-child(7) .tc-product-tag { max-width: 78px; }
-#page [data-document-list="purchase"] .tc-list-scroll td:nth-child(11) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check { min-width: 1216px; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(1) { width: 88px; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(2) { width: 140px; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(3) { width: 64px; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(4) { width: 68px; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(5) { width: 118px; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(6) { width: 108px; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(7) { width: 196px; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(8) { width: 76px; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(9) { width: 86px; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(10) { width: 64px; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(11) { width: 124px; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(12) { width: 56px; min-width: 56px !important; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check th:nth-child(1) { width: 38px; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check th:nth-child(2) { width: 88px; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check th:nth-child(3) { width: 140px; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check th:nth-child(4) { width: 64px; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check th:nth-child(5) { width: 68px; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check th:nth-child(6) { width: 116px; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check th:nth-child(7) { width: 106px; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check th:nth-child(8) { width: 190px; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check th:nth-child(9) { width: 74px; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check th:nth-child(10) { width: 88px; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check th:nth-child(11) { width: 64px; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check th:nth-child(12) { width: 124px; }
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check th:nth-child(13) { width: 56px; min-width: 56px !important; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) :is(th,td):nth-child(7),
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check :is(th,td):nth-child(8) { min-width: 0; max-width: none; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) td:nth-child(7) .tc-product-tags,
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check td:nth-child(8) .tc-product-tags { overflow: hidden; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) td:nth-child(7) .tc-product-tag,
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check td:nth-child(8) .tc-product-tag { max-width: 78px; }
+#page [data-document-list="purchase"] .tc-list-scroll table:not(.tc-has-batch-check) td:nth-child(11),
+#page [data-document-list="purchase"] .tc-list-scroll table.tc-has-batch-check td:nth-child(12) { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* Purchase editor & detail: 6 header fields + scan button on one horizontal row */
 .tc-editor.purchase-editor .tc-gold-doc-fields {
