@@ -75,6 +75,23 @@ WHERE p.is_leaf = true
 
 -- 3. P2-03: Replace global replenishment_order.client_request_key uniqueness with
 --    per-(hall_id, source, actor) scoped uniqueness so cross-hall / cross-source keys cannot collide.
+--    Also run a one-time idempotent normalization (guarded by index existence) shifting all
+--    legacy +13 min MANUAL print leases back to their real claim timestamp.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_indexes
+    WHERE schemaname = 'naijue_erp'
+      AND indexname = 'replenishment_order_scoped_request_key_idx'
+  ) THEN
+    UPDATE naijue_erp.replenishment_order
+    SET print_claimed_at = print_claimed_at - interval '13 minutes'
+    WHERE print_claim_source LIKE 'MANUAL:%'
+      AND print_claimed_at IS NOT NULL;
+  END IF;
+END
+$$;
+
 ALTER TABLE naijue_erp.replenishment_order
   DROP CONSTRAINT IF EXISTS replenishment_order_client_request_key_key;
 DROP INDEX IF EXISTS naijue_erp.replenishment_order_client_request_key_key;
@@ -87,11 +104,5 @@ CREATE UNIQUE INDEX IF NOT EXISTS replenishment_order_scoped_request_key_idx
     client_request_key
   )
   WHERE client_request_key IS NOT NULL;
-
--- 4. Normalize any legacy future-shifted (+13 min) MANUAL print leases back to real claim time.
-UPDATE naijue_erp.replenishment_order
-SET print_claimed_at = print_claimed_at - interval '13 minutes'
-WHERE print_claim_source LIKE 'MANUAL:%'
-  AND print_claimed_at > now() + interval '1 minute';
 
 COMMIT;
