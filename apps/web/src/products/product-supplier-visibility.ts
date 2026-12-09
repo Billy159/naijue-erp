@@ -1,8 +1,16 @@
+import { hasAnyStaffRole } from '../../../../packages/domain/src/roles.ts';
 import type { InventoryFilter, InventoryParameters } from '../inventory/contracts.ts';
 import type { ReadIdentity } from '../loading/read-scope.ts';
 
-export function canViewProductSupplier(identity: Pick<ReadIdentity, 'role'> | undefined): boolean {
-  return identity?.role !== 'SALESPERSON';
+function canViewSupplyChain(identity: Pick<ReadIdentity, 'role' | 'roles'> | undefined): boolean {
+  if (!identity || (identity.role === undefined && (!identity.roles || identity.roles.length === 0))) {
+    return true;
+  }
+  return hasAnyStaffRole({ role: identity.role ?? '', roles: identity.roles }, 'ADMIN', 'WAREHOUSE');
+}
+
+export function canViewProductSupplier(identity: Pick<ReadIdentity, 'role' | 'roles'> | undefined): boolean {
+  return canViewSupplyChain(identity);
 }
 
 export function inventoryFilterWithoutSupplier(filter: InventoryFilter, visible: boolean): InventoryFilter {
@@ -14,10 +22,10 @@ export function inventoryParametersWithoutSupplier(parameters: InventoryParamete
   return filter === parameters.filter ? parameters : { ...parameters, filter };
 }
 
-export function canViewProductYear(identity: Pick<ReadIdentity, 'role'> | undefined): boolean {
-  return identity?.role !== 'SALESPERSON';
+export function canViewProductYear(identity: Pick<ReadIdentity, 'role' | 'roles'> | undefined): boolean {
+  return canViewSupplyChain(identity);
 }
 
-export function canViewConfidentialProductPrices(identity: Pick<ReadIdentity, 'role'> | undefined): boolean {
-  return identity?.role !== 'SALESPERSON';
+export function canViewConfidentialProductPrices(identity: Pick<ReadIdentity, 'role' | 'roles'> | undefined): boolean {
+  return canViewSupplyChain(identity);
 }

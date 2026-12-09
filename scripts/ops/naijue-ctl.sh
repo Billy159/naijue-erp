@@ -23,6 +23,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0012_staff_multi_roles.sql"
   "adapters/postgres/migrations/0013_sales_performance_wecom.sql"
   "adapters/postgres/migrations/0014_purchase_cutoff_unapprove.sql"
+  "adapters/postgres/migrations/0015_audit_security_and_accounting_fixes.sql"
 )
 
 remote() {

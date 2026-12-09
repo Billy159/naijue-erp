@@ -244,6 +244,12 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
 
   const [debtListOpen, setDebtListOpen] = useState(false);
   const [debtRecords, setDebtRecords] = useState<readonly FinanceDocumentListItem[]>([]);
+  const [debtPage, setDebtPage] = useState(1);
+  const [debtTotal, setDebtTotal] = useState(0);
+  const [debtSearch, setDebtSearch] = useState('');
+  const [debtAppliedSearch, setDebtAppliedSearch] = useState('');
+  const [debtListLoading, setDebtListLoading] = useState(false);
+  const debtListReqSeqRef = useRef(0);
   const [debtModalOpen, setDebtModalOpen] = useState(false);
   const [debtEditing, setDebtEditing] = useState<{ id: string; version: number; number: string; origPartyKey: string; origSignedDelta: number } | null>(null);
   const [debtPartyKey, setDebtPartyKey] = useState('');
@@ -333,10 +339,10 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     });
   }, [refs, partyKind]);
 
-  const allPartyModalOptions = useMemo<readonly FinanceSelectOption[]>(() => (refs?.parties ?? []).map(p => {
+  const allPartyModalOptions = useMemo<readonly FinanceSelectOption[]>(() => (refs?.parties ?? []).filter(p => p.enabled || `${p.kind}:${p.id}` === debtEditing?.origPartyKey).map(p => {
     const bal = formatSignedBalance(p.netReceivable);
-    return { value: `${p.kind}:${p.id}`, label: `${p.code} · ${p.name}`, searchText: `${p.code} ${p.name}`, badge: PARTY_KIND_LABELS[p.kind], badgeTone: p.kind === 'SUPPLIER' ? 'warn' : 'info', meta: bal.shortText, metaTone: bal.tone === 'payable' ? 'ap' : bal.tone === 'receivable' ? 'ar' : 'muted' };
-  }), [refs]);
+    return { value: `${p.kind}:${p.id}`, label: `${p.code} · ${p.name}${p.enabled ? '' : '（已停用）'}`, searchText: `${p.code} ${p.name}`, badge: PARTY_KIND_LABELS[p.kind], badgeTone: p.kind === 'SUPPLIER' ? 'warn' : 'info', meta: bal.shortText, metaTone: bal.tone === 'payable' ? 'ap' : bal.tone === 'receivable' ? 'ar' : 'muted', muted: !p.enabled };
+  }), [refs, debtEditing?.origPartyKey]);
 
   const handleSelectPartyKey = (key: string) => {
     if (!key) {
@@ -348,10 +354,24 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     if (found) openPartyLedger({ partyKind: found.kind, partyId: found.id, code: found.code, name: found.name, isRetail: found.isRetail });
   };
 
-  const loadDebtList = useCallback(async () => {
-    try { setDebtRecords((await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'ALL', page: 1, pageSize: 100 })).items); }
-    catch (err) { handleErr(err); }
-  }, [client, handleErr]);
+  const loadDebtList = useCallback(async (opts?: { page?: number; search?: string }) => {
+    const reqSeq = ++debtListReqSeqRef.current;
+    const reqPage = opts?.page ?? debtPage;
+    const reqSearch = opts?.search ?? debtAppliedSearch;
+    setDebtListLoading(true);
+    try {
+      const res = await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'ALL', search: reqSearch, page: reqPage, pageSize: 50 });
+      if (reqSeq !== debtListReqSeqRef.current) return;
+      setDebtRecords(res.items);
+      setDebtTotal(res.total);
+      setDebtPage(res.page);
+      setDebtAppliedSearch(reqSearch);
+    } catch (err) {
+      if (reqSeq === debtListReqSeqRef.current) handleErr(err);
+    } finally {
+      if (reqSeq === debtListReqSeqRef.current) setDebtListLoading(false);
+    }
+  }, [client, debtPage, debtAppliedSearch, handleErr]);
 
   const openDebtModal = (preset?: { kind: FinancePartyKind; id: string } | null) => {
     setDebtEditing(null); setDebtPartyKey(preset ? `${preset.kind}:${preset.id}` : '');
@@ -557,7 +577,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
             <h1>往来对账表</h1>
             <div className="fin-actions">
               <button type="button" className="btn fin-ghost-btn" disabled={!report} onClick={() => void exportSummary()}>导出汇总</button>
-              <button type="button" className="btn" onClick={() => { setDebtListOpen(true); void loadDebtList(); }}>欠账记录（{report?.summary.debtAdjustCount ?? 0}）</button>
+              <button type="button" className="btn" onClick={() => { setDebtListOpen(true); setDebtSearch(''); void loadDebtList({ page: 1, search: '' }); }}>欠账记录（{report?.summary.debtAdjustCount ?? 0}）</button>
               <button type="button" className="btn primary" onClick={() => openDebtModal(null)}>+ 登记欠账</button>
             </div>
           </div>
@@ -611,14 +631,25 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       {debtListOpen && (
         <div className="fin-drawer-backdrop" onClick={() => setDebtListOpen(false)}>
           <div className="fin-drawer" onClick={e => e.stopPropagation()}>
-            <div className="fin-drawer-head"><h2>欠账记录 <span className="fin-tag gray">{debtRecords.length} 笔</span></h2><div className="fin-actions"><button type="button" className="btn primary" onClick={() => openDebtModal(null)}>+ 登记欠账</button><button type="button" className="btn" onClick={() => setDebtListOpen(false)}>✕</button></div></div>
+            <div className="fin-drawer-head"><h2>欠账记录 <span className="fin-tag gray">{debtTotal} 笔</span></h2><div className="fin-actions"><button type="button" className="btn primary" onClick={() => openDebtModal(null)}>+ 登记欠账</button><button type="button" className="btn" onClick={() => setDebtListOpen(false)}>✕</button></div></div>
             <div className="fin-drawer-body">
+              <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+                <input className="fin-input is-white" value={debtSearch} onChange={e => setDebtSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void loadDebtList({ page: 1, search: debtSearch.trim() }); } }} placeholder="搜索单据编号 / 往来单位 / 备注…" style={{ flex: 1 }} />
+                <button type="button" className="btn primary" disabled={debtListLoading} onClick={() => void loadDebtList({ page: 1, search: debtSearch.trim() })}>查询</button>
+                {debtAppliedSearch && <button type="button" className="btn" disabled={debtListLoading} onClick={() => { setDebtSearch(''); void loadDebtList({ page: 1, search: '' }); }}>重置</button>}
+              </div>
               <div className="fin-table-wrap" style={{ border: '1px solid var(--ca-line)', borderRadius: 4 }}>
                 <table className="fin-table">
                   <thead><tr><th>日期</th><th>单据编号</th><th>往来单位</th><th>方向</th><th className="fin-num">金额</th><th>备注</th><th className="fin-center">操作</th></tr></thead>
-                  <tbody>{debtRecords.length === 0 ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 24 }}>暂无欠账记录</td></tr> : debtRecords.map(d => <tr key={d.id}><td>{d.businessDate}</td><td><button type="button" className="fin-link-btn" onClick={() => void openEditDebt(d.id)}>{d.number}</button></td><td>{d.partyName ?? '—'}</td><td>{d.adjustDirection ? ADJUST_DIRECTION_LABELS[d.adjustDirection].split('（')[0] : '—'}</td><td className="fin-num">¥{formatMoney(d.totalAmount)}</td><td className="fin-wrap fin-muted">{d.note ?? '—'}</td><td className="fin-center"><button type="button" className="fin-link-btn" onClick={() => void openEditDebt(d.id)}>编辑</button></td></tr>)}</tbody>
+                  <tbody>{debtListLoading && debtRecords.length === 0 ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 24 }}>正在读取欠账记录…</td></tr> : debtRecords.length === 0 ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 24 }}>暂无欠账记录</td></tr> : debtRecords.map(d => <tr key={d.id}><td>{d.businessDate}</td><td><button type="button" className="fin-link-btn" onClick={() => void openEditDebt(d.id)}>{d.number}</button></td><td>{d.partyName ?? '—'}</td><td>{d.adjustDirection ? ADJUST_DIRECTION_LABELS[d.adjustDirection].split('（')[0] : '—'}</td><td className="fin-num">¥{formatMoney(d.totalAmount)}</td><td className="fin-wrap fin-muted">{d.note ?? '—'}</td><td className="fin-center"><button type="button" className="fin-link-btn" onClick={() => void openEditDebt(d.id)}>编辑</button></td></tr>)}</tbody>
                 </table>
               </div>
+              {debtTotal > 0 && (
+                <div className="fin-foot" style={{ marginTop: 10 }}>
+                  <div className="fin-totals"><span>共 <strong>{debtTotal}</strong> 笔欠账记录</span></div>
+                  <Pagination page={debtPage} size={50} total={debtTotal} busy={debtListLoading} unit="条" pageSizes={[50]} selectLabel="每页欠账笔数" change={next => { void loadDebtList({ page: next }); }} />
+                </div>
+              )}
             </div>
           </div>
         </div>

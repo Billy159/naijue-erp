@@ -130,15 +130,50 @@ async function recordOperation(
   );
 }
 
-async function validateDocumentReferences(query: PgQuery, values: FinanceDocumentDraftValues): Promise<void> {
+interface RetainedFinanceReferences {
+  readonly partyKey: string | null;
+  readonly hallId: string | null;
+  readonly accountIds: ReadonlySet<string>;
+  readonly categoryIds: ReadonlySet<string>;
+}
+
+const CUSTOMER_CREDIT_DOC_KINDS = new Set(["PAYMENT", "RECEIPT", "PARTY_ADJUST", "EXPENSE"]);
+
+function collectCustomerCreditPartyId(status: unknown, docKind: unknown, partyKind: unknown, partyId: unknown): string | null {
+  if (status !== "APPROVED" || partyKind !== "CUSTOMER" || typeof partyId !== "string" || !partyId) return null;
+  return CUSTOMER_CREDIT_DOC_KINDS.has(String(docKind)) ? partyId : null;
+}
+
+async function lockCustomerCreditParties(query: PgQuery, partyIds: readonly (string | null)[]): Promise<void> {
+  const ordered = [...new Set(partyIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).map(id => id.trim().toLowerCase()))].sort();
+  for (const cid of ordered) {
+    await query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:customer-credit:${cid}`]);
+  }
+}
+
+async function validateDocumentReferences(
+  query: PgQuery,
+  values: FinanceDocumentDraftValues,
+  retained?: RetainedFinanceReferences,
+): Promise<void> {
   if (values.partyKind && values.partyId) {
     const table = values.partyKind === "SUPPLIER" ? "supplier" : "customer";
-    const rows = (await query(`SELECT id FROM naijue_erp.${table} WHERE id = $1::uuid`, [values.partyId])).rows;
+    const rows = (await query(`SELECT id, enabled FROM naijue_erp.${table} WHERE id = $1::uuid`, [values.partyId])).rows;
     requireDomain(rows.length === 1, "FINANCE_REFERENCE_UNAVAILABLE", "所选往来单位不存在");
+    requireDomain(
+      rows[0]!.enabled !== false || retained?.partyKey === `${values.partyKind}:${values.partyId}`,
+      "FINANCE_REFERENCE_UNAVAILABLE",
+      "所选往来单位已停用",
+    );
   }
   if (values.hallId) {
-    const rows = (await query(`SELECT id FROM naijue_erp.hall WHERE id = $1::uuid`, [values.hallId])).rows;
+    const rows = (await query(`SELECT id, enabled FROM naijue_erp.hall WHERE id = $1::uuid`, [values.hallId])).rows;
     requireDomain(rows.length === 1, "FINANCE_REFERENCE_UNAVAILABLE", "所选营业厅不存在");
+    requireDomain(
+      rows[0]!.enabled !== false || retained?.hallId === values.hallId,
+      "FINANCE_REFERENCE_UNAVAILABLE",
+      "所选营业厅已停用",
+    );
   }
   const accountIds = new Set<string>();
   if (values.fromAccountId) accountIds.add(values.fromAccountId);
@@ -146,20 +181,35 @@ async function validateDocumentReferences(query: PgQuery, values: FinanceDocumen
   for (const s of values.settlements) accountIds.add(s.paymentAccountId);
   if (accountIds.size > 0) {
     const ids = [...accountIds];
-    const rows = (await query(`SELECT id FROM naijue_erp.payment_account WHERE id = ANY($1::uuid[])`, [ids])).rows;
+    const rows = (await query(`SELECT id, enabled FROM naijue_erp.payment_account WHERE id = ANY($1::uuid[])`, [ids])).rows;
     requireDomain(rows.length === ids.length, "FINANCE_REFERENCE_UNAVAILABLE", "所选资金账户不存在");
+    requireDomain(
+      rows.every(r => r.enabled !== false || Boolean(retained?.accountIds.has(String(r.id)))),
+      "FINANCE_REFERENCE_UNAVAILABLE",
+      "所选资金账户已停用",
+    );
   }
   if (values.lines.length > 0) {
     const catIds = [...new Set(values.lines.map(l => l.categoryId))];
     const expectedKind = values.docKind === "EXPENSE" ? "EXPENSE" : "INCOME";
     const rows = (await query(
-      `SELECT id, kind FROM naijue_erp.finance_category WHERE id = ANY($1::uuid[])`,
+      `SELECT id, kind, enabled, is_leaf FROM naijue_erp.finance_category WHERE id = ANY($1::uuid[])`,
       [catIds],
     )).rows;
     requireDomain(
       rows.length === catIds.length && rows.every(r => r.kind === expectedKind),
       "FINANCE_REFERENCE_UNAVAILABLE",
       expectedKind === "EXPENSE" ? "所选费用项目不存在或类型不匹配" : "所选收入项目不存在或类型不匹配",
+    );
+    requireDomain(
+      rows.every(r => r.is_leaf !== false),
+      "FINANCE_REFERENCE_UNAVAILABLE",
+      "不能选择包含下级明细的父级收支项目",
+    );
+    requireDomain(
+      rows.every(r => r.enabled !== false || Boolean(retained?.categoryIds.has(String(r.id)))),
+      "FINANCE_REFERENCE_UNAVAILABLE",
+      expectedKind === "EXPENSE" ? "所选费用项目已停用" : "所选收入项目已停用",
     );
   }
 }
@@ -185,7 +235,6 @@ export class PostgresFinanceStore implements FinanceStore {
 
       if (command.action === "SAVE_DRAFT" || command.action === "SAVE_AND_APPROVE") {
         const v = command.values;
-        await validateDocumentReferences(query, v);
         const targetStatus: FinanceDocStatus = command.action === "SAVE_AND_APPROVE" ? "APPROVED" : "DRAFT";
         const totalStr = formatMinorMoney(parseNonZeroMoney(v.totalAmount));
         const discountStr = formatMinorMoney(parseNonNegativeMoney(v.discountAmount));
@@ -197,6 +246,10 @@ export class PostgresFinanceStore implements FinanceStore {
         let beforeValues: unknown = null;
 
         if (docId === null) {
+          await validateDocumentReferences(query, v);
+          await lockCustomerCreditParties(query, [
+            collectCustomerCreditPartyId(targetStatus, v.docKind, v.partyKind, v.partyId),
+          ]);
           docId = randomUUID();
           const seqRow = (await query(`SELECT nextval('naijue_erp.finance_document_number_seq')::bigint AS seq`)).rows[0]!;
           docNumber = formatFinanceDocumentNumber(v.docKind, v.businessDate, BigInt(String(seqRow.seq)));
@@ -252,6 +305,20 @@ export class PostgresFinanceStore implements FinanceStore {
             `SELECT line_no, payment_account_id, payment_method_id, amount::text FROM naijue_erp.finance_document_settlement WHERE document_id = $1::uuid ORDER BY line_no`,
             [docId],
           )).rows;
+          await validateDocumentReferences(query, v, {
+            partyKey: existing.party_kind && existing.party_id ? `${String(existing.party_kind)}:${String(existing.party_id)}` : null,
+            hallId: existing.hall_id ? String(existing.hall_id) : null,
+            accountIds: new Set<string>([
+              ...(existing.from_account_id ? [String(existing.from_account_id)] : []),
+              ...(existing.to_account_id ? [String(existing.to_account_id)] : []),
+              ...beforeSettlements.map(s => String(s.payment_account_id)),
+            ]),
+            categoryIds: new Set<string>(beforeLines.map(l => String(l.category_id))),
+          });
+          await lockCustomerCreditParties(query, [
+            collectCustomerCreditPartyId(existing.status, existing.doc_kind, existing.party_kind, existing.party_id ? String(existing.party_id) : null),
+            collectCustomerCreditPartyId(targetStatus, v.docKind, v.partyKind, v.partyId),
+          ]);
           beforeValues = { header: existing, lines: beforeLines, settlements: beforeSettlements };
 
           await query(
@@ -375,6 +442,10 @@ export class PostgresFinanceStore implements FinanceStore {
 
       const oldVersion = Number(existing.version);
       const newVersion = oldVersion + 1;
+      await lockCustomerCreditParties(query, [
+        collectCustomerCreditPartyId(currentStatus, existing.doc_kind, existing.party_kind, existing.party_id ? String(existing.party_id) : null),
+        collectCustomerCreditPartyId(nextStatus, existing.doc_kind, existing.party_kind, existing.party_id ? String(existing.party_id) : null),
+      ]);
       await query(
         `UPDATE naijue_erp.finance_document SET
           status = $2,
@@ -441,8 +512,16 @@ export class PostgresFinanceStore implements FinanceStore {
         )).rows;
         requireDomain(dup.length === 0, "FINANCE_CONFLICT", `编码 ${command.code} 已存在`);
         if (command.parentId) {
-          const parent = (await query(`SELECT id, kind FROM naijue_erp.finance_category WHERE id = $1::uuid`, [command.parentId])).rows;
+          const parent = (await query(`SELECT id, kind, is_leaf FROM naijue_erp.finance_category WHERE id = $1::uuid FOR UPDATE`, [command.parentId])).rows;
           requireDomain(parent.length === 1 && parent[0]!.kind === command.kind, "FINANCE_REFERENCE_UNAVAILABLE", "上级分类不存在或性质不匹配");
+          const used = (await query(
+            `SELECT 1 FROM naijue_erp.finance_document_line l JOIN naijue_erp.finance_document d ON d.id = l.document_id WHERE l.category_id = $1::uuid AND d.status <> 'VOID' LIMIT 1`,
+            [command.parentId],
+          )).rows;
+          requireDomain(used.length === 0, "FINANCE_CONFLICT", "该上级分类已有记账明细，不能再挂载下级分类");
+          if (parent[0]!.is_leaf !== false) {
+            await query(`UPDATE naijue_erp.finance_category SET is_leaf = false, version = version + 1 WHERE id = $1::uuid`, [command.parentId]);
+          }
         }
         const categoryId = randomUUID();
         await query(

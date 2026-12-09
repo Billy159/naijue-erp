@@ -329,7 +329,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           FROM naijue_erp.finance_document_line l
           JOIN naijue_erp.finance_document d ON d.id = l.document_id
           JOIN naijue_erp.finance_category c ON c.id = l.category_id
-          WHERE d.doc_kind = 'EXPENSE' AND d.status = 'APPROVED' AND c.enabled = true
+          WHERE d.doc_kind = 'EXPENSE' AND d.status = 'APPROVED' AND c.enabled = true AND c.is_leaf = true
           GROUP BY l.category_id
           ORDER BY cnt DESC, l.category_id
           LIMIT 8
@@ -1292,9 +1292,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                  COUNT(*) FILTER (WHERE p.purchase_price IS NULL OR p.purchase_price <= 0)::int AS missing_lines
           FROM naijue_erp.sales_line sl
           JOIN naijue_erp.sales_header h ON h.id = sl.sales_id
-          JOIN naijue_erp.sku sk ON sk.id = sl.sku_id
-          JOIN naijue_erp.product p ON p.id = sk.product_id
-          WHERE h.status = 'APPROVED' AND sl.is_current = true
+          LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id
+          LEFT JOIN naijue_erp.product p ON p.id = sk.product_id
+          WHERE h.status = 'APPROVED' AND sl.is_current = true AND sl.is_gift IS NOT TRUE
             AND ($1::date IS NULL OR h.business_date >= $1::date)
             AND ($2::date IS NULL OR h.business_date <= $2::date)
           GROUP BY h.hall_id
@@ -1336,6 +1336,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         expenseLines: number;
         totalExpenseLines: number;
         missingCostLines: number;
+        totalCostLines: number;
+        pricedCostLines: number;
       }>();
 
       const getUnit = (scopeKind: FinanceScopeKind, hallId: string | null) => {
@@ -1355,6 +1357,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             expenseLines: 0,
             totalExpenseLines: 0,
             missingCostLines: 0,
+            totalCostLines: 0,
+            pricedCostLines: 0,
           };
           unitMap.set(key, u);
         }
@@ -1368,15 +1372,13 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         u.salesCount += Number(r.sales_count ?? 0);
       }
 
-      let totalSalesLines = 0;
-      let pricedSalesLines = 0;
       for (const r of costRes.rows) {
         const hallId = r.hall_id ? String(r.hall_id) : null;
         const u = getUnit(hallId ? "HALL" : "HQ", hallId);
         u.refCost += toMinor(r.ref_cost);
         u.missingCostLines += Number(r.missing_lines);
-        totalSalesLines += Number(r.total_lines);
-        pricedSalesLines += Number(r.priced_lines);
+        u.totalCostLines += Number(r.total_lines);
+        u.pricedCostLines += Number(r.priced_lines);
       }
 
       for (const r of expenseRes.rows) {
@@ -1395,6 +1397,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       let sumSales = 0n;
       let sumCost = 0n;
       let sumExpense = 0n;
+      let totalSalesLines = 0;
+      let pricedSalesLines = 0;
 
       const sortedEntries = [...unitMap.entries()].sort((a, b) => {
         const rank = (s: FinanceScopeKind) => s === "HALL" ? 0 : s === "WAREHOUSE" ? 1 : 2;
@@ -1417,6 +1421,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         sumSales += u.netSales;
         sumCost += u.refCost;
         sumExpense += u.operatingExpense;
+        totalSalesLines += u.totalCostLines;
+        pricedSalesLines += u.pricedCostLines;
         rows.push({
           unitKey,
           scopeKind: u.scopeKind,

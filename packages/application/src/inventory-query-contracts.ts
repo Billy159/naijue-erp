@@ -119,6 +119,7 @@ export interface InventoryReadScope {
   readonly hallIds: readonly EntityId<"hall">[];
   readonly warehouses: readonly InventoryAuthorizedWarehouse[];
   readonly hideSupplier?: true;
+  readonly allowCrossHallSales?: true;
 }
 export interface InventoryQueryAuthorization {
   authorize(actor: ActorContext, intent: InventoryReadIntent, signal: AbortSignal): Promise<InventoryReadScope>;

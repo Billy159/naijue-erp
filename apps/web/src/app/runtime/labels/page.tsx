@@ -45,7 +45,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const [detailPriceWs, setDetailPriceWs] = useState<LabelProductWorkspace | null>(null), [detailCareWs, setDetailCareWs] = useState<LabelProductWorkspace | null>(null), [detailLoading, setDetailLoading] = useState(false), [detailCareWidth, setDetailCareWidth] = useState(''), [detailFitId, setDetailFitId] = useState('');
   const [detailDraft, setDetailDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingDetail, setSavingDetail] = useState(false), [uploadingKind, setUploadingKind] = useState<LabelKind | null>(null);
   const priceFileRef = useRef<HTMLInputElement | null>(null), careFileRef = useRef<HTMLInputElement | null>(null), batchFileRef = useRef<HTMLInputElement | null>(null);
-  const [batchModalOpen, setBatchModalOpen] = useState(false), [batchKind, setBatchKind] = useState<LabelKind>('PRICE_TAG'), [batchCareWidth, setBatchCareWidth] = useState(''), [batchProgress, setBatchProgress] = useState<string | null>(null);
+  const [batchModalOpen, setBatchModalOpen] = useState(false), [batchKind, setBatchKind] = useState<LabelKind>('PRICE_TAG'), [batchCareWidth, setBatchCareWidth] = useState(''), [batchProgress, setBatchProgress] = useState<string | null>(null), [batchFailures, setBatchFailures] = useState<readonly string[]>([]);
   const [editSession, setEditSession] = useState<{ editId: string; productId: string; labelKind: LabelKind; fileName: string; initialTemplateId: string; initialSha256: string; initialVersion: number; changed: boolean; bytesBase64?: string } | null>(null), [syncingEdit, setSyncingEdit] = useState(false);
   const [defaultGroups, setDefaultGroups] = useState<readonly LabelSizeDefaultGroup[]>([]), [defaultsLoading, setDefaultsLoading] = useState(false), [activeGroupId, setActiveGroupId] = useState(''), [activeFitId, setActiveFitId] = useState(''), [activeScope, setActiveScope] = useState<GarmentScope>('ALL');
   const [defaultDraft, setDefaultDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingDefaults, setSavingDefaults] = useState(false);
@@ -311,6 +311,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       } catch (err) { skip++; failed.push(`${file.name}(${err instanceof Error ? err.message : '失败'})`); }
     }
     setBatchProgress(null); setBatchModalOpen(false);
+    setBatchFailures(failed);
     notify(`批量导入完成：成功 ${ok} 个${skip > 0 ? `，跳过/失败 ${skip} 个` : ''}`);
     if (failed.length > 0 && failed.length <= 5) notify(`未导入：${failed.join('；')}`);
     if (selectedProductIdRef.current) void loadWorkspace(selectedProductIdRef.current, labelKindRef.current, false);
@@ -437,6 +438,19 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
               </div>
             </div>
           </div>
+
+          {batchFailures.length > 0 && (
+            <div role="alert" style={{ marginBottom: 12, padding: '10px 14px', border: '1px solid #f7ba1e', borderRadius: 6, background: '#fff7e8', fontSize: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 8 }}>
+                <strong>共 {batchFailures.length} 个 .btw 文件未能导入（请核对文件名是否与商品款号完全一致）：</strong>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button type="button" className="btn" onClick={() => { void navigator.clipboard?.writeText(batchFailures.join('\n')).then(() => notify('已复制失败文件清单'), () => {}); }}>复制清单</button>
+                  <button type="button" className="btn" onClick={() => setBatchFailures([])}>关闭提示</button>
+                </div>
+              </div>
+              <div style={{ maxHeight: 136, overflowY: 'auto', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{batchFailures.join('；')}</div>
+            </div>
+          )}
 
           {/* 第 2 层：独立查询与标签类型行 */}
           <section className="lp-query" aria-label="商品查询与标签类型">
