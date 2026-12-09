@@ -101,13 +101,16 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
       const actor = getActor(request);
       const disconnect = trackClientDisconnect(reply.raw);
       try {
-        requireDomain(typeof options.authenticateBatchApprove === "function", "FORBIDDEN", "销货单批量审核仅限管理员与仓库人员操作");
-        const roleActor = await options.authenticateBatchApprove({ headers: request.headers, ip: request.ip, method: request.method, url: request.url });
-        requireDomain(
-          roleActor !== null && roleActor.accountId === actor.accountId && (roleActor.role === "ADMIN" || roleActor.role === "WAREHOUSE"),
-          "FORBIDDEN",
-          "销货单批量审核仅限管理员与仓库人员操作",
-        );
+        const assertBatchRole = async () => {
+          requireDomain(typeof options.authenticateBatchApprove === "function", "FORBIDDEN", "销货单批量审核仅限管理员与仓库人员操作");
+          const roleActor = await options.authenticateBatchApprove({ headers: request.headers, ip: request.ip, method: request.method, url: request.url });
+          requireDomain(
+            roleActor !== null && roleActor.accountId === actor.accountId && (roleActor.role === "ADMIN" || roleActor.role === "WAREHOUSE"),
+            "FORBIDDEN",
+            "销货单批量审核仅限管理员与仓库人员操作",
+          );
+        };
+        await assertBatchRole();
         const batch = parseBatchApproveRequest(request.body);
         const result = await executeBatchApprove({
           requestKey: batch.requestKey,
@@ -115,6 +118,7 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
           docLabel: "销货单",
           shouldStop: disconnect.isDisconnected,
           approveOne: async (item, itemRequestKey) => {
+            await assertBatchRole();
             const res = await service.execute({
               actor,
               action: "APPROVE",
