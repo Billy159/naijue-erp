@@ -93,7 +93,7 @@ const FIXED_SIZE_SLOTS = 11;
 export const SLIP_PRINTABLE_WIDTH_MM = 180;
 export function slipColumnWidths(showPrice: boolean): readonly number[] {
   const sizes = Array<number>(FIXED_SIZE_SLOTS).fill(showPrice ? 7.2 : 9.6);
-  return showPrice ? [4.5, 20.0, 23.5, 19.0, ...sizes, 7.8, 12.5, 13.5] : [5, 18, 23.5, 17.5, ...sizes, 10.4];
+  return showPrice ? [4.2, 24.1, 22.9, 18.3, ...sizes, 7.2, 12.0, 12.1] : [5, 18, 23.5, 17.5, ...sizes, 10.4];
 }
 export function slipBodyFontPt(slip: SlipPrintDocument, page: SlipRenderedPage): number {
   return slip.kind === 'transfer' && page.entries.length >= 16 ? 8.5 : 9;
@@ -489,10 +489,10 @@ function splitTextByUnits(text: string, maxUnits: number): readonly string[] {
 }
 function formatSizeHeader(label: string): string {
   const capacity = 6, slash = label.indexOf('/') + 1;
-  if (displayUnits(label) <= capacity) return label;
   if (slash > 0 && slash < label.length && displayUnits(label.slice(0, slash)) <= capacity && displayUnits(label.slice(slash)) <= capacity) {
     return `${label.slice(0, slash)}\n${label.slice(slash)}`;
   }
+  if (displayUnits(label) <= capacity) return label;
   return splitTextByUnits(label, capacity).join('\n');
 }
 const cellCapacity = (widthMm: number) => Math.max(4, Math.floor((widthMm - 0.45) / 1.55));
