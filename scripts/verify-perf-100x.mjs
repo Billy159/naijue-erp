@@ -37,15 +37,15 @@ try {
     // 2. Zero-diff reconciliation: party_balance_summary vs full historical PARTY_MOVEMENTS
     const partyDiffRes = await client.query(`
       WITH party_movements AS (
-        SELECT op.party_kind, op.party_id, op.net_receivable::numeric(18,2) AS net_delta
+        SELECT op.party_kind, op.party_id, op.net_receivable::numeric AS net_delta
         FROM naijue_erp.finance_opening_party op
         UNION ALL
-        SELECT 'SUPPLIER'::text, b.supplier_id, (-(b.payable_amount - b.cash_paid_amount))::numeric(18,2)
+        SELECT 'SUPPLIER'::text, b.supplier_id, (-(b.payable_amount - b.cash_paid_amount))::numeric
         FROM naijue_erp.finance_purchase_ap_bridge b
         WHERE b.status = 'APPROVED' AND (b.payable_amount <> 0 OR b.cash_paid_amount <> 0)
           AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id)
         UNION ALL
-        SELECT 'SUPPLIER'::text, ph.supplier_id, (-(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END))::numeric(18,2)
+        SELECT 'SUPPLIER'::text, ph.supplier_id, (-(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END))::numeric
         FROM (
           SELECT ph.id, ph.number, ph.supplier_id, ph.total_amount, b.cash_paid_amount AS bridge_cash,
                  ROW_NUMBER() OVER (PARTITION BY ph.number, ph.supplier_id ORDER BY ph.created_at ASC NULLS LAST, ph.id ASC) AS rn
@@ -56,7 +56,7 @@ try {
         WHERE ph.total_amount <> 0 OR (ph.rn = 1 AND COALESCE(ph.bridge_cash, 0) <> 0)
         UNION ALL
         SELECT 'CUSTOMER'::text, h.customer_id,
-               (h.net_due - COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0))::numeric(18,2)
+               (h.net_due - COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0))::numeric
         FROM naijue_erp.sales_header h
         WHERE h.status = 'APPROVED' AND (h.net_due <> 0 OR EXISTS (SELECT 1 FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id AND ss.amount <> 0))
         UNION ALL
@@ -67,12 +67,12 @@ try {
                  WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END
                  WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0))
                  ELSE 0
-               END)::numeric(18,2)
+               END)::numeric
         FROM naijue_erp.finance_document d
         WHERE d.status = 'APPROVED' AND d.party_id IS NOT NULL AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')
       ),
       expected AS (
-        SELECT party_kind, party_id, COALESCE(SUM(net_delta), 0)::numeric(18,2) AS net_receivable, COUNT(*)::int AS tx_count
+        SELECT party_kind, party_id, ROUND(COALESCE(SUM(net_delta), 0)::numeric, 2) AS net_receivable, COUNT(*)::int AS tx_count
         FROM party_movements
         GROUP BY party_kind, party_id
         HAVING COUNT(*) > 0 OR COALESCE(SUM(net_delta), 0) <> 0

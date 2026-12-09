@@ -231,8 +231,36 @@ test("perf-100x guard: sales-performance hall detail avoids full-company scan an
   await store.getRawConfigForScheduler();
   await store.getRawConfigForScheduler();
   await store.getRawConfigForScheduler();
+  const staleSendingChecks = sqlCalls.filter(sql => sql.includes("WHERE status = 'SENDING') AS has_sending"));
   const staleSendingUpdates = sqlCalls.filter(sql => sql.includes("UPDATE naijue_erp.sales_performance_wecom_log SET status = 'FAILED'"));
-  assert.equal(staleSendingUpdates.length, 1, "Idle 60s scheduler ticks must run stale SENDING recovery once, not on every tick");
+  assert.equal(staleSendingChecks.length, 1, "Idle 60s scheduler ticks must check stale SENDING once when none exist");
+  assert.equal(staleSendingUpdates.length, 0, "Idle 60s scheduler ticks must not run UPDATE when no SENDING rows exist");
+
+  // Fast-restart guard: if a <2min SENDING row remains after first recovery attempt, keep retrying until cleared
+  let remainingSendingReads = 3;
+  const retrySqlCalls: string[] = [];
+  const retryPool = {
+    async connect() {
+      return {
+        async query(sql: string) {
+          retrySqlCalls.push(sql);
+          if (sql.includes("WHERE status = 'SENDING') AS has_sending")) {
+            const has = remainingSendingReads > 0;
+            remainingSendingReads = Math.max(0, remainingSendingReads - 1);
+            return { rows: [{ has_sending: has }], rowCount: 1 };
+          }
+          return { rows: [], rowCount: 0 };
+        },
+        release() {},
+      };
+    },
+  };
+  const retryStore = new PostgresSalesPerformanceStore(retryPool as never);
+  await retryStore.getRawConfigForScheduler();
+  await retryStore.getRawConfigForScheduler();
+  await retryStore.getRawConfigForScheduler();
+  const retryUpdates = retrySqlCalls.filter(sql => sql.includes("UPDATE naijue_erp.sales_performance_wecom_log SET status = 'FAILED'"));
+  assert.equal(retryUpdates.length, 2, "Must retry stale SENDING recovery on subsequent ticks until SENDING row clears, then stop");
 });
 
 test("perf-100x guard: dispatch-reference caches replenishment_config regclass, single-snapshots getMeta, and uses O(1) fast_zero_scope", async () => {
@@ -342,4 +370,7 @@ test("perf-100x guard: wholesale product pricing uses O(1) customer_product_last
     assert.match(migrationSql, new RegExp(`ALTER TABLE naijue_erp\\.${table} ENABLE ROW LEVEL SECURITY;`));
   }
   assert.match(migrationSql, /PARTY_BALANCE_SUMMARY_CUSTOMER_DRIFT/);
+  assert.match(migrationSql, /net_receivable numeric NOT NULL DEFAULT 0/, "party_balance_summary.net_receivable must use unbounded numeric to avoid aggregate overflow");
+  assert.match(migrationSql, /hashtextextended\('naijue:party-balance:'/, "recompute_party_balance_summary must serialize concurrent party postings via pg_advisory_xact_lock");
+  assert.match(migrationSql, /hashtextextended\('naijue:last-deal:'/, "recompute_customer_product_last_deal must serialize concurrent updates via pg_advisory_xact_lock");
 });

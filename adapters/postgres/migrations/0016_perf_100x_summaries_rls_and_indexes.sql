@@ -95,11 +95,12 @@ END $$;
 CREATE TABLE IF NOT EXISTS naijue_erp.party_balance_summary (
   party_kind text NOT NULL CHECK (party_kind IN ('CUSTOMER', 'SUPPLIER')),
   party_id uuid NOT NULL,
-  net_receivable numeric(18,2) NOT NULL DEFAULT 0,
+  net_receivable numeric NOT NULL DEFAULT 0,
   tx_count integer NOT NULL DEFAULT 0,
   updated_at timestamp with time zone NOT NULL DEFAULT now(),
   PRIMARY KEY (party_kind, party_id)
 );
+ALTER TABLE naijue_erp.party_balance_summary ALTER COLUMN net_receivable TYPE numeric;
 ALTER TABLE naijue_erp.party_balance_summary OWNER TO erp35_owner_20261110_r3;
 
 CREATE OR REPLACE FUNCTION naijue_erp.recompute_party_balance_summary(
@@ -111,20 +112,26 @@ CREATE OR REPLACE FUNCTION naijue_erp.recompute_party_balance_summary(
   SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
 AS $$
 DECLARE
-  v_net numeric(18,2) := 0;
+  v_net numeric := 0;
   v_cnt integer := 0;
 BEGIN
   IF p_party_id IS NULL OR p_party_kind NOT IN ('CUSTOMER', 'SUPPLIER') THEN
     RETURN;
   END IF;
 
+  -- Serialize concurrent postings for the same party BEFORE reading movements
+  -- so READ COMMITTED snapshots always observe previously committed rows.
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended('naijue:party-balance:' || p_party_kind || ':' || p_party_id::text, 0)
+  );
+
   WITH single_party_movements AS (
-    SELECT op.net_receivable::numeric(18,2) AS net_delta
+    SELECT op.net_receivable::numeric AS net_delta
     FROM naijue_erp.finance_opening_party op
     WHERE op.party_kind = p_party_kind AND op.party_id = p_party_id
 
     UNION ALL
-    SELECT (-(b.payable_amount - b.cash_paid_amount))::numeric(18,2) AS net_delta
+    SELECT (-(b.payable_amount - b.cash_paid_amount))::numeric AS net_delta
     FROM naijue_erp.finance_purchase_ap_bridge b
     WHERE p_party_kind = 'SUPPLIER'
       AND b.supplier_id = p_party_id
@@ -136,7 +143,7 @@ BEGIN
       )
 
     UNION ALL
-    SELECT (-(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END))::numeric(18,2) AS net_delta
+    SELECT (-(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END))::numeric AS net_delta
     FROM (
       SELECT ph.id, ph.number, ph.supplier_id, ph.total_amount, b.cash_paid_amount AS bridge_cash,
              ROW_NUMBER() OVER (
@@ -159,7 +166,7 @@ BEGIN
         FROM naijue_erp.sales_settlement ss
         WHERE ss.sales_id = h.id
       ), 0)
-    )::numeric(18,2) AS net_delta
+    )::numeric AS net_delta
     FROM naijue_erp.sales_header h
     WHERE p_party_kind = 'CUSTOMER'
       AND h.customer_id = p_party_id
@@ -187,14 +194,14 @@ BEGIN
         )
         ELSE 0
       END
-    )::numeric(18,2) AS net_delta
+    )::numeric AS net_delta
     FROM naijue_erp.finance_document d
     WHERE d.status = 'APPROVED'
       AND d.party_kind = p_party_kind
       AND d.party_id = p_party_id
       AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')
   )
-  SELECT COALESCE(SUM(net_delta), 0)::numeric(18,2), COUNT(*)::int
+  SELECT ROUND(COALESCE(SUM(net_delta), 0)::numeric, 2), COUNT(*)::int
   INTO v_net, v_cnt
   FROM single_party_movements;
 
@@ -283,6 +290,7 @@ BEGIN
     FROM new_rows nr
     JOIN naijue_erp.sales_header sh ON sh.id = nr.sales_id
     WHERE sh.status = 'APPROVED'
+    ORDER BY sh.customer_id
   LOOP
     PERFORM naijue_erp.recompute_party_balance_summary('CUSTOMER', v_cid);
   END LOOP;
@@ -302,6 +310,7 @@ BEGIN
     FROM (SELECT sales_id FROM old_rows UNION SELECT sales_id FROM new_rows) s
     JOIN naijue_erp.sales_header sh ON sh.id = s.sales_id
     WHERE sh.status = 'APPROVED'
+    ORDER BY sh.customer_id
   LOOP
     PERFORM naijue_erp.recompute_party_balance_summary('CUSTOMER', v_cid);
   END LOOP;
@@ -321,6 +330,7 @@ BEGIN
     FROM old_rows orw
     JOIN naijue_erp.sales_header sh ON sh.id = orw.sales_id
     WHERE sh.status = 'APPROVED'
+    ORDER BY sh.customer_id
   LOOP
     PERFORM naijue_erp.recompute_party_balance_summary('CUSTOMER', v_cid);
   END LOOP;
@@ -366,6 +376,7 @@ BEGIN
     FROM new_rows nr
     JOIN naijue_erp.finance_document d ON d.id = nr.document_id
     WHERE d.status = 'APPROVED' AND d.doc_kind = 'EXPENSE' AND d.party_kind IS NOT NULL AND d.party_id IS NOT NULL
+    ORDER BY d.party_kind, d.party_id
   LOOP
     PERFORM naijue_erp.recompute_party_balance_summary(rec.party_kind, rec.party_id);
   END LOOP;
@@ -385,6 +396,7 @@ BEGIN
     FROM (SELECT document_id FROM old_rows UNION SELECT document_id FROM new_rows) s
     JOIN naijue_erp.finance_document d ON d.id = s.document_id
     WHERE d.status = 'APPROVED' AND d.doc_kind = 'EXPENSE' AND d.party_kind IS NOT NULL AND d.party_id IS NOT NULL
+    ORDER BY d.party_kind, d.party_id
   LOOP
     PERFORM naijue_erp.recompute_party_balance_summary(rec.party_kind, rec.party_id);
   END LOOP;
@@ -404,6 +416,7 @@ BEGIN
     FROM old_rows orw
     JOIN naijue_erp.finance_document d ON d.id = orw.document_id
     WHERE d.status = 'APPROVED' AND d.doc_kind = 'EXPENSE' AND d.party_kind IS NOT NULL AND d.party_id IS NOT NULL
+    ORDER BY d.party_kind, d.party_id
   LOOP
     PERFORM naijue_erp.recompute_party_balance_summary(rec.party_kind, rec.party_id);
   END LOOP;
@@ -473,12 +486,12 @@ CREATE TRIGGER trg_party_balance_on_finance_settlement_del
 DELETE FROM naijue_erp.party_balance_summary;
 INSERT INTO naijue_erp.party_balance_summary (party_kind, party_id, net_receivable, tx_count, updated_at)
 WITH party_movements AS (
-  SELECT op.party_kind, op.party_id, op.net_receivable::numeric(18,2) AS net_delta
+  SELECT op.party_kind, op.party_id, op.net_receivable::numeric AS net_delta
   FROM naijue_erp.finance_opening_party op
 
   UNION ALL
   SELECT 'SUPPLIER'::text AS party_kind, b.supplier_id AS party_id,
-         (-(b.payable_amount - b.cash_paid_amount))::numeric(18,2) AS net_delta
+         (-(b.payable_amount - b.cash_paid_amount))::numeric AS net_delta
   FROM naijue_erp.finance_purchase_ap_bridge b
   WHERE b.status = 'APPROVED' AND (b.payable_amount <> 0 OR b.cash_paid_amount <> 0)
     AND NOT EXISTS (
@@ -488,7 +501,7 @@ WITH party_movements AS (
 
   UNION ALL
   SELECT 'SUPPLIER'::text AS party_kind, ph.supplier_id AS party_id,
-         (-(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END))::numeric(18,2) AS net_delta
+         (-(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END))::numeric AS net_delta
   FROM (
     SELECT ph.id, ph.number, ph.supplier_id, ph.total_amount, b.cash_paid_amount AS bridge_cash,
            ROW_NUMBER() OVER (
@@ -507,7 +520,7 @@ WITH party_movements AS (
          (h.net_due - COALESCE((
            SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END)
            FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id
-         ), 0))::numeric(18,2) AS net_delta
+         ), 0))::numeric AS net_delta
   FROM naijue_erp.sales_header h
   WHERE h.status = 'APPROVED'
     AND (h.net_due <> 0 OR EXISTS (SELECT 1 FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id AND ss.amount <> 0))
@@ -525,13 +538,13 @@ WITH party_movements AS (
              SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id
            ), 0))
            ELSE 0
-         END)::numeric(18,2) AS net_delta
+         END)::numeric AS net_delta
   FROM naijue_erp.finance_document d
   WHERE d.status = 'APPROVED'
     AND d.party_id IS NOT NULL
     AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')
 )
-SELECT party_kind, party_id, COALESCE(SUM(net_delta), 0)::numeric(18,2), COUNT(*)::int, now()
+SELECT party_kind, party_id, ROUND(COALESCE(SUM(net_delta), 0)::numeric, 2), COUNT(*)::int, now()
 FROM party_movements
 GROUP BY party_kind, party_id
 HAVING COUNT(*) > 0 OR COALESCE(SUM(net_delta), 0) <> 0;
@@ -628,6 +641,10 @@ BEGIN
     RETURN;
   END IF;
 
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended('naijue:last-deal:' || p_customer_id::text || ':' || p_product_id::text, 0)
+  );
+
   SELECT l.deal_price, sh.business_date, sh.id
   INTO v_price, v_date, v_sales_id
   FROM naijue_erp.sales_header sh
@@ -711,6 +728,7 @@ BEGIN
     JOIN naijue_erp.sales_header sh ON sh.id = nr.sales_id
     JOIN naijue_erp.sku ls ON ls.id = nr.sku_id
     WHERE sh.status = 'APPROVED'
+    ORDER BY sh.customer_id, ls.product_id
   LOOP
     PERFORM naijue_erp.recompute_customer_product_last_deal(rec.customer_id, rec.product_id);
   END LOOP;
@@ -731,6 +749,7 @@ BEGIN
     JOIN naijue_erp.sales_header sh ON sh.id = r.sales_id
     JOIN naijue_erp.sku ls ON ls.id = r.sku_id
     WHERE sh.status = 'APPROVED'
+    ORDER BY sh.customer_id, ls.product_id
   LOOP
     PERFORM naijue_erp.recompute_customer_product_last_deal(rec.customer_id, rec.product_id);
   END LOOP;
@@ -751,6 +770,7 @@ BEGIN
     JOIN naijue_erp.sales_header sh ON sh.id = orw.sales_id
     JOIN naijue_erp.sku ls ON ls.id = orw.sku_id
     WHERE sh.status = 'APPROVED'
+    ORDER BY sh.customer_id, ls.product_id
   LOOP
     PERFORM naijue_erp.recompute_customer_product_last_deal(rec.customer_id, rec.product_id);
   END LOOP;
