@@ -173,7 +173,7 @@ function buildOrderedSlipSizeGroups(
       const uniqueSizes: string[] = [];
       const seen = new Set<string>();
       for (const s of orderedMembers) { if (!seen.has(s)) { seen.add(s); uniqueSizes.push(s); } }
-      for (const s of usedSizes) { if (!seen.has(s)) { seen.add(s); uniqueSizes.push(s); } }
+      for (const s of info.sizes.keys()) { if (!seen.has(s)) { seen.add(s); uniqueSizes.push(s); } }
       resolved.push({ key, code: cg.code, label: cleanInline(cg.name), sizes: uniqueSizes, fallbackRank: 50 });
     } else {
       const family = key.replace(/^fallback:/, '') as ReturnType<typeof classifySize>;
