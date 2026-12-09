@@ -244,4 +244,18 @@ BEGIN
   END IF;
 END $$;
 
+-- Align lock_customer_credit_on_status_change() so CUTOFF_HISTORY credit approvals
+-- also enforce serialized customer credit-limit checks inside the per-customer lock.
+DO $$
+DECLARE
+  fn_def text := pg_get_functiondef('naijue_erp.lock_customer_credit_on_status_change()'::regprocedure);
+  old_cond text := E'IF (NEW.stock_basis = ''RUNTIME_LEDGER'' AND NEW.status = ''APPROVED'' AND v_this_unpaid > 0)';
+  new_cond text := E'IF (NEW.status = ''APPROVED'' AND v_this_unpaid > 0)';
+BEGIN
+  IF position(old_cond in fn_def) > 0 THEN
+    EXECUTE replace(fn_def, old_cond, new_cond);
+    ALTER FUNCTION naijue_erp.lock_customer_credit_on_status_change() OWNER TO erp35_owner_20261110_r3;
+  END IF;
+END $$;
+
 COMMIT;
