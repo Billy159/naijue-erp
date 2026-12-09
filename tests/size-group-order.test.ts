@@ -93,7 +93,7 @@ test('inventory export and print always order sections by canonical size group r
     allMatchesTotal: { knownQuantity: '5', completeness: 'complete', unknownCells: 0 },
   };
   const rows = inventoryWorkbookRows(data, emptyInventoryFilter(), defaultDisplaySettings, false);
-  const groupTitles = rows.filter(row => row.length === 1 && row[0] !== '奈爵服饰 库存状况').map(row => row[0]);
+  const groupTitles = rows.filter(row => row.length === 1 && row[0] !== '杰卫亚服饰 库存状况').map(row => row[0]);
   assert.deepEqual(groupTitles, ['男装上衣尺码', '男装裤子尺码', '女装尺码组', '配饰均码', '童装尺码']);
 
   const html = createInventoryPrintHtml(data, emptyInventoryFilter(), defaultDisplaySettings, false);

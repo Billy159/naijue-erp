@@ -28,10 +28,11 @@ export function transferDetailWire(value:unknown,version:unknown):unknown {
  const {categorySummary:_,...legacy}=value;return legacy;
 }
 
-export function salesDetailWire(value:unknown,version:unknown,customerPricingVersion?:unknown):unknown {
+export function salesDetailWire(value:unknown,version:unknown,customerPricingVersion?:unknown,printCatalogVersion?:unknown):unknown {
  if(!value||typeof value!=='object')return value;
  const raw=value as Record<string,unknown>;
- const withoutSummaries=version==='category-v2'?raw:(()=>{const {productSummary:_,categorySummary:__,...legacy}=raw;return legacy;})();
+ const withoutPrintCatalog=printCatalogVersion==='print-catalog-v1'||!('printCatalog'in raw)?raw:(()=>{const {printCatalog:_pc,...rest}=raw;return rest;})();
+ const withoutSummaries=version==='category-v2'?withoutPrintCatalog:(()=>{const {productSummary:_,categorySummary:__,...legacy}=withoutPrintCatalog;return legacy;})();
  if(customerPricingVersion==='customer-pricing-v2'||(!('customerPricing'in withoutSummaries)&&!('lineMinimumPrices'in withoutSummaries)))return withoutSummaries;
  if(customerPricingVersion==='customer-pricing-v1'){
   const {lineMinimumPrices:_lmp,customerPricing,...rest}=withoutSummaries;

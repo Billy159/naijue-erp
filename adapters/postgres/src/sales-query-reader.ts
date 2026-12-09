@@ -14,10 +14,11 @@ import { businessDate, decimalToMinor, entityId } from "../../../packages/domain
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { DEFAULT_CUSTOMER_PRICE_TIER, isCustomerPriceTier } from "../../../packages/application/src/customer-pricing.ts";
-import type { SalesDetail, SalesDetailCustomerPricing, SalesDetailQuery, SalesFilterReferencePage, SalesFilterReferenceQuery, SalesHistoryPage, SalesHistoryQuery, SalesListPage, SalesListQuery, SalesReadScope, SalesScopedRead, SalesSummary, SalesSummaryQuantities, TrustedSalesSnapshotReader } from "../../../packages/application/src/sales-query-ports.ts";
+import type { SalesDetail, SalesDetailCustomerPricing, SalesDetailQuery, SalesFilterReferencePage, SalesFilterReferenceQuery, SalesHistoryPage, SalesHistoryQuery, SalesListPage, SalesListQuery, SalesPrintCatalog, SalesPrintSizeGroup, SalesReadScope, SalesScopedRead, SalesSummary, SalesSummaryQuantities, TrustedSalesSnapshotReader } from "../../../packages/application/src/sales-query-ports.ts";
 import { activeSalesRead, checkedSalesReadScope, parseSalesDetailQuery, parseSalesHistoryQuery, parseSalesListQuery } from "../../../packages/application/src/sales-query-validation.ts";
 import { parseSalesFilterReferenceQuery } from "../../../packages/application/src/sales-query-validation.ts";
-import { booleanValue, moneyFromSql, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
+import { sizeGroupRankSql } from "../../../packages/domain/src/size-group-order.ts";
+import { booleanValue, integerValue, moneyFromSql, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
 
 export type PgSalesQueryResult = PgQueryResult;
 export type PgSalesQueryClient = PgClient;
@@ -221,7 +222,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       const lineRows = (await query(`/* sales-detail:lines */ SELECT l.id, l.sales_id, l.line_no, l.sku_id, l.quantity::text, l.reference_price::text, l.deal_price::text, l.line_amount::text,
         l.allocated_discount::text, l.is_gift, l.pricing_rule, l.discount_tenths, l.zero_confirmed, l.product_code_snapshot, l.product_name_snapshot,
         l.color_name_snapshot, l.fit_name_snapshot, l.size_name_snapshot, l.barcode_snapshot, l.is_current,
-        p.id AS product_id, p.category_id, c.name AS category_name, p.minimum_price::text AS product_minimum_price FROM naijue_erp.sales_line l
+        p.id AS product_id, p.category_id, p.size_group_id, c.name AS category_name, p.minimum_price::text AS product_minimum_price FROM naijue_erp.sales_line l
         LEFT JOIN naijue_erp.sku sku ON sku.id=l.sku_id LEFT JOIN naijue_erp.product p ON p.id=sku.product_id
         LEFT JOIN naijue_erp.product_category c ON c.id=p.category_id
         WHERE l.sales_id = $1 AND l.is_current ORDER BY l.line_no, l.id LIMIT $2`, [header.id, SALES_DETAIL_MAX_CURRENT_LINES + 1])).rows;
@@ -284,10 +285,42 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
         }
         lineMinimumPrices = Object.freeze(minMap);
       }
+      let printCatalog: SalesPrintCatalog | undefined;
+      if (lineRows.some(lr => lr.size_group_id !== undefined)) {
+        const lineSizeGroupIds: Record<string, EntityId<"sizeGroup"> | null> = {};
+        const groupIdSet = new Set<EntityId<"sizeGroup">>();
+        for (let i = 0; i < lineRows.length; i++) {
+          const lineId = document.lines[i]!.id;
+          const rawGroupId = lineRows[i]!.size_group_id;
+          const groupId = rawGroupId === undefined || rawGroupId === null ? null : id("sizeGroup", rawGroupId);
+          lineSizeGroupIds[lineId] = groupId;
+          if (groupId !== null) groupIdSet.add(groupId);
+        }
+        const groupIds = [...groupIdSet];
+        const sizeGroups: SalesPrintSizeGroup[] = [];
+        if (groupIds.length > 0) {
+          const memberRows = (await query(`/* sales-detail:size-groups */ SELECT g.id AS size_group_id, g.code AS group_code, g.name AS group_name,
+            m.size_id, z.name AS size_name, m.display_order FROM naijue_erp.size_group g
+            JOIN naijue_erp.size_group_member m ON m.size_group_id = g.id JOIN naijue_erp.size z ON z.id = m.size_id
+            WHERE g.id = ANY($1::uuid[]) ORDER BY ${sizeGroupRankSql("g")}, g.code COLLATE "C", g.id, m.display_order, z.id LIMIT 1000`, [groupIds])).rows;
+          const groupMap = new Map<EntityId<"sizeGroup">, { sizeGroupId: EntityId<"sizeGroup">; code: string; name: string; members: { sizeId: EntityId<"size">; name: string; displayOrder: number }[] }>();
+          for (const mr of memberRows) {
+            const sgId = id("sizeGroup", mr.size_group_id);
+            let group = groupMap.get(sgId);
+            if (!group) {
+              group = { sizeGroupId: sgId, code: stringValue(mr.group_code), name: stringValue(mr.group_name), members: [] };
+              groupMap.set(sgId, group);
+            }
+            group.members.push({ sizeId: id("size", mr.size_id), name: stringValue(mr.size_name), displayOrder: integerValue(mr.display_order) });
+          }
+          sizeGroups.push(...groupMap.values());
+        }
+        printCatalog = { lineSizeGroupIds: Object.freeze(lineSizeGroupIds), sizeGroups };
+      }
       // Product decision: hall-authorized sales detail preserves persisted line prices
       // (and keeps draft editing consistent), while customerPricing.priceTier stays
       // masked to retail_price for SALESPERSON so customer wholesale tiers are hidden.
-      return { document, ...decodeHistoricalSalesHallProjection(row), ...(historicalSaleOrigin?{historicalSaleOrigin}:{}), ...(customerPricing ? { customerPricing } : {}), ...(lineMinimumPrices ? { lineMinimumPrices } : {}), ...salesDetailIdentitySummary(lineRows, row.stock_basis), stockBasis,
+      return { document, ...decodeHistoricalSalesHallProjection(row), ...(historicalSaleOrigin?{historicalSaleOrigin}:{}), ...(customerPricing ? { customerPricing } : {}), ...(lineMinimumPrices ? { lineMinimumPrices } : {}), ...(printCatalog ? { printCatalog } : {}), ...salesDetailIdentitySummary(lineRows, row.stock_basis), stockBasis,
         referenceNames: { responsibleName: nullableString(row.responsible_name), createdByName: nullableString(row.created_by_name), hallName: nullableString(row.hall_name), warehouseName: stringValue(row.warehouse_name),
           customerName: stringValue(row.customer_name), salespersonName: nullableString(row.salesperson_name) },
         settlementNames: settlementRows.map(settlement => ({ settlementId: id("settlement", settlement.id), paymentAccountId: id("paymentAccount", settlement.payment_account_id),

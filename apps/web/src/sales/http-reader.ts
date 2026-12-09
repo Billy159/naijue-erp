@@ -7,7 +7,7 @@ import { createSalesHistoryHttpReader } from './history-http-reader.ts';
 
 export function createSalesHttpReader(options: HttpQueryOptions, detailMode?: "view-v1" | "edit-v1"): SalesReader {
   const http = createHttpJsonQuery(options);
-  const detailHttp = createHttpJsonQuery({ ...options, fetch: (input, init) => { const headers = new Headers(init.headers); headers.set('x-naijue-document-summary', 'category-v2'); headers.set('x-naijue-sales-detail-pricing', 'customer-pricing-v2'); if (detailMode) headers.set('x-naijue-sales-detail', detailMode); return options.fetch(input, { ...init, headers }); } });
+  const detailHttp = createHttpJsonQuery({ ...options, fetch: (input, init) => { const headers = new Headers(init.headers); headers.set('x-naijue-document-summary', 'category-v2'); headers.set('x-naijue-sales-detail-pricing', 'customer-pricing-v2'); headers.set('x-naijue-sales-print-catalog', 'print-catalog-v1'); if (detailMode) headers.set('x-naijue-sales-detail', detailMode); return options.fetch(input, { ...init, headers }); } });
   return Object.freeze({
     readHistory: createSalesHistoryHttpReader(options).readHistory,
     readList(read) {

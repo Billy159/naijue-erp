@@ -201,7 +201,7 @@ function* workbookProductRows(product: InventoryProduct, settings: InventoryDisp
 
 /** Frozen inventory-matrix-experiment.js report(): native full-scope rows, not a DOM/page export. */
 function* workbookRows(data:InventoryOutputData,filter:InventoryFilter,settings:InventoryDisplaySettings,showSupplier:boolean):Generator<readonly string[]>{
-  yield ['奈爵服饰 库存状况'];yield ['查询范围',inventoryOutputScope(filter,data,showSupplier)];
+  yield ['杰卫亚服饰 库存状况'];yield ['查询范围',inventoryOutputScope(filter,data,showSupplier)];
   for (const products of sections(data)) {
     yield* workbookSectionHeader(products[0]!, settings);
     for (const product of products) yield* workbookProductRows(product, settings);
@@ -234,7 +234,7 @@ export async function* inventoryWorkbookRowsStream(reader:InventoryOutputReader,
    for(const row of workbookProductRows(product,settings)){budget.reserveRow(row);group.rows.push(row);await checkpoint();}
   }
   if(!summary||!complete)return invalid();await checkpoint();
-  const heading=['奈爵服饰 库存状况'],scopeRow=['查询范围',inventoryOutputScope(read.parameters,summary,canViewProductSupplier(read.identity))];budget.reserveRow(heading);budget.reserveRow(scopeRow);yield heading;yield scopeRow;
+  const heading=['杰卫亚服饰 库存状况'],scopeRow=['查询范围',inventoryOutputScope(read.parameters,summary,canViewProductSupplier(read.identity))];budget.reserveRow(heading);budget.reserveRow(scopeRow);yield heading;yield scopeRow;
   const orderedGroups=[...groups.entries()].sort((a,b)=>compareSizeGroupRank(a[1].label,b[1].label));
   for(const [key,group] of orderedGroups){for(let index=0;index<group.rows.length;index++){await checkpoint();const row=group.rows[index]!;group.rows[index]=[];yield row;}group.rows.length=0;groups.delete(key);}
  }finally{for(const group of groups.values())group.rows.length=0;groups.clear();}
