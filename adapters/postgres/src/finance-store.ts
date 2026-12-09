@@ -223,7 +223,7 @@ async function validateDocumentReferences(
       "不能选择包含下级明细的父级收支项目",
     );
     requireDomain(
-      rows.every(r => r.enabled !== false || Boolean(retained?.categoryIds.has(String(r.id)))),
+      rows.every(r => r.enabled !== false || (nextCatCounts.get(String(r.id)) ?? 0) <= (retained?.categoryCounts.get(String(r.id)) ?? 0)),
       "FINANCE_REFERENCE_UNAVAILABLE",
       expectedKind === "EXPENSE" ? "所选费用项目已停用" : "所选收入项目已停用",
     );
