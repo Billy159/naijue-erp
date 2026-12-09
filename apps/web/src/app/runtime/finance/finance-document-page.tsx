@@ -525,7 +525,7 @@ export function FinanceBookkeepingPage(props: {
                     <div key={s.key} className="fin-sub-line">
                       <FinanceSearchSelect options={editorAccountOptions} value={s.paymentAccountId} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: v } : x) })} placeholder={`付款账户 ${idx + 1}`} showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={340} ariaLabel={`付款账户 ${idx + 1}`} />
                       <FinanceAmountInput value={s.amount} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, amount: v } : x) })} disabled={editorLocked} ariaLabel={`账户金额 ${idx + 1}`} />
-                      <button type="button" className="fin-link-btn danger" disabled={editorLocked} onClick={() => setEditor({ ...editor, settlements: editor.settlements.filter(x => x.key !== s.key) })}>删除</button>
+                      <button type="button" className="fin-link-btn danger" disabled={editorLocked} onClick={() => setEditor(prev => { if (!prev) return prev; const next = prev.settlements.filter(x => x.key !== s.key); const lm = sumMinorDrafts(prev.lines); return { ...prev, settlements: next.length === 1 && !prev.partyKey ? [{ ...next[0]!, amount: lm !== 0n ? formatMinorDecimal(lm) : '' }] : next }; })}>删除</button>
                     </div>
                   ))}
                 </div>
@@ -622,18 +622,35 @@ export function FinanceBookkeepingPage(props: {
                 </div>
               ))}
               <div className="fin-grid-main">
-                <div className="fin-field">
-                  <div className="fin-field-head"><label>收款账户<span className="fin-req">*</span></label></div>
-                  <FinanceSearchSelect options={editorAccountOptions} value={editor.settlements[0]?.paymentAccountId ?? ''} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map((s, i) => i === 0 ? { ...s, paymentAccountId: v } : s) })} placeholder="搜索账户名称或尾号…" showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel="收款账户" />
-                </div>
+                {editor.settlements.length <= 1 && (
+                  <div className="fin-field">
+                    <div className="fin-field-head"><label>收款账户<span className="fin-req">*</span></label></div>
+                    <FinanceSearchSelect options={editorAccountOptions} value={editor.settlements[0]?.paymentAccountId ?? ''} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map((s, i) => i === 0 ? { ...s, paymentAccountId: v } : s) })} placeholder="搜索账户名称或尾号…" showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel="收款账户" />
+                  </div>
+                )}
                 <div className="fin-field">
                   <div className="fin-field-head"><label>单据日期<span className="fin-req">*</span></label></div>
                   <FinanceDateInput label="单据日期" required size="lg" variant="white" disabled={editorLocked} value={editor.businessDate} onChange={v => setEditor({ ...editor, businessDate: v })} width="100%" />
                 </div>
               </div>
+              {editor.settlements.length > 1 && (
+                <div className="fin-field">
+                  <div className="fin-field-head"><label>多账户收款明细</label><span className="fin-muted" style={{ fontSize: 12 }}>合计 ¥{formatMoney(formatMinorDecimal(settleMinor))}</span></div>
+                  {editor.settlements.map((s, idx) => (
+                    <div key={s.key} className="fin-sub-line">
+                      <FinanceSearchSelect options={editorAccountOptions} value={s.paymentAccountId} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: v } : x) })} placeholder={`收款账户 ${idx + 1}`} showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel={`收款账户 ${idx + 1}`} />
+                      <FinanceAmountInput value={s.amount} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, amount: v } : x) })} disabled={editorLocked} ariaLabel={`收款金额 ${idx + 1}`} />
+                      <button type="button" className="fin-link-btn danger" disabled={editorLocked} onClick={() => setEditor(prev => { if (!prev) return prev; const next = prev.settlements.filter(x => x.key !== s.key); const lm = sumMinorDrafts(prev.lines); return { ...prev, settlements: next.length === 1 ? [{ ...next[0]!, amount: lm !== 0n ? formatMinorDecimal(lm) : '' }] : next }; })}>删除</button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <label className="fin-check-label compact"><input type="checkbox" checked={editor.excludeFromProfit} disabled={editorLocked} onChange={e => setEditor({ ...editor, excludeFromProfit: e.target.checked })} />不计入经营利润（如贷款本金 / 存单）</label>
               <div className="fin-field"><div className="fin-field-head"><label>备注说明</label></div><input className="fin-input is-lg" value={editor.note} disabled={editorLocked} onChange={e => setEditor({ ...editor, note: e.target.value })} placeholder="选填，如 季度存款利息、场地租金" /></div>
-              <div><button type="button" className="fin-link-btn" disabled={editorLocked} onClick={() => setEditor({ ...editor, lines: [...editor.lines, { key: nextKey(), categoryId: catList[0]?.id ?? '', amount: '', purpose: '' }] })}>+ 添加收入明细</button></div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                <button type="button" className="fin-link-btn" disabled={editorLocked} onClick={() => setEditor({ ...editor, lines: [...editor.lines, { key: nextKey(), categoryId: catList[0]?.id ?? '', amount: '', purpose: '' }] })}>+ 添加收入明细</button>
+                <button type="button" className="fin-link-btn" disabled={editorLocked} onClick={() => setEditor({ ...editor, settlements: [...editor.settlements, { key: nextKey(), paymentAccountId: '', amount: '' }] })}>+ 添加收款账户</button>
+              </div>
             </>
           )}
 

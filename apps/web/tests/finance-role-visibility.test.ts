@@ -40,7 +40,9 @@ test("finance UI guards: unified controls, retry lock hygiene, role-gated purcha
 
   assert.ok(featureSrc.includes("canViewPurchase: hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE')"), "feature.tsx must derive canViewPurchase from multi-role ADMIN/WAREHOUSE capability");
   assert.ok(reportSrc.includes("canViewPurchase && canOpen && entry.sourceKind === 'PURCHASE'"), "PURCHASE drill-down link must be gated by canViewPurchase");
-  assert.ok(reportSrc.includes("{canViewPurchase && (") && reportSrc.includes("补录进价"), "Missing-cost product edit link must be gated by canViewPurchase");
+  assert.ok(reportSrc.includes("{canViewPurchase && (") && reportSrc.includes("products/edit/${encodeURIComponent(item.productId!)}"), "Missing-cost product edit link must route to products/edit/<id> gated by canViewPurchase");
+  assert.ok(docSrc.includes("多账户收款明细") && docSrc.includes("+ 添加收款账户"), "OTHER_INCOME editor must support editing and adding multiple settlement accounts");
+  assert.ok(!reportSrc.includes("docKind: 'PARTY_ADJUST', status: 'ALL'"), "Debt list and export must filter status: 'APPROVED' only");
   assert.ok(!pickerSrc.includes("FinanceAccountPair"), "Legacy split FinanceAccountPair must remain removed");
   assert.ok(cssSrc.includes("position: sticky;") && cssSrc.includes("top: 0;"), "Finance workbench table headers must remain sticky");
 

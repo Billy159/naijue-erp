@@ -173,7 +173,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
                       <td className="fin-num">{item.quantity}</td>
                       <td className="fin-num">{formatYuanExact(item.dealPrice)}</td>
                       {canViewPurchase && (
-                        <td className="fin-center">{item.productId ? <button type="button" className="fin-link-btn" onClick={() => onNavigate(`products/${encodeURIComponent(item.productId!)}`)}>补录进价</button> : <span className="fin-muted">—</span>}</td>
+                        <td className="fin-center">{item.productId ? <button type="button" className="fin-link-btn" onClick={() => onNavigate(`products/edit/${encodeURIComponent(item.productId!)}`)}>补录进价</button> : <span className="fin-muted">—</span>}</td>
                       )}
                     </tr>
                   ))}
@@ -271,7 +271,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     try {
       let pk: FinancePartyKind | null = null, pid: string | null = null;
       if (debtApplied.partyKey.includes(':')) { const parts = debtApplied.partyKey.split(':'); pk = parts[0] as FinancePartyKind; pid = parts[1] ?? null; }
-      const res = await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'ALL', adjustSign: debtSignFilter, partyKind: pk, partyId: pid, dateFrom: debtApplied.dateFrom || null, dateTo: debtApplied.dateTo || null, search: debtApplied.search, page: debtPage, pageSize: debtPageSize });
+      const res = await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'APPROVED', adjustSign: debtSignFilter, partyKind: pk, partyId: pid, dateFrom: debtApplied.dateFrom || null, dateTo: debtApplied.dateTo || null, search: debtApplied.search, page: debtPage, pageSize: debtPageSize });
       if (reqSeq !== debtListReqSeqRef.current) return;
       setDebtPageData(res);
     } catch (err) { if (reqSeq === debtListReqSeqRef.current) handleErr(err); } finally { if (reqSeq === debtListReqSeqRef.current) setDebtListLoading(false); }
@@ -403,7 +403,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     try {
       let pk: FinancePartyKind | null = null, pid: string | null = null;
       if (debtApplied.partyKey.includes(':')) { const parts = debtApplied.partyKey.split(':'); pk = parts[0] as FinancePartyKind; pid = parts[1] ?? null; }
-      const res = await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'ALL', adjustSign: debtSignFilter, partyKind: pk, partyId: pid, dateFrom: debtApplied.dateFrom || null, dateTo: debtApplied.dateTo || null, search: debtApplied.search, page: 1, pageSize: 0 });
+      const res = await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'APPROVED', adjustSign: debtSignFilter, partyKind: pk, partyId: pid, dateFrom: debtApplied.dateFrom || null, dateTo: debtApplied.dateTo || null, search: debtApplied.search, page: 1, pageSize: 0 });
       const rows: string[][] = [['业务日期', '单据编号', '类型', '往来单位', '欠款方向', '登记金额（-我欠/+对方欠）', '备注说明'], ...res.items.map(d => { const isPay = isDebtPayableDirection(d.adjustDirection); return [d.businessDate, d.number, d.partyKind ? PARTY_KIND_LABELS[d.partyKind] : '', d.partyName ?? '', isPay ? '我欠对方 (-)' : '对方欠我 (+)', isPay ? `-${d.totalAmount}` : d.totalAmount, d.note ?? '']; })];
       await downloadFinanceWorkbook(createWorkbook, rows, '欠账记录', `欠账记录_${todayIso()}.xlsx`);
     } catch (err) { handleErr(err); }
