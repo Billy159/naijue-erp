@@ -252,6 +252,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     await this.#flushPendingLogFinalizations();
     const input = rawInput as Partial<PushWecomPerformanceInput>, period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now()), triggerKind = input.triggerKind === "TEST" ? "TEST" : "MANUAL";
     const { report, snapshotAt } = await this.#snapshot(undefined, async query => { const snapAt = await this.#assertBusinessReadyAndSnapshotAt(query); await assertPerformanceActor(query, actor, true); const cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); const computed = await this.#computeReportWithSnapshot(query, period, undefined, true); return { report: computed.report, snapshotAt: snapAt }; });
+    this.#staleSendingCleaned = false;
     const { logId, webhookUrl } = await runTx(this.#pool, async query => {
       const cfg = await this.#readRawWecomConfig(query, true);
       const verified = await assertPerformanceActor(query, actor, true, true);
@@ -279,6 +280,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     catch (err) { if (err instanceof DomainError && err.code === "PERFORMANCE_UNAVAILABLE") return false; throw err; }
     const actualHhmm = this.#beijingHhmm(computed.snapshotAt);
     const markdown = buildWecomMarkdownMessage(computed.report, { appOrigin: this.#appOrigin, cutoffNote: `定时推送 · 截至 ${actualHhmm} 已审核数据` });
+    this.#staleSendingCleaned = false;
     const claim = await runTx(this.#pool, async query => {
       const cfg = await this.#readRawWecomConfig(query, true);
       const stillEnabled = period.mode === "DAY" ? cfg.dailyEnabled : period.mode === "WEEK" ? cfg.weeklyEnabled : cfg.monthlyEnabled;

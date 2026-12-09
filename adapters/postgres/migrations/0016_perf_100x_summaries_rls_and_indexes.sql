@@ -220,15 +220,46 @@ END;
 $$;
 ALTER FUNCTION naijue_erp.recompute_party_balance_summary(text, uuid) OWNER TO erp35_owner_20261110_r3;
 
+CREATE OR REPLACE FUNCTION naijue_erp.recompute_party_balance_pair(
+  p_kind1 text,
+  p_id1 uuid,
+  p_kind2 text,
+  p_id2 uuid
+) RETURNS void
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
+AS $$
+BEGIN
+  IF p_id1 IS NULL OR p_kind1 IS NULL THEN
+    PERFORM naijue_erp.recompute_party_balance_summary(p_kind2, p_id2);
+    RETURN;
+  END IF;
+  IF p_id2 IS NULL OR p_kind2 IS NULL OR (p_kind1 = p_kind2 AND p_id1 = p_id2) THEN
+    PERFORM naijue_erp.recompute_party_balance_summary(p_kind1, p_id1);
+    RETURN;
+  END IF;
+  IF (p_kind1 < p_kind2) OR (p_kind1 = p_kind2 AND p_id1::text <= p_id2::text) THEN
+    PERFORM naijue_erp.recompute_party_balance_summary(p_kind1, p_id1);
+    PERFORM naijue_erp.recompute_party_balance_summary(p_kind2, p_id2);
+  ELSE
+    PERFORM naijue_erp.recompute_party_balance_summary(p_kind2, p_id2);
+    PERFORM naijue_erp.recompute_party_balance_summary(p_kind1, p_id1);
+  END IF;
+END;
+$$;
+ALTER FUNCTION naijue_erp.recompute_party_balance_pair(text, uuid, text, uuid) OWNER TO erp35_owner_20261110_r3;
+
 CREATE OR REPLACE FUNCTION naijue_erp.trg_sync_party_balance_opening() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'
 AS $$
 BEGIN
-  IF TG_OP IN ('DELETE', 'UPDATE') THEN
+  IF TG_OP = 'DELETE' THEN
     PERFORM naijue_erp.recompute_party_balance_summary(OLD.party_kind, OLD.party_id);
-  END IF;
-  IF TG_OP = 'INSERT' OR (TG_OP = 'UPDATE' AND (OLD.party_kind IS DISTINCT FROM NEW.party_kind OR OLD.party_id IS DISTINCT FROM NEW.party_id)) THEN
+  ELSIF TG_OP = 'INSERT' THEN
     PERFORM naijue_erp.recompute_party_balance_summary(NEW.party_kind, NEW.party_id);
+  ELSE
+    PERFORM naijue_erp.recompute_party_balance_pair(OLD.party_kind, OLD.party_id, NEW.party_kind, NEW.party_id);
   END IF;
   RETURN NULL;
 END;
@@ -244,10 +275,7 @@ BEGIN
   ELSIF TG_OP = 'INSERT' THEN
     PERFORM naijue_erp.recompute_party_balance_summary('SUPPLIER', NEW.supplier_id);
   ELSE
-    PERFORM naijue_erp.recompute_party_balance_summary('SUPPLIER', OLD.supplier_id);
-    IF NEW.supplier_id IS DISTINCT FROM OLD.supplier_id THEN
-      PERFORM naijue_erp.recompute_party_balance_summary('SUPPLIER', NEW.supplier_id);
-    END IF;
+    PERFORM naijue_erp.recompute_party_balance_pair('SUPPLIER', OLD.supplier_id, 'SUPPLIER', NEW.supplier_id);
   END IF;
   RETURN NULL;
 END;
@@ -268,10 +296,7 @@ BEGIN
     END IF;
   ELSE
     IF OLD.status = 'APPROVED' OR NEW.status = 'APPROVED' THEN
-      PERFORM naijue_erp.recompute_party_balance_summary('CUSTOMER', OLD.customer_id);
-      IF NEW.customer_id IS DISTINCT FROM OLD.customer_id THEN
-        PERFORM naijue_erp.recompute_party_balance_summary('CUSTOMER', NEW.customer_id);
-      END IF;
+      PERFORM naijue_erp.recompute_party_balance_pair('CUSTOMER', OLD.customer_id, 'CUSTOMER', NEW.customer_id);
     END IF;
   END IF;
   RETURN NULL;
@@ -352,11 +377,12 @@ BEGIN
       PERFORM naijue_erp.recompute_party_balance_summary(NEW.party_kind, NEW.party_id);
     END IF;
   ELSE
-    IF OLD.status = 'APPROVED' AND OLD.party_kind IS NOT NULL AND OLD.party_id IS NOT NULL THEN
+    IF (OLD.status = 'APPROVED' AND OLD.party_kind IS NOT NULL AND OLD.party_id IS NOT NULL)
+      AND (NEW.status = 'APPROVED' AND NEW.party_kind IS NOT NULL AND NEW.party_id IS NOT NULL) THEN
+      PERFORM naijue_erp.recompute_party_balance_pair(OLD.party_kind, OLD.party_id, NEW.party_kind, NEW.party_id);
+    ELSIF OLD.status = 'APPROVED' AND OLD.party_kind IS NOT NULL AND OLD.party_id IS NOT NULL THEN
       PERFORM naijue_erp.recompute_party_balance_summary(OLD.party_kind, OLD.party_id);
-    END IF;
-    IF NEW.status = 'APPROVED' AND NEW.party_kind IS NOT NULL AND NEW.party_id IS NOT NULL
-      AND (OLD.status IS DISTINCT FROM 'APPROVED' OR NEW.party_kind IS DISTINCT FROM OLD.party_kind OR NEW.party_id IS DISTINCT FROM OLD.party_id) THEN
+    ELSIF NEW.status = 'APPROVED' AND NEW.party_kind IS NOT NULL AND NEW.party_id IS NOT NULL THEN
       PERFORM naijue_erp.recompute_party_balance_summary(NEW.party_kind, NEW.party_id);
     END IF;
   END IF;
@@ -702,11 +728,16 @@ BEGIN
   ELSE
     IF OLD.status = 'APPROVED' OR NEW.status = 'APPROVED' THEN
       FOR v_pid IN
-        SELECT DISTINCT ls.product_id FROM naijue_erp.sales_line l JOIN naijue_erp.sku ls ON ls.id = l.sku_id WHERE l.sales_id = NEW.id
+        SELECT DISTINCT ls.product_id FROM naijue_erp.sales_line l JOIN naijue_erp.sku ls ON ls.id = l.sku_id WHERE l.sales_id = NEW.id ORDER BY ls.product_id
       LOOP
-        PERFORM naijue_erp.recompute_customer_product_last_deal(OLD.customer_id, v_pid);
-        IF NEW.customer_id IS DISTINCT FROM OLD.customer_id THEN
+        IF NEW.customer_id IS NOT DISTINCT FROM OLD.customer_id THEN
+          PERFORM naijue_erp.recompute_customer_product_last_deal(OLD.customer_id, v_pid);
+        ELSIF OLD.customer_id::text <= NEW.customer_id::text THEN
+          PERFORM naijue_erp.recompute_customer_product_last_deal(OLD.customer_id, v_pid);
           PERFORM naijue_erp.recompute_customer_product_last_deal(NEW.customer_id, v_pid);
+        ELSE
+          PERFORM naijue_erp.recompute_customer_product_last_deal(NEW.customer_id, v_pid);
+          PERFORM naijue_erp.recompute_customer_product_last_deal(OLD.customer_id, v_pid);
         END IF;
       END LOOP;
     END IF;
