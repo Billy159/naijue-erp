@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import path from "node:path";
 
 export function worktreeTscCacheDir(rootDir: string): string {
@@ -80,6 +80,15 @@ export function ensureWorktreeNodeModules(
     );
   }
 
-  symlinkSync(sharedModules, localModules, "dir");
-  return { status: "linked", nodeModulesPath: localModules, targetPath: sharedModules };
+  try {
+    symlinkSync(sharedModules, localModules, "dir");
+    return { status: "linked", nodeModulesPath: localModules, targetPath: sharedModules };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "EEXIST" && existsSync(localModules)) {
+      if (realpathSync(localModules) === realpathSync(sharedModules)) {
+        return { status: "present", nodeModulesPath: localModules, targetPath: sharedModules };
+      }
+    }
+    throw err;
+  }
 }
