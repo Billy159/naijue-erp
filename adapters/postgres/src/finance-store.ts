@@ -219,11 +219,13 @@ async function insertNewFinanceDocument(
       }
       await query("ROLLBACK TO SAVEPOINT finance_doc_insert_num");
       await query("RELEASE SAVEPOINT finance_doc_insert_num");
+      await query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["naijue:finance:doc-number-seq"]);
       await query(
         `SELECT setval(
           'naijue_erp.finance_document_number_seq',
           GREATEST(
             $1::bigint,
+            (SELECT last_value FROM naijue_erp.finance_document_number_seq),
             COALESCE((
               SELECT MAX(substring(number FROM '([0-9]+)$')::bigint)
                 FROM naijue_erp.finance_document

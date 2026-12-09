@@ -682,5 +682,6 @@ test("PostgresFinanceStore: recovers automatically when finance_document_number_
   assert.equal(insertAttempts, 2, "Must retry insert after advancing sequence past historical collision");
   assert.equal(res.number, "ZZ-2026-12-0243", "Recovered transfer must use sequence number after max historical tail");
   assert.ok(executedSqls.some(s => s.includes("ROLLBACK TO SAVEPOINT finance_doc_insert_num")), "Must rollback savepoint before advancing sequence");
-  assert.ok(executedSqls.some(s => s.includes("SELECT setval(")), "Must advance finance_document_number_seq on collision");
+  assert.ok(executedSqls.some(s => s.includes("pg_advisory_xact_lock") && s.includes("hashtextextended")), "Must serialize sequence recovery with advisory lock");
+  assert.ok(executedSqls.some(s => s.includes("SELECT setval(") && s.includes("SELECT last_value FROM naijue_erp.finance_document_number_seq")), "Must never rewind finance_document_number_seq below current last_value");
 });

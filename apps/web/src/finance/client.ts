@@ -47,8 +47,7 @@ export class FinanceHttpError extends Error {
 export function isDefiniteFinanceWriteFailure(err: unknown): boolean {
   if (!(err instanceof FinanceHttpError)) return false;
   if (err.code === 'IDEMPOTENCY_CONFLICT') return false;
-  if (['invalid', 'conflict', 'not-found', 'unauthenticated', 'forbidden'].includes(err.kind)) return true;
-  return err.kind === 'server' && err.status === 500 && err.code === 'INTERNAL_ERROR';
+  return ['invalid', 'conflict', 'not-found', 'unauthenticated', 'forbidden'].includes(err.kind);
 }
 
 export const DOC_KIND_LABELS: Readonly<Record<FinanceDocKind, string>> = Object.freeze({

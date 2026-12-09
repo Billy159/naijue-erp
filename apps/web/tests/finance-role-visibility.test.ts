@@ -77,11 +77,11 @@ test("finance UI guards: retry lock hygiene, role-gated purchase links, confirme
   assert.ok(reportSrc.includes("isDefiniteFinanceWriteFailure(err)"), "finance-reports-page must classify definite write failures");
 });
 
-test("isDefiniteFinanceWriteFailure: 500 INTERNAL_ERROR & 4xx reject without locking, while network/502/503/504/IDEMPOTENCY_CONFLICT stay uncertain", () => {
-  assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("server", "INTERNAL_ERROR", "财务请求处理失败，请稍后重试", 500)), true);
+test("isDefiniteFinanceWriteFailure: 4xx client rejections settle immediately, while 500/502/503/504/network/IDEMPOTENCY_CONFLICT keep idempotency key for safe retry", () => {
   assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("invalid", "INVALID_FINANCE_INPUT", "bad input", 400)), true);
   assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("conflict", "VERSION_CONFLICT", "stale", 409)), true);
   assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("forbidden", "FORBIDDEN", "denied", 403)), true);
+  assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("server", "INTERNAL_ERROR", "财务请求处理失败，请稍后重试", 500)), false);
   assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("conflict", "IDEMPOTENCY_CONFLICT", "conflict", 409)), false);
   assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("network", "NETWORK_ERROR", "offline", null)), false);
   assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("server", "HTTP_502", "bad gateway", 502)), false);
