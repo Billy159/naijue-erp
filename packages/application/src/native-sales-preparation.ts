@@ -77,14 +77,7 @@ export function createNativeManualSalesBusinessRules(): SalesBusinessRules {
 }
 
 const manualSalesRules = createNativeManualSalesBusinessRules();
-const baseSalesRules = createNativeTransactionSalesBusinessRules();
-export const ordinarySalesRules = Object.freeze<SalesBusinessRules>({
-  ...manualSalesRules,
-  async assertReferencesAndEconomics(...args) {
-    await baseSalesRules.assertReferencesAndEconomics(...args);
-    await manualSalesRules.assertReferencesAndEconomics(...args);
-  }
-});
+export const ordinarySalesRules: SalesBusinessRules = manualSalesRules;
 
 async function assertPreparedDraft(dependencies: SalesDependencies, ...args: Parameters<SalesBusinessRules["assertDraftChange"]>) {
   await manualSalesRules.assertDraftChange(...args);

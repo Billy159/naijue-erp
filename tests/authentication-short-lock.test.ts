@@ -26,6 +26,8 @@ class Store implements AuthenticationStore {
     private serial = Promise.resolve();
     async readLoginSnapshot(name: string) { if (this.readError)
         throw this.readError; return name === this.account.loginName ? structuredClone({ accountId: this.account.accountId, loginName: this.account.loginName, passwordHash: this.account.passwordHash, authVersion: this.account.authVersion }) : undefined; }
+    async readSessionSnapshot(hash: string) { if (this.readError)
+        throw this.readError; const session = this.sessions.get(hash); if (!session) return undefined; const { passwordHash: _pw, ...identity } = this.account; return structuredClone({ account: identity, session }); }
     async readPasswordChangeSnapshot(hash: string) { if (this.readError)
         throw this.readError; const session = this.sessions.get(hash); return session ? structuredClone({ account: this.account, session }) : undefined; }
     async transaction<T>(work: (tx: AuthenticationTransaction) => Promise<T>): Promise<T> {

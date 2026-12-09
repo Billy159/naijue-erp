@@ -76,6 +76,7 @@ test("authentication service resolves multi-role principal and requires hall if 
       async readLoginSnapshot() {
         return { accountId: accountId as never, loginName: "15858189905", passwordHash: "h", authVersion: 1 };
       },
+      async readSessionSnapshot() { return undefined; },
       async readPasswordChangeSnapshot() { return undefined; },
       async transaction(work) {
         return work({

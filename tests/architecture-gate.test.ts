@@ -669,3 +669,39 @@ test("architecture gate: batch-checkbox document list tables keep shifted nth-ch
     assert.ok(css.includes(`table.tc-has-batch-check th:nth-child(${cols})`), `${rel} must define shifted table.tc-has-batch-check widths through column ${cols}`);
   }
 });
+
+test("architecture gate: postgres migration prefixes stay uniquely numbered beyond frozen historical duplicates", () => {
+  const migrationsDir = path.join(REPO_ROOT, "adapters/postgres/migrations");
+  const files = fs.readdirSync(migrationsDir).sort();
+  const frozenLegacyDuplicates: Readonly<Record<string, readonly string[]>> = {
+    "0009": ["0009_replenishment_orders.sql", "0009_sales_credit_and_customer_pricing.sql"],
+    "0010": ["0010_label_printing.sql", "0010_monthly_document_numbers.sql", "0010_sales_ar_balance_and_history_index.sql"],
+  };
+  const byPrefix = new Map<string, string[]>();
+  const invalidNames: string[] = [];
+
+  for (const name of files) {
+    const match = /^(\d{4})_[a-z0-9_]+\.sql$/.exec(name);
+    if (!match) {
+      invalidNames.push(name);
+      continue;
+    }
+    const prefix = match[1]!;
+    const bucket = byPrefix.get(prefix) ?? [];
+    bucket.push(name);
+    byPrefix.set(prefix, bucket);
+  }
+  assert.deepEqual(invalidNames, [], `Migration filenames must match NNNN_snake_case.sql: ${invalidNames.join(", ")}`);
+
+  const duplicateViolations: string[] = [];
+  for (const [prefix, bucket] of byPrefix.entries()) {
+    if (bucket.length <= 1) continue;
+    const allowed = frozenLegacyDuplicates[prefix];
+    if (!allowed || bucket.length !== allowed.length || bucket.some((file, idx) => file !== allowed[idx])) {
+      duplicateViolations.push(
+        `Prefix ${prefix} has multiple migrations (${bucket.join(", ")}); assign each new migration a unique strictly increasing NNNN_ prefix.`,
+      );
+    }
+  }
+  assert.deepEqual(duplicateViolations, [], duplicateViolations.join("\n"));
+});

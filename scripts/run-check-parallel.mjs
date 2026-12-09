@@ -3,10 +3,12 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureWorktreeNodeModules, worktreeTscCacheDir } from './worktree-deps.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+ensureWorktreeNodeModules(ROOT);
 const TSC = path.join(ROOT, 'node_modules/.bin/tsc');
-const CACHE_DIR = path.join(ROOT, 'node_modules/.cache/tsc');
+const CACHE_DIR = worktreeTscCacheDir(ROOT);
 
 const rawArgs = process.argv.slice(2);
 const typecheckOnly = rawArgs.includes('--typecheck-only');

@@ -14,7 +14,7 @@ import { loadNativeTransferSnapshots } from '../adapters/postgres/src/native-tra
 import { fixture, actor as transferActor, ids as transferIds } from './support/synthetic-transfer.ts';
 import { actor, ids, sid, snapshot } from './support/synthetic-fixtures.ts';
 import { SyntheticStore } from './support/synthetic-store.ts';
-import { minorAmount } from '../packages/domain/src/values.ts';
+import { minorAmount, quantity, version } from '../packages/domain/src/values.ts';
 import Fastify from 'fastify';
 import { createSalesHttpPlugin } from '../apps/api/src/sales-http.ts';
 import { createTransferHttpPlugin } from '../apps/api/src/transfer-http.ts';
@@ -250,4 +250,91 @@ test('ordinary composed SAVE runs one native validation at preparation and one a
       assert.deepEqual(store.snapshot(), before);
     }
   }
+});
+
+test('ordinarySalesRules and ordinaryTransferReferences execute APPROVE validation once without duplicate wrapper pass', async t => {
+  const sales = t02PricingFixture(), transfer = fixture();
+  sales.store.seedBalance({ warehouseId: ids.warehouse, skuId: ids.sku, quantity: quantity('10'), version: version(1), lastOperationId: sid('operation', 1), updatedAt: '2026-10-20T00:00:00Z' });
+  let salesFacts = 0, transferSkus = 0;
+  const origin = 'https://synthetic.invalid', headers = { origin, cookie: '__Host-naijue_session=' + 'A'.repeat(43) };
+  const app = Fastify();
+  t.after(() => app.close());
+  const authConfig = {
+    trustedOrigin: origin,
+    service: {
+      async resolve() {
+        return { accountId: ids.account, staffId: sid('staff', 16), loginName: 'SYNTHETIC', role: 'ADMIN' as const, hallId: ids.hall, authVersion: 1 };
+      },
+      async login() { throw Error('unused'); },
+      async logout() {},
+      async changeOwnPassword() {},
+    },
+  };
+  const salesDeps: SalesDependencies = {
+    ...sales.dependencies,
+    authorization: { async assertAllowed() {} },
+    rules: ordinarySalesRules,
+    unitOfWork: {
+      transaction(work) {
+        return sales.dependencies.unitOfWork.transaction(tx => work({
+          ...tx,
+          async getCurrentSalesReferenceFacts(...args) {
+            salesFacts++;
+            return tx.getCurrentSalesReferenceFacts!(...args);
+          },
+        }));
+      },
+    },
+  };
+  const transferDeps: TransferDependencies = {
+    ...transfer.dependencies,
+    authorization: { async assertAllowed() {} },
+    references: ordinaryTransferReferences,
+    unitOfWork: {
+      transaction(work) {
+        return transfer.store.transaction(tx => work({
+          ...tx,
+          async resolveDocumentSkus() { return [transferIds.sku]; },
+          async getSkuFact(id) {
+            transferSkus++;
+            return tx.getSkuFact(id);
+          },
+          async getCurrentTransferSnapshots() {
+            return new Map([[transferIds.sku, snapshot]]);
+          },
+        }));
+      },
+    },
+  };
+  await app.register(createSalesHttpPlugin({ authenticate: createSalesSessionAuthenticator(authConfig), dependencies: salesDeps }));
+  await app.register(createTransferHttpPlugin({ authenticate: createTransferSessionAuthenticator(authConfig), dependencies: transferDeps }));
+
+  const savedSale = await app.inject({ method: 'POST', url: '/sales/commands', headers, payload: { ...t02Body(), requestKey: 'save-sale-1' } });
+  assert.equal(savedSale.statusCode, 200, savedSale.body);
+  salesFacts = 0;
+  const approvedSale = await app.inject({
+    method: 'POST',
+    url: '/sales/commands',
+    headers,
+    payload: { action: 'APPROVE', requestKey: 'approve-sale-1', salesId: savedSale.json().salesId, expectedVersion: 1 },
+  });
+  assert.equal(approvedSale.statusCode, 200, approvedSale.body);
+  assert.equal(salesFacts, 1, 'ordinarySalesRules.assertReferencesAndEconomics must query facts once on APPROVE');
+
+  const savedTransfer = await app.inject({
+    method: 'POST',
+    url: '/transfers/commands',
+    headers,
+    payload: { action: 'SAVE', requestKey: 'save-tr-1', expectedVersion: null, proposal: transferProposal() },
+  });
+  assert.equal(savedTransfer.statusCode, 200, savedTransfer.body);
+  transferSkus = 0;
+  const approvedTransfer = await app.inject({
+    method: 'POST',
+    url: '/transfers/commands',
+    headers,
+    payload: { action: 'APPROVE', requestKey: 'approve-tr-1', transferId: savedTransfer.json().transferId, expectedVersion: 1 },
+  });
+  assert.equal(approvedTransfer.statusCode, 200, approvedTransfer.body);
+  assert.equal(transferSkus, 1, 'ordinaryTransferReferences.assertValid must check SKU facts once on APPROVE');
 });

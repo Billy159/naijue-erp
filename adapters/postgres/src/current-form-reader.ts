@@ -316,20 +316,22 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
             baseColumns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, r.price_tier, r.credit_limit::text AS credit_limit`;
           }
           const canReadFullCustomerBalance = grant.kind === "all" && hasAnyStaffRole({ role: identity.role, roles }, "ADMIN", "FINANCE", "WAREHOUSE");
-          let balanceScope = "TRUE";
-          if (grant.kind !== "all") { orderValues.push(grant.hallIds); balanceScope = `sh.hall_id = ANY($${values.length + orderValues.length}::uuid[])`; }
-          let balanceNative = "TRUE";
-          if (!canReadFullCustomerBalance && isSalesperson && identity.hallId !== null) {
-            orderValues.push(identity.hallId);
-            const hallParam = values.length + orderValues.length;
-            orderValues.push(identity.accountId);
-            const accountParam = values.length + orderValues.length;
-            balanceNative = `(sh.hall_id = $${hallParam}::uuid OR sh.created_by_account_id = $${accountParam}::uuid)`;
+          let balanceSql: string;
+          if (canReadFullCustomerBalance) {
+            balanceSql = `ROUND(COALESCE((SELECT pbs.net_receivable FROM naijue_erp.party_balance_summary pbs WHERE pbs.party_kind = 'CUSTOMER' AND pbs.party_id = r.id), 0)::numeric, 2)::text AS customer_balance`;
+          } else {
+            let balanceScope = "TRUE";
+            if (grant.kind !== "all") { orderValues.push(grant.hallIds); balanceScope = `sh.hall_id = ANY($${values.length + orderValues.length}::uuid[])`; }
+            let balanceNative = "TRUE";
+            if (isSalesperson && identity.hallId !== null) {
+              orderValues.push(identity.hallId);
+              const hallParam = values.length + orderValues.length;
+              orderValues.push(identity.accountId);
+              const accountParam = values.length + orderValues.length;
+              balanceNative = `(sh.hall_id = $${hallParam}::uuid OR sh.created_by_account_id = $${accountParam}::uuid)`;
+            }
+            balanceSql = `ROUND(COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND ${balanceScope} AND ${balanceNative}), 0)::numeric, 2)::text AS customer_balance`;
           }
-          const financeExtraSql = canReadFullCustomerBalance
-            ? ` + COALESCE((SELECT SUM(op.net_receivable) FROM naijue_erp.finance_opening_party op WHERE op.party_kind = 'CUSTOMER' AND op.party_id = r.id), 0) + COALESCE((SELECT SUM(CASE d.doc_kind WHEN 'PAYMENT' THEN (d.total_amount + d.discount_amount) WHEN 'RECEIPT' THEN -(d.total_amount + d.discount_amount) WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0)) ELSE 0 END) FROM naijue_erp.finance_document d WHERE d.status = 'APPROVED' AND d.party_kind = 'CUSTOMER' AND d.party_id = r.id AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')), 0)`
-            : "";
-          const balanceSql = `ROUND((COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND ${balanceScope} AND ${balanceNative}), 0)${financeExtraSql})::numeric, 2)::text AS customer_balance`;
           const hallDefaultSql = `EXISTS (SELECT 1 FROM naijue_erp.hall hh WHERE hh.default_customer_id = r.id) AS is_hall_default_customer`;
           columns = `${baseColumns}, ${balanceSql}, ${hallDefaultSql}`;
           break;
@@ -470,8 +472,11 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         }
       }
       const tierColSql = customerTier && customerTier !== "retail_price" ? `, p.${customerTier}::text AS tier_price` : "";
+      const lastDealExprSql = historyHallScopeSql === ""
+        ? `(SELECT cpld.deal_price::text || '|' || to_char(cpld.business_date, 'YYYY-MM-DD') FROM naijue_erp.customer_product_last_deal cpld WHERE cpld.customer_id = $2::uuid AND cpld.product_id = p.id)`
+        : `(SELECT l.deal_price::text || '|' || to_char(sh.business_date, 'YYYY-MM-DD') FROM naijue_erp.sales_header sh JOIN naijue_erp.sales_line l ON l.sales_id = sh.id AND l.is_current JOIN naijue_erp.sku ls ON ls.id = l.sku_id WHERE sh.customer_id = $2::uuid AND sh.status = 'APPROVED'${historyHallScopeSql} AND ls.product_id = p.id AND l.is_gift IS NOT TRUE AND l.quantity > 0 AND l.deal_price > 0 ORDER BY sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC LIMIT 1)`;
       const wholesaleColsSql = includeWholesale
-        ? `, p.wholesale5_price::text, p.wholesale6_price::text, p.wholesale7_price::text, p.wholesale8_price::text, p.wholesale9_price::text, p.wholesale10_price::text, (SELECT l.deal_price::text || '|' || to_char(sh.business_date, 'YYYY-MM-DD') FROM naijue_erp.sales_header sh JOIN naijue_erp.sales_line l ON l.sales_id = sh.id AND l.is_current JOIN naijue_erp.sku ls ON ls.id = l.sku_id WHERE sh.customer_id = $2::uuid AND sh.status = 'APPROVED'${historyHallScopeSql} AND ls.product_id = p.id AND l.is_gift IS NOT TRUE AND l.quantity > 0 AND l.deal_price > 0 ORDER BY sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC LIMIT 1) AS last_deal_info`
+        ? `, p.wholesale5_price::text, p.wholesale6_price::text, p.wholesale7_price::text, p.wholesale8_price::text, p.wholesale9_price::text, p.wholesale10_price::text, ${lastDealExprSql} AS last_deal_info`
         : "";
       return this.page(query, parameters, "FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id=p.category_id", `p.enabled AND
         ${this.runtime27Ordinary ? `${PRODUCT_RETAINED27} AND` : ""}

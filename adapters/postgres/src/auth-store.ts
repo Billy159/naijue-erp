@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import type { AuthenticationAccount, AuthenticationSession, AuthenticationLoginSnapshot, AuthenticationPasswordChangeSnapshot, AuthenticationStore, AuthenticationTransaction } from "../../../packages/authentication/src/ports.ts";
+import type { AuthenticationAccount, AuthenticationSession, AuthenticationLoginSnapshot, AuthenticationPasswordChangeSnapshot, AuthenticationSessionSnapshot, AuthenticationStore, AuthenticationTransaction } from "../../../packages/authentication/src/ports.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
@@ -61,6 +61,17 @@ export class PostgresAuthenticationStore implements AuthenticationStore {
   }
   readLoginSnapshot(loginName: string): Promise<AuthenticationLoginSnapshot | undefined> {
     return this.snapshot(LOGIN_SNAPSHOT, [loginName], decodeLoginSnapshot);
+  }
+  readSessionSnapshot(tokenHash: string): Promise<AuthenticationSessionSnapshot | undefined> {
+    return this.snapshot(`/* auth:session-snapshot */ SELECT a.id AS account_id,a.staff_id,a.login_name,a.login_enabled,a.auth_version,
+      s.role,s.roles,s.employment_status,s.hall_id,s.name AS staff_name,h.enabled AS hall_enabled,
+      se.token_hash,se.account_id AS session_account_id,se.auth_version AS session_auth_version,
+      ${stamp('se.created_at')} AS created_at,${stamp('se.expires_at')} AS expires_at,${stamp('se.revoked_at')} AS revoked_at
+      FROM naijue_erp.auth_session se JOIN naijue_erp.user_account a ON a.id=se.account_id
+      JOIN naijue_erp.staff s ON s.id=a.staff_id LEFT JOIN naijue_erp.hall h ON h.id=s.hall_id WHERE se.token_hash=$1`, [tokenHash], row => ({
+      account: decodeIdentity({...row, hall_enabled: row.hall_id === null ? null : row.hall_enabled ?? false}),
+      session: decodeSession({...row, account_id: row.session_account_id, auth_version: row.session_auth_version})
+    }));
   }
   readPasswordChangeSnapshot(tokenHash: string): Promise<AuthenticationPasswordChangeSnapshot | undefined> {
     return this.snapshot(`/* auth:password-snapshot */ SELECT a.id AS account_id,a.staff_id,a.login_name,a.password_hash,a.login_enabled,a.auth_version,

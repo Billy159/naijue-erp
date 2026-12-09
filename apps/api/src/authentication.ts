@@ -9,6 +9,7 @@ import { LoginAdmissionRejected } from './login-admission.ts';
 import type { LoginAdmission } from './login-admission.ts';
 import { CapacityAdmissionRejected } from './capacity-admission.ts';
 import { observeRequestStage } from './request-diagnostics.ts';
+import { SESSION_REQUEST_RAW } from './http-plugin-helpers.ts';
 
 const COOKIE = "__Host-naijue_session";
 class RequestRejected extends Error {
@@ -172,6 +173,8 @@ export interface SessionRequestInput {
   readonly url: string;
 }
 
+const perRequestPrincipalCache = new WeakMap<object, Map<string, ReturnType<AuthenticationService["resolve"]>>>();
+
 export async function resolveSessionPrincipal(
   service: Pick<AuthenticationService, "resolve">,
   trustedOrigin: string,
@@ -184,6 +187,24 @@ export async function resolveSessionPrincipal(
     cookieRequest(input.headers, input.method, trustedOrigin);
     const token = cookieToken(input.headers);
     if (!token) return null;
+    const rawReq = (input as { readonly [SESSION_REQUEST_RAW]?: object })[SESSION_REQUEST_RAW];
+    if (rawReq && typeof rawReq === "object") {
+      let byKey = perRequestPrincipalCache.get(rawReq);
+      if (!byKey) {
+        byKey = new Map();
+        perRequestPrincipalCache.set(rawReq, byKey);
+      }
+      const cacheKey = `${trustedOrigin}\0${token}`;
+      let pending = byKey.get(cacheKey);
+      if (!pending) {
+        pending = service.resolve(token).catch(err => {
+          byKey!.delete(cacheKey);
+          throw err;
+        });
+        byKey.set(cacheKey, pending);
+      }
+      return await pending;
+    }
     return await service.resolve(token);
   } catch (error) {
     if (error instanceof RequestRejected) return null;

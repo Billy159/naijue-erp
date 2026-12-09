@@ -208,11 +208,97 @@ interface SourceWarehouseInfo {
   readonly hallId: string | null;
 }
 
+function fastZeroScopeCtes(productFilterSql = "true"): string {
+  return `fast_zero_scope AS MATERIALIZED (
+    SELECT b.id AS batch_id
+    FROM naijue_erp.import_batch b
+    WHERE b.inventory_mode = 'CUTOFF_STOCK_BASELINE'
+      AND b.mapping_version = 'STANDARD_INITIAL_EXPLICIT_KEYS_V1'
+      AND b.status = 'IMPORTED'
+      AND naijue_erp.standard_business_ready()
+      AND EXISTS (
+        SELECT 1 FROM naijue_erp.import_record approved
+        WHERE approved.import_batch_id = b.id
+          AND approved.target_type = 'IMPORT_BATCH'
+          AND approved.target_id = b.id
+          AND approved.status = 'IMPORTED'
+          AND approved.source_entity_type = 'STANDARD_BASELINE_APPROVAL'
+          AND approved.source_key = 'FINAL_BASELINE_SCOPE_V1'
+      )
+    LIMIT 1
+  ),
+  fast_admitted_warehouses AS MATERIALIZED (
+    SELECT w0.id
+    FROM fast_zero_scope fz
+    JOIN naijue_erp.warehouse w0 ON true
+    JOIN naijue_erp.hall h0 ON h0.id = w0.hall_id
+    WHERE EXISTS (
+      SELECT 1 FROM naijue_erp.import_record src
+      WHERE src.import_batch_id = fz.batch_id
+        AND src.status = 'IMPORTED'
+        AND src.target_type = 'WAREHOUSE'
+        AND src.target_id = w0.id
+    ) OR (w0.created_operation_id IS NOT NULL AND naijue_erp.native_creation_operation_valid('WAREHOUSE', w0.id, w0.created_operation_id))
+  ),
+  fast_admitted_skus AS MATERIALIZED (
+    SELECT k0.id
+    FROM fast_zero_scope fz
+    JOIN naijue_erp.sku k0 ON k0.enabled = true
+    JOIN naijue_erp.product p0 ON p0.id = k0.product_id AND p0.deleted_at IS NULL AND (${productFilterSql})
+    JOIN naijue_erp.color c0 ON c0.id = k0.color_id
+    JOIN naijue_erp.fit f0 ON f0.id = k0.fit_id
+    JOIN naijue_erp.size z0 ON z0.id = k0.size_id
+    JOIN naijue_erp.size_group_member m0 ON m0.size_group_id = p0.size_group_id AND m0.size_id = k0.size_id
+    WHERE EXISTS (
+      SELECT 1 FROM naijue_erp.import_record src
+      WHERE src.import_batch_id = fz.batch_id
+        AND src.status = 'IMPORTED'
+        AND src.target_type = 'SKU'
+        AND src.target_id = k0.id
+    ) OR (k0.created_operation_id IS NOT NULL AND naijue_erp.native_creation_operation_valid('SKU', k0.id, k0.created_operation_id))
+  ),
+  fast_explicit_key_records AS MATERIALIZED (
+    SELECT ir.target_id
+    FROM fast_zero_scope fz
+    JOIN naijue_erp.import_record ir
+      ON ir.import_batch_id = fz.batch_id
+     AND ir.target_type = 'INVENTORY_KEY'
+     AND ir.status = 'IMPORTED'
+  )`;
+}
+
+function fastProvenExplicitZeroSql(warehouseExpr: string, skuExpr: string): string {
+  return `(
+    EXISTS (SELECT 1 FROM fast_admitted_warehouses faw WHERE faw.id = ${warehouseExpr})
+    AND EXISTS (SELECT 1 FROM fast_admitted_skus fas WHERE fas.id = ${skuExpr})
+    AND NOT EXISTS (SELECT 1 FROM fast_explicit_key_records fek WHERE fek.target_id = naijue_erp.standard_inventory_key_id(${warehouseExpr}, ${skuExpr}))
+  )`;
+}
+
+function isNotExplicitZeroSql(warehouseExpr: string, skuExpr: string): string {
+  return `(NOT ${fastProvenExplicitZeroSql(warehouseExpr, skuExpr)} AND naijue_erp.standard_inventory_key_proof(${warehouseExpr}, ${skuExpr})->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO')`;
+}
+
+function isExplicitZeroSql(warehouseExpr: string, skuExpr: string): string {
+  return `(${fastProvenExplicitZeroSql(warehouseExpr, skuExpr)} OR naijue_erp.standard_inventory_key_proof(${warehouseExpr}, ${skuExpr})->>'state' = 'EXPLICIT_ZERO')`;
+}
+
 export class PostgresDispatchReferenceStore implements DispatchReferenceStorePort {
   private readonly pool: PgPool;
+  private hasReplenishmentConfigTable: boolean | null = null;
 
   constructor(pool: PgPool) {
     this.pool = pool;
+  }
+
+  private async checkReplenishmentConfigExists(
+    q: (sql: string, params?: unknown[]) => Promise<{ readonly rows: readonly Record<string, unknown>[] }>,
+  ): Promise<boolean> {
+    if (this.hasReplenishmentConfigTable === true) return true;
+    const reg = await q(`SELECT to_regclass('naijue_erp.replenishment_config') IS NOT NULL AS exists`);
+    const exists = Boolean(reg.rows[0]?.exists);
+    if (exists) this.hasReplenishmentConfigTable = true;
+    return exists;
   }
 
   private async query(sql: string, params?: readonly unknown[]): Promise<{ readonly rows: readonly Record<string, unknown>[] }> {
@@ -228,8 +314,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
   private async resolveSourceWarehouse(
     q: (sql: string, params?: unknown[]) => Promise<{ readonly rows: readonly Record<string, unknown>[] }> = (sql, params) => this.query(sql, params),
   ): Promise<SourceWarehouseInfo> {
-    const reg = await q(`SELECT to_regclass('naijue_erp.replenishment_config') IS NOT NULL AS exists`);
-    if (reg.rows[0]?.exists) {
+    if (await this.checkReplenishmentConfigExists(q)) {
       const cfg = await q(
         `SELECT w.id, w.name, w.hall_id, w.enabled
          FROM naijue_erp.replenishment_config c
@@ -294,9 +379,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
   }
 
   async getMeta(): Promise<DispatchReferenceMetaDto> {
-    const src = await this.resolveSourceWarehouse();
-    const [storesRes, catsRes] = await Promise.all([
-      this.query(
+    return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "DispatchReferenceMeta" }, async q => {
+      const src = await this.resolveSourceWarehouse(q);
+      const storesRes = await q(
         `SELECT h.id AS hall_id, h.name AS hall_name,
                 COALESCE(dw.id, (
                   SELECT w.id FROM naijue_erp.warehouse w
@@ -309,31 +394,31 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
            AND ($1::uuid IS NULL OR h.id <> $1::uuid)
          ORDER BY h.name ASC`,
         [src.hallId],
-      ),
-      this.query(
+      );
+      const catsRes = await q(
         `SELECT id AS category_id, name AS category_name
          FROM naijue_erp.product_category
          WHERE deleted_at IS NULL
          ORDER BY display_order ASC, name ASC`,
-      ),
-    ]);
+      );
 
-    const stores: DispatchStoreOption[] = storesRes.rows.map(r => ({
-      hallId: String(r.hall_id),
-      hallName: String(r.hall_name),
-      defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null,
-    }));
-    const categories: DispatchCategoryOption[] = catsRes.rows.map(r => ({
-      categoryId: String(r.category_id),
-      categoryName: String(r.category_name),
-    }));
+      const stores: DispatchStoreOption[] = storesRes.rows.map(r => ({
+        hallId: String(r.hall_id),
+        hallName: String(r.hall_name),
+        defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null,
+      }));
+      const categories: DispatchCategoryOption[] = catsRes.rows.map(r => ({
+        categoryId: String(r.category_id),
+        categoryName: String(r.category_name),
+      }));
 
-    return {
-      sourceWarehouseId: src.warehouseId,
-      sourceWarehouseName: src.warehouseName,
-      stores,
-      categories,
-    };
+      return {
+        sourceWarehouseId: src.warehouseId,
+        sourceWarehouseName: src.warehouseName,
+        stores,
+        categories,
+      };
+    });
   }
 
   async resolveTransferWarehouses(hallId: string): Promise<{ readonly fromWarehouseId: string; readonly toWarehouseId: string; readonly hallName: string } | null> {
@@ -374,8 +459,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     toWarehouseId = toWarehouseId.toLowerCase();
     // 严格按 replenishment_config -> warehouse(ORDER BY id) -> hall 顺序仅加 FOR SHARE 锁：
     // 与仓库维护(warehouse FOR UPDATE -> hall FOR SHARE)同序，与营业厅维护(hall FOR UPDATE -> warehouse FOR SHARE)在 warehouse 上共享兼容，绝不死锁
-    const reg = await client.query(`SELECT to_regclass('naijue_erp.replenishment_config') IS NOT NULL AS exists`);
-    const hasCfgTable = Boolean(reg.rows[0]?.exists);
+    const hasCfgTable = await this.checkReplenishmentConfigExists((sql, params) => client.query(sql, params));
     let cfgSourceId: string | null = null;
     if (hasCfgTable) {
       const cfg = await client.query(
@@ -461,8 +545,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         const missingSkus = skuIds.filter(id => !availBySku.has(id));
         if (missingSkus.length > 0) {
           const proofRes = await client.query(
-            `SELECT s.id AS sku_id,
-                    (naijue_erp.standard_inventory_key_proof($1::uuid, s.id)->>'state' = 'EXPLICIT_ZERO') AS is_zero
+            `WITH ${fastZeroScopeCtes("k0.id = ANY($2::uuid[])")}
+             SELECT s.id AS sku_id,
+                    ${isExplicitZeroSql("$1::uuid", "s.id")} AS is_zero
              FROM naijue_erp.sku s
              WHERE s.id = ANY($2::uuid[])`,
             [fromWarehouseId, missingSkus],
@@ -530,10 +615,11 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const validSkus = [...new Set(skuIds.filter(id => UUID_RE.test(id)))];
     if (!validSkus.length) return {};
     const res = await this.query(
-      `SELECT s.id AS sku_id,
+      `WITH ${fastZeroScopeCtes("k0.id = ANY($2::uuid[])")}
+       SELECT s.id AS sku_id,
               CASE
                 WHEN ib.quantity IS NOT NULL THEN ib.quantity::numeric
-                WHEN naijue_erp.standard_inventory_key_proof($1::uuid, s.id)->>'state' = 'EXPLICIT_ZERO' THEN 0::numeric
+                WHEN ${isExplicitZeroSql("$1::uuid", "s.id")} THEN 0::numeric
                 ELSE NULL
               END AS qty
        FROM naijue_erp.sku s
@@ -567,7 +653,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     }
 
     const aggRes = await q(
-      `WITH retail_halls AS (
+      `WITH ${fastZeroScopeCtes("p0.enabled = true AND ($4::uuid IS NULL OR p0.category_id = $4::uuid)")},
+       retail_halls AS (
          SELECT id, name FROM naijue_erp.hall
          WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
        ),
@@ -664,7 +751,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                     JOIN naijue_erp.warehouse w2 ON w2.hall_id = $6::uuid AND w2.enabled = true
                     LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
                     WHERE s2.product_id = p.id AND s2.enabled = true AND ib2.sku_id IS NULL
-                      AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                      AND ${isNotExplicitZeroSql("w2.id", "s2.id")}
                   ) THEN NULL
                   ELSE COALESCE(ss_one.qty, 0)::numeric
                 END AS store_stock,
@@ -790,43 +877,26 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     // 仅为当前页商品批量补查总仓覆盖完整性及各店排行（避免全量 2000+ 款扫描聚合）
     const pageProductIds = pageRows.map(r => String(r.product_id));
     const whUnknownByPid = new Set<string>();
-    if (pageProductIds.length > 0) {
-      const whCovRes = await q(
-        `SELECT pid AS product_id,
-                (
-                  $2::uuid IS NULL
-                  OR EXISTS (
-                    SELECT 1
-                    FROM naijue_erp.sku s2
-                    LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = $2::uuid AND ib2.sku_id = s2.id
-                    WHERE s2.product_id = pid AND s2.enabled = true AND ib2.sku_id IS NULL
-                      AND naijue_erp.standard_inventory_key_proof($2::uuid, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
-                  )
-                ) AS wh_has_unknown
-         FROM unnest($1::uuid[]) AS pid`,
-        [pageProductIds, src.warehouseId],
-      );
-      for (const r of whCovRes.rows) {
-        if (r.wh_has_unknown) whUnknownByPid.add(String(r.product_id));
-      }
-    }
-
-    const topByProduct = new Map<string, {
-      topSold: DispatchTopStoreDto[];
-      topPrice: DispatchTopStoreDto[];
-      topPress: DispatchTopStoreDto[];
-      hasUnknownStoreStock: boolean;
-    }>();
-
     const unknownStoreByPid = new Set<string>();
     if (pageProductIds.length > 0) {
-      // 对当前页商品独立检查全部启用门店的库存覆盖完整性（全盘与单店模式均适用）
+      // 对当前页商品在单条查询中批量检查总仓与全部启用门店的库存覆盖完整性
       const covRes = await q(
-        `WITH retail_halls AS (
+        `WITH ${fastZeroScopeCtes("p0.id = ANY($2::uuid[])")},
+         retail_halls AS (
            SELECT id FROM naijue_erp.hall
            WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
          )
          SELECT pid AS product_id,
+                (
+                  $3::uuid IS NULL
+                  OR EXISTS (
+                    SELECT 1
+                    FROM naijue_erp.sku s2
+                    LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = $3::uuid AND ib2.sku_id = s2.id
+                    WHERE s2.product_id = pid AND s2.enabled = true AND ib2.sku_id IS NULL
+                      AND ${isNotExplicitZeroSql("$3::uuid", "s2.id")}
+                  )
+                ) AS wh_has_unknown,
                 (
                   EXISTS (
                     SELECT 1 FROM retail_halls rh
@@ -839,20 +909,29 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                     JOIN naijue_erp.sku s2 ON s2.product_id = pid AND s2.enabled = true
                     LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
                     WHERE ib2.sku_id IS NULL
-                      AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                      AND ${isNotExplicitZeroSql("w2.id", "s2.id")}
                   )
                 ) AS has_unknown
          FROM unnest($2::uuid[]) AS pid`,
-        [src.hallId, pageProductIds],
+        [src.hallId, pageProductIds, src.warehouseId],
       );
       for (const r of covRes.rows) {
+        if (r.wh_has_unknown) whUnknownByPid.add(String(r.product_id));
         if (r.has_unknown) unknownStoreByPid.add(String(r.product_id));
       }
     }
 
+    const topByProduct = new Map<string, {
+      topSold: DispatchTopStoreDto[];
+      topPrice: DispatchTopStoreDto[];
+      topPress: DispatchTopStoreDto[];
+      hasUnknownStoreStock: boolean;
+    }>();
+
     if (!targetHallId && pageProductIds.length > 0) {
       const detailRes = await q(
-        `WITH retail_halls AS (
+        `WITH ${fastZeroScopeCtes("p0.id = ANY($2::uuid[])")},
+         retail_halls AS (
            SELECT id, name FROM naijue_erp.hall
            WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
          ),
@@ -897,7 +976,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                     JOIN naijue_erp.warehouse w2 ON w2.hall_id = rh.id AND w2.enabled = true
                     LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
                     WHERE s2.product_id = pr.product_id AND s2.enabled = true AND ib2.sku_id IS NULL
-                      AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                      AND ${isNotExplicitZeroSql("w2.id", "s2.id")}
                   ) THEN NULL
                   ELSE COALESCE(ss.qty, 0)::numeric
                 END AS stock,
@@ -1049,7 +1128,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "DispatchProductHalls" }, async (q) => {
     const src = await this.resolveSourceWarehouse(q);
     const pRes = await q(
-      `SELECT p.id, p.product_code, p.name, pc.name AS category_name, p.purchase_price,
+      `WITH ${fastZeroScopeCtes("p0.id = $1::uuid")}
+       SELECT p.id, p.product_code, p.name, pc.name AS category_name, p.purchase_price,
               COALESCE((
                 SELECT SUM(ib.quantity)::numeric
                 FROM naijue_erp.inventory_balance ib
@@ -1078,7 +1158,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                   FROM naijue_erp.sku s2
                   LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = $2::uuid AND ib2.sku_id = s2.id
                   WHERE s2.product_id = p.id AND s2.enabled = true AND ib2.sku_id IS NULL
-                    AND naijue_erp.standard_inventory_key_proof($2::uuid, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                    AND ${isNotExplicitZeroSql("$2::uuid", "s2.id")}
                 )
               ) AS wh_has_unknown,
               (
@@ -1095,7 +1175,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                   LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
                   WHERE rh2.enabled = true AND ($3::uuid IS NULL OR rh2.id <> $3::uuid)
                     AND ib2.sku_id IS NULL
-                    AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                    AND ${isNotExplicitZeroSql("w2.id", "s2.id")}
                 )
               ) AS any_retail_unknown
        FROM naijue_erp.product p
@@ -1107,7 +1187,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     if (!p) return null;
 
     const hRes = await q(
-      `WITH retail_halls AS (
+      `WITH ${fastZeroScopeCtes("p0.id = $2::uuid")},
+       retail_halls AS (
          SELECT h.id, h.name,
                 COALESCE(dw.id, (
                   SELECT w.id FROM naijue_erp.warehouse w
@@ -1154,7 +1235,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                   JOIN naijue_erp.warehouse w2 ON w2.hall_id = rh.id AND w2.enabled = true
                   LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
                   WHERE s2.product_id = $2::uuid AND s2.enabled = true AND ib2.sku_id IS NULL
-                    AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                    AND ${isNotExplicitZeroSql("w2.id", "s2.id")}
                 ) THEN NULL
                 ELSE COALESCE(ss.qty, 0)::numeric
               END AS stock,
@@ -1176,7 +1257,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                   JOIN naijue_erp.sku s2 ON s2.product_id = $2::uuid AND s2.enabled = true
                   LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
                   WHERE ib2.sku_id IS NULL
-                    AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                    AND ${isNotExplicitZeroSql("w2.id", "s2.id")}
                 )
               ) AS any_retail_unknown
        FROM retail_halls rh
@@ -1321,13 +1402,14 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     }
 
     const res = await this.query(
-      `WITH target_wh AS (
+      `WITH ${fastZeroScopeCtes("p0.id = ANY($1::uuid[])")},
+       target_wh AS (
          SELECT id FROM naijue_erp.warehouse WHERE enabled = true AND hall_id = $3::uuid
        ),
        st_sku_stock AS (
          SELECT s.id AS sku_id,
                 COUNT(tw.id)::int AS wh_count,
-                BOOL_OR(ib.quantity IS NULL AND naijue_erp.standard_inventory_key_proof(tw.id, s.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO') AS has_unknown,
+                BOOL_OR(ib.quantity IS NULL AND ${isNotExplicitZeroSql("tw.id", "s.id")}) AS has_unknown,
                 COALESCE(SUM(ib.quantity), 0)::numeric AS qty
          FROM naijue_erp.sku s
          LEFT JOIN target_wh tw ON true
@@ -1341,7 +1423,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
               COALESCE(sgm.display_order, 999)::int AS display_order,
               CASE
                 WHEN ib_wh.quantity IS NOT NULL THEN ib_wh.quantity::numeric
-                WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid, s.id)->>'state' = 'EXPLICIT_ZERO' THEN 0::numeric
+                WHEN $2::uuid IS NOT NULL AND ${isExplicitZeroSql("$2::uuid", "s.id")} THEN 0::numeric
                 ELSE NULL
               END AS wh_stock,
               CASE
@@ -1450,7 +1532,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const src = await this.resolveSourceWarehouse();
 
     const res = await this.query(
-      `WITH retail_halls AS (
+      `WITH ${fastZeroScopeCtes("p0.id = ANY($3::uuid[])")},
+       retail_halls AS (
          SELECT id FROM naijue_erp.hall
          WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)
        ),
@@ -1509,7 +1592,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
                   JOIN naijue_erp.warehouse w2 ON w2.hall_id = $2::uuid AND w2.enabled = true
                   LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id
                   WHERE s2.product_id = pid AND s2.enabled = true AND ib2.sku_id IS NULL
-                    AND naijue_erp.standard_inventory_key_proof(w2.id, s2.id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+                    AND ${isNotExplicitZeroSql("w2.id", "s2.id")}
                 ) THEN NULL
                 ELSE COALESCE(ss.qty, 0)::numeric
               END AS store_stock,

@@ -54,6 +54,12 @@ class SyntheticAuthenticationStore implements AuthenticationStore {
     this.calls++; const value = [...this.accounts.values()].find(row => row.loginName === loginName);
     return value ? structuredClone({accountId:value.accountId,loginName:value.loginName,passwordHash:value.passwordHash,authVersion:value.authVersion}) : undefined;
   }
+  async readSessionSnapshot(hash: string) {
+    this.calls++; const session = this.sessions.get(hash), value = session && this.accounts.get(session.accountId);
+    if (!session || !value) return undefined;
+    const { passwordHash: _pw, ...identity } = value;
+    return structuredClone({ account: identity, session });
+  }
   async readPasswordChangeSnapshot(hash: string) {
     this.calls++; const session=this.sessions.get(hash), value=session && this.accounts.get(session.accountId);
     return session && value ? structuredClone({account:value,session}) : undefined;
@@ -228,27 +234,19 @@ test("SYNTHETIC auth: failed password transaction rolls back hash/version/revoca
   const results = await Promise.allSettled([f.service.changeOwnPassword(login.token, OLD_PASSWORD, NEW_PASSWORD), f.service.changeOwnPassword(login.token, OLD_PASSWORD, NEW_PASSWORD)]);
   assert.equal(results.filter(result => result.status === "fulfilled").length, 1); assert.equal(f.store.accounts.get(ACCOUNT_ID)?.authVersion, 2);
 });
-test("SYNTHETIC auth: revocation or expiry committed while waiting for account lock cannot authenticate a stale session", async () => {
+test("SYNTHETIC auth: revocation or expiry committed before atomic session snapshot cannot authenticate a stale session", async () => {
   const token = "A".repeat(43), hash = sessionTokenHash(token)!;
   for (const mode of ["revoked", "expired"] as const) {
     let time = TIME;
-    let current: AuthenticationSession = { tokenHash: hash, accountId: ACCOUNT_ID, authVersion: 1, createdAt: TIME, expiresAt: "2026-10-20T13:00:00.000Z", revokedAt: null };
-    let locked = false;
-    const store: AuthenticationStore = { async readLoginSnapshot() { throw Error("Unused"); }, async readPasswordChangeSnapshot() { throw Error("Unused"); }, async transaction(work) {
-      const tx: AuthenticationTransaction = {
-        async getSession() { return { ...current }; },
-        async getAccount() {
-          // Simulates another transaction completing while this statement waits for its account lock.
-          if (mode === "revoked") current = { ...current, revokedAt: TIME };
-          else time = "2026-10-20T13:00:00.000Z";
-          locked = true; return account();
-        },
-        async lockSession() { assert.equal(locked, true); return current; },
-        async findAccountByLogin() { throw new Error("Not used"); }, async insertSession() { throw new Error("Not used"); },
-        async revokeSession() { throw new Error("Not used"); }, async changePassword() { throw new Error("Not used"); }
-      };
-      return work(tx);
-    } };
+    const current: AuthenticationSession = { tokenHash: hash, accountId: ACCOUNT_ID, authVersion: 1, createdAt: TIME, expiresAt: "2026-10-20T13:00:00.000Z", revokedAt: mode === "revoked" ? TIME : null };
+    if (mode === "expired") time = "2026-10-20T13:00:00.000Z";
+    const { passwordHash: _pw, ...identity } = account();
+    const store: AuthenticationStore = {
+      async readLoginSnapshot() { throw Error("Unused"); },
+      async readSessionSnapshot(h) { assert.equal(h, hash); return { account: identity, session: current }; },
+      async readPasswordChangeSnapshot() { throw Error("Unused"); },
+      async transaction() { throw Error("resolve must not open a locking transaction"); },
+    };
     const service = createAuthenticationService({ store, now: () => time, policy: createSourceAuthenticationPolicy(3600), passwords: passwordWork(SYNTHETIC_PASSWORDS) });
     assert.equal(await service.resolve(token), null);
   }
@@ -403,15 +401,43 @@ test("SCRIPTED pg auth: password CAS and all-session revocation share the same t
   await store.transaction(async tx => { captured = tx; await tx.getAccount(ACCOUNT_ID); assert.equal(await tx.changePassword(ACCOUNT_ID, 1, OLD_HASH, NEW_HASH, TIME), true); });
   await assert.rejects(captured!.getSession("11".repeat(32)), /closed/); client.done();
 });
-test("SCRIPTED pg auth: resolve locks account, fresh hall, then re-reads/locks the same session", async () => {
+test("SCRIPTED pg auth: resolve executes 1 unlocked MVCC session snapshot query without BEGIN/COMMIT/FOR UPDATE or password_hash", async () => {
   const token = "A".repeat(43), hash = sessionTokenHash(token)!;
-  const row = { token_hash: hash, account_id: ACCOUNT_ID, auth_version: 1, created_at: TIME, expires_at: "2026-10-20T13:00:00.000Z", revoked_at: null };
-  const client = new ProtocolClient([begin(), { sql: /FROM naijue_erp.auth_session WHERE token_hash = \$1$/, rows: [row] },
-    { sql: /WHERE a.id = \$1 FOR UPDATE OF a, s$/, rows: [accountRow()] },
-    { sql: /^SELECT enabled FROM naijue_erp.hall WHERE id = \$1 FOR SHARE$/, rows: [{ enabled: true }], inspect(values) { assert.deepEqual(values, [HALL_ID]); } },
-    { sql: /WHERE token_hash = \$1 AND account_id = \$2 FOR UPDATE$/, rows: [{ ...row, revoked_at: TIME }], inspect(values) { assert.deepEqual(values, [hash, ACCOUNT_ID]); } }, commit()]);
+  const { password_hash: _pw, ...identityRow } = accountRow();
+  const revokedRow = {
+    ...identityRow,
+    token_hash: hash,
+    session_account_id: ACCOUNT_ID,
+    session_auth_version: 1,
+    created_at: TIME,
+    expires_at: "2026-10-20T13:00:00.000Z",
+    revoked_at: TIME,
+  };
+  const activeRow = { ...revokedRow, revoked_at: null };
+  const client = new ProtocolClient([
+    {
+      sql: /auth:session-snapshot/,
+      rows: [revokedRow],
+      inspect(values, sql) {
+        assert.deepEqual(values, [hash]);
+        assert.doesNotMatch(sql, /FOR UPDATE|FOR SHARE|BEGIN|COMMIT|password_hash/i);
+      },
+    },
+    {
+      sql: /auth:session-snapshot/,
+      rows: [activeRow],
+      inspect(values, sql) {
+        assert.deepEqual(values, [hash]);
+        assert.doesNotMatch(sql, /FOR UPDATE|FOR SHARE|BEGIN|COMMIT|password_hash/i);
+      },
+    },
+  ]);
   const service = createAuthenticationService({ store: pgStore(client), now: () => TIME, policy: createSourceAuthenticationPolicy(3600), passwords: passwordWork(SYNTHETIC_PASSWORDS) });
-  assert.equal(await service.resolve(token), null); client.done();
+  assert.equal(await service.resolve(token), null);
+  const resolved = await service.resolve(token);
+  assert.equal(resolved?.accountId, ACCOUNT_ID);
+  assert.equal(resolved?.role, "SALESPERSON");
+  client.done(2);
 });
 test("SCRIPTED pg auth: newly disabled or missing hall after account lock denies login before session creation", async () => {
   for (const rows of [[{ enabled: false }], []]) {

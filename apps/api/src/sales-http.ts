@@ -10,7 +10,7 @@ import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId, version } from "../../../packages/domain/src/values.ts";
 import { executeBatchApprove, parseBatchApproveRequest, trackClientDisconnect } from "./batch-approve.ts";
 import { assertNoQuery, parseRequestKey, parseSalesCommand } from "./input.ts";
-import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { attachSessionRequestRaw, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export type SalesAuthenticationInput = HttpAuthenticationInput;
 export interface SalesHttpOptions {
@@ -103,7 +103,9 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
       try {
         const assertBatchRole = async () => {
           requireDomain(typeof options.authenticateBatchApprove === "function", "FORBIDDEN", "销货单批量审核仅限管理员与仓库人员操作");
-          const roleActor = await options.authenticateBatchApprove({ headers: request.headers, ip: request.ip, method: request.method, url: request.url });
+          const roleActor = await options.authenticateBatchApprove(
+            attachSessionRequestRaw({ headers: request.headers, ip: request.ip, method: request.method, url: request.url }, request.raw),
+          );
           requireDomain(
             roleActor !== null && roleActor.accountId === actor.accountId && (roleActor.role === "ADMIN" || roleActor.role === "WAREHOUSE"),
             "FORBIDDEN",

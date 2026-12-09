@@ -335,15 +335,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           LIMIT 8
         `);
       const partiesRes = await query(`
-          WITH ${PARTY_MOVEMENTS_CTE},
-          bal AS (
-            SELECT party_kind, party_id,
-                   COALESCE(SUM(net_delta), 0)::numeric AS net_receivable,
-                   COUNT(*)::int AS tx_count
-            FROM party_movements
-            GROUP BY party_kind, party_id
-          ),
-          all_parties AS (
+          WITH all_parties AS (
             SELECT 'SUPPLIER'::text AS kind, id, code, name, enabled FROM naijue_erp.supplier
             UNION ALL
             SELECT 'CUSTOMER'::text AS kind, id, code, name, enabled FROM naijue_erp.customer
@@ -352,7 +344,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                  COALESCE(bal.net_receivable, 0)::text AS net_receivable,
                  COALESCE(bal.tx_count, 0)::int AS tx_count
           FROM all_parties ap
-          LEFT JOIN bal ON bal.party_kind = ap.kind AND bal.party_id = ap.id
+          LEFT JOIN naijue_erp.party_balance_summary bal
+            ON bal.party_kind = ap.kind AND bal.party_id = ap.id
           ORDER BY ap.kind DESC, ap.enabled DESC, ap.name COLLATE "C"
         `);
 
@@ -611,9 +604,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         `, [id]);
       const partyBalRes = h.party_kind && h.party_id
         ? await query(`
-              WITH ${PARTY_MOVEMENTS_CTE}
-              SELECT COALESCE(SUM(net_delta), 0)::text AS bal
-              FROM party_movements WHERE party_kind = $1 AND party_id = $2::uuid
+              SELECT COALESCE((
+                SELECT net_receivable
+                FROM naijue_erp.party_balance_summary
+                WHERE party_kind = $1 AND party_id = $2::uuid
+              ), 0)::text AS bal
             `, [h.party_kind, h.party_id])
         : { rows: [] };
 
