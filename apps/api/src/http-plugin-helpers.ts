@@ -3,6 +3,15 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { observeRequestStage } from "./request-diagnostics.ts";
 
+export const SESSION_REQUEST_RAW = Symbol.for("naijue.httpRequestRaw");
+
+export function attachSessionRequestRaw<T extends object>(target: T, raw: object | undefined): T {
+  if (raw && typeof raw === "object") {
+    Object.defineProperty(target, SESSION_REQUEST_RAW, { value: raw, enumerable: false, configurable: false, writable: false });
+  }
+  return target;
+}
+
 export interface HttpAuthenticationInput {
   readonly headers: Readonly<IncomingHttpHeaders>;
   readonly ip: string;
@@ -99,15 +108,19 @@ export function installAuthenticatedPlugin<TActor>(app: FastifyInstance, config:
     }
     const ctx: HttpRequestContext<TActor> = { actor: null, controller, cleanup };
     (request as RequestWithCtx<TActor>)[REQUEST_CTX] = ctx;
+    const authInput = attachSessionRequestRaw(
+      { headers: Object.freeze({ ...request.headers }), ip: request.ip, method: request.method, url: request.url },
+      request.raw,
+    );
     let actor: TActor | null;
     if (authFailureMessage) {
       try {
-        actor = await authenticate({ headers: Object.freeze({ ...request.headers }), ip: request.ip, method: request.method, url: request.url });
+        actor = await authenticate(authInput);
       } catch {
         throw new Error(authFailureMessage);
       }
     } else {
-      actor = await authenticate({ headers: Object.freeze({ ...request.headers }), ip: request.ip, method: request.method, url: request.url });
+      actor = await authenticate(authInput);
     }
     if (actor === null) {
       observeRequestStage("AUTHENTICATION", { code: "UNAUTHENTICATED" });

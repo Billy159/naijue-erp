@@ -124,6 +124,7 @@ function authenticationRules(dependencies: Pick<AuthenticationDependencies, "now
 }
 function buildAuthenticationService(dependencies: AuthenticationDependencies): AuthenticationService {
   if (typeof dependencies?.store?.transaction !== "function" || typeof dependencies?.store?.readLoginSnapshot !== 'function'
+    || typeof dependencies?.store?.readSessionSnapshot !== 'function'
     || typeof dependencies?.store?.readPasswordChangeSnapshot !== 'function') throw new TypeError("Authentication requires explicit trusted storage, clock, password codec, and complete policy");
   const rules=authenticationRules(dependencies);
   const {clock,sameCredential,sessionCurrent,principal,assertNewPassword}=rules;
@@ -171,7 +172,9 @@ function buildAuthenticationService(dependencies: AuthenticationDependencies): A
     async resolve(token: string) {
       const hash = sessionTokenHash(token);
       if (!hash) return null;
-      return store.transaction(async tx => (await sessionAccount(tx, hash))?.principal ?? null);
+      const snapshot = await store.readSessionSnapshot(hash);
+      if (!snapshot || !sessionCurrent(snapshot.session, snapshot.account, hash)) return null;
+      return principal(snapshot.account);
     },
     async logout(token: string) {
       const hash = sessionTokenHash(token);

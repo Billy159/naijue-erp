@@ -141,7 +141,7 @@ test("PostgresSalesQueryReader masks customer priceTier to retail_price for SALE
   assert.equal(spDetail.customerPricing?.priceTier, "retail_price");
   assert.equal(spDetail.customerPricing?.balance, "1200.00");
   assert.equal(spDetail.customerPricing?.balanceScoped, true);
-  assert.equal(spSql[0]?.includes("finance_document"), false);
+  assert.equal(spSql[0]?.includes("party_balance_summary"), false);
 
   const whSql: string[] = [];
   const whDetail = await new PostgresSalesQueryReader(makePool("WAREHOUSE", "wholesale5_price", "350.00", whSql), opts).readViewDetail({
@@ -153,8 +153,7 @@ test("PostgresSalesQueryReader masks customer priceTier to retail_price for SALE
   assert.equal(whDetail.customerPricing?.priceTier, "wholesale5_price");
   assert.equal(whDetail.customerPricing?.balance, "1200.00");
   assert.equal(whDetail.customerPricing?.balanceScoped, undefined);
-  assert.equal(whSql[0]?.includes("finance_opening_party"), true);
-  assert.equal(whSql[0]?.includes("finance_document"), true);
+  assert.equal(whSql[0]?.includes("party_balance_summary"), true);
 
   const adminSql: string[] = [];
   const adminDetail = await new PostgresSalesQueryReader(makePool("ADMIN", "wholesale5_price", "350.00", adminSql), opts).readViewDetail({
@@ -166,7 +165,7 @@ test("PostgresSalesQueryReader masks customer priceTier to retail_price for SALE
   assert.equal(adminDetail.document.lines[0]?.referencePrice, minorAmount("35000"));
   assert.equal(adminDetail.customerPricing?.priceTier, "wholesale5_price");
   assert.equal(adminDetail.customerPricing?.balanceScoped, undefined);
-  assert.equal(adminSql[0]?.includes("finance_document"), true);
+  assert.equal(adminSql[0]?.includes("party_balance_summary"), true);
 });
 
 test("PostgresCurrentFormReader includes finance opening & receipts in customer balance for WAREHOUSE (full grant) but keeps SALESPERSON scoped", async () => {
@@ -207,13 +206,11 @@ test("PostgresCurrentFormReader includes finance opening & receipts in customer 
   const wh = await runFor("WAREHOUSE", { kind: "all" });
   assert.equal(wh.item.balance, "4200.00");
   assert.equal(wh.item.balanceScoped, undefined);
-  assert.equal(wh.pageSql.includes("finance_opening_party"), true);
-  assert.equal(wh.pageSql.includes("finance_document"), true);
+  assert.equal(wh.pageSql.includes("party_balance_summary"), true);
 
   const sp = await runFor("SALESPERSON", { kind: "halls", hallIds: [ids.hall] });
   assert.equal(sp.item.balanceScoped, true);
-  assert.equal(sp.pageSql.includes("finance_opening_party"), false);
-  assert.equal(sp.pageSql.includes("finance_document"), false);
+  assert.equal(sp.pageSql.includes("party_balance_summary"), false);
 });
 
 test("retail vs non-retail balance visibility, default deal price priority, minimum price checks, and wire negotiation", () => {

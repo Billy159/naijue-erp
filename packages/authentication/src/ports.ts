@@ -32,6 +32,10 @@ export interface AuthenticationPasswordChangeSnapshot {
   readonly account: AuthenticationAccount;
   readonly session: AuthenticationSession;
 }
+export interface AuthenticationSessionSnapshot {
+  readonly account: Omit<AuthenticationAccount, "passwordHash">;
+  readonly session: AuthenticationSession;
+}
 export interface AuthenticationTransaction {
   findAccountByLogin(loginName: string): Promise<AuthenticationAccount | undefined>;
   getAccount(accountId: EntityId<"account">): Promise<AuthenticationAccount | undefined>;
@@ -43,6 +47,7 @@ export interface AuthenticationTransaction {
 }
 export interface AuthenticationStore {
   readLoginSnapshot(loginName: string): Promise<AuthenticationLoginSnapshot | undefined>;
+  readSessionSnapshot(tokenHash: string): Promise<AuthenticationSessionSnapshot | undefined>;
   readPasswordChangeSnapshot(tokenHash: string): Promise<AuthenticationPasswordChangeSnapshot | undefined>;
   transaction<T>(work: (tx: AuthenticationTransaction) => Promise<T>, onOutcome?: (known: boolean) => void): Promise<T>;
 }

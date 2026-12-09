@@ -130,52 +130,130 @@ export function trackClientDisconnect(replyRaw: { readonly writableEnded: boolea
   };
 }
 
+// Default to 1 to guarantee deterministic first-item-wins priority when batch items compete
+// for the same scarce SKU stock or customer credit limit; callers with independent items may opt into concurrency > 1.
+export const BATCH_APPROVE_DEFAULT_CONCURRENCY = 1;
+
 export async function executeBatchApprove(input: {
   readonly requestKey: string;
   readonly items: readonly BatchApproveTarget[];
   readonly docLabel: string;
+  readonly concurrency?: number;
   readonly shouldStop?: () => boolean;
   readonly approveOne: (
     item: BatchApproveTarget,
     itemRequestKey: string,
   ) => Promise<{ readonly version: number; readonly operationId: string } | null>;
 }): Promise<BatchApproveResponse> {
+  const slotResults = new Array<BatchApproveItemResult | undefined>(input.items.length);
+  const concurrency = Math.max(1, Math.min(input.items.length, Math.trunc(input.concurrency ?? BATCH_APPROVE_DEFAULT_CONCURRENCY)));
+  let nextIndex = 0;
+  let stopped = false;
+
+  const runWorker = async () => {
+    while (!stopped) {
+      if (input.shouldStop?.()) {
+        stopped = true;
+        break;
+      }
+      const idx = nextIndex++;
+      if (idx >= input.items.length) break;
+      const item = input.items[idx]!;
+      const itemRequestKey = `${input.requestKey}:${item.id}`;
+      try {
+        const approved = await input.approveOne(item, itemRequestKey);
+        if (approved === null) {
+          stopped = true;
+          break;
+        }
+        slotResults[idx] = {
+          id: item.id,
+          status: "APPROVED",
+          version: approved.version,
+          operationId: approved.operationId,
+        };
+      } catch (error) {
+        if (error instanceof DomainError && error.code === "BATCH_CLIENT_DISCONNECTED") {
+          stopped = true;
+          break;
+        }
+        if (error instanceof DomainError) {
+          slotResults[idx] = {
+            id: item.id,
+            status: "FAILED",
+            code: error.code,
+            message: formatBatchApproveError(input.docLabel, error),
+          };
+        } else {
+          slotResults[idx] = {
+            id: item.id,
+            status: "FAILED",
+            code: "INTERNAL_ERROR",
+            message: "审核处理失败，请稍后重试。",
+          };
+        }
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+
+  // Preserve sequential semantics for stock/credit-dependent batches (e.g. a return listed before a sale of the same SKU):
+  // if concurrency > 1 and a later item failed due to insufficient stock or credit limit while an earlier item succeeded,
+  // retry those failed items once in original order using the exact same itemRequestKey.
+  if (concurrency > 1 && !stopped) {
+    let earlierSucceeded = false;
+    for (let i = 0; i < input.items.length; i += 1) {
+      const res = slotResults[i];
+      if (!res) continue;
+      if (res.status === "APPROVED") {
+        earlierSucceeded = true;
+        continue;
+      }
+      if (!earlierSucceeded || (res.code !== "INSUFFICIENT_STOCK" && res.code !== "CREDIT_LIMIT_EXCEEDED")) {
+        continue;
+      }
+      if (input.shouldStop?.()) break;
+      const item = input.items[i]!;
+      const itemRequestKey = `${input.requestKey}:${item.id}`;
+      try {
+        const approved = await input.approveOne(item, itemRequestKey);
+        if (approved === null) break;
+        slotResults[i] = {
+          id: item.id,
+          status: "APPROVED",
+          version: approved.version,
+          operationId: approved.operationId,
+        };
+      } catch (error) {
+        if (error instanceof DomainError && error.code === "BATCH_CLIENT_DISCONNECTED") break;
+        if (error instanceof DomainError) {
+          slotResults[i] = {
+            id: item.id,
+            status: "FAILED",
+            code: error.code,
+            message: formatBatchApproveError(input.docLabel, error),
+          };
+        } else {
+          slotResults[i] = {
+            id: item.id,
+            status: "FAILED",
+            code: "INTERNAL_ERROR",
+            message: "审核处理失败，请稍后重试。",
+          };
+        }
+      }
+    }
+  }
+
   const results: BatchApproveItemResult[] = [];
   let succeededCount = 0;
   let failedCount = 0;
-
-  for (const item of input.items) {
-    if (input.shouldStop?.()) break;
-    const itemRequestKey = `${input.requestKey}:${item.id}`;
-    try {
-      const approved = await input.approveOne(item, itemRequestKey);
-      if (approved === null) break;
-      succeededCount += 1;
-      results.push({
-        id: item.id,
-        status: "APPROVED",
-        version: approved.version,
-        operationId: approved.operationId,
-      });
-    } catch (error) {
-      if (error instanceof DomainError && error.code === "BATCH_CLIENT_DISCONNECTED") break;
-      failedCount += 1;
-      if (error instanceof DomainError) {
-        results.push({
-          id: item.id,
-          status: "FAILED",
-          code: error.code,
-          message: formatBatchApproveError(input.docLabel, error),
-        });
-      } else {
-        results.push({
-          id: item.id,
-          status: "FAILED",
-          code: "INTERNAL_ERROR",
-          message: "审核处理失败，请稍后重试。",
-        });
-      }
-    }
+  for (const res of slotResults) {
+    if (!res) continue;
+    results.push(res);
+    if (res.status === "APPROVED") succeededCount += 1;
+    else failedCount += 1;
   }
 
   return {

@@ -115,6 +115,9 @@ test('exact35 full maintenance composes application with owned bounded pool and 
       }
       const account = '00000000-0000-4000-8000-000000000101';
       const staff = '00000000-0000-4000-8000-000000000102';
+      if (sql.includes('auth:session-snapshot') || sql.includes('auth:query-session-snapshot')) {
+        return { rows: [{ account_id: account, staff_id: staff, login_name: 'synthetic', login_enabled: true, auth_version: 1, role: 'ADMIN', employment_status: '在职', hall_id: null, hall_enabled: null, staff_name: 'synthetic', token_hash: values[0], session_account_id: account, session_auth_version: 1, created_at: '2020-01-01T00:00:00.000Z', expires_at: '2099-01-01T00:00:00.000Z', revoked_at: null }], rowCount: 1, command: 'SELECT' };
+      }
       if (sql.includes('FROM naijue_erp.auth_session')) {
         return { rows: [{ token_hash: values[0], account_id: account, auth_version: 1, created_at: '2020-01-01T00:00:00.000Z', expires_at: '2099-01-01T00:00:00.000Z', revoked_at: null }], rowCount: 1, command: 'SELECT' };
       }

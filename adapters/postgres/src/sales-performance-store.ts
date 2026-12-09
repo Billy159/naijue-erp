@@ -47,26 +47,49 @@ export interface WecomRawConfig { readonly webhookUrl: string | null; readonly d
 export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort {
   readonly #pool: PgPool; readonly #appOrigin: string | null; readonly #sender: WecomWebhookSender; readonly #now: () => Date;
   readonly #pendingLogFinalizations = new Map<string, { readonly status: "SENT" | "FAILED"; readonly errorMessage: string | null }>();
+  #staleSendingCleaned = false;
+  #sendingWritesInFlight = 0;
+  #sendingEpoch = 0;
   constructor(pool: PgPool, options?: SalesPerformanceStoreOptions) { this.#pool = pool; this.#appOrigin = options?.appOrigin ?? null; this.#sender = options?.sender ?? defaultWecomWebhookSender; this.#now = options?.now ?? (() => new Date()); }
   async #flushPendingLogFinalizations(): Promise<void> {
     for (const [id, entry] of this.#pendingLogFinalizations.entries()) {
       try {
-        await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [id, entry.status, entry.errorMessage]); });
+        const updated = await runTx(this.#pool, async query => {
+          const res = await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [id, entry.status, entry.errorMessage]);
+          return (res.rowCount ?? 0) > 0;
+        });
+        if (!updated) return;
         this.#pendingLogFinalizations.delete(id);
       } catch { return; }
     }
-    await runTx(this.#pool, async query => {
+    if (this.#staleSendingCleaned || this.#sendingWritesInFlight > 0) return;
+    const epochBefore = this.#sendingEpoch;
+    const hasRemainingSending = await runTx(this.#pool, async query => {
+      const readyRes = await query(`SELECT naijue_erp.standard_business_ready() AS ready`);
+      if (readyRes.rows[0]?.ready !== true) return true;
+      const check = await query(`SELECT EXISTS (SELECT 1 FROM naijue_erp.sales_performance_wecom_log WHERE status = 'SENDING') AS has_sending`);
+      if (!check.rows[0]?.has_sending) return false;
       await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = 'FAILED', error_message = '服务在推送期间异常重启，为防重复发送已停止自动重发，请核对企微群后按需手动补发' WHERE status = 'SENDING' AND created_at < now() - interval '2 minutes'`);
-    }).catch(() => {});
+      const remain = await query(`SELECT EXISTS (SELECT 1 FROM naijue_erp.sales_performance_wecom_log WHERE status = 'SENDING') AS has_sending`);
+      return Boolean(remain.rows[0]?.has_sending);
+    }).catch(() => true);
+    if (!hasRemainingSending && this.#sendingWritesInFlight === 0 && this.#sendingEpoch === epochBefore) {
+      this.#staleSendingCleaned = true;
+    }
   }
   async #finalizeWecomLog(id: string, status: "SENT" | "FAILED", errorMessage: string | null): Promise<void> {
     const delays = [0, 150, 400];
     for (const delay of delays) {
       if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
       try {
-        await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [id, status, errorMessage]); });
-        this.#pendingLogFinalizations.delete(id);
-        return;
+        const updated = await runTx(this.#pool, async query => {
+          const res = await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [id, status, errorMessage]);
+          return (res.rowCount ?? 0) > 0;
+        });
+        if (updated) {
+          this.#pendingLogFinalizations.delete(id);
+          return;
+        }
       } catch { /* retry */ }
     }
     this.#pendingLogFinalizations.set(id, { status, errorMessage });
@@ -155,7 +178,41 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       const styleRes = await query(`SELECT COALESCE(MAX(NULLIF(p.product_code, '')), MAX(NULLIF(sl.product_code_snapshot, '')), '') AS product_code, COALESCE(MAX(NULLIF(p.name, '')), MAX(NULLIF(sl.product_name_snapshot, '')), '未命名商品') AS product_name, COALESCE(MAX(NULLIF(c.name, '')), MAX(NULLIF(sl.color_name_snapshot, '')), '') AS color_name, COALESCE(NULLIF(CONCAT_WS(' / ', COALESCE(MAX(NULLIF(ft.name, '')), MAX(NULLIF(sl.fit_name_snapshot, ''))), COALESCE(MAX(NULLIF(sz.name, '')), MAX(NULLIF(sl.size_name_snapshot, '')))), ''), '') AS size_name, COALESCE(SUM(CASE WHEN sl.is_gift IS NOT TRUE AND sl.quantity > 0 THEN sl.quantity::numeric ELSE 0 END), 0)::text AS sales_qty, COALESCE(SUM(CASE WHEN sl.is_gift IS NOT TRUE AND sl.quantity < 0 THEN ABS(sl.quantity::numeric) ELSE 0 END), 0)::text AS return_qty, COALESCE(SUM(CASE WHEN sl.is_gift IS NOT TRUE THEN sl.quantity::numeric ELSE 0 END), 0)::text AS net_qty, COALESCE(SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0)), 0)::text AS net_amount FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id LEFT JOIN naijue_erp.color c ON c.id = sk.color_id LEFT JOIN naijue_erp.fit ft ON ft.id = sk.fit_id LEFT JOIN naijue_erp.size sz ON sz.id = sk.size_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND ${giftLinePredicate} AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate} GROUP BY sl.sku_id ORDER BY SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0)) DESC, 1, 3, 4`, params);
       const totalLines = Number((await query(`SELECT COUNT(*)::int AS total_lines FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND ${giftLinePredicate} AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate}`, params)).rows[0]?.total_lines ?? 0);
       const linesRes = await query(`SELECT sl.id AS line_id, h.id AS sales_id, h.number AS document_number, h.business_date, COALESCE(NULLIF(sl.product_code_snapshot, ''), p.product_code, '') AS product_code, COALESCE(NULLIF(sl.product_name_snapshot, ''), p.name, '未命名商品') AS product_name, COALESCE(NULLIF(sl.color_name_snapshot, ''), c.name, '') AS color_name, COALESCE(NULLIF(CONCAT_WS(' / ', COALESCE(NULLIF(sl.fit_name_snapshot, ''), ft.name), COALESCE(NULLIF(sl.size_name_snapshot, ''), sz.name)), ''), '') AS size_name, (CASE WHEN sl.is_gift IS NOT TRUE THEN sl.quantity ELSE 0 END)::text AS quantity, (CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN 'RETURN' ELSE 'SALE' END) AS line_kind, sl.deal_price::text AS deal_price, (sl.line_amount - COALESCE(sl.allocated_discount, 0))::text AS net_amount FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id LEFT JOIN naijue_erp.color c ON c.id = sk.color_id LEFT JOIN naijue_erp.fit ft ON ft.id = sk.fit_id LEFT JOIN naijue_erp.size sz ON sz.id = sk.size_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND ${giftLinePredicate} AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate} ORDER BY h.business_date DESC, h.number DESC, sl.line_no ASC LIMIT ${DETAIL_LINE_LIMIT}`, params);
-      const hallRow = (await this.#computeReportWithSnapshot(query, period, signal, true)).report.rows.find(r => r.hallKey === hallKey);
+      const hallSummaryRes = await query(
+        `WITH line_rows AS (
+           SELECT h.id, h.business_type, h.net_due, sl.quantity, sl.is_gift, (sl.line_amount - COALESCE(sl.allocated_discount, 0)) AS line_net
+           FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true
+           WHERE h.status = 'APPROVED' AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate}
+         ), per_doc AS (
+           SELECT id, business_type, net_due,
+                  COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity > 0 THEN quantity::numeric ELSE 0 END), 0) AS doc_sales_qty,
+                  COALESCE(SUM(CASE WHEN quantity > 0 OR (quantity = 0 AND line_net >= 0) THEN line_net ELSE 0 END), 0) AS doc_sales_amt,
+                  COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity < 0 THEN ABS(quantity::numeric) ELSE 0 END), 0) AS doc_return_qty,
+                  COALESCE(SUM(CASE WHEN quantity < 0 OR (quantity = 0 AND line_net < 0) THEN -line_net ELSE 0 END), 0) AS doc_return_amt
+           FROM line_rows GROUP BY id, business_type, net_due
+         ), adjusted AS (
+           SELECT doc_sales_qty, doc_return_qty,
+                  CASE WHEN business_type = 'RETURN' THEN doc_sales_amt ELSE doc_sales_amt + (net_due - (doc_sales_amt - doc_return_amt)) END AS adj_sales_amt,
+                  CASE WHEN business_type = 'RETURN' THEN doc_return_amt - (net_due - (doc_sales_amt - doc_return_amt)) ELSE doc_return_amt END AS adj_return_amt
+           FROM per_doc
+         )
+         SELECT COALESCE(SUM(doc_sales_qty), 0)::text AS sales_qty, COALESCE(SUM(adj_sales_amt), 0)::text AS sales_amount,
+                COALESCE(SUM(doc_return_qty), 0)::text AS return_qty, COALESCE(SUM(adj_return_amt), 0)::text AS return_amount
+         FROM adjusted`,
+        params,
+      );
+      const toQtyBig = (v: unknown): bigint => { const s = String(v ?? "0").trim(); return s ? BigInt(s) : 0n; };
+      const sumRow = hallSummaryRes.rows[0];
+      const hallSalesQty = toQtyBig(sumRow?.sales_qty), hallReturnQty = toQtyBig(sumRow?.return_qty);
+      const hallSalesMinor = toMinor(sumRow?.sales_amount ?? "0"), hallReturnMinor = toMinor(sumRow?.return_amount ?? "0");
+      const hallRow = {
+        salesAmount: formatMinorToMoney(hallSalesMinor),
+        salesQty: hallSalesQty.toString(),
+        returnQty: hallReturnQty.toString(),
+        returnAmount: formatMinorToMoney(hallReturnMinor),
+        netSalesAmount: formatMinorToMoney(hallSalesMinor - hallReturnMinor),
+        netQty: (hallSalesQty - hallReturnQty).toString(),
+      };
       const toQtyStr = (v: unknown): string => { const s = String(v ?? "0").trim(); return s ? BigInt(s).toString() : "0"; };
       const byStyle: SalesPerformanceStyleItem[] = styleRes.rows.map((r, idx) => ({ styleKey: `${r.product_code}|${r.product_name}|${r.color_name}|${r.size_name}|${idx}`, productCode: String(r.product_code), productName: String(r.product_name), colorName: String(r.color_name), sizeName: String(r.size_name), salesQty: toQtyStr(r.sales_qty), returnQty: toQtyStr(r.return_qty), netQty: toQtyStr(r.net_qty), netAmount: formatMinorToMoney(toMinor(r.net_amount)) }));
       const styleSumMinor = byStyle.reduce((acc, item) => acc + toMinor(item.netAmount), 0n);
@@ -211,18 +268,35 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     await this.#flushPendingLogFinalizations();
     const input = rawInput as Partial<PushWecomPerformanceInput>, period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now()), triggerKind = input.triggerKind === "TEST" ? "TEST" : "MANUAL";
     const { report, snapshotAt } = await this.#snapshot(undefined, async query => { const snapAt = await this.#assertBusinessReadyAndSnapshotAt(query); await assertPerformanceActor(query, actor, true); const cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); const computed = await this.#computeReportWithSnapshot(query, period, undefined, true); return { report: computed.report, snapshotAt: snapAt }; });
-    const { logId, webhookUrl } = await runTx(this.#pool, async query => {
-      const cfg = await this.#readRawWecomConfig(query, true);
-      const verified = await assertPerformanceActor(query, actor, true, true);
-      requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "企业微信群机器人地址已清空，请重新配置后再推送");
-      const id = randomUUID();
-      await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, $2, $3, $4, 'SENDING', NULL, $5::uuid, now())`, [id, triggerKind, period.mode, period.periodKey, verified.accountId]);
-      return { logId: id, webhookUrl: cfg.webhookUrl! };
-    });
-    const hhmm = this.#beijingHhmm(snapshotAt), sendRes = await this.#sender(webhookUrl, buildWecomMarkdownMessage(report, { appOrigin: this.#appOrigin, cutoffNote: `${triggerKind === "TEST" ? "测试推送" : "手动补发"} · 截至 ${hhmm} 已审核数据` })), status = sendRes.ok ? "SENT" : "FAILED";
-    const sentAt = this.#now().toISOString();
-    await this.#finalizeWecomLog(logId, status, sendRes.errorMessage);
-    return { ok: sendRes.ok, period, status, errorMessage: sendRes.errorMessage, sentAt };
+    this.#sendingEpoch += 1;
+    this.#sendingWritesInFlight += 1;
+    this.#staleSendingCleaned = false;
+    let logId: string;
+    let webhookUrl: string;
+    try {
+      ({ logId, webhookUrl } = await runTx(this.#pool, async query => {
+        const cfg = await this.#readRawWecomConfig(query, true);
+        const verified = await assertPerformanceActor(query, actor, true, true);
+        requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "企业微信群机器人地址已清空，请重新配置后再推送");
+        const id = randomUUID();
+        await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, $2, $3, $4, 'SENDING', NULL, $5::uuid, now())`, [id, triggerKind, period.mode, period.periodKey, verified.accountId]);
+        return { logId: id, webhookUrl: cfg.webhookUrl! };
+      }));
+    } finally {
+      this.#sendingEpoch += 1;
+      this.#staleSendingCleaned = false;
+      this.#sendingWritesInFlight -= 1;
+    }
+    const hhmm = this.#beijingHhmm(snapshotAt);
+    try {
+      const sendRes = await this.#sender(webhookUrl, buildWecomMarkdownMessage(report, { appOrigin: this.#appOrigin, cutoffNote: `${triggerKind === "TEST" ? "测试推送" : "手动补发"} · 截至 ${hhmm} 已审核数据` })), status = sendRes.ok ? "SENT" : "FAILED";
+      const sentAt = this.#now().toISOString();
+      await this.#finalizeWecomLog(logId, status, sendRes.errorMessage);
+      return { ok: sendRes.ok, period, status, errorMessage: sendRes.errorMessage, sentAt };
+    } catch (err) {
+      await this.#finalizeWecomLog(logId, "FAILED", err instanceof Error ? err.message.slice(0, 180) : "手动推送执行异常");
+      throw err;
+    }
   }
   async getRawConfigForScheduler(): Promise<WecomRawConfig> { await this.#flushPendingLogFinalizations(); return this.#snapshot(undefined, query => this.#readRawWecomConfig(query)); }
   async runScheduledPushIfDue(period: PerformancePeriodResolved, _webhookUrl: string, expectedPushTime: string): Promise<boolean> {
@@ -238,13 +312,23 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     catch (err) { if (err instanceof DomainError && err.code === "PERFORMANCE_UNAVAILABLE") return false; throw err; }
     const actualHhmm = this.#beijingHhmm(computed.snapshotAt);
     const markdown = buildWecomMarkdownMessage(computed.report, { appOrigin: this.#appOrigin, cutoffNote: `定时推送 · 截至 ${actualHhmm} 已审核数据` });
-    const claim = await runTx(this.#pool, async query => {
-      const cfg = await this.#readRawWecomConfig(query, true);
-      const stillEnabled = period.mode === "DAY" ? cfg.dailyEnabled : period.mode === "WEEK" ? cfg.weeklyEnabled : cfg.monthlyEnabled;
-      if (!cfg.webhookUrl || !stillEnabled || cfg.pushTime !== expectedPushTime) return null;
-      const ins = await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, 'SCHEDULED', $2, $3, 'SENDING', NULL, NULL, now()) ON CONFLICT (period_kind, period_key) WHERE trigger_kind = 'SCHEDULED' DO NOTHING RETURNING id`, [randomUUID(), period.mode, period.periodKey]);
-      return ins.rows.length === 1 ? { id: String(ins.rows[0]!.id), webhookUrl: cfg.webhookUrl } : null;
-    });
+    this.#sendingEpoch += 1;
+    this.#sendingWritesInFlight += 1;
+    this.#staleSendingCleaned = false;
+    let claim: { readonly id: string; readonly webhookUrl: string } | null;
+    try {
+      claim = await runTx(this.#pool, async query => {
+        const cfg = await this.#readRawWecomConfig(query, true);
+        const stillEnabled = period.mode === "DAY" ? cfg.dailyEnabled : period.mode === "WEEK" ? cfg.weeklyEnabled : cfg.monthlyEnabled;
+        if (!cfg.webhookUrl || !stillEnabled || cfg.pushTime !== expectedPushTime) return null;
+        const ins = await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, 'SCHEDULED', $2, $3, 'SENDING', NULL, NULL, now()) ON CONFLICT (period_kind, period_key) WHERE trigger_kind = 'SCHEDULED' DO NOTHING RETURNING id`, [randomUUID(), period.mode, period.periodKey]);
+        return ins.rows.length === 1 ? { id: String(ins.rows[0]!.id), webhookUrl: cfg.webhookUrl } : null;
+      });
+    } finally {
+      this.#sendingEpoch += 1;
+      this.#staleSendingCleaned = false;
+      this.#sendingWritesInFlight -= 1;
+    }
     if (!claim) return false;
     try {
       const sendRes = await this.#sender(claim.webhookUrl, markdown);

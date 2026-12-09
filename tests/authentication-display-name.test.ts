@@ -26,7 +26,12 @@ function service(account: AuthenticationAccount) {
     async revokeSession() { assert.fail("Display-name reads do not revoke a session"); },
     async changePassword() { assert.fail("Display-name reads do not change a password"); }
   };
-  const store: AuthenticationStore = {async readLoginSnapshot() {return {accountId:account.accountId,loginName:account.loginName,passwordHash:account.passwordHash,authVersion:account.authVersion};},async readPasswordChangeSnapshot() {throw Error("Unused");}, async transaction(work) { return work(tx); } };
+  const store: AuthenticationStore = {
+    async readLoginSnapshot() { return { accountId: account.accountId, loginName: account.loginName, passwordHash: account.passwordHash, authVersion: account.authVersion }; },
+    async readSessionSnapshot(hash) { const session = sessions.get(hash); if (!session) return undefined; const { passwordHash: _pw, ...rest } = account; return { account: rest, session }; },
+    async readPasswordChangeSnapshot() { throw Error("Unused"); },
+    async transaction(work) { return work(tx); },
+  };
   return { sessions, api: createAuthenticationService({ store, now: () => time, policy: createSourceAuthenticationPolicy(3600),
     passwords: createAuthenticationPasswordWork({ async verify(value, hash) { assert.equal(value, "SYNTHETIC_PASSWORD_A02"); assert.equal(hash, base.passwordHash); return true; },
       async hash() { assert.fail("No password hashing in this read projection"); } },createPasswordWorkGate({maxConcurrent:2,maxAnonymous:1,retryAfterSeconds:1}),{supports:value=>value===base.passwordHash,dummyHash:base.passwordHash}) }) };

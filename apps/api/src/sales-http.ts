@@ -103,6 +103,7 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
       try {
         const assertBatchRole = async () => {
           requireDomain(typeof options.authenticateBatchApprove === "function", "FORBIDDEN", "销货单批量审核仅限管理员与仓库人员操作");
+          // Perform a fresh unlocked session lookup after body upload so a logout during upload is immediately enforced.
           const roleActor = await options.authenticateBatchApprove({ headers: request.headers, ip: request.ip, method: request.method, url: request.url });
           requireDomain(
             roleActor !== null && roleActor.accountId === actor.accountId && (roleActor.role === "ADMIN" || roleActor.role === "WAREHOUSE"),
