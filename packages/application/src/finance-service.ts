@@ -109,11 +109,11 @@ function reqVersion(value: unknown): number {
   return value;
 }
 
-function parsePage(r: Record<string, unknown>): { page: number; pageSize: 20 | 50 | 100 } {
+function parsePage(r: Record<string, unknown>): { page: number; pageSize: 0 | 20 | 50 | 100 } {
   const page = r.page === undefined ? 1 : r.page;
   const pageSize = r.pageSize === undefined ? 20 : r.pageSize;
   if (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1) bad("页码无效");
-  if (pageSize !== 20 && pageSize !== 50 && pageSize !== 100) bad("每页条数仅支持 20 / 50 / 100");
+  if (pageSize !== 0 && pageSize !== 20 && pageSize !== 50 && pageSize !== 100) bad("每页条数仅支持 20 / 50 / 100 或全部");
   return { page, pageSize };
 }
 

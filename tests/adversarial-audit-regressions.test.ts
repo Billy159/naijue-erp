@@ -674,7 +674,7 @@ test("P1-06, P1-07, P2-01, P2-02, P2-04: stocktake HTTP/navigation/routes, OOXML
   assert.ok(runtimeHtml.includes('data-route="stocktake"'), "runtime.html must include stocktake sidebar link");
 
   const docPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/finance/finance-document-page.tsx"), "utf8");
-  assert.ok(docPageSrc.includes("allItems.push(...res.items)") && docPageSrc.includes("'状态'"), "Finance exportList must paginate all matching items and include 状态 column");
+  assert.ok(docPageSrc.includes("pageSize: 0") && docPageSrc.includes("'状态'"), "Finance exportList must fetch all matching items in a single snapshot and include 状态 column");
 
   const reportPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/finance/finance-reports-page.tsx"), "utf8");
   assert.ok(reportPageSrc.includes("page: reqPage, pageSize: 50") && reportPageSrc.includes("selectLabel=\"每页欠账笔数\""), "Debt records drawer must paginate server-side");

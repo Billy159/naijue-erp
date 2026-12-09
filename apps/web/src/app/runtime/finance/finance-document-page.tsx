@@ -200,38 +200,15 @@ export function FinanceBookkeepingPage(props: {
     if (!pageData || exporting) return;
     setExporting(true);
     try {
-      const allItems: FinanceDocumentListItem[] = [];
-      const seenIds = new Set<string>();
-      const batchSize = 100, maxRows = 10_000;
-      let curPage = 1, total = 0, firstTotal: number | null = null, firstDigest: string | null = null;
-      for (;;) {
-        const res = await client.listDocuments({
-          docKinds: queryKinds, status: 'ALL',
-          dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null,
-          paymentMethodId: applied.paymentMethodId || null, accountId: applied.accountId || null,
-          search: applied.search, page: curPage, pageSize: batchSize,
-        });
-        const pageDigest = res.snapshotDigest ?? null;
-        if (firstTotal === null) {
-          firstTotal = res.total;
-          firstDigest = pageDigest;
-        } else if (res.total !== firstTotal || pageDigest !== firstDigest) {
-          notify('导出期间单据列表发生变化，请重新点击导出以保证数据完整');
-          return;
-        }
-        for (const item of res.items) {
-          if (seenIds.has(item.id)) {
-            notify('导出期间单据列表发生变化，请重新点击导出以保证数据完整');
-            return;
-          }
-          seenIds.add(item.id);
-        }
-        total = res.total;
-        allItems.push(...res.items);
-        if (res.items.length < batchSize || allItems.length >= res.total || allItems.length >= maxRows) break;
-        curPage++;
-      }
-      if (total > maxRows) notify(`当前筛选共 ${total} 条，已导出前 ${maxRows} 条；建议缩小日期范围分批导出`);
+      const maxRows = 10_000;
+      const res = await client.listDocuments({
+        docKinds: queryKinds, status: 'ALL',
+        dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null,
+        paymentMethodId: applied.paymentMethodId || null, accountId: applied.accountId || null,
+        search: applied.search, page: 1, pageSize: 0,
+      });
+      const allItems = res.items;
+      if (res.total > maxRows) notify(`当前筛选共 ${res.total} 条，已导出前 ${maxRows} 条；建议缩小日期范围分批导出`);
       const statusText = (s: FinanceDocumentListItem['status']) => (s === 'DRAFT' ? '草稿' : s === 'VOID' ? '已作废' : '已入账');
       const rows: string[][] = tab === 'transfers'
         ? [['日期', '单据编号', '状态', '转出账户', '转入账户', '转账金额', '备注'], ...allItems.map(i => [i.businessDate, i.number, statusText(i.status), i.fromAccountName ?? '', i.toAccountName ?? '', i.totalAmount, i.note ?? ''])]

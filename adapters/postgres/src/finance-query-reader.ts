@@ -496,8 +496,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const sumRow = summaryRes.rows[0]!;
       const tabRow = tabCountsRes.rows[0]!;
 
-      const limitP = add(q.pageSize);
-      const offsetP = add((q.page - 1) * q.pageSize);
+      const effectiveLimit = q.pageSize === 0 ? 10_000 : q.pageSize;
+      const effectiveOffset = q.pageSize === 0 ? 0 : (q.page - 1) * q.pageSize;
+      const limitP = add(effectiveLimit);
+      const offsetP = add(effectiveOffset);
       const itemsRes = await query(`
         SELECT d.id, d.number, d.doc_kind, d.business_date, d.status, d.origin_kind, d.source_number,
                d.party_kind, d.party_id, COALESCE(sup.name, cust.name) AS party_name,
