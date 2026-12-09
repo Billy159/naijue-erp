@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { FinanceHttpError, isDefiniteFinanceWriteFailure } from "../src/finance/client.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -69,4 +70,23 @@ test("finance UI guards: retry lock hygiene, role-gated purchase links, confirme
   for (const [label, src] of [["finance-document-page.tsx", docSrc], ["finance-reports-page.tsx", reportSrc], ["finance-service.ts", serviceSrc]] as const) {
     assert.ok(!src.includes("折让"), `${label} must use 抹零 only (never 折让)`);
   }
+
+  assert.ok(docSrc.includes('data-finance-uncertain="true"'), "finance-document-page must mark uncertain banners for navigation guidance");
+  assert.ok(docSrc.includes("isDefiniteFinanceWriteFailure(err)"), "finance-document-page must classify definite write failures");
+  assert.ok(reportSrc.includes("isDefiniteFinanceWriteFailure(err)"), "finance-reports-page must classify definite write failures");
+  const hostSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/common/runtime-host.tsx"), "utf8");
+  assert.ok(hostSrc.includes('data-finance-uncertain="true"'), "runtime-host must guide user to uncertain finance banner when navigation is blocked");
+});
+
+test("isDefiniteFinanceWriteFailure: 4xx client rejections settle immediately, while 500/502/503/504/network/IDEMPOTENCY_CONFLICT keep idempotency key for safe retry", () => {
+  assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("invalid", "INVALID_FINANCE_INPUT", "bad input", 400)), true);
+  assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("conflict", "VERSION_CONFLICT", "stale", 409)), true);
+  assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("forbidden", "FORBIDDEN", "denied", 403)), true);
+  assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("server", "INTERNAL_ERROR", "财务请求处理失败，请稍后重试", 500)), false);
+  assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("conflict", "IDEMPOTENCY_CONFLICT", "conflict", 409)), false);
+  assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("network", "NETWORK_ERROR", "offline", null)), false);
+  assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("server", "HTTP_502", "bad gateway", 502)), false);
+  assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("server", "HTTP_503", "unavailable", 503)), false);
+  assert.equal(isDefiniteFinanceWriteFailure(new FinanceHttpError("server", "HTTP_504", "timeout", 504)), false);
+  assert.equal(isDefiniteFinanceWriteFailure(new Error("unknown")), false);
 });

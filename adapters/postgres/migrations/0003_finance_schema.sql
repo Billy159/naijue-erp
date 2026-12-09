@@ -598,4 +598,26 @@ BEGIN
   END IF;
 END $$;
 
+-- Keep finance_document_number_seq ahead of any existing numbered finance_document tail
+-- so imported historical documents never collide with newly created native document numbers.
+DO $$
+DECLARE
+  v_max_tail bigint;
+  v_last_val bigint;
+  v_is_called boolean;
+BEGIN
+  SELECT COALESCE(MAX(substring(number FROM '([0-9]+)$')::bigint), 0)
+    INTO v_max_tail
+    FROM naijue_erp.finance_document
+   WHERE number ~ '^[A-Z]+-[0-9]{4}-[0-9]{2}-[0-9]+$';
+
+  SELECT last_value, is_called
+    INTO v_last_val, v_is_called
+    FROM naijue_erp.finance_document_number_seq;
+
+  IF v_max_tail > 0 AND (NOT v_is_called OR v_last_val < v_max_tail) THEN
+    PERFORM setval('naijue_erp.finance_document_number_seq', v_max_tail, true);
+  END IF;
+END $$;
+
 COMMIT;
