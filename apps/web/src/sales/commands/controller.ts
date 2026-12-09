@@ -101,14 +101,7 @@ export class SalesCommandWorkspace {
       if (!header || header.status !== (action === 'UNAPPROVE' ? 'APPROVED' : 'DRAFT')) return false;
       if (this.hasDirtyDraft) { this.#notice('请先保存草稿并重新读取，再执行状态操作。'); return false; }
       if (action === 'APPROVE') {
-        let persisted: SalesDraftDto; try { persisted = draftFromSalesDetail(detail!, !this.ordinaryDocuments); } catch { this.#notice('已保存单据缺少明确价格事实或原付款方式编号，无法审核。'); return false; }
-        const historicalMissing = this.ordinaryDocuments && detail!.stockBasis === 'CUTOFF_HISTORY' && persisted.settlements.length === 0;
-        if (detail!.stockBasis === 'CUTOFF_HISTORY' && !historicalMissing && !settlementBalanced(persisted)) {
-          const settled = persisted.settlements.reduce((sum, row) => sum + (row.direction === 'RECEIVE' ? BigInt(row.amount) : -BigInt(row.amount)), 0n);
-          this.#notice(settlementNotice(new SalesCommandError('invalid-request', 'SETTLEMENT_MISMATCH', 'not-sent', null,
-            { netDue: persisted.header.netDue, settled: settled.toString(), difference: (BigInt(persisted.header.netDue) - settled).toString() })));
-          return false;
-        }
+        try { draftFromSalesDetail(detail!, !this.ordinaryDocuments); } catch { this.#notice('已保存单据缺少明确价格事实或原付款方式编号，无法审核。'); return false; }
       }
     }
     let command: SalesCommandDto;

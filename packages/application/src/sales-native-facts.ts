@@ -136,7 +136,7 @@ export function createNativeTransactionSalesBusinessRules(): SalesBusinessRules 
       const hallProof=await historicalHallProof(previous,document,current,tx,stockBasis);
       const retainedReceiveAmount=stockBasis==='CUTOFF_HISTORY'&&priorApproved!==undefined&&isHistoricalReceiveAmountCorrection(priorApproved,document);
       await createCandidateSalesBusinessRules(resolver(document, current, previous,tx,hallProof,retainedReceiveAmount,priorApproved)).assertReferencesAndEconomics(document, tx, retained, stockBasis);
-      if (stockBasis !== 'CUTOFF_HISTORY' && current.customer.creditLimit !== undefined && current.customer.creditLimit !== null) {
+      if (current.customer.creditLimit !== undefined && current.customer.creditLimit !== null) {
         const settled = document.settlements.reduce((sum, row) => addMoney(sum, row.direction === "RECEIVE" ? row.amount : negateMoney(row.amount)), minorAmount("0"));
         const thisUnpaid = document.header.netDue - settled;
         const existingBalance = current.customer.existingBalance ?? minorAmount("0");

@@ -147,7 +147,7 @@ test('SYNTHETIC unified ordinary SALES: imported draft can save and approve with
     assert.equal(f.balance(), 88n);
     assert.equal(f.anchorReads(), 0);
 });
-test('SYNTHETIC unified ordinary SALES: 16 distinct settlements survive save/unapprove/reapprove; equality remains mandatory', async () => {
+test('SYNTHETIC unified ordinary SALES: 16 distinct settlements survive save/unapprove/reapprove; historical draft allows partial settlement', async () => {
     const base = syntheticDraft('SALE', ['10']), due = base.header.netDue;
     const settlements = Array.from({ length: 16 }, (_, i) => ({ ...base.settlements[0]!, id: sid('settlement', 920000 + i), lineNo: i + 1, amount: i === 0 ? due : minorAmount('0') }));
     const f = salesHarness({ ...importedSales(), settlements });
@@ -156,8 +156,9 @@ test('SYNTHETIC unified ordinary SALES: 16 distinct settlements survive save/una
     await f.service.execute({ action: 'APPROVE', actor, requestKey: 'a', expectedVersion: version(6), salesId: ids.sales });
     assert.deepEqual(f.document().settlements, settlements);
     assert.equal(f.document().settlements.length, 16);
-    const mismatch = salesHarness({ ...importedSales('DRAFT'), settlements: settlements.map((r, i) => i === 0 ? { ...r, amount: minorAmount('1') } : r) });
-    await assert.rejects(mismatch.service.execute({ action: 'APPROVE', actor, requestKey: 'bad', expectedVersion: version(4), salesId: ids.sales }), { code: 'SETTLEMENT_MISMATCH' });
+    const partial = salesHarness({ ...importedSales('DRAFT'), settlements: settlements.map((r, i) => i === 0 ? { ...r, amount: minorAmount('1') } : r) });
+    const approved = await partial.service.execute({ action: 'APPROVE', actor, requestKey: 'partial-ok', expectedVersion: version(4), salesId: ids.sales });
+    assert.equal(approved.status, 'APPROVED');
 });
 test('SYNTHETIC unified ordinary SALES: anchored unapprove does not require invented pricing metadata', async () => {
     const original = importedSales(), f = salesHarness({ ...original, lines: original.lines.map(l => ({ ...l, pricingRule: null, zeroConfirmed: null, allocatedDiscount: null, isGift: null })) });

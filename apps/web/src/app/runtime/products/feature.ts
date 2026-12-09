@@ -1,4 +1,5 @@
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
+import { hasStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { ProductEditorCapability, ProductMaintenanceCommand } from '../../../products/product-editor-contracts.ts';
 import { snapshotQueryParameters } from '../../../loading/query-parameters.ts';
@@ -10,7 +11,7 @@ export function createProductsFeature(options:ReadyPageOptions,navigate:Navigate
   const access=(kind:'unauthenticated'|'forbidden')=>session.onAccessFailure({kind});
   const enabled = (flag: boolean | undefined, admin = false) => () => {
     const auth = session.auth.getSnapshot();
-    return flag === true && auth.phase === 'authenticated' && (auth.principal?.role === 'ADMIN' || !admin && auth.principal?.role === 'WAREHOUSE');
+    return flag === true && auth.phase === 'authenticated' && (hasStaffRole(auth.principal, 'ADMIN') || !admin && hasStaffRole(auth.principal, 'WAREHOUSE'));
   };
   let owner:ReadScope|null=null;
   let activeUnresolvedWrite:(()=>boolean)|null=null;

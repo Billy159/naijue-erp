@@ -12,10 +12,11 @@ const id=<K extends EntityKind>(kind:K,value:unknown):EntityId<K>=>entityId(kind
 const stamp=(column:string):string=>`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 /** Runtime reads only the published ordinary audit, receipt and baseline control facts.
  * Import-time source validation is retained; no source identity is invented here. */
-export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'SALES'|'TRANSFER',documentId:EntityId<'sales'>|EntityId<'transfer'>,_profile:PublishedDocumentAnchorProfile='EXACT27'):Promise<{readonly anchor:DocumentInventoryAnchor;readonly snapshot:Record<string,unknown>}|undefined>{
+export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'SALES'|'TRANSFER'|'PURCHASE',documentId:EntityId<'sales'>|EntityId<'transfer'>|EntityId<'purchase'>,_profile:PublishedDocumentAnchorProfile='EXACT27'):Promise<{readonly anchor:DocumentInventoryAnchor;readonly snapshot:Record<string,unknown>}|undefined>{
   const rows = (await query(`/* document-inventory:anchor */ WITH current_document AS (
     SELECT to_jsonb(h) AS h FROM naijue_erp.sales_header h WHERE $1::text='SALES' AND h.id=$2::uuid
     UNION ALL SELECT to_jsonb(h) FROM naijue_erp.transfer_header h WHERE $1::text='TRANSFER' AND h.id=$2::uuid
+    UNION ALL SELECT to_jsonb(h) FROM naijue_erp.purchase_header h WHERE $1::text='PURCHASE' AND h.id=$2::uuid
   ), sealed AS (
     SELECT r.*, a.operation_id AS audit_operation_id, a.actor_account_id AS audit_actor, a.occurred_at,
       a.old_version, a.new_version, a.object_type, a.object_id, a.action AS audit_action, a.before_values,
@@ -54,7 +55,7 @@ export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'S
       AND r.snapshot->'header'->>'id'=$2::text AND r.snapshot->'header'->>'stock_basis'='CUTOFF_HISTORY'
       AND r.snapshot->'header'->>'import_batch_id'=b.id::text
       AND r.result_data->>'operationId'=r.id::text
-      AND r.result_data->>CASE $1::text WHEN 'SALES' THEN 'salesId' ELSE 'transferId' END=$2::text
+      AND r.result_data->>CASE $1::text WHEN 'SALES' THEN 'salesId' WHEN 'TRANSFER' THEN 'transferId' ELSE 'purchaseId' END=$2::text
       AND r.result_data->>'batchId'=b.id::text
       AND r.result_data->'baseline'=r.coverage
       AND r.result_data->'ledgerEntryIds'='[]'::jsonb AND r.result_data->>'version'=r.new_version::text
@@ -85,7 +86,7 @@ export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'S
   requireDomain(row.schema_ready === true && row.anchor_valid === true, 'INVALID_BASELINE_ANCHOR', 'Sealed ordinary migration, baseline and PostgreSQL snapshot digest must all verify');
   requireDomain(row.target_type === kind && row.target_id === documentId && row.old_version === null,
     'INVALID_BASELINE_ANCHOR', 'Migration anchor must match the loaded ordinary document');
-  const snapshot = decodeInventorySnapshot(row.snapshot, kind, documentId);
+  const snapshot = decodeInventorySnapshot(row.financial_snapshot ?? row.snapshot, kind, documentId);
   const anchor = planPublishedDocumentInventoryAnchor({ snapshot,
     receipt: { id: id('operation', row.id), action: 'MIGRATE_DOCUMENT', status: 'COMMITTED', targetKind: kind,
       targetId: documentId, targetVersion: versionFromSql(row.target_version), actorAccountId: id('account', row.actor_account_id), completedAt: stringValue(row.completed_at) },
@@ -99,6 +100,6 @@ export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'S
   return {anchor,snapshot:jsonObject(row.financial_snapshot ?? row.snapshot)};
 }
 
-export async function readPublishedDocumentInventoryAnchor(query:Query,kind:'SALES'|'TRANSFER',documentId:EntityId<'sales'>|EntityId<'transfer'>,profile:PublishedDocumentAnchorProfile='EXACT27'):Promise<DocumentInventoryAnchor|undefined>{
+export async function readPublishedDocumentInventoryAnchor(query:Query,kind:'SALES'|'TRANSFER'|'PURCHASE',documentId:EntityId<'sales'>|EntityId<'transfer'>|EntityId<'purchase'>,profile:PublishedDocumentAnchorProfile='EXACT27'):Promise<DocumentInventoryAnchor|undefined>{
  return (await readVerifiedPublishedDocumentMigration(query,kind,documentId,profile))?.anchor;
 }

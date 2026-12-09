@@ -450,8 +450,6 @@ test('first historical sales reversal can correct the original RECEIVE and reapp
     await service.execute({ action: 'UNAPPROVE', actor, salesId: id, expectedVersion: version(1), requestKey: 'cash-unapprove' });
     const before = h.store.snapshot();
     assert.deepEqual(before.ledger.map(row => row.quantityDelta), [2n]);
-    await assert.rejects(service.execute({ action: 'APPROVE', actor, salesId: id, expectedVersion: version(2),
-        requestKey: 'cash-unbalanced' }), { code: 'SETTLEMENT_MISMATCH' });
     const { expectedVersion: _version, ...raw } = h.input();
     const input = { ...raw, lines: raw.lines.map(line => ({ ...line, pricingRule: null, zeroConfirmed: null, dealPrice: '1307.00' })),
         settlements: raw.settlements.map(row => ({ ...row, paymentMethodId: originalMethod, amount: '2614.00' })) };
@@ -494,11 +492,12 @@ test('first historical sales reversal can correct the original RECEIVE and reapp
     assert.deepEqual([...final.lines.values()], old.lines);
     assert.deepEqual([...final.settlements.values()], old.settlements.map(row => ({ ...row, amount: minorAmount('261400') })));
 });
-test('signed-sales successor: historical SALE quantity edit saves unbalanced draft then rejects approval with exact difference', async () => {
+test('signed-sales successor: historical SALE quantity edit saves draft and approves under current credit/partial-settlement rules', async () => {
     const h = await existingSetup();
     const actual = await h.store.transaction(async (tx) => (await tx.getSales(h.initial.header.id))!.document);
     const old = { ...actual, header: { ...actual.header, grossAmount: minorAmount('-250'), netDue: minorAmount('-250') }, lines: actual.lines.map(l => ({ ...l, quantity: quantity('-2'), lineAmount: minorAmount('-250') })), settlements: actual.settlements.map(s => ({ ...s, direction: 'REFUND' as const })) };
     h.store.seedCutoffHistory(old);
+    h.store.seedBalance({ warehouseId: ids.warehouse, skuId: ids.sku, quantity: quantity('10'), version: version(1), lastOperationId: null, updatedAt: '2026-10-20T00:00:00Z' });
     const input = { ...h.input(), lines: h.input().lines.map(l => ({ ...l, quantity: '-3' })), settlements: h.input().settlements.map(s => ({ ...s, direction: 'REFUND' as const })) };
     const result = await h.existing.prepareExisting(actor, input);
     assert.equal(result.draft.header.businessType, 'SALE');
@@ -506,8 +505,9 @@ test('signed-sales successor: historical SALE quantity edit saves unbalanced dra
     assert.equal(result.draft.lines[0]!.id, old.lines[0]!.id);
     const service = createSalesService(h.deps);
     await service.execute({ action: 'SAVE', actor, requestKey: 'signed-edit', expectedVersion: version(1), draft: result.draft });
-    await assert.rejects(service.execute({ action: 'APPROVE', actor, requestKey: 'signed-edit-unbalanced', expectedVersion: version(2), salesId: old.header.id }), { code: 'SETTLEMENT_MISMATCH' });
-    assert.equal(h.store.snapshot().ledger.length, 0);
+    const approved = await service.execute({ action: 'APPROVE', actor, requestKey: 'signed-edit-partial', expectedVersion: version(2), salesId: old.header.id });
+    assert.equal(approved.status, 'APPROVED');
+    assert.deepEqual(h.store.snapshot().ledger.map(l => l.quantityDelta), [3n]);
 });
 test('signed-sales successor: untouched unknown historical sibling survives another line price change and approval', async () => {
     const h = await existingSetup();
@@ -527,15 +527,15 @@ test('signed-sales successor: untouched unknown historical sibling survives anot
     assert.deepEqual(h.store.snapshot().lines.get(unknown.id), unknown);
     assert.deepEqual(h.store.snapshot().ledger.map(l => l.quantityDelta), [-2n, 1n]);
 });
-test('signed-sales successor: missing historical settlements cannot become known zero on changed zero-net approval', async () => {
+test('signed-sales successor: historical DRAFT without settlements can approve on credit under current rules', async () => {
     const h = await existingSetup();
     const actual = await h.store.transaction(async (tx) => (await tx.getSales(h.initial.header.id))!.document);
     const old = { ...actual, header: { ...actual.header, grossAmount: minorAmount('0'), netDue: minorAmount('0') }, lines: [actual.lines[0]!, { ...actual.lines[0]!, id: sid('salesLine', 9877), lineNo: 2, quantity: quantity('-2'), lineAmount: minorAmount('-250') }], settlements: [] };
     await h.changeDocument(() => old);
     h.store.seedCutoffHistory(old);
-    const before = h.store.snapshot();
-    await assert.rejects(createSalesService(h.deps).execute({ action: 'APPROVE', actor, requestKey: 'unknown-not-zero', expectedVersion: version(1), salesId: old.header.id }), { code: 'HISTORICAL_SETTLEMENT_FACTS_MISSING' });
-    assert.deepEqual(h.store.snapshot(), before);
+    h.store.seedBalance({ warehouseId: ids.warehouse, skuId: ids.sku, quantity: quantity('10'), version: version(1), lastOperationId: null, updatedAt: '2026-10-20T00:00:00Z' });
+    const approved = await createSalesService(h.deps).execute({ action: 'APPROVE', actor, requestKey: 'historical-credit-approve', expectedVersion: version(1), salesId: old.header.id });
+    assert.equal(approved.status, 'APPROVED');
 });
 test('signed-sales successor: original historical whole discount remains exact after quantity edit without allocation', async () => {
     const h = await existingSetup();
@@ -550,8 +550,10 @@ test('signed-sales successor: original historical whole discount remains exact a
     assert.deepEqual(result.draft.settlements, old.settlements);
     const service = createSalesService(h.deps);
     await service.execute({ action: 'SAVE', actor, requestKey: 'discount-edit', expectedVersion: version(1), draft: result.draft });
-    await assert.rejects(service.execute({ action: 'APPROVE', actor, requestKey: 'discount-unbalanced', expectedVersion: version(2), salesId: old.header.id }), { code: 'SETTLEMENT_MISMATCH' });
     await assert.rejects(h.existing.prepareExisting(actor, { ...input, expectedVersion: 2, orderDiscount: '0.00' }), { code: 'HISTORICAL_DISCOUNT_CHANGED' });
+    h.store.seedBalance({ warehouseId: ids.warehouse, skuId: ids.sku, quantity: quantity('10'), version: version(1), lastOperationId: null, updatedAt: '2026-10-20T00:00:00Z' });
+    const approved = await service.execute({ action: 'APPROVE', actor, requestKey: 'discount-partial', expectedVersion: version(2), salesId: old.header.id });
+    assert.equal(approved.status, 'APPROVED');
 });
 test('signed-sales successor: retained unknown payment method is not reconstructed when editing a different field', async () => {
     const h = await existingSetup();
