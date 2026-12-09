@@ -35,14 +35,16 @@ BEGIN
      OR NEW.result_data->>'version' IS DISTINCT FROM a.new_version::text
      OR NEW.result_data->>'status' IS DISTINCT FROM snap->'header'->>'status'
      OR NEW.result_data->>'exposureDigest' IS DISTINCT FROM encode(sha256(convert_to(snap::text,'UTF8')),'hex')
-     OR jsonb_typeof(snap->'header')<>'object' OR jsonb_typeof(snap->'lines')<>'array' OR snap->'settlements'<>'[]'::jsonb
+     OR jsonb_typeof(snap->'header')<>'object' OR jsonb_typeof(snap->'lines')<>'array' OR jsonb_array_length(snap->'lines')=0 OR snap->'settlements'<>'[]'::jsonb
      OR (snap - ARRAY['header','lines','settlements'])<>'{}'::jsonb
      OR b.inventory_mode<>'DOCUMENT_CONVERSION' OR b.mapping_version<>'DOCUMENT_CONVERSION_V1' OR b.status<>'IMPORTED'
      OR baseline.inventory_mode<>'CUTOFF_STOCK_BASELINE' OR baseline.status<>'IMPORTED' OR baseline.completed_at IS NULL
-     OR baseline.cutoff_at IS DISTINCT FROM b.cutoff_at
+     OR baseline.cutoff_at IS DISTINCT FROM b.cutoff_at OR baseline.source_hash IS DISTINCT FROM b.source_hash
      OR cov->>'state'<>'CONFIRMED' OR cov->>'baselineManifestSha256' IS DISTINCT FROM baseline.source_hash
      OR (cov->>'cutoffAt')::timestamptz IS DISTINCT FROM baseline.cutoff_at
-     OR cov->>'coverageDigest' !~ '^[0-9a-f]{64}$'
+     OR cov->>'coverageDigest' IS DISTINCT FROM encode(sha256(convert_to(
+          baseline.id::text || ':' || baseline.source_hash || ':' || b.id::text || ':' || NEW.target_id::text || ':' || a.new_version::text || ':' || (NEW.result_data->>'exposureDigest'),
+          'UTF8')), 'hex')
      OR (cov - ARRAY['state','baselineBatchId','baselineManifestSha256','cutoffAt','coverageDigest'])<>'{}'::jsonb
      OR EXISTS(SELECT 1 FROM naijue_erp.inventory_ledger l WHERE l.operation_id=NEW.id) THEN
     RAISE EXCEPTION 'purchase migration anchor requires verified cutoff history header, lines, and baseline coverage' USING ERRCODE='23514';
@@ -125,7 +127,7 @@ BEGIN
     RETURN;
   END IF;
 
-  WITH missing_purchases AS (
+  WITH raw_missing AS (
     SELECT
       h.id AS purchase_id,
       h.import_batch_id,
@@ -142,21 +144,20 @@ BEGIN
           WHERE l.purchase_id = h.id
         ), '[]'::jsonb),
         'settlements', '[]'::jsonb
-      ) AS snapshot,
-      jsonb_build_object(
-        'state', 'CONFIRMED',
-        'baselineBatchId', baseline_row.id::text,
-        'baselineManifestSha256', baseline_row.source_hash,
-        'cutoffAt', to_char(baseline_row.cutoff_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
-        'coverageDigest', encode(sha256(convert_to(baseline_row.id::text || ':' || h.id::text || ':' || h.version::text, 'UTF8')), 'hex')
-      ) AS baseline_json
+      ) AS snapshot
     FROM naijue_erp.purchase_header h
     JOIN naijue_erp.import_batch b ON b.id = h.import_batch_id
     WHERE h.stock_basis = 'CUTOFF_HISTORY'
+      AND h.status = 'APPROVED'
       AND b.inventory_mode = 'DOCUMENT_CONVERSION'
       AND b.mapping_version = 'DOCUMENT_CONVERSION_V1'
       AND b.status = 'IMPORTED'
       AND b.cutoff_at = baseline_row.cutoff_at
+      AND b.source_hash = baseline_row.source_hash
+      AND EXISTS (
+        SELECT 1 FROM naijue_erp.purchase_line pl
+        WHERE pl.purchase_id = h.id AND pl.is_current
+      )
       AND NOT EXISTS (
         SELECT 1 FROM naijue_erp.operation_receipt r
         WHERE r.target_type = 'PURCHASE' AND r.target_id = h.id AND r.action = 'MIGRATE_DOCUMENT'
@@ -166,6 +167,20 @@ BEGIN
         JOIN naijue_erp.purchase_line pl ON pl.id = l.source_purchase_line_id
         WHERE pl.purchase_id = h.id
       )
+  ), missing_purchases AS (
+    SELECT
+      rm.*,
+      encode(sha256(convert_to(rm.snapshot::text, 'UTF8')), 'hex') AS exposure_digest,
+      jsonb_build_object(
+        'state', 'CONFIRMED',
+        'baselineBatchId', baseline_row.id::text,
+        'baselineManifestSha256', baseline_row.source_hash,
+        'cutoffAt', to_char(baseline_row.cutoff_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+        'coverageDigest', encode(sha256(convert_to(
+          baseline_row.id::text || ':' || baseline_row.source_hash || ':' || rm.import_batch_id::text || ':' || rm.purchase_id::text || ':' || rm.version::text || ':' || encode(sha256(convert_to(rm.snapshot::text, 'UTF8')), 'hex'),
+          'UTF8')), 'hex')
+      ) AS baseline_json
+    FROM raw_missing rm
   ), inserted_receipts AS (
     INSERT INTO naijue_erp.operation_receipt (
       id, actor_account_id, request_key, request_hash, action, target_type, target_id, status, result_data, completed_at
@@ -184,7 +199,7 @@ BEGIN
         'purchaseId', m.purchase_id::text,
         'batchId', m.import_batch_id::text,
         'sourceRecordId', m.source_record_id,
-        'exposureDigest', encode(sha256(convert_to(m.snapshot::text, 'UTF8')), 'hex'),
+        'exposureDigest', m.exposure_digest,
         'baseline', m.baseline_json,
         'ledgerEntryIds', '[]'::jsonb,
         'version', m.version,
