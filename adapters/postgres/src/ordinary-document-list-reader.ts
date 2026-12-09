@@ -319,7 +319,11 @@ async function maintainedTotalsAvailable(query: Query, kind: Kind): Promise<bool
           AND t.tgenabled IN ('O','A'))=4 certified`)).certified === true;
 }
 function effectiveTotalsStatusSql(statuses: readonly string[]): string {
-  return statuses.includes('DRAFT') && !statuses.includes('APPROVED') ? "h.status='DRAFT'" : "h.status='APPROVED'";
+  const hasDraft = statuses.includes('DRAFT');
+  const hasApproved = statuses.includes('APPROVED');
+  if (hasDraft && hasApproved) return "h.status IN ('DRAFT','APPROVED')";
+  if (hasDraft) return "h.status='DRAFT'";
+  return "h.status='APPROVED'";
 }
 function salesTotalsSql(p: Predicate, maintained: boolean, statuses: readonly string[] = []): string {
   const money = ',' + ['gross_amount', 'order_discount', 'net_due'].map(column => `coalesce(sum(h.${column}::numeric),0)::text AS ${column}`).join(',');

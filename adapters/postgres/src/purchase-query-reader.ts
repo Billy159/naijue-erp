@@ -241,10 +241,12 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
   async readTotals(read: PurchaseQueryContext<PurchaseTotalsQuery>): Promise<PurchaseTotals> {
     const f = read.parameters.filter;
     const p = new PurchasePredicate(); p.filter(f);
-    const effStatus = f.statuses.includes("DRAFT") && !f.statuses.includes("APPROVED") ? "DRAFT" : "APPROVED";
+    const hasDraft = f.statuses.includes("DRAFT");
+    const hasApproved = f.statuses.includes("APPROVED");
+    const effCond = hasDraft && hasApproved ? "status IN ('DRAFT', 'APPROVED')" : hasDraft ? "status = 'DRAFT'" : "status = 'APPROVED'";
     return this.snapshot(read, async query => {
       const row = (await query(`WITH matched AS (SELECT h.id, h.status, h.total_amount ${RELATIONS} WHERE ${p.where()}),
-        effective AS (SELECT id, total_amount FROM matched WHERE status = '${effStatus}')
+        effective AS (SELECT id, total_amount FROM matched WHERE ${effCond})
         SELECT (SELECT COUNT(*)::text FROM matched) AS doc_count,
           COALESCE((SELECT SUM(e.total_amount::numeric) FROM effective e), 0)::text AS total_amount,
           COALESCE(SUM(CASE WHEN l.quantity > 0 THEN l.quantity::numeric ELSE 0 END), 0)::text AS in_qty,
