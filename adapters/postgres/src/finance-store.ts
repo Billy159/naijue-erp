@@ -135,6 +135,7 @@ interface RetainedFinanceReferences {
   readonly hallId: string | null;
   readonly accountIds: ReadonlySet<string>;
   readonly categoryIds: ReadonlySet<string>;
+  readonly categoryCounts: ReadonlyMap<string, number>;
 }
 
 const CUSTOMER_CREDIT_DOC_KINDS = new Set(["PAYMENT", "RECEIPT", "PARTY_ADJUST", "EXPENSE"]);
@@ -144,10 +145,21 @@ function collectCustomerCreditPartyId(status: unknown, docKind: unknown, partyKi
   return CUSTOMER_CREDIT_DOC_KINDS.has(String(docKind)) ? partyId : null;
 }
 
-async function lockCustomerCreditParties(query: PgQuery, partyIds: readonly (string | null)[]): Promise<void> {
-  const ordered = [...new Set(partyIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).map(id => id.trim().toLowerCase()))].sort();
+async function lockCustomerCreditParties(
+  query: PgQuery,
+  partyIds: readonly (string | null)[],
+  alreadyLocked?: Set<string>,
+): Promise<void> {
+  const ordered = [...new Set(
+    partyIds
+      .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+      .map(id => id.trim().toLowerCase()),
+  )]
+    .filter(cid => !alreadyLocked?.has(cid))
+    .sort();
   for (const cid of ordered) {
     await query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:customer-credit:${cid}`]);
+    alreadyLocked?.add(cid);
   }
 }
 
@@ -201,8 +213,12 @@ async function validateDocumentReferences(
       "FINANCE_REFERENCE_UNAVAILABLE",
       expectedKind === "EXPENSE" ? "所选费用项目不存在或类型不匹配" : "所选收入项目不存在或类型不匹配",
     );
+    const nextCatCounts = new Map<string, number>();
+    for (const l of values.lines) {
+      nextCatCounts.set(l.categoryId, (nextCatCounts.get(l.categoryId) ?? 0) + 1);
+    }
     requireDomain(
-      rows.every(r => r.is_leaf !== false || Boolean(retained?.categoryIds.has(String(r.id)))),
+      rows.every(r => r.is_leaf !== false || (nextCatCounts.get(String(r.id)) ?? 0) <= (retained?.categoryCounts.get(String(r.id)) ?? 0)),
       "FINANCE_REFERENCE_UNAVAILABLE",
       "不能选择包含下级明细的父级收支项目",
     );
@@ -276,6 +292,18 @@ export class PostgresFinanceStore implements FinanceStore {
             ],
           );
         } else {
+          const lockedCredit = new Set<string>();
+          const peekRows = (await query(
+            `SELECT status, doc_kind, party_kind, party_id FROM naijue_erp.finance_document WHERE id = $1::uuid`,
+            [docId],
+          )).rows;
+          if (peekRows.length === 1) {
+            const peek = peekRows[0]!;
+            await lockCustomerCreditParties(query, [
+              collectCustomerCreditPartyId(peek.status, peek.doc_kind, peek.party_kind, peek.party_id ? String(peek.party_id) : null),
+              collectCustomerCreditPartyId(targetStatus, v.docKind, v.partyKind, v.partyId),
+            ], lockedCredit);
+          }
           const existingRows = (await query(
             `SELECT * FROM naijue_erp.finance_document WHERE id = $1::uuid FOR UPDATE`,
             [docId],
@@ -305,6 +333,11 @@ export class PostgresFinanceStore implements FinanceStore {
             `SELECT line_no, payment_account_id, payment_method_id, amount::text FROM naijue_erp.finance_document_settlement WHERE document_id = $1::uuid ORDER BY line_no`,
             [docId],
           )).rows;
+          const beforeCatCounts = new Map<string, number>();
+          for (const l of beforeLines) {
+            const cid = String(l.category_id);
+            beforeCatCounts.set(cid, (beforeCatCounts.get(cid) ?? 0) + 1);
+          }
           await validateDocumentReferences(query, v, {
             partyKey: existing.party_kind && existing.party_id ? `${String(existing.party_kind)}:${String(existing.party_id)}` : null,
             hallId: existing.hall_id ? String(existing.hall_id) : null,
@@ -314,11 +347,12 @@ export class PostgresFinanceStore implements FinanceStore {
               ...beforeSettlements.map(s => String(s.payment_account_id)),
             ]),
             categoryIds: new Set<string>(beforeLines.map(l => String(l.category_id))),
+            categoryCounts: beforeCatCounts,
           });
           await lockCustomerCreditParties(query, [
             collectCustomerCreditPartyId(existing.status, existing.doc_kind, existing.party_kind, existing.party_id ? String(existing.party_id) : null),
             collectCustomerCreditPartyId(targetStatus, v.docKind, v.partyKind, v.partyId),
-          ]);
+          ], lockedCredit);
           beforeValues = { header: existing, lines: beforeLines, settlements: beforeSettlements };
 
           await query(
@@ -422,6 +456,19 @@ export class PostgresFinanceStore implements FinanceStore {
       }
 
       // APPROVE (draft -> posted) or VOID (draft or posted -> void)
+      const lockedTransitionCredit = new Set<string>();
+      const peekTransitionRows = (await query(
+        `SELECT status, doc_kind, party_kind, party_id FROM naijue_erp.finance_document WHERE id = $1::uuid`,
+        [command.id],
+      )).rows;
+      if (peekTransitionRows.length === 1) {
+        const peek = peekTransitionRows[0]!;
+        const targetNext = command.action === "APPROVE" ? "APPROVED" : "VOID";
+        await lockCustomerCreditParties(query, [
+          collectCustomerCreditPartyId(peek.status, peek.doc_kind, peek.party_kind, peek.party_id ? String(peek.party_id) : null),
+          collectCustomerCreditPartyId(targetNext, peek.doc_kind, peek.party_kind, peek.party_id ? String(peek.party_id) : null),
+        ], lockedTransitionCredit);
+      }
       const rows = (await query(
         `SELECT * FROM naijue_erp.finance_document WHERE id = $1::uuid FOR UPDATE`,
         [command.id],
@@ -445,7 +492,7 @@ export class PostgresFinanceStore implements FinanceStore {
       await lockCustomerCreditParties(query, [
         collectCustomerCreditPartyId(currentStatus, existing.doc_kind, existing.party_kind, existing.party_id ? String(existing.party_id) : null),
         collectCustomerCreditPartyId(nextStatus, existing.doc_kind, existing.party_kind, existing.party_id ? String(existing.party_id) : null),
-      ]);
+      ], lockedTransitionCredit);
       await query(
         `UPDATE naijue_erp.finance_document SET
           status = $2,
