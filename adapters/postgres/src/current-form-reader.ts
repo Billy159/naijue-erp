@@ -315,18 +315,18 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
             where = `r.enabled AND (${match("r.name")} OR ${match("r.code")})${historicalFilter}`;
             baseColumns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, r.price_tier, r.credit_limit::text AS credit_limit`;
           }
-          const canReadFinanceLedger = grant.kind === "all" && hasAnyStaffRole({ role: identity.role, roles }, "ADMIN", "FINANCE");
+          const canReadFullCustomerBalance = grant.kind === "all" && hasAnyStaffRole({ role: identity.role, roles }, "ADMIN", "FINANCE", "WAREHOUSE");
           let balanceScope = "TRUE";
           if (grant.kind !== "all") { orderValues.push(grant.hallIds); balanceScope = `sh.hall_id = ANY($${values.length + orderValues.length}::uuid[])`; }
           let balanceNative = "TRUE";
-          if (!canReadFinanceLedger && isSalesperson && identity.hallId !== null) {
+          if (!canReadFullCustomerBalance && isSalesperson && identity.hallId !== null) {
             orderValues.push(identity.hallId);
             const hallParam = values.length + orderValues.length;
             orderValues.push(identity.accountId);
             const accountParam = values.length + orderValues.length;
             balanceNative = `(sh.hall_id = $${hallParam}::uuid OR sh.created_by_account_id = $${accountParam}::uuid)`;
           }
-          const financeExtraSql = canReadFinanceLedger
+          const financeExtraSql = canReadFullCustomerBalance
             ? ` + COALESCE((SELECT SUM(op.net_receivable) FROM naijue_erp.finance_opening_party op WHERE op.party_kind = 'CUSTOMER' AND op.party_id = r.id), 0) + COALESCE((SELECT SUM(CASE d.doc_kind WHEN 'PAYMENT' THEN (d.total_amount + d.discount_amount) WHEN 'RECEIPT' THEN -(d.total_amount + d.discount_amount) WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0)) ELSE 0 END) FROM naijue_erp.finance_document d WHERE d.status = 'APPROVED' AND d.party_kind = 'CUSTOMER' AND d.party_id = r.id AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')), 0)`
             : "";
           const balanceSql = `ROUND((COALESCE((SELECT SUM(sh.net_due - COALESCE((SELECT SUM(CASE ss.direction WHEN 'RECEIVE' THEN ss.amount ELSE -ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = sh.id), 0)) FROM naijue_erp.sales_header sh WHERE sh.customer_id = r.id AND sh.status = 'APPROVED' AND ${balanceScope} AND ${balanceNative}), 0)${financeExtraSql})::numeric, 2)::text AS customer_balance`;
@@ -390,7 +390,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           requireDomain(isCustomerPriceTier(tier), "INVALID_DATABASE_VALUE", "Invalid customer price_tier");
           const creditLimit = row.credit_limit === undefined || row.credit_limit === null ? null : price(row.credit_limit);
           const balance = row.customer_balance === undefined ? "0.00" : signedPrice(row.customer_balance);
-          const balanceScoped = grant.kind !== "all" || !hasAnyStaffRole({ role: identity.role, roles }, "ADMIN", "FINANCE");
+          const balanceScoped = grant.kind !== "all" || !hasAnyStaffRole({ role: identity.role, roles }, "ADMIN", "FINANCE", "WAREHOUSE");
           const visibleTier = identity.role === "SALESPERSON" ? DEFAULT_CUSTOMER_PRICE_TIER : tier;
           const isHallDefaultCustomer = row.is_hall_default_customer === undefined ? undefined : booleanValue(row.is_hall_default_customer);
           customerExtras = { priceTier: visibleTier, creditLimit, balance, ...(balanceScoped ? { balanceScoped: true } : {}), ...(isHallDefaultCustomer !== undefined ? { isHallDefaultCustomer } : {}) };
