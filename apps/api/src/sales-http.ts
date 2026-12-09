@@ -15,6 +15,7 @@ import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaTyp
 export type SalesAuthenticationInput = HttpAuthenticationInput;
 export interface SalesHttpOptions {
   readonly authenticate: (input: SalesAuthenticationInput) => Promise<ActorContext | null>;
+  readonly authenticateBatchApprove?: (input: SalesAuthenticationInput) => Promise<{ readonly accountId: string; readonly hallId: string | null; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON" } | null>;
   readonly dependencies: SalesDependencies;
   readonly preparation?: { prepareCreate(actor: ActorContext, proposal: NativeSalesCreateProposal): Promise<SalesDraft> };
   readonly existingPreparation?: { prepareExisting(actor: ActorContext, proposal: NativeSalesExistingProposal): Promise<NativeSalesExistingPrepared> };
@@ -98,6 +99,13 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       const actor = getActor(request);
+      requireDomain(typeof options.authenticateBatchApprove === "function", "FORBIDDEN", "销货单批量审核仅限管理员与仓库人员操作");
+      const roleActor = await options.authenticateBatchApprove({ headers: request.headers, ip: request.ip, method: request.method, url: request.url });
+      requireDomain(
+        roleActor !== null && roleActor.accountId === actor.accountId && (roleActor.role === "ADMIN" || roleActor.role === "WAREHOUSE"),
+        "FORBIDDEN",
+        "销货单批量审核仅限管理员与仓库人员操作",
+      );
       const batch = parseBatchApproveRequest(request.body);
       const result = await executeBatchApprove({
         requestKey: batch.requestKey,
