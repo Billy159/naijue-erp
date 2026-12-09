@@ -571,7 +571,7 @@ export function FinanceBookkeepingPage(props: {
                               const remMinor = parseExactMoneyMinor(next[0]!.amount);
                               if (prev.docKind === 'EXPENSE' && prev.partyKey) {
                                 const backToUnpaid = prev.unpaidCredit && !next[0]!.paymentAccountId && !next[0]!.amount.trim();
-                                return { ...prev, splitMode: false, isPartialCredit: !backToUnpaid && remMinor !== lm, settlements: next };
+                                return { ...prev, splitMode: false, isPartialCredit: !backToUnpaid && (prev.isPartialCredit || remMinor !== lm), settlements: next };
                               }
                               return { ...prev, splitMode: !(remMinor !== null && remMinor === lm), settlements: next };
                             }
@@ -590,7 +590,7 @@ export function FinanceBookkeepingPage(props: {
                   <div className="fin-grid-main">
                     <div className="fin-field">
                       <div className="fin-field-head"><label>历史往来单位</label></div>
-                      <FinanceSearchSelect options={partySelectOptions} value={editor.partyKey} onChange={v => setEditor(prev => { if (!prev) return prev; const lm = sumMinorDrafts(prev.lines); return { ...prev, partyKey: v, isPartialCredit: !!v && prev.isPartialCredit, settlements: !v && prev.settlements.length === 1 ? [{ ...prev.settlements[0]!, amount: lm !== 0n ? formatMinorDecimal(lm) : '' }] : prev.settlements }; })} clearable placeholder="无（全额现结）" size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel="部分挂账往来单位" />
+                      <FinanceSearchSelect options={partySelectOptions} value={editor.partyKey} onChange={v => setEditor(prev => { if (!prev) return prev; const lm = sumMinorDrafts(prev.lines); return { ...prev, partyKey: v, unpaidCredit: !!v && prev.unpaidCredit, isPartialCredit: !!v && prev.isPartialCredit, splitMode: false, settlements: !v && prev.settlements.length === 1 ? [{ ...prev.settlements[0]!, amount: lm !== 0n ? formatMinorDecimal(lm) : '' }] : prev.settlements }; })} clearable placeholder="无（全额现结）" size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel="部分挂账往来单位" />
                     </div>
                     <div className="fin-field">
                       <div className="fin-field-head"><label>本次实付金额<span className="fin-req">*</span></label></div>
