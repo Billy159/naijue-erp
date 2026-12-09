@@ -62,29 +62,33 @@
 @media (max-width:1680px){#page .sale-filter-primary{grid-template-columns:repeat(3,minmax(130px,1fr)) auto}#page .sale-filter-actions{grid-column:4;grid-row:1/span 2;align-self:end}}
 @media (max-width:1200px){#page .sale-filter-primary{grid-template-columns:repeat(2,minmax(130px,1fr))}#page .sale-filter-actions{grid-column:1/-1;grid-row:auto}#page .sale-editor>.sale-doc-header{grid-template-columns:repeat(3,minmax(0,1fr))!important}#page .sale-editor{height:auto;min-height:calc(100dvh - var(--ui-topbar))}#page .sale-editor .sale-entry-section{min-height:280px}#page .sale-editor .sale-lines{max-height:55dvh}}
 @media (max-width:700px){#page .sale-filter-primary,#page .sale-filter-extra{grid-template-columns:1fr 1fr}#page .sale-editor>.sale-doc-header{grid-template-columns:1fr 1fr!important}#page .sale-editor .sale-summary{flex-wrap:wrap}}
-#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(1){width:90px}
-#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(2){width:180px}
-#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(3){width:75px}
-#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(4){width:90px}
-#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(5){width:110px}
-#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(6){width:80px}
-#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(7){width:240px}
-#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(8){width:96px}
+#page [data-document-list="sales"] .tc-list-scroll table{min-width:1246px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check{min-width:1282px}
+#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(1){width:88px}
+#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(2){width:146px}
+#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(3){width:74px}
+#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(4){width:82px}
+#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(5){width:118px}
+#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(6){width:110px}
+#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(7){width:70px}
+#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(8){width:196px}
 #page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(9){width:80px}
-#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(10){width:145px}
-#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(11){width:70px}
+#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(10){width:86px}
+#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(11){width:136px}
+#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(12){width:60px}
 #page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(1){width:36px}
 #page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(2){width:88px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(3){width:148px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(4){width:70px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(5){width:84px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(6){width:126px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(7){width:74px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(8){width:214px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(9){width:88px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(10){width:86px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(11){width:140px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(12){width:62px}
-#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) td:nth-child(7) .tc-product-tags,#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check td:nth-child(8) .tc-product-tags{overflow:hidden}
-#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) td:nth-child(7) .tc-product-tag,#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check td:nth-child(8) .tc-product-tag{max-width:72px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(3){width:146px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(4){width:74px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(5){width:82px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(6){width:118px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(7){width:110px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(8){width:70px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(9){width:196px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(10){width:80px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(11){width:86px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(12){width:136px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(13){width:60px}
+#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) td:nth-child(8) .tc-product-tags,#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check td:nth-child(9) .tc-product-tags{overflow:hidden}
+#page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) td:nth-child(8) .tc-product-tag,#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check td:nth-child(9) .tc-product-tag{max-width:72px}
 
