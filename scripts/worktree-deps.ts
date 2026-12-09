@@ -57,6 +57,9 @@ export function ensureWorktreeNodeModules(
     return { status: "present", nodeModulesPath: localModules };
   }
   if (hasPathEntry(localModules)) {
+    if (existsSync(localModules)) {
+      return { status: "present", nodeModulesPath: localModules };
+    }
     throw new Error(`Broken node_modules symlink at ${localModules}; remove it or run 'npm ci'.`);
   }
 
@@ -86,7 +89,7 @@ export function ensureWorktreeNodeModules(
   } catch (err) {
     if ((err as NodeJS.ErrnoException)?.code === "EEXIST" && existsSync(localModules)) {
       if (realpathSync(localModules) === realpathSync(sharedModules)) {
-        return { status: "present", nodeModulesPath: localModules, targetPath: sharedModules };
+        return { status: "present", nodeModulesPath: localModules };
       }
     }
     throw err;
