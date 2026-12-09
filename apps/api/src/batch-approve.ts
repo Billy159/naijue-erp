@@ -130,7 +130,9 @@ export function trackClientDisconnect(replyRaw: { readonly writableEnded: boolea
   };
 }
 
-export const BATCH_APPROVE_DEFAULT_CONCURRENCY = 3;
+// Default to 1 to guarantee deterministic first-item-wins priority when batch items compete
+// for the same scarce SKU stock or customer credit limit; callers with independent items may opt into concurrency > 1.
+export const BATCH_APPROVE_DEFAULT_CONCURRENCY = 1;
 
 export async function executeBatchApprove(input: {
   readonly requestKey: string;

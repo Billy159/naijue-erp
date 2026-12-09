@@ -165,6 +165,7 @@ test("perf-100x guard: /sales/batch-approve deduplicates per-request session res
   const concurrentRes = await executeBatchApprove({
     requestKey: "conc-batch",
     docLabel: "销货单",
+    concurrency: 3,
     items,
     approveOne: async (item) => {
       inFlight += 1;

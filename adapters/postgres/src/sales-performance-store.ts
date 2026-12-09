@@ -49,6 +49,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   readonly #pendingLogFinalizations = new Map<string, { readonly status: "SENT" | "FAILED"; readonly errorMessage: string | null }>();
   #staleSendingCleaned = false;
   #sendingWritesInFlight = 0;
+  #sendingEpoch = 0;
   constructor(pool: PgPool, options?: SalesPerformanceStoreOptions) { this.#pool = pool; this.#appOrigin = options?.appOrigin ?? null; this.#sender = options?.sender ?? defaultWecomWebhookSender; this.#now = options?.now ?? (() => new Date()); }
   async #flushPendingLogFinalizations(): Promise<void> {
     for (const [id, entry] of this.#pendingLogFinalizations.entries()) {
@@ -58,6 +59,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       } catch { return; }
     }
     if (this.#staleSendingCleaned || this.#sendingWritesInFlight > 0) return;
+    const epochBefore = this.#sendingEpoch;
     const hasRemainingSending = await runTx(this.#pool, async query => {
       const readyRes = await query(`SELECT naijue_erp.standard_business_ready() AS ready`);
       if (readyRes.rows[0]?.ready !== true) return true;
@@ -67,7 +69,9 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       const remain = await query(`SELECT EXISTS (SELECT 1 FROM naijue_erp.sales_performance_wecom_log WHERE status = 'SENDING') AS has_sending`);
       return Boolean(remain.rows[0]?.has_sending);
     }).catch(() => true);
-    if (!hasRemainingSending && this.#sendingWritesInFlight === 0) this.#staleSendingCleaned = true;
+    if (!hasRemainingSending && this.#sendingWritesInFlight === 0 && this.#sendingEpoch === epochBefore) {
+      this.#staleSendingCleaned = true;
+    }
   }
   async #finalizeWecomLog(id: string, status: "SENT" | "FAILED", errorMessage: string | null): Promise<void> {
     const delays = [0, 150, 400];
@@ -255,6 +259,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     await this.#flushPendingLogFinalizations();
     const input = rawInput as Partial<PushWecomPerformanceInput>, period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now()), triggerKind = input.triggerKind === "TEST" ? "TEST" : "MANUAL";
     const { report, snapshotAt } = await this.#snapshot(undefined, async query => { const snapAt = await this.#assertBusinessReadyAndSnapshotAt(query); await assertPerformanceActor(query, actor, true); const cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); const computed = await this.#computeReportWithSnapshot(query, period, undefined, true); return { report: computed.report, snapshotAt: snapAt }; });
+    this.#sendingEpoch += 1;
     this.#sendingWritesInFlight += 1;
     this.#staleSendingCleaned = false;
     let logId: string;
@@ -269,6 +274,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
         return { logId: id, webhookUrl: cfg.webhookUrl! };
       }));
     } finally {
+      this.#sendingEpoch += 1;
       this.#staleSendingCleaned = false;
       this.#sendingWritesInFlight -= 1;
     }
@@ -297,6 +303,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     catch (err) { if (err instanceof DomainError && err.code === "PERFORMANCE_UNAVAILABLE") return false; throw err; }
     const actualHhmm = this.#beijingHhmm(computed.snapshotAt);
     const markdown = buildWecomMarkdownMessage(computed.report, { appOrigin: this.#appOrigin, cutoffNote: `定时推送 · 截至 ${actualHhmm} 已审核数据` });
+    this.#sendingEpoch += 1;
     this.#sendingWritesInFlight += 1;
     this.#staleSendingCleaned = false;
     let claim: { readonly id: string; readonly webhookUrl: string } | null;
@@ -309,6 +316,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
         return ins.rows.length === 1 ? { id: String(ins.rows[0]!.id), webhookUrl: cfg.webhookUrl } : null;
       });
     } finally {
+      this.#sendingEpoch += 1;
       this.#staleSendingCleaned = false;
       this.#sendingWritesInFlight -= 1;
     }
