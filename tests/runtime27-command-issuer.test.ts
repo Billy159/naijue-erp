@@ -142,8 +142,8 @@ test('runtime27 command authority is unavailable before BEGIN or after transacti
     await assert.rejects(i.runtime27.assertReady(c, 'DOCUMENT_COMMAND'));
     c.release();
 });
-test('startup schema readiness verifies all 47 required naijue_erp tables and rejects missing tables', async () => {
-    assert.equal(REQUIRED_NAIJUE_TABLES.length, 47);
+test('startup schema readiness verifies all 51 required naijue_erp tables and rejects missing tables', async () => {
+    assert.equal(REQUIRED_NAIJUE_TABLES.length, 51);
     const all44 = [...REQUIRED_NAIJUE_TABLES];
     let released = 0;
     await verifyDatabaseSchemaReady({

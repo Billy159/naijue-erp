@@ -71,6 +71,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     },
     outdir,
     bundle: true,
+    preserveSymlinks: true,
     splitting: true,
     format: 'esm',
     platform: 'browser',
@@ -113,7 +114,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
         });
         builder.onLoad({ filter: /.*/, namespace: 'replica-inline-style' }, async args => {
           await input(args.path);
-          const inlineCss = await build({ absWorkingDir: root, entryPoints: [args.path], bundle: true, minify: true, write: false, metafile: true, alias: { '@arco-design/web-react': path.join(root, 'node_modules/@arco-design/web-react') }, loader: { '.svg': 'dataurl', '.png': 'dataurl', '.jpg': 'dataurl', '.woff2': 'dataurl' } });
+          const inlineCss = await build({ absWorkingDir: root, entryPoints: [args.path], bundle: true, preserveSymlinks: true, minify: true, write: false, metafile: true, alias: { '@arco-design/web-react': path.join(root, 'node_modules/@arco-design/web-react') }, loader: { '.svg': 'dataurl', '.png': 'dataurl', '.jpg': 'dataurl', '.woff2': 'dataurl' } });
           for (const dep of Object.keys(inlineCss.metafile.inputs)) await input(path.resolve(root, dep));
           return { contents: inlineCss.outputFiles[0].text, loader: 'text' };
         });

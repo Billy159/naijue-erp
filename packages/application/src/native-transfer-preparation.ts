@@ -104,16 +104,7 @@ export function createNativeManualTransferReferences(): TransferReferences {
 }
 
 const manualTransferReferences = createNativeManualTransferReferences();
-const baseTransferReferences = createSourceConfirmedTransferReferences();
-export const ordinaryTransferReferences = Object.freeze<TransferReferences>({
-  async assertValid(tx, actor, action, previous, proposed) {
-    if (action !== "SAVE") await baseTransferReferences.assertValid(tx, actor, action, previous, proposed);
-    await manualTransferReferences.assertValid(tx, actor, action, previous, proposed);
-  },
-  async assertLockedBalances(tx, action, proposed) {
-    await baseTransferReferences.assertLockedBalances?.(tx, action, proposed);
-  }
-});
+export const ordinaryTransferReferences: TransferReferences = manualTransferReferences;
 
 export function createNativeTransferPreparation(dependencies: TransferDependencies) {
   return Object.freeze({ async prepareCreate(actorInput: TransferActor, input: NativeTransferCreateProposal): Promise<TransferDraft> {
