@@ -276,11 +276,13 @@ function fastProvenExplicitZeroSql(warehouseExpr: string, skuExpr: string): stri
 }
 
 function isNotExplicitZeroSql(warehouseExpr: string, skuExpr: string): string {
-  return `(NOT ${fastProvenExplicitZeroSql(warehouseExpr, skuExpr)} AND naijue_erp.standard_inventory_key_proof(${warehouseExpr}, ${skuExpr})->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO')`;
+  // Use CASE WHEN so PostgreSQL cannot reorder AND operands and evaluate standard_inventory_key_proof first
+  return `(CASE WHEN ${fastProvenExplicitZeroSql(warehouseExpr, skuExpr)} THEN false ELSE naijue_erp.standard_inventory_key_proof(${warehouseExpr}, ${skuExpr})->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO' END)`;
 }
 
 function isExplicitZeroSql(warehouseExpr: string, skuExpr: string): string {
-  return `(${fastProvenExplicitZeroSql(warehouseExpr, skuExpr)} OR naijue_erp.standard_inventory_key_proof(${warehouseExpr}, ${skuExpr})->>'state' = 'EXPLICIT_ZERO')`;
+  // Use CASE WHEN so PostgreSQL cannot reorder OR operands and evaluate standard_inventory_key_proof first
+  return `(CASE WHEN ${fastProvenExplicitZeroSql(warehouseExpr, skuExpr)} THEN true ELSE naijue_erp.standard_inventory_key_proof(${warehouseExpr}, ${skuExpr})->>'state' = 'EXPLICIT_ZERO' END)`;
 }
 
 export class PostgresDispatchReferenceStore implements DispatchReferenceStorePort {

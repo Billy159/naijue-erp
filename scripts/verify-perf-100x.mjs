@@ -99,7 +99,7 @@ try {
         WHERE sh.status = 'APPROVED'
           AND (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = sh.import_batch_id AND ib.status = 'IMPORTED'))
           AND l.is_gift IS NOT TRUE AND l.quantity > 0 AND l.deal_price > 0
-        ORDER BY sh.customer_id, ls.product_id, sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC
+        ORDER BY sh.customer_id, ls.product_id, sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC, sh.id DESC, l.id DESC
       )
       SELECT COUNT(*)::int AS diff_count
       FROM expected e

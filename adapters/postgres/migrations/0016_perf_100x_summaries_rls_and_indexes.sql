@@ -685,7 +685,7 @@ BEGIN
     AND l.is_gift IS NOT TRUE
     AND l.quantity > 0
     AND l.deal_price > 0
-  ORDER BY sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC
+  ORDER BY sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC, sh.id DESC, l.id DESC
   LIMIT 1;
 
   IF v_sales_id IS NULL THEN
@@ -852,7 +852,7 @@ WHERE sh.status = 'APPROVED'
   AND l.is_gift IS NOT TRUE
   AND l.quantity > 0
   AND l.deal_price > 0
-ORDER BY sh.customer_id, ls.product_id, sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC;
+ORDER BY sh.customer_id, ls.product_id, sh.business_date DESC, sh.created_at DESC NULLS LAST, l.line_no DESC, sh.id DESC, l.id DESC;
 
 CREATE OR REPLACE FUNCTION naijue_erp.trg_sync_summaries_on_import_batch_publish() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp'

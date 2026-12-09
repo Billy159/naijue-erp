@@ -298,6 +298,7 @@ test("perf-100x guard: dispatch-reference caches replenishment_config regclass, 
   const dispatchSrc = fs.readFileSync(path.join(REPO_ROOT, "adapters/postgres/src/dispatch-reference-store.ts"), "utf8");
   assert.match(dispatchSrc, /fast_zero_scope AS MATERIALIZED/);
   assert.match(dispatchSrc, /fast_admitted_warehouses AS MATERIALIZED/);
+  assert.match(dispatchSrc, /CASE WHEN \$\{fastProvenExplicitZeroSql/, "dispatch-reference short-circuit must use CASE WHEN so PostgreSQL cannot reorder AND/OR operands");
 });
 
 test("perf-100x guard: wholesale product pricing uses O(1) customer_product_last_deal and 0016 migration enforces RLS & zero-diff gate", async () => {
