@@ -474,7 +474,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS settled_amount,
             COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED' AND d.doc_kind IN ('EXPENSE', 'RECEIPT')), 0)::text AS primary_amount,
             COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED' AND d.doc_kind IN ('PAYMENT', 'OTHER_INCOME')), 0)::text AS secondary_amount,
-            COALESCE(SUM(d.discount_amount) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS total_discount
+            COALESCE(SUM(d.discount_amount) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS total_discount,
+            md5(COALESCE(string_agg(d.id::text || ':' || d.version::text, ',' ORDER BY d.business_date DESC, d.created_at DESC, d.id DESC), '')) AS snapshot_digest
           ${fromSql} ${whereSql}
         `, params);
       const tabCountsRes = await query(`
@@ -554,6 +555,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         total: Number(sumRow.total),
         page: q.page,
         pageSize: q.pageSize,
+        ...(sumRow.snapshot_digest !== undefined ? { snapshotDigest: String(sumRow.snapshot_digest) } : {}),
         tabCounts: {
           expense: Number(tabRow.expense_cnt),
           receipt: Number(tabRow.receipt_cnt),

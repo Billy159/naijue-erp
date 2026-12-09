@@ -480,6 +480,7 @@ export function StocktakeDocumentPage(p: {
     try {
       const res = await p.client.transition(action, p.newRequestKey(), targetId, targetVersion, p.scope.signal);
       savedDraftRef.current = { id: res.stocktakeId, version: res.version, number: res.number };
+      setDetail(prev => prev ? { ...prev, header: { ...prev.header, number: res.number, version: res.version, status: res.status } } : prev);
       setConfirmAction(null);
       markDirty(false);
       markWriting(false);
@@ -489,8 +490,12 @@ export function StocktakeDocumentPage(p: {
         return;
       }
       p.notify(action === 'APPROVE' ? `盘点单 ${res.number} 已审核生效` : `盘点单 ${res.number} 已弃审退回草稿`);
-      const fresh = await p.client.readDetail(targetId, p.scope.signal);
-      hydrateFromDetail(fresh);
+      try {
+        const fresh = await p.client.readDetail(targetId, p.scope.signal);
+        hydrateFromDetail(fresh);
+      } catch (refreshErr) {
+        handleErr(refreshErr);
+      }
       void p.navigate(`stocktake/${action === 'APPROVE' ? 'view' : 'edit'}/${encodeURIComponent(targetId)}`);
     } catch (err) {
       setConfirmAction(null);

@@ -203,7 +203,7 @@ export function FinanceBookkeepingPage(props: {
       const allItems: FinanceDocumentListItem[] = [];
       const seenIds = new Set<string>();
       const batchSize = 100, maxRows = 10_000;
-      let curPage = 1, total = 0, firstTotal: number | null = null;
+      let curPage = 1, total = 0, firstTotal: number | null = null, firstDigest: string | null = null;
       for (;;) {
         const res = await client.listDocuments({
           docKinds: queryKinds, status: 'ALL',
@@ -211,8 +211,11 @@ export function FinanceBookkeepingPage(props: {
           paymentMethodId: applied.paymentMethodId || null, accountId: applied.accountId || null,
           search: applied.search, page: curPage, pageSize: batchSize,
         });
-        if (firstTotal === null) firstTotal = res.total;
-        else if (res.total !== firstTotal) {
+        const pageDigest = res.snapshotDigest ?? null;
+        if (firstTotal === null) {
+          firstTotal = res.total;
+          firstDigest = pageDigest;
+        } else if (res.total !== firstTotal || pageDigest !== firstDigest) {
           notify('导出期间单据列表发生变化，请重新点击导出以保证数据完整');
           return;
         }
