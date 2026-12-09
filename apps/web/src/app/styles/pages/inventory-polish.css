@@ -1,5 +1,6 @@
 /* The stock matrix stays the focus; put facts and secondary commands on a
- * quiet shared baseline without changing the matrix or filter structure. */
+ * quiet shared baseline, add size-column gridlines, keep negative stock ink
+ * neutral, and provide row + column crosshair hover highlighting. */
 main[data-replica-modes~="inventory-workbench"] .iw-workbench > .iw-result-tools .iw-stats {
   color: var(--ca-ink-2);
   font-variant-numeric: tabular-nums;
@@ -16,4 +17,75 @@ main[data-replica-modes~="inventory-workbench"] .iw-workbench > .iw-result-tools
 main[data-replica-modes~="inventory-workbench"] .iw-workbench > .iw-result-tools :is(.iw-scope-link, .iw-plain-action) {
   height: 28px;
   min-height: 28px;
+}
+
+body.inventory-workbench .mx-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+body.inventory-workbench .mx-table thead th {
+  border-bottom: 1px solid var(--ca-line);
+}
+
+body.inventory-workbench .mx-table :is(th, td).mx-warehouse {
+  border-right: 1px solid var(--ca-line);
+}
+
+body.inventory-workbench .mx-table :is(th, td).mx-size-cell {
+  min-width: 0;
+  padding-inline: 6px;
+  border-right: 1px solid var(--ca-line-subtle);
+}
+
+body.inventory-workbench .mx-table thead th.mx-size-cell {
+  border-right-color: var(--ca-line);
+}
+
+body.inventory-workbench .mx-table :is(th, td).mx-size-cell:has(+ :is(th, td).mx-total-cell) {
+  border-right: 0;
+}
+
+body.inventory-workbench .mx-table :is(th, td)[data-inventory-spacing] {
+  border-right: 0;
+}
+
+body.inventory-workbench .mx-table :is(th, td).mx-total-cell {
+  border-left: 1px solid var(--ca-line);
+  box-shadow: none;
+}
+
+body.inventory-workbench .mx-table :is(th, td).ui-action-cell {
+  box-shadow: none;
+}
+
+body.inventory-workbench .mx-table td.minus,
+body.inventory-workbench .mx-table td.minus .iw-number {
+  color: var(--ca-ink);
+  font-weight: 400;
+  background: transparent;
+}
+
+body.inventory-workbench .mx-table thead th.mx-size-cell.mx-col-hover {
+  background: var(--ca-primary-selected);
+  color: var(--ca-primary-ink);
+}
+
+body.inventory-workbench .mx-table tbody tr:not(.mx-subtotal):not(.mx-total) > td.mx-size-cell.mx-col-hover,
+body.inventory-workbench .mx-table tbody tr.mx-folded > td.mx-size-cell.mx-col-hover {
+  background: #F6FAFF !important;
+}
+
+body.inventory-workbench .mx-table tbody tr:is(.mx-subtotal, .mx-total:not(.mx-folded)) > td.mx-size-cell.mx-col-hover {
+  background: #ECF3FC !important;
+}
+
+body.inventory-workbench .mx-table tbody tr:not(.mx-subtotal):not(.mx-total):hover > td,
+body.inventory-workbench .mx-table tbody tr.mx-folded:hover > td {
+  background: #EEF5FF !important;
+}
+
+body.inventory-workbench .mx-table tbody tr:not(.mx-subtotal):not(.mx-total):hover > td.mx-size-cell.mx-col-hover,
+body.inventory-workbench .mx-table tbody tr.mx-folded:hover > td.mx-size-cell.mx-col-hover {
+  background: #E2EEFF !important;
 }
