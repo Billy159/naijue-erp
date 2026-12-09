@@ -229,6 +229,7 @@ export function StocktakeDocumentPage(p: {
   const [productSearching, setProductSearching] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'VOID' | 'UNAPPROVE' | null>(null);
   const pendingKeyRef = useRef<string | null>(null);
+  const pendingTransitionRef = useRef<{ action: 'APPROVE' | 'UNAPPROVE' | 'VOID'; id: string; version: number; key: string } | null>(null);
   const warehouseEpochRef = useRef(0);
   const savedDraftRef = useRef<{ id: string; version: number; number: string } | null>(null);
 
@@ -486,9 +487,15 @@ export function StocktakeDocumentPage(p: {
     if (!targetId || targetVersion === null || saving || syncingBookStock) return;
     if (inFlightScans > 0) { setActionError('扫码查询尚未完成，请稍候再提交'); return; }
     setActionError('');
+    const prevT = pendingTransitionRef.current;
+    const transitionKey = (prevT && prevT.action === action && prevT.id === targetId && prevT.version === targetVersion)
+      ? prevT.key
+      : p.newRequestKey();
+    pendingTransitionRef.current = { action, id: targetId, version: targetVersion, key: transitionKey };
     markWriting(true);
     try {
-      const res = await p.client.transition(action, p.newRequestKey(), targetId, targetVersion, p.scope.signal);
+      const res = await p.client.transition(action, transitionKey, targetId, targetVersion, p.scope.signal);
+      pendingTransitionRef.current = null;
       savedDraftRef.current = { id: res.stocktakeId, version: res.version, number: res.number };
       setDetail(prev => prev ? { ...prev, header: { ...prev.header, number: res.number, version: res.version, status: res.status } } : prev);
       setConfirmAction(null);
@@ -509,6 +516,16 @@ export function StocktakeDocumentPage(p: {
       markWriting(false);
       void p.navigate(`stocktake/${action === 'APPROVE' ? 'view' : 'edit'}/${encodeURIComponent(targetId)}`);
     } catch (err) {
+      if (err instanceof HttpQueryError && err.status !== null && err.status >= 400 && err.status < 500) {
+        pendingTransitionRef.current = null;
+      }
+      if (!(err instanceof HttpQueryError) || err.status === null || err.status >= 500 || err.status === 409) {
+        try {
+          const fresh = await p.client.readDetail(targetId, p.scope.signal);
+          hydrateFromDetail(fresh);
+          pendingTransitionRef.current = null;
+        } catch {}
+      }
       setConfirmAction(null);
       markWriting(false);
       handleErr(err);
