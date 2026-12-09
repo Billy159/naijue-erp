@@ -54,7 +54,7 @@ test('sales and transfer share 241×140mm paper, a 180mm print area and centered
   assert.match(fallback, /\.paper\{padding:11\.5mm 44mm 5\.5mm 17mm\}/);
   assert.doesNotMatch(fallback, /制单人|审核人|打印人|签收人|旧审核签名/);
   for (const [doc, hideSalesPrice, labels, widths] of [
-    [salesDoc, false, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [4.5, 20, 23.5, 19, ...Array(11).fill(7.2), 7.8, 12.5, 13.5]],
+    [salesDoc, false, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [4.2, 24.1, 22.9, 18.3, ...Array(11).fill(7.2), 7.2, 12, 12.1]],
     [salesDoc, true, ['单据日期', '单据编号', '仓库', '客户', '负责人', '备注'], [5, 18, 23.5, 17.5, ...Array(11).fill(9.6), 10.4]],
     [transferDoc, false, ['单据日期', '单据编号', '备注', '调出仓库', '调入仓库', '负责人'], [5, 18, 23.5, 17.5, ...Array(11).fill(9.6), 10.4]],
   ] as const) {
@@ -165,7 +165,7 @@ test('mixed size families separate into distinct size-group sections and paginat
     document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '152000', orderDiscount: '0', netDue: '152000' }, lines },
   });
   const pages = paginateSlipDocument(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, salesRowsPerPage: 5 });
-  assert.deepEqual(pages[0]!.headerSizes, ['175/L', ...Array(9).fill(''), '无尺码']);
+  assert.deepEqual(pages[0]!.headerSizes, ['175/\nL', ...Array(9).fill(''), '无尺码']);
   assert.deepEqual(pages[1]!.headerSizes, ['32', ...Array(9).fill(''), '无尺码']);
   assert.ok(doc.slipPrint!.rows.every(row => row.quantities[10] === ''));
   assert.equal(pages.length, 2);
@@ -411,7 +411,7 @@ test('11-size-column priced sales slip wraps long size headers without truncatio
   assert.equal(doc.slipPrint!.rows.length, 1);
   assert.equal(doc.slipPrint!.rows[0]!.rowQuantity, '10');
   assert.doesNotMatch(html, /160\/XS/);
-  for (const label of ['165/S', '185/\n2XL', '190/\n3XL', '195/\n4XL', '200/\n5XL', '205/\n6XL', '无尺码']) {
+  for (const label of ['165/\nS', '170/\nM', '175/\nL', '185/\n2XL', '190/\n3XL', '195/\n4XL', '200/\n5XL', '205/\n6XL', '无尺码']) {
     assert.ok(html.includes(`<th class="size-head">${label}</th>`));
   }
   assert.doesNotMatch(html, /尺码组切换/);
@@ -622,7 +622,7 @@ test('sales slip preserves non-gift quantity summary for mixed gift orders and m
   const unpricedHtml = createDocumentPrintHtml(paidGiftDoc, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: true });
   assert.match(unpricedHtml, /数量（不含赠品）：1/);
   const pages = paginateSlipDocument(paidGiftDoc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
-  assert.deepEqual(pages[0]!.headerSizes, ['170/M', ...Array(9).fill(''), '无尺码']);
+  assert.deepEqual(pages[0]!.headerSizes, ['170/\nM', ...Array(9).fill(''), '无尺码']);
   assert.deepEqual(paidGiftDoc.slipPrint!.rows.map(row => row.quantities), [
     ['1', ...Array(10).fill('')], [...Array(10).fill(''), '1'],
   ]);
@@ -1058,13 +1058,13 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
   assert.match(tsx, /\{!isTransfer && !isPurchase && <label className="slip-check-card">/);
 });
 
-test('sales slip groups tops and pants into full size-group bands and fits 7 realistic 12-char-code lines on 1 page', () => {
+test('sales slip groups tops and pants into full size-group bands and fits 8 realistic 12-char-code lines on 1 page', () => {
   const source = salesFixture();
   const baseLine = source.document.lines[0]!;
   const upperGroupId = uuid(81) as never;
   const pantsGroupId = uuid(82) as never;
-  const upperSizes = ['165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL'];
-  const pantsSizes = ['28', '29', '30', '31', '32', '33', '34', '36', '38', '40'];
+  const upperSizes = ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL'];
+  const pantsSizes = ['29', '30', '31', '32', '33', '34', '35', '36', '38', '40'];
   const lineSpecs = [
     { id: uuid(901), skuId: uuid(951), sg: pantsGroupId, code: '910KZ5589281', name: '休闲裤', color: '黑色', fit: 'A版', size: '31', qty: '1', price: '11000', amt: '11000' },
     { id: uuid(902), skuId: uuid(952), sg: pantsGroupId, code: '910KZ5589281', name: '休闲裤', color: '黑色', fit: 'A版', size: '32', qty: '1', price: '11000', amt: '11000' },
@@ -1074,6 +1074,7 @@ test('sales slip groups tops and pants into full size-group bands and fits 7 rea
     { id: uuid(906), skuId: uuid(956), sg: upperGroupId, code: '602YR5598372', name: '短款戴帽羽绒服', color: '黑色', fit: 'A版', size: '170/M', qty: '1', price: '31000', amt: '31000' },
     { id: uuid(907), skuId: uuid(957), sg: upperGroupId, code: '732ER5598675', name: '羽绒服', color: '深蓝色', fit: 'A版', size: '175/L', qty: '1', price: '34500', amt: '34500' },
     { id: uuid(908), skuId: uuid(958), sg: upperGroupId, code: '379CS5591882', name: '长袖加绒衬衫', color: '紫色', fit: 'A版', size: '175/L', qty: '1', price: '9000', amt: '9000' },
+    { id: uuid(909), skuId: uuid(959), sg: pantsGroupId, code: '910KZ5399166', name: '牛仔裤', color: '浅蓝色', fit: 'A版', size: '31', qty: '1', price: '11500', amt: '11500' },
   ];
   const lineSizeGroupIds: Record<string, never> = {};
   const lines = lineSpecs.map((spec, idx) => {
@@ -1099,11 +1100,11 @@ test('sales slip groups tops and pants into full size-group bands and fits 7 rea
         { sizeGroupId: upperGroupId, code: 'UPPER', name: '男装上衣尺码', members: upperSizes.map((name, i) => ({ sizeId: uuid(700 + i) as never, name, displayOrder: i + 1 })) },
       ],
     },
-    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '124000', orderDiscount: '0', netDue: '124000' }, lines },
+    document: { ...source.document, header: { ...source.document.header, businessType: 'SALE', grossAmount: '135500', orderDiscount: '0', netDue: '135500' }, lines },
   });
   const pages = paginateSlipDocument(doc.slipPrint!, DEFAULT_SLIP_PRINT_CONFIG);
-  assert.equal(pages.length, 1, '7 realistic sales rows with 12-char codes and 1 size-group divider must fit on 1 page');
-  assert.deepEqual(pages[0]!.headerSizes.map(s => s.replace('\n', '')), [...upperSizes, '', '', '无尺码']);
+  assert.equal(pages.length, 1, '8 realistic sales rows with 7-char names, 12-char codes and 1 size-group divider must fit on 1 page');
+  assert.deepEqual(pages[0]!.headerSizes, [...upperSizes.map(s => s.replace('/', '/\n')), '无尺码']);
   const groupSwitches = pages[0]!.entries.filter(e => e.kind === 'group');
   assert.equal(groupSwitches.length, 1);
   assert.equal(groupSwitches[0]!.label, '男装裤子尺码');
