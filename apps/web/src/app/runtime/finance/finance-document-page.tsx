@@ -270,7 +270,7 @@ export function FinanceBookkeepingPage(props: {
           if (minor === null) { setDrawerErr(`第 ${i + 1} 行资金账户金额格式无效（最多保留两位小数）`); return; }
           if (minor === 0n) { setDrawerErr(`第 ${i + 1} 行资金账户请填写非零金额`); return; }
           const accObj = refs?.accounts.find(a => a.id === s.paymentAccountId);
-          parsedSettlements.push({ paymentAccountId: s.paymentAccountId, paymentMethodId: accObj?.paymentMethodId ?? s.paymentMethodId ?? null, minor });
+          parsedSettlements.push({ paymentAccountId: s.paymentAccountId, paymentMethodId: s.paymentMethodId ?? accObj?.paymentMethodId ?? null, minor });
         }
         preservedAccId = parsedSettlements[0]?.paymentAccountId ?? '';
       }

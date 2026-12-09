@@ -653,7 +653,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
           {uncertainDebt && (
             <div className="fin-impact-bar error" data-finance-uncertain="true">
               <span>上次提交结果待确认：表单已锁定原内容，请点「重试保存」取回结果；若确认已入账可放弃关闭。</span>
-              <button type="button" className="btn" disabled={debtBusy} onClick={() => { if (activeDebtSlotRef.current) { clearPendingDebtKey(activeDebtSlotRef.current); activeDebtSlotRef.current = null; } debtWriteLockRef.current = false; setUncertainDebt(false); setDebtDrawerErr(null); closeDebtDrawer(); void latestLoadRef.current(); }}>放弃并刷新</button>
+              <button type="button" className="btn" disabled={debtBusy} onClick={() => { if (activeDebtSlotRef.current) { clearPendingDebtKey(activeDebtSlotRef.current); activeDebtSlotRef.current = null; } debtWriteLockRef.current = false; setUncertainDebt(false); setDebtDrawerErr(null); closeDebtDrawer(); void latestLoadRef.current(); if (rcTab === 'debts') void latestLoadDebtListRef.current(); if (selectedPartyRef.current) void latestLoadStatementRef.current(selectedPartyRef.current, lastStmtQueryRef.current ?? undefined); }}>放弃并刷新</button>
             </div>
           )}
           <fieldset disabled={debtLocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'contents' }}>
