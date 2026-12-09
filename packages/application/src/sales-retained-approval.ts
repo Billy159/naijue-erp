@@ -69,11 +69,11 @@ function rewindHeader(header:SalesHeaderRow,before:Record<string,unknown>,after:
   return old;
 }
 export function hasCompleteHistoricalMonetaryFacts(
-  line: Pick<SalesLineRow, 'isGift' | 'dealPrice' | 'discountTenths' | 'allocatedDiscount'>,
+  line: Pick<SalesLineRow, 'isGift' | 'dealPrice' | 'pricingRule' | 'discountTenths' | 'allocatedDiscount'>,
 ): boolean {
   if (typeof line.isGift !== 'boolean') return false;
   if (line.allocatedDiscount === null) return false;
-  if (line.discountTenths !== null) return false;
+  if (line.pricingRule === 'DISCOUNT' || line.discountTenths !== null) return false;
   return line.isGift ? line.dealPrice === 0n : line.dealPrice > 0n;
 }
 export function needsRetainedSalesApproval(document:SalesDocument):boolean {

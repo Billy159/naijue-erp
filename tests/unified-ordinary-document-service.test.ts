@@ -412,3 +412,30 @@ test('SYNTHETIC historical CUTOFF_HISTORY SALE: zero-price non-gift line with nu
         { code: 'UNKNOWN_PRICING_FACTS' },
     );
 });
+test('SYNTHETIC historical CUTOFF_HISTORY SALE: explicit DISCOUNT pricingRule with null discountTenths still rejects approval', async () => {
+    const base = importedSales('APPROVED');
+    const badDiscountLine = { ...base.lines[0]!, id: sid('salesLine', 980021), lineNo: 1, quantity: quantity('1'), dealPrice: minorAmount('12000'), lineAmount: minorAmount('12000'), pricingRule: 'DISCOUNT' as const, discountTenths: null, zeroConfirmed: null, isGift: false, allocatedDiscount: minorAmount('0') };
+    const original: SalesDocument = {
+        ...base,
+        header: { ...base.header, grossAmount: minorAmount('12000'), orderDiscount: minorAmount('0'), netDue: minorAmount('12000') },
+        lines: [badDiscountLine],
+        settlements: [{ ...base.settlements[0]!, amount: minorAmount('12000') }],
+    };
+    const rules = createCandidateSalesBusinessRules({
+        sku(skuId) { return { id: skuId, productId: sid('product', 980020), enabled: true }; },
+        productPricing(productId) { return { id: productId, enabled: true, referencePrice: minorAmount('39900'), minimumPrice: null }; },
+        assertDocumentReferences() { },
+    });
+    const f = salesHarness(original, { rules });
+    await f.service.execute({ action: 'UNAPPROVE', actor, requestKey: 'hist-disc-u', expectedVersion: version(4), salesId: ids.sales });
+    const edited: SalesDraft = {
+        header: { ...f.document().header, grossAmount: minorAmount('24000'), netDue: minorAmount('24000') },
+        lines: [{ ...badDiscountLine, quantity: quantity('2'), lineAmount: minorAmount('24000') }],
+        settlements: [{ ...base.settlements[0]!, amount: minorAmount('24000') }],
+    };
+    await f.service.execute({ action: 'SAVE', actor, requestKey: 'hist-disc-s', expectedVersion: version(5), draft: edited });
+    await assert.rejects(
+        f.service.execute({ action: 'APPROVE', actor, requestKey: 'hist-disc-a', expectedVersion: version(6), salesId: ids.sales }),
+        { code: 'UNKNOWN_PRICING_FACTS' },
+    );
+});
