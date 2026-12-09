@@ -37,9 +37,15 @@ BEGIN
      OR NEW.result_data->>'exposureDigest' IS DISTINCT FROM encode(sha256(convert_to(snap::text,'UTF8')),'hex')
      OR jsonb_typeof(snap->'header')<>'object' OR jsonb_typeof(snap->'lines')<>'array' OR jsonb_array_length(snap->'lines')=0 OR snap->'settlements'<>'[]'::jsonb
      OR (snap - ARRAY['header','lines','settlements'])<>'{}'::jsonb
-     OR b.inventory_mode<>'DOCUMENT_CONVERSION' OR b.mapping_version<>'DOCUMENT_CONVERSION_V1' OR b.status<>'IMPORTED'
+     OR b.inventory_mode<>'DOCUMENT_CONVERSION' OR b.mapping_version<>'DOCUMENT_CONVERSION_V1' OR b.status<>'IMPORTED' OR b.completed_at IS NULL
      OR baseline.inventory_mode<>'CUTOFF_STOCK_BASELINE' OR baseline.status<>'IMPORTED' OR baseline.completed_at IS NULL
      OR baseline.cutoff_at IS DISTINCT FROM b.cutoff_at OR baseline.source_hash IS DISTINCT FROM b.source_hash
+     OR h->>'status'<>'APPROVED' OR h->>'version'<>'1'
+     OR h->'created_by_account_id' IS DISTINCT FROM 'null'::jsonb OR h->'approved_by_account_id' IS DISTINCT FROM 'null'::jsonb
+     OR (h->'approved_at' IS DISTINCT FROM 'null'::jsonb AND (h->>'approved_at')::timestamptz > b.completed_at)
+     OR EXISTS(SELECT 1 FROM naijue_erp.purchase_line pl WHERE pl.purchase_id=NEW.target_id AND pl.is_current
+       AND NOT EXISTS(SELECT 1 FROM naijue_erp.inventory_balance ib WHERE ib.warehouse_id=(h->>'warehouse_id')::uuid AND ib.sku_id=pl.sku_id)
+       AND naijue_erp.standard_inventory_key_proof((h->>'warehouse_id')::uuid, pl.sku_id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO')
      OR cov->>'state'<>'CONFIRMED' OR cov->>'baselineManifestSha256' IS DISTINCT FROM baseline.source_hash
      OR (cov->>'cutoffAt')::timestamptz IS DISTINCT FROM baseline.cutoff_at
      OR cov->>'coverageDigest' IS DISTINCT FROM encode(sha256(convert_to(
@@ -149,14 +155,32 @@ BEGIN
     JOIN naijue_erp.import_batch b ON b.id = h.import_batch_id
     WHERE h.stock_basis = 'CUTOFF_HISTORY'
       AND h.status = 'APPROVED'
+      AND h.version = 1
+      AND h.created_by_account_id IS NULL
+      AND h.approved_by_account_id IS NULL
       AND b.inventory_mode = 'DOCUMENT_CONVERSION'
       AND b.mapping_version = 'DOCUMENT_CONVERSION_V1'
       AND b.status = 'IMPORTED'
+      AND b.completed_at IS NOT NULL
+      AND (h.approved_at IS NULL OR h.approved_at <= b.completed_at)
       AND b.cutoff_at = baseline_row.cutoff_at
       AND b.source_hash = baseline_row.source_hash
       AND EXISTS (
         SELECT 1 FROM naijue_erp.purchase_line pl
         WHERE pl.purchase_id = h.id AND pl.is_current
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM naijue_erp.purchase_line pl
+        WHERE pl.purchase_id = h.id AND pl.is_current
+          AND NOT EXISTS (
+            SELECT 1 FROM naijue_erp.inventory_balance ib
+            WHERE ib.warehouse_id = h.warehouse_id AND ib.sku_id = pl.sku_id
+          )
+          AND naijue_erp.standard_inventory_key_proof(h.warehouse_id, pl.sku_id)->>'state' IS DISTINCT FROM 'EXPLICIT_ZERO'
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM naijue_erp.audit_change ac
+        WHERE ac.object_type = 'PURCHASE' AND ac.object_id = h.id
       )
       AND NOT EXISTS (
         SELECT 1 FROM naijue_erp.operation_receipt r
