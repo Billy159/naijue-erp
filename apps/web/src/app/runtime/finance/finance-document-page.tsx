@@ -163,17 +163,20 @@ export function FinanceBookkeepingPage(props: {
   latestLoadListRef.current = loadList;
 
   useEffect(() => {
+    const reqSeq = ++openReqSeqRef.current;
     void (async () => {
       const loadedRefs = await loadRefs();
+      if (reqSeq !== openReqSeqRef.current || writeLockRef.current) return;
       if (initialDocId) {
         try {
           const detail = await client.getDocumentDetail(initialDocId);
+          if (reqSeq !== openReqSeqRef.current || writeLockRef.current) return;
           if (detail.docKind === 'PARTY_ADJUST') onNavigate('finance/reconciliation');
           else {
             setTab(detail.docKind === 'ACCOUNT_TRANSFER' ? 'transfers' : (detail.docKind === 'RECEIPT' || detail.docKind === 'OTHER_INCOME') ? 'receipts' : 'expenses');
             setDrawerErr(null); setEditor(detailToEditor(detail));
           }
-        } catch (err) { handleErr(err); }
+        } catch (err) { if (reqSeq === openReqSeqRef.current && !writeLockRef.current) handleErr(err); }
       } else if (initialCreateKind) { setDrawerErr(null); setEditor(makeBlankEditor(initialCreateKind, loadedRefs)); }
     })();
   }, [initialDocId, initialCreateKind, loadRefs, client, handleErr, onNavigate]);
@@ -424,11 +427,14 @@ export function FinanceBookkeepingPage(props: {
         if (!prev) return prev;
         const firstExpCat = (refs?.recentExpenseCategoryIds ?? []).find(id => refs?.categories.some(c => c.id === id && c.enabled && c.isLeaf)) ?? refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled && c.isLeaf)?.id ?? '';
         const firstIncCat = refs?.categories.find(c => c.kind === 'INCOME' && c.enabled && c.isLeaf)?.id ?? '';
-        return {
-          ...prev, docKind: nextKind, unpaidCredit: nextKind === 'EXPENSE' ? prev.unpaidCredit : false,
-          lines: nextKind === 'EXPENSE' && prev.lines.length === 0 ? [{ key: nextKey(), categoryId: firstExpCat, amount: '', purpose: '' }]
-            : nextKind === 'OTHER_INCOME' && prev.lines.length === 0 ? [{ key: nextKey(), categoryId: firstIncCat, amount: '', purpose: '' }] : prev.lines,
-        };
+        const nextLines = nextKind === 'EXPENSE' && prev.lines.length === 0 ? [{ key: nextKey(), categoryId: firstExpCat, amount: '', purpose: '' }]
+          : nextKind === 'OTHER_INCOME' && prev.lines.length === 0 ? [{ key: nextKey(), categoryId: firstIncCat, amount: '', purpose: '' }] : prev.lines;
+        const toLineDoc = nextKind === 'EXPENSE' || nextKind === 'OTHER_INCOME';
+        const lineSum = sumMinorDrafts(nextLines);
+        const nextSet = toLineDoc && prev.settlements.length === 1
+          ? [{ ...prev.settlements[0]!, amount: lineSum !== 0n ? formatMinorDecimal(lineSum) : '' }]
+          : prev.settlements;
+        return { ...prev, docKind: nextKind, unpaidCredit: nextKind === 'EXPENSE' ? prev.unpaidCredit : false, partyKey: toLineDoc ? '' : prev.partyKey, lines: nextLines, settlements: nextSet };
       });
     };
 
