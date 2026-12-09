@@ -86,7 +86,7 @@ export function FinanceDrawer(p: {
   readonly closeDisabled?: boolean | undefined; readonly onClose: () => void; readonly children: ReactNode;
 }) {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !p.closeDisabled) p.onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !p.closeDisabled) p.onClose(); };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [p.closeDisabled, p.onClose]);
@@ -157,7 +157,7 @@ export function FinanceSearchSelect(p: {
       if ((hostRef.current && path.includes(hostRef.current)) || (popupRef.current && path.includes(popupRef.current))) return;
       close();
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
     const onScroll = (e: Event) => { if (popupRef.current && e.target instanceof Node && popupRef.current.contains(e.target)) return; sync(); };
     document.addEventListener('pointerdown', onPointer, true); document.addEventListener('keydown', onKey, true);
     window.addEventListener('resize', sync); window.addEventListener('scroll', onScroll, true);

@@ -444,7 +444,7 @@ export function FinanceBookkeepingPage(props: {
       const absStr = formatMinorDecimal(partyNetMinor < 0n ? -partyNetMinor : partyNetMinor);
       setEditor(prev => prev ? { ...prev, settlements: [{ ...(prev.settlements[0] ?? { key: nextKey(), paymentAccountId: '', amount: '' }), amount: absStr }] } : prev);
     };
-    const canQuickFillDebt = selectedParty !== null && ((editor.docKind === 'PAYMENT' && partyNetMinor < 0n) || (editor.docKind === 'RECEIPT' && partyNetMinor > 0n));
+    const canQuickFillDebt = !editor.id && selectedParty !== null && editor.settlements.length <= 1 && ((editor.docKind === 'PAYMENT' && partyNetMinor < 0n) || (editor.docKind === 'RECEIPT' && partyNetMinor > 0n));
     const footerLeft = editor.id
       ? <button type="button" className="btn fin-btn-danger" disabled={editorLocked} onClick={() => setConfirmVoid(editor)}>作废单据</button>
       : <button type="button" className="btn" disabled={editorLocked} onClick={() => setEditor(null)}>取消</button>;
@@ -531,9 +531,17 @@ export function FinanceBookkeepingPage(props: {
                 </div>
               )}
               {editor.partyKey && !editor.unpaidCredit && (
-                <div className="fin-field">
-                  <div className="fin-field-head"><label>部分挂账往来单位</label></div>
-                  <FinanceSearchSelect options={partySelectOptions} value={editor.partyKey} onChange={v => setEditor({ ...editor, partyKey: v })} clearable placeholder="无（全额现结）" size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel="部分挂账往来单位" />
+                <div className={editor.settlements.length <= 1 ? 'fin-grid-main' : ''}>
+                  <div className="fin-field">
+                    <div className="fin-field-head"><label>部分挂账往来单位</label></div>
+                    <FinanceSearchSelect options={partySelectOptions} value={editor.partyKey} onChange={v => setEditor(prev => { if (!prev) return prev; const lm = sumMinorDrafts(prev.lines); return { ...prev, partyKey: v, settlements: !v && prev.settlements.length === 1 ? [{ ...prev.settlements[0]!, amount: lm !== 0n ? formatMinorDecimal(lm) : '' }] : prev.settlements }; })} clearable placeholder="无（全额现结）" size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel="部分挂账往来单位" />
+                  </div>
+                  {editor.settlements.length <= 1 && (
+                    <div className="fin-field">
+                      <div className="fin-field-head"><label>本次实付金额<span className="fin-req">*</span></label></div>
+                      <FinanceAmountInput value={editor.settlements[0]?.amount ?? ''} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map((s, i) => i === 0 ? { ...s, amount: v } : s) })} disabled={editorLocked} ariaLabel="部分挂账实付金额" />
+                    </div>
+                  )}
                 </div>
               )}
               <div className="fin-field"><div className="fin-field-head"><label>备注说明</label></div><input className="fin-input is-lg" value={editor.note} disabled={editorLocked} onChange={e => setEditor({ ...editor, note: e.target.value })} placeholder="选填，如 过路费、11月专柜扣点及水电" /></div>

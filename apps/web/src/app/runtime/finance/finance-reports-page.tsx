@@ -404,6 +404,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       let pk: FinancePartyKind | null = null, pid: string | null = null;
       if (debtApplied.partyKey.includes(':')) { const parts = debtApplied.partyKey.split(':'); pk = parts[0] as FinancePartyKind; pid = parts[1] ?? null; }
       const res = await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'APPROVED', adjustSign: debtSignFilter, partyKind: pk, partyId: pid, dateFrom: debtApplied.dateFrom || null, dateTo: debtApplied.dateTo || null, search: debtApplied.search, page: 1, pageSize: 0 });
+      if (res.total > res.items.length) notify(`当前筛选共 ${res.total} 笔，已导出前 ${res.items.length} 笔；建议缩小日期范围分批导出`);
       const rows: string[][] = [['业务日期', '单据编号', '类型', '往来单位', '欠款方向', '登记金额（-我欠/+对方欠）', '备注说明'], ...res.items.map(d => { const isPay = isDebtPayableDirection(d.adjustDirection); return [d.businessDate, d.number, d.partyKind ? PARTY_KIND_LABELS[d.partyKind] : '', d.partyName ?? '', isPay ? '我欠对方 (-)' : '对方欠我 (+)', isPay ? `-${d.totalAmount}` : d.totalAmount, d.note ?? '']; })];
       await downloadFinanceWorkbook(createWorkbook, rows, '欠账记录', `欠账记录_${todayIso()}.xlsx`);
     } catch (err) { handleErr(err); }
