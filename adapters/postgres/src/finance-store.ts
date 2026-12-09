@@ -299,6 +299,10 @@ export class PostgresFinanceStore implements FinanceStore {
           )).rows;
           if (peekRows.length === 1) {
             const peek = peekRows[0]!;
+            const isMultiOrLinked = Boolean(peek.source_number) || (peek.party_id ? String(peek.party_id) : null) !== (v.partyId ?? null);
+            if (isMultiOrLinked) {
+              await query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["naijue:customer-credit-multi"]);
+            }
             const discPartyIds: (string | null)[] = [];
             if (peek.source_number && (peek.doc_kind === "PAYMENT" || peek.doc_kind === "RECEIPT")) {
               const discRows = (await query(
@@ -474,6 +478,9 @@ export class PostgresFinanceStore implements FinanceStore {
       )).rows;
       if (peekTransitionRows.length === 1) {
         const peek = peekTransitionRows[0]!;
+        if (peek.source_number) {
+          await query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["naijue:customer-credit-multi"]);
+        }
         const targetNext = command.action === "APPROVE" ? "APPROVED" : "VOID";
         const discPartyIds: (string | null)[] = [];
         if (command.action === "VOID" && peek.source_number && (peek.doc_kind === "PAYMENT" || peek.doc_kind === "RECEIPT")) {
