@@ -234,7 +234,8 @@ export function buildSalesSlipPrint(data: SalesDetailDto): SlipPrintDocument {
     const qty = BigInt(line.quantity), amount = BigInt(line.lineAmount);
     totalQuantity += qty;
     const size = line.snapshot.sizeName ?? '\0NULL';
-    const groupKey = effectiveGroupOf(resolveLineGroupKey(line, size).key);
+    const rawGroup = resolveLineGroupKey(line, size);
+    const groupKey = effectiveGroupOf(rawGroup.key);
     const baseColor = cleanInline(line.snapshot.colorName ?? '未记录'), fitRaw = line.snapshot.fitName;
     const colorLabel = `${baseColor}/${cleanInline(fitLabelOf(fitRaw))}`;
     const displayName = cleanInline((line.snapshot.productName ?? '未记录') + (line.isGift === true ? '（赠品）' : ''));
@@ -251,6 +252,17 @@ export function buildSalesSlipPrint(data: SalesDetailDto): SlipPrintDocument {
     entry.sizeSkuIds.set(size, line.skuId);
     entry.sizeQty.set(size, (entry.sizeQty.get(size) ?? 0n) + qty);
     entry.sizeAmount.set(size, (entry.sizeAmount.get(size) ?? 0n) + amount);
+  }
+  // Ensure sizes belonging to standalone all-zero rows are never dropped from fallback headers
+  for (const entry of grouped.values()) {
+    const hasNonZero = [...entry.sizeQty.entries()].some(([s, q]) => q !== 0n || (entry.sizeAmount.get(s) ?? 0n) !== 0n);
+    if (!hasNonZero) {
+      const grp = effectiveGroups.find(g => g.key === entry.groupKey);
+      if (grp) {
+        const missing = [...entry.sizeSkuIds.keys()].filter(s => !grp.sizes.includes(s));
+        if (missing.length > 0) (grp as { sizes: readonly string[] }).sizes = [...grp.sizes, ...missing.sort(compareSizes)];
+      }
+    }
   }
   const allHeaderSizes = effectiveGroups.flatMap(g => g.sizes);
   const sizeCompactor = makeSizeHeaderCompactor(allHeaderSizes);
@@ -414,6 +426,16 @@ export function buildPurchaseSlipPrint(data: PurchaseDetailDto): SlipPrintDocume
     entry.sizeSku.set(size, line.skuId);
     entry.sizeQty.set(size, (entry.sizeQty.get(size) ?? 0n) + qty);
     entry.sizeAmount.set(size, (entry.sizeAmount.get(size) ?? 0n) + amt);
+  }
+  for (const entry of grouped.values()) {
+    const hasNonZero = [...entry.sizeQty.values()].some(q => q !== 0n);
+    if (!hasNonZero) {
+      const grp = effectiveGroups.find(g => g.key === entry.groupKey);
+      if (grp) {
+        const missing = [...entry.sizeSku.keys()].filter(s => !grp.sizes.includes(s));
+        if (missing.length > 0) (grp as { sizes: readonly string[] }).sizes = [...grp.sizes, ...missing.sort(compareSizes)];
+      }
+    }
   }
   const allHeaderSizes = effectiveGroups.flatMap(g => g.sizes);
   const sizeCompactor = makeSizeHeaderCompactor(allHeaderSizes);
