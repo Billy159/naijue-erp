@@ -54,7 +54,11 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   async #flushPendingLogFinalizations(): Promise<void> {
     for (const [id, entry] of this.#pendingLogFinalizations.entries()) {
       try {
-        await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [id, entry.status, entry.errorMessage]); });
+        const updated = await runTx(this.#pool, async query => {
+          const res = await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [id, entry.status, entry.errorMessage]);
+          return (res.rowCount ?? 0) > 0;
+        });
+        if (!updated) return;
         this.#pendingLogFinalizations.delete(id);
       } catch { return; }
     }
@@ -78,9 +82,14 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     for (const delay of delays) {
       if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
       try {
-        await runTx(this.#pool, async query => { await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [id, status, errorMessage]); });
-        this.#pendingLogFinalizations.delete(id);
-        return;
+        const updated = await runTx(this.#pool, async query => {
+          const res = await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [id, status, errorMessage]);
+          return (res.rowCount ?? 0) > 0;
+        });
+        if (updated) {
+          this.#pendingLogFinalizations.delete(id);
+          return;
+        }
       } catch { /* retry */ }
     }
     this.#pendingLogFinalizations.set(id, { status, errorMessage });
