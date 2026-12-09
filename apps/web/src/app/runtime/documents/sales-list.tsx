@@ -71,7 +71,7 @@ export function SalesList(p:{session:ReplicaSalesSession;view:SalesListViewState
  });
  const batchSummaryText=useMemo(()=>{let due=0n;for(const r of batch.selectedRows)if(r.netDue!==null)due+=BigInt(r.netDue);return `共 ${batch.selectedRows.length} 张销货单，应收净额合计 ${salesMoney(due.toString())}。`;},[batch.selectedRows]);
  const batchImpactText=useMemo(()=>{
-  const allSale=batch.selectedRows.length>0&&batch.selectedRows.every(r=>r.businessType==='SALE');
+  const allSale=batch.selectedRows.length>0&&batch.selectedRows.every(r=>r.businessType==='SALE'&&r.incomingQuantity==='0');
   const allPureReturn=batch.selectedRows.length>0&&batch.selectedRows.every(r=>isCurrentPureReturnListRow(r));
   if(allSale)return '审核后将逐张扣减库存并生成销售流水（仍校验最低售价、信用额度与结算一致）；单张未通过不会影响其他单据正常审核。';
   if(allPureReturn)return '审核后将逐张增加退回库存并生成退货流水（仍校验结算一致）；单张未通过不会影响其他单据正常审核。';
