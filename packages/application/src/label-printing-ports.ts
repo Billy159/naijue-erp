@@ -17,7 +17,8 @@ export interface LabelTemplateMeta {
 }
 export interface LabelProductSearchItem {
   readonly productId: string; readonly productCode: string; readonly productName: string;
-  readonly categoryName: string; readonly retailPrice: string | null; readonly template: LabelTemplateMeta | null;
+  readonly categoryName: string; readonly seasonName?: string; readonly sizeGroupName?: string;
+  readonly retailPrice: string | null; readonly template: LabelTemplateMeta | null;
 }
 export interface LabelSizeColumn { readonly sizeId: string; readonly sizeCode: string; readonly sizeName: string; readonly displayOrder: number; }
 export interface LabelSkuCell {

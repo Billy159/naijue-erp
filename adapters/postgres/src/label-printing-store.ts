@@ -114,15 +114,17 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
       params.push(pageSize, (page - 1) * pageSize);
       const rows = (await client.query(
         `/* label:search-products */ SELECT p.id AS product_id, p.product_code, p.name AS product_name, coalesce(pc.name, '') AS category_name,
+         coalesce(se.name, '') AS season_name, coalesce(sg.name, '') AS size_group_name,
          CASE WHEN p.retail_price IS NULL THEN NULL ELSE p.retail_price::text END AS retail_price,
          lt.id AS template_id, lt.label_kind, lt.file_name, lt.care_width, lt.sha256, lt.byte_size, lt.version, lt.detected_fields,
          coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${stamp("lt.updated_at")} END AS updated_at
          FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
+         LEFT JOIN naijue_erp.season se ON se.id = p.season_id LEFT JOIN naijue_erp.size_group sg ON sg.id = p.size_group_id
          LEFT JOIN naijue_erp.label_template lt ON lt.product_id = p.id AND lt.label_kind = $1::text
          LEFT JOIN naijue_erp.user_account ua ON ua.id = lt.updated_by_account_id LEFT JOIN naijue_erp.staff st ON st.id = ua.staff_id
          WHERE ${where} ORDER BY ${orderBy} LIMIT $${params.length - 1} OFFSET $${params.length}`, params,
       )).rows;
-      return { total, items: rows.map(r => ({ productId: entityId("product", String(r.product_id)), productCode: String(r.product_code), productName: String(r.product_name), categoryName: String(r.category_name ?? ""), retailPrice: r.retail_price === null ? null : String(r.retail_price), template: mapOptTemplate(r) })) };
+      return { total, items: rows.map(r => ({ productId: entityId("product", String(r.product_id)), productCode: String(r.product_code), productName: String(r.product_name), categoryName: String(r.category_name ?? ""), seasonName: String(r.season_name ?? ""), sizeGroupName: String(r.size_group_name ?? ""), retailPrice: r.retail_price === null ? null : String(r.retail_price), template: mapOptTemplate(r) })) };
     });
   }
 
