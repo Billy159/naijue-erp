@@ -660,7 +660,7 @@ test("architecture gate: batch-checkbox document list tables keep shifted nth-ch
   }
   const checks: readonly [string, number][] = [
     ["apps/web/src/app/styles/shared/surface-controls.css", 11],
-    ["apps/web/src/app/styles/shared/sales-controls.css", 12],
+    ["apps/web/src/app/styles/shared/sales-controls.css", 13],
     ["apps/web/src/app/styles/pages/purchase.css", 13],
   ];
   for (const [rel, cols] of checks) {
