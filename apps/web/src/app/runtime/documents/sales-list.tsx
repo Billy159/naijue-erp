@@ -75,7 +75,7 @@ export function SalesList(p:{session:ReplicaSalesSession;view:SalesListViewState
   const allPureReturn=batch.selectedRows.length>0&&batch.selectedRows.every(r=>isCurrentPureReturnListRow(r));
   if(allSale)return '审核后将逐张扣减库存并生成销售流水（仍校验最低售价、信用额度与结算一致）；单张未通过不会影响其他单据正常审核。';
   if(allPureReturn)return '审核后将逐张增加退回库存并生成退货流水（仍校验结算一致）；单张未通过不会影响其他单据正常审核。';
-  return '审核后将按单据类型逐张更新库存（销售扣减库存、退货增加库存、退货/换货分别处理退入与换出）并生成对应流水（仍校验最低售价、信用额度与结算一致）；单张未通过不会影响其他单据正常审核。';
+  return '审核后将按各单明细数量逐张更新库存（售出明细扣减库存、退入明细增加库存）并生成对应流水（仍校验最低售价、信用额度与结算一致）；单张未通过不会影响其他单据正常审核。';
  },[batch.selectedRows]);
  const ref=(key:'hall'|'salesperson'|'customer'|'warehouse',label:string)=><SalesReferenceFilter resetKey={state.request?.sequence??0} scope={p.session.scope} reader={p.references} kind={key} label={label} selected={draft[key]} change={value=>set(key,value)} onAccessFailure={p.onAccessFailure}/>;
  return <section className="tc-workbench tc-list" data-document-list="sales"><div className="tc-head"><h1>销货单列表</h1>{(batchEnabled||p.canCreate)&&<div className="actions">{batchEnabled&&<button type="button" className="btn" disabled={batch.selectedRows.length===0||batch.submitting||busy} onClick={batch.openConfirm}>{batch.selectedRows.length>0?`批量审核 (${batch.selectedRows.length})`:'批量审核'}</button>}{p.canCreate&&<button type="button" className="btn primary" onClick={p.create}>新增销货单</button>}</div>}</div>
