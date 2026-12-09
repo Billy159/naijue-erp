@@ -151,7 +151,7 @@ interface ResolvedSlipSizeGroup {
   readonly fallbackRank: number;
 }
 function isPureNoSizeGroup(sizes: readonly string[]): boolean {
-  return sizes.length === 1 && sizes[0]!.trim() === '无尺码';
+  return sizes.length === 1 && sizes[0] === '无尺码';
 }
 function buildOrderedSlipSizeGroups(
   catalogGroups: readonly { readonly sizeGroupId: string; readonly code: string; readonly name: string; readonly members: readonly { readonly name: string; readonly displayOrder?: number }[] }[] | undefined,
@@ -226,7 +226,7 @@ export function buildSalesSlipPrint(data: SalesDetailDto): SlipPrintDocument {
   const effectiveGroups = orderedGroups
     .filter(g => !(mergePureNoSizeInto && isPureNoSizeGroup(g.sizes)))
     .map(g => mergePureNoSizeInto === g.key && orderedGroups.some(other => isPureNoSizeGroup(other.sizes))
-      ? { ...g, sizes: g.sizes.some(s => s.trim() === '无尺码') ? g.sizes : [...g.sizes, '无尺码'] }
+      ? { ...g, sizes: g.sizes.includes('无尺码') ? g.sizes : [...g.sizes, '无尺码'] }
       : g);
   const grouped = new Map<string, GroupedSalesRow>();
   let totalQuantity = 0n;
@@ -370,7 +370,7 @@ export function buildPurchaseSlipPrint(data: PurchaseDetailDto): SlipPrintDocume
   const effectiveGroups = orderedGroups
     .filter(g => !(mergePureNoSizeInto && isPureNoSizeGroup(g.sizes)))
     .map(g => mergePureNoSizeInto === g.key && orderedGroups.some(other => isPureNoSizeGroup(other.sizes))
-      ? { ...g, sizes: g.sizes.some(s => s.trim() === '无尺码') ? g.sizes : [...g.sizes, '无尺码'] }
+      ? { ...g, sizes: g.sizes.includes('无尺码') ? g.sizes : [...g.sizes, '无尺码'] }
       : g);
   const grouped = new Map<string, { readonly groupKey: string; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly unitPrice: string; readonly sizeQty: Map<string, bigint>; readonly sizeAmount: Map<string, bigint>; readonly sizeSku: Map<string, string> }>();
   let totalQuantity = 0n, inQty = 0n, retQty = 0n;

@@ -1117,4 +1117,18 @@ test('sales slip groups tops and pants into full size-group bands and fits 7 rea
   assert.equal(migrated.salesTitle, '杰卫亚服饰 · 销货单');
   assert.equal(migrated.transferTitle, '杰卫亚服饰 · 调拨单');
   assert.equal(migrated.purchaseTitle, '杰卫亚服饰 · 进货单');
+
+  // Historical snapshot size with trailing space ('无尺码 ') must never lose row quantity or amount
+  const paddedNoSizeDoc = salesDocumentOutput({
+    ...source,
+    document: {
+      ...source.document,
+      header: { ...source.document.header, businessType: 'SALE', grossAmount: '30000', orderDiscount: '0', netDue: '30000' },
+      lines: [
+        { ...baseLine, id: uuid(981) as typeof baseLine.id, skuId: uuid(991) as typeof baseLine.skuId, lineNo: 1, quantity: '1', dealPrice: '10000', lineAmount: '10000', isGift: false, snapshot: { ...baseLine.snapshot, productCode: 'P1', productName: '上衣', colorName: '黑', fitName: 'A版', sizeName: '170/M' } },
+        { ...baseLine, id: uuid(982) as typeof baseLine.id, skuId: uuid(992) as typeof baseLine.skuId, lineNo: 2, quantity: '2', dealPrice: '10000', lineAmount: '20000', isGift: false, snapshot: { ...baseLine.snapshot, productCode: 'P2', productName: '配饰', colorName: '黑', fitName: 'A版', sizeName: '无尺码 ' } },
+      ],
+    },
+  });
+  assert.deepEqual(paddedNoSizeDoc.slipPrint!.rows.map(r => [r.rowQuantity, r.rowAmount]), [['1', '100.00'], ['2', '200.00']]);
 });

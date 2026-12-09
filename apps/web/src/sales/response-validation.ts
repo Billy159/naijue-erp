@@ -92,11 +92,11 @@ export function salesDetailResponse(value: unknown, parameters: Readonly<SalesDe
       id('salesLine', k);
       nullableId('sizeGroup', v);
     }
-    const groups = array(pc.sizeGroups, 200);
+    const groups = array(pc.sizeGroups, 1000);
     for (const g of groups) {
       const group = record(g, ['sizeGroupId', 'code', 'name', 'members']);
       id('sizeGroup', group.sizeGroupId); text(group.code); text(group.name);
-      for (const m of array(group.members, 200)) {
+      for (const m of array(group.members, 1000)) {
         const member = record(m, ['sizeId', 'name', 'displayOrder']);
         id('size', member.sizeId); text(member.name); integer(member.displayOrder, 0);
       }
