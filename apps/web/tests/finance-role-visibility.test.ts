@@ -41,12 +41,15 @@ test("finance UI guards: unified controls, retry lock hygiene, role-gated purcha
   assert.ok(featureSrc.includes("canViewPurchase: hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE')"), "feature.tsx must derive canViewPurchase from multi-role ADMIN/WAREHOUSE capability");
   assert.ok(reportSrc.includes("canViewPurchase && canOpen && entry.sourceKind === 'PURCHASE'"), "PURCHASE drill-down link must be gated by canViewPurchase");
   assert.ok(reportSrc.includes("{canViewPurchase && (") && reportSrc.includes("products/edit/${encodeURIComponent(item.productId!)}"), "Missing-cost product edit link must route to products/edit/<id> gated by canViewPurchase");
-  assert.ok(docSrc.includes("多账户收款明细") && docSrc.includes("+ 添加收款账户"), "OTHER_INCOME editor must support editing and adding multiple settlement accounts");
+  assert.ok(docSrc.includes("+ 添加账户拆分") && docSrc.includes("本次共冲抵欠款") && docSrc.includes("fin-box"), "Bookkeeping drawers must use Option B settlement/dual boxes with inline + 添加账户拆分");
+  assert.ok(!docSrc.includes("暂不付款（挂账）") && !docSrc.includes("不计入经营利润（如贷款本金"), "Unused unpaid-credit and exclude-from-profit checkboxes must remain removed from drawers");
+  assert.ok(docSrc.includes("kind === 'OTHER_INCOME' ? [{ key: nextKey(), categoryId: '', amount: '', purpose: '' }]"), "New OTHER_INCOME drawer must not pre-select 00 期初建账");
+  assert.ok(docSrc.includes("showLinePurpose") && docSrc.includes("用途说明"), "Multi-line expense/income drawers must expose per-line purpose input");
   assert.ok(docSrc.includes("!editor.id && selectedParty !== null && editor.settlements.length <= 1"), "Quick-fill full debt must only run for new single-account vouchers");
   assert.ok(docSrc.includes("++openReqSeqRef.current; setDrawerErr(null); setEditor(makeBlankEditor") && docSrc.includes("const reqSeq = ++openReqSeqRef.current;\n    void (async () => {"), "Both openCreateDrawer and initialDocId load must guard openReqSeqRef and writeLockRef");
   assert.ok(docSrc.includes("const toLineDoc = nextKind === 'EXPENSE' || nextKind === 'OTHER_INCOME';"), "switchFamilyKind must resync single settlement amount and clear partyKey when switching to EXPENSE/OTHER_INCOME");
-  assert.ok(docSrc.includes("!prev.unpaidCredit && !prev.partyKey && prev.settlements.length === 1"), "Expense line edit/delete must never auto-fill blank paid amount on partial-credit vouchers");
-  assert.ok(docSrc.includes('ariaLabel="部分挂账实付金额"') && docSrc.includes("!editor.partyKey && !s.amount.trim()"), "Partial-credit single-account expense must expose editable paid amount and never auto-fill blank paid amount to full total");
+  assert.ok(docSrc.includes("!prev.unpaidCredit && !prev.isPartialCredit && prev.settlements.length === 1"), "Expense line edit/delete must never auto-fill blank paid amount on partial-credit vouchers");
+  assert.ok(docSrc.includes('ariaLabel="部分挂账实付金额"') && docSrc.includes("!editor.isPartialCredit && !s.amount.trim()"), "Partial-credit single-account expense must expose editable paid amount and never auto-fill blank paid amount to full total");
   assert.ok(docSrc.includes("editor.originalScopeKind === 'WAREHOUSE' ? 'WAREHOUSE' : 'HQ'"), "Editing historical WAREHOUSE expense without changing to HALL must preserve WAREHOUSE scope");
   assert.ok(docSrc.includes("accObj?.paymentMethodId ?? s.paymentMethodId ?? null"), "Editing historical settlement must preserve standalone paymentMethodId when account has no default method");
   assert.ok(pickerSrc.includes("if (e.key === 'Escape' && !e.defaultPrevented") && pickerSrc.includes("e.preventDefault(); e.stopPropagation(); close();"), "Picker Escape must not propagate and close parent drawer");
