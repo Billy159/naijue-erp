@@ -214,6 +214,7 @@ export function StocktakeDocumentPage(p: {
   const [dirty, setDirty] = useState(false);
 
   const [barcodeInput, setBarcodeInput] = useState('');
+  const [inFlightScans, setInFlightScans] = useState(0);
   const [productSearch, setProductSearch] = useState('');
   const [productResults, setProductResults] = useState<readonly StocktakeProductOption[]>([]);
   const [productSearching, setProductSearching] = useState(false);
@@ -274,7 +275,7 @@ export function StocktakeDocumentPage(p: {
   const editable = status === 'DRAFT';
 
   const handleWarehouseChange = (nextWh: string) => {
-    if (nextWh === warehouseId) return;
+    if (nextWh === warehouseId || detail !== null || savedDraftRef.current !== null) return;
     warehouseEpochRef.current += 1;
     setWarehouseId(nextWh);
     setProductResults([]);
@@ -293,6 +294,7 @@ export function StocktakeDocumentPage(p: {
     const reqEpoch = warehouseEpochRef.current;
     setBarcodeInput('');
     setActionError('');
+    setInFlightScans(n => n + 1);
     try {
       const res = await p.client.scanBarcode(reqWarehouseId, code, p.scope.signal);
       if (reqEpoch !== warehouseEpochRef.current || p.scope.signal.aborted) return;
@@ -312,6 +314,8 @@ export function StocktakeDocumentPage(p: {
       markDirty(true);
     } catch (err) {
       if (reqEpoch === warehouseEpochRef.current) handleErr(err);
+    } finally {
+      if (!p.scope.signal.aborted) setInFlightScans(n => Math.max(0, n - 1));
     }
   };
 
@@ -376,6 +380,7 @@ export function StocktakeDocumentPage(p: {
 
   const executeSave = async (approveAfterSave: boolean) => {
     if (saving) return;
+    if (inFlightScans > 0) { setActionError('扫码查询尚未完成，请稍候再提交'); return; }
     if (!warehouseId) { setActionError('请选择盘点仓库'); return; }
     if (!businessDate) { setActionError('请选择业务日期'); return; }
     if (lines.length === 0) { setActionError('请至少添加一条盘点商品规格'); return; }
@@ -387,8 +392,8 @@ export function StocktakeDocumentPage(p: {
     const reqKey = pendingKeyRef.current ?? p.newRequestKey();
     pendingKeyRef.current = reqKey;
     markWriting(true);
-    const knownId = detail?.header.id ?? savedDraftRef.current?.id ?? null;
-    const knownVersion = detail?.header.version ?? savedDraftRef.current?.version ?? null;
+    const knownId = savedDraftRef.current?.id ?? detail?.header.id ?? null;
+    const knownVersion = savedDraftRef.current?.version ?? detail?.header.version ?? null;
     try {
       const saved = await p.client.saveDraft(reqKey, knownVersion, {
         stocktakeId: knownId,
@@ -406,6 +411,7 @@ export function StocktakeDocumentPage(p: {
       }, p.scope.signal);
       pendingKeyRef.current = null;
       savedDraftRef.current = { id: saved.stocktakeId, version: saved.version, number: saved.number };
+      setDetail(prev => prev ? { ...prev, header: { ...prev.header, number: saved.number, version: saved.version, status: saved.status } } : prev);
       markDirty(false);
       if (approveAfterSave) {
         try {
@@ -444,11 +450,15 @@ export function StocktakeDocumentPage(p: {
   };
 
   const executeTransition = async (action: 'APPROVE' | 'UNAPPROVE' | 'VOID') => {
-    if (!detail || saving) return;
+    const targetId = savedDraftRef.current?.id ?? detail?.header.id ?? null;
+    const targetVersion = savedDraftRef.current?.version ?? detail?.header.version ?? null;
+    if (!targetId || targetVersion === null || saving) return;
+    if (inFlightScans > 0) { setActionError('扫码查询尚未完成，请稍候再提交'); return; }
     setActionError('');
     markWriting(true);
     try {
-      const res = await p.client.transition(action, p.newRequestKey(), detail.header.id, detail.header.version, p.scope.signal);
+      const res = await p.client.transition(action, p.newRequestKey(), targetId, targetVersion, p.scope.signal);
+      savedDraftRef.current = { id: res.stocktakeId, version: res.version, number: res.number };
       setConfirmAction(null);
       markDirty(false);
       markWriting(false);
@@ -458,9 +468,9 @@ export function StocktakeDocumentPage(p: {
         return;
       }
       p.notify(action === 'APPROVE' ? `盘点单 ${res.number} 已审核生效` : `盘点单 ${res.number} 已弃审退回草稿`);
-      const fresh = await p.client.readDetail(detail.header.id, p.scope.signal);
+      const fresh = await p.client.readDetail(targetId, p.scope.signal);
       hydrateFromDetail(fresh);
-      void p.navigate(`stocktake/${action === 'APPROVE' ? 'view' : 'edit'}/${encodeURIComponent(detail.header.id)}`);
+      void p.navigate(`stocktake/${action === 'APPROVE' ? 'view' : 'edit'}/${encodeURIComponent(targetId)}`);
     } catch (err) {
       setConfirmAction(null);
       markWriting(false);
@@ -489,10 +499,10 @@ export function StocktakeDocumentPage(p: {
           <span className="badge">{STATUS_LABELS[status]}</span>
         </div>
         <div className="tc-actions" style={{ display: 'flex', gap: 8 }}>
-          {editable && lines.length > 0 && <button type="button" className="btn" disabled={saving} onClick={() => void refreshBookStock()}>同步最新账面库存</button>}
-          {editable && <button type="button" className="btn" disabled={saving} onClick={() => void executeSave(false)}>{saving ? '保存中…' : '保存草稿'}</button>}
-          {editable && <button type="button" className="btn primary" disabled={saving} onClick={() => void (detail && !dirty ? executeTransition('APPROVE') : executeSave(true))}>{saving ? '处理中…' : '审核过账'}</button>}
-          {editable && detail && <button type="button" className="btn danger" disabled={saving} onClick={() => setConfirmAction('VOID')}>作废</button>}
+          {editable && lines.length > 0 && <button type="button" className="btn" disabled={saving || inFlightScans > 0} onClick={() => void refreshBookStock()}>同步最新账面库存</button>}
+          {editable && <button type="button" className="btn" disabled={saving || inFlightScans > 0} onClick={() => void executeSave(false)}>{saving ? '保存中…' : '保存草稿'}</button>}
+          {editable && <button type="button" className="btn primary" disabled={saving || inFlightScans > 0} onClick={() => void (detail && !dirty ? executeTransition('APPROVE') : executeSave(true))}>{saving ? '处理中…' : '审核过账'}</button>}
+          {editable && detail && <button type="button" className="btn danger" disabled={saving || inFlightScans > 0} onClick={() => setConfirmAction('VOID')}>作废</button>}
           {status === 'APPROVED' && detail && <button type="button" className="btn" disabled={saving} onClick={() => setConfirmAction('UNAPPROVE')}>弃审退回草稿</button>}
         </div>
       </div>
@@ -502,12 +512,12 @@ export function StocktakeDocumentPage(p: {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, marginBottom: 14, padding: 12, border: '1px solid #e5e6eb', borderRadius: 6, background: '#fff' }}>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
           <span>盘点仓库 *</span>
-          {editable ? (
+          {editable && !detail && !savedDraftRef.current ? (
             <select className="input" disabled={saving} value={warehouseId} onChange={e => handleWarehouseChange(e.target.value)} style={{ height: 32 }}>
               <option value="">请选择盘点仓库</option>
               {(refs?.warehouses ?? []).map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
             </select>
-          ) : <strong>{detail?.header.warehouseName}</strong>}
+          ) : <strong>{detail?.header.warehouseName ?? refs?.warehouses.find(w => w.id === warehouseId)?.label ?? '—'}</strong>}
         </label>
         <div>
           {editable ? <SourceDate label="业务日期" required value={businessDate} disabled={saving} change={v => { setBusinessDate(v); markDirty(true); }} /> : <div style={{ fontSize: 12 }}><span>业务日期</span><div><strong>{detail?.header.businessDate}</strong></div></div>}
