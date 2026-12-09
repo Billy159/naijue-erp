@@ -140,11 +140,11 @@ export function FinanceBookkeepingPage(props: {
   }, [tab, subFilter]);
 
   const scopeParams = useMemo((): { scopeKind: FinanceScopeKind | null; hallId: string | null } => {
-    if (tab !== 'expenses' || !applied.scopeFilter) return { scopeKind: null, hallId: null };
+    if (tab !== 'expenses' || subFilter === 'SECONDARY' || !applied.scopeFilter) return { scopeKind: null, hallId: null };
     if (applied.scopeFilter === 'HQ') return { scopeKind: 'HQ', hallId: null };
     if (applied.scopeFilter.startsWith('HALL:')) return { scopeKind: 'HALL', hallId: applied.scopeFilter.slice(5) };
     return { scopeKind: null, hallId: null };
-  }, [tab, applied.scopeFilter]);
+  }, [tab, subFilter, applied.scopeFilter]);
 
   const loadList = useCallback(async () => {
     const reqSeq = ++listReqSeqRef.current;
@@ -316,12 +316,15 @@ export function FinanceBookkeepingPage(props: {
       const targetTab: BookkeepingTab = editor.docKind === 'ACCOUNT_TRANSFER' ? 'transfers' : (editor.docKind === 'RECEIPT' || editor.docKind === 'OTHER_INCOME') ? 'receipts' : 'expenses';
       const switchedTab = targetTab !== tab;
       const subMismatch = !switchedTab && ((subFilter === 'PRIMARY' && (editor.docKind === 'PAYMENT' || editor.docKind === 'OTHER_INCOME')) || (subFilter === 'SECONDARY' && (editor.docKind === 'EXPENSE' || editor.docKind === 'RECEIPT')));
+      const scopeMismatch = !switchedTab && editor.docKind === 'PAYMENT' && Boolean(applied.scopeFilter);
       if (switchedTab) {
         ++listReqSeqRef.current;
         setTab(targetTab); setSubFilter('ALL'); setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); setPage(1); setPageData(null);
-      } else if (subMismatch) {
+      } else if (subMismatch || scopeMismatch) {
         ++listReqSeqRef.current;
-        setSubFilter('ALL'); setPage(1);
+        if (subMismatch) setSubFilter('ALL');
+        if (scopeMismatch) { setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); }
+        setPage(1);
       }
       if (keepNext && action === 'SAVE_AND_APPROVE') {
         const blank = makeBlankEditor(editor.docKind, refs);
@@ -337,7 +340,7 @@ export function FinanceBookkeepingPage(props: {
         } else setEditor({ ...blank, businessDate: editor.businessDate, settlements: [{ key: nextKey(), paymentAccountId: preservedAcc?.id ?? blank.settlements[0]?.paymentAccountId ?? '', amount: '' }] });
       } else setEditor(null);
       await loadRefs();
-      if (!switchedTab && !subMismatch) await latestLoadListRef.current();
+      if (!switchedTab && !subMismatch && !scopeMismatch) await latestLoadListRef.current();
     } catch (err) {
       if (isDefiniteFinanceWriteFailure(err)) { pendingWriteKeys.delete(keySlot); setUncertainAction(null); settled = true; }
       else setUncertainAction(prev => prev ?? action);
@@ -700,9 +703,9 @@ export function FinanceBookkeepingPage(props: {
       {error && <div className="fin-impact-bar error">{error}</div>}
 
       <div className="fin-filters">
-        {tab === 'expenses' && <FinancePillTabs ariaLabel="支出类型筛选" value={subFilter} onChange={v => { setSubFilter(v); setPage(1); }} items={[{ value: 'ALL', label: '全部' }, { value: 'PRIMARY', label: '费用单' }, { value: 'SECONDARY', label: '付款单' }]} />}
+        {tab === 'expenses' && <FinancePillTabs ariaLabel="支出类型筛选" value={subFilter} onChange={v => { setSubFilter(v); if (v === 'SECONDARY' && (scopeFilter || applied.scopeFilter)) { setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); } setPage(1); }} items={[{ value: 'ALL', label: '全部' }, { value: 'PRIMARY', label: '费用单' }, { value: 'SECONDARY', label: '付款单' }]} />}
         {tab === 'receipts' && <FinancePillTabs ariaLabel="收入类型筛选" value={subFilter} onChange={v => { setSubFilter(v); setPage(1); }} items={[{ value: 'ALL', label: '全部' }, { value: 'PRIMARY', label: '收款单' }, { value: 'SECONDARY', label: '收入单' }]} />}
-        {tab === 'expenses' && <FinanceSearchSelect options={filterScopeOptions} value={scopeFilter} onChange={v => { setScopeFilter(v); setApplied(prev => ({ ...prev, scopeFilter: v })); setPage(1); }} allLabel="全部归属" searchPlaceholder="搜索总部公共或门店…" width={118} popupMinWidth={220} ariaLabel="归属筛选" />}
+        {tab === 'expenses' && subFilter !== 'SECONDARY' && <FinanceSearchSelect options={filterScopeOptions} value={scopeFilter} onChange={v => { setScopeFilter(v); setApplied(prev => ({ ...prev, scopeFilter: v })); setPage(1); }} allLabel="全部归属" searchPlaceholder="搜索总部公共或门店…" width={118} popupMinWidth={220} ariaLabel="归属筛选" />}
         <FinanceDateInput label="开始日期" value={dateFrom} onChange={setDateFrom} width={116} />
         <FinanceDateInput label="结束日期" value={dateTo} onChange={setDateTo} width={116} />
         <FinanceSearchSelect options={filterAccountOptions} value={accountId} onChange={v => { setAccountId(v); setApplied(prev => ({ ...prev, accountId: v })); setPage(1); }} allLabel="全部资金账户" searchPlaceholder="搜账户名或尾号（如 5733、8016）…" clearable width={168} popupMinWidth={380} ariaLabel="资金账户筛选" />
