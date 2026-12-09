@@ -74,6 +74,7 @@ test("finance UI guards: unified controls, retry lock hygiene, role-gated purcha
   }
   assert.ok(docSrc.includes("uncertainAction === 'SAVE_AND_APPROVE' ? '重试保存' : '保存'"), "Drawer primary button must support retry on uncertainAction");
   assert.ok(docSrc.includes("+ 支出") && docSrc.includes("+ 收入") && docSrc.includes("+ 转账"), "Bookkeeping header must keep all 3 create buttons permanently visible");
+  assert.ok(docSrc.includes("if (switchedTab) {") && docSrc.includes("setTab(targetTab); setSubFilter('ALL'); setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); setPage(1); setPageData(null);") && docSrc.includes("if (!switchedTab && !subMismatch) await latestLoadListRef.current();"), "Cross-tab save must reset page to 1 and clear tab-specific filters before reloading target tab");
 
   assert.ok(reportSrc.includes("const displayedPage = statement?.page ?? 1"), "Statement pagination must derive from confirmed statement response");
   assert.ok(reportSrc.includes("const displayedPage = ledger?.page ?? 1"), "Account ledger pagination must derive from confirmed ledger response");

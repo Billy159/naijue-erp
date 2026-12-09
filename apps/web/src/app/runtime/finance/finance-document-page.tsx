@@ -174,7 +174,8 @@ export function FinanceBookkeepingPage(props: {
           if (reqSeq !== openReqSeqRef.current || writeLockRef.current) return;
           if (detail.docKind === 'PARTY_ADJUST') onNavigate('finance/reconciliation');
           else {
-            setTab(detail.docKind === 'ACCOUNT_TRANSFER' ? 'transfers' : (detail.docKind === 'RECEIPT' || detail.docKind === 'OTHER_INCOME') ? 'receipts' : 'expenses');
+            const nextT: BookkeepingTab = detail.docKind === 'ACCOUNT_TRANSFER' ? 'transfers' : (detail.docKind === 'RECEIPT' || detail.docKind === 'OTHER_INCOME') ? 'receipts' : 'expenses';
+            setTab(nextT); setSubFilter('ALL'); setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); setPage(1);
             setDrawerErr(null); setEditor(detailToEditor(detail));
           }
         } catch (err) { if (reqSeq === openReqSeqRef.current && !writeLockRef.current) handleErr(err); }
@@ -313,7 +314,15 @@ export function FinanceBookkeepingPage(props: {
       pendingWriteKeys.delete(keySlot); setUncertainAction(null); settled = true;
       notify(action === 'SAVE_DRAFT' ? `已暂存草稿 ${res.number}` : `已保存 ${res.number}`);
       const targetTab: BookkeepingTab = editor.docKind === 'ACCOUNT_TRANSFER' ? 'transfers' : (editor.docKind === 'RECEIPT' || editor.docKind === 'OTHER_INCOME') ? 'receipts' : 'expenses';
-      if (targetTab !== tab) setTab(targetTab);
+      const switchedTab = targetTab !== tab;
+      const subMismatch = !switchedTab && ((subFilter === 'PRIMARY' && (editor.docKind === 'PAYMENT' || editor.docKind === 'OTHER_INCOME')) || (subFilter === 'SECONDARY' && (editor.docKind === 'EXPENSE' || editor.docKind === 'RECEIPT')));
+      if (switchedTab) {
+        ++listReqSeqRef.current;
+        setTab(targetTab); setSubFilter('ALL'); setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); setPage(1); setPageData(null);
+      } else if (subMismatch) {
+        ++listReqSeqRef.current;
+        setSubFilter('ALL'); setPage(1);
+      }
       if (keepNext && action === 'SAVE_AND_APPROVE') {
         const blank = makeBlankEditor(editor.docKind, refs);
         const preservedAcc = refs?.accounts.find(a => a.id === preservedAccId && a.enabled) ?? null;
@@ -327,7 +336,8 @@ export function FinanceBookkeepingPage(props: {
           });
         } else setEditor({ ...blank, businessDate: editor.businessDate, settlements: [{ key: nextKey(), paymentAccountId: preservedAcc?.id ?? blank.settlements[0]?.paymentAccountId ?? '', amount: '' }] });
       } else setEditor(null);
-      await loadRefs(); await latestLoadListRef.current();
+      await loadRefs();
+      if (!switchedTab && !subMismatch) await latestLoadListRef.current();
     } catch (err) {
       if (isDefiniteFinanceWriteFailure(err)) { pendingWriteKeys.delete(keySlot); setUncertainAction(null); settled = true; }
       else setUncertainAction(prev => prev ?? action);
