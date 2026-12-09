@@ -43,7 +43,9 @@ test("finance UI guards: unified controls, retry lock hygiene, role-gated purcha
   assert.ok(reportSrc.includes("{canViewPurchase && (") && reportSrc.includes("products/edit/${encodeURIComponent(item.productId!)}"), "Missing-cost product edit link must route to products/edit/<id> gated by canViewPurchase");
   assert.ok(docSrc.includes("多账户收款明细") && docSrc.includes("+ 添加收款账户"), "OTHER_INCOME editor must support editing and adding multiple settlement accounts");
   assert.ok(docSrc.includes("!editor.id && selectedParty !== null && editor.settlements.length <= 1"), "Quick-fill full debt must only run for new single-account vouchers");
-  assert.ok(docSrc.includes('ariaLabel="部分挂账实付金额"'), "Partial-credit single-account expense editor must expose editable paid amount");
+  assert.ok(docSrc.includes('ariaLabel="部分挂账实付金额"') && docSrc.includes("!editor.partyKey && !s.amount.trim()"), "Partial-credit single-account expense must expose editable paid amount and never auto-fill blank paid amount to full total");
+  assert.ok(docSrc.includes("editor.originalScopeKind === 'WAREHOUSE' ? 'WAREHOUSE' : 'HQ'"), "Editing historical WAREHOUSE expense without changing to HALL must preserve WAREHOUSE scope");
+  assert.ok(docSrc.includes("accObj?.paymentMethodId ?? s.paymentMethodId ?? null"), "Editing historical settlement must preserve standalone paymentMethodId when account has no default method");
   assert.ok(pickerSrc.includes("if (e.key === 'Escape' && !e.defaultPrevented") && pickerSrc.includes("e.preventDefault(); e.stopPropagation(); close();"), "Picker Escape must not propagate and close parent drawer");
   assert.ok(!reportSrc.includes("docKind: 'PARTY_ADJUST', status: 'ALL'") && reportSrc.includes("if (res.total > res.items.length)"), "Debt list/export must filter APPROVED only and notify on >10000 truncation");
   assert.ok(!pickerSrc.includes("FinanceAccountPair"), "Legacy split FinanceAccountPair must remain removed");

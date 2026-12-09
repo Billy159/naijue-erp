@@ -9,11 +9,11 @@ import { FinanceAmountInput, FinanceDateInput, FinanceDrawer, FinancePillTabs, F
 type CreateWorkbookFn = (rows: readonly (readonly string[])[], title: string, signal?: AbortSignal) => Promise<Uint8Array<ArrayBuffer>>;
 type BookkeepingDocKind = 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME' | 'ACCOUNT_TRANSFER';
 interface LineDraft { readonly key: string; readonly categoryId: string; readonly amount: string; readonly purpose: string; }
-interface SettlementDraft { readonly key: string; readonly paymentAccountId: string; readonly amount: string; }
+interface SettlementDraft { readonly key: string; readonly paymentAccountId: string; readonly paymentMethodId?: string | null | undefined; readonly amount: string; }
 interface EditorState {
   readonly id: string | null; readonly version: number | null; readonly status: 'DRAFT' | 'APPROVED' | 'VOID' | null;
   readonly number: string | null; readonly sourceNumber: string | null; readonly creatorName: string | null;
-  readonly docKind: BookkeepingDocKind; readonly businessDate: string; readonly scopeMode: 'HQ' | 'HALL'; readonly hallId: string;
+  readonly docKind: BookkeepingDocKind; readonly businessDate: string; readonly scopeMode: 'HQ' | 'HALL'; readonly originalScopeKind: FinanceScopeKind | null; readonly hallId: string;
   readonly unpaidCredit: boolean; readonly partyKey: string; readonly fromAccountId: string; readonly toAccountId: string;
   readonly transferAmount: string; readonly discountAmount: string; readonly excludeFromProfit: boolean; readonly note: string;
   readonly lines: readonly LineDraft[]; readonly settlements: readonly SettlementDraft[];
@@ -43,7 +43,7 @@ function makeBlankEditor(kind: BookkeepingDocKind, refs: FinanceReferencesResult
   const firstIncCat = refs?.categories.find(c => c.kind === 'INCOME' && c.enabled && c.isLeaf)?.id ?? '';
   return {
     id: null, version: null, status: null, number: null, sourceNumber: null, creatorName: null, docKind: kind,
-    businessDate: todayIso(), scopeMode: 'HQ', hallId: '', unpaidCredit: false, partyKey: '',
+    businessDate: todayIso(), scopeMode: 'HQ', originalScopeKind: null, hallId: '', unpaidCredit: false, partyKey: '',
     fromAccountId: '', toAccountId: '', transferAmount: '', discountAmount: '', excludeFromProfit: false, note: '',
     lines: kind === 'EXPENSE' ? [{ key: nextKey(), categoryId: firstExpCat, amount: '', purpose: '' }]
       : kind === 'OTHER_INCOME' ? [{ key: nextKey(), categoryId: firstIncCat, amount: '', purpose: '' }] : [],
@@ -56,7 +56,7 @@ function detailToEditor(d: FinanceDocumentDetail): EditorState {
   const scopeMode: 'HQ' | 'HALL' = d.scopeKind === 'HALL' && d.hallId ? 'HALL' : 'HQ';
   return {
     id: d.id, version: d.version, status: d.status, number: d.number, sourceNumber: d.sourceNumber, creatorName: d.creatorName, docKind: kind,
-    businessDate: d.businessDate, scopeMode, hallId: scopeMode === 'HALL' ? (d.hallId ?? '') : '',
+    businessDate: d.businessDate, scopeMode, originalScopeKind: d.scopeKind, hallId: scopeMode === 'HALL' ? (d.hallId ?? '') : '',
     unpaidCredit: kind === 'EXPENSE' && d.settlements.length === 0 && !!d.partyId,
     partyKey: d.partyKind && d.partyId ? `${d.partyKind}:${d.partyId}` : '',
     fromAccountId: d.fromAccountId ?? '', toAccountId: d.toAccountId ?? '',
@@ -64,7 +64,7 @@ function detailToEditor(d: FinanceDocumentDetail): EditorState {
     discountAmount: parseExactMoneyMinor(d.discountAmount) ? d.discountAmount : '',
     excludeFromProfit: d.excludeFromProfit, note: d.note ?? '',
     lines: d.lines.map(l => ({ key: l.id, categoryId: l.categoryId, amount: l.amount, purpose: l.purpose ?? '' })),
-    settlements: d.settlements.length > 0 ? d.settlements.map(s => ({ key: s.id, paymentAccountId: s.paymentAccountId, amount: s.amount }))
+    settlements: d.settlements.length > 0 ? d.settlements.map(s => ({ key: s.id, paymentAccountId: s.paymentAccountId, paymentMethodId: s.paymentMethodId, amount: s.amount }))
       : kind === 'ACCOUNT_TRANSFER' ? [] : [{ key: nextKey(), paymentAccountId: '', amount: '' }],
   };
 }
@@ -259,12 +259,12 @@ export function FinanceBookkeepingPage(props: {
           const s = editor.settlements[i]!;
           if (!s.amount.trim() && !s.paymentAccountId && editor.settlements.length > 1) continue;
           if (!s.paymentAccountId) { setDrawerErr(`第 ${i + 1} 行资金账户尚未选择`); return; }
-          const rawAmt = isLineDoc && editor.settlements.length === 1 && !s.amount.trim() ? formatMinorDecimal(lineSumMinor) : s.amount;
+          const rawAmt = isLineDoc && editor.settlements.length === 1 && !editor.partyKey && !s.amount.trim() ? formatMinorDecimal(lineSumMinor) : s.amount;
           const minor = parseExactMoneyMinor(rawAmt);
           if (minor === null) { setDrawerErr(`第 ${i + 1} 行资金账户金额格式无效（最多保留两位小数）`); return; }
           if (minor === 0n) { setDrawerErr(`第 ${i + 1} 行资金账户请填写非零金额`); return; }
           const accObj = refs?.accounts.find(a => a.id === s.paymentAccountId);
-          parsedSettlements.push({ paymentAccountId: s.paymentAccountId, paymentMethodId: accObj?.paymentMethodId ?? null, minor });
+          parsedSettlements.push({ paymentAccountId: s.paymentAccountId, paymentMethodId: accObj?.paymentMethodId ?? s.paymentMethodId ?? null, minor });
         }
         preservedAccId = parsedSettlements[0]?.paymentAccountId ?? '';
       }
@@ -277,7 +277,7 @@ export function FinanceBookkeepingPage(props: {
       let scopeKind: FinanceScopeKind | null = null, hallId: string | null = null;
       if (editor.docKind === 'EXPENSE') {
         if (editor.scopeMode === 'HALL') { if (!editor.hallId) { setDrawerErr('请选择归属门店'); return; } scopeKind = 'HALL'; hallId = editor.hallId; }
-        else { scopeKind = 'HQ'; hallId = null; }
+        else { scopeKind = editor.originalScopeKind === 'WAREHOUSE' ? 'WAREHOUSE' : 'HQ'; hallId = null; }
       }
       let discountVal = '0.00';
       if ((editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT') && totalMinor > 0n && editor.discountAmount.trim()) {
@@ -511,7 +511,7 @@ export function FinanceBookkeepingPage(props: {
                   </div>
                   {editor.unpaidCredit
                     ? <FinanceSearchSelect options={partySelectOptions} value={editor.partyKey} onChange={v => setEditor({ ...editor, partyKey: v })} placeholder="搜索供应商或往来单位…" size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel="挂账往来单位" />
-                    : <FinanceSearchSelect options={editorAccountOptions} value={editor.settlements[0]?.paymentAccountId ?? ''} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map((s, i) => i === 0 ? { ...s, paymentAccountId: v } : s) })} placeholder="搜索账户名称或尾号…" showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel="付款账户" />}
+                    : <FinanceSearchSelect options={editorAccountOptions} value={editor.settlements[0]?.paymentAccountId ?? ''} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map((s, i) => i === 0 ? { ...s, paymentAccountId: v, paymentMethodId: v === s.paymentAccountId ? s.paymentMethodId : null } : s) })} placeholder="搜索账户名称或尾号…" showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel="付款账户" />}
                 </div>
                 <div className="fin-field">
                   <div className="fin-field-head"><label>单据日期<span className="fin-req">*</span></label></div>
@@ -523,7 +523,7 @@ export function FinanceBookkeepingPage(props: {
                   <div className="fin-field-head"><label>多账户拆分付款明细</label></div>
                   {editor.settlements.map((s, idx) => (
                     <div key={s.key} className="fin-sub-line">
-                      <FinanceSearchSelect options={editorAccountOptions} value={s.paymentAccountId} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: v } : x) })} placeholder={`付款账户 ${idx + 1}`} showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={340} ariaLabel={`付款账户 ${idx + 1}`} />
+                      <FinanceSearchSelect options={editorAccountOptions} value={s.paymentAccountId} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: v, paymentMethodId: v === x.paymentAccountId ? x.paymentMethodId : null } : x) })} placeholder={`付款账户 ${idx + 1}`} showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel={`付款账户 ${idx + 1}`} />
                       <FinanceAmountInput value={s.amount} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, amount: v } : x) })} disabled={editorLocked} ariaLabel={`账户金额 ${idx + 1}`} />
                       <button type="button" className="fin-link-btn danger" disabled={editorLocked} onClick={() => setEditor(prev => { if (!prev) return prev; const next = prev.settlements.filter(x => x.key !== s.key); const lm = sumMinorDrafts(prev.lines); return { ...prev, settlements: next.length === 1 && !prev.partyKey ? [{ ...next[0]!, amount: lm !== 0n ? formatMinorDecimal(lm) : '' }] : next }; })}>删除</button>
                     </div>
@@ -567,7 +567,7 @@ export function FinanceBookkeepingPage(props: {
               <div className="fin-grid-main">
                 <div className="fin-field">
                   <div className="fin-field-head"><label>{editor.docKind === 'PAYMENT' ? '付款账户' : '收款账户'}<span className="fin-req">*</span></label></div>
-                  <FinanceSearchSelect options={editorAccountOptions} value={editor.settlements[0]?.paymentAccountId ?? ''} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map((s, i) => i === 0 ? { ...s, paymentAccountId: v } : s) })} placeholder="搜索账户名称或尾号…" showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel={editor.docKind === 'PAYMENT' ? '付款账户' : '收款账户'} />
+                  <FinanceSearchSelect options={editorAccountOptions} value={editor.settlements[0]?.paymentAccountId ?? ''} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map((s, i) => i === 0 ? { ...s, paymentAccountId: v, paymentMethodId: v === s.paymentAccountId ? s.paymentMethodId : null } : s) })} placeholder="搜索账户名称或尾号…" showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel={editor.docKind === 'PAYMENT' ? '付款账户' : '收款账户'} />
                 </div>
                 <div className="fin-field">
                   <div className="fin-field-head"><label>单据日期<span className="fin-req">*</span></label></div>
@@ -591,7 +591,7 @@ export function FinanceBookkeepingPage(props: {
                   <div className="fin-field-head"><label>多账户结算明细</label></div>
                   {editor.settlements.map((s, idx) => (
                     <div key={s.key} className="fin-sub-line">
-                      <FinanceSearchSelect options={editorAccountOptions} value={s.paymentAccountId} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: v } : x) })} placeholder={`账户 ${idx + 1}`} showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={340} ariaLabel={`结算账户 ${idx + 1}`} />
+                      <FinanceSearchSelect options={editorAccountOptions} value={s.paymentAccountId} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: v, paymentMethodId: v === x.paymentAccountId ? x.paymentMethodId : null } : x) })} placeholder={`账户 ${idx + 1}`} showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel={`结算账户 ${idx + 1}`} />
                       <FinanceAmountInput value={s.amount} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, amount: v } : x) })} disabled={editorLocked} ariaLabel={`账户金额 ${idx + 1}`} />
                       <button type="button" className="fin-link-btn danger" disabled={editorLocked} onClick={() => setEditor({ ...editor, settlements: editor.settlements.filter(x => x.key !== s.key) })}>删除</button>
                     </div>
@@ -633,7 +633,7 @@ export function FinanceBookkeepingPage(props: {
                 {editor.settlements.length <= 1 && (
                   <div className="fin-field">
                     <div className="fin-field-head"><label>收款账户<span className="fin-req">*</span></label></div>
-                    <FinanceSearchSelect options={editorAccountOptions} value={editor.settlements[0]?.paymentAccountId ?? ''} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map((s, i) => i === 0 ? { ...s, paymentAccountId: v } : s) })} placeholder="搜索账户名称或尾号…" showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel="收款账户" />
+                    <FinanceSearchSelect options={editorAccountOptions} value={editor.settlements[0]?.paymentAccountId ?? ''} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map((s, i) => i === 0 ? { ...s, paymentAccountId: v, paymentMethodId: v === s.paymentAccountId ? s.paymentMethodId : null } : s) })} placeholder="搜索账户名称或尾号…" showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel="收款账户" />
                   </div>
                 )}
                 <div className="fin-field">
@@ -646,7 +646,7 @@ export function FinanceBookkeepingPage(props: {
                   <div className="fin-field-head"><label>多账户收款明细</label><span className="fin-muted" style={{ fontSize: 12 }}>合计 ¥{formatMoney(formatMinorDecimal(settleMinor))}</span></div>
                   {editor.settlements.map((s, idx) => (
                     <div key={s.key} className="fin-sub-line">
-                      <FinanceSearchSelect options={editorAccountOptions} value={s.paymentAccountId} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: v } : x) })} placeholder={`收款账户 ${idx + 1}`} showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel={`收款账户 ${idx + 1}`} />
+                      <FinanceSearchSelect options={editorAccountOptions} value={s.paymentAccountId} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: v, paymentMethodId: v === x.paymentAccountId ? x.paymentMethodId : null } : x) })} placeholder={`收款账户 ${idx + 1}`} showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel={`收款账户 ${idx + 1}`} />
                       <FinanceAmountInput value={s.amount} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, amount: v } : x) })} disabled={editorLocked} ariaLabel={`收款金额 ${idx + 1}`} />
                       <button type="button" className="fin-link-btn danger" disabled={editorLocked} onClick={() => setEditor(prev => { if (!prev) return prev; const next = prev.settlements.filter(x => x.key !== s.key); const lm = sumMinorDrafts(prev.lines); return { ...prev, settlements: next.length === 1 ? [{ ...next[0]!, amount: lm !== 0n ? formatMinorDecimal(lm) : '' }] : next }; })}>删除</button>
                     </div>
