@@ -296,6 +296,7 @@ export function FinanceBookkeepingPage(props: {
         partyId: (editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT' || keepExpenseParty) ? partyId : null,
         adjustDirection: null, scopeKind, hallId, fromAccountId: null, toAccountId: null,
         totalAmount: formatMinorDecimal(totalMinor), discountAmount: discountVal,
+        // Per-document profit override is intentionally retired: profit inclusion is governed by finance_category.include_in_profit; legacy excludeFromProfit is preserved on edit.
         excludeFromProfit: editor.docKind === 'OTHER_INCOME' ? editor.excludeFromProfit : false, note: editor.note.trim() || null,
         lines: isLineDoc ? parsedLines.map(l => ({ categoryId: l.categoryId, amount: formatMinorDecimal(l.minor), purpose: l.purpose })) : [],
         settlements: parsedSettlements.map(s => ({ paymentAccountId: s.paymentAccountId, paymentMethodId: s.paymentMethodId, amount: formatMinorDecimal(s.minor) })),
