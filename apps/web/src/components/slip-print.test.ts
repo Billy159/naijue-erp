@@ -1131,4 +1131,23 @@ test('sales slip groups tops and pants into full size-group bands and fits 7 rea
     },
   });
   assert.deepEqual(paddedNoSizeDoc.slipPrint!.rows.map(r => [r.rowQuantity, r.rowAmount]), [['1', '100.00'], ['2', '200.00']]);
+
+  // Historical zero-qty/zero-amount line in a >11-member size group must still render on its size slice
+  const largeGroupId = uuid(85) as never;
+  const twelveSizes = ['155/XXS', '160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL', '210/7XL'];
+  const zeroLineId = uuid(985) as typeof baseLine.id;
+  const zeroBigGroupDoc = salesDocumentOutput({
+    ...source,
+    printCatalog: {
+      lineSizeGroupIds: { [zeroLineId]: largeGroupId },
+      sizeGroups: [{ sizeGroupId: largeGroupId, code: 'UPPER', name: '男装上衣尺码', members: twelveSizes.map((name, i) => ({ sizeId: uuid(750 + i) as never, name, displayOrder: i + 1 })) }],
+    },
+    document: {
+      ...source.document,
+      header: { ...source.document.header, businessType: 'SALE', grossAmount: '0', orderDiscount: '0', netDue: '0' },
+      lines: [{ ...baseLine, id: zeroLineId, lineNo: 1, quantity: '0', dealPrice: '0', lineAmount: '0', isGift: false, snapshot: { ...baseLine.snapshot, productCode: 'Z1', productName: '历史零行', colorName: '黑', fitName: 'A版', sizeName: '170/M' } }],
+    },
+  });
+  assert.equal(zeroBigGroupDoc.slipPrint!.rows.length, 1);
+  assert.equal(zeroBigGroupDoc.slipPrint!.rows[0]!.productCode, 'Z1');
 });

@@ -262,8 +262,9 @@ export function buildSalesSlipPrint(data: SalesDetailDto): SlipPrintDocument {
       const slice = grp.sizes.slice(start, start + slotCount);
       const band = buildSizeBand(slice, slotCount, sizeCompactor.headerOf);
       for (const entry of groupEntries) {
+        const hasLineInSlice = slice.some(size => entry.sizeSkuIds.has(size));
         const activeMask = slice.map(size => (entry.sizeQty.get(size) ?? 0n) !== 0n || (entry.sizeAmount.get(size) ?? 0n) !== 0n);
-        if (isMultiChunk && !activeMask.some(Boolean)) continue;
+        if (isMultiChunk && !hasLineInSlice) continue;
         const chunkQty = slice.reduce((sum, size) => sum + (entry.sizeQty.get(size) ?? 0n), 0n);
         const chunkAmt = slice.reduce((sum, size) => sum + (entry.sizeAmount.get(size) ?? 0n), 0n);
         rows.push({
@@ -423,8 +424,9 @@ export function buildPurchaseSlipPrint(data: PurchaseDetailDto): SlipPrintDocume
       const slice = grp.sizes.slice(start, start + slotCount);
       const band = buildSizeBand(slice, slotCount, sizeCompactor.headerOf);
       for (const entry of groupEntries) {
+        const hasLineInSlice = slice.some(size => entry.sizeSku.has(size));
         const activeMask = slice.map(size => (entry.sizeQty.get(size) ?? 0n) !== 0n);
-        if (isMultiChunk && !activeMask.some(Boolean)) continue;
+        if (isMultiChunk && !hasLineInSlice) continue;
         const chunkQty = slice.reduce((sum, size) => sum + (entry.sizeQty.get(size) ?? 0n), 0n);
         const chunkAmt = slice.reduce((sum, size) => sum + (entry.sizeAmount.get(size) ?? 0n), 0n);
         rows.push({
