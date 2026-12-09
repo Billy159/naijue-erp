@@ -14,7 +14,7 @@ interface EditorState {
   readonly id: string | null; readonly version: number | null; readonly status: 'DRAFT' | 'APPROVED' | 'VOID' | null;
   readonly number: string | null; readonly sourceNumber: string | null; readonly creatorName: string | null;
   readonly docKind: BookkeepingDocKind; readonly businessDate: string; readonly scopeMode: 'HQ' | 'HALL'; readonly originalScopeKind: FinanceScopeKind | null; readonly hallId: string;
-  readonly unpaidCredit: boolean; readonly isPartialCredit: boolean; readonly partyKey: string; readonly fromAccountId: string; readonly toAccountId: string;
+  readonly unpaidCredit: boolean; readonly isPartialCredit: boolean; readonly splitMode: boolean; readonly partyKey: string; readonly fromAccountId: string; readonly toAccountId: string;
   readonly transferAmount: string; readonly discountAmount: string; readonly excludeFromProfit: boolean; readonly note: string;
   readonly lines: readonly LineDraft[]; readonly settlements: readonly SettlementDraft[];
 }
@@ -42,7 +42,7 @@ function makeBlankEditor(kind: BookkeepingDocKind, refs: FinanceReferencesResult
     ?? refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled && c.isLeaf)?.id ?? '';
   return {
     id: null, version: null, status: null, number: null, sourceNumber: null, creatorName: null, docKind: kind,
-    businessDate: todayIso(), scopeMode: 'HQ', originalScopeKind: null, hallId: '', unpaidCredit: false, isPartialCredit: false, partyKey: '',
+    businessDate: todayIso(), scopeMode: 'HQ', originalScopeKind: null, hallId: '', unpaidCredit: false, isPartialCredit: false, splitMode: false, partyKey: '',
     fromAccountId: '', toAccountId: '', transferAmount: '', discountAmount: '', excludeFromProfit: false, note: '',
     lines: kind === 'EXPENSE' ? [{ key: nextKey(), categoryId: firstExpCat, amount: '', purpose: '' }]
       : kind === 'OTHER_INCOME' ? [{ key: nextKey(), categoryId: '', amount: '', purpose: '' }] : [],
@@ -58,6 +58,7 @@ function detailToEditor(d: FinanceDocumentDetail): EditorState {
     businessDate: d.businessDate, scopeMode, originalScopeKind: d.scopeKind, hallId: scopeMode === 'HALL' ? (d.hallId ?? '') : '',
     unpaidCredit: kind === 'EXPENSE' && d.settlements.length === 0 && !!d.partyId,
     isPartialCredit: kind === 'EXPENSE' && !!d.partyId && (d.settlements.length === 0 || sumMinorDrafts(d.settlements) !== sumMinorDrafts(d.lines)),
+    splitMode: d.settlements.length > 1,
     partyKey: d.partyKind && d.partyId ? `${d.partyKind}:${d.partyId}` : '',
     fromAccountId: d.fromAccountId ?? '', toAccountId: d.toAccountId ?? '',
     transferAmount: kind === 'ACCOUNT_TRANSFER' ? d.totalAmount : '',
@@ -263,7 +264,7 @@ export function FinanceBookkeepingPage(props: {
           const s = editor.settlements[i]!;
           if (!s.amount.trim() && !s.paymentAccountId && editor.settlements.length > 1) continue;
           if (!s.paymentAccountId) { setDrawerErr(`第 ${i + 1} 行资金账户尚未选择`); return; }
-          const rawAmt = isLineDoc && editor.settlements.length === 1 && !editor.isPartialCredit && !editor.unpaidCredit && !s.amount.trim() ? formatMinorDecimal(lineSumMinor) : s.amount;
+          const rawAmt = isLineDoc && editor.settlements.length === 1 && !editor.splitMode && !editor.isPartialCredit && !editor.unpaidCredit && !s.amount.trim() ? formatMinorDecimal(lineSumMinor) : s.amount;
           const minor = parseExactMoneyMinor(rawAmt);
           if (minor === null) { setDrawerErr(`第 ${i + 1} 行资金账户金额格式无效（最多保留两位小数）`); return; }
           if (minor === 0n) { setDrawerErr(`第 ${i + 1} 行资金账户请填写非零金额`); return; }
@@ -413,7 +414,7 @@ export function FinanceBookkeepingPage(props: {
       if (!prev) return prev;
       const prevLineMinor = sumMinorDrafts(prev.lines), nextLines = prev.lines.map(l => l.key === key ? { ...l, ...patch } : l);
       let nextSettlements = prev.settlements;
-      if (!prev.unpaidCredit && !prev.isPartialCredit && prev.settlements.length === 1 && patch.amount !== undefined) {
+      if (!prev.splitMode && !prev.unpaidCredit && !prev.isPartialCredit && prev.settlements.length === 1 && patch.amount !== undefined) {
         const curStr = prev.settlements[0]!.amount.trim(), curMinor = parseExactMoneyMinor(curStr);
         if (curStr === '' || curMinor === prevLineMinor) {
           const nextSum = sumMinorDrafts(nextLines);
@@ -436,7 +437,7 @@ export function FinanceBookkeepingPage(props: {
         const nextSet = toLineDoc && prev.settlements.length === 1
           ? [{ ...prev.settlements[0]!, amount: lineSum !== 0n ? formatMinorDecimal(lineSum) : '' }]
           : prev.settlements;
-        return { ...prev, docKind: nextKind, unpaidCredit: false, isPartialCredit: false, partyKey: toLineDoc ? '' : prev.partyKey, lines: nextLines, settlements: nextSet };
+        return { ...prev, docKind: nextKind, unpaidCredit: false, isPartialCredit: false, splitMode: prev.settlements.length > 1, partyKey: toLineDoc ? '' : prev.partyKey, lines: nextLines, settlements: nextSet };
       });
     };
 
@@ -450,23 +451,22 @@ export function FinanceBookkeepingPage(props: {
     const addAccountSplit = () => setEditor(prev => {
       if (!prev) return prev;
       const lm = isLineDoc ? sumMinorDrafts(prev.lines) : 0n;
-      const base = prev.settlements.length === 1 && isLineDoc && !prev.isPartialCredit && !prev.unpaidCredit && !prev.settlements[0]!.amount.trim() && lm !== 0n
+      const base = prev.settlements.length === 1 && isLineDoc && !prev.splitMode && !prev.isPartialCredit && !prev.unpaidCredit && !prev.settlements[0]!.amount.trim() && lm !== 0n
         ? [{ ...prev.settlements[0]!, amount: formatMinorDecimal(lm) }] : prev.settlements;
-      return { ...prev, settlements: [...base, { key: nextKey(), paymentAccountId: '', amount: '' }] };
+      return { ...prev, splitMode: true, settlements: [...base, { key: nextKey(), paymentAccountId: '', amount: '' }] };
     });
     const removeLine = (lineKey: string) => setEditor(prev => {
       if (!prev || prev.lines.length <= 1) return prev;
       const prevLineM = sumMinorDrafts(prev.lines), nextLines = prev.lines.filter(l => l.key !== lineKey);
       let nextSet = prev.settlements;
-      if (!prev.unpaidCredit && !prev.isPartialCredit && prev.settlements.length === 1) {
+      if (!prev.splitMode && !prev.unpaidCredit && !prev.isPartialCredit && prev.settlements.length === 1) {
         const curStr = prev.settlements[0]!.amount.trim(), curM = parseExactMoneyMinor(curStr);
         if (curStr === '' || curM === prevLineM) { const ns = sumMinorDrafts(nextLines); nextSet = [{ ...prev.settlements[0]!, amount: ns !== 0n ? formatMinorDecimal(ns) : '' }]; }
       }
       return { ...prev, lines: nextLines, settlements: nextSet };
     });
     const showLinePurpose = isLineDoc && (editor.lines.length > 1 || editor.lines.some(l => l.purpose.trim() !== ''));
-    const singleSettleMinor = editor.settlements.length === 1 ? parseExactMoneyMinor(editor.settlements[0]!.amount) : null;
-    const showSplitAccounts = editor.settlements.length > 1 || (isLineDoc && !editor.isPartialCredit && !effectiveUnpaid && editor.settlements.length === 1 && editor.settlements[0]!.amount.trim() !== '' && singleSettleMinor !== lineMinor);
+    const showSplitAccounts = editor.settlements.length > 1 || (isLineDoc && editor.splitMode && !editor.isPartialCredit && !effectiveUnpaid);
     const discDraftMinor = !isNegative ? (parseExactMoneyMinor(editor.discountAmount) ?? 0n) : 0n;
     const offsetTotalMinor = settleMinor > 0n ? settleMinor + discDraftMinor : settleMinor;
     const splitDiffMinor = lineMinor - settleMinor;
@@ -566,10 +566,14 @@ export function FinanceBookkeepingPage(props: {
                           {editor.settlements.length > 1 ? <button type="button" className="fin-del-icon" title="删除账户" disabled={editorLocked} onClick={() => setEditor(prev => {
                             if (!prev) return prev;
                             const next = prev.settlements.filter(x => x.key !== s.key);
-                            if (next.length === 1 && prev.docKind === 'EXPENSE' && prev.partyKey) {
+                            if (next.length === 1) {
                               const lm = sumMinorDrafts(prev.lines);
-                              const backToUnpaid = prev.unpaidCredit && !next[0]!.paymentAccountId && !next[0]!.amount.trim();
-                              return { ...prev, isPartialCredit: !backToUnpaid && parseExactMoneyMinor(next[0]!.amount) !== lm, settlements: next };
+                              const remMinor = parseExactMoneyMinor(next[0]!.amount);
+                              if (prev.docKind === 'EXPENSE' && prev.partyKey) {
+                                const backToUnpaid = prev.unpaidCredit && !next[0]!.paymentAccountId && !next[0]!.amount.trim();
+                                return { ...prev, splitMode: false, isPartialCredit: !backToUnpaid && remMinor !== lm, settlements: next };
+                              }
+                              return { ...prev, splitMode: !(remMinor !== null && remMinor === lm), settlements: next };
                             }
                             return { ...prev, settlements: next };
                           })}>×</button> : <span />}
