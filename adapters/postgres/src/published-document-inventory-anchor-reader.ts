@@ -86,7 +86,7 @@ export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'S
   requireDomain(row.schema_ready === true && row.anchor_valid === true, 'INVALID_BASELINE_ANCHOR', 'Sealed ordinary migration, baseline and PostgreSQL snapshot digest must all verify');
   requireDomain(row.target_type === kind && row.target_id === documentId && row.old_version === null,
     'INVALID_BASELINE_ANCHOR', 'Migration anchor must match the loaded ordinary document');
-  const snapshot = decodeInventorySnapshot(row.snapshot, kind, documentId);
+  const snapshot = decodeInventorySnapshot(row.financial_snapshot ?? row.snapshot, kind, documentId);
   const anchor = planPublishedDocumentInventoryAnchor({ snapshot,
     receipt: { id: id('operation', row.id), action: 'MIGRATE_DOCUMENT', status: 'COMMITTED', targetKind: kind,
       targetId: documentId, targetVersion: versionFromSql(row.target_version), actorAccountId: id('account', row.actor_account_id), completedAt: stringValue(row.completed_at) },
