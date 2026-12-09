@@ -51,10 +51,10 @@ export function isDefiniteFinanceWriteFailure(err: unknown): boolean {
 }
 
 export const DOC_KIND_LABELS: Readonly<Record<FinanceDocKind, string>> = Object.freeze({
-  EXPENSE: '日常费用',
-  PAYMENT: '往来付款',
-  RECEIPT: '往来回款',
-  OTHER_INCOME: '其他收入',
+  EXPENSE: '费用单',
+  PAYMENT: '付款单',
+  RECEIPT: '收款单',
+  OTHER_INCOME: '收入单',
   ACCOUNT_TRANSFER: '账户转账',
   PARTY_ADJUST: '登记欠账',
 });
@@ -94,6 +94,12 @@ export const ACCOUNT_GROUP_LABELS: Readonly<Record<FundAccountGroup, string>> = 
   MALL_COUNTER: '商场收银台',
 });
 
+export const ACCOUNT_GROUP_SHORT_LABELS: Readonly<Record<FundAccountGroup, string>> = Object.freeze({
+  BANK_PUBLIC: '对公银行',
+  WECHAT_ALIPAY_CASH: '微信/现金',
+  MALL_COUNTER: '商场收银台',
+});
+
 export function formatMoney(value: string | number | null | undefined): string {
   if (typeof value === 'string') {
     const m = /^\s*(-)?(\d+)(?:\.(\d+))?\s*$/.exec(value);
@@ -126,6 +132,22 @@ export function formatSignedBalance(value: string): { readonly text: string; rea
   const abs = formatMoney(Math.abs(num));
   if (num < 0) return { text: `我欠对方 ¥${abs}`, shortText: `我欠 ${abs}`, tone: 'payable' };
   return { text: `对方欠我 ¥${abs}`, shortText: `对方欠 ${abs}`, tone: 'receivable' };
+}
+
+export function formatSignedYuan(value: string, opts?: { readonly zeroText?: string; readonly showPlus?: boolean }): string {
+  const m = /^\s*(-)?(\d+)(?:\.(\d{1,2}))?\s*$/.exec(value);
+  if (m) {
+    const minor = BigInt(m[2]!) * 100n + BigInt((m[3] ?? '').padEnd(2, '0'));
+    if (minor === 0n) return opts?.zeroText ?? '¥0.00';
+    const abs = formatMoney(`${m[2]!}.${(m[3] ?? '').padEnd(2, '0')}`);
+    if (m[1]) return `-¥${abs}`;
+    return opts?.showPlus ? `+¥${abs}` : `¥${abs}`;
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num) || Math.abs(num) < 0.005) return opts?.zeroText ?? '¥0.00';
+  const abs = formatMoney(Math.abs(num));
+  if (num < 0) return `-¥${abs}`;
+  return opts?.showPlus ? `+¥${abs}` : `¥${abs}`;
 }
 
 export function todayIso(): string {

@@ -36,6 +36,7 @@ import type {
   PartyStatementEntry,
   PartyStatementQuery,
   PartyStatementReport,
+  ProfitMissingCostItem,
   ProfitReport,
   ProfitReportDrillItem,
   ProfitReportQuery,
@@ -240,8 +241,7 @@ const FUND_MOVEMENTS_CTE = `
         CASE WHEN d.doc_kind = 'EXPENSE' THEN
           CASE d.scope_kind
             WHEN 'HALL' THEN COALESCE(hl.name, '营业厅')
-            WHEN 'WAREHOUSE' THEN '多立方总仓'
-            ELSE '总部公摊'
+            ELSE '总部公共'
           END || ' · ' || COALESCE(
             (SELECT string_agg(fc.name, '、' ORDER BY fl.line_no) FROM naijue_erp.finance_document_line fl
              JOIN naijue_erp.finance_category fc ON fc.id = fl.category_id WHERE fl.document_id = d.id),
@@ -412,8 +412,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       if (q.dateTo) conds.push(`d.business_date <= ${add(q.dateTo)}::date`);
       if (q.partyKind) conds.push(`d.party_kind = ${add(q.partyKind)}`);
       if (q.partyId) conds.push(`d.party_id = ${add(q.partyId)}::uuid`);
-      if (q.scopeKind) conds.push(`d.scope_kind = ${add(q.scopeKind)}`);
+      if (q.scopeKind === "HQ") conds.push(`d.scope_kind IN ('HQ', 'WAREHOUSE')`);
+      else if (q.scopeKind) conds.push(`d.scope_kind = ${add(q.scopeKind)}`);
       if (q.hallId) conds.push(`d.hall_id = ${add(q.hallId)}::uuid`);
+      if (q.adjustSign === "PAYABLE") conds.push(`d.adjust_direction IN ('PAYABLE_UP', 'RECEIVABLE_DOWN')`);
+      else if (q.adjustSign === "RECEIVABLE") conds.push(`d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN')`);
       let accountParam: string | null = null;
       let methodParam: string | null = null;
       if (q.accountId) {
@@ -465,8 +468,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             COUNT(*) FILTER (WHERE d.status = 'DRAFT')::int AS draft_count,
             COALESCE(SUM(d.total_amount) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS total_amount,
             COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS settled_amount,
-            COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED' AND d.doc_kind IN ('EXPENSE', 'RECEIPT')), 0)::text AS primary_amount,
-            COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED' AND d.doc_kind IN ('PAYMENT', 'OTHER_INCOME')), 0)::text AS secondary_amount,
+            COALESCE(SUM(CASE WHEN d.doc_kind = 'PARTY_ADJUST' THEN d.total_amount ELSE (${settledExpr}) END) FILTER (WHERE d.status = 'APPROVED' AND (d.doc_kind IN ('EXPENSE', 'RECEIPT') OR (d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('PAYABLE_UP', 'RECEIVABLE_DOWN')))), 0)::text AS primary_amount,
+            COALESCE(SUM(CASE WHEN d.doc_kind = 'PARTY_ADJUST' THEN d.total_amount ELSE (${settledExpr}) END) FILTER (WHERE d.status = 'APPROVED' AND (d.doc_kind IN ('PAYMENT', 'OTHER_INCOME') OR (d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN')))), 0)::text AS secondary_amount,
             COALESCE(SUM(d.discount_amount) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS total_discount,
             md5(
               COALESCE(string_agg(
@@ -782,16 +785,14 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       for (const r of res.rows) {
         const opening = toMinor(r.opening_net);
         const period = toMinor(r.period_net);
-        const periodTxCount = Number(r.period_tx_count ?? 0);
         const closing = toMinor(r.closing_net);
-        const hasActivity = opening !== 0n || period !== 0n || closing !== 0n || periodTxCount > 0;
-        if (q.onlyNonZero && !hasActivity) continue;
         if (closing !== 0n) activePartyCount++;
         const kind = String(r.party_kind) as FinancePartyKind;
         if (kind === "SUPPLIER" && closing < 0n) totalSupplierPayable += -closing;
         if (kind === "SUPPLIER" && closing > 0n) totalSupplierReceivable += closing;
         if (kind === "CUSTOMER" && closing > 0n) totalCustomerReceivable += closing;
         if (kind === "CUSTOMER" && closing < 0n) totalCustomerPayable += -closing;
+        if (q.onlyNonZero && closing === 0n) continue;
         rows.push({
           partyKind: kind,
           partyId: String(r.party_id),
@@ -811,6 +812,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           totalSupplierReceivable: formatMinorMoney(totalSupplierReceivable),
           totalCustomerReceivable: formatMinorMoney(totalCustomerReceivable),
           totalCustomerPayable: formatMinorMoney(totalCustomerPayable),
+          totalPartyCount: res.rows.length,
           activePartyCount,
           debtAdjustCount: Number(adjustCntRes.rows[0]?.cnt ?? 0),
         },
@@ -1347,15 +1349,16 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       }>();
 
       const getUnit = (scopeKind: FinanceScopeKind, hallId: string | null) => {
-        const key = scopeKind === "HALL" && hallId ? `HALL:${hallId}` : scopeKind;
+        const normalizedScope: FinanceScopeKind = scopeKind === "HALL" && hallId ? "HALL" : "HQ";
+        const key = normalizedScope === "HALL" && hallId ? `HALL:${hallId}` : "HQ";
         let u = unitMap.get(key);
         if (!u) {
           const hall = hallId ? hallMap.get(hallId) : undefined;
           u = {
-            scopeKind,
-            hallId: scopeKind === "HALL" ? hallId : null,
-            unitName: scopeKind === "HALL" ? (hall?.name ?? "未命名营业厅") : scopeKind === "WAREHOUSE" ? "多立方总仓" : "总部公摊",
-            enabled: scopeKind === "HALL" ? (hall?.enabled ?? false) : true,
+            scopeKind: normalizedScope,
+            hallId: normalizedScope === "HALL" ? hallId : null,
+            unitName: normalizedScope === "HALL" ? (hall?.name ?? "未命名营业厅") : "总部公共",
+            enabled: normalizedScope === "HALL" ? (hall?.enabled ?? false) : true,
             netSales: 0n,
             salesCount: 0,
             refCost: 0n,
@@ -1449,14 +1452,63 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         });
       }
 
-      const includeOtherIncomeRow = !needle || "其他经营收入（利息 / 租金）".toLowerCase().includes(needle);
+      const includeOtherIncomeRow = !needle || "其他经营收入（日常收入单）".toLowerCase().includes(needle) || "利息".includes(needle) || "租金".includes(needle);
       const effectiveOtherIncome = includeOtherIncomeRow ? otherIncomeTotal : 0n;
       const sumGross = sumSales - sumCost;
       const sumNetProfit = sumGross - sumExpense + effectiveOtherIncome;
 
       let drilldown: ProfitReport["drilldown"] = null;
+      let missingCostDrilldown: ProfitReport["missingCostDrilldown"] = null;
       if (q.drillUnitKey) {
-        if (q.drillUnitKey === "OTHER_INCOME") {
+        if (q.drillUnitKey.startsWith("MISSING_COST:")) {
+          const isHall = q.drillUnitKey.startsWith("MISSING_COST:HALL:");
+          const targetHallId = isHall ? q.drillUnitKey.slice(18) : null;
+          const baseUnitKey = isHall ? `HALL:${targetHallId}` : "HQ";
+          const mcRes = await query(`
+            SELECT h.id AS sales_id, h.number, h.business_date,
+                   p.id AS product_id,
+                   COALESCE(p.product_code, sl.product_code_snapshot, '') AS product_code,
+                   COALESCE(p.name, sl.product_name_snapshot, '未命名商品') AS product_name,
+                   COALESCE(col.name, sl.color_name_snapshot, '') AS color_name,
+                   COALESCE(sz.name, sl.size_name_snapshot, '') AS size_name,
+                   sl.quantity::text AS quantity, sl.deal_price::text AS deal_price
+            FROM naijue_erp.sales_line sl
+            JOIN naijue_erp.sales_header h ON h.id = sl.sales_id
+            LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id
+            LEFT JOIN naijue_erp.product p ON p.id = sk.product_id
+            LEFT JOIN naijue_erp.color col ON col.id = sk.color_id
+            LEFT JOIN naijue_erp.size sz ON sz.id = sk.size_id
+            WHERE h.status = 'APPROVED' AND sl.is_current = true
+              AND (p.purchase_price IS NULL OR p.purchase_price <= 0)
+              AND (${isHall ? "h.hall_id = $3::uuid" : "h.hall_id IS NULL"})
+              AND ($1::date IS NULL OR h.business_date >= $1::date)
+              AND ($2::date IS NULL OR h.business_date <= $2::date)
+            ORDER BY h.business_date DESC, h.number DESC, sl.line_no ASC
+            LIMIT 501
+          `, isHall ? [q.dateFrom, q.dateTo, targetHallId] : [q.dateFrom, q.dateTo]);
+          const truncated = mcRes.rows.length > 500;
+          const sliced = truncated ? mcRes.rows.slice(0, 500) : mcRes.rows;
+          const unitInfo = unitMap.get(baseUnitKey);
+          const items: ProfitMissingCostItem[] = sliced.map(r => ({
+            salesId: String(r.sales_id),
+            number: String(r.number),
+            businessDate: isoDate(r.business_date),
+            productId: r.product_id ? String(r.product_id) : null,
+            productCode: String(r.product_code ?? ""),
+            productName: String(r.product_name ?? ""),
+            colorName: String(r.color_name ?? ""),
+            sizeName: String(r.size_name ?? ""),
+            quantity: String(r.quantity ?? "0"),
+            dealPrice: formatMinorMoney(toMinor(r.deal_price)),
+          }));
+          missingCostDrilldown = {
+            unitKey: baseUnitKey,
+            unitName: unitInfo?.unitName ?? (isHall ? "营业厅" : "总部公共"),
+            totalCount: unitInfo?.missingCostLines ?? items.length,
+            items,
+            truncated,
+          };
+        } else if (q.drillUnitKey === "OTHER_INCOME") {
           const dRes = await query(`
             SELECT d.id AS document_id, d.number, d.doc_kind, d.business_date,
                    c.code AS category_code, c.name AS category_name, c.stat_group,
@@ -1475,7 +1527,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           const sliced = truncated ? dRes.rows.slice(0, 500) : dRes.rows;
           drilldown = {
             unitKey: "OTHER_INCOME",
-            unitName: "其他经营收入（利息 / 租金）",
+            unitName: "其他经营收入（日常收入单）",
             totalAmount: formatMinorMoney(otherIncomeTotal),
             groupSummary: { staffPayroll: "0.00", rentUtility: "0.00", otherExpense: "0.00" },
             items: sliced.map(r => ({
@@ -1493,8 +1545,14 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           };
         } else {
           const isHall = q.drillUnitKey.startsWith("HALL:");
-          const drillScope: FinanceScopeKind = isHall ? "HALL" : q.drillUnitKey === "WAREHOUSE" ? "WAREHOUSE" : "HQ";
+          const isWarehouse = q.drillUnitKey === "WAREHOUSE";
           const drillHallId = isHall ? q.drillUnitKey.slice(5) : null;
+          const scopeCond = isHall
+            ? "d.scope_kind = 'HALL' AND d.hall_id = $3::uuid"
+            : isWarehouse
+              ? "d.scope_kind = 'WAREHOUSE'"
+              : "d.scope_kind IN ('HQ', 'WAREHOUSE')";
+          const drillParams = isHall ? [q.dateFrom, q.dateTo, drillHallId] : [q.dateFrom, q.dateTo];
           const groupAggRes = await query(`
             SELECT
               COALESCE(SUM(l.amount) FILTER (WHERE c.stat_group = 'STAFF_PAYROLL'), 0)::text AS staff_payroll,
@@ -1506,11 +1564,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             JOIN naijue_erp.finance_category c ON c.id = l.category_id
             WHERE d.status = 'APPROVED' AND d.doc_kind = 'EXPENSE'
               AND d.exclude_from_profit = false AND c.include_in_profit = true
-              AND d.scope_kind = $3
-              AND ($4::uuid IS NULL OR d.hall_id = $4::uuid)
+              AND ${scopeCond}
               AND ($1::date IS NULL OR d.business_date >= $1::date)
               AND ($2::date IS NULL OR d.business_date <= $2::date)
-          `, [q.dateFrom, q.dateTo, drillScope, drillHallId]);
+          `, drillParams);
           const aggRow = groupAggRes.rows[0];
           const dRes = await query(`
             SELECT d.id AS document_id, d.number, d.doc_kind, d.business_date,
@@ -1521,13 +1578,12 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             JOIN naijue_erp.finance_category c ON c.id = l.category_id
             WHERE d.status = 'APPROVED' AND d.doc_kind = 'EXPENSE'
               AND d.exclude_from_profit = false AND c.include_in_profit = true
-              AND d.scope_kind = $3
-              AND ($4::uuid IS NULL OR d.hall_id = $4::uuid)
+              AND ${scopeCond}
               AND ($1::date IS NULL OR d.business_date >= $1::date)
               AND ($2::date IS NULL OR d.business_date <= $2::date)
             ORDER BY d.business_date DESC, d.number DESC, l.line_no ASC
             LIMIT 501
-          `, [q.dateFrom, q.dateTo, drillScope, drillHallId]);
+          `, drillParams);
           const truncated = dRes.rows.length > 500;
           const sliced = truncated ? dRes.rows.slice(0, 500) : dRes.rows;
           const items: ProfitReportDrillItem[] = sliced.map(r => ({
@@ -1541,10 +1597,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             amount: formatMinorMoney(toMinor(r.amount)),
             purpose: r.purpose ? String(r.purpose) : null,
           }));
-          const unitInfo = unitMap.get(q.drillUnitKey);
+          const normalizedKey = isHall ? q.drillUnitKey : isWarehouse ? "WAREHOUSE" : "HQ";
+          const unitInfo = unitMap.get(normalizedKey);
           drilldown = {
-            unitKey: q.drillUnitKey,
-            unitName: unitInfo?.unitName ?? (drillScope === "WAREHOUSE" ? "多立方总仓" : drillScope === "HQ" ? "总部公摊" : "营业厅"),
+            unitKey: normalizedKey,
+            unitName: unitInfo?.unitName ?? (isHall ? "营业厅" : isWarehouse ? "总仓公共" : "总部公共"),
             totalAmount: formatMinorMoney(toMinor(aggRow?.total_amount ?? 0)),
             groupSummary: {
               staffPayroll: formatMinorMoney(toMinor(aggRow?.staff_payroll ?? 0)),
@@ -1573,6 +1630,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           pricedSalesLines,
         },
         drilldown,
+        missingCostDrilldown,
       };
     });
   }

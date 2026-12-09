@@ -677,7 +677,7 @@ test("P1-06, P1-07, P2-01, P2-02, P2-04: stocktake HTTP/navigation/routes, OOXML
   assert.ok(docPageSrc.includes("pageSize: 0") && docPageSrc.includes("'状态'"), "Finance exportList must fetch all matching items in a single snapshot and include 状态 column");
 
   const reportPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/finance/finance-reports-page.tsx"), "utf8");
-  assert.ok(reportPageSrc.includes("page: reqPage, pageSize: 50") && reportPageSrc.includes("selectLabel=\"每页欠账笔数\""), "Debt records drawer must paginate server-side");
+  assert.ok(reportPageSrc.includes("page: debtPage, pageSize: debtPageSize") && reportPageSrc.includes("selectLabel=\"每页欠账笔数\""), "Debt records tab must paginate server-side");
 
   const labelsPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/labels/page.tsx"), "utf8");
   assert.ok(!labelsPageSrc.includes("handleBatchUploadFiles") && labelsPageSrc.includes("查看模板"), "Labels frontend batch upload is retired in favor of single-product upload/preview");

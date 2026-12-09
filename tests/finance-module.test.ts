@@ -17,6 +17,7 @@ import {
 import {
   parseFinanceCategoryCommand,
   parseFinanceDocumentCommand,
+  parseFinanceDocumentListQuery,
   parseFinanceDocumentValues,
   parseProfitReportQuery,
 } from "../packages/application/src/finance-service.ts";
@@ -688,4 +689,118 @@ test("PostgresFinanceStore: recovers automatically when finance_document_number_
   assert.ok(!executedSqls.some(s => s.includes("naijue:finance:doc-number-seq")), "Normal allocation must remain lock-free via atomic nextval");
   assert.ok(executedSqls.some(s => s.includes("FROM generate_series(1, $1::int)")), "Must advance finance_document_number_seq monotonically via nextval");
   assert.ok(!executedSqls.some(s => s.includes("setval(")), "Must never call setval in runtime recovery so concurrent nextval callers cannot be rewound");
+});
+
+test("finance v6 rules: WAREHOUSE expenses fold into 总部公共 without losing hall/HQ sales, missing-cost drilldown stays price-free, and 隐藏已结清 filters settled parties", async () => {
+  assert.equal(parseFinanceDocumentListQuery({ adjustSign: "PAYABLE" }).adjustSign, "PAYABLE");
+  assert.equal(parseFinanceDocumentListQuery({ adjustSign: "RECEIVABLE" }).adjustSign, "RECEIVABLE");
+  assert.equal(parseProfitReportQuery({ drillUnitKey: `MISSING_COST:HALL:${ID_HALL}` }).drillUnitKey, `MISSING_COST:HALL:${ID_HALL}`);
+  assert.equal(parseProfitReportQuery({ drillUnitKey: "MISSING_COST:HQ" }).drillUnitKey, "MISSING_COST:HQ");
+
+  const capturedSqls: string[] = [];
+  const mockPool: PgPool = {
+    async query() { throw new Error("unexpected direct pool.query"); },
+    async connect() {
+      return {
+        async query(sql: string) {
+          capturedSqls.push(sql);
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.hall")) {
+            return { rows: [{ id: ID_HALL, name: "杭州多立方", enabled: true }] };
+          }
+          if (sql.includes("FROM all_parties ap")) {
+            return {
+              rows: [
+                { party_kind: "SUPPLIER", party_id: ID_PARTY, code: "S-1", name: "未结清供应商", opening_net: "-100.00", period_net: "-50.00", period_tx_count: 1, closing_net: "-150.00", last_date: "2026-12-09" },
+                { party_kind: "CUSTOMER", party_id: ID_ACC_A, code: "C-1", name: "已结清客户", opening_net: "100.00", period_net: "-100.00", period_tx_count: 1, closing_net: "0.00", last_date: "2026-12-09" },
+              ],
+            };
+          }
+          if (sql.includes("FROM naijue_erp.sales_header h")) {
+            return { rows: [{ hall_id: ID_HALL, net_sales: "1200.00", sales_count: 3 }] };
+          }
+          if (sql.includes("FROM naijue_erp.sales_line sl") && sql.includes("AS missing_lines")) {
+            return { rows: [{ hall_id: ID_HALL, ref_cost: "500.00", total_lines: 4, priced_lines: 3, missing_lines: 1 }] };
+          }
+          if (sql.includes("AS expense_total")) {
+            return {
+              rows: [
+                { scope_kind: "WAREHOUSE", hall_id: null, expense_total: "300.00", expense_lines: 2, total_expense_lines: 2 },
+                { scope_kind: "HQ", hall_id: null, expense_total: "150.00", expense_lines: 1, total_expense_lines: 1 },
+              ],
+            };
+          }
+          if (sql.includes("AS other_income_total")) {
+            return { rows: [{ other_income_total: "20.00" }] };
+          }
+          if (sql.includes("AS deal_price")) {
+            return {
+              rows: [{
+                sales_id: ID_DOC, number: "SA-2026-12-0009", business_date: "2026-12-09",
+                product_id: ID_CAT, product_code: "NJ26W-01", product_name: "羊毛大衣",
+                color_name: "黑", size_name: "L", quantity: 1, deal_price: "899.00",
+              }],
+            };
+          }
+          if (sql.includes("AS staff_payroll") && sql.includes("d.scope_kind = 'WAREHOUSE'")) {
+            return { rows: [{ staff_payroll: "0.00", rent_utility: "0.00", other_expense: "300.00", total_amount: "300.00" }] };
+          }
+          if (sql.includes("AS staff_payroll") && sql.includes("d.scope_kind IN ('HQ', 'WAREHOUSE')")) {
+            return { rows: [{ staff_payroll: "0.00", rent_utility: "0.00", other_expense: "450.00", total_amount: "450.00" }] };
+          }
+          if (sql.includes("doc_kind = 'PARTY_ADJUST' AND status = 'APPROVED'")) {
+            return { rows: [{ cnt: 5 }] };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  const profit = await reader.queryProfitReport(
+    { accountId: ID_ACTOR, hallId: null },
+    { dateFrom: "2026-12-01", dateTo: "2026-12-09", search: "", drillUnitKey: `MISSING_COST:HALL:${ID_HALL}` },
+    new AbortController().signal,
+  );
+  // 杭州多立方 sales preserved (1200 - 500 = 700), WAREHOUSE (300) + HQ (150) folded into 总部公共 (450)
+  assert.equal(profit.rows.length, 2);
+  assert.equal(profit.rows[0]!.unitName, "杭州多立方");
+  assert.equal(profit.rows[0]!.netSales, "1200.00");
+  assert.equal(profit.rows[0]!.grossProfit, "700.00");
+  assert.equal(profit.rows[1]!.unitKey, "HQ");
+  assert.equal(profit.rows[1]!.unitName, "总部公共");
+  assert.equal(profit.rows[1]!.operatingExpense, "450.00");
+  assert.equal(profit.summary.netProfit, "270.00");
+  assert.equal(profit.missingCostDrilldown?.items.length, 1);
+  assert.equal(profit.missingCostDrilldown?.items[0]!.number, "SA-2026-12-0009");
+  assert.equal("purchasePrice" in (profit.missingCostDrilldown?.items[0] ?? {}), false);
+
+  const whDrill = await reader.queryProfitReport(
+    { accountId: ID_ACTOR, hallId: null },
+    { dateFrom: "2026-12-01", dateTo: "2026-12-09", search: "", drillUnitKey: "WAREHOUSE" },
+    new AbortController().signal,
+  );
+  assert.equal(whDrill.drilldown?.unitKey, "WAREHOUSE");
+  assert.equal(whDrill.drilldown?.totalAmount, "300.00");
+  const hqDrill = await reader.queryProfitReport(
+    { accountId: ID_ACTOR, hallId: null },
+    { dateFrom: "2026-12-01", dateTo: "2026-12-09", search: "", drillUnitKey: "HQ" },
+    new AbortController().signal,
+  );
+  assert.equal(hqDrill.drilldown?.unitKey, "HQ");
+  assert.equal(hqDrill.drilldown?.totalAmount, "450.00");
+
+  const recon = await reader.queryPartyReconciliation(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "ALL", search: "", dateFrom: null, dateTo: null, onlyNonZero: true },
+    new AbortController().signal,
+  );
+  assert.equal(recon.summary.totalPartyCount, 2);
+  assert.equal(recon.summary.activePartyCount, 1);
+  assert.equal(recon.rows.length, 1);
+  assert.equal(recon.rows[0]!.closingNetReceivable, "-150.00");
 });
