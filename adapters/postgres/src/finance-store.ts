@@ -294,14 +294,25 @@ export class PostgresFinanceStore implements FinanceStore {
         } else {
           const lockedCredit = new Set<string>();
           const peekRows = (await query(
-            `SELECT status, doc_kind, party_kind, party_id FROM naijue_erp.finance_document WHERE id = $1::uuid`,
+            `SELECT status, doc_kind, party_kind, party_id, source_number FROM naijue_erp.finance_document WHERE id = $1::uuid`,
             [docId],
           )).rows;
           if (peekRows.length === 1) {
             const peek = peekRows[0]!;
+            const discPartyIds: (string | null)[] = [];
+            if (peek.source_number && (peek.doc_kind === "PAYMENT" || peek.doc_kind === "RECEIPT")) {
+              const discRows = (await query(
+                `SELECT status, doc_kind, party_kind, party_id FROM naijue_erp.finance_document WHERE source_number = $1 AND doc_kind = 'PARTY_ADJUST' AND status <> 'VOID'`,
+                [`${String(peek.source_number)}:DISC`],
+              )).rows;
+              for (const dr of discRows) {
+                discPartyIds.push(collectCustomerCreditPartyId(dr.status, dr.doc_kind, dr.party_kind, dr.party_id ? String(dr.party_id) : null));
+              }
+            }
             await lockCustomerCreditParties(query, [
               collectCustomerCreditPartyId(peek.status, peek.doc_kind, peek.party_kind, peek.party_id ? String(peek.party_id) : null),
               collectCustomerCreditPartyId(targetStatus, v.docKind, v.partyKind, v.partyId),
+              ...discPartyIds,
             ], lockedCredit);
           }
           const existingRows = (await query(
@@ -458,15 +469,26 @@ export class PostgresFinanceStore implements FinanceStore {
       // APPROVE (draft -> posted) or VOID (draft or posted -> void)
       const lockedTransitionCredit = new Set<string>();
       const peekTransitionRows = (await query(
-        `SELECT status, doc_kind, party_kind, party_id FROM naijue_erp.finance_document WHERE id = $1::uuid`,
+        `SELECT status, doc_kind, party_kind, party_id, source_number FROM naijue_erp.finance_document WHERE id = $1::uuid`,
         [command.id],
       )).rows;
       if (peekTransitionRows.length === 1) {
         const peek = peekTransitionRows[0]!;
         const targetNext = command.action === "APPROVE" ? "APPROVED" : "VOID";
+        const discPartyIds: (string | null)[] = [];
+        if (command.action === "VOID" && peek.source_number && (peek.doc_kind === "PAYMENT" || peek.doc_kind === "RECEIPT")) {
+          const discRows = (await query(
+            `SELECT status, doc_kind, party_kind, party_id FROM naijue_erp.finance_document WHERE source_number = $1 AND doc_kind = 'PARTY_ADJUST' AND status <> 'VOID'`,
+            [`${String(peek.source_number)}:DISC`],
+          )).rows;
+          for (const dr of discRows) {
+            discPartyIds.push(collectCustomerCreditPartyId(dr.status, dr.doc_kind, dr.party_kind, dr.party_id ? String(dr.party_id) : null));
+          }
+        }
         await lockCustomerCreditParties(query, [
           collectCustomerCreditPartyId(peek.status, peek.doc_kind, peek.party_kind, peek.party_id ? String(peek.party_id) : null),
           collectCustomerCreditPartyId(targetNext, peek.doc_kind, peek.party_kind, peek.party_id ? String(peek.party_id) : null),
+          ...discPartyIds,
         ], lockedTransitionCredit);
       }
       const rows = (await query(
