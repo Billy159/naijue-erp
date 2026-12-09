@@ -309,14 +309,23 @@ export function StocktakeDocumentPage(p: {
         return;
       }
       const sku = res.sku;
+      let invalidExisting = false;
       setLines(prev => {
         const idx = prev.findIndex(x => x.skuId === sku.skuId);
         if (idx >= 0) {
-          const cur = parseSignedInt(prev[idx]!.countedQuantity) ?? 0n;
+          const cur = parseSignedInt(prev[idx]!.countedQuantity);
+          if (cur === null || cur < 0n) {
+            invalidExisting = true;
+            return prev;
+          }
           return prev.map((x, i) => i === idx ? { ...x, countedQuantity: String(cur + 1n) } : x);
         }
         return [...prev, { skuId: sku.skuId, skuCode: sku.skuCode, productCode: sku.productCode, productName: sku.productName, colorName: sku.colorName, fitName: sku.fitName, sizeName: sku.sizeName, bookQuantity: sku.bookQuantity, bookStocktakeSeq: sku.bookStocktakeSeq, countedQuantity: '1', notes: '' }];
       });
+      if (invalidExisting) {
+        setActionError(`${sku.productCode}（${sku.colorName} ${sku.sizeName}）当前实盘数量格式无效，请先修正为非负整数后再扫码`);
+        return;
+      }
       markDirty(true);
     } catch (err) {
       if (reqEpoch === warehouseEpochRef.current) handleErr(err);

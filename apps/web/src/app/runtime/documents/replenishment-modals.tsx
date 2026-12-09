@@ -57,16 +57,8 @@ export function ReplenishmentPrintModal(p: { order: ReplenishmentOrderDetailDto 
         }
       });
     }, 45_000);
-    const onPageHide = () => {
-      if (confirmingRef.current || claimedRef.current?.claimedAt !== lease) return;
-      claimedRef.current = null;
-      setClaimedAt(null);
-      void p.client.markPrinted(oid, undefined, 'release', lease, true).catch(() => {});
-    };
-    window.addEventListener('pagehide', onPageHide);
     return () => {
       window.clearInterval(iv);
-      window.removeEventListener('pagehide', onPageHide);
     };
   }, [claimedAt, live?.id, p.client]);
   if (!live) return null;
