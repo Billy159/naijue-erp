@@ -13,7 +13,7 @@ export interface ActorContext { readonly accountId: EntityId<"account">; readonl
 export interface CommandEnvelope { readonly actor: ActorContext; readonly requestKey: string }
 export type LegacySalesCommand = CommandEnvelope & (
   { readonly action: "SAVE"; readonly expectedVersion: Version | null; readonly draft: SalesDraft }
-  | { readonly action: "APPROVE" | "UNAPPROVE" | "VOID"; readonly salesId: EntityId<"sales">; readonly expectedVersion: Version }
+  | { readonly action: "APPROVE" | "UNAPPROVE" | "VOID"; readonly salesId: EntityId<"sales">; readonly expectedVersion: Version; readonly batchApprove?: true }
 );
 export type SalesCommand = LegacySalesCommand | (CommandEnvelope & {
   readonly action: 'SAVE'; readonly expectedVersion: Version | null; readonly proposal: NativeSalesSaveProposal;

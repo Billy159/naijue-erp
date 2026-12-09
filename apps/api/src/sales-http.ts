@@ -118,14 +118,13 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
           docLabel: "销货单",
           shouldStop: disconnect.isDisconnected,
           approveOne: async (item, itemRequestKey) => {
-            await assertBatchRole();
-            if (disconnect.isDisconnected()) return null;
             const res = await service.execute({
               actor,
               action: "APPROVE",
               requestKey: itemRequestKey,
               salesId: entityId("sales", item.id),
               expectedVersion: version(item.expectedVersion),
+              batchApprove: true,
             });
             return { version: res.version, operationId: res.operationId };
           },

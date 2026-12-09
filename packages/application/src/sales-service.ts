@@ -133,8 +133,16 @@ export function createSalesService(dependencies: SalesDependencies): {
           requireDomain(!Number.isNaN(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "A real time with timezone is required");
         }
         const operationId = preparedOperationId ?? newId("operation");
-        const actionStaffId = (command.action === "APPROVE" || (command.action === "SAVE" && previous === undefined))
-          ? (await tx.getCurrentSalesIdentity(command.actor.accountId))?.staffId ?? null : null;
+        const currentIdentity = (command.action === "APPROVE" || (command.action === "SAVE" && previous === undefined))
+          ? await tx.getCurrentSalesIdentity(command.actor.accountId) : undefined;
+        if (command.action === "APPROVE" && command.batchApprove === true) {
+          requireDomain(
+            currentIdentity !== undefined && (currentIdentity.role === "ADMIN" || currentIdentity.role === "WAREHOUSE"),
+            "FORBIDDEN",
+            "销货单批量审核仅限管理员与仓库人员操作",
+          );
+        }
+        const actionStaffId = currentIdentity?.staffId ?? null;
         let next: SalesDocument;
         const entryIds: EntityId<"ledger">[] = [];
         if (command.action === "SAVE") {
