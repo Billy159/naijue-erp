@@ -7,7 +7,8 @@ import type { FastifyPluginAsync } from "fastify";
 import type { ActorContext, SalesDependencies } from "../../../packages/application/src/ports.ts";
 import { createSalesService } from "../../../packages/application/src/sales-service.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-import { entityId } from "../../../packages/domain/src/values.ts";
+import { entityId, version } from "../../../packages/domain/src/values.ts";
+import { executeBatchApprove, parseBatchApproveRequest } from "./batch-approve.ts";
 import { assertNoQuery, parseRequestKey, parseSalesCommand } from "./input.ts";
 import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
@@ -92,6 +93,28 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       return reply.type("application/json").send(exactJson(await service.execute(parseSalesCommand(request.body, getActor(request)))));
+    });
+    app.post("/sales/batch-approve", { bodyLimit: DOCUMENT_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {
+      assertNoQuery(request.query);
+      if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
+      const actor = getActor(request);
+      const batch = parseBatchApproveRequest(request.body);
+      const result = await executeBatchApprove({
+        requestKey: batch.requestKey,
+        items: batch.items,
+        docLabel: "销货单",
+        approveOne: async (item, itemRequestKey) => {
+          const res = await service.execute({
+            actor,
+            action: "APPROVE",
+            requestKey: itemRequestKey,
+            salesId: entityId("sales", item.id),
+            expectedVersion: version(item.expectedVersion),
+          });
+          return { version: res.version, operationId: res.operationId };
+        },
+      });
+      return reply.type("application/json").send(exactJson(result));
     });
     app.get<{ Params: { requestKey: string } }>("/sales/receipts/:requestKey", async (request, reply) => {
       assertNoQuery(request.query);

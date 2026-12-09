@@ -5,7 +5,8 @@ import type { TransferDraft, TransferActor, TransferDependencies } from "../../.
 import type { FastifyPluginAsync } from "fastify";
 import { createTransferService } from "../../../packages/application/src/transfer-service.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-import { entityId } from "../../../packages/domain/src/values.ts";
+import { entityId, version } from "../../../packages/domain/src/values.ts";
+import { executeBatchApprove, parseBatchApproveRequest } from "./batch-approve.ts";
 import { assertNoQuery, parseRequestKey } from "./input.ts";
 import { exactJson } from "./sales-http.ts";
 import { parseTransferCommand } from "./transfer-input.ts";
@@ -99,6 +100,29 @@ export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyP
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       return reply.type("application/json").send(exactJson(await service.execute(parseTransferCommand(request.body, getActor(request)))));
+    });
+    app.post("/transfers/batch-approve", { bodyLimit: DOCUMENT_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {
+      assertNoQuery(request.query);
+      if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
+      const actor = getActor(request);
+      requireDomain(actor.role !== "FINANCE", "FORBIDDEN", "财务角色无权审核调拨单");
+      const batch = parseBatchApproveRequest(request.body);
+      const result = await executeBatchApprove({
+        requestKey: batch.requestKey,
+        items: batch.items,
+        docLabel: "调拨单",
+        approveOne: async (item, itemRequestKey) => {
+          const res = await service.execute({
+            actor,
+            action: "APPROVE",
+            requestKey: itemRequestKey,
+            transferId: entityId("transfer", item.id),
+            expectedVersion: version(item.expectedVersion),
+          });
+          return { version: res.version, operationId: res.operationId };
+        },
+      });
+      return reply.type("application/json").send(exactJson(result));
     });
     app.get<{ Params: { requestKey: string } }>("/transfers/receipts/:requestKey", async (request, reply) => {
       assertNoQuery(request.query);

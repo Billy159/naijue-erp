@@ -4,6 +4,7 @@ import type { PurchaseActor, PurchaseCommand, PurchaseDependencies } from "../..
 import { createPurchaseService, parsePurchaseSaveProposal } from "../../../packages/application/src/purchase-service.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId, version } from "../../../packages/domain/src/values.ts";
+import { executeBatchApprove, parseBatchApproveRequest } from "./batch-approve.ts";
 import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 import { assertNoQuery, parseRequestKey } from "./input.ts";
 import { exactJson } from "./sales-http.ts";
@@ -75,6 +76,29 @@ export function createPurchaseHttpPlugin(options: PurchaseHttpOptions): FastifyP
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       const result = await service.execute(parsePurchaseCommand(request.body, getActor(request)));
+      return reply.type("application/json").send(exactJson(result));
+    });
+    app.post("/purchases/batch-approve", { bodyLimit: DOCUMENT_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {
+      assertNoQuery(request.query);
+      if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
+      const actor = getActor(request);
+      requireDomain(actor.role === "ADMIN" || actor.role === "WAREHOUSE", "FORBIDDEN", "进货单仅限管理员与仓库人员审核");
+      const batch = parseBatchApproveRequest(request.body);
+      const result = await executeBatchApprove({
+        requestKey: batch.requestKey,
+        items: batch.items,
+        docLabel: "进货单",
+        approveOne: async (item, itemRequestKey) => {
+          const res = await service.execute({
+            actor,
+            action: "APPROVE",
+            requestKey: itemRequestKey,
+            purchaseId: entityId("purchase", item.id),
+            expectedVersion: version(item.expectedVersion),
+          });
+          return { version: res.version, operationId: res.operationId };
+        },
+      });
       return reply.type("application/json").send(exactJson(result));
     });
     app.get<{ Params: { requestKey: string } }>("/purchases/receipts/:requestKey", async (request, reply) => {
