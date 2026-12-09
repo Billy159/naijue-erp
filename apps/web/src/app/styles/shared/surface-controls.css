@@ -98,16 +98,16 @@ body.inventory-workbench .iw-pop[data-kind=pageSize] .iw-single-options .btn[ari
 .tc-list:not([data-document-list="sales"]) .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(8){width:75px}
 .tc-list:not([data-document-list="sales"]) .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(9){width:150px}
 .tc-list:not([data-document-list="sales"]) .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(10){width:75px}
-.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(1){width:38px}
-.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(2){width:90px}
-.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(3){width:168px}
-.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(4){width:74px}
-.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(5),.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(6){width:132px}
-.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(7){width:220px}
-.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(8){width:62px}
-.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(9){width:74px}
-.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(10){width:142px}
-.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(11){width:70px}
+.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(1){width:36px}
+.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(2){width:88px}
+.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(3){width:148px}
+.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(4){width:70px}
+.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(5),.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(6){width:144px}
+.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(7){width:216px}
+.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(8){width:58px}
+.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(9){width:70px}
+.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(10){width:140px}
+.tc-list:not([data-document-list="sales"]) .tc-list-scroll table.tc-has-batch-check th:nth-child(11){width:62px}
 .tc-list-scroll table:not(.tc-has-batch-check) :is(th,td):nth-child(6),.tc-list-scroll table.tc-has-batch-check :is(th,td):nth-child(7){min-width:0;max-width:none}
 .tc-list-scroll .ui-action-cell{min-width:70px!important;width:70px!important}
 .tc-list-scroll table:not(.tc-has-batch-check) td:nth-child(2) .btn,.tc-list-scroll table.tc-has-batch-check td:nth-child(3) .btn{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}

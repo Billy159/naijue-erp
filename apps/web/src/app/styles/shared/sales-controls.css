@@ -73,18 +73,18 @@
 #page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(9){width:80px}
 #page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(10){width:145px}
 #page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) th:nth-child(11){width:70px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(1){width:38px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(1){width:36px}
 #page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(2){width:88px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(3){width:164px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(4){width:72px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(5){width:82px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(6){width:108px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(7){width:76px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(8){width:220px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(9){width:90px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(10){width:84px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(11){width:142px}
-#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(12){width:68px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(3){width:148px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(4){width:70px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(5){width:84px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(6){width:126px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(7){width:74px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(8){width:214px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(9){width:88px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(10){width:86px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(11){width:140px}
+#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check th:nth-child(12){width:62px}
 #page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) td:nth-child(7) .tc-product-tags,#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check td:nth-child(8) .tc-product-tags{overflow:hidden}
 #page [data-document-list="sales"] .tc-list-scroll table:not(.tc-has-batch-check) td:nth-child(7) .tc-product-tag,#page [data-document-list="sales"] .tc-list-scroll table.tc-has-batch-check td:nth-child(8) .tc-product-tag{max-width:72px}
 
