@@ -1,6 +1,6 @@
 /* Routine help is neutral; a draft filter that has not been applied stays a
  * warning. Keep document state colors and interactive controls intact. */
-#page [data-document-list="sales"] > .ui-query-note[data-pending="false"] {
+#page [data-document-list="sales"] .ui-query-note[data-pending="false"] {
   color: var(--ca-ink-2);
 }
 

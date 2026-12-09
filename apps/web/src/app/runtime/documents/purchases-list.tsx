@@ -459,7 +459,7 @@ export function PurchasesList(p: {
         )}
         {pageData ? (
           <>
-            <table>
+            <table className={batchEnabled ? 'tc-has-batch-check' : undefined}>
               <thead>
                 <tr>
                   {batchEnabled && <BatchSelectHeaderCell eligibleCount={batch.eligibleCount} allSelected={batch.allEligibleSelected} someSelected={batch.someSelected} disabled={busy || batch.submitting} onToggleAll={batch.toggleAll} />}

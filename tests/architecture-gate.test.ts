@@ -647,3 +647,25 @@ test("architecture gate: sales header payment field stays aligned with columns 4
     "sales-editor.css must keep .sale-payment-field at grid-column: 4 / span 3 so 支付方式/资金账户/金额 stay aligned with 营业员/客户/出库仓; do not span into column 7 (.tc-gold-entry-actions)",
   );
 });
+
+test("architecture gate: batch-checkbox document list tables keep shifted nth-child column widths", () => {
+  for (const rel of [
+    "apps/web/src/app/runtime/documents/transfers-list.tsx",
+    "apps/web/src/app/runtime/documents/sales-list.tsx",
+    "apps/web/src/app/runtime/documents/purchases-list.tsx",
+  ]) {
+    const src = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+    assert.ok(src.includes("BatchSelectHeaderCell"), `${rel} should render BatchSelectHeaderCell`);
+    assert.ok(src.includes("tc-has-batch-check"), `${rel} must apply tc-has-batch-check to <table> when batch checkbox column is rendered so nth-child column widths shift by +1`);
+  }
+  const checks: readonly [string, number][] = [
+    ["apps/web/src/app/styles/shared/surface-controls.css", 11],
+    ["apps/web/src/app/styles/shared/sales-controls.css", 12],
+    ["apps/web/src/app/styles/pages/purchase.css", 13],
+  ];
+  for (const [rel, cols] of checks) {
+    const css = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+    assert.ok(css.includes("table:not(.tc-has-batch-check)"), `${rel} must scope non-checkbox nth-child widths to table:not(.tc-has-batch-check)`);
+    assert.ok(css.includes(`table.tc-has-batch-check th:nth-child(${cols})`), `${rel} must define shifted table.tc-has-batch-check widths through column ${cols}`);
+  }
+});
