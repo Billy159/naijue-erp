@@ -1,5 +1,5 @@
 import { SalesCreditLimitExceededError } from '../../domain/src/sales-settlement-error.ts';
-import { loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyHistoricalReceiveAmountApproval, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot, SALES_RETAINED_APPROVAL_MAX_HISTORY, type SalesRetainedApprovalHistory } from './sales-retained-approval.ts';
+import { hasCompleteHistoricalMonetaryFacts, loadHistoricalSaleOrigin, isHistoricalSignedSale, assertHistoricalUnknownRowsUnchanged, certifyHistoricalReceiveAmountApproval, certifyRetainedSalesApproval, needsRetainedSalesApproval, retainedSalesApprovalSnapshot, SALES_RETAINED_APPROVAL_MAX_HISTORY, type SalesRetainedApprovalHistory } from './sales-retained-approval.ts';
 import { assertActiveSalesWrite, isRetiredSalesExchange, parseNativeSalesSaveProposal, prepareNativeSalesOnTransaction } from './native-sales-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
 import { businessDate } from '../../domain/src/values.ts';
@@ -37,7 +37,7 @@ function validateDraft(draft: SalesDraft, previous?: SalesDocument, retainUnknow
     const retainedUnknown = retainUnknownFacts && (line.pricingRule === null || line.zeroConfirmed === null || line.isGift === null || line.allocatedDiscount === null)
       && previous?.header.businessType === draft.header.businessType
       && previous.lines.some(old => old.isCurrent && old.id === line.id && sameSalesLine(old, line));
-    requireDomain(draftIncomplete && (line.pricingRule === null || line.pricingRule === 'UNIT_PRICE' || line.pricingRule === 'DISCOUNT') && (line.isGift === null || typeof line.isGift === 'boolean') && (line.zeroConfirmed === null || typeof line.zeroConfirmed === 'boolean') || retainedUnknown || ((line.pricingRule === "UNIT_PRICE" || line.pricingRule === "DISCOUNT") && typeof line.zeroConfirmed === "boolean"
+    requireDomain(draftIncomplete && (line.pricingRule === null || line.pricingRule === 'UNIT_PRICE' || line.pricingRule === 'DISCOUNT') && (line.isGift === null || typeof line.isGift === 'boolean') && (line.zeroConfirmed === null || typeof line.zeroConfirmed === 'boolean') || retainedUnknown || (historical && hasCompleteHistoricalMonetaryFacts(line)) || ((line.pricingRule === "UNIT_PRICE" || line.pricingRule === "DISCOUNT") && typeof line.zeroConfirmed === "boolean"
       && typeof line.isGift === "boolean" && (line.allocatedDiscount !== null || historical && previous?.lines.some(old=>old.id===line.id && old.allocatedDiscount===line.allocatedDiscount))
       && (line.discountTenths === null || (Number.isInteger(line.discountTenths) && line.discountTenths >= 0 && line.discountTenths <= 100))),
     "UNKNOWN_PRICING_FACTS", "Active lines require explicit pricing rule, discount metadata and zero confirmation");

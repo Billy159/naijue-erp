@@ -1,4 +1,4 @@
-import type { SalesDocument, SalesDraft, SalesHeaderRow } from '../../domain/src/documents.ts';
+import type { SalesDocument, SalesDraft, SalesHeaderRow, SalesLineRow } from '../../domain/src/documents.ts';
 import { DomainError, requireDomain } from '../../domain/src/errors.ts';
 import { entityId, version } from '../../domain/src/values.ts';
 import type { OperationReceiptRow, SalesAuditRow, SalesTransaction } from './ports.ts';
@@ -67,6 +67,14 @@ function rewindHeader(header:SalesHeaderRow,before:Record<string,unknown>,after:
     }
   }
   return old;
+}
+export function hasCompleteHistoricalMonetaryFacts(
+  line: Pick<SalesLineRow, 'isGift' | 'dealPrice' | 'discountTenths' | 'allocatedDiscount'>,
+): boolean {
+  if (typeof line.isGift !== 'boolean') return false;
+  if (line.allocatedDiscount === null) return false;
+  if (line.discountTenths !== null) return false;
+  return line.isGift ? line.dealPrice === 0n : line.dealPrice > 0n;
 }
 export function needsRetainedSalesApproval(document:SalesDocument):boolean {
   return document.lines.some(line=>line.isCurrent&&(line.pricingRule===null||line.zeroConfirmed===null||line.isGift===null||line.allocatedDiscount===null))
@@ -279,7 +287,7 @@ export function hasUnchangedHistoricalSettlement(document:object,settlementId:st
  * source flag nor comparison with the current row proves unchanged provenance. */
 export function assertHistoricalUnknownRowsUnchanged(document:SalesDocument,history:SalesRetainedApprovalHistory):void {
   history.assertCurrent();
-  const unknown=document.lines.filter(l=>l.isCurrent&&(l.pricingRule===null||l.zeroConfirmed===null||l.isGift===null));
+  const unknown=document.lines.filter(l=>l.isCurrent&&!hasCompleteHistoricalMonetaryFacts(l)&&(l.pricingRule===null||l.zeroConfirmed===null||l.isGift===null));
   if(!unknown.length)return;
   rewindSalesHistory(document,history);
   const changed=new Set<string>();

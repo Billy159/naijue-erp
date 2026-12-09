@@ -1,5 +1,5 @@
 import { sameSalesLine } from './sales-change-evidence.ts';
-import { isHistoricalSignedSale, retainedSalesApprovalSnapshot } from './sales-retained-approval.ts';
+import { hasCompleteHistoricalMonetaryFacts, isHistoricalSignedSale, retainedSalesApprovalSnapshot } from './sales-retained-approval.ts';
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
 import type { SkuRow } from "../../domain/src/catalog.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
@@ -96,7 +96,7 @@ export function preservesHistoricalSignedSale(previous: SalesDocument | undefine
 export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver): SalesBusinessRules {
   requireDomain(facts && typeof facts.sku === "function" && typeof facts.productPricing === "function"
     && typeof facts.assertDocumentReferences === "function", "MISSING_SALES_FACT_PROVIDER", "Explicit trusted catalogue/reference providers are required");
-  function assertEconomics(document: SalesDraft | SalesDocument, retained = false, historicalSigned = false, previous?: SalesDocument, draftIncomplete = false, enforceMinimumPrice = false): void {
+  function assertEconomics(document: SalesDraft | SalesDocument, retained = false, historicalSigned = false, previous?: SalesDocument, draftIncomplete = false, enforceMinimumPrice = false, historical = false): void {
     const lines = document.lines.filter(line => line.isCurrent);
     facts.assertDocumentReferences({ ...document, lines });
     requireDomain(lines.length > 0, "INVALID_LINES", "At least one actual sales line is required");
@@ -117,7 +117,7 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
         products.set(sku.productId, product);
       }
       const unchanged = previous?.lines.some(old => old.isCurrent && sameSalesLinePricingFacts(old, line));
-      if (retained || unchanged || draftIncomplete && (line.pricingRule===null || line.isGift===null || line.zeroConfirmed===null)) checkRetainedPricing(line, product, enforceMinimumPrice); else checkPricing(line, product, historicalSigned && previous?.lines.some(old=>old.id===line.id && old.allocatedDiscount===line.allocatedDiscount), enforceMinimumPrice);
+      if (retained || unchanged || (historical && hasCompleteHistoricalMonetaryFacts(line)) || draftIncomplete && (line.pricingRule===null || line.isGift===null || line.zeroConfirmed===null)) checkRetainedPricing(line, product, enforceMinimumPrice); else checkPricing(line, product, historicalSigned && previous?.lines.some(old=>old.id===line.id && old.allocatedDiscount===line.allocatedDiscount), enforceMinimumPrice);
       requireDomain(line.lineAmount === multiplyMoney(line.dealPrice, line.quantity), "LINE_AMOUNT_MISMATCH", "Line amount is signed gross quantity times discounted unit price");
     }
     const gross = minorAmount(lines.reduce((sum, line) => sum + line.lineAmount, 0n).toString());
@@ -135,18 +135,19 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
   }
   return {
     assertDraftChange(previous, draft, tx, stockBasis) {
+      const historical = stockBasis === "CUTOFF_HISTORY";
       if(previous && isHistoricalSignedSale(previous,stockBasis,tx)) {
         requireDomain(draft.header.businessType === 'SALE', 'HISTORICAL_SALE_TYPE_CHANGED', 'Historical original SALE type must remain unchanged');
         if (preservesHistoricalSignedSale(previous,draft,stockBasis)) { facts.assertDocumentReferences(draft); return; }
         requireDomain(draft.header.orderDiscount === previous.header.orderDiscount, 'HISTORICAL_DISCOUNT_CHANGED', 'Preserve the original historical whole discount exactly; never invent a new discount');
-        assertEconomics(draft, false, true, previous, true);
+        assertEconomics(draft, false, true, previous, true, false, historical);
       } else if (preservesUnknownSalesEconomics(previous, draft)) facts.assertDocumentReferences(draft);
-      else assertEconomics(draft, false, false, previous, true);
+      else assertEconomics(draft, false, false, previous, true, false, historical);
     },
     assertReferencesAndEconomics(document, tx, retained, stockBasis) {
       const priorApproved = retained ? retainedSalesApprovalSnapshot(retained, document, tx) : undefined;
       const historicalSigned=isHistoricalSignedSale(document,stockBasis,tx);
-      assertEconomics(document, retained !== undefined || historicalSigned, historicalSigned, priorApproved, false, facts.enforceMinimumPriceOnApprove !== false);
+      assertEconomics(document, retained !== undefined || historicalSigned, historicalSigned, priorApproved, false, facts.enforceMinimumPriceOnApprove !== false, stockBasis === "CUTOFF_HISTORY");
     }
   };
 }

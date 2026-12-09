@@ -357,3 +357,58 @@ test('SYNTHETIC historical mixed SALE: second ledger failure rolls back whole tr
     assert.deepEqual(await f.service.execute(command), result);
     assert.deepEqual(f.store.snapshot(), committed);
 });
+test('SYNTHETIC historical CUTOFF_HISTORY SALE: positive-price null pricingRule/zeroConfirmed lines approve after unapprove + line removal or quantity edit', async () => {
+    const base = importedSales('APPROVED');
+    const line1 = { ...base.lines[0]!, id: sid('salesLine', 980001), lineNo: 1, quantity: quantity('1'), dealPrice: minorAmount('13500'), lineAmount: minorAmount('13500'), pricingRule: null, discountTenths: null, zeroConfirmed: null, isGift: false, allocatedDiscount: minorAmount('0') };
+    const line2 = { ...base.lines[0]!, id: sid('salesLine', 980002), lineNo: 2, quantity: quantity('1'), dealPrice: minorAmount('12000'), lineAmount: minorAmount('12000'), pricingRule: null, discountTenths: null, zeroConfirmed: null, isGift: false, allocatedDiscount: minorAmount('0') };
+    const original: SalesDocument = {
+        ...base,
+        header: { ...base.header, grossAmount: minorAmount('25500'), orderDiscount: minorAmount('0'), netDue: minorAmount('25500') },
+        lines: [line1, line2],
+        settlements: [{ ...base.settlements[0]!, amount: minorAmount('25500') }],
+    };
+    const rules = createCandidateSalesBusinessRules({
+        sku(skuId) { return { id: skuId, productId: sid('product', 980000), enabled: true }; },
+        productPricing(productId) { return { id: productId, enabled: true, referencePrice: minorAmount('39900'), minimumPrice: null }; },
+        assertDocumentReferences() { },
+    });
+    const f = salesHarness(original, { rules });
+    await f.service.execute({ action: 'UNAPPROVE', actor, requestKey: 'hist-pos-u', expectedVersion: version(4), salesId: ids.sales });
+    assert.equal(f.balance(), 102n);
+    const draftAfterRemove: SalesDraft = {
+        header: { ...f.document().header, grossAmount: minorAmount('24000'), netDue: minorAmount('24000') },
+        lines: [{ ...line2, lineNo: 1, quantity: quantity('2'), lineAmount: minorAmount('24000') }],
+        settlements: [{ ...base.settlements[0]!, amount: minorAmount('24000') }],
+    };
+    await f.service.execute({ action: 'SAVE', actor, requestKey: 'hist-pos-s', expectedVersion: version(5), draft: draftAfterRemove });
+    const approved = await f.service.execute({ action: 'APPROVE', actor, requestKey: 'hist-pos-a', expectedVersion: version(6), salesId: ids.sales });
+    assert.equal(approved.status, 'APPROVED');
+    assert.equal(f.balance(), 100n);
+});
+test('SYNTHETIC historical CUTOFF_HISTORY SALE: zero-price non-gift line with null zeroConfirmed still blocks approval after edit', async () => {
+    const base = importedSales('APPROVED');
+    const zeroLine = { ...base.lines[0]!, id: sid('salesLine', 980011), lineNo: 1, quantity: quantity('1'), dealPrice: minorAmount('0'), lineAmount: minorAmount('0'), pricingRule: null, discountTenths: null, zeroConfirmed: null, isGift: false, allocatedDiscount: minorAmount('0') };
+    const original: SalesDocument = {
+        ...base,
+        header: { ...base.header, grossAmount: minorAmount('0'), orderDiscount: minorAmount('0'), netDue: minorAmount('0') },
+        lines: [zeroLine],
+        settlements: [{ ...base.settlements[0]!, amount: minorAmount('0') }],
+    };
+    const rules = createCandidateSalesBusinessRules({
+        sku(skuId) { return { id: skuId, productId: sid('product', 980010), enabled: true }; },
+        productPricing(productId) { return { id: productId, enabled: true, referencePrice: minorAmount('39900'), minimumPrice: null }; },
+        assertDocumentReferences() { },
+    });
+    const f = salesHarness(original, { rules });
+    await f.service.execute({ action: 'UNAPPROVE', actor, requestKey: 'hist-zero-u', expectedVersion: version(4), salesId: ids.sales });
+    const editedZero: SalesDraft = {
+        header: { ...f.document().header },
+        lines: [{ ...zeroLine, quantity: quantity('2') }],
+        settlements: [{ ...base.settlements[0]!, amount: minorAmount('0') }],
+    };
+    await f.service.execute({ action: 'SAVE', actor, requestKey: 'hist-zero-s', expectedVersion: version(5), draft: editedZero });
+    await assert.rejects(
+        f.service.execute({ action: 'APPROVE', actor, requestKey: 'hist-zero-a', expectedVersion: version(6), salesId: ids.sales }),
+        { code: 'UNKNOWN_PRICING_FACTS' },
+    );
+});
