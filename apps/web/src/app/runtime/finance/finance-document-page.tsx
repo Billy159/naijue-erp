@@ -470,8 +470,17 @@ export function FinanceBookkeepingPage(props: {
 
     const fillFullDebt = () => {
       if (!selectedParty || partyNetMinor === 0n) return;
-      const absStr = formatMinorDecimal(partyNetMinor < 0n ? -partyNetMinor : partyNetMinor);
-      setEditor(prev => prev ? { ...prev, settlements: [{ ...(prev.settlements[0] ?? { key: nextKey(), paymentAccountId: '', amount: '' }), amount: absStr }] } : prev);
+      const absMinor = partyNetMinor < 0n ? -partyNetMinor : partyNetMinor;
+      setEditor(prev => {
+        if (!prev) return prev;
+        const discM = parseExactMoneyMinor(prev.discountAmount);
+        const deduct = discM !== null && discM > 0n && discM < absMinor ? discM : 0n;
+        return {
+          ...prev,
+          discountAmount: deduct > 0n ? prev.discountAmount : '',
+          settlements: [{ ...(prev.settlements[0] ?? { key: nextKey(), paymentAccountId: '', amount: '' }), amount: formatMinorDecimal(absMinor - deduct) }],
+        };
+      });
     };
     const canQuickFillDebt = !editor.id && selectedParty !== null && editor.settlements.length <= 1 && ((editor.docKind === 'PAYMENT' && partyNetMinor < 0n) || (editor.docKind === 'RECEIPT' && partyNetMinor > 0n));
     const footerLeft = editor.id
