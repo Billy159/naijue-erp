@@ -202,7 +202,7 @@ async function validateDocumentReferences(
       expectedKind === "EXPENSE" ? "所选费用项目不存在或类型不匹配" : "所选收入项目不存在或类型不匹配",
     );
     requireDomain(
-      rows.every(r => r.is_leaf !== false),
+      rows.every(r => r.is_leaf !== false || Boolean(retained?.categoryIds.has(String(r.id)))),
       "FINANCE_REFERENCE_UNAVAILABLE",
       "不能选择包含下级明细的父级收支项目",
     );

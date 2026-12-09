@@ -362,7 +362,7 @@ export function FinanceBookkeepingPage(props: {
   const availableCategories = useCallback((kind: 'EXPENSE' | 'INCOME', currentIds: readonly string[]) => {
     if (!refs) return [];
     const curSet = new Set(currentIds);
-    return refs.categories.filter(c => c.kind === kind && c.isLeaf && (c.enabled || curSet.has(c.id)));
+    return refs.categories.filter(c => c.kind === kind && ((c.isLeaf && c.enabled) || curSet.has(c.id)));
   }, [refs]);
 
   const sortedParties = useMemo(() => {
