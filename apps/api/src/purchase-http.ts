@@ -98,7 +98,7 @@ export function createPurchaseHttpPlugin(options: PurchaseHttpOptions): FastifyP
               requestKey: itemRequestKey,
               purchaseId: entityId("purchase", item.id),
               expectedVersion: version(item.expectedVersion),
-            });
+            }, { shouldAbort: disconnect.isDisconnected });
             return { version: res.version, operationId: res.operationId };
           },
         });

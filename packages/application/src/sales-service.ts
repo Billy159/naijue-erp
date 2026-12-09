@@ -230,12 +230,14 @@ export function createSalesService(dependencies: SalesDependencies): {
           next = { ...next, header: { ...next.header, updatedAt: timestamp, approvedAt: command.action === "APPROVE" ? timestamp : null } };
           const effects: readonly InventoryLedgerRow[] = posting.ledgerIntents.map(({ intentKey: _intentKey, ...intent }) => ({ ...intent, id: newId("ledger"), postedAt: timestamp }));
           await assertPostingCoverage(tx, effects);
+          requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
           for (const entry of effects) { await applyInventoryEntry(tx, entry); entryIds.push(entry.id); }
         } else if (isPostingAction) {
           const rawTime = now();
           requireDomain(!Number.isNaN(Date.parse(rawTime)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(rawTime), "INVALID_ACTION_TIME", "A real time with timezone is required");
           timestamp = rawTime;
           next = { ...next, header: { ...next.header, updatedAt: timestamp, approvedAt: command.action === "APPROVE" ? timestamp : null } };
+          requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
         }
         await tx.putRuntimeSales(next);
         await tx.appendAudit({ id: newId("audit"), operationId, actorAccountId: command.actor.accountId, salesId, action: command.action, occurredAt: timestamp,

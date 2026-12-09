@@ -121,7 +121,7 @@ export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyP
               requestKey: itemRequestKey,
               transferId: entityId("transfer", item.id),
               expectedVersion: version(item.expectedVersion),
-            });
+            }, { shouldAbort: disconnect.isDisconnected });
             return { version: res.version, operationId: res.operationId };
           },
         });
