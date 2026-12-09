@@ -399,7 +399,8 @@ export function FinanceBookkeepingPage(props: {
     const isIncomeFamily = editor.docKind === 'RECEIPT' || editor.docKind === 'OTHER_INCOME';
     const isTransfer = editor.docKind === 'ACCOUNT_TRANSFER', isLineDoc = editor.docKind === 'EXPENSE' || editor.docKind === 'OTHER_INCOME';
     const editorLocked = saving || uncertainAction !== null;
-    const lineMinor = sumMinorDrafts(editor.lines), settleMinor = editor.unpaidCredit ? 0n : sumMinorDrafts(editor.settlements);
+    const effectiveUnpaid = editor.unpaidCredit && editor.settlements.every(s => !s.paymentAccountId && !s.amount.trim());
+    const lineMinor = sumMinorDrafts(editor.lines), settleMinor = effectiveUnpaid ? 0n : sumMinorDrafts(editor.settlements);
     const effectiveMinor = isTransfer ? (parseExactMoneyMinor(editor.transferAmount) ?? 0n) : isLineDoc ? lineMinor : settleMinor;
     const isNegative = effectiveMinor < 0n;
     const selectedParty = sortedParties.find(p => `${p.kind}:${p.id}` === editor.partyKey) ?? null;
@@ -550,7 +551,19 @@ export function FinanceBookkeepingPage(props: {
                         <div key={s.key} className="fin-sub-line">
                           <FinanceSearchSelect options={editorAccountOptions} value={s.paymentAccountId} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, paymentAccountId: v, paymentMethodId: v === x.paymentAccountId ? x.paymentMethodId : null } : x) })} placeholder={`${isExp ? '付款' : '收款'}账户 ${idx + 1}`} showSelectedBadge size="lg" variant="white" disabled={editorLocked} width="100%" popupMinWidth={380} ariaLabel={`${isExp ? '付款' : '收款'}账户 ${idx + 1}`} />
                           <FinanceAmountInput value={s.amount} onChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => x.key === s.key ? { ...x, amount: v } : x) })} disabled={editorLocked} ariaLabel={`${isExp ? '付款' : '收款'}金额 ${idx + 1}`} />
-                          <button type="button" className="fin-del-icon" title="删除账户" disabled={editorLocked} onClick={() => setEditor(prev => { if (!prev) return prev; const next = prev.settlements.filter(x => x.key !== s.key); const lm = sumMinorDrafts(prev.lines); return { ...prev, settlements: next.length === 1 && !prev.isPartialCredit ? [{ ...next[0]!, amount: lm !== 0n ? formatMinorDecimal(lm) : '' }] : next }; })}>×</button>
+                          <button type="button" className="fin-del-icon" title="删除账户" disabled={editorLocked} onClick={() => setEditor(prev => {
+                            if (!prev) return prev;
+                            const next = prev.settlements.filter(x => x.key !== s.key);
+                            const lm = sumMinorDrafts(prev.lines);
+                            if (next.length === 1) {
+                              if (prev.docKind === 'EXPENSE' && prev.partyKey) {
+                                const backToUnpaid = prev.unpaidCredit && !next[0]!.paymentAccountId && !next[0]!.amount.trim();
+                                return { ...prev, isPartialCredit: !backToUnpaid && parseExactMoneyMinor(next[0]!.amount) !== lm, settlements: next };
+                              }
+                              if (!prev.isPartialCredit) return { ...prev, settlements: [{ ...next[0]!, amount: lm !== 0n ? formatMinorDecimal(lm) : '' }] };
+                            }
+                            return { ...prev, settlements: next };
+                          })}>×</button>
                         </div>
                       ))}
                       <div className="fin-box-foot">
