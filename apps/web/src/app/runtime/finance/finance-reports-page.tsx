@@ -100,6 +100,15 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
         </div>
       </div>
       {error && <div className="fin-impact-bar error">{error}</div>}
+      {report && (
+        <div className="fin-kpi-strip cols-5">
+          <div className="fin-kpi-cell"><span className="fin-kpi-label">销售净额</span><span className="fin-kpi-val">{formatYuanExact(report.summary.netSales)}</span><span className="fin-kpi-sub">已审销货单净额</span></div>
+          <div className="fin-kpi-cell"><span className="fin-kpi-label">参考毛利</span><span className="fin-kpi-val">{formatYuanExact(report.summary.grossProfit)}</span><span className="fin-kpi-sub">{report.summary.grossMarginPct ? `毛利率 ${report.summary.grossMarginPct.endsWith('%') ? report.summary.grossMarginPct : `${report.summary.grossMarginPct}%`}` : '按标准进价估算'}</span></div>
+          <div className="fin-kpi-cell"><span className="fin-kpi-label">总支出</span><span className={`fin-kpi-val ${toMinorBig(report.summary.operatingExpense) < 0n ? 'pos' : toMinorBig(report.summary.operatingExpense) > 0n ? 'neg' : ''}`}>{toMinorBig(report.summary.operatingExpense) === 0n ? '¥0.00' : formatYuanExact(negateDecimal(report.summary.operatingExpense), true)}</span><span className="fin-kpi-sub">已排除设为不计利润的费用项</span></div>
+          <div className="fin-kpi-cell"><span className="fin-kpi-label">其他经营收入</span><span className={`fin-kpi-val ${toMinorBig(report.otherIncomeTotal) >= 0n ? 'pos' : 'neg'}`}>{formatYuanExact(report.otherIncomeTotal, true)}</span><span className="fin-kpi-sub">公司级利息、租金收入</span></div>
+          <div className="fin-kpi-cell"><span className="fin-kpi-label">参考经营净利</span><span className={`fin-kpi-val ${toMinorBig(report.summary.netProfit) >= 0n ? 'pos' : 'neg'}`}>{formatYuanExact(report.summary.netProfit, true)}</span><span className="fin-kpi-sub">{netMarginPct ? `净利率 ${netMarginPct.endsWith('%') ? netMarginPct : `${netMarginPct}%`}` : '按单据日期实时计算'}</span></div>
+        </div>
+      )}
       <div className="fin-table-wrap">
         <table className="fin-table">
           <thead><tr><th style={{ width: 224 }}>营业厅 / 部门</th><th className="fin-num">销售净额</th><th className="fin-num">货品成本</th><th className="fin-num">参考毛利</th><th className="fin-num" style={{ width: 84 }}>毛利率</th><th className="fin-num">门店支出</th><th className="fin-num">门店利润</th><th className="fin-num" style={{ width: 84 }}>净利率</th></tr></thead>
@@ -141,7 +150,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
       </div>
       {report && (
         <div className="fin-foot">
-          <div className="fin-totals"><span>销售净额 <strong>{formatYuanExact(report.summary.netSales)}</strong></span><span>货品成本 <strong>{formatYuanExact(report.summary.refCost)}</strong></span><span>参考毛利 <strong>{formatYuanExact(report.summary.grossProfit)}</strong>{report.summary.grossMarginPct ? ` (${report.summary.grossMarginPct.endsWith('%') ? report.summary.grossMarginPct : `${report.summary.grossMarginPct}%`})` : ''}</span><span>总支出 <strong>{formatYuanExact(report.summary.operatingExpense)}</strong></span><span>参考经营净利 <strong className={toMinorBig(report.summary.netProfit) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.summary.netProfit, true)}{netMarginPct ? ` (${netMarginPct.endsWith('%') ? netMarginPct : `${netMarginPct}%`})` : ''}</strong></span></div>
+          <div className="fin-totals"><span>销售净额 <strong>{formatYuanExact(report.summary.netSales)}</strong></span><span>货品成本 <strong>{formatYuanExact(report.summary.refCost)}</strong></span><span>参考毛利 <strong>{formatYuanExact(report.summary.grossProfit)}</strong>{report.summary.grossMarginPct ? ` (${report.summary.grossMarginPct.endsWith('%') ? report.summary.grossMarginPct : `${report.summary.grossMarginPct}%`})` : ''}</span><span>总支出 <strong>{formatYuanExact(report.summary.operatingExpense)}</strong></span>{toMinorBig(report.otherIncomeTotal) !== 0n && <span>其他经营收入 <strong className={toMinorBig(report.otherIncomeTotal) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.otherIncomeTotal, true)}</strong></span>}<span>参考经营净利 <strong className={toMinorBig(report.summary.netProfit) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.summary.netProfit, true)}{netMarginPct ? ` (${netMarginPct.endsWith('%') ? netMarginPct : `${netMarginPct}%`})` : ''}</strong></span></div>
           <span className="fin-muted">按单据日期实时计算</span>
         </div>
       )}
@@ -859,6 +868,14 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
         </div>
       </div>
       {error && <div className="fin-impact-bar error">{error}</div>}
+      {report && (
+        <div className="fin-kpi-strip">
+          <div className="fin-kpi-cell"><span className="fin-kpi-label">全部资金总余额</span><span className={`fin-kpi-val ${toMinorBig(report.summary.totalBalance) < 0n ? 'neg' : 'primary'}`}>{formatYuanExact(report.summary.totalBalance)}</span><span className="fin-kpi-sub">当前展示 {report.rows.length} / {report.summary.totalAccountCount} 个账户</span></div>
+          <div className="fin-kpi-cell"><span className="fin-kpi-label">对公与银行卡</span><span className={`fin-kpi-val ${toMinorBig(report.summary.bankPublicBalance) < 0n ? 'neg' : ''}`}>{formatYuanExact(report.summary.bankPublicBalance)}</span><span className="fin-kpi-sub">工行 / 农行 / 中行 / 兴业等</span></div>
+          <div className="fin-kpi-cell"><span className="fin-kpi-label">微信 / 支付宝 / 现金备用金</span><span className={`fin-kpi-val ${toMinorBig(report.summary.wechatAlipayCashBalance) < 0n ? 'neg' : ''}`}>{formatYuanExact(report.summary.wechatAlipayCashBalance)}</span><span className="fin-kpi-sub">含备用金及门店收款码</span></div>
+          <div className="fin-kpi-cell"><span className="fin-kpi-label">商场收银台 9xxxx</span><span className={`fin-kpi-val ${toMinorBig(report.summary.mallCounterBalance) < 0n ? 'neg' : ''}`}>{formatYuanExact(report.summary.mallCounterBalance)}</span><span className="fin-kpi-sub">在用与历史待结专柜收银台</span></div>
+        </div>
+      )}
       <div className="fin-table-wrap">
         <table className="fin-table">
           <thead><tr><th style={{ width: 108 }}>账户分组</th><th>资金账户</th><th className="fin-num" style={{ width: 138 }}>期初余额</th><th className="fin-num" style={{ width: 146 }}>本期流入</th><th className="fin-num" style={{ width: 146 }}>本期流出</th><th className="fin-num" style={{ width: 148 }}>期末余额</th><th className="fin-center" style={{ width: 86 }}>操作</th></tr></thead>
@@ -887,9 +904,6 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
           <div className="fin-totals">
             <span>当前展示 <strong>{report.rows.length} / {report.summary.totalAccountCount} 个账户</strong></span>
             <span>全部资金总余额 <strong className={toMinorBig(report.summary.totalBalance) < 0n ? 'fin-neg' : 'fin-blue'}>{formatYuanExact(report.summary.totalBalance)}</strong></span>
-            <span>对公与银行卡 <strong>{formatYuanExact(report.summary.bankPublicBalance)}</strong></span>
-            <span>微信/支付宝/现金 <strong>{formatYuanExact(report.summary.wechatAlipayCashBalance)}</strong></span>
-            <span>商场收银台 <strong>{formatYuanExact(report.summary.mallCounterBalance)}</strong></span>
           </div>
         </div>
       )}

@@ -99,6 +99,16 @@
 .fin-hit { background: #fff2b2; color: inherit; border-radius: 2px; padding: 0 1px; }
 .fin-picker-empty { padding: 18px 10px; text-align: center; font-size: 12.5px; color: var(--ca-ink-3, #86909c); }
 
+.fin-kpi-strip { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.fin-kpi-strip.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.fin-kpi-cell { padding: 10px 14px; background: var(--ca-surface-subtle, #f7f8fa); border: 1px solid var(--ca-line-subtle, #eceef1); border-radius: 4px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.fin-kpi-label { font-size: 12px; color: var(--ca-ink-3, #626d7d); white-space: nowrap; }
+.fin-kpi-val { font-size: 18px; font-weight: 700; color: var(--ca-ink, #1d2129); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fin-kpi-val.pos { color: var(--ca-success, #009a29); }
+.fin-kpi-val.neg { color: var(--ca-critical, #f53f3f); }
+.fin-kpi-val.primary { color: var(--ca-primary-ink, #165dff); }
+.fin-kpi-sub { font-size: 11.5px; color: var(--ca-ink-3, #86909c); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 .fin-table-wrap { flex: 1 1 0; min-height: 0; width: 100%; overflow: auto; border-top: 1px solid var(--ca-table-grid, #e5e6eb); border-bottom: 1px solid var(--ca-table-grid, #e5e6eb); background: #fff; position: relative; }
 .fin-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
 .fin-table thead th { position: sticky; top: 0; z-index: 3; background: var(--ca-table-head, #f7f8fa); color: var(--ca-ink-2, #4e5969); font-weight: 600; text-align: left; padding: 0 10px; height: 34px; border-bottom: 1px solid var(--ca-table-grid, #e5e6eb); white-space: nowrap; font-size: 12px; }
@@ -195,8 +205,11 @@
 .fin-check-label.compact { height: 20px; color: var(--ca-ink-2, #4e5969); }
 .fin-check-label input { width: 13px; height: 13px; accent-color: var(--ca-primary-fill, #165dff); }
 
+@media (max-width: 1180px) {
+  .fin-kpi-strip.cols-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 900px) {
   .fin-page { height: auto; min-height: calc(100dvh - 70px); overflow: visible; }
-  .fin-grid-2, .fin-grid-main, .fin-sub-line { grid-template-columns: 1fr; }
+  .fin-grid-2, .fin-grid-main, .fin-sub-line, .fin-kpi-strip, .fin-kpi-strip.cols-5 { grid-template-columns: 1fr; }
   .fin-drawer, .fin-drawer.is-wide { width: 100vw; }
 }
