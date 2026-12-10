@@ -395,9 +395,9 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const copyDebtAsNew = () => {
     if (debtLocked || !debtEditing) return;
     ++debtOpenReqSeqRef.current;
-    const enabled = !refs || refs.parties.some(p => `${p.kind}:${p.id}` === debtPartyKey && p.enabled);
+    const enabled = Boolean(refs?.parties.some(p => `${p.kind}:${p.id}` === debtPartyKey && p.enabled));
     setDebtCopiedFrom(debtEditing.number);
-    setDebtCopyWarning(enabled ? null : '复制提示：原单往来单位已停用，已自动清空，请重新选择');
+    setDebtCopyWarning(enabled ? null : (!refs ? '复制提示：往来单位列表尚未加载，请刷新后重新选择往来单位' : '复制提示：原单往来单位已停用，已自动清空，请重新选择'));
     if (!enabled) setDebtPartyKey('');
     setDebtEditing(null); setDebtViewOnly(false); setDebtDrawerErr(null); setConfirmVoidDebt(null);
     setDebtDate(todayIso()); setDebtAmount(''); setDebtCopySeq(s => s + 1);
@@ -413,6 +413,9 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     if (debtBusy || debtViewOnly) return;
     setDebtDrawerErr(null);
     if (!debtPartyKey.includes(':')) { setDebtDrawerErr('请选择往来单位'); return; }
+    const matchedParty = refs?.parties.find(p => `${p.kind}:${p.id}` === debtPartyKey) ?? null;
+    if (!matchedParty) { setDebtDrawerErr('往来单位尚未加载完成，请刷新后重试'); return; }
+    if (!debtEditing && !matchedParty.enabled) { setDebtDrawerErr('所选往来单位已停用，请重新选择'); return; }
     const m = /^(-)?(\d+)(?:\.(\d{1,2}))?$/.exec(debtAmount.trim());
     if (!m) { setDebtDrawerErr('欠款金额格式无效（最多保留两位小数）'); return; }
     const amtMinor = (m[1] ? -1n : 1n) * (BigInt(m[2]!) * 100n + BigInt((m[3] ?? '').padEnd(2, '0')));
@@ -629,7 +632,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                   <div className="fin-kpi-cell"><span className="fin-kpi-label">应付供应商</span><span className={`fin-kpi-val ${toMinorBig(report.summary.totalSupplierPayable) > 0n ? 'neg' : ''}`}>{toMinorBig(report.summary.totalSupplierPayable) > 0n ? `-¥${formatMoney(report.summary.totalSupplierPayable)}` : '¥0.00'}</span><span className="fin-kpi-sub">采购货款欠款 · 含上期结存</span></div>
                   <div className="fin-kpi-cell"><span className="fin-kpi-label">其他应付（客户 / 往来）</span><span className={`fin-kpi-val ${toMinorBig(report.summary.totalCustomerPayable) > 0n ? 'neg' : ''}`}>{toMinorBig(report.summary.totalCustomerPayable) > 0n ? `-¥${formatMoney(report.summary.totalCustomerPayable)}` : '¥0.00'}</span><span className="fin-kpi-sub">含理财 / 个人往来及客户预收</span></div>
                   <div className="fin-kpi-cell"><span className="fin-kpi-label">应收客户 / 往来</span><span className={`fin-kpi-val ${toMinorBig(report.summary.totalCustomerReceivable) > 0n ? 'primary' : ''}`}>{toMinorBig(report.summary.totalCustomerReceivable) > 0n ? `+¥${formatMoney(report.summary.totalCustomerReceivable)}` : '¥0.00'}</span><span className="fin-kpi-sub">销货挂账、押金及员工代缴</span></div>
-                  <div className="fin-kpi-cell"><span className="fin-kpi-label">供应商预付 / 多付</span><span className={`fin-kpi-val ${toMinorBig(report.summary.totalSupplierReceivable) > 0n ? 'primary' : ''}`}>{toMinorBig(report.summary.totalSupplierReceivable) > 0n ? `+¥${formatMoney(report.summary.totalSupplierReceivable)}` : '¥0.00'}</span><span className="fin-kpi-sub">已付超出应付的供应商往来</span></div>
+                  <div className="fin-kpi-cell"><span className="fin-kpi-label">应收供应商</span><span className={`fin-kpi-val ${toMinorBig(report.summary.totalSupplierReceivable) > 0n ? 'primary' : ''}`}>{toMinorBig(report.summary.totalSupplierReceivable) > 0n ? `+¥${formatMoney(report.summary.totalSupplierReceivable)}` : '¥0.00'}</span><span className="fin-kpi-sub">供应商预付、退货或扣款形成</span></div>
                 </div>
               )}
               <div className="fin-table-wrap">
