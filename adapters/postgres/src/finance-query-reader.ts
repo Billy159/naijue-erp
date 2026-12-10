@@ -114,7 +114,7 @@ function mapDrillItem(r: Record<string, unknown>, docKind: "EXPENSE" | "OTHER_IN
 function partyMovementsCte(canViewPurchase: boolean): string {
   const bridgeOnlyNoteSql = canViewPurchase ? `NULLIF(BTRIM(b.note), '')` : `NULL::text`;
   const purchaseNoteSql = canViewPurchase
-    ? `COALESCE(NULLIF(BTRIM(ph.note), ''), NULLIF(BTRIM(ph.bridge_note), ''))`
+    ? `COALESCE(NULLIF(BTRIM(ph.note), ''), CASE WHEN ph.rn = 1 THEN NULLIF(BTRIM(ph.bridge_note), '') ELSE NULL END)`
     : `NULL::text`;
   return `
   party_movements AS (

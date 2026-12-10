@@ -554,7 +554,7 @@ test("finance security: pure FINANCE cannot read purchase_header.note in party s
   assert.equal(finSales.ledgerSql.includes("ph.note") || finSales.ledgerSql.includes("b.note"), false, "FINANCE+SALESPERSON fund ledger must never select purchase notes");
 
   const admin = await runForRole("ADMIN", ["ADMIN"]);
-  assert.equal(admin.stmtSql.includes("ph.note") && admin.stmtSql.includes("b.note"), true, "ADMIN party statement may read purchase notes");
+  assert.equal(admin.stmtSql.includes("ph.note") && admin.stmtSql.includes("b.note") && admin.stmtSql.includes("CASE WHEN ph.rn = 1 THEN NULLIF(BTRIM(ph.bridge_note), '') ELSE NULL END"), true, "ADMIN party statement may read purchase notes with rn=1 bridge fallback");
   assert.equal(admin.ledgerSql.includes("ph.note") && admin.ledgerSql.includes("b.note"), true, "ADMIN fund ledger may read purchase notes");
 
   const finWh = await runForRole("FINANCE", ["FINANCE", "WAREHOUSE"]);
