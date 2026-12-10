@@ -622,8 +622,8 @@ test("finance security: pure FINANCE cannot read purchase_header.note in party s
 
   const readerSrc = fs.readFileSync(path.join(path.resolve(import.meta.dirname, ".."), "adapters/postgres/src/finance-query-reader.ts"), "utf8");
   assert.ok(
-    readerSrc.includes("d.doc_kind = 'PARTY_ADJUST' AND d.party_kind = 'CUSTOMER'") && readerSrc.includes("d.doc_kind = 'PARTY_ADJUST' AND d.party_kind = 'SUPPLIER'"),
-    "PARTY_ADJUST summary must split net receivable (CUSTOMER) and net payable (SUPPLIER) adjustments separately without cross-side subtraction",
+    readerSrc.includes("d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('RECEIVABLE_UP', 'RECEIVABLE_DOWN')") && readerSrc.includes("d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('PAYABLE_UP', 'PAYABLE_DOWN')"),
+    "PARTY_ADJUST filter and summary must consistently classify receivable vs payable strictly by adjust_direction",
   );
 });
 
