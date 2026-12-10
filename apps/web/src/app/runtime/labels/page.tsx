@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit, previewLabelViaBridge, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
+import { downloadLocalPrintHelper, isLocalPrintHelperOutdated, openLabelInBarTender, pollLabelBarTenderEdit, previewLabelViaBridge, probeLocalPrintBridge, selfUpdateLocalPrintHelper, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
 import type { InventoryReader, Selection } from '../../../inventory/contracts.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { HttpQueryError } from '../../../transport/http-query.ts';
 import { CandidateSelect } from '../inventory/candidates.tsx';
-import { base64ToUint8, createLabelApiClient, formatLabelSizeText, labelTemplateCacheKey, syncTemplatesToLocalBridge, type GarmentScope, type LabelKind, type LabelPrintBatchResult, type LabelProductWorkspace, type LabelSizeDefaultGroup } from './api.ts';
+import { base64ToUint8, createLabelApiClient, downloadBtwFileToBrowser, formatLabelSizeText, labelTemplateCacheKey, syncTemplatesToLocalBridge, type GarmentScope, type LabelKind, type LabelPrintBatchResult, type LabelProductWorkspace, type LabelSizeDefaultGroup } from './api.ts';
 import { LabelPrintModal } from './label-print-modal.tsx';
 import { lookupExcelStandardSize, lookupStandardPresetSize, STANDARD_SIZE_PRESETS, type StandardSizePresetId } from './size-reference.ts';
 import { ensureLabelPrintingStyles } from './styles.ts';
@@ -217,8 +217,12 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
 
   const handleOpenTemplateInBarTender = async (productId: string, kind: LabelKind, template: NonNullable<LabelProductWorkspace['template']>) => {
     const status = await probeLocalPrintBridge(); setBridge(status);
-    if (!status.connected || (status.version ?? 0) < 9 || !status.bartenderReady) { notify('请先安装并启动最新版 Windows 打印小助手（含 BarTender 10.1）'); return; }
     try {
+      if (!status.connected || (status.version ?? 0) < 9 || !status.bartenderReady) {
+        await downloadBtwFileToBrowser(api, productId, kind, template.fileName);
+        notify(`未连接本机打印小助手，已直接下载「${template.fileName}」，可直接用 BarTender 打开，改完后点「替换上传」`);
+        return;
+      }
       const shaMap = await syncTemplatesToLocalBridge(api, [template]);
       const actualSha = shaMap.get(labelTemplateCacheKey(template)) ?? template.sha256;
       const opened = await openLabelInBarTender({ sha256: actualSha, fileName: template.fileName });
@@ -452,6 +456,9 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                       {bridgeReady ? '已连接 127.0.0.1:19877 · BarTender 10.1 可用。换新电脑使用时可在此直接下载安装。' : '未检测到本机小助手（127.0.0.1:19877），请先下载安装 Windows 小助手并启动。'}
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {bridge.connected && bridge.canSelfUpdate && isLocalPrintHelperOutdated(bridge) && (
+                        <button type="button" className="btn primary" onClick={() => { setHelperOpen(false); void selfUpdateLocalPrintHelper(bridge).then(st => { setBridge(st); notify(`本机小助手已在线升级至 v${st.version ?? ''}`); }).catch(err => notify(err instanceof Error ? err.message : '在线升级失败')); }}>一键在线升级</button>
+                      )}
                       <button type="button" className="btn" onClick={() => { downloadLocalPrintHelper('windows'); setHelperOpen(false); }}>下载 Windows 小助手</button>
                       <button type="button" className="btn" onClick={() => { void probeLocalPrintBridge().then(st => { setBridge(st); notify(st.connected ? `已检测到小助手 v${st.version}` : '未检测到本机打印小助手'); }); setHelperOpen(false); }}>重新检测</button>
                     </div>

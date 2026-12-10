@@ -171,6 +171,13 @@ export function base64ToUint8(b64: string): Uint8Array {
   return out;
 }
 
+export async function downloadBtwFileToBrowser(api: LabelApiClient, productId: string, labelKind: LabelKind, fileName: string): Promise<void> {
+  const { bytes } = await api.downloadTemplateBytes(productId, labelKind);
+  const url = URL.createObjectURL(new Blob([bytes.slice()], { type: 'application/octet-stream' }));
+  const a = document.createElement('a'); a.href = url; a.download = fileName || `${labelKind.toLowerCase()}.btw`;
+  document.body.appendChild(a); a.click(); a.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export function labelTemplateCacheKey(meta: Pick<LabelTemplateMeta, 'productId' | 'labelKind'>): string {
   return `${meta.productId}:${meta.labelKind}`;
 }

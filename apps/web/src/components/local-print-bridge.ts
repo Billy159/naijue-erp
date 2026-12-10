@@ -1,6 +1,7 @@
 import type { SlipPrintConfig, SlipPrintDocument, SlipRenderedPage } from './slip-print.ts';
 import { clampSlipConfig, formatSlipSubtotalLabel, resolveSlipTitle, SLIP_PRINTABLE_WIDTH_MM, slipBodyFontPt, slipColumnWidths, slipMetadata, slipVoidNotice } from './slip-print.ts';
 export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:19877';
+export const CURRENT_WIN_HELPER_VERSION = 11;
 export interface LocalPrinterInfo { readonly name: string; readonly isDefault: boolean; }
 export interface LocalPrintBridgeStatus {
   readonly connected: boolean;
@@ -8,7 +9,12 @@ export interface LocalPrintBridgeStatus {
   readonly platform?: string;
   readonly version?: number;
   readonly bartenderReady?: boolean;
+  readonly canSelfUpdate?: boolean;
   readonly printers: readonly LocalPrinterInfo[];
+}
+// v11 为首个支持 /self-update 的 Windows 基线版本：v10 需手动升级一次至 v11，此后 v12+ 由网页一键在线自升级
+export function isLocalPrintHelperOutdated(bridge: LocalPrintBridgeStatus): boolean {
+  return bridge.connected && bridge.platform === 'win32' && (bridge.version ?? 0) < CURRENT_WIN_HELPER_VERSION;
 }
 export interface LabelBridgePrintItem {
   readonly sha256: string;
@@ -66,7 +72,7 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
   try {
     const response = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/health`, { method: 'GET', mode: 'cors', headers: { 'X-Naijue-Print': '1' }, signal: combined });
     if (!response.ok) return { connected: false, printers: [] };
-    const data = await response.json() as { ok?: boolean; service?: string; paperSize?: string; version?: unknown; platform?: string; bartenderReady?: unknown; printers?: unknown };
+    const data = await response.json() as { ok?: boolean; service?: string; paperSize?: string; version?: unknown; platform?: string; bartenderReady?: unknown; canSelfUpdate?: unknown; printers?: unknown };
     if (!data?.ok || data.service !== 'naijue-print-helper' || !Array.isArray(data.printers)) return { connected: false, printers: [] };
     const ver = Number(data.version ?? 0);
     if (!(data.paperSize === '241x140mm' && ver >= 8)) return { connected: false, outdated: true, ...(typeof data.platform === 'string' ? { platform: data.platform } : {}), printers: [] };
@@ -80,6 +86,7 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
     return {
       connected: true,
       ...(ver >= 9 ? { version: ver, bartenderReady: Boolean(data.bartenderReady) } : {}),
+      ...(data.canSelfUpdate === true ? { canSelfUpdate: true } : {}),
       ...(typeof data.platform === 'string' ? { platform: data.platform } : {}),
       printers,
     };
@@ -302,7 +309,7 @@ function Get-BtwCachePath([string]$sha){
   if(-not (Test-ValidSha256 $sha)){ throw '无效的模板校验码' }
   return (Join-Path $script:BtwCacheDir ($sha+'.btw'))
 }
-function Patch-BtwTempCopy([string]$srcPath,[string]$sizeText,[string]$colorText,[string]$fitText){
+function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[string]$colorText,[string]$fitText){
   $raw=[System.IO.File]::ReadAllBytes($srcPath)
   $outPath=Join-Path $script:BtwTempDir (([Guid]::NewGuid().ToString('N'))+'.btw')
   $marker=[byte[]]@(0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82,0x00,0x01)
@@ -313,22 +320,39 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$sizeText,[string]$colorText
   }
   if($zpos -lt 0){ for($i=$raw.Length-2;$i -ge 0;$i--){ if($raw[$i] -eq 0x78 -and $raw[$i+1] -eq 0x9c){ $zpos=$i; break } } }
   if($zpos -lt 0 -or $zpos+2 -ge $raw.Length -or $raw[$zpos] -ne 0x78 -or $raw[$zpos+1] -ne 0x9c){
-    [System.IO.File]::Copy($srcPath,$outPath,$true); return $outPath
+    [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$false}
   }
   try{
     $inMs=[System.IO.MemoryStream]::new($raw,$zpos+2,$raw.Length-$zpos-2)
     $ds=[System.IO.Compression.DeflateStream]::new($inMs,[System.IO.Compression.CompressionMode]::Decompress)
     $decMs=[System.IO.MemoryStream]::new(); $ds.CopyTo($decMs); $ds.Dispose(); $inMs.Dispose()
-    $dec=$decMs.ToArray(); $decMs.Dispose()
+    $dec=$decMs.ToArray(); $decMs.Dispose(); $allowBinaryBc=$false
+    if($barcode){
+      # BarTender 10.1 单一嵌入式条码在二进制流中通常成对出现 1~2 次（实际值 + 预览缓存值）；超过 2 次或存在不同数字段则不盲改
+      $pHasNamed=$false; $pInBc=$false; $pObjCnt=0; $pHitCnt=0; $pNums=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal); $pi=0; $pn=$dec.Length
+      while($pi -lt $pn){
+        if($pi+4 -le $pn -and $dec[$pi] -eq 0xff -and $dec[$pi+1] -eq 0xfe -and $dec[$pi+2] -eq 0xff){
+          $plb=$dec[$pi+3]; $pcl=if($plb -lt 0xff){$plb}elseif($pi+6 -le $pn){[BitConverter]::ToUInt16($dec,$pi+4)}else{0}; $phl=if($plb -lt 0xff){4}else{6}; $pst=$pi+$phl; $pen=$pst+($pcl*2)
+          if($pcl -gt 0 -and $pen -le $pn){ $ps=[System.Text.Encoding]::Unicode.GetString($dec,$pst,$pcl*2).Trim(); if($ps -ieq 'barcode' -or $ps -eq '条码'){ $pHasNamed=$true; break }; if($ps -match '^(?:条形码|Bar Code)\\s*\\d*$'){ $pInBc=$true; $pObjCnt++ }elseif($ps -match '^(?:文本|Text|方框|Box|线条|Line|图片|Picture|背景|Background|层|Layer|格式|Format)\\s*\\d*$'){ $pInBc=$false }elseif($pInBc -and ($ps -match '^\\d{8,18}$')){ $pHitCnt++; [void]$pNums.Add($ps) }; $pi=$pen; continue }
+        }
+        $pi++
+      }
+      if((-not $pHasNamed) -and ($pObjCnt -eq 1) -and ($pNums.Count -eq 1) -and ($pHitCnt -ge 1) -and ($pHitCnt -le 2)){ $allowBinaryBc=$true }
+    }
     $outMs=[System.IO.MemoryStream]::new()
-    $i=0; $n=$dec.Length; $patched=$false
+    $i=0; $n=$dec.Length; $patched=$false; $inBcObj=$false; $bcPatched=$false
     while($i -lt $n){
       if($i+4 -le $n -and $dec[$i] -eq 0xff -and $dec[$i+1] -eq 0xfe -and $dec[$i+2] -eq 0xff){
         $lb=$dec[$i+3]; $charLen=0; $hdrLen=4
         if($lb -lt 0xff){ $charLen=$lb } elseif($i+6 -le $n){ $charLen=[BitConverter]::ToUInt16($dec,$i+4); $hdrLen=6 }
         $st=$i+$hdrLen; $en=$st+($charLen*2)
         if($charLen -gt 0 -and $en -le $n){
-          $s=[System.Text.Encoding]::Unicode.GetString($dec,$st,$charLen*2); $ns=$s
+          $s=[System.Text.Encoding]::Unicode.GetString($dec,$st,$charLen*2); $ns=$s; $stTrim=$s.Trim()
+          if($allowBinaryBc){
+            if($stTrim -match '^(?:条形码|Bar Code)\\s*\\d*$'){ $inBcObj=$true }
+            elseif($stTrim -match '^(?:文本|Text|方框|Box|线条|Line|图片|Picture|背景|Background|层|Layer|格式|Format)\\s*\\d*$'){ $inBcObj=$false }
+            elseif($inBcObj -and ($stTrim -match '^\\d{8,18}$')){ $ns=$barcode; $bcPatched=$true }
+          }
           if($sizeText){
             if($ns -match '\\b\\d{3}/\\d{2,3}[A-Za-z]\\b'){ $ns=[regex]::Replace($ns,'\\b\\d{3}/\\d{2,3}[A-Za-z](?:\\s*(?:\\([^)]*\\)|（[^）]*）))?',{ param($m) $sizeText }) }
             elseif($ns -match '^(?:号型|尺码|规格)[:：]'){ $ns=[regex]::Replace($ns,'^((?:号型|尺码|规格)[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$sizeText }) }
@@ -346,7 +370,7 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$sizeText,[string]$colorText
       }
       $outMs.WriteByte($dec[$i]); $i++
     }
-    if(-not $patched){ $outMs.Dispose(); [System.IO.File]::Copy($srcPath,$outPath,$true); return $outPath }
+    if(-not $patched){ $outMs.Dispose(); [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$bcPatched} }
     $newDec=$outMs.ToArray(); $outMs.Dispose()
     $compMs=[System.IO.MemoryStream]::new()
     $compMs.Write([byte[]]@(0x78,0x9c),0,2)
@@ -360,9 +384,9 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$sizeText,[string]$colorText
     $finalMs=[System.IO.MemoryStream]::new()
     $finalMs.Write($raw,0,$zpos); $finalMs.Write($compBytes,0,$compBytes.Length)
     [System.IO.File]::WriteAllBytes($outPath,$finalMs.ToArray()); $finalMs.Dispose()
-    return $outPath
+    return @{path=$outPath;barcodePatched=$bcPatched}
   }catch{
-    [System.IO.File]::Copy($srcPath,$outPath,$true); return $outPath
+    [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$false}
   }
 }
 function Set-BtNamedSubStrings($doc,[string]$barcode,[string]$sizeText,[string]$colorText,[string]$fitText){
@@ -386,12 +410,13 @@ function Invoke-BtPrintBatch($job){
     $src=Get-BtwCachePath ([string]$item.sha256)
     if(-not (Test-Path -LiteralPath $src)){ throw ('本机缓存缺少模板: '+[string]$item.sha256) }
     $bc=[string]$item.barcode
-    $tmp=Patch-BtwTempCopy $src ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
+    $patch=Patch-BtwTempCopy $src $bc ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
+    $tmp=$patch.path
     $doc=$null
     try{
       $doc=if($printer){ $eng.Documents.Open($tmp,$printer) }else{ $eng.Documents.Open($tmp) }
       $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$item.sizeText) ([string]$item.colorText) ([string]$item.fitText)
-      if($bc -and (-not $namedBc)){ throw '该价格牌模板未配置命名条码数据源（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
+      if($bc -and (-not $namedBc) -and (-not $patch.barcodePatched)){ throw '该价格牌模板未检测到可替换的条码对象（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
       $qty=[Math]::Max(1,[int]$item.quantity)
       try{ $doc.PrintSetup.UseDatabase=$false }catch{}; try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}; try{ $doc.PrintSetup.PrintToFile=$false }catch{}; try{ $doc.PrintSetup.EnablePrompting=$false }catch{}; try{ $doc.PrintSetup.AutoPrintAgain=$false }catch{}
       if($doc.PrintSetup.SupportsSerializedLabels){ try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{ throw '该模板的序列化标签数无法锁定为 1，请点击「在 BarTender 中打开」关闭序列化后保存同步' } } else { $serErr=$false; try{ if([int]$doc.PrintSetup.NumberOfSerializedLabels -ne 1){ $serErr=$true } }catch{ foreach($sub in $doc.SubStrings){ try{ if($sub.SerializeBy -and [string]$sub.SerializeBy -ne 'None'){ $serErr=$true; break } }catch{} } }; if($serErr){ throw '该模板启用了序列化张数且由数据源控制，请点击「在 BarTender 中打开」关闭序列化后保存同步' } }
@@ -414,7 +439,8 @@ function Invoke-BtPreview($req){
   $src=Get-BtwCachePath ([string]$req.sha256)
   if(-not (Test-Path -LiteralPath $src)){ throw '本机缓存缺少模板' }
   $bc=[string]$req.barcode
-  $tmp=Patch-BtwTempCopy $src ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
+  $patch=Patch-BtwTempCopy $src $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
+  $tmp=$patch.path
   $prevDir=Join-Path $script:BtwTempDir ([Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Force -Path $prevDir | Out-Null
   $doc=$null
@@ -422,7 +448,7 @@ function Invoke-BtPreview($req){
     $printer=[string]$req.printerName
     $doc=if($printer){ $eng.Documents.Open($tmp,$printer) }else{ $eng.Documents.Open($tmp) }
     $namedBc=Set-BtNamedSubStrings $doc $bc ([string]$req.sizeText) ([string]$req.colorText) ([string]$req.fitText)
-    if($bc -and (-not $namedBc)){ throw '该价格牌模板未配置命名条码数据源（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
+    if($bc -and (-not $namedBc) -and (-not $patch.barcodePatched)){ throw '该价格牌模板未检测到可替换的条码对象（请点击「在 BarTender 中打开」，把条码对象命名为 barcode 后保存同步）' }
     try{ $doc.PrintSetup.UseDatabase=$false }catch{}; try{ $doc.PrintSetup.SelectRecordsAtPrint=$false }catch{}; try{ $doc.PrintSetup.PrintToFile=$false }catch{}; try{ $doc.PrintSetup.EnablePrompting=$false }catch{}; try{ $doc.PrintSetup.AutoPrintAgain=$false }catch{}; try{ $doc.PrintSetup.NumberOfSerializedLabels=1 }catch{}
     if($doc.PrintSetup.SupportsIdenticalCopies){ try{ $doc.PrintSetup.IdenticalCopiesOfLabel=1 }catch{} }
     try{ $doc.ExportPrintPreviewToFile($prevDir,'preview_%PageNumber%.png',[Seagull.BarTender.Print.ImageType]::PNG,[Seagull.BarTender.Print.ColorDepth]::ColorDepth24bit,[Seagull.BarTender.Print.Resolution]::new(200),[System.Drawing.Color]::White,[Seagull.BarTender.Print.OverwriteOptions]::Overwrite,$true,$true,[ref]$null) | Out-Null }catch{}
@@ -446,7 +472,8 @@ while($true){
   try{
     $client.ReceiveTimeout=15000; $client.SendTimeout=15000; $stream=$client.GetStream(); $req=Read-HttpRequest $stream; if($null -eq $req){continue}; $origin=$req.headers['origin']
     if($req.method -eq 'OPTIONS'){if(-not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Write-Http $stream 204 'No Content' $origin $null; continue}
-    if($req.method -eq 'GET' -and $req.path -eq '/health'){if($origin -and -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=10;paperSize='241x140mm';platform='win32';bartenderReady=$script:BtSdkLoaded;pid=$PID;printers=$list}; continue}
+    if($req.method -eq 'GET' -and $req.path -eq '/health'){if($origin -and -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=11;canSelfUpdate=$true;paperSize='241x140mm';platform='win32';bartenderReady=$script:BtSdkLoaded;pid=$PID;printers=$list}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/self-update'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $targetVer=[int]$p.version; if($targetVer -le 11){ throw '当前本机小助手已是最新或更高版本，无需降级' }; $rawBytes=[Convert]::FromBase64String([string]$p.scriptBase64); if($rawBytes.Length -lt 256 -or $rawBytes.Length -gt 524288){ throw '升级脚本大小异常' }; if((Get-FileSha256Hex $rawBytes) -ne ([string]$p.sha256).ToLowerInvariant()){ throw '升级脚本校验和不匹配' }; $txt=[System.Text.Encoding]::UTF8.GetString($rawBytes); if(-not $txt.Contains('naijue-print-helper')){ throw '升级脚本标识无效' }; try{ [System.IO.File]::WriteAllLines((Join-Path $script:BaseDir 'allowed-origins.txt'),[string[]]$script:AllowedOrigins,[System.Text.Encoding]::ASCII) }catch{}; $dst=Join-Path $script:BaseDir 'print-helper.ps1'; $tmp=$dst+'.'+([Guid]::NewGuid().ToString('N'))+'.tmp'; try{ [System.IO.File]::WriteAllBytes($tmp,$rawBytes); [System.IO.File]::Copy($tmp,$dst,$true); Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }catch{ Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; throw }; Write-Http $stream 200 'OK' $origin @{ok=$true;restarting=$true}; $client.Close(); Stop-BtEngine; $listener.Stop(); $vbs=Join-Path ([Environment]::GetFolderPath('Startup')) 'NaijuePrintHelper.vbs'; if(Test-Path -LiteralPath $vbs){ Start-Process -WindowStyle Hidden -FilePath wscript.exe -ArgumentList ('"'+($vbs -replace '"','\\"')+'"') }else{ $psExe=Join-Path $env:WINDIR 'SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe'; if(-not (Test-Path -LiteralPath $psExe)){ $psExe='powershell' }; Start-Process -WindowStyle Hidden -FilePath $psExe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+($dst -replace '"','\\"')+'"') }; exit 0}
     if($req.method -eq 'POST' -and $req.path -eq '/shutdown'){if($req.headers['x-naijue-print'] -ne '1' -or ($origin -and -not (Test-AllowedOrigin $origin))){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Stop-BtEngine; Write-Http $stream 200 'OK' $origin @{ok=$true}; $client.Close(); $listener.Stop(); exit 0}
     if($req.method -eq 'POST' -and $req.path -eq '/print'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; Print-SlipJob $job; Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/label-cache-check'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $cached=@(); foreach($h in @($p.hashes)){ if(Test-ValidSha256 ([string]$h)){ $fp=Join-Path $script:BtwCacheDir (([string]$h)+'.btw'); if(Test-Path -LiteralPath $fp){ try{ if((Get-FileSha256Hex ([System.IO.File]::ReadAllBytes($fp))) -eq [string]$h){ $cached+=[string]$h } else { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } }catch{ Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } } } }; Write-Http $stream 200 'OK' $origin @{ok=$true;cached=$cached}; continue}
@@ -456,7 +483,7 @@ while($true){
     if($req.method -eq 'POST' -and $req.path -eq '/preview-label'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $b64=Invoke-BtPreview $p; Write-Http $stream 200 'OK' $origin @{ok=$true;pngBase64=$b64}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/open-label'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $src=Get-BtwCachePath ([string]$p.sha256); if(-not (Test-Path -LiteralPath $src)){ throw '本机缓存缺少模板' }; $editId=[Guid]::NewGuid().ToString('N'); $dir=Join-Path $script:BtwEditDir $editId; New-Item -ItemType Directory -Force -Path $dir|Out-Null; $safeName=([System.IO.Path]::GetFileName([string]$p.fileName)); if(-not $safeName){ $safeName='template.btw' }; $dst=Join-Path $dir $safeName; [System.IO.File]::Copy($src,$dst,$true); $script:EditSessions[$editId]=@{path=$dst;fileName=$safeName;initialSha256=[string]$p.sha256}; Start-Process -FilePath $dst; Write-Http $stream 200 'OK' $origin @{ok=$true;editId=$editId;filePath=$dst;initialSha256=[string]$p.sha256}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/poll-label-edit'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $eid=[string]$p.editId; if(-not $script:EditSessions.ContainsKey($eid)){ Write-Http $stream 200 'OK' $origin @{ok=$true;changed=$false}; continue }; $sess=$script:EditSessions[$eid]; if(-not (Test-Path -LiteralPath $sess.path)){ Write-Http $stream 200 'OK' $origin @{ok=$true;changed=$false}; continue }; $bytes=[System.IO.File]::ReadAllBytes($sess.path); $curSha=Get-FileSha256Hex $bytes; if($curSha -eq $sess.initialSha256){ Write-Http $stream 200 'OK' $origin @{ok=$true;changed=$false}; continue }; Write-Http $stream 200 'OK' $origin @{ok=$true;changed=$true;sha256=$curSha;byteSize=$bytes.Length;bytesBase64=[Convert]::ToBase64String($bytes);fileName=$sess.fileName}; continue}
-    if($req.method -eq 'POST' -and $req.path -eq '/printer-preferences'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $want=[string]$p.printerName; $matched=$null; foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){if([string]$n -ceq $want){$matched=[string]$n; break}}; if(-not $matched){ throw '未找到指定的本机打印机' }; $rundll=Join-Path $env:WINDIR 'System32\\rundll32.exe'; $quotedPrinter='"' + ($matched -replace '"','\\"') + '"'; Start-Process -FilePath $rundll -ArgumentList ('printui.dll,PrintUIEntry /e /n ' + $quotedPrinter); Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/printer-preferences'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $want=[string]$p.printerName; $matched=$null; foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){if([string]$n -ceq $want){$matched=[string]$n; break}}; if(-not $matched){ throw '未找到指定的本机打印机' }; $sysnative=Join-Path $env:WINDIR 'Sysnative\\rundll32.exe'; $rundll=if(Test-Path -LiteralPath $sysnative){ $sysnative }else{ Join-Path $env:WINDIR 'System32\\rundll32.exe' }; $quotedPrinter='"' + ($matched -replace '"','\\"') + '"'; Start-Process -FilePath $rundll -WindowStyle Normal -ArgumentList ('printui.dll,PrintUIEntry /e /n ' + $quotedPrinter); Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
     Write-Http $stream 404 'Not Found' $origin @{ok=$false;error='NOT_FOUND'}
   }catch{if($null -ne $stream){try{Write-Http $stream 500 'Internal Server Error' $origin @{ok=$false;error=$_.Exception.Message}}catch{}}}
   finally{$client.Close()}
@@ -679,6 +706,23 @@ echo "奈爵本机打印小助手已启动并设置开机自启，请回到浏�
   return { filename: 'naijue-print-helper-mac.sh', content };
 }
 export const MAC_HELPER_INSTALL_COMMAND = 'bash ~/Downloads/naijue-print-helper-mac.sh';
+
+async function sha256HexUtf8(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+export async function selfUpdateLocalPrintHelper(bridge: LocalPrintBridgeStatus, currentOrigin: string | undefined = typeof globalThis.location === 'object' ? globalThis.location.origin : undefined): Promise<LocalPrintBridgeStatus> {
+  if (!bridge.connected || !bridge.canSelfUpdate || bridge.platform !== 'win32') throw new Error('当前本机小助手版本暂不支持在线自升级，请先下载安装一次新版 Windows 小助手');
+  if ((bridge.version ?? 0) >= CURRENT_WIN_HELPER_VERSION) return bridge;
+  const quotedOrigins = resolveAllowedHttpsOrigins(currentOrigin).map(o => `'${o}'`).join(',');
+  const ps1 = '\uFEFF' + WINDOWS_PS1.replace('__NAIJUE_ALLOWED_ORIGINS_PS__', quotedOrigins);
+  const body = { version: CURRENT_WIN_HELPER_VERSION, scriptBase64: toBase64Utf8(ps1), sha256: await sha256HexUtf8(ps1) };
+  const res = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/self-update`, { method: 'POST', mode: 'cors', headers: { 'Content-Type': 'application/json', 'X-Naijue-Print': '1' }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+  if (!res.ok || !data?.ok) throw new Error(data?.error || `在线升级失败（HTTP ${res.status}）`);
+  for (let i = 0; i < 10; i++) { await new Promise(r => setTimeout(r, i === 0 ? 900 : 400)); const next = await probeLocalPrintBridge(); if (next.connected && (next.version ?? 0) >= CURRENT_WIN_HELPER_VERSION) return next; }
+  throw new Error('小助手正在重启中，请稍候点击「重新检测」确认');
+}
 export function downloadLocalPrintHelper(platform: 'windows' | 'macos'): void {
   const { filename, content } = buildLocalPrintHelperScript(platform), url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
   const link = document.createElement('a'); link.href = url; link.download = filename; link.hidden = true; document.body.append(link);

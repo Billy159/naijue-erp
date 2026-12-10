@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { checkLabelBridgeCompletedJobs, downloadLocalPrintHelper, openLabelInBarTender, openLocalPrinterPreferences, pollLabelBarTenderEdit, previewLabelViaBridge, printLabelsViaBridge, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
-import { base64ToUint8, formatLabelSizeText, labelTemplateCacheKey, pickPreferredLabelPrinter, savePreferredLabelPrinter, setLabelPrintActive, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult } from './api.ts';
+import { checkLabelBridgeCompletedJobs, downloadLocalPrintHelper, isLocalPrintHelperOutdated, openLabelInBarTender, openLocalPrinterPreferences, pollLabelBarTenderEdit, previewLabelViaBridge, printLabelsViaBridge, probeLocalPrintBridge, selfUpdateLocalPrintHelper, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
+import { base64ToUint8, downloadBtwFileToBrowser, formatLabelSizeText, labelTemplateCacheKey, pickPreferredLabelPrinter, savePreferredLabelPrinter, setLabelPrintActive, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult } from './api.ts';
 
 export interface LabelPrintModalProps {
   readonly api: LabelApiClient; readonly batch: LabelPrintBatchResult; readonly requestedItems?: readonly { readonly skuId: string; readonly quantity: number }[]; readonly title?: string; readonly sessionScope?: string;
@@ -23,6 +23,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const isPrice = curBatch.labelKind === 'PRICE_TAG', kindLabel = isPrice ? '价格牌' : '洗水唛';
   const [bridge, setBridge] = useState<LocalPrintBridgeStatus>({ connected: false, printers: [] });
   const [probing, setProbing] = useState(true);
+  const [updatingHelper, setUpdatingHelper] = useState(false);
   const [printerName, setPrinterName] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [activeWidthGroup, setActiveWidthGroup] = useState('ALL');
@@ -175,8 +176,8 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const handleOpenPrinterPreferences = async () => {
     if (!printerName || openingPrefs) return;
     setErrorMsg(null); setSuccessMsg(null);
-    if ((bridge.version ?? 0) < 10) {
-      setErrorMsg(`当前本机小助手为 v${bridge.version ?? 0}，请先下载升级新版 Windows 打印小助手以支持一键打开打印深度/首选项`);
+    if ((bridge.version ?? 0) < 11) {
+      setErrorMsg(`当前本机小助手为 v${bridge.version ?? 0}，请先点击右侧「下载 Windows 小助手」升级到 v11（修复 64 位系统打开打印深度/首选项与自动条码替换）`);
       return;
     }
     setOpeningPrefs(true);
@@ -190,9 +191,13 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
 
   const handleOpenInBarTender = async () => {
     if (!selectedItem) return;
-    setErrorMsg(null);
-    if (!bridgeReady) { setErrorMsg('请先安装并启动最新版 Windows 本机打印小助手（含 BarTender 10.1）'); return; }
+    setErrorMsg(null); setSuccessMsg(null);
     try {
+      if (!bridgeReady) {
+        await downloadBtwFileToBrowser(api, selectedItem.productId, curBatch.labelKind, selectedItem.template.fileName);
+        setSuccessMsg(`未连接本机打印小助手，已直接下载「${selectedItem.template.fileName}」，可直接用 BarTender 打开`);
+        return;
+      }
       const shaMap = await syncTemplatesToLocalBridge(api, [selectedItem.template]);
       const actualSha = shaMap.get(labelTemplateCacheKey(selectedItem.template)) ?? selectedItem.template.sha256;
       const opened = await openLabelInBarTender({ sha256: actualSha, fileName: selectedItem.template.fileName });
@@ -364,7 +369,10 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
                 <button type="button" className="btn" onClick={() => void handleOpenPrinterPreferences()} disabled={!printerName || printing || openingPrefs}>{openingPrefs ? '打开中…' : '打印深度/首选项'}</button>
               </>
             )}
-            {(!bridgeReady || (bridge.version ?? 0) < 10) && <button type="button" className="btn" onClick={() => downloadLocalPrintHelper('windows')}>下载 Windows 小助手</button>}
+            {bridge.connected && bridge.canSelfUpdate && isLocalPrintHelperOutdated(bridge) && (
+              <button type="button" className="btn primary" disabled={updatingHelper} onClick={() => { setUpdatingHelper(true); setErrorMsg(null); setSuccessMsg(null); void selfUpdateLocalPrintHelper(bridge).then(st => { setBridge(st); setSuccessMsg(`本机小助手已在线升级至 v${st.version ?? ''} 并自动重启`); }).catch(err => setErrorMsg(err instanceof Error ? err.message : '在线升级失败')).finally(() => setUpdatingHelper(false)); }}>{updatingHelper ? '升级中…' : '一键升级小助手'}</button>
+            )}
+            {(!bridgeReady || (isLocalPrintHelperOutdated(bridge) && !bridge.canSelfUpdate)) && <button type="button" className="btn" onClick={() => downloadLocalPrintHelper('windows')}>下载 Windows 小助手</button>}
             <button type="button" className="btn" onClick={() => void refreshBridge()} disabled={probing || printing}>重新检测</button>
           </div>
         </div>
