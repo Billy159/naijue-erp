@@ -1038,22 +1038,22 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         });
       }
 
-      const pageSize = q.pageSize ?? 200, requestedPage = q.page ?? 1, pages: FundAccountLedgerEntry[][] = [];
-      if (pageSize === 0 || entries.length === 0) pages.push(entries);
+      const pageSize = q.pageSize ?? 200, requestedPage = q.page ?? 1, ranges: [number, number][] = [];
+      if (pageSize === 0 || entries.length === 0) ranges.push([0, entries.length]);
       else {
-        let cur: FundAccountLedgerEntry[] = [];
+        let pageStart = 0;
         for (let i = 0; i < entries.length; ) {
           const day = entries[i]!.businessDate;
           let j = i + 1;
           while (j < entries.length && entries[j]!.businessDate === day) j++;
-          if (cur.length > 0 && cur.length + (j - i) > pageSize) { pages.push(cur); cur = []; }
-          cur.push(...entries.slice(i, j));
+          if (i > pageStart && j - pageStart > pageSize) { ranges.push([pageStart, i]); pageStart = i; }
           i = j;
         }
-        if (cur.length > 0) pages.push(cur);
+        ranges.push([pageStart, entries.length]);
       }
-      const totalPages = pages.length, page = pageSize === 0 ? 1 : Math.min(Math.max(1, requestedPage), totalPages);
-      const pagedEntries = pages[page - 1] ?? [];
+      const totalPages = ranges.length, page = pageSize === 0 ? 1 : Math.min(Math.max(1, requestedPage), totalPages);
+      const [sliceStart, sliceEnd] = ranges[page - 1] ?? [0, 0];
+      const pagedEntries = pageSize === 0 ? entries : entries.slice(sliceStart, sliceEnd);
 
       return {
         accountId: q.accountId, accountName: String(acc.name), group: classifyFundAccountGroup(String(acc.name)),
