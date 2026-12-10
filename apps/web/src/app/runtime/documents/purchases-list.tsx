@@ -353,12 +353,8 @@ export function PurchasesList(p: {
       <div className="tc-head">
         <h1>进货单列表</h1>
         <div className="actions">
-          {batchEnabled && (
-            <button className="btn" type="button" disabled={batch.selectedRows.length === 0 || batch.submitting || busy} onClick={batch.openConfirm}>
-              {batch.selectedRows.length > 0 ? `批量审核 (${batch.selectedRows.length})` : '批量审核'}
-            </button>
-          )}
-          <button className="btn primary" type="button" onClick={p.create}>新增进货单</button>
+          {batchEnabled && (batch.active ? (<><button className="btn" type="button" disabled={batch.submitting} onClick={batch.exit}>取消</button><button className="btn primary" type="button" disabled={batch.selectedRows.length === 0 || batch.submitting || busy} onClick={batch.openConfirm}>{batch.selectedRows.length > 0 ? `确认批量审核 (${batch.selectedRows.length})` : '确认批量审核'}</button></>) : (<button className="btn" type="button" disabled={batch.submitting || busy} onClick={batch.enter}>批量审核</button>))}
+          {!batch.active && <button className="btn primary" type="button" onClick={p.create}>新增进货单</button>}
         </div>
       </div>
       <form id="tc-list-filter" className="tc-filters tc-filters-two-row" onSubmit={e => e.preventDefault()}>
@@ -442,7 +438,7 @@ export function PurchasesList(p: {
         <p className="ui-query-note" role="status" data-pending={changed}>
           {busy ? '正在读取进货单…' : changed ? '条件已修改，点击“查询”更新结果。' : '修改条件后点击“查询”；“重置”恢复全部结果。'}
         </p>
-        {batchEnabled && <BatchStatusBar banner={batch.banner} limitNotice={batch.limitNotice} selectedCount={batch.selectedRows.length} eligibleCount={batch.eligibleCount} onClear={batch.clear} />}
+        {batchEnabled && <BatchStatusBar active={batch.active} banner={batch.banner} limitNotice={batch.limitNotice} selectedCount={batch.selectedRows.length} eligibleCount={batch.eligibleCount} onClear={batch.clear} onExit={batch.exit} />}
       </div>
       <div
         className="tc-list-scroll"
@@ -460,10 +456,10 @@ export function PurchasesList(p: {
         )}
         {pageData ? (
           <>
-            <table className={batchEnabled ? 'tc-has-batch-check' : undefined}>
+            <table className={batchEnabled && batch.active ? 'tc-has-batch-check' : undefined}>
               <thead>
                 <tr>
-                  {batchEnabled && <BatchSelectHeaderCell eligibleCount={batch.eligibleCount} allSelected={batch.allEligibleSelected} someSelected={batch.someSelected} disabled={busy || batch.submitting} onToggleAll={batch.toggleAll} />}
+                  {batchEnabled && batch.active && <BatchSelectHeaderCell eligibleCount={batch.eligibleCount} allSelected={batch.allEligibleSelected} someSelected={batch.someSelected} disabled={busy || batch.submitting} onToggleAll={batch.toggleAll} />}
                   {['日期', '进货单号', '状态', '业务类型', '供应商', '仓库', '商品信息', '数量', '应付净额', '负责人', '最后更新', '操作'].map(label => (
                     <th key={label} className={label === '操作' ? 'ui-action-cell' : (label === '数量' || label === '应付净额') ? 'tc-num' : undefined}>{label}</th>
                   ))}
@@ -472,11 +468,11 @@ export function PurchasesList(p: {
               <tbody>
                 {pageData.items.map(row => {
                   const eligible = batchEnabled && row.status === 'DRAFT';
-                  const selected = eligible && batch.selectedIds.has(row.id);
+                  const selected = batch.active && eligible && batch.selectedIds.has(row.id);
                   const disabledReason = disabledReasonForDocument(row.status, false, true);
                   return (
                   <tr key={row.id} className={selected ? 'tc-row-selected' : undefined}>
-                    {batchEnabled && <BatchSelectRowCell number={row.number} eligible={eligible} checked={selected} {...(disabledReason ? { disabledReason } : {})} submitting={batch.submitting} onToggle={() => batch.toggleRow(row.id)} />}
+                    {batchEnabled && batch.active && <BatchSelectRowCell number={row.number} eligible={eligible} checked={selected} {...(disabledReason ? { disabledReason } : {})} submitting={batch.submitting} onToggle={() => batch.toggleRow(row.id)} />}
                     <td>{row.businessDate}</td>
                     <td><button type="button" className="btn tc-link" onClick={() => p.open(row)}>{row.number}</button></td>
                     <td>
