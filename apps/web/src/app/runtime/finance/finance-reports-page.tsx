@@ -364,11 +364,9 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   };
 
   const handleDebtPartyChange = (nextKey: string) => {
-    const prevKind = debtPartyKey.split(':')[0] || '', nextKind = nextKey.split(':')[0] || '';
+    const nextKind = nextKey.split(':')[0] || '';
     setDebtPartyKey(nextKey);
-    if (!nextKind || nextKey === debtPartyKey || (prevKind && nextKind === prevKind) || (!prevKind && debtCopiedFrom)) return;
-    if (nextKind === 'SUPPLIER' && isReceivableAdjustDir(debtDirection)) setDebtDirection('PAYABLE_UP');
-    else if (nextKind === 'CUSTOMER' && !isReceivableAdjustDir(debtDirection)) setDebtDirection('RECEIVABLE_UP');
+    if (!debtPartyKey && !debtEditing && !debtCopiedFrom && nextKind) setDebtDirection(nextKind === 'SUPPLIER' ? 'PAYABLE_UP' : 'RECEIVABLE_UP');
   };
 
   const closeDebtDrawer = () => { ++debtOpenReqSeqRef.current; setConfirmVoidDebt(null); setDebtViewOnly(false); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtDrawerOpen(false); };
@@ -785,7 +783,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
             <div className="fin-field">
               <div className="fin-field-head"><label>调整类型<span className="fin-req">*</span></label></div>
               {debtPartyObj ? (
-                <FinancePillTabs size="block" ariaLabel="调整类型" disabled={debtLocked || debtViewOnly} value={debtDirection} onChange={setDebtDirection} items={isReceivableAdjustDir(debtDirection) ? [{ value: 'RECEIVABLE_UP', label: '应收增加', tone: 'primary' }, { value: 'RECEIVABLE_DOWN', label: '应收减少', tone: 'danger' }] : [{ value: 'PAYABLE_UP', label: '应付增加', tone: 'danger' }, { value: 'PAYABLE_DOWN', label: '应付减少', tone: 'primary' }]} />
+                <FinancePillTabs size="block" ariaLabel="调整类型" disabled={debtLocked || debtViewOnly} value={debtDirection} onChange={setDebtDirection} items={debtPartyObj.kind === 'CUSTOMER' && isReceivableAdjustDir(debtDirection) ? [{ value: 'RECEIVABLE_UP', label: '应收增加', tone: 'primary' }, { value: 'RECEIVABLE_DOWN', label: '应收减少', tone: 'danger' }] : debtPartyObj.kind === 'SUPPLIER' && !isReceivableAdjustDir(debtDirection) ? [{ value: 'PAYABLE_UP', label: '应付增加', tone: 'danger' }, { value: 'PAYABLE_DOWN', label: '应付减少', tone: 'primary' }] : [{ value: 'RECEIVABLE_UP', label: '应收增加', tone: 'primary' }, { value: 'RECEIVABLE_DOWN', label: '应收减少', tone: 'danger' }, { value: 'PAYABLE_UP', label: '应付增加', tone: 'danger' }, { value: 'PAYABLE_DOWN', label: '应付减少', tone: 'primary' }]} />
               ) : (
                 <div className="fin-readonly-bar">请先选择往来单位，系统将自动匹配「应收增加 / 减少」或「应付增加 / 减少」</div>
               )}
