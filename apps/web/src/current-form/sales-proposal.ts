@@ -682,6 +682,43 @@ export class SalesProposalSession {
     }
     return { ok, completed: !!(color && fit && size) };
   }
+  selectMultipleSizes(ids: readonly string[]): { readonly ok: boolean; readonly count: number; readonly firstKey: string | null } {
+    const uniqueIds = [...new Set(ids)], fail = { ok: false, count: 0, firstKey: null } as const;
+    if (!uniqueIds.length) return fail;
+    if (uniqueIds.length === 1) { const ok = this.selectSpec('size', uniqueIds[0]!); return { ok, count: ok ? 1 : 0, firstKey: null }; }
+    const picker = this.#state.picker, target = this.#entryTarget, draft = this.#state.draft, entry = target ? this.#entry(target.direction, target.key) : null;
+    if (this.#state.disposed || this.#state.lineEdit || picker?.kind !== 'sku' || picker.phase !== 'ready' || !target || !entry?.product || picker.product?.id !== entry.product.id) return fail;
+    if (!entry.color || !entry.fit) { this.#publish({ notice: '请先选择颜色和版型，再选择尺码。' }); return fail; }
+    const otherPending = Object.values(this.#state.entries).flat().filter(item => item.key !== entry.key && (item.product || item.query.trim())).length;
+    if (draft.lines.length + otherPending + uniqueIds.length > 200) { this.#publish({ notice: '单据明细最多 200 行，请减少所选尺码数量。' }); return fail; }
+    if (!/^-?[1-9]\d{0,18}$/.test(entry.quantity) || (draft.businessType !== 'SALE' && entry.quantity.startsWith('-') !== (target.direction === 'IN'))) { this.#publish({ notice: '请先填写有效的非零数量，再批量选择尺码。' }); return fail; }
+    try { quantity(entry.quantity); } catch { this.#publish({ notice: '数量超出可用范围，输入已保留。' }); return fail; }
+    const rows = picker.specSkus ?? picker.result!.items as readonly CurrentFormSku[], resolved: { readonly identity: Pick<Extract<SalesProposalLine, { sku: CurrentFormSku }>, 'sku'> | Pick<Extract<SalesProposalLine, { sku: null }>, 'sku' | 'specification'>; readonly sku: CurrentFormSku | null; readonly size: SalesSpecChoice; readonly sizeGroup: SalesSpecChoice | null }[] = [];
+    for (const id of uniqueIds) {
+      const legacy = rows.find(row => row.id === id || row.sizeId === id), sizeId = legacy?.sizeId ?? id, group = this.#state.sizeGroups.groups.find(g => g.sizes.some(size => size.id === sizeId)), chosen = group?.sizes.find(s => s.id === sizeId) ?? (!this.#reader.readSizeGroups && legacy ? { id: legacy.sizeId, name: legacy.sizeName } : null);
+      if (!chosen) return fail;
+      const sku = rows.find(row => row.productId === entry.product!.id && row.colorId === entry.color!.id && row.fitId === entry.fit!.id && row.sizeId === chosen.id) ?? null, sizeChoice = { id: chosen.id, name: chosen.name }, sizeGroup = group ? { id: group.id, name: group.name } : null, identity = this.#localLineIdentity({ product: entry.product, sku, color: entry.color, fit: entry.fit, size: sizeChoice, sizeGroup });
+      if (!identity) return fail;
+      resolved.push({ identity, sku, size: sizeChoice, sizeGroup });
+    }
+    this.closePicker();
+    if (otherPending > 0) {
+      const expanded = resolved.map((item, idx) => ({ ...entry, key: idx === 0 ? entry.key : `entry-${target.direction}-${++this.#nextEntry}`, sku: item.sku, size: item.size, sizeGroup: item.sizeGroup, skuPage: picker.page }));
+      if (this.#manualPriceEntryProducts.has(entry.key)) { const manualProd = this.#manualPriceEntryProducts.get(entry.key) ?? null; expanded.slice(1).forEach(r => this.#manualPriceEntryProducts.set(r.key, manualProd)); }
+      const nextList = this.#state.entries[target.direction].flatMap(row => row.key === entry.key ? expanded : [row]);
+      if (!nextList.some(row => !row.product && !row.query.trim())) nextList.push(emptyEntry(target.direction, `entry-${target.direction}-${++this.#nextEntry}`));
+      const entries = { ...this.#state.entries, [target.direction]: nextList }, ordered = Object.values(entries).flat().filter(row => row.product || row.query.trim()).sort((a, b) => (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER)), rank = new Map(ordered.map((row, idx) => [row.key, idx + 1]));
+      this.#nextEntryOrder = Math.max(this.#nextEntryOrder, ordered.length);
+      const reordered = { IN: entries.IN.map(row => rank.has(row.key) ? { ...row, order: rank.get(row.key)! } : row), OUT: entries.OUT.map(row => rank.has(row.key) ? { ...row, order: rank.get(row.key)! } : row) };
+      this.#revision++; this.#publish({ draft: this.#syncAutoSettlements(this.#state.draft, reordered, this.#state.lineEdit), entries: reordered, dirty: true, errors: [], notice: null });
+      return { ok: true, count: expanded.length, firstKey: expanded[0]!.key };
+    }
+    const newLines: SalesProposalLine[] = resolved.map(item => ({ key: `local-line-${++this.#nextLine}`, ...item.identity, product: entry.product!, quantity: entry.quantity, dealPrice: entry.dealPrice, pricingRule: entry.pricingRule, discount: entry.discount, isGift: entry.isGift, zeroConfirmed: entry.zeroConfirmed }));
+    this.#manualPriceEntryProducts.delete(entry.key);
+    const nextRows = this.#state.entries[target.direction].filter(row => row !== entry); if (!nextRows.some(row => !row.product && !row.query.trim())) nextRows.push(emptyEntry(target.direction, `entry-${target.direction}-${++this.#nextEntry}`));
+    const nextEntries = { ...this.#state.entries, [target.direction]: nextRows }; this.#revision++; this.#publish({ draft: this.#syncAutoSettlements({ ...draft, lines: [...draft.lines, ...newLines] }, nextEntries, this.#state.lineEdit), entries: nextEntries, dirty: true, errors: [], notice: null });
+    return { ok: true, count: newLines.length, firstKey: newLines[0]!.key };
+  }
   async selectProductWithAutoSpecs(id: string): Promise<{ readonly ok: boolean; readonly completed: boolean }> {
     const target = this.#entryTarget, edit = this.#state.lineEdit;
     const ok = await this.select(id);

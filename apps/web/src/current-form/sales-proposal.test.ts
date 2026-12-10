@@ -1435,3 +1435,38 @@ test('SALESPERSON requires nonzero settlement for nonzero SALE and allows negati
         context.clear();
     }
 });
+test('selectMultipleSizes creates multiple lines in one shot and resets entry row', async () => {
+    const sizeM = entityId('size', uuid(71)), sizeL = entityId('size', uuid(72)), sizeXL = entityId('size', uuid(73));
+    const skuM: CurrentFormSku = { ...sku, id: entityId('sku', uuid(81)), sizeId: sizeM, sizeName: '170/M' };
+    const skuL: CurrentFormSku = { ...sku, id: entityId('sku', uuid(82)), sizeId: sizeL, sizeName: '175/L' };
+    const { session, context } = setup({
+        async readProductSkus() { return page([skuM, skuL]); },
+        async readSizeGroups() {
+            return { page: 1, pageSize: 20, total: 1, items: [{ id: entityId('sizeGroup', uuid(8)), name: '常规码', enabled: true, version: 1 as never, createdAt: null, updatedAt: null, sizes: [{ id: sizeM, name: '170/M', displayOrder: 1, enabled: true }, { id: sizeL, name: '175/L', displayOrder: 2, enabled: true }, { id: sizeXL, name: '180/XL', displayOrder: 3, enabled: true }] }] };
+        },
+    });
+    try {
+        await session.openPicker('hall');
+        await session.select(hall.id);
+        const key = session.getSnapshot().entries.OUT[0]!.key;
+        await session.openEntryPicker('OUT', 'product', key);
+        await session.select(product.id);
+        await session.openEntryPicker('OUT', 'sku', key);
+        assert.equal(session.selectSpec('color', sku.colorId), true);
+        await session.openEntryPicker('OUT', 'sku', key);
+        assert.equal(session.selectSpec('fit', sku.fitId), true);
+        session.updateEntry('OUT', { quantity: '2', dealPrice: '199.00' }, key);
+        await session.openEntryPicker('OUT', 'sku', key);
+        const result = session.selectMultipleSizes([sizeM, sizeL, sizeXL]);
+        assert.equal(result.ok, true);
+        assert.equal(result.count, 3);
+        assert.ok(result.firstKey);
+        const lines = session.getSnapshot().draft.lines;
+        assert.equal(lines.length, 3);
+        assert.deepEqual(lines.map(row => row.sku ? row.sku.sizeName : row.specification.size.name), ['170/M', '175/L', '180/XL']);
+        assert.deepEqual(lines.map(row => [row.quantity, row.dealPrice]), [['2', '199.00'], ['2', '199.00'], ['2', '199.00']]);
+        assert.equal(session.getSnapshot().entries.OUT[0]?.product, null);
+    } finally {
+        context.clear();
+    }
+});
