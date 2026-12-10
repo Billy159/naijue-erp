@@ -35,4 +35,7 @@ export async function createTransferYintaiWorkbook(details: readonly TransferDet
   const rows = buildTransferYintaiRows(details, new Map(entries)), build = createWorkbook ?? (async (r, sig) => (await import('../components/document-output.tsx')).createWorkbookRowsAsync(r, { signal: sig }));
   return { filename: transferYintaiFilename(details), bytes: await build(rows, signal), dataRowCount: Math.max(0, rows.length - 1) };
 }
+export function assertTransferDetailsUnchanged(expected: readonly { readonly documentId: string; readonly version: number; readonly number: string }[], details: readonly TransferDetailDto[]): void {
+  for (let i = 0; i < expected.length; i++) { const e = expected[i]!, h = details[i]?.document.header; if (!h || h.status === 'VOID' || h.version !== e.version) throw new Error(`单据 ${e.number} 状态或内容已更新，已自动刷新列表，请核对后重新选择导出。`); }
+}
 export function triggerXlsxDownload(bytes: Uint8Array<ArrayBuffer>, filename: string): void { let url: string | null = null; try { url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); const link = document.createElement('a'); link.href = url; link.download = filename; link.hidden = true; document.body.append(link); try { link.click(); } finally { link.remove(); } const done = url; setTimeout(() => URL.revokeObjectURL(done), 1000); url = null; } finally { if (url) URL.revokeObjectURL(url); } }

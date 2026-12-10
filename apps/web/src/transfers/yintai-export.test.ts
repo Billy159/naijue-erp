@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { entityId, businessDate, version } from '../../../../packages/domain/src/values.ts';
 import { yintaiInventoryHeader } from '../inventory/yintai-workbook.ts';
-import { buildTransferYintaiRows, createTransferYintaiWorkbook, transferYintaiFilename, type YintaiProductMetadata } from './yintai-export.ts';
+import { assertTransferDetailsUnchanged, buildTransferYintaiRows, createTransferYintaiWorkbook, transferYintaiFilename, type YintaiProductMetadata } from './yintai-export.ts';
 import type { TransferDetailDto } from './contracts.ts';
 import { ReadScope } from '../loading/read-scope.ts';
 import type { ProductFullPageReadOnlyReader } from '../products/product-page-contracts.ts';
@@ -149,4 +149,12 @@ test('buildTransferYintaiRows keeps barcode-less SKUs with different fits separa
     ['', 'C26112', '免烫商务长袖衬衫', 'NJ-C26112', '长袖衬衫', '529.00', '白色', '40', '2', ''],
     ['', 'C26112', '免烫商务长袖衬衫', 'NJ-C26112', '长袖衬衫', '529.00', '白色', '40', '3', ''],
   ]);
+});
+
+test('assertTransferDetailsUnchanged rejects voided or version-changed transfer details', () => {
+  const ok = sampleTransfer(tr1Id, 'AL-2026-12-0132', []);
+  assert.doesNotThrow(() => assertTransferDetailsUnchanged([{ documentId: tr1Id, version: 2, number: 'AL-2026-12-0132' }], [ok]));
+  assert.throws(() => assertTransferDetailsUnchanged([{ documentId: tr1Id, version: 1, number: 'AL-2026-12-0132' }], [ok]), /状态或内容已更新/);
+  const voided: TransferDetailDto = { ...ok, document: { ...ok.document, header: { ...ok.document.header, status: 'VOID' } } };
+  assert.throws(() => assertTransferDetailsUnchanged([{ documentId: tr1Id, version: 2, number: 'AL-2026-12-0132' }], [voided]), /状态或内容已更新/);
 });
