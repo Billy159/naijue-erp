@@ -89,6 +89,7 @@ test("finance UI guards: unified controls, retry lock hygiene, role-gated purcha
   assert.ok(reportSrc.includes("void latestLoadRef.current(); if (rcTab === 'debts') void latestLoadDebtListRef.current(); if (selectedPartyRef.current) void latestLoadStatementRef.current("), "Abandoning uncertain debt write must refresh summary, debt list, and active statement to prevent duplicate entry");
   assert.ok(reportSrc.includes("reqSeq !== debtOpenReqSeqRef.current || debtWriteLockRef.current") && reportSrc.includes("const target = confirmVoidDebt;") && reportSrc.includes('value={debtPartyKey} onChange={setDebtPartyKey}'), "Debt edit/void must snapshot void target with seq guard and party selection must never overwrite chosen debtSign");
   assert.ok(reportSrc.includes("隐藏已结清") && !reportSrc.includes("未录支出") && !reportSrc.includes("总部公摊"), "Reports must use 隐藏已结清, drop 未录支出, and rename 总部公摊 -> 总部公共");
+  assert.ok(reportSrc.includes('className="fin-kpi-strip cols-5"') && reportSrc.includes('className="fin-kpi-strip"') && cssSrc.includes('.fin-kpi-strip { flex: none;'), "Profit report (5 cards) and Fund Accounts (4 cards) must keep top KPI summary strips above scrollable tables");
 
   for (const [label, src] of [["finance-document-page.tsx", docSrc], ["finance-reports-page.tsx", reportSrc], ["finance-pickers.tsx", pickerSrc], ["finance-service.ts", serviceSrc]] as const) {
     assert.ok(!src.includes("折让"), `${label} must use 抹零 only (never 折让)`);
