@@ -117,9 +117,10 @@ export function lookupExcelStandardSize(sizeGroupName: string, fitName: string, 
   return null;
 }
 
-export type StandardSizePresetId = 'MEN_TOP_STD' | 'MEN_SUIT_42' | 'MEN_PANTS_EURO' | 'MEN_PANTS_INCH' | 'MEN_SHIRT' | 'WOMEN_TOP' | 'WOMEN_PANTS';
+export type StandardSizePresetId = 'MEN_TOP_STD' | 'MEN_TOP_ALPHA' | 'MEN_KNIT_CHEST' | 'MEN_SUIT_42' | 'MEN_PANTS_EURO' | 'MEN_PANTS_INCH' | 'MEN_SHIRT' | 'WOMEN_TOP' | 'WOMEN_PANTS';
 export const STANDARD_SIZE_PRESETS: readonly { readonly id: StandardSizePresetId; readonly label: string }[] = [
-  { id: 'MEN_TOP_STD', label: '男上装/西服标准 (44~62)' }, { id: 'MEN_SUIT_42', label: '男西服老组 (42~60)' },
+  { id: 'MEN_TOP_STD', label: '男上装/西服标准 (44~62)' }, { id: 'MEN_TOP_ALPHA', label: '男上装 · 字母码 (XS~6XL)' },
+  { id: 'MEN_KNIT_CHEST', label: '男毛衫 · 胸围号 (100~145)' }, { id: 'MEN_SUIT_42', label: '男西服老组 (42~60)' },
   { id: 'MEN_PANTS_EURO', label: '男西裤 · 欧码 (42~60)' }, { id: 'MEN_PANTS_INCH', label: '男西裤 · 英寸码 (29~40)' },
   { id: 'MEN_SHIRT', label: '男衬衫 · 领围 (37~46)' }, { id: 'WOMEN_TOP', label: '女上装 (150/XS~195/6XL)' }, { id: 'WOMEN_PANTS', label: '女裤装 (150/XS~195/6XL)' },
 ];
@@ -158,6 +159,7 @@ export function lookupStandardPresetSize(presetId: StandardSizePresetId, fitName
   }
   const idx = MEN_TOP_HEIGHTS.findIndex(([h, a, eu]) => (!tok.height || h === tok.height) && (!tok.alpha || a === tok.alpha) && (!tok.num || (presetId === 'MEN_SUIT_42' ? String(Number(eu) - 2) : eu) === tok.num));
   if (idx < 0) return null;
-  const [h, , eu, chestA] = MEN_TOP_HEIGHTS[idx]!, offset = grade === 'D' ? 12 : grade === 'C' ? 8 : grade === 'B' ? 4 : 0;
-  return { offlineModel: `${h}/${chestA + offset}${grade}`, offlineSpec: presetId === 'MEN_SUIT_42' ? String(Number(eu) - 2) : eu };
+  const [h, a, eu, chestA] = MEN_TOP_HEIGHTS[idx]!, offset = grade === 'D' ? 12 : grade === 'C' ? 8 : grade === 'B' ? 4 : 0;
+  const offlineSpec = presetId === 'MEN_TOP_ALPHA' ? a : presetId === 'MEN_KNIT_CHEST' ? String(100 + idx * 5) : presetId === 'MEN_SUIT_42' ? String(Number(eu) - 2) : eu;
+  return { offlineModel: `${h}/${chestA + offset}${grade}`, offlineSpec };
 }

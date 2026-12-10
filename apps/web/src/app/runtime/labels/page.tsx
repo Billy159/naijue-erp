@@ -11,7 +11,7 @@ import { lookupExcelStandardSize, lookupStandardPresetSize, STANDARD_SIZE_PRESET
 import { ensureLabelPrintingStyles } from './styles.ts';
 
 type PageView = 'print' | 'detail' | 'defaults';
-const CARE_WIDTH_OPTIONS = ['6.5cm', '5.5cm', '3.5cm', '3.0cm'] as const;
+const CARE_WIDTH_OPTIONS = ['7.0cm', '6.5cm', '6.0cm', '5.5cm', '3.5cm', '3.0cm'] as const;
 const MAX_PRINT_BATCH_SKUS = 2000;
 
 export interface LabelPrintingPageProps {
