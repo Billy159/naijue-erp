@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { parseInventoryCandidateQuery } from "../packages/application/src/inventory-query-validation.ts";
 import { parsePurchaseListQuery, parsePurchaseTotalsQuery } from "../packages/application/src/purchase-service.ts";
 import { parseTransferListQuery } from "../packages/application/src/transfer-query-validation.ts";
 import { parseSalesListQuery } from "../packages/application/src/sales-query-validation.ts";
@@ -53,4 +54,10 @@ test("stocktake navigation and route access are hidden for all roles", () => {
 
   const host = readFileSync(new URL("../apps/web/src/app/runtime/common/runtime-host.tsx", import.meta.url), "utf8");
   assert.match(host, /if\s*\(base === 'stocktake' \|\| base\.startsWith\('stocktake\/'\)\)\s*return false;/);
+});
+
+test("inventory product candidate query accepts includeDisabled for product kind only", () => {
+  const allowed = parseInventoryCandidateQuery({ kind: "product", search: "026", page: 1, pageSize: 20, selectedIds: [], categoryIds: [], includeDisabled: true });
+  assert.equal(allowed.includeDisabled, true);
+  assert.throws(() => parseInventoryCandidateQuery({ kind: "warehouse", search: "", page: 1, pageSize: 20, selectedIds: [], categoryIds: [], includeDisabled: true }));
 });

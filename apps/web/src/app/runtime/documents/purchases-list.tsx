@@ -406,6 +406,7 @@ export function PurchasesList(p: {
               <span title="商品款号/名称/系统货号">商品款号/名称/系统货号</span>
               <CandidateSelect
                 kind="product"
+                includeDisabled
                 popupPosition="br"
                 selectId="purchase-product-select"
                 intentRevision={resetEpoch}

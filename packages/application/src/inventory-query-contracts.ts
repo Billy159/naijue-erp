@@ -108,6 +108,7 @@ export interface InventoryCandidateQuery {
   readonly kind: InventoryCandidateKind; readonly search: string;
   readonly page: number; readonly pageSize: 20;
   readonly selectedIds: readonly string[]; readonly categoryIds: readonly EntityId<"category">[];
+  readonly includeDisabled?: boolean;
 }
 export type InventoryReadIntent =
   | { readonly kind: "inventory"; readonly parameters: InventoryQuery }

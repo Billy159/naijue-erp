@@ -24,6 +24,7 @@ export interface CandidateParameters {
   readonly pageSize: 20;
   readonly selectedIds: readonly string[];
   readonly categoryIds: readonly string[];
+  readonly includeDisabled?: boolean;
 }
 export interface Candidate extends Selection {
   readonly code?: string;
