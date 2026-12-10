@@ -8,8 +8,8 @@ import { FinanceAmountInput, FinanceDateInput, FinanceDrawer, FinancePillTabs, F
 
 type CreateWorkbookFn = (rows: readonly (readonly string[])[], title: string, signal?: AbortSignal) => Promise<Uint8Array<ArrayBuffer>>;
 type BookkeepingDocKind = 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME' | 'ACCOUNT_TRANSFER';
-interface LineDraft { readonly key: string; readonly categoryId: string; readonly amount: string; readonly purpose: string; }
-interface SettlementDraft { readonly key: string; readonly paymentAccountId: string; readonly paymentMethodId?: string | null | undefined; readonly amount: string; }
+interface LineDraft { readonly key: string; readonly categoryId: string; readonly amount: string; readonly purpose: string; readonly clearedDisabledRef?: boolean; }
+interface SettlementDraft { readonly key: string; readonly paymentAccountId: string; readonly paymentMethodId?: string | null | undefined; readonly amount: string; readonly clearedDisabledRef?: boolean; }
 interface EditorState {
   readonly id: string | null; readonly version: number | null; readonly status: 'DRAFT' | 'APPROVED' | 'VOID' | null;
   readonly mode: 'CREATE' | 'VIEW' | 'EDIT'; readonly copiedFromNumber: string | null; readonly copyWarning: string | null; readonly copySeq: number;
@@ -96,7 +96,7 @@ function copyEditorAsNew(source: EditorState, refs: FinanceReferencesResult | nu
   const catKind: 'EXPENSE' | 'INCOME' = source.docKind === 'EXPENSE' ? 'EXPENSE' : 'INCOME';
   const lines: LineDraft[] = (source.docKind === 'EXPENSE' || source.docKind === 'OTHER_INCOME')
     ? (source.lines.length > 0 ? source.lines : [{ key: nextKey(), categoryId: '', amount: '', purpose: '' }]).map(l => {
-      if (l.categoryId && !hasCat(l.categoryId, catKind)) { warnings.push(catKind === 'EXPENSE' ? '费用项目已停用' : '收入项目已停用'); return { key: nextKey(), categoryId: '', amount: '', purpose: l.purpose }; }
+      if (l.categoryId && !hasCat(l.categoryId, catKind)) { warnings.push(catKind === 'EXPENSE' ? '费用项目已停用' : '收入项目已停用'); return { key: nextKey(), categoryId: '', amount: '', purpose: l.purpose, clearedDisabledRef: true }; }
       return { key: nextKey(), categoryId: l.categoryId, amount: '', purpose: l.purpose };
     })
     : [];
@@ -105,7 +105,7 @@ function copyEditorAsNew(source: EditorState, refs: FinanceReferencesResult | nu
     : (source.unpaidCredit || source.settlements.length === 0)
       ? [{ key: nextKey(), paymentAccountId: firstAcc?.id ?? '', paymentMethodId: null, amount: '' }]
       : source.settlements.map(s => {
-        if (s.paymentAccountId && !hasAcc(s.paymentAccountId)) { warnings.push('资金账户已停用'); return { key: nextKey(), paymentAccountId: '', paymentMethodId: null, amount: '' }; }
+        if (s.paymentAccountId && !hasAcc(s.paymentAccountId)) { warnings.push('资金账户已停用'); return { key: nextKey(), paymentAccountId: '', paymentMethodId: null, amount: '', clearedDisabledRef: true }; }
         return { key: nextKey(), paymentAccountId: s.paymentAccountId, paymentMethodId: null, amount: '' };
       });
   let fromAccountId = '';
@@ -309,8 +309,8 @@ export function FinanceBookkeepingPage(props: {
       if (isLineDoc) {
         for (let i = 0; i < editor.lines.length; i++) {
           const l = editor.lines[i]!;
-          if (!l.amount.trim() && !l.categoryId && !l.purpose.trim() && editor.lines.length > 1) continue;
-          if (!l.categoryId) { setDrawerErr(`第 ${i + 1} 行明细尚未选择项目`); return; }
+          if (!l.amount.trim() && !l.categoryId && !l.purpose.trim() && !l.clearedDisabledRef && editor.lines.length > 1) continue;
+          if (!l.categoryId) { setDrawerErr(l.clearedDisabledRef ? `第 ${i + 1} 行原项目已停用，请重新选择或删除该行` : `第 ${i + 1} 行明细尚未选择项目`); return; }
           const minor = parseExactMoneyMinor(l.amount);
           if (minor === null) { setDrawerErr(`第 ${i + 1} 行明细金额格式无效（最多保留两位小数）`); return; }
           if (minor === 0n) { setDrawerErr(`第 ${i + 1} 行明细请填写非零金额`); return; }
@@ -324,8 +324,8 @@ export function FinanceBookkeepingPage(props: {
         const lineSumMinor = parsedLines.reduce((acc, item) => acc + item.minor, 0n);
         for (let i = 0; i < editor.settlements.length; i++) {
           const s = editor.settlements[i]!;
-          if (!s.amount.trim() && !s.paymentAccountId && editor.settlements.length > 1) continue;
-          if (!s.paymentAccountId) { setDrawerErr(`第 ${i + 1} 行资金账户尚未选择`); return; }
+          if (!s.amount.trim() && !s.paymentAccountId && !s.clearedDisabledRef && editor.settlements.length > 1) continue;
+          if (!s.paymentAccountId) { setDrawerErr(s.clearedDisabledRef ? `第 ${i + 1} 行原资金账户已停用，请重新选择或删除该行` : `第 ${i + 1} 行资金账户尚未选择`); return; }
           const rawAmt = isLineDoc && editor.settlements.length === 1 && !editor.splitMode && !editor.isPartialCredit && !editor.unpaidCredit && !s.amount.trim() ? formatMinorDecimal(lineSumMinor) : s.amount;
           const minor = parseExactMoneyMinor(rawAmt);
           if (minor === null) { setDrawerErr(`第 ${i + 1} 行资金账户金额格式无效（最多保留两位小数）`); return; }
