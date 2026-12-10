@@ -60,8 +60,17 @@ test('lookupExcelStandardSize maps men pants numeric and women top/bottom scopes
   assert.deepEqual(lookupExcelStandardSize('男装尺码', 'A版', 'BOTTOM', '175/L'), { offlineModel: '175/82A', offlineSpec: '48' });
 });
 
-test('lookupStandardPresetSize covers all 7 company presets accurately', () => {
+test('lookupStandardPresetSize covers all 9 company presets accurately', () => {
   assert.deepEqual(lookupStandardPresetSize('MEN_TOP_STD', 'A版', '175/L'), { offlineModel: '175/92A', offlineSpec: '50' });
+  assert.deepEqual(lookupStandardPresetSize('MEN_TOP_ALPHA', 'A版', '170/M'), { offlineModel: '170/88A', offlineSpec: 'M' });
+  assert.deepEqual(lookupStandardPresetSize('MEN_TOP_ALPHA', 'B版', '175/L'), { offlineModel: '175/96B', offlineSpec: 'L' });
+  assert.deepEqual(lookupStandardPresetSize('MEN_KNIT_CHEST', 'A版', '170/M'), { offlineModel: '170/88A', offlineSpec: '110' });
+  assert.deepEqual(lookupStandardPresetSize('MEN_KNIT_CHEST', 'A版', '175/L'), { offlineModel: '175/92A', offlineSpec: '115' });
+  assert.deepEqual(lookupStandardPresetSize('MEN_KNIT_CHEST', 'A版', '115'), { offlineModel: '175/92A', offlineSpec: '115' });
+  assert.deepEqual(lookupStandardPresetSize('MEN_KNIT_CHEST', 'A版', '175/115'), { offlineModel: '175/92A', offlineSpec: '115' });
+  assert.equal(lookupStandardPresetSize('MEN_KNIT_CHEST', 'A版', '175/110'), null);
+  assert.equal(lookupStandardPresetSize('MEN_TOP_STD', 'A版', '115'), null);
+  assert.deepEqual(lookupStandardPresetSize('MEN_KNIT_CHEST', 'B版', '190/3XL'), { offlineModel: '190/108B', offlineSpec: '130' });
   assert.deepEqual(lookupStandardPresetSize('MEN_SUIT_42', 'A版', '175/L'), { offlineModel: '175/92A', offlineSpec: '48' });
   assert.deepEqual(lookupStandardPresetSize('MEN_SUIT_42', 'B版', '48'), { offlineModel: '175/96B', offlineSpec: '48' });
   assert.deepEqual(lookupStandardPresetSize('MEN_PANTS_EURO', 'A版', '175/L'), { offlineModel: '175/82A', offlineSpec: '48' });
