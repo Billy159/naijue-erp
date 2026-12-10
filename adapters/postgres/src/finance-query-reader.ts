@@ -14,6 +14,7 @@ import {
 } from "../../../packages/domain/src/finance.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type {
+  FinanceActorIdentity,
   FinanceCategoryListQuery,
   FinanceCategoryRecord,
   FinanceDocumentDetail,
@@ -110,7 +111,11 @@ function mapDrillItem(r: Record<string, unknown>, docKind: "EXPENSE" | "OTHER_IN
 }
 
 /** Shared SQL CTE for posted party balance movements (>0 party owes company, <0 company owes party). */
-const PARTY_MOVEMENTS_CTE = `
+function partyMovementsCte(canViewPurchase: boolean): string {
+  const purchaseNoteSql = canViewPurchase
+    ? `COALESCE(NULLIF(BTRIM(ph.note), ''), NULLIF(BTRIM(ph.bridge_note), ''))`
+    : `NULLIF(BTRIM(ph.bridge_note), '')`;
+  return `
   party_movements AS (
     SELECT op.party_kind, op.party_id, op.opening_date AS business_date, 'OPENING'::text AS source_kind,
       NULL::uuid AS document_id, false AS has_detail_page, '期初结转'::text AS number,
@@ -134,7 +139,7 @@ const PARTY_MOVEMENTS_CTE = `
       ph.id AS document_id, true AS has_detail_page, ph.number,
       CASE ph.business_type WHEN 'RETURN' THEN '采购退货' ELSE '采购进货' END || COALESCE(' · ' || w.name, '') AS summary,
       COALESCE(NULLIF(BTRIM(w.name), ''), '总仓') || CASE ph.business_type WHEN 'RETURN' THEN '（退货）' ELSE '' END AS scope_label,
-      COALESCE(NULLIF(BTRIM(ph.note), ''), NULLIF(BTRIM(ph.bridge_note), '')) AS doc_note,
+      ${purchaseNoteSql} AS doc_note,
       ABS(ph.total_amount)::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
       (CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END)::numeric(18,2) AS settled_amount,
       (-(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END))::numeric(18,2) AS net_delta, 1 AS sort_rank
@@ -195,9 +200,14 @@ const PARTY_MOVEMENTS_CTE = `
     WHERE d.status = 'APPROVED' AND d.party_id IS NOT NULL AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')
   )
 `;
+}
 
 /** Shared SQL CTE for posted fund account movements (signed delta). */
-const FUND_MOVEMENTS_CTE = `
+function fundMovementsCte(canViewPurchase: boolean): string {
+  const purchaseBridgeNoteSql = canViewPurchase
+    ? `COALESCE(NULLIF(BTRIM(b.note), ''), (SELECT NULLIF(BTRIM(ph.note), '') FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id AND ph.status = 'APPROVED' ORDER BY ph.created_at ASC NULLS LAST, ph.id ASC LIMIT 1))`
+    : `NULLIF(BTRIM(b.note), '')`;
+  return `
   fund_movements AS (
     SELECT f.payment_account_id AS account_id, f.opening_date AS business_date, 'OPENING'::text AS source_kind,
       NULL::uuid AS document_id, '期初结转'::text AS number, COALESCE(f.note, '期初资金余额') AS summary,
@@ -221,7 +231,7 @@ const FUND_MOVEMENTS_CTE = `
     SELECT b.payment_account_id AS account_id, b.business_date, 'PURCHASE'::text AS source_kind,
       b.id AS document_id, b.number, COALESCE(sup.name, '供应商') || ' · 采购现付' AS summary,
       COALESCE(sup.name, '供应商') AS scope_label,
-      COALESCE(NULLIF(BTRIM(b.note), ''), (SELECT NULLIF(BTRIM(ph.note), '') FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id AND ph.status = 'APPROVED' ORDER BY ph.created_at ASC NULLS LAST, ph.id ASC LIMIT 1)) AS doc_note,
+      ${purchaseBridgeNoteSql} AS doc_note,
       (-b.cash_paid_amount)::numeric(18,2) AS delta, 2 AS sort_rank, '2:' || b.id::text AS tie_key
     FROM naijue_erp.finance_purchase_ap_bridge b
     LEFT JOIN naijue_erp.supplier sup ON sup.id = b.supplier_id
@@ -264,6 +274,7 @@ const FUND_MOVEMENTS_CTE = `
     WHERE d.status = 'APPROVED' AND d.doc_kind = 'ACCOUNT_TRANSFER'
   )
 `;
+}
 
 export class PostgresFinanceQueryReader implements FinanceQueryReader {
   private readonly pool: PgPool;
@@ -271,14 +282,14 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
     this.pool = pool;
   }
 
-  private snapshot<T>(actor: ActorContext, signal: AbortSignal, work: (query: PgQuery) => Promise<T>): Promise<T> {
+  private snapshot<T>(actor: ActorContext, signal: AbortSignal, work: (query: PgQuery, identity: FinanceActorIdentity) => Promise<T>): Promise<T> {
     return runRepeatableReadSnapshot(this.pool, {
       assertActive: () => assertActive(signal),
       label: "Finance read",
       checkAfterQuery: true,
     }, async query => {
-      await assertFinanceActor(query, actor, false);
-      return work(query);
+      const identity = await assertFinanceActor(query, actor, false);
+      return work(query, identity);
     });
   }
 
@@ -287,7 +298,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
       const methodsRes = await query(`SELECT id, name, enabled FROM naijue_erp.payment_method ORDER BY enabled DESC, name COLLATE "C"`);
       const accountsRes = await query(`
-          WITH ${FUND_MOVEMENTS_CTE},
+          WITH ${fundMovementsCte(false)},
           bal AS (SELECT account_id, COALESCE(SUM(delta), 0)::numeric AS bal FROM fund_movements GROUP BY account_id)
           SELECT pa.id, pa.name, pa.enabled, pa.payment_method_id, pm.name AS payment_method_name,
                  COALESCE(bal.bal, 0)::text AS current_balance
@@ -620,7 +631,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const whereSql = conds.length > 0 ? `WHERE ${conds.join(" AND ")}` : "";
 
       const res = await query(`
-          WITH ${PARTY_MOVEMENTS_CTE},
+          WITH ${partyMovementsCte(false)},
           all_parties AS (
             SELECT 'SUPPLIER'::text AS party_kind, id AS party_id, code, name FROM naijue_erp.supplier
             UNION ALL
@@ -693,14 +704,14 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
   }
 
   async queryPartyStatement(actor: ActorContext, q: PartyStatementQuery, signal: AbortSignal): Promise<PartyStatementReport> {
-    return this.snapshot(actor, signal, async query => {
+    return this.snapshot(actor, signal, async (query, identity) => {
       const table = q.partyKind === "SUPPLIER" ? "supplier" : "customer";
       const partyRes = await query(`SELECT id, code, name FROM naijue_erp.${table} WHERE id = $1::uuid`, [q.partyId]);
       requireDomain(partyRes.rows.length === 1, "FINANCE_NOT_FOUND", "往来单位不存在");
       const party = partyRes.rows[0]!;
 
       const res = await query(`
-        WITH ${PARTY_MOVEMENTS_CTE}
+        WITH ${partyMovementsCte(Boolean(identity.canViewPurchase))}
         SELECT business_date, source_kind, document_id, has_detail_page, number, summary, scope_label, doc_note,
                amount::text, discount_amount::text, settled_amount::text, net_delta::text, sort_rank
         FROM party_movements
@@ -834,7 +845,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
   async queryFundAccountSummary(actor: ActorContext, q: FundAccountSummaryQuery, signal: AbortSignal): Promise<FundAccountSummaryReport> {
     return this.snapshot(actor, signal, async query => {
       const res = await query(`
-        WITH ${FUND_MOVEMENTS_CTE},
+        WITH ${fundMovementsCte(false)},
         first_tx AS (
           SELECT account_id, MIN(business_date) AS first_tx_date
           FROM fund_movements
@@ -909,13 +920,13 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
   }
 
   async queryFundAccountLedger(actor: ActorContext, q: FundAccountLedgerQuery, signal: AbortSignal): Promise<FundAccountLedgerReport> {
-    return this.snapshot(actor, signal, async query => {
+    return this.snapshot(actor, signal, async (query, identity) => {
       const accRes = await query(`SELECT id, name FROM naijue_erp.payment_account WHERE id = $1::uuid`, [q.accountId]);
       requireDomain(accRes.rows.length === 1, "FINANCE_NOT_FOUND", "资金账户不存在");
       const acc = accRes.rows[0]!;
 
       const res = await query(`
-        WITH ${FUND_MOVEMENTS_CTE},
+        WITH ${fundMovementsCte(Boolean(identity.canViewPurchase))},
         scoped AS (
           SELECT business_date, source_kind, document_id, number, summary, scope_label, doc_note, delta, sort_rank, tie_key
           FROM fund_movements
@@ -993,7 +1004,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         periodOutflow = toMinor(res.rows[0]!.period_outflow);
       } else {
         const opRes = await query(`
-          WITH ${FUND_MOVEMENTS_CTE},
+          WITH ${fundMovementsCte(false)},
           scoped AS (
             SELECT business_date, source_kind, delta FROM fund_movements WHERE account_id = $1::uuid
           ),

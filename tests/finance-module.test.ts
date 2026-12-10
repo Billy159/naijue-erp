@@ -513,6 +513,53 @@ test("finance query reader: fund account ledger clamps out-of-range page and ord
   assert.equal(ledger.entries[0]?.runningBalance, "170.00");
   assert.ok(capturedSql.includes("ORDER BY business_date ASC, sort_rank ASC, number ASC, tie_key ASC"), "fund ledger query must include tie_key in ORDER BY");
   assert.ok(capturedSql.includes("SUM(GREATEST(delta, 0))::numeric AS inflow"), "SALES_DAILY must preserve gross inflow separately from outflow");
+  assert.equal(capturedSql.includes("ph.note"), false, "pure FINANCE fund ledger query must never read purchase_header.note");
+});
+
+test("finance security: pure FINANCE cannot read purchase_header.note in party statement or fund ledger, while ADMIN/WAREHOUSE can", async () => {
+  const runForRole = async (role: string, roles?: readonly string[]) => {
+    const sqls: string[] = [];
+    const mockPool: PgPool = {
+      async query() { return { rows: [] }; },
+      async connect() {
+        return {
+          async query(sql: string) {
+            sqls.push(sql);
+            if (sql.includes("FROM naijue_erp.user_account")) {
+              return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "测试", role, roles: roles ?? [role], employment_status: "在职", hall_id: null, hall_enabled: null }] };
+            }
+            if (sql.includes("FROM naijue_erp.supplier WHERE id")) return { rows: [{ id: ID_PARTY, code: "S-1", name: "测试供应商" }] };
+            if (sql.includes("FROM naijue_erp.payment_account WHERE id")) return { rows: [{ id: ID_ACC_A, name: "30101工行" }] };
+            return { rows: [] };
+          },
+          release() {},
+        };
+      },
+    } as unknown as PgPool;
+    const reader = new PostgresFinanceQueryReader(mockPool);
+    await reader.queryPartyStatement({ accountId: ID_ACTOR, hallId: null }, { partyKind: "SUPPLIER", partyId: ID_PARTY, dateFrom: null, dateTo: null }, new AbortController().signal);
+    await reader.queryFundAccountLedger({ accountId: ID_ACTOR, hallId: null }, { accountId: ID_ACC_A, dateFrom: null, dateTo: null, collapseDailySales: true }, new AbortController().signal);
+    return {
+      stmtSql: sqls.find(s => s.includes("FROM party_movements")) ?? "",
+      ledgerSql: sqls.find(s => s.includes("FROM collapsed")) ?? "",
+    };
+  };
+
+  const fin = await runForRole("FINANCE", ["FINANCE"]);
+  assert.equal(fin.stmtSql.includes("ph.note"), false, "FINANCE party statement must never select purchase_header.note");
+  assert.equal(fin.ledgerSql.includes("ph.note"), false, "FINANCE fund ledger must never select purchase_header.note");
+
+  const finSales = await runForRole("FINANCE", ["FINANCE", "SALESPERSON"]);
+  assert.equal(finSales.stmtSql.includes("ph.note"), false, "FINANCE+SALESPERSON party statement must never select purchase_header.note");
+  assert.equal(finSales.ledgerSql.includes("ph.note"), false, "FINANCE+SALESPERSON fund ledger must never select purchase_header.note");
+
+  const admin = await runForRole("ADMIN", ["ADMIN"]);
+  assert.equal(admin.stmtSql.includes("ph.note"), true, "ADMIN party statement may read purchase_header.note");
+  assert.equal(admin.ledgerSql.includes("ph.note"), true, "ADMIN fund ledger may read purchase_header.note");
+
+  const finWh = await runForRole("FINANCE", ["FINANCE", "WAREHOUSE"]);
+  assert.equal(finWh.stmtSql.includes("ph.note"), true, "FINANCE+WAREHOUSE party statement may read purchase_header.note");
+  assert.equal(finWh.ledgerSql.includes("ph.note"), true, "FINANCE+WAREHOUSE fund ledger may read purchase_header.note");
 });
 
 test("finance accounting guard: sales_header.net_due stays natively signed without -ABS(net_due) coercion", () => {

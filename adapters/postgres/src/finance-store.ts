@@ -50,6 +50,7 @@ export async function assertFinanceActor(query: PgQuery, actor: ActorContext, lo
     staffId: String(row.staff_id),
     staffName: String(row.staff_name),
     role: hasStaffRole(subject, "ADMIN") ? "ADMIN" : "FINANCE",
+    canViewPurchase: hasAnyStaffRole(subject, "ADMIN", "WAREHOUSE"),
   });
 }
 

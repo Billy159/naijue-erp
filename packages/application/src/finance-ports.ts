@@ -18,6 +18,7 @@ export interface FinanceActorIdentity {
   readonly staffId: string;
   readonly staffName: string;
   readonly role: FinanceRole;
+  readonly canViewPurchase?: boolean;
 }
 
 export interface FinanceDocumentLineInput {
