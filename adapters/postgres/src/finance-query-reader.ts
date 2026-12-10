@@ -382,8 +382,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       if (q.scopeKind === "HQ") conds.push(`d.scope_kind IN ('HQ', 'WAREHOUSE')`);
       else if (q.scopeKind) conds.push(`d.scope_kind = ${add(q.scopeKind)}`);
       if (q.hallId) conds.push(`d.hall_id = ${add(q.hallId)}::uuid`);
-      if (q.adjustSign === "PAYABLE") conds.push(`d.adjust_direction IN ('PAYABLE_UP', 'RECEIVABLE_DOWN')`);
-      else if (q.adjustSign === "RECEIVABLE") conds.push(`d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN')`);
+      if (q.adjustSign === "PAYABLE") conds.push(`d.adjust_direction IN ('PAYABLE_UP', 'PAYABLE_DOWN')`);
+      else if (q.adjustSign === "RECEIVABLE") conds.push(`d.adjust_direction IN ('RECEIVABLE_UP', 'RECEIVABLE_DOWN')`);
       let accountParam: string | null = null;
       let methodParam: string | null = null;
       if (q.accountId) {
@@ -435,8 +435,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             COUNT(*) FILTER (WHERE d.status = 'DRAFT')::int AS draft_count,
             COALESCE(SUM(d.total_amount) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS total_amount,
             COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS settled_amount,
-            COALESCE(SUM(CASE WHEN d.doc_kind = 'PARTY_ADJUST' THEN d.total_amount ELSE (${settledExpr}) END) FILTER (WHERE d.status = 'APPROVED' AND (d.doc_kind IN ('EXPENSE', 'RECEIPT') OR (d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('PAYABLE_UP', 'RECEIVABLE_DOWN')))), 0)::text AS primary_amount,
-            COALESCE(SUM(CASE WHEN d.doc_kind = 'PARTY_ADJUST' THEN d.total_amount ELSE (${settledExpr}) END) FILTER (WHERE d.status = 'APPROVED' AND (d.doc_kind IN ('PAYMENT', 'OTHER_INCOME') OR (d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN')))), 0)::text AS secondary_amount,
+            COALESCE(SUM(CASE WHEN d.doc_kind = 'PARTY_ADJUST' THEN (CASE WHEN d.adjust_direction = 'RECEIVABLE_UP' THEN d.total_amount ELSE -d.total_amount END) ELSE (${settledExpr}) END) FILTER (WHERE d.status = 'APPROVED' AND (d.doc_kind IN ('EXPENSE', 'RECEIPT') OR (d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('RECEIVABLE_UP', 'RECEIVABLE_DOWN')))), 0)::text AS primary_amount,
+            COALESCE(SUM(CASE WHEN d.doc_kind = 'PARTY_ADJUST' THEN (CASE WHEN d.adjust_direction = 'PAYABLE_UP' THEN d.total_amount ELSE -d.total_amount END) ELSE (${settledExpr}) END) FILTER (WHERE d.status = 'APPROVED' AND (d.doc_kind IN ('PAYMENT', 'OTHER_INCOME') OR (d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('PAYABLE_UP', 'PAYABLE_DOWN')))), 0)::text AS secondary_amount,
             COALESCE(SUM(d.discount_amount) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS total_discount,
             md5(
               COALESCE(string_agg(
@@ -1121,71 +1121,14 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
   async queryProfitReport(actor: ActorContext, q: ProfitReportQuery, signal: AbortSignal): Promise<ProfitReport> {
     return this.snapshot(actor, signal, async query => {
       const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
-      const salesRes = await query(`
-          SELECT h.hall_id,
-                 COALESCE(SUM(h.net_due), 0)::text AS net_sales,
-                 COUNT(*)::int AS sales_count
-          FROM naijue_erp.sales_header h
-          WHERE h.status = 'APPROVED'
-            AND ($1::date IS NULL OR h.business_date >= $1::date)
-            AND ($2::date IS NULL OR h.business_date <= $2::date)
-          GROUP BY h.hall_id
-        `, [q.dateFrom, q.dateTo]);
-      const costRes = await query(`
-          SELECT h.hall_id,
-                 COALESCE(SUM(COALESCE(p.purchase_price, 0) * sl.quantity), 0)::numeric(18,2)::text AS ref_cost,
-                 COUNT(*)::int AS total_lines,
-                 COUNT(*) FILTER (WHERE p.purchase_price IS NOT NULL AND p.purchase_price > 0)::int AS priced_lines,
-                 COUNT(*) FILTER (WHERE p.purchase_price IS NULL OR p.purchase_price <= 0)::int AS missing_lines
-          FROM naijue_erp.sales_line sl
-          JOIN naijue_erp.sales_header h ON h.id = sl.sales_id
-          LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id
-          LEFT JOIN naijue_erp.product p ON p.id = sk.product_id
-          WHERE h.status = 'APPROVED' AND sl.is_current = true
-            AND ($1::date IS NULL OR h.business_date >= $1::date)
-            AND ($2::date IS NULL OR h.business_date <= $2::date)
-          GROUP BY h.hall_id
-        `, [q.dateFrom, q.dateTo]);
-      const expenseRes = await query(`
-          SELECT d.scope_kind, d.hall_id,
-                 COALESCE(SUM(l.amount) FILTER (WHERE d.exclude_from_profit = false AND c.include_in_profit = true), 0)::text AS expense_total,
-                 COUNT(*) FILTER (WHERE d.exclude_from_profit = false AND c.include_in_profit = true)::int AS expense_lines,
-                 COUNT(*)::int AS total_expense_lines
-          FROM naijue_erp.finance_document_line l
-          JOIN naijue_erp.finance_document d ON d.id = l.document_id
-          JOIN naijue_erp.finance_category c ON c.id = l.category_id
-          WHERE d.status = 'APPROVED' AND d.doc_kind = 'EXPENSE'
-            AND ($1::date IS NULL OR d.business_date >= $1::date)
-            AND ($2::date IS NULL OR d.business_date <= $2::date)
-          GROUP BY d.scope_kind, d.hall_id
-        `, [q.dateFrom, q.dateTo]);
-      const otherIncRes = await query(`
-          SELECT COALESCE(SUM(l.amount), 0)::text AS other_income_total
-          FROM naijue_erp.finance_document_line l
-          JOIN naijue_erp.finance_document d ON d.id = l.document_id
-          JOIN naijue_erp.finance_category c ON c.id = l.category_id
-          WHERE d.status = 'APPROVED' AND d.doc_kind = 'OTHER_INCOME'
-            AND d.exclude_from_profit = false AND c.include_in_profit = true
-            AND ($1::date IS NULL OR d.business_date >= $1::date)
-            AND ($2::date IS NULL OR d.business_date <= $2::date)
-        `, [q.dateFrom, q.dateTo]);
+      const salesRes = await query(`SELECT h.hall_id, COALESCE(SUM(h.net_due), 0)::text AS net_sales, COUNT(*)::int AS sales_count FROM naijue_erp.sales_header h WHERE h.status = 'APPROVED' AND ($1::date IS NULL OR h.business_date >= $1::date) AND ($2::date IS NULL OR h.business_date <= $2::date) GROUP BY h.hall_id`, [q.dateFrom, q.dateTo]);
+      const costRes = await query(`SELECT h.hall_id, COALESCE(SUM(COALESCE(p.purchase_price, 0) * sl.quantity), 0)::numeric(18,2)::text AS ref_cost, COUNT(*)::int AS total_lines, COUNT(*) FILTER (WHERE p.purchase_price IS NOT NULL AND p.purchase_price > 0)::int AS priced_lines, COUNT(*) FILTER (WHERE p.purchase_price IS NULL OR p.purchase_price <= 0)::int AS missing_lines FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND ($1::date IS NULL OR h.business_date >= $1::date) AND ($2::date IS NULL OR h.business_date <= $2::date) GROUP BY h.hall_id`, [q.dateFrom, q.dateTo]);
+      const expenseRes = await query(`SELECT d.scope_kind, d.hall_id, COALESCE(SUM(l.amount) FILTER (WHERE d.exclude_from_profit = false AND c.include_in_profit = true), 0)::text AS expense_total, COUNT(*) FILTER (WHERE d.exclude_from_profit = false AND c.include_in_profit = true)::int AS expense_lines, COUNT(*)::int AS total_expense_lines FROM naijue_erp.finance_document_line l JOIN naijue_erp.finance_document d ON d.id = l.document_id JOIN naijue_erp.finance_category c ON c.id = l.category_id WHERE d.status = 'APPROVED' AND d.doc_kind = 'EXPENSE' AND ($1::date IS NULL OR d.business_date >= $1::date) AND ($2::date IS NULL OR d.business_date <= $2::date) GROUP BY d.scope_kind, d.hall_id`, [q.dateFrom, q.dateTo]);
+      const otherIncRes = await query(`SELECT COALESCE(SUM(l.amount), 0)::text AS other_income_total FROM naijue_erp.finance_document_line l JOIN naijue_erp.finance_document d ON d.id = l.document_id JOIN naijue_erp.finance_category c ON c.id = l.category_id WHERE d.status = 'APPROVED' AND d.doc_kind = 'OTHER_INCOME' AND d.exclude_from_profit = false AND c.include_in_profit = true AND ($1::date IS NULL OR d.business_date >= $1::date) AND ($2::date IS NULL OR d.business_date <= $2::date)`, [q.dateFrom, q.dateTo]);
 
       const hallMap = new Map(hallsRes.rows.map(r => [String(r.id), { name: String(r.name), enabled: Boolean(r.enabled) }]));
-      const unitMap = new Map<string, {
-        scopeKind: FinanceScopeKind;
-        hallId: string | null;
-        unitName: string;
-        enabled: boolean;
-        netSales: bigint;
-        salesCount: number;
-        refCost: bigint;
-        operatingExpense: bigint;
-        expenseLines: number;
-        totalExpenseLines: number;
-        missingCostLines: number;
-        totalCostLines: number;
-        pricedCostLines: number;
-      }>();
+      type UnitAcc = { scopeKind: FinanceScopeKind; hallId: string | null; unitName: string; enabled: boolean; netSales: bigint; salesCount: number; refCost: bigint; operatingExpense: bigint; expenseLines: number; totalExpenseLines: number; missingCostLines: number; totalCostLines: number; pricedCostLines: number };
+      const unitMap = new Map<string, UnitAcc>();
 
       const getUnit = (scopeKind: FinanceScopeKind, hallId: string | null) => {
         const normalizedScope: FinanceScopeKind = scopeKind === "HALL" && hallId ? "HALL" : "HQ";
@@ -1194,19 +1137,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         if (!u) {
           const hall = hallId ? hallMap.get(hallId) : undefined;
           u = {
-            scopeKind: normalizedScope,
-            hallId: normalizedScope === "HALL" ? hallId : null,
+            scopeKind: normalizedScope, hallId: normalizedScope === "HALL" ? hallId : null,
             unitName: normalizedScope === "HALL" ? (hall?.name ?? "未命名营业厅") : "总部公共",
             enabled: normalizedScope === "HALL" ? (hall?.enabled ?? false) : true,
-            netSales: 0n,
-            salesCount: 0,
-            refCost: 0n,
-            operatingExpense: 0n,
-            expenseLines: 0,
-            totalExpenseLines: 0,
-            missingCostLines: 0,
-            totalCostLines: 0,
-            pricedCostLines: 0,
+            netSales: 0n, salesCount: 0, refCost: 0n, operatingExpense: 0n,
+            expenseLines: 0, totalExpenseLines: 0, missingCostLines: 0, totalCostLines: 0, pricedCostLines: 0,
           };
           unitMap.set(key, u);
         }
@@ -1214,27 +1149,17 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       };
 
       for (const r of salesRes.rows) {
-        const hallId = r.hall_id ? String(r.hall_id) : null;
-        const u = getUnit(hallId ? "HALL" : "HQ", hallId);
-        u.netSales += toMinor(r.net_sales);
-        u.salesCount += Number(r.sales_count ?? 0);
+        const hallId = r.hall_id ? String(r.hall_id) : null, u = getUnit(hallId ? "HALL" : "HQ", hallId);
+        u.netSales += toMinor(r.net_sales); u.salesCount += Number(r.sales_count ?? 0);
       }
-
       for (const r of costRes.rows) {
-        const hallId = r.hall_id ? String(r.hall_id) : null;
-        const u = getUnit(hallId ? "HALL" : "HQ", hallId);
-        u.refCost += toMinor(r.ref_cost);
-        u.missingCostLines += Number(r.missing_lines);
-        u.totalCostLines += Number(r.total_lines);
-        u.pricedCostLines += Number(r.priced_lines);
+        const hallId = r.hall_id ? String(r.hall_id) : null, u = getUnit(hallId ? "HALL" : "HQ", hallId);
+        u.refCost += toMinor(r.ref_cost); u.missingCostLines += Number(r.missing_lines);
+        u.totalCostLines += Number(r.total_lines); u.pricedCostLines += Number(r.priced_lines);
       }
-
       for (const r of expenseRes.rows) {
-        const scope = String(r.scope_kind) as FinanceScopeKind;
-        const hallId = r.hall_id ? String(r.hall_id) : null;
-        const u = getUnit(scope, hallId);
-        u.operatingExpense += toMinor(r.expense_total);
-        u.expenseLines += Number(r.expense_lines ?? 0);
+        const u = getUnit(String(r.scope_kind) as FinanceScopeKind, r.hall_id ? String(r.hall_id) : null);
+        u.operatingExpense += toMinor(r.expense_total); u.expenseLines += Number(r.expense_lines ?? 0);
         u.totalExpenseLines += Number(r.total_expense_lines ?? r.expense_lines ?? 0);
       }
 
@@ -1409,22 +1334,16 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       }
 
       return {
-        rows,
-        otherIncomeTotal: formatMinorMoney(effectiveOtherIncome),
+        rows, otherIncomeTotal: formatMinorMoney(effectiveOtherIncome),
         summary: {
-          netSales: formatMinorMoney(sumSales),
-          refCost: formatMinorMoney(sumCost),
-          grossProfit: formatMinorMoney(sumGross),
+          netSales: formatMinorMoney(sumSales), refCost: formatMinorMoney(sumCost), grossProfit: formatMinorMoney(sumGross),
           grossMarginPct: sumSales > 0n ? `${((Number(sumGross) / Number(sumSales)) * 100).toFixed(1)}%` : null,
-          operatingExpense: formatMinorMoney(sumExpense),
-          otherIncomeTotal: formatMinorMoney(effectiveOtherIncome),
+          operatingExpense: formatMinorMoney(sumExpense), otherIncomeTotal: formatMinorMoney(effectiveOtherIncome),
           netProfit: formatMinorMoney(sumNetProfit),
           netMarginPct: sumSales > 0n ? `${((Number(sumNetProfit) / Number(sumSales)) * 100).toFixed(1)}%` : null,
-          totalSalesLines,
-          pricedSalesLines,
+          totalSalesLines, pricedSalesLines,
         },
-        drilldown,
-        missingCostDrilldown,
+        drilldown, missingCostDrilldown,
       };
     });
   }

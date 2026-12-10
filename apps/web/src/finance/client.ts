@@ -65,10 +65,10 @@ export const PARTY_KIND_LABELS: Readonly<Record<FinancePartyKind, string>> = Obj
 });
 
 export const ADJUST_DIRECTION_LABELS: Readonly<Record<FinanceAdjustDirection, string>> = Object.freeze({
-  RECEIVABLE_UP: '应收增加（对方多欠我）',
-  RECEIVABLE_DOWN: '应收减少（坏账/免除）',
-  PAYABLE_UP: '应付增加（我多欠对方）',
-  PAYABLE_DOWN: '应付减少（质量扣款/免除）',
+  RECEIVABLE_UP: '应收增加',
+  RECEIVABLE_DOWN: '应收减少',
+  PAYABLE_UP: '应付增加',
+  PAYABLE_DOWN: '应付减少',
 });
 
 export const STAT_GROUP_LABELS: Readonly<Record<FinanceStatGroup, string>> = Object.freeze({
@@ -124,14 +124,14 @@ export function formatSignedBalance(value: string): { readonly text: string; rea
     const minor = BigInt(m[2]!) * 100n + BigInt((m[3] ?? '').padEnd(2, '0'));
     if (minor === 0n) return { text: '已结清', shortText: '已结清', tone: 'zero' };
     const abs = formatMoney(`${m[2]!}.${(m[3] ?? '').padEnd(2, '0')}`);
-    if (m[1]) return { text: `我欠对方 ¥${abs}`, shortText: `我欠 ${abs}`, tone: 'payable' };
-    return { text: `对方欠我 ¥${abs}`, shortText: `对方欠 ${abs}`, tone: 'receivable' };
+    if (m[1]) return { text: `应付 ¥${abs}`, shortText: `应付 ${abs}`, tone: 'payable' };
+    return { text: `应收 ¥${abs}`, shortText: `应收 ${abs}`, tone: 'receivable' };
   }
   const num = Number(value);
   if (!Number.isFinite(num) || Math.abs(num) < 0.005) return { text: '已结清', shortText: '已结清', tone: 'zero' };
   const abs = formatMoney(Math.abs(num));
-  if (num < 0) return { text: `我欠对方 ¥${abs}`, shortText: `我欠 ${abs}`, tone: 'payable' };
-  return { text: `对方欠我 ¥${abs}`, shortText: `对方欠 ${abs}`, tone: 'receivable' };
+  if (num < 0) return { text: `应付 ¥${abs}`, shortText: `应付 ${abs}`, tone: 'payable' };
+  return { text: `应收 ¥${abs}`, shortText: `应收 ${abs}`, tone: 'receivable' };
 }
 
 export function formatSignedYuan(value: string, opts?: { readonly zeroText?: string; readonly showPlus?: boolean }): string {

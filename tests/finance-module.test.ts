@@ -619,6 +619,12 @@ test("finance security: pure FINANCE cannot read purchase_header.note in party s
   const finWh = await runForRole("FINANCE", ["FINANCE", "WAREHOUSE"]);
   assert.equal(finWh.stmtSql.includes("ph.note") && finWh.stmtSql.includes("b.note"), true, "FINANCE+WAREHOUSE party statement may read purchase notes");
   assert.equal(finWh.ledgerSql.includes("ph.note") && finWh.ledgerSql.includes("b.note"), true, "FINANCE+WAREHOUSE fund ledger may read purchase notes");
+
+  const readerSrc = fs.readFileSync(path.join(path.resolve(import.meta.dirname, ".."), "adapters/postgres/src/finance-query-reader.ts"), "utf8");
+  assert.ok(
+    readerSrc.includes("d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('RECEIVABLE_UP', 'RECEIVABLE_DOWN')") && readerSrc.includes("d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('PAYABLE_UP', 'PAYABLE_DOWN')"),
+    "PARTY_ADJUST filter and summary must consistently classify receivable vs payable strictly by adjust_direction",
+  );
 });
 
 test("finance accounting guard: sales_header.net_due stays natively signed without -ABS(net_due) coercion", () => {
