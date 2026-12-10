@@ -236,6 +236,43 @@ function isFinanceDocumentNumberConflict(error: unknown): boolean {
   return pgError.code === "23505" && pgError.constraint === "finance_document_number_key";
 }
 
+async function resolveTransferMethodIds(
+  query: PgQuery,
+  v: FinanceDocumentDraftValues,
+  existing?: {
+    from_account_id?: unknown;
+    to_account_id?: unknown;
+    from_payment_method_id?: unknown;
+    to_payment_method_id?: unknown;
+  },
+): Promise<{ fromPaymentMethodId: string | null; toPaymentMethodId: string | null }> {
+  if (v.docKind !== "ACCOUNT_TRANSFER" || !v.fromAccountId || !v.toAccountId) {
+    return { fromPaymentMethodId: null, toPaymentMethodId: null };
+  }
+  const existingFromId = existing?.from_account_id ? String(existing.from_account_id) : null;
+  const existingToId = existing?.to_account_id ? String(existing.to_account_id) : null;
+  const keptFromMethod = existingFromId === v.fromAccountId && existing?.from_payment_method_id ? String(existing.from_payment_method_id) : null;
+  const keptToMethod = existingToId === v.toAccountId && existing?.to_payment_method_id ? String(existing.to_payment_method_id) : null;
+  const missingIds = [
+    ...(keptFromMethod ? [] : [v.fromAccountId]),
+    ...(keptToMethod ? [] : [v.toAccountId]),
+  ];
+  const accMethodMap = new Map<string, string | null>();
+  if (missingIds.length > 0) {
+    const rows = (await query(
+      `SELECT id, payment_method_id FROM naijue_erp.payment_account WHERE id = ANY($1::uuid[])`,
+      [[...new Set(missingIds)]],
+    )).rows;
+    for (const r of rows) {
+      accMethodMap.set(String(r.id), r.payment_method_id ? String(r.payment_method_id) : null);
+    }
+  }
+  return {
+    fromPaymentMethodId: keptFromMethod ?? accMethodMap.get(v.fromAccountId) ?? null,
+    toPaymentMethodId: keptToMethod ?? accMethodMap.get(v.toAccountId) ?? null,
+  };
+}
+
 async function insertNewFinanceDocument(
   query: PgQuery,
   input: {
@@ -244,11 +281,13 @@ async function insertNewFinanceDocument(
     readonly targetStatus: FinanceDocStatus;
     readonly totalStr: string;
     readonly discountStr: string;
+    readonly fromPaymentMethodId: string | null;
+    readonly toPaymentMethodId: string | null;
     readonly identity: FinanceActorIdentity;
     readonly now: string;
   },
 ): Promise<string> {
-  const { docId, values: v, targetStatus, totalStr, discountStr, identity, now } = input;
+  const { docId, values: v, targetStatus, totalStr, discountStr, fromPaymentMethodId, toPaymentMethodId, identity, now } = input;
   for (let attempt = 0; attempt < 5; attempt++) {
     const seqRow = (await query(`SELECT nextval('naijue_erp.finance_document_number_seq')::bigint AS seq`)).rows[0]!;
     const seq = BigInt(String(seqRow.seq));
@@ -258,17 +297,17 @@ async function insertNewFinanceDocument(
       await query(
         `INSERT INTO naijue_erp.finance_document (
           id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction,
-          scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount,
+          scope_kind, hall_id, from_account_id, to_account_id, from_payment_method_id, to_payment_method_id, total_amount, discount_amount,
           exclude_from_profit, note, origin_kind, created_by_account_id, created_by_staff_id,
           approved_by_account_id, approved_by_staff_id, created_at, updated_at, approved_at, version
         ) VALUES (
-          $1::uuid,$2,$3,$4::date,$5,$6,$7::uuid,$8,$9,$10::uuid,$11::uuid,$12::uuid,$13::numeric,$14::numeric,
-          $15,$16,'NATIVE',$17::uuid,$18::uuid,$19::uuid,$20::uuid,$21::timestamptz,$21::timestamptz,$22::timestamptz,1
+          $1::uuid,$2,$3,$4::date,$5,$6,$7::uuid,$8,$9,$10::uuid,$11::uuid,$12::uuid,$13::uuid,$14::uuid,$15::numeric,$16::numeric,
+          $17,$18,'NATIVE',$19::uuid,$20::uuid,$21::uuid,$22::uuid,$23::timestamptz,$23::timestamptz,$24::timestamptz,1
         )`,
         [
           docId, docNumber, v.docKind, v.businessDate, targetStatus,
           v.partyKind, v.partyId, v.adjustDirection,
-          v.scopeKind, v.hallId, v.fromAccountId, v.toAccountId,
+          v.scopeKind, v.hallId, v.fromAccountId, v.toAccountId, fromPaymentMethodId, toPaymentMethodId,
           totalStr, discountStr, Boolean(v.excludeFromProfit), v.note,
           identity.accountId, identity.staffId,
           targetStatus === "APPROVED" ? identity.accountId : null,
@@ -337,12 +376,14 @@ export class PostgresFinanceStore implements FinanceStore {
         let oldVersion: number | null = null;
         let newVersion = 1;
         let beforeValues: unknown = null;
+        const priorSettlementMethods = new Map<string, Set<string>>();
 
         if (docId === null) {
           await validateDocumentReferences(query, v);
           await lockCustomerCreditParties(query, [
             collectCustomerCreditPartyId(targetStatus, v.docKind, v.partyKind, v.partyId),
           ]);
+          const { fromPaymentMethodId, toPaymentMethodId } = await resolveTransferMethodIds(query, v);
           docId = randomUUID();
           docNumber = await insertNewFinanceDocument(query, {
             docId,
@@ -350,6 +391,8 @@ export class PostgresFinanceStore implements FinanceStore {
             targetStatus,
             totalStr,
             discountStr,
+            fromPaymentMethodId,
+            toPaymentMethodId,
             identity,
             now,
           });
@@ -410,6 +453,14 @@ export class PostgresFinanceStore implements FinanceStore {
             `SELECT line_no, payment_account_id, payment_method_id, amount::text FROM naijue_erp.finance_document_settlement WHERE document_id = $1::uuid ORDER BY line_no`,
             [docId],
           )).rows;
+          for (const bs of beforeSettlements) {
+            if (bs.payment_account_id && bs.payment_method_id) {
+              const accId = String(bs.payment_account_id);
+              const set = priorSettlementMethods.get(accId) ?? new Set<string>();
+              set.add(String(bs.payment_method_id));
+              priorSettlementMethods.set(accId, set);
+            }
+          }
           const beforeCatCounts = new Map<string, number>();
           for (const l of beforeLines) {
             const cid = String(l.category_id);
@@ -431,12 +482,14 @@ export class PostgresFinanceStore implements FinanceStore {
             collectCustomerCreditPartyId(targetStatus, v.docKind, v.partyKind, v.partyId),
           ], lockedCredit);
           beforeValues = { header: existing, lines: beforeLines, settlements: beforeSettlements };
+          const { fromPaymentMethodId, toPaymentMethodId } = await resolveTransferMethodIds(query, v, existing);
 
           await query(
             `UPDATE naijue_erp.finance_document SET
               doc_kind = $2, business_date = $3::date, status = $4,
               party_kind = $5, party_id = $6::uuid, adjust_direction = $7,
               scope_kind = $8, hall_id = $9::uuid, from_account_id = $10::uuid, to_account_id = $11::uuid,
+              from_payment_method_id = $21::uuid, to_payment_method_id = $22::uuid,
               total_amount = $12::numeric, discount_amount = $13::numeric,
               exclude_from_profit = $14, note = $15,
               approved_by_account_id = $16::uuid, approved_by_staff_id = $17::uuid,
@@ -450,7 +503,7 @@ export class PostgresFinanceStore implements FinanceStore {
               targetStatus === "APPROVED" ? identity.accountId : null,
               targetStatus === "APPROVED" ? identity.staffId : null,
               targetStatus === "APPROVED" ? now : null,
-              now, newVersion,
+              now, newVersion, fromPaymentMethodId, toPaymentMethodId,
             ],
           );
           await query(`DELETE FROM naijue_erp.finance_document_line WHERE document_id = $1::uuid`, [docId]);
@@ -496,13 +549,14 @@ export class PostgresFinanceStore implements FinanceStore {
           for (let i = 0; i < v.settlements.length; i++) {
             const s = v.settlements[i]!;
             const boundMethodId = accMethodMap.get(s.paymentAccountId) ?? null;
-            if (s.paymentMethodId && boundMethodId && s.paymentMethodId !== boundMethodId) {
+            const isRetainedMethod = Boolean(s.paymentMethodId && priorSettlementMethods.get(s.paymentAccountId)?.has(s.paymentMethodId));
+            if (s.paymentMethodId && boundMethodId && s.paymentMethodId !== boundMethodId && !isRetainedMethod) {
               throw new DomainError("INVALID_FINANCE_INPUT", "结算方式与所选资金账户绑定的收付款方式不一致");
             }
             await query(
               `INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, payment_method_id, amount)
                VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$6::numeric)`,
-              [randomUUID(), docId, i + 1, s.paymentAccountId, boundMethodId ?? s.paymentMethodId ?? null, s.amount],
+              [randomUUID(), docId, i + 1, s.paymentAccountId, isRetainedMethod ? s.paymentMethodId! : (boundMethodId ?? s.paymentMethodId ?? null), s.amount],
             );
           }
         }

@@ -1737,12 +1737,15 @@ class FinanceImporter:
             cur.execute(
                 """INSERT INTO naijue_erp.finance_document (
                      id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction,
-                     scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount,
+                     scope_kind, hall_id, from_account_id, to_account_id, from_payment_method_id, to_payment_method_id, total_amount, discount_amount,
                      exclude_from_profit, note, origin_kind, source_number, source_creator_name,
                      approved_at, version, importer_version
                    ) VALUES (
                      %s::uuid,%s,%s,%s::date,'APPROVED',%s,%s::uuid,%s,
-                     %s,%s::uuid,%s::uuid,%s::uuid,%s::numeric,%s::numeric,
+                     %s,%s::uuid,%s::uuid,%s::uuid,
+                     (SELECT payment_method_id FROM naijue_erp.payment_account WHERE id = %s::uuid),
+                     (SELECT payment_method_id FROM naijue_erp.payment_account WHERE id = %s::uuid),
+                     %s::numeric,%s::numeric,
                      %s,%s,'TPLUS_HISTORY',%s,%s,now(),1,1
                    )
                    ON CONFLICT (id) DO UPDATE SET
@@ -1755,6 +1758,8 @@ class FinanceImporter:
                      hall_id = EXCLUDED.hall_id,
                      from_account_id = EXCLUDED.from_account_id,
                      to_account_id = EXCLUDED.to_account_id,
+                     from_payment_method_id = EXCLUDED.from_payment_method_id,
+                     to_payment_method_id = EXCLUDED.to_payment_method_id,
                      total_amount = EXCLUDED.total_amount,
                      discount_amount = EXCLUDED.discount_amount,
                      exclude_from_profit = EXCLUDED.exclude_from_profit,
@@ -1768,7 +1773,7 @@ class FinanceImporter:
                    RETURNING id""",
                 (
                     doc_id, doc_number, doc_kind, business_date, party_kind, party_id, adjust_direction,
-                    scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount,
+                    scope_kind, hall_id, from_account_id, to_account_id, from_account_id, to_account_id, total_amount, discount_amount,
                     exclude_from_profit, note, source_number, creator,
                 ),
             )
@@ -1790,9 +1795,9 @@ class FinanceImporter:
                 if amt == 0:
                     continue
                 cur.execute(
-                    """INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, amount)
-                       VALUES (%s::uuid,%s::uuid,%s,%s::uuid,%s::numeric)""",
-                    (det_uuid("settle", f"{source_number}:{idx}"), doc_id, idx, acc_id, amt),
+                    """INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, payment_method_id, amount)
+                       VALUES (%s::uuid,%s::uuid,%s,%s::uuid,(SELECT payment_method_id FROM naijue_erp.payment_account WHERE id = %s::uuid),%s::numeric)""",
+                    (det_uuid("settle", f"{source_number}:{idx}"), doc_id, idx, acc_id, acc_id, amt),
                 )
         self.stats[f"imported_{doc_kind}"] += 1
         return True

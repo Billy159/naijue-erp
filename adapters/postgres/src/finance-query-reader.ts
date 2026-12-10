@@ -424,7 +424,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         conds.push(`(d.from_account_id = ${accountParam}::uuid OR d.to_account_id = ${accountParam}::uuid OR EXISTS (SELECT 1 FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id AND fs.payment_account_id = ${accountParam}::uuid))`);
       } else if (q.paymentMethodId) {
         methodParam = add(q.paymentMethodId);
-        conds.push(`(fa.payment_method_id = ${methodParam}::uuid OR ta.payment_method_id = ${methodParam}::uuid OR EXISTS (SELECT 1 FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.payment_account pa_f ON pa_f.id = fs.payment_account_id WHERE fs.document_id = d.id AND COALESCE(fs.payment_method_id, pa_f.payment_method_id) = ${methodParam}::uuid))`);
+        conds.push(`(COALESCE(d.from_payment_method_id, fa.payment_method_id) = ${methodParam}::uuid OR COALESCE(d.to_payment_method_id, ta.payment_method_id) = ${methodParam}::uuid OR EXISTS (SELECT 1 FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.payment_account pa_f ON pa_f.id = fs.payment_account_id WHERE fs.document_id = d.id AND COALESCE(fs.payment_method_id, pa_f.payment_method_id) = ${methodParam}::uuid))`);
       }
       if (q.search) {
         const p = add(`%${q.search}%`);

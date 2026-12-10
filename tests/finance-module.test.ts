@@ -841,9 +841,78 @@ test("finance query reader: paymentMethodId filter, settlement totals and detail
   const summarySql = executedSql.find(s => s.includes("AS snapshot_digest"))!;
   const itemsSql = executedSql.find(s => s.includes("AS account_summary"))!;
   const detailSettlementsSql = executedSql.find(s => s.includes("FROM naijue_erp.finance_document_settlement s"))!;
+  assert.match(summarySql, /COALESCE\(d\.from_payment_method_id, fa\.payment_method_id\)/);
+  assert.match(summarySql, /COALESCE\(d\.to_payment_method_id, ta\.payment_method_id\)/);
   assert.match(summarySql, /COALESCE\(fs\.payment_method_id, pa_f\.payment_method_id\)/);
   assert.doesNotMatch(summarySql, /AND pa_f\.payment_method_id =/);
   assert.match(itemsSql, /COALESCE\(fs\.payment_method_id, pa\.payment_method_id\)/);
   assert.doesNotMatch(itemsSql, /AND pa\.payment_method_id =/);
   assert.match(detailSettlementsSql, /COALESCE\(s\.payment_method_id, pa\.payment_method_id\)/);
+});
+
+test("finance store: editing document after account payment method rebind preserves retained settlement snapshot", async () => {
+  const OLD_METHOD = "00000000-0000-4000-8000-000000000071";
+  const NEW_METHOD = "00000000-0000-4000-8000-000000000072";
+  const insertedSettlements: unknown[][] = [];
+  const mockPool: PgPool = {
+    async query() { throw new Error("unexpected direct pool.query"); },
+    async connect() {
+      return {
+        async query(sql: string, params?: unknown[]) {
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.operation_receipt")) return { rows: [] };
+          if (sql.includes("SELECT status, doc_kind, party_kind, party_id, source_number FROM naijue_erp.finance_document")) {
+            return { rows: [{ status: "DRAFT", doc_kind: "RECEIPT", party_kind: "CUSTOMER", party_id: ID_PARTY, source_number: null }] };
+          }
+          if (sql.includes("SELECT * FROM naijue_erp.finance_document WHERE id = $1::uuid FOR UPDATE")) {
+            return { rows: [{ id: ID_DOC, number: "SK-20261209-001", doc_kind: "RECEIPT", business_date: "2026-12-09", status: "DRAFT", party_kind: "CUSTOMER", party_id: ID_PARTY, adjust_direction: null, scope_kind: null, hall_id: null, from_account_id: null, to_account_id: null, total_amount: "100.00", discount_amount: "0.00", exclude_from_profit: false, note: "旧备注", origin_kind: "NATIVE", source_number: null, version: 1 }] };
+          }
+          if (sql.includes("FROM naijue_erp.finance_document_line WHERE document_id")) return { rows: [] };
+          if (sql.includes("FROM naijue_erp.finance_document_settlement WHERE document_id")) {
+            return { rows: [{ line_no: 1, payment_account_id: ID_ACC_A, payment_method_id: OLD_METHOD, amount: "100.00" }] };
+          }
+          if (sql.includes("FROM naijue_erp.customer WHERE id")) return { rows: [{ id: ID_PARTY, enabled: true }] };
+          if (sql.includes("SELECT id, enabled FROM naijue_erp.payment_account")) return { rows: [{ id: ID_ACC_A, enabled: true }] };
+          if (sql.includes("SELECT id, payment_method_id FROM naijue_erp.payment_account")) {
+            return { rows: [{ id: ID_ACC_A, payment_method_id: NEW_METHOD }] };
+          }
+          if (sql.includes("INSERT INTO naijue_erp.finance_document_settlement")) {
+            insertedSettlements.push(params ?? []);
+          }
+          return { rows: [], rowCount: 1 };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const store = new PostgresFinanceStore(mockPool);
+  const res = await store.executeDocumentCommand({ accountId: ID_ACTOR, hallId: null }, {
+    action: "SAVE_DRAFT",
+    requestKey: "edit-after-rebind-1",
+    id: ID_DOC,
+    expectedVersion: 1,
+    values: {
+      docKind: "RECEIPT",
+      businessDate: "2026-12-09",
+      partyKind: "CUSTOMER",
+      partyId: ID_PARTY,
+      adjustDirection: null,
+      scopeKind: null,
+      hallId: null,
+      fromAccountId: null,
+      toAccountId: null,
+      totalAmount: "100.00",
+      discountAmount: "0.00",
+      excludeFromProfit: false,
+      note: "修改备注",
+      lines: [],
+      settlements: [{ paymentAccountId: ID_ACC_A, paymentMethodId: OLD_METHOD, amount: "100.00" }],
+    },
+  }, "2026-12-10T04:00:00Z");
+  assert.equal(res.version, 2);
+  assert.equal(insertedSettlements.length, 1);
+  assert.equal(insertedSettlements[0]![4], OLD_METHOD);
 });
