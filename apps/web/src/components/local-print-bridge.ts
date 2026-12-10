@@ -328,15 +328,16 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
     $decMs=[System.IO.MemoryStream]::new(); $ds.CopyTo($decMs); $ds.Dispose(); $inMs.Dispose()
     $dec=$decMs.ToArray(); $decMs.Dispose(); $allowBinaryBc=$false
     if($barcode){
-      $pHasNamed=$false; $pInBc=$false; $pObjCnt=0; $pNums=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal); $pi=0; $pn=$dec.Length
+      # BarTender 10.1 单一嵌入式条码在二进制流中通常成对出现 1~2 次（实际值 + 预览缓存值）；超过 2 次或存在不同数字段则不盲改
+      $pHasNamed=$false; $pInBc=$false; $pObjCnt=0; $pHitCnt=0; $pNums=[System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal); $pi=0; $pn=$dec.Length
       while($pi -lt $pn){
         if($pi+4 -le $pn -and $dec[$pi] -eq 0xff -and $dec[$pi+1] -eq 0xfe -and $dec[$pi+2] -eq 0xff){
           $plb=$dec[$pi+3]; $pcl=if($plb -lt 0xff){$plb}elseif($pi+6 -le $pn){[BitConverter]::ToUInt16($dec,$pi+4)}else{0}; $phl=if($plb -lt 0xff){4}else{6}; $pst=$pi+$phl; $pen=$pst+($pcl*2)
-          if($pcl -gt 0 -and $pen -le $pn){ $ps=[System.Text.Encoding]::Unicode.GetString($dec,$pst,$pcl*2).Trim(); if($ps -ieq 'barcode' -or $ps -eq '条码'){ $pHasNamed=$true; break }; if($ps -match '^(?:条形码|Bar Code)\\s*\\d*$'){ $pInBc=$true; $pObjCnt++ }elseif($ps -match '^(?:文本|Text|方框|Box|线条|Line|图片|Picture|背景|Background|层|Layer|格式|Format)\\s*\\d*$'){ $pInBc=$false }elseif($pInBc -and ($ps -match '^\\d{8,18}$')){ [void]$pNums.Add($ps) }; $pi=$pen; continue }
+          if($pcl -gt 0 -and $pen -le $pn){ $ps=[System.Text.Encoding]::Unicode.GetString($dec,$pst,$pcl*2).Trim(); if($ps -ieq 'barcode' -or $ps -eq '条码'){ $pHasNamed=$true; break }; if($ps -match '^(?:条形码|Bar Code)\\s*\\d*$'){ $pInBc=$true; $pObjCnt++ }elseif($ps -match '^(?:文本|Text|方框|Box|线条|Line|图片|Picture|背景|Background|层|Layer|格式|Format)\\s*\\d*$'){ $pInBc=$false }elseif($pInBc -and ($ps -match '^\\d{8,18}$')){ $pHitCnt++; [void]$pNums.Add($ps) }; $pi=$pen; continue }
         }
         $pi++
       }
-      if((-not $pHasNamed) -and ($pObjCnt -eq 1) -and ($pNums.Count -eq 1)){ $allowBinaryBc=$true }
+      if((-not $pHasNamed) -and ($pObjCnt -eq 1) -and ($pNums.Count -eq 1) -and ($pHitCnt -ge 1) -and ($pHitCnt -le 2)){ $allowBinaryBc=$true }
     }
     $outMs=[System.IO.MemoryStream]::new()
     $i=0; $n=$dec.Length; $patched=$false; $inBcObj=$false; $bcPatched=$false
