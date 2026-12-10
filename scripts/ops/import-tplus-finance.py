@@ -1797,10 +1797,10 @@ class FinanceImporter:
                 (doc_id,),
             )
             prior_rows = [(r[0], r[1], r[2]) for r in cur.fetchall() if r[2] is not None]
-            prior_settlement_methods = {(line_no, acc_id): method_id for line_no, acc_id, method_id in prior_rows}
-            prior_methods_by_account: dict[str, list[str]] = defaultdict(list)
+            prior_exact = {(line_no, acc_id): method_id for line_no, acc_id, method_id in prior_rows}
+            remaining_by_account: dict[str, list[str]] = defaultdict(list)
             for _line_no, acc_id, method_id in prior_rows:
-                prior_methods_by_account[acc_id].append(method_id)
+                remaining_by_account[acc_id].append(method_id)
             cur.execute("DELETE FROM naijue_erp.finance_document_settlement WHERE document_id = %s::uuid", (doc_id,))
             for idx, (cat_id, amt, purpose) in enumerate(lines or [], start=1):
                 if amt == 0:
@@ -1810,18 +1810,22 @@ class FinanceImporter:
                        VALUES (%s::uuid,%s::uuid,%s,%s::uuid,%s::numeric,%s)""",
                     (det_uuid("line", f"{source_number}:{idx}"), doc_id, idx, cat_id, amt, purpose),
                 )
-            for idx, (acc_id, amt) in enumerate(settlements or [], start=1):
-                if amt == 0:
-                    continue
+            active_settlements = [(idx, acc_id, amt) for idx, (acc_id, amt) in enumerate(settlements or [], start=1) if amt != 0]
+            resolved_methods: dict[int, str | None] = {}
+            for idx, acc_id, _amt in active_settlements:
                 acc_key = str(acc_id)
-                retained_method_id = prior_settlement_methods.get((idx, acc_key))
-                if retained_method_id is not None and prior_methods_by_account.get(acc_key):
+                exact = prior_exact.get((idx, acc_key))
+                if exact is not None:
+                    resolved_methods[idx] = exact
                     try:
-                        prior_methods_by_account[acc_key].remove(retained_method_id)
+                        remaining_by_account[acc_key].remove(exact)
                     except ValueError:
                         pass
-                elif prior_methods_by_account.get(acc_key):
-                    retained_method_id = prior_methods_by_account[acc_key].pop(0)
+            for idx, acc_id, amt in active_settlements:
+                acc_key = str(acc_id)
+                retained_method_id = resolved_methods.get(idx)
+                if retained_method_id is None and remaining_by_account.get(acc_key):
+                    retained_method_id = remaining_by_account[acc_key].pop(0)
                 if retained_method_id is not None:
                     cur.execute(
                         """INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, payment_method_id, amount)
