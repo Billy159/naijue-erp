@@ -714,8 +714,10 @@ export class SalesProposalSession {
       return { ok: true, count: expanded.length, firstKey: expanded[0]!.key };
     }
     const newLines: SalesProposalLine[] = resolved.map(item => ({ key: `local-line-${++this.#nextLine}`, ...item.identity, product: entry.product!, quantity: entry.quantity, dealPrice: entry.dealPrice, pricingRule: entry.pricingRule, discount: entry.discount, isGift: entry.isGift, zeroConfirmed: entry.zeroConfirmed }));
-    const ok = this.#edit({ ...draft, lines: [...draft.lines, ...newLines] }); if (ok) this.clearEntry(target.direction, entry.key);
-    return { ok, count: ok ? newLines.length : 0, firstKey: ok ? newLines[0]!.key : null };
+    this.#manualPriceEntryProducts.delete(entry.key);
+    const nextRows = this.#state.entries[target.direction].filter(row => row !== entry); if (!nextRows.some(row => !row.product && !row.query.trim())) nextRows.push(emptyEntry(target.direction, `entry-${target.direction}-${++this.#nextEntry}`));
+    const nextEntries = { ...this.#state.entries, [target.direction]: nextRows }; this.#revision++; this.#publish({ draft: this.#syncAutoSettlements({ ...draft, lines: [...draft.lines, ...newLines] }, nextEntries, this.#state.lineEdit), entries: nextEntries, dirty: true, errors: [], notice: null });
+    return { ok: true, count: newLines.length, firstKey: newLines[0]!.key };
   }
   async selectProductWithAutoSpecs(id: string): Promise<{ readonly ok: boolean; readonly completed: boolean }> {
     const target = this.#entryTarget, edit = this.#state.lineEdit;
