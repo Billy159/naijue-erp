@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit, previewLabelViaBridge, probeLocalPrintBridge, selfUpdateLocalPrintHelper, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
+import { downloadLocalPrintHelper, isLocalPrintHelperOutdated, openLabelInBarTender, pollLabelBarTenderEdit, previewLabelViaBridge, probeLocalPrintBridge, selfUpdateLocalPrintHelper, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
 import type { InventoryReader, Selection } from '../../../inventory/contracts.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
@@ -456,7 +456,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                       {bridgeReady ? '已连接 127.0.0.1:19877 · BarTender 10.1 可用。换新电脑使用时可在此直接下载安装。' : '未检测到本机小助手（127.0.0.1:19877），请先下载安装 Windows 小助手并启动。'}
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {bridge.connected && bridge.canSelfUpdate && (
+                      {bridge.connected && bridge.canSelfUpdate && isLocalPrintHelperOutdated(bridge) && (
                         <button type="button" className="btn primary" onClick={() => { setHelperOpen(false); void selfUpdateLocalPrintHelper(bridge).then(st => { setBridge(st); notify(`本机小助手已在线升级至 v${st.version ?? ''}`); }).catch(err => notify(err instanceof Error ? err.message : '在线升级失败')); }}>一键在线升级</button>
                       )}
                       <button type="button" className="btn" onClick={() => { downloadLocalPrintHelper('windows'); setHelperOpen(false); }}>下载 Windows 小助手</button>
