@@ -364,9 +364,10 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   };
 
   const handleDebtPartyChange = (nextKey: string) => {
-    const prevKind = debtPartyKey.split(':')[0] || '', nextKind = nextKey.split(':')[0] || '';
+    const nextKind = nextKey.split(':')[0] || '';
     setDebtPartyKey(nextKey);
-    if (nextKind && nextKind !== prevKind) setDebtDirection(nextKind === 'SUPPLIER' ? 'PAYABLE_UP' : 'RECEIVABLE_UP');
+    if (nextKind === 'SUPPLIER' && isReceivableAdjustDir(debtDirection)) setDebtDirection('PAYABLE_UP');
+    else if (nextKind === 'CUSTOMER' && !isReceivableAdjustDir(debtDirection)) setDebtDirection('RECEIVABLE_UP');
   };
 
   const closeDebtDrawer = () => { ++debtOpenReqSeqRef.current; setConfirmVoidDebt(null); setDebtViewOnly(false); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtDrawerOpen(false); };
