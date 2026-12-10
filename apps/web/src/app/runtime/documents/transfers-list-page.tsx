@@ -11,5 +11,5 @@ export default function ListPage(p:Options){
   newRequestKey:p.newRequestKey,
   canApproveRow:(row:import('./normal-list-reader.ts').NormalTransferRow)=>opRole!=='SALESPERSON'||row.createdByAccountId===p.principal.accountId,
  }:undefined;
- return <TransfersList session={p.session} view={p.view} canCreate={p.manualCreate} {...(batchApprove?{batchApprove}:{})} productSearch={{reader:inventoryReader,productReader:p.productReader}} create={()=>p.navigate('transfer/new')} open={row=>{p.session.selection.row=row;p.navigate('transfer/view/'+encodeURIComponent(row.documentId));}} denied={p.denied}/>;
+ return <TransfersList session={p.session} view={p.view} canCreate={p.manualCreate} {...(batchApprove?{batchApprove}:{})} productSearch={{reader:inventoryReader,productReader:p.productReader}} yintaiExport={{http:p.http}} create={()=>p.navigate('transfer/new')} open={row=>{p.session.selection.row=row;p.navigate('transfer/view/'+encodeURIComponent(row.documentId));}} denied={p.denied}/>;
 }

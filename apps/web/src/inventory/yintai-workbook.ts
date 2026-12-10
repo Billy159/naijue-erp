@@ -48,30 +48,32 @@ function inlineProductMetadata(product: InventoryProduct): Metadata | null {
   for (const g of product.colorFits) for (const s of g.skus ?? []) if (s.mainBarcode) barcodes.set(s.skuId, s.mainBarcode);
   return { systemCode: product.systemCode, retailPrice: product.retailPrice, barcodes };
 }
-async function readFallbackProductMetadata(product: InventoryProduct, read: Parameters<InventoryOutputReader['readOutput']>[0], productReader: ProductFullPageReadOnlyReader): Promise<Metadata> {
-  if (!productReader.base || !productReader.barcodes) throw new Error('银泰模板资料读取不可用。');
-  read.signal.throwIfAborted();
-  const entity = { ...read, entityId: product.id }, basics = await productReader.base.read({ ...entity, parameters: { productId: product.id } });
-  if (!basics || basics.productId !== product.id || basics.code !== product.code || basics.name !== product.name) throw new Error('商品资料已变化，请重新查询。');
-  const barcodes = new Map<string,string>(), seen = new Set<string>();
-  for (let page=1, total=0, version:number|undefined;;page++) {
+export async function readYintaiBarcodeMap(productId: string, read: { readonly signal: AbortSignal; readonly identity: Parameters<InventoryOutputReader['readOutput']>[0]['identity']; readonly routeInstanceId: string }, productReader: ProductFullPageReadOnlyReader): Promise<{ readonly barcodes: ReadonlyMap<string, string>; readonly seen: ReadonlySet<string> }> {
+  if (!productReader.barcodes) throw new Error('银泰模板资料读取不可用。');
+  const entity = { ...read, entityId: productId }, barcodes = new Map<string, string>(), seen = new Set<string>();
+  for (let page = 1, total = 0, version: number | undefined; ; page++) {
     read.signal.throwIfAborted();
-    const result = await productReader.barcodes.read({ ...entity, parameters: { productId: entityId("product",product.id), view: 'SKU', page, pageSize: 100 } });
-    if (!result || !('kind' in result) || result.kind !== 'SKU_PAGE' || result.productId !== product.id || result.page !== page || (version !== undefined && (result.version !== version || result.totalSkus !== total))) throw new Error('条码资料已变化，请重试。');
-    version=result.version;total=result.totalSkus;
+    const result = await productReader.barcodes.read({ ...entity, parameters: { productId: entityId("product", productId), view: 'SKU', page, pageSize: 100 } });
+    if (!result || !('kind' in result) || result.kind !== 'SKU_PAGE' || result.productId !== productId || result.page !== page || (version !== undefined && (result.version !== version || result.totalSkus !== total))) throw new Error('条码资料已变化，请重试。');
+    version = result.version; total = result.totalSkus;
     for (const sku of result.items) {
       if (seen.has(sku.skuId)) throw new Error('条码资料重复，请重试。'); seen.add(sku.skuId);
       let code = sku.main?.enabled && sku.main.kind === 'MAIN' ? sku.main.barcode : sku.firstConfirmedOld?.enabled ? sku.firstConfirmedOld.barcode : undefined;
-      for (let bp = 1; !code && sku.confirmedOldCount > 1; bp++) { read.signal.throwIfAborted(); const rec = await productReader.barcodes.read({ ...entity, parameters: { productId: entityId("product", product.id), skuId: entityId("sku", sku.skuId), page: bp, pageSize: 100 } }); if (!rec || 'kind' in rec || rec.productId !== product.id || rec.version !== version) throw new Error('条码资料已变化，请重试。'); code = rec.items.find(x => x.kind === 'CONFIRMED_OLD' && x.enabled)?.barcode; if (code || bp * rec.pageSize >= rec.total || !rec.items.length) break; }
+      for (let bp = 1; !code && sku.confirmedOldCount > 1; bp++) { read.signal.throwIfAborted(); const rec = await productReader.barcodes.read({ ...entity, parameters: { productId: entityId("product", productId), skuId: entityId("sku", sku.skuId), page: bp, pageSize: 100 } }); if (!rec || 'kind' in rec || rec.productId !== productId || rec.version !== version) throw new Error('条码资料已变化，请重试。'); code = rec.items.find(x => x.kind === 'CONFIRMED_OLD' && x.enabled)?.barcode; if (code || bp * rec.pageSize >= rec.total || !rec.items.length) break; }
       if (code) barcodes.set(sku.skuId, code);
     }
     if (seen.size === total) break;
     if (!result.items.length || seen.size > total) throw new Error('条码资料不完整，请重试。');
   }
-  for (const group of product.colorFits) {
-    for (const entry of group.skus ?? []) if (!seen.has(entry.skuId)) throw new Error('库存与条码规格不一致，请重新查询。');
-    for (const row of group.rows) for (const cell of Object.values(row.cells)) if (cell.skuId !== null && !seen.has(cell.skuId)) throw new Error('库存与条码规格不一致，请重新查询。');
-  }
+  return { barcodes, seen };
+}
+async function readFallbackProductMetadata(product: InventoryProduct, read: Parameters<InventoryOutputReader['readOutput']>[0], productReader: ProductFullPageReadOnlyReader): Promise<Metadata> {
+  if (!productReader.base || !productReader.barcodes) throw new Error('银泰模板资料读取不可用。');
+  read.signal.throwIfAborted();
+  const basics = await productReader.base.read({ ...read, entityId: product.id, parameters: { productId: product.id } });
+  if (!basics || basics.productId !== product.id || basics.code !== product.code || basics.name !== product.name) throw new Error('商品资料已变化，请重新查询。');
+  const { barcodes, seen } = await readYintaiBarcodeMap(product.id, read, productReader);
+  for (const g of product.colorFits) { for (const e of g.skus ?? []) if (!seen.has(e.skuId)) throw new Error('库存与条码规格不一致，请重新查询。'); for (const r of g.rows) for (const c of Object.values(r.cells)) if (c.skuId !== null && !seen.has(c.skuId)) throw new Error('库存与条码规格不一致，请重新查询。'); }
   return { systemCode: basics.systemCode, retailPrice: basics.retailPrice, barcodes };
 }
 function hasExportableYintaiSku(product: InventoryProduct): boolean {
