@@ -364,7 +364,7 @@ test("finance query reader: party statement excludes bad-debt/returns/discounts 
             return {
               rows: [
                 // 07-10: sales unpaid +500
-                { business_date: "2024-07-10", source_kind: "SALES", document_id: ID_DOC, number: "SA-1", summary: "销货挂账", amount: "500.00", discount_amount: "0.00", net_delta: "500.00", sort_rank: 2 },
+                { business_date: "2024-07-10", source_kind: "SALES", document_id: ID_DOC, number: "SA-1", summary: "销货挂账", scope_label: "大西洋银泰ST", doc_note: "客户挂账", amount: "500.00", discount_amount: "0.00", net_delta: "500.00", sort_rank: 2 },
                 // 07-15: mid-period opening carry-over +100 (MUST NOT inflate 07-10 running balance)
                 { business_date: "2024-07-15", source_kind: "OPENING", document_id: null, number: "期初结转", summary: "期初往来结余", amount: "100.00", discount_amount: "0.00", net_delta: "100.00", sort_rank: 0 },
                 // 07-18: bad-debt write-off -100 (MUST NOT count as cash periodSettled)
@@ -392,6 +392,8 @@ test("finance query reader: party statement excludes bad-debt/returns/discounts 
   // Mid-period opening on 07-15 MUST NOT be pre-added to 07-01 opening balance
   assert.equal(stmt.openingNetReceivable, "0.00");
   assert.equal(stmt.entries[0]?.businessDate, "2024-07-10");
+  assert.equal(stmt.entries[0]?.scopeLabel, "大西洋银泰ST");
+  assert.equal(stmt.entries[0]?.note, "客户挂账");
   assert.equal(stmt.entries[0]?.runningNetReceivable, "500.00");
   assert.equal(stmt.entries[1]?.sourceKind, "OPENING");
   assert.equal(stmt.entries[1]?.runningNetReceivable, "600.00");
@@ -484,7 +486,7 @@ test("finance query reader: fund account ledger clamps out-of-range page and ord
             capturedSql = sql;
             return {
               rows: [
-                { opening_bal: "100.00", period_inflow: "100.00", period_outflow: "30.00", business_date: "2026-12-01", source_kind: "SALES_DAILY", document_id: null, number: "销货日合计", summary: "大西洋银泰 · 当日零售收银", delta: "70.00", inflow: "100.00", outflow: "30.00", sort_rank: 1, sales_count: 3 },
+                { opening_bal: "100.00", period_inflow: "100.00", period_outflow: "30.00", business_date: "2026-12-01", source_kind: "SALES_DAILY", document_id: null, number: "销货日合计", summary: "大西洋银泰 · 当日零售收银", scope_label: "大西洋银泰", doc_note: "当日零售收银", delta: "70.00", inflow: "100.00", outflow: "30.00", sort_rank: 1, sales_count: 3 },
               ],
             };
           }
@@ -506,9 +508,58 @@ test("finance query reader: fund account ledger clamps out-of-range page and ord
   assert.equal(ledger.entries.length, 1);
   assert.equal(ledger.entries[0]?.inflow, "100.00");
   assert.equal(ledger.entries[0]?.outflow, "30.00");
+  assert.equal(ledger.entries[0]?.scopeLabel, "大西洋银泰");
+  assert.equal(ledger.entries[0]?.note, "当日零售收银");
   assert.equal(ledger.entries[0]?.runningBalance, "170.00");
   assert.ok(capturedSql.includes("ORDER BY business_date ASC, sort_rank ASC, number ASC, tie_key ASC"), "fund ledger query must include tie_key in ORDER BY");
   assert.ok(capturedSql.includes("SUM(GREATEST(delta, 0))::numeric AS inflow"), "SALES_DAILY must preserve gross inflow separately from outflow");
+  assert.equal(capturedSql.includes("ph.note"), false, "pure FINANCE fund ledger query must never read purchase_header.note");
+});
+
+test("finance security: pure FINANCE cannot read purchase_header.note in party statement or fund ledger, while ADMIN/WAREHOUSE can", async () => {
+  const runForRole = async (role: string, roles?: readonly string[]) => {
+    const sqls: string[] = [];
+    const mockPool: PgPool = {
+      async query() { return { rows: [] }; },
+      async connect() {
+        return {
+          async query(sql: string) {
+            sqls.push(sql);
+            if (sql.includes("FROM naijue_erp.user_account")) {
+              return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "测试", role, roles: roles ?? [role], employment_status: "在职", hall_id: null, hall_enabled: null }] };
+            }
+            if (sql.includes("FROM naijue_erp.supplier WHERE id")) return { rows: [{ id: ID_PARTY, code: "S-1", name: "测试供应商" }] };
+            if (sql.includes("FROM naijue_erp.payment_account WHERE id")) return { rows: [{ id: ID_ACC_A, name: "30101工行" }] };
+            return { rows: [] };
+          },
+          release() {},
+        };
+      },
+    } as unknown as PgPool;
+    const reader = new PostgresFinanceQueryReader(mockPool);
+    await reader.queryPartyStatement({ accountId: ID_ACTOR, hallId: null }, { partyKind: "SUPPLIER", partyId: ID_PARTY, dateFrom: null, dateTo: null }, new AbortController().signal);
+    await reader.queryFundAccountLedger({ accountId: ID_ACTOR, hallId: null }, { accountId: ID_ACC_A, dateFrom: null, dateTo: null, collapseDailySales: true }, new AbortController().signal);
+    return {
+      stmtSql: sqls.find(s => s.includes("FROM party_movements")) ?? "",
+      ledgerSql: sqls.find(s => s.includes("FROM collapsed")) ?? "",
+    };
+  };
+
+  const fin = await runForRole("FINANCE", ["FINANCE"]);
+  assert.equal(fin.stmtSql.includes("ph.note") || fin.stmtSql.includes("ph.bridge_note") || fin.stmtSql.includes("b.note"), false, "FINANCE party statement must never select purchase_header.note or bridge purchase note");
+  assert.equal(fin.ledgerSql.includes("ph.note") || fin.ledgerSql.includes("b.note"), false, "FINANCE fund ledger must never select purchase_header.note or bridge purchase note");
+
+  const finSales = await runForRole("FINANCE", ["FINANCE", "SALESPERSON"]);
+  assert.equal(finSales.stmtSql.includes("ph.note") || finSales.stmtSql.includes("ph.bridge_note") || finSales.stmtSql.includes("b.note"), false, "FINANCE+SALESPERSON party statement must never select purchase notes");
+  assert.equal(finSales.ledgerSql.includes("ph.note") || finSales.ledgerSql.includes("b.note"), false, "FINANCE+SALESPERSON fund ledger must never select purchase notes");
+
+  const admin = await runForRole("ADMIN", ["ADMIN"]);
+  assert.equal(admin.stmtSql.includes("ph.note") && admin.stmtSql.includes("b.note") && admin.stmtSql.includes("CASE WHEN ph.rn = 1 THEN NULLIF(BTRIM(ph.bridge_note), '') ELSE NULL END"), true, "ADMIN party statement may read purchase notes with rn=1 bridge fallback");
+  assert.equal(admin.ledgerSql.includes("ph.note") && admin.ledgerSql.includes("b.note"), true, "ADMIN fund ledger may read purchase notes");
+
+  const finWh = await runForRole("FINANCE", ["FINANCE", "WAREHOUSE"]);
+  assert.equal(finWh.stmtSql.includes("ph.note") && finWh.stmtSql.includes("b.note"), true, "FINANCE+WAREHOUSE party statement may read purchase notes");
+  assert.equal(finWh.ledgerSql.includes("ph.note") && finWh.ledgerSql.includes("b.note"), true, "FINANCE+WAREHOUSE fund ledger may read purchase notes");
 });
 
 test("finance accounting guard: sales_header.net_due stays natively signed without -ABS(net_due) coercion", () => {

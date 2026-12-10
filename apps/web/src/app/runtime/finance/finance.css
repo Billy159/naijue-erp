@@ -191,6 +191,18 @@
 .fin-del-icon { width: 26px; height: 26px; border: none; border-radius: 4px; background: #fff0ee; color: var(--ca-critical, #f53f3f); font-size: 14px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
 .fin-del-icon:hover:not(:disabled) { background: #ffdad4; color: #cb2634; }
 
+.fin-drawer.is-readonly .fin-input:disabled,
+.fin-drawer.is-readonly .fin-picker-trigger.is-disabled,
+.fin-drawer.is-readonly .fin-amt-wrap.is-disabled { opacity: 1; background: var(--ca-surface-subtle, #f7f8fa); border-color: var(--ca-line-subtle, #eceef1); color: var(--ca-ink, #1d2129); cursor: default; }
+.fin-drawer.is-readonly .fin-amt-input:disabled { color: var(--ca-ink, #1d2129); -webkit-text-fill-color: var(--ca-ink, #1d2129); }
+.fin-drawer.is-readonly .fin-picker-caret,
+.fin-drawer.is-readonly .fin-picker-clear { display: none; }
+.fin-drawer.is-readonly .fin-pill-btn:disabled { opacity: 1; cursor: default; }
+.fin-drawer.is-readonly .fin-date-host { pointer-events: none; opacity: 0.92; }
+.fin-readonly-bar { padding: 7px 11px; border-radius: 6px; font-size: 12px; color: var(--ca-ink-2, #4e5969); background: var(--ca-surface-subtle, #f7f8fa); border: 1px solid var(--ca-line, #e5e6eb); }
+.fin-copy-bar { padding: 8px 11px; border-radius: 6px; font-size: 12px; color: var(--ca-primary-ink, #165dff); background: var(--ca-primary-soft, #e8f3ff); border: 1px solid #bedaff; }
+.fin-copy-warn { padding: 8px 11px; border-radius: 6px; font-size: 12px; color: #b85200; background: #fff7e8; border: 1px solid #ffe4ba; }
+
 .fin-modal-backdrop { position: fixed; inset: 0; background: rgba(29, 33, 41, 0.38); z-index: 950; display: flex; align-items: center; justify-content: center; padding: 16px; }
 .fin-modal { width: min(460px, 100%); background: #fff; border-radius: 6px; box-shadow: 0 20px 48px rgba(22, 34, 52, 0.24); border: 1px solid #e5e6eb; overflow: hidden; }
 .fin-modal-head { padding: 14px 18px; border-bottom: 1px solid #e5e6eb; background: #f7f8fa; display: flex; align-items: center; justify-content: space-between; }
