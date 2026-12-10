@@ -366,7 +366,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const handleDebtPartyChange = (nextKey: string) => {
     const prevKind = debtPartyKey.split(':')[0] || '', nextKind = nextKey.split(':')[0] || '';
     setDebtPartyKey(nextKey);
-    if (!nextKind || nextKey === debtPartyKey || (prevKind && nextKind === prevKind)) return;
+    if (!nextKind || nextKey === debtPartyKey || (prevKind && nextKind === prevKind) || (!prevKind && debtCopiedFrom)) return;
     if (nextKind === 'SUPPLIER' && isReceivableAdjustDir(debtDirection)) setDebtDirection('PAYABLE_UP');
     else if (nextKind === 'CUSTOMER' && !isReceivableAdjustDir(debtDirection)) setDebtDirection('RECEIVABLE_UP');
   };
