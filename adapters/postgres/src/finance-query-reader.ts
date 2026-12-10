@@ -176,6 +176,7 @@ const PARTY_MOVEMENTS_CTE = `
       CASE d.doc_kind
         WHEN 'PAYMENT' THEN COALESCE(${DOC_SETTLE_ACCS_SQL}, '往来付款')
         WHEN 'RECEIPT' THEN COALESCE(${DOC_SETTLE_ACCS_SQL}, '往来收款')
+        -- Finance v6 folds retired WAREHOUSE expenses into 总部公共 (consistent with queryProfitReport getUnit & FUND_MOVEMENTS_CTE)
         WHEN 'EXPENSE' THEN CASE d.scope_kind WHEN 'HALL' THEN COALESCE(hl.name, '营业厅') ELSE '总部公共' END
         ELSE '手工欠账'
       END AS scope_label,

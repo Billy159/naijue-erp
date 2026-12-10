@@ -120,6 +120,7 @@ function copyEditorAsNew(source: EditorState, refs: FinanceReferencesResult | nu
     copyWarning: uniqWarnings.length > 0 ? `原单含不可用项（${uniqWarnings.join('、')}），已自动清空，请重新选择` : null,
     copySeq: source.copySeq + 1,
     number: null, sourceNumber: null, creatorName: null, docKind: source.docKind,
+    // Finance v6 folds retired WAREHOUSE expenses into 总部公共 (HQ); new/copied vouchers intentionally use HQ/HALL only.
     businessDate: todayIso(), scopeMode, originalScopeKind: null, hallId,
     unpaidCredit: false, isPartialCredit: false, splitMode: rawSettlements.length > 1,
     partyKey, fromAccountId, toAccountId, transferAmount: '', discountAmount: '',
