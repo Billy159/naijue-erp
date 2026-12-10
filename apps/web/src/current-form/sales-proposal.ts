@@ -682,6 +682,32 @@ export class SalesProposalSession {
     }
     return { ok, completed: !!(color && fit && size) };
   }
+  selectMultipleSizes(ids: readonly string[]): { readonly ok: boolean; readonly count: number; readonly firstKey: string | null } {
+    const uniqueIds = [...new Set(ids)], fail = { ok: false, count: 0, firstKey: null } as const;
+    if (!uniqueIds.length) return fail;
+    if (uniqueIds.length === 1) { const ok = this.selectSpec('size', uniqueIds[0]!); return { ok, count: ok ? 1 : 0, firstKey: null }; }
+    const picker = this.#state.picker, target = this.#entryTarget, draft = this.#state.draft, entry = target ? this.#entry(target.direction, target.key) : null;
+    if (this.#state.disposed || this.#state.lineEdit || picker?.kind !== 'sku' || picker.phase !== 'ready' || !target || !entry?.product || picker.product?.id !== entry.product.id) return fail;
+    if (!entry.color || !entry.fit) { this.#publish({ notice: '请先选择颜色和版型，再选择尺码。' }); return fail; }
+    if (draft.lines.length + uniqueIds.length > 200) { this.#publish({ notice: '单据明细最多 200 行，请减少所选尺码数量。' }); return fail; }
+    if (!/^-?[1-9]\d{0,18}$/.test(entry.quantity) || (draft.businessType !== 'SALE' && entry.quantity.startsWith('-') !== (target.direction === 'IN'))) { this.#publish({ notice: '请先填写有效的非零数量，再批量选择尺码。' }); return fail; }
+    try { quantity(entry.quantity); } catch { this.#publish({ notice: '数量超出可用范围，输入已保留。' }); return fail; }
+    const rows = picker.specSkus ?? picker.result!.items as readonly CurrentFormSku[], newLines: SalesProposalLine[] = [];
+    for (const id of uniqueIds) {
+      const legacy = rows.find(row => row.id === id || row.sizeId === id), sizeId = legacy?.sizeId ?? id;
+      const group = this.#state.sizeGroups.groups.find(g => g.sizes.some(size => size.id === sizeId)), size = group?.sizes.find(s => s.id === sizeId);
+      const chosen = size ?? (!this.#reader.readSizeGroups && legacy ? { id: legacy.sizeId, name: legacy.sizeName } : null);
+      if (!chosen) return fail;
+      const sku = rows.find(row => row.productId === entry.product!.id && row.colorId === entry.color!.id && row.fitId === entry.fit!.id && row.sizeId === chosen.id) ?? null;
+      const identity = this.#localLineIdentity({ product: entry.product, sku, color: entry.color, fit: entry.fit, size: { id: chosen.id, name: chosen.name }, sizeGroup: group ? { id: group.id, name: group.name } : null });
+      if (!identity) return fail;
+      newLines.push({ key: `local-line-${++this.#nextLine}`, ...identity, product: entry.product, quantity: entry.quantity, dealPrice: entry.dealPrice, pricingRule: entry.pricingRule, discount: entry.discount, isGift: entry.isGift, zeroConfirmed: entry.zeroConfirmed });
+    }
+    this.closePicker();
+    const ok = this.#edit({ ...draft, lines: [...draft.lines, ...newLines] });
+    if (ok) this.clearEntry(target.direction, entry.key);
+    return { ok, count: ok ? newLines.length : 0, firstKey: ok ? newLines[0]!.key : null };
+  }
   async selectProductWithAutoSpecs(id: string): Promise<{ readonly ok: boolean; readonly completed: boolean }> {
     const target = this.#entryTarget, edit = this.#state.lineEdit;
     const ok = await this.select(id);
