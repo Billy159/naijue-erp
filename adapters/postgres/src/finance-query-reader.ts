@@ -79,84 +79,91 @@ function assertActive(signal: AbortSignal): void {
   if (signal.aborted) throw new DomainError("FINANCE_READ_ABORTED", "财务查询已取消");
 }
 
-/**
- * Shared SQL CTE for ALL posted party balance movements (net_receivable sign convention).
- *   > 0 : party owes company (对方欠我 / 应收)
- *   < 0 : company owes party (我欠对方 / 应付)
- */
+const DOC_LINE_CATS_SQL = `(SELECT string_agg(fc.name, '、' ORDER BY fl.line_no) FROM naijue_erp.finance_document_line fl JOIN naijue_erp.finance_category fc ON fc.id = fl.category_id WHERE fl.document_id = d.id)`;
+const DOC_SETTLE_ACCS_SQL = `(SELECT string_agg(DISTINCT pa.name, '、' ORDER BY pa.name) FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.payment_account pa ON pa.id = fs.payment_account_id WHERE fs.document_id = d.id)`;
+
+function openingBucketSql(a: string, ft: string, pFrom: string, pTo: string): string {
+  return `(${pTo}::date IS NULL OR ${a}.business_date <= ${pTo}::date) AND ((${pFrom}::date IS NOT NULL AND (${a}.business_date < ${pFrom}::date OR (${a}.source_kind = 'OPENING' AND ${a}.business_date = ${pFrom}::date))) OR (${pFrom}::date IS NULL AND ${a}.source_kind = 'OPENING' AND (${ft}.first_tx_date IS NULL OR ${a}.business_date <= ${ft}.first_tx_date)))`;
+}
+
+function periodBucketSql(a: string, ft: string, pFrom: string, pTo: string): string {
+  return `(${pTo}::date IS NULL OR ${a}.business_date <= ${pTo}::date) AND NOT ((${pFrom}::date IS NOT NULL AND (${a}.business_date < ${pFrom}::date OR (${a}.source_kind = 'OPENING' AND ${a}.business_date = ${pFrom}::date))) OR (${pFrom}::date IS NULL AND ${a}.source_kind = 'OPENING' AND (${ft}.first_tx_date IS NULL OR ${a}.business_date <= ${ft}.first_tx_date)))`;
+}
+
+function mapCategoryRow(r: Record<string, unknown>): FinanceCategoryRecord {
+  return {
+    id: String(r.id), kind: String(r.kind) as FinanceCategoryKind, code: String(r.code), name: String(r.name),
+    parentId: r.parent_id ? String(r.parent_id) : null, parentName: r.parent_name ? String(r.parent_name) : null,
+    statGroup: String(r.stat_group) as FinanceStatGroup, includeInProfit: Boolean(r.include_in_profit),
+    description: r.description ? String(r.description) : null, isLeaf: Boolean(r.is_leaf),
+    enabled: Boolean(r.enabled), version: Number(r.version),
+  };
+}
+
+function mapDrillItem(r: Record<string, unknown>, docKind: "EXPENSE" | "OTHER_INCOME"): ProfitReportDrillItem {
+  return {
+    documentId: String(r.document_id), number: String(r.number), docKind, businessDate: isoDate(r.business_date),
+    categoryCode: String(r.category_code), categoryName: String(r.category_name),
+    statGroup: String(r.stat_group) as FinanceStatGroup, amount: formatMinorMoney(toMinor(r.amount)),
+    purpose: r.purpose ? String(r.purpose) : null,
+  };
+}
+
+/** Shared SQL CTE for posted party balance movements (>0 party owes company, <0 company owes party). */
 const PARTY_MOVEMENTS_CTE = `
   party_movements AS (
     SELECT op.party_kind, op.party_id, op.opening_date AS business_date, 'OPENING'::text AS source_kind,
       NULL::uuid AS document_id, false AS has_detail_page, '期初结转'::text AS number,
-      COALESCE(op.note, '期初往来结余') AS summary,
+      COALESCE(op.note, '期初往来结余') AS summary, '期初结转'::text AS scope_label, NULLIF(BTRIM(op.note), '') AS doc_note,
       ABS(op.net_receivable)::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
-      0::numeric(18,2) AS settled_amount,
-      op.net_receivable::numeric(18,2) AS net_delta, 0 AS sort_rank
+      0::numeric(18,2) AS settled_amount, op.net_receivable::numeric(18,2) AS net_delta, 0 AS sort_rank
     FROM naijue_erp.finance_opening_party op
-
     UNION ALL
     SELECT 'SUPPLIER'::text AS party_kind, b.supplier_id AS party_id, b.business_date, 'PURCHASE'::text AS source_kind,
       b.id AS document_id, false AS has_detail_page, b.number,
-      CASE WHEN b.business_type = 'PURCHASE_RETURN' THEN '采购退货' ELSE '采购进货' END
-        || COALESCE(' · ' || b.warehouse_name, '') || '（历史桥接）' AS summary,
-      b.payable_amount::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
-      b.cash_paid_amount::numeric(18,2) AS settled_amount,
+      CASE WHEN b.business_type = 'PURCHASE_RETURN' THEN '采购退货' ELSE '采购进货' END || COALESCE(' · ' || b.warehouse_name, '') || '（历史桥接）' AS summary,
+      COALESCE(NULLIF(BTRIM(b.warehouse_name), ''), '总仓') || CASE WHEN b.business_type = 'PURCHASE_RETURN' THEN '（退货）' ELSE '' END AS scope_label,
+      NULLIF(BTRIM(b.note), '') AS doc_note,
+      b.payable_amount::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount, b.cash_paid_amount::numeric(18,2) AS settled_amount,
       (-(b.payable_amount - b.cash_paid_amount))::numeric(18,2) AS net_delta, 1 AS sort_rank
     FROM naijue_erp.finance_purchase_ap_bridge b
     WHERE b.status = 'APPROVED' AND (b.payable_amount <> 0 OR b.cash_paid_amount <> 0)
       AND NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id)
-
     UNION ALL
     SELECT 'SUPPLIER'::text AS party_kind, ph.supplier_id AS party_id, ph.business_date, 'PURCHASE'::text AS source_kind,
       ph.id AS document_id, true AS has_detail_page, ph.number,
-      CASE ph.business_type WHEN 'RETURN' THEN '采购退货' ELSE '采购进货' END
-        || COALESCE(' · ' || w.name, '') AS summary,
+      CASE ph.business_type WHEN 'RETURN' THEN '采购退货' ELSE '采购进货' END || COALESCE(' · ' || w.name, '') AS summary,
+      COALESCE(NULLIF(BTRIM(w.name), ''), '总仓') || CASE ph.business_type WHEN 'RETURN' THEN '（退货）' ELSE '' END AS scope_label,
+      COALESCE(NULLIF(BTRIM(ph.note), ''), NULLIF(BTRIM(ph.bridge_note), '')) AS doc_note,
       ABS(ph.total_amount)::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
       (CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END)::numeric(18,2) AS settled_amount,
       (-(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END))::numeric(18,2) AS net_delta, 1 AS sort_rank
     FROM (
-      SELECT ph.*, b.cash_paid_amount AS bridge_cash,
-             ROW_NUMBER() OVER (
-               PARTITION BY ph.number, ph.supplier_id
-               ORDER BY ph.created_at ASC NULLS LAST, ph.id ASC
-             ) AS rn
+      SELECT ph.*, b.cash_paid_amount AS bridge_cash, b.note AS bridge_note,
+             ROW_NUMBER() OVER (PARTITION BY ph.number, ph.supplier_id ORDER BY ph.created_at ASC NULLS LAST, ph.id ASC) AS rn
       FROM naijue_erp.purchase_header ph
-      LEFT JOIN naijue_erp.finance_purchase_ap_bridge b
-        ON b.number = ph.number AND b.supplier_id = ph.supplier_id AND b.status = 'APPROVED'
+      LEFT JOIN naijue_erp.finance_purchase_ap_bridge b ON b.number = ph.number AND b.supplier_id = ph.supplier_id AND b.status = 'APPROVED'
       WHERE ph.status = 'APPROVED'
     ) ph
     LEFT JOIN naijue_erp.warehouse w ON w.id = ph.warehouse_id
     WHERE ph.total_amount <> 0 OR (ph.rn = 1 AND COALESCE(ph.bridge_cash, 0) <> 0)
-
     UNION ALL
     SELECT 'CUSTOMER'::text AS party_kind, h.customer_id AS party_id, h.business_date, 'SALES'::text AS source_kind,
       h.id AS document_id, true AS has_detail_page, h.number,
-      COALESCE(hl.name, CASE
-        WHEN h.business_type = 'RETURN' AND h.net_due < 0 THEN '销售退货'
-        WHEN h.business_type IN ('RETURN', 'EXCHANGE') THEN '销售换货'
-        ELSE '销货单'
-      END)
+      COALESCE(hl.name, CASE WHEN h.business_type = 'RETURN' AND h.net_due < 0 THEN '销售退货' WHEN h.business_type IN ('RETURN', 'EXCHANGE') THEN '销售换货' ELSE '销货单' END)
         || COALESCE(' · ' || sp.name, '')
-        || CASE
-          WHEN h.business_type = 'RETURN' AND h.net_due < 0 THEN '（退货）'
-          WHEN h.business_type IN ('RETURN', 'EXCHANGE') THEN '（换货）'
-          ELSE ''
-        END
+        || CASE WHEN h.business_type = 'RETURN' AND h.net_due < 0 THEN '（退货）' WHEN h.business_type IN ('RETURN', 'EXCHANGE') THEN '（换货）' ELSE '' END
         || COALESCE(' · ' || NULLIF(BTRIM(h.note), ''), '') AS summary,
-      ABS(h.net_due)::numeric(18,2) AS amount,
-      0::numeric(18,2) AS discount_amount,
-      COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END)
-                FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0)::numeric(18,2) AS settled_amount,
-      (h.net_due
-        - COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END)
-                    FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0))::numeric(18,2) AS net_delta,
-      2 AS sort_rank
+      COALESCE(NULLIF(BTRIM(hl.name), ''), '门店')
+        || CASE WHEN h.business_type = 'RETURN' AND h.net_due < 0 THEN '（退货）' WHEN h.business_type IN ('RETURN', 'EXCHANGE') THEN '（换货）' ELSE '' END AS scope_label,
+      NULLIF(BTRIM(h.note), '') AS doc_note,
+      ABS(h.net_due)::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount,
+      COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0)::numeric(18,2) AS settled_amount,
+      (h.net_due - COALESCE((SELECT SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END) FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id), 0))::numeric(18,2) AS net_delta, 2 AS sort_rank
     FROM naijue_erp.sales_header h
     LEFT JOIN naijue_erp.hall hl ON hl.id = h.hall_id
     LEFT JOIN naijue_erp.staff sp ON sp.id = h.salesperson_id
-    WHERE h.status = 'APPROVED'
-      AND (h.net_due <> 0 OR EXISTS (SELECT 1 FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id AND ss.amount <> 0))
-
+    WHERE h.status = 'APPROVED' AND (h.net_due <> 0 OR EXISTS (SELECT 1 FROM naijue_erp.sales_settlement ss WHERE ss.sales_id = h.id AND ss.amount <> 0))
     UNION ALL
     SELECT d.party_kind, d.party_id, d.business_date, d.doc_kind AS source_kind,
       d.id AS document_id, true AS has_detail_page, d.number,
@@ -164,54 +171,44 @@ const PARTY_MOVEMENTS_CTE = `
         WHEN 'PAYMENT' THEN CASE WHEN d.total_amount < 0 THEN '往来退款' ELSE '往来付款' END
         WHEN 'RECEIPT' THEN CASE WHEN d.total_amount < 0 THEN '退回客户款' ELSE '往来回款' END
         WHEN 'EXPENSE' THEN '往来费用'
-        ELSE CASE d.adjust_direction
-          WHEN 'RECEIVABLE_UP' THEN '应收增加'
-          WHEN 'PAYABLE_UP' THEN '应付增加'
-          WHEN 'RECEIVABLE_DOWN' THEN '应收减少'
-          ELSE '应付减少'
-        END
+        ELSE CASE d.adjust_direction WHEN 'RECEIVABLE_UP' THEN '应收增加' WHEN 'PAYABLE_UP' THEN '应付增加' WHEN 'RECEIVABLE_DOWN' THEN '应收减少' ELSE '应付减少' END
       END) AS summary,
+      CASE d.doc_kind
+        WHEN 'PAYMENT' THEN COALESCE(${DOC_SETTLE_ACCS_SQL}, '往来付款')
+        WHEN 'RECEIPT' THEN COALESCE(${DOC_SETTLE_ACCS_SQL}, '往来收款')
+        WHEN 'EXPENSE' THEN CASE d.scope_kind WHEN 'HALL' THEN COALESCE(hl.name, '营业厅') ELSE '总部公共' END
+        ELSE '手工欠账'
+      END AS scope_label,
+      NULLIF(BTRIM(d.note), '') AS doc_note,
       d.total_amount::numeric(18,2) AS amount, d.discount_amount::numeric(18,2) AS discount_amount,
-      (CASE d.doc_kind
-        WHEN 'EXPENSE' THEN COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0)
-        WHEN 'PAYMENT' THEN d.total_amount
-        WHEN 'RECEIPT' THEN d.total_amount
-        ELSE 0
-      END)::numeric(18,2) AS settled_amount,
+      (CASE d.doc_kind WHEN 'EXPENSE' THEN COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0) WHEN 'PAYMENT' THEN d.total_amount WHEN 'RECEIPT' THEN d.total_amount ELSE 0 END)::numeric(18,2) AS settled_amount,
       (CASE d.doc_kind
         WHEN 'PAYMENT' THEN (d.total_amount + d.discount_amount)
         WHEN 'RECEIPT' THEN -(d.total_amount + d.discount_amount)
-        WHEN 'PARTY_ADJUST' THEN CASE
-          WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount
-          ELSE -d.total_amount
-        END
+        WHEN 'PARTY_ADJUST' THEN CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END
         WHEN 'EXPENSE' THEN -(d.total_amount - COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0))
         ELSE 0
-      END)::numeric(18,2) AS net_delta,
-      3 AS sort_rank
+      END)::numeric(18,2) AS net_delta, 3 AS sort_rank
     FROM naijue_erp.finance_document d
-    WHERE d.status = 'APPROVED'
-      AND d.party_id IS NOT NULL
-      AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')
+    LEFT JOIN naijue_erp.hall hl ON hl.id = d.hall_id
+    WHERE d.status = 'APPROVED' AND d.party_id IS NOT NULL AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'PARTY_ADJUST', 'EXPENSE')
   )
 `;
 
-/**
- * Shared SQL CTE for ALL posted fund account movements (signed delta).
- */
+/** Shared SQL CTE for posted fund account movements (signed delta). */
 const FUND_MOVEMENTS_CTE = `
   fund_movements AS (
     SELECT f.payment_account_id AS account_id, f.opening_date AS business_date, 'OPENING'::text AS source_kind,
-      NULL::uuid AS document_id, '期初结转'::text AS number,
-      COALESCE(f.note, '期初资金余额') AS summary,
-      f.amount::numeric(18,2) AS delta, 0 AS sort_rank,
-      '0:' || f.payment_account_id::text AS tie_key
+      NULL::uuid AS document_id, '期初结转'::text AS number, COALESCE(f.note, '期初资金余额') AS summary,
+      '期初资金结转'::text AS scope_label, NULLIF(BTRIM(f.note), '') AS doc_note,
+      f.amount::numeric(18,2) AS delta, 0 AS sort_rank, '0:' || f.payment_account_id::text AS tie_key
     FROM naijue_erp.finance_opening_fund f
-
     UNION ALL
     SELECT ss.payment_account_id AS account_id, h.business_date, 'SALES'::text AS source_kind,
       h.id AS document_id, h.number,
       COALESCE(hl.name, c.name, '零售') || CASE WHEN ss.direction = 'REFUND' THEN ' · 销售退款' ELSE ' · 销售收银' END AS summary,
+      COALESCE(NULLIF(BTRIM(hl.name), ''), NULLIF(BTRIM(c.name), ''), '零售') || CASE WHEN hl.name IS NOT NULL AND NULLIF(BTRIM(c.name), '') IS NOT NULL THEN ' · ' || c.name ELSE '' END AS scope_label,
+      NULLIF(BTRIM(h.note), '') AS doc_note,
       CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END::numeric(18,2) AS delta, 1 AS sort_rank,
       '1:' || LPAD(ss.line_no::text, 6, '0') || ':' || ss.id::text AS tie_key
     FROM naijue_erp.sales_settlement ss
@@ -219,43 +216,28 @@ const FUND_MOVEMENTS_CTE = `
     LEFT JOIN naijue_erp.hall hl ON hl.id = h.hall_id
     LEFT JOIN naijue_erp.customer c ON c.id = h.customer_id
     WHERE h.status = 'APPROVED' AND ss.amount > 0
-
     UNION ALL
     SELECT b.payment_account_id AS account_id, b.business_date, 'PURCHASE'::text AS source_kind,
-      b.id AS document_id, b.number,
-      COALESCE(sup.name, '供应商') || ' · 采购现付' AS summary,
-      (-b.cash_paid_amount)::numeric(18,2) AS delta, 2 AS sort_rank,
-      '2:' || b.id::text AS tie_key
+      b.id AS document_id, b.number, COALESCE(sup.name, '供应商') || ' · 采购现付' AS summary,
+      COALESCE(sup.name, '供应商') AS scope_label,
+      COALESCE(NULLIF(BTRIM(b.note), ''), (SELECT NULLIF(BTRIM(ph.note), '') FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id AND ph.status = 'APPROVED' ORDER BY ph.created_at ASC NULLS LAST, ph.id ASC LIMIT 1)) AS doc_note,
+      (-b.cash_paid_amount)::numeric(18,2) AS delta, 2 AS sort_rank, '2:' || b.id::text AS tie_key
     FROM naijue_erp.finance_purchase_ap_bridge b
     LEFT JOIN naijue_erp.supplier sup ON sup.id = b.supplier_id
     WHERE b.status = 'APPROVED' AND b.payment_account_id IS NOT NULL AND b.cash_paid_amount <> 0
-      AND (
-        NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id)
-        OR EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id AND ph.status = 'APPROVED')
-      )
-
+      AND (NOT EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id)
+        OR EXISTS (SELECT 1 FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id AND ph.status = 'APPROVED'))
     UNION ALL
     SELECT fs.payment_account_id AS account_id, d.business_date, d.doc_kind AS source_kind,
       d.id AS document_id, d.number,
-      COALESCE(
-        CASE WHEN d.doc_kind = 'EXPENSE' THEN
-          CASE d.scope_kind
-            WHEN 'HALL' THEN COALESCE(hl.name, '营业厅')
-            ELSE '总部公共'
-          END || ' · ' || COALESCE(
-            (SELECT string_agg(fc.name, '、' ORDER BY fl.line_no) FROM naijue_erp.finance_document_line fl
-             JOIN naijue_erp.finance_category fc ON fc.id = fl.category_id WHERE fl.document_id = d.id),
-            '日常费用'
-          )
-        END,
-        sup.name, cust.name,
-        (SELECT string_agg(fc.name, '、' ORDER BY fl.line_no) FROM naijue_erp.finance_document_line fl
-         JOIN naijue_erp.finance_category fc ON fc.id = fl.category_id WHERE fl.document_id = d.id),
-        d.note,
-        d.doc_kind
-      ) || COALESCE(' · ' || NULLIF(d.note, ''), '') AS summary,
-      CASE WHEN d.doc_kind IN ('RECEIPT', 'OTHER_INCOME') THEN fs.amount ELSE -fs.amount END::numeric(18,2) AS delta,
-      3 AS sort_rank,
+      COALESCE(CASE WHEN d.doc_kind = 'EXPENSE' THEN CASE d.scope_kind WHEN 'HALL' THEN COALESCE(hl.name, '营业厅') ELSE '总部公共' END || ' · ' || COALESCE(${DOC_LINE_CATS_SQL}, '日常费用') END, sup.name, cust.name, ${DOC_LINE_CATS_SQL}, d.note, d.doc_kind) || COALESCE(' · ' || NULLIF(d.note, ''), '') AS summary,
+      CASE
+        WHEN d.doc_kind = 'EXPENSE' THEN CASE d.scope_kind WHEN 'HALL' THEN COALESCE(hl.name, '营业厅') ELSE '总部公共' END || COALESCE(' · ' || NULLIF(${DOC_LINE_CATS_SQL}, ''), '')
+        WHEN d.doc_kind = 'OTHER_INCOME' THEN '总部公共' || COALESCE(' · ' || NULLIF(${DOC_LINE_CATS_SQL}, ''), '')
+        ELSE COALESCE(sup.name, cust.name, '往来单位')
+      END AS scope_label,
+      NULLIF(BTRIM(d.note), '') AS doc_note,
+      CASE WHEN d.doc_kind IN ('RECEIPT', 'OTHER_INCOME') THEN fs.amount ELSE -fs.amount END::numeric(18,2) AS delta, 3 AS sort_rank,
       '3:' || LPAD(fs.line_no::text, 6, '0') || ':' || fs.id::text AS tie_key
     FROM naijue_erp.finance_document_settlement fs
     JOIN naijue_erp.finance_document d ON d.id = fs.document_id
@@ -263,23 +245,19 @@ const FUND_MOVEMENTS_CTE = `
     LEFT JOIN naijue_erp.supplier sup ON d.party_kind = 'SUPPLIER' AND sup.id = d.party_id
     LEFT JOIN naijue_erp.customer cust ON d.party_kind = 'CUSTOMER' AND cust.id = d.party_id
     WHERE d.status = 'APPROVED' AND d.doc_kind IN ('PAYMENT', 'RECEIPT', 'EXPENSE', 'OTHER_INCOME')
-
     UNION ALL
     SELECT d.from_account_id AS account_id, d.business_date, 'ACCOUNT_TRANSFER'::text AS source_kind,
-      d.id AS document_id, d.number,
-      '转出至 ' || COALESCE(to_acc.name, '目标账户') || COALESCE(' · ' || NULLIF(d.note, ''), '') AS summary,
-      (-d.total_amount)::numeric(18,2) AS delta, 4 AS sort_rank,
-      '4:' || d.id::text || ':out' AS tie_key
+      d.id AS document_id, d.number, '转出至 ' || COALESCE(to_acc.name, '目标账户') || COALESCE(' · ' || NULLIF(d.note, ''), '') AS summary,
+      '转出至 ' || COALESCE(to_acc.name, '目标账户') AS scope_label, NULLIF(BTRIM(d.note), '') AS doc_note,
+      (-d.total_amount)::numeric(18,2) AS delta, 4 AS sort_rank, '4:' || d.id::text || ':out' AS tie_key
     FROM naijue_erp.finance_document d
     LEFT JOIN naijue_erp.payment_account to_acc ON to_acc.id = d.to_account_id
     WHERE d.status = 'APPROVED' AND d.doc_kind = 'ACCOUNT_TRANSFER'
-
     UNION ALL
     SELECT d.to_account_id AS account_id, d.business_date, 'ACCOUNT_TRANSFER'::text AS source_kind,
-      d.id AS document_id, d.number,
-      '自 ' || COALESCE(from_acc.name, '来源账户') || ' 转入' || COALESCE(' · ' || NULLIF(d.note, ''), '') AS summary,
-      d.total_amount::numeric(18,2) AS delta, 4 AS sort_rank,
-      '4:' || d.id::text || ':in' AS tie_key
+      d.id AS document_id, d.number, '自 ' || COALESCE(from_acc.name, '来源账户') || ' 转入' || COALESCE(' · ' || NULLIF(d.note, ''), '') AS summary,
+      '自 ' || COALESCE(from_acc.name, '来源账户') || ' 转入' AS scope_label, NULLIF(BTRIM(d.note), '') AS doc_note,
+      d.total_amount::numeric(18,2) AS delta, 4 AS sort_rank, '4:' || d.id::text || ':in' AS tie_key
     FROM naijue_erp.finance_document d
     LEFT JOIN naijue_erp.payment_account from_acc ON from_acc.id = d.from_account_id
     WHERE d.status = 'APPROVED' AND d.doc_kind = 'ACCOUNT_TRANSFER'
@@ -353,42 +331,18 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         halls: hallsRes.rows.map(r => ({ id: String(r.id), name: String(r.name), enabled: Boolean(r.enabled) })),
         paymentMethods: methodsRes.rows.map(r => ({ id: String(r.id), name: String(r.name), enabled: Boolean(r.enabled) })),
         accounts: accountsRes.rows.map(r => ({
-          id: String(r.id),
-          name: String(r.name),
-          enabled: Boolean(r.enabled),
-          paymentMethodId: String(r.payment_method_id),
-          paymentMethodName: String(r.payment_method_name),
-          group: classifyFundAccountGroup(String(r.name)),
-          currentBalance: formatMinorMoney(toMinor(r.current_balance)),
+          id: String(r.id), name: String(r.name), enabled: Boolean(r.enabled),
+          paymentMethodId: String(r.payment_method_id), paymentMethodName: String(r.payment_method_name),
+          group: classifyFundAccountGroup(String(r.name)), currentBalance: formatMinorMoney(toMinor(r.current_balance)),
         })),
-        categories: catsRes.rows.map(r => ({
-          id: String(r.id),
-          kind: String(r.kind) as FinanceCategoryKind,
-          code: String(r.code),
-          name: String(r.name),
-          parentId: r.parent_id ? String(r.parent_id) : null,
-          parentName: r.parent_name ? String(r.parent_name) : null,
-          statGroup: String(r.stat_group) as FinanceStatGroup,
-          includeInProfit: Boolean(r.include_in_profit),
-          description: r.description ? String(r.description) : null,
-          isLeaf: Boolean(r.is_leaf),
-          enabled: Boolean(r.enabled),
-          version: Number(r.version),
-        })),
+        categories: catsRes.rows.map(mapCategoryRow),
         recentExpenseCategoryIds: recentRes.rows.map(r => String(r.category_id)),
         parties: partiesRes.rows.map(r => {
-          const kind = String(r.kind) as FinancePartyKind;
-          const code = String(r.code);
-          const name = String(r.name);
-          const isRetail = kind === "CUSTOMER" && (code.startsWith("AC-05-") || name.includes("零售"));
+          const kind = String(r.kind) as FinancePartyKind, code = String(r.code), name = String(r.name);
           return {
-            kind,
-            id: String(r.id),
-            code,
-            name,
-            enabled: Boolean(r.enabled),
+            kind, id: String(r.id), code, name, enabled: Boolean(r.enabled),
             netReceivable: formatMinorMoney(toMinor(r.net_receivable)),
-            isRetail,
+            isRetail: kind === "CUSTOMER" && (code.startsWith("AC-05-") || name.includes("零售")),
             txCount: Number(r.tx_count ?? 0),
           };
         }),
@@ -529,51 +483,27 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       `, params);
 
       const items: FinanceDocumentListItem[] = itemsRes.rows.map(r => ({
-        id: String(r.id),
-        number: String(r.number),
-        docKind: String(r.doc_kind) as FinanceDocKind,
-        businessDate: isoDate(r.business_date),
-        status: String(r.status) as FinanceDocStatus,
-        originKind: String(r.origin_kind) as FinanceOriginKind,
-        sourceNumber: r.source_number ? String(r.source_number) : null,
-        partyKind: r.party_kind ? String(r.party_kind) as FinancePartyKind : null,
-        partyId: r.party_id ? String(r.party_id) : null,
-        partyName: r.party_name ? String(r.party_name) : null,
-        adjustDirection: r.adjust_direction ? String(r.adjust_direction) as FinanceAdjustDirection : null,
-        scopeKind: r.scope_kind ? String(r.scope_kind) as FinanceScopeKind : null,
-        hallId: r.hall_id ? String(r.hall_id) : null,
-        hallName: r.hall_name ? String(r.hall_name) : null,
-        fromAccountName: r.from_account_name ? String(r.from_account_name) : null,
-        toAccountName: r.to_account_name ? String(r.to_account_name) : null,
-        accountSummary: String(r.account_summary ?? ""),
-        categorySummary: String(r.category_summary ?? ""),
-        totalAmount: formatMinorMoney(toMinor(r.total_amount)),
-        settledAmount: formatMinorMoney(toMinor(r.settled_amount ?? r.total_amount)),
-        discountAmount: formatMinorMoney(toMinor(r.discount_amount)),
-        note: r.note ? String(r.note) : null,
-        creatorName: r.creator_name ? String(r.creator_name) : null,
-        version: Number(r.version),
+        id: String(r.id), number: String(r.number), docKind: String(r.doc_kind) as FinanceDocKind,
+        businessDate: isoDate(r.business_date), status: String(r.status) as FinanceDocStatus,
+        originKind: String(r.origin_kind) as FinanceOriginKind, sourceNumber: r.source_number ? String(r.source_number) : null,
+        partyKind: r.party_kind ? String(r.party_kind) as FinancePartyKind : null, partyId: r.party_id ? String(r.party_id) : null,
+        partyName: r.party_name ? String(r.party_name) : null, adjustDirection: r.adjust_direction ? String(r.adjust_direction) as FinanceAdjustDirection : null,
+        scopeKind: r.scope_kind ? String(r.scope_kind) as FinanceScopeKind : null, hallId: r.hall_id ? String(r.hall_id) : null,
+        hallName: r.hall_name ? String(r.hall_name) : null, fromAccountName: r.from_account_name ? String(r.from_account_name) : null,
+        toAccountName: r.to_account_name ? String(r.to_account_name) : null, accountSummary: String(r.account_summary ?? ""),
+        categorySummary: String(r.category_summary ?? ""), totalAmount: formatMinorMoney(toMinor(r.total_amount)),
+        settledAmount: formatMinorMoney(toMinor(r.settled_amount ?? r.total_amount)), discountAmount: formatMinorMoney(toMinor(r.discount_amount)),
+        note: r.note ? String(r.note) : null, creatorName: r.creator_name ? String(r.creator_name) : null, version: Number(r.version),
       }));
 
       return {
-        items,
-        total: Number(sumRow.total),
-        page: q.page,
-        pageSize: q.pageSize,
+        items, total: Number(sumRow.total), page: q.page, pageSize: q.pageSize,
         ...(sumRow.snapshot_digest !== undefined ? { snapshotDigest: String(sumRow.snapshot_digest) } : {}),
-        tabCounts: {
-          expense: Number(tabRow.expense_cnt),
-          receipt: Number(tabRow.receipt_cnt),
-          transfer: Number(tabRow.transfer_cnt),
-          debtAdjust: Number(tabRow.adjust_cnt),
-        },
+        tabCounts: { expense: Number(tabRow.expense_cnt), receipt: Number(tabRow.receipt_cnt), transfer: Number(tabRow.transfer_cnt), debtAdjust: Number(tabRow.adjust_cnt) },
         summary: {
-          activeCount: Number(sumRow.active_count),
-          draftCount: Number(sumRow.draft_count),
-          totalAmount: formatMinorMoney(toMinor(sumRow.total_amount)),
-          settledAmount: formatMinorMoney(toMinor(sumRow.settled_amount ?? sumRow.total_amount)),
-          primaryAmount: formatMinorMoney(toMinor(sumRow.primary_amount)),
-          secondaryAmount: formatMinorMoney(toMinor(sumRow.secondary_amount)),
+          activeCount: Number(sumRow.active_count), draftCount: Number(sumRow.draft_count),
+          totalAmount: formatMinorMoney(toMinor(sumRow.total_amount)), settledAmount: formatMinorMoney(toMinor(sumRow.settled_amount ?? sumRow.total_amount)),
+          primaryAmount: formatMinorMoney(toMinor(sumRow.primary_amount)), secondaryAmount: formatMinorMoney(toMinor(sumRow.secondary_amount)),
           totalDiscount: formatMinorMoney(toMinor(sumRow.total_discount)),
         },
       };
@@ -627,51 +557,29 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         : { rows: [] };
 
       return {
-        id: String(h.id),
-        number: String(h.number),
-        docKind: String(h.doc_kind) as FinanceDocKind,
-        businessDate: isoDate(h.business_date),
-        status: String(h.status) as FinanceDocStatus,
-        originKind: String(h.origin_kind) as FinanceOriginKind,
-        sourceNumber: h.source_number ? String(h.source_number) : null,
-        partyKind: h.party_kind ? String(h.party_kind) as FinancePartyKind : null,
-        partyId: h.party_id ? String(h.party_id) : null,
+        id: String(h.id), number: String(h.number), docKind: String(h.doc_kind) as FinanceDocKind,
+        businessDate: isoDate(h.business_date), status: String(h.status) as FinanceDocStatus,
+        originKind: String(h.origin_kind) as FinanceOriginKind, sourceNumber: h.source_number ? String(h.source_number) : null,
+        partyKind: h.party_kind ? String(h.party_kind) as FinancePartyKind : null, partyId: h.party_id ? String(h.party_id) : null,
         partyName: h.party_name ? String(h.party_name) : null,
         partyCurrentNetReceivable: partyBalRes.rows[0] ? formatMinorMoney(toMinor(partyBalRes.rows[0].bal)) : null,
         adjustDirection: h.adjust_direction ? String(h.adjust_direction) as FinanceAdjustDirection : null,
-        scopeKind: h.scope_kind ? String(h.scope_kind) as FinanceScopeKind : null,
-        hallId: h.hall_id ? String(h.hall_id) : null,
-        hallName: h.hall_name ? String(h.hall_name) : null,
-        fromAccountId: h.from_account_id ? String(h.from_account_id) : null,
-        fromAccountName: h.from_account_name ? String(h.from_account_name) : null,
-        toAccountId: h.to_account_id ? String(h.to_account_id) : null,
-        toAccountName: h.to_account_name ? String(h.to_account_name) : null,
-        totalAmount: formatMinorMoney(toMinor(h.total_amount)),
-        discountAmount: formatMinorMoney(toMinor(h.discount_amount)),
-        excludeFromProfit: Boolean(h.exclude_from_profit),
-        note: h.note ? String(h.note) : null,
-        creatorName: h.creator_name ? String(h.creator_name) : null,
-        createdAt: isoTimestamp(h.created_at),
-        updatedAt: isoTimestamp(h.updated_at),
-        version: Number(h.version),
+        scopeKind: h.scope_kind ? String(h.scope_kind) as FinanceScopeKind : null, hallId: h.hall_id ? String(h.hall_id) : null,
+        hallName: h.hall_name ? String(h.hall_name) : null, fromAccountId: h.from_account_id ? String(h.from_account_id) : null,
+        fromAccountName: h.from_account_name ? String(h.from_account_name) : null, toAccountId: h.to_account_id ? String(h.to_account_id) : null,
+        toAccountName: h.to_account_name ? String(h.to_account_name) : null, totalAmount: formatMinorMoney(toMinor(h.total_amount)),
+        discountAmount: formatMinorMoney(toMinor(h.discount_amount)), excludeFromProfit: Boolean(h.exclude_from_profit),
+        note: h.note ? String(h.note) : null, creatorName: h.creator_name ? String(h.creator_name) : null,
+        createdAt: isoTimestamp(h.created_at), updatedAt: isoTimestamp(h.updated_at), version: Number(h.version),
         lines: linesRes.rows.map(r => ({
-          id: String(r.id),
-          lineNo: Number(r.line_no),
-          categoryId: String(r.category_id),
-          categoryCode: String(r.category_code),
-          categoryName: String(r.category_name),
-          statGroup: String(r.stat_group) as FinanceStatGroup,
-          amount: formatMinorMoney(toMinor(r.amount)),
-          purpose: r.purpose ? String(r.purpose) : null,
+          id: String(r.id), lineNo: Number(r.line_no), categoryId: String(r.category_id), categoryCode: String(r.category_code),
+          categoryName: String(r.category_name), statGroup: String(r.stat_group) as FinanceStatGroup,
+          amount: formatMinorMoney(toMinor(r.amount)), purpose: r.purpose ? String(r.purpose) : null,
         })),
         settlements: settlesRes.rows.map(r => ({
-          id: String(r.id),
-          lineNo: Number(r.line_no),
-          paymentAccountId: String(r.payment_account_id),
-          paymentAccountName: String(r.payment_account_name),
-          paymentMethodId: r.payment_method_id ? String(r.payment_method_id) : null,
-          paymentMethodName: r.payment_method_name ? String(r.payment_method_name) : null,
-          amount: formatMinorMoney(toMinor(r.amount)),
+          id: String(r.id), lineNo: Number(r.line_no), paymentAccountId: String(r.payment_account_id),
+          paymentAccountName: String(r.payment_account_name), paymentMethodId: r.payment_method_id ? String(r.payment_method_id) : null,
+          paymentMethodName: r.payment_method_name ? String(r.payment_method_name) : null, amount: formatMinorMoney(toMinor(r.amount)),
         })),
       };
     });
@@ -698,20 +606,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         ${whereSql}
         ORDER BY c.kind, c.enabled DESC, c.code COLLATE "C"
       `, params);
-      return res.rows.map(r => ({
-        id: String(r.id),
-        kind: String(r.kind) as FinanceCategoryKind,
-        code: String(r.code),
-        name: String(r.name),
-        parentId: r.parent_id ? String(r.parent_id) : null,
-        parentName: r.parent_name ? String(r.parent_name) : null,
-        statGroup: String(r.stat_group) as FinanceStatGroup,
-        includeInProfit: Boolean(r.include_in_profit),
-        description: r.description ? String(r.description) : null,
-        isLeaf: Boolean(r.is_leaf),
-        enabled: Boolean(r.enabled),
-        version: Number(r.version),
-      }));
+      return res.rows.map(mapCategoryRow);
     });
   }
 
@@ -738,24 +633,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           ),
           agg AS (
             SELECT pm.party_kind, pm.party_id,
-              COALESCE(SUM(pm.net_delta) FILTER (WHERE
-                ($2::date IS NULL OR pm.business_date <= $2::date) AND (
-                  ($1::date IS NOT NULL AND (pm.business_date < $1::date OR (pm.source_kind = 'OPENING' AND pm.business_date = $1::date)))
-                  OR ($1::date IS NULL AND pm.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR pm.business_date <= ft.first_tx_date))
-                )
-              ), 0)::numeric(18,2) AS opening_net,
-              COALESCE(SUM(pm.net_delta) FILTER (WHERE
-                ($2::date IS NULL OR pm.business_date <= $2::date) AND NOT (
-                  ($1::date IS NOT NULL AND (pm.business_date < $1::date OR (pm.source_kind = 'OPENING' AND pm.business_date = $1::date)))
-                  OR ($1::date IS NULL AND pm.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR pm.business_date <= ft.first_tx_date))
-                )
-              ), 0)::numeric(18,2) AS period_net,
-              COUNT(*) FILTER (WHERE
-                ($2::date IS NULL OR pm.business_date <= $2::date) AND NOT (
-                  ($1::date IS NOT NULL AND (pm.business_date < $1::date OR (pm.source_kind = 'OPENING' AND pm.business_date = $1::date)))
-                  OR ($1::date IS NULL AND pm.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR pm.business_date <= ft.first_tx_date))
-                )
-              )::int AS period_tx_count,
+              COALESCE(SUM(pm.net_delta) FILTER (WHERE ${openingBucketSql("pm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS opening_net,
+              COALESCE(SUM(pm.net_delta) FILTER (WHERE ${periodBucketSql("pm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS period_net,
+              COUNT(*) FILTER (WHERE ${periodBucketSql("pm", "ft", "$1", "$2")})::int AS period_tx_count,
               COALESCE(SUM(pm.net_delta) FILTER (WHERE $2::date IS NULL OR pm.business_date <= $2::date), 0)::numeric(18,2) AS closing_net,
               MAX(pm.business_date) FILTER (WHERE $2::date IS NULL OR pm.business_date <= $2::date) AS last_date
             FROM party_movements pm
@@ -794,27 +674,18 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         if (kind === "CUSTOMER" && closing < 0n) totalCustomerPayable += -closing;
         if (q.onlyNonZero && closing === 0n) continue;
         rows.push({
-          partyKind: kind,
-          partyId: String(r.party_id),
-          code: String(r.code),
-          name: String(r.name),
-          openingNetReceivable: formatMinorMoney(opening),
-          periodNetDelta: formatMinorMoney(period),
-          closingNetReceivable: formatMinorMoney(closing),
-          lastBusinessDate: r.last_date ? isoDate(r.last_date) : null,
+          partyKind: kind, partyId: String(r.party_id), code: String(r.code), name: String(r.name),
+          openingNetReceivable: formatMinorMoney(opening), periodNetDelta: formatMinorMoney(period),
+          closingNetReceivable: formatMinorMoney(closing), lastBusinessDate: r.last_date ? isoDate(r.last_date) : null,
         });
       }
 
       return {
         rows,
         summary: {
-          totalSupplierPayable: formatMinorMoney(totalSupplierPayable),
-          totalSupplierReceivable: formatMinorMoney(totalSupplierReceivable),
-          totalCustomerReceivable: formatMinorMoney(totalCustomerReceivable),
-          totalCustomerPayable: formatMinorMoney(totalCustomerPayable),
-          totalPartyCount: res.rows.length,
-          activePartyCount,
-          debtAdjustCount: Number(adjustCntRes.rows[0]?.cnt ?? 0),
+          totalSupplierPayable: formatMinorMoney(totalSupplierPayable), totalSupplierReceivable: formatMinorMoney(totalSupplierReceivable),
+          totalCustomerReceivable: formatMinorMoney(totalCustomerReceivable), totalCustomerPayable: formatMinorMoney(totalCustomerPayable),
+          totalPartyCount: res.rows.length, activePartyCount, debtAdjustCount: Number(adjustCntRes.rows[0]?.cnt ?? 0),
         },
       };
     });
@@ -829,7 +700,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
 
       const res = await query(`
         WITH ${PARTY_MOVEMENTS_CTE}
-        SELECT business_date, source_kind, document_id, has_detail_page, number, summary,
+        SELECT business_date, source_kind, document_id, has_detail_page, number, summary, scope_label, doc_note,
                amount::text, discount_amount::text, settled_amount::text, net_delta::text, sort_rank
         FROM party_movements
         WHERE party_kind = $1 AND party_id = $2::uuid
@@ -933,47 +804,28 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           : (r.document_id !== null && r.document_id !== undefined && sk !== "OPENING");
 
         allEntries.push({
-          businessDate: d,
-          sourceKind: sk,
-          documentId: r.document_id ? String(r.document_id) : null,
-          hasDetailPage,
-          number: String(r.number),
-          summary: String(r.summary),
-          amount: formatMinorMoney(amt),
-          settledAmount: formatMinorMoney(settledAmt),
-          dueDelta: formatMinorMoney(dueDelta),
-          paidDelta: formatMinorMoney(paidDelta),
-          discountAmount: formatMinorMoney(signedDisc),
-          netDelta: formatMinorMoney(delta),
-          runningNetReceivable: formatMinorMoney(running),
+          businessDate: d, sourceKind: sk, documentId: r.document_id ? String(r.document_id) : null, hasDetailPage,
+          number: String(r.number), summary: String(r.summary),
+          ...(r.scope_label !== undefined ? { scopeLabel: String(r.scope_label ?? "") } : {}),
+          ...(r.doc_note !== undefined ? { note: r.doc_note ? String(r.doc_note) : null } : {}),
+          amount: formatMinorMoney(amt), settledAmount: formatMinorMoney(settledAmt), dueDelta: formatMinorMoney(dueDelta),
+          paidDelta: formatMinorMoney(paidDelta), discountAmount: formatMinorMoney(signedDisc),
+          netDelta: formatMinorMoney(delta), runningNetReceivable: formatMinorMoney(running),
         });
       }
 
-      const pageSize = q.pageSize ?? 200;
-      const requestedPage = q.page ?? 1;
+      const pageSize = q.pageSize ?? 200, requestedPage = q.page ?? 1;
       const maxPage = pageSize === 0 ? 1 : Math.max(1, Math.ceil(allEntries.length / pageSize));
       const page = pageSize === 0 ? 1 : Math.min(requestedPage, maxPage);
-      const entries = pageSize === 0
-        ? allEntries
-        : allEntries.slice((page - 1) * pageSize, page * pageSize);
+      const entries = pageSize === 0 ? allEntries : allEntries.slice((page - 1) * pageSize, page * pageSize);
 
       return {
-        partyKind: q.partyKind,
-        partyId: q.partyId,
-        partyCode: String(party.code),
-        partyName: String(party.name),
-        openingNetReceivable: formatMinorMoney(opening),
-        periodIncreaseDebt: formatMinorMoney(periodIncreaseDebt),
-        periodSettled: formatMinorMoney(periodSettled),
-        periodDueTotal: formatMinorMoney(periodDueTotal),
-        periodPaidTotal: formatMinorMoney(periodPaidTotal),
-        periodDiscountTotal: formatMinorMoney(periodDiscountTotal),
-        periodNetDelta: formatMinorMoney(running - opening),
-        closingNetReceivable: formatMinorMoney(running),
-        totalEntries: allEntries.length,
-        page,
-        pageSize,
-        entries,
+        partyKind: q.partyKind, partyId: q.partyId, partyCode: String(party.code), partyName: String(party.name),
+        openingNetReceivable: formatMinorMoney(opening), periodIncreaseDebt: formatMinorMoney(periodIncreaseDebt),
+        periodSettled: formatMinorMoney(periodSettled), periodDueTotal: formatMinorMoney(periodDueTotal),
+        periodPaidTotal: formatMinorMoney(periodPaidTotal), periodDiscountTotal: formatMinorMoney(periodDiscountTotal),
+        periodNetDelta: formatMinorMoney(running - opening), closingNetReceivable: formatMinorMoney(running),
+        totalEntries: allEntries.length, page, pageSize, entries,
       };
     });
   }
@@ -990,24 +842,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         ),
         agg AS (
           SELECT fm.account_id,
-            COALESCE(SUM(fm.delta) FILTER (WHERE
-              ($2::date IS NULL OR fm.business_date <= $2::date) AND (
-                ($1::date IS NOT NULL AND (fm.business_date < $1::date OR (fm.source_kind = 'OPENING' AND fm.business_date = $1::date)))
-                OR ($1::date IS NULL AND fm.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR fm.business_date <= ft.first_tx_date))
-              )
-            ), 0)::numeric(18,2) AS opening_bal,
-            COALESCE(SUM(GREATEST(fm.delta, 0)) FILTER (WHERE
-              ($2::date IS NULL OR fm.business_date <= $2::date) AND NOT (
-                ($1::date IS NOT NULL AND (fm.business_date < $1::date OR (fm.source_kind = 'OPENING' AND fm.business_date = $1::date)))
-                OR ($1::date IS NULL AND fm.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR fm.business_date <= ft.first_tx_date))
-              )
-            ), 0)::numeric(18,2) AS period_in,
-            COALESCE(SUM(GREATEST(-fm.delta, 0)) FILTER (WHERE
-              ($2::date IS NULL OR fm.business_date <= $2::date) AND NOT (
-                ($1::date IS NOT NULL AND (fm.business_date < $1::date OR (fm.source_kind = 'OPENING' AND fm.business_date = $1::date)))
-                OR ($1::date IS NULL AND fm.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR fm.business_date <= ft.first_tx_date))
-              )
-            ), 0)::numeric(18,2) AS period_out,
+            COALESCE(SUM(fm.delta) FILTER (WHERE ${openingBucketSql("fm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS opening_bal,
+            COALESCE(SUM(GREATEST(fm.delta, 0)) FILTER (WHERE ${periodBucketSql("fm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS period_in,
+            COALESCE(SUM(GREATEST(-fm.delta, 0)) FILTER (WHERE ${periodBucketSql("fm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS period_out,
             COALESCE(SUM(fm.delta) FILTER (WHERE $2::date IS NULL OR fm.business_date <= $2::date), 0)::numeric(18,2) AS closing_bal
           FROM fund_movements fm
           LEFT JOIN first_tx ft ON ft.account_id = fm.account_id
@@ -1053,28 +890,18 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         totalInflow += periodIn;
         totalOutflow += periodOut;
         rows.push({
-          accountId: String(r.id),
-          accountName: name,
-          paymentMethodName: String(r.payment_method_name),
-          group,
-          enabled: Boolean(r.enabled),
-          openingBalance: formatMinorMoney(opening),
-          periodInflow: formatMinorMoney(periodIn),
-          periodOutflow: formatMinorMoney(periodOut),
-          closingBalance: formatMinorMoney(closing),
+          accountId: String(r.id), accountName: name, paymentMethodName: String(r.payment_method_name),
+          group, enabled: Boolean(r.enabled), openingBalance: formatMinorMoney(opening),
+          periodInflow: formatMinorMoney(periodIn), periodOutflow: formatMinorMoney(periodOut), closingBalance: formatMinorMoney(closing),
         });
       }
 
       return {
         rows,
         summary: {
-          totalBalance: formatMinorMoney(totalBalance),
-          bankPublicBalance: formatMinorMoney(bankPublicBalance),
-          wechatAlipayCashBalance: formatMinorMoney(wechatAlipayCashBalance),
-          mallCounterBalance: formatMinorMoney(mallCounterBalance),
-          periodInflow: formatMinorMoney(totalInflow),
-          periodOutflow: formatMinorMoney(totalOutflow),
-          totalAccountCount: res.rows.length,
+          totalBalance: formatMinorMoney(totalBalance), bankPublicBalance: formatMinorMoney(bankPublicBalance),
+          wechatAlipayCashBalance: formatMinorMoney(wechatAlipayCashBalance), mallCounterBalance: formatMinorMoney(mallCounterBalance),
+          periodInflow: formatMinorMoney(totalInflow), periodOutflow: formatMinorMoney(totalOutflow), totalAccountCount: res.rows.length,
         },
       };
     });
@@ -1089,7 +916,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const res = await query(`
         WITH ${FUND_MOVEMENTS_CTE},
         scoped AS (
-          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank, tie_key
+          SELECT business_date, source_kind, document_id, number, summary, scope_label, doc_note, delta, sort_rank, tie_key
           FROM fund_movements
           WHERE account_id = $1::uuid
         ),
@@ -1099,15 +926,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           WHERE source_kind <> 'OPENING'
         ),
         classified AS (
-          SELECT s.*,
-            (
-              ($3::date IS NULL OR s.business_date <= $3::date) AND (
-                ($2::date IS NOT NULL AND (s.business_date < $2::date OR (s.source_kind = 'OPENING' AND s.business_date = $2::date)))
-                OR ($2::date IS NULL AND s.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR s.business_date <= ft.first_tx_date))
-              )
-            ) AS is_opening
-          FROM scoped s
-          CROSS JOIN first_tx ft
+          SELECT s.*, (${openingBucketSql("s", "ft", "$2", "$3")}) AS is_opening
+          FROM scoped s CROSS JOIN first_tx ft
         ),
         opening_agg AS (
           SELECT COALESCE(SUM(delta), 0)::text AS opening_bal
@@ -1115,7 +935,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           WHERE is_opening
         ),
         in_range AS (
-          SELECT business_date, source_kind, document_id, number, summary, delta, sort_rank, tie_key
+          SELECT business_date, source_kind, document_id, number, summary, scope_label, doc_note, delta, sort_rank, tie_key
           FROM classified
           WHERE NOT is_opening
             AND ($2::date IS NULL OR business_date >= $2::date)
@@ -1127,7 +947,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           FROM in_range
         ),
         collapsed AS (
-          SELECT business_date, source_kind, document_id, number, summary, delta::numeric AS delta,
+          SELECT business_date, source_kind, document_id, number, summary, scope_label, doc_note, delta::numeric AS delta,
                  GREATEST(delta, 0)::numeric AS inflow,
                  GREATEST(-delta, 0)::numeric AS outflow,
                  sort_rank, tie_key, 1::int AS sales_count
@@ -1141,6 +961,12 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                      THEN COALESCE(NULLIF(SPLIT_PART(MIN(summary), ' · ', 1), ''), '门店') || ' · 当日零售收银'
                    ELSE '多门店 · 当日零售收银'
                  END AS summary,
+                 CASE
+                   WHEN COUNT(DISTINCT COALESCE(NULLIF(SPLIT_PART(summary, ' · ', 1), ''), '门店')) = 1
+                     THEN COALESCE(NULLIF(SPLIT_PART(MIN(summary), ' · ', 1), ''), '门店')
+                   ELSE '多门店'
+                 END AS scope_label,
+                 '当日零售收银'::text AS doc_note,
                  SUM(delta)::numeric AS delta,
                  SUM(GREATEST(delta, 0))::numeric AS inflow,
                  SUM(GREATEST(-delta, 0))::numeric AS outflow,
@@ -1152,7 +978,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         SELECT (SELECT opening_bal FROM opening_agg) AS opening_bal,
                (SELECT period_inflow FROM period_totals) AS period_inflow,
                (SELECT period_outflow FROM period_totals) AS period_outflow,
-               business_date, source_kind, document_id, number, summary, delta::text, inflow::text, outflow::text, sort_rank, sales_count
+               business_date, source_kind, document_id, number, summary, scope_label, doc_note, delta::text, inflow::text, outflow::text, sort_rank, sales_count
         FROM collapsed
         ORDER BY business_date ASC, sort_rank ASC, number ASC, tie_key ASC
       `, [q.accountId, q.dateFrom, q.dateTo, q.collapseDailySales]);
@@ -1175,10 +1001,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           )
           SELECT COALESCE(SUM(s.delta), 0)::text AS bal
           FROM scoped s CROSS JOIN first_tx ft
-          WHERE ($3::date IS NULL OR s.business_date <= $3::date) AND (
-             ($2::date IS NOT NULL AND (s.business_date < $2::date OR (s.source_kind = 'OPENING' AND s.business_date = $2::date)))
-             OR ($2::date IS NULL AND s.source_kind = 'OPENING' AND (ft.first_tx_date IS NULL OR s.business_date <= ft.first_tx_date))
-          )
+          WHERE ${openingBucketSql("s", "ft", "$2", "$3")}
         `, [q.accountId, q.dateFrom, q.dateTo]);
         opening = toMinor(opRes.rows[0]?.bal ?? 0);
       }
@@ -1193,39 +1016,25 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         running += delta;
         const sk = String(r.source_kind) as FundAccountLedgerEntry["sourceKind"];
         entries.push({
-          businessDate: isoDate(r.business_date),
-          sourceKind: sk,
-          documentId: r.document_id ? String(r.document_id) : null,
-          number: String(r.number),
-          counterpartyOrSummary: String(r.summary),
-          delta: formatMinorMoney(delta),
-          inflow: formatMinorMoney(inflow),
-          outflow: formatMinorMoney(outflow),
-          runningBalance: formatMinorMoney(running),
-          ...(sk === "SALES_DAILY" ? { salesCount: Number(r.sales_count) } : {}),
+          businessDate: isoDate(r.business_date), sourceKind: sk, documentId: r.document_id ? String(r.document_id) : null,
+          number: String(r.number), counterpartyOrSummary: String(r.summary),
+          ...(r.scope_label !== undefined ? { scopeLabel: String(r.scope_label ?? "") } : {}),
+          ...(r.doc_note !== undefined ? { note: r.doc_note ? String(r.doc_note) : null } : {}),
+          delta: formatMinorMoney(delta), inflow: formatMinorMoney(inflow), outflow: formatMinorMoney(outflow),
+          runningBalance: formatMinorMoney(running), ...(sk === "SALES_DAILY" ? { salesCount: Number(r.sales_count) } : {}),
         });
       }
 
-      const pageSize = q.pageSize ?? 200;
-      const requestedPage = q.page ?? 1;
+      const pageSize = q.pageSize ?? 200, requestedPage = q.page ?? 1;
       const maxPage = pageSize === 0 ? 1 : Math.max(1, Math.ceil(entries.length / pageSize));
       const page = pageSize === 0 ? 1 : Math.min(requestedPage, maxPage);
-      const pagedEntries = pageSize === 0
-        ? entries
-        : entries.slice((page - 1) * pageSize, page * pageSize);
+      const pagedEntries = pageSize === 0 ? entries : entries.slice((page - 1) * pageSize, page * pageSize);
 
       return {
-        accountId: q.accountId,
-        accountName: String(acc.name),
-        group: classifyFundAccountGroup(String(acc.name)),
-        openingBalance: formatMinorMoney(opening),
-        periodInflow: formatMinorMoney(periodInflow),
-        periodOutflow: formatMinorMoney(periodOutflow),
-        closingBalance: formatMinorMoney(running),
-        totalEntries: entries.length,
-        page,
-        pageSize,
-        entries: pagedEntries,
+        accountId: q.accountId, accountName: String(acc.name), group: classifyFundAccountGroup(String(acc.name)),
+        openingBalance: formatMinorMoney(opening), periodInflow: formatMinorMoney(periodInflow),
+        periodOutflow: formatMinorMoney(periodOutflow), closingBalance: formatMinorMoney(running),
+        totalEntries: entries.length, page, pageSize, entries: pagedEntries,
       };
     });
   }
@@ -1234,7 +1043,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
     return this.snapshot(actor, signal, async query => {
       const res = await query(`
         SELECT h.id AS sales_id, h.number, COALESCE(h.approved_at, h.created_at) AS ts,
+               hl.name AS hall_name,
                COALESCE(c.name, '零售') AS customer_name,
+               NULLIF(BTRIM(h.note), '') AS note,
                SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END)::text AS delta,
                SUM(CASE WHEN ss.direction = 'REFUND' THEN 0 ELSE ss.amount END)::text AS inflow,
                SUM(CASE WHEN ss.direction = 'REFUND' THEN ss.amount ELSE 0 END)::text AS outflow,
@@ -1252,12 +1063,13 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                ) AS split_summary
         FROM naijue_erp.sales_settlement ss
         JOIN naijue_erp.sales_header h ON h.id = ss.sales_id
+        LEFT JOIN naijue_erp.hall hl ON hl.id = h.hall_id
         LEFT JOIN naijue_erp.customer c ON c.id = h.customer_id
         WHERE ss.payment_account_id = $1::uuid
           AND h.business_date = $2::date
           AND h.status = 'APPROVED'
           AND ss.amount > 0
-        GROUP BY h.id, h.number, h.approved_at, h.created_at, c.name
+        GROUP BY h.id, h.number, h.approved_at, h.created_at, hl.name, c.name, h.note
         ORDER BY COALESCE(h.approved_at, h.created_at) DESC, h.number DESC
       `, [q.accountId, q.businessDate]);
 
@@ -1269,7 +1081,9 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           salesId: String(r.sales_id),
           number: String(r.number),
           businessTime: hhmm(r.ts),
+          ...(r.hall_name !== undefined ? { hallName: r.hall_name ? String(r.hall_name) : null } : {}),
           customerName: String(r.customer_name),
+          ...(r.note !== undefined ? { note: r.note ? String(r.note) : null } : {}),
           delta: formatMinorMoney(delta),
           inflow: formatMinorMoney(inflow),
           outflow: formatMinorMoney(outflow),
@@ -1433,22 +1247,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         totalSalesLines += u.totalCostLines;
         pricedSalesLines += u.pricedCostLines;
         rows.push({
-          unitKey,
-          scopeKind: u.scopeKind,
-          hallId: u.hallId,
-          unitName: u.unitName,
-          enabled: u.enabled,
-          netSales: formatMinorMoney(u.netSales),
-          salesCount: u.salesCount,
-          refCost: formatMinorMoney(u.refCost),
-          grossProfit: formatMinorMoney(grossProfit),
-          grossMarginPct,
-          operatingExpense: formatMinorMoney(u.operatingExpense),
-          expenseLines: u.expenseLines,
-          totalExpenseLines: u.totalExpenseLines,
-          netContribution: formatMinorMoney(netContribution),
-          netMarginPct,
-          missingCostLines: u.missingCostLines,
+          unitKey, scopeKind: u.scopeKind, hallId: u.hallId, unitName: u.unitName, enabled: u.enabled,
+          netSales: formatMinorMoney(u.netSales), salesCount: u.salesCount, refCost: formatMinorMoney(u.refCost),
+          grossProfit: formatMinorMoney(grossProfit), grossMarginPct, operatingExpense: formatMinorMoney(u.operatingExpense),
+          expenseLines: u.expenseLines, totalExpenseLines: u.totalExpenseLines,
+          netContribution: formatMinorMoney(netContribution), netMarginPct, missingCostLines: u.missingCostLines,
         });
       }
 
@@ -1490,24 +1293,12 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           const sliced = truncated ? mcRes.rows.slice(0, 500) : mcRes.rows;
           const unitInfo = unitMap.get(baseUnitKey);
           const items: ProfitMissingCostItem[] = sliced.map(r => ({
-            salesId: String(r.sales_id),
-            number: String(r.number),
-            businessDate: isoDate(r.business_date),
-            productId: r.product_id ? String(r.product_id) : null,
-            productCode: String(r.product_code ?? ""),
-            productName: String(r.product_name ?? ""),
-            colorName: String(r.color_name ?? ""),
-            sizeName: String(r.size_name ?? ""),
-            quantity: String(r.quantity ?? "0"),
-            dealPrice: formatMinorMoney(toMinor(r.deal_price)),
+            salesId: String(r.sales_id), number: String(r.number), businessDate: isoDate(r.business_date),
+            productId: r.product_id ? String(r.product_id) : null, productCode: String(r.product_code ?? ""),
+            productName: String(r.product_name ?? ""), colorName: String(r.color_name ?? ""), sizeName: String(r.size_name ?? ""),
+            quantity: String(r.quantity ?? "0"), dealPrice: formatMinorMoney(toMinor(r.deal_price)),
           }));
-          missingCostDrilldown = {
-            unitKey: baseUnitKey,
-            unitName: unitInfo?.unitName ?? (isHall ? "营业厅" : "总部公共"),
-            totalCount: unitInfo?.missingCostLines ?? items.length,
-            items,
-            truncated,
-          };
+          missingCostDrilldown = { unitKey: baseUnitKey, unitName: unitInfo?.unitName ?? (isHall ? "营业厅" : "总部公共"), totalCount: unitInfo?.missingCostLines ?? items.length, items, truncated };
         } else if (q.drillUnitKey === "OTHER_INCOME") {
           const dRes = await query(`
             SELECT d.id AS document_id, d.number, d.doc_kind, d.business_date,
@@ -1526,22 +1317,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           const truncated = dRes.rows.length > 500;
           const sliced = truncated ? dRes.rows.slice(0, 500) : dRes.rows;
           drilldown = {
-            unitKey: "OTHER_INCOME",
-            unitName: "其他经营收入（日常收入单）",
+            unitKey: "OTHER_INCOME", unitName: "其他经营收入（日常收入单）",
             totalAmount: formatMinorMoney(otherIncomeTotal),
             groupSummary: { staffPayroll: "0.00", rentUtility: "0.00", otherExpense: "0.00" },
-            items: sliced.map(r => ({
-              documentId: String(r.document_id),
-              number: String(r.number),
-              docKind: "OTHER_INCOME",
-              businessDate: isoDate(r.business_date),
-              categoryCode: String(r.category_code),
-              categoryName: String(r.category_name),
-              statGroup: String(r.stat_group) as FinanceStatGroup,
-              amount: formatMinorMoney(toMinor(r.amount)),
-              purpose: r.purpose ? String(r.purpose) : null,
-            })),
-            truncated,
+            items: sliced.map(r => mapDrillItem(r, "OTHER_INCOME")), truncated,
           };
         } else {
           const isHall = q.drillUnitKey.startsWith("HALL:");
@@ -1586,17 +1365,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           `, drillParams);
           const truncated = dRes.rows.length > 500;
           const sliced = truncated ? dRes.rows.slice(0, 500) : dRes.rows;
-          const items: ProfitReportDrillItem[] = sliced.map(r => ({
-            documentId: String(r.document_id),
-            number: String(r.number),
-            docKind: "EXPENSE",
-            businessDate: isoDate(r.business_date),
-            categoryCode: String(r.category_code),
-            categoryName: String(r.category_name),
-            statGroup: String(r.stat_group) as FinanceStatGroup,
-            amount: formatMinorMoney(toMinor(r.amount)),
-            purpose: r.purpose ? String(r.purpose) : null,
-          }));
+          const items: ProfitReportDrillItem[] = sliced.map(r => mapDrillItem(r, "EXPENSE"));
           const normalizedKey = isHall ? q.drillUnitKey : isWarehouse ? "WAREHOUSE" : "HQ";
           const unitInfo = unitMap.get(normalizedKey);
           drilldown = {

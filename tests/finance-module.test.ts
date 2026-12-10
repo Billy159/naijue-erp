@@ -364,7 +364,7 @@ test("finance query reader: party statement excludes bad-debt/returns/discounts 
             return {
               rows: [
                 // 07-10: sales unpaid +500
-                { business_date: "2024-07-10", source_kind: "SALES", document_id: ID_DOC, number: "SA-1", summary: "销货挂账", amount: "500.00", discount_amount: "0.00", net_delta: "500.00", sort_rank: 2 },
+                { business_date: "2024-07-10", source_kind: "SALES", document_id: ID_DOC, number: "SA-1", summary: "销货挂账", scope_label: "大西洋银泰ST", doc_note: "客户挂账", amount: "500.00", discount_amount: "0.00", net_delta: "500.00", sort_rank: 2 },
                 // 07-15: mid-period opening carry-over +100 (MUST NOT inflate 07-10 running balance)
                 { business_date: "2024-07-15", source_kind: "OPENING", document_id: null, number: "期初结转", summary: "期初往来结余", amount: "100.00", discount_amount: "0.00", net_delta: "100.00", sort_rank: 0 },
                 // 07-18: bad-debt write-off -100 (MUST NOT count as cash periodSettled)
@@ -392,6 +392,8 @@ test("finance query reader: party statement excludes bad-debt/returns/discounts 
   // Mid-period opening on 07-15 MUST NOT be pre-added to 07-01 opening balance
   assert.equal(stmt.openingNetReceivable, "0.00");
   assert.equal(stmt.entries[0]?.businessDate, "2024-07-10");
+  assert.equal(stmt.entries[0]?.scopeLabel, "大西洋银泰ST");
+  assert.equal(stmt.entries[0]?.note, "客户挂账");
   assert.equal(stmt.entries[0]?.runningNetReceivable, "500.00");
   assert.equal(stmt.entries[1]?.sourceKind, "OPENING");
   assert.equal(stmt.entries[1]?.runningNetReceivable, "600.00");
@@ -484,7 +486,7 @@ test("finance query reader: fund account ledger clamps out-of-range page and ord
             capturedSql = sql;
             return {
               rows: [
-                { opening_bal: "100.00", period_inflow: "100.00", period_outflow: "30.00", business_date: "2026-12-01", source_kind: "SALES_DAILY", document_id: null, number: "销货日合计", summary: "大西洋银泰 · 当日零售收银", delta: "70.00", inflow: "100.00", outflow: "30.00", sort_rank: 1, sales_count: 3 },
+                { opening_bal: "100.00", period_inflow: "100.00", period_outflow: "30.00", business_date: "2026-12-01", source_kind: "SALES_DAILY", document_id: null, number: "销货日合计", summary: "大西洋银泰 · 当日零售收银", scope_label: "大西洋银泰", doc_note: "当日零售收银", delta: "70.00", inflow: "100.00", outflow: "30.00", sort_rank: 1, sales_count: 3 },
               ],
             };
           }
@@ -506,6 +508,8 @@ test("finance query reader: fund account ledger clamps out-of-range page and ord
   assert.equal(ledger.entries.length, 1);
   assert.equal(ledger.entries[0]?.inflow, "100.00");
   assert.equal(ledger.entries[0]?.outflow, "30.00");
+  assert.equal(ledger.entries[0]?.scopeLabel, "大西洋银泰");
+  assert.equal(ledger.entries[0]?.note, "当日零售收银");
   assert.equal(ledger.entries[0]?.runningBalance, "170.00");
   assert.ok(capturedSql.includes("ORDER BY business_date ASC, sort_rank ASC, number ASC, tie_key ASC"), "fund ledger query must include tie_key in ORDER BY");
   assert.ok(capturedSql.includes("SUM(GREATEST(delta, 0))::numeric AS inflow"), "SALES_DAILY must preserve gross inflow separately from outflow");

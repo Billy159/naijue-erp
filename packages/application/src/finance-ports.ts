@@ -323,6 +323,8 @@ export interface PartyStatementEntry {
   readonly hasDetailPage?: boolean;
   readonly number: string;
   readonly summary: string;
+  readonly scopeLabel?: string;
+  readonly note?: string | null;
   readonly amount: string;
   readonly settledAmount?: string;
   readonly dueDelta?: string;
@@ -399,6 +401,8 @@ export interface FundAccountLedgerEntry {
   readonly documentId: string | null;
   readonly number: string;
   readonly counterpartyOrSummary: string;
+  readonly scopeLabel?: string;
+  readonly note?: string | null;
   readonly delta: string;
   readonly inflow?: string;
   readonly outflow?: string;
@@ -429,7 +433,9 @@ export interface FundAccountSalesDayItem {
   readonly salesId: string;
   readonly number: string;
   readonly businessTime: string;
+  readonly hallName?: string | null;
   readonly customerName: string;
+  readonly note?: string | null;
   readonly delta: string;
   readonly inflow?: string;
   readonly outflow?: string;

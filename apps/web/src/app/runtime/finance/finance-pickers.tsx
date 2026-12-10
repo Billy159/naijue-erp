@@ -82,7 +82,7 @@ export function FinanceAmountInput(p: {
 
 export function FinanceDrawer(p: {
   readonly title: string; readonly badge?: ReactNode; readonly headerExtra?: ReactNode; readonly headerActions?: ReactNode;
-  readonly footerLeft?: ReactNode; readonly footerRight?: ReactNode; readonly wide?: boolean | undefined;
+  readonly footerLeft?: ReactNode; readonly footerRight?: ReactNode; readonly wide?: boolean | undefined; readonly readOnly?: boolean | undefined;
   readonly closeDisabled?: boolean | undefined; readonly onClose: () => void; readonly children: ReactNode;
 }) {
   useEffect(() => {
@@ -93,7 +93,7 @@ export function FinanceDrawer(p: {
 
   return (
     <div className="fin-drawer-backdrop" onClick={() => { if (!p.closeDisabled) p.onClose(); }}>
-      <div className={`fin-drawer${p.wide ? ' is-wide' : ''}`} role="dialog" aria-modal="true" aria-label={p.title} onClick={e => e.stopPropagation()}>
+      <div className={`fin-drawer${p.wide ? ' is-wide' : ''}${p.readOnly ? ' is-readonly' : ''}`} role="dialog" aria-modal="true" aria-label={p.title} onClick={e => e.stopPropagation()}>
         <div className="fin-drawer-head">
           <div className="fin-drawer-head-top">
             <h2>{p.title}{p.badge}</h2>
