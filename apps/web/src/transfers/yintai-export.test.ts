@@ -158,3 +158,10 @@ test('assertTransferDetailsUnchanged rejects voided or version-changed transfer 
   const voided: TransferDetailDto = { ...ok, document: { ...ok.document, header: { ...ok.document.header, status: 'VOID' } } };
   assert.throws(() => assertTransferDetailsUnchanged([{ documentId: tr1Id, version: 2, number: 'AL-2026-12-0132' }], [voided]), /状态或内容已更新/);
 });
+
+test('createTransferYintaiWorkbook rejects VOID transfer details', async () => {
+  const base = sampleTransfer(tr1Id, 'AL-2026-12-0132', []);
+  const voided: TransferDetailDto = { ...base, document: { ...base.document, header: { ...base.document.header, status: 'VOID' } } };
+  const scope = new ReadScope({ accountId: '00000000-0000-4000-8000-000000000081', sessionRevision: '1', permissionRevision: '1' }, 'route-1', null, () => {});
+  await assert.rejects(() => createTransferYintaiWorkbook([voided], scope, {}, scope.signal), /已作废单据不支持导出银泰模版/);
+});

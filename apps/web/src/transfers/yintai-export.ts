@@ -27,7 +27,7 @@ export async function runConcurrent<T, R>(items: readonly T[], limit: number, wo
   return results;
 }
 export async function createTransferYintaiWorkbook(details: readonly TransferDetailDto[], scope: ReadScope, reader: ProductFullPageReadOnlyReader, signal: AbortSignal, createWorkbook?: (rows: readonly (readonly string[])[], signal: AbortSignal) => Promise<Uint8Array<ArrayBuffer>>) {
-  if (!details.length) throw new Error('请至少选择一张调拨单。'); if (!reader.base || !reader.barcodes) throw new Error('银泰模板资料读取不可用。'); signal.throwIfAborted();
+  if (!details.length) throw new Error('请至少选择一张调拨单。'); if (details.some(d => d.document.header.status === 'VOID')) throw new Error('已作废单据不支持导出银泰模版。'); if (!reader.base || !reader.barcodes) throw new Error('银泰模板资料读取不可用。'); signal.throwIfAborted();
   const productIds = new Set<string>(); for (const d of details) { const skuById = new Map(d.catalog.skus.map(s => [s.skuId, s])); for (const l of d.document.lines) { if (BigInt(l.quantity) === 0n) continue; const s = skuById.get(l.skuId); if (s) productIds.add(s.productId); } }
   const readCtx = { signal, identity: scope.identity, routeInstanceId: scope.routeInstanceId };
   const entries = await runConcurrent([...productIds], 4, async pid => { const basics = await reader.base!.read({ ...readCtx, entityId: pid, parameters: { productId: pid } }); const barcodes = basics ? (await readYintaiBarcodeMap(pid, readCtx, reader)).barcodes : new Map<string, string>(); return [pid, { code: basics?.code ?? null, name: basics?.name ?? null, systemCode: basics?.systemCode ?? null, categoryLabel: basics?.categoryLabel ?? null, retailPrice: basics?.retailPrice ?? null, barcodes }] as const; });

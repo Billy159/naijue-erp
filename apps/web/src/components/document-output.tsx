@@ -190,10 +190,10 @@ function SlipPreviewSheet({ slip, page, config }: { readonly slip: SlipPrintDocu
   </article>;
 }
 function filename(document: DocumentOutput): string { return `${document.kind === 'sales' ? '销货单' : document.kind === 'purchase' ? '进货单' : '调拨单'}-${document.number.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 100)}-v${document.version}.xlsx`; }
-export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, exportWorkbook, exportLabel = '导出', onExportError, unavailableReason = '保存并读取单据后可导出和打印' }: {
+export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, exportWorkbook, exportLabel = '导出', exportDisabled = false, exportDisabledReason, onExportError, unavailableReason = '保存并读取单据后可导出和打印' }: {
   readonly sourceKey: string; readonly getDocument?: () => DocumentOutput; readonly loadDocument?: (signal: AbortSignal) => Promise<DocumentOutput>;
   readonly exportWorkbook?: (signal: AbortSignal) => Promise<{ readonly filename: string; readonly bytes: Uint8Array<ArrayBuffer> }>;
-  readonly exportLabel?: string; readonly onExportError?: (error: unknown) => void; readonly unavailableReason?: string;
+  readonly exportLabel?: string; readonly exportDisabled?: boolean; readonly exportDisabledReason?: string; readonly onExportError?: (error: unknown) => void; readonly unavailableReason?: string;
 }) {
   const enabled = !!(getDocument || loadDocument), current = useRef({ sourceKey, enabled }), pending = useRef<AbortController | null>(null);
   current.current = { sourceKey, enabled };
@@ -256,7 +256,7 @@ export function DocumentOutputActions({ sourceKey, getDocument, loadDocument, ex
     const active = () => !controller.signal.aborted && current.current.enabled && current.current.sourceKey === sourceKey;
     try { const result = await exportWorkbook(controller.signal); if (active()) downloadBytes(result.bytes, result.filename); } catch (err) { if (active()) { onExportError?.(err); setError(true); } } finally { if (pending.current === controller) { pending.current = null; setLoading(false); } }
   };
-  return <><UIButton type="button" className="iw-text-button" disabled={!enabled || loading} title={!enabled ? unavailableReason : undefined} onClick={() => void runExport()}>{loading && exportWorkbook ? '导出中…' : exportLabel}</UIButton>
+  return <><UIButton type="button" className="iw-text-button" disabled={!enabled || loading || exportDisabled} title={!enabled ? unavailableReason : exportDisabled ? exportDisabledReason : undefined} onClick={() => void runExport()}>{loading && exportWorkbook ? '导出中…' : exportLabel}</UIButton>
     <UIButton type="button" className="iw-text-button" disabled={!enabled || loading} title={!enabled ? unavailableReason : undefined} onClick={() => void withDocument(data => { setConfig(readSlipPrintConfig()); setSettingsOpen(false); setLoadedHtml(''); setPreview({ key: sourceKey, data }); setError(false); })}>打印</UIButton>
     {loading && <span role="status">正在核对单据…</span>}{error && <span className="document-output-error" role="alert">单据输出未完成，请检查当前单据后重试。</span>}
     {visible && preview && (() => {
