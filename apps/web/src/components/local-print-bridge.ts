@@ -1,6 +1,8 @@
 import type { SlipPrintConfig, SlipPrintDocument, SlipRenderedPage } from './slip-print.ts';
 import { clampSlipConfig, formatSlipSubtotalLabel, resolveSlipTitle, SLIP_PRINTABLE_WIDTH_MM, slipBodyFontPt, slipColumnWidths, slipMetadata, slipVoidNotice } from './slip-print.ts';
 export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:19877';
+export const CURRENT_WIN_HELPER_VERSION = 11;
+export const CURRENT_MAC_HELPER_VERSION = 9;
 export interface LocalPrinterInfo { readonly name: string; readonly isDefault: boolean; }
 export interface LocalPrintBridgeStatus {
   readonly connected: boolean;
@@ -8,7 +10,11 @@ export interface LocalPrintBridgeStatus {
   readonly platform?: string;
   readonly version?: number;
   readonly bartenderReady?: boolean;
+  readonly canSelfUpdate?: boolean;
   readonly printers: readonly LocalPrinterInfo[];
+}
+export function isLocalPrintHelperOutdated(bridge: LocalPrintBridgeStatus): boolean {
+  return bridge.connected && (bridge.platform === 'win32' ? (bridge.version ?? 0) < CURRENT_WIN_HELPER_VERSION : bridge.platform === 'darwin' ? (bridge.version ?? 0) < CURRENT_MAC_HELPER_VERSION : false);
 }
 export interface LabelBridgePrintItem {
   readonly sha256: string;
@@ -66,7 +72,7 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
   try {
     const response = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/health`, { method: 'GET', mode: 'cors', headers: { 'X-Naijue-Print': '1' }, signal: combined });
     if (!response.ok) return { connected: false, printers: [] };
-    const data = await response.json() as { ok?: boolean; service?: string; paperSize?: string; version?: unknown; platform?: string; bartenderReady?: unknown; printers?: unknown };
+    const data = await response.json() as { ok?: boolean; service?: string; paperSize?: string; version?: unknown; platform?: string; bartenderReady?: unknown; canSelfUpdate?: unknown; printers?: unknown };
     if (!data?.ok || data.service !== 'naijue-print-helper' || !Array.isArray(data.printers)) return { connected: false, printers: [] };
     const ver = Number(data.version ?? 0);
     if (!(data.paperSize === '241x140mm' && ver >= 8)) return { connected: false, outdated: true, ...(typeof data.platform === 'string' ? { platform: data.platform } : {}), printers: [] };
@@ -80,6 +86,7 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
     return {
       connected: true,
       ...(ver >= 9 ? { version: ver, bartenderReady: Boolean(data.bartenderReady) } : {}),
+      ...(data.canSelfUpdate === true ? { canSelfUpdate: true } : {}),
       ...(typeof data.platform === 'string' ? { platform: data.platform } : {}),
       printers,
     };
@@ -451,7 +458,8 @@ while($true){
   try{
     $client.ReceiveTimeout=15000; $client.SendTimeout=15000; $stream=$client.GetStream(); $req=Read-HttpRequest $stream; if($null -eq $req){continue}; $origin=$req.headers['origin']
     if($req.method -eq 'OPTIONS'){if(-not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Write-Http $stream 204 'No Content' $origin $null; continue}
-    if($req.method -eq 'GET' -and $req.path -eq '/health'){if($origin -and -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=11;paperSize='241x140mm';platform='win32';bartenderReady=$script:BtSdkLoaded;pid=$PID;printers=$list}; continue}
+    if($req.method -eq 'GET' -and $req.path -eq '/health'){if($origin -and -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=11;canSelfUpdate=$true;paperSize='241x140mm';platform='win32';bartenderReady=$script:BtSdkLoaded;pid=$PID;printers=$list}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/self-update'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $rawBytes=[Convert]::FromBase64String([string]$p.scriptBase64); if($rawBytes.Length -lt 256 -or $rawBytes.Length -gt 524288){ throw '升级脚本大小异常' }; if((Get-FileSha256Hex $rawBytes) -ne ([string]$p.sha256).ToLowerInvariant()){ throw '升级脚本校验和不匹配' }; $txt=[System.Text.Encoding]::UTF8.GetString($rawBytes); if(-not $txt.Contains('naijue-print-helper')){ throw '升级脚本标识无效' }; $dst=Join-Path $script:BaseDir 'print-helper.ps1'; $tmp=$dst+'.'+([Guid]::NewGuid().ToString('N'))+'.tmp'; try{ [System.IO.File]::WriteAllBytes($tmp,$rawBytes); [System.IO.File]::Copy($tmp,$dst,$true); Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }catch{ Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; throw }; Write-Http $stream 200 'OK' $origin @{ok=$true;restarting=$true}; $client.Close(); Stop-BtEngine; $listener.Stop(); $vbs=Join-Path ([Environment]::GetFolderPath('Startup')) 'NaijuePrintHelper.vbs'; if(Test-Path -LiteralPath $vbs){ Start-Process -WindowStyle Hidden -FilePath wscript.exe -ArgumentList ('"'+$vbs+'"') }else{ $psExe=Join-Path $env:WINDIR 'SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe'; if(-not (Test-Path -LiteralPath $psExe)){ $psExe='powershell' }; Start-Process -WindowStyle Hidden -FilePath $psExe -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',$dst) }; exit 0}
     if($req.method -eq 'POST' -and $req.path -eq '/shutdown'){if($req.headers['x-naijue-print'] -ne '1' -or ($origin -and -not (Test-AllowedOrigin $origin))){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Stop-BtEngine; Write-Http $stream 200 'OK' $origin @{ok=$true}; $client.Close(); $listener.Stop(); exit 0}
     if($req.method -eq 'POST' -and $req.path -eq '/print'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; Print-SlipJob $job; Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/label-cache-check'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $cached=@(); foreach($h in @($p.hashes)){ if(Test-ValidSha256 ([string]$h)){ $fp=Join-Path $script:BtwCacheDir (([string]$h)+'.btw'); if(Test-Path -LiteralPath $fp){ try{ if((Get-FileSha256Hex ([System.IO.File]::ReadAllBytes($fp))) -eq [string]$h){ $cached+=[string]$h } else { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } }catch{ Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } } } }; Write-Http $stream 200 'OK' $origin @{ok=$true;cached=$cached}; continue}
@@ -466,7 +474,7 @@ while($true){
   }catch{if($null -ne $stream){try{Write-Http $stream 500 'Internal Server Error' $origin @{ok=$false;error=$_.Exception.Message}}catch{}}}
   finally{$client.Close()}
 }`;
-const MAC_PERL = `use strict; use warnings; use utf8; use IO::Select; use IO::Socket::INET; use JSON::PP qw(decode_json encode_json); use Encode qw(decode_utf8 encode_utf8); use File::Temp qw(tempfile);
+const MAC_PERL = `use strict; use warnings; use utf8; use IO::Select; use IO::Socket::INET; use JSON::PP qw(decode_json encode_json); use Encode qw(decode_utf8 encode_utf8); use File::Temp qw(tempfile); use MIME::Base64 qw(decode_base64); use Digest::SHA qw(sha256_hex);
 $SIG{PIPE} = 'IGNORE'; my $stopping = 0; $SIG{TERM} = $SIG{INT} = sub { $stopping = 1; };
 my $PORT = 19877; my $BASE = ($ENV{HOME} || '') . '/Library/Application Support/NaijuePrintHelper'; my $JXA = "$BASE/render_pdf.js";
 sub list_printers {
@@ -504,7 +512,8 @@ while (!$stopping) {
     local $SIG{ALRM} = sub { die 'Request timeout' }; alarm(15); my $req = read_req($client); alarm(0); return unless $req;
     $origin = defined $req->{headers}{origin} ? $req->{headers}{origin} : '';
     if ($req->{method} eq 'OPTIONS') { if (!allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 204, 'No Content', $origin, undef); return; }
-    if ($req->{method} eq 'GET' && $req->{path} eq '/health') { if (length($origin) && !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, service => 'naijue-print-helper', version => 8, paperSize => '241x140mm', platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
+    if ($req->{method} eq 'GET' && $req->{path} eq '/health') { if (length($origin) && !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, service => 'naijue-print-helper', version => 9, canSelfUpdate => JSON::PP::true, paperSize => '241x140mm', platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
+    if ($req->{method} eq 'POST' && $req->{path} eq '/self-update') { if (($req->{headers}{'x-naijue-print'} || '') ne '1' || !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } my $p = decode_json($req->{body}); my $pl = decode_base64($p->{scriptBase64} || ''); die 'Invalid script size' if length($pl) < 256 || length($pl) > 524288; die 'SHA256 mismatch' if lc($p->{sha256} || '') ne sha256_hex($pl); die 'Invalid script marker' if index($pl, 'naijue-print-helper') < 0; my $tmp = "$BASE/server.pl.tmp.$$"; open(my $sfh, '>', $tmp) or die "Write failed: $!"; binmode($sfh); print $sfh $pl; close($sfh) or die "Close failed: $!"; rename($tmp, "$BASE/server.pl") or die "Rename failed: $!"; if (defined $p->{jxaBase64} && length($p->{jxaBase64})) { my $jxa = decode_base64($p->{jxaBase64}); die 'JXA SHA256 mismatch' if lc($p->{jxaSha256} || '') ne sha256_hex($jxa); my $jtmp = "$BASE/render_pdf.js.tmp.$$"; open(my $jfh, '>', $jtmp) or die "Write jxa failed: $!"; binmode($jfh); print $jfh $jxa; close($jfh) or die "Close jxa failed: $!"; rename($jtmp, $JXA) or die "Rename jxa failed: $!"; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, restarting => JSON::PP::true }); close $client; close $server; exec('/usr/bin/perl', "$BASE/server.pl") or exit 1; }
     if ($req->{method} eq 'POST' && $req->{path} eq '/shutdown') { if (($req->{headers}{'x-naijue-print'} || '') ne '1' || (length($origin) && !allowed_origin($origin))) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true }); $stopping = 1; return; }
     if ($req->{method} eq 'POST' && $req->{path} eq '/print') {
       if (($req->{headers}{'x-naijue-print'} || '') ne '1' || !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; }
@@ -684,6 +693,28 @@ echo "奈爵本机打印小助手已启动并设置开机自启，请回到浏�
   return { filename: 'naijue-print-helper-mac.sh', content };
 }
 export const MAC_HELPER_INSTALL_COMMAND = 'bash ~/Downloads/naijue-print-helper-mac.sh';
+
+async function sha256HexUtf8(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+export async function selfUpdateLocalPrintHelper(bridge: LocalPrintBridgeStatus, currentOrigin: string | undefined = typeof globalThis.location === 'object' ? globalThis.location.origin : undefined): Promise<LocalPrintBridgeStatus> {
+  if (!bridge.connected || !bridge.canSelfUpdate) throw new Error('当前本机小助手版本暂不支持在线自升级，请先下载安装一次新版小助手');
+  const quotedOrigins = resolveAllowedHttpsOrigins(currentOrigin).map(o => `'${o}'`).join(',');
+  let body: Record<string, string>;
+  if (bridge.platform === 'darwin') {
+    const perlSrc = MAC_PERL.replace('__NAIJUE_ALLOWED_ORIGINS_PL__', quotedOrigins);
+    body = { scriptBase64: toBase64Utf8(perlSrc), sha256: await sha256HexUtf8(perlSrc), jxaBase64: toBase64Utf8(MAC_JXA), jxaSha256: await sha256HexUtf8(MAC_JXA) };
+  } else {
+    const ps1 = '\uFEFF' + WINDOWS_PS1.replace('__NAIJUE_ALLOWED_ORIGINS_PS__', quotedOrigins);
+    body = { scriptBase64: toBase64Utf8(ps1), sha256: await sha256HexUtf8(ps1) };
+  }
+  const res = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/self-update`, { method: 'POST', mode: 'cors', headers: { 'Content-Type': 'application/json', 'X-Naijue-Print': '1' }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+  if (!res.ok || !data?.ok) throw new Error(data?.error || `在线升级失败（HTTP ${res.status}）`);
+  for (let i = 0; i < 10; i++) { await new Promise(r => setTimeout(r, i === 0 ? 900 : 400)); const next = await probeLocalPrintBridge(); if (next.connected) return next; }
+  throw new Error('小助手正在重启中，请稍候点击「重新检测」确认');
+}
 export function downloadLocalPrintHelper(platform: 'windows' | 'macos'): void {
   const { filename, content } = buildLocalPrintHelperScript(platform), url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
   const link = document.createElement('a'); link.href = url; link.download = filename; link.hidden = true; document.body.append(link);
