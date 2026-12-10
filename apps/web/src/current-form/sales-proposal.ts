@@ -704,6 +704,7 @@ export class SalesProposalSession {
     this.closePicker();
     if (otherPending > 0) {
       const expanded = resolved.map((item, idx) => ({ ...entry, key: idx === 0 ? entry.key : `entry-${target.direction}-${++this.#nextEntry}`, sku: item.sku, size: item.size, sizeGroup: item.sizeGroup, skuPage: picker.page }));
+      if (this.#manualPriceEntryProducts.has(entry.key)) { const manualProd = this.#manualPriceEntryProducts.get(entry.key) ?? null; expanded.slice(1).forEach(r => this.#manualPriceEntryProducts.set(r.key, manualProd)); }
       const nextList = this.#state.entries[target.direction].flatMap(row => row.key === entry.key ? expanded : [row]);
       if (!nextList.some(row => !row.product && !row.query.trim())) nextList.push(emptyEntry(target.direction, `entry-${target.direction}-${++this.#nextEntry}`));
       const entries = { ...this.#state.entries, [target.direction]: nextList }, ordered = Object.values(entries).flat().filter(row => row.product || row.query.trim()).sort((a, b) => (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER)), rank = new Map(ordered.map((row, idx) => [row.key, idx + 1]));
