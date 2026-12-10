@@ -54,7 +54,7 @@ export function ProposalTrigger(p:{visible:boolean;popup:()=>ReactNode;close:()=
   if(event.key==='Escape'){escape(event);return;}
   const options=Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)'));
   if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();event.stopPropagation();const index=options.indexOf(event.target as HTMLButtonElement),next=index<0?(event.key==='ArrowDown'?0:options.length-1):(index+(event.key==='ArrowDown'?1:-1)+options.length)%options.length;options[next]?.focus();}
-  else if(event.key==='Enter'&&options.includes(event.target as HTMLButtonElement)){event.preventDefault();event.stopPropagation();(event.target as HTMLButtonElement).click();}
+  else if(event.key==='Enter'&&!event.ctrlKey&&!event.metaKey&&options.includes(event.target as HTMLButtonElement)){event.preventDefault();event.stopPropagation();(event.target as HTMLButtonElement).click();}
  };
  type ChildProps={disabled?:boolean;onKeyDown?:(event:React.KeyboardEvent<HTMLElement>)=>void;onClickCapture?:(event:React.MouseEvent<HTMLElement>)=>void};
  let child=p.children;
