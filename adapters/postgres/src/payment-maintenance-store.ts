@@ -45,7 +45,8 @@ class PaymentTransaction implements PaymentMaintenanceTransaction {
       return;
     }
     const method = (await this.query("SELECT id,enabled FROM naijue_erp.payment_method WHERE id=$1::uuid FOR SHARE", [next.paymentMethodId])).rows;
-    requireDomain(method.length === 1 && method[0]!.id === next.paymentMethodId && (!next.enabled || method[0]!.enabled === true), "PAYMENT_REFERENCE_UNAVAILABLE", "Active account requires an active real payment method");
+    const methodChanged = previous?.kind !== "PAYMENT_ACCOUNT" || previous.paymentMethodId !== next.paymentMethodId;
+    requireDomain(method.length === 1 && method[0]!.id === next.paymentMethodId && ((!next.enabled && !methodChanged) || method[0]!.enabled === true), "PAYMENT_REFERENCE_UNAVAILABLE", "Active account or changed payment method requires an active real payment method");
     if (next.hallIds.length) {
       const halls = (await this.query("SELECT id,enabled FROM naijue_erp.hall WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE", [[...next.hallIds]])).rows;
       const prior = new Set(previous?.kind === "PAYMENT_ACCOUNT" ? previous.hallIds : []), byId = new Map(halls.map(r => [uuid(r.id), booleanValue(r.enabled)]));
@@ -54,10 +55,9 @@ class PaymentTransaction implements PaymentMaintenanceTransaction {
   }
   async put(previous: PaymentRecord | undefined, next: PaymentRecord): Promise<void> {
     this.assertRoot(next); requireDomain(next.version === (previous?.version ?? 0) + 1, "TRANSACTION_SCOPE", "Payment version must advance once");
-    if (next.kind === "PAYMENT_ACCOUNT") requireDomain(previous === undefined || previous.kind === next.kind && previous.paymentMethodId === next.paymentMethodId, "IMMUTABLE_PAYMENT_METHOD", "Account method is immutable");
     try {
       const root = previous
-        ? await this.query(`UPDATE naijue_erp.${table(next.kind)} SET name=$2,enabled=$3,version=$4 WHERE id=$1::uuid AND version=$5${next.kind === "PAYMENT_ACCOUNT" ? " AND payment_method_id=$6::uuid" : ""}`,
+        ? await this.query(`UPDATE naijue_erp.${table(next.kind)} SET name=$2,enabled=$3,version=$4${next.kind === "PAYMENT_ACCOUNT" ? ",payment_method_id=$6::uuid" : ""} WHERE id=$1::uuid AND version=$5`,
           [next.id, next.name, next.enabled, next.version, previous.version, ...(next.kind === "PAYMENT_ACCOUNT" ? [next.paymentMethodId] : [])])
         : await this.query(`INSERT INTO naijue_erp.${table(next.kind)}(id,name,enabled,version${next.kind === "PAYMENT_ACCOUNT" ? ",payment_method_id" : ""}) VALUES($1,$2,$3,$4${next.kind === "PAYMENT_ACCOUNT" ? ",$5" : ""})`,
           [next.id, next.name, next.enabled, next.version, ...(next.kind === "PAYMENT_ACCOUNT" ? [next.paymentMethodId] : [])]);

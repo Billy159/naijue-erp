@@ -1737,12 +1737,15 @@ class FinanceImporter:
             cur.execute(
                 """INSERT INTO naijue_erp.finance_document (
                      id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction,
-                     scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount,
+                     scope_kind, hall_id, from_account_id, to_account_id, from_payment_method_id, to_payment_method_id, total_amount, discount_amount,
                      exclude_from_profit, note, origin_kind, source_number, source_creator_name,
                      approved_at, version, importer_version
                    ) VALUES (
                      %s::uuid,%s,%s,%s::date,'APPROVED',%s,%s::uuid,%s,
-                     %s,%s::uuid,%s::uuid,%s::uuid,%s::numeric,%s::numeric,
+                     %s,%s::uuid,%s::uuid,%s::uuid,
+                     (SELECT payment_method_id FROM naijue_erp.payment_account WHERE id = %s::uuid),
+                     (SELECT payment_method_id FROM naijue_erp.payment_account WHERE id = %s::uuid),
+                     %s::numeric,%s::numeric,
                      %s,%s,'TPLUS_HISTORY',%s,%s,now(),1,1
                    )
                    ON CONFLICT (id) DO UPDATE SET
@@ -1755,6 +1758,18 @@ class FinanceImporter:
                      hall_id = EXCLUDED.hall_id,
                      from_account_id = EXCLUDED.from_account_id,
                      to_account_id = EXCLUDED.to_account_id,
+                     from_payment_method_id = CASE
+                       WHEN naijue_erp.finance_document.from_account_id IS NOT DISTINCT FROM EXCLUDED.from_account_id
+                         AND naijue_erp.finance_document.from_payment_method_id IS NOT NULL
+                       THEN naijue_erp.finance_document.from_payment_method_id
+                       ELSE EXCLUDED.from_payment_method_id
+                     END,
+                     to_payment_method_id = CASE
+                       WHEN naijue_erp.finance_document.to_account_id IS NOT DISTINCT FROM EXCLUDED.to_account_id
+                         AND naijue_erp.finance_document.to_payment_method_id IS NOT NULL
+                       THEN naijue_erp.finance_document.to_payment_method_id
+                       ELSE EXCLUDED.to_payment_method_id
+                     END,
                      total_amount = EXCLUDED.total_amount,
                      discount_amount = EXCLUDED.discount_amount,
                      exclude_from_profit = EXCLUDED.exclude_from_profit,
@@ -1768,7 +1783,7 @@ class FinanceImporter:
                    RETURNING id""",
                 (
                     doc_id, doc_number, doc_kind, business_date, party_kind, party_id, adjust_direction,
-                    scope_kind, hall_id, from_account_id, to_account_id, total_amount, discount_amount,
+                    scope_kind, hall_id, from_account_id, to_account_id, from_account_id, to_account_id, total_amount, discount_amount,
                     exclude_from_profit, note, source_number, creator,
                 ),
             )
@@ -1777,6 +1792,15 @@ class FinanceImporter:
                 self.stats["skipped_manual_edits"] += 1
                 return False
             cur.execute("DELETE FROM naijue_erp.finance_document_line WHERE document_id = %s::uuid", (doc_id,))
+            cur.execute(
+                "SELECT line_no, payment_account_id::text, payment_method_id::text FROM naijue_erp.finance_document_settlement WHERE document_id = %s::uuid ORDER BY line_no",
+                (doc_id,),
+            )
+            prior_rows = [(r[0], r[1], r[2]) for r in cur.fetchall() if r[2] is not None]
+            prior_exact = {(line_no, acc_id): method_id for line_no, acc_id, method_id in prior_rows}
+            remaining_by_account: dict[str, list[str]] = defaultdict(list)
+            for _line_no, acc_id, method_id in prior_rows:
+                remaining_by_account[acc_id].append(method_id)
             cur.execute("DELETE FROM naijue_erp.finance_document_settlement WHERE document_id = %s::uuid", (doc_id,))
             for idx, (cat_id, amt, purpose) in enumerate(lines or [], start=1):
                 if amt == 0:
@@ -1786,14 +1810,34 @@ class FinanceImporter:
                        VALUES (%s::uuid,%s::uuid,%s,%s::uuid,%s::numeric,%s)""",
                     (det_uuid("line", f"{source_number}:{idx}"), doc_id, idx, cat_id, amt, purpose),
                 )
-            for idx, (acc_id, amt) in enumerate(settlements or [], start=1):
-                if amt == 0:
-                    continue
-                cur.execute(
-                    """INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, amount)
-                       VALUES (%s::uuid,%s::uuid,%s,%s::uuid,%s::numeric)""",
-                    (det_uuid("settle", f"{source_number}:{idx}"), doc_id, idx, acc_id, amt),
-                )
+            active_settlements = [(idx, acc_id, amt) for idx, (acc_id, amt) in enumerate(settlements or [], start=1) if amt != 0]
+            resolved_methods: dict[int, str | None] = {}
+            for idx, acc_id, _amt in active_settlements:
+                acc_key = str(acc_id)
+                exact = prior_exact.get((idx, acc_key))
+                if exact is not None:
+                    resolved_methods[idx] = exact
+                    try:
+                        remaining_by_account[acc_key].remove(exact)
+                    except ValueError:
+                        pass
+            for idx, acc_id, amt in active_settlements:
+                acc_key = str(acc_id)
+                retained_method_id = resolved_methods.get(idx)
+                if retained_method_id is None and remaining_by_account.get(acc_key):
+                    retained_method_id = remaining_by_account[acc_key].pop(0)
+                if retained_method_id is not None:
+                    cur.execute(
+                        """INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, payment_method_id, amount)
+                           VALUES (%s::uuid,%s::uuid,%s,%s::uuid,%s::uuid,%s::numeric)""",
+                        (det_uuid("settle", f"{source_number}:{idx}"), doc_id, idx, acc_id, retained_method_id, amt),
+                    )
+                else:
+                    cur.execute(
+                        """INSERT INTO naijue_erp.finance_document_settlement (id, document_id, line_no, payment_account_id, payment_method_id, amount)
+                           VALUES (%s::uuid,%s::uuid,%s,%s::uuid,(SELECT payment_method_id FROM naijue_erp.payment_account WHERE id = %s::uuid),%s::numeric)""",
+                        (det_uuid("settle", f"{source_number}:{idx}"), doc_id, idx, acc_id, acc_id, amt),
+                    )
         self.stats[f"imported_{doc_kind}"] += 1
         return True
 
