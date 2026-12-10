@@ -25,7 +25,8 @@ export interface LabelPrintingPageProps {
 }
 
 export function LabelPrintingPage(p: LabelPrintingPageProps) {
-  const api = useMemo(() => createLabelApiClient(p.apiBase ?? '/api'), [p.apiBase]);
+  const onAccessFailureRef = useRef(p.onAccessFailure); onAccessFailureRef.current = p.onAccessFailure;
+  const api = useMemo(() => createLabelApiClient(p.apiBase ?? '/api', err => { onAccessFailureRef.current(err); if (p.scope.active) p.scope.dispose(); }), [p.apiBase, p.scope]);
   const [view, setView] = useState<PageView>('print');
   const [labelKind, setLabelKind] = useState<LabelKind>('PRICE_TAG');
   const [bridge, setBridge] = useState<LocalPrintBridgeStatus>({ connected: false, printers: [] });
