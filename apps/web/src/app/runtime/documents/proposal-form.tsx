@@ -68,7 +68,7 @@ export function SalesProposalForm(p:{session:SalesProposalSession;scope:ReadScop
  const mode=salesBusinessMode(d.businessType),exchange=mode==='RETURN_EXCHANGE'||session.preservesHistoricalSale,section:Direction=exchange?'IN':'OUT';
  const pricing=[...d.lines.map(row=>state.lineEdit?.original===row?{...state.lineEdit,product:effectiveLineEditProduct(state.lineEdit)}:row),
   ...Object.values(state.entries).flat().sort((a,b)=>(a.order??0)-(b.order??0)).flatMap(entry=>entry.product?[{...entry,product:entry.product}]:[])];
- const discountZero=d.orderDiscount.trim()===''||/^0+(?:\.0{1,2})?$/.test(d.orderDiscount.trim());
+ const discountZero=/^0+(?:\.0{1,2})?$/.test(d.orderDiscount.trim());
  const mixedDiscountBlocked=!session.allowsSignedSaleRows&&pricing.some(row=>row.quantity.startsWith('-'))&&discountZero;
  const units=salesQuantitySummary(pricing),money=salesProposalMoney({...d,lines:pricing});
  const creditStatus=salesProposalCreditStatus(d,money);
