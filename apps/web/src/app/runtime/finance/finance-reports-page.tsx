@@ -523,7 +523,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const totalChangeMinor = closeMinor - openMinor, totalEntries = statement?.totalEntries ?? statement?.entries.length ?? 0;
     const closeTag = statement ? formatSignedBalance(statement.closingNetReceivable) : null;
     const displayedPage = statement?.page ?? 1, displayedPageSize = (statement?.pageSize ?? stmtPageSize) as 50 | 100 | 200, rowOffset = (displayedPage - 1) * displayedPageSize;
-    const renderBalCell = (val: bigint) => <td className={`fin-num ${val < 0n ? 'fin-neg' : ''}`} style={{ fontWeight: 600 }}>{val < 0n && <span className={`fin-dir-pill ${isSup ? 'recv' : 'owe'}`}>{isSup ? '多付' : '应付'}</span>}{formatExactMoney(val)}</td>;
+    const renderBalCell = (val: bigint) => <td className={`fin-num ${val < 0n ? 'fin-neg' : ''}`} style={{ fontWeight: 600 }}>{val < 0n && <span className={`fin-dir-pill ${isSup ? 'recv' : 'owe'}`}>{isSup ? '应收' : '应付'}</span>}{formatExactMoney(val)}</td>;
 
     return (
       <>
@@ -645,7 +645,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                         const openM = toMinorBig(row.openingNetReceivable), deltaM = toMinorBig(row.periodNetDelta), closeM = toMinorBig(row.closingNetReceivable);
                         const refParty = refs?.parties.find(p => p.kind === row.partyKind && p.id === row.partyId);
                         const closeText = closeM === 0n ? '¥0.00' : formatYuanExact(row.closingNetReceivable, true);
-                        const revTag = row.partyKind === 'CUSTOMER' && closeM < 0n ? <span className="fin-dir-pill owe">应付</span> : row.partyKind === 'SUPPLIER' && closeM > 0n ? <span className="fin-dir-pill recv">多付</span> : null;
+                        const revTag = row.partyKind === 'CUSTOMER' && closeM < 0n ? <span className="fin-dir-pill owe">应付</span> : row.partyKind === 'SUPPLIER' && closeM > 0n ? <span className="fin-dir-pill recv">应收</span> : null;
                         return (
                           <tr key={`${row.partyKind}:${row.partyId}`}>
                             <td><span className={`fin-tag ${row.partyKind === 'SUPPLIER' ? 'amber' : 'blue'}`}>{PARTY_KIND_LABELS[row.partyKind]}</span></td>
