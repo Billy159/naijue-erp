@@ -239,6 +239,7 @@ function clearPendingDebtKey(sig: string): void { const map = readPendingDebtKey
 interface SelectedPartyTarget { readonly partyKind: FinancePartyKind; readonly partyId: string; readonly code: string; readonly name: string; readonly isRetail?: boolean | undefined; }
 const isDebtPayableDirection = (dir: FinanceAdjustDirection | null) => dir === 'PAYABLE_UP' || dir === 'RECEIVABLE_DOWN';
 const isReceivableAdjustDir = (dir: FinanceAdjustDirection | null | undefined) => dir === 'RECEIVABLE_UP' || dir === 'RECEIVABLE_DOWN';
+const isCrossSideDebtDir = (kind: string | null | undefined, dir: FinanceAdjustDirection | null | undefined) => (kind === 'CUSTOMER' && !isReceivableAdjustDir(dir)) || (kind === 'SUPPLIER' && isReceivableAdjustDir(dir));
 function classifyDebtDisplay(dir: FinanceAdjustDirection | null | undefined): { readonly label: string; readonly isIncrease: boolean; readonly tone: 'blue' | 'amber' | 'green' } {
   if (dir === 'RECEIVABLE_UP') return { label: ADJUST_DIRECTION_LABELS.RECEIVABLE_UP, isIncrease: true, tone: 'blue' };
   if (dir === 'RECEIVABLE_DOWN') return { label: ADJUST_DIRECTION_LABELS.RECEIVABLE_DOWN, isIncrease: false, tone: 'green' };
@@ -273,7 +274,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const [debtDrawerOpen, setDebtDrawerOpen] = useState(false), [debtDrawerErr, setDebtDrawerErr] = useState<string | null>(null);
   const [debtViewOnly, setDebtViewOnly] = useState(false), [debtCopiedFrom, setDebtCopiedFrom] = useState<string | null>(null), [debtCopyWarning, setDebtCopyWarning] = useState<string | null>(null), [debtCopySeq, setDebtCopySeq] = useState(0);
   const [debtEditing, setDebtEditing] = useState<{ id: string; version: number; number: string; status: 'DRAFT' | 'APPROVED' | 'VOID'; origPartyKey: string; origDirection: FinanceAdjustDirection; origSignedMinor: bigint; origDate: string; origAmount: string; origNote: string } | null>(null);
-  const [debtPartyKey, setDebtPartyKey] = useState(''), [debtDate, setDebtDate] = useState(todayIso), [debtDirection, setDebtDirection] = useState<FinanceAdjustDirection>('PAYABLE_UP');
+  const [debtPartyKey, setDebtPartyKey] = useState(''), [debtDate, setDebtDate] = useState(todayIso), [debtDirection, setDebtDirection] = useState<FinanceAdjustDirection>('PAYABLE_UP'), [debtAllDirections, setDebtAllDirections] = useState(false);
   const [debtAmount, setDebtAmount] = useState(''), [debtNote, setDebtNote] = useState(''), [debtBusy, setDebtBusy] = useState(false);
   const [uncertainDebt, setUncertainDebt] = useState(false), [confirmVoidDebt, setConfirmVoidDebt] = useState<{ id: string; version: number; number: string } | null>(null);
   const activeDebtSlotRef = useRef<string | null>(null), debtOpenReqSeqRef = useRef(0), debtWriteLockRef = useRef(false);
@@ -367,13 +368,14 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const nextKind = nextKey.split(':')[0] || '';
     setDebtPartyKey(nextKey);
     if (!debtPartyKey && !debtEditing && !debtCopiedFrom && nextKind) setDebtDirection(nextKind === 'SUPPLIER' ? 'PAYABLE_UP' : 'RECEIVABLE_UP');
+    else if (isCrossSideDebtDir(nextKind, debtDirection)) setDebtAllDirections(true);
   };
 
-  const closeDebtDrawer = () => { ++debtOpenReqSeqRef.current; setConfirmVoidDebt(null); setDebtViewOnly(false); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtDrawerOpen(false); };
+  const closeDebtDrawer = () => { ++debtOpenReqSeqRef.current; setConfirmVoidDebt(null); setDebtViewOnly(false); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtAllDirections(false); setDebtDrawerOpen(false); };
   const openDebtDrawer = (preset?: { kind: FinancePartyKind; id: string } | null) => {
     if (debtWriteLockRef.current || debtBusy || uncertainDebt) return;
     ++debtOpenReqSeqRef.current;
-    setDebtEditing(null); setDebtViewOnly(false); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtDrawerErr(null); setConfirmVoidDebt(null);
+    setDebtEditing(null); setDebtViewOnly(false); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtAllDirections(false); setDebtDrawerErr(null); setConfirmVoidDebt(null);
     setDebtPartyKey(preset ? `${preset.kind}:${preset.id}` : ''); setDebtDirection(preset?.kind === 'CUSTOMER' ? 'RECEIVABLE_UP' : 'PAYABLE_UP');
     setDebtDate(todayIso()); setDebtAmount(''); setDebtNote(''); setDebtCopySeq(s => s + 1); setDebtDrawerOpen(true);
   };
@@ -387,14 +389,14 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       const origPartyKey = d.partyKind && d.partyId ? `${d.partyKind}:${d.partyId}` : '', origDir = d.adjustDirection ?? 'PAYABLE_UP', amtMinor = toMinorBig(d.totalAmount);
       const origSignedMinor = d.status === 'APPROVED' ? (isDebtPayableDirection(origDir) ? -amtMinor : amtMinor) : 0n;
       setDebtEditing({ id: d.id, version: d.version, number: d.number, status: d.status, origPartyKey, origDirection: origDir, origSignedMinor, origDate: d.businessDate, origAmount: d.totalAmount, origNote: d.note ?? '' });
-      setDebtPartyKey(origPartyKey); setDebtDirection(origDir);
+      setDebtPartyKey(origPartyKey); setDebtDirection(origDir); setDebtAllDirections(isCrossSideDebtDir(d.partyKind, origDir));
       setDebtDate(d.businessDate); setDebtAmount(d.totalAmount); setDebtNote(d.note ?? ''); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtViewOnly(true); setDebtDrawerOpen(true);
     } catch (err) { if (reqSeq === debtOpenReqSeqRef.current) handleErr(err); }
   };
   const cancelDebtEdit = () => {
     if (!debtEditing || debtLocked) return;
     setDebtDrawerErr(null);
-    setDebtPartyKey(debtEditing.origPartyKey); setDebtDirection(debtEditing.origDirection);
+    setDebtPartyKey(debtEditing.origPartyKey); setDebtDirection(debtEditing.origDirection); setDebtAllDirections(isCrossSideDebtDir(debtEditing.origPartyKey.split(':')[0], debtEditing.origDirection));
     setDebtDate(debtEditing.origDate); setDebtAmount(debtEditing.origAmount); setDebtNote(debtEditing.origNote);
     setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtViewOnly(true);
   };
@@ -402,6 +404,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     if (debtLocked || !debtEditing) return;
     ++debtOpenReqSeqRef.current;
     const enabled = Boolean(refs?.parties.some(p => `${p.kind}:${p.id}` === debtPartyKey && p.enabled));
+    setDebtAllDirections(prev => prev || isCrossSideDebtDir(debtPartyKey.split(':')[0], debtDirection));
     setDebtCopiedFrom(debtEditing.number);
     setDebtCopyWarning(enabled ? null : (!refs ? '复制提示：往来单位列表尚未加载，请刷新后重新选择往来单位' : '复制提示：原单往来单位已停用，已自动清空，请重新选择'));
     if (!enabled) setDebtPartyKey('');
@@ -783,7 +786,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
             <div className="fin-field">
               <div className="fin-field-head"><label>调整类型<span className="fin-req">*</span></label></div>
               {debtPartyObj ? (
-                <FinancePillTabs size="block" ariaLabel="调整类型" disabled={debtLocked || debtViewOnly} value={debtDirection} onChange={setDebtDirection} items={debtPartyObj.kind === 'CUSTOMER' && isReceivableAdjustDir(debtDirection) ? [{ value: 'RECEIVABLE_UP', label: '应收增加', tone: 'primary' }, { value: 'RECEIVABLE_DOWN', label: '应收减少', tone: 'danger' }] : debtPartyObj.kind === 'SUPPLIER' && !isReceivableAdjustDir(debtDirection) ? [{ value: 'PAYABLE_UP', label: '应付增加', tone: 'danger' }, { value: 'PAYABLE_DOWN', label: '应付减少', tone: 'primary' }] : [{ value: 'RECEIVABLE_UP', label: '应收增加', tone: 'primary' }, { value: 'RECEIVABLE_DOWN', label: '应收减少', tone: 'danger' }, { value: 'PAYABLE_UP', label: '应付增加', tone: 'danger' }, { value: 'PAYABLE_DOWN', label: '应付减少', tone: 'primary' }]} />
+                <FinancePillTabs size="block" ariaLabel="调整类型" disabled={debtLocked || debtViewOnly} value={debtDirection} onChange={setDebtDirection} items={debtAllDirections || isCrossSideDebtDir(debtPartyObj.kind, debtDirection) ? [{ value: 'RECEIVABLE_UP', label: '应收增加', tone: 'primary' }, { value: 'RECEIVABLE_DOWN', label: '应收减少', tone: 'danger' }, { value: 'PAYABLE_UP', label: '应付增加', tone: 'danger' }, { value: 'PAYABLE_DOWN', label: '应付减少', tone: 'primary' }] : debtPartyObj.kind === 'CUSTOMER' ? [{ value: 'RECEIVABLE_UP', label: '应收增加', tone: 'primary' }, { value: 'RECEIVABLE_DOWN', label: '应收减少', tone: 'danger' }] : [{ value: 'PAYABLE_UP', label: '应付增加', tone: 'danger' }, { value: 'PAYABLE_DOWN', label: '应付减少', tone: 'primary' }]} />
               ) : (
                 <div className="fin-readonly-bar">请先选择往来单位，系统将自动匹配「应收增加 / 减少」或「应付增加 / 减少」</div>
               )}
