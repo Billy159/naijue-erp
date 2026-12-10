@@ -155,8 +155,7 @@ body.inventory-workbench .iw-pop[data-kind=pageSize] .iw-single-options .btn[ari
 .tc-list .tc-filter-row{display:grid;grid-template-columns:var(--tc-list-filter-columns);align-items:end;gap:8px;min-width:var(--tc-list-filter-min-width)}
 #tc-list-filter.tc-filters-two-row{--tc-list-filter-columns:minmax(100px,.72fr) minmax(100px,.72fr) minmax(106px,.76fr) minmax(125px,1fr) minmax(125px,1fr) minmax(178px,1.15fr) max-content;--tc-list-filter-min-width:1020px}
 #page [data-document-list="sales"] .tc-filters-two-row{--tc-list-filter-columns:minmax(94px,.68fr) minmax(94px,.68fr) minmax(100px,.72fr) minmax(112px,.85fr) minmax(108px,.9fr) minmax(108px,.9fr) minmax(166px,1.12fr) max-content;--tc-list-filter-min-width:1160px}
-.tc-list .tc-filter-row .tc-product-field{min-width:0}
-.tc-list .tc-filter-row .tc-product-field>span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tc-list .tc-filter-row .tc-product-field{min-width:0}.tc-list .tc-filter-row .tc-product-field>span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tc-list .tc-filter-secondary>label:first-child{grid-column:span 2}
 #page [data-document-list="sales"] .tc-filter-secondary>label{grid-column:span 2}
 .tc-list .tc-filter-row .tc-filter-actions{grid-column:-2/-1;justify-self:end;align-items:center;white-space:nowrap}

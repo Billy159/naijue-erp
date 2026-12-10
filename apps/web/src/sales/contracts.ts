@@ -32,9 +32,7 @@ export interface SalesFilterDraft {
   readonly startDate: string; readonly endDate: string;
   readonly statuses: readonly DocumentStatus[]; readonly businessTypes: readonly SalesBusinessTypeGroup[];
   readonly hall: readonly SalesReference[]; readonly salesperson: readonly SalesReference[];
-  readonly customer: readonly SalesReference[]; readonly warehouse: readonly SalesReference[];
-  readonly products?: readonly { readonly id: string; readonly label: string }[];
-  readonly number: string;
+  readonly customer: readonly SalesReference[]; readonly warehouse: readonly SalesReference[]; readonly products?: readonly { readonly id: string; readonly label: string }[]; readonly number: string;
 }
 export const emptySalesFilter = (): SalesFilterDraft => ({ startDate: '', endDate: '', statuses: [], businessTypes: [], hall: [], salesperson: [], customer: [], warehouse: [], products: [], number: '' });
 export type { SalesDetailQuery, SalesListQuery, SalesQueryPageSize };

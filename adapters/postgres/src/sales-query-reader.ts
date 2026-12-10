@@ -86,9 +86,7 @@ class Predicate {
       [f.hallIds, "hall_id", "uuid"], [f.salespersonIds, "salesperson_id", "uuid"], [f.customerIds, "customer_id", "uuid"], [f.warehouseIds, "warehouse_id", "uuid"]] as const) {
       if (values.length) this.parts.push(`h.${column} = ANY(${this.parameter(values)}::${type}[])`);
     }
-    if (f.productIds?.length) {
-      this.parts.push(`EXISTS (SELECT 1 FROM naijue_erp.sales_line sl JOIN naijue_erp.sku s ON s.id = sl.sku_id WHERE sl.sales_id = h.id AND sl.is_current AND s.product_id = ANY(${this.parameter([...f.productIds])}::uuid[]))`);
-    }
+    if (f.productIds?.length) this.parts.push(`EXISTS (SELECT 1 FROM naijue_erp.sales_line sl JOIN naijue_erp.sku s ON s.id = sl.sku_id WHERE sl.sales_id = h.id AND sl.is_current AND s.product_id = ANY(${this.parameter([...f.productIds])}::uuid[]))`);
     // Case-insensitive literal inclusion, not LIKE: %, _ and backslashes remain
     // ordinary characters. PostgreSQL lower follows its database locale, not a
     // promise of exact Unicode equivalence to browser toLocaleLowerCase.

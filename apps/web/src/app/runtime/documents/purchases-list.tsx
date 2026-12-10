@@ -227,16 +227,8 @@ export function PurchasesList(p: {
   scope: ReadScope;
   client: PurchaseHttpClient;
   view: PurchaseListViewState;
-  batchApprove?: {
-    readonly http: HttpQueryOptions;
-    readonly newRequestKey: () => string;
-    readonly notify?: (msg: string) => void;
-  };
-  productSearch?: {
-    readonly reader: InventoryReader;
-    readonly productReader: ProductReadOnlyReader;
-    readonly notify?: (msg: string) => void;
-  };
+  batchApprove?: { readonly http: HttpQueryOptions; readonly newRequestKey: () => string; readonly notify?: (msg: string) => void };
+  productSearch?: { readonly reader: InventoryReader; readonly productReader: ProductReadOnlyReader; readonly notify?: (msg: string) => void };
   create: () => void;
   open: (row: PurchaseSummaryDto) => void;
   denied: (error: HttpQueryError) => void;
@@ -401,26 +393,7 @@ export function PurchasesList(p: {
             <span>仓库</span>
             <WarehouseFilter resetKey={resetEpoch} scope={p.scope} client={p.client} selected={draft.warehouses} change={value => set('warehouses', value)} denied={p.denied} />
           </label>
-          {p.productSearch && (
-            <label className="tc-product-field">
-              <span title="商品款号/名称/系统货号">商品款号/名称/系统货号</span>
-              <CandidateSelect
-                kind="product"
-                includeDisabled
-                popupPosition="br"
-                selectId="purchase-product-select"
-                intentRevision={resetEpoch}
-                value={draft.products}
-                categoryIds={[]}
-                scope={p.scope}
-                reader={p.productSearch.reader}
-                productReader={p.productSearch.productReader}
-                {...(p.productSearch.notify ? { notify: p.productSearch.notify } : {})}
-                onChange={(items: readonly Selection[] | null) => set('products', items ? [...items] : [])}
-                onAccessFailure={p.denied}
-              />
-            </label>
-          )}
+          {p.productSearch && <label className="tc-product-field"><span title="商品款号/名称/系统货号">商品款号/名称/系统货号</span><CandidateSelect kind="product" includeDisabled popupPosition="br" selectId="purchase-product-select" intentRevision={resetEpoch} value={draft.products} categoryIds={[]} scope={p.scope} reader={p.productSearch.reader} productReader={p.productSearch.productReader} {...(p.productSearch.notify ? { notify: p.productSearch.notify } : {})} onChange={(items: readonly Selection[] | null) => set('products', items ? [...items] : [])} onAccessFailure={p.denied} /></label>}
           <div className="tc-filter-actions">
             <button
               type="button"
