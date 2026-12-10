@@ -177,7 +177,7 @@ function partyMovementsCte(canViewPurchase: boolean): string {
         WHEN 'PAYMENT' THEN CASE WHEN d.total_amount < 0 THEN '往来退款' ELSE '往来付款' END
         WHEN 'RECEIPT' THEN CASE WHEN d.total_amount < 0 THEN '退回客户款' ELSE '往来回款' END
         WHEN 'EXPENSE' THEN '往来费用'
-        ELSE CASE d.adjust_direction WHEN 'RECEIVABLE_UP' THEN '应收增加' WHEN 'PAYABLE_UP' THEN '应付增加' WHEN 'RECEIVABLE_DOWN' THEN '应收减少' ELSE '应付减少' END
+        ELSE CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN '应收' ELSE '应付' END
       END) AS summary,
       CASE d.doc_kind
         WHEN 'PAYMENT' THEN COALESCE(${DOC_SETTLE_ACCS_SQL}, '往来付款')
@@ -382,8 +382,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       if (q.scopeKind === "HQ") conds.push(`d.scope_kind IN ('HQ', 'WAREHOUSE')`);
       else if (q.scopeKind) conds.push(`d.scope_kind = ${add(q.scopeKind)}`);
       if (q.hallId) conds.push(`d.hall_id = ${add(q.hallId)}::uuid`);
-      if (q.adjustSign === "PAYABLE") conds.push(`d.adjust_direction IN ('PAYABLE_UP', 'PAYABLE_DOWN')`);
-      else if (q.adjustSign === "RECEIVABLE") conds.push(`d.adjust_direction IN ('RECEIVABLE_UP', 'RECEIVABLE_DOWN')`);
+      if (q.adjustSign === "PAYABLE") conds.push(`d.adjust_direction IN ('PAYABLE_UP', 'RECEIVABLE_DOWN')`);
+      else if (q.adjustSign === "RECEIVABLE") conds.push(`d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN')`);
       let accountParam: string | null = null;
       let methodParam: string | null = null;
       if (q.accountId) {
@@ -435,8 +435,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             COUNT(*) FILTER (WHERE d.status = 'DRAFT')::int AS draft_count,
             COALESCE(SUM(d.total_amount) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS total_amount,
             COALESCE(SUM(${settledExpr}) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS settled_amount,
-            COALESCE(SUM(CASE WHEN d.doc_kind = 'PARTY_ADJUST' THEN (CASE WHEN d.adjust_direction = 'RECEIVABLE_UP' THEN d.total_amount ELSE -d.total_amount END) ELSE (${settledExpr}) END) FILTER (WHERE d.status = 'APPROVED' AND (d.doc_kind IN ('EXPENSE', 'RECEIPT') OR (d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('RECEIVABLE_UP', 'RECEIVABLE_DOWN')))), 0)::text AS primary_amount,
-            COALESCE(SUM(CASE WHEN d.doc_kind = 'PARTY_ADJUST' THEN (CASE WHEN d.adjust_direction = 'PAYABLE_UP' THEN d.total_amount ELSE -d.total_amount END) ELSE (${settledExpr}) END) FILTER (WHERE d.status = 'APPROVED' AND (d.doc_kind IN ('PAYMENT', 'OTHER_INCOME') OR (d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('PAYABLE_UP', 'PAYABLE_DOWN')))), 0)::text AS secondary_amount,
+            COALESCE(SUM(CASE WHEN d.doc_kind = 'PARTY_ADJUST' THEN d.total_amount ELSE (${settledExpr}) END) FILTER (WHERE d.status = 'APPROVED' AND (d.doc_kind IN ('EXPENSE', 'RECEIPT') OR (d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN')))), 0)::text AS primary_amount,
+            COALESCE(SUM(CASE WHEN d.doc_kind = 'PARTY_ADJUST' THEN d.total_amount ELSE (${settledExpr}) END) FILTER (WHERE d.status = 'APPROVED' AND (d.doc_kind IN ('PAYMENT', 'OTHER_INCOME') OR (d.doc_kind = 'PARTY_ADJUST' AND d.adjust_direction IN ('PAYABLE_UP', 'RECEIVABLE_DOWN')))), 0)::text AS secondary_amount,
             COALESCE(SUM(d.discount_amount) FILTER (WHERE d.status = 'APPROVED'), 0)::text AS total_discount,
             md5(
               COALESCE(string_agg(
