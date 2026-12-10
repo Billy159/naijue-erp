@@ -1,32 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { downloadLocalPrintHelper, openLabelInBarTender, pollLabelBarTenderEdit, previewLabelViaBridge, probeLocalPrintBridge, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
-import { base64ToUint8, createLabelApiClient, formatLabelSizeText, labelTemplateCacheKey, syncTemplatesToLocalBridge, type GarmentScope, type LabelKind, type LabelPrintBatchResult, type LabelProductSearchItem, type LabelProductWorkspace, type LabelSizeDefaultGroup } from './api.ts';
+import type { InventoryReader, Selection } from '../../../inventory/contracts.ts';
+import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
+import type { ReadScope } from '../../../loading/read-scope.ts';
+import type { HttpQueryError } from '../../../transport/http-query.ts';
+import { CandidateSelect } from '../inventory/candidates.tsx';
+import { base64ToUint8, createLabelApiClient, formatLabelSizeText, labelTemplateCacheKey, syncTemplatesToLocalBridge, type GarmentScope, type LabelKind, type LabelPrintBatchResult, type LabelProductWorkspace, type LabelSizeDefaultGroup } from './api.ts';
 import { LabelPrintModal } from './label-print-modal.tsx';
 import { lookupExcelStandardSize, lookupStandardPresetSize, STANDARD_SIZE_PRESETS, type StandardSizePresetId } from './size-reference.ts';
 import { ensureLabelPrintingStyles } from './styles.ts';
 
 type PageView = 'print' | 'detail' | 'defaults';
-interface RecentProduct { readonly productId: string; readonly productCode: string; readonly productName: string; readonly categoryName: string; readonly retailPrice?: string | null; readonly sizeGroupName?: string; }
-const RECENT_STORAGE_KEY = 'naijue_label_recent_products_v1';
 const CARE_WIDTH_OPTIONS = ['6.5cm', '5.5cm', '3.5cm', '3.0cm'] as const;
 const MAX_PRINT_BATCH_SKUS = 2000;
 
-function loadRecentProducts(): readonly RecentProduct[] {
-  try {
-    const raw = localStorage.getItem(RECENT_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((x): x is RecentProduct => Boolean(x && typeof x.productId === 'string' && typeof x.productCode === 'string')).slice(0, 8);
-  } catch { return []; }
+export interface LabelPrintingPageProps {
+  readonly apiBase?: string;
+  readonly scope: ReadScope;
+  readonly inventoryReader: InventoryReader;
+  readonly productReader: ProductReadOnlyReader;
+  readonly onAccessFailure: (error: HttpQueryError) => void;
+  readonly canManageTemplates: boolean;
+  readonly onToast?: (msg: string) => void;
+  readonly onPrintingChange?: (printing: boolean) => void;
 }
-function saveRecentProduct(item: RecentProduct): readonly RecentProduct[] {
-  const next = [item, ...loadRecentProducts().filter(x => x.productId !== item.productId)].slice(0, 8);
-  try { localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
-  return next;
-}
-
-export interface LabelPrintingPageProps { readonly apiBase?: string; readonly canManageTemplates: boolean; readonly onToast?: (msg: string) => void; readonly onPrintingChange?: (printing: boolean) => void; }
 
 export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const api = useMemo(() => createLabelApiClient(p.apiBase ?? '/api'), [p.apiBase]);
@@ -35,11 +32,8 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const [bridge, setBridge] = useState<LocalPrintBridgeStatus>({ connected: false, printers: [] });
   const [helperOpen, setHelperOpen] = useState(false);
 
-  const [searchText, setSearchText] = useState(''), [searchOpen, setSearchOpen] = useState(false), [searchResults, setSearchResults] = useState<readonly LabelProductSearchItem[]>([]), [searching, setSearching] = useState(false);
-  const [hoverProdId, setHoverProdId] = useState<string | null>(null), [hoverImgUrl, setHoverImgUrl] = useState<string | null>(null);
-  const imageCacheRef = useRef<Map<string, string | null>>(new Map());
-  const [recentProducts, setRecentProducts] = useState<readonly RecentProduct[]>(loadRecentProducts);
-  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [selectedProduct, setSelectedProduct] = useState<Selection | null>(null);
+  const selectedProductId = selectedProduct?.id ?? null;
   const [workspace, setWorkspace] = useState<LabelProductWorkspace | null>(null), [wsLoading, setWsLoading] = useState(false), [wsError, setWsError] = useState<string | null>(null);
   const [qtyMap, setQtyMap] = useState<Record<string, string>>({});
   const [printBatch, setPrintBatch] = useState<{ res: LabelPrintBatchResult; items: readonly { skuId: string; quantity: number }[] } | null>(null), [resolvingBatch, setResolvingBatch] = useState(false);
@@ -67,20 +61,6 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     return () => document.removeEventListener('click', onDocClick);
   }, [helperOpen]);
 
-  useEffect(() => {
-    if (view !== 'print') return;
-    const q = searchText.trim();
-    if (!q && !searchOpen) return;
-    let cancelled = false; const ctrl = new AbortController();
-    const timer = window.setTimeout(async () => {
-      setSearching(true);
-      try { const res = await api.searchProducts({ search: q, labelKind, page: 1, pageSize: 20 }, ctrl.signal); if (!cancelled) setSearchResults(res.items); }
-      catch { if (!cancelled) setSearchResults([]); }
-      finally { if (!cancelled) setSearching(false); }
-    }, 180);
-    return () => { cancelled = true; ctrl.abort(); window.clearTimeout(timer); };
-  }, [api, searchText, searchOpen, labelKind, view]);
-
   const loadWorkspace = async (productId: string, kind: LabelKind, resetQty: boolean) => {
     const seq = ++wsSeqRef.current;
     resolveSeqRef.current++;
@@ -89,10 +69,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     if (resetQty) { setWorkspace(null); setQtyMap({}); setPrintBatch(null); setViewTpl(null); }
     try {
       const ws = await api.readProductWorkspace(productId, kind);
-      if (wsSeqRef.current === seq) {
-        setWorkspace(ws);
-        setRecentProducts(saveRecentProduct({ productId: ws.productId, productCode: ws.productCode, productName: ws.productName, categoryName: ws.categoryName, retailPrice: ws.retailPrice, sizeGroupName: ws.sizeGroupName }));
-      }
+      if (wsSeqRef.current === seq) setWorkspace(ws);
     } catch (err) {
       if (wsSeqRef.current === seq) setWsError(err instanceof Error ? err.message : '加载商品规格失败');
     } finally {
@@ -101,7 +78,14 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   };
 
   useEffect(() => {
-    if (!selectedProductId) return;
+    if (!selectedProductId) {
+      wsSeqRef.current++;
+      resolveSeqRef.current++;
+      prevProductIdRef.current = null;
+      setWorkspace(null); setWsLoading(false); setWsError(null);
+      setQtyMap({}); setPrintBatch(null); setResolvingBatch(false); setViewTpl(null);
+      return;
+    }
     // 同款在价格牌/洗水唛间切换时有意保留已填张数（先打价格牌再切洗水唛同批打印），仅切换货号时清空
     const changedProduct = prevProductIdRef.current !== selectedProductId;
     prevProductIdRef.current = selectedProductId;
@@ -346,20 +330,6 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     return () => { cancelled = true; ctrl.abort(); };
   }, [api, viewTpl]);
 
-  const hoverCandidateList: readonly (LabelProductSearchItem | RecentProduct)[] = !searchText.trim() && recentProducts.length > 0 ? recentProducts : searchResults;
-  const activeHoverProd = hoverCandidateList.find(it => it.productId === hoverProdId) ?? hoverCandidateList[0] ?? null;
-  const activeHoverProdId = searchOpen ? (activeHoverProd?.productId ?? null) : null;
-  useEffect(() => {
-    if (!activeHoverProdId) { setHoverImgUrl(null); return; }
-    if (imageCacheRef.current.has(activeHoverProdId)) { setHoverImgUrl(imageCacheRef.current.get(activeHoverProdId) ?? null); return; }
-    let cancelled = false; const ctrl = new AbortController(); setHoverImgUrl(null);
-    const base = (p.apiBase ?? '/api').replace(/\/+$/, '');
-    void fetch(`${base}/products/images/query`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productId: activeHoverProdId }), signal: ctrl.signal })
-      .then(async r => { if (!r.ok) return; const data = await r.json() as { images?: readonly { thumbnailUrl?: string }[] } | null; const url = data?.images?.[0]?.thumbnailUrl ?? null; imageCacheRef.current.set(activeHoverProdId, url); if (!cancelled) setHoverImgUrl(url); })
-      .catch(() => { if (!cancelled) setHoverImgUrl(null); });
-    return () => { cancelled = true; ctrl.abort(); };
-  }, [activeHoverProdId, p.apiBase]);
-
   const handleSaveDetailOverrides = async () => {
     const baseWs = detailPriceWs ?? detailCareWs;
     if (!baseWs || !detailFitId) return;
@@ -484,46 +454,21 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
           {/* 第 2 层：独立查询与标签类型行 */}
           <section className="lp-query" aria-label="商品查询与标签类型">
             <div className="lp-query-field">
-              <label className="lp-query-label" htmlFor="lp-product-search">商品</label>
-              <div className="lp-search-wrap">
-                <input id="lp-product-search" type="text" className="lp-search-input" placeholder="搜索货号、尾号或商品名称（如 5351 / 休闲西服）" value={searchText} onFocus={() => setSearchOpen(true)} onBlur={() => window.setTimeout(() => setSearchOpen(false), 180)} onChange={e => { setSearchText(e.target.value); setSearchOpen(true); }} />
-                {searchOpen && (
-                  <div className="lp-picker-pop">
-                    <div className="lp-picker-list">
-                      <div className="lp-dropdown-head">{searchText.trim() ? '搜索结果' : recentProducts.length > 0 ? '最近打印' : '商品列表'}</div>
-                      {!searchText.trim() && recentProducts.length > 0 && recentProducts.map(item => (
-                        <div key={`recent-${item.productId}`} className="lp-dropdown-item" onMouseEnter={() => setHoverProdId(item.productId)} onMouseDown={e => { e.preventDefault(); setSelectedProductId(item.productId); setSearchText(`${item.productCode} ${item.productName}`); setSearchOpen(false); }}>
-                          <div><span className="lp-code">{item.productCode}</span> <span>{item.productName}</span>{item.categoryName && <span className="lp-muted"> · {item.categoryName}</span>}</div><span className="lp-muted">最近</span>
-                        </div>
-                      ))}
-                      {(searchText.trim() || recentProducts.length === 0) && (<>
-                        {searching && <div className="lp-dropdown-item lp-muted">搜索中…</div>}
-                        {!searching && searchResults.length === 0 && <div className="lp-dropdown-item lp-muted">未找到匹配商品</div>}
-                        {!searching && searchResults.map(item => (
-                          <div key={item.productId} className="lp-dropdown-item" onMouseEnter={() => setHoverProdId(item.productId)} onMouseDown={e => { e.preventDefault(); setSelectedProductId(item.productId); setSearchText(`${item.productCode} ${item.productName}`); setSearchOpen(false); }}>
-                            <div><span className="lp-code">{item.productCode}</span> <span>{item.productName}</span>{item.categoryName && <span className="lp-muted"> · {item.categoryName}</span>}</div>
-                            <span className={`lp-badge ${item.template ? 'lp-badge-ok' : 'lp-badge-warn'}`}>{item.template ? `已传 v${item.template.version}` : '未传'}</span>
-                          </div>
-                        ))}
-                      </>)}
-                    </div>
-                    {activeHoverProd && (
-                      <aside className="lp-picker-card" onMouseDown={e => e.preventDefault()}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, fontWeight: 600, color: 'var(--ca-ink-2)' }}>
-                          <span>商品资料</span>
-                          {'seasonName' in activeHoverProd && typeof activeHoverProd.seasonName === 'string' && activeHoverProd.seasonName ? <span className="lp-badge lp-badge-muted">{activeHoverProd.seasonName}</span> : null}
-                        </div>
-                        <div className="lp-picker-photo">{hoverImgUrl ? <img src={hoverImgUrl} alt={activeHoverProd.productName} /> : <span className="lp-muted">暂无款式图</span>}</div>
-                        <div className="lp-picker-meta">
-                          <div><small>款号</small><span className="lp-mono">{activeHoverProd.productCode}</span></div>
-                          <div><small>零售价</small><span>{activeHoverProd.retailPrice ? `¥${activeHoverProd.retailPrice}` : '—'}</span></div>
-                          <div><small>分类</small><span>{activeHoverProd.categoryName || '—'}</span></div>
-                          <div><small>尺码组</small><span>{activeHoverProd.sizeGroupName || '—'}</span></div>
-                        </div>
-                      </aside>
-                    )}
-                  </div>
-                )}
+              <label className="lp-query-label">商品</label>
+              <div className="lp-search-host">
+                <CandidateSelect
+                  kind="product"
+                  single
+                  selectId="lp-arco-select"
+                  value={selectedProduct ? [selectedProduct] : null}
+                  categoryIds={[]}
+                  scope={p.scope}
+                  reader={p.inventoryReader}
+                  productReader={p.productReader}
+                  onAccessFailure={p.onAccessFailure}
+                  notify={notify}
+                  onChange={items => setSelectedProduct(items?.[0] ?? null)}
+                />
               </div>
             </div>
 
