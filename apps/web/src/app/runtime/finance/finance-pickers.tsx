@@ -51,7 +51,7 @@ export function FinanceDateInput(p: {
 }
 
 export function FinancePillTabs<T extends string>(p: {
-  readonly items: readonly FinancePillItem<T>[]; readonly value: T; readonly onChange: (value: T) => void;
+  readonly items: readonly FinancePillItem<T>[]; readonly value: T | null; readonly onChange: (value: T) => void;
   readonly size?: 'sm' | 'inline' | 'block' | undefined; readonly disabled?: boolean | undefined; readonly ariaLabel?: string | undefined;
 }) {
   const mode = p.size ?? 'sm';
