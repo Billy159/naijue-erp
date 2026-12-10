@@ -425,7 +425,7 @@ function Invoke-BtPrintBatch($job){
       if($jobKey -and (-not $walWritten)){ Write-JobLog $jobKey 'PENDING'; $script:PendingPrintJobs[$jobKey]=$true; $walWritten=$true }
       $msgs=$null
       $res=$doc.Print('NaijueLabelJob',30000,[ref]$msgs)
-      if($res -ne [Seagull.BarTender.Print.Result]::Success){ $detail=''; if($null -ne $msgs){ try{ $detail=(@($msgs | ForEach-Object { [string]$_.Text }) -join '；') }catch{} }; if($walWritten -and $printed -eq 0 -and $res -eq [Seagull.BarTender.Print.Result]::Failure){ try{ Write-JobLog $jobKey 'FAILED'; $script:PendingPrintJobs.Remove($jobKey) }catch{} }; throw ('BarTender 打印失败或超时: '+[string]$res+(if($detail){'（'+$detail+'）'}else{''})) }
+      if($res -ne [Seagull.BarTender.Print.Result]::Success){ $detail=''; if($null -ne $msgs){ try{ $detail=(@($msgs | ForEach-Object { [string]$_.Text }) -join '；') }catch{} }; if($walWritten -and $printed -eq 0 -and $res -eq [Seagull.BarTender.Print.Result]::Failure){ try{ Write-JobLog $jobKey 'FAILED'; $script:PendingPrintJobs.Remove($jobKey) }catch{} }; $errMsg='BarTender 打印失败或超时: '+[string]$res; if($detail){ $errMsg+='（'+$detail+'）' }; throw $errMsg }
       $printed+=$qty
     }finally{
       if($null -ne $doc){ try{ $doc.Close([Seagull.BarTender.Print.SaveOptions]::DoNotSaveChanges) }catch{} }
