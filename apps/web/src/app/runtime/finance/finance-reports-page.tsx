@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FinanceDocumentListItem, FinanceDocumentListPage, FinanceReferencesResult, FundAccountLedgerReport, FundAccountSalesDayItem, FundAccountSummaryReport, PartyReconciliationReport, PartyStatementEntry, PartyStatementReport, ProfitReport } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinanceAdjustDirection, FinancePartyKind, FundAccountGroup } from '../../../../../../packages/domain/src/finance.ts';
-import { ACCOUNT_GROUP_LABELS, ADJUST_DIRECTION_LABELS, FinanceHttpError, PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, formatSignedYuan, isDefiniteFinanceWriteFailure, todayIso, type FinanceHttpClient } from '../../../finance/client.ts';
+import { ACCOUNT_GROUP_LABELS, FinanceHttpError, PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, formatSignedYuan, isDefiniteFinanceWriteFailure, todayIso, type FinanceHttpClient } from '../../../finance/client.ts';
 import { Pagination } from '../common/ui/pagination.tsx';
 import { FinanceAmountInput, FinanceDateInput, FinanceDrawer, FinancePillTabs, FinanceSearchSelect, buildAccountOptions, type FinanceSelectOption } from './finance-pickers.tsx';
 
@@ -238,6 +238,11 @@ function getOrCreatePendingDebtKey(sig: string, newRequestKey: () => string): st
 function clearPendingDebtKey(sig: string): void { const map = readPendingDebtKeys(); if (map.delete(sig)) writePendingDebtKeys(map); }
 interface SelectedPartyTarget { readonly partyKind: FinancePartyKind; readonly partyId: string; readonly code: string; readonly name: string; readonly isRetail?: boolean | undefined; }
 const isDebtPayableDirection = (dir: FinanceAdjustDirection | null) => dir === 'PAYABLE_UP' || dir === 'RECEIVABLE_DOWN';
+function classifyDebtDisplay(partyKind: FinancePartyKind | null | undefined, dir: FinanceAdjustDirection | null | undefined): { readonly label: string; readonly isIncrease: boolean; readonly tone: 'blue' | 'amber' | 'green' } {
+  const isNegNet = isDebtPayableDirection(dir ?? null);
+  if (partyKind === 'SUPPLIER') return isNegNet ? { label: '应付增加', isIncrease: true, tone: 'amber' } : { label: '应付减少', isIncrease: false, tone: 'green' };
+  return !isNegNet ? { label: '应收增加', isIncrease: true, tone: 'blue' } : { label: '应收减少', isIncrease: false, tone: 'green' };
+}
 
 export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const { client, createWorkbook, newRequestKey, canViewPurchase = false, onAccessFailure, onNavigate, notify } = props;
@@ -256,7 +261,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const stmtReqSeqRef = useRef(0), loadReqSeqRef = useRef(0);
   const lastStmtQueryRef = useRef<{ dateFrom: string; dateTo: string; hideCashSettled: boolean; page: number; pageSize: 50 | 100 | 200 } | null>(null);
 
-  const [debtSignFilter, setDebtSignFilter] = useState<'ALL' | 'PAYABLE' | 'RECEIVABLE'>('ALL');
+  const [debtSideFilter, setDebtSideFilter] = useState<'ALL' | 'CUSTOMER' | 'SUPPLIER'>('ALL');
   const [debtFilterPartyKey, setDebtFilterPartyKey] = useState(''), [debtDateFrom, setDebtDateFrom] = useState(''), [debtDateTo, setDebtDateTo] = useState(''), [debtSearch, setDebtSearch] = useState('');
   const [debtApplied, setDebtApplied] = useState({ partyKey: '', dateFrom: '', dateTo: '', search: '' });
   const [debtPage, setDebtPage] = useState(1), [debtPageSize, setDebtPageSize] = useState<20 | 50 | 100>(50);
@@ -264,9 +269,9 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const debtListReqSeqRef = useRef(0);
 
   const [debtDrawerOpen, setDebtDrawerOpen] = useState(false), [debtDrawerErr, setDebtDrawerErr] = useState<string | null>(null);
-  const [debtViewOnly, setDebtViewOnly] = useState(false);
+  const [debtViewOnly, setDebtViewOnly] = useState(false), [debtCopiedFrom, setDebtCopiedFrom] = useState<string | null>(null), [debtCopyWarning, setDebtCopyWarning] = useState<string | null>(null), [debtCopySeq, setDebtCopySeq] = useState(0);
   const [debtEditing, setDebtEditing] = useState<{ id: string; version: number; number: string; status: 'DRAFT' | 'APPROVED' | 'VOID'; origPartyKey: string; origDirection: FinanceAdjustDirection; origSignedMinor: bigint; origDate: string; origAmount: string; origNote: string } | null>(null);
-  const [debtPartyKey, setDebtPartyKey] = useState(''), [debtDate, setDebtDate] = useState(todayIso), [debtSign, setDebtSign] = useState<'PAYABLE' | 'RECEIVABLE'>('PAYABLE');
+  const [debtPartyKey, setDebtPartyKey] = useState(''), [debtDate, setDebtDate] = useState(todayIso), [debtChangeMode, setDebtChangeMode] = useState<'UP' | 'DOWN'>('UP');
   const [debtAmount, setDebtAmount] = useState(''), [debtNote, setDebtNote] = useState(''), [debtBusy, setDebtBusy] = useState(false);
   const [uncertainDebt, setUncertainDebt] = useState(false), [confirmVoidDebt, setConfirmVoidDebt] = useState<{ id: string; version: number; number: string } | null>(null);
   const activeDebtSlotRef = useRef<string | null>(null), debtOpenReqSeqRef = useRef(0), debtWriteLockRef = useRef(false);
@@ -296,13 +301,13 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const reqSeq = ++debtListReqSeqRef.current;
     setDebtListLoading(true); setError(null);
     try {
-      let pk: FinancePartyKind | null = null, pid: string | null = null;
+      let pk: FinancePartyKind | null = debtSideFilter === 'ALL' ? null : debtSideFilter, pid: string | null = null;
       if (debtApplied.partyKey.includes(':')) { const parts = debtApplied.partyKey.split(':'); pk = parts[0] as FinancePartyKind; pid = parts[1] ?? null; }
-      const res = await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'APPROVED', adjustSign: debtSignFilter, partyKind: pk, partyId: pid, dateFrom: debtApplied.dateFrom || null, dateTo: debtApplied.dateTo || null, search: debtApplied.search, page: debtPage, pageSize: debtPageSize });
+      const res = await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'APPROVED', partyKind: pk, partyId: pid, dateFrom: debtApplied.dateFrom || null, dateTo: debtApplied.dateTo || null, search: debtApplied.search, page: debtPage, pageSize: debtPageSize });
       if (reqSeq !== debtListReqSeqRef.current) return;
       setDebtPageData(res);
     } catch (err) { if (reqSeq === debtListReqSeqRef.current) handleErr(err); } finally { if (reqSeq === debtListReqSeqRef.current) setDebtListLoading(false); }
-  }, [client, debtSignFilter, debtApplied, debtPage, debtPageSize, handleErr]);
+  }, [client, debtSideFilter, debtApplied, debtPage, debtPageSize, handleErr]);
   const latestLoadDebtListRef = useRef(loadDebtList); latestLoadDebtListRef.current = loadDebtList;
   useEffect(() => { if (rcTab === 'debts' && !selectedParty) void loadDebtList(); }, [rcTab, selectedParty, loadDebtList]);
 
@@ -349,6 +354,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const bal = formatSignedBalance(p.netReceivable);
     return { value: `${p.kind}:${p.id}`, label: `${p.code} ${p.name}${p.enabled ? '' : '（已停用）'}`, searchText: `${p.code} ${p.name}`, badge: PARTY_KIND_LABELS[p.kind], badgeTone: p.kind === 'SUPPLIER' ? 'warn' : 'info', meta: formatSignedYuan(p.netReceivable, { showPlus: true, zeroText: '已结清' }), metaTone: bal.tone === 'payable' ? 'ap' : bal.tone === 'receivable' ? 'ar' : 'muted', muted: !p.enabled };
   }), [refs, debtEditing?.origPartyKey]);
+  const debtFilterPartyOptions = useMemo<readonly FinanceSelectOption[]>(() => debtSideFilter === 'ALL' ? allPartyOptions : allPartyOptions.filter(o => o.value.startsWith(`${debtSideFilter}:`)), [allPartyOptions, debtSideFilter]);
 
   const handleSelectPartyKey = (key: string) => {
     if (!key) { if (selectedPartyRef.current) exitPartyLedger(); else { setSummarySearch(''); setApplied(prev => (prev.search ? { ...prev, search: '' } : prev)); } return; }
@@ -356,13 +362,13 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     if (found) openPartyLedger({ partyKind: found.kind, partyId: found.id, code: found.code, name: found.name, isRetail: found.isRetail });
   };
 
-  const closeDebtDrawer = () => { ++debtOpenReqSeqRef.current; setConfirmVoidDebt(null); setDebtViewOnly(false); setDebtDrawerOpen(false); };
+  const closeDebtDrawer = () => { ++debtOpenReqSeqRef.current; setConfirmVoidDebt(null); setDebtViewOnly(false); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtDrawerOpen(false); };
   const openDebtDrawer = (preset?: { kind: FinancePartyKind; id: string } | null) => {
     if (debtWriteLockRef.current || debtBusy || uncertainDebt) return;
     ++debtOpenReqSeqRef.current;
-    setDebtEditing(null); setDebtViewOnly(false); setDebtDrawerErr(null); setConfirmVoidDebt(null);
-    setDebtPartyKey(preset ? `${preset.kind}:${preset.id}` : ''); setDebtSign(preset?.kind === 'CUSTOMER' ? 'RECEIVABLE' : 'PAYABLE');
-    setDebtDate(todayIso()); setDebtAmount(''); setDebtNote(''); setDebtDrawerOpen(true);
+    setDebtEditing(null); setDebtViewOnly(false); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtDrawerErr(null); setConfirmVoidDebt(null);
+    setDebtPartyKey(preset ? `${preset.kind}:${preset.id}` : ''); setDebtChangeMode('UP');
+    setDebtDate(todayIso()); setDebtAmount(''); setDebtNote(''); setDebtCopySeq(s => s + 1); setDebtDrawerOpen(true);
   };
   const openEditDebt = async (docId: string) => {
     if (debtWriteLockRef.current || debtBusy || uncertainDebt) return;
@@ -374,25 +380,36 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       const origPartyKey = d.partyKind && d.partyId ? `${d.partyKind}:${d.partyId}` : '', origDir = d.adjustDirection ?? 'PAYABLE_UP', amtMinor = toMinorBig(d.totalAmount);
       const origSignedMinor = d.status === 'APPROVED' ? (isDebtPayableDirection(origDir) ? -amtMinor : amtMinor) : 0n;
       setDebtEditing({ id: d.id, version: d.version, number: d.number, status: d.status, origPartyKey, origDirection: origDir, origSignedMinor, origDate: d.businessDate, origAmount: d.totalAmount, origNote: d.note ?? '' });
-      setDebtPartyKey(origPartyKey); setDebtSign(isDebtPayableDirection(origDir) ? 'PAYABLE' : 'RECEIVABLE');
-      setDebtDate(d.businessDate); setDebtAmount(d.totalAmount); setDebtNote(d.note ?? ''); setDebtViewOnly(true); setDebtDrawerOpen(true);
+      setDebtPartyKey(origPartyKey); setDebtChangeMode(classifyDebtDisplay(d.partyKind, origDir).isIncrease ? 'UP' : 'DOWN');
+      setDebtDate(d.businessDate); setDebtAmount(d.totalAmount); setDebtNote(d.note ?? ''); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtViewOnly(true); setDebtDrawerOpen(true);
     } catch (err) { if (reqSeq === debtOpenReqSeqRef.current) handleErr(err); }
   };
   const cancelDebtEdit = () => {
     if (!debtEditing || debtLocked) return;
     setDebtDrawerErr(null);
-    setDebtPartyKey(debtEditing.origPartyKey); setDebtSign(isDebtPayableDirection(debtEditing.origDirection) ? 'PAYABLE' : 'RECEIVABLE');
+    const origKind = debtEditing.origPartyKey.split(':')[0] as FinancePartyKind | undefined;
+    setDebtPartyKey(debtEditing.origPartyKey); setDebtChangeMode(classifyDebtDisplay(origKind, debtEditing.origDirection).isIncrease ? 'UP' : 'DOWN');
     setDebtDate(debtEditing.origDate); setDebtAmount(debtEditing.origAmount); setDebtNote(debtEditing.origNote);
-    setDebtViewOnly(true);
+    setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtViewOnly(true);
+  };
+  const copyDebtAsNew = () => {
+    if (debtLocked || !debtEditing) return;
+    ++debtOpenReqSeqRef.current;
+    const enabled = !refs || refs.parties.some(p => `${p.kind}:${p.id}` === debtPartyKey && p.enabled);
+    setDebtCopiedFrom(debtEditing.number);
+    setDebtCopyWarning(enabled ? null : '复制提示：原单往来单位已停用，已自动清空，请重新选择');
+    if (!enabled) setDebtPartyKey('');
+    setDebtEditing(null); setDebtViewOnly(false); setDebtDrawerErr(null); setConfirmVoidDebt(null);
+    setDebtDate(todayIso()); setDebtAmount(''); setDebtCopySeq(s => s + 1);
   };
 
-  const resolveAdjustDirection = (partyKeyStr: string, sign: 'PAYABLE' | 'RECEIVABLE'): FinanceAdjustDirection => {
-    if (debtEditing && debtEditing.origPartyKey.split(':')[0] === partyKeyStr.split(':')[0] && isDebtPayableDirection(debtEditing.origDirection) === (sign === 'PAYABLE')) return debtEditing.origDirection;
-    const isSup = partyKeyStr.startsWith('SUPPLIER:');
-    return sign === 'PAYABLE' ? (isSup ? 'PAYABLE_UP' : 'RECEIVABLE_DOWN') : (isSup ? 'PAYABLE_DOWN' : 'RECEIVABLE_UP');
+  const resolveAdjustDirection = (partyKeyStr: string, mode: 'UP' | 'DOWN'): FinanceAdjustDirection => {
+    const [pk] = partyKeyStr.split(':') as [FinancePartyKind, string];
+    if (debtEditing && debtEditing.origPartyKey.split(':')[0] === pk && classifyDebtDisplay(pk, debtEditing.origDirection).isIncrease === (mode === 'UP')) return debtEditing.origDirection;
+    return pk === 'SUPPLIER' ? (mode === 'UP' ? 'PAYABLE_UP' : 'PAYABLE_DOWN') : (mode === 'UP' ? 'RECEIVABLE_UP' : 'RECEIVABLE_DOWN');
   };
 
-  const submitDebt = async () => {
+  const submitDebt = async (keepNext = false) => {
     if (debtBusy || debtViewOnly) return;
     setDebtDrawerErr(null);
     if (!debtPartyKey.includes(':')) { setDebtDrawerErr('请选择往来单位'); return; }
@@ -401,7 +418,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const amtMinor = (m[1] ? -1n : 1n) * (BigInt(m[2]!) * 100n + BigInt((m[3] ?? '').padEnd(2, '0')));
     if (amtMinor <= 0n) { setDebtDrawerErr('欠款金额必须大于 0'); return; }
     const formattedAmt = `${amtMinor / 100n}.${String(amtMinor % 100n).padStart(2, '0')}`;
-    const [pk, pid] = debtPartyKey.split(':'), finalDir = resolveAdjustDirection(debtPartyKey, debtSign);
+    const [pk, pid] = debtPartyKey.split(':'), finalDir = resolveAdjustDirection(debtPartyKey, debtChangeMode);
     const debtSlot = `${debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create'}|${pk}:${pid}|${finalDir}|${debtDate}|${formattedAmt}|${debtNote.trim()}`;
     activeDebtSlotRef.current = debtSlot;
     const requestKey = getOrCreatePendingDebtKey(debtSlot, newRequestKey);
@@ -413,10 +430,22 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       clearPendingDebtKey(debtSlot); activeDebtSlotRef.current = null; setUncertainDebt(false); settled = true;
       notify(`已保存欠账单 ${res.number}`);
       const stmtSeqAtCommit = stmtReqSeqRef.current, partyAtCommit = selectedPartyRef.current;
-      setDebtDrawerOpen(false);
+      const sideMismatch = rcTab === 'debts' && debtSideFilter !== 'ALL' && debtSideFilter !== pk;
+      const partyMismatch = rcTab === 'debts' && Boolean(debtApplied.partyKey) && debtApplied.partyKey !== debtPartyKey;
+      const resetDebtPage = rcTab === 'debts' && !debtEditing && debtPage !== 1;
+      if (keepNext && !debtEditing) {
+        setDebtAmount(''); setDebtNote(''); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtCopySeq(s => s + 1);
+      } else {
+        setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtDrawerOpen(false);
+      }
+      if (sideMismatch || partyMismatch || resetDebtPage) {
+        if (sideMismatch) setDebtSideFilter('ALL');
+        if (partyMismatch) { setDebtFilterPartyKey(''); setDebtApplied(prev => ({ ...prev, partyKey: '' })); }
+        setDebtPage(1);
+      }
       await latestLoadRef.current();
       if (partyAtCommit && stmtReqSeqRef.current === stmtSeqAtCommit && selectedPartyRef.current?.partyKind === partyAtCommit.partyKind && selectedPartyRef.current?.partyId === partyAtCommit.partyId) await latestLoadStatementRef.current(partyAtCommit, lastStmtQueryRef.current ?? undefined);
-      if (rcTab === 'debts') await latestLoadDebtListRef.current();
+      if (rcTab === 'debts' && !sideMismatch && !partyMismatch && !resetDebtPage) await latestLoadDebtListRef.current();
     } catch (err) {
       if (isDefiniteFinanceWriteFailure(err)) { clearPendingDebtKey(debtSlot); activeDebtSlotRef.current = null; setUncertainDebt(false); settled = true; } else setUncertainDebt(true);
       handleErr(err, 'drawer');
@@ -441,15 +470,15 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
 
   const exportSummary = async () => {
     if (!report) return;
-    await downloadFinanceWorkbook(createWorkbook, [['类型', '单位编号', '往来单位', '期初余额', '本期净变动', '期末余额（-我欠/+对方欠）'], ...report.rows.map(r => [PARTY_KIND_LABELS[r.partyKind], r.code, r.name, r.openingNetReceivable, r.periodNetDelta, r.closingNetReceivable])], '往来对账汇总', `往来对账汇总_${todayIso()}.xlsx`);
+    await downloadFinanceWorkbook(createWorkbook, [['类型', '单位编号', '往来单位', '期初余额', '本期净变动', '期末余额（-应付/+应收）'], ...report.rows.map(r => [PARTY_KIND_LABELS[r.partyKind], r.code, r.name, r.openingNetReceivable, r.periodNetDelta, r.closingNetReceivable])], '往来对账汇总', `往来对账汇总_${todayIso()}.xlsx`);
   };
   const exportDebts = async () => {
     try {
-      let pk: FinancePartyKind | null = null, pid: string | null = null;
+      let pk: FinancePartyKind | null = debtSideFilter === 'ALL' ? null : debtSideFilter, pid: string | null = null;
       if (debtApplied.partyKey.includes(':')) { const parts = debtApplied.partyKey.split(':'); pk = parts[0] as FinancePartyKind; pid = parts[1] ?? null; }
-      const res = await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'APPROVED', adjustSign: debtSignFilter, partyKind: pk, partyId: pid, dateFrom: debtApplied.dateFrom || null, dateTo: debtApplied.dateTo || null, search: debtApplied.search, page: 1, pageSize: 0 });
+      const res = await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'APPROVED', partyKind: pk, partyId: pid, dateFrom: debtApplied.dateFrom || null, dateTo: debtApplied.dateTo || null, search: debtApplied.search, page: 1, pageSize: 0 });
       if (res.total > res.items.length) notify(`当前筛选共 ${res.total} 笔，已导出前 ${res.items.length} 笔；建议缩小日期范围分批导出`);
-      const rows: string[][] = [['业务日期', '单据编号', '类型', '往来单位', '调整方向', '余额影响（-我欠/+对方欠）', '备注说明'], ...res.items.map(d => { const isPay = isDebtPayableDirection(d.adjustDirection); return [d.businessDate, d.number, d.partyKind ? PARTY_KIND_LABELS[d.partyKind] : '', d.partyName ?? '', d.adjustDirection ? ADJUST_DIRECTION_LABELS[d.adjustDirection] : '', isPay ? `-${d.totalAmount}` : d.totalAmount, d.note ?? '']; })];
+      const rows: string[][] = [['日期', '单据编号', '类型', '往来单位', '备注', '金额'], ...res.items.map(d => { const info = classifyDebtDisplay(d.partyKind, d.adjustDirection); const pName = d.partyName ? (d.partyKind === 'SUPPLIER' ? `${d.partyName}（供应商）` : d.partyName) : ''; return [d.businessDate, d.number, info.label, pName, d.note ?? '', info.isIncrease ? d.totalAmount : `-${d.totalAmount}`]; })];
       await downloadFinanceWorkbook(createWorkbook, rows, '欠账记录', `欠账记录_${todayIso()}.xlsx`);
     } catch (err) { handleErr(err); }
   };
@@ -471,11 +500,13 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
   const debtPreviewAfter = (() => {
     if (!debtPartyObj || debtAmtMinor <= 0n) return null;
     const prevContribution = debtEditing && debtEditing.origPartyKey === debtPartyKey ? debtEditing.origSignedMinor : 0n;
-    const nextMinor = toMinorBig(debtPartyObj.netReceivable) - prevContribution + (debtSign === 'RECEIVABLE' ? debtAmtMinor : -debtAmtMinor);
-    const absM = nextMinor < 0n ? -nextMinor : nextMinor;
-    return formatSignedYuan(`${nextMinor < 0n ? '-' : ''}${absM / 100n}.${String(absM % 100n).padStart(2, '0')}`, { showPlus: true, zeroText: '已结清 ¥0.00' });
+    const deltaSigned = debtPartyObj.kind === 'SUPPLIER' ? (debtChangeMode === 'UP' ? -debtAmtMinor : debtAmtMinor) : (debtChangeMode === 'UP' ? debtAmtMinor : -debtAmtMinor);
+    const nextMinor = toMinorBig(debtPartyObj.netReceivable) - prevContribution + deltaSigned;
+    if (nextMinor === 0n) return '已结清 ¥0.00';
+    return nextMinor < 0n ? `应付 ¥${formatExactMoney(-nextMinor)}` : `应收 ¥${formatExactMoney(nextMinor)}`;
   })();
 
+  const totalPayableAllMinor = report ? (toMinorBig(report.summary.totalSupplierPayable) + toMinorBig(report.summary.totalCustomerPayable)) : 0n;
   const totalReceivableAllMinor = report ? (toMinorBig(report.summary.totalCustomerReceivable) + toMinorBig(report.summary.totalSupplierReceivable)) : 0n;
   const totalSummaryRows = report?.rows.length ?? 0, clampedSummaryPage = Math.min(summaryPage, Math.max(1, Math.ceil(totalSummaryRows / summaryPageSize)));
   const pagedSummaryRows = useMemo(() => (report?.rows ?? []).slice((clampedSummaryPage - 1) * summaryPageSize, clampedSummaryPage * summaryPageSize), [report?.rows, clampedSummaryPage, summaryPageSize]);
@@ -489,7 +520,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const totalChangeMinor = closeMinor - openMinor, totalEntries = statement?.totalEntries ?? statement?.entries.length ?? 0;
     const closeTag = statement ? formatSignedBalance(statement.closingNetReceivable) : null;
     const displayedPage = statement?.page ?? 1, displayedPageSize = (statement?.pageSize ?? stmtPageSize) as 50 | 100 | 200, rowOffset = (displayedPage - 1) * displayedPageSize;
-    const renderBalCell = (val: bigint) => <td className={`fin-num ${val < 0n ? 'fin-neg' : ''}`} style={{ fontWeight: 600 }}>{val < 0n && <span className={`fin-dir-pill ${isSup ? 'recv' : 'owe'}`}>{isSup ? '对方欠我' : '我欠对方'}</span>}{formatExactMoney(val)}</td>;
+    const renderBalCell = (val: bigint) => <td className={`fin-num ${val < 0n ? 'fin-neg' : ''}`} style={{ fontWeight: 600 }}>{val < 0n && <span className={`fin-dir-pill ${isSup ? 'recv' : 'owe'}`}>{isSup ? '多付' : '应付'}</span>}{formatExactMoney(val)}</td>;
 
     return (
       <>
@@ -593,23 +624,32 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                   <button type="button" className="btn" onClick={() => { setPartyKind('ALL'); setDateFrom(''); setDateTo(''); setSummarySearch(''); setOnlyNonZero(true); setApplied({ dateFrom: '', dateTo: '', search: '' }); }}>重置</button>
                 </div>
               </div>
+              {report && (
+                <div className="fin-kpi-strip">
+                  <div className="fin-kpi-cell"><span className="fin-kpi-label">应付供应商</span><span className={`fin-kpi-val ${toMinorBig(report.summary.totalSupplierPayable) > 0n ? 'neg' : ''}`}>{toMinorBig(report.summary.totalSupplierPayable) > 0n ? `-¥${formatMoney(report.summary.totalSupplierPayable)}` : '¥0.00'}</span><span className="fin-kpi-sub">采购货款欠款 · 含上期结存</span></div>
+                  <div className="fin-kpi-cell"><span className="fin-kpi-label">其他应付（客户 / 往来）</span><span className={`fin-kpi-val ${toMinorBig(report.summary.totalCustomerPayable) > 0n ? 'neg' : ''}`}>{toMinorBig(report.summary.totalCustomerPayable) > 0n ? `-¥${formatMoney(report.summary.totalCustomerPayable)}` : '¥0.00'}</span><span className="fin-kpi-sub">含理财 / 个人往来及客户预收</span></div>
+                  <div className="fin-kpi-cell"><span className="fin-kpi-label">应收客户 / 往来</span><span className={`fin-kpi-val ${toMinorBig(report.summary.totalCustomerReceivable) > 0n ? 'primary' : ''}`}>{toMinorBig(report.summary.totalCustomerReceivable) > 0n ? `+¥${formatMoney(report.summary.totalCustomerReceivable)}` : '¥0.00'}</span><span className="fin-kpi-sub">销货挂账、押金及员工代缴</span></div>
+                  <div className="fin-kpi-cell"><span className="fin-kpi-label">供应商预付 / 多付</span><span className={`fin-kpi-val ${toMinorBig(report.summary.totalSupplierReceivable) > 0n ? 'primary' : ''}`}>{toMinorBig(report.summary.totalSupplierReceivable) > 0n ? `+¥${formatMoney(report.summary.totalSupplierReceivable)}` : '¥0.00'}</span><span className="fin-kpi-sub">已付超出应付的供应商往来</span></div>
+                </div>
+              )}
               <div className="fin-table-wrap">
                 <table className="fin-table">
-                  <thead><tr><th style={{ width: 76 }}>类型</th><th style={{ width: 112 }}>单位编号</th><th>往来单位</th><th className="fin-num" style={{ width: 146 }}>期初余额</th><th className="fin-num" style={{ width: 146 }}>本期净变动</th><th className="fin-num" style={{ width: 204 }}>期末余额（-我欠 / +对方欠）</th><th className="fin-center" style={{ width: 86 }}>操作</th></tr></thead>
+                  <thead><tr><th style={{ width: 76 }}>类型</th><th style={{ width: 112 }}>单位编号</th><th>往来单位</th><th className="fin-num" style={{ width: 146 }}>期初余额</th><th className="fin-num" style={{ width: 146 }}>本期净变动</th><th className="fin-num" style={{ width: 204 }}>期末余额（-应付 / +应收）</th><th className="fin-center" style={{ width: 86 }}>操作</th></tr></thead>
                   <tbody>
                     {loading && !report ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>正在计算往来余额…</td></tr>
                       : !report || pagedSummaryRows.length === 0 ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>暂无符合条件的往来单位</td></tr>
                       : pagedSummaryRows.map(row => {
                         const openM = toMinorBig(row.openingNetReceivable), deltaM = toMinorBig(row.periodNetDelta), closeM = toMinorBig(row.closingNetReceivable);
                         const refParty = refs?.parties.find(p => p.kind === row.partyKind && p.id === row.partyId);
-                        const closeTone = closeM < 0n ? 'red' : closeM > 0n ? 'blue' : 'gray', closeText = closeM === 0n ? '已结清 ¥0.00' : formatYuanExact(row.closingNetReceivable, true);
+                        const closeText = closeM === 0n ? '¥0.00' : formatYuanExact(row.closingNetReceivable, true);
+                        const revTag = row.partyKind === 'CUSTOMER' && closeM < 0n ? <span className="fin-dir-pill owe">应付</span> : row.partyKind === 'SUPPLIER' && closeM > 0n ? <span className="fin-dir-pill recv">多付</span> : null;
                         return (
                           <tr key={`${row.partyKind}:${row.partyId}`}>
                             <td><span className={`fin-tag ${row.partyKind === 'SUPPLIER' ? 'amber' : 'blue'}`}>{PARTY_KIND_LABELS[row.partyKind]}</span></td>
                             <td className="fin-muted">{row.code}</td><td className="fin-ellipsis" title={row.name}><strong>{row.name}</strong></td>
                             <td className={`fin-num ${openM < 0n ? 'fin-neg' : openM > 0n ? 'fin-blue' : 'fin-muted'}`}>{formatYuanExact(row.openingNetReceivable, true)}</td>
                             <td className={`fin-num ${deltaM < 0n ? 'fin-neg' : deltaM > 0n ? 'fin-blue' : 'fin-muted'}`}>{deltaM === 0n ? '—' : formatYuanExact(row.periodNetDelta, true)}</td>
-                            <td className="fin-num"><span className={`fin-tag bal-pill ${closeTone}`}>{closeText}</span></td>
+                            <td className={`fin-num ${closeM < 0n ? 'fin-neg' : closeM > 0n ? 'fin-blue' : 'fin-muted'}`} style={{ fontWeight: 600 }}>{revTag}{closeText}</td>
                             <td className="fin-center"><button type="button" className="fin-link-btn" onClick={() => openPartyLedger({ partyKind: row.partyKind, partyId: row.partyId, code: row.code, name: row.name, isRetail: refParty?.isRetail })}>对账明细</button></td>
                           </tr>
                         );
@@ -621,9 +661,8 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                 <div className="fin-foot">
                   <div className="fin-totals">
                     <span>共 <strong>{report.summary.totalPartyCount ?? report.rows.length}</strong> 户 <strong>({report.summary.activePartyCount} 户未结清)</strong></span>
-                    <span>我欠供应商 <strong className="fin-neg">{toMinorBig(report.summary.totalSupplierPayable) > 0n ? `-¥${formatMoney(report.summary.totalSupplierPayable)}` : '¥0.00'}</strong></span>
-                    {toMinorBig(report.summary.totalCustomerPayable) > 0n && <span>我欠客户/往来 <strong className="fin-neg">-¥{formatMoney(report.summary.totalCustomerPayable)}</strong></span>}
-                    <span>对方欠我 <strong className="fin-blue">{totalReceivableAllMinor > 0n ? `+¥${formatExactMoney(totalReceivableAllMinor)}` : '¥0.00'}</strong></span>
+                    <span>应付合计 <strong className="fin-neg">{totalPayableAllMinor > 0n ? `-¥${formatExactMoney(totalPayableAllMinor)}` : '¥0.00'}</strong></span>
+                    <span>应收合计 <strong className="fin-blue">{totalReceivableAllMinor > 0n ? `+¥${formatExactMoney(totalReceivableAllMinor)}` : '¥0.00'}</strong></span>
                   </div>
                   <Pagination page={clampedSummaryPage} size={summaryPageSize} total={totalSummaryRows} busy={loading} unit="户" pageSizes={[50, 100, 200]} selectLabel="每页单位数" change={setSummaryPage} sizeChange={next => { setSummaryPageSize(next as 50 | 100 | 200); setSummaryPage(1); }} />
                 </div>
@@ -632,33 +671,34 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
           ) : (
             <>
               <div className="fin-filters">
-                <FinancePillTabs ariaLabel="欠账方向筛选" value={debtSignFilter} onChange={v => { setDebtSignFilter(v); setDebtPage(1); }} items={[{ value: 'ALL', label: '全部' }, { value: 'PAYABLE', label: '我欠对方 (-)' }, { value: 'RECEIVABLE', label: '对方欠我 (+)' }]} />
-                <FinanceSearchSelect options={allPartyOptions} value={debtFilterPartyKey} onChange={v => { setDebtFilterPartyKey(v); setDebtApplied(prev => ({ ...prev, partyKey: v })); setDebtPage(1); }} allLabel="全部往来单位" searchPlaceholder="搜索单位名称或编码…" clearable width={200} popupMinWidth={360} ariaLabel="筛选欠账往来单位" />
+                <FinancePillTabs ariaLabel="欠账归属筛选" value={debtSideFilter} onChange={v => { setDebtSideFilter(v); if (v !== 'ALL' && debtFilterPartyKey && !debtFilterPartyKey.startsWith(`${v}:`)) { setDebtFilterPartyKey(''); setDebtApplied(prev => ({ ...prev, partyKey: '' })); } setDebtPage(1); }} items={[{ value: 'ALL', label: '全部' }, { value: 'CUSTOMER', label: '应收' }, { value: 'SUPPLIER', label: '应付' }]} />
+                <FinanceSearchSelect options={debtFilterPartyOptions} value={debtFilterPartyKey} onChange={v => { setDebtFilterPartyKey(v); setDebtApplied(prev => ({ ...prev, partyKey: v })); setDebtPage(1); }} allLabel="全部往来单位" searchPlaceholder="搜索单位名称或编码…" clearable width={200} popupMinWidth={360} ariaLabel="筛选欠账往来单位" />
                 <FinanceDateInput label="开始日期" value={debtDateFrom} onChange={setDebtDateFrom} width={116} />
                 <FinanceDateInput label="结束日期" value={debtDateTo} onChange={setDebtDateTo} width={116} />
-                <input className="fin-input fin-search-input" value={debtSearch} onChange={e => setDebtSearch(e.target.value)} placeholder="单号 / 单位 / 备注" aria-label="搜索欠账记录" />
+                <input className="fin-input fin-search-input" value={debtSearch} onChange={e => setDebtSearch(e.target.value)} placeholder="单号 / 往来单位 / 备注" aria-label="搜索欠账记录" />
                 <div className="fin-filter-actions">
                   <button type="button" className="btn primary" onClick={() => { setDebtApplied({ partyKey: debtFilterPartyKey, dateFrom: debtDateFrom, dateTo: debtDateTo, search: debtSearch.trim() }); setDebtPage(1); }}>查询</button>
-                  <button type="button" className="btn" onClick={() => { setDebtSignFilter('ALL'); setDebtFilterPartyKey(''); setDebtDateFrom(''); setDebtDateTo(''); setDebtSearch(''); setDebtApplied({ partyKey: '', dateFrom: '', dateTo: '', search: '' }); setDebtPage(1); }}>重置</button>
+                  <button type="button" className="btn" onClick={() => { setDebtSideFilter('ALL'); setDebtFilterPartyKey(''); setDebtDateFrom(''); setDebtDateTo(''); setDebtSearch(''); setDebtApplied({ partyKey: '', dateFrom: '', dateTo: '', search: '' }); setDebtPage(1); }}>重置</button>
                 </div>
               </div>
               <div className="fin-table-wrap">
                 <table className="fin-table">
-                  <thead><tr><th style={{ width: 102 }}>业务日期</th><th style={{ width: 152 }}>单据编号</th><th style={{ width: 76 }}>类型</th><th>往来单位</th><th className="fin-num" style={{ width: 196 }}>登记欠款（-我欠 / +对方欠）</th><th>备注说明</th><th style={{ width: 112 }}>操作</th></tr></thead>
+                  <thead><tr><th style={{ width: 96 }}>日期</th><th style={{ width: 146 }}>单据编号</th><th style={{ width: 84 }}>类型</th><th style={{ width: 256 }}>往来单位</th><th>备注</th><th className="fin-num" style={{ width: 126 }}>金额</th><th className="fin-center" style={{ width: 64 }}>操作</th></tr></thead>
                   <tbody>
                     {debtListLoading && !debtPageData ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>正在读取欠账记录…</td></tr>
                       : !debtPageData || debtPageData.items.length === 0 ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>暂无符合条件的欠账记录</td></tr>
                       : debtPageData.items.map(d => {
-                        const isPay = isDebtPayableDirection(d.adjustDirection), refParty = d.partyKind && d.partyId ? refs?.parties.find(p => p.kind === d.partyKind && p.id === d.partyId) : null;
+                        const info = classifyDebtDisplay(d.partyKind, d.adjustDirection);
+                        const partyLabel = d.partyName ? (d.partyKind === 'SUPPLIER' ? `${d.partyName}（供应商）` : d.partyName) : '—';
                         return (
                           <tr key={d.id}>
                             <td>{d.businessDate}</td>
                             <td><button type="button" className="fin-link-btn" onClick={() => void openEditDebt(d.id)}>{d.number}</button></td>
-                            <td>{d.partyKind ? <span className={`fin-tag ${d.partyKind === 'SUPPLIER' ? 'amber' : 'blue'}`}>{PARTY_KIND_LABELS[d.partyKind]}</span> : '—'}</td>
-                            <td className="fin-ellipsis" title={d.partyName ?? ''}><strong>{d.partyName ?? '—'}</strong></td>
-                            <td className="fin-num"><span className={`fin-tag bal-pill ${isPay ? 'red' : 'blue'}`}>{isPay ? `-¥${formatMoney(d.totalAmount)}` : `+¥${formatMoney(d.totalAmount)}`}</span></td>
-                            <td className="fin-ellipsis fin-muted" title={d.note ?? ''}>{d.note ?? '—'}</td>
-                            <td><button type="button" className="fin-link-btn" onClick={() => void openEditDebt(d.id)}>查看</button>{d.partyKind && d.partyId && <button type="button" className="fin-link-btn" style={{ marginLeft: 8 }} onClick={() => openPartyLedger({ partyKind: d.partyKind!, partyId: d.partyId!, code: refParty?.code ?? '', name: d.partyName ?? refParty?.name ?? '', isRetail: refParty?.isRetail })}>明细</button>}</td>
+                            <td><span className={`fin-tag ${info.tone}`}>{info.label}</span></td>
+                            <td className="fin-ellipsis-md" title={partyLabel}><strong>{partyLabel}</strong></td>
+                            <td className="fin-ellipsis fin-muted" title={d.note ?? ''}>{d.note || '—'}</td>
+                            <td className={`fin-num ${info.isIncrease ? '' : 'fin-pos'}`}><strong>{info.isIncrease ? `¥${formatMoney(d.totalAmount)}` : `-¥${formatMoney(d.totalAmount)}`}</strong></td>
+                            <td className="fin-center"><button type="button" className="fin-link-btn" onClick={() => void openEditDebt(d.id)}>查看</button></td>
                           </tr>
                         );
                       })}
@@ -666,14 +706,13 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                 </table>
               </div>
               {debtPageData && (() => {
-                const negM = toMinorBig(debtPageData.summary.primaryAmount), posM = toMinorBig(debtPageData.summary.secondaryAmount), netM = posM - negM;
+                const arM = toMinorBig(debtPageData.summary.primaryAmount), apM = toMinorBig(debtPageData.summary.secondaryAmount);
                 return (
                   <div className="fin-foot">
                     <div className="fin-totals">
-                      <span>欠账记录 <strong>{debtPageData.total}</strong> 笔</span>
-                      <span>负向变动 <strong className="fin-neg">{negM > 0n ? `-¥${formatExactMoney(negM)}` : '¥0.00'}</strong></span>
-                      <span>正向变动 <strong className="fin-blue">{posM > 0n ? `+¥${formatExactMoney(posM)}` : '¥0.00'}</strong></span>
-                      <span>净余额影响 <strong className={netM < 0n ? 'fin-neg' : netM > 0n ? 'fin-blue' : ''}>{netM === 0n ? '¥0.00' : `${netM > 0n ? '+' : '-'}¥${formatExactMoney(netM < 0n ? -netM : netM)}`}</strong></span>
+                      <span>共 <strong>{debtPageData.total}</strong> 笔</span>
+                      <span>应收调整 <strong className={arM < 0n ? 'fin-pos' : arM > 0n ? 'fin-blue' : ''}>{formatYuanExact(debtPageData.summary.primaryAmount)}</strong></span>
+                      <span>应付调整 <strong className={apM < 0n ? 'fin-pos' : apM > 0n ? 'fin-neg' : ''}>{formatYuanExact(debtPageData.summary.secondaryAmount)}</strong></span>
                     </div>
                     <Pagination page={debtPageData.page} size={debtPageData.pageSize} total={debtPageData.total} busy={debtListLoading} unit="笔" pageSizes={[20, 50, 100]} selectLabel="每页欠账笔数" change={setDebtPage} sizeChange={next => { setDebtPageSize(next as 20 | 50 | 100); setDebtPage(1); }} />
                   </div>
@@ -694,18 +733,27 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
           footerLeft={debtEditing && debtEditing.status !== 'VOID' ? <button type="button" className="btn fin-btn-danger" disabled={debtLocked} onClick={() => { ++debtOpenReqSeqRef.current; setConfirmVoidDebt({ id: debtEditing.id, version: debtEditing.version, number: debtEditing.number }); }}>作废单据</button> : !debtEditing ? <button type="button" className="btn" disabled={debtLocked} onClick={closeDebtDrawer}>取消</button> : undefined}
           footerRight={debtEditing && debtViewOnly ? (
             <>
+              <button type="button" className="btn fin-btn-soft" disabled={debtLocked} onClick={copyDebtAsNew}>复制为新单</button>
               <button type="button" className="btn" disabled={debtLocked} onClick={closeDebtDrawer}>关闭</button>
               {debtEditing.status !== 'VOID' && <button type="button" className="btn primary" disabled={debtLocked} onClick={() => { setDebtDrawerErr(null); setDebtViewOnly(false); }}>编辑</button>}
             </>
+          ) : debtEditing ? (
+            <>
+              <button type="button" className="btn fin-btn-soft" disabled={debtLocked} onClick={copyDebtAsNew}>复制为新单</button>
+              <button type="button" className="btn" disabled={debtLocked} onClick={cancelDebtEdit}>取消</button>
+              <button type="button" className="btn primary" disabled={debtBusy} onClick={() => void submitDebt(false)}>{debtBusy ? '保存中…' : uncertainDebt ? '重试保存' : '保存'}</button>
+            </>
           ) : (
             <>
-              {debtEditing && <button type="button" className="btn" disabled={debtLocked} onClick={cancelDebtEdit}>取消</button>}
-              <button type="button" className="btn primary" disabled={debtBusy} onClick={() => void submitDebt()}>{debtBusy ? '保存中…' : uncertainDebt ? '重试保存' : '保存'}</button>
+              <button type="button" className="btn fin-btn-soft" disabled={debtLocked} onClick={() => void submitDebt(true)}>保存并再记一笔</button>
+              <button type="button" className="btn primary" disabled={debtBusy} onClick={() => void submitDebt(false)}>{debtBusy ? '保存中…' : uncertainDebt ? '重试保存' : '保存'}</button>
             </>
           )}
         >
           {debtDrawerErr && <div className="fin-impact-bar error">{debtDrawerErr}</div>}
           {debtEditing && debtViewOnly && <div className="fin-readonly-bar">当前为只读查看状态，不可修改；如需调整请点右下角「编辑」。</div>}
+          {!debtEditing && debtCopiedFrom && <div className="fin-copy-bar">已复制自 <strong>{debtCopiedFrom}</strong>：日期已设为今天，金额已清空</div>}
+          {!debtEditing && debtCopyWarning && <div className="fin-copy-warn">{debtCopyWarning}</div>}
           {uncertainDebt && (
             <div className="fin-impact-bar error" data-finance-uncertain="true">
               <span>上次提交结果待确认：表单已锁定原内容，请点「重试保存」取回结果；若确认已入账可放弃关闭。</span>
@@ -713,13 +761,31 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
             </div>
           )}
           <fieldset disabled={debtLocked || debtViewOnly} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'contents' }}>
-            <div className="fin-field"><div className="fin-field-head"><label>欠款方向<span className="fin-req">*</span></label></div><FinancePillTabs size="block" ariaLabel="欠款方向" disabled={debtLocked || debtViewOnly} value={debtSign} onChange={setDebtSign} items={[{ value: 'PAYABLE', label: '我欠对方 (-)', tone: 'danger' }, { value: 'RECEIVABLE', label: '对方欠我 (+)', tone: 'primary' }]} /></div>
-            <div className="fin-field"><div className="fin-field-head"><label>往来单位<span className="fin-req">*</span></label></div><FinanceSearchSelect options={allPartyOptions} value={debtPartyKey} onChange={setDebtPartyKey} placeholder="搜索往来单位名称或编码…" size="lg" variant="white" width="100%" popupMinWidth={380} disabled={debtLocked || debtViewOnly} ariaLabel="欠账往来单位" /></div>
             <div className="fin-grid-main">
-              <div className="fin-field"><div className="fin-field-head"><label>登记金额<span className="fin-req">*</span></label></div><FinanceAmountInput value={debtAmount} onChange={setDebtAmount} disabled={debtLocked || debtViewOnly} ariaLabel="登记欠款金额" autoFocus={!debtEditing} /></div>
+              <div className="fin-field"><div className="fin-field-head"><label>往来单位（供应商 / 客户）<span className="fin-req">*</span></label></div><FinanceSearchSelect options={allPartyOptions} value={debtPartyKey} onChange={setDebtPartyKey} placeholder="搜索往来单位名称或编码…" size="lg" variant="white" width="100%" popupMinWidth={380} disabled={debtLocked || debtViewOnly} ariaLabel="欠账往来单位" /></div>
               <div className="fin-field"><div className="fin-field-head"><label>业务日期<span className="fin-req">*</span></label></div><FinanceDateInput label="业务日期" required size="lg" variant="white" value={debtDate} onChange={setDebtDate} disabled={debtLocked || debtViewOnly} width="100%" /></div>
             </div>
-            <div className="fin-field"><div className="fin-field-head"><label>备注说明</label></div><input className="fin-input is-lg" value={debtNote} disabled={debtLocked || debtViewOnly} onChange={e => setDebtNote(e.target.value)} placeholder="选填，如 代缴社保、坏账核销、质量扣款" /></div>
+          </fieldset>
+          {debtPartyObj && (() => {
+            const pNetM = toMinorBig(debtPartyObj.netReceivable), isSup = debtPartyObj.kind === 'SUPPLIER';
+            return (
+              <div className="fin-bal-callout">
+                <span>{isSup ? (pNetM < 0n ? <>当前应付欠款：<strong className="fin-neg">{formatSignedYuan(debtPartyObj.netReceivable, { showPlus: true })}</strong></> : <>当前往来余额：<strong>{formatSignedBalance(debtPartyObj.netReceivable).text}</strong></>) : (pNetM > 0n ? <>当前应收欠款：<strong className="fin-blue">{formatSignedYuan(debtPartyObj.netReceivable, { showPlus: true })}</strong></> : <>当前往来余额：<strong>{formatSignedBalance(debtPartyObj.netReceivable).text}</strong></>)}</span>
+                {debtEditing && debtViewOnly && !selectedParty && <button type="button" className="fin-link-btn" disabled={debtLocked} onClick={() => { closeDebtDrawer(); openPartyLedger({ partyKind: debtPartyObj.kind, partyId: debtPartyObj.id, code: debtPartyObj.code, name: debtPartyObj.name, isRetail: debtPartyObj.isRetail }); }}>查看对账明细 →</button>}
+              </div>
+            );
+          })()}
+          <fieldset disabled={debtLocked || debtViewOnly} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'contents' }}>
+            <div className="fin-field">
+              <div className="fin-field-head"><label>调整类型<span className="fin-req">*</span></label></div>
+              {debtPartyObj ? (
+                <FinancePillTabs size="block" ariaLabel="调整类型" disabled={debtLocked || debtViewOnly} value={debtChangeMode} onChange={setDebtChangeMode} items={debtPartyObj.kind === 'SUPPLIER' ? [{ value: 'UP', label: '应付增加', tone: 'danger' }, { value: 'DOWN', label: '应付减少', tone: 'primary' }] : [{ value: 'UP', label: '应收增加', tone: 'primary' }, { value: 'DOWN', label: '应收减少', tone: 'danger' }]} />
+              ) : (
+                <div className="fin-readonly-bar">请先选择往来单位，系统将自动匹配「应收增加 / 减少」或「应付增加 / 减少」</div>
+              )}
+            </div>
+            <div className="fin-field"><div className="fin-field-head"><label>金额<span className="fin-req">*</span></label></div><FinanceAmountInput key={`debt-amt-${debtCopySeq}`} value={debtAmount} onChange={setDebtAmount} disabled={debtLocked || debtViewOnly} ariaLabel="登记欠款金额" autoFocus={!debtEditing} /></div>
+            <div className="fin-field"><div className="fin-field-head"><label>备注说明</label></div><input className="fin-input is-lg" value={debtNote} disabled={debtLocked || debtViewOnly} onChange={e => setDebtNote(e.target.value)} placeholder="选填，如 员工工资/社保挂账、坏账核销、质量扣款" /></div>
           </fieldset>
           {!debtViewOnly && debtPreviewAfter && <div className="fin-impact-bar"><span>保存后：「{debtPartyObj?.name}」期末余额将变更为 <strong>{debtPreviewAfter}</strong></span></div>}
         </FinanceDrawer>
