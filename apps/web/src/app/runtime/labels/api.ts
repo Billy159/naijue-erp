@@ -12,6 +12,7 @@ import {
   checkLabelBridgeCache,
   putLabelBridgeCache,
 } from '../../../components/local-print-bridge.ts';
+import { HttpQueryError } from '../../../transport/http-query.ts';
 
 export type {
   GarmentScope,
@@ -70,7 +71,11 @@ export function createLabelApiClient(apiBase?: string): LabelApiClient {
       body: JSON.stringify(body),
       signal: signal ?? null,
     });
-    if (!res.ok) throw new Error(await parseErrorMessage(res));
+    if (!res.ok) {
+      if (res.status === 401) throw new HttpQueryError('unauthenticated', 'UNAUTHENTICATED', 401);
+      if (res.status === 403) throw new HttpQueryError('forbidden', 'FORBIDDEN', 403);
+      throw new Error(await parseErrorMessage(res));
+    }
     return res.json() as Promise<T>;
   }
 
@@ -108,7 +113,11 @@ export function createLabelApiClient(apiBase?: string): LabelApiClient {
         body: input.bytes instanceof Uint8Array ? input.bytes.slice() : input.bytes,
         signal: signal ?? null,
       });
-      if (!res.ok) throw new Error(await parseErrorMessage(res));
+      if (!res.ok) {
+      if (res.status === 401) throw new HttpQueryError('unauthenticated', 'UNAUTHENTICATED', 401);
+      if (res.status === 403) throw new HttpQueryError('forbidden', 'FORBIDDEN', 403);
+      throw new Error(await parseErrorMessage(res));
+    }
       const data = await res.json() as { template: LabelTemplateMeta };
       return data.template;
     },
@@ -118,7 +127,11 @@ export function createLabelApiClient(apiBase?: string): LabelApiClient {
         credentials: 'include',
         signal: signal ?? null,
       });
-      if (!res.ok) throw new Error(await parseErrorMessage(res));
+      if (!res.ok) {
+      if (res.status === 401) throw new HttpQueryError('unauthenticated', 'UNAUTHENTICATED', 401);
+      if (res.status === 403) throw new HttpQueryError('forbidden', 'FORBIDDEN', 403);
+      throw new Error(await parseErrorMessage(res));
+    }
       return { bytes: new Uint8Array(await res.arrayBuffer()), sha256: res.headers.get('X-Label-Sha256') };
     },
     async deleteTemplate(productId, labelKind, signal) {
