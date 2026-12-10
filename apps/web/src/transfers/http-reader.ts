@@ -11,7 +11,7 @@ export function createTransferHttpReader(options: HttpQueryOptions, viewCurrentC
     readHistory: createTransferHistoryHttpReader(options).readHistory,
     readList(read) {
       const f = read.parameters.filter;
-      const body = { filter: { startDate: f.startDate, endDate: f.endDate, statuses: [...f.statuses], fromWarehouseIds: [...f.fromWarehouseIds], toWarehouseIds: [...f.toWarehouseIds], number: f.number }, page: read.parameters.page, pageSize: read.parameters.pageSize };
+      const body = { filter: { startDate: f.startDate, endDate: f.endDate, statuses: [...f.statuses], fromWarehouseIds: [...f.fromWarehouseIds], toWarehouseIds: [...f.toWarehouseIds], ...(f.productIds?.length ? { productIds: [...f.productIds] } : {}), number: f.number }, page: read.parameters.page, pageSize: read.parameters.pageSize };
       const parameters = parseTransferListQuery(body);
       return http.post('/transfers/query', body, read.signal, value => transferListResponse(value, parameters));
     },

@@ -31,15 +31,16 @@ function date(value: unknown) {
 }
 export function parseTransferListQuery(value: unknown): TransferListQuery {
   const row = record(value, ["filter", "page", "pageSize"]);
-  const f = record(row.filter, ["startDate", "endDate", "statuses", "fromWarehouseIds", "toWarehouseIds", "number"]);
+  const f = record(row.filter, ["startDate", "endDate", "statuses", "fromWarehouseIds", "toWarehouseIds", "number"], ["productIds"]);
   const startDate = date(f.startDate); const endDate = date(f.endDate);
   if (startDate !== null && endDate !== null && startDate > endDate) invalidTransferQuery();
   if (!Array.isArray(f.statuses) || f.statuses.length > 3 || new Set(f.statuses).size !== f.statuses.length
     || !Array.from(f.statuses).every(value => typeof value === "string" && ["DRAFT", "APPROVED", "VOID"].includes(value))) invalidTransferQuery();
   if (f.number !== null && (typeof f.number !== "string" || f.number.length < 1 || f.number.length > 200 || f.number.trim() !== f.number || /[\u0000-\u001f\u007f]/.test(f.number))) invalidTransferQuery();
+  const productIds = Object.hasOwn(f, "productIds") ? ids("product", f.productIds) : Object.freeze([]);
   return Object.freeze({ ...paging(row), filter: Object.freeze({ startDate, endDate,
     statuses: Object.freeze([...f.statuses]) as TransferListQuery["filter"]["statuses"], fromWarehouseIds: ids("warehouse", f.fromWarehouseIds),
-    toWarehouseIds: ids("warehouse", f.toWarehouseIds), number: f.number as string | null }) });
+    toWarehouseIds: ids("warehouse", f.toWarehouseIds), ...(productIds.length > 0 || Object.hasOwn(f, "productIds") ? { productIds } : {}), number: f.number as string | null }) });
 }
 export function parseTransferDetailQuery(value: unknown): TransferDetailQuery {
   const row = record(value, ["transferId"]); return Object.freeze({ transferId: id("transfer", row.transferId) });

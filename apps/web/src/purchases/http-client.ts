@@ -13,6 +13,7 @@ function serializeFilter(f: PurchaseFilterDraft) {
     startDate: f.startDate, endDate: f.endDate,
     businessTypes: [...f.businessTypes], statuses: [...f.statuses],
     supplierIds: f.suppliers.map(s => s.id), warehouseIds: f.warehouses.map(w => w.id),
+    productIds: f.products.map(p => p.id),
     responsibleStaffId: f.responsible?.id ?? null,
     keyword: f.keyword.trim() || null,
   };

@@ -25,8 +25,8 @@ export function createInventoryHttpReader(options: HttpQueryOptions): InventoryR
       return http.post('/inventory/query', { filter: filterBody(read.parameters.filter) }, read.signal, inventoryTotalResponse, 'total');
     },
     readCandidates(read) {
-      const { kind, search, page, pageSize, selectedIds, categoryIds } = read.parameters;
-      return http.post('/inventory/candidates/query', { kind, search, page, pageSize, selectedIds: [...selectedIds], categoryIds: [...categoryIds] },
+      const { kind, search, page, pageSize, selectedIds, categoryIds, includeDisabled } = read.parameters;
+      return http.post('/inventory/candidates/query', { kind, search, page, pageSize, selectedIds: [...selectedIds], categoryIds: [...categoryIds], ...(includeDisabled === true ? { includeDisabled: true } : {}) },
         read.signal, value => candidatesResponse(value, read.parameters));
     },
   } satisfies InventoryReader);

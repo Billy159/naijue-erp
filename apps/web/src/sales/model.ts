@@ -14,7 +14,7 @@ export function salesParameters(draft: SalesFilterDraft, pageSize: SalesQueryPag
     statuses: draft.statuses,
     businessTypes: draft.businessTypes.flatMap(value => value === 'RETURN_EXCHANGE' ? ['RETURN', 'EXCHANGE'] : ['SALE']),
     hallIds: draft.hall.map(item => item.id), salespersonIds: draft.salesperson.map(item => item.id),
-    customerIds: draft.customer.map(item => item.id), warehouseIds: draft.warehouse.map(item => item.id),
+    customerIds: draft.customer.map(item => item.id), warehouseIds: draft.warehouse.map(item => item.id), ...(draft.products?.length ? { productIds: draft.products.map(item => item.id) } : {}),
     number: draft.number.trim() || null }, page: 1, pageSize });
 }
 export function createSalesListQuery(scope: ReadScope, reader: SalesReader): LatestQuery<SalesListQuery, SalesListDto> {

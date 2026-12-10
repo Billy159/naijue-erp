@@ -13,7 +13,8 @@ export function createSalesHttpReader(options: HttpQueryOptions, detailMode?: "v
     readList(read) {
       const f = read.parameters.filter;
       const body = { filter: { startDate: f.startDate, endDate: f.endDate, statuses: f.statuses, businessTypes: f.businessTypes,
-        hallIds: f.hallIds, salespersonIds: f.salespersonIds, customerIds: f.customerIds, warehouseIds: f.warehouseIds, number: f.number }, page: read.parameters.page, pageSize: read.parameters.pageSize };
+        hallIds: f.hallIds, salespersonIds: f.salespersonIds, customerIds: f.customerIds, warehouseIds: f.warehouseIds,
+        ...(f.productIds?.length ? { productIds: [...f.productIds] } : {}), number: f.number }, page: read.parameters.page, pageSize: read.parameters.pageSize };
       const parsed = parseSalesListQuery(body);
       return http.post('/sales/query', parsed, read.signal, value => salesListResponse(value, parsed));
     },

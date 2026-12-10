@@ -142,7 +142,7 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
   const dialog = options.inventory.ledgerDialog;
   const kind = entry.source.kind === 'HISTORY_REVISION' ? entry.source.documentKind : entry.source.kind;
   if (!activeScope?.active || !activePage || route !== 'inventory' || !dialog.open || !principal
-    || kind === 'SALES' && !options.routes.sales || kind === 'TRANSFER' && !options.routes.transfers || kind === 'PURCHASE' && (!options.routes.transfers || !hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE')) || kind === 'STOCKTAKE' && (!options.routes.transfers || !hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE')) || kind === 'CUTOFF_BASELINE') return false;
+    || kind === 'SALES' && !options.routes.sales || kind === 'TRANSFER' && !options.routes.transfers || kind === 'PURCHASE' && (!options.routes.transfers || !hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE')) || kind === 'STOCKTAKE' || kind === 'CUTOFF_BASELINE') return false;
   sourceNavigation?.abort();
   const controller = new AbortController(); sourceNavigation = controller;
   const active = () => !disposed && !controller.signal.aborted && activeScope.active && scope === activeScope
@@ -180,7 +180,8 @@ export function mountNormalReplica(options: ReadyPageOptions & { readonly page: 
  const status = (message: string, retry?: () => void, retryLabel = '重试加载资料') => { page.replaceChildren(); const box = document.createElement('div'); box.className = 'iw-state'; box.setAttribute('role', retry ? 'alert' : 'status'); box.textContent = message; if (retry) { const button = document.createElement('button'); button.className = 'btn'; button.textContent = retryLabel; button.onclick = retry; box.append(' ', button); } page.append(box); };
  const canAccessRouteForRole = (target: string, role: string): boolean => {
   const base = target.split('?')[0] ?? target;
-  if (role === 'SALESPERSON') return !target.startsWith('finance/') && !base.startsWith('settings/') && base !== 'sales-performance' && base !== 'dispatch-reference' && target !== 'customers' && target !== 'suppliers' && target !== 'purchase' && !target.startsWith('purchase/') && base !== 'stocktake' && !base.startsWith('stocktake/');
+  if (base === 'stocktake' || base.startsWith('stocktake/')) return false;
+  if (role === 'SALESPERSON') return !target.startsWith('finance/') && !base.startsWith('settings/') && base !== 'sales-performance' && base !== 'dispatch-reference' && target !== 'customers' && target !== 'suppliers' && target !== 'purchase' && !target.startsWith('purchase/');
   if (role === 'WAREHOUSE') return !target.startsWith('finance/') && base !== 'settings/finance-categories' && base !== 'settings/staff' && base !== 'settings/accounts';
   if (role === 'FINANCE') {
    return base.startsWith('finance/')

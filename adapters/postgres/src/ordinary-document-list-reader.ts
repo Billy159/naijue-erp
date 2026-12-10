@@ -224,6 +224,7 @@ class Predicate {
       ? (() => { const f = filter as SalesQueryFilter; return [[f.statuses, 'status', 'text'], [f.businessTypes, 'business_type', 'text'], [f.hallIds, 'hall_id', 'uuid'], [f.salespersonIds, 'salesperson_id', 'uuid'], [f.customerIds, 'customer_id', 'uuid'], [f.warehouseIds, 'warehouse_id', 'uuid']] as const; })()
       : (() => { const f = filter as TransferQueryFilter; return [[f.statuses, 'status', 'text'], [f.fromWarehouseIds, 'from_warehouse_id', 'uuid'], [f.toWarehouseIds, 'to_warehouse_id', 'uuid']] as const; })();
     for (const [values, column, cast] of dimensions) if (values.length) this.parts.push(`h.${column}=ANY(${this.bind([...values])}::${cast}[])`);
+    if (filter.productIds?.length) this.parts.push(`EXISTS (SELECT 1 FROM naijue_erp.${kind === 'sales' ? 'sales_line' : 'transfer_line'} l JOIN naijue_erp.sku s ON s.id=l.sku_id WHERE l.${kind === 'sales' ? 'sales_id' : 'transfer_id'}=h.id AND l.is_current AND s.product_id=ANY(${this.bind([...filter.productIds])}::uuid[]))`);
     if (filter.number !== null) this.parts.push(`strpos(lower(h.number),lower(${this.bind(filter.number)}::text))>0`);
   }
   where(): string { return this.parts.map(part => `(${part})`).join(' AND '); }

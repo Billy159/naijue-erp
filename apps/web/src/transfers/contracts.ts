@@ -25,7 +25,7 @@ export interface TransferWarehouseReader {
 export interface TransferFilterDraft {
   readonly startDate: string; readonly endDate: string;
   readonly statuses: readonly ('DRAFT' | 'APPROVED' | 'VOID')[];
-  readonly from: readonly TransferWarehouse[]; readonly to: readonly TransferWarehouse[]; readonly number: string;
+  readonly from: readonly TransferWarehouse[]; readonly to: readonly TransferWarehouse[]; readonly products?: readonly { readonly id: string; readonly label: string }[]; readonly number: string;
 }
-export const emptyTransferFilter = (): TransferFilterDraft => ({ startDate: '', endDate: '', statuses: [], from: [], to: [], number: '' });
+export const emptyTransferFilter = (): TransferFilterDraft => ({ startDate: '', endDate: '', statuses: [], from: [], to: [], products: [], number: '' });
 export type { TransferListQuery, TransferDetailQuery };

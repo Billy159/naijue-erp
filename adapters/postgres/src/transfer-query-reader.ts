@@ -93,6 +93,7 @@ class Predicate {
       [f.toWarehouseIds, "h.to_warehouse_id", "uuid"]] as const) {
       if (values.length) this.parts.push(`${column} = ANY(${this.parameter([...values])}::${cast}[])`);
     }
+    if (f.productIds?.length) this.parts.push(`EXISTS (SELECT 1 FROM naijue_erp.transfer_line tl JOIN naijue_erp.sku s ON s.id = tl.sku_id WHERE tl.transfer_id = h.id AND tl.is_current AND s.product_id = ANY(${this.parameter([...f.productIds])}::uuid[]))`);
     if (f.number !== null) this.parts.push(`strpos(lower(h.number), lower(${this.parameter(f.number)}::text)) > 0`);
   }
   target(transferId: string): void { this.parts.push(`h.id = ${this.parameter(transferId)}::uuid`); }

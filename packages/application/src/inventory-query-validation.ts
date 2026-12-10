@@ -61,16 +61,18 @@ export function parseInventoryOutputQuery(value: unknown): InventoryQuery {
   return parseInventoryQuery({ filter: row.filter, page: 1, pageSize: 100 });
 }
 export function parseInventoryCandidateQuery(value: unknown): InventoryCandidateQuery {
-  const row = record(value, ["kind", "search", "page", "pageSize", "selectedIds", "categoryIds"]);
+  const row = record(value, ["kind", "search", "page", "pageSize", "selectedIds", "categoryIds"], ["includeDisabled"]);
   if (!KINDS.includes(row.kind as InventoryCandidateKind)) rejectInventoryInput();
   const kind = row.kind as InventoryCandidateKind;
+  if (Object.hasOwn(row, "includeDisabled") && (typeof row.includeDisabled !== "boolean" || (row.includeDisabled && kind !== "product"))) rejectInventoryInput();
   const selectedIds = arrayValue(row.selectedIds, INVENTORY_MAX_SELECTIONS, rejectInventoryInput).map(id => idValue(kind, id));
   if (new Set(selectedIds).size !== selectedIds.length) rejectInventoryInput();
   const categoryIds = arrayValue(row.categoryIds, INVENTORY_MAX_SELECTIONS, rejectInventoryInput).map(id => idValue("category", id));
   if (new Set(categoryIds).size !== categoryIds.length) rejectInventoryInput();
   const page = pagination(row.page, row.pageSize, [20]);
   return Object.freeze({ kind, search: textValue(row.search, rejectInventoryInput, true, 200), page: page.page, pageSize: 20,
-    selectedIds: Object.freeze(selectedIds), categoryIds: Object.freeze(categoryIds) });
+    selectedIds: Object.freeze(selectedIds), categoryIds: Object.freeze(categoryIds),
+    ...(row.includeDisabled === true ? { includeDisabled: true } : {}) });
 }
 export function checkedInventoryScope(value: InventoryReadScope): InventoryReadScope {
   const reject = rejectInventoryResponse;

@@ -12,7 +12,7 @@ export const transferStatusLabels: Readonly<Record<DocumentStatus, string>> = { 
 export function transferParameters(draft: TransferFilterDraft, pageSize: TransferPageSize): TransferListQuery {
   if (!transferPageSizes.includes(pageSize)) throw new TypeError('Unsupported transfer page size.');
   return parseTransferListQuery({ filter: { startDate: draft.startDate || null, endDate: draft.endDate || null,
-    statuses: [...draft.statuses], fromWarehouseIds: draft.from.map(item => item.id), toWarehouseIds: draft.to.map(item => item.id), number: draft.number.trim() || null }, page: 1, pageSize });
+    statuses: [...draft.statuses], fromWarehouseIds: draft.from.map(item => item.id), toWarehouseIds: draft.to.map(item => item.id), ...(draft.products?.length ? { productIds: draft.products.map(item => item.id) } : {}), number: draft.number.trim() || null }, page: 1, pageSize });
 }
 export function transferTarget(transferId: string): TransferDetailQuery { return parseTransferDetailQuery({ transferId }); }
 

@@ -9,6 +9,7 @@ export interface TransferQueryFilter {
   readonly startDate: BusinessDate | null; readonly endDate: BusinessDate | null;
   readonly statuses: readonly DocumentStatus[];
   readonly fromWarehouseIds: readonly EntityId<"warehouse">[]; readonly toWarehouseIds: readonly EntityId<"warehouse">[];
+  readonly productIds?: readonly EntityId<"product">[];
   readonly number: string | null;
 }
 export interface TransferListQuery { readonly filter: TransferQueryFilter; readonly page: number; readonly pageSize: number }
