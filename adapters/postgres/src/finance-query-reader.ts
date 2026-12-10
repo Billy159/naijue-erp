@@ -424,7 +424,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         conds.push(`(d.from_account_id = ${accountParam}::uuid OR d.to_account_id = ${accountParam}::uuid OR EXISTS (SELECT 1 FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id AND fs.payment_account_id = ${accountParam}::uuid))`);
       } else if (q.paymentMethodId) {
         methodParam = add(q.paymentMethodId);
-        conds.push(`(fa.payment_method_id = ${methodParam}::uuid OR ta.payment_method_id = ${methodParam}::uuid OR EXISTS (SELECT 1 FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.payment_account pa_f ON pa_f.id = fs.payment_account_id WHERE fs.document_id = d.id AND pa_f.payment_method_id = ${methodParam}::uuid))`);
+        conds.push(`(fa.payment_method_id = ${methodParam}::uuid OR ta.payment_method_id = ${methodParam}::uuid OR EXISTS (SELECT 1 FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.payment_account pa_f ON pa_f.id = fs.payment_account_id WHERE fs.document_id = d.id AND COALESCE(fs.payment_method_id, pa_f.payment_method_id) = ${methodParam}::uuid))`);
       }
       if (q.search) {
         const p = add(`%${q.search}%`);
@@ -453,12 +453,12 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const settlementScopeCond = accountParam
         ? ` AND fs.payment_account_id = ${accountParam}::uuid`
         : methodParam
-          ? ` AND pa.payment_method_id = ${methodParam}::uuid`
+          ? ` AND COALESCE(fs.payment_method_id, pa.payment_method_id) = ${methodParam}::uuid`
           : "";
       const settledExpr = accountParam
         ? `CASE WHEN d.doc_kind = 'ACCOUNT_TRANSFER' THEN d.total_amount WHEN d.doc_kind = 'PARTY_ADJUST' THEN 0::numeric ELSE COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id AND fs.payment_account_id = ${accountParam}::uuid), 0) END`
         : methodParam
-          ? `CASE WHEN d.doc_kind = 'ACCOUNT_TRANSFER' THEN d.total_amount WHEN d.doc_kind = 'PARTY_ADJUST' THEN 0::numeric ELSE COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.payment_account pa_f ON pa_f.id = fs.payment_account_id WHERE fs.document_id = d.id AND pa_f.payment_method_id = ${methodParam}::uuid), 0) END`
+          ? `CASE WHEN d.doc_kind = 'ACCOUNT_TRANSFER' THEN d.total_amount WHEN d.doc_kind = 'PARTY_ADJUST' THEN 0::numeric ELSE COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.payment_account pa_f ON pa_f.id = fs.payment_account_id WHERE fs.document_id = d.id AND COALESCE(fs.payment_method_id, pa_f.payment_method_id) = ${methodParam}::uuid), 0) END`
           : `CASE WHEN d.doc_kind = 'ACCOUNT_TRANSFER' THEN d.total_amount WHEN d.doc_kind = 'PARTY_ADJUST' THEN 0::numeric ELSE COALESCE((SELECT SUM(fs.amount) FROM naijue_erp.finance_document_settlement fs WHERE fs.document_id = d.id), 0) END`;
 
       const summaryRes = await query(`
@@ -609,10 +609,10 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           ORDER BY l.line_no
         `, [id]);
       const settlesRes = await query(`
-          SELECT s.id, s.line_no, s.payment_account_id, pa.name AS payment_account_name, s.payment_method_id, pm.name AS payment_method_name, s.amount::text
+          SELECT s.id, s.line_no, s.payment_account_id, pa.name AS payment_account_name, COALESCE(s.payment_method_id, pa.payment_method_id) AS payment_method_id, pm.name AS payment_method_name, s.amount::text
           FROM naijue_erp.finance_document_settlement s
           JOIN naijue_erp.payment_account pa ON pa.id = s.payment_account_id
-          LEFT JOIN naijue_erp.payment_method pm ON pm.id = s.payment_method_id
+          LEFT JOIN naijue_erp.payment_method pm ON pm.id = COALESCE(s.payment_method_id, pa.payment_method_id)
           WHERE s.document_id = $1::uuid
           ORDER BY s.line_no
         `, [id]);

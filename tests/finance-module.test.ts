@@ -804,3 +804,46 @@ test("finance v6 rules: WAREHOUSE expenses fold into 总部公共 without losing
   assert.equal(recon.rows.length, 1);
   assert.equal(recon.rows[0]!.closingNetReceivable, "-150.00");
 });
+
+test("finance query reader: paymentMethodId filter, settlement totals and detail use stored settlement method snapshot", async () => {
+  const executedSql: string[] = [];
+  const mockPool: PgPool = {
+    async query() { throw new Error("unexpected direct pool.query"); },
+    async connect() {
+      return {
+        async query(sql: string) {
+          executedSql.push(sql);
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("AS snapshot_digest")) {
+            return { rows: [{ total: 0, active_count: 0, draft_count: 0, total_amount: "0", settled_amount: "0", primary_amount: "0", secondary_amount: "0", total_discount: "0", snapshot_digest: "d" }] };
+          }
+          if (sql.includes("AS expense_cnt")) {
+            return { rows: [{ expense_cnt: 0, receipt_cnt: 0, transfer_cnt: 0, adjust_cnt: 0 }] };
+          }
+          if (sql.includes("FROM naijue_erp.finance_document d") && sql.includes("WHERE d.id = $1::uuid")) {
+            return { rows: [{ id: ID_DOC, number: "SK-1", doc_kind: "RECEIPT", business_date: "2026-12-09", status: "APPROVED", origin_kind: "NATIVE", source_number: null, party_kind: null, party_id: null, party_name: null, adjust_direction: null, scope_kind: "HQ", hall_id: null, hall_name: null, from_account_id: null, from_account_name: null, to_account_id: null, to_account_name: null, total_amount: "100.00", discount_amount: "0.00", note: null, creator_name: "陈春祥", version: 1 }] };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  const actor = { accountId: ID_ACTOR, hallId: null };
+  const signal = new AbortController().signal;
+  await reader.listDocuments(actor, { docKind: "ALL", docKinds: ["RECEIPT"], status: "ALL", dateFrom: null, dateTo: null, partyKind: null, partyId: null, accountId: null, paymentMethodId: ID_ACC_A, scopeKind: null, hallId: null, search: "", page: 1, pageSize: 20 }, signal);
+  await reader.getDocumentDetail(actor, ID_DOC, signal);
+
+  const summarySql = executedSql.find(s => s.includes("AS snapshot_digest"))!;
+  const itemsSql = executedSql.find(s => s.includes("AS account_summary"))!;
+  const detailSettlementsSql = executedSql.find(s => s.includes("FROM naijue_erp.finance_document_settlement s"))!;
+  assert.match(summarySql, /COALESCE\(fs\.payment_method_id, pa_f\.payment_method_id\)/);
+  assert.doesNotMatch(summarySql, /AND pa_f\.payment_method_id =/);
+  assert.match(itemsSql, /COALESCE\(fs\.payment_method_id, pa\.payment_method_id\)/);
+  assert.doesNotMatch(itemsSql, /AND pa\.payment_method_id =/);
+  assert.match(detailSettlementsSql, /COALESCE\(s\.payment_method_id, pa\.payment_method_id\)/);
+});
