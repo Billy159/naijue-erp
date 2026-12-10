@@ -326,7 +326,18 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
     $inMs=[System.IO.MemoryStream]::new($raw,$zpos+2,$raw.Length-$zpos-2)
     $ds=[System.IO.Compression.DeflateStream]::new($inMs,[System.IO.Compression.CompressionMode]::Decompress)
     $decMs=[System.IO.MemoryStream]::new(); $ds.CopyTo($decMs); $ds.Dispose(); $inMs.Dispose()
-    $dec=$decMs.ToArray(); $decMs.Dispose()
+    $dec=$decMs.ToArray(); $decMs.Dispose(); $allowBinaryBc=$false
+    if($barcode){
+      $pHasNamed=$false; $pInBc=$false; $pObjHit=$false; $pObjCnt=0; $pi=0; $pn=$dec.Length
+      while($pi -lt $pn){
+        if($pi+4 -le $pn -and $dec[$pi] -eq 0xff -and $dec[$pi+1] -eq 0xfe -and $dec[$pi+2] -eq 0xff){
+          $plb=$dec[$pi+3]; $pcl=if($plb -lt 0xff){$plb}elseif($pi+6 -le $pn){[BitConverter]::ToUInt16($dec,$pi+4)}else{0}; $phl=if($plb -lt 0xff){4}else{6}; $pst=$pi+$phl; $pen=$pst+($pcl*2)
+          if($pcl -gt 0 -and $pen -le $pn){ $ps=[System.Text.Encoding]::Unicode.GetString($dec,$pst,$pcl*2).Trim(); if($ps -ieq 'barcode' -or $ps -eq '条码'){ $pHasNamed=$true; break }; if($ps -match '^(?:条形码|Bar Code)\\s*\\d*$'){ $pInBc=$true; $pObjHit=$false }elseif($ps -match '^(?:文本|Text|方框|Box|线条|Line|图片|Picture|背景|Background|层|Layer|格式|Format)\\s*\\d*$'){ $pInBc=$false }elseif($pInBc -and (-not $pObjHit) -and ($ps -match '^\\d{8,18}$')){ $pObjHit=$true; $pObjCnt++ }; $pi=$pen; continue }
+        }
+        $pi++
+      }
+      if((-not $pHasNamed) -and ($pObjCnt -eq 1)){ $allowBinaryBc=$true }
+    }
     $outMs=[System.IO.MemoryStream]::new()
     $i=0; $n=$dec.Length; $patched=$false; $inBcObj=$false; $bcPatched=$false
     while($i -lt $n){
@@ -336,9 +347,11 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
         $st=$i+$hdrLen; $en=$st+($charLen*2)
         if($charLen -gt 0 -and $en -le $n){
           $s=[System.Text.Encoding]::Unicode.GetString($dec,$st,$charLen*2); $ns=$s; $stTrim=$s.Trim()
-          if($stTrim -match '^(?:条形码|Bar Code)\\s*\\d*$'){ $inBcObj=$true }
-          elseif($stTrim -match '^(?:文本|Text|方框|Box|线条|Line|图片|Picture|背景|Background|层|Layer|格式|Format)\\s*\\d*$'){ $inBcObj=$false }
-          elseif($barcode -and $inBcObj -and ($stTrim -match '^\\d{8,18}$')){ $ns=$barcode; $bcPatched=$true }
+          if($allowBinaryBc){
+            if($stTrim -match '^(?:条形码|Bar Code)\\s*\\d*$'){ $inBcObj=$true }
+            elseif($stTrim -match '^(?:文本|Text|方框|Box|线条|Line|图片|Picture|背景|Background|层|Layer|格式|Format)\\s*\\d*$'){ $inBcObj=$false }
+            elseif($inBcObj -and ($stTrim -match '^\\d{8,18}$')){ $ns=$barcode; $bcPatched=$true }
+          }
           if($sizeText){
             if($ns -match '\\b\\d{3}/\\d{2,3}[A-Za-z]\\b'){ $ns=[regex]::Replace($ns,'\\b\\d{3}/\\d{2,3}[A-Za-z](?:\\s*(?:\\([^)]*\\)|（[^）]*）))?',{ param($m) $sizeText }) }
             elseif($ns -match '^(?:号型|尺码|规格)[:：]'){ $ns=[regex]::Replace($ns,'^((?:号型|尺码|规格)[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$sizeText }) }
@@ -513,7 +526,7 @@ while (!$stopping) {
     $origin = defined $req->{headers}{origin} ? $req->{headers}{origin} : '';
     if ($req->{method} eq 'OPTIONS') { if (!allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 204, 'No Content', $origin, undef); return; }
     if ($req->{method} eq 'GET' && $req->{path} eq '/health') { if (length($origin) && !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, service => 'naijue-print-helper', version => 9, canSelfUpdate => JSON::PP::true, paperSize => '241x140mm', platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
-    if ($req->{method} eq 'POST' && $req->{path} eq '/self-update') { if (($req->{headers}{'x-naijue-print'} || '') ne '1' || !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } my $p = decode_json($req->{body}); my $pl = decode_base64($p->{scriptBase64} || ''); die 'Invalid script size' if length($pl) < 256 || length($pl) > 524288; die 'SHA256 mismatch' if lc($p->{sha256} || '') ne sha256_hex($pl); die 'Invalid script marker' if index($pl, 'naijue-print-helper') < 0; if (open(my $afh, '>', "$BASE/allowed-origins.txt")) { print $afh "$_\\n" for sort keys %ALLOWED_ORIGINS; close $afh; } my $tmp = "$BASE/server.pl.tmp.$$"; open(my $sfh, '>', $tmp) or die "Write failed: $!"; binmode($sfh); print $sfh $pl; close($sfh) or die "Close failed: $!"; rename($tmp, "$BASE/server.pl") or die "Rename failed: $!"; if (defined $p->{jxaBase64} && length($p->{jxaBase64})) { my $jxa = decode_base64($p->{jxaBase64}); die 'JXA SHA256 mismatch' if lc($p->{jxaSha256} || '') ne sha256_hex($jxa); my $jtmp = "$BASE/render_pdf.js.tmp.$$"; open(my $jfh, '>', $jtmp) or die "Write jxa failed: $!"; binmode($jfh); print $jfh $jxa; close($jfh) or die "Close jxa failed: $!"; rename($jtmp, $JXA) or die "Rename jxa failed: $!"; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, restarting => JSON::PP::true }); close $client; close $server; exec('/usr/bin/perl', "$BASE/server.pl") or exit 1; }
+    if ($req->{method} eq 'POST' && $req->{path} eq '/self-update') { if (($req->{headers}{'x-naijue-print'} || '') ne '1' || !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } my $p = decode_json($req->{body}); my $pl = decode_base64($p->{scriptBase64} || ''); die 'Invalid script size' if length($pl) < 256 || length($pl) > 524288; die 'SHA256 mismatch' if lc($p->{sha256} || '') ne sha256_hex($pl); die 'Invalid script marker' if index($pl, 'naijue-print-helper') < 0; my $jxa; if (defined $p->{jxaBase64} && length($p->{jxaBase64})) { $jxa = decode_base64($p->{jxaBase64}); die 'JXA SHA256 mismatch' if lc($p->{jxaSha256} || '') ne sha256_hex($jxa); } my $tmp = "$BASE/server.pl.tmp.$$"; my $jtmp = "$BASE/render_pdf.js.tmp.$$"; eval { open(my $sfh, '>', $tmp) or die "Write failed: $!"; binmode($sfh); print $sfh $pl; close($sfh) or die "Close failed: $!"; if (defined $jxa) { open(my $jfh, '>', $jtmp) or die "Write jxa failed: $!"; binmode($jfh); print $jfh $jxa; close($jfh) or die "Close jxa failed: $!"; } if (open(my $afh, '>', "$BASE/allowed-origins.txt")) { print $afh "$_\\n" for sort keys %ALLOWED_ORIGINS; close $afh; } if (defined $jxa) { rename($jtmp, $JXA) or die "Rename jxa failed: $!"; } rename($tmp, "$BASE/server.pl") or die "Rename failed: $!"; }; if ($@) { unlink $tmp, $jtmp; die $@; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, restarting => JSON::PP::true }); close $client; close $server; exec('/usr/bin/perl', "$BASE/server.pl") or exit 1; }
     if ($req->{method} eq 'POST' && $req->{path} eq '/shutdown') { if (($req->{headers}{'x-naijue-print'} || '') ne '1' || (length($origin) && !allowed_origin($origin))) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true }); $stopping = 1; return; }
     if ($req->{method} eq 'POST' && $req->{path} eq '/print') {
       if (($req->{headers}{'x-naijue-print'} || '') ne '1' || !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; }
