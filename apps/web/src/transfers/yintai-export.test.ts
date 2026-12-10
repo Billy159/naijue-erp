@@ -165,3 +165,14 @@ test('createTransferYintaiWorkbook rejects VOID transfer details', async () => {
   const scope = new ReadScope({ accountId: '00000000-0000-4000-8000-000000000081', sessionRevision: '1', permissionRevision: '1' }, 'route-1', null, () => {});
   await assert.rejects(() => createTransferYintaiWorkbook([voided], scope, {}, scope.signal), /已作废单据不支持导出银泰模版/);
 });
+
+test('buildTransferYintaiRows does not fall back to disabled snapshot barcode when SKU barcodes were read', () => {
+  const t1 = sampleTransfer(tr1Id, 'AL-2026-12-0132', [
+    { id: entityId('transferLine', '00000000-0000-4000-8000-000000000201'), transferId: tr1Id, lineNo: 1, isCurrent: true, skuId: skuYL, quantity: '2', snapshot: { productCode: 'Y26801', productName: '轻薄立领羽绒服', colorName: '黑色', fitName: '常规', sizeName: 'L', barcode: 'DISABLED-OLD-CODE' } },
+  ]);
+  const meta = new Map<string, YintaiProductMetadata>([
+    [prodY, { code: 'Y26801', name: '轻薄立领羽绒服', systemCode: 'NJ-Y26801', categoryLabel: '羽绒服', retailPrice: '1280.00', barcodes: new Map(), seenSkus: new Set([skuYL]) }],
+  ]);
+  const rows = buildTransferYintaiRows([t1], meta);
+  assert.equal(rows[1]![0], '');
+});
