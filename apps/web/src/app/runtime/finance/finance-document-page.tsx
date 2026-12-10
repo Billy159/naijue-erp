@@ -99,10 +99,11 @@ function copyEditorAsNew(source: EditorState, refs: FinanceReferencesResult | nu
       return { key: nextKey(), categoryId: l.categoryId, amount: '', purpose: l.purpose };
     })
     : [];
+  const isLegacyCreditCopy = source.docKind === 'EXPENSE' && (source.unpaidCredit || source.isPartialCredit);
   const rawSettlements: SettlementDraft[] = source.docKind === 'ACCOUNT_TRANSFER'
     ? []
-    : (source.unpaidCredit || source.settlements.length === 0)
-      ? (warnings.push('原单无付款账户'), [{ key: nextKey(), paymentAccountId: '', paymentMethodId: null, amount: '', clearedDisabledRef: true }])
+    : (isLegacyCreditCopy || source.unpaidCredit || source.settlements.length === 0)
+      ? (warnings.push(isLegacyCreditCopy ? '原单为历史挂账费用（新单仅支持全额现付）' : '原单无付款账户'), [{ key: nextKey(), paymentAccountId: '', paymentMethodId: null, amount: '', clearedDisabledRef: true }])
       : source.settlements.map(s => {
         if (s.paymentAccountId && !hasAcc(s.paymentAccountId)) { warnings.push('资金账户已停用'); return { key: nextKey(), paymentAccountId: '', paymentMethodId: null, amount: '', clearedDisabledRef: true }; }
         return { key: nextKey(), paymentAccountId: s.paymentAccountId, paymentMethodId: null, amount: '' };
@@ -116,7 +117,7 @@ function copyEditorAsNew(source: EditorState, refs: FinanceReferencesResult | nu
   const uniqWarnings = [...new Set(warnings)];
   return {
     id: null, version: null, status: null, mode: 'CREATE', copiedFromNumber: source.number,
-    copyWarning: uniqWarnings.length > 0 ? `原单含不可用项（${uniqWarnings.join('、')}），已自动清空，请重新选择` : null,
+    copyWarning: uniqWarnings.length > 0 ? `复制提示：${uniqWarnings.join('；')}，相关项已清空，请核对并重新选择` : null,
     copySeq: source.copySeq + 1,
     number: null, sourceNumber: null, creatorName: null, docKind: source.docKind,
     // Finance v6 folds retired WAREHOUSE expenses into 总部公共 (HQ); new/copied vouchers intentionally use HQ/HALL only.
