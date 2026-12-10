@@ -123,3 +123,30 @@ test('createTransferYintaiWorkbook fetches deduplicated product metadata and del
     ['6942610801351', 'Y26801', '轻薄立领羽绒服', 'NJ-Y26801', '羽绒服', '1280.00', '黑色', 'L', '3', ''],
   ]);
 });
+
+test('buildTransferYintaiRows keeps barcode-less SKUs with different fits separate', () => {
+  const skuFitA = entityId('sku', '00000000-0000-4000-8000-000000000003');
+  const skuFitB = entityId('sku', '00000000-0000-4000-8000-000000000004');
+  const base = sampleTransfer(tr1Id, 'AL-2026-12-0139', [
+    { id: entityId('transferLine', '00000000-0000-4000-8000-000000000211'), transferId: tr1Id, lineNo: 1, isCurrent: true, skuId: skuFitA, quantity: '2', snapshot: { productCode: 'C26112', productName: '免烫商务长袖衬衫', colorName: '白色', fitName: 'A版', sizeName: '40', barcode: null } },
+    { id: entityId('transferLine', '00000000-0000-4000-8000-000000000212'), transferId: tr1Id, lineNo: 2, isCurrent: true, skuId: skuFitB, quantity: '3', snapshot: { productCode: 'C26112', productName: '免烫商务长袖衬衫', colorName: '白色', fitName: 'B版', sizeName: '40', barcode: null } },
+  ]);
+  const detail: TransferDetailDto = {
+    ...base,
+    catalog: {
+      ...base.catalog,
+      skus: [
+        { skuId: skuFitA, productId: prodC, productCode: 'C26112', productName: '免烫商务长袖衬衫', colorId: entityId('color', '00000000-0000-4000-8000-000000000022'), colorName: '白色', fitId: entityId('fit', '00000000-0000-4000-8000-000000000031'), fitName: 'A版', sizeId: entityId('size', '00000000-0000-4000-8000-000000000042'), sizeGroupId: entityId('sizeGroup', '00000000-0000-4000-8000-000000000052') },
+        { skuId: skuFitB, productId: prodC, productCode: 'C26112', productName: '免烫商务长袖衬衫', colorId: entityId('color', '00000000-0000-4000-8000-000000000022'), colorName: '白色', fitId: entityId('fit', '00000000-0000-4000-8000-000000000032'), fitName: 'B版', sizeId: entityId('size', '00000000-0000-4000-8000-000000000042'), sizeGroupId: entityId('sizeGroup', '00000000-0000-4000-8000-000000000052') },
+      ],
+    },
+  };
+  const meta = new Map<string, YintaiProductMetadata>([
+    [prodC, { code: 'C26112', name: '免烫商务长袖衬衫', systemCode: 'NJ-C26112', categoryLabel: '长袖衬衫', retailPrice: '529.00', barcodes: new Map() }],
+  ]);
+  const rows = buildTransferYintaiRows([detail], meta);
+  assert.deepEqual(rows.slice(1), [
+    ['', 'C26112', '免烫商务长袖衬衫', 'NJ-C26112', '长袖衬衫', '529.00', '白色', '40', '2', ''],
+    ['', 'C26112', '免烫商务长袖衬衫', 'NJ-C26112', '长袖衬衫', '529.00', '白色', '40', '3', ''],
+  ]);
+});

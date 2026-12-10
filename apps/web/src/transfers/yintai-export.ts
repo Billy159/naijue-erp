@@ -14,7 +14,7 @@ export function buildTransferYintaiRows(details: readonly TransferDetailDto[], m
       const qty = BigInt(line.quantity); if (qty === 0n) continue;
       const sku = skuById.get(line.skuId), productId = sku?.productId ?? null, meta = productId ? metaByProduct.get(productId) : undefined;
       const barcode = (meta?.barcodes.get(line.skuId) ?? '') || (line.snapshot.barcode ?? ''), code = sku?.productCode ?? meta?.code ?? line.snapshot.productCode ?? '', name = sku?.productName ?? meta?.name ?? line.snapshot.productName ?? '', color = sku?.colorName ?? line.snapshot.colorName ?? '', size = (sku ? sizeMap.get(`${sku.sizeGroupId}\0${sku.sizeId}`) : undefined) ?? line.snapshot.sizeName ?? '';
-      const key = barcode !== '' ? (sku ? `sku:${line.skuId}` : `barcode:${barcode}\0${code}\0${color}\0${size}`) : `empty:${productId ?? code}\0${sku?.colorId ?? color}\0${sku?.sizeId ?? size}`;
+      const key = sku ? `sku:${line.skuId}` : (barcode !== '' ? `barcode:${barcode}\0${code}\0${color}\0${size}` : `empty:${code}\0${color}\0${line.snapshot.fitName ?? ''}\0${size}`);
       const existing = buckets.get(key);
       if (existing) existing.sum += qty; else buckets.set(key, { barcode, code, name, systemCode: meta?.systemCode ?? '', categoryLabel: meta?.categoryLabel ?? '', retailPrice: meta?.retailPrice ?? '', color, size, sum: qty });
     }
