@@ -12,6 +12,7 @@ export interface LocalPrintBridgeStatus {
   readonly canSelfUpdate?: boolean;
   readonly printers: readonly LocalPrinterInfo[];
 }
+// v11 为首个支持 /self-update 的 Windows 基线版本：v10 需手动升级一次至 v11，此后 v12+ 由网页一键在线自升级
 export function isLocalPrintHelperOutdated(bridge: LocalPrintBridgeStatus): boolean {
   return bridge.connected && bridge.platform === 'win32' && (bridge.version ?? 0) < CURRENT_WIN_HELPER_VERSION;
 }
