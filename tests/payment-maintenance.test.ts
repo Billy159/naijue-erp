@@ -43,14 +43,19 @@ test("payment save: account multi-hall set, sparse root/relation audit and origi
   assert.deepEqual(f.audit[1]!.beforeValues!.payment_halls, [id(2), id(3)].map(hall_id => ({ payment_account_id: saved.targetId, hall_id })));
   assert.deepEqual(f.audit[1]!.afterValues.payment_halls, [id(3), id(4)].map(hall_id => ({ payment_account_id: saved.targetId, hall_id })));
 });
-test("payment save: immutable method, stale version, key conflict and duplicate associations preserve root", async () => {
+test("payment save: method change updates root and audit; stale version, key conflict and duplicate associations preserve root", async () => {
   const f = fixture(), c = account(), saved = await f.service.execute(actor, "PAYMENT_ACCOUNT", c), before = structuredClone(f.rows);
   const edit = { action: "EDIT", requestKey: "edit", id: saved.targetId, expectedVersion: 1, values: c.values };
-  await assert.rejects(f.service.execute(actor, "PAYMENT_ACCOUNT", { ...edit, values: { ...c.values, paymentMethodId: id(9) } }), { code: "IMMUTABLE_PAYMENT_METHOD" });
   await assert.rejects(f.service.execute(actor, "PAYMENT_ACCOUNT", { ...edit, expectedVersion: 2 }), { code: "VERSION_CONFLICT" });
   await assert.rejects(f.service.execute(actor, "PAYMENT_ACCOUNT", { ...c, values: { ...c.values, name: "CHANGED" } }), { code: "IDEMPOTENCY_CONFLICT" });
   await assert.rejects(f.service.execute(actor, "PAYMENT_ACCOUNT", { ...c, values: { ...c.values, hallIds: [id(2), id(2)] } }), { code: "INVALID_PAYMENT_COMMAND" });
   await assert.rejects(f.service.execute(actor, "PAYMENT_ACCOUNT", edit), { code: "NO_PAYMENT_CHANGE" }); assert.deepEqual(f.rows, before);
+  const moved = await f.service.execute(actor, "PAYMENT_ACCOUNT", { ...edit, requestKey: "edit-method", values: { ...c.values, paymentMethodId: id(9) } });
+  assert.equal(moved.version, 2);
+  assert.equal((f.rows.get(saved.targetId)! as Extract<PaymentRecord, { kind: "PAYMENT_ACCOUNT" }>).paymentMethodId, id(9));
+  assert.deepEqual(Object.keys(f.audit[1]!.afterValues).sort(), ["payment_method_id", "version"]);
+  assert.equal(f.audit[1]!.beforeValues!.payment_method_id, id(1));
+  assert.equal(f.audit[1]!.afterValues.payment_method_id, id(9));
 });
 test("payment save: method/account lifecycle, empty explicit halls, current denial and receipt rollback", async () => {
   const f = fixture(), c = account(), saved = await f.service.execute(actor, "PAYMENT_ACCOUNT", { ...c, values: { ...c.values, hallIds: [] } });

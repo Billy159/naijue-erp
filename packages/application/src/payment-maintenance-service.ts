@@ -36,8 +36,6 @@ export function createPaymentMaintenanceService(dependencies: PaymentMaintenance
           const base = { id, name: command.values.name, enabled: command.values.enabled, version: (previous?.version ?? 0) + 1 };
           if (kind === "PAYMENT_ACCOUNT") {
             const values = command.values as PaymentAccountValues;
-            requireDomain(previous === undefined || previous.kind === "PAYMENT_ACCOUNT" && previous.paymentMethodId === values.paymentMethodId,
-              "IMMUTABLE_PAYMENT_METHOD", "Account method is immutable; create another account instead");
             next = { ...base, kind, paymentMethodId: values.paymentMethodId, hallIds: values.hallIds };
           } else next = { ...base, kind };
         } else {

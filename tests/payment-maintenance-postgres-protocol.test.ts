@@ -5,7 +5,7 @@ import { PostgresMaintenanceCommandUnitOfWork } from "../adapters/postgres/src/m
 import { PostgresPaymentMaintenanceUnitOfWork } from "../adapters/postgres/src/payment-maintenance-store.ts";
 import { createPaymentMaintenanceService } from "../packages/application/src/payment-maintenance-service.ts";
 import { actor, sid } from "./support/synthetic-fixtures.ts";
-const id = (n: number) => sid("paymentAccount", n), target = id(10), methodId = id(1), oldHall = id(2), retainedHall = id(3), newHall = id(4);
+const id = (n: number) => sid("paymentAccount", n), target = id(10), methodId = id(1), nextMethodId = id(9), oldHall = id(2), retainedHall = id(3), newHall = id(4);
 function setup(options: { methodEnabled?: boolean; newHallEnabled?: boolean; methodReferenced?: boolean; receiptFault?: boolean; commitFault?: boolean; role?: string; retainedSource?: boolean } = {}) {
   const calls: { sql: string; values: unknown[] }[] = [], releases: unknown[] = []; let sequence = 500;
   const driver = new PostgresMaintenanceCommandUnitOfWork({ async connect() { return {
@@ -15,8 +15,12 @@ function setup(options: { methodEnabled?: boolean; newHallEnabled?: boolean; met
       if (sql.includes("maintenance:hall")) return { rows: [{ id: actor.hallId, enabled: true }], rowCount: 1 };
       if (sql.startsWith("SELECT id,name,enabled,version")) return { rows: [{ id: target, name: "SOURCE ACCOUNT", enabled: true, version: 7, payment_method_id: methodId }], rowCount: 1 };
       if (sql.startsWith("SELECT hall_id")) return { rows: [{ hall_id: oldHall }, { hall_id: retainedHall }], rowCount: 2 };
-      if (sql.startsWith("SELECT id,enabled FROM naijue_erp.payment_method")) return { rows: [{ id: methodId, enabled: options.methodEnabled ?? true }], rowCount: 1 };
-      if (sql.startsWith("SELECT id,enabled FROM naijue_erp.hall")) return { rows: [{ id: retainedHall, enabled: false }, { id: newHall, enabled: options.newHallEnabled ?? true }], rowCount: 2 };
+      if (sql.startsWith("SELECT id,enabled FROM naijue_erp.payment_method")) return { rows: [{ id: values[0], enabled: options.methodEnabled ?? true }], rowCount: 1 };
+      if (sql.startsWith("SELECT id,enabled FROM naijue_erp.hall")) {
+        const requested = new Set(values[0] as string[]);
+        const all = [{ id: oldHall, enabled: true }, { id: retainedHall, enabled: false }, { id: newHall, enabled: options.newHallEnabled ?? true }].filter(r => requested.has(r.id));
+        return { rows: all, rowCount: all.length };
+      }
       if (sql.startsWith("SELECT EXISTS")) return { rows: [{ referenced: options.methodReferenced ?? false }], rowCount: 1 };
       if (sql.startsWith("DELETE FROM naijue_erp.payment_account_hall") && options.retainedSource) throw Object.assign(Error("RETAINED SOURCE"), { code: "23503" });
       if (sql.includes("maintenance:audit")) return { rows: [], rowCount: 1 };
@@ -31,7 +35,7 @@ const edit = { action: "EDIT", requestKey: "edit-account", id: target, expectedV
 test("payment PG protocol: locked root CAS, minimal link delta, real audit and strict receipt share original client", async () => {
   const f = setup(), result = await f.service.execute(actor, "PAYMENT_ACCOUNT", edit);
   assert.equal(result.version, 8); assert.equal(f.calls[0]!.sql, "BEGIN ISOLATION LEVEL READ COMMITTED"); assert.equal(f.calls.at(-1)!.sql, "COMMIT"); assert.deepEqual(f.releases, [undefined]);
-  const update = f.calls.find(c => c.sql.startsWith("UPDATE naijue_erp.payment_account"))!; assert.match(update.sql, /version=\$5 AND payment_method_id=\$6::uuid/); assert.deepEqual(update.values, [target, "SOURCE ACCOUNT", true, 8, 7, methodId]);
+  const update = f.calls.find(c => c.sql.startsWith("UPDATE naijue_erp.payment_account"))!; assert.match(update.sql, /payment_method_id=\$6::uuid WHERE id=\$1::uuid AND version=\$5/); assert.deepEqual(update.values, [target, "SOURCE ACCOUNT", true, 8, 7, methodId]);
   assert.deepEqual(f.calls.find(c => c.sql.startsWith("DELETE FROM"))!.values, [target, [oldHall]]); assert.deepEqual(f.calls.find(c => c.sql.startsWith("INSERT INTO naijue_erp.payment_account_hall"))!.values, [target, [newHall]]);
   const audit = f.calls.find(c => c.sql.includes("maintenance:audit"))!; assert.ok(f.calls.indexOf(audit) < f.calls.indexOf(update)); assert.deepEqual(Object.keys(JSON.parse(audit.values[8] as string) as object).sort(), ["payment_halls", "version"]);
   assert.ok(f.calls.findIndex(c => c.sql.includes("maintenance:complete")) > f.calls.findIndex(c => c.sql.startsWith("DELETE FROM")));
@@ -47,4 +51,15 @@ test("payment PG protocol: method disabling rejects live account; uncertain COMM
   const f = setup({ methodReferenced: true }); await assert.rejects(f.service.execute(actor, "PAYMENT_METHOD", { action: "DISABLE", requestKey: "disable-method", id: target, expectedVersion: 7 }), { code: "PAYMENT_METHOD_IN_USE" });
   assert.ok(!f.calls.some(c => c.sql.startsWith("UPDATE naijue_erp.payment_method"))); assert.equal(f.calls.at(-1)!.sql, "ROLLBACK");
   const g = setup({ commitFault: true }); await assert.rejects(g.service.execute(actor, "PAYMENT_ACCOUNT", edit), /UNKNOWN COMMIT/); assert.equal(g.calls.at(-1)!.sql, "COMMIT"); assert.ok(!g.calls.some(c => c.sql === "ROLLBACK")); assert.ok(g.releases[0] instanceof Error);
+});
+test("payment PG protocol: account paymentMethodId update writes new method and rejects disabled target method even when disabling account", async () => {
+  const f = setup(), changed = await f.service.execute(actor, "PAYMENT_ACCOUNT", { ...edit, requestKey: "edit-method", values: { ...edit.values, paymentMethodId: nextMethodId, hallIds: [oldHall, retainedHall] } });
+  assert.equal(changed.version, 8);
+  const update = f.calls.find(c => c.sql.startsWith("UPDATE naijue_erp.payment_account"))!;
+  assert.deepEqual(update.values, [target, "SOURCE ACCOUNT", true, 8, 7, nextMethodId]);
+  const audit = f.calls.find(c => c.sql.includes("maintenance:audit"))!;
+  assert.deepEqual(Object.keys(JSON.parse(audit.values[8] as string) as object).sort(), ["payment_method_id", "version"]);
+  const g = setup({ methodEnabled: false });
+  await assert.rejects(g.service.execute(actor, "PAYMENT_ACCOUNT", { ...edit, requestKey: "edit-disabled-method", values: { ...edit.values, enabled: false, paymentMethodId: nextMethodId, hallIds: [oldHall, retainedHall] } }), { code: "PAYMENT_REFERENCE_UNAVAILABLE" });
+  assert.equal(g.calls.at(-1)!.sql, "ROLLBACK");
 });

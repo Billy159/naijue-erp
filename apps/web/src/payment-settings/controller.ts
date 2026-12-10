@@ -183,7 +183,7 @@ export type PaymentSettingsWorkspace = ReturnType<typeof createPaymentSettingsWo
 
 export function paymentRejectionMessage(code: string): string {
   return ({ VERSION_CONFLICT: '资料已被他人修改。输入已保留，请关闭并重新读取最新资料后再准备，不能强制覆盖。',
-    IMMUTABLE_PAYMENT_METHOD: '资金账户不能更换所属收款方式，请新建账户。', PAYMENT_METHOD_IN_USE: '仍有正常使用的资金账户引用此收款方式，不能停用。',
+    PAYMENT_METHOD_IN_USE: '仍有正常使用的资金账户引用此收款方式，不能停用。',
     PAYMENT_REFERENCE_UNAVAILABLE: '所选收款方式或新增营业厅已不可用，请重新选择。', PAYMENT_RELATION_IN_USE: '该营业厅关联被来源记录引用，不能移除。',
     NO_PAYMENT_CHANGE: '资料没有变化，无需提交。', INVALID_PAYMENT_STATE: '使用状态已改变，请重新读取。', VERSION_STORAGE_OVERFLOW: '资料版本已达技术上限，不能变更。',
     IDEMPOTENCY_CONFLICT: '操作身份已被其他内容使用，请核实后重新准备。' } as Readonly<Record<string, string>>)[code] ?? '请求已被拒绝，填写内容已保留。请检查后再提交。';
