@@ -689,7 +689,8 @@ export class SalesProposalSession {
     const picker = this.#state.picker, target = this.#entryTarget, draft = this.#state.draft, entry = target ? this.#entry(target.direction, target.key) : null;
     if (this.#state.disposed || this.#state.lineEdit || picker?.kind !== 'sku' || picker.phase !== 'ready' || !target || !entry?.product || picker.product?.id !== entry.product.id) return fail;
     if (!entry.color || !entry.fit) { this.#publish({ notice: '请先选择颜色和版型，再选择尺码。' }); return fail; }
-    if (draft.lines.length + uniqueIds.length > 200) { this.#publish({ notice: '单据明细最多 200 行，请减少所选尺码数量。' }); return fail; }
+    const otherPending = Object.values(this.#state.entries).flat().filter(item => item.key !== entry.key && (item.product || item.query.trim())).length;
+    if (draft.lines.length + otherPending + uniqueIds.length > 200) { this.#publish({ notice: '单据明细最多 200 行，请减少所选尺码数量。' }); return fail; }
     if (!/^-?[1-9]\d{0,18}$/.test(entry.quantity) || (draft.businessType !== 'SALE' && entry.quantity.startsWith('-') !== (target.direction === 'IN'))) { this.#publish({ notice: '请先填写有效的非零数量，再批量选择尺码。' }); return fail; }
     try { quantity(entry.quantity); } catch { this.#publish({ notice: '数量超出可用范围，输入已保留。' }); return fail; }
     const rows = picker.specSkus ?? picker.result!.items as readonly CurrentFormSku[], resolved: { readonly identity: Pick<Extract<SalesProposalLine, { sku: CurrentFormSku }>, 'sku'> | Pick<Extract<SalesProposalLine, { sku: null }>, 'sku' | 'specification'>; readonly sku: CurrentFormSku | null; readonly size: SalesSpecChoice; readonly sizeGroup: SalesSpecChoice | null }[] = [];
@@ -701,7 +702,7 @@ export class SalesProposalSession {
       resolved.push({ identity, sku, size: sizeChoice, sizeGroup });
     }
     this.closePicker();
-    if (Object.values(this.#state.entries).flat().some(item => item.key !== entry.key && (item.product || item.query.trim()) && (item.order ?? Number.MAX_SAFE_INTEGER) < (entry.order ?? Number.MAX_SAFE_INTEGER))) {
+    if (otherPending > 0) {
       const expanded = resolved.map((item, idx) => ({ ...entry, key: idx === 0 ? entry.key : `entry-${target.direction}-${++this.#nextEntry}`, sku: item.sku, size: item.size, sizeGroup: item.sizeGroup, skuPage: picker.page }));
       const nextList = this.#state.entries[target.direction].flatMap(row => row.key === entry.key ? expanded : [row]);
       if (!nextList.some(row => !row.product && !row.query.trim())) nextList.push(emptyEntry(target.direction, `entry-${target.direction}-${++this.#nextEntry}`));
