@@ -159,7 +159,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       finally { if (!cancelled) setPreviewLoading(false); }
     })();
     return () => { cancelled = true; ctrl.abort(); };
-  }, [api, selectedItem?.skuId, selectedItem?.template.sha256, selectedItem?.offlineModel, selectedItem?.offlineSpec, selectedItem?.mainBarcode, selectedItem?.colorName, selectedItem?.fitName, selectedItem?.sizeName, bridgeReady, printerName]);
+  }, [api, selectedItem?.skuId, selectedItem?.template.sha256, selectedItem?.offlineModel, selectedItem?.offlineSpec, selectedItem?.mainBarcode, selectedItem?.colorName, selectedItem?.fitName, selectedItem?.sizeName, bridgeReady, bridge.version, printerName]);
 
   useEffect(() => {
     if (!editSession || editSession.changed) return;
@@ -176,8 +176,8 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
   const handleOpenPrinterPreferences = async () => {
     if (!printerName || openingPrefs) return;
     setErrorMsg(null); setSuccessMsg(null);
-    if ((bridge.version ?? 0) < 11) {
-      setErrorMsg(`当前本机小助手为 v${bridge.version ?? 0}，请先点击右侧「下载 Windows 小助手」升级到 v11（修复 64 位系统打开打印深度/首选项与自动条码替换）`);
+    if ((bridge.version ?? 0) < 12) {
+      setErrorMsg(`当前本机小助手为 v${bridge.version ?? 0}，请先点击右侧「${bridge.canSelfUpdate ? '一键升级小助手' : '下载 Windows 小助手'}」升级到 v12（修复 64 位 Windows 打开打印深度/首选项）`);
       return;
     }
     setOpeningPrefs(true);
