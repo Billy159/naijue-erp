@@ -54,6 +54,12 @@ function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesRefere
       requireDomain(h.salespersonId === null ? facts.salesperson === null
         : facts.salesperson?.id === h.salespersonId && (facts.salesperson.employmentStatus === "在职" || unchangedApprovedSalesperson),
       "SALES_REFERENCE_UNAVAILABLE", "Optional native staff must remain in employment; no invented role or staff-hall restriction");
+      const unchangedApprovedSettlements = priorApproved !== undefined && proposed.settlements.length === priorApproved.settlements.length
+        && proposed.settlements.every((row, index) => sameSalesSettlementFacts(priorApproved.settlements[index]!, row));
+      if (facts.actorRole === "SALESPERSON" && !retainedHall && !unchangedApprovedSettlements && proposed.header.netDue !== 0n) {
+        requireDomain(proposed.settlements.length > 0 && proposed.settlements.every(row => row.amount > 0n),
+          "INVALID_SETTLEMENT", "Salespeople must provide nonzero settlement and cannot leave a nonzero sales document unpaid");
+      }
       for (const settlement of proposed.settlements) {
         const account = accounts.get(settlement.paymentAccountId);
         const unchangedApprovedAccount = priorApproved !== undefined && priorApproved.settlements.some(old => old.paymentAccountId === settlement.paymentAccountId);

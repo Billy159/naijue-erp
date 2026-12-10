@@ -17,14 +17,10 @@ export function isRetiredSalesExchange(document: SalesDocument | undefined): boo
   return document?.header.businessType === "EXCHANGE"
     || (document?.header.businessType === "RETURN" && document.lines.some(line => line.isCurrent && line.quantity > 0n));
 }
-export function assertActiveSalesWrite(businessType: SalesDraft["header"]["businessType"], lines: readonly { readonly quantity: bigint | string }[], previous?: SalesDocument, historicalSigned = false): void {
+export function assertActiveSalesWrite(businessType: SalesDraft["header"]["businessType"], lines: readonly { readonly quantity: bigint | string }[], previous?: SalesDocument, _historicalSigned = false): void {
   requireDomain(!isRetiredSalesExchange(previous) && businessType !== "EXCHANGE"
     && (businessType !== "RETURN" || lines.every(line => (typeof line.quantity === "string" ? quantity(line.quantity) : line.quantity) < 0n)),
     "INVALID_BUSINESS_TYPE", "Current returns require negative quantities; legacy exchanges are read-only");
-  if (businessType === "SALE" && !historicalSigned && !(previous?.header.businessType === "SALE" && previous.lines.some(row => row.isCurrent && row.quantity < 0n))) {
-    requireDomain(lines.every(row => (typeof row.quantity === "string" ? quantity(row.quantity) : row.quantity) > 0n),
-      "INVALID_SALES_QUANTITY", "销售数量必须为正。换货请先开退货单，再另开销售单。");
-  }
 }
 export interface NativeSalesCreateProposal {
   readonly businessType: "SALE" | "RETURN" | "EXCHANGE"; readonly businessDate: string; readonly note: string | null;

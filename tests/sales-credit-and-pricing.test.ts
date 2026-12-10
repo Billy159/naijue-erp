@@ -27,7 +27,7 @@ test("customer-pricing validates all 7 tiers and nullable nonnegative credit lim
   assert.throws(() => parseCustomerCreditLimit("-1"), { code: "INVALID_PARTY_INPUT" });
 });
 
-test("sales credit limit is a soft warning: approval succeeds across all roles even when projected debt exceeds creditLimit", async () => {
+test("sales credit limit is a soft warning for ADMIN/WAREHOUSE; SALESPERSON cannot leave nonzero sales unpaid", async () => {
   for (const role of ["ADMIN", "WAREHOUSE", "SALESPERSON"] as const) {
     const store = new SyntheticStore();
     store.seedBalance({ warehouseId: ids.warehouse, skuId: ids.sku, quantity: quantity("10"), version: version(1), lastOperationId: null, updatedAt: "2026-10-20T00:00:00Z" });
@@ -67,6 +67,29 @@ test("sales credit limit is a soft warning: approval succeeds across all roles e
       now: () => "2026-10-20T12:00:00Z",
       newId: kind => sid(kind, seq++),
     });
+
+    if (role === "SALESPERSON") {
+      await assert.rejects(
+        service.execute({ action: "SAVE", actor, requestKey: `save-overlimit-${role}`, expectedVersion: null, draft: unpaidDraft }),
+        { code: "INVALID_SETTLEMENT" },
+      );
+      const zeroSettlementDraft = {
+        ...unpaidDraft,
+        settlements: [{ id: sid("settlement", 91), salesId: ids.sales, lineNo: 1, paymentAccountId: ids.payment, paymentMethodId: sid("paymentMethod", 31), direction: "RECEIVE" as const, amount: minorAmount("0") }],
+      };
+      await assert.rejects(
+        service.execute({ action: "SAVE", actor, requestKey: `save-zero-${role}`, expectedVersion: null, draft: zeroSettlementDraft }),
+        { code: "INVALID_SETTLEMENT" },
+      );
+      const paidDraft = {
+        ...unpaidDraft,
+        settlements: [{ id: sid("settlement", 92), salesId: ids.sales, lineNo: 1, paymentAccountId: ids.payment, paymentMethodId: sid("paymentMethod", 31), direction: "RECEIVE" as const, amount: minorAmount("70000") }],
+      };
+      await service.execute({ action: "SAVE", actor, requestKey: `save-paid-${role}`, expectedVersion: null, draft: paidDraft });
+      const approved = await service.execute({ action: "APPROVE", actor, requestKey: `approve-paid-${role}`, expectedVersion: version(1), salesId: ids.sales });
+      assert.equal(approved.status, "APPROVED");
+      continue;
+    }
 
     await service.execute({ action: "SAVE", actor, requestKey: `save-overlimit-${role}`, expectedVersion: null, draft: unpaidDraft });
     const approved = await service.execute({ action: "APPROVE", actor, requestKey: `approve-overlimit-${role}`, expectedVersion: version(1), salesId: ids.sales });

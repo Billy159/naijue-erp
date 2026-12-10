@@ -48,10 +48,10 @@ test("candidate adapter / synthetic: unit-first discount rounding and gross surv
   assert.equal(f.document().lines[0]?.pricingRule, "DISCOUNT");
   assert.equal(f.document().lines[0]?.discountTenths, 50);
 });
-test("candidate adapter / synthetic: SALE positive; RETURN and EXCHANGE share independent signed-row acceptance", () => {
+test("candidate adapter / synthetic: SALE, RETURN and EXCHANGE accept nonzero signed rows and reject zero", () => {
   assert.throws(() => check(draft("RETURN", [line(0, "0", 100)])), { code: "INVALID_SALES_QUANTITY" });
   const negativeSale = { ...draft("RETURN", [line(0, "-1", 100)]), header: { ...draft("RETURN", [line(0, "-1", 100)]).header, businessType: "SALE" as const } };
-  assert.throws(() => check(negativeSale), { code: "INVALID_SALES_QUANTITY" });
+  assert.doesNotThrow(() => check(negativeSale));
   for (const type of ["RETURN", "EXCHANGE"] as const) for (const q of ["-2", "2"]) {
     const value = draft(type, [line(0, q, 100)]);
     assert.doesNotThrow(() => check(value));
@@ -195,13 +195,13 @@ test("candidate adapter / synthetic: retained inactive unknown pricing is proven
   assert.doesNotThrow(() => policy.assertReferencesAndEconomics(document));
 });
 
-test('historical zero-discount signed SALE retains exact lines/refunds only with trusted stored basis',()=>{
+test('historical zero-discount signed SALE retains exact lines/refunds and allows runtime signed SALE edits',()=>{
  const base=draft('RETURN',[line(0,'-2',100)]);const value={...base,header:{...base.header,businessType:'SALE' as const}};
  const previous={...value,header:{...value.header,...fixtureDocumentHeader()}};
  const edited={...value,header:{...value.header,note:'metadata edit'}};
  assert.doesNotThrow(()=>rules().assertDraftChange(previous,edited,undefined,'CUTOFF_HISTORY'));
- assert.throws(()=>rules().assertDraftChange(previous,edited,undefined,'RUNTIME_LEDGER'));
- assert.throws(()=>rules().assertDraftChange(undefined,edited,undefined,'CUTOFF_HISTORY'));
+ assert.doesNotThrow(()=>rules().assertDraftChange(previous,edited,undefined,'RUNTIME_LEDGER'));
+ assert.doesNotThrow(()=>rules().assertDraftChange(undefined,edited,undefined,'CUTOFF_HISTORY'));
  // A draft may now have explicitly edited settlements and remain unbalanced until APPROVE.
  assert.doesNotThrow(()=>rules().assertDraftChange(previous,{...edited,settlements:edited.settlements.map(s=>({...s,direction:'RECEIVE' as const}))},undefined,'CUTOFF_HISTORY'));
  for(const change of [
@@ -210,16 +210,16 @@ test('historical zero-discount signed SALE retains exact lines/refunds only with
  ])assert.throws(()=>rules().assertDraftChange(previous,change,undefined,'CUTOFF_HISTORY'));
 });
 
-test('new mixed SALE is refused by SAVE even when signed amounts balance or a returned line is free', async () => {
+test('new mixed SALE is accepted with zero discount and rejects nonzero whole discount', async () => {
  for (const quantities of [['3','-1'],['1','-3'],['1','-1']]) {
   const base=draft('RETURN',quantities.map((q,i)=>line(i,q,100)));
   const value={...base,header:{...base.header,businessType:'SALE' as const}};
   const f = fixture({rules:rules()});
-  await assert.rejects(f.service.execute(save(value)), {code:'INVALID_SALES_QUANTITY'});
-  assert.equal(f.store.snapshot().headers.size, 0);
+  await f.service.execute(save(value));
+  assert.equal(f.store.snapshot().headers.size, 1);
   assert.throws(()=>check({...value,header:{...value.header,orderDiscount:money(1),netDue:money(value.header.netDue-1n)}}),{code:'MIXED_SALES_ORDER_DISCOUNT'});
  }
  const gift=draft('RETURN',[line(0,'2',100),line(1,'-1',0,{isGift:true})]);
- await assert.rejects(fixture({rules:rules()}).service.execute(save({...gift,header:{...gift.header,businessType:'SALE'}})), {code:'INVALID_SALES_QUANTITY'});
+ await fixture({rules:rules()}).service.execute(save({...gift,header:{...gift.header,businessType:'SALE'}}));
  assert.throws(()=>check({...gift,header:{...gift.header,businessType:'SALE',orderDiscount:money(1),netDue:money(199)}}),{code:'MIXED_SALES_ORDER_DISCOUNT'});
 });

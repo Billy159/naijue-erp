@@ -24,7 +24,6 @@ export function sameSalesLinePricingFacts(left: SalesLineRow, right: SalesLineRo
 
 export function allocateCurrentSalesDiscount(lines: readonly Pick<SalesLineRow, "quantity" | "lineAmount">[], discount: MinorAmount): readonly MinorAmount[] {
   if (lines.some(line => line.quantity < 0n)) {
-    requireDomain(lines.some(line => line.quantity > 0n), "INVALID_SALES_QUANTITY", "A new SALE needs a positive row; negative-only documents use the existing return/exchange types");
     requireDomain(discount === 0n, "MIXED_SALES_ORDER_DISCOUNT", "New mixed sales cannot use a whole-document discount");
     return lines.map(() => minorAmount("0"));
   }
@@ -103,8 +102,7 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
     const products = new Map<EntityId<"product">, ProductSalesPricingFacts>();
     for (const [index, line] of lines.entries()) {
       requireDomain(index === 0 || lines[index - 1]!.lineNo < line.lineNo, "INVALID_ALLOCATION_ORDER", "Current row array must preserve ascending persisted lineNo order");
-      requireDomain(line.quantity !== 0n && (document.header.businessType !== "SALE" || line.quantity > 0n || lines.some(row => row.quantity > 0n) || historicalSigned),
-        "INVALID_SALES_QUANTITY", "SALE needs a positive row; mixed and independent return/exchange rows are nonzero signed quantities");
+      requireDomain(line.quantity !== 0n, "INVALID_SALES_QUANTITY", "Sales quantities must be nonzero signed quantities");
       const sku = facts.sku(line.skuId);
       const unchangedApprovedSku = retained && previous?.lines.some(old => old.isCurrent && old.skuId === line.skuId) === true;
       requireDomain(sku && sku.id === line.skuId && (sku.enabled === true || unchangedApprovedSku) && typeof sku.productId === "string", "SKU_UNAVAILABLE", "An existing enabled SKU and product association are required");

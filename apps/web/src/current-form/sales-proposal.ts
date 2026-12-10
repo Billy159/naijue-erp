@@ -200,7 +200,7 @@ export function salesProposalHasMixedQuantities(lines: readonly { readonly quant
   for (const row of lines) { try { const value = quantity(row.quantity); incoming ||= value < 0n; outgoing ||= value > 0n; } catch { /* Invalid input remains invalid at SAVE. */ } }
   return incoming && outgoing;
 }
-export const mixedSalesDiscountNotice = '销售单只录正数量。换货请先开退货单，再另开销售单。';
+export const mixedSalesDiscountNotice = '含负数数量的单据不能填整单优惠，请清零后重试。';
 /** Display projection only. Missing/invalid input stays unknown, never a saved
  * zero, price authority or an approval decision. Uses the same integer money rules. */
 export function salesProposalMoney(draft: Omit<SalesProposal, 'lines'> & { readonly lines: readonly SalesProposalPricingLine[] }): { readonly grossMinor: string; readonly netDueMinor: string; readonly orderDiscountMinor: string;
@@ -222,8 +222,9 @@ export function salesProposalMoney(draft: Omit<SalesProposal, 'lines'> & { reado
       return BigInt(row.quantity) * price;
     });
     const discount = amount(draft.orderDiscount);
-    if (!draft.historicalSaleOrigin && salesProposalHasMixedQuantities(draft.lines) && discount !== 0n) throw Error();
-    if (draft.businessType === 'SALE' && !draft.historicalSaleOrigin && !draft.lines.some(row => row.quantity.startsWith('-'))) allocateSalesDiscount(amounts.map(value => minorAmount(value.toString())), minorAmount(discount.toString()));
+    const hasNegativeLine = draft.lines.some(row => row.quantity.startsWith('-'));
+    if (!draft.historicalSaleOrigin && hasNegativeLine && discount !== 0n) throw Error();
+    if (draft.businessType === 'SALE' && !draft.historicalSaleOrigin && !hasNegativeLine) allocateSalesDiscount(amounts.map(value => minorAmount(value.toString())), minorAmount(discount.toString()));
     else if (discount !== 0n && draft.businessType !== 'SALE') throw Error();
     const gross = amounts.reduce((sum, value) => sum + value, 0n), net = gross - discount;
     let settled: bigint | null;
@@ -1416,11 +1417,20 @@ export class SalesProposalSession {
   }
   #settlementErrors(allowRetainedMethod: ReadonlySet<string> = new Set()): string[] {
     const settlements = this.#state.draft.settlements;
-    if (!this.#state.draft.settlementFactsMissing && isNonRetailCustomer(this.#state.draft.customer) && (settlements.length === 0 || settlements.every(row => row.amount.trim() === ''))) {
+    const isSalesperson = this.#isOperationalSalesperson();
+    const netDue = this.#computeNetDue(this.#state.draft, this.#state.entries, this.#state.lineEdit);
+    const requiresPayment = isSalesperson && !this.#state.draft.settlementFactsMissing && (netDue === null || netDue !== 0n);
+    if (requiresPayment && (settlements.length === 0 || settlements.every(row => row.amount.trim() === ''))) {
+      return ['请填写收款金额，营业员不允许挂账填 0。'];
+    }
+    if (!isSalesperson && !this.#state.draft.settlementFactsMissing && isNonRetailCustomer(this.#state.draft.customer) && (settlements.length === 0 || settlements.every(row => row.amount.trim() === ''))) {
       return ['请填写收款金额；若本单挂账请填 0。'];
     }
     return settlements.flatMap((row, index) => {
-      if (isExplicitZeroSettlementRow(row)) return [];
+      if (isExplicitZeroSettlementRow(row)) {
+        if (requiresPayment) return [`第 ${index + 1} 笔收款：营业员不允许挂账填 0，请填写实际收退款金额。`];
+        return [];
+      }
       const direction = row.direction === 'REFUND' ? '退款' : row.direction === 'RECEIVE' ? '收款' : '收退款';
       const label = `第 ${index + 1} 笔${direction}`;
       const missingMethod = !row.method && !allowRetainedMethod.has(row.key);
@@ -1478,7 +1488,7 @@ export class SalesProposalSession {
       }
       const businessType = salesBusinessType(salesBusinessMode(draft.businessType));
       if (businessType === 'RETURN' && lines.some(row => !row.quantity.startsWith('-'))) throw Error();
-      if (businessType === 'SALE' && !this.allowsSignedSaleRows && lines.some(row => row.quantity.startsWith('-'))) { this.#publish({ errors: [mixedSalesDiscountNotice], notice: '保存资料未通过校验，原输入已保留，未发送保存。' }); return null; }
+      if (businessType === 'SALE' && !this.#savedSignedSale && lines.some(row => row.quantity.startsWith('-')) && amount(draft.orderDiscount) !== 0n) { this.#publish({ errors: [mixedSalesDiscountNotice], notice: '保存资料未通过校验，原输入已保留，未发送保存。' }); return null; }
       if (!salesProposalMoney({ ...draft, businessType, lines: pricing })) throw Error();
       const proposal = parseNativeSalesSaveProposal({ ...(draft.responsible ? { responsibleStaffId: draft.responsible.id } : draft.responsible === null ? { responsibleStaffId: null } : {}), salesId, businessType, businessDate: draft.businessDate, note: draft.note === '' ? null : draft.note,
         hallId: draft.hall.id, customerId: draft.customer.id, salespersonId: draft.salesperson?.id ?? null, warehouseId: draft.warehouse.id, orderDiscount: yuan(draft.orderDiscount), lines,
@@ -1514,12 +1524,11 @@ export class SalesProposalSession {
         if (price === 0n && !row.isGift && !row.zeroConfirmed) throw Error(); gross.push(q * price);
       } catch { errors.push(`${row.sku?.skuCode ?? row.product.code}：请核对非零带符号整数数量、非负两位单价或有明确参考价的 0～10 折；普通零价须确认。`); }
     }
-    const mixed = salesProposalHasMixedQuantities(draft.lines);
+    const hasNegativeLine = draft.lines.some(row => row.quantity.startsWith('-'));
     if (draft.businessType === 'RETURN' && draft.lines.some(row => !row.quantity.startsWith('-'))) errors.push('退货明细数量必须为负整数。');
-    if (draft.businessType === 'SALE' && !this.allowsSignedSaleRows && draft.lines.some(row => row.quantity.startsWith('-'))) errors.push(mixedSalesDiscountNotice);
     let discount = 0n, settled = 0n;
-    try { discount = amount(draft.orderDiscount); if (this.#savedSignedSale) { if (discount !== amount(this.#savedDiscount!)) throw Error(); } else if (mixed || draft.businessType !== 'SALE') { if (discount !== 0n) throw Error(); } else if (gross.length === draft.lines.length) allocateSalesDiscount(gross.map(value => minorAmount(value.toString())), minorAmount(discount.toString())); }
-    catch { errors.push(mixed && !this.#savedSignedSale ? mixedSalesDiscountNotice : draft.businessType === 'SALE' ? '整单优惠须为非负两位金额，且不超过商品金额。' : '独立退货／换货整单优惠必须为零。'); }
+    try { discount = amount(draft.orderDiscount); if (this.#savedSignedSale) { if (discount !== amount(this.#savedDiscount!)) throw Error(); } else if (hasNegativeLine || draft.businessType !== 'SALE') { if (discount !== 0n) throw Error(); } else if (gross.length === draft.lines.length) allocateSalesDiscount(gross.map(value => minorAmount(value.toString())), minorAmount(discount.toString())); }
+    catch { errors.push(hasNegativeLine && !this.#savedSignedSale ? mixedSalesDiscountNotice : draft.businessType === 'SALE' ? '整单优惠须为非负两位金额，且不超过商品金额。' : '独立退货／换货整单优惠必须为零。'); }
     const settlementErrors = this.#settlementErrors();
     errors.push(...settlementErrors);
     if (!settlementErrors.length) for (const row of draft.settlements) {

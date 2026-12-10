@@ -45,9 +45,8 @@ export function validateSalesDraft(value: unknown, context: SalesDraftValidation
   exact(h.grossAmount); exact(h.orderDiscount, true); exact(h.netDue); if (h.note !== null) text(h.note);
   const lines = array(root.lines, 2000); if (!lines.length) invalid();
   const signedSale = h.businessType === 'SALE' && lines.some(value => !!value && typeof value === 'object' && typeof (value as { quantity?: unknown }).quantity === 'string' && (value as { quantity: string }).quantity.startsWith('-'));
-  const mixedSale = signedSale && lines.some(value => !!value && typeof value === 'object' && typeof (value as { quantity?: unknown }).quantity === 'string' && /^[1-9]\d{0,18}$/.test((value as { quantity: string }).quantity));
-  if (signedSale && !context.existingWire && !context.previous && (!mixedSale || h.orderDiscount !== '0')) invalid();
-  if (signedSale && context.previous && !context.previous.lines.some(line => line.quantity.startsWith('-')) && (!mixedSale || h.orderDiscount !== '0')) invalid();
+  if (signedSale && !context.existingWire && !context.previous && h.orderDiscount !== '0') invalid();
+  if (signedSale && context.previous && !context.previous.lines.some(line => line.quantity.startsWith('-')) && h.orderDiscount !== '0') invalid();
   const lineIds = new Set<string>(); const gross: ReturnType<typeof minorAmount>[] = [];
   let previousLine = 0, unknownEconomics = false;
   for (const value of lines) {
@@ -153,7 +152,7 @@ export function draftFromSalesDetail(detail: SalesDetailDto, requireCompletePric
   const h = detail.document.header;
   if (h.hallId === null && detail.stockBasis !== 'CUTOFF_HISTORY') invalid();
   if (detail.historicalSaleOrigin && (detail.stockBasis !== 'CUTOFF_HISTORY' || h.businessType !== 'SALE' || detail.historicalSaleOrigin.kind !== 'SIGNED_SALE' || detail.historicalSaleOrigin.originalOrderDiscount !== h.orderDiscount)) invalid();
-  if (detail.stockBasis !== 'CUTOFF_HISTORY' && h.businessType === 'SALE' && detail.document.lines.some(line => line.quantity.startsWith('-')) && (!detail.document.lines.some(line => /^[1-9]\d{0,18}$/.test(line.quantity)) || h.orderDiscount !== '0')) invalid();
+  if (detail.stockBasis !== 'CUTOFF_HISTORY' && h.businessType === 'SALE' && detail.document.lines.some(line => line.quantity.startsWith('-')) && h.orderDiscount !== '0') invalid();
   return validateSalesDraft({ header: { id: h.id, number: h.number, businessType: h.businessType, businessDate: h.businessDate, hallId: h.hallId, customerId: h.customerId,
     salespersonId: h.salespersonId, warehouseId: h.warehouseId, grossAmount: h.grossAmount, orderDiscount: h.orderDiscount, netDue: h.netDue, note: h.note },
   lines: detail.document.lines, settlements: detail.document.settlements }, { existingWire: true, ...(detail.historicalSaleOrigin ? { historicalSaleOrigin: detail.historicalSaleOrigin } : {}), ...(requireCompletePricing ? { requireCompletePricing: true } : {}) });

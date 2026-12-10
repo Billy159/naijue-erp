@@ -90,8 +90,8 @@ export function compileSalesForm(base: SalesDraftDto, input: SalesFormInput): Sa
       zeroConfirmed: raw.zeroConfirmed, isGift: raw.isGift, lineAmount: (BigInt(q) * BigInt(price)).toString() };
   });
   const nextSignedSale = base.header.businessType === 'SALE' && lines.some(line => line.quantity.startsWith('-'));
-  if (nextSignedSale && !signedSale) {
-    errors.form = '销售单只录正数量。换货请先开退货单，再另开销售单。';
+  if (nextSignedSale && !signedSale && orderDiscount !== '0') {
+    errors.orderDiscount = '含负数数量的单据不能填整单优惠，请清零后重试。';
   }
   const settlements = retainedSettlements.map((row, index) => {
     const raw = input.settlements[index]!; let value = row.amount;

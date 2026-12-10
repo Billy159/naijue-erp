@@ -147,18 +147,21 @@ test('method→account lookup carries selected native method, settlement raw val
     session.removeSettlement(key);
     assert.equal(session.getSnapshot().draft.settlements.length, 0);
 });
-test('negative/fractional/overflow quantities stay raw and invalid; foreign IDs rejected', async () => {
+test('zero/fractional/overflow quantities stay raw and invalid; negative SALE quantity is allowed; foreign IDs rejected', async () => {
     const { session } = setup();
     await fill(session);
     await session.openPicker('product');
     assert.equal(await session.select(uuid(500)), false);
     session.closePicker();
     session.updateLine(sku.id, { dealPrice: '10' });
-    for (const quantity of ['0', '-1', '1.5', '9223372036854775808']) {
+    for (const quantity of ['0', '1.5', '9223372036854775808']) {
         session.updateLine(sku.id, { quantity });
         assert.equal(session.getSnapshot().draft.lines[0]!.quantity, quantity);
         assert.equal(session.validate(), null);
     }
+    session.updateLine(sku.id, { quantity: '-1' });
+    assert.ok(session.validate());
+    assert.equal(session.getSnapshot().totals?.netDueMinor, '-1000');
     session.removeLine(sku.id);
     assert.equal(session.getSnapshot().draft.lines.length, 0);
 });
@@ -238,8 +241,8 @@ test('same SKU rows have independent keys, signs and prices; ambiguous SKU edits
     assert.equal(session.removeLine(sku.id), false);
     session.updateLine(first!.key, { quantity: '-2', dealPrice: '10.00' });
     session.updateLine(second!.key, { quantity: '3', dealPrice: '8.00' });
-    assert.equal(session.validate(), null);
-    assert.match(session.getSnapshot().errors.join(' '), /另开销售单/);
+    assert.ok(session.validate());
+    assert.equal(session.getSnapshot().totals?.netDueMinor, '400');
     session.removeLine(first!.key);
     assert.equal(session.getSnapshot().draft.lines.length, 1);
     assert.equal(session.getSnapshot().draft.lines[0]!.key, second!.key);
@@ -774,7 +777,7 @@ test('saved ordinary proposal retains sixteen settlement identities and keeps fr
     saved.session.dispose();
     oversized.session.dispose();
 });
-test('new mixed SALE requires separate sales and return documents even with zero discount', async () => {
+test('new mixed or negative SALE is allowed with zero discount and rejects nonzero whole discount', async () => {
     const { session, context } = setup();
     try {
         await fill(session);
@@ -786,20 +789,22 @@ test('new mixed SALE requires separate sales and return documents even with zero
         session.closePicker();
         const second = session.getSnapshot().draft.lines.at(-1)!.key;
         session.updateLine(second, { dealPrice: '10.00' });
-        for (const discount of ['0.00', '0.01']) {
-            session.setHeader({ orderDiscount: discount });
-            assert.equal(session.validate(), null);
-            assert.equal(session.saveProposal(null), null);
-            assert.match(session.getSnapshot().errors.join(' '), /另开销售单/);
-        }
+        session.setHeader({ orderDiscount: '0.00' });
+        assert.ok(session.validate());
+        assert.ok(session.saveProposal(null));
+        session.setHeader({ orderDiscount: '0.01' });
+        assert.equal(session.validate(), null);
+        assert.equal(session.saveProposal(null), null);
+        assert.match(session.getSnapshot().errors.join(' '), /整单优惠/);
+        session.setHeader({ orderDiscount: '0.00' });
         session.removeLine(first);
-        assert.equal(session.saveProposal(null), null, 'pure-negative new SALE still requires return/exchange type');
+        assert.ok(session.saveProposal(null), 'negative-only SALE is allowed with zero discount');
     }
     finally {
         context.clear();
     }
 });
-test('SALE pending entries may carry a negative quantity before final mixed validation', async () => {
+test('SALE pending entries may carry a negative quantity for exchange editing', async () => {
     const { session, context } = setup();
     try {
         await fill(session);
@@ -814,10 +819,9 @@ test('SALE pending entries may carry a negative quantity before final mixed vali
         await session.openEntryPicker('OUT', 'sku', key);
         assert.equal(session.selectSpec('size', sku.id), true);
         session.updateEntry('OUT', { quantity: '-1', dealPrice: '10.00' }, key);
-        assert.equal(session.saveProposal(null), null);
-        assert.match(session.getSnapshot().errors.join(' '), /另开销售单/);
+        assert.ok(session.saveProposal(null));
         assert.equal(session.appendEntry('OUT', key), true);
-        assert.equal(session.validate(), null);
+        assert.ok(session.validate());
         assert.equal(session.getSnapshot().draft.businessType, 'SALE');
     }
     finally {
@@ -1377,4 +1381,57 @@ test('customer exceeding credit limit still auto-fills historical dealPrice with
     assert.equal(credit.overLimit, true);
     assert.equal(session.getSnapshot().notice, null);
     session.dispose();
+});
+test('SALESPERSON requires nonzero settlement for nonzero SALE and allows negative SALE quantities for exchanges', async () => {
+    const context = new ReadContext({ accountId: uuid(99), sessionRevision: 'test', permissionRevision: 'test', role: 'SALESPERSON', roles: ['SALESPERSON'] });
+    const scope = context.createScope('sales');
+    const reader: SalesProposalReader = {
+        async readSalesReferences(query) {
+            if (query.kind === 'hall') return page([hall]);
+            if (query.kind === 'warehouse') return page([ref(10, { hallId, hallName: 'TEST hall' })]);
+            if (query.kind === 'paymentMethod') return page([ref(12)]);
+            if (query.kind === 'paymentAccount') return page([ref(13, { paymentMethodId: entityId('paymentMethod', uuid(12)), paymentMethodName: 'TEST method' })]);
+            return page([ref(11)]);
+        },
+        async readProducts() { return page([product]); },
+        async readProductSkus() { return page([sku]); },
+    };
+    const session = new SalesProposalSession(scope, reader);
+    try {
+        await fill(session);
+        const first = session.getSnapshot().draft.lines[0]!.key;
+        session.updateLine(first, { quantity: '1', dealPrice: '100.00' });
+        // Empty settlement is rejected for SALESPERSON
+        assert.equal(session.validate(), null);
+        assert.equal(session.saveProposal(null), null);
+        assert.match(session.getSnapshot().errors.join(' '), /营业员不允许挂账填 0/);
+        // Explicit 0.00 settlement is also rejected for SALESPERSON
+        session.updateSignedSettlement(null, '0.00');
+        assert.equal(session.validate(), null);
+        assert.equal(session.saveProposal(null), null);
+        assert.match(session.getSnapshot().errors.join(' '), /营业员不允许挂账填 0/);
+        // Filling payment method, account and nonzero amount succeeds
+        const settleKey = session.getSnapshot().draft.settlements[0]!.key;
+        await session.openPaymentPicker(settleKey, 'paymentMethod');
+        await session.select(uuid(12));
+        await session.openPaymentPicker(settleKey, 'paymentAccount');
+        await session.select(uuid(13));
+        session.updateSignedSettlement(settleKey, '100.00');
+        assert.ok(session.validate());
+        assert.ok(session.saveProposal(null));
+        // Negative quantity + negative refund settlement on SALE (exchange) succeeds
+        await session.openPicker('product');
+        await session.select(product.id);
+        await session.select(sku.id, '-1');
+        session.closePicker();
+        const negKey = session.getSnapshot().draft.lines.at(-1)!.key;
+        session.updateLine(negKey, { dealPrice: '150.00' });
+        session.updateSignedSettlement(settleKey, '-50.00');
+        const saved = session.saveProposal(null);
+        assert.ok(saved);
+        assert.equal(saved.settlements[0]?.direction, 'REFUND');
+        assert.equal(saved.settlements[0]?.amount, '50.00');
+    } finally {
+        context.clear();
+    }
 });

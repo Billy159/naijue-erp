@@ -206,7 +206,7 @@ test("SYNTHETIC: missing/unknown/failed balance reads never become historical ze
 
 test("SYNTHETIC: line/endpoint identity rules stay ordinary, exact, and fail closed", () => {
   for (const type of ["SALE", "RETURN", "EXCHANGE"] as const) assert.throws(() => documentInventoryEffects(sales("APPROVED", "0", 4, type)), { code: "INVALID_SALES_QUANTITY" });
-  assert.throws(() => documentInventoryEffects(sales("APPROVED", "-1")), { code: "INVALID_SALES_QUANTITY" });
+  assert.equal(documentInventoryEffects(sales("APPROVED", "-1"))[0]?.quantityDelta, 1n);
   assert.throws(() => documentInventoryEffects(transfer("APPROVED", "-1")), { code: "INVALID_TRANSFER_LINE" });
   const t = transfer(); assert.throws(() => documentInventoryEffects({ ...t, header: { ...t.header, toWarehouseId: whA } }), { code: "SAME_WAREHOUSE" });
   const s = sales(); assert.throws(() => documentInventoryEffects({ ...s, lines: [s.lines[0]!, s.lines[0]!] }), { code: "INVALID_LINE" });
@@ -345,7 +345,8 @@ test('historical signed SALE baseline reversal and reapproval retain signed stoc
  const after=next(draft,'APPROVED');
  const reapprove=planDocumentInventoryTransition({action:'APPROVE',operationId:op(32),before:draft,after,stockBasis:'CUTOFF_HISTORY',priorEvidence:{kind:'RUNTIME_LEDGER',entries:ledger(unapprove,900)}});
  assert.equal(reapprove.balanceDeltas[0]!.quantityDelta,2n);
- assert.throws(()=>planDocumentInventoryTransition({action:'APPROVE',operationId:op(33),before:draft,after}),{code:'INVALID_SALES_QUANTITY'});
+ const runtimeApprove=planDocumentInventoryTransition({action:'APPROVE',operationId:op(33),before:draft,after});
+ assert.equal(runtimeApprove.balanceDeltas[0]!.quantityDelta,2n);
 });
 
 test('published ordinary audit anchor needs no offline source identity; first reversal is not replay', async()=>{
