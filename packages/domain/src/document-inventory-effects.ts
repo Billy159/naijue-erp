@@ -172,7 +172,7 @@ export function documentInventoryEffects(input: DocumentInventorySnapshot, stock
     entityId(snapshot.kind === "SALES" ? "salesLine" : snapshot.kind === "TRANSFER" ? "transferLine" : "purchaseLine", line.id); entityId("sku", line.skuId);
     ids.add(line.id); positions.add(line.lineNo); const q = checkedQuantity(line.quantity);
     if (snapshot.kind === "SALES") {
-      requireDomain(q !== 0n && (snapshot.header.businessType !== "SALE" || q > 0n || current.some(row => row.quantity > 0n) || stockBasis === "CUTOFF_HISTORY"), "INVALID_SALES_QUANTITY", "SALE needs a positive row; mixed SALE and independent RETURN/EXCHANGE keep nonzero signed quantities");
+      requireDomain(q !== 0n, "INVALID_SALES_QUANTITY", "Sales quantities must be nonzero signed quantities");
       effects.push({ warehouseId: snapshot.header.warehouseId, skuId: line.skuId, quantityDelta: checkedQuantity(-q),
         source: { kind: "SALES", salesId: snapshot.header.id, salesLineId: entityId("salesLine", line.id), endpoint: "SALES_WAREHOUSE" } });
     } else if (snapshot.kind === "PURCHASE") {

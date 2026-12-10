@@ -390,7 +390,7 @@ test('SIGNED settlement generic provider messages cannot masquerade as typed fin
   assert.deepEqual(response.json(), { error: { code: 'SETTLEMENT_MISMATCH', message: 'Sales request rejected' } });
 });
 
-test('new mixed SALE returns 422 with or without whole discount and leaves no document or receipt',async t=>{
+test('new mixed SALE rejects whole discount with 422 and allows zero-discount signed SALE',async t=>{
  const productId=sid('product',999),rules=createCandidateSalesBusinessRules({
   sku:id=>[ids.sku,ids.sku2].includes(id)?{id,productId,enabled:true}:undefined,
   productPricing:id=>id===productId?{id,enabled:true,referencePrice:minorAmount('125'),minimumPrice:null}:undefined,
@@ -400,8 +400,9 @@ test('new mixed SALE returns 422 with or without whole discount and leaves no do
  const value=JSON.parse(exactJson(syntheticDraft('SALE',['2','-1']))) as WireDraft;
  const invalid=structuredClone(value);invalid.header.orderDiscount='1';invalid.header.netDue='124';
  const before=f.store.snapshot(),response=await f.post(save(invalid,'mixed-discount'));
- assert.equal(response.statusCode,422,response.body);assert.equal(response.json().error.code,'INVALID_SALES_QUANTITY');
- const withoutDiscount=await f.post(save(value,'mixed-discount'));
- assert.equal(withoutDiscount.statusCode,422);assert.equal(withoutDiscount.json().error.code,'INVALID_SALES_QUANTITY');
- assert.deepEqual(f.store.snapshot(),before);assert.equal(f.app.server.listening,false);
+ assert.equal(response.statusCode,422,response.body);assert.equal(response.json().error.code,'MIXED_SALES_ORDER_DISCOUNT');
+ assert.deepEqual(f.store.snapshot(),before);
+ const withoutDiscount=await f.post(save(value,'mixed-zero-discount'));
+ assert.equal(withoutDiscount.statusCode,200,withoutDiscount.body);
+ assert.equal(f.app.server.listening,false);
 });

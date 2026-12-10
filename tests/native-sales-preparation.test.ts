@@ -100,9 +100,9 @@ test("SYNTHETIC 200 lines, Chinese native labels and 10k escaped note fit SAVE; 
     await assert.rejects(h.prepare.prepareCreate(actor, input), { code: "SALES_PAYLOAD_TOO_LARGE" });
     assert.equal(h.store.snapshot().headers.size, 0);
 });
-test("SYNTHETIC invalid signed SALE, ambiguous pricing, unconfirmed zero, wrong selected method reject", async () => {
+test("SYNTHETIC zero SALE quantity, ambiguous pricing, unconfirmed zero, wrong selected method reject", async () => {
     const input = proposal();
-    for (const changed of [{ ...input, lines: [{ ...input.lines[0]!, quantity: "-1" }] },
+    for (const changed of [{ ...input, lines: [{ ...input.lines[0]!, quantity: "0" }] },
         { ...input, lines: [{ ...input.lines[0]!, discountTenths: 50 }] },
         { ...input, lines: [{ ...input.lines[0]!, dealPrice: "0.00" }] },
         { ...input, settlements: [{ ...input.settlements[0]!, paymentMethodId: sid("paymentMethod", 999) }] }]) {
@@ -651,30 +651,33 @@ test('signed-sales successor: rejected authorization cannot trigger historical p
     await assert.rejects(createSalesService(deps).execute({ action: 'APPROVE', actor, requestKey: 'denied-history-read', expectedVersion: version(1), salesId: actual.header.id }), { code: 'FORBIDDEN' });
     assert.equal(historyReads, 0);
 });
-test('new mixed SALE preparation rejects a return even with zero discount', async () => {
+test('new mixed SALE preparation allows negative quantities with zero discount and rejects nonzero discount', async () => {
     for (const q of ['-1', '-2', '-3']) {
         const h = setup(), p = proposal(), input = { ...p, lines: [p.lines[0]!, { ...p.lines[0]!, quantity: q }], settlements: [] };
-        await assert.rejects(h.prepare.prepareCreate(actor, input), { code: 'INVALID_SALES_QUANTITY' });
-        await assert.rejects(h.prepare.prepareCreate(actor, { ...input, orderDiscount: '0.01' }), { code: 'INVALID_SALES_QUANTITY' });
+        const prepared = await h.prepare.prepareCreate(actor, input);
+        assert.equal(prepared.lines[1]!.quantity, quantity(q));
+        await assert.rejects(h.prepare.prepareCreate(actor, { ...input, orderDiscount: '0.01' }), { code: 'MIXED_SALES_ORDER_DISCOUNT' });
     }
 });
-test('new mixed SALE remains parseable for receipt replay but fresh atomic preparation rejects it', async () => {
+test('new mixed SALE atomic preparation accepts zero discount and rejects nonzero discount', async () => {
     const h = setup(), p = proposal(), raw = { ...p, salesId: null, lines: [{ ...p.lines[0]!, existingLineId: null }, { ...p.lines[0]!, quantity: '-1', existingLineId: null }], settlements: [] };
     const parsed = parseNativeSalesSaveProposal(raw), before = h.store.snapshot();
     const run = (input: typeof parsed) => h.dependencies.unitOfWork.transaction(async (tx) => { await tx.getReceipt(actor.accountId, 'mixed-atomic'); return prepareNativeSalesOnTransaction(h.dependencies, tx, actor, input, ids.sales, undefined, [ids.sku, ids.sku]); });
-    await assert.rejects(run(parsed), { code: 'INVALID_SALES_QUANTITY' });
-    await assert.rejects(run(parseNativeSalesSaveProposal({ ...raw, orderDiscount: '0.01' })), { code: 'INVALID_SALES_QUANTITY' });
+    const draft = await run(parsed);
+    assert.deepEqual(draft.lines.map(l => l.quantity), [2n, -1n]);
+    await assert.rejects(run(parseNativeSalesSaveProposal({ ...raw, orderDiscount: '0.01' })), { code: 'MIXED_SALES_ORDER_DISCOUNT' });
     assert.deepEqual(h.store.snapshot(), before);
     for (const businessType of ['MIXED', 'SALE_RETURN'])
         assert.throws(() => parseNativeSalesSaveProposal({ ...raw, businessType }));
 });
-test('a positive draft cannot acquire a return line through existing preparation or atomic SAVE', async () => {
+test('a positive draft can acquire a negative return line through existing preparation or atomic SAVE for exchange editing', async () => {
     const h = await existingSetup(), p = h.input(), input = { ...p, lines: [...p.lines, { ...p.lines[0]!, existingLineId: null, quantity: '-1' }] };
-    await assert.rejects(h.existing.prepareExisting(actor, input), { code: 'INVALID_SALES_QUANTITY' });
+    const prepared = await h.existing.prepareExisting(actor, input);
+    assert.deepEqual(prepared.draft.lines.map(l => l.quantity), [2n, -1n]);
     const { expectedVersion: _expectedVersion, ...wire } = input;
     const raw = parseNativeSalesSaveProposal(wire);
-    const atomic = h.deps.unitOfWork.transaction(async (tx) => { await tx.getReceipt(actor.accountId, 'mixed-existing-atomic'); const stored = await tx.getSales(h.initial.header.id); return prepareNativeSalesOnTransaction(h.deps, tx, actor, raw, h.initial.header.id, stored, [ids.sku, ids.sku]); });
-    await assert.rejects(atomic, { code: 'INVALID_SALES_QUANTITY' });
+    const atomic = await h.deps.unitOfWork.transaction(async (tx) => { await tx.getReceipt(actor.accountId, 'mixed-existing-atomic'); const stored = await tx.getSales(h.initial.header.id); return prepareNativeSalesOnTransaction(h.deps, tx, actor, raw, h.initial.header.id, stored, [ids.sku, ids.sku]); });
+    assert.deepEqual(atomic.lines.map(l => l.quantity), [2n, -1n]);
 });
 test('mixed SALE deleting first row and appending/reordering preserves distinct positions and historical unknown economics', async () => {
     for (const historical of [false, true])
