@@ -12,6 +12,7 @@ import {
   checkLabelBridgeCache,
   putLabelBridgeCache,
 } from '../../../components/local-print-bridge.ts';
+import { HttpQueryError } from '../../../transport/http-query.ts';
 
 export type {
   GarmentScope,
@@ -59,8 +60,19 @@ let defaultLabelApiBase = '/api';
 export function setDefaultLabelApiBase(basePath: string): void {
   if (typeof basePath === 'string') defaultLabelApiBase = normalizeBaseUrl(basePath.trim());
 }
-export function createLabelApiClient(apiBase?: string): LabelApiClient {
+export function createLabelApiClient(apiBase?: string, onAccessFailure?: (error: HttpQueryError) => void): LabelApiClient {
   const base = normalizeBaseUrl(apiBase ?? defaultLabelApiBase);
+
+  async function throwResponseError(res: Response): Promise<never> {
+    if (res.status === 401 || res.status === 403) {
+      const err = res.status === 401
+        ? new HttpQueryError('unauthenticated', 'UNAUTHENTICATED', 401)
+        : new HttpQueryError('forbidden', 'FORBIDDEN', 403);
+      onAccessFailure?.(err);
+      throw err;
+    }
+    throw new Error(await parseErrorMessage(res));
+  }
 
   async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
     const res = await fetch(`${base}${path}`, {
@@ -70,7 +82,7 @@ export function createLabelApiClient(apiBase?: string): LabelApiClient {
       body: JSON.stringify(body),
       signal: signal ?? null,
     });
-    if (!res.ok) throw new Error(await parseErrorMessage(res));
+    if (!res.ok) await throwResponseError(res);
     return res.json() as Promise<T>;
   }
 
@@ -108,7 +120,7 @@ export function createLabelApiClient(apiBase?: string): LabelApiClient {
         body: input.bytes instanceof Uint8Array ? input.bytes.slice() : input.bytes,
         signal: signal ?? null,
       });
-      if (!res.ok) throw new Error(await parseErrorMessage(res));
+      if (!res.ok) await throwResponseError(res);
       const data = await res.json() as { template: LabelTemplateMeta };
       return data.template;
     },
@@ -118,7 +130,7 @@ export function createLabelApiClient(apiBase?: string): LabelApiClient {
         credentials: 'include',
         signal: signal ?? null,
       });
-      if (!res.ok) throw new Error(await parseErrorMessage(res));
+      if (!res.ok) await throwResponseError(res);
       return { bytes: new Uint8Array(await res.arrayBuffer()), sha256: res.headers.get('X-Label-Sha256') };
     },
     async deleteTemplate(productId, labelKind, signal) {
