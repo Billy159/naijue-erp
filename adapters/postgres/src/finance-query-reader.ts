@@ -112,9 +112,10 @@ function mapDrillItem(r: Record<string, unknown>, docKind: "EXPENSE" | "OTHER_IN
 
 /** Shared SQL CTE for posted party balance movements (>0 party owes company, <0 company owes party). */
 function partyMovementsCte(canViewPurchase: boolean): string {
+  const bridgeOnlyNoteSql = canViewPurchase ? `NULLIF(BTRIM(b.note), '')` : `NULL::text`;
   const purchaseNoteSql = canViewPurchase
     ? `COALESCE(NULLIF(BTRIM(ph.note), ''), NULLIF(BTRIM(ph.bridge_note), ''))`
-    : `NULLIF(BTRIM(ph.bridge_note), '')`;
+    : `NULL::text`;
   return `
   party_movements AS (
     SELECT op.party_kind, op.party_id, op.opening_date AS business_date, 'OPENING'::text AS source_kind,
@@ -128,7 +129,7 @@ function partyMovementsCte(canViewPurchase: boolean): string {
       b.id AS document_id, false AS has_detail_page, b.number,
       CASE WHEN b.business_type = 'PURCHASE_RETURN' THEN '采购退货' ELSE '采购进货' END || COALESCE(' · ' || b.warehouse_name, '') || '（历史桥接）' AS summary,
       COALESCE(NULLIF(BTRIM(b.warehouse_name), ''), '总仓') || CASE WHEN b.business_type = 'PURCHASE_RETURN' THEN '（退货）' ELSE '' END AS scope_label,
-      NULLIF(BTRIM(b.note), '') AS doc_note,
+      ${bridgeOnlyNoteSql} AS doc_note,
       b.payable_amount::numeric(18,2) AS amount, 0::numeric(18,2) AS discount_amount, b.cash_paid_amount::numeric(18,2) AS settled_amount,
       (-(b.payable_amount - b.cash_paid_amount))::numeric(18,2) AS net_delta, 1 AS sort_rank
     FROM naijue_erp.finance_purchase_ap_bridge b
@@ -144,7 +145,7 @@ function partyMovementsCte(canViewPurchase: boolean): string {
       (CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END)::numeric(18,2) AS settled_amount,
       (-(ph.total_amount - CASE WHEN ph.rn = 1 THEN COALESCE(ph.bridge_cash, 0) ELSE 0 END))::numeric(18,2) AS net_delta, 1 AS sort_rank
     FROM (
-      SELECT ph.*, b.cash_paid_amount AS bridge_cash, b.note AS bridge_note,
+      SELECT ph.*, b.cash_paid_amount AS bridge_cash${canViewPurchase ? ", b.note AS bridge_note" : ""},
              ROW_NUMBER() OVER (PARTITION BY ph.number, ph.supplier_id ORDER BY ph.created_at ASC NULLS LAST, ph.id ASC) AS rn
       FROM naijue_erp.purchase_header ph
       LEFT JOIN naijue_erp.finance_purchase_ap_bridge b ON b.number = ph.number AND b.supplier_id = ph.supplier_id AND b.status = 'APPROVED'
@@ -206,7 +207,7 @@ function partyMovementsCte(canViewPurchase: boolean): string {
 function fundMovementsCte(canViewPurchase: boolean): string {
   const purchaseBridgeNoteSql = canViewPurchase
     ? `COALESCE(NULLIF(BTRIM(b.note), ''), (SELECT NULLIF(BTRIM(ph.note), '') FROM naijue_erp.purchase_header ph WHERE ph.number = b.number AND ph.supplier_id = b.supplier_id AND ph.status = 'APPROVED' ORDER BY ph.created_at ASC NULLS LAST, ph.id ASC LIMIT 1))`
-    : `NULLIF(BTRIM(b.note), '')`;
+    : `NULL::text`;
   return `
   fund_movements AS (
     SELECT f.payment_account_id AS account_id, f.opening_date AS business_date, 'OPENING'::text AS source_kind,

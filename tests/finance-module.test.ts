@@ -546,20 +546,20 @@ test("finance security: pure FINANCE cannot read purchase_header.note in party s
   };
 
   const fin = await runForRole("FINANCE", ["FINANCE"]);
-  assert.equal(fin.stmtSql.includes("ph.note"), false, "FINANCE party statement must never select purchase_header.note");
-  assert.equal(fin.ledgerSql.includes("ph.note"), false, "FINANCE fund ledger must never select purchase_header.note");
+  assert.equal(fin.stmtSql.includes("ph.note") || fin.stmtSql.includes("ph.bridge_note") || fin.stmtSql.includes("b.note"), false, "FINANCE party statement must never select purchase_header.note or bridge purchase note");
+  assert.equal(fin.ledgerSql.includes("ph.note") || fin.ledgerSql.includes("b.note"), false, "FINANCE fund ledger must never select purchase_header.note or bridge purchase note");
 
   const finSales = await runForRole("FINANCE", ["FINANCE", "SALESPERSON"]);
-  assert.equal(finSales.stmtSql.includes("ph.note"), false, "FINANCE+SALESPERSON party statement must never select purchase_header.note");
-  assert.equal(finSales.ledgerSql.includes("ph.note"), false, "FINANCE+SALESPERSON fund ledger must never select purchase_header.note");
+  assert.equal(finSales.stmtSql.includes("ph.note") || finSales.stmtSql.includes("ph.bridge_note") || finSales.stmtSql.includes("b.note"), false, "FINANCE+SALESPERSON party statement must never select purchase notes");
+  assert.equal(finSales.ledgerSql.includes("ph.note") || finSales.ledgerSql.includes("b.note"), false, "FINANCE+SALESPERSON fund ledger must never select purchase notes");
 
   const admin = await runForRole("ADMIN", ["ADMIN"]);
-  assert.equal(admin.stmtSql.includes("ph.note"), true, "ADMIN party statement may read purchase_header.note");
-  assert.equal(admin.ledgerSql.includes("ph.note"), true, "ADMIN fund ledger may read purchase_header.note");
+  assert.equal(admin.stmtSql.includes("ph.note") && admin.stmtSql.includes("b.note"), true, "ADMIN party statement may read purchase notes");
+  assert.equal(admin.ledgerSql.includes("ph.note") && admin.ledgerSql.includes("b.note"), true, "ADMIN fund ledger may read purchase notes");
 
   const finWh = await runForRole("FINANCE", ["FINANCE", "WAREHOUSE"]);
-  assert.equal(finWh.stmtSql.includes("ph.note"), true, "FINANCE+WAREHOUSE party statement may read purchase_header.note");
-  assert.equal(finWh.ledgerSql.includes("ph.note"), true, "FINANCE+WAREHOUSE fund ledger may read purchase_header.note");
+  assert.equal(finWh.stmtSql.includes("ph.note") && finWh.stmtSql.includes("b.note"), true, "FINANCE+WAREHOUSE party statement may read purchase notes");
+  assert.equal(finWh.ledgerSql.includes("ph.note") && finWh.ledgerSql.includes("b.note"), true, "FINANCE+WAREHOUSE fund ledger may read purchase notes");
 });
 
 test("finance accounting guard: sales_header.net_due stays natively signed without -ABS(net_due) coercion", () => {
