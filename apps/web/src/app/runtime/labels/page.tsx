@@ -17,7 +17,6 @@ const MAX_PRINT_BATCH_SKUS = 2000;
 export interface LabelPrintingPageProps {
   readonly apiBase?: string;
   readonly scope: ReadScope;
-  readonly inventoryReader: InventoryReader;
   readonly productReader: ProductReadOnlyReader;
   readonly onAccessFailure: (error: HttpQueryError) => void;
   readonly canManageTemplates: boolean;
@@ -51,6 +50,16 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const detailFitIdRef = useRef<string>(detailFitId); detailFitIdRef.current = detailFitId;
   const detailProductIdRef = useRef<string | null>(null); detailProductIdRef.current = detailPriceWs?.productId ?? detailCareWs?.productId ?? null;
   const viewRef = useRef<PageView>(view); viewRef.current = view;
+  const candidateReader = useMemo<Pick<InventoryReader, 'readCandidates'>>(() => ({
+    async readCandidates(request) {
+      const res = await api.searchProducts({ search: request.parameters.search, labelKind: labelKindRef.current, page: request.parameters.page, pageSize: request.parameters.pageSize }, request.signal);
+      return {
+        items: res.items.map(item => ({ id: item.productId, label: item.productCode, code: item.productCode, name: item.productName })),
+        exactTotal: res.total,
+        page: request.parameters.page,
+      };
+    },
+  }), [api]);
 
   const notify = (msg: string) => p.onToast?.(msg);
   useEffect(() => { ensureLabelPrintingStyles(); void probeLocalPrintBridge().then(setBridge); }, []);
@@ -463,7 +472,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                   value={selectedProduct ? [selectedProduct] : null}
                   categoryIds={[]}
                   scope={p.scope}
-                  reader={p.inventoryReader}
+                  reader={candidateReader}
                   productReader={p.productReader}
                   onAccessFailure={p.onAccessFailure}
                   notify={notify}

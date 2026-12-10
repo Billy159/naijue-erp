@@ -25,7 +25,7 @@ function measureCandidateGeometry(host:HTMLElement):CandidateGeometry {
  return {left:rect.left,width:rect.width,viewport:window.innerWidth,filterRight:sameRow?warehouse.right:0};
 }
 export interface CandidateSelectProps {
- notify?:(message:string)=>void;intentRevision?:number;single?:boolean;kind:CandidateKind;value:readonly Selection[]|null;categoryIds:readonly string[];scope:ReadScope;reader:InventoryReader;
+ notify?:(message:string)=>void;intentRevision?:number;single?:boolean;kind:CandidateKind;value:readonly Selection[]|null;categoryIds:readonly string[];scope:ReadScope;reader:Pick<InventoryReader,'readCandidates'>;
  productReader:ProductReadOnlyReader;onChange:(items:readonly Selection[]|null)=>void;onAccessFailure:(error:HttpQueryError)=>void;
  popupPosition?:'bl'|'br';selectId?:string;includeDisabled?:boolean;
 }
