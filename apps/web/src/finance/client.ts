@@ -65,10 +65,10 @@ export const PARTY_KIND_LABELS: Readonly<Record<FinancePartyKind, string>> = Obj
 });
 
 export const ADJUST_DIRECTION_LABELS: Readonly<Record<FinanceAdjustDirection, string>> = Object.freeze({
-  RECEIVABLE_UP: '应收增加',
-  RECEIVABLE_DOWN: '应收减少',
-  PAYABLE_UP: '应付增加',
-  PAYABLE_DOWN: '应付减少',
+  RECEIVABLE_UP: '应收',
+  RECEIVABLE_DOWN: '应付',
+  PAYABLE_UP: '应付',
+  PAYABLE_DOWN: '应收',
 });
 
 export const STAT_GROUP_LABELS: Readonly<Record<FinanceStatGroup, string>> = Object.freeze({
