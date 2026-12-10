@@ -10,11 +10,13 @@ export const salesTypeGroupLabels = { SALE: '销售', RETURN_EXCHANGE: '退货/�
 export const salesPageSizes = [20, 50, 100, 200] as const;
 export function salesParameters(draft: SalesFilterDraft, pageSize: SalesQueryPageSize): SalesListQuery {
   if (!Array.isArray(draft.businessTypes) || draft.businessTypes.length > 2 || new Set(draft.businessTypes).size !== draft.businessTypes.length || !Array.from(draft.businessTypes).every(value => typeof value === 'string' && Object.hasOwn(salesTypeGroupLabels, value))) throw new TypeError('Invalid sales business type group.');
+  const productIds = (draft.products ?? []).map(item => item.id);
   return parseSalesListQuery({ filter: { startDate: draft.startDate || null, endDate: draft.endDate || null,
     statuses: draft.statuses,
     businessTypes: draft.businessTypes.flatMap(value => value === 'RETURN_EXCHANGE' ? ['RETURN', 'EXCHANGE'] : ['SALE']),
     hallIds: draft.hall.map(item => item.id), salespersonIds: draft.salesperson.map(item => item.id),
     customerIds: draft.customer.map(item => item.id), warehouseIds: draft.warehouse.map(item => item.id),
+    ...(productIds.length > 0 ? { productIds } : {}),
     number: draft.number.trim() || null }, page: 1, pageSize });
 }
 export function createSalesListQuery(scope: ReadScope, reader: SalesReader): LatestQuery<SalesListQuery, SalesListDto> {

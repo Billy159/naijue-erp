@@ -11,6 +11,9 @@ import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-q
 import { BatchApproveDialogs, BatchSelectHeaderCell, BatchSelectRowCell, BatchStatusBar, disabledReasonForDocument, useBatchApproveController } from './batch-approve-ui.tsx';
 import { transferCount, transferUpdatedMinute } from '../../../transfers/format.ts';
 import { candidateQuery, CandidateScrollStatus, useCandidateScroll } from '../common/ui/candidate-scroll.tsx';
+import type { InventoryReader, Selection } from '../../../inventory/contracts.ts';
+import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
+import { CandidateSelect } from '../inventory/candidates.tsx';
 import { ExpandCaret } from '../common/ui/expand-caret.tsx';
 import { Pagination } from '../common/ui/pagination.tsx';
 import { FullCategoryTags } from './category-tags.tsx';
@@ -229,6 +232,11 @@ export function PurchasesList(p: {
     readonly newRequestKey: () => string;
     readonly notify?: (msg: string) => void;
   };
+  productSearch?: {
+    readonly reader: InventoryReader;
+    readonly productReader: ProductReadOnlyReader;
+    readonly notify?: (msg: string) => void;
+  };
   create: () => void;
   open: (row: PurchaseSummaryDto) => void;
   denied: (error: HttpQueryError) => void;
@@ -393,6 +401,25 @@ export function PurchasesList(p: {
             <span>仓库</span>
             <WarehouseFilter resetKey={resetEpoch} scope={p.scope} client={p.client} selected={draft.warehouses} change={value => set('warehouses', value)} denied={p.denied} />
           </label>
+          {p.productSearch && (
+            <label className="tc-product-field">
+              <span title="商品款号/名称/系统货号">商品款号/名称/系统货号</span>
+              <CandidateSelect
+                kind="product"
+                popupPosition="br"
+                selectId="purchase-product-select"
+                intentRevision={resetEpoch}
+                value={draft.products}
+                categoryIds={[]}
+                scope={p.scope}
+                reader={p.productSearch.reader}
+                productReader={p.productSearch.productReader}
+                {...(p.productSearch.notify ? { notify: p.productSearch.notify } : {})}
+                onChange={(items: readonly Selection[] | null) => set('products', items ? [...items] : [])}
+                onAccessFailure={p.denied}
+              />
+            </label>
+          )}
           <div className="tc-filter-actions">
             <button
               type="button"

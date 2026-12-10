@@ -1,3 +1,6 @@
+import type { InventoryReader, Selection } from '../../../inventory/contracts.ts';
+import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
+import { CandidateSelect } from '../inventory/candidates.tsx';
 import { ExpandCaret } from '../common/ui/expand-caret.tsx';
 import {isCurrentPureReturnListRow} from '../../../sales/sales-return-display.ts';
 import { salesHallLabel } from '../../../sales/historical-hall.ts';
@@ -20,8 +23,9 @@ export {newSalesListViewState} from './sales-list-state.ts';
 export type {SalesListViewState} from './sales-list-state.ts';
 const updatedClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 function updatedMinute(value:string|null){if(!value)return '';const date=new Date(value);if(Number.isNaN(date.getTime()))return value.replace('T',' ').slice(0,16);const parts=Object.fromEntries(updatedClock.formatToParts(date).map(({type,value})=>[type,value]));return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;}
-export function SalesList(p:{session:ReplicaSalesSession;view:SalesListViewState;references:SalesReferenceReader;canCreate:boolean;batchApprove?:{readonly http:HttpQueryOptions;readonly newRequestKey:()=>string;readonly canApproveRow:(row:NormalSalesRow)=>boolean};open:(row:NormalSalesRow)=>void;create:()=>void;onAccessFailure:(error:HttpQueryError)=>void}) {
+export function SalesList(p:{session:ReplicaSalesSession;view:SalesListViewState;references:SalesReferenceReader;canCreate:boolean;batchApprove?:{readonly http:HttpQueryOptions;readonly newRequestKey:()=>string;readonly canApproveRow:(row:NormalSalesRow)=>boolean};productSearch?:{readonly reader:InventoryReader;readonly productReader:ProductReadOnlyReader;readonly notify?:(message:string)=>void};open:(row:NormalSalesRow)=>void;create:()=>void;onAccessFailure:(error:HttpQueryError)=>void}) {
  const query=p.session.list.list,state=useSyncExternalStore(query.subscribe,query.getSnapshot,query.getSnapshot);
+ const [resetEpoch,setResetEpoch]=useState(0);
  const [draft,setDraft]=useState(p.view.draft),[more,setMore]=useState(p.view.more),[applied,setApplied]=useState(p.view.applied),[error,setError]=useState('');
  const table=useRef<HTMLDivElement>(null),success=state.success,data=success?.data,busy=state.phase==='loading';
  useEffect(()=>{p.view.draft=draft;p.view.more=more;},[draft,more]);
@@ -43,7 +47,7 @@ export function SalesList(p:{session:ReplicaSalesSession;view:SalesListViewState
  useLayoutEffect(()=>{if(table.current){table.current.scrollTop=p.view.scrollTop;table.current.scrollLeft=p.view.scrollLeft;}},[]);
  const set=<K extends keyof SalesFilterDraft>(key:K,value:SalesFilterDraft[K])=>setDraft(old=>({...old,[key]:value}));
  const size=state.success?.parameters.pageSize??p.view.size;
- const run=(reset=false)=>{try{const chosen=reset?emptySalesFilter():draft,parameters=salesParameters(chosen,size);if(reset)setDraft(chosen);setError('');p.view.scrollTop=0;p.view.scrollLeft=0;execute(parameters,chosen);}catch{setError(documentDateOrderMessage(draft.startDate,draft.endDate)??'请检查查询条件和日期。');}};
+ const run=(reset=false)=>{try{const chosen=reset?emptySalesFilter():draft,parameters=salesParameters(chosen,size);if(reset){setDraft(chosen);setResetEpoch(v=>v+1);}setError('');p.view.scrollTop=0;p.view.scrollLeft=0;execute(parameters,chosen);}catch{setError(documentDateOrderMessage(draft.startDate,draft.endDate)??'请检查查询条件和日期。');}};
  const facts=pageFacts(data?.page??1,size,data?.exactTotal??null),page=data?.page??1;
  const goto=(n:number)=>{if(success&&n>=1&&BigInt(n)<=facts.pages){p.view.scrollTop=0;execute({...success.parameters,page:n},p.view.applied);}};
  const totals=useDocumentListTotals({
@@ -85,6 +89,7 @@ export function SalesList(p:{session:ReplicaSalesSession;view:SalesListViewState
  <label className="tc-status-field"><span>状态</span><span className="tc-filter-multi-host"><SourceMulti resetKey={state.request?.sequence??0} label="状态" selected={draft.statuses.map(id=>({id,label:salesStatusLabels[id]}))} items={(['DRAFT','APPROVED','VOID'] as const).map(id=>({id,label:salesStatusLabels[id]}))} change={items=>set('statuses',items.map(x=>x.id as 'DRAFT'|'APPROVED'|'VOID'))}/></span></label>
  <label><span>业务类型</span><span className="tc-filter-multi-host"><SourceMulti resetKey={state.request?.sequence??0} label="业务类型" selected={draft.businessTypes.map(id=>({id,label:id==='SALE'?'销售':'退货/换货'}))} items={[{id:'SALE',label:'销售'},{id:'RETURN_EXCHANGE',label:'退货/换货'}]} change={items=>set('businessTypes',items.map(x=>x.id as 'SALE'|'RETURN_EXCHANGE'))}/></span></label>
  <label><span>营业厅</span>{ref('hall','营业厅')}</label><label><span>营业员</span>{ref('salesperson','营业员')}</label>
+ {p.productSearch&&<label className="tc-product-field"><span title="商品款号/名称/系统货号">商品款号/名称/系统货号</span><CandidateSelect kind="product" popupPosition="br" selectId="sale-product-select" intentRevision={resetEpoch} value={draft.products??[]} categoryIds={[]} scope={p.session.scope} reader={p.productSearch.reader} productReader={p.productSearch.productReader} {...(p.productSearch.notify?{notify:p.productSearch.notify}:{})} onChange={(items:readonly Selection[]|null)=>set('products',items?[...items]:[])} onAccessFailure={p.onAccessFailure}/></label>}
  <div className="tc-filter-actions"><button type="button" className="btn tc-filter-toggle" aria-expanded={more} aria-controls="sale-extra-filters" onClick={()=>setMore(value=>!value)}><span className="iw-filter-icon" aria-hidden>☷</span><span>{more?'收起筛选':'高级筛选'}</span>{moreCount>0&&<span className="iw-filter-count">{moreCount}</span>}<ExpandCaret direction={more ? 'up' : 'down'} /></button><button type="button" className="btn primary" disabled={busy} onClick={()=>run()}>查询</button><button type="button" className="btn" onClick={()=>run(true)}>重置</button></div></div>
  {more&&<div className="tc-filter-row tc-filter-secondary" id="sale-extra-filters"><label className="tc-number-field"><span>单号</span><input name="q" aria-label="销货单号" autoComplete="off" value={draft.number} placeholder="输入单号模糊搜索" onChange={e=>set('number',e.target.value)}/></label><label><span>客户</span>{ref('customer','客户')}</label><label><span>出库仓</span>{ref('warehouse','仓库')}</label></div>}</form>
  <div className="tc-note-bar"><p className="ui-query-note" role="status" data-pending={changed}>{busy?'正在读取销货单…':changed?'条件已修改，点击“查询”更新结果。':'修改条件后点击“查询”；“重置”恢复全部结果。'}</p>{batchEnabled&&<BatchStatusBar banner={batch.banner} limitNotice={batch.limitNotice} selectedCount={batch.selectedRows.length} eligibleCount={batch.eligibleCount} onClear={batch.clear}/>}</div>

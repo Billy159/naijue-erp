@@ -48,6 +48,9 @@ class PurchasePredicate {
     if (f.statuses.length) this.parts.push(`h.status = ANY(${this.param([...f.statuses])}::text[])`);
     if (f.supplierIds.length) this.parts.push(`h.supplier_id = ANY(${this.param([...f.supplierIds])}::uuid[])`);
     if (f.warehouseIds.length) this.parts.push(`h.warehouse_id = ANY(${this.param([...f.warehouseIds])}::uuid[])`);
+    if (f.productIds?.length) {
+      this.parts.push(`EXISTS (SELECT 1 FROM naijue_erp.purchase_line pl JOIN naijue_erp.sku s ON s.id = pl.sku_id WHERE pl.purchase_id = h.id AND pl.is_current AND s.product_id = ANY(${this.param([...f.productIds])}::uuid[]))`);
+    }
     if (f.responsibleStaffId !== null) this.parts.push(`h.responsible_staff_id = ${this.param(f.responsibleStaffId)}::uuid`);
     if (f.keyword !== null) {
       const kw = this.param(f.keyword);

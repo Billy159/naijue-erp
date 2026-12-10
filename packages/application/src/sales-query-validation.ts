@@ -41,14 +41,15 @@ function pagination(row: Record<string, unknown>): Pick<SalesListQuery, "page" |
 }
 export function parseSalesListQuery(value: unknown): SalesListQuery {
   const row = record(value, ["filter", "page", "pageSize"]);
-  const f = record(row.filter, ["startDate", "endDate", "statuses", "businessTypes", "hallIds", "salespersonIds", "customerIds", "warehouseIds", "number"]);
+  const f = record(row.filter, ["startDate", "endDate", "statuses", "businessTypes", "hallIds", "salespersonIds", "customerIds", "warehouseIds", "number"], ["productIds"]);
   const startDate = date(f.startDate); const endDate = date(f.endDate);
   if (startDate !== null && endDate !== null && startDate > endDate) invalidSalesQuery();
   if (f.number !== null && (typeof f.number !== "string" || f.number.length < 1 || f.number.length > 200 || f.number.trim() !== f.number || /[\u0000-\u001f\u007f]/.test(f.number))) invalidSalesQuery();
+  const productIds = Object.hasOwn(f, "productIds") ? ids("product", f.productIds) : Object.freeze([]);
   return Object.freeze({ ...pagination(row), filter: Object.freeze({ startDate, endDate,
     statuses: choices(f.statuses, ["DRAFT", "APPROVED", "VOID"] as const), businessTypes: choices(f.businessTypes, ["SALE", "RETURN", "EXCHANGE"] as const),
     hallIds: ids("hall", f.hallIds), salespersonIds: ids("staff", f.salespersonIds), customerIds: ids("customer", f.customerIds),
-    warehouseIds: ids("warehouse", f.warehouseIds), number: f.number as string | null }) });
+    warehouseIds: ids("warehouse", f.warehouseIds), ...(productIds.length > 0 || Object.hasOwn(f, "productIds") ? { productIds } : {}), number: f.number as string | null }) });
 }
 export function parseSalesDetailQuery(value: unknown): SalesDetailQuery {
   const row = record(value, ["salesId"]); return Object.freeze({ salesId: id("sales", row.salesId) });

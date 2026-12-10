@@ -12,6 +12,7 @@ export interface SalesQueryFilter {
   readonly statuses: readonly DocumentStatus[]; readonly businessTypes: readonly SalesBusinessType[];
   readonly hallIds: readonly EntityId<"hall">[]; readonly salespersonIds: readonly EntityId<"staff">[];
   readonly customerIds: readonly EntityId<"customer">[]; readonly warehouseIds: readonly EntityId<"warehouse">[];
+  readonly productIds?: readonly EntityId<"product">[];
   readonly number: string | null;
 }
 export interface SalesListQuery { readonly filter: SalesQueryFilter; readonly page: number; readonly pageSize: SalesQueryPageSize }

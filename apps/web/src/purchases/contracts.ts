@@ -10,11 +10,12 @@ export interface PurchaseFilterDraft {
   readonly statuses: readonly PurchaseStatus[];
   readonly suppliers: readonly { readonly id: string; readonly name: string }[];
   readonly warehouses: readonly { readonly id: string; readonly name: string }[];
+  readonly products: readonly { readonly id: string; readonly label: string }[];
   readonly responsible: { readonly id: string; readonly name: string } | null;
   readonly keyword: string;
 }
 export function emptyPurchaseFilter(): PurchaseFilterDraft {
-  return { startDate: null, endDate: null, businessTypes: [], statuses: [], suppliers: [], warehouses: [], responsible: null, keyword: '' };
+  return { startDate: null, endDate: null, businessTypes: [], statuses: [], suppliers: [], warehouses: [], products: [], responsible: null, keyword: '' };
 }
 export interface PurchaseCategorySummaryDto {
   readonly categoryCount?: string | null;

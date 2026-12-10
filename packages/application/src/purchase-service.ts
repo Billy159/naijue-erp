@@ -394,11 +394,12 @@ function parseFilter(value: unknown): PurchaseQueryFilter {
   }, 5);
   const supplierIds = parseList(row.supplierIds, item => entityId("supplier", String(item)), 100);
   const warehouseIds = parseList(row.warehouseIds, item => entityId("warehouse", String(item)), 100);
+  const productIds = parseList(row.productIds, item => entityId("product", String(item)), 100);
   const responsibleStaffId = row.responsibleStaffId === null || row.responsibleStaffId === undefined || row.responsibleStaffId === ""
     ? null : entityId("staff", String(row.responsibleStaffId));
   const keyword = row.keyword === null || row.keyword === undefined ? null
     : (requireDomain(typeof row.keyword === "string" && row.keyword.length <= 120 && !row.keyword.includes("\u0000"), "INVALID_PURCHASE_QUERY", "关键词无效"), row.keyword.trim() || null);
-  return { startDate, endDate, businessTypes, statuses, supplierIds, warehouseIds, responsibleStaffId, keyword };
+  return { startDate, endDate, businessTypes, statuses, supplierIds, warehouseIds, productIds, responsibleStaffId, keyword };
 }
 
 export function parsePurchaseListQuery(input: unknown): PurchaseListQuery {

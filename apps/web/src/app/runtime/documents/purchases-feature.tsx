@@ -6,6 +6,7 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { PurchaseDetailDto } from '../../../purchases/contracts.ts';
 import { createPurchaseHttpClient } from '../../../purchases/http-client.ts';
 import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
+import { createInventoryHttpReader } from '../../../transport/inventory-http-reader.ts';
 import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import type { MountedReplicaPage, Navigate, ReadyPageOptions } from '../common/feature-contracts.ts';
@@ -145,6 +146,7 @@ export function createPurchasesFeature(options: ReadyPageOptions, navigate: Navi
     if (!listView) listView = newPurchaseListViewState();
     const client = createPurchaseHttpClient(session.http);
     const currentForm = createCurrentFormHttpReader(session.http);
+    const inventoryReader = createInventoryHttpReader(session.http);
     const productReader = createProductHttpReader(session.http);
     const responsibleStaff = createPurchaseResponsibleCapability(session, scope, client);
     const currentEmployee = { id: principal.staffId, name: principal.staffName ?? null };
@@ -170,6 +172,7 @@ export function createPurchasesFeature(options: ReadyPageOptions, navigate: Navi
           <PurchasesList
             scope={scope} client={client} view={listView}
             batchApprove={{ http: session.http, newRequestKey: options.newRequestKey, notify }}
+            productSearch={{ reader: inventoryReader, productReader, notify }}
             create={() => void navigate('purchase/new')}
             open={row => void navigate((row.status === 'DRAFT' ? 'purchase/edit/' : 'purchase/view/') + encodeURIComponent(row.id))}
             denied={denied}

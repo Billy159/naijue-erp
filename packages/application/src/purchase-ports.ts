@@ -100,6 +100,7 @@ export interface PurchaseQueryFilter {
   readonly statuses: readonly DocumentStatus[];
   readonly supplierIds: readonly EntityId<"supplier">[];
   readonly warehouseIds: readonly EntityId<"warehouse">[];
+  readonly productIds?: readonly EntityId<"product">[];
   readonly responsibleStaffId: EntityId<"staff"> | null;
   readonly keyword: string | null;
 }
