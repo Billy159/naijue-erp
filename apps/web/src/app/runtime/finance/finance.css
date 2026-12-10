@@ -120,6 +120,11 @@
 .fin-table tr.fin-opening-row td { background: var(--ca-surface-subtle, #f7f8fa); color: var(--ca-ink-2, #4e5969); font-weight: 500; }
 .fin-table tr.fin-selected-row td { background: var(--ca-primary-selected, #e8f3ff); }
 .fin-table tr.fin-sub-row td { background: #fafbfd; color: var(--ca-ink-2, #4e5969); font-size: 12px; height: 32px; }
+.fin-table tr.fin-daily-subtotal-row td { background: #fafbfc; border-top: none; border-bottom: 1px solid #dfe4ec; height: 29px; font-size: 12px; font-weight: 500; color: #4e5969; }
+.fin-table tr.fin-daily-subtotal-row:hover td { background: #f4f6f9; }
+.fin-table tr.fin-daily-subtotal-row td.fin-daily-label { color: #6b7785; font-weight: 500; font-size: 11.5px; letter-spacing: 0.3px; }
+.fin-table tr.fin-daily-subtotal-row td.fin-daily-num { color: #3b4554; font-weight: 600; }
+.fin-table tr.fin-daily-subtotal-row td.fin-daily-bal { color: var(--ca-ink, #1d2129); font-weight: 600; }
 .fin-table tr.fin-total-row td { background: var(--ca-primary-soft, #e8f3ff); font-weight: 700; border-top: 1px solid #c6daff; border-bottom: none; color: var(--ca-ink, #1d2129); }
 .fin-num { text-align: right !important; font-variant-numeric: tabular-nums; }
 .fin-center { text-align: center !important; }

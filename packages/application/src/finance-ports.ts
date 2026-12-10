@@ -420,6 +420,7 @@ export interface FundAccountLedgerReport {
   readonly periodOutflow: string;
   readonly closingBalance: string;
   readonly totalEntries?: number;
+  readonly totalPages?: number;
   readonly page?: number;
   readonly pageSize?: number;
   readonly entries: readonly FundAccountLedgerEntry[];

@@ -38,6 +38,23 @@ const formatExactMoney = (minor: bigint): string => {
   return `${neg ? '-' : ''}${intPart}.${String(abs % 100n).padStart(2, '0')}`;
 };
 const formatSignedExactPlain = (minor: bigint): string => (minor === 0n ? '0.00' : minor > 0n ? `+${formatExactMoney(minor)}` : formatExactMoney(minor));
+const formatPlainMinor = (m: bigint): string => `${m < 0n ? '-' : ''}${(m < 0n ? -m : m) / 100n}.${String((m < 0n ? -m : m) % 100n).padStart(2, '0')}`;
+function groupLedgerEntriesByDay(entries: readonly FundAccountLedgerReport['entries'][number][]) {
+  const groups: { businessDate: string; entries: FundAccountLedgerReport['entries'][number][]; inflowMinor: bigint; outflowMinor: bigint; netMinor: bigint; closingBalanceMinor: bigint }[] = [];
+  for (let i = 0; i < entries.length; ) {
+    const businessDate = entries[i]!.businessDate, dayEntries: FundAccountLedgerReport['entries'][number][] = [];
+    let inflowMinor = 0n, outflowMinor = 0n, closingBalanceMinor = 0n;
+    while (i < entries.length && entries[i]!.businessDate === businessDate) {
+      const e = entries[i++]!, d = toMinorBig(e.delta);
+      inflowMinor += e.inflow !== undefined ? toMinorBig(e.inflow) : (d > 0n ? d : 0n);
+      outflowMinor += e.outflow !== undefined ? toMinorBig(e.outflow) : (d < 0n ? -d : 0n);
+      closingBalanceMinor = toMinorBig(e.runningBalance);
+      dayEntries.push(e);
+    }
+    groups.push({ businessDate, entries: dayEntries, inflowMinor, outflowMinor, netMinor: inflowMinor - outflowMinor, closingBalanceMinor });
+  }
+  return groups;
+}
 const formatYuanExact = (val: string | undefined | null, plusPos = false): string => {
   const m = toMinorBig(val);
   if (m < 0n) return `-¥${formatExactMoney(-m)}`;
@@ -797,13 +814,16 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
       const rows: string[][] = [
         ['日期', '业务类型', '单据编号', '归属 / 对方', '备注', '收入 (+)', '支出 (-)', '本笔增减', '账户余额'],
         [applied.dateFrom || '期初', '期初余额', '', '期初资金结转', '', '', '', '—', full.openingBalance],
-        ...full.entries.map(e => {
+      ];
+      for (const day of groupLedgerEntriesByDay(full.entries)) {
+        for (const e of day.entries) {
           const dMinor = toMinorBig(e.delta);
           const inStr = e.inflow !== undefined ? (isZeroDecimal(e.inflow) ? '' : e.inflow) : (dMinor > 0n ? e.delta : '');
           const outStr = e.outflow !== undefined ? (isZeroDecimal(e.outflow) ? '' : e.outflow) : (dMinor < 0n ? absDecimal(e.delta) : '');
-          return [e.businessDate, FUND_LABELS[e.sourceKind], e.number, e.scopeLabel ?? e.counterpartyOrSummary, e.note ?? '', inStr, outStr, formatSignedExactPlain(dMinor), e.runningBalance];
-        }),
-      ];
+          rows.push([e.businessDate, FUND_LABELS[e.sourceKind], e.number, e.scopeLabel ?? e.counterpartyOrSummary, e.note ?? '', inStr, outStr, formatSignedExactPlain(dMinor), e.runningBalance]);
+        }
+        rows.push(['', '日合计', '', '', '', day.inflowMinor > 0n ? formatPlainMinor(day.inflowMinor) : '', day.outflowMinor > 0n ? formatPlainMinor(day.outflowMinor) : '', day.netMinor === 0n ? '0.00' : formatSignedExactPlain(day.netMinor), formatPlainMinor(day.closingBalanceMinor)]);
+      }
       await downloadFinanceWorkbook(createWorkbook, rows, `${full.accountName}流水`, `${full.accountName}_流水_${todayIso()}.xlsx`);
     } catch (err) { handleErr(err); }
   };
@@ -847,38 +867,39 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
                 : <>
                   {displayedPage === 1 && <tr className="fin-opening-row"><td>{applied.dateFrom || '期初'}</td><td>期初余额</td><td /><td>期初资金结转</td><td className="fin-muted">—</td><td className="fin-num" /><td className="fin-num" /><td className="fin-num fin-muted">—</td><td className={`fin-num ${toMinorBig(ledger.openingBalance) < 0n ? 'fin-neg' : ''}`} style={{ fontWeight: 600 }}>{formatExactMoney(toMinorBig(ledger.openingBalance))}</td></tr>}
                   {ledger.entries.length === 0 ? <tr><td colSpan={9} className="fin-muted fin-center" style={{ padding: 28 }}>本期暂无账户流水</td></tr>
-                    : ledger.entries.map((entry, idx) => {
-                      const dMinor = toMinorBig(entry.delta), inMinor = entry.inflow !== undefined ? toMinorBig(entry.inflow) : (dMinor > 0n ? dMinor : 0n), outMinor = entry.outflow !== undefined ? toMinorBig(entry.outflow) : (dMinor < 0n ? -dMinor : 0n), runMinor = toMinorBig(entry.runningBalance);
-                      const dayExpanded = entry.sourceKind === 'SALES_DAILY' ? expandedDays[entry.businessDate] : undefined;
-                      const scopeText = entry.scopeLabel !== undefined ? (entry.scopeLabel || '—') : entry.counterpartyOrSummary;
-                      const noteText = entry.note ?? '';
-                      return (
-                        <Fragment key={`${entry.businessDate}-${entry.number}-${idx}`}>
-                          <tr>
-                            <td>{entry.businessDate}</td>
-                            <td>{entry.sourceKind === 'SALES_DAILY' ? <span className="fin-tag sm green">销货日合计</span> : <span className={`fin-tag sm ${entry.sourceKind === 'ACCOUNT_TRANSFER' ? 'gray' : entry.sourceKind === 'EXPENSE' ? 'blue' : 'neutral'}`}>{FUND_LABELS[entry.sourceKind]}</span>}</td>
-                            <td>{entry.sourceKind === 'SALES_DAILY' ? <button type="button" className="fin-link-btn" onClick={() => void toggleDay(entry.businessDate)}>{dayExpanded ? `▾ 收起 ${entry.salesCount ?? 0} 笔` : `▸ 展开 ${entry.salesCount ?? 0} 笔`}</button> : entry.documentId && entry.sourceKind === 'SALES' ? <button type="button" className="fin-link-btn" onClick={() => onNavigate(`sales/view/${encodeURIComponent(entry.documentId!)}`)}>{entry.number}</button> : entry.documentId && ['PAYMENT', 'RECEIPT', 'EXPENSE', 'OTHER_INCOME', 'ACCOUNT_TRANSFER'].includes(entry.sourceKind) ? <button type="button" className="fin-link-btn" onClick={() => onNavigate(`finance/bookkeeping/doc/${encodeURIComponent(entry.documentId!)}`)}>{entry.number}</button> : <span className="fin-muted">{entry.number}</span>}</td>
-                            <td className="fin-ellipsis" title={scopeText}>{scopeText}</td>
-                            <td className={`fin-wrap ${noteText ? '' : 'fin-muted'}`} title={noteText}>{noteText || '—'}</td>
-                            <td className="fin-num fin-pos">{inMinor > 0n ? formatExactMoney(inMinor) : ''}</td>
-                            <td className="fin-num fin-neg">{outMinor > 0n ? formatExactMoney(outMinor) : ''}</td>
-                            <td className={`fin-num ${dMinor > 0n ? 'fin-pos' : dMinor < 0n ? 'fin-neg' : 'fin-muted'}`}>{dMinor === 0n ? '0.00' : formatSignedExactPlain(dMinor)}</td>
-                            <td className={`fin-num ${runMinor < 0n ? 'fin-neg' : ''}`} style={{ fontWeight: 600 }}>{formatExactMoney(runMinor)}</td>
-                          </tr>
-                          {dayExpanded === 'loading' && <tr className="fin-sub-row"><td colSpan={9} style={{ paddingLeft: 24 }}>正在展开 {entry.businessDate} 销货明细…</td></tr>}
-                          {Array.isArray(dayExpanded) && dayExpanded.map(item => {
-                            const sdMinor = toMinorBig(item.delta), sInMinor = item.inflow !== undefined ? toMinorBig(item.inflow) : (sdMinor > 0n ? sdMinor : 0n), sOutMinor = item.outflow !== undefined ? toMinorBig(item.outflow) : (sdMinor < 0n ? -sdMinor : 0n);
-                            const subScope = [item.hallName, item.customerName].filter(Boolean).join(' · ') || item.customerName;
-                            const subNote = [item.note, item.splitSummary].filter(Boolean).join('；');
-                            return <tr key={item.salesId} className="fin-sub-row"><td style={{ paddingLeft: 22 }}>↳ {item.businessTime || '当日'}</td><td>销货单</td><td><button type="button" className="fin-link-btn" onClick={() => onNavigate(`sales/view/${encodeURIComponent(item.salesId)}`)}>{item.number}</button></td><td className="fin-ellipsis" title={subScope}>{subScope}</td><td className={`fin-wrap ${subNote ? '' : 'fin-muted'}`} title={subNote}>{subNote || '—'}</td><td className="fin-num fin-pos">{sInMinor > 0n ? formatExactMoney(sInMinor) : ''}</td><td className="fin-num fin-neg">{sOutMinor > 0n ? formatExactMoney(sOutMinor) : ''}</td><td className={`fin-num ${sdMinor > 0n ? 'fin-pos' : sdMinor < 0n ? 'fin-neg' : 'fin-muted'}`}>{sdMinor === 0n ? '0.00' : formatSignedExactPlain(sdMinor)}</td><td className="fin-num fin-muted">—</td></tr>;
-                          })}
-                        </Fragment>
-                      );
-                    })}
-                  {(() => {
-                    const netDeltaM = toMinorBig(ledger.periodInflow) - toMinorBig(ledger.periodOutflow);
-                    return <tr className="fin-total-row"><td>合计</td><td /><td /><td colSpan={2}>期间共 {totalEntries} 条主流水</td><td className="fin-num fin-pos">{formatExactMoney(toMinorBig(ledger.periodInflow))}</td><td className="fin-num fin-neg">{formatExactMoney(toMinorBig(ledger.periodOutflow))}</td><td className={`fin-num ${netDeltaM > 0n ? 'fin-pos' : netDeltaM < 0n ? 'fin-neg' : ''}`}>{formatSignedExactPlain(netDeltaM)}</td><td className={`fin-num ${closeBalM < 0n ? 'fin-neg' : ''}`}>{formatExactMoney(closeBalM)}</td></tr>;
-                  })()}
+                    : groupLedgerEntriesByDay(ledger.entries).map(day => (
+                      <Fragment key={`day-${day.businessDate}`}>
+                        {day.entries.map((entry, idx) => {
+                          const dMinor = toMinorBig(entry.delta), inMinor = entry.inflow !== undefined ? toMinorBig(entry.inflow) : (dMinor > 0n ? dMinor : 0n), outMinor = entry.outflow !== undefined ? toMinorBig(entry.outflow) : (dMinor < 0n ? -dMinor : 0n), runMinor = toMinorBig(entry.runningBalance);
+                          const dayExpanded = entry.sourceKind === 'SALES_DAILY' ? expandedDays[entry.businessDate] : undefined;
+                          const scopeText = entry.scopeLabel !== undefined ? (entry.scopeLabel || '—') : entry.counterpartyOrSummary;
+                          const noteText = entry.note ?? '';
+                          return (
+                            <Fragment key={`${entry.businessDate}-${entry.number}-${idx}`}>
+                              <tr>
+                                <td>{entry.businessDate}</td>
+                                <td>{entry.sourceKind === 'SALES_DAILY' ? <span className="fin-tag sm green">销货日合计</span> : <span className={`fin-tag sm ${entry.sourceKind === 'ACCOUNT_TRANSFER' ? 'gray' : entry.sourceKind === 'EXPENSE' ? 'blue' : 'neutral'}`}>{FUND_LABELS[entry.sourceKind]}</span>}</td>
+                                <td>{entry.sourceKind === 'SALES_DAILY' ? <button type="button" className="fin-link-btn" onClick={() => void toggleDay(entry.businessDate)}>{dayExpanded ? `▾ 收起 ${entry.salesCount ?? 0} 笔` : `▸ 展开 ${entry.salesCount ?? 0} 笔`}</button> : entry.documentId && entry.sourceKind === 'SALES' ? <button type="button" className="fin-link-btn" onClick={() => onNavigate(`sales/view/${encodeURIComponent(entry.documentId!)}`)}>{entry.number}</button> : entry.documentId && ['PAYMENT', 'RECEIPT', 'EXPENSE', 'OTHER_INCOME', 'ACCOUNT_TRANSFER'].includes(entry.sourceKind) ? <button type="button" className="fin-link-btn" onClick={() => onNavigate(`finance/bookkeeping/doc/${encodeURIComponent(entry.documentId!)}`)}>{entry.number}</button> : <span className="fin-muted">{entry.number}</span>}</td>
+                                <td className="fin-ellipsis" title={scopeText}>{scopeText}</td>
+                                <td className={`fin-wrap ${noteText ? '' : 'fin-muted'}`} title={noteText}>{noteText || '—'}</td>
+                                <td className="fin-num fin-pos">{inMinor > 0n ? formatExactMoney(inMinor) : ''}</td>
+                                <td className="fin-num fin-neg">{outMinor > 0n ? formatExactMoney(outMinor) : ''}</td>
+                                <td className={`fin-num ${dMinor > 0n ? 'fin-pos' : dMinor < 0n ? 'fin-neg' : 'fin-muted'}`}>{dMinor === 0n ? '0.00' : formatSignedExactPlain(dMinor)}</td>
+                                <td className={`fin-num ${runMinor < 0n ? 'fin-neg' : ''}`} style={{ fontWeight: 600 }}>{formatExactMoney(runMinor)}</td>
+                              </tr>
+                              {dayExpanded === 'loading' && <tr className="fin-sub-row"><td colSpan={9} style={{ paddingLeft: 24 }}>正在展开 {entry.businessDate} 销货明细…</td></tr>}
+                              {Array.isArray(dayExpanded) && dayExpanded.map(item => {
+                                const sdMinor = toMinorBig(item.delta), sInMinor = item.inflow !== undefined ? toMinorBig(item.inflow) : (sdMinor > 0n ? sdMinor : 0n), sOutMinor = item.outflow !== undefined ? toMinorBig(item.outflow) : (sdMinor < 0n ? -sdMinor : 0n);
+                                const subScope = [item.hallName, item.customerName].filter(Boolean).join(' · ') || item.customerName;
+                                const subNote = [item.note, item.splitSummary].filter(Boolean).join('；');
+                                return <tr key={item.salesId} className="fin-sub-row"><td style={{ paddingLeft: 22 }}>↳ {item.businessTime || '当日'}</td><td>销货单</td><td><button type="button" className="fin-link-btn" onClick={() => onNavigate(`sales/view/${encodeURIComponent(item.salesId)}`)}>{item.number}</button></td><td className="fin-ellipsis" title={subScope}>{subScope}</td><td className={`fin-wrap ${subNote ? '' : 'fin-muted'}`} title={subNote}>{subNote || '—'}</td><td className="fin-num fin-pos">{sInMinor > 0n ? formatExactMoney(sInMinor) : ''}</td><td className="fin-num fin-neg">{sOutMinor > 0n ? formatExactMoney(sOutMinor) : ''}</td><td className={`fin-num ${sdMinor > 0n ? 'fin-pos' : sdMinor < 0n ? 'fin-neg' : 'fin-muted'}`}>{sdMinor === 0n ? '0.00' : formatSignedExactPlain(sdMinor)}</td><td className="fin-num fin-muted">—</td></tr>;
+                              })}
+                            </Fragment>
+                          );
+                        })}
+                        <tr className="fin-daily-subtotal-row"><td /><td className="fin-daily-label">日合计</td><td /><td /><td /><td className="fin-num fin-daily-num">{day.inflowMinor > 0n ? formatExactMoney(day.inflowMinor) : ''}</td><td className="fin-num fin-daily-num">{day.outflowMinor > 0n ? formatExactMoney(day.outflowMinor) : ''}</td><td className="fin-num fin-daily-num">{day.netMinor === 0n ? '0.00' : formatSignedExactPlain(day.netMinor)}</td><td className="fin-num fin-daily-bal">{formatExactMoney(day.closingBalanceMinor)}</td></tr>
+                      </Fragment>
+                    ))}
                 </>}
             </tbody>
           </table>
@@ -886,7 +907,7 @@ export function FinanceAccountsPage(props: FinanceReportCommonProps) {
         {ledger && (
           <div className="fin-foot">
             <div className="fin-totals"><span>期初 <strong>{formatExactMoney(toMinorBig(ledger.openingBalance))}</strong> + 本期收入 <strong>{formatExactMoney(toMinorBig(ledger.periodInflow))}</strong> − 本期支出 <strong>{formatExactMoney(toMinorBig(ledger.periodOutflow))}</strong> = 期末 <strong className={closeBalM < 0n ? 'fin-neg' : ''}>{formatExactMoney(closeBalM)}</strong></span></div>
-            <Pagination page={displayedPage} size={displayedPageSize} total={totalEntries} busy={ledgerLoading} unit="条" pageSizes={[50, 100, 200]} selectLabel="每页流水条数" change={p => { void loadLedger(selectedAccountId, { page: p }); }} sizeChange={s => { void loadLedger(selectedAccountId, { page: 1, pageSize: s as 50 | 100 | 200 }); }} />
+            <Pagination page={displayedPage} size={displayedPageSize} total={totalEntries} totalPages={ledger.totalPages} busy={ledgerLoading} unit="条" pageSizes={[50, 100, 200]} selectLabel="每页流水条数" change={p => { void loadLedger(selectedAccountId, { page: p }); }} sizeChange={s => { void loadLedger(selectedAccountId, { page: 1, pageSize: s as 50 | 100 | 200 }); }} />
           </div>
         )}
       </section>

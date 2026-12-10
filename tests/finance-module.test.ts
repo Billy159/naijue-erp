@@ -504,6 +504,7 @@ test("finance query reader: fund account ledger clamps out-of-range page and ord
     new AbortController().signal,
   );
   assert.equal(ledger.page, 1);
+  assert.equal(ledger.totalPages, 1);
   assert.equal(ledger.totalEntries, 1);
   assert.equal(ledger.entries.length, 1);
   assert.equal(ledger.entries[0]?.inflow, "100.00");
@@ -514,6 +515,64 @@ test("finance query reader: fund account ledger clamps out-of-range page and ord
   assert.ok(capturedSql.includes("ORDER BY business_date ASC, sort_rank ASC, number ASC, tie_key ASC"), "fund ledger query must include tie_key in ORDER BY");
   assert.ok(capturedSql.includes("SUM(GREATEST(delta, 0))::numeric AS inflow"), "SALES_DAILY must preserve gross inflow separately from outflow");
   assert.equal(capturedSql.includes("ph.note"), false, "pure FINANCE fund ledger query must never read purchase_header.note");
+});
+
+test("finance fund ledger pagination keeps each natural day intact so daily subtotals never split across pages", async () => {
+  const rows = [
+    ...Array.from({ length: 40 }, (_, i) => ({
+      opening_bal: "0.00", period_inflow: "650.00", period_outflow: "0.00",
+      business_date: "2026-12-01", source_kind: "RECEIPT", document_id: null,
+      number: `SK-01-${String(i + 1).padStart(3, "0")}`, summary: "收款", scope_label: "客户A", doc_note: null,
+      delta: "10.00", inflow: "10.00", outflow: "0.00", sort_rank: 2, sales_count: 1,
+    })),
+    ...Array.from({ length: 20 }, (_, i) => ({
+      opening_bal: "0.00", period_inflow: "650.00", period_outflow: "0.00",
+      business_date: "2026-12-02", source_kind: "RECEIPT", document_id: null,
+      number: `SK-02-${String(i + 1).padStart(3, "0")}`, summary: "收款", scope_label: "客户A", doc_note: null,
+      delta: "10.00", inflow: "10.00", outflow: "0.00", sort_rank: 2, sales_count: 1,
+    })),
+    ...Array.from({ length: 5 }, (_, i) => ({
+      opening_bal: "0.00", period_inflow: "650.00", period_outflow: "0.00",
+      business_date: "2026-12-03", source_kind: "RECEIPT", document_id: null,
+      number: `SK-03-${String(i + 1).padStart(3, "0")}`, summary: "收款", scope_label: "客户A", doc_note: null,
+      delta: "10.00", inflow: "10.00", outflow: "0.00", sort_rank: 2, sales_count: 1,
+    })),
+  ];
+  const mockPool: PgPool = {
+    async query() { return { rows: [] }; },
+    async connect() {
+      return {
+        async query(sql: string) {
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "财务", role: "FINANCE", roles: ["FINANCE"], employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.payment_account WHERE id")) return { rows: [{ id: ID_ACC_A, name: "20501兴业银行" }] };
+          if (sql.includes("FROM collapsed")) return { rows };
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  const p1 = await reader.queryFundAccountLedger({ accountId: ID_ACTOR, hallId: null }, { accountId: ID_ACC_A, dateFrom: null, dateTo: null, collapseDailySales: false, page: 1, pageSize: 50 }, new AbortController().signal);
+  assert.equal(p1.totalEntries, 65);
+  assert.equal(p1.totalPages, 2);
+  assert.equal(p1.page, 1);
+  assert.equal(p1.entries.length, 40);
+  assert.ok(p1.entries.every(e => e.businessDate === "2026-12-01"), "page 1 must stop before 2026-12-02 rather than splitting it");
+
+  const p2 = await reader.queryFundAccountLedger({ accountId: ID_ACTOR, hallId: null }, { accountId: ID_ACC_A, dateFrom: null, dateTo: null, collapseDailySales: false, page: 2, pageSize: 50 }, new AbortController().signal);
+  assert.equal(p2.totalPages, 2);
+  assert.equal(p2.page, 2);
+  assert.equal(p2.entries.length, 25);
+  assert.equal(p2.entries[0]?.businessDate, "2026-12-02");
+  assert.equal(p2.entries[24]?.businessDate, "2026-12-03");
+
+  const full = await reader.queryFundAccountLedger({ accountId: ID_ACTOR, hallId: null }, { accountId: ID_ACC_A, dateFrom: null, dateTo: null, collapseDailySales: false, page: 1, pageSize: 0 }, new AbortController().signal);
+  assert.equal(full.totalPages, 1);
+  assert.equal(full.entries.length, 65);
 });
 
 test("finance security: pure FINANCE cannot read purchase_header.note in party statement or fund ledger, while ADMIN/WAREHOUSE can", async () => {

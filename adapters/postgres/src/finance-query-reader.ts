@@ -1038,16 +1038,28 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         });
       }
 
-      const pageSize = q.pageSize ?? 200, requestedPage = q.page ?? 1;
-      const maxPage = pageSize === 0 ? 1 : Math.max(1, Math.ceil(entries.length / pageSize));
-      const page = pageSize === 0 ? 1 : Math.min(requestedPage, maxPage);
-      const pagedEntries = pageSize === 0 ? entries : entries.slice((page - 1) * pageSize, page * pageSize);
+      const pageSize = q.pageSize ?? 200, requestedPage = q.page ?? 1, ranges: [number, number][] = [];
+      if (pageSize === 0 || entries.length === 0) ranges.push([0, entries.length]);
+      else {
+        let pageStart = 0;
+        for (let i = 0; i < entries.length; ) {
+          const day = entries[i]!.businessDate;
+          let j = i + 1;
+          while (j < entries.length && entries[j]!.businessDate === day) j++;
+          if (i > pageStart && j - pageStart > pageSize) { ranges.push([pageStart, i]); pageStart = i; }
+          i = j;
+        }
+        ranges.push([pageStart, entries.length]);
+      }
+      const totalPages = ranges.length, page = pageSize === 0 ? 1 : Math.min(Math.max(1, requestedPage), totalPages);
+      const [sliceStart, sliceEnd] = ranges[page - 1] ?? [0, 0];
+      const pagedEntries = pageSize === 0 ? entries : entries.slice(sliceStart, sliceEnd);
 
       return {
         accountId: q.accountId, accountName: String(acc.name), group: classifyFundAccountGroup(String(acc.name)),
         openingBalance: formatMinorMoney(opening), periodInflow: formatMinorMoney(periodInflow),
         periodOutflow: formatMinorMoney(periodOutflow), closingBalance: formatMinorMoney(running),
-        totalEntries: entries.length, page, pageSize, entries: pagedEntries,
+        totalEntries: entries.length, totalPages, page, pageSize, entries: pagedEntries,
       };
     });
   }
