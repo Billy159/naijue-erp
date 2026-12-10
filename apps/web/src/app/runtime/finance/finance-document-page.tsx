@@ -79,7 +79,6 @@ function copyEditorAsNew(source: EditorState, refs: FinanceReferencesResult | nu
   const hasHall = (id: string) => !refs || refs.halls.some(h => h.id === id && h.enabled);
   const hasAcc = (id: string) => !refs || refs.accounts.some(a => a.id === id && a.enabled);
   const hasCat = (id: string, kind: 'EXPENSE' | 'INCOME') => !refs || refs.categories.some(c => c.id === id && c.kind === kind && c.enabled && c.isLeaf);
-  const firstAcc = refs?.accounts.find(a => a.enabled && a.group !== 'MALL_COUNTER') ?? refs?.accounts.find(a => a.enabled) ?? null;
 
   const isPartyDoc = source.docKind === 'PAYMENT' || source.docKind === 'RECEIPT';
   let partyKey = '';
@@ -100,10 +99,10 @@ function copyEditorAsNew(source: EditorState, refs: FinanceReferencesResult | nu
       return { key: nextKey(), categoryId: l.categoryId, amount: '', purpose: l.purpose };
     })
     : [];
-  const rawSettlements = source.docKind === 'ACCOUNT_TRANSFER'
+  const rawSettlements: SettlementDraft[] = source.docKind === 'ACCOUNT_TRANSFER'
     ? []
     : (source.unpaidCredit || source.settlements.length === 0)
-      ? [{ key: nextKey(), paymentAccountId: firstAcc?.id ?? '', paymentMethodId: null, amount: '' }]
+      ? (warnings.push('原单无付款账户'), [{ key: nextKey(), paymentAccountId: '', paymentMethodId: null, amount: '', clearedDisabledRef: true }])
       : source.settlements.map(s => {
         if (s.paymentAccountId && !hasAcc(s.paymentAccountId)) { warnings.push('资金账户已停用'); return { key: nextKey(), paymentAccountId: '', paymentMethodId: null, amount: '', clearedDisabledRef: true }; }
         return { key: nextKey(), paymentAccountId: s.paymentAccountId, paymentMethodId: null, amount: '' };
