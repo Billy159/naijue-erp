@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FinanceDocumentListItem, FinanceDocumentListPage, FinanceReferencesResult, FundAccountLedgerReport, FundAccountSalesDayItem, FundAccountSummaryReport, PartyReconciliationReport, PartyStatementEntry, PartyStatementReport, ProfitReport } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinanceAdjustDirection, FinancePartyKind, FundAccountGroup } from '../../../../../../packages/domain/src/finance.ts';
-import { ACCOUNT_GROUP_LABELS, FinanceHttpError, PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, formatSignedYuan, isDefiniteFinanceWriteFailure, todayIso, type FinanceHttpClient } from '../../../finance/client.ts';
+import { ACCOUNT_GROUP_LABELS, ADJUST_DIRECTION_LABELS, FinanceHttpError, PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, formatSignedYuan, isDefiniteFinanceWriteFailure, todayIso, type FinanceHttpClient } from '../../../finance/client.ts';
 import { Pagination } from '../common/ui/pagination.tsx';
 import { FinanceAmountInput, FinanceDateInput, FinanceDrawer, FinancePillTabs, FinanceSearchSelect, buildAccountOptions, type FinanceSelectOption } from './finance-pickers.tsx';
 
@@ -238,10 +238,12 @@ function getOrCreatePendingDebtKey(sig: string, newRequestKey: () => string): st
 function clearPendingDebtKey(sig: string): void { const map = readPendingDebtKeys(); if (map.delete(sig)) writePendingDebtKeys(map); }
 interface SelectedPartyTarget { readonly partyKind: FinancePartyKind; readonly partyId: string; readonly code: string; readonly name: string; readonly isRetail?: boolean | undefined; }
 const isDebtPayableDirection = (dir: FinanceAdjustDirection | null) => dir === 'PAYABLE_UP' || dir === 'RECEIVABLE_DOWN';
-function classifyDebtDisplay(partyKind: FinancePartyKind | null | undefined, dir: FinanceAdjustDirection | null | undefined): { readonly label: string; readonly isIncrease: boolean; readonly tone: 'blue' | 'amber' | 'green' } {
-  const isNegNet = isDebtPayableDirection(dir ?? null);
-  if (partyKind === 'SUPPLIER') return isNegNet ? { label: '应付增加', isIncrease: true, tone: 'amber' } : { label: '应付减少', isIncrease: false, tone: 'green' };
-  return !isNegNet ? { label: '应收增加', isIncrease: true, tone: 'blue' } : { label: '应收减少', isIncrease: false, tone: 'green' };
+const isPartySideIncrease = (partyKind: FinancePartyKind | null | undefined, dir: FinanceAdjustDirection | null | undefined) => partyKind === 'SUPPLIER' ? isDebtPayableDirection(dir ?? null) : !isDebtPayableDirection(dir ?? null);
+function classifyDebtDisplay(dir: FinanceAdjustDirection | null | undefined): { readonly label: string; readonly isIncrease: boolean; readonly tone: 'blue' | 'amber' | 'green' } {
+  if (dir === 'RECEIVABLE_UP') return { label: ADJUST_DIRECTION_LABELS.RECEIVABLE_UP, isIncrease: true, tone: 'blue' };
+  if (dir === 'RECEIVABLE_DOWN') return { label: ADJUST_DIRECTION_LABELS.RECEIVABLE_DOWN, isIncrease: false, tone: 'green' };
+  if (dir === 'PAYABLE_UP') return { label: ADJUST_DIRECTION_LABELS.PAYABLE_UP, isIncrease: true, tone: 'amber' };
+  return { label: ADJUST_DIRECTION_LABELS.PAYABLE_DOWN, isIncrease: false, tone: 'green' };
 }
 
 export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
@@ -380,7 +382,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       const origPartyKey = d.partyKind && d.partyId ? `${d.partyKind}:${d.partyId}` : '', origDir = d.adjustDirection ?? 'PAYABLE_UP', amtMinor = toMinorBig(d.totalAmount);
       const origSignedMinor = d.status === 'APPROVED' ? (isDebtPayableDirection(origDir) ? -amtMinor : amtMinor) : 0n;
       setDebtEditing({ id: d.id, version: d.version, number: d.number, status: d.status, origPartyKey, origDirection: origDir, origSignedMinor, origDate: d.businessDate, origAmount: d.totalAmount, origNote: d.note ?? '' });
-      setDebtPartyKey(origPartyKey); setDebtChangeMode(classifyDebtDisplay(d.partyKind, origDir).isIncrease ? 'UP' : 'DOWN');
+      setDebtPartyKey(origPartyKey); setDebtChangeMode(isPartySideIncrease(d.partyKind, origDir) ? 'UP' : 'DOWN');
       setDebtDate(d.businessDate); setDebtAmount(d.totalAmount); setDebtNote(d.note ?? ''); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtViewOnly(true); setDebtDrawerOpen(true);
     } catch (err) { if (reqSeq === debtOpenReqSeqRef.current) handleErr(err); }
   };
@@ -388,7 +390,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     if (!debtEditing || debtLocked) return;
     setDebtDrawerErr(null);
     const origKind = debtEditing.origPartyKey.split(':')[0] as FinancePartyKind | undefined;
-    setDebtPartyKey(debtEditing.origPartyKey); setDebtChangeMode(classifyDebtDisplay(origKind, debtEditing.origDirection).isIncrease ? 'UP' : 'DOWN');
+    setDebtPartyKey(debtEditing.origPartyKey); setDebtChangeMode(isPartySideIncrease(origKind, debtEditing.origDirection) ? 'UP' : 'DOWN');
     setDebtDate(debtEditing.origDate); setDebtAmount(debtEditing.origAmount); setDebtNote(debtEditing.origNote);
     setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtViewOnly(true);
   };
@@ -405,7 +407,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
 
   const resolveAdjustDirection = (partyKeyStr: string, mode: 'UP' | 'DOWN'): FinanceAdjustDirection => {
     const [pk] = partyKeyStr.split(':') as [FinancePartyKind, string];
-    if (debtEditing && debtEditing.origPartyKey.split(':')[0] === pk && classifyDebtDisplay(pk, debtEditing.origDirection).isIncrease === (mode === 'UP')) return debtEditing.origDirection;
+    if (debtEditing && debtEditing.origPartyKey.split(':')[0] === pk && isPartySideIncrease(pk, debtEditing.origDirection) === (mode === 'UP')) return debtEditing.origDirection;
     return pk === 'SUPPLIER' ? (mode === 'UP' ? 'PAYABLE_UP' : 'PAYABLE_DOWN') : (mode === 'UP' ? 'RECEIVABLE_UP' : 'RECEIVABLE_DOWN');
   };
 
@@ -481,7 +483,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       if (debtApplied.partyKey.includes(':')) { const parts = debtApplied.partyKey.split(':'); pk = parts[0] as FinancePartyKind; pid = parts[1] ?? null; }
       const res = await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'APPROVED', partyKind: pk, partyId: pid, dateFrom: debtApplied.dateFrom || null, dateTo: debtApplied.dateTo || null, search: debtApplied.search, page: 1, pageSize: 0 });
       if (res.total > res.items.length) notify(`当前筛选共 ${res.total} 笔，已导出前 ${res.items.length} 笔；建议缩小日期范围分批导出`);
-      const rows: string[][] = [['日期', '单据编号', '类型', '往来单位', '备注', '金额'], ...res.items.map(d => { const info = classifyDebtDisplay(d.partyKind, d.adjustDirection); const pName = d.partyName ? (d.partyKind === 'SUPPLIER' ? `${d.partyName}（供应商）` : d.partyName) : ''; return [d.businessDate, d.number, info.label, pName, d.note ?? '', info.isIncrease ? d.totalAmount : `-${d.totalAmount}`]; })];
+      const rows: string[][] = [['日期', '单据编号', '类型', '往来单位', '备注', '金额'], ...res.items.map(d => { const info = classifyDebtDisplay(d.adjustDirection); const pName = d.partyName ? (d.partyKind === 'SUPPLIER' ? `${d.partyName}（供应商）` : d.partyName) : ''; return [d.businessDate, d.number, info.label, pName, d.note ?? '', info.isIncrease ? d.totalAmount : `-${d.totalAmount}`]; })];
       await downloadFinanceWorkbook(createWorkbook, rows, '欠账记录', `欠账记录_${todayIso()}.xlsx`);
     } catch (err) { handleErr(err); }
   };
@@ -691,7 +693,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
                     {debtListLoading && !debtPageData ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>正在读取欠账记录…</td></tr>
                       : !debtPageData || debtPageData.items.length === 0 ? <tr><td colSpan={7} className="fin-muted fin-center" style={{ padding: 28 }}>暂无符合条件的欠账记录</td></tr>
                       : debtPageData.items.map(d => {
-                        const info = classifyDebtDisplay(d.partyKind, d.adjustDirection);
+                        const info = classifyDebtDisplay(d.adjustDirection);
                         const partyLabel = d.partyName ? (d.partyKind === 'SUPPLIER' ? `${d.partyName}（供应商）` : d.partyName) : '—';
                         return (
                           <tr key={d.id}>
