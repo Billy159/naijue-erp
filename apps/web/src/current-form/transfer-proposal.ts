@@ -80,7 +80,7 @@ export class TransferProposalSession {
   #responsibleDefaultClosed = false;
   readonly #savedLines = new Map<string, { readonly skuId: string; readonly snapshot: TransferDraftDto['lines'][number]['snapshot'] }>();
   readonly #sizeGroups = new Map<string, DictionarySizeGroup>();
-  #skuRead: AbortController | null = null; #skuSequence = 0;
+  #skuRead: AbortController | null = null; #skuSequence = 0; #rowSkuSequence = 0;
   #nextPendingRow = 0;
   readonly #rowSkuReads = new Map<string, { seq: number; controller: AbortController }>();
   #appendBasis: { draft: TransferProposal; pending: TransferPendingEntry; replacement: TransferProposalSnapshot['replacement']; matrixQuantities: TransferProposalSnapshot['matrixQuantities'] } | null = null;
@@ -259,7 +259,7 @@ export class TransferProposalSession {
     if (this.#state.disposed || !initial) return;
     let product = initial.product;
     this.#cancelRowSkuRead(rowId);
-    const seq = ++this.#skuSequence, controller = new AbortController();
+    const seq = ++this.#rowSkuSequence, controller = new AbortController();
     this.#rowSkuReads.set(rowId, { seq, controller });
     const signal = AbortSignal.any([controller.signal, this.#scope.signal]);
     const isCurrent = () => !signal.aborted && !this.#state.disposed && this.#rowSkuReads.get(rowId)?.seq === seq && this.#state.pendingRows.some(item => item.id === rowId);
@@ -314,7 +314,7 @@ export class TransferProposalSession {
         } else {
           const mergedStr = quantity(totalAdd.toString()).toString();
           if (resolvedSku) nextLines.push({ sku: resolvedSku, product: row.product, quantity: mergedStr });
-          else { const sizeObj = group?.sizes.find(s => s.id === sizeId); if (!group || !sizeObj) throw Error(); nextLines.push({ sku: null, product: row.product, quantity: mergedStr, specification: { color: row.color, fit: row.fit, size: { id: sizeObj.id, name: sizeObj.name }, sizeGroup: { id: group.id, name: group.name } } }); }
+          else { const sizeObj = group?.sizes.find(s => s.id === sizeId); if (!group || !sizeObj) throw Error(); nextMatrix[matrixKey] = { rowKey, product: row.product, colorId: row.color.id, fitId: row.fit.id, sizeId, sizeName: sizeObj.name, quantity: mergedStr }; }
           if (sizeId === extraSku.sizeId) nextSkuQty = mergedStr;
         }
       }
