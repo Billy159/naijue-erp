@@ -95,7 +95,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
     if (!report) return;
     const rows: string[][] = [['营业厅/部门', '销售净额', '货品成本', '参考毛利', '毛利率', '门店支出', '门店利润', '净利率'], ...report.rows.map(r => [r.unitName, r.netSales, r.refCost, r.grossProfit, r.grossMarginPct ?? '—', r.operatingExpense, r.netContribution, r.netMarginPct ?? '—'])];
     if (toMinorBig(report.otherIncomeTotal) !== 0n) rows.push(['其他经营收入（日常收入单）', '—', '—', '—', '—', '—', report.otherIncomeTotal, '—']);
-    if (toMinorBig(report.settlementAdjustmentTotal) !== 0n) rows.push(['往来抹零与坏账核销', '—', '—', '—', '—', '—', report.settlementAdjustmentTotal, '—']);
+    if (toMinorBig(report.settlementAdjustmentTotal) !== 0n || (report.settlementAdjustmentCount ?? 0) > 0) rows.push(['往来抹零与坏账核销', '—', '—', '—', '—', '—', report.settlementAdjustmentTotal, '—']);
     rows.push(['全公司合计', report.summary.netSales, report.summary.refCost, report.summary.grossProfit, report.summary.grossMarginPct ?? '—', report.summary.operatingExpense, report.summary.netProfit, report.summary.netMarginPct ?? '—']);
     await downloadFinanceWorkbook(createWorkbook, rows, '经营利润表', `经营利润表_${applied.dateFrom || '期初'}_${applied.dateTo || todayIso()}.xlsx`);
   };
@@ -133,7 +133,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
           <thead><tr><th style={{ width: 224 }}>营业厅 / 部门</th><th className="fin-num">销售净额</th><th className="fin-num">货品成本</th><th className="fin-num">参考毛利</th><th className="fin-num" style={{ width: 84 }}>毛利率</th><th className="fin-num">门店支出</th><th className="fin-num">门店利润</th><th className="fin-num" style={{ width: 84 }}>净利率</th></tr></thead>
           <tbody>
             {loading && !report ? <tr><td colSpan={8} className="fin-muted fin-center" style={{ padding: 28 }}>正在计算经营利润…</td></tr>
-              : !report || (report.rows.length === 0 && toMinorBig(report.otherIncomeTotal) === 0n && toMinorBig(report.settlementAdjustmentTotal) === 0n) ? <tr><td colSpan={8} className="fin-muted fin-center" style={{ padding: 28 }}>本期暂无销售与费用数据</td></tr>
+              : !report || (report.rows.length === 0 && toMinorBig(report.otherIncomeTotal) === 0n && toMinorBig(report.settlementAdjustmentTotal) === 0n && (report.settlementAdjustmentCount ?? 0) === 0) ? <tr><td colSpan={8} className="fin-muted fin-center" style={{ padding: 28 }}>本期暂无销售与费用数据</td></tr>
               : <>
                 {report.rows.map(row => {
                   const salesM = toMinorBig(row.netSales), costM = toMinorBig(row.refCost), grossM = toMinorBig(row.grossProfit), expM = toMinorBig(row.operatingExpense), contribM = toMinorBig(row.netContribution);
@@ -158,7 +158,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
                     <td className="fin-num fin-muted">—</td>
                   </tr>
                 )}
-                {toMinorBig(report.settlementAdjustmentTotal) !== 0n && (
+                {(toMinorBig(report.settlementAdjustmentTotal) !== 0n || (report.settlementAdjustmentCount ?? 0) > 0) && (
                   <tr className={drillUnitKey === 'SETTLEMENT_ADJUST' ? 'fin-selected-row' : 'fin-opening-row'}>
                     <td><strong>往来抹零与坏账核销</strong></td><td className="fin-num fin-muted">—</td><td className="fin-num fin-muted">—</td><td className="fin-num fin-muted">—</td><td className="fin-num fin-muted">—</td><td className="fin-num fin-muted">—</td>
                     <td className="fin-num"><button type="button" className="fin-link-btn" style={{ color: toMinorBig(report.settlementAdjustmentTotal) >= 0n ? '#009a29' : '#f53f3f', fontWeight: 600 }} onClick={() => setDrillUnitKey('SETTLEMENT_ADJUST')}>{formatYuanExact(report.settlementAdjustmentTotal, true)}</button></td>
@@ -176,7 +176,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
       </div>
       {report && (
         <div className="fin-foot">
-          <div className="fin-totals"><span>销售净额 <strong>{formatYuanExact(report.summary.netSales)}</strong></span><span>货品成本 <strong>{formatYuanExact(report.summary.refCost)}</strong></span><span>参考毛利 <strong>{formatYuanExact(report.summary.grossProfit)}</strong>{report.summary.grossMarginPct ? ` (${report.summary.grossMarginPct.endsWith('%') ? report.summary.grossMarginPct : `${report.summary.grossMarginPct}%`})` : ''}</span><span>总支出 <strong>{formatYuanExact(report.summary.operatingExpense)}</strong></span>{toMinorBig(report.otherIncomeTotal) !== 0n && <span>其他经营收入 <strong className={toMinorBig(report.otherIncomeTotal) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.otherIncomeTotal, true)}</strong></span>}{toMinorBig(report.settlementAdjustmentTotal) !== 0n && <span>抹零与坏账 <strong className={toMinorBig(report.settlementAdjustmentTotal) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.settlementAdjustmentTotal, true)}</strong></span>}<span>参考经营净利 <strong className={toMinorBig(report.summary.netProfit) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.summary.netProfit, true)}{netMarginPct ? ` (${netMarginPct.endsWith('%') ? netMarginPct : `${netMarginPct}%`})` : ''}</strong></span></div>
+          <div className="fin-totals"><span>销售净额 <strong>{formatYuanExact(report.summary.netSales)}</strong></span><span>货品成本 <strong>{formatYuanExact(report.summary.refCost)}</strong></span><span>参考毛利 <strong>{formatYuanExact(report.summary.grossProfit)}</strong>{report.summary.grossMarginPct ? ` (${report.summary.grossMarginPct.endsWith('%') ? report.summary.grossMarginPct : `${report.summary.grossMarginPct}%`})` : ''}</span><span>总支出 <strong>{formatYuanExact(report.summary.operatingExpense)}</strong></span>{toMinorBig(report.otherIncomeTotal) !== 0n && <span>其他经营收入 <strong className={toMinorBig(report.otherIncomeTotal) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.otherIncomeTotal, true)}</strong></span>}{(toMinorBig(report.settlementAdjustmentTotal) !== 0n || (report.settlementAdjustmentCount ?? 0) > 0) && <span>抹零与坏账 <strong className={toMinorBig(report.settlementAdjustmentTotal) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.settlementAdjustmentTotal, true)}</strong></span>}<span>参考经营净利 <strong className={toMinorBig(report.summary.netProfit) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.summary.netProfit, true)}{netMarginPct ? ` (${netMarginPct.endsWith('%') ? netMarginPct : `${netMarginPct}%`})` : ''}</strong></span></div>
           <span className="fin-muted">按单据日期实时计算</span>
         </div>
       )}
@@ -450,7 +450,9 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       const partyMismatch = rcTab === 'debts' && Boolean(debtApplied.partyKey) && debtApplied.partyKey !== debtPartyKey;
       const resetDebtPage = rcTab === 'debts' && !debtEditing && debtPage !== 1;
       if (keepNext && !debtEditing) {
-        setDebtAmount(''); setDebtNote(''); setDebtIncludeInProfit(false); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtCopySeq(s => s + 1);
+        setDebtAmount(''); setDebtNote(''); setDebtIncludeInProfit(false);
+        if (debtPartyKey.includes(':')) setDebtSide(debtPartyKey.split(':')[0] === 'CUSTOMER' ? 'RECEIVABLE' : 'PAYABLE');
+        setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtCopySeq(s => s + 1);
       } else {
         setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtDrawerOpen(false);
       }

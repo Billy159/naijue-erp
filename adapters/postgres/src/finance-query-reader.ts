@@ -1137,7 +1137,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
               CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END
             ELSE 0
           END
-        ), 0)::numeric(18,2)::text AS settlement_adj_total
+        ), 0)::numeric(18,2)::text AS settlement_adj_total,
+        COUNT(*)::int AS settlement_adj_count
         FROM naijue_erp.finance_document d
         WHERE d.status = 'APPROVED'
           AND (
@@ -1187,6 +1188,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
 
       const otherIncomeTotal = toMinor(otherIncRes.rows[0]?.other_income_total ?? 0);
       const settlementAdjustmentTotal = toMinor(settlementAdjRes.rows[0]?.settlement_adj_total ?? 0);
+      const settlementAdjustmentCount = Number(settlementAdjRes.rows[0]?.settlement_adj_count ?? 0);
       const needle = q.search.toLowerCase();
 
       const rows: ProfitReportRow[] = [];
@@ -1232,6 +1234,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       const includeSettlementAdjRow = !needle || "往来抹零与坏账核销".toLowerCase().includes(needle) || "抹零".includes(needle) || "坏账".includes(needle) || "折让".includes(needle);
       const effectiveOtherIncome = includeOtherIncomeRow ? otherIncomeTotal : 0n;
       const effectiveSettlementAdj = includeSettlementAdjRow ? settlementAdjustmentTotal : 0n;
+      const effectiveSettlementAdjCount = includeSettlementAdjRow ? settlementAdjustmentCount : 0;
       const sumGross = sumSales - sumCost;
       const sumNetProfit = sumGross - sumExpense + effectiveOtherIncome + effectiveSettlementAdj;
 
@@ -1411,11 +1414,13 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       return {
         rows, otherIncomeTotal: formatMinorMoney(effectiveOtherIncome),
         settlementAdjustmentTotal: formatMinorMoney(effectiveSettlementAdj),
+        settlementAdjustmentCount: effectiveSettlementAdjCount,
         summary: {
           netSales: formatMinorMoney(sumSales), refCost: formatMinorMoney(sumCost), grossProfit: formatMinorMoney(sumGross),
           grossMarginPct: sumSales > 0n ? `${((Number(sumGross) / Number(sumSales)) * 100).toFixed(1)}%` : null,
           operatingExpense: formatMinorMoney(sumExpense), otherIncomeTotal: formatMinorMoney(effectiveOtherIncome),
           settlementAdjustmentTotal: formatMinorMoney(effectiveSettlementAdj),
+          settlementAdjustmentCount: effectiveSettlementAdjCount,
           netProfit: formatMinorMoney(sumNetProfit),
           netMarginPct: sumSales > 0n ? `${((Number(sumNetProfit) / Number(sumSales)) * 100).toFixed(1)}%` : null,
           totalSalesLines, pricedSalesLines,

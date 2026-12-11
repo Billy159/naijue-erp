@@ -501,6 +501,7 @@ export interface ProfitReport {
   readonly rows: readonly ProfitReportRow[];
   readonly otherIncomeTotal: string;
   readonly settlementAdjustmentTotal: string;
+  readonly settlementAdjustmentCount?: number;
   readonly summary: {
     readonly netSales: string;
     readonly refCost: string;
@@ -509,6 +510,7 @@ export interface ProfitReport {
     readonly operatingExpense: string;
     readonly otherIncomeTotal: string;
     readonly settlementAdjustmentTotal: string;
+    readonly settlementAdjustmentCount?: number;
     readonly netProfit: string;
     readonly netMarginPct: string | null;
     readonly totalSalesLines: number;
