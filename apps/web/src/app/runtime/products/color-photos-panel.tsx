@@ -75,13 +75,20 @@ export function ColorPhotosPanel(p: {
     const key = `${colorId}:${slot}`;
     setBusyKey(key);
     setError('');
+    let uploadedCount = 0;
     try {
       for (const file of files) {
         await client.upload(p.productId, colorId, slot, file);
+        uploadedCount++;
       }
       await reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '图片上传失败');
+      if (uploadedCount > 0) {
+        await reload();
+      }
+      setError(uploadedCount > 0
+        ? `已成功上传 ${uploadedCount} 张，后续失败：${e instanceof Error ? e.message : '图片上传失败'}`
+        : (e instanceof Error ? e.message : '图片上传失败'));
     } finally {
       setBusyKey(null);
     }

@@ -179,7 +179,16 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
       }
       void loadQueue(tab, query);
     } catch (e) {
-      showToast(e instanceof Error ? e.message : '上传失败，请重试');
+      if (uploadedCount > 0) {
+        try {
+          const refreshed = await client.readProduct(targetProductId);
+          if (activeProductIdRef.current === targetProductId) setActiveProduct(refreshed);
+        } catch { /* ignore refresh failure */ }
+        void loadQueue(tab, query);
+      }
+      showToast(uploadedCount > 0
+        ? `已上传 ${uploadedCount} 张，后续失败：${e instanceof Error ? e.message : '请重试'}`
+        : (e instanceof Error ? e.message : '上传失败，请重试'));
     } finally {
       setUploadingSlots(old => {
         const next = new Set(old);
@@ -259,9 +268,13 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                   value={query}
                   onChange={e => setQuery(e.target.value)}
                   onKeyDown={e => {
-                    if (e.key === 'Enter' && queue.items.length > 0) {
-                      const hit = queue.items.find(i => i.exactBarcodeMatch) ?? (queue.items.length === 1 ? queue.items[0] : null);
-                      if (hit) void openItem(hit.productId, hit.colorId);
+                    if (e.key === 'Enter' && query.trim()) {
+                      const currentQuery = query;
+                      void loadQueue(tab, currentQuery).then(data => {
+                        if (!data) return;
+                        const hit = data.items.find(i => i.exactBarcodeMatch) ?? (data.items.length === 1 ? data.items[0] : null);
+                        if (hit) void openItem(hit.productId, hit.colorId);
+                      });
                     }
                   }}
                   placeholder="输货号或扫条码（含已拍完）"
