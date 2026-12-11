@@ -46,11 +46,23 @@ export interface TransferProposal {
   readonly from: TransferWarehouseSelection | null; readonly to: TransferWarehouseSelection | null;
   readonly lines: readonly TransferProposalLine[];
 }
+export interface TransferPendingRow {
+  readonly id: string;
+  readonly product: CurrentFormProduct;
+  readonly color: { readonly id: string; readonly name: string } | null;
+  readonly fit: { readonly id: string; readonly name: string } | null;
+  readonly defaultFit?: { readonly id: string; readonly name: string } | null;
+  readonly defaultFitSkus?: readonly DocumentFitSku[];
+  readonly skus: readonly CurrentFormSku[];
+  readonly phase: 'loading' | 'ready' | 'error';
+  readonly sizeQuantities: Readonly<Record<string, string>>;
+}
 export interface TransferProposalSnapshot {
   readonly draft: TransferProposal; readonly dirty: boolean; readonly disposed: boolean;
   readonly errors: readonly string[]; readonly notice: string | null;
   readonly matrixQuantities: Readonly<Record<string, { readonly rowKey: string; readonly product: CurrentFormProduct; readonly colorId: string; readonly fitId: string; readonly sizeId: string; readonly sizeName: string; readonly quantity: string }>>;
   readonly pending: TransferPendingEntry;
+  readonly pendingRows: readonly TransferPendingRow[];
   readonly replacement: { readonly key: string; readonly originals: readonly TransferProposalLine[]; readonly previousPending: TransferPendingEntry } | null;
   readonly appendRequest: { readonly kind: 'entry' | 'replace'; readonly quantity: string } | null;
   readonly entry: { readonly product: CurrentFormProduct; readonly skus: readonly CurrentFormSku[]; readonly page: number; readonly exactTotal: bigint } | null;
@@ -74,8 +86,10 @@ export class TransferProposalSession {
   readonly #savedLines = new Map<string, { readonly skuId: string; readonly snapshot: TransferDraftDto['lines'][number]['snapshot'] }>();
   readonly #sizeGroups = new Map<string, DictionarySizeGroup>();
   #skuRead: AbortController | null = null; #skuSequence = 0;
+  #nextPendingRow = 0;
+  readonly #rowSkuReads = new Map<string, { seq: number; controller: AbortController }>();
   #appendBasis: { draft: TransferProposal; pending: TransferPendingEntry; replacement: TransferProposalSnapshot['replacement']; matrixQuantities: TransferProposalSnapshot['matrixQuantities'] } | null = null;
-  #state: TransferProposalSnapshot = freeze({ draft: empty(), dirty: false, disposed: false, errors: [], notice: null, picker: null, entry: null, matrixQuantities: {}, pending: emptyPending(), replacement: null, appendRequest: null });
+  #state: TransferProposalSnapshot = freeze({ draft: empty(), dirty: false, disposed: false, errors: [], notice: null, picker: null, entry: null, matrixQuantities: {}, pending: emptyPending(), pendingRows: [], replacement: null, appendRequest: null });
   constructor(scope: ReadScope, reader: TransferProposalReader, onAccessFailure?: (error: HttpQueryError) => void) {
     this.#scope = scope; this.#reader = reader; this.#onAccessFailure = onAccessFailure;
     scope.signal.addEventListener('abort', this.dispose, { once: true });
@@ -127,7 +141,7 @@ export class TransferProposalSession {
     this.#seeded = true; this.#revision++; this.#publish({ draft, dirty, errors: [], notice: null }); return true;
   }
   markUnchanged(reference: TransferProposal): boolean {
-    if (!this.#seeded || this.#state.disposed || this.#state.draft !== reference || this.#state.replacement || this.#state.pending.product || this.#state.pending.query.trim() || Object.values(this.#state.matrixQuantities).some(cell => cell.quantity !== '')) return false;
+    if (!this.#seeded || this.#state.disposed || this.#state.draft !== reference || this.#state.replacement || this.#state.pending.product || this.#state.pending.query.trim() || this.#state.pendingRows.length > 0 || Object.values(this.#state.matrixQuantities).some(cell => cell.quantity !== '')) return false;
     this.#publish({ dirty: false, notice: null }); return true;
   }
   #publish(patch: Partial<TransferProposalSnapshot>): void {
@@ -218,6 +232,139 @@ export class TransferProposalSession {
     if (ok) this.#publish({ matrixQuantities: Object.fromEntries(Object.entries(this.#state.matrixQuantities).filter(([, cell]) => cell.rowKey !== key)) }); return ok;
   }
   #cancelSkuRead(): void { this.#skuSequence++; this.#skuRead?.abort(); this.#skuRead = null; }
+  #cancelRowSkuRead(rowId: string): void {
+    const active = this.#rowSkuReads.get(rowId);
+    if (active) { active.controller.abort(); this.#rowSkuReads.delete(rowId); }
+  }
+  #cancelAllRowSkuReads(): void {
+    for (const active of this.#rowSkuReads.values()) active.controller.abort();
+    this.#rowSkuReads.clear();
+  }
+  async addPendingRowWithAutoSpecs(id: string): Promise<{ readonly ok: boolean; readonly rowId: string | null; readonly readyForQty: boolean }> {
+    const p = this.#state.picker, product = p?.kind === 'PRODUCT' && (p.phase === 'ready' || p.appendingCandidates) ? p.result?.items.find(row => row.id === id) as CurrentFormProduct | undefined : undefined;
+    if (this.#state.disposed || !product) return { ok: false, rowId: null, readyForQty: false };
+    this.closePicker(); this.#cancelSkuRead();
+    const rowId = `pending-row-${++this.#nextPendingRow}`;
+    const row: TransferPendingRow = { id: rowId, product, color: null, fit: null, skus: [], phase: 'loading', sizeQuantities: {} };
+    this.#revision++; this.#appendBasis = null;
+    this.#publish({ pending: emptyPending(), pendingRows: [...this.#state.pendingRows, row], dirty: true, errors: [], notice: null, appendRequest: null });
+    await this.readPendingRowSkus(rowId);
+    if (this.#state.disposed) return { ok: false, rowId: null, readyForQty: false };
+    const now = this.#state.pendingRows.find(item => item.id === rowId);
+    if (!now) return { ok: true, rowId: null, readyForQty: false };
+    if (now.phase === 'ready' && now.skus.length && !now.color) {
+      const colors = [...new Map(now.skus.map(sku => [sku.colorId, { id: sku.colorId, name: sku.colorName }])).values()];
+      if (colors.length === 1) {
+        this.selectPendingRowSpec(rowId, 'color', colors[0]!.id);
+        const afterColor = this.#state.pendingRows.find(item => item.id === rowId);
+        if (afterColor?.color && !afterColor.fit) {
+          const fits = [...new Map(afterColor.skus.filter(sku => sku.colorId === afterColor.color!.id).map(sku => [sku.fitId, { id: sku.fitId, name: sku.fitName }])).values()];
+          if (fits.length === 1) this.selectPendingRowSpec(rowId, 'fit', fits[0]!.id);
+        }
+      }
+    }
+    const latest = this.#state.pendingRows.find(item => item.id === rowId);
+    return { ok: true, rowId, readyForQty: !!(latest?.color && latest?.fit) };
+  }
+  async readPendingRowSkus(rowId: string): Promise<void> {
+    const initial = this.#state.pendingRows.find(item => item.id === rowId);
+    if (this.#state.disposed || !initial) return;
+    let product = initial.product;
+    this.#cancelRowSkuRead(rowId);
+    const seq = ++this.#skuSequence, controller = new AbortController();
+    this.#rowSkuReads.set(rowId, { seq, controller });
+    const signal = AbortSignal.any([controller.signal, this.#scope.signal]);
+    const isCurrent = () => !signal.aborted && !this.#state.disposed && this.#rowSkuReads.get(rowId)?.seq === seq && this.#state.pendingRows.some(item => item.id === rowId);
+    this.#publish({ pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, phase: 'loading' as const } : item) });
+    try {
+      if (!product.sizeGroupId) {
+        const expectedId = product.id, found = await this.#reader.readProducts({ context: { kind: 'TRANSFER' }, search: product.code, page: 1, pageSize: 20 }, signal);
+        if (!isCurrent()) return;
+        const current = found.items.find(row => row.id === expectedId);
+        if (!current?.sizeGroupId) throw new Error('CURRENT_PRODUCT_SIZE_GROUP_MISSING');
+        product = current;
+        this.#publish({ pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, product } : item) });
+      }
+      const productId = product.id, sizeGroupId = product.sizeGroupId;
+      if (!sizeGroupId) throw new Error('CURRENT_PRODUCT_SIZE_GROUP_MISSING');
+      const complete = await readCompleteSkuPages(this.#skuPool, signal, (nextPage, operationSignal) => this.#reader.readProductSkus({ context: { kind: 'TRANSFER' }, productId, page: nextPage, pageSize: 20 }, operationSignal), 1, productId, sizeGroupId);
+      if (!isCurrent()) return;
+      const all = complete.items;
+      const known = new Map<string, CurrentFormSku>();
+      for (const sku of all) { if (sku.productId !== product.id) throw new TypeError('Foreign product SKU.'); known.set(sku.id, sku); }
+      const now = this.#state.pendingRows.find(item => item.id === rowId);
+      if (!now) return;
+      const refreshDefault = !now.fit || !!now.defaultFit;
+      const defaultFitSkus = refreshDefault ? standardDocumentFitSkus(all) : (now.defaultFitSkus ?? []);
+      const defaultFit = refreshDefault ? defaultDocumentFit(defaultFitSkus, now.color?.id) : (now.defaultFit ?? null);
+      this.#publish({
+        pendingRows: this.#state.pendingRows.map(item => item.id === rowId
+          ? { ...item, product, ...(refreshDefault ? { fit: defaultFit, defaultFit, defaultFitSkus } : {}), phase: 'ready' as const, skus: [...known.values()] }
+          : item),
+      });
+    } catch (error) {
+      if (!isCurrent()) return;
+      if (error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(error.kind)) { this.#scope.dispose(); try { this.#onAccessFailure?.(error); } catch { /* cleared first */ } return; }
+      this.#publish({
+        pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, phase: 'error' as const } : item),
+        notice: error instanceof Error && error.message.startsWith('CURRENT_PRODUCT_SIZE_GROUP_') ? '商品实际所属尺码组缺失或不一致，未使用其他组；输入已保留。' : '实际规格未能读取，输入仍保留，可明确重试。',
+      });
+    } finally {
+      if (this.#rowSkuReads.get(rowId)?.controller === controller) this.#rowSkuReads.delete(rowId);
+    }
+  }
+  selectPendingRowSpec(rowId: string, kind: 'color' | 'fit', id: string): boolean {
+    const row = this.#state.pendingRows.find(item => item.id === rowId);
+    if (this.#state.disposed || !row || row.phase !== 'ready') return false;
+    const sku = row.skus.find(item => kind === 'color' ? item.colorId === id : item.fitId === id);
+    if (!sku) return false;
+    let next: TransferPendingRow;
+    if (kind === 'color') {
+      const manualFit = row.defaultFit ? null : row.fit;
+      const manualStillValid = manualFit && row.skus.some(s => s.colorId === sku.colorId && s.fitId === manualFit.id);
+      const colorFits = [...new Map(row.skus.filter(s => s.colorId === sku.colorId).map(s => [s.fitId, { id: s.fitId, name: s.fitName }])).values()];
+      const defaultFit = !manualStillValid
+        ? (colorFits.length === 1 ? colorFits[0]! : defaultDocumentFit(row.defaultFitSkus ?? standardDocumentFitSkus(row.skus), sku.colorId))
+        : null;
+      next = {
+        ...row,
+        color: { id: sku.colorId, name: sku.colorName },
+        fit: manualStillValid ? manualFit : defaultFit,
+        defaultFit,
+      };
+    } else {
+      next = { ...row, fit: { id: sku.fitId, name: sku.fitName }, defaultFit: null };
+    }
+    this.#revision++; this.#appendBasis = null;
+    this.#publish({
+      pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? next : item),
+      dirty: true, errors: [], notice: null, appendRequest: null,
+    });
+    this.closePicker();
+    return true;
+  }
+  setPendingRowSizeQuantity(rowId: string, group: DictionarySizeGroup, sizeId: string, raw: string): boolean {
+    const row = this.#state.pendingRows.find(item => item.id === rowId);
+    if (this.#state.disposed || !row || !group.sizes.some(size => size.id === sizeId)) return false;
+    if (row.product.sizeGroupId && row.product.sizeGroupId !== group.id) return false;
+    this.#sizeGroups.set(group.id, freeze(structuredClone(group)));
+    this.#revision++; this.#appendBasis = null;
+    this.#publish({
+      pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, sizeQuantities: { ...item.sizeQuantities, [sizeId]: raw } } : item),
+      dirty: true, errors: [], notice: null, appendRequest: null,
+    });
+    return true;
+  }
+  removePendingRow(rowId: string): boolean {
+    if (this.#state.disposed || !this.#state.pendingRows.some(item => item.id === rowId)) return false;
+    this.#cancelRowSkuRead(rowId);
+    this.#revision++; this.#appendBasis = null;
+    this.#publish({
+      pendingRows: this.#state.pendingRows.filter(item => item.id !== rowId),
+      dirty: true, errors: [], notice: null, appendRequest: null,
+    });
+    return true;
+  }
   #pending(pending: TransferPendingEntry): void {
     if (this.#state.disposed) return;
     this.#revision++; this.#appendBasis = null;
@@ -493,21 +640,23 @@ export class TransferProposalSession {
     this.closePicker(); return this.#edit({ ...draft, ...(picker.kind === 'FROM' ? { from: selected } : { to: selected }) });
   }
   get hasSpecificationInputs(): boolean {
-    return this.#state.draft.lines.some(row => row.sku === null) || !!this.#state.pending.product || !!this.#state.pending.query.trim() || Object.values(this.#state.matrixQuantities).some(cell => cell.quantity !== '' && cell.quantity !== '0');
+    return this.#state.draft.lines.some(row => row.sku === null) || this.#state.pendingRows.length > 0 || !!this.#state.pending.product || !!this.#state.pending.query.trim() || Object.values(this.#state.matrixQuantities).some(cell => cell.quantity !== '' && cell.quantity !== '0');
   }
   /** Capture coordinates for the approved original SAVE, never a prepared SKU. */
   saveProposal(transferId: string | null): NativeTransferSaveProposal | null {
-    const { draft, pending, replacement, matrixQuantities } = this.#state;
+    const { draft, pending, pendingRows, replacement, matrixQuantities } = this.#state;
     if (this.#state.disposed || !this.#scope.active) return null;
     if (!draft.from || !draft.to) {
       this.#publish({ errors: [`请选择${!draft.from && !draft.to ? '调出仓库和调入仓库' : !draft.from ? '调出仓库' : '调入仓库'}。`], notice: '还没保存，已保留你填的内容。' }); return null;
     }
+    class PendingRowValidationError extends Error {}
     try {
       if (replacement && replacement.originals.some(row => !draft.lines.includes(row))) throw Error();
       const lines: NativeTransferSaveProposal['lines'][number][] = [], coordinates = new Set<string>(), pointers = new Set<string>();
-      const append = (line: NativeTransferSaveProposal['lines'][number], coordinate: readonly string[]) => {
+      const append = (line: NativeTransferSaveProposal['lines'][number], coordinate: readonly string[], duplicateMessage?: string) => {
         const key = JSON.stringify(coordinate);
-        if (coordinates.has(key) || line.existingLineId !== null && pointers.has(line.existingLineId)) throw Error();
+        if (coordinates.has(key)) throw duplicateMessage ? new PendingRowValidationError(duplicateMessage) : Error();
+        if (line.existingLineId !== null && pointers.has(line.existingLineId)) throw Error();
         coordinates.add(key); if (line.existingLineId !== null) pointers.add(line.existingLineId); lines.push(line);
       };
       for (const row of draft.lines.filter(row => !replacement?.originals.includes(row))) {
@@ -523,6 +672,38 @@ export class TransferProposalSession {
         if (!cell.product.sizeGroupId || !draft.lines.some(row => transferProposalRowKey(transferProposalLineIdentity(row)) === cell.rowKey && row.product?.id === cell.product.id)) throw Error();
         const spec = { productId: cell.product.id, colorId: cell.colorId, fitId: cell.fitId, sizeId: cell.sizeId };
         append({ existingLineId: null, spec, quantity: cell.quantity }, Object.values(spec));
+      }
+      for (const row of pendingRows) {
+        if (row.phase === 'loading') throw new PendingRowValidationError(`「${row.product.code}」规格正在读取，请稍候再保存。`);
+        if (row.phase === 'error') throw new PendingRowValidationError(`「${row.product.code}」规格读取失败，请先重试或删除该行。`);
+        const activeSizes: Array<{ sizeId: string; raw: string }> = [];
+        for (const [sizeId, raw] of Object.entries(row.sizeQuantities)) {
+          const trimmed = raw.trim();
+          if (trimmed === '' || trimmed === '0') continue;
+          if (!/^[1-9]\d{0,18}$/.test(trimmed) || quantity(trimmed) <= 0n) {
+            throw new PendingRowValidationError(`「${row.product.code}」数量须为正整数，请修正后再保存。`);
+          }
+          activeSizes.push({ sizeId, raw: trimmed });
+        }
+        if (!activeSizes.length) throw new PendingRowValidationError(`「${row.product.code}」尚未填写数量，请填写数量或删除该行。`);
+        if (!row.color || !row.fit) {
+          throw new PendingRowValidationError(`请先为「${row.product.code}」选择${!row.color && !row.fit ? '颜色和版型' : !row.color ? '颜色' : '版型'}。`);
+        }
+        const group = row.product.sizeGroupId ? this.#sizeGroups.get(row.product.sizeGroupId) : undefined;
+        if (!row.product.sizeGroupId || !group) throw Error();
+        const dupMsg = `「${row.product.code} ${row.color.name}/${row.fit.name}」与已有明细重复，请合并到同一行后再保存。`;
+        for (const { sizeId, raw } of activeSizes) {
+          if (!group.sizes.some(size => size.id === sizeId)) throw Error();
+          const matches = row.skus.filter(sku => sku.productId === row.product.id && sku.colorId === row.color!.id && sku.fitId === row.fit!.id && sku.sizeId === sizeId && sku.sizeGroupId === row.product.sizeGroupId);
+          if (matches.length > 1) throw Error();
+          if (matches.length === 1) {
+            const sku = matches[0]!;
+            append({ existingLineId: null, skuId: sku.id, quantity: raw }, [sku.productId, sku.colorId, sku.fitId, sku.sizeId], dupMsg);
+          } else {
+            const spec = { productId: row.product.id, colorId: row.color.id, fitId: row.fit.id, sizeId };
+            append({ existingLineId: null, spec, quantity: raw }, Object.values(spec), dupMsg);
+          }
+        }
       }
       if (pending.product || pending.query.trim() || replacement) {
         if (!pending.product?.sizeGroupId || pending.query !== pending.product.code || !pending.color || !pending.fit || pending.phase !== 'ready' || pending.unmapped.length) throw Error();
@@ -543,13 +724,19 @@ export class TransferProposalSession {
       }
       const proposal = parseNativeTransferSaveProposal({ ...(draft.responsible ? { responsibleStaffId: draft.responsible.id } : draft.responsible === null ? { responsibleStaffId: null } : {}), transferId, businessDate: draft.businessDate, note: draft.note === '' ? null : draft.note, fromWarehouseId: draft.from.id, toWarehouseId: draft.to.id, lines });
       this.#publish({ errors: [], notice: null }); return freeze(proposal);
-    } catch { this.#publish({ errors: ['请核对当前尺码组、行改选和数量；重复规格请在原行调整，原输入已保留。'], notice: '保存资料未通过校验，请核对日期、仓库、负责人及原行数量；原输入已保留，未发送业务命令。' }); return null; }
+    } catch (error) {
+      if (error instanceof PendingRowValidationError) {
+        this.#publish({ errors: [error.message], notice: '还没保存，已保留你填的内容。' });
+        return null;
+      }
+      this.#publish({ errors: ['请核对当前尺码组、行改选和数量；重复规格请在原行调整，原输入已保留。'], notice: '保存资料未通过校验，请核对日期、仓库、负责人及原行数量；原输入已保留，未发送业务命令。' }); return null;
+    }
   }
   /** Explicit local validation/handoff only. The caller receives proposals, not authority. */
   validate(): TransferProposal | null {
     if (Object.values(this.#state.matrixQuantities).some(cell => cell.quantity !== '' && cell.quantity !== '0')) { this.#publish({ notice: '组内新尺码尚无真实 SKU，矩阵数量草稿已保留；未发送保存。' }); return null; }
     if (this.#state.disposed) return null;
-    if (this.#state.draft.lines.some(row => row.sku === null)) { this.#publish({ notice: '请点击顶部「保存」来保存新添加的规格。' }); return null; }
+    if (this.#state.draft.lines.some(row => row.sku === null) || this.#state.pendingRows.length > 0) { this.#publish({ notice: '请点击顶部「保存」来保存新添加的规格。' }); return null; }
     if (this.#state.replacement) { this.#publish({ errors: ['请先确认或取消当前行改选。'] }); return null; }
     if (this.#state.pending.product || this.#state.pending.query.trim() || Object.values(this.#state.pending.quantities).some(raw => raw !== '')) { this.#publish({ errors: ['请完成或清除底部尚未完成的录入。'] }); return null; }
     const draft = this.#state.draft, errors: string[] = [];
@@ -567,13 +754,13 @@ export class TransferProposalSession {
   }
   reset(discardConfirmed = false): boolean {
     if (this.#state.disposed || (this.#state.dirty || !!this.#state.replacement) && !discardConfirmed) return false;
-    this.#savedLines.clear(); this.#cancelRead(); this.#cancelSkuRead(); this.#appendBasis = null; this.#revision++; this.#publish({ draft: empty(), dirty: false, picker: null, entry: null, matrixQuantities: {}, pending: emptyPending(), replacement: null, appendRequest: null, errors: [], notice: null }); return true;
+    this.#savedLines.clear(); this.#cancelRead(); this.#cancelSkuRead(); this.#cancelAllRowSkuReads(); this.#appendBasis = null; this.#revision++; this.#publish({ draft: empty(), dirty: false, picker: null, entry: null, matrixQuantities: {}, pending: emptyPending(), pendingRows: [], replacement: null, appendRequest: null, errors: [], notice: null }); return true;
   }
   cancel(discardConfirmed = false): boolean { if (!this.reset(discardConfirmed)) return false; this.dispose(); return true; }
   /** Route/session owner must dispose on exit; identity invalidation clears all data immediately. */
   readonly dispose = (): void => {
     if (this.#state.disposed) return;
-    this.#savedLines.clear(); this.#cancelRead(); this.#cancelSkuRead(); this.#appendBasis = null; this.#scope.signal.removeEventListener('abort', this.dispose);
-    this.#sizeGroups.clear(); this.#publish({ draft: empty(), dirty: false, disposed: true, picker: null, entry: null, matrixQuantities: {}, pending: emptyPending(), replacement: null, appendRequest: null, errors: [], notice: null }); this.#listeners.clear();
+    this.#savedLines.clear(); this.#cancelRead(); this.#cancelSkuRead(); this.#cancelAllRowSkuReads(); this.#appendBasis = null; this.#scope.signal.removeEventListener('abort', this.dispose);
+    this.#sizeGroups.clear(); this.#publish({ draft: empty(), dirty: false, disposed: true, picker: null, entry: null, matrixQuantities: {}, pending: emptyPending(), pendingRows: [], replacement: null, appendRequest: null, errors: [], notice: null }); this.#listeners.clear();
   };
 }

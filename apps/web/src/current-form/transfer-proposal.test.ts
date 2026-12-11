@@ -391,3 +391,83 @@ test('transfer can scan and select products with zero or one warehouse, but cann
     assert.equal(session.saveProposal(null)?.lines[0]?.quantity, '4');
     assert.deepEqual(requested, [{ kind: 'TRANSFER_DRAFT' }, { kind: 'TRANSFER_DRAFT' }, { kind: 'TRANSFER', fromWarehouseId: uuid(1), toWarehouseId: uuid(2) }]);
 });
+test('selecting product immediately appends pendingRow and opens size inputs before color/fit are chosen', async () => {
+    const color1 = entityId('color', uuid(40)), color2 = entityId('color', uuid(43));
+    const fit1 = entityId('fit', uuid(41));
+    const sizeM = entityId('size', uuid(42)), sizeL = entityId('size', uuid(45));
+    const multiColorSkus: CurrentFormSku[] = [
+        { ...sku, id: entityId('sku', uuid(201)), colorId: color1, colorName: '黑', fitId: fit1, fitName: '标准', sizeId: sizeM, sizeName: 'M' },
+        { ...sku, id: entityId('sku', uuid(202)), colorId: color2, colorName: '白', fitId: fit1, fitName: '标准', sizeId: sizeM, sizeName: 'M' },
+    ];
+    const group = { id: product.sizeGroupId!, name: '上装', sizes: [{ id: sizeM, name: 'M', displayOrder: 1 }, { id: sizeL, name: 'L', displayOrder: 2 }] };
+    const { session, context } = setup({
+        async readProductSkus() { return page(multiColorSkus); },
+        async readSizeGroups() { return { items: [group], total: 1, page: 1, pageSize: 100 }; },
+    });
+    try {
+        await session.openPicker('FROM'); assert.ok(await session.select(uuid(1)));
+        await session.openPicker('TO'); assert.ok(await session.select(uuid(2)));
+        await session.openPicker('PRODUCT');
+        const res = await session.addPendingRowWithAutoSpecs(product.id);
+        assert.equal(res.ok, true);
+        assert.ok(res.rowId);
+        // Bottom pending input is immediately cleared for next row
+        assert.equal(session.getSnapshot().pending.product, null);
+        assert.equal(session.getSnapshot().pending.query, '');
+        assert.equal(session.getSnapshot().pendingRows.length, 1);
+        assert.equal(session.getSnapshot().pendingRows[0]?.color, null);
+        // Size quantities can be entered before selecting color/fit
+        assert.ok(session.setPendingRowSizeQuantity(res.rowId!, group, sizeM, '3'));
+        assert.ok(session.setPendingRowSizeQuantity(res.rowId!, group, sizeL, '2'));
+        // Saving without color reports clear error and preserves input
+        assert.equal(session.saveProposal(null), null);
+        assert.match(session.getSnapshot().errors.join(' '), /颜色/);
+        // Selecting color preserves entered size quantities
+        assert.ok(session.selectPendingRowSpec(res.rowId!, 'color', color1));
+        assert.deepEqual(session.getSnapshot().pendingRows[0]?.sizeQuantities, { [sizeM]: '3', [sizeL]: '2' });
+        const saved = session.saveProposal(null);
+        assert.ok(saved);
+        assert.equal(saved.lines.length, 2);
+        assert.equal(saved.lines[0]?.quantity, '3');
+        assert.equal(saved.lines[1]?.quantity, '2');
+    } finally {
+        context.clear();
+    }
+});
+test('pendingRows validation rejects empty quantity row and duplicate specification across rows', async () => {
+    const color1 = entityId('color', uuid(40)), color2 = entityId('color', uuid(43));
+    const fit1 = entityId('fit', uuid(41)), sizeM = entityId('size', uuid(42));
+    const multiColorSkus: CurrentFormSku[] = [
+        { ...sku, id: entityId('sku', uuid(211)), colorId: color1, colorName: '黑', fitId: fit1, fitName: '标准', sizeId: sizeM, sizeName: 'M' },
+        { ...sku, id: entityId('sku', uuid(212)), colorId: color2, colorName: '白', fitId: fit1, fitName: '标准', sizeId: sizeM, sizeName: 'M' },
+    ];
+    const group = { id: product.sizeGroupId!, name: '上装', sizes: [{ id: sizeM, name: 'M', displayOrder: 1 }] };
+    const { session, context } = setup({
+        async readProductSkus() { return page(multiColorSkus); },
+        async readSizeGroups() { return { items: [group], total: 1, page: 1, pageSize: 100 }; },
+    });
+    try {
+        await session.openPicker('FROM'); assert.ok(await session.select(uuid(1)));
+        await session.openPicker('TO'); assert.ok(await session.select(uuid(2)));
+        await session.openPicker('PRODUCT');
+        const r1 = await session.addPendingRowWithAutoSpecs(product.id);
+        await session.openPicker('PRODUCT');
+        const r2 = await session.addPendingRowWithAutoSpecs(product.id);
+        assert.equal(session.getSnapshot().pendingRows.length, 2);
+        // Empty quantity rejected
+        assert.equal(session.saveProposal(null), null);
+        assert.match(session.getSnapshot().errors.join(' '), /尚未填写数量/);
+        // Fill both rows with identical color/fit/size -> duplicate rejected
+        assert.ok(session.setPendingRowSizeQuantity(r1.rowId!, group, sizeM, '1'));
+        assert.ok(session.selectPendingRowSpec(r1.rowId!, 'color', color1));
+        assert.ok(session.setPendingRowSizeQuantity(r2.rowId!, group, sizeM, '2'));
+        assert.ok(session.selectPendingRowSpec(r2.rowId!, 'color', color1));
+        assert.equal(session.saveProposal(null), null);
+        assert.match(session.getSnapshot().errors.join(' '), /重复/);
+        // Removing second row makes proposal valid
+        assert.ok(session.removePendingRow(r2.rowId!));
+        assert.ok(session.saveProposal(null));
+    } finally {
+        context.clear();
+    }
+});
