@@ -7,12 +7,13 @@ import Fastify from "fastify";
 import sharp from "sharp";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { createProductColorPhotoHttpPlugin } from "./product-color-photo-http.ts";
+import { SharpProductImageCodec } from "../../../adapters/media/src/sharp-product-image-codec.ts";
 import {
-  PostgresProductColorPhotoStore,
   ProductColorPhotoError,
   type ColorPhotoSlot,
   type ProductColorPhotoRow,
-} from "../../../adapters/postgres/src/product-color-photo-store.ts";
+  type ProductColorPhotoStorePort,
+} from "../../../packages/application/src/product-color-photo-ports.ts";
 
 async function makePng(): Promise<Buffer> {
   return sharp({ create: { width: 16, height: 16, channels: 3, background: { r: 20, g: 80, b: 160 } } }).png().toBuffer();
@@ -97,7 +98,7 @@ function createFakeStore(token: string, productId: string, colorId: string) {
       return photos.get(photoId) ?? null;
     },
   };
-  return fake as unknown as PostgresProductColorPhotoStore;
+  return fake as unknown as ProductColorPhotoStorePort;
 }
 
 test("product color photos: upload, overwrite, 5-detail cap, auto-complete queue, delete, and role check", async (t) => {
@@ -117,6 +118,7 @@ test("product color photos: upload, overwrite, 5-detail cap, auto-complete queue
       role: actorRole,
     }),
     store: createFakeStore(token, productId, colorId),
+    codec: new SharpProductImageCodec(),
     mediaRoot,
   }));
   await app.ready();

@@ -20,6 +20,7 @@ import { registerLabelPrintingRoutes } from "./routes/label-printing-routes.ts";
 import { registerReplenishmentRoutes } from "./routes/replenishment-routes.ts";
 import { registerDispatchReferenceRoutes } from "./routes/dispatch-reference-routes.ts";
 import { PostgresProductColorPhotoStore } from "../../../adapters/postgres/src/product-color-photo-store.ts";
+import { SharpProductImageCodec } from "../../../adapters/media/src/sharp-product-image-codec.ts";
 import { createProductColorPhotoHttpPlugin } from "./product-color-photo-http.ts";
 import { registerSettingsRoutes } from "./routes/settings-routes.ts";
 import { registerFinanceRoutes } from "./routes/finance-routes.ts";
@@ -148,6 +149,7 @@ export async function createPostgresRuntime35ApplicationApi(
       app.register(createProductColorPhotoHttpPlugin({
         authenticate: auth.authenticateTransfer,
         store: new PostgresProductColorPhotoStore(pool),
+        codec: new SharpProductImageCodec(),
         mediaRoot: media.root,
       }));
     }
