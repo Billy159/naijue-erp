@@ -144,7 +144,8 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
     ? 0n
     : parseNonNegativeMoney(r.discountAmount, "抹零金额");
   const excludeFromProfit = Boolean(r.excludeFromProfit);
-  const includeInProfit = Boolean(r.includeInProfit);
+  if (r.includeInProfit !== undefined && typeof r.includeInProfit !== "boolean") bad("计入利润标记格式无效");
+  const includeInProfit = r.includeInProfit === true;
   const note = optText(r.note, 2000);
 
   const rawLines = Array.isArray(r.lines) ? r.lines : [];
