@@ -804,7 +804,8 @@ export function PurchasesEditor(p: {
             afterQty = nextVal.toString();
             const nextCells = { ...target.cells, [sku.sizeId]: { ...(target.cells[sku.sizeId] ?? {}), skuId: sku.id, quantity: nextVal === 0n ? '' : nextVal.toString() } };
             nextRows = [...prev];
-            nextRows[idx] = { ...target, skuBySize: { ...target.skuBySize, [sku.sizeId]: sku.id }, cells: nextCells };
+            const { skus: _skus, skuPhase: _skuPhase, ...lockedTarget } = target;
+            nextRows[idx] = { ...lockedTarget, skuBySize: { ...target.skuBySize, [sku.sizeId]: sku.id }, cells: nextCells };
           } else {
             scannedRowKey = freshRowKey();
             nextRows = [...prev, {

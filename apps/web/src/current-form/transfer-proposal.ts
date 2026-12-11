@@ -299,7 +299,7 @@ export class TransferProposalSession {
       if (cell && cell.quantity !== '') { if (!/^(?:0|[1-9]\d{0,18})$/.test(cell.quantity)) throw Error(); totalAdd = quantity((totalAdd + quantity(cell.quantity)).toString()); }
       delete nextMatrix[matrixKey];
       if (existing) {
-        if (!/^[1-9]\d{0,18}$/.test(existing.quantity)) throw Error();
+        if (!/^[1-9]\d{0,18}$/.test(existing.quantity) || (existing.sku && existing.sku.id !== extraSku.id)) throw Error();
         const merged = quantity((quantity(existing.quantity) + totalAdd).toString()).toString();
         const provenance = existing.existingLineId ? this.#savedLines.get(existing.existingLineId) : undefined;
         const promoted: TransferProposalLine = existing.sku ? { ...existing, quantity: merged }
