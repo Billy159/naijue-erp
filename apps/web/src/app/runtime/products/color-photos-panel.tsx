@@ -114,14 +114,16 @@ export function ColorPhotosPanel(p: {
             </span>
           )}
         </div>
-        <button
-          type="button"
-          className="btn ghost"
-          onClick={() => void copyUniversalLink()}
-          style={{ color: '#165dff', fontWeight: 500, padding: '2px 8px' }}
-        >
-          {copyStatus || '📱 复制通用手机拍照链接（发微信）'}
-        </button>
+        {p.canEdit && (
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={() => void copyUniversalLink()}
+            style={{ color: '#165dff', fontWeight: 500, padding: '2px 8px' }}
+          >
+            {copyStatus || '📱 复制通用手机拍照链接（发微信）'}
+          </button>
+        )}
       </div>
 
       {error && <p className="inline-error" role="alert" style={{ marginBottom: 8 }}>{error}</p>}

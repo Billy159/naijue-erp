@@ -191,8 +191,10 @@ test("product color photos: upload, overwrite, 5-detail cap, auto-complete queue
   const del = await app.inject({ method: "DELETE", url: `/products/${productId}/color-photos/${lastDetailId}` });
   assert.equal(del.statusCode, 200);
 
-  // 8. Non-ADMIN/WAREHOUSE blocked on desktop write
+  // 8. Non-ADMIN/WAREHOUSE blocked on desktop write and config link
   actorRole = "SALESPERSON";
+  const forbidCfg = await app.inject({ method: "GET", url: "/product-color-photos/config" });
+  assert.equal(forbidCfg.statusCode, 403);
   const forbid = await app.inject({
     method: "POST",
     url: `/products/${productId}/color-photos/${colorId}/FRONT`,

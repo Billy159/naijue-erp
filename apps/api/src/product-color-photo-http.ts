@@ -264,7 +264,7 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
     // ==================== 电脑端 ERP 认证接口 ====================
     app.get("/product-color-photos/config", async (req, reply) => {
       reply.header("Cache-Control", "no-store");
-      const actor = await reqActor(req, reply);
+      const actor = await reqActor(req, reply, true);
       if (!actor) return;
       const token = await store.getPublicToken();
       return { publicPath: `/m/photo/${token}` };

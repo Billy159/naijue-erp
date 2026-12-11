@@ -148,7 +148,7 @@ export class PostgresProductColorPhotoStore {
         WITH active_pc AS (
           SELECT DISTINCT
             p.id AS product_id,
-            p.code AS product_code,
+            p.product_code AS product_code,
             p.name AS product_name,
             c.id AS color_id,
             c.name AS color_name
@@ -161,7 +161,7 @@ export class PostgresProductColorPhotoStore {
           FROM naijue_erp.purchase_line pl
           JOIN naijue_erp.purchase_header ph ON ph.id = pl.purchase_id
           JOIN naijue_erp.sku s ON s.id = pl.sku_id
-          WHERE ph.status = 'APPROVED' AND ph.business_type = 'PURCHASE'
+          WHERE ph.status = 'APPROVED' AND ph.business_type = 'PURCHASE' AND pl.is_current = true
           GROUP BY s.product_id, s.color_id
         ),
         photo_stats AS (
@@ -193,7 +193,7 @@ export class PostgresProductColorPhotoStore {
             CASE WHEN $1::text <> '' THEN EXISTS (
               SELECT 1 FROM naijue_erp.sku s2
               JOIN naijue_erp.sku_barcode sb ON sb.sku_id = s2.id
-              WHERE s2.product_id = a.product_id AND s2.color_id = a.color_id AND sb.barcode = $1
+              WHERE s2.product_id = a.product_id AND s2.color_id = a.color_id AND sb.enabled = true AND sb.barcode = $1
             ) ELSE false END AS exact_barcode_match
           FROM active_pc a
           LEFT JOIN latest_purchase lp ON lp.product_id = a.product_id AND lp.color_id = a.color_id
@@ -281,7 +281,7 @@ export class PostgresProductColorPhotoStore {
   async getProductColorPhotos(productId: string): Promise<ProductColorPhotosDetail> {
     return this.withClient(async client => {
       const prod = await client.query(
-        "SELECT id, code, name FROM naijue_erp.product WHERE id = $1 AND deleted_at IS NULL",
+        "SELECT id, product_code, name FROM naijue_erp.product WHERE id = $1 AND deleted_at IS NULL",
         [productId],
       );
       const p = prod.rows[0];
@@ -306,7 +306,7 @@ export class PostgresProductColorPhotoStore {
       const photos = photosRes.rows.map(mapRow);
       return {
         productId: String(p.id),
-        productCode: String(p.code),
+        productCode: String(p.product_code),
         productName: String(p.name),
         colors: buildGroups(colors, photos),
       };
