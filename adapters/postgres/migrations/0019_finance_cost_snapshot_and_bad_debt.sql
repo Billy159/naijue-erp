@@ -3,7 +3,7 @@ BEGIN ISOLATION LEVEL READ COMMITTED;
 
 ALTER TABLE naijue_erp.finance_document ADD COLUMN IF NOT EXISTS include_in_profit boolean NOT NULL DEFAULT false;
 UPDATE naijue_erp.finance_document SET include_in_profit = true
-WHERE doc_kind = 'PARTY_ADJUST' AND source_number LIKE '%-DISC' AND include_in_profit = false;
+WHERE doc_kind = 'PARTY_ADJUST' AND (source_number LIKE '%-DISC' OR source_number LIKE '%:DISC') AND include_in_profit = false;
 
 CREATE TABLE IF NOT EXISTS naijue_erp.product_cost_state (
   product_id uuid PRIMARY KEY REFERENCES naijue_erp.product(id) ON DELETE CASCADE,
@@ -41,14 +41,14 @@ BEGIN
   JOIN naijue_erp.product p ON p.id = t.product_id
   LEFT JOIN (
     SELECT sk.product_id,
-      SUM(CASE WHEN ph.business_type='RETURN' THEN -pl.quantity ELSE pl.quantity END)::numeric AS net_qty,
-      SUM(CASE WHEN ph.business_type='RETURN' THEN -pl.line_amount ELSE pl.line_amount END)::numeric AS net_amt
+      SUM(pl.quantity)::numeric AS net_qty,
+      SUM(pl.line_amount)::numeric AS net_amt
     FROM naijue_erp.purchase_line pl JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id JOIN naijue_erp.sku sk ON sk.id=pl.sku_id
     WHERE ph.status='APPROVED' AND pl.is_current=true AND pl.unit_price>0 AND sk.product_id=ANY(p_product_ids) GROUP BY sk.product_id
   ) agg ON agg.product_id = t.product_id
   LEFT JOIN LATERAL (
     SELECT pl.unit_price FROM naijue_erp.purchase_line pl JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id JOIN naijue_erp.sku sk ON sk.id=pl.sku_id
-    WHERE ph.status='APPROVED' AND ph.business_type='PURCHASE' AND pl.is_current=true AND pl.unit_price>0 AND sk.product_id=t.product_id
+    WHERE ph.status='APPROVED' AND ph.business_type='PURCHASE' AND pl.is_current=true AND pl.quantity>0 AND pl.unit_price>0 AND sk.product_id=t.product_id
     ORDER BY ph.business_date DESC, ph.approved_at DESC NULLS LAST, ph.id DESC, pl.line_no DESC LIMIT 1
   ) lat ON true
   ON CONFLICT (product_id) DO UPDATE SET avg_purchase_cost=EXCLUDED.avg_purchase_cost, latest_purchase_cost=EXCLUDED.latest_purchase_cost, updated_at=now();
@@ -82,8 +82,8 @@ BEGIN
   DELETE FROM naijue_erp.sales_line_cost_snapshot s USING naijue_erp.sales_line sl JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id WHERE s.sales_line_id=sl.id AND (sh.status<>'APPROVED' OR sl.is_current=false);
   WITH daily_p AS (
     SELECT sk.product_id, ph.business_date,
-      SUM(CASE WHEN ph.business_type='RETURN' THEN -pl.quantity ELSE pl.quantity END)::numeric AS day_qty,
-      SUM(CASE WHEN ph.business_type='RETURN' THEN -pl.line_amount ELSE pl.line_amount END)::numeric AS day_amt
+      SUM(pl.quantity)::numeric AS day_qty,
+      SUM(pl.line_amount)::numeric AS day_amt
     FROM naijue_erp.purchase_line pl JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id JOIN naijue_erp.sku sk ON sk.id=pl.sku_id
     WHERE ph.status='APPROVED' AND pl.is_current=true AND pl.unit_price>0 GROUP BY sk.product_id, ph.business_date
   ), cum_p AS (
@@ -94,7 +94,7 @@ BEGIN
   ), pos_p AS (
     SELECT sk.product_id, ph.business_date, pl.unit_price, ph.approved_at, ph.id AS purchase_id, pl.line_no
     FROM naijue_erp.purchase_line pl JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id JOIN naijue_erp.sku sk ON sk.id=pl.sku_id
-    WHERE ph.status='APPROVED' AND ph.business_type='PURCHASE' AND pl.is_current=true AND pl.unit_price>0
+    WHERE ph.status='APPROVED' AND ph.business_type='PURCHASE' AND pl.is_current=true AND pl.quantity>0 AND pl.unit_price>0
   ), pairs AS (
     SELECT DISTINCT sk.product_id, sh.business_date FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id JOIN naijue_erp.sku sk ON sk.id=sl.sku_id WHERE sh.status='APPROVED' AND sl.is_current=true
   ), resolved AS (

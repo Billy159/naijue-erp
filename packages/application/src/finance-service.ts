@@ -410,7 +410,7 @@ export function parseProfitReportQuery(input: unknown): ProfitReportQuery {
   let drillUnitKey: string | null = null;
   if (typeof r.drillUnitKey === "string" && r.drillUnitKey.trim().length > 0) {
     const rawKey = r.drillUnitKey.trim();
-    if (rawKey === "WAREHOUSE" || rawKey === "HQ" || rawKey === "OTHER_INCOME" || rawKey === "MISSING_COST:HQ") {
+    if (rawKey === "WAREHOUSE" || rawKey === "HQ" || rawKey === "OTHER_INCOME" || rawKey === "SETTLEMENT_ADJUST" || rawKey === "MISSING_COST:HQ") {
       drillUnitKey = rawKey;
     } else if (rawKey.startsWith("HALL:")) {
       drillUnitKey = `HALL:${reqUuid(rawKey.slice(5), "营业厅")}`;

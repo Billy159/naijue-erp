@@ -1113,9 +1113,11 @@ test("finance query reader: profit report uses sales_line_cost_snapshot and incl
   } as unknown as PgPool;
 
   const reader = new PostgresFinanceQueryReader(mockPool);
+  const parsedProfitQuery = parseProfitReportQuery({ dateFrom: "2026-12-01", dateTo: "2026-12-31", search: "", drillUnitKey: "SETTLEMENT_ADJUST" });
+  assert.equal(parsedProfitQuery.drillUnitKey, "SETTLEMENT_ADJUST");
   const report = await reader.queryProfitReport(
     { accountId: ID_ACTOR, hallId: null },
-    { dateFrom: "2026-12-01", dateTo: "2026-12-31", search: "", drillUnitKey: "SETTLEMENT_ADJUST" },
+    parsedProfitQuery,
     new AbortController().signal,
   );
   assert.equal(report.settlementAdjustmentTotal, "-80.00");
