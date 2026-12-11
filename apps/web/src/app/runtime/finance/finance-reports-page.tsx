@@ -430,14 +430,14 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     if (amtMinor <= 0n) { setDebtDrawerErr('欠款金额必须大于 0'); return; }
     const formattedAmt = `${amtMinor / 100n}.${String(amtMinor % 100n).padStart(2, '0')}`;
     const [pk, pid] = debtPartyKey.split(':');
-    const finalDir: FinanceAdjustDirection = debtEditing && (isDebtPayableDirection(debtEditing.origDirection) ? 'PAYABLE' : 'RECEIVABLE') === debtSide
+    const finalDir: FinanceAdjustDirection = debtEditing && debtEditing.origPartyKey.split(':')[0] === pk && (isDebtPayableDirection(debtEditing.origDirection) ? 'PAYABLE' : 'RECEIVABLE') === debtSide
       ? debtEditing.origDirection
       : !debtEditing && debtCopiedDirection && (isDebtPayableDirection(debtCopiedDirection) ? 'PAYABLE' : 'RECEIVABLE') === debtSide
         ? debtCopiedDirection
         : debtIncludeInProfit
           ? (debtSide === 'RECEIVABLE' ? 'PAYABLE_DOWN' : 'RECEIVABLE_DOWN')
           : (debtSide === 'RECEIVABLE' ? 'RECEIVABLE_UP' : 'PAYABLE_UP');
-    const debtSlot = `${debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create'}|${pk}:${pid}|${finalDir}|${debtDate}|${formattedAmt}${debtIncludeInProfit ? '|1' : ''}|${debtNote.trim()}`;
+    const debtSlot = `${debtIncludeInProfit ? 'p1:' : ''}${debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create'}|${pk}:${pid}|${finalDir}|${debtDate}|${formattedAmt}|${debtNote.trim()}`;
     activeDebtSlotRef.current = debtSlot;
     const requestKey = getOrCreatePendingDebtKey(debtSlot, newRequestKey);
     ++debtOpenReqSeqRef.current; debtWriteLockRef.current = true;
