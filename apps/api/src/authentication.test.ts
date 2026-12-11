@@ -217,6 +217,7 @@ test("SYNTHETIC auth: password change verifies old password, enforces confirmed 
   const f = setupService(); const a = await f.service.login(account().loginName, OLD_PASSWORD), b = await f.service.login(account().loginName, OLD_PASSWORD);
   await assert.rejects(f.service.changeOwnPassword(a.token, "SYNTHETIC wrong", NEW_PASSWORD), expectAuthCode("INVALID_CREDENTIALS"));
   await assert.rejects(f.service.changeOwnPassword(a.token, OLD_PASSWORD, "short"), expectAuthCode("PASSWORD_REJECTED"));
+  await assert.rejects(f.service.changeOwnPassword(a.token, OLD_PASSWORD, "valid\0password"), expectAuthCode("PASSWORD_REJECTED"));
   assert.equal(f.store.accounts.get(ACCOUNT_ID)?.authVersion, 1); assert.ok(await f.service.resolve(a.token));
   await f.service.changeOwnPassword(a.token, OLD_PASSWORD, NEW_PASSWORD);
   assert.equal(f.store.accounts.get(ACCOUNT_ID)?.passwordHash, NEW_HASH); assert.equal(f.store.accounts.get(ACCOUNT_ID)?.authVersion, 2);

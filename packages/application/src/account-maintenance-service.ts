@@ -49,6 +49,6 @@ export function accountLoginName(value: unknown): string {
 }
 
 export function accountPassword(value: unknown): string {
-  if (typeof value !== "string" || !value || Buffer.byteLength(value, "utf8") > 1024) invalid();
+  if (typeof value !== "string" || !value || value.includes("\0") || Buffer.byteLength(value, "utf8") > 1024) invalid();
   return value;
 }

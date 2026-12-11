@@ -139,6 +139,7 @@ test("staff write: account-free lifecycle keeps actual empty sets; existing staf
 test("staff write: native account/root versions, strict inputs, policy, current authority and atomic rollback reject unsafe commands", async () => {
     const f = fixture();
     await assert.rejects(f.service.execute(actor, { ...create, account: { ...create.account, password: "short" } }), { code: "INVALID_ACCOUNT_PASSWORD" });
+    await assert.rejects(f.service.execute(actor, { ...create, account: { ...create.account, password: "valid\0password" } }), { code: "INVALID_ACCOUNT_COMMAND" });
     assert.equal(f.hashCalls(), 0);
     await assert.rejects(f.service.execute(actor, { ...create, values: { ...values, employmentStatus: "在职" } }), { code: "INVALID_STAFF_COMMAND" });
     await assert.rejects(f.service.execute(actor, { ...create, values: { ...values, role: "SALESPERSON" } }), { code: "INVALID_STAFF_COMMAND" });

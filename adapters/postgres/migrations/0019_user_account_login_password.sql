@@ -41,6 +41,20 @@ BEGIN
     next_def := replace(next_def, 'to_jsonb(OLD)-''password_hash''', 'to_jsonb(OLD)-ARRAY[''password_hash'',''login_password'']');
     EXECUTE next_def;
   END IF;
+
+  SELECT pg_catalog.pg_get_functiondef('naijue_erp.standard_admin_provision_only_v1(jsonb,text)'::regprocedure) INTO fn_def;
+  IF fn_def IS NOT NULL AND position('''login_password''' IN fn_def) = 0 THEN
+    next_def := replace(fn_def, 'to_jsonb(t)-''password_hash''', 'to_jsonb(t)-ARRAY[''password_hash'',''login_password'']');
+    EXECUTE next_def;
+  END IF;
+
+  SELECT pg_catalog.pg_get_functiondef('naijue_erp.standard_admin_provision_proof_v1(uuid,text,jsonb,boolean)'::regprocedure) INTO fn_def;
+  IF fn_def IS NOT NULL AND position('''login_password''' IN fn_def) = 0 THEN
+    next_def := replace(fn_def, 'u-ARRAY[''password_hash'',''auth_version'',''version'',''updated_at'']', 'u-ARRAY[''password_hash'',''login_password'',''auth_version'',''version'',''updated_at'']');
+    next_def := replace(next_def, 'original_account-ARRAY[''auth_version'',''version'',''updated_at'']', 'original_account-ARRAY[''login_password'',''auth_version'',''version'',''updated_at'']');
+    next_def := replace(next_def, 'u-''password_hash''', 'u-ARRAY[''password_hash'',''login_password'']');
+    EXECUTE next_def;
+  END IF;
 END $$;
 
 COMMIT;
