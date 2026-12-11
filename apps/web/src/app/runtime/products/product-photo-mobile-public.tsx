@@ -37,6 +37,8 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   const openSeqRef = useRef(0);
   const queueSeqRef = useRef(0);
   const scanSeqRef = useRef(0);
+  const debounceTimerRef = useRef<number | undefined>(undefined);
+  const skipDebounceQueryRef = useRef<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -49,9 +51,15 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   }, []);
 
   const loadQueue = useCallback(async (targetTab: 'pending' | 'done', targetQuery: string, append = false, currentCount = 0) => {
+    window.clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = undefined;
     const seq = ++queueSeqRef.current;
-    if (append) setLoadingMore(true);
-    else setLoadingQueue(true);
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoadingMore(false);
+      setLoadingQueue(true);
+    }
     try {
       const data = await client.readQueue(targetTab, targetQuery, append ? currentCount : 0, 100);
       if (queueSeqRef.current !== seq) return null;
@@ -72,8 +80,15 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   }, [client]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => { void loadQueue(tab, query); }, query.trim() ? 220 : 0);
-    return () => window.clearTimeout(timer);
+    if (skipDebounceQueryRef.current === query) {
+      skipDebounceQueryRef.current = null;
+      return;
+    }
+    debounceTimerRef.current = window.setTimeout(() => { void loadQueue(tab, query); }, query.trim() ? 220 : 0);
+    return () => {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = undefined;
+    };
   }, [tab, query, loadQueue]);
 
   const openItem = useCallback(async (productId: string, colorId: string) => {
@@ -142,9 +157,11 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
         if (scanSeqRef.current !== myScanSeq || !videoRef.current || videoRef.current.readyState < 2) return;
         try {
           const hits = await detector.detect(videoRef.current);
+          if (scanSeqRef.current !== myScanSeq) return;
           const raw = hits[0]?.rawValue?.trim();
           if (!raw) return;
           stopScanner();
+          skipDebounceQueryRef.current = raw;
           setQuery(raw);
           const data = await loadQueue(tab, raw);
           const hit = data?.items.find(i => i.exactBarcodeMatch) ?? (data?.items.length === 1 ? data.items[0] : null);
