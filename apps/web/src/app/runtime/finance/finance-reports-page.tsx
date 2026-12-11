@@ -374,6 +374,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     setDebtPartyKey(nextKey);
     if (!debtPartyKey && !debtEditing && !debtCopiedFrom && !debtSide && nextKind) setDebtSide(debtIncludeInProfit ? (nextKind === 'CUSTOMER' ? 'PAYABLE' : 'RECEIVABLE') : (nextKind === 'SUPPLIER' ? 'PAYABLE' : 'RECEIVABLE'));
     else if (nextKind && debtIncludeInProfit && prevKind !== nextKind) setDebtSide(debtEditing && debtIncludeInProfit === debtEditing.origIncludeInProfit && nextKind === debtEditing.origPartyKey.split(':')[0] ? (isDebtPayableDirection(debtEditing.origDirection) ? 'PAYABLE' : 'RECEIVABLE') : (nextKind === 'CUSTOMER' ? 'PAYABLE' : 'RECEIVABLE'));
+    else if (!debtPartyKey && !debtEditing && !debtSide && nextKind) setDebtSide(nextKind === 'SUPPLIER' ? 'PAYABLE' : 'RECEIVABLE');
   };
 
   const closeDebtDrawer = () => { ++debtOpenReqSeqRef.current; setConfirmVoidDebt(null); setDebtViewOnly(false); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtSide(null); setDebtDrawerOpen(false); };
