@@ -574,11 +574,8 @@ export function PurchasesEditor(p: {
       const autoColorName = autoColorId ? (colors[0]![1] ?? '') : '';
       const autoFitId = autoColorId ? autoFitForColor(skus, autoColorId) : '';
       const autoFitName = autoFitId ? (skus.find(s => s.fitId === autoFitId)?.fitName ?? '') : '';
-      if (defaults.supplier && !supplierRef.current) {
-        supplierRef.current = defaults.supplier;
-        setSupplier(prev => prev ?? defaults.supplier);
-      }
       let resolvedReady = false;
+      let hasNonZeroQty = false;
       setRows(prev => {
         const next = prev.map(r => {
           if (r.key !== rowKey) return r;
@@ -594,6 +591,8 @@ export function PurchasesEditor(p: {
           }
           const updatedCells: Record<string, MatrixCell> = {};
           for (const [sid, cell] of Object.entries(r.cells)) {
+            const q = normalizeCellQty(cell.quantity, businessTypeRef.current);
+            if (q !== null && q !== 0n) hasNonZeroQty = true;
             updatedCells[sid] = skuBySize[sid] ? { ...cell, skuId: skuBySize[sid] } : { quantity: cell.quantity, ...(cell.lineId ? { lineId: cell.lineId } : {}) };
           }
           resolvedReady = Boolean(nextColorId && nextFitId);
@@ -615,6 +614,10 @@ export function PurchasesEditor(p: {
         rowsRef.current = next;
         return next;
       });
+      if (hasNonZeroQty && defaults.supplier && !supplierRef.current) {
+        supplierRef.current = defaults.supplier;
+        setSupplier(prev => prev ?? defaults.supplier);
+      }
       requestAnimationFrame(() => {
         if (!p.scope.active) return;
         const active = document.activeElement;
@@ -671,9 +674,19 @@ export function PurchasesEditor(p: {
   };
 
   const updateCell = (rowKey: string, sizeId: string, value: string) => {
-    setRows(prev => prev.map(r => r.key !== rowKey ? r : {
-      ...r, cells: { ...r.cells, [sizeId]: { ...(r.cells[sizeId] ?? {}), ...(r.skuBySize[sizeId] ? { skuId: r.skuBySize[sizeId] } : {}), quantity: value } },
-    }));
+    const q = normalizeCellQty(value, businessTypeRef.current);
+    const target = rowsRef.current.find(r => r.key === rowKey);
+    if (q !== null && q !== 0n && target?.defaultSupplier && !supplierRef.current) {
+      supplierRef.current = target.defaultSupplier;
+      setSupplier(prev => prev ?? target.defaultSupplier ?? null);
+    }
+    setRows(prev => {
+      const next = prev.map(r => r.key !== rowKey ? r : {
+        ...r, cells: { ...r.cells, [sizeId]: { ...(r.cells[sizeId] ?? {}), ...(r.skuBySize[sizeId] ? { skuId: r.skuBySize[sizeId] } : {}), quantity: value } },
+      });
+      rowsRef.current = next;
+      return next;
+    });
     markDirty();
   };
   const updatePrice = (rowKey: string, value: string) => {

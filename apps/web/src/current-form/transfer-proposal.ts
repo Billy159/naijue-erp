@@ -547,7 +547,24 @@ export class TransferProposalSession {
       },
       resolve: (query, signal) => this.#reader.readBarcode!(query, signal),
       apply: result => {
-        const draft = this.#state.draft, matrix = this.#state.matrixQuantities, sku = result.sku;
+        const draft = this.#state.draft, matrix = this.#state.matrixQuantities, pendingRows = this.#state.pendingRows, sku = result.sku;
+        const matchingPending = pendingRows.filter(row => row.product.id === sku.productId && row.color?.id === sku.colorId && row.fit?.id === sku.fitId);
+        if (matchingPending.length > 1) return { ok: false, message: '同规格存在多条待录入行，请先合并或删除重复行后再扫码。' };
+        if (matchingPending.length === 1) {
+          const targetRow = matchingPending[0]!;
+          if (targetRow.product.sizeGroupId && targetRow.product.sizeGroupId !== sku.sizeGroupId) return { ok: false, message: '原数量或规格尚未有效、存在冲突或已达上限，请先核对；未覆盖输入。' };
+          const currentRaw = (targetRow.sizeQuantities[sku.sizeId] ?? '').trim();
+          if (currentRaw !== '' && !/^(?:0|[1-9]\d{0,18})$/.test(currentRaw)) return { ok: false, message: '原数量或规格尚未有效、存在冲突或已达上限，请先核对；未覆盖输入。' };
+          try {
+            const nextQty = quantity(((currentRaw ? quantity(currentRaw) : 0n) + 1n).toString()).toString();
+            this.#revision++; this.#appendBasis = null;
+            this.#publish({
+              pendingRows: pendingRows.map(row => row.id === targetRow.id ? { ...row, sizeQuantities: { ...row.sizeQuantities, [sku.sizeId]: nextQty } } : row),
+              dirty: true, errors: [], notice: null, appendRequest: null,
+            });
+            return { ok: true, message: `已录入 ${sku.skuCode}，数量 ${nextQty}。` };
+          } catch { return { ok: false, message: '原数量或规格尚未有效、存在冲突或已达上限，请先核对；未覆盖输入。' }; }
+        }
         const coordinate = JSON.stringify([sku.productId, sku.colorId, sku.fitId, sku.sizeId]);
         const matching = draft.lines.filter(row => lineCoordinate(row) === coordinate), existing = matching[0];
         const matrixKey = JSON.stringify([transferProposalRowKey(sku), sku.sizeId]), cell = matrix[matrixKey];

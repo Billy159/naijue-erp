@@ -471,3 +471,32 @@ test('pendingRows validation rejects empty quantity row and duplicate specificat
         context.clear();
     }
 });
+test('scanning same SKU as an active pendingRow increments that pendingRow in place and saves cleanly', async () => {
+    const color1 = entityId('color', uuid(40)), fit1 = entityId('fit', uuid(41)), sizeM = entityId('size', uuid(42));
+    const targetSku: CurrentFormSku = { ...sku, id: entityId('sku', uuid(221)), colorId: color1, colorName: '黑', fitId: fit1, fitName: '标准', sizeId: sizeM, sizeName: 'M' };
+    const group = { id: product.sizeGroupId!, name: '上装', sizes: [{ id: sizeM, name: 'M', displayOrder: 1 }] };
+    const { session, context } = setup({
+        async readProductSkus() { return page([targetSku]); },
+        async readSizeGroups() { return { items: [group], total: 1, page: 1, pageSize: 100 }; },
+        async readBarcode(query) { return { state: 'FOUND', barcode: query.barcode, binding: { id: uuid(89), kind: 'MAIN' }, sku: targetSku }; },
+    });
+    const scanner = session.createScanner();
+    try {
+        await session.openPicker('FROM'); assert.ok(await session.select(uuid(1)));
+        await session.openPicker('TO'); assert.ok(await session.select(uuid(2)));
+        await session.openPicker('PRODUCT');
+        const r = await session.addPendingRowWithAutoSpecs(product.id);
+        assert.ok(r.rowId);
+        assert.ok(session.setPendingRowSizeQuantity(r.rowId!, group, sizeM, '3'));
+        assert.ok(await scanner.scan('BAR-221'));
+        assert.equal(session.getSnapshot().draft.lines.length, 0);
+        assert.equal(session.getSnapshot().pendingRows[0]?.sizeQuantities[sizeM], '4');
+        const saved = session.saveProposal(null);
+        assert.ok(saved);
+        assert.equal(saved.lines.length, 1);
+        assert.equal(saved.lines[0]?.quantity, '4');
+    } finally {
+        scanner.dispose();
+        context.clear();
+    }
+});

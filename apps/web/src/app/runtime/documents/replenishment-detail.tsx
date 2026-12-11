@@ -306,9 +306,12 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const chooseProduct = (pr: ReplenishmentProductStockDto) => {
     if (formLocked) return;
     productCacheRef.current.set(pr.productId, pr);
-    const firstColorName = pr.colors[0]?.colorName ?? '', firstColorFits = pr.colors.filter(c => c.colorName === firstColorName);
-    const defaultCol = firstColorFits.find(c => c.fitName === '标准' || c.fitName === '均码' || c.fitName === '常规') ?? firstColorFits[0];
-    if (!defaultCol) { p.notify('该商品暂无可用规格，请先维护商品规格'); return; }
+    if (!pr.colors.length) { p.notify('该商品暂无可用规格，请先维护商品规格'); return; }
+    const existingKeys = new Set(rowsRef.current.filter(r => r.productId === pr.productId).map(r => `${r.colorName}|${r.fitName ?? ''}`));
+    const unused = pr.colors.filter(c => !existingKeys.has(`${c.colorName}|${c.fitName ?? ''}`));
+    const pool = unused.length > 0 ? unused : pr.colors;
+    const targetColorName = pool[0]!.colorName, colorFits = pool.filter(c => c.colorName === targetColorName);
+    const defaultCol = colorFits.find(c => c.fitName === '标准' || c.fitName === '均码' || c.fitName === '常规') ?? colorFits[0]!;
     const merged = mergeColorRow(rowsRef.current, qtyBySkuRef.current, pr, defaultCol, {});
     if (merged.staleSpec) { p.notify('同货号已有行的规格与最新商品资料不一致，请先删行后重新选择'); return; }
     setRows(merged.rows); setQtyBySku(merged.qtyBySku);
@@ -349,7 +352,10 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       let targetCol: ReplenishmentProductStockColorDto | undefined;
       if (kind === 'color') {
         targetCol = pr.colors.find(c => c.colorName === nextVal && c.fitName === r.fitName);
-        if (!targetCol) { const sameColor = pr.colors.filter(c => c.colorName === nextVal); if (sameColor.length === 1) targetCol = sameColor[0]; else if (sameColor.length > 1) { p.notify(`颜色「${String(nextVal)}」不含原版型且有多个版型，请先删行后重新选择目标颜色与版型`); return; } }
+        if (!targetCol) {
+          const sameColor = pr.colors.filter(c => c.colorName === nextVal);
+          targetCol = sameColor.find(c => c.fitName === '标准' || c.fitName === '均码' || c.fitName === '常规') ?? sameColor[0];
+        }
       } else targetCol = pr.colors.find(c => c.colorName === r.colorName && c.fitName === nextVal);
       if (!targetCol || (targetCol.colorName === r.colorName && targetCol.fitName === r.fitName)) return;
       const liveSkuInfo = new Map<string, { sizeName: string; colorName: string; fitName: string | null }>(); for (const c of pr.colors) for (const ls of c.sizes) liveSkuInfo.set(ls.skuId, { sizeName: ls.sizeName, colorName: c.colorName, fitName: c.fitName });
