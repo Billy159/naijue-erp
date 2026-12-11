@@ -129,10 +129,14 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
     });
     app.get<{ Params: { token: string }; Querystring: { tab?: string; q?: string; limit?: string; offset?: string } }>("/mobile-photos/public/:token/queue", async (req, reply) => {
       reply.header("Cache-Control", "no-store"); if (!(await reqPublic(req, reply, false))) return;
-      const tab = req.query.tab === "done" ? "done" : "pending", query = typeof req.query.q === "string" ? req.query.q.slice(0, 80) : "";
+      const tab = req.query.tab === "done" ? "done" : "pending";
+      const rawQ = typeof req.query.q === "string" ? req.query.q : "";
+      if (rawQ.includes("\0")) throw new ProductColorPhotoError("INVALID_INPUT", "搜索关键字包含无效字符", 400);
+      const query = rawQ.slice(0, 80);
       const rl = Number(req.query.limit ?? 100), limit = Number.isFinite(rl) && rl >= 1 && rl <= 500 ? Math.floor(rl) : 100;
-      const ro = Number(req.query.offset ?? 0), offset = Number.isFinite(ro) && ro >= 0 && ro <= 100_000 ? Math.floor(ro) : 0;
-      return store.listQueue({ tab, query, limit, offset });
+      const rawOff = req.query.offset === undefined || req.query.offset === "" ? 0 : Number(req.query.offset);
+      if (!Number.isSafeInteger(rawOff) || rawOff < 0) throw new ProductColorPhotoError("INVALID_INPUT", "分页偏移参数无效", 400);
+      return store.listQueue({ tab, query, limit, offset: rawOff });
     });
     app.get<{ Params: { token: string; productId: string } }>("/mobile-photos/public/:token/products/:productId", async (req, reply) => {
       reply.header("Cache-Control", "no-store"); const token = await reqPublic(req, reply, false); if (!token) return;
