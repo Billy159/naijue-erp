@@ -429,12 +429,12 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     if (amtMinor <= 0n) { setDebtDrawerErr('欠款金额必须大于 0'); return; }
     const formattedAmt = `${amtMinor / 100n}.${String(amtMinor % 100n).padStart(2, '0')}`;
     const [pk, pid] = debtPartyKey.split(':');
-    const finalDir: FinanceAdjustDirection = debtEditing && (isDebtPayableDirection(debtEditing.origDirection) ? 'PAYABLE' : 'RECEIVABLE') === debtSide
-      ? debtEditing.origDirection
-      : debtIncludeInProfit
-        ? (debtSide === 'RECEIVABLE' ? 'PAYABLE_DOWN' : 'RECEIVABLE_DOWN')
-        : (debtSide === 'RECEIVABLE' ? 'RECEIVABLE_UP' : 'PAYABLE_UP');
-    const debtSlot = `${debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create'}|${pk}:${pid}|${finalDir}|${debtDate}|${formattedAmt}|${debtIncludeInProfit ? '1' : '0'}|${debtNote.trim()}`;
+    const finalDir: FinanceAdjustDirection = debtIncludeInProfit
+      ? (debtSide === 'RECEIVABLE' ? 'PAYABLE_DOWN' : 'RECEIVABLE_DOWN')
+      : (debtEditing && !debtEditing.origIncludeInProfit && (isDebtPayableDirection(debtEditing.origDirection) ? 'PAYABLE' : 'RECEIVABLE') === debtSide
+        ? debtEditing.origDirection
+        : (debtSide === 'RECEIVABLE' ? 'RECEIVABLE_UP' : 'PAYABLE_UP'));
+    const debtSlot = `${debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create'}|${pk}:${pid}|${finalDir}|${debtDate}|${formattedAmt}${debtIncludeInProfit ? '|1' : ''}|${debtNote.trim()}`;
     activeDebtSlotRef.current = debtSlot;
     const requestKey = getOrCreatePendingDebtKey(debtSlot, newRequestKey);
     ++debtOpenReqSeqRef.current; debtWriteLockRef.current = true;
