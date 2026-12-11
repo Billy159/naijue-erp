@@ -24,12 +24,12 @@ export function projectStaffSettingsRecord(item: import('../../../../packages/ap
   const roles = tryNormalizeStaffRoles(item.roles) ?? tryNormalizeStaffRoles([item.role]) ?? [item.role];
   return { id: item.id, name: item.name, role: item.role, roles: [...roles], hall: item.hall ? { id: item.hall.id, name: item.hall.name } : null,
     contact: item.contact, employmentStatus: item.employmentStatus, version: item.version,
-    account: item.account ? { id: item.account.id, staffId: item.id, loginName: item.account.loginName, loginEnabled: item.account.loginEnabled, version: item.account.version } : null };
+    account: item.account ? { id: item.account.id, staffId: item.id, loginName: item.account.loginName, loginEnabled: item.account.loginEnabled, version: item.account.version, ...(Object.hasOwn(item.account, 'loginPassword') ? { loginPassword: item.account.loginPassword ?? null } : {}) } : null };
 }
 export function projectAccountSettingsRecord(item: import('../../../../packages/application/src/organization-maintenance-ports.ts').OrganizationMaintenanceRecord): import('./contracts.ts').AccountSettingsRecord {
   if (item.kind !== 'ACCOUNT' || item.createdAt === null || item.updatedAt === null) throw new TypeError('Expected native account record');
   const roles = tryNormalizeStaffRoles(item.staff.roles) ?? tryNormalizeStaffRoles([item.staff.role]) ?? [item.staff.role];
-  return { id: item.id, version: item.version, loginName: item.loginName, loginEnabled: item.loginEnabled,
+  return { id: item.id, version: item.version, loginName: item.loginName, loginEnabled: item.loginEnabled, ...(Object.hasOwn(item, 'loginPassword') ? { loginPassword: item.loginPassword ?? null } : {}),
     createdAt: item.createdAt, updatedAt: item.updatedAt,
     staff: { id: item.staff.id, name: item.staff.name, role: item.staff.role, roles: [...roles], employmentStatus: item.staff.employmentStatus, hallId: item.staff.hallId } };
 }
@@ -66,7 +66,7 @@ export function validateStaffCommand(value: unknown): StaffCommand {
     if (a.id !== null && !uuid(a.id) || a.expectedVersion !== null && !version(a.expectedVersion)
       || (a.id === null) !== (a.expectedVersion === null) || action === 'CREATE' && a.id !== null
       || typeof a.loginName !== 'string' || !a.loginName.trim() || a.loginName.includes('\0') || bytes(a.loginName) > 256
-      || typeof a.loginEnabled !== 'boolean' || a.password !== null && (typeof a.password !== 'string' || !a.password || bytes(a.password) > 1024)
+      || typeof a.loginEnabled !== 'boolean' || a.password !== null && (typeof a.password !== 'string' || !a.password || /[\0\r\n]/.test(a.password) || bytes(a.password) > 1024)
       || a.id === null && a.password === null) throw new TypeError('Invalid linked account');
     account = { id: a.id, expectedVersion: a.expectedVersion, loginName: a.loginName, loginEnabled: a.loginEnabled, password: a.password };
   }
@@ -94,7 +94,7 @@ export function safeStaffEditorRecord(record: StaffSettingsRecord): StaffSetting
   const roles = tryNormalizeStaffRoles(record.roles) ?? tryNormalizeStaffRoles([record.role]) ?? (record.role ? [record.role] : []);
   return { id: record.id, name: record.name, role: record.role, roles: [...roles], hall: record.hall ? { id: record.hall.id, name: record.hall.name } : null,
     contact: record.contact, employmentStatus: record.employmentStatus, version: record.version,
-    account: record.account ? { id: record.account.id, staffId: record.account.staffId, loginName: record.account.loginName, loginEnabled: record.account.loginEnabled, version: record.account.version } : null };
+    account: record.account ? { id: record.account.id, staffId: record.account.staffId, loginName: record.account.loginName, loginEnabled: record.account.loginEnabled, version: record.account.version, ...(Object.hasOwn(record.account, 'loginPassword') ? { loginPassword: record.account.loginPassword ?? null } : {}) } : null };
 }
 export function validateStaffReadback(record: StaffSettingsRecord | null, result: StaffCommandResult): StaffSettingsRecord {
   if (!record || record.id !== result.targetId || !version(record.version) || record.version < result.version

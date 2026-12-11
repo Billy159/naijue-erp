@@ -86,7 +86,7 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
         const completion = { operationId, actorAccountId: actor.accountId, requestKey: command.requestKey, requestHash: hash, kind: "STAFF" as const, action: command.action, targetId: id, oldVersion: previous?.staff.version ?? null, newVersion: staff.version, beforeValues: previous ? before : null, afterValues: after, completedAt };
         requireDomain(typeof tx.evidence.prepare === "function", "MAINTENANCE_PREPARE_NOT_READY", "Original audit preparation is unavailable");
         await tx.evidence.prepare(completion);
-        await tx.putStaff(previous?.staff, staff); if (accountChanged) await tx.putAccount(oldAccount, account!, encoded);
+        await tx.putStaff(previous?.staff, staff); if (accountChanged) await tx.putAccount(oldAccount, account!, encoded, password);
         const result = await tx.evidence.complete(completion);
         assertMaintenanceResultMatches(result, { kind: "STAFF", targetId: id, operationId, version: staff.version }, "Receipt differs from actual staff save"); return result;
       });
@@ -115,7 +115,7 @@ export interface StaffMaintenanceTransaction {
   load(id: string): Promise<StaffMaintenanceAggregate | undefined>;
   validateChange(previous: StaffMaintenanceAggregate | undefined, next: StaffMaintenanceAggregate): Promise<void>;
   putStaff(previous: StaffMaintenanceRecord | undefined, next: StaffMaintenanceRecord): Promise<void>;
-  putAccount(previous: AccountMaintenanceRecord | null, next: AccountMaintenanceRecord, passwordHash: string | null): Promise<void>;
+  putAccount(previous: AccountMaintenanceRecord | null, next: AccountMaintenanceRecord, passwordHash: string | null, loginPassword?: string | null): Promise<void>;
 }
 export interface StaffMaintenanceUnitOfWork { transaction<T>(work: (tx: StaffMaintenanceTransaction) => Promise<T>): Promise<T> }
 export interface StaffMaintenanceDependencies {

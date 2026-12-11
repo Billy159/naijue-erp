@@ -5,7 +5,7 @@ export interface StaffSettingsRecord {
   readonly id: string; readonly name: string; readonly role: string; readonly roles?: readonly string[];
   readonly hall: SettingsReference | null; readonly contact: string | null;
   readonly employmentStatus: string; readonly version: number;
-  readonly account: { readonly id: string; readonly staffId: string; readonly loginName: string; readonly loginEnabled: boolean; readonly version: number } | null;
+  readonly account: { readonly id: string; readonly staffId: string; readonly loginName: string; readonly loginEnabled: boolean; readonly version: number; readonly loginPassword?: string | null } | null;
 }
 export interface StaffSettingsQuery {
   readonly search: string; readonly role: string; readonly hallId: string | null;
@@ -37,7 +37,7 @@ export interface StaffSettingsProps {
 export const initialStaffSettingsQuery: StaffSettingsQuery = Object.freeze({ search: '', role: '', hallId: null, employmentStatus: '在职', loginStatus: '', page: 1, pageSize: 20 });
 
 export interface AccountSettingsRecord {
-  readonly id: string; readonly version: number; readonly loginName: string; readonly loginEnabled: boolean;
+  readonly id: string; readonly version: number; readonly loginName: string; readonly loginEnabled: boolean; readonly loginPassword?: string | null;
   readonly createdAt: string; readonly updatedAt: string;
   readonly staff: { readonly id: string; readonly name: string; readonly role: string; readonly roles?: readonly string[]; readonly employmentStatus: string; readonly hallId: string | null };
 }

@@ -6,7 +6,7 @@ export function createSourceAuthenticationPolicy(sessionTtlSeconds: number): Aut
     activeEmploymentStatuses: Object.freeze(["在职"]),
     roleHallScopes: Object.freeze({ ADMIN: "OPTIONAL_HALL", FINANCE: "OPTIONAL_HALL", WAREHOUSE: "OPTIONAL_HALL", SALESPERSON: "REQUIRED_HALL" } as const),
     assertNewPassword(password: string): void {
-      if (typeof password !== "string" || password.length < 8 || Buffer.byteLength(password, "utf8") > 1024) throw new Error("Password change rejected");
+      if (typeof password !== "string" || password.length < 8 || /[\0\r\n]/.test(password) || Buffer.byteLength(password, "utf8") > 1024) throw new Error("Password change rejected");
     }
   });
 }
