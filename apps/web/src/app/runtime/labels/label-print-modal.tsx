@@ -370,7 +370,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
               </>
             )}
             {bridge.connected && bridge.canSelfUpdate && isLocalPrintHelperOutdated(bridge) && (
-              <button type="button" className="btn primary" disabled={updatingHelper} onClick={() => { setUpdatingHelper(true); setErrorMsg(null); setSuccessMsg(null); void selfUpdateLocalPrintHelper(bridge).then(st => { setBridge(st); setSuccessMsg(`本机小助手已在线升级至 v${st.version ?? ''} 并自动重启`); }).catch(err => setErrorMsg(err instanceof Error ? err.message : '在线升级失败')).finally(() => setUpdatingHelper(false)); }}>{updatingHelper ? '升级中…' : '一键升级小助手'}</button>
+              <button type="button" className="btn primary" disabled={updatingHelper} onClick={() => { setUpdatingHelper(true); setErrorMsg(null); setPreviewError(null); setSuccessMsg(null); void selfUpdateLocalPrintHelper(bridge).then(st => { setBridge(st); setErrorMsg(null); setPreviewError(null); setSuccessMsg(`本机小助手已在线升级至 v${st.version ?? ''} 并自动重启`); }).catch(err => setErrorMsg(err instanceof Error ? err.message : '在线升级失败')).finally(() => setUpdatingHelper(false)); }}>{updatingHelper ? '升级中…' : '一键升级小助手'}</button>
             )}
             {(!bridgeReady || (isLocalPrintHelperOutdated(bridge) && !bridge.canSelfUpdate)) && <button type="button" className="btn" onClick={() => downloadLocalPrintHelper('windows')}>下载 Windows 小助手</button>}
             <button type="button" className="btn" onClick={() => void refreshBridge()} disabled={probing || printing}>重新检测</button>
