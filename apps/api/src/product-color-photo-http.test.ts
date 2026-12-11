@@ -35,7 +35,6 @@ function createFakeStore(token: string, productId: string, colorId: string) {
         productName: "测试大衣",
         colorId,
         colorName: "藏青色",
-        lastPurchaseDate: "2026-12-11",
         hasFront,
         hasBack,
         hasHangTag,

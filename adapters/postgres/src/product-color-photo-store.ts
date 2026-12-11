@@ -24,7 +24,6 @@ export interface ProductColorPhotoSummary {
   readonly productName: string;
   readonly colorId: string;
   readonly colorName: string;
-  readonly lastPurchaseDate: string | null;
   readonly hasFront: boolean;
   readonly hasBack: boolean;
   readonly hasHangTag: boolean;
@@ -187,7 +186,6 @@ export class PostgresProductColorPhotoStore {
             a.color_id,
             a.color_name,
             lp.last_purchase_date,
-            to_char(lp.last_purchase_date, 'YYYY-MM-DD') AS last_purchase_date_text,
             COALESCE(ps.has_front, false) AS has_front,
             COALESCE(ps.has_back, false) AS has_back,
             COALESCE(ps.has_hang_tag, false) AS has_hang_tag,
@@ -197,7 +195,7 @@ export class PostgresProductColorPhotoStore {
             CASE WHEN $1::text <> '' THEN EXISTS (
               SELECT 1 FROM naijue_erp.sku s2
               JOIN naijue_erp.sku_barcode sb ON sb.sku_id = s2.id
-              WHERE s2.product_id = a.product_id AND s2.color_id = a.color_id AND sb.enabled = true AND sb.barcode = $1
+              WHERE s2.product_id = a.product_id AND s2.color_id = a.color_id AND s2.enabled = true AND sb.enabled = true AND sb.barcode = $1
             ) ELSE false END AS exact_barcode_match
           FROM active_pc a
           LEFT JOIN latest_purchase lp ON lp.product_id = a.product_id AND lp.color_id = a.color_id
@@ -260,26 +258,20 @@ export class PostgresProductColorPhotoStore {
         doneCount = Number(counts.rows[0]?.done_count ?? 0);
       }
 
-      const items: ProductColorPhotoSummary[] = pageRows.map(r => {
-        const lastPurchaseDate = typeof r.last_purchase_date_text === "string" && r.last_purchase_date_text.length >= 10
-          ? r.last_purchase_date_text.slice(0, 10)
-          : null;
-        return {
-          productId: String(r.product_id),
-          productCode: String(r.product_code),
-          productName: String(r.product_name),
-          colorId: String(r.color_id),
-          colorName: String(r.color_name),
-          lastPurchaseDate,
-          hasFront: Boolean(r.has_front),
-          hasBack: Boolean(r.has_back),
-          hasHangTag: Boolean(r.has_hang_tag),
-          detailCount: Number(r.detail_count),
-          totalCount: Number(r.total_count),
-          isComplete: Boolean(r.is_complete),
-          ...(hasQuery && Boolean(r.exact_barcode_match) ? { exactBarcodeMatch: true } : {}),
-        };
-      });
+      const items: ProductColorPhotoSummary[] = pageRows.map(r => ({
+        productId: String(r.product_id),
+        productCode: String(r.product_code),
+        productName: String(r.product_name),
+        colorId: String(r.color_id),
+        colorName: String(r.color_name),
+        hasFront: Boolean(r.has_front),
+        hasBack: Boolean(r.has_back),
+        hasHangTag: Boolean(r.has_hang_tag),
+        detailCount: Number(r.detail_count),
+        totalCount: Number(r.total_count),
+        isComplete: Boolean(r.is_complete),
+        ...(hasQuery && Boolean(r.exact_barcode_match) ? { exactBarcodeMatch: true } : {}),
+      }));
 
       return { pendingCount, doneCount, hasMore, items };
     });

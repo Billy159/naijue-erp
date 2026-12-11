@@ -37,7 +37,6 @@ export interface ColorPhotoQueueItemDto {
   readonly productName: string;
   readonly colorId: string;
   readonly colorName: string;
-  readonly lastPurchaseDate: string | null;
   readonly hasFront: boolean;
   readonly hasBack: boolean;
   readonly hasHangTag: boolean;
