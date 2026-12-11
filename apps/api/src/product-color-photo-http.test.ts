@@ -46,7 +46,7 @@ function createFakeStore(token: string, productId: string, colorId: string) {
       const items = input.query.trim()
         ? [item]
         : (input.tab === "pending" ? (isComplete ? [] : [item]) : (isComplete ? [item] : []));
-      return { pendingCount: isComplete ? 0 : 1, doneCount: isComplete ? 1 : 0, items };
+      return { pendingCount: isComplete ? 0 : 1, doneCount: isComplete ? 1 : 0, hasMore: false, items };
     },
     async getProductColorPhotos(pid: string) {
       if (pid !== productId) throw new ProductColorPhotoError("PRODUCT_NOT_FOUND", "商品不存在", 404);

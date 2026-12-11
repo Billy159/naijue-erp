@@ -37,6 +37,7 @@ export interface ProductColorPhotoSummary {
 export interface ProductColorPhotoQueueResult {
   readonly pendingCount: number;
   readonly doneCount: number;
+  readonly hasMore: boolean;
   readonly items: readonly ProductColorPhotoSummary[];
 }
 
@@ -139,11 +140,12 @@ export class PostgresProductColorPhotoStore {
     });
   }
 
-  async listQueue(input: { readonly tab: "pending" | "done"; readonly query: string; readonly limit: number }): Promise<ProductColorPhotoQueueResult> {
+  async listQueue(input: { readonly tab: "pending" | "done"; readonly query: string; readonly limit: number; readonly offset?: number }): Promise<ProductColorPhotoQueueResult> {
     return this.withClient(async client => {
       const q = input.query.trim();
       const hasQuery = q.length > 0;
       const qLike = `%${q.replace(/[%_\\]/g, "\\$&")}%`;
+      const offset = Math.max(0, Math.floor(input.offset ?? 0));
       const res = await client.query(`
         WITH active_pc AS (
           SELECT DISTINCT
@@ -184,6 +186,7 @@ export class PostgresProductColorPhotoStore {
             a.color_id,
             a.color_name,
             lp.last_purchase_date,
+            to_char(lp.last_purchase_date, 'YYYY-MM-DD') AS last_purchase_date_text,
             COALESCE(ps.has_front, false) AS has_front,
             COALESCE(ps.has_back, false) AS has_back,
             COALESCE(ps.has_hang_tag, false) AS has_hang_tag,
@@ -222,14 +225,17 @@ export class PostgresProductColorPhotoStore {
           c.last_purchase_date DESC NULLS LAST,
           c.product_code ASC,
           c.color_name ASC
-        LIMIT $4
-      `, [q, qLike, input.tab, input.limit]);
+        LIMIT $4 OFFSET $5
+      `, [q, qLike, input.tab, input.limit + 1, offset]);
+
+      const hasMore = res.rows.length > input.limit;
+      const pageRows = hasMore ? res.rows.slice(0, input.limit) : res.rows;
 
       let pendingCount = 0;
       let doneCount = 0;
-      if (res.rows.length > 0) {
-        pendingCount = Number(res.rows[0]!.pending_count ?? 0);
-        doneCount = Number(res.rows[0]!.done_count ?? 0);
+      if (pageRows.length > 0) {
+        pendingCount = Number(pageRows[0]!.pending_count ?? 0);
+        doneCount = Number(pageRows[0]!.done_count ?? 0);
       } else {
         const counts = await client.query(`
           WITH active_pc AS (
@@ -252,11 +258,10 @@ export class PostgresProductColorPhotoStore {
         doneCount = Number(counts.rows[0]?.done_count ?? 0);
       }
 
-      const items: ProductColorPhotoSummary[] = res.rows.map(r => {
-        const rawDate = r.last_purchase_date;
-        const lastPurchaseDate = rawDate instanceof Date
-          ? rawDate.toISOString().slice(0, 10)
-          : rawDate ? String(rawDate).slice(0, 10) : null;
+      const items: ProductColorPhotoSummary[] = pageRows.map(r => {
+        const lastPurchaseDate = typeof r.last_purchase_date_text === "string" && r.last_purchase_date_text.length >= 10
+          ? r.last_purchase_date_text.slice(0, 10)
+          : null;
         return {
           productId: String(r.product_id),
           productCode: String(r.product_code),
@@ -274,7 +279,7 @@ export class PostgresProductColorPhotoStore {
         };
       });
 
-      return { pendingCount, doneCount, items };
+      return { pendingCount, doneCount, hasMore, items };
     });
   }
 

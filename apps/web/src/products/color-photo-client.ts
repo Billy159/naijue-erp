@@ -50,6 +50,7 @@ export interface ColorPhotoQueueItemDto {
 export interface ColorPhotoQueueDto {
   readonly pendingCount: number;
   readonly doneCount: number;
+  readonly hasMore: boolean;
   readonly items: readonly ColorPhotoQueueItemDto[];
 }
 
@@ -138,8 +139,13 @@ export function createDesktopColorPhotoClient(baseUrl = '/api') {
 export function createPublicMobileColorPhotoClient(token: string) {
   const prefix = `/api/mobile-photos/public/${encodeURIComponent(token)}`;
   return {
-    async readQueue(tab: 'pending' | 'done', query: string): Promise<ColorPhotoQueueDto> {
-      const params = new URLSearchParams({ tab, ...(query.trim() ? { q: query.trim() } : {}) });
+    async readQueue(tab: 'pending' | 'done', query: string, offset = 0, limit = 100): Promise<ColorPhotoQueueDto> {
+      const params = new URLSearchParams({
+        tab,
+        limit: String(limit),
+        offset: String(offset),
+        ...(query.trim() ? { q: query.trim() } : {}),
+      });
       const res = await fetch(`${prefix}/queue?${params.toString()}`);
       return parseJsonOrThrow(res);
     },

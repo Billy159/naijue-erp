@@ -20,8 +20,9 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   const [view, setView] = useState<'queue' | 'shoot'>('queue');
   const [tab, setTab] = useState<'pending' | 'done'>('pending');
   const [query, setQuery] = useState('');
-  const [queue, setQueue] = useState<{ pendingCount: number; doneCount: number; items: readonly ColorPhotoQueueItemDto[] }>({ pendingCount: 0, doneCount: 0, items: [] });
+  const [queue, setQueue] = useState<{ pendingCount: number; doneCount: number; hasMore: boolean; items: readonly ColorPhotoQueueItemDto[] }>({ pendingCount: 0, doneCount: 0, hasMore: false, items: [] });
   const [loadingQueue, setLoadingQueue] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [linkError, setLinkError] = useState('');
 
   const [activeProduct, setActiveProduct] = useState<ProductColorPhotosDto | null>(null);
@@ -32,6 +33,8 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   const [toast, setToast] = useState('');
   const [scanning, setScanning] = useState(false);
 
+  const activeProductIdRef = useRef<string | null>(null);
+  const openSeqRef = useRef(0);
   const toastTimer = useRef<number | undefined>(undefined);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -43,11 +46,12 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     toastTimer.current = window.setTimeout(() => setToast(''), 2600);
   }, []);
 
-  const loadQueue = useCallback(async (targetTab: 'pending' | 'done', targetQuery: string) => {
-    setLoadingQueue(true);
+  const loadQueue = useCallback(async (targetTab: 'pending' | 'done', targetQuery: string, append = false, currentCount = 0) => {
+    if (append) setLoadingMore(true);
+    else setLoadingQueue(true);
     try {
-      const data = await client.readQueue(targetTab, targetQuery);
-      setQueue(data);
+      const data = await client.readQueue(targetTab, targetQuery, append ? currentCount : 0, 100);
+      setQueue(old => append ? { ...data, items: [...old.items, ...data.items] } : data);
       setLinkError('');
       return data;
     } catch (e) {
@@ -55,7 +59,8 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
       setLinkError(msg);
       return null;
     } finally {
-      setLoadingQueue(false);
+      if (append) setLoadingMore(false);
+      else setLoadingQueue(false);
     }
   }, [client]);
 
@@ -65,20 +70,25 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   }, [tab, query, loadQueue]);
 
   const openItem = useCallback(async (productId: string, colorId: string) => {
+    const seq = ++openSeqRef.current;
+    activeProductIdRef.current = productId;
     setView('shoot');
     setActiveColorId(colorId);
     setLoadingDetail(true);
     try {
       const detail = await client.readProduct(productId);
+      if (openSeqRef.current !== seq || activeProductIdRef.current !== productId) return;
       setActiveProduct(detail);
       if (!detail.colors.some(c => c.colorId === colorId) && detail.colors[0]) {
         setActiveColorId(detail.colors[0].colorId);
       }
     } catch (e) {
+      if (openSeqRef.current !== seq) return;
       showToast(e instanceof Error ? e.message : '读取商品照片失败');
+      activeProductIdRef.current = null;
       setView('queue');
     } finally {
-      setLoadingDetail(false);
+      if (openSeqRef.current === seq) setLoadingDetail(false);
     }
   }, [client, showToast]);
 
@@ -139,6 +149,8 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
 
   const handleUploadFiles = async (slot: ColorPhotoSlot, fileList: FileList | null) => {
     if (!fileList || fileList.length === 0 || !activeProduct || !activeColor) return;
+    const targetProductId = activeProduct.productId;
+    const targetColorId = activeColor.colorId;
     const files = slot === 'DETAIL'
       ? Array.from(fileList).slice(0, Math.max(0, 5 - activeColor.details.length))
       : [fileList[0]!];
@@ -147,16 +159,19 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
       return;
     }
     const wasDone = activeColor.isComplete;
-    setUploadingSlots(old => new Set([...old, slot]));
+    const uploadKey = `${targetProductId}:${targetColorId}:${slot}`;
+    setUploadingSlots(old => new Set([...old, uploadKey]));
     let uploadedCount = 0;
     try {
       for (const f of files) {
-        await client.upload(activeProduct.productId, activeColor.colorId, slot, f);
+        await client.upload(targetProductId, targetColorId, slot, f);
         uploadedCount++;
       }
-      const refreshed = await client.readProduct(activeProduct.productId);
-      setActiveProduct(refreshed);
-      const updatedColor = refreshed.colors.find(c => c.colorId === activeColor.colorId);
+      const refreshed = await client.readProduct(targetProductId);
+      if (activeProductIdRef.current === targetProductId) {
+        setActiveProduct(refreshed);
+      }
+      const updatedColor = refreshed.colors.find(c => c.colorId === targetColorId);
       if (!wasDone && updatedColor?.isComplete) {
         showToast(`${refreshed.productCode} ${updatedColor.colorName} 已拍完 ✓，已移出待拍列表`);
       } else {
@@ -168,7 +183,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     } finally {
       setUploadingSlots(old => {
         const next = new Set(old);
-        next.delete(slot);
+        next.delete(uploadKey);
         return next;
       });
     }
@@ -176,10 +191,13 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
 
   const handleDeletePhoto = async (photo: ColorPhotoDto) => {
     if (!activeProduct) return;
+    const targetProductId = activeProduct.productId;
     try {
       await client.remove(photo.id);
-      const refreshed = await client.readProduct(activeProduct.productId);
-      setActiveProduct(refreshed);
+      const refreshed = await client.readProduct(targetProductId);
+      if (activeProductIdRef.current === targetProductId) {
+        setActiveProduct(refreshed);
+      }
       showToast('已删除照片');
       void loadQueue(tab, query);
     } catch (e) {
@@ -311,6 +329,16 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                 ))}
               </div>
             ))}
+            {queue.hasMore && !loadingQueue && (
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={() => void loadQueue(tab, query, true, queue.items.length)}
+                style={{ width: '100%', border: '1px solid #e5e6eb', borderRadius: 12, background: '#fff', color: '#4e5969', padding: '11px 0', fontSize: 13, fontWeight: 600 }}
+              >
+                {loadingMore ? '正在加载更多…' : '加载更多货品'}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -319,7 +347,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
         <div>
           <div style={{ position: 'sticky', top: 0, zIndex: 20, background: '#fff', borderBottom: '1px solid #e5e6eb', padding: '10px 12px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <button type="button" onClick={() => { setView('queue'); void loadQueue(tab, query); }} style={{ border: 0, borderRadius: 8, background: '#f2f3f5', color: '#4e5969', padding: '7px 10px', fontSize: 12, fontWeight: 600 }}>
+              <button type="button" onClick={() => { activeProductIdRef.current = null; setView('queue'); void loadQueue(tab, query); }} style={{ border: 0, borderRadius: 8, background: '#f2f3f5', color: '#4e5969', padding: '7px 10px', fontSize: 12, fontWeight: 600 }}>
                 ← 回待拍
               </button>
               <div style={{ flex: 1, minWidth: 0, textAlign: 'center' }}>
@@ -368,7 +396,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
                   {FIXED_SLOTS.map(({ slot, title, key }) => {
                     const photo = activeColor[key];
-                    const busy = uploadingSlots.has(slot);
+                    const busy = uploadingSlots.has(`${activeProduct?.productId}:${activeColor.colorId}:${slot}`);
                     return (
                       <div key={slot} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                         <div style={{ position: 'relative', aspectRatio: '3 / 4', borderRadius: 12, overflow: 'hidden', border: photo ? '1px solid #e5e6eb' : '2px dashed #c9cdd4', background: '#f7f8fa', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
@@ -454,13 +482,13 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                       >×</button>
                     </div>
                   ))}
-                  {uploadingSlots.has('DETAIL') && (
+                  {uploadingSlots.has(`${activeProduct?.productId}:${activeColor.colorId}:DETAIL`) && (
                     <div style={{ aspectRatio: '1 / 1', borderRadius: 10, border: '1px dashed #165dff', background: '#e8f3ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, color: '#165dff', fontWeight: 600 }}>
                       上传中…
                     </div>
                   )}
                 </div>
-                {activeColor.details.length === 0 && !uploadingSlots.has('DETAIL') && (
+                {activeColor.details.length === 0 && !uploadingSlots.has(`${activeProduct?.productId}:${activeColor.colorId}:DETAIL`) && (
                   <div style={{ textAlign: 'center', padding: '14px 0', fontSize: 12, color: '#86909c' }}>暂无细节图</div>
                 )}
               </div>

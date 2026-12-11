@@ -343,7 +343,7 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
     );
 
     // ==================== 手机微信端公开拍照接口 ====================
-    app.get<{ Params: { token: string }; Querystring: { tab?: string; q?: string; limit?: string } }>(
+    app.get<{ Params: { token: string }; Querystring: { tab?: string; q?: string; limit?: string; offset?: string } }>(
       "/mobile-photos/public/:token/queue",
       async (req, reply) => {
         reply.header("Cache-Control", "no-store");
@@ -351,9 +351,11 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
         if (!token) return;
         const tab = req.query.tab === "done" ? "done" : "pending";
         const query = typeof req.query.q === "string" ? req.query.q.slice(0, 80) : "";
-        const rawLimit = Number(req.query.limit ?? 200);
-        const limit = Number.isFinite(rawLimit) && rawLimit >= 1 && rawLimit <= 500 ? Math.floor(rawLimit) : 200;
-        return store.listQueue({ tab, query, limit });
+        const rawLimit = Number(req.query.limit ?? 100);
+        const limit = Number.isFinite(rawLimit) && rawLimit >= 1 && rawLimit <= 500 ? Math.floor(rawLimit) : 100;
+        const rawOffset = Number(req.query.offset ?? 0);
+        const offset = Number.isFinite(rawOffset) && rawOffset >= 0 && rawOffset <= 100_000 ? Math.floor(rawOffset) : 0;
+        return store.listQueue({ tab, query, limit, offset });
       },
     );
 
