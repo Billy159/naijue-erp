@@ -373,7 +373,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const prevKind = debtPartyKey.split(':')[0] || '', nextKind = nextKey.split(':')[0] || '';
     setDebtPartyKey(nextKey);
     if (!debtPartyKey && !debtEditing && !debtCopiedFrom && !debtSide && nextKind) setDebtSide(debtIncludeInProfit ? (nextKind === 'CUSTOMER' ? 'PAYABLE' : 'RECEIVABLE') : (nextKind === 'SUPPLIER' ? 'PAYABLE' : 'RECEIVABLE'));
-    else if (nextKind && debtIncludeInProfit && prevKind && prevKind !== nextKind) setDebtSide(debtEditing && debtIncludeInProfit === debtEditing.origIncludeInProfit && nextKind === debtEditing.origPartyKey.split(':')[0] ? (isDebtPayableDirection(debtEditing.origDirection) ? 'PAYABLE' : 'RECEIVABLE') : (nextKind === 'CUSTOMER' ? 'PAYABLE' : 'RECEIVABLE'));
+    else if (nextKind && debtIncludeInProfit && prevKind !== nextKind) setDebtSide(debtEditing && debtIncludeInProfit === debtEditing.origIncludeInProfit && nextKind === debtEditing.origPartyKey.split(':')[0] ? (isDebtPayableDirection(debtEditing.origDirection) ? 'PAYABLE' : 'RECEIVABLE') : (nextKind === 'CUSTOMER' ? 'PAYABLE' : 'RECEIVABLE'));
   };
 
   const closeDebtDrawer = () => { ++debtOpenReqSeqRef.current; setConfirmVoidDebt(null); setDebtViewOnly(false); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtSide(null); setDebtDrawerOpen(false); };
@@ -411,7 +411,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const enabled = Boolean(refs?.parties.some(p => `${p.kind}:${p.id}` === debtPartyKey && p.enabled));
     setDebtCopiedFrom(debtEditing.number);
     setDebtCopyWarning(enabled ? null : (!refs ? '复制提示：往来单位列表尚未加载，请刷新后重新选择往来单位' : '复制提示：原单往来单位已停用，已自动清空，请重新选择'));
-    if (!enabled) setDebtPartyKey('');
+    if (!enabled) { setDebtPartyKey(''); setDebtSide(null); }
     setDebtEditing(null); setDebtViewOnly(false); setDebtDrawerErr(null); setConfirmVoidDebt(null); setDebtIncludeInProfit(false);
     setDebtDate(todayIso()); setDebtAmount(''); setDebtCopySeq(s => s + 1);
   };
