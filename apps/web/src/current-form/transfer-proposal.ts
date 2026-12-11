@@ -289,39 +289,37 @@ export class TransferProposalSession {
   }
   #mergePendingRowIntoDraft(row: TransferPendingRow, extraSku: CurrentFormSku): { readonly ok: boolean; readonly nextSkuQty?: string } {
     if (!row.color || !row.fit || !row.product.sizeGroupId) return { ok: false };
-    const draft = this.#state.draft, matrix = this.#state.matrixQuantities, rowKey = transferProposalRowKey({ productId: row.product.id, colorId: row.color.id, fitId: row.fit.id, sizeGroupId: row.product.sizeGroupId });
-    const sizeId = extraSku.sizeId, pendingRaw = (row.sizeQuantities[sizeId] ?? '').trim();
+    const draft = this.#state.draft, matrix = this.#state.matrixQuantities, rowKey = transferProposalRowKey({ productId: row.product.id, colorId: row.color.id, fitId: row.fit.id, sizeGroupId: row.product.sizeGroupId }), group = this.#sizeGroups.get(row.product.sizeGroupId), additions = new Map<string, bigint>();
     let nextLines = [...draft.lines], nextSkuQty: string | undefined; const nextMatrix = { ...matrix };
     try {
-      let totalAdd = 1n;
-      if (pendingRaw !== '' && pendingRaw !== '0') { if (!/^[1-9]\d{0,18}$/.test(pendingRaw)) return { ok: false }; totalAdd = quantity((totalAdd + quantity(pendingRaw)).toString()); }
-      const coordinate = JSON.stringify([row.product.id, row.color.id, row.fit.id, sizeId]), existing = nextLines.find(line => lineCoordinate(line) === coordinate), matrixKey = JSON.stringify([rowKey, sizeId]), cell = nextMatrix[matrixKey];
-      if (cell && cell.quantity !== '') { if (!/^(?:0|[1-9]\d{0,18})$/.test(cell.quantity)) throw Error(); totalAdd = quantity((totalAdd + quantity(cell.quantity)).toString()); }
-      delete nextMatrix[matrixKey];
-      if (existing) {
-        if (!/^[1-9]\d{0,18}$/.test(existing.quantity) || (existing.sku && existing.sku.id !== extraSku.id)) throw Error();
-        const merged = quantity((quantity(existing.quantity) + totalAdd).toString()).toString();
-        const provenance = existing.existingLineId ? this.#savedLines.get(existing.existingLineId) : undefined;
-        const promoted: TransferProposalLine = existing.sku ? { ...existing, quantity: merged }
-          : { sku: extraSku, product: existing.product, quantity: merged, ...(existing.existingLineId ? { existingLineId: existing.existingLineId } : {}), ...(provenance?.skuId === extraSku.id ? { sourceSnapshot: provenance.snapshot } : {}) };
-        nextLines = nextLines.map(line => line === existing ? promoted : line);
-        nextSkuQty = merged;
-      } else {
-        const mergedStr = quantity(totalAdd.toString()).toString();
-        nextLines.push({ sku: extraSku, product: row.product, quantity: mergedStr });
-        nextSkuQty = mergedStr;
+      for (const [sizeId, raw] of Object.entries(row.sizeQuantities)) { const trimmed = raw.trim(); if (trimmed === '' || trimmed === '0') continue; if (!/^[1-9]\d{0,18}$/.test(trimmed)) return { ok: false }; additions.set(sizeId, quantity(trimmed)); }
+      additions.set(extraSku.sizeId, (additions.get(extraSku.sizeId) ?? 0n) + 1n);
+      for (const [sizeId, addQty] of additions) {
+        const coordinate = JSON.stringify([row.product.id, row.color.id, row.fit.id, sizeId]), existing = nextLines.find(line => lineCoordinate(line) === coordinate), matrixKey = JSON.stringify([rowKey, sizeId]), cell = nextMatrix[matrixKey];
+        let totalAdd = addQty;
+        if (cell && cell.quantity !== '') { if (!/^(?:0|[1-9]\d{0,18})$/.test(cell.quantity)) throw Error(); totalAdd = quantity((totalAdd + quantity(cell.quantity)).toString()); }
+        delete nextMatrix[matrixKey];
+        if (existing) {
+          if (!/^[1-9]\d{0,18}$/.test(existing.quantity) || (sizeId === extraSku.sizeId && existing.sku && existing.sku.id !== extraSku.id)) throw Error();
+          const merged = quantity((quantity(existing.quantity) + totalAdd).toString()).toString();
+          const provenance = existing.existingLineId ? this.#savedLines.get(existing.existingLineId) : undefined;
+          const promoted: TransferProposalLine = existing.sku ? { ...existing, quantity: merged }
+            : sizeId === extraSku.sizeId ? { sku: extraSku, product: existing.product, quantity: merged, ...(existing.existingLineId ? { existingLineId: existing.existingLineId } : {}), ...(provenance?.skuId === extraSku.id ? { sourceSnapshot: provenance.snapshot } : {}) }
+            : { ...existing, quantity: merged };
+          nextLines = nextLines.map(line => line === existing ? promoted : line);
+          if (sizeId === extraSku.sizeId) nextSkuQty = merged;
+        } else {
+          const matches = row.skus.filter(s => s.productId === row.product.id && s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === sizeId && s.sizeGroupId === row.product.sizeGroupId);
+          const resolvedSku = sizeId === extraSku.sizeId ? extraSku : (matches.length === 1 ? matches[0] : undefined), mergedStr = quantity(totalAdd.toString()).toString();
+          if (resolvedSku) nextLines.push({ sku: resolvedSku, product: row.product, quantity: mergedStr });
+          else { const sizeObj = group?.sizes.find(s => s.id === sizeId); if (!group || !sizeObj) throw Error(); nextLines.push({ sku: null, product: row.product, quantity: mergedStr, specification: { color: row.color, fit: row.fit, size: { id: sizeObj.id, name: sizeObj.name }, sizeGroup: { id: group.id, name: group.name } } }); }
+          if (sizeId === extraSku.sizeId) nextSkuQty = mergedStr;
+        }
       }
       if (nextLines.length > DOCUMENT_PREPARE_MAX_LINES) throw Error();
     } catch { return { ok: false }; }
-    const remainingSizes = { ...row.sizeQuantities }; delete remainingSizes[sizeId];
-    const hasRemaining = Object.values(remainingSizes).some(v => v.trim() !== '' && v.trim() !== '0');
-    if (!hasRemaining) this.#cancelRowSkuRead(row.id);
-    this.#revision++; this.#appendBasis = null;
-    this.#publish({
-      draft: { ...draft, lines: nextLines }, matrixQuantities: nextMatrix,
-      pendingRows: hasRemaining ? this.#state.pendingRows.map(item => item.id === row.id ? { ...item, sizeQuantities: remainingSizes } : item) : this.#state.pendingRows.filter(item => item.id !== row.id),
-      dirty: true, errors: [], notice: null, appendRequest: null,
-    });
+    this.#cancelRowSkuRead(row.id); this.#revision++; this.#appendBasis = null;
+    this.#publish({ draft: { ...draft, lines: nextLines }, matrixQuantities: nextMatrix, pendingRows: this.#state.pendingRows.filter(item => item.id !== row.id), dirty: true, errors: [], notice: null, appendRequest: null });
     return { ok: true, ...(nextSkuQty !== undefined ? { nextSkuQty } : {}) };
   }
   selectPendingRowSpec(rowId: string, kind: 'color' | 'fit', id: string): boolean {

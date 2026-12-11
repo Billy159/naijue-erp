@@ -46,7 +46,7 @@ export default function TransferScanner(p:{controller:DocumentScanController;ses
    if(owner.busy||!owner.session.canScan||draft!==expectedDraft.current){pause(submitted,'当前单据输入或目标已改变，请核对后重新扫描。');return;}
    const before=new Map(draft.lines.map(line=>{const id=transferProposalLineIdentity(line);return [JSON.stringify([id.productId,id.colorId,id.fitId,id.sizeId]),line.quantity] as const;}));
    for(const cell of Object.values(owner.session.getSnapshot().matrixQuantities)){const key=JSON.stringify([cell.product.id,cell.colorId,cell.fitId,cell.sizeId]);if(!before.has(key)&&cell.quantity!==''&&cell.quantity!=='0')before.set(key,cell.quantity);}
-   for(const prow of owner.session.getSnapshot().pendingRows??[]){if(prow.color&&prow.fit)for(const [sid,raw] of Object.entries(prow.sizeQuantities)){const key=JSON.stringify([prow.product.id,prow.color.id,prow.fit.id,sid]);if(!before.has(key)&&raw!==''&&raw!=='0')before.set(key,raw);}}
+   for(const prow of owner.session.getSnapshot().pendingRows??[]){if(prow.color&&prow.fit)for(const [sid,raw] of Object.entries(prow.sizeQuantities)){const key=JSON.stringify([prow.product.id,prow.color.id,prow.fit.id,sid]);if(raw!==''&&raw!=='0'){try{const prev=before.get(key);before.set(key,prev?(quantity(prev)+quantity(raw)).toString():raw);}catch{/* ignore invalid */}}}}
    const previous=(sku:NonNullable<typeof draft.lines[number]['sku']>)=>before.get(JSON.stringify([sku.productId,sku.colorId,sku.fitId,sku.sizeId]));setFeedback('idle');
    const ok=await owner.controller.scan(submitted);
    if(!attached.current||run!==epoch.current||owner.controller.getSnapshot().phase==='disposed')return;
