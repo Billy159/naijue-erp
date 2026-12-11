@@ -290,11 +290,11 @@ export class TransferProposalSession {
   #mergePendingRowIntoDraft(row: TransferPendingRow, extraSku?: CurrentFormSku): { readonly ok: boolean; readonly nextSkuQty?: string } {
     if (!row.color || !row.fit || !row.product.sizeGroupId) return { ok: false };
     const draft = this.#state.draft, matrix = this.#state.matrixQuantities, rowKey = transferProposalRowKey({ productId: row.product.id, colorId: row.color.id, fitId: row.fit.id, sizeGroupId: row.product.sizeGroupId }), group = this.#sizeGroups.get(row.product.sizeGroupId), additions = new Map<string, bigint>();
-    for (const [sizeId, raw] of Object.entries(row.sizeQuantities)) { const trimmed = raw.trim(); if (trimmed === '' || trimmed === '0') continue; if (!/^[1-9]\d{0,18}$/.test(trimmed)) return { ok: false }; additions.set(sizeId, quantity(trimmed)); }
-    if (extraSku) additions.set(extraSku.sizeId, (additions.get(extraSku.sizeId) ?? 0n) + 1n);
-    if (!additions.size) return { ok: false };
     let nextLines = [...draft.lines], nextSkuQty: string | undefined; const nextMatrix = { ...matrix };
     try {
+      for (const [sizeId, raw] of Object.entries(row.sizeQuantities)) { const trimmed = raw.trim(); if (trimmed === '' || trimmed === '0') continue; if (!/^[1-9]\d{0,18}$/.test(trimmed)) return { ok: false }; additions.set(sizeId, quantity(trimmed)); }
+      if (extraSku) additions.set(extraSku.sizeId, (additions.get(extraSku.sizeId) ?? 0n) + 1n);
+      if (!additions.size) return { ok: false };
       for (const [sizeId, addQty] of additions) {
         const coordinate = JSON.stringify([row.product.id, row.color.id, row.fit.id, sizeId]), existing = nextLines.find(line => lineCoordinate(line) === coordinate), matrixKey = JSON.stringify([rowKey, sizeId]), cell = nextMatrix[matrixKey];
         let totalAdd = addQty;
@@ -303,7 +303,11 @@ export class TransferProposalSession {
         if (existing) {
           if (!/^[1-9]\d{0,18}$/.test(existing.quantity)) throw Error();
           const merged = quantity((quantity(existing.quantity) + totalAdd).toString()).toString();
-          nextLines = nextLines.map(line => line === existing ? { ...line, quantity: merged } : line);
+          const provenance = existing.existingLineId ? this.#savedLines.get(existing.existingLineId) : undefined;
+          const promoted: TransferProposalLine = existing.sku ? { ...existing, quantity: merged }
+            : extraSku && sizeId === extraSku.sizeId ? { sku: extraSku, product: existing.product, quantity: merged, ...(existing.existingLineId ? { existingLineId: existing.existingLineId } : {}), ...(provenance?.skuId === extraSku.id ? { sourceSnapshot: provenance.snapshot } : {}) }
+            : { ...existing, quantity: merged };
+          nextLines = nextLines.map(line => line === existing ? promoted : line);
           if (extraSku && sizeId === extraSku.sizeId) nextSkuQty = merged;
         } else {
           const matches = row.skus.filter(s => s.productId === row.product.id && s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === sizeId && s.sizeGroupId === row.product.sizeGroupId);

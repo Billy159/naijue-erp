@@ -357,8 +357,9 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       if (kind === 'color') {
         targetCol = pr.colors.find(c => c.colorName === nextVal && c.fitName === r.fitName);
         if (!targetCol) {
-          const sameColor = pr.colors.filter(c => c.colorName === nextVal);
-          targetCol = sameColor.find(c => c.fitName === '标准' || c.fitName === '均码' || c.fitName === '常规') ?? sameColor[0];
+          const sameColor = pr.colors.filter(c => c.colorName === nextVal), rowHasQty = r.sizes.some(s => (curQty[s.skuId] ?? 0) > 0);
+          if (sameColor.length === 1 || !rowHasQty) targetCol = sameColor.find(c => c.fitName === '标准' || c.fitName === '均码' || c.fitName === '常规') ?? sameColor[0];
+          else if (sameColor.length > 1) { p.notify(`颜色「${String(nextVal)}」不含原版型且有多个版型，请先清空数量或删行后重新选择`); return; }
         }
       } else targetCol = pr.colors.find(c => c.colorName === r.colorName && c.fitName === nextVal);
       if (!targetCol || (targetCol.colorName === r.colorName && targetCol.fitName === r.fitName)) return;
