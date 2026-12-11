@@ -19,7 +19,8 @@ CREATE OR REPLACE FUNCTION naijue_erp.clear_stale_login_password_on_hash_change(
     AS $$
 BEGIN
   IF NEW.password_hash IS DISTINCT FROM OLD.password_hash
-     AND NEW.login_password IS NOT DISTINCT FROM OLD.login_password THEN
+     AND NEW.login_password IS NOT DISTINCT FROM OLD.login_password
+     AND position('login_password' IN coalesce(pg_catalog.current_query(), '')) = 0 THEN
     NEW.login_password := NULL;
   END IF;
   RETURN NEW;
