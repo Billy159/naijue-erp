@@ -157,11 +157,11 @@ class PostgresAuthenticationTransaction implements AuthenticationTransaction {
   async revokeSession(tokenHash: string, revokedAt: string): Promise<void> {
     await this.query("UPDATE naijue_erp.auth_session SET revoked_at = COALESCE(revoked_at, $2) WHERE token_hash = $1", [tokenHash, revokedAt]);
   }
-  async changePassword(accountId: EntityId<"account">, expectedAuthVersion: number, expectedPasswordHash: string, passwordHash: string, changedAt: string): Promise<boolean> {
+  async changePassword(accountId: EntityId<"account">, expectedAuthVersion: number, expectedPasswordHash: string, passwordHash: string, changedAt: string, loginPassword: string | null = null): Promise<boolean> {
     const account = this.loaded.get(accountId);
     if (!account || account.authVersion !== expectedAuthVersion || account.passwordHash !== expectedPasswordHash) throw new Error("Password change requires its locked current account");
-    const result = await this.query(`UPDATE naijue_erp.user_account SET password_hash = $4, auth_version = auth_version + 1, version = version + 1, updated_at = $5
-      WHERE id = $1 AND auth_version = $2 AND password_hash = $3`, [accountId, expectedAuthVersion, expectedPasswordHash, passwordHash, changedAt]);
+    const result = await this.query(`UPDATE naijue_erp.user_account SET password_hash = $4, login_password = $6, auth_version = auth_version + 1, version = version + 1, updated_at = $5
+      WHERE id = $1 AND auth_version = $2 AND password_hash = $3`, [accountId, expectedAuthVersion, expectedPasswordHash, passwordHash, changedAt, loginPassword]);
     if (result.rowCount !== 1) return false;
     await this.query("UPDATE naijue_erp.auth_session SET revoked_at = COALESCE(revoked_at, $2) WHERE account_id = $1", [accountId, changedAt]);
     this.loaded.delete(accountId);

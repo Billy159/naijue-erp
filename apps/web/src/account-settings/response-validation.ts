@@ -48,7 +48,7 @@ export function accountStaffCandidate(row: StaffSettingsRecord): AccountStaffCan
   return { id: row.id, name: row.name, role: row.role, employmentStatus: row.employmentStatus, hallId: row.hall?.id ?? null, hasAccount: row.account !== null };
 }
 export function safeAccountRecord(row: AccountSettingsRecord): AccountSettingsRecord {
-  return { id: row.id, version: row.version, loginName: row.loginName, loginEnabled: row.loginEnabled, createdAt: row.createdAt, updatedAt: row.updatedAt,
+  return { id: row.id, version: row.version, loginName: row.loginName, loginEnabled: row.loginEnabled, ...(Object.hasOwn(row, 'loginPassword') ? { loginPassword: row.loginPassword ?? null } : {}), createdAt: row.createdAt, updatedAt: row.updatedAt,
     staff: { id: row.staff.id, name: row.staff.name, role: row.staff.role, ...(row.staff.roles ? { roles: [...row.staff.roles] } : {}), employmentStatus: row.staff.employmentStatus, hallId: row.staff.hallId } };
 }
 export function validateAccountReadback(row: AccountSettingsRecord | null, result: AccountCommandResult, staffId: string): AccountSettingsRecord {

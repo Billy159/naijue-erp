@@ -43,7 +43,7 @@ export interface AuthenticationTransaction {
   lockSession(tokenHash: string, accountId: EntityId<"account">): Promise<AuthenticationSession | undefined>;
   insertSession(session: AuthenticationSession): Promise<void>;
   revokeSession(tokenHash: string, revokedAt: string): Promise<void>;
-  changePassword(accountId: EntityId<"account">, expectedAuthVersion: number, expectedPasswordHash: string, passwordHash: string, changedAt: string): Promise<boolean>;
+  changePassword(accountId: EntityId<"account">, expectedAuthVersion: number, expectedPasswordHash: string, passwordHash: string, changedAt: string, loginPassword?: string | null): Promise<boolean>;
 }
 export interface AuthenticationStore {
   readLoginSnapshot(loginName: string): Promise<AuthenticationLoginSnapshot | undefined>;
