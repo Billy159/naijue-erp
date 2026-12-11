@@ -40,7 +40,7 @@ const fmtGroup = (g: ProductColorGroup, prefix: string) => ({ colorId: g.colorId
 
 export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttpOptions): FastifyPluginAsync {
   const { authenticate, store, codec } = options, mediaRoot = path.resolve(options.mediaRoot);
-  const allowPubRead = createLimiter(600), allowPubWrite = createLimiter(180), allowBadToken = createLimiter(30);
+  const allowPubRead = createLimiter(6000), allowPubWrite = createLimiter(600), allowBadToken = createLimiter(60);
   const safeUnlink = async (rel: string) => { const abs = path.resolve(mediaRoot, rel); if (!isInside(mediaRoot, abs)) return; try { await unlink(abs); } catch { /* ignore */ } };
   const writeAtomic = async (rel: string, bytes: Buffer) => {
     const abs = path.resolve(mediaRoot, rel);
@@ -61,7 +61,12 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
       const saved = await store.savePhoto({ id: photoId, productId: input.productId, colorId: input.colorId, slot: input.slot, filePath, thumbPath, mime: decoded.original.mime, byteSize: Number(decoded.original.byteSize), source: input.source, uploadedByAccountId: input.uploadedByAccountId });
       for (const oldPath of saved.replacedFiles) void safeUnlink(oldPath);
       return fmtPhoto(saved.photo, input.urlPrefix);
-    } catch (err) { await safeUnlink(filePath); await safeUnlink(thumbPath); throw err; }
+    } catch (err) {
+      let persisted = false;
+      try { persisted = (await store.getPhotoById(photoId)) !== null; } catch { persisted = true; }
+      if (!persisted) { await safeUnlink(filePath); await safeUnlink(thumbPath); }
+      throw err;
+    }
   }
   async function deliverFile(photoId: string, variant: string, reply: FastifyReply) {
     if (variant !== "thumbnail" && variant !== "original") throw new ProductColorPhotoError("PRODUCT_IMAGE_NOT_FOUND", "图片不存在", 404);

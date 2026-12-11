@@ -65,7 +65,7 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
         SELECT c.*, t.pending_count, t.done_count FROM combined c CROSS JOIN totals t
         WHERE (($1::text <> '' AND (c.exact_barcode_match OR c.product_code ILIKE $2 ESCAPE '\\' OR c.product_name ILIKE $2 ESCAPE '\\' OR c.color_name ILIKE $2 ESCAPE '\\'))
           OR ($1::text = '' AND (($3::text = 'pending' AND NOT c.is_complete) OR ($3::text = 'done' AND c.is_complete))))
-        ORDER BY c.exact_barcode_match DESC, c.last_purchase_date DESC NULLS LAST, c.product_code ASC, c.color_name ASC
+        ORDER BY c.exact_barcode_match DESC, c.last_purchase_date DESC NULLS LAST, c.product_code ASC, c.color_name ASC, c.product_id ASC, c.color_id ASC
         LIMIT $4 OFFSET $5`, [q, qLike, input.tab, input.limit + 1, offset]);
       const hasMore = res.rows.length > input.limit, pageRows = hasMore ? res.rows.slice(0, input.limit) : res.rows;
       let pendingCount = 0, doneCount = 0;
