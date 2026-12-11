@@ -37,6 +37,10 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   const openSeqRef = useRef(0);
   const queueSeqRef = useRef(0);
   const scanSeqRef = useRef(0);
+  const tabRef = useRef(tab);
+  const queryRef = useRef(query);
+  tabRef.current = tab;
+  queryRef.current = query;
   const debounceTimerRef = useRef<number | undefined>(undefined);
   const skipDebounceQueryRef = useRef<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -101,8 +105,16 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     try {
       const detail = await client.readProduct(productId);
       if (openSeqRef.current !== seq || activeProductIdRef.current !== productId) return;
+      if (!detail.colors.some(c => c.colorId === colorId)) {
+        showToast('该颜色已停用或不存在，请重新选择');
+        activeProductIdRef.current = null;
+        setActiveProduct(null);
+        setView('queue');
+        void loadQueue(tabRef.current, queryRef.current);
+        return;
+      }
       setActiveProduct(detail);
-      setActiveColorId(detail.colors.some(c => c.colorId === colorId) ? colorId : (detail.colors[0]?.colorId ?? ''));
+      setActiveColorId(colorId);
     } catch (e) {
       if (openSeqRef.current !== seq) return;
       showToast(e instanceof Error ? e.message : '读取商品照片失败');
@@ -211,14 +223,14 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
       } else {
         showToast(uploadedCount > 1 ? `已自动上传 ${uploadedCount} 张照片 ✓` : '已自动上传到线上 ✓');
       }
-      void loadQueue(tab, query);
+      void loadQueue(tabRef.current, queryRef.current);
     } catch (e) {
       if (uploadedCount > 0) {
         try {
           const refreshed = await client.readProduct(targetProductId);
           if (activeProductIdRef.current === targetProductId) setActiveProduct(refreshed);
         } catch { /* ignore refresh failure */ }
-        void loadQueue(tab, query);
+        void loadQueue(tabRef.current, queryRef.current);
       }
       showToast(uploadedCount > 0
         ? `已上传 ${uploadedCount} 张，后续失败：${e instanceof Error ? e.message : '请重试'}`
@@ -242,7 +254,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
         setActiveProduct(refreshed);
       }
       showToast('已删除照片');
-      void loadQueue(tab, query);
+      void loadQueue(tabRef.current, queryRef.current);
     } catch (e) {
       showToast(e instanceof Error ? e.message : '删除失败');
     }
