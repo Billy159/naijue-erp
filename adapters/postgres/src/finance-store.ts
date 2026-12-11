@@ -299,11 +299,11 @@ async function insertNewFinanceDocument(
         `INSERT INTO naijue_erp.finance_document (
           id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction,
           scope_kind, hall_id, from_account_id, to_account_id, from_payment_method_id, to_payment_method_id, total_amount, discount_amount,
-          exclude_from_profit, note, origin_kind, created_by_account_id, created_by_staff_id,
+          exclude_from_profit, include_in_profit, note, origin_kind, created_by_account_id, created_by_staff_id,
           approved_by_account_id, approved_by_staff_id, created_at, updated_at, approved_at, version
         ) VALUES (
           $1::uuid,$2,$3,$4::date,$5,$6,$7::uuid,$8,$9,$10::uuid,$11::uuid,$12::uuid,$13::uuid,$14::uuid,$15::numeric,$16::numeric,
-          $17,$18,'NATIVE',$19::uuid,$20::uuid,$21::uuid,$22::uuid,$23::timestamptz,$23::timestamptz,$24::timestamptz,1
+          $17,$25,$18,'NATIVE',$19::uuid,$20::uuid,$21::uuid,$22::uuid,$23::timestamptz,$23::timestamptz,$24::timestamptz,1
         )`,
         [
           docId, docNumber, v.docKind, v.businessDate, targetStatus,
@@ -315,6 +315,7 @@ async function insertNewFinanceDocument(
           targetStatus === "APPROVED" ? identity.staffId : null,
           now,
           targetStatus === "APPROVED" ? now : null,
+          v.docKind === "PARTY_ADJUST" ? Boolean(v.includeInProfit) : false,
         ],
       );
       await query("RELEASE SAVEPOINT finance_doc_insert_num");
@@ -492,7 +493,7 @@ export class PostgresFinanceStore implements FinanceStore {
               scope_kind = $8, hall_id = $9::uuid, from_account_id = $10::uuid, to_account_id = $11::uuid,
               from_payment_method_id = $21::uuid, to_payment_method_id = $22::uuid,
               total_amount = $12::numeric, discount_amount = $13::numeric,
-              exclude_from_profit = $14, note = $15,
+              exclude_from_profit = $14, include_in_profit = $23, note = $15,
               approved_by_account_id = $16::uuid, approved_by_staff_id = $17::uuid,
               approved_at = $18::timestamptz, updated_at = $19::timestamptz, version = $20
             WHERE id = $1::uuid`,
@@ -505,6 +506,7 @@ export class PostgresFinanceStore implements FinanceStore {
               targetStatus === "APPROVED" ? identity.staffId : null,
               targetStatus === "APPROVED" ? now : null,
               now, newVersion, fromPaymentMethodId, toPaymentMethodId,
+              v.docKind === "PARTY_ADJUST" ? Boolean(v.includeInProfit) : false,
             ],
           );
           await query(`DELETE FROM naijue_erp.finance_document_line WHERE document_id = $1::uuid`, [docId]);

@@ -46,6 +46,7 @@ export interface FinanceDocumentDraftValues {
   readonly totalAmount: string;
   readonly discountAmount: string;
   readonly excludeFromProfit?: boolean;
+  readonly includeInProfit?: boolean;
   readonly note: string | null;
   readonly lines: readonly FinanceDocumentLineInput[];
   readonly settlements: readonly FinanceDocumentSettlementInput[];
@@ -243,6 +244,7 @@ export interface FinanceDocumentDetail {
   readonly totalAmount: string;
   readonly discountAmount: string;
   readonly excludeFromProfit: boolean;
+  readonly includeInProfit?: boolean;
   readonly note: string | null;
   readonly creatorName: string | null;
   readonly createdAt: string;
@@ -473,7 +475,7 @@ export interface ProfitReportRow {
 export interface ProfitReportDrillItem {
   readonly documentId: string;
   readonly number: string;
-  readonly docKind: "EXPENSE" | "OTHER_INCOME";
+  readonly docKind: "EXPENSE" | "OTHER_INCOME" | "PAYMENT" | "RECEIPT" | "PARTY_ADJUST";
   readonly businessDate: string;
   readonly categoryCode: string;
   readonly categoryName: string;
@@ -498,6 +500,8 @@ export interface ProfitMissingCostItem {
 export interface ProfitReport {
   readonly rows: readonly ProfitReportRow[];
   readonly otherIncomeTotal: string;
+  readonly settlementAdjustmentTotal: string;
+  readonly settlementAdjustmentCount?: number;
   readonly summary: {
     readonly netSales: string;
     readonly refCost: string;
@@ -505,6 +509,8 @@ export interface ProfitReport {
     readonly grossMarginPct: string | null;
     readonly operatingExpense: string;
     readonly otherIncomeTotal: string;
+    readonly settlementAdjustmentTotal: string;
+    readonly settlementAdjustmentCount?: number;
     readonly netProfit: string;
     readonly netMarginPct: string | null;
     readonly totalSalesLines: number;

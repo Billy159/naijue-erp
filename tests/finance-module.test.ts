@@ -1032,3 +1032,101 @@ test("finance store: editing document after account payment method rebind preser
   assert.equal(insertedSettlements.length, 1);
   assert.equal(insertedSettlements[0]![4], OLD_METHOD);
 });
+
+test("finance query reader: opening balance stays in opening bucket when querying before initial opening date", async () => {
+  const capturedSqls: string[] = [];
+  const mockPool: PgPool = {
+    async query() { return { rows: [] }; },
+    async connect() {
+      return {
+        async query(sql: string) {
+          capturedSqls.push(sql);
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.customer WHERE id")) return { rows: [{ id: ID_PARTY, code: "C-1", name: "客户甲" }] };
+          if (sql.includes("FROM party_movements")) {
+            return {
+              rows: [
+                { business_date: "2024-07-01", source_kind: "OPENING", document_id: null, has_detail_page: false, number: "期初结转", summary: "期初往来结余", scope_label: "期初结转", doc_note: null, amount: "1000.00", discount_amount: "0.00", settled_amount: "0.00", net_delta: "1000.00", sort_rank: 0 },
+                { business_date: "2024-07-10", source_kind: "SALES", document_id: ID_DOC, has_detail_page: true, number: "XS-2024-07-0001", summary: "销货", scope_label: "总店", doc_note: null, amount: "500.00", discount_amount: "0.00", settled_amount: "0.00", net_delta: "500.00", sort_rank: 1 },
+              ],
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  const stmt = await reader.queryPartyStatement(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "CUSTOMER", partyId: ID_PARTY, dateFrom: "2024-01-01", dateTo: "2024-12-31" },
+    new AbortController().signal,
+  );
+  assert.equal(stmt.openingNetReceivable, "1000.00", "2024-07-01 initial opening must stay in opening bucket when querying 2024-01-01..2024-12-31");
+  assert.equal(stmt.periodDueTotal, "500.00");
+  assert.equal(stmt.closingNetReceivable, "1500.00");
+  assert.equal(stmt.entries.length, 1);
+
+  await reader.queryFundAccountSummary(
+    { accountId: ID_ACTOR, hallId: null },
+    { group: "ALL", search: "", dateFrom: "2024-01-01", dateTo: "2024-12-31", onlyNonZero: false },
+    new AbortController().signal,
+  );
+  const fundSql = capturedSqls.find(s => s.includes("FROM fund_movements fm")) ?? "";
+  assert.match(fundSql, /fm\.source_kind = 'OPENING' AND \(ft\.first_tx_date IS NULL OR fm\.business_date <= ft\.first_tx_date\)/);
+});
+
+test("finance query reader: profit report uses sales_line_cost_snapshot and includes settlement discounts and bad debt", async () => {
+  const capturedSqls: string[] = [];
+  const mockPool: PgPool = {
+    async query() { return { rows: [] }; },
+    async connect() {
+      return {
+        async query(sql: string) {
+          capturedSqls.push(sql);
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.hall")) return { rows: [{ id: ID_HALL, name: "银泰店", enabled: true }] };
+          if (sql.includes("AS net_sales")) return { rows: [{ hall_id: ID_HALL, net_sales: "1000.00", sales_count: 2 }] };
+          if (sql.includes("AS ref_cost")) return { rows: [{ hall_id: ID_HALL, ref_cost: "400.00", total_lines: 2, priced_lines: 2, missing_lines: 0 }] };
+          if (sql.includes("AS expense_total")) return { rows: [{ scope_kind: "HALL", hall_id: ID_HALL, expense_total: "100.00", expense_lines: 1, total_expense_lines: 1 }] };
+          if (sql.includes("AS other_income_total")) return { rows: [{ other_income_total: "50.00" }] };
+          if (sql.includes("AS settlement_adj_total")) return { rows: [{ settlement_adj_total: "-80.00" }] };
+          if (sql.includes("WHEN d.doc_kind = 'PAYMENT' THEN '付款抹零'")) {
+            return {
+              rows: [
+                { document_id: ID_DOC, number: "SK-2026-12-0001", doc_kind: "RECEIPT", business_date: "2026-12-10", category_name: "收款抹零", amount: "-30.00", purpose: "客户甲 · 抹零" },
+                { document_id: ID_DOC, number: "QZ-2026-12-0002", doc_kind: "PARTY_ADJUST", business_date: "2026-12-10", category_name: "坏账核销(-)", amount: "-50.00", purpose: "客户乙 · 坏账核销" },
+              ],
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  const parsedProfitQuery = parseProfitReportQuery({ dateFrom: "2026-12-01", dateTo: "2026-12-31", search: "", drillUnitKey: "SETTLEMENT_ADJUST" });
+  assert.equal(parsedProfitQuery.drillUnitKey, "SETTLEMENT_ADJUST");
+  const report = await reader.queryProfitReport(
+    { accountId: ID_ACTOR, hallId: null },
+    parsedProfitQuery,
+    new AbortController().signal,
+  );
+  assert.equal(report.settlementAdjustmentTotal, "-80.00");
+  assert.equal(report.summary.settlementAdjustmentTotal, "-80.00");
+  // netSales(1000) - refCost(400) - expense(100) + otherIncome(50) + settlementAdj(-80) = 470
+  assert.equal(report.summary.netProfit, "470.00");
+  assert.equal(report.drilldown?.unitKey, "SETTLEMENT_ADJUST");
+  assert.equal(report.drilldown?.items.length, 2);
+  const costSql = capturedSqls.find(s => s.includes("AS ref_cost")) ?? "";
+  assert.match(costSql, /LEFT JOIN naijue_erp\.sales_line_cost_snapshot snap ON snap\.sales_line_id = sl\.id/);
+  assert.match(costSql, /LEFT JOIN naijue_erp\.product_cost_state pcs ON pcs\.product_id = p\.id/);
+});

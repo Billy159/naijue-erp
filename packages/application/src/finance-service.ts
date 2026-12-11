@@ -144,6 +144,8 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
     ? 0n
     : parseNonNegativeMoney(r.discountAmount, "抹零金额");
   const excludeFromProfit = Boolean(r.excludeFromProfit);
+  if (r.includeInProfit !== undefined && typeof r.includeInProfit !== "boolean") bad("计入利润标记格式无效");
+  const includeInProfit = r.includeInProfit === true;
   const note = optText(r.note, 2000);
 
   const rawLines = Array.isArray(r.lines) ? r.lines : [];
@@ -229,6 +231,7 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
     totalAmount: formatMinorMoney(totalMinor),
     discountAmount: formatMinorMoney(discountMinor),
     excludeFromProfit: docKind === "OTHER_INCOME" ? excludeFromProfit : false,
+    ...(docKind === "PARTY_ADJUST" && includeInProfit ? { includeInProfit: true } : {}),
     note,
     lines,
     settlements,
@@ -408,7 +411,7 @@ export function parseProfitReportQuery(input: unknown): ProfitReportQuery {
   let drillUnitKey: string | null = null;
   if (typeof r.drillUnitKey === "string" && r.drillUnitKey.trim().length > 0) {
     const rawKey = r.drillUnitKey.trim();
-    if (rawKey === "WAREHOUSE" || rawKey === "HQ" || rawKey === "OTHER_INCOME" || rawKey === "MISSING_COST:HQ") {
+    if (rawKey === "WAREHOUSE" || rawKey === "HQ" || rawKey === "OTHER_INCOME" || rawKey === "SETTLEMENT_ADJUST" || rawKey === "MISSING_COST:HQ") {
       drillUnitKey = rawKey;
     } else if (rawKey.startsWith("HALL:")) {
       drillUnitKey = `HALL:${reqUuid(rawKey.slice(5), "营业厅")}`;

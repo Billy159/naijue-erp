@@ -95,6 +95,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
     if (!report) return;
     const rows: string[][] = [['营业厅/部门', '销售净额', '货品成本', '参考毛利', '毛利率', '门店支出', '门店利润', '净利率'], ...report.rows.map(r => [r.unitName, r.netSales, r.refCost, r.grossProfit, r.grossMarginPct ?? '—', r.operatingExpense, r.netContribution, r.netMarginPct ?? '—'])];
     if (toMinorBig(report.otherIncomeTotal) !== 0n) rows.push(['其他经营收入（日常收入单）', '—', '—', '—', '—', '—', report.otherIncomeTotal, '—']);
+    if (toMinorBig(report.settlementAdjustmentTotal) !== 0n || (report.settlementAdjustmentCount ?? 0) > 0) rows.push(['往来抹零与坏账核销', '—', '—', '—', '—', '—', report.settlementAdjustmentTotal, '—']);
     rows.push(['全公司合计', report.summary.netSales, report.summary.refCost, report.summary.grossProfit, report.summary.grossMarginPct ?? '—', report.summary.operatingExpense, report.summary.netProfit, report.summary.netMarginPct ?? '—']);
     await downloadFinanceWorkbook(createWorkbook, rows, '经营利润表', `经营利润表_${applied.dateFrom || '期初'}_${applied.dateTo || todayIso()}.xlsx`);
   };
@@ -132,7 +133,7 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
           <thead><tr><th style={{ width: 224 }}>营业厅 / 部门</th><th className="fin-num">销售净额</th><th className="fin-num">货品成本</th><th className="fin-num">参考毛利</th><th className="fin-num" style={{ width: 84 }}>毛利率</th><th className="fin-num">门店支出</th><th className="fin-num">门店利润</th><th className="fin-num" style={{ width: 84 }}>净利率</th></tr></thead>
           <tbody>
             {loading && !report ? <tr><td colSpan={8} className="fin-muted fin-center" style={{ padding: 28 }}>正在计算经营利润…</td></tr>
-              : !report || (report.rows.length === 0 && toMinorBig(report.otherIncomeTotal) === 0n) ? <tr><td colSpan={8} className="fin-muted fin-center" style={{ padding: 28 }}>本期暂无销售与费用数据</td></tr>
+              : !report || (report.rows.length === 0 && toMinorBig(report.otherIncomeTotal) === 0n && toMinorBig(report.settlementAdjustmentTotal) === 0n && (report.settlementAdjustmentCount ?? 0) === 0) ? <tr><td colSpan={8} className="fin-muted fin-center" style={{ padding: 28 }}>本期暂无销售与费用数据</td></tr>
               : <>
                 {report.rows.map(row => {
                   const salesM = toMinorBig(row.netSales), costM = toMinorBig(row.refCost), grossM = toMinorBig(row.grossProfit), expM = toMinorBig(row.operatingExpense), contribM = toMinorBig(row.netContribution);
@@ -157,6 +158,13 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
                     <td className="fin-num fin-muted">—</td>
                   </tr>
                 )}
+                {(toMinorBig(report.settlementAdjustmentTotal) !== 0n || (report.settlementAdjustmentCount ?? 0) > 0) && (
+                  <tr className={drillUnitKey === 'SETTLEMENT_ADJUST' ? 'fin-selected-row' : 'fin-opening-row'}>
+                    <td><strong>往来抹零与坏账核销</strong></td><td className="fin-num fin-muted">—</td><td className="fin-num fin-muted">—</td><td className="fin-num fin-muted">—</td><td className="fin-num fin-muted">—</td><td className="fin-num fin-muted">—</td>
+                    <td className="fin-num"><button type="button" className="fin-link-btn" style={{ color: toMinorBig(report.settlementAdjustmentTotal) >= 0n ? '#009a29' : '#f53f3f', fontWeight: 600 }} onClick={() => setDrillUnitKey('SETTLEMENT_ADJUST')}>{formatYuanExact(report.settlementAdjustmentTotal, true)}</button></td>
+                    <td className="fin-num fin-muted">—</td>
+                  </tr>
+                )}
                 <tr className="fin-total-row">
                   <td>全公司合计</td><td className="fin-num">{formatYuanExact(report.summary.netSales)}</td><td className="fin-num">{formatYuanExact(report.summary.refCost)}</td><td className="fin-num">{formatYuanExact(report.summary.grossProfit)}</td><td className="fin-num">{report.summary.grossMarginPct ? (report.summary.grossMarginPct.endsWith('%') ? report.summary.grossMarginPct : `${report.summary.grossMarginPct}%`) : '—'}</td><td className="fin-num">{formatYuanExact(report.summary.operatingExpense)}</td>
                   <td className={`fin-num ${toMinorBig(report.summary.netProfit) >= 0n ? 'fin-pos' : 'fin-neg'}`}>{formatYuanExact(report.summary.netProfit, true)}</td>
@@ -168,17 +176,17 @@ export function FinanceProfitPage(props: FinanceReportCommonProps) {
       </div>
       {report && (
         <div className="fin-foot">
-          <div className="fin-totals"><span>销售净额 <strong>{formatYuanExact(report.summary.netSales)}</strong></span><span>货品成本 <strong>{formatYuanExact(report.summary.refCost)}</strong></span><span>参考毛利 <strong>{formatYuanExact(report.summary.grossProfit)}</strong>{report.summary.grossMarginPct ? ` (${report.summary.grossMarginPct.endsWith('%') ? report.summary.grossMarginPct : `${report.summary.grossMarginPct}%`})` : ''}</span><span>总支出 <strong>{formatYuanExact(report.summary.operatingExpense)}</strong></span>{toMinorBig(report.otherIncomeTotal) !== 0n && <span>其他经营收入 <strong className={toMinorBig(report.otherIncomeTotal) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.otherIncomeTotal, true)}</strong></span>}<span>参考经营净利 <strong className={toMinorBig(report.summary.netProfit) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.summary.netProfit, true)}{netMarginPct ? ` (${netMarginPct.endsWith('%') ? netMarginPct : `${netMarginPct}%`})` : ''}</strong></span></div>
+          <div className="fin-totals"><span>销售净额 <strong>{formatYuanExact(report.summary.netSales)}</strong></span><span>货品成本 <strong>{formatYuanExact(report.summary.refCost)}</strong></span><span>参考毛利 <strong>{formatYuanExact(report.summary.grossProfit)}</strong>{report.summary.grossMarginPct ? ` (${report.summary.grossMarginPct.endsWith('%') ? report.summary.grossMarginPct : `${report.summary.grossMarginPct}%`})` : ''}</span><span>总支出 <strong>{formatYuanExact(report.summary.operatingExpense)}</strong></span>{toMinorBig(report.otherIncomeTotal) !== 0n && <span>其他经营收入 <strong className={toMinorBig(report.otherIncomeTotal) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.otherIncomeTotal, true)}</strong></span>}{(toMinorBig(report.settlementAdjustmentTotal) !== 0n || (report.settlementAdjustmentCount ?? 0) > 0) && <span>抹零与坏账 <strong className={toMinorBig(report.settlementAdjustmentTotal) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.settlementAdjustmentTotal, true)}</strong></span>}<span>参考经营净利 <strong className={toMinorBig(report.summary.netProfit) >= 0n ? 'fin-pos' : 'fin-neg'}>{formatYuanExact(report.summary.netProfit, true)}{netMarginPct ? ` (${netMarginPct.endsWith('%') ? netMarginPct : `${netMarginPct}%`})` : ''}</strong></span></div>
           <span className="fin-muted">按单据日期实时计算</span>
         </div>
       )}
       {drillUnitKey && !drillUnitKey.startsWith('MISSING_COST:') && report?.drilldown?.unitKey === drillUnitKey && (
-        <FinanceDrawer wide title={`${report.drilldown.unitName} · 明细`} badge={<span className="fin-tag blue">{formatYuanExact(report.drilldown.totalAmount)}</span>} headerActions={<button type="button" className="btn" onClick={() => void exportDrill()}>导出明细</button>} footerLeft={<span className="fin-muted">共 {report.drilldown.items.length} 笔底层单据</span>} footerRight={<button type="button" className="btn primary" onClick={() => setDrillUnitKey(null)}>关闭</button>} onClose={() => setDrillUnitKey(null)}>
-          {report.drilldown.unitKey !== 'OTHER_INCOME' && <div className="fin-info-strip"><span>人工工资社保 <strong>{formatYuanExact(report.drilldown.groupSummary.staffPayroll)}</strong></span><span>房租扣点物业水电 <strong>{formatYuanExact(report.drilldown.groupSummary.rentUtility)}</strong></span><span>其他经营费用 <strong>{formatYuanExact(report.drilldown.groupSummary.otherExpense)}</strong></span></div>}
+        <FinanceDrawer wide title={`${report.drilldown.unitName} · 明细`} badge={<span className="fin-tag blue">{formatYuanExact(report.drilldown.totalAmount, report.drilldown.unitKey === 'SETTLEMENT_ADJUST')}</span>} headerActions={<button type="button" className="btn" onClick={() => void exportDrill()}>导出明细</button>} footerLeft={<span className="fin-muted">共 {report.drilldown.items.length} 笔底层单据</span>} footerRight={<button type="button" className="btn primary" onClick={() => setDrillUnitKey(null)}>关闭</button>} onClose={() => setDrillUnitKey(null)}>
+          {report.drilldown.unitKey !== 'OTHER_INCOME' && report.drilldown.unitKey !== 'SETTLEMENT_ADJUST' && <div className="fin-info-strip"><span>人工工资社保 <strong>{formatYuanExact(report.drilldown.groupSummary.staffPayroll)}</strong></span><span>房租扣点物业水电 <strong>{formatYuanExact(report.drilldown.groupSummary.rentUtility)}</strong></span><span>其他经营费用 <strong>{formatYuanExact(report.drilldown.groupSummary.otherExpense)}</strong></span></div>}
           <div className="fin-table-wrap" style={{ border: '1px solid var(--ca-line, #e5e6eb)', borderRadius: 4 }}>
             <table className="fin-table">
               <thead><tr><th>日期</th><th>单据编号</th><th>项目</th><th>用途说明</th><th className="fin-num">金额</th></tr></thead>
-              <tbody>{report.drilldown.items.map((item, idx) => <tr key={`${item.documentId}-${idx}`}><td>{item.businessDate}</td><td><button type="button" className="fin-link-btn" onClick={() => onNavigate(`finance/bookkeeping/doc/${encodeURIComponent(item.documentId)}`)}>{item.number}</button></td><td>{item.categoryName}</td><td className="fin-wrap fin-muted">{item.purpose ?? '—'}</td><td className={`fin-num ${toMinorBig(item.amount) < 0n ? 'fin-neg' : ''}`}>{formatYuanExact(item.amount)}</td></tr>)}</tbody>
+              <tbody>{report.drilldown.items.map((item, idx) => <tr key={`${item.documentId}-${idx}`}><td>{item.businessDate}</td><td>{item.docKind === 'PARTY_ADJUST' ? <span>{item.number}</span> : <button type="button" className="fin-link-btn" onClick={() => onNavigate(`finance/bookkeeping/doc/${encodeURIComponent(item.documentId)}`)}>{item.number}</button>}</td><td>{item.categoryName}</td><td className="fin-wrap fin-muted">{item.purpose ?? '—'}</td><td className={`fin-num ${toMinorBig(item.amount) < 0n ? 'fin-neg' : ''}`}>{formatYuanExact(item.amount, report.drilldown?.unitKey === 'SETTLEMENT_ADJUST')}</td></tr>)}</tbody>
             </table>
           </div>
           {report.drilldown.truncated && <div className="fin-muted" style={{ fontSize: 12 }}>仅展示最近 500 条明细，请缩小日期区间查看全部。</div>}
@@ -270,9 +278,9 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
 
   const [debtDrawerOpen, setDebtDrawerOpen] = useState(false), [debtDrawerErr, setDebtDrawerErr] = useState<string | null>(null);
   const [debtViewOnly, setDebtViewOnly] = useState(false), [debtCopiedFrom, setDebtCopiedFrom] = useState<string | null>(null), [debtCopyWarning, setDebtCopyWarning] = useState<string | null>(null), [debtCopySeq, setDebtCopySeq] = useState(0);
-  const [debtEditing, setDebtEditing] = useState<{ id: string; version: number; number: string; status: 'DRAFT' | 'APPROVED' | 'VOID'; origPartyKey: string; origDirection: FinanceAdjustDirection; origSignedMinor: bigint; origDate: string; origAmount: string; origNote: string } | null>(null);
+  const [debtEditing, setDebtEditing] = useState<{ id: string; version: number; number: string; status: 'DRAFT' | 'APPROVED' | 'VOID'; origPartyKey: string; origDirection: FinanceAdjustDirection; origSignedMinor: bigint; origDate: string; origAmount: string; origNote: string; origIncludeInProfit: boolean } | null>(null);
   const [debtPartyKey, setDebtPartyKey] = useState(''), [debtDate, setDebtDate] = useState(todayIso), [debtSide, setDebtSide] = useState<'RECEIVABLE' | 'PAYABLE' | null>(null);
-  const [debtAmount, setDebtAmount] = useState(''), [debtNote, setDebtNote] = useState(''), [debtBusy, setDebtBusy] = useState(false);
+  const [debtAmount, setDebtAmount] = useState(''), [debtNote, setDebtNote] = useState(''), [debtIncludeInProfit, setDebtIncludeInProfit] = useState(false), [debtBusy, setDebtBusy] = useState(false);
   const [uncertainDebt, setUncertainDebt] = useState(false), [confirmVoidDebt, setConfirmVoidDebt] = useState<{ id: string; version: number; number: string } | null>(null);
   const activeDebtSlotRef = useRef<string | null>(null), debtOpenReqSeqRef = useRef(0), debtWriteLockRef = useRef(false);
 
@@ -373,7 +381,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     ++debtOpenReqSeqRef.current;
     setDebtEditing(null); setDebtViewOnly(false); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtDrawerErr(null); setConfirmVoidDebt(null);
     setDebtPartyKey(preset ? `${preset.kind}:${preset.id}` : ''); setDebtSide(preset ? (preset.kind === 'CUSTOMER' ? 'RECEIVABLE' : 'PAYABLE') : null);
-    setDebtDate(todayIso()); setDebtAmount(''); setDebtNote(''); setDebtCopySeq(s => s + 1); setDebtDrawerOpen(true);
+    setDebtDate(todayIso()); setDebtAmount(''); setDebtNote(''); setDebtIncludeInProfit(false); setDebtCopySeq(s => s + 1); setDebtDrawerOpen(true);
   };
   const openEditDebt = async (docId: string) => {
     if (debtWriteLockRef.current || debtBusy || uncertainDebt) return;
@@ -384,16 +392,16 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       if (reqSeq !== debtOpenReqSeqRef.current || debtWriteLockRef.current) return;
       const origPartyKey = d.partyKind && d.partyId ? `${d.partyKind}:${d.partyId}` : '', origDir = d.adjustDirection ?? 'PAYABLE_UP', amtMinor = toMinorBig(d.totalAmount);
       const origSignedMinor = d.status === 'APPROVED' ? (isDebtPayableDirection(origDir) ? -amtMinor : amtMinor) : 0n;
-      setDebtEditing({ id: d.id, version: d.version, number: d.number, status: d.status, origPartyKey, origDirection: origDir, origSignedMinor, origDate: d.businessDate, origAmount: d.totalAmount, origNote: d.note ?? '' });
+      setDebtEditing({ id: d.id, version: d.version, number: d.number, status: d.status, origPartyKey, origDirection: origDir, origSignedMinor, origDate: d.businessDate, origAmount: d.totalAmount, origNote: d.note ?? '', origIncludeInProfit: Boolean(d.includeInProfit) });
       setDebtPartyKey(origPartyKey); setDebtSide(isDebtPayableDirection(origDir) ? 'PAYABLE' : 'RECEIVABLE');
-      setDebtDate(d.businessDate); setDebtAmount(d.totalAmount); setDebtNote(d.note ?? ''); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtViewOnly(true); setDebtDrawerOpen(true);
+      setDebtDate(d.businessDate); setDebtAmount(d.totalAmount); setDebtNote(d.note ?? ''); setDebtIncludeInProfit(Boolean(d.includeInProfit)); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtViewOnly(true); setDebtDrawerOpen(true);
     } catch (err) { if (reqSeq === debtOpenReqSeqRef.current) handleErr(err); }
   };
   const cancelDebtEdit = () => {
     if (!debtEditing || debtLocked) return;
     setDebtDrawerErr(null);
     setDebtPartyKey(debtEditing.origPartyKey); setDebtSide(isDebtPayableDirection(debtEditing.origDirection) ? 'PAYABLE' : 'RECEIVABLE');
-    setDebtDate(debtEditing.origDate); setDebtAmount(debtEditing.origAmount); setDebtNote(debtEditing.origNote);
+    setDebtDate(debtEditing.origDate); setDebtAmount(debtEditing.origAmount); setDebtNote(debtEditing.origNote); setDebtIncludeInProfit(debtEditing.origIncludeInProfit);
     setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtViewOnly(true);
   };
   const copyDebtAsNew = () => {
@@ -403,7 +411,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     setDebtCopiedFrom(debtEditing.number);
     setDebtCopyWarning(enabled ? null : (!refs ? '复制提示：往来单位列表尚未加载，请刷新后重新选择往来单位' : '复制提示：原单往来单位已停用，已自动清空，请重新选择'));
     if (!enabled) setDebtPartyKey('');
-    setDebtEditing(null); setDebtViewOnly(false); setDebtDrawerErr(null); setConfirmVoidDebt(null);
+    setDebtEditing(null); setDebtViewOnly(false); setDebtDrawerErr(null); setConfirmVoidDebt(null); setDebtIncludeInProfit(false);
     setDebtDate(todayIso()); setDebtAmount(''); setDebtCopySeq(s => s + 1);
   };
 
@@ -421,17 +429,19 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     if (amtMinor <= 0n) { setDebtDrawerErr('欠款金额必须大于 0'); return; }
     const formattedAmt = `${amtMinor / 100n}.${String(amtMinor % 100n).padStart(2, '0')}`;
     const [pk, pid] = debtPartyKey.split(':');
-    const finalDir: FinanceAdjustDirection = debtEditing && (isDebtPayableDirection(debtEditing.origDirection) ? 'PAYABLE' : 'RECEIVABLE') === debtSide
+    const finalDir: FinanceAdjustDirection = debtEditing && debtIncludeInProfit === debtEditing.origIncludeInProfit && debtEditing.origPartyKey.split(':')[0] === pk && (isDebtPayableDirection(debtEditing.origDirection) ? 'PAYABLE' : 'RECEIVABLE') === debtSide
       ? debtEditing.origDirection
-      : (debtSide === 'RECEIVABLE' ? 'RECEIVABLE_UP' : 'PAYABLE_UP');
-    const debtSlot = `${debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create'}|${pk}:${pid}|${finalDir}|${debtDate}|${formattedAmt}|${debtNote.trim()}`;
+      : debtIncludeInProfit
+        ? (debtSide === 'RECEIVABLE' ? 'PAYABLE_DOWN' : 'RECEIVABLE_DOWN')
+        : (debtSide === 'RECEIVABLE' ? 'RECEIVABLE_UP' : 'PAYABLE_UP');
+    const debtSlot = `${debtIncludeInProfit ? 'p1:' : ''}${debtEditing ? `edit:${debtEditing.id}:${debtEditing.version}` : 'create'}|${pk}:${pid}|${finalDir}|${debtDate}|${formattedAmt}|${debtNote.trim()}`;
     activeDebtSlotRef.current = debtSlot;
     const requestKey = getOrCreatePendingDebtKey(debtSlot, newRequestKey);
     ++debtOpenReqSeqRef.current; debtWriteLockRef.current = true;
     setDebtBusy(true);
     let settled = false;
     try {
-      const res = await client.executeDocumentCommand({ action: 'SAVE_AND_APPROVE', requestKey, id: debtEditing?.id ?? null, expectedVersion: debtEditing?.version ?? null, values: { docKind: 'PARTY_ADJUST', businessDate: debtDate, partyKind: pk as FinancePartyKind, partyId: pid!, adjustDirection: finalDir, scopeKind: null, hallId: null, fromAccountId: null, toAccountId: null, totalAmount: formattedAmt, discountAmount: '0.00', note: debtNote.trim() || null, lines: [], settlements: [] } });
+      const res = await client.executeDocumentCommand({ action: 'SAVE_AND_APPROVE', requestKey, id: debtEditing?.id ?? null, expectedVersion: debtEditing?.version ?? null, values: { docKind: 'PARTY_ADJUST', businessDate: debtDate, partyKind: pk as FinancePartyKind, partyId: pid!, adjustDirection: finalDir, scopeKind: null, hallId: null, fromAccountId: null, toAccountId: null, totalAmount: formattedAmt, discountAmount: '0.00', includeInProfit: debtIncludeInProfit, note: debtNote.trim() || null, lines: [], settlements: [] } });
       clearPendingDebtKey(debtSlot); activeDebtSlotRef.current = null; setUncertainDebt(false); settled = true;
       notify(`已保存欠账单 ${res.number}`);
       const stmtSeqAtCommit = stmtReqSeqRef.current, partyAtCommit = selectedPartyRef.current;
@@ -440,7 +450,9 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       const partyMismatch = rcTab === 'debts' && Boolean(debtApplied.partyKey) && debtApplied.partyKey !== debtPartyKey;
       const resetDebtPage = rcTab === 'debts' && !debtEditing && debtPage !== 1;
       if (keepNext && !debtEditing) {
-        setDebtAmount(''); setDebtNote(''); setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtCopySeq(s => s + 1);
+        setDebtAmount(''); setDebtNote(''); setDebtIncludeInProfit(false);
+        if (debtPartyKey.includes(':')) setDebtSide(debtPartyKey.split(':')[0] === 'CUSTOMER' ? 'RECEIVABLE' : 'PAYABLE');
+        setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtCopySeq(s => s + 1);
       } else {
         setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtDrawerOpen(false);
       }
@@ -790,6 +802,8 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
             </div>
             <div className="fin-field"><div className="fin-field-head"><label>金额<span className="fin-req">*</span></label></div><FinanceAmountInput key={`debt-amt-${debtCopySeq}`} value={debtAmount} onChange={setDebtAmount} disabled={debtLocked || debtViewOnly} ariaLabel="登记欠款金额" autoFocus={!debtEditing} /></div>
             <div className="fin-field"><div className="fin-field-head"><label>备注说明</label></div><input className="fin-input is-lg" value={debtNote} disabled={debtLocked || debtViewOnly} onChange={e => setDebtNote(e.target.value)} placeholder="选填，如 员工工资/社保挂账、坏账核销、质量扣款" /></div>
+            <label className="fin-check-label" style={{ marginTop: 4 }}><input type="checkbox" checked={debtIncludeInProfit} disabled={debtLocked || debtViewOnly} onChange={e => setDebtIncludeInProfit(e.target.checked)} />计入经营利润表（坏账核销 / 结账抹零）</label>
+            {debtIncludeInProfit && debtSide && <div className="fin-muted" style={{ fontSize: 12, marginTop: 2 }}>{debtSide === 'PAYABLE' ? '将按负损益（减少利润、核销应收）计入经营利润表；客户坏账请选择「- 应付」' : '将按正损益（增加利润、减免应付）计入经营利润表；客户坏账请选择「- 应付」'}</div>}
           </fieldset>
           {!debtViewOnly && debtPreviewAfter && <div className="fin-impact-bar"><span>保存后：「{debtPartyObj?.name}」期末余额：<strong>{debtPreviewAfter}</strong></span></div>}
         </FinanceDrawer>

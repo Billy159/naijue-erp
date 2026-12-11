@@ -84,11 +84,13 @@ const DOC_LINE_CATS_SQL = `(SELECT string_agg(fc.name, '、' ORDER BY fl.line_no
 const DOC_SETTLE_ACCS_SQL = `(SELECT string_agg(DISTINCT pa.name, '、' ORDER BY pa.name) FROM naijue_erp.finance_document_settlement fs JOIN naijue_erp.payment_account pa ON pa.id = fs.payment_account_id WHERE fs.document_id = d.id)`;
 
 function openingBucketSql(a: string, ft: string, pFrom: string, pTo: string): string {
-  return `(${pTo}::date IS NULL OR ${a}.business_date <= ${pTo}::date) AND ((${pFrom}::date IS NOT NULL AND (${a}.business_date < ${pFrom}::date OR (${a}.source_kind = 'OPENING' AND ${a}.business_date = ${pFrom}::date))) OR (${pFrom}::date IS NULL AND ${a}.source_kind = 'OPENING' AND (${ft}.first_tx_date IS NULL OR ${a}.business_date <= ${ft}.first_tx_date)))`;
+  const initialOpening = `(${a}.source_kind = 'OPENING' AND (${ft}.first_tx_date IS NULL OR ${a}.business_date <= ${ft}.first_tx_date))`;
+  return `(${pTo}::date IS NULL OR ${a}.business_date <= ${pTo}::date) AND (${initialOpening} OR (${pFrom}::date IS NOT NULL AND (${a}.business_date < ${pFrom}::date OR (${a}.source_kind = 'OPENING' AND ${a}.business_date = ${pFrom}::date))))`;
 }
 
 function periodBucketSql(a: string, ft: string, pFrom: string, pTo: string): string {
-  return `(${pTo}::date IS NULL OR ${a}.business_date <= ${pTo}::date) AND NOT ((${pFrom}::date IS NOT NULL AND (${a}.business_date < ${pFrom}::date OR (${a}.source_kind = 'OPENING' AND ${a}.business_date = ${pFrom}::date))) OR (${pFrom}::date IS NULL AND ${a}.source_kind = 'OPENING' AND (${ft}.first_tx_date IS NULL OR ${a}.business_date <= ${ft}.first_tx_date)))`;
+  const initialOpening = `(${a}.source_kind = 'OPENING' AND (${ft}.first_tx_date IS NULL OR ${a}.business_date <= ${ft}.first_tx_date))`;
+  return `(${pTo}::date IS NULL OR ${a}.business_date <= ${pTo}::date) AND NOT (${initialOpening} OR (${pFrom}::date IS NOT NULL AND (${a}.business_date < ${pFrom}::date OR (${a}.source_kind = 'OPENING' AND ${a}.business_date = ${pFrom}::date))))`;
 }
 
 function mapCategoryRow(r: Record<string, unknown>): FinanceCategoryRecord {
@@ -582,6 +584,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         fromAccountName: h.from_account_name ? String(h.from_account_name) : null, toAccountId: h.to_account_id ? String(h.to_account_id) : null,
         toAccountName: h.to_account_name ? String(h.to_account_name) : null, totalAmount: formatMinorMoney(toMinor(h.total_amount)),
         discountAmount: formatMinorMoney(toMinor(h.discount_amount)), excludeFromProfit: Boolean(h.exclude_from_profit),
+        includeInProfit: Boolean(h.include_in_profit),
         note: h.note ? String(h.note) : null, creatorName: h.creator_name ? String(h.creator_name) : null,
         createdAt: isoTimestamp(h.created_at), updatedAt: isoTimestamp(h.updated_at), version: Number(h.version),
         lines: linesRes.rows.map(r => ({
@@ -745,9 +748,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         const settledAmt = r.settled_amount !== undefined && r.settled_amount !== null ? toMinor(r.settled_amount) : 0n;
         const sk = String(r.source_kind) as PartyStatementEntry["sourceKind"];
         if (q.dateTo && d > q.dateTo) continue;
-        const isOpeningBucket = q.dateFrom
-          ? (d < q.dateFrom || (sk === "OPENING" && d === q.dateFrom))
-          : (sk === "OPENING" && (!earliestNonOpeningDate || d <= earliestNonOpeningDate));
+        const isInitialOpening = sk === "OPENING" && (!earliestNonOpeningDate || d <= earliestNonOpeningDate);
+        const isOpeningBucket = isInitialOpening || (q.dateFrom ? (d < q.dateFrom || (sk === "OPENING" && d === q.dateFrom)) : false);
         if (isOpeningBucket) {
           opening += delta;
           running += delta;
@@ -1122,9 +1124,30 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
     return this.snapshot(actor, signal, async query => {
       const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
       const salesRes = await query(`SELECT h.hall_id, COALESCE(SUM(h.net_due), 0)::text AS net_sales, COUNT(*)::int AS sales_count FROM naijue_erp.sales_header h WHERE h.status = 'APPROVED' AND ($1::date IS NULL OR h.business_date >= $1::date) AND ($2::date IS NULL OR h.business_date <= $2::date) GROUP BY h.hall_id`, [q.dateFrom, q.dateTo]);
-      const costRes = await query(`SELECT h.hall_id, COALESCE(SUM(COALESCE(p.purchase_price, 0) * sl.quantity), 0)::numeric(18,2)::text AS ref_cost, COUNT(*)::int AS total_lines, COUNT(*) FILTER (WHERE p.purchase_price IS NOT NULL AND p.purchase_price > 0)::int AS priced_lines, COUNT(*) FILTER (WHERE p.purchase_price IS NULL OR p.purchase_price <= 0)::int AS missing_lines FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND ($1::date IS NULL OR h.business_date >= $1::date) AND ($2::date IS NULL OR h.business_date <= $2::date) GROUP BY h.hall_id`, [q.dateFrom, q.dateTo]);
+      const effectiveUnitCostSql = `CASE WHEN snap.sales_line_id IS NOT NULL THEN snap.unit_cost ELSE COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0), 0) END`;
+      const costRes = await query(`SELECT h.hall_id, ROUND(COALESCE(SUM(${effectiveUnitCostSql} * sl.quantity), 0), 2)::text AS ref_cost, COUNT(*)::int AS total_lines, COUNT(*) FILTER (WHERE ${effectiveUnitCostSql} > 0)::int AS priced_lines, COUNT(*) FILTER (WHERE ${effectiveUnitCostSql} <= 0)::int AS missing_lines FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id LEFT JOIN naijue_erp.sales_line_cost_snapshot snap ON snap.sales_line_id = sl.id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id = p.id WHERE h.status = 'APPROVED' AND sl.is_current = true AND ($1::date IS NULL OR h.business_date >= $1::date) AND ($2::date IS NULL OR h.business_date <= $2::date) GROUP BY h.hall_id`, [q.dateFrom, q.dateTo]);
       const expenseRes = await query(`SELECT d.scope_kind, d.hall_id, COALESCE(SUM(l.amount) FILTER (WHERE d.exclude_from_profit = false AND c.include_in_profit = true), 0)::text AS expense_total, COUNT(*) FILTER (WHERE d.exclude_from_profit = false AND c.include_in_profit = true)::int AS expense_lines, COUNT(*)::int AS total_expense_lines FROM naijue_erp.finance_document_line l JOIN naijue_erp.finance_document d ON d.id = l.document_id JOIN naijue_erp.finance_category c ON c.id = l.category_id WHERE d.status = 'APPROVED' AND d.doc_kind = 'EXPENSE' AND ($1::date IS NULL OR d.business_date >= $1::date) AND ($2::date IS NULL OR d.business_date <= $2::date) GROUP BY d.scope_kind, d.hall_id`, [q.dateFrom, q.dateTo]);
       const otherIncRes = await query(`SELECT COALESCE(SUM(l.amount), 0)::text AS other_income_total FROM naijue_erp.finance_document_line l JOIN naijue_erp.finance_document d ON d.id = l.document_id JOIN naijue_erp.finance_category c ON c.id = l.category_id WHERE d.status = 'APPROVED' AND d.doc_kind = 'OTHER_INCOME' AND d.exclude_from_profit = false AND c.include_in_profit = true AND ($1::date IS NULL OR d.business_date >= $1::date) AND ($2::date IS NULL OR d.business_date <= $2::date)`, [q.dateFrom, q.dateTo]);
+      const settlementAdjRes = await query(`
+        SELECT COALESCE(SUM(
+          CASE
+            WHEN d.doc_kind = 'PAYMENT' AND d.discount_amount <> 0 THEN d.discount_amount
+            WHEN d.doc_kind = 'RECEIPT' AND d.discount_amount <> 0 THEN -d.discount_amount
+            WHEN d.doc_kind = 'PARTY_ADJUST' AND d.include_in_profit = true THEN
+              CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END
+            ELSE 0
+          END
+        ), 0)::text AS settlement_adj_total,
+        COUNT(*)::int AS settlement_adj_count
+        FROM naijue_erp.finance_document d
+        WHERE d.status = 'APPROVED'
+          AND (
+            (d.doc_kind IN ('PAYMENT', 'RECEIPT') AND d.discount_amount <> 0)
+            OR (d.doc_kind = 'PARTY_ADJUST' AND d.include_in_profit = true)
+          )
+          AND ($1::date IS NULL OR d.business_date >= $1::date)
+          AND ($2::date IS NULL OR d.business_date <= $2::date)
+      `, [q.dateFrom, q.dateTo]);
 
       const hallMap = new Map(hallsRes.rows.map(r => [String(r.id), { name: String(r.name), enabled: Boolean(r.enabled) }]));
       type UnitAcc = { scopeKind: FinanceScopeKind; hallId: string | null; unitName: string; enabled: boolean; netSales: bigint; salesCount: number; refCost: bigint; operatingExpense: bigint; expenseLines: number; totalExpenseLines: number; missingCostLines: number; totalCostLines: number; pricedCostLines: number };
@@ -1164,6 +1187,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       }
 
       const otherIncomeTotal = toMinor(otherIncRes.rows[0]?.other_income_total ?? 0);
+      const settlementAdjustmentTotal = toMinor(settlementAdjRes.rows[0]?.settlement_adj_total ?? 0);
+      const settlementAdjustmentCount = Number(settlementAdjRes.rows[0]?.settlement_adj_count ?? 0);
       const needle = q.search.toLowerCase();
 
       const rows: ProfitReportRow[] = [];
@@ -1206,9 +1231,12 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
       }
 
       const includeOtherIncomeRow = !needle || "其他经营收入（日常收入单）".toLowerCase().includes(needle) || "利息".includes(needle) || "租金".includes(needle);
+      const includeSettlementAdjRow = !needle || "往来抹零与坏账核销".toLowerCase().includes(needle) || "抹零".includes(needle) || "坏账".includes(needle) || "折让".includes(needle);
       const effectiveOtherIncome = includeOtherIncomeRow ? otherIncomeTotal : 0n;
+      const effectiveSettlementAdj = includeSettlementAdjRow ? settlementAdjustmentTotal : 0n;
+      const effectiveSettlementAdjCount = includeSettlementAdjRow ? settlementAdjustmentCount : 0;
       const sumGross = sumSales - sumCost;
-      const sumNetProfit = sumGross - sumExpense + effectiveOtherIncome;
+      const sumNetProfit = sumGross - sumExpense + effectiveOtherIncome + effectiveSettlementAdj;
 
       let drilldown: ProfitReport["drilldown"] = null;
       let missingCostDrilldown: ProfitReport["missingCostDrilldown"] = null;
@@ -1227,12 +1255,14 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                    sl.quantity::text AS quantity, sl.deal_price::text AS deal_price
             FROM naijue_erp.sales_line sl
             JOIN naijue_erp.sales_header h ON h.id = sl.sales_id
+            LEFT JOIN naijue_erp.sales_line_cost_snapshot snap ON snap.sales_line_id = sl.id
             LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id
             LEFT JOIN naijue_erp.product p ON p.id = sk.product_id
+            LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id = p.id
             LEFT JOIN naijue_erp.color col ON col.id = sk.color_id
             LEFT JOIN naijue_erp.size sz ON sz.id = sk.size_id
             WHERE h.status = 'APPROVED' AND sl.is_current = true
-              AND (p.purchase_price IS NULL OR p.purchase_price <= 0)
+              AND (${effectiveUnitCostSql} <= 0)
               AND (${isHall ? "h.hall_id = $3::uuid" : "h.hall_id IS NULL"})
               AND ($1::date IS NULL OR h.business_date >= $1::date)
               AND ($2::date IS NULL OR h.business_date <= $2::date)
@@ -1271,6 +1301,54 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
             totalAmount: formatMinorMoney(otherIncomeTotal),
             groupSummary: { staffPayroll: "0.00", rentUtility: "0.00", otherExpense: "0.00" },
             items: sliced.map(r => mapDrillItem(r, "OTHER_INCOME")), truncated,
+          };
+        } else if (q.drillUnitKey === "SETTLEMENT_ADJUST") {
+          const dRes = await query(`
+            SELECT d.id AS document_id, d.number, d.doc_kind, d.business_date,
+                   CASE
+                     WHEN d.doc_kind = 'PAYMENT' THEN '付款抹零'
+                     WHEN d.doc_kind = 'RECEIPT' THEN '收款抹零'
+                     WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN '往来核销(+)'
+                     ELSE '坏账核销(-)'
+                   END AS category_name,
+                   CASE
+                     WHEN d.doc_kind = 'PAYMENT' THEN d.discount_amount
+                     WHEN d.doc_kind = 'RECEIPT' THEN -d.discount_amount
+                     WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount
+                     ELSE -d.total_amount
+                   END::text AS amount,
+                   CONCAT_WS(' · ', COALESCE(sup.name, cus.name), NULLIF(BTRIM(d.note), '')) AS purpose
+            FROM naijue_erp.finance_document d
+            LEFT JOIN naijue_erp.supplier sup ON d.party_kind = 'SUPPLIER' AND sup.id = d.party_id
+            LEFT JOIN naijue_erp.customer cus ON d.party_kind = 'CUSTOMER' AND cus.id = d.party_id
+            WHERE d.status = 'APPROVED'
+              AND (
+                (d.doc_kind IN ('PAYMENT', 'RECEIPT') AND d.discount_amount <> 0)
+                OR (d.doc_kind = 'PARTY_ADJUST' AND d.include_in_profit = true)
+              )
+              AND ($1::date IS NULL OR d.business_date >= $1::date)
+              AND ($2::date IS NULL OR d.business_date <= $2::date)
+            ORDER BY d.business_date DESC, d.number DESC
+            LIMIT 501
+          `, [q.dateFrom, q.dateTo]);
+          const truncated = dRes.rows.length > 500;
+          const sliced = truncated ? dRes.rows.slice(0, 500) : dRes.rows;
+          drilldown = {
+            unitKey: "SETTLEMENT_ADJUST", unitName: "往来抹零与坏账核销",
+            totalAmount: formatMinorMoney(settlementAdjustmentTotal),
+            groupSummary: { staffPayroll: "0.00", rentUtility: "0.00", otherExpense: "0.00" },
+            items: sliced.map(r => ({
+              documentId: String(r.document_id),
+              number: String(r.number),
+              docKind: String(r.doc_kind) as ProfitReportDrillItem["docKind"],
+              businessDate: isoDate(r.business_date),
+              categoryCode: String(r.doc_kind),
+              categoryName: String(r.category_name),
+              statGroup: "INCOME_OTHER" as FinanceStatGroup,
+              amount: formatMinorMoney(toMinor(r.amount)),
+              purpose: r.purpose ? String(r.purpose) : null,
+            })),
+            truncated,
           };
         } else {
           const isHall = q.drillUnitKey.startsWith("HALL:");
@@ -1335,10 +1413,14 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
 
       return {
         rows, otherIncomeTotal: formatMinorMoney(effectiveOtherIncome),
+        settlementAdjustmentTotal: formatMinorMoney(effectiveSettlementAdj),
+        settlementAdjustmentCount: effectiveSettlementAdjCount,
         summary: {
           netSales: formatMinorMoney(sumSales), refCost: formatMinorMoney(sumCost), grossProfit: formatMinorMoney(sumGross),
           grossMarginPct: sumSales > 0n ? `${((Number(sumGross) / Number(sumSales)) * 100).toFixed(1)}%` : null,
           operatingExpense: formatMinorMoney(sumExpense), otherIncomeTotal: formatMinorMoney(effectiveOtherIncome),
+          settlementAdjustmentTotal: formatMinorMoney(effectiveSettlementAdj),
+          settlementAdjustmentCount: effectiveSettlementAdjCount,
           netProfit: formatMinorMoney(sumNetProfit),
           netMarginPct: sumSales > 0n ? `${((Number(sumNetProfit) / Number(sumSales)) * 100).toFixed(1)}%` : null,
           totalSalesLines, pricedSalesLines,
