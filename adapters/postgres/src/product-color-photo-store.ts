@@ -154,8 +154,8 @@ export class PostgresProductColorPhotoStore {
             c.id AS color_id,
             c.name AS color_name
           FROM naijue_erp.sku s
-          JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL AND p.enabled = true
-          JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL
+          JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL AND p.enabled = true AND p.enabled = true
+          JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL AND c.enabled = true
           WHERE s.enabled = true
         ),
         latest_purchase AS (
@@ -240,8 +240,8 @@ export class PostgresProductColorPhotoStore {
           WITH active_pc AS (
             SELECT DISTINCT p.id AS product_id, c.id AS color_id
             FROM naijue_erp.sku s
-            JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL AND p.enabled = true
-            JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL
+            JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL AND p.enabled = true AND p.enabled = true
+            JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL AND c.enabled = true
             WHERE s.enabled = true
           ),
           ps AS (
@@ -280,7 +280,7 @@ export class PostgresProductColorPhotoStore {
   async getProductColorPhotos(productId: string): Promise<ProductColorPhotosDetail> {
     return this.withClient(async client => {
       const prod = await client.query(
-        "SELECT id, product_code, name FROM naijue_erp.product WHERE id = $1 AND deleted_at IS NULL",
+        "SELECT id, product_code, name FROM naijue_erp.product WHERE id = $1 AND deleted_at IS NULL AND enabled = true",
         [productId],
       );
       const p = prod.rows[0];
@@ -289,7 +289,7 @@ export class PostgresProductColorPhotoStore {
       const colorsRes = await client.query(`
         SELECT DISTINCT c.id AS color_id, c.name AS color_name
         FROM naijue_erp.sku s
-        JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL
+        JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL AND c.enabled = true
         WHERE s.product_id = $1 AND s.enabled = true
         ORDER BY c.name ASC
       `, [productId]);
@@ -317,8 +317,8 @@ export class PostgresProductColorPhotoStore {
       const res = await client.query(`
         SELECT 1 AS ok
         FROM naijue_erp.sku s
-        JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL
-        JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL
+        JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL AND p.enabled = true
+        JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL AND c.enabled = true
         WHERE s.product_id = $1 AND s.color_id = $2 AND s.enabled = true
         LIMIT 1
       `, [productId, colorId]);
@@ -350,8 +350,8 @@ export class PostgresProductColorPhotoStore {
       const valid = await client.query(`
         SELECT 1 AS ok
         FROM naijue_erp.sku s
-        JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL
-        JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL
+        JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL AND p.enabled = true
+        JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL AND c.enabled = true
         WHERE s.product_id = $1 AND s.color_id = $2 AND s.enabled = true
         LIMIT 1
       `, [input.productId, input.colorId]);
