@@ -214,5 +214,17 @@ REVOKE ALL ON FUNCTION naijue_erp.trg_sales_line_cost_snapshot() FROM PUBLIC;
 DROP TRIGGER IF EXISTS trg_sales_line_cost_snapshot ON naijue_erp.sales_line;
 CREATE TRIGGER trg_sales_line_cost_snapshot AFTER INSERT OR UPDATE OF is_current, sku_id ON naijue_erp.sales_line FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_sales_line_cost_snapshot();
 
+CREATE OR REPLACE FUNCTION naijue_erp.trg_import_batch_publish_cost() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = naijue_erp, pg_catalog AS $$
+BEGIN
+  IF NEW.status = 'IMPORTED' AND OLD.status IS DISTINCT FROM 'IMPORTED' THEN
+    PERFORM naijue_erp.backfill_historical_sales_cost_snapshots(false);
+  END IF;
+  RETURN NEW;
+END; $$;
+ALTER FUNCTION naijue_erp.trg_import_batch_publish_cost() OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.trg_import_batch_publish_cost() FROM PUBLIC;
+DROP TRIGGER IF EXISTS trg_import_batch_publish_cost ON naijue_erp.import_batch;
+CREATE TRIGGER trg_import_batch_publish_cost AFTER UPDATE OF status ON naijue_erp.import_batch FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_import_batch_publish_cost();
+
 SELECT naijue_erp.backfill_historical_sales_cost_snapshots(false);
 COMMIT;
