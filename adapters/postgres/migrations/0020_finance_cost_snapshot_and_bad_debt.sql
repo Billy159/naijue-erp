@@ -61,6 +61,7 @@ BEGIN
   ON CONFLICT (product_id) DO UPDATE SET avg_purchase_cost=EXCLUDED.avg_purchase_cost, latest_purchase_cost=EXCLUDED.latest_purchase_cost, updated_at=now();
 END; $$;
 ALTER FUNCTION naijue_erp.refresh_product_cost_state(uuid[]) OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.refresh_product_cost_state(uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION naijue_erp.refresh_product_cost_state(uuid[]) TO erp_unified27_runtime_2393dbc6db9581c2;
 
 CREATE OR REPLACE FUNCTION naijue_erp.resolve_sales_unit_cost(p_product_id uuid, p_business_date date)
@@ -86,6 +87,7 @@ BEGIN
   unit_cost := 0; cost_source := 'MISSING'; RETURN NEXT;
 END; $$;
 ALTER FUNCTION naijue_erp.resolve_sales_unit_cost(uuid, date) OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.resolve_sales_unit_cost(uuid, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION naijue_erp.resolve_sales_unit_cost(uuid, date) TO erp_unified27_runtime_2393dbc6db9581c2;
 
 CREATE OR REPLACE FUNCTION naijue_erp.refresh_sales_cost_snapshot(p_sales_id uuid) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = naijue_erp, pg_catalog AS $$
@@ -104,6 +106,7 @@ BEGIN
   ON CONFLICT (sales_line_id) DO UPDATE SET unit_cost=EXCLUDED.unit_cost, cost_source=EXCLUDED.cost_source, snapped_at=now();
 END; $$;
 ALTER FUNCTION naijue_erp.refresh_sales_cost_snapshot(uuid) OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.refresh_sales_cost_snapshot(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION naijue_erp.refresh_sales_cost_snapshot(uuid) TO erp_unified27_runtime_2393dbc6db9581c2;
 
 CREATE OR REPLACE FUNCTION naijue_erp.backfill_historical_sales_cost_snapshots(p_overwrite boolean DEFAULT false) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = naijue_erp, pg_catalog AS $$
@@ -144,6 +147,7 @@ BEGIN
     snapped_at = CASE WHEN p_overwrite THEN now() ELSE naijue_erp.sales_line_cost_snapshot.snapped_at END;
 END; $$;
 ALTER FUNCTION naijue_erp.backfill_historical_sales_cost_snapshots(boolean) OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.backfill_historical_sales_cost_snapshots(boolean) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION naijue_erp.trg_purchase_header_refresh_cost() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = naijue_erp, pg_catalog AS $$
 DECLARE v_ids uuid[]; v_pid uuid;
@@ -159,6 +163,7 @@ BEGIN
   RETURN COALESCE(NEW, OLD);
 END; $$;
 ALTER FUNCTION naijue_erp.trg_purchase_header_refresh_cost() OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.trg_purchase_header_refresh_cost() FROM PUBLIC;
 DROP TRIGGER IF EXISTS trg_purchase_header_refresh_cost ON naijue_erp.purchase_header;
 CREATE TRIGGER trg_purchase_header_refresh_cost AFTER INSERT OR UPDATE OF status, business_type, business_date OR DELETE ON naijue_erp.purchase_header FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_purchase_header_refresh_cost();
 
@@ -173,6 +178,7 @@ BEGIN
   RETURN COALESCE(NEW, OLD);
 END; $$;
 ALTER FUNCTION naijue_erp.trg_purchase_line_refresh_cost() OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.trg_purchase_line_refresh_cost() FROM PUBLIC;
 DROP TRIGGER IF EXISTS trg_purchase_line_refresh_cost ON naijue_erp.purchase_line;
 CREATE TRIGGER trg_purchase_line_refresh_cost AFTER INSERT OR UPDATE OF sku_id, quantity, unit_price, line_amount, is_current OR DELETE ON naijue_erp.purchase_line FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_purchase_line_refresh_cost();
 
@@ -184,6 +190,7 @@ BEGIN
   RETURN NEW;
 END; $$;
 ALTER FUNCTION naijue_erp.trg_sales_header_cost_snapshot() OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.trg_sales_header_cost_snapshot() FROM PUBLIC;
 DROP TRIGGER IF EXISTS trg_sales_header_cost_snapshot ON naijue_erp.sales_header;
 CREATE TRIGGER trg_sales_header_cost_snapshot AFTER INSERT OR UPDATE OF status, business_date ON naijue_erp.sales_header FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_sales_header_cost_snapshot();
 
@@ -201,6 +208,7 @@ BEGIN
   RETURN NEW;
 END; $$;
 ALTER FUNCTION naijue_erp.trg_sales_line_cost_snapshot() OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.trg_sales_line_cost_snapshot() FROM PUBLIC;
 DROP TRIGGER IF EXISTS trg_sales_line_cost_snapshot ON naijue_erp.sales_line;
 CREATE TRIGGER trg_sales_line_cost_snapshot AFTER INSERT OR UPDATE OF is_current, sku_id ON naijue_erp.sales_line FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_sales_line_cost_snapshot();
 
