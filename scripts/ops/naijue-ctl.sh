@@ -29,6 +29,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0018_payment_account_method_update.sql"
   "adapters/postgres/migrations/0019_user_account_login_password.sql"
   "adapters/postgres/migrations/0020_finance_cost_snapshot_and_bad_debt.sql"
+  "adapters/postgres/migrations/0021_product_color_photos.sql"
 )
 
 remote() {

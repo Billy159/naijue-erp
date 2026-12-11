@@ -19,6 +19,8 @@ import { registerStocktakeRoutes } from "./routes/stocktake-routes.ts";
 import { registerLabelPrintingRoutes } from "./routes/label-printing-routes.ts";
 import { registerReplenishmentRoutes } from "./routes/replenishment-routes.ts";
 import { registerDispatchReferenceRoutes } from "./routes/dispatch-reference-routes.ts";
+import { PostgresProductColorPhotoStore } from "../../../adapters/postgres/src/product-color-photo-store.ts";
+import { createProductColorPhotoHttpPlugin } from "./product-color-photo-http.ts";
 import { registerSettingsRoutes } from "./routes/settings-routes.ts";
 import { registerFinanceRoutes } from "./routes/finance-routes.ts";
 import { registerSalesPerformanceRoutes } from "./routes/sales-performance-routes.ts";
@@ -142,6 +144,13 @@ export async function createPostgresRuntime35ApplicationApi(
     registerLabelPrintingRoutes(app, { pool, auth, issuer, now: authConfig.now });
     registerReplenishmentRoutes(app, { pool, auth, now: authConfig.now, transferDependencies });
     registerDispatchReferenceRoutes(app, { pool, auth, now: authConfig.now, transferDependencies });
+    if (media !== undefined) {
+      app.register(createProductColorPhotoHttpPlugin({
+        authenticate: auth.authenticateTransfer,
+        store: new PostgresProductColorPhotoStore(pool),
+        mediaRoot: media.root,
+      }));
+    }
 
     await app.ready();
     const readyApp = app;

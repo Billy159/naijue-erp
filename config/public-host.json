@@ -31,6 +31,7 @@
     "transferProductFullPage": true,
     "accountSettings": true,
     "productStockOverview": true,
+    "productMediaReady": true,
     "newTransferResponsibleReady": true,
     "documentListProfile": "source-confirmed-ordinary-documents-v1",
     "parties": {
