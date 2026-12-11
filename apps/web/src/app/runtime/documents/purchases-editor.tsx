@@ -61,15 +61,9 @@ interface MatrixRow {
   unitPrice: string;
   readonly cells: Record<string, MatrixCell>;
   readonly skuBySize: Record<string, string>;
-}
-interface PendingDraft {
-  readonly product: CurrentFormProduct;
-  readonly skus: readonly CurrentFormSku[];
-  readonly defaultSupplier: { readonly id: string; readonly name: string } | null;
-  colorId: string;
-  fitId: string;
-  unitPrice: string;
-  quantities: Record<string, string>;
+  readonly skus?: readonly CurrentFormSku[];
+  readonly skuPhase?: 'loading' | 'ready' | 'error';
+  readonly defaultSupplier?: { readonly id: string; readonly name: string } | null;
 }
 interface SizeCol {
   readonly id: string | null;
@@ -345,7 +339,7 @@ export function PurchasesEditor(p: {
   const linesBoxRef = useRef<HTMLDivElement>(null);
   const prodInputRef = useRef<HTMLInputElement>(null);
   const [pinned, setPinned] = useState(false);
-  const [anchor, setAnchor] = useState<'PRODUCT' | 'color' | 'fit' | null>(null);
+  const [anchor, setAnchor] = useState<string | null>(null);
   const [prodQuery, setProdQuery] = useState('');
   const [prodItems, setProdItems] = useState<readonly CurrentFormProduct[]>([]);
   const [prodPage, setProdPage] = useState(1);
@@ -353,14 +347,9 @@ export function PurchasesEditor(p: {
   const [prodPhase, setProdPhase] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [prodLoadedQuery, setProdLoadedQuery] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
-  const [pendingProd, setPendingProd] = useState<PendingDraft | null>(null);
-  const pendingProdRef = useRef<PendingDraft | null>(pendingProd);
-  pendingProdRef.current = pendingProd;
-  const [pendingSkuLoading, setPendingSkuLoading] = useState(false);
   const dismissedQueryRef = useRef<string | null>(null);
   const prodSearchSeqRef = useRef(0);
   const prodAttemptRef = useRef<{ readonly q: string; readonly page: number }>({ q: '', page: 1 });
-  const selectSeqRef = useRef(0);
 
   // Scanner drawer state
   const [scanOpen, setScanOpen] = useState(false);
@@ -470,7 +459,7 @@ export function PurchasesEditor(p: {
     const dock = element.querySelector('.mx-draft-dock');
     if (dock) observer?.observe(dock);
     return () => observer?.disconnect();
-  }, [rows, pendingProd, sizeGroups]);
+  }, [rows, sizeGroups]);
 
   const closePicker = () => setAnchor(null);
   const focusProduct = () => requestAnimationFrame(() => {
@@ -506,21 +495,12 @@ export function PurchasesEditor(p: {
       });
   };
 
-  const guardPendingBeforeSwitch = (): boolean => {
-    const cur = pendingProdRef.current;
-    if (!cur) return true;
-    const nonEmpty = Object.values(cur.quantities).map(v => v.trim()).filter(Boolean);
-    if (!nonEmpty.length) return true;
-    if (nonEmpty.some(raw => normalizeCellQty(raw, businessTypeRef.current) === null)) {
-      setError(`「${cur.product.code}」待录入行数量必须为整数，请先修正或点击删除后再切换商品。`);
-      return false;
-    }
-    if (cur.colorId && cur.fitId) commitPendingDraft();
-    return true;
+  const focusPurchaseRowControl = (rowKey: string, selector: string) => {
+    const list = Array.from(rootRef.current?.querySelectorAll<HTMLElement>(selector) ?? []);
+    list.find(el => el.dataset.purchaseRow === rowKey || el.dataset.purchaseSpecRow === rowKey)?.focus({ preventScroll: true });
   };
 
   const openProductPicker = (q = prodQuery) => {
-    if (!guardPendingBeforeSwitch()) return;
     setAnchor('PRODUCT');
     searchProducts(q, 1);
   };
@@ -572,166 +552,144 @@ export function PurchasesEditor(p: {
     return items;
   };
 
-  const selectProduct = async (prod: CurrentFormProduct) => {
-    if (!guardPendingBeforeSwitch()) return;
-    const seq = ++selectSeqRef.current;
-    const isStale = () => selectSeqRef.current !== seq || p.scope.signal.aborted;
-    setAnchor(null);
-    setPendingProd(null);
-    setProdQuery(prod.code);
-    setPendingSkuLoading(true);
-    setError('');
+  const loadRowProductDetails = async (rowKey: string, prod: { readonly id: string; readonly code: string; readonly name: string; readonly sizeGroupId?: string }) => {
     try {
       const [skus, defaults] = await Promise.all([
-        loadAllProductSkus(prod.id),
+        loadAllProductSkus(entityId('product', prod.id)),
         readProductDefaultInfo(prod.id),
       ]);
-      if (isStale()) return;
+      if (p.scope.signal.aborted) return;
+      if (!rowsRef.current.some(r => r.key === rowKey)) return;
       if (skus.length === 0) {
-        setError('该商品暂无可用规格，请先在商品信息中维护规格后再录入。');
-        setProdQuery('');
-        setPendingProd(null);
+        setRows(prev => {
+          const next = prev.map(r => r.key === rowKey ? { ...r, skuPhase: 'error' as const } : r);
+          rowsRef.current = next;
+          return next;
+        });
+        setError(`「${prod.code}」暂无可用规格，请先在商品信息中维护规格后再录入。`);
         return;
       }
       const colors = [...new Map(skus.map(s => [s.colorId, s.colorName])).entries()];
       const autoColorId = colors.length === 1 ? colors[0]![0] : '';
+      const autoColorName = autoColorId ? (colors[0]![1] ?? '') : '';
       const autoFitId = autoColorId ? autoFitForColor(skus, autoColorId) : '';
-      const nextPending: PendingDraft = {
-        product: prod,
-        skus,
-        defaultSupplier: defaults.supplier,
-        colorId: autoColorId,
-        fitId: autoFitId,
-        unitPrice: defaults.purchasePrice,
-        quantities: {},
-      };
-      pendingProdRef.current = nextPending;
-      setPendingProd(nextPending);
-      markDirty();
-      if (autoColorId && autoFitId) {
-        setAnchor(null);
-        requestAnimationFrame(() => {
-          rootRef.current?.querySelector<HTMLInputElement>('[data-purchase-pending="true"]')?.focus({ preventScroll: true });
+      const autoFitName = autoFitId ? (skus.find(s => s.fitId === autoFitId)?.fitName ?? '') : '';
+      const currentRowSnapshot = rowsRef.current.find(r => r.key === rowKey);
+      const hasNonZeroQty = currentRowSnapshot
+        ? Object.values(currentRowSnapshot.cells).some(cell => {
+          const q = normalizeCellQty(cell.quantity, businessTypeRef.current);
+          return q !== null && q !== 0n;
+        })
+        : false;
+      const resolvedReady = Boolean((currentRowSnapshot?.colorId || autoColorId) && (currentRowSnapshot?.fitId || autoFitId));
+      setRows(prev => {
+        const next = prev.map(r => {
+          if (r.key !== rowKey) return r;
+          const nextColorId = r.colorId || autoColorId;
+          const nextColorName = r.colorId ? r.colorName : autoColorName;
+          const nextFitId = r.fitId || (nextColorId === autoColorId ? autoFitId : autoFitForColor(skus, nextColorId));
+          const nextFitName = r.fitId ? r.fitName : (nextFitId ? (skus.find(s => s.fitId === nextFitId)?.fitName ?? autoFitName) : '');
+          const skuBySize: Record<string, string> = {};
+          if (nextColorId && nextFitId) {
+            for (const s of skus) {
+              if (s.colorId === nextColorId && s.fitId === nextFitId) skuBySize[s.sizeId] = s.id;
+            }
+          }
+          const updatedCells: Record<string, MatrixCell> = {};
+          for (const [sid, cell] of Object.entries(r.cells)) {
+            updatedCells[sid] = skuBySize[sid] ? { ...cell, skuId: skuBySize[sid] } : { quantity: cell.quantity, ...(cell.lineId ? { lineId: cell.lineId } : {}) };
+          }
+          return {
+            ...r,
+            sizeGroupId: r.sizeGroupId === 'other' ? (prod.sizeGroupId ?? skus[0]?.sizeGroupId ?? 'other') : r.sizeGroupId,
+            colorId: nextColorId,
+            colorName: nextColorName,
+            fitId: nextFitId,
+            fitName: nextFitName,
+            unitPrice: r.unitPrice.trim() ? r.unitPrice : defaults.purchasePrice,
+            skus,
+            skuBySize,
+            cells: updatedCells,
+            skuPhase: 'ready' as const,
+            defaultSupplier: defaults.supplier,
+          };
         });
-      } else if (!autoColorId) {
-        setAnchor('color');
-      } else {
-        setAnchor('fit');
+        rowsRef.current = next;
+        return next;
+      });
+      if (hasNonZeroQty && defaults.supplier && !supplierRef.current) {
+        supplierRef.current = defaults.supplier;
+        setSupplier(prev => prev ?? defaults.supplier);
       }
+      requestAnimationFrame(() => {
+        if (!p.scope.active) return;
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== prodInputRef.current) return;
+        if (resolvedReady) {
+          focusPurchaseRowControl(rowKey, 'input[data-purchase-row]');
+        } else {
+          const targetRow = rowsRef.current.find(r => r.key === rowKey);
+          const specKind = targetRow?.colorId ? 'fit' : 'color';
+          focusPurchaseRowControl(rowKey, `[data-purchase-spec-row][data-transfer-spec="${specKind}"]`);
+        }
+      });
     } catch (err) {
-      if (isStale()) return;
+      if (p.scope.signal.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      else setError('商品规格或默认进价读取失败，请重试。');
-    } finally {
-      if (!isStale()) setPendingSkuLoading(false);
+      else {
+        setRows(prev => {
+          const next = prev.map(r => r.key === rowKey ? { ...r, skuPhase: 'error' as const } : r);
+          rowsRef.current = next;
+          return next;
+        });
+        setError(`「${prod.code}」商品规格或默认进价读取失败，请重试。`);
+      }
     }
   };
 
-  const commitPendingDraft = (focusSizeId?: string, keepProduct = false): boolean => {
-    const draft = pendingProdRef.current;
-    if (!draft || !draft.colorId || !draft.fitId) return false;
-    const activeEntries: Array<{ sizeId: string; raw: string; qty: bigint }> = [];
-    for (const [sizeId, raw] of Object.entries(draft.quantities)) {
-      const trimmed = raw.trim();
-      if (trimmed === '') continue;
-      const q = normalizeCellQty(trimmed, businessTypeRef.current);
-      if (q === null) return false;
-      if (q !== 0n) activeEntries.push({ sizeId, raw: trimmed, qty: q });
-    }
-    if (!activeEntries.length) return false;
-    const skuBySize: Record<string, string> = {};
-    let colorName = '';
-    let fitName = '';
-    for (const s of draft.skus) {
-      if (s.colorId === draft.colorId && s.fitId === draft.fitId) {
-        skuBySize[s.sizeId] = s.id;
-        if (!colorName) colorName = s.colorName;
-        if (!fitName) fitName = s.fitName;
-      }
-    }
-    const bt = businessTypeRef.current;
-    const hasPos = activeEntries.some(e => e.qty > 0n);
-    const hasNeg = activeEntries.some(e => e.qty < 0n);
-    const draftSign: 'IN' | 'OUT' | 'MIXED' = hasPos && hasNeg ? 'MIXED' : hasNeg ? 'OUT' : 'IN';
-    const prev = rowsRef.current;
-    const existingIdx = prev.findIndex(r => {
-      if (r.productId !== draft.product.id || r.colorId !== draft.colorId || r.fitId !== draft.fitId || r.unitPrice !== draft.unitPrice) return false;
-      const rSign = rowScanSign(r, bt);
-      if (rSign !== 'EMPTY' && rSign !== draftSign) return false;
-      return activeEntries.every(e => !r.cells[e.sizeId]?.quantity?.trim());
-    });
-    let committedKey: string;
-    let nextRows: MatrixRow[];
-    if (existingIdx >= 0) {
-      const target = prev[existingIdx]!;
-      committedKey = target.key;
-      const mergedCells = { ...target.cells };
-      for (const e of activeEntries) {
-        mergedCells[e.sizeId] = {
-          ...(target.cells[e.sizeId] ?? {}),
-          ...(skuBySize[e.sizeId] ? { skuId: skuBySize[e.sizeId] } : {}),
-          quantity: e.raw,
-        };
-      }
-      nextRows = [...prev];
-      nextRows[existingIdx] = { ...target, skuBySize: { ...target.skuBySize, ...skuBySize }, cells: mergedCells };
-    } else {
-      committedKey = freshRowKey();
-      const cells: Record<string, MatrixCell> = {};
-      for (const e of activeEntries) {
-        cells[e.sizeId] = { ...(skuBySize[e.sizeId] ? { skuId: skuBySize[e.sizeId] } : {}), quantity: e.raw };
-      }
-      nextRows = [...prev, {
-        key: committedKey,
-        productId: draft.product.id,
-        productCode: draft.product.code,
-        productName: draft.product.name,
-        sizeGroupId: draft.product.sizeGroupId ?? draft.skus[0]?.sizeGroupId ?? 'other',
-        colorId: draft.colorId,
-        colorName: colorName || '未记录',
-        fitId: draft.fitId,
-        fitName: fitName || '未记录',
-        unitPrice: draft.unitPrice,
-        cells,
-        skuBySize,
-      }];
-    }
-    if (draft.defaultSupplier && !supplierRef.current) {
-      supplierRef.current = draft.defaultSupplier;
-      setSupplier(prev => prev ?? draft.defaultSupplier);
-    }
+  const selectProduct = async (prod: CurrentFormProduct) => {
+    setAnchor(null);
+    setProdQuery('');
+    setError('');
+    const rowKey = freshRowKey();
+    const newRow: MatrixRow = {
+      key: rowKey,
+      productId: prod.id,
+      productCode: prod.code,
+      productName: prod.name,
+      sizeGroupId: prod.sizeGroupId ?? 'other',
+      colorId: '',
+      colorName: '',
+      fitId: '',
+      fitName: '',
+      unitPrice: '',
+      cells: {},
+      skuBySize: {},
+      skus: [],
+      skuPhase: 'loading',
+      defaultSupplier: null,
+    };
+    const nextRows = [...rowsRef.current, newRow];
     rowsRef.current = nextRows;
     setRows(nextRows);
     markDirty();
-    if (keepProduct) return true;
-    setPendingProd(null);
-    pendingProdRef.current = null;
-    setProdQuery('');
-    setAnchor(null);
-    if (focusSizeId) {
-      requestAnimationFrame(() => {
-        if (!p.scope.active) return;
-        const rowInputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('[data-purchase-row][data-purchase-size]') ?? [])
-          .filter(input => input.dataset.purchaseRow === committedKey);
-        const preferred = rowInputs.find(input => input.dataset.purchaseSize === focusSizeId);
-        const target = preferred && preferred.value.trim() === ''
-          ? preferred
-          : rowInputs.find(input => input.value.trim() === '');
-        if (target) {
-          target.focus({ preventScroll: true });
-          target.select();
-        } else {
-          focusProduct();
-        }
-      });
-    }
-    return true;
+    await loadRowProductDetails(rowKey, prod);
   };
 
   const updateCell = (rowKey: string, sizeId: string, value: string) => {
-    setRows(prev => prev.map(r => r.key !== rowKey ? r : {
-      ...r, cells: { ...r.cells, [sizeId]: { ...(r.cells[sizeId] ?? {}), ...(r.skuBySize[sizeId] ? { skuId: r.skuBySize[sizeId] } : {}), quantity: value } },
-    }));
+    const q = normalizeCellQty(value, businessTypeRef.current);
+    const target = rowsRef.current.find(r => r.key === rowKey);
+    if (q !== null && q !== 0n && target?.defaultSupplier && !supplierRef.current) {
+      supplierRef.current = target.defaultSupplier;
+      setSupplier(prev => prev ?? target.defaultSupplier ?? null);
+    }
+    setRows(prev => {
+      const next = prev.map(r => r.key !== rowKey ? r : {
+        ...r, cells: { ...r.cells, [sizeId]: { ...(r.cells[sizeId] ?? {}), ...(r.skuBySize[sizeId] ? { skuId: r.skuBySize[sizeId] } : {}), quantity: value } },
+      });
+      rowsRef.current = next;
+      return next;
+    });
     markDirty();
   };
   const updatePrice = (rowKey: string, value: string) => {
@@ -745,28 +703,10 @@ export function PurchasesEditor(p: {
 
   const handleQtyKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (!['Enter', 'Tab'].includes(event.key)) return;
-    const isPendingCell = event.currentTarget.dataset.purchasePending === 'true';
-    if (isPendingCell) {
-      const parsed = normalizeCellQty(event.currentTarget.value, businessTypeRef.current);
-      if (parsed !== null && parsed !== 0n) {
-        event.preventDefault();
-        const pendingInputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('input[data-purchase-pending="true"]:not([disabled])') ?? []);
-        const nextPending = pendingInputs[pendingInputs.indexOf(event.currentTarget) + (event.shiftKey ? -1 : 1)];
-        commitPendingDraft(nextPending?.dataset.purchaseSize ?? event.currentTarget.dataset.purchaseSize);
-        return;
-      }
-      if (event.key === 'Tab') return;
-      event.preventDefault();
-      const pendingInputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('input[data-purchase-pending="true"]:not([disabled])') ?? []);
-      const nextPending = pendingInputs[pendingInputs.indexOf(event.currentTarget) + (event.shiftKey ? -1 : 1)];
-      (nextPending ?? prodInputRef.current)?.focus();
-      return;
-    }
-    if (event.key === 'Tab') return;
+    if (event.key !== 'Enter') return;
     event.preventDefault();
     const rowKey = event.currentTarget.dataset.purchaseRow;
-    const rowInputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('input[data-purchase-quantity]:not([data-purchase-pending]):not([disabled])') ?? [])
+    const rowInputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('input[data-purchase-quantity]:not([disabled])') ?? [])
       .filter(input => input.dataset.purchaseRow === rowKey);
     const idx = rowInputs.indexOf(event.currentTarget);
     const candidates = event.shiftKey ? rowInputs.slice(0, idx).reverse() : rowInputs.slice(idx + 1);
@@ -864,7 +804,8 @@ export function PurchasesEditor(p: {
             afterQty = nextVal.toString();
             const nextCells = { ...target.cells, [sku.sizeId]: { ...(target.cells[sku.sizeId] ?? {}), skuId: sku.id, quantity: nextVal === 0n ? '' : nextVal.toString() } };
             nextRows = [...prev];
-            nextRows[idx] = { ...target, skuBySize: { ...target.skuBySize, [sku.sizeId]: sku.id }, cells: nextCells };
+            const { skus: _skus, skuPhase: _skuPhase, ...lockedTarget } = target;
+            nextRows[idx] = { ...lockedTarget, skuBySize: { ...target.skuBySize, [sku.sizeId]: sku.id }, cells: nextCells };
           } else {
             scannedRowKey = freshRowKey();
             nextRows = [...prev, {
@@ -953,64 +894,51 @@ export function PurchasesEditor(p: {
       netAmount += amt;
       rowStats.set(r.key, { qty: rowQty, amount: amt, priceValid: rowQty !== 0n ? priceMinor !== null : (r.unitPrice.trim() === '' || priceMinor !== null) });
     }
-    let pendingQty = 0n, pendingAmt = 0n, pendingPriceValid = true;
-    if (pendingProd && pendingProd.colorId && pendingProd.fitId) {
-      const priceMinor = parsePriceToMinor(pendingProd.unitPrice);
-      for (const raw of Object.values(pendingProd.quantities)) {
-        const q = normalizeCellQty(raw, businessType);
-        if (q !== null && q !== 0n) {
-          pendingQty += q;
-          if (q > 0n) inQty += q; else retQty -= q;
-          products.add(pendingProd.product.id);
-        }
-      }
-      pendingAmt = priceMinor !== null ? pendingQty * priceMinor : 0n;
-      netAmount += pendingAmt;
-      pendingPriceValid = pendingQty !== 0n ? priceMinor !== null : (pendingProd.unitPrice.trim() === '' || priceMinor !== null);
-    }
-    return { styles: products.size, inQty, retQty, netQty: inQty - retQty, netAmount, rowStats, pendingQty, pendingAmt, pendingPriceValid };
-  }, [rows, pendingProd, businessType]);
+    return { styles: products.size, inQty, retQty, netQty: inQty - retQty, netAmount, rowStats };
+  }, [rows, businessType]);
 
   const collectLines = (): { lines?: PurchaseSaveLineInput[]; error?: string } => {
-    if (pendingProdRef.current) {
-      commitPendingDraft();
-      const leftover = pendingProdRef.current;
-      if (leftover) {
-        const nonEmptyRaws = Object.values(leftover.quantities).map(v => v.trim()).filter(Boolean);
-        if (nonEmptyRaws.length > 0) {
-          if (!leftover.colorId || !leftover.fitId) {
-            return { error: `「${leftover.product.code}」请先选择颜色和版型。` };
-          }
-          for (const raw of nonEmptyRaws) {
-            if (normalizeCellQty(raw, businessType) === null) {
-              return { error: `「${leftover.product.code}」数量必须为整数。` };
-            }
-          }
-        }
-      }
-    }
     if (!date) return { error: '请选择单据日期。' };
     if (!supplierRef.current) return { error: '请选择供应商。' };
     if (!warehouse) return { error: '请选择仓库。' };
-    const lines: PurchaseSaveLineInput[] = [];
+    const lines: PurchaseSaveLineInput[] = [], claimedLineIds = new Set<string>(), clearedLineIdByCoord = new Map<string, string>();
     for (const r of rowsRef.current) {
+      const pm = parsePriceToMinor(r.unitPrice); if (pm === null || !r.colorId || !r.fitId) continue;
+      const up = formatPurchaseDecimal(pm.toString());
+      for (const [sid, c] of Object.entries(r.cells)) if (c.lineId && (c.quantity.trim() === '' || c.quantity.trim() === '0')) {
+        const ck = JSON.stringify([r.productId, r.colorId, r.fitId, sid, up]); if (!clearedLineIdByCoord.has(ck)) clearedLineIdByCoord.set(ck, c.lineId);
+      }
+    }
+    for (const r of rowsRef.current) {
+      if (r.skuPhase === 'loading') return { error: `「${r.productCode}」规格正在读取，请稍候再保存。` };
+      if (r.skuPhase === 'error') return { error: `「${r.productCode}」规格读取失败，请先重试或删除该行。` };
       const activeCells: Array<{ sizeId: string; cell: MatrixCell; q: bigint }> = [];
       for (const [sizeId, cell] of Object.entries(r.cells)) {
         const raw = cell.quantity.trim();
         if (raw === '' || raw === '0') continue;
         const q = normalizeCellQty(raw, businessType);
-        if (q === null) return { error: `「${r.productCode} ${r.colorName}」数量必须为整数。` };
+        if (q === null) return { error: `「${r.productCode}${r.colorName ? ' ' + r.colorName : ''}」数量必须为整数。` };
         if (q === 0n) continue;
         activeCells.push({ sizeId, cell, q });
       }
-      if (!activeCells.length) continue;
+      if (!activeCells.length) {
+        if (r.skus !== undefined) return { error: `「${r.productCode}」尚未填写数量，请填写数量或删除该行。` };
+        continue;
+      }
+      if (!r.colorId || !r.fitId) {
+        return { error: `请先为「${r.productCode}」选择${!r.colorId && !r.fitId ? '颜色和版型' : !r.colorId ? '颜色' : '版型'}。` };
+      }
       const priceMinor = parsePriceToMinor(r.unitPrice);
       if (priceMinor === null) return { error: `「${r.productCode} ${r.colorName}」进货单价格式不正确（需为非负数，最多两位小数）。` };
       const unitPrice = formatPurchaseDecimal(priceMinor.toString());
       for (const { sizeId, cell, q } of activeCells) {
         const skuId = cell.skuId ?? r.skuBySize[sizeId];
+        const ck = JSON.stringify([r.productId, r.colorId, r.fitId, sizeId, unitPrice]);
+        const reusedLineId = !cell.lineId ? clearedLineIdByCoord.get(ck) : undefined;
+        const resolvedLineId = cell.lineId ?? (reusedLineId && !claimedLineIds.has(reusedLineId) ? reusedLineId : undefined);
+        if (resolvedLineId) claimedLineIds.add(resolvedLineId);
         lines.push({
-          ...(cell.lineId ? { lineId: cell.lineId } : {}),
+          ...(resolvedLineId ? { lineId: resolvedLineId } : {}),
           ...(skuId ? { skuId } : { spec: { productId: r.productId, colorId: r.colorId, fitId: r.fitId, sizeId } }),
           quantity: q.toString(),
           unitPrice,
@@ -1336,22 +1264,14 @@ export function PurchasesEditor(p: {
     ));
   }, [rows, sizeGroups, sizeNames]);
 
-  const initialDisplay = !pendingProd && !rows.length;
-  const pendingGroupId = pendingProd ? (pendingProd.product.sizeGroupId ?? pendingProd.skus[0]?.sizeGroupId ?? 'other') : undefined;
-  const pendingGroup = pendingGroupId ? sizeGroups.get(pendingGroupId) : undefined;
-  const dockGroupId = pendingGroupId ?? (!pendingProd ? sections.at(-1)?.id : undefined);
+  const initialDisplay = !rows.length;
+  const dockGroupId = sections.at(-1)?.id;
   const dockSizes: readonly SizeCol[] = useMemo(() => {
-    if (pendingProd) {
-      if (pendingGroup?.sizes.length) return pendingGroup.sizes.map(s => ({ id: s.id, name: s.name }));
-      const uniq = new Map<string, string>();
-      for (const s of pendingProd.skus) if (!uniq.has(s.sizeId)) uniq.set(s.sizeId, s.sizeName);
-      if (uniq.size > 0) return [...uniq.entries()].map(([id, name]) => ({ id, name }));
-    }
-    if (!pendingProd && sections.length > 0) {
+    if (sections.length > 0) {
       return sections.at(-1)!.sizes.map(s => ({ id: s.id, name: s.name }));
     }
     return SOURCE_EMPTY_SIZES.map(name => ({ id: null, name }));
-  }, [pendingProd, pendingGroup, sections]);
+  }, [sections]);
 
   const columns = Math.max(
     initialDisplay ? SOURCE_EMPTY_SIZES.length : 0,
@@ -1364,7 +1284,7 @@ export function PurchasesEditor(p: {
 
   const handleBack = () => {
     if (actionLocked) return;
-    if (dirty || pendingProd) setConfirmLeave(true);
+    if (dirty) setConfirmLeave(true);
     else p.back();
   };
 
@@ -1411,36 +1331,42 @@ export function PurchasesEditor(p: {
     );
   };
 
-  const renderSpecPicker = (kind: 'color' | 'fit') => {
-    const skus = pendingProd?.skus ?? [];
-    const filtered = !pendingProd
-      ? []
-      : kind === 'color'
-        ? skus
-        : (pendingProd.colorId ? skus.filter(s => s.colorId === pendingProd.colorId) : skus);
+  const renderRowSpecPicker = (row: MatrixRow, kind: 'color' | 'fit') => {
+    const skus = row.skus ?? [];
+    const anchorKey = `row:${row.key}:${kind}`;
+    const filtered = kind === 'color' ? skus : (row.colorId ? skus.filter(s => s.colorId === row.colorId) : skus);
     const values = [...new Map<string, { id: string; name: string }>(
       filtered.map(s => kind === 'color' ? [s.colorId, { id: s.colorId, name: s.colorName }] : [s.fitId, { id: s.fitId, name: s.fitName }]),
     ).values()];
-    const selectedId = pendingProd ? (kind === 'color' ? pendingProd.colorId : pendingProd.fitId) : '';
-    const selectedName = selectedId ? (values.find(v => v.id === selectedId)?.name ?? skus.find(s => (kind === 'color' ? s.colorId : s.fitId) === selectedId)?.[kind === 'color' ? 'colorName' : 'fitName'] ?? null) : null;
-
-    const flushPendingBeforeSpecChange = (): boolean => {
-      const cur = pendingProdRef.current;
-      if (!cur) return true;
-      const nonEmpty = Object.values(cur.quantities).map(v => v.trim()).filter(Boolean);
-      if (!nonEmpty.length) return true;
-      if (nonEmpty.some(raw => normalizeCellQty(raw, businessTypeRef.current) === null)) {
-        setError(`「${cur.product.code}」待录入行数量必须为整数，请先修正或点击删除后再切换规格。`);
-        return false;
-      }
-      if (cur.colorId && cur.fitId) commitPendingDraft(undefined, true);
-      return true;
+    const selectedId = kind === 'color' ? row.colorId : row.fitId;
+    const selectedName = selectedId ? (kind === 'color' ? row.colorName : row.fitName) : null;
+    const updateRowSpec = (nextColorId: string, nextColorName: string, nextFitId: string, nextFitName: string) => {
+      setRows(prev => {
+        const next = prev.map(r => {
+          if (r.key !== row.key) return r;
+          const skuBySize: Record<string, string> = {};
+          if (nextColorId && nextFitId) {
+            for (const s of r.skus ?? []) {
+              if (s.colorId === nextColorId && s.fitId === nextFitId) skuBySize[s.sizeId] = s.id;
+            }
+          }
+          const updatedCells: Record<string, MatrixCell> = {};
+          for (const [sid, cell] of Object.entries(r.cells)) {
+            updatedCells[sid] = skuBySize[sid]
+              ? { ...cell, skuId: skuBySize[sid] }
+              : { quantity: cell.quantity, ...(cell.lineId ? { lineId: cell.lineId } : {}) };
+          }
+          return { ...r, colorId: nextColorId, colorName: nextColorName, fitId: nextFitId, fitName: nextFitName, skuBySize, cells: updatedCells };
+        });
+        rowsRef.current = next;
+        return next;
+      });
+      markDirty();
     };
-
     return (
       <ProposalTrigger
         spec
-        visible={anchor === kind}
+        visible={anchor === anchorKey}
         close={closePicker}
         popup={() => (
           <div
@@ -1472,44 +1398,26 @@ export function PurchasesEditor(p: {
                   aria-selected={selectedId === value.id}
                   key={value.id}
                   onClick={() => {
-                    if (!pendingProd) return;
                     if (kind === 'color') {
                       const nextColorId = value.id;
-                      if (nextColorId === pendingProd.colorId) {
-                        if (pendingProd.fitId) {
-                          setAnchor(null);
-                          requestAnimationFrame(() => rootRef.current?.querySelector<HTMLInputElement>('[data-purchase-pending="true"]')?.focus({ preventScroll: true }));
-                        } else {
-                          setAnchor('fit');
-                        }
-                        return;
-                      }
-                      if (!flushPendingBeforeSpecChange()) { setAnchor(null); return; }
-                      const currentFitStillValid = pendingProd.fitId && pendingProd.skus.some(s => s.colorId === nextColorId && s.fitId === pendingProd.fitId);
-                      const nextFitId = currentFitStillValid ? pendingProd.fitId : autoFitForColor(pendingProd.skus, nextColorId);
-                      const nextPending = { ...pendingProd, colorId: nextColorId, fitId: nextFitId, quantities: {} };
-                      pendingProdRef.current = nextPending;
-                      setPendingProd(nextPending);
-                      markDirty();
-                      if (nextFitId) {
-                        setAnchor(null);
-                        requestAnimationFrame(() => rootRef.current?.querySelector<HTMLInputElement>('[data-purchase-pending="true"]')?.focus({ preventScroll: true }));
-                      } else {
-                        setAnchor('fit');
-                      }
-                    } else {
-                      if (value.id === pendingProd.fitId) {
-                        setAnchor(null);
-                        requestAnimationFrame(() => rootRef.current?.querySelector<HTMLInputElement>('[data-purchase-pending="true"]')?.focus({ preventScroll: true }));
-                        return;
-                      }
-                      if (!flushPendingBeforeSpecChange()) { setAnchor(null); return; }
-                      const nextPending = { ...pendingProd, fitId: value.id, quantities: {} };
-                      pendingProdRef.current = nextPending;
-                      setPendingProd(nextPending);
-                      markDirty();
+                      const currentFitStillValid = row.fitId && skus.some(s => s.colorId === nextColorId && s.fitId === row.fitId);
+                      const nextFitId = currentFitStillValid ? row.fitId : autoFitForColor(skus, nextColorId);
+                      const nextFitName = nextFitId ? (skus.find(s => s.fitId === nextFitId)?.fitName ?? '') : '';
+                      updateRowSpec(nextColorId, value.name, nextFitId, nextFitName);
                       setAnchor(null);
-                      requestAnimationFrame(() => rootRef.current?.querySelector<HTMLInputElement>('[data-purchase-pending="true"]')?.focus({ preventScroll: true }));
+                      requestAnimationFrame(() => {
+                        if (nextFitId) {
+                          focusPurchaseRowControl(row.key, 'input[data-purchase-row]');
+                        } else {
+                          focusPurchaseRowControl(row.key, '[data-purchase-spec-row][data-transfer-spec="fit"]');
+                        }
+                      });
+                    } else {
+                      updateRowSpec(row.colorId, row.colorName, value.id, value.name);
+                      setAnchor(null);
+                      requestAnimationFrame(() => {
+                        focusPurchaseRowControl(row.key, 'input[data-purchase-row]');
+                      });
                     }
                   }}
                 >
@@ -1523,24 +1431,24 @@ export function PurchasesEditor(p: {
       >
         <button
           type="button"
-          id={'mx-transfer-' + kind}
           aria-label={'选择' + (kind === 'color' ? '颜色' : '版型')}
           title={selectedName ?? (kind === 'color' ? '颜色' : '版型')}
           className={'mx-spec-picker' + (selectedName ? ' has-value' : '')}
+          data-purchase-spec-row={row.key}
           data-transfer-spec={kind}
           aria-haspopup="listbox"
-          aria-expanded={anchor === kind}
-          disabled={busy || pendingSkuLoading || !pendingProd}
+          aria-expanded={anchor === anchorKey}
+          disabled={busy || row.skuPhase !== 'ready'}
           onClick={() => {
-            const visible = anchor === kind;
+            const visible = anchor === anchorKey;
             closePicker();
-            if (!visible) setAnchor(kind);
+            if (!visible) setAnchor(anchorKey);
           }}
           onKeyDown={event => {
             if (['Enter', ' ', 'ArrowDown'].includes(event.key)) {
               event.preventDefault();
               closePicker();
-              setAnchor(kind);
+              setAnchor(anchorKey);
             }
           }}
         >
@@ -1632,7 +1540,7 @@ export function PurchasesEditor(p: {
             </div>
           )}
         >
-          <div className={'mx-entry-identity' + (pendingProd ? ' has-product' : '')}>
+          <div className="mx-entry-identity">
             <input
               ref={prodInputRef}
               id="mx-transfer-search"
@@ -1647,11 +1555,7 @@ export function PurchasesEditor(p: {
               value={prodQuery}
               onChange={event => {
                 const nextVal = event.target.value;
-                if (!guardPendingBeforeSwitch()) return;
                 dismissedQueryRef.current = null;
-                selectSeqRef.current++;
-                pendingProdRef.current = null;
-                setPendingProd(null);
                 setProdQuery(nextVal);
                 openProductPicker(nextVal);
               }}
@@ -1674,128 +1578,31 @@ export function PurchasesEditor(p: {
                 }
               }}
               onFocus={() => {
-                if (!pendingProd && dismissedQueryRef.current !== prodQuery) openProductPicker();
+                if (dismissedQueryRef.current !== prodQuery) openProductPicker();
               }}
             />
-            {pendingProd && <span className="mx-inline-name" title={pendingProd.product.name}>{pendingProd.product.name}</span>}
           </div>
         </ProposalTrigger>
       </td>
-      <td className="tc-color mx-color">{renderSpecPicker('color')}</td>
-      <td className="mx-fit-col">{renderSpecPicker('fit')}</td>
-      {paddedDockSizes.map((size, i) => {
-        if (!size) return <td key={'gap-' + i} className="mx-size-gap" aria-hidden />;
-        if (!size.id || !pendingProd || !pendingProd.colorId || !pendingProd.fitId) {
-          return <td key={size.id ?? 'empty-' + i} />;
-        }
-        const matches = pendingProd.skus.filter(s => s.colorId === pendingProd.colorId && s.fitId === pendingProd.fitId && s.sizeId === size.id);
-        if (matches.length > 1 || (matches.length === 0 && !pendingGroup)) return <td key={size.id} />;
-        const raw = pendingProd.quantities[size.id] ?? '';
-        const parsed = normalizeCellQty(raw, businessType);
-        const isNeg = parsed !== null && parsed < 0n;
-        return (
-          <td key={size.id}>
-            <input
-              className={'tc-qty purchase-qty-input' + (isNeg ? ' is-neg' : '') + (parsed === null ? ' invalid' : '')}
-              inputMode="text"
-              data-purchase-quantity
-              data-purchase-pending="true"
-              data-purchase-size={size.id}
-              aria-label={`${pendingProd.product.code} ${size.name} 数量`}
-              disabled={busy}
-              value={raw}
-              onKeyDown={handleQtyKeyDown}
-              onChange={event => {
-                const val = event.target.value;
-                setPendingProd(prev => {
-                  if (!prev) return prev;
-                  const next = { ...prev, quantities: { ...prev.quantities, [size.id!]: val } };
-                  pendingProdRef.current = next;
-                  return next;
-                });
-                markDirty();
-              }}
-              onBlur={event => {
-                if (deletingRowRef.current) return;
-                const next = event.relatedTarget as HTMLElement | null;
-                if (next?.closest('.mx-draft-row') && next.id !== 'mx-transfer-search') return;
-                if (next?.closest('[data-t="delete-color"], dialog, .erp-confirm')) return;
-                const q = normalizeCellQty(event.currentTarget.value, businessTypeRef.current);
-                if (q !== null && q !== 0n) commitPendingDraft();
-              }}
-            />
-          </td>
-        );
-      })}
-      <td className={'tc-subtotal' + (summary.pendingQty < 0n ? ' purchase-neg' : '')}>
-        {summary.pendingQty === 0n ? '' : summary.pendingQty.toString()}
+      <td className="tc-color mx-color">
+        <button type="button" id="mx-transfer-color" className="mx-spec-picker" disabled aria-label="选择颜色">
+          <span>颜色</span>
+          <svg viewBox="0 0 12 12" aria-hidden><path d="m2 4 4 4 4-4" /></svg>
+        </button>
       </td>
-      <td className="purchase-col-price">
-        {pendingProd && pendingProd.colorId && pendingProd.fitId && (
-          <input
-            className={'tc-qty purchase-price-input' + (summary.pendingPriceValid ? '' : ' invalid')}
-            data-purchase-pending-price="true"
-            aria-label={`${pendingProd.product.code} 进货单价`}
-            disabled={busy}
-            value={pendingProd.unitPrice}
-            onChange={event => {
-              const val = event.target.value;
-              setPendingProd(prev => {
-                if (!prev) return prev;
-                const next = { ...prev, unitPrice: val };
-                pendingProdRef.current = next;
-                return next;
-              });
-              markDirty();
-            }}
-            onBlur={event => {
-              if (deletingRowRef.current) return;
-              const next = event.relatedTarget as HTMLElement | null;
-              if (next?.closest('.mx-draft-row') && next.id !== 'mx-transfer-search') return;
-              if (next?.closest('[data-t="delete-color"], dialog, .erp-confirm')) return;
-              commitPendingDraft();
-            }}
-          />
-        )}
+      <td className="mx-fit-col">
+        <button type="button" id="mx-transfer-fit" className="mx-spec-picker" disabled aria-label="选择版型">
+          <span>版型</span>
+          <svg viewBox="0 0 12 12" aria-hidden><path d="m2 4 4 4 4-4" /></svg>
+        </button>
       </td>
-      <td className={'purchase-col-amount' + (summary.pendingAmt < 0n ? ' purchase-neg' : '')}>
-        {summary.pendingQty === 0n ? '' : formatExactMoney(summary.pendingAmt.toString())}
-      </td>
-      <td className="ui-action-cell">
-        {pendingProd && (
-          <div className="mx-actions">
-            {p.viewProduct && (
-              <button
-                type="button"
-                className="btn"
-                data-t="detail"
-                data-document-product
-                disabled={busy}
-                onClick={() => p.viewProduct?.({ id: pendingProd.product.id, label: `${pendingProd.product.code} ${pendingProd.product.name}` })}
-              >
-                查看
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn"
-              disabled={busy}
-              data-mx="draft-clear"
-              onMouseDown={event => event.preventDefault()}
-              onClick={() => {
-                selectSeqRef.current++;
-                pendingProdRef.current = null;
-                setPendingProd(null);
-                setProdQuery('');
-                closePicker();
-                focusProduct();
-              }}
-            >
-              删除
-            </button>
-          </div>
-        )}
-      </td>
+      {paddedDockSizes.map((size, i) => (
+        !size ? <td key={'gap-' + i} className="mx-size-gap" aria-hidden /> : <td key={size.id ?? 'empty-' + i} />
+      ))}
+      <td className="tc-subtotal" />
+      <td className="purchase-col-price" />
+      <td className="purchase-col-amount" />
+      <td className="ui-action-cell" />
     </tr>
   );
 
@@ -2072,8 +1879,6 @@ export function PurchasesEditor(p: {
         )}
       </div>
 
-      {pendingSkuLoading && <p role="status">正在读取实际规格…</p>}
-
       <div className="tc-layout mx-transfer-layout">
         <div className="tc-main">
           <div className="tc-section-head">
@@ -2095,9 +1900,39 @@ export function PurchasesEditor(p: {
                           <strong title={row.productCode}>{row.productCode}</strong>
                           <span title={row.productName}>{row.productName}</span>
                         </span>
+                        {row.skuPhase === 'loading' && <small className="mx-original-hint">正在读取规格…</small>}
+                        {row.skuPhase === 'error' && (
+                          <small className="mx-replace-warning">
+                            规格读取失败{' '}
+                            <button
+                              type="button"
+                              className="btn"
+                              disabled={busy}
+                              onClick={() => {
+                                setRows(prev => {
+                                  const next = prev.map(r => r.key === row.key ? { ...r, skuPhase: 'loading' as const } : r);
+                                  rowsRef.current = next;
+                                  return next;
+                                });
+                                void loadRowProductDetails(row.key, {
+                                  id: row.productId,
+                                  code: row.productCode,
+                                  name: row.productName,
+                                  ...(row.sizeGroupId !== 'other' ? { sizeGroupId: row.sizeGroupId } : {}),
+                                });
+                              }}
+                            >
+                              重试
+                            </button>
+                          </small>
+                        )}
                       </td>
-                      <td className="tc-color mx-color" title={row.colorName}>{row.colorName}</td>
-                      <td className="mx-fit-col" title={row.fitName}>{row.fitName}</td>
+                      <td className="tc-color mx-color" title={row.colorName || '颜色'}>
+                        {row.skus !== undefined ? renderRowSpecPicker(row, 'color') : row.colorName}
+                      </td>
+                      <td className="mx-fit-col" title={row.fitName || '版型'}>
+                        {row.skus !== undefined ? renderRowSpecPicker(row, 'fit') : row.fitName}
+                      </td>
                       {paddedSizes.map((s, idx) => {
                         if (!s || !s.id) return <td key={'gap-' + idx} className="mx-size-gap" aria-hidden />;
                         const canEditCell = (s.retainedOnly || row.productId.startsWith('snapshot:'))
@@ -2158,7 +1993,17 @@ export function PurchasesEditor(p: {
                             disabled={busy}
                             onMouseDown={event => event.preventDefault()}
                             onClick={() => {
-                              const target = { key: row.key, label: `${row.productCode} / ${row.productName} / ${row.colorName} / ${row.fitName}` };
+                              const hasAnyQty = Object.values(row.cells).some(c => c.quantity.trim() !== '' && c.quantity.trim() !== '0');
+                              if (row.skus !== undefined && !hasAnyQty) {
+                                setRows(prev => {
+                                  const next = prev.filter(r => r.key !== row.key);
+                                  rowsRef.current = next;
+                                  return next;
+                                });
+                                markDirty();
+                                return;
+                              }
+                              const target = { key: row.key, label: `${row.productCode} / ${row.productName} / ${row.colorName || '未选颜色'} / ${row.fitName || '未选版型'}` };
                               deletingRowRef.current = target;
                               setDeletingRow(target);
                             }}

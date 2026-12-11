@@ -224,8 +224,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]), [hallId, setHallId] = useState(savedPending?.hallId ?? p.initialPrefill?.hallId ?? p.defaultHallId ?? '');
   const [authorName, setAuthorName] = useState(savedPending?.authorName ?? p.initialPrefill?.authorName ?? p.defaultAuthorName), [note, setNote] = useState(savedPending?.note ?? p.initialPrefill?.note ?? '');
   const [search, setSearch] = useState(''), [loadedQuery, setLoadedQuery] = useState(''), [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]), [searchLoading, setSearchLoading] = useState(false), [previewId, setPreviewId] = useState<string | null>(null);
-  const [anchor, setAnchor] = useState<'PRODUCT' | 'color' | 'fit' | null>(null);
-  const [pendingProd, setPendingProd] = useState<ReplenishmentProductStockDto | null>(null), [pendingColor, setPendingColor] = useState(''), [pendingFit, setPendingFit] = useState<string | null | undefined>(undefined), [pendingQty, setPendingQty] = useState<Record<string, number>>({});
+  const [anchor, setAnchor] = useState<'PRODUCT' | null>(null);
   const [editSpec, setEditSpec] = useState<{ rowKey: string; kind: 'color' | 'fit' } | null>(null), [prefillLoading, setPrefillLoading] = useState(() => Boolean(p.initialPrefill?.lines.length)), [specSwitching, setSpecSwitching] = useState(false), [cacheTick, setCacheTick] = useState(0);
   const [rows, setRows] = useState<EditorRow[]>(() => savedPending?.rows ?? []), [qtyBySku, setQtyBySku] = useState<Record<string, number>>(() => savedPending?.qtyBySku ?? {}), [submitting, setSubmitting] = useState(false), [pendingSubmit, setPendingSubmit] = useState(() => Boolean(savedPending));
   const timer = useRef<number | undefined>(undefined), searchSeq = useRef(0), submitKey = useRef(savedPending?.key ?? `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
@@ -234,7 +233,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
   rowsRef.current = rows; qtyBySkuRef.current = qtyBySku; submitLockedRef.current = submitting || pendingSubmit;
 
   useEffect(() => { p.onWritingChange?.(submitting || pendingSubmit); }, [submitting, pendingSubmit]);
-  useEffect(() => { if (!pendingSubmit) submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, qtyBySku, pendingQty, pendingSubmit]);
+  useEffect(() => { if (!pendingSubmit) submitKey.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, qtyBySku, pendingSubmit]);
   useEffect(() => { void p.client.listStores(p.scope.signal).then(r => { if (!p.scope.signal.aborted) { setStores(r.stores); if (!hallId && r.stores[0]) setHallId(r.stores[0].hallId); } }, () => {}); }, [p.scope]);
   useEffect(() => {
     if (!p.initialPrefill?.lines.length) { setPrefillLoading(false); return; }
@@ -299,37 +298,37 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       }, () => { if (!p.scope.signal.aborted && seq === searchSeq.current) setSearchLoading(false); });
     }, 160);
   };
-  const activePendingCol: ReplenishmentProductStockColorDto | null = pendingProd && pendingColor && pendingFit !== undefined ? (pendingProd.colors.find(c => c.colorName === pendingColor && c.fitName === pendingFit) ?? null) : null;
-  const flushPendingToRows = (): boolean => {
-    if (!pendingProd || !activePendingCol || !Object.values(pendingQty).some(q => q > 0)) return true;
-    const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
-    if (merged.overflow) { p.notify('同规格补货总数不能超过 9999 件，请调整数量后再试'); return false; }
-    if (merged.staleSpec) { p.notify('同货号已有行的规格与最新商品资料不一致，请先删行后重新选择'); return false; }
-    setRows(merged.rows); setQtyBySku(merged.qtyBySku); setPendingQty({}); return true;
-  };
   const onSearchChange = (v: string) => {
     if (formLocked) return;
-    if (pendingProd) { if (!flushPendingToRows()) return; setPendingProd(null); setPendingColor(''); setPendingFit(undefined); }
     setSearch(v); setEditSpec(null);
     if (v.trim()) { setAnchor('PRODUCT'); runSearch(v); } else { setAnchor(null); setSuggestions([]); setLoadedQuery(''); setSearchLoading(false); }
   };
   const chooseProduct = (pr: ReplenishmentProductStockDto) => {
     if (formLocked) return;
-    if (pendingProd && !flushPendingToRows()) return;
     productCacheRef.current.set(pr.productId, pr);
-    const firstColorName = pr.colors[0]?.colorName ?? '', firstColorFits = pr.colors.filter(c => c.colorName === firstColorName);
-    setPendingProd(pr); setPendingColor(firstColorName); setPendingFit(firstColorFits.length === 1 ? firstColorFits[0]!.fitName : undefined); setPendingQty({}); setSearch(pr.productCode); setAnchor(null);
-    requestAnimationFrame(() => { (firstColorFits.length === 1 ? (rootRef.current?.querySelector<HTMLElement>('[data-replenish-pending="true"]') ?? rootRef.current?.querySelector<HTMLElement>('[data-replenish-spec="color"]')) : rootRef.current?.querySelector<HTMLElement>('[data-replenish-spec="fit"]'))?.focus({ preventScroll: true }); });
-  };
-  const clearPending = () => { setPendingProd(null); setPendingColor(''); setPendingFit(undefined); setPendingQty({}); setSearch(''); setAnchor(null); };
-  const commitPending = (nextFocusSkuId?: string, restoreFocus = true) => {
-    if (!pendingProd || !activePendingCol || !Object.values(pendingQty).some(q => q > 0)) return false;
-    const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
-    if (merged.overflow) { p.notify('同规格补货总数不能超过 9999 件，请调整数量后再试'); return false; }
-    if (merged.staleSpec) { p.notify('同货号已有行的规格与最新商品资料不一致，请先删行后重新选择'); return false; }
-    setRows(merged.rows); setQtyBySku(merged.qtyBySku); clearPending();
-    if (restoreFocus) requestAnimationFrame(() => { if (nextFocusSkuId) { const el = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('[data-replenish-row][data-replenish-sku]') ?? []).find(i => i.dataset.replenishSku === nextFocusSkuId); if (el) { el.focus({ preventScroll: true }); el.select(); return; } } focusProduct(); });
-    return true;
+    if (!pr.colors.length) { p.notify('该商品暂无可用规格，请先维护商品规格'); return; }
+    const existingKeys = new Set(rowsRef.current.filter(r => r.productId === pr.productId).map(r => `${r.colorName}|${r.fitName ?? ''}`));
+    const unused = pr.colors.filter(c => !existingKeys.has(`${c.colorName}|${c.fitName ?? ''}`));
+    if (!unused.length) {
+      setSearch(''); setAnchor(null);
+      p.notify(`「${pr.productCode}」的全部规格已在明细中，请直接修改对应行数量`);
+      return;
+    }
+    const targetColorName = unused[0]!.colorName, colorFits = unused.filter(c => c.colorName === targetColorName);
+    const defaultCol = colorFits.find(c => c.fitName === '标准' || c.fitName === '均码' || c.fitName === '常规') ?? colorFits[0]!;
+    const merged = mergeColorRow(rowsRef.current, qtyBySkuRef.current, pr, defaultCol, {});
+    if (merged.staleSpec) { p.notify('同货号已有行的规格与最新商品资料不一致，请先删行后重新选择'); return; }
+    setRows(merged.rows); setQtyBySku(merged.qtyBySku);
+    setSearch(''); setAnchor(null);
+    const targetRow = merged.rows.find(r => r.productId === pr.productId && r.colorName === defaultCol.colorName && r.fitName === defaultCol.fitName);
+    const targetKey = targetRow ? rowIdentity(targetRow) : null;
+    requestAnimationFrame(() => {
+      if (targetKey) {
+        const el = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('input[data-replenish-row]') ?? []).find(i => i.dataset.replenishRow === targetKey);
+        if (el) { el.focus({ preventScroll: true }); return; }
+      }
+      focusProduct();
+    });
   };
 
   const rowIdentity = (r: EditorRow) => `${r.productId}|${r.colorName}|${r.fitName ?? ''}|${r.sizes[0]?.skuId ?? ''}`;
@@ -357,7 +356,11 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
       let targetCol: ReplenishmentProductStockColorDto | undefined;
       if (kind === 'color') {
         targetCol = pr.colors.find(c => c.colorName === nextVal && c.fitName === r.fitName);
-        if (!targetCol) { const sameColor = pr.colors.filter(c => c.colorName === nextVal); if (sameColor.length === 1) targetCol = sameColor[0]; else if (sameColor.length > 1) { p.notify(`颜色「${String(nextVal)}」不含原版型且有多个版型，请先删行后重新选择目标颜色与版型`); return; } }
+        if (!targetCol) {
+          const sameColor = pr.colors.filter(c => c.colorName === nextVal), rowHasQty = r.sizes.some(s => (curQty[s.skuId] ?? 0) > 0);
+          if (sameColor.length === 1 || !rowHasQty) targetCol = sameColor.find(c => c.fitName === '标准' || c.fitName === '均码' || c.fitName === '常规') ?? sameColor[0];
+          else if (sameColor.length > 1) { p.notify(`颜色「${String(nextVal)}」不含原版型且有多个版型，请先清空数量或删行后重新选择`); return; }
+        }
       } else targetCol = pr.colors.find(c => c.colorName === r.colorName && c.fitName === nextVal);
       if (!targetCol || (targetCol.colorName === r.colorName && targetCol.fitName === r.fitName)) return;
       const liveSkuInfo = new Map<string, { sizeName: string; colorName: string; fitName: string | null }>(); for (const c of pr.colors) for (const ls of c.sizes) liveSkuInfo.set(ls.skuId, { sizeName: ls.sizeName, colorName: c.colorName, fitName: c.fitName });
@@ -382,40 +385,31 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     }, () => { if (!p.scope.signal.aborted) p.notify('刷新商品最新规格失败，请重试'); }).finally(() => { specSwitchingRef.current = false; if (!p.scope.signal.aborted) setSpecSwitching(false); });
   };
 
-  const handleQtyKey = (event: KeyboardEvent<HTMLInputElement>, isPendingCell: boolean) => {
+  const handleQtyKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229 || !['Enter', 'Tab'].includes(event.key)) return;
     event.preventDefault();
-    const inputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>(isPendingCell ? 'input[data-replenish-pending="true"]:not([disabled])' : 'input[data-replenish-qty="true"]:not([data-replenish-pending]):not([disabled])') ?? []);
+    const inputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('input[data-replenish-qty="true"]:not([disabled])') ?? []);
     const next = inputs[inputs.indexOf(event.currentTarget) + (event.shiftKey ? -1 : 1)];
-    if (isPendingCell && (event.key === 'Enter' || !next) && Object.values(pendingQty).some(q => q > 0)) { commitPending(); return; }
     (next ?? productInputRef.current)?.focus(); next?.select();
   };
 
-  const sections = groupEditorRows(rows), pendingBucket = activePendingCol ? sizeBucketKey(activePendingCol.sizes) : null, lastSec = sections.at(-1);
-  const dockInLast = !pendingProd || (lastSec !== undefined && pendingBucket === lastSec.key);
-  const pendingSizeNames = activePendingCol ? [...new Set(activePendingCol.sizes.map(s => s.sizeName))].sort((a, z) => sizeRank(a) - sizeRank(z) || a.localeCompare(z)) : DEFAULT_EMPTY_SIZES;
-  const dockSizes = !rows.length && !pendingProd ? DEFAULT_EMPTY_SIZES : (dockInLast && lastSec ? [...new Set([...lastSec.sizeNames, ...(activePendingCol ? activePendingCol.sizes.map(s => s.sizeName) : [])])].sort((a, z) => sizeRank(a) - sizeRank(z) || a.localeCompare(z)) : pendingSizeNames);
-  const visibleSkus = new Set([...rows.flatMap(r => r.sizes.map(s => s.skuId)), ...(activePendingCol ? activePendingCol.sizes.map(s => s.skuId) : [])]);
-  const storeName = stores.find(s => s.hallId === hallId)?.hallName ?? '', pendingTotal = activePendingCol ? activePendingCol.sizes.reduce((a, s) => a + (pendingQty[s.skuId] ?? 0), 0) : 0;
-  const totalQty = Object.entries(qtyBySku).reduce((a, [id, q]) => a + (visibleSkus.has(id) ? q : 0), 0) + pendingTotal;
-  const styleIds = new Set(rows.filter(r => r.sizes.some(s => (qtyBySku[s.skuId] ?? 0) > 0)).map(r => r.productId)); if (pendingProd && pendingTotal > 0) styleIds.add(pendingProd.productId);
+  const sections = groupEditorRows(rows), lastSec = sections.at(-1);
+  const dockInLast = lastSec !== undefined;
+  const dockSizes = !rows.length ? DEFAULT_EMPTY_SIZES : (lastSec ? lastSec.sizeNames : DEFAULT_EMPTY_SIZES);
+  const visibleSkus = new Set(rows.flatMap(r => r.sizes.map(s => s.skuId)));
+  const storeName = stores.find(s => s.hallId === hallId)?.hallName ?? '';
+  const totalQty = Object.entries(qtyBySku).reduce((a, [id, q]) => a + (visibleSkus.has(id) ? q : 0), 0);
+  const styleIds = new Set(rows.filter(r => r.sizes.some(s => (qtyBySku[s.skuId] ?? 0) > 0)).map(r => r.productId));
   const styleCount = styleIds.size;
 
   const submit = async () => {
     if (submitting || specSwitchingRef.current || prefillLoading) return;
-    let finalRows = rows, finalQty = qtyBySku, hasDraftMerge = false;
-    if (pendingProd && activePendingCol && Object.values(pendingQty).some(q => q > 0)) {
-      const merged = mergeColorRow(rows, qtyBySku, pendingProd, activePendingCol, pendingQty);
-      if (merged.overflow) { p.notify('同规格补货总数不能超过 9999 件，请调整数量后再提交'); return; }
-      if (merged.staleSpec) { p.notify('同货号已有行的规格与最新商品资料不一致，请先删行后重新选择'); return; }
-      finalRows = merged.rows; finalQty = merged.qtyBySku; hasDraftMerge = true;
-    }
+    const finalRows = rows, finalQty = qtyBySku;
     const specBySku = new Map<string, { expectedProductId: string; expectedColorName: string; expectedFitName: string | null; expectedSizeName: string }>();
     for (const r of finalRows) for (const s of r.sizes) if (!specBySku.has(s.skuId)) specBySku.set(s.skuId, { expectedProductId: r.productId, expectedColorName: r.colorName, expectedFitName: r.fitName, expectedSizeName: s.sizeName });
     const items = Object.entries(finalQty).filter(([id, q]) => specBySku.has(id) && q > 0).map(([skuId, quantity]) => ({ skuId, quantity, ...specBySku.get(skuId)! }));
     if (!hallId) { p.notify('请选择申请营业厅'); return; }
     if (!items.length && !note.trim()) { p.notify('请至少填写一件补货商品，或在备注栏写明需求'); return; }
-    if (hasDraftMerge) { setRows(finalRows); setQtyBySku(finalQty); clearPending(); }
     setSubmitting(true); setPendingSubmit(true); p.onWritingChange?.(true);
     const reqKey = submitKey.current; saveErpPendingCreate(p.accountId, { key: reqKey, hallId, authorName, note, rows: finalRows, qtyBySku: finalQty });
     let stillPending = true;
@@ -433,33 +427,6 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
 
   const activePreview = suggestions.find(s => s.productId === previewId) ?? suggestions[0] ?? null;
   const anchorWidth = productInputRef.current?.getBoundingClientRect().width ?? 280, finderWidth = Math.min(Math.max(anchorWidth + 390, 660), (typeof window !== 'undefined' ? window.innerWidth : 1280) - 16);
-  const pendingColorOptions = pendingProd ? [...new Set(pendingProd.colors.map(c => c.colorName))] : [], pendingFitOptions = pendingProd ? [...new Set(pendingProd.colors.filter(c => c.colorName === pendingColor).map(c => c.fitName))] : [];
-
-  const renderSpecPicker = (kind: 'color' | 'fit') => {
-    const opts = kind === 'color' ? pendingColorOptions : pendingFitOptions, currentVal = kind === 'color' ? pendingColor : (pendingFit ?? ''), displayVal = kind === 'color' ? (pendingColor || '颜色') : (pendingProd && pendingFit !== undefined ? (pendingFit || '默认') : '版型');
-    return (
-      <ProposalTrigger spec visible={anchor === kind} close={() => setAnchor(null)} popup={() => (
-        <div className="mx-spec-menu" style={{ position: 'relative', width: '100%' }} aria-label={`选择${kind === 'color' ? '颜色' : '版型'}`}>
-          <div className="mx-spec-menu-head">选择{kind === 'color' ? '颜色' : '版型'}<span>{opts.length} 项</span></div>
-          <div className="mx-spec-menu-options" role="listbox" aria-label={`可选${kind === 'color' ? '颜色' : '版型'}`}>
-            {opts.map(v => {
-              const label = v ?? '默认', selected = kind === 'color' ? v === currentVal : v === pendingFit;
-              return <button key={label} type="button" role="option" aria-selected={selected} onMouseDown={e => e.preventDefault()} onClick={() => {
-                if (kind === 'color') { const cn = String(v); if (cn !== pendingColor) { if (!flushPendingToRows()) { setAnchor(null); return; } setPendingColor(cn); const sameColor = pendingProd?.colors.filter(c => c.colorName === cn) ?? [], keepFit = pendingFit !== undefined && sameColor.some(c => c.fitName === pendingFit); setPendingFit(keepFit ? pendingFit : sameColor.length === 1 ? sameColor[0]!.fitName : undefined); } }
-                else if (v !== pendingFit) { if (!flushPendingToRows()) { setAnchor(null); return; } setPendingFit(v); }
-                setAnchor(null); requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>(kind === 'color' ? '[data-replenish-spec="fit"]' : '[data-replenish-pending="true"]')?.focus());
-              }}>{label}</button>;
-            })}
-            {!opts.length && <p>本组暂无可用规格</p>}
-          </div>
-        </div>
-      )}>
-        <button type="button" className={'mx-spec-picker' + (pendingProd ? ' has-value' : '')} data-replenish-spec={kind} aria-label={`选择${kind === 'color' ? '颜色' : '版型'}`} aria-haspopup="listbox" aria-expanded={anchor === kind} disabled={formLocked || !pendingProd} onMouseDown={e => e.preventDefault()} onClick={() => { setEditSpec(null); setAnchor(cur => (cur === kind ? null : kind)); }}>
-          <span>{displayVal}</span><svg viewBox="0 0 12 12" aria-hidden><path d="m2 4 4 4 4-4" /></svg>
-        </button>
-      </ProposalTrigger>
-    );
-  };
 
   const renderDraftRow = (sizeCols: readonly string[]) => (
     <tr key="pending" className="mx-draft-row">
@@ -494,28 +461,20 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
             )}
           </div>
         )}>
-          <div className={'mx-entry-identity' + (pendingProd ? ' has-product' : '')}>
-            <input ref={productInputRef} id="mx-transfer-search" className="tc-matrix-product-input" type="text" autoComplete="off" spellCheck={false} role="combobox" aria-expanded={anchor === 'PRODUCT'} aria-label="商品款号 / 名称 / 条码" placeholder="商品款号 / 名称 / 条码" disabled={formLocked} value={search} onChange={e => onSearchChange(e.target.value)} onFocus={() => { if (!pendingProd && search.trim()) { setAnchor('PRODUCT'); if (!suggestions.length) runSearch(search); } }} onKeyDown={ev => {
+          <div className="mx-entry-identity">
+            <input ref={productInputRef} id="mx-transfer-search" className="tc-matrix-product-input" type="text" autoComplete="off" spellCheck={false} role="combobox" aria-expanded={anchor === 'PRODUCT'} aria-label="商品款号 / 名称 / 条码" placeholder="商品款号 / 名称 / 条码" disabled={formLocked} value={search} onChange={e => onSearchChange(e.target.value)} onFocus={() => { if (search.trim()) { setAnchor('PRODUCT'); if (!suggestions.length) runSearch(search); } }} onKeyDown={ev => {
               if (ev.nativeEvent.isComposing || ev.keyCode === 229) return;
               if (ev.key === 'Enter' || ev.key === 'ArrowDown') { ev.preventDefault(); if (anchor === 'PRODUCT' && !searchLoading && loadedQuery === search.trim() && suggestions.length > 0) { const opts = rootRef.current?.ownerDocument.querySelectorAll<HTMLButtonElement>('[data-transfer-candidate]'); if (ev.key === 'Enter' && opts?.length === 1) opts[0]?.click(); else opts?.[0]?.focus(); } else if (ev.key === 'Enter' && search.trim() && !searchLoading) { setAnchor('PRODUCT'); runSearch(search); } }
               else if (ev.key === 'Escape') { ev.preventDefault(); setAnchor(null); }
             }} />
-            {pendingProd && <span className="mx-inline-name" title={pendingProd.productName}>{pendingProd.productName}</span>}
           </div>
         </ProposalTrigger>
       </td>
-      <td className="tc-color mx-color">{renderSpecPicker('color')}</td>
-      <td className="mx-fit-col">{renderSpecPicker('fit')}</td>
-      {sizeCols.map(szName => {
-        const matched = activePendingCol ? activePendingCol.sizes.filter(s => s.sizeName === szName) : [];
-        if (!matched.length) return <td key={szName} className="mx-size-gap" />;
-        return <td key={szName} style={{ textAlign: 'center', verticalAlign: 'bottom', paddingTop: 3, paddingBottom: 3 }}><div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>{matched.map(sz => {
-          const v = pendingQty[sz.skuId] ?? 0, over = sz.stock !== null && BigInt(v) > BigInt(sz.stock);
-          return <div key={sz.skuId} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}><span style={{ fontSize: 10, color: '#a9aeb8', lineHeight: '11px' }}>余{sz.stock === null ? '—' : sz.stock}</span><input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" data-replenish-qty="true" data-replenish-pending="true" data-replenish-sku={sz.skuId} aria-label={`${pendingProd?.productCode ?? ''} ${pendingColor} ${pendingFit ?? ''} ${szName} 补货数量`} value={v || ''} onKeyDown={e => handleQtyKey(e, true)} onBlur={e => { const next = e.relatedTarget as HTMLElement | null; if (next?.id === 'mx-transfer-search' || next?.closest('.mx-draft-row') || next?.closest('[data-replenish-spec]') || next?.closest('.mx-spec-menu') || next?.closest('[data-replenish-row-delete]')) return; if (Object.values(pendingQty).some(q => q > 0)) commitPending(undefined, false); }} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setPendingQty(o => ({ ...o, [sz.skuId]: 0 })); else if (/^\d{1,4}$/.test(raw)) setPendingQty(o => ({ ...o, [sz.skuId]: Number(raw) })); }} style={over ? { borderColor: '#b25e09', background: '#fff3e0' } : undefined} /></div>;
-        })}</div></td>;
-      })}
-      <td className="tc-subtotal">{pendingTotal || ''}</td>
-      <td className="ui-action-cell">{pendingProd && <div className="mx-actions">{p.viewProduct && <button type="button" className="btn" data-t="detail" data-document-product disabled={formLocked} onMouseDown={e => e.preventDefault()} onClick={() => p.viewProduct?.({ id: pendingProd.productId, label: `${pendingProd.productCode} ${pendingProd.productName}` })}>查看</button>}<button type="button" className="btn" disabled={formLocked} onMouseDown={e => e.preventDefault()} onClick={() => { clearPending(); focusProduct(); }}>删除</button></div>}</td>
+      <td className="tc-color mx-color"><button type="button" className="mx-spec-picker" disabled aria-label="选择颜色"><span>颜色</span><svg viewBox="0 0 12 12" aria-hidden><path d="m2 4 4 4 4-4" /></svg></button></td>
+      <td className="mx-fit-col"><button type="button" className="mx-spec-picker" disabled aria-label="选择版型"><span>版型</span><svg viewBox="0 0 12 12" aria-hidden><path d="m2 4 4 4 4-4" /></svg></button></td>
+      {sizeCols.map(szName => <td key={szName} className="mx-size-gap" />)}
+      <td className="tc-subtotal" />
+      <td className="ui-action-cell" />
     </tr>
   );
 
@@ -533,7 +492,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
           if (!matched.length) return <td key={szName} className="mx-size-gap" />;
           return <td key={szName} style={{ textAlign: 'center', verticalAlign: 'bottom', paddingTop: 3, paddingBottom: 3 }}><div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>{matched.map(sz => {
             const v = qtyBySku[sz.skuId] ?? 0, over = sz.stock !== null && BigInt(v) > BigInt(sz.stock);
-            return <div key={sz.skuId} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}><span style={{ fontSize: 10, color: '#a9aeb8', lineHeight: '11px' }}>余{sz.stock === null ? '—' : sz.stock}</span><input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" data-replenish-qty="true" data-replenish-row={rowKey} data-replenish-sku={sz.skuId} aria-label={`${r.productCode} ${r.colorName} ${r.fitName ?? ''} ${sz.sizeName} 补货数量`} value={v || ''} onKeyDown={e => handleQtyKey(e, false)} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyBySku(o => ({ ...o, [sz.skuId]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyBySku(o => ({ ...o, [sz.skuId]: Number(raw) })); }} style={over ? { borderColor: '#b25e09', background: '#fff3e0' } : undefined} /></div>;
+            return <div key={sz.skuId} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}><span style={{ fontSize: 10, color: '#a9aeb8', lineHeight: '11px' }}>余{sz.stock === null ? '—' : sz.stock}</span><input className="tc-qty" disabled={formLocked} type="text" inputMode="numeric" data-replenish-qty="true" data-replenish-row={rowKey} data-replenish-sku={sz.skuId} aria-label={`${r.productCode} ${r.colorName} ${r.fitName ?? ''} ${sz.sizeName} 补货数量`} value={v || ''} onKeyDown={e => handleQtyKey(e)} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyBySku(o => ({ ...o, [sz.skuId]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyBySku(o => ({ ...o, [sz.skuId]: Number(raw) })); }} style={over ? { borderColor: '#b25e09', background: '#fff3e0' } : undefined} /></div>;
           })}</div></td>;
         })}
         <td className="tc-subtotal">{rt || ''}</td>
@@ -558,7 +517,7 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
         <DocumentDetailBack onBack={p.back} disabled={formLocked} />
         <h1>新增补货单</h1>
         <span className="tc-status" data-document-status="pending">待处理</span>
-        <span id="tc-save-state">· {submitting ? '正在提交' : pendingSubmit ? '待确认提交结果' : rows.length > 0 || pendingTotal > 0 || note.trim() ? '有未提交内容' : '未提交'}</span>
+        <span id="tc-save-state">· {submitting ? '正在提交' : pendingSubmit ? '待确认提交结果' : rows.length > 0 || note.trim() ? '有未提交内容' : '未提交'}</span>
         <div className="actions">
           <button type="button" className="btn" disabled={formLocked} onClick={p.back}>取消</button>
           <button type="button" className="btn primary" disabled={submitting || specSwitching || prefillLoading} onClick={() => void submit()}>{prefillLoading ? '加载原单中…' : specSwitching ? '更新规格中…' : submitting ? '提交中…' : pendingSubmit ? '重试确认提交' : `提交补货单${storeName ? `（${storeName}）` : ''}`}</button>

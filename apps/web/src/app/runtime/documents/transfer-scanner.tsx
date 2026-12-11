@@ -46,6 +46,7 @@ export default function TransferScanner(p:{controller:DocumentScanController;ses
    if(owner.busy||!owner.session.canScan||draft!==expectedDraft.current){pause(submitted,'当前单据输入或目标已改变，请核对后重新扫描。');return;}
    const before=new Map(draft.lines.map(line=>{const id=transferProposalLineIdentity(line);return [JSON.stringify([id.productId,id.colorId,id.fitId,id.sizeId]),line.quantity] as const;}));
    for(const cell of Object.values(owner.session.getSnapshot().matrixQuantities)){const key=JSON.stringify([cell.product.id,cell.colorId,cell.fitId,cell.sizeId]);if(!before.has(key)&&cell.quantity!==''&&cell.quantity!=='0')before.set(key,cell.quantity);}
+   for(const prow of owner.session.getSnapshot().pendingRows??[]){if(prow.color&&prow.fit)for(const [sid,raw] of Object.entries(prow.sizeQuantities)){const t=raw.trim(),key=JSON.stringify([prow.product.id,prow.color.id,prow.fit.id,sid]);if(t!==''&&t!=='0'){try{const prev=before.get(key);before.set(key,prev?(quantity(prev)+quantity(t)).toString():quantity(t).toString());}catch{/* ignore invalid */}}}}
    const previous=(sku:NonNullable<typeof draft.lines[number]['sku']>)=>before.get(JSON.stringify([sku.productId,sku.colorId,sku.fitId,sku.sizeId]));setFeedback('idle');
    const ok=await owner.controller.scan(submitted);
    if(!attached.current||run!==epoch.current||owner.controller.getSnapshot().phase==='disposed')return;
@@ -61,7 +62,7 @@ export default function TransferScanner(p:{controller:DocumentScanController;ses
  if(state.phase==='disposed')return null;
  // Matches saveProposal(): committed lines (excluding replaced originals once ready), matrix cells, and active pending (previousPending is not submitted on save).
  const replacementReady=!!proposal.replacement&&proposal.pending?.phase==='ready'&&proposal.replacement.originals.every(orig=>proposal.draft.lines.includes(orig)),replacedLines=replacementReady?new Set(proposal.replacement!.originals):null;
- const qtyInputs=[...proposal.draft.lines.filter(line=>!replacedLines?.has(line)).map(line=>line.quantity),...Object.values(proposal.matrixQuantities).map(cell=>cell.quantity),...(!proposal.replacement||replacementReady?[...Object.values(proposal.pending?.quantities??{}),...Object.values(proposal.pending?.sizeQuantities??{}),...(replacementReady?(proposal.pending?.unmapped??[]).map(item=>item.quantity):[])]:[])];
+ const qtyInputs=[...proposal.draft.lines.filter(line=>!replacedLines?.has(line)).map(line=>line.quantity),...Object.values(proposal.matrixQuantities).map(cell=>cell.quantity),...(proposal.pendingRows??[]).flatMap(row=>Object.values(row.sizeQuantities)),...(!proposal.replacement||replacementReady?[...Object.values(proposal.pending?.quantities??{}),...Object.values(proposal.pending?.sizeQuantities??{}),...(replacementReady?(proposal.pending?.unmapped??[]).map(item=>item.quantity):[])]:[])];
  let totalQty=0n;for(const rawQty of qtyInputs)if(/^(?:0|[1-9]\d{0,18})$/.test(rawQty)){try{totalQty+=quantity(rawQty);}catch{/* ignore out-of-range input */}}
  const totalQtyText=totalQty.toString(),totalQtyScale=totalQtyText.length>=8?'sm':totalQtyText.length>=5?'md':undefined;
  return createPortal(<aside id="transfer-scan-drawer" role="dialog" aria-modal="false" aria-label="调拨扫码录入" onKeyDown={event=>{if(event.key==='Escape'&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();dismiss();}}}>

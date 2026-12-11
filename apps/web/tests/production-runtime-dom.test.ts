@@ -891,133 +891,54 @@ test('PurchasesEditor preserves distinct per-size unit prices, propagates defaul
     assert.ok(finderEl, 'Product finder dialog must render');
     const pfListWidth = parseInt(finderEl.style.getPropertyValue('--pf-list-width'), 10);
     assert.ok(pfListWidth >= 300, `Product finder --pf-list-width (${pfListWidth}px) must stay >= 300px so 商品名称 never wraps or truncates to 1 char`);
+    const rowsBeforeSelect = dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length;
     await actFn!(async () => {
       prodCandidate.click();
       await new Promise(r => setTimeout(r, 25));
     });
-    const pendingInputs = Array.from(dom.window.document.querySelectorAll<HTMLInputElement>('input[data-purchase-pending="true"]'));
-    assert.equal(pendingInputs.length, 3, 'Selected product should render inline draft inputs for all sizes in its size group including not-yet-generated XL');
+    const rowsAfterSelect = dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]');
+    assert.equal(rowsAfterSelect.length, rowsBeforeSelect + 1, 'Selecting product must immediately append a new matrix row');
+    assert.equal(draftSearch.value, '', 'Selecting product must immediately clear bottom search input for next row');
+    const addedRow = rowsAfterSelect[rowsAfterSelect.length - 1]!;
+    const addedRowInputs = Array.from(addedRow.querySelectorAll<HTMLInputElement>('input[data-purchase-quantity]'));
+    assert.equal(addedRowInputs.length, 3, 'Selected product row should immediately open inputs for all sizes in its size group including not-yet-generated XL');
     await actFn!(async () => {
-      setter.call(pendingInputs[0]!, '2');
-      pendingInputs[0]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-      setter.call(pendingInputs[1]!, '1.5');
-      pendingInputs[1]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      setter.call(addedRowInputs[0]!, '2');
+      addedRowInputs[0]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      setter.call(addedRowInputs[1]!, '1.5');
+      addedRowInputs[1]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
-    const rowsBeforeInvalidSave = dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length;
     const saveBtnGuard = Array.from(dom.window.document.querySelectorAll('button')).find(b => b.textContent === '保存') as HTMLButtonElement;
     await actFn!(async () => { saveBtnGuard.click(); await new Promise(r => setTimeout(r, 25)); });
-    assert.equal(saveCalls.length, 0, 'Invalid decimal quantity in inline draft row must block SAVE instead of being silently dropped');
-    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeInvalidSave, 'Invalid draft row must not commit partial rows');
+    assert.equal(saveCalls.length, 0, 'Invalid decimal quantity in new row must block SAVE instead of being silently dropped');
     assert.match(dom.window.document.body.textContent ?? '', /数量必须为整数/);
-    // Pressing Enter in search box while draft row has invalid decimal must NOT open picker or discard valid cell '2'
+    // Fix invalid cell to empty so row has valid '2', then re-selecting fit must preserve typed quantities
     await actFn!(async () => {
-      draftSearch.focus();
-      draftSearch.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-      await new Promise(r => setTimeout(r, 20));
+      setter.call(addedRowInputs[1]!, '');
+      addedRowInputs[1]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
-    assert.equal(draftSearch.getAttribute('aria-expanded'), 'false', 'Enter in search box must be blocked while draft row contains invalid decimal');
-    assert.equal(pendingInputs[0]!.value, '2', 'Blocked Enter must keep valid pending cell value intact');
-    // Fix invalid cell to empty so draft has valid '2', then click draft-clear -> must clear without committing
-    await actFn!(async () => {
-      setter.call(pendingInputs[1]!, '');
-      pendingInputs[1]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-    });
-    // Re-selecting the same fit or color must preserve already typed pending quantities
-    const fitBtn = dom.window.document.getElementById('mx-transfer-fit') as HTMLButtonElement;
+    const fitBtn = addedRow.querySelector<HTMLButtonElement>('button[data-transfer-spec="fit"]')!;
+    assert.ok(fitBtn, 'New row should have inline fit picker');
     await actFn!(async () => { fitBtn.click(); await new Promise(r => setTimeout(r, 15)); });
     const sameFitOpt = dom.window.document.querySelector('.mx-spec-menu [data-mx-spec-option]') as HTMLButtonElement;
     assert.ok(sameFitOpt, 'Fit picker should show current fit option');
     await actFn!(async () => { sameFitOpt.click(); await new Promise(r => setTimeout(r, 15)); });
-    assert.equal(pendingInputs[0]!.value, '2', 'Re-selecting the same fit must NOT clear typed pending quantities');
-
-    const draftClearBtn = dom.window.document.querySelector('button[data-mx="draft-clear"]') as HTMLButtonElement;
-    assert.ok(draftClearBtn, 'Draft clear button must be visible');
-    await actFn!(async () => {
-      draftClearBtn.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-      pendingInputs[0]!.dispatchEvent(new dom.window.FocusEvent('blur', { bubbles: true, relatedTarget: draftClearBtn }));
-      draftClearBtn.click();
-      await new Promise(r => setTimeout(r, 15));
-    });
-    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeInvalidSave, 'Clicking draft-clear after typing a valid quantity must clear the draft instead of committing it');
-    assert.equal(dom.window.document.querySelectorAll('input[data-purchase-pending="true"]').length, 0, 'Draft clear must reset pending product');
-    // Typing a valid quantity in draft row then focusing #mx-transfer-search to search next product must commit instead of discarding
-    await actFn!(async () => {
-      draftSearch.focus();
-      setter.call(draftSearch, 'P1');
-      draftSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-      await new Promise(r => setTimeout(r, 25));
-    });
-    const prodCandidate2 = dom.window.document.querySelector('[data-transfer-candidate]') as HTMLButtonElement;
-    await actFn!(async () => { prodCandidate2.click(); await new Promise(r => setTimeout(r, 25)); });
-    const pendingInputs2 = Array.from(dom.window.document.querySelectorAll<HTMLInputElement>('input[data-purchase-pending="true"]'));
-    await actFn!(async () => {
-      pendingInputs2[0]!.focus();
-      setter.call(pendingInputs2[0]!, '4');
-      pendingInputs2[0]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-      pendingInputs2[0]!.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true, relatedTarget: draftSearch }));
-      await new Promise(r => setTimeout(r, 15));
-    });
-    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeInvalidSave + 1, 'Focusing search box after entering draft quantity must commit the row instead of losing it');
-    // Regression guard: typing a valid quantity in pending draft for the same product+color+fit+price then clicking an existing row's 删除 must NOT merge pending qty into the row being deleted
-    await actFn!(async () => {
-      draftSearch.focus();
-      setter.call(draftSearch, 'P1');
-      draftSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-      await new Promise(r => setTimeout(r, 25));
-    });
-    const prodCandidate3 = dom.window.document.querySelector('[data-transfer-candidate]') as HTMLButtonElement;
-    await actFn!(async () => { prodCandidate3.click(); await new Promise(r => setTimeout(r, 25)); });
-    const pendingInputs3 = Array.from(dom.window.document.querySelectorAll<HTMLInputElement>('input[data-purchase-pending="true"]'));
-    const deleteBtns = Array.from(dom.window.document.querySelectorAll<HTMLButtonElement>('tr[data-mx-row] button[data-t="delete-color"]'));
-    const extraRowDeleteBtn = deleteBtns.at(-1)!;
-    await actFn!(async () => {
-      pendingInputs3[1]!.focus();
-      setter.call(pendingInputs3[1]!, '3');
-      pendingInputs3[1]!.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-      extraRowDeleteBtn.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-      pendingInputs3[1]!.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true, relatedTarget: extraRowDeleteBtn }));
-      extraRowDeleteBtn.click();
-      await new Promise(r => setTimeout(r, 15));
-    });
+    assert.equal(addedRowInputs[0]!.value, '2', 'Re-selecting fit must NOT clear typed quantities');
+    // Delete the newly added row with confirmation so subsequent scan tests start from clean initial rows
+    const addedDeleteBtn = addedRow.querySelector<HTMLButtonElement>('button[data-t="delete-color"]')!;
+    await actFn!(async () => { addedDeleteBtn.click(); await new Promise(r => setTimeout(r, 15)); });
     const confirmDeleteBtn = dom.window.document.querySelector<HTMLButtonElement>('button[data-confirm-action]');
-    assert.ok(confirmDeleteBtn, 'Confirm dialog button should exist to remove temporary row');
-    await actFn!(async () => {
-      pendingInputs3[1]!.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true, relatedTarget: confirmDeleteBtn }));
-      confirmDeleteBtn.click();
-      await new Promise(r => setTimeout(r, 15));
-    });
-    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeInvalidSave, 'Deleting existing row must remove only that row');
-    const pendingAfterRowDelete = Array.from(dom.window.document.querySelectorAll<HTMLInputElement>('input[data-purchase-pending="true"]'));
-    assert.equal(pendingAfterRowDelete[1]?.value, '3', 'Deleting existing row must NOT swallow newly typed quantity in pending draft row');
-    // Clear the preserved draft row so subsequent scan tests start from clean initial rows
-    const clearAfterDeleteBtn = dom.window.document.querySelector('button[data-mx="draft-clear"]') as HTMLButtonElement;
-    await actFn!(async () => { clearAfterDeleteBtn.click(); await new Promise(r => setTimeout(r, 10)); });
-    // Regression guard: clearing a saved line's cell then re-entering via pending draft with matching price must preserve the original lineId on merge
+    assert.ok(confirmDeleteBtn, 'Confirm dialog button should exist to remove row with quantity');
+    await actFn!(async () => { confirmDeleteBtn.click(); await new Promise(r => setTimeout(r, 15)); });
+    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeSelect, 'Deleting added row must restore original row count');
+    // Verify editing saved cell in place keeps lineId intact
     const firstRowMInput = dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]')[0]!.querySelector<HTMLInputElement>('input[data-purchase-size="00000000-0000-4000-8000-000000000961"]')!;
     assert.equal(firstRowMInput.value, '1');
     await actFn!(async () => {
-      setter.call(firstRowMInput, '');
+      setter.call(firstRowMInput, '2');
       firstRowMInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-      draftSearch.focus();
-      setter.call(draftSearch, 'P1');
-      draftSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-      await new Promise(r => setTimeout(r, 25));
     });
-    const prodCandidate4 = dom.window.document.querySelector('[data-transfer-candidate]') as HTMLButtonElement;
-    await actFn!(async () => { prodCandidate4.click(); await new Promise(r => setTimeout(r, 25)); });
-    const pendingPrice4 = dom.window.document.querySelector<HTMLInputElement>('input[data-purchase-pending-price="true"]')!;
-    const pendingM4 = dom.window.document.querySelector<HTMLInputElement>('input[data-purchase-pending="true"][data-purchase-size="00000000-0000-4000-8000-000000000961"]')!;
-    await actFn!(async () => {
-      setter.call(pendingPrice4, '100.00');
-      pendingPrice4.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-      pendingM4.focus();
-      setter.call(pendingM4, '2');
-      pendingM4.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-      pendingM4.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true, relatedTarget: draftSearch }));
-      await new Promise(r => setTimeout(r, 15));
-    });
-    assert.equal(dom.window.document.querySelectorAll('.mx-table tbody tr[data-mx-row]').length, rowsBeforeInvalidSave, 'Re-entering cleared saved cell via draft must merge back into existing row');
-    assert.equal(firstRowMInput.value, '2', 'Merged cell must hold newly entered quantity');
+    assert.equal(firstRowMInput.value, '2', 'Updated saved cell must hold newly entered quantity');
     defaultsShouldThrow = true;
 
     // 3. Default-price failure locks scan input; once defaults succeed, scanning +1 IN then -1 OUT creates TWO distinct rows (never cancels)
