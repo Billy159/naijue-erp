@@ -20,7 +20,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   const [view, setView] = useState<'queue' | 'shoot'>('queue');
   const [tab, setTab] = useState<'pending' | 'done'>('pending');
   const [query, setQuery] = useState('');
-  const [queue, setQueue] = useState<{ pendingCount: number; doneCount: number; hasMore: boolean; items: readonly ColorPhotoQueueItemDto[] }>({ pendingCount: 0, doneCount: 0, hasMore: false, items: [] });
+  const [queue, setQueue] = useState<{ pendingCount: number; doneCount: number; hasMore: boolean; items: readonly ColorPhotoQueueItemDto[]; loadedTab?: string; loadedQuery?: string }>({ pendingCount: 0, doneCount: 0, hasMore: false, items: [] });
   const [loadingQueue, setLoadingQueue] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [linkError, setLinkError] = useState('');
@@ -67,7 +67,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     try {
       const data = await client.readQueue(targetTab, targetQuery, append ? currentCount : 0, 100);
       if (queueSeqRef.current !== seq) return null;
-      setQueue(old => append ? { ...data, items: [...old.items, ...data.items] } : data);
+      setQueue(old => append ? { ...data, items: [...old.items, ...data.items], loadedTab: targetTab, loadedQuery: targetQuery } : { ...data, loadedTab: targetTab, loadedQuery: targetQuery });
       setLinkError('');
       return data;
     } catch (e) {
@@ -369,7 +369,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                 </span>
               </button>
             ))}
-            {queue.hasMore && !loadingQueue && (
+            {queue.hasMore && !loadingQueue && queue.loadedTab === tab && queue.loadedQuery === query && (
               <button
                 type="button"
                 disabled={loadingMore}

@@ -132,7 +132,7 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
       const tab = req.query.tab === "done" ? "done" : "pending";
       const rawQ = typeof req.query.q === "string" ? req.query.q : "";
       if (rawQ.includes("\0")) throw new ProductColorPhotoError("INVALID_INPUT", "搜索关键字包含无效字符", 400);
-      const query = rawQ.slice(0, 80);
+      const query = rawQ.slice(0, 512);
       const rl = Number(req.query.limit ?? 100), limit = Number.isFinite(rl) && rl >= 1 && rl <= 500 ? Math.floor(rl) : 100;
       const rawOff = req.query.offset === undefined || req.query.offset === "" ? 0 : Number(req.query.offset);
       if (!Number.isSafeInteger(rawOff) || rawOff < 0) throw new ProductColorPhotoError("INVALID_INPUT", "分页偏移参数无效", 400);
