@@ -9,7 +9,7 @@ BEGIN
   ) THEN
     ALTER TABLE naijue_erp.finance_document ADD COLUMN include_in_profit boolean NOT NULL DEFAULT false;
     UPDATE naijue_erp.finance_document SET include_in_profit = true
-    WHERE doc_kind = 'PARTY_ADJUST' AND (source_number LIKE '%-DISC' OR source_number LIKE '%:DISC');
+    WHERE doc_kind = 'PARTY_ADJUST' AND (source_number LIKE '%-DISC' OR source_number LIKE '%:DISC' OR source_number LIKE 'FK:%' OR source_number LIKE 'SK:%' OR source_number LIKE 'FK-%' OR source_number LIKE 'SK-%');
   END IF;
 END $$;
 

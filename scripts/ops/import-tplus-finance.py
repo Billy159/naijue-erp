@@ -1786,7 +1786,7 @@ class FinanceImporter:
                     doc_id, doc_number, doc_kind, business_date, party_kind, party_id, adjust_direction,
                     scope_kind, hall_id, from_account_id, to_account_id, from_account_id, to_account_id, total_amount, discount_amount,
                     exclude_from_profit,
-                    doc_kind == "PARTY_ADJUST" and (source_number.endswith("-DISC") or source_number.endswith(":DISC")),
+                    doc_kind == "PARTY_ADJUST" and (source_number.endswith(("-DISC", ":DISC")) or source_number.startswith(("FK:", "SK:", "FK-", "SK-"))),
                     note, source_number, creator,
                 ),
             )
