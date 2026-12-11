@@ -373,7 +373,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     const prevKind = debtPartyKey.split(':')[0] || '', nextKind = nextKey.split(':')[0] || '';
     setDebtPartyKey(nextKey);
     if (!debtPartyKey && !debtEditing && !debtCopiedFrom && !debtSide && nextKind) setDebtSide(debtIncludeInProfit ? (nextKind === 'CUSTOMER' ? 'PAYABLE' : 'RECEIVABLE') : (nextKind === 'SUPPLIER' ? 'PAYABLE' : 'RECEIVABLE'));
-    else if (nextKind && debtIncludeInProfit && prevKind !== nextKind) { setDebtCopiedDirection(null); setDebtSide(nextKind === 'CUSTOMER' ? 'PAYABLE' : 'RECEIVABLE'); }
+    else if (nextKind && debtIncludeInProfit && prevKind && prevKind !== nextKind) { setDebtCopiedDirection(null); setDebtSide(nextKind === 'CUSTOMER' ? 'PAYABLE' : 'RECEIVABLE'); }
   };
 
   const closeDebtDrawer = () => { ++debtOpenReqSeqRef.current; setConfirmVoidDebt(null); setDebtViewOnly(false); setDebtCopiedFrom(null); setDebtCopiedDirection(null); setDebtCopyWarning(null); setDebtSide(null); setDebtDrawerOpen(false); };
@@ -455,9 +455,9 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
       if (keepNext && !debtEditing) {
         setDebtAmount(''); setDebtNote(''); setDebtIncludeInProfit(false);
         if (debtPartyKey.includes(':')) setDebtSide(debtPartyKey.split(':')[0] === 'CUSTOMER' ? 'RECEIVABLE' : 'PAYABLE');
-        setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtCopySeq(s => s + 1);
+        setDebtCopiedFrom(null); setDebtCopiedDirection(null); setDebtCopyWarning(null); setDebtCopySeq(s => s + 1);
       } else {
-        setDebtCopiedFrom(null); setDebtCopyWarning(null); setDebtDrawerOpen(false);
+        setDebtCopiedFrom(null); setDebtCopiedDirection(null); setDebtCopyWarning(null); setDebtDrawerOpen(false);
       }
       if (sideMismatch || partyMismatch || resetDebtPage) {
         if (sideMismatch) setDebtSideFilter('ALL');
