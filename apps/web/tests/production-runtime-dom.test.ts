@@ -1553,3 +1553,17 @@ test('InventoryMatrix renders compact product+category pill layout, size-cell gr
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test('surface-controls.css scopes .mx-spec-picker to .tc-editor so newly appended matrix rows never fall back to native button chrome', () => {
+  const css = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/styles/shared/surface-controls.css'), 'utf8');
+  assert.match(
+    css,
+    /\.tc-editor\s+\.mx-spec-picker\{/,
+    'Use `.tc-editor .mx-spec-picker` instead of restricting `.mx-spec-picker` to `.mx-draft-row`, so newly appended rows in transfer/purchase editors render styled spec dropdowns.',
+  );
+  assert.doesNotMatch(
+    css,
+    /:is\([^)]*\.mx-draft-row[^)]*\)\s+\.mx-spec-picker/,
+    'Do not restrict `.mx-spec-picker` to `.mx-draft-row`; keep it scoped to `.tc-editor .mx-spec-picker`.',
+  );
+});
