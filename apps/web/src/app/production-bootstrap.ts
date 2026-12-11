@@ -8,6 +8,13 @@ export async function startReplicaProductionHost() {
   const { mountPublicReplenishMobile } = await import('./runtime/documents/replenishment-mobile-public.tsx');
   return mountPublicReplenishMobile(token);
  }
+ if (location.pathname.startsWith('/m/photo/')) {
+  const raw = location.pathname.slice('/m/photo/'.length).split('/')[0] ?? '';
+  let token = '';
+  try { token = decodeURIComponent(raw); } catch { token = ''; }
+  const { mountPublicProductPhotoMobile } = await import('./runtime/products/product-photo-mobile-public.tsx');
+  return mountPublicProductPhotoMobile(token);
+ }
  const element=document.getElementById('naijue-erp-production-configuration');
  if(element?.tagName!=='SCRIPT'||element.getAttribute('type')!=='application/json'||!element.textContent||element.textContent.length>16_384)throw new TypeError('Public production configuration is missing.');
  const payload:unknown=JSON.parse(element.textContent);
