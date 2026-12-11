@@ -91,10 +91,11 @@ REVOKE ALL ON FUNCTION naijue_erp.resolve_sales_unit_cost(uuid, date) FROM PUBLI
 GRANT EXECUTE ON FUNCTION naijue_erp.resolve_sales_unit_cost(uuid, date) TO erp_unified27_runtime_2393dbc6db9581c2;
 
 CREATE OR REPLACE FUNCTION naijue_erp.refresh_sales_cost_snapshot(p_sales_id uuid) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = naijue_erp, pg_catalog AS $$
-DECLARE v_status text; v_bdate date;
+DECLARE v_status text; v_bdate date; v_pub boolean;
 BEGIN
-  SELECT status, business_date INTO v_status, v_bdate FROM naijue_erp.sales_header WHERE id = p_sales_id;
-  IF v_status IS DISTINCT FROM 'APPROVED' THEN
+  SELECT sh.status, sh.business_date, (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=sh.import_batch_id AND ib.status='IMPORTED'))
+  INTO v_status, v_bdate, v_pub FROM naijue_erp.sales_header sh WHERE sh.id = p_sales_id;
+  IF v_status IS DISTINCT FROM 'APPROVED' OR NOT COALESCE(v_pub, false) THEN
     DELETE FROM naijue_erp.sales_line_cost_snapshot s USING naijue_erp.sales_line sl WHERE s.sales_line_id=sl.id AND sl.sales_id=p_sales_id; RETURN;
   END IF;
   DELETE FROM naijue_erp.sales_line_cost_snapshot s USING naijue_erp.sales_line sl WHERE s.sales_line_id=sl.id AND sl.sales_id=p_sales_id AND sl.is_current=false;
@@ -112,7 +113,7 @@ GRANT EXECUTE ON FUNCTION naijue_erp.refresh_sales_cost_snapshot(uuid) TO erp_un
 CREATE OR REPLACE FUNCTION naijue_erp.backfill_historical_sales_cost_snapshots(p_overwrite boolean DEFAULT false) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = naijue_erp, pg_catalog AS $$
 BEGIN
   PERFORM naijue_erp.refresh_product_cost_state(ARRAY(SELECT DISTINCT sk.product_id FROM naijue_erp.purchase_line pl JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id JOIN naijue_erp.sku sk ON sk.id=pl.sku_id WHERE ph.status='APPROVED' AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=ph.import_batch_id AND ib.status='IMPORTED')) AND pl.is_current=true AND pl.unit_price>0));
-  DELETE FROM naijue_erp.sales_line_cost_snapshot s USING naijue_erp.sales_line sl JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id WHERE s.sales_line_id=sl.id AND (sh.status<>'APPROVED' OR sl.is_current=false);
+  DELETE FROM naijue_erp.sales_line_cost_snapshot s USING naijue_erp.sales_line sl JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id WHERE s.sales_line_id=sl.id AND (sh.status<>'APPROVED' OR sl.is_current=false OR (sh.import_batch_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=sh.import_batch_id AND ib.status='IMPORTED')));
   WITH daily_p AS (
     SELECT sk.product_id, ph.business_date, SUM(pl.quantity)::numeric AS day_qty, SUM(pl.line_amount)::numeric AS day_amt
     FROM naijue_erp.purchase_line pl JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id JOIN naijue_erp.sku sk ON sk.id=pl.sku_id
@@ -127,7 +128,7 @@ BEGIN
     FROM naijue_erp.purchase_line pl JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id JOIN naijue_erp.sku sk ON sk.id=pl.sku_id
     WHERE ph.status='APPROVED' AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=ph.import_batch_id AND ib.status='IMPORTED')) AND ph.business_type='PURCHASE' AND pl.is_current=true AND pl.quantity>0 AND pl.unit_price>0
   ), pairs AS (
-    SELECT DISTINCT sk.product_id, sh.business_date FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id JOIN naijue_erp.sku sk ON sk.id=sl.sku_id WHERE sh.status='APPROVED' AND sl.is_current=true
+    SELECT DISTINCT sk.product_id, sh.business_date FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id JOIN naijue_erp.sku sk ON sk.id=sl.sku_id WHERE sh.status='APPROVED' AND sl.is_current=true AND (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=sh.import_batch_id AND ib.status='IMPORTED'))
   ), resolved AS (
     SELECT dp.product_id, dp.business_date,
       CASE WHEN COALESCE(cp.cum_qty,0)>0 AND COALESCE(cp.cum_amt,0)>0 AND ROUND(cp.cum_amt/cp.cum_qty,2)>0 AND ROUND(cp.cum_amt/cp.cum_qty,2)<=9999999999999999.99 THEN ROUND(cp.cum_amt/cp.cum_qty,2) WHEN COALESCE(lb.unit_price,0)>0 THEN lb.unit_price WHEN COALESCE(fa.unit_price,0)>0 THEN fa.unit_price WHEN COALESCE(pcs.reference_cost,0)>0 THEN pcs.reference_cost WHEN COALESCE(p.purchase_price,0)>0 THEN p.purchase_price ELSE 0::numeric(18,2) END AS unit_cost,
@@ -140,7 +141,7 @@ BEGIN
   INSERT INTO naijue_erp.sales_line_cost_snapshot (sales_line_id, unit_cost, cost_source, snapped_at)
   SELECT sl.id, COALESCE(rp.unit_cost,0::numeric(18,2)), COALESCE(rp.cost_source,'MISSING'), now()
   FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id LEFT JOIN naijue_erp.sku sk ON sk.id=sl.sku_id LEFT JOIN resolved rp ON rp.product_id=sk.product_id AND rp.business_date=sh.business_date
-  WHERE sh.status='APPROVED' AND sl.is_current=true
+  WHERE sh.status='APPROVED' AND sl.is_current=true AND (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=sh.import_batch_id AND ib.status='IMPORTED'))
   ON CONFLICT (sales_line_id) DO UPDATE SET
     unit_cost = CASE WHEN p_overwrite THEN EXCLUDED.unit_cost ELSE naijue_erp.sales_line_cost_snapshot.unit_cost END,
     cost_source = CASE WHEN p_overwrite THEN EXCLUDED.cost_source ELSE naijue_erp.sales_line_cost_snapshot.cost_source END,
@@ -195,12 +196,13 @@ DROP TRIGGER IF EXISTS trg_sales_header_cost_snapshot ON naijue_erp.sales_header
 CREATE TRIGGER trg_sales_header_cost_snapshot AFTER INSERT OR UPDATE OF status, business_date ON naijue_erp.sales_header FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_sales_header_cost_snapshot();
 
 CREATE OR REPLACE FUNCTION naijue_erp.trg_sales_line_cost_snapshot() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = naijue_erp, pg_catalog AS $$
-DECLARE v_status text; v_bdate date; v_prod uuid; v_cost numeric(18,2); v_src text;
+DECLARE v_status text; v_bdate date; v_pub boolean; v_prod uuid; v_cost numeric(18,2); v_src text;
 BEGIN
   IF TG_OP='UPDATE' AND OLD.is_current=true AND NEW.is_current=false THEN DELETE FROM naijue_erp.sales_line_cost_snapshot WHERE sales_line_id=NEW.id; RETURN NEW; END IF;
   IF NEW.is_current=false THEN RETURN NEW; END IF;
-  SELECT status, business_date INTO v_status, v_bdate FROM naijue_erp.sales_header WHERE id=NEW.sales_id;
-  IF v_status IS DISTINCT FROM 'APPROVED' THEN RETURN NEW; END IF;
+  SELECT sh.status, sh.business_date, (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=sh.import_batch_id AND ib.status='IMPORTED'))
+  INTO v_status, v_bdate, v_pub FROM naijue_erp.sales_header sh WHERE sh.id=NEW.sales_id;
+  IF v_status IS DISTINCT FROM 'APPROVED' OR NOT COALESCE(v_pub, false) THEN RETURN NEW; END IF;
   SELECT product_id INTO v_prod FROM naijue_erp.sku WHERE id=NEW.sku_id;
   SELECT rc.unit_cost, rc.cost_source INTO v_cost, v_src FROM naijue_erp.resolve_sales_unit_cost(v_prod, v_bdate) rc;
   INSERT INTO naijue_erp.sales_line_cost_snapshot (sales_line_id, unit_cost, cost_source, snapped_at) VALUES (NEW.id, COALESCE(v_cost,0), COALESCE(v_src,'MISSING'), now())
