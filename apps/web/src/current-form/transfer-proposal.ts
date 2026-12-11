@@ -306,7 +306,7 @@ export class TransferProposalSession {
           if (!/^[1-9]\d{0,18}$/.test(existing.quantity) || (existing.sku && resolvedSku && existing.sku.id !== resolvedSku.id)) throw Error();
           const merged = quantity((quantity(existing.quantity) + totalAdd).toString()).toString();
           const provenance = existing.existingLineId ? this.#savedLines.get(existing.existingLineId) : undefined;
-          const promoted: TransferProposalLine = existing.sku ? { ...existing, quantity: merged }
+          const promoted: TransferProposalLine = existing.sku ? { ...existing, product: existing.product ?? row.product, quantity: merged }
             : resolvedSku ? { sku: resolvedSku, product: existing.product, quantity: merged, ...(existing.existingLineId ? { existingLineId: existing.existingLineId } : {}), ...(provenance?.skuId === resolvedSku.id ? { sourceSnapshot: provenance.snapshot } : {}) }
             : { ...existing, quantity: merged };
           nextLines = nextLines.map(line => line === existing ? promoted : line);
