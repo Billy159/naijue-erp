@@ -9,7 +9,9 @@ export async function startReplicaProductionHost() {
   return mountPublicReplenishMobile(token);
  }
  if (location.pathname.startsWith('/m/photo/')) {
-  const token = decodeURIComponent(location.pathname.slice('/m/photo/'.length).split('/')[0] ?? '');
+  const raw = location.pathname.slice('/m/photo/'.length).split('/')[0] ?? '';
+  let token = '';
+  try { token = decodeURIComponent(raw); } catch { token = ''; }
   const { mountPublicProductPhotoMobile } = await import('./runtime/products/product-photo-mobile-public.tsx');
   return mountPublicProductPhotoMobile(token);
  }

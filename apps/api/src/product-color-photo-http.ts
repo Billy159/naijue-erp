@@ -69,7 +69,7 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
     const abs = path.resolve(mediaRoot, variant === "thumbnail" ? row.thumbPath : row.filePath);
     if (!isInside(mediaRoot, abs)) throw new ProductColorPhotoError("PRODUCT_IMAGE_NOT_FOUND", "图片路径无效", 404);
     let bytes: Buffer; try { bytes = await readFile(abs); } catch { throw new ProductColorPhotoError("PRODUCT_IMAGE_NOT_FOUND", "图片文件不存在", 404); }
-    return reply.header("Cache-Control", "private, max-age=3600, immutable").header("X-Content-Type-Options", "nosniff").type(variant === "thumbnail" ? "image/webp" : row.mime).send(bytes);
+    return reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").header("X-Content-Type-Options", "nosniff").type(variant === "thumbnail" ? "image/webp" : row.mime).send(bytes);
   }
   return async function productColorPhotoHttp(app) {
     app.addContentTypeParser(["image/png", "image/jpeg", "image/webp"], { parseAs: "buffer", bodyLimit: PRODUCT_IMAGE_UPLOAD_MAX_BYTES }, (_r, body, done) => done(null, body));

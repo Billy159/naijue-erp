@@ -177,7 +177,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
           skipDebounceQueryRef.current = raw;
           setQuery(raw);
           const data = await loadQueue(tab, raw);
-          const hit = data?.items.find(i => i.exactBarcodeMatch) ?? (data?.items.length === 1 ? data.items[0] : null);
+          const hit = data?.items.find(i => i.exactBarcodeMatch) ?? null;
           if (hit) {
             showToast(`扫中：${hit.productCode} ${hit.colorName}`);
             void openItem(hit.productId, hit.colorId);
