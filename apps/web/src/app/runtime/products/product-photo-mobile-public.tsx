@@ -270,7 +270,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     <span key={text} style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: ok ? '#e8ffea' : '#f2f3f5', color: ok ? '#009a29' : '#86909c', fontWeight: ok ? 600 : 400 }}>{text}</span>
   );
 
-  if (linkError && !queue.items.length && view === 'queue') {
+  if (linkError && !query.trim() && !queue.items.length && view === 'queue') {
     return (
       <div style={{ minHeight: '100vh', background: '#f5f6f8', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, fontFamily: '-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif' }}>
         <div style={{ background: '#fff', borderRadius: 16, padding: 24, textAlign: 'center', maxWidth: 340, width: '100%', boxShadow: '0 2px 10px rgba(0,0,0,0.06)' }}>
@@ -301,6 +301,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
               <div style={{ position: 'relative', flex: 1 }}>
                 <input
                   value={query}
+                  maxLength={512}
                   onChange={e => setQuery(e.target.value)}
                   onKeyDown={e => {
                     if (e.key === 'Enter' && query.trim()) {
