@@ -900,7 +900,14 @@ export function PurchasesEditor(p: {
     if (!date) return { error: '请选择单据日期。' };
     if (!supplierRef.current) return { error: '请选择供应商。' };
     if (!warehouse) return { error: '请选择仓库。' };
-    const lines: PurchaseSaveLineInput[] = [];
+    const lines: PurchaseSaveLineInput[] = [], claimedLineIds = new Set<string>(), clearedLineIdByCoord = new Map<string, string>();
+    for (const r of rowsRef.current) {
+      const pm = parsePriceToMinor(r.unitPrice); if (pm === null || !r.colorId || !r.fitId) continue;
+      const up = formatPurchaseDecimal(pm.toString());
+      for (const [sid, c] of Object.entries(r.cells)) if (c.lineId && (c.quantity.trim() === '' || c.quantity.trim() === '0')) {
+        const ck = JSON.stringify([r.productId, r.colorId, r.fitId, sid, up]); if (!clearedLineIdByCoord.has(ck)) clearedLineIdByCoord.set(ck, c.lineId);
+      }
+    }
     for (const r of rowsRef.current) {
       if (r.skuPhase === 'loading') return { error: `「${r.productCode}」规格正在读取，请稍候再保存。` };
       if (r.skuPhase === 'error') return { error: `「${r.productCode}」规格读取失败，请先重试或删除该行。` };
@@ -925,8 +932,12 @@ export function PurchasesEditor(p: {
       const unitPrice = formatPurchaseDecimal(priceMinor.toString());
       for (const { sizeId, cell, q } of activeCells) {
         const skuId = cell.skuId ?? r.skuBySize[sizeId];
+        const ck = JSON.stringify([r.productId, r.colorId, r.fitId, sizeId, unitPrice]);
+        const reusedLineId = !cell.lineId ? clearedLineIdByCoord.get(ck) : undefined;
+        const resolvedLineId = cell.lineId ?? (reusedLineId && !claimedLineIds.has(reusedLineId) ? reusedLineId : undefined);
+        if (resolvedLineId) claimedLineIds.add(resolvedLineId);
         lines.push({
-          ...(cell.lineId ? { lineId: cell.lineId } : {}),
+          ...(resolvedLineId ? { lineId: resolvedLineId } : {}),
           ...(skuId ? { skuId } : { spec: { productId: r.productId, colorId: r.colorId, fitId: r.fitId, sizeId } }),
           quantity: q.toString(),
           unitPrice,

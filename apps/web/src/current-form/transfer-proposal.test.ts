@@ -523,15 +523,12 @@ test('entering quantity before selecting color, scanning a color barcode, then s
         assert.ok(session.setPendingRowSizeQuantity(r.rowId!, group, sizeM, '3'));
         assert.ok(await scanner.scan('BAR-231'));
         assert.equal(session.getSnapshot().draft.lines[0]?.quantity, '1');
-        // Now select color1 on pendingRow -> merges cleanly into draft.lines as 4
+        // Now select color1 on pendingRow -> stays explicit pendingRow without silently mutating draft; save detects duplicate clearly
         assert.ok(session.selectPendingRowSpec(r.rowId!, 'color', color1));
-        assert.equal(session.getSnapshot().pendingRows.length, 0);
-        assert.equal(session.getSnapshot().draft.lines.length, 1);
-        assert.equal(session.getSnapshot().draft.lines[0]?.quantity, '4');
-        const saved = session.saveProposal(null);
-        assert.ok(saved);
-        assert.equal(saved.lines.length, 1);
-        assert.equal(saved.lines[0]?.quantity, '4');
+        assert.equal(session.getSnapshot().pendingRows.length, 1);
+        assert.equal(session.getSnapshot().draft.lines[0]?.quantity, '1');
+        assert.equal(session.saveProposal(null), null);
+        assert.match(session.getSnapshot().errors.join(' '), /重复/);
     } finally {
         scanner.dispose();
         context.clear();
