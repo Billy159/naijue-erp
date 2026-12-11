@@ -412,7 +412,7 @@ export function FinanceReconciliationPage(props: FinanceReportCommonProps) {
     setDebtCopiedFrom(debtEditing.number);
     setDebtCopyWarning(enabled ? null : (!refs ? '复制提示：往来单位列表尚未加载，请刷新后重新选择往来单位' : '复制提示：原单往来单位已停用，已自动清空，请重新选择'));
     if (!enabled) setDebtPartyKey('');
-    setDebtEditing(null); setDebtViewOnly(false); setDebtDrawerErr(null); setConfirmVoidDebt(null);
+    setDebtEditing(null); setDebtViewOnly(false); setDebtDrawerErr(null); setConfirmVoidDebt(null); setDebtIncludeInProfit(false);
     setDebtDate(todayIso()); setDebtAmount(''); setDebtCopySeq(s => s + 1);
   };
 
