@@ -45,7 +45,7 @@ BEGIN
   FROM (SELECT DISTINCT unnest(p_product_ids) AS pid ORDER BY 1) locked;
   INSERT INTO naijue_erp.product_cost_state (product_id, avg_purchase_cost, latest_purchase_cost, updated_at)
   SELECT t.product_id,
-    CASE WHEN COALESCE(agg.net_qty,0)>0 AND COALESCE(agg.net_amt,0)>0 AND ROUND(agg.net_amt/agg.net_qty,2)<=9999999999999999.99 THEN ROUND(agg.net_amt/agg.net_qty,2) ELSE NULL END,
+    CASE WHEN COALESCE(agg.net_qty,0)>0 AND COALESCE(agg.net_amt,0)>0 AND ROUND(agg.net_amt/agg.net_qty,2)>0 AND ROUND(agg.net_amt/agg.net_qty,2)<=9999999999999999.99 THEN ROUND(agg.net_amt/agg.net_qty,2) ELSE NULL END,
     lat.unit_price, now()
   FROM (SELECT DISTINCT unnest(p_product_ids) AS product_id) t
   JOIN naijue_erp.product p ON p.id = t.product_id
@@ -72,7 +72,7 @@ BEGIN
   SELECT SUM(pl.quantity)::numeric, SUM(pl.line_amount)::numeric INTO v_qty, v_amt
   FROM naijue_erp.purchase_line pl JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id JOIN naijue_erp.sku sk ON sk.id=pl.sku_id
   WHERE ph.status='APPROVED' AND ph.business_date<=p_business_date AND pl.is_current=true AND pl.unit_price>0 AND sk.product_id=p_product_id;
-  IF COALESCE(v_qty,0)>0 AND COALESCE(v_amt,0)>0 AND ROUND(v_amt/v_qty,2)<=9999999999999999.99 THEN unit_cost := ROUND(v_amt/v_qty,2); cost_source := 'PURCHASE_AVG'; RETURN NEXT; RETURN; END IF;
+  IF COALESCE(v_qty,0)>0 AND COALESCE(v_amt,0)>0 AND ROUND(v_amt/v_qty,2)>0 AND ROUND(v_amt/v_qty,2)<=9999999999999999.99 THEN unit_cost := ROUND(v_amt/v_qty,2); cost_source := 'PURCHASE_AVG'; RETURN NEXT; RETURN; END IF;
   SELECT pl.unit_price INTO v_price FROM naijue_erp.purchase_line pl JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id JOIN naijue_erp.sku sk ON sk.id=pl.sku_id
   WHERE ph.status='APPROVED' AND ph.business_type='PURCHASE' AND ph.business_date<=p_business_date AND pl.is_current=true AND pl.quantity>0 AND pl.unit_price>0 AND sk.product_id=p_product_id
   ORDER BY ph.business_date DESC, ph.approved_at DESC NULLS LAST, ph.id DESC, pl.line_no DESC LIMIT 1;
@@ -128,8 +128,8 @@ BEGIN
     SELECT DISTINCT sk.product_id, sh.business_date FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id JOIN naijue_erp.sku sk ON sk.id=sl.sku_id WHERE sh.status='APPROVED' AND sl.is_current=true
   ), resolved AS (
     SELECT dp.product_id, dp.business_date,
-      CASE WHEN COALESCE(cp.cum_qty,0)>0 AND COALESCE(cp.cum_amt,0)>0 AND ROUND(cp.cum_amt/cp.cum_qty,2)<=9999999999999999.99 THEN ROUND(cp.cum_amt/cp.cum_qty,2) WHEN COALESCE(lb.unit_price,0)>0 THEN lb.unit_price WHEN COALESCE(fa.unit_price,0)>0 THEN fa.unit_price WHEN COALESCE(pcs.reference_cost,0)>0 THEN pcs.reference_cost WHEN COALESCE(p.purchase_price,0)>0 THEN p.purchase_price ELSE 0::numeric(18,2) END AS unit_cost,
-      CASE WHEN COALESCE(cp.cum_qty,0)>0 AND COALESCE(cp.cum_amt,0)>0 AND ROUND(cp.cum_amt/cp.cum_qty,2)<=9999999999999999.99 THEN 'PURCHASE_AVG' WHEN COALESCE(lb.unit_price,0)>0 THEN 'PURCHASE_LATEST' WHEN COALESCE(fa.unit_price,0)>0 THEN 'PURCHASE_LATEST' WHEN COALESCE(pcs.reference_cost,0)>0 THEN 'REFERENCE_COST' WHEN COALESCE(p.purchase_price,0)>0 THEN 'PRODUCT_PURCHASE_PRICE' ELSE 'MISSING' END AS cost_source
+      CASE WHEN COALESCE(cp.cum_qty,0)>0 AND COALESCE(cp.cum_amt,0)>0 AND ROUND(cp.cum_amt/cp.cum_qty,2)>0 AND ROUND(cp.cum_amt/cp.cum_qty,2)<=9999999999999999.99 THEN ROUND(cp.cum_amt/cp.cum_qty,2) WHEN COALESCE(lb.unit_price,0)>0 THEN lb.unit_price WHEN COALESCE(fa.unit_price,0)>0 THEN fa.unit_price WHEN COALESCE(pcs.reference_cost,0)>0 THEN pcs.reference_cost WHEN COALESCE(p.purchase_price,0)>0 THEN p.purchase_price ELSE 0::numeric(18,2) END AS unit_cost,
+      CASE WHEN COALESCE(cp.cum_qty,0)>0 AND COALESCE(cp.cum_amt,0)>0 AND ROUND(cp.cum_amt/cp.cum_qty,2)>0 AND ROUND(cp.cum_amt/cp.cum_qty,2)<=9999999999999999.99 THEN 'PURCHASE_AVG' WHEN COALESCE(lb.unit_price,0)>0 THEN 'PURCHASE_LATEST' WHEN COALESCE(fa.unit_price,0)>0 THEN 'PURCHASE_LATEST' WHEN COALESCE(pcs.reference_cost,0)>0 THEN 'REFERENCE_COST' WHEN COALESCE(p.purchase_price,0)>0 THEN 'PRODUCT_PURCHASE_PRICE' ELSE 'MISSING' END AS cost_source
     FROM pairs dp JOIN naijue_erp.product p ON p.id=dp.product_id LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id=dp.product_id
     LEFT JOIN LATERAL (SELECT cum_qty, cum_amt FROM cum_p c WHERE c.product_id=dp.product_id AND c.business_date<=dp.business_date ORDER BY c.business_date DESC LIMIT 1) cp ON true
     LEFT JOIN LATERAL (SELECT unit_price FROM pos_p pp WHERE pp.product_id=dp.product_id AND pp.business_date<=dp.business_date ORDER BY pp.business_date DESC, pp.approved_at DESC NULLS LAST, pp.purchase_id DESC, pp.line_no DESC LIMIT 1) lb ON true
