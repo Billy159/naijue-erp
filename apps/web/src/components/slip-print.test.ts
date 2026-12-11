@@ -913,13 +913,14 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
   for (const [y, width, height] of [['$y', '$w', '$headH'], ['$y', '$w', '$rowH'], ['$sy', '$sw', '$baseRowH'], ['$sy', '$sw', '$srH']]) {
     assert.ok(winPs1.includes(`$g.DrawLine($pen,$ox,${y}+${height},$ox+${width},${y}+${height})`));
   }
-  assert.match(winPs1, /version=12;canSelfUpdate=\$true;paperSize='241x140mm'/);
+  assert.match(winPs1, /version=13;canSelfUpdate=\$true;paperSize='241x140mm'/);
   assert.ok(winPs1.includes("if($req.method -eq 'POST' -and $req.path -eq '/self-update')"));
   assert.ok(winPs1.includes("if($req.method -eq 'POST' -and $req.path -eq '/printer-preferences')"));
   assert.ok(winPs1.includes("if([string]$n -ceq $want){$matched=[string]$n; break}"));
-  assert.ok(winPs1.includes("Join-Path $env:WINDIR 'Sysnative\\rundll32.exe'"));
-  assert.ok(winPs1.includes("Join-Path $env:WINDIR 'System32\\rundll32.exe'"));
-  assert.ok(winPs1.includes("$psi.UseShellExecute=$false; [void][System.Diagnostics.Process]::Start($psi)"));
+  assert.ok(winPs1.includes("Join-Path $env:WINDIR 'Sysnative\\cmd.exe'"));
+  assert.ok(winPs1.includes("Join-Path $env:WINDIR 'System32\\cmd.exe'"));
+  assert.ok(winPs1.includes("start \"\" printui.exe /e /n \"!NAIJUE_PRINTER!\""));
+  assert.ok(winPs1.includes("$psi.UseShellExecute=$false; $psi.CreateNoWindow=$true; $psi.EnvironmentVariables['NAIJUE_PRINTER']=$matched"));
   assert.doesNotMatch(winPs1, /\$p\.footer|制单人|审核人|打印人|签收人/);
 
   const origFetch = globalThis.fetch;
@@ -927,7 +928,7 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
     for (const [version, paperSize, current] of [
       [undefined, undefined, false], [1, '241x140mm', false], [2, '241x93mm', false],
       [2, '241x140mm', false], [3, '241x140mm', false], [4, '241x140mm', false],
-      [5, '241x140mm', false], [6, '241x93mm', false], [6, '241x140mm', false], [7, '241x93mm', false], [7, '241x140mm', false], [8, '241x140mm', true], [9, '241x140mm', true], [10, '241x140mm', true], [11, '241x140mm', true], [12, '241x140mm', true],
+      [5, '241x140mm', false], [6, '241x93mm', false], [6, '241x140mm', false], [7, '241x93mm', false], [7, '241x140mm', false], [8, '241x140mm', true], [9, '241x140mm', true], [10, '241x140mm', true], [11, '241x140mm', true], [12, '241x140mm', true], [13, '241x140mm', true],
     ] as const) {
       const printers = [{ name: 'EPSON', isDefault: true }];
       globalThis.fetch = async () => Response.json({ ok: true, service: 'naijue-print-helper', version, paperSize, platform: 'win32', printers });
