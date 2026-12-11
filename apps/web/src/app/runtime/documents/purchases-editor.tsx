@@ -574,8 +574,14 @@ export function PurchasesEditor(p: {
       const autoColorName = autoColorId ? (colors[0]![1] ?? '') : '';
       const autoFitId = autoColorId ? autoFitForColor(skus, autoColorId) : '';
       const autoFitName = autoFitId ? (skus.find(s => s.fitId === autoFitId)?.fitName ?? '') : '';
-      let resolvedReady = false;
-      let hasNonZeroQty = false;
+      const currentRowSnapshot = rowsRef.current.find(r => r.key === rowKey);
+      const hasNonZeroQty = currentRowSnapshot
+        ? Object.values(currentRowSnapshot.cells).some(cell => {
+          const q = normalizeCellQty(cell.quantity, businessTypeRef.current);
+          return q !== null && q !== 0n;
+        })
+        : false;
+      const resolvedReady = Boolean((currentRowSnapshot?.colorId || autoColorId) && (currentRowSnapshot?.fitId || autoFitId));
       setRows(prev => {
         const next = prev.map(r => {
           if (r.key !== rowKey) return r;
@@ -591,11 +597,8 @@ export function PurchasesEditor(p: {
           }
           const updatedCells: Record<string, MatrixCell> = {};
           for (const [sid, cell] of Object.entries(r.cells)) {
-            const q = normalizeCellQty(cell.quantity, businessTypeRef.current);
-            if (q !== null && q !== 0n) hasNonZeroQty = true;
             updatedCells[sid] = skuBySize[sid] ? { ...cell, skuId: skuBySize[sid] } : { quantity: cell.quantity, ...(cell.lineId ? { lineId: cell.lineId } : {}) };
           }
-          resolvedReady = Boolean(nextColorId && nextFitId);
           return {
             ...r,
             sizeGroupId: r.sizeGroupId === 'other' ? (prod.sizeGroupId ?? skus[0]?.sizeGroupId ?? 'other') : r.sizeGroupId,

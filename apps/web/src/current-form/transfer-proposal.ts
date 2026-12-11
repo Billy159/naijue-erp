@@ -47,15 +47,10 @@ export interface TransferProposal {
   readonly lines: readonly TransferProposalLine[];
 }
 export interface TransferPendingRow {
-  readonly id: string;
-  readonly product: CurrentFormProduct;
-  readonly color: { readonly id: string; readonly name: string } | null;
-  readonly fit: { readonly id: string; readonly name: string } | null;
-  readonly defaultFit?: { readonly id: string; readonly name: string } | null;
-  readonly defaultFitSkus?: readonly DocumentFitSku[];
-  readonly skus: readonly CurrentFormSku[];
-  readonly phase: 'loading' | 'ready' | 'error';
-  readonly sizeQuantities: Readonly<Record<string, string>>;
+  readonly id: string; readonly product: CurrentFormProduct;
+  readonly color: { readonly id: string; readonly name: string } | null; readonly fit: { readonly id: string; readonly name: string } | null;
+  readonly defaultFit?: { readonly id: string; readonly name: string } | null; readonly defaultFitSkus?: readonly DocumentFitSku[];
+  readonly skus: readonly CurrentFormSku[]; readonly phase: 'loading' | 'ready' | 'error'; readonly sizeQuantities: Readonly<Record<string, string>>;
 }
 export interface TransferProposalSnapshot {
   readonly draft: TransferProposal; readonly dirty: boolean; readonly disposed: boolean;
@@ -232,20 +227,13 @@ export class TransferProposalSession {
     if (ok) this.#publish({ matrixQuantities: Object.fromEntries(Object.entries(this.#state.matrixQuantities).filter(([, cell]) => cell.rowKey !== key)) }); return ok;
   }
   #cancelSkuRead(): void { this.#skuSequence++; this.#skuRead?.abort(); this.#skuRead = null; }
-  #cancelRowSkuRead(rowId: string): void {
-    const active = this.#rowSkuReads.get(rowId);
-    if (active) { active.controller.abort(); this.#rowSkuReads.delete(rowId); }
-  }
-  #cancelAllRowSkuReads(): void {
-    for (const active of this.#rowSkuReads.values()) active.controller.abort();
-    this.#rowSkuReads.clear();
-  }
+  #cancelRowSkuRead(rowId: string): void { const active = this.#rowSkuReads.get(rowId); if (active) { active.controller.abort(); this.#rowSkuReads.delete(rowId); } }
+  #cancelAllRowSkuReads(): void { for (const active of this.#rowSkuReads.values()) active.controller.abort(); this.#rowSkuReads.clear(); }
   async addPendingRowWithAutoSpecs(id: string): Promise<{ readonly ok: boolean; readonly rowId: string | null; readonly readyForQty: boolean }> {
     const p = this.#state.picker, product = p?.kind === 'PRODUCT' && (p.phase === 'ready' || p.appendingCandidates) ? p.result?.items.find(row => row.id === id) as CurrentFormProduct | undefined : undefined;
     if (this.#state.disposed || !product) return { ok: false, rowId: null, readyForQty: false };
     this.closePicker(); this.#cancelSkuRead();
-    const rowId = `pending-row-${++this.#nextPendingRow}`;
-    const row: TransferPendingRow = { id: rowId, product, color: null, fit: null, skus: [], phase: 'loading', sizeQuantities: {} };
+    const rowId = `pending-row-${++this.#nextPendingRow}`, row: TransferPendingRow = { id: rowId, product, color: null, fit: null, skus: [], phase: 'loading', sizeQuantities: {} };
     this.#revision++; this.#appendBasis = null;
     this.#publish({ pending: emptyPending(), pendingRows: [...this.#state.pendingRows, row], dirty: true, errors: [], notice: null, appendRequest: null });
     await this.readPendingRowSkus(rowId);
@@ -285,84 +273,84 @@ export class TransferProposalSession {
         product = current;
         this.#publish({ pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, product } : item) });
       }
-      const productId = product.id, sizeGroupId = product.sizeGroupId;
-      if (!sizeGroupId) throw new Error('CURRENT_PRODUCT_SIZE_GROUP_MISSING');
+      const productId = product.id, sizeGroupId = product.sizeGroupId; if (!sizeGroupId) throw new Error('CURRENT_PRODUCT_SIZE_GROUP_MISSING');
       const complete = await readCompleteSkuPages(this.#skuPool, signal, (nextPage, operationSignal) => this.#reader.readProductSkus({ context: { kind: 'TRANSFER' }, productId, page: nextPage, pageSize: 20 }, operationSignal), 1, productId, sizeGroupId);
       if (!isCurrent()) return;
-      const all = complete.items;
-      const known = new Map<string, CurrentFormSku>();
+      const all = complete.items, known = new Map<string, CurrentFormSku>();
       for (const sku of all) { if (sku.productId !== product.id) throw new TypeError('Foreign product SKU.'); known.set(sku.id, sku); }
-      const now = this.#state.pendingRows.find(item => item.id === rowId);
-      if (!now) return;
-      const refreshDefault = !now.fit || !!now.defaultFit;
-      const defaultFitSkus = refreshDefault ? standardDocumentFitSkus(all) : (now.defaultFitSkus ?? []);
-      const defaultFit = refreshDefault ? defaultDocumentFit(defaultFitSkus, now.color?.id) : (now.defaultFit ?? null);
-      this.#publish({
-        pendingRows: this.#state.pendingRows.map(item => item.id === rowId
-          ? { ...item, product, ...(refreshDefault ? { fit: defaultFit, defaultFit, defaultFitSkus } : {}), phase: 'ready' as const, skus: [...known.values()] }
-          : item),
-      });
+      const now = this.#state.pendingRows.find(item => item.id === rowId); if (!now) return;
+      const refreshDefault = !now.fit || !!now.defaultFit, defaultFitSkus = refreshDefault ? standardDocumentFitSkus(all) : (now.defaultFitSkus ?? []), defaultFit = refreshDefault ? defaultDocumentFit(defaultFitSkus, now.color?.id) : (now.defaultFit ?? null);
+      this.#publish({ pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, product, ...(refreshDefault ? { fit: defaultFit, defaultFit, defaultFitSkus } : {}), phase: 'ready' as const, skus: [...known.values()] } : item) });
     } catch (error) {
       if (!isCurrent()) return;
       if (error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(error.kind)) { this.#scope.dispose(); try { this.#onAccessFailure?.(error); } catch { /* cleared first */ } return; }
-      this.#publish({
-        pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, phase: 'error' as const } : item),
-        notice: error instanceof Error && error.message.startsWith('CURRENT_PRODUCT_SIZE_GROUP_') ? '商品实际所属尺码组缺失或不一致，未使用其他组；输入已保留。' : '实际规格未能读取，输入仍保留，可明确重试。',
-      });
-    } finally {
-      if (this.#rowSkuReads.get(rowId)?.controller === controller) this.#rowSkuReads.delete(rowId);
-    }
+      this.#publish({ pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, phase: 'error' as const } : item), notice: error instanceof Error && error.message.startsWith('CURRENT_PRODUCT_SIZE_GROUP_') ? '商品实际所属尺码组缺失或不一致，未使用其他组；输入已保留。' : '实际规格未能读取，输入仍保留，可明确重试。' });
+    } finally { if (this.#rowSkuReads.get(rowId)?.controller === controller) this.#rowSkuReads.delete(rowId); }
+  }
+  #mergePendingRowIntoDraft(row: TransferPendingRow, extraSku?: CurrentFormSku): { readonly ok: boolean; readonly nextSkuQty?: string } {
+    if (!row.color || !row.fit || !row.product.sizeGroupId) return { ok: false };
+    const draft = this.#state.draft, matrix = this.#state.matrixQuantities, rowKey = transferProposalRowKey({ productId: row.product.id, colorId: row.color.id, fitId: row.fit.id, sizeGroupId: row.product.sizeGroupId }), group = this.#sizeGroups.get(row.product.sizeGroupId), additions = new Map<string, bigint>();
+    for (const [sizeId, raw] of Object.entries(row.sizeQuantities)) { const trimmed = raw.trim(); if (trimmed === '' || trimmed === '0') continue; if (!/^[1-9]\d{0,18}$/.test(trimmed)) return { ok: false }; additions.set(sizeId, quantity(trimmed)); }
+    if (extraSku) additions.set(extraSku.sizeId, (additions.get(extraSku.sizeId) ?? 0n) + 1n);
+    if (!additions.size) return { ok: false };
+    let nextLines = [...draft.lines], nextSkuQty: string | undefined; const nextMatrix = { ...matrix };
+    try {
+      for (const [sizeId, addQty] of additions) {
+        const coordinate = JSON.stringify([row.product.id, row.color.id, row.fit.id, sizeId]), existing = nextLines.find(line => lineCoordinate(line) === coordinate), matrixKey = JSON.stringify([rowKey, sizeId]), cell = nextMatrix[matrixKey];
+        let totalAdd = addQty;
+        if (cell && cell.quantity !== '') { if (!/^(?:0|[1-9]\d{0,18})$/.test(cell.quantity)) throw Error(); totalAdd = quantity((totalAdd + quantity(cell.quantity)).toString()); }
+        delete nextMatrix[matrixKey];
+        if (existing) {
+          if (!/^[1-9]\d{0,18}$/.test(existing.quantity)) throw Error();
+          const merged = quantity((quantity(existing.quantity) + totalAdd).toString()).toString();
+          nextLines = nextLines.map(line => line === existing ? { ...line, quantity: merged } : line);
+          if (extraSku && sizeId === extraSku.sizeId) nextSkuQty = merged;
+        } else {
+          const matches = row.skus.filter(s => s.productId === row.product.id && s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === sizeId && s.sizeGroupId === row.product.sizeGroupId);
+          const resolvedSku = (extraSku && sizeId === extraSku.sizeId) ? extraSku : (matches.length === 1 ? matches[0] : undefined), mergedStr = quantity(totalAdd.toString()).toString();
+          if (resolvedSku) nextLines.push({ sku: resolvedSku, product: row.product, quantity: mergedStr });
+          else { const sizeObj = group?.sizes.find(s => s.id === sizeId); if (!group || !sizeObj) throw Error(); nextLines.push({ sku: null, product: row.product, quantity: mergedStr, specification: { color: row.color, fit: row.fit, size: { id: sizeObj.id, name: sizeObj.name }, sizeGroup: { id: group.id, name: group.name } } }); }
+          if (extraSku && sizeId === extraSku.sizeId) nextSkuQty = mergedStr;
+        }
+      }
+      if (nextLines.length > DOCUMENT_PREPARE_MAX_LINES) throw Error();
+    } catch { return { ok: false }; }
+    this.#cancelRowSkuRead(row.id); this.#revision++; this.#appendBasis = null;
+    this.#publish({ draft: { ...draft, lines: nextLines }, matrixQuantities: nextMatrix, pendingRows: this.#state.pendingRows.filter(item => item.id !== row.id), dirty: true, errors: [], notice: extraSku ? null : `「${row.product.code} ${row.color.name}/${row.fit.name}」已并入已有同规格明细。`, appendRequest: null });
+    return { ok: true, ...(nextSkuQty !== undefined ? { nextSkuQty } : {}) };
   }
   selectPendingRowSpec(rowId: string, kind: 'color' | 'fit', id: string): boolean {
-    const row = this.#state.pendingRows.find(item => item.id === rowId);
-    if (this.#state.disposed || !row || row.phase !== 'ready') return false;
-    const sku = row.skus.find(item => kind === 'color' ? item.colorId === id : item.fitId === id);
-    if (!sku) return false;
+    const row = this.#state.pendingRows.find(item => item.id === rowId); if (this.#state.disposed || !row || row.phase !== 'ready') return false;
+    const sku = row.skus.find(item => kind === 'color' ? item.colorId === id : item.fitId === id); if (!sku) return false;
     let next: TransferPendingRow;
     if (kind === 'color') {
-      const manualFit = row.defaultFit ? null : row.fit;
-      const manualStillValid = manualFit && row.skus.some(s => s.colorId === sku.colorId && s.fitId === manualFit.id);
+      const manualFit = row.defaultFit ? null : row.fit, manualStillValid = manualFit && row.skus.some(s => s.colorId === sku.colorId && s.fitId === manualFit.id);
       const colorFits = [...new Map(row.skus.filter(s => s.colorId === sku.colorId).map(s => [s.fitId, { id: s.fitId, name: s.fitName }])).values()];
-      const defaultFit = !manualStillValid
-        ? (colorFits.length === 1 ? colorFits[0]! : defaultDocumentFit(row.defaultFitSkus ?? standardDocumentFitSkus(row.skus), sku.colorId))
-        : null;
-      next = {
-        ...row,
-        color: { id: sku.colorId, name: sku.colorName },
-        fit: manualStillValid ? manualFit : defaultFit,
-        defaultFit,
-      };
-    } else {
-      next = { ...row, fit: { id: sku.fitId, name: sku.fitName }, defaultFit: null };
+      const defaultFit = !manualStillValid ? (colorFits.length === 1 ? colorFits[0]! : defaultDocumentFit(row.defaultFitSkus ?? standardDocumentFitSkus(row.skus), sku.colorId)) : null;
+      next = { ...row, color: { id: sku.colorId, name: sku.colorName }, fit: manualStillValid ? manualFit : defaultFit, defaultFit };
+    } else next = { ...row, fit: { id: sku.fitId, name: sku.fitName }, defaultFit: null };
+    this.closePicker();
+    if (next.color && next.fit && next.product.sizeGroupId) {
+      const targetRowKey = transferProposalRowKey({ productId: next.product.id, colorId: next.color.id, fitId: next.fit.id, sizeGroupId: next.product.sizeGroupId });
+      if (this.#state.draft.lines.some(line => transferProposalRowKey(transferProposalLineIdentity(line)) === targetRowKey) && Object.values(next.sizeQuantities).some(raw => raw.trim() !== '' && raw.trim() !== '0')) {
+        if (this.#mergePendingRowIntoDraft(next).ok) return true;
+      }
     }
     this.#revision++; this.#appendBasis = null;
-    this.#publish({
-      pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? next : item),
-      dirty: true, errors: [], notice: null, appendRequest: null,
-    });
-    this.closePicker();
+    this.#publish({ pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? next : item), dirty: true, errors: [], notice: null, appendRequest: null });
     return true;
   }
   setPendingRowSizeQuantity(rowId: string, group: DictionarySizeGroup, sizeId: string, raw: string): boolean {
     const row = this.#state.pendingRows.find(item => item.id === rowId);
-    if (this.#state.disposed || !row || !group.sizes.some(size => size.id === sizeId)) return false;
-    if (row.product.sizeGroupId && row.product.sizeGroupId !== group.id) return false;
-    this.#sizeGroups.set(group.id, freeze(structuredClone(group)));
-    this.#revision++; this.#appendBasis = null;
-    this.#publish({
-      pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, sizeQuantities: { ...item.sizeQuantities, [sizeId]: raw } } : item),
-      dirty: true, errors: [], notice: null, appendRequest: null,
-    });
+    if (this.#state.disposed || !row || !group.sizes.some(size => size.id === sizeId) || (row.product.sizeGroupId && row.product.sizeGroupId !== group.id)) return false;
+    this.#sizeGroups.set(group.id, freeze(structuredClone(group))); this.#revision++; this.#appendBasis = null;
+    this.#publish({ pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, sizeQuantities: { ...item.sizeQuantities, [sizeId]: raw } } : item), dirty: true, errors: [], notice: null, appendRequest: null });
     return true;
   }
   removePendingRow(rowId: string): boolean {
     if (this.#state.disposed || !this.#state.pendingRows.some(item => item.id === rowId)) return false;
-    this.#cancelRowSkuRead(rowId);
-    this.#revision++; this.#appendBasis = null;
-    this.#publish({
-      pendingRows: this.#state.pendingRows.filter(item => item.id !== rowId),
-      dirty: true, errors: [], notice: null, appendRequest: null,
-    });
+    this.#cancelRowSkuRead(rowId); this.#revision++; this.#appendBasis = null;
+    this.#publish({ pendingRows: this.#state.pendingRows.filter(item => item.id !== rowId), dirty: true, errors: [], notice: null, appendRequest: null });
     return true;
   }
   #pending(pending: TransferPendingEntry): void {
@@ -553,17 +541,9 @@ export class TransferProposalSession {
         if (matchingPending.length === 1) {
           const targetRow = matchingPending[0]!;
           if (targetRow.product.sizeGroupId && targetRow.product.sizeGroupId !== sku.sizeGroupId) return { ok: false, message: '原数量或规格尚未有效、存在冲突或已达上限，请先核对；未覆盖输入。' };
-          const currentRaw = (targetRow.sizeQuantities[sku.sizeId] ?? '').trim();
-          if (currentRaw !== '' && !/^(?:0|[1-9]\d{0,18})$/.test(currentRaw)) return { ok: false, message: '原数量或规格尚未有效、存在冲突或已达上限，请先核对；未覆盖输入。' };
-          try {
-            const nextQty = quantity(((currentRaw ? quantity(currentRaw) : 0n) + 1n).toString()).toString();
-            this.#revision++; this.#appendBasis = null;
-            this.#publish({
-              pendingRows: pendingRows.map(row => row.id === targetRow.id ? { ...row, sizeQuantities: { ...row.sizeQuantities, [sku.sizeId]: nextQty } } : row),
-              dirty: true, errors: [], notice: null, appendRequest: null,
-            });
-            return { ok: true, message: `已录入 ${sku.skuCode}，数量 ${nextQty}。` };
-          } catch { return { ok: false, message: '原数量或规格尚未有效、存在冲突或已达上限，请先核对；未覆盖输入。' }; }
+          const promoted = this.#mergePendingRowIntoDraft(targetRow, sku);
+          if (!promoted.ok || !promoted.nextSkuQty) return { ok: false, message: '原数量或规格尚未有效、存在冲突或已达上限，请先核对；未覆盖输入。' };
+          return { ok: true, message: `已录入 ${sku.skuCode}，数量 ${promoted.nextSkuQty}。` };
         }
         const coordinate = JSON.stringify([sku.productId, sku.colorId, sku.fitId, sku.sizeId]);
         const matching = draft.lines.filter(row => lineCoordinate(row) === coordinate), existing = matching[0];

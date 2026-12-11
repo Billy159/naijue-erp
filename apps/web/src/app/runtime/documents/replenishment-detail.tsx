@@ -309,8 +309,12 @@ export function ReplenishmentEditor(p: { accountId: string; role: 'ADMIN' | 'WAR
     if (!pr.colors.length) { p.notify('该商品暂无可用规格，请先维护商品规格'); return; }
     const existingKeys = new Set(rowsRef.current.filter(r => r.productId === pr.productId).map(r => `${r.colorName}|${r.fitName ?? ''}`));
     const unused = pr.colors.filter(c => !existingKeys.has(`${c.colorName}|${c.fitName ?? ''}`));
-    const pool = unused.length > 0 ? unused : pr.colors;
-    const targetColorName = pool[0]!.colorName, colorFits = pool.filter(c => c.colorName === targetColorName);
+    if (!unused.length) {
+      setSearch(''); setAnchor(null);
+      p.notify(`「${pr.productCode}」的全部规格已在明细中，请直接修改对应行数量`);
+      return;
+    }
+    const targetColorName = unused[0]!.colorName, colorFits = unused.filter(c => c.colorName === targetColorName);
     const defaultCol = colorFits.find(c => c.fitName === '标准' || c.fitName === '均码' || c.fitName === '常规') ?? colorFits[0]!;
     const merged = mergeColorRow(rowsRef.current, qtyBySkuRef.current, pr, defaultCol, {});
     if (merged.staleSpec) { p.notify('同货号已有行的规格与最新商品资料不一致，请先删行后重新选择'); return; }

@@ -489,8 +489,45 @@ test('scanning same SKU as an active pendingRow increments that pendingRow in pl
         assert.ok(r.rowId);
         assert.ok(session.setPendingRowSizeQuantity(r.rowId!, group, sizeM, '3'));
         assert.ok(await scanner.scan('BAR-221'));
-        assert.equal(session.getSnapshot().draft.lines.length, 0);
-        assert.equal(session.getSnapshot().pendingRows[0]?.sizeQuantities[sizeM], '4');
+        assert.equal(session.getSnapshot().pendingRows.length, 0);
+        assert.equal(session.getSnapshot().draft.lines.length, 1);
+        assert.equal(session.getSnapshot().draft.lines[0]?.quantity, '4');
+        const saved = session.saveProposal(null);
+        assert.ok(saved);
+        assert.equal(saved.lines.length, 1);
+        assert.equal(saved.lines[0]?.quantity, '4');
+    } finally {
+        scanner.dispose();
+        context.clear();
+    }
+});
+test('entering quantity before selecting color, scanning a color barcode, then selecting that color merges into draft cleanly', async () => {
+    const color1 = entityId('color', uuid(40)), color2 = entityId('color', uuid(43));
+    const fit1 = entityId('fit', uuid(41)), sizeM = entityId('size', uuid(42));
+    const sku1: CurrentFormSku = { ...sku, id: entityId('sku', uuid(231)), colorId: color1, colorName: '黑', fitId: fit1, fitName: '标准', sizeId: sizeM, sizeName: 'M' };
+    const sku2: CurrentFormSku = { ...sku, id: entityId('sku', uuid(232)), colorId: color2, colorName: '白', fitId: fit1, fitName: '标准', sizeId: sizeM, sizeName: 'M' };
+    const group = { id: product.sizeGroupId!, name: '上装', sizes: [{ id: sizeM, name: 'M', displayOrder: 1 }] };
+    const { session, context } = setup({
+        async readProductSkus() { return page([sku1, sku2]); },
+        async readSizeGroups() { return { items: [group], total: 1, page: 1, pageSize: 100 }; },
+        async readBarcode(query) { return { state: 'FOUND', barcode: query.barcode, binding: { id: uuid(89), kind: 'MAIN' }, sku: sku1 }; },
+    });
+    const scanner = session.createScanner();
+    try {
+        await session.openPicker('FROM'); assert.ok(await session.select(uuid(1)));
+        await session.openPicker('TO'); assert.ok(await session.select(uuid(2)));
+        await session.openPicker('PRODUCT');
+        const r = await session.addPendingRowWithAutoSpecs(product.id);
+        assert.ok(r.rowId);
+        // Enter qty before selecting color, then scan sku1
+        assert.ok(session.setPendingRowSizeQuantity(r.rowId!, group, sizeM, '3'));
+        assert.ok(await scanner.scan('BAR-231'));
+        assert.equal(session.getSnapshot().draft.lines[0]?.quantity, '1');
+        // Now select color1 on pendingRow -> merges cleanly into draft.lines as 4
+        assert.ok(session.selectPendingRowSpec(r.rowId!, 'color', color1));
+        assert.equal(session.getSnapshot().pendingRows.length, 0);
+        assert.equal(session.getSnapshot().draft.lines.length, 1);
+        assert.equal(session.getSnapshot().draft.lines[0]?.quantity, '4');
         const saved = session.saveProposal(null);
         assert.ok(saved);
         assert.equal(saved.lines.length, 1);
