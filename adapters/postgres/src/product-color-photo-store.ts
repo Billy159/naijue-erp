@@ -98,7 +98,7 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
     let began = false;
     try {
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
-      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`${input.productId}:${input.colorId}`]);
+      await client.query("SELECT pg_advisory_xact_lock(hashtext(lower($1)))", [`${input.productId}:${input.colorId}`]);
       const valid = await client.query("SELECT 1 AS ok FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL AND p.enabled = true JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL AND c.enabled = true WHERE s.product_id = $1 AND s.color_id = $2 AND s.enabled = true LIMIT 1", [input.productId, input.colorId]);
       if (valid.rows.length === 0) throw new ProductColorPhotoError("PRODUCT_COLOR_NOT_FOUND", "该商品下不存在指定启用颜色", 404);
       const replacedFiles: string[] = []; let displayOrder = 0;

@@ -72,6 +72,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
       return data;
     } catch (e) {
       if (queueSeqRef.current !== seq) return null;
+      if (!append) setQueue(old => ({ ...old, hasMore: false, items: [] }));
       const msg = e instanceof Error ? e.message : '加载待拍列表失败';
       setLinkError(msg);
       return null;

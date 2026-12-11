@@ -33,7 +33,7 @@ function createLimiter(max: number, windowMs = 60_000, maxEntries = 4096) {
     cur.c++; return true;
   };
 }
-const reqUuid = (raw: string, label: string) => { const s = (raw ?? "").trim(); if (!UUID_RE.test(s)) throw new ProductColorPhotoError("INVALID_ID", `${label}格式无效`, 400); return s; };
+const reqUuid = (raw: string, label: string) => { const s = (raw ?? "").trim().toLowerCase(); if (!UUID_RE.test(s)) throw new ProductColorPhotoError("INVALID_ID", `${label}格式无效`, 400); return s; };
 const reqSlot = (raw: string) => { const s = (raw ?? "").trim().toUpperCase() as ColorPhotoSlot; if (!VALID_SLOTS.has(s)) throw new ProductColorPhotoError("INVALID_SLOT", "图片位置仅支持 FRONT、BACK、HANG_TAG、DETAIL", 400); return s; };
 const fmtPhoto = (r: ProductColorPhotoRow, prefix: string) => ({ id: r.id, productId: r.productId, colorId: r.colorId, slot: r.slot, mime: r.mime, byteSize: r.byteSize, displayOrder: r.displayOrder, source: r.source, createdAt: r.createdAt, thumbnailUrl: `${prefix}/${r.id}/thumbnail`, originalUrl: `${prefix}/${r.id}/original` });
 const fmtGroup = (g: ProductColorGroup, prefix: string) => ({ colorId: g.colorId, colorName: g.colorName, isComplete: g.isComplete, front: g.front ? fmtPhoto(g.front, prefix) : null, back: g.back ? fmtPhoto(g.back, prefix) : null, hangTag: g.hangTag ? fmtPhoto(g.hangTag, prefix) : null, details: g.details.map(d => fmtPhoto(d, prefix)) });
