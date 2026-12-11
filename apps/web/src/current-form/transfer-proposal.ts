@@ -324,7 +324,7 @@ export class TransferProposalSession {
     return { ok: true, ...(nextSkuQty !== undefined ? { nextSkuQty } : {}) };
   }
   selectPendingRowSpec(rowId: string, kind: 'color' | 'fit', id: string): boolean {
-    const row = this.#state.pendingRows.find(item => item.id === rowId); if (this.#state.disposed || !row || row.phase !== 'ready') return false;
+    const row = this.#state.pendingRows.find(item => item.id === rowId); if (this.#state.disposed || this.#state.replacement || !row || row.phase !== 'ready') return false;
     const sku = row.skus.find(item => kind === 'color' ? item.colorId === id : item.fitId === id); if (!sku) return false;
     let next: TransferPendingRow;
     if (kind === 'color') {
