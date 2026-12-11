@@ -114,34 +114,59 @@ CREATE OR REPLACE FUNCTION naijue_erp.backfill_historical_sales_cost_snapshots(p
 BEGIN
   PERFORM naijue_erp.refresh_product_cost_state(ARRAY(SELECT DISTINCT sk.product_id FROM naijue_erp.purchase_line pl JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id JOIN naijue_erp.sku sk ON sk.id=pl.sku_id WHERE ph.status='APPROVED' AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=ph.import_batch_id AND ib.status='IMPORTED')) AND pl.is_current=true AND pl.unit_price>0));
   DELETE FROM naijue_erp.sales_line_cost_snapshot s USING naijue_erp.sales_line sl JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id WHERE s.sales_line_id=sl.id AND (sh.status<>'APPROVED' OR sl.is_current=false OR (sh.import_batch_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=sh.import_batch_id AND ib.status='IMPORTED')));
-  WITH daily_p AS (
+  WITH target_lines AS (
+    SELECT sl.id AS sales_line_id, sk.product_id, sh.business_date
+    FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id LEFT JOIN naijue_erp.sku sk ON sk.id=sl.sku_id
+    WHERE sh.status='APPROVED' AND sl.is_current=true
+      AND (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=sh.import_batch_id AND ib.status='IMPORTED'))
+      AND (p_overwrite OR NOT EXISTS (SELECT 1 FROM naijue_erp.sales_line_cost_snapshot x WHERE x.sales_line_id=sl.id))
+  ), sale_dates AS (
+    SELECT DISTINCT product_id, business_date FROM target_lines WHERE product_id IS NOT NULL
+  ), daily_p AS (
     SELECT sk.product_id, ph.business_date, SUM(pl.quantity)::numeric AS day_qty, SUM(pl.line_amount)::numeric AS day_amt
     FROM naijue_erp.purchase_line pl JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id JOIN naijue_erp.sku sk ON sk.id=pl.sku_id
-    WHERE ph.status='APPROVED' AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=ph.import_batch_id AND ib.status='IMPORTED')) AND pl.is_current=true AND pl.unit_price>0 GROUP BY sk.product_id, ph.business_date
-  ), cum_p AS (
+    WHERE ph.status='APPROVED' AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=ph.import_batch_id AND ib.status='IMPORTED')) AND pl.is_current=true AND pl.unit_price>0
+      AND sk.product_id IN (SELECT DISTINCT product_id FROM sale_dates)
+    GROUP BY sk.product_id, ph.business_date
+  ), daily_pos AS (
     SELECT product_id, business_date,
+      (ARRAY_AGG(unit_price ORDER BY approved_at DESC NULLS LAST, purchase_id DESC, line_no DESC))[1] AS last_price,
+      (ARRAY_AGG(unit_price ORDER BY approved_at ASC NULLS LAST, purchase_id ASC, line_no ASC))[1] AS first_price
+    FROM (
+      SELECT sk.product_id, ph.business_date, pl.unit_price, ph.approved_at, ph.id AS purchase_id, pl.line_no
+      FROM naijue_erp.purchase_line pl JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id JOIN naijue_erp.sku sk ON sk.id=pl.sku_id
+      WHERE ph.status='APPROVED' AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=ph.import_batch_id AND ib.status='IMPORTED')) AND ph.business_type='PURCHASE' AND pl.is_current=true AND pl.quantity>0 AND pl.unit_price>0
+        AND sk.product_id IN (SELECT DISTINCT product_id FROM sale_dates)
+    ) t GROUP BY product_id, business_date
+  ), timeline AS (
+    SELECT COALESCE(s.product_id, p.product_id, pos.product_id) AS product_id,
+      COALESCE(s.business_date, p.business_date, pos.business_date) AS business_date,
+      (s.product_id IS NOT NULL) AS is_sale, COALESCE(p.day_qty,0)::numeric AS day_qty, COALESCE(p.day_amt,0)::numeric AS day_amt, pos.last_price, pos.first_price
+    FROM sale_dates s
+    FULL OUTER JOIN daily_p p ON p.product_id=s.product_id AND p.business_date=s.business_date
+    FULL OUTER JOIN daily_pos pos ON pos.product_id=COALESCE(s.product_id,p.product_id) AND pos.business_date=COALESCE(s.business_date,p.business_date)
+  ), windowed AS (
+    SELECT product_id, business_date, is_sale,
       SUM(day_qty) OVER (PARTITION BY product_id ORDER BY business_date ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cum_qty,
-      SUM(day_amt) OVER (PARTITION BY product_id ORDER BY business_date ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cum_amt
-    FROM daily_p
-  ), pos_p AS (
-    SELECT sk.product_id, ph.business_date, pl.unit_price, ph.approved_at, ph.id AS purchase_id, pl.line_no
-    FROM naijue_erp.purchase_line pl JOIN naijue_erp.purchase_header ph ON ph.id=pl.purchase_id JOIN naijue_erp.sku sk ON sk.id=pl.sku_id
-    WHERE ph.status='APPROVED' AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=ph.import_batch_id AND ib.status='IMPORTED')) AND ph.business_type='PURCHASE' AND pl.is_current=true AND pl.quantity>0 AND pl.unit_price>0
-  ), pairs AS (
-    SELECT DISTINCT sk.product_id, sh.business_date FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id JOIN naijue_erp.sku sk ON sk.id=sl.sku_id WHERE sh.status='APPROVED' AND sl.is_current=true AND (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=sh.import_batch_id AND ib.status='IMPORTED'))
+      SUM(day_amt) OVER (PARTITION BY product_id ORDER BY business_date ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cum_amt,
+      COUNT(last_price) OVER (PARTITION BY product_id ORDER BY business_date ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS prev_grp, last_price,
+      COUNT(first_price) OVER (PARTITION BY product_id ORDER BY business_date DESC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS next_grp, first_price
+    FROM timeline
+  ), filled AS (
+    SELECT product_id, business_date, cum_qty, cum_amt,
+      CASE WHEN prev_grp > 0 THEN MAX(last_price) OVER (PARTITION BY product_id, prev_grp) ELSE NULL END AS lb_price,
+      CASE WHEN next_grp > 0 THEN MAX(first_price) OVER (PARTITION BY product_id, next_grp) ELSE NULL END AS fa_price
+    FROM windowed WHERE is_sale OR last_price IS NOT NULL OR first_price IS NOT NULL
   ), resolved AS (
-    SELECT dp.product_id, dp.business_date,
-      CASE WHEN COALESCE(cp.cum_qty,0)>0 AND COALESCE(cp.cum_amt,0)>0 AND ROUND(cp.cum_amt/cp.cum_qty,2)>0 AND ROUND(cp.cum_amt/cp.cum_qty,2)<=9999999999999999.99 THEN ROUND(cp.cum_amt/cp.cum_qty,2) WHEN COALESCE(lb.unit_price,0)>0 THEN lb.unit_price WHEN COALESCE(fa.unit_price,0)>0 THEN fa.unit_price WHEN COALESCE(pcs.reference_cost,0)>0 THEN pcs.reference_cost WHEN COALESCE(p.purchase_price,0)>0 THEN p.purchase_price ELSE 0::numeric(18,2) END AS unit_cost,
-      CASE WHEN COALESCE(cp.cum_qty,0)>0 AND COALESCE(cp.cum_amt,0)>0 AND ROUND(cp.cum_amt/cp.cum_qty,2)>0 AND ROUND(cp.cum_amt/cp.cum_qty,2)<=9999999999999999.99 THEN 'PURCHASE_AVG' WHEN COALESCE(lb.unit_price,0)>0 THEN 'PURCHASE_LATEST' WHEN COALESCE(fa.unit_price,0)>0 THEN 'PURCHASE_LATEST' WHEN COALESCE(pcs.reference_cost,0)>0 THEN 'REFERENCE_COST' WHEN COALESCE(p.purchase_price,0)>0 THEN 'PRODUCT_PURCHASE_PRICE' ELSE 'MISSING' END AS cost_source
-    FROM pairs dp JOIN naijue_erp.product p ON p.id=dp.product_id LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id=dp.product_id
-    LEFT JOIN LATERAL (SELECT cum_qty, cum_amt FROM cum_p c WHERE c.product_id=dp.product_id AND c.business_date<=dp.business_date ORDER BY c.business_date DESC LIMIT 1) cp ON true
-    LEFT JOIN LATERAL (SELECT unit_price FROM pos_p pp WHERE pp.product_id=dp.product_id AND pp.business_date<=dp.business_date ORDER BY pp.business_date DESC, pp.approved_at DESC NULLS LAST, pp.purchase_id DESC, pp.line_no DESC LIMIT 1) lb ON true
-    LEFT JOIN LATERAL (SELECT unit_price FROM pos_p pp WHERE pp.product_id=dp.product_id AND pp.business_date>dp.business_date ORDER BY pp.business_date ASC, pp.approved_at ASC NULLS LAST, pp.purchase_id ASC, pp.line_no ASC LIMIT 1) fa ON true
+    SELECT f.product_id, f.business_date,
+      CASE WHEN COALESCE(f.cum_qty,0)>0 AND COALESCE(f.cum_amt,0)>0 AND ROUND(f.cum_amt/f.cum_qty,2)>0 AND ROUND(f.cum_amt/f.cum_qty,2)<=9999999999999999.99 THEN ROUND(f.cum_amt/f.cum_qty,2) WHEN COALESCE(f.lb_price,0)>0 THEN f.lb_price WHEN COALESCE(f.fa_price,0)>0 THEN f.fa_price WHEN COALESCE(pcs.reference_cost,0)>0 THEN pcs.reference_cost WHEN COALESCE(p.purchase_price,0)>0 THEN p.purchase_price ELSE 0::numeric(18,2) END AS unit_cost,
+      CASE WHEN COALESCE(f.cum_qty,0)>0 AND COALESCE(f.cum_amt,0)>0 AND ROUND(f.cum_amt/f.cum_qty,2)>0 AND ROUND(f.cum_amt/f.cum_qty,2)<=9999999999999999.99 THEN 'PURCHASE_AVG' WHEN COALESCE(f.lb_price,0)>0 THEN 'PURCHASE_LATEST' WHEN COALESCE(f.fa_price,0)>0 THEN 'PURCHASE_LATEST' WHEN COALESCE(pcs.reference_cost,0)>0 THEN 'REFERENCE_COST' WHEN COALESCE(p.purchase_price,0)>0 THEN 'PRODUCT_PURCHASE_PRICE' ELSE 'MISSING' END AS cost_source
+    FROM filled f JOIN sale_dates sd ON sd.product_id=f.product_id AND sd.business_date=f.business_date
+    JOIN naijue_erp.product p ON p.id=f.product_id LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id=f.product_id
   )
   INSERT INTO naijue_erp.sales_line_cost_snapshot (sales_line_id, unit_cost, cost_source, snapped_at)
-  SELECT sl.id, COALESCE(rp.unit_cost,0::numeric(18,2)), COALESCE(rp.cost_source,'MISSING'), now()
-  FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header sh ON sh.id=sl.sales_id LEFT JOIN naijue_erp.sku sk ON sk.id=sl.sku_id LEFT JOIN resolved rp ON rp.product_id=sk.product_id AND rp.business_date=sh.business_date
-  WHERE sh.status='APPROVED' AND sl.is_current=true AND (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id=sh.import_batch_id AND ib.status='IMPORTED'))
+  SELECT tl.sales_line_id, COALESCE(rp.unit_cost,0::numeric(18,2)), COALESCE(rp.cost_source,'MISSING'), now()
+  FROM target_lines tl LEFT JOIN resolved rp ON rp.product_id=tl.product_id AND rp.business_date=tl.business_date
   ON CONFLICT (sales_line_id) DO UPDATE SET
     unit_cost = CASE WHEN p_overwrite THEN EXCLUDED.unit_cost ELSE naijue_erp.sales_line_cost_snapshot.unit_cost END,
     cost_source = CASE WHEN p_overwrite THEN EXCLUDED.cost_source ELSE naijue_erp.sales_line_cost_snapshot.cost_source END,
