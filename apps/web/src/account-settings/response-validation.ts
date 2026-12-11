@@ -6,7 +6,7 @@ const version = isSafeVersion;
 const key = isRequestKey;
 const bytes = (value: string) => new TextEncoder().encode(value).byteLength;
 export const validLoginName = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && !value.includes('\0') && bytes(value) <= 256;
-export const validPassword = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && !value.includes('\0') && bytes(value) <= 1024;
+export const validPassword = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && !/[\0\r\n]/.test(value) && bytes(value) <= 1024;
 const exact = (value: unknown, keys: readonly string[]) => exactRecord(value, keys, 'Invalid account shape', true);
 export function validateAccountCommand(value: unknown): AccountCommand {
   const action = (value as { action?: unknown } | null)?.action;

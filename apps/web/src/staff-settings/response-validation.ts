@@ -66,7 +66,7 @@ export function validateStaffCommand(value: unknown): StaffCommand {
     if (a.id !== null && !uuid(a.id) || a.expectedVersion !== null && !version(a.expectedVersion)
       || (a.id === null) !== (a.expectedVersion === null) || action === 'CREATE' && a.id !== null
       || typeof a.loginName !== 'string' || !a.loginName.trim() || a.loginName.includes('\0') || bytes(a.loginName) > 256
-      || typeof a.loginEnabled !== 'boolean' || a.password !== null && (typeof a.password !== 'string' || !a.password || a.password.includes('\0') || bytes(a.password) > 1024)
+      || typeof a.loginEnabled !== 'boolean' || a.password !== null && (typeof a.password !== 'string' || !a.password || /[\0\r\n]/.test(a.password) || bytes(a.password) > 1024)
       || a.id === null && a.password === null) throw new TypeError('Invalid linked account');
     account = { id: a.id, expectedVersion: a.expectedVersion, loginName: a.loginName, loginEnabled: a.loginEnabled, password: a.password };
   }
