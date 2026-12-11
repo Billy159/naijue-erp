@@ -35,6 +35,8 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
 
   const activeProductIdRef = useRef<string | null>(null);
   const openSeqRef = useRef(0);
+  const queueSeqRef = useRef(0);
+  const scanSeqRef = useRef(0);
   const toastTimer = useRef<number | undefined>(undefined);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -47,20 +49,25 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   }, []);
 
   const loadQueue = useCallback(async (targetTab: 'pending' | 'done', targetQuery: string, append = false, currentCount = 0) => {
+    const seq = ++queueSeqRef.current;
     if (append) setLoadingMore(true);
     else setLoadingQueue(true);
     try {
       const data = await client.readQueue(targetTab, targetQuery, append ? currentCount : 0, 100);
+      if (queueSeqRef.current !== seq) return null;
       setQueue(old => append ? { ...data, items: [...old.items, ...data.items] } : data);
       setLinkError('');
       return data;
     } catch (e) {
+      if (queueSeqRef.current !== seq) return null;
       const msg = e instanceof Error ? e.message : '加载待拍列表失败';
       setLinkError(msg);
       return null;
     } finally {
-      if (append) setLoadingMore(false);
-      else setLoadingQueue(false);
+      if (queueSeqRef.current === seq) {
+        if (append) setLoadingMore(false);
+        else setLoadingQueue(false);
+      }
     }
   }, [client]);
 
@@ -73,15 +80,14 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     const seq = ++openSeqRef.current;
     activeProductIdRef.current = productId;
     setView('shoot');
+    setActiveProduct(null);
     setActiveColorId(colorId);
     setLoadingDetail(true);
     try {
       const detail = await client.readProduct(productId);
       if (openSeqRef.current !== seq || activeProductIdRef.current !== productId) return;
       setActiveProduct(detail);
-      if (!detail.colors.some(c => c.colorId === colorId) && detail.colors[0]) {
-        setActiveColorId(detail.colors[0].colorId);
-      }
+      setActiveColorId(detail.colors.some(c => c.colorId === colorId) ? colorId : (detail.colors[0]?.colorId ?? ''));
     } catch (e) {
       if (openSeqRef.current !== seq) return;
       showToast(e instanceof Error ? e.message : '读取商品照片失败');
@@ -93,6 +99,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   }, [client, showToast]);
 
   const stopScanner = useCallback(() => {
+    scanSeqRef.current++;
     window.clearInterval(scanTimer.current);
     scanTimer.current = undefined;
     streamRef.current?.getTracks().forEach(t => t.stop());
@@ -112,17 +119,27 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
       showToast('当前微信内核暂不支持网页条码识别，请直接输入货号后3~4位');
       return;
     }
+    const myScanSeq = ++scanSeqRef.current;
     setScanning(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      if (scanSeqRef.current !== myScanSeq) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
+      if (scanSeqRef.current !== myScanSeq) {
+        stream.getTracks().forEach(t => t.stop());
+        if (streamRef.current === stream) streamRef.current = null;
+        return;
+      }
       const detector = new BD({ formats: ['code_128', 'ean_13', 'ean_8', 'code_39', 'qr_code'] });
       scanTimer.current = window.setInterval(async () => {
-        if (!videoRef.current || videoRef.current.readyState < 2) return;
+        if (scanSeqRef.current !== myScanSeq || !videoRef.current || videoRef.current.readyState < 2) return;
         try {
           const hits = await detector.detect(videoRef.current);
           const raw = hits[0]?.rawValue?.trim();

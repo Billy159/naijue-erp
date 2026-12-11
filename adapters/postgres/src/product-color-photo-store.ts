@@ -157,6 +157,7 @@ export class PostgresProductColorPhotoStore {
           FROM naijue_erp.sku s
           JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL AND p.enabled = true
           JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL
+          WHERE s.enabled = true
         ),
         latest_purchase AS (
           SELECT s.product_id, s.color_id, MAX(ph.business_date) AS last_purchase_date
@@ -243,6 +244,7 @@ export class PostgresProductColorPhotoStore {
             FROM naijue_erp.sku s
             JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL AND p.enabled = true
             JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL
+            WHERE s.enabled = true
           ),
           ps AS (
             SELECT product_id, color_id,
@@ -296,7 +298,7 @@ export class PostgresProductColorPhotoStore {
         SELECT DISTINCT c.id AS color_id, c.name AS color_name
         FROM naijue_erp.sku s
         JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL
-        WHERE s.product_id = $1
+        WHERE s.product_id = $1 AND s.enabled = true
         ORDER BY c.name ASC
       `, [productId]);
 
@@ -325,7 +327,7 @@ export class PostgresProductColorPhotoStore {
         FROM naijue_erp.sku s
         JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL
         JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL
-        WHERE s.product_id = $1 AND s.color_id = $2
+        WHERE s.product_id = $1 AND s.color_id = $2 AND s.enabled = true
         LIMIT 1
       `, [productId, colorId]);
       if (res.rows.length === 0) {
@@ -358,7 +360,7 @@ export class PostgresProductColorPhotoStore {
         FROM naijue_erp.sku s
         JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL
         JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL
-        WHERE s.product_id = $1 AND s.color_id = $2
+        WHERE s.product_id = $1 AND s.color_id = $2 AND s.enabled = true
         LIMIT 1
       `, [input.productId, input.colorId]);
       if (valid.rows.length === 0) {
