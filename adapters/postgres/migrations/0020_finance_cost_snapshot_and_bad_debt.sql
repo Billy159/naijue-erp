@@ -41,8 +41,7 @@ CREATE INDEX IF NOT EXISTS idx_purchase_line_current_priced_sku ON naijue_erp.pu
 CREATE OR REPLACE FUNCTION naijue_erp.refresh_product_cost_state(p_product_ids uuid[]) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = naijue_erp, pg_catalog AS $$
 BEGIN
   IF p_product_ids IS NULL OR cardinality(p_product_ids) = 0 THEN RETURN; END IF;
-  PERFORM pg_advisory_xact_lock(hashtext('naijue_product_cost_state'), hashtext(pid::text))
-  FROM (SELECT DISTINCT unnest(p_product_ids) AS pid ORDER BY 1) locked;
+  PERFORM pg_advisory_xact_lock(hashtext('naijue_product_cost_state_global'));
   INSERT INTO naijue_erp.product_cost_state (product_id, avg_purchase_cost, latest_purchase_cost, updated_at)
   SELECT t.product_id,
     CASE WHEN COALESCE(agg.net_qty,0)>0 AND COALESCE(agg.net_amt,0)>0 AND ROUND(agg.net_amt/agg.net_qty,2)>0 AND ROUND(agg.net_amt/agg.net_qty,2)<=9999999999999999.99 THEN ROUND(agg.net_amt/agg.net_qty,2) ELSE NULL END,
