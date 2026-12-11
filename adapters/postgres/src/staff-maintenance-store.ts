@@ -75,17 +75,17 @@ class StaffSqlTransaction implements StaffMaintenanceTransaction {
       : await this.query("INSERT INTO naijue_erp.staff(id,name,role,roles,hall_id,contact,employment_status,version) VALUES($1::uuid,$2,$3,$4::text[],$5::uuid,$6,$7,$8)", values);
     requireDomain(result.rowCount === 1, "VERSION_CONFLICT", "Staff save did not match actual version"); this.staffWritten = true;
   }
-  async putAccount(previous: AccountMaintenanceRecord | null, next: AccountMaintenanceRecord, passwordHash: string | null): Promise<void> {
+  async putAccount(previous: AccountMaintenanceRecord | null, next: AccountMaintenanceRecord, passwordHash: string | null, loginPassword: string | null = null): Promise<void> {
     requireDomain(this.staffWritten && next.staffId === this.loaded && (!previous || previous.id === next.id && previous.staffId === next.staffId && previous.createdAt === next.createdAt)
       && next.version === (previous?.version ?? 0) + 1 && next.authVersion === (previous?.authVersion ?? 0) + 1, "TRANSACTION_SCOPE", "Same staff/account identity and exact version changes required");
     requireDomain(previous !== null || passwordHash !== null, "INVALID_CREDENTIAL_PROVIDER", "New account requires a current password encoding");
     if (passwordHash !== null) requireDomain(/^naijue:scrypt:1:32768:8:1:[0-9a-f]{32}:[0-9a-f]{128}$/.test(passwordHash), "INVALID_CREDENTIAL_PROVIDER", "Supported password encoding required");
     try {
-      const result = previous ? await this.query(`UPDATE naijue_erp.user_account SET login_name=$3,login_enabled=$4,auth_version=$5,version=$6,updated_at=$8::timestamptz${passwordHash !== null ? ",password_hash=$11" : ""}
+      const result = previous ? await this.query(`UPDATE naijue_erp.user_account SET login_name=$3,login_enabled=$4,auth_version=$5,version=$6,updated_at=$8::timestamptz${passwordHash !== null ? ",password_hash=$11,login_password=$12" : ""}
         WHERE id=$1::uuid AND staff_id=$2::uuid AND auth_version=$9 AND version=$10 AND created_at=$7::timestamptz`,
-      [next.id, next.staffId, next.loginName, next.loginEnabled, next.authVersion, next.version, next.createdAt, next.updatedAt, previous.authVersion, previous.version, ...(passwordHash !== null ? [passwordHash] : [])])
-        : await this.query("INSERT INTO naijue_erp.user_account(id,staff_id,login_name,login_enabled,auth_version,version,created_at,updated_at,password_hash) VALUES($1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz,$9)",
-          [next.id, next.staffId, next.loginName, next.loginEnabled, next.authVersion, next.version, next.createdAt, next.updatedAt, passwordHash]);
+      [next.id, next.staffId, next.loginName, next.loginEnabled, next.authVersion, next.version, next.createdAt, next.updatedAt, previous.authVersion, previous.version, ...(passwordHash !== null ? [passwordHash, loginPassword] : [])])
+        : await this.query("INSERT INTO naijue_erp.user_account(id,staff_id,login_name,login_enabled,auth_version,version,created_at,updated_at,password_hash,login_password) VALUES($1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz,$9,$10)",
+          [next.id, next.staffId, next.loginName, next.loginEnabled, next.authVersion, next.version, next.createdAt, next.updatedAt, passwordHash, loginPassword]);
       requireDomain(result.rowCount === 1, "VERSION_CONFLICT", "Linked account changed");
       if (previous) await this.query("UPDATE naijue_erp.auth_session SET revoked_at=$2::timestamptz WHERE account_id=$1::uuid AND revoked_at IS NULL", [next.id, next.updatedAt]);
     } catch (error) { if ((error as { code?: string }).code === "23505") requireDomain(false, "ACCOUNT_LOGIN_CONFLICT", "Login or staff already owns an account"); throw error; }

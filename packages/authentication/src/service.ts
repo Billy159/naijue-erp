@@ -205,7 +205,7 @@ function buildAuthenticationService(dependencies: AuthenticationDependencies): A
           || found.account.employmentStatus !== snapshot.account.employmentStatus || found.account.loginEnabled !== snapshot.account.loginEnabled) throw new AuthenticationError("UNAUTHENTICATED");
         assertAuthenticationActive(signal);
         const time = clock();
-        if (!await tx.changePassword(found.account.accountId, found.account.authVersion, found.account.passwordHash, passwordHash, time.text)) throw new AuthenticationError("UNAUTHENTICATED");
+        if (!await tx.changePassword(found.account.accountId, found.account.authVersion, found.account.passwordHash, passwordHash, time.text, newPassword)) throw new AuthenticationError("UNAUTHENTICATED");
         assertAuthenticationActive(signal);
       });
     }

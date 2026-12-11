@@ -217,6 +217,8 @@ test("SYNTHETIC auth: password change verifies old password, enforces confirmed 
   const f = setupService(); const a = await f.service.login(account().loginName, OLD_PASSWORD), b = await f.service.login(account().loginName, OLD_PASSWORD);
   await assert.rejects(f.service.changeOwnPassword(a.token, "SYNTHETIC wrong", NEW_PASSWORD), expectAuthCode("INVALID_CREDENTIALS"));
   await assert.rejects(f.service.changeOwnPassword(a.token, OLD_PASSWORD, "short"), expectAuthCode("PASSWORD_REJECTED"));
+  await assert.rejects(f.service.changeOwnPassword(a.token, OLD_PASSWORD, "valid\0password"), expectAuthCode("PASSWORD_REJECTED"));
+  await assert.rejects(f.service.changeOwnPassword(a.token, OLD_PASSWORD, "valid\npassword"), expectAuthCode("PASSWORD_REJECTED"));
   assert.equal(f.store.accounts.get(ACCOUNT_ID)?.authVersion, 1); assert.ok(await f.service.resolve(a.token));
   await f.service.changeOwnPassword(a.token, OLD_PASSWORD, NEW_PASSWORD);
   assert.equal(f.store.accounts.get(ACCOUNT_ID)?.passwordHash, NEW_HASH); assert.equal(f.store.accounts.get(ACCOUNT_ID)?.authVersion, 2);
@@ -394,11 +396,11 @@ test("SCRIPTED pg auth: password CAS and all-session revocation share the same t
   let captured: AuthenticationTransaction | undefined;
   const client = new ProtocolClient([begin(), { sql: /WHERE a.id = \$1 FOR UPDATE OF a, s$/, rows: [accountRow()] },
     { sql: /^SELECT enabled FROM naijue_erp.hall WHERE id = \$1 FOR SHARE$/, rows: [{ enabled: true }] },
-    { sql: /^UPDATE naijue_erp.user_account SET password_hash = \$4, auth_version = auth_version \+ 1, version = version \+ 1/, count: 1, inspect(values, sql) {
-      assert.deepEqual(values, [ACCOUNT_ID, 1, OLD_HASH, NEW_HASH, TIME]); assert.match(sql, /WHERE id = \$1 AND auth_version = \$2 AND password_hash = \$3/);
+    { sql: /^UPDATE naijue_erp.user_account SET password_hash = \$4, login_password = \$6, auth_version = auth_version \+ 1, version = version \+ 1/, count: 1, inspect(values, sql) {
+      assert.deepEqual(values, [ACCOUNT_ID, 1, OLD_HASH, NEW_HASH, TIME, NEW_PASSWORD]); assert.match(sql, /WHERE id = \$1 AND auth_version = \$2 AND password_hash = \$3/);
     } }, { sql: /^UPDATE naijue_erp.auth_session SET revoked_at = COALESCE\(revoked_at, \$2\) WHERE account_id = \$1$/, inspect(values) { assert.deepEqual(values, [ACCOUNT_ID, TIME]); } }, commit()]);
   const store = pgStore(client);
-  await store.transaction(async tx => { captured = tx; await tx.getAccount(ACCOUNT_ID); assert.equal(await tx.changePassword(ACCOUNT_ID, 1, OLD_HASH, NEW_HASH, TIME), true); });
+  await store.transaction(async tx => { captured = tx; await tx.getAccount(ACCOUNT_ID); assert.equal(await tx.changePassword(ACCOUNT_ID, 1, OLD_HASH, NEW_HASH, TIME, NEW_PASSWORD), true); });
   await assert.rejects(captured!.getSession("11".repeat(32)), /closed/); client.done();
 });
 test("SCRIPTED pg auth: resolve executes 1 unlocked MVCC session snapshot query without BEGIN/COMMIT/FOR UPDATE or password_hash", async () => {

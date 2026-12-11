@@ -107,17 +107,17 @@ function specification(kind: OrganizationMaintenanceKind): Specification {
     };
     case "STAFF": return {
       from: "naijue_erp.staff m LEFT JOIN naijue_erp.hall h ON h.id=m.hall_id LEFT JOIN naijue_erp.user_account a ON a.staff_id=m.id",
-      columns: `${common},m.name,m.hall_id,m.role,m.roles,m.contact,m.employment_status,to_jsonb(m)->>'departure_date' AS departure_date,h.name AS hall_name,h.enabled AS hall_enabled,a.id AS account_id,a.login_name AS account_login_name,a.login_enabled AS account_login_enabled,a.auth_version AS account_auth_version,a.version AS account_version`,
+      columns: `${common},m.name,m.hall_id,m.role,m.roles,m.contact,m.employment_status,to_jsonb(m)->>'departure_date' AS departure_date,h.name AS hall_name,h.enabled AS hall_enabled,a.id AS account_id,a.login_name AS account_login_name,a.login_enabled AS account_login_enabled,a.auth_version AS account_auth_version,a.version AS account_version,a.login_password AS account_login_password`,
       display: "m.name", normal: "m.employment_status='在职'", disabled: "m.employment_status='离职'", hallFilter: "m.hall_id=$3::uuid",
       record: object({ ...base, name: "m.name", role: "m.role", roles: "m.roles", contact: "m.contact", employmentStatus: "m.employment_status", departureDate: "m.departure_date",
         hall: `CASE WHEN m.hall_id IS NULL THEN NULL ELSE ${reference("m.hall_id", "m.hall_name", "m.hall_enabled")} END`,
-        account: `CASE WHEN m.account_id IS NULL THEN NULL ELSE ${object({ id: "m.account_id", loginName: "m.account_login_name", loginEnabled: "m.account_login_enabled", authVersion: "m.account_auth_version", version: "m.account_version" })} END` })
+        account: `CASE WHEN m.account_id IS NULL THEN NULL ELSE ${object({ id: "m.account_id", loginName: "m.account_login_name", loginEnabled: "m.account_login_enabled", authVersion: "m.account_auth_version", version: "m.account_version", loginPassword: "m.account_login_password" })} END` })
     };
     case "ACCOUNT": return {
       from: "naijue_erp.user_account m JOIN naijue_erp.staff s ON s.id=m.staff_id",
-      columns: `${common},m.login_name,m.login_enabled,m.auth_version,m.staff_id,s.name AS staff_name,s.role AS staff_role,s.roles AS staff_roles,s.employment_status AS staff_employment_status,s.hall_id AS staff_hall_id`,
+      columns: `${common},m.login_name,m.login_enabled,m.auth_version,m.login_password,m.staff_id,s.name AS staff_name,s.role AS staff_role,s.roles AS staff_roles,s.employment_status AS staff_employment_status,s.hall_id AS staff_hall_id`,
       display: "m.login_name", normal: "m.login_enabled", disabled: "NOT m.login_enabled", hallFilter: "s.hall_id=$3::uuid",
-      record: object({ ...base, loginName: "m.login_name", loginEnabled: "m.login_enabled", authVersion: "m.auth_version",
+      record: object({ ...base, loginName: "m.login_name", loginEnabled: "m.login_enabled", authVersion: "m.auth_version", loginPassword: "m.login_password",
         staff: object({ id: "m.staff_id", name: "m.staff_name", role: "m.staff_role", roles: "m.staff_roles", employmentStatus: "m.staff_employment_status", hallId: "m.staff_hall_id" }) })
     };
     case "PAYMENT_METHOD": return { from: "naijue_erp.payment_method m", columns: named, display: "m.name", ...states, hallFilter: "false", record: object({ ...base, name: "m.name", enabled: "m.enabled" }) };

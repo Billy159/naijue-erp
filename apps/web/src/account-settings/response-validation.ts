@@ -6,7 +6,7 @@ const version = isSafeVersion;
 const key = isRequestKey;
 const bytes = (value: string) => new TextEncoder().encode(value).byteLength;
 export const validLoginName = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && !value.includes('\0') && bytes(value) <= 256;
-export const validPassword = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && bytes(value) <= 1024;
+export const validPassword = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && !/[\0\r\n]/.test(value) && bytes(value) <= 1024;
 const exact = (value: unknown, keys: readonly string[]) => exactRecord(value, keys, 'Invalid account shape', true);
 export function validateAccountCommand(value: unknown): AccountCommand {
   const action = (value as { action?: unknown } | null)?.action;
@@ -48,7 +48,7 @@ export function accountStaffCandidate(row: StaffSettingsRecord): AccountStaffCan
   return { id: row.id, name: row.name, role: row.role, employmentStatus: row.employmentStatus, hallId: row.hall?.id ?? null, hasAccount: row.account !== null };
 }
 export function safeAccountRecord(row: AccountSettingsRecord): AccountSettingsRecord {
-  return { id: row.id, version: row.version, loginName: row.loginName, loginEnabled: row.loginEnabled, createdAt: row.createdAt, updatedAt: row.updatedAt,
+  return { id: row.id, version: row.version, loginName: row.loginName, loginEnabled: row.loginEnabled, ...(Object.hasOwn(row, 'loginPassword') ? { loginPassword: row.loginPassword ?? null } : {}), createdAt: row.createdAt, updatedAt: row.updatedAt,
     staff: { id: row.staff.id, name: row.staff.name, role: row.staff.role, ...(row.staff.roles ? { roles: [...row.staff.roles] } : {}), employmentStatus: row.staff.employmentStatus, hallId: row.staff.hallId } };
 }
 export function validateAccountReadback(row: AccountSettingsRecord | null, result: AccountCommandResult, staffId: string): AccountSettingsRecord {

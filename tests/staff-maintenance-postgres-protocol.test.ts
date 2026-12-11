@@ -129,6 +129,12 @@ test("staff PG credential protocol: preliminary key/current-authority transactio
     assert.equal(f.releases.length, 2);
     const first = f.calls.findIndex(c => c.sql === "COMMIT");
     assert.ok(f.calls.filter(c => /^INSERT|^UPDATE/.test(c.sql)).every(c => f.calls.indexOf(c) > first));
+    const accountUpdate = f.calls.find(c => c.sql.startsWith("UPDATE naijue_erp.user_account"))!;
+    assert.match(accountUpdate.sql, /password_hash=\$11,login_password=\$12/);
+    assert.equal(accountUpdate.values[10], encoded);
+    assert.equal(accountUpdate.values[11], "synthetic-password-only");
+    const audit = f.calls.find(c => c.sql.includes("maintenance:audit"))!;
+    assert.ok(!JSON.stringify(audit.values).includes("synthetic-password-only"));
     assert.equal(f.calls.filter(c => c.sql.includes("maintenance:complete")).length, 1);
     assert.equal(f.calls.at(-1)!.sql, "COMMIT");
 });
