@@ -1738,7 +1738,7 @@ class FinanceImporter:
                 """INSERT INTO naijue_erp.finance_document (
                      id, number, doc_kind, business_date, status, party_kind, party_id, adjust_direction,
                      scope_kind, hall_id, from_account_id, to_account_id, from_payment_method_id, to_payment_method_id, total_amount, discount_amount,
-                     exclude_from_profit, note, origin_kind, source_number, source_creator_name,
+                     exclude_from_profit, include_in_profit, note, origin_kind, source_number, source_creator_name,
                      approved_at, version, importer_version
                    ) VALUES (
                      %s::uuid,%s,%s,%s::date,'APPROVED',%s,%s::uuid,%s,
@@ -1746,7 +1746,7 @@ class FinanceImporter:
                      (SELECT payment_method_id FROM naijue_erp.payment_account WHERE id = %s::uuid),
                      (SELECT payment_method_id FROM naijue_erp.payment_account WHERE id = %s::uuid),
                      %s::numeric,%s::numeric,
-                     %s,%s,'TPLUS_HISTORY',%s,%s,now(),1,1
+                     %s,%s,%s,'TPLUS_HISTORY',%s,%s,now(),1,1
                    )
                    ON CONFLICT (id) DO UPDATE SET
                      doc_kind = EXCLUDED.doc_kind,
@@ -1773,6 +1773,7 @@ class FinanceImporter:
                      total_amount = EXCLUDED.total_amount,
                      discount_amount = EXCLUDED.discount_amount,
                      exclude_from_profit = EXCLUDED.exclude_from_profit,
+                     include_in_profit = EXCLUDED.include_in_profit,
                      note = EXCLUDED.note,
                      source_number = EXCLUDED.source_number,
                      source_creator_name = EXCLUDED.source_creator_name,
@@ -1784,7 +1785,9 @@ class FinanceImporter:
                 (
                     doc_id, doc_number, doc_kind, business_date, party_kind, party_id, adjust_direction,
                     scope_kind, hall_id, from_account_id, to_account_id, from_account_id, to_account_id, total_amount, discount_amount,
-                    exclude_from_profit, note, source_number, creator,
+                    exclude_from_profit,
+                    doc_kind == "PARTY_ADJUST" and (source_number.endswith("-DISC") or source_number.endswith(":DISC")),
+                    note, source_number, creator,
                 ),
             )
             if cur.fetchone() is None:

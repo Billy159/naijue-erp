@@ -230,7 +230,7 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
     totalAmount: formatMinorMoney(totalMinor),
     discountAmount: formatMinorMoney(discountMinor),
     excludeFromProfit: docKind === "OTHER_INCOME" ? excludeFromProfit : false,
-    includeInProfit: docKind === "PARTY_ADJUST" ? includeInProfit : false,
+    ...(docKind === "PARTY_ADJUST" && includeInProfit ? { includeInProfit: true } : {}),
     note,
     lines,
     settlements,
