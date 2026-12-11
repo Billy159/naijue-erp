@@ -1137,7 +1137,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
               CASE WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount ELSE -d.total_amount END
             ELSE 0
           END
-        ), 0)::numeric(18,2)::text AS settlement_adj_total,
+        ), 0)::text AS settlement_adj_total,
         COUNT(*)::int AS settlement_adj_count
         FROM naijue_erp.finance_document d
         WHERE d.status = 'APPROVED'
@@ -1316,7 +1316,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
                      WHEN d.doc_kind = 'RECEIPT' THEN -d.discount_amount
                      WHEN d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN') THEN d.total_amount
                      ELSE -d.total_amount
-                   END::numeric(18,2)::text AS amount,
+                   END::text AS amount,
                    CONCAT_WS(' · ', COALESCE(sup.name, cus.name), NULLIF(BTRIM(d.note), '')) AS purpose
             FROM naijue_erp.finance_document d
             LEFT JOIN naijue_erp.supplier sup ON d.party_kind = 'SUPPLIER' AND sup.id = d.party_id
