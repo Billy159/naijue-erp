@@ -144,6 +144,7 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
     ? 0n
     : parseNonNegativeMoney(r.discountAmount, "抹零金额");
   const excludeFromProfit = Boolean(r.excludeFromProfit);
+  const includeInProfit = Boolean(r.includeInProfit);
   const note = optText(r.note, 2000);
 
   const rawLines = Array.isArray(r.lines) ? r.lines : [];
@@ -229,6 +230,7 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
     totalAmount: formatMinorMoney(totalMinor),
     discountAmount: formatMinorMoney(discountMinor),
     excludeFromProfit: docKind === "OTHER_INCOME" ? excludeFromProfit : false,
+    includeInProfit: docKind === "PARTY_ADJUST" ? includeInProfit : false,
     note,
     lines,
     settlements,
