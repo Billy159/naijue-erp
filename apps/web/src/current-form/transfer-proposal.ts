@@ -299,18 +299,20 @@ export class TransferProposalSession {
         let totalAdd = addQty;
         if (cell && cell.quantity !== '') { if (!/^(?:0|[1-9]\d{0,18})$/.test(cell.quantity)) throw Error(); totalAdd = quantity((totalAdd + quantity(cell.quantity)).toString()); }
         delete nextMatrix[matrixKey];
+        const matches = row.skus.filter(s => s.productId === row.product.id && s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === sizeId && s.sizeGroupId === row.product.sizeGroupId);
+        if (matches.length > 1) throw Error();
+        const resolvedSku = sizeId === extraSku.sizeId ? extraSku : matches[0];
         if (existing) {
-          if (!/^[1-9]\d{0,18}$/.test(existing.quantity) || (sizeId === extraSku.sizeId && existing.sku && existing.sku.id !== extraSku.id)) throw Error();
+          if (!/^[1-9]\d{0,18}$/.test(existing.quantity) || (existing.sku && resolvedSku && existing.sku.id !== resolvedSku.id)) throw Error();
           const merged = quantity((quantity(existing.quantity) + totalAdd).toString()).toString();
           const provenance = existing.existingLineId ? this.#savedLines.get(existing.existingLineId) : undefined;
           const promoted: TransferProposalLine = existing.sku ? { ...existing, quantity: merged }
-            : sizeId === extraSku.sizeId ? { sku: extraSku, product: existing.product, quantity: merged, ...(existing.existingLineId ? { existingLineId: existing.existingLineId } : {}), ...(provenance?.skuId === extraSku.id ? { sourceSnapshot: provenance.snapshot } : {}) }
+            : resolvedSku ? { sku: resolvedSku, product: existing.product, quantity: merged, ...(existing.existingLineId ? { existingLineId: existing.existingLineId } : {}), ...(provenance?.skuId === resolvedSku.id ? { sourceSnapshot: provenance.snapshot } : {}) }
             : { ...existing, quantity: merged };
           nextLines = nextLines.map(line => line === existing ? promoted : line);
           if (sizeId === extraSku.sizeId) nextSkuQty = merged;
         } else {
-          const matches = row.skus.filter(s => s.productId === row.product.id && s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === sizeId && s.sizeGroupId === row.product.sizeGroupId);
-          const resolvedSku = sizeId === extraSku.sizeId ? extraSku : (matches.length === 1 ? matches[0] : undefined), mergedStr = quantity(totalAdd.toString()).toString();
+          const mergedStr = quantity(totalAdd.toString()).toString();
           if (resolvedSku) nextLines.push({ sku: resolvedSku, product: row.product, quantity: mergedStr });
           else { const sizeObj = group?.sizes.find(s => s.id === sizeId); if (!group || !sizeObj) throw Error(); nextLines.push({ sku: null, product: row.product, quantity: mergedStr, specification: { color: row.color, fit: row.fit, size: { id: sizeObj.id, name: sizeObj.name }, sizeGroup: { id: group.id, name: group.name } } }); }
           if (sizeId === extraSku.sizeId) nextSkuQty = mergedStr;
