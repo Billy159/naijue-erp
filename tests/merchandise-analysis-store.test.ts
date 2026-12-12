@@ -13,8 +13,8 @@ const filter: AnalysisListFilter = {
   keyword: "", pageSize: 20, page: 1, sortCol: "",
 };
 
-function fixture(options: { cost?: string | null; transferable?: boolean; unknown?: boolean; offset?: boolean;
-  prices?: [number | null, number | null]; snapshot?: boolean } = {}) {
+function fixture(options: { data?: string; cost?: string | null; transferable?: boolean; unknown?: boolean; offset?: boolean;
+  prices?: [number | null, number | null, number?, number?]; snapshot?: boolean } = {}) {
   const transactions: { sql: string; values: unknown[] }[][] = [];
   const pool: PgPool = {
     async connect() {
@@ -39,11 +39,13 @@ function fixture(options: { cost?: string | null; transferable?: boolean; unknow
       parent_name: "西服", size_group_id: "g", season_id: "old", season_ids: ["winter"],
       ...(options.prices ? catalogPrices(sql, ...options.prices) : { cost: "10.25", fallback_cost: options.cost === undefined ? "10.25" : options.cost }) }];
     if (sql.includes("sales_net_lines")) {
+      if (options.data) return analysisRows(options.data);
       const sku = { product_id: "p", sku_id: "k", enabled: true, transferable: options.transferable ?? true, size_id: "s", fit_id: "a", color_id: "c" };
       return [{ ...sku, wh_qty: "1", quantities: options.unknown ? null : { h1: 0, h2: 0 }, outlets: { h1: 7 },
         hall_sales: [{ hall_id: "h1", sold: 4, retail_sold: 3, retail_cents: 24000,
           before_fallback: 25000, needs_fallback: !options.snapshot, fallback_qty: options.snapshot || options.offset ? 0 : 2, outlet_sold: 8 }] }];
     }
+    if (options.data && (sql.includes("analysis:trends") || sql.includes("analysis:arrivals"))) return [];
     if (sql.includes("analysis:trends")) return [{ product_id: "p", hall_id: "h1", recent: "4", sold30d: "6", previous: "2", ly: "0" }];
     if (sql.includes("analysis:arrivals")) return [{ product_id: "p", hall_id: "h1", first_date: "2026-11-01", last_date: "2026-12-10" }];
     if (sql.includes("analysis:capacity")) return [{ hall_id: "h2", styles: "6", sold: "3" }];
@@ -122,7 +124,7 @@ test("同厅正价仓和特卖仓按带符号余额净计，负数、已证零�
   // 用 SQLite 对应的聚合函数执行实际库存 CTE，零库存证明由各仓测试数据提供。
   const sql = analysisSkuSql(() => "", () => "w.proven");
   const stock = sql.slice(sql.indexOf("hall_stock AS"), sql.indexOf("sold_by_sku AS")).trim().replace(/,$/, "")
-    .replace("BOOL_AND(", "MIN(").replaceAll("jsonb_object_agg", "json_group_object")
+    .replaceAll("BOOL_AND(", "MIN(").replaceAll("jsonb_object_agg", "json_group_object")
     .replace("ANY($4::uuid[])", "1").replaceAll("GREATEST(", "MAX(");
   const db = new DatabaseSync(":memory:");
   try {
@@ -135,9 +137,9 @@ test("同厅正价仓和特卖仓按带符号余额净计，负数、已证零�
       INSERT INTO naijue_erp.inventory_balance VALUES (1,1,-2),(2,1,5),(3,1,-2),(4,1,5),(5,1,-2),
         (6,1,-3),(7,1,4),(10,1,-5);`);
     const row = db.prepare(`WITH ${stock} SELECT * FROM stock`).get()!;
-    assert.equal(row.wh_qty, -2);
-    assert.deepEqual(JSON.parse(String(row.quantities)), { 甲: 3, 丁: 0, 戊: -5 });
-    assert.deepEqual(JSON.parse(String(row.outlets)), { 甲: 3, 乙: -3 });
+    assert.equal(row.wh_qty, "-2");
+    assert.deepEqual(JSON.parse(String(row.quantities)), { 甲: "3", 丁: "0", 戊: "-5" });
+    assert.deepEqual(JSON.parse(String(row.outlets)), { 甲: "3", 乙: "-3" });
   } finally { db.close(); }
 });
 
@@ -193,12 +195,12 @@ test("快照 MISSING 的零占位回退均价，真实零成本保留，正负�
   }
 });
 
-function catalogPrices(sql: string, avg: number | null, purchase: number | null) {
+function catalogPrices(sql: string, avg: number | null, purchase: number | null, latest = 0, reference = 0) {
   const fields = sql.split("p.retail_price,")[1]!.split(", pc.name AS category_name")[0];
   const db = new DatabaseSync(":memory:");
   try {
-    return db.prepare(`SELECT ${fields} FROM (SELECT ? AS avg_purchase_cost) pcs CROSS JOIN (SELECT ? AS purchase_price) p`)
-      .get(avg, purchase)!;
+    return db.prepare(`SELECT ${fields} FROM (SELECT ? AS avg_purchase_cost, ? AS latest_purchase_cost, ? AS reference_cost) pcs
+      CROSS JOIN (SELECT ? AS purchase_price) p`).get(avg, latest, reference, purchase)!;
   } finally { db.close(); }
 }
 
@@ -214,4 +216,136 @@ test("零均价和零进价均为占位，只有有来源的快照才允许真�
   }
   const list = await fixture({ prices: [0, 0], snapshot: true }).store.queryAnalysisList(filter);
   assert.equal(list.items[0]?.totalMargin, 250);
+});
+
+// 运行完整的规格查询。用固定参数和 SQLite 等价聚合替代 PG 方言，逐仓提供零证明。
+function analysisRows(data: string) {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(`ATTACH ':memory:' AS naijue_erp;
+      CREATE TABLE naijue_erp.product AS SELECT 'p' id, 1 size_group_id, true enabled;
+      CREATE TABLE naijue_erp.color AS SELECT 1 id, '蓝' name, true enabled;
+      CREATE TABLE naijue_erp.fit AS SELECT 1 id, 'A' name, true enabled;
+      CREATE TABLE naijue_erp.size_group_member(size_group_id, size_id);
+      INSERT INTO naijue_erp.size_group_member VALUES (1,'M'),(1,'L');
+      CREATE TABLE naijue_erp.sku(id, product_id, enabled, color_id, fit_id, size_id);
+      INSERT INTO naijue_erp.sku VALUES ('m','p',1,1,1,'M');
+      CREATE TABLE naijue_erp.warehouse(id, hall_id, name, enabled, proven);
+      INSERT INTO naijue_erp.warehouse VALUES ('wh','source','总仓',1,1),('a','h1','甲',1,1),('b','h2','乙',1,1);
+      CREATE TABLE naijue_erp.inventory_balance(warehouse_id, sku_id, quantity INTEGER);
+      CREATE TABLE naijue_erp.hall AS SELECT 'h1' id, 1 default_customer_id;
+      CREATE TABLE naijue_erp.customer AS SELECT 1 id, '零售' name, 'AC' code;
+      CREATE TABLE naijue_erp.sales_settlement(sales_id);
+      CREATE TABLE naijue_erp.sales_header(id, hall_id, customer_id, warehouse_id, stock_basis, order_discount, status, business_date);
+      CREATE TABLE naijue_erp.sales_line(id, sales_id, sku_id, is_current, is_gift, quantity, line_amount, allocated_discount);
+      CREATE TABLE naijue_erp.sales_line_cost_snapshot(sales_line_id, unit_cost, cost_source);
+      ${data}`);
+    const fields = ["hall_id", "sold", "outlet_sold", "retail_sold", "retail_cents", "before_fallback", "needs_fallback", "fallback_qty"];
+    const sql = analysisSkuSql(() => "scope AS (SELECT 1)", () => "(SELECT proven FROM naijue_erp.warehouse WHERE id = w.id)")
+      .replaceAll("= ANY($4::uuid[])", "= 'p'").replaceAll("= ANY($3::uuid[])", "IN ('h1','h2')")
+      .replaceAll("$6::uuid", "'wh'").replaceAll("$6", "'wh'").replaceAll("$5::boolean", "true").replaceAll("$5", "true")
+      .replace("$1::date", "'2024-02-29'").replace("$2::date", "'2024-03-01'").replaceAll("::numeric", "")
+      .replaceAll("BOOL_AND(", "MIN(").replaceAll("BOOL_OR(", "MAX(").replaceAll("GREATEST(", "MAX(")
+      .replaceAll("jsonb_object_agg", "json_group_object")
+      .replace("jsonb_agg(sales)", `json_group_array(json_object(${fields.map(k => `'${k}', ${k}`).join(",")}))`);
+    db.function("div", (a, b) => Math.trunc(Number(a) / Number(b)));
+    const statement = db.prepare(sql);
+    statement.setReadBigInts(true);
+    return statement.all().map(r => ({
+      ...r, sku_id: r.sku_id, wh_qty: r.wh_qty == null ? null : String(r.wh_qty), enabled: !!r.enabled, transferable: !!r.transferable,
+      quantities: JSON.parse(String(r.quantities)), outlets: JSON.parse(String(r.outlets)), hall_sales: JSON.parse(String(r.hall_sales)),
+    }));
+  } finally { db.close(); }
+}
+
+test("停用有余额的 SKU 计入全盘与单厅占压，不参与调拨且阻止整撤；停用零余额不进矩阵", async () => {
+  const { store } = fixture({ data: `
+    INSERT INTO naijue_erp.sku VALUES ('l','p',0,1,1,'L'),('x','p',0,1,1,'XL');
+    INSERT INTO naijue_erp.inventory_balance VALUES ('wh','l',4),('a','m',3),('a','l',2),('b','l',-1),('b','x',0);` });
+  const p = await store.getAnalysisProduct("p", filter);
+  assert.ok(p);
+  assert.deepEqual(p.matrix.map(c => [c.skuId, c.stock, c.transferable]), [["l", 4, false], ["m", 0, true]]);
+  const all = await store.queryAnalysisList({ ...filter, keyword: "P" });
+  for (const item of [p, all.items[0]!]) {
+    assert.deepEqual([item.whStock, item.storeStock, item.totalStock, item.tiedCapital], [4, 4, 8, 82]);
+    assert.equal(item.unstockedHallCount, 0);
+  }
+  const local = await store.getAnalysisProduct("p", { ...filter, hallId: "h1" });
+  assert.deepEqual([local?.hallStock, local?.tiedCapital], [5, 51.25]);
+  assert.deepEqual(p.routes.map(r => [r.type, r.isFullClear, r.lines.map(l => [l.skuId, l.quantity])]),
+    [["RETURN", false, [["m", 3]]]]);
+});
+
+test("卖一赠一与纯赠品分组均扣实际出库成本，赠品无快照回退、退赠冲回，销量只计正品", async () => {
+  const data = `
+    INSERT INTO naijue_erp.sku VALUES ('l','p',0,1,1,'L');
+    INSERT INTO naijue_erp.sales_header VALUES (1,'h1',1,'a','CURRENT',0,'APPROVED','2024-03-01'),
+      (2,'h1',1,'a','CURRENT',0,'DRAFT','2024-03-01');
+    INSERT INTO naijue_erp.sales_line VALUES (1,1,'m',1,0,1,100,0),(2,1,'m',1,1,1,0,0),
+      (3,1,'l',1,1,2,0,0),(4,1,'l',1,1,-1,0,0),(5,1,'m',0,1,50,0,0),(6,2,'m',1,1,20,0,0);
+    INSERT INTO naijue_erp.sales_line_cost_snapshot VALUES (1,30,'PURCHASE_AVG'),(2,20,'PURCHASE_AVG'),
+      (3,0,'MISSING'),(4,7,'PURCHASE_AVG');`;
+  const { store } = fixture({ data, cost: "12.50" });
+  const p = await store.getAnalysisProduct("p", filter);
+  assert.ok(p);
+  assert.deepEqual([p.sold, p.avgPrice, p.totalMargin, p.unitMargin], [1, 100, 32, 32]);
+  assert.deepEqual(p.matrix.map(c => c.skuId), ["m"]);
+  assert.equal((await store.queryAnalysisList(filter)).summary.totalMargin, 32);
+  assert.equal((await fixture({ data, cost: null }).store.getAnalysisProduct("p", filter))?.totalMargin, null);
+  for (const [latest, margin] of [[12, 33], [0, 35]] as const) {
+    const fallback = fixture({ data, prices: [null, 10, latest, 11] });
+    assert.equal((await fallback.store.getAnalysisProduct("p", filter))?.totalMargin, margin);
+  }
+});
+
+test("多特卖仓逐仓逐码核准，缺一项即全厅待核，已证零和无特卖仓不受影响", async () => {
+  for (const proven of [0, 1]) {
+    const { store } = fixture({ data: `
+      INSERT INTO naijue_erp.sku VALUES ('l','p',1,1,1,'L');
+      INSERT INTO naijue_erp.warehouse VALUES ('o1','h1','特卖甲',1,1),('o2','h1','特卖乙',1,${proven});
+      INSERT INTO naijue_erp.inventory_balance VALUES ('a','m',1),('o1','l',5),('o1','m',2),('o2','m',-1);` });
+    const local = { ...filter, hallId: "h1" };
+    const p = await store.getAnalysisProduct("p", local);
+    const item = (await store.queryAnalysisList({ ...local, keyword: "P" })).items[0]!;
+    const expected = proven ? 6 : null;
+    assert.deepEqual([p?.halls[0]?.outletStock, p?.hallOutletStock, item.hallOutletStock], [expected, expected, expected]);
+    assert.equal(p?.unstockedHalls[0]?.outletStock, 0);
+    assert.equal(p?.storeStock, 1);
+  }
+});
+
+test("库存文本无损传输，超出安全整数时禁用对应路线和整撤，安全边界仍可精确退仓", async () => {
+  for (const qty of ["9007199254740995", "-9007199254740995", "9007199254740991", "-9007199254740991"]) {
+    const data = `
+      INSERT INTO naijue_erp.sku VALUES ('l','p',1,1,1,'L');
+      INSERT INTO naijue_erp.warehouse VALUES ('o','h1','特卖',1,1);
+      INSERT INTO naijue_erp.inventory_balance VALUES ('a','m',${qty}),('o','m',${qty}),('wh','l',${qty}),('a','l',2);`;
+    const { store } = fixture({ data });
+    const p = await store.getAnalysisProduct("p", { ...filter, hallId: "h1" });
+    assert.ok(p);
+    const expected = qty.endsWith("991") ? Number(qty) : null;
+    assert.equal(p.halls[0]?.cells.find(c => c.skuId === "m")?.stock, expected);
+    assert.equal(p.hallOutletStock, expected);
+    assert.equal(p.matrix.find(c => c.skuId === "l")?.stock, expected);
+    if (expected === null) {
+      assert.deepEqual([p.whStock, p.hallStock, p.tiedCapital], [null, null, null]);
+      assert.deepEqual(p.routes, []);
+    }
+    const rows = analysisRows(data);
+    const m = rows.find(r => r.sku_id === "m")!;
+    assert.deepEqual([m.quantities.h1, m.outlets.h1], [qty, qty]);
+  }
+  const safe = fixture({ data: "INSERT INTO naijue_erp.inventory_balance VALUES ('a','m',9007199254740991);" });
+  assert.equal((await safe.store.getAnalysisProduct("p", filter))?.routes[0]?.lines[0]?.quantity, Number.MAX_SAFE_INTEGER);
+});
+
+test("停用负余额不抵消正库存，也不将未结清的门店标为整撤", async () => {
+  const { store } = fixture({ data: `
+    INSERT INTO naijue_erp.sku VALUES ('l','p',0,1,1,'L');
+    INSERT INTO naijue_erp.inventory_balance VALUES ('a','m',3),('a','l',-3);` });
+  const p = await store.getAnalysisProduct("p", { ...filter, hallId: "h1" });
+  assert.equal(p?.hallStock, 0);
+  assert.equal(p?.routes[0]?.isFullClear, false);
+  assert.match(p!.routes[0]!.note, /负余额/);
+  assert.deepEqual(p?.routes[0]?.lines.map(l => [l.skuId, l.quantity]), [["m", 3]]);
 });

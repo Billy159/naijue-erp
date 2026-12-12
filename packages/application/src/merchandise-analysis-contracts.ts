@@ -86,8 +86,8 @@ export interface Trend {
 export interface HallAnalysis extends Hall, Trend {
   readonly sold30d: number;
   readonly stockComplete: boolean;
-  readonly stock: number;
-  readonly outletStock: number;
+  readonly stock: number | null;
+  readonly outletStock: number | null;
   readonly firstArrivalDate: string | null;
   readonly lastArrivalDate: string | null;
   readonly daysInHall: number | null;
@@ -114,9 +114,10 @@ export interface ProductBase {
   readonly retailPrice: number | null;
 }
 export type PriceHall = Hall & { readonly avgPrice: number };
-export type RouteSummary = Omit<AllocationRoute, "lines"> & { readonly quantity: number };
+export type RouteSummary = Omit<AllocationRoute, "lines"> & { readonly quantity: number | string };
 export interface AnalysisItem extends ProductBase, Trend {
   readonly whStock: number | null;
+  readonly whPositiveStock: number | null;
   readonly storeStock: number | null;
   readonly totalStock: number | null;
   readonly whHotStock: number | null;

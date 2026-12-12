@@ -3,13 +3,14 @@ import type {
   ProductBase, RouteSummary, Spec, StockCell, Trend,
 } from "./merchandise-analysis-contracts.ts";
 import {
-  canReplenish, computeAllocationRoutes, daysBetween, donorPolicy, isSpecHotSize, isStoreProvenSize, momentumPct, newArrival,
+  addStock, canReplenish, computeAllocationRoutes, daysBetween, donorPolicy, isSpecHotSize, isStoreProvenSize,
+  momentumPct, newArrival, routeQuantity, sumStock,
 } from "./merchandise-analysis-engine.ts";
 
 export interface HallFacts {
   readonly stock: Map<string, number>;
   readonly sold: Map<string, number>;
-  outletStock: number;
+  outletStock: number | null;
   outletSold: number;
   retailSold: number;
   retailCents: number;
@@ -80,8 +81,8 @@ function hallAnalysis(h: Hall, f: HallFacts, matrix: readonly StockCell[], today
     const sold = f.sold.get(c.skuId) ?? 0;
     return { ...c, sold, stock, isMissing: c.transferable && stock === 0 && isStoreProvenSize(c.isHot, sold) };
   });
-  const row = { ...h, ...sales, cells, sold30d: f.sold30d, stockComplete: cells.length > 0 && cells.every(c => c.stock !== null),
-    stock: sum(f.stock.values()), outletStock: f.outletStock,
+  const stock = cells.length ? sumStock(cells.map(c => c.stock)) : null;
+  const row = { ...h, ...sales, cells, sold30d: f.sold30d, stockComplete: stock !== null, stock, outletStock: f.outletStock,
     firstArrivalDate: f.first, lastArrivalDate: f.last,
     daysInHall: f.first ? daysBetween(f.first, today) : null,
     daysSinceArrival: f.last ? daysBetween(f.last, today) : null };
@@ -91,7 +92,7 @@ function hallAnalysis(h: Hall, f: HallFacts, matrix: readonly StockCell[], today
 function summarize(route?: AllocationRoute): RouteSummary | null {
   if (!route) return null;
   const { lines, ...summary } = route;
-  return { ...summary, quantity: sum(lines.map(l => l.quantity)) };
+  return { ...summary, quantity: routeQuantity(lines) };
 }
 function priceHall(h?: HallAnalysis): PriceHall | null {
   return h && h.avgPrice !== null ? { hallId: h.hallId, hallName: h.hallName, city: h.city, avgPrice: h.avgPrice } : null;
@@ -116,8 +117,7 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
       continue;
     }
     const row = hallAnalysis(h, f ?? emptyHallFacts(), matrix, q.today);
-    if (!row.stockComplete) storeStock = null;
-    else if (storeStock !== null) storeStock += row.stock;
+    storeStock = addStock(storeStock, row.stock);
     if (h.hallId === q.hallId) selected = row;
     if (hasBalance || row.sold !== 0) stocked.push(row);
     else if (canTransfer && row.stockComplete) {
@@ -129,16 +129,18 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
   const cross = routes.filter(r => r.type === "CROSS");
   const whCovered = new Map(routes.filter(r => r.type === "WH").map(r => [r.toHallId, r.lines.length]));
   const broken = stocked.filter(h => h.isBroken);
-  const byStock = new Map(stocked.map(h => [h.hallId, h.stock]));
+  const byStock = new Map(stocked.map(h => [h.hallId, h.stock ?? -Infinity]));
   const worst = cross.toSorted((a, b) => byStock.get(b.fromHallId!)! - byStock.get(a.fromHallId!)!)[0];
   const overstockRoute = worst ?? routes.find(r => r.type === "RETURN");
   const holding = stocked.filter(h => h.cells.some(c => c.transferable && (c.stock ?? 0) > 0));
   const protectedOnly = holding.length > 0 && holding.every(newArrival);
   const priced = stocked.filter(h => h.avgPrice !== null).sort((a, b) => b.avgPrice! - a.avgPrice!);
-  const whStock = matrix.length > 0 && matrix.every(c => c.stock !== null) ? sum(facts.wh.values()) : null;
-  const totalStock = whStock === null || storeStock === null ? null : whStock + storeStock;
+  const whStock = matrix.length ? sumStock(matrix.map(c => c.stock)) : null;
+  const totalStock = addStock(whStock, storeStock);
   const hot = matrix.filter(c => c.isHot);
-  const whHotStock = hot.some(c => c.stock === null) ? null : sum(hot.map(c => c.stock!));
+  const positive = (c: StockCell) => c.stock === null ? null : c.transferable ? Math.max(0, c.stock) : 0;
+  const whPositiveStock = whStock === null ? null : sumStock(matrix.map(positive));
+  const whHotStock = sumStock(hot.map(positive));
   const scoped = selected ? facts.halls.get(selected.hallId) ?? emptyHallFacts() : all;
   const totalMargin = q.canViewProfit && scoped.marginCents !== null ? scoped.marginCents / 100 : null;
   const hallStock = selected?.stockComplete ? selected.stock : null;
@@ -148,9 +150,9 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
   const related = selected && routes.find(r => r.fromHallId === selected.hallId || r.toHallId === selected.hallId);
   const suggestion = !selected ? null : related ? `${related.fromName} → ${related.toName}，${related.note}`
     : isUnstockedHot ? "全盘畅销，建议评估铺货" : selected.isBroken ? "缺码待补" :
-      selected.stock > 0 && newArrival(selected) ? "新到保护期，暂不抽调" : "暂无调配建议";
+      (selected.stock ?? 0) > 0 && newArrival(selected) ? "新到保护期，暂不抽调" : "暂无调配建议";
   const item: AnalysisItem = {
-    ...facts.base, ...global, whStock, storeStock, totalStock, whHotStock, canTransfer,
+    ...facts.base, ...global, whStock, whPositiveStock, storeStock, totalStock, whHotStock, canTransfer,
     hasAnyHotSpec: hot.length > 0, needReorder: global.momentumPct >= 0 && (global.lySold === null || global.lySold >= 30),
     totalMargin, unitMargin: units > 0 && totalMargin !== null ? totalMargin / units : null,
     tiedCapital: facts.base.cost === null || capitalStock === null ? null : Math.round(facts.base.cost * 100) * capitalStock / 100,

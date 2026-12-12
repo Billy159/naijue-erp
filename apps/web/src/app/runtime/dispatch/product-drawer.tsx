@@ -1,13 +1,13 @@
 import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { AnalysisProduct as Product, HallAnalysis, Option, Spec, StockCell } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
-import { donorPolicy } from '../../../../../../packages/application/src/merchandise-analysis-engine.ts';
+import { donorPolicy, sumStock } from '../../../../../../packages/application/src/merchandise-analysis-engine.ts';
 import type { Filters } from './api.ts';
 import { money, Tag, Trend, useRead, type Source } from './shared.tsx';
 
 type Match = (spec: Spec) => boolean;
 const name = (options: readonly Option[], id: string) => options.find(o => o.id === id)?.name ?? '—';
-const sum = (cells: readonly StockCell[], key: 'stock' | 'sold' = 'stock') => cells.reduce((n, c) => n + (c[key] ?? 0), 0);
-const stockText = (cells: readonly StockCell[]) => cells.length && cells.every(c => c.stock !== null) ? sum(cells) : '—';
+const stockTotal = (cells: readonly StockCell[]) => cells.length ? sumStock(cells.map(c => c.stock)) : null;
+const stockText = (cells: readonly StockCell[]) => stockTotal(cells) ?? '—';
 const sizes = (p: Product) => p.sizeColumns.map(s => <th key={s.sizeId}>{s.sizeName}</th>);
 function Pills({ label, options, value, select }: { label: string; options: readonly Option[]; value: string; select: (id: string) => void }) {
   if (options.length < 2) return null;
@@ -53,7 +53,7 @@ function Matrix({ p, match }: { p: Product; match: Match }) {
               {c.stock || (c.isMissing ? '0' : '·')}</td>;
           })}<td><b>{stockText(group)}</b></td></tr>
           <tr className="ma-ref"><td>全盘已售</td>{p.sizeColumns.map(s => <td key={s.sizeId}>{bySize.get(s.sizeId)?.sold ?? '—'}</td>)}
-            <td>{sum(group, 'sold')}</td></tr></Fragment>;
+            <td>{group.reduce((n, c) => n + c.sold, 0)}</td></tr></Fragment>;
       })}</tbody>
       {groups.size > 1 && <tfoot><tr><td colSpan={3}>总仓现货合计</td>
         {p.sizeColumns.map(s => <td key={s.sizeId}>{stockText(cells.filter(c => c.sizeId === s.sizeId))}</td>)}<td>{stockText(cells)}</td></tr></tfoot>}
@@ -91,7 +91,7 @@ function Halls({ p, match, filtered }: { p: Product; match: Match; filtered: boo
     const full = policy === 'full';
     const available = (c: StockCell) => known.has(c.skuId) && c.stock !== null ? c.stock : 0;
     const excess = (c: StockCell) => policy !== 'protected' && available(c) > 1;
-    return { h, cells, stock: filtered ? sum(cells) : h.stock, sold: h.sold, avgPrice: h.avgPrice, full, excess,
+    return { h, cells, stock: filtered ? stockTotal(cells) : h.stock, sold: h.sold, avgPrice: h.avgPrice, full, excess,
       broken: h.isBroken && cells.some(c => c.isMissing), donor: full ? cells.some(c => available(c) > 0) : cells.some(excess) };
   }).sort((a, b) => (b[order] ?? -Infinity) - (a[order] ?? -Infinity));
   const groups = [rows, rows.filter(r => r.broken), rows.filter(r => r.donor)];
@@ -115,7 +115,8 @@ function Halls({ p, match, filtered }: { p: Product; match: Match; filtered: boo
           <td><div className="ma-lines">{h.hallName} {current(h)}{broken && <Tag tone="red">好卖缺码</Tag>}
             {h.daysSinceArrival != null && h.daysSinceArrival < 21 && <Tag tone="green">新到{h.daysSinceArrival}天</Tag>}
             {donor && <Tag tone="amber">{!full ? '滞销重码' : clearing.has(h.hallId) ? '30天0销整撤' : '30天0销，部分可调'}</Tag>}
-            {h.outletStock !== 0 && <Tag>另特卖仓{h.outletStock}件</Tag>}{h.bulkSold > 0 && <Tag>另团购{h.bulkSold}件</Tag>}</div></td>
+            {h.outletStock === null ? <Tag>特卖仓待核</Tag> : h.outletStock !== 0 && <Tag>另特卖仓{h.outletStock}件</Tag>}
+            {h.bulkSold > 0 && <Tag>另团购{h.bulkSold}件</Tag>}</div></td>
           <td>{h.sold}</td><td>{money(h.avgPrice)}</td><td><b>{stockText(cells)}</b></td>
           {p.isDualFit && <td>{p.fits.map(fit => {
             const part = cells.filter(c => c.fitId === fit.id);
@@ -123,12 +124,12 @@ function Halls({ p, match, filtered }: { p: Product; match: Match; filtered: boo
           })}</td>}
           {p.sizeColumns.map(s => {
             const part = cells.filter(c => c.sizeId === s.sizeId);
-            const qty = sum(part);
+            const qty = stockText(part);
             const missing = part.some(c => c.isMissing);
             const detail = part.map(c => [name(p.colors, c.colorId), name(p.fits, c.fitId), c.isMissing ? '缺' : c.stock ?? '—'].join(' '));
-            if (!missing && part.some(c => c.stock === null)) return <td key={s.sizeId} title={detail.join('\n')} className="ma-unknown">—</td>;
+            if (qty === '—') return <td key={s.sizeId} title={detail.join('\n')} className={missing ? 'ma-missing' : 'ma-unknown'}>{missing ? '— / 缺' : '—'}</td>;
             return <td key={s.sizeId} title={detail.join('\n')} className={missing ? 'ma-missing' : part.some(excess) ? 'ma-excess' : ''}>
-              {!part.length ? '—' : missing ? <>{qty > 0 && <span className={part.some(excess) ? 'ma-extra' : ''}>{qty} / </span>}缺</>
+              {missing ? <>{qty > 0 && <span className={part.some(excess) ? 'ma-extra' : ''}>{qty} / </span>}缺</>
                 : qty || <span className="ma-zero">·</span>}</td>;
           })}
         </tr>)}</tbody>

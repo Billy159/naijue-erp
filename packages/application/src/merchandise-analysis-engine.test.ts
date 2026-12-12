@@ -330,3 +330,49 @@ test("成本未知的款不进利润榜，汇总只累加已知款毛利", () =>
   assert.equal(buildAnalysisList([unknown], q, halls).summary.totalMargin, null);
   assert.equal(buildAnalysisList([known, unknown], { ...q, role: "profit" }, halls).total, 1);
 });
+
+test("缺货按可调正库存判定，热码有货不被负码抵消，任一码待核时暂不入榜", () => {
+  const p = product();
+  const read = () => projectProduct(p, halls, q, "总仓").item;
+  p.wh.set(m.skuId, 10);
+  p.wh.set(l.skuId, -10);
+  assert.equal(read().whStock, 0);
+  assert.equal(resolveRankings(read(), 30).shortage, false);
+  assert.equal(read().whPositiveStock, 10);
+  p.halls.get("热卖")!.sold.set(l.skuId, 4);
+  assert.equal(resolveRankings(read(), 30).shortage, false);
+  p.halls.get("热卖")!.sold.delete(l.skuId);
+  p.wh.set(m.skuId, 5);
+  assert.equal(resolveRankings(read(), 30).shortage, true);
+  p.wh.delete(l.skuId);
+  assert.equal(resolveRankings(read(), 30).shortage, false);
+  assert.equal(read().whPositiveStock, null);
+  p.halls.get("热卖")!.sold.clear();
+  p.halls.get("热卖")!.sold14d = 2;
+  p.specs.set(l.skuId, { ...l, transferable: false });
+  p.wh.set(l.skuId, 20);
+  p.wh.set(m.skuId, -1);
+  assert.equal(read().whPositiveStock, 0);
+  assert.equal(resolveRankings(read(), 30).shortage, true);
+});
+
+test("调拨引擎拒绝不安全的总仓和门店数量，其他安全库存仍可部分退仓", () => {
+  const unsafe = cell("M", Number.MAX_SAFE_INTEGER + 1);
+  assert.deepEqual(computeAllocationRoutes([unsafe], [target]), []);
+  const routes = computeAllocationRoutes([m, l], [hall("老店", 0, [unsafe, l])]);
+  assert.deepEqual(routes.map(r => [r.isFullClear, r.lines.map(c => c.sizeId)]), [[false, ["L"]]]);
+});
+
+test("单码安全、合计超界的退仓逐行精确，路线摘要和备注不多报一件", () => {
+  const p = product();
+  p.wh.set(m.skuId, 1);
+  const slow = p.halls.get("未铺")!;
+  slow.stock.set(m.skuId, Number.MAX_SAFE_INTEGER);
+  slow.stock.set(l.skuId, 4);
+  const { item, routes } = projectProduct(p, halls, { ...q, hallId: "未铺" }, "总仓");
+  const back = routes.find(r => r.type === "RETURN")!;
+  assert.deepEqual(back.lines.map(l => l.quantity), [Number.MAX_SAFE_INTEGER, 4]);
+  assert.match(back.note, /9007199254740995 件/);
+  assert.equal(item.overstockRoute?.quantity, "9007199254740995");
+  assert.deepEqual([item.hallStock, item.storeStock, item.totalStock, item.tiedCapital], [null, null, null, null]);
+});

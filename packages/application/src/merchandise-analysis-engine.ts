@@ -74,6 +74,18 @@ export function assessCapacity(onShelfCount: number, sold30d: number): Capacity 
 
 type AllocationHall = Pick<HallAnalysis, "hallId" | "hallName" | "city" | "cells" | "sold" | "sold30d" | "daysInHall" | "daysSinceArrival">;
 const specKey = (s: Spec) => [s.colorId, s.fitId, s.sizeId].join("/");
+export function addStock(a: number | null, b: number | null): number | null {
+  return a !== null && b !== null && Number.isSafeInteger(a + b) ? a + b : null;
+}
+export function sumStock(values: Iterable<number | null>): number | null {
+  let total: number | null = 0;
+  for (const qty of values) total = addStock(total, qty);
+  return total;
+}
+export function routeQuantity(lines: readonly RouteLine[]): number | string {
+  const total = lines.reduce((n, l) => n + BigInt(l.quantity), 0n);
+  return total > BigInt(Number.MAX_SAFE_INTEGER) ? total.toString() : Number(total);
+}
 function line({ skuId, colorId, fitId, sizeId }: Spec, quantity: number): RouteLine {
   return { skuId, colorId, fitId, sizeId, quantity };
 }
@@ -97,22 +109,24 @@ export function computeAllocationRoutes(
   warehouse: readonly StockCell[], halls: readonly AllocationHall[], sourceName = "总仓",
 ): AllocationRoute[] {
   const wh = new Map<string, number>();
-  for (const c of warehouse) if (c.transferable && c.stock !== null) wh.set(specKey(c), Math.max(0, c.stock));
+  for (const c of warehouse) if (c.transferable && c.stock !== null && Number.isSafeInteger(c.stock)) wh.set(specKey(c), Math.max(0, c.stock));
   const donors = halls.flatMap(h => {
     const policy = donorPolicy(h);
     if (policy === "protected") return [];
     const full = policy === "full";
     const available = new Map<string, RouteLine>();
-    let blocked = 0, unknown = false;
+    let blocked = 0n, unknown = false, negativeResidual = false;
     for (const cell of h.cells) {
-      if (cell.stock === null) { unknown = true; continue; }
+      if (cell.stock === null || !Number.isSafeInteger(cell.stock)) { unknown = true; continue; }
+      if (!cell.transferable && cell.stock < 0) negativeResidual = true;
       if (cell.stock <= 0) continue;
-      if (!cell.transferable || !wh.has(specKey(cell))) { blocked += cell.stock; continue; }
+      if (!cell.transferable || !wh.has(specKey(cell))) { blocked += BigInt(cell.stock); continue; }
       const qty = Math.max(0, cell.stock - (full ? 0 : 1));
       if (qty > 0) available.set(specKey(cell), line(cell, qty));
     }
-    const canClearAll = full && !unknown && blocked === 0;
-    const remaining = [blocked ? `其余 ${blocked} 件不可调拨` : "", unknown ? "另有规格库存未核准" : ""].filter(Boolean).join("，");
+    const remaining = [blocked ? `其余 ${blocked} 件不可调拨` : "", unknown ? "另有规格库存未核准" : "",
+      negativeResidual ? "不可调拨规格有负余额" : ""].filter(Boolean).join("，");
+    const canClearAll = full && !remaining;
     return available.size ? [{ h, full, canClearAll, remaining, available, lastRoute: -1 }] : [];
   });
   const routes: AllocationRoute[] = [];
@@ -160,7 +174,7 @@ export function computeAllocationRoutes(
   for (const { h, full, canClearAll, remaining, available, lastRoute } of donors) {
     if (!full || !available.size) continue;
     const lines = [...available.values()];
-    const left = lines.reduce((sum, l) => sum + l.quantity, 0);
+    const left = routeQuantity(lines);
     const partial = `退回可调拨 ${left} 件（${remaining}，需另行处理）`;
     if (lastRoute < 0) {
       routes.push({ type: "RETURN", fromHallId: h.hallId, fromName: h.hallName, toHallId: null, toName: sourceName,
@@ -180,12 +194,13 @@ export function analysisContext(q: AnalysisQuery, halls: readonly Hall[]): Analy
 }
 
 export function resolveRankings(item: AnalysisItem, periodDays: number): Record<AnalysisRole, boolean> {
-  const { sold, sold14d, totalStock, whStock, whHotStock, hasAnyHotSpec, hallSold } = item;
+  const { sold, sold14d, totalStock, whPositiveStock, whHotStock, hasAnyHotSpec, hallSold } = item;
   const best = (hallSold ?? sold) > 0;
   return {
     best, profit: best && item.totalMargin !== null,
     shortage: hallSold !== null ? item.isHallBroken || item.isUnstockedHot :
-      item.canTransfer && (sold >= 5 || sold14d >= 2) && (whStock === 0 || (hasAnyHotSpec && whHotStock !== null && whHotStock <= 5)),
+      item.canTransfer && item.whStock !== null && whPositiveStock !== null && (sold >= 5 || sold14d >= 2) &&
+      (whPositiveStock === 0 || (hasAnyHotSpec && whHotStock !== null && whHotStock <= 5)),
     overstock: hallSold !== null ? item.isHallOverstock :
       totalStock !== null && totalStock >= 10 && (sold <= 3 || (sold > 0 && totalStock / (sold / Math.max(1, periodDays)) > 112)),
   };
@@ -219,7 +234,6 @@ export function buildAnalysisList(items: readonly AnalysisItem[], q: AnalysisLis
   const selected: AnalysisItem[] = [];
   let totalWhStock: number | null = 0;
   let totalSold = 0, totalStoreStock: number | null = 0, totalOverstockQty: number | null = 0;
-  const add = (a: number | null, b: number | null) => a === null || b === null ? null : a + b;
   let margin: number | null = null;
   let capital: number | null = 0;
   for (const item of items) {
@@ -235,10 +249,10 @@ export function buildAnalysisList(items: readonly AnalysisItem[], q: AnalysisLis
     if (!isSearching && q.catGroup !== "all" && q.catGroup !== item.catGroup) continue;
     selected.push(item);
     totalSold += item.hallSold ?? item.sold;
-    totalWhStock = add(totalWhStock, item.whStock);
-    totalStoreStock = add(totalStoreStock, q.hallId ? item.hallStock : item.storeStock);
+    totalWhStock = addStock(totalWhStock, item.whStock);
+    totalStoreStock = addStock(totalStoreStock, q.hallId ? item.hallStock : item.storeStock);
     const stock = q.hallId ? item.hallStock : item.totalStock;
-    if (stock === null || ranks.overstock) totalOverstockQty = add(totalOverstockQty, stock);
+    if (stock === null || ranks.overstock) totalOverstockQty = addStock(totalOverstockQty, stock);
     if (canViewProfit && item.totalMargin !== null) margin = (margin ?? 0) + Math.round(item.totalMargin * 100);
     capital = capital === null || item.tiedCapital === null ? null : capital + Math.round(item.tiedCapital * 100);
   }

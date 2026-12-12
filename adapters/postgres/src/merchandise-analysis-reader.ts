@@ -3,7 +3,7 @@ import {
   categoryGroups, type AnalysisListFilter, type AnalysisMeta, type AnalysisProduct, type AnalysisQuery, type Option,
 } from "../../../packages/application/src/merchandise-analysis-contracts.ts";
 import {
-  analysisContext, assessCapacity, buildAnalysisList, resolveCategoryGroup, resolveHallCity,
+  addStock, analysisContext, assessCapacity, buildAnalysisList, resolveCategoryGroup, resolveHallCity,
 } from "../../../packages/application/src/merchandise-analysis-engine.ts";
 import {
   emptyHallFacts, projectProduct, type ProductFacts,
@@ -14,6 +14,13 @@ import type { PgQuery } from "./pg-transactions.ts";
 type Source = { warehouseId: string | null; warehouseName: string; hallId: string | null };
 type Row = Record<string, unknown>;
 const nullable = (n: unknown) => n == null ? null : Number(n);
+const maxStock = BigInt(Number.MAX_SAFE_INTEGER);
+function stockQuantity(value: unknown): number | null {
+  if (typeof value === "number") return Number.isSafeInteger(value) ? value : null;
+  if (typeof value !== "bigint" && (typeof value !== "string" || !/^-?\d+$/.test(value))) return null;
+  const qty = BigInt(value);
+  return qty >= -maxStock && qty <= maxStock ? Number(qty) : null;
+}
 const group = (r: Row) => resolveCategoryGroup(String(r.category_name), String(r.parent_name ?? ""));
 
 export async function readAnalysisMeta(q: PgQuery, src: Source, canViewProfit: boolean): Promise<AnalysisMeta> {
@@ -39,7 +46,8 @@ async function catalog(q: PgQuery, meta: AnalysisMeta, productId: string | null,
   const seasons = keyword ? [] : resolveSeasons(filter?.seasonIds ?? [], meta.seasons);
   const products = await q(`/* analysis:catalog */
     SELECT p.id, p.product_code, p.name, p.size_group_id, p.season_ids, p.retail_price,
-           COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(p.purchase_price, 0)) AS fallback_cost,
+           COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0),
+                    NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0)) AS fallback_cost,
            COALESCE(NULLIF(p.purchase_price, 0), NULLIF(pcs.avg_purchase_cost, 0)) AS cost, pc.name AS category_name, parent.name AS parent_name,
            (SELECT COUNT(DISTINCT s.fit_id) >= 2 FROM naijue_erp.sku s WHERE s.product_id = p.id AND s.enabled) AS dual
     FROM naijue_erp.product p
@@ -66,6 +74,9 @@ async function catalog(q: PgQuery, meta: AnalysisMeta, productId: string | null,
 
 // 复用调配仓储的零库存证明。普通仓逐仓核准，特卖库存独立统计。
 export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, isExplicitZeroSql: (wh: string, sku: string) => string) {
+  const verifiedSum = (scope: string) => `CASE WHEN BOOL_AND(CASE WHEN ib.quantity IS NOT NULL THEN true
+      ELSE ${isExplicitZeroSql("w.id", "k.id")} IS TRUE END) FILTER (WHERE ${scope})
+      THEN SUM(COALESCE(ib.quantity, 0)) FILTER (WHERE ${scope}) END`;
   return `WITH ${fastZeroScopeCtes("p0.id = ANY($4::uuid[])")}, ${salesNetLinesCte("analysis")},
   classified AS (
     SELECT sn.*, w.name LIKE '%特卖%' AS outlet,
@@ -78,7 +89,7 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
     JOIN naijue_erp.hall h ON h.id = sn.hall_id
     JOIN naijue_erp.customer c ON c.id = sh.customer_id
     JOIN naijue_erp.warehouse w ON w.id = sh.warehouse_id
-    WHERE NOT sn.is_gift AND sn.product_id = ANY($4::uuid[])
+    WHERE sn.product_id = ANY($4::uuid[])
   ),
   sales AS (
     SELECT hall_id, sku_id,
@@ -98,26 +109,27 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
   ),
   hall_stock AS (
     SELECT w.hall_id, k.id AS sku_id,
-           CASE WHEN BOOL_AND(CASE WHEN ib.quantity IS NOT NULL THEN true
-                                   ELSE ${isExplicitZeroSql("w.id", "k.id")} IS TRUE END) FILTER (WHERE NOT w.outlet)
-                THEN SUM(COALESCE(ib.quantity, 0)) FILTER (WHERE NOT w.outlet) END AS qty,
-           SUM(ib.quantity) FILTER (WHERE w.outlet) AS outlet_stock
+           ${verifiedSum("NOT w.outlet")} AS qty, ${verifiedSum("w.outlet")} AS outlet_stock,
+           COUNT(*) FILTER (WHERE w.outlet) > 0 AS has_outlet
     FROM naijue_erp.sku k CROSS JOIN warehouses w
     LEFT JOIN naijue_erp.inventory_balance ib ON ib.warehouse_id = w.id AND ib.sku_id = k.id
-    WHERE k.enabled AND k.product_id = ANY($4::uuid[])
+    WHERE k.product_id = ANY($4::uuid[]) AND (k.enabled OR EXISTS (
+      SELECT 1 FROM naijue_erp.inventory_balance b JOIN warehouses active ON active.id = b.warehouse_id
+      WHERE b.sku_id = k.id AND b.quantity <> 0
+    ))
     GROUP BY w.hall_id, k.id
   ),
   stock AS (
-    SELECT sku_id, MAX(qty) FILTER (WHERE hall_id IS NULL) AS wh_qty,
-           jsonb_object_agg(hall_id, qty) FILTER (WHERE hall_id IS NOT NULL AND qty IS NOT NULL) AS quantities,
-           jsonb_object_agg(hall_id, outlet_stock) FILTER (WHERE hall_id IS NOT NULL AND outlet_stock IS NOT NULL) AS outlets
+    SELECT sku_id, CAST(MAX(qty) FILTER (WHERE hall_id IS NULL) AS text) AS wh_qty,
+           jsonb_object_agg(hall_id, CAST(qty AS text)) FILTER (WHERE hall_id IS NOT NULL AND qty IS NOT NULL) AS quantities,
+           jsonb_object_agg(hall_id, CAST(outlet_stock AS text)) FILTER (WHERE hall_id IS NOT NULL AND has_outlet) AS outlets
     FROM hall_stock GROUP BY sku_id
   ),
   sold_by_sku AS (
     SELECT sku_id, jsonb_agg(sales) AS hall_sales FROM sales GROUP BY sku_id
   )
   SELECT st.wh_qty, st.quantities, st.outlets, d.hall_sales, k.id AS sku_id, k.product_id, k.color_id, k.fit_id, k.size_id, k.enabled,
-         c.name AS color_name, f.name AS fit_name,
+         c.name AS color_name, f.name AS fit_name, st.sku_id IS NOT NULL AS in_stock_scope,
          (p.enabled AND k.enabled AND c.enabled AND f.enabled
           AND EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id = p.size_group_id AND m.size_id = k.size_id)) AS transferable
   FROM naijue_erp.sku k
@@ -126,7 +138,7 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
   JOIN naijue_erp.fit f ON f.id = k.fit_id
   LEFT JOIN stock st ON st.sku_id = k.id
   LEFT JOIN sold_by_sku d ON d.sku_id = k.id
-  WHERE k.product_id = ANY($4::uuid[]) AND (k.enabled OR d.sku_id IS NOT NULL)
+  WHERE k.product_id = ANY($4::uuid[]) AND (k.enabled OR st.sku_id IS NOT NULL OR d.sku_id IS NOT NULL)
   ORDER BY k.product_id, c.name, k.color_id, f.name, k.fit_id, k.size_id`;
 }
 
@@ -148,16 +160,23 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
   for (const r of rows.rows) {
     const p = products.get(String(r.product_id))!;
     const id = String(r.sku_id);
-    if (r.enabled) {
+    if (r.enabled || r.in_stock_scope) {
       const s = spec(r);
       p.specs.set(id, s);
       labels?.colors.set(s.colorId, String(r.color_name));
       labels?.fits.set(s.fitId, String(r.fit_name));
     }
-    if (r.wh_qty != null) p.wh.set(id, Number(r.wh_qty));
+    const whQty = stockQuantity(r.wh_qty);
+    if (whQty !== null) p.wh.set(id, whQty);
     // 仅核准的键入表，缺键一直保留为未知。按 SKU 返回，避免每个厅重复传输整行规格。
-    for (const [hall, qty] of Object.entries(r.quantities ?? {})) hallFacts(p, hall).stock.set(id, Number(qty));
-    for (const [hall, qty] of Object.entries(r.outlets ?? {})) hallFacts(p, hall).outletStock += Number(qty);
+    for (const [hall, raw] of Object.entries(r.quantities ?? {})) {
+      const qty = stockQuantity(raw);
+      if (qty !== null) hallFacts(p, hall).stock.set(id, qty);
+    }
+    for (const [hall, raw] of Object.entries(r.outlets ?? {})) {
+      const h = hallFacts(p, hall);
+      h.outletStock = addStock(h.outletStock, stockQuantity(raw));
+    }
     for (const sale of (r.hall_sales as Row[] | null) ?? []) {
       const h = hallFacts(p, String(sale.hall_id));
       if (sale.sold != null) h.sold.set(id, Number(sale.sold));

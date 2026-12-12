@@ -26,7 +26,7 @@ function spread({ highestPriceHall: hi, lowestPriceHall: lo }: Item) {
 }
 function route(r: RouteSummary) {
   return <span title={r.note}>{r.fromName} <b className="ma-arrow">→</b> {r.toName} {r.quantity}件{' '}
-    {r.type === 'CROSS' && <Tag tone={r.sameCity ? 'green' : 'amber'}>{r.sameCity ? '同城' : '跨城'}{r.quantity > 1 && ' · 同店多码'}</Tag>}</span>;
+    {r.type === 'CROSS' && <Tag tone={r.sameCity ? 'green' : 'amber'}>{r.sameCity ? '同城' : '跨城'}{r.quantity !== 1 && ' · 同店多码'}</Tag>}</span>;
 }
 function shortage(r: Item) {
   if (r.whStock === null) return <small>部分库存未核准</small>;

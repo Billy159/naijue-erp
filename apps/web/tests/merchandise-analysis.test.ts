@@ -25,7 +25,13 @@ function response(url: URL, canViewProfit: boolean) {
   const slow: HallFacts = { ...emptyHallFacts(), first: '2026-09-01', last: protectedOnly ? '2026-12-11' : '2026-10-01', stock: new Map([['A', 15]]) };
   const zero = () => ({ ...emptyHallFacts(), stock: new Map([['A', 0], ['B', 0]]) });
   const wh = new Map([['A', 0]]);
+  const variants = [...specs];
+  hot.outletStock = null;
   if (url.pathname.endsWith('/product/p1')) {
+    variants.push({ ...specs[0]!, colorId: '白', skuId: '白A' });
+    hot.stock.set('B', 4);
+    wh.set('白A', 0);
+    slow.stock.set('白A', 0);
     wh.set('A', 1);
     slow.stock.set('B', 2);
     slow.outletStock = -3;
@@ -38,7 +44,7 @@ function response(url: URL, canViewProfit: boolean) {
     base: { productId: 'p', productName: '不可展示品名', productCode: 'XY33001', catGroup: 'warm', categoryName: '大衣',
       sizeGroupId: 'g', cost: 30, retailPrice: 299, isDualFit: true, seasons },
     halls: new Map([['金华银泰', protectedOnly ? zero() : hot], ['义乌银泰', slow],
-      ['永康', zero()]]), specs: new Map(specs.map(s => [s.skuId, s])), wh,
+      ['永康', zero()]]), specs: new Map(variants.map(s => [s.skuId, s])), wh,
   }, halls, f, meta.sourceWarehouseName);
   if (url.pathname.endsWith('/list')) {
     const rows = Array.from({ length: 51 }, (_, i) => !i ? data.item : {
@@ -46,7 +52,7 @@ function response(url: URL, canViewProfit: boolean) {
     });
     return buildAnalysisList(rows.filter(r => !f.keyword || r.productCode.includes(f.keyword)), f, halls);
   }
-  return { ...meta, ...analysisContext(f, halls), ...data.item, matrix: data.matrix, sizeColumns, colors: options(['蓝']),
+  return { ...meta, ...analysisContext(f, halls), ...data.item, matrix: data.matrix, sizeColumns, colors: options([...new Set(variants.map(s => s.colorId))]),
     fits: options(['A', 'B']), routes: data.routes, halls: data.stocked,
     unstockedHalls: data.unstocked.map(h => ({ ...h, ...assessCapacity(7, 1) })) };
 }
@@ -107,9 +113,11 @@ test('货品分析只读交互：查询才生效、筛选与榜单、真实尺�
       await wait(() => one('dialog[open] .ma-kpis'));
       assert.match(one('.ma-kpis')!.textContent!, /总仓现货 \/ 营业厅现货— \/ —/);
       assert.match(one('.ma-dfoot')!.textContent!, /占压成本 —/);
+      assert.match(one('dialog')!.textContent!, /特卖仓待核/);
       assert.equal(calls.at(-1)?.pathname, '/dispatch-reference/analysis/product/p');
       assert.equal(doc.querySelectorAll('.ma-ref').length, 2);
       assert.equal(one('.ma-missing')?.textContent, '0');
+      assert.equal(one('td[title*="蓝 A 缺"]')?.textContent, '1 / 缺');
       assert.match(one('.ma-routes')!.textContent!, /跨厅调货.*同城.*170\/M/);
       assert.doesNotMatch(one('dialog')!.textContent!, /整撤|整款|腾.*衣架/);
       assert.match(one('.ma-routes')!.textContent!, /退回可调拨 14 件.*未核准/);
@@ -178,6 +186,10 @@ test('货品分析只读交互：查询才生效、筛选与榜单、真实尺�
       assert.match(one('.ma-routes')!.textContent!, /部分退仓.*退回可调拨 15 件.*其余 2 件不可调拨/);
       assert.match(one('dialog')!.textContent!, /另特卖仓-3件/);
       assert.doesNotMatch(one('dialog')!.textContent!, /整撤|整款|腾.*衣架/);
+      const mixed = one('td[title*="蓝 A 缺"][title*="蓝 B 4"][title*="白 A —"]');
+      assert.equal(mixed?.textContent, '— / 缺');
+      await click('.ma-dhead button', '蓝');
+      assert.equal(one('td[title*="蓝 A 缺"]')?.textContent, '4 / 缺');
       one('dialog')!.dispatchEvent(new w.Event('cancel'));
       await wait(() => !one('dialog'));
       assert.equal(feature.hasUnresolvedWrite(), false);
