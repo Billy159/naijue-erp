@@ -90,9 +90,10 @@ export function isSpecHotSize(soldQty: number, specTotalSold: number | bigint): 
 export function isStoreProvenSize(isGlobalHot: boolean, storeSoldQtyAtSize: number): boolean {
   return isGlobalHot || storeSoldQtyAtSize >= 2;
 }
-export function assessCapacity(onShelfCount: number, sold30d: number): Capacity {
+export function assessCapacity(onShelfCount: number, sold30d: number, uncertainStyles = 0): Capacity {
   const isCrowded = onShelfCount >= 6 && sold30d <= 3;
-  return { onShelfCount, sold30d, isCrowded, suggestion: isCrowded ? "先退旧款再铺" : "可直接铺货" };
+  const pending = !isCrowded && sold30d <= 3 && onShelfCount + uncertainStyles >= 6;
+  return { onShelfCount, sold30d, isCrowded, suggestion: isCrowded ? "先退旧款再铺" : pending ? "库存待核，暂缓建议" : "可直接铺货" };
 }
 
 type AllocationHall = Pick<HallAnalysis, "hallId" | "hallName" | "city" | "cells" | "sold" | "sold30d" | "daysInHall" | "daysSinceArrival">;
@@ -132,7 +133,7 @@ export function canReplenish(h: Pick<AllocationHall, "sold" | "sold30d" | "daysI
 
 // 每个真缺码先补一件。所有目标厅共享本次可用量，优先照顾销量高的店。
 export function computeAllocationRoutes(
-  warehouse: readonly StockCell[], halls: readonly AllocationHall[], sourceName = "总仓",
+  warehouse: readonly StockCell[], halls: readonly AllocationHall[], sourceName = "总仓", allowReturn = true,
 ): AllocationRoute[] {
   const wh = new Map<string, number>();
   for (const c of warehouse) if (c.transferable && c.stock !== null && Number.isSafeInteger(c.stock)) wh.set(specKey(c), Math.max(0, c.stock));
@@ -198,7 +199,7 @@ export function computeAllocationRoutes(
     }
   }
   for (const { h, full, canClearAll, remaining, available, lastRoute } of donors) {
-    if (!full || !available.size) continue;
+    if (!allowReturn || !full || !available.size) continue;
     const lines = [...available.values()];
     const left = routeQuantity(lines);
     const partial = `退回可调拨 ${left} 件（${remaining}，需另行处理）`;

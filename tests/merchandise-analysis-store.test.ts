@@ -243,7 +243,8 @@ function analysisRows(data: string) {
       CREATE TABLE naijue_erp.warehouse(id, hall_id, name, enabled, proven);
       INSERT INTO naijue_erp.warehouse VALUES ('wh','source','总仓',1,1),('a','h1','甲',1,1),('b','h2','乙',1,1);
       CREATE TABLE naijue_erp.inventory_balance(warehouse_id, sku_id, quantity INTEGER);
-      CREATE TABLE naijue_erp.hall AS SELECT 'h1' id, 1 default_customer_id;
+      CREATE TABLE naijue_erp.hall(id, default_customer_id, enabled);
+      INSERT INTO naijue_erp.hall VALUES ('source',1,1),('h1',1,1),('h2',1,1);
       CREATE TABLE naijue_erp.customer AS SELECT 1 id, '零售' name, 'AC' code;
       CREATE TABLE naijue_erp.sales_settlement(sales_id);
       CREATE TABLE naijue_erp.sales_header(id, hall_id, customer_id, warehouse_id, stock_basis, order_discount, status, business_date);
@@ -399,7 +400,6 @@ test("停用零余额规格参与同色同版净销量分母，2/25 热销、2/2
     const { store } = fixture({ data: `
       INSERT INTO naijue_erp.sku VALUES ('l','p',0,1,1,'L'),('x','p',0,1,2,'XL');
       INSERT INTO naijue_erp.fit VALUES (2,'B',true);
-      INSERT INTO naijue_erp.hall VALUES ('h2',1);
       INSERT INTO naijue_erp.sales_header VALUES (1,'h1',1,'a','CURRENT',0,'APPROVED','2024-03-01'),
         (2,'h2',1,'b','CURRENT',0,'APPROVED','2024-03-01');
       INSERT INTO naijue_erp.sales_line VALUES (1,1,'m',1,0,2,200,0),(2,2,'l',1,0,25,2500,0),

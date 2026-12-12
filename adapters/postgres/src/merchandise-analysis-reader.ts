@@ -110,9 +110,11 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
     FROM classified GROUP BY hall_id, sku_id
   ),
   warehouses AS (
-    SELECT id, CASE WHEN id = $6::uuid THEN NULL ELSE hall_id END AS hall_id,
-           id IS DISTINCT FROM $6 AND name LIKE '%特卖%' AS outlet
-    FROM naijue_erp.warehouse WHERE enabled AND (id = $6 OR hall_id = ANY($3::uuid[]))
+    SELECT w.id, CASE WHEN w.id = $6::uuid THEN NULL ELSE w.hall_id END AS hall_id,
+           w.id IS DISTINCT FROM $6 AND w.name LIKE '%特卖%' AS outlet
+    FROM naijue_erp.warehouse w
+    JOIN naijue_erp.hall wh ON wh.id = w.hall_id AND wh.enabled
+    WHERE w.enabled AND (w.id = $6 OR w.hall_id = ANY($3::uuid[]))
   ),
   hall_stock AS (
     SELECT w.hall_id, k.id AS sku_id,
@@ -252,27 +254,36 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
   }
 }
 
-async function readCapacity(q: PgQuery, product: ProductFacts, halls: string[], today: string) {
-  const categories = await q(`SELECT pc.id, pc.name AS category_name, parent.name AS parent_name
-    FROM naijue_erp.product_category pc LEFT JOIN naijue_erp.product_category parent ON parent.id = pc.parent_id`);
-  const ids = categories.rows.filter(r => group(r) === product.base.catGroup).map(r => r.id);
-  const rows = await q(`/* analysis:capacity */
-    WITH peers AS (
-      SELECT s.id, s.product_id, s.enabled FROM naijue_erp.sku s
+export function analysisCapacitySql(
+  zeroScopeSql: (productFilter?: string) => string,
+  explicitZeroSql: (warehouseExpr: string, skuExpr: string) => string,
+): string {
+  const scope = zeroScopeSql("p0.category_id = ANY($1::uuid[])");
+  return `/* analysis:capacity */
+    WITH ${scope ? `${scope}, ` : ""}peers AS (
+      SELECT s.id, s.product_id FROM naijue_erp.sku s
       JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL
       WHERE p.category_id = ANY($1::uuid[])
+    ), active_wh AS (
+      SELECT id, hall_id FROM naijue_erp.warehouse
+      WHERE enabled AND name NOT LIKE '%特卖%' AND hall_id = ANY($2::uuid[])
+    ), sku_net AS (
+      SELECT w.hall_id, k.product_id, k.id AS sku_id,
+             BOOL_AND(ib.quantity IS NOT NULL OR ${explicitZeroSql("w.id", "k.id")}) AS complete,
+             SUM(COALESCE(ib.quantity, 0)) AS qty,
+             BOOL_OR(COALESCE(ib.quantity, 0) > 0) AS has_pos
+      FROM peers k CROSS JOIN active_wh w
+      LEFT JOIN naijue_erp.inventory_balance ib ON ib.warehouse_id = w.id AND ib.sku_id = k.id
+      WHERE EXISTS (
+        SELECT 1 FROM naijue_erp.inventory_balance b JOIN active_wh aw ON aw.id = b.warehouse_id
+        WHERE aw.hall_id = w.hall_id AND b.sku_id = k.id AND b.quantity > 0
+      )
+      GROUP BY w.hall_id, k.product_id, k.id
     ), shelf AS (
-      SELECT hall_id, COUNT(DISTINCT product_id) AS styles
-      FROM (
-        SELECT w.hall_id, k.product_id, ib.sku_id
-        FROM naijue_erp.inventory_balance ib
-        JOIN peers k ON k.id = ib.sku_id
-        JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled AND w.name NOT LIKE '%特卖%'
-        WHERE w.hall_id = ANY($2::uuid[])
-        GROUP BY w.hall_id, k.product_id, ib.sku_id
-        HAVING SUM(ib.quantity) > 0
-      ) net
-      GROUP BY hall_id
+      SELECT hall_id,
+             COUNT(DISTINCT product_id) FILTER (WHERE complete AND qty > 0) AS styles,
+             COUNT(DISTINCT product_id) FILTER (WHERE NOT complete AND has_pos) AS uncertain_styles
+      FROM sku_net GROUP BY hall_id
     ), sales AS (
       SELECT sh.hall_id, SUM(sl.quantity) AS sold
       FROM naijue_erp.sales_header sh
@@ -282,8 +293,15 @@ async function readCapacity(q: PgQuery, product: ProductFacts, halls: string[], 
       WHERE sh.hall_id = ANY($2::uuid[]) AND sh.status = 'APPROVED' AND sh.business_date BETWEEN $3::date - 29 AND $3
       GROUP BY sh.hall_id
     )
-    SELECT * FROM shelf FULL JOIN sales USING (hall_id)`, [ids, halls, today]);
-  return new Map(rows.rows.map(r => [String(r.hall_id), assessCapacity(Number(r.styles ?? 0), safeSales(saleInteger(r.sold)))]));
+    SELECT * FROM shelf FULL JOIN sales USING (hall_id)`;
+}
+
+async function readCapacity(q: PgQuery, product: ProductFacts, halls: string[], today: string, capacitySql: string) {
+  const categories = await q(`SELECT pc.id, pc.name AS category_name, parent.name AS parent_name
+    FROM naijue_erp.product_category pc LEFT JOIN naijue_erp.product_category parent ON parent.id = pc.parent_id`);
+  const ids = categories.rows.filter(r => group(r) === product.base.catGroup).map(r => r.id);
+  const rows = await q(capacitySql, [ids, halls, today]);
+  return new Map(rows.rows.map(r => [String(r.hall_id), assessCapacity(Number(r.styles ?? 0), safeSales(saleInteger(r.sold)), Number(r.uncertain_styles ?? 0))]));
 }
 
 export async function readAnalysisList(q: PgQuery, src: Source, filter: AnalysisListFilter, skuSql: string) {
@@ -291,12 +309,13 @@ export async function readAnalysisList(q: PgQuery, src: Source, filter: Analysis
   analysisContext(filter, meta.halls);
   const products = await catalog(q, meta, null, filter);
   await loadFacts(q, meta, filter, products, skuSql);
-  const items = [...products.values()].map(p => projectProduct(p, meta.halls, filter, src.warehouseName, false).listEntry);
+  const allowReturn = src.warehouseId !== null;
+  const items = [...products.values()].map(p => projectProduct(p, meta.halls, filter, src.warehouseName, false, allowReturn).listEntry);
   return buildAnalysisList(items, filter, meta.halls);
 }
 
 export async function readAnalysisProduct(
-  q: PgQuery, src: Source, productId: string, query: AnalysisQuery, skuSql: string,
+  q: PgQuery, src: Source, productId: string, query: AnalysisQuery, skuSql: string, capacitySql: string,
 ): Promise<AnalysisProduct | null> {
   const meta = await readAnalysisMeta(q, src, query.canViewProfit);
   const context = analysisContext(query, meta.halls);
@@ -308,9 +327,9 @@ export async function readAnalysisProduct(
     ORDER BY m.display_order, m.size_id`, [product.base.sizeGroupId]);
   const colors = new Map<string, string>(), fits = new Map<string, string>();
   await loadFacts(q, meta, query, products, skuSql, { colors, fits });
-  const { item, routes, matrix, stocked, unstocked } = projectProduct(product, meta.halls, query, src.warehouseName);
+  const { item, routes, matrix, stocked, unstocked } = projectProduct(product, meta.halls, query, src.warehouseName, true, src.warehouseId !== null);
   const capacity = unstocked.length
-    ? await readCapacity(q, product, unstocked.map(h => h.hallId), query.today) : null;
+    ? await readCapacity(q, product, unstocked.map(h => h.hallId), query.today, capacitySql) : null;
   const options = (values: Map<string, string>) => [...values].map(([id, name]) => ({ id, name }));
   return { ...context, ...item, sourceWarehouseId: src.warehouseId, sourceWarehouseName: src.warehouseName,
     colors: options(colors), fits: options(fits),

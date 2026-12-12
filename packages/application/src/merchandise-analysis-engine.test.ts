@@ -480,10 +480,13 @@ test("零售与团购退货相抵导致净销量为0且库存为0时，仍参与
   h2.sold.set(m.skuId, 0n);
   h2.retailSold = 1n;
   h2.retailCents = 20000n;
-  const { item } = projectProduct(p, halls, q, "总仓", false);
+  const { item, unstocked } = projectProduct(p, halls, q, "总仓", true);
   assert.equal(item.avgPrice, 120);
   assert.equal(item.highestPriceHall?.hallId, "未铺");
   assert.equal(item.highestPriceHall?.avgPrice, 200);
   assert.equal(item.lowestPriceHall?.hallId, "热卖");
   assert.equal(item.lowestPriceHall?.avgPrice, 100);
+  assert.ok(!unstocked.some(h => h.hallId === "未铺"));
+  assert.equal(assessCapacity(5, 0, 1).suggestion, "库存待核，暂缓建议");
+  assert.deepEqual(computeAllocationRoutes([m], [hall("停滞", 0, [cell("M", 3)], 35)], "总仓", false), []);
 });

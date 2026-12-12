@@ -103,7 +103,9 @@ function priceHall(h?: HallAnalysis): PriceHall | null {
   return h && h.avgPrice !== null ? { hallId: h.hallId, hallName: h.hallName, city: h.city, avgPrice: h.avgPrice } : null;
 }
 
-export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: AnalysisQuery, sourceName: string, detail = true) {
+export function projectProduct(
+  facts: ProductFacts, halls: readonly Hall[], q: AnalysisQuery, sourceName: string, detail = true, allowReturn = true,
+) {
   const all = aggregate(facts.halls.values());
   const global = trend(all);
   const matrix = buildMatrix(facts, all);
@@ -126,14 +128,15 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
     storeStocks.push(row.stock);
     if (row.avgPrice !== null) pricedHalls.push(row);
     if (h.hallId === q.hallId) selected = row;
-    if (hasBalance || row.sold !== 0) stocked.push(row);
+    const hadSales = Boolean(f && (f.sold.size > 0 || f.retailSold > 0n));
+    if (hasBalance || row.sold !== 0 || hadSales) stocked.push(row);
     else if (canTransfer && row.stockComplete) {
       unstocked.push(row);
       unstockedHallCount++;
     }
   }
   const storeStock = sumStock(storeStocks);
-  const routes = computeAllocationRoutes(matrix, stocked, sourceName);
+  const routes = computeAllocationRoutes(matrix, stocked, sourceName, allowReturn);
   const cross = routes.filter(r => r.type === "CROSS");
   const whCovered = new Map(routes.filter(r => r.type === "WH").map(r => [r.toHallId, r.lines.length]));
   const broken = stocked.filter(h => h.isBroken);

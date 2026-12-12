@@ -1,5 +1,5 @@
 import { salesNetLinesCte } from "./dispatch-sales-net.ts";
-import { analysisSkuSql, readAnalysisMeta, readAnalysisList, readAnalysisProduct } from "./merchandise-analysis-reader.ts";
+import { analysisCapacitySql, analysisSkuSql, readAnalysisMeta, readAnalysisList, readAnalysisProduct } from "./merchandise-analysis-reader.ts";
 import type { AnalysisListFilter, AnalysisQuery } from "../../../packages/application/src/merchandise-analysis-contracts.ts";
 import { runRepeatableReadSnapshot, type PgPool } from "./pg-transactions.ts";
 import {
@@ -236,6 +236,7 @@ function isExplicitZeroSql(warehouseExpr: string, skuExpr: string): string {
 }
 
 const analysisSql = analysisSkuSql(fastZeroScopeCtes, isExplicitZeroSql);
+const capacitySql = analysisCapacitySql(fastZeroScopeCtes, isExplicitZeroSql);
 
 export class PostgresDispatchReferenceStore implements DispatchReferenceStorePort {
   private readonly pool: PgPool;
@@ -270,13 +271,14 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
   ): Promise<SourceWarehouseInfo> {
     if (await this.checkReplenishmentConfigExists(q)) {
       const cfg = await q(
-        `SELECT w.id, w.name, w.hall_id, w.enabled
+        `SELECT w.id, w.name, w.hall_id, w.enabled, h.enabled AS hall_enabled
          FROM naijue_erp.replenishment_config c
          LEFT JOIN naijue_erp.warehouse w ON w.id = c.source_warehouse_id
+         LEFT JOIN naijue_erp.hall h ON h.id = w.hall_id
          WHERE c.id = 1
          LIMIT 1`,
       );
-      if (cfg.rows[0]?.id && cfg.rows[0].enabled) {
+      if (cfg.rows[0]?.id && cfg.rows[0].enabled && cfg.rows[0].hall_enabled !== false) {
         return {
           warehouseId: String(cfg.rows[0].id),
           warehouseName: String(cfg.rows[0].name),
@@ -293,13 +295,14 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
         };
       }
       const fbWh = await q(
-        `SELECT id, name, hall_id, enabled
-         FROM naijue_erp.warehouse
-         WHERE name LIKE '%多立方%'
-         ORDER BY enabled DESC, name ASC, id ASC
+        `SELECT w.id, w.name, w.hall_id, w.enabled, h.enabled AS hall_enabled
+         FROM naijue_erp.warehouse w
+         LEFT JOIN naijue_erp.hall h ON h.id = w.hall_id
+         WHERE w.name LIKE '%多立方%'
+         ORDER BY (w.enabled AND COALESCE(h.enabled, false)) DESC, w.enabled DESC, w.name ASC, w.id ASC
          LIMIT 1`,
       );
-      if (fbWh.rows[0]?.enabled) {
+      if (fbWh.rows[0]?.enabled && fbWh.rows[0].hall_enabled !== false) {
         return {
           warehouseId: String(fbWh.rows[0].id),
           warehouseName: String(fbWh.rows[0].name),
@@ -316,10 +319,11 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       return { warehouseId: null, warehouseName: "总仓", hallId: excludedHallId };
     }
     const wh = await q(
-      `SELECT id, name, hall_id
-       FROM naijue_erp.warehouse
-       WHERE enabled = true AND name LIKE '%多立方%'
-       ORDER BY name ASC, id ASC
+      `SELECT w.id, w.name, w.hall_id
+       FROM naijue_erp.warehouse w
+       JOIN naijue_erp.hall h ON h.id = w.hall_id AND h.enabled = true
+       WHERE w.enabled = true AND w.name LIKE '%多立方%'
+       ORDER BY w.name ASC, w.id ASC
        LIMIT 1`,
     );
     if (wh.rows[0]) {
@@ -344,7 +348,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
   getAnalysisProduct(productId: string, query: AnalysisQuery) {
     return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "AnalysisProduct" },
-      async q => readAnalysisProduct(q, await this.resolveSourceWarehouse(q), productId, query, analysisSql));
+      async q => readAnalysisProduct(q, await this.resolveSourceWarehouse(q), productId, query, analysisSql, capacitySql));
   }
 
   async getMeta(): Promise<DispatchReferenceMetaDto> {
