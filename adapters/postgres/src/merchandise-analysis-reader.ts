@@ -3,7 +3,7 @@ import {
   categoryGroups, type AnalysisListFilter, type AnalysisMeta, type AnalysisProduct, type AnalysisQuery, type Option,
 } from "../../../packages/application/src/merchandise-analysis-contracts.ts";
 import {
-  addStock, analysisContext, assessCapacity, buildAnalysisList, moneyCents, resolveCategoryGroup, resolveHallCity, safeSales,
+  addStock, amount, analysisContext, assessCapacity, buildAnalysisList, moneyCents, resolveCategoryGroup, resolveHallCity, safeSales,
 } from "../../../packages/application/src/merchandise-analysis-engine.ts";
 import {
   colorFitKey, emptyHallFacts, projectProduct, type ProductFacts,
@@ -13,7 +13,6 @@ import type { PgQuery } from "./pg-transactions.ts";
 
 type Source = { warehouseId: string | null; warehouseName: string; hallId: string | null };
 type Row = Record<string, unknown>;
-const nullable = (n: unknown) => n == null ? null : Number(n);
 const maxStock = BigInt(Number.MAX_SAFE_INTEGER);
 function stockQuantity(value: unknown): number | null {
   if (typeof value === "number") return Number.isSafeInteger(value) ? value : null;
@@ -70,10 +69,11 @@ async function catalog(q: PgQuery, meta: AnalysisMeta, productId: string | null,
     if (!keyword && !productId && catGroup === "other") continue;
     const id = String(r.id);
     const ids = new Set(r.season_ids as string[] | null);
+    const costCents = moneyCents(r.cost);
     result.set(id, { base: { productId: id, productCode: String(r.product_code), productName: String(r.name),
       categoryName: String(r.category_name), catGroup, sizeGroupId: String(r.size_group_id), isDualFit: Boolean(r.dual),
-      seasons: meta.seasons.filter(s => ids.has(s.id)), cost: nullable(r.cost), retailPrice: nullable(r.retail_price) },
-      costCents: moneyCents(r.cost), fallbackCostCents: moneyCents(r.fallback_cost),
+      seasons: meta.seasons.filter(s => ids.has(s.id)), cost: amount(costCents), retailPrice: amount(moneyCents(r.retail_price)) },
+      costCents, fallbackCostCents: moneyCents(r.fallback_cost),
       wh: new Map(), halls: new Map(), specs: new Map(), soldByColorFit: new Map() });
   }
   return result;

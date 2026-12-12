@@ -41,13 +41,18 @@ function sum(values: Iterable<bigint>) {
   for (const n of values) total += n;
   return total;
 }
+function divideCentsRoundHalfUp(totalCents: bigint, qty: bigint): bigint {
+  const sign = (totalCents < 0n) !== (qty < 0n) ? -1n : 1n;
+  const absCents = totalCents < 0n ? -totalCents : totalCents;
+  const absQty = qty < 0n ? -qty : qty;
+  return sign * ((absCents * 2n + absQty) / (2n * absQty));
+}
 function trend(f: HallFacts): Trend {
-  const sold = sum(f.sold.values()), retail = safeSales(f.retailSold);
-  const revenue = amount(f.retailCents);
+  const sold = sum(f.sold.values());
   const sold14d = safeSales(f.sold14d), prev14d = safeSales(f.prev14d);
   return { sold: safeSales(sold), sold14d, prev14d, lySold: f.lySold === null ? null : safeSales(f.lySold),
     momentumPct: momentumPct(sold14d, prev14d), outletSold: safeSales(f.outletSold), bulkSold: safeSales(sold - f.retailSold),
-    avgPrice: retail > 0 && revenue !== null ? revenue / retail : null };
+    avgPrice: safeSales(f.retailSold) > 0 ? amount(divideCentsRoundHalfUp(f.retailCents, f.retailSold)) : null };
 }
 function aggregate(halls: Iterable<HallFacts>) {
   const total = emptyHallFacts();
@@ -157,7 +162,7 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
   const item: AnalysisItem = {
     ...facts.base, ...global, whStock, whPositiveStock, storeStock, totalStock, whHotStock, canTransfer,
     hasAnyHotSpec: hot.length > 0, needReorder: global.momentumPct >= 0 && (global.lySold === null || global.lySold >= 30),
-    totalMargin, unitMargin: units > 0 && totalMargin !== null ? totalMargin / units : null,
+    totalMargin, unitMargin: units > 0 && marginCents !== null ? amount(divideCentsRoundHalfUp(marginCents, BigInt(units))) : null,
     tiedCapital: amount(capitalCents),
     brokenHallCount: broken.length,
     needCrossHallCount: broken.filter(h => h.cells.filter(c => c.isMissing && facts.wh.has(c.skuId)).length > (whCovered.get(h.hallId) ?? 0)).length,

@@ -13,7 +13,7 @@ const filter: AnalysisListFilter = {
   keyword: "", pageSize: 20, page: 1, sortCol: "",
 };
 
-function fixture(options: { data?: string; cost?: string | null; transferable?: boolean; unknown?: boolean; offset?: boolean;
+function fixture(options: { data?: string; cost?: string | null; catalogPrice?: string; transferable?: boolean; unknown?: boolean; offset?: boolean;
   prices?: [number | null, number | null, number?, number?]; snapshot?: boolean; arrivals?: string } = {}) {
   const transactions: { sql: string; values: unknown[] }[][] = [];
   const pool: PgPool = {
@@ -37,7 +37,8 @@ function fixture(options: { data?: string; cost?: string | null; transferable?: 
     if (sql.includes("FROM naijue_erp.season")) return [{ id: "winter", name: "冬" }, { id: "old", name: "秋" }];
     if (sql.includes("analysis:catalog")) return [{ id: "p", product_code: "P", name: "西裤", category_name: "西裤",
       parent_name: "西服", size_group_id: "g", season_id: "old", season_ids: ["winter"],
-      ...(options.prices ? catalogPrices(sql, ...options.prices) : { cost: "10.25", fallback_cost: options.cost === undefined ? "10.25" : options.cost }) }];
+      retail_price: options.catalogPrice,
+      ...(options.prices ? catalogPrices(sql, ...options.prices) : { cost: options.catalogPrice ?? "10.25", fallback_cost: options.cost === undefined ? "10.25" : options.cost }) }];
     if (sql.includes("sales_net_lines")) {
       if (options.data) return analysisRows(options.data);
       const sku = { product_id: "p", sku_id: "k", enabled: true, transferable: options.transferable ?? true, size_id: "s", fit_id: "a", color_id: "c" };
@@ -55,6 +56,14 @@ function fixture(options: { data?: string; cost?: string | null; transferable?: 
   }
   return { store: new PostgresDispatchReferenceStore(pool), transactions };
 }
+
+test("进价与吊牌价从数据库原始小数字符串按分校验后展示", async () => {
+  for (const [catalogPrice, expected] of [["90071992547409.91", null], ["900719925474.09", 900719925474.09]] as const) {
+    const { store } = fixture({ catalogPrice });
+    const row = (await store.queryAnalysisList(filter)).items[0]!;
+    assert.deepEqual([row.cost, row.retailPrice, row.tiedCapital], [expected, expected, expected]);
+  }
+});
 
 test("三条分析读各持有一个只读快照，累计分、历史零销量与日期参数不丢失", async () => {
   const { store, transactions } = fixture();

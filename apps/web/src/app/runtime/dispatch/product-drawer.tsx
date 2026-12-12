@@ -1,12 +1,19 @@
 import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { AnalysisProduct as Product, HallAnalysis, Option, Spec, StockCell } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
-import { donorPolicy, sumStock } from '../../../../../../packages/application/src/merchandise-analysis-engine.ts';
+import { donorPolicy, routeQuantity } from '../../../../../../packages/application/src/merchandise-analysis-engine.ts';
 import type { Filters } from './api.ts';
 import { money, Tag, Trend, useRead, type Source } from './shared.tsx';
 
 type Match = (spec: Spec) => boolean;
 const name = (options: readonly Option[], id: string) => options.find(o => o.id === id)?.name ?? '—';
-const stockTotal = (cells: readonly StockCell[]) => cells.length ? sumStock(cells.map(c => c.stock)) : null;
+function stockTotal(cells: readonly StockCell[]) {
+  let total = 0n;
+  for (const c of cells) {
+    if (c.stock === null) return null;
+    total += BigInt(c.stock);
+  }
+  return cells.length ? total : null;
+}
 const stockText = (cells: readonly StockCell[]) => stockTotal(cells) ?? '—';
 const sizes = (p: Product) => p.sizeColumns.map(s => <th key={s.sizeId}>{s.sizeName}</th>);
 function Pills({ label, options, value, select }: { label: string; options: readonly Option[]; value: string; select: (id: string) => void }) {
@@ -53,7 +60,7 @@ function Matrix({ p, match }: { p: Product; match: Match }) {
               {c.stock || (c.isMissing ? '0' : '·')}</td>;
           })}<td><b>{stockText(group)}</b></td></tr>
           <tr className="ma-ref"><td>全盘已售</td>{p.sizeColumns.map(s => <td key={s.sizeId}>{bySize.get(s.sizeId)?.sold ?? '—'}</td>)}
-            <td>{group.reduce((n, c) => n + c.sold, 0)}</td></tr></Fragment>;
+            <td>{group.reduce((n, c) => n + BigInt(c.sold), 0n).toString()}</td></tr></Fragment>;
       })}</tbody>
       {groups.size > 1 && <tfoot><tr><td colSpan={3}>总仓现货合计</td>
         {p.sizeColumns.map(s => <td key={s.sizeId}>{stockText(cells.filter(c => c.sizeId === s.sizeId))}</td>)}<td>{stockText(cells)}</td></tr></tfoot>}
@@ -61,8 +68,18 @@ function Matrix({ p, match }: { p: Product; match: Match }) {
   </Panel>;
 }
 
-function Routes({ p, match }: { p: Product; match: Match }) {
-  const rows = p.routes.map(r => ({ ...r, lines: r.lines.filter(match) })).filter(r => r.lines.length);
+function visibleRoutes(routes: Product['routes'], match: Match): Product['routes'] {
+  return routes.flatMap(r => {
+    const lines = r.lines.filter(match);
+    if (!lines.length) return [];
+    const qty = routeQuantity(lines);
+    if (qty === routeQuantity(r.lines)) return [{ ...r, lines }];
+    const action = r.type === 'RETURN' ? '可退' : r.type === 'WH' ? '可补' : '可调';
+    return [{ ...r, lines, isFullClear: false, note: `当前筛选${action} ${qty} 件（整款状态请切回全部颜色/版型查看）` }];
+  });
+}
+function Routes({ p }: { p: Product }) {
+  const rows = p.routes;
   return <Panel title="调配建议" extra={<small>总仓优先 · 跨厅优先多码同店，同量优先同城 · 仅调拨已核准的可调规格</small>}>
     {!rows.length ? <div className="ma-notice">{p.overstockAction === 'protected' ? '新到保护期，暂观察动销' : '暂无调配建议'}</div> : <table className="ma-routes">
       <thead><tr><th>方式</th><th>调出方</th><th>→</th><th>调入方</th><th>尺码与件数 / 调配规则</th></tr></thead>
@@ -91,9 +108,12 @@ function Halls({ p, match, filtered }: { p: Product; match: Match; filtered: boo
     const full = policy === 'full';
     const available = (c: StockCell) => known.has(c.skuId) && c.stock !== null ? c.stock : 0;
     const excess = (c: StockCell) => policy !== 'protected' && available(c) > 1;
-    return { h, cells, stock: filtered ? stockTotal(cells) : h.stock, sold: h.sold, avgPrice: h.avgPrice, full, excess,
+    return { h, cells, stock: stockTotal(cells), sold: h.sold, avgPrice: h.avgPrice, full, excess,
       broken: h.isBroken && cells.some(c => c.isMissing), donor: full ? cells.some(c => available(c) > 0) : cells.some(excess) };
-  }).sort((a, b) => (b[order] ?? -Infinity) - (a[order] ?? -Infinity));
+  }).sort((a, b) => {
+    const left = a[order] ?? -Infinity, right = b[order] ?? -Infinity;
+    return left < right ? 1 : left > right ? -1 : 0;
+  });
   const groups = [rows, rows.filter(r => r.broken), rows.filter(r => r.donor)];
   const current = (h: HallAnalysis) => h.hallId === p.hallId && <Tag tone="blue">当前选中</Tag>;
   const tabs = <div className="ma-pills">{hallTabs.map((label, i) =>
@@ -142,7 +162,7 @@ export function ProductDrawer({ source, id, f, profit, close }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [color, tint] = useState(''), [fit, cut] = useState('');
-  const { data: p, notice } = useRead(source, useCallback((signal: AbortSignal) =>
+  const { data, notice } = useRead(source, useCallback((signal: AbortSignal) =>
     source.client.getAnalysisProduct(id, f, signal), [source.client, id, f]));
   useLayoutEffect(() => {
     const el = dialog.current!;
@@ -150,6 +170,8 @@ export function ProductDrawer({ source, id, f, profit, close }: {
     return () => el.close();
   }, []);
   const match: Match = c => (!color || color === c.colorId) && (!fit || fit === c.fitId);
+  const filtered = !!(color || fit);
+  const p = data && filtered ? { ...data, routes: visibleRoutes(data.routes, match) } : data;
   const button = <button className="btn" onClick={close}>关闭</button>;
   return <dialog className="ma-drawer" aria-label="单款详情" ref={dialog} onCancel={close}
     onClick={e => { if (e.target === dialog.current && e.clientX < e.currentTarget.getBoundingClientRect().left) close(); }}>
@@ -162,8 +184,8 @@ export function ProductDrawer({ source, id, f, profit, close }: {
     {p ? <><div className="ma-body">
       <Kpis p={p} profit={profit && p.canViewProfit} />
       <Matrix p={p} match={match} />
-      <Routes p={p} match={match} />
-      <Halls p={p} match={match} filtered={!!(fit || color)} />
+      <Routes p={p} />
+      <Halls p={p} match={match} filtered={filtered} />
     </div>
     <footer className="ma-dfoot"><span>{p.hallName && p.hallName + ' · '}占压成本 <b>{money(p.tiedCapital)}</b>
       {profit && p.canViewProfit && <>　周期毛利 <b>{money(p.totalMargin)}</b></>}</span>{button}</footer></> : notice}

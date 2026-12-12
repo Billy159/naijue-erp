@@ -71,8 +71,14 @@ export function moneyCents(value: unknown): bigint | null {
   const parts = /^(-?\d+)(?:\.(\d{1,2}))?$/.exec(String(value));
   return parts ? BigInt(parts[1]! + (parts[2] ?? "").padEnd(2, "0")) : null;
 }
+function formatYuanFromCents(cents: bigint): string {
+  const digits = (cents < 0n ? -cents : cents).toString().padStart(3, "0");
+  return (cents < 0n ? "-" : "") + digits.slice(0, -2) + "." + digits.slice(-2);
+}
 export function amount(cents: bigint | null): number | null {
-  return cents !== null && cents >= -maxSafe && cents <= maxSafe ? Number(cents) / 100 : null;
+  if (cents === null || cents < -90_071_992_547_409n || cents > 90_071_992_547_409n) return null;
+  const yuan = Number(cents) / 100;
+  return formatYuanFromCents(cents) === yuan.toFixed(2) ? yuan : null;
 }
 export function isSpecHotSize(soldQty: number, specTotalSold: number | bigint): boolean {
   return soldQty >= 2 && (soldQty >= 4 || (specTotalSold > 0 && BigInt(soldQty) * 100n >= 8n * BigInt(specTotalSold)));
@@ -215,7 +221,7 @@ export function resolveRankings(item: AnalysisItem, periodDays: number): Record<
       item.canTransfer && item.whStock !== null && whPositiveStock !== null && (sold >= 5 || sold14d >= 2) &&
       (whPositiveStock === 0 || (hasAnyHotSpec && whHotStock !== null && whHotStock <= 5)),
     overstock: hallSold !== null ? item.isHallOverstock :
-      totalStock !== null && totalStock >= 10 && (sold <= 3 || (sold > 0 && totalStock / (sold / Math.max(1, periodDays)) > 112)),
+      totalStock !== null && totalStock >= 10 && (sold <= 3 || BigInt(totalStock) * BigInt(periodDays) > BigInt(sold) * 112n),
   };
 }
 
@@ -276,7 +282,7 @@ export function buildAnalysisList(
     totalStoreStock = addStock(totalStoreStock, q.hallId ? item.hallStock : item.storeStock);
     const stock = q.hallId ? item.hallStock : item.totalStock;
     if (stock === null || ranks.overstock) totalOverstockQty = addStock(totalOverstockQty, stock);
-    if (canViewProfit && marginCents !== null && item.totalMargin !== null) margin = (margin ?? 0n) + marginCents;
+    if (canViewProfit && marginCents !== null) margin = (margin ?? 0n) + marginCents;
     capital = capital === null || capitalCents === null || item.tiedCapital === null ? null : capital + capitalCents;
   }
   selected.sort((a, b) => compareItems(a, b, q) || a.productCode.localeCompare(b.productCode) || a.productId.localeCompare(b.productId));

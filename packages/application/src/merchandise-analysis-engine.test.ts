@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  assessCapacity, buildAnalysisList, computeAllocationRoutes, isSpecHotSize, isStoreProvenSize, momentumPct,
+  amount, assessCapacity, buildAnalysisList, computeAllocationRoutes, isSpecHotSize, isStoreProvenSize, momentumPct,
   resolveAnalysisDates, resolveCategoryGroup, resolveHallCity, resolveRankings,
 } from "./merchandise-analysis-engine.ts";
 import { emptyHallFacts, projectProduct, type ProductFacts } from "./merchandise-analysis-projection.ts";
@@ -132,6 +132,29 @@ function product(): ProductFacts {
     soldByColorFit: new Map([["blue/A", 15n]]),
     specs: new Map([[m.skuId, m], [l.skuId, l]]), halls: new Map([["热卖", facts], ["未铺", empty]]), wh: new Map([[m.skuId, 0], [l.skuId, 20]]) };
 }
+
+test("14天销17件、存136件恰好周转112天，只有再多一件才压货", () => {
+  const { item } = projectProduct(product(), halls, q, "总仓");
+  const overstock = (totalStock: number) => resolveRankings({ ...item, sold: 17, totalStock }, 14).overstock;
+  assert.deepEqual([135, 136, 137].map(overstock), [false, false, true]);
+});
+
+test("10件实售1000.55元、每件成本20元，全盘与本厅均价及单件毛利按半分进位", () => {
+  const p = product(), h = p.halls.get("热卖")!;
+  h.sold.set(m.skuId, 10n);
+  h.retailCents = 100055n;
+  h.marginCents = h.retailCents - 2000n * h.retailSold;
+  const facts = { ...p, base: { ...p.base, cost: 20 } };
+  for (const hallId of [null, "热卖"]) {
+    const { item, stocked } = projectProduct(facts, halls, { ...q, hallId }, "总仓");
+    assert.deepEqual([item.avgPrice, stocked[0]?.avgPrice, item.unitMargin, item.totalMargin], [100.06, 100.06, 80.06, 800.55]);
+    if (hallId) assert.equal(item.hallAvgPrice, 100.06);
+  }
+  h.marginCents = -80055n;
+  h.retailCents = 100054n;
+  const { item } = projectProduct(facts, halls, q, "总仓");
+  assert.deepEqual([item.avgPrice, item.unitMargin], [100.05, -80.06]);
+});
 
 test("滞销码库存不掩盖热码断货，单厅未铺与均价、毛利独立", () => {
   const { item, stocked } = projectProduct(product(), halls, q, "总仓");
@@ -387,6 +410,29 @@ test("跨款销量先精确抵消再校验，最终合计不安全则拒绝整�
   assert.throws(() => buildAnalysisList(rows.slice(0, 2), search, halls), { code: "UNSAFE_SALES_QUANTITY" });
 });
 
+test("安全整数分值也须满足元金额展示上限，均价、毛利、占压成本与汇总不能丢分", () => {
+  for (const sign of [1n, -1n]) {
+    const cents = sign * 9007199254740991n;
+    assert.equal(amount(cents), null);
+    assert.equal(amount(sign * 90071992547409n), Number(sign) * 900719925474.09);
+    assert.equal(amount(sign * 90071992547410n), null);
+    const p = product(), h = p.halls.get("热卖")!;
+    h.sold.set(m.skuId, 1n);
+    h.retailSold = 1n;
+    h.retailCents = h.marginCents = cents;
+    p.wh.set(l.skuId, Number(cents));
+    const { item, listEntry } = projectProduct({ ...p, costCents: 1n }, halls, q, "总仓");
+    assert.deepEqual([item.avgPrice, item.unitMargin, item.totalMargin, item.tiedCapital], [null, null, null, null]);
+    const summary = buildAnalysisList([listEntry], q, halls).summary;
+    assert.deepEqual([summary.totalMargin, summary.totalTiedCapital], [null, null]);
+    h.marginCents = sign * 45035996273705n;
+    const row = projectProduct(p, halls, q, "总仓").listEntry;
+    assert.equal(row.item.totalMargin, Number(sign) * 450359962737.05);
+    assert.equal(buildAnalysisList([row, row], q, halls).summary.totalMargin, null);
+    assert.equal(buildAnalysisList([listEntry, row], q, halls).summary.totalMargin, null);
+  }
+});
+
 test("占压成本按分精确相乘，单款正负溢出及多款合计溢出均返回未知", () => {
   function priced(stock: number, cost: number) {
     const p = product();
@@ -396,12 +442,13 @@ test("占压成本按分精确相乘，单款正负溢出及多款合计溢出�
   const summary = (...rows: ReturnType<typeof priced>[]) => buildAnalysisList(rows, q, halls).summary.totalTiedCapital;
   assert.equal(priced(3, 0.29).item.tiedCapital, 0.87);
   for (const sign of [-1, 1]) {
-    const large = priced(sign * 4503599627370495, 0.02);
+    const large = priced(sign * 45035996273704, 0.02);
     const cent = priced(sign, 0.01);
-    assert.equal(large.item.tiedCapital, sign * 90071992547409.90);
-    assert.equal(summary(large, cent), sign * (Number.MAX_SAFE_INTEGER / 100));
+    assert.equal(large.item.tiedCapital, sign * 900719925474.08);
+    assert.equal(summary(large, cent), sign * 900719925474.09);
     assert.equal(summary(large, cent, cent), null);
-    assert.equal(summary(large, cent, cent, priced(-sign * 4503599627370495, 0.02)), sign * 0.02);
+    assert.equal(summary(large, cent, cent, priced(-sign * 45035996273704, 0.02)), sign * 0.02);
+    assert.equal(priced(sign * 4503599627370495, 0.02).item.tiedCapital, null);
     const overflow = priced(sign * 4503599627370496, 0.02);
     assert.equal(overflow.item.tiedCapital, null);
     assert.equal(summary(overflow, cent), null);

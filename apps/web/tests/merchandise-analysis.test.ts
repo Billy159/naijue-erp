@@ -26,6 +26,29 @@ function response(url: URL, canViewProfit: boolean) {
   const zero = () => ({ ...emptyHallFacts(), stock: new Map([['A', 0], ['B', 0]]) });
   const wh = new Map([['A', 0]]);
   const variants = [...specs];
+  const columns = [...sizeColumns];
+  if (url.pathname.endsWith('/product/p2')) {
+    variants.push({ ...specs[1]!, colorId: '白', skuId: '白B' });
+    for (const sizeId of ['L', 'XL']) {
+      variants.push({ ...specs[0]!, skuId: sizeId, sizeId });
+      columns.push({ sizeId, sizeName: sizeId, displayOrder: columns.length });
+    }
+    const max = Number.MAX_SAFE_INTEGER;
+    hot.sold.set('A', BigInt(max));
+    hot.sold.set('L', 2n);
+    hot.sold.set('XL', -BigInt(max));
+    for (const s of variants) {
+      hot.stock.set(s.skuId, 1);
+      slow.stock.set(s.skuId, 0);
+      wh.set(s.skuId, 0);
+    }
+    wh.set('A', max);
+    wh.set('L', 2);
+    wh.set('XL', -max);
+    slow.stock.set('A', 15);
+    slow.stock.set('B', 2);
+    slow.stock.set('白B', 3);
+  }
   hot.outletStock = null;
   if (url.pathname.endsWith('/product/p1')) {
     variants.push({ ...specs[0]!, colorId: '白', skuId: '白A' });
@@ -53,12 +76,12 @@ function response(url: URL, canViewProfit: boolean) {
     });
     return buildAnalysisList(rows.filter(r => !f.keyword || r.productCode.includes(f.keyword)), f, halls);
   }
-  return { ...meta, ...analysisContext(f, halls), ...data.item, matrix: data.matrix, sizeColumns, colors: options([...new Set(variants.map(s => s.colorId))]),
+  return { ...meta, ...analysisContext(f, halls), ...data.item, matrix: data.matrix, sizeColumns: columns, colors: options([...new Set(variants.map(s => s.colorId))]),
     fits: options(['A', 'B']), routes: data.routes, halls: data.stocked,
     unstockedHalls: data.unstocked.map(h => ({ ...h, ...assessCapacity(7, 1) })) };
 }
 
-test('货品分析只读交互：查询才生效、筛选与榜单、真实尺码抽屉、仓库角色隐藏毛利', async () => {
+test('货品分析只读交互：查询才生效、筛选与榜单、真实尺码抽屉、仓库角色隐藏毛利', async t => {
   const { JSDOM } = createRequire(import.meta.url)('jsdom');
   const bundle = await build({
     entryPoints: ['apps/web/src/app/runtime/dispatch/feature.tsx'], bundle: true, write: false, format: 'iife',
@@ -193,6 +216,35 @@ test('货品分析只读交互：查询才生效、筛选与榜单、真实尺�
       assert.equal(one('td[title*="蓝 A 缺"]')?.textContent, '4 / 缺');
       one('dialog')!.dispatchEvent(new w.Event('cancel'));
       await wait(() => !one('dialog'));
+      if (role === 'ADMIN') {
+        await click('.ma-main tbody tr:nth-child(3) button');
+        await wait(() => one('dialog[open] .ma-kpis'));
+        await t.test('同色同版跨尺码销量与现货先精确相抵，再显示合计', () => {
+          const row = one('.ma-ref')!;
+          assert.deepEqual(Array.from(row.querySelectorAll('td'), td => td.textContent),
+            ['全盘已售', '9007199254740991', '2', '-9007199254740991', '2']);
+          assert.equal(row.previousElementSibling?.querySelector('td:last-child')?.textContent, '2');
+        });
+        await t.test('颜色、版型筛选后退仓件数和整撤标签与可见明细同步，清空筛选恢复整款', async () => {
+          const route = () => one('.ma-routes tbody')!.textContent!;
+          const check = (qty: number) => {
+            assert.match(route(), /部分退仓/);
+            assert.equal(one('.ma-routes small')?.textContent, `当前筛选可退 ${qty} 件（整款状态请切回全部颜色/版型查看）`);
+            assert.doesNotMatch(one('dialog')!.textContent!, /整款退仓|整撤|全撤/);
+          };
+          assert.match(route(), /整款退仓.*整款 20 件全撤/);
+          await click('.ma-dhead button', '蓝');
+          assert.match(route(), /蓝 A .*× 15.*蓝 B .*× 2/);
+          assert.doesNotMatch(route(), /白 B/);
+          check(17);
+          await click('.ma-dhead button', 'B');
+          check(2);
+          await click('.ma-dhead .ma-pills:first-of-type button', '全部');
+          check(5);
+          await click('.ma-dhead .ma-pills:last-of-type button', '全部');
+          assert.match(route(), /整款退仓.*整款 20 件全撤/);
+        });
+      }
       assert.equal(feature.hasUnresolvedWrite(), false);
     } finally { mounted.dispose(); w.close(); }
   }
