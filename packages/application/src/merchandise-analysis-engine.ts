@@ -161,7 +161,7 @@ export function computeAllocationRoutes(
     const pending = new Set<string>();
     const lines: RouteLine[] = [];
     for (const c of target.cells) {
-      if (!c.transferable || c.stock !== 0 || !isStoreProvenSize(c.isHot, c.sold)) continue;
+      if (!c.transferable || c.stock !== 0 || !c.isMissing) continue;
       const key = specKey(c);
       const qty = wh.get(key);
       if (qty === undefined) continue;

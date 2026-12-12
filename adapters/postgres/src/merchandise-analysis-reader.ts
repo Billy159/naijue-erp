@@ -123,24 +123,22 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
            BOOL_OR(NOT w.outlet AND COALESCE(ib.quantity, 0) < 0) AS has_neg
     FROM naijue_erp.sku k CROSS JOIN warehouses w
     LEFT JOIN naijue_erp.inventory_balance ib ON ib.warehouse_id = w.id AND ib.sku_id = k.id
-    WHERE k.product_id = ANY($4::uuid[]) AND (k.enabled OR EXISTS (
-      SELECT 1 FROM naijue_erp.inventory_balance b JOIN warehouses active ON active.id = b.warehouse_id
-      WHERE b.sku_id = k.id AND b.quantity <> 0
-    ))
+    WHERE k.product_id = ANY($4::uuid[])
     GROUP BY w.hall_id, k.id
   ),
   stock AS (
     SELECT sku_id, CAST(MAX(qty) FILTER (WHERE hall_id IS NULL) AS text) AS wh_qty,
            jsonb_object_agg(hall_id, CAST(qty AS text)) FILTER (WHERE hall_id IS NOT NULL AND qty IS NOT NULL) AS quantities,
            jsonb_object_agg(hall_id, CAST(outlet_stock AS text)) FILTER (WHERE hall_id IS NOT NULL AND has_outlet) AS outlets,
-           jsonb_object_agg(hall_id, 1) FILTER (WHERE hall_id IS NOT NULL AND has_neg) AS neg_halls
+           jsonb_object_agg(hall_id, 1) FILTER (WHERE hall_id IS NOT NULL AND has_neg) AS neg_halls,
+           BOOL_OR(qty IS NULL OR qty <> 0 OR has_neg) AS has_stock_scope
     FROM hall_stock GROUP BY sku_id
   ),
   sold_by_sku AS (
     SELECT sku_id, jsonb_agg(sales) AS hall_sales FROM sales GROUP BY sku_id
   )
   SELECT st.wh_qty, st.quantities, st.outlets, st.neg_halls, d.hall_sales, k.id AS sku_id, k.product_id, k.color_id, k.fit_id, k.size_id, k.enabled,
-         c.name AS color_name, f.name AS fit_name, st.sku_id IS NOT NULL AS in_stock_scope,
+         c.name AS color_name, f.name AS fit_name, COALESCE(st.has_stock_scope, false) AS in_stock_scope,
          (p.enabled AND k.enabled AND c.enabled AND f.enabled
           AND EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id = p.size_group_id AND m.size_id = k.size_id)) AS transferable
   FROM naijue_erp.sku k
@@ -149,7 +147,7 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
   JOIN naijue_erp.fit f ON f.id = k.fit_id
   LEFT JOIN stock st ON st.sku_id = k.id
   LEFT JOIN sold_by_sku d ON d.sku_id = k.id
-  WHERE k.product_id = ANY($4::uuid[]) AND (k.enabled OR st.sku_id IS NOT NULL OR d.sku_id IS NOT NULL)
+  WHERE k.product_id = ANY($4::uuid[]) AND (k.enabled OR COALESCE(st.has_stock_scope, false) OR d.sku_id IS NOT NULL)
   ORDER BY k.product_id, c.name, k.color_id, f.name, k.fit_id, k.size_id`;
 }
 
@@ -191,7 +189,11 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
       list.push(stockQuantity(raw));
       outletValues.set(h, list);
     }
-    for (const hall of Object.keys((r.neg_halls as Record<string, unknown> | null) ?? {})) hallFacts(p, hall).hasWarehouseNeg = true;
+    for (const hall of Object.keys((r.neg_halls as Record<string, unknown> | null) ?? {})) {
+      const h = hallFacts(p, hall);
+      h.hasWarehouseNeg = true;
+      (h.negSkus ??= new Set()).add(id);
+    }
     for (const sale of (r.hall_sales as Row[] | null) ?? []) {
       const h = hallFacts(p, String(sale.hall_id));
       if (sale.sold != null) {

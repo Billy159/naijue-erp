@@ -23,6 +23,7 @@ export interface HallFacts {
   last: string | null;
   everSold?: boolean;
   hasWarehouseNeg?: boolean;
+  negSkus?: Set<string>;
 }
 export interface ProductFacts {
   readonly base: ProductBase;
@@ -86,7 +87,8 @@ function hallAnalysis(h: Hall, f: HallFacts, matrix: readonly StockCell[], today
   const cells = matrix.map(c => {
     const stock = f.stock.get(c.skuId) ?? null;
     const sold = safeSales(f.sold.get(c.skuId) ?? 0n);
-    return { ...c, sold, stock, isMissing: c.transferable && stock === 0 && isStoreProvenSize(c.isHot, sold) };
+    const offset = f.negSkus?.has(c.skuId) ?? false;
+    return { ...c, sold, stock, isMissing: c.transferable && stock === 0 && !offset && isStoreProvenSize(c.isHot, sold) };
   });
   const stock = cells.length ? sumStock(cells.map(c => c.stock)) : null;
   const row = { ...h, ...sales, cells, sold30d: f.sold30d, stockComplete: stock !== null, stock, outletStock: f.outletStock,
