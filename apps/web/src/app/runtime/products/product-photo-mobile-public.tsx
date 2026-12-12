@@ -36,6 +36,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   const [scanning, setScanning] = useState(false);
 
   const activeProductIdRef = useRef<string | null>(null);
+  const scrollTargetColorRef = useRef<string | null>(null);
   const pendingDetailsRef = useRef(pendingDetails);
   pendingDetailsRef.current = pendingDetails;
   const openSeqRef = useRef(0);
@@ -59,15 +60,9 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   }, []);
 
   const loadQueue = useCallback(async (targetTab: 'pending' | 'done', targetQuery: string, append = false, currentCount = 0) => {
-    window.clearTimeout(debounceTimerRef.current);
-    debounceTimerRef.current = undefined;
+    window.clearTimeout(debounceTimerRef.current); debounceTimerRef.current = undefined;
     const seq = ++queueSeqRef.current;
-    if (append) {
-      setLoadingMore(true);
-    } else {
-      setLoadingMore(false);
-      setLoadingQueue(true);
-    }
+    if (append) setLoadingMore(true); else { setLoadingMore(false); setLoadingQueue(true); }
     try {
       const data = await client.readQueue(targetTab, targetQuery, append ? currentCount : 0, 100);
       if (queueSeqRef.current !== seq) return null;
@@ -77,32 +72,23 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     } catch (e) {
       if (queueSeqRef.current !== seq) return null;
       if (!append) setQueue(old => ({ ...old, hasMore: false, items: [] }));
-      const msg = e instanceof Error ? e.message : '加载待拍列表失败';
-      setLinkError(msg);
+      setLinkError(e instanceof Error ? e.message : '加载待拍列表失败');
       return null;
     } finally {
-      if (queueSeqRef.current === seq) {
-        if (append) setLoadingMore(false);
-        else setLoadingQueue(false);
-      }
+      if (queueSeqRef.current === seq) { if (append) setLoadingMore(false); else setLoadingQueue(false); }
     }
   }, [client]);
 
   useEffect(() => {
-    if (skipDebounceQueryRef.current === query) {
-      skipDebounceQueryRef.current = null;
-      return;
-    }
+    if (skipDebounceQueryRef.current === query) { skipDebounceQueryRef.current = null; return; }
     debounceTimerRef.current = window.setTimeout(() => { void loadQueue(tab, query); }, query.trim() ? 220 : 0);
-    return () => {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = undefined;
-    };
+    return () => { window.clearTimeout(debounceTimerRef.current); debounceTimerRef.current = undefined; };
   }, [tab, query, loadQueue]);
 
   const openItem = useCallback(async (productId: string, colorId: string) => {
     const seq = ++openSeqRef.current;
     activeProductIdRef.current = productId;
+    scrollTargetColorRef.current = colorId;
     setView('shoot');
     setActiveProduct(null);
     setActiveColorId(colorId);
@@ -110,16 +96,18 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     try {
       const detail = await client.readProduct(productId);
       if (openSeqRef.current !== seq || activeProductIdRef.current !== productId) return;
-      if (!detail.colors.some(c => c.colorId === colorId)) {
-        showToast('该颜色已停用或不存在，请重新选择');
+      if (detail.colors.length === 0) {
+        showToast('该款暂无启用颜色，请重新选择');
         activeProductIdRef.current = null;
         setActiveProduct(null);
         setView('queue');
         void loadQueue(tabRef.current, queryRef.current);
         return;
       }
+      const matched = detail.colors.some(c => c.colorId === colorId) ? colorId : detail.colors[0]!.colorId;
+      scrollTargetColorRef.current = matched;
       setActiveProduct(detail);
-      setActiveColorId(colorId);
+      setActiveColorId(matched);
     } catch (e) {
       if (openSeqRef.current !== seq) return;
       showToast(e instanceof Error ? e.message : '读取商品照片失败');
@@ -128,33 +116,40 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     } finally {
       if (openSeqRef.current === seq) setLoadingDetail(false);
     }
-  }, [client, showToast]);
+  }, [client, showToast, loadQueue]);
+
+  useEffect(() => {
+    if (view !== 'shoot' || !activeProduct || !scrollTargetColorRef.current) return;
+    const targetId = scrollTargetColorRef.current;
+    scrollTargetColorRef.current = null;
+    if (activeProduct.colors[0]?.colorId === targetId) {
+      window.scrollTo({ top: 0 });
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      document.getElementById(`color-section-${targetId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }, [view, activeProduct]);
+
+  const scrollToColor = (colorId: string) => {
+    setActiveColorId(colorId);
+    document.getElementById(`color-section-${colorId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const stopScanner = useCallback(() => {
-    scanSeqRef.current++;
-    window.clearInterval(scanTimer.current);
-    scanTimer.current = undefined;
-    streamRef.current?.getTracks().forEach(t => t.stop());
-    streamRef.current = null;
-    setScanning(false);
+    scanSeqRef.current++; window.clearInterval(scanTimer.current); scanTimer.current = undefined;
+    streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null; setScanning(false);
   }, []);
-
   useEffect(() => () => stopScanner(), [stopScanner]);
 
   const handleDecodedBarcode = useCallback(async (raw: string) => {
     const code = raw.trim();
     if (!code) return;
-    stopScanner();
-    skipDebounceQueryRef.current = code;
-    setQuery(code);
+    stopScanner(); skipDebounceQueryRef.current = code; setQuery(code);
     const data = await loadQueue(tabRef.current, code);
     const hit = data?.items.find(i => i.exactBarcodeMatch) ?? null;
-    if (hit) {
-      showToast(`扫中：${hit.productCode} ${hit.colorName}`);
-      void openItem(hit.productId, hit.colorId);
-    } else {
-      showToast(`已识别条码 ${code}，未匹配到启用款色`);
-    }
+    if (hit) { showToast(`扫中：${hit.productCode} ${hit.colorName}`); void openItem(hit.productId, hit.colorId); }
+    else showToast(`已识别条码 ${code}，未匹配到启用款色`);
   }, [stopScanner, loadQueue, showToast, openItem]);
 
   const decodeBarcodeFromPhotoFile = async (file: File | undefined) => {
@@ -169,58 +164,34 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
         const bm = await createImageBitmap(file);
         try {
           const scale = Math.min(1, 1400 / Math.max(bm.width, bm.height));
-          w = Math.max(1, Math.round(bm.width * scale));
-          h = Math.max(1, Math.round(bm.height * scale));
-          canvas.width = w; canvas.height = h;
-          ctx.drawImage(bm, 0, 0, w, h);
+          w = Math.max(1, Math.round(bm.width * scale)); h = Math.max(1, Math.round(bm.height * scale));
+          canvas.width = w; canvas.height = h; ctx.drawImage(bm, 0, 0, w, h);
         } finally { bm.close(); }
       } else {
         const url = URL.createObjectURL(file);
         try {
           const img = await new Promise<HTMLImageElement>((res, rej) => { const el = new Image(); el.onload = () => res(el); el.onerror = rej; el.src = url; });
           const scale = Math.min(1, 1400 / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
-          w = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
-          h = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
-          canvas.width = w; canvas.height = h;
-          ctx.drawImage(img, 0, 0, w, h);
+          w = Math.max(1, Math.round((img.naturalWidth || img.width) * scale)); h = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+          canvas.width = w; canvas.height = h; ctx.drawImage(img, 0, 0, w, h);
         } finally { URL.revokeObjectURL(url); }
       }
-      const imgData = ctx.getImageData(0, 0, w, h);
-      const hit = decodeBarcodeFromRgba(imgData.data, w, h, true);
-      if (hit) {
-        await handleDecodedBarcode(hit);
-      } else {
-        showToast('未能识别出条码，请凑近拍清楚吊牌条码或直接输货号');
-      }
-    } catch {
-      showToast('条码图片读取失败，请重试或直接输货号');
-    }
+      const hit = decodeBarcodeFromRgba(ctx.getImageData(0, 0, w, h).data, w, h, true);
+      if (hit) await handleDecodedBarcode(hit);
+      else showToast('未能识别出条码，请凑近拍清楚吊牌条码或直接输货号');
+    } catch { showToast('条码图片读取失败，请重试或直接输货号'); }
   };
 
   const startScanner = async () => {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      showToast('当前环境无法开实时相机，可直接输入货号');
-      return;
-    }
+    if (!navigator.mediaDevices?.getUserMedia) { showToast('当前环境无法开实时相机，可直接输入货号'); return; }
     const BD = (window as unknown as { BarcodeDetector?: new (opts?: { formats?: string[] }) => { detect(src: HTMLVideoElement): Promise<{ rawValue?: string }[]> } }).BarcodeDetector;
-    const myScanSeq = ++scanSeqRef.current;
-    setScanning(true);
+    const myScanSeq = ++scanSeqRef.current; setScanning(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
-      if (scanSeqRef.current !== myScanSeq) {
-        stream.getTracks().forEach(t => t.stop());
-        return;
-      }
+      if (scanSeqRef.current !== myScanSeq) { stream.getTracks().forEach(t => t.stop()); return; }
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
-      if (scanSeqRef.current !== myScanSeq) {
-        stream.getTracks().forEach(t => t.stop());
-        if (streamRef.current === stream) streamRef.current = null;
-        return;
-      }
+      if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
+      if (scanSeqRef.current !== myScanSeq) { stream.getTracks().forEach(t => t.stop()); if (streamRef.current === stream) streamRef.current = null; return; }
       const nativeDetector = BD ? new BD({ formats: ['code_128', 'ean_13', 'ean_8', 'code_39', 'qr_code'] }) : null;
       const scanCanvas = document.createElement('canvas');
       const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
@@ -230,111 +201,69 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
         busyFrame = true;
         try {
           let raw: string | null = null;
-          if (nativeDetector) {
-            try {
-              const hits = await nativeDetector.detect(videoRef.current);
-              raw = hits[0]?.rawValue?.trim() || null;
-            } catch { /* fallback to built-in decoder */ }
-          }
+          if (nativeDetector) { try { raw = (await nativeDetector.detect(videoRef.current))[0]?.rawValue?.trim() || null; } catch { /* fallback */ } }
           if (!raw && scanCtx && videoRef.current.videoWidth > 0 && videoRef.current.videoHeight > 0) {
             const vw = videoRef.current.videoWidth, vh = videoRef.current.videoHeight;
-            const sx = Math.floor(vw * 0.08), sw = Math.floor(vw * 0.84);
-            const sy = Math.floor(vh * 0.28), sh = Math.floor(vh * 0.44);
+            const sx = Math.floor(vw * 0.08), sw = Math.floor(vw * 0.84), sy = Math.floor(vh * 0.28), sh = Math.floor(vh * 0.44);
             const cw = Math.min(960, sw), ch = Math.max(1, Math.round((sh * cw) / sw));
             scanCanvas.width = cw; scanCanvas.height = ch;
             scanCtx.drawImage(videoRef.current, sx, sy, sw, sh, 0, 0, cw, ch);
-            const frame = scanCtx.getImageData(0, 0, cw, ch);
-            raw = decodeBarcodeFromRgba(frame.data, cw, ch, false);
+            raw = decodeBarcodeFromRgba(scanCtx.getImageData(0, 0, cw, ch).data, cw, ch, false);
           }
           if (scanSeqRef.current !== myScanSeq || !raw) return;
           await handleDecodedBarcode(raw);
-        } catch { /* ignore frame error */ } finally {
-          busyFrame = false;
-        }
+        } catch { /* ignore */ } finally { busyFrame = false; }
       }, 240);
-    } catch {
-      stopScanner();
-      showToast('未能打开摄像头，请检查微信相机权限或直接输货号');
-    }
+    } catch { stopScanner(); showToast('未能打开摄像头，请检查微信相机权限或直接输货号'); }
   };
 
-  const activeColor = activeProduct?.colors.find(c => c.colorId === activeColorId) ?? null;
-
-  const handleUploadFiles = async (slot: ColorPhotoSlot, fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0 || !activeProduct || !activeColor) return;
+  const handleUploadFiles = async (targetColorId: string, slot: ColorPhotoSlot, fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0 || !activeProduct) return;
+    const targetColor = activeProduct.colors.find(c => c.colorId === targetColorId);
+    if (!targetColor) return;
     const targetProductId = activeProduct.productId;
-    const targetColorId = activeColor.colorId;
+    setActiveColorId(targetColorId);
+    const wasDone = targetColor.isComplete;
     if (slot === 'DETAIL') {
       const inFlight = pendingDetailsRef.current.filter(d => d.productId === targetProductId && d.colorId === targetColorId).length;
-      const files = Array.from(fileList).slice(0, Math.max(0, 5 - activeColor.details.length - inFlight));
+      const files = Array.from(fileList).slice(0, Math.max(0, 5 - targetColor.details.length - inFlight));
       if (files.length === 0) {
         showToast('细节图已满 5 张');
         return;
       }
       const jobs = files.map((file, i) => ({
         id: `pd-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
-        productId: targetProductId,
-        colorId: targetColorId,
-        file,
+        productId: targetProductId, colorId: targetColorId, file,
         previewUrl: typeof URL?.createObjectURL === 'function' ? URL.createObjectURL(file) : '',
       }));
       setPendingDetails(old => [...old, ...jobs.map(({ id, productId, colorId, previewUrl }) => ({ id, productId, colorId, previewUrl }))]);
-      let uploadedCount = 0;
-      let lastErr: unknown = null;
+      let uploadedCount = 0; let lastErr: unknown = null; let latestProduct: ProductColorPhotosDto | null = null;
       for (const job of jobs) {
-        try {
-          await client.upload(targetProductId, targetColorId, 'DETAIL', job.file);
-          uploadedCount++;
-        } catch (e) {
-          lastErr = e;
-        } finally {
-          if (job.previewUrl) URL.revokeObjectURL(job.previewUrl);
-          setPendingDetails(old => old.filter(x => x.id !== job.id));
-        }
-        try {
-          const refreshed = await client.readProduct(targetProductId);
-          if (activeProductIdRef.current === targetProductId) setActiveProduct(refreshed);
-        } catch { /* ignore */ }
+        try { await client.upload(targetProductId, targetColorId, 'DETAIL', job.file); uploadedCount++; }
+        catch (e) { lastErr = e; }
+        finally { if (job.previewUrl) URL.revokeObjectURL(job.previewUrl); setPendingDetails(old => old.filter(x => x.id !== job.id)); }
+        try { const refreshed = await client.readProduct(targetProductId); latestProduct = refreshed; if (activeProductIdRef.current === targetProductId) setActiveProduct(refreshed); } catch { /* ignore */ }
       }
       if (uploadedCount > 0) void loadQueue(tabRef.current, queryRef.current);
-      if (lastErr) {
-        showToast(uploadedCount > 0
-          ? `已上传 ${uploadedCount} 张，另有失败：${lastErr instanceof Error ? lastErr.message : '请重试'}`
-          : (lastErr instanceof Error ? lastErr.message : '上传失败，请重试'));
-      } else {
-        showToast(uploadedCount > 1 ? `已自动上传 ${uploadedCount} 张细节图 ✓` : '细节图已自动上传到线上 ✓');
-      }
+      const updatedColor = latestProduct?.colors.find(c => c.colorId === targetColorId);
+      if (lastErr) showToast(uploadedCount > 0 ? `已上传 ${uploadedCount} 张，另有失败：${lastErr instanceof Error ? lastErr.message : '请重试'}` : (lastErr instanceof Error ? lastErr.message : '上传失败，请重试'));
+      else if (!wasDone && updatedColor?.isComplete) showToast(`${latestProduct?.productCode ?? activeProduct.productCode} ${updatedColor.colorName} 已拍齐 ✓，已移出待拍列表`);
+      else showToast(uploadedCount > 1 ? `已自动上传 ${uploadedCount} 张细节图 ✓` : '细节图已自动上传到线上 ✓');
       return;
     }
-    const files = [fileList[0]!];
-    const wasDone = activeColor.isComplete;
     const uploadKey = `${targetProductId}:${targetColorId}:${slot}`;
     setUploadingSlots(old => new Set([...old, uploadKey]));
-    let uploadedCount = 0;
     try {
-      for (const f of files) {
-        await client.upload(targetProductId, targetColorId, slot, f);
-        uploadedCount++;
-      }
+      await client.upload(targetProductId, targetColorId, slot, fileList[0]!);
       const refreshed = await client.readProduct(targetProductId);
-      if (activeProductIdRef.current === targetProductId) {
-        setActiveProduct(refreshed);
-      }
+      if (activeProductIdRef.current === targetProductId) setActiveProduct(refreshed);
       const updatedColor = refreshed.colors.find(c => c.colorId === targetColorId);
-      if (!wasDone && updatedColor?.isComplete) {
-        showToast(`${refreshed.productCode} ${updatedColor.colorName} 已拍完 ✓，已移出待拍列表`);
-      } else {
-        showToast('已自动上传到线上 ✓');
-      }
+      showToast(!wasDone && updatedColor?.isComplete ? `${refreshed.productCode} ${updatedColor.colorName} 已拍齐 ✓，已移出待拍列表` : '已自动上传到线上 ✓');
       void loadQueue(tabRef.current, queryRef.current);
     } catch (e) {
       showToast(e instanceof Error ? e.message : '上传失败，请重试');
     } finally {
-      setUploadingSlots(old => {
-        const next = new Set(old);
-        next.delete(uploadKey);
-        return next;
-      });
+      setUploadingSlots(old => { const next = new Set(old); next.delete(uploadKey); return next; });
     }
   };
 
@@ -344,31 +273,39 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     try {
       await client.remove(photo.id);
       const refreshed = await client.readProduct(targetProductId);
-      if (activeProductIdRef.current === targetProductId) {
-        setActiveProduct(refreshed);
-      }
-      showToast('已删除照片');
-      void loadQueue(tabRef.current, queryRef.current);
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : '删除失败');
-    }
+      if (activeProductIdRef.current === targetProductId) setActiveProduct(refreshed);
+      showToast('已删除照片'); void loadQueue(tabRef.current, queryRef.current);
+    } catch (e) { showToast(e instanceof Error ? e.message : '删除失败'); }
   };
 
-  const nextPendingItem = useMemo(() => {
-    if (!activeProduct || !activeColor) return null;
-    return queue.items.find(i => !i.isComplete && !(i.productId === activeProduct.productId && i.colorId === activeColor.colorId)) ?? null;
-  }, [queue.items, activeProduct, activeColor]);
+  const nextPendingProduct = useMemo(() => {
+    if (!activeProduct) return null;
+    return queue.items.find(i => !i.isComplete && i.productId !== activeProduct.productId) ?? null;
+  }, [queue.items, activeProduct]);
 
   const groupedQueue = useMemo(() => {
-    const map = new Map<string, { label: string; rows: ColorPhotoQueueItemDto[] }>();
+    type StyleGroup = { productId: string; productCode: string; productName: string; lastPurchaseDate: string | null; colors: ColorPhotoQueueItemDto[] };
+    const byProduct = new Map<string, StyleGroup>();
     for (const item of queue.items) {
-      const key = item.lastPurchaseDate ?? 'NO_PURCHASE';
-      const label = item.lastPurchaseDate ? `${item.lastPurchaseDate} 进货` : '暂无进货单记录';
-      const group = map.get(key);
-      if (group) group.rows.push(item);
-      else map.set(key, { label, rows: [item] });
+      const existing = byProduct.get(item.productId);
+      if (existing) {
+        existing.colors.push(item);
+        if (item.lastPurchaseDate && (!existing.lastPurchaseDate || item.lastPurchaseDate > existing.lastPurchaseDate)) {
+          existing.lastPurchaseDate = item.lastPurchaseDate;
+        }
+      } else {
+        byProduct.set(item.productId, { productId: item.productId, productCode: item.productCode, productName: item.productName, lastPurchaseDate: item.lastPurchaseDate, colors: [item] });
+      }
     }
-    return Array.from(map.entries());
+    const byDate = new Map<string, { label: string; styles: StyleGroup[] }>();
+    for (const style of byProduct.values()) {
+      const key = style.lastPurchaseDate ?? 'NO_PURCHASE';
+      const label = style.lastPurchaseDate ? `${style.lastPurchaseDate} 进货` : '暂无进货单记录';
+      const group = byDate.get(key);
+      if (group) group.styles.push(style);
+      else byDate.set(key, { label, styles: [style] });
+    }
+    return Array.from(byDate.entries());
   }, [queue.items]);
 
   const pill = (text: string, ok: boolean) => (
@@ -453,34 +390,60 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
               <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0 4px', fontSize: 12, fontWeight: 600, color: '#4e5969' }}>
                   <span>📅 {g.label}</span>
-                  <span style={{ color: '#86909c', fontWeight: 400 }}>{g.rows.length} 个颜色</span>
+                  <span style={{ color: '#86909c', fontWeight: 400 }}>{g.styles.length} 款</span>
                 </div>
-                {g.rows.map(item => (
-                  <button
-                    key={`${item.productId}:${item.colorId}`}
-                    type="button"
-                    onClick={() => void openItem(item.productId, item.colorId)}
-                    style={{ width: '100%', textAlign: 'left', border: '1px solid #e5e6eb', borderRadius: 14, background: '#fff', padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
-                  >
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 700, color: '#1d2129' }}>{item.productCode}</span>
-                        <span style={{ fontSize: 13, fontWeight: 600, color: '#165dff', background: '#e8f3ff', padding: '1px 7px', borderRadius: 6 }}>{item.colorName}</span>
-                        {item.isComplete && <span style={{ fontSize: 11, color: '#009a29', background: '#e8ffea', padding: '1px 6px', borderRadius: 6, fontWeight: 600 }}>已拍完</span>}
+                {g.styles.map(style => {
+                  const firstTarget = style.colors.find(c => !c.isComplete) ?? style.colors[0]!;
+                  const allDone = style.colors.every(c => c.isComplete);
+                  const single = style.colors.length === 1 ? style.colors[0]! : null;
+                  return (
+                    <div
+                      key={style.productId}
+                      onClick={() => void openItem(style.productId, firstTarget.colorId)}
+                      style={{ border: '1px solid #e5e6eb', borderRadius: 14, background: '#fff', padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, cursor: 'pointer' }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 700, color: '#1d2129' }}>{style.productCode}</span>
+                          {single ? (
+                            <span style={{ fontSize: 13, fontWeight: 600, color: '#165dff', background: '#e8f3ff', padding: '1px 7px', borderRadius: 6 }}>{single.colorName}</span>
+                          ) : (
+                            <span style={{ fontSize: 11, fontWeight: 600, color: '#4e5969', background: '#f2f3f5', padding: '2px 7px', borderRadius: 6 }}>同款 {style.colors.length} 色</span>
+                          )}
+                          {allDone && <span style={{ fontSize: 11, color: '#009a29', background: '#e8ffea', padding: '1px 6px', borderRadius: 6, fontWeight: 600 }}>已拍完</span>}
+                        </div>
+                        <div style={{ fontSize: 12, color: '#86909c', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{style.productName}</div>
+                        {single ? (
+                          <div style={{ display: 'flex', gap: 5, marginTop: 7, flexWrap: 'wrap' }}>
+                            {pill(single.hasFront ? '正✓' : '正', single.hasFront)}
+                            {pill(single.hasBack ? '背✓' : '背', single.hasBack)}
+                            {pill(single.hasHangTag ? '牌✓' : '牌', single.hasHangTag)}
+                            {pill(`细 ${single.detailCount}/5`, single.detailCount >= 3)}
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+                            {style.colors.map(c => {
+                              const doneCount = (c.hasFront ? 1 : 0) + (c.hasBack ? 1 : 0) + (c.hasHangTag ? 1 : 0) + Math.min(3, c.detailCount);
+                              return (
+                                <button
+                                  key={c.colorId}
+                                  type="button"
+                                  onClick={e => { e.stopPropagation(); void openItem(style.productId, c.colorId); }}
+                                  style={{ border: 0, borderRadius: 7, padding: '3px 8px', fontSize: 12, fontWeight: 600, background: c.isComplete ? '#e8ffea' : '#e8f3ff', color: c.isComplete ? '#009a29' : '#165dff', cursor: 'pointer' }}
+                                >
+                                  {c.colorName}{c.isComplete ? ' ✓' : doneCount > 0 ? ` ${doneCount}/6` : ''}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                      <div style={{ fontSize: 12, color: '#86909c', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.productName}</div>
-                      <div style={{ display: 'flex', gap: 5, marginTop: 7, flexWrap: 'wrap' }}>
-                        {pill(item.hasFront ? '正✓' : '正', item.hasFront)}
-                        {pill(item.hasBack ? '背✓' : '背', item.hasBack)}
-                        {pill(item.hasHangTag ? '牌✓' : '牌', item.hasHangTag)}
-                        {pill(`细 ${item.detailCount}/5`, item.detailCount >= 3)}
-                      </div>
+                      <span style={{ fontSize: 12, fontWeight: 600, padding: '7px 11px', borderRadius: 9, background: allDone ? '#f2f3f5' : '#1d2129', color: allDone ? '#4e5969' : '#fff', flexShrink: 0 }}>
+                        {allDone ? '查看' : '去拍 →'}
+                      </span>
                     </div>
-                    <span style={{ fontSize: 12, fontWeight: 600, padding: '7px 11px', borderRadius: 9, background: item.isComplete ? '#f2f3f5' : '#1d2129', color: item.isComplete ? '#4e5969' : '#fff', flexShrink: 0 }}>
-                      {item.isComplete ? '查看' : '去拍 →'}
-                    </span>
-                  </button>
-                ))}
+                  );
+                })}
               </div>
             ))}
             {queue.hasMore && !loadingQueue && queue.loadedTab === tab && queue.loadedQuery === query && (
@@ -497,7 +460,11 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
         </div>
       )}
 
-      {view === 'shoot' && (
+      {view === 'shoot' && (() => {
+        const doneColors = activeProduct?.colors.filter(c => c.isComplete).length ?? 0;
+        const totalColors = activeProduct?.colors.length ?? 0;
+        const allColorsDone = totalColors > 0 && doneColors === totalColors;
+        return (
         <div>
           <div style={{ position: 'sticky', top: 0, zIndex: 20, background: '#fff', borderBottom: '1px solid #e5e6eb', padding: '10px 12px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -506,14 +473,14 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
               </button>
               <div style={{ flex: 1, minWidth: 0, textAlign: 'center' }}>
                 <div style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {activeProduct?.productCode ?? '加载中…'} {activeColor ? `· ${activeColor.colorName}` : ''}
+                  {activeProduct?.productCode ?? '加载中…'}
                 </div>
                 <div style={{ fontSize: 11, color: '#86909c', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {activeProduct?.productName ?? ''}
                 </div>
               </div>
-              <span style={{ fontSize: 11, fontWeight: 600, padding: '4px 8px', borderRadius: 99, background: activeColor?.isComplete ? '#e8ffea' : '#fff3e0', color: activeColor?.isComplete ? '#009a29' : '#b25e09', flexShrink: 0 }}>
-                {activeColor?.isComplete ? '已拍完 ✓' : '待拍中'}
+              <span style={{ fontSize: 11, fontWeight: 600, padding: '4px 8px', borderRadius: 99, background: allColorsDone ? '#e8ffea' : '#fff3e0', color: allColorsDone ? '#009a29' : '#b25e09', flexShrink: 0 }}>
+                {totalColors > 1 ? `已齐 ${doneColors}/${totalColors} 色` : allColorsDone ? '已拍完 ✓' : '待拍中'}
               </span>
             </div>
 
@@ -522,7 +489,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                 {activeProduct.colors.map(c => {
                   const selected = c.colorId === activeColorId;
                   return (
-                    <button key={c.colorId} type="button" onClick={() => setActiveColorId(c.colorId)} style={{ flexShrink: 0, border: selected ? '1px solid #1d2129' : '1px solid #e5e6eb', borderRadius: 8, padding: '5px 10px', fontSize: 12, fontWeight: selected ? 600 : 400, background: selected ? '#1d2129' : '#f7f8fa', color: selected ? '#fff' : '#4e5969' }}>
+                    <button key={c.colorId} type="button" onClick={() => scrollToColor(c.colorId)} style={{ flexShrink: 0, border: selected ? '1px solid #1d2129' : '1px solid #e5e6eb', borderRadius: 8, padding: '5px 10px', fontSize: 12, fontWeight: selected ? 600 : 400, background: selected ? '#1d2129' : c.isComplete ? '#e8ffea' : '#f7f8fa', color: selected ? '#fff' : c.isComplete ? '#009a29' : '#4e5969' }}>
                       {c.colorName}{c.isComplete ? ' ✓' : ''}
                     </button>
                   );
@@ -531,157 +498,170 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
             )}
           </div>
 
-          {loadingDetail || !activeColor ? (
+          {loadingDetail || !activeProduct ? (
             <div style={{ padding: 48, textAlign: 'center', color: '#86909c', fontSize: 13 }}>正在读取线上照片…</div>
           ) : (
-            <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ borderRadius: 10, padding: '9px 12px', fontSize: 12, background: activeColor.isComplete ? '#e8ffea' : '#e8f3ff', color: activeColor.isComplete ? '#009a29' : '#165dff', fontWeight: 500 }}>
-                {activeColor.isComplete
-                  ? '✓ 本颜色已拍齐，已自动移出待拍列表（随时可重拍覆盖或补细节图）'
-                  : '拍齐正面、背面、吊牌和至少 3 张细节图后自动移出待拍列表；拍完即传不丢图'}
+            <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ borderRadius: 10, padding: '9px 12px', fontSize: 12, background: allColorsDone ? '#e8ffea' : '#e8f3ff', color: allColorsDone ? '#009a29' : '#165dff', fontWeight: 500 }}>
+                {allColorsDone
+                  ? '✓ 本款全部颜色已拍齐，均已自动移出待拍列表（随时可重拍或补图）'
+                  : totalColors > 1
+                    ? `本款共 ${totalColors} 个颜色都在本页，上下滑动可一起拍；每色拍齐正/背/吊牌和至少 3 张细节图自动移出待拍`
+                    : '拍齐正面、背面、吊牌和至少 3 张细节图后自动移出待拍列表；拍完即传不丢图'}
               </div>
 
-              {/* 基础三图：正面 / 背面 / 吊牌 */}
-              <div style={{ background: '#fff', borderRadius: 14, padding: 14, border: '1px solid #e5e6eb' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: 13, fontWeight: 600 }}>
-                  <span>正面 / 背面 / 吊牌（各 1 张，重拍覆盖）</span>
-                  <span style={{ color: '#86909c', fontSize: 12 }}>{(activeColor.front ? 1 : 0) + (activeColor.back ? 1 : 0) + (activeColor.hangTag ? 1 : 0)} / 3</span>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
-                  {FIXED_SLOTS.map(({ slot, title, key }) => {
-                    const photo = activeColor[key];
-                    const busy = uploadingSlots.has(`${activeProduct?.productId}:${activeColor.colorId}:${slot}`);
-                    return (
-                      <div key={slot} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        <div style={{ position: 'relative', aspectRatio: '3 / 4', borderRadius: 12, overflow: 'hidden', border: photo ? '1px solid #e5e6eb' : '2px dashed #c9cdd4', background: '#f7f8fa', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-                          {busy ? (
-                            <div style={{ fontSize: 12, color: '#165dff', fontWeight: 600 }}>上传中…</div>
-                          ) : photo ? (
-                            <>
-                              <img
-                                src={photo.thumbnailUrl}
-                                alt={title}
-                                onClick={() => setPreviewPhoto({ url: photo.originalUrl, label: `${activeProduct?.productCode} · ${activeColor.colorName} · ${title}` })}
-                                style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }}
-                              />
-                              <span style={{ position: 'absolute', top: 4, left: 4, fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'rgba(0,154,41,0.88)', color: '#fff', fontWeight: 600 }}>{title} ✓</span>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeletePhoto(photo)}
-                                style={{ position: 'absolute', top: 4, right: 4, border: 0, width: 22, height: 22, borderRadius: 99, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 13, lineHeight: '22px', padding: 0 }}
-                              >×</button>
-                            </>
-                          ) : (
-                            <label style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, cursor: 'pointer' }}>
-                              <span style={{ fontSize: 22 }}>📷</span>
-                              <span style={{ fontSize: 12, fontWeight: 600, color: '#4e5969' }}>{title}</span>
-                              <span style={{ fontSize: 10, color: '#86909c' }}>点击拍照</span>
-                              <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void handleUploadFiles(slot, e.target.files); e.target.value = ''; }} />
-                            </label>
-                          )}
-                        </div>
-                        <div style={{ display: 'flex', gap: 4 }}>
-                          <label style={{ flex: 1, textAlign: 'center', fontSize: 11, padding: '5px 0', borderRadius: 7, background: '#1d2129', color: '#fff', fontWeight: 600, cursor: 'pointer' }}>
-                            {photo ? '重拍' : '拍照'}
-                            <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void handleUploadFiles(slot, e.target.files); e.target.value = ''; }} />
-                          </label>
-                          <label style={{ padding: '5px 7px', borderRadius: 7, background: '#f2f3f5', color: '#4e5969', fontSize: 11, cursor: 'pointer' }}>
-                            相册
-                            <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { void handleUploadFiles(slot, e.target.files); e.target.value = ''; }} />
-                          </label>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 细节图（最多 5 张，不限部位，支持边传边拍下一张） */}
-              {(() => {
-                const curPending = pendingDetails.filter(d => d.productId === activeProduct?.productId && d.colorId === activeColor.colorId);
-                const usedCount = activeColor.details.length + curPending.length;
+              {activeProduct.colors.map(color => {
+                const fixedCount = (color.front ? 1 : 0) + (color.back ? 1 : 0) + (color.hangTag ? 1 : 0);
+                const curPending = pendingDetails.filter(d => d.productId === activeProduct.productId && d.colorId === color.colorId);
+                const usedCount = color.details.length + curPending.length;
                 const remaining = Math.max(0, 5 - usedCount);
+                const focused = totalColors > 1 && color.colorId === activeColorId;
                 return (
-                  <div style={{ background: '#fff', borderRadius: 14, padding: 14, border: '1px solid #e5e6eb' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                      <div>
-                        <div style={{ fontSize: 13, fontWeight: 600 }}>细节图 / 详情图（至少 3 张，最多 5 张）</div>
-                        <div style={{ fontSize: 11, color: '#86909c', marginTop: 2 }}>可拍领口、袖口、拉链、面料等细节，上传中可直接拍下一张</div>
+                  <div
+                    key={color.colorId}
+                    id={`color-section-${color.colorId}`}
+                    style={{ scrollMarginTop: 112, background: '#fff', borderRadius: 14, padding: 14, border: focused ? '1.5px solid #165dff' : '1px solid #e5e6eb', display: 'flex', flexDirection: 'column', gap: 12 }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingBottom: 10, borderBottom: '1px solid #f2f3f5' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span style={{ fontSize: 15, fontWeight: 700, color: color.isComplete ? '#009a29' : '#165dff', background: color.isComplete ? '#e8ffea' : '#e8f3ff', padding: '3px 10px', borderRadius: 8 }}>{color.colorName}</span>
+                        <span style={{ fontSize: 12, color: '#86909c' }}>正背牌 {fixedCount}/3 · 细节 {usedCount}/5</span>
                       </div>
-                      <span style={{ fontSize: 12, fontWeight: 600, padding: '2px 8px', borderRadius: 99, background: usedCount >= 3 ? '#e8ffea' : '#fff3e0', color: usedCount >= 3 ? '#009a29' : '#b25e09' }}>{usedCount} / 5</span>
+                      <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 99, background: color.isComplete ? '#e8ffea' : '#fff3e0', color: color.isComplete ? '#009a29' : '#b25e09' }}>
+                        {color.isComplete ? '已拍齐 ✓' : '待拍中'}
+                      </span>
                     </div>
 
-                    {remaining > 0 && (
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
-                        <label style={{ textAlign: 'center', padding: '9px 0', borderRadius: 10, background: '#f2f3f5', color: '#1d2129', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-                          📷 现拍 1 张
-                          <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void handleUploadFiles('DETAIL', e.target.files); e.target.value = ''; }} />
-                        </label>
-                        <label style={{ textAlign: 'center', padding: '9px 0', borderRadius: 10, background: '#e8ffea', color: '#009a29', border: '1px solid #aff0b5', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-                          🖼️ 相册多选 (余 {remaining})
-                          <input type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={e => { void handleUploadFiles('DETAIL', e.target.files); e.target.value = ''; }} />
-                        </label>
+                    {/* 基础三图：正面 / 背面 / 吊牌 */}
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 13, fontWeight: 600 }}>
+                        <span>正面 / 背面 / 吊牌（各 1 张，重拍覆盖）</span>
+                        <span style={{ color: '#86909c', fontSize: 12 }}>{fixedCount} / 3</span>
                       </div>
-                    )}
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                        {FIXED_SLOTS.map(({ slot, title, key }) => {
+                          const photo = color[key];
+                          const busy = uploadingSlots.has(`${activeProduct.productId}:${color.colorId}:${slot}`);
+                          return (
+                            <div key={slot} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                              <div style={{ position: 'relative', aspectRatio: '3 / 4', borderRadius: 12, overflow: 'hidden', border: photo ? '1px solid #e5e6eb' : '2px dashed #c9cdd4', background: '#f7f8fa', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+                                {busy ? (
+                                  <div style={{ fontSize: 12, color: '#165dff', fontWeight: 600 }}>上传中…</div>
+                                ) : photo ? (
+                                  <>
+                                    <img
+                                      src={photo.thumbnailUrl}
+                                      alt={title}
+                                      onClick={() => setPreviewPhoto({ url: photo.originalUrl, label: `${activeProduct.productCode} · ${color.colorName} · ${title}` })}
+                                      style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }}
+                                    />
+                                    <span style={{ position: 'absolute', top: 4, left: 4, fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'rgba(0,154,41,0.88)', color: '#fff', fontWeight: 600 }}>{title} ✓</span>
+                                    <button type="button" onClick={() => void handleDeletePhoto(photo)} style={{ position: 'absolute', top: 4, right: 4, border: 0, width: 22, height: 22, borderRadius: 99, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 13, lineHeight: '22px', padding: 0 }}>×</button>
+                                  </>
+                                ) : (
+                                  <label style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, cursor: 'pointer' }}>
+                                    <span style={{ fontSize: 22 }}>📷</span>
+                                    <span style={{ fontSize: 12, fontWeight: 600, color: '#4e5969' }}>{title}</span>
+                                    <span style={{ fontSize: 10, color: '#86909c' }}>点击拍照</span>
+                                    <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void handleUploadFiles(color.colorId, slot, e.target.files); e.target.value = ''; }} />
+                                  </label>
+                                )}
+                              </div>
+                              <div style={{ display: 'flex', gap: 4 }}>
+                                <label style={{ flex: 1, textAlign: 'center', fontSize: 11, padding: '5px 0', borderRadius: 7, background: '#1d2129', color: '#fff', fontWeight: 600, cursor: 'pointer' }}>
+                                  {photo ? '重拍' : '拍照'}
+                                  <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void handleUploadFiles(color.colorId, slot, e.target.files); e.target.value = ''; }} />
+                                </label>
+                                <label style={{ padding: '5px 7px', borderRadius: 7, background: '#f2f3f5', color: '#4e5969', fontSize: 11, cursor: 'pointer' }}>
+                                  相册
+                                  <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => { void handleUploadFiles(color.colorId, slot, e.target.files); e.target.value = ''; }} />
+                                </label>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
-                      {activeColor.details.map((d, idx) => (
-                        <div key={d.id} style={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: 10, overflow: 'hidden', border: '1px solid #e5e6eb', background: '#f7f8fa' }}>
-                          <img
-                            src={d.thumbnailUrl}
-                            alt={`细节图 ${idx + 1}`}
-                            onClick={() => setPreviewPhoto({ url: d.originalUrl, label: `${activeProduct?.productCode} · ${activeColor.colorName} · 细节图 ${idx + 1}` })}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }}
-                          />
-                          <span style={{ position: 'absolute', bottom: 4, left: 4, fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'rgba(0,0,0,0.58)', color: '#fff' }}>细节 {idx + 1}</span>
-                          <button
-                            type="button"
-                            onClick={() => void handleDeletePhoto(d)}
-                            style={{ position: 'absolute', top: 4, right: 4, border: 0, width: 22, height: 22, borderRadius: 99, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 13, lineHeight: '22px', padding: 0 }}
-                          >×</button>
+                    {/* 细节图（至少 3 张，最多 5 张，上传中可直接拍下一张） */}
+                    <div style={{ paddingTop: 10, borderTop: '1px solid #f2f3f5' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                        <div>
+                          <div style={{ fontSize: 13, fontWeight: 600 }}>细节图 / 详情图（至少 3 张，最多 5 张）</div>
+                          <div style={{ fontSize: 11, color: '#86909c', marginTop: 2 }}>可拍领口、袖口、拉链、面料等细节，上传中可直接拍下一张</div>
                         </div>
-                      ))}
-                      {curPending.map(p => (
-                        <div key={p.id} style={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: 10, overflow: 'hidden', border: '1px dashed #165dff', background: '#e8f3ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                          {p.previewUrl && <img src={p.previewUrl} alt="上传中" style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.55 }} />}
-                          <span style={{ position: 'absolute', fontSize: 11, fontWeight: 600, color: '#fff', background: 'rgba(22,93,255,0.85)', padding: '2px 7px', borderRadius: 6 }}>上传中…</span>
-                        </div>
-                      ))}
+                        <span style={{ fontSize: 12, fontWeight: 600, padding: '2px 8px', borderRadius: 99, background: usedCount >= 3 ? '#e8ffea' : '#fff3e0', color: usedCount >= 3 ? '#009a29' : '#b25e09' }}>{usedCount} / 5</span>
+                      </div>
+
                       {remaining > 0 && (
-                        <label style={{ aspectRatio: '1 / 1', borderRadius: 10, border: '2px dashed #c9cdd4', background: '#f7f8fa', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, cursor: 'pointer' }}>
-                          <span style={{ fontSize: 20 }}>📷</span>
-                          <span style={{ fontSize: 11, fontWeight: 600, color: '#4e5969' }}>{usedCount === 0 ? '拍细节图' : '拍下一张'}</span>
-                          <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void handleUploadFiles('DETAIL', e.target.files); e.target.value = ''; }} />
-                        </label>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
+                          <label style={{ textAlign: 'center', padding: '9px 0', borderRadius: 10, background: '#f2f3f5', color: '#1d2129', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                            📷 现拍 1 张
+                            <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void handleUploadFiles(color.colorId, 'DETAIL', e.target.files); e.target.value = ''; }} />
+                          </label>
+                          <label style={{ textAlign: 'center', padding: '9px 0', borderRadius: 10, background: '#e8ffea', color: '#009a29', border: '1px solid #aff0b5', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                            🖼️ 相册多选 (余 {remaining})
+                            <input type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={e => { void handleUploadFiles(color.colorId, 'DETAIL', e.target.files); e.target.value = ''; }} />
+                          </label>
+                        </div>
                       )}
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                        {color.details.map((d, idx) => (
+                          <div key={d.id} style={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: 10, overflow: 'hidden', border: '1px solid #e5e6eb', background: '#f7f8fa' }}>
+                            <img
+                              src={d.thumbnailUrl}
+                              alt={`细节图 ${idx + 1}`}
+                              onClick={() => setPreviewPhoto({ url: d.originalUrl, label: `${activeProduct.productCode} · ${color.colorName} · 细节图 ${idx + 1}` })}
+                              style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }}
+                            />
+                            <span style={{ position: 'absolute', bottom: 4, left: 4, fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'rgba(0,0,0,0.58)', color: '#fff' }}>细节 {idx + 1}</span>
+                            <button type="button" onClick={() => void handleDeletePhoto(d)} style={{ position: 'absolute', top: 4, right: 4, border: 0, width: 22, height: 22, borderRadius: 99, background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: 13, lineHeight: '22px', padding: 0 }}>×</button>
+                          </div>
+                        ))}
+                        {curPending.map(p => (
+                          <div key={p.id} style={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: 10, overflow: 'hidden', border: '1px dashed #165dff', background: '#e8f3ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {p.previewUrl && <img src={p.previewUrl} alt="上传中" style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.55 }} />}
+                            <span style={{ position: 'absolute', fontSize: 11, fontWeight: 600, color: '#fff', background: 'rgba(22,93,255,0.85)', padding: '2px 7px', borderRadius: 6 }}>上传中…</span>
+                          </div>
+                        ))}
+                        {remaining > 0 && (
+                          <label style={{ aspectRatio: '1 / 1', borderRadius: 10, border: '2px dashed #c9cdd4', background: '#f7f8fa', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, cursor: 'pointer' }}>
+                            <span style={{ fontSize: 20 }}>📷</span>
+                            <span style={{ fontSize: 11, fontWeight: 600, color: '#4e5969' }}>{usedCount === 0 ? '拍细节图' : '拍下一张'}</span>
+                            <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void handleUploadFiles(color.colorId, 'DETAIL', e.target.files); e.target.value = ''; }} />
+                          </label>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
-              })()}
+              })}
             </div>
           )}
 
-          {/* 底部固定按钮：直接切下一个待拍 */}
+          {/* 底部固定按钮：直接切下一款待拍 */}
           <div style={{ position: 'fixed', bottom: 0, left: '50%', transform: 'translateX(-50%)', width: '100%', maxWidth: 520, boxSizing: 'border-box', background: '#fff', borderTop: '1px solid #e5e6eb', padding: '10px 14px', zIndex: 25 }}>
             <button
               type="button"
               onClick={() => {
-                if (nextPendingItem) {
-                  void openItem(nextPendingItem.productId, nextPendingItem.colorId);
+                if (nextPendingProduct) {
+                  void openItem(nextPendingProduct.productId, nextPendingProduct.colorId);
                 } else {
                   setView('queue');
                   void loadQueue(tab, query);
                 }
               }}
-              style={{ width: '100%', border: 0, borderRadius: 12, background: '#1d2129', color: '#fff', padding: '13px 16px', fontSize: 14, fontWeight: 600 }}
+              style={{ width: '100%', border: 0, borderRadius: 12, background: '#1d2129', color: '#fff', padding: '13px 16px', fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
             >
-              {nextPendingItem
-                ? `下一个待拍：${nextPendingItem.productCode} ${nextPendingItem.colorName} →`
+              {nextPendingProduct
+                ? `下一款待拍：${nextPendingProduct.productCode}（${nextPendingProduct.productName}）→`
                 : '返回待拍货品列表'}
             </button>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* 扫码浮层 */}
       {scanning && (
