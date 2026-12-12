@@ -8,9 +8,9 @@ import { emptyHallFacts, projectProduct, type ProductFacts } from "./merchandise
 import type { AnalysisListFilter, StockCell } from "./merchandise-analysis-contracts.ts";
 
 const cell = (sizeId: string, stock: number, fitId = "A", colorId = "blue"): StockCell =>
-  ({ sizeId, stock, fitId, colorId, skuId: [colorId, fitId, sizeId].join("-"), sold: 0, isHot: true, isMissing: stock === 0 });
+  ({ transferable: true, sizeId, stock, fitId, colorId, skuId: [colorId, fitId, sizeId].join("-"), sold: 0, isHot: true, isMissing: stock === 0 });
 const hall = (id: string, sold: number, cells: StockCell[], days: number | null = 30, city = "杭州") =>
-  ({ hallId: id, hallName: id, city, sold, cells, daysInHall: days, daysSinceArrival: days });
+  ({ hallId: id, hallName: id, city, sold, sold30d: sold, cells, daysInHall: days, daysSinceArrival: days });
 const target = hall("热卖", 4, [cell("M", 0), cell("L", 0)]);
 const m = cell("M", 1), l = cell("L", 1);
 
@@ -28,18 +28,18 @@ test("真热销码按色版内占比，跳码和孤单一件不报缺码，本�
 
 test("严格按色、版、码隔离，先总仓，再跨厅，不能重复分配同一件库存", () => {
   const donor = hall("调出", 1, [cell("M", 2), cell("L", 2), cell("L", 2, "B")]);
-  const routes = computeAllocationRoutes([m, cell("L", 5, "B"), cell("L", 5, "A", "red")],
+  const routes = computeAllocationRoutes([m, cell("L", 0), cell("L", 5, "B"), cell("L", 5, "A", "red")],
     [hall("其次", 3, target.cells), donor, target]);
   assert.deepEqual(routes.map(r => [r.type, r.toName, r.lines.map(x => x.skuId)]),
     [["WH", "热卖", ["blue-A-M"]], ["CROSS", "热卖", ["blue-A-L"]], ["CROSS", "其次", ["blue-A-M"]]]);
-  assert.deepEqual(computeAllocationRoutes([], [target, hall("B版", 1, [cell("M", 3, "B")])]), []);
+  assert.deepEqual(computeAllocationRoutes(target.cells, [target, hall("B版", 1, [cell("M", 3, "B")])]), []);
 });
 
 test("一次覆盖件数优先于同城，同件数时同城优先于异地整撤", () => {
   const foreign = hall("外地", 0, [m, l], 30, "温州");
-  assert.equal(computeAllocationRoutes([], [target, hall("本地", 0, [m]), foreign])[0]?.fromName, "外地");
+  assert.equal(computeAllocationRoutes(target.cells, [target, hall("本地", 0, [m]), foreign])[0]?.fromName, "外地");
   const local = hall("本地", 1, [cell("M", 2), cell("L", 2)]);
-  const route = computeAllocationRoutes([], [target, foreign, local])[0]!;
+  const route = computeAllocationRoutes(target.cells, [target, foreign, local])[0]!;
   assert.equal(route.fromName, "本地");
   assert.equal(route.sameCity, true);
   assert.equal(route.note, "只抽重码，原店留齐码");
@@ -47,15 +47,15 @@ test("一次覆盖件数优先于同城，同件数时同城优先于异地整�
 
 test("满30天零销整撤，21天起仅抽重码，近21天新补货受保护", () => {
   const old = hall("老货", 0, [cell("M", 3), l]);
-  assert.match(computeAllocationRoutes([], [old, target])[0]!.note, /其余2件/);
-  assert.deepEqual(computeAllocationRoutes([], [old])[0]?.lines.map(x => x.quantity), [3, 1]);
-  assert.equal(computeAllocationRoutes([], [hall("期初", 0, [m], null)])[0]?.type, "RETURN");
+  assert.match(computeAllocationRoutes(target.cells, [old, target])[0]!.note, /其余2件/);
+  assert.deepEqual(computeAllocationRoutes(target.cells, [old])[0]?.lines.map(x => x.quantity), [3, 1]);
+  assert.equal(computeAllocationRoutes(target.cells, [hall("期初", 0, [m], null)])[0]?.type, "RETURN");
   for (const [sold, days] of [[0, 21], [0, 29], [1, 50]] as const) {
-    const routes = computeAllocationRoutes([], [target, hall("重码", sold, [m, cell("L", 2)], days)]);
+    const routes = computeAllocationRoutes(target.cells, [target, hall("重码", sold, [m, cell("L", 2)], days)]);
     assert.deepEqual(routes.map(r => r.lines.map(s => s.sizeId)), [["L"]]);
     assert.equal(routes[0]?.isFullClear, false);
   }
-  assert.deepEqual(computeAllocationRoutes([], [target, { ...old, daysSinceArrival: 20 }, hall("新店", 0, [cell("L", 2)], 20)]), []);
+  assert.deepEqual(computeAllocationRoutes(target.cells, [target, { ...old, daysSinceArrival: 20 }, hall("新店", 0, [cell("L", 2)], 20)]), []);
 });
 
 test("承载力、片区及品类，西裤优先于父级西服", () => {
@@ -92,12 +92,17 @@ const halls = [target, hall("未铺", 0, [])].map(({ hallId, hallName, city }) =
 function product(): ProductFacts {
   const facts = emptyHallFacts();
   facts.sold.set(m.skuId, 15);
+  facts.sold30d = 15;
+  facts.stock.set(m.skuId, 0);
+  facts.stock.set(l.skuId, 0);
+  const empty = emptyHallFacts();
+  for (const id of facts.stock.keys()) empty.stock.set(id, 0);
   facts.marginCents = 7500;
   facts.retailCents = 35000;
   facts.retailSold = 10;
   return { base: { productId: "1", productCode: "A", productName: "大衣", categoryName: "大衣", catGroup: "warm",
     seasons: [], sizeGroupId: "g", isDualFit: false, cost: 25, retailPrice: 99 },
-    specs: new Map([[m.skuId, m], [l.skuId, l]]), halls: new Map([["热卖", facts]]), wh: new Map([[l.skuId, 20]]) };
+    specs: new Map([[m.skuId, m], [l.skuId, l]]), halls: new Map([["热卖", facts], ["未铺", empty]]), wh: new Map([[m.skuId, 0], [l.skuId, 20]]) };
 }
 
 test("滞销码库存不掩盖热码断货，单厅未铺与均价、毛利独立", () => {
@@ -115,7 +120,10 @@ test("滞销码库存不掩盖热码断货，单厅未铺与均价、毛利独�
   assert.equal(unstocked.tiedCapital, 0);
   assert.equal(unstocked.isUnstockedHot, true);
   assert.deepEqual(resolveRankings(unstocked, 30), { best: false, profit: false, shortage: true, overstock: false });
-  assert.equal(resolveRankings({ ...unstocked, hallDays: 21, hallStock: 3 }, 30).overstock, true);
+  const old = product();
+  old.halls.get("未铺")!.first = "2026-11-18";
+  old.halls.get("未铺")!.stock.set(m.skuId, 3);
+  assert.equal(resolveRankings(projectProduct(old, halls, { ...q, hallId: "未铺" }, "总仓").item, 30).overstock, true);
 });
 
 test("榜单品类计数和汇总先于分页，搜索跨过榜单和品类", () => {
@@ -130,4 +138,98 @@ test("榜单品类计数和汇总先于分页，搜索跨过榜单和品类", ()
   assert.equal(list.summary.totalSold, 231);
   assert.equal(list.summary.totalMargin, 1575);
   assert.equal(buildAnalysisList([other], { ...q, keyword: "A", catGroup: "warm" }, halls).total, 1);
+});
+
+test("未知仓码不报断货、不触发跨厅，未知厅码不报缺码也不计未铺", () => {
+  const p = product();
+  p.wh.delete(m.skuId);
+  const slow = p.halls.get("未铺")!;
+  slow.stock.set(m.skuId, 3);
+  slow.sold30d = 1;
+  const result = projectProduct(p, halls, q, "总仓");
+  assert.equal(result.matrix[0]?.stock, null);
+  assert.equal(result.matrix[0]?.isMissing, false);
+  assert.equal(resolveRankings(result.item, 30).shortage, false);
+  assert.equal(result.item.needCrossHallCount, 0);
+  assert.deepEqual(result.routes, []);
+  p.wh.set(m.skuId, 2);
+  for (const h of p.halls.values()) h.stock.delete(m.skuId);
+  for (const detail of [true, false]) {
+    const r = projectProduct(p, halls, { ...q, hallId: "未铺" }, "总仓", detail);
+    assert.deepEqual(r.routes, []);
+    assert.equal(r.item.brokenHallCount, 0);
+    assert.equal(r.item.unstockedHallCount, 0);
+    assert.equal(r.item.isUnstockedHot, false);
+    assert.equal(r.item.hallSold, 0);
+    assert.equal(r.item.hallStock, null);
+    assert.equal(buildAnalysisList([r.item], { ...q, hallId: "未铺", keyword: "A" }, halls).summary.totalStoreStock, null);
+    assert.deepEqual(r.unstocked, []);
+    assert.equal(r.stocked[0]?.cells[0]?.stock, null);
+  }
+});
+
+test("7天零销但近30天已售4件，不整撤、不抽重码、不入单厅压货榜", () => {
+  const p = product(), slow = p.halls.get("未铺")!;
+  Object.assign(slow, { sold30d: 4, sold14d: 4, first: "2026-10-01" });
+  slow.stock.set(m.skuId, 12);
+  const week = { ...q, ...resolveAnalysisDates("7d", q.today), hallId: "未铺" };
+  const r = projectProduct(p, halls, week, "总仓");
+  assert.equal(r.item.hallSold, 0);
+  assert.deepEqual(r.routes, []);
+  assert.equal(resolveRankings(r.item, 7).overstock, false);
+  slow.sold30d = 1;
+  const surplus = projectProduct(p, halls, week, "总仓").routes;
+  assert.deepEqual(surplus.map(r => [r.type, r.isFullClear]), [["CROSS", false]]);
+});
+
+test("无热销规格且总仓有货不进缺货榜，只有明确售罄才报缺货", () => {
+  const p = product();
+  p.halls.get("热卖")!.sold.set(m.skuId, 1);
+  p.halls.get("热卖")!.sold14d = 3;
+  const shortage = () => resolveRankings(projectProduct(p, halls, q, "总仓").item, 30).shortage;
+  assert.equal(shortage(), false);
+  p.wh.set(l.skuId, 0);
+  assert.equal(shortage(), true);
+  p.wh.delete(l.skuId);
+  assert.equal(shortage(), false);
+});
+
+test("不可调拨规格即便热销也不报缺，禁止总仓、跨厅及退仓路线", () => {
+  const p = product();
+  p.specs.set(m.skuId, { ...m, transferable: false });
+  p.halls.get("未铺")!.stock.set(m.skuId, 5);
+  for (const qty of [0, 2]) {
+    p.wh.set(m.skuId, qty);
+    const r = projectProduct(p, halls, q, "总仓");
+    assert.deepEqual(r.routes, []);
+    assert.equal(r.item.brokenHallCount, 0);
+    assert.equal(r.matrix[0]?.isMissing, false);
+    assert.equal(resolveRankings(r.item, 30).shortage, false);
+  }
+});
+
+test("全盘零销压货按实际到货保护期和可执行路线处理", () => {
+  const p = product(), slow = p.halls.get("未铺")!;
+  p.halls.delete("热卖");
+  Object.assign(slow, { first: "2026-09-01", last: "2026-12-08" });
+  slow.stock.set(m.skuId, 12);
+  const run = () => projectProduct(p, halls, q, "总仓", false);
+  assert.equal(resolveRankings(run().item, 30).overstock, true);
+  assert.equal(run().item.overstockAction, "protected");
+  assert.deepEqual(run().routes, []);
+  assert.equal(resolveRankings(projectProduct(p, halls, { ...q, hallId: "未铺" }, "总仓").item, 30).overstock, false);
+  slow.last = "2026-11-18";
+  assert.equal(run().item.overstockAction, "return");
+  p.halls.set("热卖", product().halls.get("热卖")!);
+  assert.equal(run().item.overstockAction, "transfer");
+});
+
+test("成本未知的款不进利润榜，汇总只累加已知款毛利", () => {
+  const p = product(), known = projectProduct(p, halls, q, "总仓").item;
+  p.halls.get("热卖")!.marginCents = null;
+  const unknown = projectProduct(p, halls, q, "总仓").item;
+  assert.equal(unknown.totalMargin, null);
+  assert.equal(buildAnalysisList([known, unknown], q, halls).summary.totalMargin, 75);
+  assert.equal(buildAnalysisList([unknown], q, halls).summary.totalMargin, null);
+  assert.equal(buildAnalysisList([known, unknown], { ...q, role: "profit" }, halls).total, 1);
 });

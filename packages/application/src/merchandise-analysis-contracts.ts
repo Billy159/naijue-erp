@@ -54,8 +54,9 @@ export interface Spec {
   readonly fitId: string;
   readonly sizeId: string;
 }
-export interface StockCell extends Spec {
-  readonly stock: number;
+export interface AnalysisSpec extends Spec { readonly transferable: boolean }
+export interface StockCell extends AnalysisSpec {
+  readonly stock: number | null;
   readonly sold: number;
   readonly isHot: boolean;
   readonly isMissing: boolean;
@@ -83,6 +84,8 @@ export interface Trend {
   readonly bulkSold: number;
 }
 export interface HallAnalysis extends Hall, Trend {
+  readonly sold30d: number;
+  readonly stockComplete: boolean;
   readonly stock: number;
   readonly outletStock: number;
   readonly firstArrivalDate: string | null;
@@ -113,10 +116,11 @@ export interface ProductBase {
 export type PriceHall = Hall & { readonly avgPrice: number };
 export type RouteSummary = Omit<AllocationRoute, "lines"> & { readonly quantity: number };
 export interface AnalysisItem extends ProductBase, Trend {
-  readonly whStock: number;
+  readonly whStock: number | null;
   readonly storeStock: number;
   readonly totalStock: number;
-  readonly whHotStock: number;
+  readonly whHotStock: number | null;
+  readonly canTransfer: boolean;
   readonly hasAnyHotSpec: boolean;
   readonly needReorder: boolean;
   readonly unitMargin: number | null;
@@ -131,6 +135,7 @@ export interface AnalysisItem extends ProductBase, Trend {
   readonly highestPriceHall: PriceHall | null;
   readonly lowestPriceHall: PriceHall | null;
   readonly preferredCross: RouteSummary | null;
+  readonly overstockAction: "transfer" | "return" | "protected" | "observe";
   readonly overstockRoute: RouteSummary | null;
   readonly hallSold: number | null;
   readonly hallStock: number | null;
@@ -143,6 +148,7 @@ export interface AnalysisItem extends ProductBase, Trend {
   readonly hallPrev14d: number | null;
   readonly hallMomentumPct: number | null;
   readonly hallLySold: number | null;
+  readonly isHallOverstock: boolean;
   readonly isHallBroken: boolean;
   readonly isUnstockedHot: boolean;
   readonly suggestion: string | null;
@@ -159,9 +165,9 @@ export interface AnalysisList extends AnalysisContext {
     readonly totalSold: number;
     readonly totalMargin: number | null;
     readonly totalTiedCapital: number | null;
-    readonly totalOverstockQty: number;
-    readonly totalWhStock: number;
-    readonly totalStoreStock: number;
+    readonly totalOverstockQty: number | null;
+    readonly totalWhStock: number | null;
+    readonly totalStoreStock: number | null;
   };
   readonly total: number;
   readonly page: number;
@@ -177,7 +183,7 @@ export interface AnalysisProduct extends AnalysisContext, AnalysisItem {
   readonly matrix: readonly StockCell[];
   readonly routes: readonly AllocationRoute[];
   readonly halls: readonly HallAnalysis[];
-  readonly unstockedHalls: readonly (HallAnalysis & Capacity)[];
+  readonly unstockedHalls: readonly (Omit<HallAnalysis, "sold30d"> & Capacity)[];
 }
 export interface MerchandiseAnalysisPort {
   getAnalysisMeta(canViewProfit: boolean): Promise<AnalysisMeta>;

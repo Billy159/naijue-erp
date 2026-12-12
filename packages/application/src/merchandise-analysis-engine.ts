@@ -72,30 +72,35 @@ export function assessCapacity(onShelfCount: number, sold30d: number): Capacity 
   return { onShelfCount, sold30d, isCrowded, suggestion: isCrowded ? "先退旧款再铺" : "可直接铺货" };
 }
 
-type AllocationHall = Pick<HallAnalysis, "hallId" | "hallName" | "city" | "cells" | "sold" | "daysInHall" | "daysSinceArrival">;
+type AllocationHall = Pick<HallAnalysis, "hallId" | "hallName" | "city" | "cells" | "sold" | "sold30d" | "daysInHall" | "daysSinceArrival">;
 const specKey = (s: Spec) => [s.colorId, s.fitId, s.sizeId].join("/");
 function line({ skuId, colorId, fitId, sizeId }: Spec, quantity: number): RouteLine {
   return { skuId, colorId, fitId, sizeId, quantity };
 }
 
 // 调出资格与抽屉的滞销标记使用同一保护期和留码规则。
-export function donorPolicy(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival" | "sold">) {
+export function newArrival(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival">) {
+  return (h.daysInHall ?? 30) < 21 || (h.daysSinceArrival ?? 30) < 21;
+}
+export function donorPolicy(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival" | "sold30d">) {
   const days = h.daysInHall ?? 30;
-  if (days < 21 || (h.daysSinceArrival ?? days) < 21 || h.sold > 1) return "protected";
-  return days >= 30 && h.sold === 0 ? "full" : "surplus";
+  if (newArrival(h) || h.sold30d > 1) return "protected";
+  return days >= 30 && h.sold30d === 0 ? "full" : "surplus";
 }
 
 // 每个真缺码先补一件。所有目标厅共享本次可用量，优先照顾销量高的店。
 export function computeAllocationRoutes(
   warehouse: readonly StockCell[], halls: readonly AllocationHall[], sourceName = "总仓",
 ): AllocationRoute[] {
-  const wh = new Map(warehouse.map(cell => [specKey(cell), cell.stock]));
+  const wh = new Map<string, number>();
+  for (const c of warehouse) if (c.transferable && c.stock !== null) wh.set(specKey(c), c.stock);
   const donors = halls.flatMap(h => {
     const policy = donorPolicy(h);
     if (policy === "protected") return [];
     const full = policy === "full";
     const available = new Map<string, RouteLine>();
     for (const cell of h.cells) {
+      if (!cell.transferable || cell.stock === null || !wh.has(specKey(cell))) continue;
       const qty = cell.stock - (full ? 0 : 1);
       if (qty > 0) available.set(specKey(cell), line(cell, qty));
     }
@@ -106,9 +111,10 @@ export function computeAllocationRoutes(
     const pending = new Set<string>();
     const lines: RouteLine[] = [];
     for (const c of target.cells) {
-      if (c.stock > 0 || !isStoreProvenSize(c.isHot, c.sold)) continue;
+      if (!c.transferable || c.stock !== 0 || !isStoreProvenSize(c.isHot, c.sold)) continue;
       const key = specKey(c);
-      const qty = wh.get(key) ?? 0;
+      const qty = wh.get(key);
+      if (qty === undefined) continue;
       if (qty > 0) {
         lines.push(line(c, 1));
         wh.set(key, qty - 1);
@@ -121,7 +127,7 @@ export function computeAllocationRoutes(
       let best: { donor: typeof donors[number]; cover: string[]; score: number; sameCity: boolean } | undefined;
       for (const donor of donors) {
         const cover = [...pending].filter(k => donor.available.has(k));
-        if (!cover.length) continue;
+        if (donor.h.hallId === target.hallId || !cover.length) continue;
         const sameCity = !!target.city && donor.h.city === target.city;
         const score = cover.length + (sameCity ? 0.6 : 0) + (donor.full ? 0.15 : 0);
         if (!best || score > best.score) best = { donor, cover, score, sameCity };
@@ -163,13 +169,13 @@ export function analysisContext(q: AnalysisQuery, halls: readonly Hall[]): Analy
 }
 
 export function resolveRankings(item: AnalysisItem, periodDays: number): Record<AnalysisRole, boolean> {
-  const { sold, sold14d, totalStock, whStock, whHotStock, hasAnyHotSpec, hallSold, hallDays, hallStock } = item;
+  const { sold, sold14d, totalStock, whStock, whHotStock, hasAnyHotSpec, hallSold } = item;
   const best = (hallSold ?? sold) > 0;
   return {
     best, profit: best && item.totalMargin !== null,
     shortage: hallSold !== null ? item.isHallBroken || item.isUnstockedHot :
-      (sold >= 5 || sold14d >= 2) && (whStock === 0 || (hasAnyHotSpec && whHotStock === 0) || whHotStock <= 5),
-    overstock: hallSold !== null ? (hallDays ?? 0) >= 21 && hallSold <= 1 && (hallStock ?? 0) >= 3 :
+      item.canTransfer && (sold >= 5 || sold14d >= 2) && (whStock === 0 || (hasAnyHotSpec && whHotStock !== null && whHotStock <= 5)),
+    overstock: hallSold !== null ? item.isHallOverstock :
       totalStock >= 10 && (sold <= 3 || (sold > 0 && totalStock / (sold / Math.max(1, periodDays)) > 112)),
   };
 }
@@ -182,12 +188,12 @@ function compareItems(a: AnalysisItem, b: AnalysisItem, q: AnalysisListFilter): 
     case "14d": return desc(a.hallSold14d ?? a.sold14d, b.hallSold14d ?? b.sold14d);
     case "ly": return q.hallId ? desc(a.hallLySold, b.hallLySold) : desc(a.lySold, b.lySold);
     case "wh": return desc(a.whStock, b.whStock);
-    case "store": return desc(a.hallStock ?? a.storeStock, b.hallStock ?? b.storeStock);
+    case "store": return q.hallId ? desc(a.hallStock, b.hallStock) : desc(a.storeStock, b.storeStock);
   }
   switch (q.role) {
     case "best": return desc(a.hallSold ?? a.sold, b.hallSold ?? b.sold);
     case "profit": return desc(a.totalMargin, b.totalMargin);
-    case "shortage": return (q.hallId ? Number(b.isHallBroken) - Number(a.isHallBroken) : a.whHotStock - b.whHotStock) || b.sold - a.sold;
+    case "shortage": return (q.hallId ? Number(b.isHallBroken) - Number(a.isHallBroken) : (a.whHotStock ?? 0) - (b.whHotStock ?? 0)) || b.sold - a.sold;
     case "overstock": return desc(a.tiedCapital, b.tiedCapital);
   }
 }
@@ -200,8 +206,10 @@ export function buildAnalysisList(items: readonly AnalysisItem[], q: AnalysisLis
   const roleCounts = { best: 0, profit: canViewProfit ? 0 : null, shortage: 0, overstock: 0 };
   const catGroupCounts = { all: 0, warm: 0, jacket: 0, suit: 0, knit: 0, inner: 0, pants: 0, other: 0 };
   const selected: AnalysisItem[] = [];
-  let totalSold = 0, totalWhStock = 0, totalStoreStock = 0, totalOverstockQty = 0;
-  let margin: number | null = canViewProfit ? 0 : null;
+  let totalWhStock: number | null = 0;
+  let totalSold = 0, totalStoreStock: number | null = 0, totalOverstockQty: number | null = 0;
+  const add = (a: number | null, b: number | null) => a === null || b === null ? null : a + b;
+  let margin: number | null = null;
   let capital: number | null = 0;
   for (const item of items) {
     if (!isSearching && item.catGroup === "other") continue;
@@ -216,10 +224,10 @@ export function buildAnalysisList(items: readonly AnalysisItem[], q: AnalysisLis
     if (!isSearching && q.catGroup !== "all" && q.catGroup !== item.catGroup) continue;
     selected.push(item);
     totalSold += item.hallSold ?? item.sold;
-    totalWhStock += item.whStock;
-    totalStoreStock += item.hallStock ?? item.storeStock;
-    if (ranks.overstock) totalOverstockQty += item.hallStock ?? item.totalStock;
-    margin = margin === null || item.totalMargin === null ? null : margin + Math.round(item.totalMargin * 100);
+    totalWhStock = add(totalWhStock, item.whStock);
+    totalStoreStock = add(totalStoreStock, q.hallId ? item.hallStock : item.storeStock);
+    if (ranks.overstock) totalOverstockQty = add(totalOverstockQty, q.hallId ? item.hallStock : item.totalStock);
+    if (canViewProfit && item.totalMargin !== null) margin = (margin ?? 0) + Math.round(item.totalMargin * 100);
     capital = capital === null || item.tiedCapital === null ? null : capital + Math.round(item.tiedCapital * 100);
   }
   selected.sort((a, b) => compareItems(a, b, q) || a.productCode.localeCompare(b.productCode) || a.productId.localeCompare(b.productId));

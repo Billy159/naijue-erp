@@ -10,10 +10,11 @@ const num = (title: string, cell: Column['cell']): Column => ({ title, cell });
 
 function coverage(r: Item) {
   const cross = r.needCrossHallCount > 0;
+  const complete = r.stockedHallCount + r.unstockedHallCount === r.totalHallCount;
   return <div className="ma-coverage">
-    <span>{r.brokenHallCount ? <Tag tone={cross ? 'amber' : 'blue'}>{r.brokenHallCount}厅缺码 · {cross ? '需跨厅调' : '总仓可补'}</Tag>
-      : <small>{r.stockedHallCount ? '已铺厅码齐' : '暂无已铺厅'}</small>}</span>
-    <span><progress value={r.stockedHallCount} max={r.totalHallCount || 1} /> {!r.totalHallCount ? '暂无营业厅' : r.unstockedHallCount ? r.unstockedHallCount + '厅未铺' : '全厅已铺'}</span>
+    <span>{r.brokenHallCount ? <Tag tone={cross ? 'amber' : 'blue'}>{r.brokenHallCount}厅缺码 · {cross ? '需跨厅调' : r.whStock === null ? '待核仓存' : '总仓可补'}</Tag>
+      : <small>{r.stockedHallCount ? '暂无已确认缺码' : '暂无已铺厅'}</small>}</span>
+    <span><progress value={r.stockedHallCount} max={r.totalHallCount || 1} /> {!r.totalHallCount ? '暂无营业厅' : r.unstockedHallCount ? r.unstockedHallCount + '厅未铺' : complete ? '全厅已铺' : '铺货待核'}</span>
   </div>;
 }
 function price(h: PriceHall | null) {
@@ -28,6 +29,7 @@ function route(r: RouteSummary) {
     {r.type === 'CROSS' && <Tag tone={r.sameCity ? 'green' : 'amber'}>{r.sameCity ? '同城' : '跨城'}{r.quantity > 1 && ' · 同店多码'}</Tag>}</span>;
 }
 function shortage(r: Item) {
+  if (r.whStock === null) return <small>部分库存未核准</small>;
   return <Tag tone="red">{!r.whStock ? '0件' : r.hasAnyHotSpec && !r.whHotStock ? r.whStock + '件 (好卖码全空)' : '剩' + r.whStock + '件'}</Tag>;
 }
 function columns(f: Filters, local: boolean): Column[] {
@@ -56,8 +58,9 @@ function columns(f: Filters, local: boolean): Column[] {
     case 'overstock':
       return local ? [capital, stock, num('到店天数', r => r.hallDays == null ? '—' : r.hallDays + '天'), sold, cost, advice('建议调往好卖营业厅')]
         : [capital, wh, stock, sold, cost, text('积压营业厅 & 处理建议', r =>
-          r.overstockRoute?.type === 'CROSS' ? route(r.overstockRoute) : r.sellingHallCount === 0 ? '各厅均不动销 · 建议整款退仓/转特卖'
-            : r.overstockRoute ? route(r.overstockRoute) : '暂无可调营业厅')];
+          r.overstockAction === 'protected' ? '新到保护期，暂观察动销'
+            : r.overstockAction === 'transfer' && r.overstockRoute ? route(r.overstockRoute)
+            : r.overstockAction === 'return' && r.overstockRoute ? <>建议退仓 · {route(r.overstockRoute)}</> : '暂无可调营业厅')];
     case 'best':
       return local ? [{ ...sold, title: '销量 ↓' }, recent, num('本店均价 (对比全盘)', r =>
         <>{money(r.hallAvgPrice)} <small>({money(r.avgPrice)})</small></>), stock, wh, advice('本店缺码与补货提示')]

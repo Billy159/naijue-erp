@@ -1,5 +1,5 @@
 import { salesNetLinesCte } from "./dispatch-sales-net.ts";
-import { readAnalysisMeta, readAnalysisList, readAnalysisProduct } from "./merchandise-analysis-reader.ts";
+import { analysisSkuSql, readAnalysisMeta, readAnalysisList, readAnalysisProduct } from "./merchandise-analysis-reader.ts";
 import type { AnalysisListFilter, AnalysisQuery } from "../../../packages/application/src/merchandise-analysis-contracts.ts";
 import { runRepeatableReadSnapshot, type PgPool } from "./pg-transactions.ts";
 import {
@@ -235,6 +235,8 @@ function isExplicitZeroSql(warehouseExpr: string, skuExpr: string): string {
   return `(CASE WHEN ${fastProvenExplicitZeroSql(warehouseExpr, skuExpr)} THEN true ELSE naijue_erp.standard_inventory_key_proof(${warehouseExpr}, ${skuExpr})->>'state' = 'EXPLICIT_ZERO' END)`;
 }
 
+const analysisSql = analysisSkuSql(fastZeroScopeCtes, isExplicitZeroSql);
+
 export class PostgresDispatchReferenceStore implements DispatchReferenceStorePort {
   private readonly pool: PgPool;
   private hasReplenishmentConfigTable: boolean | null = null;
@@ -337,12 +339,12 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
   queryAnalysisList(filter: AnalysisListFilter) {
     return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "AnalysisList" },
-      async q => readAnalysisList(q, await this.resolveSourceWarehouse(q), filter));
+      async q => readAnalysisList(q, await this.resolveSourceWarehouse(q), filter, analysisSql));
   }
 
   getAnalysisProduct(productId: string, query: AnalysisQuery) {
     return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "AnalysisProduct" },
-      async q => readAnalysisProduct(q, await this.resolveSourceWarehouse(q), productId, query));
+      async q => readAnalysisProduct(q, await this.resolveSourceWarehouse(q), productId, query, analysisSql));
   }
 
   async getMeta(): Promise<DispatchReferenceMetaDto> {

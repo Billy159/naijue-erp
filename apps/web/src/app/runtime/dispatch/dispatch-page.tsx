@@ -126,7 +126,7 @@ export function DispatchReferencePage(source: Source) {
       <div className="ma-summary">
         {f.keyword ? <><span title={f.keyword}>搜索 "{f.keyword}"</span>命中 {data?.total ?? '—'} 款
           <button className="ma-link" onClick={exit}>退出搜索</button></> : summary && (f.role === 'overstock'
-          ? <>占压成本 <b>{money(summary.totalTiedCapital)}</b> 积压现货 <b>{summary.totalOverstockQty} 件</b></>
+          ? <>占压成本 <b>{money(summary.totalTiedCapital)}</b> 积压现货 <b>{summary.totalOverstockQty ?? '—'} 件</b></>
           : <>销量 <b>{summary.totalSold} 件</b>{profit && <>毛利 <b>{money(summary.totalMargin)}</b></>}</>)}
       </div>
     </div>
@@ -137,7 +137,7 @@ export function DispatchReferencePage(source: Source) {
     <div className="ma-foot">
       <Pagination page={f.page} size={f.pageSize} total={data?.total ?? null} busy={!data} pageSizes={[20, 50, 100]}
         change={page => change({ page })} sizeChange={pageSize => change({ pageSize: pageSize as Filters['pageSize'] })}
-        summary={summary && <>总仓现货 <b>{summary.totalWhStock}</b> 件　{data?.mode === 'STORE' ? '本店' : '营业厅'}现货 <b>{summary.totalStoreStock}</b> 件</>} />
+        summary={summary && <>总仓现货 <b>{summary.totalWhStock ?? '—'}</b> 件　{data?.mode === 'STORE' ? '本店' : '营业厅'}现货 <b>{summary.totalStoreStock ?? '—'}</b> 件</>} />
     </div>
     {product && <ProductDrawer source={source} f={f} id={product} profit={profit} close={() => show('')} />}
   </>;

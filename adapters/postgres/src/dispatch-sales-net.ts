@@ -28,6 +28,7 @@ export function salesNetLinesCte(daysParam: `$${number}` | "analysis"): string {
            ${bySku ? `s.id AS sku_id,
            BOOL_AND(COALESCE(sl.is_gift, false)) AS gift_only,
            SUM(CASE WHEN COALESCE(sl.is_gift, false) THEN 0 ELSE sl.quantity * snap.unit_cost END) AS snapshot_cost,
+           COUNT(*) FILTER (WHERE NOT COALESCE(sl.is_gift, false) AND snap.unit_cost IS NULL) > 0 AS needs_fallback,
            SUM(CASE WHEN NOT COALESCE(sl.is_gift, false) AND snap.unit_cost IS NULL THEN sl.quantity ELSE 0 END) AS fallback_qty,` : ""}
            SUM(CASE WHEN COALESCE(sl.is_gift, false) THEN 0 ELSE sl.quantity END)::numeric AS quantity,
            SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0)) AS base_net_amt,
@@ -50,12 +51,12 @@ export function salesNetLinesCte(daysParam: `$${number}` | "analysis"): string {
     FROM sales_order_totals ot
     JOIN naijue_erp.sales_line sl ON sl.sales_id = ot.sales_id AND sl.is_current = true
     JOIN naijue_erp.sku s ON s.id = sl.sku_id
-    ${bySku ? "LEFT JOIN naijue_erp.sales_line_cost_snapshot snap ON snap.sales_line_id = sl.id AND $5::boolean" : ""}
+    ${bySku ? "LEFT JOIN naijue_erp.sales_line_cost_snapshot snap ON snap.sales_line_id = sl.id AND $5::boolean AND snap.unit_cost IS NOT NULL AND snap.cost_source IS DISTINCT FROM 'MISSING'" : ""}
     GROUP BY ot.sales_id, ot.hall_id, ot.unalloc_discount, ot.unalloc_pos_sum, ot.unalloc_abs_sum, ot.unalloc_line_count, s.product_id${bySku ? ", s.id" : ""}
   ),
   sales_net_lines AS (
     SELECT hall_id, product_id, quantity,
-           ${bySku ? "sales_id, sku_id, snapshot_cost, fallback_qty, gift_only AS is_gift," : "false AS is_gift,"}
+           ${bySku ? "sales_id, sku_id, snapshot_cost, fallback_qty, needs_fallback, gift_only AS is_gift," : "false AS is_gift,"}
            base_net_amt
            - CASE
                WHEN unalloc_discount > 0 AND alloc_total > 0

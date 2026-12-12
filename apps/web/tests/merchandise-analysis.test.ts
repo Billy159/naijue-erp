@@ -11,7 +11,7 @@ const halls = ['金华银泰', '义乌银泰', '永康'].map(hallName => ({ hall
 const options = (names: string[]) => names.map(name => ({ id: name, name }));
 const seasons = options(['春', '夏', '秋', '冬']);
 const sizeColumns = [{ sizeId: 'M', sizeName: '170/M', displayOrder: 0 }];
-const specs = ['A', 'B'].map(fitId => ({ colorId: '蓝', fitId, sizeId: 'M', skuId: fitId }));
+const specs = ['A', 'B'].map(fitId => ({ transferable: true, colorId: '蓝', fitId, sizeId: 'M', skuId: fitId }));
 
 // 使用实际投影和榜单函数，覆盖有库存但未售出的营业厅、双版同码和未铺厅。
 function response(url: URL, canViewProfit: boolean) {
@@ -20,12 +20,14 @@ function response(url: URL, canViewProfit: boolean) {
   const params = Object.fromEntries(url.searchParams);
   const f = { ...params, ...resolveAnalysisDates(params.period as AnalysisListFilter['period'], '2026-12-12T00:00:00Z', params.startDate, params.endDate), canViewProfit,
     hallId: params.hallId ?? null, page: Number(params.page), pageSize: Number(params.pageSize) } as AnalysisListFilter;
-  const hot: HallFacts = { ...emptyHallFacts(), sold: new Map([['A', 8]]), stock: new Map([['B', 1]]), marginCents: 26000 };
-  const slow: HallFacts = { ...emptyHallFacts(), first: '2026-09-01', last: '2026-10-01', stock: new Map([['A', 15]]) };
+  const protectedOnly = f.role === 'overstock' && !f.hallId;
+  const hot: HallFacts = { ...emptyHallFacts(), sold30d: 8, sold: new Map([['A', 8]]), stock: new Map([['A', 0], ['B', 1]]), marginCents: 26000 };
+  const slow: HallFacts = { ...emptyHallFacts(), first: '2026-09-01', last: protectedOnly ? '2026-12-11' : '2026-10-01', stock: new Map([['A', 15]]) };
   const data = projectProduct({
     base: { productId: 'p', productName: '不可展示品名', productCode: 'XY33001', catGroup: 'warm', categoryName: '大衣',
       sizeGroupId: 'g', cost: 30, retailPrice: 299, isDualFit: true, seasons },
-    halls: new Map([['金华银泰', hot], ['义乌银泰', slow]]), specs: new Map(specs.map(s => [s.skuId, s])), wh: new Map(),
+    halls: new Map([['金华银泰', protectedOnly ? emptyHallFacts() : hot], ['义乌银泰', slow],
+      ['永康', { ...emptyHallFacts(), stock: new Map([['A', 0], ['B', 0]]) }]]), specs: new Map(specs.map(s => [s.skuId, s])), wh: new Map([['A', 0]]),
   }, halls, f, meta.sourceWarehouseName);
   if (url.pathname.endsWith('/list')) {
     const rows = Array.from({ length: 51 }, (_, i) => !i ? data.item : {
@@ -99,6 +101,9 @@ test('货品分析只读交互：查询才生效、筛选与榜单、真实尺�
       else assert.match(doc.body.textContent!, /周期毛利.*260/);
       await click('.ma-dhead button', 'B');
       assert.equal(doc.querySelectorAll('.ma-ref').length, 1);
+      assert.equal(one('.ma-grid tbody .ma-unknown')?.textContent, '—');
+      assert.ok(!one('.ma-grid tbody .ma-missing'));
+      assert.match(one('.ma-grid td[title*="蓝 B —"]')?.textContent ?? '', /—/);
       await click('.ma-bar button', '未铺营业厅');
       assert.match(doc.body.textContent!, /先退旧款再铺/);
       await click('.ma-dfoot button');
@@ -107,6 +112,8 @@ test('货品分析只读交互：查询才生效、筛选与榜单、真实尺�
       assert.equal(one('.ma-rank')?.textContent, '51');
       await refresh('.ma-tabs button', '压货款');
       assert.match(one('thead')!.textContent!, /占压成本/);
+      assert.match(one('tbody')!.textContent!, /新到保护期/);
+      assert.doesNotMatch(one('tbody')!.textContent!, /退仓|转特卖/);
       await refresh('.ma-tabs button', '缺货款');
       assert.match(one('thead')!.textContent!, /补单 & 跨厅调货建议/);
       if (role === 'ADMIN') {

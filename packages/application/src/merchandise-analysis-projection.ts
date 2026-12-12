@@ -1,9 +1,9 @@
 import type {
-  AllocationRoute, AnalysisItem, AnalysisQuery, Hall, HallAnalysis, PriceHall,
+  AllocationRoute, AnalysisItem, AnalysisQuery, AnalysisSpec, Hall, HallAnalysis, PriceHall,
   ProductBase, RouteSummary, Spec, StockCell, Trend,
 } from "./merchandise-analysis-contracts.ts";
 import {
-  computeAllocationRoutes, daysBetween, isSpecHotSize, isStoreProvenSize, momentumPct,
+  computeAllocationRoutes, daysBetween, donorPolicy, isSpecHotSize, isStoreProvenSize, momentumPct, newArrival,
 } from "./merchandise-analysis-engine.ts";
 
 export interface HallFacts {
@@ -14,6 +14,7 @@ export interface HallFacts {
   retailSold: number;
   retailCents: number;
   marginCents: number | null;
+  sold30d: number;
   sold14d: number;
   prev14d: number;
   lySold: number | null;
@@ -22,14 +23,15 @@ export interface HallFacts {
 }
 export interface ProductFacts {
   readonly base: ProductBase;
-  readonly specs: Map<string, Spec>;
+  readonly fallbackCost?: number | null;
+  readonly specs: Map<string, AnalysisSpec>;
   readonly wh: Map<string, number>;
   readonly halls: Map<string, HallFacts>;
 }
 
 export function emptyHallFacts(): HallFacts {
   return { stock: new Map(), sold: new Map(), outletStock: 0, outletSold: 0,
-    retailSold: 0, retailCents: 0, marginCents: 0, sold14d: 0, prev14d: 0, lySold: null, first: null, last: null };
+    retailSold: 0, retailCents: 0, marginCents: 0, sold30d: 0, sold14d: 0, prev14d: 0, lySold: null, first: null, last: null };
 }
 function sum(values: Iterable<number>) {
   let total = 0;
@@ -65,8 +67,8 @@ function buildMatrix(facts: ProductFacts, all: HallFacts): StockCell[] {
   }
   return [...facts.specs.values()].map(s => {
     const sold = all.sold.get(s.skuId) ?? 0;
-    const stock = facts.wh.get(s.skuId) ?? 0;
-    const isHot = isSpecHotSize(sold, totals.get(key(s)) ?? 0);
+    const stock = facts.wh.get(s.skuId) ?? null;
+    const isHot = s.transferable && isSpecHotSize(sold, totals.get(key(s)) ?? 0);
     return { ...s, sold, stock, isHot, isMissing: stock === 0 && isHot };
   });
 }
@@ -74,11 +76,12 @@ function buildMatrix(facts: ProductFacts, all: HallFacts): StockCell[] {
 function hallAnalysis(h: Hall, f: HallFacts, matrix: readonly StockCell[], today: string): HallAnalysis {
   const sales = trend(f);
   const cells = matrix.map(c => {
-    const stock = f.stock.get(c.skuId) ?? 0;
+    const stock = f.stock.get(c.skuId) ?? null;
     const sold = f.sold.get(c.skuId) ?? 0;
-    return { ...c, sold, stock, isMissing: stock === 0 && isStoreProvenSize(c.isHot, sold) };
+    return { ...c, sold, stock, isMissing: c.transferable && stock === 0 && isStoreProvenSize(c.isHot, sold) };
   });
-  return { ...h, ...sales, cells, stock: sum(f.stock.values()), outletStock: f.outletStock,
+  return { ...h, ...sales, cells, sold30d: f.sold30d, stockComplete: cells.length > 0 && cells.every(c => c.stock !== null),
+    stock: sum(f.stock.values()), outletStock: f.outletStock,
     firstArrivalDate: f.first, lastArrivalDate: f.last,
     daysInHall: f.first ? daysBetween(f.first, today) : null,
     daysSinceArrival: f.last ? daysBetween(f.last, today) : null,
@@ -100,45 +103,62 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
   const matrix = buildMatrix(facts, all);
   const stocked: HallAnalysis[] = [];
   const unstocked: HallAnalysis[] = [];
+  const canTransfer = matrix.some(c => c.transferable);
+  let selected: HallAnalysis | undefined, unstockedHallCount = 0;
   for (const h of halls) {
     const f = facts.halls.get(h.hallId);
-    // 列表不展开无库存、无销售的厅码矩阵，单款抽屉保留完整尺码。
-    if (!detail && h.hallId !== q.hallId && !f?.stock.size && !f?.sold.size) continue;
+    // 列表未铺计数不必为每个空厅展开全款矩阵。
+    if (!detail && h.hallId !== q.hallId && !f?.sold.size && (!f || sum(f.stock.values()) === 0)) {
+      if (canTransfer && f?.stock.size === matrix.length) unstockedHallCount++;
+      continue;
+    }
     const row = hallAnalysis(h, f ?? emptyHallFacts(), matrix, q.today);
-    (row.stock > 0 || row.sold !== 0 ? stocked : unstocked).push(row);
+    if (h.hallId === q.hallId) selected = row;
+    if (row.stock > 0 || row.sold !== 0) stocked.push(row);
+    else if (canTransfer && row.stockComplete) {
+      unstocked.push(row);
+      unstockedHallCount++;
+    }
   }
-  const selected = q.hallId ? [...stocked, ...unstocked].find(h => h.hallId === q.hallId) : undefined;
   const routes = computeAllocationRoutes(matrix, stocked, sourceName);
   const cross = routes.filter(r => r.type === "CROSS");
   const whCovered = new Map(routes.filter(r => r.type === "WH").map(r => [r.toHallId, r.lines.length]));
   const broken = stocked.filter(h => h.isBroken);
   const byStock = new Map(stocked.map(h => [h.hallId, h.stock]));
   const worst = cross.toSorted((a, b) => byStock.get(b.fromHallId!)! - byStock.get(a.fromHallId!)!)[0];
+  const overstockRoute = worst ?? routes.find(r => r.type === "RETURN");
+  const holding = stocked.filter(h => h.cells.some(c => c.transferable && (c.stock ?? 0) > 0));
+  const protectedOnly = holding.length > 0 && holding.every(newArrival);
   const priced = stocked.filter(h => h.avgPrice !== null).sort((a, b) => b.avgPrice! - a.avgPrice!);
-  const whStock = sum(facts.wh.values());
+  const knownWh = sum(facts.wh.values());
+  const whStock = matrix.length > 0 && matrix.every(c => c.stock !== null) ? knownWh : null;
   const storeStock = sum(stocked.map(h => h.stock));
-  const totalStock = whStock + storeStock;
+  const totalStock = knownWh + storeStock;
   const hot = matrix.filter(c => c.isHot);
+  const whHotStock = hot.some(c => c.stock === null) ? null : sum(hot.map(c => c.stock!));
   const scoped = selected ? facts.halls.get(selected.hallId) ?? emptyHallFacts() : all;
   const totalMargin = q.canViewProfit && scoped.marginCents !== null ? scoped.marginCents / 100 : null;
+  const hallStock = selected?.stockComplete ? selected.stock : null;
   const units = selected?.sold ?? global.sold;
-  const isUnstockedHot = global.sold >= 15 && selected?.stock === 0 && selected.sold === 0;
+  const isUnstockedHot = global.sold >= 15 && !!selected && unstocked.includes(selected);
   const related = selected && routes.find(r => r.fromHallId === selected.hallId || r.toHallId === selected.hallId);
   const suggestion = !selected ? null : related ? `${related.fromName} → ${related.toName}，${related.note}`
     : isUnstockedHot ? "全盘畅销，建议评估铺货" : selected.isBroken ? "缺码待补" :
-      selected.stock > 0 && (selected.daysSinceArrival ?? 30) < 21 ? "新到保护期，暂不抽调" : "暂无调配建议";
+      selected.stock > 0 && newArrival(selected) ? "新到保护期，暂不抽调" : "暂无调配建议";
   const item: AnalysisItem = {
-    ...facts.base, ...global, whStock, storeStock, totalStock, whHotStock: sum(hot.map(c => c.stock)),
+    ...facts.base, ...global, whStock, storeStock, totalStock, whHotStock, canTransfer,
     hasAnyHotSpec: hot.length > 0, needReorder: global.momentumPct >= 0 && (global.lySold === null || global.lySold >= 30),
     totalMargin, unitMargin: units > 0 && totalMargin !== null ? totalMargin / units : null,
-    tiedCapital: facts.base.cost === null ? null : Math.round(facts.base.cost * 100) * (selected?.stock ?? totalStock) / 100,
+    tiedCapital: facts.base.cost === null || (selected && hallStock === null) ? null : Math.round(facts.base.cost * 100) * (hallStock ?? totalStock) / 100,
     brokenHallCount: broken.length,
-    needCrossHallCount: broken.filter(h => h.cells.filter(c => c.isMissing).length > (whCovered.get(h.hallId) ?? 0)).length,
+    needCrossHallCount: broken.filter(h => h.cells.filter(c => c.isMissing && facts.wh.has(c.skuId)).length > (whCovered.get(h.hallId) ?? 0)).length,
     sellingHallCount: stocked.filter(h => h.sold > 0).length,
-    stockedHallCount: stocked.length, totalHallCount: halls.length, unstockedHallCount: halls.length - stocked.length,
+    stockedHallCount: stocked.length, totalHallCount: halls.length, unstockedHallCount,
     highestPriceHall: priceHall(priced[0]), lowestPriceHall: priceHall(priced.at(-1)),
-    preferredCross: summarize(cross[0]), overstockRoute: summarize(worst ?? routes.find(r => r.type === "RETURN")),
-    hallSold: selected?.sold ?? null, hallStock: selected?.stock ?? null, hallDays: selected?.daysInHall ?? null,
+    preferredCross: summarize(cross[0]), overstockRoute: summarize(overstockRoute),
+    overstockAction: worst ? "transfer" : overstockRoute ? "return" : protectedOnly ? "protected" : "observe",
+    isHallOverstock: !!selected && (selected.daysInHall ?? 0) >= 21 && donorPolicy(selected) !== "protected" && selected.stock >= 3,
+    hallSold: selected?.sold ?? null, hallStock, hallDays: selected?.daysInHall ?? null,
     hallAvgPrice: selected?.avgPrice ?? null, hallSold14d: selected?.sold14d ?? null,
     hallPrev14d: selected?.prev14d ?? null, hallMomentumPct: selected?.momentumPct ?? null, hallLySold: selected?.lySold ?? null,
     hallBulkSold: selected?.bulkSold ?? null, hallOutletSold: selected?.outletSold ?? null, hallOutletStock: selected?.outletStock ?? null,
