@@ -1,3 +1,5 @@
+import type { MerchandiseAnalysisPort } from "./merchandise-analysis-contracts.ts";
+
 export type DispatchDays = 30 | 90 | 180;
 export type DispatchGlobalTab = "good" | "bad";
 export type DispatchStoreTab = "existing" | "unpushed";
@@ -189,7 +191,7 @@ export interface DispatchReplenishmentHintDto {
   readonly daysSinceShip: number | null;
 }
 
-export interface DispatchReferenceStorePort {
+export interface DispatchReferenceStorePort extends MerchandiseAnalysisPort {
   getMeta(): Promise<DispatchReferenceMetaDto>;
   queryList(filter: DispatchReferenceListFilter): Promise<DispatchReferenceListDto>;
   getProductHalls(productId: string, days: DispatchDays): Promise<DispatchProductHallsDto | null>;

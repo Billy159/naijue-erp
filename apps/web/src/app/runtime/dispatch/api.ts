@@ -1,12 +1,5 @@
-import type {
-  DispatchDays,
-  DispatchProductHallsDto,
-  DispatchReferenceListDto,
-  DispatchReferenceListFilter,
-  DispatchReferenceMetaDto,
-  DispatchReplenishmentHintDto,
-  DispatchSkuMatrixResultDto,
-} from '../../../../../../packages/application/src/dispatch-reference-contracts.ts';
+import type { DispatchDays, DispatchReferenceMetaDto, DispatchReplenishmentHintDto } from '../../../../../../packages/application/src/dispatch-reference-contracts.ts';
+import type { AnalysisList, AnalysisListFilter, AnalysisMeta, AnalysisProduct } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import { resolveSameOriginBase } from '../../../transport/http-stream.ts';
 
@@ -31,6 +24,7 @@ async function parseJson<T>(res: Response): Promise<T> {
     const errObj = (data as { error?: { message?: string; code?: string } } | null)?.error;
     throw new DispatchReferenceHttpError(errObj?.message ?? `请求失败（${res.status}）`, res.status, errObj?.code ?? 'HTTP_ERROR');
   }
+  if (!data || typeof data !== 'object') throw new Error('服务器返回的数据无效，请重试');
   return data as T;
 }
 
@@ -61,30 +55,36 @@ export function createDispatchReferenceHttpClient(options: HttpQueryOptions) {
 
   return Object.freeze({
     getMeta: (signal?: AbortSignal) => get<DispatchReferenceMetaDto>('/dispatch-reference/meta', signal),
-    queryList: (f: DispatchReferenceListFilter, signal?: AbortSignal) => {
-      const qs = new URLSearchParams();
-      if (f.hallId) qs.set('hallId', f.hallId);
-      qs.set('tab', f.tab);
-      if (f.keyword?.trim()) qs.set('keyword', f.keyword.trim());
-      if (f.categoryId) qs.set('categoryId', f.categoryId);
-      qs.set('days', String(f.days));
-      qs.set('inStockOnly', f.inStockOnly ? 'true' : 'false');
-      qs.set('sortBy', f.sortBy);
+    getAnalysisMeta: (signal: AbortSignal) => get<AnalysisMeta>('/dispatch-reference/analysis/meta', signal),
+    queryAnalysisList: (f: Filters, signal: AbortSignal) => {
+      const qs = contextParams(f);
+      qs.set('role', f.keyword ? 'best' : f.role);
+      qs.set('catGroup', f.keyword ? 'all' : f.catGroup);
+      if (f.keyword) qs.set('keyword', f.keyword);
+      else for (const id of f.seasonIds) qs.append('seasonIds', id);
+      if (f.sortCol) qs.set('sortCol', f.sortCol);
       qs.set('page', String(f.page));
       qs.set('pageSize', String(f.pageSize));
-      return get<DispatchReferenceListDto>(`/dispatch-reference/list?${qs.toString()}`, signal);
+      return get<AnalysisList>(`/dispatch-reference/analysis/list?${qs}`, signal);
     },
-    getProductHalls: (productId: string, days: DispatchDays, signal?: AbortSignal) =>
-      get<DispatchProductHallsDto>(`/dispatch-reference/product/${encodeURIComponent(productId)}/halls?days=${days}`, signal),
-    getSkuMatrix: (hallId: string, productIds: readonly string[], signal?: AbortSignal) =>
-      post<DispatchSkuMatrixResultDto>('/dispatch-reference/sku-matrix', { hallId, productIds }, signal),
+    getAnalysisProduct: (id: string, f: Filters, signal: AbortSignal) =>
+      get<AnalysisProduct>(`/dispatch-reference/analysis/product/${encodeURIComponent(id)}?${contextParams(f)}`, signal),
     getReplenishmentHints: (hallId: string, productIds: readonly string[], days: DispatchDays = 90, signal?: AbortSignal) =>
       post<{ readonly hints: readonly DispatchReplenishmentHintDto[] }>('/dispatch-reference/replenishment-hints', { hallId, productIds, days }, signal),
-    createTransfer: (body: { readonly hallId: string; readonly lines: readonly { readonly skuId: string; readonly quantity: number }[]; readonly requestKey?: string; readonly businessDate?: string; readonly fromWarehouseId?: string; readonly toWarehouseId?: string; readonly isRetry?: boolean; readonly note?: string }, signal?: AbortSignal) =>
-      post<{ readonly transferId: string; readonly hallId: string; readonly hallName: string; readonly lineCount: number }>('/dispatch-reference/create-transfer', body, signal),
-    cancelPending: (requestKey: string, signal?: AbortSignal) =>
-      post<{ readonly transferId: string | null }>('/dispatch-reference/cancel-pending', { requestKey }, signal),
   });
 }
 
 export type DispatchReferenceHttpClient = ReturnType<typeof createDispatchReferenceHttpClient>;
+
+export type Filters = Omit<AnalysisListFilter, 'canViewProfit' | 'today' | 'periodDays' | 'lyStart' | 'lyEnd'>;
+
+// 款号查询按全盘排序，保留页面上原有的诊断条件，退出搜索后恢复。
+function contextParams(f: Filters) {
+  const qs = new URLSearchParams({ period: f.period });
+  if (f.hallId && !f.keyword) qs.set('hallId', f.hallId);
+  if (f.period === 'custom') {
+    qs.set('startDate', f.startDate);
+    qs.set('endDate', f.endDate);
+  }
+  return qs;
+}

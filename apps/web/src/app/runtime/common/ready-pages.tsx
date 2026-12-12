@@ -17,7 +17,7 @@ export type {ReadyPageOptions,MountedReplicaPage} from './feature-contracts.ts';
 
 export function createReadyPageMounts(options:ReadyPageOptions,navigate:Navigate,prepareRoute?:PrepareRoute){
  const catalogue=createCatalogueFeature(options),inventory=createInventoryFeature(options,navigate);
- const dispatchReference=createDispatchReferenceFeature(options,navigate);
+ const dispatchReference=createDispatchReferenceFeature(options);
  const sales=createSalesFeature(options,navigate),transfers=createTransfersFeature(options,navigate),purchases=createPurchasesFeature(options,navigate),stocktakes=createStocktakeFeature(options,navigate),replenishments=createReplenishmentFeature(options,navigate);
  const products=createProductsFeature(options,navigate,prepareRoute,catalogue,inventory);
  const labels=createLabelsFeature(options);

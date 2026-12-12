@@ -8,6 +8,10 @@ import {
   type DispatchSortKey,
   type DispatchStoreTab,
 } from "../../../packages/application/src/dispatch-reference-contracts.ts";
+import {
+  analysisRoles, categoryGroups, periods, sortColumns, type AnalysisQuery,
+} from "../../../packages/application/src/merchandise-analysis-contracts.ts";
+import { resolveAnalysisDates } from "../../../packages/application/src/merchandise-analysis-engine.ts";
 import type { TransferActor, TransferCommand, TransferResult } from "../../../packages/application/src/transfer-ports.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { hasAnyStaffRole, type RoleSubject } from "../../../packages/domain/src/roles.ts";
@@ -85,7 +89,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
     }
     const subject: RoleSubject = { role: principal.role, ...(principal.roles ? { roles: principal.roles } : {}) };
     if (!hasAnyStaffRole(subject, "ADMIN", "WAREHOUSE", "FINANCE")) {
-      await reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权访问配货参考" } });
+      await reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权访问货品分析" } });
       return null;
     }
     return { principal, subject };
@@ -126,7 +130,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       if (sc >= 400 && sc < 500) {
         return reply.code(sc).send({ error: { code: "INVALID_REQUEST", message: "请求参数格式有误，请检查后重试" } });
       }
-      return reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: "配货参考请求处理失败，请稍后重试" } });
+      return reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: "货品分析请求处理失败，请稍后重试" } });
     });
 
     app.get("/dispatch-reference/meta", async (req, reply) => {
@@ -139,6 +143,64 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       if (typeof v !== "string") throw new DispatchReferenceError("INVALID_QUERY", `查询参数 ${field} 不支持重复传参`);
       return v.trim();
     };
+
+    const invalid = (field: string): never => {
+      throw new DispatchReferenceError("INVALID_QUERY", `查询参数 ${field} 无效`);
+    };
+    const uuid = (value: string, field: string) =>
+      /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : invalid(field);
+    const choice = <T extends string>(q: Record<string, unknown>, field: string, allowed: readonly T[], fallback: T): T => {
+      const value = singleQueryStr(q[field], field) || fallback;
+      return allowed.find(v => v === value) ?? invalid(field);
+    };
+    const analysisQuery = (q: Record<string, unknown>, canViewProfit: boolean): AnalysisQuery => {
+      const hall = singleQueryStr(q.hallId, "hallId");
+      const period = choice(q, "period", periods, "30d");
+      return { hallId: hall ? uuid(hall, "hallId") : null, canViewProfit,
+        ...resolveAnalysisDates(period, now(), singleQueryStr(q.startDate, "startDate"), singleQueryStr(q.endDate, "endDate")) };
+    };
+    const canProfit = (s: RoleSubject) => hasAnyStaffRole(s, "ADMIN", "FINANCE");
+
+    app.get("/dispatch-reference/analysis/meta", async (req, reply) => {
+      const auth = await requireReadPrincipal(req, reply);
+      if (!auth) return;
+      const canViewProfit = canProfit(auth.subject);
+      return { ...await store.getAnalysisMeta(canViewProfit), canViewProfit };
+    });
+
+    app.get("/dispatch-reference/analysis/list", async (req, reply) => {
+      const auth = await requireReadPrincipal(req, reply);
+      if (!auth) return;
+      const canViewProfit = canProfit(auth.subject);
+      const q = req.query as Record<string, unknown>;
+      const role = choice(q, "role", analysisRoles, "best");
+      if (role === "profit" && !canViewProfit) throw new DispatchReferenceError("FORBIDDEN", "无权查看利润款", 403);
+      const rawPage = singleQueryStr(q.page, "page") || "1";
+      const page = Number(rawPage);
+      if (!/^[1-9]\d*$/.test(rawPage) || !Number.isSafeInteger(page)) invalid("page");
+      const pageSize = Number(choice(q, "pageSize", ["20", "50", "100"] as const, "50")) as 20 | 50 | 100;
+      const seasonIds = (Array.isArray(q.seasonIds) ? q.seasonIds : [q.seasonIds])
+        .flatMap(v => singleQueryStr(v, "seasonIds").split(",")).map(v => v.trim()).filter(Boolean);
+      const result = await store.queryAnalysisList({
+        ...analysisQuery(q, canViewProfit), role, page, pageSize, seasonIds,
+        keyword: singleQueryStr(q.keyword, "keyword"), sortCol: choice(q, "sortCol", sortColumns, ""),
+        catGroup: choice(q, "catGroup", categoryGroups.map(g => g.key), "all"),
+      });
+      if (canViewProfit) return result;
+      return { ...result, canViewProfit, roleCounts: { ...result.roleCounts, profit: null },
+        summary: { ...result.summary, totalMargin: null },
+        items: result.items.map(item => ({ ...item, totalMargin: null, unitMargin: null })) };
+    });
+
+    app.get("/dispatch-reference/analysis/product/:productId", async (req, reply) => {
+      const auth = await requireReadPrincipal(req, reply);
+      if (!auth) return;
+      const canViewProfit = canProfit(auth.subject);
+      const productId = uuid((req.params as { productId: string }).productId, "productId");
+      const data = await store.getAnalysisProduct(productId, analysisQuery(req.query as Record<string, unknown>, canViewProfit));
+      if (!data) throw new DispatchReferenceError("NOT_FOUND", "商品不存在", 404);
+      return canViewProfit ? data : { ...data, canViewProfit, totalMargin: null, unitMargin: null };
+    });
 
     app.get("/dispatch-reference/list", async (req, reply) => {
       if (!(await requireReadPrincipal(req, reply))) return;
@@ -342,7 +404,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         const businessDate = /^\d{4}-\d{2}-\d{2}$/.test(rawBizDate) ? rawBizDate : beijingDate(now());
         const note = rawNote
           ? rawNote.slice(0, 200)
-          : `配货参考合单（发往${hallName}）`;
+          : `调拨合单（发往${hallName}）`;
 
         const res = await options.executeTransferCommand({
           actor,
