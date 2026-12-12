@@ -473,7 +473,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                         {pill(item.hasFront ? '正✓' : '正', item.hasFront)}
                         {pill(item.hasBack ? '背✓' : '背', item.hasBack)}
                         {pill(item.hasHangTag ? '牌✓' : '牌', item.hasHangTag)}
-                        {pill(`细 ${item.detailCount}/5`, item.detailCount > 0)}
+                        {pill(`细 ${item.detailCount}/5`, item.detailCount >= 3)}
                       </div>
                     </div>
                     <span style={{ fontSize: 12, fontWeight: 600, padding: '7px 11px', borderRadius: 9, background: item.isComplete ? '#f2f3f5' : '#1d2129', color: item.isComplete ? '#4e5969' : '#fff', flexShrink: 0 }}>
@@ -538,7 +538,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
               <div style={{ borderRadius: 10, padding: '9px 12px', fontSize: 12, background: activeColor.isComplete ? '#e8ffea' : '#e8f3ff', color: activeColor.isComplete ? '#009a29' : '#165dff', fontWeight: 500 }}>
                 {activeColor.isComplete
                   ? '✓ 本颜色已拍齐，已自动移出待拍列表（随时可重拍覆盖或补细节图）'
-                  : '拍完一张自动压缩并上传到线上，不用点保存、刷新也不丢图'}
+                  : '拍齐正面、背面、吊牌和至少 3 张细节图后自动移出待拍列表；拍完即传不丢图'}
               </div>
 
               {/* 基础三图：正面 / 背面 / 吊牌 */}
@@ -605,10 +605,10 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                   <div style={{ background: '#fff', borderRadius: 14, padding: 14, border: '1px solid #e5e6eb' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                       <div>
-                        <div style={{ fontSize: 13, fontWeight: 600 }}>细节图 / 详情图（最多 5 张）</div>
-                        <div style={{ fontSize: 11, color: '#86909c', marginTop: 2 }}>上传中可直接拍下一张，无需等待</div>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>细节图 / 详情图（至少 3 张，最多 5 张）</div>
+                        <div style={{ fontSize: 11, color: '#86909c', marginTop: 2 }}>可拍领口、袖口、拉链、面料等细节，上传中可直接拍下一张</div>
                       </div>
-                      <span style={{ fontSize: 12, fontWeight: 600, padding: '2px 8px', borderRadius: 99, background: '#f2f3f5', color: '#4e5969' }}>{usedCount} / 5</span>
+                      <span style={{ fontSize: 12, fontWeight: 600, padding: '2px 8px', borderRadius: 99, background: usedCount >= 3 ? '#e8ffea' : '#fff3e0', color: usedCount >= 3 ? '#009a29' : '#b25e09' }}>{usedCount} / 5</span>
                     </div>
 
                     {remaining > 0 && (

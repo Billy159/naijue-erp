@@ -10,7 +10,7 @@ function buildGroups(colors: readonly { readonly colorId: string; readonly color
   return colors.map(c => {
     const list = byColor.get(c.colorId) ?? [], front = list.find(x => x.slot === "FRONT") ?? null, back = list.find(x => x.slot === "BACK") ?? null, hangTag = list.find(x => x.slot === "HANG_TAG") ?? null;
     const details = list.filter(x => x.slot === "DETAIL").sort((a, b) => a.displayOrder - b.displayOrder || a.createdAt.localeCompare(b.createdAt));
-    return { colorId: c.colorId, colorName: c.colorName, front, back, hangTag, details, isComplete: Boolean(front && back && hangTag) };
+    return { colorId: c.colorId, colorName: c.colorName, front, back, hangTag, details, isComplete: Boolean(front && back && hangTag && details.length >= 3) };
   });
 }
 
@@ -55,7 +55,7 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
             to_char(lp.last_purchase_date, 'YYYY-MM-DD') AS last_purchase_date_text,
             COALESCE(ps.has_front, false) AS has_front, COALESCE(ps.has_back, false) AS has_back, COALESCE(ps.has_hang_tag, false) AS has_hang_tag,
             COALESCE(ps.detail_count, 0) AS detail_count, COALESCE(ps.total_count, 0) AS total_count,
-            (COALESCE(ps.has_front, false) AND COALESCE(ps.has_back, false) AND COALESCE(ps.has_hang_tag, false)) AS is_complete,
+            (COALESCE(ps.has_front, false) AND COALESCE(ps.has_back, false) AND COALESCE(ps.has_hang_tag, false) AND COALESCE(ps.detail_count, 0) >= 3) AS is_complete,
             CASE WHEN $1::text <> '' THEN EXISTS (
               SELECT 1 FROM naijue_erp.sku s2 JOIN naijue_erp.sku_barcode sb ON sb.sku_id = s2.id
               WHERE s2.product_id = a.product_id AND s2.color_id = a.color_id AND s2.enabled = true AND sb.enabled = true AND sb.barcode = $1
@@ -75,7 +75,7 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
       let pendingCount = 0, doneCount = 0;
       if (pageRows.length > 0) { pendingCount = Number(pageRows[0]!.pending_count ?? 0); doneCount = Number(pageRows[0]!.done_count ?? 0); }
       else {
-        const counts = await client.query(`WITH active_pc AS (SELECT DISTINCT p.id AS product_id, c.id AS color_id FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL AND p.enabled = true JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL AND c.enabled = true LEFT JOIN naijue_erp.product_category pc1 ON pc1.id = p.category_id LEFT JOIN naijue_erp.product_category pc0 ON pc0.id = pc1.parent_id WHERE s.enabled = true AND COALESCE(pc1.name, '') <> '辅料及其他' AND COALESCE(pc0.name, '') <> '辅料及其他' AND p.name !~ '样衣|样品|虚拟' AND p.product_code !~ '虚拟'), ps AS (SELECT product_id, color_id, (BOOL_OR(slot = 'FRONT') AND BOOL_OR(slot = 'BACK') AND BOOL_OR(slot = 'HANG_TAG')) AS is_complete FROM naijue_erp.product_color_photo GROUP BY product_id, color_id) SELECT COUNT(*) FILTER (WHERE NOT COALESCE(ps.is_complete, false))::int AS pending_count, COUNT(*) FILTER (WHERE COALESCE(ps.is_complete, false))::int AS done_count FROM active_pc a LEFT JOIN ps ON ps.product_id = a.product_id AND ps.color_id = a.color_id`);
+        const counts = await client.query(`WITH active_pc AS (SELECT DISTINCT p.id AS product_id, c.id AS color_id FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL AND p.enabled = true JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL AND c.enabled = true LEFT JOIN naijue_erp.product_category pc1 ON pc1.id = p.category_id LEFT JOIN naijue_erp.product_category pc0 ON pc0.id = pc1.parent_id WHERE s.enabled = true AND COALESCE(pc1.name, '') <> '辅料及其他' AND COALESCE(pc0.name, '') <> '辅料及其他' AND p.name !~ '样衣|样品|虚拟' AND p.product_code !~ '虚拟'), ps AS (SELECT product_id, color_id, (BOOL_OR(slot = 'FRONT') AND BOOL_OR(slot = 'BACK') AND BOOL_OR(slot = 'HANG_TAG') AND COUNT(*) FILTER (WHERE slot = 'DETAIL') >= 3) AS is_complete FROM naijue_erp.product_color_photo GROUP BY product_id, color_id) SELECT COUNT(*) FILTER (WHERE NOT COALESCE(ps.is_complete, false))::int AS pending_count, COUNT(*) FILTER (WHERE COALESCE(ps.is_complete, false))::int AS done_count FROM active_pc a LEFT JOIN ps ON ps.product_id = a.product_id AND ps.color_id = a.color_id`);
         pendingCount = Number(counts.rows[0]?.pending_count ?? 0); doneCount = Number(counts.rows[0]?.done_count ?? 0);
       }
       const items: ProductColorPhotoSummary[] = pageRows.map(r => ({ productId: String(r.product_id), productCode: String(r.product_code), productName: String(r.product_name), colorId: String(r.color_id), colorName: String(r.color_name), lastPurchaseDate: typeof r.last_purchase_date_text === "string" && r.last_purchase_date_text.length >= 10 ? r.last_purchase_date_text.slice(0, 10) : null, hasFront: Boolean(r.has_front), hasBack: Boolean(r.has_back), hasHangTag: Boolean(r.has_hang_tag), detailCount: Number(r.detail_count), totalCount: Number(r.total_count), isComplete: Boolean(r.is_complete), ...(hasQuery && Boolean(r.exact_barcode_match) ? { exactBarcodeMatch: true } : {}) }));
