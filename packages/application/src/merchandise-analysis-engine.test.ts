@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   amount, assessCapacity, buildAnalysisList, computeAllocationRoutes, isSpecHotSize, isStoreProvenSize, momentumPct,
-  resolveAnalysisDates, resolveCategoryGroup, resolveHallCity, resolveRankings,
+  resolveAnalysisDates, resolveCategoryGroup, resolveHallCity, resolveRankings, sumStock,
 } from "./merchandise-analysis-engine.ts";
 import { emptyHallFacts, projectProduct, type ProductFacts } from "./merchandise-analysis-projection.ts";
 import type { AnalysisListFilter, StockCell } from "./merchandise-analysis-contracts.ts";
@@ -453,4 +453,28 @@ test("占压成本按分精确相乘，单款正负溢出及多款合计溢出�
     assert.equal(overflow.item.tiedCapital, null);
     assert.equal(summary(overflow, cent), null);
   }
+});
+
+test("sumStock 按 BigInt 精确带符号累加，不因中途越界丢失最终合法余额", () => {
+  assert.equal(sumStock([Number.MAX_SAFE_INTEGER, 2, -Number.MAX_SAFE_INTEGER]), 2);
+  assert.equal(sumStock([Number.MAX_SAFE_INTEGER, 2, null]), null);
+  assert.equal(sumStock([Number.MAX_SAFE_INTEGER, 2]), null);
+});
+
+test("零售与团购退货相抵导致净销量为0且库存为0时，仍参与最高/最低均价营业厅计算", () => {
+  const p = product();
+  const h1 = p.halls.get("热卖")!;
+  const h2 = p.halls.get("未铺")!;
+  h1.sold.set(m.skuId, 4n);
+  h1.retailSold = 4n;
+  h1.retailCents = 40000n;
+  h2.sold.set(m.skuId, 0n);
+  h2.retailSold = 1n;
+  h2.retailCents = 20000n;
+  const { item } = projectProduct(p, halls, q, "总仓", false);
+  assert.equal(item.avgPrice, 120);
+  assert.equal(item.highestPriceHall?.hallId, "未铺");
+  assert.equal(item.highestPriceHall?.avgPrice, 200);
+  assert.equal(item.lowestPriceHall?.hallId, "热卖");
+  assert.equal(item.lowestPriceHall?.avgPrice, 100);
 });

@@ -109,20 +109,22 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
   const matrix = buildMatrix(facts, all);
   const stocked: HallAnalysis[] = [];
   const unstocked: HallAnalysis[] = [];
+  const pricedHalls: HallAnalysis[] = [];
+  const storeStocks: (number | null)[] = [];
   const canTransfer = matrix.some(c => c.transferable);
   let selected: HallAnalysis | undefined, unstockedHallCount = 0;
-  let storeStock: number | null = 0;
   for (const h of halls) {
     const f = facts.halls.get(h.hallId);
     // 列表未铺计数不必为每个空厅展开全款矩阵。
     const hasBalance = f && [...f.stock.values()].some(qty => qty !== 0);
-    if (!detail && h.hallId !== q.hallId && !f?.sold.size && !hasBalance) {
-      if (!matrix.length || !f || !matrix.every(c => f.stock.has(c.skuId))) storeStock = null;
+    if (!detail && h.hallId !== q.hallId && !f?.sold.size && !(f && f.retailSold > 0n) && !hasBalance) {
+      if (!matrix.length || !f || !matrix.every(c => f.stock.has(c.skuId))) storeStocks.push(null);
       else if (canTransfer) unstockedHallCount++;
       continue;
     }
     const row = hallAnalysis(h, f ?? emptyHallFacts(), matrix, q.today);
-    storeStock = addStock(storeStock, row.stock);
+    storeStocks.push(row.stock);
+    if (row.avgPrice !== null) pricedHalls.push(row);
     if (h.hallId === q.hallId) selected = row;
     if (hasBalance || row.sold !== 0) stocked.push(row);
     else if (canTransfer && row.stockComplete) {
@@ -130,6 +132,7 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
       unstockedHallCount++;
     }
   }
+  const storeStock = sumStock(storeStocks);
   const routes = computeAllocationRoutes(matrix, stocked, sourceName);
   const cross = routes.filter(r => r.type === "CROSS");
   const whCovered = new Map(routes.filter(r => r.type === "WH").map(r => [r.toHallId, r.lines.length]));
@@ -139,7 +142,7 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
   const overstockRoute = worst ?? routes.find(r => r.type === "RETURN");
   const holding = stocked.filter(h => h.cells.some(c => c.transferable && (c.stock ?? 0) > 0));
   const protectedOnly = holding.length > 0 && holding.every(newArrival);
-  const priced = stocked.filter(h => h.avgPrice !== null).sort((a, b) => b.avgPrice! - a.avgPrice!);
+  const priced = pricedHalls.sort((a, b) => b.avgPrice! - a.avgPrice!);
   const whStock = matrix.length ? sumStock(matrix.map(c => c.stock)) : null;
   const totalStock = addStock(whStock, storeStock);
   const hot = matrix.filter(c => c.isHot);

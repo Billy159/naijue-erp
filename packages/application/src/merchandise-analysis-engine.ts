@@ -97,9 +97,12 @@ export function addStock(a: number | null, b: number | null): number | null {
   return a !== null && b !== null && Number.isSafeInteger(a + b) ? a + b : null;
 }
 export function sumStock(values: Iterable<number | null>): number | null {
-  let total: number | null = 0;
-  for (const qty of values) total = addStock(total, qty);
-  return total;
+  let total = 0n;
+  for (const qty of values) {
+    if (qty === null || !Number.isSafeInteger(qty)) return null;
+    total += BigInt(qty);
+  }
+  return total >= BigInt(Number.MIN_SAFE_INTEGER) && total <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(total) : null;
 }
 export function routeQuantity(lines: readonly RouteLine[]): number | string {
   const total = lines.reduce((n, l) => n + BigInt(l.quantity), 0n);

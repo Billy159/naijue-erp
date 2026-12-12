@@ -73,7 +73,7 @@ function visibleRoutes(routes: Product['routes'], match: Match): Product['routes
     const lines = r.lines.filter(match);
     if (!lines.length) return [];
     const qty = routeQuantity(lines);
-    if (qty === routeQuantity(r.lines)) return [{ ...r, lines }];
+    if (r.type === 'WH' && qty === routeQuantity(r.lines)) return [{ ...r, lines }];
     const action = r.type === 'RETURN' ? '可退' : r.type === 'WH' ? '可补' : '可调';
     return [{ ...r, lines, isFullClear: false, note: `当前筛选${action} ${qty} 件（整款状态请切回全部颜色/版型查看）` }];
   });
