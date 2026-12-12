@@ -242,7 +242,7 @@ export function ColorPhotosPanel(p: {
                           </div>
                         )}
 
-                        {p.canEdit && c.details.length < 5 && busyKey !== `${c.colorId}:DETAIL` && (
+                        {p.canEdit && c.details.length < 5 && (
                           <label style={{ width: 68, height: 68, borderRadius: 4, border: '1px dashed #c9cdd4', background: '#f7f8fa', color: '#86909c', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: 12 }}>
                             <span>+ 添加</span>
                             <span style={{ fontSize: 10, color: '#c9cdd4' }}>{c.details.length}/5</span>
