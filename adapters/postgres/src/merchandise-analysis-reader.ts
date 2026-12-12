@@ -131,7 +131,8 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
            jsonb_object_agg(hall_id, CAST(qty AS text)) FILTER (WHERE hall_id IS NOT NULL AND qty IS NOT NULL) AS quantities,
            jsonb_object_agg(hall_id, CAST(outlet_stock AS text)) FILTER (WHERE hall_id IS NOT NULL AND has_outlet) AS outlets,
            jsonb_object_agg(hall_id, 1) FILTER (WHERE hall_id IS NOT NULL AND has_neg) AS neg_halls,
-           BOOL_OR(qty IS NULL OR qty <> 0 OR has_neg) AS has_stock_scope
+           BOOL_OR(qty IS NULL OR qty <> 0 OR has_neg) AS has_stock_scope,
+           BOOL_OR(has_outlet AND (outlet_stock IS NULL OR outlet_stock <> 0)) AS has_outlet_scope
     FROM hall_stock GROUP BY sku_id
   ),
   sold_by_sku AS (
@@ -147,7 +148,7 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
   JOIN naijue_erp.fit f ON f.id = k.fit_id
   LEFT JOIN stock st ON st.sku_id = k.id
   LEFT JOIN sold_by_sku d ON d.sku_id = k.id
-  WHERE k.product_id = ANY($4::uuid[]) AND (k.enabled OR COALESCE(st.has_stock_scope, false) OR d.sku_id IS NOT NULL)
+  WHERE k.product_id = ANY($4::uuid[]) AND (k.enabled OR COALESCE(st.has_stock_scope, false) OR COALESCE(st.has_outlet_scope, false) OR d.sku_id IS NOT NULL)
   ORDER BY k.product_id, c.name, k.color_id, f.name, k.fit_id, k.size_id`;
 }
 
