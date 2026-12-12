@@ -456,6 +456,8 @@ test("占压成本按分精确相乘，单款正负溢出及多款合计溢出�
 });
 
 test("sumStock 与榜单跨款汇总均按 BigInt 精确带符号累加，不因中途越界丢失最终合法余额", () => {
+  assert.equal(momentumPct(63, 40), 58);
+  assert.equal(momentumPct(17, 40), -58);
   assert.equal(sumStock([Number.MAX_SAFE_INTEGER, 2, -Number.MAX_SAFE_INTEGER]), 2);
   assert.equal(sumStock([Number.MAX_SAFE_INTEGER, 2, null]), null);
   assert.equal(sumStock([Number.MAX_SAFE_INTEGER, 2]), null);

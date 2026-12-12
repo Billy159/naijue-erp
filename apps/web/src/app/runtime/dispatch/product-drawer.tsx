@@ -149,7 +149,7 @@ function Halls({ p, match, filtered }: { p: Product; match: Match; filtered: boo
             const detail = part.map(c => [name(p.colors, c.colorId), name(p.fits, c.fitId), c.isMissing ? '缺' : c.stock ?? '—'].join(' '));
             if (qty === '—') return <td key={s.sizeId} title={detail.join('\n')} className={missing ? 'ma-missing' : 'ma-unknown'}>{missing ? '— / 缺' : '—'}</td>;
             return <td key={s.sizeId} title={detail.join('\n')} className={missing ? 'ma-missing' : part.some(excess) ? 'ma-excess' : ''}>
-              {missing ? <>{qty > 0 && <span className={part.some(excess) ? 'ma-extra' : ''}>{qty} / </span>}缺</>
+              {missing ? <>{qty !== 0 && <span className={part.some(excess) ? 'ma-extra' : ''}>{qty} / </span>}缺</>
                 : qty || <span className="ma-zero">·</span>}</td>;
           })}
         </tr>)}</tbody>

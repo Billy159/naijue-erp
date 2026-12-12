@@ -266,7 +266,7 @@ async function readCapacity(q: PgQuery, product: ProductFacts, halls: string[], 
       FROM (
         SELECT w.hall_id, k.product_id, ib.sku_id
         FROM naijue_erp.inventory_balance ib
-        JOIN peers k ON k.id = ib.sku_id AND k.enabled
+        JOIN peers k ON k.id = ib.sku_id
         JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled AND w.name NOT LIKE '%特卖%'
         WHERE w.hall_id = ANY($2::uuid[])
         GROUP BY w.hall_id, k.product_id, ib.sku_id
