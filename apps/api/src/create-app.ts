@@ -21,7 +21,7 @@ import { registerReplenishmentRoutes } from "./routes/replenishment-routes.ts";
 import { registerDispatchReferenceRoutes } from "./routes/dispatch-reference-routes.ts";
 import { PostgresProductColorPhotoStore } from "../../../adapters/postgres/src/product-color-photo-store.ts";
 import { SharpProductImageCodec } from "../../../adapters/media/src/sharp-product-image-codec.ts";
-import { createProductColorPhotoHttpPlugin } from "./product-color-photo-http.ts";
+import { createProductColorPhotoHttpPlugin, createProductColorPhotoMediaUploadHandler } from "./product-color-photo-http.ts";
 import { registerSettingsRoutes } from "./routes/settings-routes.ts";
 import { registerFinanceRoutes } from "./routes/finance-routes.ts";
 import { registerSalesPerformanceRoutes } from "./routes/sales-performance-routes.ts";
@@ -134,7 +134,13 @@ export async function createPostgresRuntime35ApplicationApi(
 
     const auth = registerAuthRoutes(app, pool, authConfig, capacity);
     registerSettingsRoutes(app, { pool, options, auth, issuer, maintenanceProof, extensions });
-    registerProductRoutes(app, { pool, options, auth, capacity, issuer, maintenanceProof, policies, extensions, media });
+    const colorPhotoOptions = media !== undefined ? {
+      authenticate: auth.authenticateTransfer,
+      store: new PostgresProductColorPhotoStore(pool),
+      codec: new SharpProductImageCodec(),
+      mediaRoot: media.root,
+    } : null;
+    registerProductRoutes(app, { pool, options, auth, capacity, issuer, maintenanceProof, policies, extensions, media, colorPhotoUpload: colorPhotoOptions ? createProductColorPhotoMediaUploadHandler(colorPhotoOptions) : null });
     registerInventoryRoutes(app, { pool, authenticate: auth.authenticate, authorization: policies.inventory, issuer, outputSpool: options.inventoryOutputSpool });
     registerSalesRoutes(app, { pool, auth, authorization: policies.sales, issuer, now: authConfig.now, currentForms: options.currentForms, documentCommands: options.documentCommands });
     registerSalesPerformanceRoutes(app, { pool, auth, appOrigin: authConfig.trustedOrigin });
@@ -145,13 +151,8 @@ export async function createPostgresRuntime35ApplicationApi(
     registerLabelPrintingRoutes(app, { pool, auth, issuer, now: authConfig.now });
     registerReplenishmentRoutes(app, { pool, auth, now: authConfig.now, transferDependencies });
     registerDispatchReferenceRoutes(app, { pool, auth, now: authConfig.now, transferDependencies });
-    if (media !== undefined) {
-      app.register(createProductColorPhotoHttpPlugin({
-        authenticate: auth.authenticateTransfer,
-        store: new PostgresProductColorPhotoStore(pool),
-        codec: new SharpProductImageCodec(),
-        mediaRoot: media.root,
-      }));
+    if (colorPhotoOptions !== null) {
+      app.register(createProductColorPhotoHttpPlugin(colorPhotoOptions));
     }
 
     await app.ready();

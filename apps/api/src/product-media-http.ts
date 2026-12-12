@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import { PRODUCT_IMAGE_UPLOAD_MAX_BYTES } from "../../../packages/application/src/product-query-ports.ts";
 import type { ControlledProductMediaProvider, ProductMediaStage } from "../../../packages/application/src/product-query-ports.ts";
@@ -15,6 +15,7 @@ export interface ProductMediaHttpOptions {
   readonly provider: Pick<ControlledProductMediaProvider, "deliver"> | null;
   readonly imageStage?: Pick<ProductMediaStage, "stage"> | null;
   readonly capacityAdmission?: CapacityAdmission;
+  readonly colorPhotoUpload?: ((request: FastifyRequest, reply: FastifyReply) => Promise<unknown>) | null;
 }
 export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): FastifyPluginAsync {
   if (typeof options?.authenticate !== "function" || !Object.hasOwn(options, "provider") || options.provider !== null && typeof options.provider?.deliver !== "function") throw TypeError("Explicit media authentication and provider availability required");
@@ -35,8 +36,11 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
       if(work.lease?.complete)await work.lease.complete(work.knownOutcome);
       else work.lease?.release();
     };
+    const isColorPhotoUpload = (request: FastifyRequest) =>
+      options.colorPhotoUpload != null && request.method === "POST" && request.url === "/products/media/uploads" && typeof request.headers["x-color-photo-slot"] === "string";
     app.addHook("onRequest", async (request, reply) => {
       reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").header("X-Content-Type-Options", "nosniff");
+      if (isColorPhotoUpload(request)) return;
       const actor = await options.authenticate({ headers: Object.freeze({ ...request.headers }), ip: request.ip, method: request.method, url: request.url });
       if (actor === null) {
         observeRequestStage("AUTHENTICATION", { code: "UNAUTHENTICATED" });
@@ -68,6 +72,7 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
       const mime = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
       if (!mime || !["image/png", "image/jpeg", "image/webp"].includes(mime))
         return reply.code(415).send({ error: { code: "UNSUPPORTED_MEDIA_TYPE", message: "Use binary PNG, JPEG or WEBP" } });
+      if (isColorPhotoUpload(request)) return;
       if (imageStage !== null) {
         const controller = new AbortController(), abort = () => controller.abort(), close = () => { if (!reply.raw.writableFinished) controller.abort(); };
         const work: UploadWork = {controller, lease:undefined, working:false, knownOutcome:true, detach() {request.raw.off('aborted',abort);reply.raw.off('close',close);}};
@@ -86,6 +91,7 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
         }
       }
     } }, async (request, reply) => {
+      if (isColorPhotoUpload(request)) return options.colorPhotoUpload!(request, reply);
       const work=uploads.get(request);
       if (work) work.working=true;
       try {
