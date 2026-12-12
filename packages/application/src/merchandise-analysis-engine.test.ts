@@ -494,4 +494,7 @@ test("零售与团购退货相抵导致净销量为0且库存为0时，仍参与
   p2.halls.get("未铺")!.everSold = true;
   assert.equal(projectProduct(p2, halls, q, "总仓", false).item.unstockedHallCount, 0);
   assert.equal(projectProduct(p2, halls, q, "总仓", true).unstocked.length, 0);
+  const p3 = product();
+  p3.halls.get("未铺")!.stock.set(m.skuId, 12);
+  assert.equal(projectProduct(p3, halls, { ...q, hallId: "未铺" }, "总仓", false).item.isHallOverstock, true);
 });

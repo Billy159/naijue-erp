@@ -467,7 +467,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     let expectedFromId: string | null = cfgSourceId;
     if (expectedFromId === null) {
       const fbFrom = await client.query(
-        `SELECT id FROM naijue_erp.warehouse WHERE enabled = true AND name LIKE '%多立方%' ORDER BY name ASC, id ASC LIMIT 1`,
+        `SELECT w.id FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id = w.hall_id AND h.enabled = true WHERE w.enabled = true AND w.name LIKE '%多立方%' ORDER BY w.name ASC, w.id ASC LIMIT 1`,
       );
       expectedFromId = fbFrom.rows[0] ? String(fbFrom.rows[0].id) : null;
     }

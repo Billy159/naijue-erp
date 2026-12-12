@@ -178,7 +178,7 @@ export function projectProduct(
     highestPriceHall: priceHall(priced[0]), lowestPriceHall: priceHall(priced.at(-1)),
     preferredCross: summarize(cross[0]), overstockRoute: summarize(overstockRoute),
     overstockAction: worst ? "transfer" : overstockRoute ? "return" : protectedOnly ? "protected" : "observe",
-    isHallOverstock: !!selected && hallStock !== null && hallStock >= 3 && (selected.daysInHall ?? 0) >= 21 && donorPolicy(selected) !== "protected",
+    isHallOverstock: !!selected && hallStock !== null && hallStock >= 3 && donorPolicy(selected) !== "protected",
     hallSold: selected?.sold ?? null, hallStock, hallDays: selected?.daysInHall ?? null,
     hallAvgPrice: selected?.avgPrice ?? null, hallSold14d: selected?.sold14d ?? null,
     hallPrev14d: selected?.prev14d ?? null, hallMomentumPct: selected?.momentumPct ?? null, hallLySold: selected?.lySold ?? null,
