@@ -39,8 +39,8 @@ async function catalog(q: PgQuery, meta: AnalysisMeta, productId: string | null,
   const seasons = keyword ? [] : resolveSeasons(filter?.seasonIds ?? [], meta.seasons);
   const products = await q(`/* analysis:catalog */
     SELECT p.id, p.product_code, p.name, p.size_group_id, p.season_ids, p.retail_price,
-           COALESCE(pcs.avg_purchase_cost, p.purchase_price) AS fallback_cost,
-           COALESCE(p.purchase_price, pcs.avg_purchase_cost) AS cost, pc.name AS category_name, parent.name AS parent_name,
+           COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(p.purchase_price, 0)) AS fallback_cost,
+           COALESCE(NULLIF(p.purchase_price, 0), NULLIF(pcs.avg_purchase_cost, 0)) AS cost, pc.name AS category_name, parent.name AS parent_name,
            (SELECT COUNT(DISTINCT s.fit_id) >= 2 FROM naijue_erp.sku s WHERE s.product_id = p.id AND s.enabled) AS dual
     FROM naijue_erp.product p
     JOIN naijue_erp.product_category pc ON pc.id = p.category_id
@@ -98,10 +98,10 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
   ),
   hall_stock AS (
     SELECT w.hall_id, k.id AS sku_id,
-           CASE WHEN BOOL_AND(CASE WHEN ib.quantity IS NOT NULL THEN ib.quantity >= 0
+           CASE WHEN BOOL_AND(CASE WHEN ib.quantity IS NOT NULL THEN true
                                    ELSE ${isExplicitZeroSql("w.id", "k.id")} IS TRUE END) FILTER (WHERE NOT w.outlet)
                 THEN SUM(COALESCE(ib.quantity, 0)) FILTER (WHERE NOT w.outlet) END AS qty,
-           SUM(GREATEST(0, ib.quantity)) FILTER (WHERE w.outlet) AS outlet_stock
+           SUM(ib.quantity) FILTER (WHERE w.outlet) AS outlet_stock
     FROM naijue_erp.sku k CROSS JOIN warehouses w
     LEFT JOIN naijue_erp.inventory_balance ib ON ib.warehouse_id = w.id AND ib.sku_id = k.id
     WHERE k.enabled AND k.product_id = ANY($4::uuid[])
@@ -110,7 +110,7 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
   stock AS (
     SELECT sku_id, MAX(qty) FILTER (WHERE hall_id IS NULL) AS wh_qty,
            jsonb_object_agg(hall_id, qty) FILTER (WHERE hall_id IS NOT NULL AND qty IS NOT NULL) AS quantities,
-           jsonb_object_agg(hall_id, outlet_stock) FILTER (WHERE hall_id IS NOT NULL AND outlet_stock > 0) AS outlets
+           jsonb_object_agg(hall_id, outlet_stock) FILTER (WHERE hall_id IS NOT NULL AND outlet_stock IS NOT NULL) AS outlets
     FROM hall_stock GROUP BY sku_id
   ),
   sold_by_sku AS (

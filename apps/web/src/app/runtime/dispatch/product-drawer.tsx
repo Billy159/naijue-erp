@@ -24,7 +24,7 @@ function Kpis({ p, profit }: { p: Product; profit: boolean }) {
   return <div className="ma-kpis">
     {card((local ? '本店' : '') + '销量 / 近14天环比', <Trend sold={local ? p.hallSold : p.sold} pct={local ? p.hallMomentumPct : p.momentumPct} />)}
     {card('去年同期销量', (local ? p.hallLySold : p.lySold) ?? '—')}
-    {card('总仓现货 / 营业厅现货', (p.whStock ?? '—') + ' / ' + p.storeStock)}
+    {card('总仓现货 / 营业厅现货', (p.whStock ?? '—') + ' / ' + (p.storeStock ?? '—'))}
     {card('进价 / 实售均价', money(p.cost) + ' / ' + money(local ? p.hallAvgPrice : p.avgPrice))}
     {profit ? card('单件毛利 / 吊牌价', money(p.unitMargin) + ' / ' + money(p.retailPrice)) : card('吊牌价', money(p.retailPrice))}
   </div>;
@@ -63,11 +63,11 @@ function Matrix({ p, match }: { p: Product; match: Match }) {
 
 function Routes({ p, match }: { p: Product; match: Match }) {
   const rows = p.routes.map(r => ({ ...r, lines: r.lines.filter(match) })).filter(r => r.lines.length);
-  return <Panel title="调配建议" extra={<small>总仓优先 · 跨厅优先多码同店，同量优先同城 · 非整撤只抽重码</small>}>
+  return <Panel title="调配建议" extra={<small>总仓优先 · 跨厅优先多码同店，同量优先同城 · 仅调拨已核准的可调规格</small>}>
     {!rows.length ? <div className="ma-notice">{p.overstockAction === 'protected' ? '新到保护期，暂观察动销' : '暂无调配建议'}</div> : <table className="ma-routes">
       <thead><tr><th>方式</th><th>调出方</th><th>→</th><th>调入方</th><th>尺码与件数 / 调配规则</th></tr></thead>
       <tbody>{rows.map((r, index) => <tr key={index}>
-        <td>{r.type === 'WH' ? <Tag tone="blue">总仓补货</Tag> : r.type === 'RETURN' ? <Tag>整款退仓</Tag>
+        <td>{r.type === 'WH' ? <Tag tone="blue">总仓补货</Tag> : r.type === 'RETURN' ? <Tag>{r.isFullClear ? '整款退仓' : '部分退仓'}</Tag>
           : <Tag tone={r.sameCity ? 'green' : 'amber'}>跨厅调货 · {r.sameCity ? '同城' : '跨城'}</Tag>}</td>
         <td>{r.fromName}</td><td className="ma-arrow">→</td><td>{r.toName}</td>
         <td><div className="ma-lines">{r.lines.map(l => <Tag key={l.skuId} tone="blue">
@@ -84,6 +84,7 @@ type Order = keyof typeof orders;
 function Halls({ p, match, filtered }: { p: Product; match: Match; filtered: boolean }) {
   const [tab, choose] = useState(0), [order, sort] = useState<Order>('sold');
   const known = new Set(p.matrix.filter(c => c.transferable && c.stock !== null).map(c => c.skuId));
+  const clearing = new Set(p.routes.filter(r => r.isFullClear).map(r => r.fromHallId));
   const rows = p.halls.map(h => {
     const cells = h.cells.filter(match);
     const policy = donorPolicy(h);
@@ -113,8 +114,8 @@ function Halls({ p, match, filtered }: { p: Product; match: Match; filtered: boo
         <tr key={h.hallId} className={h.hallId === p.hallId ? 'ma-selected' : ''}>
           <td><div className="ma-lines">{h.hallName} {current(h)}{broken && <Tag tone="red">好卖缺码</Tag>}
             {h.daysSinceArrival != null && h.daysSinceArrival < 21 && <Tag tone="green">新到{h.daysSinceArrival}天</Tag>}
-            {donor && <Tag tone="amber">{full ? '30天0销整撤' : '滞销重码'}</Tag>}
-            {h.outletStock > 0 && <Tag>另特卖仓{h.outletStock}件</Tag>}{h.bulkSold > 0 && <Tag>另团购{h.bulkSold}件</Tag>}</div></td>
+            {donor && <Tag tone="amber">{!full ? '滞销重码' : clearing.has(h.hallId) ? '30天0销整撤' : '30天0销，部分可调'}</Tag>}
+            {h.outletStock !== 0 && <Tag>另特卖仓{h.outletStock}件</Tag>}{h.bulkSold > 0 && <Tag>另团购{h.bulkSold}件</Tag>}</div></td>
           <td>{h.sold}</td><td>{money(h.avgPrice)}</td><td><b>{stockText(cells)}</b></td>
           {p.isDualFit && <td>{p.fits.map(fit => {
             const part = cells.filter(c => c.fitId === fit.id);

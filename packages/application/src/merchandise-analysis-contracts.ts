@@ -117,8 +117,8 @@ export type PriceHall = Hall & { readonly avgPrice: number };
 export type RouteSummary = Omit<AllocationRoute, "lines"> & { readonly quantity: number };
 export interface AnalysisItem extends ProductBase, Trend {
   readonly whStock: number | null;
-  readonly storeStock: number;
-  readonly totalStock: number;
+  readonly storeStock: number | null;
+  readonly totalStock: number | null;
   readonly whHotStock: number | null;
   readonly canTransfer: boolean;
   readonly hasAnyHotSpec: boolean;

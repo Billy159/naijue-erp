@@ -58,6 +58,32 @@ test("满30天零销整撤，21天起仅抽重码，近21天新补货受保护",
   assert.deepEqual(computeAllocationRoutes(target.cells, [target, { ...old, daysSinceArrival: 20 }, hall("新店", 0, [cell("L", 2)], 20)]), []);
 });
 
+test("整撤须覆盖全部正库存，部分退仓区分已知残留与未知件数，跨厅后也不能宣称清空", () => {
+  const old = hall("老货", 0, [cell("M", 3), cell("L", 2)]);
+  const [full] = computeAllocationRoutes([m, l], [old]);
+  assert.equal(full?.isFullClear, true);
+  assert.match(full!.note, /整款 5 件全撤，腾出衣架/);
+  const blocked = { ...l, transferable: false, stock: 2 };
+  const unknown = { ...l, stock: null };
+  for (const [warehouse, residual, reason] of [
+    [[m, l], blocked, /其余 2 件不可调拨/],
+    [[m, unknown], cell("L", 2), /其余 2 件不可调拨/],
+    [[m, l], unknown, /未核准.*需另行处理/],
+  ] as const) {
+    const donor = { ...old, cells: [cell("M", 3), residual] };
+    const routes = computeAllocationRoutes(warehouse, [donor]);
+    assert.deepEqual(routes.map(r => [r.type, r.isFullClear, r.lines.map(x => [x.sizeId, x.quantity])]),
+      [["RETURN", false, [["M", 3]]]]);
+    assert.match(routes[0]!.note, /退回可调拨 3 件/);
+    assert.match(routes[0]!.note, reason);
+    if (residual.stock === null) assert.doesNotMatch(routes[0]!.note, /其余 \d+ 件/);
+    const [cross] = computeAllocationRoutes([cell("M", 0), warehouse[1]], [donor, hall("热卖", 4, [cell("M", 0)])]);
+    assert.equal(cross?.isFullClear, false);
+    assert.match(cross!.note, /退回可调拨 2 件/);
+    assert.doesNotMatch(cross!.note, /整款|腾.*衣架/);
+  }
+});
+
 test("承载力、片区及品类，西裤优先于父级西服", () => {
   assert.equal(assessCapacity(6, 3).isCrowded, true);
   assert.equal(assessCapacity(5, 3).isCrowded, false);
@@ -182,6 +208,28 @@ test("7天零销但近30天已售4件，不整撤、不抽重码、不入单厅�
   assert.deepEqual(surplus.map(r => [r.type, r.isFullClear]), [["CROSS", false]]);
 });
 
+test("90天售5件但近30天滞销的厅不同时接收总仓或跨厅补货，也不提示缺码待补", () => {
+  const p = product(), slow = p.halls.get("未铺")!, hot = p.halls.get("热卖")!;
+  const period = { ...q, ...resolveAnalysisDates("90d", q.today), hallId: "未铺" };
+  slow.sold.set(m.skuId, 5);
+  slow.stock.set(l.skuId, 3);
+  slow.first = "2026-09-01";
+  hot.stock.set(m.skuId, 2);
+  hot.sold30d = 1;
+  for (const qty of [5, 0]) {
+    p.wh.set(m.skuId, qty);
+    for (const sold30d of [0, 1, 2]) {
+      slow.sold30d = sold30d;
+      const { routes, item } = projectProduct(p, halls, period, "总仓");
+      assert.deepEqual(routes.map(r => r.type), sold30d === 0 ? ["RETURN"] : sold30d === 1 ? [] : [qty ? "WH" : "CROSS"]);
+      assert.equal(item.isHallBroken, sold30d === 2);
+      assert.equal(item.brokenHallCount, sold30d === 2 ? 1 : 0);
+      if (sold30d < 2) assert.doesNotMatch(item.suggestion!, /待补|补货|优先补/);
+    }
+  }
+  assert.deepEqual(computeAllocationRoutes([m], [{ ...target, sold30d: 0, daysSinceArrival: 10 }]), []);
+});
+
 test("无热销规格且总仓有货不进缺货榜，只有明确售罄才报缺货", () => {
   const p = product();
   p.halls.get("热卖")!.sold.set(m.skuId, 1);
@@ -208,9 +256,58 @@ test("不可调拨规格即便热销也不报缺，禁止总仓、跨厅及退�
   }
 });
 
+test("总仓、静默厅或有货厅缺少核准时，列表与详情按各自统计范围传递未知", () => {
+  for (const detail of [true, false]) {
+    const p = product(), known = projectProduct(p, halls, q, "总仓", detail).item;
+    const read = (hallId: string | null = null) => projectProduct(p, halls, { ...q, hallId }, "总仓", detail).item;
+    const check = (wh: number | null, stores: number | null) => {
+      const row = read();
+      assert.deepEqual([row.whStock, row.storeStock, row.totalStock, row.tiedCapital], [wh, stores, null, null]);
+      assert.equal(resolveRankings({ ...row, sold: 1 }, 30).overstock, false);
+      const s = buildAnalysisList([row, known], q, halls).summary;
+      assert.deepEqual([s.totalWhStock, s.totalStoreStock, s.totalTiedCapital, s.totalOverstockQty],
+        [wh === null ? null : 40, stores, null, null]);
+    };
+    p.wh.delete(m.skuId);
+    check(null, 0);
+    p.wh.set(m.skuId, 0);
+    const slow = p.halls.get("未铺")!;
+    slow.stock.delete(l.skuId);
+    check(20, null);
+    assert.equal(read("热卖").tiedCapital, 0);
+    slow.stock.set(m.skuId, 12);
+    slow.first = "2026-10-01";
+    check(20, null);
+    const local = read("未铺");
+    assert.deepEqual([local.hallStock, local.tiedCapital], [null, null]);
+    const summary = buildAnalysisList([local], { ...q, hallId: "未铺", keyword: "A" }, halls).summary;
+    assert.deepEqual([summary.totalStoreStock, summary.totalTiedCapital, summary.totalOverstockQty], [null, null, null]);
+    p.halls.delete("未铺");
+    check(20, null);
+  }
+});
+
+test("负余额和跨码相抵均保留，负数不作货源，也不把有货规格归入未铺", () => {
+  const p = product(), slow = p.halls.get("未铺")!;
+  p.wh.set(m.skuId, -2);
+  slow.stock.set(l.skuId, -5);
+  for (const detail of [false, true]) {
+    slow.stock.set(m.skuId, 0);
+    const negative = projectProduct(p, halls, q, "总仓", detail);
+    const { whStock, storeStock, totalStock, tiedCapital, unstockedHallCount } = negative.item;
+    assert.deepEqual([whStock, storeStock, totalStock, tiedCapital, unstockedHallCount], [18, -5, 13, 325, 0]);
+    assert.deepEqual(negative.routes, []);
+    slow.stock.set(m.skuId, 5);
+    const offset = projectProduct(p, halls, q, "总仓", detail);
+    assert.equal(offset.item.storeStock, 0);
+    assert.equal(offset.item.unstockedHallCount, 0);
+    assert.deepEqual(offset.routes.map(r => [r.type, r.lines.map(l => [l.sizeId, l.quantity])]), [["CROSS", [["M", 1]]]]);
+  }
+});
+
 test("全盘零销压货按实际到货保护期和可执行路线处理", () => {
   const p = product(), slow = p.halls.get("未铺")!;
-  p.halls.delete("热卖");
+  p.halls.set("热卖", { ...emptyHallFacts(), stock: new Map(slow.stock) });
   Object.assign(slow, { first: "2026-09-01", last: "2026-12-08" });
   slow.stock.set(m.skuId, 12);
   const run = () => projectProduct(p, halls, q, "总仓", false);

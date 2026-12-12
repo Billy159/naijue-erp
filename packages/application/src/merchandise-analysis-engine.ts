@@ -88,26 +88,35 @@ export function donorPolicy(h: Pick<AllocationHall, "daysInHall" | "daysSinceArr
   return days >= 30 && h.sold30d === 0 ? "full" : "surplus";
 }
 
+export function canReplenish(h: Pick<AllocationHall, "sold" | "sold30d" | "daysInHall" | "daysSinceArrival">) {
+  return h.sold >= 3 && h.sold30d > 0 && donorPolicy(h) === "protected";
+}
+
 // 每个真缺码先补一件。所有目标厅共享本次可用量，优先照顾销量高的店。
 export function computeAllocationRoutes(
   warehouse: readonly StockCell[], halls: readonly AllocationHall[], sourceName = "总仓",
 ): AllocationRoute[] {
   const wh = new Map<string, number>();
-  for (const c of warehouse) if (c.transferable && c.stock !== null) wh.set(specKey(c), c.stock);
+  for (const c of warehouse) if (c.transferable && c.stock !== null) wh.set(specKey(c), Math.max(0, c.stock));
   const donors = halls.flatMap(h => {
     const policy = donorPolicy(h);
     if (policy === "protected") return [];
     const full = policy === "full";
     const available = new Map<string, RouteLine>();
+    let blocked = 0, unknown = false;
     for (const cell of h.cells) {
-      if (!cell.transferable || cell.stock === null || !wh.has(specKey(cell))) continue;
-      const qty = cell.stock - (full ? 0 : 1);
+      if (cell.stock === null) { unknown = true; continue; }
+      if (cell.stock <= 0) continue;
+      if (!cell.transferable || !wh.has(specKey(cell))) { blocked += cell.stock; continue; }
+      const qty = Math.max(0, cell.stock - (full ? 0 : 1));
       if (qty > 0) available.set(specKey(cell), line(cell, qty));
     }
-    return available.size ? [{ h, full, available, lastRoute: -1 }] : [];
+    const canClearAll = full && !unknown && blocked === 0;
+    const remaining = [blocked ? `其余 ${blocked} 件不可调拨` : "", unknown ? "另有规格库存未核准" : ""].filter(Boolean).join("，");
+    return available.size ? [{ h, full, canClearAll, remaining, available, lastRoute: -1 }] : [];
   });
   const routes: AllocationRoute[] = [];
-  for (const target of halls.filter(h => h.sold >= 3).sort((a, b) => b.sold - a.sold)) {
+  for (const target of halls.filter(canReplenish).sort((a, b) => b.sold - a.sold)) {
     const pending = new Set<string>();
     const lines: RouteLine[] = [];
     for (const c of target.cells) {
@@ -129,7 +138,7 @@ export function computeAllocationRoutes(
         const cover = [...pending].filter(k => donor.available.has(k));
         if (donor.h.hallId === target.hallId || !cover.length) continue;
         const sameCity = !!target.city && donor.h.city === target.city;
-        const score = cover.length + (sameCity ? 0.6 : 0) + (donor.full ? 0.15 : 0);
+        const score = cover.length + (sameCity ? 0.6 : 0) + (donor.canClearAll ? 0.15 : 0);
         if (!best || score > best.score) best = { donor, cover, score, sameCity };
       }
       if (!best) break;
@@ -143,19 +152,21 @@ export function computeAllocationRoutes(
       });
       donor.lastRoute = routes.length;
       routes.push({ type: "CROSS", fromHallId: donor.h.hallId, fromName: donor.h.hallName,
-        toHallId: target.hallId, toName: target.hallName, lines: picked, sameCity, isFullClear: donor.full,
-        note: donor.full ? "30天0销，可整款调出" : "只抽重码，原店留齐码" });
+        toHallId: target.hallId, toName: target.hallName, lines: picked, sameCity, isFullClear: donor.canClearAll,
+        note: !donor.full ? "只抽重码，原店留齐码" : donor.canClearAll ? "30天0销，可整款调出"
+          : `仅调出可调拨规格（${donor.remaining}，需另行处理）` });
     }
   }
-  for (const { h, full, available, lastRoute } of donors) {
+  for (const { h, full, canClearAll, remaining, available, lastRoute } of donors) {
     if (!full || !available.size) continue;
     const lines = [...available.values()];
+    const left = lines.reduce((sum, l) => sum + l.quantity, 0);
+    const partial = `退回可调拨 ${left} 件（${remaining}，需另行处理）`;
     if (lastRoute < 0) {
       routes.push({ type: "RETURN", fromHallId: h.hallId, fromName: h.hallName, toHallId: null, toName: sourceName,
-        lines, sameCity: false, isFullClear: true, note: "30天0销，整款退仓腾衣架" });
+        lines, sameCity: false, isFullClear: canClearAll, note: canClearAll ? `30天0销，整款 ${left} 件全撤，腾出衣架` : partial });
     } else {
-      const left = lines.reduce((sum, l) => sum + l.quantity, 0);
-      routes[lastRoute] = { ...routes[lastRoute]!, note: `该店30天0销，其余${left}件建议一并退仓腾衣架` };
+      routes[lastRoute] = { ...routes[lastRoute]!, note: canClearAll ? `该店30天0销，其余${left}件建议一并退仓腾衣架` : partial };
     }
   }
   return routes;
@@ -176,7 +187,7 @@ export function resolveRankings(item: AnalysisItem, periodDays: number): Record<
     shortage: hallSold !== null ? item.isHallBroken || item.isUnstockedHot :
       item.canTransfer && (sold >= 5 || sold14d >= 2) && (whStock === 0 || (hasAnyHotSpec && whHotStock !== null && whHotStock <= 5)),
     overstock: hallSold !== null ? item.isHallOverstock :
-      totalStock >= 10 && (sold <= 3 || (sold > 0 && totalStock / (sold / Math.max(1, periodDays)) > 112)),
+      totalStock !== null && totalStock >= 10 && (sold <= 3 || (sold > 0 && totalStock / (sold / Math.max(1, periodDays)) > 112)),
   };
 }
 
@@ -226,7 +237,8 @@ export function buildAnalysisList(items: readonly AnalysisItem[], q: AnalysisLis
     totalSold += item.hallSold ?? item.sold;
     totalWhStock = add(totalWhStock, item.whStock);
     totalStoreStock = add(totalStoreStock, q.hallId ? item.hallStock : item.storeStock);
-    if (ranks.overstock) totalOverstockQty = add(totalOverstockQty, q.hallId ? item.hallStock : item.totalStock);
+    const stock = q.hallId ? item.hallStock : item.totalStock;
+    if (stock === null || ranks.overstock) totalOverstockQty = add(totalOverstockQty, stock);
     if (canViewProfit && item.totalMargin !== null) margin = (margin ?? 0) + Math.round(item.totalMargin * 100);
     capital = capital === null || item.tiedCapital === null ? null : capital + Math.round(item.tiedCapital * 100);
   }

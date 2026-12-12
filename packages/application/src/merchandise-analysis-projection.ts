@@ -3,7 +3,7 @@ import type {
   ProductBase, RouteSummary, Spec, StockCell, Trend,
 } from "./merchandise-analysis-contracts.ts";
 import {
-  computeAllocationRoutes, daysBetween, donorPolicy, isSpecHotSize, isStoreProvenSize, momentumPct, newArrival,
+  canReplenish, computeAllocationRoutes, daysBetween, donorPolicy, isSpecHotSize, isStoreProvenSize, momentumPct, newArrival,
 } from "./merchandise-analysis-engine.ts";
 
 export interface HallFacts {
@@ -80,12 +80,12 @@ function hallAnalysis(h: Hall, f: HallFacts, matrix: readonly StockCell[], today
     const sold = f.sold.get(c.skuId) ?? 0;
     return { ...c, sold, stock, isMissing: c.transferable && stock === 0 && isStoreProvenSize(c.isHot, sold) };
   });
-  return { ...h, ...sales, cells, sold30d: f.sold30d, stockComplete: cells.length > 0 && cells.every(c => c.stock !== null),
+  const row = { ...h, ...sales, cells, sold30d: f.sold30d, stockComplete: cells.length > 0 && cells.every(c => c.stock !== null),
     stock: sum(f.stock.values()), outletStock: f.outletStock,
     firstArrivalDate: f.first, lastArrivalDate: f.last,
     daysInHall: f.first ? daysBetween(f.first, today) : null,
-    daysSinceArrival: f.last ? daysBetween(f.last, today) : null,
-    isBroken: sales.sold >= 3 && cells.some(c => c.isMissing) };
+    daysSinceArrival: f.last ? daysBetween(f.last, today) : null };
+  return { ...row, isBroken: canReplenish(row) && cells.some(c => c.isMissing) };
 }
 
 function summarize(route?: AllocationRoute): RouteSummary | null {
@@ -105,16 +105,21 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
   const unstocked: HallAnalysis[] = [];
   const canTransfer = matrix.some(c => c.transferable);
   let selected: HallAnalysis | undefined, unstockedHallCount = 0;
+  let storeStock: number | null = 0;
   for (const h of halls) {
     const f = facts.halls.get(h.hallId);
     // 列表未铺计数不必为每个空厅展开全款矩阵。
-    if (!detail && h.hallId !== q.hallId && !f?.sold.size && (!f || sum(f.stock.values()) === 0)) {
-      if (canTransfer && f?.stock.size === matrix.length) unstockedHallCount++;
+    const hasBalance = f && [...f.stock.values()].some(qty => qty !== 0);
+    if (!detail && h.hallId !== q.hallId && !f?.sold.size && !hasBalance) {
+      if (!matrix.length || !f || !matrix.every(c => f.stock.has(c.skuId))) storeStock = null;
+      else if (canTransfer) unstockedHallCount++;
       continue;
     }
     const row = hallAnalysis(h, f ?? emptyHallFacts(), matrix, q.today);
+    if (!row.stockComplete) storeStock = null;
+    else if (storeStock !== null) storeStock += row.stock;
     if (h.hallId === q.hallId) selected = row;
-    if (row.stock > 0 || row.sold !== 0) stocked.push(row);
+    if (hasBalance || row.sold !== 0) stocked.push(row);
     else if (canTransfer && row.stockComplete) {
       unstocked.push(row);
       unstockedHallCount++;
@@ -130,15 +135,14 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
   const holding = stocked.filter(h => h.cells.some(c => c.transferable && (c.stock ?? 0) > 0));
   const protectedOnly = holding.length > 0 && holding.every(newArrival);
   const priced = stocked.filter(h => h.avgPrice !== null).sort((a, b) => b.avgPrice! - a.avgPrice!);
-  const knownWh = sum(facts.wh.values());
-  const whStock = matrix.length > 0 && matrix.every(c => c.stock !== null) ? knownWh : null;
-  const storeStock = sum(stocked.map(h => h.stock));
-  const totalStock = knownWh + storeStock;
+  const whStock = matrix.length > 0 && matrix.every(c => c.stock !== null) ? sum(facts.wh.values()) : null;
+  const totalStock = whStock === null || storeStock === null ? null : whStock + storeStock;
   const hot = matrix.filter(c => c.isHot);
   const whHotStock = hot.some(c => c.stock === null) ? null : sum(hot.map(c => c.stock!));
   const scoped = selected ? facts.halls.get(selected.hallId) ?? emptyHallFacts() : all;
   const totalMargin = q.canViewProfit && scoped.marginCents !== null ? scoped.marginCents / 100 : null;
   const hallStock = selected?.stockComplete ? selected.stock : null;
+  const capitalStock = q.hallId ? hallStock : totalStock;
   const units = selected?.sold ?? global.sold;
   const isUnstockedHot = global.sold >= 15 && !!selected && unstocked.includes(selected);
   const related = selected && routes.find(r => r.fromHallId === selected.hallId || r.toHallId === selected.hallId);
@@ -149,7 +153,7 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
     ...facts.base, ...global, whStock, storeStock, totalStock, whHotStock, canTransfer,
     hasAnyHotSpec: hot.length > 0, needReorder: global.momentumPct >= 0 && (global.lySold === null || global.lySold >= 30),
     totalMargin, unitMargin: units > 0 && totalMargin !== null ? totalMargin / units : null,
-    tiedCapital: facts.base.cost === null || (selected && hallStock === null) ? null : Math.round(facts.base.cost * 100) * (hallStock ?? totalStock) / 100,
+    tiedCapital: facts.base.cost === null || capitalStock === null ? null : Math.round(facts.base.cost * 100) * capitalStock / 100,
     brokenHallCount: broken.length,
     needCrossHallCount: broken.filter(h => h.cells.filter(c => c.isMissing && facts.wh.has(c.skuId)).length > (whCovered.get(h.hallId) ?? 0)).length,
     sellingHallCount: stocked.filter(h => h.sold > 0).length,
@@ -157,7 +161,7 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
     highestPriceHall: priceHall(priced[0]), lowestPriceHall: priceHall(priced.at(-1)),
     preferredCross: summarize(cross[0]), overstockRoute: summarize(overstockRoute),
     overstockAction: worst ? "transfer" : overstockRoute ? "return" : protectedOnly ? "protected" : "observe",
-    isHallOverstock: !!selected && (selected.daysInHall ?? 0) >= 21 && donorPolicy(selected) !== "protected" && selected.stock >= 3,
+    isHallOverstock: !!selected && hallStock !== null && hallStock >= 3 && (selected.daysInHall ?? 0) >= 21 && donorPolicy(selected) !== "protected",
     hallSold: selected?.sold ?? null, hallStock, hallDays: selected?.daysInHall ?? null,
     hallAvgPrice: selected?.avgPrice ?? null, hallSold14d: selected?.sold14d ?? null,
     hallPrev14d: selected?.prev14d ?? null, hallMomentumPct: selected?.momentumPct ?? null, hallLySold: selected?.lySold ?? null,
