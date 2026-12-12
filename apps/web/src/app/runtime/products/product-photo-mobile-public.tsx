@@ -7,6 +7,7 @@ import {
   type ColorPhotoSlot,
   type ProductColorPhotosDto,
 } from '../../../products/color-photo-client.ts';
+import { decodeBarcodeFromRgba } from '../../../products/barcode-decoder.ts';
 
 type FixedSlot = 'FRONT' | 'BACK' | 'HANG_TAG';
 const FIXED_SLOTS: readonly { readonly slot: FixedSlot; readonly title: string; readonly key: 'front' | 'back' | 'hangTag' }[] = [
@@ -140,20 +141,72 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
 
   useEffect(() => () => stopScanner(), [stopScanner]);
 
+  const handleDecodedBarcode = useCallback(async (raw: string) => {
+    const code = raw.trim();
+    if (!code) return;
+    stopScanner();
+    skipDebounceQueryRef.current = code;
+    setQuery(code);
+    const data = await loadQueue(tabRef.current, code);
+    const hit = data?.items.find(i => i.exactBarcodeMatch) ?? null;
+    if (hit) {
+      showToast(`扫中：${hit.productCode} ${hit.colorName}`);
+      void openItem(hit.productId, hit.colorId);
+    } else {
+      showToast(`已识别条码 ${code}，未匹配到启用款色`);
+    }
+  }, [stopScanner, loadQueue, showToast, openItem]);
+
+  const decodeBarcodeFromPhotoFile = async (file: File | undefined) => {
+    if (!file) return;
+    showToast('正在识别吊牌条码…');
+    try {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('canvas unavailable');
+      let w = 0, h = 0;
+      if (typeof createImageBitmap === 'function') {
+        const bm = await createImageBitmap(file);
+        try {
+          const scale = Math.min(1, 1400 / Math.max(bm.width, bm.height));
+          w = Math.max(1, Math.round(bm.width * scale));
+          h = Math.max(1, Math.round(bm.height * scale));
+          canvas.width = w; canvas.height = h;
+          ctx.drawImage(bm, 0, 0, w, h);
+        } finally { bm.close(); }
+      } else {
+        const url = URL.createObjectURL(file);
+        try {
+          const img = await new Promise<HTMLImageElement>((res, rej) => { const el = new Image(); el.onload = () => res(el); el.onerror = rej; el.src = url; });
+          const scale = Math.min(1, 1400 / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
+          w = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
+          h = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+          canvas.width = w; canvas.height = h;
+          ctx.drawImage(img, 0, 0, w, h);
+        } finally { URL.revokeObjectURL(url); }
+      }
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const hit = decodeBarcodeFromRgba(imgData.data, w, h, true);
+      if (hit) {
+        await handleDecodedBarcode(hit);
+      } else {
+        showToast('未能识别出条码，请凑近拍清楚吊牌条码或直接输货号');
+      }
+    } catch {
+      showToast('条码图片读取失败，请重试或直接输货号');
+    }
+  };
+
   const startScanner = async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
-      showToast('当前浏览器不支持实时扫码，请直接输入货号');
+      showToast('当前环境无法开实时相机，可直接输入货号');
       return;
     }
     const BD = (window as unknown as { BarcodeDetector?: new (opts?: { formats?: string[] }) => { detect(src: HTMLVideoElement): Promise<{ rawValue?: string }[]> } }).BarcodeDetector;
-    if (!BD) {
-      showToast('当前微信内核暂不支持网页条码识别，请直接输入货号后3~4位');
-      return;
-    }
     const myScanSeq = ++scanSeqRef.current;
     setScanning(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
       if (scanSeqRef.current !== myScanSeq) {
         stream.getTracks().forEach(t => t.stop());
         return;
@@ -168,27 +221,37 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
         if (streamRef.current === stream) streamRef.current = null;
         return;
       }
-      const detector = new BD({ formats: ['code_128', 'ean_13', 'ean_8', 'code_39', 'qr_code'] });
+      const nativeDetector = BD ? new BD({ formats: ['code_128', 'ean_13', 'ean_8', 'code_39', 'qr_code'] }) : null;
+      const scanCanvas = document.createElement('canvas');
+      const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
+      let busyFrame = false;
       scanTimer.current = window.setInterval(async () => {
-        if (scanSeqRef.current !== myScanSeq || !videoRef.current || videoRef.current.readyState < 2) return;
+        if (busyFrame || scanSeqRef.current !== myScanSeq || !videoRef.current || videoRef.current.readyState < 2) return;
+        busyFrame = true;
         try {
-          const hits = await detector.detect(videoRef.current);
-          if (scanSeqRef.current !== myScanSeq) return;
-          const raw = hits[0]?.rawValue?.trim();
-          if (!raw) return;
-          stopScanner();
-          skipDebounceQueryRef.current = raw;
-          setQuery(raw);
-          const data = await loadQueue(tab, raw);
-          const hit = data?.items.find(i => i.exactBarcodeMatch) ?? null;
-          if (hit) {
-            showToast(`扫中：${hit.productCode} ${hit.colorName}`);
-            void openItem(hit.productId, hit.colorId);
-          } else {
-            showToast(`已填入条码 ${raw}`);
+          let raw: string | null = null;
+          if (nativeDetector) {
+            try {
+              const hits = await nativeDetector.detect(videoRef.current);
+              raw = hits[0]?.rawValue?.trim() || null;
+            } catch { /* fallback to built-in decoder */ }
           }
-        } catch { /* ignore frame error */ }
-      }, 320);
+          if (!raw && scanCtx && videoRef.current.videoWidth > 0 && videoRef.current.videoHeight > 0) {
+            const vw = videoRef.current.videoWidth, vh = videoRef.current.videoHeight;
+            const sx = Math.floor(vw * 0.08), sw = Math.floor(vw * 0.84);
+            const sy = Math.floor(vh * 0.28), sh = Math.floor(vh * 0.44);
+            const cw = Math.min(960, sw), ch = Math.max(1, Math.round((sh * cw) / sw));
+            scanCanvas.width = cw; scanCanvas.height = ch;
+            scanCtx.drawImage(videoRef.current, sx, sy, sw, sh, 0, 0, cw, ch);
+            const frame = scanCtx.getImageData(0, 0, cw, ch);
+            raw = decodeBarcodeFromRgba(frame.data, cw, ch, false);
+          }
+          if (scanSeqRef.current !== myScanSeq || !raw) return;
+          await handleDecodedBarcode(raw);
+        } catch { /* ignore frame error */ } finally {
+          busyFrame = false;
+        }
+      }, 240);
     } catch {
       stopScanner();
       showToast('未能打开摄像头，请检查微信相机权限或直接输货号');
@@ -631,7 +694,13 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
             <video ref={videoRef} playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             <div style={{ position: 'absolute', left: '50%', top: '45%', transform: 'translate(-50%,-50%)', width: '76%', height: 140, border: '2px solid #00b42a', borderRadius: 12, boxShadow: '0 0 0 9999px rgba(0,0,0,0.45)' }} />
           </div>
-          <div style={{ padding: 16, textAlign: 'center', color: '#c9cdd4', fontSize: 12 }}>将吊牌条码对准框内自动识别</div>
+          <div style={{ padding: '14px 16px 24px', textAlign: 'center', color: '#c9cdd4', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div>将吊牌条码横放在绿框内自动识别</div>
+            <label style={{ display: 'block', padding: '10px 14px', borderRadius: 10, background: 'rgba(255,255,255,0.16)', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+              📷 对不上焦？用原相机拍吊牌识别
+              <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void decodeBarcodeFromPhotoFile(e.target.files?.[0]); e.target.value = ''; }} />
+            </label>
+          </div>
         </div>
       )}
 
