@@ -29,7 +29,7 @@ function createFakeStore(token: string, productId: string, colorId: string) {
       const hasBack = list.some(x => x.slot === "BACK");
       const hasHangTag = list.some(x => x.slot === "HANG_TAG");
       const detailCount = list.filter(x => x.slot === "DETAIL").length;
-      const isComplete = hasFront && hasBack && hasHangTag;
+      const isComplete = hasFront && hasBack && hasHangTag && detailCount >= 3;
       const item = {
         productId,
         productCode: "26081",
@@ -60,7 +60,7 @@ function createFakeStore(token: string, productId: string, colorId: string) {
         productId,
         productCode: "26081",
         productName: "测试大衣",
-        colors: [{ colorId, colorName: "藏青色", front, back, hangTag, details, isComplete: Boolean(front && back && hangTag) }],
+        colors: [{ colorId, colorName: "藏青色", front, back, hangTag, details, isComplete: Boolean(front && back && hangTag && details.length >= 3) }],
       };
     },
     async assertProductColorExists(pid: string, cid: string) {
@@ -142,7 +142,7 @@ test("product color photos: upload, overwrite, 5-detail cap, auto-complete queue
   assert.equal(q1.json().pendingCount, 1);
   assert.equal(q1.json().items.length, 1);
 
-  // 4. Mobile uploads FRONT, BACK, HANG_TAG -> moves out of pending into done
+  // 4. Mobile uploads FRONT, BACK, HANG_TAG -> still pending until >= 3 details
   for (const slot of ["FRONT", "BACK", "HANG_TAG"]) {
     const up = await app.inject({
       method: "POST",
@@ -152,9 +152,9 @@ test("product color photos: upload, overwrite, 5-detail cap, auto-complete queue
     });
     assert.equal(up.statusCode, 200, up.body);
   }
-  const qPendingAfter = await app.inject({ method: "GET", url: `/mobile-photos/public/${token}/queue?tab=pending` });
-  assert.equal(qPendingAfter.json().items.length, 0);
-  assert.equal(qPendingAfter.json().doneCount, 1);
+  const qStillPending = await app.inject({ method: "GET", url: `/mobile-photos/public/${token}/queue?tab=pending` });
+  assert.equal(qStillPending.json().items.length, 1);
+  assert.equal(qStillPending.json().doneCount, 0);
 
   // 5. Overwrite FRONT replaces old photo id and serves thumbnail/original
   const up2 = await app.inject({
@@ -188,6 +188,9 @@ test("product color photos: upload, overwrite, 5-detail cap, auto-complete queue
     payload: png,
   });
   assert.equal(d6.statusCode, 409);
+  const qDoneAfter = await app.inject({ method: "GET", url: `/mobile-photos/public/${token}/queue?tab=pending` });
+  assert.equal(qDoneAfter.json().items.length, 0);
+  assert.equal(qDoneAfter.json().doneCount, 1);
 
   // 7. Delete detail photo works
   const del = await app.inject({ method: "DELETE", url: `/products/${productId}/color-photos/${lastDetailId}` });

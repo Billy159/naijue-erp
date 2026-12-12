@@ -62,7 +62,7 @@ export function ColorPhotosPanel(p: { readonly productId: string | null; readonl
                   <th style={{ padding: '8px 10px', fontWeight: 500, width: 96 }}>正面图 (1)</th>
                   <th style={{ padding: '8px 10px', fontWeight: 500, width: 96 }}>背面图 (1)</th>
                   <th style={{ padding: '8px 10px', fontWeight: 500, width: 96 }}>吊牌图 (1)</th>
-                  <th style={{ padding: '8px 10px', fontWeight: 500 }}>细节图 / 详情图 (最多 5 张)</th>
+                  <th style={{ padding: '8px 10px', fontWeight: 500 }}>细节图 / 详情图 (至少 3 张，最多 5 张 · 可拍领口、袖口、拉链)</th>
                 </tr>
               </thead>
               <tbody>
