@@ -42,12 +42,12 @@ const halls = [{ hallId: HALL_ID, hallName: "舟山银泰ST", city: "舟山" }];
 // 模拟返回未脱敏的端口，单独验证 HTTP 层不会向仓库泄漏毛利。
 function projected(query: AnalysisQuery) {
   const hall = emptyHallFacts();
-  hall.sold.set(SKU_ID, 2);
-  hall.marginCents = 6000;
+  hall.sold.set(SKU_ID, 2n);
+  hall.marginCents = 6000n;
   return projectProduct({
     base: { productId: SKU_ID, productName: "羽绒服", productCode: "MA01", catGroup: "warm", categoryName: "羽绒服",
       isDualFit: false, seasons: [], sizeGroupId: "size", cost: 10, retailPrice: 99 },
-    specs: new Map(), wh: new Map(), halls: new Map([[HALL_ID, hall]]),
+    soldByColorFit: new Map(), specs: new Map(), wh: new Map(), halls: new Map([[HALL_ID, hall]]),
   }, halls, { ...query, canViewProfit: true }, "总仓");
 }
 

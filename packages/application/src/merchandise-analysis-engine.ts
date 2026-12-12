@@ -61,8 +61,21 @@ export function momentumPct(sold14d: number, prev14d: number): number {
   return prev14d > 0 ? Math.round((sold14d - prev14d) / prev14d * 100) : sold14d > 0 ? 100 : 0;
 }
 
-export function isSpecHotSize(soldQty: number, specTotalSold: number): boolean {
-  return soldQty >= 2 && (soldQty >= 4 || (specTotalSold > 0 && soldQty / specTotalSold >= 0.08));
+const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
+export function safeSales(value: bigint): number {
+  if (value < -maxSafe || value > maxSafe)
+    throw new DispatchReferenceError("UNSAFE_SALES_QUANTITY", "销量超出安全整数范围", 422);
+  return Number(value);
+}
+export function moneyCents(value: unknown): bigint | null {
+  const parts = /^(-?\d+)(?:\.(\d{1,2}))?$/.exec(String(value));
+  return parts ? BigInt(parts[1]! + (parts[2] ?? "").padEnd(2, "0")) : null;
+}
+export function amount(cents: bigint | null): number | null {
+  return cents !== null && cents >= -maxSafe && cents <= maxSafe ? Number(cents) / 100 : null;
+}
+export function isSpecHotSize(soldQty: number, specTotalSold: number | bigint): boolean {
+  return soldQty >= 2 && (soldQty >= 4 || (specTotalSold > 0 && BigInt(soldQty) * 100n >= 8n * BigInt(specTotalSold)));
 }
 export function isStoreProvenSize(isGlobalHot: boolean, storeSoldQtyAtSize: number): boolean {
   return isGlobalHot || storeSoldQtyAtSize >= 2;
@@ -118,14 +131,14 @@ export function computeAllocationRoutes(
     let blocked = 0n, unknown = false, negativeResidual = false;
     for (const cell of h.cells) {
       if (cell.stock === null || !Number.isSafeInteger(cell.stock)) { unknown = true; continue; }
-      if (!cell.transferable && cell.stock < 0) negativeResidual = true;
+      if (cell.stock < 0) negativeResidual = true;
       if (cell.stock <= 0) continue;
       if (!cell.transferable || !wh.has(specKey(cell))) { blocked += BigInt(cell.stock); continue; }
       const qty = Math.max(0, cell.stock - (full ? 0 : 1));
       if (qty > 0) available.set(specKey(cell), line(cell, qty));
     }
     const remaining = [blocked ? `其余 ${blocked} 件不可调拨` : "", unknown ? "另有规格库存未核准" : "",
-      negativeResidual ? "不可调拨规格有负余额" : ""].filter(Boolean).join("，");
+      negativeResidual ? "有规格存在负余额" : ""].filter(Boolean).join("，");
     const canClearAll = full && !remaining;
     return available.size ? [{ h, full, canClearAll, remaining, available, lastRoute: -1 }] : [];
   });
@@ -224,8 +237,15 @@ function compareItems(a: AnalysisItem, b: AnalysisItem, q: AnalysisListFilter): 
   }
 }
 
+export interface AnalysisListEntry {
+  readonly item: AnalysisItem;
+  readonly capitalCents: bigint | null;
+  readonly marginCents: bigint | null;
+}
 // 输入已按季节或模糊关键词查出。统计先于分页，品类数量只取当前榜单。
-export function buildAnalysisList(items: readonly AnalysisItem[], q: AnalysisListFilter, halls: readonly Hall[]): AnalysisList {
+export function buildAnalysisList(
+  items: readonly (AnalysisItem | AnalysisListEntry)[], q: AnalysisListFilter, halls: readonly Hall[],
+): AnalysisList {
   const { page, pageSize, canViewProfit } = q;
   if (!canViewProfit && q.role === "profit") throw new DispatchReferenceError("FORBIDDEN", "无权查看利润款", 403);
   const isSearching = !!q.keyword;
@@ -233,10 +253,13 @@ export function buildAnalysisList(items: readonly AnalysisItem[], q: AnalysisLis
   const catGroupCounts = { all: 0, warm: 0, jacket: 0, suit: 0, knit: 0, inner: 0, pants: 0, other: 0 };
   const selected: AnalysisItem[] = [];
   let totalWhStock: number | null = 0;
-  let totalSold = 0, totalStoreStock: number | null = 0, totalOverstockQty: number | null = 0;
-  let margin: number | null = null;
-  let capital: number | null = 0;
-  for (const item of items) {
+  let totalSold = 0n, totalStoreStock: number | null = 0, totalOverstockQty: number | null = 0;
+  let margin: bigint | null = null;
+  let capital: bigint | null = 0n;
+  for (const row of items) {
+    const { item, marginCents, capitalCents } = "item" in row ? row : {
+      item: row, marginCents: moneyCents(row.totalMargin), capitalCents: moneyCents(row.tiedCapital),
+    };
     if (!isSearching && item.catGroup === "other") continue;
     const ranks = resolveRankings(item, q.periodDays);
     if (ranks.best) roleCounts.best++;
@@ -248,17 +271,17 @@ export function buildAnalysisList(items: readonly AnalysisItem[], q: AnalysisLis
     catGroupCounts[item.catGroup]++;
     if (!isSearching && q.catGroup !== "all" && q.catGroup !== item.catGroup) continue;
     selected.push(item);
-    totalSold += item.hallSold ?? item.sold;
+    totalSold += BigInt(item.hallSold ?? item.sold);
     totalWhStock = addStock(totalWhStock, item.whStock);
     totalStoreStock = addStock(totalStoreStock, q.hallId ? item.hallStock : item.storeStock);
     const stock = q.hallId ? item.hallStock : item.totalStock;
     if (stock === null || ranks.overstock) totalOverstockQty = addStock(totalOverstockQty, stock);
-    if (canViewProfit && item.totalMargin !== null) margin = (margin ?? 0) + Math.round(item.totalMargin * 100);
-    capital = capital === null || item.tiedCapital === null ? null : capital + Math.round(item.tiedCapital * 100);
+    if (canViewProfit && marginCents !== null && item.totalMargin !== null) margin = (margin ?? 0n) + marginCents;
+    capital = capital === null || capitalCents === null || item.tiedCapital === null ? null : capital + capitalCents;
   }
   selected.sort((a, b) => compareItems(a, b, q) || a.productCode.localeCompare(b.productCode) || a.productId.localeCompare(b.productId));
   return { ...analysisContext(q, halls), isSearching, roleCounts, catGroupCounts, total: selected.length, page, pageSize,
-    summary: { totalSold, totalWhStock, totalStoreStock, totalOverstockQty,
-      totalMargin: margin === null ? null : margin / 100, totalTiedCapital: capital === null ? null : capital / 100 },
+    summary: { totalSold: safeSales(totalSold), totalWhStock, totalStoreStock, totalOverstockQty,
+      totalMargin: amount(margin), totalTiedCapital: amount(capital) },
     items: selected.slice((page - 1) * pageSize, page * pageSize) };
 }

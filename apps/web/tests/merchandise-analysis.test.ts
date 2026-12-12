@@ -21,7 +21,7 @@ function response(url: URL, canViewProfit: boolean) {
   const f = { ...params, ...resolveAnalysisDates(params.period as AnalysisListFilter['period'], '2026-12-12T00:00:00Z', params.startDate, params.endDate), canViewProfit,
     hallId: params.hallId ?? null, page: Number(params.page), pageSize: Number(params.pageSize) } as AnalysisListFilter;
   const protectedOnly = f.role === 'overstock' && !f.hallId;
-  const hot: HallFacts = { ...emptyHallFacts(), sold30d: 8, sold: new Map([['A', 8]]), stock: new Map([['A', 0], ['B', 1]]), marginCents: 26000 };
+  const hot: HallFacts = { ...emptyHallFacts(), sold30d: 8, sold: new Map([['A', 8n]]), stock: new Map([['A', 0], ['B', 1]]), marginCents: 26000n };
   const slow: HallFacts = { ...emptyHallFacts(), first: '2026-09-01', last: protectedOnly ? '2026-12-11' : '2026-10-01', stock: new Map([['A', 15]]) };
   const zero = () => ({ ...emptyHallFacts(), stock: new Map([['A', 0], ['B', 0]]) });
   const wh = new Map([['A', 0]]);
@@ -43,6 +43,7 @@ function response(url: URL, canViewProfit: boolean) {
   const data = projectProduct({
     base: { productId: 'p', productName: '不可展示品名', productCode: 'XY33001', catGroup: 'warm', categoryName: '大衣',
       sizeGroupId: 'g', cost: 30, retailPrice: 299, isDualFit: true, seasons },
+    soldByColorFit: new Map([['蓝/A', protectedOnly ? 0n : 8n]]),
     halls: new Map([['金华银泰', protectedOnly ? zero() : hot], ['义乌银泰', slow],
       ['永康', zero()]]), specs: new Map(variants.map(s => [s.skuId, s])), wh,
   }, halls, f, meta.sourceWarehouseName);

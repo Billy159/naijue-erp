@@ -3,73 +3,73 @@ import type {
   ProductBase, RouteSummary, Spec, StockCell, Trend,
 } from "./merchandise-analysis-contracts.ts";
 import {
-  addStock, canReplenish, computeAllocationRoutes, daysBetween, donorPolicy, isSpecHotSize, isStoreProvenSize,
-  momentumPct, newArrival, routeQuantity, sumStock,
+  addStock, amount, canReplenish, computeAllocationRoutes, daysBetween, donorPolicy, isSpecHotSize, isStoreProvenSize,
+  momentumPct, moneyCents, newArrival, routeQuantity, safeSales, sumStock,
 } from "./merchandise-analysis-engine.ts";
 
 export interface HallFacts {
   readonly stock: Map<string, number>;
-  readonly sold: Map<string, number>;
+  readonly sold: Map<string, bigint>;
   outletStock: number | null;
-  outletSold: number;
-  retailSold: number;
-  retailCents: number;
-  marginCents: number | null;
+  outletSold: bigint;
+  retailSold: bigint;
+  retailCents: bigint;
+  marginCents: bigint | null;
   sold30d: number;
-  sold14d: number;
-  prev14d: number;
-  lySold: number | null;
+  sold14d: bigint;
+  prev14d: bigint;
+  lySold: bigint | null;
   first: string | null;
   last: string | null;
 }
 export interface ProductFacts {
   readonly base: ProductBase;
-  readonly fallbackCost?: number | null;
+  readonly costCents?: bigint | null;
+  readonly fallbackCostCents?: bigint | null;
+  readonly soldByColorFit: Map<string, bigint>;
   readonly specs: Map<string, AnalysisSpec>;
   readonly wh: Map<string, number>;
   readonly halls: Map<string, HallFacts>;
 }
 
 export function emptyHallFacts(): HallFacts {
-  return { stock: new Map(), sold: new Map(), outletStock: 0, outletSold: 0,
-    retailSold: 0, retailCents: 0, marginCents: 0, sold30d: 0, sold14d: 0, prev14d: 0, lySold: null, first: null, last: null };
+  return { stock: new Map(), sold: new Map(), outletStock: 0, outletSold: 0n,
+    retailSold: 0n, retailCents: 0n, marginCents: 0n, sold30d: 0, sold14d: 0n, prev14d: 0n, lySold: null, first: null, last: null };
 }
-function sum(values: Iterable<number>) {
-  let total = 0;
+function sum(values: Iterable<bigint>) {
+  let total = 0n;
   for (const n of values) total += n;
   return total;
 }
 function trend(f: HallFacts): Trend {
-  const sold = sum(f.sold.values());
-  return { sold, sold14d: f.sold14d, prev14d: f.prev14d, lySold: f.lySold,
-    momentumPct: momentumPct(f.sold14d, f.prev14d), outletSold: f.outletSold, bulkSold: sold - f.retailSold,
-    avgPrice: f.retailSold > 0 ? f.retailCents / 100 / f.retailSold : null };
+  const sold = sum(f.sold.values()), retail = safeSales(f.retailSold);
+  const revenue = amount(f.retailCents);
+  const sold14d = safeSales(f.sold14d), prev14d = safeSales(f.prev14d);
+  return { sold: safeSales(sold), sold14d, prev14d, lySold: f.lySold === null ? null : safeSales(f.lySold),
+    momentumPct: momentumPct(sold14d, prev14d), outletSold: safeSales(f.outletSold), bulkSold: safeSales(sold - f.retailSold),
+    avgPrice: retail > 0 && revenue !== null ? revenue / retail : null };
 }
 function aggregate(halls: Iterable<HallFacts>) {
   const total = emptyHallFacts();
   for (const h of halls) {
-    for (const [id, qty] of h.sold) total.sold.set(id, (total.sold.get(id) ?? 0) + qty);
+    for (const [id, qty] of h.sold) total.sold.set(id, (total.sold.get(id) ?? 0n) + qty);
     total.retailSold += h.retailSold;
     total.retailCents += h.retailCents;
     total.outletSold += h.outletSold;
     total.sold14d += h.sold14d;
     total.prev14d += h.prev14d;
-    if (h.lySold !== null) total.lySold = (total.lySold ?? 0) + h.lySold;
+    if (h.lySold !== null) total.lySold = (total.lySold ?? 0n) + h.lySold;
     total.marginCents = h.marginCents === null || total.marginCents === null ? null : total.marginCents + h.marginCents;
   }
   return total;
 }
 
+export const colorFitKey = (s: Spec) => s.colorId + "/" + s.fitId;
 function buildMatrix(facts: ProductFacts, all: HallFacts): StockCell[] {
-  const totals = new Map<string, number>();
-  const key = (s: Spec) => s.colorId + "/" + s.fitId;
-  for (const s of facts.specs.values()) {
-    totals.set(key(s), (totals.get(key(s)) ?? 0) + (all.sold.get(s.skuId) ?? 0));
-  }
   return [...facts.specs.values()].map(s => {
-    const sold = all.sold.get(s.skuId) ?? 0;
+    const sold = safeSales(all.sold.get(s.skuId) ?? 0n);
     const stock = facts.wh.get(s.skuId) ?? null;
-    const isHot = s.transferable && isSpecHotSize(sold, totals.get(key(s)) ?? 0);
+    const isHot = s.transferable && isSpecHotSize(sold, facts.soldByColorFit.get(colorFitKey(s)) ?? 0n);
     return { ...s, sold, stock, isHot, isMissing: stock === 0 && isHot };
   });
 }
@@ -78,7 +78,7 @@ function hallAnalysis(h: Hall, f: HallFacts, matrix: readonly StockCell[], today
   const sales = trend(f);
   const cells = matrix.map(c => {
     const stock = f.stock.get(c.skuId) ?? null;
-    const sold = f.sold.get(c.skuId) ?? 0;
+    const sold = safeSales(f.sold.get(c.skuId) ?? 0n);
     return { ...c, sold, stock, isMissing: c.transferable && stock === 0 && isStoreProvenSize(c.isHot, sold) };
   });
   const stock = cells.length ? sumStock(cells.map(c => c.stock)) : null;
@@ -142,9 +142,12 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
   const whPositiveStock = whStock === null ? null : sumStock(matrix.map(positive));
   const whHotStock = sumStock(hot.map(positive));
   const scoped = selected ? facts.halls.get(selected.hallId) ?? emptyHallFacts() : all;
-  const totalMargin = q.canViewProfit && scoped.marginCents !== null ? scoped.marginCents / 100 : null;
+  const marginCents = q.canViewProfit ? scoped.marginCents : null;
+  const totalMargin = amount(marginCents);
   const hallStock = selected?.stockComplete ? selected.stock : null;
   const capitalStock = q.hallId ? hallStock : totalStock;
+  const costCents = facts.costCents === undefined ? moneyCents(facts.base.cost) : facts.costCents;
+  const capitalCents = capitalStock === null || costCents === null ? null : BigInt(capitalStock) * costCents;
   const units = selected?.sold ?? global.sold;
   const isUnstockedHot = global.sold >= 15 && !!selected && unstocked.includes(selected);
   const related = selected && routes.find(r => r.fromHallId === selected.hallId || r.toHallId === selected.hallId);
@@ -155,7 +158,7 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
     ...facts.base, ...global, whStock, whPositiveStock, storeStock, totalStock, whHotStock, canTransfer,
     hasAnyHotSpec: hot.length > 0, needReorder: global.momentumPct >= 0 && (global.lySold === null || global.lySold >= 30),
     totalMargin, unitMargin: units > 0 && totalMargin !== null ? totalMargin / units : null,
-    tiedCapital: facts.base.cost === null || capitalStock === null ? null : Math.round(facts.base.cost * 100) * capitalStock / 100,
+    tiedCapital: amount(capitalCents),
     brokenHallCount: broken.length,
     needCrossHallCount: broken.filter(h => h.cells.filter(c => c.isMissing && facts.wh.has(c.skuId)).length > (whCovered.get(h.hallId) ?? 0)).length,
     sellingHallCount: stocked.filter(h => h.sold > 0).length,
@@ -170,5 +173,6 @@ export function projectProduct(facts: ProductFacts, halls: readonly Hall[], q: A
     hallBulkSold: selected?.bulkSold ?? null, hallOutletSold: selected?.outletSold ?? null, hallOutletStock: selected?.outletStock ?? null,
     isHallBroken: selected?.isBroken ?? false, isUnstockedHot, suggestion,
   };
-  return { item, routes, matrix, stocked, unstocked };
+  // 列表汇总沿用原始分值，避免元数值转回分时产生舍入误差。对外只返回 item。
+  return { item, routes, matrix, stocked, unstocked, listEntry: { item, capitalCents, marginCents } };
 }

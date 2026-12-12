@@ -3,10 +3,10 @@ import {
   categoryGroups, type AnalysisListFilter, type AnalysisMeta, type AnalysisProduct, type AnalysisQuery, type Option,
 } from "../../../packages/application/src/merchandise-analysis-contracts.ts";
 import {
-  addStock, analysisContext, assessCapacity, buildAnalysisList, resolveCategoryGroup, resolveHallCity,
+  addStock, analysisContext, assessCapacity, buildAnalysisList, moneyCents, resolveCategoryGroup, resolveHallCity, safeSales,
 } from "../../../packages/application/src/merchandise-analysis-engine.ts";
 import {
-  emptyHallFacts, projectProduct, type ProductFacts,
+  colorFitKey, emptyHallFacts, projectProduct, type ProductFacts,
 } from "../../../packages/application/src/merchandise-analysis-projection.ts";
 import { salesNetLinesCte } from "./dispatch-sales-net.ts";
 import type { PgQuery } from "./pg-transactions.ts";
@@ -20,6 +20,12 @@ function stockQuantity(value: unknown): number | null {
   if (typeof value !== "bigint" && (typeof value !== "string" || !/^-?\d+$/.test(value))) return null;
   const qty = BigInt(value);
   return qty >= -maxStock && qty <= maxStock ? Number(qty) : null;
+}
+function saleInteger(value: unknown): bigint {
+  if (value == null) return 0n;
+  if (typeof value === "number" && Number.isSafeInteger(value)) return BigInt(value);
+  if (typeof value === "string" && /^-?\d+(?:\.0+)?$/.test(value)) return BigInt(value.split(".")[0]!);
+  throw new DispatchReferenceError("INVALID_SALES_VALUE", "销售数据无法精确读取", 422);
 }
 const group = (r: Row) => resolveCategoryGroup(String(r.category_name), String(r.parent_name ?? ""));
 
@@ -67,7 +73,8 @@ async function catalog(q: PgQuery, meta: AnalysisMeta, productId: string | null,
     result.set(id, { base: { productId: id, productCode: String(r.product_code), productName: String(r.name),
       categoryName: String(r.category_name), catGroup, sizeGroupId: String(r.size_group_id), isDualFit: Boolean(r.dual),
       seasons: meta.seasons.filter(s => ids.has(s.id)), cost: nullable(r.cost), retailPrice: nullable(r.retail_price) },
-      fallbackCost: nullable(r.fallback_cost), wh: new Map(), halls: new Map(), specs: new Map() });
+      costCents: moneyCents(r.cost), fallbackCostCents: moneyCents(r.fallback_cost),
+      wh: new Map(), halls: new Map(), specs: new Map(), soldByColorFit: new Map() });
   }
   return result;
 }
@@ -93,13 +100,13 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
   ),
   sales AS (
     SELECT hall_id, sku_id,
-           SUM(quantity) FILTER (WHERE NOT outlet) AS sold,
-           SUM(quantity) FILTER (WHERE outlet) AS outlet_sold,
-           SUM(quantity) FILTER (WHERE NOT outlet AND retail) AS retail_sold,
-           SUM(net_line_amt * 100) FILTER (WHERE NOT outlet AND retail) AS retail_cents,
-           CASE WHEN $5 THEN SUM((net_line_amt - COALESCE(snapshot_cost,0)) * 100) FILTER (WHERE NOT outlet) END AS before_fallback,
+           (SUM(quantity) FILTER (WHERE NOT outlet))::text AS sold,
+           (SUM(quantity) FILTER (WHERE outlet))::text AS outlet_sold,
+           (SUM(quantity) FILTER (WHERE NOT outlet AND retail))::text AS retail_sold,
+           (SUM(net_line_amt * 100) FILTER (WHERE NOT outlet AND retail))::text AS retail_cents,
+           (CASE WHEN $5 THEN SUM((net_line_amt - COALESCE(snapshot_cost,0)) * 100) FILTER (WHERE NOT outlet) END)::text AS before_fallback,
            BOOL_OR(needs_fallback) FILTER (WHERE NOT outlet) AS needs_fallback,
-           CASE WHEN $5 THEN SUM(fallback_qty) FILTER (WHERE NOT outlet) END AS fallback_qty
+           (CASE WHEN $5 THEN SUM(fallback_qty) FILTER (WHERE NOT outlet) END)::text AS fallback_qty
     FROM classified GROUP BY hall_id, sku_id
   ),
   warehouses AS (
@@ -160,8 +167,8 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
   for (const r of rows.rows) {
     const p = products.get(String(r.product_id))!;
     const id = String(r.sku_id);
+    const s = spec(r);
     if (r.enabled || r.in_stock_scope) {
-      const s = spec(r);
       p.specs.set(id, s);
       labels?.colors.set(s.colorId, String(r.color_name));
       labels?.fits.set(s.fitId, String(r.fit_name));
@@ -179,13 +186,19 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
     }
     for (const sale of (r.hall_sales as Row[] | null) ?? []) {
       const h = hallFacts(p, String(sale.hall_id));
-      if (sale.sold != null) h.sold.set(id, Number(sale.sold));
-      h.outletSold += Number(sale.outlet_sold ?? 0);
-      h.retailSold += Number(sale.retail_sold ?? 0);
-      h.retailCents += Number(sale.retail_cents ?? 0);
-      const fallback = Number(sale.fallback_qty ?? 0);
-      if (!query.canViewProfit || (sale.needs_fallback && p.fallbackCost == null)) h.marginCents = null;
-      else if (h.marginCents !== null) h.marginCents += Number(sale.before_fallback ?? 0) - fallback * Math.round((p.fallbackCost ?? 0) * 100);
+      if (sale.sold != null) {
+        const sold = saleInteger(sale.sold);
+        h.sold.set(id, sold);
+        // 同色同版的历史销量包含已停用且无余额的规格，与库存矩阵独立。
+        const key = colorFitKey(s);
+        p.soldByColorFit.set(key, (p.soldByColorFit.get(key) ?? 0n) + sold);
+      }
+      h.outletSold += saleInteger(sale.outlet_sold);
+      h.retailSold += saleInteger(sale.retail_sold);
+      h.retailCents += saleInteger(sale.retail_cents);
+      const fallback = saleInteger(sale.fallback_qty);
+      if (!query.canViewProfit || (sale.needs_fallback && p.fallbackCostCents == null)) h.marginCents = null;
+      else if (h.marginCents !== null) h.marginCents += saleInteger(sale.before_fallback) - fallback * (p.fallbackCostCents ?? 0n);
     }
   }
 
@@ -204,20 +217,30 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
     GROUP BY s.product_id, sh.hall_id`, [query.endDate, query.lyStart, query.lyEnd, halls, ids]);
   for (const r of trends.rows) {
     const h = hallFacts(products.get(String(r.product_id))!, String(r.hall_id));
-    h.sold30d = Number(r.sold30d ?? 0);
-    h.sold14d = Number(r.recent ?? 0);
-    h.prev14d = Number(r.previous ?? 0);
-    h.lySold = nullable(r.ly);
+    h.sold30d = safeSales(saleInteger(r.sold30d));
+    h.sold14d = saleInteger(r.recent);
+    h.prev14d = saleInteger(r.previous);
+    h.lySold = r.ly == null ? null : saleInteger(r.ly);
   }
   const arrivals = await q(`/* analysis:arrivals */
-    SELECT s.product_id, tw.hall_id, MIN(th.business_date)::text AS first_date, MAX(th.business_date)::text AS last_date
-    FROM naijue_erp.transfer_header th
-    JOIN naijue_erp.transfer_line tl ON tl.transfer_id = th.id AND tl.is_current AND tl.quantity > 0
-    JOIN naijue_erp.sku s ON s.id = tl.sku_id
-    JOIN naijue_erp.warehouse tw ON tw.id = th.to_warehouse_id AND tw.name NOT LIKE '%特卖%'
-    JOIN naijue_erp.warehouse fw ON fw.id = th.from_warehouse_id AND fw.hall_id <> tw.hall_id
-    WHERE th.status = 'APPROVED' AND tw.hall_id = ANY($1::uuid[]) AND s.product_id = ANY($2::uuid[])
-    GROUP BY s.product_id, tw.hall_id`, [halls, ids]);
+    WITH arrivals AS (
+      SELECT s.product_id, tw.hall_id, th.business_date
+      FROM naijue_erp.transfer_header th
+      JOIN naijue_erp.transfer_line tl ON tl.transfer_id = th.id AND tl.is_current AND tl.quantity > 0
+      JOIN naijue_erp.sku s ON s.id = tl.sku_id
+      JOIN naijue_erp.warehouse tw ON tw.id = th.to_warehouse_id AND tw.name NOT LIKE '%特卖%'
+      JOIN naijue_erp.warehouse fw ON fw.id = th.from_warehouse_id AND fw.hall_id <> tw.hall_id
+      WHERE th.status = 'APPROVED' AND tw.hall_id = ANY($1::uuid[]) AND s.product_id = ANY($2::uuid[])
+      UNION ALL
+      SELECT s.product_id, w.hall_id, ph.business_date
+      FROM naijue_erp.purchase_header ph
+      JOIN naijue_erp.purchase_line pl ON pl.purchase_id = ph.id AND pl.is_current AND pl.quantity > 0
+      JOIN naijue_erp.sku s ON s.id = pl.sku_id
+      JOIN naijue_erp.warehouse w ON w.id = ph.warehouse_id AND w.name NOT LIKE '%特卖%'
+      WHERE ph.status = 'APPROVED' AND w.hall_id = ANY($1::uuid[]) AND s.product_id = ANY($2::uuid[])
+    )
+    SELECT product_id, hall_id, MIN(business_date)::text AS first_date, MAX(business_date)::text AS last_date
+    FROM arrivals GROUP BY product_id, hall_id`, [halls, ids]);
   for (const r of arrivals.rows) {
     const h = hallFacts(products.get(String(r.product_id))!, String(r.hall_id));
     h.first = String(r.first_date);
@@ -250,7 +273,7 @@ async function readCapacity(q: PgQuery, product: ProductFacts, halls: string[], 
       GROUP BY sh.hall_id
     )
     SELECT * FROM shelf FULL JOIN sales USING (hall_id)`, [ids, halls, today]);
-  return new Map(rows.rows.map(r => [String(r.hall_id), assessCapacity(Number(r.styles ?? 0), Number(r.sold ?? 0))]));
+  return new Map(rows.rows.map(r => [String(r.hall_id), assessCapacity(Number(r.styles ?? 0), safeSales(saleInteger(r.sold)))]));
 }
 
 export async function readAnalysisList(q: PgQuery, src: Source, filter: AnalysisListFilter, skuSql: string) {
@@ -258,7 +281,7 @@ export async function readAnalysisList(q: PgQuery, src: Source, filter: Analysis
   analysisContext(filter, meta.halls);
   const products = await catalog(q, meta, null, filter);
   await loadFacts(q, meta, filter, products, skuSql);
-  const items = [...products.values()].map(p => projectProduct(p, meta.halls, filter, src.warehouseName, false).item);
+  const items = [...products.values()].map(p => projectProduct(p, meta.halls, filter, src.warehouseName, false).listEntry);
   return buildAnalysisList(items, filter, meta.halls);
 }
 

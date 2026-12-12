@@ -69,6 +69,7 @@ test("整撤须覆盖全部正库存，部分退仓区分已知残留与未知�
     [[m, l], blocked, /其余 2 件不可调拨/],
     [[m, unknown], cell("L", 2), /其余 2 件不可调拨/],
     [[m, l], unknown, /未核准.*需另行处理/],
+    [[m, l], cell("L", -3), /负余额/],
   ] as const) {
     const donor = { ...old, cells: [cell("M", 3), residual] };
     const routes = computeAllocationRoutes(warehouse, [donor]);
@@ -117,17 +118,18 @@ const q: AnalysisListFilter = { ...resolveAnalysisDates("30d", "2026-12-09T00:00
 const halls = [target, hall("未铺", 0, [])].map(({ hallId, hallName, city }) => ({ hallId, hallName, city }));
 function product(): ProductFacts {
   const facts = emptyHallFacts();
-  facts.sold.set(m.skuId, 15);
+  facts.sold.set(m.skuId, 15n);
   facts.sold30d = 15;
   facts.stock.set(m.skuId, 0);
   facts.stock.set(l.skuId, 0);
   const empty = emptyHallFacts();
   for (const id of facts.stock.keys()) empty.stock.set(id, 0);
-  facts.marginCents = 7500;
-  facts.retailCents = 35000;
-  facts.retailSold = 10;
+  facts.marginCents = 7500n;
+  facts.retailCents = 35000n;
+  facts.retailSold = 10n;
   return { base: { productId: "1", productCode: "A", productName: "大衣", categoryName: "大衣", catGroup: "warm",
     seasons: [], sizeGroupId: "g", isDualFit: false, cost: 25, retailPrice: 99 },
+    soldByColorFit: new Map([["blue/A", 15n]]),
     specs: new Map([[m.skuId, m], [l.skuId, l]]), halls: new Map([["热卖", facts], ["未铺", empty]]), wh: new Map([[m.skuId, 0], [l.skuId, 20]]) };
 }
 
@@ -196,7 +198,7 @@ test("未知仓码不报断货、不触发跨厅，未知厅码不报缺码也�
 
 test("7天零销但近30天已售4件，不整撤、不抽重码、不入单厅压货榜", () => {
   const p = product(), slow = p.halls.get("未铺")!;
-  Object.assign(slow, { sold30d: 4, sold14d: 4, first: "2026-10-01" });
+  Object.assign(slow, { sold30d: 4, sold14d: 4n, first: "2026-10-01" });
   slow.stock.set(m.skuId, 12);
   const week = { ...q, ...resolveAnalysisDates("7d", q.today), hallId: "未铺" };
   const r = projectProduct(p, halls, week, "总仓");
@@ -211,7 +213,7 @@ test("7天零销但近30天已售4件，不整撤、不抽重码、不入单厅�
 test("90天售5件但近30天滞销的厅不同时接收总仓或跨厅补货，也不提示缺码待补", () => {
   const p = product(), slow = p.halls.get("未铺")!, hot = p.halls.get("热卖")!;
   const period = { ...q, ...resolveAnalysisDates("90d", q.today), hallId: "未铺" };
-  slow.sold.set(m.skuId, 5);
+  slow.sold.set(m.skuId, 5n);
   slow.stock.set(l.skuId, 3);
   slow.first = "2026-09-01";
   hot.stock.set(m.skuId, 2);
@@ -232,8 +234,8 @@ test("90天售5件但近30天滞销的厅不同时接收总仓或跨厅补货，
 
 test("无热销规格且总仓有货不进缺货榜，只有明确售罄才报缺货", () => {
   const p = product();
-  p.halls.get("热卖")!.sold.set(m.skuId, 1);
-  p.halls.get("热卖")!.sold14d = 3;
+  p.halls.get("热卖")!.sold.set(m.skuId, 1n);
+  p.halls.get("热卖")!.sold14d = 3n;
   const shortage = () => resolveRankings(projectProduct(p, halls, q, "总仓").item, 30).shortage;
   assert.equal(shortage(), false);
   p.wh.set(l.skuId, 0);
@@ -339,7 +341,7 @@ test("缺货按可调正库存判定，热码有货不被负码抵消，任一�
   assert.equal(read().whStock, 0);
   assert.equal(resolveRankings(read(), 30).shortage, false);
   assert.equal(read().whPositiveStock, 10);
-  p.halls.get("热卖")!.sold.set(l.skuId, 4);
+  p.halls.get("热卖")!.sold.set(l.skuId, 4n);
   assert.equal(resolveRankings(read(), 30).shortage, false);
   p.halls.get("热卖")!.sold.delete(l.skuId);
   p.wh.set(m.skuId, 5);
@@ -348,7 +350,7 @@ test("缺货按可调正库存判定，热码有货不被负码抵消，任一�
   assert.equal(resolveRankings(read(), 30).shortage, false);
   assert.equal(read().whPositiveStock, null);
   p.halls.get("热卖")!.sold.clear();
-  p.halls.get("热卖")!.sold14d = 2;
+  p.halls.get("热卖")!.sold14d = 2n;
   p.specs.set(l.skuId, { ...l, transferable: false });
   p.wh.set(l.skuId, 20);
   p.wh.set(m.skuId, -1);
@@ -375,4 +377,33 @@ test("单码安全、合计超界的退仓逐行精确，路线摘要和备注�
   assert.match(back.note, /9007199254740995 件/);
   assert.equal(item.overstockRoute?.quantity, "9007199254740995");
   assert.deepEqual([item.hallStock, item.storeStock, item.totalStock, item.tiedCapital], [null, null, null, null]);
+});
+
+test("跨款销量先精确抵消再校验，最终合计不安全则拒绝整份榜单", () => {
+  const { item } = projectProduct(product(), halls, q, "总仓");
+  const rows = [Number.MAX_SAFE_INTEGER, 2, -Number.MAX_SAFE_INTEGER].map((sold, i) => ({ ...item, productId: String(i), sold }));
+  const search = { ...q, keyword: "A" };
+  assert.equal(buildAnalysisList(rows, search, halls).summary.totalSold, 2);
+  assert.throws(() => buildAnalysisList(rows.slice(0, 2), search, halls), { code: "UNSAFE_SALES_QUANTITY" });
+});
+
+test("占压成本按分精确相乘，单款正负溢出及多款合计溢出均返回未知", () => {
+  function priced(stock: number, cost: number) {
+    const p = product();
+    p.wh.set(l.skuId, stock);
+    return projectProduct({ ...p, base: { ...p.base, cost } }, halls, q, "总仓").listEntry;
+  }
+  const summary = (...rows: ReturnType<typeof priced>[]) => buildAnalysisList(rows, q, halls).summary.totalTiedCapital;
+  assert.equal(priced(3, 0.29).item.tiedCapital, 0.87);
+  for (const sign of [-1, 1]) {
+    const large = priced(sign * 4503599627370495, 0.02);
+    const cent = priced(sign, 0.01);
+    assert.equal(large.item.tiedCapital, sign * 90071992547409.90);
+    assert.equal(summary(large, cent), sign * (Number.MAX_SAFE_INTEGER / 100));
+    assert.equal(summary(large, cent, cent), null);
+    assert.equal(summary(large, cent, cent, priced(-sign * 4503599627370495, 0.02)), sign * 0.02);
+    const overflow = priced(sign * 4503599627370496, 0.02);
+    assert.equal(overflow.item.tiedCapital, null);
+    assert.equal(summary(overflow, cent), null);
+  }
 });
