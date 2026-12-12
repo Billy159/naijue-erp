@@ -121,7 +121,7 @@ export function projectProduct(
   for (const h of halls) {
     const f = facts.halls.get(h.hallId);
     // 列表未铺计数不必为每个空厅展开全款矩阵。
-    const hasBalance = f && [...f.stock.values()].some(qty => qty !== 0);
+    const hasBalance = Boolean(f && (f.hasWarehouseNeg || [...f.stock.values()].some(qty => qty !== 0)));
     const hadHistory = Boolean(f && (f.everSold || f.sold.size > 0 || f.retailSold > 0n || f.sold30d !== 0 || f.sold14d !== 0n || f.prev14d !== 0n || f.lySold !== null || f.first !== null));
     if (!detail && h.hallId !== q.hallId && !hadHistory && !hasBalance) {
       if (!matrix.length || !f || !matrix.every(c => f.stock.has(c.skuId))) storeStocks.push(null);
