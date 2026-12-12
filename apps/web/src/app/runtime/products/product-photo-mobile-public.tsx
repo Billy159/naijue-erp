@@ -266,6 +266,18 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     return queue.items.find(i => !i.isComplete && !(i.productId === activeProduct.productId && i.colorId === activeColor.colorId)) ?? null;
   }, [queue.items, activeProduct, activeColor]);
 
+  const groupedQueue = useMemo(() => {
+    const map = new Map<string, { label: string; rows: ColorPhotoQueueItemDto[] }>();
+    for (const item of queue.items) {
+      const key = item.lastPurchaseDate ?? 'NO_PURCHASE';
+      const label = item.lastPurchaseDate ? `${item.lastPurchaseDate} 进货` : '暂无进货单记录';
+      const group = map.get(key);
+      if (group) group.rows.push(item);
+      else map.set(key, { label, rows: [item] });
+    }
+    return Array.from(map.entries());
+  }, [queue.items]);
+
   const pill = (text: string, ok: boolean) => (
     <span key={text} style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: ok ? '#e8ffea' : '#f2f3f5', color: ok ? '#009a29' : '#86909c', fontWeight: ok ? 600 : 400 }}>{text}</span>
   );
@@ -337,38 +349,46 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
             </div>
           </div>
 
-          <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 14 }}>
             {loadingQueue ? (
               <div style={{ padding: 40, textAlign: 'center', color: '#86909c', fontSize: 13 }}>正在读取线上待拍货品…</div>
-            ) : queue.items.length === 0 ? (
+            ) : groupedQueue.length === 0 ? (
               <div style={{ background: '#fff', borderRadius: 14, padding: 36, textAlign: 'center', color: '#86909c', fontSize: 13 }}>
                 {query.trim() ? `未找到匹配 “${query}” 的商品` : tab === 'pending' ? '太棒了，所有进货商品都已拍完！' : '暂无已拍完的商品'}
               </div>
-            ) : queue.items.map(item => (
-              <button
-                key={`${item.productId}:${item.colorId}`}
-                type="button"
-                onClick={() => void openItem(item.productId, item.colorId)}
-                style={{ width: '100%', textAlign: 'left', border: '1px solid #e5e6eb', borderRadius: 14, background: '#fff', padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
-              >
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 700, color: '#1d2129' }}>{item.productCode}</span>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: '#165dff', background: '#e8f3ff', padding: '1px 7px', borderRadius: 6 }}>{item.colorName}</span>
-                    {item.isComplete && <span style={{ fontSize: 11, color: '#009a29', background: '#e8ffea', padding: '1px 6px', borderRadius: 6, fontWeight: 600 }}>已拍完</span>}
-                  </div>
-                  <div style={{ fontSize: 12, color: '#86909c', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.productName}</div>
-                  <div style={{ display: 'flex', gap: 5, marginTop: 7, flexWrap: 'wrap' }}>
-                    {pill(item.hasFront ? '正✓' : '正', item.hasFront)}
-                    {pill(item.hasBack ? '背✓' : '背', item.hasBack)}
-                    {pill(item.hasHangTag ? '牌✓' : '牌', item.hasHangTag)}
-                    {pill(`细 ${item.detailCount}/5`, item.detailCount > 0)}
-                  </div>
+            ) : groupedQueue.map(([key, g]) => (
+              <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0 4px', fontSize: 12, fontWeight: 600, color: '#4e5969' }}>
+                  <span>📅 {g.label}</span>
+                  <span style={{ color: '#86909c', fontWeight: 400 }}>{g.rows.length} 个颜色</span>
                 </div>
-                <span style={{ fontSize: 12, fontWeight: 600, padding: '7px 11px', borderRadius: 9, background: item.isComplete ? '#f2f3f5' : '#1d2129', color: item.isComplete ? '#4e5969' : '#fff', flexShrink: 0 }}>
-                  {item.isComplete ? '查看' : '去拍 →'}
-                </span>
-              </button>
+                {g.rows.map(item => (
+                  <button
+                    key={`${item.productId}:${item.colorId}`}
+                    type="button"
+                    onClick={() => void openItem(item.productId, item.colorId)}
+                    style={{ width: '100%', textAlign: 'left', border: '1px solid #e5e6eb', borderRadius: 14, background: '#fff', padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontFamily: 'monospace', fontSize: 15, fontWeight: 700, color: '#1d2129' }}>{item.productCode}</span>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: '#165dff', background: '#e8f3ff', padding: '1px 7px', borderRadius: 6 }}>{item.colorName}</span>
+                        {item.isComplete && <span style={{ fontSize: 11, color: '#009a29', background: '#e8ffea', padding: '1px 6px', borderRadius: 6, fontWeight: 600 }}>已拍完</span>}
+                      </div>
+                      <div style={{ fontSize: 12, color: '#86909c', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.productName}</div>
+                      <div style={{ display: 'flex', gap: 5, marginTop: 7, flexWrap: 'wrap' }}>
+                        {pill(item.hasFront ? '正✓' : '正', item.hasFront)}
+                        {pill(item.hasBack ? '背✓' : '背', item.hasBack)}
+                        {pill(item.hasHangTag ? '牌✓' : '牌', item.hasHangTag)}
+                        {pill(`细 ${item.detailCount}/5`, item.detailCount > 0)}
+                      </div>
+                    </div>
+                    <span style={{ fontSize: 12, fontWeight: 600, padding: '7px 11px', borderRadius: 9, background: item.isComplete ? '#f2f3f5' : '#1d2129', color: item.isComplete ? '#4e5969' : '#fff', flexShrink: 0 }}>
+                      {item.isComplete ? '查看' : '去拍 →'}
+                    </span>
+                  </button>
+                ))}
+              </div>
             ))}
             {queue.hasMore && !loadingQueue && queue.loadedTab === tab && queue.loadedQuery === query && (
               <button

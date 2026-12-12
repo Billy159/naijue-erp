@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PgPool } from "../../../../adapters/postgres/src/pg-transactions.ts";
 import { PostgresProductQueryReader } from "../../../../adapters/postgres/src/product-query-reader.ts";
 import { PostgresProductManagementQueryReader } from "../../../../adapters/postgres/src/product-management-query-reader.ts";
@@ -39,6 +39,7 @@ export interface ProductRoutesOptions {
   readonly policies: { readonly inventory: InventoryQueryAuthorization; readonly products: ProductQueryAuthorization };
   readonly extensions: SourceConfirmedApplicationReadAuthorization | null;
   readonly media?: ProductMediaConfiguration | undefined;
+  readonly colorPhotoUpload?: ((request: FastifyRequest, reply: FastifyReply) => Promise<unknown>) | null;
 }
 
 export function registerProductRoutes(app: FastifyInstance, input: ProductRoutesOptions): void {
@@ -123,7 +124,7 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
       authenticate,
       dependencies: { unitOfWork, now, newId: () => randomUUID(), newImageId: () => randomUUID(), imageStage: stage, media: controlledMedia },
     }));
-    app.register(createProductMediaHttpPlugin({ authenticate, provider: controlledMedia, imageStage: stage, capacityAdmission: capacity }));
+    app.register(createProductMediaHttpPlugin({ authenticate, provider: controlledMedia, imageStage: stage, capacityAdmission: capacity, colorPhotoUpload: input.colorPhotoUpload ?? null }));
   }
 
   app.register(createProductQueryHttpPlugin({

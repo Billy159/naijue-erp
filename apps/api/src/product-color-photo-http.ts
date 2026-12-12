@@ -38,6 +38,72 @@ const reqSlot = (raw: string) => { const s = (raw ?? "").trim().toUpperCase() as
 const fmtPhoto = (r: ProductColorPhotoRow, prefix: string) => ({ id: r.id, productId: r.productId, colorId: r.colorId, slot: r.slot, mime: r.mime, byteSize: r.byteSize, displayOrder: r.displayOrder, source: r.source, createdAt: r.createdAt, thumbnailUrl: `${prefix}/${r.id}/thumbnail`, originalUrl: `${prefix}/${r.id}/original` });
 const fmtGroup = (g: ProductColorGroup, prefix: string) => ({ colorId: g.colorId, colorName: g.colorName, isComplete: g.isComplete, front: g.front ? fmtPhoto(g.front, prefix) : null, back: g.back ? fmtPhoto(g.back, prefix) : null, hangTag: g.hangTag ? fmtPhoto(g.hangTag, prefix) : null, details: g.details.map(d => fmtPhoto(d, prefix)) });
 
+export function createProductColorPhotoMediaUploadHandler(options: ProductColorPhotoHttpOptions) {
+  const { authenticate, store, codec } = options, mediaRoot = path.resolve(options.mediaRoot);
+  const allowPubWrite = createLimiter(600), allowBadToken = createLimiter(60);
+  const safeUnlink = async (rel: string) => { const abs = path.resolve(mediaRoot, rel); if (!isInside(mediaRoot, abs)) return; try { await unlink(abs); } catch { /* ignore */ } };
+  const writeAtomic = async (rel: string, bytes: Buffer) => {
+    const abs = path.resolve(mediaRoot, rel);
+    if (!isInside(mediaRoot, abs)) throw new ProductColorPhotoError("INVALID_PATH", "存储路径无效", 500);
+    await mkdir(path.dirname(abs), { recursive: true });
+    const tmp = `${abs}.${randomUUID()}.tmp`; await writeFile(tmp, bytes); await rename(tmp, abs);
+  };
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    reply.header("Cache-Control", "no-store").header("Pragma", "no-cache");
+    try {
+      const productId = reqUuid(String(req.headers["x-product-id"] ?? ""), "商品标识");
+      const colorId = reqUuid(String(req.headers["x-color-id"] ?? ""), "颜色标识");
+      const slot = reqSlot(String(req.headers["x-color-photo-slot"] ?? ""));
+      const mobileTokenRaw = typeof req.headers["x-mobile-photo-token"] === "string" ? req.headers["x-mobile-photo-token"].trim() : "";
+      let source: "MOBILE" | "WEB" = "WEB", uploadedByAccountId: string | null = null, urlPrefix = "/api/product-color-photos/files";
+      if (mobileTokenRaw) {
+        const ip = (req.ip || req.raw.socket.remoteAddress || "unknown").trim() || "unknown";
+        if (!allowPubWrite(ip)) return reply.code(429).send({ error: { code: "RATE_LIMITED", message: "操作过于频繁，请稍后再试" } });
+        const expected = await store.getPublicToken();
+        if (!eqToken(mobileTokenRaw, expected)) {
+          if (!allowBadToken(ip)) return reply.code(429).send({ error: { code: "RATE_LIMITED", message: "链接校验失败次数过多" } });
+          return reply.code(404).send({ error: { code: "INVALID_TOKEN", message: "拍照链接无效或已失效" } });
+        }
+        source = "MOBILE"; urlPrefix = `/api/mobile-photos/public/${encodeURIComponent(mobileTokenRaw)}/files`;
+      } else {
+        const actor = await authenticate({ headers: Object.freeze({ ...req.headers }), ip: req.ip, method: req.method, url: req.url });
+        if (!actor) return reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "请先登录系统" } });
+        if (!canMaintain(actor)) return reply.code(403).send({ error: { code: "FORBIDDEN", message: "当前角色无权上传或删除商品实拍图" } });
+        uploadedByAccountId = actor.accountId;
+      }
+      const declaredMime = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() ?? "";
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new ProductColorPhotoError("INVALID_UPLOAD", "请上传有效的图片文件", 400);
+      if (!["image/png", "image/jpeg", "image/webp"].includes(declaredMime)) throw new ProductColorPhotoError("INVALID_MEDIA_TYPE", "仅支持 PNG、JPEG、WebP 图片格式", 415);
+      await store.assertProductColorExists(productId, colorId);
+      const c = new AbortController(), abort = () => c.abort(); req.raw.once("aborted", abort);
+      try {
+        const decoded = await codec.decode(req.body, declaredMime, c.signal), photoId = randomUUID(), ext = MIME_EXT[decoded.original.mime] ?? "jpg";
+        const filePath = path.posix.join("color-photos", productId, colorId, `${photoId}.${ext}`);
+        const thumbPath = path.posix.join("color-photos", productId, colorId, `${photoId}.thumb.webp`);
+        await writeAtomic(filePath, decoded.original.bytes);
+        try {
+          await writeAtomic(thumbPath, decoded.thumbnail.bytes);
+          const saved = await store.savePhoto({ id: photoId, productId, colorId, slot, filePath, thumbPath, mime: decoded.original.mime, byteSize: Number(decoded.original.byteSize), source, uploadedByAccountId });
+          for (const oldPath of saved.replacedFiles) void safeUnlink(oldPath);
+          return { photo: fmtPhoto(saved.photo, urlPrefix) };
+        } catch (err) {
+          let persisted = false;
+          try { persisted = (await store.getPhotoById(photoId)) !== null; } catch { persisted = true; }
+          if (!persisted) { await safeUnlink(filePath); await safeUnlink(thumbPath); }
+          throw err;
+        }
+      } finally { req.raw.off("aborted", abort); }
+    } catch (err) {
+      if (err instanceof ProductColorPhotoError) return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
+      if (err instanceof DomainError) {
+        const s = err.code === "MEDIA_TOO_LARGE" ? 413 : err.code === "INVALID_MEDIA_TYPE" ? 415 : err.code === "PRODUCT_READ_ABORTED" ? 408 : err.code === "PRODUCT_MEDIA_NOT_READY" ? 503 : 400;
+        return reply.code(s).send({ error: { code: err.code, message: err.message } });
+      }
+      return reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: "图片上传失败，请重试" } });
+    }
+  };
+}
+
 export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttpOptions): FastifyPluginAsync {
   const { authenticate, store, codec } = options, mediaRoot = path.resolve(options.mediaRoot);
   const allowPubRead = createLimiter(6000), allowPubWrite = createLimiter(600), allowBadToken = createLimiter(60);

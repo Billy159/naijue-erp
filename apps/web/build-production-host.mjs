@@ -66,6 +66,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     absWorkingDir: root,
     entryPoints: {
       application: 'apps/web/src/app/production-bootstrap.ts',
+      'mobile-photo': 'apps/web/src/app/mobile-photo-bootstrap.ts',
       'source-styles/arco': 'apps/web/src/app/styles/arco-shell.css',
       ...Object.fromEntries(finalStyleOrder.map(name => ['source-styles/' + name.slice(0, -4), 'apps/web/src/app/' + finalStyleSources[name]])),
     },
@@ -187,6 +188,8 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     .replace('<html lang="zh-CN"', '<html data-replica-starting="" lang="zh-CN"')
     .replace('<body>', '<body>' + startupMarkup);
   await writeFile(path.join(outdir, 'index.html'), html);
+  const mobilePhotoHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>商品拍照上传</title><style>body{margin:0;background:#f5f6f8;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}</style></head><body><div id="naijue-public-product-photo"></div><script type="module" src="${attribute(releaseAssetReference(checked, 'mobile-photo.js'))}"></script></body></html>`;
+  await writeFile(path.join(outdir, 'mobile-photo.html'), mobilePhotoHtml);
 
   const sourceInputs = [];
   for (const [filename, record] of [...observed].sort(([a], [b]) => a.localeCompare(b))) {
