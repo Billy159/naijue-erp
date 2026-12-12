@@ -373,9 +373,11 @@ function arrivalRows(sql: string, data: string) {
       CREATE TABLE naijue_erp.transfer_line(transfer_id, sku_id, is_current, quantity);
       CREATE TABLE naijue_erp.purchase_header(id, warehouse_id, status, business_date);
       CREATE TABLE naijue_erp.purchase_line(purchase_id, sku_id, is_current, quantity);
+      CREATE TABLE naijue_erp.sales_header(id, hall_id, warehouse_id, status, business_date);
+      CREATE TABLE naijue_erp.sales_line(sales_id, sku_id, is_current);
       ${data}`);
-    return db.prepare(sql.replaceAll("::text", "").replaceAll("= ANY($1::uuid[])", "IN ('h1','h2')")
-      .replaceAll("= ANY($2::uuid[])", "= 'p'")).all();
+    return db.prepare(sql.replaceAll("::text", "").replaceAll("::date", "").replaceAll("BOOL_OR(", "MAX(")
+      .replaceAll("= ANY($1::uuid[])", "IN ('h1','h2')").replaceAll("= ANY($2::uuid[])", "= 'p'")).all();
   } finally { db.close(); }
 }
 

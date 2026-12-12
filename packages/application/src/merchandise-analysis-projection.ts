@@ -21,6 +21,7 @@ export interface HallFacts {
   lySold: bigint | null;
   first: string | null;
   last: string | null;
+  everSold?: boolean;
 }
 export interface ProductFacts {
   readonly base: ProductBase;
@@ -34,7 +35,7 @@ export interface ProductFacts {
 
 export function emptyHallFacts(): HallFacts {
   return { stock: new Map(), sold: new Map(), outletStock: 0, outletSold: 0n,
-    retailSold: 0n, retailCents: 0n, marginCents: 0n, sold30d: 0, sold14d: 0n, prev14d: 0n, lySold: null, first: null, last: null };
+    retailSold: 0n, retailCents: 0n, marginCents: 0n, sold30d: 0, sold14d: 0n, prev14d: 0n, lySold: null, first: null, last: null, everSold: false };
 }
 function sum(values: Iterable<bigint>) {
   let total = 0n;
@@ -119,7 +120,8 @@ export function projectProduct(
     const f = facts.halls.get(h.hallId);
     // 列表未铺计数不必为每个空厅展开全款矩阵。
     const hasBalance = f && [...f.stock.values()].some(qty => qty !== 0);
-    if (!detail && h.hallId !== q.hallId && !f?.sold.size && !(f && f.retailSold > 0n) && !hasBalance) {
+    const hadHistory = Boolean(f && (f.everSold || f.sold.size > 0 || f.retailSold > 0n || f.sold30d !== 0 || f.sold14d !== 0n || f.prev14d !== 0n || f.lySold !== null || f.first !== null));
+    if (!detail && h.hallId !== q.hallId && !hadHistory && !hasBalance) {
       if (!matrix.length || !f || !matrix.every(c => f.stock.has(c.skuId))) storeStocks.push(null);
       else if (canTransfer) unstockedHallCount++;
       continue;
@@ -128,8 +130,7 @@ export function projectProduct(
     storeStocks.push(row.stock);
     if (row.avgPrice !== null) pricedHalls.push(row);
     if (h.hallId === q.hallId) selected = row;
-    const hadSales = Boolean(f && (f.sold.size > 0 || f.retailSold > 0n));
-    if (hasBalance || row.sold !== 0 || hadSales) stocked.push(row);
+    if (hasBalance || row.sold !== 0 || hadHistory) stocked.push(row);
     else if (canTransfer && row.stockComplete) {
       unstocked.push(row);
       unstockedHallCount++;

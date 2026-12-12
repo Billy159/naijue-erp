@@ -490,4 +490,8 @@ test("零售与团购退货相抵导致净销量为0且库存为0时，仍参与
   assert.ok(!unstocked.some(h => h.hallId === "未铺"));
   assert.equal(assessCapacity(5, 0, 1).suggestion, "库存待核，暂缓建议");
   assert.deepEqual(computeAllocationRoutes([m], [hall("停滞", 0, [cell("M", 3)], 35)], "总仓", false), []);
+  const p2 = product();
+  p2.halls.get("未铺")!.everSold = true;
+  assert.equal(projectProduct(p2, halls, q, "总仓", false).item.unstockedHallCount, 0);
+  assert.equal(projectProduct(p2, halls, q, "总仓", true).unstocked.length, 0);
 });

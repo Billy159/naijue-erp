@@ -230,7 +230,7 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
   }
   const arrivals = await q(`/* analysis:arrivals */
     WITH arrivals AS (
-      SELECT s.product_id, tw.hall_id, th.business_date
+      SELECT s.product_id, tw.hall_id, th.business_date, false AS is_sale
       FROM naijue_erp.transfer_header th
       JOIN naijue_erp.transfer_line tl ON tl.transfer_id = th.id AND tl.is_current AND tl.quantity > 0
       JOIN naijue_erp.sku s ON s.id = tl.sku_id
@@ -238,19 +238,28 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
       JOIN naijue_erp.warehouse fw ON fw.id = th.from_warehouse_id AND fw.hall_id <> tw.hall_id
       WHERE th.status = 'APPROVED' AND tw.hall_id = ANY($1::uuid[]) AND s.product_id = ANY($2::uuid[])
       UNION ALL
-      SELECT s.product_id, w.hall_id, ph.business_date
+      SELECT s.product_id, w.hall_id, ph.business_date, false AS is_sale
       FROM naijue_erp.purchase_header ph
       JOIN naijue_erp.purchase_line pl ON pl.purchase_id = ph.id AND pl.is_current AND pl.quantity > 0
       JOIN naijue_erp.sku s ON s.id = pl.sku_id
       JOIN naijue_erp.warehouse w ON w.id = ph.warehouse_id AND w.name NOT LIKE '%特卖%'
       WHERE ph.status = 'APPROVED' AND w.hall_id = ANY($1::uuid[]) AND s.product_id = ANY($2::uuid[])
+      UNION ALL
+      SELECT s.product_id, sh.hall_id, NULL::date AS business_date, true AS is_sale
+      FROM naijue_erp.sales_header sh
+      JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current
+      JOIN naijue_erp.sku s ON s.id = sl.sku_id
+      JOIN naijue_erp.warehouse w ON w.id = sh.warehouse_id AND w.name NOT LIKE '%特卖%'
+      WHERE sh.status = 'APPROVED' AND sh.hall_id = ANY($1::uuid[]) AND s.product_id = ANY($2::uuid[])
     )
-    SELECT product_id, hall_id, MIN(business_date)::text AS first_date, MAX(business_date)::text AS last_date
+    SELECT product_id, hall_id, MIN(business_date)::text AS first_date, MAX(business_date)::text AS last_date,
+           BOOL_OR(is_sale) AS ever_sold
     FROM arrivals GROUP BY product_id, hall_id`, [halls, ids]);
   for (const r of arrivals.rows) {
     const h = hallFacts(products.get(String(r.product_id))!, String(r.hall_id));
-    h.first = String(r.first_date);
-    h.last = String(r.last_date);
+    h.first = r.first_date == null ? null : String(r.first_date);
+    h.last = r.last_date == null ? null : String(r.last_date);
+    h.everSold = Boolean(r.ever_sold);
   }
 }
 
