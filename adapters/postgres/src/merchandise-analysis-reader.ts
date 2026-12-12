@@ -270,20 +270,20 @@ export function analysisCapacitySql(
     ), sku_net AS (
       SELECT w.hall_id, k.product_id, k.id AS sku_id,
              BOOL_AND(ib.quantity IS NOT NULL OR ${explicitZeroSql("w.id", "k.id")}) AS complete,
-             SUM(COALESCE(ib.quantity, 0)) AS qty,
-             BOOL_OR(COALESCE(ib.quantity, 0) > 0) AS has_pos
+             SUM(COALESCE(ib.quantity, 0)) AS qty
       FROM peers k CROSS JOIN active_wh w
       LEFT JOIN naijue_erp.inventory_balance ib ON ib.warehouse_id = w.id AND ib.sku_id = k.id
-      WHERE EXISTS (
-        SELECT 1 FROM naijue_erp.inventory_balance b JOIN active_wh aw ON aw.id = b.warehouse_id
-        WHERE aw.hall_id = w.hall_id AND b.sku_id = k.id AND b.quantity > 0
-      )
       GROUP BY w.hall_id, k.product_id, k.id
+    ), prod_shelf AS (
+      SELECT hall_id, product_id,
+             BOOL_OR(complete AND qty > 0) AS confirmed,
+             BOOL_OR(NOT complete) AS has_unknown
+      FROM sku_net GROUP BY hall_id, product_id
     ), shelf AS (
       SELECT hall_id,
-             COUNT(DISTINCT product_id) FILTER (WHERE complete AND qty > 0) AS styles,
-             COUNT(DISTINCT product_id) FILTER (WHERE NOT complete AND has_pos) AS uncertain_styles
-      FROM sku_net GROUP BY hall_id
+             COUNT(*) FILTER (WHERE confirmed) AS styles,
+             COUNT(*) FILTER (WHERE NOT confirmed AND has_unknown) AS uncertain_styles
+      FROM prod_shelf GROUP BY hall_id
     ), sales AS (
       SELECT sh.hall_id, SUM(sl.quantity) AS sold
       FROM naijue_erp.sales_header sh

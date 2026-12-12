@@ -61,8 +61,8 @@ export function momentumPct(sold14d: number, prev14d: number): number {
   if (prev14d <= 0) return sold14d > 0 ? 100 : 0;
   const diff = BigInt(sold14d) - BigInt(prev14d), prev = BigInt(prev14d);
   const abs = diff < 0n ? -diff : diff;
-  const pct = Number((abs * 200n + prev) / (2n * prev));
-  return diff < 0n ? (pct === 0 ? 0 : -pct) : pct;
+  const pct = (abs * 200n + prev) / (2n * prev);
+  return safeSales(diff < 0n ? -pct : pct);
 }
 
 const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
