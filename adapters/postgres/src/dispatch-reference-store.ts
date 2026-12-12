@@ -1,3 +1,6 @@
+import { salesNetLinesCte } from "./dispatch-sales-net.ts";
+import { readAnalysisMeta, readAnalysisList, readAnalysisProduct } from "./merchandise-analysis-reader.ts";
+import type { AnalysisListFilter, AnalysisQuery } from "../../../packages/application/src/merchandise-analysis-contracts.ts";
 import { runRepeatableReadSnapshot, type PgPool } from "./pg-transactions.ts";
 import {
   DispatchReferenceError,
@@ -147,59 +150,6 @@ function dateStr(v: unknown): string | null {
   }
   const s = String(v).trim();
   return s ? s.slice(0, 10) : null;
-}
-
-// 统一计算已审核销货净额：先按 (sales_id, product_id) 合并同行金额，再对未分摊正金额按剩余整单折让先乘后除分摊，消除同单同款 1/3 循环小数尾差
-function salesNetLinesCte(daysParam: string): string {
-  return `sales_order_totals AS (
-    SELECT sh.id AS sales_id, sh.hall_id,
-           GREATEST(0, COALESCE(sh.order_discount, 0) - SUM(COALESCE(sl.allocated_discount, 0))) AS unalloc_discount,
-           SUM(CASE WHEN sl.allocated_discount IS NULL AND sl.line_amount > 0 THEN sl.line_amount ELSE 0 END) AS unalloc_pos_sum,
-           SUM(CASE WHEN sl.allocated_discount IS NULL THEN ABS(sl.line_amount) ELSE 0 END) AS unalloc_abs_sum,
-           COUNT(*) FILTER (WHERE sl.allocated_discount IS NULL) AS unalloc_line_count
-    FROM naijue_erp.sales_header sh
-    JOIN naijue_erp.sales_line sl ON sl.sales_id = sh.id AND sl.is_current = true
-    WHERE sh.status = 'APPROVED'
-      AND sh.business_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - (${daysParam}::int - 1))
-      AND sh.business_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date
-    GROUP BY sh.id, sh.hall_id, sh.order_discount
-  ),
-  sales_prod_raw AS (
-    SELECT ot.sales_id, ot.hall_id, s.product_id,
-           SUM(CASE WHEN COALESCE(sl.is_gift, false) THEN 0 ELSE sl.quantity END)::numeric AS quantity,
-           SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0)) AS base_net_amt,
-           ot.unalloc_discount,
-           CASE
-             WHEN ot.unalloc_discount > 0 AND ot.unalloc_pos_sum > 0
-             THEN SUM(CASE WHEN sl.allocated_discount IS NULL AND sl.line_amount > 0 THEN sl.line_amount ELSE 0 END)
-             WHEN ot.unalloc_discount > 0 AND ot.unalloc_abs_sum > 0
-             THEN SUM(CASE WHEN sl.allocated_discount IS NULL THEN ABS(sl.line_amount) ELSE 0 END)
-             WHEN ot.unalloc_discount > 0 AND ot.unalloc_line_count > 0
-             THEN (COUNT(*) FILTER (WHERE sl.allocated_discount IS NULL))::numeric
-             ELSE 0::numeric
-           END AS alloc_weight,
-           CASE
-             WHEN ot.unalloc_discount > 0 AND ot.unalloc_pos_sum > 0 THEN ot.unalloc_pos_sum
-             WHEN ot.unalloc_discount > 0 AND ot.unalloc_abs_sum > 0 THEN ot.unalloc_abs_sum
-             WHEN ot.unalloc_discount > 0 AND ot.unalloc_line_count > 0 THEN ot.unalloc_line_count::numeric
-             ELSE 0::numeric
-           END AS alloc_total
-    FROM sales_order_totals ot
-    JOIN naijue_erp.sales_line sl ON sl.sales_id = ot.sales_id AND sl.is_current = true
-    JOIN naijue_erp.sku s ON s.id = sl.sku_id
-    GROUP BY ot.sales_id, ot.hall_id, ot.unalloc_discount, ot.unalloc_pos_sum, ot.unalloc_abs_sum, ot.unalloc_line_count, s.product_id
-  ),
-  sales_net_lines AS (
-    SELECT hall_id, product_id, quantity, false AS is_gift,
-           base_net_amt
-           - CASE
-               WHEN unalloc_discount > 0 AND alloc_total > 0
-               THEN div(SUM(alloc_weight) OVER (PARTITION BY sales_id ORDER BY product_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) * unalloc_discount * 200 + alloc_total, 2 * alloc_total) * 0.01::numeric
-                  - div((SUM(alloc_weight) OVER (PARTITION BY sales_id ORDER BY product_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) - alloc_weight) * unalloc_discount * 200 + alloc_total, 2 * alloc_total) * 0.01::numeric
-               ELSE 0
-             END AS net_line_amt
-    FROM sales_prod_raw
-  )`;
 }
 
 interface SourceWarehouseInfo {
@@ -378,6 +328,21 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       };
     }
     return { warehouseId: null, warehouseName: "总仓", hallId: null };
+  }
+
+  getAnalysisMeta(canViewProfit: boolean) {
+    return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "AnalysisMeta" },
+      async q => readAnalysisMeta(q, await this.resolveSourceWarehouse(q), canViewProfit));
+  }
+
+  queryAnalysisList(filter: AnalysisListFilter) {
+    return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "AnalysisList" },
+      async q => readAnalysisList(q, await this.resolveSourceWarehouse(q), filter));
+  }
+
+  getAnalysisProduct(productId: string, query: AnalysisQuery) {
+    return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "AnalysisProduct" },
+      async q => readAnalysisProduct(q, await this.resolveSourceWarehouse(q), productId, query));
   }
 
   async getMeta(): Promise<DispatchReferenceMetaDto> {

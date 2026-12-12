@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { setTimeout as delay } from 'node:timers/promises';
+import test from 'node:test';
+import { build } from 'esbuild';
+import { categoryGroups, type AnalysisListFilter } from '../../../packages/application/src/merchandise-analysis-contracts.ts';
+import { analysisContext, assessCapacity, buildAnalysisList, resolveAnalysisDates } from '../../../packages/application/src/merchandise-analysis-engine.ts';
+import { emptyHallFacts, projectProduct, type HallFacts } from '../../../packages/application/src/merchandise-analysis-projection.ts';
+
+const halls = ['金华银泰', '义乌银泰', '永康'].map(hallName => ({ hallName, hallId: hallName, city: '金义' }));
+const options = (names: string[]) => names.map(name => ({ id: name, name }));
+const seasons = options(['春', '夏', '秋', '冬']);
+const sizeColumns = [{ sizeId: 'M', sizeName: '170/M', displayOrder: 0 }];
+const specs = ['A', 'B'].map(fitId => ({ colorId: '蓝', fitId, sizeId: 'M', skuId: fitId }));
+
+// 使用实际投影和榜单函数，覆盖有库存但未售出的营业厅、双版同码和未铺厅。
+function response(url: URL, canViewProfit: boolean) {
+  const meta = { categoryGroups, halls, seasons, canViewProfit, sourceWarehouseName: '多立方总仓' };
+  if (url.pathname.endsWith('/meta')) return meta;
+  const params = Object.fromEntries(url.searchParams);
+  const f = { ...params, ...resolveAnalysisDates(params.period as AnalysisListFilter['period'], '2026-12-12T00:00:00Z', params.startDate, params.endDate), canViewProfit,
+    hallId: params.hallId ?? null, page: Number(params.page), pageSize: Number(params.pageSize) } as AnalysisListFilter;
+  const hot: HallFacts = { ...emptyHallFacts(), sold: new Map([['A', 8]]), stock: new Map([['B', 1]]), marginCents: 26000 };
+  const slow: HallFacts = { ...emptyHallFacts(), first: '2026-09-01', last: '2026-10-01', stock: new Map([['A', 15]]) };
+  const data = projectProduct({
+    base: { productId: 'p', productName: '不可展示品名', productCode: 'XY33001', catGroup: 'warm', categoryName: '大衣',
+      sizeGroupId: 'g', cost: 30, retailPrice: 299, isDualFit: true, seasons },
+    halls: new Map([['金华银泰', hot], ['义乌银泰', slow]]), specs: new Map(specs.map(s => [s.skuId, s])), wh: new Map(),
+  }, halls, f, meta.sourceWarehouseName);
+  if (url.pathname.endsWith('/list')) {
+    const rows = Array.from({ length: 51 }, (_, i) => !i ? data.item : {
+      ...data.item, productId: 'p' + i, productCode: 'XY' + (33001 + i),
+    });
+    return buildAnalysisList(rows.filter(r => !f.keyword || r.productCode.includes(f.keyword)), f, halls);
+  }
+  return { ...meta, ...analysisContext(f, halls), ...data.item, matrix: data.matrix, sizeColumns, colors: options(['蓝']),
+    fits: options(['A', 'B']), routes: data.routes, halls: data.stocked,
+    unstockedHalls: data.unstocked.map(h => ({ ...h, ...assessCapacity(7, 1) })) };
+}
+
+test('货品分析只读交互：查询才生效、筛选与榜单、真实尺码抽屉、仓库角色隐藏毛利', async () => {
+  const { JSDOM } = createRequire(import.meta.url)('jsdom');
+  const bundle = await build({
+    entryPoints: ['apps/web/src/app/runtime/dispatch/feature.tsx'], bundle: true, write: false, format: 'iife',
+    globalName: 'analysis', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.css': 'text' },
+  });
+  for (const role of ['ADMIN', 'WAREHOUSE']) {
+    const dom = new JSDOM('<main id="page"></main>', { url: 'https://erp.invalid', pretendToBeVisual: true, runScripts: 'outside-only' });
+    const w = dom.window, doc: Document = w.document;
+    w.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+    w.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+    const analysis = w.eval(bundle.outputFiles[0]!.text + '\nanalysis');
+    const calls: URL[] = [];
+    const http = { origin: w.location.origin, basePath: '', async fetch(path: string, init: RequestInit) {
+      assert.equal(init.method, 'GET');
+      const url = new URL(path);
+      calls.push(url);
+      return new Response(JSON.stringify(response(url, role === 'ADMIN')));
+    } };
+    const session = { http, auth: { getSnapshot: () => ({ principal: { role, accountId: 'a' } }) } };
+    const feature = analysis.createDispatchReferenceFeature({ session });
+    const mounted = await feature.mount(doc.querySelector('main'), 'dispatch-reference',
+      { identity: { accountId: 'a' }, active: true, signal: new w.AbortController().signal });
+    const one = (selector: string) => doc.querySelector<HTMLElement>(selector);
+    const fill = (selector: string, value: string) => {
+      const input = one(selector)!;
+      Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    };
+    const wait = async (check: () => unknown) => {
+      for (let i = 0; i < 150 && !check(); i++) await delay(10);
+      assert.ok(check(), doc.body.textContent?.slice(0, 400));
+    };
+    const click = async (selector: string, prefix = '') => {
+      const el = Array.from(doc.querySelectorAll<HTMLElement>(selector)).find(o => o.textContent?.startsWith(prefix));
+      assert.ok(el, selector + prefix);
+      el.click();
+      await delay(0);
+    };
+    const refresh = async (selector: string, prefix = '') => {
+      const before = calls.length;
+      await click(selector, prefix);
+      await wait(() => calls.length > before && one('.ma-main'));
+      return calls.at(-1)!.searchParams;
+    };
+    try {
+      await wait(() => one('.ma-main tbody tr'));
+      assert.equal(calls.at(-1)?.searchParams.get('period'), '90d');
+      assert.equal(calls.at(-1)?.searchParams.has('seasonIds'), false);
+      assert.match(one('tbody')!.textContent!, /8 \(1厅\)/);
+      assert.doesNotMatch(doc.body.textContent!, /不可展示品名|主力码|配货车/);
+      await click('.ma-main tbody tr');
+      await wait(() => one('dialog[open] .ma-kpis'));
+      assert.equal(calls.at(-1)?.pathname, '/dispatch-reference/analysis/product/p');
+      assert.equal(doc.querySelectorAll('.ma-ref').length, 2);
+      assert.equal(one('.ma-missing')?.textContent, '0');
+      assert.match(one('.ma-routes')!.textContent!, /跨厅调货.*同城.*170\/M/);
+      if (role === 'WAREHOUSE') assert.doesNotMatch(doc.body.textContent!, /利润款|毛利/);
+      else assert.match(doc.body.textContent!, /周期毛利.*260/);
+      await click('.ma-dhead button', 'B');
+      assert.equal(doc.querySelectorAll('.ma-ref').length, 1);
+      await click('.ma-bar button', '未铺营业厅');
+      assert.match(doc.body.textContent!, /先退旧款再铺/);
+      await click('.ma-dfoot button');
+      assert.ok(!one('dialog'));
+      assert.equal((await refresh('[aria-label="下一页"]')).get('page'), '2');
+      assert.equal(one('.ma-rank')?.textContent, '51');
+      await refresh('.ma-tabs button', '压货款');
+      assert.match(one('thead')!.textContent!, /占压成本/);
+      await refresh('.ma-tabs button', '缺货款');
+      assert.match(one('thead')!.textContent!, /补单 & 跨厅调货建议/);
+      if (role === 'ADMIN') {
+        await refresh('.ma-tabs button', '利润款');
+        assert.match(one('thead')!.textContent!, /最高均价厅 vs 最低均价厅/);
+      }
+      await refresh('.ma-tabs button', '畅销款');
+      await click('[aria-label="统计周期"]');
+      fill('[aria-label="开始日期"]', '2026-10-31');
+      fill('[aria-label="结束日期"]', '2026-10-01');
+      await wait(() => !one('.ma-period .primary')?.hasAttribute('disabled'));
+      const dates = await refresh('.ma-period .primary');
+      assert.equal(dates.get('startDate'), '2026-10-01');
+      assert.equal(dates.get('endDate'), '2026-10-31');
+      await click('[aria-label="季节"]');
+      assert.deepEqual((await refresh('.ma-pop button', '全选四季')).getAll('seasonIds'), ['春', '夏', '秋', '冬']);
+      assert.equal((await refresh('[aria-label="移除春"]')).getAll('seasonIds').length, 3);
+      await click('[aria-label="营业厅"]');
+      await refresh('.ma-options button', '金华');
+      assert.match(one('thead')!.textContent!, /本店现货/);
+      if (role === 'ADMIN') {
+        await refresh('.ma-tabs button', '利润款');
+        assert.match(one('thead')!.textContent!, /本店毛利/);
+      }
+      await refresh('.ma-tabs button', '压货款');
+      assert.match(one('thead')!.textContent!, /本店占压成本/);
+      await refresh('.ma-tabs button', '缺货款');
+      assert.match(one('tbody')!.textContent!, /本店好卖 · 缺码/);
+      const input = one('#ma-code')!, before = calls.length;
+      fill('#ma-code', '33001');
+      input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await delay(300);
+      assert.equal(calls.length, before);
+      assert.match(doc.body.textContent!, /点查询生效/);
+      const search = await refresh('.ma-line button', '查询');
+      assert.equal(search.get('keyword'), '33001');
+      assert.equal(search.has('hallId'), false);
+      assert.equal(search.get('role'), 'best');
+      assert.match(one('thead')!.textContent!, /营业厅断码/);
+      assert.equal((await refresh('.ma-link')).get('hallId'), '金华银泰');
+      const reset = await refresh('.ma-line button', '重置');
+      assert.equal(reset.has('hallId') || reset.has('seasonIds') || reset.has('keyword'), false);
+      assert.equal((await refresh('th button', '近14天销量')).get('sortCol'), '14d');
+      await click('.ma-main tbody button');
+      await wait(() => one('dialog[open] .ma-kpis'));
+      one('dialog')!.dispatchEvent(new w.Event('cancel'));
+      await wait(() => !one('dialog'));
+      assert.equal(feature.hasUnresolvedWrite(), false);
+    } finally { mounted.dispose(); w.close(); }
+  }
+});

@@ -19,7 +19,7 @@ import { isLabelPrintActive, setDefaultLabelApiBase } from '../labels/api.ts';
 const emptyPasswords = (): OwnPasswordFields => ({ currentPassword: '', newPassword: '', confirmation: '' });
 const captions: Readonly<Record<string, string>> = {
  transfer:'库存管理 / 调拨单列表','transfer/new':'库存管理 / 新增调拨单',purchase:'库存管理 / 进货单列表','purchase/new':'库存管理 / 新增进货单',stocktake:'库存管理 / 盘点单列表','stocktake/new':'库存管理 / 新增盘点单',replenish:'库存管理 / 补货表列表','replenish/new':'库存管理 / 新增补货单',sales:'销售管理 / 销货单列表','sales/new':'销售管理 / 新增销货单','sales-performance':'销售管理 / 业绩报告',products:'商品管理 / 商品信息',
- inventory: '库存管理 / 库存状况表', 'dispatch-reference': '库存管理 / 配货参考', 'label-printing': '商品管理 / 标签打印', 'product-categories': '商品管理 / 商品分类', 'product-settings': '商品管理 / 商品设置', 'barcode-schemes': '商品管理 / 条码方案',
+ inventory: '库存管理 / 库存状况表', 'dispatch-reference': '库存管理 / 货品分析', 'label-printing': '商品管理 / 标签打印', 'product-categories': '商品管理 / 商品分类', 'product-settings': '商品管理 / 商品设置', 'barcode-schemes': '商品管理 / 条码方案',
  'settings/stores': '基础设置 / 营业厅与仓库', 'settings/warehouses': '基础设置 / 营业厅与仓库', 'settings/parties': '基础设置 / 往来单位', customers: '基础设置 / 往来单位', suppliers: '基础设置 / 往来单位',
  'settings/staff': '基础设置 / 员工与账号', 'settings/accounts': '基础设置 / 员工与账号', 'settings/payments': '基础设置 / 收款配置', 'settings/fundAccounts': '基础设置 / 收款配置', 'settings/finance-categories': '基础设置 / 费用与收入项目',
  'finance/bookkeeping': '财务管理 / 财务记账',

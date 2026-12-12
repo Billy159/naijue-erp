@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  assessCapacity, buildAnalysisList, computeAllocationRoutes, isSpecHotSize, isStoreProvenSize, momentumPct,
+  resolveAnalysisDates, resolveCategoryGroup, resolveHallCity, resolveRankings,
+} from "./merchandise-analysis-engine.ts";
+import { emptyHallFacts, projectProduct, type ProductFacts } from "./merchandise-analysis-projection.ts";
+import type { AnalysisListFilter, StockCell } from "./merchandise-analysis-contracts.ts";
+
+const cell = (sizeId: string, stock: number, fitId = "A", colorId = "blue"): StockCell =>
+  ({ sizeId, stock, fitId, colorId, skuId: [colorId, fitId, sizeId].join("-"), sold: 0, isHot: true, isMissing: stock === 0 });
+const hall = (id: string, sold: number, cells: StockCell[], days: number | null = 30, city = "杭州") =>
+  ({ hallId: id, hallName: id, city, sold, cells, daysInHall: days, daysSinceArrival: days });
+const target = hall("热卖", 4, [cell("M", 0), cell("L", 0)]);
+const m = cell("M", 1), l = cell("L", 1);
+
+test("真热销码按色版内占比，跳码和孤单一件不报缺码，本店两件可自证", () => {
+  assert.equal(isSpecHotSize(0, 0), false);
+  assert.equal(isSpecHotSize(1, 1), false);
+  assert.equal(isSpecHotSize(2, 25), true);
+  assert.equal(isSpecHotSize(2, 26), false);
+  assert.equal(isSpecHotSize(4, 500), true);
+  assert.equal(isStoreProvenSize(false, 1), false);
+  assert.equal(isStoreProvenSize(false, 2), true);
+  assert.equal(isStoreProvenSize(true, 0), true);
+  assert.deepEqual(computeAllocationRoutes([m], [hall("跳码", 4, [{ ...m, isHot: false, stock: 0 }])]), []);
+});
+
+test("严格按色、版、码隔离，先总仓，再跨厅，不能重复分配同一件库存", () => {
+  const donor = hall("调出", 1, [cell("M", 2), cell("L", 2), cell("L", 2, "B")]);
+  const routes = computeAllocationRoutes([m, cell("L", 5, "B"), cell("L", 5, "A", "red")],
+    [hall("其次", 3, target.cells), donor, target]);
+  assert.deepEqual(routes.map(r => [r.type, r.toName, r.lines.map(x => x.skuId)]),
+    [["WH", "热卖", ["blue-A-M"]], ["CROSS", "热卖", ["blue-A-L"]], ["CROSS", "其次", ["blue-A-M"]]]);
+  assert.deepEqual(computeAllocationRoutes([], [target, hall("B版", 1, [cell("M", 3, "B")])]), []);
+});
+
+test("一次覆盖件数优先于同城，同件数时同城优先于异地整撤", () => {
+  const foreign = hall("外地", 0, [m, l], 30, "温州");
+  assert.equal(computeAllocationRoutes([], [target, hall("本地", 0, [m]), foreign])[0]?.fromName, "外地");
+  const local = hall("本地", 1, [cell("M", 2), cell("L", 2)]);
+  const route = computeAllocationRoutes([], [target, foreign, local])[0]!;
+  assert.equal(route.fromName, "本地");
+  assert.equal(route.sameCity, true);
+  assert.equal(route.note, "只抽重码，原店留齐码");
+});
+
+test("满30天零销整撤，21天起仅抽重码，近21天新补货受保护", () => {
+  const old = hall("老货", 0, [cell("M", 3), l]);
+  assert.match(computeAllocationRoutes([], [old, target])[0]!.note, /其余2件/);
+  assert.deepEqual(computeAllocationRoutes([], [old])[0]?.lines.map(x => x.quantity), [3, 1]);
+  assert.equal(computeAllocationRoutes([], [hall("期初", 0, [m], null)])[0]?.type, "RETURN");
+  for (const [sold, days] of [[0, 21], [0, 29], [1, 50]] as const) {
+    const routes = computeAllocationRoutes([], [target, hall("重码", sold, [m, cell("L", 2)], days)]);
+    assert.deepEqual(routes.map(r => r.lines.map(s => s.sizeId)), [["L"]]);
+    assert.equal(routes[0]?.isFullClear, false);
+  }
+  assert.deepEqual(computeAllocationRoutes([], [target, { ...old, daysSinceArrival: 20 }, hall("新店", 0, [cell("L", 2)], 20)]), []);
+});
+
+test("承载力、片区及品类，西裤优先于父级西服", () => {
+  assert.equal(assessCapacity(6, 3).isCrowded, true);
+  assert.equal(assessCapacity(5, 3).isCrowded, false);
+  assert.equal(assessCapacity(6, 4).isCrowded, false);
+  for (const [name, category] of Object.entries({ 毛皮服装: "warm", 尼克服: "warm", 毛呢夹克: "jacket", 毛呢派克: "jacket",
+    PU服装: "jacket", 套西: "suit", 单西: "suit", 毛衫: "knit", 长袖T恤: "inner", 短袖衬衫: "inner",
+    大版裤: "pants", 内裤: "other", 领带: "other", 辅料及其他: "other" })) assert.equal(resolveCategoryGroup(name), category);
+  assert.equal(resolveCategoryGroup("西裤", "西服"), "pants");
+  assert.equal(resolveCategoryGroup("其他", "保暖服装"), "warm");
+  for (const [name, city] of Object.entries({ 丁桥: "杭州", 永康: "金义", 义乌: "金义", 舟山: "舟山", 余姚: "宁波", 嘉兴: "嘉兴",
+    临海: "台州", 世贸: "温州", 合肥: "合肥", 六安: "六安", 宜兴: "无锡", 长兴: "湖州", 嵊州: "绍兴" })) {
+    assert.equal(resolveHallCity(name + "店"), city);
+  }
+});
+
+test("上海跨日、月界、闰年同比、倒序自定义及固定环比", () => {
+  const now = "2024-02-29T16:00:00Z";
+  for (const n of [7, 14, 30, 90] as const) assert.equal(resolveAnalysisDates(`${n}d`, now).periodDays, n);
+  assert.equal(resolveAnalysisDates("this_month", now).startDate, "2024-03-01");
+  const last = resolveAnalysisDates("last_month", now);
+  assert.equal(last.endDate, "2024-02-29");
+  assert.equal(last.lyEnd, "2023-02-28");
+  assert.equal(last.periodDays, 29);
+  assert.equal(resolveAnalysisDates("custom", now, "2024-03-02", "2024-02-29").periodDays, 3);
+  assert.throws(() => resolveAnalysisDates("custom", now, "2025-02-29", "2025-03-01"));
+  assert.deepEqual([momentumPct(0, 0), momentumPct(2, -1), momentumPct(2, 3)], [0, 100, -33]);
+});
+
+const q: AnalysisListFilter = { ...resolveAnalysisDates("30d", "2026-12-09T00:00:00Z"), hallId: null,
+  canViewProfit: true, page: 1, pageSize: 20, keyword: "", role: "best", seasonIds: [], sortCol: "", catGroup: "all" };
+const halls = [target, hall("未铺", 0, [])].map(({ hallId, hallName, city }) => ({ hallId, hallName, city }));
+function product(): ProductFacts {
+  const facts = emptyHallFacts();
+  facts.sold.set(m.skuId, 15);
+  facts.marginCents = 7500;
+  facts.retailCents = 35000;
+  facts.retailSold = 10;
+  return { base: { productId: "1", productCode: "A", productName: "大衣", categoryName: "大衣", catGroup: "warm",
+    seasons: [], sizeGroupId: "g", isDualFit: false, cost: 25, retailPrice: 99 },
+    specs: new Map([[m.skuId, m], [l.skuId, l]]), halls: new Map([["热卖", facts]]), wh: new Map([[l.skuId, 20]]) };
+}
+
+test("滞销码库存不掩盖热码断货，单厅未铺与均价、毛利独立", () => {
+  const { item, stocked } = projectProduct(product(), halls, q, "总仓");
+  assert.equal(item.whHotStock, 0);
+  assert.equal(item.whStock, 20);
+  assert.equal(item.brokenHallCount, 1);
+  assert.deepEqual(stocked[0]?.cells.map(c => c.isMissing), [true, false]);
+  assert.equal(item.avgPrice, 35);
+  assert.equal(item.bulkSold, 5);
+  assert.equal(item.unitMargin, 5);
+  assert.equal(item.tiedCapital, 500);
+  assert.deepEqual(resolveRankings(item, 30), { best: true, profit: true, shortage: true, overstock: false });
+  const unstocked = projectProduct(product(), halls, { ...q, hallId: "未铺" }, "总仓").item;
+  assert.equal(unstocked.tiedCapital, 0);
+  assert.equal(unstocked.isUnstockedHot, true);
+  assert.deepEqual(resolveRankings(unstocked, 30), { best: false, profit: false, shortage: true, overstock: false });
+  assert.equal(resolveRankings({ ...unstocked, hallDays: 21, hallStock: 3 }, 30).overstock, true);
+});
+
+test("榜单品类计数和汇总先于分页，搜索跨过榜单和品类", () => {
+  const { item } = projectProduct(product(), halls, q, "总仓");
+  const items = Array.from({ length: 21 }, (_, i) => ({ ...item, productId: String(i), sold: i + 1 }));
+  items.push({ ...item, sold: 0, productId: "空" });
+  const other = { ...item, catGroup: "other" as const, sold: 0 };
+  const list = buildAnalysisList([...items, other], { ...q, page: 2 }, halls);
+  assert.equal(list.catGroupCounts.warm, 21);
+  assert.equal(list.total, 21);
+  assert.equal(list.items[0]?.sold, 1);
+  assert.equal(list.summary.totalSold, 231);
+  assert.equal(list.summary.totalMargin, 1575);
+  assert.equal(buildAnalysisList([other], { ...q, keyword: "A", catGroup: "warm" }, halls).total, 1);
+});

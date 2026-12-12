@@ -4,6 +4,9 @@ import Fastify from "fastify";
 import type { DispatchReferenceStorePort } from "../../../packages/application/src/dispatch-reference-contracts.ts";
 import type { AuthenticationService } from "../../../packages/authentication/src/service.ts";
 import { createDispatchReferenceHttpPlugin } from "./dispatch-reference-http.ts";
+import { categoryGroups, type AnalysisQuery } from "../../../packages/application/src/merchandise-analysis-contracts.ts";
+import { analysisContext, buildAnalysisList } from "../../../packages/application/src/merchandise-analysis-engine.ts";
+import { emptyHallFacts, projectProduct } from "../../../packages/application/src/merchandise-analysis-projection.ts";
 
 const TRUSTED_ORIGIN = "https://erp.example.test";
 const ACCOUNT_ID = "11111111-1111-4111-8111-111111111111";
@@ -35,7 +38,35 @@ function stubAuthService(role: "ADMIN" | "WAREHOUSE" | "FINANCE" | "SALESPERSON"
   } as unknown as AuthenticationService;
 }
 
+const halls = [{ hallId: HALL_ID, hallName: "舟山银泰ST", city: "舟山" }];
+// 模拟返回未脱敏的端口，单独验证 HTTP 层不会向仓库泄漏毛利。
+function projected(query: AnalysisQuery) {
+  const hall = emptyHallFacts();
+  hall.sold.set(SKU_ID, 2);
+  hall.marginCents = 6000;
+  return projectProduct({
+    base: { productId: SKU_ID, productName: "羽绒服", productCode: "MA01", catGroup: "warm", categoryName: "羽绒服",
+      isDualFit: false, seasons: [], sizeGroupId: "size", cost: 10, retailPrice: 99 },
+    specs: new Map(), wh: new Map(), halls: new Map([[HALL_ID, hall]]),
+  }, halls, { ...query, canViewProfit: true }, "总仓");
+}
+
+const hint = { productId: SKU_ID, storeSold: 2, storeStock: null, storeAvgPrice: 100, allAvgPrice: 101,
+  lastShipDate: null, daysSinceShip: null };
 const stubStore: DispatchReferenceStorePort = {
+  async getAnalysisMeta() {
+    return { sourceWarehouseId: WH_FROM, sourceWarehouseName: "总仓", canViewProfit: true, halls, seasons: [], categoryGroups };
+  },
+  async queryAnalysisList(query) {
+    return buildAnalysisList([projected(query).item], { ...query, canViewProfit: true }, halls);
+  },
+  async getAnalysisProduct(id, query) {
+    if (id !== SKU_ID) return null;
+    const data = projected(query);
+    return { ...analysisContext(query, halls), ...data.item, canViewProfit: true,
+      sourceWarehouseId: WH_FROM, sourceWarehouseName: "总仓", halls: data.stocked, unstockedHalls: [],
+      matrix: [], colors: [], fits: [], sizeColumns: [], routes: [] };
+  },
   async getMeta() {
     return {
       sourceWarehouseId: WH_FROM,
@@ -61,7 +92,12 @@ const stubStore: DispatchReferenceStorePort = {
   },
   async getProductHalls() { return null; },
   async getSkuMatrix() { return null; },
-  async getReplenishmentHints() { return []; },
+  async getReplenishmentHints(hallId, productIds, days) {
+    assert.equal(hallId, HALL_ID);
+    assert.deepEqual(productIds, [SKU_ID]);
+    assert.equal(days, 90);
+    return [hint];
+  },
   async resolveTransferWarehouses() {
     return { fromWarehouseId: WH_FROM, toWarehouseId: WH_TO, hallName: "舟山银泰ST" };
   },
@@ -143,4 +179,58 @@ test("WAREHOUSE can read dispatch reference and create SKU transfer draft", asyn
   } finally {
     await app.close();
   }
+});
+
+const headers = { cookie: "__Host-naijue_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", origin: TRUSTED_ORIGIN };
+const root = "/dispatch-reference/analysis";
+for (const role of ["ADMIN", "FINANCE", "WAREHOUSE", "SALESPERSON"] as const) {
+  test(`货品分析 ${role} 读权限和利润隔离`, async t => {
+    const { app } = await buildApp(role);
+    t.after(() => app.close());
+    const get = (path: string) => app.inject({ method: "GET", headers, url: root + path });
+    const allowed = role === "ADMIN" || role === "FINANCE";
+    const meta = await get("/meta");
+    const list = await get("/list?canViewProfit=true");
+    const detail = await get("/product/" + SKU_ID);
+    assert.equal((await get("/list?role=profit&keyword=MA")).statusCode, allowed ? 200 : 403);
+    for (const res of [meta, list, detail]) {
+      assert.equal(res.statusCode, role === "SALESPERSON" ? 403 : 200);
+      assert.equal(res.headers["cache-control"], "no-store");
+      if (role !== "SALESPERSON") assert.equal(res.json().canViewProfit, allowed);
+    }
+    if (role === "SALESPERSON") return;
+    assert.equal(list.json().roleCounts.profit, allowed ? 1 : null);
+    assert.equal(list.json().summary.totalMargin, allowed ? 60 : null);
+    for (const item of [list.json().items[0], detail.json()]) {
+      assert.equal(item.unitMargin, allowed ? 30 : null);
+      assert.equal(item.totalMargin, allowed ? 60 : null);
+    }
+  });
+}
+
+test("货品分析参数校验、倒序日期、重复季节和未找到商品", async t => {
+  const { app } = await buildApp("ADMIN");
+  t.after(() => app.close());
+  const get = (path: string) => app.inject({ method: "GET", headers, url: root + path });
+  for (const query of ["role=bad", "role=best&role=profit", "period=custom", "period=8d", "page=0", "page=1.5",
+    "pageSize=21", "hallId=no", "sortCol=sold", "catGroup=other", "startDate=2026-02-29", "endDate=2026-2-1"]) {
+    assert.equal((await get("/list?" + query)).statusCode, 400, query);
+  }
+  assert.equal((await get("/product/bad")).statusCode, 400);
+  assert.equal((await get("/product/" + WH_FROM)).statusCode, 404);
+  assert.equal((await get("/product/" + SKU_ID + "?period=custom")).statusCode, 400);
+  const res = await get("/list?period=custom&startDate=2026-12-09&endDate=2026-12-01&seasonIds=春,夏&seasonIds=冬&hallId=" + HALL_ID);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().mode, "STORE");
+  assert.equal(res.json().startDate, "2026-12-01");
+  assert.equal(res.json().endDate, "2026-12-09");
+});
+
+test("补货表提醒沿用原请求及 hints 合同，保留未知库存", async t => {
+  const { app } = await buildApp("WAREHOUSE");
+  t.after(() => app.close());
+  const post = (productIds: string[]) => app.inject({ method: "POST", url: "/dispatch-reference/replenishment-hints",
+    headers, payload: { hallId: HALL_ID, productIds } });
+  assert.deepEqual((await post([SKU_ID])).json(), { hints: [hint] });
+  assert.deepEqual((await post([])).json(), { hints: [] });
 });

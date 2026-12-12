@@ -1,0 +1,230 @@
+import { DispatchReferenceError } from "./dispatch-reference-contracts.ts";
+import type {
+  AllocationRoute, AnalysisContext, AnalysisDates, AnalysisItem, AnalysisList, AnalysisListFilter,
+  AnalysisQuery, AnalysisRole, Capacity, CategoryGroup, Hall, HallAnalysis, Period, RouteLine, Spec, StockCell,
+} from "./merchandise-analysis-contracts.ts";
+
+const cities: readonly [RegExp, string][] = [
+  [/杭州|丁桥/, "杭州"], [/义乌|金华|兰溪|永康/, "金义"], [/舟山/, "舟山"], [/宁海|余姚|宁波/, "宁波"],
+  [/嘉兴/, "嘉兴"], [/台州|临海|温岭/, "台州"], [/温州|世贸/, "温州"], [/合肥/, "合肥"],
+  [/六安/, "六安"], [/宜兴|江阴|无锡/, "无锡"], [/长兴|湖州/, "湖州"], [/嵊州|绍兴/, "绍兴"],
+];
+export function resolveHallCity(hallName: string): string {
+  return cities.find(([pattern]) => pattern.test(hallName))?.[1] ?? "";
+}
+
+export function resolveCategoryGroup(categoryName: string | null, parentCategoryName: string | null = null): CategoryGroup {
+  const name = [categoryName, parentCategoryName].join("/");
+  if (/内着|内衣|内裤|袜子|配饰|领带|围巾|辅料及其他/.test(categoryName ?? "")) return "other";
+  if (/西裤|长裤|短裤|中裤|休闲裤|牛仔裤|大版裤|松紧裤|裤装/.test(name)) return "pants";
+  if (/保暖服装|羽绒|鹅绒|棉服|防寒|大衣|尼克|毛皮/.test(name)) return "warm";
+  if (/夹克|风衣|派克|皮革服装|PU服装/i.test(name)) return "jacket";
+  if (/西服|套西|单西/.test(name)) return "suit";
+  if (/毛衫/.test(name)) return "knit";
+  if (/卫衣|T恤|衬衫/i.test(name)) return "inner";
+  return "other";
+}
+
+const day = 86_400_000;
+const shift = (date: string, days: number) => new Date(Date.parse(date) + days * day).toISOString().slice(0, 10);
+export const daysBetween = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / day;
+
+function lastYear(date: string): string {
+  const prev = String(Number(date.slice(0, 4)) - 1).padStart(4, "0") + date.slice(4);
+  return prev.endsWith("-02-29") ? prev.slice(0, 8) + "28" : prev;
+}
+
+export function resolveAnalysisDates(period: Period, now: string, start = "", end = ""): AnalysisDates {
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date(now));
+  for (const value of [start, end]) {
+    if (value && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < "0002-01-01" ||
+        !Number.isFinite(Date.parse(value)) || shift(value, 0) !== value)) {
+      throw new DispatchReferenceError("INVALID_DATE", "日期须为有效的 YYYY-MM-DD");
+    }
+  }
+  let endDate = today;
+  let startDate = today.slice(0, 8) + "01";
+  if (period === "custom") {
+    if (!start || !end) throw new DispatchReferenceError("INVALID_DATE", "自定义周期须提供起止日期");
+    [startDate, endDate] = start > end ? [end, start] : [start, end];
+  } else if (period === "last_month") {
+    endDate = shift(startDate, -1);
+    startDate = endDate.slice(0, 8) + "01";
+  } else if (period !== "this_month") {
+    startDate = shift(today, 1 - parseInt(period, 10));
+  }
+  return { today, period, startDate, endDate, periodDays: daysBetween(startDate, endDate) + 1,
+    lyStart: lastYear(startDate), lyEnd: lastYear(endDate) };
+}
+
+export function momentumPct(sold14d: number, prev14d: number): number {
+  return prev14d > 0 ? Math.round((sold14d - prev14d) / prev14d * 100) : sold14d > 0 ? 100 : 0;
+}
+
+export function isSpecHotSize(soldQty: number, specTotalSold: number): boolean {
+  return soldQty >= 2 && (soldQty >= 4 || (specTotalSold > 0 && soldQty / specTotalSold >= 0.08));
+}
+export function isStoreProvenSize(isGlobalHot: boolean, storeSoldQtyAtSize: number): boolean {
+  return isGlobalHot || storeSoldQtyAtSize >= 2;
+}
+export function assessCapacity(onShelfCount: number, sold30d: number): Capacity {
+  const isCrowded = onShelfCount >= 6 && sold30d <= 3;
+  return { onShelfCount, sold30d, isCrowded, suggestion: isCrowded ? "先退旧款再铺" : "可直接铺货" };
+}
+
+type AllocationHall = Pick<HallAnalysis, "hallId" | "hallName" | "city" | "cells" | "sold" | "daysInHall" | "daysSinceArrival">;
+const specKey = (s: Spec) => [s.colorId, s.fitId, s.sizeId].join("/");
+function line({ skuId, colorId, fitId, sizeId }: Spec, quantity: number): RouteLine {
+  return { skuId, colorId, fitId, sizeId, quantity };
+}
+
+// 调出资格与抽屉的滞销标记使用同一保护期和留码规则。
+export function donorPolicy(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival" | "sold">) {
+  const days = h.daysInHall ?? 30;
+  if (days < 21 || (h.daysSinceArrival ?? days) < 21 || h.sold > 1) return "protected";
+  return days >= 30 && h.sold === 0 ? "full" : "surplus";
+}
+
+// 每个真缺码先补一件。所有目标厅共享本次可用量，优先照顾销量高的店。
+export function computeAllocationRoutes(
+  warehouse: readonly StockCell[], halls: readonly AllocationHall[], sourceName = "总仓",
+): AllocationRoute[] {
+  const wh = new Map(warehouse.map(cell => [specKey(cell), cell.stock]));
+  const donors = halls.flatMap(h => {
+    const policy = donorPolicy(h);
+    if (policy === "protected") return [];
+    const full = policy === "full";
+    const available = new Map<string, RouteLine>();
+    for (const cell of h.cells) {
+      const qty = cell.stock - (full ? 0 : 1);
+      if (qty > 0) available.set(specKey(cell), line(cell, qty));
+    }
+    return available.size ? [{ h, full, available, lastRoute: -1 }] : [];
+  });
+  const routes: AllocationRoute[] = [];
+  for (const target of halls.filter(h => h.sold >= 3).sort((a, b) => b.sold - a.sold)) {
+    const pending = new Set<string>();
+    const lines: RouteLine[] = [];
+    for (const c of target.cells) {
+      if (c.stock > 0 || !isStoreProvenSize(c.isHot, c.sold)) continue;
+      const key = specKey(c);
+      const qty = wh.get(key) ?? 0;
+      if (qty > 0) {
+        lines.push(line(c, 1));
+        wh.set(key, qty - 1);
+      } else pending.add(key);
+    }
+    if (lines.length) routes.push({ type: "WH", fromHallId: null, fromName: sourceName, toHallId: target.hallId,
+      toName: target.hallName, lines, isFullClear: false, sameCity: false, note: "总仓优先补缺码" });
+
+    while (pending.size) {
+      let best: { donor: typeof donors[number]; cover: string[]; score: number; sameCity: boolean } | undefined;
+      for (const donor of donors) {
+        const cover = [...pending].filter(k => donor.available.has(k));
+        if (!cover.length) continue;
+        const sameCity = !!target.city && donor.h.city === target.city;
+        const score = cover.length + (sameCity ? 0.6 : 0) + (donor.full ? 0.15 : 0);
+        if (!best || score > best.score) best = { donor, cover, score, sameCity };
+      }
+      if (!best) break;
+      const { donor, cover, sameCity } = best;
+      const picked = cover.map(k => {
+        pending.delete(k);
+        const item = donor.available.get(k)!;
+        if (item.quantity === 1) donor.available.delete(k);
+        else donor.available.set(k, line(item, item.quantity - 1));
+        return line(item, 1);
+      });
+      donor.lastRoute = routes.length;
+      routes.push({ type: "CROSS", fromHallId: donor.h.hallId, fromName: donor.h.hallName,
+        toHallId: target.hallId, toName: target.hallName, lines: picked, sameCity, isFullClear: donor.full,
+        note: donor.full ? "30天0销，可整款调出" : "只抽重码，原店留齐码" });
+    }
+  }
+  for (const { h, full, available, lastRoute } of donors) {
+    if (!full || !available.size) continue;
+    const lines = [...available.values()];
+    if (lastRoute < 0) {
+      routes.push({ type: "RETURN", fromHallId: h.hallId, fromName: h.hallName, toHallId: null, toName: sourceName,
+        lines, sameCity: false, isFullClear: true, note: "30天0销，整款退仓腾衣架" });
+    } else {
+      const left = lines.reduce((sum, l) => sum + l.quantity, 0);
+      routes[lastRoute] = { ...routes[lastRoute]!, note: `该店30天0销，其余${left}件建议一并退仓腾衣架` };
+    }
+  }
+  return routes;
+}
+
+export function analysisContext(q: AnalysisQuery, halls: readonly Hall[]): AnalysisContext {
+  const { period, startDate, endDate, hallId, canViewProfit } = q;
+  const hall = halls.find(h => h.hallId === hallId);
+  if (hallId && !hall) throw new DispatchReferenceError("INVALID_HALL", "所选营业厅不存在或已停用", 404);
+  return { mode: hall ? "STORE" : "ALL", hallName: hall?.hallName ?? null, hallId, period, startDate, endDate, canViewProfit };
+}
+
+export function resolveRankings(item: AnalysisItem, periodDays: number): Record<AnalysisRole, boolean> {
+  const { sold, sold14d, totalStock, whStock, whHotStock, hasAnyHotSpec, hallSold, hallDays, hallStock } = item;
+  const best = (hallSold ?? sold) > 0;
+  return {
+    best, profit: best && item.totalMargin !== null,
+    shortage: hallSold !== null ? item.isHallBroken || item.isUnstockedHot :
+      (sold >= 5 || sold14d >= 2) && (whStock === 0 || (hasAnyHotSpec && whHotStock === 0) || whHotStock <= 5),
+    overstock: hallSold !== null ? (hallDays ?? 0) >= 21 && hallSold <= 1 && (hallStock ?? 0) >= 3 :
+      totalStock >= 10 && (sold <= 3 || (sold > 0 && totalStock / (sold / Math.max(1, periodDays)) > 112)),
+  };
+}
+
+const desc = (a: number | null, b: number | null) =>
+  a === b ? 0 : a === null ? 1 : b === null ? -1 : b - a;
+
+function compareItems(a: AnalysisItem, b: AnalysisItem, q: AnalysisListFilter): number {
+  switch (q.sortCol) {
+    case "14d": return desc(a.hallSold14d ?? a.sold14d, b.hallSold14d ?? b.sold14d);
+    case "ly": return q.hallId ? desc(a.hallLySold, b.hallLySold) : desc(a.lySold, b.lySold);
+    case "wh": return desc(a.whStock, b.whStock);
+    case "store": return desc(a.hallStock ?? a.storeStock, b.hallStock ?? b.storeStock);
+  }
+  switch (q.role) {
+    case "best": return desc(a.hallSold ?? a.sold, b.hallSold ?? b.sold);
+    case "profit": return desc(a.totalMargin, b.totalMargin);
+    case "shortage": return (q.hallId ? Number(b.isHallBroken) - Number(a.isHallBroken) : a.whHotStock - b.whHotStock) || b.sold - a.sold;
+    case "overstock": return desc(a.tiedCapital, b.tiedCapital);
+  }
+}
+
+// 输入已按季节或模糊关键词查出。统计先于分页，品类数量只取当前榜单。
+export function buildAnalysisList(items: readonly AnalysisItem[], q: AnalysisListFilter, halls: readonly Hall[]): AnalysisList {
+  const { page, pageSize, canViewProfit } = q;
+  if (!canViewProfit && q.role === "profit") throw new DispatchReferenceError("FORBIDDEN", "无权查看利润款", 403);
+  const isSearching = !!q.keyword;
+  const roleCounts = { best: 0, profit: canViewProfit ? 0 : null, shortage: 0, overstock: 0 };
+  const catGroupCounts = { all: 0, warm: 0, jacket: 0, suit: 0, knit: 0, inner: 0, pants: 0, other: 0 };
+  const selected: AnalysisItem[] = [];
+  let totalSold = 0, totalWhStock = 0, totalStoreStock = 0, totalOverstockQty = 0;
+  let margin: number | null = canViewProfit ? 0 : null;
+  let capital: number | null = 0;
+  for (const item of items) {
+    if (!isSearching && item.catGroup === "other") continue;
+    const ranks = resolveRankings(item, q.periodDays);
+    if (ranks.best) roleCounts.best++;
+    if (ranks.profit && roleCounts.profit !== null) roleCounts.profit++;
+    if (ranks.shortage) roleCounts.shortage++;
+    if (ranks.overstock) roleCounts.overstock++;
+    if (!isSearching && !ranks[q.role]) continue;
+    catGroupCounts.all++;
+    catGroupCounts[item.catGroup]++;
+    if (!isSearching && q.catGroup !== "all" && q.catGroup !== item.catGroup) continue;
+    selected.push(item);
+    totalSold += item.hallSold ?? item.sold;
+    totalWhStock += item.whStock;
+    totalStoreStock += item.hallStock ?? item.storeStock;
+    if (ranks.overstock) totalOverstockQty += item.hallStock ?? item.totalStock;
+    margin = margin === null || item.totalMargin === null ? null : margin + Math.round(item.totalMargin * 100);
+    capital = capital === null || item.tiedCapital === null ? null : capital + Math.round(item.tiedCapital * 100);
+  }
+  selected.sort((a, b) => compareItems(a, b, q) || a.productCode.localeCompare(b.productCode) || a.productId.localeCompare(b.productId));
+  return { ...analysisContext(q, halls), isSearching, roleCounts, catGroupCounts, total: selected.length, page, pageSize,
+    summary: { totalSold, totalWhStock, totalStoreStock, totalOverstockQty,
+      totalMargin: margin === null ? null : margin / 100, totalTiedCapital: capital === null ? null : capital / 100 },
+    items: selected.slice((page - 1) * pageSize, page * pageSize) };
+}
