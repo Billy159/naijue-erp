@@ -3,7 +3,7 @@ import {
   categoryGroups, type AnalysisListFilter, type AnalysisMeta, type AnalysisProduct, type AnalysisQuery, type Option,
 } from "../../../packages/application/src/merchandise-analysis-contracts.ts";
 import {
-  addStock, amount, analysisContext, assessCapacity, buildAnalysisList, moneyCents, resolveCategoryGroup, resolveHallCity, safeSales,
+  amount, analysisContext, assessCapacity, buildAnalysisList, moneyCents, resolveCategoryGroup, resolveHallCity, safeSales, sumStock,
 } from "../../../packages/application/src/merchandise-analysis-engine.ts";
 import {
   colorFitKey, emptyHallFacts, projectProduct, type ProductFacts,
@@ -164,6 +164,7 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
   const halls = meta.halls.map(h => h.hallId);
   const ids = [...products.keys()];
   const rows = await q(skuSql, [query.startDate, query.endDate, halls, ids, query.canViewProfit, meta.sourceWarehouseId]);
+  const outletValues = new Map<ReturnType<typeof emptyHallFacts>, (number | null)[]>();
   for (const r of rows.rows) {
     const p = products.get(String(r.product_id))!;
     const id = String(r.sku_id);
@@ -182,7 +183,9 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
     }
     for (const [hall, raw] of Object.entries(r.outlets ?? {})) {
       const h = hallFacts(p, hall);
-      h.outletStock = addStock(h.outletStock, stockQuantity(raw));
+      const list = outletValues.get(h) ?? [];
+      list.push(stockQuantity(raw));
+      outletValues.set(h, list);
     }
     for (const sale of (r.hall_sales as Row[] | null) ?? []) {
       const h = hallFacts(p, String(sale.hall_id));
@@ -201,6 +204,7 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
       else if (h.marginCents !== null) h.marginCents += saleInteger(sale.before_fallback) - fallback * (p.fallbackCostCents ?? 0n);
     }
   }
+  for (const [h, list] of outletValues) h.outletStock = sumStock(list);
 
   const trends = await q(`/* analysis:trends */
     SELECT s.product_id, sh.hall_id,
@@ -258,11 +262,17 @@ async function readCapacity(q: PgQuery, product: ProductFacts, halls: string[], 
       JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL
       WHERE p.category_id = ANY($1::uuid[])
     ), shelf AS (
-      SELECT w.hall_id, COUNT(DISTINCT k.product_id) AS styles
-      FROM naijue_erp.inventory_balance ib
-      JOIN peers k ON k.id = ib.sku_id AND k.enabled
-      JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled AND w.name NOT LIKE '%特卖%'
-      WHERE ib.quantity > 0 AND w.hall_id = ANY($2::uuid[]) GROUP BY w.hall_id
+      SELECT hall_id, COUNT(DISTINCT product_id) AS styles
+      FROM (
+        SELECT w.hall_id, k.product_id, ib.sku_id
+        FROM naijue_erp.inventory_balance ib
+        JOIN peers k ON k.id = ib.sku_id AND k.enabled
+        JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled AND w.name NOT LIKE '%特卖%'
+        WHERE w.hall_id = ANY($2::uuid[])
+        GROUP BY w.hall_id, k.product_id, ib.sku_id
+        HAVING SUM(ib.quantity) > 0
+      ) net
+      GROUP BY hall_id
     ), sales AS (
       SELECT sh.hall_id, SUM(sl.quantity) AS sold
       FROM naijue_erp.sales_header sh

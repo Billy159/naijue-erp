@@ -455,10 +455,17 @@ test("占压成本按分精确相乘，单款正负溢出及多款合计溢出�
   }
 });
 
-test("sumStock 按 BigInt 精确带符号累加，不因中途越界丢失最终合法余额", () => {
+test("sumStock 与榜单跨款汇总均按 BigInt 精确带符号累加，不因中途越界丢失最终合法余额", () => {
   assert.equal(sumStock([Number.MAX_SAFE_INTEGER, 2, -Number.MAX_SAFE_INTEGER]), 2);
   assert.equal(sumStock([Number.MAX_SAFE_INTEGER, 2, null]), null);
   assert.equal(sumStock([Number.MAX_SAFE_INTEGER, 2]), null);
+  const make = (id: string, wh: number) => {
+    const p = product();
+    p.wh.set(l.skuId, wh);
+    return projectProduct({ ...p, base: { ...p.base, productId: id, productCode: id } }, halls, q, "总仓", false).listEntry;
+  };
+  const s = buildAnalysisList([make("a", Number.MAX_SAFE_INTEGER), make("b", 2), make("c", -Number.MAX_SAFE_INTEGER)], q, halls).summary;
+  assert.equal(s.totalWhStock, 2);
 });
 
 test("零售与团购退货相抵导致净销量为0且库存为0时，仍参与最高/最低均价营业厅计算", () => {

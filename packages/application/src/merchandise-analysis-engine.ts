@@ -261,8 +261,8 @@ export function buildAnalysisList(
   const roleCounts = { best: 0, profit: canViewProfit ? 0 : null, shortage: 0, overstock: 0 };
   const catGroupCounts = { all: 0, warm: 0, jacket: 0, suit: 0, knit: 0, inner: 0, pants: 0, other: 0 };
   const selected: AnalysisItem[] = [];
-  let totalWhStock: number | null = 0;
-  let totalSold = 0n, totalStoreStock: number | null = 0, totalOverstockQty: number | null = 0;
+  const whStocks: (number | null)[] = [], storeStocks: (number | null)[] = [], overstockQtys: (number | null)[] = [];
+  let totalSold = 0n;
   let margin: bigint | null = null;
   let capital: bigint | null = 0n;
   for (const row of items) {
@@ -281,13 +281,14 @@ export function buildAnalysisList(
     if (!isSearching && q.catGroup !== "all" && q.catGroup !== item.catGroup) continue;
     selected.push(item);
     totalSold += BigInt(item.hallSold ?? item.sold);
-    totalWhStock = addStock(totalWhStock, item.whStock);
-    totalStoreStock = addStock(totalStoreStock, q.hallId ? item.hallStock : item.storeStock);
+    whStocks.push(item.whStock);
+    storeStocks.push(q.hallId ? item.hallStock : item.storeStock);
     const stock = q.hallId ? item.hallStock : item.totalStock;
-    if (stock === null || ranks.overstock) totalOverstockQty = addStock(totalOverstockQty, stock);
+    if (stock === null || ranks.overstock) overstockQtys.push(stock);
     if (canViewProfit && marginCents !== null) margin = (margin ?? 0n) + marginCents;
     capital = capital === null || capitalCents === null || item.tiedCapital === null ? null : capital + capitalCents;
   }
+  const totalWhStock = sumStock(whStocks), totalStoreStock = sumStock(storeStocks), totalOverstockQty = sumStock(overstockQtys);
   selected.sort((a, b) => compareItems(a, b, q) || a.productCode.localeCompare(b.productCode) || a.productId.localeCompare(b.productId));
   return { ...analysisContext(q, halls), isSearching, roleCounts, catGroupCounts, total: selected.length, page, pageSize,
     summary: { totalSold: safeSales(totalSold), totalWhStock, totalStoreStock, totalOverstockQty,
