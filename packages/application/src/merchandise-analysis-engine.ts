@@ -96,7 +96,7 @@ export function assessCapacity(onShelfCount: number, sold30d: number, uncertainS
   return { onShelfCount, sold30d, isCrowded, suggestion: isCrowded ? "先退旧款再铺" : pending ? "库存待核，暂缓建议" : "可直接铺货" };
 }
 
-type AllocationHall = Pick<HallAnalysis, "hallId" | "hallName" | "city" | "cells" | "sold" | "sold30d" | "daysInHall" | "daysSinceArrival">;
+type AllocationHall = Pick<HallAnalysis, "hallId" | "hallName" | "city" | "cells" | "sold" | "sold30d" | "daysInHall" | "daysSinceArrival"> & { readonly hasWarehouseNeg?: boolean };
 const specKey = (s: Spec) => [s.colorId, s.fitId, s.sizeId].join("/");
 export function addStock(a: number | null, b: number | null): number | null {
   return a !== null && b !== null && Number.isSafeInteger(a + b) ? a + b : null;
@@ -142,7 +142,7 @@ export function computeAllocationRoutes(
     if (policy === "protected") return [];
     const full = policy === "full";
     const available = new Map<string, RouteLine>();
-    let blocked = 0n, unknown = false, negativeResidual = false;
+    let blocked = 0n, unknown = false, negativeResidual = Boolean(h.hasWarehouseNeg);
     for (const cell of h.cells) {
       if (cell.stock === null || !Number.isSafeInteger(cell.stock)) { unknown = true; continue; }
       if (cell.stock < 0) negativeResidual = true;

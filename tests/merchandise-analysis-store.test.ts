@@ -134,7 +134,7 @@ test("同厅正价仓和特卖仓按带符号余额净计，负数、已证零�
   // 用 SQLite 对应的聚合函数执行实际库存 CTE，零库存证明由各仓测试数据提供。
   const sql = analysisSkuSql(() => "", () => "w.proven");
   const stock = sql.slice(sql.indexOf("hall_stock AS"), sql.indexOf("sold_by_sku AS")).trim().replace(/,$/, "")
-    .replaceAll("BOOL_AND(", "MIN(").replaceAll("jsonb_object_agg", "json_group_object")
+    .replaceAll("BOOL_AND(", "MIN(").replaceAll("BOOL_OR(", "MAX(").replaceAll("jsonb_object_agg", "json_group_object")
     .replace("ANY($4::uuid[])", "1").replaceAll("GREATEST(", "MAX(");
   const db = new DatabaseSync(":memory:");
   try {
@@ -265,7 +265,8 @@ function analysisRows(data: string) {
     statement.setReadBigInts(true);
     return statement.all().map(r => ({
       ...r, sku_id: r.sku_id, wh_qty: r.wh_qty == null ? null : String(r.wh_qty), enabled: !!r.enabled, transferable: !!r.transferable,
-      quantities: JSON.parse(String(r.quantities)), outlets: JSON.parse(String(r.outlets)), hall_sales: JSON.parse(String(r.hall_sales)),
+      quantities: JSON.parse(String(r.quantities)), outlets: JSON.parse(String(r.outlets)),
+      neg_halls: JSON.parse(String(r.neg_halls)), hall_sales: JSON.parse(String(r.hall_sales)),
     }));
   } finally { db.close(); }
 }

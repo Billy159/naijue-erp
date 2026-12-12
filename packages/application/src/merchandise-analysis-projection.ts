@@ -22,6 +22,7 @@ export interface HallFacts {
   first: string | null;
   last: string | null;
   everSold?: boolean;
+  hasWarehouseNeg?: boolean;
 }
 export interface ProductFacts {
   readonly base: ProductBase;
@@ -91,7 +92,8 @@ function hallAnalysis(h: Hall, f: HallFacts, matrix: readonly StockCell[], today
   const row = { ...h, ...sales, cells, sold30d: f.sold30d, stockComplete: stock !== null, stock, outletStock: f.outletStock,
     firstArrivalDate: f.first, lastArrivalDate: f.last,
     daysInHall: f.first ? daysBetween(f.first, today) : null,
-    daysSinceArrival: f.last ? daysBetween(f.last, today) : null };
+    daysSinceArrival: f.last ? daysBetween(f.last, today) : null,
+    ...(f.hasWarehouseNeg ? { hasWarehouseNeg: true } : {}) };
   return { ...row, isBroken: canReplenish(row) && cells.some(c => c.isMissing) };
 }
 

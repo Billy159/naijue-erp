@@ -119,7 +119,8 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
   hall_stock AS (
     SELECT w.hall_id, k.id AS sku_id,
            ${verifiedSum("NOT w.outlet")} AS qty, ${verifiedSum("w.outlet")} AS outlet_stock,
-           COUNT(*) FILTER (WHERE w.outlet) > 0 AS has_outlet
+           COUNT(*) FILTER (WHERE w.outlet) > 0 AS has_outlet,
+           BOOL_OR(NOT w.outlet AND COALESCE(ib.quantity, 0) < 0) AS has_neg
     FROM naijue_erp.sku k CROSS JOIN warehouses w
     LEFT JOIN naijue_erp.inventory_balance ib ON ib.warehouse_id = w.id AND ib.sku_id = k.id
     WHERE k.product_id = ANY($4::uuid[]) AND (k.enabled OR EXISTS (
@@ -131,13 +132,14 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
   stock AS (
     SELECT sku_id, CAST(MAX(qty) FILTER (WHERE hall_id IS NULL) AS text) AS wh_qty,
            jsonb_object_agg(hall_id, CAST(qty AS text)) FILTER (WHERE hall_id IS NOT NULL AND qty IS NOT NULL) AS quantities,
-           jsonb_object_agg(hall_id, CAST(outlet_stock AS text)) FILTER (WHERE hall_id IS NOT NULL AND has_outlet) AS outlets
+           jsonb_object_agg(hall_id, CAST(outlet_stock AS text)) FILTER (WHERE hall_id IS NOT NULL AND has_outlet) AS outlets,
+           jsonb_object_agg(hall_id, 1) FILTER (WHERE hall_id IS NOT NULL AND has_neg) AS neg_halls
     FROM hall_stock GROUP BY sku_id
   ),
   sold_by_sku AS (
     SELECT sku_id, jsonb_agg(sales) AS hall_sales FROM sales GROUP BY sku_id
   )
-  SELECT st.wh_qty, st.quantities, st.outlets, d.hall_sales, k.id AS sku_id, k.product_id, k.color_id, k.fit_id, k.size_id, k.enabled,
+  SELECT st.wh_qty, st.quantities, st.outlets, st.neg_halls, d.hall_sales, k.id AS sku_id, k.product_id, k.color_id, k.fit_id, k.size_id, k.enabled,
          c.name AS color_name, f.name AS fit_name, st.sku_id IS NOT NULL AS in_stock_scope,
          (p.enabled AND k.enabled AND c.enabled AND f.enabled
           AND EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id = p.size_group_id AND m.size_id = k.size_id)) AS transferable
@@ -189,6 +191,7 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
       list.push(stockQuantity(raw));
       outletValues.set(h, list);
     }
+    for (const hall of Object.keys((r.neg_halls as Record<string, unknown> | null) ?? {})) hallFacts(p, hall).hasWarehouseNeg = true;
     for (const sale of (r.hall_sales as Row[] | null) ?? []) {
       const h = hallFacts(p, String(sale.hall_id));
       if (sale.sold != null) {
