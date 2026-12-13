@@ -44,18 +44,21 @@ export default function ListPage(p: Options & { initialDrawer?: InitialTransferD
         }}
         denied={p.denied}
       />
-      <TransfersV2Drawer
-        visible={drawer !== null}
-        mode={drawer?.mode ?? 'view'}
-        documentId={drawer?.mode === 'view' ? drawer.id : null}
-        options={p}
-        onClose={() => {
-          setDrawer(null);
-          if (p.initialDrawer) p.navigate('transfer');
-        }}
-        onOpenDocument={id => setDrawer({ mode: 'view', id })}
-        onListChanged={refreshList}
-      />
+      {drawer !== null && (
+        <TransfersV2Drawer
+          key={drawer.mode === 'create' ? 'create' : `view:${drawer.id}`}
+          visible
+          mode={drawer.mode}
+          documentId={drawer.mode === 'view' ? drawer.id : null}
+          options={p}
+          onClose={() => {
+            setDrawer(null);
+            if (p.initialDrawer) p.navigate('transfer');
+          }}
+          onOpenDocument={id => setDrawer({ mode: 'view', id })}
+          onListChanged={refreshList}
+        />
+      )}
     </>
   );
 }

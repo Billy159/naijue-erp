@@ -958,11 +958,14 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
   const writeState = useSyncExternalStore(workspace.subscribe, workspace.getSnapshot, workspace.getSnapshot);
   const createState = useSyncExternalStore(session.create.subscribe, session.create.getSnapshot, session.create.getSnapshot);
 
-  const [detailQuery] = useState(() => new LatestQuery({
+  const isCreate = p.mode === 'create';
+  const docId = !isCreate ? p.documentId : null;
+  const detailQuery = useMemo(() => new LatestQuery({
     scope,
     execute: session.readViewedDetail,
     versionOf: detail => BigInt(detail.document.header.version),
-  }));
+  }), [scope, session.readViewedDetail, docId]);
+  useEffect(() => () => detailQuery.dispose(), [detailQuery]);
   const detailState = useSyncExternalStore(detailQuery.subscribe, detailQuery.getSnapshot, detailQuery.getSnapshot);
   const yintaiReader = useMemo(() => createProductFullPageHttpReader(http, ['barcodes']), [http]);
 
@@ -990,10 +993,9 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
   const pendingApproveVersion = useRef<number | null>(null);
   const defaultRequest = useRef<AbortController | null>(null);
 
-  const isCreate = p.mode === 'create';
-  const docId = !isCreate ? p.documentId : null;
   const role = effectiveOperationalRole(principal) ?? principal.role;
-  const data = detailState.success?.data;
+  const rawDetailData = detailState.success?.data;
+  const data = rawDetailData && docId && rawDetailData.document.header.id === docId ? rawDetailData : undefined;
 
   const stopScan = useCallback(() => {
     setScanController(prev => { prev?.dispose(); return null; });
@@ -1126,6 +1128,12 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     else { if (!['submitting', 'checking', 'replaying', 'uncertain'].includes(workspace.getSnapshot().write.phase)) autoEditVersion.current = null; setNotice(workspace.getSnapshot().notice ?? '审核尚未完成，已保存草稿。'); }
   };
 
+  const finishCreatedToView = useCallback((savedId: string) => {
+    p.options.view.reload = true;
+    p.options.reset();
+    p.options.navigate('transfer/view/' + encodeURIComponent(savedId));
+  }, [p.options]);
+
   const approveNewlyCreated = async (savedId: string, savedVersion: number) => {
     setApproving(true);
     try {
@@ -1139,7 +1147,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
         const after = workspace.getSnapshot().write;
         if (['submitting', 'checking', 'replaying', 'uncertain'].includes(after.phase)) return;
       }
-      if (scope.active) { p.onListChanged(); p.onOpenDocument(savedId); }
+      if (scope.active) finishCreatedToView(savedId);
     } finally {
       if (scope.active) setApproving(false);
     }
@@ -1156,8 +1164,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
           void approveNewlyCreated(after.result.transferId, after.result.version);
         } else {
           approveAfterSavePending.current = false;
-          p.onListChanged();
-          p.onOpenDocument(after.result.transferId);
+          finishCreatedToView(after.result.transferId);
         }
         return;
       }
@@ -1275,8 +1282,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
       if (['submitting', 'checking', 'replaying', 'uncertain'].includes(current.phase)) return;
       if (current.phase !== 'committed' || !current.result) { approveAfterSavePending.current = false; return; }
       if (!approveAfterSavePending.current) {
-        p.onListChanged();
-        p.onOpenDocument(current.result.transferId);
+        finishCreatedToView(current.result.transferId);
         return;
       }
       approveAfterSavePending.current = false;
@@ -1571,6 +1577,30 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
               actions={<UiButton onClick={() => workspace.cancelWaiting()}>取消等待</UiButton>}
             >
               正在处理请求，请稍候…
+            </UiAlertBar>
+          </div>
+        ) : null}
+
+        {writeState.write.phase === 'uncertain' && !recovery ? (
+          <div style={{ marginBottom: 12 }}>
+            <UiAlertBar
+              tone="warning"
+              label="待确认"
+              actions={<UiButton type="primary" onClick={() => setRecovery(true)}>查看保存进度</UiButton>}
+            >
+              {writeState.notice ?? uncertainOperation.body}
+            </UiAlertBar>
+          </div>
+        ) : null}
+
+        {isCreate && writeState.write.phase === 'committed' && writeState.write.result ? (
+          <div style={{ marginBottom: 12 }}>
+            <UiAlertBar
+              tone="success"
+              label="已保存"
+              actions={<UiButton type="primary" onClick={() => finishCreatedToView(writeState.write.result!.transferId)}>查看已保存单据</UiButton>}
+            >
+              单据已保存成功。
             </UiAlertBar>
           </div>
         ) : null}
