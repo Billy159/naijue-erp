@@ -81,6 +81,7 @@ interface DailySale {
   readonly outSold: bigint;
   readonly retSold: bigint;
   readonly retCents: bigint;
+  readonly revCents: bigint;
   readonly bfCents: bigint | null;
   readonly fbQty: bigint;
   readonly nf: boolean;
@@ -133,7 +134,7 @@ function buildProductFacts(
   };
   const d29 = addDaysIso(endDate, -29), d13 = addDaysIso(endDate, -13), d27 = addDaysIso(endDate, -27), d14 = addDaysIso(endDate, -14);
   const activeHalls = new Set(topo.halls.map(h => h.hallId));
-  type SkuHallAgg = { hasSold: boolean; sold: bigint; outSold: bigint; retSold: bigint; retCents: bigint; bf: bigint; nf: boolean; fbQty: bigint };
+  type SkuHallAgg = { hasSold: boolean; sold: bigint; outSold: bigint; retSold: bigint; retCents: bigint; revCents: bigint; bf: bigint; nf: boolean; fbQty: bigint };
   const salesBySku = new Map<string, Map<string, SkuHallAgg>>();
   const trendsByHall = new Map<string, { s30: bigint; s14: bigint; p14: bigint; hasLy: boolean; ly: bigint }>();
 
@@ -143,9 +144,9 @@ function buildProductFacts(
       let byHall = salesBySku.get(ds.skuId);
       if (!byHall) { byHall = new Map(); salesBySku.set(ds.skuId, byHall); }
       let agg = byHall.get(ds.hallId);
-      if (!agg) { agg = { hasSold: false, sold: 0n, outSold: 0n, retSold: 0n, retCents: 0n, bf: 0n, nf: false, fbQty: 0n }; byHall.set(ds.hallId, agg); }
+      if (!agg) { agg = { hasSold: false, sold: 0n, outSold: 0n, retSold: 0n, retCents: 0n, revCents: 0n, bf: 0n, nf: false, fbQty: 0n }; byHall.set(ds.hallId, agg); }
       if (ds.sold !== null) { agg.hasSold = true; agg.sold += ds.sold; }
-      agg.outSold += ds.outSold; agg.retSold += ds.retSold; agg.retCents += ds.retCents;
+      agg.outSold += ds.outSold; agg.retSold += ds.retSold; agg.retCents += ds.retCents; agg.revCents += ds.revCents;
       if (ds.bfCents !== null) agg.bf += ds.bfCents;
       if (ds.nf) agg.nf = true;
       agg.fbQty += ds.fbQty;
@@ -210,7 +211,7 @@ function buildProductFacts(
           const cfk = colorFitKey(k.spec);
           facts.soldByColorFit.set(cfk, (facts.soldByColorFit.get(cfk) ?? 0n) + sale.sold);
         }
-        hf.outletSold += sale.outSold; hf.retailSold += sale.retSold; hf.retailCents += sale.retCents;
+        hf.outletSold += sale.outSold; hf.retailSold += sale.retSold; hf.retailCents += sale.retCents; hf.revenueCents += sale.revCents;
         if (sale.nf && cp.fallbackCostCents == null) hf.marginCents = null;
         else if (hf.marginCents !== null) hf.marginCents += sale.bf - sale.fbQty * (cp.fallbackCostCents ?? 0n);
       }
@@ -312,7 +313,7 @@ async function loadProductsSlice(q: PgQuery, topo: Topology, filterIds: readonly
   const salesRes = await q(`/* analysis:v2-daily-sales */
     SELECT to_char(business_date, 'YYYY-MM-DD') AS d, hall_id, sku_id, product_id,
            sold::text AS sold, regular_non_gift_sold::text AS rng, outlet_sold::text AS out_s,
-           retail_sold::text AS ret_s, retail_cents::text AS ret_c,
+           retail_sold::text AS ret_s, retail_cents::text AS ret_c, revenue_cents::text AS rev_c,
            before_fallback_cents::text AS bf_c, fallback_qty::text AS fb_q, needs_fallback AS nf
     FROM naijue_erp.hall_sku_daily_sales_summary
     ${scoped ? "WHERE product_id = ANY($1::uuid[])" : ""}`, scoped ? [filterIds] : []);
@@ -343,7 +344,7 @@ async function loadProductsSlice(q: PgQuery, topo: Topology, filterIds: readonly
       d: String(r.d), hallId: String(r.hall_id), skuId: String(r.sku_id),
       sold: r.sold == null ? null : parseBigInt(r.sold),
       rng: r.rng == null ? null : parseBigInt(r.rng),
-      outSold: parseBigInt(r.out_s), retSold: parseBigInt(r.ret_s), retCents: parseBigInt(r.ret_c),
+      outSold: parseBigInt(r.out_s), retSold: parseBigInt(r.ret_s), retCents: parseBigInt(r.ret_c), revCents: parseBigInt(r.rev_c),
       bfCents: r.bf_c == null ? null : parseBigInt(r.bf_c), fbQty: parseBigInt(r.fb_q), nf: Boolean(r.nf),
     });
   }
