@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
+import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import Fastify, { type FastifyInstance } from "fastify";
+
 import { BoundedPostgresPool, type PostgresPoolDriverFactory } from "../../../adapters/postgres/src/bounded-pool.ts";
 import {
   createSourceConfirmedApplicationReadAuthorization,
@@ -59,6 +62,44 @@ function exactHttpsOrigin(value: unknown): value is string {
   } catch {
     return false;
   }
+}
+
+const brotliAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
+
+function negotiateCompression(acceptEncoding: string | string[] | undefined): "br" | "gzip" | null {
+  const raw = Array.isArray(acceptEncoding) ? acceptEncoding.join(",") : acceptEncoding;
+  if (!raw) return null;
+  let br = false, gz = false;
+  for (const token of raw.split(",")) {
+    const [encRaw = "", ...params] = token.trim().toLowerCase().split(";");
+    const qParam = params.find(p => p.trim().startsWith("q="));
+    if (qParam && Number(qParam.trim().slice(2)) === 0) continue;
+    if (encRaw === "br") br = true;
+    else if (encRaw === "gzip") gz = true;
+  }
+  return br ? "br" : gz ? "gzip" : null;
+}
+
+export function installDynamicCompression(app: FastifyInstance): void {
+  app.addHook("onSend", async (request, reply, payload) => {
+    if (request.method === "HEAD" || (typeof payload !== "string" && !Buffer.isBuffer(payload)) || reply.hasHeader("content-encoding")) return payload;
+    const ct = String(reply.getHeader("content-type") ?? "");
+    if (ct && !/^(?:application\/json|text\/)/i.test(ct)) return payload;
+    const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload, "utf8");
+    if (buf.byteLength < 1024) return payload;
+    const prevVary = String(reply.getHeader("vary") ?? "");
+    if (!/\baccept-encoding\b/i.test(prevVary)) reply.header("Vary", prevVary ? `${prevVary}, Accept-Encoding` : "Accept-Encoding");
+    const enc = negotiateCompression(request.headers["accept-encoding"]);
+    if (!enc) return payload;
+    const compressed = enc === "br"
+      ? await brotliAsync(buf, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4, [zlibConstants.BROTLI_PARAM_SIZE_HINT]: buf.byteLength } })
+      : await gzipAsync(buf, { level: 6 });
+    if (compressed.byteLength >= buf.byteLength) return payload;
+    reply.header("Content-Encoding", enc);
+    reply.removeHeader("content-length");
+    return compressed;
+  });
 }
 
 export async function createPostgresRuntime35ApplicationApi(
@@ -127,6 +168,7 @@ export async function createPostgresRuntime35ApplicationApi(
 
     app = Fastify({ logger: false, trustProxy: false, bodyLimit: 65_536, genReqId: request => requestDiagnostic(request)?.requestId ?? randomUUID() });
     installRequestDiagnostics(app);
+    installDynamicCompression(app);
     app.addHook("onClose", async () => {
       closing = true;
       try { capacity.close(); } finally { await ownedPool.dispose(); }
