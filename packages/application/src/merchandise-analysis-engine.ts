@@ -224,8 +224,7 @@ export function resolveProfitThreshold(items: readonly (AnalysisItem | AnalysisL
   const margins: number[] = [];
   for (const row of items) {
     const item = "item" in row ? row.item : row;
-    if (!isSearching && item.catGroup === "other") continue;
-    if ((item.hallSold ?? item.sold) > 0 && item.totalMargin !== null && item.unitMargin !== null) {
+    if ((isSearching || item.catGroup !== "other") && (item.hallSold ?? item.sold) > 0 && item.totalMargin !== null && item.unitMargin !== null) {
       margins.push(item.unitMargin);
     }
   }
@@ -236,14 +235,12 @@ export function resolveProfitThreshold(items: readonly (AnalysisItem | AnalysisL
 
 export function resolveRankings(item: AnalysisItem, periodDays: number, profitThreshold: number | null = null): Record<AnalysisRole, boolean> {
   const { sold, sold14d, totalStock, whPositiveStock, whHotStock, hasAnyHotSpec, hallSold } = item;
-  const soldForScope = hallSold ?? sold;
-  const best = soldForScope > 0;
-  const minProfitSold = hallSold !== null ? 1 : 3;
+  const scopedSold = hallSold ?? sold;
+  const best = scopedSold > 0;
   return {
     best,
-    profit: best && soldForScope >= minProfitSold && item.totalMargin !== null && item.totalMargin > 0
-      && item.unitMargin !== null && item.unitMargin > 0
-      && (profitThreshold === null || item.unitMargin >= profitThreshold),
+    profit: best && scopedSold >= (hallSold !== null ? 1 : 3) && (item.totalMargin ?? 0) > 0 && (item.unitMargin ?? 0) > 0
+      && (profitThreshold === null || item.unitMargin! >= profitThreshold),
     shortage: hallSold !== null ? item.isHallBroken || item.isUnstockedHot :
       item.canTransfer && item.whStock !== null && whPositiveStock !== null && (sold >= 5 || sold14d >= 2) &&
       (whPositiveStock === 0 || (hasAnyHotSpec && whHotStock !== null && whHotStock <= 5)),
@@ -261,12 +258,8 @@ function compareItems(a: AnalysisItem, b: AnalysisItem, q: AnalysisListFilter): 
     case "ly": return q.hallId ? desc(a.hallLySold, b.hallLySold) : desc(a.lySold, b.lySold);
     case "wh": return desc(a.whStock, b.whStock);
     case "store": return q.hallId ? desc(a.hallStock, b.hallStock) : desc(a.storeStock, b.storeStock);
-    case "margin":
-      if (q.canViewProfit && q.role === "profit") return desc(a.totalMargin, b.totalMargin) || desc(a.unitMargin, b.unitMargin);
-      break;
-    case "rate":
-      if (q.canViewProfit && q.role === "profit") return desc(a.marginRate, b.marginRate) || desc(a.unitMargin, b.unitMargin);
-      break;
+    case "margin": if (q.canViewProfit && q.role === "profit") return desc(a.totalMargin, b.totalMargin) || desc(a.unitMargin, b.unitMargin); break;
+    case "rate": if (q.canViewProfit && q.role === "profit") return desc(a.marginRate, b.marginRate) || desc(a.unitMargin, b.unitMargin); break;
   }
   switch (q.role) {
     case "best": return desc(a.hallSold ?? a.sold, b.hallSold ?? b.sold);
