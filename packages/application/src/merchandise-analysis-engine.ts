@@ -220,11 +220,30 @@ export function analysisContext(q: AnalysisQuery, halls: readonly Hall[]): Analy
   return { mode: hall ? "STORE" : "ALL", hallName: hall?.hallName ?? null, hallId, period, startDate, endDate, canViewProfit };
 }
 
-export function resolveRankings(item: AnalysisItem, periodDays: number): Record<AnalysisRole, boolean> {
+export function resolveProfitThreshold(items: readonly (AnalysisItem | AnalysisListEntry)[], isSearching = false): number | null {
+  const margins: number[] = [];
+  for (const row of items) {
+    const item = "item" in row ? row.item : row;
+    if (!isSearching && item.catGroup === "other") continue;
+    if ((item.hallSold ?? item.sold) > 0 && item.totalMargin !== null && item.unitMargin !== null) {
+      margins.push(item.unitMargin);
+    }
+  }
+  if (!margins.length) return null;
+  margins.sort((a, b) => b - a);
+  return margins[Math.floor((margins.length - 1) * 0.25)]!;
+}
+
+export function resolveRankings(item: AnalysisItem, periodDays: number, profitThreshold: number | null = null): Record<AnalysisRole, boolean> {
   const { sold, sold14d, totalStock, whPositiveStock, whHotStock, hasAnyHotSpec, hallSold } = item;
-  const best = (hallSold ?? sold) > 0;
+  const soldForScope = hallSold ?? sold;
+  const best = soldForScope > 0;
+  const minProfitSold = hallSold !== null ? 1 : 3;
   return {
-    best, profit: best && item.totalMargin !== null,
+    best,
+    profit: best && soldForScope >= minProfitSold && item.totalMargin !== null && item.totalMargin > 0
+      && item.unitMargin !== null && item.unitMargin > 0
+      && (profitThreshold === null || item.unitMargin >= profitThreshold),
     shortage: hallSold !== null ? item.isHallBroken || item.isUnstockedHot :
       item.canTransfer && item.whStock !== null && whPositiveStock !== null && (sold >= 5 || sold14d >= 2) &&
       (whPositiveStock === 0 || (hasAnyHotSpec && whHotStock !== null && whHotStock <= 5)),
@@ -242,10 +261,16 @@ function compareItems(a: AnalysisItem, b: AnalysisItem, q: AnalysisListFilter): 
     case "ly": return q.hallId ? desc(a.hallLySold, b.hallLySold) : desc(a.lySold, b.lySold);
     case "wh": return desc(a.whStock, b.whStock);
     case "store": return q.hallId ? desc(a.hallStock, b.hallStock) : desc(a.storeStock, b.storeStock);
+    case "margin":
+      if (q.canViewProfit && q.role === "profit") return desc(a.totalMargin, b.totalMargin) || desc(a.unitMargin, b.unitMargin);
+      break;
+    case "rate":
+      if (q.canViewProfit && q.role === "profit") return desc(a.marginRate, b.marginRate) || desc(a.unitMargin, b.unitMargin);
+      break;
   }
   switch (q.role) {
     case "best": return desc(a.hallSold ?? a.sold, b.hallSold ?? b.sold);
-    case "profit": return desc(a.totalMargin, b.totalMargin);
+    case "profit": return desc(a.unitMargin, b.unitMargin) || desc(a.totalMargin, b.totalMargin);
     case "shortage": return (q.hallId ? Number(b.isHallBroken) - Number(a.isHallBroken) : (a.whHotStock ?? 0) - (b.whHotStock ?? 0)) || b.sold - a.sold;
     case "overstock": return desc(a.tiedCapital, b.tiedCapital);
   }
@@ -263,6 +288,7 @@ export function buildAnalysisList(
   const { page, pageSize, canViewProfit } = q;
   if (!canViewProfit && q.role === "profit") throw new DispatchReferenceError("FORBIDDEN", "无权查看利润款", 403);
   const isSearching = !!q.keyword;
+  const profitThreshold = canViewProfit ? resolveProfitThreshold(items, isSearching) : null;
   const roleCounts = { best: 0, profit: canViewProfit ? 0 : null, shortage: 0, overstock: 0 };
   const catGroupCounts = { all: 0, warm: 0, jacket: 0, suit: 0, knit: 0, inner: 0, pants: 0, other: 0 };
   const selected: AnalysisItem[] = [];
@@ -275,7 +301,7 @@ export function buildAnalysisList(
       item: row, marginCents: moneyCents(row.totalMargin), capitalCents: moneyCents(row.tiedCapital),
     };
     if (!isSearching && item.catGroup === "other") continue;
-    const ranks = resolveRankings(item, q.periodDays);
+    const ranks = resolveRankings(item, q.periodDays, profitThreshold);
     if (ranks.best) roleCounts.best++;
     if (ranks.profit && roleCounts.profit !== null) roleCounts.profit++;
     if (ranks.shortage) roleCounts.shortage++;

@@ -21,7 +21,7 @@ function response(url: URL, canViewProfit: boolean) {
   const f = { ...params, ...resolveAnalysisDates(params.period as AnalysisListFilter['period'], '2026-12-12T00:00:00Z', params.startDate, params.endDate), canViewProfit,
     hallId: params.hallId ?? null, page: Number(params.page), pageSize: Number(params.pageSize) } as AnalysisListFilter;
   const protectedOnly = f.role === 'overstock' && !f.hallId;
-  const hot: HallFacts = { ...emptyHallFacts(), sold30d: 8, sold: new Map([['A', 8n]]), stock: new Map([['A', 0], ['B', 1]]), marginCents: 26000n };
+  const hot: HallFacts = { ...emptyHallFacts(), sold30d: 8, sold: new Map([['A', 8n]]), stock: new Map([['A', 0], ['B', 1]]), marginCents: 26000n, revenueCents: 32500n };
   const slow: HallFacts = { ...emptyHallFacts(), first: '2026-09-01', last: protectedOnly ? '2026-12-11' : '2026-10-01', stock: new Map([['A', 15]]) };
   const zero = () => ({ ...emptyHallFacts(), stock: new Map([['A', 0], ['B', 0]]) });
   const wh = new Map([['A', 0]]);
@@ -166,7 +166,10 @@ test('货品分析只读交互：查询才生效、筛选与榜单、真实尺�
       assert.match(one('thead')!.textContent!, /补单 & 跨厅调货建议/);
       if (role === 'ADMIN') {
         await refresh('.ma-tabs button', '利润款');
-        assert.match(one('thead')!.textContent!, /最高均价厅 vs 最低均价厅/);
+        assert.match(one('thead')!.textContent!, /单件毛利 ↓.*毛利额 ↕.*毛利率 ↕.*最高均价厅 vs 最低均价厅/);
+        assert.match(one('tbody')!.textContent!, /80\.0%/);
+        assert.equal((await refresh('th button', '毛利额')).get('sortCol'), 'margin');
+        assert.equal((await refresh('th button', '毛利率')).get('sortCol'), 'rate');
       }
       await refresh('.ma-tabs button', '畅销款');
       await click('[aria-label="统计周期"]');

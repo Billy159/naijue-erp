@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   amount, assessCapacity, buildAnalysisList, computeAllocationRoutes, isSpecHotSize, isStoreProvenSize, momentumPct,
-  resolveAnalysisDates, resolveCategoryGroup, resolveHallCity, resolveRankings, sumStock,
+  resolveAnalysisDates, resolveCategoryGroup, resolveHallCity, resolveProfitThreshold, resolveRankings, sumStock,
 } from "./merchandise-analysis-engine.ts";
 import { emptyHallFacts, projectProduct, type ProductFacts } from "./merchandise-analysis-projection.ts";
 import type { AnalysisListFilter, StockCell } from "./merchandise-analysis-contracts.ts";
@@ -497,4 +497,71 @@ test("零售与团购退货相抵导致净销量为0且库存为0时，仍参与
   const p3 = product();
   p3.halls.get("未铺")!.stock.set(m.skuId, 12);
   assert.equal(projectProduct(p3, halls, { ...q, hallId: "未铺" }, "总仓", false).item.isHallOverstock, true);
+});
+
+test("利润款按当前范围单件毛利前25%动态取线，全盘需满3件、单店满1件，支持单件毛利/毛利额/毛利率切换排序", () => {
+  const mk = (code: string, sold: number, unitMargin: number, revenueYuan: number, hallId: string | null = null) => {
+    const p = product();
+    const h = p.halls.get("热卖")!;
+    h.sold.set(m.skuId, BigInt(sold));
+    h.marginCents = BigInt(Math.round(unitMargin * sold * 100));
+    h.revenueCents = BigInt(Math.round(revenueYuan * 100));
+    return projectProduct({ ...p, base: { ...p.base, productId: code, productCode: code } }, halls, { ...q, hallId }, "总仓", false).listEntry;
+  };
+  // 冬季高单价池（9款）：单件毛利 800, 750, 700, 600..50，前25%线为 index=Math.floor(8*0.25)=2 即 700
+  const winter = [
+    mk("W1", 2, 800, 2000),   // 销量不足3件，全盘不进利润榜
+    mk("W2", 4, 700, 4000),   // 700 >= 700 且销量4，单件毛利700，毛利额2800，毛利率70%
+    mk("W3", 10, 750, 9000),  // 750 >= 700 且销量10，单件毛利750，毛利额7500，毛利率83.3%
+    mk("W4", 20, 600, 15000), // 低于动态门槛700
+    mk("W5", 5, 500, 3000),
+    mk("W6", 5, 400, 2500),
+    mk("W7", 5, 300, 2000),
+    mk("W8", 5, 100, 1000),
+    mk("W9", 5, 50, 500),
+  ];
+  assert.equal(resolveProfitThreshold(winter), 700);
+  const wDefault = buildAnalysisList(winter, { ...q, role: "profit" }, halls);
+  assert.deepEqual(wDefault.items.map(i => i.productCode), ["W3", "W2"]);
+  assert.equal(wDefault.roleCounts.profit, 2);
+  assert.equal(wDefault.items[0]?.marginRate, 83.3);
+  const wByMargin = buildAnalysisList(winter, { ...q, role: "profit", sortCol: "margin" }, halls);
+  assert.deepEqual(wByMargin.items.map(i => i.productCode), ["W3", "W2"]);
+  // 构造单件毛利与毛利额/毛利率排序不同的三款验证切换
+  const tri = [
+    mk("P1", 3, 900, 3600),   // unit 900, total 2700, rate 75.0%
+    mk("P2", 10, 600, 6500),  // unit 600, total 6000, rate 92.3%
+    mk("P3", 4, 700, 3200),   // unit 700, total 2800, rate 87.5%
+    mk("P4", 4, 100, 500),
+    mk("P5", 4, 100, 500),
+    mk("P6", 4, 100, 500),
+    mk("P7", 4, 100, 500),
+    mk("P8", 4, 100, 500),
+    mk("P9", 4, 100, 500),
+  ];
+  assert.equal(resolveProfitThreshold(tri), 600);
+  assert.deepEqual(buildAnalysisList(tri, { ...q, role: "profit", sortCol: "" }, halls).items.map(i => i.productCode), ["P1", "P3", "P2"]);
+  assert.deepEqual(buildAnalysisList(tri, { ...q, role: "profit", sortCol: "margin" }, halls).items.map(i => i.productCode), ["P2", "P3", "P1"]);
+  assert.deepEqual(buildAnalysisList(tri, { ...q, role: "profit", sortCol: "rate" }, halls).items.map(i => i.productCode), ["P2", "P3", "P1"]);
+  // 夏季低单价池：单件毛利 320..80，动态门槛自动降到 280，仍能精准挑出夏装高毛利主力款
+  const summer = [
+    mk("S1", 5, 320, 2000),
+    mk("S2", 6, 280, 2000),
+    mk("S3", 8, 220, 2000),
+    mk("S4", 8, 180, 1800),
+    mk("S5", 8, 150, 1500),
+    mk("S6", 8, 120, 1200),
+    mk("S7", 8, 100, 1000),
+    mk("S8", 8, 80, 900),
+  ];
+  assert.equal(resolveProfitThreshold(summer), 280);
+  assert.deepEqual(buildAnalysisList(summer, { ...q, role: "profit" }, halls).items.map(i => i.productCode), ["S1", "S2"]);
+  // 单店模式动销门槛放宽至 >= 1 件；亏损款永不入利润榜
+  const storePool = [mk("ST1", 1, 500, 700, "热卖"), mk("ST2", 2, -50, 200, "热卖")];
+  assert.deepEqual(buildAnalysisList(storePool, { ...q, hallId: "热卖", role: "profit" }, halls).items.map(i => i.productCode), ["ST1"]);
+  const lossOnly = [mk("L1", 5, -20, 500)];
+  assert.equal(buildAnalysisList(lossOnly, { ...q, role: "profit" }, halls).items.length, 0);
+  // 无利润权限时 marginRate 为 null，且按毛利/毛利率排序不生效
+  const noProfit = projectProduct(product(), halls, { ...q, canViewProfit: false }, "总仓", false).item;
+  assert.equal(noProfit.marginRate, null);
 });

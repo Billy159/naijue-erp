@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { AnalysisItem as Item, AnalysisList, PriceHall, RouteSummary } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import type { Filters } from './api.ts';
-import { money, Tag, Trend } from './shared.tsx';
+import { money, pct, Tag, Trend } from './shared.tsx';
 
 type Sort = Filters['sortCol'];
 type Column = { title: string; cell: (row: Item) => ReactNode; sort?: Sort; left?: boolean };
@@ -43,9 +43,10 @@ function columns(f: Filters, local: boolean): Column[] {
   const advice = (title: string) => text(title, r => r.suggestion ?? '—');
   switch (f.keyword ? 'best' : f.role) {
     case 'profit':
-      return [num(local ? '本店毛利 ↓' : '毛利额 ↓', r => money(r.totalMargin)), cost,
-        num(local ? '本店均价' : '实售均价', r => money(local ? r.hallAvgPrice : r.avgPrice)),
-        num('单件毛利', r => money(r.unitMargin)), sold,
+      return [{ ...num('单件毛利', r => money(r.unitMargin)), sort: '' },
+        { ...num(local ? '本店毛利' : '毛利额', r => money(r.totalMargin)), sort: 'margin' },
+        { ...num('毛利率', r => pct(r.marginRate)), sort: 'rate' }, cost,
+        num(local ? '本店均价' : '实售均价', r => money(local ? r.hallAvgPrice : r.avgPrice)), sold,
         ...(local ? [stock, text('最高均价厅参考', r => price(r.highestPriceHall))]
           : [wh, stock, text('最高均价厅 vs 最低均价厅', spread)])];
     case 'shortage':

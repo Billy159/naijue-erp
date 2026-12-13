@@ -14,6 +14,7 @@ export interface HallFacts {
   outletSold: bigint;
   retailSold: bigint;
   retailCents: bigint;
+  revenueCents: bigint;
   marginCents: bigint | null;
   sold30d: number;
   sold14d: bigint;
@@ -37,7 +38,7 @@ export interface ProductFacts {
 
 export function emptyHallFacts(): HallFacts {
   return { stock: new Map(), sold: new Map(), outletStock: 0, outletSold: 0n,
-    retailSold: 0n, retailCents: 0n, marginCents: 0n, sold30d: 0, sold14d: 0n, prev14d: 0n, lySold: null, first: null, last: null, everSold: false };
+    retailSold: 0n, retailCents: 0n, revenueCents: 0n, marginCents: 0n, sold30d: 0, sold14d: 0n, prev14d: 0n, lySold: null, first: null, last: null, everSold: false };
 }
 function sum(values: Iterable<bigint>) {
   let total = 0n;
@@ -63,6 +64,7 @@ function aggregate(halls: Iterable<HallFacts>) {
     for (const [id, qty] of h.sold) total.sold.set(id, (total.sold.get(id) ?? 0n) + qty);
     total.retailSold += h.retailSold;
     total.retailCents += h.retailCents;
+    total.revenueCents += h.revenueCents;
     total.outletSold += h.outletSold;
     total.sold14d += h.sold14d;
     total.prev14d += h.prev14d;
@@ -159,6 +161,11 @@ export function projectProduct(
   const whHotStock = sumStock(hot.map(positive));
   const scoped = selected ? facts.halls.get(selected.hallId) ?? emptyHallFacts() : all;
   const marginCents = q.canViewProfit ? scoped.marginCents : null;
+  const revenueCents = q.canViewProfit ? scoped.revenueCents : null;
+  const rawRate = marginCents !== null && revenueCents !== null && revenueCents > 0n
+    ? divideCentsRoundHalfUp(marginCents * 1000n, revenueCents) : null;
+  const marginRate = rawRate !== null && rawRate >= -BigInt(Number.MAX_SAFE_INTEGER) && rawRate <= BigInt(Number.MAX_SAFE_INTEGER)
+    ? Number(rawRate) / 10 : null;
   const totalMargin = amount(marginCents);
   const hallStock = selected?.stockComplete ? selected.stock : null;
   const capitalStock = q.hallId ? hallStock : totalStock;
@@ -174,7 +181,7 @@ export function projectProduct(
     ...facts.base, ...global, whStock, whPositiveStock, storeStock, totalStock, whHotStock, canTransfer,
     hasAnyHotSpec: hot.length > 0, needReorder: global.momentumPct >= 0 && (global.lySold === null || global.lySold >= 30),
     totalMargin, unitMargin: units > 0 && marginCents !== null ? amount(divideCentsRoundHalfUp(marginCents, BigInt(units))) : null,
-    tiedCapital: amount(capitalCents),
+    marginRate, tiedCapital: amount(capitalCents),
     brokenHallCount: broken.length,
     needCrossHallCount: broken.filter(h => h.cells.filter(c => c.isMissing && facts.wh.has(c.skuId)).length > (whCovered.get(h.hallId) ?? 0)).length,
     sellingHallCount: stocked.filter(h => h.sold > 0).length,
