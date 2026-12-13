@@ -711,6 +711,12 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
     assert.doesNotMatch(host.textContent ?? '', /1280\.00/, 'failing product B must never display stale product A retail price');
     assert.match(host.textContent ?? '', /商品资料读取失败/, 'failing product B must render error prompt');
     scopeCtrl.abort();
+
+    // Guard: interrupting pending scans via toggleViewProduct/toggleScan/requestClose must stay blocked.
+    const drawerSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/documents/transfers-v2-drawer.tsx'), 'utf8');
+    assert.match(drawerSrc, /const toggleViewProduct[\s\S]{0,260}scanPendingRef\.current > 0/, 'toggleViewProduct must guard pending scans before stopScan');
+    assert.match(drawerSrc, /const toggleScan[\s\S]{0,220}scanPendingRef\.current > 0/, 'toggleScan must guard pending scans before stopScan');
+    assert.match(drawerSrc, /const requestClose[\s\S]{0,220}scanPendingRef\.current > 0/, 'requestClose must guard pending scans before closing');
   } finally {
     if (root && actFn) await actFn(async () => { root!.unmount(); });
     dom.window.close();

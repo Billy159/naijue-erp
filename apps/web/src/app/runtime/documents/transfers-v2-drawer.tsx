@@ -1306,7 +1306,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
 
   const handleSaveCreate = async (andApprove: boolean) => {
     if (sizeGroupBlocked) { setNotice('商品尺码组尚未读取完成，请重试加载后再操作。'); return; }
-    if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成或关闭扫码后再保存。'); return; }
+    if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成后再保存。'); return; }
     if (!validateActiveProposal()) return;
     stopScan(); setNotice(''); approveAfterSavePending.current = andApprove;
     if (andApprove) setApproving(true);
@@ -1342,6 +1342,10 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     const action = confirm;
     setConfirm(null);
     if (!action || !data) return;
+    if (editing && (action === 'APPROVE' || action === 'VOID') && scanPendingRef.current > 0) {
+      setNotice('还有扫码未处理，请等待核对完成后再操作。');
+      return;
+    }
     if (action === 'APPROVE' && sizeGroupBlocked) {
       setNotice('商品尺码组尚未读取完成，请重试加载后再审核。');
       return;
@@ -1374,6 +1378,10 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
 
   const requestClose = () => {
     if (busy) return;
+    if (scanPendingRef.current > 0) {
+      setNotice('还有扫码未处理，请等待核对完成后再关闭窗口。');
+      return;
+    }
     if (isCreate ? !transferCanLeave(session) : (editing && workspace.hasDirtyDraft)) {
       setDiscardOpen(true);
       return;
@@ -1406,6 +1414,10 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
 
   const toggleScan = () => {
     if (scanOpen) {
+      if (scanPendingRef.current > 0) {
+        setNotice('还有扫码未处理，请等待核对完成后再收起扫码录入。');
+        return;
+      }
       stopScan();
       return;
     }
@@ -1420,6 +1432,10 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
   const toggleViewProduct = (target: ViewedProductTarget) => {
     if (viewProduct?.rowKey === target.rowKey) {
       setViewProduct(null);
+      return;
+    }
+    if (scanOpen && scanPendingRef.current > 0) {
+      setNotice('还有扫码未处理，请等待核对完成后再查看商品资料。');
       return;
     }
     stopScan();
