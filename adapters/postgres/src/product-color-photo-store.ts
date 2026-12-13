@@ -55,10 +55,17 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
             COUNT(*) FILTER (WHERE slot = 'DETAIL')::int AS detail_count, COUNT(*)::int AS total_count
           FROM naijue_erp.product_color_photo GROUP BY product_id, color_id
         ), retouched_stats AS (
-          SELECT product_id, COUNT(*)::int AS retouched_count
-          FROM naijue_erp.product_image
-          WHERE file_ref LIKE 'staged-product-media:%'
-          GROUP BY product_id
+          SELECT i.product_id, COUNT(*)::int AS retouched_count
+          FROM naijue_erp.product_image i
+          WHERE i.file_ref LIKE 'staged-product-media:%'
+            AND i.image_role IN ('MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL', 'COLOR')
+            AND EXISTS (
+              SELECT 1 FROM naijue_erp.product_color_photo pcp
+              WHERE pcp.product_id = i.product_id
+              GROUP BY pcp.color_id
+              HAVING BOOL_OR(pcp.slot = 'FRONT') AND BOOL_OR(pcp.slot = 'BACK') AND BOOL_OR(pcp.slot = 'HANG_TAG') AND COUNT(*) FILTER (WHERE pcp.slot = 'DETAIL') >= 3
+            )
+          GROUP BY i.product_id
         ), combined AS (
           SELECT a.product_id, a.product_code, a.product_name, a.color_id, a.color_name, lp.last_purchase_date,
             to_char(lp.last_purchase_date, 'YYYY-MM-DD') AS last_purchase_date_text,
@@ -99,8 +106,15 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
       if (!p) throw new ProductColorPhotoError("PRODUCT_NOT_FOUND", "商品不存在或已停用", 404);
       const colorsRes = await client.query("SELECT DISTINCT c.id AS color_id, c.name AS color_name FROM naijue_erp.sku s JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL AND c.enabled = true WHERE s.product_id = $1 AND s.enabled = true ORDER BY c.name ASC", [productId]);
       const photosRes = await client.query("SELECT id, product_id, color_id, slot, file_path, thumb_path, mime, byte_size, display_order, source, created_at FROM naijue_erp.product_color_photo WHERE product_id = $1 ORDER BY slot ASC, display_order ASC, created_at ASC", [productId]);
-      const retouchedRes = await client.query("SELECT id, product_id, image_role, color_id, file_ref, mime, byte_size, display_order, created_at FROM naijue_erp.product_image WHERE product_id = $1 AND file_ref LIKE 'staged-product-media:%' ORDER BY display_order ASC, created_at ASC", [productId]);
-      return { productId: String(p.id), productCode: String(p.product_code), productName: String(p.name), colors: buildGroups(colorsRes.rows.map(r => ({ colorId: String(r.color_id), colorName: String(r.color_name) })), photosRes.rows.map(mapRow)), retouchedImages: retouchedRes.rows.map(mapRetouchedRow) };
+      const groups = buildGroups(colorsRes.rows.map(r => ({ colorId: String(r.color_id), colorName: String(r.color_name) })), photosRes.rows.map(mapRow));
+      const hasCompletedColor = groups.some(g => g.isComplete);
+      const retouchedRes = hasCompletedColor
+        ? await client.query(
+          "SELECT id, product_id, image_role, color_id, file_ref, mime, byte_size, display_order, created_at FROM naijue_erp.product_image WHERE product_id = $1 AND file_ref LIKE 'staged-product-media:%' AND image_role IN ('MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL', 'COLOR') ORDER BY display_order ASC, created_at ASC",
+          [productId],
+        )
+        : { rows: [] };
+      return { productId: String(p.id), productCode: String(p.product_code), productName: String(p.name), colors: groups, retouchedImages: retouchedRes.rows.map(mapRetouchedRow) };
     });
   }
   async assertProductColorExists(productId: string, colorId: string): Promise<void> {
@@ -151,7 +165,21 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
   }
   async getRetouchedImageById(imageId: string): Promise<RetouchedProductImageRow | null> {
     return this.withClient(async client => {
-      const res = await client.query("SELECT id, product_id, image_role, color_id, file_ref, mime, byte_size, display_order, created_at FROM naijue_erp.product_image WHERE id = $1 AND file_ref LIKE 'staged-product-media:%'", [imageId]);
+      const res = await client.query(
+        `SELECT i.id, i.product_id, i.image_role, i.color_id, i.file_ref, i.mime, i.byte_size, i.display_order, i.created_at
+         FROM naijue_erp.product_image i
+         JOIN naijue_erp.product p ON p.id = i.product_id AND p.deleted_at IS NULL AND p.enabled = true
+         WHERE i.id = $1
+           AND i.file_ref LIKE 'staged-product-media:%'
+           AND i.image_role IN ('MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL', 'COLOR')
+           AND EXISTS (
+             SELECT 1 FROM naijue_erp.product_color_photo pcp
+             WHERE pcp.product_id = i.product_id
+             GROUP BY pcp.color_id
+             HAVING BOOL_OR(pcp.slot = 'FRONT') AND BOOL_OR(pcp.slot = 'BACK') AND BOOL_OR(pcp.slot = 'HANG_TAG') AND COUNT(*) FILTER (WHERE pcp.slot = 'DETAIL') >= 3
+           )`,
+        [imageId],
+      );
       return res.rows[0] ? mapRetouchedRow(res.rows[0]) : null;
     });
   }
