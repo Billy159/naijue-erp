@@ -1,0 +1,310 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { InventoryReader, Selection } from '../../../inventory/contracts.ts';
+import type { ProductBasics, ProductImageSummary, ProductReadOnlyReader, ProductSpecifications } from '../../../inventory/product-contracts.ts';
+import type { ReadScope } from '../../../loading/read-scope.ts';
+import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
+import type { TransferWarehouse, TransferWarehouseReader } from '../../../transfers/contracts.ts';
+import { HttpQueryError } from '../../../transport/http-query.ts';
+import type { ProductChoice, ProductPhotoGroup, ProductPhotoRole, WarehouseOptions } from '../ui-assets/index.ts';
+
+const RETOUCHED_ROLES: readonly { role: ProductPhotoRole; label: string }[] = [
+  { role: 'MAIN', label: '主图' },
+  { role: 'WHITE_BACKGROUND', label: '白底图' },
+  { role: 'HANG_TAG', label: '吊牌图' },
+  { role: 'DETAIL', label: '详情图' },
+];
+
+export function groupRetouchedImages(styleCode: string, images: readonly ProductImageSummary[] | undefined): {
+  groups: ProductPhotoGroup[];
+  flatUrls: string[];
+  imageIdByUrl: Map<string, string>;
+} {
+  const imageIdByUrl = new Map<string, string>();
+  const groups: ProductPhotoGroup[] = [];
+  const flatUrls: string[] = [];
+  if (!images?.length) return { groups, flatUrls, imageIdByUrl };
+
+  for (const { role, label } of RETOUCHED_ROLES) {
+    const matched = images.filter(img => img.role === role);
+    if (!matched.length) continue;
+    groups.push({
+      role,
+      label,
+      photos: matched.map((img, idx) => {
+        imageIdByUrl.set(img.thumbnailUrl, img.id);
+        flatUrls.push(img.thumbnailUrl);
+        return {
+          url: img.thumbnailUrl,
+          label: img.label || `${styleCode} · ${label} ${idx + 1}`,
+          filename: `${styleCode}_${label}_${idx + 1}.jpg`,
+        };
+      }),
+    });
+  }
+  return { groups, flatUrls, imageIdByUrl };
+}
+
+export function useTransferWarehouses(p: {
+  reader: TransferWarehouseReader;
+  scope: ReadScope;
+  hallId: string | null;
+  denied: (error: HttpQueryError) => void;
+}) {
+  const [warehouses, setWarehouses] = useState<readonly TransferWarehouse[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!p.scope.active) return;
+    const ctrl = new AbortController();
+    const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
+    setLoading(true);
+    void (async () => {
+      try {
+        const all: TransferWarehouse[] = [];
+        for (let page = 1; page <= 20; page++) {
+          const res = await p.reader.readWarehouses({
+            parameters: { search: '', selectedIds: [], page, pageSize: 100 },
+            signal,
+            identity: p.scope.identity,
+            routeInstanceId: p.scope.routeInstanceId,
+            entityId: null,
+          });
+          if (signal.aborted) return;
+          all.push(...res.items);
+          if (BigInt(all.length) >= BigInt(res.exactTotal) || res.items.length === 0) break;
+        }
+        if (!signal.aborted) {
+          setWarehouses([...new Map(all.map(w => [w.id, w])).values()]);
+        }
+      } catch (err) {
+        if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
+          p.denied(err);
+        }
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    })();
+    return () => ctrl.abort();
+  }, [p.reader, p.scope]);
+
+  const byId = useMemo(() => new Map(warehouses.map(w => [w.id, w])), [warehouses]);
+
+  const warehouseOptions = useMemo<WarehouseOptions>(() => {
+    const empWh = p.hallId ? warehouses.find(w => w.hallId === p.hallId) : undefined;
+    return {
+      employeeWarehouseId: empWh?.id ?? '',
+      warehouses: warehouses.map(w => ({
+        id: w.id,
+        name: w.name,
+        city: w.hallName || '',
+        initials: `${w.name} ${w.hallName}`.toLowerCase(),
+      })),
+    };
+  }, [warehouses, p.hallId]);
+
+  return { warehouses, byId, warehouseOptions, loading };
+}
+
+export function useRemoteProductSearch(p: {
+  inventoryReader: InventoryReader;
+  productReader: ProductReadOnlyReader;
+  scope: ReadScope;
+  selected: readonly Selection[];
+  denied: (error: HttpQueryError) => void;
+}) {
+  const [cache, setCache] = useState<ReadonlyMap<string, ProductChoice>>(() => new Map());
+  const showSupplier = canViewProductSupplier(p.scope.identity);
+  const showYear = canViewProductYear(p.scope.identity);
+
+  useEffect(() => {
+    if (!p.selected.length) return;
+    setCache(prev => {
+      let changed = false;
+      const next = new Map(prev);
+      for (const s of p.selected) {
+        if (!next.has(s.id)) {
+          const parts = s.label.trim().split(/\s+/);
+          const styleCode = parts[0] || s.label;
+          const name = parts.slice(1).join(' ') || s.label;
+          next.set(s.id, { id: s.id, styleCode, name, systemCode: '' });
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [p.selected]);
+
+  const searchIds = useCallback(async (term: string, abortSignal: AbortSignal): Promise<readonly string[]> => {
+    const signal = AbortSignal.any([p.scope.signal, abortSignal]);
+    try {
+      const res = await p.inventoryReader.readCandidates({
+        parameters: {
+          kind: 'product',
+          search: term,
+          page: 1,
+          pageSize: 20,
+          selectedIds: [],
+          categoryIds: [],
+          includeDisabled: true,
+        },
+        signal,
+        identity: p.scope.identity,
+        routeInstanceId: p.scope.routeInstanceId,
+        entityId: null,
+      });
+      if (signal.aborted) return [];
+      setCache(prev => {
+        const next = new Map(prev);
+        for (const item of res.items) {
+          const parts = item.label.trim().split(/\s+/);
+          const styleCode = item.code || parts[0] || item.label;
+          const name = item.name || parts.slice(1).join(' ') || item.label;
+          const existing = next.get(item.id);
+          next.set(item.id, {
+            ...existing,
+            id: item.id,
+            styleCode,
+            name,
+            systemCode: existing?.systemCode ?? '',
+            ...(item.disabled !== undefined ? { disabled: item.disabled } : {}),
+          });
+        }
+        return next;
+      });
+      return res.items.map(item => item.id);
+    } catch (err) {
+      if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
+        p.denied(err);
+      }
+      throw err;
+    }
+  }, [p.inventoryReader, p.scope, p.denied]);
+
+  const readDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
+    const signal = AbortSignal.any([p.scope.signal, abortSignal]);
+    const req = { parameters: { productId: id }, signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: id };
+    const [basics, specs, images] = await Promise.all([
+      p.productReader.readProductBasics(req),
+      p.productReader.readProductSpecifications(req).catch(() => null),
+      p.productReader.readProductImages(req).catch(() => null),
+    ]);
+    const code = basics?.code ?? '';
+    const { flatUrls, groups } = groupRetouchedImages(code, images?.images);
+    const attrs: Record<string, string> = {};
+    if (showYear && basics?.yearLabel) attrs['年份'] = basics.yearLabel;
+    if (basics?.thickness) attrs['厚薄'] = basics.thickness;
+    if (basics?.collarPantsType) attrs['领型 / 裤型'] = basics.collarPantsType;
+    return {
+      id,
+      styleCode: code,
+      name: basics?.name ?? '',
+      systemCode: basics?.systemCode ?? '',
+      ...(basics?.categoryLabel ? { category: basics.categoryLabel } : {}),
+      ...(basics?.retailPrice ? { retailPrice: basics.retailPrice } : {}),
+      ...(basics?.seasonLabel ? { season: basics.seasonLabel } : {}),
+      ...(showSupplier && basics?.supplierLabel ? { supplier: basics.supplierLabel } : {}),
+      ...(specs?.colors?.length ? { colors: specs.colors.map(c => c.label) } : {}),
+      ...(specs?.fits?.length ? { fit: specs.fits.map(f => f.label).join(' / ') } : {}),
+      ...(flatUrls.length ? { photos: flatUrls } : {}),
+      ...(groups.length ? { photoGroups: groups } : {}),
+      ...(Object.keys(attrs).length ? { attributes: attrs } : {}),
+    };
+  }, [p.productReader, p.scope, showSupplier, showYear]);
+
+  const products = useMemo(() => [...cache.values()], [cache]);
+  return { products, cache, searchIds, readDetail };
+}
+
+export interface ProductArchiveData {
+  basics: ProductBasics | null;
+  specs: ProductSpecifications | null;
+  groups: ProductPhotoGroup[];
+  imageIdByUrl: Map<string, string>;
+  loading: boolean;
+  error: boolean;
+}
+
+export function useProductArchive(p: {
+  productId: string | null;
+  productReader: ProductReadOnlyReader;
+  scope: ReadScope;
+  denied: (error: HttpQueryError) => void;
+}): ProductArchiveData & { retry: () => void; downloadAll: (items: { url: string; filename: string }[]) => Promise<void> } {
+  const [state, setState] = useState<ProductArchiveData>({
+    basics: null,
+    specs: null,
+    groups: [],
+    imageIdByUrl: new Map(),
+    loading: false,
+    error: false,
+  });
+  const [attempt, setAttempt] = useState(0);
+  const idMapRef = useRef<Map<string, string>>(new Map());
+
+  useEffect(() => {
+    if (!p.productId || !p.scope.active) {
+      setState({ basics: null, specs: null, groups: [], imageIdByUrl: new Map(), loading: false, error: false });
+      return;
+    }
+    const productId = p.productId;
+    const ctrl = new AbortController();
+    const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
+    setState(prev => ({ ...prev, loading: true, error: false }));
+    void (async () => {
+      try {
+        const req = { parameters: { productId }, signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: productId };
+        const [basics, specs, images] = await Promise.all([
+          p.productReader.readProductBasics(req),
+          p.productReader.readProductSpecifications(req),
+          p.productReader.readProductImages(req),
+        ]);
+        if (signal.aborted) return;
+        const { groups, imageIdByUrl } = groupRetouchedImages(basics?.code ?? '', images?.images);
+        idMapRef.current = imageIdByUrl;
+        setState({ basics, specs, groups, imageIdByUrl, loading: false, error: false });
+      } catch (err) {
+        if (signal.aborted) return;
+        if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
+          p.denied(err);
+          return;
+        }
+        setState(prev => ({ ...prev, loading: false, error: true }));
+      }
+    })();
+    return () => ctrl.abort();
+  }, [p.productId, p.productReader, p.scope, attempt]);
+
+  const downloadAll = useCallback(async (items: { url: string; filename: string }[]) => {
+    if (!p.productId || !p.scope.active) return;
+    const productId = p.productId;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!;
+      let targetUrl = item.url;
+      const imageId = idMapRef.current.get(item.url);
+      if (imageId) {
+        try {
+          const orig = await p.productReader.readProductImage({
+            parameters: { productId, imageId },
+            signal: p.scope.signal,
+            identity: p.scope.identity,
+            routeInstanceId: p.scope.routeInstanceId,
+            entityId: productId,
+          });
+          if (orig.url) targetUrl = orig.url;
+        } catch {
+          // Fallback to thumbnailUrl if original image fetch fails
+        }
+      }
+      const link = document.createElement('a');
+      link.href = targetUrl;
+      link.download = item.filename;
+      link.rel = 'noopener';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      await new Promise(resolve => window.setTimeout(resolve, 120));
+    }
+  }, [p.productId, p.productReader, p.scope]);
+
+  return { ...state, retry: () => setAttempt(n => n + 1), downloadAll };
+}

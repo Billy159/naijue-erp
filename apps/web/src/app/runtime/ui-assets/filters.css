@@ -1,0 +1,571 @@
+.nj-filter-control {
+  width: 100%;
+  min-width: 0;
+}
+.nj-filters {
+  container-type: inline-size;
+  width: 100%;
+}
+.nj-filters :is(button,input,select,textarea),.nj-popup :is(button,input,select,textarea) {
+  font-family: inherit;
+}
+.nj-filter-grid {
+  display: grid;
+  column-gap: var(--nj-filter-column-gap);
+  row-gap: var(--nj-filter-row-gap);
+  align-items: end;
+}
+:is(.nj-field,.nj-filter-control) {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--nj-field-gap);
+}
+:is(.nj-field,.nj-filter-control) > label {
+  display: block;
+  font-size: var(--nj-font-size-small);
+  font-weight: var(--nj-font-weight-regular);
+  line-height: var(--nj-field-label-height);
+  color: var(--nj-color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nj-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--nj-action-gap);
+  align-self: end;
+}
+.nj-filter-actions .arco-btn {
+  height: var(--nj-control-height);
+  padding: 0 var(--nj-space-12);
+  border-radius: var(--nj-radius-control);
+  font-size: var(--nj-font-size-body);
+  font-weight: var(--nj-font-weight-medium);
+  border: 1px solid var(--nj-color-border-control);
+  color: var(--nj-color-text);
+  background: var(--nj-color-surface);
+}
+.nj-filter-actions .arco-btn-primary {
+  color: var(--nj-color-surface);
+  border-color: var(--nj-color-primary);
+  background: var(--nj-color-primary);
+}
+.nj-filter-actions .arco-btn-primary:hover {
+  background: var(--nj-color-primary-hover);
+  border-color: var(--nj-color-primary-hover);
+}
+.nj-theme.arco-btn.nj-filter-disclosure {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--nj-space-4);
+  width: var(--nj-disclosure-width);
+  height: var(--nj-control-height);
+  padding: 0 var(--nj-space-6);
+  background: var(--nj-color-surface);
+  border: 1px solid var(--nj-color-border-control);
+  border-radius: var(--nj-radius-control);
+  color: var(--nj-color-text);
+  font-weight: var(--nj-font-weight-medium);
+}
+.nj-theme.arco-btn.nj-filter-disclosure > * { margin: 0; }
+.nj-theme.arco-btn.nj-filter-disclosure:is(:hover,:active,.has-values,[aria-expanded=true]) {
+  background: var(--nj-color-primary-surface);
+  border-color: var(--nj-color-primary-border);
+  color: var(--nj-color-primary);
+}
+.arco-btn.nj-filter-disclosure:focus-visible {
+  outline: 2px solid var(--nj-color-primary);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.nj-filter-disclosure.arco-btn .nj-original-caret {
+  color: inherit;
+}
+.nj-filter-disclosure.arco-btn .arco-icon {
+  font-size: var(--nj-font-size-small);
+}
+.nj-original-filter-icon {
+  font-size: var(--nj-font-size-small);
+  line-height: 16px;
+}
+.nj-original-caret {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  color: var(--nj-color-text-muted);
+}
+.nj-original-caret.is-open,:is(.nj-field,.nj-filter-control) .arco-select-open .nj-original-caret {
+  color: var(--nj-color-primary);
+}
+.nj-advanced-fields {
+  display: contents;
+}
+.nj-advanced-fields[hidden] {
+  display: none;
+}
+:is(.nj-field,.nj-filter-control) .arco-select,:is(.nj-field,.nj-filter-control) .arco-input-wrapper,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper {
+  width: 100%;
+  min-height: var(--nj-control-height);
+  border-radius: var(--nj-radius-control);
+  font-size: var(--nj-font-size-small);
+}
+:is(.nj-field,.nj-filter-control) .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-input-wrapper,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper {
+  height: var(--nj-control-height);
+  min-height: var(--nj-control-height);
+  border: 1px solid transparent;
+  background: var(--nj-color-fill);
+  border-radius: var(--nj-radius-control);
+  padding-left: var(--nj-space-9);
+  padding-right: var(--nj-space-8);
+}
+:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+:is(.nj-field,.nj-filter-control) .arco-select-view:hover,:is(.nj-field,.nj-filter-control) .arco-input-wrapper:hover,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper:hover {
+  background: var(--nj-color-fill-hover);
+}
+:is(.nj-field,.nj-filter-control) .arco-select-focused .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-select-open .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-input-wrapper-focus,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper-focus {
+  border-color: var(--nj-color-primary)!important;
+  background: var(--nj-color-surface)!important;
+  box-shadow: var(--nj-focus-ring);
+}
+:is(.nj-field,.nj-filter-control) .arco-input {
+  font-size: var(--nj-font-size-small);
+  line-height: calc(var(--nj-control-height) - 2px);
+  height: calc(var(--nj-control-height) - 2px);
+  padding: 0;
+}
+:is(.nj-field,.nj-filter-control) .arco-input::placeholder,:is(.nj-field,.nj-filter-control) .arco-select-view-placeholder,:is(.nj-field,.nj-filter-control) .arco-select-view-input::placeholder,:is(.nj-field,.nj-filter-control) .arco-input-tag-input::placeholder {
+  color: var(--nj-color-text-muted);
+  font-family: inherit;
+  font-size: var(--nj-font-size-small);
+  font-weight: var(--nj-font-weight-regular);
+}
+:is(.nj-field,.nj-filter-control) .arco-select-view-input,:is(.nj-field,.nj-filter-control) .arco-input-tag-input,:is(.nj-field,.nj-filter-control) .arco-select-view-value {
+  font-family: inherit;
+  font-size: var(--nj-font-size-small);
+  font-weight: var(--nj-font-weight-regular);
+}
+:is(.nj-field,.nj-filter-control) .arco-input-tag-input {
+  height: var(--nj-tag-height);
+  line-height: var(--nj-tag-height);
+}
+/* Own the inset at the Select surface;
+Arco's size rules otherwise add it again inside InputTag. */
+:is(.nj-field,.nj-filter-control) .arco-select.arco-select-multiple .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-select.arco-select-single .arco-select-view {
+  height: var(--nj-control-height);
+  padding: 0 var(--nj-space-8) 0 var(--nj-space-9);
+  font-size: var(--nj-font-size-small);
+}
+:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag,:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag-view,:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag-inner {
+  margin: 0;
+  padding: 0;
+}
+:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag-view {
+  min-height: calc(var(--nj-control-height) - 2px);
+}
+:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view input.arco-input-tag-input,:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view input.arco-select-view-input,:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag-input-mirror {
+  padding: 0;
+  font-family: inherit;
+  font-size: var(--nj-font-size-small);
+  font-weight: var(--nj-font-weight-regular);
+  line-height: var(--nj-tag-height);
+}
+:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-select-suffix {
+  padding: 0;
+}
+:is(.nj-field,.nj-filter-control) .arco-input-tag-inner {
+  gap: var(--nj-tag-gap);
+  flex-wrap: nowrap;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+:is(.nj-field,.nj-filter-control) .arco-select-tag {
+  height: var(--nj-tag-height);
+  line-height: calc(var(--nj-tag-height) - 2px);
+  padding: 0 var(--nj-space-6);
+  margin: 0;
+  max-width: calc(100% - 32px);
+  border-radius: var(--nj-radius-small);
+  border: 1px solid var(--nj-color-border);
+  font-size: var(--nj-font-size-tag);
+  font-weight: var(--nj-font-weight-regular);
+  color: var(--nj-color-text);
+  background: var(--nj-color-surface);
+}
+:is(.nj-field,.nj-filter-control) .arco-select-tag .arco-tag-close-btn {
+  display: none;
+}
+:is(.nj-field,.nj-filter-control) .arco-select-tag:has(.nj-select-more) {
+  background:transparent;
+  border:0;
+  padding:0 1px;
+  color:var(--nj-color-text-secondary);
+  max-width: none;
+  flex-shrink: 0;
+}
+:is(.nj-field,.nj-filter-control) .arco-tag-content {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(.nj-field,.nj-filter-control) .arco-select-arrow-icon svg {
+  transition: none!important;
+}
+.nj-select-panel {
+  width: 100%;
+  border-radius: var(--nj-radius-control);
+  overflow: hidden;
+  background: var(--nj-color-surface);
+  border: 1px solid var(--nj-color-border);
+  box-shadow: var(--nj-shadow-select);
+}
+.nj-select-heading {
+  height: calc(var(--nj-control-height) + 1px);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 var(--nj-space-12);
+  font-size: var(--nj-font-size-small);
+  color: var(--nj-color-text-muted);
+  border-bottom: 1px solid var(--nj-color-border-row);
+}
+.nj-select-heading .arco-btn {
+  font-size: var(--nj-font-size-small);
+  padding: 0;
+  background: transparent;
+}
+.nj-popup .arco-select-popup {
+  top: 0;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  border-radius: var(--nj-radius-control);
+  overflow: visible;
+}
+.nj-popup .nj-select-menu {
+  padding: var(--nj-space-6);
+}
+.nj-popup .arco-select-option-wrapper {
+  border-radius: var(--nj-radius-control);
+  padding: 0 var(--nj-space-8);
+  height: var(--nj-option-height);
+  min-height: var(--nj-option-height);
+  font-size: var(--nj-font-size-small);
+  align-items: center;
+}
+.nj-popup .arco-select-option {
+  font-family: inherit;
+  font-size: var(--nj-font-size-small);
+  line-height: var(--nj-option-height);
+}
+.nj-popup .arco-select-option-wrapper > .arco-select-option {
+  min-width: 0;
+  height: var(--nj-option-height);
+  padding: 0;
+  margin: 0;
+  background: transparent;
+}
+.nj-popup .arco-select-option-wrapper-selected {
+  background: var(--nj-color-option-selected);
+}
+.nj-popup .arco-select-option-wrapper:not(.arco-select-option-wrapper-disabled):hover,.nj-popup .arco-select-option-wrapper:not(.arco-select-option-wrapper-disabled):has(.arco-select-option-hover) {
+  background: var(--nj-color-fill);
+}
+.nj-popup .arco-select-checkbox {
+  flex: 0 0 var(--nj-checkbox-size);
+  width: var(--nj-checkbox-size);
+  padding: 0;
+  margin: 0 var(--nj-space-8) 0 0;
+  line-height: 14px;
+}
+.nj-popup .arco-checkbox-mask {
+  width: var(--nj-checkbox-size);
+  height: var(--nj-checkbox-size);
+  border-width: 1px;
+  border-color: var(--nj-color-text-disabled);
+  border-radius: var(--nj-radius-small);
+}
+.nj-popup .arco-checkbox-checked .arco-checkbox-mask {
+  border-color: var(--nj-color-primary);
+  background: var(--nj-color-primary);
+}
+.nj-date-control {
+  position: relative;
+  width: 100%;
+  height: var(--nj-control-height);
+}
+.nj-date-control .nj-date-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: var(--nj-control-height);
+  padding: 0 var(--nj-space-9);
+  border: 1px solid transparent;
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-fill);
+  color: var(--nj-color-text);
+  font-size: var(--nj-font-size-small);
+  font-weight: var(--nj-font-weight-regular);
+}
+.nj-date-trigger .nj-date-value {
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-right: 8px;
+}
+.nj-date-trigger > .arco-icon {
+  flex-shrink: 0;
+  color: var(--nj-color-text-muted);
+  font-size: var(--nj-font-size-small);
+}
+.nj-date-trigger .is-placeholder {
+  color: var(--nj-color-text-muted);
+}
+.nj-date-control .nj-date-clear .arco-icon {
+  font-size: 10px;
+}
+.nj-date-control.is-open .nj-date-trigger,.nj-date-control .nj-date-trigger:focus-visible {
+  border-color: var(--nj-color-primary);
+  background: var(--nj-color-surface);
+  box-shadow: var(--nj-focus-ring);
+}
+.nj-date-panel {
+  display: flex;
+  width: min(var(--nj-calendar-width), 96vw);
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-group);
+  box-shadow: var(--nj-shadow-calendar);
+  background: var(--nj-color-surface);
+  overflow: hidden;
+}
+.nj-date-shortcuts {
+  width: 100px;
+  flex-shrink: 0;
+  padding: var(--nj-space-8);
+  border-right: 1px solid var(--nj-color-border);
+  background: var(--nj-color-surface-header);
+  display: flex;
+  flex-direction: column;
+  gap: var(--nj-space-4);
+}
+.nj-date-shortcuts .arco-btn {
+  display: block;
+  padding: var(--nj-space-6) var(--nj-space-8);
+  text-align: left;
+  height: var(--nj-option-height);
+  font-size: var(--nj-font-size-small);
+  line-height: 18px;
+  font-weight: var(--nj-font-weight-regular);
+  color: var(--nj-color-text);
+  border-radius: var(--nj-radius-control);
+}
+.nj-date-shortcuts .nj-month-shortcut {
+  flex: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: var(--nj-font-weight-medium);
+}
+.nj-month-shortcut small { color: var(--nj-color-text-secondary); font-size: 11px; font-weight: 400; }
+.nj-date-shortcuts .arco-btn[aria-pressed="true"] small { color: inherit; }
+.nj-date-shortcuts .arco-btn[aria-pressed="true"],
+.nj-date-shortcuts .arco-btn:hover {
+  background: var(--nj-color-primary-soft);
+  color: var(--nj-color-primary);
+}
+.nj-date-main {
+  min-width: 0;
+  flex: 1;
+  padding: var(--nj-space-12);
+}
+.nj-date-main .arco-calendar {
+  border: none;
+  border-radius: 0;
+  width: 100%;
+}
+.nj-calendar-header {
+  height: 24px;
+  margin-bottom: var(--nj-space-8);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0;
+  font-size: var(--nj-font-size-small);
+  line-height: 18px;
+  font-weight: var(--nj-font-weight-semibold);
+}
+.nj-calendar-header .arco-btn {
+  color: var(--nj-color-text-secondary);
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0;
+  font-size: var(--nj-font-size-body);
+  font-weight: var(--nj-font-weight-regular);
+}
+.nj-date-main .arco-calendar-body {
+  padding: 0;
+}
+.nj-date-main .arco-calendar-week-list {
+  margin-bottom: var(--nj-space-4);
+}
+.nj-date-main .arco-calendar-week-list-item {
+  height: 16.5px;
+  line-height: 16.5px;
+  font-size: var(--nj-font-size-micro);
+  color: var(--nj-color-text-muted);
+}
+.nj-date-main .arco-calendar-cell {
+  padding: 0;
+}
+.nj-date-main .arco-calendar-month-row {
+  margin-bottom: var(--nj-space-2);
+}
+.nj-date-main .arco-calendar-month-row:last-child {
+  margin-bottom: 0;
+}
+.nj-date-main .arco-calendar-month-row:not(:has(.nj-calendar-day:not(.is-muted))) {
+  display: none;
+}
+.nj-date-main .arco-calendar-cell-today::after {
+  display: none;
+}
+.nj-calendar-cell {
+  width: 100%;
+}
+.nj-calendar-day {
+  appearance: none;
+  width: 100%;
+  height: var(--nj-calendar-day-height);
+  border: 0;
+  border-radius: var(--nj-radius-control);
+  padding: 0;
+  background: transparent;
+  color: var(--nj-color-text);
+  font-size: var(--nj-font-size-small);
+  line-height: var(--nj-calendar-day-height);
+  cursor: pointer;
+}
+.nj-calendar-day.is-muted {
+  color: var(--nj-color-text-disabled);
+  cursor: default;
+}
+.nj-calendar-day.is-range {
+  background: var(--nj-color-primary-soft);
+  color: var(--nj-color-primary);
+  border-radius: 0;
+}
+.nj-calendar-day.is-edge {
+  font-weight: var(--nj-font-weight-semibold);
+  background: var(--nj-color-primary);
+  color: var(--nj-color-surface);
+}
+.nj-calendar-day.is-hover-end {
+  background: var(--nj-color-primary-border-soft);
+  color: var(--nj-color-primary);
+  font-weight: var(--nj-font-weight-semibold);
+}
+.nj-calendar-day:hover:not(.is-edge):not(.is-hover-end):not(.is-muted) {
+  background: var(--nj-color-fill);
+}
+.nj-calendar-day:focus-visible {
+  outline: 2px solid var(--nj-color-primary);
+  outline-offset: -2px;
+}
+.nj-popup .nj-select-panel .arco-select-option-wrapper {
+  padding: 0;
+}
+.nj-popup .nj-select-panel .arco-select-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  flex: 0 0 auto;
+  width: calc(var(--nj-checkbox-size) + 2 * var(--nj-space-8));
+  height: var(--nj-option-height);
+  padding: 0 var(--nj-space-8);
+  margin: 0;
+}
+.nj-popup .nj-select-panel .arco-select-option-wrapper .arco-select-option {
+  padding: 0 var(--nj-space-8) 0 0;
+}
+.nj-popup .nj-select-panel .arco-select-checkbox .arco-checkbox-mask-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--nj-checkbox-size);
+  height: var(--nj-checkbox-size);
+  line-height: 1;
+  top: 0;
+}
+
+.nj-filter-control { position: relative; }
+.nj-filter-control:is(.is-full,.is-typing) :is(.arco-select-tag,.arco-tag,.nj-select-more) { display: none !important; }
+.nj-filter-control.is-typing .arco-input-tag-input { width: 100% !important; }
+.nj-filter-control.is-full input { caret-color: transparent; }
+.nj-all-summary {
+  position: absolute; inset: 0 auto 0 10px; display: flex; align-items: center;
+  pointer-events: none; color: var(--nj-color-text); font-size: var(--nj-font-size-small);
+}
+.nj-popup .nj-select-panel:has(.nj-choice) { min-width: 246px; }
+.nj-choice { display: flex; width: 100%; min-width: 0; align-items: center; gap: 8px; }
+.nj-choice > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nj-choice small { flex: none; font-size: var(--nj-font-size-small); font-weight: 400; color: var(--nj-color-text-muted); }
+
+.nj-popup .nj-select-panel:has(.nj-meta-warning) { min-width: 186px; }
+.nj-choice .nj-meta-warning { color: var(--nj-color-warning-text); }
+
+/* One trailing action per filter. Keep its space reserved when hidden. */
+:is(.nj-filter-control,.nj-date-control,.nj-product-input) > button.nj-field-clear {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  width: 24px;
+  min-width: 0;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--nj-color-text-muted);
+  font: 14px/24px var(--nj-font-family);
+  text-align: center;
+  cursor: pointer;
+}
+:is(.nj-filter-control,.nj-date-control,.nj-product-input) > button.nj-field-clear:hover {
+  color: var(--nj-color-text);
+}
+.nj-filter-control:has(> .nj-field-clear) .nj-original-caret,
+.nj-date-control:has(> .nj-field-clear) .nj-original-caret,
+.nj-product-input:has(> .nj-field-clear) > svg { visibility: hidden; }
+@media (hover: hover) and (pointer: fine) {
+  :is(.nj-filter-control,.nj-date-control,.nj-product-input):not(:hover,:focus-within,.open,.is-open):not(:has(.arco-select-open)) > .nj-field-clear {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+.nj-quick {padding:6px 4px;border-top:1px solid var(--nj-color-border-row);font-size:var(--nj-font-size-small);color:var(--nj-color-text-muted);}
+.nj-quick > div {padding:2px 8px 4px;}
+.nj-quick button {display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 8px;border:none;border-radius:4px;background:transparent;cursor:pointer;color:var(--nj-color-text);font:inherit;}
+.nj-quick button::before {content:"";width:14px;height:14px;box-sizing:border-box;border:1px solid #c9cdd4;border-radius:3px;line-height:12px;}
+.nj-quick button[aria-pressed=true]::before {content:"✓";background:var(--nj-color-primary);border-color:var(--nj-color-primary);color:white;}
+.nj-quick button:hover {background:var(--nj-color-fill);}
+.nj-quick small {margin-left:auto;color:var(--nj-color-text-muted);font:inherit;}
+
+.nj-popup .nj-select-panel:has(.nj-choice-badge) {min-width:282px;}
+.nj-choice > span.nj-choice-badge {flex:none;color:var(--nj-color-primary);background:var(--nj-color-primary-soft);padding:0 5px;border-radius:3px;font-size:11px;line-height:18px;}
+
+.nj-filter-control.nj-status-select .arco-select-tag {
+  flex: none;
+  max-width: none;
+}

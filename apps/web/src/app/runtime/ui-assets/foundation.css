@@ -1,0 +1,68 @@
+.nj-theme,.nj-popup,.nj-modal-wrap {
+  font-family: var(--nj-font-family);
+  color: var(--nj-color-text);
+  font-size: var(--nj-font-size-body);
+  line-height: var(--nj-line-height);
+  font-synthesis: weight style small-caps;
+  -webkit-font-smoothing: auto;
+  --primary-6:var(--nj-color-primary-rgb);
+  --primary-5:var(--nj-color-primary-hover-rgb);
+  --color-primary-light-1:var(--nj-color-primary-soft);
+  --border-radius-small: var(--nj-radius-control);
+  --border-radius-medium: var(--nj-radius-control);
+}
+:is(.nj-theme,.nj-popup,.nj-modal-wrap),:is(.nj-theme,.nj-popup,.nj-modal-wrap) * {
+  box-sizing: border-box;
+}
+.nj-theme,.nj-theme *,.nj-popup *,.nj-modal-wrap *,.nj-popup,.nj-modal-wrap {
+  animation: none!important;
+  transition: none!important;
+  scroll-behavior: auto!important;
+}
+.nj-theme :is(button,input,textarea,select),.nj-popup :is(button,input,textarea,select),.nj-modal-wrap :is(button,input,textarea,select) {
+  font-family: inherit;
+}
+.nj-button.arco-btn {
+  height: var(--nj-control-height);
+  padding: 0 var(--nj-button-padding-x);
+  border-radius: var(--nj-radius-control);
+  font-size: var(--nj-font-size-body);
+  font-weight: var(--nj-font-weight-medium);
+  font-family: var(--nj-font-family);
+  line-height: var(--nj-line-height);
+}
+.nj-button.arco-btn-secondary {
+  background: var(--nj-color-surface);
+  border: 1px solid var(--nj-color-border-control);
+  color: var(--nj-color-text);
+}
+.nj-button.arco-btn-secondary:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  color: var(--nj-color-primary);
+  border-color: var(--nj-color-primary-border);
+  background: var(--nj-color-primary-surface);
+}
+.nj-button.arco-btn-primary {
+  background: var(--nj-color-primary);
+  border-color: var(--nj-color-primary);
+  color: var(--nj-color-surface);
+}
+.nj-button.arco-btn-primary:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: var(--nj-color-primary-hover);
+  border-color: var(--nj-color-primary-hover);
+}
+.nj-button.arco-btn-text {
+  border: 0;
+  background: transparent;
+  color: var(--nj-color-primary);
+}
+.nj-button.arco-btn-text:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: transparent;
+  text-decoration: underline;
+}
+.nj-button.arco-btn-disabled {
+  opacity: .48;
+}
+.nj-muted {
+  color: var(--nj-color-text-muted);
+  font-size: var(--nj-font-size-small);
+}

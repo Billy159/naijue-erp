@@ -216,6 +216,40 @@ export class TransferProposalSession {
     if (this.#state.disposed || this.#state.replacement || this.#state.draft !== expectedDraft || this.#state.matrixQuantities !== expectedMatrix) return false;
     return this.#edit(previousDraft, previousMatrix);
   }
+  selectWarehouseDirect(direction: 'FROM' | 'TO', warehouse: CurrentTransferWarehouse): boolean {
+    if (this.#state.disposed) return false;
+    const draft = this.#state.draft;
+    if ((direction === 'FROM' ? draft.to : draft.from)?.id === warehouse.id) {
+      this.#publish({ notice: '调出和调入仓库不能相同。' });
+      return false;
+    }
+    this.closePicker();
+    return this.#edit({ ...draft, ...(direction === 'FROM' ? { from: structuredClone(warehouse) } : { to: structuredClone(warehouse) }) });
+  }
+  async addPendingRowDirect(product: CurrentFormProduct): Promise<{ readonly ok: boolean; readonly rowId: string | null; readonly readyForQty: boolean }> {
+    if (this.#state.disposed) return { ok: false, rowId: null, readyForQty: false };
+    this.closePicker(); this.#cancelSkuRead();
+    const rowId = `pending-row-${++this.#nextPendingRow}`, row: TransferPendingRow = { id: rowId, product: structuredClone(product), color: null, fit: null, skus: [], phase: 'loading', sizeQuantities: {} };
+    this.#revision++; this.#appendBasis = null;
+    this.#publish({ pending: emptyPending(), pendingRows: [...this.#state.pendingRows, row], dirty: true, errors: [], notice: null, appendRequest: null });
+    await this.readPendingRowSkus(rowId);
+    if (this.#state.disposed) return { ok: false, rowId: null, readyForQty: false };
+    const now = this.#state.pendingRows.find(item => item.id === rowId);
+    if (!now) return { ok: true, rowId: null, readyForQty: false };
+    if (now.phase === 'ready' && now.skus.length && !now.color) {
+      const colors = [...new Map(now.skus.map(sku => [sku.colorId, { id: sku.colorId, name: sku.colorName }])).values()];
+      if (colors.length === 1) {
+        this.selectPendingRowSpec(rowId, 'color', colors[0]!.id);
+        const afterColor = this.#state.pendingRows.find(item => item.id === rowId);
+        if (afterColor?.color && !afterColor.fit) {
+          const fits = [...new Map(afterColor.skus.filter(sku => sku.colorId === afterColor.color!.id).map(sku => [sku.fitId, { id: sku.fitId, name: sku.fitName }])).values()];
+          if (fits.length === 1) this.selectPendingRowSpec(rowId, 'fit', fits[0]!.id);
+        }
+      }
+    }
+    const latest = this.#state.pendingRows.find(item => item.id === rowId);
+    return { ok: true, rowId, readyForQty: !!(latest?.color && latest?.fit) };
+  }
   applyDefaultFromWarehouse(warehouse: CurrentTransferWarehouse, expectedDraft: TransferProposal): boolean {
     if (this.#state.disposed || !this.#scope.active || this.#seeded || this.#state.dirty || this.#state.draft !== expectedDraft || this.#state.draft.from !== null || this.#state.draft.to?.id === warehouse.id) return false;
     this.#publish({ draft: { ...this.#state.draft, from: structuredClone(warehouse) }, errors: [], notice: null });

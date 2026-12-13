@@ -588,7 +588,7 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
         contents: `
           export { createElement, act } from 'react';
           export { createRoot } from 'react-dom/client';
-          export { TransferReadBody } from './apps/web/src/app/runtime/documents/transfers-view.tsx';
+          export { TransferReadBody } from './apps/web/src/app/runtime/documents/transfers-v2-drawer.tsx';
           export { detail as transferDetailFixture } from './apps/web/src/transfers/commands/fixtures.test-support.ts';
         `,
         resolveDir: REPO_ROOT,

@@ -1,0 +1,363 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Trigger } from '@arco-design/web-react';
+import { popupAlign } from './tokens.ts';
+
+export type ProductPhotoRole = 'MAIN' | 'WHITE_BACKGROUND' | 'HANG_TAG' | 'DETAIL';
+export interface ProductPhotoItem {
+  url: string;
+  label?: string;
+  filename?: string;
+}
+export interface ProductPhotoGroup {
+  role: ProductPhotoRole;
+  label: string;
+  photos: ProductPhotoItem[];
+}
+export interface ProductChoice {
+  id: string; styleCode: string; name: string; systemCode: string;
+  category?: string; retailPrice?: string; colors?: string[]; season?: string; fit?: string;
+  supplier?: string; unit?: string; disabled?: boolean; photos?: string[]; photoGroups?: ProductPhotoGroup[]; attributes?: Record<string,string>;
+}
+export interface UiProductPickerProps {
+  id?: string; products: readonly ProductChoice[]; value: string[];
+  onChange: (ids: string[]) => void;
+  historyKey: string;
+  mode?: 'multiple' | 'single';
+  variant?: 'default' | 'inline';
+  placeholder?: string;
+  searchIds?: (term: string, signal: AbortSignal) => Promise<readonly string[]>;
+  readDetail?: (id: string, signal: AbortSignal) => Promise<ProductChoice>;
+}
+const PHOTO_ROLE_ORDER: readonly ProductPhotoRole[] = ['MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL'];
+const PHOTO_ROLE_LABELS: Record<ProductPhotoRole, string> = {
+  MAIN: '主图',
+  WHITE_BACKGROUND: '白底图',
+  HANG_TAG: '吊牌图',
+  DETAIL: '详情图',
+};
+
+export interface UiProductPhotosProps {
+  photos?: string[];
+  groups?: ProductPhotoGroup[];
+  styleCode?: string;
+  zoomPosition?: 'left' | 'right';
+  onDownloadAll?: (items: { url: string; filename: string; role: ProductPhotoRole }[]) => void;
+}
+export function UiProductPhotos({photos, groups, styleCode, zoomPosition = 'right', onDownloadAll}: UiProductPhotosProps) {
+  const [zoom,setZoom] = useState<{url: string; label?: string} | null>(null);
+  const [broken,setBroken] = useState<string[]>([]);
+  const [downloadedCount, setDownloadedCount] = useState<number | null>(null);
+
+  const orderedGroups = groups
+    ? PHOTO_ROLE_ORDER
+        .map(role => {
+          const found = groups.find(g => g.role === role);
+          return found && found.photos.length > 0 ? { ...found, label: found.label || PHOTO_ROLE_LABELS[role] } : null;
+        })
+        .filter((g): g is ProductPhotoGroup => g !== null)
+    : null;
+
+  const flatPhotos = photos ?? [];
+  const totalCount = orderedGroups ? orderedGroups.reduce((s, g) => s + g.photos.length, 0) : flatPhotos.length;
+  if (!totalCount) return null;
+
+  const handleDownloadAll = () => {
+    if (!orderedGroups) return;
+    const allItems = orderedGroups.flatMap(g =>
+      g.photos.map((p, idx) => ({
+        url: p.url,
+        role: g.role,
+        filename: p.filename || `${styleCode || 'product'}_${g.label}_${idx + 1}.jpg`,
+      }))
+    );
+    if (onDownloadAll) {
+      onDownloadAll(allItems);
+    } else {
+      allItems.forEach((item, idx) => {
+        window.setTimeout(() => {
+          const a = document.createElement('a');
+          a.href = item.url;
+          a.download = item.filename;
+          a.rel = 'noopener';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }, idx * 80);
+      });
+    }
+    setDownloadedCount(allItems.length);
+    window.setTimeout(() => setDownloadedCount(null), 2200);
+  };
+
+  const renderTile = (src: string, key: string, alt: string) =>
+    broken.includes(src)
+      ? <button key={key} type="button" className="nj-photo-retry" title="图片读取失败，点击重试" onClick={()=>setBroken(prev=>prev.filter(x=>x!==src))}>重试</button>
+      : <button key={key} type="button" className="nj-photo" title={alt} onMouseEnter={()=>setZoom({url: src, label: alt})} onFocus={()=>setZoom({url: src, label: alt})} onBlur={()=>setZoom(null)}>
+          <img src={src} alt={alt} onError={()=>{setZoom(null);setBroken(prev=>[...prev,src]);}}/>
+        </button>;
+
+  return <Trigger trigger="hover" position={zoomPosition} popupAlign={{right:8,left:8}} duration={0}
+    popupVisible={!!zoom} popupHoverStay={false}
+    popup={()=> <div className="nj-photo-zoom-wrap"><img className="nj-photo-zoom" src={zoom?.url || undefined} alt={zoom?.label || '商品图片放大图'} width={260} height={260}/>{zoom?.label ? <span className="nj-photo-zoom-cap">{zoom.label}</span> : null}</div>}>
+    {orderedGroups ? (
+      <div className="nj-photo-groups" onMouseLeave={()=>setZoom(null)}>
+        <div className="nj-photo-groups-head">
+          <span className="nj-photo-groups-title">精修图片 <em>{totalCount} 张</em></span>
+          <button type="button" className="nj-photo-download-btn" onClick={handleDownloadAll}>
+            {downloadedCount ? `已开始下载 ${downloadedCount} 张` : '全部下载'}
+          </button>
+        </div>
+        {orderedGroups.map(group => (
+          <div key={group.role} className="nj-photo-group-row">
+            <span className="nj-photo-group-label">{group.label}</span>
+            <div className="nj-photos">
+              {group.photos.map((p, i) => renderTile(p.url, `${group.role}-${i}-${p.url.slice(-12)}`, p.label || `${group.label} ${i + 1}`))}
+            </div>
+          </div>
+        ))}
+      </div>
+    ) : (
+      <div className="nj-photos" onMouseLeave={()=>setZoom(null)}>
+        {flatPhotos.map((src,i)=>renderTile(src, `${i}-${src.slice(-12)}`, '商品图片 '+(i+1)))}
+      </div>
+    )}
+  </Trigger>;
+}
+function ProductInfo({item,read}:{item:ProductChoice;read:UiProductPickerProps['readDetail']}) {
+  const [data,setData] = useState<ProductChoice>();
+  const [error,setError] = useState(false);
+  const [retry,setRetry] = useState(0);
+  useEffect(()=>{
+    if (!read) return;
+    const task = new AbortController();
+    setError(false);
+    read(item.id,task.signal).then(d=>{if(!task.signal.aborted)setData(d);},()=>{if(!task.signal.aborted)setError(true);});
+    return ()=>task.abort();
+  },[item.id,read,retry]);
+  if(error) return <aside>资料读取失败 <button onClick={()=>setRetry(retry+1)}>重试</button></aside>;
+  if(read && !data) return <aside>正在读取商品资料…</aside>;
+  const d=data??item;
+  const fields = {款号:d.styleCode,商品名称:d.name,系统货号:d.systemCode,商品分类:d.category,颜色:d.colors?.join('、'),季节:d.season,版型:d.fit,供应商:d.supplier,...d.attributes,零售价:d.retailPrice};
+  return <aside aria-label="商品资料"><header><b>商品资料</b><span>{d.photos?.length ? d.photos.length+' 张图片' : '暂无图片'}</span></header>
+    {!!d.photos?.length && <UiProductPhotos photos={d.photos} zoomPosition="right"/>}
+    <dl className={d.photos?.length ? "with-photos" : undefined}>{Object.entries(fields).map(([key,val])=><div key={key}><dt>{key}</dt><dd>{val || '未提供'}</dd></div>)}</dl>
+  </aside>;
+}
+export interface UiProductInfoProps { item:ProductChoice; read?:UiProductPickerProps['readDetail'] }
+export function UiProductInfo({item,read}:UiProductInfoProps){
+  return <div className="nj-products" style={{width:'fit-content'}}><ProductInfo key={item.id} item={item} read={read}/></div>;
+}
+function memory(key:string):string[] {
+  try {
+    const saved=JSON.parse(localStorage.getItem(key)||'[]');
+    if(Array.isArray(saved)) return saved.filter(x=>typeof x==='string').slice(0,15);
+  } catch {}
+  return [];
+}
+export function UiProductPicker({id,products,value,onChange,historyKey:baseKey,mode='multiple',variant='default',placeholder,searchIds,readDetail}: UiProductPickerProps) {
+  const isSingle = mode === 'single';
+  const isInline = variant === 'inline';
+  const historyKey=baseKey+':keywords';
+  const listId=React.useId();
+  const [open,setOpen]=useState(false);
+  const [term,setTerm]=useState('');
+  const [history,save]=useState(()=>memory(historyKey));
+  const [tab,setTab]=useState<'history'|'selected'>('history');
+  const [index,setIndex]=useState(0);
+  const pendingRow=useRef<number | undefined>(undefined);
+  const lastX=useRef<number | undefined>(undefined);
+  function leaveRow(){
+    window.clearTimeout(pendingRow.current);
+    pendingRow.current=undefined;
+  }
+  function cancelPreview(){
+    leaveRow();
+    lastX.current=undefined;
+  }
+  useEffect(()=>cancelPreview,[]);
+  function move(i:number){
+    cancelPreview();
+    setIndex(i);
+  }
+  // Crossing other rows on the way to the photo strip should not replace the preview.
+  function previewRow(e:React.MouseEvent, i:number){
+    const rightward=lastX.current!==undefined && e.clientX>lastX.current;
+    lastX.current=e.clientX;
+    if(items[i]===active || (!rightward && pendingRow.current!==undefined))return;
+    window.clearTimeout(pendingRow.current);
+    pendingRow.current=window.setTimeout(()=>{leaveRow();setIndex(i);},rightward ? 280 : 75);
+  }
+  const [page,show]=useState(20);
+  const [note,tell]=useState('');
+  const input=useRef<HTMLInputElement>(null);
+  const scroll=useRef<HTMLDivElement>(null);
+  const selected=new Set(value);
+  const q=term.trim().toLowerCase();
+  const [answer, setAnswer] = useState<{q:string; ids?:readonly string[]; error?:boolean}>();
+  const [attempt,retry] = useState(0);
+  useEffect(()=>{
+    setAnswer(undefined);
+    if(!q || !searchIds || !open)return;
+    const request=new AbortController();
+    const timer=window.setTimeout(async()=>{
+      try {
+        const ids=await searchIds(q,request.signal);
+        if(!request.signal.aborted)setAnswer({q,ids});
+      } catch {
+        if(!request.signal.aborted)setAnswer({q,error:true});
+      }
+    },180);
+    return ()=>{window.clearTimeout(timer);request.abort();};
+  },[searchIds,q,open,attempt]);
+
+  const byId=new Map(products.map(p=>[p.id,p]));
+  const resolve=(ids:readonly string[])=>ids.map(id=>byId.get(id)).filter((p):p is ProductChoice=>!!p);
+  const showingHistory = !q && tab==='history';
+  const items=q?searchIds ? resolve(answer?.q===q ? answer.ids??[] : []) : products.filter(p=>[p.name,p.styleCode,p.systemCode].some(s=>s.toLowerCase().includes(q)))
+    :showingHistory ? [] : resolve(value);
+  const rowCount=showingHistory ? history.length : items.length;
+  const choices=items.filter(p=>!p.disabled);
+  const all=!!choices.length && choices.every(p=>selected.has(p.id));
+  const active=items[index]??items[0];
+  const first=resolve(value)[0];
+  const full=products.length>0 && products.every(p=>p.disabled || selected.has(p.id)) && !!value.length;
+  function remember(ids:string[]){
+    save(ids);
+
+    try {localStorage.setItem(historyKey,JSON.stringify(ids));}catch{}
+  }
+  useEffect(()=>{save(memory(historyKey));},[historyKey]);
+  const beforeErase=useRef('');
+  function recordSearch(word=term.trim()){
+    if(word && word.length<=100)remember([word,...history.filter(x=>x.toLowerCase()!==word.toLowerCase())].slice(0,15));
+  }
+  function replay(word:string){
+    reset(word);
+    input.current?.focus();
+  }
+  function reset(next:string){
+    if(!next.trim() && q)recordSearch(beforeErase.current || term.trim());
+    beforeErase.current='';
+    setTerm(next);tell('');move(0);show(20);
+    if(scroll.current)scroll.current.scrollTop=0;
+  }
+  function visible(next:boolean){
+    setOpen(next);
+    if(!next){reset('');setTab('history');}
+    else {const ids=memory(historyKey);save(ids);requestAnimationFrame(()=>input.current?.focus());}
+  }
+  function update(ids:string[]){
+    const next=[...new Set(ids)];
+    if(next.length>100){tell('最多选择 100 款，已保留原选择');return;}
+    const added=next.filter(k=>!selected.has(k));
+    if(added.length)recordSearch();
+    onChange(next);tell('');
+    input.current?.focus();
+  }
+  function pick(item:ProductChoice){
+    if(item.disabled)return;
+    if(isSingle){
+      recordSearch();
+      onChange([item.id]);
+      tell('');
+      visible(false);
+      return;
+    }
+    if(!selected.has(item.id) && selected.size>=100){tell('最多选择 100 款，已保留原选择');return;}
+    update(selected.has(item.id)?value.filter(k=>k!==item.id):[...value,item.id]);
+  }
+  function navigate(i:number){
+    const next=Math.max(0,Math.min(rowCount-1,i));
+    move(next);show(n=>Math.max(n,next+1));
+    requestAnimationFrame(()=>document.getElementById(listId+'-'+next)?.scrollIntoView({block:'nearest'}));
+  }
+  function paste(e:React.ClipboardEvent){
+    const raw=e.clipboardData.getData('text');
+    if(raw.length>65536){e.preventDefault();tell("粘贴内容过长，请分批粘贴");return;}
+    const codes=[...new Set(raw.toLowerCase().split(/[\s,，;；、]+/).filter(Boolean))];
+    if(new TextEncoder().encode(raw).length>65536||codes.length>100||codes.some(c=>c.length>100)){
+      e.preventDefault();tell('请分批粘贴，最多 100 款，每个款号不超过 100 字符');return;
+    }
+    if(codes.length<2 && !raw.match(/[\s,，;；、]/))return;
+    e.preventDefault();
+    const matches=codes.map(c=>products.find(p=>!p.disabled && p.styleCode.toLowerCase()===c)).filter((p):p is ProductChoice=>!!p);
+    if(new Set([...value,...matches.map(p=>p.id)]).size>100){tell('最多选择 100 款，已保留原选择');return;}
+    reset('');setTab('selected');update([...value,...matches.map(p=>p.id)]);
+    tell('匹配 '+matches.length+' 款'+(codes.length>matches.length?'，跳过 '+(codes.length-matches.length)+' 个未匹配款号':''));
+  }
+  const menu=<div className={`nj-products${isSingle ? ' nj-products--single' : ''}`} onMouseDown={e=>{if(!(e.target as HTMLElement).closest('.nj-photo'))e.preventDefault();}}
+    onKeyDown={e=>{if(e.key==='Escape'){visible(false);input.current?.focus();}}}>
+    <div className="nj-product-left">
+      <header>
+        <b>{q ? '搜索结果 · '+items.length : !isSingle && tab==='selected' ? '已选商品 · '+value.length : '最近搜索'}</b>
+        {!isSingle && (!q && tab==='selected'
+          ? <button onClick={()=>{reset('');setTab('history');}}>返回历史</button>
+          : !!value.length && <button onClick={()=>{reset('');setTab('selected');}}>已选 {value.length}</button>)}
+        {showingHistory && !!history.length && <button onClick={()=>{remember([]);reset('');}}>清空记录</button>}
+        {!isSingle && !!q && !!choices.length && <button onClick={()=>update(all?value.filter(k=>!choices.some(p=>p.id===k)):[...value,...choices.map(p=>p.id)])}>{all?'取消全选':'全选'}</button>}
+      </header>
+      {!!note&&<div className="nj-product-note" role="status">{note}</div>}
+      {!showingHistory && items.length>0&&<div className="nj-product-row nj-product-head">{!isSingle && <span/>}<span>款号</span><span>商品名称</span></div>}
+      <div id={listId} role="listbox" aria-label="商品候选" aria-multiselectable={!isSingle} ref={scroll} className="nj-product-scroll" onMouseLeave={cancelPreview}
+        onScroll={e=>{const el=e.currentTarget;if(el.scrollHeight-el.scrollTop-el.clientHeight<36)show(n=>n+20);}}>
+        {showingHistory && history.map((word,i)=><div className="nj-product-row nj-keyword" key={word}>
+          <button id={listId+'-'+i} role="option" aria-selected={false} tabIndex={-1} title={word}
+            className={index===i?'current':''} onMouseEnter={()=>move(i)} onClick={()=>replay(word)}>{word}</button>
+          <button className="remove" aria-label={'删除最近搜索 '+word} onClick={()=>{remember(history.filter(x=>x!==word));move(0);}}>×</button>
+        </div>)}
+        {!rowCount&&<div className="nj-product-none">{q && searchIds && answer?.q!==q ? '正在读取商品…' : q && answer?.error ? <span role="alert">读取失败，<button onClick={()=>retry(n=>n+1)}>重试</button></span> : q?'没有匹配商品，请更换关键词':showingHistory?'暂无最近搜索':'暂无已选商品'}</div>}
+        {items.slice(0,page).map((p,i)=><div key={p.id} className="nj-product-row">
+          <button id={listId+'-'+i} role="option" aria-selected={selected.has(p.id)} tabIndex={-1}
+            disabled={p.disabled} className={active===p?'current':''} onMouseMove={e=>previewRow(e,i)} onMouseLeave={leaveRow} onClick={()=>{move(i);pick(p);}}>
+            {!isSingle && <input type="checkbox" checked={selected.has(p.id)} readOnly tabIndex={-1} aria-hidden/>}
+            <span>{p.styleCode}</span><span>{p.name}{p.disabled?'（已停用）':''}</span>
+          </button>
+
+          </div>
+
+        )}
+      </div>
+    </div>
+    {!showingHistory && active && <ProductInfo key={active.id} item={active} read={readDetail}/>}
+  </div>;
+  return <Trigger trigger="click" position="bl" popupAlign={popupAlign} className="nj-popup" duration={0}
+    popupVisible={open} onVisibleChange={visible} popup={()=>menu}>
+    <div className={'nj-product-input nj-multi'+(isSingle?' nj-product-input--single':'')+(isInline?' nj-product-input--inline':'')+(open?' open':'')} onMouseDown={e=>{if(e.target!==input.current)e.preventDefault();}}>
+      {!isSingle && !term&&first&&<div className="nj-product-tags">
+        {full?<span>全部商品</span>:<><button title="点击复制款号" onClick={async e=>{
+          e.stopPropagation();if(!open)visible(true);
+          try{await navigator.clipboard.writeText(first.styleCode);tell('款号已复制');}catch{tell('请手动复制 '+first.styleCode);}
+        }}>{first.styleCode}</button>
+        {value.length>1&&<button className="nj-select-more" onClick={e=>{e.stopPropagation();visible(true);setTab('selected');}}>+{value.length-1}</button>}</>}
+      </div>}
+      {isSingle && !term && first && (
+        <span className="nj-product-single-val" title={`${first.styleCode} ${first.name}`}>
+          <strong>{first.styleCode}</strong>
+          <span>{first.name}</span>
+        </span>
+      )}
+      <input id={id} ref={input} role="combobox" aria-label="商品" autoComplete="off" aria-expanded={open} aria-controls={listId}
+        aria-activedescendant={open&&rowCount?listId+'-'+(index<rowCount?index:0):undefined}
+        placeholder={first?'':(placeholder ?? '款号 / 名称 / 货号')} value={term} onPaste={isSingle ? undefined : paste}
+        onClick={e=>{if(open)e.stopPropagation();}} onFocus={()=>{if(!open){const ids=memory(historyKey);save(ids);}}}
+        onChange={e=>{
+          const text=e.target.value;
+          const original=beforeErase.current || term.trim();
+          setOpen(true);setTab('history');reset(text);
+          if(text.trim() && (e.nativeEvent as InputEvent).inputType?.startsWith('delete'))beforeErase.current=original;
+        }}
+        onKeyDown={e=>{
+          if(e.nativeEvent.isComposing)return;
+          if(e.key==='Escape'||e.key==='Tab'){visible(false);return;}
+          if(e.key==='Backspace'&&!term&&value.length){update(value.slice(0,-1));return;}
+          if(!['ArrowDown','ArrowUp','Home','End','Enter'].includes(e.key))return;
+          e.preventDefault();
+          if(!open){visible(true);return;}
+          if(e.key==='Enter'){if(showingHistory && history[index])replay(history[index]);else if(active)pick(active);return;}
+          navigate(e.key==='Home'?0:e.key==='End'?rowCount-1:index+(e.key==='ArrowDown'?1:-1));
+        }}/>
+      {!isInline && !!value.length&&!term&&<button type="button" className="nj-field-clear" title="清空已选商品" aria-label="清空已选商品" onClick={e=>{e.stopPropagation();update([]);}}>×</button>}
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">{open?<><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></>:<path d="m6 9 6 6 6-6"/>}</svg>
+    </div>
+  </Trigger>;
+}

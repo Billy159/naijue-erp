@@ -1,0 +1,218 @@
+@import '@arco-design/web-react/es/Alert/style/index.css';
+@import '@arco-design/web-react/es/Calendar/style/index.css';
+@import '@arco-design/web-react/es/Descriptions/style/index.css';
+@import '@arco-design/web-react/es/Pagination/style/index.css';
+@import '@arco-design/web-react/es/Slider/style/index.css';
+@import '@arco-design/web-react/es/Table/style/index.css';
+
+@import './tokens.css';
+@import './foundation.css';
+@import './controls.css';
+@import './filters.css';
+@import './FilterBar.css';
+@import './list.css';
+@import './ProductPicker.css';
+@import './Batch.css';
+@import './Drawer.css';
+@import './SizeMatrix.css';
+@import './SlipPrint.css';
+
+/* Scoped host integration: only active while Transfer V2 is mounted inside #page */
+#page:has(.nj-transfer-v2-root) {
+  padding: 0;
+  height: calc(100vh - 44px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--nj-color-surface);
+}
+.nj-transfer-v2-root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--nj-color-surface);
+}
+
+/* Neutralize global base-reset-shell.css bare input/table rules strictly inside .nj-* containers */
+:is(.nj-theme, .nj-popup, .nj-drawer, .nj-modal-wrap) input:not([type=checkbox]):not([type=radio]):not(.nj-matrix__qty):not(.tsd-qty-input) {
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+:is(.nj-theme, .nj-popup, .nj-drawer, .nj-modal-wrap) input:not([type=checkbox]):not([type=radio]):focus {
+  box-shadow: none;
+}
+:is(.nj-theme, .nj-popup, .nj-drawer, .nj-modal-wrap) table {
+  border-collapse: collapse;
+}
+:is(.nj-theme, .nj-popup, .nj-drawer, .nj-modal-wrap) th,
+:is(.nj-theme, .nj-popup, .nj-drawer, .nj-modal-wrap) td {
+  height: auto;
+}
+.nj-drawer .arco-drawer-header {
+  height: 63px;
+}
+
+/* Inline split-pane styling for real TransferScanner / TransferScanReadOnly embedded inside UiDrawer.sidePanel */
+.nj-drawer-split-side #transfer-scan-drawer {
+  position: static !important;
+  inset: auto !important;
+  width: 100% !important;
+  max-width: none !important;
+  height: 100% !important;
+  min-height: 0;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  display: flex;
+  flex-direction: column;
+  background: var(--nj-color-surface);
+  padding: 0 !important;
+  overflow: hidden;
+}
+.nj-drawer-split-side #transfer-scan-drawer .tsd-header {
+  min-height: 63px;
+  height: 63px;
+  padding: 0 20px;
+  margin: 0 !important;
+  border-bottom: 1px solid var(--nj-color-border);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+.nj-drawer-split-side #transfer-scan-drawer .tsd-header h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+  color: var(--nj-color-text);
+}
+.nj-drawer-split-side #transfer-scan-drawer .tsd-header .tsd-doc {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--nj-color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.nj-drawer-split-side #transfer-scan-drawer .tsd-header .tsd-close {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--nj-color-text-secondary);
+  font-size: 18px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.nj-drawer-split-side #transfer-scan-drawer .tsd-header .tsd-close:hover {
+  background: var(--nj-color-fill);
+  color: var(--nj-color-text);
+}
+.nj-drawer-split-side #transfer-scan-drawer .tsd-feedback {
+  margin: 14px 20px 10px;
+  flex-shrink: 0;
+}
+.nj-drawer-split-side #transfer-scan-drawer .tsd-scan-control {
+  margin: 0 20px 12px;
+  flex-shrink: 0;
+}
+.nj-drawer-split-side #transfer-scan-drawer #transfer-scan-input {
+  width: 100%;
+  height: 36px !important;
+  padding: 0 12px !important;
+  border: 1.5px solid var(--nj-color-primary) !important;
+  border-radius: var(--nj-radius-control) !important;
+  background: #fff !important;
+  box-shadow: 0 0 0 2px rgba(22, 93, 255, 0.1) !important;
+  font-size: 13px;
+}
+.nj-drawer-split-side #transfer-scan-drawer #transfer-scan-input:disabled {
+  border-color: var(--nj-color-border) !important;
+  background: var(--nj-color-fill) !important;
+  box-shadow: none !important;
+}
+.nj-drawer-split-side #transfer-scan-drawer .tsd-list-title,
+.nj-drawer-split-side #transfer-scan-drawer > .hint {
+  margin: 0 20px 8px !important;
+  flex-shrink: 0;
+}
+.nj-drawer-split-side #transfer-scan-drawer > .hint {
+  margin-top: 12px !important;
+}
+.nj-drawer-split-side #transfer-scan-drawer .tsd-grid-head {
+  margin: 0 20px;
+  flex-shrink: 0;
+}
+.nj-drawer-split-side #transfer-scan-drawer .tsd-list,
+.nj-drawer-split-side #transfer-scan-drawer .tsd-read-table {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 20px 16px;
+}
+.nj-drawer-split-side #transfer-scan-drawer .tsd-read-table .tsd-grid-head,
+.nj-drawer-split-side #transfer-scan-drawer .tsd-read-table .tsd-list {
+  margin: 0;
+}
+.nj-drawer-split-side #transfer-scan-drawer .tsd-row input[data-transfer-qty] {
+  width: 56px;
+  height: 26px !important;
+  padding: 0 6px !important;
+  border: 1px solid var(--nj-color-border-control) !important;
+  border-radius: 4px !important;
+  background: #fff !important;
+  text-align: center;
+}
+.nj-drawer-split-side #transfer-scan-drawer .tsd-row-current {
+  background: var(--nj-color-primary-tint) !important;
+  box-shadow: inset 3px 0 0 var(--nj-color-primary);
+}
+.td-v2-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.td-v2-inline-actions .iw-text-button,
+.td-v2-inline-actions .lp-doc-actions .btn {
+  height: var(--nj-control-height);
+  padding: 0 var(--nj-button-padding-x);
+  border-radius: var(--nj-radius-control);
+  border: 1px solid var(--nj-color-border-control);
+  background: var(--nj-color-surface);
+  color: var(--nj-color-text);
+  font-size: var(--nj-font-size-body);
+  font-weight: var(--nj-font-weight-medium);
+  line-height: var(--nj-line-height);
+}
+.td-v2-inline-actions .iw-text-button:hover:not(:disabled),
+.td-v2-inline-actions .lp-doc-actions .btn:hover:not(:disabled) {
+  color: var(--nj-color-primary);
+  border-color: var(--nj-color-primary-border);
+  background: var(--nj-color-primary-surface);
+}
+.nj-matrix__actions .lp-link-btn {
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  height: auto;
+  min-height: 0;
+  color: var(--nj-color-primary);
+  font-size: var(--nj-font-size-small);
+  cursor: pointer;
+}
+.nj-matrix__actions .lp-link-btn:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.nj-matrix__actions .lp-link-btn:disabled {
+  color: var(--nj-color-text-disabled);
+  cursor: not-allowed;
+}

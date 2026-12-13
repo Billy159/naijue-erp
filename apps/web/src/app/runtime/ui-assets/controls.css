@@ -1,0 +1,138 @@
+.nj-checkbox.arco-checkbox {
+  font-size: var(--nj-font-size-small);
+}
+.nj-checkbox .arco-checkbox-mask {
+  width: var(--nj-checkbox-size);
+  height: var(--nj-checkbox-size);
+  border-radius: var(--nj-radius-small);
+}
+.nj-checkbox .arco-checkbox-text {
+  padding-left: var(--nj-space-8);
+}
+.nj-modal {
+  max-width: calc(100vw - 2 * var(--nj-page-inset));
+  border-radius: var(--nj-radius-large);
+  font-family: var(--nj-font-family);
+}
+.nj-modal .arco-modal-header {
+  padding: var(--nj-space-14) var(--nj-page-inset);
+  height: auto;
+  border-bottom: 1px solid var(--nj-color-border);
+}
+.nj-modal .arco-modal-title {
+  font-size: var(--nj-font-size-brand);
+  text-align: left;
+  font-weight: var(--nj-font-weight-semibold);
+}
+.nj-modal .arco-modal-content {
+  padding: var(--nj-space-16) var(--nj-page-inset);
+  font-size: var(--nj-font-size-body);
+}
+.nj-modal .arco-modal-footer {
+  padding: var(--nj-space-12) var(--nj-page-inset);
+  background: var(--nj-color-surface-header);
+  border-top: 1px solid var(--nj-color-border);
+}
+.nj-modal .arco-btn {
+  height: var(--nj-control-height);
+  padding: 0 var(--nj-button-padding-x);
+  border-radius: var(--nj-radius-control);
+  font-size: var(--nj-font-size-body);
+  font-weight: var(--nj-font-weight-medium);
+  font-family: inherit;
+  line-height: var(--nj-line-height);
+}
+.nj-modal .arco-btn-secondary {
+  background: var(--nj-color-surface);
+  border: 1px solid var(--nj-color-border-control);
+  color: var(--nj-color-text);
+}
+.nj-modal .arco-btn-secondary:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  color: var(--nj-color-primary);
+  border-color: var(--nj-color-primary-border);
+  background: var(--nj-color-primary-surface);
+}
+.nj-modal p {
+  margin: 0 0 var(--nj-space-12);
+}
+.nj-select.arco-select {
+  width: 100%;
+  font-family: var(--nj-font-family);
+}
+.nj-select .arco-select-view {
+  min-height: var(--nj-control-height);
+  height: var(--nj-control-height);
+  padding: 0 var(--nj-space-8) 0 var(--nj-space-9);
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-fill);
+  border: 1px solid transparent;
+  font-size: var(--nj-font-size-small);
+}
+.nj-select .arco-select-view-value,
+.nj-select .arco-select-view-input,
+.nj-select .arco-select-view-placeholder {
+  font-size: var(--nj-font-size-small);
+  font-family: inherit;
+  font-weight: var(--nj-font-weight-regular);
+}
+.nj-select .arco-select-view-placeholder {
+  color: var(--nj-color-text-muted);
+}
+.nj-select:not(.arco-select-disabled) .arco-select-view:hover {
+  background: var(--nj-color-fill-hover);
+}
+.nj-select.arco-select-focused .arco-select-view,
+.nj-select.arco-select-open .arco-select-view {
+  background: var(--nj-color-surface);
+  border-color: var(--nj-color-primary);
+  box-shadow: var(--nj-focus-ring);
+}
+/* 表格内嵌无框单选（如尺码矩阵中的颜色/版型切换） */
+.nj-select--inline .arco-select-view {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 4px 0 6px;
+  background: transparent;
+  border-color: transparent;
+  border-radius: var(--nj-radius-small);
+}
+.nj-select--inline:not(.arco-select-disabled) .arco-select-view:hover {
+  background: var(--nj-color-primary-surface);
+  border-color: var(--nj-color-primary-border-soft);
+}
+.nj-select--inline .nj-original-caret {
+  opacity: 0.62;
+}
+.nj-select--inline:hover .nj-original-caret,
+.nj-select--inline.arco-select-open .nj-original-caret {
+  opacity: 1;
+}
+/* 与列表 UiFilterSelect 100% 统一的单选弹层 */
+.nj-popup .nj-select-panel--single {
+  min-width: 112px;
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-group);
+  background: var(--nj-color-surface);
+  box-shadow: var(--nj-shadow-popup);
+  overflow: hidden;
+}
+.nj-popup .nj-select-panel--single .arco-select-option {
+  display: flex;
+  align-items: center;
+  height: var(--nj-option-height);
+  min-height: var(--nj-option-height);
+  line-height: var(--nj-option-height);
+  padding: 0 var(--nj-space-8);
+  border-radius: var(--nj-radius-control);
+  font-size: var(--nj-font-size-small);
+  color: var(--nj-color-text);
+}
+.nj-popup .nj-select-panel--single .arco-select-option:not(.arco-select-option-disabled):hover,
+.nj-popup .nj-select-panel--single .arco-select-option-hover {
+  background: var(--nj-color-fill);
+}
+.nj-popup .nj-select-panel--single .arco-select-option-selected {
+  background: var(--nj-color-option-selected);
+  color: var(--nj-color-primary);
+  font-weight: var(--nj-font-weight-medium);
+}

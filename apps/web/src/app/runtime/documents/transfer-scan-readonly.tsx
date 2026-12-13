@@ -2,21 +2,22 @@ import { createPortal } from 'react-dom';
 import { useLayoutEffect, useRef } from 'react';
 import type { TransferDetailDto } from '../../../transfers/contracts.ts';
 
-export function TransferScanReadOnly({ detail, anchor, close }: {
+export function TransferScanReadOnly({ detail, anchor, close, inline = false }: {
   detail: TransferDetailDto;
-  anchor: HTMLButtonElement;
+  anchor?: HTMLButtonElement | null;
   close: () => void;
+  inline?: boolean;
 }) {
   const closeButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     closeButton.current?.focus({ preventScroll: true });
-    return () => { if (anchor.isConnected) anchor.focus({ preventScroll: true }); };
+    return () => { if (anchor?.isConnected) anchor.focus({ preventScroll: true }); };
   }, [anchor]);
 
   const { header, lines } = detail.document;
   const hint = header.status === 'APPROVED' ? '已审核，仅查看录入记录' : '此单已作废，仅查看录入记录';
   const columns = ['款号／商品名称', '颜色', '版型', '尺码', '数量'];
-  return createPortal(<aside id="transfer-scan-drawer" role="dialog" aria-label="查看扫码记录" data-read-only=""
+  const panel = <aside id="transfer-scan-drawer" role="dialog" aria-label="查看扫码记录" data-read-only=""
     onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
       event.preventDefault();
       event.stopPropagation();
@@ -37,5 +38,6 @@ export function TransferScanReadOnly({ detail, anchor, close }: {
         </div>)}</div>
     </div>
     {!lines.length && <div className="tsd-empty">暂无录入明细。</div>}
-  </aside>, document.body);
+  </aside>;
+  return inline ? panel : createPortal(panel, document.body);
 }
