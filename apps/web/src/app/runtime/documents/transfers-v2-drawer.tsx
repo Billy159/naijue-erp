@@ -78,7 +78,7 @@ interface FieldErrors {
   responsible?: string;
 }
 
-function sumRawQuantities(raws: readonly string[]): string {
+export function sumRawQuantities(raws: readonly string[]): string | null {
   try {
     return raws.reduce((total, raw) => {
       const t = raw.trim();
@@ -87,7 +87,7 @@ function sumRawQuantities(raws: readonly string[]): string {
       return total + quantity(t);
     }, 0n).toString();
   } catch {
-    return '';
+    return null;
   }
 }
 
@@ -234,7 +234,7 @@ function TransferV2ProposalBody(p: {
   onToggleViewProduct: (target: ViewedProductTarget) => void;
   scanOpen: boolean;
   onToggleScan: () => void;
-  onFooterChange?: (info: { styles: number; totalQty: string }) => void;
+  onFooterChange?: (info: { styles: number; totalQty: string | null }) => void;
 }) {
   const s = p.proposal;
   const state = useSyncExternalStore(s.subscribe, s.getSnapshot, s.getSnapshot);
@@ -482,7 +482,7 @@ function TransferV2ProposalBody(p: {
   ]).size;
 
   useEffect(() => {
-    p.onFooterChange?.({ styles: styleCount, totalQty: totalQty || '0' });
+    p.onFooterChange?.({ styles: styleCount, totalQty });
   }, [styleCount, totalQty]);
 
   const toLabelLine = (line: (typeof draft.lines)[number]): DocumentLabelLineInput | null => {
@@ -979,7 +979,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
   const [viewProduct, setViewProduct] = useState<ViewedProductTarget | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [rowErrors, setRowErrors] = useState<Record<string, UiSizeMatrixRowError>>({});
-  const [footerInfo, setFooterInfo] = useState({ styles: 0, totalQty: '0' });
+  const [footerInfo, setFooterInfo] = useState<{ styles: number; totalQty: string | null }>({ styles: 0, totalQty: '0' });
 
   const autoEditVersion = useRef<number | null>(null);
   const autoChecked = useRef<string | null>(null);
@@ -1503,11 +1503,11 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     </>
   ) : null;
 
-  const readOnlyTotals = useMemo(() => {
+  const readOnlyTotals = useMemo<{ styles: number; totalQty: string | null }>(() => {
     if (!data) return { styles: 0, totalQty: '0' };
     const sections = transferMatrix(data);
     const styles = new Set(sections.flatMap(sec => sec.rows.map(r => r.current.productId))).size;
-    const totalQty = sumRawQuantities(data.document.lines.map(l => l.quantity)) || '0';
+    const totalQty = sumRawQuantities(data.document.lines.map(l => l.quantity));
     return { styles, totalQty };
   }, [data]);
 
@@ -1543,7 +1543,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     <div className="td-footer">
       <div className="td-footer-left">
         <span className="td-footer-total">
-          共 <strong>{activeProposal ? footerInfo.styles : readOnlyTotals.styles}</strong> 款 · 合计 <strong>{activeProposal ? footerInfo.totalQty : readOnlyTotals.totalQty}</strong> 件
+          共 <strong>{activeProposal ? footerInfo.styles : readOnlyTotals.styles}</strong> 款 · 合计 <strong>{(activeProposal ? footerInfo.totalQty : readOnlyTotals.totalQty) ?? '—'}</strong> 件
         </span>
         {!activeProposal && data ? <FullCategoryTags summary={data.categorySummary} /> : null}
       </div>

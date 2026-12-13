@@ -588,7 +588,7 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
         contents: `
           export { createElement, act } from 'react';
           export { createRoot } from 'react-dom/client';
-          export { TransferReadBody } from './apps/web/src/app/runtime/documents/transfers-v2-drawer.tsx';
+          export { TransferReadBody, sumRawQuantities } from './apps/web/src/app/runtime/documents/transfers-v2-drawer.tsx';
           export { detail as transferDetailFixture } from './apps/web/src/transfers/commands/fixtures.test-support.ts';
         `,
         resolveDir: REPO_ROOT,
@@ -605,6 +605,13 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
       logLevel: 'warning',
     });
     const mod = await import(pathToFileURL(outfile).href);
+    assert.equal(mod.sumRawQuantities([]), '0');
+    assert.equal(mod.sumRawQuantities(['', '0', '3', '5']), '8');
+    assert.equal(mod.sumRawQuantities(['-1']), null);
+    assert.equal(mod.sumRawQuantities(['1.5']), null);
+    assert.equal(mod.sumRawQuantities(['3', 'abc']), null);
+    assert.equal(mod.sumRawQuantities(['9223372036854775807', '1']), '9223372036854775808');
+    assert.equal(mod.sumRawQuantities(['9223372036854775808']), null);
     actFn = mod.act;
     const host = dom.window.document.getElementById('root')!;
     root = mod.createRoot(host);
