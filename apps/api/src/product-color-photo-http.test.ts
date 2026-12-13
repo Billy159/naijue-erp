@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -13,13 +13,14 @@ import {
   type ColorPhotoSlot,
   type ProductColorPhotoRow,
   type ProductColorPhotoStorePort,
+  type RetouchedProductImageRow,
 } from "../../../packages/application/src/product-color-photo-ports.ts";
 
 async function makePng(): Promise<Buffer> {
   return sharp({ create: { width: 16, height: 16, channels: 3, background: { r: 20, g: 80, b: 160 } } }).png().toBuffer();
 }
 
-function createFakeStore(token: string, productId: string, colorId: string) {
+function createFakeStore(token: string, productId: string, colorId: string, retouched: readonly RetouchedProductImageRow[] = []) {
   const photos = new Map<string, ProductColorPhotoRow>();
   const fake = {
     async getPublicToken() { return token; },
@@ -61,6 +62,7 @@ function createFakeStore(token: string, productId: string, colorId: string) {
         productCode: "26081",
         productName: "测试大衣",
         colors: [{ colorId, colorName: "藏青色", front, back, hangTag, details, isComplete: Boolean(front && back && hangTag && details.length >= 3) }],
+        retouchedImages: retouched,
       };
     },
     async assertProductColorExists(pid: string, cid: string) {
@@ -97,6 +99,9 @@ function createFakeStore(token: string, productId: string, colorId: string) {
     },
     async getPhotoById(photoId: string) {
       return photos.get(photoId) ?? null;
+    },
+    async getRetouchedImageById(imageId: string) {
+      return retouched.find(r => r.id === imageId) ?? null;
     },
   };
   return fake as unknown as ProductColorPhotoStorePort;
@@ -207,4 +212,59 @@ test("product color photos: upload, overwrite, 5-detail cap, auto-complete queue
     payload: png,
   });
   assert.equal(forbid.statusCode, 403);
+});
+
+test("public mobile retouched gallery: lists retouchedImages and serves thumbnail/original with download header", async (t) => {
+  const mediaRoot = await mkdtemp(path.join(os.tmpdir(), "nj-retouched-photo-"));
+  t.after(() => rm(mediaRoot, { recursive: true, force: true }));
+  const productId = entityId("product", "30000000-0000-4000-8000-000000000001");
+  const colorId = entityId("color", "40000000-0000-4000-8000-000000000002");
+  const imageId = "50000000-0000-4000-8000-000000000003";
+  const uploadId = "60000000-0000-4000-8000-000000000004";
+  const token = "retouch-token-456";
+  const stageDir = path.join(mediaRoot, "stages", uploadId);
+  await mkdir(stageDir, { recursive: true });
+  const jpg = await sharp({ create: { width: 24, height: 24, channels: 3, background: { r: 30, g: 40, b: 60 } } }).jpeg().toBuffer();
+  const webp = await sharp({ create: { width: 16, height: 16, channels: 3, background: { r: 30, g: 40, b: 60 } } }).webp().toBuffer();
+  await writeFile(path.join(stageDir, "original.bin"), jpg);
+  await writeFile(path.join(stageDir, "thumbnail.webp"), webp);
+
+  const retouched: RetouchedProductImageRow[] = [{
+    id: imageId,
+    productId,
+    role: "MAIN",
+    colorId: null,
+    fileRef: `staged-product-media:${uploadId}`,
+    mime: "image/jpeg",
+    byteSize: jpg.length,
+    displayOrder: 1,
+    createdAt: "2026-12-13T06:00:00.000Z",
+  }];
+  const app = Fastify({ logger: false });
+  await app.register(createProductColorPhotoHttpPlugin({
+    authenticate: async () => null,
+    store: createFakeStore(token, productId, colorId, retouched),
+    codec: new SharpProductImageCodec(),
+    mediaRoot,
+  }));
+  t.after(() => app.close());
+
+  const detail = await app.inject({ method: "GET", url: `/mobile-photos/public/${token}/products/${productId}` });
+  assert.equal(detail.statusCode, 200);
+  const imgs = detail.json().retouchedImages;
+  assert.equal(imgs.length, 1);
+  assert.equal(imgs[0].role, "MAIN");
+  assert.equal(imgs[0].thumbnailUrl, `/api/mobile-photos/public/${token}/retouched/${imageId}/thumbnail`);
+
+  const thumb = await app.inject({ method: "GET", url: `/mobile-photos/public/${token}/retouched/${imageId}/thumbnail` });
+  assert.equal(thumb.statusCode, 200);
+  assert.equal(thumb.headers["content-type"], "image/webp");
+
+  const orig = await app.inject({ method: "GET", url: `/mobile-photos/public/${token}/retouched/${imageId}/original?download=1&name=723MP_model` });
+  assert.equal(orig.statusCode, 200);
+  assert.equal(orig.headers["content-type"], "image/jpeg");
+  assert.match(String(orig.headers["content-disposition"]), /attachment;.*723MP_model\.jpg/);
+
+  const badTok = await app.inject({ method: "GET", url: `/mobile-photos/public/wrong-token/retouched/${imageId}/original` });
+  assert.equal(badTok.statusCode, 404);
 });

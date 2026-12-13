@@ -6,6 +6,7 @@ import {
   type ColorPhotoQueueItemDto,
   type ColorPhotoSlot,
   type ProductColorPhotosDto,
+  type RetouchedProductImageDto,
 } from '../../../products/color-photo-client.ts';
 import { decodeBarcodeFromRgba } from '../../../products/barcode-decoder.ts';
 
@@ -31,9 +32,12 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [uploadingSlots, setUploadingSlots] = useState<ReadonlySet<string>>(() => new Set());
   const [pendingDetails, setPendingDetails] = useState<readonly { readonly id: string; readonly productId: string; readonly colorId: string; readonly previewUrl: string }[]>([]);
-  const [previewPhoto, setPreviewPhoto] = useState<{ url: string; label: string } | null>(null);
+  const [previewGallery, setPreviewGallery] = useState<{ items: readonly { url: string; label: string; filename: string }[]; index: number; hint?: string } | null>(null);
+  const [retouchedTab, setRetouchedTab] = useState<'MAIN' | 'WHITE_TAG' | 'DETAIL'>('MAIN');
+  const [savingPhotos, setSavingPhotos] = useState(false);
   const [toast, setToast] = useState('');
   const [scanning, setScanning] = useState(false);
+  const isWeChat = useMemo(() => typeof navigator !== 'undefined' && /MicroMessenger/i.test(navigator.userAgent), []);
 
   const activeProductIdRef = useRef<string | null>(null);
   const scrollTargetColorRef = useRef<string | null>(null);
@@ -90,6 +94,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     activeProductIdRef.current = productId;
     scrollTargetColorRef.current = colorId;
     setView('shoot');
+    setRetouchedTab('MAIN');
     setActiveProduct(null);
     setActiveColorId(colorId);
     setLoadingDetail(true);
@@ -267,6 +272,63 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
     }
   };
 
+  const openSinglePreview = (url: string, label: string, filename = 'photo.jpg') => {
+    setPreviewGallery({ items: [{ url, label, filename }], index: 0 });
+  };
+
+  const retouchedLabel = (img: RetouchedProductImageDto, idx: number): string => {
+    if (img.role === 'MAIN') return ['模特正面', '模特微侧', '模特背面', '细节四宫格', '白底正面'][idx] ?? `主图 ${idx + 1}`;
+    if (img.role === 'WHITE_BACKGROUND') return idx === 0 ? '白底正面' : idx === 1 ? '白底背面' : `白底图 ${idx + 1}`;
+    if (img.role === 'HANG_TAG') return '精修吊牌';
+    if (img.role === 'DETAIL') return `详情图 ${idx + 1}`;
+    return `精修图 ${idx + 1}`;
+  };
+
+  const savePhotosToAlbum = async (items: readonly { url: string; label: string; filename: string }[], startIndex = 0) => {
+    if (items.length === 0 || savingPhotos) return;
+    if (isWeChat) {
+      setPreviewGallery({ items, index: startIndex, hint: '微信内请长按下方高清图 → 选择「保存到手机」' });
+      return;
+    }
+    setSavingPhotos(true);
+    try {
+      const canWebShareFiles = typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
+      if (canWebShareFiles) {
+        try {
+          const files: File[] = [];
+          for (const it of items) {
+            const resp = await fetch(it.url);
+            if (!resp.ok) continue;
+            const blob = await resp.blob();
+            files.push(new File([blob], it.filename, { type: blob.type || 'image/jpeg' }));
+          }
+          if (files.length > 0 && navigator.canShare({ files })) {
+            await navigator.share({ files, title: items.length > 1 ? `保存 ${files.length} 张精修图` : items[0]!.label });
+            showToast(files.length > 1 ? `已调起系统保存（共 ${files.length} 张）` : '已调起系统保存到相册');
+            return;
+          }
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+        }
+      }
+      for (const it of items) {
+        const a = document.createElement('a');
+        const sep = it.url.includes('?') ? '&' : '?';
+        a.href = `${it.url}${sep}download=1&name=${encodeURIComponent(it.filename)}`;
+        a.download = it.filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        if (items.length > 1) await new Promise(r => window.setTimeout(r, 260));
+      }
+      showToast(items.length > 1 ? `已开始下载 ${items.length} 张精修图` : '已开始下载原图');
+    } catch {
+      setPreviewGallery({ items, index: startIndex, hint: '请长按下方图片保存到手机相册' });
+    } finally {
+      setSavingPhotos(false);
+    }
+  };
+
   const handleDeletePhoto = async (photo: ColorPhotoDto) => {
     if (!activeProduct) return;
     const targetProductId = activeProduct.productId;
@@ -284,17 +346,18 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
   }, [queue.items, activeProduct]);
 
   const groupedQueue = useMemo(() => {
-    type StyleGroup = { productId: string; productCode: string; productName: string; lastPurchaseDate: string | null; colors: ColorPhotoQueueItemDto[] };
+    type StyleGroup = { productId: string; productCode: string; productName: string; lastPurchaseDate: string | null; retouchedCount: number; colors: ColorPhotoQueueItemDto[] };
     const byProduct = new Map<string, StyleGroup>();
     for (const item of queue.items) {
       const existing = byProduct.get(item.productId);
       if (existing) {
         existing.colors.push(item);
+        existing.retouchedCount = Math.max(existing.retouchedCount, item.retouchedCount ?? 0);
         if (item.lastPurchaseDate && (!existing.lastPurchaseDate || item.lastPurchaseDate > existing.lastPurchaseDate)) {
           existing.lastPurchaseDate = item.lastPurchaseDate;
         }
       } else {
-        byProduct.set(item.productId, { productId: item.productId, productCode: item.productCode, productName: item.productName, lastPurchaseDate: item.lastPurchaseDate, colors: [item] });
+        byProduct.set(item.productId, { productId: item.productId, productCode: item.productCode, productName: item.productName, lastPurchaseDate: item.lastPurchaseDate, retouchedCount: item.retouchedCount ?? 0, colors: [item] });
       }
     }
     const byDate = new Map<string, { label: string; styles: StyleGroup[] }>();
@@ -411,6 +474,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                             <span style={{ fontSize: 11, fontWeight: 600, color: '#4e5969', background: '#f2f3f5', padding: '2px 7px', borderRadius: 6 }}>同款 {style.colors.length} 色</span>
                           )}
                           {allDone && <span style={{ fontSize: 11, color: '#009a29', background: '#e8ffea', padding: '1px 6px', borderRadius: 6, fontWeight: 600 }}>已拍完</span>}
+                          {style.retouchedCount > 0 && <span style={{ fontSize: 11, color: '#531dab', background: '#f9f0ff', padding: '1px 6px', borderRadius: 6, fontWeight: 600 }}>✨ 已出精修图</span>}
                         </div>
                         <div style={{ fontSize: 12, color: '#86909c', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{style.productName}</div>
                         {single ? (
@@ -510,6 +574,85 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                     : '拍齐正面、背面、吊牌和至少 3 张细节图后自动移出待拍列表；拍完即传不丢图'}
               </div>
 
+              {(() => {
+                const allRetouched = activeProduct.retouchedImages ?? [];
+                if (allRetouched.length === 0) return null;
+                const mainList = allRetouched.filter(i => i.role === 'MAIN');
+                const whiteTagList = allRetouched.filter(i => i.role === 'WHITE_BACKGROUND' || i.role === 'HANG_TAG');
+                const detailList = allRetouched.filter(i => i.role === 'DETAIL');
+                const activeList = retouchedTab === 'MAIN'
+                  ? (mainList.length > 0 ? mainList : allRetouched)
+                  : retouchedTab === 'WHITE_TAG'
+                    ? whiteTagList
+                    : detailList;
+                const galleryItems = activeList.map((img, idx) => {
+                  const lbl = retouchedLabel(img, idx);
+                  return {
+                    url: img.originalUrl,
+                    label: `${activeProduct.productCode} · ${lbl}`,
+                    filename: `${activeProduct.productCode}_${lbl}.jpg`,
+                  };
+                });
+                return (
+                  <div style={{ background: '#fff', borderRadius: 14, padding: 14, border: '1px solid #d3adf7', boxShadow: '0 2px 10px rgba(83,29,171,0.06)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <div>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: '#1d2129' }}>✨ 已生成精修成品图</div>
+                        <div style={{ fontSize: 11, color: '#86909c', marginTop: 2 }}>点图放大看细节，支持一键存到手机相册</div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingPhotos || galleryItems.length === 0}
+                        onClick={() => void savePhotosToAlbum(galleryItems, 0)}
+                        style={{ border: 0, borderRadius: 9, background: '#531dab', color: '#fff', padding: '7px 11px', fontSize: 12, fontWeight: 600, flexShrink: 0, opacity: savingPhotos ? 0.65 : 1 }}
+                      >
+                        {savingPhotos ? '准备中…' : `⬇ 一键存本组 (${galleryItems.length})`}
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      {([
+                        ['MAIN', `模特主图 (${mainList.length})`],
+                        ['WHITE_TAG', `白底/吊牌 (${whiteTagList.length})`],
+                        ['DETAIL', `详情图 (${detailList.length})`],
+                      ] as const).map(([k, txt]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => setRetouchedTab(k)}
+                          style={{ border: 0, borderRadius: 8, padding: '5px 10px', fontSize: 12, fontWeight: retouchedTab === k ? 600 : 400, background: retouchedTab === k ? '#1d2129' : '#f2f3f5', color: retouchedTab === k ? '#fff' : '#4e5969' }}
+                        >
+                          {txt}
+                        </button>
+                      ))}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
+                      {activeList.map((img, idx) => {
+                        const lbl = retouchedLabel(img, idx);
+                        const itemObj = galleryItems[idx]!;
+                        return (
+                          <div key={img.id} style={{ position: 'relative', aspectRatio: img.role === 'DETAIL' ? '3 / 4' : '1 / 1', borderRadius: 10, overflow: 'hidden', border: '1px solid #e5e6eb', background: '#f7f8fa' }}>
+                            <img
+                              src={img.thumbnailUrl}
+                              alt={lbl}
+                              onClick={() => setPreviewGallery({ items: galleryItems, index: idx })}
+                              style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }}
+                            />
+                            <span style={{ position: 'absolute', top: 6, left: 6, fontSize: 10, padding: '2px 6px', borderRadius: 5, background: 'rgba(29,33,41,0.72)', color: '#fff', fontWeight: 600 }}>{lbl}</span>
+                            <button
+                              type="button"
+                              onClick={e => { e.stopPropagation(); void savePhotosToAlbum([itemObj], 0); }}
+                              style={{ position: 'absolute', right: 6, bottom: 6, border: 0, borderRadius: 7, background: 'rgba(255,255,255,0.92)', color: '#1d2129', padding: '4px 8px', fontSize: 11, fontWeight: 600, boxShadow: '0 2px 6px rgba(0,0,0,0.14)' }}
+                            >
+                              ⬇ 存相册
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {activeProduct.colors.map(color => {
                 const fixedCount = (color.front ? 1 : 0) + (color.back ? 1 : 0) + (color.hangTag ? 1 : 0);
                 const curPending = pendingDetails.filter(d => d.productId === activeProduct.productId && d.colorId === color.colorId);
@@ -552,7 +695,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                                     <img
                                       src={photo.thumbnailUrl}
                                       alt={title}
-                                      onClick={() => setPreviewPhoto({ url: photo.originalUrl, label: `${activeProduct.productCode} · ${color.colorName} · ${title}` })}
+                                      onClick={() => openSinglePreview(photo.originalUrl, `${activeProduct.productCode} · ${color.colorName} · ${title}`, `${activeProduct.productCode}_${color.colorName}_${title}.jpg`)}
                                       style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }}
                                     />
                                     <span style={{ position: 'absolute', top: 4, left: 4, fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'rgba(0,154,41,0.88)', color: '#fff', fontWeight: 600 }}>{title} ✓</span>
@@ -612,7 +755,7 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
                             <img
                               src={d.thumbnailUrl}
                               alt={`细节图 ${idx + 1}`}
-                              onClick={() => setPreviewPhoto({ url: d.originalUrl, label: `${activeProduct.productCode} · ${color.colorName} · 细节图 ${idx + 1}` })}
+                              onClick={() => openSinglePreview(d.originalUrl, `${activeProduct.productCode} · ${color.colorName} · 细节图 ${idx + 1}`, `${activeProduct.productCode}_${color.colorName}_细节${idx + 1}.jpg`)}
                               style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }}
                             />
                             <span style={{ position: 'absolute', bottom: 4, left: 4, fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'rgba(0,0,0,0.58)', color: '#fff' }}>细节 {idx + 1}</span>
@@ -684,14 +827,58 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
         </div>
       )}
 
-      {/* 原图放大预览 */}
-      {previewPhoto && (
-        <div onClick={() => setPreviewPhoto(null)} style={{ position: 'fixed', inset: 0, zIndex: 95, background: 'rgba(0,0,0,0.9)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <div style={{ color: '#fff', fontSize: 13, marginBottom: 10 }}>{previewPhoto.label}</div>
-          <img src={previewPhoto.url} alt={previewPhoto.label} style={{ maxWidth: '100%', maxHeight: '80vh', borderRadius: 8, objectFit: 'contain' }} />
-          <div style={{ color: '#c9cdd4', fontSize: 12, marginTop: 12 }}>点击任意位置关闭</div>
-        </div>
-      )}
+      {/* 原图放大预览 + 一键存相册 / 微信长按保存 */}
+      {previewGallery && (() => {
+        const cur = previewGallery.items[previewGallery.index] ?? previewGallery.items[0];
+        if (!cur) return null;
+        const total = previewGallery.items.length;
+        return (
+          <div onClick={() => setPreviewGallery(null)} style={{ position: 'fixed', inset: 0, zIndex: 95, background: 'rgba(0,0,0,0.92)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 16, gap: 10 }}>
+            <div style={{ width: '100%', maxWidth: 480, display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#fff', fontSize: 13 }}>
+              <span style={{ fontWeight: 600 }}>{cur.label}{total > 1 ? ` (${previewGallery.index + 1}/${total})` : ''}</span>
+              <button type="button" onClick={() => setPreviewGallery(null)} style={{ border: 0, borderRadius: 8, background: 'rgba(255,255,255,0.18)', color: '#fff', padding: '5px 10px', fontSize: 12 }}>关闭</button>
+            </div>
+            {(previewGallery.hint || isWeChat) && (
+              <div onClick={e => e.stopPropagation()} style={{ background: 'rgba(0,180,42,0.9)', color: '#fff', padding: '6px 12px', borderRadius: 99, fontSize: 12, fontWeight: 600 }}>
+                {previewGallery.hint ?? '长按下方图片 → 保存到手机相册'}
+              </div>
+            )}
+            <img onClick={e => e.stopPropagation()} src={cur.url} alt={cur.label} style={{ maxWidth: '100%', maxHeight: '70vh', borderRadius: 8, objectFit: 'contain' }} />
+            <div onClick={e => e.stopPropagation()} style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 4 }}>
+              {total > 1 && (
+                <button
+                  type="button"
+                  disabled={previewGallery.index <= 0}
+                  onClick={() => setPreviewGallery(g => g ? { ...g, index: Math.max(0, g.index - 1) } : null)}
+                  style={{ border: 0, borderRadius: 9, background: 'rgba(255,255,255,0.18)', color: '#fff', padding: '8px 14px', fontSize: 13, opacity: previewGallery.index <= 0 ? 0.35 : 1 }}
+                >
+                  ← 上一张
+                </button>
+              )}
+              {!isWeChat && (
+                <button
+                  type="button"
+                  disabled={savingPhotos}
+                  onClick={() => void savePhotosToAlbum([cur], 0)}
+                  style={{ border: 0, borderRadius: 9, background: '#165dff', color: '#fff', padding: '8px 16px', fontSize: 13, fontWeight: 600 }}
+                >
+                  {savingPhotos ? '保存中…' : '⬇ 保存到手机相册'}
+                </button>
+              )}
+              {total > 1 && (
+                <button
+                  type="button"
+                  disabled={previewGallery.index >= total - 1}
+                  onClick={() => setPreviewGallery(g => g ? { ...g, index: Math.min(g.items.length - 1, g.index + 1) } : null)}
+                  style={{ border: 0, borderRadius: 9, background: 'rgba(255,255,255,0.18)', color: '#fff', padding: '8px 14px', fontSize: 13, opacity: previewGallery.index >= total - 1 ? 0.35 : 1 }}
+                >
+                  下一张 →
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
