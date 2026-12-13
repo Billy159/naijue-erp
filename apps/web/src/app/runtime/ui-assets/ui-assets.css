@@ -203,6 +203,10 @@
   align-items: center;
   gap: 5px;
 }
+.nj-drawer-split .td-meta-grid-12 .nj-date-trigger {
+  padding: 0 6px 0 8px;
+  gap: 4px;
+}
 
 /* Inline split-pane styling for real TransferScanner / TransferScanReadOnly embedded inside UiDrawer.sidePanel */
 .nj-drawer-split-side #transfer-scan-drawer {

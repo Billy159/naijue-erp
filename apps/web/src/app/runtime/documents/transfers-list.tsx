@@ -128,16 +128,16 @@ export function TransfersList(p: {
     return () => query.cancel();
   }, [query]);
 
-  // Fetch global pending-review count (DRAFT) via ordinary totals endpoint so 状态 dropdown displays 全库 N 张
-  const listReadRevision = data && 'readRevision' in data ? data.readRevision : null;
+  // Fetch global pending-review count (DRAFT) via ordinary list endpoint (pageSize: 1) so 状态 dropdown displays 全库 N 张 without 409 revision conflict
   useEffect(() => {
-    if (!p.session.scope.active || !listReadRevision) return;
+    if (!p.session.scope.active || !p.session.readOrdinaryList) return;
     const ctrl = new AbortController();
     const signal = AbortSignal.any([p.session.scope.signal, ctrl.signal]);
-    void p.session.readTotals({
+    void p.session.readOrdinaryList({
       parameters: {
         filter: { startDate: null, endDate: null, statuses: ['DRAFT'], fromWarehouseIds: [], toWarehouseIds: [], number: null },
-        expectedRevision: listReadRevision,
+        page: 1,
+        pageSize: 1,
       },
       signal,
       identity: p.session.scope.identity,
@@ -149,7 +149,7 @@ export function TransfersList(p: {
       if (Number.isSafeInteger(n) && n >= 0) setDraftCount(n);
     }).catch(() => {});
     return () => ctrl.abort();
-  }, [p.session, listReadRevision, state.success?.sequence]);
+  }, [p.session, state.success?.sequence]);
 
   useEffect(() => {
     if (state.error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(state.error.kind)) p.denied(state.error);
