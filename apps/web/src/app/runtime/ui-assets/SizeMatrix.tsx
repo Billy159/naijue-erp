@@ -67,22 +67,23 @@ export interface UiSizeMatrixProps {
   className?: string;
 }
 
+const MAX_SIGNED_BIGINT = 9223372036854775807n;
+
 function isValidQty(raw: string, allowEmpty: boolean): boolean {
   const s = raw.trim();
   if (s === '') return allowEmpty;
-  if (!/^[1-9]\d*$/.test(s)) return false;
-  const n = Number(s);
-  return Number.isSafeInteger(n) && n <= 1_000_000;
+  if (!/^[1-9]\d{0,18}$/.test(s)) return false;
+  return BigInt(s) <= MAX_SIGNED_BIGINT;
 }
 
-function sumRow(quantities: Record<string, string>): number | null {
-  let total = 0;
+function sumRow(quantities: Record<string, string>): bigint | null {
+  let total = 0n;
   for (const raw of Object.values(quantities)) {
     const s = raw.trim();
     if (!s) continue;
-    if (!/^[1-9]\d*$/.test(s)) return null;
-    const n = Number(s);
-    if (!Number.isSafeInteger(n) || n > 1_000_000) return null;
+    if (!/^[1-9]\d{0,18}$/.test(s)) return null;
+    const n = BigInt(s);
+    if (n > MAX_SIGNED_BIGINT) return null;
     total += n;
   }
   return total;
@@ -352,7 +353,7 @@ export function UiSizeMatrix({
                               <td key={`gd-${i}`} className="nj-mx-size-gap nj-mx-grid-cell" aria-hidden="true" />
                             ))}
                             <td className="nj-mx-sticky-right-2 nj-mx-num nj-mx-subtotal">
-                              {subtotal === null ? '—' : subtotal > 0 ? subtotal : ''}
+                              {subtotal === null ? '—' : subtotal > 0n ? subtotal.toString() : ''}
                             </td>
                             <td className="nj-mx-sticky-right-1 nj-mx-action-td">
                               <div className="nj-mx-row-actions">

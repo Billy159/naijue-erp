@@ -664,11 +664,11 @@ function TransferV2ProposalBody(p: {
           />
         </div>
         <div className={`td-meta-field td-span-3${p.fieldErrors.responsible ? ' is-error' : ''}`}>
-          <span className="td-meta-label">负责人 <em className="td-req">*</em></span>
+          <span className="td-meta-label">负责人 {p.responsibleStaff ? <em className="td-req">*</em> : null}</span>
           <UiSelect
             ariaLabel="负责人"
             value={selectedResponsible?.id ?? ''}
-            placeholder="选择负责人"
+            placeholder={p.responsibleStaff ? '选择负责人' : '未指定负责人'}
             disabled={p.busy || !p.responsibleStaff}
             allowClear
             showSearch
@@ -1250,15 +1250,16 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     const selectedResp = snap.draft.responsible === undefined
       ? (data?.document.header.responsibleStaffId ? { id: data.document.header.responsibleStaffId } : null)
       : snap.draft.responsible;
+    const canEditResponsible = Boolean(isCreate ? responsibleStaffCreate : workspace.responsibleStaff);
     if (!snap.draft.from) fErr.from = '请选择出库仓';
     if (!snap.draft.to) fErr.to = '请选择入库仓';
-    if (!selectedResp) fErr.responsible = '请选择负责人';
+    if (canEditResponsible && !selectedResp) fErr.responsible = '请选择负责人';
     for (const row of snap.pendingRows) {
       const re: UiSizeMatrixRowError = {};
       if (!row.color) re.color = '请选择颜色';
       if (!row.fit) re.fit = '请选择版型';
-      const qtySum = Object.values(row.sizeQuantities).reduce((acc, v) => acc + parsePosInt(v), 0);
-      if (qtySum <= 0) re.qty = '请填写数量';
+      const hasPositiveQty = Object.values(row.sizeQuantities).some(v => /^[1-9]\d{0,18}$/.test(v.trim()));
+      if (!hasPositiveQty) re.qty = '请填写数量';
       if (Object.keys(re).length > 0) rErr[row.id] = re;
     }
     setFieldErrors(fErr);
