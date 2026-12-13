@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import Fastify from "fastify";
 import { PostgresAuthenticationStore } from "../adapters/postgres/src/auth-store.ts";
 import { PostgresCurrentFormReader } from "../adapters/postgres/src/current-form-reader.ts";
 import { PostgresDispatchReferenceStore } from "../adapters/postgres/src/dispatch-reference-store.ts";
+import { MerchandiseIncrementalReadModel } from "../adapters/postgres/src/merchandise-read-model.ts";
 import { PostgresSalesPerformanceStore } from "../adapters/postgres/src/sales-performance-store.ts";
 import { createAuthenticationService, sessionTokenHash } from "../packages/authentication/src/service.ts";
 import { createSourceAuthenticationPolicy } from "../packages/authentication/src/source-policy.ts";
@@ -13,6 +15,8 @@ import { createSalesSessionAuthenticator } from "../apps/api/src/authentication.
 import { createTransferSessionAuthenticator } from "../apps/api/src/transfer-authentication.ts";
 import { createSalesHttpPlugin, exactJson } from "../apps/api/src/sales-http.ts";
 import { executeBatchApprove } from "../apps/api/src/batch-approve.ts";
+import { installDynamicCompression } from "../apps/api/src/create-app.ts";
+import type { AnalysisListFilter } from "../packages/application/src/merchandise-analysis-contracts.ts";
 import { entityId, quantity, version } from "../packages/domain/src/values.ts";
 import { fixture, ids, SYNTHETIC_RULES, sid, syntheticDraft, syntheticSalesIdentity } from "./support/synthetic-fixtures.ts";
 
@@ -158,7 +162,6 @@ test("perf-100x guard: /sales/batch-approve deduplicates per-request session res
   assert.equal(batchRes.json().succeededCount, 1);
   assert.equal(resolveCalls, 2, "batch-approve performs fresh unlocked session verification after body upload to honor mid-upload logout");
 
-  // Verify bounded concurrency max-in-flight <= 3 and exact result ordering even when earlier items finish slower
   let inFlight = 0;
   let maxInFlight = 0;
   const items = Array.from({ length: 8 }, (_, idx) => ({ id: `doc-${idx}`, expectedVersion: 1 }));
@@ -240,7 +243,6 @@ test("perf-100x guard: sales-performance hall detail avoids full-company scan an
   assert.equal(staleSendingChecks.length, 1, "Idle 60s scheduler ticks must check stale SENDING once when none exist");
   assert.equal(staleSendingUpdates.length, 0, "Idle 60s scheduler ticks must not run UPDATE when no SENDING rows exist");
 
-  // Fast-restart guard: if a <2min SENDING row remains after first recovery attempt, keep retrying until cleared
   let remainingSendingReads = 3;
   const retrySqlCalls: string[] = [];
   const retryPool = {
@@ -381,4 +383,211 @@ test("perf-100x guard: wholesale product pricing uses O(1) customer_product_last
   assert.match(migrationSql, /net_receivable numeric NOT NULL DEFAULT 0/, "party_balance_summary.net_receivable must use unbounded numeric to avoid aggregate overflow");
   assert.match(migrationSql, /hashtextextended\('naijue:party-balance:'/, "recompute_party_balance_summary must serialize concurrent party postings via pg_advisory_xact_lock");
   assert.match(migrationSql, /hashtextextended\('naijue:last-deal:'/, "recompute_customer_product_last_deal must serialize concurrent updates via pg_advisory_xact_lock");
+});
+
+test("perf-100x guard: Fastify dynamic compression negotiates br/gzip for >=1KB JSON and skips small/binary/q=0/HEAD", async () => {
+  const app = Fastify({ logger: false });
+  installDynamicCompression(app);
+
+  const largePayload = { items: Array.from({ length: 80 }, (_, i) => ({ id: `prod-${i}`, code: `NJ88${i}`, stock: i * 3 })) };
+  app.get("/api/large", async () => largePayload);
+  app.get("/api/small", async () => ({ ok: true }));
+  app.get("/api/binary", async (_req, reply) => {
+    reply.header("content-type", "image/webp");
+    return Buffer.alloc(2048, 0x42);
+  });
+  await app.ready();
+
+  try {
+    const brRes = await app.inject({ method: "GET", url: "/api/large", headers: { "accept-encoding": "gzip, deflate, br" } });
+    assert.equal(brRes.statusCode, 200);
+    assert.equal(brRes.headers["content-encoding"], "br");
+    assert.match(String(brRes.headers["vary"] ?? ""), /Accept-Encoding/i);
+    const decompressedBr = JSON.parse(brotliDecompressSync(brRes.rawPayload).toString("utf8"));
+    assert.deepStrictEqual(decompressedBr, largePayload);
+    assert.ok(brRes.rawPayload.byteLength < Buffer.byteLength(JSON.stringify(largePayload)), "Expected compressed Brotli payload < raw JSON");
+
+    const gzRes = await app.inject({ method: "GET", url: "/api/large", headers: { "accept-encoding": "br;q=0, gzip;q=0.9" } });
+    assert.equal(gzRes.statusCode, 200);
+    assert.equal(gzRes.headers["content-encoding"], "gzip");
+    assert.deepStrictEqual(JSON.parse(gunzipSync(gzRes.rawPayload).toString("utf8")), largePayload);
+
+    const smallRes = await app.inject({ method: "GET", url: "/api/small", headers: { "accept-encoding": "br, gzip" } });
+    assert.equal(smallRes.headers["content-encoding"], undefined);
+
+    const binRes = await app.inject({ method: "GET", url: "/api/binary", headers: { "accept-encoding": "br, gzip" } });
+    assert.equal(binRes.headers["content-encoding"], undefined);
+    assert.equal(binRes.rawPayload.byteLength, 2048);
+
+    const headRes = await app.inject({ method: "HEAD", url: "/api/large", headers: { "accept-encoding": "br, gzip" } });
+    assert.equal(headRes.headers["content-encoding"], undefined);
+  } finally {
+    await app.close();
+  }
+});
+
+test("perf-100x guard: MerchandiseIncrementalReadModel MVCC xid8 delta sync reloads only touched UUIDs and falls back when explicit keys exist", async () => {
+  const HALL_A = "11111111-1111-4111-8111-111111111111";
+  const WH_SRC = "22222222-2222-4222-8222-222222222222";
+  const WH_A = "33333333-3333-4333-8333-333333333333";
+  const PROD_1 = "aaaa1111-1111-4111-8111-111111111111";
+  const PROD_2 = "bbbb2222-2222-4222-8222-222222222222";
+  const SKU_1 = "cccc1111-1111-4111-8111-111111111111";
+  const SKU_2 = "dddd2222-2222-4222-8222-222222222222";
+  const CAT_1 = "eeee1111-1111-4111-8111-111111111111";
+  const SG_1 = "ffff1111-1111-4111-8111-111111111111";
+  const SZ_1 = "99991111-1111-4111-8111-111111111111";
+  const COL_1 = "88881111-1111-4111-8111-111111111111";
+  const FIT_1 = "77771111-1111-4111-8111-111111111111";
+  const SEA_W = "66661111-1111-4111-8111-111111111111";
+
+  let snap = "100:105:";
+  let xmin = "100";
+  let xmax = "105";
+  let explicitKeys = false;
+  let sku1Stock = 12;
+  let fullProductLoads = 0;
+  const deltaProductLoads: string[][] = [];
+  const touches = new Map<string, { xid: string; vis: boolean }>([
+    ["META", { xid: "101", vis: true }],
+  ]);
+
+  const qRes = (rows: Record<string, unknown>[]) => ({ rows, rowCount: rows.length });
+  const fakeQuery = async (sql: string, params?: readonly unknown[]) => {
+    if (sql.includes("/* analysis:mvcc-probe */")) {
+      assert.match(sql, /naijue_erp\.standard_business_ready\(\) AND naijue_erp\.baseline_zero_scope_batch_id\(\) IS NOT NULL/);
+      return qRes([{ snap, xmin_floor: xmin, xmax_ceil: xmax, explicit_keys: explicitKeys, has_v2: true }]);
+    }
+    if (sql.includes("/* analysis:mvcc-delta */")) {
+      assert.match(sql, /NOT pg_catalog\.starts_with\(scope_key, 'EXPLICIT_KEY:'\)/);
+      const rows = [...touches.entries()]
+        .filter(([k]) => !k.startsWith("EXPLICIT_KEY:"))
+        .map(([scope_key, v]) => ({ scope_key, xid: v.xid, vis: v.vis }));
+      return qRes(rows);
+    }
+    if (sql.includes("FROM naijue_erp.merchandise_state_touch")) {
+      const rows = [...touches.entries()]
+        .filter(([k]) => !k.startsWith("EXPLICIT_KEY:"))
+        .map(([scope_key, v]) => ({ scope_key, xid: v.xid }));
+      return qRes(rows);
+    }
+    if (sql.includes("FROM naijue_erp.hall WHERE enabled")) return qRes([{ id: HALL_A, name: "杭州总店" }]);
+    if (sql.includes("FROM naijue_erp.season")) return qRes([{ id: SEA_W, name: "冬" }]);
+    if (sql.includes("FROM naijue_erp.product_category")) return qRes([{ id: CAT_1, category_name: "羽绒服", parent_name: "上装" }]);
+    if (sql.includes("FROM naijue_erp.size_group_member")) return qRes([{ size_group_id: SG_1, size_id: SZ_1, name: "180", display_order: 1 }]);
+    if (sql.includes("FROM naijue_erp.warehouse w")) {
+      return qRes([{ id: WH_SRC, hall_id: "00000000-0000-4000-8000-000000000000", outlet: false, admitted: true }, { id: WH_A, hall_id: HALL_A, outlet: false, admitted: true }]);
+    }
+    if (sql.includes("/* analysis:v2-products */")) {
+      const filter = (params?.[0] as string[] | undefined) ?? null;
+      if (filter) deltaProductLoads.push(filter);
+      else fullProductLoads++;
+      const all = [
+        { id: PROD_1, product_code: "NJ001", name: "鹅绒服", enabled: true, category_id: CAT_1, size_group_id: SG_1, season_ids: [SEA_W], retail_price: "999.00", fallback_cost: "350.00", cost: "350.00" },
+        { id: PROD_2, product_code: "NJ002", name: "羊毛衫", enabled: true, category_id: CAT_1, size_group_id: SG_1, season_ids: [SEA_W], retail_price: "599.00", fallback_cost: "200.00", cost: "200.00" },
+      ];
+      return qRes(filter ? all.filter(r => filter.includes(r.id)) : all);
+    }
+    if (sql.includes("/* analysis:v2-skus */")) {
+      const filter = (params?.[0] as string[] | undefined) ?? null;
+      const all = [
+        { sku_id: SKU_1, product_id: PROD_1, color_id: COL_1, fit_id: FIT_1, size_id: SZ_1, enabled: true, color_name: "黑色", color_enabled: true, fit_name: "标准", fit_enabled: true, admitted: true },
+        { sku_id: SKU_2, product_id: PROD_2, color_id: COL_1, fit_id: FIT_1, size_id: SZ_1, enabled: true, color_name: "藏青", color_enabled: true, fit_name: "标准", fit_enabled: true, admitted: true },
+      ];
+      return qRes(filter ? all.filter(r => filter.includes(r.product_id)) : all);
+    }
+    if (sql.includes("/* analysis:v2-balances */")) {
+      const filter = (params?.[1] as string[] | undefined) ?? null;
+      const all = [
+        { warehouse_id: WH_SRC, sku_id: SKU_1, qty: String(sku1Stock), prod: PROD_1 },
+        { warehouse_id: WH_A, sku_id: SKU_1, qty: "3", prod: PROD_1 },
+        { warehouse_id: WH_SRC, sku_id: SKU_2, qty: "5", prod: PROD_2 },
+      ];
+      return qRes(filter ? all.filter(r => filter.includes(r.prod)) : all);
+    }
+    if (sql.includes("/* analysis:v2-arrivals */")) return qRes([]);
+    if (sql.includes("/* analysis:v2-daily-sales */")) {
+      const filter = (params?.[0] as string[] | undefined) ?? null;
+      const all = [
+        { d: "2026-12-10", hall_id: HALL_A, sku_id: SKU_1, product_id: PROD_1, sold: "6", rng: "6", out_s: "0", ret_s: "6", ret_c: "599400", bf_c: "389400", fb_q: "0", nf: false },
+        { d: "2026-12-10", hall_id: HALL_A, sku_id: SKU_2, product_id: PROD_2, sold: "2", rng: "2", out_s: "0", ret_s: "2", ret_c: "119800", bf_c: "79800", fb_q: "0", nf: false },
+        { d: "0099-05-15", hall_id: HALL_A, sku_id: SKU_1, product_id: PROD_1, sold: "4", rng: "4", out_s: "0", ret_s: "4", ret_c: "399600", bf_c: "259600", fb_q: "0", nf: false },
+      ];
+      return qRes(filter ? all.filter(r => filter.includes(r.product_id)) : all);
+    }
+    throw new Error(`Unexpected SQL in test: ${sql}`);
+  };
+
+  const model = new MerchandiseIncrementalReadModel();
+  const src = { warehouseId: WH_SRC, warehouseName: "多立方总仓", hallId: "00000000-0000-4000-8000-000000000000" };
+  const filter: AnalysisListFilter = {
+    period: "30d", startDate: "2026-11-13", endDate: "2026-12-12", today: "2026-12-12", periodDays: 30,
+    lyStart: "2025-11-13", lyEnd: "2025-12-12", hallId: null, canViewProfit: true,
+    keyword: "", seasonIds: [], catGroup: "all", role: "best", sortCol: "", page: 1, pageSize: 50,
+  };
+
+  const r1 = await model.tryReadList(fakeQuery, src, filter);
+  assert.ok(r1);
+  assert.equal(fullProductLoads, 1);
+  assert.equal(r1.items.find(i => i.productId === PROD_1)?.whStock, 12);
+
+  const r2 = await model.tryReadList(fakeQuery, src, filter);
+  assert.ok(r2);
+  assert.equal(fullProductLoads, 1);
+  assert.equal(deltaProductLoads.length, 0);
+
+  snap = "105:110:"; xmin = "105"; xmax = "110";
+  sku1Stock = 28;
+  touches.set(PROD_1, { xid: "108", vis: true });
+  touches.set("EXPLICIT_KEY:99999999-9999-4999-8999-999999999999", { xid: "108", vis: true });
+  const r3 = await model.tryReadList(fakeQuery, src, filter);
+  assert.ok(r3);
+  assert.equal(fullProductLoads, 1);
+  assert.deepStrictEqual(deltaProductLoads, [[PROD_1]]);
+  assert.equal(r3.items.find(i => i.productId === PROD_1)?.whStock, 28);
+  assert.equal(r3.items.find(i => i.productId === PROD_2)?.whStock, 5);
+
+  const ancient = await model.tryReadList(fakeQuery, src, {
+    ...filter, period: "custom", startDate: "0099-05-01", endDate: "0099-05-20", today: "0099-05-20", periodDays: 20, lyStart: "0098-05-01", lyEnd: "0098-05-20",
+  });
+  const ancientItem = ancient?.items.find(i => i.productId === PROD_1);
+  assert.equal(ancientItem?.sold14d, 4, "Years 0002..0099 must not map to 1902..1999 via Date.UTC");
+  assert.equal(ancientItem?.momentumPct, 100);
+
+  explicitKeys = true;
+  const r4 = await model.tryReadList(fakeQuery, src, filter);
+  assert.equal(r4, null);
+});
+
+test("perf-100x guard: migration 0022 enforces RLS, operation_receipt + master/doc deferred triggers, and inline zero-diff audit", () => {
+  const sqlPath = path.resolve(REPO_ROOT, "adapters/postgres/migrations/0022_perf_100x_zero_admitted_and_daily_summaries.sql");
+  const sql = fs.readFileSync(sqlPath, "utf8");
+  for (const tbl of [
+    "warehouse_zero_admission", "sku_zero_admission", "product_hall_arrival_summary",
+    "hall_sku_daily_sales_summary", "finance_party_daily_summary", "finance_fund_daily_summary", "merchandise_state_touch",
+  ]) {
+    assert.ok(sql.includes(tbl), `Expected 0022 migration to define ${tbl}`);
+  }
+  assert.match(sql, /ENABLE ROW LEVEL SECURITY/);
+  assert.match(sql, /DEFERRABLE INITIALLY DEFERRED/);
+  assert.match(sql, /'operation_receipt'/);
+  assert.match(sql, /PERF_V2_ZERO_ADMISSION_COUNT_DRIFT/);
+  assert.match(sql, /PERF_V2_FINANCE_PARTY_DAILY_DRIFT/);
+  assert.match(sql, /enqueue_perf_v2_dirty\('ARRIVAL_ALL'\)/, "Warehouse rename/hall rebind must rebuild arrivals from raw documents rather than existing summary rows");
+  assert.doesNotMatch(sql, /\b(?:OLD|NEW)\.[a-z_]+/i, "PL/pgSQL triggers must extract to_jsonb(OLD)/to_jsonb(NEW) behind single TG_OP guards and never directly bind OLD.col/NEW.col");
+  assert.match(sql, /CREATE TRIGGER a_trg_perf_v2_doc_pre_del BEFORE DELETE/, "Parent document headers must capture child lines/settlements BEFORE ON DELETE CASCADE removes them");
+  assert.match(sql, /SHARE ROW EXCLUSIVE MODE/, "Full summary rebuilds (v_all) must serialize against slice recomputes via SHARE ROW EXCLUSIVE MODE");
+  assert.match(sql, /CREATE TRIGGER z_trg_perf_v2_doc_sync AFTER INSERT OR UPDATE/, "Dirty keys must be captured immediately at statement time before child rows are replaced");
+  assert.match(sql, /CREATE CONSTRAINT TRIGGER zz_trg_perf_v2_flush AFTER INSERT OR UPDATE OR DELETE[\s\S]*DEFERRABLE INITIALLY DEFERRED/, "Summary locks and merchandise_state_touch updates must flush once at commit in global lock hierarchy order");
+  assert.doesNotMatch(sql, /trg_perf_v2_doc_sync\(\)[\s\S]*?IF NOT naijue_erp\.standard_business_ready\(\) THEN RETURN NULL;/, "BEFORE DELETE triggers must return OLD instead of NULL when standard_business_ready() is false");
+  assert.match(sql, /sh\.status = 'APPROVED' AND sh\.hall_id IS NOT NULL/, "Hall-keyed summaries must skip PENDING_REVIEW historical sales where hall_id IS NULL");
+  const finReaderSrc = fs.readFileSync(path.resolve(REPO_ROOT, "adapters/postgres/src/finance-query-reader.ts"), "utf8");
+  assert.doesNotMatch(finReaderSrc, /SELECT\s+d\.\*,\s*SELECT\s+d\.\*/i, "getDocumentDetail SQL must not duplicate SELECT clause");
+  const dispatchStoreSrc = fs.readFileSync(path.resolve(REPO_ROOT, "adapters/postgres/src/dispatch-reference-store.ts"), "utf8");
+  const readModelSrc = fs.readFileSync(path.resolve(REPO_ROOT, "adapters/postgres/src/merchandise-read-model.ts"), "utf8");
+  const pubGuardSrc = fs.readFileSync(path.resolve(REPO_ROOT, "adapters/postgres/src/inventory-publication-guards.ts"), "utf8");
+  for (const [label, src] of [["0022.sql", sql], ["dispatch-reference-store.ts", dispatchStoreSrc], ["merchandise-read-model.ts", readModelSrc]] as const) {
+    assert.doesNotMatch(src, /EXPLICIT_KEY;/, `${label} must use collation-independent pg_catalog.starts_with instead of ASCII ';' range upper bound`);
+  }
+  assert.match(pubGuardSrc, /baseline_zero_scope_batch_id\(\) IS NOT NULL/, "maintainedInventoryMode zero-admission fast path must require FINAL_BASELINE_SCOPE_V1 batch");
 });

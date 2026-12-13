@@ -8,7 +8,7 @@ import { checkedProductActor } from "../../../packages/application/src/product-q
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, integerValue, nullableString, stringValue } from "./codec.ts";
-import { GUARD_CAPABILITY, maintainedInventoryAvailable } from "./inventory-publication-guards.ts";
+import { GUARD_CAPABILITY, maintainedInventoryMode } from "./inventory-publication-guards.ts";
 import type { PgProductQueryClient, PgProductQueryPool, PgProductQueryResult } from "./product-query-reader.ts";
 import { catalogueRetainedDeleteEnabled, productSeasonArrayEnabled, productSeasonLabelJoin, type ProductSeasonArrayCapability, type CatalogueRetainedDeleteCapability } from "./product-query-reader.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
@@ -143,8 +143,8 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
       if (grant.totalStock === "all-warehouses" && ids.length) {
         let stockSql: string;
         if (this.runtime27) {
-          const maintained = await maintainedInventoryAvailable(query);
-          stockSql = maintained ? `/* product-management:stock */
+          const mode = await maintainedInventoryMode(query);
+          stockSql = mode === "maintained" ? `/* product-management:stock */
         WITH page_products AS (SELECT id FROM naijue_erp.product WHERE id = ANY($1::uuid[])),
         product_skus AS (SELECT id, product_id FROM naijue_erp.sku WHERE product_id = ANY($1::uuid[])),
         sku_counts AS (SELECT product_id, count(*)::numeric AS sku_count FROM product_skus GROUP BY product_id),
@@ -164,7 +164,26 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
         FROM page_products p
         LEFT JOIN sku_counts sc ON sc.product_id = p.id
         LEFT JOIN facts f ON f.product_id = p.id
-        ORDER BY p.id` : `/* product-management:stock */
+        ORDER BY p.id` : mode === "zero-admission" ? `/* product-management:stock */
+        WITH page_products AS (SELECT id FROM naijue_erp.product WHERE id = ANY($1::uuid[])),
+        wh_count AS (SELECT count(*)::integer AS n FROM naijue_erp.warehouse),
+        sku_bal AS (
+          SELECT s.id AS sku_id, s.product_id, coalesce(sza.admitted, false) AS admitted,
+            count(b.warehouse_id)::integer AS bal_count, coalesce(sum(b.quantity), 0) AS qty_sum
+          FROM naijue_erp.sku s
+          LEFT JOIN naijue_erp.sku_zero_admission sza ON sza.sku_id = s.id
+          LEFT JOIN naijue_erp.inventory_balance b ON b.sku_id = s.id
+          WHERE s.product_id = ANY($1::uuid[])
+          GROUP BY s.id, s.product_id, sza.admitted
+        ),
+        facts AS (
+          SELECT sb.product_id,
+            bool_and(sb.admitted OR sb.bal_count = (SELECT n FROM wh_count)) AS all_known,
+            coalesce(sum(sb.qty_sum), 0) AS known_quantity
+          FROM sku_bal sb GROUP BY sb.product_id
+        )
+        SELECT p.id, CASE WHEN coalesce(f.all_known, true) THEN coalesce(f.known_quantity, 0)::text ELSE NULL END AS quantity
+        FROM page_products p LEFT JOIN facts f ON f.product_id = p.id ORDER BY p.id` : `/* product-management:stock */
         WITH page_products AS (SELECT id FROM naijue_erp.product WHERE id = ANY($1::uuid[])),
         warehouses AS MATERIALIZED (SELECT id FROM naijue_erp.warehouse ORDER BY id),
         wh_meta AS (SELECT count(*)::integer AS wh_count, (SELECT id FROM warehouses LIMIT 1) AS anchor_wh FROM warehouses),
