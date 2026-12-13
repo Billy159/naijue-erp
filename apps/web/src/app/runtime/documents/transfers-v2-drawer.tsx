@@ -65,6 +65,16 @@ const loadHistory = () => import('./transfers-history.tsx');
 
 const DEFAULT_EMPTY_SIZES = ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL', '无尺码'].map(name => ({ id: name, name }));
 
+const SCAN_BTN_ICON = (
+  <svg className="td-scan-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+    <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+    <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+    <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+    <path d="M7 12h10" />
+  </svg>
+);
+
 interface ViewedProductTarget {
   rowKey: string;
   productId: string;
@@ -566,6 +576,7 @@ function TransferV2ProposalBody(p: {
         rowLabelActionMap.set(row.key, (
           <DocumentRowLabelTrigger
             mode="PRICE_ONLY"
+            priceTagLabel="吊牌"
             rowTitle={`${code} ${color}/${fit}`}
             sessionScope={row.key}
             lines={labelLines}
@@ -667,167 +678,214 @@ function TransferV2ProposalBody(p: {
   );
 
   const errorBannerText = [state.notice, state.errors.join('；')].filter(Boolean).join('；');
+  const ungroupedPendingRows = pendingRows.filter(r => !r.product.sizeGroupId);
+  const failedSkuPendingRows = pendingRows.filter(r => r.product.sizeGroupId && r.phase === 'error');
 
   return (
-    <div className="td-body">
-      {errorBannerText ? <UiAlertBar tone="danger" label="提示">{errorBannerText}</UiAlertBar> : null}
-      {groupError ? (
-        <UiAlertBar
-          tone="warning"
-          label="尺码组"
-          actions={<UiButton onClick={() => setGroupRetry(n => n + 1)}>重试</UiButton>}
-        >
-          商品尺码组尚未读取完成，当前明细为只读展示，请重试加载后再编辑或审核。
-        </UiAlertBar>
-      ) : null}
-
-      <div className="td-meta-grid">
-        <div className="td-meta-field td-span-3">
-          <span className="td-meta-label">单据日期 <em className="td-req">*</em></span>
-          <UiDatePicker
-            ariaLabel="单据日期"
-            value={draft.businessDate}
-            disabled={p.busy}
-            onChange={businessDate => s.setHeader({ businessDate })}
-          />
-        </div>
-        <div className={`td-meta-field td-span-3${p.fieldErrors.responsible ? ' is-error' : ''}`}>
-          <span className="td-meta-label">负责人 {p.responsibleStaff ? <em className="td-req">*</em> : null}</span>
-          <UiSelect
-            ariaLabel="负责人"
-            value={selectedResponsible?.id ?? ''}
-            placeholder={p.responsibleStaff ? '选择负责人' : '未指定负责人'}
-            disabled={p.busy || !p.responsibleStaff}
-            allowClear
-            showSearch
-            choices={staffChoices}
-            onChange={id => {
-              p.onResponsibleIntent?.();
-              p.onClearFieldError('responsible');
-              if (!id) { s.clearResponsibleStaff(); return; }
-              const hit = staffList.find(st => st.id === id) ?? (selectedResponsible?.id === id ? selectedResponsible : null);
-              if (hit) s.selectResponsibleStaff(hit);
-            }}
-          />
-          {p.fieldErrors.responsible ? <div className="nj-err-bubble">{p.fieldErrors.responsible}</div> : null}
-        </div>
-        <div className={`td-meta-field td-span-3${p.fieldErrors.from ? ' is-error' : ''}`}>
-          <span className="td-meta-label">出库仓 <em className="td-req">*</em></span>
-          <UiWarehousePicker
-            {...fromOptions}
-            mode="single"
-            label="出库仓"
-            valueKey="id"
-            value={draft.from ? [draft.from.id] : []}
-            excludeIds={draft.to ? [draft.to.id] : []}
-            disabled={p.busy || !!p.docNumber}
-            placeholder="选择出库仓"
-            onChange={ids => {
-              p.onClearFieldError('from');
-              const id = ids[0];
-              if (!id) { s.clearWarehouse('FROM'); return; }
-              const wh = fromList.find(w => w.id === id);
-              if (wh) s.selectWarehouseDirect('FROM', wh);
-            }}
-          />
-          {p.fieldErrors.from ? <div className="nj-err-bubble">{p.fieldErrors.from}</div> : null}
-        </div>
-        <div className={`td-meta-field td-span-3${p.fieldErrors.to ? ' is-error' : ''}`}>
-          <span className="td-meta-label">入库仓 <em className="td-req">*</em></span>
-          <UiWarehousePicker
-            {...toOptions}
-            mode="single"
-            label="入库仓"
-            valueKey="id"
-            value={draft.to ? [draft.to.id] : []}
-            excludeIds={draft.from ? [draft.from.id] : []}
-            disabled={p.busy || !!p.docNumber}
-            placeholder="选择入库仓"
-            onChange={ids => {
-              p.onClearFieldError('to');
-              const id = ids[0];
-              if (!id) { s.clearWarehouse('TO'); return; }
-              const wh = toList.find(w => w.id === id);
-              if (wh) s.selectWarehouseDirect('TO', wh);
-            }}
-          />
-          {p.fieldErrors.to ? <div className="nj-err-bubble">{p.fieldErrors.to}</div> : null}
-        </div>
-        <div className="td-meta-field td-span-12">
-          <span className="td-meta-label">备注</span>
-          <UiFilterInput
-            aria-label="备注"
-            value={draft.note}
-            disabled={p.busy}
-            placeholder="输入本单备注、物流单号或调拨说明（可选）"
-            onChange={note => s.setHeader({ note })}
-          />
+    <>
+      <div className="td-doc-meta is-editable">
+        <div className="td-meta-grid-12">
+          <div className="td-meta-field td-col-2">
+            <span className="td-meta-label">单据日期 <em className="td-req">*</em></span>
+            <div className="nj-field-err-wrap">
+              <UiDatePicker
+                ariaLabel="单据日期"
+                value={draft.businessDate}
+                disabled={p.busy}
+                onChange={businessDate => s.setHeader({ businessDate })}
+              />
+            </div>
+          </div>
+          <div className="td-meta-field td-col-2">
+            <span className="td-meta-label">负责人 {p.responsibleStaff ? <em className="td-req">*</em> : null}</span>
+            <div className={`nj-field-err-wrap${p.fieldErrors.responsible ? ' is-field-error' : ''}`}>
+              <UiSelect
+                ariaLabel="负责人"
+                value={selectedResponsible?.id ?? ''}
+                placeholder={p.responsibleStaff ? '选择负责人' : '未指定负责人'}
+                disabled={p.busy || !p.responsibleStaff}
+                allowClear
+                showSearch
+                choices={staffChoices}
+                onChange={id => {
+                  p.onResponsibleIntent?.();
+                  p.onClearFieldError('responsible');
+                  if (!id) { s.clearResponsibleStaff(); return; }
+                  const hit = staffList.find(st => st.id === id) ?? (selectedResponsible?.id === id ? selectedResponsible : null);
+                  if (hit) s.selectResponsibleStaff(hit);
+                }}
+              />
+              {p.fieldErrors.responsible ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.responsible}</span> : null}
+            </div>
+          </div>
+          <div className="td-meta-field td-col-4">
+            <span className="td-meta-label">出库仓 <em className="td-req">*</em></span>
+            <div className={`nj-field-err-wrap${p.fieldErrors.from ? ' is-field-error' : ''}`}>
+              <UiWarehousePicker
+                {...fromOptions}
+                mode="single"
+                label="出库仓"
+                valueKey="id"
+                value={draft.from ? [draft.from.id] : []}
+                excludeIds={draft.to ? [draft.to.id] : []}
+                disabled={p.busy || !!p.docNumber}
+                placeholder="选择出库仓"
+                onChange={ids => {
+                  p.onClearFieldError('from');
+                  const id = ids[0];
+                  if (!id) { s.clearWarehouse('FROM'); return; }
+                  const wh = fromList.find(w => w.id === id);
+                  if (wh) s.selectWarehouseDirect('FROM', wh);
+                }}
+              />
+              {p.fieldErrors.from ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.from}</span> : null}
+            </div>
+          </div>
+          <div className="td-meta-field td-col-4">
+            <span className="td-meta-label">入库仓 <em className="td-req">*</em></span>
+            <div className={`nj-field-err-wrap${p.fieldErrors.to ? ' is-field-error' : ''}`}>
+              <UiWarehousePicker
+                {...toOptions}
+                mode="single"
+                label="入库仓"
+                valueKey="id"
+                value={draft.to ? [draft.to.id] : []}
+                excludeIds={draft.from ? [draft.from.id] : []}
+                disabled={p.busy || !!p.docNumber}
+                placeholder="选择入库仓"
+                onChange={ids => {
+                  p.onClearFieldError('to');
+                  const id = ids[0];
+                  if (!id) { s.clearWarehouse('TO'); return; }
+                  const wh = toList.find(w => w.id === id);
+                  if (wh) s.selectWarehouseDirect('TO', wh);
+                }}
+              />
+              {p.fieldErrors.to ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.to}</span> : null}
+            </div>
+          </div>
+          <div className="td-meta-field td-col-12">
+            <span className="td-meta-label">备注</span>
+            <UiFilterInput
+              aria-label="备注"
+              value={draft.note}
+              disabled={p.busy}
+              allowClear
+              placeholder="输入本单备注、物流单号或调拨说明（可选）"
+              onChange={note => s.setHeader({ note })}
+            />
+          </div>
         </div>
       </div>
 
-      <div className="td-sec-bar">
-        <div className="td-sec-title">
-          <strong>调拨明细</strong>
-          {matrixSections.length > 0 ? <span>{matrixSections.length} 个尺码组</span> : null}
-        </div>
-        <UiButton
-          type={p.scanOpen ? 'secondary' : 'primary'}
-          className="td-scan-trigger"
-          disabled={p.busy || !s.canScan}
-          onClick={p.onToggleScan}
-        >
-          {p.scanOpen ? '收起扫码录入' : '扫码录入'}
-        </UiButton>
+      <div className="td-alerts">
+        {errorBannerText ? <UiAlertBar tone="danger" label="提示">{errorBannerText}</UiAlertBar> : null}
+        {groupError ? (
+          <UiAlertBar
+            tone="warning"
+            label="尺码组"
+            actions={<UiButton onClick={() => setGroupRetry(n => n + 1)}>重试</UiButton>}
+          >
+            商品尺码组尚未读取完成，当前明细为只读展示，请重试加载后再编辑或审核。
+          </UiAlertBar>
+        ) : null}
+        {ungroupedPendingRows.map(row => (
+          <UiAlertBar
+            key={row.id}
+            tone="warning"
+            label="未配尺码组"
+            actions={<UiButton disabled={p.busy} onClick={() => s.removePendingRow(row.id)}>删除该商品</UiButton>}
+          >
+            {row.product.code} {row.product.name} 未配置尺码组，无法参与调拨，请删除后继续保存。
+          </UiAlertBar>
+        ))}
+        {failedSkuPendingRows.map(row => (
+          <UiAlertBar
+            key={row.id}
+            tone="warning"
+            label="规格读取失败"
+            actions={
+              <>
+                <UiButton disabled={p.busy} onClick={() => { s.removePendingRow(row.id); void s.addPendingRowDirect(row.product); }}>重试</UiButton>
+                <UiButton disabled={p.busy} onClick={() => s.removePendingRow(row.id)}>删除</UiButton>
+              </>
+            }
+          >
+            {row.product.code} {row.product.name} 颜色/版型读取失败，可重试或删除重选。
+          </UiAlertBar>
+        ))}
       </div>
 
-      <UiSizeMatrix
-        editable={!p.busy && !sizeGroupUnavailable}
-        disabled={p.busy || sizeGroupUnavailable}
-        sections={matrixSections}
-        {...(p.viewProduct?.rowKey ? { activeRowKey: p.viewProduct.rowKey } : {})}
-        rowErrors={p.rowErrors}
-        entryRow={{ sizeGroupId: entryGroupId, sizes: entrySizes, productNode: entryRowNode }}
-        onQuantityChange={handleQtyChange}
-        renderColorCell={row => {
-          const prow = pendingRowByKey.get(row.key);
-          if (!prow) return <span>{row.color}</span>;
-          const colorOpts = [...new Map(
-            (p.docNumber ? prow.skus : documentSpecOptions(prow.skus, 'color', prow)).map(sku => [sku.colorId, { value: sku.colorId, label: sku.colorName }]),
-          ).values()];
-          return (
-            <UiSelect
-              variant="inline"
-              ariaLabel="颜色"
-              value={prow.color?.id ?? ''}
-              placeholder="颜色"
-              disabled={p.busy || prow.phase !== 'ready'}
-              choices={colorOpts}
-              onChange={cid => { p.onClearRowError(prow.id); if (cid) s.selectPendingRowSpec(prow.id, 'color', cid); }}
-            />
-          );
-        }}
-        renderFitCell={row => {
-          const prow = pendingRowByKey.get(row.key);
-          if (!prow) return <span>{row.fit}</span>;
-          const fitOpts = [...new Map(
-            (p.docNumber ? prow.skus : documentSpecOptions(prow.skus, 'fit', prow)).map(sku => [sku.fitId, { value: sku.fitId, label: sku.fitName }]),
-          ).values()];
-          return (
-            <UiSelect
-              variant="inline"
-              ariaLabel="版型"
-              value={prow.fit?.id ?? ''}
-              placeholder="版型"
-              disabled={p.busy || prow.phase !== 'ready'}
-              choices={fitOpts}
-              onChange={fid => { p.onClearRowError(prow.id); if (fid) s.selectPendingRowSpec(prow.id, 'fit', fid); }}
-            />
-          );
-        }}
-        renderRowLabelAction={row => rowLabelActionMap.get(row.key) ?? null}
-        onViewProduct={row => p.onToggleViewProduct({ rowKey: row.key, productId: row.productId, code: row.productCode, name: row.productName })}
-        onDeleteRow={handleDeleteRow}
-      />
+      <div className="td-stage">
+        <div className="td-matrix-pane">
+          <div className="td-section-bar">
+            <div className="td-section-title">
+              <strong>调拨明细</strong>
+              {matrixSections.length > 0 ? <span className="td-section-sub">{matrixSections.length} 个尺码组</span> : null}
+            </div>
+            <div className="td-section-actions">
+              <UiButton
+                type={p.scanOpen ? 'secondary' : 'primary'}
+                className={p.scanOpen ? 'td-scan-trigger' : 'td-scan-primary-btn'}
+                disabled={p.busy || !s.canScan}
+                onClick={p.onToggleScan}
+              >
+                {SCAN_BTN_ICON}
+                <span>{p.scanOpen ? '收起扫码录入' : '扫码录入'}</span>
+              </UiButton>
+            </div>
+          </div>
+
+          <UiSizeMatrix
+            editable={!p.busy && !sizeGroupUnavailable}
+            disabled={p.busy || sizeGroupUnavailable}
+            sections={matrixSections}
+            {...(p.viewProduct?.rowKey ? { activeRowKey: p.viewProduct.rowKey } : {})}
+            rowErrors={p.rowErrors}
+            entryRow={{ sizeGroupId: entryGroupId, sizes: entrySizes, productNode: entryRowNode }}
+            onQuantityChange={handleQtyChange}
+            renderColorCell={row => {
+              const prow = pendingRowByKey.get(row.key);
+              if (!prow) return <span>{row.color}</span>;
+              const colorOpts = [...new Map(
+                (p.docNumber ? prow.skus : documentSpecOptions(prow.skus, 'color', prow)).map(sku => [sku.colorId, { value: sku.colorId, label: sku.colorName }]),
+              ).values()];
+              return (
+                <UiSelect
+                  variant="inline"
+                  ariaLabel="颜色"
+                  value={prow.color?.id ?? ''}
+                  placeholder="颜色"
+                  disabled={p.busy || prow.phase !== 'ready'}
+                  choices={colorOpts}
+                  onChange={cid => { p.onClearRowError(prow.id); if (cid) s.selectPendingRowSpec(prow.id, 'color', cid); }}
+                />
+              );
+            }}
+            renderFitCell={row => {
+              const prow = pendingRowByKey.get(row.key);
+              if (!prow) return <span>{row.fit}</span>;
+              const fitOpts = [...new Map(
+                (p.docNumber ? prow.skus : documentSpecOptions(prow.skus, 'fit', prow)).map(sku => [sku.fitId, { value: sku.fitId, label: sku.fitName }]),
+              ).values()];
+              return (
+                <UiSelect
+                  variant="inline"
+                  ariaLabel="版型"
+                  value={prow.fit?.id ?? ''}
+                  placeholder="版型"
+                  disabled={p.busy || prow.phase !== 'ready'}
+                  choices={fitOpts}
+                  onChange={fid => { p.onClearRowError(prow.id); if (fid) s.selectPendingRowSpec(prow.id, 'fit', fid); }}
+                />
+              );
+            }}
+            renderRowLabelAction={row => rowLabelActionMap.get(row.key) ?? null}
+            onViewProduct={row => p.onToggleViewProduct({ rowKey: row.key, productId: row.productId, code: row.productCode, name: row.productName })}
+            onDeleteRow={handleDeleteRow}
+          />
+        </div>
+      </div>
 
       {deleting && (
         <ConfirmDialog
@@ -841,7 +899,7 @@ function TransferV2ProposalBody(p: {
           <p>{deleting.label}：只从这张单里删，不会删除商品资料。</p>
         </ConfirmDialog>
       )}
-    </div>
+    </>
   );
 }
 
@@ -874,6 +932,7 @@ export function TransferReadBody(p: {
           labelMap.set(row.key, (
             <DocumentRowLabelTrigger
               mode="PRICE_ONLY"
+              priceTagLabel="吊牌"
               rowTitle={`${code} ${color}/${fit}`}
               sessionScope={row.key}
               lines={row.lines.map(ln => ({
@@ -907,64 +966,76 @@ export function TransferReadBody(p: {
   const isScanOpen = controlledScan ? Boolean(p.scanOpen) : localScan?.id === p.data.document.header.id;
 
   return (
-    <div className="td-body">
-      {p.data.document.header.status === 'VOID' ? (
-        <UiAlertBar tone="warning" label="已作废">此单已作废，仅可查看与查阅操作历史。</UiAlertBar>
-      ) : null}
-      <div className="td-meta-grid is-readonly">
-        <div className="td-meta-field td-span-3">
-          <span className="td-meta-label">单据日期</span>
-          <div className="td-meta-ro-val">{p.data.document.header.businessDate}</div>
-        </div>
-        <div className="td-meta-field td-span-3">
-          <span className="td-meta-label">负责人</span>
-          <div className="td-meta-ro-val">{p.data.references.responsibleName ?? '—'}</div>
-        </div>
-        <div className="td-meta-field td-span-3">
-          <span className="td-meta-label">出库仓</span>
-          <div className="td-meta-ro-val">{p.data.references.fromWarehouseName}</div>
-        </div>
-        <div className="td-meta-field td-span-3">
-          <span className="td-meta-label">入库仓</span>
-          <div className="td-meta-ro-val">{p.data.references.toWarehouseName}</div>
-        </div>
-        <div className="td-meta-field td-span-12">
-          <span className="td-meta-label">备注</span>
-          <div className={`td-meta-ro-val${p.data.document.header.note?.trim() ? '' : ' is-empty'}`}>
-            {p.data.document.header.note?.trim() || '无备注'}
+    <>
+      <div className="td-doc-meta is-readonly">
+        <div className="td-meta-grid-12">
+          <div className="td-meta-field td-col-2">
+            <span className="td-meta-label">单据日期</span>
+            <div className="td-ro-val">{p.data.document.header.businessDate}</div>
+          </div>
+          <div className="td-meta-field td-col-2">
+            <span className="td-meta-label">负责人</span>
+            <div className="td-ro-val">{p.data.references.responsibleName ?? '—'}</div>
+          </div>
+          <div className="td-meta-field td-col-4">
+            <span className="td-meta-label">出库仓</span>
+            <div className="td-ro-val" title={p.data.references.fromWarehouseName}>{p.data.references.fromWarehouseName}</div>
+          </div>
+          <div className="td-meta-field td-col-4">
+            <span className="td-meta-label">入库仓</span>
+            <div className="td-ro-val" title={p.data.references.toWarehouseName}>{p.data.references.toWarehouseName}</div>
+          </div>
+          <div className="td-meta-field td-col-12">
+            <span className="td-meta-label">备注</span>
+            <div className={`td-ro-val${p.data.document.header.note?.trim() ? '' : ' is-muted'}`}>
+              {p.data.document.header.note?.trim() || '无备注'}
+            </div>
           </div>
         </div>
       </div>
 
-      <div className="td-sec-bar">
-        <div className="td-sec-title">
-          <strong>调拨明细</strong>
-          <span>{readOnlySections.length} 个尺码组</span>
-        </div>
-        <UiButton
-          type={isScanOpen ? 'secondary' : 'primary'}
-          className="td-scan-trigger"
-          onClick={event => {
-            if (p.onToggleScan) p.onToggleScan();
-            else setLocalScan({ id: p.data.document.header.id, anchor: event.currentTarget as unknown as HTMLButtonElement });
-          }}
-        >
-          {isScanOpen ? '收起扫码记录' : '查看扫码记录'}
-        </UiButton>
+      <div className="td-alerts">
+        {p.data.document.header.status === 'VOID' ? (
+          <UiAlertBar tone="warning" label="已作废">此单已作废，仅可查看与打印，不支持修改、审核、导出银泰模版或打印吊牌。</UiAlertBar>
+        ) : null}
       </div>
 
-      <UiSizeMatrix
-        editable={false}
-        sections={readOnlySections}
-        {...(p.activeRowKey ? { activeRowKey: p.activeRowKey } : {})}
-        renderRowLabelAction={row => readOnlyLabelMap.get(row.key) ?? null}
-        {...(p.onViewProduct ? { onViewProduct: row => p.onViewProduct?.({ rowKey: row.key, productId: row.productId, code: row.productCode, name: row.productName }) } : {})}
-      />
+      <div className="td-stage">
+        <div className="td-matrix-pane">
+          <div className="td-section-bar">
+            <div className="td-section-title">
+              <strong>调拨明细</strong>
+              {readOnlySections.length > 0 ? <span className="td-section-sub">{readOnlySections.length} 个尺码组</span> : null}
+            </div>
+            <div className="td-section-actions">
+              <UiButton
+                type={isScanOpen ? 'secondary' : 'primary'}
+                className={isScanOpen ? 'td-scan-trigger' : 'td-scan-primary-btn'}
+                onClick={event => {
+                  if (p.onToggleScan) p.onToggleScan();
+                  else setLocalScan({ id: p.data.document.header.id, anchor: event.currentTarget as unknown as HTMLButtonElement });
+                }}
+              >
+                {SCAN_BTN_ICON}
+                <span>{isScanOpen ? '收起扫码记录' : '查看扫码记录'}</span>
+              </UiButton>
+            </div>
+          </div>
+
+          <UiSizeMatrix
+            editable={false}
+            sections={readOnlySections}
+            {...(p.activeRowKey ? { activeRowKey: p.activeRowKey } : {})}
+            renderRowLabelAction={row => readOnlyLabelMap.get(row.key) ?? null}
+            {...(p.onViewProduct ? { onViewProduct: row => p.onViewProduct?.({ rowKey: row.key, productId: row.productId, code: row.productCode, name: row.productName }) } : {})}
+          />
+        </div>
+      </div>
 
       {!controlledScan && localScan?.id === p.data.document.header.id && (
         <TransferScanReadOnly detail={p.data} anchor={localScan.anchor} close={() => setLocalScan(null)} />
       )}
-    </div>
+    </>
   );
 }
 
@@ -1020,6 +1091,8 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
   const approveAfterSavePending = useRef(false);
   const pendingApproveVersion = useRef<number | null>(null);
   const defaultRequest = useRef<AbortController | null>(null);
+  const exportActionRef = useRef<(() => void) | null>(null);
+  const openPriceTagRef = useRef<(() => void) | null>(null);
 
   const role = effectiveOperationalRole(principal) ?? principal.role;
   const rawDetailData = detailState.success?.data;
@@ -1444,10 +1517,12 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
 
   // Build header title & actions
   const h = data?.document.header;
+  const isHistoryDoc = !isCreate && !!data && !session.ordinary && data.stockBasis !== 'RUNTIME_LEDGER';
   const editable = !isCreate && !!data && p.options.existingEdit && (session.ordinary || data.stockBasis === 'RUNTIME_LEDGER');
   const canEditDraft = editable && !!data && ownsTransferDraft(data);
   const splitActive = Boolean(viewProduct || scanOpen);
   const canOutput = !isCreate && !busy && !!data && detailState.phase === 'success' && scope.active && !workspace.hasDirtyDraft;
+  const existingDirty = Boolean(editing && workspace.hasDirtyDraft);
 
   const docLabelLines: DocumentLabelLineInput[] = useMemo(() => {
     if (!data || data.document.header.status === 'VOID') return [];
@@ -1464,38 +1539,56 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
 
   const drawerTitle = (
     <div className="td-head-left">
-      <strong className="td-head-num">{isCreate ? '新增调拨单' : (h?.number ?? '调拨单详情')}</strong>
+      <span className="td-doc-no">{isCreate ? '新增调拨单' : (h?.number ?? '调拨单详情')}</span>
       <UiDocumentStatus status={isCreate ? 'DRAFT' : (h?.status ?? 'DRAFT')} />
-      {!isCreate && h?.status === 'APPROVED' && !splitActive ? <span className="td-head-hint">修改前请先弃审</span> : null}
+      {existingDirty ? (
+        <span className="td-save-state is-dirty">· 有未保存修改</span>
+      ) : !isCreate && h?.status === 'APPROVED' && !splitActive ? (
+        <span className="td-save-state">修改前请先弃审</span>
+      ) : !isCreate && isHistoryDoc && !splitActive ? (
+        <span className="td-save-state">历史归档单据</span>
+      ) : null}
     </div>
   );
 
+  const collapseOutputIntoMore = Boolean(!isCreate && h && splitActive && h.status !== 'VOID');
   const moreMenuItems = [
-    ...(!isCreate && session.reader.readHistory ? [{ key: 'history', label: '操作历史' }] : []),
-    ...(!isCreate && h?.status === 'DRAFT' && canEditDraft ? [{ key: 'void', label: '作废单据', danger: true, dividerBefore: true }] : []),
+    ...(collapseOutputIntoMore
+      ? [
+          { key: 'export', label: '导出银泰模版', disabled: !canOutput },
+          { key: 'labels', label: '打印吊牌', disabled: busy || existingDirty || docLabelLines.length === 0 },
+        ]
+      : []),
+    ...(!isCreate && session.reader.readHistory ? [{ key: 'history', label: '操作历史', dividerBefore: collapseOutputIntoMore }] : []),
+    ...(!isCreate && h?.status === 'DRAFT' && canEditDraft ? [{ key: 'void', label: '作废调拨单', danger: true, dividerBefore: true }] : []),
   ];
 
+  const hasRightPrimaryAction = isCreate || editing || (canEditDraft && h?.status === 'DRAFT') || (editable && h?.status === 'APPROVED' && role !== 'SALESPERSON');
+
   const drawerExtra = isCreate ? (
-    <>
+    <div className="td-head-actions">
       <UiButton disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(false)}>
         {busy && !approving ? '保存中…' : '保存'}
       </UiButton>
       <UiButton type="primary" disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(true)}>
         {approving ? '保存并审核中…' : '保存并审核'}
       </UiButton>
-    </>
+    </div>
   ) : h ? (
-    <>
+    <div className="td-head-actions">
       <span className="td-v2-inline-actions">
         <AsyncLeaf
           load={loadDocumentOutputActions}
           scope={scope}
           label="输出功能"
-          pending={<><UiButton disabled>导出银泰模版</UiButton><UiButton disabled>打印</UiButton></>}
+          pending={<><UiButton disabled>打印</UiButton>{!splitActive && h.status !== 'VOID' ? <UiButton disabled>导出银泰模版</UiButton> : null}</>}
         >
           {DocumentOutputActions => (
             <DocumentOutputActions
               sourceKey={`${h.id}:${h.version}`}
+              printFirst
+              hideExport={splitActive || h.status === 'VOID'}
+              exportActionRef={exportActionRef}
               exportLabel="导出银泰模版"
               exportDisabled={h.status === 'VOID'}
               exportDisabledReason="已作废单据不支持导出银泰模版"
@@ -1520,34 +1613,43 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
             />
           )}
         </AsyncLeaf>
-        {h.status !== 'VOID' && !splitActive && (
+        {h.status !== 'VOID' && (
           <DocumentLabelHeaderActions
             mode="PRICE_ONLY"
+            priceTagLabel="打印吊牌"
+            hideButtons={splitActive}
+            openPriceTagRef={openPriceTagRef}
             documentNumber={h.number}
             lines={docLabelLines}
-            disabled={busy || (editing && workspace.hasDirtyDraft)}
-            disabledReason="请先保存修改后再打印价格牌"
+            disabled={busy || existingDirty}
+            disabledReason="请先保存修改后再打印吊牌"
           />
         )}
       </span>
       {moreMenuItems.length > 0 && (
         <UiActionMenu
           label="更多"
+          buttonType="secondary"
           items={moreMenuItems}
           disabled={busy}
           onSelect={key => {
-            if (key === 'history') setHistoryOpen(true);
+            if (key === 'export') exportActionRef.current?.();
+            else if (key === 'labels') openPriceTagRef.current?.();
+            else if (key === 'history') setHistoryOpen(true);
             else if (key === 'void') setConfirm('VOID');
           }}
         />
       )}
+      {hasRightPrimaryAction ? <span className="td-head-sep" aria-hidden="true" /> : null}
       {editing ? (
         <>
-          <UiButton disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveExisting()}>
-            {busy && !preparing ? '保存中…' : '保存'}
-          </UiButton>
+          {existingDirty ? (
+            <UiButton disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveExisting()}>
+              {busy && !preparing ? '保存中…' : '保存'}
+            </UiButton>
+          ) : null}
           <UiButton type="primary" disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => setConfirm('APPROVE')}>
-            {preparing ? '处理中…' : '审核'}
+            {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
           </UiButton>
         </>
       ) : canEditDraft && h.status === 'DRAFT' ? (
@@ -1558,7 +1660,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
       ) : editable && h.status === 'APPROVED' && role !== 'SALESPERSON' ? (
         <UiButton disabled={busy} onClick={() => setConfirm('UNAPPROVE')}>弃审</UiButton>
       ) : null}
-    </>
+    </div>
   ) : null;
 
   const readOnlyTotals = useMemo<{ styles: number; totalQty: string | null }>(() => {
@@ -1601,14 +1703,16 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
   const drawerFooter = (
     <div className="td-footer">
       <div className="td-footer-left">
-        <span className="td-footer-total">
-          共 <strong>{activeProposal ? footerInfo.styles : readOnlyTotals.styles}</strong> 款 · 合计 <strong>{(activeProposal ? footerInfo.totalQty : readOnlyTotals.totalQty) ?? '—'}</strong> 件
-        </span>
+        <strong className="td-footer-total">
+          共 {activeProposal ? footerInfo.styles : readOnlyTotals.styles} 款 · 合计 {(activeProposal ? footerInfo.totalQty : readOnlyTotals.totalQty) ?? '—'} 件
+        </strong>
         {!activeProposal && data ? <FullCategoryTags summary={data.categorySummary} /> : null}
       </div>
-      <span className="td-kbd-hint">
-        {activeProposal ? 'Enter / Tab 跨码跳格 · Esc 逐层关闭' : '只读查看 · Esc 返回列表'}
-      </span>
+      <div className="td-footer-right">
+        <span className="td-kbd-hint">
+          {activeProposal ? 'Enter / Tab 跨码跳格 · Esc 逐层关闭' : '只读查看 · Esc 返回列表'}
+        </span>
+      </div>
     </div>
   );
 
@@ -1623,18 +1727,18 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
         sidePanel={sidePanelNode}
         sidePanelWidth={viewProduct ? 380 : 580}
         maskClosable={!activeProposal}
+        escToExit={!splitActive}
+        bodyClassName="td-drawer-body"
         onClose={requestClose}
       >
-        {notice || writeState.notice ? (
-          <div style={{ marginBottom: 12 }}>
+        <div className="td-alerts">
+          {notice || writeState.notice ? (
             <UiAlertBar tone="info" label="提示" onClose={() => setNotice('')}>
               {notice || writeState.notice}
             </UiAlertBar>
-          </div>
-        ) : null}
+          ) : null}
 
-        {['submitting', 'checking', 'replaying'].includes(writeState.write.phase) ? (
-          <div style={{ marginBottom: 12 }}>
+          {['submitting', 'checking', 'replaying'].includes(writeState.write.phase) ? (
             <UiAlertBar
               tone="info"
               label="提交中"
@@ -1642,11 +1746,9 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
             >
               正在处理请求，请稍候…
             </UiAlertBar>
-          </div>
-        ) : null}
+          ) : null}
 
-        {writeState.write.phase === 'uncertain' && !recovery ? (
-          <div style={{ marginBottom: 12 }}>
+          {writeState.write.phase === 'uncertain' && !recovery ? (
             <UiAlertBar
               tone="warning"
               label="待确认"
@@ -1654,11 +1756,9 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
             >
               {writeState.notice ?? uncertainOperation.body}
             </UiAlertBar>
-          </div>
-        ) : null}
+          ) : null}
 
-        {!isCreate && docId && writeState.write.phase === 'committed' && writeState.write.result?.transferId === docId && writeState.editor?.phase !== 'loading' ? (
-          <div style={{ marginBottom: 12 }}>
+          {!isCreate && docId && writeState.write.phase === 'committed' && writeState.write.result?.transferId === docId && writeState.editor?.phase !== 'loading' ? (
             <UiAlertBar
               tone="warning"
               label="待同步"
@@ -1681,11 +1781,9 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
             >
               {notice || '原操作已确认，当前单据尚需重新读取。'}
             </UiAlertBar>
-          </div>
-        ) : null}
+          ) : null}
 
-        {isCreate && writeState.write.phase === 'committed' && writeState.write.result ? (
-          <div style={{ marginBottom: 12 }}>
+          {isCreate && writeState.write.phase === 'committed' && writeState.write.result ? (
             <UiAlertBar
               tone="success"
               label="已保存"
@@ -1693,8 +1791,8 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
             >
               单据已保存成功。
             </UiAlertBar>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
 
         {activeProposal ? (
           <TransferV2ProposalBody

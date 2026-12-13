@@ -4,8 +4,8 @@ import { LabelPrintModal } from './label-print-modal.tsx';
 import { ensureLabelPrintingStyles } from './styles.ts';
 
 export interface DocumentLabelLineInput { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string; readonly sizeName: string; readonly quantity: number | string; }
-export interface DocumentLabelHeaderActionsProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly documentNumber: string; readonly lines: readonly DocumentLabelLineInput[]; readonly disabled?: boolean; readonly disabledReason?: string; }
-export interface DocumentRowLabelTriggerProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly rowTitle: string; readonly sessionScope?: string; readonly lines: readonly DocumentLabelLineInput[]; readonly disabled?: boolean; readonly disabledReason?: string; }
+export interface DocumentLabelHeaderActionsProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly documentNumber: string; readonly lines: readonly DocumentLabelLineInput[]; readonly disabled?: boolean; readonly disabledReason?: string; readonly priceTagLabel?: string; readonly hideButtons?: boolean; readonly openPriceTagRef?: { current: (() => void) | null }; }
+export interface DocumentRowLabelTriggerProps { readonly mode: 'PRICE_ONLY' | 'BOTH'; readonly rowTitle: string; readonly sessionScope?: string; readonly lines: readonly DocumentLabelLineInput[]; readonly disabled?: boolean; readonly disabledReason?: string; readonly priceTagLabel?: string; }
 
 interface MergedLabelLine { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string; readonly sizeName: string; readonly quantity: number; readonly rawQtyText: string; }
 function mergeDocumentLabelLines(lines: readonly DocumentLabelLineInput[]): { readonly lines: readonly MergedLabelLine[]; readonly overLimit: boolean } {
@@ -44,10 +44,11 @@ export function DocumentLabelHeaderActions(p: DocumentLabelHeaderActionsProps) {
     catch (err) { setError(err instanceof Error ? err.message : '加载标签打印数据失败'); }
     finally { setLoadingKind(null); }
   };
+  if (p.openPriceTagRef) p.openPriceTagRef.current = (blocked || loadingKind !== null || printableLines.length === 0) ? null : () => { void openWholeDoc('PRICE_TAG'); };
   return (
     <span className="lp-doc-actions">
-      <button type="button" className="btn" title={blockedReason} disabled={blocked || loadingKind !== null || printableLines.length === 0} onClick={() => void openWholeDoc('PRICE_TAG')}>{loadingKind === 'PRICE_TAG' ? '准备中…' : '整单打印价格牌'}</button>
-      {p.mode === 'BOTH' && <button type="button" className="btn" title={blockedReason} disabled={blocked || loadingKind !== null || printableLines.length === 0} onClick={() => void openWholeDoc('CARE_LABEL')}>{loadingKind === 'CARE_LABEL' ? '准备中…' : '整单打印洗水唛'}</button>}
+      {!p.hideButtons && <button type="button" className="btn" title={blockedReason} disabled={blocked || loadingKind !== null || printableLines.length === 0} onClick={() => void openWholeDoc('PRICE_TAG')}>{loadingKind === 'PRICE_TAG' ? '准备中…' : (p.priceTagLabel ?? '整单打印价格牌')}</button>}
+      {!p.hideButtons && p.mode === 'BOTH' && <button type="button" className="btn" title={blockedReason} disabled={blocked || loadingKind !== null || printableLines.length === 0} onClick={() => void openWholeDoc('CARE_LABEL')}>{loadingKind === 'CARE_LABEL' ? '准备中…' : '整单打印洗水唛'}</button>}
       {error && <span className="lp-badge lp-badge-danger" role="alert">{error}</span>}
       {batch && <LabelPrintModal api={api} batch={batch.res} requestedItems={batch.items} title={`${p.documentNumber} · 整单打印${batch.res.labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}`} onClose={() => setBatch(null)} />}
     </span>
@@ -71,7 +72,7 @@ export function DocumentRowLabelTrigger(p: DocumentRowLabelTriggerProps) {
   const hasInvalidQty = mergedLines.some(ln => !isValidQtyText(qtys[ln.skuId] ?? ''));
   return (
     <>
-      <button type="button" className="lp-link-btn" title={p.disabled ? p.disabledReason : undefined} disabled={p.disabled} onClick={() => openPicker('PRICE_TAG')}>打价格牌</button>
+      <button type="button" className="lp-link-btn" title={p.disabled ? p.disabledReason : undefined} disabled={p.disabled} onClick={() => openPicker('PRICE_TAG')}>{p.priceTagLabel ?? '打价格牌'}</button>
       {p.mode === 'BOTH' && <button type="button" className="lp-link-btn" title={p.disabled ? p.disabledReason : undefined} disabled={p.disabled} onClick={() => openPicker('CARE_LABEL')}>打洗水唛</button>}
       {pickKind && (
         <div className="lp-modal-backdrop" role="dialog" aria-modal="true" aria-label="选码打印">

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { createInventoryHttpReader } from '../../../transport/inventory-http-reader.ts';
 import { transferParameters } from '../../../transfers/model.ts';
 import { TransfersList } from './transfers-list.tsx';
+import { TransferV2Shell } from './transfer-v2-shell.tsx';
 import { TransfersV2Drawer } from './transfers-v2-drawer.tsx';
 import type { Options } from './transfers-page-contracts.ts';
 import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
@@ -28,7 +29,7 @@ export default function ListPage(p: Options & { initialDrawer?: InitialTransferD
   };
 
   return (
-    <>
+    <TransferV2Shell selectedKey="transfer" onNavigate={p.navigate}>
       <TransfersList
         session={p.session}
         view={p.view}
@@ -64,6 +65,6 @@ export default function ListPage(p: Options & { initialDrawer?: InitialTransferD
           onListChanged={refreshList}
         />
       )}
-    </>
+    </TransferV2Shell>
   );
 }

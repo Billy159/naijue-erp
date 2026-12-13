@@ -1,0 +1,160 @@
+.nj-app-shell {
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.nj-sidebar {
+  width: var(--nj-sidebar-width);
+  flex: 0 0 var(--nj-sidebar-width);
+  border-right: 1px solid var(--nj-color-border);
+  display: flex;
+  flex-direction: column;
+  background: var(--nj-color-surface);
+}
+.nj-brand {
+  padding: var(--nj-space-14) var(--nj-space-16) var(--nj-space-12);
+  display: flex;
+  align-items: center;
+  gap: var(--nj-space-10);
+}
+.nj-brand>span {
+  width: var(--nj-brand-size);
+  height: var(--nj-brand-size);
+  display: grid;
+  place-items: center;
+  background: var(--nj-color-primary);
+  color: var(--nj-color-surface);
+  border-radius: var(--nj-radius-large);
+  font-weight: var(--nj-font-weight-bold);
+  font-size: var(--nj-font-size-mark);
+  line-height: var(--nj-line-height);
+}
+.nj-brand>strong {
+  font-size: var(--nj-font-size-brand);
+  line-height: var(--nj-line-height);
+  letter-spacing: -.375px;
+  font-weight: var(--nj-font-weight-bold);
+}
+.nj-sidebar nav {
+  flex: 1;
+  overflow: auto;
+  padding: 0 var(--nj-space-10) var(--nj-space-8);
+}
+.nj-nav-group+.nj-nav-group {
+  margin-top: var(--nj-space-4);
+}
+.nj-sidebar .nj-nav-group-title {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: var(--nj-space-6) var(--nj-space-8);
+  height: auto;
+  border: 0;
+  border-radius: var(--nj-radius-group);
+  color: var(--nj-color-text);
+  font-size: var(--nj-font-size-nav-group);
+  line-height: var(--nj-line-height);
+  font-weight: var(--nj-font-weight-semibold);
+  gap: var(--nj-space-8);
+  background: transparent;
+}
+.nj-nav-group-title>strong {
+  flex: 1;
+  text-align: left;
+  font-weight: var(--nj-font-weight-semibold);
+}
+.nj-nav-group-title>.nj-nav-caret {
+  color: var(--nj-color-text-muted);
+  flex-shrink: 0;
+}
+.nj-nav-icon {
+  display: flex;
+  color: var(--nj-color-text-secondary);
+}
+.nj-nav-active-group .nj-nav-icon {
+  color: var(--nj-color-primary);
+}
+.nj-nav-items {
+  border-left: 1px solid var(--nj-color-border);
+  margin: var(--nj-space-2) 0 var(--nj-space-4) var(--nj-space-17);
+  padding: 0 0 0 var(--nj-space-10);
+  display: flex;
+  flex-direction: column;
+  gap: var(--nj-space-2);
+}
+.nj-sidebar .nj-nav-items .arco-btn {
+  height: auto;
+  line-height: var(--nj-line-height);
+  font-weight: var(--nj-font-weight-regular);
+  text-align: left;
+  justify-content: flex-start;
+  padding: var(--nj-space-5) var(--nj-space-10);
+  border: 0;
+  color: var(--nj-color-text-secondary);
+  background: transparent;
+  border-radius: var(--nj-radius-nav);
+  font-size: var(--nj-font-size-body);
+}
+.nj-sidebar .nj-nav-items .nj-nav-current {
+  background: var(--nj-color-primary-soft);
+  color: var(--nj-color-primary);
+  font-weight: var(--nj-font-weight-semibold);
+  position: relative;
+}
+.nj-nav-current:before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  background: var(--nj-color-primary);
+  border-radius: 999px;
+}
+.nj-sidebar-account {
+  height: var(--nj-footer-height);
+  flex-shrink: 0;
+  border-top: 1px solid var(--nj-color-border);
+  padding: 0 var(--nj-space-12);
+  display: flex;
+  align-items: center;
+  gap: var(--nj-space-8);
+  white-space: nowrap;
+  font-size: var(--nj-font-size-small);
+  line-height: 16px;
+}
+.nj-account-avatar {
+  background: var(--nj-color-border);
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  color: var(--nj-color-text-secondary);
+  font-size: var(--nj-font-size-micro);
+  font-weight: var(--nj-font-weight-medium);
+}
+.nj-sidebar-account .arco-btn {
+  height: auto;
+  line-height: 16px;
+  font-size: var(--nj-font-size-small);
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--nj-color-text-muted);
+}
+@media(max-width:1050px) {
+  .nj-sidebar {
+    width: var(--nj-sidebar-width-compact);
+    flex-basis: var(--nj-sidebar-width-compact);
+  }
+}
+@media(max-width:700px) {
+  .nj-sidebar {
+    display: none;
+  }
+}

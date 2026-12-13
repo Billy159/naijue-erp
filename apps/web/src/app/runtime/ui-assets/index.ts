@@ -10,3 +10,4 @@ export * from './Documents.tsx';
 export * from './Drawer.tsx';
 export * from './SizeMatrix.tsx';
 export * from './SlipPrint.tsx';
+export * from './shell.tsx';

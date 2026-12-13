@@ -717,6 +717,10 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
     assert.match(drawerSrc, /const toggleViewProduct[\s\S]{0,260}scanPendingRef\.current > 0/, 'toggleViewProduct must guard pending scans before stopScan');
     assert.match(drawerSrc, /const toggleScan[\s\S]{0,220}scanPendingRef\.current > 0/, 'toggleScan must guard pending scans before stopScan');
     assert.match(drawerSrc, /const requestClose[\s\S]{0,220}scanPendingRef\.current > 0/, 'requestClose must guard pending scans before closing');
+    assert.match(drawerSrc, /bodyClassName="td-drawer-body"/, 'TransfersV2Drawer must pass td-drawer-body to UiDrawer');
+    assert.match(drawerSrc, /className="td-meta-grid-12"/, 'TransfersV2Drawer must use V2.34 td-meta-grid-12 layout');
+    assert.doesNotMatch(drawerSrc, /className="td-meta-grid(?:\s|")/, 'TransfersV2Drawer must not regress to undefined td-meta-grid class');
+    assert.match(drawerSrc, /priceTagLabel="吊牌"/, 'Transfer matrix row label action must use V2.34 吊牌 copy');
   } finally {
     if (root && actFn) await actFn(async () => { root!.unmount(); });
     dom.window.close();
