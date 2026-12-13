@@ -37,7 +37,12 @@ export default function ListPage(p: Options & { initialDrawer?: InitialTransferD
         {...(batchApprove ? { batchApprove } : {})}
         productSearch={{ reader: inventoryReader, productReader: p.productReader }}
         yintaiExport={{ http: p.http }}
-        create={() => setDrawer({ mode: 'create' })}
+        create={() => {
+          if (p.session.workspace.getSnapshot().editor && !p.session.workspace.hasUnresolvedWrite) {
+            p.session.workspace.discardEditor();
+          }
+          setDrawer({ mode: 'create' });
+        }}
         open={row => {
           p.session.selection.row = row;
           setDrawer({ mode: 'view', id: row.documentId });

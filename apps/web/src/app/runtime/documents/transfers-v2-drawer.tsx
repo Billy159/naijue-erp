@@ -1340,16 +1340,30 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
       return;
     }
     stopScan();
-    if (editing) workspace.discardEditor();
+    const hadCreateAttempt = isCreate && (workspace.getSnapshot().editor !== null || workspace.getSnapshot().write.phase !== 'idle');
+    workspace.discardEditor();
     if (isCreate) session.proposal.reset(true);
+    if (hadCreateAttempt) {
+      p.options.reset();
+      p.options.navigate('transfer');
+      return;
+    }
     p.onClose();
   };
 
   const confirmDiscard = () => {
     if (busy) return;
     stopScan();
+    if (isCreate) {
+      if (!session.create.getSnapshot().preparing && !workspace.hasUnresolvedWrite && workspace.discardEditor() && session.proposal.reset(true)) {
+        setDiscardOpen(false);
+        setEditing(false);
+        p.options.reset();
+        p.options.navigate('transfer');
+      }
+      return;
+    }
     workspace.discardEditor();
-    if (isCreate) session.proposal.reset(true);
     setDiscardOpen(false);
     setEditing(false);
     p.onClose();
@@ -1589,6 +1603,33 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
               actions={<UiButton type="primary" onClick={() => setRecovery(true)}>查看保存进度</UiButton>}
             >
               {writeState.notice ?? uncertainOperation.body}
+            </UiAlertBar>
+          </div>
+        ) : null}
+
+        {!isCreate && docId && writeState.write.phase === 'committed' && writeState.write.result?.transferId === docId && writeState.editor?.phase !== 'loading' ? (
+          <div style={{ marginBottom: 12 }}>
+            <UiAlertBar
+              tone="warning"
+              label="待同步"
+              actions={
+                <UiButton
+                  type="primary"
+                  onClick={() => {
+                    const v = pendingApproveVersion.current;
+                    if (v !== null) {
+                      setPreparing(true);
+                      void continueSavedApprove(v).finally(() => { if (scope.active) setPreparing(false); });
+                    } else {
+                      void refreshCommitted();
+                    }
+                  }}
+                >
+                  重新读取单据
+                </UiButton>
+              }
+            >
+              {notice || '原操作已确认，当前单据尚需重新读取。'}
             </UiAlertBar>
           </div>
         ) : null}
