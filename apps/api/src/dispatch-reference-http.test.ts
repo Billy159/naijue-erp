@@ -42,8 +42,9 @@ const halls = [{ hallId: HALL_ID, hallName: "舟山银泰ST", city: "舟山" }];
 // 模拟返回未脱敏的端口，单独验证 HTTP 层不会向仓库泄漏毛利。
 function projected(query: AnalysisQuery) {
   const hall = emptyHallFacts();
-  hall.sold.set(SKU_ID, 2n);
-  hall.marginCents = 6000n;
+  hall.sold.set(SKU_ID, 3n);
+  hall.marginCents = 9000n;
+  hall.revenueCents = 12000n;
   return projectProduct({
     base: { productId: SKU_ID, productName: "羽绒服", productCode: "MA01", catGroup: "warm", categoryName: "羽绒服",
       isDualFit: false, seasons: [], sizeGroupId: "size", cost: 10, retailPrice: 99 },
@@ -193,6 +194,10 @@ for (const role of ["ADMIN", "FINANCE", "WAREHOUSE", "SALESPERSON"] as const) {
     const list = await get("/list?canViewProfit=true");
     const detail = await get("/product/" + SKU_ID);
     assert.equal((await get("/list?role=profit&keyword=MA")).statusCode, allowed ? 200 : 403);
+    assert.equal((await get("/list?role=profit&sortCol=margin")).statusCode, allowed ? 200 : 403);
+    assert.equal((await get("/list?role=profit&sortCol=rate")).statusCode, allowed ? 200 : 403);
+    assert.equal((await get("/list?role=best&sortCol=margin")).statusCode, allowed ? 200 : 403);
+    assert.equal((await get("/list?role=best&sortCol=rate")).statusCode, allowed ? 200 : 403);
     for (const res of [meta, list, detail]) {
       assert.equal(res.statusCode, role === "SALESPERSON" ? 403 : 200);
       assert.equal(res.headers["cache-control"], "no-store");
@@ -200,10 +205,11 @@ for (const role of ["ADMIN", "FINANCE", "WAREHOUSE", "SALESPERSON"] as const) {
     }
     if (role === "SALESPERSON") return;
     assert.equal(list.json().roleCounts.profit, allowed ? 1 : null);
-    assert.equal(list.json().summary.totalMargin, allowed ? 60 : null);
+    assert.equal(list.json().summary.totalMargin, allowed ? 90 : null);
     for (const item of [list.json().items[0], detail.json()]) {
       assert.equal(item.unitMargin, allowed ? 30 : null);
-      assert.equal(item.totalMargin, allowed ? 60 : null);
+      assert.equal(item.totalMargin, allowed ? 90 : null);
+      assert.equal(item.marginRate, allowed ? 75 : null);
     }
   });
 }

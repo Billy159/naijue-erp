@@ -33,6 +33,7 @@ export function useRead<T>({ scope, denied }: Source, load: Loader<T>) {
 }
 
 export const money = (value: number | null) => value == null ? '—' : '¥' + value.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+export const pct = (value: number | null) => value == null ? '—' : value.toFixed(1) + '%';
 export function Tag({ tone = 'gray', children }: { tone?: string; children: ReactNode }) {
   return <span className={'ma-tag ' + tone}>{children}</span>;
 }

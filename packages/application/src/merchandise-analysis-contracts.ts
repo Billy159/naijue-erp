@@ -10,7 +10,7 @@ export const periods = ["7d", "14d", "30d", "90d", "this_month", "last_month", "
 export type Period = typeof periods[number];
 export const analysisRoles = ["best", "profit", "shortage", "overstock"] as const;
 export type AnalysisRole = typeof analysisRoles[number];
-export const sortColumns = ["", "14d", "ly", "wh", "store"] as const;
+export const sortColumns = ["", "14d", "ly", "wh", "store", "margin", "rate"] as const;
 
 export interface AnalysisDates {
   readonly period: Period;
@@ -126,6 +126,7 @@ export interface AnalysisItem extends ProductBase, Trend {
   readonly needReorder: boolean;
   readonly unitMargin: number | null;
   readonly totalMargin: number | null;
+  readonly marginRate: number | null;
   readonly tiedCapital: number | null;
   readonly brokenHallCount: number;
   readonly needCrossHallCount: number;

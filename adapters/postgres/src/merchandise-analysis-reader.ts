@@ -104,6 +104,7 @@ export function analysisSkuSql(fastZeroScopeCtes: (filter: string) => string, is
            (SUM(quantity) FILTER (WHERE outlet))::text AS outlet_sold,
            (SUM(quantity) FILTER (WHERE NOT outlet AND retail))::text AS retail_sold,
            (SUM(net_line_amt * 100) FILTER (WHERE NOT outlet AND retail))::text AS retail_cents,
+           (CASE WHEN $5 THEN SUM(net_line_amt * 100) FILTER (WHERE NOT outlet) END)::text AS revenue_cents,
            (CASE WHEN $5 THEN SUM((net_line_amt - COALESCE(snapshot_cost,0)) * 100) FILTER (WHERE NOT outlet) END)::text AS before_fallback,
            BOOL_OR(needs_fallback) FILTER (WHERE NOT outlet) AS needs_fallback,
            (CASE WHEN $5 THEN SUM(fallback_qty) FILTER (WHERE NOT outlet) END)::text AS fallback_qty
@@ -207,6 +208,7 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
       h.outletSold += saleInteger(sale.outlet_sold);
       h.retailSold += saleInteger(sale.retail_sold);
       h.retailCents += saleInteger(sale.retail_cents);
+      if (query.canViewProfit) h.revenueCents += saleInteger(sale.revenue_cents);
       const fallback = saleInteger(sale.fallback_qty);
       if (!query.canViewProfit || (sale.needs_fallback && p.fallbackCostCents == null)) h.marginCents = null;
       else if (h.marginCents !== null) h.marginCents += saleInteger(sale.before_fallback) - fallback * (p.fallbackCostCents ?? 0n);

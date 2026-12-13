@@ -181,15 +181,19 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       const pageSize = Number(choice(q, "pageSize", ["20", "50", "100"] as const, "50")) as 20 | 50 | 100;
       const seasonIds = (Array.isArray(q.seasonIds) ? q.seasonIds : [q.seasonIds])
         .flatMap(v => singleQueryStr(v, "seasonIds").split(",")).map(v => v.trim()).filter(Boolean);
+      const sortCol = choice(q, "sortCol", sortColumns, "");
+      if (!canViewProfit && (sortCol === "margin" || sortCol === "rate")) {
+        throw new DispatchReferenceError("FORBIDDEN", "无权按毛利排序", 403);
+      }
       const result = await store.queryAnalysisList({
         ...analysisQuery(q, canViewProfit), role, page, pageSize, seasonIds,
-        keyword: singleQueryStr(q.keyword, "keyword"), sortCol: choice(q, "sortCol", sortColumns, ""),
+        keyword: singleQueryStr(q.keyword, "keyword"), sortCol,
         catGroup: choice(q, "catGroup", categoryGroups.map(g => g.key), "all"),
       });
       if (canViewProfit) return result;
       return { ...result, canViewProfit, roleCounts: { ...result.roleCounts, profit: null },
         summary: { ...result.summary, totalMargin: null },
-        items: result.items.map(item => ({ ...item, totalMargin: null, unitMargin: null })) };
+        items: result.items.map(item => ({ ...item, totalMargin: null, unitMargin: null, marginRate: null })) };
     });
 
     app.get("/dispatch-reference/analysis/product/:productId", async (req, reply) => {
@@ -199,7 +203,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       const productId = uuid((req.params as { productId: string }).productId, "productId");
       const data = await store.getAnalysisProduct(productId, analysisQuery(req.query as Record<string, unknown>, canViewProfit));
       if (!data) throw new DispatchReferenceError("NOT_FOUND", "商品不存在", 404);
-      return canViewProfit ? data : { ...data, canViewProfit, totalMargin: null, unitMargin: null };
+      return canViewProfit ? data : { ...data, canViewProfit, totalMargin: null, unitMargin: null, marginRate: null };
     });
 
     app.get("/dispatch-reference/list", async (req, reply) => {
