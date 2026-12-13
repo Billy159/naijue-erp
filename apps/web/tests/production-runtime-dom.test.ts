@@ -588,7 +588,7 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
         contents: `
           export { createElement, act } from 'react';
           export { createRoot } from 'react-dom/client';
-          export { TransferReadBody, ProductArchiveSidePanel, sumRawQuantities } from './apps/web/src/app/runtime/documents/transfers-v2-drawer.tsx';
+          export { TransferReadBody, ProductArchiveSidePanel, sumRawQuantities, resolveSectionSizes } from './apps/web/src/app/runtime/documents/transfers-v2-drawer.tsx';
           export { detail as transferDetailFixture } from './apps/web/src/transfers/commands/fixtures.test-support.ts';
         `,
         resolveDir: REPO_ROOT,
@@ -612,6 +612,26 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
     assert.equal(mod.sumRawQuantities(['3', 'abc']), null);
     assert.equal(mod.sumRawQuantities(['9223372036854775807', '1']), '9223372036854775808');
     assert.equal(mod.sumRawQuantities(['9223372036854775808']), null);
+    assert.deepEqual(
+      mod.resolveSectionSizes(
+        undefined,
+        [{ key: 'row-1', lines: [{ sizeId: 'sz-l', sizeName: '175/L' }, { sizeId: 'sz-xl', sizeName: '180/XL' }] }],
+        {},
+        [],
+      ),
+      [{ id: 'sz-l', name: '175/L' }, { id: 'sz-xl', name: '180/XL' }],
+      'missing size group dictionary must preserve committed row sizes so quantities and subtotals stay visible',
+    );
+    assert.deepEqual(
+      mod.resolveSectionSizes(
+        { id: 'sg-1', name: '上装', sizes: [{ id: 'sz-m', name: '170/M' }] },
+        [{ key: 'row-1', lines: [{ sizeId: 'sz-m', sizeName: '170/M' }, { sizeId: 'sz-legacy', sizeName: '特码' }] }],
+        {},
+        [],
+      ),
+      [{ id: 'sz-m', name: '170/M' }, { id: 'sz-legacy', name: '特码' }],
+      'committed sizes outside current dictionary must be appended without losing quantities',
+    );
     actFn = mod.act;
     const host = dom.window.document.getElementById('root')!;
     root = mod.createRoot(host);

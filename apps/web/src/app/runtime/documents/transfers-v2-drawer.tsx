@@ -91,6 +91,33 @@ export function sumRawQuantities(raws: readonly string[]): string | null {
   }
 }
 
+export function resolveSectionSizes(
+  group: DictionarySizeGroup | undefined,
+  rows: readonly { readonly key: string; readonly lines: readonly { readonly sizeId: string; readonly sizeName: string | null }[] }[],
+  matrixQuantities: Readonly<Record<string, { readonly rowKey: string; readonly sizeId: string; readonly sizeName: string }>>,
+  pendingRows: readonly { readonly sizeQuantities: Readonly<Record<string, string>> }[],
+): { id: string; name: string }[] {
+  const sizes: { id: string; name: string }[] = [];
+  const seen = new Set<string>();
+  const add = (id: string, name: string | null | undefined) => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    sizes.push({ id, name: name?.trim() || '未记录尺码' });
+  };
+  for (const sz of group?.sizes ?? []) add(sz.id, sz.name);
+  const rowKeys = new Set(rows.map(r => r.key));
+  for (const row of rows) {
+    for (const line of row.lines) add(line.sizeId, line.sizeName);
+  }
+  for (const cell of Object.values(matrixQuantities)) {
+    if (rowKeys.has(cell.rowKey)) add(cell.sizeId, cell.sizeName);
+  }
+  for (const prow of pendingRows) {
+    for (const sizeId of Object.keys(prow.sizeQuantities)) add(sizeId, sizeId);
+  }
+  return sizes;
+}
+
 export function ProductArchiveSidePanel(p: {
   target: ViewedProductTarget;
   productReader: ProductReadOnlyReader;
@@ -234,7 +261,7 @@ function TransferV2ProposalBody(p: {
   onToggleViewProduct: (target: ViewedProductTarget) => void;
   scanOpen: boolean;
   onToggleScan: () => void;
-  onFooterChange?: (info: { styles: number; totalQty: string | null }) => void;
+  onFooterChange?: (info: { styles: number; totalQty: string | null; sizeGroupBlocked: boolean }) => void;
 }) {
   const s = p.proposal;
   const state = useSyncExternalStore(s.subscribe, s.getSnapshot, s.getSnapshot);
@@ -481,9 +508,11 @@ function TransferV2ProposalBody(p: {
     ...pendingRows.map(r => r.product.id),
   ]).size;
 
+  const sizeGroupUnavailable = groupError || groupedSections.some(sec => !sec.group);
+
   useEffect(() => {
-    p.onFooterChange?.({ styles: styleCount, totalQty });
-  }, [styleCount, totalQty]);
+    p.onFooterChange?.({ styles: styleCount, totalQty, sizeGroupBlocked: sizeGroupUnavailable });
+  }, [styleCount, totalQty, sizeGroupUnavailable]);
 
   const toLabelLine = (line: (typeof draft.lines)[number]): DocumentLabelLineInput | null => {
     if (!line.sku) return null;
@@ -513,8 +542,13 @@ function TransferV2ProposalBody(p: {
   const pendingRowByKey = new Map(pendingRows.map(r => [r.id, r]));
 
   const matrixSections: UiSizeMatrixSection[] = groupedSections.map(sec => {
-    const sizeList = sec.group?.sizes ?? [];
-    const matrixSizes = sizeList.length ? sizeList.map(sz => ({ id: sz.id, name: sz.name })) : DEFAULT_EMPTY_SIZES;
+    const sizeList = resolveSectionSizes(
+      sec.group,
+      sec.rows.map(r => ({ key: r.key, lines: r.lines.map(transferProposalLineIdentity) })),
+      state.matrixQuantities,
+      sec.pendingRows,
+    );
+    const matrixSizes = sizeList.length ? sizeList : DEFAULT_EMPTY_SIZES;
 
     const committedRows: UiSizeMatrixRow[] = sec.rows.map(row => {
       const qtyRecord: Record<string, string> = {};
@@ -643,7 +677,7 @@ function TransferV2ProposalBody(p: {
           label="尺码组"
           actions={<UiButton onClick={() => setGroupRetry(n => n + 1)}>重试</UiButton>}
         >
-          商品尺码组尚未读取完成，请重试。
+          商品尺码组尚未读取完成，当前明细为只读展示，请重试加载后再编辑或审核。
         </UiAlertBar>
       ) : null}
 
@@ -747,8 +781,8 @@ function TransferV2ProposalBody(p: {
       </div>
 
       <UiSizeMatrix
-        editable={!p.busy}
-        disabled={p.busy}
+        editable={!p.busy && !sizeGroupUnavailable}
+        disabled={p.busy || sizeGroupUnavailable}
         sections={matrixSections}
         {...(p.viewProduct?.rowKey ? { activeRowKey: p.viewProduct.rowKey } : {})}
         rowErrors={p.rowErrors}
@@ -979,7 +1013,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
   const [viewProduct, setViewProduct] = useState<ViewedProductTarget | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [rowErrors, setRowErrors] = useState<Record<string, UiSizeMatrixRowError>>({});
-  const [footerInfo, setFooterInfo] = useState<{ styles: number; totalQty: string | null }>({ styles: 0, totalQty: '0' });
+  const [footerInfo, setFooterInfo] = useState<{ styles: number; totalQty: string | null; sizeGroupBlocked: boolean }>({ styles: 0, totalQty: '0', sizeGroupBlocked: false });
 
   const autoEditVersion = useRef<number | null>(null);
   const autoChecked = useRef<string | null>(null);
@@ -1268,7 +1302,10 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     return true;
   };
 
+  const sizeGroupBlocked = Boolean(activeProposal && footerInfo.sizeGroupBlocked);
+
   const handleSaveCreate = async (andApprove: boolean) => {
+    if (sizeGroupBlocked) { setNotice('商品尺码组尚未读取完成，请重试加载后再操作。'); return; }
     if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成或关闭扫码后再保存。'); return; }
     if (!validateActiveProposal()) return;
     stopScan(); setNotice(''); approveAfterSavePending.current = andApprove;
@@ -1293,6 +1330,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
   };
 
   const handleSaveExisting = async () => {
+    if (sizeGroupBlocked) { setNotice('商品尺码组尚未读取完成，请重试加载后再保存。'); return; }
     if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成后再保存。'); return; }
     if (!validateActiveProposal()) return;
     stopScan(); setNotice(''); approveAfterSavePending.current = false; pendingApproveVersion.current = null;
@@ -1304,6 +1342,10 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     const action = confirm;
     setConfirm(null);
     if (!action || !data) return;
+    if (action === 'APPROVE' && sizeGroupBlocked) {
+      setNotice('商品尺码组尚未读取完成，请重试加载后再审核。');
+      return;
+    }
     setNotice(''); approveAfterSavePending.current = false; pendingApproveVersion.current = null;
     setPreparing(true);
     try {
@@ -1419,10 +1461,10 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
 
   const drawerExtra = isCreate ? (
     <>
-      <UiButton disabled={busy || scanPendingCount > 0} onClick={() => void handleSaveCreate(false)}>
+      <UiButton disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(false)}>
         {busy && !approving ? '保存中…' : '保存'}
       </UiButton>
-      <UiButton type="primary" disabled={busy || scanPendingCount > 0} onClick={() => void handleSaveCreate(true)}>
+      <UiButton type="primary" disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(true)}>
         {approving ? '保存并审核中…' : '保存并审核'}
       </UiButton>
     </>
@@ -1485,10 +1527,10 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
       )}
       {editing ? (
         <>
-          <UiButton disabled={busy || scanPendingCount > 0} onClick={() => void handleSaveExisting()}>
+          <UiButton disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveExisting()}>
             {busy && !preparing ? '保存中…' : '保存'}
           </UiButton>
-          <UiButton type="primary" disabled={busy || scanPendingCount > 0} onClick={() => setConfirm('APPROVE')}>
+          <UiButton type="primary" disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => setConfirm('APPROVE')}>
             {preparing ? '处理中…' : '审核'}
           </UiButton>
         </>
