@@ -8,9 +8,10 @@ CREATE INDEX IF NOT EXISTS idx_sku_zero_admission_product ON naijue_erp.sku_zero
 CREATE TABLE IF NOT EXISTS naijue_erp.product_hall_arrival_summary (product_id uuid NOT NULL REFERENCES naijue_erp.product(id) ON DELETE CASCADE, hall_id uuid NOT NULL REFERENCES naijue_erp.hall(id) ON DELETE CASCADE, first_date date, last_date date, ever_sold boolean NOT NULL DEFAULT false, PRIMARY KEY (product_id, hall_id));
 CREATE TABLE IF NOT EXISTS naijue_erp.hall_sku_daily_sales_summary (
   business_date date NOT NULL, hall_id uuid NOT NULL REFERENCES naijue_erp.hall(id) ON DELETE CASCADE, sku_id uuid NOT NULL REFERENCES naijue_erp.sku(id) ON DELETE CASCADE, product_id uuid NOT NULL REFERENCES naijue_erp.product(id) ON DELETE CASCADE,
-  sold numeric, regular_non_gift_sold numeric, outlet_sold numeric NOT NULL DEFAULT 0, retail_sold numeric NOT NULL DEFAULT 0, retail_cents numeric NOT NULL DEFAULT 0,
+  sold numeric, regular_non_gift_sold numeric, outlet_sold numeric NOT NULL DEFAULT 0, retail_sold numeric NOT NULL DEFAULT 0, retail_cents numeric NOT NULL DEFAULT 0, revenue_cents numeric NOT NULL DEFAULT 0,
   before_fallback_cents numeric, fallback_qty numeric NOT NULL DEFAULT 0, needs_fallback boolean NOT NULL DEFAULT false, PRIMARY KEY (business_date, hall_id, sku_id)
 );
+ALTER TABLE naijue_erp.hall_sku_daily_sales_summary ADD COLUMN IF NOT EXISTS revenue_cents numeric NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_hall_sku_daily_sales_prod_date ON naijue_erp.hall_sku_daily_sales_summary (product_id, business_date, hall_id);
 CREATE TABLE IF NOT EXISTS naijue_erp.finance_party_daily_summary (party_kind text NOT NULL CHECK (party_kind IN ('CUSTOMER', 'SUPPLIER')), party_id uuid NOT NULL, business_date date NOT NULL, is_opening boolean NOT NULL, net_delta numeric NOT NULL DEFAULT 0, tx_count integer NOT NULL DEFAULT 0, PRIMARY KEY (party_kind, party_id, business_date, is_opening));
 CREATE TABLE IF NOT EXISTS naijue_erp.finance_fund_daily_summary (account_id uuid NOT NULL REFERENCES naijue_erp.payment_account(id) ON DELETE CASCADE, business_date date NOT NULL, is_opening boolean NOT NULL, inflow numeric NOT NULL DEFAULT 0, outflow numeric NOT NULL DEFAULT 0, net_delta numeric NOT NULL DEFAULT 0, tx_count integer NOT NULL DEFAULT 0, PRIMARY KEY (account_id, business_date, is_opening));
@@ -161,7 +162,7 @@ BEGIN
     IF p_touch THEN SELECT ARRAY_AGG(DISTINCT product_id) INTO v_pids FROM naijue_erp.hall_sku_daily_sales_summary WHERE business_date = p_date AND hall_id = p_hall_id; END IF;
   END IF;
   DELETE FROM naijue_erp.hall_sku_daily_sales_summary WHERE v_all OR (business_date = p_date AND hall_id = p_hall_id);
-  INSERT INTO naijue_erp.hall_sku_daily_sales_summary (business_date, hall_id, sku_id, product_id, sold, regular_non_gift_sold, outlet_sold, retail_sold, retail_cents, before_fallback_cents, fallback_qty, needs_fallback)
+  INSERT INTO naijue_erp.hall_sku_daily_sales_summary (business_date, hall_id, sku_id, product_id, sold, regular_non_gift_sold, outlet_sold, retail_sold, retail_cents, revenue_cents, before_fallback_cents, fallback_qty, needs_fallback)
   WITH sales_order_totals AS (
     SELECT sh.id AS sales_id, sh.hall_id, sh.business_date,
       GREATEST(0, COALESCE(sh.order_discount, 0) - SUM(COALESCE(sl.allocated_discount, 0))) AS unalloc_discount,
@@ -210,10 +211,11 @@ BEGIN
     SUM(quantity) FILTER (WHERE NOT outlet), SUM(quantity) FILTER (WHERE NOT outlet AND has_non_gift),
     COALESCE(SUM(quantity) FILTER (WHERE outlet), 0), COALESCE(SUM(quantity) FILTER (WHERE NOT outlet AND retail), 0),
     COALESCE(SUM(net_line_amt * 100) FILTER (WHERE NOT outlet AND retail), 0),
+    COALESCE(SUM(net_line_amt * 100) FILTER (WHERE NOT outlet), 0),
     SUM((net_line_amt - COALESCE(snapshot_cost, 0)) * 100) FILTER (WHERE NOT outlet),
     COALESCE(SUM(fallback_qty) FILTER (WHERE NOT outlet), 0), COALESCE(BOOL_OR(needs_fallback) FILTER (WHERE NOT outlet), false)
   FROM classified GROUP BY business_date, hall_id, sku_id, product_id
-  ON CONFLICT (business_date, hall_id, sku_id) DO UPDATE SET product_id = EXCLUDED.product_id, sold = EXCLUDED.sold, regular_non_gift_sold = EXCLUDED.regular_non_gift_sold, outlet_sold = EXCLUDED.outlet_sold, retail_sold = EXCLUDED.retail_sold, retail_cents = EXCLUDED.retail_cents, before_fallback_cents = EXCLUDED.before_fallback_cents, fallback_qty = EXCLUDED.fallback_qty, needs_fallback = EXCLUDED.needs_fallback;
+  ON CONFLICT (business_date, hall_id, sku_id) DO UPDATE SET product_id = EXCLUDED.product_id, sold = EXCLUDED.sold, regular_non_gift_sold = EXCLUDED.regular_non_gift_sold, outlet_sold = EXCLUDED.outlet_sold, retail_sold = EXCLUDED.retail_sold, retail_cents = EXCLUDED.retail_cents, revenue_cents = EXCLUDED.revenue_cents, before_fallback_cents = EXCLUDED.before_fallback_cents, fallback_qty = EXCLUDED.fallback_qty, needs_fallback = EXCLUDED.needs_fallback;
   IF NOT v_all AND p_touch THEN
     FOR v_pid IN SELECT DISTINCT u FROM (SELECT unnest(COALESCE(v_pids, ARRAY[]::uuid[])) AS u UNION SELECT product_id FROM naijue_erp.hall_sku_daily_sales_summary WHERE business_date = p_date AND hall_id = p_hall_id) s WHERE u IS NOT NULL ORDER BY 1 LOOP
       PERFORM naijue_erp.touch_merchandise_state(v_pid::text);
