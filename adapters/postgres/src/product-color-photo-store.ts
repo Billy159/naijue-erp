@@ -55,13 +55,16 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
             COUNT(*) FILTER (WHERE slot = 'DETAIL')::int AS detail_count, COUNT(*)::int AS total_count
           FROM naijue_erp.product_color_photo GROUP BY product_id, color_id
         ), retouched_stats AS (
+          -- Completed mobile-photo products publish their studio retouched set directly into product_image (MAIN / WHITE_BACKGROUND / HANG_TAG / DETAIL).
           SELECT i.product_id, COUNT(*)::int AS retouched_count
           FROM naijue_erp.product_image i
           WHERE i.file_ref LIKE 'staged-product-media:%'
-            AND i.image_role IN ('MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL', 'COLOR')
+            AND i.image_role IN ('MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL')
             AND EXISTS (
               SELECT 1 FROM naijue_erp.product_color_photo pcp
+              JOIN naijue_erp.color c ON c.id = pcp.color_id AND c.deleted_at IS NULL AND c.enabled = true
               WHERE pcp.product_id = i.product_id
+                AND EXISTS (SELECT 1 FROM naijue_erp.sku s WHERE s.product_id = pcp.product_id AND s.color_id = pcp.color_id AND s.enabled = true)
               GROUP BY pcp.color_id
               HAVING BOOL_OR(pcp.slot = 'FRONT') AND BOOL_OR(pcp.slot = 'BACK') AND BOOL_OR(pcp.slot = 'HANG_TAG') AND COUNT(*) FILTER (WHERE pcp.slot = 'DETAIL') >= 3
             )
@@ -110,7 +113,7 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
       const hasCompletedColor = groups.some(g => g.isComplete);
       const retouchedRes = hasCompletedColor
         ? await client.query(
-          "SELECT id, product_id, image_role, color_id, file_ref, mime, byte_size, display_order, created_at FROM naijue_erp.product_image WHERE product_id = $1 AND file_ref LIKE 'staged-product-media:%' AND image_role IN ('MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL', 'COLOR') ORDER BY display_order ASC, created_at ASC",
+          "SELECT id, product_id, image_role, color_id, file_ref, mime, byte_size, display_order, created_at FROM naijue_erp.product_image WHERE product_id = $1 AND file_ref LIKE 'staged-product-media:%' AND image_role IN ('MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL') ORDER BY display_order ASC, created_at ASC",
           [productId],
         )
         : { rows: [] };
@@ -171,10 +174,12 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
          JOIN naijue_erp.product p ON p.id = i.product_id AND p.deleted_at IS NULL AND p.enabled = true
          WHERE i.id = $1
            AND i.file_ref LIKE 'staged-product-media:%'
-           AND i.image_role IN ('MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL', 'COLOR')
+           AND i.image_role IN ('MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL')
            AND EXISTS (
              SELECT 1 FROM naijue_erp.product_color_photo pcp
+             JOIN naijue_erp.color c ON c.id = pcp.color_id AND c.deleted_at IS NULL AND c.enabled = true
              WHERE pcp.product_id = i.product_id
+               AND EXISTS (SELECT 1 FROM naijue_erp.sku s WHERE s.product_id = pcp.product_id AND s.color_id = pcp.color_id AND s.enabled = true)
              GROUP BY pcp.color_id
              HAVING BOOL_OR(pcp.slot = 'FRONT') AND BOOL_OR(pcp.slot = 'BACK') AND BOOL_OR(pcp.slot = 'HANG_TAG') AND COUNT(*) FILTER (WHERE pcp.slot = 'DETAIL') >= 3
            )`,
