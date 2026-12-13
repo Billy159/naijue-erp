@@ -5,7 +5,7 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
 import type { TransferWarehouse, TransferWarehouseReader } from '../../../transfers/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
-import type { ProductChoice, ProductPhotoGroup, ProductPhotoRole, WarehouseOptions } from '../ui-assets/index.ts';
+import type { ProductChoice, ProductPhotoGroup, ProductPhotoRole, WarehouseOptions } from '../../ui/index.ts';
 
 const RETOUCHED_ROLES: readonly { role: ProductPhotoRole; label: string }[] = [
   { role: 'MAIN', label: '主图' },

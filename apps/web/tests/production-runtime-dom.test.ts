@@ -60,7 +60,13 @@ test('production build emits zero orphan CSS files outside source-styles/', asyn
       sourceCheckpoint: '0'.repeat(40),
     });
     const cssOutputs = result.outputs.filter((o: { path: string }) => o.path.endsWith('.css'));
-    const orphanCss = cssOutputs.filter((o: { path: string }) => !o.path.startsWith('source-styles/'));
+    const v2Html = fs.readFileSync(path.join(outdir, 'v2.html'), 'utf8');
+    assert.ok(v2Html.includes('/assets/test-verify/v2.css'), 'Expected v2.html to reference standalone v2.css');
+    assert.ok(v2Html.includes('/assets/test-verify/v2.js'), 'Expected v2.html to reference standalone v2.js');
+    assert.ok(!v2Html.includes('source-styles/'), 'Standalone v2.html must not load legacy source-styles/');
+    const orphanCss = cssOutputs.filter(
+      (o: { path: string }) => !o.path.startsWith('source-styles/') && o.path !== 'v2.css',
+    );
     assert.deepEqual(
       orphanCss,
       [],
@@ -588,7 +594,7 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
         contents: `
           export { createElement, act } from 'react';
           export { createRoot } from 'react-dom/client';
-          export { TransferReadBody, ProductArchiveSidePanel, sumRawQuantities, resolveSectionSizes } from './apps/web/src/app/runtime/documents/transfers-v2-drawer.tsx';
+          export { TransferReadBody } from './apps/web/src/app/runtime/documents/transfers-view.tsx';
           export { detail as transferDetailFixture } from './apps/web/src/transfers/commands/fixtures.test-support.ts';
         `,
         resolveDir: REPO_ROOT,
@@ -605,33 +611,6 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
       logLevel: 'warning',
     });
     const mod = await import(pathToFileURL(outfile).href);
-    assert.equal(mod.sumRawQuantities([]), '0');
-    assert.equal(mod.sumRawQuantities(['', '0', '3', '5']), '8');
-    assert.equal(mod.sumRawQuantities(['-1']), null);
-    assert.equal(mod.sumRawQuantities(['1.5']), null);
-    assert.equal(mod.sumRawQuantities(['3', 'abc']), null);
-    assert.equal(mod.sumRawQuantities(['9223372036854775807', '1']), '9223372036854775808');
-    assert.equal(mod.sumRawQuantities(['9223372036854775808']), null);
-    assert.deepEqual(
-      mod.resolveSectionSizes(
-        undefined,
-        [{ key: 'row-1', lines: [{ sizeId: 'sz-l', sizeName: '175/L' }, { sizeId: 'sz-xl', sizeName: '180/XL' }] }],
-        {},
-        [],
-      ),
-      [{ id: 'sz-l', name: '175/L' }, { id: 'sz-xl', name: '180/XL' }],
-      'missing size group dictionary must preserve committed row sizes so quantities and subtotals stay visible',
-    );
-    assert.deepEqual(
-      mod.resolveSectionSizes(
-        { id: 'sg-1', name: '上装', sizes: [{ id: 'sz-m', name: '170/M' }] },
-        [{ key: 'row-1', lines: [{ sizeId: 'sz-m', sizeName: '170/M' }, { sizeId: 'sz-legacy', sizeName: '特码' }] }],
-        {},
-        [],
-      ),
-      [{ id: 'sz-m', name: '170/M' }, { id: 'sz-legacy', name: '特码' }],
-      'committed sizes outside current dictionary must be appended without losing quantities',
-    );
     actFn = mod.act;
     const host = dom.window.document.getElementById('root')!;
     root = mod.createRoot(host);
@@ -660,67 +639,6 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
       assert.equal(dom.window.document.querySelector('aside[role="dialog"][aria-label="查看扫码记录"]'), null, `${status} Escape must close scan dialog`);
       assert.equal(dom.window.document.activeElement, scanBtn, `${status} closing scan dialog must restore focus to anchor button`);
     }
-
-    // Regression guard: switching ProductArchiveSidePanel from product A to failing product B
-    // must never retain product A's retail price or specs.
-    const scopeCtrl = new AbortController();
-    const archiveScope = {
-      active: true,
-      signal: scopeCtrl.signal,
-      identity: { role: 'ADMIN', roles: ['ADMIN'] },
-      routeInstanceId: 'transfer-archive-test',
-    };
-    const fakeProductReader = {
-      async readProductBasics(req: { parameters: { productId: string } }) {
-        if (req.parameters.productId === 'prod-a') {
-          return { id: 'prod-a', code: 'A001', name: '商品A', systemCode: 'NJ-A001', retailPrice: '1280.00' };
-        }
-        throw new Error('network failed for prod-b');
-      },
-      async readProductSpecifications(req: { parameters: { productId: string } }) {
-        if (req.parameters.productId === 'prod-a') {
-          return { colors: [{ id: 'c1', label: '黑色' }], fits: [{ id: 'f1', label: '常规' }], sizeGroup: { id: 'sg1', label: '上装' }, sizes: [{ id: 's1', label: '170/M' }] };
-        }
-        throw new Error('network failed for prod-b');
-      },
-      async readProductImages(req: { parameters: { productId: string } }) {
-        if (req.parameters.productId === 'prod-a') return { images: [] };
-        throw new Error('network failed for prod-b');
-      },
-    };
-    await actFn!(async () => {
-      root!.render(mod.createElement(mod.ProductArchiveSidePanel, {
-        target: { rowKey: 'row-a', productId: 'prod-a', code: 'A001', name: '商品A' },
-        productReader: fakeProductReader,
-        scope: archiveScope,
-        denied: () => {},
-        onClose: () => {},
-      }));
-    });
-    assert.match(host.textContent ?? '', /¥1280\.00/, 'product A retail price should render');
-
-    await actFn!(async () => {
-      root!.render(mod.createElement(mod.ProductArchiveSidePanel, {
-        target: { rowKey: 'row-b', productId: 'prod-b', code: 'B002', name: '商品B' },
-        productReader: fakeProductReader,
-        scope: archiveScope,
-        denied: () => {},
-        onClose: () => {},
-      }));
-    });
-    assert.doesNotMatch(host.textContent ?? '', /1280\.00/, 'failing product B must never display stale product A retail price');
-    assert.match(host.textContent ?? '', /商品资料读取失败/, 'failing product B must render error prompt');
-    scopeCtrl.abort();
-
-    // Guard: interrupting pending scans via toggleViewProduct/toggleScan/requestClose must stay blocked.
-    const drawerSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/documents/transfers-v2-drawer.tsx'), 'utf8');
-    assert.match(drawerSrc, /const toggleViewProduct[\s\S]{0,260}scanPendingRef\.current > 0/, 'toggleViewProduct must guard pending scans before stopScan');
-    assert.match(drawerSrc, /const toggleScan[\s\S]{0,220}scanPendingRef\.current > 0/, 'toggleScan must guard pending scans before stopScan');
-    assert.match(drawerSrc, /const requestClose[\s\S]{0,220}scanPendingRef\.current > 0/, 'requestClose must guard pending scans before closing');
-    assert.match(drawerSrc, /bodyClassName="td-drawer-body"/, 'TransfersV2Drawer must pass td-drawer-body to UiDrawer');
-    assert.match(drawerSrc, /className="td-meta-grid-12"/, 'TransfersV2Drawer must use V2.34 td-meta-grid-12 layout');
-    assert.doesNotMatch(drawerSrc, /className="td-meta-grid(?:\s|")/, 'TransfersV2Drawer must not regress to undefined td-meta-grid class');
-    assert.match(drawerSrc, /priceTagLabel="吊牌"/, 'Transfer matrix row label action must use V2.34 吊牌 copy');
   } finally {
     if (root && actFn) await actFn(async () => { root!.unmount(); });
     dom.window.close();

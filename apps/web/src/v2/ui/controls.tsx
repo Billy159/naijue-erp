@@ -39,6 +39,7 @@ export interface UiModalProps {
   footer?: ReactNode;
   className?: string;
   wrapClassName?: string;
+  width?: number | string;
   style?: React.CSSProperties;
   onCancel?: () => void;
   onOk?: () => void | Promise<void>;
@@ -53,8 +54,16 @@ export interface UiModalProps {
   getPopupContainer?: () => Element;
 }
 
-export function UiModal({ className = '', wrapClassName = '', ...props }: UiModalProps) {
-  return <Modal {...props} className={`nj-modal ${className}`} wrapClassName={`nj-modal-wrap ${wrapClassName}`} />;
+export function UiModal({ className = '', wrapClassName = '', width, style, ...props }: UiModalProps) {
+  const mergedStyle = width !== undefined ? { width, ...style } : style;
+  return (
+    <Modal
+      {...props}
+      {...(mergedStyle ? { style: mergedStyle } : {})}
+      className={`nj-modal ${className}`}
+      wrapClassName={`nj-modal-wrap ${wrapClassName}`}
+    />
+  );
 }
 
 export interface UiDescriptionsProps {

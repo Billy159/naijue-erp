@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { CurrentFormProduct, CurrentTransferWarehouse } from '../../../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
 import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
 import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
 import { entityId, quantity } from '../../../../../../packages/domain/src/values.ts';
 import type { DocumentResponsibleStaffCapability } from '../../../application/contracts.ts';
+import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { copyProductCode } from '../../../components/copy-product-code.ts';
-import { transferDocumentOutput } from '../../../components/document-output-contracts.ts';
 import { documentSpecOptions } from '../../../current-form/document-fit-default.ts';
 import {
   transferProposalLineIdentity,
@@ -21,16 +21,9 @@ import { createProductFullPageHttpReader } from '../../../products/product-page-
 import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
 import type { TransferDetailDto } from '../../../transfers/contracts.ts';
 import { transferMatrix } from '../../../transfers/matrix.ts';
-import { assertTransferDetailsUnchanged, createTransferYintaiWorkbook } from '../../../transfers/yintai-export.ts';
-import { HttpQueryError } from '../../../transport/http-query.ts';
-import { AsyncLeaf } from '../common/async-leaf.tsx';
-import { ConfirmDialog } from '../common/confirm-dialog.tsx';
-import { uncertainOperation, unsavedChanges } from '../common/dialog-copy.ts';
-import {
-  DocumentLabelHeaderActions,
-  DocumentRowLabelTrigger,
-  type DocumentLabelLineInput,
-} from '../labels/document-label-actions.tsx';
+import { assertTransferDetailsUnchanged, createTransferYintaiWorkbook, triggerXlsxDownload } from '../../../transfers/yintai-export.ts';
+import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
+import { uncertainOperation, unsavedChanges } from '../../../app/runtime/common/dialog-copy.ts';
 import {
   UiActionMenu,
   UiAlertBar,
@@ -39,6 +32,7 @@ import {
   UiDocumentStatus,
   UiDrawer,
   UiFilterInput,
+  UiModal,
   UiProductPhotos,
   UiProductPicker,
   UiSelect,
@@ -49,19 +43,14 @@ import {
   type UiSizeMatrixRowError,
   type UiSizeMatrixSection,
   type WarehouseOptions,
-} from '../ui-assets/index.ts';
-import { useUiAssetsStyle } from '../ui-assets/use-ui-assets-style.ts';
-import { FullCategoryTags } from './category-tags.tsx';
-import { submitDisplayedTransferAction } from './displayed-action.ts';
-import { SaleDialog } from './native-dialog.tsx';
-import { TransferScanReadOnly } from './transfer-scan-readonly.tsx';
-import type { Options } from './transfers-page-contracts.ts';
-import { transferCanLeave } from './transfers-session.ts';
-import { useProductArchive } from './transfers-v2-adapters.ts';
-
-const loadDocumentOutputActions = () => import('../../../components/document-output.tsx').then(m => ({ default: m.DocumentOutputActions }));
-const loadScanner = () => import('./transfer-scanner.tsx');
-const loadHistory = () => import('./transfers-history.tsx');
+} from '../../ui/index.ts';
+import { useProductArchive } from './adapters.ts';
+import { TransferDetailCategoryFooter } from './CategorySummaryCell.tsx';
+import { canLeaveV2Transfer, type V2TransferSession } from './session.ts';
+import { TransferHistoryModalV2 } from './TransferHistoryModalV2.tsx';
+import { TransferLabelModalHostV2, type LabelModalRequest, type V2LabelLineInput } from './TransferLabelModalV2.tsx';
+import { TransferScanEditablePaneV2, TransferScanReadOnlyPaneV2 } from './TransferScanPaneV2.tsx';
+import { TransferSlipPrintModalV2 } from './TransferSlipPrintModalV2.tsx';
 
 const DEFAULT_EMPTY_SIZES = ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL', '无尺码'].map(name => ({ id: name, name }));
 
@@ -72,6 +61,12 @@ const SCAN_BTN_ICON = (
     <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
     <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
     <path d="M7 12h10" />
+  </svg>
+);
+
+const CLOSE_ICON = (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+    <path d="M4 4l8 8M12 4l-8 8" />
   </svg>
 );
 
@@ -88,7 +83,7 @@ interface FieldErrors {
   responsible?: string;
 }
 
-export function sumRawQuantities(raws: readonly string[]): string | null {
+export function sumRawQuantitiesV2(raws: readonly string[]): string | null {
   try {
     return raws.reduce((total, raw) => {
       const t = raw.trim();
@@ -101,7 +96,7 @@ export function sumRawQuantities(raws: readonly string[]): string | null {
   }
 }
 
-export function resolveSectionSizes(
+export function resolveSectionSizesV2(
   group: DictionarySizeGroup | undefined,
   rows: readonly { readonly key: string; readonly lines: readonly { readonly sizeId: string; readonly sizeName: string | null }[] }[],
   matrixQuantities: Readonly<Record<string, { readonly rowKey: string; readonly sizeId: string; readonly sizeName: string }>>,
@@ -128,7 +123,7 @@ export function resolveSectionSizes(
   return sizes;
 }
 
-export function ProductArchiveSidePanel(p: {
+function ProductArchiveSidePanelV2(p: {
   target: ViewedProductTarget;
   productReader: ProductReadOnlyReader;
   scope: ReadScope;
@@ -188,9 +183,7 @@ export function ProductArchiveSidePanel(p: {
           </UiButton>
         </div>
         <UiButton type="text" className="nj-close-btn" onClick={p.onClose} aria-label="关闭商品资料">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
+          {CLOSE_ICON}
         </UiButton>
       </div>
       <div className="td-prod-side-body">
@@ -206,7 +199,7 @@ export function ProductArchiveSidePanel(p: {
             <div className="td-prod-title-bar">
               <div className="td-prod-title-left">
                 <h4>{name}</h4>
-                {!hasRetouched && !archive.loading ? <span className="td-prod-no-img">暂无精修图</span> : null}
+                {!hasRetouched ? <span className="td-prod-no-img">暂无精修图</span> : null}
               </div>
               {price ? <span className="td-prod-price">{price}</span> : null}
             </div>
@@ -255,9 +248,18 @@ export function ProductArchiveSidePanel(p: {
   );
 }
 
-function TransferV2ProposalBody(p: {
+function ownsTransferDraft(data: TransferDetailDto, principal: AuthenticationPrincipal): boolean {
+  const opRole = effectiveOperationalRole(principal) ?? principal.role;
+  if (opRole !== 'SALESPERSON') return true;
+  return data.document.header.createdByAccountId === principal.accountId;
+}
+
+function TransferProposalBodyV2(p: {
   proposal: TransferProposalSession;
-  options: Options;
+  session: V2TransferSession;
+  principal: AuthenticationPrincipal;
+  productReader: ProductReadOnlyReader;
+  denied: (error: HttpQueryError) => void;
   busy: boolean;
   docNumber?: string;
   retainedResponsible?: { id: string; name: string } | null;
@@ -271,13 +273,13 @@ function TransferV2ProposalBody(p: {
   onToggleViewProduct: (target: ViewedProductTarget) => void;
   scanOpen: boolean;
   onToggleScan: () => void;
-  onFooterChange?: (info: { styles: number; totalQty: string | null; sizeGroupBlocked: boolean }) => void;
+  onOpenRowLabel: (req: LabelModalRequest) => void;
+  onFooterChange: (info: { styles: number; totalQty: string | null; sizeGroupBlocked: boolean }) => void;
 }) {
   const s = p.proposal;
   const state = useSyncExternalStore(s.subscribe, s.getSnapshot, s.getSnapshot);
   const { draft, pendingRows } = state;
 
-  // Load FROM & TO allowed warehouses for current transfer form
   const [fromList, setFromList] = useState<readonly CurrentTransferWarehouse[]>([]);
   const [toList, setToList] = useState<readonly CurrentTransferWarehouse[]>([]);
   const [staffList, setStaffList] = useState<readonly { id: string; name: string }[]>([]);
@@ -285,78 +287,74 @@ function TransferV2ProposalBody(p: {
   const [groupError, setGroupError] = useState(false);
   const [groupRetry, setGroupRetry] = useState(0);
   const [deleting, setDeleting] = useState<{ key: string; label: string } | null>(null);
-
-  // Entry-row remote product search cache
   const [entryProductMap, setEntryProductMap] = useState<ReadonlyMap<string, CurrentFormProduct>>(() => new Map());
 
   useEffect(() => {
-    if (!p.options.scope.active) return;
+    const scope = p.session.scope;
+    if (!scope.active) return;
     const ctrl = new AbortController();
-    const signal = AbortSignal.any([p.options.scope.signal, ctrl.signal]);
-    const loadDir = async (direction: 'FROM' | 'TO') => {
-      const all: CurrentTransferWarehouse[] = [];
+    const signal = AbortSignal.any([scope.signal, ctrl.signal]);
+    const loadDirection = async (direction: 'FROM' | 'TO') => {
+      const collected: CurrentTransferWarehouse[] = [];
       for (let page = 1; page <= 20; page++) {
-        const res = await p.options.session.current.readTransferWarehouses({ direction, search: '', page, pageSize: 20 }, signal);
-        if (signal.aborted) return [];
-        all.push(...res.items);
-        if (BigInt(all.length) >= res.exactTotal || res.items.length === 0) break;
+        const res = await p.session.current.readTransferWarehouses({ direction, search: '', page, pageSize: 20 }, signal);
+        if (signal.aborted) return null;
+        for (const item of res.items) collected.push(item);
+        if (BigInt(page * 20) >= res.exactTotal || res.items.length < 20) break;
       }
-      return [...new Map(all.map(w => [w.id, w])).values()];
+      return collected;
     };
-    void Promise.all([loadDir('FROM'), loadDir('TO')]).then(([f, t]) => {
-      if (!signal.aborted) {
-        setFromList(f);
-        setToList(t);
-      }
-    }).catch(err => {
-      if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.options.denied(err);
+    void Promise.all([
+      loadDirection('FROM').catch(() => null),
+      loadDirection('TO').catch(() => null),
+    ]).then(([f, t]) => {
+      if (signal.aborted) return;
+      if (f) setFromList(f);
+      if (t) setToList(t);
     });
     return () => ctrl.abort();
-  }, [p.options.session.current, p.options.scope]);
+  }, [p.session.current, p.session.scope]);
 
   useEffect(() => {
-    if (!p.responsibleStaff || !p.options.scope.active) return;
-    const cap = p.responsibleStaff;
+    const scope = p.session.scope;
+    if (!scope.active || !p.responsibleStaff) return;
     const ctrl = new AbortController();
-    const signal = AbortSignal.any([p.options.scope.signal, ctrl.signal]);
+    const signal = AbortSignal.any([scope.signal, ctrl.signal]);
     void (async () => {
-      try {
-        const all: { id: string; name: string }[] = [];
-        for (let page = 1; page <= 20; page++) {
-          const res = await cap.readCandidates({
-            parameters: { search: '', page, pageSize: 20 },
-            signal,
-            identity: p.options.scope.identity,
-            routeInstanceId: p.options.scope.routeInstanceId,
-            entityId: null,
-          });
-          if (signal.aborted) return;
-          all.push(...res.items);
-          if (all.length >= res.total || res.items.length === 0) break;
-        }
-        if (!signal.aborted) setStaffList([...new Map(all.map(st => [st.id, st])).values()]);
-      } catch (err) {
-        if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.options.denied(err);
+      const collected: { id: string; name: string }[] = [];
+      for (let page = 1; page <= 20; page++) {
+        const res = await p.responsibleStaff!.readCandidates({
+          parameters: { search: '', page, pageSize: 20 },
+          signal,
+          identity: scope.identity,
+          routeInstanceId: scope.routeInstanceId,
+          entityId: null,
+        });
+        if (signal.aborted) return;
+        for (const st of res.items) collected.push({ id: st.id, name: st.name });
+        if (page * 20 >= res.total || res.items.length === 0) break;
       }
-    })();
+      if (!signal.aborted) setStaffList(collected);
+    })().catch(() => {});
     return () => ctrl.abort();
-  }, [p.responsibleStaff, p.options.scope]);
+  }, [p.responsibleStaff, p.session.scope]);
 
-  // Preload initial product candidates for instant entry row dropdown
   useEffect(() => {
-    if (!p.options.scope.active) return;
+    const scope = p.session.scope;
+    if (!scope.active) return;
     const ctrl = new AbortController();
-    const signal = AbortSignal.any([p.options.scope.signal, ctrl.signal]);
-    void p.options.session.current.readProducts({ context: { kind: 'TRANSFER' }, search: '', page: 1, pageSize: 20 }, signal).then(res => {
-      if (signal.aborted) return;
-      setEntryProductMap(prev => {
-        const next = new Map(prev);
-        for (const item of res.items) next.set(item.id, item);
-        return next;
-      });
-    }).catch(() => {});
+    const signal = AbortSignal.any([scope.signal, ctrl.signal]);
+    void p.session.current.readProducts({ context: { kind: 'TRANSFER' }, search: '', page: 1, pageSize: 20 }, signal)
+      .then(res => {
+        if (signal.aborted) return;
+        setEntryProductMap(prev => {
+          const next = new Map(prev);
+          for (const item of res.items) next.set(item.id, item);
+          return next;
+        });
+      }).catch(() => {});
     return () => ctrl.abort();
-  }, [p.options.session.current, p.options.scope]);
+  }, [p.session.current, p.session.scope]);
 
   const identities = draft.lines.map(transferProposalLineIdentity);
   const groupIdsWanted = JSON.stringify(
@@ -373,7 +371,7 @@ function TransferV2ProposalBody(p: {
       return;
     }
     const ctrl = new AbortController();
-    const signal = AbortSignal.any([p.options.scope.signal, ctrl.signal]);
+    const signal = AbortSignal.any([p.session.scope.signal, ctrl.signal]);
     setGroupError(false);
     void (async () => {
       try {
@@ -388,35 +386,37 @@ function TransferV2ProposalBody(p: {
         if (!signal.aborted) setGroups(found);
       } catch (err) {
         if (!signal.aborted) {
-          if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.options.denied(err);
+          if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
           else setGroupError(true);
         }
       }
     })();
     return () => ctrl.abort();
-  }, [s, p.options.scope, groupIdsWanted, groupRetry]);
+  }, [s, p.session.scope, groupIdsWanted, groupRetry, p.denied]);
 
   const fromOptions = useMemo<WarehouseOptions>(() => {
-    const merged: readonly { id: string; name: string; hallId?: string; hallName?: string }[] = draft.from && !fromList.some(w => w.id === draft.from!.id) ? [draft.from, ...fromList] : fromList;
-    const empWh = p.options.principal.hallId ? merged.find(w => w.hallId === p.options.principal.hallId) : undefined;
+    const merged: readonly { id: string; name: string; hallId?: string; hallName?: string }[] =
+      draft.from && !fromList.some(w => w.id === draft.from!.id) ? [draft.from, ...fromList] : fromList;
+    const empWh = p.principal.hallId ? merged.find(w => w.hallId === p.principal.hallId) : undefined;
     return {
       employeeWarehouseId: empWh?.id ?? '',
       warehouses: merged.map(w => ({ id: w.id, name: w.name, city: w.hallName || '', initials: `${w.name} ${w.hallName || ''}`.toLowerCase() })),
     };
-  }, [fromList, draft.from, p.options.principal.hallId]);
+  }, [fromList, draft.from, p.principal.hallId]);
 
   const toOptions = useMemo<WarehouseOptions>(() => {
-    const merged: readonly { id: string; name: string; hallId?: string; hallName?: string }[] = draft.to && !toList.some(w => w.id === draft.to!.id) ? [draft.to, ...toList] : toList;
-    const empWh = p.options.principal.hallId ? merged.find(w => w.hallId === p.options.principal.hallId) : undefined;
+    const merged: readonly { id: string; name: string; hallId?: string; hallName?: string }[] =
+      draft.to && !toList.some(w => w.id === draft.to!.id) ? [draft.to, ...toList] : toList;
+    const empWh = p.principal.hallId ? merged.find(w => w.hallId === p.principal.hallId) : undefined;
     return {
       employeeWarehouseId: empWh?.id ?? '',
       warehouses: merged.map(w => ({ id: w.id, name: w.name, city: w.hallName || '', initials: `${w.name} ${w.hallName || ''}`.toLowerCase() })),
     };
-  }, [toList, draft.to, p.options.principal.hallId]);
+  }, [toList, draft.to, p.principal.hallId]);
 
   const selectedResponsible = draft.responsible === undefined ? p.retainedResponsible ?? null : draft.responsible;
   const staffChoices = useMemo(() => {
-    const empId = p.options.session.currentEmployee.id;
+    const empId = p.session.currentEmployee.id;
     const merged = selectedResponsible && !staffList.some(st => st.id === selectedResponsible.id) ? [selectedResponsible, ...staffList] : staffList;
     const sorted = [...merged].sort((a, b) => (a.id === empId ? -1 : b.id === empId ? 1 : 0));
     return sorted.map(st => ({
@@ -424,7 +424,7 @@ function TransferV2ProposalBody(p: {
       label: st.name,
       ...(st.id === empId ? { badge: '本厅推荐' } : {}),
     }));
-  }, [staffList, selectedResponsible, p.options.session.currentEmployee.id]);
+  }, [staffList, selectedResponsible, p.session.currentEmployee.id]);
 
   const entryProductChoices = useMemo<ProductChoice[]>(() => {
     return [...entryProductMap.values()].map(prod => ({
@@ -437,8 +437,8 @@ function TransferV2ProposalBody(p: {
   }, [entryProductMap]);
 
   const searchEntryProducts = useCallback(async (term: string, abortSignal: AbortSignal): Promise<readonly string[]> => {
-    const signal = AbortSignal.any([p.options.scope.signal, abortSignal]);
-    const res = await p.options.session.current.readProducts({ context: { kind: 'TRANSFER' }, search: term, page: 1, pageSize: 20 }, signal);
+    const signal = AbortSignal.any([p.session.scope.signal, abortSignal]);
+    const res = await p.session.current.readProducts({ context: { kind: 'TRANSFER' }, search: term, page: 1, pageSize: 20 }, signal);
     if (signal.aborted) return [];
     setEntryProductMap(prev => {
       const next = new Map(prev);
@@ -446,49 +446,34 @@ function TransferV2ProposalBody(p: {
       return next;
     });
     return res.items.map(item => item.id);
-  }, [p.options.session.current, p.options.scope]);
+  }, [p.session.current, p.session.scope]);
 
   const readEntryProductDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
-    const signal = AbortSignal.any([p.options.scope.signal, abortSignal]);
-    const req = { parameters: { productId: id }, signal, identity: p.options.scope.identity, routeInstanceId: p.options.scope.routeInstanceId, entityId: id };
-    const [basics, specs] = await Promise.all([
-      p.options.productReader.readProductBasics(req),
-      p.options.productReader.readProductSpecifications(req).catch(() => null),
+    const signal = AbortSignal.any([p.session.scope.signal, abortSignal]);
+    const req = { parameters: { productId: id }, signal, identity: p.session.scope.identity, routeInstanceId: p.session.scope.routeInstanceId, entityId: id };
+    const [basics, specs, images] = await Promise.all([
+      p.productReader.readProductBasics(req),
+      p.productReader.readProductSpecifications(req),
+      p.productReader.readProductImages(req),
     ]);
-    const showSupplier = canViewProductSupplier(p.options.scope.identity);
+    const cached = entryProductMap.get(id);
+    const photos = (images?.images ?? []).filter(img => ['MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL'].includes(img.role ?? '')).map(img => img.thumbnailUrl);
     return {
       id,
-      styleCode: basics?.code ?? '',
-      name: basics?.name ?? '',
+      styleCode: basics?.code ?? cached?.code ?? id,
+      name: basics?.name ?? cached?.name ?? '',
       systemCode: basics?.systemCode ?? '',
       ...(basics?.categoryLabel ? { category: basics.categoryLabel } : {}),
-      ...(basics?.retailPrice ? { retailPrice: basics.retailPrice } : {}),
-      ...(basics?.seasonLabel ? { season: basics.seasonLabel } : {}),
-      ...(showSupplier && basics?.supplierLabel ? { supplier: basics.supplierLabel } : {}),
-      ...(specs?.colors.length ? { colors: specs.colors.map(c => c.label) } : {}),
-      ...(specs?.fits.length ? { fit: specs.fits.map(f => f.label).join(' / ') } : {}),
+      ...(basics?.retailPrice ? { retailPrice: basics.retailPrice } : cached?.retailPrice ? { retailPrice: cached.retailPrice } : {}),
+      ...(specs?.colors?.length ? { colors: specs.colors.map(c => c.label) } : {}),
+      ...(photos.length ? { photos } : {}),
     };
-  }, [p.options.productReader, p.options.scope]);
+  }, [p.productReader, p.session.scope, entryProductMap]);
 
-  // Build UiSizeMatrix sections
-  type DisplayIdentity = Omit<ReturnType<typeof transferProposalLineIdentity>, 'productCode' | 'productName' | 'colorName' | 'fitName'> & {
-    readonly productCode: string | null;
-    readonly productName: string | null;
-    readonly colorName: string | null;
-    readonly fitName: string | null;
-  };
-  const committedMap = new Map<string, { key: string; identity: DisplayIdentity; lines: typeof draft.lines }>();
-  for (const line of draft.lines) {
-    const actual = transferProposalLineIdentity(line);
-    const identity: DisplayIdentity = line.sourceSnapshot
-      ? {
-          ...actual,
-          productCode: line.sourceSnapshot.productCode ?? actual.productCode,
-          productName: line.sourceSnapshot.productName ?? actual.productName,
-          colorName: line.sourceSnapshot.colorName,
-          fitName: line.sourceSnapshot.fitName,
-        }
-      : actual;
+  const committedMap = new Map<string, { key: string; identity: ReturnType<typeof transferProposalLineIdentity>; lines: (typeof draft.lines)[number][] }>();
+  for (let i = 0; i < draft.lines.length; i++) {
+    const line = draft.lines[i]!;
+    const identity = identities[i]!;
     const key = transferProposalRowKey(identity);
     const prior = committedMap.get(key);
     committedMap.set(key, { key, identity, lines: [...(prior?.lines ?? []), line] });
@@ -508,7 +493,7 @@ function TransferV2ProposalBody(p: {
     }))
     .sort((a, b) => compareSizeGroupRank(a.group, b.group));
 
-  const totalQty = sumRawQuantities([
+  const totalQty = sumRawQuantitiesV2([
     ...draft.lines.map(r => r.quantity),
     ...Object.values(state.matrixQuantities).map(c => c.quantity),
     ...pendingRows.flatMap(r => Object.values(r.sizeQuantities)),
@@ -517,14 +502,13 @@ function TransferV2ProposalBody(p: {
     ...identities.map(r => r.productId),
     ...pendingRows.map(r => r.product.id),
   ]).size;
-
   const sizeGroupUnavailable = groupError || groupedSections.some(sec => !sec.group);
 
   useEffect(() => {
-    p.onFooterChange?.({ styles: styleCount, totalQty, sizeGroupBlocked: sizeGroupUnavailable });
+    p.onFooterChange({ styles: styleCount, totalQty, sizeGroupBlocked: sizeGroupUnavailable });
   }, [styleCount, totalQty, sizeGroupUnavailable]);
 
-  const toLabelLine = (line: (typeof draft.lines)[number]): DocumentLabelLineInput | null => {
+  const toLabelLine = (line: (typeof draft.lines)[number]): V2LabelLineInput | null => {
     if (!line.sku) return null;
     const raw = line.quantity.trim();
     if (!raw || raw === '0') return null;
@@ -548,11 +532,11 @@ function TransferV2ProposalBody(p: {
     });
   const labelDisabled = p.busy || state.dirty || pendingRows.length > 0 || Object.keys(state.matrixQuantities).length > 0 || draft.lines.some(l => !l.sku);
 
-  const rowLabelActionMap = new Map<string, ReactNode>();
+  const rowLabelMeta = new Map<string, { title: string; lines: V2LabelLineInput[]; disabledReason: string | false }>();
   const pendingRowByKey = new Map(pendingRows.map(r => [r.id, r]));
 
   const matrixSections: UiSizeMatrixSection[] = groupedSections.map(sec => {
-    const sizeList = resolveSectionSizes(
+    const sizeList = resolveSectionSizesV2(
       sec.group,
       sec.rows.map(r => ({ key: r.key, lines: r.lines.map(transferProposalLineIdentity) })),
       state.matrixQuantities,
@@ -571,19 +555,14 @@ function TransferV2ProposalBody(p: {
       const name = row.identity.productName ?? '未记录';
       const color = row.identity.colorName ?? '未记录';
       const fit = row.identity.fitName ?? '未记录';
-      const labelLines = row.lines.map(toLabelLine).filter((x): x is DocumentLabelLineInput => x !== null);
       if (p.docNumber) {
-        rowLabelActionMap.set(row.key, (
-          <DocumentRowLabelTrigger
-            mode="PRICE_ONLY"
-            priceTagLabel="吊牌"
-            rowTitle={`${code} ${color}/${fit}`}
-            sessionScope={row.key}
-            lines={labelLines}
-            disabled={labelDisabled || hasBadLabelQty(row.lines)}
-            disabledReason={hasBadLabelQty(row.lines) ? '该行存在无效数量，请修正后再打印' : '请先保存修改后再打印吊牌'}
-          />
-        ));
+        const labelLines = row.lines.map(toLabelLine).filter((x): x is V2LabelLineInput => x !== null);
+        const bad = hasBadLabelQty(row.lines);
+        rowLabelMeta.set(row.key, {
+          title: `${code} ${color}/${fit}`,
+          lines: labelLines,
+          disabledReason: bad ? '该行存在无效数量，请修正后再打印' : labelDisabled ? '请先保存修改后再打印吊牌' : labelLines.length === 0 ? '该行暂无可打印数量' : false,
+        });
       }
       return {
         key: row.key,
@@ -611,7 +590,7 @@ function TransferV2ProposalBody(p: {
         fit: row.fit?.name ?? '',
         quantities: qtyRecord,
         ...(row.phase !== 'ready' ? { availableSizeIds: [] } : {}),
-        ...(row.phase === 'error' ? { replacementNotice: '规格读取失败，请删除重选' } : {}),
+        ...(row.phase === 'error' ? { replacementNotice: '规格读取失败，可在上方重试或删除' } : {}),
       };
     });
 
@@ -781,11 +760,7 @@ function TransferV2ProposalBody(p: {
       <div className="td-alerts">
         {errorBannerText ? <UiAlertBar tone="danger" label="提示">{errorBannerText}</UiAlertBar> : null}
         {groupError ? (
-          <UiAlertBar
-            tone="warning"
-            label="尺码组"
-            actions={<UiButton onClick={() => setGroupRetry(n => n + 1)}>重试</UiButton>}
-          >
+          <UiAlertBar tone="warning" label="尺码组" actions={<UiButton onClick={() => setGroupRetry(n => n + 1)}>重试</UiButton>}>
             商品尺码组尚未读取完成，当前明细为只读展示，请重试加载后再编辑或审核。
           </UiAlertBar>
         ) : null}
@@ -880,40 +855,62 @@ function TransferV2ProposalBody(p: {
                 />
               );
             }}
-            renderRowLabelAction={row => rowLabelActionMap.get(row.key) ?? null}
+            printRowLabelText="吊牌"
+            {...(p.docNumber
+              ? {
+                  onPrintRowLabel: row => {
+                    const meta = rowLabelMeta.get(row.key);
+                    if (meta && !meta.disabledReason) {
+                      p.onOpenRowLabel({ kind: 'row', title: meta.title, sessionScope: row.key, lines: meta.lines });
+                    }
+                  },
+                  printRowDisabled: row => {
+                    const meta = rowLabelMeta.get(row.key);
+                    return meta ? meta.disabledReason : '请先保存修改后再打印吊牌';
+                  },
+                }
+              : {})}
             onViewProduct={row => p.onToggleViewProduct({ rowKey: row.key, productId: row.productId, code: row.productCode, name: row.productName })}
             onDeleteRow={handleDeleteRow}
           />
         </div>
       </div>
 
-      {deleting && (
-        <ConfirmDialog
-          variant="transfer"
-          tone="danger"
-          title="删掉这组明细吗？"
-          onCancel={() => setDeleting(null)}
-          onConfirm={() => { s.removeGroup(deleting.key); setDeleting(null); }}
-          confirmDisabled={p.busy}
-        >
-          <p>{deleting.label}：只从这张单里删，不会删除商品资料。</p>
-        </ConfirmDialog>
-      )}
+      <UiModal
+        visible={deleting !== null}
+        title="删掉这组明细吗？"
+        width={420}
+        onCancel={() => setDeleting(null)}
+        footer={
+          <>
+            <UiButton onClick={() => setDeleting(null)}>取消</UiButton>
+            <UiButton
+              type="primary"
+              status="danger"
+              disabled={p.busy}
+              onClick={() => { if (deleting) s.removeGroup(deleting.key); setDeleting(null); }}
+            >
+              确认删除
+            </UiButton>
+          </>
+        }
+      >
+        <p style={{ margin: 0 }}>{deleting?.label}：只从这张单里删，不会删除商品资料。</p>
+      </UiModal>
     </>
   );
 }
 
-export function TransferReadBody(p: {
+function TransferReadBodyV2(p: {
   data: TransferDetailDto;
-  actions?: ReactNode;
-  activeRowKey?: string | null;
-  scanOpen?: boolean;
-  onToggleScan?: () => void;
-  onViewProduct?: (target: ViewedProductTarget) => void;
+  activeRowKey: string | null;
+  scanOpen: boolean;
+  onToggleScan: () => void;
+  onViewProduct: (target: ViewedProductTarget) => void;
+  onOpenRowLabel: (req: LabelModalRequest) => void;
 }) {
-  const [localScan, setLocalScan] = useState<{ id: string; anchor: HTMLButtonElement } | null>(null);
-  const { readOnlySections, readOnlyLabelMap } = useMemo(() => {
-    const labelMap = new Map<string, ReactNode>();
+  const { readOnlySections, rowLabelMap } = useMemo(() => {
+    const labelMap = new Map<string, { title: string; lines: V2LabelLineInput[] }>();
     const sections = transferMatrix(p.data);
     const mapped: UiSizeMatrixSection[] = sections.map(sec => {
       const sizes = sec.group.members.map(m => ({ id: m.sizeId, name: m.name }));
@@ -929,23 +926,18 @@ export function TransferReadBody(p: {
           qtyRecord[member.sizeId] = q > 0n ? q.toString() : '';
         }
         if (p.data.document.header.status !== 'VOID') {
-          labelMap.set(row.key, (
-            <DocumentRowLabelTrigger
-              mode="PRICE_ONLY"
-              priceTagLabel="吊牌"
-              rowTitle={`${code} ${color}/${fit}`}
-              sessionScope={row.key}
-              lines={row.lines.map(ln => ({
-                skuId: ln.skuId,
-                productCode: ln.snapshot.productCode ?? code,
-                productName: ln.snapshot.productName ?? name,
-                colorName: ln.snapshot.colorName ?? color,
-                fitName: ln.snapshot.fitName ?? fit,
-                sizeName: ln.snapshot.sizeName ?? '',
-                quantity: ln.quantity,
-              }))}
-            />
-          ));
+          labelMap.set(row.key, {
+            title: `${code} ${color}/${fit}`,
+            lines: row.lines.map(ln => ({
+              skuId: ln.skuId,
+              productCode: ln.snapshot.productCode ?? code,
+              productName: ln.snapshot.productName ?? name,
+              colorName: ln.snapshot.colorName ?? color,
+              fitName: ln.snapshot.fitName ?? fit,
+              sizeName: ln.snapshot.sizeName ?? '',
+              quantity: ln.quantity,
+            })),
+          });
         }
         return {
           key: row.key,
@@ -959,11 +951,10 @@ export function TransferReadBody(p: {
       });
       return { sizeGroupId: sec.group.sizeGroupId, sizeGroupName: sec.group.name, sizes, rows };
     });
-    return { readOnlySections: mapped, readOnlyLabelMap: labelMap };
+    return { readOnlySections: mapped, rowLabelMap: labelMap };
   }, [p.data]);
 
-  const controlledScan = p.onToggleScan !== undefined;
-  const isScanOpen = controlledScan ? Boolean(p.scanOpen) : localScan?.id === p.data.document.header.id;
+  const isVoid = p.data.document.header.status === 'VOID';
 
   return (
     <>
@@ -995,7 +986,7 @@ export function TransferReadBody(p: {
       </div>
 
       <div className="td-alerts">
-        {p.data.document.header.status === 'VOID' ? (
+        {isVoid ? (
           <UiAlertBar tone="warning" label="已作废">此单已作废，仅可查看与打印，不支持修改、审核、导出银泰模版或打印吊牌。</UiAlertBar>
         ) : null}
       </div>
@@ -1009,15 +1000,12 @@ export function TransferReadBody(p: {
             </div>
             <div className="td-section-actions">
               <UiButton
-                type={isScanOpen ? 'secondary' : 'primary'}
-                className={isScanOpen ? 'td-scan-trigger' : 'td-scan-primary-btn'}
-                onClick={event => {
-                  if (p.onToggleScan) p.onToggleScan();
-                  else setLocalScan({ id: p.data.document.header.id, anchor: event.currentTarget as unknown as HTMLButtonElement });
-                }}
+                type={p.scanOpen ? 'secondary' : 'primary'}
+                className={p.scanOpen ? 'td-scan-trigger' : 'td-scan-primary-btn'}
+                onClick={p.onToggleScan}
               >
                 {SCAN_BTN_ICON}
-                <span>{isScanOpen ? '收起扫码记录' : '查看扫码记录'}</span>
+                <span>{p.scanOpen ? '收起扫码记录' : '查看扫码记录'}</span>
               </UiButton>
             </div>
           </div>
@@ -1026,56 +1014,65 @@ export function TransferReadBody(p: {
             editable={false}
             sections={readOnlySections}
             {...(p.activeRowKey ? { activeRowKey: p.activeRowKey } : {})}
-            renderRowLabelAction={row => readOnlyLabelMap.get(row.key) ?? null}
-            {...(p.onViewProduct ? { onViewProduct: row => p.onViewProduct?.({ rowKey: row.key, productId: row.productId, code: row.productCode, name: row.productName }) } : {})}
+            printRowLabelText="吊牌"
+            {...(!isVoid
+              ? {
+                  onPrintRowLabel: row => {
+                    const meta = rowLabelMap.get(row.key);
+                    if (meta) p.onOpenRowLabel({ kind: 'row', title: meta.title, sessionScope: row.key, lines: meta.lines });
+                  },
+                }
+              : {})}
+            onViewProduct={row => p.onViewProduct({ rowKey: row.key, productId: row.productId, code: row.productCode, name: row.productName })}
           />
         </div>
       </div>
-
-      {!controlledScan && localScan?.id === p.data.document.header.id && (
-        <TransferScanReadOnly detail={p.data} anchor={localScan.anchor} close={() => setLocalScan(null)} />
-      )}
     </>
   );
 }
 
-export interface TransfersV2DrawerProps {
+export function TransferDetailDrawerV2(p: {
   visible: boolean;
   mode: 'create' | 'view';
   documentId: string | null;
-  options: Options;
+  session: V2TransferSession;
+  principal: AuthenticationPrincipal;
+  http: HttpQueryOptions;
+  productReader: ProductReadOnlyReader;
+  existingEdit: boolean;
   onClose: () => void;
   onOpenDocument: (id: string) => void;
   onListChanged: () => void;
-}
-
-export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
-  useUiAssetsStyle();
-
-  const { session, scope, principal, productReader, http, denied } = p.options;
-  const workspace = session.workspace;
+  denied: (error: HttpQueryError) => void;
+}) {
+  const { session, principal, http, productReader, denied } = p;
+  const { workspace, scope } = session;
   const writeState = useSyncExternalStore(workspace.subscribe, workspace.getSnapshot, workspace.getSnapshot);
   const createState = useSyncExternalStore(session.create.subscribe, session.create.getSnapshot, session.create.getSnapshot);
-
   const isCreate = p.mode === 'create';
-  const docId = !isCreate ? p.documentId : null;
-  const detailQuery = useMemo(() => new LatestQuery({
-    scope,
-    execute: session.readViewedDetail,
-    versionOf: detail => BigInt(detail.document.header.version),
-  }), [scope, session.readViewedDetail, docId]);
+  const docId = p.documentId;
+
+  const detailQuery = useMemo(
+    () => new LatestQuery({ scope, execute: session.readViewedDetail }),
+    [scope, session.readViewedDetail, docId],
+  );
   useEffect(() => () => detailQuery.dispose(), [detailQuery]);
   const detailState = useSyncExternalStore(detailQuery.subscribe, detailQuery.getSnapshot, detailQuery.getSnapshot);
+
   const yintaiReader = useMemo(() => createProductFullPageHttpReader(http, ['barcodes']), [http]);
+  const responsibleStaffCreate = session.newTransferResponsibleStaff;
 
   const [editing, setEditing] = useState(false);
   const [unsupportedEdit, setUnsupportedEdit] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState('');
   const [confirm, setConfirm] = useState<'APPROVE' | 'UNAPPROVE' | 'VOID' | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [labelModal, setLabelModal] = useState<LabelModalRequest | null>(null);
   const [recovery, setRecovery] = useState(true);
   const [scanOpen, setScanOpen] = useState(false);
   const [scanController, setScanController] = useState<import('../../../components/document-scan-controller.ts').DocumentScanController | null>(null);
@@ -1091,8 +1088,6 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
   const approveAfterSavePending = useRef(false);
   const pendingApproveVersion = useRef<number | null>(null);
   const defaultRequest = useRef<AbortController | null>(null);
-  const exportActionRef = useRef<(() => void) | null>(null);
-  const openPriceTagRef = useRef<(() => void) | null>(null);
 
   const role = effectiveOperationalRole(principal) ?? principal.role;
   const rawDetailData = detailState.success?.data;
@@ -1105,8 +1100,8 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     setScanPendingCount(0);
   }, []);
 
-  // Reset UI states whenever drawer opens / switches document
   useEffect(() => {
+    if (!p.visible) return;
     stopScan();
     setViewProduct(null);
     setFieldErrors({});
@@ -1115,56 +1110,68 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     setConfirm(null);
     setDiscardOpen(false);
     setHistoryOpen(false);
+    setPrintOpen(false);
+    setLabelModal(null);
     setEditing(false);
     setUnsupportedEdit(false);
     autoEditVersion.current = null;
+    autoChecked.current = null;
     approveAfterSavePending.current = false;
     pendingApproveVersion.current = null;
   }, [p.visible, p.mode, p.documentId, stopScan]);
 
-  // Fetch existing detail in view mode
   const runDetail = useCallback(() => {
-    if (!docId) return Promise.resolve();
-    return detailQuery.run({ transferId: entityId('transfer', docId) });
-  }, [detailQuery, docId]);
+    if (!docId || isCreate) return Promise.resolve();
+    try {
+      return detailQuery.run({ transferId: entityId('transfer', docId) });
+    } catch {
+      return Promise.resolve();
+    }
+  }, [docId, isCreate, detailQuery]);
 
   useEffect(() => {
     if (!p.visible || isCreate || !docId) return;
-    const write = workspace.getSnapshot().write;
-    if (write.phase === 'committed' && write.result?.transferId === docId) {
-      void refreshCommitted();
-    } else {
-      void runDetail();
-    }
+    void runDetail();
     return () => detailQuery.cancel();
-  }, [p.visible, isCreate, docId]);
+  }, [p.visible, isCreate, docId, runDetail, detailQuery]);
 
-  useEffect(() => {
-    if (detailState.error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(detailState.error.kind)) {
-      denied(detailState.error);
-    }
-  }, [detailState.error, denied]);
-
-  // Auto-default responsible & single FROM warehouse in create mode
-  const responsibleStaffCreate = session.newTransferResponsibleStaff ?? workspace.responsibleStaff;
   useEffect(() => {
     if (!p.visible || !isCreate) return;
-    const writableNew = () => !workspace.hasUnresolvedWrite && workspace.getSnapshot().write.phase === 'idle'
-      && !session.create.getSnapshot().preparing && !workspace.getSnapshot().editor;
+    session.proposal.reset(true);
+    session.create.reset();
+    if (!session.proposal.getSnapshot().draft.businessDate) {
+      const today = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      session.proposal.setHeader({ businessDate: `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}` });
+    }
+    const writableNew = () =>
+      !workspace.hasUnresolvedWrite
+      && workspace.getSnapshot().write.phase === 'idle'
+      && !session.create.getSnapshot().preparing
+      && !workspace.getSnapshot().editor;
     if (!responsibleStaffCreate || !session.proposal.canDefaultResponsibleStaff || !session.currentEmployee.id || !session.proposal.matchesIdentity(scope) || !writableNew()) return;
     let active = true;
     const ctrl = new AbortController();
     defaultRequest.current = ctrl;
-    const signal = AbortSignal.any([ctrl.signal, scope.signal, session.scope.signal]);
+    const signal = AbortSignal.any([ctrl.signal, scope.signal]);
     const mayDefault = () => active && !signal.aborted && session.proposal.canDefaultResponsibleStaff && session.proposal.matchesIdentity(scope) && writableNew();
     void (async () => {
       try {
         for (let page = 1; ; page++) {
-          const result = await responsibleStaffCreate.readCandidates({ parameters: { search: '', page, pageSize: 20 }, signal, identity: scope.identity, routeInstanceId: scope.routeInstanceId, entityId: null });
+          const res = await responsibleStaffCreate.readCandidates({
+            parameters: { search: '', page, pageSize: 20 },
+            signal,
+            identity: scope.identity,
+            routeInstanceId: scope.routeInstanceId,
+            entityId: null,
+          });
           if (!mayDefault()) return;
-          const exact = result.items.find(item => item.id === session.currentEmployee.id);
-          if (exact) { session.proposal.applyDefaultResponsibleStaff(exact, session.currentEmployee.id, session.proposal.getSnapshot().draft); break; }
-          if (page * 20 >= result.total) break;
+          const exact = res.items.find(item => item.id === session.currentEmployee.id);
+          if (exact) {
+            session.proposal.applyDefaultResponsibleStaff(exact, session.currentEmployee.id!, session.proposal.getSnapshot().draft);
+            break;
+          }
+          if (page * 20 >= res.total || res.items.length === 0) break;
         }
         if (!active || signal.aborted || !session.proposal.matchesIdentity(scope) || !writableNew() || session.proposal.getSnapshot().draft.from) return;
         const beforeFrom = session.proposal.getSnapshot().draft;
@@ -1173,48 +1180,141 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
           session.proposal.applyDefaultFromWarehouse(fromPage.items[0]!, beforeFrom);
         }
       } catch (err) {
-        if (mayDefault() && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) denied(err);
+        if (mayDefault() && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
+          denied(err);
+        }
       }
     })();
-    return () => { active = false; ctrl.abort(); if (defaultRequest.current === ctrl) defaultRequest.current = null; };
-  }, [p.visible, isCreate, session, scope, responsibleStaffCreate]);
+    return () => {
+      active = false;
+      ctrl.abort();
+      if (defaultRequest.current === ctrl) defaultRequest.current = null;
+    };
+  }, [p.visible, isCreate, session, workspace, responsibleStaffCreate, scope, denied]);
 
-  const busy = approving || preparing || createState.preparing || workspace.existingDocument?.getSnapshot().preparing === true
-    || ['submitting', 'checking', 'replaying', 'uncertain', 'committed'].includes(writeState.write.phase);
+  useEffect(() => {
+    if (detailState.error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(detailState.error.kind)) {
+      denied(detailState.error);
+    }
+  }, [detailState.error, denied]);
 
-  const ownsTransferDraft = useCallback((detail: TransferDetailDto) => {
-    if (effectiveOperationalRole(principal) !== 'SALESPERSON') return true;
-    const header = detail.document.header, refs = detail.references;
-    if (principal.hallId === null || header.createdRole !== 'SALESPERSON' || header.createdHallId !== principal.hallId || header.createdByAccountId !== principal.accountId) return false;
-    if (refs.fromHallId !== undefined || refs.toHallId !== undefined) return refs.fromHallId === principal.hallId || refs.toHallId === principal.hallId;
-    return true;
-  }, [principal]);
+  const beginEditExisting = useCallback(async (detail: TransferDetailDto) => {
+    setUnsupportedEdit(false);
+    setNotice('');
+    if (
+      workspace.getSnapshot().editor?.phase === 'ready'
+      && workspace.getSnapshot().editor?.transferId === detail.document.header.id
+      && workspace.existingDocument?.getSnapshot().phase === 'ready'
+    ) {
+      setEditing(true);
+      return;
+    }
+    setPreparing(true);
+    try {
+      if (!(await workspace.openExisting(detail.document.header.id))) {
+        if (scope.active) setNotice('单据尚未读取完成，请重试。');
+        return;
+      }
+      if (!scope.active) return;
+      const current = workspace.getSnapshot().editor;
+      if (current?.detail?.document.header.version !== detail.document.header.version) {
+        workspace.discardEditor();
+        p.onListChanged();
+        await runDetail();
+        setNotice('单据已更新，请核对最新内容。');
+        return;
+      }
+      if (!current.draft || !current.input) {
+        setUnsupportedEdit(true);
+        setNotice('这张历史调拨单暂不支持直接修改。');
+        return;
+      }
+      const full = workspace.prepareExistingDocument();
+      await (full ? full.initialize() : Promise.resolve());
+      if (!scope.active) return;
+      const ready = full?.getSnapshot();
+      if (ready?.phase !== 'ready' || !ready.proposal) {
+        setEditing(false);
+        setUnsupportedEdit(ready?.phase === 'unavailable');
+        setNotice(ready?.notice ?? '编辑资料读取未完成，已保留原单据，请重试。');
+        return;
+      }
+      setUnsupportedEdit(false);
+      setEditing(true);
+    } catch (err) {
+      if (!scope.active) return;
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) denied(err);
+      else setNotice('编辑资料读取失败，已保留原单据，请重试。');
+    } finally {
+      if (scope.active) setPreparing(false);
+    }
+  }, [workspace, scope, p, runDetail, denied]);
 
-  const refreshCommitted = async (suppressAutoEdit = false): Promise<boolean> => {
+  useEffect(() => {
+    if (!p.visible || isCreate || !data) return;
+    const h = data.document.header;
+    const editable = p.existingEdit && (session.ordinary || data.stockBasis === 'RUNTIME_LEDGER');
+    if (editable && h.status === 'DRAFT' && ownsTransferDraft(data, principal) && !editing && !unsupportedEdit && !workspace.hasUnresolvedWrite && autoEditVersion.current !== h.version) {
+      autoEditVersion.current = h.version;
+      void beginEditExisting(data);
+    }
+  }, [p.visible, isCreate, data, p.existingEdit, session.ordinary, principal, editing, unsupportedEdit, workspace, beginEditExisting]);
+
+  const busy = ['submitting', 'checking', 'replaying'].includes(writeState.write.phase) || preparing || approving || createState.preparing || writeState.editor?.phase === 'loading' || workspace.existingDocument?.getSnapshot().preparing === true;
+  const activeProposal = isCreate ? session.proposal : (editing ? (workspace.existingDocument?.getSnapshot().proposal ?? null) : null);
+  const sizeGroupBlocked = Boolean(activeProposal && footerInfo.sizeGroupBlocked);
+
+  const finishCreatedToView = useCallback((transferId: string) => {
+    stopScan();
+    workspace.discardEditor();
+    session.proposal.reset(true);
+    session.create.reset();
+    p.onListChanged();
+    p.onOpenDocument(transferId);
+  }, [stopScan, workspace, session.proposal, session.create, p]);
+
+  const refreshCommitted = useCallback(async (suppressAutoEdit = false): Promise<boolean> => {
     if (!docId) return false;
     const write = workspace.getSnapshot().write;
-    const active = () => workspace.matchesIdentity(scope) && detailQuery.getSnapshot().phase !== 'disposed';
-    if (!active() || write.phase !== 'committed' || write.result?.transferId !== docId || workspace.getSnapshot().editor?.phase === 'loading') return false;
-    const ok = await workspace.readCommittedDetail(scope, docId, session.readViewedDetail);
-    if (ok && active() && workspace.getSnapshot().write === write) {
-      const current = workspace.getSnapshot().editor?.current, shown = detailQuery.getSnapshot().success?.data;
-      if (current?.document.header.id === docId && (!shown || current.document.header.version >= shown.document.header.version) && workspace.adoptCurrent() && active()) {
-        if (suppressAutoEdit) autoEditVersion.current = current.document.header.version;
-        detailQuery.acceptAuthoritative({ transferId: entityId('transfer', docId) }, current);
-        setEditing(false);
-        p.onListChanged();
-        return true;
+    if (write.phase === 'committed' && write.result?.transferId === docId && workspace.getSnapshot().editor?.phase !== 'loading') {
+      const ok = await workspace.readCommittedDetail(scope, docId, session.readViewedDetail);
+      if (ok && scope.active && workspace.getSnapshot().write === write) {
+        const current = workspace.getSnapshot().editor?.current;
+        const shown = detailQuery.getSnapshot().success?.data;
+        if (current?.document.header.id === docId && (!shown || current.document.header.version >= shown.document.header.version) && workspace.adoptCurrent()) {
+          if (suppressAutoEdit) autoEditVersion.current = current.document.header.version;
+          detailQuery.acceptAuthoritative({ transferId: entityId('transfer', docId) }, current);
+          setEditing(false);
+          p.onListChanged();
+          return true;
+        }
       }
     }
-    if (active() && workspace.getSnapshot().write === write) setNotice('原操作已确认，请重新读取单据。');
-    return false;
-  };
+    p.onListChanged();
+    setEditing(false);
+    workspace.discardEditor();
+    await runDetail();
+    return true;
+  }, [docId, workspace, scope, session.readViewedDetail, detailQuery, p, runDetail]);
 
-  const continueSavedApprove = async (savedVersion: number) => {
+  const submitDisplayedAction = useCallback(async (shown: TransferDetailDto, action: 'APPROVE' | 'UNAPPROVE' | 'VOID'): Promise<'committed' | 'changed' | 'failed'> => {
+    if ((!session.ordinary && shown.stockBasis !== 'RUNTIME_LEDGER') || !scope.active) return 'failed';
+    if (!(await workspace.openExisting(shown.document.header.id))) return 'failed';
+    const current = workspace.getSnapshot().editor?.detail?.document.header;
+    const expected = shown.document.header;
+    if (!current || current.id !== expected.id || current.version !== expected.version || current.status !== expected.status) {
+      workspace.discardEditor();
+      return 'changed';
+    }
+    await workspace.submit(action);
+    return workspace.getSnapshot().write.phase === 'committed' ? 'committed' : 'failed';
+  }, [session.ordinary, scope.active, workspace]);
+
+  const continueSavedApprove = useCallback(async (savedVersion: number) => {
     if (!docId) return;
     pendingApproveVersion.current = savedVersion;
-    const ok = await refreshCommitted(true);
-    if (!ok || !scope.active) return;
+    const refreshedOk = await refreshCommitted(true);
+    if (!refreshedOk || !scope.active) return;
     pendingApproveVersion.current = null;
     const refreshed = detailQuery.getSnapshot().success?.data;
     if (!refreshed) return;
@@ -1223,68 +1323,76 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
       setNotice('单据已保存，但期间已被其他人修改，请核对最新内容后再审核。');
       return;
     }
-    const result = await submitDisplayedTransferAction(session, refreshed, 'APPROVE');
-    if (result === 'committed') await refreshCommitted();
-    else if (result === 'changed') { autoEditVersion.current = null; p.onListChanged(); await runDetail(); setNotice('单据已更新，请核对最新内容后再操作。'); }
-    else { if (!['submitting', 'checking', 'replaying', 'uncertain'].includes(workspace.getSnapshot().write.phase)) autoEditVersion.current = null; setNotice(workspace.getSnapshot().notice ?? '审核尚未完成，已保存草稿。'); }
-  };
+    const result = await submitDisplayedAction(refreshed, 'APPROVE');
+    if (!scope.active) return;
+    if (result === 'committed') {
+      await refreshCommitted();
+    } else if (result === 'changed') {
+      autoEditVersion.current = null;
+      p.onListChanged();
+      await runDetail();
+      setNotice('单据已更新，请核对最新内容后再操作。');
+    } else {
+      if (!['submitting', 'checking', 'replaying', 'uncertain'].includes(workspace.getSnapshot().write.phase)) {
+        autoEditVersion.current = null;
+      }
+      setNotice(workspace.getSnapshot().notice ?? '单据已保存，但审核尚未完成，请核对后重试。');
+    }
+  }, [docId, refreshCommitted, scope.active, detailQuery, submitDisplayedAction, p, runDetail, workspace]);
 
-  const finishCreatedToView = useCallback((savedId: string) => {
-    session.create.reset();
-    session.proposal.reset(true);
-    p.onListChanged();
-    p.onOpenDocument(savedId);
-  }, [session, p.onListChanged, p.onOpenDocument]);
-
-  const approveNewlyCreated = async (savedId: string, savedVersion: number) => {
+  const approveNewlyCreated = useCallback(async (transferId: string, version: number) => {
     setApproving(true);
     try {
       workspace.discardEditor();
-      const opened = await workspace.openExisting(savedId);
+      const opened = await workspace.openExisting(transferId);
       if (!scope.active) return;
       const reopened = workspace.getSnapshot().editor?.detail?.document.header;
-      if (opened && reopened && reopened.version === savedVersion && reopened.status === 'DRAFT') {
+      if (opened && reopened && reopened.version === version && reopened.status === 'DRAFT') {
         await workspace.submit('APPROVE');
         if (!scope.active) return;
         const after = workspace.getSnapshot().write;
         if (['submitting', 'checking', 'replaying', 'uncertain'].includes(after.phase)) return;
-        if (after.phase !== 'committed') workspace.discardEditor();
       }
-      if (scope.active) finishCreatedToView(savedId);
+      if (scope.active) finishCreatedToView(transferId);
     } finally {
       if (scope.active) setApproving(false);
     }
-  };
+  }, [workspace, scope.active, finishCreatedToView]);
 
-  const recover = async (task: Promise<boolean>) => {
-    await task;
+  const recover = useCallback(async (work: Promise<boolean>) => {
+    await work;
+    if (!scope.active) return;
     const after = workspace.getSnapshot().write;
-    if (after.phase === 'rejected') { approveAfterSavePending.current = false; return; }
+    if (after.phase === 'rejected') {
+      approveAfterSavePending.current = false;
+      return;
+    }
     if (after.phase === 'committed' && after.result) {
+      setRecovery(false);
       if (isCreate) {
         if (approveAfterSavePending.current && after.result.status === 'DRAFT') {
           approveAfterSavePending.current = false;
-          void approveNewlyCreated(after.result.transferId, after.result.version);
+          await approveNewlyCreated(after.result.transferId, after.result.version);
         } else {
           approveAfterSavePending.current = false;
           finishCreatedToView(after.result.transferId);
         }
-        return;
-      }
-      if (approveAfterSavePending.current && after.result.status === 'DRAFT') {
+      } else if (approveAfterSavePending.current && after.result.status === 'DRAFT') {
         approveAfterSavePending.current = false;
         setPreparing(true);
-        try { await continueSavedApprove(after.result.version); }
-        finally { if (scope.active) setPreparing(false); }
+        try {
+          await continueSavedApprove(after.result.version);
+        } finally {
+          if (scope.active) setPreparing(false);
+        }
       } else {
         approveAfterSavePending.current = false;
         await refreshCommitted();
       }
     }
-  };
+  }, [scope, workspace, isCreate, approveNewlyCreated, finishCreatedToView, continueSavedApprove, refreshCommitted]);
 
   useEffect(() => {
-    if (!p.visible) return;
     const key = writeState.write.command?.requestKey ?? null;
     if (writeState.write.phase !== 'uncertain' || !key) {
       if (writeState.write.phase === 'idle' || writeState.write.phase === 'committed') autoChecked.current = null;
@@ -1296,75 +1404,33 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
       autoChecked.current = key;
       void recover(workspace.checkReceipt());
     }
-  }, [p.visible, writeState.write.phase, writeState.write.command?.requestKey]);
+  }, [writeState.write.phase, writeState.write.command?.requestKey, workspace, recover]);
 
-  const beginEditExisting = useCallback(async (shown: TransferDetailDto) => {
-    if (!docId) return;
-    setPreparing(true);
-    try {
-      if (!await workspace.openExisting(docId)) { setNotice('单据尚未读取完成，请重试。'); return; }
-      const current = workspace.getSnapshot().editor;
-      if (current?.detail?.document.header.version !== shown.document.header.version) {
-        workspace.discardEditor(); p.onListChanged(); await runDetail();
-        setNotice('单据已更新，请核对最新内容。'); return;
-      }
-      if (!current.draft || !current.input) {
-        setUnsupportedEdit(true); setNotice('这张历史调拨单暂不支持直接修改。'); return;
-      }
-      const full = workspace.prepareExistingDocument();
-      if (full) await full.initialize();
-      if (!scope.active) return;
-      const ready = full?.getSnapshot();
-      if (ready?.phase !== 'ready' || !ready.proposal) {
-        setEditing(false); setNotice(ready?.notice ?? '编辑资料读取未完成，已保留原单据，请重试。'); return;
-      }
-      setUnsupportedEdit(false); setEditing(true); setNotice('');
-    } catch (err) {
-      if (scope.active) {
-        if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) denied(err);
-        else setNotice('编辑资料读取失败，已保留原单据，请重试。');
-      }
-    } finally {
-      if (scope.active) setPreparing(false);
-    }
-  }, [docId, workspace, scope, denied, runDetail, p.onListChanged]);
-
-  // Auto-open editable draft in view mode
-  useEffect(() => {
-    if (!p.visible || isCreate || !data || !scope.active || !p.options.existingEdit) return;
-    if ((!session.ordinary && data.stockBasis !== 'RUNTIME_LEDGER') || data.document.header.status !== 'DRAFT' || !ownsTransferDraft(data) || editing || busy) return;
-    if (autoEditVersion.current === data.document.header.version) return;
-    autoEditVersion.current = data.document.header.version;
-    void beginEditExisting(data);
-  }, [p.visible, isCreate, data, docId, p.options.existingEdit, editing, busy, ownsTransferDraft, beginEditExisting]);
-
-  const activeProposal: TransferProposalSession | null = isCreate
-    ? session.proposal
-    : editing && workspace.existingDocument?.getSnapshot().phase === 'ready'
-      ? workspace.existingDocument.getSnapshot().proposal
-      : null;
-
-  // Pre-save in-place red validation bubbles
   const validateActiveProposal = (): boolean => {
     if (!activeProposal) return true;
     const snap = activeProposal.getSnapshot();
     const fErr: FieldErrors = {};
     const rErr: Record<string, UiSizeMatrixRowError> = {};
-    const selectedResp = snap.draft.responsible === undefined
-      ? (data?.document.header.responsibleStaffId ? { id: data.document.header.responsibleStaffId } : null)
-      : snap.draft.responsible;
-    const canEditResponsible = Boolean(isCreate ? responsibleStaffCreate : workspace.responsibleStaff);
     if (!snap.draft.from) fErr.from = '请选择出库仓';
     if (!snap.draft.to) fErr.to = '请选择入库仓';
-    if (canEditResponsible && !selectedResp) fErr.responsible = '请选择负责人';
+    if (snap.draft.from && snap.draft.to && snap.draft.from.id === snap.draft.to.id) fErr.to = '入库仓不能与出库仓相同';
+    const canEditResponsible = Boolean(isCreate ? responsibleStaffCreate : workspace.responsibleStaff);
+    const chosenResponsible = snap.draft.responsible === undefined ? (data?.document.header.responsibleStaffId ?? null) : snap.draft.responsible;
+    if (canEditResponsible && !chosenResponsible) fErr.responsible = '请选择负责人';
+
     for (const row of snap.pendingRows) {
-      const re: UiSizeMatrixRowError = {};
-      if (!row.color) re.color = '请选择颜色';
-      if (!row.fit) re.fit = '请选择版型';
-      const hasPositiveQty = Object.values(row.sizeQuantities).some(v => /^[1-9]\d{0,18}$/.test(v.trim()));
-      if (!hasPositiveQty) re.qty = '请填写数量';
-      if (Object.keys(re).length > 0) rErr[row.id] = re;
+      if (!row.product.sizeGroupId) {
+        setNotice(`商品「${row.product.code} ${row.product.name}」未配置尺码组，请先在上方提示条点击删除后再保存。`);
+        return false;
+      }
+      const err: UiSizeMatrixRowError = {};
+      if (!row.color) err.color = '请选择颜色';
+      if (!row.fit) err.fit = '请选择版型';
+      const hasPositiveQty = Object.values(row.sizeQuantities).some(v => typeof v === 'string' && /^[1-9]\d{0,18}$/.test(v.trim()));
+      if (!hasPositiveQty) err.qty = '请填写调拨数量';
+      if (Object.keys(err).length > 0) rErr[row.id] = err;
     }
+
     setFieldErrors(fErr);
     setRowErrors(rErr);
     if (Object.keys(fErr).length > 0 || Object.keys(rErr).length > 0) return false;
@@ -1375,13 +1441,13 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     return true;
   };
 
-  const sizeGroupBlocked = Boolean(activeProposal && footerInfo.sizeGroupBlocked);
-
   const handleSaveCreate = async (andApprove: boolean) => {
     if (sizeGroupBlocked) { setNotice('商品尺码组尚未读取完成，请重试加载后再操作。'); return; }
     if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成后再保存。'); return; }
     if (!validateActiveProposal()) return;
-    stopScan(); setNotice(''); approveAfterSavePending.current = andApprove;
+    stopScan();
+    setNotice('');
+    approveAfterSavePending.current = andApprove;
     if (andApprove) setApproving(true);
     try {
       await session.create.save();
@@ -1406,7 +1472,10 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     if (sizeGroupBlocked) { setNotice('商品尺码组尚未读取完成，请重试加载后再保存。'); return; }
     if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成后再保存。'); return; }
     if (!validateActiveProposal()) return;
-    stopScan(); setNotice(''); approveAfterSavePending.current = false; pendingApproveVersion.current = null;
+    stopScan();
+    setNotice('');
+    approveAfterSavePending.current = false;
+    pendingApproveVersion.current = null;
     await workspace.submit('SAVE');
     if (workspace.getSnapshot().write.phase === 'committed') await refreshCommitted();
   };
@@ -1423,11 +1492,12 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
       setNotice('商品尺码组尚未读取完成，请重试加载后再审核。');
       return;
     }
-    setNotice(''); approveAfterSavePending.current = false; pendingApproveVersion.current = null;
+    setNotice('');
+    approveAfterSavePending.current = false;
+    pendingApproveVersion.current = null;
     setPreparing(true);
     try {
       if (editing && action === 'APPROVE' && workspace.hasDirtyDraft) {
-        if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成后再审核。'); return; }
         if (!validateActiveProposal()) return;
         stopScan();
         approveAfterSavePending.current = true;
@@ -1436,16 +1506,63 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
         if (!scope.active) return;
         if (['submitting', 'checking', 'replaying', 'uncertain'].includes(saveWrite.phase)) return;
         if (saveWrite.phase !== 'committed' || !saveWrite.result) { approveAfterSavePending.current = false; return; }
-        if (approveAfterSavePending.current) { approveAfterSavePending.current = false; await continueSavedApprove(saveWrite.result.version); }
+        if (approveAfterSavePending.current) {
+          approveAfterSavePending.current = false;
+          await continueSavedApprove(saveWrite.result.version);
+        }
         return;
       }
-      if (editing && (action === 'VOID' || action === 'APPROVE')) { stopScan(); workspace.discardEditor(); setEditing(false); }
-      const result = await submitDisplayedTransferAction(session, data, action);
+      if (editing && (action === 'VOID' || action === 'APPROVE')) {
+        stopScan();
+        workspace.discardEditor();
+        setEditing(false);
+      }
+      const result = await submitDisplayedAction(data, action);
+      if (!scope.active) return;
       if (result === 'committed') await refreshCommitted();
-      else if (result === 'changed') { p.onListChanged(); await runDetail(); setNotice('单据已更新，请核对最新内容后再操作。'); }
-      else setNotice(workspace.getSnapshot().notice ?? '状态操作尚未完成，请检查后重试。');
+      else if (result === 'changed') {
+        p.onListChanged();
+        await runDetail();
+        setNotice('单据已更新，请核对最新内容后再操作。');
+      } else {
+        setNotice(workspace.getSnapshot().notice ?? '状态操作尚未完成，请检查后重试。');
+      }
+    } catch (err) {
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) denied(err);
+      else if (scope.active) setNotice('状态操作尚未完成，请检查后重试。');
     } finally {
       if (scope.active) setPreparing(false);
+    }
+  };
+
+  const handleExportSingleYintai = async () => {
+    if (!data || exporting || !scope.active) return;
+    const h = data.document.header;
+    if (h.status === 'VOID') return;
+    setExporting(true);
+    setNotice('');
+    try {
+      const readOne = () => session.readViewedDetail({
+        parameters: { transferId: entityId('transfer', h.id) },
+        signal: scope.signal,
+        identity: scope.identity,
+        routeInstanceId: scope.routeInstanceId,
+        entityId: h.id,
+      });
+      const verify = (d: TransferDetailDto) => {
+        try { assertTransferDetailsUnchanged([{ documentId: h.id, version: h.version, number: h.number }], [d]); }
+        catch (stale) { p.onListChanged(); void runDetail(); throw stale; }
+      };
+      const latest = await readOne();
+      verify(latest);
+      const workbook = await createTransferYintaiWorkbook([latest], scope, yintaiReader, scope.signal);
+      verify(await readOne());
+      triggerXlsxDownload(workbook.bytes, workbook.filename);
+    } catch (err) {
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) denied(err);
+      else if (scope.active) setNotice(err instanceof Error ? err.message : '银泰模版导出失败，请重试。');
+    } finally {
+      if (scope.active) setExporting(false);
     }
   };
 
@@ -1455,7 +1572,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
       setNotice('还有扫码未处理，请等待核对完成后再关闭窗口。');
       return;
     }
-    if (isCreate ? !transferCanLeave(session) : (editing && workspace.hasDirtyDraft)) {
+    if (isCreate ? !canLeaveV2Transfer(session) : (editing && workspace.hasDirtyDraft)) {
       setDiscardOpen(true);
       return;
     }
@@ -1515,16 +1632,15 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     setViewProduct(target);
   };
 
-  // Build header title & actions
   const h = data?.document.header;
   const isHistoryDoc = !isCreate && !!data && !session.ordinary && data.stockBasis !== 'RUNTIME_LEDGER';
-  const editable = !isCreate && !!data && p.options.existingEdit && (session.ordinary || data.stockBasis === 'RUNTIME_LEDGER');
-  const canEditDraft = editable && !!data && ownsTransferDraft(data);
+  const editable = !isCreate && !!data && p.existingEdit && (session.ordinary || data.stockBasis === 'RUNTIME_LEDGER');
+  const canEditDraft = editable && !!data && ownsTransferDraft(data, principal);
   const splitActive = Boolean(viewProduct || scanOpen);
-  const canOutput = !isCreate && !busy && !!data && detailState.phase === 'success' && scope.active && !workspace.hasDirtyDraft;
   const existingDirty = Boolean(editing && workspace.hasDirtyDraft);
+  const canOutput = !isCreate && !busy && !!data && detailState.phase === 'success' && scope.active && !existingDirty;
 
-  const docLabelLines: DocumentLabelLineInput[] = useMemo(() => {
+  const docLabelLines: V2LabelLineInput[] = useMemo(() => {
     if (!data || data.document.header.status === 'VOID') return [];
     return data.document.lines.map(ln => ({
       skuId: ln.skuId,
@@ -1536,6 +1652,11 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
       quantity: ln.quantity,
     }));
   }, [data]);
+
+  const openWholeDocLabels = () => {
+    if (!h || !canOutput || docLabelLines.length === 0) return;
+    setLabelModal({ kind: 'whole', title: `${h.number} · 整单打印吊牌`, lines: docLabelLines });
+  };
 
   const drawerTitle = (
     <div className="td-head-left">
@@ -1555,8 +1676,8 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
   const moreMenuItems = [
     ...(collapseOutputIntoMore
       ? [
-          { key: 'export', label: '导出银泰模版', disabled: !canOutput },
-          { key: 'labels', label: '打印吊牌', disabled: busy || existingDirty || docLabelLines.length === 0 },
+          { key: 'export', label: '导出银泰模版', disabled: !canOutput || exporting },
+          { key: 'labels', label: '打印吊牌', disabled: !canOutput || docLabelLines.length === 0 },
         ]
       : []),
     ...(!isCreate && session.reader.readHistory ? [{ key: 'history', label: '操作历史', dividerBefore: collapseOutputIntoMore }] : []),
@@ -1564,6 +1685,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
   ];
 
   const hasRightPrimaryAction = isCreate || editing || (canEditDraft && h?.status === 'DRAFT') || (editable && h?.status === 'APPROVED' && role !== 'SALESPERSON');
+  const outputDisabledTitle = existingDirty ? '请先保存当前修改后再导出或打印' : undefined;
 
   const drawerExtra = isCreate ? (
     <div className="td-head-actions">
@@ -1576,70 +1698,33 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     </div>
   ) : h ? (
     <div className="td-head-actions">
-      <span className="td-v2-inline-actions">
-        <AsyncLeaf
-          load={loadDocumentOutputActions}
-          scope={scope}
-          label="输出功能"
-          pending={<><UiButton disabled>打印</UiButton>{!splitActive && h.status !== 'VOID' ? <UiButton disabled>导出银泰模版</UiButton> : null}</>}
-        >
-          {DocumentOutputActions => (
-            <DocumentOutputActions
-              sourceKey={`${h.id}:${h.version}`}
-              printFirst
-              hideExport={splitActive || h.status === 'VOID'}
-              exportActionRef={exportActionRef}
-              exportLabel="导出银泰模版"
-              exportDisabled={h.status === 'VOID'}
-              exportDisabledReason="已作废单据不支持导出银泰模版"
-              {...(canOutput && data ? {
-                getDocument: () => transferDocumentOutput(data),
-                exportWorkbook: async signal => {
-                  const sig = AbortSignal.any([scope.signal, signal]);
-                  const readOne = () => session.readViewedDetail({ parameters: { transferId: entityId('transfer', h.id) }, signal: sig, identity: scope.identity, routeInstanceId: scope.routeInstanceId, entityId: h.id });
-                  const verify = (d: TransferDetailDto) => {
-                    try { assertTransferDetailsUnchanged([{ documentId: h.id, version: h.version, number: h.number }], [d]); }
-                    catch (stale) { p.onListChanged(); void runDetail(); throw stale; }
-                  };
-                  const latest = await readOne();
-                  verify(latest);
-                  const workbook = await createTransferYintaiWorkbook([latest], scope, yintaiReader, sig);
-                  verify(await readOne());
-                  return workbook;
-                },
-                onExportError: err => { if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) denied(err); },
-              } : {})}
-              unavailableReason="请先保存当前修改后再导出或打印"
-            />
-          )}
-        </AsyncLeaf>
-        {h.status !== 'VOID' && (
-          <DocumentLabelHeaderActions
-            mode="PRICE_ONLY"
-            priceTagLabel="打印吊牌"
-            hideButtons={splitActive}
-            openPriceTagRef={openPriceTagRef}
-            documentNumber={h.number}
-            lines={docLabelLines}
-            disabled={busy || existingDirty}
-            disabledReason="请先保存修改后再打印吊牌"
-          />
-        )}
-      </span>
-      {moreMenuItems.length > 0 && (
+      <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={() => setPrintOpen(true)}>
+        打印
+      </UiButton>
+      {!splitActive && h.status !== 'VOID' ? (
+        <>
+          <UiButton disabled={!canOutput || exporting} loading={exporting} title={outputDisabledTitle} onClick={() => void handleExportSingleYintai()}>
+            导出银泰模版
+          </UiButton>
+          <UiButton disabled={!canOutput || docLabelLines.length === 0} title={outputDisabledTitle} onClick={openWholeDocLabels}>
+            打印吊牌
+          </UiButton>
+        </>
+      ) : null}
+      {moreMenuItems.length > 0 ? (
         <UiActionMenu
           label="更多"
           buttonType="secondary"
           items={moreMenuItems}
           disabled={busy}
           onSelect={key => {
-            if (key === 'export') exportActionRef.current?.();
-            else if (key === 'labels') openPriceTagRef.current?.();
+            if (key === 'export') void handleExportSingleYintai();
+            else if (key === 'labels') openWholeDocLabels();
             else if (key === 'history') setHistoryOpen(true);
             else if (key === 'void') setConfirm('VOID');
           }}
         />
-      )}
+      ) : null}
       {hasRightPrimaryAction ? <span className="td-head-sep" aria-hidden="true" /> : null}
       {editing ? (
         <>
@@ -1654,7 +1739,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
         </>
       ) : canEditDraft && h.status === 'DRAFT' ? (
         <>
-          {!unsupportedEdit && <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton>}
+          {!unsupportedEdit ? <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton> : null}
           <UiButton type="primary" disabled={busy} onClick={() => setConfirm('APPROVE')}>审核</UiButton>
         </>
       ) : editable && h.status === 'APPROVED' && role !== 'SALESPERSON' ? (
@@ -1667,12 +1752,12 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     if (!data) return { styles: 0, totalQty: '0' };
     const sections = transferMatrix(data);
     const styles = new Set(sections.flatMap(sec => sec.rows.map(r => r.current.productId))).size;
-    const totalQty = sumRawQuantities(data.document.lines.map(l => l.quantity));
+    const totalQty = sumRawQuantitiesV2(data.document.lines.map(l => l.quantity));
     return { styles, totalQty };
   }, [data]);
 
   const sidePanelNode: ReactNode = viewProduct ? (
-    <ProductArchiveSidePanel
+    <ProductArchiveSidePanelV2
       key={viewProduct.productId}
       target={viewProduct}
       productReader={productReader}
@@ -1682,21 +1767,16 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     />
   ) : scanOpen ? (
     activeProposal && scanController ? (
-      <AsyncLeaf load={loadScanner} scope={scope} label="扫码录入" close={stopScan}>
-        {Scanner => (
-          <Scanner
-            inline
-            controller={scanController}
-            session={activeProposal}
-            {...(h?.number ? { number: h.number } : {})}
-            busy={busy}
-            close={stopScan}
-            onPendingChange={count => { scanPendingRef.current = count; setScanPendingCount(count); }}
-          />
-        )}
-      </AsyncLeaf>
+      <TransferScanEditablePaneV2
+        controller={scanController}
+        session={activeProposal}
+        {...(h?.number ? { number: h.number } : {})}
+        busy={busy}
+        onClose={stopScan}
+        onPendingChange={count => { scanPendingRef.current = count; setScanPendingCount(count); }}
+      />
     ) : data ? (
-      <TransferScanReadOnly inline detail={data} close={stopScan} />
+      <TransferScanReadOnlyPaneV2 detail={data} onClose={stopScan} />
     ) : null
   ) : undefined;
 
@@ -1706,7 +1786,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
         <strong className="td-footer-total">
           共 {activeProposal ? footerInfo.styles : readOnlyTotals.styles} 款 · 合计 {(activeProposal ? footerInfo.totalQty : readOnlyTotals.totalQty) ?? '—'} 件
         </strong>
-        {!activeProposal && data ? <FullCategoryTags summary={data.categorySummary} /> : null}
+        {!activeProposal && data ? <TransferDetailCategoryFooter summary={data.categorySummary} /> : null}
       </div>
       <div className="td-footer-right">
         <span className="td-kbd-hint">
@@ -1715,6 +1795,14 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
       </div>
     </div>
   );
+
+  const confirmMeta = confirm === 'APPROVE'
+    ? { title: '确认审核调拨单', body: `审核后「${h?.number}」将立即扣减出库仓库存、增加入库仓库存，确认继续吗？`, confirmText: '确认审核', danger: false }
+    : confirm === 'UNAPPROVE'
+      ? { title: '确认弃审调拨单', body: `弃审后「${h?.number}」将回滚双方库存变动并回到未审核状态，确认继续吗？`, confirmText: '确认弃审', danger: false }
+      : confirm === 'VOID'
+        ? { title: '确认作废调拨单', body: `作废后「${h?.number}」不可恢复，也不可再修改或审核，确认继续吗？`, confirmText: '确认作废', danger: true }
+        : null;
 
   return (
     <>
@@ -1739,21 +1827,13 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
           ) : null}
 
           {['submitting', 'checking', 'replaying'].includes(writeState.write.phase) ? (
-            <UiAlertBar
-              tone="info"
-              label="提交中"
-              actions={<UiButton onClick={() => workspace.cancelWaiting()}>取消等待</UiButton>}
-            >
+            <UiAlertBar tone="info" label="提交中" actions={<UiButton onClick={() => workspace.cancelWaiting()}>取消等待</UiButton>}>
               正在处理请求，请稍候…
             </UiAlertBar>
           ) : null}
 
           {writeState.write.phase === 'uncertain' && !recovery ? (
-            <UiAlertBar
-              tone="warning"
-              label="待确认"
-              actions={<UiButton type="primary" onClick={() => setRecovery(true)}>查看保存进度</UiButton>}
-            >
+            <UiAlertBar tone="warning" label="待确认" actions={<UiButton type="primary" onClick={() => setRecovery(true)}>查看保存进度</UiButton>}>
               {writeState.notice ?? uncertainOperation.body}
             </UiAlertBar>
           ) : null}
@@ -1795,9 +1875,12 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
         </div>
 
         {activeProposal ? (
-          <TransferV2ProposalBody
+          <TransferProposalBodyV2
             proposal={activeProposal}
-            options={p.options}
+            session={session}
+            principal={principal}
+            productReader={productReader}
+            denied={denied}
             busy={busy}
             {...(h?.number ? { docNumber: h.number } : {})}
             {...(h?.responsibleStaffId ? { retainedResponsible: { id: h.responsibleStaffId, name: data?.references.responsibleName ?? '—' } } : {})}
@@ -1811,84 +1894,101 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
             onToggleViewProduct={toggleViewProduct}
             scanOpen={scanOpen}
             onToggleScan={toggleScan}
+            onOpenRowLabel={setLabelModal}
             onFooterChange={setFooterInfo}
           />
         ) : !data ? (
           detailState.error ? (
-            <div style={{ padding: '24px 0' }}>
-              <UiAlertBar tone="danger" label="读取失败" actions={<UiButton onClick={() => void runDetail()}>重试</UiButton>}>
-                调拨单读取失败，请重试。
-              </UiAlertBar>
-            </div>
+            <UiAlertBar tone="danger" label="读取失败" actions={<UiButton onClick={() => void runDetail()}>重试</UiButton>}>
+              调拨单读取失败，请重试。
+            </UiAlertBar>
           ) : (
             <div className="nj-muted" style={{ padding: '32px 0', textAlign: 'center' }}>正在读取调拨单…</div>
           )
         ) : (
-          <TransferReadBody
+          <TransferReadBodyV2
             data={data}
             activeRowKey={viewProduct?.rowKey ?? null}
             scanOpen={scanOpen}
             onToggleScan={toggleScan}
             onViewProduct={toggleViewProduct}
+            onOpenRowLabel={setLabelModal}
           />
         )}
       </UiDrawer>
 
-      {writeState.write.phase === 'uncertain' && (
-        recovery ? (
-          <SaleDialog
-            variant="transfer"
-            title={uncertainOperation.title}
-            close={() => setRecovery(false)}
-            footer={
-              <>
-                <button type="button" className="btn" onClick={() => void recover(workspace.checkReceipt())}>{uncertainOperation.check}</button>
-                <button type="button" className="btn primary" onClick={() => void recover(workspace.replayOriginal())}>{uncertainOperation.retry}</button>
-              </>
-            }
-          >
-            <p>{writeState.notice ?? uncertainOperation.body}</p>
-          </SaleDialog>
-        ) : null
-      )}
+      <UiModal
+        visible={writeState.write.phase === 'uncertain' && recovery}
+        title={uncertainOperation.title}
+        width={460}
+        onCancel={() => setRecovery(false)}
+        footer={
+          <>
+            <UiButton onClick={() => void recover(workspace.checkReceipt())}>{uncertainOperation.check}</UiButton>
+            <UiButton type="primary" onClick={() => void recover(workspace.replayOriginal())}>{uncertainOperation.retry}</UiButton>
+          </>
+        }
+      >
+        <p style={{ margin: 0 }}>{writeState.notice ?? uncertainOperation.body}</p>
+      </UiModal>
 
-      {confirm && h && (
-        <ConfirmDialog
-          variant="transfer"
-          tone={confirm === 'VOID' ? 'danger' : 'normal'}
-          title={{ APPROVE: '审核这张调拨单吗？', UNAPPROVE: '确认弃审这张调拨单吗？', VOID: '作废这张单吗？' }[confirm]}
-          confirmLabel={{ APPROVE: editing && workspace.hasDirtyDraft ? '保存并审核' : '确认审核', UNAPPROVE: '确认弃审', VOID: '确认作废' }[confirm]}
-          onCancel={() => setConfirm(null)}
-          onConfirm={() => void handleStatusConfirm()}
-        >
-          <p>{{
-            APPROVE: editing && workspace.hasDirtyDraft ? '将先保存当前修改，随后库存会从调出仓转到调入仓。' : '审核后，库存会从调出仓转到调入仓。',
-            UNAPPROVE: '弃审后两仓库存会撤回本次变动，单据将恢复为未审核并可直接修改。',
-            VOID: `作废后，单据 ${h.number} 不能再修改或审核，但仍可查看。`,
-          }[confirm]}</p>
-        </ConfirmDialog>
-      )}
+      <UiModal
+        visible={confirmMeta !== null}
+        title={confirmMeta?.title ?? ''}
+        width={440}
+        onCancel={() => setConfirm(null)}
+        footer={
+          <>
+            <UiButton onClick={() => setConfirm(null)}>取消</UiButton>
+            <UiButton
+              type="primary"
+              {...(confirmMeta?.danger ? { status: 'danger' as const } : {})}
+              disabled={busy}
+              onClick={() => void handleStatusConfirm()}
+            >
+              {confirmMeta?.confirmText ?? '确定'}
+            </UiButton>
+          </>
+        }
+      >
+        <p style={{ margin: 0 }}>{confirmMeta?.body}</p>
+      </UiModal>
 
-      {discardOpen && (
-        <ConfirmDialog
-          variant="transfer"
-          tone="danger"
-          title={isCreate ? unsavedChanges.leaveTitle : unsavedChanges.discardTitle}
-          cancelLabel="继续编辑"
-          confirmLabel={isCreate ? '放弃并返回' : '放弃修改'}
-          confirmDisabled={busy}
-          onCancel={() => setDiscardOpen(false)}
-          onConfirm={confirmDiscard}
-        >
-          <p>{isCreate ? unsavedChanges.leaveBody : unsavedChanges.discardBody}</p>
-        </ConfirmDialog>
-      )}
+      <UiModal
+        visible={discardOpen}
+        title={unsavedChanges.leaveTitle}
+        width={420}
+        onCancel={() => setDiscardOpen(false)}
+        footer={
+          <>
+            <UiButton onClick={() => setDiscardOpen(false)}>继续编辑</UiButton>
+            <UiButton type="primary" status="danger" disabled={busy} onClick={confirmDiscard}>放弃修改</UiButton>
+          </>
+        }
+      >
+        <p style={{ margin: 0 }}>{unsavedChanges.leaveBody}</p>
+      </UiModal>
 
-      {historyOpen && docId && session.reader.readHistory && (
-        <AsyncLeaf load={loadHistory} scope={scope} label="操作历史" layout="modal" close={() => setHistoryOpen(false)}>
-          {History => <History scope={scope} reader={{ readHistory: session.reader.readHistory! }} id={docId} close={() => setHistoryOpen(false)} denied={denied} />}
-        </AsyncLeaf>
-      )}
+      <TransferHistoryModalV2
+        visible={historyOpen}
+        transferId={docId}
+        {...(h?.number ? { docNumber: h.number } : {})}
+        scope={scope}
+        {...(session.reader.readHistory ? { reader: { readHistory: session.reader.readHistory } } : {})}
+        onClose={() => setHistoryOpen(false)}
+        denied={denied}
+      />
+
+      <TransferSlipPrintModalV2
+        visible={printOpen}
+        detail={data ?? null}
+        onClose={() => setPrintOpen(false)}
+      />
+
+      <TransferLabelModalHostV2
+        request={labelModal}
+        onClose={() => setLabelModal(null)}
+      />
     </>
   );
 }
