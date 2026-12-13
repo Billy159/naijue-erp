@@ -569,23 +569,13 @@ function MobilePhotoApp({ token }: { readonly token: string }) {
         );
       })()}
 
-      {/* 扫码浮层 */}
       {scanning && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 80, background: '#000', display: 'flex', flexDirection: 'column' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 16px', color: '#fff' }}>
-            <span style={{ fontSize: 15, fontWeight: 600 }}>扫吊牌条码</span>
-            <button type="button" onClick={stopScanner} style={{ border: 0, borderRadius: 8, background: 'rgba(255,255,255,0.2)', color: '#fff', padding: '6px 12px', fontSize: 13 }}>取消</button>
-          </div>
-          <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
-            <video ref={videoRef} playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-            <div style={{ position: 'absolute', left: '50%', top: '45%', transform: 'translate(-50%,-50%)', width: '76%', height: 140, border: '2px solid #00b42a', borderRadius: 12, boxShadow: '0 0 0 9999px rgba(0,0,0,0.45)' }} />
-          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 16px', color: '#fff' }}><span style={{ fontSize: 15, fontWeight: 600 }}>扫吊牌条码</span><button type="button" onClick={stopScanner} style={{ border: 0, borderRadius: 8, background: 'rgba(255,255,255,0.2)', color: '#fff', padding: '6px 12px', fontSize: 13 }}>取消</button></div>
+          <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}><video ref={videoRef} playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} /><div style={{ position: 'absolute', left: '50%', top: '45%', transform: 'translate(-50%,-50%)', width: '76%', height: 140, border: '2px solid #00b42a', borderRadius: 12, boxShadow: '0 0 0 9999px rgba(0,0,0,0.45)' }} /></div>
           <div style={{ padding: '14px 16px 24px', textAlign: 'center', color: '#c9cdd4', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div>将吊牌条码横放在绿框内自动识别</div>
-            <label style={{ display: 'block', padding: '10px 14px', borderRadius: 10, background: 'rgba(255,255,255,0.16)', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-              📷 对不上焦？用原相机拍吊牌识别
-              <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void decodeBarcodeFromPhotoFile(e.target.files?.[0]); e.target.value = ''; }} />
-            </label>
+            <label style={{ display: 'block', padding: '10px 14px', borderRadius: 10, background: 'rgba(255,255,255,0.16)', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>📷 对不上焦？用原相机拍吊牌识别<input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { void decodeBarcodeFromPhotoFile(e.target.files?.[0]); e.target.value = ''; }} /></label>
           </div>
         </div>
       )}

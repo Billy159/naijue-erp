@@ -221,24 +221,28 @@ test("public mobile retouched gallery: lists retouchedImages and serves thumbnai
   const colorId = entityId("color", "40000000-0000-4000-8000-000000000002");
   const imageId = "50000000-0000-4000-8000-000000000003";
   const uploadId = "60000000-0000-4000-8000-000000000004";
+  const manualImageId = "50000000-0000-4000-8000-000000000005";
+  const manualUploadId = "60000000-0000-4000-8000-000000000006";
   const token = "retouch-token-456";
   const stageDir = path.join(mediaRoot, "stages", uploadId);
+  const manualDir = path.join(mediaRoot, "stages", manualUploadId);
   await mkdir(stageDir, { recursive: true });
+  await mkdir(manualDir, { recursive: true });
   const jpg = await sharp({ create: { width: 24, height: 24, channels: 3, background: { r: 30, g: 40, b: 60 } } }).jpeg().toBuffer();
   const webp = await sharp({ create: { width: 16, height: 16, channels: 3, background: { r: 30, g: 40, b: 60 } } }).webp().toBuffer();
   await writeFile(path.join(stageDir, "original.bin"), jpg);
   await writeFile(path.join(stageDir, "thumbnail.webp"), webp);
+  await writeFile(path.join(stageDir, "manifest.json"), JSON.stringify({ commandKey: "retouch-abc123" }));
+  await writeFile(path.join(manualDir, "original.bin"), jpg);
+  await writeFile(path.join(manualDir, "thumbnail.webp"), webp);
+  await writeFile(path.join(manualDir, "manifest.json"), JSON.stringify({ commandKey: "product-edit-manual-1" }));
 
   const retouched: RetouchedProductImageRow[] = [{
-    id: imageId,
-    productId,
-    role: "MAIN",
-    colorId: null,
-    fileRef: `staged-product-media:${uploadId}`,
-    mime: "image/jpeg",
-    byteSize: jpg.length,
-    displayOrder: 1,
-    createdAt: "2026-12-13T06:00:00.000Z",
+    id: imageId, productId, role: "MAIN", colorId: null, fileRef: `staged-product-media:${uploadId}`,
+    mime: "image/jpeg", byteSize: jpg.length, displayOrder: 1, createdAt: "2026-12-13T06:00:00.000Z",
+  }, {
+    id: manualImageId, productId, role: "MAIN", colorId: null, fileRef: `staged-product-media:${manualUploadId}`,
+    mime: "image/jpeg", byteSize: jpg.length, displayOrder: 2, createdAt: "2026-12-13T06:00:00.000Z",
   }];
   const app = Fastify({ logger: false });
   await app.register(createProductColorPhotoHttpPlugin({
@@ -267,4 +271,7 @@ test("public mobile retouched gallery: lists retouchedImages and serves thumbnai
 
   const badTok = await app.inject({ method: "GET", url: `/mobile-photos/public/wrong-token/retouched/${imageId}/original` });
   assert.equal(badTok.statusCode, 404);
+
+  const manualBlocked = await app.inject({ method: "GET", url: `/mobile-photos/public/${token}/retouched/${manualImageId}/original` });
+  assert.equal(manualBlocked.statusCode, 404);
 });
