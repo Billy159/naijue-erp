@@ -91,13 +91,6 @@ function sumRawQuantities(raws: readonly string[]): string {
   }
 }
 
-function parsePosInt(raw: string): number {
-  const s = raw.trim();
-  if (!/^[1-9]\d*$/.test(s)) return 0;
-  const n = Number(s);
-  return Number.isSafeInteger(n) ? n : 0;
-}
-
 function ProductArchiveSidePanel(p: {
   target: ViewedProductTarget;
   productReader: ProductReadOnlyReader;
@@ -494,8 +487,8 @@ function TransferV2ProposalBody(p: {
 
   const toLabelLine = (line: (typeof draft.lines)[number]): DocumentLabelLineInput | null => {
     if (!line.sku) return null;
-    const n = parsePosInt(line.quantity);
-    if (n <= 0 || n > 1_000_000) return null;
+    const raw = line.quantity.trim();
+    if (!raw || raw === '0') return null;
     const id = transferProposalLineIdentity(line);
     return {
       skuId: line.sku.id,
@@ -504,14 +497,15 @@ function TransferV2ProposalBody(p: {
       colorName: line.sourceSnapshot?.colorName ?? id.colorName,
       fitName: line.sourceSnapshot?.fitName ?? id.fitName,
       sizeName: id.sizeName,
-      quantity: n,
+      quantity: raw,
     };
   };
 
   const hasBadLabelQty = (lines: typeof draft.lines) =>
     lines.some(l => {
-      const n = parsePosInt(l.quantity);
-      return n <= 0 || n > 1_000_000;
+      const raw = l.quantity.trim();
+      if (!/^[1-9]\d{0,18}$/.test(raw)) return true;
+      return BigInt(raw) > 1_000_000n;
     });
   const labelDisabled = p.busy || state.dirty || pendingRows.length > 0 || Object.keys(state.matrixQuantities).length > 0 || draft.lines.some(l => !l.sku);
 
@@ -855,7 +849,7 @@ export function TransferReadBody(p: {
                 colorName: ln.snapshot.colorName ?? color,
                 fitName: ln.snapshot.fitName ?? fit,
                 sizeName: ln.snapshot.sizeName ?? '',
-                quantity: parsePosInt(ln.quantity),
+                quantity: ln.quantity,
               }))}
             />
           ));
@@ -1129,10 +1123,11 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
   };
 
   const finishCreatedToView = useCallback((savedId: string) => {
-    p.options.view.reload = true;
-    p.options.reset();
-    p.options.navigate('transfer/view/' + encodeURIComponent(savedId));
-  }, [p.options]);
+    session.create.reset();
+    session.proposal.reset(true);
+    p.onListChanged();
+    p.onOpenDocument(savedId);
+  }, [session, p.onListChanged, p.onOpenDocument]);
 
   const approveNewlyCreated = async (savedId: string, savedVersion: number) => {
     setApproving(true);
@@ -1146,6 +1141,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
         if (!scope.active) return;
         const after = workspace.getSnapshot().write;
         if (['submitting', 'checking', 'replaying', 'uncertain'].includes(after.phase)) return;
+        if (after.phase !== 'committed') workspace.discardEditor();
       }
       if (scope.active) finishCreatedToView(savedId);
     } finally {
@@ -1341,13 +1337,10 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
       return;
     }
     stopScan();
-    const hadCreateAttempt = isCreate && (workspace.getSnapshot().editor !== null || workspace.getSnapshot().write.phase !== 'idle');
     workspace.discardEditor();
-    if (isCreate) session.proposal.reset(true);
-    if (hadCreateAttempt) {
-      p.options.reset();
-      p.options.navigate('transfer');
-      return;
+    if (isCreate) {
+      session.proposal.reset(true);
+      session.create.reset();
     }
     p.onClose();
   };
@@ -1356,11 +1349,10 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
     if (busy) return;
     stopScan();
     if (isCreate) {
-      if (!session.create.getSnapshot().preparing && !workspace.hasUnresolvedWrite && workspace.discardEditor() && session.proposal.reset(true)) {
+      if (!session.create.getSnapshot().preparing && !workspace.hasUnresolvedWrite && workspace.discardEditor() && session.proposal.reset(true) && session.create.reset()) {
         setDiscardOpen(false);
         setEditing(false);
-        p.options.reset();
-        p.options.navigate('transfer');
+        p.onClose();
       }
       return;
     }
@@ -1401,17 +1393,15 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
 
   const docLabelLines: DocumentLabelLineInput[] = useMemo(() => {
     if (!data || data.document.header.status === 'VOID') return [];
-    return data.document.lines
-      .map(ln => ({
-        skuId: ln.skuId,
-        productCode: ln.snapshot.productCode ?? '',
-        productName: ln.snapshot.productName ?? '',
-        colorName: ln.snapshot.colorName ?? '',
-        fitName: ln.snapshot.fitName ?? '',
-        sizeName: ln.snapshot.sizeName ?? '',
-        quantity: parsePosInt(ln.quantity),
-      }))
-      .filter(x => x.quantity > 0);
+    return data.document.lines.map(ln => ({
+      skuId: ln.skuId,
+      productCode: ln.snapshot.productCode ?? '',
+      productName: ln.snapshot.productName ?? '',
+      colorName: ln.snapshot.colorName ?? '',
+      fitName: ln.snapshot.fitName ?? '',
+      sizeName: ln.snapshot.sizeName ?? '',
+      quantity: ln.quantity,
+    }));
   }, [data]);
 
   const drawerTitle = (
