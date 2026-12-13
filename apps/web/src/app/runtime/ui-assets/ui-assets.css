@@ -129,15 +129,23 @@
 
 #page:has(.nj-transfer-v2-shell-root),
 #page:has(.nj-transfer-v2-root) {
-  padding: 0;
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--nj-color-surface);
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  height: 100vh !important;
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  background: var(--nj-color-surface) !important;
 }
 .nj-transfer-v2-shell-root {
+  width: 100%;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   height: 100%;
   display: flex;
@@ -145,7 +153,13 @@
   overflow: hidden;
   background: var(--nj-color-surface);
 }
+.nj-transfer-v2-shell-root > .nj-app-shell {
+  width: 100%;
+  height: 100%;
+}
 .nj-sidebar-account-slot {
+  width: 100%;
+  min-height: var(--nj-footer-height);
   height: var(--nj-footer-height);
   flex-shrink: 0;
   border-top: 1px solid var(--nj-color-border);
