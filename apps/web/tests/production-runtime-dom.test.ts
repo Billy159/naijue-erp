@@ -588,7 +588,7 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
         contents: `
           export { createElement, act } from 'react';
           export { createRoot } from 'react-dom/client';
-          export { TransferReadBody, sumRawQuantities } from './apps/web/src/app/runtime/documents/transfers-v2-drawer.tsx';
+          export { TransferReadBody, ProductArchiveSidePanel, sumRawQuantities } from './apps/web/src/app/runtime/documents/transfers-v2-drawer.tsx';
           export { detail as transferDetailFixture } from './apps/web/src/transfers/commands/fixtures.test-support.ts';
         `,
         resolveDir: REPO_ROOT,
@@ -640,6 +640,57 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
       assert.equal(dom.window.document.querySelector('aside[role="dialog"][aria-label="查看扫码记录"]'), null, `${status} Escape must close scan dialog`);
       assert.equal(dom.window.document.activeElement, scanBtn, `${status} closing scan dialog must restore focus to anchor button`);
     }
+
+    // Regression guard: switching ProductArchiveSidePanel from product A to failing product B
+    // must never retain product A's retail price or specs.
+    const scopeCtrl = new AbortController();
+    const archiveScope = {
+      active: true,
+      signal: scopeCtrl.signal,
+      identity: { role: 'ADMIN', roles: ['ADMIN'] },
+      routeInstanceId: 'transfer-archive-test',
+    };
+    const fakeProductReader = {
+      async readProductBasics(req: { parameters: { productId: string } }) {
+        if (req.parameters.productId === 'prod-a') {
+          return { id: 'prod-a', code: 'A001', name: '商品A', systemCode: 'NJ-A001', retailPrice: '1280.00' };
+        }
+        throw new Error('network failed for prod-b');
+      },
+      async readProductSpecifications(req: { parameters: { productId: string } }) {
+        if (req.parameters.productId === 'prod-a') {
+          return { colors: [{ id: 'c1', label: '黑色' }], fits: [{ id: 'f1', label: '常规' }], sizeGroup: { id: 'sg1', label: '上装' }, sizes: [{ id: 's1', label: '170/M' }] };
+        }
+        throw new Error('network failed for prod-b');
+      },
+      async readProductImages(req: { parameters: { productId: string } }) {
+        if (req.parameters.productId === 'prod-a') return { images: [] };
+        throw new Error('network failed for prod-b');
+      },
+    };
+    await actFn!(async () => {
+      root!.render(mod.createElement(mod.ProductArchiveSidePanel, {
+        target: { rowKey: 'row-a', productId: 'prod-a', code: 'A001', name: '商品A' },
+        productReader: fakeProductReader,
+        scope: archiveScope,
+        denied: () => {},
+        onClose: () => {},
+      }));
+    });
+    assert.match(host.textContent ?? '', /¥1280\.00/, 'product A retail price should render');
+
+    await actFn!(async () => {
+      root!.render(mod.createElement(mod.ProductArchiveSidePanel, {
+        target: { rowKey: 'row-b', productId: 'prod-b', code: 'B002', name: '商品B' },
+        productReader: fakeProductReader,
+        scope: archiveScope,
+        denied: () => {},
+        onClose: () => {},
+      }));
+    });
+    assert.doesNotMatch(host.textContent ?? '', /1280\.00/, 'failing product B must never display stale product A retail price');
+    assert.match(host.textContent ?? '', /商品资料读取失败/, 'failing product B must render error prompt');
+    scopeCtrl.abort();
   } finally {
     if (root && actFn) await actFn(async () => { root!.unmount(); });
     dom.window.close();

@@ -91,7 +91,7 @@ export function sumRawQuantities(raws: readonly string[]): string | null {
   }
 }
 
-function ProductArchiveSidePanel(p: {
+export function ProductArchiveSidePanel(p: {
   target: ViewedProductTarget;
   productReader: ProductReadOnlyReader;
   scope: ReadScope;
@@ -157,9 +157,9 @@ function ProductArchiveSidePanel(p: {
         </UiButton>
       </div>
       <div className="td-prod-side-body">
-        {archive.loading && !archive.basics ? (
+        {archive.loading ? (
           <div className="nj-muted" style={{ padding: '20px 0' }}>正在读取商品资料…</div>
-        ) : archive.error && !archive.basics ? (
+        ) : archive.error ? (
           <div className="nj-muted" style={{ padding: '20px 0' }}>
             商品资料读取失败。{' '}
             <UiButton type="text" onClick={archive.retry}>重试</UiButton>
@@ -1513,6 +1513,7 @@ export function TransfersV2Drawer(p: TransfersV2DrawerProps) {
 
   const sidePanelNode: ReactNode = viewProduct ? (
     <ProductArchiveSidePanel
+      key={viewProduct.productId}
       target={viewProduct}
       productReader={productReader}
       scope={scope}

@@ -224,13 +224,20 @@ export interface ProductArchiveData {
   error: boolean;
 }
 
+interface ScopedProductArchiveState extends ProductArchiveData {
+  productId: string | null;
+}
+
+const EMPTY_IMAGE_ID_MAP = new Map<string, string>();
+
 export function useProductArchive(p: {
   productId: string | null;
   productReader: ProductReadOnlyReader;
   scope: ReadScope;
   denied: (error: HttpQueryError) => void;
 }): ProductArchiveData & { retry: () => void; downloadAll: (items: { url: string; filename: string }[]) => Promise<void> } {
-  const [state, setState] = useState<ProductArchiveData>({
+  const [state, setState] = useState<ScopedProductArchiveState>({
+    productId: null,
     basics: null,
     specs: null,
     groups: [],
@@ -239,17 +246,19 @@ export function useProductArchive(p: {
     error: false,
   });
   const [attempt, setAttempt] = useState(0);
-  const idMapRef = useRef<Map<string, string>>(new Map());
+  const idMapRef = useRef<{ productId: string | null; map: Map<string, string> }>({ productId: null, map: new Map() });
 
   useEffect(() => {
     if (!p.productId || !p.scope.active) {
-      setState({ basics: null, specs: null, groups: [], imageIdByUrl: new Map(), loading: false, error: false });
+      idMapRef.current = { productId: null, map: new Map() };
+      setState({ productId: null, basics: null, specs: null, groups: [], imageIdByUrl: new Map(), loading: false, error: false });
       return;
     }
     const productId = p.productId;
     const ctrl = new AbortController();
     const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
-    setState(prev => ({ ...prev, loading: true, error: false }));
+    idMapRef.current = { productId, map: new Map() };
+    setState({ productId, basics: null, specs: null, groups: [], imageIdByUrl: new Map(), loading: true, error: false });
     void (async () => {
       try {
         const req = { parameters: { productId }, signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: productId };
@@ -260,15 +269,16 @@ export function useProductArchive(p: {
         ]);
         if (signal.aborted) return;
         const { groups, imageIdByUrl } = groupRetouchedImages(basics?.code ?? '', images?.images);
-        idMapRef.current = imageIdByUrl;
-        setState({ basics, specs, groups, imageIdByUrl, loading: false, error: false });
+        idMapRef.current = { productId, map: imageIdByUrl };
+        setState({ productId, basics, specs, groups, imageIdByUrl, loading: false, error: false });
       } catch (err) {
         if (signal.aborted) return;
         if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
           p.denied(err);
           return;
         }
-        setState(prev => ({ ...prev, loading: false, error: true }));
+        idMapRef.current = { productId, map: new Map() };
+        setState({ productId, basics: null, specs: null, groups: [], imageIdByUrl: new Map(), loading: false, error: true });
       }
     })();
     return () => ctrl.abort();
@@ -278,9 +288,10 @@ export function useProductArchive(p: {
     if (!p.productId || !p.scope.active) return;
     const productId = p.productId;
     for (let i = 0; i < items.length; i++) {
+      if (idMapRef.current.productId !== productId || !p.scope.active) return;
       const item = items[i]!;
       let targetUrl = item.url;
-      const imageId = idMapRef.current.get(item.url);
+      const imageId = idMapRef.current.map.get(item.url);
       if (imageId) {
         try {
           const orig = await p.productReader.readProductImage({
@@ -295,6 +306,7 @@ export function useProductArchive(p: {
           // Fallback to thumbnailUrl if original image fetch fails
         }
       }
+      if (idMapRef.current.productId !== productId || !p.scope.active) return;
       const link = document.createElement('a');
       link.href = targetUrl;
       link.download = item.filename;
@@ -306,5 +318,24 @@ export function useProductArchive(p: {
     }
   }, [p.productId, p.productReader, p.scope]);
 
-  return { ...state, retry: () => setAttempt(n => n + 1), downloadAll };
+  const matchesCurrent = Boolean(p.productId && state.productId === p.productId);
+  const current: ProductArchiveData = matchesCurrent
+    ? {
+        basics: state.basics,
+        specs: state.specs,
+        groups: state.groups,
+        imageIdByUrl: state.imageIdByUrl,
+        loading: state.loading,
+        error: state.error,
+      }
+    : {
+        basics: null,
+        specs: null,
+        groups: [],
+        imageIdByUrl: EMPTY_IMAGE_ID_MAP,
+        loading: Boolean(p.productId && p.scope.active),
+        error: false,
+      };
+
+  return { ...current, retry: () => setAttempt(n => n + 1), downloadAll };
 }
