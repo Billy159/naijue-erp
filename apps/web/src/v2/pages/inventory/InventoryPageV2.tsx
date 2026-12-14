@@ -38,7 +38,6 @@ import {
   UiPagination,
   UiProductPicker,
   UiWarehousePicker,
-  useWarehouseHistory,
   type UiFilterBarField,
 } from '../../ui/index.ts';
 import { useInventoryCandidates, useInventoryColorCandidates, useInventoryProductPicker, type BatchPasteFeedback } from './adapters.ts';
@@ -54,6 +53,7 @@ import {
   effectiveInventoryDisplaySettings,
   filterColorsSignature,
   INVENTORY_POPUP_ALIGN,
+  isAllCategoryTreeSelected,
   mergeInventoryDisplaySettingsUpdate,
   normalizeFilterSelectionIds,
   readInventoryDisplayPreferences,
@@ -159,7 +159,30 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   });
   const [scopeColorCache, setScopeColorCache] = useState<{ signature: string; items: readonly ColorOptionSummary[] } | null>(null);
 
-  const { recent: recentWarehouses, commit: commitRecentWarehouses } = useWarehouseHistory(`nj.erp.inventory.recentWarehouses:${p.principal.accountId}`);
+  const categoryTree = useMemo(() => buildCategoryTree(candidates.categories), [candidates.categories]);
+
+  const normalizeFilterForQuery = useCallback((filter: InventoryFilter): InventoryFilter => {
+    const collapseList = (items: readonly Selection[], allCount: number) =>
+      allCount > 0 && items.length >= allCount ? [] : items;
+    const catIds = filter.categories.map(c => c.id);
+    const categories = isAllCategoryTreeSelected(catIds, categoryTree) ? [] : filter.categories;
+    return {
+      ...filter,
+      categories,
+      warehouses: collapseList(filter.warehouses, candidates.warehouseOptions.warehouses.length),
+      suppliers: collapseList(filter.suppliers, candidates.supplierChoices.length),
+      fits: collapseList(filter.fits, candidates.fitChoices.length),
+      seasons: collapseList(filter.seasons, candidates.seasonChoices.length),
+    };
+  }, [
+    categoryTree,
+    candidates.warehouseOptions.warehouses.length,
+    candidates.supplierChoices.length,
+    candidates.fitChoices.length,
+    candidates.seasonChoices.length,
+  ]);
+
+  const effectiveDraft = useMemo(() => normalizeFilterForQuery(draft), [draft, normalizeFilterForQuery]);
 
   const handleBatchMatch = useCallback((feedback: BatchPasteFeedback) => {
     if (feedback.overflow) {
@@ -170,14 +193,14 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   }, []);
 
   const productPicker = useInventoryProductPicker({
-    inventoryReader, productReader, scope, selected: draft.products, categoryIds: draft.categories.map(c => c.id),
+    inventoryReader, productReader, scope, selected: draft.products, categoryIds: effectiveDraft.categories.map(c => c.id),
     denied: p.session.onAccessFailure, onBatchMatch: handleBatchMatch,
   });
 
   const run = useCallback((parameters?: InventoryParameters, refreshTotal = true) => {
     setSettingsOpen(false);
     setFilterNotice(null);
-    const rawParams: InventoryParameters = parameters ?? { filter: draft, page: 1, pageSize };
+    const rawParams: InventoryParameters = parameters ?? { filter: effectiveDraft, page: 1, pageSize };
     const productChanged =
       !parameters
       && Boolean(success)
@@ -189,11 +212,8 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     if (!parameters && (rawParams.filter.products.length === 0 || productChanged) && (draft.colors?.length ?? 0) > 0) {
       setDraft(old => ({ ...old, colors: [] }));
     }
-    const targetParams: InventoryParameters = { ...rawParams, filter: cleanedFilter };
+    const targetParams: InventoryParameters = { ...rawParams, filter: normalizeFilterForQuery(cleanedFilter) };
     const input = inventoryParametersWithoutSupplier(targetParams, showSupplier);
-    if (!parameters && input.filter.warehouses.length > 0) {
-      commitRecentWarehouses({ warehouses: input.filter.warehouses.map(w => w.id) });
-    }
     const generation = refreshTotal ? ++totalGeneration.current : totalGeneration.current;
     if (refreshTotal) independentTotal.reset();
     void query.run(input).then(outcome => {
@@ -201,7 +221,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
         void independentTotal.start(input);
       }
     });
-  }, [draft, pageSize, showSupplier, success, commitRecentWarehouses, independentTotal, query]);
+  }, [draft.colors, effectiveDraft, normalizeFilterForQuery, pageSize, showSupplier, success, independentTotal, query]);
 
   const latestRef = useRef({ run, success });
   latestRef.current = { run, success };
@@ -288,16 +308,24 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     rawIds: readonly string[],
     allCount: number,
   ) => {
-    const normalized = normalizeFilterSelectionIds(rawIds, allCount, INVENTORY_MAX_SELECTIONS);
-    if (!normalized.ok) {
-      setFilterNotice({ tone: 'warning', label: FILTER_LABELS[key], text: normalized.message });
+    const unique = [...new Set(rawIds)];
+    const isFull =
+      key === 'categories'
+        ? isAllCategoryTreeSelected(unique, categoryTree)
+        : allCount > 0 && unique.length >= allCount;
+    if (!isFull && unique.length > INVENTORY_MAX_SELECTIONS) {
+      setFilterNotice({
+        tone: 'warning',
+        label: FILTER_LABELS[key],
+        text: `单次最多选择 ${INVENTORY_MAX_SELECTIONS} 项，已保留原选择；如需全选请直接点击「全选」或清空该条件。`,
+      });
       return;
     }
     setFilterNotice(null);
     const lookup = key === 'colors' ? colorCandidates.labelMap : candidates.labelByKind[key];
     setDraft(old => {
       const existingMap = new Map((old[key] ?? []).map(x => [x.id, x]));
-      return { ...old, [key]: normalized.ids.map(id => existingMap.get(id) ?? { id, label: lookup.get(id) ?? id }) };
+      return { ...old, [key]: unique.map(id => existingMap.get(id) ?? { id, label: lookup.get(id) ?? id }) };
     });
   };
 
@@ -321,7 +349,9 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   };
 
   const dirty = Boolean(
-    success && JSON.stringify(normalizeFilterForCompare(draft, showSupplier)) !== JSON.stringify(normalizeFilterForCompare(success.parameters.filter, showSupplier)),
+    success
+    && JSON.stringify(normalizeFilterForCompare(effectiveDraft, showSupplier))
+      !== JSON.stringify(normalizeFilterForCompare(normalizeFilterForQuery(success.parameters.filter), showSupplier)),
   );
   const total = data?.allMatchesTotal ?? (summary.phase === 'ready' ? summary.total : undefined);
 
@@ -354,7 +384,6 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       setFoldProducts(new Set(data.products.map(x => x.id)));
     }
   };
-  const categoryTree = useMemo(() => buildCategoryTree(candidates.categories), [candidates.categories]);
   const appliedColors = success?.parameters.filter.colors ?? [];
   const hasProductScope = Boolean(success && success.parameters.filter.products.length > 0);
   const productColorSummaries = useMemo<readonly ColorOptionSummary[]>(() => {
@@ -392,23 +421,22 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       ),
     },
     {
-      key: 'categories', label: '商品分类', active: draft.categories.length > 0,
+      key: 'categories', label: '商品分类', active: effectiveDraft.categories.length > 0,
       render: id => (
         <InventoryCategorySelectV2
           id={id}
           tree={categoryTree}
           value={draft.categories.map(c => c.id)}
           placeholder="全部分类"
-          onChange={ids => updateDimension('categories', ids, candidates.categoryChoices.length)}
+          onChange={ids => updateDimension('categories', ids, categoryTree.length)}
         />
       ),
     },
     {
-      key: 'warehouses', label: '仓库', active: draft.warehouses.length > 0,
+      key: 'warehouses', label: '仓库', active: effectiveDraft.warehouses.length > 0,
       render: id => (
         <UiWarehousePicker
           {...candidates.warehouseOptions} id={id} label="仓库" valueKey="id" placeholder="全部仓库"
-          {...(recentWarehouses.warehouses ? { recentIds: recentWarehouses.warehouses } : {})}
           value={draft.warehouses.map(w => w.id)}
           onChange={ids => updateDimension('warehouses', ids, candidates.warehouseOptions.warehouses.length)}
         />
@@ -418,17 +446,17 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
 
   const advancedFields: UiFilterBarField[] = [
     ...(showSupplier ? [{
-      key: 'suppliers', label: '供应商', active: draft.suppliers.length > 0,
+      key: 'suppliers', label: '供应商', active: effectiveDraft.suppliers.length > 0,
       render: (id: string) => (
         <UiFilterSelect
-          id={id} label="供应商" choices={candidates.supplierChoices} value={draft.suppliers.map(s => s.id)}
-          placeholder="全部供应商" allLabel="全部供应商" searchPlaceholder="搜索供应商"
+          id={id} label="供应商" className="inv-v2-supplier-select" choices={candidates.supplierChoices} value={draft.suppliers.map(s => s.id)}
+          placeholder="全部供应商" allLabel="全部供应商" searchPlaceholder="搜索供应商名称或城市" metaTone="muted"
           onChange={ids => updateDimension('suppliers', ids, candidates.supplierChoices.length)}
         />
       ),
     } satisfies UiFilterBarField] : []),
     {
-      key: 'fits', label: '版型', active: draft.fits.length > 0,
+      key: 'fits', label: '版型', active: effectiveDraft.fits.length > 0,
       render: id => (
         <UiFilterSelect
           id={id} label="版型" choices={candidates.fitChoices} value={draft.fits.map(f => f.id)}
@@ -438,7 +466,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       ),
     },
     {
-      key: 'seasons', label: '季节', active: draft.seasons.length > 0,
+      key: 'seasons', label: '季节', active: effectiveDraft.seasons.length > 0,
       render: id => (
         <UiFilterSelect
           id={id} label="季节" choices={candidates.seasonChoices} value={draft.seasons.map(s => s.id)}

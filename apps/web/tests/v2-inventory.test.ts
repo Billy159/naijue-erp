@@ -321,6 +321,19 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   assert.ok(!pageSrc.includes('>刷新<'), 'InventoryPageV2 must not render redundant Refresh button in header');
   assert.ok(!pageSrc.includes('inv-v2-settings-grid'), 'Display settings must use single-column aligned list');
   assert.ok(pageSrc.includes('清除颜色筛选'), 'Empty state must expose a color-filter clear action when colors filter returns 0 rows');
+  assert.ok(!pageSrc.includes('useWarehouseHistory'), 'Inventory warehouse picker must not show 最近使用 history section');
+  assert.ok(!pageSrc.includes('recentIds='), 'Inventory warehouse picker must not pass recentIds');
+  assert.ok(pageSrc.includes('搜索供应商名称或城市'), 'Inventory supplier filter must match purchase supplier city search');
+
+  const adaptersSrc = fs.readFileSync(path.join(invDir, 'adapters.ts'), 'utf8');
+  assert.ok(adaptersSrc.includes('buildSupplierChoice'), 'Inventory supplier choices must reuse buildSupplierChoice with city meta');
+
+  const catSelectSrc = fs.readFileSync(path.join(invDir, 'InventoryCategorySelectV2.tsx'), 'utf8');
+  assert.ok(catSelectSrc.includes('onChange(isFull ? [] : tree.map(r => r.id))'), 'Category select-all must check all roots and toggle to 取消全选');
+
+  const prodDrawerSrc = fs.readFileSync(path.join(invDir, 'InventoryProductDrawerV2.tsx'), 'utf8');
+  assert.ok(prodDrawerSrc.includes('inv-v2-prod-title-left'), 'Product drawer must align title and 暂无精修图 inline per UI spec');
+  assert.ok(!invCss.includes('.inv-v2-prod-kv { padding:'), 'Product drawer archive grid must be clean borderless 2-col layout per UI spec');
 
   const matrixSrc = fs.readFileSync(path.join(invDir, 'InventoryMatrixV2.tsx'), 'utf8');
   assert.ok(matrixSrc.includes('ProductColorHeaderFilter'), 'InventoryMatrixV2 must provide product-scoped color header filter');
@@ -370,8 +383,9 @@ test('two-level category tree selection semantics and 3-way view level resolutio
   const afterAllChildren = toggleCategoryTreeChild(afterChildUncheck, 'c-tee', 'c-tee-s', tree);
   assert.deepEqual(afterAllChildren, ['c-tee']);
 
-  // Selecting all roots normalizes to [] (all categories)
+  // Selecting all roots normalizes to [] for query submission, while interactive mode keeps all roots checked
   assert.deepEqual(normalizeCategoryTreeIds(['c-tee', 'c-shirt'], tree), []);
+  assert.deepEqual(normalizeCategoryTreeIds(['c-tee', 'c-shirt'], tree, false), ['c-tee', 'c-shirt']);
 
   // 3-way view level resolution
   const colorKeys = new Set(['k1', 'k2']);

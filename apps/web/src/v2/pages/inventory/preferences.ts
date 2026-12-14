@@ -249,9 +249,19 @@ export function buildCategoryTree(items: readonly Candidate[]): readonly Categor
   }));
 }
 
+export function isAllCategoryTreeSelected(
+  ids: readonly string[],
+  tree: readonly CategoryTreeNode[],
+): boolean {
+  if (tree.length === 0) return false;
+  const set = new Set(ids);
+  return tree.every(root => set.has(root.id));
+}
+
 export function normalizeCategoryTreeIds(
   rawIds: readonly string[],
   tree: readonly CategoryTreeNode[],
+  collapseAll = true,
 ): readonly string[] {
   const set = new Set(rawIds);
   for (const root of tree) {
@@ -262,7 +272,7 @@ export function normalizeCategoryTreeIds(
       set.add(root.id);
     }
   }
-  if (tree.length > 0 && tree.every(root => set.has(root.id))) return [];
+  if (collapseAll && tree.length > 0 && tree.every(root => set.has(root.id))) return [];
   return [...set];
 }
 
@@ -270,6 +280,7 @@ export function toggleCategoryTreeParent(
   currentIds: readonly string[],
   parentId: string,
   tree: readonly CategoryTreeNode[],
+  collapseAll = true,
 ): readonly string[] {
   const root = tree.find(node => node.id === parentId);
   if (!root) return currentIds;
@@ -281,7 +292,7 @@ export function toggleCategoryTreeParent(
     set.add(parentId);
     for (const child of root.children) set.delete(child.id);
   }
-  return normalizeCategoryTreeIds([...set], tree);
+  return normalizeCategoryTreeIds([...set], tree, collapseAll);
 }
 
 export function toggleCategoryTreeChild(
@@ -289,6 +300,7 @@ export function toggleCategoryTreeChild(
   parentId: string,
   childId: string,
   tree: readonly CategoryTreeNode[],
+  collapseAll = true,
 ): readonly string[] {
   const root = tree.find(node => node.id === parentId);
   if (!root) return currentIds;
@@ -303,7 +315,7 @@ export function toggleCategoryTreeChild(
   } else {
     set.add(childId);
   }
-  return normalizeCategoryTreeIds([...set], tree);
+  return normalizeCategoryTreeIds([...set], tree, collapseAll);
 }
 
 export const INVENTORY_POPUP_ALIGN = { top: 4, bottom: 4 } as const;

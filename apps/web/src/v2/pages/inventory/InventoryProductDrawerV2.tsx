@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { copyProductCode } from '../../../components/copy-product-code.ts';
 import type { Selection } from '../../../inventory/contracts.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
@@ -25,18 +25,21 @@ export function InventoryProductDrawerV2(p: InventoryProductDrawerV2Props) {
     denied: p.denied,
   });
 
+  useEffect(() => { setCopied(false); }, [p.product?.id]);
+
   const showSupplier = canViewProductSupplier(p.scope.identity);
   const showYear = canViewProductYear(p.scope.identity);
 
   const code = archive.basics?.code || p.product?.label || '';
   const name = archive.basics?.name || '—';
-  const price = archive.basics?.retailPrice ? `¥${archive.basics.retailPrice}` : '';
+  const priceRaw = archive.basics?.retailPrice;
+  const price = priceRaw ? (priceRaw.startsWith('¥') ? priceRaw : `¥${priceRaw}`) : '';
 
   const attrs: readonly [string, string | null | undefined][] = [
     ['系统货号', archive.basics?.systemCode],
     ['商品分类', archive.basics?.categoryLabel],
-    ['季节', archive.basics?.seasonLabel],
     ...(showYear ? [['年份', archive.basics?.yearLabel] as [string, string | null | undefined]] : []),
+    ['季节', archive.basics?.seasonLabel],
     ['厚薄', archive.basics?.thickness],
     ['领型 / 裤型', archive.basics?.collarPantsType],
     ...(showSupplier ? [['供应商', archive.basics?.supplierLabel] as [string, string | null | undefined]] : []),
@@ -57,7 +60,7 @@ export function InventoryProductDrawerV2(p: InventoryProductDrawerV2Props) {
       onClose={p.onClose}
       title={
         <div className="inv-v2-prod-head-title">
-          <span>商品资料</span>
+          <strong>商品资料</strong>
           {code ? (
             <UiButton
               type="text"
@@ -114,7 +117,7 @@ export function InventoryProductDrawerV2(p: InventoryProductDrawerV2Props) {
       ) : (
         <>
           <div className="inv-v2-prod-title-bar">
-            <div>
+            <div className="inv-v2-prod-title-left">
               <h4>{name}</h4>
               {!hasRetouched ? <span className="inv-v2-prod-no-img">暂无精修图</span> : null}
             </div>
