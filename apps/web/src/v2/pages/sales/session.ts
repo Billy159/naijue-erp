@@ -1003,6 +1003,203 @@ export class V2SalesMatrixSession {
     };
   }
 
+  /**
+   * Inline multi-select spec split (color / fit / size):
+   * - 1 selected id delegates to replaceRowSpec (preserving duplicate merge prompt).
+   * - >=2 selected ids splits the row in-place into multiple independent SKU rows right underneath,
+   *   carrying quantity & pricing, freezing saved DISCOUNT clones to UNIT_PRICE, merging exact duplicates,
+   *   and enforcing the 200-line cap.
+   */
+  replaceRowSpecsMultiple(
+    rowId: string,
+    kind: 'color' | 'fit' | 'size',
+    nextIds: readonly string[],
+  ): SalesRowSpecReplaceResult & { readonly createdCount?: number; readonly mergedCount?: number } {
+    const deduped = [...new Set(nextIds.filter(Boolean))];
+    if (deduped.length === 0) return { status: 'noop' };
+    if (deduped.length === 1) return this.replaceRowSpec(rowId, kind, deduped[0]!, false);
+
+    const draft = this.#state.draft;
+    const rowIndex = draft.rows.findIndex(r => r.id === rowId);
+    const row = rowIndex >= 0 ? draft.rows[rowIndex] : undefined;
+    if (!row || row.phase !== 'ready') return { status: 'noop' };
+
+    const findSpec = (specKind: 'color' | 'fit' | 'size', id: string): SalesMatrixSpec | null => {
+      const hit = row.skus.find(s => (specKind === 'color' ? s.colorId === id : specKind === 'fit' ? s.fitId === id : s.sizeId === id));
+      if (hit) {
+        return { id, name: specKind === 'color' ? hit.colorName : specKind === 'fit' ? hit.fitName : hit.sizeName };
+      }
+      // Preserve historical / disabled spec already attached to a saved row
+      const existing = specKind === 'color' ? row.color : specKind === 'fit' ? row.fit : row.size;
+      return existing && existing.id === id ? existing : null;
+    };
+
+    const resolvedSpecs = deduped
+      .map(id => findSpec(kind, id))
+      .filter((item): item is SalesMatrixSpec => item !== null);
+    if (resolvedSpecs.length === 0) return { status: 'noop' };
+    if (resolvedSpecs.length === 1) return this.replaceRowSpec(rowId, kind, resolvedSpecs[0]!.id, false);
+
+    const rawQty = getSalesRowQuantity(row).trim();
+    const carriedQty = rawQty || (row.direction === 'NEG' ? '-1' : '1');
+    const carriedNum = /^-?[1-9]\d{0,18}$/.test(carriedQty) ? BigInt(carriedQty) : 0n;
+    const hadSavedLines = Object.keys(row.sourceLineBySize).length > 0;
+    const freezeSavedDiscount = hadSavedLines && row.pricingRule === 'DISCOUNT' && row.isGift !== true;
+    const frozenPrice = freezeSavedDiscount ? resolveSalesRowPriceDisplay(row) : null;
+
+    // Build working list excluding the original row (we will re-insert the split rows at rowIndex)
+    const beforeRows = draft.rows.slice(0, rowIndex);
+    const afterRows = draft.rows.slice(rowIndex + 1);
+    const workingRows: SalesMatrixDraftRow[] = [...beforeRows, ...afterRows];
+    const insertedRows: SalesMatrixDraftRow[] = [];
+
+    let usedOriginalRowId = false;
+    let firstRowId: string | undefined;
+    let createdCount = 0;
+    let mergedCount = 0;
+    let hitLineLimit = false;
+
+    for (const spec of resolvedSpecs) {
+      const nextColor = kind === 'color' ? spec : row.color;
+      let nextFit = kind === 'fit' ? spec : row.fit;
+      let nextSize = kind === 'size' ? spec : row.size;
+
+      if (kind === 'color' && nextColor && nextColor.id !== row.color?.id) {
+        const fitsForColor = row.skus.filter(s => s.colorId === nextColor.id);
+        if (!nextFit || !fitsForColor.some(s => s.fitId === nextFit!.id)) {
+          const autoFit = defaultDocumentFit(row.skus, nextColor.id);
+          nextFit = autoFit ? { id: autoFit.id, name: autoFit.name } : null;
+        }
+      }
+      if (((kind === 'color' && nextColor?.id !== row.color?.id) || (kind === 'fit' && nextFit?.id !== row.fit?.id)) && nextColor && nextFit) {
+        const sizesForSpec = row.skus.filter(s => s.colorId === nextColor.id && s.fitId === nextFit!.id);
+        if (nextSize && !sizesForSpec.some(s => s.sizeId === nextSize!.id)) {
+          nextSize = sizesForSpec.length === 1 ? { id: sizesForSpec[0]!.sizeId, name: sizesForSpec[0]!.sizeName } : null;
+        } else if (!nextSize && sizesForSpec.length === 1) {
+          nextSize = { id: sizesForSpec[0]!.sizeId, name: sizesForSpec[0]!.sizeName };
+        }
+      }
+
+      const sameAsOriginal = nextColor?.id === row.color?.id
+        && nextFit?.id === row.fit?.id
+        && nextSize?.id === row.size?.id;
+      const pricingPatch = !sameAsOriginal && freezeSavedDiscount
+        ? {
+            pricingRule: 'UNIT_PRICE' as const,
+            dealPrice: frozenPrice?.dealPrice ?? row.dealPrice,
+            discount: '',
+          }
+        : {
+            pricingRule: row.pricingRule,
+            dealPrice: row.dealPrice,
+            discount: row.discount,
+          };
+
+      // Check duplicate merge against existing rows + already inserted rows
+      if (nextColor && nextFit && nextSize) {
+        const mergeKey = salesMatrixMergeKey({
+          productId: row.product.id,
+          colorId: nextColor.id,
+          fitId: nextFit.id,
+          direction: row.direction,
+          isGift: row.isGift,
+          pricingRule: pricingPatch.pricingRule,
+          dealPrice: pricingPatch.dealPrice,
+          discount: pricingPatch.discount,
+          zeroConfirmed: row.zeroConfirmed,
+        });
+
+        const matchRow = (other: SalesMatrixDraftRow) =>
+          Boolean(other.color && other.fit && other.size?.id === nextSize!.id)
+          && salesMatrixMergeKey({
+            productId: other.product.id,
+            colorId: other.color!.id,
+            fitId: other.fit!.id,
+            direction: other.direction,
+            isGift: other.isGift,
+            pricingRule: other.pricingRule,
+            dealPrice: other.dealPrice,
+            discount: other.discount,
+            zeroConfirmed: other.zeroConfirmed,
+          }) === mergeKey;
+
+        const existingIdx = workingRows.findIndex(matchRow);
+        const insertedIdx = existingIdx < 0 ? insertedRows.findIndex(matchRow) : -1;
+        if (existingIdx >= 0 || insertedIdx >= 0) {
+          const target = existingIdx >= 0 ? workingRows[existingIdx]! : insertedRows[insertedIdx]!;
+          const prevRaw = (target.sizeQuantities[nextSize.id] ?? '').trim();
+          const prevQ = /^-?[1-9]\d{0,18}$/.test(prevRaw) ? BigInt(prevRaw) : 0n;
+          const sum = prevQ + carriedNum;
+          const updatedTarget: SalesMatrixDraftRow = {
+            ...target,
+            sizeQuantities: sum === 0n ? {} : { [nextSize.id]: sum.toString() },
+          };
+          if (existingIdx >= 0) workingRows[existingIdx] = updatedTarget;
+          else insertedRows[insertedIdx] = updatedTarget;
+          if (!firstRowId) firstRowId = target.id;
+          mergedCount++;
+          continue;
+        }
+      }
+
+      if (workingRows.length + insertedRows.length >= 200) {
+        hitLineLimit = true;
+        break;
+      }
+
+      const id = !usedOriginalRowId ? row.id : `sales-row-${++this.#nextRow}`;
+      usedOriginalRowId = true;
+      if (!firstRowId) firstRowId = id;
+      insertedRows.push({
+        ...row,
+        id,
+        color: nextColor,
+        fit: nextFit,
+        size: nextSize,
+        pendingQty: nextSize ? '' : carriedQty,
+        sizeQuantities: nextSize ? { [nextSize.id]: carriedQty } : {},
+        sourceLineBySize: sameAsOriginal ? row.sourceLineBySize : {},
+        ...pricingPatch,
+      });
+      createdCount++;
+    }
+
+    if (insertedRows.length === 0 && mergedCount === 0) {
+      if (hitLineLimit) {
+        this.#edit(draft, '本单明细已达 200 行上限，部分规格未展开。');
+      }
+      return { status: 'noop' };
+    }
+
+    const finalRows = [
+      ...workingRows.slice(0, beforeRows.length),
+      ...insertedRows,
+      ...workingRows.slice(beforeRows.length),
+    ];
+    const anyNeg = finalRows.some(r =>
+      Object.values(r.sizeQuantities).some(v => v.trim().startsWith('-'))
+      || Boolean(r.pendingQty?.trim().startsWith('-')),
+    );
+    const rawDiscount = draft.orderDiscount.trim();
+    const parsedDiscount = rawDiscount === '' ? 0n : parseYuanToMinor(rawDiscount);
+    const hasNonZeroOrInvalidDiscount = parsedDiscount === null || parsedDiscount !== 0n;
+    const preserveHistorical = Boolean(draft.historicalSaleOrigin);
+    const clearedDiscount = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount;
+    const nextDiscount = clearedDiscount ? '0.00' : draft.orderDiscount;
+    const notices = [
+      ...(clearedDiscount ? [mixedSalesDiscountNotice] : []),
+      ...(hitLineLimit ? ['本单明细已达 200 行上限，部分规格未展开。'] : []),
+    ];
+    const notice = notices.length > 0 ? notices.join('；') : null;
+    this.#edit({ ...draft, orderDiscount: nextDiscount, rows: finalRows }, notice);
+    return {
+      status: 'updated',
+      ...(firstRowId ? { targetRowId: firstRowId } : {}),
+      createdCount,
+      mergedCount,
+    };
+  }
+
   setRowQuantity(rowId: string, raw: string): boolean {
     const row = this.#state.draft.rows.find(r => r.id === rowId);
     if (!row) return false;

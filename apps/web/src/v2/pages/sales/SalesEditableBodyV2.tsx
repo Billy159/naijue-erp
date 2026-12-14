@@ -35,10 +35,11 @@ import {
   buildSalesWarehousePickerOptions,
   groupSalesRetouchedImages,
 } from './adapters.ts';
-import { SalesBatchSizeModalV2, SalesPriceInputWithPopover } from './SalesBatchSizeModalV2.tsx';
 import { SalesCustomerSelectV2 } from './SalesCustomerSelectV2.tsx';
 import type { SalesLabelLineInput, SalesLabelModalRequest } from './SalesLabelModalV2.tsx';
+import { SalesPriceInputWithPopover } from './SalesPriceInputV2.tsx';
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
+import { SalesSpecMultiSelectV2 } from './SalesSpecMultiSelectV2.tsx';
 import {
   computeSalesCreditStatus,
   computeSalesMatrixLiveSummary,
@@ -166,13 +167,10 @@ export function SalesEditableBodyV2(p: {
   const [refRetry, setRefRetry] = useState(0);
   const [hallSyncNotice, setHallSyncNotice] = useState('');
 
-  // Size groups dictionary (canonical size ordering & batch modal)
+  // Size groups dictionary (canonical size ordering)
   const [groups, setGroups] = useState<ReadonlyMap<string, DictionarySizeGroup>>(() => new Map());
   const [groupError, setGroupError] = useState(false);
   const [groupRetry, setGroupRetry] = useState(0);
-
-  // Multi-spec batch entry modal
-  const [batchModalOpen, setBatchModalOpen] = useState(false);
 
   // Entry product search cache (customer-scoped for accurate wholesale/lastDealPrice/minimumPrice)
   const [entryProductMap, setEntryProductMap] = useState<ReadonlyMap<string, CurrentFormProduct>>(() => new Map());
@@ -217,11 +215,11 @@ export function SalesEditableBodyV2(p: {
       if (!container) return;
       const esc = CSS.escape(row.id);
       if (!row.color) {
-        container.querySelector<HTMLElement>(`[data-sales-spec="${esc}:color"] .arco-select-view`)?.focus();
+        container.querySelector<HTMLElement>(`[data-sales-spec="${esc}:color"] button`)?.focus();
       } else if (!row.fit) {
-        container.querySelector<HTMLElement>(`[data-sales-spec="${esc}:fit"] .arco-select-view`)?.focus();
+        container.querySelector<HTMLElement>(`[data-sales-spec="${esc}:fit"] button`)?.focus();
       } else if (!row.size) {
-        container.querySelector<HTMLElement>(`[data-sales-spec="${esc}:size"] .arco-select-view`)?.focus();
+        container.querySelector<HTMLElement>(`[data-sales-spec="${esc}:size"] button`)?.focus();
       } else {
         const qtyInput = container.querySelector<HTMLInputElement>(`input[data-sales-qty="${esc}"]`);
         if (qtyInput && !qtyInput.disabled) {
@@ -675,15 +673,16 @@ export function SalesEditableBodyV2(p: {
     return lines;
   };
 
-  const handleSpecChange = (dr: SalesMatrixDraftRow, kind: 'color' | 'fit' | 'size', nextId: string) => {
-    if (!nextId) return;
+  const handleSpecConfirm = (dr: SalesMatrixDraftRow, kind: 'color' | 'fit' | 'size', nextIds: readonly string[]) => {
+    if (!nextIds.length) return;
     p.onClearRowError(dr.id);
-    const res = m.replaceRowSpec(dr.id, kind, nextId, false);
+    const res = m.replaceRowSpecsMultiple(dr.id, kind, nextIds);
     if (res.status === 'needs-merge' && res.nextColor && res.nextFit && res.nextSize) {
+      const mergedNextId = kind === 'color' ? res.nextColor.id : kind === 'fit' ? res.nextFit.id : res.nextSize.id;
       setMergePrompt({
         rowId: dr.id,
         kind,
-        nextId,
+        nextId: mergedNextId,
         productCode: dr.product.code,
         productName: dr.product.name,
         nextColorName: res.nextColor.name,
@@ -693,14 +692,8 @@ export function SalesEditableBodyV2(p: {
       });
       return;
     }
-    if (res.status === 'updated' && kind === 'size') {
-      requestAnimationFrame(() => {
-        const qtyInput = rootRef.current?.querySelector<HTMLInputElement>(`input[data-sales-qty="${CSS.escape(dr.id)}"]`);
-        if (qtyInput && !qtyInput.disabled) {
-          qtyInput.focus();
-          qtyInput.select();
-        }
-      });
+    if (res.status === 'updated' && res.targetRowId) {
+      setAutoFocusRowId(res.targetRowId);
     }
   };
 
@@ -1223,9 +1216,6 @@ export function SalesEditableBodyV2(p: {
               {draft.rows.length > 0 ? <span className="td-section-sub">共 {draft.rows.length} 条</span> : null}
             </div>
             <div className="td-section-actions">
-              <UiButton disabled={p.busy} onClick={() => setBatchModalOpen(true)}>
-                按尺码批量录
-              </UiButton>
               <UiButton
                 type={p.scanOpen ? 'secondary' : 'primary'}
                 className={p.scanOpen ? 'td-scan-trigger' : 'td-scan-primary-btn'}
@@ -1362,14 +1352,15 @@ export function SalesEditableBodyV2(p: {
                             data-sales-spec={`${dr.id}:color`}
                             className={`nj-field-err-wrap${rowErr?.color ? ' is-field-error' : ''}`}
                           >
-                            <UiSelect
-                              variant="inline"
+                            <SalesSpecMultiSelectV2
                               ariaLabel={`${dr.product.code} 颜色`}
-                              value={dr.color?.id ?? ''}
+                              title="选择颜色"
                               placeholder="颜色"
+                              value={dr.color?.id ?? ''}
+                              {...(dr.color?.name ? { displayLabel: dr.color.name } : {})}
                               disabled={tableDisabled || dr.phase !== 'ready'}
-                              choices={colorOpts}
-                              onChange={cid => handleSpecChange(dr, 'color', cid)}
+                              options={colorOpts}
+                              onConfirm={ids => handleSpecConfirm(dr, 'color', ids)}
                             />
                             {rowErr?.color ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.color}</span> : null}
                           </div>
@@ -1380,14 +1371,15 @@ export function SalesEditableBodyV2(p: {
                             data-sales-spec={`${dr.id}:fit`}
                             className={`nj-field-err-wrap${rowErr?.fit ? ' is-field-error' : ''}`}
                           >
-                            <UiSelect
-                              variant="inline"
+                            <SalesSpecMultiSelectV2
                               ariaLabel={`${dr.product.code} 版型`}
-                              value={dr.fit?.id ?? ''}
+                              title="选择版型"
                               placeholder="版型"
+                              value={dr.fit?.id ?? ''}
+                              {...(dr.fit?.name ? { displayLabel: dr.fit.name } : {})}
                               disabled={tableDisabled || dr.phase !== 'ready'}
-                              choices={fitOpts}
-                              onChange={fid => handleSpecChange(dr, 'fit', fid)}
+                              options={fitOpts}
+                              onConfirm={ids => handleSpecConfirm(dr, 'fit', ids)}
                             />
                             {rowErr?.fit ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.fit}</span> : null}
                           </div>
@@ -1398,14 +1390,15 @@ export function SalesEditableBodyV2(p: {
                             data-sales-spec={`${dr.id}:size`}
                             className={`nj-field-err-wrap${rowErr?.size ? ' is-field-error' : ''}`}
                           >
-                            <UiSelect
-                              variant="inline"
+                            <SalesSpecMultiSelectV2
                               ariaLabel={`${dr.product.code} 尺码`}
-                              value={dr.size?.id ?? ''}
+                              title="选择尺码"
                               placeholder="尺码"
+                              value={dr.size?.id ?? ''}
+                              {...(dr.size?.name ? { displayLabel: dr.size.name } : {})}
                               disabled={tableDisabled || dr.phase !== 'ready'}
-                              choices={sizeOpts}
-                              onChange={sid => handleSpecChange(dr, 'size', sid)}
+                              options={sizeOpts}
+                              onConfirm={ids => handleSpecConfirm(dr, 'size', ids)}
                             />
                             {rowErr?.size ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.size}</span> : null}
                           </div>
@@ -1621,23 +1614,6 @@ export function SalesEditableBodyV2(p: {
           </div>
         </div>
       </div>
-
-      <SalesBatchSizeModalV2
-        visible={batchModalOpen}
-        businessType={draft.businessType}
-        customer={draft.customer}
-        hideWholesalePrices={p.caps.hideWholesalePrices}
-        isOperationalSalesperson={p.caps.hideWholesalePrices}
-        session={p.session}
-        entryProductChoices={entryProductChoices}
-        entryProductMap={entryProductMap}
-        searchEntryProductsPage={searchEntryProductsPage}
-        readEntryProductDetail={readEntryProductDetail}
-        historyKey={`nj.erp.sales.entryProducts:${p.principal.accountId}`}
-        initialGroups={groups}
-        onConfirm={entries => m.addBatchSkuEntries(entries)}
-        onClose={() => setBatchModalOpen(false)}
-      />
 
       {/* Modals */}
       <UiModal
