@@ -76,6 +76,7 @@
 .nj-product-single-val strong { font-weight:var(--nj-font-weight-semibold);flex-shrink:0;font-variant-numeric:tabular-nums; }
 .nj-product-single-val span { color:var(--nj-color-text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .nj-product-input--inline { height:28px;padding:0 4px 0 6px;background:transparent;border-color:transparent;border-radius:var(--nj-radius-small); }
-.nj-product-input--inline:hover:not(.open) { background:var(--nj-color-primary-surface);border-color:var(--nj-color-primary-border-soft); }
+.nj-product-input--inline:hover:not(.open):not(.nj-product-input--disabled) { background:var(--nj-color-primary-surface);border-color:var(--nj-color-primary-border-soft); }
+.nj-product-input--disabled { opacity:0.6;cursor:not-allowed; }
 .nj-product-input--inline > svg { opacity:0.5;flex-shrink:0; }
 .nj-product-input--inline:is(:hover,.open) > svg { opacity:1; }

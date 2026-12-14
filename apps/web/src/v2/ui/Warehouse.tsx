@@ -1,21 +1,9 @@
 import React from 'react';
 import {UiFilterSelect} from './filters.tsx';
 import {UiSelect} from './controls.tsx';
+import {orderedWarehouses, type WarehouseOptions} from './warehouse-order.ts';
 
-export interface WarehouseOptions {
-  warehouses: readonly {id:string;name:string;city:string;initials?:string}[];
-  mainWarehouseId?:string;
-  employeeWarehouseId?:string;
-}
-
-export function orderedWarehouses(options: WarehouseOptions) {
-  return [...options.warehouses].sort((a, b) =>
-    Number(b.id === options.employeeWarehouseId) - Number(a.id === options.employeeWarehouseId)
-    || Number(b.id === options.mainWarehouseId) - Number(a.id === options.mainWarehouseId)
-    || Number(b.city === '杭州') - Number(a.city === '杭州')
-    || a.city.localeCompare(b.city, 'zh-CN') || a.name.localeCompare(b.name, 'zh-CN')
-  );
-}
+export {orderedWarehouses, type WarehouseOptions};
 
 
 export interface UiWarehousePickerProps extends WarehouseOptions {
@@ -43,7 +31,7 @@ export function UiWarehousePicker({id,label,value,onChange,valueKey='id',mode='m
         value:w[valueKey],
         label:w.name,
         meta:isExcluded?`已选 · ${w.city}`:w.city,
-        search:[w.name,w.city,w.initials].join(' '),
+        search:[w.name,w.province,w.city,w.initials].filter(Boolean).join(' '),
         ...(w.id===options.employeeWarehouseId ? { badge:'我的仓库' } : {}),
         disabled:isExcluded,
       };
@@ -53,7 +41,7 @@ export function UiWarehousePicker({id,label,value,onChange,valueKey='id',mode='m
   }
   const ordered=allOrdered.filter(w=>!excluded.has(w.id)&&!excluded.has(w[valueKey]));
   const choices=ordered.map(w=>({
-    value:w[valueKey], label:w.name, meta:w.city, search:[w.name,w.city,w.initials].join(' '),
+    value:w[valueKey], label:w.name, meta:w.city, search:[w.name,w.province,w.city,w.initials].filter(Boolean).join(' '),
     ...(w.id===options.employeeWarehouseId ? { badge:'我的仓库' } : {}),
   }));
   const quickValues=recentIds.filter(key=>key!==options.employeeWarehouseId)

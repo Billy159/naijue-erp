@@ -6,43 +6,9 @@ import { canViewProductSupplier, canViewProductYear } from '../../../products/pr
 import type { TransferWarehouse, TransferWarehouseReader } from '../../../transfers/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import type { ProductChoice, ProductPhotoGroup, ProductPhotoRole, UiProductSearchPageResult, WarehouseOptions } from '../../ui/index.ts';
+import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from './warehouse-region.ts';
 
-const CITY_RULES: readonly (readonly [RegExp, string, string])[] = [
-  [/杭州|丁桥|多立方|下沙|临平|西湖|萧山|滨江|余杭|富阳|临安|建德|桐庐|淳安/, '杭州', 'hz'],
-  [/金华|义乌|兰溪|永康|东阳|浦江|武义|磐安/, '金华', 'jh'],
-  [/宁波|余姚|宁海|慈溪|奉化|象山/, '宁波', 'nb'],
-  [/舟山|普陀|定海|岱山|嵊泗/, '舟山', 'zs'],
-  [/台州|临海|温岭|玉环|天台|仙居|三门|椒江|黄岩|路桥/, '台州', 'tz'],
-  [/温州|世贸|大西洋|乐清|瑞安|永嘉|苍南|平阳|龙港/, '温州', 'wz'],
-  [/绍兴|嵊州|诸暨|新昌|上虞|柯桥/, '绍兴', 'sx'],
-  [/嘉兴|海宁|桐乡|平湖|嘉善|海盐/, '嘉兴', 'jx'],
-  [/湖州|德清|长兴|安吉/, '湖州', 'huz'],
-  [/衢州|江山|龙游|常山|开化/, '衢州', 'qz'],
-  [/丽水|龙泉|青田|缙云|遂昌/, '丽水', 'ls'],
-  [/合肥|巢湖|肥东|肥西|长丰|庐江/, '合肥', 'hf'],
-  [/六安|舒城|霍邱|金寨|霍山/, '六安', 'la'],
-  [/芜湖|马鞍山|安庆|蚌埠|阜阳|宣城|铜陵|池州|黄山|滁州|宿州|淮南|淮北|亳州/, '', ''],
-  [/无锡|宜兴|江阴/, '无锡', 'wx'],
-  [/苏州|昆山|常熟|张家港|太仓/, '苏州', 'sz'],
-  [/南京|常州|南通|扬州|镇江|泰州|盐城|徐州|淮安|连云港|宿迁/, '', ''],
-  [/上海/, '上海', 'sh'],
-];
-
-export function inferWarehouseCity(name: string, hallName?: string | null): string {
-  const source = `${name} ${hallName ?? ''}`;
-  for (const [pattern, city] of CITY_RULES) {
-    const match = pattern.exec(source);
-    if (match) return city || match[0];
-  }
-  const trimmed = name.trim();
-  if (/^[\u4e00-\u9fa5]{2}/.test(trimmed)) return trimmed.slice(0, 2);
-  return '';
-}
-
-export function inferWarehouseInitials(name: string, city: string, hallName?: string | null): string {
-  const matched = CITY_RULES.find(([, c]) => c && c === city);
-  return `${name} ${city} ${matched?.[2] ?? ''} ${hallName ?? ''}`.toLowerCase();
-}
+export { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince };
 
 const RETOUCHED_ROLES: readonly { role: ProductPhotoRole; label: string }[] = [
   { role: 'MAIN', label: '主图' },
@@ -135,13 +101,17 @@ export function useTransferWarehouses(p: {
 
   const warehouseOptions = useMemo<WarehouseOptions>(() => {
     const empWh = p.hallId ? warehouses.find(w => w.hallId === p.hallId) : undefined;
+    const mainWarehouseId = findMainWarehouseId(warehouses);
     return {
       employeeWarehouseId: empWh?.id ?? '',
+      ...(mainWarehouseId ? { mainWarehouseId } : {}),
       warehouses: warehouses.map(w => {
+        const province = inferWarehouseProvince(w.name, w.hallName);
         const city = inferWarehouseCity(w.name, w.hallName);
         return {
           id: w.id,
           name: w.name,
+          ...(province ? { province } : {}),
           city,
           initials: inferWarehouseInitials(w.name, city, w.hallName),
         };

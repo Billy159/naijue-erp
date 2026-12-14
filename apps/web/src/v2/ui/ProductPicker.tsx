@@ -30,6 +30,7 @@ export interface UiProductPickerProps {
   mode?: 'multiple' | 'single';
   variant?: 'default' | 'inline';
   placeholder?: string;
+  disabled?: boolean;
   allowDisabledSelection?: boolean;
   inputRef?: React.RefObject<HTMLInputElement | null>;
   searchIds?: (term: string, signal: AbortSignal) => Promise<readonly string[]>;
@@ -172,6 +173,7 @@ export function UiProductPicker({
   mode='multiple',
   variant='default',
   placeholder,
+  disabled=false,
   allowDisabledSelection=false,
   inputRef,
   searchIds,
@@ -297,6 +299,7 @@ export function UiProductPicker({
     if(scroll.current)scroll.current.scrollTop=0;
   }
   function visible(next:boolean){
+    if(disabled && next)return;
     setOpen(next);
     if(!next){reset('');setTab('history');}
     else {const ids=memory(historyKey);save(ids);requestAnimationFrame(()=>input.current?.focus());}
@@ -388,8 +391,8 @@ export function UiProductPicker({
     {!showingHistory && active && <ProductInfo key={active.id} item={active} read={readDetail}/>}
   </div>;
   return <Trigger trigger="click" position="bl" popupAlign={popupAlign} className="nj-popup" duration={0}
-    popupVisible={open} onVisibleChange={visible} popup={()=>menu}>
-    <div className={'nj-product-input nj-multi'+(isSingle?' nj-product-input--single':'')+(isInline?' nj-product-input--inline':'')+(open?' open':'')} onMouseDown={e=>{if(e.target!==input.current)e.preventDefault();}}>
+    disabled={disabled} popupVisible={open && !disabled} onVisibleChange={visible} popup={()=>menu}>
+    <div className={'nj-product-input nj-multi'+(isSingle?' nj-product-input--single':'')+(isInline?' nj-product-input--inline':'')+(disabled?' nj-product-input--disabled':'')+(open && !disabled?' open':'')} onMouseDown={e=>{if(disabled){e.preventDefault();return;}if(e.target!==input.current)e.preventDefault();}}>
       {!isSingle && !term&&first&&<div className="nj-product-tags">
         {full?<span>全部商品</span>:<><button title="点击复制款号" onClick={async e=>{
           e.stopPropagation();if(!open)visible(true);
@@ -405,6 +408,7 @@ export function UiProductPicker({
       )}
       <input id={id} ref={input} role="combobox" aria-label="商品" autoComplete="off" aria-expanded={open} aria-controls={listId}
         aria-activedescendant={open&&rowCount?listId+'-'+(index<rowCount?index:0):undefined}
+        disabled={disabled}
         placeholder={first?'':(placeholder ?? '款号 / 名称 / 货号')} value={term} onPaste={isSingle ? undefined : paste}
         onClick={e=>{if(open)e.stopPropagation();}} onFocus={()=>{if(!open){const ids=memory(historyKey);save(ids);}}}
         onChange={e=>{
@@ -423,7 +427,7 @@ export function UiProductPicker({
           if(e.key==='Enter'){if(showingHistory && history[index])replay(history[index]);else if(active)pick(active);return;}
           navigate(e.key==='Home'?0:e.key==='End'?rowCount-1:index+(e.key==='ArrowDown'?1:-1));
         }}/>
-      {!isInline && !!value.length&&!term&&<button type="button" className="nj-field-clear" title="清空已选商品" aria-label="清空已选商品" onClick={e=>{e.stopPropagation();update([]);}}>×</button>}
+      {!isInline && !disabled && !!value.length&&!term&&<button type="button" className="nj-field-clear" title="清空已选商品" aria-label="清空已选商品" onClick={e=>{e.stopPropagation();update([]);}}>×</button>}
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">{open?<><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></>:<path d="m6 9 6 6 6-6"/>}</svg>
     </div>
   </Trigger>;

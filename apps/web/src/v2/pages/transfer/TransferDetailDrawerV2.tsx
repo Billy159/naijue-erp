@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import type { CurrentFormProduct, CurrentTransferWarehouse } from '../../../../../../packages/application/src/current-form-ports.ts';
+import type { CurrentFormProduct, CurrentFormSku, CurrentTransferWarehouse } from '../../../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
 import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
 import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
@@ -27,7 +27,7 @@ import {
   UiActionMenu,
   UiAlertBar,
   UiButton,
-  UiDateInput,
+  UiDatePicker,
   UiDocumentStatus,
   UiDrawer,
   UiFilterInput,
@@ -44,7 +44,7 @@ import {
   type UiSizeMatrixSection,
   type WarehouseOptions,
 } from '../../ui/index.ts';
-import { inferWarehouseCity, inferWarehouseInitials, useProductArchive } from './adapters.ts';
+import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince, useProductArchive } from './adapters.ts';
 import { TransferDetailCategoryFooter } from './CategorySummaryCell.tsx';
 import { canLeaveV2Transfer, type V2ResponsibleStaffOption, type V2TransferSession } from './session.ts';
 import { TransferHistoryModalV2 } from './TransferHistoryModalV2.tsx';
@@ -304,6 +304,27 @@ function TransferProposalBodyV2(p: {
   const [groupError, setGroupError] = useState(false);
   const [groupRetry, setGroupRetry] = useState(0);
   const [deleting, setDeleting] = useState<{ key: string; label: string } | null>(null);
+  const [mergePrompt, setMergePrompt] = useState<{
+    rowKey: string;
+    kind: 'color' | 'fit';
+    nextId: string;
+    productId: string;
+    productCode: string;
+    productName: string;
+    nextColorName: string;
+    nextFitName: string;
+    movingQuantity: string;
+    skus: readonly CurrentFormSku[];
+    group: DictionarySizeGroup | undefined;
+  } | null>(null);
+  const [committedSkus, setCommittedSkus] = useState<ReadonlyMap<string, { phase: 'loading' | 'ready' | 'error'; skus: readonly CurrentFormSku[] }>>(() => new Map());
+  const committedSkusRef = useRef(committedSkus);
+  committedSkusRef.current = committedSkus;
+  const [skuRetryTick, setSkuRetryTick] = useState(0);
+  useEffect(() => {
+    setCommittedSkus(new Map());
+    setMergePrompt(null);
+  }, [s]);
   const [autoFocusRowKey, setAutoFocusRowKey] = useState<string | undefined>(undefined);
   const entryInputRef = useRef<HTMLInputElement>(null);
   const [entryProductMap, setEntryProductMap] = useState<ReadonlyMap<string, CurrentFormProduct>>(() => new Map());
@@ -395,6 +416,82 @@ function TransferProposalBodyV2(p: {
   }, [p.session.current, p.session.scope, p.denied]);
 
   const identities = draft.lines.map(transferProposalLineIdentity);
+  const committedProductTargetsKey = JSON.stringify(
+    [...new Map(identities.map(id => [id.productId, id.sizeGroupId] as const)).entries()].sort((a, b) => a[0].localeCompare(b[0])),
+  );
+
+  useEffect(() => {
+    if (!draft.lines.length) return;
+    setEntryProductMap(prev => {
+      let changed = false;
+      const next = new Map(prev);
+      for (const line of draft.lines) {
+        const id = transferProposalLineIdentity(line);
+        if (!next.has(id.productId)) {
+          const typedGroupId = entityId('sizeGroup', id.sizeGroupId);
+          next.set(
+            id.productId,
+            line.product
+              ? { ...line.product, sizeGroupId: line.product.sizeGroupId ?? typedGroupId }
+              : {
+                  id: entityId('product', id.productId),
+                  code: id.productCode,
+                  name: id.productName,
+                  sizeGroupId: typedGroupId,
+                  retailPrice: null,
+                  minimumPriceAvailability: 'UNAVAILABLE',
+                },
+          );
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [draft.lines]);
+
+  useEffect(() => {
+    const scope = p.session.scope;
+    if (!scope.active) return;
+    const targets = JSON.parse(committedProductTargetsKey) as [string, string][];
+    const missing = targets.filter(([productId]) => committedSkusRef.current.get(productId)?.phase !== 'ready');
+    if (!missing.length) return;
+    const ctrl = new AbortController();
+    const signal = AbortSignal.any([scope.signal, ctrl.signal]);
+    setCommittedSkus(prev => {
+      const next = new Map(prev);
+      for (const [productId] of missing) {
+        const cur = next.get(productId);
+        if (cur?.phase !== 'ready') next.set(productId, { phase: 'loading', skus: cur?.skus ?? [] });
+      }
+      return next;
+    });
+    void Promise.all(
+      missing.map(async ([productId, sizeGroupId]) => {
+        try {
+          const skus = await s.readProductSkusComplete(productId, sizeGroupId, signal);
+          if (signal.aborted) return;
+          setCommittedSkus(prev => {
+            const next = new Map(prev);
+            next.set(productId, { phase: 'ready', skus });
+            return next;
+          });
+        } catch (err) {
+          if (signal.aborted) return;
+          if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
+            p.denied(err);
+            return;
+          }
+          setCommittedSkus(prev => {
+            const next = new Map(prev);
+            next.set(productId, { phase: 'error', skus: prev.get(productId)?.skus ?? [] });
+            return next;
+          });
+        }
+      }),
+    );
+    return () => ctrl.abort();
+  }, [committedProductTargetsKey, skuRetryTick, s, p.session.scope, p.denied]);
+
   const groupIdsWanted = JSON.stringify(
     [...new Set([
       ...identities.map(row => row.sizeGroupId),
@@ -437,11 +534,20 @@ function TransferProposalBodyV2(p: {
     const merged: readonly { id: string; name: string; hallId?: string; hallName?: string }[] =
       draft.from && !fromList.some(w => w.id === draft.from!.id) ? [draft.from, ...fromList] : fromList;
     const empWh = p.principal.hallId ? merged.find(w => w.hallId === p.principal.hallId) : undefined;
+    const mainWarehouseId = findMainWarehouseId(merged);
     return {
       employeeWarehouseId: empWh?.id ?? '',
+      ...(mainWarehouseId ? { mainWarehouseId } : {}),
       warehouses: merged.map(w => {
+        const province = inferWarehouseProvince(w.name, w.hallName);
         const city = inferWarehouseCity(w.name, w.hallName);
-        return { id: w.id, name: w.name, city, initials: inferWarehouseInitials(w.name, city, w.hallName) };
+        return {
+          id: w.id,
+          name: w.name,
+          ...(province ? { province } : {}),
+          city,
+          initials: inferWarehouseInitials(w.name, city, w.hallName),
+        };
       }),
     };
   }, [fromList, draft.from, p.principal.hallId]);
@@ -450,11 +556,20 @@ function TransferProposalBodyV2(p: {
     const merged: readonly { id: string; name: string; hallId?: string; hallName?: string }[] =
       draft.to && !toList.some(w => w.id === draft.to!.id) ? [draft.to, ...toList] : toList;
     const empWh = p.principal.hallId ? merged.find(w => w.hallId === p.principal.hallId) : undefined;
+    const mainWarehouseId = findMainWarehouseId(merged);
     return {
       employeeWarehouseId: empWh?.id ?? '',
+      ...(mainWarehouseId ? { mainWarehouseId } : {}),
       warehouses: merged.map(w => {
+        const province = inferWarehouseProvince(w.name, w.hallName);
         const city = inferWarehouseCity(w.name, w.hallName);
-        return { id: w.id, name: w.name, city, initials: inferWarehouseInitials(w.name, city, w.hallName) };
+        return {
+          id: w.id,
+          name: w.name,
+          ...(province ? { province } : {}),
+          city,
+          initials: inferWarehouseInitials(w.name, city, w.hallName),
+        };
       }),
     };
   }, [toList, draft.to, p.principal.hallId]);
@@ -749,6 +864,58 @@ function TransferProposalBodyV2(p: {
   const errorBannerText = [state.notice, state.errors.join('；')].filter(Boolean).join('；');
   const ungroupedPendingRows = pendingRows.filter(r => !r.product.sizeGroupId);
   const failedSkuPendingRows = pendingRows.filter(r => r.product.sizeGroupId && r.phase === 'error');
+  const committedSkuError = [...committedMap.values()].some(r => committedSkus.get(r.identity.productId)?.phase === 'error');
+  const rowProductChoices = useMemo<ProductChoice[]>(() => {
+    const byId = new Map<string, ProductChoice>(entryProductChoices.map(item => [item.id, item]));
+    for (const row of committedMap.values()) {
+      if (!byId.has(row.identity.productId)) {
+        byId.set(row.identity.productId, {
+          id: row.identity.productId,
+          styleCode: row.identity.productCode,
+          name: row.identity.productName,
+          systemCode: '',
+        });
+      }
+    }
+    for (const prow of pendingRows) {
+      if (!byId.has(prow.product.id)) {
+        byId.set(prow.product.id, {
+          id: prow.product.id,
+          styleCode: prow.product.code,
+          name: prow.product.name,
+          systemCode: '',
+        });
+      }
+    }
+    return [...byId.values()];
+  }, [entryProductChoices, committedMap, pendingRows]);
+
+  const handleCommittedSpecChange = (row: UiSizeMatrixRow, kind: 'color' | 'fit', nextId: string) => {
+    if (!nextId) return;
+    p.onClearRowError(row.key);
+    const crow = committedMap.get(row.key);
+    const skuEntry = committedSkus.get(row.productId);
+    if (!crow || skuEntry?.phase !== 'ready') return;
+    const grp = groups.get(crow.identity.sizeGroupId);
+    const res = s.replaceCommittedRowSpec(row.key, kind, nextId, skuEntry.skus, grp, false);
+    if (res.status === 'needs-merge' && res.nextColor && res.nextFit) {
+      setMergePrompt({
+        rowKey: row.key,
+        kind,
+        nextId,
+        productId: row.productId,
+        productCode: row.productCode,
+        productName: row.productName,
+        nextColorName: res.nextColor.name,
+        nextFitName: res.nextFit.name,
+        movingQuantity: res.movingQuantity ?? '0',
+        skus: skuEntry.skus,
+        group: grp,
+      });
+    } else if (res.status === 'updated' && res.targetRowKey && p.viewProduct?.rowKey === row.key) {
+      p.onToggleViewProduct({ rowKey: res.targetRowKey, productId: row.productId, code: row.productCode, name: row.productName });
+    }
+  };
 
   return (
     <>
@@ -757,8 +924,8 @@ function TransferProposalBodyV2(p: {
           <div className="td-meta-field td-col-2">
             <span className="td-meta-label">单据日期 <em className="td-req">*</em></span>
             <div className="nj-field-err-wrap">
-              <UiDateInput
-                label="单据日期"
+              <UiDatePicker
+                ariaLabel="单据日期"
                 value={draft.businessDate}
                 allowClear={false}
                 disabled={p.busy}
@@ -865,6 +1032,11 @@ function TransferProposalBodyV2(p: {
             商品尺码组尚未读取完成，当前明细为只读展示，请重试加载后再编辑或审核。
           </UiAlertBar>
         ) : null}
+        {committedSkuError ? (
+          <UiAlertBar tone="warning" label="商品规格" actions={<UiButton onClick={() => setSkuRetryTick(n => n + 1)}>重试</UiButton>}>
+            部分已有明细的可用颜色/版型读取失败，可点击重试恢复下拉切换。
+          </UiAlertBar>
+        ) : null}
         {ungroupedPendingRows.map(row => (
           <UiAlertBar
             key={row.id}
@@ -925,20 +1097,75 @@ function TransferProposalBodyV2(p: {
               entryInputRef.current?.focus();
               entryInputRef.current?.select();
             }}
+            renderProductCell={row => {
+              const prow = pendingRowByKey.get(row.key);
+              return (
+                <UiProductPicker
+                  mode="single"
+                  variant="inline"
+                  placeholder="搜索款号 / 名称"
+                  disabled={p.busy}
+                  products={rowProductChoices}
+                  searchPage={searchEntryProductsPage}
+                  readDetail={readEntryProductDetail}
+                  historyKey={`nj.erp.transfer.entryProducts:${p.principal.accountId}`}
+                  value={[row.productId]}
+                  onChange={ids => {
+                    const nextId = ids[0];
+                    if (!nextId) {
+                      if (prow) {
+                        p.onClearRowError(prow.id);
+                        s.removePendingRow(prow.id);
+                      } else {
+                        handleDeleteRow(row);
+                      }
+                      return;
+                    }
+                    if (nextId === row.productId) return;
+                    const found = entryProductMap.get(nextId);
+                    if (!found) return;
+                    p.onClearRowError(row.key);
+                    if (prow) {
+                      void s.replacePendingRowProduct(prow.id, found).then(res => {
+                        if (res.ok && res.rowId) setAutoFocusRowKey(res.rowId);
+                      });
+                    } else {
+                      void s.replaceCommittedRowWithProduct(row.key, found).then(res => {
+                        if (res.ok && res.rowId) {
+                          setAutoFocusRowKey(res.rowId);
+                          if (p.viewProduct?.rowKey === row.key) {
+                            p.onToggleViewProduct({ rowKey: res.rowId, productId: found.id, code: found.code, name: found.name });
+                          }
+                        }
+                      });
+                    }
+                  }}
+                />
+              );
+            }}
             renderColorCell={row => {
               const prow = pendingRowByKey.get(row.key);
               if (!prow) {
+                const crow = committedMap.get(row.key);
+                const skuEntry = committedSkus.get(row.productId);
+                const rawSkus = skuEntry?.phase === 'ready' ? skuEntry.skus : [];
+                const optMap = new Map<string, { value: string; label: string }>();
+                for (const sku of rawSkus) {
+                  if (!optMap.has(sku.colorId)) optMap.set(sku.colorId, { value: sku.colorId, label: sku.colorName });
+                }
+                if (crow && !optMap.has(crow.identity.colorId)) {
+                  optMap.set(crow.identity.colorId, { value: crow.identity.colorId, label: crow.identity.colorName });
+                }
                 return (
-                  <button
-                    type="button"
-                    className="nj-mx-spec-btn"
-                    disabled={p.busy || Boolean(state.replacement)}
-                    title={`修改商品 / 颜色 / 版型（当前：${row.color}）`}
-                    onClick={() => { s.beginReplacement(row.key); }}
-                  >
-                    <span className="nj-mx-spec-val">{row.color}</span>
-                    <span className="nj-mx-spec-mark" aria-hidden="true">改</span>
-                  </button>
+                  <UiSelect
+                    variant="inline"
+                    ariaLabel="颜色"
+                    value={crow?.identity.colorId ?? ''}
+                    placeholder="颜色"
+                    disabled={p.busy || skuEntry?.phase !== 'ready'}
+                    choices={[...optMap.values()]}
+                    onChange={cid => handleCommittedSpecChange(row, 'color', cid)}
+                  />
                 );
               }
               const colorOpts = [...new Map(
@@ -961,17 +1188,28 @@ function TransferProposalBodyV2(p: {
             renderFitCell={row => {
               const prow = pendingRowByKey.get(row.key);
               if (!prow) {
+                const crow = committedMap.get(row.key);
+                const skuEntry = committedSkus.get(row.productId);
+                const rawSkus = skuEntry?.phase === 'ready' ? skuEntry.skus : [];
+                const colorMatched = crow ? rawSkus.filter(sku => sku.colorId === crow.identity.colorId) : rawSkus;
+                const fitSource = colorMatched.length ? colorMatched : rawSkus;
+                const optMap = new Map<string, { value: string; label: string }>();
+                for (const sku of fitSource) {
+                  if (!optMap.has(sku.fitId)) optMap.set(sku.fitId, { value: sku.fitId, label: sku.fitName });
+                }
+                if (crow && !optMap.has(crow.identity.fitId)) {
+                  optMap.set(crow.identity.fitId, { value: crow.identity.fitId, label: crow.identity.fitName });
+                }
                 return (
-                  <button
-                    type="button"
-                    className="nj-mx-spec-btn"
-                    disabled={p.busy || Boolean(state.replacement)}
-                    title={`修改商品 / 颜色 / 版型（当前：${row.fit}）`}
-                    onClick={() => { s.beginReplacement(row.key); }}
-                  >
-                    <span className="nj-mx-spec-val">{row.fit}</span>
-                    <span className="nj-mx-spec-mark" aria-hidden="true">改</span>
-                  </button>
+                  <UiSelect
+                    variant="inline"
+                    ariaLabel="版型"
+                    value={crow?.identity.fitId ?? ''}
+                    placeholder="版型"
+                    disabled={p.busy || skuEntry?.phase !== 'ready'}
+                    choices={[...optMap.values()]}
+                    onChange={fid => handleCommittedSpecChange(row, 'fit', fid)}
+                  />
                 );
               }
               const fitOpts = [...new Map(
@@ -1034,145 +1272,46 @@ function TransferProposalBodyV2(p: {
         <p style={{ margin: 0 }}>{deleting?.label}：只从这张单里删，不会删除商品资料。</p>
       </UiModal>
 
-      {(() => {
-        const rep = state.replacement;
-        const pend = state.pending;
-        if (!rep) return null;
-        const origId = transferProposalLineIdentity(rep.originals[0]!);
-        const origQty = sumRawQuantitiesV2(rep.originals.map(r => r.quantity)) ?? '—';
-        const repColorOpts = [...new Map(pend.skus.map(sku => [sku.colorId, { value: sku.colorId, label: sku.colorName }])).values()];
-        const repFitOpts = [...new Map(pend.skus.map(sku => [sku.fitId, { value: sku.fitId, label: sku.fitName }])).values()];
-        const repGroup = pend.product?.sizeGroupId ? groups.get(pend.product.sizeGroupId) : undefined;
-        const repSizes = repGroup?.sizes ?? [];
-        const repProductChoice: ProductChoice[] = pend.product && !entryProductMap.has(pend.product.id)
-          ? [{ id: pend.product.id, styleCode: pend.product.code, name: pend.product.name, systemCode: '' }, ...entryProductChoices]
-          : entryProductChoices;
-        return (
-          <UiModal
-            visible
-            title="修改商品 / 颜色 / 版型"
-            width={620}
-            onCancel={() => s.cancelReplacement()}
-            footer={
-              <>
-                <UiButton disabled={p.busy} onClick={() => s.cancelReplacement()}>取消</UiButton>
-                <UiButton
-                  type="primary"
-                  disabled={p.busy || pend.phase !== 'ready' || !pend.product || !pend.color || !pend.fit || pend.unmapped.length > 0}
-                  onClick={() => { s.commitPending(false); }}
-                >
-                  确认修改
-                </UiButton>
-              </>
-            }
-          >
-            <div className="td-replace-form">
-              <p className="td-modal-meta-line">
-                原明细：{origId.productCode} {origId.productName} · {origId.colorName} / {origId.fitName}（共 {origQty} 件，尺码数量已自动带入）
-              </p>
-              {state.notice ? <UiAlertBar tone="warning" label="提示">{state.notice}</UiAlertBar> : null}
-              {pend.phase === 'error' ? (
-                <UiAlertBar tone="warning" label="读取失败" actions={<UiButton onClick={() => void s.readPendingSkus()}>重试</UiButton>}>
-                  商品规格读取失败，请重试。
-                </UiAlertBar>
-              ) : null}
-              {pend.unmapped.length > 0 ? (
-                <UiAlertBar tone="warning" label="尺码组不兼容">
-                  原尺码「{pend.unmapped.map(u => u.sizeName).join('、')}」在新商品尺码组中不存在，暂不支持直接跨尺码组替换；请换回同尺码组商品，或关闭后删除原行再重新添加。
-                </UiAlertBar>
-              ) : null}
-              <div className="td-meta-field">
-                <span className="td-meta-label">商品款号</span>
-                <UiProductPicker
-                  mode="single"
-                  placeholder="搜索款号 / 名称更换商品"
-                  products={repProductChoice}
-                  searchPage={searchEntryProductsPage}
-                  readDetail={readEntryProductDetail}
-                  historyKey={`nj.erp.transfer.entryProducts:${p.principal.accountId}`}
-                  value={pend.product ? [pend.product.id] : []}
-                  onChange={ids => {
-                    const nextId = ids[0];
-                    if (!nextId) return;
-                    const found = entryProductMap.get(nextId);
-                    if (found) void s.selectPendingProductDirect(found);
-                  }}
-                />
-              </div>
-              <div className="td-replace-row">
-                <div className="td-meta-field">
-                  <span className="td-meta-label">颜色</span>
-                  <UiSelect
-                    ariaLabel="更换颜色"
-                    value={pend.color?.id ?? ''}
-                    placeholder={pend.phase === 'loading' ? '读取中…' : '选择颜色'}
-                    disabled={p.busy || pend.phase !== 'ready'}
-                    choices={repColorOpts}
-                    onChange={cid => { if (cid) s.selectPendingSpec('color', cid); }}
-                  />
-                </div>
-                <div className="td-meta-field">
-                  <span className="td-meta-label">版型</span>
-                  <UiSelect
-                    ariaLabel="更换版型"
-                    value={pend.fit?.id ?? ''}
-                    placeholder={pend.phase === 'loading' ? '读取中…' : '选择版型'}
-                    disabled={p.busy || pend.phase !== 'ready'}
-                    choices={repFitOpts}
-                    onChange={fid => { if (fid) s.selectPendingSpec('fit', fid); }}
-                  />
-                </div>
-              </div>
-              {pend.phase === 'ready' && pend.color && pend.fit && repSizes.length > 0 ? (
-                <div className="td-meta-field">
-                  <span className="td-meta-label">各尺码数量</span>
-                  <div className="td-replace-sizes">
-                    {repSizes.map(sz => {
-                      const matches = pend.skus.filter(sk => sk.colorId === pend.color!.id && sk.fitId === pend.fit!.id && sk.sizeId === sz.id);
-                      const sku = matches.length === 1 ? matches[0] : undefined;
-                      if (matches.length > 1 || (!sku && !repGroup)) return null;
-                      const raw = sku ? (pend.quantities[sku.id] ?? '') : (pend.sizeQuantities[sz.id] ?? '');
-                      return (
-                        <label key={sz.id} className="td-replace-size-cell">
-                          <span>{sz.name}</span>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={raw}
-                            disabled={p.busy}
-                            onChange={e => {
-                              if (sku) s.setPendingQuantity(sku.id, e.target.value);
-                              else if (repGroup) s.setPendingSizeQuantity(repGroup, sz.id, e.target.value);
-                            }}
-                          />
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          </UiModal>
-        );
-      })()}
-
       <UiModal
-        visible={state.appendRequest !== null}
-        title={state.appendRequest?.kind === 'replace' ? '合并到已有明细吗？' : '加到已有明细吗？'}
+        visible={mergePrompt !== null}
+        title="合并到已有明细吗？"
         width={440}
-        onCancel={() => s.cancelAppend()}
+        onCancel={() => setMergePrompt(null)}
         footer={
           <>
-            <UiButton onClick={() => s.cancelAppend()}>取消</UiButton>
-            <UiButton type="primary" disabled={p.busy} onClick={() => { s.commitPending(true); }}>
+            <UiButton onClick={() => setMergePrompt(null)}>取消</UiButton>
+            <UiButton
+              type="primary"
+              disabled={p.busy}
+              onClick={() => {
+                if (!mergePrompt) return;
+                const res = s.replaceCommittedRowSpec(
+                  mergePrompt.rowKey,
+                  mergePrompt.kind,
+                  mergePrompt.nextId,
+                  mergePrompt.skus,
+                  mergePrompt.group,
+                  true,
+                );
+                if (res.status === 'updated' && res.targetRowKey && p.viewProduct?.rowKey === mergePrompt.rowKey) {
+                  p.onToggleViewProduct({
+                    rowKey: res.targetRowKey,
+                    productId: mergePrompt.productId,
+                    code: mergePrompt.productCode,
+                    name: mergePrompt.productName,
+                  });
+                }
+                setMergePrompt(null);
+              }}
+            >
               确认合并
             </UiButton>
           </>
         }
       >
         <p style={{ margin: 0 }}>
-          {state.pending.product?.code} {state.pending.product?.name} · {state.pending.color?.name} / {state.pending.fit?.name}：
-          本次 {state.appendRequest?.quantity ?? ''} 件将按尺码合并到本单已有的同款同色同版型明细中。
+          {mergePrompt?.productCode} {mergePrompt?.productName} · {mergePrompt?.nextColorName} / {mergePrompt?.nextFitName}：
+          原行 {mergePrompt?.movingQuantity ?? ''} 件将按尺码合并到本单已有的同款同色同版型明细中。
         </p>
       </UiModal>
     </>

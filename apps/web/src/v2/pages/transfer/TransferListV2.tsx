@@ -18,7 +18,7 @@ import {
   UiCellLink,
   UiCheckbox,
   UiDataTable,
-  UiDateInput,
+  UiDateRange,
   UiDocumentEmpty,
   UiDocumentStatus,
   UiFilterBar,
@@ -610,30 +610,16 @@ export function TransferListV2(p: {
             {...(changed ? { actionHint: '筛选条件已修改，点击「查询」更新列表' } : {})}
             fields={[
               {
-                key: 'startDate',
-                label: '开始日期',
-                active: Boolean(draft.startDate),
+                key: 'date',
+                label: '业务日期',
+                active: Boolean(draft.startDate || draft.endDate),
                 render: id => (
-                  <UiDateInput
+                  <UiDateRange
                     id={id}
-                    label="开始日期"
-                    placeholder="开始日期"
-                    value={draft.startDate}
-                    onChange={startDate => setField('startDate', startDate)}
-                  />
-                ),
-              },
-              {
-                key: 'endDate',
-                label: '结束日期',
-                active: Boolean(draft.endDate),
-                render: id => (
-                  <UiDateInput
-                    id={id}
-                    label="结束日期"
-                    placeholder="结束日期"
-                    value={draft.endDate}
-                    onChange={endDate => setField('endDate', endDate)}
+                    label="业务日期"
+                    start={draft.startDate}
+                    end={draft.endDate}
+                    onChange={(startDate, endDate) => setDraft(old => ({ ...old, startDate, endDate }))}
                   />
                 ),
               },
@@ -645,7 +631,6 @@ export function TransferListV2(p: {
                   <UiProductPicker
                     id={id}
                     mode="single"
-                    allowDisabledSelection
                     products={remoteProducts.products}
                     searchPage={remoteProducts.searchPage}
                     readDetail={remoteProducts.readDetail}

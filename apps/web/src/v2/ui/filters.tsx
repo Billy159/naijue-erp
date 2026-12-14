@@ -1,46 +1,7 @@
 import React, { useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Button, Calendar, DatePicker, Input, Select, Trigger } from '@arco-design/web-react';
+import { Button, Calendar, Input, Select, Trigger } from '@arco-design/web-react';
 import dayjs, { type Dayjs } from 'dayjs';
 import { popupAlign } from './tokens.ts';
-
-export interface UiDateInputProps {
-  id?: string;
-  label?: string;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  allowClear?: boolean;
-  disabled?: boolean;
-  className?: string;
-}
-
-/** Native Arco DatePicker styled for V2: supports keyboard typing, one-sided ranges, and year/month switching. */
-export function UiDateInput({
-  id,
-  label = '日期',
-  value,
-  onChange,
-  placeholder,
-  allowClear = true,
-  disabled = false,
-  className = '',
-}: UiDateInputProps) {
-  return (
-    <div className={`nj-theme nj-date-input-wrap${className ? ` ${className}` : ''}`}>
-      <DatePicker
-        {...(id ? { id } : {})}
-        value={value}
-        format="YYYY-MM-DD"
-        placeholder={placeholder ?? label}
-        aria-label={label}
-        allowClear={allowClear}
-        disabled={disabled}
-        triggerProps={{ className: 'nj-theme nj-popup nj-date-picker-popup' }}
-        onChange={next => onChange(typeof next === 'string' ? next : '')}
-      />
-    </div>
-  );
-}
 
 export interface UiFilterChoice { badge?: string; value: string; label: string; display?: string; meta?: string; search?: string; }
 export interface UiFilterInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>,
