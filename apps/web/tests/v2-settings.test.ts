@@ -218,18 +218,33 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
     scope.dispose();
   });
 
-  it('静态守卫：零墨绿色、5 路由已注册、字段顺序对齐线上、审查缺陷已防复发', () => {
+  it('静态守卫：零墨绿色、复用 V2 标准组件（带标题筛选栏/单栏抽屉/固定操作列）、无二级左栏、字段顺序对齐线上', () => {
     const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
     const css = read('../src/v2/pages/settings/settings.css');
+    const shell = read('../src/v2/pages/settings/SettingsShell.tsx');
     assert.equal(/#0f5e54/i.test(css), false, 'Must not copy dark green #0F5E54');
+    assert.equal(/nj-settings-rail|nj-settings-split|nj-settings-city-chip|nj-settings-copy-btn|nj-settings-ref-/.test(css), false, 'Must not reintroduce secondary left rail, city chip, or hand-rolled select/copy CSS; reuse v2/ui components');
+    assert.equal(shell.includes('<UiFilterBar') && shell.includes('<UiDateRange'), true, 'SettingsAuditDrawerV2 must reuse UiFilterBar (with field labels) and UiDateRange');
+    assert.equal(shell.includes('SettingsSplitWorkbench') || shell.includes('SettingsReferenceSelect') || shell.includes('SettingsObjectAuditCard'), false, 'Must not reintroduce split workbench, hand-rolled reference select, or per-edit mini audit sidebar');
     assert.equal(read('../src/v2/app/registry.ts').includes('SETTINGS_V2_ROUTES'), true);
     assert.equal(SETTINGS_V2_ROUTE_SPECS.length, 5);
+
+    const allPages = ['StoresPageV2.tsx', 'PartiesPageV2.tsx', 'StaffPageV2.tsx', 'PaymentsPageV2.tsx', 'FinanceCategoriesPageV2.tsx'] as const;
+    for (const file of allPages) {
+      const src = read(`../src/v2/pages/settings/${file}`);
+      assert.equal(src.includes('<UiFilterRegion') && src.includes('<UiFilterBar'), true, `${file} must use UiFilterRegion + UiFilterBar so every filter control has a label`);
+      assert.equal(src.includes("nj-sticky-action-th") && src.includes("nj-sticky-action-td"), true, `${file} must use sticky right action column classes nj-sticky-action-th/td`);
+      assert.equal(/import\s*\{[^}]*\bInput\b[^}]*\}\s*from\s*'@arco-design\/web-react'/.test(src), false, `${file} must reuse UiFilterInput instead of bare Arco Input`);
+    }
 
     // 防止分 tab 页再次退化为仅依赖 initialRoute.tab（导致浏览器后退不同步）
     for (const file of ['StoresPageV2.tsx', 'PartiesPageV2.tsx', 'PaymentsPageV2.tsx', 'FinanceCategoriesPageV2.tsx']) {
       const src = read(`../src/v2/pages/settings/${file}`);
       assert.equal(/\[initialRoute\.tab\b/.test(src), false, `${file} must depend on [initialRoute], not [initialRoute.tab]`);
     }
+    // 防止 SettingsCustomerSelect 关后卡 loading 或非手动搜索发请求，以及目录刷新与浏览器后退状态残留
+    assert.equal(shell.includes("reason !== 'manual'") && shell.includes('setLoading(false)'), true, 'SettingsCustomerSelect must guard onSearch reason and reset loading on close');
+    assert.equal(read('../src/v2/pages/settings/FinanceCategoriesPageV2.tsx').includes('initialRoute.tab !== tabRef.current'), true, 'FinanceCategoriesPageV2 must close drawer & reset filters when initialRoute.tab changes');
     // 防止 StoresPageV2 漏传 maintenance 给 StoreSettingsReadController
     assert.equal(read('../src/v2/pages/settings/StoresPageV2.tsx').includes('maintenance: { workspace, directory }'), true);
     // 防止 forceDiscard 遗漏 workspace.close
