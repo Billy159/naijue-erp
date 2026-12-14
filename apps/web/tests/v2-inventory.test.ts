@@ -322,6 +322,9 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   assert.ok(!matrixSrc.includes('ColorHeaderFilter'), 'InventoryMatrixV2 must not render hand-rolled ColorHeaderFilter');
 
   assert.ok(!pickerSrc.includes('已匹配并添加'), 'ProductPicker must not render full-width banner on happy-path batch match');
+  assert.ok(!pickerSrc.includes('nj-product-note'), 'ProductPicker must not render legacy centered blue note banner');
+  assert.ok(pickerSrc.includes('nj-product-skel-row'), 'ProductPicker direct paste loading must use V2 skeleton rows');
+  assert.ok(pickerSrc.includes('loading={batchTabLoading}'), 'ProductPicker batch tab submit button must use native Arco loading');
 
   const v2StyleSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/style.css'), 'utf8');
   assert.ok(v2StyleSrc.includes('.nj-v2-login-head > div > span'), 'V2 login subtitle style must not override .nj-v2-login-mark');

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Input, Trigger } from '@arco-design/web-react';
+import { Button, Input, Spin, Trigger } from '@arco-design/web-react';
 import { popupAlign } from './tokens.ts';
 
 export type ProductPhotoRole = 'MAIN' | 'WHITE_BACKGROUND' | 'HANG_TAG' | 'DETAIL';
@@ -220,6 +220,7 @@ export function UiProductPicker({
   const [history,save]=useState(()=>memory(historyKey));
   const [tab,setTab]=useState<'history'|'selected'|'batch'>('history');
   const [batchText,setBatchText]=useState('');
+  const [batchLoading,setBatchLoading]=useState<{count:number;fromBatchTab:boolean}|null>(null);
   const [batchReport,setBatchReport]=useState<{matched:number;unmatched:readonly string[];copied?:boolean}|null>(null);
   const [inlineHint,setInlineHint]=useState('');
   const hintTimer=useRef<number | null>(null);
@@ -249,6 +250,7 @@ export function UiProductPicker({
   const onChangeRef=useRef(onChange);
   onChangeRef.current=onChange;
   const pasteCtrl=useRef<AbortController | null>(null);
+  const cancelPaste=()=>{pasteCtrl.current?.abort();pasteCtrl.current=null;setBatchLoading(null);};
   const selected=new Set(value);
   const rawQ=term.trim();
   const q=rawQ.toLowerCase();
@@ -256,7 +258,7 @@ export function UiProductPicker({
   const [answer, setAnswer] = useState<{q:string; ids?:readonly string[]; page:number; hasMore:boolean; total?:number; loadingMore?:boolean; error?:boolean}>();
   const [attempt,retry] = useState(0);
   const loadMoreCtrl=useRef<AbortController | null>(null);
-  useEffect(()=>()=>{pasteCtrl.current?.abort();pasteCtrl.current=null;},[resolveBatchCodes]);
+  useEffect(()=>()=>{pasteCtrl.current?.abort();pasteCtrl.current=null;setBatchLoading(null);},[resolveBatchCodes]);
   useEffect(()=>{
     loadMoreCtrl.current?.abort();
     loadMoreCtrl.current=null;
@@ -301,11 +303,15 @@ export function UiProductPicker({
 
   const byId=new Map(products.map(p=>[p.id,p]));
   const resolve=(ids:readonly string[])=>ids.map(id=>byId.get(id)).filter((p):p is ProductChoice=>!!p);
-  const showingHistory = !q && tab==='history';
-  const showingBatch = !isSingle && !q && tab==='batch';
-  const items=q?hasRemoteSearch ? resolve(answer?.q===q ? answer.ids??[] : []) : products.filter(p=>[p.name,p.styleCode,p.systemCode].some(s=>s.toLowerCase().includes(q)))
-    :showingHistory || showingBatch ? [] : resolve(value);
-  const rowCount=showingHistory ? history.length : items.length;
+  const directBatchLoading = Boolean(batchLoading && !batchLoading.fromBatchTab);
+  const batchTabLoading = Boolean(batchLoading && batchLoading.fromBatchTab);
+  const showingHistory = !q && !directBatchLoading && tab==='history';
+  const showingBatch = !isSingle && !q && !directBatchLoading && tab==='batch';
+  const items = directBatchLoading
+    ? []
+    : q ? hasRemoteSearch ? resolve(answer?.q===q ? answer.ids??[] : []) : products.filter(p=>[p.name,p.styleCode,p.systemCode].some(s=>s.toLowerCase().includes(q)))
+    : showingHistory || showingBatch ? [] : resolve(value);
+  const rowCount = directBatchLoading ? 0 : showingHistory ? history.length : items.length;
   const isSelectable=(item:ProductChoice)=>allowDisabledSelection || !item.disabled;
   const choices=items.filter(isSelectable);
   const all=!!choices.length && choices.every(p=>selected.has(p.id));
@@ -318,12 +324,13 @@ export function UiProductPicker({
     try {localStorage.setItem(historyKey,JSON.stringify(ids));}catch{}
   }
   useEffect(()=>{save(memory(historyKey));},[historyKey]);
-  useEffect(()=>{if(disabled){setOpen(false);setTerm('');}},[disabled]);
+  useEffect(()=>{if(disabled){cancelPaste();setOpen(false);setTerm('');}},[disabled]);
   const beforeErase=useRef('');
   function recordSearch(word=term.trim()){
     if(word && word.length<=100)remember([word,...history.filter(x=>x.toLowerCase()!==word.toLowerCase())].slice(0,15));
   }
   function replay(word:string){
+    cancelPaste();
     reset(word);
     input.current?.focus();
   }
@@ -336,7 +343,7 @@ export function UiProductPicker({
   function visible(next:boolean){
     if(disabled && next)return;
     setOpen(next);
-    if(!next){pasteCtrl.current?.abort();pasteCtrl.current=null;reset('');setTab('history');setBatchReport(null);flashInlineHint('');}
+    if(!next){cancelPaste();reset('');setTab('history');setBatchReport(null);flashInlineHint('');}
     else {const ids=memory(historyKey);save(ids);requestAnimationFrame(()=>input.current?.focus());}
   }
   function update(ids:string[]){
@@ -390,10 +397,13 @@ export function UiProductPicker({
       pasteCtrl.current?.abort();
       const ctrl=new AbortController();
       pasteCtrl.current=ctrl;
-      tell(`正在匹配 ${codes.length} 个款号…`);
+      if(!fromBatchTab){setTerm('');if(tab==='batch')setTab('selected');}
+      tell('');
+      setBatchLoading({count:codes.length,fromBatchTab});
       void resolveBatchCodes(codes,ctrl.signal).then(res=>{
         if(ctrl.signal.aborted || pasteCtrl.current!==ctrl)return;
         pasteCtrl.current=null;
+        setBatchLoading(null);
         const matchedIds='matchedIds' in res ? res.matchedIds : res;
         const unmatched='matchedIds' in res ? (res.unmatchedCodes ?? []) : [];
         const latest=valueRef.current;
@@ -416,6 +426,7 @@ export function UiProductPicker({
       }).catch(()=>{
         if(ctrl.signal.aborted || pasteCtrl.current!==ctrl)return;
         pasteCtrl.current=null;
+        setBatchLoading(null);
         tell('批量匹配款号失败，请重试');
       });
       return true;
@@ -453,22 +464,34 @@ export function UiProductPicker({
     <div className="nj-product-left">
       <header>
         <div className="nj-product-head-title">
-          <b>{q ? `搜索结果 · ${answer?.q===q && answer.total!==undefined ? `${items.length}/${answer.total}` : items.length}` : showingBatch ? '批量粘贴款号' : !isSingle && tab==='selected' ? '已选商品 · '+value.length : '最近搜索'}</b>
-          {!q && tab==='selected' && !!inlineHint && <span className="nj-product-inline-hint" role="status">{inlineHint}</span>}
+          <b>{directBatchLoading ? '已选商品' : q ? `搜索结果 · ${answer?.q===q && answer.total!==undefined ? `${items.length}/${answer.total}` : items.length}` : showingBatch ? '批量粘贴款号' : !isSingle && tab==='selected' ? '已选商品 · '+value.length : '最近搜索'}</b>
+          {directBatchLoading && batchLoading ? (
+            <span className="nj-product-inline-loading" role="status">
+              <Spin size={12} />
+              <span>正在识别 {batchLoading.count} 个款号…</span>
+            </span>
+          ) : !q && !!inlineHint ? (
+            <span className="nj-product-inline-hint" role="status">{inlineHint}</span>
+          ) : null}
         </div>
-        {!isSingle && !q && (
+        {!isSingle && !q && !directBatchLoading && (
           <div className="nj-product-head-actions">
             {showingHistory && <button type="button" onClick={()=>{reset('');setTab('batch');}}>批量粘贴</button>}
             {showingHistory && !!value.length && <button type="button" onClick={()=>{reset('');setTab('selected');}}>已选 {value.length}</button>}
             {showingHistory && !value.length && !!history.length && <button type="button" onClick={()=>{remember([]);reset('');}}>清空记录</button>}
-            {tab==='selected' && !!value.length && <button type="button" onClick={()=>{update([]);setTab('history');setBatchReport(null);flashInlineHint('');}}>清空</button>}
-            {tab!=='history' && <button type="button" onClick={()=>{reset('');setTab('history');}}>返回</button>}
+            {tab==='selected' && !!value.length && <button type="button" onClick={()=>{cancelPaste();update([]);setTab('history');setBatchReport(null);flashInlineHint('');}}>清空</button>}
+            {tab!=='history' && <button type="button" onClick={()=>{cancelPaste();reset('');setTab('history');}}>返回</button>}
           </div>
         )}
         {isSingle && showingHistory && !!history.length && <button type="button" onClick={()=>{remember([]);reset('');}}>清空记录</button>}
-        {!isSingle && !!q && !!choices.length && <button type="button" onClick={()=>update(all?value.filter(k=>!choices.some(p=>p.id===k)):[...value,...choices.map(p=>p.id)])}>{all?'取消全选':'全选'}</button>}
+        {!isSingle && !directBatchLoading && !!q && !!choices.length && <button type="button" onClick={()=>update(all?value.filter(k=>!choices.some(p=>p.id===k)):[...value,...choices.map(p=>p.id)])}>{all?'取消全选':'全选'}</button>}
       </header>
-      {!!note&&<div className="nj-product-note" role="status">{note}</div>}
+      {!!note && (
+        <div className="nj-product-inline-alert" role="status">
+          <span>{note}</span>
+          <button type="button" aria-label="关闭提示" onClick={()=>tell('')}>×</button>
+        </div>
+      )}
       {batchReport && (
         <div className="nj-product-batch-report" role="status">
           <div className="nj-product-batch-report-head">
@@ -499,6 +522,7 @@ export function UiProductPicker({
           <Input.TextArea
             className="nj-product-batch-textarea"
             autoSize={{ minRows: 4, maxRows: 7 }}
+            disabled={batchTabLoading}
             value={batchText}
             placeholder="直接粘贴多个款号（每行一个，或用空格、逗号分隔，最多 100 款）"
             onChange={setBatchText}
@@ -506,11 +530,26 @@ export function UiProductPicker({
           <div className="nj-product-batch-foot">
             <span className="nj-product-batch-tip">也可直接在上方输入框按 Ctrl+V / ⌘V 粘贴</span>
             <div className="nj-product-batch-btns">
-              {batchText.trim() && <Button size="small" onClick={()=>setBatchText('')}>清空</Button>}
-              <Button type="primary" size="small" disabled={!batchText.trim()} onClick={()=>runBatchText(batchText,true)}>识别并添加</Button>
+              {batchText.trim() && <Button size="small" disabled={batchTabLoading} onClick={()=>setBatchText('')}>清空</Button>}
+              <Button type="primary" size="small" loading={batchTabLoading} disabled={!batchText.trim() && !batchTabLoading} onClick={()=>runBatchText(batchText,true)}>
+                {batchTabLoading ? '识别中…' : '识别并添加'}
+              </Button>
             </div>
           </div>
         </div>
+      ) : directBatchLoading && batchLoading ? (
+        <>
+          <div className="nj-product-row nj-product-head"><span/><span>款号</span><span>商品名称</span></div>
+          <div className="nj-product-scroll" aria-busy="true" aria-label="正在识别款号">
+            {Array.from({ length: Math.min(Math.max(batchLoading.count, 2), 4) }, (_, idx) => (
+              <div key={idx} className="nj-product-skel-row">
+                <span className="nj-skel-bar" style={{ width: 14, height: 14 }} />
+                <span className="nj-skel-bar" style={{ width: idx % 2 === 0 ? 124 : 112, height: 13 }} />
+                <span className="nj-skel-bar" style={{ width: idx % 2 === 0 ? '68%' : '54%', height: 13 }} />
+              </div>
+            ))}
+          </div>
+        </>
       ) : (
         <>
           {!showingHistory && items.length>0&&<div className="nj-product-row nj-product-head">{!isSingle && <span/>}<span>款号</span><span>商品名称</span></div>}
@@ -535,7 +574,7 @@ export function UiProductPicker({
         </>
       )}
     </div>
-    {!showingHistory && !showingBatch && active && <ProductInfo key={active.id} item={active} read={readDetail} cache={detailCache}/>}
+    {!showingHistory && !showingBatch && !directBatchLoading && active && <ProductInfo key={active.id} item={active} read={readDetail} cache={detailCache}/>}
   </div>;
   return <Trigger trigger="click" position="bl" popupAlign={popupAlign} className="nj-popup" duration={0}
     disabled={disabled} popupVisible={open && !disabled} onVisibleChange={visible} popup={()=>menu}>
@@ -543,9 +582,9 @@ export function UiProductPicker({
       {!isSingle && !term&&first&&<div className="nj-product-tags">
         {full?<span>全部商品</span>:<><button title="点击复制款号" onClick={async e=>{
           e.stopPropagation();if(!open)visible(true);
-          try{await navigator.clipboard.writeText(first.styleCode);tell('款号已复制');}catch{tell('请手动复制 '+first.styleCode);}
+          try{await navigator.clipboard.writeText(first.styleCode);flashInlineHint('款号已复制');}catch{tell('请手动复制 '+first.styleCode);}
         }}>{first.styleCode}</button>
-        {value.length>1&&<button className="nj-select-more" onClick={e=>{e.stopPropagation();visible(true);setTab('selected');}}>+{value.length-1}</button>}</>}
+        {value.length>1&&<button className="nj-select-more" onClick={e=>{e.stopPropagation();cancelPaste();visible(true);setTab('selected');}}>+{value.length-1}</button>}</>}
       </div>}
       {isSingle && !term && first && (
         <span className="nj-product-single-val" title={`${first.styleCode} ${first.name}`}>
@@ -559,7 +598,7 @@ export function UiProductPicker({
         placeholder={first?'':(placeholder ?? '款号 / 名称 / 货号')} value={term} onPaste={isSingle ? undefined : paste}
         onClick={e=>{if(open)e.stopPropagation();}} onFocus={()=>{if(!open){const ids=memory(historyKey);save(ids);}}}
         onChange={e=>{
-          pasteCtrl.current?.abort();pasteCtrl.current=null;
+          cancelPaste();
           const text=e.target.value;
           const original=beforeErase.current || term.trim();
           setOpen(true);setTab('history');reset(text);
@@ -571,11 +610,12 @@ export function UiProductPicker({
           if(e.key==='Backspace'&&!term&&value.length){update(value.slice(0,-1));return;}
           if(!['ArrowDown','ArrowUp','Home','End','Enter'].includes(e.key))return;
           e.preventDefault();
+          if(directBatchLoading)return;
           if(!open){visible(true);return;}
           if(e.key==='Enter'){if(showingHistory && history[index])replay(history[index]);else if(active)pick(active);return;}
           navigate(e.key==='Home'?0:e.key==='End'?rowCount-1:index+(e.key==='ArrowDown'?1:-1));
         }}/>
-      {!isInline && !disabled && !!value.length&&!term&&<button type="button" className="nj-field-clear" title="清空已选商品" aria-label="清空已选商品" onClick={e=>{e.stopPropagation();pasteCtrl.current?.abort();pasteCtrl.current=null;update([]);}}>×</button>}
+      {!isInline && !disabled && !!value.length&&!term&&<button type="button" className="nj-field-clear" title="清空已选商品" aria-label="清空已选商品" onClick={e=>{e.stopPropagation();cancelPaste();update([]);}}>×</button>}
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">{open?<><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></>:<path d="m6 9 6 6 6-6"/>}</svg>
     </div>
   </Trigger>;
