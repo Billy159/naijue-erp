@@ -1,7 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import React, { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Trigger } from '@arco-design/web-react';
 import { UiButton } from './controls.tsx';
+import { formatMatrixSubtotal, isValidMatrixQty, partitionExtraColumns } from './size-matrix-math.ts';
 import { popupAlign } from './tokens.ts';
+
+export { formatMatrixSubtotal, isValidMatrixQty, partitionExtraColumns, sumMatrixRow } from './size-matrix-math.ts';
 
 export interface UiSizeMatrixSize {
   id: string;
@@ -38,12 +41,32 @@ export interface UiSizeMatrixRowError {
   color?: string;
   fit?: string;
   qty?: string;
+  /** Per-extra-column error messages keyed by UiSizeMatrixExtraColumn.key */
+  extra?: Readonly<Record<string, string>>;
+}
+
+export interface UiSizeMatrixExtraColumn {
+  readonly key: string;
+  readonly title: ReactNode;
+  readonly width?: number | string;
+  readonly align?: 'left' | 'center' | 'right';
+  readonly placement?: 'before-subtotal' | 'after-subtotal';
+  readonly className?: string;
+  readonly render: (
+    row: UiSizeMatrixRow,
+    ctx: { readonly editable: boolean; readonly disabled: boolean; readonly error?: string },
+  ) => ReactNode;
+  readonly renderEntry?: () => ReactNode;
 }
 
 export interface UiSizeMatrixProps {
   sections: readonly UiSizeMatrixSection[];
   editable?: boolean;
   disabled?: boolean;
+  /** Allow signed non-zero negative integers in size cells (e.g. sales returns/exchanges). Defaults to false. */
+  allowNegative?: boolean;
+  /** Optional custom columns inserted beside the subtotal column (e.g. unit price, line amount, direction tag). */
+  extraColumns?: readonly UiSizeMatrixExtraColumn[];
   pageSize?: number;
   emptyText?: string;
   autoFocusRowKey?: string;
@@ -68,32 +91,21 @@ export interface UiSizeMatrixProps {
   className?: string;
 }
 
-const MAX_SIGNED_BIGINT = 9223372036854775807n;
-
-function isValidQty(raw: string, allowEmpty: boolean): boolean {
-  const s = raw.trim();
-  if (s === '') return allowEmpty;
-  if (!/^[1-9]\d{0,18}$/.test(s)) return false;
-  return BigInt(s) <= MAX_SIGNED_BIGINT;
+function extraColStyle(width?: number | string): CSSProperties {
+  if (width === undefined) return { width: '88px' };
+  return { width: typeof width === 'number' ? `${width}px` : width };
 }
 
-function sumRow(quantities: Record<string, string>): bigint | null {
-  let total = 0n;
-  for (const raw of Object.values(quantities)) {
-    const s = raw.trim();
-    if (!s) continue;
-    if (!/^[1-9]\d{0,18}$/.test(s)) return null;
-    const n = BigInt(s);
-    if (n > MAX_SIGNED_BIGINT) return null;
-    total += n;
-  }
-  return total;
+function extraAlignClass(align: 'left' | 'center' | 'right' = 'right'): string {
+  return `nj-mx-extra-align--${align}`;
 }
 
 export function UiSizeMatrix({
   sections,
   editable = false,
   disabled = false,
+  allowNegative = false,
+  extraColumns,
   pageSize = 60,
   emptyText = '暂无商品明细，请在下方录入行选择商品或点击右上角扫码录入。',
   autoFocusRowKey,
@@ -183,6 +195,14 @@ export function UiSizeMatrix({
     }
   }
 
+  const { beforeSubtotal: beforeSubtotalCols, afterSubtotal: afterSubtotalCols } = useMemo(
+    () => partitionExtraColumns(extraColumns),
+    [extraColumns],
+  );
+  const hasAfterSubtotal = afterSubtotalCols.length > 0;
+  const subtotalStickyClass = hasAfterSubtotal ? 'nj-mx-grid-cell nj-mx-subtotal-col' : 'nj-mx-sticky-right-2';
+  const actionStickyClass = hasAfterSubtotal ? 'nj-mx-sticky-right-1 nj-mx-action-divider' : 'nj-mx-sticky-right-1';
+
   const entryAttachedToSectionId = useMemo(() => {
     if (!editable || !entryRow) return null;
     const lastSec = sections[sections.length - 1];
@@ -208,8 +228,26 @@ export function UiSizeMatrix({
         {Array.from({ length: gapCount }, (_, i) => (
           <td key={`eg-${i}`} className="nj-mx-size-gap nj-mx-grid-cell nj-mx-entry-blank" aria-hidden="true" />
         ))}
-        <td className="nj-mx-sticky-right-2 nj-mx-num nj-mx-entry-blank" aria-hidden="true" />
-        <td className="nj-mx-sticky-right-1 nj-mx-action-td nj-mx-entry-hint">
+        {beforeSubtotalCols.map(col => (
+          <td
+            key={`eb-${col.key}`}
+            className={`nj-mx-extra-td nj-mx-grid-cell nj-mx-entry-blank ${extraAlignClass(col.align)}${col.className ? ` ${col.className}` : ''}`}
+            aria-hidden={col.renderEntry ? undefined : true}
+          >
+            {col.renderEntry?.() ?? null}
+          </td>
+        ))}
+        <td className={`${subtotalStickyClass} nj-mx-num nj-mx-entry-blank`} aria-hidden="true" />
+        {afterSubtotalCols.map(col => (
+          <td
+            key={`ea-${col.key}`}
+            className={`nj-mx-extra-td nj-mx-grid-cell nj-mx-entry-blank ${extraAlignClass(col.align)}${col.className ? ` ${col.className}` : ''}`}
+            aria-hidden={col.renderEntry ? undefined : true}
+          >
+            {col.renderEntry?.() ?? null}
+          </td>
+        ))}
+        <td className={`${actionStickyClass} nj-mx-action-td nj-mx-entry-hint`}>
           {entryRow.hintText ? <span>{entryRow.hintText}</span> : null}
         </td>
       </tr>
@@ -219,7 +257,7 @@ export function UiSizeMatrix({
   const hasAnyRows = flatKeys.length > 0;
 
   return (
-    <div ref={rootRef} className={`nj-theme nj-matrix ${className}`}>
+    <div ref={rootRef} className={`nj-theme nj-matrix${editable ? ' is-editable' : ''}${className ? ` ${className}` : ''}`}>
       <div className="nj-matrix__scroll" tabIndex={0} aria-label="调拨数量矩阵，可横向与纵向滚动">
         {!hasAnyRows && !entryRow ? (
           <div className="nj-matrix__empty">{emptyText}</div>
@@ -241,7 +279,9 @@ export function UiSizeMatrix({
                       <col className="nj-mx-col-fit" />
                       {sizes.map(sz => <col key={sz.id} className="nj-mx-col-size" />)}
                       {Array.from({ length: gapCount }, (_, i) => <col key={`g-${i}`} className="nj-mx-col-size" />)}
+                      {beforeSubtotalCols.map(col => <col key={`cb-${col.key}`} className="nj-mx-col-extra" style={extraColStyle(col.width)} />)}
                       <col className="nj-mx-col-subtotal" />
+                      {afterSubtotalCols.map(col => <col key={`ca-${col.key}`} className="nj-mx-col-extra" style={extraColStyle(col.width)} />)}
                       <col className="nj-mx-col-action" />
                     </colgroup>
                     <thead>
@@ -255,19 +295,29 @@ export function UiSizeMatrix({
                         {Array.from({ length: gapCount }, (_, i) => (
                           <th key={`gh-${i}`} className="nj-mx-size-gap nj-mx-grid-cell" aria-hidden="true" />
                         ))}
-                        <th className="nj-mx-sticky-right-2 nj-mx-num">小计</th>
-                        <th className="nj-mx-sticky-right-1 nj-mx-action-th">操作</th>
+                        {beforeSubtotalCols.map(col => (
+                          <th key={`hb-${col.key}`} className={`nj-mx-extra-th nj-mx-grid-cell ${extraAlignClass(col.align)}${col.className ? ` ${col.className}` : ''}`}>
+                            {col.title}
+                          </th>
+                        ))}
+                        <th className={`${subtotalStickyClass} nj-mx-num`}>小计</th>
+                        {afterSubtotalCols.map(col => (
+                          <th key={`ha-${col.key}`} className={`nj-mx-extra-th nj-mx-grid-cell ${extraAlignClass(col.align)}${col.className ? ` ${col.className}` : ''}`}>
+                            {col.title}
+                          </th>
+                        ))}
+                        <th className={`${actionStickyClass} nj-mx-action-th`}>操作</th>
                       </tr>
                     </thead>
                     <tbody>
                       {rows.map(row => {
-                        const subtotal = sumRow(row.quantities);
+                        const subtotalMeta = formatMatrixSubtotal(row.quantities, allowNegative);
                         const printDisabledReason = printRowDisabled?.(row) ?? false;
                         const rowErr = rowErrors?.[row.key];
                         const firstAvailIdx = sizes.findIndex(sz => !row.availableSizeIds || row.availableSizeIds.includes(sz.id));
                         const isExpanded = Boolean(renderExpandedRow && expandedKey === row.key);
                         const isActiveView = Boolean(activeRowKey && activeRowKey === row.key);
-                        const totalSpan = 5 + sizes.length + gapCount;
+                        const totalSpan = 5 + sizes.length + gapCount + beforeSubtotalCols.length + afterSubtotalCols.length;
                         return (
                           <React.Fragment key={row.key}>
                           <tr data-nj-mx-row={row.key} className={isExpanded ? 'is-expanded' : isActiveView ? 'is-active-view' : undefined}>
@@ -329,7 +379,9 @@ export function UiSizeMatrix({
                             {sizes.map((sz, szIdx) => {
                               const available = !row.availableSizeIds || row.availableSizeIds.includes(sz.id);
                               const raw = row.quantities[sz.id] ?? '';
-                              const invalid = editable && !isValidQty(raw, true);
+                              const trimmed = raw.trim();
+                              const invalid = editable && !isValidMatrixQty(raw, true, allowNegative);
+                              const isNegative = allowNegative && trimmed.startsWith('-') && isValidMatrixQty(raw, false, true);
                               const showQtyBubble = Boolean(editable && rowErr?.qty && szIdx === (firstAvailIdx >= 0 ? firstAvailIdx : 0));
                               return (
                                 <td
@@ -341,12 +393,12 @@ export function UiSizeMatrix({
                                       <div className="nj-mx-qty-wrap">
                                         <input
                                           type="text"
-                                          inputMode="numeric"
+                                          inputMode={allowNegative ? 'text' : 'numeric'}
                                           data-nj-mx-qty="true"
                                           data-row-key={row.key}
                                           data-size-id={sz.id}
                                           aria-label={`${row.productCode} ${row.color} ${row.fit} ${sz.name} 数量`}
-                                          className={`nj-mx-qty-input ${invalid || showQtyBubble ? 'is-invalid' : ''}`}
+                                          className={`nj-mx-qty-input ${invalid || showQtyBubble ? 'is-invalid' : ''}${isNegative ? ' is-negative' : ''}`}
                                           value={raw}
                                           disabled={disabled}
                                           onKeyDown={e => handleKeyDown(e)}
@@ -357,8 +409,8 @@ export function UiSizeMatrix({
                                         ) : null}
                                       </div>
                                     ) : (
-                                      <span className={raw && raw !== '0' ? 'nj-mx-qty-val' : 'nj-mx-qty-zero'}>
-                                        {raw && raw !== '0' ? raw : ''}
+                                      <span className={`${trimmed && trimmed !== '0' && trimmed !== '-0' ? 'nj-mx-qty-val' : 'nj-mx-qty-zero'}${isNegative ? ' is-negative' : ''}`}>
+                                        {trimmed && trimmed !== '0' && trimmed !== '-0' ? trimmed : ''}
                                       </span>
                                     )
                                   ) : null}
@@ -368,10 +420,38 @@ export function UiSizeMatrix({
                             {Array.from({ length: gapCount }, (_, i) => (
                               <td key={`gd-${i}`} className="nj-mx-size-gap nj-mx-grid-cell" aria-hidden="true" />
                             ))}
-                            <td className="nj-mx-sticky-right-2 nj-mx-num nj-mx-subtotal">
-                              {subtotal === null ? '—' : subtotal > 0n ? subtotal.toString() : ''}
+                            {beforeSubtotalCols.map(col => {
+                              const cellErr = rowErr?.extra?.[col.key];
+                              return (
+                                <td
+                                  key={`db-${col.key}`}
+                                  className={`nj-mx-extra-td nj-mx-grid-cell ${extraAlignClass(col.align)}${col.className ? ` ${col.className}` : ''}${cellErr ? ' nj-mx-cell-err' : ''}`}
+                                >
+                                  <div className={`nj-field-err-wrap${cellErr ? ' is-field-error' : ''}`}>
+                                    {col.render(row, { editable, disabled, ...(cellErr ? { error: cellErr } : {}) })}
+                                    {cellErr ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{cellErr}</span> : null}
+                                  </div>
+                                </td>
+                              );
+                            })}
+                            <td className={`${subtotalStickyClass} nj-mx-num nj-mx-subtotal${subtotalMeta.negative ? ' is-negative' : ''}`}>
+                              {subtotalMeta.text}
                             </td>
-                            <td className="nj-mx-sticky-right-1 nj-mx-action-td">
+                            {afterSubtotalCols.map(col => {
+                              const cellErr = rowErr?.extra?.[col.key];
+                              return (
+                                <td
+                                  key={`da-${col.key}`}
+                                  className={`nj-mx-extra-td nj-mx-grid-cell ${extraAlignClass(col.align)}${col.className ? ` ${col.className}` : ''}${cellErr ? ' nj-mx-cell-err' : ''}`}
+                                >
+                                  <div className={`nj-field-err-wrap${cellErr ? ' is-field-error' : ''}`}>
+                                    {col.render(row, { editable, disabled, ...(cellErr ? { error: cellErr } : {}) })}
+                                    {cellErr ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{cellErr}</span> : null}
+                                  </div>
+                                </td>
+                              );
+                            })}
+                            <td className={`${actionStickyClass} nj-mx-action-td`}>
                               <div className="nj-mx-row-actions">
                                 {renderExpandedRow ? (
                                   <button
@@ -467,7 +547,9 @@ export function UiSizeMatrix({
                     <col className="nj-mx-col-fit" />
                     {entryRow.sizes.map(sz => <col key={sz.id} className="nj-mx-col-size" />)}
                     {Array.from({ length: Math.max(0, maxCols - entryRow.sizes.length) }, (_, i) => <col key={`egc-${i}`} className="nj-mx-col-size" />)}
+                    {beforeSubtotalCols.map(col => <col key={`ecb-${col.key}`} className="nj-mx-col-extra" style={extraColStyle(col.width)} />)}
                     <col className="nj-mx-col-subtotal" />
+                    {afterSubtotalCols.map(col => <col key={`eca-${col.key}`} className="nj-mx-col-extra" style={extraColStyle(col.width)} />)}
                     <col className="nj-mx-col-action" />
                   </colgroup>
                   <thead>
@@ -481,8 +563,18 @@ export function UiSizeMatrix({
                       {Array.from({ length: Math.max(0, maxCols - entryRow.sizes.length) }, (_, i) => (
                         <th key={`egh-${i}`} className="nj-mx-size-gap nj-mx-grid-cell" aria-hidden="true" />
                       ))}
-                      <th className="nj-mx-sticky-right-2 nj-mx-num">小计</th>
-                      <th className="nj-mx-sticky-right-1 nj-mx-action-th">操作</th>
+                      {beforeSubtotalCols.map(col => (
+                        <th key={`ehb-${col.key}`} className={`nj-mx-extra-th nj-mx-grid-cell ${extraAlignClass(col.align)}${col.className ? ` ${col.className}` : ''}`}>
+                          {col.title}
+                        </th>
+                      ))}
+                      <th className={`${subtotalStickyClass} nj-mx-num`}>小计</th>
+                      {afterSubtotalCols.map(col => (
+                        <th key={`eha-${col.key}`} className={`nj-mx-extra-th nj-mx-grid-cell ${extraAlignClass(col.align)}${col.className ? ` ${col.className}` : ''}`}>
+                          {col.title}
+                        </th>
+                      ))}
+                      <th className={`${actionStickyClass} nj-mx-action-th`}>操作</th>
                     </tr>
                   </thead>
                   <tbody>

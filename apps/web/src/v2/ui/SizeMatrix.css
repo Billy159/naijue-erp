@@ -63,6 +63,9 @@
   vertical-align: middle;
   white-space: nowrap;
 }
+.nj-matrix.is-editable .nj-matrix__table tbody tr:not(.nj-mx-entry-tr):not(.nj-mx-expand-tr) td {
+  height: 36px;
+}
 .nj-matrix__table tbody tr:hover td {
   background: var(--nj-color-row-hover);
 }
@@ -81,6 +84,25 @@
 .nj-mx-sticky-left-3 { position: sticky; left: 300px; z-index: 3; border-right: 1px solid var(--nj-color-border); }
 .nj-mx-sticky-right-2 { right: 108px; position: sticky; z-index: 3; border-left: 1px solid var(--nj-color-border); }
 .nj-mx-sticky-right-1 { position: sticky; right: 0; z-index: 3; }
+.nj-mx-action-divider { border-left: 1px solid var(--nj-color-border); }
+.nj-mx-extra-th,
+.nj-mx-extra-td {
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.nj-mx-extra-td .nj-field-err-wrap.is-field-error input:not(.arco-input) {
+  background: var(--nj-color-error-bg);
+  color: var(--nj-color-error-text);
+  box-shadow: inset 0 0 0 1.5px var(--nj-color-error-text);
+}
+.nj-mx-extra-align--left { text-align: left !important; }
+.nj-mx-extra-align--center { text-align: center !important; }
+.nj-mx-extra-align--right { text-align: right !important; }
+.nj-mx-qty-input.is-negative,
+.nj-mx-qty-val.is-negative,
+.nj-mx-subtotal.is-negative {
+  color: var(--nj-color-error-text);
+}
 .nj-mx-view-pop {
   border-radius: var(--nj-radius-group);
   box-shadow: var(--nj-shadow-popup);
@@ -162,7 +184,7 @@
 .nj-mx-qty-input {
   display: block;
   width: 100%;
-  height: 35px;
+  height: 36px;
   padding: 0 4px;
   border: 0;
   border-radius: 0;
@@ -219,7 +241,7 @@
 .nj-mx-qty-wrap {
   position: relative;
   width: 100%;
-  height: 35px;
+  height: 36px;
 }
 .nj-mx-cell-err {
   overflow: visible !important;

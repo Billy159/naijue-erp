@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Dropdown, Input, Menu } from '@arco-design/web-react';
-import { subjectRoles, type RoleSubject } from '../../../../../packages/domain/src/roles.ts';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
 import { isLabelPrintActive } from '../../app/runtime/labels/api.ts';
 import { UiAccountSummary, UiAlertBar, UiAppShell, UiButton, UiModal, UiSidebar, type UiNavigationGroup } from '../ui/index.ts';
-import { TransferPageV2 } from '../pages/transfer/TransferPageV2.tsx';
+import { V2_ROUTE_REGISTRY, type V2RegisteredRoute } from './registry.ts';
+import {
+  canAccessRoute,
+  findV2RouteByKey,
+  resolveV2Hash,
+  type V2LeaveGuard,
+} from './route-registry-core.ts';
 import type { V2Session } from './runtime.ts';
 
 const ROLE_LABELS: Readonly<Record<string, string>> = {
@@ -108,59 +113,24 @@ const NAV_GROUPS: readonly NavGroupSpec[] = [
   },
 ];
 
-function canAccessRouteForRole(target: string, role: string): boolean {
-  const base = target.split('?')[0] ?? target;
-  if (base === 'stocktake' || base.startsWith('stocktake/')) return false;
-  if (role === 'SALESPERSON') {
-    return !target.startsWith('finance/')
-      && !base.startsWith('settings/')
-      && base !== 'sales-performance'
-      && base !== 'dispatch-reference'
-      && target !== 'customers'
-      && target !== 'suppliers'
-      && base !== 'purchase'
-      && !base.startsWith('purchase/');
-  }
-  if (role === 'WAREHOUSE') {
-    return !target.startsWith('finance/')
-      && base !== 'settings/finance-categories'
-      && base !== 'settings/staff'
-      && base !== 'settings/accounts';
-  }
-  if (role === 'FINANCE') {
-    return base.startsWith('finance/')
-      || base === 'inventory'
-      || base === 'dispatch-reference'
-      || base === 'sales'
-      || base === 'sales-performance'
-      || base.startsWith('sales/view/')
-      || base === 'settings/parties'
-      || base === 'customers'
-      || base === 'suppliers'
-      || base === 'settings/payments'
-      || base === 'settings/fundAccounts'
-      || base === 'settings/finance-categories';
-  }
-  return true;
+const DEFAULT_V2_ROUTE = V2_ROUTE_REGISTRY[0]!;
+
+interface ActiveV2Location {
+  readonly entry: V2RegisteredRoute;
+  readonly routeState: unknown;
+  readonly legacyUrl: string | null;
 }
 
-function canAccessRoute(target: string, subject: RoleSubject): boolean {
-  const roles = subjectRoles(subject);
-  return roles.length > 0 && roles.some(role => canAccessRouteForRole(target, role));
-}
-
-function parseTransferHash(): { mode: 'list' } | { mode: 'create' } | { mode: 'view'; id: string } {
-  const raw = (location.hash.slice(1) || 'transfer').split('?')[0] ?? 'transfer';
-  if (raw === 'transfer/new') return { mode: 'create' };
-  if (raw.startsWith('transfer/view/')) {
-    try {
-      const id = decodeURIComponent(raw.slice('transfer/view/'.length));
-      if (id) return { mode: 'view', id };
-    } catch {
-      return { mode: 'list' };
-    }
+function readInitialV2Location(): ActiveV2Location {
+  const resolved = resolveV2Hash(location.hash, V2_ROUTE_REGISTRY);
+  if (resolved.kind === 'v2') {
+    return { entry: resolved.entry, routeState: resolved.routeState, legacyUrl: null };
   }
-  return { mode: 'list' };
+  return {
+    entry: DEFAULT_V2_ROUTE,
+    routeState: DEFAULT_V2_ROUTE.parseHash(DEFAULT_V2_ROUTE.defaultHash),
+    legacyUrl: resolved.legacyUrl,
+  };
 }
 
 export function V2App(p: { session: V2Session; configuration: ProductionHostConfiguration }) {
@@ -177,12 +147,14 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const accessGeneration = accessSnapshot.slice(2);
   const principal = authState.principal;
 
-  const canLeaveRef = useRef<() => { readonly canLeave: boolean; readonly blockedTitle?: string; readonly blockedReason?: string; readonly forceDiscard?: () => void }>(() => ({ canLeave: true }));
+  const canLeaveRef = useRef<V2LeaveGuard>(() => ({ canLeave: true }));
   const [pendingAction, setPendingAction] = useState<{ title: string; body: string; run: () => void } | null>(null);
   const [navBlocked, setNavBlocked] = useState<{ title: string; body: string } | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<string[]>(['inventory', 'sales']);
-  const [hashState, setHashState] = useState(parseTransferHash);
-  const lastHashRef = useRef<string>(location.hash || '#transfer');
+  const [activeLoc, setActiveLoc] = useState<ActiveV2Location>(readInitialV2Location);
+  const activeEntryRef = useRef<V2RegisteredRoute>(activeLoc.entry);
+  activeEntryRef.current = activeLoc.entry;
+  const lastHashRef = useRef<string>(location.hash || DEFAULT_V2_ROUTE.defaultHash);
   const [loginName, setLoginName] = useState(() => {
     try { return localStorage.getItem('erp-remember-name') ?? ''; } catch { return ''; }
   });
@@ -192,8 +164,33 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const [pwdError, setPwdError] = useState('');
 
   useEffect(() => {
+    if (activeLoc.legacyUrl) {
+      window.location.replace(activeLoc.legacyUrl);
+    }
+  }, [activeLoc.legacyUrl]);
+
+  useEffect(() => {
     void p.session.auth.resolveSession();
   }, [p.session]);
+
+  const principalAccountId = principal?.accountId ?? null;
+
+  useEffect(() => {
+    if (accessForbidden || !principal || !activeLoc.entry.canAccess(principal)) {
+      canLeaveRef.current = () => ({ canLeave: true });
+    }
+  }, [accessForbidden, principal, activeLoc.entry]);
+
+  useEffect(() => {
+    setPendingAction(null);
+    setNavBlocked(null);
+  }, [principalAccountId, accessForbidden, accessGeneration, activeLoc.entry.key]);
+
+  useEffect(() => {
+    setPwdOpen(false);
+    setPwdError('');
+    setPwdFields({ currentPassword: '', newPassword: '', confirmation: '' });
+  }, [principalAccountId]);
 
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -202,8 +199,20 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
         e.returnValue = '';
       }
     };
+    const applyResolvedHash = (nextHash: string) => {
+      const resolved = resolveV2Hash(nextHash, V2_ROUTE_REGISTRY);
+      if (resolved.kind === 'legacy') {
+        window.location.assign(resolved.legacyUrl);
+        return;
+      }
+      if (resolved.entry.key !== activeEntryRef.current.key) {
+        canLeaveRef.current = () => ({ canLeave: true });
+      }
+      lastHashRef.current = nextHash;
+      setActiveLoc({ entry: resolved.entry, routeState: resolved.routeState, legacyUrl: null });
+    };
     const onHash = () => {
-      const nextHash = location.hash || '#transfer';
+      const nextHash = location.hash || DEFAULT_V2_ROUTE.defaultHash;
       if (nextHash === lastHashRef.current) return;
       if (isLabelPrintActive()) {
         history.pushState(null, '', lastHashRef.current);
@@ -217,20 +226,28 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
           setNavBlocked({ title: guard.blockedTitle ?? '请稍等片刻', body: guard.blockedReason });
           return;
         }
+        const prompts = activeEntryRef.current.prompts;
         setPendingAction({
-          title: '这张调拨单还没保存',
-          body: '刚才改的内容还没存，直接离开会丢失，要继续吗？',
+          title: prompts.leaveTitle,
+          body: prompts.leaveBody,
           run: () => {
             guard.forceDiscard?.();
+            const resolved = resolveV2Hash(nextHash, V2_ROUTE_REGISTRY);
+            if (resolved.kind === 'legacy') {
+              window.location.assign(resolved.legacyUrl);
+              return;
+            }
+            if (resolved.entry.key !== activeEntryRef.current.key) {
+              canLeaveRef.current = () => ({ canLeave: true });
+            }
             lastHashRef.current = nextHash;
             history.replaceState(null, '', nextHash);
-            setHashState(parseTransferHash());
+            setActiveLoc({ entry: resolved.entry, routeState: resolved.routeState, legacyUrl: null });
           },
         });
         return;
       }
-      lastHashRef.current = nextHash;
-      setHashState(parseTransferHash());
+      applyResolvedHash(nextHash);
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     window.addEventListener('hashchange', onHash);
@@ -251,6 +268,10 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       }))
       .filter(group => group.items.length > 0);
   }, [principal]);
+
+  if (activeLoc.legacyUrl) {
+    return <div className="nj-theme nj-v2-boot">正在跳转页面…</div>;
+  }
 
   if (authState.phase === 'unresolved' || authState.phase === 'resolving' || authState.phase === 'logging-out') {
     return <div className="nj-theme nj-v2-boot">正在核对登录状态…</div>;
@@ -307,13 +328,24 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const staffName = (principal.staffName ?? principal.loginName).trim();
   const roles = principal.roles && principal.roles.length > 0 ? principal.roles : [principal.role];
   const roleText = roles.map(r => ROLE_LABELS[r] ?? r).join(' / ');
-  const canViewTransfer = canAccessRoute('transfer', principal);
+  const activeEntry = activeLoc.entry;
+  const activePrompts = activeEntry.prompts;
+  const canViewActive = activeEntry.canAccess(principal);
+  const ActivePageComponent = activeEntry.component;
 
   const performNavigate = (route: string) => {
-    if (route === 'transfer') {
-      lastHashRef.current = '#transfer';
-      if (location.hash !== '#transfer') history.pushState(null, '', '#transfer');
-      setHashState({ mode: 'list' });
+    const targetEntry = findV2RouteByKey(V2_ROUTE_REGISTRY, route);
+    if (targetEntry) {
+      if (targetEntry.key !== activeEntryRef.current.key) {
+        canLeaveRef.current = () => ({ canLeave: true });
+      }
+      lastHashRef.current = targetEntry.defaultHash;
+      if (location.hash !== targetEntry.defaultHash) history.pushState(null, '', targetEntry.defaultHash);
+      setActiveLoc({
+        entry: targetEntry,
+        routeState: targetEntry.parseHash(targetEntry.defaultHash),
+        legacyUrl: null,
+      });
       return;
     }
     window.location.assign(`/#${route}`);
@@ -331,8 +363,8 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
         return;
       }
       setPendingAction({
-        title: opts?.title ?? '这张调拨单还没保存',
-        body: opts?.body ?? '刚才改的内容还没存，直接离开会丢失，要继续吗？',
+        title: opts?.title ?? activePrompts.leaveTitle,
+        body: opts?.body ?? activePrompts.leaveBody,
         run: () => {
           guard.forceDiscard?.();
           action();
@@ -372,17 +404,17 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       onClickMenuItem={key => {
         if (key === 'password') {
           guardAction(() => {
-            performNavigate('transfer');
+            performNavigate(activeEntry.key);
             setPwdError('');
             setPwdOpen(true);
           }, {
-            title: '修改密码前先确认',
-            body: '当前调拨单还有未保存的内容，将先关闭当前编辑页并打开修改密码窗口，刚才改的内容会丢失，要继续吗？',
+            title: activePrompts.passwordTitle,
+            body: activePrompts.passwordBody,
           });
         } else if (key === 'logout') {
           guardAction(() => { void p.session.auth.logout(); }, {
-            title: '退出登录前先确认',
-            body: '当前调拨单还有未保存的内容，退出后会丢失，要继续退出吗？',
+            title: activePrompts.logoutTitle,
+            body: activePrompts.logoutBody,
           });
         }
       }}
@@ -399,7 +431,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
           <UiSidebar
             brandMark="奈"
             brandName="奈爵服饰"
-            selectedKey="transfer"
+            selectedKey={activeEntry.key}
             expandedGroups={expandedGroups}
             onExpandedGroupsChange={setExpandedGroups}
             onNavigate={handleNavigate}
@@ -429,27 +461,26 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
               当前账号权限可能已被调整，已中止读取。请点击“重新核对权限”刷新会话。
             </UiAlertBar>
           </div>
-        ) : canViewTransfer ? (
-          <TransferPageV2
-            key={`${principal.accountId}:${accessGeneration}`}
+        ) : canViewActive ? (
+          <ActivePageComponent
+            key={`${activeEntry.key}:${principal.accountId}:${accessGeneration}`}
             session={p.session}
             principal={principal}
             configuration={p.configuration}
-            initialRoute={hashState}
+            initialRoute={activeLoc.routeState}
             registerLeaveGuard={fn => { canLeaveRef.current = fn; }}
             onRouteChange={next => {
-              const targetHash = next.mode === 'create' ? '#transfer/new' : next.mode === 'view' ? `#transfer/view/${encodeURIComponent(next.id)}` : '#transfer';
+              const targetHash = activeEntry.formatHash(next);
               if (location.hash !== targetHash) {
                 lastHashRef.current = targetHash;
-                if (next.mode === 'list') history.pushState(null, '', targetHash);
-                else history.pushState(null, '', targetHash);
+                history.pushState(null, '', targetHash);
               }
             }}
           />
         ) : (
           <div className="nj-v2-boot">
             <UiAlertBar tone="warning" label="无权访问" actions={<UiButton onClick={() => window.location.assign('/#inventory')}>返回工作台</UiButton>}>
-              当前账号无权查看调拨单。
+              {activePrompts.forbiddenMessage}
             </UiAlertBar>
           </div>
         )}
@@ -457,7 +488,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
 
       <UiModal
         visible={pendingAction !== null}
-        title={pendingAction?.title ?? '这张调拨单还没保存'}
+        title={pendingAction?.title ?? activePrompts.leaveTitle}
         width={420}
         onCancel={() => setPendingAction(null)}
         footer={
