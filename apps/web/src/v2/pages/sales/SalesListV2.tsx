@@ -47,11 +47,11 @@ import {
 import { SalesBatchApproveModals, type SalesBatchApproveFailureRow } from './SalesBatchDialogs.tsx';
 import { SalesListCategoryCell } from './SalesCategoryCell.tsx';
 import {
+  classifySalesListRow,
   describeSalesBatchApproveImpact,
   formatSalesBusinessTypeCell,
   formatSalesListQtyCell,
   formatSalesUpdatedMinute,
-  isCurrentPureReturnListRow,
 } from './sales-v2-core.ts';
 import type { NormalSalesRow, V2SalesSession, V2SalesStaffOption } from './session.ts';
 
@@ -502,9 +502,10 @@ export function SalesListV2(p: {
       key: 'businessType',
       header: '业务类型',
       render: row => {
-        const isRet = row.businessType !== 'SALE' || isCurrentPureReturnListRow(row);
+        const kind = classifySalesListRow(row);
+        const cls = kind === 'RETURN' ? ' is-return' : kind === 'EXCHANGE' ? ' is-exchange' : '';
         return (
-          <span className={`sales-type-badge${isRet ? ' is-return' : ''}`}>
+          <span className={`sales-type-badge${cls}`}>
             {formatSalesBusinessTypeCell(row)}
           </span>
         );
@@ -539,16 +540,21 @@ export function SalesListV2(p: {
       headerClassName: 'nj-align-right',
       className: 'nj-align-right nj-tabular',
       render: row => {
+        const kind = classifySalesListRow(row);
         const text = formatSalesListQtyCell(row);
-        const isNeg = text.startsWith('-') || text.startsWith('退');
-        return <span className={isNeg ? 'sales-neg-num' : undefined}>{text}</span>;
+        const cls = kind === 'RETURN' || text.startsWith('-')
+          ? 'sales-neg-num'
+          : kind === 'EXCHANGE'
+            ? 'sales-exchange-num'
+            : undefined;
+        return <span className={cls}>{text}</span>;
       },
     },
     {
       key: 'netDue',
       header: '金额',
-      headerClassName: 'nj-align-right',
-      className: 'nj-align-right nj-tabular',
+      headerClassName: 'nj-align-right sales-money-col',
+      className: 'nj-align-right nj-tabular sales-money-col',
       render: row => {
         if (row.netDue === null) return '—';
         const formatted = salesMoney(row.netDue);
@@ -676,21 +682,6 @@ export function SalesListV2(p: {
                 ),
               },
               {
-                key: 'businessTypes',
-                label: '业务类型',
-                active: draft.businessTypes.length > 0,
-                render: id => (
-                  <UiFilterSelect
-                    id={id}
-                    label="业务类型"
-                    choices={BUSINESS_TYPE_CHOICES}
-                    value={[...draft.businessTypes]}
-                    placeholder="全部类型"
-                    onChange={next => setField('businessTypes', next as SalesBusinessTypeGroup[])}
-                  />
-                ),
-              },
-              {
                 key: 'hall',
                 label: '营业厅',
                 active: draft.hall.length > 0,
@@ -706,17 +697,17 @@ export function SalesListV2(p: {
                 ),
               },
               {
-                key: 'salesperson',
-                label: '营业员',
-                active: draft.salesperson.length > 0,
+                key: 'customer',
+                label: '客户',
+                active: draft.customer.length > 0,
                 render: id => (
                   <UiFilterSelect
                     id={id}
-                    label="营业员"
-                    choices={salespersonChoices}
-                    value={draft.salesperson.map(s => s.id)}
-                    placeholder="全部营业员"
-                    onChange={ids => setField('salesperson', mapRefIds(ids, salespeopleRef.items, draft.salesperson))}
+                    label="客户"
+                    choices={customerChoices}
+                    value={draft.customer.map(c => c.id)}
+                    placeholder="全部客户"
+                    onChange={ids => setField('customer', mapRefIds(ids, customersRef.items, draft.customer))}
                   />
                 ),
               },
@@ -737,17 +728,32 @@ export function SalesListV2(p: {
                 ),
               },
               {
-                key: 'customer',
-                label: '客户',
-                active: draft.customer.length > 0,
+                key: 'businessTypes',
+                label: '业务类型',
+                active: draft.businessTypes.length > 0,
                 render: id => (
                   <UiFilterSelect
                     id={id}
-                    label="客户"
-                    choices={customerChoices}
-                    value={draft.customer.map(c => c.id)}
-                    placeholder="全部客户"
-                    onChange={ids => setField('customer', mapRefIds(ids, customersRef.items, draft.customer))}
+                    label="业务类型"
+                    choices={BUSINESS_TYPE_CHOICES}
+                    value={[...draft.businessTypes]}
+                    placeholder="全部类型"
+                    onChange={next => setField('businessTypes', next as SalesBusinessTypeGroup[])}
+                  />
+                ),
+              },
+              {
+                key: 'salesperson',
+                label: '营业员',
+                active: draft.salesperson.length > 0,
+                render: id => (
+                  <UiFilterSelect
+                    id={id}
+                    label="营业员"
+                    choices={salespersonChoices}
+                    value={draft.salesperson.map(s => s.id)}
+                    placeholder="全部营业员"
+                    onChange={ids => setField('salesperson', mapRefIds(ids, salespeopleRef.items, draft.salesperson))}
                   />
                 ),
               },

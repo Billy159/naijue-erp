@@ -430,10 +430,13 @@ test('historical/legacy detection & role permission matrix match online source',
   );
 });
 
-test('batch approve impact description & list cell formatting for sale / pure return / exchange', () => {
+test('batch approve impact description & list cell formatting for sale / pure return / imported return / exchange', () => {
   const saleRow = { businessType: 'SALE' as const, quantity: '5', incomingQuantity: '0', outgoingQuantity: '5', dataset: 'LIVE' as const };
   const retRow = { businessType: 'RETURN' as const, quantity: '-2', incomingQuantity: '2', outgoingQuantity: '0', dataset: 'LIVE' as const, currentPureReturn: true as const };
+  const importedRetRow = { businessType: 'RETURN' as const, quantity: '-1', incomingQuantity: '1', outgoingQuantity: '0', dataset: 'LIVE' as const };
   const mixRow = { businessType: 'RETURN' as const, quantity: '-1', incomingQuantity: '2', outgoingQuantity: '1', dataset: 'LIVE' as const };
+  const saleWithReturnRow = { businessType: 'SALE' as const, quantity: '1', incomingQuantity: '1', outgoingQuantity: '2', dataset: 'LIVE' as const };
+  const returnWithOutgoingOnly = { businessType: 'RETURN' as const, quantity: '2', incomingQuantity: '0', outgoingQuantity: '2', dataset: 'LIVE' as const };
 
   assert.match(describeSalesBatchApproveImpact([saleRow]), /扣减库存并生成销售流水/);
   assert.match(describeSalesBatchApproveImpact([retRow]), /增加退回库存并生成退货流水/);
@@ -441,11 +444,17 @@ test('batch approve impact description & list cell formatting for sale / pure re
 
   assert.equal(formatSalesBusinessTypeCell(saleRow), '销售');
   assert.equal(formatSalesBusinessTypeCell(retRow), '退货');
-  assert.equal(formatSalesBusinessTypeCell(mixRow), '退货/换货');
+  assert.equal(formatSalesBusinessTypeCell(importedRetRow), '退货');
+  assert.equal(formatSalesBusinessTypeCell(mixRow), '退换货');
+  assert.equal(formatSalesBusinessTypeCell(saleWithReturnRow), '退换货');
+  assert.equal(formatSalesBusinessTypeCell(returnWithOutgoingOnly), '退换货');
 
   assert.equal(formatSalesListQtyCell(saleRow), '5');
-  assert.equal(formatSalesListQtyCell(retRow), '退2');
-  assert.equal(formatSalesListQtyCell(mixRow), '退2 · 换1');
+  assert.equal(formatSalesListQtyCell(retRow), '-2');
+  assert.equal(formatSalesListQtyCell(importedRetRow), '-1');
+  assert.equal(formatSalesListQtyCell(mixRow), '退2 换1');
+  assert.equal(formatSalesListQtyCell(saleWithReturnRow), '退1 换2');
+  assert.equal(formatSalesListQtyCell(returnWithOutgoingOnly), '退0 换2');
 });
 
 test('regression: DISCOUNT row toggled to gift compiles valid UNIT_PRICE gift proposal & salesperson zero-net gift sale passes', async () => {
