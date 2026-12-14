@@ -247,3 +247,17 @@ body {
   flex-direction: column;
   gap: 16px;
 }
+.td-scan-input-box .nj-filter-control .arco-input-inner-wrapper {
+  gap: 8px;
+}
+.td-scan-input-box .nj-filter-control .arco-input-group-prefix {
+  flex-shrink: 0;
+}
+.td-scan-input-box .nj-filter-control .arco-input-clear-wrapper {
+  flex: 1;
+  min-width: 0;
+}
+.td-scan-input-box .nj-filter-control .td-scan-input-icon {
+  margin-right: 0;
+  display: block;
+}

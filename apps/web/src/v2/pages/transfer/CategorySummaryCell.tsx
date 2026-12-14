@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Popover } from '@arco-design/web-react';
+import { Button, Popover } from '@arco-design/web-react';
 import type { TransferDetailDto } from '../../../transfers/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiButton, UiCategorySummary } from '../../ui/index.ts';
@@ -67,9 +67,9 @@ export function TransferListCategoryCell(p: {
   };
 
   return (
-    <span className="nj-category-list" onClick={e => e.stopPropagation()}>
+    <div className="nj-theme nj-categories" onClick={e => e.stopPropagation()}>
       {visible.map((item, idx) => (
-        <span key={item.categoryId ?? idx} className="nj-category-tag">
+        <span key={item.categoryId ?? idx} className="nj-category-pill">
           {item.categoryName ?? '待确认分类'} {formatCategoryValue(item.value)}
         </span>
       ))}
@@ -78,37 +78,37 @@ export function TransferListCategoryCell(p: {
           trigger="click"
           position="bottom"
           popupVisible={open}
-          className="nj-theme nj-popup nj-category-popover"
+          className="nj-theme nj-popup"
           onVisibleChange={next => {
             setOpen(next);
             if (next && extraItems === null && !loading) void loadMore();
           }}
           content={
-            <div className="nj-v2-popover-tags" onClick={e => e.stopPropagation()}>
-              <div className="nj-v2-popover-tags__head">其余商品分类（{hiddenCount} 类）</div>
+            <div className="nj-category-popover" onClick={e => e.stopPropagation()}>
               {loading ? (
-                <span className="nj-muted">正在读取商品分类…</span>
+                <div className="nj-muted">正在读取商品分类…</div>
               ) : error ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span className="nj-muted">读取失败</span>
                   <UiButton type="text" onClick={() => void loadMore()}>重试</UiButton>
                 </div>
               ) : extraItems && extraItems.length > 0 ? (
-                <div className="nj-v2-popover-tags__grid">
-                  {extraItems.map(it => (
-                    <span key={it.id} className="nj-category-tag">{it.label} {it.value}</span>
-                  ))}
-                </div>
+                extraItems.map(it => (
+                  <div key={it.id}>
+                    <span>{it.label}</span>
+                    <strong>{it.value}</strong>
+                  </div>
+                ))
               ) : (
-                <span className="nj-muted">暂无更多分类</span>
+                <div className="nj-muted">暂无更多分类</div>
               )}
             </div>
           }
         >
-          <button type="button" className="nj-category-more">+{hiddenCount} 更多</button>
+          <Button type="text" className="nj-category-more">+{hiddenCount} 更多</Button>
         </Popover>
       ) : null}
-    </span>
+    </div>
   );
 }
 
