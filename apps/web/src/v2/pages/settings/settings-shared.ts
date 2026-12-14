@@ -1,0 +1,60 @@
+import { hasAnyStaffRole, hasStaffRole } from '../../../../../../packages/domain/src/roles.ts';
+import { settingsAuditModulesFor } from '../../../../../../packages/application/src/settings-audit-validation.ts';
+import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
+import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
+import { blankAuditDraft, type SettingsAuditCapability, type SettingsAuditModule } from '../../../settings/audit/contracts.ts';
+import { createSettingsAuditHttpReader } from '../../../settings/audit/http-reader.ts';
+import type { StaffRoleOption } from '../../../staff-settings/contracts.ts';
+import { HttpQueryError } from '../../../transport/http-query.ts';
+import type { V2UnsavedPrompts } from '../../app/route-registry-core.ts';
+import type { V2Session } from '../../app/runtime.ts';
+import { inferWarehouseCity, inferWarehouseProvince } from '../transfer/warehouse-region.ts';
+
+export const SETTINGS_ROLES: readonly StaffRoleOption[] = Object.freeze([{ value: 'ADMIN', label: '管理员', requiresHall: false }, { value: 'FINANCE', label: '财务人员', requiresHall: false }, { value: 'WAREHOUSE', label: '仓库人员', requiresHall: false }, { value: 'SALESPERSON', label: '营业员', requiresHall: true }]);
+export type SettingsWriteDomain = 'stores' | 'parties' | 'staff' | 'payments' | 'finance-categories';
+export const SETTINGS_PAGE_SIZES = [20, 50, 100] as const;
+export const toSettingsPageSize = (size: number): 20 | 50 | 100 => (size === 50 || size === 100 ? size : 20);
+export const makeRequestKey = (): string => typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+export const isAccessHttpError = (e: unknown): e is HttpQueryError & { readonly kind: 'unauthenticated' | 'forbidden' } => e instanceof HttpQueryError && (e.kind === 'unauthenticated' || e.kind === 'forbidden');
+export function canWriteSettings(p: AuthenticationPrincipal, cfg: ProductionHostConfiguration, d: SettingsWriteDomain): boolean {
+  const f = cfg.routes.maintenance;
+  if (d === 'stores') return f?.storeSettings === true && hasAnyStaffRole(p, 'ADMIN', 'WAREHOUSE');
+  if (d === 'parties') return cfg.routes.parties !== false && !(cfg.routes.parties && cfg.routes.parties.readOnly) && hasAnyStaffRole(p, 'ADMIN', 'WAREHOUSE', 'FINANCE');
+  if (d === 'staff') return f?.staffSettings === true && hasStaffRole(p, 'ADMIN');
+  if (d === 'payments') return f?.paymentSettings === true && hasAnyStaffRole(p, 'ADMIN', 'WAREHOUSE', 'FINANCE');
+  return hasAnyStaffRole(p, 'ADMIN', 'FINANCE');
+}
+export function allowedSettingsAuditModules(p: AuthenticationPrincipal): readonly SettingsAuditModule[] {
+  const role = hasStaffRole(p, 'ADMIN') ? 'ADMIN' : hasStaffRole(p, 'WAREHOUSE') ? 'WAREHOUSE' : hasStaffRole(p, 'FINANCE') ? 'FINANCE' : undefined;
+  return role ? settingsAuditModulesFor(role, { ...blankAuditDraft, page: 1, pageSize: 20 }) : [];
+}
+export function createSettingsAuditCapability(session: V2Session, p: AuthenticationPrincipal, hasUnresolvedWrite: () => boolean): SettingsAuditCapability | undefined {
+  const allowedModules = allowedSettingsAuditModules(p);
+  return allowedModules.length ? { reader: createSettingsAuditHttpReader(session.http), allowedModules, hasUnresolvedWrite } : undefined;
+}
+export function createSettingsRoutePrompts(label: string): V2UnsavedPrompts {
+  return { documentLabel: label, leaveTitle: `${label}还有未保存修改`, leaveBody: '刚才改的内容还没保存，直接离开会丢失，要继续吗？', passwordTitle: '修改密码前先确认', passwordBody: `当前${label}还有未保存的修改，将先放弃修改并打开修改密码窗口，要继续吗？`, logoutTitle: '退出登录前先确认', logoutBody: `当前${label}还有未保存的修改，退出后会丢失，要继续退出吗？`, forbiddenMessage: `当前账号无权查看${label}。` };
+}
+export function inferLocationRegion(name: string, hallName?: string | null) {
+  const province = inferWarehouseProvince(name, hallName), city = province ? inferWarehouseCity(name, hallName) : '';
+  return { province, city, label: province ? (province === city || !city ? province : `${province} · ${city}`) : '未识别地区' };
+}
+export function sortByRegionOrder<T extends { readonly name: string | null }>(items: readonly T[], hallNameOf?: (i: T) => string | null | undefined): T[] {
+  const rank = (item: T) => { const name = item.name?.trim() ?? '', hall = hallNameOf?.(item)?.trim() ?? '', isMain = /多立方总仓|多立方|总仓/.test(`${name} ${hall}`), info = inferLocationRegion(name, hall), isZj = info.province === '浙江' || (!info.province && info.city === '杭州'); return { pRank: isZj ? 0 : info.province ? 1 : 2, p: isZj ? '浙江' : info.province, hz: info.city === '杭州' || isMain, main: isMain, city: info.city, name }; };
+  return [...items].sort((a, b) => { const ra = rank(a), rb = rank(b); return ra.pRank - rb.pRank || ra.p.localeCompare(rb.p, 'zh-CN') || Number(rb.hz) - Number(ra.hz) || Number(rb.main) - Number(ra.main) || ra.city.localeCompare(rb.city, 'zh-CN') || ra.name.localeCompare(rb.name, 'zh-CN'); });
+}
+export function buildRolePermissionPreview(roles: readonly string[]) {
+  const s = new Set(roles), a = s.has('ADMIN'), f = s.has('FINANCE'), w = s.has('WAREHOUSE'), sp = s.has('SALESPERSON');
+  return [
+    { module: '库存与调拨 / 补货', allowed: a || w || sp || f, note: a || w ? '可读写与审核' : sp ? '按所属营业厅操作' : f ? '库存只读查看' : '无权限' },
+    { module: '进货单与商品档案', allowed: a || w, note: a || w ? '可管理与维护' : '不可访问' },
+    { module: '销货单与业绩报告', allowed: a || w || f || sp, note: a || w ? '全部可看可办' : f ? '可看销货与业绩' : sp ? '仅销货开单' : '无权限' },
+    { module: '财务记账与经营利润表', allowed: a || f, note: a || f ? '可记账与查报表' : '不可访问' },
+    { module: '营业厅与仓库设置', allowed: a || w, note: a || w ? '可维护与查日志' : '不可访问' },
+    { module: '往来单位与收款配置', allowed: a || w || f, note: a || w || f ? '可维护与查日志' : '不可访问' },
+    { module: '员工与账号管理', allowed: a, note: a ? '仅管理员可维护' : '不可访问' },
+  ];
+}
+export function formatCreditLimit(value: string | null | undefined): string { if (value == null || value === '') return '不限'; const [w = '0', f = '00'] = value.split('.'); return `¥${w.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${f.padEnd(2, '0').slice(0, 2)}`; }
+export function formatAuditTimestamp(value: string | null | undefined): string { if (!value) return '未知'; const d = new Date(value); return Number.isNaN(d.getTime()) ? '未知' : d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }); }
+export function readSettingsErrorMessage(err: unknown): string { if (err instanceof HttpQueryError) return ({ unauthenticated: '登录已失效，请重新登录。', forbidden: '当前账号无权查看这项基础资料。', timeout: '请求超时了，请稍后重试。', network: '网络连接中断，请检查网络后重试。' } as Record<string, string>)[err.kind] ?? '资料读取失败，请重试。'; return err instanceof Error && err.message ? err.message : '资料读取失败，请重试。'; }
