@@ -17,7 +17,7 @@ import { ProductCandidatePreview } from '../products/preview.tsx';
 import { categoryFilterRoots, useVerifiedCategoryParents } from './category-parent-verification.ts';
 import { productCss, categoryCss, filterCss } from './source-control-css.ts';
 import { ALL_FILTER_VALUE as ALL, assertSelectionBudget, pasteCodes, SelectionBudgetError } from './filter-selection.ts';
-const labels: Record<CandidateKind,string> = { product:'商品',category:'商品分类',warehouse:'仓库',supplier:'供应商',fit:'版型',season:'季节' };
+const labels: Record<CandidateKind,string> = { product:'商品',category:'商品分类',warehouse:'仓库',supplier:'供应商',fit:'版型',season:'季节',color:'颜色' };
 type CandidateGeometry={left:number;width:number;viewport:number;filterRight:number};
 function measureCandidateGeometry(host:HTMLElement):CandidateGeometry {
  const rect=host.getBoundingClientRect(),category=document.getElementById('inventory-arco-category')?.getBoundingClientRect(),warehouse=document.getElementById('inventory-arco-warehouses')?.getBoundingClientRect();

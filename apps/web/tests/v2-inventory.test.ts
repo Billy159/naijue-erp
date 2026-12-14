@@ -2,20 +2,25 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { defaultDisplaySettings, emptyInventoryFilter, type InventoryParameters } from '../src/inventory/contracts.ts';
+import { defaultDisplaySettings, emptyInventoryFilter, type InventoryParameters, type InventoryProduct } from '../src/inventory/contracts.ts';
 import { createIndependentInventoryTotal, type IndependentTotalState } from '../src/inventory/independent-total.ts';
 import type { InventoryLedgerEntry } from '../src/inventory/ledger-contracts.ts';
+import { inventoryOutputScope } from '../src/inventory/output-adapter.ts';
 import { ReadContext } from '../src/loading/read-scope.ts';
 import {
   canViewProductSupplier,
   inventoryFilterWithoutSupplier,
   inventoryParametersWithoutSupplier,
 } from '../src/products/product-supplier-visibility.ts';
+import { parseInventoryCandidateQuery, parseInventoryQuery } from '../../../packages/application/src/inventory-query-validation.ts';
 import { canAccessRoute, resolveV2Hash, type V2RouteDefinition } from '../src/v2/app/route-registry-core.ts';
 import {
   buildCategoryFilterChoices,
   canOpenLedgerSource,
+  collectAllColorFoldKeys,
+  collectPageColorSummaries,
   effectiveInventoryDisplaySettings,
+  filterColorsSignature,
   formatInventoryRouteHash,
   mergeInventoryDisplaySettingsUpdate,
   normalizeFilterSelectionIds,
@@ -287,4 +292,79 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   assert.ok(pickerSrc.includes('!hasRemoteSearch && products.length>0'), 'ProductPicker must not display 全部商品 in remote search mode');
   assert.ok(pickerSrc.includes('pasteCtrl.current?.abort()'), 'ProductPicker must abort prior remote batch paste');
   assert.ok(pickerSrc.includes('if(!open)setOpen(true)'), 'ProductPicker must open popup to show batch paste progress/results');
+
+  const v2StyleSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/style.css'), 'utf8');
+  assert.ok(v2StyleSrc.includes('.nj-v2-login-head > div > span'), 'V2 login subtitle style must not override .nj-v2-login-mark');
+  assert.ok(!/\.nj-v2-login-head\s+span\s*\{/.test(v2StyleSrc), 'V2 login CSS must not use descendant .nj-v2-login-head span');
+});
+
+test('color filter validation, product-linked color candidates, output scope, and matrix color summaries/fold keys', () => {
+  const colorUuid1 = '00000000-0000-4000-8000-000000000001';
+  const colorUuid2 = '00000000-0000-4000-8000-000000000002';
+  const prodUuid = '00000000-0000-4000-8000-000000000010';
+
+  const parsedWithColors = parseInventoryQuery({
+    page: 1,
+    pageSize: 100,
+    filter: {
+      products: [], categories: [], warehouses: [], suppliers: [], fits: [], seasons: [],
+      colors: [{ id: colorUuid1, label: '黑色' }],
+    },
+  });
+  assert.deepEqual(parsedWithColors.filter.colorIds, [colorUuid1]);
+
+  // Backward-compatible: omitting colors still parses cleanly
+  const parsedLegacy = parseInventoryQuery({
+    page: 1, pageSize: 100,
+    filter: { products: [], categories: [], warehouses: [], suppliers: [], fits: [], seasons: [] },
+  });
+  assert.equal(parsedLegacy.filter.colorIds, undefined);
+
+  // Color candidate accepts productIds; non-color kind rejects productIds
+  const colorCand = parseInventoryCandidateQuery({
+    kind: 'color', search: '黑', page: 1, pageSize: 20, selectedIds: [], categoryIds: [], productIds: [prodUuid],
+  });
+  assert.equal(colorCand.kind, 'color');
+  assert.deepEqual(colorCand.productIds, [prodUuid]);
+  assert.throws(() => parseInventoryCandidateQuery({
+    kind: 'fit', search: '', page: 1, pageSize: 20, selectedIds: [], categoryIds: [], productIds: [prodUuid],
+  }));
+
+  // Output scope includes colors only when non-empty
+  const scopeText = inventoryOutputScope(
+    { ...emptyInventoryFilter(), colors: [{ id: colorUuid1, label: '藏青' }, { id: colorUuid2, label: '酒红' }] },
+    { warehouseLabels: ['杭州多立方总仓'] },
+    true,
+  );
+  assert.ok(scopeText.includes('颜色：藏青、酒红'));
+
+  // Color summaries and fold keys
+  const sampleProduct = {
+    id: prodUuid, code: '3301', name: '测试款', categoryLabel: '外套', supplierLabel: '', seasonLabel: '冬',
+    sizeGroup: { id: 'sg-1', label: '上装' }, sizes: [{ id: 's-1', label: 'M' }],
+    sizeTotals: { 's-1': { knownQuantity: '15', completeness: 'complete', unknownCells: 0 } },
+    total: { knownQuantity: '15', completeness: 'complete', unknownCells: 0 },
+    colorFits: [
+      {
+        color: { id: colorUuid1, label: '黑色' }, fit: { id: 'f-1', label: 'A版' },
+        rows: [{ warehouse: { id: 'w-1', label: '总仓' }, cells: { 's-1': { state: 'known', skuId: 'sku-1', quantity: '10' } }, total: { knownQuantity: '10', completeness: 'complete', unknownCells: 0 } }],
+        sizeTotals: { 's-1': { knownQuantity: '10', completeness: 'complete', unknownCells: 0 } },
+        total: { knownQuantity: '10', completeness: 'complete', unknownCells: 0 },
+      },
+      {
+        color: { id: colorUuid1, label: '黑色' }, fit: { id: 'f-2', label: 'B版' },
+        rows: [{ warehouse: { id: 'w-1', label: '总仓' }, cells: { 's-1': { state: 'known', skuId: 'sku-2', quantity: '5' } }, total: { knownQuantity: '5', completeness: 'complete', unknownCells: 0 } }],
+        sizeTotals: { 's-1': { knownQuantity: '5', completeness: 'complete', unknownCells: 0 } },
+        total: { knownQuantity: '5', completeness: 'complete', unknownCells: 0 },
+      },
+    ],
+  } as unknown as InventoryProduct;
+
+  assert.deepEqual(collectPageColorSummaries([sampleProduct]), [{ id: colorUuid1, label: '黑色', knownQuantity: '15' }]);
+  assert.equal(collectAllColorFoldKeys([sampleProduct], false).size, 1);
+  assert.equal(collectAllColorFoldKeys([sampleProduct], true).size, 2);
+  assert.equal(
+    filterColorsSignature({ ...emptyInventoryFilter(), colors: [{ id: colorUuid1, label: '黑色' }] }),
+    filterColorsSignature(emptyInventoryFilter()),
+  );
 });

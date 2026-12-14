@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { Dropdown, Input, Menu } from '@arco-design/web-react';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
 import { isLabelPrintActive } from '../../app/runtime/labels/api.ts';
-import { UiAccountSummary, UiAlertBar, UiAppShell, UiButton, UiModal, UiSidebar, type UiNavigationGroup } from '../ui/index.ts';
+import { UiAccountSummary, UiAlertBar, UiAppShell, UiButton, UiCheckbox, UiModal, UiSidebar, type UiNavigationGroup } from '../ui/index.ts';
 import { V2_ROUTE_REGISTRY, type V2RegisteredRoute } from './registry.ts';
 import {
   canAccessRoute,
@@ -158,6 +158,9 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const [loginName, setLoginName] = useState(() => {
     try { return localStorage.getItem('erp-remember-name') ?? ''; } catch { return ''; }
   });
+  const [rememberName, setRememberName] = useState(() => {
+    try { return Boolean(localStorage.getItem('erp-remember-name')); } catch { return true; }
+  });
   const [password, setPassword] = useState('');
   const [pwdOpen, setPwdOpen] = useState(false);
   const [pwdFields, setPwdFields] = useState({ currentPassword: '', newPassword: '', confirmation: '' });
@@ -303,22 +306,29 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
               void p.session.auth.login({ loginName: name, password }).then(ok => {
                 if (ok) {
                   setPassword('');
-                  try { localStorage.setItem('erp-remember-name', name); } catch { /* ignore */ }
+                  try {
+                    if (rememberName && name) localStorage.setItem('erp-remember-name', name);
+                    else localStorage.removeItem('erp-remember-name');
+                  } catch { /* ignore */ }
                 }
               });
             }}
           >
             <div className="nj-v2-login-field">
               <label htmlFor="v2-login-name">账号</label>
-              <Input id="v2-login-name" value={loginName} onChange={setLoginName} placeholder="请输入登录账号" autoComplete="username" />
+              <Input id="v2-login-name" name="username" value={loginName} onChange={setLoginName} placeholder="请输入登录账号" autoComplete="username" autoFocus={!loginName} />
             </div>
             <div className="nj-v2-login-field">
               <label htmlFor="v2-login-pwd">密码</label>
-              <Input.Password id="v2-login-pwd" value={password} onChange={setPassword} placeholder="请输入密码" autoComplete="current-password" />
+              <Input.Password id="v2-login-pwd" name="password" value={password} onChange={setPassword} placeholder="请输入密码" autoComplete="current-password" autoFocus={Boolean(loginName)} />
             </div>
-            <UiButton type="primary" htmlType="submit" loading={p.session.auth.busy} style={{ width: '100%' }}>
-              登录
+            <div className="nj-v2-login-remember">
+              <UiCheckbox checked={rememberName} onChange={setRememberName}>记住账号</UiCheckbox>
+            </div>
+            <UiButton type="primary" htmlType="submit" className="nj-v2-login-submit" loading={p.session.auth.busy}>
+              {p.session.auth.busy ? '登录中…' : '登录'}
             </UiButton>
+            <p className="nj-v2-login-note">忘记密码请联系管理员重置</p>
           </form>
         </div>
       </div>

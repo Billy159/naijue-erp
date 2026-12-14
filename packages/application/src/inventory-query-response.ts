@@ -88,6 +88,7 @@ function product(value: unknown, scope: InventoryReadScope, query: InventoryQuer
     spend(budget, 1); const group = record(item, ["color", "fit", "rows", "sizeTotals", "total"], ["skus"], reject);
     const color = cachedSelection(budget.colorCache, "color", group.color), fit = cachedSelection(budget.fitCache, "fit", group.fit);
     if (query.filter.fitIds.length && !query.filter.fitIds.some(id => id === fit.id)) reject();
+    if (query.filter.colorIds?.length && !query.filter.colorIds.some(id => id === color.id)) reject();
     const variant = `${id}:${color.id}:${fit.id}`; if (variants.has(variant)) reject(); variants.add(variant);
     const warehouses = list(group.rows, scope.warehouses.length), coordinates = new Map<string, string>();
     const variantSizeSums = sizeIds.map(() => 0n), variantSizeUnknown = sizeIds.map(() => 0); let variantSum = 0n, variantUnknown = 0, lastWarehouseIndex = -1, lastLabelIndex = -1;

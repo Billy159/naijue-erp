@@ -41,30 +41,40 @@ import {
   useWarehouseHistory,
   type UiFilterBarField,
 } from '../../ui/index.ts';
-import { useInventoryCandidates, useInventoryProductPicker, type BatchPasteFeedback } from './adapters.ts';
+import { useInventoryCandidates, useInventoryColorCandidates, useInventoryProductPicker, type BatchPasteFeedback } from './adapters.ts';
 import { InventoryLedgerDrawerV2 } from './InventoryLedgerDrawerV2.tsx';
 import { InventoryMatrixSkeleton, InventoryMatrixV2 } from './InventoryMatrixV2.tsx';
 import { InventoryOutputModalsV2 } from './InventoryOutputModalsV2.tsx';
 import { InventoryProductDrawerV2 } from './InventoryProductDrawerV2.tsx';
 import {
+  collectAllColorFoldKeys,
+  collectPageColorSummaries,
   effectiveInventoryDisplaySettings,
+  filterColorsSignature,
   mergeInventoryDisplaySettingsUpdate,
   normalizeFilterSelectionIds,
   readInventoryDisplayPreferences,
   readLastInventoryQuerySnapshot,
   saveInventoryDisplayPreferences,
   saveLastInventoryQuerySnapshot,
+  type ColorOptionSummary,
   type InventoryRouteState,
 } from './preferences.ts';
 
 const FILTER_LABELS: Readonly<Record<keyof InventoryFilter, string>> = {
-  products: '商品', categories: '商品分类', warehouses: '仓库', suppliers: '供应商', fits: '版型', seasons: '季节',
+  products: '商品', categories: '商品分类', warehouses: '仓库', suppliers: '供应商', fits: '版型', seasons: '季节', colors: '颜色',
 };
 
 function formatScopeSummary(filter: InventoryFilter, key: keyof InventoryFilter, warehouseLabels: readonly string[]): string {
   if (key === 'warehouses') return warehouseLabels.length ? warehouseLabels.join('、') : '无可用仓库';
-  return filter[key].length ? filter[key].map(x => x.label).join('、') : `全部${FILTER_LABELS[key]}`;
+  const items = filter[key] ?? [];
+  return items.length ? items.map(x => x.label).join('、') : `全部${FILTER_LABELS[key]}`;
 }
+
+const normalizeFilterForCompare = (filter: InventoryFilter, showSupplier: boolean) => {
+  const clean = inventoryFilterWithoutSupplier(filter, showSupplier);
+  return { ...clean, colors: clean.colors ?? [] };
+};
 
 export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const scope = useMemo(() => p.session.reads.createScope(`v2-inventory:${p.principal.accountId}`), [p.session.reads, p.principal.accountId]);
@@ -143,6 +153,10 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const candidates = useInventoryCandidates({
     inventoryReader, http: p.session.http, scope, principal: p.principal, showSupplier, denied: p.session.onAccessFailure,
   });
+  const colorCandidates = useInventoryColorCandidates({
+    inventoryReader, scope, productIds: draft.products.map(x => x.id), categoryIds: draft.categories.map(x => x.id), denied: p.session.onAccessFailure,
+  });
+  const [scopeColorCache, setScopeColorCache] = useState<{ signature: string; items: readonly ColorOptionSummary[] } | null>(null);
 
   const { recent: recentWarehouses, commit: commitRecentWarehouses } = useWarehouseHistory(`nj.erp.inventory.recentWarehouses:${p.principal.accountId}`);
 
@@ -186,6 +200,10 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   useEffect(() => {
     if (!success || !scope.active) return;
     if (!originalQuery) saveLastInventoryQuerySnapshot(p.principal.accountId, snapshotQueryParameters(success.parameters));
+    if (!(success.parameters.filter.colors?.length) && success.data.exactTotalProducts <= success.data.products.length) {
+      const signature = filterColorsSignature(success.parameters.filter);
+      setScopeColorCache({ signature, items: collectPageColorSummaries(success.data.products) });
+    }
   }, [success, scope.active, originalQuery, p.principal.accountId]);
 
   useEffect(() => {
@@ -258,7 +276,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const handleNavigateSource = (route: string) => { window.location.hash = `#${route}`; };
 
   const updateDimension = (
-    key: 'categories' | 'warehouses' | 'suppliers' | 'fits' | 'seasons',
+    key: 'categories' | 'warehouses' | 'suppliers' | 'fits' | 'seasons' | 'colors',
     rawIds: readonly string[],
     allCount: number,
   ) => {
@@ -268,15 +286,22 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       return;
     }
     setFilterNotice(null);
-    const lookup = candidates.labelByKind[key];
+    const lookup = key === 'colors' ? colorCandidates.labelMap : candidates.labelByKind[key];
     setDraft(old => {
-      const existingMap = new Map(old[key].map(x => [x.id, x]));
+      const existingMap = new Map((old[key] ?? []).map(x => [x.id, x]));
       return { ...old, [key]: normalized.ids.map(id => existingMap.get(id) ?? { id, label: lookup.get(id) ?? id }) };
     });
   };
 
+  const applyInlineColors = (nextColors: readonly Selection[]) => {
+    const baseFilter = success?.parameters.filter ?? draft;
+    const nextFilter: InventoryFilter = { ...baseFilter, colors: nextColors };
+    setDraft(old => ({ ...old, colors: nextColors }));
+    run({ filter: nextFilter, page: 1, pageSize: success?.parameters.pageSize ?? pageSize }, true);
+  };
+
   const dirty = Boolean(
-    success && JSON.stringify(inventoryFilterWithoutSupplier(draft, showSupplier)) !== JSON.stringify(inventoryFilterWithoutSupplier(success.parameters.filter, showSupplier)),
+    success && JSON.stringify(normalizeFilterForCompare(draft, showSupplier)) !== JSON.stringify(normalizeFilterForCompare(success.parameters.filter, showSupplier)),
   );
   const total = data?.allMatchesTotal ?? (summary.phase === 'ready' ? summary.total : undefined);
 
@@ -291,6 +316,29 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const outputUnavailable = outputEnabled ? undefined : '当前发布模式未开放库存导出和打印。';
   const ledgerQuantity = ledgerTarget && data?.products.find(x => x.id === ledgerTarget.productId)?.colorFits.find(x => x.color.id === ledgerTarget.color.id && x.fit.id === ledgerTarget.fit.id)?.rows.find(x => x.warehouse.id === ledgerTarget.warehouse.id)?.cells[ledgerTarget.size.id];
   const allFolded = Boolean(data && data.products.length > 0 && foldProducts.size === data.products.length);
+  const allColorFoldKeys = useMemo(() => (data ? collectAllColorFoldKeys(data.products, settings.fit) : new Set<string>()), [data, settings.fit]);
+  const allWarehousesFolded = Boolean(allColorFoldKeys.size > 0 && foldProducts.size === 0 && [...allColorFoldKeys].every(k => foldColors.has(k)));
+  const headerColorOptions = useMemo<readonly ColorOptionSummary[]>(() => {
+    if (!success) return [];
+    const sig = filterColorsSignature(success.parameters.filter);
+    const isMultiPage = success.data.exactTotalProducts > success.data.products.length;
+    const hasExactScopeCache = scopeColorCache?.signature === sig && scopeColorCache.items.length > 0;
+    if (hasExactScopeCache) return scopeColorCache.items;
+
+    const pageItems = collectPageColorSummaries(success.data.products).map(item =>
+      isMultiPage ? { id: item.id, label: item.label } : item,
+    );
+    const sameProdCat =
+      JSON.stringify(success.parameters.filter.products.map(x => x.id)) === JSON.stringify(draft.products.map(x => x.id))
+      && JSON.stringify(success.parameters.filter.categories.map(x => x.id)) === JSON.stringify(draft.categories.map(x => x.id));
+    if (sameProdCat && (isMultiPage || (success.parameters.filter.colors?.length ?? 0) > 0 || pageItems.length === 0)) {
+      const merged = new Map<string, ColorOptionSummary>(pageItems.map(item => [item.id, item]));
+      for (const c of colorCandidates.choices) if (!merged.has(c.value)) merged.set(c.value, { id: c.value, label: c.label });
+      return [...merged.values()];
+    }
+    return pageItems;
+  }, [success, scopeColorCache, colorCandidates.choices, draft.products, draft.categories]);
+  const appliedColors = success?.parameters.filter.colors ?? [];
 
   const primaryFields: UiFilterBarField[] = [
     {
@@ -335,6 +383,16 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   ];
 
   const advancedFields: UiFilterBarField[] = [
+    {
+      key: 'colors', label: '颜色', active: (draft.colors?.length ?? 0) > 0,
+      render: id => (
+        <UiFilterSelect
+          id={id} label="颜色" choices={colorCandidates.choices} value={(draft.colors ?? []).map(c => c.id)}
+          placeholder="全部颜色" allLabel="全部颜色" searchPlaceholder="搜索颜色名称"
+          onChange={ids => updateDimension('colors', ids, colorCandidates.choices.length)}
+        />
+      ),
+    },
     ...(showSupplier ? [{
       key: 'suppliers', label: '供应商', active: draft.suppliers.length > 0,
       render: (id: string) => (
@@ -461,10 +519,31 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
                 )}
               </span>
               {!busy ? <UiCellLink onClick={() => setScopeModalOpen(true)} title="看看这次用了哪些条件">查看条件</UiCellLink> : null}
+              {!busy && appliedColors.length > 0 ? (
+                <span className="inv-v2-active-color-pill">
+                  <span>颜色：{appliedColors.map(c => c.label).join('、')}</span>
+                  <button type="button" aria-label="清空颜色筛选" title="恢复全部颜色" onClick={() => applyInlineColors([])}>×</button>
+                </span>
+              ) : null}
             </>
           ) : <span>设置筛选条件后点击「查询」查看实时库存矩阵</span>}
         </div>
         <div className="inv-v2-toolbar-actions">
+          {data && !busy && allColorFoldKeys.size > 0 ? (
+            <UiButton
+              className="inv-v2-toolbar-btn"
+              onClick={() => {
+                if (allWarehousesFolded) {
+                  setFoldColors(new Set());
+                } else {
+                  setFoldProducts(new Set());
+                  setFoldColors(new Set(allColorFoldKeys));
+                }
+              }}
+            >
+              {allWarehousesFolded ? '展开仓库' : '折叠仓库'}
+            </UiButton>
+          ) : null}
           {data && !busy && data.products.length > 0 ? (
             <UiButton className="inv-v2-toolbar-btn" onClick={() => setFoldProducts(old => (old.size === data.products.length ? new Set() : new Set(data.products.map(x => x.id))))}>
               {allFolded ? '全部展开' : '全部折叠'}
@@ -483,6 +562,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
             <InventoryMatrixV2
               visible={!busy} data={data} settings={settings} viewport={viewportRef}
               foldProducts={foldProducts} foldColors={foldColors} activeProductId={viewedProduct?.id ?? null}
+              colorOptions={headerColorOptions} activeColors={appliedColors} onApplyColors={applyInlineColors}
               toggleProduct={id => toggleSet(setFoldProducts, id)} toggleColor={id => toggleSet(setFoldColors, id)}
               onCell={handleCellClick} onProduct={prod => setViewedProduct(prod)}
             />

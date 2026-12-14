@@ -90,11 +90,11 @@ function cell(value: unknown): { readonly state: 'known'; readonly skuId: string
 function matchTotal(actual: StockTotal, sum: bigint, unknown: number): void {
   if (actual.unknownCells !== unknown || actual.completeness !== (unknown === 0 ? 'complete' : 'incomplete') || actual.knownQuantity !== (sum === 0n ? '0' : sum.toString())) reject();
 }
-export interface InventoryStreamValidationContext { readonly productIds: ReadonlySet<string>; readonly fitIds: ReadonlySet<string>; readonly selectedWarehouses: ReadonlySet<string>; readonly warehouseLabels: readonly string[]; readonly labelIndices: ReadonlyMap<string, readonly number[]>; readonly warehouseLabelById: Map<string, string>; readonly warehouseIdByLabel: Map<string, string>; }
+export interface InventoryStreamValidationContext { readonly productIds: ReadonlySet<string>; readonly fitIds: ReadonlySet<string>; readonly colorIds: ReadonlySet<string>; readonly selectedWarehouses: ReadonlySet<string>; readonly warehouseLabels: readonly string[]; readonly labelIndices: ReadonlyMap<string, readonly number[]>; readonly warehouseLabelById: Map<string, string>; readonly warehouseIdByLabel: Map<string, string>; }
 export function createInventoryStreamValidationContext(filter: InventoryFilter, warehouseLabels: readonly string[]): InventoryStreamValidationContext {
   const labelIndices = new Map<string, number[]>();
   for (let i = 0; i < warehouseLabels.length; i++) { const lbl = warehouseLabels[i]!, l = labelIndices.get(lbl); if (l) l.push(i); else labelIndices.set(lbl, [i]); }
-  return { productIds: new Set(filter.products.map(v => v.id)), fitIds: new Set(filter.fits.map(v => v.id)), selectedWarehouses: new Set(filter.warehouses.map(v => v.id)), warehouseLabels, labelIndices, warehouseLabelById: new Map(), warehouseIdByLabel: new Map() };
+  return { productIds: new Set(filter.products.map(v => v.id)), fitIds: new Set(filter.fits.map(v => v.id)), colorIds: new Set((filter.colors ?? []).map(v => v.id)), selectedWarehouses: new Set(filter.warehouses.map(v => v.id)), warehouseLabels, labelIndices, warehouseLabelById: new Map(), warehouseIdByLabel: new Map() };
 }
 export function inventoryResponse(value: unknown, parameters: Readonly<InventoryParameters>): InventoryPage {
   const page = inventoryViewResponse(value, parameters); if (!page.allMatchesTotal) return reject(); assertInventoryPage(page as InventoryPage, parameters); return page as InventoryPage;
@@ -129,6 +129,7 @@ export function inventoryProductResponse(value: unknown, filter: InventoryFilter
   for (let g = 0; g < colorFitsRaw.length; g++) {
     const group = record(colorFitsRaw[g], ['color', 'fit', 'rows', 'sizeTotals', 'total'], ['skus']), color = selection(group.color), fit = selection(group.fit);
     if (ctx.fitIds.size && !ctx.fitIds.has(fit.id)) reject();
+    if (ctx.colorIds.size && !ctx.colorIds.has(color.id)) reject();
     const cfKey = `${product.id}\u0000${color.id}\u0000${fit.id}`; if (seenColorFits.has(cfKey)) reject(); seenColorFits.add(cfKey);
     const groupSizeTotals = sizeTotals(group.sizeTotals, ids, sizeIdSet), groupTotal = total(group.total), rowsRaw = array(group.rows);
     if (rowsRaw.length > ctx.warehouseLabels.length || (ctx.selectedWarehouses.size && rowsRaw.length > ctx.selectedWarehouses.size)) reject();

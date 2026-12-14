@@ -16,11 +16,21 @@ import { buildCategoryFilterChoices } from './preferences.ts';
 const MAX_CANDIDATE_PAGES = 25;
 const MAX_BATCH_REQUESTS = 400;
 
-async function fetchAllCandidates(reader: Pick<InventoryReader, 'readCandidates'>, kind: CandidateKind, scope: ReadScope, signal: AbortSignal): Promise<readonly Candidate[]> {
+async function fetchAllCandidates(
+  reader: Pick<InventoryReader, 'readCandidates'>,
+  kind: CandidateKind,
+  scope: ReadScope,
+  signal: AbortSignal,
+  extra?: { readonly categoryIds?: readonly string[]; readonly productIds?: readonly string[] },
+): Promise<readonly Candidate[]> {
   const all: Candidate[] = [];
   for (let page = 1; page <= MAX_CANDIDATE_PAGES; page++) {
     const res = await reader.readCandidates({
-      parameters: { kind, search: '', page, pageSize: 20, selectedIds: [], categoryIds: [] },
+      parameters: {
+        kind, search: '', page, pageSize: 20, selectedIds: [],
+        categoryIds: extra?.categoryIds ?? [],
+        ...(extra?.productIds?.length ? { productIds: extra.productIds } : {}),
+      },
       signal, identity: scope.identity, routeInstanceId: scope.routeInstanceId, entityId: null,
     });
     if (signal.aborted) return [];
@@ -28,6 +38,35 @@ async function fetchAllCandidates(reader: Pick<InventoryReader, 'readCandidates'
     if (page * 20 >= res.exactTotal || res.items.length === 0) break;
   }
   return [...new Map(all.map(item => [item.id, item])).values()];
+}
+
+export function useInventoryColorCandidates(p: {
+  inventoryReader: InventoryReader; scope: ReadScope;
+  productIds: readonly string[]; categoryIds: readonly string[];
+  denied: (error: HttpQueryError) => void;
+}) {
+  const [colors, setColors] = useState<readonly Candidate[]>([]);
+  const scopeKey = useMemo(() => JSON.stringify([p.productIds, p.categoryIds]), [p.productIds, p.categoryIds]);
+
+  useEffect(() => {
+    if (!p.scope.active) return;
+    const ctrl = new AbortController();
+    const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
+    const [pids, cids] = JSON.parse(scopeKey) as [string[], string[]];
+    void fetchAllCandidates(p.inventoryReader, 'color', p.scope, signal, { productIds: pids, categoryIds: cids })
+      .then(items => { if (!signal.aborted) setColors(items); })
+      .catch(err => {
+        if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      });
+    return () => ctrl.abort();
+  }, [p.inventoryReader, p.scope, scopeKey, p.denied]);
+
+  const choices = useMemo<readonly UiFilterChoice[]>(
+    () => colors.filter(c => !c.disabled).map(c => ({ value: c.id, label: c.label, search: c.label })),
+    [colors],
+  );
+  const labelMap = useMemo(() => new Map(colors.map(c => [c.id, c.label])), [colors]);
+  return { colors, choices, labelMap };
 }
 
 export function useInventoryCandidates(p: {

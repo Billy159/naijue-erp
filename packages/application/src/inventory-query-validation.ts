@@ -5,7 +5,7 @@ import type { InventoryCandidateKind, InventoryCandidateQuery, InventoryQuery, I
 import { INVENTORY_TEXT_MAX_CHARS, INVENTORY_TOTAL_MAX_CHARS, INVENTORY_SCOPE_MAX_ITEMS } from "./inventory-query-contracts.ts";
 
 export const INVENTORY_MAX_SELECTIONS = 100;
-const KINDS = ["product", "category", "warehouse", "supplier", "fit", "season"] as const;
+const KINDS = ["product", "category", "warehouse", "supplier", "fit", "season", "color"] as const;
 export function rejectInventoryInput(): never { throw new DomainError("INVALID_INVENTORY_INPUT", "Invalid inventory read parameters"); }
 export function rejectInventoryResponse(): never { throw new DomainError("INVALID_INVENTORY_RESPONSE", "Invalid trusted inventory response"); }
 type Reject = () => never;
@@ -48,12 +48,13 @@ function pagination(page: unknown, pageSize: unknown, allowed: readonly number[]
 }
 export function parseInventoryQuery(value: unknown): InventoryQuery {
   const row = record(value, ["filter", "page", "pageSize"]);
-  const filter = record(row.filter, ["products", "categories", "warehouses", "suppliers", "fits", "seasons"]);
+  const filter = record(row.filter, ["products", "categories", "warehouses", "suppliers", "fits", "seasons"], ["colors"]);
   const page = pagination(row.page, row.pageSize, [100, 200, 500]);
   return Object.freeze({ page: page.page, pageSize: page.pageSize as InventoryQuery["pageSize"], filter: Object.freeze({
     productIds: selections("product", filter.products), categoryIds: selections("category", filter.categories),
     warehouseIds: selections("warehouse", filter.warehouses), supplierIds: selections("supplier", filter.suppliers),
-    fitIds: selections("fit", filter.fits), seasonIds: selections("season", filter.seasons)
+    fitIds: selections("fit", filter.fits), seasonIds: selections("season", filter.seasons),
+    ...(Object.hasOwn(filter, "colors") ? { colorIds: selections("color", filter.colors) } : {})
   }) });
 }
 export function parseInventoryOutputQuery(value: unknown): InventoryQuery {
@@ -61,17 +62,21 @@ export function parseInventoryOutputQuery(value: unknown): InventoryQuery {
   return parseInventoryQuery({ filter: row.filter, page: 1, pageSize: 100 });
 }
 export function parseInventoryCandidateQuery(value: unknown): InventoryCandidateQuery {
-  const row = record(value, ["kind", "search", "page", "pageSize", "selectedIds", "categoryIds"], ["includeDisabled"]);
+  const row = record(value, ["kind", "search", "page", "pageSize", "selectedIds", "categoryIds"], ["includeDisabled", "productIds"]);
   if (!KINDS.includes(row.kind as InventoryCandidateKind)) rejectInventoryInput();
   const kind = row.kind as InventoryCandidateKind;
   if (Object.hasOwn(row, "includeDisabled") && (typeof row.includeDisabled !== "boolean" || (row.includeDisabled && kind !== "product"))) rejectInventoryInput();
+  if (Object.hasOwn(row, "productIds") && kind !== "color") rejectInventoryInput();
   const selectedIds = arrayValue(row.selectedIds, INVENTORY_MAX_SELECTIONS, rejectInventoryInput).map(id => idValue(kind, id));
   if (new Set(selectedIds).size !== selectedIds.length) rejectInventoryInput();
   const categoryIds = arrayValue(row.categoryIds, INVENTORY_MAX_SELECTIONS, rejectInventoryInput).map(id => idValue("category", id));
   if (new Set(categoryIds).size !== categoryIds.length) rejectInventoryInput();
+  const productIds = Object.hasOwn(row, "productIds") ? arrayValue(row.productIds, INVENTORY_MAX_SELECTIONS, rejectInventoryInput).map(id => idValue("product", id)) : undefined;
+  if (productIds && new Set(productIds).size !== productIds.length) rejectInventoryInput();
   const page = pagination(row.page, row.pageSize, [20]);
   return Object.freeze({ kind, search: textValue(row.search, rejectInventoryInput, true, 200), page: page.page, pageSize: 20,
     selectedIds: Object.freeze(selectedIds), categoryIds: Object.freeze(categoryIds),
+    ...(productIds ? { productIds: Object.freeze(productIds) } : {}),
     ...(row.includeDisabled === true ? { includeDisabled: true } : {}) });
 }
 export function checkedInventoryScope(value: InventoryReadScope): InventoryReadScope {
