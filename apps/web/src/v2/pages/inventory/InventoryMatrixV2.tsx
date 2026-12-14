@@ -1,5 +1,4 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { Button, Trigger } from '@arco-design/web-react';
 import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
 import type {
   InventoryCellTarget,
@@ -29,8 +28,7 @@ import {
 import { createInventoryRenderPlan, type InventoryColumnPart } from '../../../inventory/windowing/render-plan.ts';
 import { observeInventoryFontGeometry } from '../../../app/runtime/inventory/font-measurement.ts';
 import { inventoryMeasurementKey } from '../../../app/runtime/inventory/measurement-key.ts';
-import { UiButton, UiCellLink, UiCheckbox, UiFilterInput } from '../../ui/index.ts';
-import { INVENTORY_POPUP_ALIGN, type ColorOptionSummary } from './preferences.ts';
+import { UiCellLink } from '../../ui/index.ts';
 
 export interface InventoryMatrixV2Props {
   readonly visible: boolean;
@@ -40,9 +38,6 @@ export interface InventoryMatrixV2Props {
   readonly foldProducts: ReadonlySet<string>;
   readonly foldColors: ReadonlySet<string>;
   readonly activeProductId?: string | null;
-  readonly colorOptions?: readonly ColorOptionSummary[];
-  readonly activeColors?: readonly Selection[];
-  readonly onApplyColors?: (colors: readonly Selection[]) => void;
   readonly toggleProduct: (id: string) => void;
   readonly toggleColor: (id: string) => void;
   readonly onCell: (targets: readonly InventoryCellTarget[]) => void;
@@ -158,174 +153,6 @@ function ProductIdentity(p: {
         </div>
       ) : null}
     </>
-  );
-}
-
-function ColorHeaderFilter(p: {
-  options: readonly ColorOptionSummary[];
-  active: readonly Selection[];
-  onApply: (next: readonly Selection[]) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(p.active.map(x => x.id)));
-  const triggerRef = useRef<HTMLButtonElement>(null);
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    setOpen(nextOpen);
-    if (nextOpen) {
-      setSearch('');
-      setPicked(new Set(p.active.map(x => x.id)));
-    }
-  };
-
-  const mergedOptions = useMemo(() => {
-    const map = new Map<string, ColorOptionSummary>();
-    for (const opt of p.options) map.set(opt.id, opt);
-    for (const sel of p.active) if (!map.has(sel.id)) map.set(sel.id, { id: sel.id, label: sel.label });
-    return [...map.values()];
-  }, [p.options, p.active]);
-
-  const term = search.trim().toLowerCase();
-  const filtered = useMemo(
-    () => (term ? mergedOptions.filter(o => o.label.toLowerCase().includes(term)) : mergedOptions),
-    [mergedOptions, term],
-  );
-
-  const commit = (ids: ReadonlySet<string>) => {
-    const labelMap = new Map(mergedOptions.map(o => [o.id, o.label]));
-    const next = [...ids].map(id => ({ id, label: labelMap.get(id) ?? id }));
-    setOpen(false);
-    p.onApply(next);
-  };
-
-  const count = p.active.length;
-  const allFilteredPicked = filtered.length > 0 && filtered.every(o => picked.has(o.id));
-
-  const toggleAllFiltered = () => {
-    setPicked(old => {
-      const next = new Set(old);
-      if (allFilteredPicked) {
-        for (const opt of filtered) next.delete(opt.id);
-      } else {
-        for (const opt of filtered) {
-          if (next.size >= 100) break;
-          next.add(opt.id);
-        }
-      }
-      return next;
-    });
-  };
-
-  const panel = (
-    <div
-      className="nj-select-panel inv-v2-color-panel"
-      role="dialog"
-      aria-label="按颜色筛选"
-      onKeyDown={e => {
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          setOpen(false);
-          triggerRef.current?.focus();
-        }
-      }}
-    >
-      <div className="nj-select-heading">
-        <span>{term ? `匹配 ${filtered.length} 色` : `共 ${mergedOptions.length} 色`}</span>
-        {filtered.length > 0 ? (
-          <Button type="text" size="mini" onMouseDown={e => e.preventDefault()} onClick={toggleAllFiltered}>
-            {allFilteredPicked ? '取消全选' : '全选'}
-          </Button>
-        ) : null}
-      </div>
-      {mergedOptions.length > 6 ? (
-        <div className="inv-v2-color-search">
-          <UiFilterInput
-            aria-label="搜索颜色"
-            placeholder="搜索颜色名称"
-            value={search}
-            onChange={setSearch}
-          />
-        </div>
-      ) : null}
-      <div className="nj-select-menu inv-v2-color-menu">
-        {filtered.length === 0 ? (
-          <div className="inv-v2-color-pop-empty">没有匹配的颜色</div>
-        ) : (
-          filtered.map(opt => {
-            const checked = picked.has(opt.id);
-            return (
-              <div key={opt.id} className={`inv-v2-option-row${checked ? ' is-selected' : ''}`}>
-                <UiCheckbox
-                  checked={checked}
-                  onChange={val => {
-                    setPicked(old => {
-                      const next = new Set(old);
-                      if (val) {
-                        if (next.size >= 100) return old;
-                        next.add(opt.id);
-                      } else next.delete(opt.id);
-                      return next;
-                    });
-                  }}
-                >
-                  <span className="nj-choice">
-                    <span title={opt.label}>{opt.label}</span>
-                    {opt.knownQuantity !== undefined ? (
-                      <small className="inv-tabular">{formatQuantity(opt.knownQuantity)} 件</small>
-                    ) : null}
-                  </span>
-                </UiCheckbox>
-              </div>
-            );
-          })
-        )}
-      </div>
-      <div className="inv-v2-panel-foot">
-        <UiButton
-          type="text"
-          disabled={picked.size === 0 && count === 0}
-          onClick={() => {
-            setPicked(new Set());
-            if (count > 0) commit(new Set());
-          }}
-        >
-          全部颜色
-        </UiButton>
-        <UiButton type="primary" onClick={() => commit(picked)}>
-          {picked.size > 0 ? `应用 (${picked.size})` : '应用'}
-        </UiButton>
-      </div>
-    </div>
-  );
-
-  return (
-    <Trigger
-      trigger="click"
-      position="bl"
-      className="nj-popup"
-      classNames="nj-instant"
-      duration={0}
-      popupAlign={INVENTORY_POPUP_ALIGN}
-      escToClose
-      popupVisible={open}
-      onVisibleChange={handleOpenChange}
-      popup={() => panel}
-    >
-      <button
-        ref={triggerRef}
-        type="button"
-        className={`inv-mx-col-filter${count > 0 ? ' is-active' : ''}`}
-        aria-label={count > 0 ? `按颜色筛选，已选 ${count} 个颜色` : '按颜色筛选'}
-        title={count > 0 ? `已筛颜色：${p.active.map(x => x.label).join('、')}` : '点击按颜色筛选'}
-      >
-        <span>颜色</span>
-        {count > 0 ? <em className="inv-mx-col-badge">{count}</em> : null}
-        <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M1.5 2.5h9L7.2 6.3v3.2l-2.4-1.2V6.3L1.5 2.5Z" />
-        </svg>
-      </button>
-    </Trigger>
   );
 }
 
@@ -582,17 +409,11 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
   const columns = (sizes: InventoryProduct['sizes']): InventoryColumnPart[] =>
     sizes.map((size, index) => ({ kind: 'column', column: { size, index, left: index * minimumSizeWidth, width: minimumSizeWidth } }));
 
-  const header = (cols: readonly InventoryColumnPart[], padding: SectionPadding = [0, 0], isProbe = false) => (
+  const header = (cols: readonly InventoryColumnPart[], padding: SectionPadding = [0, 0]) => (
     <thead>
       <tr>
         <th className="inv-col-product">款号／商品名称</th>
-        <th className="inv-col-color">
-          {!isProbe && p.onApplyColors && ((p.colorOptions?.length ?? 0) > 0 || (p.activeColors?.length ?? 0) > 0) ? (
-            <ColorHeaderFilter options={p.colorOptions ?? []} active={p.activeColors ?? []} onApply={p.onApplyColors} />
-          ) : (
-            '颜色'
-          )}
-        </th>
+        <th className="inv-col-color">颜色</th>
         <th className="inv-col-warehouse">仓库</th>
         {paddingCell('th', padding[0])}
         {cols.map(part =>
@@ -882,7 +703,7 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
             </div>
             <table className="inv-mx-table">
               {colgroup(cols)}
-              {header(cols, [0, 0], true)}
+              {header(cols, [0, 0])}
               <tbody>
                 {index === 0 ? (
                   <>

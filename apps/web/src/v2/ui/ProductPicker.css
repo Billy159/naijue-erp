@@ -3,8 +3,8 @@
 .nj-product-input:is(.open,:focus-within) { background:white;border-color:var(--nj-color-primary);box-shadow:var(--nj-focus-ring); }
 .nj-product-input input { width:0;flex:1;min-width:8px;font:inherit;color:var(--nj-color-text);border:none;outline:0;padding:0;background:none; }
 .nj-product-input input::placeholder { color:var(--nj-color-text-muted); }
-.nj-product-input button,.nj-products button { cursor:pointer;border:none;background:none;color:inherit;padding:0;font:inherit;text-align:left; }
-.nj-products button:disabled { color:var(--nj-color-text-muted);cursor:not-allowed; }
+.nj-product-input button:not(.arco-btn),.nj-products button:not(.arco-btn) { cursor:pointer;border:none;background:none;color:inherit;padding:0;font:inherit;text-align:left; }
+.nj-products button:not(.arco-btn):disabled { color:var(--nj-color-text-muted);cursor:not-allowed; }
 .nj-product-tags { display:flex;gap:5px;align-items:center;max-width:calc(100% - 28px);color:var(--nj-color-text); }
 .nj-product-tags button:first-child { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .nj-product-input .nj-field-clear:hover { color:var(--nj-color-primary); }
@@ -85,6 +85,8 @@
 .nj-product-input--disabled { opacity:0.6;cursor:not-allowed; }
 .nj-product-input--inline > svg { opacity:0.5;flex-shrink:0; }
 .nj-product-input--inline:is(:hover,.open) > svg { opacity:1; }
+.nj-product-head-title { display:inline-flex;align-items:baseline;gap:8px;min-width:0; }
+.nj-product-inline-hint { font-size:var(--nj-font-size-small);color:var(--nj-color-success-text);font-weight:var(--nj-font-weight-regular);white-space:nowrap; }
 .nj-product-head-actions { margin-left:auto;display:inline-flex;align-items:center;gap:12px; }
 .nj-products .nj-product-left header .nj-product-head-actions button { margin-left:0;font-size:var(--nj-font-size-small);color:var(--nj-color-primary); }
 .nj-products .nj-product-left header .nj-product-head-actions button:hover { opacity:0.78; }
@@ -95,13 +97,7 @@
 .nj-product-batch-missed { display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;align-items:center; }
 .nj-product-batch-missed code { padding:1px 6px;border-radius:var(--nj-radius-small);background:var(--nj-color-surface);border:1px solid var(--nj-color-warning-border);color:var(--nj-color-text);font-family:inherit;font-variant-numeric:tabular-nums;font-size:var(--nj-font-size-tag); }
 .nj-product-batch-box { padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px; }
-.nj-product-batch-textarea { width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--nj-color-border-control);border-radius:var(--nj-radius-control);background:var(--nj-color-surface);color:var(--nj-color-text);font:var(--nj-font-size-body)/1.5 var(--nj-font-family);font-variant-numeric:tabular-nums;resize:vertical;min-height:108px;outline:0; }
-.nj-product-batch-textarea:focus { border-color:var(--nj-color-primary);box-shadow:var(--nj-focus-ring); }
+.nj-product-batch-textarea.arco-textarea { font-size:var(--nj-font-size-body);font-variant-numeric:tabular-nums;border-radius:var(--nj-radius-control); }
 .nj-product-batch-foot { display:flex;align-items:center;justify-content:space-between;gap:8px; }
 .nj-product-batch-tip { font-size:var(--nj-font-size-micro);color:var(--nj-color-text-muted); }
 .nj-product-batch-btns { display:inline-flex;align-items:center;gap:8px;flex-shrink:0; }
-.nj-products button.nj-product-batch-ghost { height:28px;padding:0 10px;border-radius:var(--nj-radius-control);border:1px solid var(--nj-color-border-control);color:var(--nj-color-text-secondary);font-size:var(--nj-font-size-small); }
-.nj-products button.nj-product-batch-ghost:hover { border-color:var(--nj-color-primary-border);color:var(--nj-color-primary); }
-.nj-products button.nj-product-batch-primary { height:28px;padding:0 12px;border-radius:var(--nj-radius-control);background:var(--nj-color-primary);color:#fff;font-size:var(--nj-font-size-small);font-weight:var(--nj-font-weight-medium); }
-.nj-products button.nj-product-batch-primary:hover:not(:disabled) { background:var(--nj-color-primary-hover); }
-.nj-products button.nj-product-batch-primary:disabled { opacity:0.45;cursor:not-allowed; }
