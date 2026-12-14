@@ -1,6 +1,19 @@
 /* 进货单 V2 专属微调样式 */
 .pu-col-3 { grid-column: span 3; }
 @media (max-width: 1120px) { .pu-col-3 { grid-column: span 6; } }
+/* 1440x900 尺码矩阵紧凑列宽：确保多尺码 + 进货单价 + 金额 + 操作一屏平铺不触发固定列遮挡 */
+.pu-matrix .nj-mx-col-product { width: 190px; }
+.pu-matrix .nj-mx-col-color { width: 78px; }
+.pu-matrix .nj-mx-col-fit { width: 68px; }
+.pu-matrix .nj-mx-col-size { width: auto; min-width: 44px; }
+.pu-matrix .nj-mx-col-subtotal { width: 48px; }
+.pu-matrix .nj-mx-col-action { width: 108px; }
+.pu-matrix .nj-mx-sticky-left-2 { left: 190px; }
+.pu-matrix .nj-mx-sticky-left-3 { left: 268px; }
+.pu-matrix .nj-mx-product-cell { max-width: 176px; }
+.pu-matrix .nj-mx-size-th { font-size: 11px; padding: 0 2px !important; }
+.pu-matrix .nj-mx-extra-th { padding: 0 6px; }
+.pu-matrix .nj-mx-extra-td { padding: 0 6px; }
 .pu-neg { color: var(--nj-color-error-text); }
 .pu-biz-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: var(--nj-radius-small); font-size: var(--nj-font-size-micro); font-weight: var(--nj-font-weight-semibold); line-height: 1; white-space: nowrap; }
 .pu-biz-tag--return { color: var(--nj-color-error-text); background: var(--nj-color-error-bg); border: 1px solid var(--nj-color-error-border); }

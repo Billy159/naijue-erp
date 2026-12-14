@@ -225,7 +225,8 @@ export function PurchaseDetailDrawerV2(p: {
 
   const [entryProductMap, setEntryProductMap] = useState<ReadonlyMap<string, CurrentFormProduct>>(() => new Map());
   const entryProductMapRef = useRef(entryProductMap); entryProductMapRef.current = entryProductMap;
-  const [autoFocusRowKey, setAutoFocusRowKey] = useState<string | undefined>(undefined);
+  const [focusReq, setFocusReq] = useState<{ rowKey: string; seq: number } | null>(null);
+  const triggerRowFocus = useCallback((rowKey: string) => setFocusReq(prev => ({ rowKey, seq: (prev?.seq ?? 0) + 1 })), []);
   const entryInputRef = useRef<HTMLInputElement>(null);
   const drawerBodyRef = useRef<HTMLDivElement>(null);
 
@@ -253,6 +254,18 @@ export function PurchaseDetailDrawerV2(p: {
   useEffect(() => { pushLeaveState(); }, [busy, dirty, scanGuard, pushLeaveState]);
 
   const isEditable = isCreate || (detail !== null && detail.document.header.status === 'DRAFT');
+  useEffect(() => {
+    if (!focusReq || !isEditable) return;
+    const raf = requestAnimationFrame(() => {
+      const rowEl = drawerBodyRef.current?.querySelector<HTMLTableRowElement>(`tr[data-nj-mx-row="${CSS.escape(focusReq.rowKey)}"]`);
+      if (!rowEl) return;
+      const missingSpecInput = rowEl.querySelector<HTMLElement>('[data-nj-spec-empty="true"] input:not([disabled]), [data-nj-spec-empty="true"] .arco-select[tabindex]');
+      if (missingSpecInput) { missingSpecInput.focus(); return; }
+      const qtyInput = rowEl.querySelector<HTMLInputElement>('input[data-nj-mx-qty="true"]:not([disabled])');
+      if (qtyInput) { qtyInput.focus(); qtyInput.select(); }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [focusReq, isEditable]);
   const { warehouses, error: warehouseError, retry: retryWarehouses } = usePurchaseWarehouses({ client: p.client, scope: p.scope, hallId: p.principal.hallId, denied: p.denied });
   const { suppliers, error: supplierError, retry: retrySuppliers } = usePurchaseSuppliers({ client: p.client, scope: p.scope, denied: p.denied });
   const { staff: staffList, error: staffError, retry: retryStaff } = usePurchaseResponsibleStaff({ client: p.client, http: p.http, principal: p.principal, scope: p.scope, denied: p.denied });
@@ -410,7 +423,7 @@ export function PurchaseDetailDrawerV2(p: {
         supplierRef.current = defaults.supplier; setSupplier(prev => prev ?? defaults.supplier);
         setFieldErrors(prev => { const n = { ...prev }; delete n.supplier; return n; });
       }
-      setAutoFocusRowKey(rowKey);
+      triggerRowFocus(rowKey);
     } catch (err) {
       if (!isCurrent()) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
@@ -539,7 +552,7 @@ export function PurchaseDetailDrawerV2(p: {
       setMergePrompt({ rowKey: row.key, kind, nextId, productId: row.productId, productCode: row.productCode, productName: row.productName, nextColorName: res.nextColorName, nextFitName: res.nextFitName, movingQuantity: res.movingQuantity ?? '0', skus });
       return;
     }
-    if (res.rows) { rowsRef.current = res.rows; setRows(res.rows); markDirty(); }
+    if (res.rows) { rowsRef.current = res.rows; setRows(res.rows); markDirty(); triggerRowFocus(res.targetRowKey ?? row.key); }
   };
 
   const handleConfirmMerge = () => {
@@ -608,10 +621,10 @@ export function PurchaseDetailDrawerV2(p: {
 
   const extraColumns = useMemo<readonly UiSizeMatrixExtraColumn[]>(() => [
     {
-      key: 'unitPrice', title: '进货单价', width: 88, align: 'right', placement: 'after-subtotal', className: 'pu-price-cell',
+      key: 'unitPrice', title: '进货单价', width: 84, align: 'right', placement: 'after-subtotal', className: 'pu-price-cell',
       render: (row, ctx) => {
         const raw = rowByKey.get(row.key)?.unitPrice ?? '', stat = summary.rowStats.get(row.key);
-        if (!ctx.editable) { const minor = parsePriceToMinor(raw); return <span className="pu-amount-text" style={{ paddingRight: 8 }}>{minor !== null ? formatExactMoney(minor.toString()) : (raw || '—')}</span>; }
+        if (!ctx.editable) { const minor = parsePriceToMinor(raw); return <span className="pu-amount-text" style={{ paddingRight: 6 }}>{minor !== null ? formatExactMoney(minor.toString()) : (raw || '—')}</span>; }
         return (
           <input
             type="text" inputMode="decimal" data-pu-price-row={row.key} aria-label={`${row.productCode} ${row.color} 进货单价`} placeholder="单价"
@@ -623,7 +636,7 @@ export function PurchaseDetailDrawerV2(p: {
       },
     },
     {
-      key: 'lineAmount', title: '金额', width: 96, align: 'right', placement: 'after-subtotal',
+      key: 'lineAmount', title: '金额', width: 92, align: 'right', placement: 'after-subtotal',
       render: row => {
         const stat = summary.rowStats.get(row.key);
         if (!stat || (!stat.hasAnyQty && stat.amount === 0n)) return '';
@@ -1135,9 +1148,10 @@ export function PurchaseDetailDrawerV2(p: {
                     </div>
                   </div>
                   <UiSizeMatrix
+                    className="pu-matrix"
                     editable={isEditable && !busy && !sizeGroupBlocked} disabled={busy || sizeGroupBlocked} allowNegative extraColumns={extraColumns} sections={matrixSections}
                     emptyText="暂无进货商品明细，请在下方录入行选择商品或点击右上角扫码录入。"
-                    {...(autoFocusRowKey ? { autoFocusRowKey } : {})} {...(viewProduct?.rowKey ? { activeRowKey: viewProduct.rowKey } : {})}
+                    {...(viewProduct?.rowKey ? { activeRowKey: viewProduct.rowKey } : {})}
                     rowErrors={rowErrors} {...(isEditable ? { entryRow: { sizeGroupId: lastSec ? lastSec.sizeGroupId : '__default__', sizes: lastSec ? lastSec.sizes : DEFAULT_PURCHASE_EMPTY_SIZES, productNode: entryRowNode } } : {})}
                     onQuantityChange={handleQtyChange} onEnterAfterLastQty={handleEnterAfterLastQty}
                     {...(isEditable ? {
