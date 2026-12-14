@@ -316,10 +316,24 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   const pageSrc = fs.readFileSync(path.join(invDir, 'InventoryPageV2.tsx'), 'utf8');
   assert.ok(!pageSrc.includes('查询全部库存'), 'Initial empty state must not show redundant 查询全部库存 button');
   assert.ok(pageSrc.includes('Radio.Group'), 'InventoryPageV2 must use Arco Radio.Group for view level toggle');
-  assert.ok(pageSrc.includes('<Tag'), 'InventoryPageV2 must use Arco Tag for active filter chips');
+  assert.ok(!pageSrc.includes('inv-v2-toolbar'), 'InventoryPageV2 must use 4-layer layout without extra middle toolbar');
+  assert.ok(!pageSrc.includes('这次的查询条件'), 'InventoryPageV2 must not render redundant scope summary modal');
+  assert.ok(!pageSrc.includes('>刷新<'), 'InventoryPageV2 must not render redundant Refresh button in header');
+  assert.ok(!pageSrc.includes('inv-v2-settings-grid'), 'Display settings must use single-column aligned list');
+  assert.ok(pageSrc.includes('清除颜色筛选'), 'Empty state must expose a color-filter clear action when colors filter returns 0 rows');
 
   const matrixSrc = fs.readFileSync(path.join(invDir, 'InventoryMatrixV2.tsx'), 'utf8');
-  assert.ok(!matrixSrc.includes('ColorHeaderFilter'), 'InventoryMatrixV2 must not render hand-rolled ColorHeaderFilter');
+  assert.ok(matrixSrc.includes('ProductColorHeaderFilter'), 'InventoryMatrixV2 must provide product-scoped color header filter');
+  assert.ok(!matrixSrc.includes('全部颜色'), 'ProductColorHeaderFilter must not render a bottom footer bar');
+
+  const outputSrc = fs.readFileSync(path.join(invDir, 'InventoryOutputModalsV2.tsx'), 'utf8');
+  assert.ok(!outputSrc.includes('inv-v2-export-dot'), 'InventoryOutputModalsV2 must use native Arco Radio instead of custom CSS dot');
+
+  const filterBarSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/FilterBar.tsx'), 'utf8');
+  assert.ok(
+    filterBarSrc.indexOf('nj-advanced-fields') < filterBarSrc.indexOf('nj-filter-hint'),
+    'UiFilterBar must render actionHint below advancedFields so expanded rows are not split',
+  );
 
   assert.ok(!pickerSrc.includes('已匹配并添加'), 'ProductPicker must not render full-width banner on happy-path batch match');
   assert.ok(!pickerSrc.includes('nj-product-note'), 'ProductPicker must not render legacy centered blue note banner');

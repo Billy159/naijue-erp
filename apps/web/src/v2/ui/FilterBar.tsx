@@ -58,10 +58,10 @@ export function UiFilterBar({
       <Button type="primary" onClick={onQuery}>查询</Button>
       <Button onClick={onReset}>重置</Button>
     </UiFilterActions>
-    {actionHint && <div role="status" className="nj-filter-hint">{actionHint}</div>}
     {hasAdvanced && <div id={advancedId} hidden={!isOpen}
       className={`nj-advanced-fields nj-filter-line nj-filter-line--${columns}`}>
       {renderRow(advancedFields, advancedId)}
     </div>}
+    {actionHint && <div role="status" className="nj-filter-hint">{actionHint}</div>}
   </UiFilterGrid>;
 }

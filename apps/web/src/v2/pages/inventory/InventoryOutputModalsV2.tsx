@@ -151,30 +151,28 @@ export function InventoryOutputModalsV2(p: InventoryOutputModalsV2Props) {
           onChange={val => setTemplate(val as 'default' | 'yintai')}
           aria-label="选择导出模板"
         >
-          <Radio value="default" disabled={busy} className="inv-v2-export-radio">
-            {({ checked }) => (
-              <div className={`inv-v2-export-card${checked ? ' is-checked' : ''}${busy ? ' is-disabled' : ''}`}>
-                <span className={`inv-v2-export-dot${checked ? ' is-checked' : ''}`} aria-hidden="true" />
-                <span>
-                  <strong>默认库存明细</strong>
-                  <small>按仓库分别展示，尺码横向排列。</small>
-                </span>
-              </div>
-            )}
+          <Radio
+            value="default"
+            disabled={busy}
+            className={`inv-v2-export-radio${template === 'default' ? ' is-checked' : ''}`}
+          >
+            <span className="inv-v2-export-copy">
+              <strong>默认库存明细</strong>
+              <small>按仓库分别展示，尺码横向排列。</small>
+            </span>
           </Radio>
-          <Radio value="yintai" disabled={busy || !p.yintaiReader} className="inv-v2-export-radio">
-            {({ checked }) => (
-              <div
-                className={`inv-v2-export-card${checked ? ' is-checked' : ''}${busy || !p.yintaiReader ? ' is-disabled' : ''}`}
-                title={p.yintaiReader ? undefined : '当前入口未接入商品资料。'}
-              >
-                <span className={`inv-v2-export-dot${checked ? ' is-checked' : ''}`} aria-hidden="true" />
-                <span>
-                  <strong>银泰库存模板</strong>
-                  <small>按颜色、尺码合并所选仓库，保留各版型条码。</small>
-                </span>
-              </div>
-            )}
+          <Radio
+            value="yintai"
+            disabled={busy || !p.yintaiReader}
+            className={`inv-v2-export-radio${template === 'yintai' ? ' is-checked' : ''}`}
+          >
+            <span
+              className="inv-v2-export-copy"
+              title={p.yintaiReader ? undefined : '当前入口未接入商品资料。'}
+            >
+              <strong>银泰库存模板</strong>
+              <small>按颜色、尺码合并所选仓库，保留各版型条码。</small>
+            </span>
           </Radio>
         </Radio.Group>
         <p className="inv-v2-export-note">这次查到的明细都会导出，不含小计和合计。</p>
