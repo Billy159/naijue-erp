@@ -78,6 +78,12 @@ test("native candidate options are scoped before distinct/count/page and search 
     const g = fixture({ overrides: { "candidate-slice": [row] } }); assert.equal((await g.reader.readCandidates({ ...read(), parameters: { kind, search: "", selectedIds: [], page: 1, pageSize: 20 } })).items[0]!.id, id);
     if (kind === "supplier" || kind === "fit") assert.ok(g.queries.filter(query => query.sql.includes("product-management:candidate-")).every(query => query.sql.includes("WHERE d.enabled = true")));
     if (kind === "season") assert.ok(g.queries.every(query => !query.sql.includes("d.enabled")));
+    if (kind === "shape") {
+      const shapeSql = g.queries.find(query => query.sql.includes("product-management:candidate-"))!.sql;
+      assert.match(shapeSql, /\('翻领','翻领','05'\)/);
+      assert.match(shapeSql, /\('大版裤','大版裤','24'\)/);
+      assert.doesNotMatch(shapeSql, /\('16','翻领'/);
+    }
   }
 });
 test("cancellation before connection and between queries never executes or commits late work", async () => {

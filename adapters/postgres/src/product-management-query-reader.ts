@@ -336,14 +336,15 @@ function candidateSource(kind: ProductManagementCandidateKind, seasonArray: bool
       SELECT DISTINCT p.thickness, p.thickness, '9:' || p.thickness FROM authorized_products p
       WHERE p.thickness IS NOT NULL AND p.thickness NOT IN ('薄款','常规','厚款')
     ) AS t(id, label, sort_text)`;
-    case "shape": return `SELECT s.id, s.label, s.id || ' ' || s.label AS search_text, s.sort_text FROM (
+    case "shape": return `SELECT s.id, s.label, s.label AS search_text, s.sort_text FROM (
       VALUES
-        ('01','圆领','01'),('02','中领','02'),('03','高领','03'),('15','西装领','04'),('16','翻领','05'),
-        ('17','立领','06'),('18','立翻领','07'),('19','棒球领','08'),('20','带帽','09'),('21','交叉领','10'),
-        ('22','正常裤脚','11'),('23','裤脚偏小','12'),('24','裤脚偏大','13'),('26','大版裤','14'),('27','小脚裤','15')
+        ('圆领','圆领','01'),('中领','中领','02'),('高领','高领','03'),('西装领','西装领','04'),('翻领','翻领','05'),
+        ('立领','立领','06'),('立翻领','立翻领','07'),('棒球领','棒球领','08'),('带帽','带帽','09'),('交叉领','交叉领','10'),
+        ('平驳头','平驳头','11'),('枪驳头','枪驳头','12'),
+        ('正常裤脚','正常裤脚','21'),('裤脚偏小','裤脚偏小','22'),('裤脚偏大','裤脚偏大','23'),('大版裤','大版裤','24'),('小脚裤','小脚裤','25'),('直筒','直筒','26')
       UNION
       SELECT DISTINCT p.collar_pants_type, p.collar_pants_type, '99:' || p.collar_pants_type FROM authorized_products p
-      WHERE p.collar_pants_type IS NOT NULL AND p.collar_pants_type NOT IN ('01','02','03','15','16','17','18','19','20','21','22','23','24','26','27')
+      WHERE p.collar_pants_type IS NOT NULL AND p.collar_pants_type NOT IN ('圆领','中领','高领','西装领','翻领','立领','立翻领','棒球领','带帽','交叉领','平驳头','枪驳头','正常裤脚','裤脚偏小','裤脚偏大','大版裤','小脚裤','直筒')
     ) AS s(id, label, sort_text)`;
   }
 }
