@@ -175,7 +175,7 @@ export function SalesReadBodyV2(p: {
             render: row => {
               const r = readRowByKey.get(row.key);
               if (!r) return null;
-              if (r.isGift === true) return <span className="sales-mx-gift-tag">赠品</span>;
+              if (r.isGift === true) return <span className="sales-mx-ref-val">—</span>;
               return <span className="sales-mx-ref-val">{r.discountTenths != null ? `${r.discountTenths / 10}折` : '—'}</span>;
             },
           },

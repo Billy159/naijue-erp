@@ -942,15 +942,20 @@
 .td-print-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: var(--nj-space-2) var(--nj-space-8);
+  border: 1px solid var(--nj-color-neutral-border);
+  border-radius: var(--nj-radius-control);
   background: var(--nj-color-fill);
   color: var(--nj-color-text-secondary);
-  font-size: 11px;
+  font-size: var(--nj-font-size-small);
+  line-height: 18px;
+  font-weight: var(--nj-font-weight-medium);
+  white-space: nowrap;
 }
 .td-print-pill.is-online {
   background: var(--nj-color-success-bg);
   color: var(--nj-color-success-text);
+  border-color: var(--nj-color-success-border);
 }
 .td-print-helper-row {
   display: flex;
@@ -1083,11 +1088,14 @@
 .td-prod-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--nj-radius-small);
+  padding: var(--nj-space-2) var(--nj-space-8);
+  border: 1px solid transparent;
+  border-radius: var(--nj-radius-control);
   background: var(--nj-color-fill);
   color: var(--nj-color-text);
   font-size: var(--nj-font-size-small);
+  line-height: 18px;
+  font-weight: var(--nj-font-weight-medium);
 }
 .td-print-detect-status {
   display: flex;

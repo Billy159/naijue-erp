@@ -125,13 +125,16 @@
   color: var(--nj-color-error-text);
 }
 .sales-overlimit-pill {
-  padding: 0 5px;
-  border-radius: var(--nj-radius-small);
+  display: inline-flex;
+  align-items: center;
+  padding: var(--nj-space-2) var(--nj-space-8);
+  border: 1px solid transparent;
+  border-radius: var(--nj-radius-control);
   background: var(--nj-color-error-text);
   color: #fff;
-  font-size: 10.5px;
-  line-height: 17px;
-  font-weight: var(--nj-font-weight-semibold);
+  font-size: var(--nj-font-size-small);
+  line-height: 18px;
+  font-weight: var(--nj-font-weight-medium);
   white-space: nowrap;
 }
 
@@ -405,13 +408,15 @@
 .sales-mx-gift-tag {
   display: inline-flex;
   align-items: center;
-  padding: 0 5px;
-  border-radius: var(--nj-radius-small);
+  padding: var(--nj-space-2) var(--nj-space-8);
+  border: 1px solid var(--nj-color-primary-border-soft);
+  border-radius: var(--nj-radius-control);
   background: var(--nj-color-primary-soft);
   color: var(--nj-color-primary);
-  font-size: 10.5px;
-  line-height: 17px;
+  font-size: var(--nj-font-size-small);
+  line-height: 18px;
   font-weight: var(--nj-font-weight-medium);
+  white-space: nowrap;
   flex-shrink: 0;
 }
 .sales-mx-hist-dot {

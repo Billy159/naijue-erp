@@ -208,13 +208,12 @@ export function PurchaseListV2(p: {
     { key: 'status', header: '状态', render: r => <UiDocumentStatus status={r.status} /> },
     { key: 'businessType', header: '业务类型', render: r => <span className={r.businessType === 'RETURN' ? 'pu-neg' : undefined}>{purchaseBusinessTypeLabels[r.businessType]}</span> },
     { key: 'supplier', header: '供应商', className: 'pu-col-supplier', cellTitle: r => r.supplierName, render: r => r.supplierName || '—' },
-    { key: 'warehouse', header: '仓库', cellTitle: r => r.warehouseName, render: r => r.warehouseName || '—' },
     { key: 'items', header: '商品信息', render: r => <PurchaseListCategoryCellV2 summary={r.categorySummary} /> },
     { key: 'qty', header: '数量', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: renderQtyCell },
     { key: 'amount', header: '应付净额', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: r => <span className={r.totalAmount.startsWith('-') ? 'pu-neg' : undefined}>{formatExactMoney(r.totalAmount)}</span> },
     { key: 'responsible', header: '负责人', render: r => r.responsibleName ?? '—' },
     { key: 'updatedAt', header: '最后更新', className: 'nj-tabular', render: r => (r.updatedAt ? transferUpdatedMinute(r.updatedAt) : '—') },
-    { key: 'actions', header: '操作', headerClassName: 'nj-align-right pu-sticky-action-th', className: 'nj-align-right pu-sticky-action-td', render: r => <UiCellLink onClick={e => { e.stopPropagation(); p.onOpen(r); }} aria-label={`查看 ${r.number}`}>查看</UiCellLink> },
+    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink onClick={e => { e.stopPropagation(); p.onOpen(r); }} aria-label={`查看 ${r.number}`}>查看</UiCellLink> },
   ];
   const activeTotals = totalsQuerySeq === 0 || !pageData ? { phase: 'idle' as const, data: null }
     : pageData.exactTotal === '0' ? { phase: 'ready' as const, data: { documentCount: '0', incomingQuantity: '0', returnQuantity: '0', netQuantity: '0', totalAmount: '0' } }
@@ -224,7 +223,7 @@ export function PurchaseListV2(p: {
     : activeTotals.phase === 'ready' && activeTotals.data
       ? (
         <span className="pu-list-totals">
-          <span className="pu-list-totals__item" title={BigInt(activeTotals.data.returnQuantity) > 0n ? `进货 ${formatExactCount(activeTotals.data.incomingQuantity)} 件 · 退货 ${formatExactCount(activeTotals.data.returnQuantity)} 件` : undefined}>
+          <span className="pu-list-totals__item" title={BigInt(activeTotals.data.incomingQuantity) > 0n && BigInt(activeTotals.data.returnQuantity) > 0n ? `进货 ${formatExactCount(activeTotals.data.incomingQuantity)} 件 · 退货 ${formatExactCount(activeTotals.data.returnQuantity)} 件` : undefined}>
             <span className="pu-list-totals__label">净入库</span>
             <strong className={`pu-list-totals__val${activeTotals.data.netQuantity.startsWith('-') ? ' pu-neg' : ''}`}>{formatExactCount(activeTotals.data.netQuantity)} 件</strong>
           </span>
