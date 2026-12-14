@@ -7,7 +7,7 @@ import type { SettingsReference } from '../../../settings/stores/maintenance-con
 import { createOrganizationSettingsDirectory } from '../../../settings/stores/maintenance-http-client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiListPage, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { SettingsAuditDrawerV2, SettingsEditorDrawer, SettingsField, SettingsHeaderTitle, toDirectoryChoices, useDetailLoader, useSettingsDirectory, useUncertainAutoRecover } from './SettingsShell.tsx';
+import { SettingsAuditDrawerV2, SettingsEditorDrawer, SettingsField, SettingsTabs, toDirectoryChoices, useDetailLoader, useSettingsDirectory, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { PaymentsRouteState } from './routes-core.ts';
 import { canWriteSettings, createSettingsAuditCapability, isAccessHttpError, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, toSettingsPageSize } from './settings-shared.ts';
 
@@ -76,9 +76,11 @@ function PaymentTab(p: { readonly kind: PaymentSettingsKind; readonly scope: Ret
   return (
     <UiListPage>
       <UiPageHeader
-        title={<SettingsHeaderTitle title="收款配置" ariaLabel="收款配置切换" items={(['methods', 'accounts'] as const).map(k => ({ key: k, label: LABELS[k], count: k === kind && data ? data.total : undefined, active: k === kind, onSelect: () => p.onSelectTab(k) }))} />}
+        className="nj-settings-header-tabbed"
+        title="收款配置"
         actions={<><UiButton disabled={!audit} onClick={() => setAuditOpen(true)}>操作记录</UiButton><UiButton type="primary" disabled={!canWrite || edState?.write.phase === 'committed'} onClick={() => activate(null)}>+ 新增{LABELS[kind]}</UiButton></>}
       />
+      <SettingsTabs items={(['methods', 'accounts'] as const).map(k => ({ key: k, label: LABELS[k], active: k === kind, onSelect: () => p.onSelectTab(k) }))} />
       <UiFilterRegion aria-label={`${LABELS[kind]}筛选`}>
         <UiFilterBar
           className="nj-settings-filter-compact"
