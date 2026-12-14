@@ -64,9 +64,9 @@
   .nj-filter-line--6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @container (width > 1000px) {
-  .nj-filter-line--6 { grid-template-columns: minmax(124px, .92fr) minmax(124px, .92fr) minmax(152px, 1.15fr) minmax(118px, .82fr) repeat(2, minmax(144px, 1fr)); }
+  .nj-filter-line--6 { grid-template-columns: minmax(122px, .92fr) minmax(122px, .92fr) minmax(144px, 1.15fr) minmax(108px, .78fr) repeat(2, minmax(134px, 1fr)); }
 }
-@container (width > 1200px) {
+@container (width > 1120px) {
   .nj-filter-bar--6 > .nj-filter-actions { grid-area: 1 / 2; }
 }
 .nj-filter-hint {

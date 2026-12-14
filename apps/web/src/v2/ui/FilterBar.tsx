@@ -40,7 +40,7 @@ export function UiFilterBar({
   const [localExpanded, setLocalExpanded] = useState(false);
   const hasAdvanced = advancedFields.length > 0;
   const isOpen = hasAdvanced && (expanded ?? localExpanded);
-  const columns = Math.min(5, Math.max(fields.length, advancedFields.length));
+  const columns = Math.min(6, Math.max(fields.length, advancedFields.length));
 
   function toggle(next: boolean) {
     if (expanded === undefined) setLocalExpanded(next);
@@ -49,7 +49,7 @@ export function UiFilterBar({
 
   return <UiFilterGrid expanded={isOpen} {...(className ? { className } : {})}
     gridClassName={`nj-filter-bar nj-filter-bar--${columns}`}>
-    <div className={`nj-filter-line nj-filter-line--${Math.min(5, fields.length)}`}>
+    <div className={`nj-filter-line nj-filter-line--${Math.min(6, fields.length)}`}>
       {renderRow(fields, `${instanceId}-primary`)}
     </div>
     <UiFilterActions>
