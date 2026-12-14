@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Popover } from '@arco-design/web-react';
 import type { TransferDetailDto } from '../../../transfers/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
@@ -20,12 +20,19 @@ export function TransferListCategoryCell(p: {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
+  const [staleNotice, setStaleNotice] = useState('');
   const [extraItems, setExtraItems] = useState<readonly { id: string; label: string; value: string }[] | null>(null);
+  const fetchCtrlRef = useRef<AbortController | null>(null);
 
-  if (p.row.dataset === 'HISTORY' || !summary) {
+  useEffect(() => () => {
+    fetchCtrlRef.current?.abort();
+    fetchCtrlRef.current = null;
+  }, []);
+
+  if (p.row.dataset === 'HISTORY' || !summary || summary.basis === 'UNKNOWN') {
     return <span className="nj-muted">历史未记录分类</span>;
   }
-  if (summary.basis === 'UNKNOWN' || summary.items.length === 0) {
+  if (summary.items.length === 0) {
     return <span className="nj-muted">无商品明细</span>;
   }
 
@@ -35,19 +42,35 @@ export function TransferListCategoryCell(p: {
 
   const loadMore = async () => {
     if (!p.session.scope.active) return;
+    fetchCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    fetchCtrlRef.current = ctrl;
+    const signal = AbortSignal.any([p.session.scope.signal, ctrl.signal]);
     setLoading(true);
     setError(false);
+    setStaleNotice('');
     try {
       const res = await p.session.readCategories({
         parameters: { transferId: p.row.documentId },
-        signal: p.session.scope.signal,
+        signal,
         identity: p.session.scope.identity,
         routeInstanceId: p.session.scope.routeInstanceId,
         entityId: p.row.documentId,
       });
-      if (!p.session.scope.active) return;
+      if (signal.aborted) return;
+      const latest = res.summary;
+      const latestItems = latest?.items ?? [];
+      const versionChanged = res.effectiveVersion !== undefined && res.effectiveVersion !== null && res.effectiveVersion !== p.row.version;
+      const countChanged = latest?.categoryCount !== undefined && latest.categoryCount !== null && Number(latest.categoryCount) !== categoryCount;
+      const firstThreeChanged = visible.some((v, idx) => {
+        const cur = latestItems[idx];
+        return !cur || cur.categoryId !== v.categoryId || cur.value !== v.value;
+      });
+      if (versionChanged || countChanged || firstThreeChanged) {
+        setStaleNotice('单据分类已变化，请刷新列表。');
+      }
       const firstIds = new Set(visible.map(i => i.categoryId));
-      const items = (res.summary?.items ?? [])
+      const items = latestItems
         .filter(item => !firstIds.has(item.categoryId))
         .map((item, idx) => ({
           id: item.categoryId ?? `extra-${idx}`,
@@ -56,13 +79,15 @@ export function TransferListCategoryCell(p: {
         }));
       setExtraItems(items);
     } catch (err) {
+      if (ctrl.signal.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
         p.denied(err);
         return;
       }
       setError(true);
     } finally {
-      setLoading(false);
+      if (fetchCtrlRef.current === ctrl) fetchCtrlRef.current = null;
+      if (!ctrl.signal.aborted) setLoading(false);
     }
   };
 
@@ -81,10 +106,16 @@ export function TransferListCategoryCell(p: {
           className="nj-theme nj-popup"
           onVisibleChange={next => {
             setOpen(next);
-            if (next && extraItems === null && !loading) void loadMore();
+            if (!next) {
+              fetchCtrlRef.current?.abort();
+              fetchCtrlRef.current = null;
+              return;
+            }
+            if (extraItems === null && !loading) void loadMore();
           }}
           content={
             <div className="nj-category-popover" onClick={e => e.stopPropagation()}>
+              {staleNotice ? <div style={{ color: '#d45b00', fontSize: 12 }}>{staleNotice}</div> : null}
               {loading ? (
                 <div className="nj-muted">正在读取商品分类…</div>
               ) : error ? (

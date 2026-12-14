@@ -96,7 +96,11 @@ export function TransferSlipPrintModalV2(p: {
         await sendToLocalPrintBridge(buildLocalPrintBridgeRequest(slip, pages, config, activePrinter));
         setNotice(`已直接发送到「${activePrinter}」（241×140mm，共 ${pages.length} 页）。`);
       } catch (err) {
-        setNotice(err instanceof Error ? err.message : '本机打印小助手发送失败，可改用浏览器打印窗口。');
+        if (err instanceof Error && err.name === 'AbortError') {
+          setNotice('等待打印结果超时，打印机可能已经开始出纸，请先确认是否已出纸再决定是否重打。');
+        } else {
+          setNotice(err instanceof Error ? err.message : '本机打印小助手发送失败，可改用浏览器打印窗口。');
+        }
       } finally {
         setPrinting(false);
       }

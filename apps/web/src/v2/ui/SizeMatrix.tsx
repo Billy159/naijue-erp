@@ -63,6 +63,7 @@ export interface UiSizeMatrixProps {
   printRowLabelText?: string;
   printRowDisabled?: (row: UiSizeMatrixRow) => string | false;
   onDeleteRow?: (row: UiSizeMatrixRow) => void;
+  onEnterAfterLastQty?: () => void;
   entryRow?: UiSizeMatrixEntryRow;
   className?: string;
 }
@@ -112,6 +113,7 @@ export function UiSizeMatrix({
   printRowLabelText = '吊牌',
   printRowDisabled,
   onDeleteRow,
+  onEnterAfterLastQty,
   entryRow,
   className = '',
 }: UiSizeMatrixProps) {
@@ -122,8 +124,19 @@ export function UiSizeMatrix({
   useEffect(() => {
     if (!autoFocusRowKey || !editable) return;
     requestAnimationFrame(() => {
-      const target = rootRef.current?.querySelector<HTMLInputElement>(
-        `tr[data-nj-mx-row="${CSS.escape(autoFocusRowKey)}"] input[data-nj-mx-qty="true"]:not([disabled])`,
+      const rowEl = rootRef.current?.querySelector<HTMLTableRowElement>(
+        `tr[data-nj-mx-row="${CSS.escape(autoFocusRowKey)}"]`,
+      );
+      if (!rowEl) return;
+      const missingSpec = rowEl.querySelector<HTMLElement>(
+        '[data-nj-spec-empty="true"] .arco-select-view, [data-nj-spec-empty="true"] input',
+      );
+      if (missingSpec) {
+        missingSpec.focus();
+        return;
+      }
+      const target = rowEl.querySelector<HTMLInputElement>(
+        'input[data-nj-mx-qty="true"]:not([disabled])',
       );
       if (target) {
         target.focus();
@@ -164,6 +177,9 @@ export function UiSizeMatrix({
       event.preventDefault();
       next.focus();
       next.select();
+    } else if (!event.shiftKey && event.key === 'Enter' && onEnterAfterLastQty) {
+      event.preventDefault();
+      onEnterAfterLastQty();
     }
   }
 

@@ -253,9 +253,24 @@ export function TransferScanEditablePaneV2(p: {
     });
   };
 
+  const failed = feedback === 'error';
+
+  useEffect(() => {
+    if (state.phase === 'disposed' || !failed) return;
+    requestAnimationFrame(() => {
+      paneRef.current?.querySelector<HTMLButtonElement>('[data-scan-retry="true"]')?.focus();
+    });
+  }, [state.phase, failed]);
+
+  useEffect(() => {
+    if (state.phase === 'disposed' || feedback !== 'success' || !success?.key) return;
+    requestAnimationFrame(() => {
+      paneRef.current?.querySelector<HTMLElement>('.td-scan-prod-cell.is-latest')?.scrollIntoView({ block: 'nearest' });
+    });
+  }, [state.phase, feedback, success?.key, success?.after]);
+
   if (state.phase === 'disposed') return null;
   const rows = proposal.draft.lines.filter((l): l is TransferProposalLine & { sku: NonNullable<TransferProposalLine['sku']> } => l.sku !== null);
-  const failed = feedback === 'error';
 
   const qtyInputs = [
     ...proposal.draft.lines.map(line => line.quantity),
@@ -304,7 +319,7 @@ export function TransferScanEditablePaneV2(p: {
                 </div>
                 <p className="td-scan-card__detail">{failedReason}</p>
                 <div className="td-scan-card__btns">
-                  <UiButton onClick={() => resume(true)}>重新扫码</UiButton>
+                  <UiButton data-scan-retry="true" onClick={() => resume(true)}>重新扫码</UiButton>
                   <UiButton onClick={() => resume(false)}>忽略并继续</UiButton>
                 </div>
               </>
@@ -476,7 +491,11 @@ export function TransferScanReadOnlyPaneV2(p: {
   onClose: () => void;
 }) {
   const { header, lines } = p.detail.document;
-  const isApproved = header.status === 'APPROVED';
+  const statusMeta = header.status === 'APPROVED'
+    ? { tone: 'success' as const, label: '已审核', text: '仅查看扫码录入记录，修改前请先弃审。' }
+    : header.status === 'DRAFT'
+      ? { tone: 'warning' as const, label: '未审核', text: '当前为只读状态，仅查看录入记录。' }
+      : { tone: 'warning' as const, label: '已作废', text: '此单已作废，仅查看扫码录入记录。' };
   return (
     <aside
       className="td-scan-pane is-split"
@@ -500,8 +519,8 @@ export function TransferScanReadOnlyPaneV2(p: {
       </div>
 
       <div className="td-scan-undo-wrap">
-        <UiAlertBar tone={isApproved ? 'success' : 'warning'} label={isApproved ? '已审核' : '已作废'}>
-          {isApproved ? '仅查看扫码录入记录，修改前请先弃审。' : '此单已作废，仅查看扫码录入记录。'}
+        <UiAlertBar tone={statusMeta.tone} label={statusMeta.label}>
+          {statusMeta.text}
         </UiAlertBar>
       </div>
 

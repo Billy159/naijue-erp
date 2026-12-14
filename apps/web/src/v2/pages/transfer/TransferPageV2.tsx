@@ -18,7 +18,7 @@ export function TransferPageV2(p: {
   principal: AuthenticationPrincipal;
   configuration: ProductionHostConfiguration;
   initialRoute: TransferRouteState;
-  registerLeaveGuard?: (fn: () => { readonly canLeave: boolean; readonly blockedReason?: string; readonly forceDiscard?: () => void }) => void;
+  registerLeaveGuard?: (fn: () => { readonly canLeave: boolean; readonly blockedTitle?: string; readonly blockedReason?: string; readonly forceDiscard?: () => void }) => void;
   onRouteChange: (next: TransferRouteState) => void;
 }) {
   const newRequestKey = useMemo(() => () => crypto.randomUUID(), []);
@@ -36,7 +36,11 @@ export function TransferPageV2(p: {
     if (!p.registerLeaveGuard) return;
     p.registerLeaveGuard(() => {
       if (transferSession.workspace.hasUnresolvedWrite || transferSession.create.getSnapshot().preparing) {
-        return { canLeave: false, blockedReason: '当前调拨单正在提交或等待服务器确认结果，请等待完成后再离开。' };
+        return {
+          canLeave: false,
+          blockedTitle: '单据正在同步中',
+          blockedReason: '系统正在确认刚才的保存结果，请稍等几秒再离开或操作。',
+        };
       }
       if (!canLeaveV2Transfer(transferSession)) {
         return {
@@ -72,7 +76,12 @@ export function TransferPageV2(p: {
   const canApproveRow = (row: { readonly createdByAccountId: string | null }) =>
     opRole !== 'SALESPERSON' || row.createdByAccountId === p.principal.accountId;
 
-  const refreshList = () => {
+  const [resetFilterEpoch, setResetFilterEpoch] = useState(0);
+  const refreshList = (resetFilters = false) => {
+    if (resetFilters) {
+      setResetFilterEpoch(n => n + 1);
+      return;
+    }
     const snap = transferSession.list.getSnapshot();
     const params = snap.success?.parameters ?? transferParameters(emptyTransferFilter(), 20);
     void transferSession.list.run({ ...params });
@@ -101,7 +110,9 @@ export function TransferPageV2(p: {
       <TransferListV2
         session={transferSession}
         http={p.session.http}
+        accountId={p.principal.accountId}
         hallId={p.principal.hallId}
+        resetFilterEpoch={resetFilterEpoch}
         canCreate={canCreate}
         canBatchApprove={canBatchApprove}
         canApproveRow={canApproveRow}

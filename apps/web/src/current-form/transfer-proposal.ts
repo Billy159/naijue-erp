@@ -424,6 +424,26 @@ export class TransferProposalSession {
     const latest = this.#state.pending;
     return { ok, readyForQty: !!(latest.color && latest.fit) };
   }
+  async selectPendingProductDirect(product: CurrentFormProduct): Promise<{ readonly ok: boolean; readonly readyForQty: boolean }> {
+    if (this.#state.disposed) return { ok: false, readyForQty: false };
+    this.closePicker(); this.#cancelSkuRead(); this.#pending({ ...emptyPending(), product, query: product.code });
+    await this.readPendingSkus(1);
+    if (this.#state.disposed) return { ok: false, readyForQty: false };
+    const now = this.#state.pending;
+    if (now.phase === 'ready' && now.product && now.skus.length && !now.color) {
+      const colors = [...new Map(now.skus.map(sku => [sku.colorId, { id: sku.colorId, name: sku.colorName }])).values()];
+      if (colors.length === 1) {
+        this.selectPendingSpec('color', colors[0]!.id);
+        const afterColor = this.#state.pending;
+        if (afterColor.color && !afterColor.fit) {
+          const fits = [...new Map(afterColor.skus.filter(sku => sku.colorId === afterColor.color!.id).map(sku => [sku.fitId, { id: sku.fitId, name: sku.fitName }])).values()];
+          if (fits.length === 1) this.selectPendingSpec('fit', fits[0]!.id);
+        }
+      }
+    }
+    const latest = this.#state.pending;
+    return { ok: latest.phase === 'ready', readyForQty: !!(latest.color && latest.fit) };
+  }
   async readPendingSkus(page = this.#state.pending.page): Promise<void> {
     const pending = this.#state.pending; let product = pending.product;
     if (this.#state.disposed || !product || !Number.isSafeInteger(page) || page < 1 || pending.exactTotal !== null && page > 1 && BigInt(page - 1) * 20n >= pending.exactTotal) return;

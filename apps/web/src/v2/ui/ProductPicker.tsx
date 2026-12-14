@@ -18,6 +18,11 @@ export interface ProductChoice {
   category?: string; retailPrice?: string; colors?: string[]; season?: string; fit?: string;
   supplier?: string; unit?: string; disabled?: boolean; photos?: string[]; photoGroups?: ProductPhotoGroup[]; attributes?: Record<string,string>;
 }
+export interface UiProductSearchPageResult {
+  readonly ids: readonly string[];
+  readonly hasMore: boolean;
+  readonly total?: number;
+}
 export interface UiProductPickerProps {
   id?: string; products: readonly ProductChoice[]; value: string[];
   onChange: (ids: string[]) => void;
@@ -25,7 +30,11 @@ export interface UiProductPickerProps {
   mode?: 'multiple' | 'single';
   variant?: 'default' | 'inline';
   placeholder?: string;
+  allowDisabledSelection?: boolean;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
   searchIds?: (term: string, signal: AbortSignal) => Promise<readonly string[]>;
+  searchPage?: (term: string, page: number, signal: AbortSignal) => Promise<UiProductSearchPageResult>;
+  resolveBatchCodes?: (codes: readonly string[], signal: AbortSignal) => Promise<readonly string[]>;
   readDetail?: (id: string, signal: AbortSignal) => Promise<ProductChoice>;
 }
 const PHOTO_ROLE_ORDER: readonly ProductPhotoRole[] = ['MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL'];
@@ -154,7 +163,22 @@ function memory(key:string):string[] {
   } catch {}
   return [];
 }
-export function UiProductPicker({id,products,value,onChange,historyKey:baseKey,mode='multiple',variant='default',placeholder,searchIds,readDetail}: UiProductPickerProps) {
+export function UiProductPicker({
+  id,
+  products,
+  value,
+  onChange,
+  historyKey:baseKey,
+  mode='multiple',
+  variant='default',
+  placeholder,
+  allowDisabledSelection=false,
+  inputRef,
+  searchIds,
+  searchPage,
+  resolveBatchCodes,
+  readDetail,
+}: UiProductPickerProps) {
   const isSingle = mode === 'single';
   const isInline = variant === 'inline';
   const historyKey=baseKey+':keywords';
@@ -189,38 +213,69 @@ export function UiProductPicker({id,products,value,onChange,historyKey:baseKey,m
   }
   const [page,show]=useState(20);
   const [note,tell]=useState('');
-  const input=useRef<HTMLInputElement>(null);
+  const localInput=useRef<HTMLInputElement>(null);
+  const input=inputRef ?? localInput;
   const scroll=useRef<HTMLDivElement>(null);
   const selected=new Set(value);
   const q=term.trim().toLowerCase();
-  const [answer, setAnswer] = useState<{q:string; ids?:readonly string[]; error?:boolean}>();
+  const hasRemoteSearch=Boolean(searchPage || searchIds);
+  const [answer, setAnswer] = useState<{q:string; ids?:readonly string[]; page:number; hasMore:boolean; total?:number; loadingMore?:boolean; error?:boolean}>();
   const [attempt,retry] = useState(0);
+  const loadMoreCtrl=useRef<AbortController | null>(null);
   useEffect(()=>{
+    loadMoreCtrl.current?.abort();
+    loadMoreCtrl.current=null;
     setAnswer(undefined);
-    if(!q || !searchIds || !open)return;
+    if(!q || !hasRemoteSearch || !open)return;
     const request=new AbortController();
     const timer=window.setTimeout(async()=>{
       try {
-        const ids=await searchIds(q,request.signal);
-        if(!request.signal.aborted)setAnswer({q,ids});
+        if(searchPage){
+          const res=await searchPage(q,1,request.signal);
+          if(!request.signal.aborted)setAnswer({q,ids:res.ids,page:1,hasMore:res.hasMore,...(res.total!==undefined?{total:res.total}:{})});
+        }else if(searchIds){
+          const ids=await searchIds(q,request.signal);
+          if(!request.signal.aborted)setAnswer({q,ids,page:1,hasMore:false});
+        }
       } catch {
-        if(!request.signal.aborted)setAnswer({q,error:true});
+        if(!request.signal.aborted)setAnswer({q,page:1,hasMore:false,error:true});
       }
     },180);
     return ()=>{window.clearTimeout(timer);request.abort();};
-  },[searchIds,q,open,attempt]);
+  },[searchPage,searchIds,hasRemoteSearch,q,open,attempt]);
+
+  const loadMoreRemote=()=>{
+    if(!searchPage || !q || !open || !answer || answer.q!==q || !answer.hasMore || answer.loadingMore)return;
+    loadMoreCtrl.current?.abort();
+    const ctrl=new AbortController();
+    loadMoreCtrl.current=ctrl;
+    const nextPage=answer.page+1;
+    setAnswer(prev=>prev&&prev.q===q?{...prev,loadingMore:true}:prev);
+    void searchPage(q,nextPage,ctrl.signal).then(res=>{
+      if(ctrl.signal.aborted)return;
+      setAnswer(prev=>{
+        if(!prev || prev.q!==q)return prev;
+        const merged=[...new Set([...(prev.ids??[]),...res.ids])];
+        return {q,ids:merged,page:nextPage,hasMore:res.hasMore,loadingMore:false,...(res.total!==undefined?{total:res.total}:prev.total!==undefined?{total:prev.total}:{})};
+      });
+      show(n=>Math.max(n,nextPage*20));
+    }).catch(()=>{
+      if(!ctrl.signal.aborted)setAnswer(prev=>prev&&prev.q===q?{...prev,loadingMore:false}:prev);
+    });
+  };
 
   const byId=new Map(products.map(p=>[p.id,p]));
   const resolve=(ids:readonly string[])=>ids.map(id=>byId.get(id)).filter((p):p is ProductChoice=>!!p);
   const showingHistory = !q && tab==='history';
-  const items=q?searchIds ? resolve(answer?.q===q ? answer.ids??[] : []) : products.filter(p=>[p.name,p.styleCode,p.systemCode].some(s=>s.toLowerCase().includes(q)))
+  const items=q?hasRemoteSearch ? resolve(answer?.q===q ? answer.ids??[] : []) : products.filter(p=>[p.name,p.styleCode,p.systemCode].some(s=>s.toLowerCase().includes(q)))
     :showingHistory ? [] : resolve(value);
   const rowCount=showingHistory ? history.length : items.length;
-  const choices=items.filter(p=>!p.disabled);
+  const isSelectable=(item:ProductChoice)=>allowDisabledSelection || !item.disabled;
+  const choices=items.filter(isSelectable);
   const all=!!choices.length && choices.every(p=>selected.has(p.id));
   const active=items[index]??items[0];
   const first=resolve(value)[0];
-  const full=products.length>0 && products.every(p=>p.disabled || selected.has(p.id)) && !!value.length;
+  const full=products.length>0 && products.every(p=>!isSelectable(p) || selected.has(p.id)) && !!value.length;
   function remember(ids:string[]){
     save(ids);
 
@@ -255,7 +310,7 @@ export function UiProductPicker({id,products,value,onChange,historyKey:baseKey,m
     input.current?.focus();
   }
   function pick(item:ProductChoice){
-    if(item.disabled)return;
+    if(!isSelectable(item))return;
     if(isSingle){
       recordSearch();
       onChange([item.id]);
@@ -272,6 +327,7 @@ export function UiProductPicker({id,products,value,onChange,historyKey:baseKey,m
     requestAnimationFrame(()=>document.getElementById(listId+'-'+next)?.scrollIntoView({block:'nearest'}));
   }
   function paste(e:React.ClipboardEvent){
+    if(isSingle)return;
     const raw=e.clipboardData.getData('text');
     if(raw.length>65536){e.preventDefault();tell("粘贴内容过长，请分批粘贴");return;}
     const codes=[...new Set(raw.toLowerCase().split(/[\s,，;；、]+/).filter(Boolean))];
@@ -280,7 +336,17 @@ export function UiProductPicker({id,products,value,onChange,historyKey:baseKey,m
     }
     if(codes.length<2 && !raw.match(/[\s,，;；、]/))return;
     e.preventDefault();
-    const matches=codes.map(c=>products.find(p=>!p.disabled && p.styleCode.toLowerCase()===c)).filter((p):p is ProductChoice=>!!p);
+    if(resolveBatchCodes){
+      const ctrl=new AbortController();
+      tell(`正在匹配 ${codes.length} 个款号…`);
+      void resolveBatchCodes(codes,ctrl.signal).then(matchedIds=>{
+        if(new Set([...value,...matchedIds]).size>100){tell('最多选择 100 款，已保留原选择');return;}
+        reset('');setTab('selected');update([...value,...matchedIds]);
+        tell('匹配 '+matchedIds.length+' 款'+(codes.length>matchedIds.length?'，跳过 '+(codes.length-matchedIds.length)+' 个未匹配款号':''));
+      }).catch(()=>{ tell('批量匹配款号失败，请重试'); });
+      return;
+    }
+    const matches=codes.map(c=>products.find(p=>isSelectable(p) && p.styleCode.toLowerCase()===c)).filter((p):p is ProductChoice=>!!p);
     if(new Set([...value,...matches.map(p=>p.id)]).size>100){tell('最多选择 100 款，已保留原选择');return;}
     reset('');setTab('selected');update([...value,...matches.map(p=>p.id)]);
     tell('匹配 '+matches.length+' 款'+(codes.length>matches.length?'，跳过 '+(codes.length-matches.length)+' 个未匹配款号':''));
@@ -289,7 +355,7 @@ export function UiProductPicker({id,products,value,onChange,historyKey:baseKey,m
     onKeyDown={e=>{if(e.key==='Escape'){visible(false);input.current?.focus();}}}>
     <div className="nj-product-left">
       <header>
-        <b>{q ? '搜索结果 · '+items.length : !isSingle && tab==='selected' ? '已选商品 · '+value.length : '最近搜索'}</b>
+        <b>{q ? `搜索结果 · ${answer?.q===q && answer.total!==undefined ? `${items.length}/${answer.total}` : items.length}` : !isSingle && tab==='selected' ? '已选商品 · '+value.length : '最近搜索'}</b>
         {!isSingle && (!q && tab==='selected'
           ? <button onClick={()=>{reset('');setTab('history');}}>返回历史</button>
           : !!value.length && <button onClick={()=>{reset('');setTab('selected');}}>已选 {value.length}</button>)}
@@ -299,16 +365,16 @@ export function UiProductPicker({id,products,value,onChange,historyKey:baseKey,m
       {!!note&&<div className="nj-product-note" role="status">{note}</div>}
       {!showingHistory && items.length>0&&<div className="nj-product-row nj-product-head">{!isSingle && <span/>}<span>款号</span><span>商品名称</span></div>}
       <div id={listId} role="listbox" aria-label="商品候选" aria-multiselectable={!isSingle} ref={scroll} className="nj-product-scroll" onMouseLeave={cancelPreview}
-        onScroll={e=>{const el=e.currentTarget;if(el.scrollHeight-el.scrollTop-el.clientHeight<36)show(n=>n+20);}}>
+        onScroll={e=>{const el=e.currentTarget;if(el.scrollHeight-el.scrollTop-el.clientHeight<36){show(n=>n+20);loadMoreRemote();}}}>
         {showingHistory && history.map((word,i)=><div className="nj-product-row nj-keyword" key={word}>
           <button id={listId+'-'+i} role="option" aria-selected={false} tabIndex={-1} title={word}
             className={index===i?'current':''} onMouseEnter={()=>move(i)} onClick={()=>replay(word)}>{word}</button>
           <button className="remove" aria-label={'删除最近搜索 '+word} onClick={()=>{remember(history.filter(x=>x!==word));move(0);}}>×</button>
         </div>)}
-        {!rowCount&&<div className="nj-product-none">{q && searchIds && answer?.q!==q ? '正在读取商品…' : q && answer?.error ? <span role="alert">读取失败，<button onClick={()=>retry(n=>n+1)}>重试</button></span> : q?'没有匹配商品，请更换关键词':showingHistory?'暂无最近搜索':'暂无已选商品'}</div>}
+        {!rowCount&&<div className="nj-product-none">{q && hasRemoteSearch && answer?.q!==q ? '正在读取商品…' : q && answer?.error ? <span role="alert">读取失败，<button onClick={()=>retry(n=>n+1)}>重试</button></span> : q?'没有匹配商品，请更换关键词':showingHistory?'暂无最近搜索':'暂无已选商品'}</div>}
         {items.slice(0,page).map((p,i)=><div key={p.id} className="nj-product-row">
           <button id={listId+'-'+i} role="option" aria-selected={selected.has(p.id)} tabIndex={-1}
-            disabled={p.disabled} className={active===p?'current':''} onMouseMove={e=>previewRow(e,i)} onMouseLeave={leaveRow} onClick={()=>{move(i);pick(p);}}>
+            disabled={!isSelectable(p)} className={active===p?'current':''} onMouseMove={e=>previewRow(e,i)} onMouseLeave={leaveRow} onClick={()=>{move(i);pick(p);}}>
             {!isSingle && <input type="checkbox" checked={selected.has(p.id)} readOnly tabIndex={-1} aria-hidden/>}
             <span>{p.styleCode}</span><span>{p.name}{p.disabled?'（已停用）':''}</span>
           </button>
@@ -316,6 +382,7 @@ export function UiProductPicker({id,products,value,onChange,historyKey:baseKey,m
           </div>
 
         )}
+        {q && answer?.q===q && answer.loadingMore ? <div className="nj-product-none">正在加载更多…</div> : null}
       </div>
     </div>
     {!showingHistory && active && <ProductInfo key={active.id} item={active} read={readDetail}/>}

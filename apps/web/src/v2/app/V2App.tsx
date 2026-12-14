@@ -177,11 +177,12 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const accessGeneration = accessSnapshot.slice(2);
   const principal = authState.principal;
 
-  const canLeaveRef = useRef<() => { readonly canLeave: boolean; readonly blockedReason?: string; readonly forceDiscard?: () => void }>(() => ({ canLeave: true }));
-  const [pendingNav, setPendingNav] = useState<{ route: string; label: string } | null>(null);
-  const [navBlockedNotice, setNavBlockedNotice] = useState('');
+  const canLeaveRef = useRef<() => { readonly canLeave: boolean; readonly blockedTitle?: string; readonly blockedReason?: string; readonly forceDiscard?: () => void }>(() => ({ canLeave: true }));
+  const [pendingAction, setPendingAction] = useState<{ title: string; body: string; run: () => void } | null>(null);
+  const [navBlocked, setNavBlocked] = useState<{ title: string; body: string } | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<string[]>(['inventory', 'sales']);
   const [hashState, setHashState] = useState(parseTransferHash);
+  const lastHashRef = useRef<string>(location.hash || '#transfer');
   const [loginName, setLoginName] = useState(() => {
     try { return localStorage.getItem('erp-remember-name') ?? ''; } catch { return ''; }
   });
@@ -192,10 +193,52 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
 
   useEffect(() => {
     void p.session.auth.resolveSession();
-    const onHash = () => setHashState(parseTransferHash());
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
   }, [p.session]);
+
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isLabelPrintActive() || !canLeaveRef.current().canLeave) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    const onHash = () => {
+      const nextHash = location.hash || '#transfer';
+      if (nextHash === lastHashRef.current) return;
+      if (isLabelPrintActive()) {
+        history.replaceState(null, '', lastHashRef.current);
+        setNavBlocked({ title: '吊牌还在打印中', body: '请等这批吊牌打完，再切换或离开当前页面。' });
+        return;
+      }
+      const guard = canLeaveRef.current();
+      if (!guard.canLeave) {
+        history.replaceState(null, '', lastHashRef.current);
+        if (guard.blockedReason) {
+          setNavBlocked({ title: guard.blockedTitle ?? '请稍等片刻', body: guard.blockedReason });
+          return;
+        }
+        setPendingAction({
+          title: '这张调拨单还没保存',
+          body: '刚才改的内容还没存，直接离开会丢失，要继续吗？',
+          run: () => {
+            guard.forceDiscard?.();
+            lastHashRef.current = nextHash;
+            history.replaceState(null, '', nextHash);
+            setHashState(parseTransferHash());
+          },
+        });
+        return;
+      }
+      lastHashRef.current = nextHash;
+      setHashState(parseTransferHash());
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('hashchange', onHash);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('hashchange', onHash);
+    };
+  }, []);
 
   const navGroups = useMemo<UiNavigationGroup[]>(() => {
     if (!principal) return [];
@@ -268,28 +311,40 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
 
   const performNavigate = (route: string) => {
     if (route === 'transfer') {
-      if (location.hash !== '#transfer') location.hash = '#transfer';
-      else setHashState({ mode: 'list' });
+      lastHashRef.current = '#transfer';
+      if (location.hash !== '#transfer') history.pushState(null, '', '#transfer');
+      setHashState({ mode: 'list' });
       return;
     }
     window.location.assign(`/#${route}`);
   };
 
-  const handleNavigate = (route: string) => {
+  const guardAction = (action: () => void, opts?: { title?: string; body?: string }) => {
     if (isLabelPrintActive()) {
-      setNavBlockedNotice('正在打印吊牌，请等待本批打印结束后再切换页面。');
+      setNavBlocked({ title: '吊牌还在打印中', body: '请等这批吊牌打完，再离开页面或退出账号。' });
       return;
     }
     const guard = canLeaveRef.current();
     if (!guard.canLeave) {
       if (guard.blockedReason) {
-        setNavBlockedNotice(guard.blockedReason);
+        setNavBlocked({ title: guard.blockedTitle ?? '请稍等片刻', body: guard.blockedReason });
         return;
       }
-      setPendingNav({ route, label: route === 'transfer' ? '返回调拨单列表' : '切换到其他模块' });
+      setPendingAction({
+        title: opts?.title ?? '这张调拨单还没保存',
+        body: opts?.body ?? '刚才改的内容还没存，直接离开会丢失，要继续吗？',
+        run: () => {
+          guard.forceDiscard?.();
+          action();
+        },
+      });
       return;
     }
-    performNavigate(route);
+    action();
+  };
+
+  const handleNavigate = (route: string) => {
+    guardAction(() => performNavigate(route));
   };
 
   const handlePasswordSubmit = async () => {
@@ -315,8 +370,17 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
     <Menu
       className="nj-theme nj-action-menu"
       onClickMenuItem={key => {
-        if (key === 'password') { setPwdError(''); setPwdOpen(true); }
-        else if (key === 'logout') void p.session.auth.logout();
+        if (key === 'password') {
+          guardAction(() => { setPwdError(''); setPwdOpen(true); }, {
+            title: '修改密码前先确认',
+            body: '当前调拨单还有未保存的内容，改密成功后需要重新登录，刚才改的内容会丢失，要继续吗？',
+          });
+        } else if (key === 'logout') {
+          guardAction(() => { void p.session.auth.logout(); }, {
+            title: '退出登录前先确认',
+            body: '当前调拨单还有未保存的内容，退出后会丢失，要继续退出吗？',
+          });
+        }
       }}
     >
       <Menu.Item key="password">修改密码</Menu.Item>
@@ -371,7 +435,11 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
             registerLeaveGuard={fn => { canLeaveRef.current = fn; }}
             onRouteChange={next => {
               const targetHash = next.mode === 'create' ? '#transfer/new' : next.mode === 'view' ? `#transfer/view/${encodeURIComponent(next.id)}` : '#transfer';
-              if (location.hash !== targetHash) history.replaceState(null, '', targetHash);
+              if (location.hash !== targetHash) {
+                lastHashRef.current = targetHash;
+                if (next.mode === 'list') history.pushState(null, '', targetHash);
+                else history.pushState(null, '', targetHash);
+              }
             }}
           />
         ) : (
@@ -384,40 +452,38 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       </UiAppShell>
 
       <UiModal
-        visible={pendingNav !== null}
-        title="还有未保存的内容，要离开吗？"
+        visible={pendingAction !== null}
+        title={pendingAction?.title ?? '这张调拨单还没保存'}
         width={420}
-        onCancel={() => setPendingNav(null)}
+        onCancel={() => setPendingAction(null)}
         footer={
           <>
-            <UiButton onClick={() => setPendingNav(null)}>留在此页</UiButton>
+            <UiButton onClick={() => setPendingAction(null)}>留下来</UiButton>
             <UiButton
               type="primary"
               status="danger"
               onClick={() => {
-                const target = pendingNav;
-                setPendingNav(null);
-                if (!target) return;
-                canLeaveRef.current().forceDiscard?.();
-                performNavigate(target.route);
+                const target = pendingAction;
+                setPendingAction(null);
+                target?.run();
               }}
             >
-              放弃并离开
+              不保存并离开
             </UiButton>
           </>
         }
       >
-        <p style={{ margin: 0 }}>当前调拨单仍有未保存修改，{pendingNav?.label ?? '离开'}会放弃本次修改。</p>
+        <p style={{ margin: 0 }}>{pendingAction?.body}</p>
       </UiModal>
 
       <UiModal
-        visible={Boolean(navBlockedNotice)}
-        title="暂时无法切换页面"
+        visible={navBlocked !== null}
+        title={navBlocked?.title ?? '请稍等片刻'}
         width={420}
-        onCancel={() => setNavBlockedNotice('')}
-        footer={<UiButton type="primary" onClick={() => setNavBlockedNotice('')}>知道了</UiButton>}
+        onCancel={() => setNavBlocked(null)}
+        footer={<UiButton type="primary" onClick={() => setNavBlocked(null)}>知道了</UiButton>}
       >
-        <p style={{ margin: 0 }}>{navBlockedNotice}</p>
+        <p style={{ margin: 0 }}>{navBlocked?.body}</p>
       </UiModal>
 
       <UiModal

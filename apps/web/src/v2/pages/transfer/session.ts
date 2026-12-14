@@ -1,18 +1,29 @@
+import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { DocumentResponsibleStaffCapability } from '../../../application/contracts.ts';
 import { createTransferExistingPreparationHttpClient } from '../../../current-form/existing-document-preparation.ts';
 import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
 import { createTransferPreparationHttpClient, TransferNewDocumentSession } from '../../../current-form/transfer-create.ts';
 import { TransferProposalSession } from '../../../current-form/transfer-proposal.ts';
 import { LatestQuery } from '../../../loading/latest-query.ts';
+import { createStaffSettingsHttpReader } from '../../../staff-settings/http-client.ts';
 import { createTransferCommandHttpClient } from '../../../transfers/commands/http-client.ts';
 import { TransferCommandWorkspace } from '../../../transfers/commands/controller.ts';
 import type { TransferListQuery } from '../../../transfers/contracts.ts';
 import { createTransferHttpReader, createTransferWarehouseHttpReader } from '../../../transfers/http-reader.ts';
+import { HttpQueryError } from '../../../transport/http-query.ts';
 import { createOrdinaryListReader, type NormalTransferPage, type NormalTransferRow, type OrdinaryTransferPage } from '../../../app/runtime/documents/normal-list-reader.ts';
 import { createResponsibleCapability } from '../../../app/runtime/documents/responsible-capability.ts';
 import type { V2Session } from '../../app/runtime.ts';
 
 export type { NormalTransferRow };
+
+export interface V2ResponsibleStaffOption {
+  readonly id: string;
+  readonly name: string;
+  readonly hallId: string | null;
+  readonly hallName: string | null;
+  readonly role: string | null;
+}
 
 export function createV2TransferSession(
   runtime: V2Session,
@@ -89,6 +100,55 @@ export function createV2TransferSession(
     onAccessFailure: runtime.onAccessFailure,
   });
 
+  const staffReader = createStaffSettingsHttpReader(runtime.http);
+  const readResponsibleStaffOptions = async (signal: AbortSignal): Promise<readonly V2ResponsibleStaffOption[]> => {
+    const auth = runtime.auth.getSnapshot();
+    if (signal.aborted) throw new HttpQueryError('aborted', 'QUERY_ABORTED');
+    if (auth.phase !== 'authenticated' || !auth.principal) throw new HttpQueryError('unauthenticated', 'UNAUTHENTICATED');
+    const op = effectiveOperationalRole(auth.principal);
+    if (!scope.active || !(op === 'ADMIN' || op === 'WAREHOUSE' || op === 'SALESPERSON')) {
+      throw new HttpQueryError('forbidden', 'FORBIDDEN');
+    }
+    const collected: V2ResponsibleStaffOption[] = [];
+    for (let page = 1; page <= 20; page++) {
+      if (op === 'ADMIN') {
+        const res = await staffReader.readList({
+          parameters: { search: '', page, pageSize: 20, employmentStatus: '在职', role: '', hallId: null, loginStatus: '' },
+          signal,
+          identity: scope.identity,
+          routeInstanceId: scope.routeInstanceId,
+          entityId: null,
+        });
+        if (signal.aborted) return [];
+        for (const item of res.items) {
+          collected.push({
+            id: item.id,
+            name: item.name,
+            hallId: item.hall?.id ?? null,
+            hallName: item.hall?.name ?? null,
+            role: item.role || null,
+          });
+        }
+        if (page * 20 >= res.total || res.items.length === 0) break;
+      } else {
+        const res = await current.readSalesReferences({ kind: 'salesperson', hallId: null, search: '', page, pageSize: 20 }, signal);
+        if (signal.aborted) return [];
+        const total = Number(res.exactTotal);
+        for (const item of res.items) {
+          collected.push({
+            id: item.id,
+            name: item.name,
+            hallId: item.hallId ?? null,
+            hallName: item.hallName ?? null,
+            role: null,
+          });
+        }
+        if (!Number.isSafeInteger(total) || page * 20 >= total || res.items.length === 0) break;
+      }
+    }
+    return collected;
+  };
+
   return Object.freeze({
     ordinary: true as const,
     get needsListRefresh() { return needsListRefresh; },
@@ -101,12 +161,13 @@ export function createV2TransferSession(
     readOrdinaryList: ordinaryReader.readTransfers,
     readTotals: ordinaryReader.readTransferTotals,
     readCategories: ordinaryReader.readTransferCategories,
+    readResponsibleStaffOptions,
     categoryDetails,
     workspace,
     proposal,
     create,
     newTransferResponsibleStaff,
-    currentEmployee: { id: principal.staffId, name: principal.staffName ?? null },
+    currentEmployee: { id: principal.staffId, name: principal.staffName ?? null, hallId: principal.hallId },
     dispose() {
       stopList();
       stopCommands();

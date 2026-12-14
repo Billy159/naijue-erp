@@ -1,8 +1,17 @@
 /* The export action uses the same success treatment as its selection bar. */
-.nj-export-button.nj-button.arco-btn-primary,
-.nj-export-button.nj-button.arco-btn-primary:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+.nj-export-button.nj-button.arco-btn-primary {
   background: var(--nj-color-success);
   border-color: var(--nj-color-success);
+  color: var(--nj-color-surface);
+}
+.nj-export-button.nj-button.arco-btn-primary:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: #14b8b2;
+  border-color: #14b8b2;
+  color: var(--nj-color-surface);
+}
+.nj-export-button.nj-button.arco-btn-primary:not(.arco-btn-disabled):not(.arco-btn-loading):active {
+  background: var(--nj-color-success-text);
+  border-color: var(--nj-color-success-text);
   color: var(--nj-color-surface);
 }
 

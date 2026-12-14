@@ -23,12 +23,11 @@ import type { TransferDetailDto } from '../../../transfers/contracts.ts';
 import { transferMatrix } from '../../../transfers/matrix.ts';
 import { assertTransferDetailsUnchanged, createTransferYintaiWorkbook, triggerXlsxDownload } from '../../../transfers/yintai-export.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
-import { uncertainOperation, unsavedChanges } from '../../../app/runtime/common/dialog-copy.ts';
 import {
   UiActionMenu,
   UiAlertBar,
   UiButton,
-  UiDatePicker,
+  UiDateInput,
   UiDocumentStatus,
   UiDrawer,
   UiFilterInput,
@@ -39,14 +38,15 @@ import {
   UiSizeMatrix,
   UiWarehousePicker,
   type ProductChoice,
+  type UiProductSearchPageResult,
   type UiSizeMatrixRow,
   type UiSizeMatrixRowError,
   type UiSizeMatrixSection,
   type WarehouseOptions,
 } from '../../ui/index.ts';
-import { useProductArchive } from './adapters.ts';
+import { inferWarehouseCity, inferWarehouseInitials, useProductArchive } from './adapters.ts';
 import { TransferDetailCategoryFooter } from './CategorySummaryCell.tsx';
-import { canLeaveV2Transfer, type V2TransferSession } from './session.ts';
+import { canLeaveV2Transfer, type V2ResponsibleStaffOption, type V2TransferSession } from './session.ts';
 import { TransferHistoryModalV2 } from './TransferHistoryModalV2.tsx';
 import { TransferLabelModalHostV2, type LabelModalRequest, type V2LabelLineInput } from './TransferLabelModalV2.tsx';
 import { TransferScanEditablePaneV2, TransferScanReadOnlyPaneV2 } from './TransferScanPaneV2.tsx';
@@ -295,11 +295,17 @@ function TransferProposalBodyV2(p: {
 
   const [fromList, setFromList] = useState<readonly CurrentTransferWarehouse[]>([]);
   const [toList, setToList] = useState<readonly CurrentTransferWarehouse[]>([]);
-  const [staffList, setStaffList] = useState<readonly { id: string; name: string }[]>([]);
+  const [whError, setWhError] = useState(false);
+  const [whRetry, setWhRetry] = useState(0);
+  const [staffList, setStaffList] = useState<readonly V2ResponsibleStaffOption[]>([]);
+  const [staffError, setStaffError] = useState(false);
+  const [staffRetry, setStaffRetry] = useState(0);
   const [groups, setGroups] = useState<ReadonlyMap<string, DictionarySizeGroup>>(new Map());
   const [groupError, setGroupError] = useState(false);
   const [groupRetry, setGroupRetry] = useState(0);
   const [deleting, setDeleting] = useState<{ key: string; label: string } | null>(null);
+  const [autoFocusRowKey, setAutoFocusRowKey] = useState<string | undefined>(undefined);
+  const entryInputRef = useRef<HTMLInputElement>(null);
   const [entryProductMap, setEntryProductMap] = useState<ReadonlyMap<string, CurrentFormProduct>>(() => new Map());
 
   useEffect(() => {
@@ -307,6 +313,7 @@ function TransferProposalBodyV2(p: {
     if (!scope.active) return;
     const ctrl = new AbortController();
     const signal = AbortSignal.any([scope.signal, ctrl.signal]);
+    setWhError(false);
     const loadDirection = async (direction: 'FROM' | 'TO') => {
       const collected: CurrentTransferWarehouse[] = [];
       for (let page = 1; page <= 20; page++) {
@@ -317,46 +324,54 @@ function TransferProposalBodyV2(p: {
       }
       return collected;
     };
-    const handleAccessErr = (err: unknown) => {
+    let hadErr = false;
+    const handleErr = (err: unknown) => {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      else hadErr = true;
       return null;
     };
     void Promise.all([
-      loadDirection('FROM').catch(handleAccessErr),
-      loadDirection('TO').catch(handleAccessErr),
+      loadDirection('FROM').catch(handleErr),
+      loadDirection('TO').catch(handleErr),
     ]).then(([f, t]) => {
       if (signal.aborted) return;
-      if (f) setFromList(f);
+      if (f) {
+        setFromList(f);
+        if (!p.docNumber && f.length === 1 && !s.getSnapshot().draft.from) {
+          s.applyDefaultFromWarehouse(f[0]!, s.getSnapshot().draft);
+        }
+      }
       if (t) setToList(t);
+      setWhError(hadErr);
     });
     return () => ctrl.abort();
-  }, [p.session.current, p.session.scope, p.denied]);
+  }, [p.session.current, p.session.scope, p.denied, p.docNumber, s, whRetry]);
 
   useEffect(() => {
     const scope = p.session.scope;
     if (!scope.active || !p.responsibleStaff) return;
     const ctrl = new AbortController();
     const signal = AbortSignal.any([scope.signal, ctrl.signal]);
-    void (async () => {
-      const collected: { id: string; name: string }[] = [];
-      for (let page = 1; page <= 20; page++) {
-        const res = await p.responsibleStaff!.readCandidates({
-          parameters: { search: '', page, pageSize: 20 },
-          signal,
-          identity: scope.identity,
-          routeInstanceId: scope.routeInstanceId,
-          entityId: null,
-        });
+    setStaffError(false);
+    void p.session.readResponsibleStaffOptions(signal)
+      .then(items => {
         if (signal.aborted) return;
-        for (const st of res.items) collected.push({ id: st.id, name: st.name });
-        if (page * 20 >= res.total || res.items.length === 0) break;
-      }
-      if (!signal.aborted) setStaffList(collected);
-    })().catch(err => {
-      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-    });
+        setStaffList(items);
+        const empId = p.session.currentEmployee.id;
+        if (!p.docNumber && empId && s.canDefaultResponsibleStaff && s.matchesIdentity(scope)) {
+          const exact = items.find(st => st.id === empId);
+          if (exact) {
+            s.applyDefaultResponsibleStaff({ id: exact.id, name: exact.name }, empId, s.getSnapshot().draft);
+          }
+        }
+      })
+      .catch(err => {
+        if (signal.aborted) return;
+        if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+        else setStaffError(true);
+      });
     return () => ctrl.abort();
-  }, [p.responsibleStaff, p.session.scope, p.denied]);
+  }, [p.responsibleStaff, p.session, p.denied, p.docNumber, s, staffRetry]);
 
   useEffect(() => {
     const scope = p.session.scope;
@@ -382,6 +397,7 @@ function TransferProposalBodyV2(p: {
     [...new Set([
       ...identities.map(row => row.sizeGroupId),
       ...pendingRows.flatMap(row => (row.product.sizeGroupId ? [String(row.product.sizeGroupId)] : [])),
+      ...(state.pending.product?.sizeGroupId ? [String(state.pending.product.sizeGroupId)] : []),
     ])].sort(),
   );
 
@@ -421,7 +437,10 @@ function TransferProposalBodyV2(p: {
     const empWh = p.principal.hallId ? merged.find(w => w.hallId === p.principal.hallId) : undefined;
     return {
       employeeWarehouseId: empWh?.id ?? '',
-      warehouses: merged.map(w => ({ id: w.id, name: w.name, city: w.hallName || '', initials: `${w.name} ${w.hallName || ''}`.toLowerCase() })),
+      warehouses: merged.map(w => {
+        const city = inferWarehouseCity(w.name, w.hallName);
+        return { id: w.id, name: w.name, city, initials: inferWarehouseInitials(w.name, city, w.hallName) };
+      }),
     };
   }, [fromList, draft.from, p.principal.hallId]);
 
@@ -431,21 +450,38 @@ function TransferProposalBodyV2(p: {
     const empWh = p.principal.hallId ? merged.find(w => w.hallId === p.principal.hallId) : undefined;
     return {
       employeeWarehouseId: empWh?.id ?? '',
-      warehouses: merged.map(w => ({ id: w.id, name: w.name, city: w.hallName || '', initials: `${w.name} ${w.hallName || ''}`.toLowerCase() })),
+      warehouses: merged.map(w => {
+        const city = inferWarehouseCity(w.name, w.hallName);
+        return { id: w.id, name: w.name, city, initials: inferWarehouseInitials(w.name, city, w.hallName) };
+      }),
     };
   }, [toList, draft.to, p.principal.hallId]);
 
   const selectedResponsible = draft.responsible === undefined ? p.retainedResponsible ?? null : draft.responsible;
   const staffChoices = useMemo(() => {
     const empId = p.session.currentEmployee.id;
-    const merged = selectedResponsible && !staffList.some(st => st.id === selectedResponsible.id) ? [selectedResponsible, ...staffList] : staffList;
-    const sorted = [...merged].sort((a, b) => (a.id === empId ? -1 : b.id === empId ? 1 : 0));
-    return sorted.map(st => ({
-      value: st.id,
-      label: st.name,
-      ...(st.id === empId ? { badge: '本厅推荐' } : {}),
-    }));
-  }, [staffList, selectedResponsible, p.session.currentEmployee.id]);
+    const myHallId = p.principal.hallId;
+    const merged: readonly V2ResponsibleStaffOption[] = selectedResponsible && !staffList.some(st => st.id === selectedResponsible.id)
+      ? [{ id: selectedResponsible.id, name: selectedResponsible.name, hallId: null, hallName: null, role: null }, ...staffList]
+      : staffList;
+    const isMyHall = (st: V2ResponsibleStaffOption) => Boolean((myHallId && st.hallId === myHallId) || (empId && st.id === empId));
+    const sorted = [...merged].sort((a, b) =>
+      Number(b.id === empId) - Number(a.id === empId)
+      || Number(isMyHall(b)) - Number(isMyHall(a))
+      || a.name.localeCompare(b.name, 'zh-CN'),
+    );
+    return sorted.map(st => {
+      const hallText = st.hallName?.trim() || '总部';
+      const recommended = isMyHall(st);
+      return {
+        value: st.id,
+        label: st.name,
+        meta: hallText,
+        search: `${st.name} ${hallText}${recommended ? ' 本厅 推荐' : ''}`,
+        ...(recommended ? { badge: '本厅推荐' } : {}),
+      };
+    });
+  }, [staffList, selectedResponsible, p.session.currentEmployee.id, p.principal.hallId]);
 
   const entryProductChoices = useMemo<ProductChoice[]>(() => {
     return [...entryProductMap.values()].map(prod => ({
@@ -457,17 +493,22 @@ function TransferProposalBodyV2(p: {
     }));
   }, [entryProductMap]);
 
-  const searchEntryProducts = useCallback(async (term: string, abortSignal: AbortSignal): Promise<readonly string[]> => {
+  const searchEntryProductsPage = useCallback(async (term: string, page: number, abortSignal: AbortSignal): Promise<UiProductSearchPageResult> => {
     const signal = AbortSignal.any([p.session.scope.signal, abortSignal]);
     try {
-      const res = await p.session.current.readProducts({ context: { kind: 'TRANSFER' }, search: term, page: 1, pageSize: 20 }, signal);
-      if (signal.aborted) return [];
+      const res = await p.session.current.readProducts({ context: { kind: 'TRANSFER' }, search: term, page, pageSize: 20 }, signal);
+      if (signal.aborted) return { ids: [], hasMore: false };
       setEntryProductMap(prev => {
         const next = new Map(prev);
         for (const item of res.items) next.set(item.id, item);
         return next;
       });
-      return res.items.map(item => item.id);
+      const totalNum = Number(res.exactTotal);
+      return {
+        ids: res.items.map(item => item.id),
+        hasMore: BigInt(page) * 20n < res.exactTotal && res.items.length > 0,
+        ...(Number.isSafeInteger(totalNum) ? { total: totalNum } : {}),
+      };
     } catch (err) {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       throw err;
@@ -477,28 +518,35 @@ function TransferProposalBodyV2(p: {
   const readEntryProductDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
     const signal = AbortSignal.any([p.session.scope.signal, abortSignal]);
     const req = { parameters: { productId: id }, signal, identity: p.session.scope.identity, routeInstanceId: p.session.scope.routeInstanceId, entityId: id };
-    try {
-      const [basics, specs, images] = await Promise.all([
-        p.productReader.readProductBasics(req),
-        p.productReader.readProductSpecifications(req),
-        p.productReader.readProductImages(req),
-      ]);
-      const cached = entryProductMap.get(id);
-      const photos = (images?.images ?? []).filter(img => ['MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL'].includes(img.role ?? '')).map(img => img.thumbnailUrl);
-      return {
-        id,
-        styleCode: basics?.code ?? cached?.code ?? id,
-        name: basics?.name ?? cached?.name ?? '',
-        systemCode: basics?.systemCode ?? '',
-        ...(basics?.categoryLabel ? { category: basics.categoryLabel } : {}),
-        ...(basics?.retailPrice ? { retailPrice: basics.retailPrice } : cached?.retailPrice ? { retailPrice: cached.retailPrice } : {}),
-        ...(specs?.colors?.length ? { colors: specs.colors.map(c => c.label) } : {}),
-        ...(photos.length ? { photos } : {}),
-      };
-    } catch (err) {
-      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      throw err;
+    let accessErr: HttpQueryError | null = null;
+    const safePart = async <T,>(task: Promise<T>): Promise<T | null> => {
+      try { return await task; }
+      catch (err) {
+        if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind) && !accessErr) accessErr = err;
+        return null;
+      }
+    };
+    const [basics, specs, images] = await Promise.all([
+      safePart(p.productReader.readProductBasics(req)),
+      safePart(p.productReader.readProductSpecifications(req)),
+      safePart(p.productReader.readProductImages(req)),
+    ]);
+    if (accessErr) {
+      p.denied(accessErr);
+      throw accessErr;
     }
+    const cached = entryProductMap.get(id);
+    const photos = (images?.images ?? []).filter(img => ['MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL'].includes(img.role ?? '')).map(img => img.thumbnailUrl);
+    return {
+      id,
+      styleCode: basics?.code ?? cached?.code ?? id,
+      name: basics?.name ?? cached?.name ?? '',
+      systemCode: basics?.systemCode ?? '',
+      ...(basics?.categoryLabel ? { category: basics.categoryLabel } : {}),
+      ...(basics?.retailPrice ? { retailPrice: basics.retailPrice } : cached?.retailPrice ? { retailPrice: cached.retailPrice } : {}),
+      ...(specs?.colors?.length ? { colors: specs.colors.map(c => c.label) } : {}),
+      ...(photos.length ? { photos } : {}),
+    };
   }, [p.productReader, p.session.scope, entryProductMap, p.denied]);
 
   const committedMap = new Map<string, { key: string; identity: ReturnType<typeof transferProposalLineIdentity>; lines: (typeof draft.lines)[number][] }>();
@@ -677,16 +725,21 @@ function TransferProposalBodyV2(p: {
       mode="single"
       variant="inline"
       placeholder="搜索款号 / 名称添加商品"
+      inputRef={entryInputRef}
       products={entryProductChoices}
-      searchIds={searchEntryProducts}
+      searchPage={searchEntryProductsPage}
       readDetail={readEntryProductDetail}
-      historyKey="nj.erp.transfer.entryProducts"
+      historyKey={`nj.erp.transfer.entryProducts:${p.principal.accountId}`}
       value={[]}
       onChange={ids => {
         const pickedId = ids[0];
         if (!pickedId) return;
         const found = entryProductMap.get(pickedId);
-        if (found) void s.addPendingRowDirect(found);
+        if (found) {
+          void s.addPendingRowDirect(found).then(res => {
+            if (res.ok && res.rowId) setAutoFocusRowKey(res.rowId);
+          });
+        }
       }}
     />
   );
@@ -702,9 +755,10 @@ function TransferProposalBodyV2(p: {
           <div className="td-meta-field td-col-2">
             <span className="td-meta-label">单据日期 <em className="td-req">*</em></span>
             <div className="nj-field-err-wrap">
-              <UiDatePicker
-                ariaLabel="单据日期"
+              <UiDateInput
+                label="单据日期"
                 value={draft.businessDate}
+                allowClear={false}
                 disabled={p.busy}
                 onChange={businessDate => s.setHeader({ businessDate })}
               />
@@ -718,15 +772,15 @@ function TransferProposalBodyV2(p: {
                 value={selectedResponsible?.id ?? ''}
                 placeholder={p.responsibleStaff ? '选择负责人' : '未指定负责人'}
                 disabled={p.busy || !p.responsibleStaff}
-                allowClear
+                allowClear={false}
                 showSearch
                 choices={staffChoices}
                 onChange={id => {
                   p.onResponsibleIntent?.();
                   p.onClearFieldError('responsible');
-                  if (!id) { s.clearResponsibleStaff(); return; }
+                  if (!id) return;
                   const hit = staffList.find(st => st.id === id) ?? (selectedResponsible?.id === id ? selectedResponsible : null);
-                  if (hit) s.selectResponsibleStaff(hit);
+                  if (hit) s.selectResponsibleStaff({ id: hit.id, name: hit.name });
                 }}
               />
               {p.fieldErrors.responsible ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.responsible}</span> : null}
@@ -742,7 +796,7 @@ function TransferProposalBodyV2(p: {
                 valueKey="id"
                 value={draft.from ? [draft.from.id] : []}
                 excludeIds={draft.to ? [draft.to.id] : []}
-                disabled={p.busy || !!p.docNumber}
+                disabled={p.busy}
                 placeholder="选择出库仓"
                 onChange={ids => {
                   p.onClearFieldError('from');
@@ -765,7 +819,7 @@ function TransferProposalBodyV2(p: {
                 valueKey="id"
                 value={draft.to ? [draft.to.id] : []}
                 excludeIds={draft.from ? [draft.from.id] : []}
-                disabled={p.busy || !!p.docNumber}
+                disabled={p.busy}
                 placeholder="选择入库仓"
                 onChange={ids => {
                   p.onClearFieldError('to');
@@ -793,6 +847,16 @@ function TransferProposalBodyV2(p: {
       </div>
 
       <div className="td-alerts">
+        {whError ? (
+          <UiAlertBar tone="warning" label="仓库列表" actions={<UiButton onClick={() => setWhRetry(n => n + 1)}>重试</UiButton>}>
+            仓库候选读取失败，可点击重试重新加载。
+          </UiAlertBar>
+        ) : null}
+        {staffError ? (
+          <UiAlertBar tone="warning" label="负责人" actions={<UiButton onClick={() => setStaffRetry(n => n + 1)}>重试</UiButton>}>
+            负责人候选读取失败，可点击重试重新加载。
+          </UiAlertBar>
+        ) : null}
         {errorBannerText ? <UiAlertBar tone="danger" label="提示">{errorBannerText}</UiAlertBar> : null}
         {groupError ? (
           <UiAlertBar tone="warning" label="尺码组" actions={<UiButton onClick={() => setGroupRetry(n => n + 1)}>重试</UiButton>}>
@@ -850,44 +914,79 @@ function TransferProposalBodyV2(p: {
             editable={!p.busy && !sizeGroupUnavailable}
             disabled={p.busy || sizeGroupUnavailable}
             sections={matrixSections}
+            {...(autoFocusRowKey ? { autoFocusRowKey } : {})}
             {...(p.viewProduct?.rowKey ? { activeRowKey: p.viewProduct.rowKey } : {})}
             rowErrors={p.rowErrors}
             entryRow={{ sizeGroupId: entryGroupId, sizes: entrySizes, productNode: entryRowNode }}
             onQuantityChange={handleQtyChange}
+            onEnterAfterLastQty={() => {
+              entryInputRef.current?.focus();
+              entryInputRef.current?.select();
+            }}
             renderColorCell={row => {
               const prow = pendingRowByKey.get(row.key);
-              if (!prow) return <span>{row.color}</span>;
+              if (!prow) {
+                return (
+                  <button
+                    type="button"
+                    className="nj-mx-spec-btn"
+                    disabled={p.busy || Boolean(state.replacement)}
+                    title={`修改商品 / 颜色 / 版型（当前：${row.color}）`}
+                    onClick={() => { s.beginReplacement(row.key); }}
+                  >
+                    <span className="nj-mx-spec-val">{row.color}</span>
+                    <span className="nj-mx-spec-mark" aria-hidden="true">改</span>
+                  </button>
+                );
+              }
               const colorOpts = [...new Map(
                 (p.docNumber ? prow.skus : documentSpecOptions(prow.skus, 'color', prow)).map(sku => [sku.colorId, { value: sku.colorId, label: sku.colorName }]),
               ).values()];
               return (
-                <UiSelect
-                  variant="inline"
-                  ariaLabel="颜色"
-                  value={prow.color?.id ?? ''}
-                  placeholder="颜色"
-                  disabled={p.busy || prow.phase !== 'ready'}
-                  choices={colorOpts}
-                  onChange={cid => { p.onClearRowError(prow.id); if (cid) s.selectPendingRowSpec(prow.id, 'color', cid); }}
-                />
+                <div data-nj-spec-empty={prow.color ? undefined : 'true'}>
+                  <UiSelect
+                    variant="inline"
+                    ariaLabel="颜色"
+                    value={prow.color?.id ?? ''}
+                    placeholder="颜色"
+                    disabled={p.busy || prow.phase !== 'ready'}
+                    choices={colorOpts}
+                    onChange={cid => { p.onClearRowError(prow.id); if (cid) s.selectPendingRowSpec(prow.id, 'color', cid); }}
+                  />
+                </div>
               );
             }}
             renderFitCell={row => {
               const prow = pendingRowByKey.get(row.key);
-              if (!prow) return <span>{row.fit}</span>;
+              if (!prow) {
+                return (
+                  <button
+                    type="button"
+                    className="nj-mx-spec-btn"
+                    disabled={p.busy || Boolean(state.replacement)}
+                    title={`修改商品 / 颜色 / 版型（当前：${row.fit}）`}
+                    onClick={() => { s.beginReplacement(row.key); }}
+                  >
+                    <span className="nj-mx-spec-val">{row.fit}</span>
+                    <span className="nj-mx-spec-mark" aria-hidden="true">改</span>
+                  </button>
+                );
+              }
               const fitOpts = [...new Map(
                 (p.docNumber ? prow.skus : documentSpecOptions(prow.skus, 'fit', prow)).map(sku => [sku.fitId, { value: sku.fitId, label: sku.fitName }]),
               ).values()];
               return (
-                <UiSelect
-                  variant="inline"
-                  ariaLabel="版型"
-                  value={prow.fit?.id ?? ''}
-                  placeholder="版型"
-                  disabled={p.busy || prow.phase !== 'ready'}
-                  choices={fitOpts}
-                  onChange={fid => { p.onClearRowError(prow.id); if (fid) s.selectPendingRowSpec(prow.id, 'fit', fid); }}
-                />
+                <div data-nj-spec-empty={prow.fit ? undefined : 'true'}>
+                  <UiSelect
+                    variant="inline"
+                    ariaLabel="版型"
+                    value={prow.fit?.id ?? ''}
+                    placeholder="版型"
+                    disabled={p.busy || prow.phase !== 'ready'}
+                    choices={fitOpts}
+                    onChange={fid => { p.onClearRowError(prow.id); if (fid) s.selectPendingRowSpec(prow.id, 'fit', fid); }}
+                  />
+                </div>
               );
             }}
             printRowLabelText="吊牌"
@@ -931,6 +1030,147 @@ function TransferProposalBodyV2(p: {
         }
       >
         <p style={{ margin: 0 }}>{deleting?.label}：只从这张单里删，不会删除商品资料。</p>
+      </UiModal>
+
+      {(() => {
+        const rep = state.replacement;
+        const pend = state.pending;
+        if (!rep) return null;
+        const origId = transferProposalLineIdentity(rep.originals[0]!);
+        const origQty = sumRawQuantitiesV2(rep.originals.map(r => r.quantity)) ?? '—';
+        const repColorOpts = [...new Map(pend.skus.map(sku => [sku.colorId, { value: sku.colorId, label: sku.colorName }])).values()];
+        const repFitOpts = [...new Map(pend.skus.map(sku => [sku.fitId, { value: sku.fitId, label: sku.fitName }])).values()];
+        const repGroup = pend.product?.sizeGroupId ? groups.get(pend.product.sizeGroupId) : undefined;
+        const repSizes = repGroup?.sizes ?? [];
+        const repProductChoice: ProductChoice[] = pend.product && !entryProductMap.has(pend.product.id)
+          ? [{ id: pend.product.id, styleCode: pend.product.code, name: pend.product.name, systemCode: '' }, ...entryProductChoices]
+          : entryProductChoices;
+        return (
+          <UiModal
+            visible
+            title="修改商品 / 颜色 / 版型"
+            width={620}
+            onCancel={() => s.cancelReplacement()}
+            footer={
+              <>
+                <UiButton disabled={p.busy} onClick={() => s.cancelReplacement()}>取消</UiButton>
+                <UiButton
+                  type="primary"
+                  disabled={p.busy || pend.phase !== 'ready' || !pend.product || !pend.color || !pend.fit}
+                  onClick={() => { s.commitPending(false); }}
+                >
+                  确认修改
+                </UiButton>
+              </>
+            }
+          >
+            <div className="td-replace-form">
+              <p className="td-modal-meta-line">
+                原明细：{origId.productCode} {origId.productName} · {origId.colorName} / {origId.fitName}（共 {origQty} 件，尺码数量已自动带入）
+              </p>
+              {pend.phase === 'error' ? (
+                <UiAlertBar tone="warning" label="读取失败" actions={<UiButton onClick={() => void s.readPendingSkus()}>重试</UiButton>}>
+                  商品规格读取失败，请重试。
+                </UiAlertBar>
+              ) : null}
+              {pend.unmapped.length > 0 ? (
+                <UiAlertBar tone="warning" label="尺码提示">
+                  原尺码「{pend.unmapped.map(u => u.sizeName).join('、')}」在新商品中不存在，请确认下方数量。
+                </UiAlertBar>
+              ) : null}
+              <div className="td-meta-field">
+                <span className="td-meta-label">商品款号</span>
+                <UiProductPicker
+                  mode="single"
+                  placeholder="搜索款号 / 名称更换商品"
+                  products={repProductChoice}
+                  searchPage={searchEntryProductsPage}
+                  readDetail={readEntryProductDetail}
+                  historyKey={`nj.erp.transfer.entryProducts:${p.principal.accountId}`}
+                  value={pend.product ? [pend.product.id] : []}
+                  onChange={ids => {
+                    const nextId = ids[0];
+                    if (!nextId) return;
+                    const found = entryProductMap.get(nextId);
+                    if (found) void s.selectPendingProductDirect(found);
+                  }}
+                />
+              </div>
+              <div className="td-replace-row">
+                <div className="td-meta-field">
+                  <span className="td-meta-label">颜色</span>
+                  <UiSelect
+                    ariaLabel="更换颜色"
+                    value={pend.color?.id ?? ''}
+                    placeholder={pend.phase === 'loading' ? '读取中…' : '选择颜色'}
+                    disabled={p.busy || pend.phase !== 'ready'}
+                    choices={repColorOpts}
+                    onChange={cid => { if (cid) s.selectPendingSpec('color', cid); }}
+                  />
+                </div>
+                <div className="td-meta-field">
+                  <span className="td-meta-label">版型</span>
+                  <UiSelect
+                    ariaLabel="更换版型"
+                    value={pend.fit?.id ?? ''}
+                    placeholder={pend.phase === 'loading' ? '读取中…' : '选择版型'}
+                    disabled={p.busy || pend.phase !== 'ready'}
+                    choices={repFitOpts}
+                    onChange={fid => { if (fid) s.selectPendingSpec('fit', fid); }}
+                  />
+                </div>
+              </div>
+              {pend.phase === 'ready' && pend.color && pend.fit && repSizes.length > 0 ? (
+                <div className="td-meta-field">
+                  <span className="td-meta-label">各尺码数量</span>
+                  <div className="td-replace-sizes">
+                    {repSizes.map(sz => {
+                      const matches = pend.skus.filter(sk => sk.colorId === pend.color!.id && sk.fitId === pend.fit!.id && sk.sizeId === sz.id);
+                      const sku = matches.length === 1 ? matches[0] : undefined;
+                      if (matches.length > 1 || (!sku && !repGroup)) return null;
+                      const raw = sku ? (pend.quantities[sku.id] ?? '') : (pend.sizeQuantities[sz.id] ?? '');
+                      return (
+                        <label key={sz.id} className="td-replace-size-cell">
+                          <span>{sz.name}</span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={raw}
+                            disabled={p.busy}
+                            onChange={e => {
+                              if (sku) s.setPendingQuantity(sku.id, e.target.value);
+                              else if (repGroup) s.setPendingSizeQuantity(repGroup, sz.id, e.target.value);
+                            }}
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </UiModal>
+        );
+      })()}
+
+      <UiModal
+        visible={state.appendRequest !== null}
+        title={state.appendRequest?.kind === 'replace' ? '合并到已有明细吗？' : '加到已有明细吗？'}
+        width={440}
+        onCancel={() => s.cancelAppend()}
+        footer={
+          <>
+            <UiButton onClick={() => s.cancelAppend()}>取消</UiButton>
+            <UiButton type="primary" disabled={p.busy} onClick={() => { s.commitPending(true); }}>
+              确认合并
+            </UiButton>
+          </>
+        }
+      >
+        <p style={{ margin: 0 }}>
+          {state.pending.product?.code} {state.pending.product?.name} · {state.pending.color?.name} / {state.pending.fit?.name}：
+          本次 {state.appendRequest?.quantity ?? ''} 件将按尺码合并到本单已有的同款同色同版型明细中。
+        </p>
       </UiModal>
     </>
   );
@@ -1077,7 +1317,7 @@ export function TransferDetailDrawerV2(p: {
   existingEdit: boolean;
   onClose: () => void;
   onOpenDocument: (id: string) => void;
-  onListChanged: () => void;
+  onListChanged: (resetFilters?: boolean) => void;
   denied: (error: HttpQueryError) => void;
 }) {
   const { session, principal, http, productReader, denied } = p;
@@ -1168,20 +1408,26 @@ export function TransferDetailDrawerV2(p: {
     pendingApproveVersion.current = null;
   }, [p.visible, p.mode, p.documentId, stopScan]);
 
-  const runDetail = useCallback(() => {
-    if (!docId || isCreate) return Promise.resolve();
+  const invalidDocId = useMemo(() => {
+    if (isCreate || !docId) return false;
     try {
-      return detailQuery.run({ transferId: entityId('transfer', docId) });
+      entityId('transfer', docId);
+      return false;
     } catch {
-      return Promise.resolve();
+      return true;
     }
-  }, [docId, isCreate, detailQuery]);
+  }, [isCreate, docId]);
+
+  const runDetail = useCallback(() => {
+    if (!docId || isCreate || invalidDocId) return Promise.resolve();
+    return detailQuery.run({ transferId: entityId('transfer', docId) });
+  }, [docId, isCreate, invalidDocId, detailQuery]);
 
   useEffect(() => {
-    if (!p.visible || isCreate || !docId) return;
+    if (!p.visible || isCreate || !docId || invalidDocId) return;
     void runDetail();
     return () => detailQuery.cancel();
-  }, [p.visible, isCreate, docId, runDetail, detailQuery]);
+  }, [p.visible, isCreate, docId, invalidDocId, runDetail, detailQuery]);
 
   useEffect(() => {
     if (!p.visible || !isCreate) return;
@@ -1192,53 +1438,7 @@ export function TransferDetailDrawerV2(p: {
       const pad = (n: number) => String(n).padStart(2, '0');
       session.proposal.setHeader({ businessDate: `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}` });
     }
-    const writableNew = () =>
-      !workspace.hasUnresolvedWrite
-      && workspace.getSnapshot().write.phase === 'idle'
-      && !session.create.getSnapshot().preparing
-      && !workspace.getSnapshot().editor;
-    if (!responsibleStaffCreate || !session.proposal.canDefaultResponsibleStaff || !session.currentEmployee.id || !session.proposal.matchesIdentity(scope) || !writableNew()) return;
-    let active = true;
-    const ctrl = new AbortController();
-    defaultRequest.current = ctrl;
-    const signal = AbortSignal.any([ctrl.signal, scope.signal]);
-    const mayDefault = () => active && !signal.aborted && session.proposal.canDefaultResponsibleStaff && session.proposal.matchesIdentity(scope) && writableNew();
-    void (async () => {
-      try {
-        for (let page = 1; ; page++) {
-          const res = await responsibleStaffCreate.readCandidates({
-            parameters: { search: '', page, pageSize: 20 },
-            signal,
-            identity: scope.identity,
-            routeInstanceId: scope.routeInstanceId,
-            entityId: null,
-          });
-          if (!mayDefault()) return;
-          const exact = res.items.find(item => item.id === session.currentEmployee.id);
-          if (exact) {
-            session.proposal.applyDefaultResponsibleStaff(exact, session.currentEmployee.id!, session.proposal.getSnapshot().draft);
-            break;
-          }
-          if (page * 20 >= res.total || res.items.length === 0) break;
-        }
-        if (!active || signal.aborted || !session.proposal.matchesIdentity(scope) || !writableNew() || session.proposal.getSnapshot().draft.from) return;
-        const beforeFrom = session.proposal.getSnapshot().draft;
-        const fromPage = await session.current.readTransferWarehouses({ direction: 'FROM', search: '', page: 1, pageSize: 20 }, signal).catch(() => null);
-        if (active && !signal.aborted && fromPage && fromPage.exactTotal === 1n && fromPage.items.length === 1 && writableNew()) {
-          session.proposal.applyDefaultFromWarehouse(fromPage.items[0]!, beforeFrom);
-        }
-      } catch (err) {
-        if (mayDefault() && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
-          denied(err);
-        }
-      }
-    })();
-    return () => {
-      active = false;
-      ctrl.abort();
-      if (defaultRequest.current === ctrl) defaultRequest.current = null;
-    };
-  }, [p.visible, isCreate, session, workspace, responsibleStaffCreate, scope, denied]);
+  }, [p.visible, isCreate, session.proposal, session.create]);
 
   useEffect(() => {
     if (detailState.error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(detailState.error.kind)) {
@@ -1322,7 +1522,7 @@ export function TransferDetailDrawerV2(p: {
     workspace.discardEditor();
     session.proposal.reset(true);
     session.create.reset();
-    onListChangedRef.current();
+    onListChangedRef.current(true);
     onOpenDocumentRef.current(transferId);
   }, [stopScan, workspace, session.proposal, session.create]);
 
@@ -1483,7 +1683,7 @@ export function TransferDetailDrawerV2(p: {
       if (!row.color) err.color = '请选择颜色';
       if (!row.fit) err.fit = '请选择版型';
       const hasPositiveQty = Object.values(row.sizeQuantities).some(v => typeof v === 'string' && /^[1-9]\d{0,18}$/.test(v.trim()));
-      if (!hasPositiveQty) err.qty = '请填写调拨数量';
+      if (!hasPositiveQty) err.qty = '请填写数量';
       if (Object.keys(err).length > 0) rErr[row.id] = err;
     }
 
@@ -1795,11 +1995,13 @@ export function TransferDetailDrawerV2(p: {
       {hasRightPrimaryAction ? <span className="td-head-sep" aria-hidden="true" /> : null}
       {editing ? (
         <>
-          {existingDirty ? (
-            <UiButton disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveExisting()}>
-              {busy && !preparing ? '保存中…' : '保存'}
-            </UiButton>
-          ) : null}
+          <UiButton
+            disabled={busy || !existingDirty || scanPendingCount > 0 || sizeGroupBlocked}
+            title={!existingDirty ? '暂无未保存修改' : undefined}
+            onClick={() => void handleSaveExisting()}
+          >
+            {busy && !preparing ? '保存中…' : '保存'}
+          </UiButton>
           <UiButton type="primary" disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => setConfirm('APPROVE')}>
             {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
           </UiButton>
@@ -1864,7 +2066,14 @@ export function TransferDetailDrawerV2(p: {
   );
 
   const confirmMeta = confirm === 'APPROVE'
-    ? { title: '确认审核调拨单', body: `审核后「${h?.number}」将立即扣减出库仓库存、增加入库仓库存，确认继续吗？`, confirmText: '确认审核', danger: false }
+    ? {
+        title: existingDirty ? '保存并审核调拨单' : '确认审核调拨单',
+        body: existingDirty
+          ? `将先保存「${h?.number}」的最新修改，随后立即扣减出库仓库存并增加入库仓库存，确认继续吗？`
+          : `审核后「${h?.number}」将立即扣减出库仓库存、增加入库仓库存，确认继续吗？`,
+        confirmText: existingDirty ? '保存并审核' : '确认审核',
+        danger: false,
+      }
     : confirm === 'UNAPPROVE'
       ? { title: '确认弃审调拨单', body: `弃审后「${h?.number}」将回滚双方库存变动并回到未审核状态，确认继续吗？`, confirmText: '确认弃审', danger: false }
       : confirm === 'VOID'
@@ -1905,7 +2114,7 @@ export function TransferDetailDrawerV2(p: {
 
           {writeState.write.phase === 'uncertain' && !recovery ? (
             <UiAlertBar tone="warning" label="待确认" actions={<UiButton type="primary" onClick={() => setRecovery(true)}>查看保存进度</UiButton>}>
-              {writeState.notice ?? uncertainOperation.body}
+              {writeState.notice ?? '刚才网络波动，暂不确定是否已存好。可点右侧按钮查一下结果。'}
             </UiAlertBar>
           ) : null}
 
@@ -1968,6 +2177,10 @@ export function TransferDetailDrawerV2(p: {
             onOpenRowLabel={setLabelModal}
             onFooterChange={setFooterInfo}
           />
+        ) : invalidDocId ? (
+          <UiAlertBar tone="danger" label="地址无效" actions={<UiButton type="primary" onClick={() => onCloseRef.current()}>返回列表</UiButton>}>
+            调拨单地址无效，请返回列表重新打开。
+          </UiAlertBar>
         ) : !data ? (
           detailState.error ? (
             <UiAlertBar tone="danger" label="读取失败" actions={<UiButton onClick={() => void runDetail()}>重试</UiButton>}>
@@ -1990,17 +2203,17 @@ export function TransferDetailDrawerV2(p: {
 
       <UiModal
         visible={writeState.write.phase === 'uncertain' && recovery}
-        title={uncertainOperation.title}
+        title="正在确认保存结果"
         width={460}
         onCancel={() => setRecovery(false)}
         footer={
           <>
-            <UiButton onClick={() => void recover(workspace.checkReceipt())}>{uncertainOperation.check}</UiButton>
-            <UiButton type="primary" onClick={() => void recover(workspace.replayOriginal())}>{uncertainOperation.retry}</UiButton>
+            <UiButton onClick={() => void recover(workspace.checkReceipt())}>查一下结果</UiButton>
+            <UiButton type="primary" onClick={() => void recover(workspace.replayOriginal())}>重新发送</UiButton>
           </>
         }
       >
-        <p style={{ margin: 0 }}>{writeState.notice ?? uncertainOperation.body}</p>
+        <p style={{ margin: 0 }}>{writeState.notice ?? '刚才网络波动，暂不确定是否已存好。可先查一下保存结果，确认未保存再重发。'}</p>
       </UiModal>
 
       <UiModal
@@ -2027,17 +2240,17 @@ export function TransferDetailDrawerV2(p: {
 
       <UiModal
         visible={discardOpen}
-        title={unsavedChanges.leaveTitle}
+        title="这张调拨单还没保存"
         width={420}
         onCancel={() => setDiscardOpen(false)}
         footer={
           <>
-            <UiButton onClick={() => setDiscardOpen(false)}>继续编辑</UiButton>
-            <UiButton type="primary" status="danger" disabled={busy} onClick={confirmDiscard}>放弃修改</UiButton>
+            <UiButton onClick={() => setDiscardOpen(false)}>留下来</UiButton>
+            <UiButton type="primary" status="danger" disabled={busy} onClick={confirmDiscard}>不保存并离开</UiButton>
           </>
         }
       >
-        <p style={{ margin: 0 }}>{unsavedChanges.leaveBody}</p>
+        <p style={{ margin: 0 }}>刚才改的内容还没存，直接离开会丢失，要继续吗？</p>
       </UiModal>
 
       <TransferHistoryModalV2

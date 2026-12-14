@@ -18,7 +18,7 @@ import {
   UiCellLink,
   UiCheckbox,
   UiDataTable,
-  UiDateRange,
+  UiDateInput,
   UiDocumentEmpty,
   UiDocumentStatus,
   UiFilterBar,
@@ -35,7 +35,7 @@ import {
 } from '../../ui/index.ts';
 import { useRemoteProductSearch, useTransferWarehouses } from './adapters.ts';
 import { TransferListCategoryCell } from './CategorySummaryCell.tsx';
-import { TransferBatchApproveModals, TransferBatchExportModal, type BatchApproveFailureRow } from './TransferBatchDialogs.tsx';
+import { TransferBatchApproveModals, type BatchApproveFailureRow } from './TransferBatchDialogs.tsx';
 import type { NormalTransferRow, V2TransferSession } from './session.ts';
 
 const BATCH_LIMIT = 50;
@@ -54,7 +54,9 @@ interface BatchApproveResponse {
 export function TransferListV2(p: {
   session: V2TransferSession;
   http: HttpQueryOptions;
+  accountId: string;
   hallId?: string | null;
+  resetFilterEpoch?: number;
   canCreate: boolean;
   canBatchApprove: boolean;
   canApproveRow: (row: NormalTransferRow) => boolean;
@@ -79,7 +81,7 @@ export function TransferListV2(p: {
   const requestedRef = useRef<{ sequence: number; draft: TransferFilterDraft } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const { byId: warehouseById, warehouseOptions } = useTransferWarehouses({
+  const { byId: warehouseById, warehouseOptions, error: warehouseError, retry: retryWarehouses } = useTransferWarehouses({
     reader: p.session.references,
     scope: p.session.scope,
     hallId: p.hallId ?? null,
@@ -193,8 +195,27 @@ export function TransferListV2(p: {
   const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
   const [approveSubmitting, setApproveSubmitting] = useState(false);
   const [approveResult, setApproveResult] = useState<{ readonly succeededCount: number; readonly failures: readonly BatchApproveFailureRow[] } | null>(null);
-  const [exportPreviewRows, setExportPreviewRows] = useState<readonly NormalTransferRow[] | null>(null);
+  const [exportingBatch, setExportingBatch] = useState(false);
+  const exportCtrlRef = useRef<AbortController | null>(null);
   const approveKeyRef = useRef<string | null>(null);
+  const lastResetEpochRef = useRef(p.resetFilterEpoch ?? 0);
+
+  useEffect(() => () => {
+    exportCtrlRef.current?.abort();
+    exportCtrlRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    const next = p.resetFilterEpoch ?? 0;
+    if (next > 0 && next !== lastResetEpochRef.current) {
+      lastResetEpochRef.current = next;
+      const fresh = emptyTransferFilter();
+      setDraft(fresh);
+      setApplied(fresh);
+      setError('');
+      execute(transferParameters(fresh, pageSize), fresh);
+    }
+  }, [p.resetFilterEpoch]);
 
   useEffect(() => {
     setSelectedIds(new Set());
@@ -333,8 +354,16 @@ export function TransferListV2(p: {
     }
   };
 
-  const executeBatchExport = async (targets: readonly NormalTransferRow[], signal: AbortSignal) => {
-    const combined = AbortSignal.any([p.session.scope.signal, signal]);
+  const runDirectBatchExport = async () => {
+    if (exportingBatch || selectedRows.length === 0) return;
+    const targets = [...selectedRows];
+    exportCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    exportCtrlRef.current = ctrl;
+    const combined = AbortSignal.any([p.session.scope.signal, ctrl.signal]);
+    setExportingBatch(true);
+    setBatchNotice('');
+    setBatchBanner('');
     const readAll = () => runConcurrent(
       targets,
       4,
@@ -348,32 +377,39 @@ export function TransferListV2(p: {
     );
     try {
       const details = await readAll();
+      if (combined.aborted) return;
       try {
         assertTransferDetailsUnchanged(targets, details);
       } catch (stale) {
         setBatchNotice(stale instanceof Error ? stale.message : '单据状态或内容已更新，已自动刷新列表，请重新选择导出。');
-        setExportPreviewRows(null);
         refreshCurrent();
-        throw stale;
+        return;
       }
       const workbook = await createTransferYintaiWorkbook(details, p.session.scope, yintaiReader, combined);
+      if (combined.aborted) return;
       const recheck = await readAll();
+      if (combined.aborted) return;
       try {
         assertTransferDetailsUnchanged(targets, recheck);
       } catch (stale) {
         setBatchNotice(stale instanceof Error ? stale.message : '单据状态或内容已更新，已自动刷新列表，请重新选择导出。');
-        setExportPreviewRows(null);
         refreshCurrent();
-        throw stale;
+        return;
       }
       triggerXlsxDownload(workbook.bytes, workbook.filename);
+      setBatchMode('normal');
+      setSelectedIds(new Set());
       setBatchBanner(`已合并导出 ${targets.length} 张调拨单（银泰模版）。`);
     } catch (err) {
+      if (ctrl.signal.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
-        setExportPreviewRows(null);
         p.denied(err);
+        return;
       }
-      throw err;
+      setBatchNotice(err instanceof Error ? err.message : '银泰模版导出失败，请重试。');
+    } finally {
+      if (exportCtrlRef.current === ctrl) exportCtrlRef.current = null;
+      if (p.session.scope.active) setExportingBatch(false);
     }
   };
 
@@ -519,13 +555,22 @@ export function TransferListV2(p: {
     </>
   ) : batchMode === 'export' ? (
     <>
-      <UiButton onClick={() => setBatchMode('normal')}>取消</UiButton>
+      <UiButton
+        onClick={() => {
+          exportCtrlRef.current?.abort();
+          setExportingBatch(false);
+          setBatchMode('normal');
+        }}
+      >
+        {exportingBatch ? '取消导出' : '取消'}
+      </UiButton>
       <UiButton
         type="primary"
-        disabled={selectedRows.length === 0 || busy}
-        onClick={() => setExportPreviewRows([...selectedRows])}
+        loading={exportingBatch}
+        disabled={selectedRows.length === 0 || busy || exportingBatch}
+        onClick={() => void runDirectBatchExport()}
       >
-        {selectedRows.length > 0 ? `合并导出银泰模版 (${selectedRows.length})` : '合并导出银泰模版'}
+        {exportingBatch ? '正在生成文件…' : selectedRows.length > 0 ? `合并导出银泰模版 (${selectedRows.length})` : '合并导出银泰模版'}
       </UiButton>
     </>
   ) : (
@@ -562,28 +607,46 @@ export function TransferListV2(p: {
             {...(changed ? { actionHint: '筛选条件已修改，点击「查询」更新列表' } : {})}
             fields={[
               {
-                key: 'date',
-                label: '业务日期',
+                key: 'startDate',
+                label: '开始日期',
+                active: Boolean(draft.startDate),
                 render: id => (
-                  <UiDateRange
+                  <UiDateInput
                     id={id}
-                    label="业务日期"
-                    start={draft.startDate}
-                    end={draft.endDate}
-                    onChange={(startDate, endDate) => setDraft(old => ({ ...old, startDate, endDate }))}
+                    label="开始日期"
+                    placeholder="开始日期"
+                    value={draft.startDate}
+                    onChange={startDate => setField('startDate', startDate)}
+                  />
+                ),
+              },
+              {
+                key: 'endDate',
+                label: '结束日期',
+                active: Boolean(draft.endDate),
+                render: id => (
+                  <UiDateInput
+                    id={id}
+                    label="结束日期"
+                    placeholder="结束日期"
+                    value={draft.endDate}
+                    onChange={endDate => setField('endDate', endDate)}
                   />
                 ),
               },
               {
                 key: 'products',
                 label: '商品',
+                active: Boolean(draft.products?.length),
                 render: id => (
                   <UiProductPicker
                     id={id}
+                    mode="single"
+                    allowDisabledSelection
                     products={remoteProducts.products}
-                    searchIds={remoteProducts.searchIds}
+                    searchPage={remoteProducts.searchPage}
                     readDetail={remoteProducts.readDetail}
-                    historyKey="nj.erp.transfer.recentProducts"
+                    historyKey={`nj.erp.transfer.recentProducts:${p.accountId}`}
                     value={(draft.products ?? []).map(item => item.id)}
                     onChange={ids => {
                       const selected = ids.map(prodId => {
@@ -665,6 +728,11 @@ export function TransferListV2(p: {
           />
         </div>
 
+        {warehouseError ? (
+          <UiBatchBar label="仓库列表" tone="primary" actions={<UiCellLink onClick={retryWarehouses}>重试加载</UiCellLink>}>
+            仓库列表加载失败，筛选候选暂不完整。
+          </UiBatchBar>
+        ) : null}
         {error ? <UiBatchBar label="筛选提示" tone="primary">{error}</UiBatchBar> : null}
         {batchBanner ? (
           <UiBatchBar label="已完成" tone="success" actions={<UiCellLink onClick={() => setBatchBanner('')}>关闭</UiCellLink>}>
@@ -744,23 +812,6 @@ export function TransferListV2(p: {
         onCancelConfirm={() => setApproveConfirmOpen(false)}
         onConfirm={() => void submitBatchApprove()}
         onCloseResult={() => setApproveResult(null)}
-      />
-
-      <TransferBatchExportModal
-        rows={exportPreviewRows}
-        summaryQty={(() => {
-          let sum = 0n;
-          for (const r of exportPreviewRows ?? []) {
-            if (r.totalQuantity) {
-              const raw = r.totalQuantity.startsWith('-') ? r.totalQuantity.slice(1) : r.totalQuantity;
-              if (/^\d+$/.test(raw)) sum += BigInt(raw);
-            }
-          }
-          return transferCount(sum.toString());
-        })()}
-        onCancel={() => setExportPreviewRows(null)}
-        onSubmit={signal => executeBatchExport(exportPreviewRows ?? [], signal)}
-        onDone={() => { setExportPreviewRows(null); setBatchMode('normal'); setSelectedIds(new Set()); }}
       />
     </UiListPage>
   );
