@@ -269,3 +269,61 @@ body {
   font-size: 12px;
   color: var(--nj-color-error-text);
 }
+
+/* 调拨单详情与商品资料侧拉窗骨架屏（鱼骨屏） */
+@keyframes nj-skel-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.nj-skel-bar {
+  display: block;
+  border-radius: var(--nj-radius-control);
+  background: linear-gradient(90deg, #f2f3f5 25%, #e8ebf0 50%, #f2f3f5 75%);
+  background-size: 200% 100%;
+  animation: nj-skel-shimmer 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nj-skel-bar {
+    animation: none;
+    background: #f2f3f5;
+  }
+}
+.td-skel-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 0%;
+  min-height: 0;
+}
+.td-skel-table {
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-surface);
+  overflow: hidden;
+}
+.td-skel-thead,
+.td-skel-tr {
+  display: grid;
+  grid-template-columns: 204px 96px 82px repeat(7, minmax(0, 1fr)) 56px 108px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+}
+.td-skel-thead {
+  height: 34px;
+  background: var(--nj-color-surface-header);
+  border-bottom: 1px solid var(--nj-color-border);
+}
+.td-skel-tr {
+  height: 35px;
+  border-bottom: 1px solid var(--nj-color-border-row);
+}
+.td-skel-tr:last-child {
+  border-bottom: 0;
+}
+.td-skel-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 6px 0;
+}

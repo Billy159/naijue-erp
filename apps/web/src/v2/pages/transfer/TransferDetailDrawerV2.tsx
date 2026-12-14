@@ -197,7 +197,32 @@ function ProductArchiveSidePanelV2(p: {
       </div>
       <div className="td-prod-side-body">
         {archive.loading ? (
-          <div className="nj-muted" style={{ padding: '20px 0' }}>正在读取商品资料…</div>
+          <div className="td-skel-side" aria-label="正在读取商品资料" aria-busy="true">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <span className="nj-skel-bar" style={{ width: '58%', height: 22 }} />
+              <span className="nj-skel-bar" style={{ width: 64, height: 20 }} />
+            </div>
+            <div className="td-prod-grid-2">
+              {Array.from({ length: 6 }, (_, i) => (
+                <div key={i} className="td-prod-kv-box">
+                  <span className="nj-skel-bar" style={{ width: 48, height: 12 }} />
+                  <span className="nj-skel-bar" style={{ width: '74%', height: 16, marginTop: 6 }} />
+                </div>
+              ))}
+            </div>
+            <div className="td-prod-spec-block">
+              {Array.from({ length: 3 }, (_, i) => (
+                <div key={i} className="td-prod-spec-group">
+                  <span className="nj-skel-bar" style={{ width: 44, height: 12 }} />
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                    <span className="nj-skel-bar" style={{ width: 52, height: 22 }} />
+                    <span className="nj-skel-bar" style={{ width: 52, height: 22 }} />
+                    <span className="nj-skel-bar" style={{ width: 64, height: 22 }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         ) : archive.error ? (
           <div className="nj-muted" style={{ padding: '20px 0' }}>
             商品资料读取失败。{' '}
@@ -254,6 +279,77 @@ function ProductArchiveSidePanelV2(p: {
         )}
       </div>
     </aside>
+  );
+}
+
+function TransferDetailSkeletonV2({ label }: { label: string }) {
+  return (
+    <div className="td-skel-root" role="status" aria-label={label} aria-busy="true">
+      <div className="td-doc-meta">
+        <div className="td-meta-grid-12">
+          <div className="td-meta-field td-col-2">
+            <span className="nj-skel-bar" style={{ width: 54, height: 14 }} />
+            <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
+          </div>
+          <div className="td-meta-field td-col-2">
+            <span className="nj-skel-bar" style={{ width: 46, height: 14 }} />
+            <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
+          </div>
+          <div className="td-meta-field td-col-4">
+            <span className="nj-skel-bar" style={{ width: 48, height: 14 }} />
+            <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
+          </div>
+          <div className="td-meta-field td-col-4">
+            <span className="nj-skel-bar" style={{ width: 48, height: 14 }} />
+            <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
+          </div>
+          <div className="td-meta-field td-col-12">
+            <span className="nj-skel-bar" style={{ width: 32, height: 14 }} />
+            <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
+          </div>
+        </div>
+      </div>
+
+      <div className="td-section-bar">
+        <div className="td-section-title">
+          <span className="nj-skel-bar" style={{ width: 72, height: 18 }} />
+          <span className="nj-skel-bar" style={{ width: 56, height: 14 }} />
+        </div>
+        <span className="nj-skel-bar" style={{ width: 96, height: 32 }} />
+      </div>
+
+      <div className="td-skel-table">
+        <div className="td-skel-thead">
+          <span className="nj-skel-bar" style={{ width: 92, height: 13 }} />
+          <span className="nj-skel-bar" style={{ width: 34, height: 13 }} />
+          <span className="nj-skel-bar" style={{ width: 34, height: 13 }} />
+          {Array.from({ length: 7 }, (_, i) => (
+            <span key={i} className="nj-skel-bar" style={{ width: '64%', height: 13, margin: '0 auto' }} />
+          ))}
+          <span className="nj-skel-bar" style={{ width: 28, height: 13, margin: '0 auto' }} />
+          <span className="nj-skel-bar" style={{ width: 36, height: 13, margin: '0 auto' }} />
+        </div>
+        {Array.from({ length: 6 }, (_, rowIdx) => (
+          <div key={rowIdx} className="td-skel-tr">
+            <span className="nj-skel-bar" style={{ width: `${72 + (rowIdx % 3) * 8}%`, height: 15 }} />
+            <span className="nj-skel-bar" style={{ width: 46, height: 15 }} />
+            <span className="nj-skel-bar" style={{ width: 38, height: 15 }} />
+            {Array.from({ length: 7 }, (_, colIdx) => (
+              <span
+                key={colIdx}
+                className="nj-skel-bar"
+                style={{ width: (rowIdx + colIdx) % 2 === 0 ? 24 : 18, height: 14, margin: '0 auto', opacity: (rowIdx + colIdx) % 3 === 0 ? 0.45 : 0.85 }}
+              />
+            ))}
+            <span className="nj-skel-bar" style={{ width: 24, height: 15, margin: '0 auto' }} />
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }}>
+              <span className="nj-skel-bar" style={{ width: 28, height: 14 }} />
+              <span className="nj-skel-bar" style={{ width: 28, height: 14 }} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -2418,9 +2514,7 @@ export function TransferDetailDrawerV2(p: {
               调拨单读取失败，请重试。
             </UiAlertBar>
           ) : (
-            <div className="nj-muted" style={{ padding: '32px 0', textAlign: 'center' }}>
-              {autoEditPending ? '正在准备调拨单…' : '正在读取调拨单…'}
-            </div>
+            <TransferDetailSkeletonV2 label={autoEditPending ? '正在准备调拨单…' : '正在读取调拨单…'} />
           )
         ) : (
           <TransferReadBodyV2
