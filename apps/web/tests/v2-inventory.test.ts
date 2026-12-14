@@ -14,6 +14,7 @@ import {
 } from '../src/products/product-supplier-visibility.ts';
 import { parseInventoryCandidateQuery, parseInventoryQuery } from '../../../packages/application/src/inventory-query-validation.ts';
 import { canAccessRoute, resolveV2Hash, type V2RouteDefinition } from '../src/v2/app/route-registry-core.ts';
+import { computeProductTagCount } from '../src/v2/ui/product-tag-layout.ts';
 import {
   buildCategoryFilterChoices,
   buildCategoryTree,
@@ -352,6 +353,8 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   assert.ok(!pickerSrc.includes('nj-product-note'), 'ProductPicker must not render legacy centered blue note banner');
   assert.ok(pickerSrc.includes('nj-product-skel-row'), 'ProductPicker direct paste loading must use V2 skeleton rows');
   assert.ok(pickerSrc.includes('loading={batchTabLoading}'), 'ProductPicker batch tab submit button must use native Arco loading');
+  assert.ok(pickerSrc.includes('nj-product-tag-close'), 'ProductPicker multiple mode must render per-tag delete buttons');
+  assert.ok(pickerSrc.includes('computeProductTagCount'), 'ProductPicker multiple mode must adapt visible tag count to input width');
 
   const v2StyleSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/style.css'), 'utf8');
   assert.ok(v2StyleSrc.includes('.nj-v2-login-head > div > span'), 'V2 login subtitle style must not override .nj-v2-login-mark');
@@ -398,6 +401,14 @@ test('two-level category tree selection semantics and 3-way view level resolutio
   assert.equal(computeVisibleTagCount(['T恤', '卫衣'], 209), 2);
   assert.equal(computeVisibleTagCount(['T恤', '卫衣', '毛衫', '夹克', '风衣', '大衣'], 209), 3);
   assert.equal(computeVisibleTagCount(['超长商品分类名称测试测试测试', '卫衣'], 160), 1);
+
+  // ProductPicker multiple-mode adaptive tag fitting shows all codes that fit before folding to +N
+  assert.equal(computeProductTagCount(['026MS2133001', '510XF5395661'], 430), 2);
+  assert.equal(computeProductTagCount(['377CS5291363', '377CS5291365', '377CS5291366'], 430), 3);
+  assert.equal(computeProductTagCount(['377CS5291363', '377CS5291365', '377CS5291366', '377CS5291367'], 430), 2);
+  assert.equal(computeProductTagCount(['026MS2133001', '510XF5395661'], 260), 1);
+  assert.equal(computeProductTagCount(['026MS2133001', '510XF5395661'], 308, 3), 1);
+  assert.equal(computeProductTagCount(['A1', 'B2'], 120), 1);
 });
 
 test('color filter validation, product-linked color candidates, output scope, and matrix color summaries/fold keys', () => {
