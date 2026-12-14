@@ -142,10 +142,108 @@
   justify-content: space-between;
   gap: 8px;
 }
+.sales-payment-status-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .sales-payment-status {
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.sales-roundoff-btn {
+  padding: 1px 7px;
+  border: 1px solid var(--nj-color-primary-border);
+  border-radius: var(--nj-radius-small);
+  background: var(--nj-color-primary-surface);
+  color: var(--nj-color-primary);
+  font-size: 11.5px;
+  line-height: 18px;
+  font-weight: var(--nj-font-weight-medium);
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.sales-roundoff-btn:hover:not(:disabled) {
+  background: var(--nj-color-primary-soft);
+  border-color: var(--nj-color-primary);
+}
+.sales-roundoff-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.sales-roundoff-input .arco-input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* 分屏态顶部表头单行折叠摘要条 */
+.sales-meta-collapsed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-surface-header);
+  font-size: var(--nj-font-size-small);
+}
+.sales-meta-collapsed-items {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  color: var(--nj-color-text-secondary);
+}
+.sales-meta-collapsed-items strong {
+  color: var(--nj-color-text);
+  font-weight: var(--nj-font-weight-medium);
+}
+.sales-meta-collapsed-sep {
+  color: var(--nj-color-border-strong);
+}
+/* 扫码面板方向切换（销售单内出库/退入一键切换） */
+.sales-scan-dir-tabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-fill);
+  border: 1px solid var(--nj-color-border);
+  gap: 2px;
+}
+.sales-scan-dir-tab {
+  border: 0;
+  background: transparent;
+  color: var(--nj-color-text-secondary);
+  font-size: 11.5px;
+  line-height: 20px;
+  padding: 0 8px;
+  border-radius: var(--nj-radius-small);
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+}
+.sales-scan-dir-tab:hover:not(:disabled):not(.is-active) {
+  color: var(--nj-color-text);
+}
+.sales-scan-dir-tab.is-active {
+  background: var(--nj-color-surface);
+  color: var(--nj-color-primary);
+  font-weight: var(--nj-font-weight-semibold);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.sales-scan-dir-tab.is-active.is-return {
+  color: var(--nj-color-error-text);
+}
+.sales-scan-dir-tab:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .sales-payment-status.is-balanced {
   color: var(--nj-color-success-text);
@@ -195,27 +293,46 @@
   color: var(--nj-color-error-text);
 }
 
-/* 销货单尺码矩阵：1278px~1440px 下 11 码上装 + 4 价格列零溢出平铺，且取消右侧吸顶避免遮挡金额列 */
-.sales-matrix .nj-mx-col-product { width: 152px; }
-.sales-matrix .nj-mx-col-color { width: 62px; }
-.sales-matrix .nj-mx-col-fit { width: 56px; }
-.sales-matrix .nj-mx-col-size { width: auto; min-width: 42px; }
-.sales-matrix .nj-mx-col-subtotal { width: 42px; }
-.sales-matrix .nj-mx-col-action { width: 118px; }
-.sales-matrix .nj-mx-sticky-left-2 { left: 152px; }
-.sales-matrix .nj-mx-sticky-left-3 { left: 214px; }
+/* 销货单尺码矩阵：默认仅展示「成交单价 + 金额」2 列价格（货号/尺码舒展宽敞），展开折扣列后切紧致 4 列 */
+.sales-matrix .nj-mx-col-product { width: 186px; }
+.sales-matrix .nj-mx-col-color { width: 72px; }
+.sales-matrix .nj-mx-col-fit { width: 64px; }
+.sales-matrix .nj-mx-col-size { width: auto; min-width: 48px; }
+.sales-matrix .nj-mx-col-subtotal { width: 44px; }
+.sales-matrix .nj-mx-col-action { width: 120px; }
+.sales-matrix .nj-mx-sticky-left-2 { left: 186px; }
+.sales-matrix .nj-mx-sticky-left-3 { left: 258px; }
 .sales-matrix .nj-mx-sticky-right-1,
 .sales-matrix .nj-mx-sticky-right-2 {
   position: static;
 }
-.sales-matrix .nj-mx-product-cell { max-width: 140px; }
-.sales-matrix .nj-mx-extra-td {
-  padding: 0 3px;
+.nj-drawer-split .sales-matrix .nj-mx-sticky-right-1 {
+  position: sticky;
+  right: 0;
+  z-index: 4;
+  box-shadow: -4px 0 10px rgba(15, 23, 42, 0.06);
 }
-.sales-matrix .nj-mx-extra-th {
+.sales-matrix .nj-mx-product-cell { max-width: 174px; }
+.sales-matrix.has-discount-cols .nj-mx-col-product { width: 152px; }
+.sales-matrix.has-discount-cols .nj-mx-col-color { width: 62px; }
+.sales-matrix.has-discount-cols .nj-mx-col-fit { width: 56px; }
+.sales-matrix.has-discount-cols .nj-mx-col-size { min-width: 42px; }
+.sales-matrix.has-discount-cols .nj-mx-col-subtotal { width: 42px; }
+.sales-matrix.has-discount-cols .nj-mx-col-action { width: 118px; }
+.sales-matrix.has-discount-cols .nj-mx-sticky-left-2 { left: 152px; }
+.sales-matrix.has-discount-cols .nj-mx-sticky-left-3 { left: 214px; }
+.sales-matrix.has-discount-cols .nj-mx-product-cell { max-width: 140px; }
+.sales-matrix .nj-mx-extra-td {
   padding: 0 4px;
 }
+.sales-matrix .nj-mx-extra-th {
+  padding: 0 6px;
+}
 .sales-matrix .nj-mx-size-th {
+  font-size: 11px;
+  padding: 0 2px !important;
+}
+.sales-matrix.has-discount-cols .nj-mx-size-th {
   font-size: 10.5px;
   letter-spacing: -0.3px;
   padding: 0 1px !important;

@@ -6,6 +6,7 @@ import type { SalesDetailDto } from '../src/sales/contracts.ts';
 import {
   buildSalesReadOnlySections,
   computeSalesCreditStatus,
+  computeSalesMatrixLiveSummary,
   computeSalesMatrixMoney,
   describeSalesBatchApproveImpact,
   findBelowMinimumMatrixRows,
@@ -538,4 +539,123 @@ test('regression: historicalSaleOrigin preserves signed SALE with orderDiscount 
   assert.equal(summary.orderDiscountMinor, 2000n);
   assert.equal(summary.netDueMinor, 28000n);
   assert.equal(summary.settledMinor, 0n);
+});
+
+test('ux upgrade: tolerant live money never flashes null when orderDiscount is empty or a row is unpriced, and applyRoundOffDifference settles unpaid difference', async () => {
+  const m = sampleMethod();
+  const a = sampleAccount();
+  const live = computeSalesMatrixLiveSummary({
+    businessType: 'SALE',
+    orderDiscount: '',
+    rows: [
+      sampleRow({ key: 'priced', sizeQuantities: { S: '2' }, dealPrice: '200.00' }), // 400.00
+      sampleRow({ key: 'pending', sizeQuantities: { M: '1' }, dealPrice: '' }), // unpriced
+    ],
+    settlements: [{ key: 's1', method: m, account: a, direction: 'RECEIVE', amount: '398.00' }],
+  });
+  assert.equal(live.grossMinor, 40000n);
+  assert.equal(live.orderDiscountMinor, 0n);
+  assert.equal(live.netDueMinor, 40000n);
+  assert.equal(live.netQty, 3n);
+  assert.equal(live.unpricedRowCount, 1);
+  assert.equal(live.balanced, false);
+
+  // Trailing decimal point in orderDiscount & dealPrice stays live
+  const trailing = computeSalesMatrixLiveSummary({
+    businessType: 'SALE',
+    orderDiscount: '2.',
+    rows: [sampleRow({ key: 'p1', sizeQuantities: { S: '1' }, dealPrice: '150.' })],
+    settlements: [{ key: 's1', method: m, account: a, direction: 'RECEIVE', amount: '148.00' }],
+  });
+  assert.equal(trailing.grossMinor, 15000n);
+  assert.equal(trailing.orderDiscountMinor, 200n);
+  assert.equal(trailing.netDueMinor, 14800n);
+  assert.equal(trailing.balanced, true);
+
+  // applyRoundOffDifference adds exact unpaid difference into orderDiscount without overwriting manual payment
+  const scope = new ReadScope(
+    { accountId: uid(6), sessionRevision: '1', permissionRevision: '1', role: 'ADMIN', roles: ['ADMIN'] },
+    'sales-roundoff',
+    null,
+    () => {},
+  );
+  const prodId = entityId('product', uid(60));
+  const sgId = entityId('sizeGroup', uid(20));
+  const colorId = entityId('color', uid(61));
+  const fitId = entityId('fit', uid(62));
+  const sizeId = entityId('size', uid(63));
+  const sku: CurrentFormSku = {
+    id: entityId('sku', uid(64)),
+    skuCode: 'NJ2602-BLK-STD-M',
+    productId: prodId,
+    productCode: 'NJ2602',
+    productName: '针织衫',
+    colorId,
+    colorName: '黑色',
+    fitId,
+    fitName: '标准',
+    sizeId,
+    sizeName: 'M',
+    sizeGroupId: sgId,
+    barcodeAvailability: 'UNAVAILABLE',
+  };
+  const fakeReader = {
+    readProductSkus: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 1n, items: [sku] }),
+  } as any;
+  const sess = new V2SalesMatrixSession(scope, fakeReader);
+  const hall: CurrentSalesReferenceItem = { id: entityId('hall', uid(2)), code: 'H1', name: '杭州厅', hallId: entityId('hall', uid(2)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null };
+  const wh: CurrentSalesReferenceItem = { id: entityId('warehouse', uid(4)), code: 'W1', name: '多立方总仓', hallId: entityId('hall', uid(2)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null };
+  const cust: CurrentSalesReferenceItem = { id: entityId('customer', uid(3)), code: 'C1', name: '零售客户', hallId: entityId('hall', uid(2)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null, isHallDefaultCustomer: true, priceTier: 'retail_price' };
+  const sp: CurrentSalesReferenceItem = { id: entityId('staff', uid(5)), code: 'S1', name: '张三', hallId: entityId('hall', uid(2)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null };
+  sess.setHall(hall);
+  sess.setWarehouse(wh);
+  sess.setSalesperson(sp);
+  await sess.applyCustomer(cust, false);
+  sess.applyDefaultSettlement(m, a, sess.getSnapshot().draft);
+  const added = await sess.addProductRow({
+    id: prodId,
+    code: 'NJ2602',
+    name: '针织衫',
+    sizeGroupId: sgId,
+    retailPrice: '156.20',
+    minimumPriceAvailability: 'UNAVAILABLE',
+  });
+  assert.ok(added.rowId);
+  sess.replaceRowSpec(added.rowId, 'color', colorId);
+  sess.replaceRowSpec(added.rowId, 'fit', fitId);
+  sess.setRowSizeQuantity(added.rowId, sizeId, '1');
+  sess.updateRowPricing(added.rowId, { dealPrice: '156.20', pricingRule: 'UNIT_PRICE' });
+  const payKey = sess.getSnapshot().draft.settlements[0]!.key;
+  sess.updateSignedSettlement(payKey, '156.00');
+  assert.equal(sess.applyRoundOffDifference(20n), true);
+  const after = sess.getSnapshot().draft;
+  assert.equal(after.orderDiscount, '0.20');
+  assert.equal(after.settlements[0]!.amount, '156.00');
+  const built = sess.buildSaveProposal(null);
+  assert.equal(built.ok, true);
+
+  // Over-discount guard and blank multi-payment guard
+  const blankSecondPay = computeSalesMatrixLiveSummary({
+    businessType: 'SALE',
+    orderDiscount: '0.00',
+    rows: [sampleRow({ key: 'p1', sizeQuantities: { S: '1' }, dealPrice: '200.00' })],
+    settlements: [
+      { key: 's1', method: m, account: a, direction: 'RECEIVE', amount: '100.00' },
+      { key: 's2', method: m, account: a, direction: 'RECEIVE', amount: '' },
+    ],
+  });
+  assert.equal(blankSecondPay.settledMinor, null);
+  assert.equal(blankSecondPay.differenceMinor, null);
+
+  const overDiscount = computeSalesMatrixLiveSummary({
+    businessType: 'SALE',
+    orderDiscount: '250.00',
+    rows: [sampleRow({ key: 'p1', sizeQuantities: { S: '1' }, dealPrice: '200.00' })],
+    settlements: [{ key: 's1', method: m, account: a, direction: 'RECEIVE', amount: '0.00' }],
+  });
+  assert.equal(overDiscount.discountInvalid, true);
+  assert.match(formatSalesPaymentStatusText(overDiscount), /抹零金额无效/);
+  assert.equal(sess.applyRoundOffDifference(999999n), false);
+
+  scope.dispose();
 });

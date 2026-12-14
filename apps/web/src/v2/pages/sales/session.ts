@@ -37,6 +37,7 @@ import {
 } from '../../../app/runtime/documents/normal-list-reader.ts';
 import type { V2Session } from '../../app/runtime.ts';
 import {
+  computeSalesMatrixLiveSummary,
   computeSalesMatrixMoney,
   defaultDealPriceForProduct,
   formatMinorToYuan,
@@ -45,6 +46,7 @@ import {
   isNonRetailCustomer,
   normalizeSalesQtyInput,
   parseDiscountTenths,
+  parseTolerantYuanToMinor,
   parseYuanToMinor,
   productReferencePrice,
   resolveSalesRowPriceDisplay,
@@ -373,6 +375,31 @@ export class V2SalesMatrixSession {
       return this.#edit({ ...this.#state.draft, ...rest });
     }
     return this.#edit({ ...this.#state.draft, ...patch });
+  }
+
+  /** Apply current positive unpaid difference directly into orderDiscount (抹零) without overwriting manual settlements. */
+  applyRoundOffDifference(differenceMinor: bigint): boolean {
+    if (this.#state.disposed || this.#state.draft.historicalSaleOrigin) return false;
+    const draft = this.#state.draft;
+    if (draft.businessType !== 'SALE' || differenceMinor <= 0n) return false;
+    const live = computeSalesMatrixLiveSummary({
+      businessType: draft.businessType,
+      orderDiscount: draft.orderDiscount,
+      rows: draft.rows.map(r => ({ ...r, key: r.id })),
+      settlements: draft.settlements,
+      settlementFactsMissing: draft.settlementFactsMissing,
+      preservesHistoricalSale: false,
+    });
+    if (live.hasNegativeQty || live.unpricedRowCount > 0 || live.discountInvalid) return false;
+    const curMinor = parseTolerantYuanToMinor(draft.orderDiscount);
+    if (curMinor === null) return false;
+    const nextMinor = curMinor + differenceMinor;
+    if (nextMinor > live.grossMinor) return false;
+    // Lock current settlement rows as manual so #syncAutoSettlements does not alter the paid amount
+    for (const row of draft.settlements) {
+      this.#manualSettlementKeys.add(row.key);
+    }
+    return this.#edit({ ...draft, orderDiscount: formatMinorToYuan(nextMinor) });
   }
 
   setHall(hall: CurrentSalesReferenceItem | null): { readonly clearedWarehouse: boolean } {
@@ -889,10 +916,12 @@ export class V2SalesMatrixSession {
     const nextRows = this.#state.draft.rows.map(r => (r.id === rowId ? { ...r, direction, sizeQuantities: nextQtys } : r));
 
     const anyNeg = nextRows.some(r => Object.values(r.sizeQuantities).some(v => v.trim().startsWith('-')));
-    const discountMinor = parseYuanToMinor(this.#state.draft.orderDiscount) ?? 0n;
+    const rawDiscount = this.#state.draft.orderDiscount.trim();
+    const parsedDiscount = rawDiscount === '' ? 0n : parseYuanToMinor(rawDiscount);
+    const hasNonZeroOrInvalidDiscount = parsedDiscount === null || parsedDiscount !== 0n;
     const preserveHistorical = Boolean(this.#state.draft.historicalSaleOrigin);
-    const nextDiscount = !preserveHistorical && anyNeg && discountMinor !== 0n ? '0.00' : this.#state.draft.orderDiscount;
-    const notice = !preserveHistorical && anyNeg && discountMinor !== 0n ? mixedSalesDiscountNotice : null;
+    const nextDiscount = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? '0.00' : this.#state.draft.orderDiscount;
+    const notice = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? mixedSalesDiscountNotice : null;
 
     return this.#edit({ ...this.#state.draft, orderDiscount: nextDiscount, rows: nextRows }, notice);
   }
@@ -1073,7 +1102,6 @@ export class V2SalesMatrixSession {
       target: () => {
         const { hall, warehouse, businessType } = this.#state.draft;
         if (!this.canScan) return null;
-        if (direction === 'IN' && businessType === 'SALE') return null;
         if (direction === 'OUT' && businessType === 'RETURN') return null;
         return {
           key: `${this.#revision}:${direction}`,
@@ -1146,12 +1174,16 @@ export class V2SalesMatrixSession {
             return { ok: false, message: '累加后数量为 0，请直接在明细行调整。' };
           }
           const nextSkus = existing.skus.some(s => s.id === result.sku.id) ? existing.skus : [...existing.skus, result.sku];
+          const rawDisc = draft.orderDiscount.trim();
+          const parsedDisc = rawDisc === '' ? 0n : parseYuanToMinor(rawDisc);
+          const clearDiscount = direction === 'IN' && !draft.historicalSaleOrigin && (parsedDisc === null || parsedDisc !== 0n);
           const ok = this.#edit({
             ...draft,
+            ...(clearDiscount ? { orderDiscount: '0.00' } : {}),
             rows: draft.rows.map(r => (r.id === existing.id
               ? { ...r, skus: nextSkus, phase: 'ready', sizeQuantities: { ...r.sizeQuantities, [result.sku.sizeId]: nextQ.toString() } }
               : r)),
-          });
+          }, clearDiscount ? mixedSalesDiscountNotice : null);
           return { ok, message: ok ? `已录入 ${result.sku.skuCode}，数量 ${nextQ.toString()}。` : '当前草稿已关闭，未录入。' };
         }
 
@@ -1192,7 +1224,14 @@ export class V2SalesMatrixSession {
           sizeQuantities: { [result.sku.sizeId]: delta.toString() },
           sourceLineBySize: {},
         };
-        const ok = this.#edit({ ...draft, rows: [...draft.rows, newRow] });
+        const rawDisc = draft.orderDiscount.trim();
+        const parsedDisc = rawDisc === '' ? 0n : parseYuanToMinor(rawDisc);
+        const clearDiscount = direction === 'IN' && !draft.historicalSaleOrigin && (parsedDisc === null || parsedDisc !== 0n);
+        const ok = this.#edit({
+          ...draft,
+          ...(clearDiscount ? { orderDiscount: '0.00' } : {}),
+          rows: [...draft.rows, newRow],
+        }, clearDiscount ? mixedSalesDiscountNotice : null);
         return {
           ok,
           message: ok
@@ -1262,6 +1301,29 @@ export class V2SalesMatrixSession {
         : {},
     );
 
+    // Hydrate wholesalePrices / lastDealPrice / customerPrice for non-retail drafts so the price quick-pick menu works identically on reopen
+    const hydratedCatalogByProductId = new Map<string, CurrentFormProduct>();
+    if (!this.#isOperationalSalesperson() && isNonRetailCustomer(customer)) {
+      const uniqueTargets = [...new Map(batch.skus.map(s => [s.productId as string, s.productCode] as const)).entries()];
+      const typedCustomerId = entityId('customer', h.customerId);
+      await Promise.all(uniqueTargets.map(async ([pid, code]) => {
+        try {
+          const res = await this.#reader.readProducts({
+            context: { kind: 'SALES', hallId },
+            search: code,
+            page: 1,
+            pageSize: 20,
+            customerId: typedCustomerId,
+          }, signal);
+          const hit = res.items.find(item => item.id === pid);
+          if (hit) hydratedCatalogByProductId.set(pid, hit);
+        } catch {
+          // Non-fatal: keep saved snapshot prices intact
+        }
+      }));
+      if (signal.aborted || this.#state.disposed || !this.#scope.active) return false;
+    }
+
     // Group saved lines into matrix rows without losing distinct prices, gift flags, or directions
     const rowMap = new Map<string, {
       id: string;
@@ -1284,6 +1346,7 @@ export class V2SalesMatrixSession {
       if (!sku) return false;
       const sizeGroupId = sgByProductId.get(sku.productId) ?? sku.sizeGroupId;
       const minPrice = detail.lineMinimumPrices?.[line.id];
+      const hydratedProd = hydratedCatalogByProductId.get(sku.productId);
       const product: CurrentFormProduct = {
         id: sku.productId,
         code: sku.productCode,
@@ -1292,6 +1355,9 @@ export class V2SalesMatrixSession {
         retailPrice: line.referencePrice === null ? null : salesInputMoney(line.referencePrice),
         minimumPriceAvailability: 'UNAVAILABLE',
         ...(minPrice !== undefined ? { minimumPrice: minPrice } : {}),
+        ...(hydratedProd?.wholesalePrices !== undefined ? { wholesalePrices: hydratedProd.wholesalePrices } : {}),
+        ...(hydratedProd?.lastDealPrice !== undefined ? { lastDealPrice: hydratedProd.lastDealPrice } : {}),
+        ...(hydratedProd?.lastDealDate !== undefined ? { lastDealDate: hydratedProd.lastDealDate } : {}),
       };
       const direction: 'POS' | 'NEG' = line.quantity.startsWith('-') ? 'NEG' : 'POS';
       const dealPrice = salesInputMoney(line.dealPrice);
@@ -1515,12 +1581,13 @@ export class V2SalesMatrixSession {
       errors.push('单据明细超过 200 条上限，请分单保存。');
     }
 
-    const discountMinor = parseYuanToMinor(draft.orderDiscount);
+    const normalizedDiscount = draft.orderDiscount.trim() === '' ? '0.00' : draft.orderDiscount;
+    const discountMinor = parseYuanToMinor(normalizedDiscount);
     const hasNegLine = compiledLines.some(l => l.quantity.startsWith('-'));
     if (discountMinor === null) {
-      errors.push('整单优惠/抹零金额格式无效（最多两位小数）。');
+      errors.push('抹零金额格式无效（最多两位小数）。');
     } else if (!draft.historicalSaleOrigin && draft.businessType !== 'SALE' && discountMinor !== 0n) {
-      errors.push('退货单不支持整单优惠/抹零，请保持为 0。');
+      errors.push('退货单不支持抹零，请保持为 0。');
     } else if (!draft.historicalSaleOrigin && hasNegLine && discountMinor !== 0n) {
       errors.push(mixedSalesDiscountNotice);
     }
