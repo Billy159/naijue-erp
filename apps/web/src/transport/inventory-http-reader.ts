@@ -4,7 +4,8 @@ import { candidatesResponse, inventoryResponse, inventoryViewResponse, inventory
 
 function filterBody(filter: InventoryFilter) {
   return { products: filter.products.map(selection), categories: filter.categories.map(selection), warehouses: filter.warehouses.map(selection),
-    suppliers: filter.suppliers.map(selection), fits: filter.fits.map(selection), seasons: filter.seasons.map(selection) };
+    suppliers: filter.suppliers.map(selection), fits: filter.fits.map(selection), seasons: filter.seasons.map(selection),
+    ...(filter.colors?.length ? { colors: filter.colors.map(selection) } : {}) };
 }
 function selection(value: Selection): Selection { return { id: value.id, label: value.label }; }
 export function createInventoryHttpReader(options: HttpQueryOptions): InventoryReader {
@@ -25,8 +26,8 @@ export function createInventoryHttpReader(options: HttpQueryOptions): InventoryR
       return http.post('/inventory/query', { filter: filterBody(read.parameters.filter) }, read.signal, inventoryTotalResponse, 'total');
     },
     readCandidates(read) {
-      const { kind, search, page, pageSize, selectedIds, categoryIds, includeDisabled } = read.parameters;
-      return http.post('/inventory/candidates/query', { kind, search, page, pageSize, selectedIds: [...selectedIds], categoryIds: [...categoryIds], ...(includeDisabled === true ? { includeDisabled: true } : {}) },
+      const { kind, search, page, pageSize, selectedIds, categoryIds, productIds, includeDisabled } = read.parameters;
+      return http.post('/inventory/candidates/query', { kind, search, page, pageSize, selectedIds: [...selectedIds], categoryIds: [...categoryIds], ...(productIds?.length ? { productIds: [...productIds] } : {}), ...(includeDisabled === true ? { includeDisabled: true } : {}) },
         read.signal, value => candidatesResponse(value, read.parameters));
     },
   } satisfies InventoryReader);

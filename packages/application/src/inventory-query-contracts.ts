@@ -2,7 +2,7 @@ import type { ActorContext } from "./ports.ts";
 import type { EntityId } from "../../domain/src/values.ts";
 
 export type InventoryPageSize = 100 | 200 | 500;
-export type InventoryCandidateKind = "product" | "category" | "warehouse" | "supplier" | "fit" | "season";
+export type InventoryCandidateKind = "product" | "category" | "warehouse" | "supplier" | "fit" | "season" | "color";
 export interface InventorySelection { readonly id: string; readonly label: string }
 export type InventoryStockCell =
   | { readonly state: "known"; readonly skuId: string | null; readonly quantity: string }
@@ -101,6 +101,7 @@ export interface InventoryQuery {
     readonly supplierIds: readonly EntityId<"supplier">[];
     readonly fitIds: readonly EntityId<"fit">[];
     readonly seasonIds: readonly EntityId<"season">[];
+    readonly colorIds?: readonly EntityId<"color">[];
   };
   readonly page: number; readonly pageSize: InventoryPageSize;
 }
@@ -108,6 +109,7 @@ export interface InventoryCandidateQuery {
   readonly kind: InventoryCandidateKind; readonly search: string;
   readonly page: number; readonly pageSize: 20;
   readonly selectedIds: readonly string[]; readonly categoryIds: readonly EntityId<"category">[];
+  readonly productIds?: readonly EntityId<"product">[];
   readonly includeDisabled?: boolean;
 }
 export type InventoryReadIntent =

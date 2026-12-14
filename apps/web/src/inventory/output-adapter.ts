@@ -48,7 +48,10 @@ export function createInventoryOutputReader(options: HttpQueryOptions): Inventor
   const timeoutMs = options.timeoutMs ?? 30_000;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) throw new TypeError('Invalid output read timeout.');
   async function* streamOutput(read:Parameters<InventoryOutputReader['readOutput']>[0]):AsyncGenerator<InventoryOutputChunk> {
-    const filter: InventoryFilter = Object.fromEntries((Object.keys(filterNames) as (keyof InventoryFilter)[]).map(key => [key, read.parameters[key].map(item => ({ id: item.id, label: item.label }))])) as unknown as InventoryFilter;
+    const filter: InventoryFilter = {
+      ...(Object.fromEntries((Object.keys(filterNames) as (keyof typeof filterNames)[]).map(key => [key, read.parameters[key].map(item => ({ id: item.id, label: item.label }))])) as unknown as InventoryFilter),
+      ...(read.parameters.colors?.length ? { colors: read.parameters.colors.map(item => ({ id: item.id, label: item.label })) } : {}),
+    };
     let body: string;
     try { parseInventoryOutputQuery({ filter }); body = JSON.stringify({ filter }); }
     catch { throw new HttpQueryError('invalid-request', 'INVALID_INVENTORY_INPUT'); }
@@ -167,10 +170,12 @@ function sizeSectionKey(product: InventoryProduct): string {
   return key;
 }
 export function inventoryOutputScope(filter: InventoryFilter, data: Pick<InventoryOutputData,'warehouseLabels'>, showSupplier = true): string {
-  return (Object.keys(filterNames) as (keyof InventoryFilter)[]).filter(key => showSupplier || key !== 'suppliers').map(key => {
+  const base = (Object.keys(filterNames) as (keyof typeof filterNames)[]).filter(key => showSupplier || key !== 'suppliers').map(key => {
     const labels = key === 'warehouses' ? data.warehouseLabels : filter[key].map(item => item.label);
     return `${filterNames[key]}：${labels.length ? labels.join('、') : key === 'warehouses' ? '无可用仓库' : '全部'}`;
-  }).join(' · ');
+  });
+  if (filter.colors?.length) base.push(`颜色：${filter.colors.map(item => item.label).join('、')}`);
+  return base.join(' · ');
 }
 function sections(data: InventoryOutputData): readonly (readonly InventoryProduct[])[] {
   const groups = new Map<string, InventoryProduct[]>();

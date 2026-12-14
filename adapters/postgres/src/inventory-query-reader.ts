@@ -66,11 +66,12 @@ function bounded(rows: { readonly length: number }, maximum: number): void {
 function total(value: bigint, unknownCells = 0): InventoryStockTotal { return { knownQuantity: value.toString(), completeness: unknownCells === 0 ? "complete" : "incomplete", unknownCells }; }
 function checkedParameters(value: InventoryQuery): InventoryQuery {
   const input = record(value, ["filter", "page", "pageSize"]);
-  const filter = record(input.filter, ["productIds", "categoryIds", "warehouseIds", "supplierIds", "fitIds", "seasonIds"]);
+  const filter = record(input.filter, ["productIds", "categoryIds", "warehouseIds", "supplierIds", "fitIds", "seasonIds"], ["colorIds"]);
   const selections = (value: unknown) => Array.isArray(value) ? value.map(id => ({ id, label: "native-id" })) : value;
   return parseInventoryQuery({ page: input.page, pageSize: input.pageSize, filter: {
     products: selections(filter.productIds), categories: selections(filter.categoryIds),
-    warehouses: selections(filter.warehouseIds), suppliers: selections(filter.supplierIds), fits: selections(filter.fitIds), seasons: selections(filter.seasonIds)
+    warehouses: selections(filter.warehouseIds), suppliers: selections(filter.supplierIds), fits: selections(filter.fitIds), seasons: selections(filter.seasonIds),
+    ...(Object.hasOwn(filter, "colorIds") ? { colors: selections(filter.colorIds) } : {})
   } });
 }
 function inventoryScope(scope: InventoryReadScope, parameters: InventoryQuery): InventoryReadScope {
@@ -128,7 +129,7 @@ async function verifyWarehouses(query: Query, scope: InventoryReadScope, batchId
 /** Fixed positions keep every warehouse/hall/filter/batch value parameterized across all set queries.
  * Catalogues have no hall ownership column: warehouse/hall intersection bounds the stock relation,
  * while the native product catalogue is shared. No stock-presence predicate hides zero-stock products. */
-const catalog = (seasonArray: boolean) => `WITH published_scope AS (
+const catalog = (seasonArray: boolean, colorParam?: number) => `WITH published_scope AS (
   SELECT id FROM naijue_erp.import_batch WHERE id = $8::uuid AND status = 'IMPORTED' AND inventory_mode = 'CUTOFF_STOCK_BASELINE'
 ), authorized_warehouses AS (
   SELECT w.id,w.hall_id FROM naijue_erp.warehouse w WHERE w.id = ANY($1::uuid[]) AND w.hall_id = ANY($2::uuid[]) AND EXISTS (SELECT 1 FROM published_scope)
@@ -138,20 +139,20 @@ const catalog = (seasonArray: boolean) => `WITH published_scope AS (
       SELECT 1 FROM naijue_erp.product_category category WHERE category.id = p.category_id AND category.parent_id = ANY($4::uuid[])))
     AND (cardinality($5::uuid[]) = 0 OR p.supplier_id = ANY($5::uuid[]))
     AND (cardinality($7::uuid[]) = 0 OR ${seasonArray ? "p.season_ids && $7::uuid[]" : "p.season_id = ANY($7::uuid[])"})
-    AND (cardinality($6::uuid[]) = 0 OR EXISTS (SELECT 1 FROM naijue_erp.sku sf WHERE sf.product_id = p.id AND sf.fit_id = ANY($6::uuid[])))
+    AND (cardinality($6::uuid[]) = 0 OR EXISTS (SELECT 1 FROM naijue_erp.sku sf WHERE sf.product_id = p.id AND sf.fit_id = ANY($6::uuid[])))${colorParam ? `\n    AND (cardinality($${colorParam}::uuid[]) = 0 OR EXISTS (SELECT 1 FROM naijue_erp.sku sc WHERE sc.product_id = p.id AND sc.color_id = ANY($${colorParam}::uuid[])))` : ""}
 ), filtered_skus AS (
   SELECT s.id, s.product_id, s.color_id, s.fit_id, s.size_id, p.size_group_id FROM naijue_erp.sku s JOIN matched_products p ON p.id = s.product_id
-    WHERE cardinality($6::uuid[]) = 0 OR s.fit_id = ANY($6::uuid[])
+    WHERE (cardinality($6::uuid[]) = 0 OR s.fit_id = ANY($6::uuid[]))${colorParam ? ` AND (cardinality($${colorParam}::uuid[]) = 0 OR s.color_id = ANY($${colorParam}::uuid[]))` : ""}
 )`;
 // Direct balance visibility: include every matched product that has at least one
 // non-zero balance (positive, negative, or cross-fit offsetting) in authorized warehouses.
-const visibleStockProducts = `, active_balances AS MATERIALIZED (
+const visibleStockProducts = (colorParam?: number) => `, active_balances AS MATERIALIZED (
   SELECT s.product_id, b.quantity
   FROM naijue_erp.inventory_balance b
   JOIN authorized_warehouses w ON w.id = b.warehouse_id
   JOIN naijue_erp.sku s ON s.id = b.sku_id
   JOIN matched_products p ON p.id = s.product_id
-  WHERE b.quantity <> 0 AND (cardinality($6::uuid[]) = 0 OR s.fit_id = ANY($6::uuid[]))
+  WHERE b.quantity <> 0 AND (cardinality($6::uuid[]) = 0 OR s.fit_id = ANY($6::uuid[]))${colorParam ? ` AND (cardinality($${colorParam}::uuid[]) = 0 OR s.color_id = ANY($${colorParam}::uuid[]))` : ""}
 ), visible_products AS MATERIALIZED (
   SELECT DISTINCT product_id AS id FROM active_balances
 )`;
@@ -159,7 +160,7 @@ function parameters(scope: InventoryReadScope, filter: InventoryQuery["filter"],
   return [scope.warehouses.map(row => row.id), scope.hallIds, filter.productIds, filter.categoryIds, filter.supplierIds, filter.fitIds, filter.seasonIds, batchId];
 }
 async function verifyCandidateMembership(query: Query, values: unknown[], kind: InventoryCandidateQuery["kind"], ids: readonly string[], seasonArray: boolean, runtime27 = false): Promise<void> {
-  if (ids.length === 0 || kind === "warehouse" || kind === "category" || kind === "fit" || kind === "season") return;
+  if (ids.length === 0 || kind === "warehouse" || kind === "category" || kind === "fit" || kind === "season" || kind === "color") return;
   const target = { product: "p.id = ANY($9::uuid[])",
     supplier: "native.supplier_id = ANY($9::uuid[])" }[kind];
   const candidateScope = `${catalog(seasonArray)}, candidate_products AS (
@@ -327,9 +328,9 @@ async function productMatrices(query: Query, products: Row[], input: InventoryQu
     skus = (await query(`/* inventory:skus */ SELECT s.id, s.product_id, s.color_id, s.fit_id, s.size_id, c.name AS color_name, f.name AS fit_name
       FROM naijue_erp.sku s JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id
       JOIN naijue_erp.product p ON p.id = s.product_id LEFT JOIN naijue_erp.size_group_member m ON m.size_group_id = p.size_group_id AND m.size_id = s.size_id
-      WHERE s.product_id = ANY($1::uuid[]) AND (cardinality($2::uuid[]) = 0 OR s.fit_id = ANY($2::uuid[]))
+      WHERE s.product_id = ANY($1::uuid[]) AND (cardinality($2::uuid[]) = 0 OR s.fit_id = ANY($2::uuid[]))${input.filter.colorIds?.length ? " AND s.color_id = ANY($4::uuid[])" : ""}
       ORDER BY p.id, c.code COLLATE "C", c.id, f.code COLLATE "C", f.id, m.display_order, s.size_id, s.id LIMIT $3`,
-    [pageIds, input.filter.fitIds, INVENTORY_READ_MAX_PAGE_SKUS + 1])).rows;
+    input.filter.colorIds?.length ? [pageIds, input.filter.fitIds, INVENTORY_READ_MAX_PAGE_SKUS + 1, input.filter.colorIds] : [pageIds, input.filter.fitIds, INVENTORY_READ_MAX_PAGE_SKUS + 1])).rows;
     bounded(skus, INVENTORY_READ_MAX_PAGE_SKUS); skuIds = skus.map(row => id("sku", row.id));
     if (includeOutputMeta && skuIds.length) {
       for (const row of (await query(`/* inventory:main-barcodes */ SELECT DISTINCT ON (b.sku_id) b.sku_id, b.barcode FROM naijue_erp.sku_barcode b WHERE b.sku_id = ANY($1::uuid[]) AND b.enabled = true AND b.barcode_kind IN ('MAIN', 'CONFIRMED_OLD') ORDER BY b.sku_id, CASE WHEN b.barcode_kind = 'MAIN' THEN 0 ELSE 1 END, b.barcode COLLATE "C", b.id`, [skuIds])).rows) {
@@ -408,13 +409,17 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     yield* this.streamSnapshot<InventoryOutputFrame>(read.signal, async function* (query) {
       const batchId = await publishedBatch(query, runtime27), activeScope = await verifyWarehouses(query, scope, batchId, runtime27);
       const values = parameters(activeScope, input.filter, batchId);
+      const colorIds = input.filter.colorIds ?? [];
+      const hasColor = colorIds.length > 0;
+      const colorParam = hasColor ? 9 : undefined;
+      const queryValues = hasColor ? [...values, colorIds] : values;
       const readReference = `inventory:${randomUUID()}`;
       const warehouseLabels = activeScope.warehouses.map(w => w.label);
       if (runtime27) {
-        const productRows = (await query(`/* inventory:output-products-all */ ${catalog(seasonArray)}${visibleStockProducts}, product_totals AS (SELECT product_id, sum(quantity)::text AS product_qty FROM active_balances GROUP BY product_id)
+        const productRows = (await query(`/* inventory:output-products-all */ ${catalog(seasonArray, colorParam)}${visibleStockProducts(colorParam)}, product_totals AS (SELECT product_id, sum(quantity)::text AS product_qty FROM active_balances GROUP BY product_id)
           SELECT p.id, p.product_code, p.name, p.size_group_id, g.name AS size_group_name, c.name AS category_name, su.name AS supplier_name, se.name AS season_name, p.system_item_code, p.retail_price::text AS retail_price, pt.product_qty
           FROM product_totals pt JOIN naijue_erp.product p ON p.id = pt.product_id JOIN naijue_erp.product_category c ON c.id = p.category_id JOIN naijue_erp.size_group g ON g.id = p.size_group_id LEFT JOIN naijue_erp.supplier su ON su.id = p.supplier_id ${productSeasonLabelJoin(seasonArray)}
-          ORDER BY ${sizeGroupLabelRankSql("g.name")}, p.product_code COLLATE "C", p.id`, values)).rows;
+          ORDER BY ${sizeGroupLabelRankSql("g.name")}, p.product_code COLLATE "C", p.id`, queryValues)).rows;
         const exactTotal = productRows.length, productIds: string[] = new Array(exactTotal), sizeGroupIdSet = new Set<string>(); let knownQuantity = 0n;
         for (let i = 0; i < exactTotal; i++) { const r = productRows[i]!; productIds[i] = id("product", r.id); sizeGroupIdSet.add(id("sizeGroup", r.size_group_id)); knownQuantity += aggregate(r.product_qty); }
         const allMatchesTotal = total(knownQuantity, 0);
@@ -434,7 +439,7 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
           const skuRows = (await query(`/* inventory:output-skus */ SELECT s.id, s.product_id, s.color_id, s.fit_id, s.size_id, c.name AS color_name, f.name AS fit_name, COALESCE(sb.barcode, (SELECT sb2.barcode FROM naijue_erp.sku_barcode sb2 WHERE sb2.sku_id = s.id AND sb2.enabled = true AND sb2.barcode_kind = 'CONFIRMED_OLD' ORDER BY sb2.barcode COLLATE "C", sb2.id LIMIT 1)) AS main_barcode
             FROM naijue_erp.sku s JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id JOIN naijue_erp.product p ON p.id = s.product_id
             LEFT JOIN naijue_erp.size_group_member m ON m.size_group_id = p.size_group_id AND m.size_id = s.size_id LEFT JOIN naijue_erp.sku_barcode sb ON sb.sku_id = s.id AND sb.enabled = true AND sb.barcode_kind = 'MAIN'
-            WHERE s.product_id = ANY($1::uuid[]) AND (cardinality($2::uuid[]) = 0 OR s.fit_id = ANY($2::uuid[])) ORDER BY p.id, c.code COLLATE "C", c.id, f.code COLLATE "C", f.id, m.display_order, s.size_id, s.id LIMIT $3`, [batchIds, input.filter.fitIds, INVENTORY_READ_MAX_PAGE_SKUS + 1])).rows;
+            WHERE s.product_id = ANY($1::uuid[]) AND (cardinality($2::uuid[]) = 0 OR s.fit_id = ANY($2::uuid[]))${hasColor ? " AND s.color_id = ANY($4::uuid[])" : ""} ORDER BY p.id, c.code COLLATE "C", c.id, f.code COLLATE "C", f.id, m.display_order, s.size_id, s.id LIMIT $3`, hasColor ? [batchIds, input.filter.fitIds, INVENTORY_READ_MAX_PAGE_SKUS + 1, colorIds] : [batchIds, input.filter.fitIds, INVENTORY_READ_MAX_PAGE_SKUS + 1])).rows;
           bounded(skuRows, INVENTORY_READ_MAX_PAGE_SKUS);
           const mainBarcodes = new Map<string, string | undefined>(), skuIds: string[] = new Array(skuRows.length);
           for (let i = 0; i < skuRows.length; i++) { const row = skuRows[i]!, skuId = id("sku", row.id); skuIds[i] = skuId; if (row.main_barcode != null) { integrity(!mainBarcodes.has(skuId), "Duplicate enabled main barcode for one SKU"); mainBarcodes.set(skuId, inlineMeta(row.main_barcode, INVENTORY_BARCODE_MAX_CHARS, false)); } }
@@ -454,23 +459,23 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
         integrity(countProducts === exactTotal && sum === knownQuantity && unknown === 0, "Complete inventory output differs from full-filter summary");
         completion = { kind: "complete", readReference, exactTotalProducts: countProducts, emittedProducts: countProducts, allMatchesTotal }; return;
       }
-      const summary = one(await query(`/* inventory:output-summary */ ${catalog(seasonArray)}${visibleStockProducts}
+      const summary = one(await query(`/* inventory:output-summary */ ${catalog(seasonArray, colorParam)}${visibleStockProducts(colorParam)}
         SELECT (SELECT count(*)::text FROM visible_products) AS exact_total,
-          (SELECT coalesce(sum(quantity), 0)::text FROM active_balances) AS known_quantity`, values));
+          (SELECT coalesce(sum(quantity), 0)::text FROM active_balances) AS known_quantity`, queryValues));
       const exactTotal = count(summary.exact_total);
       const status = { exactTotal, allMatchesTotal: total(aggregate(summary.known_quantity), 0) };
       yield { kind: "summary", readReference, exactTotalProducts: status.exactTotal, warehouseLabels, allMatchesTotal: status.allMatchesTotal };
       let countProducts = 0, sum = 0n, unknown = 0, lastGroupRank: number | null = null, lastCode: string | null = null, lastId: string | null = null;
-      const pageSource = `${catalog(seasonArray)}${visibleStockProducts} ${productSelection(seasonArray, true)}
+      const pageSource = `${catalog(seasonArray, colorParam)}${visibleStockProducts(colorParam)} ${productSelection(seasonArray, true)}
         JOIN visible_products visible ON visible.id=p.id ORDER BY ${sizeGroupLabelRankSql("g.name")},p.product_code COLLATE "C",p.id`;
       const cursor = status.exactTotal > 100;
       // For multi-batch output, let PostgreSQL reuse the ordered catalogue plan in
       // this transaction. The non-holdable cursor is closed by COMMIT or ROLLBACK.
-      if (cursor) await query(`/* inventory:output-cursor */ DECLARE inventory_output_products NO SCROLL CURSOR FOR ${pageSource}`, values);
+      if (cursor) await query(`/* inventory:output-cursor */ DECLARE inventory_output_products NO SCROLL CURSOR FOR ${pageSource}`, queryValues);
       while (countProducts < status.exactTotal) {
         const products = (await (cursor
           ? query("/* inventory:output-products */ FETCH FORWARD 100 FROM inventory_output_products")
-          : query(`/* inventory:output-products */ ${pageSource} LIMIT $9`, [...values, 100]))).rows;
+          : query(`/* inventory:output-products */ ${pageSource} LIMIT $${hasColor ? 10 : 9}`, [...queryValues, 100]))).rows;
         const pageInput = { ...input, page: countProducts / 100 + 1 }, { matrices } = await productMatrices(query, products, input, activeScope, batchId, runtime27, undefined, false, false, true);
         const page = checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: pageInput.page, pageSize: 100, exactTotalProducts: status.exactTotal,
           products: matrices, warehouseLabels, allMatchesTotal: status.allMatchesTotal, readReference } }, pageInput, activeScope).data;
@@ -509,8 +514,12 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     return this.snapshot(read.signal, async query => {
       const batchId = await publishedBatch(query, !!this.runtime27), activeScope = await verifyWarehouses(query, scope, batchId, !!this.runtime27);
       const values = parameters(activeScope, input.filter, batchId);
-      const pageParameters = [...values, input.pageSize, String((input.page - 1) * input.pageSize)];
-      const page = one(await query(`/* inventory:products */ ${catalog(this.seasonArray)}${visibleStockProducts},
+      const colorIds = input.filter.colorIds ?? [];
+      const colorParam = colorIds.length ? 11 : undefined;
+      const pageParameters = colorIds.length
+        ? [...values, input.pageSize, String((input.page - 1) * input.pageSize), colorIds]
+        : [...values, input.pageSize, String((input.page - 1) * input.pageSize)];
+      const page = one(await query(`/* inventory:products */ ${catalog(this.seasonArray, colorParam)}${visibleStockProducts(colorParam)},
         page_products AS (
           ${productSelection(this.seasonArray)} JOIN visible_products visible ON visible.id=p.id
           ORDER BY ${sizeGroupLabelRankSql("g.name")}, p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint
@@ -535,14 +544,17 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
       const native = !!this.runtime27;
       const batchId = await publishedBatch(query, native), activeScope = await verifyWarehouses(query, scope, batchId, native);
       const values = parameters(activeScope, input.filter, batchId);
+      const colorIds = input.filter.colorIds ?? [];
+      const colorParam = colorIds.length ? 9 : undefined;
+      const totalValues = colorIds.length ? [...values, colorIds] : values;
       const readReference = `inventory-total:${randomUUID()}`;
-      const row = one(await query(`/* inventory:total */ ${catalog(this.seasonArray)}
+      const row = one(await query(`/* inventory:total */ ${catalog(this.seasonArray, colorParam)}
         SELECT coalesce(sum(b.quantity), 0)::text AS known_quantity
         FROM naijue_erp.inventory_balance b
         JOIN authorized_warehouses w ON w.id = b.warehouse_id
         JOIN naijue_erp.sku s ON s.id = b.sku_id
         JOIN matched_products p ON p.id = s.product_id
-        WHERE b.quantity <> 0 AND (cardinality($6::uuid[]) = 0 OR s.fit_id = ANY($6::uuid[]))`, values));
+        WHERE b.quantity <> 0 AND (cardinality($6::uuid[]) = 0 OR s.fit_id = ANY($6::uuid[]))${colorParam ? ` AND s.color_id = ANY($${colorParam}::uuid[])` : ""}`, totalValues));
       const allMatchesTotal = total(aggregate(row.known_quantity), 0);
       return checkedInventoryTotalSnapshot({ readReference, readiness: "ready", data: { allMatchesTotal } });
     });
@@ -552,7 +564,7 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     if (input.kind === "warehouse") requireDomain(input.selectedIds.every(id => scope.warehouses.some(warehouse => warehouse.id === id)), "FORBIDDEN", "Selected warehouse is outside authorized inventory scope");
     return this.snapshot(read.signal, async query => {
       const batchId = await publishedBatch(query, !!this.runtime27), activeScope = await verifyWarehouses(query, scope, batchId, !!this.runtime27);
-      const filter: InventoryQuery["filter"] = { productIds: [], categoryIds: input.kind === "category" || input.kind === "warehouse" ? [] : input.categoryIds,
+      const filter: InventoryQuery["filter"] = { productIds: input.kind === "color" ? (input.productIds ?? []) : [], categoryIds: input.kind === "category" || input.kind === "warehouse" ? [] : input.categoryIds,
         warehouseIds: [], supplierIds: [], fitIds: [], seasonIds: [] };
       const values = parameters(activeScope, filter, batchId);
       const source = candidateSource(input.kind, this.seasonArray, this.retainedDelete, input.includeDisabled === true); values.push(input.search);
@@ -605,6 +617,8 @@ function candidateSource(kind: InventoryCandidateQuery["kind"], seasonArray: boo
       where: "r.enabled = true AND EXISTS (SELECT 1 FROM matched_products p JOIN naijue_erp.product native ON native.id = p.id WHERE native.supplier_id = r.id) AND (strpos(r.code, $9::text) > 0 OR strpos(r.name, $9::text) > 0)", order: 'r.code COLLATE "C", r.id' };
     case "season": return { columns: "r.id, r.name AS label, NULL::boolean AS disabled, NULL::text AS parent_label", from: "FROM naijue_erp.season r",
       where: "EXISTS (SELECT 1 FROM authorized_warehouses) AND (strpos(r.code, $9::text) > 0 OR strpos(r.name, $9::text) > 0)", order: 'r.display_order, r.code COLLATE "C", r.id' };
+    case "color": return { columns: "r.id, r.name AS label, NOT r.enabled AS disabled, NULL::text AS parent_label", from: "FROM naijue_erp.color r",
+      where: `r.enabled = true AND ${retainedDelete ? "r.deleted_at IS NULL AND " : ""}EXISTS (SELECT 1 FROM authorized_warehouses) AND ((cardinality($3::uuid[]) = 0 AND cardinality($4::uuid[]) = 0) OR EXISTS (SELECT 1 FROM naijue_erp.sku s JOIN matched_products p ON p.id = s.product_id WHERE s.color_id = r.id)) AND (strpos(r.code, $9::text) > 0 OR strpos(r.name, $9::text) > 0)`, order: 'r.code COLLATE "C", r.id' };
     default: throw new DomainError("INVALID_INVENTORY_INPUT", "Unsupported inventory candidate kind");
   }
 }

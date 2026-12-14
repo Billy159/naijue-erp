@@ -7,9 +7,12 @@ import {
   type InventoryFilter,
   type InventoryPageSize,
   type InventoryParameters,
+  type InventoryProduct,
   type Selection,
 } from '../../../inventory/contracts.ts';
+import { inventorySourceRowVisible } from '../../../inventory/display-projection.ts';
 import type { InventoryLedgerEntry } from '../../../inventory/ledger-contracts.ts';
+import { inventoryColorFitKey } from '../../../inventory/windowing/model.ts';
 import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
 import type { UiFilterChoice } from '../../ui/filters.tsx';
 
@@ -71,6 +74,10 @@ export function readLastInventoryQuerySnapshot(accountId: string): InventoryPara
       const list = filterRecord[key];
       if (!isSelectionList(list)) return null;
       normalized[key] = list.map(item => ({ id: item.id, label: item.label }));
+    }
+    if (filterRecord.colors !== undefined) {
+      if (!isSelectionList(filterRecord.colors)) return null;
+      normalized.colors = filterRecord.colors.map(item => ({ id: item.id, label: item.label }));
     }
     return { filter: normalized as unknown as InventoryFilter, page: obj.page, pageSize: obj.pageSize };
   } catch { return null; }
@@ -163,4 +170,46 @@ export function canOpenLedgerSource(
     return Boolean(routes.transfers) && source.purchaseId !== null && hasAnyStaffRole(subject, 'ADMIN', 'WAREHOUSE');
   }
   return false;
+}
+
+export interface ColorOptionSummary {
+  readonly id: string;
+  readonly label: string;
+  readonly knownQuantity?: string;
+}
+
+export function collectPageColorSummaries(products: readonly InventoryProduct[]): readonly ColorOptionSummary[] {
+  const byId = new Map<string, { label: string; sum: bigint }>();
+  for (const product of products) {
+    for (const group of product.colorFits) {
+      if (!group.rows.some(inventorySourceRowVisible)) continue;
+      const qty = BigInt(group.total.knownQuantity);
+      const existing = byId.get(group.color.id);
+      if (existing) existing.sum += qty;
+      else byId.set(group.color.id, { label: group.color.label, sum: qty });
+    }
+  }
+  return [...byId.entries()].map(([id, item]) => ({ id, label: item.label, knownQuantity: item.sum.toString() }));
+}
+
+export function collectAllColorFoldKeys(products: readonly InventoryProduct[], showFit: boolean): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const product of products) {
+    for (const group of product.colorFits) {
+      if (!group.rows.some(inventorySourceRowVisible)) continue;
+      keys.add(showFit ? inventoryColorFitKey(product.id, group.color.id, group.fit.id) : JSON.stringify([product.id, group.color.id, null]));
+    }
+  }
+  return keys;
+}
+
+export function filterColorsSignature(filter: InventoryFilter): string {
+  return JSON.stringify({
+    products: filter.products.map(x => x.id),
+    categories: filter.categories.map(x => x.id),
+    warehouses: filter.warehouses.map(x => x.id),
+    suppliers: filter.suppliers.map(x => x.id),
+    fits: filter.fits.map(x => x.id),
+    seasons: filter.seasons.map(x => x.id),
+  });
 }
