@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
-import { Switch } from '@arco-design/web-react';
 import { createPartyHttpClient } from '../../../parties/http-client.ts';
 import type { StoreSettingsEntry, StoreSettingsKind } from '../../../settings/stores/contracts.ts';
 import { StoreSettingsReadController } from '../../../settings/stores/controller.ts';
@@ -8,12 +7,13 @@ import { createStoreMaintenanceWorkspace, createStoreSettingsViewState, StoreMai
 import { createOrganizationSettingsDirectory, createOrganizationStoreSettingsReader, createStoreSettingsCommandClient } from '../../../settings/stores/maintenance-http-client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiListPage, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { SettingsAuditDrawerV2, SettingsCustomerSelect, SettingsDetailLoadingDrawer, SettingsEditorDrawer, SettingsField, SettingsTabs, toDirectoryChoices, useSettingsDirectory, useUncertainAutoRecover } from './SettingsShell.tsx';
+import { SettingsAuditDrawerV2, SettingsCustomerSelect, SettingsEditorDrawer, SettingsField, SettingsHeaderTitle, toDirectoryChoices, useDetailLoader, useSettingsDirectory, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { StoresRouteState } from './routes-core.ts';
 import { canWriteSettings, createSettingsAuditCapability, isAccessHttpError, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, toSettingsPageSize } from './settings-shared.ts';
 
 const LABELS: Readonly<Record<StoreSettingsKind, string>> = { stores: '营业厅', warehouses: '仓库' };
 const STATUS_OPTS = [{ value: 'normal', label: '正常' }, { value: 'disabled', label: '已停用' }, { value: 'all', label: '全部状态' }] as const;
+const ENABLED_OPTS = [{ value: 'true', label: '正常' }, { value: 'false', label: '已停用' }] as const;
 
 export function StoresPageV2({ session, principal, configuration, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<StoresRouteState>) {
   const cfg = configuration.routes.storeSettings, allowedTabs = useMemo<readonly StoreSettingsKind[]>(() => (cfg ? cfg.allowedTabs : ['stores', 'warehouses']), [cfg]), allowHalls = cfg ? cfg.allowHallDirectoryRead : true;
@@ -65,19 +65,22 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
     { key: 'defaultCustomer', header: '默认零售客户', render: r => r.kind === 'stores' ? (r.defaultCustomer?.name ?? (r.defaultCustomer ? '名称未提供' : <span className="nj-settings-muted">—</span>)) : '' },
     { key: 'defaultWarehouse', header: '默认出库仓', render: r => r.kind === 'stores' ? (r.defaultWarehouse?.name ?? (r.defaultWarehouse ? '名称未提供' : <span className="nj-settings-muted">—</span>)) : '' },
     { key: 'status', header: '状态', render: r => <UiStatusTag tone={r.enabled ? 'success' : 'neutral'} label={r.enabled ? '正常' : '已停用'} /> },
-    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink disabled={loading} onClick={() => setDetail(controller.openDetail(r.id))}>编辑</UiCellLink> },
+    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink disabled={loading} onClick={() => setDetail(controller.openDetail(r.id))}>{canWrite ? '编辑' : '查看'}</UiCellLink> },
   ] : [
     { key: 'name', header: '仓库名称', render: r => <span className="nj-settings-strong">{r.name}</span> },
     { key: 'hall', header: '所属营业厅', render: r => r.kind === 'warehouses' ? r.hall.name ?? '名称未提供' : '' },
     { key: 'status', header: '状态', render: r => <UiStatusTag tone={r.enabled ? 'success' : 'neutral'} label={r.enabled ? '正常' : '已停用'} /> },
-    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink disabled={loading} onClick={() => setDetail(controller.openDetail(r.id))}>编辑</UiCellLink> },
+    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink disabled={loading} onClick={() => setDetail(controller.openDetail(r.id))}>{canWrite ? '编辑' : '查看'}</UiCellLink> },
   ];
   return (
     <UiListPage>
-      <UiPageHeader title="营业厅与仓库" actions={<><UiButton disabled={!audit} onClick={() => setAuditOpen(true)}>操作记录</UiButton><UiButton type="primary" disabled={!canWrite} onClick={() => openEditor(null)}>+ 新增{LABELS[kind]}</UiButton></>} />
-      <SettingsTabs ariaLabel="营业厅与仓库切换" items={p.allowedTabs.map(k => ({ key: k, label: LABELS[k], count: k === kind && data ? data.total : undefined, active: k === kind, onSelect: () => p.onSelectTab(k) }))} />
+      <UiPageHeader
+        title={<SettingsHeaderTitle title="营业厅与仓库" ariaLabel="营业厅与仓库切换" items={p.allowedTabs.map(k => ({ key: k, label: LABELS[k], count: k === kind && data ? data.total : undefined, active: k === kind, onSelect: () => p.onSelectTab(k) }))} />}
+        actions={<><UiButton disabled={!audit} onClick={() => setAuditOpen(true)}>操作记录</UiButton><UiButton type="primary" disabled={!canWrite} onClick={() => openEditor(null)}>+ 新增{LABELS[kind]}</UiButton></>}
+      />
       <UiFilterRegion aria-label={`${LABELS[kind]}筛选`}>
         <UiFilterBar
+          className="nj-settings-filter-compact"
           onQuery={handleQuery}
           onReset={handleReset}
           fields={[
@@ -95,35 +98,52 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
       </UiFilterRegion>
       <UiDataTable<StoreSettingsEntry> scrollRef={tableRef} ariaLabel={`${LABELS[kind]}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading} empty={<UiEmpty message={state.phase === 'error' ? '资料尚未读取' : `暂无符合条件的${LABELS[kind]}`} actions={ui.applied.search || ui.applied.status !== 'normal' || ui.applied.hallId ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />} />
       <UiPagination total={data?.total ?? 0} current={applied.page} pageSize={applied.pageSize} pageSizes={SETTINGS_PAGE_SIZES} unit="条" onPageChange={page => { if (!loading) run({ ...applied, page }); }} onPageSizeChange={s => { if (!loading) run({ ...applied, page: 1, pageSize: toSettingsPageSize(s) }); }} />
-      {editor ? <StoreEditor key={editor.record?.id ?? 'new'} scope={scope} kind={kind} editor={editor} halls={p.halls} directory={directory} onSaved={() => { if (kind === 'stores') p.onHallsChanged(); run(); }} onClose={closeEditor} />
-        : detail ? <SettingsDetailLoadingDrawer title={`编辑${LABELS[kind]}`} loadingLabel={`正在读取${LABELS[kind]}资料…`} notFoundLabel={`找不到这条${LABELS[kind]}资料。`} detail={detail} extract={d => d.item} onLoaded={openEditor} onClose={closeEditor} /> : null}
+      {editor || detail ? <StoreDrawerHost scope={scope} kind={kind} editor={editor} detail={detail} halls={p.halls} directory={directory} canWrite={canWrite} onLoaded={openEditor} onSaved={() => { if (kind === 'stores') p.onHallsChanged(); run(); }} onClose={closeEditor} /> : null}
       {audit ? <SettingsAuditDrawerV2 visible={auditOpen} scope={scope} capability={audit} onAccessFailure={p.onAccessFailure} onClose={() => setAuditOpen(false)} /> : null}
     </UiListPage>
   );
 }
 
-function StoreEditor(p: { readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly kind: StoreSettingsKind; readonly editor: StoreMaintenanceController; readonly halls: readonly SettingsReference[]; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly onSaved: () => void; readonly onClose: () => void }) {
-  const { editor, kind } = p, state = useSyncExternalStore(editor.subscribe, editor.getSnapshot, editor.getSnapshot), done = useRef(false);
-  useEffect(() => { if (state.write.phase === 'committed' && !done.current) { done.current = true; p.onSaved(); p.onClose(); } }, [state.write.phase, p.onSaved, p.onClose]);
-  useUncertainAutoRecover(state.write.phase, state.write.command?.requestKey, () => { void editor.recover(); });
-  const hallWarehouses = useSettingsDirectory(p.scope, kind === 'stores' && editor.record ? p.directory : undefined, 'warehouses', editor.record?.id ?? null);
-  const hallChoices = useMemo(() => toDirectoryChoices(p.halls, state.draft?.hall ?? null, true), [p.halls, state.draft?.hall]);
-  const warehouseChoices = useMemo(() => toDirectoryChoices(hallWarehouses, state.draft?.warehouse ?? null, true), [hallWarehouses, state.draft?.warehouse]);
-  if (state.disposed || !state.draft) return null;
-  const d = state.draft, editing = editor.record !== null, locked = editor.locked, submitting = state.write.phase === 'submitting' || state.write.phase === 'recovering';
+function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly kind: StoreSettingsKind; readonly editor: StoreMaintenanceController | null; readonly detail: ReturnType<StoreSettingsReadController['openDetail']> | null; readonly halls: readonly SettingsReference[]; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly canWrite: boolean; readonly onLoaded: (rec: StoreSettingsEntry) => void; readonly onSaved: () => void; readonly onClose: () => void }) {
+  const { editor, detail, kind } = p;
+  const loader = useDetailLoader(detail, !editor && Boolean(detail), d => d.item, p.onLoaded);
+  const noSub = useCallback(() => () => {}, []);
+  const state = useSyncExternalStore(editor?.subscribe ?? noSub, editor?.getSnapshot ?? (() => null), editor?.getSnapshot ?? (() => null));
+  const doneRef = useRef<string | null>(null);
+  useEffect(() => {
+    const op = state?.write.phase === 'committed' ? state.write.result?.operationId ?? 'ok' : null;
+    if (op && doneRef.current !== op) { doneRef.current = op; p.onSaved(); p.onClose(); }
+    if (!editor) doneRef.current = null;
+  }, [state?.write, editor, p.onSaved, p.onClose]);
+  useUncertainAutoRecover(state?.write.phase ?? 'idle', state?.write.command?.requestKey, () => { void editor?.recover(); });
+  const hallWarehouses = useSettingsDirectory(p.scope, kind === 'stores' && editor?.record ? p.directory : undefined, 'warehouses', editor?.record?.id ?? null);
+  const hallChoices = useMemo(() => toDirectoryChoices(p.halls, state?.draft?.hall ?? null, true), [p.halls, state?.draft?.hall]);
+  const warehouseChoices = useMemo(() => toDirectoryChoices(hallWarehouses, state?.draft?.warehouse ?? null, true), [hallWarehouses, state?.draft?.warehouse]);
+
+  if (!editor) {
+    return (
+      <SettingsEditorDrawer visible title={`${p.canWrite ? '编辑' : '查看'}${LABELS[kind]}`} loading={loader.loading} loadingLabel={`正在读取${LABELS[kind]}资料…`} onCancel={p.onClose}>
+        {loader.state.phase === 'error' ? (
+          <UiAlertBar tone="danger" label="读取失败" actions={loader.state.request ? <UiButton type="text" onClick={() => void detail?.run(loader.state.request!.parameters)}>重试</UiButton> : undefined}>{readSettingsErrorMessage(loader.state.error)}</UiAlertBar>
+        ) : <UiAlertBar tone="warning" label="未找到">{`找不到这条${LABELS[kind]}资料。`}</UiAlertBar>}
+      </SettingsEditorDrawer>
+    );
+  }
+  if (!state || state.disposed || !state.draft) return null;
+  const d = state.draft, editing = editor.record !== null, canWrite = editor.writesEnabled, locked = editor.locked || !canWrite, submitting = state.write.phase === 'submitting' || state.write.phase === 'recovering';
   return (
     <SettingsEditorDrawer
       visible
-      title={`${editing ? '编辑' : '新增'}${LABELS[kind]}`}
+      title={`${editing ? (canWrite ? '编辑' : '查看') : '新增'}${LABELS[kind]}`}
       statusTag={editing ? <UiStatusTag tone={d.enabled ? 'success' : 'neutral'} label={d.enabled ? '正常' : '已停用'} /> : undefined}
       dirty={state.dirty}
       onCancel={() => { if (editor.requestClose()) p.onClose(); }}
-      onOk={() => void editor.submit()}
+      onOk={canWrite ? () => void editor.submit() : undefined}
       okLabel="保存"
       okLoading={submitting}
-      okDisabled={!editor.writesEnabled || locked || (editing && !state.dirty)}
+      okDisabled={!canWrite || locked || (editing && !state.dirty)}
       footerLeft={editing ? `版本 v${editor.record?.version ?? 1}` : undefined}
-      alerts={<>{!editor.writesEnabled ? <UiAlertBar tone="info" label="只读">当前账号暂时不能保存修改。</UiAlertBar> : null}{state.write.phase === 'rejected' ? <UiAlertBar tone="danger" label="保存未通过">{storeRejectionMessage(state.write.error?.code ?? '')}</UiAlertBar> : null}{state.write.phase === 'uncertain' || state.write.phase === 'recovering' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" loading={state.write.phase === 'recovering'} disabled={state.write.phase === 'recovering'} onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络刚才抖了一下，还不确定有没有存上，正在帮你核对回执。</UiAlertBar> : null}</>}
+      alerts={<>{!canWrite ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看，保存修改未开放。</UiAlertBar> : null}{state.write.phase === 'rejected' ? <UiAlertBar tone="danger" label="保存未通过">{storeRejectionMessage(state.write.error?.code ?? '')}</UiAlertBar> : null}{state.write.phase === 'uncertain' || state.write.phase === 'recovering' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" loading={state.write.phase === 'recovering'} disabled={state.write.phase === 'recovering'} onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络刚才抖了一下，还不确定有没有存上，正在帮你核对回执。</UiAlertBar> : null}</>}
       discardPrompt={{ visible: state.closePrompt, onKeepEditing: () => editor.keepEditing(), onDiscard: () => { if (editor.discard()) p.onClose(); } }}
     >
       <SettingsField title="名称" required error={state.errors.name}><UiFilterInput aria-label="名称" placeholder={`请输入${LABELS[kind]}名称`} value={d.name} autoComplete="off" disabled={locked} onChange={name => editor.update({ name })} /></SettingsField>
@@ -131,7 +151,7 @@ function StoreEditor(p: { readonly scope: ReturnType<V2RegisteredPageProps['sess
         <SettingsField title="默认零售客户" error={state.errors.customer}><SettingsCustomerSelect scope={p.scope} reader={p.directory} selected={d.customer} disabled={locked} onChange={customer => editor.update({ customer })} /></SettingsField>
         {editing ? <SettingsField title="默认出库仓" error={state.errors.warehouse}><UiSelect ariaLabel="默认出库仓" placeholder="请选择默认出库仓" allowClear value={d.warehouse?.id ?? ''} choices={warehouseChoices} disabled={locked} onChange={v => { const hit = v ? (hallWarehouses.find(w => w.id === v) ?? (d.warehouse?.id === v ? d.warehouse : null)) : null; editor.update({ warehouse: hit }); }} /></SettingsField> : null}
       </> : <SettingsField title="所属营业厅" required error={state.errors.hall}><UiSelect ariaLabel="所属营业厅" placeholder="请选择所属营业厅" value={d.hall?.id ?? ''} choices={hallChoices} disabled={locked} onChange={v => { const hit = v ? (p.halls.find(h => h.id === v) ?? (d.hall?.id === v ? d.hall : null)) : null; editor.update({ hall: hit }); }} /></SettingsField>}
-      {editing ? <SettingsField title="使用状态" help={!d.enabled ? `停用后新单据将不能再选择此${LABELS[kind]}，历史单据不受影响。` : undefined}><div className="nj-settings-switch-row"><Switch aria-label="使用状态" checked={d.enabled} disabled={locked} onChange={enabled => editor.update({ enabled })} /><span>{d.enabled ? '正常' : '已停用'}</span></div></SettingsField> : null}
+      {editing ? <SettingsField title="使用状态" help={!d.enabled ? `停用后新单据将不能再选择此${LABELS[kind]}，历史单据不受影响。` : undefined}><UiSelect ariaLabel="使用状态" value={d.enabled ? 'true' : 'false'} choices={ENABLED_OPTS} showSearch={false} disabled={locked} onChange={v => editor.update({ enabled: v !== 'false' })} /></SettingsField> : null}
     </SettingsEditorDrawer>
   );
 }

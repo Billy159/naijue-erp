@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Switch } from '@arco-design/web-react';
 import { CUSTOMER_PRICE_TIER_OPTIONS, customerPriceTierLabel, DEFAULT_CUSTOMER_PRICE_TIER, isCustomerPriceTier } from '../../../../../../packages/application/src/customer-pricing.ts';
 import { PartyClientError, partyLabels, type PartyKind, type PartyRecord } from '../../../parties/contracts.ts';
 import { createPartyWorkspace, rejectionMessage, type PartyMaintenanceController, type PartyWorkspace } from '../../../parties/controller.ts';
@@ -7,11 +6,12 @@ import { createPartyHttpClient } from '../../../parties/http-client.ts';
 import { validCreditLimitInput, validName } from '../../../parties/response-validation.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiListPage, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { SettingsAuditDrawerV2, SettingsEditorDrawer, SettingsField, SettingsTabs, useUncertainAutoRecover } from './SettingsShell.tsx';
+import { SettingsAuditDrawerV2, SettingsEditorDrawer, SettingsField, SettingsHeaderTitle, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { PartiesRouteState } from './routes-core.ts';
 import { canWriteSettings, createSettingsAuditCapability, formatCreditLimit, makeRequestKey, SETTINGS_PAGE_SIZES, toSettingsPageSize } from './settings-shared.ts';
 
 const STATUS_OPTS = [{ value: 'ENABLED', label: '正常' }, { value: 'DISABLED', label: '已停用' }, { value: 'ALL', label: '全部状态' }] as const;
+const ENABLED_OPTS = [{ value: 'true', label: '正常' }, { value: 'false', label: '已停用' }] as const;
 const TIER_OPTS = CUSTOMER_PRICE_TIER_OPTIONS.map(o => ({ value: o.value, label: o.label }));
 const pendingReadback = (ws: PartyWorkspace) => (['CUSTOMER', 'SUPPLIER'] as const).some(k => { const s = ws.get(k).getSnapshot(); return Boolean(s.editor) && s.write.phase === 'committed'; });
 
@@ -45,7 +45,7 @@ function PartyTab(p: { readonly controller: PartyMaintenanceController; readonly
   useEffect(() => { let alive = true; const committed = controller.getSnapshot().write.phase === 'committed'; queueMicrotask(() => { if (alive && !committed && controller.scope.active) void controller.queryList(controller.executedQuery); }); return () => { alive = false; controller.suspend(); }; }, [controller]);
   useEffect(() => { const res = state.write.phase === 'committed' ? state.write.result : null; if (res && lastOp.current !== res.operationId) { lastOp.current = res.operationId; void controller.queryList(controller.executedQuery); if (state.editor) controller.discardEditor(); } }, [state.write, state.editor, controller]);
   const cur = redacted || denied ? null : query.success, data = cur?.data, applied = cur?.parameters ?? query.request?.parameters ?? controller.executedQuery;
-  const loading = query.phase === 'loading', blocked = readOnly || controller.hasUnresolvedWrite, rows = data?.items ?? [];
+  const loading = query.phase === 'loading', writeBlocked = readOnly || controller.hasUnresolvedWrite, rows = data?.items ?? [];
   const handleQuery = () => { if (tableRef.current) tableRef.current.scrollTop = 0; void controller.queryList({ ...state.filterDraft, search: state.filterDraft.search.trim(), page: 1, pageSize: applied.pageSize }); };
   const handleReset = () => { controller.setFilterDraft({ search: '', enabled: 'ENABLED' }); if (tableRef.current) tableRef.current.scrollTop = 0; void controller.queryList({ search: '', enabled: 'ENABLED', page: 1, pageSize: applied.pageSize }); };
   const columns: readonly UiDataColumn<PartyRecord>[] = [
@@ -53,15 +53,18 @@ function PartyTab(p: { readonly controller: PartyMaintenanceController; readonly
     { key: 'code', header: '编码', className: 'nj-tabular nj-muted-cell', render: r => <span className="nj-settings-mono">{r.code}</span> },
     ...(kind === 'CUSTOMER' ? [{ key: 'priceTier', header: '客户价格等级', render: (r: PartyRecord) => customerPriceTierLabel(r.priceTier) }, { key: 'creditLimit', header: '销售信用额度', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: (r: PartyRecord) => r.creditLimit == null ? <span className="nj-settings-muted">不限</span> : formatCreditLimit(r.creditLimit) }] : []),
     { key: 'status', header: '状态', render: r => <UiStatusTag tone={r.enabled ? 'success' : 'neutral'} label={r.enabled ? '正常' : '已停用'} /> },
-    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink disabled={blocked || loading} onClick={() => void controller.openExisting(r.id, 'EDIT')}>编辑</UiCellLink> },
+    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink disabled={controller.hasUnresolvedWrite || loading} onClick={() => void controller.openExisting(r.id, 'EDIT')}>{readOnly ? '查看' : '编辑'}</UiCellLink> },
   ];
   const errMsg = query.error instanceof PartyClientError && query.error.kind === 'forbidden' ? '无权读取此资料。' : query.error instanceof PartyClientError && query.error.kind === 'unauthenticated' ? '登录已失效。' : '资料读取失败，请重试。';
   return (
     <UiListPage>
-      <UiPageHeader title="往来单位" actions={<><UiButton disabled={!audit} onClick={() => setAuditOpen(true)}>操作记录</UiButton><UiButton type="primary" disabled={blocked} onClick={() => controller.openCreate()}>+ 新增{label}</UiButton></>} />
-      <SettingsTabs ariaLabel="往来单位类型切换" items={(['CUSTOMER', 'SUPPLIER'] as const).map(k => ({ key: k, label: partyLabels[k], count: k === kind && data ? data.total : undefined, active: k === kind, onSelect: () => p.onSelectKind(k) }))} />
+      <UiPageHeader
+        title={<SettingsHeaderTitle title="往来单位" ariaLabel="往来单位类型切换" items={(['CUSTOMER', 'SUPPLIER'] as const).map(k => ({ key: k, label: partyLabels[k], count: k === kind && data ? data.total : undefined, active: k === kind, onSelect: () => p.onSelectKind(k) }))} />}
+        actions={<><UiButton disabled={!audit} onClick={() => setAuditOpen(true)}>操作记录</UiButton><UiButton type="primary" disabled={writeBlocked} onClick={() => controller.openCreate()}>+ 新增{label}</UiButton></>}
+      />
       <UiFilterRegion aria-label={`${label}筛选`}>
         <UiFilterBar
+          className="nj-settings-filter-compact"
           onQuery={handleQuery}
           onReset={handleReset}
           fields={[
@@ -78,38 +81,39 @@ function PartyTab(p: { readonly controller: PartyMaintenanceController; readonly
       </UiFilterRegion>
       <UiDataTable<PartyRecord> scrollRef={tableRef} ariaLabel={`${label}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading} empty={<UiEmpty message={query.phase === 'error' ? '资料尚未读取' : `暂无符合条件的${label}`} actions={applied.search || applied.enabled !== 'ENABLED' ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />} />
       <UiPagination total={data?.total ?? 0} current={applied.page} pageSize={applied.pageSize} pageSizes={SETTINGS_PAGE_SIZES} unit="条" onPageChange={page => { if (!loading) void controller.queryList({ ...applied, page }); }} onPageSizeChange={s => { if (!loading) void controller.queryList({ ...applied, page: 1, pageSize: toSettingsPageSize(s) }); }} />
-      {state.editor && state.write.phase !== 'committed' && (!readOnly || controller.hasUnresolvedWrite) ? <PartyEditor controller={controller} /> : null}
+      {state.editor && state.write.phase !== 'committed' ? <PartyEditor controller={controller} readOnly={readOnly} /> : null}
       {audit ? <SettingsAuditDrawerV2 visible={auditOpen} scope={controller.scope} capability={audit} onAccessFailure={p.onAccessFailure} onClose={() => setAuditOpen(false)} /> : null}
     </UiListPage>
   );
 }
 
-function PartyEditor({ controller }: { readonly controller: PartyMaintenanceController }) {
+function PartyEditor({ controller, readOnly }: { readonly controller: PartyMaintenanceController; readonly readOnly: boolean }) {
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot), ed = state.editor, w = state.write;
   useUncertainAutoRecover(w.phase, w.command?.requestKey, () => { void controller.checkReceipt(); });
   if (!ed || state.disposed || !controller.scope.active) return null;
   const label = partyLabels[controller.kind], isCust = controller.kind === 'CUSTOMER', editing = ed.action === 'CREATE' || ed.action === 'EDIT';
-  const pending = ['submitting', 'checking', 'replaying'].includes(w.phase), uncertain = w.phase === 'uncertain', locked = pending || uncertain || ed.phase !== 'ready';
+  const pending = ['submitting', 'checking', 'replaying'].includes(w.phase), uncertain = w.phase === 'uncertain', locked = readOnly || pending || uncertain || ed.phase !== 'ready';
   const recTier = ed.record?.priceTier ?? DEFAULT_CUSTOMER_PRICE_TIER, recCredit = ed.record?.creditLimit ?? '', credit = ed.draftCreditLimit.trim();
   const creditBad = isCust && editing && !validCreditLimitInput(credit), nameBad = editing && ed.draftName.length > 0 && !validName(ed.draftName);
   const unchanged = ed.action === 'EDIT' && ed.record?.name === ed.draftName && ed.record.enabled === ed.draftEnabled && (!isCust || (ed.draftPriceTier === recTier && credit === recCredit));
-  const dirty = ed.action === 'CREATE' ? Boolean(ed.draftName.trim() || (isCust && (ed.draftPriceTier !== DEFAULT_CUSTOMER_PRICE_TIER || credit !== ''))) : !unchanged;
+  const dirty = !readOnly && (ed.action === 'CREATE' ? Boolean(ed.draftName.trim() || (isCust && (ed.draftPriceTier !== DEFAULT_CUSTOMER_PRICE_TIER || credit !== ''))) : ed.action === 'EDIT' && ed.record !== null && !unchanged);
   return (
     <SettingsEditorDrawer
       visible
-      title={{ CREATE: `新增${label}`, EDIT: `编辑${label}`, DISABLE: `停用${label}`, RESTORE: `恢复${label}` }[ed.action]}
+      title={{ CREATE: `新增${label}`, EDIT: `${readOnly ? '查看' : '编辑'}${label}`, DISABLE: `停用${label}`, RESTORE: `恢复${label}` }[ed.action]}
       statusTag={ed.record ? <UiStatusTag tone={ed.draftEnabled ? 'success' : 'neutral'} label={ed.draftEnabled ? '正常' : '已停用'} /> : undefined}
       dirty={dirty}
       loading={ed.phase === 'loading'}
       loadingLabel={`正在读取当前${label}资料…`}
       onCancel={() => controller.requestClose()}
-      onOk={() => void controller.submit()}
+      onOk={readOnly ? undefined : () => void controller.submit()}
       okLabel={editing ? '保存' : ed.action === 'DISABLE' ? '确认停用' : '确定'}
       okDanger={ed.action === 'DISABLE'}
       okLoading={pending}
       okDisabled={locked || !validName(ed.draftName) || creditBad || Boolean(ed.current) || unchanged}
       footerLeft={ed.record ? `版本 v${ed.record.version}` : '保存后由系统自动生成编码'}
       alerts={<>
+        {readOnly ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看，保存修改未开放。</UiAlertBar> : null}
         {ed.phase === 'error' ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void controller.retryDetail()}>重试</UiButton>}>{ed.readError?.kind === 'not-found' ? '找不到这条资料。' : '没打开，填好的内容还在。'}</UiAlertBar> : null}
         {state.notice ? <UiAlertBar tone="danger" label="提示">{state.notice}</UiAlertBar> : null}
         {w.phase === 'rejected' ? <UiAlertBar tone="danger" label="保存未通过" actions={ed.id ? <UiButton type="text" onClick={() => void controller.readCurrent()}>看最新资料</UiButton> : undefined}>{rejectionMessage(w.error?.code ?? '')}</UiAlertBar> : null}
@@ -118,13 +122,13 @@ function PartyEditor({ controller }: { readonly controller: PartyMaintenanceCont
       </>}
       discardPrompt={{ visible: ed.closePrompt, onKeepEditing: () => controller.keepEditing(), onDiscard: () => controller.discardEditor() }}
     >
-      <SettingsField title="名称" required error={nameBad ? '请填写有效名称。' : undefined}>{editing ? <UiFilterInput aria-label="名称" placeholder={`请输入${label}名称`} value={ed.draftName} autoComplete="off" disabled={locked} onChange={n => controller.editName(n)} /> : <div className="nj-settings-readonly">{ed.record?.name ?? '尚未读取'}</div>}</SettingsField>
-      <SettingsField title="编码"><div className="nj-settings-readonly nj-settings-mono" role="textbox" aria-label="编码" aria-readonly="true">{ed.record?.code ?? '保存后生成'}</div></SettingsField>
+      <SettingsField title="名称" required error={nameBad ? '请填写有效名称。' : undefined}>{editing ? <UiFilterInput aria-label="名称" placeholder={`请输入${label}名称`} value={ed.draftName} autoComplete="off" disabled={locked} onChange={n => controller.editName(n)} /> : <div className="td-ro-val">{ed.record?.name ?? '尚未读取'}</div>}</SettingsField>
+      <SettingsField title="编码"><div className="td-ro-val nj-settings-mono" role="textbox" aria-label="编码" aria-readonly="true">{ed.record?.code ?? '保存后生成'}</div></SettingsField>
       {isCust ? <>
-        <SettingsField title="客户价格等级">{editing ? <UiSelect ariaLabel="客户价格等级" value={ed.draftPriceTier} choices={TIER_OPTS} showSearch={false} disabled={locked} onChange={v => { if (isCustomerPriceTier(v)) controller.editPriceTier(v); }} /> : <div className="nj-settings-readonly">{customerPriceTierLabel(ed.record?.priceTier)}</div>}</SettingsField>
-        <SettingsField title="销售信用额度" error={creditBad ? '请输入大于等于 0 且最多两位小数的金额，或留空表示不限。' : undefined} help="留空表示不限额度，超额时销货开单仅提醒不拦截。">{editing ? <UiFilterInput aria-label="销售信用额度" placeholder="留空表示不限额度" value={ed.draftCreditLimit} autoComplete="off" disabled={locked} onChange={v => controller.editCreditLimit(v)} /> : <div className="nj-settings-readonly">{ed.record?.creditLimit != null ? formatCreditLimit(ed.record.creditLimit) : '不限'}</div>}</SettingsField>
+        <SettingsField title="客户价格等级">{editing ? <UiSelect ariaLabel="客户价格等级" value={ed.draftPriceTier} choices={TIER_OPTS} showSearch={false} disabled={locked} onChange={v => { if (isCustomerPriceTier(v)) controller.editPriceTier(v); }} /> : <div className="td-ro-val">{customerPriceTierLabel(ed.record?.priceTier)}</div>}</SettingsField>
+        <SettingsField title="销售信用额度" error={creditBad ? '请输入大于等于 0 且最多两位小数的金额，或留空表示不限。' : undefined} help="留空表示不限额度，超额时销货开单仅提醒不拦截。">{editing ? <UiFilterInput aria-label="销售信用额度" placeholder="留空表示不限额度" value={ed.draftCreditLimit} autoComplete="off" disabled={locked} onChange={v => controller.editCreditLimit(v)} /> : <div className="td-ro-val">{ed.record?.creditLimit != null ? formatCreditLimit(ed.record.creditLimit) : '不限'}</div>}</SettingsField>
       </> : null}
-      {ed.action === 'EDIT' ? <SettingsField title="使用状态" help={!ed.draftEnabled ? `停用后新单据不能再选此${label}，历史单据不受影响。` : undefined}><div className="nj-settings-switch-row"><Switch aria-label="使用状态" checked={ed.draftEnabled} disabled={locked} onChange={e => controller.editEnabled(e)} /><span>{ed.draftEnabled ? '正常' : '已停用'}</span></div></SettingsField> : null}
+      {ed.action === 'EDIT' ? <SettingsField title="使用状态" help={!ed.draftEnabled ? `停用后新单据不能再选此${label}，历史单据不受影响。` : undefined}><UiSelect ariaLabel="使用状态" value={ed.draftEnabled ? 'true' : 'false'} choices={ENABLED_OPTS} showSearch={false} disabled={locked} onChange={v => controller.editEnabled(v !== 'false')} /></SettingsField> : null}
       {!editing && ed.phase === 'ready' ? <UiAlertBar tone="warning" label="操作说明">{ed.action === 'DISABLE' ? `停用后不能再选这个${label}，以前的单据还在。` : `恢复后，又能选这个${label}。`}</UiAlertBar> : null}
     </SettingsEditorDrawer>
   );
