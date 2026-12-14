@@ -84,7 +84,7 @@ export interface Trend {
   readonly bulkSold: number;
 }
 export interface HallAnalysis extends Hall, Trend {
-  readonly sold30d: number;
+  readonly sold60d: number;
   readonly stockComplete: boolean;
   readonly stock: number | null;
   readonly outletStock: number | null;
@@ -185,7 +185,7 @@ export interface AnalysisProduct extends AnalysisContext, AnalysisItem {
   readonly matrix: readonly StockCell[];
   readonly routes: readonly AllocationRoute[];
   readonly halls: readonly HallAnalysis[];
-  readonly unstockedHalls: readonly (Omit<HallAnalysis, "sold30d"> & Capacity)[];
+  readonly unstockedHalls: readonly (HallAnalysis & Capacity)[];
 }
 export interface MerchandiseAnalysisPort {
   getAnalysisMeta(canViewProfit: boolean): Promise<AnalysisMeta>;
