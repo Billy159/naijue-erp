@@ -1,0 +1,255 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
+import { entityId } from '../../../packages/domain/src/values.ts';
+import type { AuthenticationPrincipal } from '../src/authentication/contracts.ts';
+import { ReadContext } from '../src/loading/read-scope.ts';
+import { validCreditLimitInput } from '../src/parties/response-validation.ts';
+import type { ProductionHostConfiguration } from '../src/production-host/configuration.ts';
+import { createStoreMaintenanceWorkspace, StoreMaintenanceController } from '../src/settings/stores/maintenance-controller.ts';
+import { StaffSettingsController } from '../src/staff-settings/controller.ts';
+import { PaymentSettingsController } from '../src/payment-settings/controller.ts';
+import { resolveV2Hash } from '../src/v2/app/route-registry-core.ts';
+import {
+  allowedSettingsAuditModules, buildRolePermissionPreview, canWriteSettings, formatCreditLimit,
+  inferLocationRegion, SETTINGS_ROLES, sortByRegionOrder,
+} from '../src/v2/pages/settings/settings-shared.ts';
+import {
+  formatFinanceCategoriesHash, formatPartiesHash, formatPaymentsHash, formatStoresHash,
+  parseFinanceCategoriesHash, parsePartiesHash, parsePaymentsHash, parseStoresHash, SETTINGS_V2_ROUTE_SPECS,
+} from '../src/v2/pages/settings/routes-core.ts';
+
+function makePrincipal(
+  role: 'ADMIN' | 'WAREHOUSE' | 'FINANCE' | 'SALESPERSON',
+  roles?: readonly ('ADMIN' | 'WAREHOUSE' | 'FINANCE' | 'SALESPERSON')[],
+): AuthenticationPrincipal {
+  return {
+    accountId: entityId('account', '00000000-0000-4000-8000-000000000001'),
+    staffId: entityId('staff', '00000000-0000-4000-8000-000000000002'),
+    loginName: role.toLowerCase(),
+    staffName: `测试${role}`,
+    role,
+    roles: roles ?? [role],
+    hallId: role === 'SALESPERSON' ? entityId('hall', '00000000-0000-4000-8000-000000000010') : null,
+    authVersion: 1,
+  };
+}
+
+function makeConfig(overrides?: Partial<ProductionHostConfiguration['routes']>): ProductionHostConfiguration {
+  return {
+    kind: 'naijue-erp-production-host',
+    http: { origin: 'https://erp.example.com', basePath: '/api' },
+    assets: { basePath: '/assets/' },
+    session: { verifyOnMount: true },
+    routes: {
+      inventory: true, sales: true, transfers: true, staffSettings: true, paymentSettings: true,
+      parties: { readOnly: false },
+      storeSettings: { allowedTabs: ['stores', 'warehouses'], initialTab: 'stores', allowHallDirectoryRead: true },
+      maintenance: { storeSettings: true, staffSettings: true, paymentSettings: true },
+      ...overrides,
+    },
+  };
+}
+
+function makeScope() {
+  return new ReadContext({ accountId: '00000000-0000-4000-8000-000000000001', sessionRevision: '1', permissionRevision: '1' }).createScope('test-v2-settings');
+}
+
+describe('V2 基础设置路由解析与注册', () => {
+  it('解析 5 个主路由及历史兼容别名与 tab 参数', () => {
+    const cases: readonly [string, string, unknown][] = [
+      ['#settings/stores', 'settings/stores', { tab: 'stores' }],
+      ['#settings/stores?tab=warehouses', 'settings/stores', { tab: 'warehouses' }],
+      ['#settings/warehouses', 'settings/stores', { tab: 'warehouses' }],
+      ['#settings/parties', 'settings/parties', { tab: 'CUSTOMER' }],
+      ['#settings/parties?tab=SUPPLIER', 'settings/parties', { tab: 'SUPPLIER' }],
+      ['#suppliers', 'settings/parties', { tab: 'SUPPLIER' }],
+      ['#customers', 'settings/parties', { tab: 'CUSTOMER' }],
+      ['#settings/staff', 'settings/staff', {}],
+      ['#settings/accounts', 'settings/staff', {}],
+      ['#settings/payments', 'settings/payments', { tab: 'methods' }],
+      ['#settings/payments?tab=accounts', 'settings/payments', { tab: 'accounts' }],
+      ['#settings/fundAccounts', 'settings/payments', { tab: 'accounts' }],
+      ['#settings/finance-categories', 'settings/finance-categories', { tab: 'EXPENSE' }],
+      ['#settings/finance-categories?tab=INCOME', 'settings/finance-categories', { tab: 'INCOME' }],
+    ];
+    for (const [hash, expectedKey, expectedState] of cases) {
+      const resolved = resolveV2Hash(hash, SETTINGS_V2_ROUTE_SPECS);
+      assert.equal(resolved.kind, 'v2', `hash ${hash} should resolve to v2`);
+      assert.equal(resolved.entry.key, expectedKey);
+      assert.deepEqual(resolved.routeState, expectedState);
+    }
+    assert.equal(formatStoresHash(parseStoresHash('#settings/warehouses')), '#settings/stores?tab=warehouses');
+    assert.equal(formatPartiesHash(parsePartiesHash('#suppliers')), '#settings/parties?tab=SUPPLIER');
+    assert.equal(formatPaymentsHash(parsePaymentsHash('#settings/fundAccounts')), '#settings/payments?tab=accounts');
+    assert.equal(formatFinanceCategoriesHash(parseFinanceCategoriesHash('#settings/finance-categories?tab=INCOME')), '#settings/finance-categories?tab=INCOME');
+  });
+});
+
+describe('V2 基础设置角色权限与审计隔离', () => {
+  const byKey = new Map(SETTINGS_V2_ROUTE_SPECS.map(r => [r.key, r]));
+
+  it('严格对齐线上各角色的页面访问权限', () => {
+    const admin = makePrincipal('ADMIN'), warehouse = makePrincipal('WAREHOUSE'), finance = makePrincipal('FINANCE'), sales = makePrincipal('SALESPERSON');
+    const warehouseAndFinance = makePrincipal('WAREHOUSE', ['WAREHOUSE', 'FINANCE']);
+    for (const r of SETTINGS_V2_ROUTE_SPECS) assert.equal(r.canAccess(admin), true);
+    assert.equal(byKey.get('settings/stores')!.canAccess(warehouse), true);
+    assert.equal(byKey.get('settings/parties')!.canAccess(warehouse), true);
+    assert.equal(byKey.get('settings/payments')!.canAccess(warehouse), true);
+    assert.equal(byKey.get('settings/staff')!.canAccess(warehouse), false);
+    assert.equal(byKey.get('settings/finance-categories')!.canAccess(warehouse), false);
+
+    assert.equal(byKey.get('settings/stores')!.canAccess(finance), false);
+    assert.equal(byKey.get('settings/parties')!.canAccess(finance), true);
+    assert.equal(byKey.get('settings/payments')!.canAccess(finance), true);
+    assert.equal(byKey.get('settings/staff')!.canAccess(finance), false);
+    assert.equal(byKey.get('settings/finance-categories')!.canAccess(finance), true);
+
+    for (const r of SETTINGS_V2_ROUTE_SPECS) assert.equal(r.canAccess(sales), false);
+    assert.equal(byKey.get('settings/stores')!.canAccess(warehouseAndFinance), true);
+    assert.equal(byKey.get('settings/finance-categories')!.canAccess(warehouseAndFinance), true);
+    assert.equal(byKey.get('settings/staff')!.canAccess(warehouseAndFinance), false);
+  });
+
+  it('写权限开关与主机 readOnly 约束严格生效', () => {
+    const cfg = makeConfig(), roCfg = makeConfig({ parties: { readOnly: true }, maintenance: { storeSettings: false, staffSettings: false, paymentSettings: false } });
+    assert.equal(canWriteSettings(makePrincipal('ADMIN'), cfg, 'staff'), true);
+    assert.equal(canWriteSettings(makePrincipal('WAREHOUSE'), cfg, 'staff'), false);
+    assert.equal(canWriteSettings(makePrincipal('FINANCE'), cfg, 'stores'), false);
+    assert.equal(canWriteSettings(makePrincipal('FINANCE'), cfg, 'payments'), true);
+    assert.equal(canWriteSettings(makePrincipal('FINANCE'), cfg, 'finance-categories'), true);
+    assert.equal(canWriteSettings(makePrincipal('WAREHOUSE'), cfg, 'finance-categories'), false);
+    assert.equal(canWriteSettings(makePrincipal('ADMIN'), roCfg, 'parties'), false);
+    assert.equal(canWriteSettings(makePrincipal('ADMIN'), roCfg, 'stores'), false);
+    assert.equal(canWriteSettings(makePrincipal('ADMIN'), roCfg, 'staff'), false);
+    assert.equal(canWriteSettings(makePrincipal('ADMIN'), roCfg, 'payments'), false);
+  });
+
+  it('审计日志模块白名单按角色隔离', () => {
+    assert.equal(allowedSettingsAuditModules(makePrincipal('ADMIN')).includes('STAFF'), true);
+    const wh = allowedSettingsAuditModules(makePrincipal('WAREHOUSE'));
+    assert.equal(wh.includes('HALL') && !wh.includes('STAFF') && !wh.includes('ACCOUNT'), true);
+    assert.deepEqual([...allowedSettingsAuditModules(makePrincipal('FINANCE'))].sort(), ['CUSTOMER', 'PAYMENT_ACCOUNT', 'PAYMENT_METHOD', 'SUPPLIER']);
+    assert.deepEqual(allowedSettingsAuditModules(makePrincipal('SALESPERSON')), []);
+  });
+});
+
+describe('地区排序口径与客户信用额度/角色权限预览', () => {
+  it('按 浙江 → 杭州 → 多立方总仓 → 其余城市 排序', () => {
+    const sorted = sortByRegionOrder([
+      { id: '1', name: '合肥银泰仓' }, { id: '2', name: '舟山一百AMJ' },
+      { id: '3', name: '杭州丁桥仓' }, { id: '4', name: '多立方总仓' }, { id: '5', name: '上海浦东仓' },
+    ]);
+    assert.deepEqual(sorted.map(x => x.name), ['多立方总仓', '杭州丁桥仓', '舟山一百AMJ', '合肥银泰仓', '上海浦东仓']);
+    assert.equal(inferLocationRegion('多立方总仓').label, '浙江 · 杭州');
+    assert.equal(inferLocationRegion('嵊州银泰厅').label, '浙江 · 绍兴');
+  });
+
+  it('客户信用额度格式化与校验口径一致', () => {
+    assert.equal(formatCreditLimit(null), '不限');
+    assert.equal(formatCreditLimit('12000.5'), '¥12,000.50');
+    assert.equal(validCreditLimitInput(''), true);
+    assert.equal(validCreditLimitInput('5000.25'), true);
+    assert.equal(validCreditLimitInput('-100'), false);
+    assert.equal(validCreditLimitInput('12.345'), false);
+  });
+
+  it('员工角色权限预览实时反映多角色组合', () => {
+    const salesOnly = buildRolePermissionPreview(['SALESPERSON']);
+    assert.equal(salesOnly.find(r => r.module === '员工与账号管理')?.allowed, false);
+    const salesAndFinance = buildRolePermissionPreview(['SALESPERSON', 'FINANCE']);
+    assert.equal(salesAndFinance.find(r => r.module === '财务记账与经营利润表')?.allowed, true);
+    assert.equal(salesAndFinance.find(r => r.module === '员工与账号管理')?.allowed, false);
+  });
+});
+
+describe('表单校验、多角色营业厅规则、未保存离开拦截与审查回归守卫', () => {
+  it('营业厅/仓库 workspace 放弃后 close 能清空引用避免编辑入口卡死', () => {
+    const scope = makeScope();
+    const ws = createStoreMaintenanceWorkspace({
+      scope,
+      client: { execute: async () => { throw new Error('unused'); }, receipt: async () => { throw new Error('unused'); } },
+      newRequestKey: () => 'k1',
+      writesEnabled: () => true,
+      onAccessFailure: () => {},
+    });
+    const editor = ws.open('stores', null);
+    assert.ok(editor);
+    editor.update({ name: '杭州测试厅' });
+    assert.equal(ws.canLeave(), false);
+    editor.discard();
+    ws.close('stores');
+    assert.equal(ws.getSnapshot().stores, null);
+    assert.equal(ws.canLeave(), true);
+    ws.dispose();
+    scope.dispose();
+  });
+
+  it('员工勾选营业员时必须填写所属营业厅，未改动密码时不标记改密意图', () => {
+    const scope = makeScope();
+    const record = {
+      id: '00000000-0000-4000-8000-000000000099', name: '张小二', role: 'WAREHOUSE', roles: ['WAREHOUSE'],
+      hall: null, contact: '13800001111', employmentStatus: '在职', version: 3,
+      account: { id: '00000000-0000-4000-8000-000000000098', staffId: '00000000-0000-4000-8000-000000000099', loginName: 'zhangxiaoer', loginEnabled: true, version: 2, loginPassword: 'Password123' },
+    };
+    const ctrl = new StaffSettingsController(scope, record, SETTINGS_ROLES);
+    assert.equal(ctrl.getSnapshot().passwordIntent, false);
+    ctrl.update({ roles: ['WAREHOUSE', 'SALESPERSON'] });
+    assert.ok(ctrl.validate(false).hall);
+    assert.equal(ctrl.getSnapshot().passwordIntent, false);
+    assert.equal(ctrl.requestClose(), false);
+    assert.equal(ctrl.getSnapshot().closePrompt, true);
+    assert.equal(ctrl.discard(), true);
+    scope.dispose();
+  });
+
+  it('资金账户未选所属收款方式拦截校验，且支持未保存拦截', () => {
+    const scope = makeScope();
+    const ctrl = new PaymentSettingsController(scope, 'accounts', null);
+    ctrl.update({ name: '招商银行对公户' });
+    assert.ok(ctrl.validate().method);
+    assert.equal(ctrl.requestClose(), false);
+    assert.equal(ctrl.getSnapshot().closePrompt, true);
+    assert.equal(ctrl.discard(), true);
+    const storeCtrl = new StoreMaintenanceController(scope, 'stores', null);
+    storeCtrl.update({ name: '测试' });
+    assert.equal(storeCtrl.canLeave(), false);
+    assert.equal(storeCtrl.discard(), true);
+    scope.dispose();
+  });
+
+  it('静态守卫：零墨绿色、5 路由已注册、字段顺序对齐线上、审查缺陷已防复发', () => {
+    const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+    const css = read('../src/v2/pages/settings/settings.css');
+    assert.equal(/#0f5e54/i.test(css), false, 'Must not copy dark green #0F5E54');
+    assert.equal(read('../src/v2/app/registry.ts').includes('SETTINGS_V2_ROUTES'), true);
+    assert.equal(SETTINGS_V2_ROUTE_SPECS.length, 5);
+
+    // 防止分 tab 页再次退化为仅依赖 initialRoute.tab（导致浏览器后退不同步）
+    for (const file of ['StoresPageV2.tsx', 'PartiesPageV2.tsx', 'PaymentsPageV2.tsx', 'FinanceCategoriesPageV2.tsx']) {
+      const src = read(`../src/v2/pages/settings/${file}`);
+      assert.equal(/\[initialRoute\.tab\b/.test(src), false, `${file} must depend on [initialRoute], not [initialRoute.tab]`);
+    }
+    // 防止 StoresPageV2 漏传 maintenance 给 StoreSettingsReadController
+    assert.equal(read('../src/v2/pages/settings/StoresPageV2.tsx').includes('maintenance: { workspace, directory }'), true);
+    // 防止 forceDiscard 遗漏 workspace.close
+    assert.equal(read('../src/v2/pages/settings/StoresPageV2.tsx').includes("workspace.close('stores')"), true);
+    assert.equal(read('../src/v2/pages/settings/StaffPageV2.tsx').includes('workspace.close()'), true);
+    assert.equal(read('../src/v2/pages/settings/PaymentsPageV2.tsx').includes("workspace.close('methods')"), true);
+
+    const assertOrdered = (file: string, tokens: readonly string[]) => {
+      const src = read(`../src/v2/pages/settings/${file}`);
+      let pos = -1;
+      for (const token of tokens) {
+        const next = src.indexOf(token, pos + 1);
+        assert.ok(next > pos, `${file} missing or out-of-order token: ${token}`);
+        pos = next;
+      }
+    };
+    assertOrdered('StoresPageV2.tsx', ["header: '名称'", "header: '默认零售客户'", "header: '默认出库仓'", "header: '状态'", "header: '操作'"]);
+    assertOrdered('PartiesPageV2.tsx', ["header: '名称'", "header: '编码'", "header: '客户价格等级'", "header: '销售信用额度'", "header: '状态'", "header: '操作'"]);
+    assertOrdered('StaffPageV2.tsx', ["header: '姓名'", "header: '登录账号'", "header: '登录密码'", "header: '角色'", "header: '所属营业厅'", "header: '员工状态'", "header: '登录权限'", "header: '操作'"]);
+    assertOrdered('PaymentsPageV2.tsx', ["header: '所属收款方式'", "header: '状态'", "header: '操作'"]);
+    assertOrdered('FinanceCategoriesPageV2.tsx', ["header: '编码'", "header: '项目名称'", "header: '状态'", "header: '说明'", "header: '操作'"]);
+  });
+});
