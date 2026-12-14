@@ -76,7 +76,7 @@
   font-size: var(--nj-font-size-body);
   font-family: inherit;
   font-weight: var(--nj-font-weight-regular);
-  line-height: 1.4;
+  line-height: calc(var(--nj-control-height) - 2px);
 }
 .nj-select.arco-select .arco-select-view-placeholder {
   color: var(--nj-color-text-muted);
@@ -98,6 +98,11 @@
   background: transparent;
   border-color: transparent;
   border-radius: var(--nj-radius-small);
+}
+.nj-select--inline.arco-select .arco-select-view-value,
+.nj-select--inline.arco-select .arco-select-view-input,
+.nj-select--inline.arco-select .arco-select-view-placeholder {
+  line-height: 26px;
 }
 .nj-select--inline:not(.arco-select-disabled) .arco-select-view:hover {
   background: var(--nj-color-primary-surface);
