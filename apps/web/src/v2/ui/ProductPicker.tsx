@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input, Spin, Trigger } from '@arco-design/web-react';
+import { computeProductTagCount } from './product-tag-layout.ts';
 import { popupAlign } from './tokens.ts';
 
 export type ProductPhotoRole = 'MAIN' | 'WHITE_BACKGROUND' | 'HANG_TAG' | 'DETAIL';
@@ -244,7 +245,20 @@ export function UiProductPicker({
   const [note,tell]=useState('');
   const localInput=useRef<HTMLInputElement>(null);
   const input=inputRef ?? localInput;
+  const boxRef=useRef<HTMLDivElement>(null);
+  const [boxWidth,setBoxWidth]=useState(360);
   const scroll=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(isSingle)return;
+    const el=boxRef.current;
+    if(!el)return;
+    const measure=()=>{const w=el.getBoundingClientRect().width;if(w>0)setBoxWidth(w);};
+    measure();
+    if(typeof ResizeObserver==='undefined')return;
+    const ro=new ResizeObserver(measure);
+    ro.observe(el);
+    return ()=>ro.disconnect();
+  },[isSingle]);
   const valueRef=useRef(value);
   valueRef.current=value;
   const onChangeRef=useRef(onChange);
@@ -316,7 +330,14 @@ export function UiProductPicker({
   const choices=items.filter(isSelectable);
   const all=!!choices.length && choices.every(p=>selected.has(p.id));
   const active=items[index]??items[0];
-  const first=resolve(value)[0];
+  const selectedItems=resolve(value);
+  const first=selectedItems[0];
+  const visibleTagCount=useMemo(
+    ()=>isSingle ? 1 : computeProductTagCount(selectedItems.map(p=>p.styleCode),boxWidth,value.length),
+    [isSingle,selectedItems,boxWidth,value.length],
+  );
+  const shownItems=selectedItems.slice(0,visibleTagCount);
+  const hiddenCount=Math.max(0,value.length-shownItems.length);
   const full=!hasRemoteSearch && products.length>0 && products.every(p=>!isSelectable(p) || selected.has(p.id)) && !!value.length;
   function remember(ids:string[]){
     save(ids);
@@ -578,13 +599,43 @@ export function UiProductPicker({
   </div>;
   return <Trigger trigger="click" position="bl" popupAlign={popupAlign} className="nj-popup" duration={0}
     disabled={disabled} popupVisible={open && !disabled} onVisibleChange={visible} popup={()=>menu}>
-    <div className={'nj-product-input nj-multi'+(isSingle?' nj-product-input--single':'')+(isInline?' nj-product-input--inline':'')+(disabled?' nj-product-input--disabled':'')+(open && !disabled?' open':'')} onMouseDown={e=>{if(disabled){e.preventDefault();return;}if(e.target!==input.current)e.preventDefault();}}>
-      {!isSingle && !term&&first&&<div className="nj-product-tags">
-        {full?<span>全部商品</span>:<><button title="点击复制款号" onClick={async e=>{
-          e.stopPropagation();if(!open)visible(true);
-          try{await navigator.clipboard.writeText(first.styleCode);flashInlineHint('款号已复制');}catch{tell('请手动复制 '+first.styleCode);}
-        }}>{first.styleCode}</button>
-        {value.length>1&&<button className="nj-select-more" onClick={e=>{e.stopPropagation();cancelPaste();visible(true);setTab('selected');}}>+{value.length-1}</button>}</>}
+    <div ref={boxRef} className={'nj-product-input nj-multi'+(isSingle?' nj-product-input--single':'')+(isInline?' nj-product-input--inline':'')+(disabled?' nj-product-input--disabled':'')+(open && !disabled?' open':'')} onMouseDown={e=>{if(disabled){e.preventDefault();return;}if(e.target!==input.current)e.preventDefault();}}>
+      {!isSingle && !term && first && <div className="nj-product-tags">
+        {full ? <span className="nj-product-all">全部商品</span> : <>
+          {shownItems.map(item=>(
+            <span key={item.id} className="nj-product-tag">
+              <button
+                type="button"
+                className="nj-product-tag-code"
+                title={`${item.styleCode}${item.name ? ` · ${item.name}` : ''}（点击复制款号）`}
+                onClick={async e=>{
+                  e.stopPropagation();if(!open)visible(true);
+                  try{await navigator.clipboard.writeText(item.styleCode);flashInlineHint('款号已复制');}catch{tell('请手动复制 '+item.styleCode);}
+                }}
+              >
+                {item.styleCode}
+              </button>
+              {!disabled && (
+                <button
+                  type="button"
+                  className="nj-product-tag-close"
+                  aria-label={`移除 ${item.styleCode}`}
+                  title={`移除 ${item.styleCode}`}
+                  onClick={e=>{
+                    e.stopPropagation();
+                    cancelPaste();
+                    const next=value.filter(k=>k!==item.id);
+                    update(next);
+                    if(!next.length && tab==='selected')setTab('history');
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          ))}
+          {hiddenCount>0 && <button type="button" className="nj-select-more" title={`查看全部 ${value.length} 款已选商品`} onClick={e=>{e.stopPropagation();cancelPaste();visible(true);setTab('selected');}}>+{hiddenCount}</button>}
+        </>}
       </div>}
       {isSingle && !term && first && (
         <span className="nj-product-single-val" title={`${first.styleCode} ${first.name}`}>
