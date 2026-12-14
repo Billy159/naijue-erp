@@ -134,7 +134,7 @@ function Halls({ p, match, filtered }: { p: Product; match: Match; filtered: boo
         <tr key={h.hallId} className={h.hallId === p.hallId ? 'ma-selected' : ''}>
           <td><div className="ma-lines">{h.hallName} {current(h)}{broken && <Tag tone="red">好卖缺码</Tag>}
             {h.daysSinceArrival != null && h.daysSinceArrival < 21 && <Tag tone="green">新到{h.daysSinceArrival}天</Tag>}
-            {donor && <Tag tone="amber">{!full ? '滞销重码' : clearing.has(h.hallId) ? '30天0销整撤' : '30天0销，部分可调'}</Tag>}
+            {donor && <Tag tone="amber">{!full ? '滞销重码' : clearing.has(h.hallId) ? '60天0销整撤' : '60天0销，部分可调'}</Tag>}
             {h.outletStock === null ? <Tag>特卖仓待核</Tag> : h.outletStock !== 0 && <Tag>另特卖仓{h.outletStock}件</Tag>}
             {h.bulkSold > 0 && <Tag>另团购{h.bulkSold}件</Tag>}</div></td>
           <td>{h.sold}</td><td>{money(h.avgPrice)}</td><td><b>{stockText(cells)}</b></td>

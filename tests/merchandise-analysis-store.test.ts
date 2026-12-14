@@ -48,7 +48,7 @@ function fixture(options: { data?: string; cost?: string | null; catalogPrice?: 
     }
     if (options.data && sql.includes("analysis:arrivals")) return options.arrivals ? arrivalRows(sql, options.arrivals) : [];
     if (options.data && sql.includes("analysis:trends")) return [];
-    if (sql.includes("analysis:trends")) return [{ product_id: "p", hall_id: "h1", recent: "4", sold30d: "6", previous: "2", ly: "0" }];
+    if (sql.includes("analysis:trends")) return [{ product_id: "p", hall_id: "h1", recent: "4", sold60d: "6", previous: "2", ly: "0" }];
     if (sql.includes("analysis:arrivals")) return [{ product_id: "p", hall_id: "h1", first_date: "2026-11-01", last_date: "2026-12-10" }];
     if (sql.includes("analysis:capacity")) return [{ hall_id: "h2", styles: "6", sold: "3" }];
     if (sql.includes("FROM naijue_erp.product_category")) return [{ id: "pants", category_name: "西裤" }];
@@ -110,19 +110,19 @@ test("无利润权限的端口不返回毛利，搜款跳过季节过滤，非�
   assert.ok(!transactions[1]?.some(c => c.sql.includes("sales_net_lines")));
 });
 
-test("聚合在截止日回看30天，未证明的空余额不会变成可补零库存", async () => {
+test("聚合在截止日回看60天，未证明的空余额不会变成可补零库存", async () => {
   const { store, transactions } = fixture({ unknown: true });
   const p = await store.getAnalysisProduct("p", filter);
   assert.ok(p);
-  assert.equal(p.halls[0]?.sold30d, 6);
+  assert.equal(p.halls[0]?.sold60d, 6);
   assert.equal(p.halls[0]?.cells[0]?.stock, null);
   assert.equal(p.unstockedHallCount, 0);
   assert.deepEqual(p.routes, []);
   const tx = transactions[0]!;
   const trends = tx.find(c => c.sql.includes("analysis:trends"))!;
   assert.equal(trends.values[0], filter.endDate);
-  assert.match(trends.sql, /BETWEEN \$1::date - 29 AND \$1\) AS sold30d/);
-  assert.match(trends.sql, /AND \(sh.business_date BETWEEN \$1::date - 29 AND \$1 OR/);
+  assert.match(trends.sql, /BETWEEN \$1::date - 59 AND \$1\) AS sold60d/);
+  assert.match(trends.sql, /AND \(sh.business_date BETWEEN \$1::date - 59 AND \$1 OR/);
   const stock = tx.find(c => c.sql.includes("sales_net_lines"))!.sql;
   assert.match(stock, /fast_zero_scope AS MATERIALIZED/);
   assert.match(stock, /standard_inventory_key_proof.*'EXPLICIT_ZERO'/);

@@ -132,11 +132,11 @@ function buildProductFacts(
     base: cp.base, costCents: cp.costCents, fallbackCostCents: cp.fallbackCostCents,
     wh: new Map(), halls: new Map(), specs: new Map(), soldByColorFit: new Map(),
   };
-  const d29 = addDaysIso(endDate, -29), d13 = addDaysIso(endDate, -13), d27 = addDaysIso(endDate, -27), d14 = addDaysIso(endDate, -14);
+  const d59 = addDaysIso(endDate, -59), d13 = addDaysIso(endDate, -13), d27 = addDaysIso(endDate, -27), d14 = addDaysIso(endDate, -14);
   const activeHalls = new Set(topo.halls.map(h => h.hallId));
   type SkuHallAgg = { hasSold: boolean; sold: bigint; outSold: bigint; retSold: bigint; retCents: bigint; revCents: bigint; bf: bigint; nf: boolean; fbQty: bigint };
   const salesBySku = new Map<string, Map<string, SkuHallAgg>>();
-  const trendsByHall = new Map<string, { s30: bigint; s14: bigint; p14: bigint; hasLy: boolean; ly: bigint }>();
+  const trendsByHall = new Map<string, { s60: bigint; s14: bigint; p14: bigint; hasLy: boolean; ly: bigint }>();
 
   for (const ds of cp.dailySales) {
     if (!activeHalls.has(ds.hallId)) continue;
@@ -152,13 +152,13 @@ function buildProductFacts(
       agg.fbQty += ds.fbQty;
     }
     if (ds.rng !== null) {
-      const in30 = ds.d >= d29 && ds.d <= endDate;
+      const in60 = ds.d >= d59 && ds.d <= endDate;
       const inLy = ds.d >= lyStart && ds.d <= lyEnd;
-      if (in30 || inLy) {
+      if (in60 || inLy) {
         let tr = trendsByHall.get(ds.hallId);
-        if (!tr) { tr = { s30: 0n, s14: 0n, p14: 0n, hasLy: false, ly: 0n }; trendsByHall.set(ds.hallId, tr); }
-        if (in30) {
-          tr.s30 += ds.rng;
+        if (!tr) { tr = { s60: 0n, s14: 0n, p14: 0n, hasLy: false, ly: 0n }; trendsByHall.set(ds.hallId, tr); }
+        if (in60) {
+          tr.s60 += ds.rng;
           if (ds.d >= d13) tr.s14 += ds.rng;
           else if (ds.d >= d27 && ds.d <= d14) tr.p14 += ds.rng;
         }
@@ -220,7 +220,7 @@ function buildProductFacts(
   for (const [hf, list] of outletValues) hf.outletStock = sumStock(list);
   for (const [hid, tr] of trendsByHall) {
     const hf = hallFacts(facts, hid);
-    hf.sold30d = safeSales(tr.s30); hf.sold14d = tr.s14; hf.prev14d = tr.p14; hf.lySold = tr.hasLy ? tr.ly : null;
+    hf.sold60d = safeSales(tr.s60); hf.sold14d = tr.s14; hf.prev14d = tr.p14; hf.lySold = tr.hasLy ? tr.ly : null;
   }
   for (const [hid, arr] of cp.arrivals) {
     if (!activeHalls.has(hid)) continue;

@@ -1,7 +1,7 @@
 # 奈爵服饰 ERP 开发与发布边界
 
 - **全量检查**：改动后运行 `npm run check`（覆盖依赖校验、全仓 3 份 TypeScript 配置检查、构建冒烟、架构门禁与前后端测试）；数据库基线校验见 `npm run verify:postgres`。
-- **主干与发布**：`main` 受保护，一律切分支提 PR → 本地跑 `./scripts/ops/codex-review.sh`（最多 3 轮，结果写回 Commit Status，不发 PR 长评论）→ 与 CI 双绿后 Squash 合并；涉及运行代码（`apps/`、`packages/`、`adapters/`、`config/public-host.json`）通过 `./scripts/ops/naijue-ctl.sh` 完成 `deploy-test` 核实与 `promote`（环境地址与证书路径见脚本帮助，本机定时备份目录 `~/Backups/naijue-erp/`）。
+- **主干与发布**：`main` 受保护，一律切分支提 PR → 合并前通过 Antigravity 内置 Gemini 只读子代理独立审查验收并清零真缺陷 → 与 CI（`ci-check`）全绿后 Squash 合并；涉及运行代码（`apps/`、`packages/`、`adapters/`、`config/public-host.json`）通过 `./scripts/ops/naijue-ctl.sh` 完成 `deploy-test` 核实与 `promote`（环境地址与证书路径见脚本帮助，本机定时备份目录 `~/Backups/naijue-erp/`）。
 - **正式站与正式库硬门禁**（由 `scripts/ops/naijue-ctl.sh` 与 `tests/release-gate.test.ts` 守卫）：
   - **正式站只允许发 `origin/main` 的包**：`naijue-ctl.sh promote` 与 `switch prod` 强制校验远端发布包 `release.json` 中的 `sourceCommit` 已合入 `origin/main` 且来自干净工作区（`dirty === false`），未合 PR 一律拦截（测试站 `deploy-test` / `switch test` 允许特性分支验证）。
   - **正式库迁移随 `main` 走**：数据库迁移统一走 `./scripts/ops/naijue-ctl.sh migrate <test|prod>`（以及随发布自动执行的迁移）；测试库可提前验证特性分支迁移，正式库迁移强制校验迁移清单中的 SQL 文件已合入 `origin/main` 且内容完全一致，仅在 PR 合入 `main`、准备切正式站时执行，严禁绕过脚本直连正式库跑未合入迁移。
