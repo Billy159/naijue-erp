@@ -116,7 +116,7 @@ export function UiSelect({
   return (
     <Select
       {...(id ? { id } : {})}
-      {...(value ? { value } : {})}
+      value={(value || undefined) as any}
       placeholder={placeholder}
       disabled={disabled}
       allowClear={allowClear}

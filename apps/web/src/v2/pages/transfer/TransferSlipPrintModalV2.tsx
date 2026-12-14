@@ -121,31 +121,44 @@ export function TransferSlipPrintModalV2(p: {
     return () => window.removeEventListener('keydown', onKey);
   }, [p.visible]);
 
-  const previewSections: UiSlipPrintSection[] = useMemo(() => {
+  const renderedPages = useMemo(() => {
     if (!slip) return [];
-    const byGroup = new Map<string, { groupLabel: string; sizes: readonly string[]; rows: UiSlipPrintRow[] }>();
-    slip.rows.forEach((r, idx) => {
-      let bucket = byGroup.get(r.groupKey);
-      if (!bucket) {
-        bucket = { groupLabel: r.groupLabel, sizes: r.sizes, rows: [] };
-        byGroup.set(r.groupKey, bucket);
-      }
-      bucket.rows.push({
-        key: `${r.groupKey}-${idx}`,
-        productCode: r.productCode,
-        productName: r.productName,
-        spec: r.colorLabel,
-        quantities: r.quantities,
-        rowTotal: Number(r.rowQuantity) || 0,
+    return pages.map(pg => {
+      const sections: UiSlipPrintSection[] = [];
+      let current: { sizeGroupId: string; sizeGroupName: string; sizes: readonly string[]; rows: UiSlipPrintRow[] } | null = null;
+      pg.entries.forEach((entry, idx) => {
+        if (entry.kind === 'group') {
+          current = {
+            sizeGroupId: `p${pg.pageIndex}-g${idx}`,
+            sizeGroupName: entry.label,
+            sizes: entry.sizes,
+            rows: [],
+          };
+          sections.push(current);
+          return;
+        }
+        if (!current) {
+          current = {
+            sizeGroupId: `p${pg.pageIndex}-head`,
+            sizeGroupName: entry.row.groupLabel,
+            sizes: pg.headerSizes,
+            rows: [],
+          };
+          sections.push(current);
+        }
+        current.rows.push({
+          key: `p${pg.pageIndex}-r${idx}`,
+          seq: entry.seq,
+          productCode: entry.row.productCode,
+          productName: entry.row.productName,
+          spec: entry.row.colorLabel,
+          quantities: entry.row.quantities,
+          rowTotal: Number(entry.row.rowQuantity) || 0,
+        });
       });
+      return { page: pg, sections };
     });
-    return [...byGroup.entries()].map(([sizeGroupId, grp]) => ({
-      sizeGroupId,
-      sizeGroupName: grp.groupLabel,
-      sizes: grp.sizes,
-      rows: grp.rows,
-    }));
-  }, [slip]);
+  }, [slip, pages]);
 
   if (!p.visible || !slip || !output) return null;
   const title = resolveSlipTitle(slip, config);
@@ -188,17 +201,40 @@ export function TransferSlipPrintModalV2(p: {
             </UiAlertBar>
           ) : null}
 
-          <UiSlipPrintPreview
-            title={title}
-            meta={metaItems}
-            sections={previewSections}
-            totalQuantity={Number(slip.totalQuantity) || 0}
-            {...(slip.transfer?.summaryText ? { summaryText: `商品汇总：${slip.transfer.summaryText}` } : {})}
-            {...(voidBanner ? { voidNotice: voidBanner } : {})}
-            rowsPerPage={config.transferRowsPerPage}
-            offsetXMm={config.offsetXMm}
-            offsetYMm={config.offsetYMm}
-          />
+          <div className="td-print-pages">
+            {renderedPages.length === 0 ? (
+              <UiSlipPrintPreview
+                title={title}
+                meta={metaItems}
+                sections={[]}
+                totalQuantity={Number(slip.totalQuantity) || 0}
+                {...(slip.transfer?.summaryText ? { summaryText: slip.transfer.summaryText } : {})}
+                {...(voidBanner ? { voidNotice: voidBanner } : {})}
+                rowsPerPage={config.transferRowsPerPage}
+                offsetXMm={config.offsetXMm}
+                offsetYMm={config.offsetYMm}
+              />
+            ) : (
+              renderedPages.map(({ page: pg, sections }) => (
+                <UiSlipPrintPreview
+                  key={pg.pageIndex}
+                  title={title}
+                  meta={metaItems}
+                  sections={sections}
+                  pageNumber={pg.pageIndex + 1}
+                  totalPages={pg.totalPages}
+                  pageTotalQuantity={Number(pg.pageQuantity) || 0}
+                  totalQuantity={Number(slip.totalQuantity) || 0}
+                  showDocumentFooter={pg.isLastPage}
+                  {...(pg.isLastPage && slip.transfer?.summaryText ? { summaryText: slip.transfer.summaryText } : {})}
+                  {...(voidBanner ? { voidNotice: voidBanner } : {})}
+                  rowsPerPage={Math.max(config.transferRowsPerPage, pg.entries.length)}
+                  offsetXMm={config.offsetXMm}
+                  offsetYMm={config.offsetYMm}
+                />
+              ))
+            )}
+          </div>
         </div>
 
         {settingsOpen ? (

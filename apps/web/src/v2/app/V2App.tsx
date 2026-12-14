@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Dropdown, Input, Menu } from '@arco-design/web-react';
 import { subjectRoles, type RoleSubject } from '../../../../../packages/domain/src/roles.ts';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
+import { isLabelPrintActive } from '../../app/runtime/labels/api.ts';
 import { UiAccountSummary, UiAlertBar, UiAppShell, UiButton, UiModal, UiSidebar, type UiNavigationGroup } from '../ui/index.ts';
 import { TransferPageV2 } from '../pages/transfer/TransferPageV2.tsx';
 import type { V2Session } from './runtime.ts';
@@ -152,16 +153,33 @@ function parseTransferHash(): { mode: 'list' } | { mode: 'create' } | { mode: 'v
   const raw = (location.hash.slice(1) || 'transfer').split('?')[0] ?? 'transfer';
   if (raw === 'transfer/new') return { mode: 'create' };
   if (raw.startsWith('transfer/view/')) {
-    const id = decodeURIComponent(raw.slice('transfer/view/'.length));
-    if (id) return { mode: 'view', id };
+    try {
+      const id = decodeURIComponent(raw.slice('transfer/view/'.length));
+      if (id) return { mode: 'view', id };
+    } catch {
+      return { mode: 'list' };
+    }
   }
   return { mode: 'list' };
 }
 
 export function V2App(p: { session: V2Session; configuration: ProductionHostConfiguration }) {
   const authState = useSyncExternalStore(p.session.auth.subscribe, p.session.auth.getSnapshot, p.session.auth.getSnapshot);
+  const accessSnapshot = useSyncExternalStore(
+    p.session.subscribeAccess,
+    () => {
+      const s = p.session.getAccessState();
+      return `${s.forbidden ? '1' : '0'}:${s.generation}`;
+    },
+    () => '0:0',
+  );
+  const accessForbidden = accessSnapshot.startsWith('1:');
+  const accessGeneration = accessSnapshot.slice(2);
   const principal = authState.principal;
 
+  const canLeaveRef = useRef<() => { readonly canLeave: boolean; readonly blockedReason?: string; readonly forceDiscard?: () => void }>(() => ({ canLeave: true }));
+  const [pendingNav, setPendingNav] = useState<{ route: string; label: string } | null>(null);
+  const [navBlockedNotice, setNavBlockedNotice] = useState('');
   const [expandedGroups, setExpandedGroups] = useState<string[]>(['inventory', 'sales']);
   const [hashState, setHashState] = useState(parseTransferHash);
   const [loginName, setLoginName] = useState(() => {
@@ -248,12 +266,30 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const roleText = roles.map(r => ROLE_LABELS[r] ?? r).join(' / ');
   const canViewTransfer = canAccessRoute('transfer', principal);
 
-  const handleNavigate = (route: string) => {
+  const performNavigate = (route: string) => {
     if (route === 'transfer') {
       if (location.hash !== '#transfer') location.hash = '#transfer';
+      else setHashState({ mode: 'list' });
       return;
     }
     window.location.assign(`/#${route}`);
+  };
+
+  const handleNavigate = (route: string) => {
+    if (isLabelPrintActive()) {
+      setNavBlockedNotice('正在打印吊牌，请等待本批打印结束后再切换页面。');
+      return;
+    }
+    const guard = canLeaveRef.current();
+    if (!guard.canLeave) {
+      if (guard.blockedReason) {
+        setNavBlockedNotice(guard.blockedReason);
+        return;
+      }
+      setPendingNav({ route, label: route === 'transfer' ? '返回调拨单列表' : '切换到其他模块' });
+      return;
+    }
+    performNavigate(route);
   };
 
   const handlePasswordSubmit = async () => {
@@ -315,13 +351,24 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
           />
         }
       >
-        {canViewTransfer ? (
+        {accessForbidden ? (
+          <div className="nj-v2-boot">
+            <UiAlertBar
+              tone="warning"
+              label="权限已变化"
+              actions={<UiButton type="primary" onClick={() => void p.session.recoverForbidden()}>重新核对权限</UiButton>}
+            >
+              当前账号权限可能已被调整，已中止读取。请点击“重新核对权限”刷新会话。
+            </UiAlertBar>
+          </div>
+        ) : canViewTransfer ? (
           <TransferPageV2
-            key={principal.accountId}
+            key={`${principal.accountId}:${accessGeneration}`}
             session={p.session}
             principal={principal}
             configuration={p.configuration}
             initialRoute={hashState}
+            registerLeaveGuard={fn => { canLeaveRef.current = fn; }}
             onRouteChange={next => {
               const targetHash = next.mode === 'create' ? '#transfer/new' : next.mode === 'view' ? `#transfer/view/${encodeURIComponent(next.id)}` : '#transfer';
               if (location.hash !== targetHash) history.replaceState(null, '', targetHash);
@@ -335,6 +382,43 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
           </div>
         )}
       </UiAppShell>
+
+      <UiModal
+        visible={pendingNav !== null}
+        title="还有未保存的内容，要离开吗？"
+        width={420}
+        onCancel={() => setPendingNav(null)}
+        footer={
+          <>
+            <UiButton onClick={() => setPendingNav(null)}>留在此页</UiButton>
+            <UiButton
+              type="primary"
+              status="danger"
+              onClick={() => {
+                const target = pendingNav;
+                setPendingNav(null);
+                if (!target) return;
+                canLeaveRef.current().forceDiscard?.();
+                performNavigate(target.route);
+              }}
+            >
+              放弃并离开
+            </UiButton>
+          </>
+        }
+      >
+        <p style={{ margin: 0 }}>当前调拨单仍有未保存修改，{pendingNav?.label ?? '离开'}会放弃本次修改。</p>
+      </UiModal>
+
+      <UiModal
+        visible={Boolean(navBlockedNotice)}
+        title="暂时无法切换页面"
+        width={420}
+        onCancel={() => setNavBlockedNotice('')}
+        footer={<UiButton type="primary" onClick={() => setNavBlockedNotice('')}>知道了</UiButton>}
+      >
+        <p style={{ margin: 0 }}>{navBlockedNotice}</p>
+      </UiModal>
 
       <UiModal
         visible={pwdOpen}

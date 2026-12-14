@@ -345,7 +345,7 @@ export function TransferScanEditablePaneV2(p: {
             disabled={p.busy || failed || !p.session.canScan}
             prefix={SCAN_PREFIX_ICON}
             placeholder={failed ? '扫码已暂停，请先处理异常' : '扫描条码回车自动录入，清空后可连续扫下一件'}
-            onPressEnter={scan}
+            onPressEnter={e => { if (!e.nativeEvent.isComposing && e.keyCode !== 229) scan(); }}
             aria-label="扫码条码输入"
           />
         </div>

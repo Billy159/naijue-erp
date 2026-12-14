@@ -119,5 +119,5 @@ export function TransferDetailCategoryFooter(p: { summary: TransferCategorySumma
     label: item.categoryName ?? '待确认分类',
     count: Number(formatCategoryValue(item.value)) || 0,
   }));
-  return <UiCategorySummary items={items} unit="件" visibleLimit={8} collapsedVisible={6} />;
+  return <UiCategorySummary items={items} unit={s.metric === 'PRODUCT_COUNT' ? '款' : '件'} visibleLimit={8} collapsedVisible={6} />;
 }

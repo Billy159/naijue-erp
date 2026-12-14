@@ -251,7 +251,20 @@ function ProductArchiveSidePanelV2(p: {
 function ownsTransferDraft(data: TransferDetailDto, principal: AuthenticationPrincipal): boolean {
   const opRole = effectiveOperationalRole(principal) ?? principal.role;
   if (opRole !== 'SALESPERSON') return true;
-  return data.document.header.createdByAccountId === principal.accountId;
+  const header = data.document.header;
+  const refs = data.references;
+  if (
+    principal.hallId === null
+    || header.createdRole !== 'SALESPERSON'
+    || header.createdHallId !== principal.hallId
+    || header.createdByAccountId !== principal.accountId
+  ) {
+    return false;
+  }
+  if (refs.fromHallId !== undefined || refs.toHallId !== undefined) {
+    return refs.fromHallId === principal.hallId || refs.toHallId === principal.hallId;
+  }
+  return true;
 }
 
 function TransferProposalBodyV2(p: {
@@ -304,16 +317,20 @@ function TransferProposalBodyV2(p: {
       }
       return collected;
     };
+    const handleAccessErr = (err: unknown) => {
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      return null;
+    };
     void Promise.all([
-      loadDirection('FROM').catch(() => null),
-      loadDirection('TO').catch(() => null),
+      loadDirection('FROM').catch(handleAccessErr),
+      loadDirection('TO').catch(handleAccessErr),
     ]).then(([f, t]) => {
       if (signal.aborted) return;
       if (f) setFromList(f);
       if (t) setToList(t);
     });
     return () => ctrl.abort();
-  }, [p.session.current, p.session.scope]);
+  }, [p.session.current, p.session.scope, p.denied]);
 
   useEffect(() => {
     const scope = p.session.scope;
@@ -335,9 +352,11 @@ function TransferProposalBodyV2(p: {
         if (page * 20 >= res.total || res.items.length === 0) break;
       }
       if (!signal.aborted) setStaffList(collected);
-    })().catch(() => {});
+    })().catch(err => {
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+    });
     return () => ctrl.abort();
-  }, [p.responsibleStaff, p.session.scope]);
+  }, [p.responsibleStaff, p.session.scope, p.denied]);
 
   useEffect(() => {
     const scope = p.session.scope;
@@ -352,9 +371,11 @@ function TransferProposalBodyV2(p: {
           for (const item of res.items) next.set(item.id, item);
           return next;
         });
-      }).catch(() => {});
+      }).catch(err => {
+        if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      });
     return () => ctrl.abort();
-  }, [p.session.current, p.session.scope]);
+  }, [p.session.current, p.session.scope, p.denied]);
 
   const identities = draft.lines.map(transferProposalLineIdentity);
   const groupIdsWanted = JSON.stringify(
@@ -438,37 +459,47 @@ function TransferProposalBodyV2(p: {
 
   const searchEntryProducts = useCallback(async (term: string, abortSignal: AbortSignal): Promise<readonly string[]> => {
     const signal = AbortSignal.any([p.session.scope.signal, abortSignal]);
-    const res = await p.session.current.readProducts({ context: { kind: 'TRANSFER' }, search: term, page: 1, pageSize: 20 }, signal);
-    if (signal.aborted) return [];
-    setEntryProductMap(prev => {
-      const next = new Map(prev);
-      for (const item of res.items) next.set(item.id, item);
-      return next;
-    });
-    return res.items.map(item => item.id);
-  }, [p.session.current, p.session.scope]);
+    try {
+      const res = await p.session.current.readProducts({ context: { kind: 'TRANSFER' }, search: term, page: 1, pageSize: 20 }, signal);
+      if (signal.aborted) return [];
+      setEntryProductMap(prev => {
+        const next = new Map(prev);
+        for (const item of res.items) next.set(item.id, item);
+        return next;
+      });
+      return res.items.map(item => item.id);
+    } catch (err) {
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      throw err;
+    }
+  }, [p.session.current, p.session.scope, p.denied]);
 
   const readEntryProductDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
     const signal = AbortSignal.any([p.session.scope.signal, abortSignal]);
     const req = { parameters: { productId: id }, signal, identity: p.session.scope.identity, routeInstanceId: p.session.scope.routeInstanceId, entityId: id };
-    const [basics, specs, images] = await Promise.all([
-      p.productReader.readProductBasics(req),
-      p.productReader.readProductSpecifications(req),
-      p.productReader.readProductImages(req),
-    ]);
-    const cached = entryProductMap.get(id);
-    const photos = (images?.images ?? []).filter(img => ['MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL'].includes(img.role ?? '')).map(img => img.thumbnailUrl);
-    return {
-      id,
-      styleCode: basics?.code ?? cached?.code ?? id,
-      name: basics?.name ?? cached?.name ?? '',
-      systemCode: basics?.systemCode ?? '',
-      ...(basics?.categoryLabel ? { category: basics.categoryLabel } : {}),
-      ...(basics?.retailPrice ? { retailPrice: basics.retailPrice } : cached?.retailPrice ? { retailPrice: cached.retailPrice } : {}),
-      ...(specs?.colors?.length ? { colors: specs.colors.map(c => c.label) } : {}),
-      ...(photos.length ? { photos } : {}),
-    };
-  }, [p.productReader, p.session.scope, entryProductMap]);
+    try {
+      const [basics, specs, images] = await Promise.all([
+        p.productReader.readProductBasics(req),
+        p.productReader.readProductSpecifications(req),
+        p.productReader.readProductImages(req),
+      ]);
+      const cached = entryProductMap.get(id);
+      const photos = (images?.images ?? []).filter(img => ['MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL'].includes(img.role ?? '')).map(img => img.thumbnailUrl);
+      return {
+        id,
+        styleCode: basics?.code ?? cached?.code ?? id,
+        name: basics?.name ?? cached?.name ?? '',
+        systemCode: basics?.systemCode ?? '',
+        ...(basics?.categoryLabel ? { category: basics.categoryLabel } : {}),
+        ...(basics?.retailPrice ? { retailPrice: basics.retailPrice } : cached?.retailPrice ? { retailPrice: cached.retailPrice } : {}),
+        ...(specs?.colors?.length ? { colors: specs.colors.map(c => c.label) } : {}),
+        ...(photos.length ? { photos } : {}),
+      };
+    } catch (err) {
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+      throw err;
+    }
+  }, [p.productReader, p.session.scope, entryProductMap, p.denied]);
 
   const committedMap = new Map<string, { key: string; identity: ReturnType<typeof transferProposalLineIdentity>; lines: (typeof draft.lines)[number][] }>();
   for (let i = 0; i < draft.lines.length; i++) {
@@ -548,8 +579,12 @@ function TransferProposalBodyV2(p: {
       const qtyRecord: Record<string, string> = {};
       for (const sz of sizeList) {
         const line = row.lines.find(l => transferProposalLineIdentity(l).sizeId === sz.id);
-        const raw = line?.quantity ?? state.matrixQuantities[JSON.stringify([row.key, sz.id])]?.quantity ?? '';
-        qtyRecord[sz.id] = raw === '0' ? '' : raw;
+        if (line) {
+          qtyRecord[sz.id] = line.quantity;
+        } else {
+          const raw = state.matrixQuantities[JSON.stringify([row.key, sz.id])]?.quantity ?? '';
+          qtyRecord[sz.id] = raw === '0' ? '' : raw;
+        }
       }
       const code = row.identity.productCode ?? '未记录';
       const name = row.identity.productName ?? '未记录';
@@ -1047,16 +1082,29 @@ export function TransferDetailDrawerV2(p: {
 }) {
   const { session, principal, http, productReader, denied } = p;
   const { workspace, scope } = session;
+  const onListChangedRef = useRef(p.onListChanged);
+  const onOpenDocumentRef = useRef(p.onOpenDocument);
+  const onCloseRef = useRef(p.onClose);
+  onListChangedRef.current = p.onListChanged;
+  onOpenDocumentRef.current = p.onOpenDocument;
+  onCloseRef.current = p.onClose;
+  const exportCtrlRef = useRef<AbortController | null>(null);
   const writeState = useSyncExternalStore(workspace.subscribe, workspace.getSnapshot, workspace.getSnapshot);
   const createState = useSyncExternalStore(session.create.subscribe, session.create.getSnapshot, session.create.getSnapshot);
   const isCreate = p.mode === 'create';
   const docId = p.documentId;
 
   const detailQuery = useMemo(
-    () => new LatestQuery({ scope, execute: session.readViewedDetail }),
+    () => new LatestQuery({ scope, execute: session.readViewedDetail, versionOf: detail => BigInt(detail.document.header.version) }),
     [scope, session.readViewedDetail, docId],
   );
   useEffect(() => () => detailQuery.dispose(), [detailQuery]);
+  useEffect(() => () => {
+    exportCtrlRef.current?.abort();
+    exportCtrlRef.current = null;
+    setScanController(prev => { prev?.dispose(); return null; });
+    if (!workspace.hasUnresolvedWrite) workspace.discardEditor();
+  }, [workspace]);
   const detailState = useSyncExternalStore(detailQuery.subscribe, detailQuery.getSnapshot, detailQuery.getSnapshot);
 
   const yintaiReader = useMemo(() => createProductFullPageHttpReader(http, ['barcodes']), [http]);
@@ -1219,7 +1267,7 @@ export function TransferDetailDrawerV2(p: {
       const current = workspace.getSnapshot().editor;
       if (current?.detail?.document.header.version !== detail.document.header.version) {
         workspace.discardEditor();
-        p.onListChanged();
+        onListChangedRef.current();
         await runDetail();
         setNotice('单据已更新，请核对最新内容。');
         return;
@@ -1248,7 +1296,7 @@ export function TransferDetailDrawerV2(p: {
     } finally {
       if (scope.active) setPreparing(false);
     }
-  }, [workspace, scope, p, runDetail, denied]);
+  }, [workspace, scope, runDetail, denied]);
 
   useEffect(() => {
     if (!p.visible || isCreate || !data) return;
@@ -1260,7 +1308,12 @@ export function TransferDetailDrawerV2(p: {
     }
   }, [p.visible, isCreate, data, p.existingEdit, session.ordinary, principal, editing, unsupportedEdit, workspace, beginEditExisting]);
 
-  const busy = ['submitting', 'checking', 'replaying'].includes(writeState.write.phase) || preparing || approving || createState.preparing || writeState.editor?.phase === 'loading' || workspace.existingDocument?.getSnapshot().preparing === true;
+  const busy = ['submitting', 'checking', 'replaying', 'uncertain', 'committed'].includes(writeState.write.phase)
+    || preparing
+    || approving
+    || createState.preparing
+    || writeState.editor?.phase === 'loading'
+    || workspace.existingDocument?.getSnapshot().preparing === true;
   const activeProposal = isCreate ? session.proposal : (editing ? (workspace.existingDocument?.getSnapshot().proposal ?? null) : null);
   const sizeGroupBlocked = Boolean(activeProposal && footerInfo.sizeGroupBlocked);
 
@@ -1269,33 +1322,34 @@ export function TransferDetailDrawerV2(p: {
     workspace.discardEditor();
     session.proposal.reset(true);
     session.create.reset();
-    p.onListChanged();
-    p.onOpenDocument(transferId);
-  }, [stopScan, workspace, session.proposal, session.create, p]);
+    onListChangedRef.current();
+    onOpenDocumentRef.current(transferId);
+  }, [stopScan, workspace, session.proposal, session.create]);
 
   const refreshCommitted = useCallback(async (suppressAutoEdit = false): Promise<boolean> => {
     if (!docId) return false;
     const write = workspace.getSnapshot().write;
-    if (write.phase === 'committed' && write.result?.transferId === docId && workspace.getSnapshot().editor?.phase !== 'loading') {
-      const ok = await workspace.readCommittedDetail(scope, docId, session.readViewedDetail);
-      if (ok && scope.active && workspace.getSnapshot().write === write) {
-        const current = workspace.getSnapshot().editor?.current;
-        const shown = detailQuery.getSnapshot().success?.data;
-        if (current?.document.header.id === docId && (!shown || current.document.header.version >= shown.document.header.version) && workspace.adoptCurrent()) {
-          if (suppressAutoEdit) autoEditVersion.current = current.document.header.version;
-          detailQuery.acceptAuthoritative({ transferId: entityId('transfer', docId) }, current);
-          setEditing(false);
-          p.onListChanged();
-          return true;
-        }
+    const isActive = () => workspace.matchesIdentity(scope) && detailQuery.getSnapshot().phase !== 'disposed';
+    if (!isActive() || write.phase !== 'committed' || write.result?.transferId !== docId || workspace.getSnapshot().editor?.phase === 'loading') {
+      return false;
+    }
+    const ok = await workspace.readCommittedDetail(scope, docId, session.readViewedDetail);
+    if (ok && isActive() && workspace.getSnapshot().write === write) {
+      const current = workspace.getSnapshot().editor?.current;
+      const shown = detailQuery.getSnapshot().success?.data;
+      if (current?.document.header.id === docId && (!shown || current.document.header.version >= shown.document.header.version) && workspace.adoptCurrent() && isActive()) {
+        if (suppressAutoEdit) autoEditVersion.current = current.document.header.version;
+        detailQuery.acceptAuthoritative({ transferId: entityId('transfer', docId) }, current);
+        setEditing(false);
+        onListChangedRef.current();
+        return true;
       }
     }
-    p.onListChanged();
-    setEditing(false);
-    workspace.discardEditor();
-    await runDetail();
-    return true;
-  }, [docId, workspace, scope, session.readViewedDetail, detailQuery, p, runDetail]);
+    if (isActive() && workspace.getSnapshot().write === write) {
+      setNotice('原操作已确认，当前单据尚需重新读取。');
+    }
+    return false;
+  }, [docId, workspace, scope, session.readViewedDetail, detailQuery]);
 
   const submitDisplayedAction = useCallback(async (shown: TransferDetailDto, action: 'APPROVE' | 'UNAPPROVE' | 'VOID'): Promise<'committed' | 'changed' | 'failed'> => {
     if ((!session.ordinary && shown.stockBasis !== 'RUNTIME_LEDGER') || !scope.active) return 'failed';
@@ -1329,7 +1383,7 @@ export function TransferDetailDrawerV2(p: {
       await refreshCommitted();
     } else if (result === 'changed') {
       autoEditVersion.current = null;
-      p.onListChanged();
+      onListChangedRef.current();
       await runDetail();
       setNotice('单据已更新，请核对最新内容后再操作。');
     } else {
@@ -1338,7 +1392,7 @@ export function TransferDetailDrawerV2(p: {
       }
       setNotice(workspace.getSnapshot().notice ?? '单据已保存，但审核尚未完成，请核对后重试。');
     }
-  }, [docId, refreshCommitted, scope.active, detailQuery, submitDisplayedAction, p, runDetail, workspace]);
+  }, [docId, refreshCommitted, scope.active, detailQuery, submitDisplayedAction, runDetail, workspace]);
 
   const approveNewlyCreated = useCallback(async (transferId: string, version: number) => {
     setApproving(true);
@@ -1392,6 +1446,8 @@ export function TransferDetailDrawerV2(p: {
     }
   }, [scope, workspace, isCreate, approveNewlyCreated, finishCreatedToView, continueSavedApprove, refreshCommitted]);
 
+  const recoverRef = useRef(recover);
+  recoverRef.current = recover;
   useEffect(() => {
     const key = writeState.write.command?.requestKey ?? null;
     if (writeState.write.phase !== 'uncertain' || !key) {
@@ -1399,12 +1455,12 @@ export function TransferDetailDrawerV2(p: {
       if (writeState.write.phase === 'rejected') approveAfterSavePending.current = false;
       return;
     }
-    setRecovery(true);
     if (autoChecked.current !== key) {
       autoChecked.current = key;
-      void recover(workspace.checkReceipt());
+      setRecovery(true);
+      void recoverRef.current(workspace.checkReceipt());
     }
-  }, [writeState.write.phase, writeState.write.command?.requestKey, workspace, recover]);
+  }, [writeState.write.phase, writeState.write.command?.requestKey, workspace]);
 
   const validateActiveProposal = (): boolean => {
     if (!activeProposal) return true;
@@ -1539,30 +1595,39 @@ export function TransferDetailDrawerV2(p: {
     if (!data || exporting || !scope.active) return;
     const h = data.document.header;
     if (h.status === 'VOID') return;
+    exportCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    exportCtrlRef.current = ctrl;
+    const signal = AbortSignal.any([scope.signal, ctrl.signal]);
     setExporting(true);
     setNotice('');
     try {
       const readOne = () => session.readViewedDetail({
         parameters: { transferId: entityId('transfer', h.id) },
-        signal: scope.signal,
+        signal,
         identity: scope.identity,
         routeInstanceId: scope.routeInstanceId,
         entityId: h.id,
       });
       const verify = (d: TransferDetailDto) => {
         try { assertTransferDetailsUnchanged([{ documentId: h.id, version: h.version, number: h.number }], [d]); }
-        catch (stale) { p.onListChanged(); void runDetail(); throw stale; }
+        catch (stale) { onListChangedRef.current(); void runDetail(); throw stale; }
       };
       const latest = await readOne();
+      if (signal.aborted) return;
       verify(latest);
-      const workbook = await createTransferYintaiWorkbook([latest], scope, yintaiReader, scope.signal);
+      const workbook = await createTransferYintaiWorkbook([latest], scope, yintaiReader, signal);
+      if (signal.aborted) return;
       verify(await readOne());
+      if (signal.aborted) return;
       triggerXlsxDownload(workbook.bytes, workbook.filename);
     } catch (err) {
+      if (ctrl.signal.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) denied(err);
       else if (scope.active) setNotice(err instanceof Error ? err.message : '银泰模版导出失败，请重试。');
     } finally {
-      if (scope.active) setExporting(false);
+      if (exportCtrlRef.current === ctrl) exportCtrlRef.current = null;
+      if (scope.active && !ctrl.signal.aborted) setExporting(false);
     }
   };
 
@@ -1576,30 +1641,32 @@ export function TransferDetailDrawerV2(p: {
       setDiscardOpen(true);
       return;
     }
+    exportCtrlRef.current?.abort();
     stopScan();
-    workspace.discardEditor();
+    if (!workspace.discardEditor()) return;
     if (isCreate) {
       session.proposal.reset(true);
       session.create.reset();
     }
-    p.onClose();
+    onCloseRef.current();
   };
 
   const confirmDiscard = () => {
     if (busy) return;
+    exportCtrlRef.current?.abort();
     stopScan();
     if (isCreate) {
       if (!session.create.getSnapshot().preparing && !workspace.hasUnresolvedWrite && workspace.discardEditor() && session.proposal.reset(true) && session.create.reset()) {
         setDiscardOpen(false);
         setEditing(false);
-        p.onClose();
+        onCloseRef.current();
       }
       return;
     }
-    workspace.discardEditor();
+    if (!workspace.discardEditor()) return;
     setDiscardOpen(false);
     setEditing(false);
-    p.onClose();
+    onCloseRef.current();
   };
 
   const toggleScan = () => {
@@ -1820,11 +1887,15 @@ export function TransferDetailDrawerV2(p: {
         onClose={requestClose}
       >
         <div className="td-alerts">
-          {notice || writeState.notice ? (
-            <UiAlertBar tone="info" label="提示" onClose={() => setNotice('')}>
-              {notice || writeState.notice}
-            </UiAlertBar>
-          ) : null}
+          {(() => {
+            const prepNotice = isCreate ? createState.notice : (workspace.existingDocument?.getSnapshot().notice ?? null);
+            const displayNotice = notice || prepNotice || writeState.notice;
+            return displayNotice ? (
+              <UiAlertBar tone="info" label="提示" onClose={() => setNotice('')}>
+                {displayNotice}
+              </UiAlertBar>
+            ) : null;
+          })()}
 
           {['submitting', 'checking', 'replaying'].includes(writeState.write.phase) ? (
             <UiAlertBar tone="info" label="提交中" actions={<UiButton onClick={() => workspace.cancelWaiting()}>取消等待</UiButton>}>

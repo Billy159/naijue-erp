@@ -346,23 +346,33 @@ export function TransferListV2(p: {
         entityId: row.documentId,
       }),
     );
-    const details = await readAll();
     try {
-      assertTransferDetailsUnchanged(targets, details);
-    } catch (stale) {
-      refreshCurrent();
-      throw stale;
+      const details = await readAll();
+      try {
+        assertTransferDetailsUnchanged(targets, details);
+      } catch (stale) {
+        setExportPreviewRows(null);
+        refreshCurrent();
+        throw stale;
+      }
+      const workbook = await createTransferYintaiWorkbook(details, p.session.scope, yintaiReader, combined);
+      const recheck = await readAll();
+      try {
+        assertTransferDetailsUnchanged(targets, recheck);
+      } catch (stale) {
+        setExportPreviewRows(null);
+        refreshCurrent();
+        throw stale;
+      }
+      triggerXlsxDownload(workbook.bytes, workbook.filename);
+      setBatchBanner(`已合并导出 ${targets.length} 张调拨单（银泰模版）。`);
+    } catch (err) {
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
+        setExportPreviewRows(null);
+        p.denied(err);
+      }
+      throw err;
     }
-    const workbook = await createTransferYintaiWorkbook(details, p.session.scope, yintaiReader, combined);
-    const recheck = await readAll();
-    try {
-      assertTransferDetailsUnchanged(targets, recheck);
-    } catch (stale) {
-      refreshCurrent();
-      throw stale;
-    }
-    triggerXlsxDownload(workbook.bytes, workbook.filename);
-    setBatchBanner(`已合并导出 ${targets.length} 张调拨单（银泰模版）。`);
   };
 
   const totals = useDocumentListTotals({
@@ -736,7 +746,16 @@ export function TransferListV2(p: {
 
       <TransferBatchExportModal
         rows={exportPreviewRows}
-        summaryQty={selectedQtyText}
+        summaryQty={(() => {
+          let sum = 0n;
+          for (const r of exportPreviewRows ?? []) {
+            if (r.totalQuantity) {
+              const raw = r.totalQuantity.startsWith('-') ? r.totalQuantity.slice(1) : r.totalQuantity;
+              if (/^\d+$/.test(raw)) sum += BigInt(raw);
+            }
+          }
+          return transferCount(sum.toString());
+        })()}
         onCancel={() => setExportPreviewRows(null)}
         onSubmit={signal => executeBatchExport(exportPreviewRows ?? [], signal)}
         onDone={() => { setExportPreviewRows(null); setBatchMode('normal'); setSelectedIds(new Set()); }}

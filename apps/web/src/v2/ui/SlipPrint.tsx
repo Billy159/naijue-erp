@@ -7,6 +7,7 @@ export interface UiSlipPrintMeta {
 
 export interface UiSlipPrintRow {
   key: string;
+  seq?: string | number;
   productName: string;
   productCode: string;
   spec: string;
@@ -26,6 +27,10 @@ export interface UiSlipPrintPreviewProps {
   meta: readonly UiSlipPrintMeta[];
   sections: readonly UiSlipPrintSection[];
   totalQuantity: number;
+  pageNumber?: number;
+  totalPages?: number;
+  pageTotalQuantity?: number;
+  showDocumentFooter?: boolean;
   summaryText?: string;
   voidNotice?: string;
   rowsPerPage?: number;
@@ -39,6 +44,10 @@ export function UiSlipPrintPreview({
   meta,
   sections,
   totalQuantity,
+  pageNumber = 1,
+  totalPages = 1,
+  pageTotalQuantity,
+  showDocumentFooter = true,
   summaryText,
   voidNotice,
   rowsPerPage = 10,
@@ -72,7 +81,7 @@ export function UiSlipPrintPreview({
         >
           <div className="nj-slip-head">
             <h4 className="nj-slip-title">{title}</h4>
-            <span className="nj-slip-pager">第 1 / 1 页</span>
+            <span className="nj-slip-pager">第 {pageNumber} / {totalPages} 页</span>
           </div>
 
           {voidNotice ? (
@@ -135,7 +144,7 @@ export function UiSlipPrintPreview({
                         renderedRows += 1;
                         return (
                           <tr key={r.key}>
-                            <td>{seq}</td>
+                            <td>{r.seq ?? seq}</td>
                             <td className="is-left" title={r.productName}>{r.productName}</td>
                             <td title={r.productCode}>{r.productCode}</td>
                             <td title={r.spec}>{r.spec}</td>
@@ -151,16 +160,18 @@ export function UiSlipPrintPreview({
                 })
               )}
               <tr className="nj-slip-total-row">
-                <td colSpan={4 + slotCount} className="is-right">合计</td>
-                <td className="is-bold">{totalQuantity}</td>
+                <td colSpan={4 + slotCount} className="is-right">{totalPages > 1 ? '本页小计' : '合计'}</td>
+                <td className="is-bold">{pageTotalQuantity ?? totalQuantity}</td>
               </tr>
             </tbody>
           </table>
 
-          <div className="nj-slip-foot">
-            <span>{summaryText ? <><strong>商品汇总：</strong>{summaryText}</> : null}</span>
-            <span><strong>整单调拨总数：</strong>{totalQuantity} 件</span>
-          </div>
+          {showDocumentFooter ? (
+            <div className="nj-slip-foot">
+              <span>{summaryText ? <><strong>商品汇总：</strong>{summaryText}</> : null}</span>
+              <span><strong>整单调拨总数：</strong>{totalQuantity} 件</span>
+            </div>
+          ) : null}
         </div>
       </article>
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createLabelApiClient, type LabelPrintBatchResult } from '../../../app/runtime/labels/api.ts';
 import { LabelPrintModal } from '../../../app/runtime/labels/label-print-modal.tsx';
 import { ensureLabelPrintingStyles } from '../../../app/runtime/labels/styles.ts';
@@ -79,6 +79,7 @@ export function TransferLabelModalHostV2(p: {
   const [qtys, setQtys] = useState<Record<string, string>>({});
   const [resolving, setResolving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const resolveCtrlRef = useRef<AbortController | null>(null);
   const [batch, setBatch] = useState<{
     res: LabelPrintBatchResult;
     items: readonly { skuId: string; quantity: number }[];
@@ -87,6 +88,8 @@ export function TransferLabelModalHostV2(p: {
   } | null>(null);
 
   useEffect(() => {
+    resolveCtrlRef.current?.abort();
+    resolveCtrlRef.current = null;
     if (!p.request) {
       setBatch(null);
       setError(null);
@@ -121,7 +124,11 @@ export function TransferLabelModalHostV2(p: {
       .finally(() => {
         if (!ctrl.signal.aborted) setResolving(false);
       });
-    return () => ctrl.abort();
+    return () => {
+      ctrl.abort();
+      resolveCtrlRef.current?.abort();
+      resolveCtrlRef.current = null;
+    };
   }, [p.request, api]);
 
   const isValidQty = (raw: string) => {
@@ -130,20 +137,26 @@ export function TransferLabelModalHostV2(p: {
   };
 
   const resolveItems = async (items: readonly { skuId: string; quantity: number }[]) => {
-    if (!p.request) return;
+    const req = p.request;
+    if (!req) return;
     if (items.length === 0) {
       setError('请至少填写一个尺码的打印张数。');
       return;
     }
+    resolveCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    resolveCtrlRef.current = ctrl;
     setResolving(true);
     setError(null);
     try {
-      const res = await api.resolvePrintBatch({ labelKind: 'PRICE_TAG', items });
-      setBatch({ res, items, title: p.request.title, ...(p.request.sessionScope ? { sessionScope: p.request.sessionScope } : {}) });
+      const res = await api.resolvePrintBatch({ labelKind: 'PRICE_TAG', items }, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      setBatch({ res, items, title: req.title, ...(req.sessionScope ? { sessionScope: req.sessionScope } : {}) });
     } catch (err) {
-      setError(err instanceof Error ? err.message : '加载吊牌打印数据失败');
+      if (!ctrl.signal.aborted) setError(err instanceof Error ? err.message : '加载吊牌打印数据失败');
     } finally {
-      setResolving(false);
+      if (resolveCtrlRef.current === ctrl) resolveCtrlRef.current = null;
+      if (!ctrl.signal.aborted) setResolving(false);
     }
   };
 

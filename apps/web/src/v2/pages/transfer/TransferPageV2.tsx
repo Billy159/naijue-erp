@@ -7,7 +7,7 @@ import { transferParameters } from '../../../transfers/model.ts';
 import { emptyTransferFilter } from '../../../transfers/contracts.ts';
 import { createInventoryHttpReader } from '../../../transport/inventory-http-reader.ts';
 import type { V2Session } from '../../app/runtime.ts';
-import { createV2TransferSession } from './session.ts';
+import { canLeaveV2Transfer, createV2TransferSession } from './session.ts';
 import { TransferDetailDrawerV2 } from './TransferDetailDrawerV2.tsx';
 import { TransferListV2 } from './TransferListV2.tsx';
 
@@ -18,6 +18,7 @@ export function TransferPageV2(p: {
   principal: AuthenticationPrincipal;
   configuration: ProductionHostConfiguration;
   initialRoute: TransferRouteState;
+  registerLeaveGuard?: (fn: () => { readonly canLeave: boolean; readonly blockedReason?: string; readonly forceDiscard?: () => void }) => void;
   onRouteChange: (next: TransferRouteState) => void;
 }) {
   const newRequestKey = useMemo(() => () => crypto.randomUUID(), []);
@@ -30,6 +31,29 @@ export function TransferPageV2(p: {
   }), [p.session, p.principal.accountId, newRequestKey, p.configuration.routes.transfers]);
 
   useEffect(() => () => transferSession.dispose(), [transferSession]);
+
+  useEffect(() => {
+    if (!p.registerLeaveGuard) return;
+    p.registerLeaveGuard(() => {
+      if (transferSession.workspace.hasUnresolvedWrite || transferSession.create.getSnapshot().preparing) {
+        return { canLeave: false, blockedReason: '当前调拨单正在提交或等待服务器确认结果，请等待完成后再离开。' };
+      }
+      if (!canLeaveV2Transfer(transferSession)) {
+        return {
+          canLeave: false,
+          forceDiscard: () => {
+            if (!transferSession.workspace.hasUnresolvedWrite) {
+              transferSession.workspace.discardEditor();
+              transferSession.proposal.reset(true);
+              transferSession.create.reset();
+            }
+          },
+        };
+      }
+      return { canLeave: true };
+    });
+    return () => { p.registerLeaveGuard?.(() => ({ canLeave: true })); };
+  }, [p.registerLeaveGuard, transferSession]);
 
   const inventoryReader = useMemo(() => createInventoryHttpReader(p.session.http), [p.session.http]);
   const productReader = useMemo(() => createProductHttpReader(p.session.http), [p.session.http]);

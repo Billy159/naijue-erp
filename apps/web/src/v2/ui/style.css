@@ -208,3 +208,42 @@ body {
   opacity: 0;
   pointer-events: none;
 }
+
+/* Scoped button styling for hardware BarTender LabelPrintModal in standalone V2 */
+.lp-modal-card .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--nj-radius-control);
+  border: 1px solid var(--nj-color-border-strong);
+  background: var(--nj-color-surface);
+  color: var(--nj-color-text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.lp-modal-card .btn:hover:not(:disabled) {
+  background: var(--nj-color-surface-subtle);
+  border-color: #c9cdd4;
+}
+.lp-modal-card .btn.primary {
+  background: var(--nj-color-primary);
+  border-color: var(--nj-color-primary);
+  color: #ffffff;
+}
+.lp-modal-card .btn.primary:hover:not(:disabled) {
+  background: var(--nj-color-primary-hover);
+  border-color: var(--nj-color-primary-hover);
+}
+.lp-modal-card .btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.td-print-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
