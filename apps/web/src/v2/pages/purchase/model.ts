@@ -4,12 +4,10 @@ import { defaultDocumentFit, standardDocumentFitSkus } from '../../../current-fo
 import { formatPurchaseDecimal, parsePriceToMinor, type PurchaseBusinessType, type PurchaseDetailDto, type PurchaseSaveLineInput } from '../../../purchases/contracts.ts';
 import type { DocumentSubRouteState } from '../../app/route-registry-core.ts';
 import type { UiSizeMatrixRowError } from '../../ui/index.ts';
-
 export const MAX_REVERSIBLE_QTY = 9_223_372_036_854_775_807n;
 export const MAX_ABS_MINOR = 9_999_999_999_999_999_99n;
 export const MAX_PURCHASE_LINES = 200;
 export const DEFAULT_PURCHASE_EMPTY_SIZES = ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL', '无尺码'].map(name => ({ id: name, name }));
-
 export interface PurchaseMatrixCell { readonly skuId?: string; readonly lineId?: string; readonly quantity: string }
 export interface PurchaseRowState {
   readonly key: string; readonly productId: string; readonly productCode: string; readonly productName: string;
@@ -20,10 +18,8 @@ export interface PurchaseRowState {
   readonly ungrouped?: boolean; readonly sourceIsSnapshot?: boolean;
 }
 export interface PurchaseFieldErrors { businessDate?: string; supplier?: string; warehouse?: string; responsible?: string }
-
 let rowSeq = 1;
 export function freshPurchaseRowKey(): string { return `pu-row-${rowSeq++}`; }
-
 export function parsePurchaseSubRouteHash(rawHash: string): DocumentSubRouteState {
   const path = (rawHash.replace(/^#/, '').split('?')[0] ?? '').replace(/^\/+/, '');
   if (path === 'purchase/new') return { mode: 'create' };
@@ -33,7 +29,6 @@ export function parsePurchaseSubRouteHash(rawHash: string): DocumentSubRouteStat
   }
   return { mode: 'list' };
 }
-
 export function normalizePurchaseCellInput(raw: string, businessType: PurchaseBusinessType): string {
   const t = raw.trim();
   if (t === '' || t === '0' || t === '-0' || t === '+0') return '';
@@ -44,7 +39,6 @@ export function normalizePurchaseCellInput(raw: string, businessType: PurchaseBu
   if (businessType === 'RETURN' && /^[1-9]\d{0,18}$/.test(t)) return `-${t}`;
   return raw;
 }
-
 export function parsePurchaseQty(raw: string, businessType: PurchaseBusinessType): bigint | null {
   const s = raw.trim();
   if (s === '' || s === '0' || s === '-0') return 0n;
@@ -53,30 +47,38 @@ export function parsePurchaseQty(raw: string, businessType: PurchaseBusinessType
   if (n < -MAX_REVERSIBLE_QTY || n > MAX_REVERSIBLE_QTY) return null;
   return businessType === 'RETURN' ? (n > 0n ? -n : n) : n;
 }
-
+export function countRowsSignCells(rows: readonly PurchaseRowState[]): { readonly positiveCount: number; readonly negativeCount: number } {
+  let positiveCount = 0, negativeCount = 0;
+  for (const row of rows) {
+    for (const cell of Object.values(row.cells)) {
+      const t = cell.quantity.trim();
+      if (/^[1-9]\d{0,18}$/.test(t)) positiveCount += 1;
+      else if (/^-[1-9]\d{0,18}$/.test(t)) negativeCount += 1;
+    }
+  }
+  return { positiveCount, negativeCount };
+}
 export function convertRowsForBusinessType(rows: readonly PurchaseRowState[], nextType: PurchaseBusinessType): { readonly rows: readonly PurchaseRowState[]; readonly flippedCount: number } {
-  if (nextType !== 'RETURN') return { rows, flippedCount: 0 };
   let flippedCount = 0;
   const nextRows = rows.map(row => {
     let changed = false;
     const nextCells: Record<string, PurchaseMatrixCell> = {};
     for (const [sid, cell] of Object.entries(row.cells)) {
       const t = cell.quantity.trim();
-      if (/^[1-9]\d{0,18}$/.test(t)) { flippedCount += 1; changed = true; nextCells[sid] = { ...cell, quantity: `-${t}` }; }
+      if (nextType === 'RETURN' && /^[1-9]\d{0,18}$/.test(t)) { flippedCount += 1; changed = true; nextCells[sid] = { ...cell, quantity: `-${t}` }; }
+      else if (nextType === 'PURCHASE' && /^-[1-9]\d{0,18}$/.test(t)) { flippedCount += 1; changed = true; nextCells[sid] = { ...cell, quantity: t.slice(1) }; }
       else nextCells[sid] = cell;
     }
     return changed ? { ...row, cells: nextCells } : row;
   });
   return { rows: nextRows, flippedCount };
 }
-
 export function autoFitForColor(skus: readonly CurrentFormSku[], colorId: string): string {
   if (!colorId) return '';
   const colorFits = [...new Map(skus.filter(s => s.colorId === colorId).map(s => [s.fitId, s.fitName])).entries()];
   if (colorFits.length === 1) return colorFits[0]![0];
   return defaultDocumentFit(standardDocumentFitSkus(skus), colorId)?.id ?? '';
 }
-
 export function rowDirectionSign(row: PurchaseRowState, businessType: PurchaseBusinessType): 'IN' | 'OUT' | 'EMPTY' | 'MIXED' {
   if (businessType === 'RETURN') return 'OUT';
   let pos = false, neg = false;
@@ -87,12 +89,10 @@ export function rowDirectionSign(row: PurchaseRowState, businessType: PurchaseBu
   }
   return pos && neg ? 'MIXED' : pos ? 'IN' : neg ? 'OUT' : 'EMPTY';
 }
-
 export function normalizedPriceKey(unitPrice: string): string {
   const minor = parsePriceToMinor(unitPrice);
   return minor !== null ? formatPurchaseDecimal(minor.toString()) : unitPrice.trim();
 }
-
 export function resolveRowSkuId(row: PurchaseRowState, sizeId: string, loadedSkus?: readonly CurrentFormSku[]): string | undefined {
   const direct = row.cells[sizeId]?.skuId ?? row.skuBySize[sizeId];
   if (direct) return direct;
@@ -100,7 +100,6 @@ export function resolveRowSkuId(row: PurchaseRowState, sizeId: string, loadedSku
   const pool = loadedSkus?.length ? loadedSkus : row.skus;
   return pool?.find(s => s.colorId === row.colorId && s.fitId === row.fitId && s.sizeId === sizeId)?.id;
 }
-
 export function buildInitialPurchaseRows(detail: PurchaseDetailDto): PurchaseRowState[] {
   const skuMap = new Map<string, PurchaseDetailDto['catalog']['skus'][number]>(detail.catalog.skus.map(s => [s.skuId, s]));
   const activeGroupSizes = new Map<string, Set<string>>(detail.catalog.sizeGroups.map(g => [g.sizeGroupId, new Set<string>(g.members.map(m => m.sizeId))]));
@@ -137,10 +136,8 @@ export function buildInitialPurchaseRows(detail: PurchaseDetailDto): PurchaseRow
   }
   return rows;
 }
-
 export interface PurchaseRowStat { readonly qty: bigint; readonly amount: bigint; readonly priceValid: boolean; readonly qtyValid: boolean; readonly hasAnyQty: boolean; readonly overflow: boolean }
 export interface PurchaseSummaryStats { readonly styles: number; readonly inQty: bigint; readonly retQty: bigint; readonly netQty: bigint; readonly netAmount: bigint; readonly hasInvalid: boolean; readonly rowStats: ReadonlyMap<string, PurchaseRowStat> }
-
 export function computePurchaseSummary(rows: readonly PurchaseRowState[], businessType: PurchaseBusinessType): PurchaseSummaryStats {
   let inQty = 0n, retQty = 0n, netAmount = 0n, hasInvalid = false;
   const products = new Set<string>();
@@ -172,7 +169,6 @@ export function computePurchaseSummary(rows: readonly PurchaseRowState[], busine
   }
   return { styles: products.size, inQty, retQty, netQty: inQty - retQty, netAmount, hasInvalid, rowStats };
 }
-
 export function findMergeConflictRow(
   rows: readonly PurchaseRowState[], sourceRowKey: string,
   target: { readonly productId: string; readonly colorId: string; readonly fitId: string; readonly unitPrice: string; readonly sign: 'IN' | 'OUT' | 'EMPTY' | 'MIXED' },
@@ -190,7 +186,6 @@ export function findMergeConflictRow(
   }
   return null;
 }
-
 export function mergeRowIntoTarget(
   rows: readonly PurchaseRowState[], sourceRowKey: string, targetRowKey: string, businessType: PurchaseBusinessType, skus?: readonly CurrentFormSku[],
 ): { readonly ok: true; readonly rows: readonly PurchaseRowState[] } | { readonly ok: false; readonly message: string } {
@@ -216,13 +211,11 @@ export function mergeRowIntoTarget(
   }
   return { ok: true, rows: rows.filter(r => r.key !== sourceRowKey).map(r => (r.key === targetRowKey ? { ...r, skuBySize: targetSkuBySize, cells: mergedCells } : r)) };
 }
-
 export interface PurchaseSpecChangeResult {
   readonly status: 'updated' | 'needs-merge' | 'error'; readonly rows?: readonly PurchaseRowState[]; readonly targetRowKey?: string;
   readonly conflictRowKey?: string; readonly nextColorId?: string; readonly nextColorName?: string; readonly nextFitId?: string; readonly nextFitName?: string;
   readonly movingQuantity?: string; readonly message?: string;
 }
-
 export function replaceRowSpec(
   rows: readonly PurchaseRowState[], rowKey: string, kind: 'color' | 'fit', nextId: string,
   skus: readonly CurrentFormSku[], businessType: PurchaseBusinessType, allowMerge: boolean,
@@ -259,7 +252,6 @@ export function replaceRowSpec(
   for (const [sid, cell] of Object.entries(row.cells)) updatedCells[sid] = skuBySize[sid] ? { ...cell, skuId: skuBySize[sid] } : { quantity: cell.quantity, ...(cell.lineId ? { lineId: cell.lineId } : {}) };
   return { status: 'updated', targetRowKey: rowKey, rows: rows.map(r => (r.key !== rowKey ? r : { ...r, colorId: nextColorId, colorName: nextColorName, fitId: nextFitId, fitName: nextFitName, skuBySize, cells: updatedCells })) };
 }
-
 export function canReplaceRowProduct(
   currentRow: PurchaseRowState,
   nextProduct: { readonly id: string; readonly code: string; readonly name: string; readonly sizeGroupId?: string | null },
@@ -272,7 +264,6 @@ export function canReplaceRowProduct(
   }
   return { allowed: true };
 }
-
 /** Strips stale skuId/lineId and drops empty-quantity cells so product swap never binds old lineId or ghost size columns. */
 export function prepareRowForProductReplacement(
   row: PurchaseRowState,
@@ -290,7 +281,6 @@ export function prepareRowForProductReplacement(
     cells: cleanCells, skuBySize: {}, skus: [], skuPhase: 'loading', defaultSupplier: null, ungrouped: false,
   };
 }
-
 export function applyPurchaseProductLoadedToRow(
   rows: readonly PurchaseRowState[], rowKey: string,
   product: { readonly id: string; readonly code: string; readonly name: string; readonly sizeGroupId?: string | null },
@@ -322,9 +312,7 @@ export function applyPurchaseProductLoadedToRow(
   });
   return { rows: nextRows, resolvedReady };
 }
-
 export interface PurchaseValidationResult { readonly ok: boolean; readonly fieldErrors: PurchaseFieldErrors; readonly rowErrors: Record<string, UiSizeMatrixRowError>; readonly bannerError?: string; readonly lines?: PurchaseSaveLineInput[] }
-
 export function validateAndCollectPurchaseLines(input: {
   readonly businessDate: string; readonly businessType: PurchaseBusinessType;
   readonly supplier: { readonly id: string; readonly name: string } | null;
@@ -395,7 +383,6 @@ export function validateAndCollectPurchaseLines(input: {
   if (totalMinor > MAX_ABS_MINOR || totalMinor < -MAX_ABS_MINOR) return { ok: false, fieldErrors, rowErrors, bannerError: '整单应付净额超出系统上限，请拆单录入。' };
   return { ok: true, fieldErrors, rowErrors, lines };
 }
-
 export interface PurchaseScanHitInput {
   readonly rows: readonly PurchaseRowState[]; readonly businessType: PurchaseBusinessType;
   readonly sku: { readonly id: string; readonly productId: string; readonly productCode: string; readonly productName: string; readonly sizeGroupId: string; readonly colorId: string; readonly colorName: string; readonly fitId: string; readonly fitName: string; readonly sizeId: string; readonly sizeName: string };
@@ -404,7 +391,6 @@ export interface PurchaseScanHitInput {
 export type PurchaseScanHitResult =
   | { readonly ok: true; readonly rows: readonly PurchaseRowState[]; readonly rowKey: string; readonly sizeId: string; readonly before: string | null; readonly after: string; readonly unitPrice: string }
   | { readonly ok: false; readonly message: string };
-
 export function applyPurchaseScanHit({ rows, businessType, sku, defaultPrice, delta }: PurchaseScanHitInput): PurchaseScanHitResult {
   const wantedSign: 'IN' | 'OUT' = delta < 0n ? 'OUT' : 'IN';
   const compatible = (r: PurchaseRowState) => { const s = rowDirectionSign(r, businessType); return s === wantedSign || s === 'EMPTY'; };
@@ -413,7 +399,9 @@ export function applyPurchaseScanHit({ rows, businessType, sku, defaultPrice, de
   let idx = sameSize.length === 1 ? sameSize[0]! : -1;
   if (idx < 0) {
     const tp = normalizedPriceKey(defaultPrice);
-    idx = rows.findIndex(r => !r.sourceIsSnapshot && r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && normalizedPriceKey(r.unitPrice) === tp && compatible(r));
+    const sameSpecCompatible = rows.map((r, i) => (!r.sourceIsSnapshot && r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && compatible(r) ? i : -1)).filter(i => i >= 0);
+    const samePriceIdx = sameSpecCompatible.find(i => normalizedPriceKey(rows[i]!.unitPrice) === tp);
+    idx = samePriceIdx !== undefined ? samePriceIdx : (sameSpecCompatible.length === 1 ? sameSpecCompatible[0]! : -1);
   }
   if (idx >= 0) {
     const target = rows[idx]!, rawExisting = target.cells[sku.sizeId]?.quantity ?? '', oldVal = parsePurchaseQty(rawExisting, businessType);
@@ -430,7 +418,6 @@ export function applyPurchaseScanHit({ rows, businessType, sku, defaultPrice, de
     rows: [...rows, { key: newKey, productId: sku.productId, productCode: sku.productCode, productName: sku.productName, sizeGroupId: sku.sizeGroupId, colorId: sku.colorId, colorName: sku.colorName, fitId: sku.fitId, fitName: sku.fitName, unitPrice: defaultPrice, skuBySize: { [sku.sizeId]: sku.id }, cells: { [sku.sizeId]: { skuId: sku.id, quantity: afterQty } } }],
   };
 }
-
 export function resolvePurchaseSectionSizes(group: DictionarySizeGroup | undefined, rows: readonly PurchaseRowState[], sizeNames: Readonly<Record<string, string>>): { id: string; name: string; retainedOnly: boolean }[] {
   const sizes: { id: string; name: string; retainedOnly: boolean }[] = [], seen = new Set<string>();
   for (const sz of group?.sizes ?? []) if (!seen.has(sz.id)) { seen.add(sz.id); sizes.push({ id: sz.id, name: sz.name, retainedOnly: false }); }
@@ -441,7 +428,6 @@ export function resolvePurchaseSectionSizes(group: DictionarySizeGroup | undefin
   }
   return sizes;
 }
-
 export function formatScanUnitPrice(raw: string): string {
   const t = raw.trim();
   if (!t) return '未填';

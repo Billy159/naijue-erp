@@ -2,9 +2,7 @@ import { useState } from 'react';
 import { Button, Popover } from '@arco-design/web-react';
 import type { PurchaseCategorySummaryDto } from '../../../purchases/contracts.ts';
 import { UiCategorySummary } from '../../ui/index.ts';
-
 const absVal = (raw: string) => (raw.startsWith('-') ? raw.slice(1) : raw);
-
 export function PurchaseListCategoryCellV2({ summary }: { summary: PurchaseCategorySummaryDto | undefined }) {
   const [open, setOpen] = useState(false);
   if (!summary) return <span className="nj-muted">—</span>;
@@ -25,7 +23,6 @@ export function PurchaseListCategoryCellV2({ summary }: { summary: PurchaseCateg
     </div>
   );
 }
-
 export function PurchaseDetailCategoryFooterV2({ summary }: { summary: PurchaseCategorySummaryDto | undefined }) {
   if (!summary || summary.basis === 'UNKNOWN' || summary.items.length === 0) return null;
   const items = summary.items.map(it => ({ label: it.categoryName ?? '待确认分类', count: Number(absVal(it.value)) || 0 }));

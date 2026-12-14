@@ -19,10 +19,8 @@ import {
 import { usePurchaseSuppliers, usePurchaseWarehouses, useRemoteProductSearch } from './adapters.ts';
 import { PurchaseBatchApproveModalsV2, type PurchaseBatchFailureRow } from './PurchaseBatchDialogsV2.tsx';
 import { PurchaseListCategoryCellV2 } from './PurchaseCategoryCellV2.tsx';
-
 const BATCH_LIMIT = 50;
 interface BatchApproveResponse { readonly totalCount: number; readonly succeededCount: number; readonly failedCount: number; readonly results: readonly { readonly id: string; readonly status: 'APPROVED' | 'FAILED'; readonly message?: string }[] }
-
 export function PurchaseListV2(p: {
   scope: ReadScope; client: PurchaseHttpClient; http: HttpQueryOptions; accountId: string; hallId?: string | null;
   refreshEpoch: number; resetFilterEpoch: number; newRequestKey: () => string;
@@ -38,20 +36,21 @@ export function PurchaseListV2(p: {
   const [filterError, setFilterError] = useState('');
   const [pageData, setPageData] = useState<PurchaseListPageDto | null>(null);
   const [listSeq, setListSeq] = useState(0);
+  const [totalsQuerySeq, setTotalsQuerySeq] = useState(0);
+  const [draftCountSeq, setDraftCountSeq] = useState(1);
   const [draftCount, setDraftCount] = useState<number | undefined>(undefined);
   const [totalsState, setTotalsState] = useState<{ readonly seq: number; readonly phase: 'idle' | 'loading' | 'ready' | 'error'; readonly data: PurchaseTotalsDto | null }>({ seq: 0, phase: 'idle', data: null });
   const [totalsRetryTick, setTotalsRetryTick] = useState(0);
-
+  const lastExactTotalRef = useRef<string | null>(null);
+  const totalsFilterRef = useRef<PurchaseFilterDraft>(emptyPurchaseFilter());
   const reqCtrlRef = useRef<AbortController | null>(null);
   const lastAttemptRef = useRef<{ filter: PurchaseFilterDraft; page: number; pageSize: TransferPageSize }>({ filter: emptyPurchaseFilter(), page: 1, pageSize: 20 });
   const scrollRef = useRef<HTMLDivElement>(null);
-
   const { byId: warehouseById, warehouseOptions, error: warehouseError, retry: retryWarehouses } = usePurchaseWarehouses({ client: p.client, scope: p.scope, hallId: p.hallId ?? null, denied: p.denied });
   const { recent: recentWarehouses, commit: commitRecentWarehouses } = useWarehouseHistory(`nj.erp.purchase.recentWarehouses:${warehouseOptions.employeeWarehouseId || 'none'}`);
   const { suppliers, byId: supplierById, error: supplierError, retry: retrySuppliers } = usePurchaseSuppliers({ client: p.client, scope: p.scope, denied: p.denied });
   const remoteProducts = useRemoteProductSearch({ inventoryReader: p.inventoryReader, productReader: p.productReader, scope: p.scope, selected: draft.products, denied: p.denied });
-
-  const execute = useCallback((filter: PurchaseFilterDraft, targetPage: number, targetPageSize: TransferPageSize) => {
+  const execute = useCallback((filter: PurchaseFilterDraft, targetPage: number, targetPageSize: TransferPageSize, reason: 'filter' | 'mutate' | 'page' = 'filter') => {
     const dateErr = documentDateOrderMessage(filter.startDate ?? '', filter.endDate ?? '');
     if (dateErr) { setFilterError(dateErr); return; }
     setFilterError(''); reqCtrlRef.current?.abort();
@@ -62,56 +61,53 @@ export function PurchaseListV2(p: {
     setBusy(true); setListError('');
     void p.client.readList(snap, targetPage, targetPageSize, signal).then(res => {
       if (signal.aborted) return;
-      setApplied(snap); setPageSize(res.pageSize as TransferPageSize); setPageData(res); setListSeq(s => s + 1);
+      lastExactTotalRef.current = res.exactTotal;
+      setPageSize(res.pageSize as TransferPageSize); setPageData(res); setListSeq(s => s + 1);
+      if (reason !== 'page') { totalsFilterRef.current = snap; setApplied(snap); setTotalsQuerySeq(s => s + 1); }
+      if (reason === 'mutate') setDraftCountSeq(s => s + 1);
     }, err => {
       if (signal.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setListError('进货单读取失败，请重试。');
     }).finally(() => { if (reqCtrlRef.current === ctrl) { reqCtrlRef.current = null; setBusy(false); } });
   }, [p.client, p.scope, p.denied]);
-
-  useEffect(() => { execute(emptyPurchaseFilter(), 1, 20); return () => { reqCtrlRef.current?.abort(); reqCtrlRef.current = null; }; }, [execute]);
+  useEffect(() => { execute(emptyPurchaseFilter(), 1, 20, 'filter'); return () => { reqCtrlRef.current?.abort(); reqCtrlRef.current = null; }; }, [execute]);
   const lastRefreshRef = useRef(p.refreshEpoch);
-  useEffect(() => { if (p.refreshEpoch > 0 && p.refreshEpoch !== lastRefreshRef.current) { lastRefreshRef.current = p.refreshEpoch; const cur = lastAttemptRef.current; execute(cur.filter, cur.page, cur.pageSize); } }, [p.refreshEpoch, execute]);
+  useEffect(() => { if (p.refreshEpoch > 0 && p.refreshEpoch !== lastRefreshRef.current) { lastRefreshRef.current = p.refreshEpoch; const cur = lastAttemptRef.current; execute(cur.filter, cur.page, cur.pageSize, 'mutate'); } }, [p.refreshEpoch, execute]);
   const lastResetRef = useRef(p.resetFilterEpoch);
-  useEffect(() => { if (p.resetFilterEpoch > 0 && p.resetFilterEpoch !== lastResetRef.current) { lastResetRef.current = p.resetFilterEpoch; const fresh = emptyPurchaseFilter(); setDraft(fresh); setApplied(fresh); setFilterError(''); execute(fresh, 1, pageSize); } }, [p.resetFilterEpoch, pageSize, execute]);
-
+  useEffect(() => { if (p.resetFilterEpoch > 0 && p.resetFilterEpoch !== lastResetRef.current) { lastResetRef.current = p.resetFilterEpoch; const fresh = emptyPurchaseFilter(); setDraft(fresh); setApplied(fresh); setFilterError(''); execute(fresh, 1, pageSize, 'mutate'); } }, [p.resetFilterEpoch, pageSize, execute]);
   useEffect(() => {
-    if (!p.scope.active) return;
+    if (!p.scope.active || draftCountSeq === 0) return;
     const ctrl = new AbortController(), signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
     void p.client.readList({ ...emptyPurchaseFilter(), statuses: ['DRAFT'] }, 1, 1, signal).then(res => {
       if (signal.aborted) return;
       const n = Number(res.exactTotal); if (Number.isSafeInteger(n) && n >= 0) setDraftCount(n);
     }).catch(() => {});
     return () => ctrl.abort();
-  }, [p.client, p.scope, listSeq]);
-
+  }, [p.client, p.scope, draftCountSeq]);
   useEffect(() => {
-    if (listSeq === 0 || !pageData || pageData.exactTotal === '0') return;
-    const seq = listSeq, ctrl = new AbortController(), signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
+    if (totalsQuerySeq === 0 || lastExactTotalRef.current === '0') return;
+    const seq = totalsQuerySeq, ctrl = new AbortController(), signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
     setTotalsState({ seq, phase: 'loading', data: null });
-    void p.client.readTotals(applied, signal).then(data => { if (!signal.aborted) setTotalsState({ seq, phase: 'ready', data }); }, err => {
+    void p.client.readTotals(totalsFilterRef.current, signal).then(data => { if (!signal.aborted) setTotalsState({ seq, phase: 'ready', data }); }, err => {
       if (signal.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setTotalsState({ seq, phase: 'error', data: null });
     });
     return () => ctrl.abort();
-  }, [applied, listSeq, totalsRetryTick, pageData, p.client, p.scope, p.denied]);
-
+  }, [totalsQuerySeq, totalsRetryTick, p.client, p.scope, p.denied]);
   const setField = <K extends keyof PurchaseFilterDraft>(key: K, val: PurchaseFilterDraft[K]) => setDraft(old => ({ ...old, [key]: val }));
   const runQuery = (reset = false) => {
     const next = reset ? emptyPurchaseFilter() : draft;
     if (reset) setDraft(next); else commitRecentWarehouses({ warehouse: next.warehouses.map(w => w.id) });
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-    execute(next, 1, pageSize);
+    execute(next, 1, pageSize, 'filter');
   };
-
   const changed = JSON.stringify(draft) !== JSON.stringify(applied);
   const page = pageData?.page ?? 1, size = (pageData?.pageSize ?? pageSize) as TransferPageSize;
   const facts = transferPageFacts(page, size, pageData?.exactTotal ?? null);
-  const goto = (n: number) => { if (n >= 1 && BigInt(n) <= facts.pages) { if (scrollRef.current) scrollRef.current.scrollTop = 0; execute(applied, n, size); } };
+  const goto = (n: number) => { if (n >= 1 && BigInt(n) <= facts.pages) { if (scrollRef.current) scrollRef.current.scrollTop = 0; execute(applied, n, size, 'page'); } };
   useLayoutEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [page]);
-
   const rows = pageData?.items ?? [];
   const [batchActive, setBatchActive] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -122,9 +118,7 @@ export function PurchaseListV2(p: {
   const [approveSubmitting, setApproveSubmitting] = useState(false);
   const [approveResult, setApproveResult] = useState<{ readonly succeededCount: number; readonly failures: readonly PurchaseBatchFailureRow[] } | null>(null);
   const approveKeyRef = useRef<string | null>(null);
-
   useEffect(() => { setSelectedIds(new Set()); setBatchNotice(''); }, [listSeq, page, size, batchActive]);
-
   const eligibleRows = useMemo(() => (batchActive ? rows.filter(r => r.status === 'DRAFT') : []), [batchActive, rows]);
   const eligibleIdSet = useMemo(() => new Set(eligibleRows.map(r => r.id)), [eligibleRows]);
   const activeIds = useMemo(() => { const s = new Set<string>(); for (const id of selectedIds) if (eligibleIdSet.has(id)) s.add(id); return s; }, [selectedIds, eligibleIdSet]);
@@ -132,13 +126,11 @@ export function PurchaseListV2(p: {
   const maxSelectable = Math.min(eligibleRows.length, BATCH_LIMIT);
   const allSelected = maxSelectable > 0 && activeIds.size >= maxSelectable;
   const someSelected = activeIds.size > 0 && !allSelected;
-
   const batchSummaryText = useMemo(() => {
     let netQty = 0n, totalAmount = 0n;
     for (const r of selectedRows) { netQty += BigInt(r.incomingQuantity) - BigInt(r.returnQuantity); totalAmount += BigInt(r.totalAmount); }
     return `共选中 ${selectedRows.length} 张进货单，净入库 ${formatExactCount(netQty.toString())} 件，应付净额合计 ${formatExactMoney(totalAmount.toString())}。`;
   }, [selectedRows]);
-
   const toggleRow = (id: string) => {
     if (!eligibleIdSet.has(id) || approveSubmitting) return;
     setBatchBanner(''); setBatchError('');
@@ -158,7 +150,6 @@ export function PurchaseListV2(p: {
     setSelectedIds(next);
     setBatchNotice(eligibleRows.length > BATCH_LIMIT ? `当前页符合条件单据超过 ${BATCH_LIMIT} 张，已勾选前 ${BATCH_LIMIT} 张。` : '');
   };
-
   const submitBatchApprove = async () => {
     if (approveSubmitting || selectedRows.length === 0) return;
     const snap = [...selectedRows], rowById = new Map(snap.map(r => [r.id, r]));
@@ -172,7 +163,7 @@ export function PurchaseListV2(p: {
         return parsed as BatchApproveResponse;
       });
       if (!p.scope.active) return;
-      approveKeyRef.current = null; setApproveConfirmOpen(false); setBatchActive(false); setSelectedIds(new Set()); execute(applied, page, size);
+      approveKeyRef.current = null; setApproveConfirmOpen(false); setBatchActive(false); setSelectedIds(new Set()); execute(applied, page, size, 'mutate');
       const failures: PurchaseBatchFailureRow[] = res.results.filter(it => it.status === 'FAILED').map(it => {
         const r = rowById.get(it.id);
         return { id: it.id, number: r?.number ?? it.id, summary: r ? `${r.supplierName} · ${r.warehouseName}` : '', message: it.message ?? '审核未通过，请打开单据核对后再试。', ...(r ? { onOpen: () => p.onOpen(r) } : {}) };
@@ -182,31 +173,27 @@ export function PurchaseListV2(p: {
     } catch (err) {
       if (!p.scope.active) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) { setApproveConfirmOpen(false); p.denied(err); return; }
-      setBatchError(err instanceof Error ? err.message : '批量审核未完成，请刷新后核对单据状态。'); execute(applied, page, size);
+      setBatchError(err instanceof Error ? err.message : '批量审核未完成，请刷新后核对单据状态。'); execute(applied, page, size, 'mutate');
     } finally { if (p.scope.active) setApproveSubmitting(false); }
   };
-
   const supplierChoices = useMemo(() => {
     const merged = new Map<string, { id: string; name: string; code: string }>();
     for (const s of suppliers) merged.set(s.id, { id: s.id, name: s.name, code: s.code });
     for (const s of draft.suppliers) if (!merged.has(s.id)) merged.set(s.id, { id: s.id, name: s.name, code: '' });
     return [...merged.values()].map(s => ({ value: s.id, label: s.name, ...(s.code ? { meta: s.code } : {}), search: `${s.name} ${s.code}`.trim() }));
   }, [suppliers, draft.suppliers]);
-
   const mapById = (ids: string[], source: ReadonlyMap<string, { id: string; name: string }>, current: readonly { id: string; name: string }[]) => {
     const m = new Map<string, { id: string; name: string }>();
     for (const [id, x] of source) m.set(id, { id, name: x.name });
     for (const x of current) if (!m.has(x.id)) m.set(x.id, x);
     return ids.flatMap(id => { const hit = m.get(id); return hit ? [hit] : []; });
   };
-
   const renderQtyCell = (row: PurchaseSummaryDto) => {
     const inQ = BigInt(row.incomingQuantity), retQ = BigInt(row.returnQuantity);
     if (inQ > 0n && retQ > 0n) return <><span>进{transferCount(inQ.toString())}</span><span> · </span><span className="pu-neg">退{transferCount(retQ.toString())}</span></>;
     if (retQ > 0n) return <span className="pu-neg">-{transferCount(retQ.toString())}</span>;
     return transferCount(inQ.toString());
   };
-
   const columns: UiDataColumn<PurchaseSummaryDto>[] = [
     ...(batchActive ? [{
       key: 'select', headerClassName: 'nj-check-col', className: 'nj-check-col',
@@ -229,11 +216,9 @@ export function PurchaseListV2(p: {
     { key: 'updatedAt', header: '最后更新', className: 'nj-tabular', render: r => (r.updatedAt ? transferUpdatedMinute(r.updatedAt) : '—') },
     { key: 'actions', header: '操作', headerClassName: 'nj-align-right', className: 'nj-align-right', render: r => <UiCellLink onClick={e => { e.stopPropagation(); p.onOpen(r); }} aria-label={`查看 ${r.number}`}>查看</UiCellLink> },
   ];
-
-  const activeTotals = listSeq === 0 || !pageData ? { phase: 'idle' as const, data: null }
+  const activeTotals = totalsQuerySeq === 0 || !pageData ? { phase: 'idle' as const, data: null }
     : pageData.exactTotal === '0' ? { phase: 'ready' as const, data: { documentCount: '0', incomingQuantity: '0', returnQuantity: '0', netQuantity: '0', totalAmount: '0' } }
-      : totalsState.seq === listSeq ? totalsState : { phase: 'loading' as const, data: null };
-
+      : totalsState.seq === totalsQuerySeq ? totalsState : { phase: 'loading' as const, data: null };
   const summaryNode = activeTotals.phase === 'error'
     ? <>合计暂不可用 <UiCellLink disabled={busy} onClick={() => setTotalsRetryTick(n => n + 1)}>重试</UiCellLink></>
     : activeTotals.phase === 'ready' && activeTotals.data
@@ -241,23 +226,12 @@ export function PurchaseListV2(p: {
         ? <span>合计：进货 {formatExactCount(activeTotals.data.incomingQuantity)} 件，退货 <span className="pu-neg">{formatExactCount(activeTotals.data.returnQuantity)}</span> 件，净入库 {formatExactCount(activeTotals.data.netQuantity)} 件，金额 <span className={activeTotals.data.totalAmount.startsWith('-') ? 'pu-neg' : undefined}>{formatExactMoney(activeTotals.data.totalAmount)}</span></span>
         : `合计：数量 ${formatExactCount(activeTotals.data.netQuantity)} 件，金额 ${formatExactMoney(activeTotals.data.totalAmount)}`
       : (busy || activeTotals.phase === 'loading' ? '合计计算中…' : undefined);
-
-  const headerActions = batchActive ? (
-    <>
-      <UiButton disabled={approveSubmitting} onClick={() => setBatchActive(false)}>取消</UiButton>
-      <UiButton type="primary" disabled={selectedRows.length === 0 || approveSubmitting || busy} onClick={() => { approveKeyRef.current = null; setBatchError(''); setApproveConfirmOpen(true); }}>{selectedRows.length > 0 ? `确认批量审核 (${selectedRows.length})` : '确认批量审核'}</UiButton>
-    </>
-  ) : (
-    <>
-      <UiButton disabled={busy} onClick={() => { setBatchBanner(''); setBatchError(''); setBatchActive(true); }}>批量审核</UiButton>
-      <UiButton type="primary" onClick={p.onCreate}>+ 新增进货单</UiButton>
-    </>
-  );
-
+  const headerActions = batchActive
+    ? <><UiButton disabled={approveSubmitting} onClick={() => setBatchActive(false)}>取消</UiButton><UiButton type="primary" disabled={selectedRows.length === 0 || approveSubmitting || busy} onClick={() => { approveKeyRef.current = null; setBatchError(''); setApproveConfirmOpen(true); }}>{selectedRows.length > 0 ? `确认批量审核 (${selectedRows.length})` : '确认批量审核'}</UiButton></>
+    : <><UiButton disabled={busy} onClick={() => { setBatchBanner(''); setBatchError(''); setBatchActive(true); }}>批量审核</UiButton><UiButton type="primary" onClick={p.onCreate}>+ 新增进货单</UiButton></>;
   const statusChoices = useMemo(() => documentStatusChoices(draftCount), [draftCount]);
   const businessTypeChoices = useMemo(() => (['PURCHASE', 'RETURN'] as const).map(v => ({ value: v, label: purchaseBusinessTypeLabels[v] })), []);
   const isEmptySource = Boolean(pageData && !pageData.items.length && !draft.startDate && !draft.endDate && !draft.statuses.length && !draft.suppliers.length && !draft.warehouses.length && !draft.products.length && !draft.businessTypes.length && !draft.keyword.trim());
-
   return (
     <UiListPage>
       <UiPageHeader title="进货单列表" actions={headerActions} />
@@ -316,7 +290,7 @@ export function PurchaseListV2(p: {
         unit="张" pageSizeAriaLabel="每页进货单数量"
         totalLabel={pageData ? `共 ${transferCount(pageData.exactTotal)} 张` : '分页资料尚未读取'}
         summary={pageData ? summaryNode : undefined}
-        onPageChange={goto} onPageSizeChange={next => execute(applied, 1, next as TransferPageSize)}
+        onPageChange={goto} onPageSizeChange={next => execute(applied, 1, next as TransferPageSize, 'page')}
       />
       <PurchaseBatchApproveModalsV2
         confirmOpen={approveConfirmOpen} submitting={approveSubmitting} error={batchError} summaryText={batchSummaryText}

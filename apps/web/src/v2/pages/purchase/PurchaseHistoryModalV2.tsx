@@ -4,7 +4,6 @@ import type { PurchaseHistoryEntryDto } from '../../../purchases/contracts.ts';
 import type { PurchaseHttpClient } from '../../../purchases/http-client.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiAlertBar, UiButton, UiDetailTable, UiModal } from '../../ui/index.ts';
-
 const ACTION_LABELS: Readonly<Record<string, string>> = { CREATE: '创建', SAVE: '保存修改', APPROVE: '审核', UNAPPROVE: '弃审', VOID: '作废' };
 function formatTime(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -13,7 +12,6 @@ function formatTime(iso: string | null | undefined): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
-
 export function PurchaseHistoryModalV2(p: { visible: boolean; purchaseId: string | null; docNumber?: string; scope: ReadScope; client: PurchaseHttpClient; onClose: () => void; denied: (error: HttpQueryError) => void }) {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
@@ -21,7 +19,6 @@ export function PurchaseHistoryModalV2(p: { visible: boolean; purchaseId: string
   const [items, setItems] = useState<readonly PurchaseHistoryEntryDto[]>([]);
   const [total, setTotal] = useState(0);
   const [attempt, setAttempt] = useState(0);
-
   useEffect(() => {
     if (!p.visible || !p.purchaseId || !p.scope.active) return;
     const ctrl = new AbortController();
@@ -39,10 +36,8 @@ export function PurchaseHistoryModalV2(p: { visible: boolean; purchaseId: string
     }).finally(() => { if (!signal.aborted) setLoading(false); });
     return () => ctrl.abort();
   }, [p.visible, p.purchaseId, p.client, p.scope, page, attempt, p.denied]);
-
   useEffect(() => { if (!p.visible) setPage(1); }, [p.visible]);
   const pages = Math.max(1, Math.ceil(total / 20));
-
   return (
     <UiModal
       visible={p.visible} title={p.docNumber ? `操作历史 · ${p.docNumber}` : '进货单操作历史'} width={660} onCancel={p.onClose}

@@ -1,8 +1,6 @@
 import { UiAlertBar, UiButton, UiCellLink, UiDetailTable, UiModal } from '../../ui/index.ts';
-
 export interface PurchaseBatchPreviewRow { readonly id: string; readonly number: string; readonly summary: string; readonly metric: string; readonly negative?: boolean }
 export interface PurchaseBatchFailureRow { readonly id: string; readonly number: string; readonly summary: string; readonly message: string; readonly onOpen?: () => void }
-
 export function PurchaseBatchApproveModalsV2(p: {
   confirmOpen: boolean; submitting: boolean; error: string; summaryText: string; items: readonly PurchaseBatchPreviewRow[];
   result: { readonly succeededCount: number; readonly failures: readonly PurchaseBatchFailureRow[] } | null;
