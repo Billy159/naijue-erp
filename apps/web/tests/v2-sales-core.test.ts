@@ -28,6 +28,8 @@ import {
   type SalesSettlementInputLike,
 } from '../src/v2/pages/sales/sales-v2-core.ts';
 import { getSalesRowQuantity, V2SalesMatrixSession } from '../src/v2/pages/sales/session.ts';
+import { buildSalesHallChoices } from '../src/v2/pages/sales/adapters.ts';
+import { salesDraftCategories } from '../src/app/runtime/documents/sales-detail-summary.ts';
 import { ReadScope } from '../src/loading/read-scope.ts';
 import type { CurrentFormProduct, CurrentFormSku } from '../../../packages/application/src/current-form-ports.ts';
 
@@ -852,6 +854,58 @@ test('SKU view refactor: read-only discount back-calculation, inline size change
   }]);
   assert.equal(fullCap.ok, false);
   assert.match(fullCap.message ?? '', /200 行上限/);
+
+  // Hall ordering: current hall pinned -> Zhejiang -> Hangzhou -> 多立方 -> other cities, with city meta
+  const orderedHalls = buildSalesHallChoices([
+    { id: 'hf', name: '合肥政务银泰ST' },
+    { id: 'yw', name: '义乌银泰ST' },
+    { id: 'dq', name: '丁桥店XM' },
+    { id: 'dlf', name: '杭州多立方' },
+    { id: 'nh', name: '宁海大厦ST' },
+  ], 'yw');
+  assert.deepEqual(
+    orderedHalls.map(h => ({ id: h.value, meta: h.meta, badge: h.badge })),
+    [
+      { id: 'yw', meta: '金华', badge: '本厅' },
+      { id: 'dlf', meta: '杭州', badge: undefined },
+      { id: 'dq', meta: '杭州', badge: undefined },
+      { id: 'nh', meta: '宁波', badge: undefined },
+      { id: 'hf', meta: '合肥', badge: undefined },
+    ],
+  );
+
+  // Explicit credit sale toggle & 0-net wholesale gift sale compiles cleanly with empty settlements
+  sess.setExplicitCreditSale(true);
+  assert.equal(sess.getSnapshot().draft.settlements.length, 1);
+  assert.equal(sess.getSnapshot().draft.settlements[0]!.amount, '0');
+  sess.setExplicitCreditSale(false);
+  assert.equal(sess.getSnapshot().draft.settlements.length, 0);
+
+  // Wholesale 0-net gift sale with empty settlements must pass buildSaveProposal
+  const wsCust: CurrentSalesReferenceItem = { ...cust, id: entityId('customer', uid(333)), name: '批发客户A', isHallDefaultCustomer: false, priceTier: 'wholesale5_price' };
+  const giftSess = new V2SalesMatrixSession(scope, {
+    ...fakeReader,
+    readProducts: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 1n, items: [product] }),
+  } as any);
+  giftSess.setHall(hall);
+  giftSess.setWarehouse(wh);
+  giftSess.setSalesperson(sp);
+  await giftSess.applyCustomer(wsCust, false);
+  const gRow = await giftSess.addProductRow(product);
+  assert.ok(gRow.ok && gRow.rowId);
+  giftSess.replaceRowSpec(gRow.rowId, 'size', sizeM);
+  giftSess.updateRowPricing(gRow.rowId, { isGift: true });
+  const giftProposal = giftSess.buildSaveProposal(null);
+  assert.equal(giftProposal.ok, true);
+  assert.equal(giftSess.getSnapshot().customerRefreshing, false);
+
+  const catSummary = salesDraftCategories([
+    { quantity: '2', isGift: false, product: { id: prodId, category: { id: entityId('category', uid(90)), label: '毛衫' } } },
+    { quantity: '1', isGift: true, product: { id: prodId, category: { id: entityId('category', uid(90)), label: '毛衫' } } },
+  ]);
+  assert.equal(catSummary?.items.length, 1);
+  assert.equal(catSummary?.items[0]!.categoryName, '毛衫');
+  assert.equal(catSummary?.items[0]!.value, '2');
 
   scope.dispose();
 });

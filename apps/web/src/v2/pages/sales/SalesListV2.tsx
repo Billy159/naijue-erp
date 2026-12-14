@@ -39,6 +39,7 @@ import {
   type UiFilterChoice,
 } from '../../ui/index.ts';
 import {
+  buildSalesHallChoices,
   buildSalesStaffChoices,
   buildSalesWarehousePickerOptions,
   useSalesFilterReferences,
@@ -105,21 +106,34 @@ export function SalesListV2(p: {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const hallsRef = useSalesFilterReferences({ reader: p.session.references, scope: p.session.scope, kind: 'hall', denied: p.denied });
-  const salespeopleRef = useSalesFilterReferences({ reader: p.session.references, scope: p.session.scope, kind: 'salesperson', denied: p.denied });
   const customersRef = useSalesFilterReferences({ reader: p.session.references, scope: p.session.scope, kind: 'customer', denied: p.denied });
-  const warehousesRef = useSalesFilterReferences({ reader: p.session.references, scope: p.session.scope, kind: 'warehouse', denied: p.denied });
+  const salespeopleRef = useSalesFilterReferences({
+    reader: p.session.references,
+    scope: p.session.scope,
+    kind: 'salesperson',
+    enabled: more || draft.salesperson.length > 0,
+    denied: p.denied,
+  });
+  const warehousesRef = useSalesFilterReferences({
+    reader: p.session.references,
+    scope: p.session.scope,
+    kind: 'warehouse',
+    enabled: more || draft.warehouse.length > 0,
+    denied: p.denied,
+  });
 
-  // Also load staff hall mapping so salesperson dropdown shows hall name on the right and pins same-hall staff on top
+  // Load staff hall mapping lazily with advanced filters (salesperson lives inside advancedFields)
   const [staffMeta, setStaffMeta] = useState<readonly V2SalesStaffOption[]>([]);
+  const loadStaffMeta = more || draft.salesperson.length > 0;
   useEffect(() => {
-    if (!p.session.scope.active) return;
+    if (!p.session.scope.active || !loadStaffMeta || staffMeta.length > 0) return;
     const ctrl = new AbortController();
     const signal = AbortSignal.any([p.session.scope.signal, ctrl.signal]);
     void p.session.readStaffOptions(signal).then(items => {
       if (!signal.aborted) setStaffMeta(items);
     }).catch(() => {});
     return () => ctrl.abort();
-  }, [p.session]);
+  }, [p.session, loadStaffMeta, staffMeta.length]);
 
   const warehouseOptions = useMemo(() => {
     const merged = [...new Map([...warehousesRef.items, ...draft.warehouse].map(w => [w.id, { id: w.id, name: w.label }])).values()];
@@ -131,12 +145,8 @@ export function SalesListV2(p: {
   );
 
   const hallChoices = useMemo<UiFilterChoice[]>(() => {
-    const merged = [...new Map([...hallsRef.items, ...draft.hall].map(h => [h.id, h])).values()];
-    return merged.map(h => ({
-      value: h.id,
-      label: h.label,
-      ...(p.hallId && h.id === p.hallId ? { badge: '本厅' } : {}),
-    }));
+    const merged = [...new Map([...hallsRef.items, ...draft.hall].map(h => [h.id, { id: h.id, name: h.label }])).values()];
+    return buildSalesHallChoices(merged, p.hallId ?? null);
   }, [hallsRef.items, draft.hall, p.hallId]);
 
   const salespersonChoices = useMemo<UiFilterChoice[]>(() => {

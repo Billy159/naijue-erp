@@ -67,15 +67,17 @@ export function useSalesFilterReferences(p: {
   reader: SalesReferenceReader;
   scope: ReadScope;
   kind: SalesReferenceKind;
+  enabled?: boolean;
   denied: (error: HttpQueryError) => void;
 }) {
+  const enabled = p.enabled ?? true;
   const [items, setItems] = useState<readonly SalesReference[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!p.scope.active) return;
+    if (!p.scope.active || !enabled) return;
     const ctrl = new AbortController();
     const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
     setLoading(true);
@@ -111,10 +113,51 @@ export function useSalesFilterReferences(p: {
       }
     })();
     return () => ctrl.abort();
-  }, [p.reader, p.scope, p.kind, p.denied, attempt]);
+  }, [p.reader, p.scope, p.kind, p.denied, enabled, attempt]);
 
   const byId = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
   return { items, byId, loading, error, retry: () => setAttempt(n => n + 1) };
+}
+
+/** Build ordered hall choices with city meta on right: 本厅置顶 -> 浙江 -> 杭州 -> 多立方最上 -> 其他城市. */
+export function buildSalesHallChoices(
+  halls: readonly { readonly id: string; readonly name: string }[],
+  currentHallId: string | null,
+): UiFilterChoice[] {
+  const enriched = halls.map(h => {
+    const province = inferWarehouseProvince(h.name);
+    const city = inferWarehouseCity(h.name);
+    const isZj = province === '浙江' || (!province && city === '杭州');
+    return {
+      id: h.id,
+      name: h.name,
+      isMine: Boolean(currentHallId && h.id === currentHallId),
+      provinceRank: isZj ? 0 : province ? 1 : 2,
+      province: isZj ? '浙江' : province,
+      isHangzhou: city === '杭州',
+      isMain: h.name.includes('多立方'),
+      city,
+      initials: inferWarehouseInitials(h.name, city),
+    };
+  });
+
+  enriched.sort((a, b) =>
+    Number(b.isMine) - Number(a.isMine)
+    || a.provinceRank - b.provinceRank
+    || a.province.localeCompare(b.province, 'zh-CN')
+    || Number(b.isHangzhou) - Number(a.isHangzhou)
+    || Number(b.isMain) - Number(a.isMain)
+    || a.city.localeCompare(b.city, 'zh-CN')
+    || a.name.localeCompare(b.name, 'zh-CN'),
+  );
+
+  return enriched.map(item => ({
+    value: item.id,
+    label: item.name,
+    ...(item.city ? { meta: item.city } : {}),
+    ...(item.isMine ? { badge: '本厅' } : {}),
+    search: `${item.name} ${item.province} ${item.city} ${item.initials}${item.isMine ? ' 本厅' : ''}`,
+  }));
 }
 
 /** Build ordered UiWarehousePicker options from sales warehouse references. */

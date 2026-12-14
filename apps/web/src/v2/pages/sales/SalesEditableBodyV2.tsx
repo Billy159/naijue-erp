@@ -6,6 +6,7 @@ import type {
 } from '../../../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
+import { salesDraftCategories } from '../../../app/runtime/documents/sales-detail-summary.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { documentSpecOptions } from '../../../current-form/document-fit-default.ts';
 import { salesBusinessMode, type SalesBusinessMode } from '../../../current-form/sales-business-mode.ts';
@@ -18,6 +19,7 @@ import {
   UiAlertBar,
   UiButton,
   UiCellLink,
+  UiCheckbox,
   UiDatePicker,
   UiFilterInput,
   UiModal,
@@ -28,11 +30,13 @@ import {
   type UiProductSearchPageResult,
 } from '../../ui/index.ts';
 import {
+  buildSalesHallChoices,
   buildSalesStaffChoices,
   buildSalesWarehousePickerOptions,
   groupSalesRetouchedImages,
 } from './adapters.ts';
 import { SalesBatchSizeModalV2, SalesPriceInputWithPopover } from './SalesBatchSizeModalV2.tsx';
+import { SalesCustomerSelectV2 } from './SalesCustomerSelectV2.tsx';
 import type { SalesLabelLineInput, SalesLabelModalRequest } from './SalesLabelModalV2.tsx';
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import {
@@ -96,6 +100,7 @@ export interface SalesEditableFooterStats {
     readonly giftQty: bigint;
     readonly netQty: bigint;
   };
+  readonly categorySummary?: SalesDetailDto['categorySummary'];
   readonly sizeGroupBlocked: boolean;
   readonly belowMinimumCount: number;
 }
@@ -107,6 +112,22 @@ function computeImpliedDiscountLabel(dealMinor: bigint | null, refPrice: string 
   const tenths = Number((dealMinor * 100n + refMinor / 2n) / refMinor);
   if (!Number.isFinite(tenths) || tenths < 0 || tenths > 100) return null;
   return `${formatTenthsToDisplay(tenths)}折`;
+}
+
+async function withTransientRetry<T>(task: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  try {
+    return await task();
+  } catch (err) {
+    if (signal.aborted || (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind))) {
+      throw err;
+    }
+    await new Promise<void>(resolve => {
+      const t = window.setTimeout(resolve, 280);
+      signal.addEventListener('abort', () => { window.clearTimeout(t); resolve(); }, { once: true });
+    });
+    if (signal.aborted) throw err;
+    return task();
+  }
 }
 
 export function SalesEditableBodyV2(p: {
@@ -134,10 +155,9 @@ export function SalesEditableBodyV2(p: {
   const { draft } = state;
   const isReturn = draft.businessType === 'RETURN';
 
-  // Dropdown candidate lists
+  // Dropdown candidate lists (customers are loaded remotely on demand via SalesCustomerSelectV2)
   const [halls, setHalls] = useState<readonly CurrentSalesReferenceItem[]>([]);
   const [warehouses, setWarehouses] = useState<readonly CurrentSalesReferenceItem[]>([]);
-  const [customers, setCustomers] = useState<readonly CurrentSalesReferenceItem[]>([]);
   const [staffList, setStaffList] = useState<readonly V2SalesStaffOption[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<readonly CurrentSalesReferenceItem[]>([]);
   const [accountsByMethod, setAccountsByMethod] = useState<ReadonlyMap<string, readonly CurrentSalesReferenceItem[]>>(() => new Map());
@@ -146,12 +166,12 @@ export function SalesEditableBodyV2(p: {
   const [refRetry, setRefRetry] = useState(0);
   const [hallSyncNotice, setHallSyncNotice] = useState('');
 
-  // Size groups dictionary (used for canonical size ordering & wholesale batch size modal)
+  // Size groups dictionary (canonical size ordering & batch modal)
   const [groups, setGroups] = useState<ReadonlyMap<string, DictionarySizeGroup>>(() => new Map());
   const [groupError, setGroupError] = useState(false);
   const [groupRetry, setGroupRetry] = useState(0);
 
-  // Wholesale multi-size quick entry modal
+  // Multi-spec batch entry modal
   const [batchModalOpen, setBatchModalOpen] = useState(false);
 
   // Entry product search cache (customer-scoped for accurate wholesale/lastDealPrice/minimumPrice)
@@ -212,17 +232,17 @@ export function SalesEditableBodyV2(p: {
     });
   }, [autoFocusRowId, draft.rows]);
 
-  // Load halls & staff
+  // Load halls & staff with automatic single retry on transient errors
   useEffect(() => {
     const scope = p.session.scope;
     if (!scope.active) return;
     const ctrl = new AbortController();
     const signal = AbortSignal.any([scope.signal, ctrl.signal]);
     setRefError(false);
-    const loadAllRefs = async (kind: 'hall') => {
+    const loadAllHalls = async () => {
       const all: CurrentSalesReferenceItem[] = [];
       for (let page = 1; page <= 20; page++) {
-        const res = await p.session.current.readSalesReferences({ kind, hallId: null, search: '', page, pageSize: 20 }, signal);
+        const res = await p.session.current.readSalesReferences({ kind: 'hall', hallId: null, search: '', page, pageSize: 20 }, signal);
         if (signal.aborted) return null;
         all.push(...res.items);
         if (BigInt(page * 20) >= res.exactTotal || res.items.length < 20) break;
@@ -236,8 +256,8 @@ export function SalesEditableBodyV2(p: {
       return null;
     };
     void Promise.all([
-      loadAllRefs('hall').catch(onErr),
-      p.session.readStaffOptions(signal).catch(onErr),
+      withTransientRetry(loadAllHalls, signal).catch(onErr),
+      withTransientRetry(() => p.session.readStaffOptions(signal), signal).catch(onErr),
     ]).then(([hList, sList]) => {
       if (signal.aborted) return;
       if (hList) setHalls(hList);
@@ -247,7 +267,7 @@ export function SalesEditableBodyV2(p: {
     return () => ctrl.abort();
   }, [p.session, p.denied, refRetry]);
 
-  // Load hall-scoped warehouses, customers, and payment methods
+  // Load hall-scoped warehouses & payment methods (customers are loaded remotely via SalesCustomerSelectV2)
   const hallIdValue = draft.hall?.id ?? null;
   useEffect(() => {
     const scope = p.session.scope;
@@ -256,7 +276,7 @@ export function SalesEditableBodyV2(p: {
     const signal = AbortSignal.any([scope.signal, ctrl.signal]);
     const typedHallId = hallIdValue ? entityId('hall', hallIdValue) : null;
 
-    const loadAll = async (kind: 'warehouse' | 'customer' | 'paymentMethod') => {
+    const loadAll = async (kind: 'warehouse' | 'paymentMethod') => {
       const all: CurrentSalesReferenceItem[] = [];
       for (let page = 1; page <= 20; page++) {
         const res = await p.session.current.readSalesReferences({ kind, hallId: typedHallId, search: '', page, pageSize: 20 }, signal);
@@ -272,13 +292,11 @@ export function SalesEditableBodyV2(p: {
       return null;
     };
     void Promise.all([
-      loadAll('warehouse').catch(onErr),
-      loadAll('customer').catch(onErr),
-      loadAll('paymentMethod').catch(onErr),
-    ]).then(([whs, custs, methods]) => {
+      withTransientRetry(() => loadAll('warehouse'), signal).catch(onErr),
+      withTransientRetry(() => loadAll('paymentMethod'), signal).catch(onErr),
+    ]).then(([whs, methods]) => {
       if (signal.aborted) return;
       if (whs) setWarehouses(whs);
-      if (custs) setCustomers(custs);
       if (methods) setPaymentMethods(methods);
     });
     return () => ctrl.abort();
@@ -325,7 +343,6 @@ export function SalesEditableBodyV2(p: {
         }
         return next;
       });
-      // Auto-select recommended (or sole) payment account after user picked a method
       const resultMap = new Map(results.filter((entry): entry is readonly [string, CurrentSalesReferenceItem[]] => entry[1] !== null));
       const latestSettlements = m.getSnapshot().draft.settlements;
       for (const row of latestSettlements) {
@@ -364,7 +381,7 @@ export function SalesEditableBodyV2(p: {
     return () => ctrl.abort();
   }, [p.session.current, p.session.scope, hallIdValue, customerIdValue, p.denied]);
 
-  // Ensure size groups for all rows are loaded (canonical size ordering + dictionary health check)
+  // Ensure size groups for all rows are loaded
   const groupIdsWanted = JSON.stringify(
     [...new Set(draft.rows.flatMap(r => (r.product.sizeGroupId ? [String(r.product.sizeGroupId)] : [])))].sort(),
   );
@@ -398,14 +415,10 @@ export function SalesEditableBodyV2(p: {
     return () => ctrl.abort();
   }, [m, p.session.scope, groupIdsWanted, groupRetry, p.denied]);
 
-  // Options for header controls
+  // Options for header controls (halls ordered with city meta matching warehouse region rules)
   const hallChoices = useMemo(() => {
     const merged = draft.hall && !halls.some(h => h.id === draft.hall!.id) ? [draft.hall, ...halls] : halls;
-    return merged.map(h => ({
-      value: h.id,
-      label: h.name,
-      ...(p.principal.hallId && h.id === p.principal.hallId ? { badge: '本厅' } : {}),
-    }));
+    return buildSalesHallChoices(merged, p.principal.hallId);
   }, [halls, draft.hall, p.principal.hallId]);
 
   const staffChoices = useMemo(
@@ -416,16 +429,6 @@ export function SalesEditableBodyV2(p: {
     ),
     [staffList, p.session.currentEmployee.id, draft.hall?.id, p.principal.hallId, draft.salesperson],
   );
-
-  const customerChoices = useMemo(() => {
-    const merged = draft.customer && !customers.some(c => c.id === draft.customer!.id) ? [draft.customer, ...customers] : customers;
-    return merged.map(c => ({
-      value: c.id,
-      label: c.name,
-      ...(c.isRecommended ? { badge: '推荐' } : {}),
-      ...(!draft.hall && c.hallName ? { meta: c.hallName } : {}),
-    }));
-  }, [customers, draft.customer, draft.hall]);
 
   const warehouseOptions = useMemo(() => {
     const merged = draft.warehouse && !warehouses.some(w => w.id === draft.warehouse!.id) ? [draft.warehouse, ...warehouses] : warehouses;
@@ -557,7 +560,7 @@ export function SalesEditableBodyV2(p: {
     return [...byId.values()];
   }, [entryProductMap, draft.rows]);
 
-  // Live tolerant financial projection (never flashes "¥—" while typing orderDiscount or dealPrice)
+  // Live tolerant financial projection
   const money = useMemo(() => computeSalesMatrixLiveSummary({
     businessType: draft.businessType,
     orderDiscount: draft.orderDiscount,
@@ -591,6 +594,40 @@ export function SalesEditableBodyV2(p: {
     return { outgoingQty, incomingQty, giftQty, netQty: outgoingQty - incomingQty + giftQty };
   }, [draft.rows]);
 
+  // Live category breakdown (matches online salesDraftCategories: excludes gifts, counts normal sales categories)
+  const draftCategorySummary = useMemo<SalesDetailDto['categorySummary'] | undefined>(() => {
+    if (isReturn) return undefined;
+    if (p.originalDetail?.categorySummary) {
+      const origLines = p.originalDetail.document.lines;
+      if (origLines.length === draft.rows.length) {
+        let sameLines = true;
+        for (let i = 0; i < origLines.length; i++) {
+          const orig = origLines[i]!;
+          const row = draft.rows[i]!;
+          const qty = getSalesRowQuantity(row).trim();
+          const matchedSku = row.color && row.fit && row.size
+            ? row.skus.find(s => s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === row.size!.id)
+            : undefined;
+          if (!matchedSku || matchedSku.id !== orig.skuId || qty !== orig.quantity || row.isGift !== orig.isGift) {
+            sameLines = false;
+            break;
+          }
+        }
+        if (sameLines) return p.originalDetail.categorySummary;
+      }
+    }
+    const flat: { readonly quantity: string; readonly isGift: boolean | null; readonly product: CurrentFormProduct }[] = [];
+    for (const row of draft.rows) {
+      for (const raw of Object.values(row.sizeQuantities)) {
+        const s = raw.trim();
+        if (!/^-?[1-9]\d{0,18}$/.test(s)) continue;
+        flat.push({ quantity: s, isGift: row.isGift, product: row.product });
+      }
+    }
+    if (!flat.length) return undefined;
+    return salesDraftCategories(flat);
+  }, [isReturn, p.originalDetail, draft.rows]);
+
   const sizeGroupUnavailable = groupError;
 
   useEffect(() => {
@@ -598,10 +635,11 @@ export function SalesEditableBodyV2(p: {
       styles: styleCount,
       money,
       qtyTotals,
+      ...(draftCategorySummary ? { categorySummary: draftCategorySummary } : {}),
       sizeGroupBlocked: sizeGroupUnavailable,
       belowMinimumCount: belowMinRows.length,
     });
-  }, [styleCount, money, qtyTotals, sizeGroupUnavailable, belowMinRows.length]);
+  }, [styleCount, money, qtyTotals, draftCategorySummary, sizeGroupUnavailable, belowMinRows.length]);
 
   const focusDealPriceOrEntry = (rowId: string) => {
     const priceInput = rootRef.current?.querySelector<HTMLInputElement>(`input[data-sales-deal-price="${CSS.escape(rowId)}"]`);
@@ -686,8 +724,14 @@ export function SalesEditableBodyV2(p: {
       .map(([value, label]) => ({ value, label }));
   };
 
-  // Payment rows (Scheme B: top row 2)
+  // Payment rows (Band 2 of Scheme A)
   const paymentRows = draft.settlements.length > 0 ? draft.settlements : [null];
+  const canToggleCreditSale = !p.caps.disallowZeroCreditSale && nonRetail && !draft.isCutoffHistory;
+  const isCreditSale = canToggleCreditSale
+    && draft.settlements.length === 1
+    && !draft.settlements[0]!.method
+    && !draft.settlements[0]!.account
+    && isExplicitZeroSettlementRow(draft.settlements[0]!);
   const paymentStatusText = draft.rows.length > 0 || draft.settlements.length > 0 ? formatSalesPaymentStatusText(money) : '';
   const paymentMethodChoices = useMemo(
     () => paymentMethods.map(pm => ({ value: pm.id, label: pm.name, ...(pm.isRecommended ? { badge: '推荐' } : {}) })),
@@ -708,48 +752,75 @@ export function SalesEditableBodyV2(p: {
     && money.differenceMinor !== null
     && money.differenceMinor > 0n
     && money.grossMinor >= money.orderDiscountMinor + money.differenceMinor;
-  const showBalanceBox = creditStatus.showBalance && !p.caps.lockRetailCustomer;
+  const showBalanceInline = creditStatus.showBalance && !p.caps.lockRetailCustomer;
   const showRoundOffField = !isReturn;
   const tableDisabled = p.busy || sizeGroupUnavailable;
 
   return (
     <div ref={rootRef} style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 0%', minHeight: 0 }}>
-      <div className="td-doc-meta is-editable">
-        <div className="sales-meta-grid-12">
-          {/* Row 1: 6 equal columns */}
-          <div className="td-meta-field sales-col-2">
-            <span className="td-meta-label">单据日期 <em className="td-req">*</em></span>
-            <UiDatePicker
-              ariaLabel="单据日期"
-              value={draft.businessDate}
-              allowClear={false}
-              disabled={p.busy}
-              onChange={businessDate => m.setHeader({ businessDate })}
-            />
+      {/* Scheme A: 2-band top header — Band 1 (6 core doc fields with balance inline on Customer) + 1px divider + Band 2 (Payment + Round-Off + Note) */}
+      <div className="td-doc-meta is-editable sales-meta-card">
+        <div className="sales-meta-band-1">
+          {/* Customer (col-6): highest priority, balance/credit/overlimit attached right on its label bar */}
+          <div className="td-meta-field sales-span-6">
+            <div className="sales-field-head">
+              <span className="td-meta-label">客户 <em className="td-req">*</em></span>
+              {p.caps.lockRetailCustomer && draft.hall && !draft.customer && !p.busy ? (
+                <UiCellLink onClick={() => void syncHallDependents(draft.hall!.id, false)}>重试</UiCellLink>
+              ) : showBalanceInline ? (
+                <span className="sales-inline-balance" title={`${formatBalanceText(creditStatus.balanceMinor)}${creditStatus.creditLimitMinor !== null ? ` · 信用额度 ${formatCreditLimitText(creditStatus.creditLimitMinor)}` : ''}`}>
+                  <span className={creditStatus.overLimit ? 'sales-neg-num' : undefined}>
+                    {formatBalanceText(creditStatus.balanceMinor)}
+                  </span>
+                  {creditStatus.creditLimitMinor !== null ? (
+                    <span className="sales-credit-meta"> · 额度 {formatCreditLimitText(creditStatus.creditLimitMinor)}</span>
+                  ) : null}
+                  {creditStatus.overLimit ? <Tag size="small" color="red" className="sales-inline-tag">超额</Tag> : null}
+                </span>
+              ) : null}
+            </div>
+            <div className={`nj-field-err-wrap${p.fieldErrors.customer ? ' is-field-error' : ''}`}>
+              {p.caps.lockRetailCustomer ? (
+                <UiFilterInput
+                  aria-label="客户"
+                  disabled
+                  allowClear={false}
+                  title={draft.customer?.name ?? '本营业厅默认零售客户'}
+                  value={draft.customer?.name ?? (draft.hall ? '未配置默认零售客户' : '请先选择营业厅')}
+                  onChange={() => {}}
+                />
+              ) : (
+                <SalesCustomerSelectV2
+                  session={p.session}
+                  hallId={hallIdValue}
+                  value={draft.customer}
+                  disabled={p.busy}
+                  refreshing={state.customerRefreshing}
+                  placeholder="选择客户"
+                  denied={p.denied}
+                  onClear={() => {
+                    p.onClearFieldError('customer');
+                    m.clearCustomer();
+                  }}
+                  onSelect={hit => {
+                    p.onClearFieldError('customer');
+                    setHallSyncNotice('');
+                    if (!p.caps.hideWholesalePrices && m.customerTierChangeRequiresPrompt(hit)) {
+                      setCustomerSwitchPrompt(hit);
+                    } else {
+                      void m.applyCustomer(hit, false).then(ok => {
+                        const after = m.getSnapshot().draft;
+                        if (ok && after.hall && !after.warehouse) void syncHallDependents(after.hall.id, false);
+                      });
+                    }
+                  }}
+                />
+              )}
+              {p.fieldErrors.customer ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.customer}</span> : null}
+            </div>
           </div>
 
-          <div className="td-meta-field sales-col-2">
-            <span className="td-meta-label">业务类型 <em className="td-req">*</em></span>
-            <UiSelect
-              ariaLabel="业务类型"
-              value={salesBusinessMode(draft.businessType)}
-              allowClear={false}
-              showSearch={false}
-              disabled={p.busy || Boolean(draft.historicalSaleOrigin)}
-              choices={[
-                { value: 'SALE', label: '销售' },
-                { value: 'RETURN_EXCHANGE', label: '退货' },
-              ]}
-              onChange={raw => {
-                const nextMode: SalesBusinessMode = raw === 'RETURN_EXCHANGE' ? 'RETURN_EXCHANGE' : 'SALE';
-                if (nextMode === salesBusinessMode(draft.businessType)) return;
-                if (draft.rows.length > 0) setTypeSwitchTarget(nextMode);
-                else m.setBusinessMode(nextMode);
-              }}
-            />
-          </div>
-
-          <div className="td-meta-field sales-col-2">
+          <div className="td-meta-field sales-span-4">
             <span className="td-meta-label">营业厅 <em className="td-req">*</em></span>
             <div className={`nj-field-err-wrap${p.fieldErrors.hall ? ' is-field-error' : ''}`}>
               <UiSelect
@@ -777,7 +848,37 @@ export function SalesEditableBodyV2(p: {
             </div>
           </div>
 
-          <div className="td-meta-field sales-col-2">
+          <div className="td-meta-field sales-span-4">
+            <span className="td-meta-label">出库仓 <em className="td-req">*</em></span>
+            <div className={`nj-field-err-wrap${p.fieldErrors.warehouse ? ' is-field-error' : ''}`}>
+              <UiWarehousePicker
+                {...warehouseOptions}
+                mode="single"
+                label="出库仓"
+                valueKey="id"
+                value={draft.warehouse ? [draft.warehouse.id] : []}
+                disabled={p.busy}
+                placeholder="选择出库仓"
+                onChange={ids => {
+                  p.onClearFieldError('warehouse');
+                  setHallSyncNotice('');
+                  const id = ids[0];
+                  if (!id) { m.setWarehouse(null); return; }
+                  const hit = warehouses.find(w => w.id === id);
+                  if (hit) {
+                    const hadHall = Boolean(draft.hall);
+                    m.setWarehouse(hit);
+                    if (!hadHall && hit.hallId && p.caps.lockRetailCustomer) {
+                      void syncHallDependents(hit.hallId, false);
+                    }
+                  }
+                }}
+              />
+              {p.fieldErrors.warehouse ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.warehouse}</span> : null}
+            </div>
+          </div>
+
+          <div className="td-meta-field sales-span-3">
             <span className="td-meta-label">营业员 <em className="td-req">*</em></span>
             <div className={`nj-field-err-wrap${p.fieldErrors.salesperson ? ' is-field-error' : ''}`}>
               <UiSelect
@@ -809,137 +910,62 @@ export function SalesEditableBodyV2(p: {
             </div>
           </div>
 
-          <div className="td-meta-field sales-col-2">
-            <div className="sales-balance-label-row">
-              <span className="td-meta-label">客户 <em className="td-req">*</em></span>
-              {p.caps.lockRetailCustomer && draft.hall && !draft.customer && !p.busy ? (
-                <UiCellLink onClick={() => void syncHallDependents(draft.hall!.id, false)}>重试</UiCellLink>
-              ) : null}
-            </div>
-            <div className={`nj-field-err-wrap${p.fieldErrors.customer ? ' is-field-error' : ''}`}>
-              {p.caps.lockRetailCustomer ? (
-                <UiFilterInput
-                  aria-label="客户"
-                  disabled
-                  allowClear={false}
-                  title={draft.customer?.name ?? '本营业厅默认零售客户'}
-                  value={draft.customer?.name ?? (draft.hall ? '未配置默认零售客户' : '请先选择营业厅')}
-                  onChange={() => {}}
-                />
-              ) : (
-                <UiSelect
-                  ariaLabel="客户"
-                  value={draft.customer?.id ?? ''}
-                  placeholder="选择客户"
-                  disabled={p.busy || state.customerRefreshing}
-                  allowClear={false}
-                  showSearch
-                  choices={customerChoices}
-                  onChange={id => {
-                    p.onClearFieldError('customer');
-                    setHallSyncNotice('');
-                    const hit = customers.find(c => c.id === id);
-                    if (!hit) return;
-                    if (!p.caps.hideWholesalePrices && m.customerTierChangeRequiresPrompt(hit)) {
-                      setCustomerSwitchPrompt(hit);
-                    } else {
-                      void m.applyCustomer(hit, false).then(ok => {
-                        const after = m.getSnapshot().draft;
-                        if (ok && after.hall && !after.warehouse) void syncHallDependents(after.hall.id, false);
-                      });
-                    }
-                  }}
-                />
-              )}
-              {p.fieldErrors.customer ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.customer}</span> : null}
-            </div>
+          <div className="td-meta-field sales-span-4">
+            <span className="td-meta-label">单据日期 <em className="td-req">*</em></span>
+            <UiDatePicker
+              ariaLabel="单据日期"
+              value={draft.businessDate}
+              allowClear={false}
+              disabled={p.busy}
+              onChange={businessDate => m.setHeader({ businessDate })}
+            />
           </div>
 
-          <div className="td-meta-field sales-col-2">
-            <span className="td-meta-label">出库仓 <em className="td-req">*</em></span>
-            <div className={`nj-field-err-wrap${p.fieldErrors.warehouse ? ' is-field-error' : ''}`}>
-              <UiWarehousePicker
-                {...warehouseOptions}
-                mode="single"
-                label="出库仓"
-                valueKey="id"
-                value={draft.warehouse ? [draft.warehouse.id] : []}
-                disabled={p.busy}
-                placeholder="选择出库仓"
-                onChange={ids => {
-                  p.onClearFieldError('warehouse');
-                  setHallSyncNotice('');
-                  const id = ids[0];
-                  if (!id) { m.setWarehouse(null); return; }
-                  const hit = warehouses.find(w => w.id === id);
-                  if (hit) {
-                    const hadHall = Boolean(draft.hall);
-                    m.setWarehouse(hit);
-                    if (!hadHall && hit.hallId && p.caps.lockRetailCustomer) {
-                      void syncHallDependents(hit.hallId, false);
-                    }
-                  }
-                }}
-              />
-              {p.fieldErrors.warehouse ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.warehouse}</span> : null}
-            </div>
+          <div className="td-meta-field sales-span-3">
+            <span className="td-meta-label">业务类型 <em className="td-req">*</em></span>
+            <UiSelect
+              ariaLabel="业务类型"
+              value={salesBusinessMode(draft.businessType)}
+              allowClear={false}
+              showSearch={false}
+              disabled={p.busy || Boolean(draft.historicalSaleOrigin)}
+              choices={[
+                { value: 'SALE', label: '销售' },
+                { value: 'RETURN_EXCHANGE', label: '退货' },
+              ]}
+              onChange={raw => {
+                const nextMode: SalesBusinessMode = raw === 'RETURN_EXCHANGE' ? 'RETURN_EXCHANGE' : 'SALE';
+                if (nextMode === salesBusinessMode(draft.businessType)) return;
+                if (draft.rows.length > 0) setTypeSwitchTarget(nextMode);
+                else m.setBusinessMode(nextMode);
+              }}
+            />
           </div>
+        </div>
 
-          {/* Row 2: Customer balance + 抹零 + Multi-payment rows + Note */}
-          {showBalanceBox ? (
-            <div className="td-meta-field sales-col-2">
-              <div className="sales-balance-label-row">
-                <span className="td-meta-label">客户余额</span>
-                {creditStatus.creditLimitMinor !== null ? (
-                  <span className="sales-credit-meta">额度 {formatCreditLimitText(creditStatus.creditLimitMinor)}</span>
+        <div className="sales-header-divider" />
+
+        {/* Band 2: Payment (left wide) + Round-off (middle) + Note (right auto-stretches flush with multi-row payments) */}
+        <div className="sales-meta-band-2">
+          <div className={`td-meta-field ${showRoundOffField ? 'sales-span-13' : 'sales-span-16'}`}>
+            <div className="sales-field-head">
+              <div className="sales-payment-title-wrap">
+                <span className="td-meta-label">
+                  {isReturn ? '退款' : '收款'} <em className="td-req">*</em>
+                </span>
+                {canToggleCreditSale ? (
+                  <UiCheckbox
+                    checked={isCreditSale}
+                    disabled={p.busy}
+                    onChange={checked => {
+                      p.onClearFieldError('settlement');
+                      m.setExplicitCreditSale(checked);
+                    }}
+                  >
+                    {isReturn ? '不退款（冲抵余额）' : '本单挂账'}
+                  </UiCheckbox>
                 ) : null}
               </div>
-              <div className="td-ro-val sales-balance-ro">
-                <span className={creditStatus.overLimit ? 'sales-neg-num' : undefined}>
-                  {formatBalanceText(creditStatus.balanceMinor)}
-                </span>
-                {creditStatus.overLimit ? <Tag size="small" color="red">超额</Tag> : null}
-              </div>
-            </div>
-          ) : null}
-
-          {showRoundOffField ? (
-            <div className="td-meta-field sales-col-2">
-              <span className="td-meta-label">抹零</span>
-              <div className="sales-roundoff-input">
-                <UiFilterInput
-                  aria-label="抹零"
-                  placeholder="0.00"
-                  allowClear={false}
-                  disabled={p.busy || roundOffBlocked}
-                  title={roundOffBlocked ? '含负数数量或历史锁定单据不支持抹零' : undefined}
-                  value={draft.orderDiscount}
-                  onChange={orderDiscount => m.setHeader({ orderDiscount })}
-                  onBlur={() => {
-                    const current = m.getSnapshot().draft.orderDiscount;
-                    const raw = current.trim();
-                    if (raw === '') {
-                      if (current !== '0.00') m.setHeader({ orderDiscount: '0.00' });
-                    } else {
-                      const parsed = parseYuanToMinor(raw.endsWith('.') ? raw.slice(0, -1) : raw);
-                      if (parsed !== null) {
-                        const formatted = formatMinorToYuan(parsed);
-                        if (formatted !== current) m.setHeader({ orderDiscount: formatted });
-                      }
-                    }
-                  }}
-                />
-              </div>
-            </div>
-          ) : null}
-
-          <div className={`td-meta-field ${showBalanceBox && showRoundOffField ? 'sales-col-5' : (showBalanceBox || showRoundOffField) ? 'sales-col-6' : 'sales-col-7'}`}>
-            <div className="sales-payment-head">
-              <span className="td-meta-label">
-                {isReturn ? '退款' : '收款'}
-                {p.caps.disallowZeroCreditSale ? <> <em className="td-req">*</em></> : null}
-                {!p.caps.disallowZeroCreditSale && nonRetail && !isReturn ? <span className="sales-credit-meta" style={{ marginLeft: 6 }}>挂账填 0</span> : null}
-              </span>
               <div className="sales-payment-status-wrap">
                 {paymentStatusText ? (
                   <span className={`sales-payment-status ${money.balanced ? 'is-balanced' : 'is-unbalanced'}`}>
@@ -951,15 +977,16 @@ export function SalesEditableBodyV2(p: {
                     title={`将未收尾数 ¥${formatMinorToYuan(money.differenceMinor!)} 记入抹零并结清`}
                     onClick={() => m.applyRoundOffDifference(money.differenceMinor!)}
                   >
-                    抹零
+                    一键抹零
                   </UiCellLink>
                 ) : null}
               </div>
             </div>
+
             <div className={`nj-field-err-wrap${p.fieldErrors.settlement ? ' is-field-error' : ''}`}>
               <div className="sales-payment-rows">
                 {paymentRows.map((payment, idx) => {
-                  const isZeroRow = !p.caps.disallowZeroCreditSale && !draft.isCutoffHistory && Boolean(payment && isExplicitZeroSettlementRow(payment));
+                  const isZeroRow = isCreditSale;
                   const acctKey = `${hallIdValue ?? ''}:${payment?.method?.id ?? ''}`;
                   const acctList = payment?.method ? (accountsByMethod.get(acctKey) ?? []) : [];
                   const acctChoices = [
@@ -974,13 +1001,13 @@ export function SalesEditableBodyV2(p: {
                   ];
                   const amountDisplay = payment
                     ? (payment.direction === 'REFUND' ? '-' : '') + payment.amount
-                    : ((p.caps.disallowZeroCreditSale || nonRetail) && !isReturn ? '' : '0.00');
+                    : '';
 
                   return (
                     <div key={payment?.key ?? `blank-${idx}`} className="sales-payment-row">
                       <UiSelect
                         ariaLabel={`第${idx + 1}笔支付方式`}
-                        placeholder="支付方式"
+                        placeholder={isZeroRow ? (isReturn ? '不退款（冲抵余额）' : '本单挂账') : '支付方式'}
                         value={payment?.method?.id ?? ''}
                         disabled={p.busy || isZeroRow}
                         allowClear
@@ -1008,7 +1035,7 @@ export function SalesEditableBodyV2(p: {
                       />
                       <UiSelect
                         ariaLabel={`第${idx + 1}笔资金账户`}
-                        placeholder="资金账户"
+                        placeholder={isZeroRow ? (isReturn ? '不退款' : '不收款') : '资金账户'}
                         value={payment?.account?.id ?? ''}
                         disabled={p.busy || isZeroRow || !payment?.method}
                         allowClear
@@ -1021,21 +1048,23 @@ export function SalesEditableBodyV2(p: {
                           m.setSettlementAccount(payment.key, hit);
                         }}
                       />
-                      <UiFilterInput
-                        aria-label={`第${idx + 1}笔${isReturn ? '退款金额' : '收款金额'}`}
-                        placeholder={(p.caps.disallowZeroCreditSale || nonRetail) && !isReturn ? '待填写' : '0.00'}
-                        allowClear={false}
-                        disabled={p.busy}
-                        value={amountDisplay}
-                        onChange={val => {
-                          p.onClearFieldError('settlement');
-                          m.updateSignedSettlement(payment?.key ?? null, val);
-                        }}
-                      />
+                      <div className="sales-amount-input">
+                        <UiFilterInput
+                          aria-label={`第${idx + 1}笔${isReturn ? '退款金额' : '收款金额'}`}
+                          placeholder={isZeroRow ? '0' : '输入金额'}
+                          allowClear={false}
+                          disabled={p.busy || isZeroRow}
+                          value={amountDisplay}
+                          onChange={val => {
+                            p.onClearFieldError('settlement');
+                            m.updateSignedSettlement(payment?.key ?? null, val);
+                          }}
+                        />
+                      </div>
                       <span className="sales-payment-row-actions">
-                        {idx === paymentRows.length - 1 && paymentRows.length < 3 ? (
+                        {idx === paymentRows.length - 1 && paymentRows.length < 3 && !isZeroRow ? (
                           <UiCellLink
-                            disabled={p.busy || !payment || isZeroRow}
+                            disabled={p.busy || !payment}
                             onClick={() => m.addSettlement()}
                           >
                             +添加
@@ -1046,7 +1075,7 @@ export function SalesEditableBodyV2(p: {
                             disabled={p.busy}
                             onClick={() => m.removeSettlement(payment.key)}
                           >
-                            删
+                            删除
                           </UiCellLink>
                         ) : null}
                       </span>
@@ -1058,16 +1087,57 @@ export function SalesEditableBodyV2(p: {
             </div>
           </div>
 
-          <div className={`td-meta-field ${showBalanceBox && showRoundOffField ? 'sales-col-3' : (showBalanceBox || showRoundOffField) ? 'sales-col-4' : 'sales-col-5'}`}>
+          {showRoundOffField ? (
+            <div className="td-meta-field sales-span-3">
+              <span className="td-meta-label">抹零</span>
+              <div className="sales-amount-input">
+                <UiFilterInput
+                  aria-label="抹零"
+                  placeholder="0.00"
+                  allowClear={false}
+                  disabled={p.busy || roundOffBlocked}
+                  title={roundOffBlocked ? '含负数数量或历史锁定单据不支持抹零' : undefined}
+                  value={draft.orderDiscount}
+                  onChange={orderDiscount => m.setHeader({ orderDiscount })}
+                  onBlur={() => {
+                    const current = m.getSnapshot().draft.orderDiscount;
+                    const raw = current.trim();
+                    if (raw === '') {
+                      if (current !== '0.00') m.setHeader({ orderDiscount: '0.00' });
+                    } else {
+                      const parsed = parseYuanToMinor(raw.endsWith('.') ? raw.slice(0, -1) : raw);
+                      if (parsed !== null) {
+                        const formatted = formatMinorToYuan(parsed);
+                        if (formatted !== current) m.setHeader({ orderDiscount: formatted });
+                      }
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          <div className="td-meta-field sales-span-8 sales-note-col">
             <span className="td-meta-label">备注</span>
-            <UiFilterInput
-              aria-label="备注"
-              value={draft.note}
-              disabled={p.busy}
-              allowClear
-              placeholder="输入本单备注（可选）"
-              onChange={note => m.setHeader({ note })}
-            />
+            {paymentRows.length > 1 ? (
+              <textarea
+                aria-label="备注"
+                className="sales-note-textarea"
+                value={draft.note}
+                disabled={p.busy}
+                placeholder="输入本单备注（可选）"
+                onChange={e => m.setHeader({ note: e.target.value })}
+              />
+            ) : (
+              <UiFilterInput
+                aria-label="备注"
+                value={draft.note}
+                disabled={p.busy}
+                allowClear
+                placeholder="输入本单备注（可选）"
+                onChange={note => m.setHeader({ note })}
+              />
+            )}
           </div>
         </div>
       </div>
@@ -1087,7 +1157,7 @@ export function SalesEditableBodyV2(p: {
         ) : null}
         {refError ? (
           <UiAlertBar tone="warning" label="资料读取" actions={<UiButton onClick={() => setRefRetry(n => n + 1)}>重试</UiButton>}>
-            营业厅 / 仓库 / 客户 / 营业员候选读取失败，可点击重试恢复。
+            营业厅 / 仓库 / 营业员候选读取失败，可点击重试恢复。
           </UiAlertBar>
         ) : null}
         {showBelowMinWarning ? (
@@ -1102,9 +1172,6 @@ export function SalesEditableBodyV2(p: {
           <UiAlertBar tone="warning" label="超出信用额度">
             当前{formatBalanceText(creditStatus.balanceMinor)} + 本单挂账 ¥{salesInputMoney(creditStatus.thisUnpaidMinor.toString())} = 预计总欠款 ¥{salesInputMoney(creditStatus.projectedDebtMinor.toString())}，已超出该客户销售信用额度（¥{salesInputMoney(creditStatus.creditLimitMinor!.toString())}），仍可直接审核，请注意控制应收风险。
           </UiAlertBar>
-        ) : null}
-        {state.customerRefreshing ? (
-          <UiAlertBar tone="info" label="价格同步">正在按新客户刷新商品参考价与历史价，请稍候…</UiAlertBar>
         ) : null}
         {errorBannerText ? <UiAlertBar tone="danger" label="提示">{errorBannerText}</UiAlertBar> : null}
         {groupError ? (
@@ -1154,9 +1221,6 @@ export function SalesEditableBodyV2(p: {
             <div className="td-section-title">
               <strong>{isReturn ? '退货明细' : '销售明细'}</strong>
               {draft.rows.length > 0 ? <span className="td-section-sub">共 {draft.rows.length} 条</span> : null}
-              <span className="td-section-sub">
-                {isReturn ? '（退货单输正数自动记为负数）' : '（退换货可直接输负数）'}
-              </span>
             </div>
             <div className="td-section-actions">
               <UiButton disabled={p.busy} onClick={() => setBatchModalOpen(true)}>
@@ -1195,12 +1259,12 @@ export function SalesEditableBodyV2(p: {
                     <th>颜色</th>
                     <th>版型</th>
                     <th>尺码</th>
-                    <th className="is-right">数量</th>
-                    <th className="is-right">参考价</th>
-                    <th className="is-right">折扣</th>
-                    <th className="is-right">成交单价</th>
-                    <th className="is-right">金额</th>
-                    <th className="is-center">操作</th>
+                    <th className="is-right sales-sku-grid-cell">数量</th>
+                    <th className="is-right sales-sku-grid-cell">参考价</th>
+                    <th className="is-right sales-sku-grid-cell">折扣</th>
+                    <th className="is-right sales-sku-grid-cell">成交单价</th>
+                    <th className="is-right sales-sku-grid-cell">金额</th>
+                    <th className="is-center sales-sku-grid-cell">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1251,41 +1315,46 @@ export function SalesEditableBodyV2(p: {
                     return (
                       <tr key={dr.id} className={active ? 'is-active-view' : undefined}>
                         <td className="sales-sku-inline-td">
-                          <UiProductPicker
-                            mode="single"
-                            variant="inline"
-                            allowDisabledSelection={false}
-                            placeholder="搜索款号 / 名称"
-                            disabled={tableDisabled}
-                            products={entryProductChoices}
-                            searchPage={searchEntryProductsPage}
-                            readDetail={readEntryProductDetail}
-                            historyKey={`nj.erp.sales.entryProducts:${p.principal.accountId}`}
-                            value={[dr.product.id]}
-                            onChange={ids => {
-                              const nextId = ids[0];
-                              if (!nextId) {
-                                const hasQty = Object.values(dr.sizeQuantities).some(v => v.trim() !== '');
-                                if (hasQty) {
-                                  setDeleting({
-                                    rowId: dr.id,
-                                    label: [dr.product.code, dr.product.name, dr.color?.name, dr.fit?.name, dr.size?.name].filter(Boolean).join(' / '),
-                                  });
-                                } else {
+                          <div className="sales-sku-product-edit">
+                            <div className="sales-sku-product-picker-wrap">
+                              <UiProductPicker
+                                mode="single"
+                                variant="inline"
+                                allowDisabledSelection={false}
+                                placeholder="搜索款号 / 名称"
+                                disabled={tableDisabled}
+                                products={entryProductChoices}
+                                searchPage={searchEntryProductsPage}
+                                readDetail={readEntryProductDetail}
+                                historyKey={`nj.erp.sales.entryProducts:${p.principal.accountId}`}
+                                value={[dr.product.id]}
+                                onChange={ids => {
+                                  const nextId = ids[0];
+                                  if (!nextId) {
+                                    const hasQty = Object.values(dr.sizeQuantities).some(v => v.trim() !== '');
+                                    if (hasQty) {
+                                      setDeleting({
+                                        rowId: dr.id,
+                                        label: [dr.product.code, dr.product.name, dr.color?.name, dr.fit?.name, dr.size?.name].filter(Boolean).join(' / '),
+                                      });
+                                    } else {
+                                      p.onClearRowError(dr.id);
+                                      m.removeRow(dr.id);
+                                    }
+                                    return;
+                                  }
+                                  if (nextId === dr.product.id) return;
+                                  const found = entryProductMap.get(nextId);
+                                  if (!found) return;
                                   p.onClearRowError(dr.id);
-                                  m.removeRow(dr.id);
-                                }
-                                return;
-                              }
-                              if (nextId === dr.product.id) return;
-                              const found = entryProductMap.get(nextId);
-                              if (!found) return;
-                              p.onClearRowError(dr.id);
-                              void m.replaceRowProduct(dr.id, found).then(res => {
-                                if (res.ok && res.rowId) setAutoFocusRowId(res.rowId);
-                              });
-                            }}
-                          />
+                                  void m.replaceRowProduct(dr.id, found).then(res => {
+                                    if (res.ok && res.rowId) setAutoFocusRowId(res.rowId);
+                                  });
+                                }}
+                              />
+                            </div>
+                            {dr.isGift === true ? <Tag size="small" color="arcoblue" className="sales-sku-gift-badge">赠品</Tag> : null}
+                          </div>
                         </td>
 
                         <td className={`sales-sku-inline-td${rowErr?.color ? ' nj-mx-cell-err' : ''}`}>
@@ -1342,7 +1411,7 @@ export function SalesEditableBodyV2(p: {
                           </div>
                         </td>
 
-                        <td className={`sales-sku-input-td${rowErr?.qty ? ' nj-mx-cell-err' : ''}`}>
+                        <td className={`sales-sku-input-td sales-sku-grid-cell${rowErr?.qty ? ' nj-mx-cell-err' : ''}`}>
                           <div className={`nj-field-err-wrap${rowErr?.qty ? ' is-field-error' : ''}`}>
                             <input
                               type="text"
@@ -1369,15 +1438,13 @@ export function SalesEditableBodyV2(p: {
                           </div>
                         </td>
 
-                        <td className="is-right nj-tabular">
+                        <td className="is-right nj-tabular sales-sku-grid-cell">
                           <span className="sales-mx-ref-val">{refPrice ?? '—'}</span>
                         </td>
 
-                        <td className="sales-sku-input-td is-right">
+                        <td className="sales-sku-input-td is-right sales-sku-grid-cell">
                           {dr.isGift === true ? (
-                            <div className="sales-sku-tag-cell">
-                              <Tag size="small" color="arcoblue">赠品</Tag>
-                            </div>
+                            <span className="sales-mx-ref-val sales-sku-static-pad">—</span>
                           ) : (
                             <input
                               type="text"
@@ -1403,11 +1470,11 @@ export function SalesEditableBodyV2(p: {
                           )}
                         </td>
 
-                        <td className={`sales-sku-input-td${rowErr?.dealPrice ? ' nj-mx-cell-err' : ''}`}>
+                        <td className={`sales-sku-input-td sales-sku-grid-cell${rowErr?.dealPrice ? ' nj-mx-cell-err' : ''}`}>
                           <div className={`nj-field-err-wrap${rowErr?.dealPrice ? ' is-field-error' : ''}`}>
                             <div className="sales-sku-price-cell">
                               {dr.isGift === true ? (
-                                <span className="sales-mx-ref-val sales-sku-gift-price">0.00</span>
+                                <span className="sales-mx-ref-val sales-sku-static-pad">0.00</span>
                               ) : (
                                 <SalesPriceInputWithPopover
                                   product={dr.product}
@@ -1446,7 +1513,7 @@ export function SalesEditableBodyV2(p: {
                           </div>
                         </td>
 
-                        <td className="is-right nj-tabular">
+                        <td className="is-right nj-tabular sales-sku-grid-cell">
                           {amtMinor !== null ? (
                             <span className={`sales-mx-amt-val${amtMinor < 0n ? ' is-negative' : ''}`}>
                               {formatMinorToYuan(amtMinor)}
@@ -1456,7 +1523,7 @@ export function SalesEditableBodyV2(p: {
                           )}
                         </td>
 
-                        <td className="is-center">
+                        <td className="is-center sales-sku-grid-cell">
                           <div className="nj-mx-row-actions">
                             <button
                               type="button"
@@ -1546,9 +1613,7 @@ export function SalesEditableBodyV2(p: {
                         }}
                       />
                     </td>
-                    <td colSpan={9} className="sales-sku-entry-hint">
-                      选款后自动带出默认价与数量；多尺码批发请点击右上角「按尺码批量录」
-                    </td>
+                    <td colSpan={9} />
                   </tr>
                 </tbody>
               </table>
