@@ -83,6 +83,12 @@ export interface SalesHeaderFieldErrors {
 export interface SalesEditableFooterStats {
   readonly styles: number;
   readonly money: SalesMoneySummary | null;
+  readonly qtyTotals: {
+    readonly outgoingQty: bigint;
+    readonly incomingQty: bigint;
+    readonly giftQty: bigint;
+    readonly netQty: bigint;
+  };
   readonly sizeGroupBlocked: boolean;
   readonly belowMinimumCount: number;
 }
@@ -563,16 +569,33 @@ export function SalesEditableBodyV2(p: {
   }, [draft.rows, groups]);
 
   const styleCount = useMemo(() => new Set(draft.rows.map(r => r.product.id)).size, [draft.rows]);
+  const qtyTotals = useMemo(() => {
+    let outgoingQty = 0n;
+    let incomingQty = 0n;
+    let giftQty = 0n;
+    for (const row of draft.rows) {
+      for (const raw of Object.values(row.sizeQuantities)) {
+        const s = raw.trim();
+        if (!/^-?[1-9]\d{0,18}$/.test(s)) continue;
+        const q = BigInt(s);
+        if (row.isGift === true) giftQty += q;
+        else if (q < 0n) incomingQty -= q;
+        else outgoingQty += q;
+      }
+    }
+    return { outgoingQty, incomingQty, giftQty, netQty: outgoingQty - incomingQty + giftQty };
+  }, [draft.rows]);
   const sizeGroupUnavailable = groupError || groupedSections.some(sec => !sec.group);
 
   useEffect(() => {
     p.onFooterChange({
       styles: styleCount,
       money,
+      qtyTotals,
       sizeGroupBlocked: sizeGroupUnavailable,
       belowMinimumCount: belowMinRows.length,
     });
-  }, [styleCount, money, sizeGroupUnavailable, belowMinRows.length]);
+  }, [styleCount, money, qtyTotals, sizeGroupUnavailable, belowMinRows.length]);
 
   const matrixSections: UiSizeMatrixSection[] = useMemo(() => groupedSections.map(sec => {
     const sizeList = resolveEditableSectionSizes(sec.group, sec.rows);
@@ -603,12 +626,12 @@ export function SalesEditableBodyV2(p: {
     };
   }), [groupedSections]);
 
-  // Extra columns: 参考价(64) / 折扣(54) / 成交单价(84) / 金额(84)
+  // Extra columns: 参考价(56) / 折扣(46) / 成交单价(74) / 金额(76)
   const extraColumns: readonly UiSizeMatrixExtraColumn[] = useMemo(() => [
     {
       key: 'refPrice',
       title: '参考价',
-      width: 64,
+      width: 56,
       align: 'right',
       placement: 'after-subtotal',
       render: row => {
@@ -620,7 +643,7 @@ export function SalesEditableBodyV2(p: {
     {
       key: 'discount',
       title: '折扣',
-      width: 54,
+      width: 46,
       align: 'right',
       placement: 'after-subtotal',
       render: (row, ctx) => {
@@ -647,7 +670,7 @@ export function SalesEditableBodyV2(p: {
     {
       key: 'dealPrice',
       title: '成交单价',
-      width: 84,
+      width: 74,
       align: 'right',
       placement: 'after-subtotal',
       render: (row, ctx) => {
@@ -721,7 +744,7 @@ export function SalesEditableBodyV2(p: {
     {
       key: 'lineAmount',
       title: '金额',
-      width: 84,
+      width: 76,
       align: 'right',
       placement: 'after-subtotal',
       render: row => {

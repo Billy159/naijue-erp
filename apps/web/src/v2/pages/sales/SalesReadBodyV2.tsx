@@ -143,7 +143,7 @@ export function SalesReadBodyV2(p: {
     {
       key: 'refPrice',
       title: '参考价',
-      width: 64,
+      width: 56,
       align: 'right',
       placement: 'after-subtotal',
       render: row => {
@@ -154,7 +154,7 @@ export function SalesReadBodyV2(p: {
     {
       key: 'discount',
       title: '折扣',
-      width: 54,
+      width: 46,
       align: 'right',
       placement: 'after-subtotal',
       render: row => {
@@ -167,7 +167,7 @@ export function SalesReadBodyV2(p: {
     {
       key: 'dealPrice',
       title: '成交单价',
-      width: 84,
+      width: 74,
       align: 'right',
       placement: 'after-subtotal',
       render: row => {
@@ -179,7 +179,7 @@ export function SalesReadBodyV2(p: {
     {
       key: 'lineAmount',
       title: '金额',
-      width: 84,
+      width: 76,
       align: 'right',
       placement: 'after-subtotal',
       render: row => {
