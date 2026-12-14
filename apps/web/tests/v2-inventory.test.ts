@@ -20,6 +20,7 @@ import {
   canOpenLedgerSource,
   collectAllColorFoldKeys,
   collectPageColorSummaries,
+  computeVisibleTagCount,
   effectiveInventoryDisplaySettings,
   filterColorsSignature,
   formatInventoryRouteHash,
@@ -312,6 +313,16 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   const ledgerSrc = fs.readFileSync(path.join(invDir, 'InventoryLedgerDrawerV2.tsx'), 'utf8');
   assert.ok(ledgerSrc.includes('UiDateRange'), 'InventoryLedgerDrawerV2 must use shared UiDateRange');
 
+  const pageSrc = fs.readFileSync(path.join(invDir, 'InventoryPageV2.tsx'), 'utf8');
+  assert.ok(!pageSrc.includes('查询全部库存'), 'Initial empty state must not show redundant 查询全部库存 button');
+  assert.ok(pageSrc.includes('Radio.Group'), 'InventoryPageV2 must use Arco Radio.Group for view level toggle');
+  assert.ok(pageSrc.includes('<Tag'), 'InventoryPageV2 must use Arco Tag for active filter chips');
+
+  const matrixSrc = fs.readFileSync(path.join(invDir, 'InventoryMatrixV2.tsx'), 'utf8');
+  assert.ok(!matrixSrc.includes('ColorHeaderFilter'), 'InventoryMatrixV2 must not render hand-rolled ColorHeaderFilter');
+
+  assert.ok(!pickerSrc.includes('已匹配并添加'), 'ProductPicker must not render full-width banner on happy-path batch match');
+
   const v2StyleSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/style.css'), 'utf8');
   assert.ok(v2StyleSrc.includes('.nj-v2-login-head > div > span'), 'V2 login subtitle style must not override .nj-v2-login-mark');
   assert.ok(!/\.nj-v2-login-head\s+span\s*\{/.test(v2StyleSrc), 'V2 login CSS must not use descendant .nj-v2-login-head span');
@@ -351,6 +362,11 @@ test('two-level category tree selection semantics and 3-way view level resolutio
   assert.equal(resolveInventoryViewLevel({ productCount: 3, foldProductsCount: 0, foldColors: colorKeys, allColorFoldKeys: colorKeys }), 'color');
   assert.equal(resolveInventoryViewLevel({ productCount: 3, foldProductsCount: 3, foldColors: new Set(), allColorFoldKeys: colorKeys }), 'product');
   assert.equal(resolveInventoryViewLevel({ productCount: 3, foldProductsCount: 1, foldColors: new Set(), allColorFoldKeys: colorKeys }), null);
+
+  // Dynamic multi-tag fitting shows all short tags that fit before folding to +N
+  assert.equal(computeVisibleTagCount(['T恤', '卫衣'], 209), 2);
+  assert.equal(computeVisibleTagCount(['T恤', '卫衣', '毛衫', '夹克', '风衣', '大衣'], 209), 3);
+  assert.equal(computeVisibleTagCount(['超长商品分类名称测试测试测试', '卫衣'], 160), 1);
 });
 
 test('color filter validation, product-linked color candidates, output scope, and matrix color summaries/fold keys', () => {

@@ -50,9 +50,13 @@ export function useInventoryColorCandidates(p: {
 
   useEffect(() => {
     if (!p.scope.active) return;
+    const [pids, cids] = JSON.parse(scopeKey) as [string[], string[]];
+    if (pids.length === 0) {
+      setColors([]);
+      return;
+    }
     const ctrl = new AbortController();
     const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
-    const [pids, cids] = JSON.parse(scopeKey) as [string[], string[]];
     void fetchAllCandidates(p.inventoryReader, 'color', p.scope, signal, { productIds: pids, categoryIds: cids })
       .then(items => { if (!signal.aborted) setColors(items); })
       .catch(err => {

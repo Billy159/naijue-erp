@@ -308,6 +308,26 @@ export function toggleCategoryTreeChild(
 
 export const INVENTORY_POPUP_ALIGN = { top: 4, bottom: 4 } as const;
 
+export function computeVisibleTagCount(labels: readonly string[], containerWidth: number): number {
+  if (labels.length <= 1) return labels.length;
+  const available = Math.max(80, containerWidth - 44);
+  let used = 0;
+  let count = 0;
+  for (let i = 0; i < labels.length; i++) {
+    const label = labels[i]!;
+    let charPx = 0;
+    for (const ch of label) charPx += ch.charCodeAt(0) > 127 ? 12 : 7;
+    const tagW = Math.min(Math.max(28, charPx + 14), available);
+    const remaining = labels.length - (i + 1);
+    const moreW = remaining > 0 ? 28 : 0;
+    const gap = count > 0 ? 4 : 0;
+    if (count > 0 && used + gap + tagW + moreW > available) break;
+    used += gap + tagW;
+    count++;
+  }
+  return Math.max(1, count);
+}
+
 export type InventoryViewLevel = 'warehouse' | 'color' | 'product';
 
 export function resolveInventoryViewLevel(p: {

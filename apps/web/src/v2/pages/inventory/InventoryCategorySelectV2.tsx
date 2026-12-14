@@ -1,7 +1,8 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button, Trigger } from '@arco-design/web-react';
 import { UiCheckbox } from '../../ui/index.ts';
 import {
+  computeVisibleTagCount,
   INVENTORY_POPUP_ALIGN,
   normalizeCategoryTreeIds,
   toggleCategoryTreeChild,
@@ -63,10 +64,26 @@ export function InventoryCategorySelectV2({
 }: InventoryCategorySelectV2Props) {
   const generatedId = useId();
   const id = providedId || `inv-cat-tree-${generatedId}`;
+  const triggerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [triggerWidth, setTriggerWidth] = useState(220);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+
+  useEffect(() => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setTriggerWidth(w);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const selectedSet = useMemo(() => new Set(value), [value]);
   const labelMap = useMemo(() => {
@@ -162,7 +179,13 @@ export function InventoryCategorySelectV2({
     onChange(normalizeCategoryTreeIds([...merged], tree));
   };
 
-  const firstLabel = value.length > 0 ? (labelMap.get(value[0]!) ?? value[0]!) : '';
+  const selectedLabels = useMemo(() => value.map(idKey => labelMap.get(idKey) ?? idKey), [value, labelMap]);
+  const visibleTagCount = useMemo(
+    () => computeVisibleTagCount(selectedLabels, triggerWidth),
+    [selectedLabels, triggerWidth],
+  );
+  const shownLabels = selectedLabels.slice(0, visibleTagCount);
+  const hiddenCount = selectedLabels.length - shownLabels.length;
 
   const panel = (
     <div
@@ -179,10 +202,10 @@ export function InventoryCategorySelectV2({
       }}
     >
       <div className="nj-select-heading">
-        <span>{term ? `匹配 ${filteredTree.length} 个大类` : `共 ${tree.length} 个大类`}</span>
-        {filteredTree.length > 0 && (term || value.length > 0) && (
+        <span>{term ? `匹配 ${filteredTree.length} 项` : `共 ${tree.length} 项`}</span>
+        {filteredTree.length > 0 && (
           <Button type="text" size="mini" onClick={handleToggleAll}>
-            {!term ? '恢复全部' : allMatchingCovered ? '取消全选' : '全选'}
+            {term && allMatchingCovered ? '取消全选' : '全选'}
           </Button>
         )}
       </div>
@@ -277,13 +300,19 @@ export function InventoryCategorySelectV2({
           if (e.target !== inputRef.current) e.preventDefault();
         }}
       >
-        <div className="inv-cat-trigger">
-          {!search && firstLabel ? (
+        <div ref={triggerRef} className="inv-cat-trigger">
+          {!search && shownLabels.length > 0 ? (
             <div className="inv-cat-tags">
-              <span className="inv-cat-tag" title={value.map(idKey => labelMap.get(idKey) ?? idKey).join('、')}>
-                {firstLabel}
-              </span>
-              {value.length > 1 ? <span className="nj-select-more">+{value.length - 1}</span> : null}
+              {shownLabels.map((lbl, idx) => (
+                <span key={value[idx]} className="inv-cat-tag" title={lbl}>
+                  {lbl}
+                </span>
+              ))}
+              {hiddenCount > 0 ? (
+                <span className="nj-select-more" title={selectedLabels.join('、')}>
+                  +{hiddenCount}
+                </span>
+              ) : null}
             </div>
           ) : null}
           <input
@@ -295,7 +324,7 @@ export function InventoryCategorySelectV2({
             aria-expanded={open}
             autoComplete="off"
             value={search}
-            placeholder={firstLabel ? '' : open ? '搜索商品分类' : placeholder}
+            placeholder={shownLabels.length > 0 ? '' : open ? '搜索商品分类' : placeholder}
             onClick={e => {
               if (open) e.stopPropagation();
             }}
