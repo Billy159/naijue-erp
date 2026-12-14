@@ -48,3 +48,64 @@ export function findMainWarehouseId(warehouses: readonly { id: string; name: str
     ?? warehouses.find(w => w.name.includes('总仓'))?.id
     ?? '';
 }
+
+export interface StaffOrderOption {
+  readonly id: string;
+  readonly name: string;
+  readonly hallId: string | null;
+  readonly hallName: string | null;
+}
+
+export function isSameResponsibleHall(
+  staff: Pick<StaffOrderOption, 'id' | 'hallId'>,
+  options: { readonly currentEmployeeId?: string | null; readonly currentHallId?: string | null },
+): boolean {
+  const myEmpId = options.currentEmployeeId ?? null;
+  const myHallId = options.currentHallId ?? null;
+  if (myEmpId && staff.id === myEmpId) return true;
+  return myHallId !== null ? staff.hallId === myHallId : staff.hallId === null;
+}
+
+export function orderedResponsibleStaff<T extends StaffOrderOption>(
+  staff: readonly T[],
+  options: { readonly currentEmployeeId?: string | null; readonly currentHallId?: string | null },
+): T[] {
+  const myEmpId = options.currentEmployeeId ?? null;
+  const hallInfo = (s: T) => {
+    const label = s.hallName?.trim() || '总部';
+    const isHq = !s.hallId || !s.hallName?.trim() || label === '总部';
+    if (isHq) {
+      return { provinceRank: 0, province: '浙江', isHangzhou: true, isMain: true, city: '杭州', hall: '总部' };
+    }
+    const province = inferWarehouseProvince(label);
+    const city = inferWarehouseCity(label);
+    const isZj = province === '浙江' || (!province && city === '杭州');
+    return {
+      provinceRank: isZj ? 0 : province ? 1 : 2,
+      province: isZj ? '浙江' : province,
+      isHangzhou: city === '杭州',
+      isMain: label.includes('多立方'),
+      city,
+      hall: label,
+    };
+  };
+  return [...staff].sort((a, b) => {
+    const aSelf = Number(Boolean(myEmpId && a.id === myEmpId));
+    const bSelf = Number(Boolean(myEmpId && b.id === myEmpId));
+    if (bSelf !== aSelf) return bSelf - aSelf;
+    const aSame = Number(isSameResponsibleHall(a, options));
+    const bSame = Number(isSameResponsibleHall(b, options));
+    if (bSame !== aSame) return bSame - aSame;
+    const ai = hallInfo(a);
+    const bi = hallInfo(b);
+    return (
+      ai.provinceRank - bi.provinceRank
+      || ai.province.localeCompare(bi.province, 'zh-CN')
+      || Number(bi.isHangzhou) - Number(ai.isHangzhou)
+      || Number(bi.isMain) - Number(ai.isMain)
+      || ai.city.localeCompare(bi.city, 'zh-CN')
+      || ai.hall.localeCompare(bi.hall, 'zh-CN')
+      || a.name.localeCompare(b.name, 'zh-CN')
+    );
+  });
+}

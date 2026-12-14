@@ -34,8 +34,8 @@
   font-size: var(--nj-font-size-body);
 }
 .nj-mx-col-product { width: 204px; }
-.nj-mx-col-color { width: 76px; }
-.nj-mx-col-fit { width: 76px; }
+.nj-mx-col-color { width: 96px; }
+.nj-mx-col-fit { width: 82px; }
 .nj-mx-col-size { width: auto; min-width: 58px; }
 .nj-mx-col-subtotal { width: 56px; }
 .nj-mx-col-action { width: 108px; }
@@ -78,7 +78,7 @@
 }
 .nj-mx-sticky-left-1 { position: sticky; left: 0; z-index: 3; }
 .nj-mx-sticky-left-2 { position: sticky; left: 204px; z-index: 3; }
-.nj-mx-sticky-left-3 { position: sticky; left: 280px; z-index: 3; border-right: 1px solid var(--nj-color-border); }
+.nj-mx-sticky-left-3 { position: sticky; left: 300px; z-index: 3; border-right: 1px solid var(--nj-color-border); }
 .nj-mx-sticky-right-2 { right: 108px; position: sticky; z-index: 3; border-left: 1px solid var(--nj-color-border); }
 .nj-mx-sticky-right-1 { position: sticky; right: 0; z-index: 3; }
 .nj-mx-view-pop {

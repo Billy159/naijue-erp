@@ -58,24 +58,26 @@
 .nj-select.arco-select {
   width: 100%;
   font-family: var(--nj-font-family);
+  font-size: var(--nj-font-size-body);
 }
-.nj-select .arco-select-view {
+.nj-select.arco-select .arco-select-view {
   min-height: var(--nj-control-height);
   height: var(--nj-control-height);
   padding: 0 var(--nj-space-8) 0 var(--nj-space-9);
   border-radius: var(--nj-radius-control);
   background: var(--nj-color-fill);
   border: 1px solid transparent;
-  font-size: var(--nj-font-size-small);
+  font-size: var(--nj-font-size-body);
 }
-.nj-select .arco-select-view-value,
-.nj-select .arco-select-view-input,
-.nj-select .arco-select-view-placeholder {
-  font-size: var(--nj-font-size-small);
+.nj-select.arco-select .arco-select-view-value,
+.nj-select.arco-select .arco-select-view-input,
+.nj-select.arco-select .arco-select-view-placeholder {
+  font-size: var(--nj-font-size-body);
   font-family: inherit;
   font-weight: var(--nj-font-weight-regular);
+  line-height: 1.4;
 }
-.nj-select .arco-select-view-placeholder {
+.nj-select.arco-select .arco-select-view-placeholder {
   color: var(--nj-color-text-muted);
 }
 .nj-select:not(.arco-select-disabled) .arco-select-view:hover {
@@ -88,7 +90,7 @@
   box-shadow: var(--nj-focus-ring);
 }
 /* 表格内嵌无框单选（如尺码矩阵中的颜色/版型切换） */
-.nj-select--inline .arco-select-view {
+.nj-select--inline.arco-select .arco-select-view {
   min-height: 28px;
   height: 28px;
   padding: 0 4px 0 6px;
@@ -124,7 +126,7 @@
   line-height: var(--nj-option-height);
   padding: 0 var(--nj-space-8);
   border-radius: var(--nj-radius-control);
-  font-size: var(--nj-font-size-small);
+  font-size: var(--nj-font-size-body);
   color: var(--nj-color-text);
 }
 .nj-popup .nj-select-panel--single .arco-select-option:not(.arco-select-option-disabled):hover,
