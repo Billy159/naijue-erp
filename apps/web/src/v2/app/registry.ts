@@ -9,6 +9,8 @@ import {
   type InventoryRouteState,
 } from '../pages/inventory/preferences.ts';
 import { SalesPageV2, type SalesRouteState } from '../pages/sales/SalesPageV2.tsx';
+import { PurchasePageV2, type PurchaseRouteState } from '../pages/purchase/PurchasePageV2.tsx';
+import { parsePurchaseSubRouteHash } from '../pages/purchase/model.ts';
 import type { V2Session } from './runtime.ts';
 import {
   canAccessRoute,
@@ -71,5 +73,16 @@ export const V2_ROUTE_REGISTRY: readonly V2RegisteredRoute[] = [
     canAccess: subject => canAccessRoute('sales', subject),
     prompts: createDocumentRoutePrompts('销货单'),
     component: SalesPageV2,
+  },
+  {
+    key: 'purchase',
+    label: '进货单',
+    defaultHash: '#purchase',
+    matchPath: path => path === 'purchase' || path.startsWith('purchase/'),
+    parseHash: (rawHash): PurchaseRouteState => parsePurchaseSubRouteHash(rawHash),
+    formatHash: (state: PurchaseRouteState) => formatDocumentSubRouteHash('purchase', state),
+    canAccess: subject => canAccessRoute('purchase', subject),
+    prompts: createDocumentRoutePrompts('进货单'),
+    component: PurchasePageV2,
   },
 ];
