@@ -6,9 +6,23 @@ import { canViewProductSupplier, canViewProductYear } from '../../../products/pr
 import type { TransferWarehouse, TransferWarehouseReader } from '../../../transfers/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import type { ProductChoice, ProductPhotoGroup, ProductPhotoRole, UiProductSearchPageResult, WarehouseOptions } from '../../ui/index.ts';
-import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from './warehouse-region.ts';
+import {
+  findMainWarehouseId,
+  inferWarehouseCity,
+  inferWarehouseInitials,
+  inferWarehouseProvince,
+  isSameResponsibleHall,
+  orderedResponsibleStaff,
+} from './warehouse-region.ts';
 
-export { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince };
+export {
+  findMainWarehouseId,
+  inferWarehouseCity,
+  inferWarehouseInitials,
+  inferWarehouseProvince,
+  isSameResponsibleHall,
+  orderedResponsibleStaff,
+};
 
 const RETOUCHED_ROLES: readonly { role: ProductPhotoRole; label: string }[] = [
   { role: 'MAIN', label: '主图' },
@@ -219,7 +233,7 @@ export function useRemoteProductSearch(p: {
     const code = basics?.code ?? '';
     const { flatUrls, groups } = groupRetouchedImages(code, images?.images);
     const attrs: Record<string, string> = {};
-    if (showYear && basics?.yearLabel) attrs['年份'] = basics.yearLabel;
+    if (showYear) attrs['年份'] = basics?.yearLabel ?? '';
     if (basics?.thickness) attrs['厚薄'] = basics.thickness;
     if (basics?.collarPantsType) attrs['领型 / 裤型'] = basics.collarPantsType;
     return {
@@ -230,7 +244,7 @@ export function useRemoteProductSearch(p: {
       ...(basics?.categoryLabel ? { category: basics.categoryLabel } : {}),
       ...(basics?.retailPrice ? { retailPrice: basics.retailPrice } : {}),
       ...(basics?.seasonLabel ? { season: basics.seasonLabel } : {}),
-      ...(showSupplier && basics?.supplierLabel ? { supplier: basics.supplierLabel } : {}),
+      ...(showSupplier ? { supplier: basics?.supplierLabel ?? '' } : {}),
       ...(specs?.colors?.length ? { colors: specs.colors.map(c => c.label) } : {}),
       ...(specs?.fits?.length ? { fit: specs.fits.map(f => f.label).join(' / ') } : {}),
       ...(flatUrls.length ? { photos: flatUrls } : {}),

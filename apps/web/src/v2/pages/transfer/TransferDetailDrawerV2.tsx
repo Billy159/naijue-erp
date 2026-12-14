@@ -44,7 +44,16 @@ import {
   type UiSizeMatrixSection,
   type WarehouseOptions,
 } from '../../ui/index.ts';
-import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince, useProductArchive } from './adapters.ts';
+import {
+  findMainWarehouseId,
+  groupRetouchedImages,
+  inferWarehouseCity,
+  inferWarehouseInitials,
+  inferWarehouseProvince,
+  isSameResponsibleHall,
+  orderedResponsibleStaff,
+  useProductArchive,
+} from './adapters.ts';
 import { TransferDetailCategoryFooter } from './CategorySummaryCell.tsx';
 import { canLeaveV2Transfer, type V2ResponsibleStaffOption, type V2TransferSession } from './session.ts';
 import { TransferHistoryModalV2 } from './TransferHistoryModalV2.tsx';
@@ -286,6 +295,7 @@ function TransferProposalBodyV2(p: {
   onToggleViewProduct: (target: ViewedProductTarget) => void;
   scanOpen: boolean;
   onToggleScan: () => void;
+  canPrintLabels: boolean;
   onOpenRowLabel: (req: LabelModalRequest) => void;
   onFooterChange: (info: { styles: number; totalQty: string | null; sizeGroupBlocked: boolean }) => void;
 }) {
@@ -586,18 +596,11 @@ function TransferProposalBodyV2(p: {
   const staffChoices = useMemo(() => {
     const empId = p.session.currentEmployee.id;
     const myHallId = p.principal.hallId;
-    const merged: readonly V2ResponsibleStaffOption[] = selectedResponsible && !staffList.some(st => st.id === selectedResponsible.id)
-      ? [{ id: selectedResponsible.id, name: selectedResponsible.name, hallId: null, hallName: null, role: null }, ...staffList]
-      : staffList;
-    const isMyHall = (st: V2ResponsibleStaffOption) => Boolean((myHallId && st.hallId === myHallId) || (empId && st.id === empId));
-    const sorted = [...merged].sort((a, b) =>
-      Number(b.id === empId) - Number(a.id === empId)
-      || Number(isMyHall(b)) - Number(isMyHall(a))
-      || a.name.localeCompare(b.name, 'zh-CN'),
-    );
-    return sorted.map(st => {
+    const inStaffList = Boolean(selectedResponsible && staffList.some(st => st.id === selectedResponsible.id));
+    const sorted = orderedResponsibleStaff(staffList, { currentEmployeeId: empId, currentHallId: myHallId });
+    const mapped = sorted.map(st => {
       const hallText = st.hallName?.trim() || '总部';
-      const recommended = isMyHall(st);
+      const recommended = isSameResponsibleHall(st, { currentEmployeeId: empId, currentHallId: myHallId });
       return {
         value: st.id,
         label: st.name,
@@ -606,6 +609,18 @@ function TransferProposalBodyV2(p: {
         ...(recommended ? { badge: '本厅推荐' } : {}),
       };
     });
+    if (selectedResponsible && !inStaffList) {
+      return [
+        {
+          value: selectedResponsible.id,
+          label: selectedResponsible.name,
+          meta: '已留存',
+          search: selectedResponsible.name,
+        },
+        ...mapped,
+      ];
+    }
+    return mapped;
   }, [staffList, selectedResponsible, p.session.currentEmployee.id, p.principal.hallId]);
 
   const entryProductChoices = useMemo<ProductChoice[]>(() => {
@@ -640,6 +655,9 @@ function TransferProposalBodyV2(p: {
     }
   }, [p.session.current, p.session.scope, p.denied]);
 
+  const showEntrySupplier = canViewProductSupplier(p.session.scope.identity);
+  const showEntryYear = canViewProductYear(p.session.scope.identity);
+
   const readEntryProductDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
     const signal = AbortSignal.any([p.session.scope.signal, abortSignal]);
     const req = { parameters: { productId: id }, signal, identity: p.session.scope.identity, routeInstanceId: p.session.scope.routeInstanceId, entityId: id };
@@ -661,18 +679,28 @@ function TransferProposalBodyV2(p: {
       throw accessErr;
     }
     const cached = entryProductMapRef.current.get(id);
-    const photos = (images?.images ?? []).filter(img => ['MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL'].includes(img.role ?? '')).map(img => img.thumbnailUrl);
+    const code = basics?.code ?? cached?.code ?? id;
+    const { flatUrls, groups } = groupRetouchedImages(code, images?.images);
+    const attrs: Record<string, string> = {};
+    if (showEntryYear) attrs['年份'] = basics?.yearLabel ?? '';
+    if (basics?.thickness) attrs['厚薄'] = basics.thickness;
+    if (basics?.collarPantsType) attrs['领型 / 裤型'] = basics.collarPantsType;
     return {
       id,
-      styleCode: basics?.code ?? cached?.code ?? id,
+      styleCode: code,
       name: basics?.name ?? cached?.name ?? '',
       systemCode: basics?.systemCode ?? '',
       ...(basics?.categoryLabel ? { category: basics.categoryLabel } : {}),
       ...(basics?.retailPrice ? { retailPrice: basics.retailPrice } : cached?.retailPrice ? { retailPrice: cached.retailPrice } : {}),
+      ...(basics?.seasonLabel ? { season: basics.seasonLabel } : {}),
+      ...(showEntrySupplier ? { supplier: basics?.supplierLabel ?? '' } : {}),
       ...(specs?.colors?.length ? { colors: specs.colors.map(c => c.label) } : {}),
-      ...(photos.length ? { photos } : {}),
+      ...(specs?.fits?.length ? { fit: specs.fits.map(f => f.label).join(' / ') } : {}),
+      ...(flatUrls.length ? { photos: flatUrls } : {}),
+      ...(groups.length ? { photoGroups: groups } : {}),
+      ...(Object.keys(attrs).length ? { attributes: attrs } : {}),
     };
-  }, [p.productReader, p.session.scope, p.denied]);
+  }, [p.productReader, p.session.scope, p.denied, showEntrySupplier, showEntryYear]);
 
   const committedMap = new Map<string, { key: string; identity: ReturnType<typeof transferProposalLineIdentity>; lines: (typeof draft.lines)[number][] }>();
   for (let i = 0; i < draft.lines.length; i++) {
@@ -1249,7 +1277,7 @@ function TransferProposalBodyV2(p: {
               );
             }}
             printRowLabelText="吊牌"
-            {...(p.docNumber
+            {...(p.docNumber && p.canPrintLabels
               ? {
                   onPrintRowLabel: row => {
                     const meta = rowLabelMeta.get(row.key);
@@ -1353,6 +1381,7 @@ function TransferReadBodyV2(p: {
   data: TransferDetailDto;
   activeRowKey: string | null;
   scanOpen: boolean;
+  canPrintLabels: boolean;
   onToggleScan: () => void;
   onViewProduct: (target: ViewedProductTarget) => void;
   onOpenRowLabel: (req: LabelModalRequest) => void;
@@ -1435,7 +1464,11 @@ function TransferReadBodyV2(p: {
 
       <div className="td-alerts">
         {isVoid ? (
-          <UiAlertBar tone="warning" label="已作废">此单已作废，仅可查看与打印，不支持修改、审核、导出银泰模版或打印吊牌。</UiAlertBar>
+          <UiAlertBar tone="warning" label="已作废">
+            {p.canPrintLabels
+              ? '此单已作废，仅可查看与打印，不支持修改、审核、导出银泰模版或打印吊牌。'
+              : '此单已作废，仅可查看与打印，不支持修改、审核或导出银泰模版。'}
+          </UiAlertBar>
         ) : null}
       </div>
 
@@ -1463,7 +1496,7 @@ function TransferReadBodyV2(p: {
             sections={readOnlySections}
             {...(p.activeRowKey ? { activeRowKey: p.activeRowKey } : {})}
             printRowLabelText="吊牌"
-            {...(!isVoid
+            {...(!isVoid && p.canPrintLabels
               ? {
                   onPrintRowLabel: row => {
                     const meta = rowLabelMap.get(row.key);
@@ -1525,6 +1558,8 @@ export function TransferDetailDrawerV2(p: {
 
   const [editing, setEditing] = useState(false);
   const [unsupportedEdit, setUnsupportedEdit] = useState(false);
+  const [autoEditLoading, setAutoEditLoading] = useState(false);
+  const [autoEditRetryEpoch, setAutoEditRetryEpoch] = useState(0);
   const [preparing, setPreparing] = useState(false);
   const [approving, setApproving] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -1575,6 +1610,7 @@ export function TransferDetailDrawerV2(p: {
     setLabelModal(null);
     setEditing(false);
     setUnsupportedEdit(false);
+    setAutoEditLoading(false);
     autoEditVersion.current = null;
     autoChecked.current = null;
     approveAfterSavePending.current = false;
@@ -1631,6 +1667,7 @@ export function TransferDetailDrawerV2(p: {
       return;
     }
     setPreparing(true);
+    setAutoEditLoading(true);
     try {
       if (!(await workspace.openExisting(detail.document.header.id))) {
         if (scope.active) setNotice('单据尚未读取完成，请重试。');
@@ -1667,19 +1704,23 @@ export function TransferDetailDrawerV2(p: {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) denied(err);
       else setNotice('编辑资料读取失败，已保留原单据，请重试。');
     } finally {
-      if (scope.active) setPreparing(false);
+      if (scope.active) {
+        setPreparing(false);
+        setAutoEditLoading(false);
+      }
     }
   }, [workspace, scope, runDetail, denied]);
 
+  const hasUnresolvedWrite = workspace.hasUnresolvedWrite;
   useEffect(() => {
     if (!p.visible || isCreate || !data) return;
     const h = data.document.header;
     const editable = p.existingEdit && (session.ordinary || data.stockBasis === 'RUNTIME_LEDGER');
-    if (editable && h.status === 'DRAFT' && ownsTransferDraft(data, principal) && !editing && !unsupportedEdit && !workspace.hasUnresolvedWrite && autoEditVersion.current !== h.version) {
+    if (editable && h.status === 'DRAFT' && ownsTransferDraft(data, principal) && !editing && !unsupportedEdit && !hasUnresolvedWrite && autoEditVersion.current !== h.version) {
       autoEditVersion.current = h.version;
       void beginEditExisting(data);
     }
-  }, [p.visible, isCreate, data, p.existingEdit, session.ordinary, principal, editing, unsupportedEdit, workspace, beginEditExisting]);
+  }, [p.visible, isCreate, data, p.existingEdit, session.ordinary, principal, editing, unsupportedEdit, hasUnresolvedWrite, autoEditRetryEpoch, beginEditExisting]);
 
   const busy = ['submitting', 'checking', 'replaying', 'uncertain', 'committed'].includes(writeState.write.phase)
     || preparing
@@ -1747,6 +1788,7 @@ export function TransferDetailDrawerV2(p: {
     if (!refreshed) return;
     if (refreshed.document.header.version !== savedVersion || refreshed.document.header.status !== 'DRAFT') {
       autoEditVersion.current = null;
+      setAutoEditRetryEpoch(n => n + 1);
       setNotice('单据已保存，但期间已被其他人修改，请核对最新内容后再审核。');
       return;
     }
@@ -1756,12 +1798,14 @@ export function TransferDetailDrawerV2(p: {
       await refreshCommitted();
     } else if (result === 'changed') {
       autoEditVersion.current = null;
+      setAutoEditRetryEpoch(n => n + 1);
       onListChangedRef.current();
       await runDetail();
       setNotice('单据已更新，请核对最新内容后再操作。');
     } else {
       if (!['submitting', 'checking', 'replaying', 'uncertain'].includes(workspace.getSnapshot().write.phase)) {
         autoEditVersion.current = null;
+        setAutoEditRetryEpoch(n => n + 1);
       }
       setNotice(workspace.getSnapshot().notice ?? '单据已保存，但审核尚未完成，请核对后重试。');
     }
@@ -2076,9 +2120,20 @@ export function TransferDetailDrawerV2(p: {
   const isHistoryDoc = !isCreate && !!data && !session.ordinary && data.stockBasis !== 'RUNTIME_LEDGER';
   const editable = !isCreate && !!data && p.existingEdit && (session.ordinary || data.stockBasis === 'RUNTIME_LEDGER');
   const canEditDraft = editable && !!data && ownsTransferDraft(data, principal);
+  const canPrintLabels = role !== 'SALESPERSON';
+  const autoEditPending = Boolean(
+    !isCreate
+    && data
+    && canEditDraft
+    && data.document.header.status === 'DRAFT'
+    && !editing
+    && !unsupportedEdit
+    && !hasUnresolvedWrite
+    && (autoEditLoading || autoEditVersion.current !== data.document.header.version),
+  );
   const splitActive = Boolean(viewProduct || scanOpen);
   const existingDirty = Boolean(editing && workspace.hasDirtyDraft);
-  const canOutput = !isCreate && !busy && !!data && detailState.phase === 'success' && scope.active && !existingDirty;
+  const canOutput = !isCreate && !busy && !autoEditPending && !!data && detailState.phase === 'success' && scope.active && !existingDirty;
 
   const docLabelLines: V2LabelLineInput[] = useMemo(() => {
     if (!data || data.document.header.status === 'VOID') return [];
@@ -2094,7 +2149,7 @@ export function TransferDetailDrawerV2(p: {
   }, [data]);
 
   const openWholeDocLabels = () => {
-    if (!h || !canOutput || docLabelLines.length === 0) return;
+    if (!canPrintLabels || !h || !canOutput || docLabelLines.length === 0) return;
     setLabelModal({ kind: 'whole', title: `${h.number} · 整单打印吊牌`, lines: docLabelLines });
   };
 
@@ -2117,7 +2172,7 @@ export function TransferDetailDrawerV2(p: {
     ...(collapseOutputIntoMore
       ? [
           { key: 'export', label: '导出银泰模版', disabled: !canOutput || exporting },
-          { key: 'labels', label: '打印吊牌', disabled: !canOutput || docLabelLines.length === 0 },
+          ...(canPrintLabels ? [{ key: 'labels', label: '打印吊牌', disabled: !canOutput || docLabelLines.length === 0 }] : []),
         ]
       : []),
     ...(!isCreate && session.reader.readHistory ? [{ key: 'history', label: '操作历史', dividerBefore: collapseOutputIntoMore }] : []),
@@ -2136,7 +2191,7 @@ export function TransferDetailDrawerV2(p: {
         {approving ? '保存并审核中…' : '保存并审核'}
       </UiButton>
     </div>
-  ) : h ? (
+  ) : h && !autoEditPending ? (
     <div className="td-head-actions">
       <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={() => setPrintOpen(true)}>
         打印
@@ -2146,9 +2201,11 @@ export function TransferDetailDrawerV2(p: {
           <UiButton disabled={!canOutput || exporting} loading={exporting} title={outputDisabledTitle} onClick={() => void handleExportSingleYintai()}>
             导出银泰模版
           </UiButton>
-          <UiButton disabled={!canOutput || docLabelLines.length === 0} title={outputDisabledTitle} onClick={openWholeDocLabels}>
-            打印吊牌
-          </UiButton>
+          {canPrintLabels ? (
+            <UiButton disabled={!canOutput || docLabelLines.length === 0} title={outputDisabledTitle} onClick={openWholeDocLabels}>
+              打印吊牌
+            </UiButton>
+          ) : null}
         </>
       ) : null}
       {moreMenuItems.length > 0 ? (
@@ -2232,7 +2289,7 @@ export function TransferDetailDrawerV2(p: {
       </div>
       <div className="td-footer-right">
         <span className="td-kbd-hint">
-          {activeProposal ? 'Enter / Tab 跨码跳格 · Esc 逐层关闭' : '只读查看 · Esc 返回列表'}
+          {autoEditPending ? '正在准备编辑…' : activeProposal ? 'Enter / Tab 跨码跳格 · Esc 逐层关闭' : '只读查看 · Esc 返回列表'}
         </span>
       </div>
     </div>
@@ -2347,29 +2404,33 @@ export function TransferDetailDrawerV2(p: {
             onToggleViewProduct={toggleViewProduct}
             scanOpen={scanOpen}
             onToggleScan={toggleScan}
-            onOpenRowLabel={setLabelModal}
+            canPrintLabels={canPrintLabels}
+            onOpenRowLabel={req => { if (canPrintLabels) setLabelModal(req); }}
             onFooterChange={setFooterInfo}
           />
         ) : invalidDocId ? (
           <UiAlertBar tone="danger" label="地址无效" actions={<UiButton type="primary" onClick={() => onCloseRef.current()}>返回列表</UiButton>}>
             调拨单地址无效，请返回列表重新打开。
           </UiAlertBar>
-        ) : !data ? (
-          detailState.error ? (
+        ) : !data || autoEditPending ? (
+          !data && detailState.error ? (
             <UiAlertBar tone="danger" label="读取失败" actions={<UiButton onClick={() => void runDetail()}>重试</UiButton>}>
               调拨单读取失败，请重试。
             </UiAlertBar>
           ) : (
-            <div className="nj-muted" style={{ padding: '32px 0', textAlign: 'center' }}>正在读取调拨单…</div>
+            <div className="nj-muted" style={{ padding: '32px 0', textAlign: 'center' }}>
+              {autoEditPending ? '正在准备调拨单…' : '正在读取调拨单…'}
+            </div>
           )
         ) : (
           <TransferReadBodyV2
             data={data}
             activeRowKey={viewProduct?.rowKey ?? null}
             scanOpen={scanOpen}
+            canPrintLabels={canPrintLabels}
             onToggleScan={toggleScan}
             onViewProduct={toggleViewProduct}
-            onOpenRowLabel={setLabelModal}
+            onOpenRowLabel={req => { if (canPrintLabels) setLabelModal(req); }}
           />
         )}
       </UiDrawer>

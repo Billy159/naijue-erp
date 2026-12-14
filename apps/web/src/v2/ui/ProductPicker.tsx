@@ -133,24 +133,50 @@ export function UiProductPhotos({photos, groups, styleCode, zoomPosition = 'righ
     )}
   </Trigger>;
 }
-function ProductInfo({item,read}:{item:ProductChoice;read:UiProductPickerProps['readDetail']}) {
-  const [data,setData] = useState<ProductChoice>();
+function ProductInfo({item,read,cache}:{item:ProductChoice;read:UiProductPickerProps['readDetail'];cache?:React.MutableRefObject<Map<string,ProductChoice>>}) {
+  const cached = cache?.current.get(item.id);
+  const [data,setData] = useState<ProductChoice | undefined>(cached);
   const [error,setError] = useState(false);
   const [retry,setRetry] = useState(0);
   useEffect(()=>{
     if (!read) return;
+    const hit = cache?.current.get(item.id);
+    if (hit && retry === 0) { setData(hit); setError(false); return; }
     const task = new AbortController();
+    setData(undefined);
     setError(false);
-    read(item.id,task.signal).then(d=>{if(!task.signal.aborted)setData(d);},()=>{if(!task.signal.aborted)setError(true);});
-    return ()=>task.abort();
-  },[item.id,read,retry]);
+    const timer = window.setTimeout(()=>{
+      read(item.id,task.signal).then(d=>{
+        if(task.signal.aborted)return;
+        if(cache){
+          if(cache.current.size>=60){const firstKey=cache.current.keys().next().value;if(firstKey)cache.current.delete(firstKey);}
+          cache.current.set(item.id,d);
+        }
+        setData(d);
+      },()=>{if(!task.signal.aborted)setError(true);});
+    }, retry > 0 ? 0 : 60);
+    return ()=>{window.clearTimeout(timer);task.abort();};
+  },[item.id,read,retry,cache]);
   if(error) return <aside>资料读取失败 <button onClick={()=>setRetry(retry+1)}>重试</button></aside>;
   if(read && !data) return <aside>正在读取商品资料…</aside>;
   const d=data??item;
-  const fields = {款号:d.styleCode,商品名称:d.name,系统货号:d.systemCode,商品分类:d.category,颜色:d.colors?.join('、'),季节:d.season,版型:d.fit,供应商:d.supplier,...d.attributes,零售价:d.retailPrice};
-  return <aside aria-label="商品资料"><header><b>商品资料</b><span>{d.photos?.length ? d.photos.length+' 张图片' : '暂无图片'}</span></header>
-    {!!d.photos?.length && <UiProductPhotos photos={d.photos} zoomPosition="right"/>}
-    <dl className={d.photos?.length ? "with-photos" : undefined}>{Object.entries(fields).map(([key,val])=><div key={key}><dt>{key}</dt><dd>{val || '未提供'}</dd></div>)}</dl>
+  const groupPhotoCount = d.photoGroups?.reduce((sum,g)=>sum+g.photos.length,0) ?? 0;
+  const photoCount = groupPhotoCount || (d.photos?.length ?? 0);
+  const fields: Record<string, string | undefined> = {
+    款号:d.styleCode,
+    商品名称:d.name,
+    系统货号:d.systemCode,
+    商品分类:d.category,
+    颜色:d.colors?.join('、'),
+    季节:d.season,
+    版型:d.fit,
+    ...('supplier' in d ? {供应商:d.supplier} : {}),
+    ...d.attributes,
+    零售价:d.retailPrice,
+  };
+  return <aside aria-label="商品资料"><header><b>商品资料</b><span>{photoCount ? photoCount+' 张精修图' : '暂无精修图'}</span></header>
+    {groupPhotoCount > 0 ? <UiProductPhotos groups={d.photoGroups!} styleCode={d.styleCode} zoomPosition="right"/> : !!d.photos?.length && <UiProductPhotos photos={d.photos} zoomPosition="right"/>}
+    <dl className={photoCount ? "with-photos" : undefined}>{Object.entries(fields).map(([key,val])=><div key={key}><dt>{key}</dt><dd>{val || '未提供'}</dd></div>)}</dl>
   </aside>;
 }
 export interface UiProductInfoProps { item:ProductChoice; read?:UiProductPickerProps['readDetail'] }
@@ -190,28 +216,14 @@ export function UiProductPicker({
   const [history,save]=useState(()=>memory(historyKey));
   const [tab,setTab]=useState<'history'|'selected'>('history');
   const [index,setIndex]=useState(0);
-  const pendingRow=useRef<number | undefined>(undefined);
-  const lastX=useRef<number | undefined>(undefined);
-  function leaveRow(){
-    window.clearTimeout(pendingRow.current);
-    pendingRow.current=undefined;
+  const detailCache=useRef<Map<string,ProductChoice>>(new Map());
+  const detailCacheScope=useRef({readDetail,historyKey});
+  if(detailCacheScope.current.readDetail!==readDetail || detailCacheScope.current.historyKey!==historyKey){
+    detailCache.current.clear();
+    detailCacheScope.current={readDetail,historyKey};
   }
-  function cancelPreview(){
-    leaveRow();
-    lastX.current=undefined;
-  }
-  useEffect(()=>cancelPreview,[]);
   function move(i:number){
-    cancelPreview();
     setIndex(i);
-  }
-  // Crossing other rows on the way to the photo strip should not replace the preview.
-  function previewRow(e:React.MouseEvent, i:number){
-    const rightward=lastX.current!==undefined && e.clientX>lastX.current;
-    lastX.current=e.clientX;
-    if(items[i]===active || (!rightward && pendingRow.current!==undefined))return;
-    window.clearTimeout(pendingRow.current);
-    pendingRow.current=window.setTimeout(()=>{leaveRow();setIndex(i);},rightward ? 280 : 75);
   }
   const [page,show]=useState(20);
   const [note,tell]=useState('');
@@ -368,7 +380,7 @@ export function UiProductPicker({
       </header>
       {!!note&&<div className="nj-product-note" role="status">{note}</div>}
       {!showingHistory && items.length>0&&<div className="nj-product-row nj-product-head">{!isSingle && <span/>}<span>款号</span><span>商品名称</span></div>}
-      <div id={listId} role="listbox" aria-label="商品候选" aria-multiselectable={!isSingle} ref={scroll} className="nj-product-scroll" onMouseLeave={cancelPreview}
+      <div id={listId} role="listbox" aria-label="商品候选" aria-multiselectable={!isSingle} ref={scroll} className="nj-product-scroll"
         onScroll={e=>{const el=e.currentTarget;if(el.scrollHeight-el.scrollTop-el.clientHeight<36){show(n=>n+20);loadMoreRemote();}}}>
         {showingHistory && history.map((word,i)=><div className="nj-product-row nj-keyword" key={word}>
           <button id={listId+'-'+i} role="option" aria-selected={false} tabIndex={-1} title={word}
@@ -378,9 +390,10 @@ export function UiProductPicker({
         {!rowCount&&<div className="nj-product-none">{q && hasRemoteSearch && answer?.q!==q ? '正在读取商品…' : q && answer?.error ? <span role="alert">读取失败，<button onClick={()=>retry(n=>n+1)}>重试</button></span> : q?'没有匹配商品，请更换关键词':showingHistory?'暂无最近搜索':'暂无已选商品'}</div>}
         {items.slice(0,page).map((p,i)=><div key={p.id} className="nj-product-row">
           <button id={listId+'-'+i} role="option" aria-selected={selected.has(p.id)} tabIndex={-1}
-            disabled={!isSelectable(p)} className={active===p?'current':''} onMouseMove={e=>previewRow(e,i)} onMouseLeave={leaveRow} onClick={()=>{move(i);pick(p);}}>
+            disabled={!isSelectable(p)} className={active===p?'current':''} onMouseEnter={()=>move(i)} onClick={()=>{move(i);pick(p);}}>
             {!isSingle && <input type="checkbox" checked={selected.has(p.id)} readOnly tabIndex={-1} aria-hidden/>}
-            <span>{p.styleCode}</span><span>{p.name}{p.disabled?'（已停用）':''}</span>
+            <span className="nj-product-code-cell" title={p.styleCode}>{p.styleCode}</span>
+            <span title={p.name+(p.disabled?'（已停用）':'')}>{p.name}{p.disabled?'（已停用）':''}</span>
           </button>
 
           </div>
@@ -389,7 +402,7 @@ export function UiProductPicker({
         {q && answer?.q===q && answer.loadingMore ? <div className="nj-product-none">正在加载更多…</div> : null}
       </div>
     </div>
-    {!showingHistory && active && <ProductInfo key={active.id} item={active} read={readDetail}/>}
+    {!showingHistory && active && <ProductInfo key={active.id} item={active} read={readDetail} cache={detailCache}/>}
   </div>;
   return <Trigger trigger="click" position="bl" popupAlign={popupAlign} className="nj-popup" duration={0}
     disabled={disabled} popupVisible={open && !disabled} onVisibleChange={visible} popup={()=>menu}>

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { orderedWarehouses } from '../src/v2/ui/warehouse-order.ts';
-import { findMainWarehouseId, inferWarehouseCity, inferWarehouseProvince } from '../src/v2/pages/transfer/warehouse-region.ts';
+import { findMainWarehouseId, inferWarehouseCity, inferWarehouseProvince, orderedResponsibleStaff } from '../src/v2/pages/transfer/warehouse-region.ts';
 
 test('orderedWarehouses puts Zhejiang first, Hangzhou first within Zhejiang, 多立方总仓 at top of Hangzhou, and groups other provinces', () => {
   const raw = [
@@ -49,4 +49,33 @@ test('orderedWarehouses puts Zhejiang first, Hangzhou first within Zhejiang, 多
     ],
   });
   assert.equal(mixed[0]!.id, 'w-hz-main');
+});
+
+test('orderedResponsibleStaff pins self and same hall first, then sorts by store following warehouse province/city order', () => {
+  const staff = [
+    { id: 's-yk', name: '曹鲜莉', hallId: 'h-yk', hallName: '永康南龙ST' },
+    { id: 's-hf', name: '王一', hallId: 'h-hf', hallName: '合肥银泰中心ST' },
+    { id: 's-hz-lp', name: '陈景芳', hallId: 'h-lp', hallName: '杭州临平银泰ST' },
+    { id: 's-hq-2', name: '陈建华', hallId: null, hallName: null },
+    { id: 's-wx', name: '李二', hallId: 'h-wx', hallName: '江阴国购ST' },
+    { id: 's-hq-me', name: '陈泽浩', hallId: null, hallName: null },
+    { id: 's-hz-xh', name: '陈迭娅', hallId: 'h-xh', hallName: '杭州西湖文化ST' },
+    { id: 's-jh', name: '陈彩玉', hallId: 'h-jh', hallName: '金华银泰ST' },
+    { id: 's-nb-1', name: '赵六', hallId: 'h-nb', hallName: '宁海大厦ST' },
+    { id: 's-nb-2', name: '钱七', hallId: 'h-nb', hallName: '宁海大厦ST' },
+  ];
+
+  // HQ account: self -> all HQ -> Hangzhou stores -> Zhejiang other cities -> Anhui -> Jiangsu
+  const hqSorted = orderedResponsibleStaff(staff, { currentEmployeeId: 's-hq-me', currentHallId: null });
+  assert.deepEqual(
+    hqSorted.map(s => s.id),
+    ['s-hq-me', 's-hq-2', 's-hz-lp', 's-hz-xh', 's-jh', 's-yk', 's-nb-2', 's-nb-1', 's-hf', 's-wx'],
+  );
+
+  // Store account (宁海大厦ST): self -> same store colleague -> HQ -> Hangzhou -> rest of Zhejiang -> Anhui -> Jiangsu
+  const storeSorted = orderedResponsibleStaff(staff, { currentEmployeeId: 's-nb-1', currentHallId: 'h-nb' });
+  assert.deepEqual(
+    storeSorted.map(s => s.id),
+    ['s-nb-1', 's-nb-2', 's-hq-2', 's-hq-me', 's-hz-lp', 's-hz-xh', 's-jh', 's-yk', 's-hf', 's-wx'],
+  );
 });

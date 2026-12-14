@@ -111,7 +111,7 @@
   width: 100%;
   min-height: var(--nj-control-height);
   border-radius: var(--nj-radius-control);
-  font-size: var(--nj-font-size-small);
+  font-size: var(--nj-font-size-body);
 }
 :is(.nj-field,.nj-filter-control) .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-input-wrapper,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper {
   height: var(--nj-control-height);
@@ -136,7 +136,7 @@
   box-shadow: var(--nj-focus-ring);
 }
 :is(.nj-field,.nj-filter-control) .arco-input {
-  font-size: var(--nj-font-size-small);
+  font-size: var(--nj-font-size-body);
   line-height: calc(var(--nj-control-height) - 2px);
   height: calc(var(--nj-control-height) - 2px);
   padding: 0;
@@ -144,12 +144,12 @@
 :is(.nj-field,.nj-filter-control) .arco-input::placeholder,:is(.nj-field,.nj-filter-control) .arco-select-view-placeholder,:is(.nj-field,.nj-filter-control) .arco-select-view-input::placeholder,:is(.nj-field,.nj-filter-control) .arco-input-tag-input::placeholder {
   color: var(--nj-color-text-muted);
   font-family: inherit;
-  font-size: var(--nj-font-size-small);
+  font-size: var(--nj-font-size-body);
   font-weight: var(--nj-font-weight-regular);
 }
 :is(.nj-field,.nj-filter-control) .arco-select-view-input,:is(.nj-field,.nj-filter-control) .arco-input-tag-input,:is(.nj-field,.nj-filter-control) .arco-select-view-value {
   font-family: inherit;
-  font-size: var(--nj-font-size-small);
+  font-size: var(--nj-font-size-body);
   font-weight: var(--nj-font-weight-regular);
 }
 :is(.nj-field,.nj-filter-control) .arco-input-tag-input {
@@ -161,7 +161,7 @@ Arco's size rules otherwise add it again inside InputTag. */
 :is(.nj-field,.nj-filter-control) .arco-select.arco-select-multiple .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-select.arco-select-single .arco-select-view {
   height: var(--nj-control-height);
   padding: 0 var(--nj-space-8) 0 var(--nj-space-9);
-  font-size: var(--nj-font-size-small);
+  font-size: var(--nj-font-size-body);
 }
 :is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag,:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag-view,:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag-inner {
   margin: 0;
@@ -173,7 +173,7 @@ Arco's size rules otherwise add it again inside InputTag. */
 :is(.nj-field,.nj-filter-control) .arco-select .arco-select-view input.arco-input-tag-input,:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view input.arco-select-view-input,:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag-input-mirror {
   padding: 0;
   font-family: inherit;
-  font-size: var(--nj-font-size-small);
+  font-size: var(--nj-font-size-body);
   font-weight: var(--nj-font-weight-regular);
   line-height: var(--nj-tag-height);
 }
@@ -257,12 +257,12 @@ Arco's size rules otherwise add it again inside InputTag. */
   padding: 0 var(--nj-space-8);
   height: var(--nj-option-height);
   min-height: var(--nj-option-height);
-  font-size: var(--nj-font-size-small);
+  font-size: var(--nj-font-size-body);
   align-items: center;
 }
 .nj-popup .arco-select-option {
   font-family: inherit;
-  font-size: var(--nj-font-size-small);
+  font-size: var(--nj-font-size-body);
   line-height: var(--nj-option-height);
 }
 .nj-popup .arco-select-option-wrapper > .arco-select-option {
@@ -312,7 +312,7 @@ Arco's size rules otherwise add it again inside InputTag. */
   border-radius: var(--nj-radius-control);
   background: var(--nj-color-fill);
   color: var(--nj-color-text);
-  font-size: var(--nj-font-size-small);
+  font-size: var(--nj-font-size-body);
   font-weight: var(--nj-font-weight-regular);
 }
 .nj-date-trigger .nj-date-value {
@@ -514,7 +514,7 @@ Arco's size rules otherwise add it again inside InputTag. */
 .nj-filter-control.is-full input { caret-color: transparent; }
 .nj-all-summary {
   position: absolute; inset: 0 auto 0 10px; display: flex; align-items: center;
-  pointer-events: none; color: var(--nj-color-text); font-size: var(--nj-font-size-small);
+  pointer-events: none; color: var(--nj-color-text); font-size: var(--nj-font-size-body);
 }
 .nj-popup .nj-select-panel:has(.nj-choice) { min-width: 246px; }
 .nj-choice { display: flex; width: 100%; min-width: 0; align-items: center; gap: 8px; }
