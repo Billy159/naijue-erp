@@ -7,7 +7,7 @@ import { createStoreMaintenanceWorkspace, createStoreSettingsViewState, StoreMai
 import { createOrganizationSettingsDirectory, createOrganizationStoreSettingsReader, createStoreSettingsCommandClient } from '../../../settings/stores/maintenance-http-client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiListPage, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { SettingsAuditDrawerV2, SettingsCustomerSelect, SettingsEditorDrawer, SettingsField, SettingsHeaderTitle, toDirectoryChoices, useDetailLoader, useSettingsDirectory, useUncertainAutoRecover } from './SettingsShell.tsx';
+import { SettingsAuditDrawerV2, SettingsCustomerSelect, SettingsEditorDrawer, SettingsField, SettingsTabs, toDirectoryChoices, useDetailLoader, useSettingsDirectory, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { StoresRouteState } from './routes-core.ts';
 import { canWriteSettings, createSettingsAuditCapability, isAccessHttpError, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, toSettingsPageSize } from './settings-shared.ts';
 
@@ -75,9 +75,11 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
   return (
     <UiListPage>
       <UiPageHeader
-        title={<SettingsHeaderTitle title="营业厅与仓库" ariaLabel="营业厅与仓库切换" items={p.allowedTabs.map(k => ({ key: k, label: LABELS[k], count: k === kind && data ? data.total : undefined, active: k === kind, onSelect: () => p.onSelectTab(k) }))} />}
+        {...(p.allowedTabs.length > 1 ? { className: 'nj-settings-header-tabbed' } : {})}
+        title="营业厅与仓库"
         actions={<><UiButton disabled={!audit} onClick={() => setAuditOpen(true)}>操作记录</UiButton><UiButton type="primary" disabled={!canWrite} onClick={() => openEditor(null)}>+ 新增{LABELS[kind]}</UiButton></>}
       />
+      <SettingsTabs items={p.allowedTabs.map(k => ({ key: k, label: LABELS[k], active: k === kind, onSelect: () => p.onSelectTab(k) }))} />
       <UiFilterRegion aria-label={`${LABELS[kind]}筛选`}>
         <UiFilterBar
           className="nj-settings-filter-compact"

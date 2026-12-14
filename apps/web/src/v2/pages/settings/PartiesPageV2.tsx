@@ -6,7 +6,7 @@ import { createPartyHttpClient } from '../../../parties/http-client.ts';
 import { validCreditLimitInput, validName } from '../../../parties/response-validation.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiListPage, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { SettingsAuditDrawerV2, SettingsEditorDrawer, SettingsField, SettingsHeaderTitle, useUncertainAutoRecover } from './SettingsShell.tsx';
+import { SettingsAuditDrawerV2, SettingsEditorDrawer, SettingsField, SettingsTabs, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { PartiesRouteState } from './routes-core.ts';
 import { canWriteSettings, createSettingsAuditCapability, formatCreditLimit, makeRequestKey, SETTINGS_PAGE_SIZES, toSettingsPageSize } from './settings-shared.ts';
 
@@ -59,9 +59,11 @@ function PartyTab(p: { readonly controller: PartyMaintenanceController; readonly
   return (
     <UiListPage>
       <UiPageHeader
-        title={<SettingsHeaderTitle title="往来单位" ariaLabel="往来单位类型切换" items={(['CUSTOMER', 'SUPPLIER'] as const).map(k => ({ key: k, label: partyLabels[k], count: k === kind && data ? data.total : undefined, active: k === kind, onSelect: () => p.onSelectKind(k) }))} />}
+        className="nj-settings-header-tabbed"
+        title="往来单位"
         actions={<><UiButton disabled={!audit} onClick={() => setAuditOpen(true)}>操作记录</UiButton><UiButton type="primary" disabled={writeBlocked} onClick={() => controller.openCreate()}>+ 新增{label}</UiButton></>}
       />
+      <SettingsTabs items={(['CUSTOMER', 'SUPPLIER'] as const).map(k => ({ key: k, label: partyLabels[k], active: k === kind, onSelect: () => p.onSelectKind(k) }))} />
       <UiFilterRegion aria-label={`${label}筛选`}>
         <UiFilterBar
           className="nj-settings-filter-compact"

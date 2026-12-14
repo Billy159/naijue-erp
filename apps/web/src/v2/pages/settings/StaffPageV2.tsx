@@ -6,7 +6,7 @@ import { initialStaffSettingsQuery, type StaffSettingsPage, type StaffSettingsQu
 import { createStaffSettingsViewState, createStaffSettingsWorkspace, staffRejectionMessage, StaffSettingsController, type StaffEditorIntent } from '../../../staff-settings/controller.ts';
 import { createStaffSettingsCommandClient, createStaffSettingsHttpReader } from '../../../staff-settings/http-client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDescriptions, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
 import { SettingsAuditDrawerV2, SettingsEditorDrawer, SettingsField, toDirectoryChoices, useDetailLoader, useSettingsDirectory, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { StaffRouteState } from './routes-core.ts';
 import { buildRolePermissionPreview, canWriteSettings, createSettingsAuditCapability, isAccessHttpError, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, SETTINGS_ROLES, toSettingsPageSize } from './settings-shared.ts';
@@ -67,7 +67,7 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
     { key: 'hall', header: '所属营业厅', render: r => r.hall ? (r.hall.name ?? '名称未提供') : <span className="nj-settings-muted">—</span> },
     { key: 'employmentStatus', header: '员工状态', render: r => <UiStatusTag tone={r.employmentStatus === '在职' ? 'success' : 'neutral'} label={r.employmentStatus} /> },
     { key: 'loginEnabled', header: '登录权限', render: r => <UiStatusTag tone={r.account?.loginEnabled ? 'success' : 'neutral'} label={r.account === null ? '未开通' : r.account.loginEnabled ? '已开通' : '已关闭'} /> },
-    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th nj-settings-sticky-wide', className: 'nj-sticky-action-td nj-settings-sticky-wide', render: r => <div className="nj-settings-row-actions"><UiCellLink disabled={loading} onClick={() => openTarget(r.id, 'edit')}>{canWrite ? '编辑' : '查看'}</UiCellLink>{canWrite ? <UiCellLink className={r.employmentStatus === '离职' ? undefined : 'nj-settings-link-danger'} disabled={loading} onClick={() => openTarget(r.id, r.employmentStatus === '离职' ? 'REINSTATE' : 'LEAVE')}>{r.employmentStatus === '离职' ? '恢复在职' : '办理离职'}</UiCellLink> : null}</div> },
+    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th nj-settings-sticky-wide', className: 'nj-sticky-action-td nj-settings-sticky-wide', render: r => <div className="nj-settings-row-actions"><UiCellLink disabled={loading} onClick={() => openTarget(r.id, 'edit')}>{canWrite ? '编辑' : '查看'}</UiCellLink>{canWrite ? (r.employmentStatus === '离职' ? <UiCellLink disabled={loading} onClick={() => openTarget(r.id, 'REINSTATE')}>恢复在职</UiCellLink> : <UiButton type="text" status="danger" className="nj-cell-link nj-cell-action" disabled={loading} onClick={() => openTarget(r.id, 'LEAVE')}>办理离职</UiButton>) : null}</div> },
   ];
   return (
     <UiListPage>
@@ -193,7 +193,7 @@ function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; r
       {rec ? <SettingsField title="登录权限" error={state.errors.loginEnabled} help={rec.employmentStatus === '离职' ? '离职员工不可开启登录权限，请先在列表恢复在职。' : undefined}><UiSelect ariaLabel="登录权限" value={d.loginEnabled ? 'true' : 'false'} choices={LOGIN_ENABLED_OPTS} showSearch={false} disabled={locked || rec.employmentStatus === '离职'} onChange={v => { const on = v === 'true'; editor.update({ loginEnabled: on, ...(!hadAcc && !on ? { loginName: '' } : {}) }); if (!hadAcc && !on) { setPwd(''); setPwdErr(undefined); } }} /></SettingsField> : null}
       <div className="nj-settings-perm-box">
         <div className="td-section-title"><strong>当前角色权限预览</strong><span className="td-section-sub">{selRoles.length ? `已选 ${selRoles.length} 项` : '未选角色'}</span></div>
-        <div className="nj-settings-perm-list">{permRows.map(it => <div key={it.module} className={`nj-settings-perm-row ${it.allowed ? 'is-allowed' : 'is-denied'}`}><span>{it.module}</span><strong>{it.note}</strong></div>)}</div>
+        <UiDescriptions column={1} size="small" data={permRows.map(it => ({ label: it.module, value: <UiStatusTag tone={it.allowed ? 'success' : 'neutral'} label={it.note} /> }))} />
       </div>
     </SettingsEditorDrawer>
   );

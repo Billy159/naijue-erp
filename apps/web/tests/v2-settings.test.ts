@@ -222,11 +222,11 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
     const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
     const css = read('../src/v2/pages/settings/settings.css');
     const shell = read('../src/v2/pages/settings/SettingsShell.tsx');
-    assert.equal(/#0f5e54/i.test(css), false, 'Must not copy dark green #0F5E54');
-    assert.equal(/nj-settings-rail|nj-settings-city-chip|nj-settings-copy-btn|nj-settings-ref-|nj-settings-tabs|nj-settings-switch-row|nj-settings-readonly/.test(css), false, 'Must reuse v2/ui components and Drawer.css classes instead of hand-rolled tabs/switch/readonly/copy/select CSS');
+    assert.equal(/#0f5e54|#fff7f7/i.test(css), false, 'Must use CSS variables instead of hardcoded #0F5E54 or #fff7f7');
+    assert.equal(/nj-settings-rail|nj-settings-city-chip|nj-settings-copy-btn|nj-settings-ref-|nj-settings-segment|nj-settings-switch-row|nj-settings-readonly|nj-settings-link-danger|nj-settings-perm-row/.test(css), false, 'Must reuse v2/ui components, Arco Tabs, UiDescriptions, and Drawer.css classes');
     assert.equal(shell.includes('../../ui/tokens'), false, 'SettingsShell must not import private ui/tokens.ts');
-    assert.equal(shell.includes('<UiFilterBar') && shell.includes('<UiDateRange') && shell.includes('footer={null}'), true, 'SettingsAuditDrawerV2 must reuse UiFilterBar + UiDateRange and avoid double footer border');
-    assert.equal(shell.includes('td-head-actions') && shell.includes('nj-field-err-wrap'), true, 'SettingsEditorDrawer must align actions to top-right extra and reuse Drawer.css validation classes');
+    assert.equal(shell.includes('<UiFilterBar') && shell.includes('advancedFields=') && shell.includes('<UiDateRange') && shell.includes('footer={null}'), true, 'SettingsAuditDrawerV2 must keep 4 primary + advancedFields single-row UiFilterBar, UiDateRange, and footer={null}');
+    assert.equal(shell.includes('td-head-actions') && shell.includes('nj-field-err-wrap') && shell.includes('nj-original-caret'), true, 'SettingsShell must align actions to top-right extra, reuse Drawer.css validation classes, and keep caret parity');
     assert.equal(shell.includes('SettingsSplitWorkbench') || shell.includes('SettingsReferenceSelect') || shell.includes('SettingsObjectAuditCard'), false, 'Must not reintroduce generic split workbench, hand-rolled reference select, or per-edit mini audit sidebar');
     assert.equal(read('../src/v2/app/registry.ts').includes('SETTINGS_V2_ROUTES'), true);
     assert.equal(SETTINGS_V2_ROUTE_SPECS.length, 5);

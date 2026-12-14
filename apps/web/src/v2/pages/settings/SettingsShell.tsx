@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Select } from '@arco-design/web-react';
+import { Select, Tabs } from '@arco-design/web-react';
 import type { LatestQuery } from '../../../loading/latest-query.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { auditActionLabels, auditModuleLabels, type SettingsAuditCapability, type SettingsAuditItem, type SettingsAuditValue } from '../../../settings/audit/contracts.ts';
@@ -11,28 +11,26 @@ import './settings.css';
 
 const POPUP_ALIGN = { bottom: 4, top: 4 } as const;
 
-export interface SettingsSegmentItem {
+export interface SettingsTabItem {
   readonly key: string;
   readonly label: string;
-  readonly count?: number | undefined;
   readonly active: boolean;
   readonly onSelect: () => void;
 }
 
-export function SettingsHeaderTitle(p: { readonly title: string; readonly ariaLabel?: string; readonly items?: readonly SettingsSegmentItem[] }) {
-  if (!p.items || p.items.length <= 1) return <>{p.title}</>;
+export function SettingsTabs(p: { readonly items: readonly SettingsTabItem[] }) {
+  if (p.items.length <= 1) return null;
+  const activeKey = p.items.find(it => it.active)?.key ?? p.items[0]?.key ?? '';
   return (
-    <span className="nj-settings-head-title">
-      <span>{p.title}</span>
-      <span className="nj-settings-segment" role="tablist" aria-label={p.ariaLabel ?? `${p.title}切换`}>
-        {p.items.map(it => (
-          <button key={it.key} type="button" role="tab" aria-selected={it.active} className={it.active ? 'is-active' : undefined} onClick={it.onSelect}>
-            <span>{it.label}</span>
-            {it.count !== undefined ? <span className="nj-settings-segment__count">{it.count}</span> : null}
-          </button>
-        ))}
-      </span>
-    </span>
+    <Tabs
+      className="nj-theme nj-settings-arco-tabs"
+      type="line"
+      headerPadding={false}
+      activeTab={activeKey}
+      onChange={key => { p.items.find(it => it.key === key)?.onSelect(); }}
+    >
+      {p.items.map(it => <Tabs.TabPane key={it.key} title={it.label} />)}
+    </Tabs>
   );
 }
 
@@ -261,6 +259,11 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
       animation={false}
       aria-label="默认零售客户"
       className="nj-theme nj-select"
+      suffixIcon={
+        <svg className={`nj-original-caret${open ? ' is-open' : ''}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d={open ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'} />
+        </svg>
+      }
       onVisibleChange={setOpen}
       onSearch={(q, reason) => {
         if (!openRef.current || reason !== 'manual') return;
@@ -308,7 +311,7 @@ export function SettingsAuditDrawerV2(p: { readonly visible: boolean; readonly s
   if (!p.visible) return null;
   if (!binding || binding.scope !== p.scope || binding.capability !== p.capability || !binding.controller.scope.active) {
     return (
-      <UiDrawer visible width="min(calc(100vw - 48px), 1080px)" className="nj-settings-audit-drawer" title={<div className="td-head-left"><span className="td-doc-no">基础设置操作记录</span></div>} footer={null} maskClosable onClose={p.onClose}>
+      <UiDrawer visible width="min(calc(100vw - 48px), 1120px)" className="nj-settings-audit-drawer" title={<div className="td-head-left"><span className="td-doc-no">基础设置操作记录</span></div>} footer={null} maskClosable onClose={p.onClose}>
         <div className="td-drawer-body" aria-busy="true"><span className="nj-skeleton nj-settings-skel-line" /><span className="nj-skeleton nj-settings-skel-input" /></div>
       </UiDrawer>
     );
@@ -335,7 +338,7 @@ function AuditBody({ controller, onClose }: { readonly controller: SettingsAudit
   return (
     <UiDrawer
       visible
-      width="min(calc(100vw - 48px), 1080px)"
+      width="min(calc(100vw - 48px), 1120px)"
       className="nj-settings-audit-drawer"
       closeLabel="关闭操作记录"
       footer={null}
@@ -350,8 +353,10 @@ function AuditBody({ controller, onClose }: { readonly controller: SettingsAudit
             { key: 'module', label: '模块', render: id => <UiSelect id={id} ariaLabel="模块" placeholder="全部模块" allowClear showSearch={false} value={d.module === 'ALL' ? '' : d.module} choices={modChoices} onChange={v => controller.update({ module: (v || 'ALL') as typeof d.module })} /> },
             { key: 'object', label: '数据对象', render: id => <UiFilterInput id={id} aria-label="数据对象" placeholder="搜索名称或编码" value={d.objectSearch} onChange={objectSearch => controller.update({ objectSearch })} onPressEnter={() => controller.apply()} /> },
             { key: 'actor', label: '操作人', render: id => <UiFilterInput id={id} aria-label="操作人" placeholder="搜索操作人" value={d.actorSearch} onChange={actorSearch => controller.update({ actorSearch })} onPressEnter={() => controller.apply()} /> },
-            { key: 'action', label: '操作类型', render: id => <UiSelect id={id} ariaLabel="操作类型" placeholder="全部操作" allowClear showSearch={false} value={d.action === 'ALL' ? '' : d.action} choices={actChoices} onChange={v => controller.update({ action: (v || 'ALL') as typeof d.action })} /> },
             { key: 'date', label: '操作日期', render: id => <UiDateRange id={id} label="操作日期" start={d.dateFrom ?? ''} end={d.dateTo ?? ''} onChange={(s, e) => controller.update({ dateFrom: s || null, dateTo: e || null })} /> },
+          ]}
+          advancedFields={[
+            { key: 'action', label: '操作类型', active: d.action !== 'ALL', render: id => <UiSelect id={id} ariaLabel="操作类型" placeholder="全部操作" allowClear showSearch={false} value={d.action === 'ALL' ? '' : d.action} choices={actChoices} onChange={v => controller.update({ action: (v || 'ALL') as typeof d.action })} /> },
           ]}
         />
         {errs.length > 0 || state.phase === 'error' ? (
