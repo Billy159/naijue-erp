@@ -23,6 +23,10 @@ export interface UiProductSearchPageResult {
   readonly hasMore: boolean;
   readonly total?: number;
 }
+export interface UiProductBatchResolveResult {
+  readonly matchedIds: readonly string[];
+  readonly unmatchedCodes?: readonly string[];
+}
 export interface UiProductPickerProps {
   id?: string; products: readonly ProductChoice[]; value: string[];
   onChange: (ids: string[]) => void;
@@ -35,7 +39,7 @@ export interface UiProductPickerProps {
   inputRef?: React.RefObject<HTMLInputElement | null>;
   searchIds?: (term: string, signal: AbortSignal) => Promise<readonly string[]>;
   searchPage?: (term: string, page: number, signal: AbortSignal) => Promise<UiProductSearchPageResult>;
-  resolveBatchCodes?: (codes: readonly string[], signal: AbortSignal) => Promise<readonly string[]>;
+  resolveBatchCodes?: (codes: readonly string[], signal: AbortSignal) => Promise<readonly string[] | UiProductBatchResolveResult>;
   readDetail?: (id: string, signal: AbortSignal) => Promise<ProductChoice>;
 }
 const PHOTO_ROLE_ORDER: readonly ProductPhotoRole[] = ['MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL'];
@@ -214,7 +218,9 @@ export function UiProductPicker({
   const [open,setOpen]=useState(false);
   const [term,setTerm]=useState('');
   const [history,save]=useState(()=>memory(historyKey));
-  const [tab,setTab]=useState<'history'|'selected'>('history');
+  const [tab,setTab]=useState<'history'|'selected'|'batch'>('history');
+  const [batchText,setBatchText]=useState('');
+  const [batchReport,setBatchReport]=useState<{matched:number;unmatched:readonly string[];copied?:boolean}|null>(null);
   const [index,setIndex]=useState(0);
   const detailCache=useRef<Map<string,ProductChoice>>(new Map());
   const detailCacheScope=useRef({readDetail,historyKey});
@@ -236,7 +242,8 @@ export function UiProductPicker({
   onChangeRef.current=onChange;
   const pasteCtrl=useRef<AbortController | null>(null);
   const selected=new Set(value);
-  const q=term.trim().toLowerCase();
+  const rawQ=term.trim();
+  const q=rawQ.toLowerCase();
   const hasRemoteSearch=Boolean(searchPage || searchIds);
   const [answer, setAnswer] = useState<{q:string; ids?:readonly string[]; page:number; hasMore:boolean; total?:number; loadingMore?:boolean; error?:boolean}>();
   const [attempt,retry] = useState(0);
@@ -251,10 +258,10 @@ export function UiProductPicker({
     const timer=window.setTimeout(async()=>{
       try {
         if(searchPage){
-          const res=await searchPage(q,1,request.signal);
+          const res=await searchPage(rawQ,1,request.signal);
           if(!request.signal.aborted)setAnswer({q,ids:res.ids,page:1,hasMore:res.hasMore,...(res.total!==undefined?{total:res.total}:{})});
         }else if(searchIds){
-          const ids=await searchIds(q,request.signal);
+          const ids=await searchIds(rawQ,request.signal);
           if(!request.signal.aborted)setAnswer({q,ids,page:1,hasMore:false});
         }
       } catch {
@@ -262,7 +269,7 @@ export function UiProductPicker({
       }
     },180);
     return ()=>{window.clearTimeout(timer);request.abort();loadMoreCtrl.current?.abort();loadMoreCtrl.current=null;};
-  },[searchPage,searchIds,hasRemoteSearch,q,open,attempt]);
+  },[searchPage,searchIds,hasRemoteSearch,q,rawQ,open,attempt]);
 
   const loadMoreRemote=()=>{
     if(!searchPage || !q || !open || !answer || answer.q!==q || !answer.hasMore || answer.loadingMore)return;
@@ -271,7 +278,7 @@ export function UiProductPicker({
     loadMoreCtrl.current=ctrl;
     const nextPage=answer.page+1;
     setAnswer(prev=>prev&&prev.q===q?{...prev,loadingMore:true}:prev);
-    void searchPage(q,nextPage,ctrl.signal).then(res=>{
+    void searchPage(rawQ,nextPage,ctrl.signal).then(res=>{
       if(ctrl.signal.aborted)return;
       setAnswer(prev=>{
         if(!prev || prev.q!==q)return prev;
@@ -287,8 +294,9 @@ export function UiProductPicker({
   const byId=new Map(products.map(p=>[p.id,p]));
   const resolve=(ids:readonly string[])=>ids.map(id=>byId.get(id)).filter((p):p is ProductChoice=>!!p);
   const showingHistory = !q && tab==='history';
+  const showingBatch = !isSingle && !q && tab==='batch';
   const items=q?hasRemoteSearch ? resolve(answer?.q===q ? answer.ids??[] : []) : products.filter(p=>[p.name,p.styleCode,p.systemCode].some(s=>s.toLowerCase().includes(q)))
-    :showingHistory ? [] : resolve(value);
+    :showingHistory || showingBatch ? [] : resolve(value);
   const rowCount=showingHistory ? history.length : items.length;
   const isSelectable=(item:ProductChoice)=>allowDisabledSelection || !item.disabled;
   const choices=items.filter(isSelectable);
@@ -320,7 +328,7 @@ export function UiProductPicker({
   function visible(next:boolean){
     if(disabled && next)return;
     setOpen(next);
-    if(!next){pasteCtrl.current?.abort();pasteCtrl.current=null;reset('');setTab('history');}
+    if(!next){pasteCtrl.current?.abort();pasteCtrl.current=null;reset('');setTab('history');setBatchReport(null);}
     else {const ids=memory(historyKey);save(ids);requestAnimationFrame(()=>input.current?.focus());}
   }
   function update(ids:string[]){
@@ -348,81 +356,175 @@ export function UiProductPicker({
     move(next);show(n=>Math.max(n,next+1));
     requestAnimationFrame(()=>document.getElementById(listId+'-'+next)?.scrollIntoView({block:'nearest'}));
   }
-  function paste(e:React.ClipboardEvent){
-    if(isSingle)return;
-    const raw=e.clipboardData.getData('text');
-    if(raw.length>65536){e.preventDefault();if(!open)setOpen(true);tell("粘贴内容过长，请分批粘贴");return;}
-    const codes=[...new Set(raw.toLowerCase().split(/[\s,，;；、]+/).filter(Boolean))];
-    if(new TextEncoder().encode(raw).length>65536||codes.length>100||codes.some(c=>c.length>100)){
-      e.preventDefault();if(!open)setOpen(true);tell('请分批粘贴，最多 100 款，每个款号不超过 100 字符');return;
+  function runBatchText(raw:string, fromBatchTab=false){
+    if(isSingle)return false;
+    if(raw.length>65536){if(!open)setOpen(true);setBatchReport(null);tell("粘贴内容过长，请分批粘贴");return true;}
+    const seen=new Set<string>();
+    const codes:string[]=[];
+    for(const token of raw.split(/[\s,，;；、]+/)){
+      if(!token)continue;
+      const lower=token.toLowerCase();
+      if(seen.has(lower))continue;
+      seen.add(lower);
+      codes.push(token);
     }
-    if(!codes.length)return;
-    if(codes.length<2 && !raw.match(/[\s,，;；、]/))return;
-    e.preventDefault();
+    if(new TextEncoder().encode(raw).length>65536||codes.length>100||codes.some(c=>c.length>100)){
+      if(!open)setOpen(true);setBatchReport(null);tell('请分批粘贴，最多 100 款，每个款号不超过 100 字符');return true;
+    }
+    if(!codes.length){
+      if(fromBatchTab)tell('请先粘贴或输入款号');
+      return false;
+    }
+    if(!fromBatchTab && codes.length<2 && !raw.match(/[\s,，;；、]/))return false;
     if(!open)setOpen(true);
+    setBatchReport(null);
     if(resolveBatchCodes){
       pasteCtrl.current?.abort();
       const ctrl=new AbortController();
       pasteCtrl.current=ctrl;
       tell(`正在匹配 ${codes.length} 个款号…`);
-      void resolveBatchCodes(codes,ctrl.signal).then(matchedIds=>{
+      void resolveBatchCodes(codes,ctrl.signal).then(res=>{
         if(ctrl.signal.aborted || pasteCtrl.current!==ctrl)return;
         pasteCtrl.current=null;
+        const matchedIds='matchedIds' in res ? res.matchedIds : res;
+        const unmatched='matchedIds' in res ? (res.unmatchedCodes ?? []) : [];
         const latest=valueRef.current;
         const merged=[...new Set([...latest,...matchedIds])];
         if(merged.length>100){tell('最多选择 100 款，已保留原选择');return;}
-        reset('');setTab('selected');
-        onChangeRef.current(merged);
+        reset('');
+        if(matchedIds.length>0){
+          setTab('selected');
+          onChangeRef.current(merged);
+          if(fromBatchTab)setBatchText(unmatched.join('\n'));
+        }else if(!fromBatchTab){
+          setTab(latest.length>0?'selected':'history');
+        }
         input.current?.focus();
-        tell('匹配 '+matchedIds.length+' 款'+(codes.length>matchedIds.length?'，跳过 '+(codes.length-matchedIds.length)+' 个未匹配款号':''));
+        if(unmatched.length>0 || matchedIds.length===0){
+          setBatchReport({matched:matchedIds.length,unmatched:unmatched.length?unmatched:codes});
+        }else{
+          tell(`已匹配并添加 ${matchedIds.length} 款商品`);
+        }
       }).catch(()=>{
         if(ctrl.signal.aborted || pasteCtrl.current!==ctrl)return;
         pasteCtrl.current=null;
         tell('批量匹配款号失败，请重试');
       });
-      return;
+      return true;
     }
-    const matches=codes.map(c=>products.find(p=>isSelectable(p) && p.styleCode.toLowerCase()===c)).filter((p):p is ProductChoice=>!!p);
-    if(new Set([...value,...matches.map(p=>p.id)]).size>100){tell('最多选择 100 款，已保留原选择');return;}
-    reset('');setTab('selected');update([...value,...matches.map(p=>p.id)]);
-    tell('匹配 '+matches.length+' 款'+(codes.length>matches.length?'，跳过 '+(codes.length-matches.length)+' 个未匹配款号':''));
+    const matched:ProductChoice[]=[];
+    const unmatched:string[]=[];
+    for(const code of codes){
+      const hit=products.find(p=>isSelectable(p) && p.styleCode.toLowerCase()===code.toLowerCase());
+      if(hit)matched.push(hit);
+      else unmatched.push(code);
+    }
+    if(new Set([...value,...matched.map(p=>p.id)]).size>100){tell('最多选择 100 款，已保留原选择');return true;}
+    reset('');
+    if(matched.length>0){
+      setTab('selected');
+      update([...value,...matched.map(p=>p.id)]);
+      if(fromBatchTab)setBatchText(unmatched.join('\n'));
+    }else if(!fromBatchTab){
+      setTab(value.length>0?'selected':'history');
+    }
+    if(unmatched.length>0 || matched.length===0){
+      setBatchReport({matched:matched.length,unmatched});
+    }else{
+      tell(`已匹配并添加 ${matched.length} 款商品`);
+    }
+    return true;
   }
-  const menu=<div className={`nj-products${isSingle ? ' nj-products--single' : ''}`} onMouseDown={e=>{if(!(e.target as HTMLElement).closest('.nj-photo'))e.preventDefault();}}
+  function paste(e:React.ClipboardEvent){
+    if(isSingle)return;
+    const raw=e.clipboardData.getData('text');
+    if(runBatchText(raw,false))e.preventDefault();
+  }
+  const menu=<div className={`nj-products${isSingle ? ' nj-products--single' : ''}`} onMouseDown={e=>{if(!(e.target as HTMLElement).closest('.nj-photo,textarea'))e.preventDefault();}}
     onKeyDown={e=>{if(e.key==='Escape'){visible(false);input.current?.focus();}}}>
     <div className="nj-product-left">
       <header>
-        <b>{q ? `搜索结果 · ${answer?.q===q && answer.total!==undefined ? `${items.length}/${answer.total}` : items.length}` : !isSingle && tab==='selected' ? '已选商品 · '+value.length : '最近搜索'}</b>
-        {!isSingle && (!q && tab==='selected'
-          ? <button onClick={()=>{reset('');setTab('history');}}>返回历史</button>
-          : !!value.length && <button onClick={()=>{reset('');setTab('selected');}}>已选 {value.length}</button>)}
-        {showingHistory && !!history.length && <button onClick={()=>{remember([]);reset('');}}>清空记录</button>}
-        {!isSingle && !!q && !!choices.length && <button onClick={()=>update(all?value.filter(k=>!choices.some(p=>p.id===k)):[...value,...choices.map(p=>p.id)])}>{all?'取消全选':'全选'}</button>}
+        <b>{q ? `搜索结果 · ${answer?.q===q && answer.total!==undefined ? `${items.length}/${answer.total}` : items.length}` : showingBatch ? '批量粘贴款号' : !isSingle && tab==='selected' ? '已选商品 · '+value.length : '最近搜索'}</b>
+        {!isSingle && !q && (
+          <div className="nj-product-head-actions">
+            {tab!=='selected' && !!value.length && <button type="button" onClick={()=>{reset('');setTab('selected');}}>已选 {value.length}</button>}
+            {tab==='selected' && !!value.length && <button type="button" onClick={()=>{update([]);setTab('history');setBatchReport(null);}}>清空已选</button>}
+            {tab!=='batch' && <button type="button" onClick={()=>{reset('');setTab('batch');}}>批量粘贴</button>}
+            {tab!=='history' && <button type="button" onClick={()=>{reset('');setTab('history');}}>返回历史</button>}
+            {showingHistory && !!history.length && <button type="button" onClick={()=>{remember([]);reset('');}}>清空记录</button>}
+          </div>
+        )}
+        {isSingle && showingHistory && !!history.length && <button type="button" onClick={()=>{remember([]);reset('');}}>清空记录</button>}
+        {!isSingle && !!q && !!choices.length && <button type="button" onClick={()=>update(all?value.filter(k=>!choices.some(p=>p.id===k)):[...value,...choices.map(p=>p.id)])}>{all?'取消全选':'全选'}</button>}
       </header>
       {!!note&&<div className="nj-product-note" role="status">{note}</div>}
-      {!showingHistory && items.length>0&&<div className="nj-product-row nj-product-head">{!isSingle && <span/>}<span>款号</span><span>商品名称</span></div>}
-      <div id={listId} role="listbox" aria-label="商品候选" aria-multiselectable={!isSingle} ref={scroll} className="nj-product-scroll"
-        onScroll={e=>{const el=e.currentTarget;if(el.scrollHeight-el.scrollTop-el.clientHeight<36){show(n=>n+20);loadMoreRemote();}}}>
-        {showingHistory && history.map((word,i)=><div className="nj-product-row nj-keyword" key={word}>
-          <button id={listId+'-'+i} role="option" aria-selected={false} tabIndex={-1} title={word}
-            className={index===i?'current':''} onMouseEnter={()=>move(i)} onClick={()=>replay(word)}>{word}</button>
-          <button className="remove" aria-label={'删除最近搜索 '+word} onClick={()=>{remember(history.filter(x=>x!==word));move(0);}}>×</button>
-        </div>)}
-        {!rowCount&&<div className="nj-product-none">{q && hasRemoteSearch && answer?.q!==q ? '正在读取商品…' : q && answer?.error ? <span role="alert">读取失败，<button onClick={()=>retry(n=>n+1)}>重试</button></span> : q?'没有匹配商品，请更换关键词':showingHistory?'暂无最近搜索':'暂无已选商品'}</div>}
-        {items.slice(0,page).map((p,i)=><div key={p.id} className="nj-product-row">
-          <button id={listId+'-'+i} role="option" aria-selected={selected.has(p.id)} tabIndex={-1}
-            disabled={!isSelectable(p)} className={active===p?'current':''} onMouseEnter={()=>move(i)} onClick={()=>{move(i);pick(p);}}>
-            {!isSingle && <input type="checkbox" checked={selected.has(p.id)} readOnly tabIndex={-1} aria-hidden/>}
-            <span className="nj-product-code-cell" title={p.styleCode}>{p.styleCode}</span>
-            <span title={p.name+(p.disabled?'（已停用）':'')}>{p.name}{p.disabled?'（已停用）':''}</span>
-          </button>
-
+      {batchReport && (
+        <div className="nj-product-batch-report" role="status">
+          <div className="nj-product-batch-report-head">
+            <span>
+              {batchReport.matched > 0
+                ? `已匹配 ${batchReport.matched} 款，${batchReport.unmatched.length} 个未找到`
+                : `${batchReport.unmatched.length} 个款号未找到`}
+            </span>
+            <div className="nj-product-batch-report-btns">
+              {batchReport.unmatched.length > 0 && (
+                <button type="button" onClick={async()=>{
+                  try{await navigator.clipboard.writeText(batchReport.unmatched.join('\n'));setBatchReport(r=>r?{...r,copied:true}:null);}catch{}
+                }}>{batchReport.copied ? '已复制' : '复制未匹配'}</button>
+              )}
+              <button type="button" aria-label="关闭提示" onClick={()=>setBatchReport(null)}>×</button>
+            </div>
           </div>
-
-        )}
-        {q && answer?.q===q && answer.loadingMore ? <div className="nj-product-none">正在加载更多…</div> : null}
-      </div>
+          {batchReport.unmatched.length > 0 && (
+            <div className="nj-product-batch-missed">
+              {batchReport.unmatched.slice(0, 12).map(code=><code key={code}>{code}</code>)}
+              {batchReport.unmatched.length > 12 && <span>等 {batchReport.unmatched.length} 个</span>}
+            </div>
+          )}
+        </div>
+      )}
+      {showingBatch ? (
+        <div className="nj-product-batch-box">
+          <textarea
+            className="nj-product-batch-textarea"
+            rows={5}
+            value={batchText}
+            placeholder="直接粘贴多个款号（每行一个，或用空格、逗号分隔，最多 100 款）"
+            onChange={e=>setBatchText(e.target.value)}
+          />
+          <div className="nj-product-batch-foot">
+            <span className="nj-product-batch-tip">也可直接在上方输入框按 Ctrl+V / ⌘V 粘贴</span>
+            <div className="nj-product-batch-btns">
+              {batchText.trim() && <button type="button" className="nj-product-batch-ghost" onClick={()=>setBatchText('')}>清空</button>}
+              <button type="button" className="nj-product-batch-primary" disabled={!batchText.trim()} onClick={()=>runBatchText(batchText,true)}>识别并添加</button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          {!showingHistory && items.length>0&&<div className="nj-product-row nj-product-head">{!isSingle && <span/>}<span>款号</span><span>商品名称</span></div>}
+          <div id={listId} role="listbox" aria-label="商品候选" aria-multiselectable={!isSingle} ref={scroll} className="nj-product-scroll"
+            onScroll={e=>{const el=e.currentTarget;if(el.scrollHeight-el.scrollTop-el.clientHeight<36){show(n=>n+20);loadMoreRemote();}}}>
+            {showingHistory && history.map((word,i)=><div className="nj-product-row nj-keyword" key={word}>
+              <button id={listId+'-'+i} role="option" aria-selected={false} tabIndex={-1} title={word}
+                className={index===i?'current':''} onMouseEnter={()=>move(i)} onClick={()=>replay(word)}>{word}</button>
+              <button className="remove" aria-label={'删除最近搜索 '+word} onClick={()=>{remember(history.filter(x=>x!==word));move(0);}}>×</button>
+            </div>)}
+            {!rowCount&&<div className="nj-product-none">{q && hasRemoteSearch && answer?.q!==q ? '正在读取商品…' : q && answer?.error ? <span role="alert">读取失败，<button onClick={()=>retry(n=>n+1)}>重试</button></span> : q?'没有匹配商品，请更换关键词':showingHistory?'暂无最近搜索':'暂无已选商品'}</div>}
+            {items.slice(0,page).map((p,i)=><div key={p.id} className="nj-product-row">
+              <button id={listId+'-'+i} role="option" aria-selected={selected.has(p.id)} tabIndex={-1}
+                disabled={!isSelectable(p)} className={active===p?'current':''} onMouseEnter={()=>move(i)} onClick={()=>{move(i);pick(p);}}>
+                {!isSingle && <input type="checkbox" checked={selected.has(p.id)} readOnly tabIndex={-1} aria-hidden/>}
+                <span className="nj-product-code-cell" title={p.styleCode}>{p.styleCode}</span>
+                <span title={p.name+(p.disabled?'（已停用）':'')}>{p.name}{p.disabled?'（已停用）':''}</span>
+              </button>
+            </div>)}
+            {q && answer?.q===q && answer.loadingMore ? <div className="nj-product-none">正在加载更多…</div> : null}
+          </div>
+        </>
+      )}
     </div>
-    {!showingHistory && active && <ProductInfo key={active.id} item={active} read={readDetail} cache={detailCache}/>}
+    {!showingHistory && !showingBatch && active && <ProductInfo key={active.id} item={active} read={readDetail} cache={detailCache}/>}
   </div>;
   return <Trigger trigger="click" position="bl" popupAlign={popupAlign} className="nj-popup" duration={0}
     disabled={disabled} popupVisible={open && !disabled} onVisibleChange={visible} popup={()=>menu}>

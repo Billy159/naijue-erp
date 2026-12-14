@@ -8,7 +8,7 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
 import { createTransferWarehouseHttpReader } from '../../../transfers/http-reader.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
-import type { ProductChoice, UiFilterChoice, UiProductSearchPageResult, WarehouseOptions } from '../../ui/index.ts';
+import type { ProductChoice, UiFilterChoice, UiProductBatchResolveResult, UiProductSearchPageResult, WarehouseOptions } from '../../ui/index.ts';
 import { groupRetouchedImages } from '../transfer/adapters.ts';
 import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../transfer/warehouse-region.ts';
 import { buildCategoryFilterChoices } from './preferences.ts';
@@ -161,10 +161,16 @@ export function useInventoryCandidates(p: {
     seasons: new Map(seasons.map(s => [s.id, s.label])),
   }), [warehouses, categories, suppliers, fits, seasons]);
 
-  return { warehouseOptions, categoryChoices, supplierChoices, fitChoices, seasonChoices, labelByKind, loading, error, retry: () => setAttempt(n => n + 1) };
+  return { categories, warehouseOptions, categoryChoices, supplierChoices, fitChoices, seasonChoices, labelByKind, loading, error, retry: () => setAttempt(n => n + 1) };
 }
 
-export interface BatchPasteFeedback { readonly requested: number; readonly matched: number; readonly skipped: number; readonly overflow?: boolean }
+export interface BatchPasteFeedback {
+  readonly requested: number;
+  readonly matched: number;
+  readonly skipped: number;
+  readonly unmatchedCodes?: readonly string[];
+  readonly overflow?: boolean;
+}
 
 export function useInventoryProductPicker(p: {
   inventoryReader: InventoryReader; productReader: ProductReadOnlyReader; scope: ReadScope;
@@ -221,11 +227,18 @@ export function useInventoryProductPicker(p: {
   const searchPage = useCallback(async (term: string, page: number, abortSignal: AbortSignal): Promise<UiProductSearchPageResult> => {
     const signal = AbortSignal.any([p.scope.signal, abortSignal]);
     try {
-      const res = await p.inventoryReader.readCandidates({
+      let res = await p.inventoryReader.readCandidates({
         parameters: { kind: 'product', search: term, page, pageSize: 20, selectedIds: [], categoryIds: stableCategoryIds },
         signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: null,
       });
       if (signal.aborted) return { ids: [], hasMore: false };
+      if (res.exactTotal === 0 && term !== term.toUpperCase()) {
+        res = await p.inventoryReader.readCandidates({
+          parameters: { kind: 'product', search: term.toUpperCase(), page, pageSize: 20, selectedIds: [], categoryIds: stableCategoryIds },
+          signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: null,
+        });
+        if (signal.aborted) return { ids: [], hasMore: false };
+      }
       mergeChoices(res.items.map(toProductChoice));
       const totalNum = Number(res.exactTotal);
       return { ids: res.items.map(item => item.id), hasMore: page * 20 < res.exactTotal && res.items.length > 0, ...(Number.isSafeInteger(totalNum) ? { total: totalNum } : {}) };
@@ -235,34 +248,46 @@ export function useInventoryProductPicker(p: {
     }
   }, [p.inventoryReader, p.scope, p.denied, stableCategoryIds, mergeChoices]);
 
-  const resolveBatchCodes = useCallback(async (codes: readonly string[], abortSignal: AbortSignal): Promise<readonly string[]> => {
+  const resolveBatchCodes = useCallback(async (codes: readonly string[], abortSignal: AbortSignal): Promise<UiProductBatchResolveResult> => {
     const signal = AbortSignal.any([p.scope.signal, abortSignal]);
     let requests = 0;
+    const lookupExact = async (code: string, searchTerm: string, operationSignal: AbortSignal): Promise<Candidate | null> => {
+      for (let page = 1; ; page++) {
+        if (operationSignal.aborted || !p.scope.active) throw new DOMException('已取消', 'AbortError');
+        const data = await pool.read(operationSignal, () => {
+          if (operationSignal.aborted || !p.scope.active) throw new DOMException('已取消', 'AbortError');
+          if (++requests > MAX_BATCH_REQUESTS) throw new Error('一次粘贴的款号太多，请分批粘贴。');
+          return p.inventoryReader.readCandidates({
+            parameters: { kind: 'product', search: searchTerm, page, pageSize: 20, selectedIds: [], categoryIds: stableCategoryIds },
+            signal: operationSignal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: null,
+          });
+        });
+        if (operationSignal.aborted) throw new DOMException('已取消', 'AbortError');
+        const exact = data.items.filter(item => !item.disabled && item.code?.toLocaleLowerCase() === code.toLocaleLowerCase());
+        if (exact.length === 1) return exact[0]!;
+        if (page * 20 >= data.exactTotal || data.items.length === 0) return null;
+      }
+    };
     try {
       const results = await runBoundedReads(codes, signal, async (code, _index, operationSignal) => {
-        for (let page = 1; ; page++) {
-          if (operationSignal.aborted || !p.scope.active) throw new DOMException('已取消', 'AbortError');
-          const data = await pool.read(operationSignal, () => {
-            if (operationSignal.aborted || !p.scope.active) throw new DOMException('已取消', 'AbortError');
-            if (++requests > MAX_BATCH_REQUESTS) throw new Error('一次粘贴的款号太多，请分批粘贴。');
-            return p.inventoryReader.readCandidates({
-              parameters: { kind: 'product', search: code, page, pageSize: 20, selectedIds: [], categoryIds: stableCategoryIds },
-              signal: operationSignal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: null,
-            });
-          });
-          if (operationSignal.aborted) throw new DOMException('已取消', 'AbortError');
-          const exact = data.items.filter(item => !item.disabled && item.code?.toLocaleLowerCase() === code.toLocaleLowerCase());
-          if (exact.length === 1) return exact[0]!;
-          if (page * 20 >= data.exactTotal || data.items.length === 0) return null;
+        const direct = await lookupExact(code, code, operationSignal);
+        if (direct) return { code, hit: direct };
+        const upper = code.toUpperCase();
+        if (upper !== code) {
+          const retryHit = await lookupExact(code, upper, operationSignal);
+          if (retryHit) return { code, hit: retryHit };
         }
+        return { code, hit: null as Candidate | null };
       });
-      if (signal.aborted) return [];
-      const deduped = [...new Map(results.filter((item): item is Candidate => item !== null).map(item => [item.id, item])).values()];
+      if (signal.aborted) return { matchedIds: [], unmatchedCodes: [] };
+      const hits = results.map(r => r.hit).filter((item): item is Candidate => item !== null);
+      const unmatchedCodes = results.filter(r => r.hit === null).map(r => r.code);
+      const deduped = [...new Map(hits.map(item => [item.id, item])).values()];
       mergeChoices(deduped.map(toProductChoice));
       const matchedIds = deduped.map(item => item.id);
       const overflow = new Set([...selectedIdsRef.current, ...matchedIds]).size > 100;
-      p.onBatchMatch?.({ requested: codes.length, matched: matchedIds.length, skipped: Math.max(0, codes.length - matchedIds.length), overflow });
-      return matchedIds;
+      p.onBatchMatch?.({ requested: codes.length, matched: matchedIds.length, skipped: unmatchedCodes.length, unmatchedCodes, overflow });
+      return { matchedIds, unmatchedCodes };
     } catch (err) {
       if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       throw err;

@@ -1,0 +1,338 @@
+import { useId, useMemo, useRef, useState } from 'react';
+import { Button, Trigger } from '@arco-design/web-react';
+import { UiCheckbox } from '../../ui/index.ts';
+import {
+  INVENTORY_POPUP_ALIGN,
+  normalizeCategoryTreeIds,
+  toggleCategoryTreeChild,
+  toggleCategoryTreeParent,
+  type CategoryTreeNode,
+} from './preferences.ts';
+
+export interface InventoryCategorySelectV2Props {
+  readonly id?: string;
+  readonly tree: readonly CategoryTreeNode[];
+  readonly value: readonly string[];
+  readonly onChange: (ids: readonly string[]) => void;
+  readonly placeholder?: string;
+}
+
+function Caret({ open }: { open: boolean }) {
+  return (
+    <svg
+      className={`nj-original-caret${open ? ' is-open' : ''}`}
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={open ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'} />
+    </svg>
+  );
+}
+
+function TreeCaret({ expanded }: { expanded: boolean }) {
+  return (
+    <svg
+      width="11"
+      height="11"
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {expanded ? <path d="M2.5 4.25 6 7.75 9.5 4.25" /> : <path d="M4.25 2.5 7.75 6 4.25 9.5" />}
+    </svg>
+  );
+}
+
+export function InventoryCategorySelectV2({
+  id: providedId,
+  tree,
+  value,
+  onChange,
+  placeholder = '全部分类',
+}: InventoryCategorySelectV2Props) {
+  const generatedId = useId();
+  const id = providedId || `inv-cat-tree-${generatedId}`;
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+
+  const selectedSet = useMemo(() => new Set(value), [value]);
+  const labelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const root of tree) {
+      map.set(root.id, root.label);
+      for (const child of root.children) map.set(child.id, child.label);
+    }
+    return map;
+  }, [tree]);
+
+  const term = search.trim().toLowerCase();
+  const filteredTree = useMemo(() => {
+    if (!term) return tree;
+    const out: CategoryTreeNode[] = [];
+    for (const root of tree) {
+      const rootHit = root.label.toLowerCase().includes(term);
+      const matchedChildren = rootHit
+        ? root.children
+        : root.children.filter(child => child.label.toLowerCase().includes(term));
+      if (rootHit || matchedChildren.length > 0) {
+        out.push({ ...root, children: matchedChildren });
+      }
+    }
+    return out;
+  }, [tree, term]);
+
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (next) {
+      const nextExpanded = new Set<string>();
+      for (const root of tree) {
+        if (root.children.some(child => selectedSet.has(child.id))) nextExpanded.add(root.id);
+      }
+      setExpanded(nextExpanded);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    } else {
+      setSearch('');
+    }
+  };
+
+  const toggleExpand = (rootId: string) => {
+    setExpanded(old => {
+      const next = new Set(old);
+      if (next.has(rootId)) next.delete(rootId);
+      else next.add(rootId);
+      return next;
+    });
+  };
+
+  const matchingTargetIds = useMemo(() => {
+    if (!term) return tree.map(r => r.id);
+    const ids: string[] = [];
+    for (const root of filteredTree) {
+      if (root.label.toLowerCase().includes(term)) ids.push(root.id);
+      else for (const child of root.children) ids.push(child.id);
+    }
+    return ids;
+  }, [term, tree, filteredTree]);
+
+  const allMatchingCovered = useMemo(() => {
+    if (!matchingTargetIds.length) return false;
+    if (!term) return value.length === 0;
+    return filteredTree.every(root =>
+      root.label.toLowerCase().includes(term)
+        ? selectedSet.has(root.id)
+        : root.children.every(child => selectedSet.has(root.id) || selectedSet.has(child.id)),
+    );
+  }, [matchingTargetIds, term, value.length, filteredTree, selectedSet]);
+
+  const handleToggleAll = () => {
+    if (!term) {
+      onChange([]);
+      return;
+    }
+    if (allMatchingCovered) {
+      let next = [...value];
+      for (const root of filteredTree) {
+        if (root.label.toLowerCase().includes(term)) {
+          if (new Set(next).has(root.id)) next = [...toggleCategoryTreeParent(next, root.id, tree)];
+        } else {
+          for (const child of root.children) {
+            const set = new Set(next);
+            if (set.has(root.id) || set.has(child.id)) next = [...toggleCategoryTreeChild(next, root.id, child.id, tree)];
+          }
+        }
+      }
+      onChange(next);
+      return;
+    }
+    const merged = new Set(value);
+    for (const targetId of matchingTargetIds) merged.add(targetId);
+    onChange(normalizeCategoryTreeIds([...merged], tree));
+  };
+
+  const firstLabel = value.length > 0 ? (labelMap.get(value[0]!) ?? value[0]!) : '';
+
+  const panel = (
+    <div
+      className="nj-select-panel inv-cat-panel"
+      role="dialog"
+      aria-label="商品分类选择"
+      onMouseDown={e => e.preventDefault()}
+      onKeyDown={e => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          handleOpenChange(false);
+          inputRef.current?.focus();
+        }
+      }}
+    >
+      <div className="nj-select-heading">
+        <span>{term ? `匹配 ${filteredTree.length} 个大类` : `共 ${tree.length} 个大类`}</span>
+        {filteredTree.length > 0 && (term || value.length > 0) && (
+          <Button type="text" size="mini" onClick={handleToggleAll}>
+            {!term ? '恢复全部' : allMatchingCovered ? '取消全选' : '全选'}
+          </Button>
+        )}
+      </div>
+      <div className="nj-select-menu inv-cat-menu" role="tree" aria-label="商品分类列表">
+        {filteredTree.length === 0 ? (
+          <div className="inv-cat-empty">没有匹配的商品分类</div>
+        ) : (
+          filteredTree.map(root => {
+            const hasChildren = root.children.length > 0;
+            const isExpanded = Boolean(term) || expanded.has(root.id);
+            const rootChecked = selectedSet.has(root.id);
+            const rootIndeterminate = !rootChecked && root.children.some(child => selectedSet.has(child.id));
+            return (
+              <div key={root.id} className="inv-cat-group">
+                <div className={`inv-cat-row${rootChecked ? ' is-selected' : ''}`}>
+                  {hasChildren ? (
+                    <button
+                      type="button"
+                      className="inv-cat-expand"
+                      aria-label={(isExpanded ? '收起' : '展开') + root.label}
+                      aria-expanded={isExpanded}
+                      onClick={e => {
+                        e.stopPropagation();
+                        toggleExpand(root.id);
+                      }}
+                    >
+                      <TreeCaret expanded={isExpanded} />
+                    </button>
+                  ) : (
+                    <span className="inv-cat-expand-spacer" aria-hidden="true" />
+                  )}
+                  <UiCheckbox
+                    checked={rootChecked}
+                    indeterminate={rootIndeterminate}
+                    onChange={() => onChange(toggleCategoryTreeParent(value, root.id, tree))}
+                  >
+                    <span className="nj-choice">
+                      <span title={root.label}>{root.label}</span>
+                      {hasChildren ? <small>{root.children.length}</small> : null}
+                    </span>
+                  </UiCheckbox>
+                </div>
+                {hasChildren && isExpanded ? (
+                  <div className="inv-cat-children" role="group">
+                    {root.children.map(child => {
+                      const inherited = rootChecked;
+                      const childChecked = inherited || selectedSet.has(child.id);
+                      return (
+                        <div
+                          key={child.id}
+                          className={`inv-cat-row inv-cat-row--child${childChecked ? ' is-selected' : ''}`}
+                        >
+                          <UiCheckbox
+                            checked={childChecked}
+                            onChange={() => onChange(toggleCategoryTreeChild(value, root.id, child.id, tree))}
+                          >
+                            <span className="nj-choice">
+                              <span title={child.label}>{child.label}</span>
+                              {inherited ? <small>随大类</small> : null}
+                            </span>
+                          </UiCheckbox>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <Trigger
+      trigger="click"
+      position="bl"
+      className="nj-popup"
+      classNames="nj-instant"
+      duration={0}
+      popupAlign={INVENTORY_POPUP_ALIGN}
+      autoAlignPopupWidth
+      escToClose
+      popupVisible={open}
+      onVisibleChange={handleOpenChange}
+      popup={() => panel}
+    >
+      <div
+        className={`nj-theme nj-filter-control inv-cat-control${open ? ' is-open' : ''}`}
+        onMouseDown={e => {
+          if (e.target !== inputRef.current) e.preventDefault();
+        }}
+      >
+        <div className="inv-cat-trigger">
+          {!search && firstLabel ? (
+            <div className="inv-cat-tags">
+              <span className="inv-cat-tag" title={value.map(idKey => labelMap.get(idKey) ?? idKey).join('、')}>
+                {firstLabel}
+              </span>
+              {value.length > 1 ? <span className="nj-select-more">+{value.length - 1}</span> : null}
+            </div>
+          ) : null}
+          <input
+            id={id}
+            ref={inputRef}
+            type="text"
+            role="combobox"
+            aria-label="商品分类"
+            aria-expanded={open}
+            autoComplete="off"
+            value={search}
+            placeholder={firstLabel ? '' : open ? '搜索商品分类' : placeholder}
+            onClick={e => {
+              if (open) e.stopPropagation();
+            }}
+            onChange={e => {
+              if (!open) handleOpenChange(true);
+              setSearch(e.target.value);
+            }}
+            onKeyDown={e => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                handleOpenChange(false);
+              } else if (e.key === 'ArrowDown' && !open) {
+                e.preventDefault();
+                handleOpenChange(true);
+              } else if (e.key === 'Backspace' && !search && value.length > 0) {
+                onChange(value.slice(0, -1));
+              }
+            }}
+          />
+          <Caret open={open} />
+        </div>
+        {value.length > 0 && !search ? (
+          <button
+            type="button"
+            className="nj-field-clear"
+            aria-label="清空商品分类"
+            title="清空商品分类"
+            onMouseDown={e => e.preventDefault()}
+            onClick={e => {
+              e.stopPropagation();
+              onChange([]);
+            }}
+          >
+            ×
+          </button>
+        ) : null}
+      </div>
+    </Trigger>
+  );
+}
