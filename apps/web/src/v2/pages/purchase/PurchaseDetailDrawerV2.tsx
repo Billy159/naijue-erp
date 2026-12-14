@@ -324,7 +324,7 @@ export function PurchaseDetailDrawerV2(p: {
   }, [readProductDefaultInfo, p.scope.signal]);
   const loadRowProductDetails = useCallback(async (
     rowKey: string, prod: { readonly id: string; readonly code: string; readonly name: string; readonly sizeGroupId?: string | null },
-    options?: { readonly overwritePrice?: boolean },
+    options?: { readonly overwritePrice?: boolean; readonly previousRow?: PurchaseRowState },
   ) => {
     const seq = (rowLoadSeqRef.current.get(rowKey) ?? 0) + 1;
     rowLoadSeqRef.current.set(rowKey, seq);
@@ -337,8 +337,16 @@ export function PurchaseDetailDrawerV2(p: {
       const [skus, defaults] = await Promise.all([loadAllProductSkus(prod.id, p.scope.signal), readProductDefaultInfo(prod.id)]);
       if (!isCurrent()) return;
       if (skus.length === 0) {
-        setRows(prev => { const next = prev.map(r => (r.key === rowKey ? { ...r, skuPhase: 'error' as const } : r)); rowsRef.current = next; return next; });
-        setBannerError(`「${prod.code}」暂无可用规格，请先在商品信息中维护规格后再录入。`);
+        rowLoadSeqRef.current.delete(rowKey);
+        const prevRow = options?.previousRow;
+        if (prevRow) {
+          setRows(prev => { const next = prev.map(r => (r.key === rowKey ? prevRow : r)); rowsRef.current = next; return next; });
+          if (viewProductRef.current?.rowKey === rowKey) setViewProduct({ rowKey, productId: prevRow.productId, code: prevRow.productCode, name: prevRow.productName });
+        } else {
+          setRows(prev => { const next = prev.filter(r => r.key !== rowKey); rowsRef.current = next; return next; });
+          if (viewProductRef.current?.rowKey === rowKey) setViewProduct(null);
+        }
+        setBannerError(`「${prod.code} ${prod.name}」暂无可用规格，请先在商品信息中维护规格后再录入。`);
         return;
       }
       setCommittedSkus(prev => { const m = new Map(prev); m.set(prod.id, { phase: 'ready', skus }); return m; });
@@ -356,7 +364,7 @@ export function PurchaseDetailDrawerV2(p: {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else {
         setRows(prev => { const next = prev.map(r => (r.key === rowKey ? { ...r, skuPhase: 'error' as const } : r)); rowsRef.current = next; return next; });
-        setBannerError(`「${prod.code}」商品规格或默认进价读取失败，请重试。`);
+        setBannerError('');
       }
     }
   }, [loadAllProductSkus, readProductDefaultInfo, p.scope.signal, p.denied]);
@@ -422,7 +430,7 @@ export function PurchaseDetailDrawerV2(p: {
     rowsRef.current = nextRows; setRows(nextRows);
     if (viewProductRef.current?.rowKey === row.key) setViewProduct({ rowKey: row.key, productId: nextProd.id, code: nextProd.code, name: nextProd.name });
     markDirty();
-    void loadRowProductDetails(row.key, nextProd, { overwritePrice: true });
+    void loadRowProductDetails(row.key, nextProd, { overwritePrice: true, previousRow: row });
   };
   const handleQtyChange = useCallback((rowKey: string, sizeId: string, raw: string) => {
     clearRowError(rowKey);
@@ -583,7 +591,7 @@ export function PurchaseDetailDrawerV2(p: {
   const collectDraftLines = () => {
     const loadedSkusByProduct = new Map<string, readonly CurrentFormSku[]>();
     for (const [pid, entry] of committedSkusRef.current) if (entry.phase === 'ready') loadedSkusByProduct.set(pid, entry.skus);
-    const check = validateAndCollectPurchaseLines({ businessDate, businessType, supplier: supplierRef.current, warehouse, responsible, requireResponsible: Boolean(detail?.document.header.responsibleStaffId), rows: rowsRef.current, sizeGroupBlocked, loadedSkusByProduct });
+    const check = validateAndCollectPurchaseLines({ businessDate, businessType, supplier: supplierRef.current, warehouse, responsible, requireResponsible: true, rows: rowsRef.current, sizeGroupBlocked, loadedSkusByProduct });
     setFieldErrors(check.fieldErrors); setRowErrors(check.rowErrors);
     if (!check.ok || !check.lines) { setBannerError(check.bannerError ?? ''); return null; }
     return check.lines;
@@ -922,7 +930,7 @@ export function PurchaseDetailDrawerV2(p: {
                       setBusinessType('PURCHASE'); businessTypeRef.current = 'PURCHASE'; setBusinessTypeFlipUndo(null); markDirty();
                     }} />
                   ) : <div className={`td-ro-val${h?.businessType === 'RETURN' ? ' pu-neg' : ''}`}>{h ? purchaseBusinessTypeLabels[h.businessType] : '—'}</div>}</div>
-                  <div className="td-meta-field td-col-2"><span className="td-meta-label">负责人</span>{isEditable ? <div className={`nj-field-err-wrap${fieldErrors.responsible ? ' is-field-error' : ''}`}><UiSelect ariaLabel="负责人" value={responsible?.id ?? ''} placeholder="选择负责人" disabled={busy} allowClear={!detail?.document.header.responsibleStaffId} showSearch choices={staffChoices} onChange={id => { setFieldErrors(prev => { const n = { ...prev }; delete n.responsible; return n; }); if (!id) { setResponsible(null); markDirty(); return; } const hit = staffList.find(st => st.id === id) ?? (responsible?.id === id ? responsible : null); if (hit) { setResponsible({ id: hit.id, name: hit.name }); markDirty(); } }} />{fieldErrors.responsible ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{fieldErrors.responsible}</span> : null}</div> : <div className="td-ro-val">{detail?.references.responsibleName ?? '—'}</div>}</div>
+                  <div className="td-meta-field td-col-2"><span className="td-meta-label">负责人 {isEditable ? <em className="td-req">*</em> : null}</span>{isEditable ? <div className={`nj-field-err-wrap${fieldErrors.responsible ? ' is-field-error' : ''}`}><UiSelect ariaLabel="负责人" value={responsible?.id ?? ''} placeholder="选择负责人" disabled={busy} allowClear={false} showSearch choices={staffChoices} onChange={id => { setFieldErrors(prev => { const n = { ...prev }; delete n.responsible; return n; }); if (!id) return; const hit = staffList.find(st => st.id === id) ?? (responsible?.id === id ? responsible : null); if (hit) { setResponsible({ id: hit.id, name: hit.name }); markDirty(); } }} />{fieldErrors.responsible ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{fieldErrors.responsible}</span> : null}</div> : <div className="td-ro-val">{detail?.references.responsibleName ?? '—'}</div>}</div>
                   <div className="td-meta-field pu-col-3"><span className="td-meta-label">供应商 {isEditable ? <em className="td-req">*</em> : null}</span>{isEditable ? <div className={`nj-field-err-wrap${fieldErrors.supplier ? ' is-field-error' : ''}`}><UiSelect ariaLabel="供应商" className="pu-supplier-select" value={supplier?.id ?? ''} placeholder="选择供应商" disabled={busy} allowClear showSearch choices={supplierChoices} onChange={id => { setFieldErrors(prev => { const n = { ...prev }; delete n.supplier; return n; }); if (!id) { setSupplier(null); supplierRef.current = null; markDirty(); return; } const hit = suppliers.find(s => s.id === id) ?? (supplier?.id === id ? supplier : null); if (hit) { const nextSup = { id: hit.id, name: hit.name }; setSupplier(nextSup); supplierRef.current = nextSup; markDirty(); } }} />{fieldErrors.supplier ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{fieldErrors.supplier}</span> : null}</div> : <div className="td-ro-val" title={detail?.references.supplierName}>{detail?.references.supplierName ?? '—'}</div>}</div>
                   <div className="td-meta-field pu-col-3"><span className="td-meta-label">仓库 {isEditable ? <em className="td-req">*</em> : null}</span>{isEditable ? <div className={`nj-field-err-wrap${fieldErrors.warehouse ? ' is-field-error' : ''}`}><UiWarehousePicker {...singleWarehouseOptions} mode="single" label="仓库" valueKey="id" value={warehouse ? [warehouse.id] : []} disabled={busy} placeholder="选择仓库" onChange={ids => { setFieldErrors(prev => { const n = { ...prev }; delete n.warehouse; return n; }); const id = ids[0]; if (!id) { setWarehouse(null); markDirty(); return; } const hit = warehouses.find(w => w.id === id) ?? (warehouse?.id === id ? warehouse : null); if (hit) { setWarehouse({ id: hit.id, name: hit.name }); markDirty(); } }} />{fieldErrors.warehouse ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{fieldErrors.warehouse}</span> : null}</div> : <div className="td-ro-val" title={detail?.references.warehouseName}>{detail?.references.warehouseName ?? '—'}</div>}</div>
                   <div className="td-meta-field td-col-12"><span className="td-meta-label">备注</span>{isEditable ? <UiFilterInput aria-label="备注" value={note} disabled={busy} allowClear placeholder="输入本单备注、供应商单号或来货说明（可选）" onChange={val => { setNote(val); markDirty(); }} /> : <div className={`td-ro-val${h?.note?.trim() ? '' : ' is-muted'}`}>{h?.note?.trim() || '无备注'}</div>}</div>

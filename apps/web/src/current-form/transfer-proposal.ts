@@ -235,7 +235,7 @@ export class TransferProposalSession {
     await this.readPendingRowSkus(rowId);
     if (this.#state.disposed) return { ok: false, rowId: null, readyForQty: false };
     const now = this.#state.pendingRows.find(item => item.id === rowId);
-    if (!now) return { ok: true, rowId: null, readyForQty: false };
+    if (!now) return { ok: false, rowId: null, readyForQty: false };
     if (now.phase === 'ready' && now.skus.length && !now.color) {
       const colors = [...new Map(now.skus.map(sku => [sku.colorId, { id: sku.colorId, name: sku.colorName }])).values()];
       if (colors.length === 1) {
@@ -294,10 +294,10 @@ export class TransferProposalSession {
       notice: !sameGroup && hadQty ? `已更换为「${product.code}」（尺码组不同，原尺码数量已清空，请重新填写）。` : null,
       appendRequest: null,
     });
-    await this.readPendingRowSkus(rowId);
+    await this.readPendingRowSkus(rowId, { kind: 'pending', row: existing });
     if (this.#state.disposed) return { ok: false, rowId: null, readyForQty: false, clearedQuantities: !sameGroup && hadQty };
     const now = this.#state.pendingRows.find(item => item.id === rowId);
-    if (!now || now.product.id !== product.id) return { ok: true, rowId: null, readyForQty: false, clearedQuantities: !sameGroup && hadQty };
+    if (!now || now.product.id !== product.id) return { ok: false, rowId: null, readyForQty: false, clearedQuantities: false };
     if (now.phase === 'ready' && now.skus.length && !now.color) {
       const colors = [...new Map(now.skus.map(sku => [sku.colorId, { id: sku.colorId, name: sku.colorName }])).values()];
       if (colors.length === 1) {
@@ -587,6 +587,7 @@ export class TransferProposalSession {
     const sameSizeGroup = Boolean(anchor.sizeGroupId && nextProduct.sizeGroupId && anchor.sizeGroupId === nextProduct.sizeGroupId);
     const hadQty = Object.keys(carried).length > 0;
     const retained = this.#state.draft.lines.filter(row => !originals.includes(row));
+    const removedMatrixEntries = Object.entries(this.#state.matrixQuantities).filter(([, cell]) => cell.rowKey === rowKey);
     const nextMatrix = Object.fromEntries(
       Object.entries(this.#state.matrixQuantities).filter(([, cell]) => cell.rowKey !== rowKey),
     );
@@ -612,10 +613,10 @@ export class TransferProposalSession {
       notice: !sameSizeGroup && hadQty ? `已更换为「${nextProduct.code}」（尺码组不同，原尺码数量已清空，请重新填写）。` : null,
       appendRequest: null,
     });
-    await this.readPendingRowSkus(rowId);
+    await this.readPendingRowSkus(rowId, { kind: 'committed', lines: originals, matrixEntries: removedMatrixEntries });
     if (this.#state.disposed) return { ok: false, rowId: null, readyForQty: false, clearedQuantities: !sameSizeGroup && hadQty };
     const now = this.#state.pendingRows.find(item => item.id === rowId);
-    if (!now || now.product.id !== nextProduct.id) return { ok: true, rowId: null, readyForQty: false, clearedQuantities: !sameSizeGroup && hadQty };
+    if (!now || now.product.id !== nextProduct.id) return { ok: false, rowId: null, readyForQty: false, clearedQuantities: false };
     if (now.phase === 'ready' && now.skus.length && !now.color) {
       const colors = [...new Map(now.skus.map(sku => [sku.colorId, { id: sku.colorId, name: sku.colorName }])).values()];
       if (colors.length === 1) {
@@ -653,7 +654,7 @@ export class TransferProposalSession {
     await this.readPendingRowSkus(rowId);
     if (this.#state.disposed) return { ok: false, rowId: null, readyForQty: false };
     const now = this.#state.pendingRows.find(item => item.id === rowId);
-    if (!now) return { ok: true, rowId: null, readyForQty: false };
+    if (!now) return { ok: false, rowId: null, readyForQty: false };
     if (now.phase === 'ready' && now.skus.length && !now.color) {
       const colors = [...new Map(now.skus.map(sku => [sku.colorId, { id: sku.colorId, name: sku.colorName }])).values()];
       if (colors.length === 1) {
@@ -668,7 +669,12 @@ export class TransferProposalSession {
     const latest = this.#state.pendingRows.find(item => item.id === rowId);
     return { ok: true, rowId, readyForQty: !!(latest?.color && latest?.fit) };
   }
-  async readPendingRowSkus(rowId: string): Promise<void> {
+  async readPendingRowSkus(
+    rowId: string,
+    rollback?:
+      | { readonly kind: 'pending'; readonly row: TransferPendingRow }
+      | { readonly kind: 'committed'; readonly lines: TransferProposal['lines']; readonly matrixEntries: ReadonlyArray<readonly [string, TransferProposalSnapshot['matrixQuantities'][string]]> },
+  ): Promise<void> {
     const initial = this.#state.pendingRows.find(item => item.id === rowId);
     if (this.#state.disposed || !initial) return;
     let product = initial.product;
@@ -693,6 +699,28 @@ export class TransferProposalSession {
       const all = complete.items, known = new Map<string, CurrentFormSku>();
       for (const sku of all) { if (sku.productId !== product.id) throw new TypeError('Foreign product SKU.'); known.set(sku.id, sku); }
       const now = this.#state.pendingRows.find(item => item.id === rowId); if (!now) return;
+      if (known.size === 0) {
+        const notice = `「${product.code} ${product.name}」暂无可用规格，请先在商品信息中维护规格后再录入。`;
+        if (rollback?.kind === 'pending') {
+          this.#publish({
+            pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? rollback.row : item),
+            notice,
+          });
+        } else if (rollback?.kind === 'committed') {
+          this.#publish({
+            draft: { ...this.#state.draft, lines: [...this.#state.draft.lines, ...rollback.lines] },
+            matrixQuantities: { ...this.#state.matrixQuantities, ...Object.fromEntries(rollback.matrixEntries) },
+            pendingRows: this.#state.pendingRows.filter(item => item.id !== rowId),
+            notice,
+          });
+        } else {
+          this.#publish({
+            pendingRows: this.#state.pendingRows.filter(item => item.id !== rowId),
+            notice,
+          });
+        }
+        return;
+      }
       const refreshDefault = !now.fit || !!now.defaultFit, defaultFitSkus = refreshDefault ? standardDocumentFitSkus(all) : (now.defaultFitSkus ?? []), defaultFit = refreshDefault ? defaultDocumentFit(defaultFitSkus, now.color?.id) : (now.defaultFit ?? null);
       this.#publish({ pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? { ...item, product, ...(refreshDefault ? { fit: defaultFit, defaultFit, defaultFitSkus } : {}), phase: 'ready' as const, skus: [...known.values()] } : item) });
     } catch (error) {
