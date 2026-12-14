@@ -564,8 +564,8 @@ export function SalesListV2(p: {
     {
       key: 'actions',
       header: '操作',
-      headerClassName: 'nj-align-right',
-      className: 'nj-align-right',
+      headerClassName: 'nj-sticky-action-th',
+      className: 'nj-sticky-action-td',
       render: row => (
         <UiCellLink onClick={e => { e.stopPropagation(); p.onOpen(row); }} aria-label={`查看 ${row.number}`}>
           查看

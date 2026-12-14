@@ -216,6 +216,30 @@
 .nj-native-table tbody tr:not(.nj-row-selected):hover td { background: var(--nj-color-row-hover); }
 .nj-native-table .nj-row-selected td { background: var(--nj-color-primary-tint); }
 .nj-selection-success .nj-native-table .nj-row-selected td { background: var(--nj-color-success-selected); }
+.nj-native-table th.nj-sticky-action-th,
+.nj-native-table td.nj-sticky-action-td {
+  position: sticky;
+  right: 0;
+  width: 72px;
+  min-width: 72px;
+  padding-left: 14px;
+  padding-right: 16px;
+  text-align: center;
+  box-shadow: -6px 0 10px -6px rgb(15 23 42 / 12%);
+}
+.nj-native-table th.nj-sticky-action-th {
+  z-index: 3;
+  background: var(--nj-color-surface-header);
+  border-left: 1px solid var(--nj-color-border);
+}
+.nj-native-table td.nj-sticky-action-td {
+  z-index: 2;
+  background: var(--nj-color-surface);
+  border-left: 1px solid var(--nj-color-border-row);
+}
+.nj-native-table tbody tr:not(.nj-row-selected):hover td.nj-sticky-action-td { background: var(--nj-color-row-hover); }
+.nj-native-table .nj-row-selected td.nj-sticky-action-td { background: var(--nj-color-primary-tint); }
+.nj-selection-success .nj-native-table .nj-row-selected td.nj-sticky-action-td { background: var(--nj-color-success-selected); }
 
 .nj-sort-heading {
   display: inline-flex;
