@@ -3,11 +3,9 @@ import { createLabelApiClient, type LabelKind, type LabelPrintBatchResult } from
 import { LabelPrintModal } from '../../../app/runtime/labels/label-print-modal.tsx';
 import { ensureLabelPrintingStyles } from '../../../app/runtime/labels/styles.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDetailTable, UiFilterInput, UiModal } from '../../ui/index.ts';
-
 export interface PurchaseLabelLineInput { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string; readonly sizeName: string; readonly quantity: string }
 interface MergedLabelRow { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string; readonly sizeName: string; readonly quantity: number; readonly rawQtyText: string }
 export interface PurchaseLabelModalRequest { readonly kind: 'whole' | 'row'; readonly labelKind: LabelKind; readonly title: string; readonly sessionScope?: string; readonly lines: readonly PurchaseLabelLineInput[] }
-
 export function mergePurchaseLabelLines(lines: readonly PurchaseLabelLineInput[]): { readonly rows: readonly MergedLabelRow[]; readonly overLimit: boolean } {
   const bySku = new Map<string, Omit<MergedLabelRow, 'quantity' | 'rawQtyText'> & { sum: bigint }>();
   let overLimit = false;
@@ -21,7 +19,6 @@ export function mergePurchaseLabelLines(lines: readonly PurchaseLabelLineInput[]
   }
   return { rows: [...bySku.values()].map(x => ({ skuId: x.skuId, productCode: x.productCode, productName: x.productName, colorName: x.colorName, fitName: x.fitName, sizeName: x.sizeName, quantity: x.sum <= 1_000_000n ? Number(x.sum) : 0, rawQtyText: x.sum.toString() })), overLimit };
 }
-
 export function PurchaseLabelModalHostV2(p: { request: PurchaseLabelModalRequest | null; onClose: () => void }) {
   const api = useMemo(() => createLabelApiClient(), []);
   const { rows: mergedRows, overLimit } = useMemo(() => (p.request ? mergePurchaseLabelLines(p.request.lines) : { rows: [], overLimit: false }), [p.request]);
@@ -31,7 +28,6 @@ export function PurchaseLabelModalHostV2(p: { request: PurchaseLabelModalRequest
   const [error, setError] = useState<string | null>(null);
   const resolveCtrlRef = useRef<AbortController | null>(null);
   const [batch, setBatch] = useState<{ res: LabelPrintBatchResult; items: readonly { skuId: string; quantity: number }[]; title: string; sessionScope?: string } | null>(null);
-
   useEffect(() => {
     resolveCtrlRef.current?.abort(); resolveCtrlRef.current = null;
     if (!p.request) { setBatch(null); setError(null); setResolving(false); return; }
@@ -50,7 +46,6 @@ export function PurchaseLabelModalHostV2(p: { request: PurchaseLabelModalRequest
       .finally(() => { if (!ctrl.signal.aborted) setResolving(false); });
     return () => { ctrl.abort(); resolveCtrlRef.current?.abort(); resolveCtrlRef.current = null; };
   }, [p.request, api]);
-
   const isValidQty = (raw: string) => { const t = raw.trim(); return t === '' || (/^[0-9]+$/.test(t) && Number(t) <= 1_000_000); };
   const resolveItems = async (kind: LabelKind, items: readonly { skuId: string; quantity: number }[]) => {
     const req = p.request; if (!req) return;
@@ -65,7 +60,6 @@ export function PurchaseLabelModalHostV2(p: { request: PurchaseLabelModalRequest
       if (!ctrl.signal.aborted) setError(err instanceof Error ? err.message : `加载${kindName}打印数据失败`);
     } finally { if (resolveCtrlRef.current === ctrl) resolveCtrlRef.current = null; if (!ctrl.signal.aborted) setResolving(false); }
   };
-
   if (!p.request) return null;
   if (batch) return <LabelPrintModal api={api} batch={batch.res} requestedItems={batch.items} title={batch.title} {...(batch.sessionScope ? { sessionScope: batch.sessionScope } : {})} onClose={() => { setBatch(null); p.onClose(); }} />;
   if (p.request.kind === 'whole') {

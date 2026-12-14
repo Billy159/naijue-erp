@@ -8,30 +8,25 @@ import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import type { DocumentSubRouteState } from '../../app/route-registry-core.ts';
 import { PurchaseDetailDrawerV2, type PurchaseDrawerLeaveState } from './PurchaseDetailDrawerV2.tsx';
 import { PurchaseListV2 } from './PurchaseListV2.tsx';
-
 export type PurchaseRouteState = DocumentSubRouteState;
 const CLEAN_LEAVE: PurchaseDrawerLeaveState = { dirty: false, unresolvedWrite: false, scanBlocked: false, scanBlockedReason: '' };
-
 export function PurchasePageV2(p: V2RegisteredPageProps<PurchaseRouteState>) {
   const newRequestKey = useMemo(() => () => crypto.randomUUID(), []);
   const scope = useMemo(() => p.session.reads.createScope(`v2-purchase:${p.principal.accountId}`), [p.session.reads, p.principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);
-
   const client = useMemo(() => createPurchaseHttpClient(p.session.http), [p.session.http]);
   const currentForm = useMemo(() => createCurrentFormHttpReader(p.session.http), [p.session.http]);
   const inventoryReader = useMemo(() => createInventoryHttpReader(p.session.http), [p.session.http]);
   const productReader = useMemo(() => createProductHttpReader(p.session.http), [p.session.http]);
-
   const [drawer, setDrawer] = useState<{ mode: 'create' } | { mode: 'view'; id: string } | null>(() => (p.initialRoute.mode === 'list' ? null : p.initialRoute));
+  const [handoff, setHandoff] = useState<{ readonly id: string; readonly error?: string; readonly notice?: string } | null>(null);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   const [resetFilterEpoch, setResetFilterEpoch] = useState(0);
   const leaveStateRef = useRef<PurchaseDrawerLeaveState>(CLEAN_LEAVE);
-
   useEffect(() => {
     setDrawer(p.initialRoute.mode === 'list' ? null : p.initialRoute);
-    if (p.initialRoute.mode === 'list') leaveStateRef.current = CLEAN_LEAVE;
+    if (p.initialRoute.mode === 'list') { leaveStateRef.current = CLEAN_LEAVE; setHandoff(null); }
   }, [p.initialRoute]);
-
   useEffect(() => {
     if (!p.registerLeaveGuard) return;
     p.registerLeaveGuard(() => {
@@ -43,15 +38,16 @@ export function PurchasePageV2(p: V2RegisteredPageProps<PurchaseRouteState>) {
     });
     return () => { p.registerLeaveGuard?.(() => ({ canLeave: true })); };
   }, [p.registerLeaveGuard]);
-
   const handleListChanged = useCallback((resetFilters = false) => {
     if (resetFilters) setResetFilterEpoch(n => n + 1); else setRefreshEpoch(n => n + 1);
   }, []);
   const handleLeaveStateChange = useCallback((st: PurchaseDrawerLeaveState) => { leaveStateRef.current = st; }, []);
-  const openCreate = useCallback(() => { setDrawer({ mode: 'create' }); p.onRouteChange({ mode: 'create' }); }, [p.onRouteChange]);
-  const openView = useCallback((id: string) => { setDrawer({ mode: 'view', id }); p.onRouteChange({ mode: 'view', id }); }, [p.onRouteChange]);
-  const closeDrawer = useCallback(() => { leaveStateRef.current = CLEAN_LEAVE; setDrawer(null); p.onRouteChange({ mode: 'list' }); }, [p.onRouteChange]);
-
+  const openCreate = useCallback(() => { setHandoff(null); setDrawer({ mode: 'create' }); p.onRouteChange({ mode: 'create' }); }, [p.onRouteChange]);
+  const openView = useCallback((id: string, opts?: { readonly initialError?: string; readonly initialNotice?: string }) => {
+    setHandoff(opts && (opts.initialError || opts.initialNotice) ? { id, ...(opts.initialError ? { error: opts.initialError } : {}), ...(opts.initialNotice ? { notice: opts.initialNotice } : {}) } : null);
+    setDrawer({ mode: 'view', id }); p.onRouteChange({ mode: 'view', id });
+  }, [p.onRouteChange]);
+  const closeDrawer = useCallback(() => { leaveStateRef.current = CLEAN_LEAVE; setHandoff(null); setDrawer(null); p.onRouteChange({ mode: 'list' }); }, [p.onRouteChange]);
   return (
     <>
       <PurchaseListV2
@@ -63,6 +59,8 @@ export function PurchasePageV2(p: V2RegisteredPageProps<PurchaseRouteState>) {
         <PurchaseDetailDrawerV2
           key={drawer.mode === 'create' ? 'create' : `view:${drawer.id}`}
           visible mode={drawer.mode} documentId={drawer.mode === 'view' ? drawer.id : null}
+          {...(drawer.mode === 'view' && handoff?.id === drawer.id && handoff.error ? { initialBannerError: handoff.error } : {})}
+          {...(drawer.mode === 'view' && handoff?.id === drawer.id && handoff.notice ? { initialNotice: handoff.notice } : {})}
           scope={scope} principal={p.principal} http={p.session.http} client={client} currentForm={currentForm} productReader={productReader}
           newRequestKey={newRequestKey} onClose={closeDrawer} onOpenDocument={openView}
           onListChanged={handleListChanged} onLeaveStateChange={handleLeaveStateChange} denied={p.session.onAccessFailure}

@@ -9,6 +9,7 @@ import {
   canReplaceRowProduct,
   computePurchaseSummary,
   convertRowsForBusinessType,
+  countRowsSignCells,
   normalizePurchaseCellInput,
   parsePurchaseSubRouteHash,
   prepareRowForProductReplacement,
@@ -75,6 +76,13 @@ test('RETURN mode auto-normalizes positive input to negative, clears zero, and f
   assert.equal(flipped.flippedCount, 1);
   assert.equal(flipped.rows[0]!.cells[ID_SIZE_M]!.quantity, '-4');
   assert.equal(flipped.rows[0]!.cells[ID_SIZE_L]!.quantity, '-2');
+  assert.deepEqual(countRowsSignCells(flipped.rows), { positiveCount: 0, negativeCount: 2 });
+
+  const restored = convertRowsForBusinessType(flipped.rows, 'PURCHASE');
+  assert.equal(restored.flippedCount, 2);
+  assert.equal(restored.rows[0]!.cells[ID_SIZE_M]!.quantity, '4');
+  assert.equal(restored.rows[0]!.cells[ID_SIZE_L]!.quantity, '2');
+  assert.deepEqual(countRowsSignCells(restored.rows), { positiveCount: 2, negativeCount: 0 });
 });
 
 test('inline product replacement guards size group and strips stale skuId/lineId and empty ghost cells', () => {
@@ -152,6 +160,27 @@ test('barcode scan adds new row with default price, increments existing matching
   assert.equal(retScan.ok, true);
   if (!retScan.ok) return;
   assert.equal(retScan.after, '-1');
+
+  // Manually edited price on a single existing row must be preserved when scanning another size of the same spec
+  const skuL = { ...sku, id: ID_SKU_WL, sizeId: ID_SIZE_L, sizeName: '175/L' };
+  const editedRows = [{ ...second.rows[0]!, unitPrice: '95.00' }];
+  const mergedEdited = applyPurchaseScanHit({ rows: editedRows, businessType: 'PURCHASE', sku: skuL, defaultPrice: '88.50', delta: 1n });
+  assert.equal(mergedEdited.ok, true);
+  if (!mergedEdited.ok) return;
+  assert.equal(mergedEdited.rows.length, 1);
+  assert.equal(mergedEdited.unitPrice, '95.00');
+  assert.equal(mergedEdited.rows[0]!.cells[ID_SIZE_L]!.quantity, '1');
+
+  // When two different-price rows exist for the same spec, scan prefers the exact default-price row
+  const twoPriceRows = [
+    makeRow({ key: 'p1', colorId: ID_COLOR_WHITE, colorName: '白色', unitPrice: '95.00', cells: { [ID_SIZE_M]: { skuId: ID_SKU_WM, quantity: '2' } } }),
+    makeRow({ key: 'p2', colorId: ID_COLOR_WHITE, colorName: '白色', unitPrice: '88.50', cells: { [ID_SIZE_M]: { skuId: ID_SKU_WM, quantity: '1' } } }),
+  ];
+  const matchedDefault = applyPurchaseScanHit({ rows: twoPriceRows, businessType: 'PURCHASE', sku: skuL, defaultPrice: '88.50', delta: 1n });
+  assert.equal(matchedDefault.ok, true);
+  if (!matchedDefault.ok) return;
+  assert.equal(matchedDefault.rows.length, 2);
+  assert.equal(matchedDefault.rowKey, 'p2');
 });
 
 test('validation produces inline field/row/extra-column errors and enforces ungrouped & lineId reuse', () => {

@@ -11,13 +11,10 @@ import {
 } from '../../../components/slip-print.ts';
 import type { PurchaseDetailDto } from '../../../purchases/contracts.ts';
 import { UiAlertBar, UiButton, UiFilterInput, UiModal, UiSelect } from '../../ui/index.ts';
-
 function PurchaseSlipPagePreview(p: { slip: SlipPrintDocument; page: SlipRenderedPage; title: string; meta: readonly { readonly label: string; readonly value: string }[]; voidBanner: string | null; showPrice: boolean; offsetXMm: number; offsetYMm: number }) {
   const headerSizes = p.page.headerSizes.length > 0 ? p.page.headerSizes : ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL', '无尺码'];
   const pxPerMm = 860 / 241, tx = (p.offsetXMm * pxPerMm).toFixed(1), ty = (p.offsetYMm * pxPerMm).toFixed(1);
-  const subtotalLabel = formatSlipSubtotalLabel(p.slip, p.page, p.showPrice);
-  const fmtHead = (s: string) => (s.includes('\n') ? s : s.replace('/', '/\n'));
-
+  const subtotalLabel = formatSlipSubtotalLabel(p.slip, p.page, p.showPrice), fmtHead = (s: string) => (s.includes('\n') ? s : s.replace('/', '/\n'));
   return (
     <div className="nj-theme nj-slip-canvas">
       <article className="nj-slip-sheet" aria-label={`进货单第 ${p.page.pageIndex + 1} 页针式联单打印预览`}>
@@ -28,56 +25,22 @@ function PurchaseSlipPagePreview(p: { slip: SlipPrintDocument; page: SlipRendere
           {p.voidBanner ? <div className="nj-slip-void">{p.voidBanner}</div> : null}
           <div className="nj-slip-meta">{p.meta.map(it => <div key={it.label} className="nj-slip-meta-item" title={it.value}><strong>{it.label}：</strong><span>{it.value || '—'}</span></div>)}</div>
           <table className={`nj-slip-table pu-slip-table${p.showPrice ? ' has-price' : ''}`}>
-            <colgroup>
-              <col className="nj-slip-c-seq" /><col className="nj-slip-c-name" /><col className="nj-slip-c-code" /><col className="nj-slip-c-spec" />
-              {headerSizes.map((_, i) => <col key={i} className="nj-slip-c-size" />)}
-              <col className="nj-slip-c-qty" />
-              {p.showPrice ? <><col className="pu-slip-c-price" /><col className="pu-slip-c-amount" /></> : null}
-            </colgroup>
-            <thead>
-              <tr>
-                <th>序</th><th>存货名称</th><th>款号</th><th>颜色/版型</th>
-                {headerSizes.map((s, i) => <th key={i} className="nj-slip-size-th">{fmtHead(s)}</th>)}
-                <th>数量</th>{p.showPrice ? <><th>单价</th><th>金额</th></> : null}
-              </tr>
-            </thead>
+            <colgroup><col className="nj-slip-c-seq" /><col className="nj-slip-c-name" /><col className="nj-slip-c-code" /><col className="nj-slip-c-spec" />{headerSizes.map((_, i) => <col key={i} className="nj-slip-c-size" />)}<col className="nj-slip-c-qty" />{p.showPrice ? <><col className="pu-slip-c-price" /><col className="pu-slip-c-amount" /></> : null}</colgroup>
+            <thead><tr><th>序</th><th>存货名称</th><th>款号</th><th>颜色/版型</th>{headerSizes.map((s, i) => <th key={i} className="nj-slip-size-th">{fmtHead(s)}</th>)}<th>数量</th>{p.showPrice ? <><th>单价</th><th>金额</th></> : null}</tr></thead>
             <tbody>
-              {p.page.entries.length === 0 ? (
-                <tr><td colSpan={5 + headerSizes.length + (p.showPrice ? 2 : 0)} className="nj-slip-empty">没有已记录明细</td></tr>
-              ) : p.page.entries.map((entry, idx) => entry.kind === 'group' ? (
-                <tr key={`g-${idx}`} className="nj-slip-group-row">
-                  <td colSpan={4} className="is-left">尺码组切换：{entry.label}</td>
-                  {headerSizes.map((_, i) => <td key={i} className="nj-slip-size-th">{fmtHead(entry.sizes[i] ?? '')}</td>)}
-                  <td>小计</td>{p.showPrice ? <><td>单价</td><td>金额</td></> : null}
-                </tr>
-              ) : (
-                <tr key={`r-${idx}`}>
-                  <td>{entry.seq}</td><td className="is-left" title={entry.row.productName}>{entry.row.productName}</td>
-                  <td title={entry.row.productCode}>{entry.row.productCode}</td><td title={entry.row.colorLabel}>{entry.row.colorLabel}</td>
-                  {headerSizes.map((_, i) => <td key={i}>{entry.row.quantities[i] || ''}</td>)}
-                  <td className="is-bold">{entry.row.rowQuantity}</td>
-                  {p.showPrice ? <><td>{entry.row.unitPrice ?? ''}</td><td>{entry.row.rowAmount ?? ''}</td></> : null}
-                </tr>
-              ))}
-              <tr className="nj-slip-total-row">
-                <td colSpan={4 + headerSizes.length} className="is-right">{subtotalLabel}</td>
-                <td className="is-bold">{p.page.pageQuantity}</td>
-                {p.showPrice ? <><td /><td className="is-bold">{p.page.pageAmountText ?? ''}</td></> : null}
-              </tr>
+              {p.page.entries.length === 0 ? <tr><td colSpan={5 + headerSizes.length + (p.showPrice ? 2 : 0)} className="nj-slip-empty">没有已记录明细</td></tr>
+                : p.page.entries.map((entry, idx) => entry.kind === 'group'
+                  ? <tr key={`g-${idx}`} className="nj-slip-group-row"><td colSpan={4} className="is-left">尺码组切换：{entry.label}</td>{headerSizes.map((_, i) => <td key={i} className="nj-slip-size-th">{fmtHead(entry.sizes[i] ?? '')}</td>)}<td>小计</td>{p.showPrice ? <><td>单价</td><td>金额</td></> : null}</tr>
+                  : <tr key={`r-${idx}`}><td>{entry.seq}</td><td className="is-left" title={entry.row.productName}>{entry.row.productName}</td><td title={entry.row.productCode}>{entry.row.productCode}</td><td title={entry.row.colorLabel}>{entry.row.colorLabel}</td>{headerSizes.map((_, i) => <td key={i}>{entry.row.quantities[i] || ''}</td>)}<td className="is-bold">{entry.row.rowQuantity}</td>{p.showPrice ? <><td>{entry.row.unitPrice ?? ''}</td><td>{entry.row.rowAmount ?? ''}</td></> : null}</tr>)}
+              <tr className="nj-slip-total-row"><td colSpan={4 + headerSizes.length} className="is-right">{subtotalLabel}</td><td className="is-bold">{p.page.pageQuantity}</td>{p.showPrice ? <><td /><td className="is-bold">{p.page.pageAmountText ?? ''}</td></> : null}</tr>
             </tbody>
           </table>
-          {p.page.isLastPage && p.slip.purchase ? (
-            <div className="nj-slip-foot">
-              <span><strong>数量汇总：</strong>{p.slip.purchase.qtySummaryText}</span>
-              {p.showPrice ? <span><strong>应付净额：</strong>¥{p.slip.purchase.totalAmountText}</span> : null}
-            </div>
-          ) : null}
+          {p.page.isLastPage && p.slip.purchase ? <div className="nj-slip-foot"><span><strong>数量汇总：</strong>{p.slip.purchase.qtySummaryText}</span>{p.showPrice ? <span><strong>应付净额：</strong>¥{p.slip.purchase.totalAmountText}</span> : null}</div> : null}
         </div>
       </article>
     </div>
   );
 }
-
 export function PurchaseSlipPrintModalV2(p: { visible: boolean; detail: PurchaseDetailDto | null; onClose: () => void }) {
   const [config, setConfig] = useState<SlipPrintConfig>(() => readSlipPrintConfig());
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -88,7 +51,6 @@ export function PurchaseSlipPrintModalV2(p: { visible: boolean; detail: Purchase
   const [notice, setNotice] = useState<string | null>(null);
   const [loadedHtml, setLoadedHtml] = useState('');
   const frameRef = useRef<HTMLIFrameElement>(null);
-
   const output = useMemo(() => (p.visible && p.detail ? purchaseDocumentOutput(p.detail) : null), [p.visible, p.detail]);
   const slip = output?.slipPrint;
   const pages = useMemo(() => (slip ? paginateSlipDocument(slip, config) : []), [slip, config]);
@@ -96,7 +58,6 @@ export function PurchaseSlipPrintModalV2(p: { visible: boolean; detail: Purchase
   const ready = Boolean(p.visible && printHtml && loadedHtml === printHtml);
   const activePrinter = resolveLocalPrinterName(config.printerName, bridge);
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent);
-
   const refreshBridge = async (signal?: AbortSignal, showHint = false) => {
     if (showHint) setDetecting(true);
     try {
@@ -107,19 +68,16 @@ export function PurchaseSlipPrintModalV2(p: { visible: boolean; detail: Purchase
       if (showHint) setDetectStatus(st.connected ? `已重新检测（发现 ${st.printers.length} 台打印机）` : '未检测到本机打印小助手');
     } finally { if (showHint && !signal?.aborted) setDetecting(false); }
   };
-
   useEffect(() => {
     if (!p.visible) return;
     setConfig(readSlipPrintConfig()); setSettingsOpen(false); setNotice(null); setDetectStatus(''); setLoadedHtml('');
     const ctrl = new AbortController(); void refreshBridge(ctrl.signal, false); return () => ctrl.abort();
   }, [p.visible, p.detail?.document.header.id, p.detail?.document.header.version]);
-
   const browserPrint = () => {
     if (!p.visible || !ready || printing) return;
     try { frameRef.current?.contentWindow?.focus(); frameRef.current?.contentWindow?.print(); }
     catch { setNotice('无法打开浏览器打印窗口，请重试。'); }
   };
-
   const executePrint = async () => {
     if (!p.visible || !output || printing) return;
     if (bridge.connected && slip) {
@@ -137,7 +95,6 @@ export function PurchaseSlipPrintModalV2(p: { visible: boolean; detail: Purchase
     }
     browserPrint();
   };
-
   const executeRef = useRef(executePrint); executeRef.current = executePrint;
   useEffect(() => {
     if (!p.visible) return;
@@ -147,12 +104,10 @@ export function PurchaseSlipPrintModalV2(p: { visible: boolean; detail: Purchase
     };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
   }, [p.visible]);
-
   if (!p.visible || !slip || !output) return null;
   const title = resolveSlipTitle(slip, config), voidBanner = slipVoidNotice(slip);
   const metaItems = slipMetadata(slip).map(([label, value]) => ({ label, value }));
   const showPrice = !config.hidePurchasePrice;
-
   return (
     <UiModal visible={p.visible} title="进货单打印预览" width="min(96vw, 1280px)" onCancel={p.onClose} footer={null}>
       <div className="td-print-wrap">
@@ -160,15 +115,10 @@ export function PurchaseSlipPrintModalV2(p: { visible: boolean; detail: Purchase
           <div className="td-print-bar">
             <span>共 {pages.length || 1} 页 · 241×140mm（宽边进纸，每页最多 {config.purchaseRowsPerPage} 行）</span>
             <span className={`td-print-pill ${bridge.connected ? 'is-online' : ''}`}>{bridge.connected ? `小助手直出：${activePrinter || '未检测到打印机'}` : bridge.outdated ? '需升级小助手（当前使用浏览器打印）' : '浏览器打印模式'}</span>
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-              <UiButton onClick={() => setSettingsOpen(v => !v)}>{settingsOpen ? '收起设置' : '打印与版面设置'}</UiButton>
-              <UiButton type="primary" loading={printing} disabled={printing || (!bridge.connected && !ready)} onClick={() => void executePrint()}>{printing ? '正在发送…' : bridge.connected ? '立即打印 (Enter)' : '打开打印窗口 (Enter)'}</UiButton>
-            </div>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}><UiButton onClick={() => setSettingsOpen(v => !v)}>{settingsOpen ? '收起设置' : '打印与版面设置'}</UiButton><UiButton type="primary" loading={printing} disabled={printing || (!bridge.connected && !ready)} onClick={() => void executePrint()}>{printing ? '正在发送…' : bridge.connected ? '立即打印 (Enter)' : '打开打印窗口 (Enter)'}</UiButton></div>
           </div>
           {notice ? <UiAlertBar tone="info" label="打印" onClose={() => setNotice(null)} actions={bridge.connected && !printing ? <UiButton type="text" onClick={browserPrint}>改用浏览器打印窗口</UiButton> : undefined}>{notice}</UiAlertBar> : null}
-          <div className="td-print-pages">
-            {pages.map(pg => <PurchaseSlipPagePreview key={pg.pageIndex} slip={slip} page={pg} title={title} meta={metaItems} voidBanner={voidBanner} showPrice={showPrice} offsetXMm={config.offsetXMm} offsetYMm={config.offsetYMm} />)}
-          </div>
+          <div className="td-print-pages">{pages.map(pg => <PurchaseSlipPagePreview key={pg.pageIndex} slip={slip} page={pg} title={title} meta={metaItems} voidBanner={voidBanner} showPrice={showPrice} offsetXMm={config.offsetXMm} offsetYMm={config.offsetYMm} />)}</div>
         </div>
         {settingsOpen ? (
           <aside className="td-print-settings" aria-label="本机打印与版面设置">
@@ -179,10 +129,7 @@ export function PurchaseSlipPrintModalV2(p: { visible: boolean; detail: Purchase
               {bridge.connected ? (
                 <>
                   {bridge.printers.length > 0 ? <UiSelect ariaLabel="本机默认打印机" value={activePrinter} choices={bridge.printers.map(pr => ({ value: pr.name, label: `${pr.name}${pr.isDefault ? '（系统默认）' : ''}` }))} onChange={printerName => setConfig(prev => ({ ...prev, printerName }))} /> : <span className="nj-muted" style={{ fontSize: 12 }}>已连接小助手，但未检测到可用打印机。</span>}
-                  <div className="td-print-helper-btns">
-                    {bridge.canSelfUpdate && isLocalPrintHelperOutdated(bridge) ? <UiButton onClick={() => { setNotice('正在在线升级本机小助手…'); void selfUpdateLocalPrintHelper(bridge).then(st => { setBridge(st); setNotice(`本机小助手已升级至 v${st.version ?? ''} 并自动重启`); }).catch(err => setNotice(err instanceof Error ? err.message : '在线升级失败')); }}>一键在线升级</UiButton> : null}
-                    <UiButton onClick={() => { downloadLocalPrintHelper(isMac ? 'macos' : 'windows'); if (isMac) setNotice(`Mac 脚本已下载，请在终端执行：${MAC_HELPER_INSTALL_COMMAND}`); }}>{isMac ? '更新 Mac 脚本' : '更新 Windows 脚本'}</UiButton>
-                  </div>
+                  <div className="td-print-helper-btns">{bridge.canSelfUpdate && isLocalPrintHelperOutdated(bridge) ? <UiButton onClick={() => { setNotice('正在在线升级本机小助手…'); void selfUpdateLocalPrintHelper(bridge).then(st => { setBridge(st); setNotice(`本机小助手已升级至 v${st.version ?? ''} 并自动重启`); }).catch(err => setNotice(err instanceof Error ? err.message : '在线升级失败')); }}>一键在线升级</UiButton> : null}<UiButton onClick={() => { downloadLocalPrintHelper(isMac ? 'macos' : 'windows'); if (isMac) setNotice(`Mac 脚本已下载，请在终端执行：${MAC_HELPER_INSTALL_COMMAND}`); }}>{isMac ? '更新 Mac 脚本' : '更新 Windows 脚本'}</UiButton></div>
                 </>
               ) : (
                 <>
@@ -192,26 +139,10 @@ export function PurchaseSlipPrintModalV2(p: { visible: boolean; detail: Purchase
                 </>
               )}
             </div>
-            <div className="td-print-field">
-              <div className="td-print-helper-row"><span className="td-print-field-label">2. 针式机走纸微调（毫米）</span><UiButton type="text" onClick={() => setConfig(prev => ({ ...prev, offsetXMm: 0, offsetYMm: 0 }))}>偏移归零</UiButton></div>
-              <div className="td-print-slider-row"><span>左右平移（防压孔边）</span><span>{config.offsetXMm > 0 ? '+' : ''}{config.offsetXMm.toFixed(1)} mm</span></div>
-              <Slider min={-3.5} max={3.5} step={0.5} value={config.offsetXMm} onChange={v => setConfig(prev => ({ ...prev, offsetXMm: Number(v) }))} />
-              <div className="td-print-slider-row"><span>上下平移（对齐撕边线）</span><span>{config.offsetYMm > 0 ? '+' : ''}{config.offsetYMm.toFixed(1)} mm</span></div>
-              <Slider min={-3.5} max={3.5} step={0.5} value={config.offsetYMm} onChange={v => setConfig(prev => ({ ...prev, offsetYMm: Number(v) }))} />
-            </div>
-            <div className="td-print-field">
-              <div className="td-print-slider-row"><span className="td-print-field-label">3. 每页最多打印行数</span><strong>{config.purchaseRowsPerPage} 行/页</strong></div>
-              <Slider min={4} max={20} step={1} value={config.purchaseRowsPerPage} onChange={v => setConfig(prev => ({ ...prev, purchaseRowsPerPage: Number(v) }))} />
-            </div>
-            <div className="td-print-field">
-              <span className="td-print-field-label">4. 单据抬头与金额显示</span>
-              <UiFilterInput value={config.purchaseTitle} onChange={purchaseTitle => setConfig(prev => ({ ...prev, purchaseTitle }))} allowClear aria-label="进货单抬头" />
-              <label className="pu-slip-switch-row"><span>隐藏进货单价与金额</span><Switch size="small" checked={config.hidePurchasePrice} onChange={hidePurchasePrice => setConfig(prev => ({ ...prev, hidePurchasePrice }))} /></label>
-            </div>
-            <div className="td-print-settings-btns">
-              <UiButton type="primary" onClick={() => { setConfig(saveSlipPrintConfig(activePrinter ? { ...config, printerName: activePrinter } : config)); setNotice('已保存为本机默认打印设置。'); }}>保存为本机默认</UiButton>
-              <UiButton onClick={() => { const reset = resetSlipPrintConfig(); const def = resolveLocalPrinterName('', bridge); setConfig(def ? { ...reset, printerName: def } : reset); setNotice('已恢复默认打印设置。'); }}>恢复默认</UiButton>
-            </div>
+            <div className="td-print-field"><div className="td-print-helper-row"><span className="td-print-field-label">2. 针式机走纸微调（毫米）</span><UiButton type="text" onClick={() => setConfig(prev => ({ ...prev, offsetXMm: 0, offsetYMm: 0 }))}>偏移归零</UiButton></div><div className="td-print-slider-row"><span>左右平移（防压孔边）</span><span>{config.offsetXMm > 0 ? '+' : ''}{config.offsetXMm.toFixed(1)} mm</span></div><Slider min={-3.5} max={3.5} step={0.5} value={config.offsetXMm} onChange={v => setConfig(prev => ({ ...prev, offsetXMm: Number(v) }))} /><div className="td-print-slider-row"><span>上下平移（对齐撕边线）</span><span>{config.offsetYMm > 0 ? '+' : ''}{config.offsetYMm.toFixed(1)} mm</span></div><Slider min={-3.5} max={3.5} step={0.5} value={config.offsetYMm} onChange={v => setConfig(prev => ({ ...prev, offsetYMm: Number(v) }))} /></div>
+            <div className="td-print-field"><div className="td-print-slider-row"><span className="td-print-field-label">3. 每页最多打印行数</span><strong>{config.purchaseRowsPerPage} 行/页</strong></div><Slider min={4} max={20} step={1} value={config.purchaseRowsPerPage} onChange={v => setConfig(prev => ({ ...prev, purchaseRowsPerPage: Number(v) }))} /></div>
+            <div className="td-print-field"><span className="td-print-field-label">4. 单据抬头与金额显示</span><UiFilterInput value={config.purchaseTitle} onChange={purchaseTitle => setConfig(prev => ({ ...prev, purchaseTitle }))} allowClear aria-label="进货单抬头" /><label className="pu-slip-switch-row"><span>隐藏进货单价与金额</span><Switch size="small" checked={config.hidePurchasePrice} onChange={hidePurchasePrice => setConfig(prev => ({ ...prev, hidePurchasePrice }))} /></label></div>
+            <div className="td-print-settings-btns"><UiButton type="primary" onClick={() => { setConfig(saveSlipPrintConfig(activePrinter ? { ...config, printerName: activePrinter } : config)); setNotice('已保存为本机默认打印设置。'); }}>保存为本机默认</UiButton><UiButton onClick={() => { const reset = resetSlipPrintConfig(); const def = resolveLocalPrinterName('', bridge); setConfig(def ? { ...reset, printerName: def } : reset); setNotice('已恢复默认打印设置。'); }}>恢复默认</UiButton></div>
             {bridge.connected ? <UiButton disabled={printing || !ready} onClick={browserPrint} style={{ width: '100%' }}>改用浏览器打印窗口</UiButton> : null}
           </aside>
         ) : null}
