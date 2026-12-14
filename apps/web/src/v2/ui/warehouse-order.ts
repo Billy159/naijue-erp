@@ -9,10 +9,12 @@ export function orderedWarehouses(options: WarehouseOptions) {
     w.province === '浙江' || (!w.province && w.city === '杭州');
   const provinceRank = (w: WarehouseOptions['warehouses'][number]) =>
     isZhejiang(w) ? 0 : w.province ? 1 : 2;
+  const provinceName = (w: WarehouseOptions['warehouses'][number]) =>
+    isZhejiang(w) ? '浙江' : (w.province ?? '');
   return [...options.warehouses].sort((a, b) =>
     Number(b.id === options.employeeWarehouseId) - Number(a.id === options.employeeWarehouseId)
     || provinceRank(a) - provinceRank(b)
-    || (a.province ?? '').localeCompare(b.province ?? '', 'zh-CN')
+    || provinceName(a).localeCompare(provinceName(b), 'zh-CN')
     || Number(b.city === '杭州') - Number(a.city === '杭州')
     || Number(b.id === options.mainWarehouseId) - Number(a.id === options.mainWarehouseId)
     || a.city.localeCompare(b.city, 'zh-CN')

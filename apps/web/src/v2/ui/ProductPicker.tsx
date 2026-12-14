@@ -284,6 +284,7 @@ export function UiProductPicker({
     try {localStorage.setItem(historyKey,JSON.stringify(ids));}catch{}
   }
   useEffect(()=>{save(memory(historyKey));},[historyKey]);
+  useEffect(()=>{if(disabled){setOpen(false);setTerm('');}},[disabled]);
   const beforeErase=useRef('');
   function recordSearch(word=term.trim()){
     if(word && word.length<=100)remember([word,...history.filter(x=>x.toLowerCase()!==word.toLowerCase())].slice(0,15));

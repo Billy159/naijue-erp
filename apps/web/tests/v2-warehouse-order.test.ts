@@ -39,4 +39,14 @@ test('orderedWarehouses puts Zhejiang first, Hangzhou first within Zhejiang, 多
   const withEmp = orderedWarehouses({ warehouses, mainWarehouseId, employeeWarehouseId: 'w-nb1' });
   assert.equal(withEmp[0]!.id, 'w-nb1');
   assert.equal(withEmp[1]!.id, 'w-hz-main');
+
+  // Even if another Hangzhou warehouse omits province, 多立方总仓 still stays #1
+  const mixed = orderedWarehouses({
+    mainWarehouseId: 'w-hz-main',
+    warehouses: [
+      { id: 'w-hz-no-prov', name: '杭州未标省仓库', city: '杭州' },
+      { id: 'w-hz-main', name: '杭州多立方总仓', province: '浙江', city: '杭州' },
+    ],
+  });
+  assert.equal(mixed[0]!.id, 'w-hz-main');
 });

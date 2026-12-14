@@ -303,7 +303,7 @@ function TransferProposalBodyV2(p: {
   const [groups, setGroups] = useState<ReadonlyMap<string, DictionarySizeGroup>>(new Map());
   const [groupError, setGroupError] = useState(false);
   const [groupRetry, setGroupRetry] = useState(0);
-  const [deleting, setDeleting] = useState<{ key: string; label: string } | null>(null);
+  const [deleting, setDeleting] = useState<{ key: string; label: string; isPending?: boolean } | null>(null);
   const [mergePrompt, setMergePrompt] = useState<{
     rowKey: string;
     kind: 'color' | 'fit';
@@ -316,15 +316,23 @@ function TransferProposalBodyV2(p: {
     movingQuantity: string;
     skus: readonly CurrentFormSku[];
     group: DictionarySizeGroup | undefined;
+    expectedDraft: typeof draft;
+    expectedMatrix: typeof state.matrixQuantities;
   } | null>(null);
   const [committedSkus, setCommittedSkus] = useState<ReadonlyMap<string, { phase: 'loading' | 'ready' | 'error'; skus: readonly CurrentFormSku[] }>>(() => new Map());
   const committedSkusRef = useRef(committedSkus);
   committedSkusRef.current = committedSkus;
+  const viewProductRef = useRef(p.viewProduct);
+  viewProductRef.current = p.viewProduct;
   const [skuRetryTick, setSkuRetryTick] = useState(0);
   useEffect(() => {
+    committedSkusRef.current = new Map();
     setCommittedSkus(new Map());
     setMergePrompt(null);
   }, [s]);
+  useEffect(() => {
+    setMergePrompt(null);
+  }, [draft, state.matrixQuantities]);
   const [autoFocusRowKey, setAutoFocusRowKey] = useState<string | undefined>(undefined);
   const entryInputRef = useRef<HTMLInputElement>(null);
   const [entryProductMap, setEntryProductMap] = useState<ReadonlyMap<string, CurrentFormProduct>>(() => new Map());
@@ -469,14 +477,14 @@ function TransferProposalBodyV2(p: {
       missing.map(async ([productId, sizeGroupId]) => {
         try {
           const skus = await s.readProductSkusComplete(productId, sizeGroupId, signal);
-          if (signal.aborted) return;
+          if (signal.aborted || s.getSnapshot().disposed) return;
           setCommittedSkus(prev => {
             const next = new Map(prev);
             next.set(productId, { phase: 'ready', skus });
             return next;
           });
         } catch (err) {
-          if (signal.aborted) return;
+          if (signal.aborted || s.getSnapshot().disposed) return;
           if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
             p.denied(err);
             return;
@@ -911,8 +919,10 @@ function TransferProposalBodyV2(p: {
         movingQuantity: res.movingQuantity ?? '0',
         skus: skuEntry.skus,
         group: grp,
+        expectedDraft: draft,
+        expectedMatrix: state.matrixQuantities,
       });
-    } else if (res.status === 'updated' && res.targetRowKey && p.viewProduct?.rowKey === row.key) {
+    } else if (res.status === 'updated' && res.targetRowKey && viewProductRef.current?.rowKey === row.key) {
       p.onToggleViewProduct({ rowKey: res.targetRowKey, productId: row.productId, code: row.productCode, name: row.productName });
     }
   };
@@ -1114,8 +1124,17 @@ function TransferProposalBodyV2(p: {
                     const nextId = ids[0];
                     if (!nextId) {
                       if (prow) {
-                        p.onClearRowError(prow.id);
-                        s.removePendingRow(prow.id);
+                        const hasQty = Object.values(prow.sizeQuantities).some(v => v.trim() !== '' && v.trim() !== '0');
+                        if (hasQty) {
+                          setDeleting({
+                            key: prow.id,
+                            label: [prow.product.code, prow.product.name, prow.color?.name, prow.fit?.name].filter(Boolean).join(' / '),
+                            isPending: true,
+                          });
+                        } else {
+                          p.onClearRowError(prow.id);
+                          s.removePendingRow(prow.id);
+                        }
                       } else {
                         handleDeleteRow(row);
                       }
@@ -1133,7 +1152,7 @@ function TransferProposalBodyV2(p: {
                       void s.replaceCommittedRowWithProduct(row.key, found).then(res => {
                         if (res.ok && res.rowId) {
                           setAutoFocusRowKey(res.rowId);
-                          if (p.viewProduct?.rowKey === row.key) {
+                          if (viewProductRef.current?.rowKey === row.key) {
                             p.onToggleViewProduct({ rowKey: res.rowId, productId: found.id, code: found.code, name: found.name });
                           }
                         }
@@ -1262,7 +1281,14 @@ function TransferProposalBodyV2(p: {
               type="primary"
               status="danger"
               disabled={p.busy}
-              onClick={() => { if (deleting) s.removeGroup(deleting.key); setDeleting(null); }}
+              onClick={() => {
+                if (deleting) {
+                  p.onClearRowError(deleting.key);
+                  if (deleting.isPending) s.removePendingRow(deleting.key);
+                  else s.removeGroup(deleting.key);
+                }
+                setDeleting(null);
+              }}
             >
               确认删除
             </UiButton>
@@ -1285,6 +1311,11 @@ function TransferProposalBodyV2(p: {
               disabled={p.busy}
               onClick={() => {
                 if (!mergePrompt) return;
+                const snap = s.getSnapshot();
+                if (snap.draft !== mergePrompt.expectedDraft || snap.matrixQuantities !== mergePrompt.expectedMatrix) {
+                  setMergePrompt(null);
+                  return;
+                }
                 const res = s.replaceCommittedRowSpec(
                   mergePrompt.rowKey,
                   mergePrompt.kind,
@@ -1293,7 +1324,7 @@ function TransferProposalBodyV2(p: {
                   mergePrompt.group,
                   true,
                 );
-                if (res.status === 'updated' && res.targetRowKey && p.viewProduct?.rowKey === mergePrompt.rowKey) {
+                if (res.status === 'updated' && res.targetRowKey && viewProductRef.current?.rowKey === mergePrompt.rowKey) {
                   p.onToggleViewProduct({
                     rowKey: res.targetRowKey,
                     productId: mergePrompt.productId,
