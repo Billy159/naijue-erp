@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { CurrentFormSku } from '../../../packages/application/src/current-form-ports.ts';
 import { entityId } from '../../../packages/domain/src/values.ts';
 import { canAccessRoute } from '../src/v2/app/route-registry-core.ts';
+import { buildSupplierChoice, inferSupplierCity } from '../src/v2/pages/purchase/adapters.ts';
 import {
   applyPurchaseProductLoadedToRow,
   applyPurchaseScanHit,
@@ -240,4 +241,22 @@ test('purchase route hash parser supports view, legacy edit, create, list and ro
   assert.equal(canAccessRoute('purchase', { role: 'SALESPERSON' }), false);
   assert.equal(canAccessRoute('purchase', { role: 'FINANCE' }), false);
   assert.equal(canAccessRoute('purchase', { role: 'FINANCE', roles: ['FINANCE', 'WAREHOUSE'] }), true);
+});
+
+test('supplier city inference displays city/hub instead of code and falls back cleanly', () => {
+  assert.equal(inferSupplierCity('001欧奕成 普宁雅艇服饰'), '普宁');
+  assert.equal(inferSupplierCity('108王慧 番禺桦润 广州润合时装有限公司'), '广州');
+  assert.equal(inferSupplierCity('305程相杨 桐乡穆硕服饰 屠甸'), '桐乡');
+  assert.equal(inferSupplierCity('325张黄忠 屠甸鸿运来服饰'), '桐乡');
+  assert.equal(inferSupplierCity('310郭小娟 濮院浙江兰博基尼服饰'), '濮院');
+  assert.equal(inferSupplierCity('586浙江傲哥服饰'), '浙江');
+  assert.equal(inferSupplierCity('000上期结存'), undefined);
+
+  const choice = buildSupplierChoice({ id: 'sup-1', name: '001欧奕成 普宁雅艇服饰', code: 'AC-06-0001' });
+  assert.equal(choice.meta, '普宁');
+  assert.match(choice.search, /普宁/);
+  assert.match(choice.search, /AC-06-0001/);
+
+  const noCityChoice = buildSupplierChoice({ id: 'sup-0', name: '000上期结存', code: 'AC-06-0000' });
+  assert.equal('meta' in noCityChoice, false);
 });

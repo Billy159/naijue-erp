@@ -18,6 +18,34 @@ export {
   inferWarehouseProvince, isSameResponsibleHall, orderedResponsibleStaff,
   useProductArchive, useRemoteProductSearch,
 };
+const SUPPLIER_CITY_TOKENS: readonly (readonly [string, string])[] = [
+  ['石家庄', '石家庄'], ['哈尔滨', '哈尔滨'], ['呼和浩特', '呼和浩特'], ['乌鲁木齐', '乌鲁木齐'], ['连云港', '连云港'], ['秦皇岛', '秦皇岛'], ['张家港', '张家港'],
+  ['濮院', '濮院'], ['桐乡', '桐乡'], ['屠甸', '桐乡'], ['海宁', '海宁'], ['平湖', '平湖'], ['嘉兴', '嘉兴'], ['杭州', '杭州'], ['四季青', '杭州'], ['九堡', '杭州'],
+  ['温州', '温州'], ['苍南', '温州'], ['瑞安', '瑞安'], ['乐清', '温州'], ['台州', '台州'], ['义乌', '义乌'], ['宁波', '宁波'], ['绍兴', '绍兴'], ['柯桥', '绍兴'], ['湖州', '湖州'], ['织里', '湖州'], ['金华', '金华'], ['诸暨', '诸暨'], ['慈溪', '宁波'], ['余姚', '宁波'],
+  ['常熟', '常熟'], ['尚湖', '常熟'], ['苏州', '苏州'], ['盛泽', '苏州'], ['无锡', '无锡'], ['南京', '南京'], ['常州', '常州'], ['南通', '南通'], ['徐州', '徐州'], ['扬州', '扬州'], ['镇江', '镇江'], ['泰州', '泰州'], ['盐城', '盐城'], ['昆山', '昆山'],
+  ['普宁', '普宁'], ['广州', '广州'], ['番禺', '广州'], ['十三行', '广州'], ['沙河', '广州'], ['佛山', '佛山'], ['中山', '中山'], ['深圳', '深圳'], ['东莞', '东莞'], ['虎门', '东莞'], ['大朗', '东莞'], ['惠州', '惠州'], ['汕头', '汕头'], ['揭阳', '揭阳'], ['潮州', '潮州'], ['珠海', '珠海'], ['江门', '江门'],
+  ['石狮', '石狮'], ['泉州', '泉州'], ['晋江', '晋江'], ['厦门', '厦门'], ['福州', '福州'], ['漳州', '漳州'], ['福鼎', '福鼎'], ['莆田', '莆田'],
+  ['北京', '北京'], ['上海', '上海'], ['天津', '天津'], ['重庆', '重庆'], ['廊坊', '廊坊'], ['永清', '永清'], ['辛集', '辛集'], ['保定', '保定'], ['沧州', '沧州'], ['白沟', '白沟'], ['清河', '清河'], ['西柳', '西柳'], ['辽源', '辽源'], ['沈阳', '沈阳'], ['大连', '大连'],
+  ['武汉', '武汉'], ['成都', '成都'], ['长沙', '长沙'], ['郑州', '郑州'], ['西安', '西安'], ['济南', '济南'], ['青岛', '青岛'], ['即墨', '青岛'], ['烟台', '烟台'], ['威海', '威海'], ['合肥', '合肥'], ['南昌', '南昌'],
+];
+const SUPPLIER_PROVINCE_TOKENS = ['浙江', '江苏', '广东', '福建', '河北', '山东', '河南', '湖南', '湖北', '四川', '辽宁', '吉林', '黑龙江', '安徽', '江西', '山西', '陕西', '广西', '云南', '贵州', '海南'] as const;
+export function inferSupplierCity(name: string): string | undefined {
+  let bestIdx = Number.POSITIVE_INFINITY, bestCity: string | undefined;
+  for (const [token, city] of SUPPLIER_CITY_TOKENS) {
+    const idx = name.indexOf(token);
+    if (idx >= 0 && idx < bestIdx) { bestIdx = idx; bestCity = city; }
+  }
+  if (bestCity) return bestCity;
+  for (const prov of SUPPLIER_PROVINCE_TOKENS) {
+    const idx = name.indexOf(prov);
+    if (idx >= 0 && idx < bestIdx) { bestIdx = idx; bestCity = prov; }
+  }
+  return bestCity;
+}
+export function buildSupplierChoice(s: { readonly id: string; readonly name: string; readonly code?: string }, fallbackMeta?: string) {
+  const city = inferSupplierCity(s.name), meta = city ?? fallbackMeta;
+  return { value: s.id, label: s.name, ...(meta ? { meta } : {}), search: `${s.name} ${city ?? ''} ${s.code ?? ''}`.trim() };
+}
 export function pickDefaultPurchaseWarehouse(warehouses: readonly { readonly id: string; readonly name: string }[]): { readonly id: string; readonly name: string } | null {
   if (!warehouses.length) return null;
   const hit = warehouses.find(w => w.name === '多立方总仓') ?? warehouses.find(w => w.name === '杭州多立方总仓')

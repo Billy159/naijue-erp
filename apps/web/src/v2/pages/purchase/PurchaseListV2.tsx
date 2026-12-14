@@ -16,7 +16,7 @@ import {
   UiDocumentEmpty, UiDocumentStatus, UiFilterBar, UiFilterInput, UiFilterRegion, UiFilterSelect,
   UiListPage, UiPageHeader, UiPagination, UiProductPicker, UiWarehousePicker, useWarehouseHistory, type UiDataColumn,
 } from '../../ui/index.ts';
-import { usePurchaseSuppliers, usePurchaseWarehouses, useRemoteProductSearch } from './adapters.ts';
+import { buildSupplierChoice, usePurchaseSuppliers, usePurchaseWarehouses, useRemoteProductSearch } from './adapters.ts';
 import { PurchaseBatchApproveModalsV2, type PurchaseBatchFailureRow } from './PurchaseBatchDialogsV2.tsx';
 import { PurchaseListCategoryCellV2 } from './PurchaseCategoryCellV2.tsx';
 const BATCH_LIMIT = 50;
@@ -180,7 +180,7 @@ export function PurchaseListV2(p: {
     const merged = new Map<string, { id: string; name: string; code: string }>();
     for (const s of suppliers) merged.set(s.id, { id: s.id, name: s.name, code: s.code });
     for (const s of draft.suppliers) if (!merged.has(s.id)) merged.set(s.id, { id: s.id, name: s.name, code: '' });
-    return [...merged.values()].map(s => ({ value: s.id, label: s.name, ...(s.code ? { meta: s.code } : {}), search: `${s.name} ${s.code}`.trim() }));
+    return [...merged.values()].map(s => buildSupplierChoice(s));
   }, [suppliers, draft.suppliers]);
   const mapById = (ids: string[], source: ReadonlyMap<string, { id: string; name: string }>, current: readonly { id: string; name: string }[]) => {
     const m = new Map<string, { id: string; name: string }>();
@@ -207,14 +207,14 @@ export function PurchaseListV2(p: {
     { key: 'number', header: '进货单号', render: r => <UiCellLink variant="number" onClick={e => { e.stopPropagation(); p.onOpen(r); }}>{r.number}</UiCellLink> },
     { key: 'status', header: '状态', render: r => <UiDocumentStatus status={r.status} /> },
     { key: 'businessType', header: '业务类型', render: r => <span className={r.businessType === 'RETURN' ? 'pu-neg' : undefined}>{purchaseBusinessTypeLabels[r.businessType]}</span> },
-    { key: 'supplier', header: '供应商', cellTitle: r => r.supplierName, render: r => r.supplierName || '—' },
+    { key: 'supplier', header: '供应商', className: 'pu-col-supplier', cellTitle: r => r.supplierName, render: r => r.supplierName || '—' },
     { key: 'warehouse', header: '仓库', cellTitle: r => r.warehouseName, render: r => r.warehouseName || '—' },
     { key: 'items', header: '商品信息', render: r => <PurchaseListCategoryCellV2 summary={r.categorySummary} /> },
     { key: 'qty', header: '数量', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: renderQtyCell },
     { key: 'amount', header: '应付净额', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: r => <span className={r.totalAmount.startsWith('-') ? 'pu-neg' : undefined}>{formatExactMoney(r.totalAmount)}</span> },
     { key: 'responsible', header: '负责人', render: r => r.responsibleName ?? '—' },
     { key: 'updatedAt', header: '最后更新', className: 'nj-tabular', render: r => (r.updatedAt ? transferUpdatedMinute(r.updatedAt) : '—') },
-    { key: 'actions', header: '操作', headerClassName: 'nj-align-right', className: 'nj-align-right', render: r => <UiCellLink onClick={e => { e.stopPropagation(); p.onOpen(r); }} aria-label={`查看 ${r.number}`}>查看</UiCellLink> },
+    { key: 'actions', header: '操作', headerClassName: 'nj-align-right pu-sticky-action-th', className: 'nj-align-right pu-sticky-action-td', render: r => <UiCellLink onClick={e => { e.stopPropagation(); p.onOpen(r); }} aria-label={`查看 ${r.number}`}>查看</UiCellLink> },
   ];
   const activeTotals = totalsQuerySeq === 0 || !pageData ? { phase: 'idle' as const, data: null }
     : pageData.exactTotal === '0' ? { phase: 'ready' as const, data: { documentCount: '0', incomingQuantity: '0', returnQuantity: '0', netQuantity: '0', totalAmount: '0' } }
@@ -222,9 +222,19 @@ export function PurchaseListV2(p: {
   const summaryNode = activeTotals.phase === 'error'
     ? <>合计暂不可用 <UiCellLink disabled={busy} onClick={() => setTotalsRetryTick(n => n + 1)}>重试</UiCellLink></>
     : activeTotals.phase === 'ready' && activeTotals.data
-      ? BigInt(activeTotals.data.returnQuantity) > 0n
-        ? <span>合计：进货 {formatExactCount(activeTotals.data.incomingQuantity)} 件，退货 <span className="pu-neg">{formatExactCount(activeTotals.data.returnQuantity)}</span> 件，净入库 {formatExactCount(activeTotals.data.netQuantity)} 件，金额 <span className={activeTotals.data.totalAmount.startsWith('-') ? 'pu-neg' : undefined}>{formatExactMoney(activeTotals.data.totalAmount)}</span></span>
-        : `合计：数量 ${formatExactCount(activeTotals.data.netQuantity)} 件，金额 ${formatExactMoney(activeTotals.data.totalAmount)}`
+      ? (
+        <span className="pu-list-totals">
+          <span className="pu-list-totals__item" title={BigInt(activeTotals.data.returnQuantity) > 0n ? `进货 ${formatExactCount(activeTotals.data.incomingQuantity)} 件 · 退货 ${formatExactCount(activeTotals.data.returnQuantity)} 件` : undefined}>
+            <span className="pu-list-totals__label">净入库</span>
+            <strong className={`pu-list-totals__val${activeTotals.data.netQuantity.startsWith('-') ? ' pu-neg' : ''}`}>{formatExactCount(activeTotals.data.netQuantity)} 件</strong>
+          </span>
+          <span className="pu-list-totals__dot" aria-hidden="true">·</span>
+          <span className="pu-list-totals__item">
+            <span className="pu-list-totals__label">应付</span>
+            <strong className={`pu-list-totals__val${activeTotals.data.totalAmount.startsWith('-') ? ' pu-neg' : ''}`}>{formatExactMoney(activeTotals.data.totalAmount)}</strong>
+          </span>
+        </span>
+      )
       : (busy || activeTotals.phase === 'loading' ? '合计计算中…' : undefined);
   const headerActions = batchActive
     ? <><UiButton disabled={approveSubmitting} onClick={() => setBatchActive(false)}>取消</UiButton><UiButton type="primary" disabled={selectedRows.length === 0 || approveSubmitting || busy} onClick={() => { approveKeyRef.current = null; setBatchError(''); setApproveConfirmOpen(true); }}>{selectedRows.length > 0 ? `确认批量审核 (${selectedRows.length})` : '确认批量审核'}</UiButton></>
@@ -256,7 +266,7 @@ export function PurchaseListV2(p: {
                 ),
               },
               { key: 'statuses', label: '状态', active: draft.statuses.length > 0, render: id => <UiFilterSelect id={id} label="状态" choices={statusChoices} value={[...draft.statuses]} className="nj-status-select" metaTone="warning" placeholder="全部状态" onChange={next => setField('statuses', next as PurchaseStatus[])} /> },
-              { key: 'suppliers', label: '供应商', active: draft.suppliers.length > 0, render: id => <UiFilterSelect id={id} label="供应商" choices={supplierChoices} value={draft.suppliers.map(s => s.id)} placeholder="全部供应商" searchPlaceholder="搜索供应商名称或编码" allLabel="全部供应商" metaTone="muted" onChange={ids => setField('suppliers', mapById(ids, supplierById, draft.suppliers))} /> },
+              { key: 'suppliers', label: '供应商', active: draft.suppliers.length > 0, render: id => <UiFilterSelect id={id} label="供应商" className="pu-supplier-select" choices={supplierChoices} value={draft.suppliers.map(s => s.id)} placeholder="全部供应商" searchPlaceholder="搜索供应商名称或城市" allLabel="全部供应商" metaTone="muted" onChange={ids => setField('suppliers', mapById(ids, supplierById, draft.suppliers))} /> },
               { key: 'warehouses', label: '仓库', active: draft.warehouses.length > 0, render: id => <UiWarehousePicker {...warehouseOptions} id={id} label="仓库" {...(recentWarehouses.warehouse ? { recentIds: recentWarehouses.warehouse } : {})} valueKey="id" value={draft.warehouses.map(w => w.id)} onChange={ids => setField('warehouses', mapById(ids, warehouseById, draft.warehouses))} /> },
             ]}
             advancedFields={[
