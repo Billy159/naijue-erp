@@ -11,6 +11,7 @@ import {
   UiActionMenu,
   UiAlertBar,
   UiButton,
+  UiCellLink,
   UiDocumentStatus,
   UiDrawer,
   UiModal,
@@ -48,8 +49,8 @@ function SalesDetailSkeletonV2({ label }: { label: string }) {
   return (
     <div className="td-skel-root" role="status" aria-label={label} aria-busy="true">
       <div className="td-doc-meta sales-meta-card">
-        <div className="sales-meta-band-1">
-          {[6, 4, 4, 3, 4, 3].map((span, i) => (
+        <div className="sales-meta-row-1">
+          {[4, 3, 5, 6, 6].map((span, i) => (
             <div key={i} className={`td-meta-field sales-span-${span}`}>
               <span className="nj-skel-bar" style={{ width: 48, height: 14 }} />
               <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
@@ -57,19 +58,23 @@ function SalesDetailSkeletonV2({ label }: { label: string }) {
           ))}
         </div>
         <div className="sales-header-divider" />
-        <div className="sales-meta-band-2">
-          <div className="td-meta-field sales-span-13">
+        <div className="sales-meta-row-2">
+          <div className="td-meta-field sales-span-6">
+            <span className="nj-skel-bar" style={{ width: 40, height: 14 }} />
+            <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
+          </div>
+          <div className="td-meta-field sales-span-4">
             <span className="nj-skel-bar" style={{ width: 56, height: 14 }} />
             <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
           </div>
-          <div className="td-meta-field sales-span-3">
-            <span className="nj-skel-bar" style={{ width: 32, height: 14 }} />
+          <div className="td-meta-field sales-span-14">
+            <span className="nj-skel-bar" style={{ width: 40, height: 14 }} />
             <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
           </div>
-          <div className="td-meta-field sales-span-8">
-            <span className="nj-skel-bar" style={{ width: 32, height: 14 }} />
-            <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
-          </div>
+        </div>
+        <div className="sales-meta-note-row">
+          <span className="nj-skel-bar" style={{ width: 28, height: 14 }} />
+          <span className="nj-skel-bar" style={{ flex: 1, height: 32 }} />
         </div>
       </div>
 
@@ -1097,12 +1102,24 @@ export function SalesDetailDrawerV2(p: {
     ) : null
   ) : undefined;
 
-  // Footer financial summary (round-off input now lives beside top payment section)
+  // Footer financial summary (matches online: 商品金额 - 抹零 = 应结)
   const renderFooter = () => {
     if (activeMatrix) {
       const m = footerStats.money;
       const qt = footerStats.qtyTotals;
-      const isRet = matrixState.draft.businessType === 'RETURN';
+      const draft = matrixState.draft;
+      const isRet = draft.businessType === 'RETURN';
+      const roundOffBlocked = Boolean(draft.historicalSaleOrigin) || isRet || m.hasNegativeQty;
+      const canQuickRoundOff = !busy
+        && !roundOffBlocked
+        && m.unpricedRowCount === 0
+        && !m.discountInvalid
+        && m.settledMinor !== null
+        && m.settledMinor > 0n
+        && m.differenceMinor !== null
+        && m.differenceMinor > 0n
+        && m.grossMinor >= m.orderDiscountMinor + m.differenceMinor;
+
       return (
         <div className="td-footer">
           <div className="td-footer-left">
@@ -1121,21 +1138,52 @@ export function SalesDetailDrawerV2(p: {
                 <span className="sales-footer-metric">
                   商品金额 <strong>¥{formatMinorToYuan(m.grossMinor)}</strong>
                 </span>
+                <label className="sales-footer-roundoff">
+                  <span>抹零</span>
+                  <span className={`sales-footer-roundoff-box${m.discountInvalid ? ' is-invalid' : ''}${busy || roundOffBlocked ? ' is-disabled' : ''}`}>
+                    <span className="sales-pay-currency" aria-hidden="true">¥</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      aria-label="抹零"
+                      placeholder="0.00"
+                      disabled={busy || roundOffBlocked}
+                      title={roundOffBlocked ? '含负数数量或历史锁定单据不支持抹零' : undefined}
+                      value={draft.orderDiscount}
+                      onFocus={e => e.currentTarget.select()}
+                      onChange={e => matrix.setHeader({ orderDiscount: e.target.value })}
+                      onBlur={() => {
+                        const current = matrix.getSnapshot().draft.orderDiscount;
+                        const raw = current.trim();
+                        if (raw === '') {
+                          if (current !== '0.00') matrix.setHeader({ orderDiscount: '0.00' });
+                        } else {
+                          const parsed = parseYuanToMinor(raw.endsWith('.') ? raw.slice(0, -1) : raw);
+                          if (parsed !== null) {
+                            const formatted = formatMinorToYuan(parsed);
+                            if (formatted !== current) matrix.setHeader({ orderDiscount: formatted });
+                          }
+                        }
+                      }}
+                    />
+                  </span>
+                </label>
+                {canQuickRoundOff ? (
+                  <UiCellLink
+                    title={`将未收尾数 ¥${formatMinorToYuan(m.differenceMinor!)} 记入抹零并结清`}
+                    onClick={() => matrix.applyRoundOffDifference(m.differenceMinor!)}
+                  >
+                    一键抹零
+                  </UiCellLink>
+                ) : null}
                 {m.discountInvalid ? (
                   <span className="sales-footer-metric is-refund">
                     <strong>抹零无效</strong>
                   </span>
                 ) : (
-                  <>
-                    {m.orderDiscountMinor > 0n ? (
-                      <span className="sales-footer-metric">
-                        抹零 <strong>-¥{formatMinorToYuan(m.orderDiscountMinor)}</strong>
-                      </span>
-                    ) : null}
-                    <span className={`sales-footer-metric ${m.netDueMinor < 0n ? 'is-refund' : 'is-net'}`}>
-                      {m.netDueMinor < 0n ? '应退' : '应结'} <strong>¥{formatMinorToYuan(m.netDueMinor < 0n ? -m.netDueMinor : m.netDueMinor)}</strong>
-                    </span>
-                  </>
+                  <span className={`sales-footer-metric ${m.netDueMinor < 0n ? 'is-refund' : 'is-net'}`}>
+                    {m.netDueMinor < 0n ? '应退' : '应结'} <strong>¥{formatMinorToYuan(m.netDueMinor < 0n ? -m.netDueMinor : m.netDueMinor)}</strong>
+                  </span>
                 )}
               </>
             ) : (

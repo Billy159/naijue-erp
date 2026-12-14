@@ -34,22 +34,22 @@
   text-overflow: ellipsis;
 }
 
-/* 方案 A：顶部两段式 24 栅格（上段固定 6 栏单据头，1px 轻分隔线，下段收款/抹零/备注） */
+/* 三行式单据表头（24 栅格）：
+   第 1 行：单据日期(4) + 业务类型(3) + 营业员(5) + 营业厅(6) + 出库仓(6)
+   第 2 行：客户(6) + 客户余额历史汇总(4) + 一体式收款组合控件(14)
+   第 3 行：备注独立通栏横排 */
 .sales-meta-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.sales-meta-band-1,
-.sales-meta-band-2 {
+.sales-meta-row-1,
+.sales-meta-row-2 {
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
   column-gap: 14px;
   row-gap: 10px;
   align-items: start;
-}
-.sales-meta-band-2 {
-  align-items: stretch;
 }
 .sales-header-divider {
   height: 1px;
@@ -57,54 +57,46 @@
 }
 .sales-span-3 { grid-column: span 3; }
 .sales-span-4 { grid-column: span 4; }
+.sales-span-5 { grid-column: span 5; }
 .sales-span-6 { grid-column: span 6; }
-.sales-span-8 { grid-column: span 8; }
-.sales-span-13 { grid-column: span 13; }
-.sales-span-16 { grid-column: span 16; }
+.sales-span-14 { grid-column: span 14; }
 
-.nj-drawer-split .sales-meta-band-1,
-.nj-drawer-split .sales-meta-band-2 {
+.nj-drawer-split .sales-meta-row-1,
+.nj-drawer-split .sales-meta-row-2 {
   grid-template-columns: repeat(12, minmax(0, 1fr));
 }
 .nj-drawer-split .sales-span-3,
 .nj-drawer-split .sales-span-4 { grid-column: span 4; }
+.nj-drawer-split .sales-span-5 { grid-column: span 4; }
 .nj-drawer-split .sales-span-6 { grid-column: span 6; }
-.nj-drawer-split .sales-span-8,
-.nj-drawer-split .sales-span-13,
-.nj-drawer-split .sales-span-16 { grid-column: 1 / -1; }
+.nj-drawer-split .sales-meta-row-2 .sales-span-6 { grid-column: span 7; }
+.nj-drawer-split .sales-meta-row-2 .sales-span-4 { grid-column: span 5; }
+.nj-drawer-split .sales-span-14 { grid-column: 1 / -1; }
 
-@media (max-width: 1080px) {
+@media (max-width: 1120px) {
+  .sales-meta-row-1,
+  .sales-meta-row-2 {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
   .sales-span-3,
   .sales-span-4,
-  .sales-span-6 { grid-column: span 12; }
-  .sales-span-8,
-  .sales-span-13,
-  .sales-span-16 { grid-column: 1 / -1; }
+  .sales-span-5 { grid-column: span 4; }
+  .sales-span-6 { grid-column: span 6; }
+  .sales-meta-row-2 .sales-span-6 { grid-column: span 7; }
+  .sales-meta-row-2 .sales-span-4 { grid-column: span 5; }
+  .sales-span-14 { grid-column: 1 / -1; }
 }
 
-/* 字段顶栏（客户余额内联 + 收款标题/挂账/状态） */
+/* 字段顶栏（客户余额额度 + 收款状态/挂账切换） */
 .sales-field-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 20px;
-}
-.sales-inline-balance {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--nj-font-size-small);
-  font-weight: var(--nj-font-weight-medium);
-  color: var(--nj-color-text-secondary);
-  font-variant-numeric: tabular-nums;
+  min-height: 18px;
 }
 .sales-inline-tag {
-  margin-left: 4px;
+  margin-left: 6px;
   flex-shrink: 0;
 }
 .sales-credit-meta {
@@ -112,16 +104,47 @@
   font-weight: var(--nj-font-weight-regular);
   color: var(--nj-color-text-muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.sales-payment-title-wrap {
-  display: inline-flex;
+.sales-balance-slot {
+  display: flex;
   align-items: center;
-  gap: 10px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-surface-header);
+  border: 1px solid var(--nj-color-border-row);
+  min-width: 0;
+  box-sizing: border-box;
 }
+.sales-balance-slot.is-readonly {
+  height: auto;
+  min-height: 22px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.sales-balance-val {
+  font-size: 14px;
+  font-weight: var(--nj-font-weight-semibold);
+  color: var(--nj-color-text);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sales-balance-val.is-overlimit {
+  color: var(--nj-color-error-text);
+}
+.sales-balance-muted {
+  font-size: var(--nj-font-size-body);
+  color: var(--nj-color-text-muted);
+}
+
 .sales-payment-status-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 .sales-payment-status {
@@ -135,64 +158,199 @@
 .sales-payment-status.is-unbalanced {
   color: var(--nj-color-warning-text);
 }
+.sales-payment-status.is-over {
+  color: var(--nj-color-error-text);
+}
 
-/* 顶部第 2 段：多笔收款宽敞排布 + 右侧备注自动对齐底边 */
+/* V2 一体式三段组合收款控件：[ 支付方式 | 资金账户 | ¥ 0.00 ] + 右侧紧凑图标按钮 */
 .sales-payment-rows {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-.sales-payment-row {
-  display: grid;
-  grid-template-columns: minmax(112px, 0.9fr) minmax(168px, 1.45fr) minmax(96px, 0.72fr) auto;
-  gap: 8px;
-  align-items: center;
-}
-.sales-payment-row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
-  min-width: 72px;
-}
-.sales-amount-input .arco-input {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.sales-note-col {
+.sales-pay-line {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
-.sales-note-textarea {
+.sales-pay-group {
   flex: 1 1 auto;
-  width: 100%;
-  min-height: 70px;
-  padding: 6px 10px;
+  min-width: 0;
+  height: 32px;
+  display: grid;
+  grid-template-columns: minmax(108px, 0.88fr) 1px minmax(168px, 1.48fr) 1px minmax(112px, 0.84fr);
+  align-items: center;
+  background: var(--nj-color-fill);
   border: 1px solid var(--nj-color-border);
   border-radius: var(--nj-radius-control);
-  background: var(--nj-color-fill);
+  box-sizing: border-box;
+  overflow: hidden;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+.sales-pay-group:hover:not(.is-disabled) {
+  border-color: var(--nj-color-border-hover, #c9cdd4);
+}
+.sales-pay-group:focus-within:not(.is-disabled) {
+  background: var(--nj-color-surface);
+  border-color: var(--nj-color-primary);
+  box-shadow: var(--nj-focus-ring);
+}
+.nj-field-err-wrap.is-field-error .sales-pay-group,
+.nj-field-err-wrap.is-field-error .sales-pay-credit-bar {
+  border-color: var(--nj-color-error-text);
+}
+.sales-pay-group.is-disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+.sales-pay-seg {
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+.sales-pay-seg .nj-select--inline.arco-select {
+  width: 100%;
+}
+.sales-pay-seg .nj-select--inline.arco-select .arco-select-view {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 6px 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.sales-pay-seg .nj-select--inline.arco-select .arco-select-view-value,
+.sales-pay-seg .nj-select--inline.arco-select .arco-select-view-input,
+.sales-pay-seg .nj-select--inline.arco-select .arco-select-view-placeholder {
+  line-height: 28px;
+}
+.sales-pay-seg .nj-select--inline:not(.arco-select-disabled) .arco-select-view:hover {
+  background: var(--nj-color-fill-hover);
+  border-color: transparent;
+}
+.sales-pay-seg .nj-select--inline.arco-select.arco-select-focused .arco-select-view,
+.sales-pay-seg .nj-select--inline.arco-select.arco-select-open .arco-select-view {
+  background: var(--nj-color-surface);
+  border-color: transparent;
+  box-shadow: none;
+}
+.sales-pay-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--nj-color-border);
+  flex-shrink: 0;
+}
+.sales-pay-amt {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px 0 8px;
+  min-width: 0;
+}
+.sales-pay-currency {
+  font-size: var(--nj-font-size-small);
+  color: var(--nj-color-text-muted);
+  user-select: none;
+  flex-shrink: 0;
+}
+.sales-pay-amt-input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--nj-color-text);
   font-size: var(--nj-font-size-body);
   font-family: inherit;
-  line-height: 1.45;
-  resize: none;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
   outline: none;
-  box-sizing: border-box;
-  transition: border-color 120ms ease, background 120ms ease;
 }
-.sales-note-textarea::placeholder {
+.sales-pay-amt-input::placeholder {
   color: var(--nj-color-text-disabled);
 }
-.sales-note-textarea:hover:not(:disabled) {
-  background: var(--nj-color-fill-hover);
-}
-.sales-note-textarea:focus {
-  border-color: var(--nj-color-primary);
-  background: var(--nj-color-surface);
-}
-.sales-note-textarea:disabled {
+.sales-pay-amt-input:disabled {
   color: var(--nj-color-text-muted);
   cursor: not-allowed;
+}
+.sales-pay-line-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 60px;
+  flex-shrink: 0;
+}
+.sales-pay-icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-surface);
+  color: var(--nj-color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.sales-pay-icon-btn:hover:not(:disabled) {
+  border-color: var(--nj-color-primary);
+  color: var(--nj-color-primary);
+  background: var(--nj-color-primary-surface);
+}
+.sales-pay-icon-btn.is-danger:hover:not(:disabled) {
+  border-color: var(--nj-color-error-border, #fdcdc5);
+  color: var(--nj-color-error-text);
+  background: var(--nj-color-error-bg, #fff4f3);
+}
+.sales-pay-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.sales-pay-credit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-surface-header);
+  box-sizing: border-box;
+}
+.sales-pay-credit-text {
+  font-size: var(--nj-font-size-body);
+  color: var(--nj-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 第 3 行：备注独立通栏紧凑横排 */
+.sales-meta-note-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.sales-meta-note-row.is-readonly {
+  padding-top: 2px;
+}
+.sales-note-label {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.sales-note-input-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .sales-payment-read-list {
@@ -606,6 +764,56 @@
   font-size: 14px;
   color: var(--nj-color-error-text);
   font-weight: var(--nj-font-weight-bold);
+}
+.sales-footer-roundoff {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--nj-font-size-body);
+  color: var(--nj-color-text-secondary);
+}
+.sales-footer-roundoff-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 92px;
+  height: 28px;
+  padding: 0 8px 0 7px;
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-surface);
+  box-sizing: border-box;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.sales-footer-roundoff-box:focus-within:not(.is-disabled) {
+  border-color: var(--nj-color-primary);
+  box-shadow: var(--nj-focus-ring);
+}
+.sales-footer-roundoff-box.is-invalid {
+  border-color: var(--nj-color-error-text);
+}
+.sales-footer-roundoff-box.is-disabled {
+  background: var(--nj-color-fill);
+  cursor: not-allowed;
+}
+.sales-footer-roundoff-box input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--nj-color-text);
+  font-size: var(--nj-font-size-body);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  outline: none;
+}
+.sales-footer-roundoff-box input:disabled {
+  color: var(--nj-color-text-muted);
+  cursor: not-allowed;
 }
 
 /* 销货单联单预览扩充样式（复用 SlipPrint.css 纸张壳子） */
