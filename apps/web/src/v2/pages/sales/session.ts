@@ -1,0 +1,1799 @@
+import type {
+  CurrentFormLineContext,
+  CurrentFormProduct,
+  CurrentFormSku,
+  CurrentSalesReferenceItem,
+} from '../../../../../../packages/application/src/current-form-ports.ts';
+import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
+import {
+  parseNativeSalesSaveProposal,
+  type NativeSalesSaveProposal,
+} from '../../../../../../packages/application/src/native-sales-preparation.ts';
+import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
+import { discountUnitPrice } from '../../../../../../packages/domain/src/sales-money.ts';
+import { businessDate, entityId, minorAmount, quantity } from '../../../../../../packages/domain/src/values.ts';
+import { DocumentScanController } from '../../../components/document-scan-controller.ts';
+import { currentBusinessDate } from '../../../current-form/business-date.ts';
+import { defaultDocumentFit } from '../../../current-form/document-fit-default.ts';
+import { createSalesExistingPreparationHttpClient } from '../../../current-form/existing-document-preparation.ts';
+import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
+import { salesBusinessMode, salesBusinessType, type SalesBusinessMode } from '../../../current-form/sales-business-mode.ts';
+import { mixedSalesDiscountNotice } from '../../../current-form/sales-proposal.ts';
+import { BoundedReadPool, readCompleteSkuPages } from '../../../loading/bounded-read-pool.ts';
+import { LatestQuery } from '../../../loading/latest-query.ts';
+import type { ReadScope } from '../../../loading/read-scope.ts';
+import { createSalesCommandHttpClient } from '../../../sales/commands/http-client.ts';
+import { SalesEditorSession } from '../../../sales/commands/editor-session.ts';
+import { salesInputMoney } from '../../../sales/commands/form-model.ts';
+import type { SalesDetailDto, SalesLineDto, SalesListQuery } from '../../../sales/contracts.ts';
+import { createSalesFilterReferenceHttpReader, createSalesHttpReader } from '../../../sales/http-reader.ts';
+import { createStaffSettingsHttpReader } from '../../../staff-settings/http-client.ts';
+import { HttpQueryError } from '../../../transport/http-query.ts';
+import {
+  createOrdinaryListReader,
+  type NormalSalesPage,
+  type NormalSalesRow,
+  type OrdinarySalesPage,
+} from '../../../app/runtime/documents/normal-list-reader.ts';
+import type { V2Session } from '../../app/runtime.ts';
+import {
+  computeSalesMatrixMoney,
+  defaultDealPriceForProduct,
+  formatMinorToYuan,
+  formatTenthsToDisplay,
+  isExplicitZeroSettlementRow,
+  isNonRetailCustomer,
+  normalizeSalesQtyInput,
+  parseDiscountTenths,
+  parseYuanToMinor,
+  productReferencePrice,
+  resolveSalesRowPriceDisplay,
+  salesMatrixMergeKey,
+  salesPricingSignature,
+  type SalesSettlementInputLike,
+} from './sales-v2-core.ts';
+
+export type { NormalSalesRow };
+
+export interface V2SalesStaffOption {
+  readonly id: string;
+  readonly name: string;
+  readonly hallId: string | null;
+  readonly hallName: string | null;
+  readonly role: string | null;
+}
+
+export interface SalesMatrixSpec {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface SalesMatrixDraftRow {
+  readonly id: string;
+  readonly product: CurrentFormProduct;
+  readonly phase: 'loading' | 'ready' | 'error';
+  readonly skus: readonly CurrentFormSku[];
+  readonly color: SalesMatrixSpec | null;
+  readonly fit: SalesMatrixSpec | null;
+  readonly direction: 'POS' | 'NEG';
+  readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null;
+  readonly dealPrice: string;
+  readonly discount: string;
+  readonly isGift: boolean | null;
+  readonly zeroConfirmed: boolean | null;
+  readonly sizeQuantities: Readonly<Record<string, string>>;
+  readonly sourceLineBySize: Readonly<Record<string, SalesLineDto>>;
+}
+
+export interface SalesMatrixDraft {
+  readonly businessType: 'SALE' | 'RETURN';
+  readonly businessDate: string;
+  readonly note: string;
+  readonly orderDiscount: string;
+  readonly hall: CurrentSalesReferenceItem | null;
+  readonly customer: CurrentSalesReferenceItem | null;
+  readonly salesperson: CurrentSalesReferenceItem | null;
+  readonly warehouse: CurrentSalesReferenceItem | null;
+  readonly rows: readonly SalesMatrixDraftRow[];
+  readonly settlements: readonly SalesSettlementInputLike[];
+  readonly isCutoffHistory: boolean;
+  readonly settlementFactsMissing: boolean;
+  readonly historicalSaleOrigin?: { readonly kind: 'SIGNED_SALE'; readonly originalOrderDiscount: string };
+}
+
+export interface SalesMatrixSnapshot {
+  readonly draft: SalesMatrixDraft;
+  readonly dirty: boolean;
+  readonly disposed: boolean;
+  readonly seeded: boolean;
+  readonly customerRefreshing: boolean;
+  readonly errors: readonly string[];
+  readonly notice: string | null;
+}
+
+export interface SalesRowSpecReplaceResult {
+  readonly status: 'updated' | 'needs-merge' | 'noop' | 'blocked';
+  readonly targetRowId?: string;
+  readonly nextColor?: SalesMatrixSpec;
+  readonly nextFit?: SalesMatrixSpec;
+  readonly movingQuantity?: string;
+  readonly message?: string;
+}
+
+function emptyDraft(): SalesMatrixDraft {
+  return {
+    businessType: 'SALE',
+    businessDate: currentBusinessDate(),
+    note: '',
+    orderDiscount: '0.00',
+    hall: null,
+    customer: null,
+    salesperson: null,
+    warehouse: null,
+    rows: [],
+    settlements: [],
+    isCutoffHistory: false,
+    settlementFactsMissing: false,
+  };
+}
+
+function defaultColorAndFit(skus: readonly CurrentFormSku[]): {
+  readonly color: SalesMatrixSpec | null;
+  readonly fit: SalesMatrixSpec | null;
+} {
+  const colorMap = new Map<string, string>();
+  for (const sku of skus) {
+    if (!colorMap.has(sku.colorId)) colorMap.set(sku.colorId, sku.colorName);
+  }
+  const color = colorMap.size === 1
+    ? { id: [...colorMap.keys()][0]!, name: [...colorMap.values()][0]! }
+    : null;
+  const fitSource = color ? skus.filter(s => s.colorId === color.id) : skus;
+  const fitChoice = defaultDocumentFit(fitSource.length ? fitSource : skus);
+  return {
+    color,
+    fit: fitChoice ? { id: fitChoice.id, name: fitChoice.name } : null,
+  };
+}
+
+function sumRowAbsQuantity(row: SalesMatrixDraftRow): bigint {
+  let sum = 0n;
+  for (const raw of Object.values(row.sizeQuantities)) {
+    const s = raw.trim();
+    if (/^-?[1-9]\d{0,18}$/.test(s)) {
+      const q = BigInt(s);
+      sum += q < 0n ? -q : q;
+    }
+  }
+  return sum;
+}
+
+export class V2SalesMatrixSession {
+  readonly #skuPool = new BoundedReadPool();
+  readonly #scope: ReadScope;
+  readonly #reader: ReturnType<typeof createCurrentFormHttpReader>;
+  readonly #onAccessFailure: ((error: HttpQueryError) => void) | undefined;
+  readonly #listeners = new Set<() => void>();
+  readonly #touchedDefaults = new Set<'hall' | 'customer' | 'warehouse' | 'settlement'>();
+  readonly #manualSettlementKeys = new Set<string>();
+  readonly #savedSettlementKeys = new Set<string>();
+  readonly #loadingScanners = new Set<DocumentScanController>();
+  #salespersonDefaultClosed = false;
+  #defaultAutoSettlementKey: string | null = null;
+  #savedWarehouse: { readonly hallId: string; readonly warehouseId: string } | null = null;
+  #lastCustomerTier: string | null = null;
+  #customerRefreshSeq = 0;
+  #revision = 0;
+  #nextRow = 0;
+  #nextSettlement = 0;
+  #state: SalesMatrixSnapshot;
+
+  constructor(
+    scope: ReadScope,
+    reader: ReturnType<typeof createCurrentFormHttpReader>,
+    onAccessFailure?: (error: HttpQueryError) => void,
+  ) {
+    this.#scope = scope;
+    this.#reader = reader;
+    this.#onAccessFailure = onAccessFailure;
+    this.#state = {
+      draft: emptyDraft(),
+      dirty: false,
+      disposed: false,
+      seeded: false,
+      customerRefreshing: false,
+      errors: [],
+      notice: null,
+    };
+    scope.signal.addEventListener('abort', this.dispose, { once: true });
+    if (!scope.active) this.dispose();
+  }
+
+  readonly getSnapshot = (): SalesMatrixSnapshot => this.#state;
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => { this.#listeners.delete(listener); };
+  };
+
+  get canScan(): boolean {
+    return !this.#state.disposed && typeof this.#reader.readBarcode === 'function';
+  }
+
+  get hasActiveScan(): boolean {
+    return this.#loadingScanners.size > 0;
+  }
+
+  matchesIdentity(scope: ReadScope): boolean {
+    const owner = this.#scope.identity;
+    const target = scope.identity;
+    return !this.#state.disposed
+      && this.#scope.active
+      && scope.active
+      && owner.accountId === target.accountId
+      && owner.sessionRevision === target.sessionRevision
+      && owner.permissionRevision === target.permissionRevision;
+  }
+
+  #isOperationalSalesperson(): boolean {
+    const id = this.#scope.identity;
+    return id.role !== undefined && effectiveOperationalRole({ role: id.role, roles: id.roles }) === 'SALESPERSON';
+  }
+
+  #catalogueContext(): CurrentFormLineContext {
+    const hall = this.#state.draft.hall;
+    return hall ? { kind: 'SALES', hallId: entityId('hall', hall.id) } : { kind: 'SALES_DRAFT' };
+  }
+
+  #publish(patch: Partial<SalesMatrixSnapshot>): void {
+    this.#state = { ...this.#state, ...patch };
+    for (const listener of [...this.#listeners]) {
+      try { listener(); } catch { /* continue */ }
+    }
+  }
+
+  #syncAutoSettlements(draft: SalesMatrixDraft): SalesMatrixDraft {
+    if (draft.settlements.length === 0) return draft;
+    if (
+      isNonRetailCustomer(draft.customer)
+      || (draft.customer === null && this.#lastCustomerTier !== null && this.#lastCustomerTier !== 'retail_price')
+    ) {
+      return draft;
+    }
+    const autoRows = draft.settlements.filter(row => !this.#manualSettlementKeys.has(row.key));
+    if (autoRows.length !== 1) return draft;
+    const autoRow = autoRows[0]!;
+    const money = computeSalesMatrixMoney({
+      businessType: draft.businessType,
+      orderDiscount: draft.orderDiscount,
+      rows: draft.rows.map(r => ({ ...r, key: r.id })),
+      settlements: draft.settlements,
+      settlementFactsMissing: draft.settlementFactsMissing,
+      preservesHistoricalSale: Boolean(draft.historicalSaleOrigin),
+    });
+    if (!money) return draft;
+    let otherSettled = 0n;
+    for (const row of draft.settlements) {
+      if (row.key === autoRow.key) continue;
+      if (isExplicitZeroSettlementRow(row)) continue;
+      const amt = parseYuanToMinor(row.amount);
+      if (amt === null) return draft;
+      otherSettled += (row.direction === 'RECEIVE' ? 1n : -1n) * amt;
+    }
+    const remaining = money.netDueMinor - otherSettled;
+    if (remaining === 0n && autoRow.amount === '') return draft;
+    if (draft.settlements.length > 1) {
+      const expectedDirection: 'RECEIVE' | 'REFUND' = money.netDueMinor < 0n ? 'REFUND' : 'RECEIVE';
+      if (autoRow.direction !== expectedDirection) return draft;
+      if ((remaining < 0n && expectedDirection === 'RECEIVE') || (remaining > 0n && expectedDirection === 'REFUND')) return draft;
+    }
+    const direction: 'RECEIVE' | 'REFUND' = draft.settlements.length > 1
+      ? autoRow.direction
+      : (remaining < 0n ? 'REFUND' : 'RECEIVE');
+    const nextAmount = formatMinorToYuan(remaining < 0n ? -remaining : remaining);
+    if (autoRow.direction === direction && autoRow.amount === nextAmount) return draft;
+    return {
+      ...draft,
+      settlements: draft.settlements.map(row => (row.key === autoRow.key ? { ...row, direction, amount: nextAmount } : row)),
+    };
+  }
+
+  #edit(draft: SalesMatrixDraft, notice: string | null = null): boolean {
+    if (this.#state.disposed) return false;
+    this.#revision++;
+    const synced = this.#syncAutoSettlements(draft);
+    this.#publish({ draft: synced, dirty: true, errors: [], notice });
+    return true;
+  }
+
+  readSizeGroups(params: { search: string; page: number; pageSize: 20 | 50 | 100 }, signal: AbortSignal) {
+    return this.#reader.readSizeGroups(params, signal);
+  }
+
+  async readProductSkusComplete(productId: string, sizeGroupId: string, signal: AbortSignal): Promise<readonly CurrentFormSku[]> {
+    const context = this.#catalogueContext();
+    const res = await readCompleteSkuPages(
+      this.#skuPool,
+      signal,
+      (page, opSignal) => this.#reader.readProductSkus({ context, productId: entityId('product', productId), page, pageSize: 20 }, opSignal),
+      1,
+      productId,
+      sizeGroupId,
+    );
+    return res.items;
+  }
+
+  applyDefaultSalesperson(candidate: CurrentSalesReferenceItem, trustedStaffId: string, expectedDraft: SalesMatrixDraft): boolean {
+    if (this.#state.disposed || !this.#scope.active || this.#state.seeded || this.#salespersonDefaultClosed
+      || this.#state.draft !== expectedDraft || this.#state.draft.salesperson !== null) {
+      return false;
+    }
+    if (candidate.id !== trustedStaffId) return false;
+    this.#salespersonDefaultClosed = true;
+    this.#publish({ draft: { ...this.#state.draft, salesperson: structuredClone(candidate) }, errors: [], notice: null });
+    return true;
+  }
+
+  applyDefaultReference(kind: 'hall' | 'customer' | 'warehouse', candidate: CurrentSalesReferenceItem, expectedDraft: SalesMatrixDraft): boolean {
+    if (this.#state.disposed || !this.#scope.active || this.#state.seeded
+      || this.#touchedDefaults.has(kind) || this.#state.draft !== expectedDraft || this.#state.draft[kind] !== null) {
+      return false;
+    }
+    if (kind === 'customer') {
+      if (this.#state.draft.rows.length > 0 && isNonRetailCustomer(candidate)) return false;
+      this.#lastCustomerTier = candidate.priceTier ?? 'retail_price';
+    }
+    this.#publish({ draft: { ...this.#state.draft, [kind]: structuredClone(candidate) }, errors: [], notice: null });
+    return true;
+  }
+
+  applyDefaultSettlement(method: CurrentSalesReferenceItem, account: CurrentSalesReferenceItem, expectedDraft: SalesMatrixDraft): boolean {
+    if (this.#state.disposed || !this.#scope.active || this.#state.seeded || this.#touchedDefaults.has('settlement')
+      || this.#state.draft !== expectedDraft || this.#state.draft.settlements.length > 0 || account.paymentMethodId !== method.id) {
+      return false;
+    }
+    const key = `local-settlement-${++this.#nextSettlement}`;
+    this.#defaultAutoSettlementKey = key;
+    const baseDraft: SalesMatrixDraft = {
+      ...this.#state.draft,
+      settlements: [{ key, method: structuredClone(method), account: structuredClone(account), direction: 'RECEIVE', amount: '0.00' }],
+    };
+    this.#publish({ draft: this.#syncAutoSettlements(baseDraft), errors: [], notice: null });
+    return true;
+  }
+
+  touchSalesperson(): void {
+    this.#salespersonDefaultClosed = true;
+  }
+
+  setHeader(patch: Partial<Pick<SalesMatrixDraft, 'businessDate' | 'note' | 'orderDiscount'>>): boolean {
+    if (this.#state.draft.historicalSaleOrigin && patch.orderDiscount !== undefined) {
+      const { orderDiscount: _ignored, ...rest } = patch;
+      if (Object.keys(rest).length === 0) return false;
+      return this.#edit({ ...this.#state.draft, ...rest });
+    }
+    return this.#edit({ ...this.#state.draft, ...patch });
+  }
+
+  setHall(hall: CurrentSalesReferenceItem | null): { readonly clearedWarehouse: boolean } {
+    this.#touchedDefaults.add('hall');
+    const draft = this.#state.draft;
+    if (!hall) {
+      this.#touchedDefaults.add('warehouse');
+      this.#savedWarehouse = null;
+      this.#edit({ ...draft, hall: null, warehouse: null });
+      return { clearedWarehouse: Boolean(draft.warehouse) };
+    }
+    const keepWarehouse = Boolean(
+      draft.warehouse
+      && (draft.warehouse.hallId === hall.id
+        || (this.#savedWarehouse?.hallId === hall.id && this.#savedWarehouse.warehouseId === draft.warehouse.id)),
+    );
+    if (!keepWarehouse) {
+      this.#touchedDefaults.add('warehouse');
+      this.#savedWarehouse = null;
+    }
+    this.#edit({ ...draft, hall: structuredClone(hall), warehouse: keepWarehouse ? draft.warehouse : null });
+    return { clearedWarehouse: Boolean(draft.warehouse && !keepWarehouse) };
+  }
+
+  setWarehouse(warehouse: CurrentSalesReferenceItem | null): boolean {
+    this.#touchedDefaults.add('warehouse');
+    const draft = this.#state.draft;
+    if (!warehouse) return this.#edit({ ...draft, warehouse: null });
+    const autoHall: CurrentSalesReferenceItem | null = !draft.hall && warehouse.hallId && warehouse.hallName
+      ? { id: warehouse.hallId, name: warehouse.hallName, code: null, hallId: warehouse.hallId, hallName: warehouse.hallName, paymentMethodId: null, paymentMethodName: null }
+      : null;
+    if (autoHall) this.#touchedDefaults.add('hall');
+    return this.#edit({ ...draft, ...(autoHall ? { hall: autoHall } : {}), warehouse: structuredClone(warehouse) });
+  }
+
+  setSalesperson(salesperson: CurrentSalesReferenceItem | null): boolean {
+    this.#salespersonDefaultClosed = true;
+    return this.#edit({ ...this.#state.draft, salesperson: salesperson ? structuredClone(salesperson) : null });
+  }
+
+  clearCustomer(): boolean {
+    this.#customerRefreshSeq++;
+    this.#touchedDefaults.add('customer');
+    this.#lastCustomerTier = this.#state.draft.customer?.priceTier ?? this.#lastCustomerTier;
+    this.#publish({ customerRefreshing: false });
+    return this.#edit({ ...this.#state.draft, customer: null });
+  }
+
+  customerTierChangeRequiresPrompt(nextCustomer: CurrentSalesReferenceItem): boolean {
+    const draft = this.#state.draft;
+    if (draft.customer && nextCustomer.id === draft.customer.id) return false;
+    const oldTier = draft.customer?.priceTier ?? this.#lastCustomerTier ?? 'retail_price';
+    const nextTier = nextCustomer.priceTier ?? 'retail_price';
+    if (oldTier === nextTier && !(draft.customer === null && nextTier !== 'retail_price')) return false;
+    return draft.rows.length > 0;
+  }
+
+  async applyCustomer(nextCustomer: CurrentSalesReferenceItem, recalculatePrices: boolean): Promise<boolean> {
+    if (this.#state.disposed || !this.#scope.active) return false;
+    const refreshSeq = ++this.#customerRefreshSeq;
+    this.#touchedDefaults.add('customer');
+    const draft = this.#state.draft;
+    const expectedHallId = draft.hall?.id ?? null;
+    const oldTier = draft.customer?.priceTier ?? this.#lastCustomerTier ?? 'retail_price';
+    const nextTier = nextCustomer.priceTier ?? 'retail_price';
+    const customerChanged = (draft.customer?.id ?? null) !== nextCustomer.id;
+    const tierChanged = oldTier !== nextTier || (draft.customer === null && nextTier !== 'retail_price');
+
+    const pruneUntouchedAutoForNonRetail = (rows: readonly SalesSettlementInputLike[]): readonly SalesSettlementInputLike[] => {
+      if (!isNonRetailCustomer(nextCustomer)) return rows;
+      const onlyUntouchedAuto = rows.length === 1
+        && rows[0]!.key === this.#defaultAutoSettlementKey
+        && !this.#manualSettlementKeys.has(rows[0]!.key)
+        && !this.#savedSettlementKeys.has(rows[0]!.key);
+      if (onlyUntouchedAuto) {
+        this.#defaultAutoSettlementKey = null;
+        return [];
+      }
+      return rows;
+    };
+
+    const autoHall: CurrentSalesReferenceItem | null = !draft.hall && nextCustomer.hallId && nextCustomer.hallName
+      ? { id: nextCustomer.hallId, name: nextCustomer.hallName, code: null, hallId: nextCustomer.hallId, hallName: nextCustomer.hallName, paymentMethodId: null, paymentMethodName: null }
+      : null;
+    if (autoHall) this.#touchedDefaults.add('hall');
+
+    const hasRows = draft.rows.length > 0;
+    const hasStalePricing = customerChanged && hasRows && (
+      (isNonRetailCustomer(nextCustomer) && !this.#isOperationalSalesperson())
+      || draft.rows.some(r => r.product.lastDealPrice != null || (r.product.wholesalePrices?.length ?? 0) > 0)
+    );
+
+    if (!recalculatePrices && !tierChanged && !hasStalePricing) {
+      const nextRows = customerChanged
+        ? draft.rows.map(r => (r.product.lastDealPrice != null || r.product.lastDealDate != null
+          ? { ...r, product: { ...r.product, lastDealPrice: null, lastDealDate: null } }
+          : r))
+        : draft.rows;
+      this.#lastCustomerTier = nextTier;
+      this.#edit({
+        ...draft,
+        ...(autoHall ? { hall: autoHall } : {}),
+        customer: structuredClone(nextCustomer),
+        rows: nextRows,
+        settlements: pruneUntouchedAutoForNonRetail(draft.settlements),
+      });
+      return true;
+    }
+
+    const customerId = entityId('customer', nextCustomer.id);
+    const context = this.#catalogueContext();
+    const refreshed = new Map<string, CurrentFormProduct>();
+    this.#publish({ customerRefreshing: true });
+
+    try {
+      const targets = new Map<string, CurrentFormProduct>();
+      for (const row of this.#state.draft.rows) targets.set(row.product.id, row.product);
+      for (const [pid, prod] of targets.entries()) {
+        try {
+          for (let page = 1; page <= 20; page++) {
+            const res = await this.#reader.readProducts({ context, search: prod.code, page, pageSize: 20, customerId }, this.#scope.signal);
+            if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active || (this.#state.draft.hall?.id ?? null) !== expectedHallId) {
+              return false;
+            }
+            const found = res.items.find(item => item.id === pid);
+            if (found) { refreshed.set(pid, found); break; }
+            if (res.items.length < 20 || BigInt(page * 20) >= res.exactTotal) break;
+          }
+        } catch (err) {
+          if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
+            this.#scope.dispose();
+            this.#onAccessFailure?.(err);
+            return false;
+          }
+        }
+      }
+    } finally {
+      if (refreshSeq === this.#customerRefreshSeq && !this.#state.disposed) {
+        this.#publish({ customerRefreshing: false });
+      }
+    }
+
+    if (refreshSeq !== this.#customerRefreshSeq || this.#state.disposed || !this.#scope.active) return false;
+    const latestDraft = this.#state.draft;
+
+    if (recalculatePrices || tierChanged) {
+      for (const row of latestDraft.rows) {
+        if (!refreshed.has(row.product.id) && (recalculatePrices || Object.keys(row.sourceLineBySize).length === 0)) {
+          this.#publish({ notice: '部分商品的新客户价格读取失败，已取消客户切换，原价格已保留，请重试。' });
+          return false;
+        }
+      }
+    }
+
+    const isSp = this.#isOperationalSalesperson();
+    const freezeDiscountToUnitPrice = (row: SalesMatrixDraftRow): SalesMatrixDraftRow => {
+      if (row.isGift === true || row.pricingRule !== 'DISCOUNT') return row;
+      const { dealMinor } = resolveSalesRowPriceDisplay(row);
+      if (dealMinor === null) return row;
+      return { ...row, pricingRule: 'UNIT_PRICE', dealPrice: formatMinorToYuan(dealMinor), discount: '' };
+    };
+
+    const nextRows = latestDraft.rows.map(row => {
+      const updated = refreshed.get(row.product.id);
+      if (!updated) {
+        return customerChanged && (row.product.lastDealPrice != null || row.product.lastDealDate != null)
+          ? { ...row, product: { ...row.product, lastDealPrice: null, lastDealDate: null } }
+          : row;
+      }
+      if (!recalculatePrices) {
+        const hasSource = Object.keys(row.sourceLineBySize).length > 0;
+        if (hasSource || !tierChanged) {
+          return {
+            ...row,
+            product: {
+              ...row.product,
+              ...(updated.minimumPrice !== undefined ? { minimumPrice: updated.minimumPrice } : {}),
+              ...(updated.wholesalePrices !== undefined ? { wholesalePrices: updated.wholesalePrices } : {}),
+              lastDealPrice: updated.lastDealPrice ?? null,
+              lastDealDate: updated.lastDealDate ?? null,
+            },
+          };
+        }
+        return { ...freezeDiscountToUnitPrice(row), product: updated };
+      }
+      if (row.isGift === true) return { ...row, product: updated };
+      const autoDeal = defaultDealPriceForProduct(updated, nextCustomer, isSp)
+        || (!isNonRetailCustomer(nextCustomer) ? (updated.retailPrice ?? '') : '');
+      return {
+        ...row,
+        product: updated,
+        dealPrice: autoDeal,
+        pricingRule: 'UNIT_PRICE' as const,
+        discount: '',
+        zeroConfirmed: false,
+        sourceLineBySize: {},
+      };
+    });
+
+    this.#lastCustomerTier = nextTier;
+    this.#edit({
+      ...latestDraft,
+      ...(autoHall && !latestDraft.hall ? { hall: autoHall } : {}),
+      customer: structuredClone(nextCustomer),
+      rows: nextRows,
+      settlements: pruneUntouchedAutoForNonRetail(latestDraft.settlements),
+    });
+    return true;
+  }
+
+  setBusinessMode(mode: SalesBusinessMode): boolean {
+    if (this.#state.disposed) return false;
+    if (this.#state.draft.historicalSaleOrigin) return false;
+    const nextType = salesBusinessType(mode);
+    if (nextType === this.#state.draft.businessType) return true;
+    const nextDir: 'POS' | 'NEG' = mode === 'RETURN_EXCHANGE' ? 'NEG' : 'POS';
+    const flipQty = (raw: string): string => {
+      const s = raw.trim();
+      if (!/^-?[1-9]\d{0,18}$/.test(s)) return raw;
+      const abs = s.startsWith('-') ? s.slice(1) : s;
+      return nextDir === 'NEG' ? `-${abs}` : abs;
+    };
+    const rows = this.#state.draft.rows.map(row => {
+      const nextQtys: Record<string, string> = {};
+      for (const [sid, val] of Object.entries(row.sizeQuantities)) {
+        nextQtys[sid] = flipQty(val);
+      }
+      return { ...row, direction: nextDir, sizeQuantities: nextQtys };
+    });
+    this.#manualSettlementKeys.clear();
+    this.#savedSettlementKeys.clear();
+    this.#defaultAutoSettlementKey = null;
+    this.#edit({
+      ...this.#state.draft,
+      businessType: nextType,
+      orderDiscount: '0.00',
+      rows,
+      settlements: [],
+    });
+    return true;
+  }
+
+  async addProductRow(product: CurrentFormProduct): Promise<{ readonly ok: boolean; readonly rowId?: string }> {
+    if (this.#state.disposed || !this.#scope.active) return { ok: false };
+    const totalSkuLines = this.#state.draft.rows.reduce(
+      (sum, r) => sum + Math.max(1, Object.values(r.sizeQuantities).filter(v => v.trim() !== '').length),
+      0,
+    );
+    if (totalSkuLines >= 200) {
+      this.#publish({ notice: '本单明细已达 200 行上限，请修改现有行。' });
+      return { ok: false };
+    }
+    const rowId = `sales-row-${++this.#nextRow}`;
+    const direction: 'POS' | 'NEG' = this.#state.draft.businessType === 'RETURN' ? 'NEG' : 'POS';
+    const autoDeal = defaultDealPriceForProduct(product, this.#state.draft.customer, this.#isOperationalSalesperson());
+    const initialRow: SalesMatrixDraftRow = {
+      id: rowId,
+      product: structuredClone(product),
+      phase: product.sizeGroupId ? 'loading' : 'error',
+      skus: [],
+      color: null,
+      fit: null,
+      direction,
+      pricingRule: 'UNIT_PRICE',
+      dealPrice: autoDeal,
+      discount: '',
+      isGift: false,
+      zeroConfirmed: false,
+      sizeQuantities: {},
+      sourceLineBySize: {},
+    };
+    this.#edit({ ...this.#state.draft, rows: [...this.#state.draft.rows, initialRow] });
+    if (!product.sizeGroupId) return { ok: true, rowId };
+
+    try {
+      const skus = await this.readProductSkusComplete(product.id, product.sizeGroupId, this.#scope.signal);
+      if (this.#state.disposed || !this.#scope.active) return { ok: false };
+      const { color, fit } = defaultColorAndFit(skus);
+      const current = this.#state.draft.rows.find(r => r.id === rowId);
+      if (!current) return { ok: false };
+      this.#publish({
+        draft: {
+          ...this.#state.draft,
+          rows: this.#state.draft.rows.map(r => (r.id === rowId ? { ...r, phase: 'ready', skus, color: r.color ?? color, fit: r.fit ?? fit } : r)),
+        },
+      });
+      return { ok: true, rowId };
+    } catch (err) {
+      if (this.#state.disposed) return { ok: false };
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
+        this.#scope.dispose();
+        this.#onAccessFailure?.(err);
+        return { ok: false };
+      }
+      this.#publish({
+        draft: {
+          ...this.#state.draft,
+          rows: this.#state.draft.rows.map(r => (r.id === rowId ? { ...r, phase: 'error' } : r)),
+        },
+      });
+      return { ok: false };
+    }
+  }
+
+  async retryRowSkus(rowId: string): Promise<boolean> {
+    const target = this.#state.draft.rows.find(r => r.id === rowId);
+    if (!target || !target.product.sizeGroupId || this.#state.disposed || !this.#scope.active) return false;
+    this.#publish({
+      draft: {
+        ...this.#state.draft,
+        rows: this.#state.draft.rows.map(r => (r.id === rowId ? { ...r, phase: 'loading' } : r)),
+      },
+    });
+    try {
+      const skus = await this.readProductSkusComplete(target.product.id, target.product.sizeGroupId, this.#scope.signal);
+      if (this.#state.disposed || !this.#scope.active) return false;
+      const { color, fit } = defaultColorAndFit(skus);
+      this.#publish({
+        draft: {
+          ...this.#state.draft,
+          rows: this.#state.draft.rows.map(r => (r.id === rowId ? { ...r, phase: 'ready', skus, color: r.color ?? color, fit: r.fit ?? fit } : r)),
+        },
+      });
+      return true;
+    } catch (err) {
+      if (this.#state.disposed) return false;
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
+        this.#scope.dispose();
+        this.#onAccessFailure?.(err);
+        return false;
+      }
+      this.#publish({
+        draft: {
+          ...this.#state.draft,
+          rows: this.#state.draft.rows.map(r => (r.id === rowId ? { ...r, phase: 'error' } : r)),
+        },
+      });
+      return false;
+    }
+  }
+
+  async replaceRowProduct(rowId: string, nextProduct: CurrentFormProduct): Promise<{ readonly ok: boolean; readonly rowId?: string; readonly message?: string }> {
+    const current = this.#state.draft.rows.find(r => r.id === rowId);
+    if (!current || this.#state.disposed || !this.#scope.active) return { ok: false };
+    if (current.product.id === nextProduct.id) return { ok: true, rowId };
+    if (!nextProduct.sizeGroupId) {
+      this.#publish({ notice: `商品「${nextProduct.code} ${nextProduct.name}」未配置尺码组，无法替换。` });
+      return { ok: false, message: '未配置尺码组' };
+    }
+    const hasAnyQty = Object.values(current.sizeQuantities).some(v => v.trim() !== '');
+    if (hasAnyQty && current.product.sizeGroupId && current.product.sizeGroupId !== nextProduct.sizeGroupId) {
+      const msg = `「${nextProduct.code}」与原款「${current.product.code}」尺码组不同，无法直接跨尺码组改款，请删除原行后重新添加。`;
+      this.#publish({ notice: msg });
+      return { ok: false, message: msg };
+    }
+
+    try {
+      const skus = await this.readProductSkusComplete(nextProduct.id, nextProduct.sizeGroupId, this.#scope.signal);
+      if (this.#state.disposed || !this.#scope.active) return { ok: false };
+      const latest = this.#state.draft.rows.find(r => r.id === rowId);
+      if (!latest) return { ok: false };
+      const { color, fit } = defaultColorAndFit(skus);
+      const validSizeIds = new Set<string>(skus.map(s => s.sizeId));
+      const carriedQtys: Record<string, string> = {};
+      for (const [sid, val] of Object.entries(latest.sizeQuantities)) {
+        if (val.trim() !== '' && validSizeIds.has(sid)) carriedQtys[sid] = val;
+      }
+      const autoDeal = latest.isGift === true
+        ? '0.00'
+        : defaultDealPriceForProduct(nextProduct, this.#state.draft.customer, this.#isOperationalSalesperson());
+      this.#edit({
+        ...this.#state.draft,
+        rows: this.#state.draft.rows.map(r => (r.id === rowId
+          ? {
+              ...r,
+              product: structuredClone(nextProduct),
+              phase: 'ready',
+              skus,
+              color,
+              fit,
+              dealPrice: autoDeal,
+              pricingRule: 'UNIT_PRICE',
+              discount: '',
+              zeroConfirmed: false,
+              sizeQuantities: carriedQtys,
+              sourceLineBySize: {},
+            }
+          : r)),
+      });
+      return { ok: true, rowId };
+    } catch (err) {
+      if (this.#state.disposed) return { ok: false };
+      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
+        this.#scope.dispose();
+        this.#onAccessFailure?.(err);
+        return { ok: false };
+      }
+      this.#publish({ notice: '新商品规格读取失败，已保留原行，请重试。' });
+      return { ok: false };
+    }
+  }
+
+  replaceRowSpec(rowId: string, kind: 'color' | 'fit', nextId: string, forceMerge = false): SalesRowSpecReplaceResult {
+    const row = this.#state.draft.rows.find(r => r.id === rowId);
+    if (!row || row.phase !== 'ready' || !nextId) return { status: 'noop' };
+
+    const findLabel = (specKind: 'color' | 'fit', id: string): string | null => {
+      const hit = row.skus.find(s => (specKind === 'color' ? s.colorId === id : s.fitId === id));
+      return hit ? (specKind === 'color' ? hit.colorName : hit.fitName) : null;
+    };
+    const nextLabel = findLabel(kind, nextId);
+    if (!nextLabel) return { status: 'noop' };
+
+    const nextColor = kind === 'color' ? { id: nextId, name: nextLabel } : row.color;
+    let nextFit = kind === 'fit' ? { id: nextId, name: nextLabel } : row.fit;
+    // When color changes, ensure fit is still valid for the new color
+    if (kind === 'color' && nextColor) {
+      const fitsForColor = row.skus.filter(s => s.colorId === nextColor.id);
+      if (nextFit && !fitsForColor.some(s => s.fitId === nextFit!.id)) {
+        const autoFit = defaultDocumentFit(fitsForColor);
+        nextFit = autoFit ? { id: autoFit.id, name: autoFit.name } : null;
+      }
+    }
+
+    if (nextColor?.id === row.color?.id && nextFit?.id === row.fit?.id) return { status: 'noop' };
+
+    // Check if another row matches the exact same product + color + fit + pricing signature
+    if (nextColor && nextFit) {
+      const targetMergeKey = salesMatrixMergeKey({
+        productId: row.product.id,
+        colorId: nextColor.id,
+        fitId: nextFit.id,
+        direction: row.direction,
+        isGift: row.isGift,
+        pricingRule: row.pricingRule,
+        dealPrice: row.dealPrice,
+        discount: row.discount,
+        zeroConfirmed: row.zeroConfirmed,
+      });
+      const existingTarget = this.#state.draft.rows.find(other => other.id !== rowId
+        && other.color && other.fit
+        && salesMatrixMergeKey({
+          productId: other.product.id,
+          colorId: other.color.id,
+          fitId: other.fit.id,
+          direction: other.direction,
+          isGift: other.isGift,
+          pricingRule: other.pricingRule,
+          dealPrice: other.dealPrice,
+          discount: other.discount,
+          zeroConfirmed: other.zeroConfirmed,
+        }) === targetMergeKey);
+
+      if (existingTarget) {
+        const movingQty = sumRowAbsQuantity(row);
+        if (!forceMerge && movingQty > 0n) {
+          return {
+            status: 'needs-merge',
+            targetRowId: existingTarget.id,
+            nextColor,
+            nextFit,
+            movingQuantity: movingQty.toString(),
+          };
+        }
+        const mergedQtys: Record<string, string> = { ...existingTarget.sizeQuantities };
+        for (const [sid, raw] of Object.entries(row.sizeQuantities)) {
+          const s = raw.trim();
+          if (!/^-?[1-9]\d{0,18}$/.test(s)) continue;
+          const prevRaw = (mergedQtys[sid] ?? '').trim();
+          const prevQ = /^-?[1-9]\d{0,18}$/.test(prevRaw) ? BigInt(prevRaw) : 0n;
+          const sum = prevQ + BigInt(s);
+          mergedQtys[sid] = sum === 0n ? '' : sum.toString();
+        }
+        const nextRows = this.#state.draft.rows
+          .filter(r => r.id !== rowId)
+          .map(r => (r.id === existingTarget.id ? { ...r, sizeQuantities: mergedQtys } : r));
+        this.#edit({ ...this.#state.draft, rows: nextRows });
+        return { status: 'updated', targetRowId: existingTarget.id, nextColor, nextFit };
+      }
+    }
+
+    const nextRows = this.#state.draft.rows.map(r => {
+      if (r.id !== rowId) return r;
+      const hadSavedLines = Object.keys(r.sourceLineBySize).length > 0;
+      const freezeDiscount = hadSavedLines && r.pricingRule === 'DISCOUNT' && r.isGift !== true;
+      const resolved = freezeDiscount ? resolveSalesRowPriceDisplay(r) : null;
+      return {
+        ...r,
+        color: nextColor,
+        fit: nextFit,
+        sourceLineBySize: {},
+        ...(freezeDiscount
+          ? {
+              pricingRule: 'UNIT_PRICE' as const,
+              dealPrice: resolved?.dealPrice ?? r.dealPrice,
+              discount: '',
+            }
+          : {}),
+      };
+    });
+    this.#edit({ ...this.#state.draft, rows: nextRows });
+    return { status: 'updated', targetRowId: rowId, ...(nextColor ? { nextColor } : {}), ...(nextFit ? { nextFit } : {}) };
+  }
+
+  setRowSizeQuantity(rowId: string, sizeId: string, raw: string): boolean {
+    const row = this.#state.draft.rows.find(r => r.id === rowId);
+    if (!row) return false;
+    const normalized = normalizeSalesQtyInput(raw, this.#state.draft.businessType);
+    const nextQtys = { ...row.sizeQuantities, [sizeId]: normalized };
+    if (normalized === '') delete nextQtys[sizeId];
+    const hasNeg = Object.values(nextQtys).some(v => v.trim().startsWith('-'));
+    const hasPos = Object.values(nextQtys).some(v => /^[1-9]/.test(v.trim()));
+    const direction: 'POS' | 'NEG' = hasNeg && !hasPos ? 'NEG' : hasPos && !hasNeg ? 'POS' : row.direction;
+    const nextRows = this.#state.draft.rows.map(r => (r.id === rowId ? { ...r, direction, sizeQuantities: nextQtys } : r));
+
+    const anyNeg = nextRows.some(r => Object.values(r.sizeQuantities).some(v => v.trim().startsWith('-')));
+    const discountMinor = parseYuanToMinor(this.#state.draft.orderDiscount) ?? 0n;
+    const preserveHistorical = Boolean(this.#state.draft.historicalSaleOrigin);
+    const nextDiscount = !preserveHistorical && anyNeg && discountMinor !== 0n ? '0.00' : this.#state.draft.orderDiscount;
+    const notice = !preserveHistorical && anyNeg && discountMinor !== 0n ? mixedSalesDiscountNotice : null;
+
+    return this.#edit({ ...this.#state.draft, orderDiscount: nextDiscount, rows: nextRows }, notice);
+  }
+
+  updateRowPricing(
+    rowId: string,
+    patch: Partial<Pick<SalesMatrixDraftRow, 'dealPrice' | 'discount' | 'pricingRule' | 'isGift' | 'zeroConfirmed'>>,
+  ): boolean {
+    const row = this.#state.draft.rows.find(r => r.id === rowId);
+    if (!row) return false;
+    const nextRow: SalesMatrixDraftRow = {
+      ...row,
+      ...patch,
+      ...(patch.isGift === true ? { pricingRule: 'UNIT_PRICE', dealPrice: '0.00', discount: '', zeroConfirmed: false } : {}),
+      ...(patch.isGift === false && row.isGift === true
+        ? {
+            dealPrice: defaultDealPriceForProduct(row.product, this.#state.draft.customer, this.#isOperationalSalesperson()),
+            pricingRule: 'UNIT_PRICE',
+            discount: '',
+            zeroConfirmed: false,
+          }
+        : {}),
+    };
+    return this.#edit({
+      ...this.#state.draft,
+      rows: this.#state.draft.rows.map(r => (r.id === rowId ? nextRow : r)),
+    });
+  }
+
+  removeRow(rowId: string): { readonly row: SalesMatrixDraftRow; readonly index: number } | null {
+    const idx = this.#state.draft.rows.findIndex(r => r.id === rowId);
+    if (idx < 0) return null;
+    const removed = this.#state.draft.rows[idx]!;
+    this.#edit({
+      ...this.#state.draft,
+      rows: this.#state.draft.rows.filter(r => r.id !== rowId),
+    });
+    return { row: removed, index: idx };
+  }
+
+  restoreRow(row: SalesMatrixDraftRow, index: number): boolean {
+    if (this.#state.disposed || this.#state.draft.rows.some(r => r.id === row.id)) return false;
+    const at = Math.max(0, Math.min(index, this.#state.draft.rows.length));
+    const next = [...this.#state.draft.rows.slice(0, at), row, ...this.#state.draft.rows.slice(at)];
+    return this.#edit({ ...this.#state.draft, rows: next });
+  }
+
+  // --- Settlements (max 3 rows, exact parity with online sales-proposal.ts) ---
+
+  addSettlement(): boolean {
+    const draft = this.#state.draft;
+    if (this.#state.disposed) return false;
+    this.#touchedDefaults.add('settlement');
+    if (draft.settlements.length >= 3) {
+      this.#publish({ notice: '最多添加 3 笔收退款，原输入已保留。' });
+      return false;
+    }
+    let existingSettled = 0n;
+    for (const row of draft.settlements) {
+      if (isExplicitZeroSettlementRow(row)) continue;
+      const amt = parseYuanToMinor(row.amount);
+      if (amt === null) {
+        this.#publish({ notice: '请先为已有收退款行填写有效金额，再添加下一笔。' });
+        return false;
+      }
+      existingSettled += (row.direction === 'RECEIVE' ? 1n : -1n) * amt;
+    }
+    const money = computeSalesMatrixMoney({
+      businessType: draft.businessType,
+      orderDiscount: draft.orderDiscount,
+      rows: draft.rows.map(r => ({ ...r, key: r.id })),
+      settlements: draft.settlements,
+      settlementFactsMissing: draft.settlementFactsMissing,
+      preservesHistoricalSale: Boolean(draft.historicalSaleOrigin),
+    });
+    const remaining = money ? money.netDueMinor - existingSettled : null;
+    const expectedDirection: 'RECEIVE' | 'REFUND' = (money && money.netDueMinor < 0n) || draft.businessType === 'RETURN' ? 'REFUND' : 'RECEIVE';
+    const overshot = remaining !== null && ((remaining < 0n && expectedDirection === 'RECEIVE') || (remaining > 0n && expectedDirection === 'REFUND'));
+    const singleAutoBalanced = draft.settlements.length === 1 && !this.#manualSettlementKeys.has(draft.settlements[0]!.key) && remaining === 0n;
+    if (!singleAutoBalanced) {
+      for (const row of draft.settlements) this.#manualSettlementKeys.add(row.key);
+    }
+    const autoFill = remaining !== null && remaining !== 0n && !overshot;
+    const key = `local-settlement-${++this.#nextSettlement}`;
+    if (singleAutoBalanced || overshot) this.#manualSettlementKeys.add(key);
+    return this.#edit({
+      ...draft,
+      settlements: [
+        ...draft.settlements,
+        {
+          key,
+          method: null,
+          account: null,
+          direction: autoFill && remaining! < 0n ? 'REFUND' : expectedDirection,
+          amount: autoFill ? formatMinorToYuan(remaining! < 0n ? -remaining! : remaining!) : '',
+        },
+      ],
+    });
+  }
+
+  setSettlementMethod(key: string | null, method: CurrentSalesReferenceItem | null): boolean {
+    const draft = this.#state.draft;
+    this.#touchedDefaults.add('settlement');
+    if (key === null) {
+      if (!method || draft.settlements.length >= 3) return false;
+      const nextKey = `local-settlement-${++this.#nextSettlement}`;
+      return this.#edit({
+        ...draft,
+        settlements: [...draft.settlements, {
+          key: nextKey,
+          method: structuredClone(method),
+          account: null,
+          direction: draft.businessType === 'RETURN' ? 'REFUND' : 'RECEIVE',
+          amount: '',
+        }],
+      });
+    }
+    if (key === this.#defaultAutoSettlementKey) this.#defaultAutoSettlementKey = null;
+    return this.#edit({
+      ...draft,
+      settlements: draft.settlements.map(r => (r.key === key
+        ? { ...r, method: method ? structuredClone(method) : null, account: null }
+        : r)),
+    });
+  }
+
+  setSettlementAccount(key: string, account: CurrentSalesReferenceItem | null): boolean {
+    const draft = this.#state.draft;
+    this.#touchedDefaults.add('settlement');
+    if (key === this.#defaultAutoSettlementKey) this.#defaultAutoSettlementKey = null;
+    return this.#edit({
+      ...draft,
+      settlements: draft.settlements.map(r => (r.key === key
+        ? { ...r, account: account ? structuredClone(account) : null }
+        : r)),
+    });
+  }
+
+  updateSignedSettlement(key: string | null, raw: string): boolean {
+    if (this.#state.disposed) return false;
+    this.#touchedDefaults.add('settlement');
+    const neg = raw.startsWith('-');
+    const val = neg ? raw.slice(1) : raw;
+    const direction: 'RECEIVE' | 'REFUND' = neg ? 'REFUND' : 'RECEIVE';
+    const draft = this.#state.draft;
+    if (key === null) {
+      const nextKey = `local-settlement-${++this.#nextSettlement}`;
+      this.#manualSettlementKeys.add(nextKey);
+      return this.#edit({
+        ...draft,
+        settlements: [...draft.settlements, { key: nextKey, method: null, account: null, direction, amount: val }],
+      });
+    }
+    this.#manualSettlementKeys.add(key);
+    return this.#edit({
+      ...draft,
+      settlements: draft.settlements.map(r => (r.key === key ? { ...r, direction, amount: val } : r)),
+    });
+  }
+
+  removeSettlement(key: string): boolean {
+    this.#touchedDefaults.add('settlement');
+    this.#manualSettlementKeys.delete(key);
+    return this.#edit({
+      ...this.#state.draft,
+      settlements: this.#state.draft.settlements.filter(r => r.key !== key),
+    });
+  }
+
+  // --- Barcode scanner ---
+
+  createScanner(direction: 'IN' | 'OUT'): DocumentScanController {
+    const scannedProducts = new WeakMap<object, { readonly product: CurrentFormProduct; readonly customerId: string | null; readonly skus: readonly CurrentFormSku[] }>();
+    const controller = new DocumentScanController({
+      timeoutMs: 3_000,
+      scope: this.#scope,
+      ...(this.#onAccessFailure ? { onAccessFailure: this.#onAccessFailure } : {}),
+      target: () => {
+        const { hall, warehouse, businessType } = this.#state.draft;
+        if (!this.canScan) return null;
+        if (direction === 'IN' && businessType === 'SALE') return null;
+        if (direction === 'OUT' && businessType === 'RETURN') return null;
+        return {
+          key: `${this.#revision}:${direction}`,
+          context: hall && warehouse
+            ? { kind: 'SALES', hallId: entityId('hall', hall.id), warehouseId: entityId('warehouse', warehouse.id) }
+            : { kind: 'SALES_DRAFT' },
+        };
+      },
+      resolve: async (query, signal) => {
+        const startedAt = Date.now();
+        const result = await this.#reader.readBarcode!(query, signal);
+        if (result.state !== 'FOUND' || signal.aborted) return result;
+        const remainingMs = 2_500 - (Date.now() - startedAt);
+        if (remainingMs <= 150) return result;
+        const lookupBudgetMs = Math.min(1_200, remainingMs);
+        const expectedCustomerId = this.#state.draft.customer?.id ?? null;
+        const customerId = expectedCustomerId ? entityId('customer', expectedCustomerId) : undefined;
+        const local = new AbortController();
+        const onOuterAbort = () => local.abort();
+        signal.addEventListener('abort', onOuterAbort, { once: true });
+        const timer = setTimeout(() => local.abort(), lookupBudgetMs);
+        try {
+          const res = await this.#reader.readProducts({
+            context: this.#catalogueContext(),
+            search: result.sku.productCode,
+            page: 1,
+            pageSize: 20,
+            ...(customerId ? { customerId } : {}),
+          }, local.signal);
+          const found = res.items.find(item => item.id === result.sku.productId);
+          if (found) {
+            let skus: readonly CurrentFormSku[] = [result.sku];
+            if (found.sizeGroupId) {
+              try {
+                skus = await this.readProductSkusComplete(found.id, found.sizeGroupId, local.signal);
+              } catch { /* fallback to single scanned SKU */ }
+            }
+            scannedProducts.set(result, { product: found, customerId: expectedCustomerId, skus });
+          }
+        } catch {
+          // Non-fatal: barcode still inserts
+        } finally {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', onOuterAbort);
+        }
+        return result;
+      },
+      apply: result => {
+        const draft = this.#state.draft;
+        const rowDir: 'POS' | 'NEG' = direction === 'IN' ? 'NEG' : 'POS';
+        const delta = direction === 'IN' ? -1n : 1n;
+        const matches = draft.rows.filter(r =>
+          r.product.id === result.sku.productId
+          && r.color?.id === result.sku.colorId
+          && r.fit?.id === result.sku.fitId
+          && r.direction === rowDir,
+        );
+        if (matches.length > 1) {
+          return { ok: false, message: '同款同色同版型存在多条不同价格明细，请在原行明确修改数量。' };
+        }
+        const existing = matches[0];
+        if (existing) {
+          const prevRaw = (existing.sizeQuantities[result.sku.sizeId] ?? '').trim();
+          if (prevRaw && !/^-?[1-9]\d{0,18}$/.test(prevRaw)) {
+            return { ok: false, message: '原行数量格式无效，请先修正原行。' };
+          }
+          const prevQ = prevRaw ? BigInt(prevRaw) : 0n;
+          const nextQ = prevQ + delta;
+          if (nextQ === 0n) {
+            return { ok: false, message: '累加后数量为 0，请直接在明细行调整。' };
+          }
+          const nextSkus = existing.skus.some(s => s.id === result.sku.id) ? existing.skus : [...existing.skus, result.sku];
+          const ok = this.#edit({
+            ...draft,
+            rows: draft.rows.map(r => (r.id === existing.id
+              ? { ...r, skus: nextSkus, phase: 'ready', sizeQuantities: { ...r.sizeQuantities, [result.sku.sizeId]: nextQ.toString() } }
+              : r)),
+          });
+          return { ok, message: ok ? `已录入 ${result.sku.skuCode}，数量 ${nextQ.toString()}。` : '当前草稿已关闭，未录入。' };
+        }
+
+        const totalLines = draft.rows.reduce((s, r) => s + Math.max(1, Object.values(r.sizeQuantities).filter(v => v.trim() !== '').length), 0);
+        if (totalLines >= 200) {
+          return { ok: false, message: '本单明细已达 200 行上限，未新增明细。' };
+        }
+        const hydrated = scannedProducts.get(result);
+        const sameCustomerHydrated = hydrated && hydrated.customerId === (draft.customer?.id ?? null) ? hydrated : null;
+        const product: CurrentFormProduct = {
+          id: result.sku.productId,
+          code: result.sku.productCode,
+          name: result.sku.productName,
+          sizeGroupId: hydrated?.product.sizeGroupId ?? result.sku.sizeGroupId,
+          retailPrice: hydrated?.product.retailPrice ?? null,
+          minimumPriceAvailability: 'UNAVAILABLE',
+          ...(hydrated?.product.minimumPrice !== undefined ? { minimumPrice: hydrated.product.minimumPrice } : {}),
+          ...(sameCustomerHydrated?.product.customerPrice !== undefined ? { customerPrice: sameCustomerHydrated.product.customerPrice } : {}),
+          ...(sameCustomerHydrated?.product.priceFallbackToRetail !== undefined ? { priceFallbackToRetail: sameCustomerHydrated.product.priceFallbackToRetail } : {}),
+          ...(sameCustomerHydrated?.product.wholesalePrices !== undefined ? { wholesalePrices: sameCustomerHydrated.product.wholesalePrices } : {}),
+          ...(sameCustomerHydrated?.product.lastDealPrice !== undefined ? { lastDealPrice: sameCustomerHydrated.product.lastDealPrice } : {}),
+          ...(sameCustomerHydrated?.product.lastDealDate !== undefined ? { lastDealDate: sameCustomerHydrated.product.lastDealDate } : {}),
+        };
+        const autoDeal = defaultDealPriceForProduct(product, draft.customer, this.#isOperationalSalesperson());
+        const newRow: SalesMatrixDraftRow = {
+          id: `sales-row-${++this.#nextRow}`,
+          product,
+          phase: 'ready',
+          skus: hydrated?.skus?.length ? hydrated.skus : [result.sku],
+          color: { id: result.sku.colorId, name: result.sku.colorName },
+          fit: { id: result.sku.fitId, name: result.sku.fitName },
+          direction: rowDir,
+          pricingRule: 'UNIT_PRICE',
+          dealPrice: autoDeal,
+          discount: '',
+          isGift: false,
+          zeroConfirmed: false,
+          sizeQuantities: { [result.sku.sizeId]: delta.toString() },
+          sourceLineBySize: {},
+        };
+        const ok = this.#edit({ ...draft, rows: [...draft.rows, newRow] });
+        return {
+          ok,
+          message: ok
+            ? `已录入 ${result.sku.skuCode}，数量 ${delta.toString()}。${autoDeal ? `已自动带入单价 ¥${autoDeal}。` : '请补充成交单价。'}`
+            : '当前草稿已关闭，未录入。',
+        };
+      },
+    });
+    controller.subscribe(() => {
+      if (controller.getSnapshot().phase === 'loading') this.#loadingScanners.add(controller);
+      else this.#loadingScanners.delete(controller);
+    });
+    return controller;
+  }
+
+  // --- Initialize from saved DRAFT detail ---
+
+  async initializeFromDetail(detail: SalesDetailDto, signal: AbortSignal): Promise<boolean> {
+    const h = detail.document.header;
+    if (this.#state.disposed || !this.#scope.active || h.hallId === null || h.status !== 'DRAFT') return false;
+    const hallId = entityId('hall', h.hallId);
+    const skuIds = [...new Set(detail.document.lines.map(l => entityId('sku', l.skuId)))];
+    const batch = await this.#reader.readSavedEditSkuBatch({ context: { kind: 'SALES', hallId }, skuIds }, signal);
+    if (signal.aborted || this.#state.disposed || !this.#scope.active) return false;
+
+    const skuById = new Map(batch.skus.map(s => [s.id as string, s]));
+    const sgByProductId = new Map(
+      batch.products.flatMap(p => (p.state === 'ELIGIBLE' ? [[p.productId as string, p.sizeGroupId] as const] : [])),
+    );
+
+    // Fetch complete SKUs for all products in the draft so inline color/fit/size editing works immediately
+    const productTargets = [...new Map(batch.skus.map(s => [s.productId as string, sgByProductId.get(s.productId) ?? s.sizeGroupId] as const)).entries()];
+    const allSkusByProduct = new Map<string, readonly CurrentFormSku[]>();
+    await Promise.all(productTargets.map(async ([pid, sgId]) => {
+      try {
+        const items = await this.readProductSkusComplete(pid, sgId, signal);
+        allSkusByProduct.set(pid, items);
+      } catch {
+        allSkusByProduct.set(pid, batch.skus.filter(s => s.productId === pid));
+      }
+    }));
+    if (signal.aborted || this.#state.disposed || !this.#scope.active) return false;
+
+    const cp = detail.customerPricing;
+    const makeRef = (id: string, name: string | null, patch: Partial<CurrentSalesReferenceItem> = {}): CurrentSalesReferenceItem => ({
+      id,
+      name: name ?? '未提供',
+      code: null,
+      hallId: null,
+      hallName: null,
+      paymentMethodId: null,
+      paymentMethodName: null,
+      ...patch,
+    });
+
+    const customer = makeRef(
+      h.customerId,
+      detail.referenceNames.customerName,
+      cp
+        ? {
+            priceTier: cp.priceTier,
+            creditLimit: cp.creditLimit,
+            balance: cp.balance,
+            ...(cp.balanceScoped ? { balanceScoped: true } : {}),
+            ...(cp.isHallDefaultCustomer !== undefined ? { isHallDefaultCustomer: cp.isHallDefaultCustomer } : {}),
+          }
+        : {},
+    );
+
+    // Group saved lines into matrix rows without losing distinct prices, gift flags, or directions
+    const rowMap = new Map<string, {
+      id: string;
+      product: CurrentFormProduct;
+      skus: readonly CurrentFormSku[];
+      color: SalesMatrixSpec;
+      fit: SalesMatrixSpec;
+      direction: 'POS' | 'NEG';
+      pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null;
+      dealPrice: string;
+      discount: string;
+      isGift: boolean | null;
+      zeroConfirmed: boolean | null;
+      sizeQuantities: Record<string, string>;
+      sourceLineBySize: Record<string, SalesLineDto>;
+    }>();
+
+    for (const line of detail.document.lines) {
+      const sku = skuById.get(line.skuId);
+      if (!sku) return false;
+      const sizeGroupId = sgByProductId.get(sku.productId) ?? sku.sizeGroupId;
+      const minPrice = detail.lineMinimumPrices?.[line.id];
+      const product: CurrentFormProduct = {
+        id: sku.productId,
+        code: sku.productCode,
+        name: sku.productName,
+        sizeGroupId,
+        retailPrice: line.referencePrice === null ? null : salesInputMoney(line.referencePrice),
+        minimumPriceAvailability: 'UNAVAILABLE',
+        ...(minPrice !== undefined ? { minimumPrice: minPrice } : {}),
+      };
+      const direction: 'POS' | 'NEG' = line.quantity.startsWith('-') ? 'NEG' : 'POS';
+      const dealPrice = salesInputMoney(line.dealPrice);
+      const discount = line.discountTenths === null ? '' : formatTenthsToDisplay(line.discountTenths);
+      const sig = salesPricingSignature({
+        direction,
+        isGift: line.isGift,
+        pricingRule: line.pricingRule,
+        dealPrice,
+        discount,
+        zeroConfirmed: line.zeroConfirmed,
+      });
+      const baseKey = JSON.stringify([sku.productId, sku.colorId, sku.fitId, sig]);
+      const existing = rowMap.get(baseKey);
+      const rowKey = existing && existing.sourceLineBySize[sku.sizeId] ? `${baseKey}:${line.id}` : baseKey;
+      let entry = rowMap.get(rowKey);
+      if (!entry) {
+        entry = {
+          id: `sales-saved-${++this.#nextRow}`,
+          product,
+          skus: allSkusByProduct.get(sku.productId) ?? [sku],
+          color: { id: sku.colorId, name: sku.colorName },
+          fit: { id: sku.fitId, name: sku.fitName },
+          direction,
+          pricingRule: line.pricingRule,
+          dealPrice,
+          discount,
+          isGift: line.isGift,
+          zeroConfirmed: line.zeroConfirmed,
+          sizeQuantities: {},
+          sourceLineBySize: {},
+        };
+        rowMap.set(rowKey, entry);
+      }
+      entry.sizeQuantities[sku.sizeId] = line.quantity;
+      entry.sourceLineBySize[sku.sizeId] = line;
+    }
+
+    const settlements: SalesSettlementInputLike[] = detail.document.settlements.length > 0
+      ? detail.document.settlements.map(row => {
+          const names = detail.settlementNames.find(n => n.settlementId === row.id);
+          const methodId = row.paymentMethodId === null ? null : entityId('paymentMethod', row.paymentMethodId);
+          return {
+            key: row.id,
+            method: methodId === null ? null : makeRef(methodId, names?.methodNameSnapshot ?? names?.currentMethodName ?? null),
+            account: makeRef(row.paymentAccountId, names?.accountNameSnapshot ?? names?.currentAccountName ?? null, {
+              paymentMethodId: methodId,
+              paymentMethodName: names?.methodNameSnapshot ?? names?.currentMethodName ?? null,
+            }),
+            direction: row.direction as 'RECEIVE' | 'REFUND',
+            amount: salesInputMoney(row.amount),
+          };
+        })
+      : isNonRetailCustomer(customer)
+        ? [{ key: 'local-settlement-saved-zero', method: null, account: null, direction: 'RECEIVE', amount: '0' }]
+        : [];
+
+    this.#savedWarehouse = { hallId: h.hallId, warehouseId: h.warehouseId };
+    this.#lastCustomerTier = customer.priceTier ?? null;
+    this.#manualSettlementKeys.clear();
+    this.#savedSettlementKeys.clear();
+    this.#defaultAutoSettlementKey = null;
+    for (const s of settlements) {
+      if (s.key !== 'local-settlement-saved-zero') this.#savedSettlementKeys.add(s.key);
+    }
+
+    const draft: SalesMatrixDraft = {
+      businessType: salesBusinessType(salesBusinessMode(h.businessType)),
+      businessDate: h.businessDate,
+      note: h.note ?? '',
+      orderDiscount: salesInputMoney(h.orderDiscount),
+      hall: makeRef(h.hallId, detail.referenceNames.hallName, { hallId: entityId('hall', h.hallId), hallName: detail.referenceNames.hallName }),
+      customer,
+      salesperson: h.salespersonId ? makeRef(h.salespersonId, detail.referenceNames.salespersonName) : null,
+      warehouse: makeRef(h.warehouseId, detail.referenceNames.warehouseName, { hallId: entityId('hall', h.hallId), hallName: detail.referenceNames.hallName }),
+      rows: [...rowMap.values()].map(r => ({ ...r, phase: 'ready' as const })),
+      settlements,
+      isCutoffHistory: detail.stockBasis === 'CUTOFF_HISTORY',
+      settlementFactsMissing: false,
+      ...(detail.historicalSaleOrigin ? { historicalSaleOrigin: detail.historicalSaleOrigin } : {}),
+    };
+
+    const singleBalancedSaved = settlements.length === 1
+      && !isNonRetailCustomer(customer)
+      && (!customer.balanceScoped || customer.isHallDefaultCustomer === true)
+      && (() => {
+        const money = computeSalesMatrixMoney({
+          businessType: draft.businessType,
+          orderDiscount: draft.orderDiscount,
+          rows: draft.rows.map(r => ({ ...r, key: r.id })),
+          settlements,
+          preservesHistoricalSale: Boolean(detail.historicalSaleOrigin),
+        });
+        return Boolean(money?.balanced && settlements[0]!.method);
+      })();
+    if (!singleBalancedSaved) {
+      for (const s of settlements) this.#manualSettlementKeys.add(s.key);
+    }
+
+    this.#revision++;
+    this.#publish({ draft, dirty: false, seeded: true, customerRefreshing: false, errors: [], notice: null });
+    return true;
+  }
+
+  /** Compile current matrix state into an authoritative NativeSalesSaveProposal. */
+  buildSaveProposal(
+    salesId: string | null,
+    originalLineIds: ReadonlySet<string> = new Set(),
+    originalSettlementIds: ReadonlySet<string> = new Set(),
+    originalNote: string | null = null,
+  ): { readonly ok: true; readonly proposal: NativeSalesSaveProposal } | { readonly ok: false; readonly errors: readonly string[] } {
+    if (this.#state.disposed || !this.#scope.active) return { ok: false, errors: ['页面会话已失效，请刷新重试。'] };
+    if (this.hasActiveScan) return { ok: false, errors: ['正在核对条码，请等扫码完成再保存。'] };
+    if (this.#state.customerRefreshing) return { ok: false, errors: ['正在更新新客户价格，请稍候片刻后再保存。'] };
+
+    const draft = this.#state.draft;
+    const errors: string[] = [];
+
+    try { businessDate(draft.businessDate); } catch { errors.push('请选择有效的单据日期。'); }
+    if (!draft.hall) errors.push('请选择营业厅。');
+    if (!draft.salesperson && !this.#state.seeded) errors.push('请选择营业员。');
+    if (!draft.customer) errors.push('请选择客户。');
+    if (!draft.warehouse) errors.push('请选择出库仓。');
+    if (
+      draft.hall && draft.warehouse && draft.warehouse.hallId !== null && draft.warehouse.hallId !== draft.hall.id
+      && !(this.#savedWarehouse?.hallId === draft.hall.id && this.#savedWarehouse.warehouseId === draft.warehouse.id)
+    ) {
+      errors.push('出库仓不属于所选营业厅，请重新选择。');
+    }
+
+    const compiledLines: NativeSalesSaveProposal['lines'][number][] = [];
+    const usedOriginalLineIds = new Set<string>();
+
+    for (const row of draft.rows) {
+      if (!row.product.sizeGroupId) {
+        errors.push(`商品「${row.product.code}」未配置尺码组，请删除后再保存。`);
+        continue;
+      }
+      if (row.phase !== 'ready') {
+        errors.push(`商品「${row.product.code}」规格未加载完成，请稍候或重试。`);
+        continue;
+      }
+      if (!row.color || !row.fit) {
+        errors.push(`商品「${row.product.code}」请选择完整的颜色和版型。`);
+        continue;
+      }
+      const { dealMinor } = resolveSalesRowPriceDisplay(row);
+      if (row.isGift !== true && dealMinor === null) {
+        errors.push(`商品「${row.product.code}」请填写有效的单价或折扣。`);
+        continue;
+      }
+      if (row.isGift !== true && dealMinor === 0n && row.zeroConfirmed !== true) {
+        errors.push(`商品「${row.product.code}」单价为 0 元，请标记赠品或点击「确认零价」。`);
+        continue;
+      }
+
+      const entries = Object.entries(row.sizeQuantities).filter(([, raw]) => raw.trim() !== '');
+      if (entries.length === 0) {
+        errors.push(`商品「${row.product.code}」请填写数量。`);
+        continue;
+      }
+
+      for (const [sizeId, rawQty] of entries) {
+        const s = rawQty.trim();
+        if (!/^-?[1-9]\d{0,18}$/.test(s)) {
+          errors.push(`商品「${row.product.code}」存在无效数量「${rawQty}」。`);
+          continue;
+        }
+        if (draft.businessType === 'RETURN' && !s.startsWith('-')) {
+          errors.push(`退货单商品「${row.product.code}」数量必须为负数。`);
+          continue;
+        }
+        const matchedSku = row.skus.find(sku => sku.colorId === row.color!.id && sku.fitId === row.fit!.id && sku.sizeId === sizeId);
+        const origLine = row.sourceLineBySize[sizeId];
+        const existingLineId = origLine && originalLineIds.has(origLine.id) && !usedOriginalLineIds.has(origLine.id)
+          ? origLine.id
+          : null;
+        if (existingLineId) usedOriginalLineIds.add(existingLineId);
+
+        // Fresh sizes added into an existing saved DISCOUNT row freeze to displayed UNIT_PRICE so stale snapshot referencePrice never triggers SALES_DISPLAYED_PRICE_CHANGED.
+        const freezeFreshInSavedDiscountRow = !existingLineId
+          && Object.keys(row.sourceLineBySize).length > 0
+          && row.pricingRule === 'DISCOUNT'
+          && row.isGift !== true;
+        const isDiscount = row.pricingRule === 'DISCOUNT' && row.isGift !== true && !freezeFreshInSavedDiscountRow;
+        const tenths = isDiscount ? parseDiscountTenths(row.discount) : null;
+        if (isDiscount && tenths === null) {
+          errors.push(`商品「${row.product.code}」折扣格式无效（0～10 折，最多一位小数）。`);
+          continue;
+        }
+        if (isDiscount && productReferencePrice(row.product) === null) {
+          errors.push(`商品「${row.product.code}」缺少参考价，无法按折扣计价，请直接填写成交单价。`);
+          continue;
+        }
+
+        const selection = matchedSku
+          ? { skuId: matchedSku.id }
+          : { spec: { productId: row.product.id, colorId: row.color.id, fitId: row.fit.id, sizeId } };
+
+        const dealPriceStr = row.isGift === true
+          ? '0.00'
+          : formatMinorToYuan(dealMinor!);
+
+        compiledLines.push({
+          existingLineId,
+          ...selection,
+          quantity: s,
+          dealPrice: dealPriceStr,
+          pricingRule: row.isGift === true ? 'UNIT_PRICE' : (isDiscount ? 'DISCOUNT' : 'UNIT_PRICE'),
+          discountTenths: isDiscount ? tenths : null,
+          isGift: row.isGift ?? false,
+          zeroConfirmed: row.zeroConfirmed ?? false,
+        });
+      }
+    }
+
+    if (compiledLines.length === 0 && errors.length === 0) {
+      errors.push('请至少添加一款商品并填写数量。');
+    }
+    if (compiledLines.length > 200) {
+      errors.push('单据明细超过 200 条上限，请分单保存。');
+    }
+
+    const discountMinor = parseYuanToMinor(draft.orderDiscount);
+    const hasNegLine = compiledLines.some(l => l.quantity.startsWith('-'));
+    if (discountMinor === null) {
+      errors.push('整单优惠/抹零金额格式无效（最多两位小数）。');
+    } else if (!draft.historicalSaleOrigin && draft.businessType !== 'SALE' && discountMinor !== 0n) {
+      errors.push('退货单不支持整单优惠/抹零，请保持为 0。');
+    } else if (!draft.historicalSaleOrigin && hasNegLine && discountMinor !== 0n) {
+      errors.push(mixedSalesDiscountNotice);
+    }
+
+    // Settlement checks
+    const money = computeSalesMatrixMoney({
+      businessType: draft.businessType,
+      orderDiscount: draft.orderDiscount,
+      rows: draft.rows.map(r => ({ ...r, key: r.id })),
+      settlements: draft.settlements,
+      settlementFactsMissing: draft.settlementFactsMissing,
+      preservesHistoricalSale: Boolean(draft.historicalSaleOrigin),
+    });
+    const isSp = this.#isOperationalSalesperson();
+    const requiresPayment = isSp && !draft.settlementFactsMissing && (money === null || money.netDueMinor !== 0n);
+    if (requiresPayment && (draft.settlements.length === 0 || draft.settlements.every(r => r.amount.trim() === ''))) {
+      errors.push('请填写收款金额，营业员不允许挂账填 0。');
+    } else if (!isSp && !draft.settlementFactsMissing && isNonRetailCustomer(draft.customer)
+      && (draft.settlements.length === 0 || draft.settlements.every(r => r.amount.trim() === ''))) {
+      errors.push('请填写收款金额；若本单挂账请填 0。');
+    }
+
+    const compiledSettlements: NativeSalesSaveProposal['settlements'][number][] = [];
+    draft.settlements.forEach((row, index) => {
+      const label = `第 ${index + 1} 笔${row.direction === 'REFUND' ? '退款' : '收款'}`;
+      if (!row.method && !row.account && row.amount.trim() === '' && row.direction === 'RECEIVE') return;
+      const isRetained = originalSettlementIds.has(row.key);
+      if (isExplicitZeroSettlementRow(row)) {
+        if (requiresPayment) {
+          errors.push(`${label}：营业员不允许挂账填 0，请填写实际收退款金额。`);
+          return;
+        }
+        if (!(isRetained && row.account)) return;
+      }
+      if (!row.account || (!row.method && !isRetained)) {
+        errors.push(`${label}：请选择完整的支付方式和资金账户。`);
+        return;
+      }
+      if (row.account.paymentMethodId !== (row.method?.id ?? null)) {
+        errors.push(`${label}：资金账户和支付方式不匹配，请重新选择。`);
+        return;
+      }
+      const amt = parseYuanToMinor(row.amount);
+      if (amt === null) {
+        errors.push(`${label}：请填写有效金额（最多两位小数）。`);
+        return;
+      }
+      compiledSettlements.push({
+        existingSettlementId: isRetained ? row.key : null,
+        paymentAccountId: row.account.id,
+        paymentMethodId: row.method?.id ?? null,
+        direction: row.direction,
+        amount: formatMinorToYuan(amt),
+      });
+    });
+
+    if (errors.length > 0 || !draft.hall || !draft.customer || !draft.warehouse || discountMinor === null) {
+      this.#publish({ errors, notice: '请先修正标红提示后再保存。' });
+      return { ok: false, errors };
+    }
+
+    const noteValue = salesId !== null && draft.note === (originalNote ?? '')
+      ? originalNote
+      : (draft.note === '' ? null : draft.note);
+
+    try {
+      const proposal = parseNativeSalesSaveProposal({
+        salesId,
+        businessType: draft.businessType,
+        businessDate: draft.businessDate,
+        note: noteValue,
+        hallId: draft.hall.id,
+        customerId: draft.customer.id,
+        salespersonId: draft.salesperson?.id ?? null,
+        warehouseId: draft.warehouse.id,
+        orderDiscount: formatMinorToYuan(discountMinor),
+        lines: compiledLines,
+        settlements: compiledSettlements,
+      });
+      this.#publish({ errors: [], notice: null });
+      return { ok: true, proposal };
+    } catch {
+      const msg = '保存资料未通过校验（请核对商品单价、抹零不超过商品金额及收退款信息）。';
+      this.#publish({ errors: [msg], notice: msg });
+      return { ok: false, errors: [msg] };
+    }
+  }
+
+  reset(discardConfirmed = false): boolean {
+    if (this.#state.disposed || (this.#state.dirty && !discardConfirmed)) return false;
+    this.#salespersonDefaultClosed = false;
+    this.#touchedDefaults.clear();
+    this.#manualSettlementKeys.clear();
+    this.#savedSettlementKeys.clear();
+    this.#defaultAutoSettlementKey = null;
+    this.#savedWarehouse = null;
+    this.#lastCustomerTier = null;
+    this.#customerRefreshSeq++;
+    this.#revision++;
+    this.#publish({
+      draft: emptyDraft(),
+      dirty: false,
+      seeded: false,
+      customerRefreshing: false,
+      errors: [],
+      notice: null,
+    });
+    return true;
+  }
+
+  readonly dispose = (): void => {
+    if (this.#state.disposed) return;
+    this.#touchedDefaults.clear();
+    this.#manualSettlementKeys.clear();
+    this.#savedSettlementKeys.clear();
+    this.#loadingScanners.clear();
+    this.#defaultAutoSettlementKey = null;
+    this.#savedWarehouse = null;
+    this.#customerRefreshSeq++;
+    this.#scope.signal.removeEventListener('abort', this.dispose);
+    this.#publish({
+      draft: emptyDraft(),
+      dirty: false,
+      disposed: true,
+      seeded: false,
+      customerRefreshing: false,
+      errors: [],
+      notice: null,
+    });
+    this.#listeners.clear();
+  };
+}
+
+export function createV2SalesSession(
+  runtime: V2Session,
+  options: {
+    readonly instanceId: string;
+    readonly newRequestKey: () => string;
+  },
+) {
+  const principal = runtime.auth.getSnapshot().principal;
+  if (!principal) throw new Error('请先登录。');
+
+  const scope = runtime.reads.createScope(options.instanceId);
+  const reader = createSalesHttpReader(runtime.http);
+  const viewReader = createSalesHttpReader(runtime.http, 'view-v1');
+  const editReader = createSalesHttpReader(runtime.http, 'edit-v1');
+  const current = createCurrentFormHttpReader(runtime.http);
+  const references = createSalesFilterReferenceHttpReader(runtime.http);
+  const ordinaryReader = createOrdinaryListReader(runtime.http);
+
+  const list = new LatestQuery<SalesListQuery, NormalSalesPage | OrdinarySalesPage>({
+    scope,
+    execute: ordinaryReader.readSales,
+  });
+
+  let acceptedSequence = 0;
+  let needsListRefresh = false;
+  const stopList = list.subscribe(() => {
+    const { phase, success } = list.getSnapshot();
+    if (phase === 'success' && success && success.sequence !== acceptedSequence) {
+      acceptedSequence = success.sequence;
+      needsListRefresh = false;
+    }
+  });
+
+  const editor = new SalesEditorSession({
+    scope,
+    principal,
+    reader: editReader,
+    documentListProfile: 'source-confirmed-ordinary-documents-v1',
+    client: createSalesCommandHttpClient(runtime.http),
+    newRequestKey: options.newRequestKey,
+    onAccessFailure: runtime.onAccessFailure,
+    existingPreparation: createSalesExistingPreparationHttpClient(runtime.http),
+    existingReader: current,
+  });
+
+  let commitRevision = editor.getSnapshot().commitRevision;
+  const stopCommands = editor.subscribe(() => {
+    const rev = editor.getSnapshot().commitRevision;
+    if (rev !== commitRevision) {
+      commitRevision = rev;
+      needsListRefresh = true;
+      list.cancel();
+    }
+  });
+
+  const matrix = new V2SalesMatrixSession(scope, current, runtime.onAccessFailure);
+  const staffReader = createStaffSettingsHttpReader(runtime.http);
+
+  const readStaffOptions = async (signal: AbortSignal): Promise<readonly V2SalesStaffOption[]> => {
+    const auth = runtime.auth.getSnapshot();
+    if (signal.aborted) throw new HttpQueryError('aborted', 'QUERY_ABORTED');
+    if (auth.phase !== 'authenticated' || !auth.principal) throw new HttpQueryError('unauthenticated', 'UNAUTHENTICATED');
+    const op = effectiveOperationalRole(auth.principal);
+    if (!scope.active) throw new HttpQueryError('forbidden', 'FORBIDDEN');
+    const collected: V2SalesStaffOption[] = [];
+    for (let page = 1; page <= 20; page++) {
+      if (op === 'ADMIN') {
+        const res = await staffReader.readList({
+          parameters: { search: '', page, pageSize: 20, employmentStatus: '在职', role: '', hallId: null, loginStatus: '' },
+          signal,
+          identity: scope.identity,
+          routeInstanceId: scope.routeInstanceId,
+          entityId: null,
+        });
+        if (signal.aborted) return [];
+        for (const item of res.items) {
+          collected.push({
+            id: item.id,
+            name: item.name,
+            hallId: item.hall?.id ?? null,
+            hallName: item.hall?.name ?? null,
+            role: item.role || null,
+          });
+        }
+        if (page * 20 >= res.total || res.items.length === 0) break;
+      } else {
+        const res = await current.readSalesReferences({ kind: 'salesperson', hallId: null, search: '', page, pageSize: 20 }, signal);
+        if (signal.aborted) return [];
+        const total = Number(res.exactTotal);
+        for (const item of res.items) {
+          collected.push({
+            id: item.id,
+            name: item.name,
+            hallId: item.hallId ?? null,
+            hallName: item.hallName ?? null,
+            role: null,
+          });
+        }
+        if (!Number.isSafeInteger(total) || page * 20 >= total || res.items.length === 0) break;
+      }
+    }
+    return collected;
+  };
+
+  return Object.freeze({
+    ordinary: true as const,
+    get needsListRefresh() { return needsListRefresh; },
+    scope,
+    reader,
+    readViewDetail: viewReader.readDetail,
+    readEditDetail: editReader.readDetail,
+    references,
+    current,
+    list,
+    readOrdinaryList: ordinaryReader.readSales,
+    readTotals: ordinaryReader.readSalesTotals,
+    readStaffOptions,
+    editor,
+    matrix,
+    currentEmployee: { id: principal.staffId, name: principal.staffName ?? null, hallId: principal.hallId },
+    dispose() {
+      stopList();
+      stopCommands();
+      scope.dispose();
+      list.dispose();
+      editor.dispose();
+      matrix.dispose();
+    },
+  });
+}
+
+export type V2SalesSession = ReturnType<typeof createV2SalesSession>;
+
+export function canLeaveV2Sales(session: V2SalesSession, scanPendingCount = 0): boolean {
+  if (!session.scope.active) return true;
+  if (session.editor.getSnapshot().command.write.phase === 'committed') return true;
+  const m = session.matrix.getSnapshot();
+  return scanPendingCount === 0
+    && !session.matrix.hasActiveScan
+    && !m.customerRefreshing
+    && session.editor.canLeave()
+    && !m.dirty;
+}
