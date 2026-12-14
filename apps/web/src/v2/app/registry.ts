@@ -8,6 +8,7 @@ import {
   parseInventoryRouteHash,
   type InventoryRouteState,
 } from '../pages/inventory/preferences.ts';
+import { SalesPageV2, type SalesRouteState } from '../pages/sales/SalesPageV2.tsx';
 import type { V2Session } from './runtime.ts';
 import {
   canAccessRoute,
@@ -59,5 +60,16 @@ export const V2_ROUTE_REGISTRY: readonly V2RegisteredRoute[] = [
     canAccess: subject => canAccessRoute('inventory', subject),
     prompts: createDocumentRoutePrompts('库存状况表'),
     component: InventoryPageV2,
+  },
+  {
+    key: 'sales',
+    label: '销货单',
+    defaultHash: '#sales',
+    matchPath: path => path === 'sales' || path.startsWith('sales/'),
+    parseHash: (rawHash): SalesRouteState => parseDocumentSubRouteHash('sales', rawHash),
+    formatHash: (state: SalesRouteState) => formatDocumentSubRouteHash('sales', state),
+    canAccess: subject => canAccessRoute('sales', subject),
+    prompts: createDocumentRoutePrompts('销货单'),
+    component: SalesPageV2,
   },
 ];

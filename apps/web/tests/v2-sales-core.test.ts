@@ -1,0 +1,541 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { businessDate, entityId, version } from '../../../packages/domain/src/values.ts';
+import type { CurrentSalesReferenceItem } from '../../../packages/application/src/current-form-ports.ts';
+import type { SalesDetailDto } from '../src/sales/contracts.ts';
+import {
+  buildSalesReadOnlySections,
+  computeSalesCreditStatus,
+  computeSalesMatrixMoney,
+  describeSalesBatchApproveImpact,
+  findBelowMinimumMatrixRows,
+  formatSalesBusinessTypeCell,
+  formatSalesListQtyCell,
+  formatSalesPaymentStatusText,
+  getSalesRoleCapabilities,
+  isLegacyExchangeSale,
+  normalizeSalesQtyInput,
+  ownsSalesDraft,
+  parseDiscountTenths,
+  parseYuanToMinor,
+  requiresPreservingFactsMode,
+  resolveSalesRowPriceDisplay,
+  salesPricingSignature,
+  salesRowNeedsZeroConfirmation,
+  type SalesMatrixRowLike,
+  type SalesSettlementInputLike,
+} from '../src/v2/pages/sales/sales-v2-core.ts';
+import { V2SalesMatrixSession } from '../src/v2/pages/sales/session.ts';
+import { ReadScope } from '../src/loading/read-scope.ts';
+import type { CurrentFormProduct, CurrentFormSku } from '../../../packages/application/src/current-form-ports.ts';
+
+const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+function sampleRow(overrides: Partial<SalesMatrixRowLike> = {}): SalesMatrixRowLike {
+  return {
+    key: 'r1',
+    product: {
+      code: 'NJ2601',
+      name: '短袖圆领T恤',
+      retailPrice: '200.00',
+      customerPrice: null,
+      minimumPrice: '120.00',
+    },
+    pricingRule: 'UNIT_PRICE',
+    dealPrice: '200.00',
+    discount: '',
+    isGift: false,
+    zeroConfirmed: false,
+    sizeQuantities: { S: '2', M: '1' },
+    ...overrides,
+  };
+}
+
+function sampleMethod(id = uid(101), name = '现金'): CurrentSalesReferenceItem {
+  return {
+    id,
+    code: 'CASH',
+    name,
+    hallId: null,
+    hallName: null,
+    paymentMethodId: null,
+    paymentMethodName: null,
+  };
+}
+
+function sampleAccount(id = uid(102), paymentMethodId = uid(101), name = '总仓现金'): CurrentSalesReferenceItem {
+  return {
+    id,
+    code: 'ACC1',
+    name,
+    hallId: null,
+    hallName: null,
+    paymentMethodId: entityId('paymentMethod', paymentMethodId),
+    paymentMethodName: '现金',
+  };
+}
+
+function sampleDetail(overrides: Partial<SalesDetailDto> = {}): SalesDetailDto {
+  const salesId = entityId('sales', uid(1));
+  const sgId = entityId('sizeGroup', uid(20));
+  const line1Id = entityId('salesLine', uid(10));
+  return {
+    stockBasis: 'RUNTIME_LEDGER',
+    referenceNames: {
+      hallName: '杭州营业厅',
+      customerName: '零售客户',
+      warehouseName: '多立方总仓',
+      salespersonName: '张三',
+      createdByName: '张三',
+      responsibleName: '张三',
+    },
+    settlementNames: [
+      {
+        settlementId: entityId('settlement', uid(30)),
+        paymentAccountId: entityId('paymentAccount', uid(102)),
+        accountNameSnapshot: '总仓现金',
+        methodNameSnapshot: '现金',
+        currentAccountName: '总仓现金',
+        currentMethodName: '现金',
+      },
+    ],
+    historicalHallDiffersFromCurrent: false,
+    document: {
+      header: {
+        id: salesId,
+        number: 'XS20261214001',
+        status: 'DRAFT',
+        businessDate: businessDate('2026-12-14'),
+        businessType: 'SALE',
+        hallId: entityId('hall', uid(2)),
+        customerId: entityId('customer', uid(3)),
+        warehouseId: entityId('warehouse', uid(4)),
+        salespersonId: entityId('staff', uid(5)),
+        responsibleStaffId: entityId('staff', uid(5)),
+        createdByAccountId: entityId('account', uid(6)),
+        createdHallId: entityId('hall', uid(2)),
+        approvedByAccountId: null,
+        grossAmount: '60000',
+        orderDiscount: '0',
+        netDue: '60000',
+        note: null,
+        version: version(1),
+        createdAt: '2026-12-14T02:00:00Z',
+        updatedAt: '2026-12-14T02:00:00Z',
+        approvedAt: null,
+      },
+      lines: [
+        {
+          id: line1Id,
+          salesId,
+          lineNo: 1,
+          skuId: entityId('sku', uid(11)),
+          quantity: '2',
+          pricingRule: 'UNIT_PRICE',
+          referencePrice: '20000',
+          discountTenths: null,
+          dealPrice: '20000',
+          isGift: false,
+          zeroConfirmed: false,
+          lineAmount: '40000',
+          allocatedDiscount: '0',
+          isCurrent: true,
+          snapshot: {
+            productCode: 'NJ2601',
+            productName: '短袖圆领T恤',
+            colorName: '黑色',
+            fitName: '常规',
+            sizeName: 'M',
+            barcode: '123',
+          },
+        },
+      ],
+      settlements: [
+        {
+          id: entityId('settlement', uid(30)),
+          salesId,
+          lineNo: 1,
+          paymentMethodId: uid(101),
+          paymentAccountId: entityId('paymentAccount', uid(102)),
+          direction: 'RECEIVE',
+          amount: '60000',
+        },
+      ],
+    },
+    printCatalog: {
+      lineSizeGroupIds: { [line1Id]: sgId },
+      sizeGroups: [
+        {
+          sizeGroupId: sgId,
+          code: 'TOP',
+          name: '上衣尺码',
+          members: [
+            { sizeId: entityId('size', uid(21)), name: 'S', displayOrder: 1 },
+            { sizeId: entityId('size', uid(22)), name: 'M', displayOrder: 2 },
+            { sizeId: entityId('size', uid(23)), name: 'L', displayOrder: 3 },
+          ],
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+test('money math: exact yuan/discount parsing, multi-payment settlement and overpayment', () => {
+  assert.equal(parseYuanToMinor('123.45'), 12345n);
+  assert.equal(parseYuanToMinor('0'), 0n);
+  assert.equal(parseYuanToMinor('-10'), null);
+  assert.equal(parseDiscountTenths('8.5'), 85);
+  assert.equal(parseDiscountTenths('10'), 100);
+  assert.equal(parseDiscountTenths('10.5'), null);
+
+  const m1 = sampleMethod(uid(101), '现金');
+  const a1 = sampleAccount(uid(102), uid(101), '总仓现金');
+  const m2 = sampleMethod(uid(103), '微信');
+  const a2 = sampleAccount(uid(104), uid(103), '门店微信');
+  const rows: SalesMatrixRowLike[] = [
+    sampleRow({ sizeQuantities: { S: '2', M: '1' }, dealPrice: '200.00' }), // 600.00
+    sampleRow({
+      key: 'r2',
+      pricingRule: 'DISCOUNT',
+      discount: '8.5',
+      dealPrice: '',
+      sizeQuantities: { L: '2' }, // 170.00 * 2 = 340.00
+    }),
+  ];
+  const settlements: SalesSettlementInputLike[] = [
+    { key: 's1', method: m1, account: a1, direction: 'RECEIVE', amount: '500.00' },
+    { key: 's2', method: m2, account: a2, direction: 'RECEIVE', amount: '400.00' },
+  ];
+  const summary = computeSalesMatrixMoney({
+    businessType: 'SALE',
+    orderDiscount: '40.00',
+    rows,
+    settlements,
+  });
+  assert.ok(summary);
+  assert.equal(summary.grossMinor, 94000n);
+  assert.equal(summary.orderDiscountMinor, 4000n);
+  assert.equal(summary.netDueMinor, 90000n);
+  assert.equal(summary.settledMinor, 90000n);
+  assert.equal(summary.differenceMinor, 0n);
+  assert.equal(summary.balanced, true);
+  assert.equal(summary.outgoingQty, 5n);
+  assert.equal(formatSalesPaymentStatusText(summary), '已收 ¥900.00 · 已结清');
+
+  // Explicit zero credit sale row yields unpaid = netDue
+  const creditSummary = computeSalesMatrixMoney({
+    businessType: 'SALE',
+    orderDiscount: '0.00',
+    rows,
+    settlements: [{ key: 'z', method: null, account: null, direction: 'RECEIVE', amount: '0' }],
+  });
+  assert.ok(creditSummary);
+  assert.equal(creditSummary.settledMinor, 0n);
+  assert.equal(creditSummary.differenceMinor, 94000n);
+  assert.equal(formatSalesPaymentStatusText(creditSummary), '已收 ¥0.00 · 未收 ¥940.00');
+
+  // Overpayment shows 超收
+  const overSummary = computeSalesMatrixMoney({
+    businessType: 'SALE',
+    orderDiscount: '0.00',
+    rows: [sampleRow({ sizeQuantities: { S: '1' }, dealPrice: '200.00' })],
+    settlements: [{ key: 's1', method: m1, account: a1, direction: 'RECEIVE', amount: '250.00' }],
+  });
+  assert.ok(overSummary);
+  assert.equal(formatSalesPaymentStatusText(overSummary), '已收 ¥250.00 · 超收 ¥50.00');
+});
+
+test('return and exchange: auto-negates RETURN input, blocks order discount on negative lines, computes refund', () => {
+  assert.equal(normalizeSalesQtyInput('3', 'RETURN'), '-3');
+  assert.equal(normalizeSalesQtyInput('-03', 'RETURN'), '-3');
+  assert.equal(normalizeSalesQtyInput('0', 'RETURN'), '');
+  assert.equal(normalizeSalesQtyInput('-', 'RETURN'), '-');
+  assert.equal(normalizeSalesQtyInput('02', 'SALE'), '2');
+
+  const method = sampleMethod();
+  const account = sampleAccount();
+  const returnRows: SalesMatrixRowLike[] = [
+    sampleRow({ sizeQuantities: { M: '-2' }, dealPrice: '150.00' }), // -300.00
+    sampleRow({ key: 'r2', sizeQuantities: { L: '1' }, dealPrice: '180.00' }), // +180.00 -> net -120.00
+  ];
+
+  // Whole-order discount must be rejected when negative quantities exist
+  assert.equal(
+    computeSalesMatrixMoney({
+      businessType: 'RETURN',
+      orderDiscount: '10.00',
+      rows: returnRows,
+      settlements: [],
+    }),
+    null,
+  );
+
+  const summary = computeSalesMatrixMoney({
+    businessType: 'RETURN',
+    orderDiscount: '0.00',
+    rows: returnRows,
+    settlements: [{ key: 's1', method, account, direction: 'REFUND', amount: '100.00' }],
+  });
+  assert.ok(summary);
+  assert.equal(summary.grossMinor, -12000n);
+  assert.equal(summary.netDueMinor, -12000n);
+  assert.equal(summary.settledMinor, -10000n);
+  assert.equal(summary.differenceMinor, -2000n);
+  assert.equal(summary.balanced, false);
+  assert.equal(summary.incomingQty, 2n);
+  assert.equal(summary.outgoingQty, 1n);
+  assert.equal(formatSalesPaymentStatusText(summary), '已退 ¥100.00 · 未退 ¥20.00');
+});
+
+test('minimum price & zero price confirmation rules', () => {
+  const rows: SalesMatrixRowLike[] = [
+    sampleRow({ key: 'ok', dealPrice: '120.00', sizeQuantities: { S: '1' } }),
+    sampleRow({ key: 'low', dealPrice: '119.99', sizeQuantities: { S: '1' } }),
+    sampleRow({ key: 'gift', isGift: true, dealPrice: '0.00', sizeQuantities: { S: '1' } }),
+    sampleRow({ key: 'ret', dealPrice: '80.00', sizeQuantities: { S: '-1' } }),
+  ];
+  const below = findBelowMinimumMatrixRows(rows);
+  assert.equal(below.length, 1);
+  assert.equal(below[0]!.rowKey, 'low');
+  assert.equal(below[0]!.dealPrice, '119.99');
+  assert.equal(below[0]!.minimumPrice, '120.00');
+
+  assert.equal(salesRowNeedsZeroConfirmation(sampleRow({ dealPrice: '0.00', isGift: false, zeroConfirmed: false })), true);
+  assert.equal(salesRowNeedsZeroConfirmation(sampleRow({ dealPrice: '0.00', isGift: false, zeroConfirmed: true })), false);
+  assert.equal(salesRowNeedsZeroConfirmation(sampleRow({ dealPrice: '0.00', isGift: true, zeroConfirmed: false })), false);
+
+  const giftPrice = resolveSalesRowPriceDisplay(sampleRow({ isGift: true, dealPrice: '200.00' }));
+  assert.equal(giftPrice.dealPrice, '0.00');
+  assert.equal(giftPrice.dealMinor, 0n);
+});
+
+test('credit status warns over-limit without blocking non-retail customer pricing', () => {
+  const customer: CurrentSalesReferenceItem = {
+    id: uid(200),
+    code: 'VIP01',
+    name: '杭州大客户',
+    hallId: null,
+    hallName: null,
+    paymentMethodId: null,
+    paymentMethodName: null,
+    isHallDefaultCustomer: false,
+    priceTier: 'wholesale5_price',
+    balance: '800.00',
+    creditLimit: '1000.00',
+    balanceScoped: false,
+  };
+  const credit = computeSalesCreditStatus(customer, { netDueMinor: 50000n, differenceMinor: 30000n }, false);
+  assert.equal(credit.showBalance, true);
+  assert.equal(credit.projectedDebtMinor, 110000n);
+  assert.equal(credit.overLimit, true);
+  assert.equal(credit.shortfallMinor, 10000n);
+
+  // Scoped balance or cutoff history suppresses over-limit alarm
+  assert.equal(computeSalesCreditStatus({ ...customer, balanceScoped: true }, { netDueMinor: 50000n, differenceMinor: 30000n }, false).overLimit, false);
+  assert.equal(computeSalesCreditStatus(customer, { netDueMinor: 50000n, differenceMinor: 30000n }, true).overLimit, false);
+});
+
+test('composite matrix grouping never silently merges distinct prices, gift flags, or POS/NEG directions', () => {
+  assert.notEqual(
+    salesPricingSignature({ direction: 'POS', isGift: false, pricingRule: 'UNIT_PRICE', dealPrice: '100.00', discount: '', zeroConfirmed: false }),
+    salesPricingSignature({ direction: 'NEG', isGift: false, pricingRule: 'UNIT_PRICE', dealPrice: '100.00', discount: '', zeroConfirmed: false }),
+  );
+  assert.notEqual(
+    salesPricingSignature({ direction: 'POS', isGift: false, pricingRule: 'UNIT_PRICE', dealPrice: '100.00', discount: '', zeroConfirmed: false }),
+    salesPricingSignature({ direction: 'POS', isGift: false, pricingRule: 'UNIT_PRICE', dealPrice: '90.00', discount: '', zeroConfirmed: false }),
+  );
+
+  const base = sampleDetail();
+  const line1 = base.document.lines[0]!;
+  const sgId = entityId('sizeGroup', uid(20));
+  const l2 = entityId('salesLine', uid(12));
+  const l3 = entityId('salesLine', uid(13));
+  const l4 = entityId('salesLine', uid(14));
+  const detail = sampleDetail({
+    document: {
+      ...base.document,
+      lines: [
+        line1,
+        { ...line1, id: l2, lineNo: 2, dealPrice: '18000', lineAmount: '18000', quantity: '1' },
+        { ...line1, id: l3, lineNo: 3, isGift: true, dealPrice: '0', lineAmount: '0', quantity: '1' },
+        { ...line1, id: l4, lineNo: 4, quantity: '-1', lineAmount: '-20000' },
+      ],
+    },
+    printCatalog: {
+      lineSizeGroupIds: { [line1.id]: sgId, [l2]: sgId, [l3]: sgId, [l4]: sgId },
+      sizeGroups: base.printCatalog!.sizeGroups,
+    },
+  });
+  const sections = buildSalesReadOnlySections(detail);
+  assert.equal(sections.length, 1);
+  assert.equal(sections[0]!.rows.length, 4);
+});
+
+test('historical/legacy detection & role permission matrix match online source', () => {
+  const normal = sampleDetail();
+  assert.equal(requiresPreservingFactsMode(normal), false);
+
+  const nullHall = sampleDetail({
+    document: { ...normal.document, header: { ...normal.document.header, hallId: null } },
+  });
+  assert.equal(requiresPreservingFactsMode(nullHall), true);
+
+  const unknownGift = sampleDetail({
+    document: {
+      ...normal.document,
+      lines: [{ ...normal.document.lines[0]!, isGift: null }],
+    },
+  });
+  assert.equal(requiresPreservingFactsMode(unknownGift), true);
+
+  assert.equal(isLegacyExchangeSale({ header: { businessType: 'EXCHANGE' }, lines: [] }), true);
+
+  const adminCaps = getSalesRoleCapabilities({ role: 'ADMIN', roles: ['ADMIN'] });
+  assert.equal(adminCaps.canCreate, true);
+  assert.equal(adminCaps.canBatchApprove, true);
+  assert.equal(adminCaps.canUnapprove, true);
+  assert.equal(adminCaps.canPrintLabels, true);
+  assert.equal(adminCaps.hideWholesalePrices, false);
+
+  const spCaps = getSalesRoleCapabilities({ role: 'SALESPERSON', roles: ['SALESPERSON'] });
+  assert.equal(spCaps.canCreate, true);
+  assert.equal(spCaps.canBatchApprove, false);
+  assert.equal(spCaps.canUnapprove, false);
+  assert.equal(spCaps.canPrintLabels, true); // Online sales allows SALESPERSON to print price tags!
+  assert.equal(spCaps.hideWholesalePrices, true);
+  assert.equal(spCaps.lockRetailCustomer, true);
+  assert.equal(spCaps.disallowZeroCreditSale, true);
+
+  const finCaps = getSalesRoleCapabilities({ role: 'FINANCE', roles: ['FINANCE'] });
+  assert.equal(finCaps.canCreate, false);
+  assert.equal(finCaps.canBatchApprove, false);
+  assert.equal(finCaps.canPrintLabels, false);
+
+  const hallId = entityId('hall', uid(2));
+  const acct1 = entityId('account', uid(6));
+  const acct2 = entityId('account', uid(7));
+  assert.equal(
+    ownsSalesDraft({ hallId, createdByAccountId: acct1 }, { role: 'SALESPERSON', roles: ['SALESPERSON'], accountId: acct1, hallId }),
+    true,
+  );
+  assert.equal(
+    ownsSalesDraft({ hallId, createdByAccountId: acct2 }, { role: 'SALESPERSON', roles: ['SALESPERSON'], accountId: acct1, hallId }),
+    false,
+  );
+  assert.equal(
+    ownsSalesDraft({ hallId: null, createdByAccountId: acct1 }, { role: 'SALESPERSON', roles: ['SALESPERSON'], accountId: acct1, hallId }),
+    false,
+  );
+});
+
+test('batch approve impact description & list cell formatting for sale / pure return / exchange', () => {
+  const saleRow = { businessType: 'SALE' as const, quantity: '5', incomingQuantity: '0', outgoingQuantity: '5', dataset: 'LIVE' as const };
+  const retRow = { businessType: 'RETURN' as const, quantity: '-2', incomingQuantity: '2', outgoingQuantity: '0', dataset: 'LIVE' as const, currentPureReturn: true as const };
+  const mixRow = { businessType: 'RETURN' as const, quantity: '-1', incomingQuantity: '2', outgoingQuantity: '1', dataset: 'LIVE' as const };
+
+  assert.match(describeSalesBatchApproveImpact([saleRow]), /扣减库存并生成销售流水/);
+  assert.match(describeSalesBatchApproveImpact([retRow]), /增加退回库存并生成退货流水/);
+  assert.match(describeSalesBatchApproveImpact([saleRow, retRow]), /售出明细扣减库存、退入明细增加库存/);
+
+  assert.equal(formatSalesBusinessTypeCell(saleRow), '销售');
+  assert.equal(formatSalesBusinessTypeCell(retRow), '退货');
+  assert.equal(formatSalesBusinessTypeCell(mixRow), '退货/换货');
+
+  assert.equal(formatSalesListQtyCell(saleRow), '5');
+  assert.equal(formatSalesListQtyCell(retRow), '退2');
+  assert.equal(formatSalesListQtyCell(mixRow), '退2 · 换1');
+});
+
+test('regression: DISCOUNT row toggled to gift compiles valid UNIT_PRICE gift proposal & salesperson zero-net gift sale passes', async () => {
+  const scope = new ReadScope(
+    { accountId: uid(6), sessionRevision: '1', permissionRevision: '1', role: 'SALESPERSON', roles: ['SALESPERSON'] },
+    'sales-test',
+    null,
+    () => {},
+  );
+  const prodId = entityId('product', uid(50));
+  const sgId = entityId('sizeGroup', uid(20));
+  const colorId = entityId('color', uid(51));
+  const fitId = entityId('fit', uid(52));
+  const sizeId = entityId('size', uid(53));
+  const skuId = entityId('sku', uid(54));
+
+  const sku: CurrentFormSku = {
+    id: skuId,
+    skuCode: 'NJ2601-BLK-STD-M',
+    productId: prodId,
+    productCode: 'NJ2601',
+    productName: '短袖圆领T恤',
+    colorId,
+    colorName: '黑色',
+    fitId,
+    fitName: '标准',
+    sizeId,
+    sizeName: 'M',
+    sizeGroupId: sgId,
+    barcodeAvailability: 'UNAVAILABLE',
+  };
+  const product: CurrentFormProduct = {
+    id: prodId,
+    code: 'NJ2601',
+    name: '短袖圆领T恤',
+    sizeGroupId: sgId,
+    retailPrice: '200.00',
+    minimumPriceAvailability: 'UNAVAILABLE',
+  };
+  const fakeReader = {
+    readProductSkus: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 1n, items: [sku] }),
+  } as unknown as Parameters<typeof V2SalesMatrixSession.prototype.readSizeGroups>[0] extends never ? never : any;
+
+  const session = new V2SalesMatrixSession(scope, fakeReader);
+  const hall: CurrentSalesReferenceItem = { id: entityId('hall', uid(2)), code: 'H1', name: '杭州厅', hallId: entityId('hall', uid(2)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null };
+  const wh: CurrentSalesReferenceItem = { id: entityId('warehouse', uid(4)), code: 'W1', name: '多立方总仓', hallId: entityId('hall', uid(2)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null };
+  const cust: CurrentSalesReferenceItem = { id: entityId('customer', uid(3)), code: 'C1', name: '零售客户', hallId: entityId('hall', uid(2)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null, isHallDefaultCustomer: true, priceTier: 'retail_price' };
+  const sp: CurrentSalesReferenceItem = { id: entityId('staff', uid(5)), code: 'S1', name: '张三', hallId: entityId('hall', uid(2)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null };
+
+  session.setHall(hall);
+  session.setWarehouse(wh);
+  await session.applyCustomer(cust, false);
+  session.setSalesperson(sp);
+  session.applyDefaultSettlement(sampleMethod(), sampleAccount(), session.getSnapshot().draft);
+
+  const added = await session.addProductRow(product);
+  assert.equal(added.ok, true);
+  assert.ok(added.rowId);
+  session.replaceRowSpec(added.rowId, 'color', colorId);
+  session.replaceRowSpec(added.rowId, 'fit', fitId);
+  session.setRowSizeQuantity(added.rowId, sizeId, '2');
+  // First set DISCOUNT, then toggle gift -> must reset pricingRule to UNIT_PRICE so backend validator accepts it
+  session.updateRowPricing(added.rowId, { pricingRule: 'DISCOUNT', discount: '8.5' });
+  session.updateRowPricing(added.rowId, { isGift: true });
+
+  const built = session.buildSaveProposal(null);
+  assert.equal(built.ok, true, `Expected valid proposal, got errors: ${built.ok ? '' : built.errors.join('; ')}`);
+  if (built.ok) {
+    assert.equal(built.proposal.lines.length, 1);
+    assert.equal(built.proposal.lines[0]!.pricingRule, 'UNIT_PRICE');
+    assert.equal(built.proposal.lines[0]!.dealPrice, '0.00');
+    assert.equal(built.proposal.lines[0]!.discountTenths, null);
+    assert.equal(built.proposal.lines[0]!.isGift, true);
+  }
+  scope.dispose();
+});
+
+test('regression: historicalSaleOrigin preserves signed SALE with orderDiscount and retains saved zero settlement', () => {
+  const summary = computeSalesMatrixMoney({
+    businessType: 'SALE',
+    orderDiscount: '20.00',
+    rows: [
+      sampleRow({ key: 'p', sizeQuantities: { S: '2' }, dealPrice: '200.00' }),
+      sampleRow({ key: 'n', sizeQuantities: { M: '-1' }, dealPrice: '100.00' }),
+    ],
+    settlements: [{ key: 'st-0', method: sampleMethod(), account: sampleAccount(), direction: 'RECEIVE', amount: '0.00' }],
+    preservesHistoricalSale: true,
+  });
+  assert.ok(summary);
+  assert.equal(summary.grossMinor, 30000n);
+  assert.equal(summary.orderDiscountMinor, 2000n);
+  assert.equal(summary.netDueMinor, 28000n);
+  assert.equal(summary.settledMinor, 0n);
+});

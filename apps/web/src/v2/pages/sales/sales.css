@@ -1,0 +1,481 @@
+/* 销货单 V2 专属样式：仅扩展模块所需布局，零修改 v2/ui 公共底座 */
+
+/* 列表页 6 字段主筛选行：1440x900 保证 UiDateRange 日期完整与按钮单行对齐 */
+@container (width > 1000px) {
+  .sales-filters .nj-filter-line--6 {
+    grid-template-columns:
+      minmax(204px, 1.38fr)
+      minmax(144px, 1.04fr)
+      minmax(108px, 0.72fr)
+      minmax(106px, 0.74fr)
+      minmax(120px, 0.9fr)
+      minmax(112px, 0.82fr);
+  }
+}
+
+.sales-filters .nj-advanced-fields.nj-filter-line--6 {
+  grid-template-columns: repeat(3, minmax(180px, 240px));
+}
+
+/* 详情基础资料区：12 栅格（第 1 行 6 栏均分，第 2 行按方案 B 排客户余额/多笔收退款/备注） */
+.sales-meta-grid-12 {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 10px;
+  row-gap: 10px;
+  align-items: start;
+}
+.sales-col-2 { grid-column: span 2; }
+.sales-col-3 { grid-column: span 3; }
+.sales-col-4 { grid-column: span 4; }
+.sales-col-5 { grid-column: span 5; }
+.sales-col-6 { grid-column: span 6; }
+.sales-col-7 { grid-column: span 7; }
+.sales-col-12 { grid-column: span 12; }
+
+.nj-drawer-split .sales-meta-grid-12 {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.nj-drawer-split .sales-col-2 { grid-column: span 2; }
+.nj-drawer-split .sales-col-3,
+.nj-drawer-split .sales-col-4,
+.nj-drawer-split .sales-col-5,
+.nj-drawer-split .sales-col-6,
+.nj-drawer-split .sales-col-7,
+.nj-drawer-split .sales-col-12 { grid-column: 1 / -1; }
+
+@media (max-width: 1080px) {
+  .sales-col-2,
+  .sales-col-3,
+  .sales-col-4 { grid-column: span 6; }
+  .sales-col-5,
+  .sales-col-6,
+  .sales-col-7 { grid-column: span 12; }
+}
+
+.sales-locked-customer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--nj-radius-control);
+  border: 1px solid var(--nj-color-border);
+  background: var(--nj-color-fill);
+  color: var(--nj-color-text);
+  font-size: var(--nj-font-size-body);
+}
+.sales-locked-customer > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 客户余额 + 信用额度紧凑卡 */
+.sales-balance-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sales-credit-meta {
+  font-size: 11px;
+  color: var(--nj-color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.sales-balance-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--nj-radius-control);
+  border: 1px solid var(--nj-color-border);
+  background: var(--nj-color-surface-header);
+  font-size: var(--nj-font-size-body);
+  font-variant-numeric: tabular-nums;
+}
+.sales-balance-box.is-overlimit {
+  border-color: var(--nj-color-error-border);
+  background: var(--nj-color-error-bg);
+}
+.sales-balance-val {
+  font-weight: var(--nj-font-weight-semibold);
+  color: var(--nj-color-text);
+  white-space: nowrap;
+}
+.sales-balance-box.is-overlimit .sales-balance-val {
+  color: var(--nj-color-error-text);
+}
+.sales-overlimit-pill {
+  padding: 0 5px;
+  border-radius: var(--nj-radius-small);
+  background: var(--nj-color-error-text);
+  color: #fff;
+  font-size: 10.5px;
+  line-height: 17px;
+  font-weight: var(--nj-font-weight-semibold);
+  white-space: nowrap;
+}
+
+/* 方案 B：顶部第 2 行多笔收款/退款结算区 */
+.sales-payment-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sales-payment-status {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sales-payment-status.is-balanced {
+  color: var(--nj-color-success-text);
+}
+.sales-payment-status.is-unbalanced {
+  color: var(--nj-color-warning-text);
+}
+.sales-payment-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sales-payment-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 0.95fr) minmax(112px, 1.1fr) minmax(90px, 0.8fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.sales-payment-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.sales-payment-read-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  min-height: 22px;
+}
+.sales-payment-read-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--nj-font-size-body);
+  font-variant-numeric: tabular-nums;
+}
+.sales-payment-read-item span {
+  color: var(--nj-color-text-secondary);
+}
+.sales-payment-read-item strong {
+  color: var(--nj-color-text);
+  font-weight: var(--nj-font-weight-semibold);
+}
+.sales-payment-read-item strong.is-negative {
+  color: var(--nj-color-error-text);
+}
+
+/* 销货单尺码矩阵：1440px 下 11 码上装 + 4 价格列一屏完整平铺不滚条 */
+.sales-matrix .nj-mx-col-product { width: 186px; }
+.sales-matrix .nj-mx-col-color { width: 72px; }
+.sales-matrix .nj-mx-col-fit { width: 64px; }
+.sales-matrix .nj-mx-col-size { width: auto; min-width: 44px; }
+.sales-matrix .nj-mx-col-subtotal { width: 46px; }
+.sales-matrix .nj-mx-col-action { width: 124px; }
+.sales-matrix .nj-mx-sticky-left-2 { left: 186px; }
+.sales-matrix .nj-mx-sticky-left-3 { left: 258px; }
+.sales-matrix .nj-mx-product-cell { max-width: 174px; }
+.sales-matrix .nj-mx-extra-td {
+  padding: 0 4px;
+}
+.sales-matrix .nj-mx-extra-th {
+  padding: 0 6px;
+}
+.sales-matrix .nj-mx-size-th {
+  font-size: 11px;
+  padding: 0 2px !important;
+}
+
+/* 矩阵行内无框单价/折扣输入 */
+.sales-mx-input {
+  display: block;
+  width: 100%;
+  height: 36px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--nj-color-text);
+  font-size: var(--nj-font-size-body);
+  font-weight: var(--nj-font-weight-medium);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  outline: none;
+  box-sizing: border-box;
+}
+.sales-mx-input::placeholder {
+  color: var(--nj-color-text-disabled);
+  font-weight: var(--nj-font-weight-regular);
+}
+.sales-mx-input:hover:not(:disabled) {
+  background: var(--nj-color-primary-surface);
+}
+.sales-mx-input:focus {
+  background: var(--nj-color-surface);
+  box-shadow: inset 0 0 0 1.5px var(--nj-color-primary);
+}
+.sales-mx-input:disabled {
+  color: var(--nj-color-text-muted);
+  cursor: not-allowed;
+}
+.sales-mx-input.is-warn {
+  background: var(--nj-color-warning-bg);
+  color: var(--nj-color-warning-text);
+  box-shadow: inset 0 0 0 1.5px var(--nj-color-warning);
+}
+.sales-mx-input.is-danger {
+  background: var(--nj-color-error-bg);
+  color: var(--nj-color-error-text);
+  box-shadow: inset 0 0 0 1.5px var(--nj-color-error-text);
+}
+
+.sales-mx-ref-val {
+  color: var(--nj-color-text-muted);
+  font-size: var(--nj-font-size-small);
+  font-variant-numeric: tabular-nums;
+}
+.sales-mx-amt-val {
+  font-weight: var(--nj-font-weight-semibold);
+  color: var(--nj-color-text);
+  font-variant-numeric: tabular-nums;
+}
+.sales-mx-amt-val.is-negative {
+  color: var(--nj-color-error-text);
+}
+.sales-mx-gift-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: var(--nj-radius-small);
+  background: var(--nj-color-primary-soft);
+  color: var(--nj-color-primary);
+  font-size: 10.5px;
+  line-height: 17px;
+  font-weight: var(--nj-font-weight-medium);
+  flex-shrink: 0;
+}
+.sales-mx-hist-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--nj-color-primary);
+  margin-right: 3px;
+  vertical-align: middle;
+}
+
+/* 批发价与历史成交价快选气泡 */
+.sales-price-popover {
+  position: fixed;
+  z-index: 1200;
+  width: 228px;
+  overflow: auto;
+  padding: 6px;
+  border-radius: var(--nj-radius-group);
+  border: 1px solid var(--nj-color-border);
+  background: var(--nj-color-surface);
+  box-shadow: var(--nj-shadow-popup);
+  font-family: var(--nj-font-family);
+}
+.sales-price-popover-head {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 8px 6px;
+  font-size: 11px;
+  color: var(--nj-color-text-muted);
+  border-bottom: 1px solid var(--nj-color-border-row);
+  margin-bottom: 4px;
+}
+.sales-price-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--nj-radius-control);
+  background: transparent;
+  color: var(--nj-color-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.sales-price-option:hover {
+  background: var(--nj-color-primary-surface);
+  color: var(--nj-color-primary);
+}
+.sales-price-option.is-history {
+  background: var(--nj-color-primary-tint);
+}
+.sales-price-option strong {
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--nj-font-weight-semibold);
+}
+.sales-price-popover-foot {
+  padding: 5px 8px 2px;
+  margin-top: 4px;
+  border-top: 1px solid var(--nj-color-border-row);
+  font-size: 11px;
+  color: var(--nj-color-text-muted);
+}
+
+/* 吸底财务汇总栏 */
+.sales-footer-finance {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.sales-footer-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: var(--nj-font-size-body);
+  color: var(--nj-color-text-secondary);
+}
+.sales-footer-metric strong {
+  color: var(--nj-color-text);
+  font-weight: var(--nj-font-weight-semibold);
+}
+.sales-footer-metric.is-net strong {
+  font-size: 15px;
+  color: var(--nj-color-primary);
+  font-weight: var(--nj-font-weight-bold);
+}
+.sales-footer-metric.is-refund strong {
+  font-size: 15px;
+  color: var(--nj-color-error-text);
+  font-weight: var(--nj-font-weight-bold);
+}
+.sales-footer-discount {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--nj-font-size-small);
+  color: var(--nj-color-text-secondary);
+}
+.sales-footer-discount .nj-filter-control {
+  width: 92px;
+}
+.sales-footer-discount .arco-input-inner-wrapper {
+  height: 28px !important;
+  min-height: 28px !important;
+}
+.sales-footer-discount .arco-input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 销货单联单预览扩充样式（复用 SlipPrint.css 纸张壳子） */
+.sales-slip-c-seq { width: 22px; }
+.sales-slip-c-name { width: 78px; }
+.sales-slip-c-code { width: 70px; }
+.sales-slip-c-spec { width: 54px; }
+.sales-slip-c-size { width: auto; }
+.sales-slip-c-qty { width: 30px; }
+.sales-slip-c-price { width: 46px; }
+.sales-slip-c-amount { width: 52px; }
+
+.sales-slip-extra {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+.sales-slip-settle-table {
+  width: 58%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 10px;
+  line-height: 1.25;
+  color: #111;
+}
+.sales-slip-settle-table th,
+.sales-slip-settle-table td {
+  border: 1px solid #222;
+  padding: 2px 4px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sales-slip-settle-table th {
+  background: #fafafa;
+  font-weight: 600;
+}
+.sales-slip-amount-box {
+  max-width: 40%;
+  text-align: right;
+  font-size: 11px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.sales-slip-amount-box strong {
+  font-weight: 700;
+}
+.sales-slip-address {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px dashed #d9dfe8;
+  font-size: 10.5px;
+  color: #222;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sales-slip-cont-title {
+  margin: 4px 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.sales-slip-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--nj-color-text);
+}
+
+/* 列表业务类型轻标签与负数金额 */
+.sales-type-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--nj-font-size-small);
+  color: var(--nj-color-text-secondary);
+}
+.sales-type-badge.is-return {
+  color: var(--nj-color-error-text);
+  font-weight: var(--nj-font-weight-medium);
+}
+.sales-neg-num {
+  color: var(--nj-color-error-text);
+}
+.sales-skel-grid {
+  display: grid;
+  grid-template-columns: 186px 72px 64px repeat(7, minmax(0, 1fr)) 46px 64px 54px 84px 84px 110px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+}
