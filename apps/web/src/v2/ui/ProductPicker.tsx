@@ -230,12 +230,18 @@ export function UiProductPicker({
   const localInput=useRef<HTMLInputElement>(null);
   const input=inputRef ?? localInput;
   const scroll=useRef<HTMLDivElement>(null);
+  const valueRef=useRef(value);
+  valueRef.current=value;
+  const onChangeRef=useRef(onChange);
+  onChangeRef.current=onChange;
+  const pasteCtrl=useRef<AbortController | null>(null);
   const selected=new Set(value);
   const q=term.trim().toLowerCase();
   const hasRemoteSearch=Boolean(searchPage || searchIds);
   const [answer, setAnswer] = useState<{q:string; ids?:readonly string[]; page:number; hasMore:boolean; total?:number; loadingMore?:boolean; error?:boolean}>();
   const [attempt,retry] = useState(0);
   const loadMoreCtrl=useRef<AbortController | null>(null);
+  useEffect(()=>()=>{pasteCtrl.current?.abort();pasteCtrl.current=null;},[resolveBatchCodes]);
   useEffect(()=>{
     loadMoreCtrl.current?.abort();
     loadMoreCtrl.current=null;
@@ -289,7 +295,7 @@ export function UiProductPicker({
   const all=!!choices.length && choices.every(p=>selected.has(p.id));
   const active=items[index]??items[0];
   const first=resolve(value)[0];
-  const full=products.length>0 && products.every(p=>!isSelectable(p) || selected.has(p.id)) && !!value.length;
+  const full=!hasRemoteSearch && products.length>0 && products.every(p=>!isSelectable(p) || selected.has(p.id)) && !!value.length;
   function remember(ids:string[]){
     save(ids);
 
@@ -314,7 +320,7 @@ export function UiProductPicker({
   function visible(next:boolean){
     if(disabled && next)return;
     setOpen(next);
-    if(!next){reset('');setTab('history');}
+    if(!next){pasteCtrl.current?.abort();pasteCtrl.current=null;reset('');setTab('history');}
     else {const ids=memory(historyKey);save(ids);requestAnimationFrame(()=>input.current?.focus());}
   }
   function update(ids:string[]){
@@ -345,21 +351,35 @@ export function UiProductPicker({
   function paste(e:React.ClipboardEvent){
     if(isSingle)return;
     const raw=e.clipboardData.getData('text');
-    if(raw.length>65536){e.preventDefault();tell("粘贴内容过长，请分批粘贴");return;}
+    if(raw.length>65536){e.preventDefault();if(!open)setOpen(true);tell("粘贴内容过长，请分批粘贴");return;}
     const codes=[...new Set(raw.toLowerCase().split(/[\s,，;；、]+/).filter(Boolean))];
     if(new TextEncoder().encode(raw).length>65536||codes.length>100||codes.some(c=>c.length>100)){
-      e.preventDefault();tell('请分批粘贴，最多 100 款，每个款号不超过 100 字符');return;
+      e.preventDefault();if(!open)setOpen(true);tell('请分批粘贴，最多 100 款，每个款号不超过 100 字符');return;
     }
+    if(!codes.length)return;
     if(codes.length<2 && !raw.match(/[\s,，;；、]/))return;
     e.preventDefault();
+    if(!open)setOpen(true);
     if(resolveBatchCodes){
+      pasteCtrl.current?.abort();
       const ctrl=new AbortController();
+      pasteCtrl.current=ctrl;
       tell(`正在匹配 ${codes.length} 个款号…`);
       void resolveBatchCodes(codes,ctrl.signal).then(matchedIds=>{
-        if(new Set([...value,...matchedIds]).size>100){tell('最多选择 100 款，已保留原选择');return;}
-        reset('');setTab('selected');update([...value,...matchedIds]);
+        if(ctrl.signal.aborted || pasteCtrl.current!==ctrl)return;
+        pasteCtrl.current=null;
+        const latest=valueRef.current;
+        const merged=[...new Set([...latest,...matchedIds])];
+        if(merged.length>100){tell('最多选择 100 款，已保留原选择');return;}
+        reset('');setTab('selected');
+        onChangeRef.current(merged);
+        input.current?.focus();
         tell('匹配 '+matchedIds.length+' 款'+(codes.length>matchedIds.length?'，跳过 '+(codes.length-matchedIds.length)+' 个未匹配款号':''));
-      }).catch(()=>{ tell('批量匹配款号失败，请重试'); });
+      }).catch(()=>{
+        if(ctrl.signal.aborted || pasteCtrl.current!==ctrl)return;
+        pasteCtrl.current=null;
+        tell('批量匹配款号失败，请重试');
+      });
       return;
     }
     const matches=codes.map(c=>products.find(p=>isSelectable(p) && p.styleCode.toLowerCase()===c)).filter((p):p is ProductChoice=>!!p);
@@ -426,6 +446,7 @@ export function UiProductPicker({
         placeholder={first?'':(placeholder ?? '款号 / 名称 / 货号')} value={term} onPaste={isSingle ? undefined : paste}
         onClick={e=>{if(open)e.stopPropagation();}} onFocus={()=>{if(!open){const ids=memory(historyKey);save(ids);}}}
         onChange={e=>{
+          pasteCtrl.current?.abort();pasteCtrl.current=null;
           const text=e.target.value;
           const original=beforeErase.current || term.trim();
           setOpen(true);setTab('history');reset(text);
@@ -441,7 +462,7 @@ export function UiProductPicker({
           if(e.key==='Enter'){if(showingHistory && history[index])replay(history[index]);else if(active)pick(active);return;}
           navigate(e.key==='Home'?0:e.key==='End'?rowCount-1:index+(e.key==='ArrowDown'?1:-1));
         }}/>
-      {!isInline && !disabled && !!value.length&&!term&&<button type="button" className="nj-field-clear" title="清空已选商品" aria-label="清空已选商品" onClick={e=>{e.stopPropagation();update([]);}}>×</button>}
+      {!isInline && !disabled && !!value.length&&!term&&<button type="button" className="nj-field-clear" title="清空已选商品" aria-label="清空已选商品" onClick={e=>{e.stopPropagation();pasteCtrl.current?.abort();pasteCtrl.current=null;update([]);}}>×</button>}
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">{open?<><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></>:<path d="m6 9 6 6 6-6"/>}</svg>
     </div>
   </Trigger>;

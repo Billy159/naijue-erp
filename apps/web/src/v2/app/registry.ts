@@ -2,6 +2,12 @@ import type { ComponentType } from 'react';
 import type { AuthenticationPrincipal } from '../../authentication/contracts.ts';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
 import { TransferPageV2, type TransferRouteState } from '../pages/transfer/TransferPageV2.tsx';
+import { InventoryPageV2 } from '../pages/inventory/InventoryPageV2.tsx';
+import {
+  formatInventoryRouteHash,
+  parseInventoryRouteHash,
+  type InventoryRouteState,
+} from '../pages/inventory/preferences.ts';
 import type { V2Session } from './runtime.ts';
 import {
   canAccessRoute,
@@ -42,5 +48,16 @@ export const V2_ROUTE_REGISTRY: readonly V2RegisteredRoute[] = [
     canAccess: subject => canAccessRoute('transfer', subject),
     prompts: createDocumentRoutePrompts('调拨单'),
     component: TransferPageV2,
+  },
+  {
+    key: 'inventory',
+    label: '库存状况表',
+    defaultHash: '#inventory',
+    matchPath: path => path === 'inventory',
+    parseHash: (rawHash): InventoryRouteState => parseInventoryRouteHash(rawHash),
+    formatHash: (state: InventoryRouteState) => formatInventoryRouteHash(state),
+    canAccess: subject => canAccessRoute('inventory', subject),
+    prompts: createDocumentRoutePrompts('库存状况表'),
+    component: InventoryPageV2,
   },
 ];
