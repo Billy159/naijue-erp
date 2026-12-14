@@ -128,6 +128,34 @@ export function formatTenthsToDisplay(tenths: number): string {
   return tenths % 10 === 0 ? String(tenths / 10) : `${Math.trunc(tenths / 10)}.${tenths % 10}`;
 }
 
+/**
+ * Format read-only discount display for a persisted sales line:
+ * - Returns null for gift lines (rendered as V2 light Tag).
+ * - Uses persisted discountTenths when present; otherwise back-calculates from dealPrice / referencePrice
+ *   so UNIT_PRICE lines (99% of store sales) always display an accurate discount like "3折" / "3.3折".
+ */
+export function formatSalesReadOnlyDiscount(line: {
+  readonly isGift: boolean | null;
+  readonly discountTenths: number | null;
+  readonly referencePrice: string | null;
+  readonly dealPrice: string;
+}): string | null {
+  if (line.isGift === true) return null;
+  if (line.discountTenths != null) {
+    return `${formatTenthsToDisplay(line.discountTenths)}折`;
+  }
+  if (line.referencePrice == null) return '—';
+  try {
+    const ref = BigInt(line.referencePrice);
+    const deal = BigInt(line.dealPrice);
+    if (ref <= 0n || deal < 0n) return '—';
+    const tenths = (deal * 100n + ref / 2n) / ref;
+    return tenths % 10n === 0n ? `${tenths / 10n}折` : `${tenths / 10n}.${tenths % 10n}折`;
+  } catch {
+    return '—';
+  }
+}
+
 export function formatMinorToYuan(minor: bigint): string {
   const neg = minor < 0n;
   const abs = neg ? -minor : minor;

@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { createPortal } from 'react-dom';
+import { Tag } from '@arco-design/web-react';
 import type {
   CurrentFormProduct,
   CurrentSalesReferenceItem,
 } from '../../../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
-import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { documentSpecOptions } from '../../../current-form/document-fit-default.ts';
@@ -24,20 +23,16 @@ import {
   UiModal,
   UiProductPicker,
   UiSelect,
-  UiSizeMatrix,
   UiWarehousePicker,
   type ProductChoice,
   type UiProductSearchPageResult,
-  type UiSizeMatrixExtraColumn,
-  type UiSizeMatrixRow,
-  type UiSizeMatrixRowError,
-  type UiSizeMatrixSection,
 } from '../../ui/index.ts';
 import {
   buildSalesStaffChoices,
   buildSalesWarehousePickerOptions,
   groupSalesRetouchedImages,
 } from './adapters.ts';
+import { SalesBatchSizeModalV2, SalesPriceInputWithPopover } from './SalesBatchSizeModalV2.tsx';
 import type { SalesLabelLineInput, SalesLabelModalRequest } from './SalesLabelModalV2.tsx';
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import {
@@ -48,20 +43,23 @@ import {
   formatCreditLimitText,
   formatMinorToYuan,
   formatSalesPaymentStatusText,
+  formatTenthsToDisplay,
   isExplicitZeroSettlementRow,
   isNonRetailCustomer,
   parseYuanToMinor,
   productReferencePrice,
-  resolveEditableSectionSizes,
   resolveSalesRowPriceDisplay,
   salesInputMoney,
   salesRowNeedsZeroConfirmation,
   type SalesLiveMoneySummary,
   type SalesRoleCapabilities,
 } from './sales-v2-core.ts';
-import type { SalesMatrixDraftRow, V2SalesSession, V2SalesStaffOption } from './session.ts';
-
-const DEFAULT_EMPTY_SIZES = ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL', '无尺码'].map(name => ({ id: name, name }));
+import {
+  getSalesRowQuantity,
+  type SalesMatrixDraftRow,
+  type V2SalesSession,
+  type V2SalesStaffOption,
+} from './session.ts';
 
 const SCAN_BTN_ICON = (
   <svg className="td-scan-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -81,6 +79,14 @@ export interface SalesHeaderFieldErrors {
   settlement?: string;
 }
 
+export interface SalesSkuRowError {
+  readonly color?: string;
+  readonly fit?: string;
+  readonly size?: string;
+  readonly qty?: string;
+  readonly dealPrice?: string;
+}
+
 export interface SalesEditableFooterStats {
   readonly styles: number;
   readonly money: SalesLiveMoneySummary;
@@ -94,6 +100,15 @@ export interface SalesEditableFooterStats {
   readonly belowMinimumCount: number;
 }
 
+function computeImpliedDiscountLabel(dealMinor: bigint | null, refPrice: string | null): string | null {
+  if (dealMinor === null || dealMinor < 0n || !refPrice) return null;
+  const refMinor = parseYuanToMinor(refPrice);
+  if (refMinor === null || refMinor <= 0n) return null;
+  const tenths = Number((dealMinor * 100n + refMinor / 2n) / refMinor);
+  if (!Number.isFinite(tenths) || tenths < 0 || tenths > 100) return null;
+  return `${formatTenthsToDisplay(tenths)}折`;
+}
+
 export function SalesEditableBodyV2(p: {
   session: V2SalesSession;
   principal: AuthenticationPrincipal;
@@ -104,13 +119,12 @@ export function SalesEditableBodyV2(p: {
   docNumber?: string;
   originalDetail?: SalesDetailDto | null;
   fieldErrors: SalesHeaderFieldErrors;
-  rowErrors: Record<string, UiSizeMatrixRowError>;
+  rowErrors: Record<string, SalesSkuRowError>;
   onClearFieldError: (key: keyof SalesHeaderFieldErrors) => void;
   onClearRowError: (rowKey: string) => void;
   viewProduct: SalesViewedProductTarget | null;
   onToggleViewProduct: (target: SalesViewedProductTarget) => void;
   scanOpen: boolean;
-  splitActive?: boolean;
   onToggleScan: () => void;
   onOpenRowLabel: (req: SalesLabelModalRequest) => void;
   onFooterChange: (info: SalesEditableFooterStats) => void;
@@ -132,10 +146,13 @@ export function SalesEditableBodyV2(p: {
   const [refRetry, setRefRetry] = useState(0);
   const [hallSyncNotice, setHallSyncNotice] = useState('');
 
-  // Size groups dictionary
+  // Size groups dictionary (used for canonical size ordering & wholesale batch size modal)
   const [groups, setGroups] = useState<ReadonlyMap<string, DictionarySizeGroup>>(() => new Map());
   const [groupError, setGroupError] = useState(false);
   const [groupRetry, setGroupRetry] = useState(0);
+
+  // Wholesale multi-size quick entry modal
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
 
   // Entry product search cache (customer-scoped for accurate wholesale/lastDealPrice/minimumPrice)
   const [entryProductMap, setEntryProductMap] = useState<ReadonlyMap<string, CurrentFormProduct>>(() => new Map());
@@ -143,44 +160,20 @@ export function SalesEditableBodyV2(p: {
   entryProductMapRef.current = entryProductMap;
   const entryInputRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const [autoFocusRowKey, setAutoFocusRowKey] = useState<string | undefined>(undefined);
-
-  // Price popover (wholesale & historical deal price quick pick)
-  const [priceMenu, setPriceMenu] = useState<{ rowId: string; top?: number; bottom?: number; left: number; maxHeight: number } | null>(null);
-  const openPriceMenu = (rowId: string, el: HTMLInputElement) => {
-    const rect = el.getBoundingClientRect();
-    const left = Math.max(8, Math.min(rect.right - 228, window.innerWidth - 236));
-    const below = Math.max(0, window.innerHeight - rect.bottom - 12);
-    const above = Math.max(0, rect.top - 12);
-    const up = below < 260 && above > below;
-    const maxHeight = Math.max(120, Math.min(300, up ? above : below));
-    setPriceMenu(up ? { rowId, bottom: window.innerHeight - rect.top + 4, left, maxHeight } : { rowId, top: rect.bottom + 4, left, maxHeight });
-  };
-  useEffect(() => {
-    if (!priceMenu) return;
-    const dismiss = (e: Event) => {
-      if (e.type === 'scroll' && e.target instanceof HTMLElement && e.target.closest('.sales-price-popover')) return;
-      setPriceMenu(null);
-    };
-    window.addEventListener('scroll', dismiss, true);
-    window.addEventListener('resize', dismiss);
-    return () => {
-      window.removeEventListener('scroll', dismiss, true);
-      window.removeEventListener('resize', dismiss);
-    };
-  }, [priceMenu]);
+  const [autoFocusRowId, setAutoFocusRowId] = useState<string | null>(null);
 
   // Confirmation dialogs
   const [deleting, setDeleting] = useState<{ rowId: string; label: string } | null>(null);
   const [undoRow, setUndoRow] = useState<{ row: SalesMatrixDraftRow; index: number; label: string } | null>(null);
   const [mergePrompt, setMergePrompt] = useState<{
     rowId: string;
-    kind: 'color' | 'fit';
+    kind: 'color' | 'fit' | 'size';
     nextId: string;
     productCode: string;
     productName: string;
     nextColorName: string;
     nextFitName: string;
+    nextSizeName: string;
     movingQuantity: string;
   } | null>(null);
   const [zeroConfirmRowId, setZeroConfirmRowId] = useState<string | null>(null);
@@ -192,6 +185,32 @@ export function SalesEditableBodyV2(p: {
     const t = window.setTimeout(() => setUndoRow(null), 5000);
     return () => window.clearTimeout(t);
   }, [undoRow]);
+
+  // Auto-focus the next missing field (color -> fit -> size -> qty) after adding/replacing a product row
+  useEffect(() => {
+    if (!autoFocusRowId) return;
+    const row = draft.rows.find(r => r.id === autoFocusRowId);
+    if (!row || row.phase !== 'ready') return;
+    setAutoFocusRowId(null);
+    requestAnimationFrame(() => {
+      const container = rootRef.current;
+      if (!container) return;
+      const esc = CSS.escape(row.id);
+      if (!row.color) {
+        container.querySelector<HTMLElement>(`[data-sales-spec="${esc}:color"] .arco-select-view`)?.focus();
+      } else if (!row.fit) {
+        container.querySelector<HTMLElement>(`[data-sales-spec="${esc}:fit"] .arco-select-view`)?.focus();
+      } else if (!row.size) {
+        container.querySelector<HTMLElement>(`[data-sales-spec="${esc}:size"] .arco-select-view`)?.focus();
+      } else {
+        const qtyInput = container.querySelector<HTMLInputElement>(`input[data-sales-qty="${esc}"]`);
+        if (qtyInput && !qtyInput.disabled) {
+          qtyInput.focus();
+          qtyInput.select();
+        }
+      }
+    });
+  }, [autoFocusRowId, draft.rows]);
 
   // Load halls & staff
   useEffect(() => {
@@ -317,15 +336,13 @@ export function SalesEditableBodyV2(p: {
         if (!list?.length) continue;
         const recommended = list.filter(a => a.isRecommended);
         const picked = recommended.length === 1 ? recommended[0] : (list.length === 1 ? list[0] : null);
-        if (picked) {
-          m.setSettlementAccount(row.key, picked);
-        }
+        if (picked) m.setSettlementAccount(row.key, picked);
         autoFillAccountForMethodRef.current.delete(token);
         autoFillAccountForMethodRef.current.delete(`*:${row.method.id}`);
       }
     });
     return () => ctrl.abort();
-  }, [methodIdsWanted, hallIdValue, p.session.current, p.session.scope, p.denied]);
+  }, [methodIdsWanted, hallIdValue, p.session.current, p.session.scope, p.denied, m]);
 
   // Preload initial products for picker whenever hall/customer changes
   const customerIdValue = draft.customer?.id ?? null;
@@ -347,7 +364,7 @@ export function SalesEditableBodyV2(p: {
     return () => ctrl.abort();
   }, [p.session.current, p.session.scope, hallIdValue, customerIdValue, p.denied]);
 
-  // Ensure size groups for all rows are loaded
+  // Ensure size groups for all rows are loaded (canonical size ordering + dictionary health check)
   const groupIdsWanted = JSON.stringify(
     [...new Set(draft.rows.flatMap(r => (r.product.sizeGroupId ? [String(r.product.sizeGroupId)] : [])))].sort(),
   );
@@ -550,37 +567,11 @@ export function SalesEditableBodyV2(p: {
     preservesHistoricalSale: Boolean(draft.historicalSaleOrigin),
   }), [draft]);
 
-  const hasDiscountRow = useMemo(() => draft.rows.some(r => r.pricingRule === 'DISCOUNT'), [draft.rows]);
-  const [showDiscountCols, setShowDiscountCols] = useState(hasDiscountRow);
-  useEffect(() => {
-    if (hasDiscountRow) setShowDiscountCols(true);
-  }, [hasDiscountRow]);
-
-  const hasFieldError = Object.keys(p.fieldErrors).length > 0;
-  const [headerCollapsed, setHeaderCollapsed] = useState(Boolean(p.splitActive) && !hasFieldError);
-  useEffect(() => {
-    setHeaderCollapsed(Boolean(p.splitActive) && !hasFieldError);
-  }, [p.splitActive, hasFieldError]);
-
   const nonRetail = isNonRetailCustomer(draft.customer);
   const creditStatus = useMemo(() => computeSalesCreditStatus(draft.customer, money, draft.isCutoffHistory), [draft.customer, money, draft.isCutoffHistory]);
   const belowMinRows = useMemo(() => findBelowMinimumMatrixRows(draft.rows.map(r => ({ ...r, key: r.id }))), [draft.rows]);
   const belowMinKeySet = useMemo(() => new Set(belowMinRows.map(b => b.rowKey)), [belowMinRows]);
   const showBelowMinWarning = belowMinRows.length > 0 && (p.caps.hideWholesalePrices || !nonRetail);
-
-  const rowById = useMemo(() => new Map(draft.rows.map(r => [r.id, r])), [draft.rows]);
-
-  // Group rows by size group
-  const groupedSections = useMemo(() => {
-    const sgIds = [...new Set(draft.rows.flatMap(r => (r.product.sizeGroupId ? [String(r.product.sizeGroupId)] : [])))];
-    return sgIds
-      .map(id => ({
-        id,
-        group: groups.get(id),
-        rows: draft.rows.filter(r => r.product.sizeGroupId === id),
-      }))
-      .sort((a, b) => compareSizeGroupRank(a.group, b.group));
-  }, [draft.rows, groups]);
 
   const styleCount = useMemo(() => new Set(draft.rows.map(r => r.product.id)).size, [draft.rows]);
   const qtyTotals = useMemo(() => {
@@ -599,7 +590,8 @@ export function SalesEditableBodyV2(p: {
     }
     return { outgoingQty, incomingQty, giftQty, netQty: outgoingQty - incomingQty + giftQty };
   }, [draft.rows]);
-  const sizeGroupUnavailable = groupError || groupedSections.some(sec => !sec.group);
+
+  const sizeGroupUnavailable = groupError;
 
   useEffect(() => {
     p.onFooterChange({
@@ -611,198 +603,12 @@ export function SalesEditableBodyV2(p: {
     });
   }, [styleCount, money, qtyTotals, sizeGroupUnavailable, belowMinRows.length]);
 
-  const matrixSections: UiSizeMatrixSection[] = useMemo(() => groupedSections.map(sec => {
-    const sizeList = resolveEditableSectionSizes(sec.group, sec.rows);
-    const matrixSizes = sizeList.length ? sizeList : DEFAULT_EMPTY_SIZES;
-    const rows: UiSizeMatrixRow[] = sec.rows.map(row => {
-      const qtyRecord: Record<string, string> = {};
-      for (const sz of matrixSizes) {
-        const raw = row.sizeQuantities[sz.id] ?? '';
-        qtyRecord[sz.id] = raw === '0' || raw === '-0' ? '' : raw;
-      }
-      return {
-        key: row.id,
-        productId: row.product.id,
-        productCode: row.product.code,
-        productName: row.product.name,
-        color: row.color?.name ?? '',
-        fit: row.fit?.name ?? '',
-        quantities: qtyRecord,
-        ...(row.phase !== 'ready' ? { availableSizeIds: [] } : {}),
-        ...(row.phase === 'error' ? { replacementNotice: '规格读取失败，可在上方重试或删除' } : {}),
-      };
-    });
-    return {
-      sizeGroupId: sec.id,
-      sizeGroupName: sec.group?.name ?? '尺码组',
-      sizes: matrixSizes,
-      rows,
-    };
-  }), [groupedSections]);
-
-  // Default 2 price columns: 成交单价(80) / 金额(82); optional 参考价(56) / 折扣(46) on demand
-  const extraColumns: readonly UiSizeMatrixExtraColumn[] = useMemo(() => {
-    const discountCols: UiSizeMatrixExtraColumn[] = showDiscountCols
-      ? [
-          {
-            key: 'refPrice',
-            title: '参考价',
-            width: 56,
-            align: 'right',
-            placement: 'after-subtotal',
-            render: row => {
-              const dr = rowById.get(row.key);
-              const ref = dr ? productReferencePrice(dr.product) : null;
-              return <span className="sales-mx-ref-val">{ref ?? '—'}</span>;
-            },
-          },
-          {
-            key: 'discount',
-            title: '折扣',
-            width: 46,
-            align: 'right',
-            placement: 'after-subtotal',
-            render: (row, ctx) => {
-              const dr = rowById.get(row.key);
-              if (!dr) return null;
-              const disp = resolveSalesRowPriceDisplay(dr);
-              return (
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  className="sales-mx-input"
-                  aria-label={`${dr.product.code} 折扣`}
-                  placeholder="折"
-                  value={disp.discount}
-                  disabled={ctx.disabled || dr.isGift === true}
-                  onChange={e => {
-                    p.onClearRowError(row.key);
-                    m.updateRowPricing(dr.id, { pricingRule: 'DISCOUNT', discount: e.target.value, zeroConfirmed: false });
-                  }}
-                />
-              );
-            },
-          },
-        ]
-      : [];
-    return [
-      ...discountCols,
-      {
-        key: 'dealPrice',
-        title: '成交单价',
-        width: showDiscountCols ? 74 : 80,
-        align: 'right',
-        placement: 'after-subtotal',
-        render: (row, ctx) => {
-          const dr = rowById.get(row.key);
-          if (!dr) return null;
-          const disp = resolveSalesRowPriceDisplay(dr);
-          const refPrice = productReferencePrice(dr.product);
-          const canShowMenu = !p.caps.hideWholesalePrices
-            && nonRetail
-            && dr.isGift !== true
-            && !ctx.disabled
-            && ((dr.product.wholesalePrices && dr.product.wholesalePrices.length > 0) || dr.product.lastDealPrice != null);
-          const isHistoryMatch = canShowMenu && dr.product.lastDealPrice != null && disp.dealPrice === dr.product.lastDealPrice;
-          const isBelowMin = belowMinKeySet.has(dr.id);
-          const needsZero = salesRowNeedsZeroConfirmation(dr);
-          const titleParts: string[] = [];
-          if (isBelowMin) titleParts.push(`低于最低售价 ¥${dr.product.minimumPrice}`);
-          if (isHistoryMatch && dr.product.lastDealDate) titleParts.push(`客户历史价（${dr.product.lastDealDate}）`);
-          if (refPrice) titleParts.push(`参考价 ¥${refPrice}${disp.discount ? `（${disp.discount}折）` : ''}`);
-          return (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-              {dr.isGift === true ? (
-                <span className="sales-mx-gift-tag" style={{ marginLeft: 'auto' }}>赠品 0</span>
-              ) : (
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  data-sales-deal-price={dr.id}
-                  className={`sales-mx-input${ctx.error ? ' is-danger' : isBelowMin ? ' is-warn' : ''}`}
-                  aria-label={`${dr.product.code} 成交单价`}
-                  placeholder={isHistoryMatch ? '' : (refPrice ? `¥${refPrice}` : '单价')}
-                  title={titleParts.length ? titleParts.join(' · ') : undefined}
-                  value={disp.dealPrice}
-                  disabled={ctx.disabled}
-                  onFocus={e => { if (canShowMenu) openPriceMenu(dr.id, e.currentTarget); }}
-                  onClick={e => { if (canShowMenu) openPriceMenu(dr.id, e.currentTarget); }}
-                  onBlur={() => setPriceMenu(cur => (cur?.rowId === dr.id ? null : cur))}
-                  onKeyDown={e => {
-                    if (e.key === 'Escape' && priceMenu?.rowId === dr.id) {
-                      e.stopPropagation();
-                      setPriceMenu(null);
-                    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      setPriceMenu(null);
-                      entryInputRef.current?.focus();
-                      entryInputRef.current?.select();
-                    }
-                  }}
-                  onChange={e => {
-                    p.onClearRowError(row.key);
-                    m.updateRowPricing(dr.id, { dealPrice: e.target.value, pricingRule: 'UNIT_PRICE', zeroConfirmed: false });
-                  }}
-                />
-              )}
-              {needsZero && !ctx.disabled ? (
-                <button
-                  type="button"
-                  className="nj-mx-link"
-                  style={{ fontSize: 11, flexShrink: 0 }}
-                  title="点击确认按 0 元普通商品销售"
-                  onClick={() => setZeroConfirmRowId(dr.id)}
-                >
-                  确0
-                </button>
-              ) : null}
-            </div>
-          );
-        },
-      },
-      {
-        key: 'lineAmount',
-        title: '金额',
-        width: showDiscountCols ? 76 : 82,
-        align: 'right',
-        placement: 'after-subtotal',
-        render: row => {
-          const dr = rowById.get(row.key);
-          if (!dr) return null;
-          const { dealMinor } = resolveSalesRowPriceDisplay(dr);
-          if (dealMinor === null) return <span className="nj-muted">—</span>;
-          let qtySum = 0n;
-          let hasQty = false;
-          for (const raw of Object.values(dr.sizeQuantities)) {
-            const s = raw.trim();
-            if (!s) continue;
-            if (!/^-?[1-9]\d{0,18}$/.test(s)) return <span className="nj-muted">—</span>;
-            qtySum += BigInt(s);
-            hasQty = true;
-          }
-          if (!hasQty) return null;
-          const amt = qtySum * dealMinor;
-          return (
-            <span className={`sales-mx-amt-val${amt < 0n ? ' is-negative' : ''}`}>
-              {formatMinorToYuan(amt)}
-            </span>
-          );
-        },
-      },
-    ];
-  }, [rowById, showDiscountCols, p.caps.hideWholesalePrices, nonRetail, belowMinKeySet, priceMenu?.rowId, m, p.onClearRowError]);
-
-  // Keyboard flow: Enter after last size cell jumps to that row's dealPrice input (then Enter there jumps to product search)
-  const focusDealPriceForLastRow = () => {
-    const active = document.activeElement as HTMLInputElement | null;
-    const rowKey = active?.dataset.rowKey;
-    if (rowKey) {
-      const priceInput = rootRef.current?.querySelector<HTMLInputElement>(`input[data-sales-deal-price="${CSS.escape(rowKey)}"]`);
-      if (priceInput && !priceInput.disabled) {
-        priceInput.focus();
-        priceInput.select();
-        return;
-      }
+  const focusDealPriceOrEntry = (rowId: string) => {
+    const priceInput = rootRef.current?.querySelector<HTMLInputElement>(`input[data-sales-deal-price="${CSS.escape(rowId)}"]`);
+    if (priceInput && !priceInput.disabled) {
+      priceInput.focus();
+      priceInput.select();
+      return;
     }
     entryInputRef.current?.focus();
     entryInputRef.current?.select();
@@ -831,52 +637,54 @@ export function SalesEditableBodyV2(p: {
     return lines;
   };
 
-  const handleSpecChange = (row: UiSizeMatrixRow, kind: 'color' | 'fit', nextId: string) => {
+  const handleSpecChange = (dr: SalesMatrixDraftRow, kind: 'color' | 'fit' | 'size', nextId: string) => {
     if (!nextId) return;
-    p.onClearRowError(row.key);
-    const res = m.replaceRowSpec(row.key, kind, nextId, false);
-    if (res.status === 'needs-merge' && res.nextColor && res.nextFit) {
+    p.onClearRowError(dr.id);
+    const res = m.replaceRowSpec(dr.id, kind, nextId, false);
+    if (res.status === 'needs-merge' && res.nextColor && res.nextFit && res.nextSize) {
       setMergePrompt({
-        rowId: row.key,
+        rowId: dr.id,
         kind,
         nextId,
-        productCode: row.productCode,
-        productName: row.productName,
+        productCode: dr.product.code,
+        productName: dr.product.name,
         nextColorName: res.nextColor.name,
         nextFitName: res.nextFit.name,
+        nextSizeName: res.nextSize.name,
         movingQuantity: res.movingQuantity ?? '0',
+      });
+      return;
+    }
+    if (res.status === 'updated' && kind === 'size') {
+      requestAnimationFrame(() => {
+        const qtyInput = rootRef.current?.querySelector<HTMLInputElement>(`input[data-sales-qty="${CSS.escape(dr.id)}"]`);
+        if (qtyInput && !qtyInput.disabled) {
+          qtyInput.focus();
+          qtyInput.select();
+        }
       });
     }
   };
 
-  const lastSec = matrixSections[matrixSections.length - 1];
-  const entrySizes = lastSec ? lastSec.sizes : DEFAULT_EMPTY_SIZES;
-  const entryGroupId = lastSec ? lastSec.sizeGroupId : '__default__';
+  const getSortedSizeChoices = (dr: SalesMatrixDraftRow): { value: string; label: string }[] => {
+    const filtered = dr.skus.filter(s =>
+      (!dr.color || s.colorId === dr.color.id)
+      && (!dr.fit || s.fitId === dr.fit.id),
+    );
+    const pool = filtered.length ? filtered : dr.skus;
+    const byId = new Map<string, string>();
+    for (const s of pool) if (!byId.has(s.sizeId)) byId.set(s.sizeId, s.sizeName);
+    if (dr.size && !byId.has(dr.size.id)) byId.set(dr.size.id, dr.size.name);
 
-  const entryRowNode = (
-    <UiProductPicker
-      mode="single"
-      variant="inline"
-      allowDisabledSelection={false}
-      placeholder="搜索款号 / 名称添加商品"
-      inputRef={entryInputRef}
-      products={entryProductChoices}
-      searchPage={searchEntryProductsPage}
-      readDetail={readEntryProductDetail}
-      historyKey={`nj.erp.sales.entryProducts:${p.principal.accountId}`}
-      value={[]}
-      onChange={ids => {
-        const pickedId = ids[0];
-        if (!pickedId) return;
-        const found = entryProductMap.get(pickedId);
-        if (found) {
-          void m.addProductRow(found).then(res => {
-            if (res.ok && res.rowId) setAutoFocusRowKey(res.rowId);
-          });
-        }
-      }}
-    />
-  );
+    const sg = dr.product.sizeGroupId ? groups.get(dr.product.sizeGroupId) : undefined;
+    const orderById = new Map<string, number>();
+    if (sg) {
+      sg.sizes.forEach((sz, index) => orderById.set(sz.id, index));
+    }
+    return [...byId.entries()]
+      .sort(([idA], [idB]) => (orderById.get(idA) ?? Number.MAX_SAFE_INTEGER) - (orderById.get(idB) ?? Number.MAX_SAFE_INTEGER))
+      .map(([value, label]) => ({ value, label }));
+  };
 
   // Payment rows (Scheme B: top row 2)
   const paymentRows = draft.settlements.length > 0 ? draft.settlements : [null];
@@ -890,68 +698,6 @@ export function SalesEditableBodyV2(p: {
   const failedSkuRows = draft.rows.filter(r => r.product.sizeGroupId && r.phase === 'error');
   const errorBannerText = [state.notice, state.errors.join('；')].filter(Boolean).join('；');
 
-  const activePriceMenuRow = priceMenu ? rowById.get(priceMenu.rowId) : undefined;
-  const pricePopoverNode = priceMenu && activePriceMenuRow && typeof document !== 'undefined'
-    ? createPortal(
-        <div
-          className="sales-price-popover"
-          role="listbox"
-          aria-label="批发价与历史价快捷选择"
-          style={{
-            left: priceMenu.left,
-            maxHeight: priceMenu.maxHeight,
-            ...(priceMenu.top !== undefined ? { top: priceMenu.top } : { bottom: priceMenu.bottom }),
-          }}
-        >
-          <div className="sales-price-popover-head">
-            <span>价格档位{productReferencePrice(activePriceMenuRow.product) ? ` · 参考价 ¥${productReferencePrice(activePriceMenuRow.product)}` : ''}</span>
-            <span>单价</span>
-          </div>
-          {activePriceMenuRow.product.lastDealPrice != null ? (
-            <button
-              type="button"
-              role="option"
-              className="sales-price-option is-history"
-              onMouseDown={e => {
-                e.preventDefault();
-                m.updateRowPricing(activePriceMenuRow.id, {
-                  dealPrice: activePriceMenuRow.product.lastDealPrice!,
-                  pricingRule: 'UNIT_PRICE',
-                  zeroConfirmed: false,
-                });
-                setPriceMenu(null);
-              }}
-            >
-              <span>历史成交价{activePriceMenuRow.product.lastDealDate ? ` (${activePriceMenuRow.product.lastDealDate})` : ''}</span>
-              <strong>¥{activePriceMenuRow.product.lastDealPrice}</strong>
-            </button>
-          ) : null}
-          {(activePriceMenuRow.product.wholesalePrices ?? []).map(opt => (
-            <button
-              type="button"
-              role="option"
-              key={opt.tier}
-              className="sales-price-option"
-              onMouseDown={e => {
-                e.preventDefault();
-                m.updateRowPricing(activePriceMenuRow.id, {
-                  dealPrice: opt.price,
-                  pricingRule: 'UNIT_PRICE',
-                  zeroConfirmed: false,
-                });
-                setPriceMenu(null);
-              }}
-            >
-              <span>{opt.label}</span>
-              <strong>¥{opt.price}</strong>
-            </button>
-          ))}
-          <div className="sales-price-popover-foot">点击选用 · 也可直接手填</div>
-        </div>,
-        document.body,
-      )
-    : null;
-
   const roundOffBlocked = Boolean(draft.historicalSaleOrigin) || isReturn || money.hasNegativeQty;
   const canQuickRoundOff = !p.busy
     && !roundOffBlocked
@@ -964,33 +710,12 @@ export function SalesEditableBodyV2(p: {
     && money.grossMinor >= money.orderDiscountMinor + money.differenceMinor;
   const showBalanceBox = creditStatus.showBalance && !p.caps.lockRetailCustomer;
   const showRoundOffField = !isReturn;
+  const tableDisabled = p.busy || sizeGroupUnavailable;
 
   return (
     <div ref={rootRef} style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 0%', minHeight: 0 }}>
-      {headerCollapsed && !hasFieldError ? (
-        <div className="sales-meta-collapsed">
-          <div className="sales-meta-collapsed-items">
-            <strong>{draft.businessDate || '未选日期'}</strong>
-            <span className="sales-meta-collapsed-sep">/</span>
-            <span className={isReturn ? 'sales-neg-num' : undefined}>{isReturn ? '退货' : '销售'}</span>
-            <span className="sales-meta-collapsed-sep">/</span>
-            <span>{draft.hall?.name ?? '未选营业厅'}</span>
-            <span className="sales-meta-collapsed-sep">/</span>
-            <span>{draft.customer?.name ?? '未选客户'}</span>
-            <span className="sales-meta-collapsed-sep">/</span>
-            <span>{draft.warehouse?.name ?? '未选出库仓'}</span>
-            {paymentStatusText ? (
-              <>
-                <span className="sales-meta-collapsed-sep">/</span>
-                <span className={`sales-payment-status ${money.balanced ? 'is-balanced' : 'is-unbalanced'}`}>{paymentStatusText}</span>
-              </>
-            ) : null}
-          </div>
-          <UiCellLink onClick={() => setHeaderCollapsed(false)}>展开表头</UiCellLink>
-        </div>
-      ) : (
-        <div className="td-doc-meta is-editable">
-          <div className="sales-meta-grid-12">
+      <div className="td-doc-meta is-editable">
+        <div className="sales-meta-grid-12">
           {/* Row 1: 6 equal columns */}
           <div className="td-meta-field sales-col-2">
             <span className="td-meta-label">单据日期 <em className="td-req">*</em></span>
@@ -1085,15 +810,22 @@ export function SalesEditableBodyV2(p: {
           </div>
 
           <div className="td-meta-field sales-col-2">
-            <span className="td-meta-label">客户 <em className="td-req">*</em></span>
+            <div className="sales-balance-label-row">
+              <span className="td-meta-label">客户 <em className="td-req">*</em></span>
+              {p.caps.lockRetailCustomer && draft.hall && !draft.customer && !p.busy ? (
+                <UiCellLink onClick={() => void syncHallDependents(draft.hall!.id, false)}>重试</UiCellLink>
+              ) : null}
+            </div>
             <div className={`nj-field-err-wrap${p.fieldErrors.customer ? ' is-field-error' : ''}`}>
               {p.caps.lockRetailCustomer ? (
-                <div className="sales-locked-customer" title={draft.customer?.name ?? '本营业厅默认零售客户'}>
-                  <span>{draft.customer?.name ?? (draft.hall ? '未配置默认零售客户' : '请先选择营业厅')}</span>
-                  {draft.hall && !draft.customer && !p.busy ? (
-                    <UiCellLink onClick={() => void syncHallDependents(draft.hall!.id, false)}>重试</UiCellLink>
-                  ) : null}
-                </div>
+                <UiFilterInput
+                  aria-label="客户"
+                  disabled
+                  allowClear={false}
+                  title={draft.customer?.name ?? '本营业厅默认零售客户'}
+                  value={draft.customer?.name ?? (draft.hall ? '未配置默认零售客户' : '请先选择营业厅')}
+                  onChange={() => {}}
+                />
               ) : (
                 <UiSelect
                   ariaLabel="客户"
@@ -1153,7 +885,7 @@ export function SalesEditableBodyV2(p: {
             </div>
           </div>
 
-          {/* Row 2 (Scheme B + Top Round-Off): Customer balance + 抹零 + Multi-payment rows + Note */}
+          {/* Row 2: Customer balance + 抹零 + Multi-payment rows + Note */}
           {showBalanceBox ? (
             <div className="td-meta-field sales-col-2">
               <div className="sales-balance-label-row">
@@ -1162,9 +894,11 @@ export function SalesEditableBodyV2(p: {
                   <span className="sales-credit-meta">额度 {formatCreditLimitText(creditStatus.creditLimitMinor)}</span>
                 ) : null}
               </div>
-              <div className={`sales-balance-box${creditStatus.overLimit ? ' is-overlimit' : ''}`}>
-                <span className="sales-balance-val">{formatBalanceText(creditStatus.balanceMinor)}</span>
-                {creditStatus.overLimit ? <span className="sales-overlimit-pill">超额</span> : null}
+              <div className="td-ro-val sales-balance-ro">
+                <span className={creditStatus.overLimit ? 'sales-neg-num' : undefined}>
+                  {formatBalanceText(creditStatus.balanceMinor)}
+                </span>
+                {creditStatus.overLimit ? <Tag size="small" color="red">超额</Tag> : null}
               </div>
             </div>
           ) : null}
@@ -1213,14 +947,12 @@ export function SalesEditableBodyV2(p: {
                   </span>
                 ) : null}
                 {canQuickRoundOff ? (
-                  <button
-                    type="button"
-                    className="sales-roundoff-btn"
+                  <UiCellLink
                     title={`将未收尾数 ¥${formatMinorToYuan(money.differenceMinor!)} 记入抹零并结清`}
                     onClick={() => m.applyRoundOffDifference(money.differenceMinor!)}
                   >
                     抹零
-                  </button>
+                  </UiCellLink>
                 ) : null}
               </div>
             </div>
@@ -1327,10 +1059,7 @@ export function SalesEditableBodyV2(p: {
           </div>
 
           <div className={`td-meta-field ${showBalanceBox && showRoundOffField ? 'sales-col-3' : (showBalanceBox || showRoundOffField) ? 'sales-col-4' : 'sales-col-5'}`}>
-            <div className="sales-payment-head">
-              <span className="td-meta-label">备注</span>
-              {p.splitActive && !hasFieldError ? <UiCellLink onClick={() => setHeaderCollapsed(true)}>收起表头</UiCellLink> : null}
-            </div>
+            <span className="td-meta-label">备注</span>
             <UiFilterInput
               aria-label="备注"
               value={draft.note}
@@ -1342,7 +1071,6 @@ export function SalesEditableBodyV2(p: {
           </div>
         </div>
       </div>
-      )}
 
       <div className="td-alerts">
         {p.originalDetail?.historicalHallEvidence ? (
@@ -1425,14 +1153,14 @@ export function SalesEditableBodyV2(p: {
           <div className="td-section-bar">
             <div className="td-section-title">
               <strong>{isReturn ? '退货明细' : '销售明细'}</strong>
-              {matrixSections.length > 0 ? <span className="td-section-sub">{matrixSections.length} 个尺码组</span> : null}
+              {draft.rows.length > 0 ? <span className="td-section-sub">共 {draft.rows.length} 条</span> : null}
               <span className="td-section-sub">
-                {isReturn ? '（退货单直接输数字自动记为负数）' : '（退换货可直接输负数）'}
+                {isReturn ? '（退货单输正数自动记为负数）' : '（退换货可直接输负数）'}
               </span>
             </div>
             <div className="td-section-actions">
-              <UiButton onClick={() => setShowDiscountCols(v => !v)}>
-                {showDiscountCols ? '收起折扣列' : '显示折扣列'}
+              <UiButton disabled={p.busy} onClick={() => setBatchModalOpen(true)}>
+                按尺码批量录
               </UiButton>
               <UiButton
                 type={p.scanOpen ? 'secondary' : 'primary'}
@@ -1446,173 +1174,410 @@ export function SalesEditableBodyV2(p: {
             </div>
           </div>
 
-          <UiSizeMatrix
-            className={`sales-matrix${showDiscountCols ? ' has-discount-cols' : ''}`}
-            editable={!p.busy && !sizeGroupUnavailable}
-            disabled={p.busy || sizeGroupUnavailable}
-            allowNegative
-            extraColumns={extraColumns}
-            sections={matrixSections}
-            {...(autoFocusRowKey ? { autoFocusRowKey } : {})}
-            {...(p.viewProduct?.rowKey ? { activeRowKey: p.viewProduct.rowKey } : {})}
-            rowErrors={p.rowErrors}
-            entryRow={{ sizeGroupId: entryGroupId, sizes: entrySizes, productNode: entryRowNode }}
-            onQuantityChange={(rowKey, sizeId, raw) => {
-              p.onClearRowError(rowKey);
-              m.setRowSizeQuantity(rowKey, sizeId, raw);
-            }}
-            onEnterAfterLastQty={focusDealPriceForLastRow}
-            renderProductCell={row => {
-              const dr = rowById.get(row.key);
-              return (
-                <UiProductPicker
-                  mode="single"
-                  variant="inline"
-                  allowDisabledSelection={false}
-                  placeholder="搜索款号 / 名称"
-                  disabled={p.busy}
-                  products={entryProductChoices}
-                  searchPage={searchEntryProductsPage}
-                  readDetail={readEntryProductDetail}
-                  historyKey={`nj.erp.sales.entryProducts:${p.principal.accountId}`}
-                  value={[row.productId]}
-                  onChange={ids => {
-                    const nextId = ids[0];
-                    if (!nextId) {
-                      if (!dr) return;
-                      const hasQty = Object.values(dr.sizeQuantities).some(v => v.trim() !== '');
-                      if (hasQty) {
-                        setDeleting({
-                          rowId: dr.id,
-                          label: [dr.product.code, dr.product.name, dr.color?.name, dr.fit?.name].filter(Boolean).join(' / '),
-                        });
-                      } else {
-                        p.onClearRowError(dr.id);
-                        m.removeRow(dr.id);
-                      }
-                      return;
+          <div className="nj-matrix is-editable sales-sku-wrap">
+            <div className="nj-matrix__scroll">
+              <table className="sales-sku-table is-editable">
+                <colgroup>
+                  <col className="sales-sku-col-product" />
+                  <col className="sales-sku-col-color" />
+                  <col className="sales-sku-col-fit" />
+                  <col className="sales-sku-col-size" />
+                  <col className="sales-sku-col-qty" />
+                  <col className="sales-sku-col-ref" />
+                  <col className="sales-sku-col-discount" />
+                  <col className="sales-sku-col-price" />
+                  <col className="sales-sku-col-amount" />
+                  <col className="sales-sku-col-action-ed" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>款号 / 商品名称</th>
+                    <th>颜色</th>
+                    <th>版型</th>
+                    <th>尺码</th>
+                    <th className="is-right">数量</th>
+                    <th className="is-right">参考价</th>
+                    <th className="is-right">折扣</th>
+                    <th className="is-right">成交单价</th>
+                    <th className="is-right">金额</th>
+                    <th className="is-center">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {draft.rows.map(dr => {
+                    const rowErr = p.rowErrors[dr.id];
+                    const active = p.viewProduct?.rowKey === dr.id;
+                    const colorOpts = [...new Map<string, { value: string; label: string }>(
+                      documentSpecOptions(dr.skus, 'color', dr).map(s => [s.colorId, { value: s.colorId, label: s.colorName }]),
+                    ).values()];
+                    if (dr.color && !colorOpts.some(o => o.value === dr.color!.id)) {
+                      colorOpts.unshift({ value: dr.color.id, label: dr.color.name });
                     }
-                    if (nextId === row.productId) return;
-                    const found = entryProductMap.get(nextId);
-                    if (!found) return;
-                    p.onClearRowError(row.key);
-                    void m.replaceRowProduct(row.key, found).then(res => {
-                      if (res.ok && res.rowId) setAutoFocusRowKey(res.rowId);
-                    });
-                  }}
-                />
-              );
-            }}
-            renderColorCell={row => {
-              const dr = rowById.get(row.key);
-              if (!dr) return null;
-              const opts: { value: string; label: string }[] = [...new Map<string, { value: string; label: string }>(
-                documentSpecOptions(dr.skus, 'color', dr).map(sku => [sku.colorId, { value: sku.colorId, label: sku.colorName }]),
-              ).values()];
-              if (dr.color && !opts.some(o => o.value === dr.color!.id)) {
-                opts.unshift({ value: dr.color.id, label: dr.color.name });
-              }
-              return (
-                <div data-nj-spec-empty={dr.color ? undefined : 'true'}>
-                  <UiSelect
-                    variant="inline"
-                    ariaLabel="颜色"
-                    value={dr.color?.id ?? ''}
-                    placeholder="颜色"
-                    disabled={p.busy || dr.phase !== 'ready'}
-                    choices={opts}
-                    onChange={cid => handleSpecChange(row, 'color', cid)}
-                  />
-                </div>
-              );
-            }}
-            renderFitCell={row => {
-              const dr = rowById.get(row.key);
-              if (!dr) return null;
-              const opts: { value: string; label: string }[] = [...new Map<string, { value: string; label: string }>(
-                documentSpecOptions(dr.skus, 'fit', dr).map(sku => [sku.fitId, { value: sku.fitId, label: sku.fitName }]),
-              ).values()];
-              if (dr.fit && !opts.some(o => o.value === dr.fit!.id)) {
-                opts.unshift({ value: dr.fit.id, label: dr.fit.name });
-              }
-              return (
-                <div data-nj-spec-empty={dr.fit ? undefined : 'true'}>
-                  <UiSelect
-                    variant="inline"
-                    ariaLabel="版型"
-                    value={dr.fit?.id ?? ''}
-                    placeholder="版型"
-                    disabled={p.busy || dr.phase !== 'ready'}
-                    choices={opts}
-                    onChange={fid => handleSpecChange(row, 'fit', fid)}
-                  />
-                </div>
-              );
-            }}
-            renderRowLabelAction={row => {
-              const dr = rowById.get(row.key);
-              if (!dr) return null;
-              const labelLines = buildRowLabelLines(dr);
-              return (
-                <>
-                  <button
-                    type="button"
-                    className="nj-mx-link"
-                    disabled={p.busy}
-                    aria-pressed={dr.isGift === true}
-                    onClick={() => m.updateRowPricing(dr.id, { isGift: !dr.isGift, zeroConfirmed: false })}
-                  >
-                    {dr.isGift === true ? '撤赠' : '赠品'}
-                  </button>
-                  {p.caps.canPrintLabels ? (
-                    <button
-                      type="button"
-                      className="nj-mx-link"
-                      disabled={p.busy || labelLines.length === 0}
-                      title={labelLines.length === 0 ? '填写有效数量后即可打印吊牌' : '选码打印吊牌'}
-                      onClick={() => p.onOpenRowLabel({
-                        kind: 'row',
-                        title: `${dr.product.code} ${dr.color?.name ?? ''}/${dr.fit?.name ?? ''}`,
-                        sessionScope: dr.id,
-                        lines: labelLines,
-                      })}
-                    >
-                      吊牌
-                    </button>
-                  ) : null}
-                </>
-              );
-            }}
-            onViewProduct={row => p.onToggleViewProduct({
-              rowKey: row.key,
-              productId: row.productId,
-              code: row.productCode,
-              name: row.productName,
-            })}
-            onDeleteRow={row => {
-              const dr = rowById.get(row.key);
-              if (!dr) return;
-              const hasQty = Object.values(dr.sizeQuantities).some(v => v.trim() !== '');
-              if (hasQty) {
-                setDeleting({
-                  rowId: dr.id,
-                  label: [dr.product.code, dr.product.name, dr.color?.name, dr.fit?.name].filter(Boolean).join(' / '),
-                });
-              } else {
-                p.onClearRowError(dr.id);
-                m.removeRow(dr.id);
-              }
-            }}
-          />
+                    const fitOpts = [...new Map<string, { value: string; label: string }>(
+                      documentSpecOptions(dr.skus, 'fit', dr).map(s => [s.fitId, { value: s.fitId, label: s.fitName }]),
+                    ).values()];
+                    if (dr.fit && !fitOpts.some(o => o.value === dr.fit!.id)) {
+                      fitOpts.unshift({ value: dr.fit.id, label: dr.fit.name });
+                    }
+                    const sizeOpts = getSortedSizeChoices(dr);
+
+                    const rawQty = getSalesRowQuantity(dr);
+                    const qtyClean = rawQty.trim();
+                    const qtyNeg = qtyClean.startsWith('-');
+                    const qtyValid = /^-?[1-9]\d{0,18}$/.test(qtyClean);
+
+                    const disp = resolveSalesRowPriceDisplay(dr);
+                    const refPrice = productReferencePrice(dr.product);
+                    const impliedDiscount = dr.pricingRule !== 'DISCOUNT' && dr.isGift !== true
+                      ? computeImpliedDiscountLabel(disp.dealMinor, refPrice)
+                      : null;
+
+                    const canShowMenu = !p.caps.hideWholesalePrices
+                      && nonRetail
+                      && dr.isGift !== true
+                      && !tableDisabled
+                      && ((dr.product.wholesalePrices && dr.product.wholesalePrices.length > 0) || dr.product.lastDealPrice != null);
+                    const isHistoryMatch = canShowMenu && dr.product.lastDealPrice != null && disp.dealPrice === dr.product.lastDealPrice;
+                    const isBelowMin = belowMinKeySet.has(dr.id);
+                    const needsZero = salesRowNeedsZeroConfirmation(dr);
+                    const priceTitleParts: string[] = [];
+                    if (isBelowMin) priceTitleParts.push(`低于最低售价 ¥${dr.product.minimumPrice}`);
+                    if (isHistoryMatch && dr.product.lastDealDate) priceTitleParts.push(`客户历史价（${dr.product.lastDealDate}）`);
+                    if (refPrice) priceTitleParts.push(`参考价 ¥${refPrice}${disp.discount ? `（${disp.discount}折）` : impliedDiscount ? `（约${impliedDiscount}）` : ''}`);
+
+                    const amtMinor = disp.dealMinor !== null && qtyValid ? BigInt(qtyClean) * disp.dealMinor : null;
+                    const labelLines = buildRowLabelLines(dr);
+
+                    return (
+                      <tr key={dr.id} className={active ? 'is-active-view' : undefined}>
+                        <td className="sales-sku-inline-td">
+                          <UiProductPicker
+                            mode="single"
+                            variant="inline"
+                            allowDisabledSelection={false}
+                            placeholder="搜索款号 / 名称"
+                            disabled={tableDisabled}
+                            products={entryProductChoices}
+                            searchPage={searchEntryProductsPage}
+                            readDetail={readEntryProductDetail}
+                            historyKey={`nj.erp.sales.entryProducts:${p.principal.accountId}`}
+                            value={[dr.product.id]}
+                            onChange={ids => {
+                              const nextId = ids[0];
+                              if (!nextId) {
+                                const hasQty = Object.values(dr.sizeQuantities).some(v => v.trim() !== '');
+                                if (hasQty) {
+                                  setDeleting({
+                                    rowId: dr.id,
+                                    label: [dr.product.code, dr.product.name, dr.color?.name, dr.fit?.name, dr.size?.name].filter(Boolean).join(' / '),
+                                  });
+                                } else {
+                                  p.onClearRowError(dr.id);
+                                  m.removeRow(dr.id);
+                                }
+                                return;
+                              }
+                              if (nextId === dr.product.id) return;
+                              const found = entryProductMap.get(nextId);
+                              if (!found) return;
+                              p.onClearRowError(dr.id);
+                              void m.replaceRowProduct(dr.id, found).then(res => {
+                                if (res.ok && res.rowId) setAutoFocusRowId(res.rowId);
+                              });
+                            }}
+                          />
+                        </td>
+
+                        <td className={`sales-sku-inline-td${rowErr?.color ? ' nj-mx-cell-err' : ''}`}>
+                          <div
+                            data-sales-spec={`${dr.id}:color`}
+                            className={`nj-field-err-wrap${rowErr?.color ? ' is-field-error' : ''}`}
+                          >
+                            <UiSelect
+                              variant="inline"
+                              ariaLabel={`${dr.product.code} 颜色`}
+                              value={dr.color?.id ?? ''}
+                              placeholder="颜色"
+                              disabled={tableDisabled || dr.phase !== 'ready'}
+                              choices={colorOpts}
+                              onChange={cid => handleSpecChange(dr, 'color', cid)}
+                            />
+                            {rowErr?.color ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.color}</span> : null}
+                          </div>
+                        </td>
+
+                        <td className={`sales-sku-inline-td${rowErr?.fit ? ' nj-mx-cell-err' : ''}`}>
+                          <div
+                            data-sales-spec={`${dr.id}:fit`}
+                            className={`nj-field-err-wrap${rowErr?.fit ? ' is-field-error' : ''}`}
+                          >
+                            <UiSelect
+                              variant="inline"
+                              ariaLabel={`${dr.product.code} 版型`}
+                              value={dr.fit?.id ?? ''}
+                              placeholder="版型"
+                              disabled={tableDisabled || dr.phase !== 'ready'}
+                              choices={fitOpts}
+                              onChange={fid => handleSpecChange(dr, 'fit', fid)}
+                            />
+                            {rowErr?.fit ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.fit}</span> : null}
+                          </div>
+                        </td>
+
+                        <td className={`sales-sku-inline-td${rowErr?.size ? ' nj-mx-cell-err' : ''}`}>
+                          <div
+                            data-sales-spec={`${dr.id}:size`}
+                            className={`nj-field-err-wrap${rowErr?.size ? ' is-field-error' : ''}`}
+                          >
+                            <UiSelect
+                              variant="inline"
+                              ariaLabel={`${dr.product.code} 尺码`}
+                              value={dr.size?.id ?? ''}
+                              placeholder="尺码"
+                              disabled={tableDisabled || dr.phase !== 'ready'}
+                              choices={sizeOpts}
+                              onChange={sid => handleSpecChange(dr, 'size', sid)}
+                            />
+                            {rowErr?.size ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.size}</span> : null}
+                          </div>
+                        </td>
+
+                        <td className={`sales-sku-input-td${rowErr?.qty ? ' nj-mx-cell-err' : ''}`}>
+                          <div className={`nj-field-err-wrap${rowErr?.qty ? ' is-field-error' : ''}`}>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              data-sales-qty={dr.id}
+                              aria-label={`${dr.product.code} 数量`}
+                              className={`sales-sku-input${qtyNeg ? ' is-negative' : ''}${rowErr?.qty ? ' is-danger' : ''}`}
+                              placeholder={isReturn ? '-1' : '1'}
+                              value={rawQty}
+                              disabled={tableDisabled || dr.phase !== 'ready'}
+                              onFocus={e => e.currentTarget.select()}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                  e.preventDefault();
+                                  focusDealPriceOrEntry(dr.id);
+                                }
+                              }}
+                              onChange={e => {
+                                p.onClearRowError(dr.id);
+                                m.setRowQuantity(dr.id, e.target.value);
+                              }}
+                            />
+                            {rowErr?.qty ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.qty}</span> : null}
+                          </div>
+                        </td>
+
+                        <td className="is-right nj-tabular">
+                          <span className="sales-mx-ref-val">{refPrice ?? '—'}</span>
+                        </td>
+
+                        <td className="sales-sku-input-td is-right">
+                          {dr.isGift === true ? (
+                            <div className="sales-sku-tag-cell">
+                              <Tag size="small" color="arcoblue">赠品</Tag>
+                            </div>
+                          ) : (
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              className={`sales-sku-input${impliedDiscount && !disp.discount ? ' has-computed-placeholder' : ''}`}
+                              aria-label={`${dr.product.code} 折扣`}
+                              placeholder={impliedDiscount ?? '折'}
+                              title={impliedDiscount ? `当前约 ${impliedDiscount}，可直接输入折扣重算单价` : '输入 0～10 折按参考价计算'}
+                              value={disp.discount}
+                              disabled={tableDisabled}
+                              onFocus={e => e.currentTarget.select()}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                  e.preventDefault();
+                                  focusDealPriceOrEntry(dr.id);
+                                }
+                              }}
+                              onChange={e => {
+                                p.onClearRowError(dr.id);
+                                m.updateRowPricing(dr.id, { pricingRule: 'DISCOUNT', discount: e.target.value, zeroConfirmed: false });
+                              }}
+                            />
+                          )}
+                        </td>
+
+                        <td className={`sales-sku-input-td${rowErr?.dealPrice ? ' nj-mx-cell-err' : ''}`}>
+                          <div className={`nj-field-err-wrap${rowErr?.dealPrice ? ' is-field-error' : ''}`}>
+                            <div className="sales-sku-price-cell">
+                              {dr.isGift === true ? (
+                                <span className="sales-mx-ref-val sales-sku-gift-price">0.00</span>
+                              ) : (
+                                <SalesPriceInputWithPopover
+                                  product={dr.product}
+                                  value={disp.dealPrice}
+                                  placeholder={isHistoryMatch ? '' : (refPrice ? `¥${refPrice}` : '单价')}
+                                  ariaLabel={`${dr.product.code} 成交单价`}
+                                  {...(priceTitleParts.length ? { title: priceTitleParts.join(' · ') } : {})}
+                                  dataRowId={dr.id}
+                                  className={`sales-sku-input${rowErr?.dealPrice ? ' is-danger' : isBelowMin ? ' is-warn' : ''}`}
+                                  disabled={tableDisabled}
+                                  canShowMenu={canShowMenu}
+                                  onChange={val => {
+                                    p.onClearRowError(dr.id);
+                                    m.updateRowPricing(dr.id, { dealPrice: val, pricingRule: 'UNIT_PRICE', zeroConfirmed: false });
+                                  }}
+                                  onPickPrice={price => {
+                                    p.onClearRowError(dr.id);
+                                    m.updateRowPricing(dr.id, { dealPrice: price, pricingRule: 'UNIT_PRICE', zeroConfirmed: false });
+                                  }}
+                                  onEnter={() => {
+                                    entryInputRef.current?.focus();
+                                    entryInputRef.current?.select();
+                                  }}
+                                />
+                              )}
+                              {needsZero && !tableDisabled ? (
+                                <UiCellLink
+                                  title="点击确认按 0 元普通商品销售"
+                                  onClick={() => setZeroConfirmRowId(dr.id)}
+                                >
+                                  确认0元
+                                </UiCellLink>
+                              ) : null}
+                            </div>
+                            {rowErr?.dealPrice ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.dealPrice}</span> : null}
+                          </div>
+                        </td>
+
+                        <td className="is-right nj-tabular">
+                          {amtMinor !== null ? (
+                            <span className={`sales-mx-amt-val${amtMinor < 0n ? ' is-negative' : ''}`}>
+                              {formatMinorToYuan(amtMinor)}
+                            </span>
+                          ) : (
+                            <span className="nj-muted">—</span>
+                          )}
+                        </td>
+
+                        <td className="is-center">
+                          <div className="nj-mx-row-actions">
+                            <button
+                              type="button"
+                              className="nj-mx-link"
+                              onClick={() => p.onToggleViewProduct({
+                                rowKey: dr.id,
+                                productId: dr.product.id,
+                                code: dr.product.code,
+                                name: dr.product.name,
+                              })}
+                            >
+                              查看
+                            </button>
+                            <button
+                              type="button"
+                              className="nj-mx-link"
+                              disabled={p.busy}
+                              aria-pressed={dr.isGift === true}
+                              onClick={() => m.updateRowPricing(dr.id, { isGift: !dr.isGift, zeroConfirmed: false })}
+                            >
+                              {dr.isGift === true ? '撤赠' : '赠品'}
+                            </button>
+                            {p.caps.canPrintLabels ? (
+                              <button
+                                type="button"
+                                className="nj-mx-link"
+                                disabled={p.busy || labelLines.length === 0}
+                                title={labelLines.length === 0 ? '选好规格与有效数量后即可打印吊牌' : '打印吊牌'}
+                                onClick={() => p.onOpenRowLabel({
+                                  kind: 'row',
+                                  title: `${dr.product.code} ${dr.color?.name ?? ''}/${dr.fit?.name ?? ''}/${dr.size?.name ?? ''}`,
+                                  sessionScope: dr.id,
+                                  lines: labelLines,
+                                })}
+                              >
+                                吊牌
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="nj-mx-link nj-mx-link--danger"
+                              disabled={p.busy}
+                              onClick={() => {
+                                const hasQty = Object.values(dr.sizeQuantities).some(v => v.trim() !== '');
+                                if (hasQty) {
+                                  setDeleting({
+                                    rowId: dr.id,
+                                    label: [dr.product.code, dr.product.name, dr.color?.name, dr.fit?.name, dr.size?.name].filter(Boolean).join(' / '),
+                                  });
+                                } else {
+                                  p.onClearRowError(dr.id);
+                                  m.removeRow(dr.id);
+                                }
+                              }}
+                            >
+                              删除
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+
+                  <tr className="nj-mx-entry-tr">
+                    <td className="nj-mx-entry-cell">
+                      <UiProductPicker
+                        mode="single"
+                        variant="inline"
+                        allowDisabledSelection={false}
+                        placeholder="搜索款号 / 名称添加商品"
+                        disabled={tableDisabled}
+                        inputRef={entryInputRef}
+                        products={entryProductChoices}
+                        searchPage={searchEntryProductsPage}
+                        readDetail={readEntryProductDetail}
+                        historyKey={`nj.erp.sales.entryProducts:${p.principal.accountId}`}
+                        value={[]}
+                        onChange={ids => {
+                          const pickedId = ids[0];
+                          if (!pickedId) return;
+                          const found = entryProductMap.get(pickedId);
+                          if (found) {
+                            void m.addProductRow(found).then(res => {
+                              if (res.ok && res.rowId) setAutoFocusRowId(res.rowId);
+                            });
+                          }
+                        }}
+                      />
+                    </td>
+                    <td colSpan={9} className="sales-sku-entry-hint">
+                      选款后自动带出默认价与数量；多尺码批发请点击右上角「按尺码批量录」
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </div>
 
-      {pricePopoverNode}
+      <SalesBatchSizeModalV2
+        visible={batchModalOpen}
+        businessType={draft.businessType}
+        customer={draft.customer}
+        hideWholesalePrices={p.caps.hideWholesalePrices}
+        isOperationalSalesperson={p.caps.hideWholesalePrices}
+        session={p.session}
+        entryProductChoices={entryProductChoices}
+        entryProductMap={entryProductMap}
+        searchEntryProductsPage={searchEntryProductsPage}
+        readEntryProductDetail={readEntryProductDetail}
+        historyKey={`nj.erp.sales.entryProducts:${p.principal.accountId}`}
+        initialGroups={groups}
+        onConfirm={entries => m.addBatchSkuEntries(entries)}
+        onClose={() => setBatchModalOpen(false)}
+      />
 
       {/* Modals */}
       <UiModal
         visible={deleting !== null}
-        title="删掉这组明细吗？"
+        title="删掉这条明细吗？"
         width={420}
         onCancel={() => setDeleting(null)}
         footer={
@@ -1662,8 +1627,8 @@ export function SalesEditableBodyV2(p: {
         }
       >
         <p style={{ margin: 0 }}>
-          {mergePrompt?.productCode} {mergePrompt?.productName} · {mergePrompt?.nextColorName} / {mergePrompt?.nextFitName}：
-          原行 {mergePrompt?.movingQuantity ?? ''} 件将按尺码合并到本单已有的同款同色同版型同价明细中。
+          {mergePrompt?.productCode} {mergePrompt?.productName} · {mergePrompt?.nextColorName} / {mergePrompt?.nextFitName} / {mergePrompt?.nextSizeName}：
+          原行 {mergePrompt?.movingQuantity ?? ''} 件将合并到本单已有的同规格同价明细中。
         </p>
       </UiModal>
 
@@ -1713,7 +1678,7 @@ export function SalesEditableBodyV2(p: {
           </>
         }
       >
-        <p style={{ margin: 0 }}>切换后，已录商品数量的正负方向会跟着翻转，整单优惠与收退款也会清零，请切换后重新核对。</p>
+        <p style={{ margin: 0 }}>切换后，已录商品数量的正负方向会跟着翻转，抹零与收退款也会清零，请切换后重新核对。</p>
       </UiModal>
 
       <UiModal

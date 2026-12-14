@@ -14,13 +14,13 @@ import {
   UiDocumentStatus,
   UiDrawer,
   UiModal,
-  type UiSizeMatrixRowError,
 } from '../../ui/index.ts';
 import { SalesDetailCategoryFooter } from './SalesCategoryCell.tsx';
 import {
   SalesEditableBodyV2,
   type SalesEditableFooterStats,
   type SalesHeaderFieldErrors,
+  type SalesSkuRowError,
 } from './SalesEditableBodyV2.tsx';
 import { SalesHistoryModalV2 } from './SalesHistoryModalV2.tsx';
 import { SalesLabelModalHostV2, type SalesLabelLineInput, type SalesLabelModalRequest } from './SalesLabelModalV2.tsx';
@@ -76,13 +76,11 @@ function SalesDetailSkeletonV2({ label }: { label: string }) {
 
       <div className="td-skel-table">
         <div className="td-skel-thead sales-skel-grid">
-          <span className="nj-skel-bar" style={{ width: 92, height: 13 }} />
+          <span className="nj-skel-bar" style={{ width: 96, height: 13 }} />
           <span className="nj-skel-bar" style={{ width: 32, height: 13 }} />
           <span className="nj-skel-bar" style={{ width: 32, height: 13 }} />
-          {Array.from({ length: 7 }, (_, i) => (
-            <span key={i} className="nj-skel-bar" style={{ width: '64%', height: 13, margin: '0 auto' }} />
-          ))}
-          <span className="nj-skel-bar" style={{ width: 26, height: 13, margin: '0 auto' }} />
+          <span className="nj-skel-bar" style={{ width: 32, height: 13 }} />
+          <span className="nj-skel-bar" style={{ width: 28, height: 13, marginLeft: 'auto' }} />
           <span className="nj-skel-bar" style={{ width: 42, height: 13, marginLeft: 'auto' }} />
           <span className="nj-skel-bar" style={{ width: 32, height: 13, marginLeft: 'auto' }} />
           <span className="nj-skel-bar" style={{ width: 52, height: 13, marginLeft: 'auto' }} />
@@ -91,18 +89,16 @@ function SalesDetailSkeletonV2({ label }: { label: string }) {
         </div>
         {Array.from({ length: 6 }, (_, rowIdx) => (
           <div key={rowIdx} className="td-skel-tr sales-skel-grid">
-            <span className="nj-skel-bar" style={{ width: `${70 + (rowIdx % 3) * 8}%`, height: 15 }} />
-            <span className="nj-skel-bar" style={{ width: 42, height: 15 }} />
+            <span className="nj-skel-bar" style={{ width: `${62 + (rowIdx % 3) * 10}%`, height: 15 }} />
+            <span className="nj-skel-bar" style={{ width: 44, height: 15 }} />
             <span className="nj-skel-bar" style={{ width: 36, height: 15 }} />
-            {Array.from({ length: 7 }, (_, colIdx) => (
-              <span key={colIdx} className="nj-skel-bar" style={{ width: 20, height: 14, margin: '0 auto', opacity: (rowIdx + colIdx) % 3 === 0 ? 0.45 : 0.85 }} />
-            ))}
-            <span className="nj-skel-bar" style={{ width: 22, height: 15, margin: '0 auto' }} />
-            <span className="nj-skel-bar" style={{ width: 44, height: 14, marginLeft: 'auto' }} />
-            <span className="nj-skel-bar" style={{ width: 28, height: 14, marginLeft: 'auto' }} />
-            <span className="nj-skel-bar" style={{ width: 48, height: 15, marginLeft: 'auto' }} />
-            <span className="nj-skel-bar" style={{ width: 54, height: 15, marginLeft: 'auto' }} />
-            <span className="nj-skel-bar" style={{ width: 68, height: 14, margin: '0 auto' }} />
+            <span className="nj-skel-bar" style={{ width: 40, height: 15 }} />
+            <span className="nj-skel-bar" style={{ width: 24, height: 15, marginLeft: 'auto' }} />
+            <span className="nj-skel-bar" style={{ width: 48, height: 14, marginLeft: 'auto' }} />
+            <span className="nj-skel-bar" style={{ width: 30, height: 14, marginLeft: 'auto' }} />
+            <span className="nj-skel-bar" style={{ width: 52, height: 15, marginLeft: 'auto' }} />
+            <span className="nj-skel-bar" style={{ width: 58, height: 15, marginLeft: 'auto' }} />
+            <span className="nj-skel-bar" style={{ width: 64, height: 14, margin: '0 auto' }} />
           </div>
         ))}
       </div>
@@ -184,7 +180,7 @@ export function SalesDetailDrawerV2(p: {
   const [viewProduct, setViewProduct] = useState<SalesViewedProductTarget | null>(null);
   const [pendingHallNames, setPendingHallNames] = useState<{ readonly hallName: string; readonly warehouseName: string } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<SalesHeaderFieldErrors>({});
-  const [rowErrors, setRowErrors] = useState<Record<string, UiSizeMatrixRowError>>({});
+  const [rowErrors, setRowErrors] = useState<Record<string, SalesSkuRowError>>({});
   const [footerStats, setFooterStats] = useState<SalesEditableFooterStats>({
     styles: 0,
     money: {
@@ -620,7 +616,7 @@ export function SalesDetailDrawerV2(p: {
   const validateMatrixBeforeSave = (): boolean => {
     const { draft } = matrix.getSnapshot();
     const fErr: SalesHeaderFieldErrors = {};
-    const rErr: Record<string, UiSizeMatrixRowError> = {};
+    const rErr: Record<string, SalesSkuRowError> = {};
 
     if (!draft.hall) fErr.hall = '请选择营业厅';
     if (!draft.salesperson && !matrix.getSnapshot().seeded) fErr.salesperson = '请选择营业员';
@@ -632,16 +628,17 @@ export function SalesDetailDrawerV2(p: {
         setNotice(`商品「${row.product.code} ${row.product.name}」未配置尺码组，请先删除后再保存。`);
         return false;
       }
-      const err: { color?: string; fit?: string; qty?: string; extra?: Record<string, string> } = {};
+      const err: { color?: string; fit?: string; size?: string; qty?: string; dealPrice?: string } = {};
       if (!row.color) err.color = '请选择颜色';
       if (!row.fit) err.fit = '请选择版型';
       const hasQty = Object.values(row.sizeQuantities).some(v => /^-?[1-9]\d{0,18}$/.test(v.trim()));
-      if (!hasQty) err.qty = '请填写数量';
+      if (!row.size && !hasQty) err.size = '请选择尺码';
+      else if (!hasQty) err.qty = '请填写数量';
       const { dealMinor } = resolveSalesRowPriceDisplay(row);
       if (row.isGift !== true && dealMinor === null) {
-        err.extra = { ...(err.extra ?? {}), dealPrice: '请填写单价' };
+        err.dealPrice = '请填写单价';
       } else if (salesRowNeedsZeroConfirmation(row)) {
-        err.extra = { ...(err.extra ?? {}), dealPrice: '请确认0元或设赠品' };
+        err.dealPrice = '请确认0元或设赠品';
       }
       if (Object.keys(err).length > 0) rErr[row.id] = err;
     }
@@ -1151,8 +1148,12 @@ export function SalesDetailDrawerV2(p: {
           {h.businessType === 'SALE' ? (
             <>
               <span className="sales-footer-metric">商品金额 <strong>¥{salesInputMoney(h.grossAmount)}</strong></span>
-              <span className="sales-footer-metric">优惠 <strong>¥{salesInputMoney(h.orderDiscount)}</strong></span>
-              <span className="sales-footer-metric is-net">应结 <strong>¥{salesInputMoney(h.netDue)}</strong></span>
+              {BigInt(h.orderDiscount) > 0n ? (
+                <span className="sales-footer-metric">抹零 <strong>-¥{salesInputMoney(h.orderDiscount)}</strong></span>
+              ) : null}
+              <span className={`sales-footer-metric ${BigInt(h.netDue) < 0n ? 'is-refund' : 'is-net'}`}>
+                {BigInt(h.netDue) < 0n ? '应退' : '应结'} <strong>¥{salesInputMoney(BigInt(h.netDue) < 0n ? (-BigInt(h.netDue)).toString() : h.netDue)}</strong>
+              </span>
             </>
           ) : (
             <span className="sales-footer-metric is-refund"><strong>{salesExchangeSummary(h.netDue)}</strong></span>
@@ -1274,7 +1275,6 @@ export function SalesDetailDrawerV2(p: {
             viewProduct={viewProduct}
             onToggleViewProduct={toggleViewProduct}
             scanOpen={scanOpen}
-            splitActive={splitActive}
             onToggleScan={toggleScan}
             onOpenRowLabel={req => { if (caps.canPrintLabels) setLabelModal(req); }}
             onFooterChange={setFooterStats}
@@ -1297,7 +1297,6 @@ export function SalesDetailDrawerV2(p: {
             session={session}
             activeRowKey={viewProduct?.rowKey ?? null}
             scanOpen={scanOpen}
-            splitActive={splitActive}
             canPrintLabels={caps.canPrintLabels}
             {...(preservingEdit && editorState.input
               ? {
