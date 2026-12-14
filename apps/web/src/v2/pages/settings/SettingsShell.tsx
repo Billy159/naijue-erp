@@ -4,13 +4,14 @@ import type { LatestQuery } from '../../../loading/latest-query.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { auditActionLabels, auditModuleLabels, type SettingsAuditCapability, type SettingsAuditItem, type SettingsAuditValue } from '../../../settings/audit/contracts.ts';
 import { SettingsAuditController } from '../../../settings/audit/controller.ts';
-import type { SettingsDirectoryKind, SettingsDirectoryReader, SettingsReference } from '../../../settings/stores/maintenance-contracts.ts';
+import type { SettingsDirectoryReader, SettingsReference } from '../../../settings/stores/maintenance-contracts.ts';
 import { UiAlertBar, UiButton, UiDataTable, UiDateRange, UiDrawer, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiModal, UiPagination, UiSelect, type UiDataColumn, type UiSelectChoice } from '../../ui/index.ts';
-import { popupAlign } from '../../ui/tokens.ts';
 import { formatAuditTimestamp, inferLocationRegion, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, sortByRegionOrder, toSettingsPageSize } from './settings-shared.ts';
 import './settings.css';
 
-export interface SettingsTabItem {
+const POPUP_ALIGN = { bottom: 4, top: 4 } as const;
+
+export interface SettingsSegmentItem {
   readonly key: string;
   readonly label: string;
   readonly count?: number | undefined;
@@ -18,25 +19,28 @@ export interface SettingsTabItem {
   readonly onSelect: () => void;
 }
 
-export function SettingsTabs(p: { readonly ariaLabel: string; readonly items: readonly SettingsTabItem[] }) {
-  if (p.items.length <= 1) return null;
+export function SettingsHeaderTitle(p: { readonly title: string; readonly ariaLabel?: string; readonly items?: readonly SettingsSegmentItem[] }) {
+  if (!p.items || p.items.length <= 1) return <>{p.title}</>;
   return (
-    <div className="nj-settings-tabs" role="tablist" aria-label={p.ariaLabel}>
-      {p.items.map(it => (
-        <button key={it.key} type="button" role="tab" aria-selected={it.active} className={`nj-settings-tab${it.active ? ' is-active' : ''}`} onClick={it.onSelect}>
-          <span>{it.label}</span>
-          {it.count !== undefined ? <span className="nj-settings-tab__count">{it.count}</span> : null}
-        </button>
-      ))}
-    </div>
+    <span className="nj-settings-head-title">
+      <span>{p.title}</span>
+      <span className="nj-settings-segment" role="tablist" aria-label={p.ariaLabel ?? `${p.title}切换`}>
+        {p.items.map(it => (
+          <button key={it.key} type="button" role="tab" aria-selected={it.active} className={it.active ? 'is-active' : undefined} onClick={it.onSelect}>
+            <span>{it.label}</span>
+            {it.count !== undefined ? <span className="nj-settings-segment__count">{it.count}</span> : null}
+          </button>
+        ))}
+      </span>
+    </span>
   );
 }
 
 export function SettingsField(p: { readonly title: string; readonly required?: boolean; readonly error?: string | undefined; readonly help?: ReactNode; readonly children: ReactNode }) {
   return (
-    <div className={`td-meta-field${p.error ? ' is-invalid' : ''}`} role="group" aria-label={p.title}>
+    <div className="td-meta-field" role="group" aria-label={p.title}>
       <span className="td-meta-label">{p.title}{p.required ? <i className="td-req"> *</i> : null}</span>
-      {p.children}
+      <div className={`nj-field-err-wrap${p.error ? ' is-field-error' : ''}`}>{p.children}</div>
       {p.error ? <small className="nj-settings-field-error" role="alert">{p.error}</small> : p.help ? <small className="nj-settings-field-help">{p.help}</small> : null}
     </div>
   );
@@ -59,7 +63,7 @@ export function SettingsEditorDrawer(p: {
   readonly okLoading?: boolean;
   readonly okDisabled?: boolean;
   readonly onCancel: () => void;
-  readonly onOk?: () => void;
+  readonly onOk?: (() => void) | undefined;
   readonly discardPrompt?: { readonly visible: boolean; readonly title?: string; readonly body?: string; readonly onKeepEditing: () => void; readonly onDiscard: () => void };
 }) {
   const isStaff = p.variant === 'staff';
@@ -71,7 +75,7 @@ export function SettingsEditorDrawer(p: {
         className={isStaff ? 'nj-settings-drawer nj-settings-drawer--staff' : 'nj-settings-drawer'}
         bodyClassName="td-drawer-body"
         closeLabel="返回列表"
-        maskClosable={false}
+        maskClosable={!p.dirty}
         onClose={p.onCancel}
         title={
           <div className="td-head-left">
@@ -80,23 +84,23 @@ export function SettingsEditorDrawer(p: {
             {p.dirty ? <span className="td-save-state is-dirty">· 有未保存修改</span> : null}
           </div>
         }
-        footer={
-          <div className="td-footer">
-            <div className="td-footer-left">{p.footerLeft ? <span className="td-kbd-hint">{p.footerLeft}</span> : null}</div>
-            <div className="td-footer-right">
+        extra={
+          !p.loading && p.onOk ? (
+            <div className="td-head-actions">
               <UiButton onClick={p.onCancel} disabled={Boolean(p.okLoading)}>{p.cancelLabel ?? '取消'}</UiButton>
-              {p.onOk ? <UiButton type="primary" status={p.okDanger ? 'danger' : 'default'} loading={Boolean(p.okLoading)} disabled={Boolean(p.okDisabled)} onClick={p.onOk}>{p.okLabel ?? '保存'}</UiButton> : null}
+              <UiButton type="primary" status={p.okDanger ? 'danger' : 'default'} loading={Boolean(p.okLoading)} disabled={Boolean(p.okDisabled)} onClick={p.onOk}>{p.okLabel ?? '保存'}</UiButton>
             </div>
-          </div>
+          ) : undefined
         }
+        footer={p.footerLeft ? <div className="td-footer"><div className="td-footer-left"><span className="td-kbd-hint">{p.footerLeft}</span></div></div> : null}
       >
         {p.loading ? (
           <div className="nj-settings-form" aria-busy="true">
             <span className="nj-settings-field-help">{p.loadingLabel ?? '正在加载资料…'}</span>
-            <span className="nj-skeleton" style={{ width: '48%', height: 14 }} />
-            <span className="nj-skeleton" style={{ width: '100%', height: 32 }} />
-            <span className="nj-skeleton" style={{ width: '40%', height: 14 }} />
-            <span className="nj-skeleton" style={{ width: '100%', height: 32 }} />
+            <span className="nj-skeleton nj-settings-skel-line" />
+            <span className="nj-skeleton nj-settings-skel-input" />
+            <span className="nj-skeleton nj-settings-skel-line" />
+            <span className="nj-skeleton nj-settings-skel-input" />
           </div>
         ) : (
           <>
@@ -113,45 +117,25 @@ export function SettingsEditorDrawer(p: {
           onCancel={p.discardPrompt.onKeepEditing}
           footer={<><UiButton onClick={p.discardPrompt.onKeepEditing}>继续编辑</UiButton><UiButton type="primary" status="danger" onClick={p.discardPrompt.onDiscard}>放弃修改</UiButton></>}
         >
-          <p style={{ margin: 0 }}>{p.discardPrompt.body ?? '刚才改的内容还没保存，直接关闭会丢失，要放弃修改吗？'}</p>
+          <p className="nj-settings-modal-copy">{p.discardPrompt.body ?? '刚才改的内容还没保存，直接关闭会丢失，要放弃修改吗？'}</p>
         </UiModal>
       ) : null}
     </>
   );
 }
 
-export function SettingsDetailLoadingDrawer<TParam, TResult, TItem>(p: {
-  readonly variant?: 'default' | 'staff';
-  readonly title: string;
-  readonly loadingLabel: string;
-  readonly notFoundLabel: string;
-  readonly detail: LatestQuery<TParam, TResult>;
-  readonly extract: (d: TResult) => TItem | null | undefined;
-  readonly onLoaded: (i: TItem) => void;
-  readonly onClose: () => void;
-}) {
-  const state = useSyncExternalStore(p.detail.subscribe, p.detail.getSnapshot, p.detail.getSnapshot);
-  const delivered = useRef(false);
-  const item = state.phase === 'success' && state.success ? p.extract(state.success.data) : null;
-  useEffect(() => { if (!delivered.current && item) { delivered.current = true; p.onLoaded(item); } }, [item, p.onLoaded]);
-  return (
-    <SettingsEditorDrawer
-      visible
-      {...(p.variant ? { variant: p.variant } : {})}
-      title={p.title}
-      loading={state.phase === 'idle' || state.phase === 'loading' || Boolean(item)}
-      loadingLabel={p.loadingLabel}
-      onCancel={p.onClose}
-    >
-      {state.phase === 'error' ? (
-        <UiAlertBar tone="danger" label="读取失败" actions={state.request ? <UiButton type="text" onClick={() => void p.detail.run(state.request!.parameters)}>重试</UiButton> : undefined}>
-          {readSettingsErrorMessage(state.error)}
-        </UiAlertBar>
-      ) : (
-        <UiAlertBar tone="warning" label="未找到">{p.notFoundLabel}</UiAlertBar>
-      )}
-    </SettingsEditorDrawer>
-  );
+export function useDetailLoader<TParam, TResult, TItem>(detail: LatestQuery<TParam, TResult> | null, active: boolean, extract: (d: TResult) => TItem | null | undefined, onLoaded: (i: TItem) => void) {
+  const empty = useMemo(() => ({ phase: 'idle' as const, request: null, success: null, error: null }), []);
+  const noSub = useCallback(() => () => {}, []);
+  const state = useSyncExternalStore(detail?.subscribe ?? noSub, detail?.getSnapshot ?? (() => empty), detail?.getSnapshot ?? (() => empty));
+  const lastSeq = useRef<number | null>(null);
+  const item = active && state.phase === 'success' && state.success ? extract(state.success.data) : null;
+  const seq = active && state.phase === 'success' && state.success ? state.success.sequence : null;
+  useEffect(() => {
+    if (!active) { lastSeq.current = null; return; }
+    if (item && seq !== null && lastSeq.current !== seq) { lastSeq.current = seq; onLoaded(item); }
+  }, [active, item, seq, onLoaded]);
+  return { state, loading: active && (state.phase === 'idle' || state.phase === 'loading' || Boolean(item)) };
 }
 
 export function useUncertainAutoRecover(phase: string, requestKey: string | null | undefined, recover: () => void) {
@@ -277,18 +261,13 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
       animation={false}
       aria-label="默认零售客户"
       className="nj-theme nj-select"
-      suffixIcon={
-        <svg className={`nj-original-caret${open ? ' is-open' : ''}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d={open ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'} />
-        </svg>
-      }
       onVisibleChange={setOpen}
       onSearch={(q, reason) => {
         if (!openRef.current || reason !== 'manual') return;
         if (timerRef.current) clearTimeout(timerRef.current);
         timerRef.current = setTimeout(() => { if (openRef.current && mountedRef.current) load(q); }, 180);
       }}
-      triggerProps={{ className: 'nj-popup', classNames: 'nj-instant', duration: 0, popupAlign, position: 'bl', autoAlignPopupWidth: true, autoAlignPopupMinWidth: true }}
+      triggerProps={{ className: 'nj-popup', classNames: 'nj-instant', duration: 0, popupAlign: POPUP_ALIGN, position: 'bl', autoAlignPopupWidth: true, autoAlignPopupMinWidth: true }}
       dropdownMenuClassName="nj-select-menu"
       dropdownMenuStyle={{ maxHeight: 'var(--nj-popup-max-height)' }}
       dropdownRender={menu => <div className="nj-select-panel nj-select-panel--single">{menu}</div>}
@@ -329,8 +308,8 @@ export function SettingsAuditDrawerV2(p: { readonly visible: boolean; readonly s
   if (!p.visible) return null;
   if (!binding || binding.scope !== p.scope || binding.capability !== p.capability || !binding.controller.scope.active) {
     return (
-      <UiDrawer visible width="min(calc(100vw - 48px), 1080px)" className="nj-settings-audit-drawer" title={<div className="td-head-left"><span className="td-doc-no">基础设置操作记录</span></div>} maskClosable={false} onClose={p.onClose}>
-        <div className="td-drawer-body" aria-busy="true"><span className="nj-skeleton" style={{ width: '55%', height: 24 }} /><span className="nj-skeleton" style={{ width: '100%', height: 220 }} /></div>
+      <UiDrawer visible width="min(calc(100vw - 48px), 1080px)" className="nj-settings-audit-drawer" title={<div className="td-head-left"><span className="td-doc-no">基础设置操作记录</span></div>} footer={null} maskClosable onClose={p.onClose}>
+        <div className="td-drawer-body" aria-busy="true"><span className="nj-skeleton nj-settings-skel-line" /><span className="nj-skeleton nj-settings-skel-input" /></div>
       </UiDrawer>
     );
   }
@@ -359,10 +338,9 @@ function AuditBody({ controller, onClose }: { readonly controller: SettingsAudit
       width="min(calc(100vw - 48px), 1080px)"
       className="nj-settings-audit-drawer"
       closeLabel="关闭操作记录"
-      maskClosable={false}
+      footer={null}
       onClose={onClose}
       title={<div className="td-head-left"><span className="td-doc-no">基础设置操作记录</span></div>}
-      footer={<UiPagination total={form.readDenied ? 0 : cur?.data.total ?? 0} current={cur?.parameters.page ?? 1} pageSize={cur?.parameters.pageSize ?? 20} pageSizes={SETTINGS_PAGE_SIZES} unit="条" onPageChange={p => { if (!loading) controller.page(p); }} onPageSizeChange={s => { if (!loading) controller.pageSize(toSettingsPageSize(s)); }} />}
     >
       <UiFilterRegion aria-label="操作记录筛选">
         <UiFilterBar
@@ -384,6 +362,7 @@ function AuditBody({ controller, onClose }: { readonly controller: SettingsAudit
         ) : null}
       </UiFilterRegion>
       <UiDataTable<SettingsAuditItem> ariaLabel="基础设置操作记录表" rows={rows} columns={columns} rowKey={r => r.id} loading={loading} empty={<UiEmpty message="暂无操作记录" />} />
+      <UiPagination total={form.readDenied ? 0 : cur?.data.total ?? 0} current={cur?.parameters.page ?? 1} pageSize={cur?.parameters.pageSize ?? 20} pageSizes={SETTINGS_PAGE_SIZES} unit="条" onPageChange={p => { if (!loading) controller.page(p); }} onPageSizeChange={s => { if (!loading) controller.pageSize(toSettingsPageSize(s)); }} />
     </UiDrawer>
   );
 }

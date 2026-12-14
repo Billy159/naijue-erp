@@ -51,7 +51,6 @@ import {
   productReferencePrice,
   resolveSalesRowPriceDisplay,
   salesMatrixMergeKey,
-  salesPricingSignature,
   type SalesSettlementInputLike,
 } from './sales-v2-core.ts';
 
@@ -77,6 +76,8 @@ export interface SalesMatrixDraftRow {
   readonly skus: readonly CurrentFormSku[];
   readonly color: SalesMatrixSpec | null;
   readonly fit: SalesMatrixSpec | null;
+  readonly size: SalesMatrixSpec | null;
+  readonly pendingQty?: string;
   readonly direction: 'POS' | 'NEG';
   readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null;
   readonly dealPrice: string;
@@ -85,6 +86,20 @@ export interface SalesMatrixDraftRow {
   readonly zeroConfirmed: boolean | null;
   readonly sizeQuantities: Readonly<Record<string, string>>;
   readonly sourceLineBySize: Readonly<Record<string, SalesLineDto>>;
+}
+
+export interface SalesBatchSkuInput {
+  readonly product: CurrentFormProduct;
+  readonly skus: readonly CurrentFormSku[];
+  readonly color: SalesMatrixSpec;
+  readonly fit: SalesMatrixSpec;
+  readonly size: SalesMatrixSpec;
+  readonly quantity: string;
+  readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT';
+  readonly dealPrice: string;
+  readonly discount: string;
+  readonly isGift: boolean;
+  readonly zeroConfirmed: boolean;
 }
 
 export interface SalesMatrixDraft {
@@ -118,6 +133,7 @@ export interface SalesRowSpecReplaceResult {
   readonly targetRowId?: string;
   readonly nextColor?: SalesMatrixSpec;
   readonly nextFit?: SalesMatrixSpec;
+  readonly nextSize?: SalesMatrixSpec;
   readonly movingQuantity?: string;
   readonly message?: string;
 }
@@ -139,9 +155,10 @@ function emptyDraft(): SalesMatrixDraft {
   };
 }
 
-function defaultColorAndFit(skus: readonly CurrentFormSku[]): {
+function defaultColorFitAndSize(skus: readonly CurrentFormSku[]): {
   readonly color: SalesMatrixSpec | null;
   readonly fit: SalesMatrixSpec | null;
+  readonly size: SalesMatrixSpec | null;
 } {
   const colorMap = new Map<string, string>();
   for (const sku of skus) {
@@ -150,24 +167,26 @@ function defaultColorAndFit(skus: readonly CurrentFormSku[]): {
   const color = colorMap.size === 1
     ? { id: [...colorMap.keys()][0]!, name: [...colorMap.values()][0]! }
     : null;
-  const fitSource = color ? skus.filter(s => s.colorId === color.id) : skus;
-  const fitChoice = defaultDocumentFit(fitSource.length ? fitSource : skus);
-  return {
-    color,
-    fit: fitChoice ? { id: fitChoice.id, name: fitChoice.name } : null,
-  };
-}
-
-function sumRowAbsQuantity(row: SalesMatrixDraftRow): bigint {
-  let sum = 0n;
-  for (const raw of Object.values(row.sizeQuantities)) {
-    const s = raw.trim();
-    if (/^-?[1-9]\d{0,18}$/.test(s)) {
-      const q = BigInt(s);
-      sum += q < 0n ? -q : q;
+  const fitChoice = defaultDocumentFit(skus, color?.id);
+  const fit = fitChoice ? { id: fitChoice.id, name: fitChoice.name } : null;
+  let size: SalesMatrixSpec | null = null;
+  if (color && fit) {
+    const matching = skus.filter(s => s.colorId === color.id && s.fitId === fit.id);
+    const sizeMap = new Map<string, string>();
+    for (const s of matching) {
+      if (!sizeMap.has(s.sizeId)) sizeMap.set(s.sizeId, s.sizeName);
+    }
+    if (sizeMap.size === 1) {
+      size = { id: [...sizeMap.keys()][0]!, name: [...sizeMap.values()][0]! };
     }
   }
-  return sum;
+  return { color, fit, size };
+}
+
+export function getSalesRowQuantity(row: SalesMatrixDraftRow): string {
+  if (row.size) return row.sizeQuantities[row.size.id] ?? '';
+  const first = Object.values(row.sizeQuantities).find(v => v.trim() !== '');
+  return first ?? row.pendingQty ?? '';
 }
 
 export class V2SalesMatrixSession {
@@ -627,7 +646,13 @@ export class V2SalesMatrixSession {
       for (const [sid, val] of Object.entries(row.sizeQuantities)) {
         nextQtys[sid] = flipQty(val);
       }
-      return { ...row, direction: nextDir, sizeQuantities: nextQtys };
+      const nextPending = row.pendingQty !== undefined ? flipQty(row.pendingQty) : undefined;
+      return {
+        ...row,
+        direction: nextDir,
+        sizeQuantities: nextQtys,
+        ...(nextPending !== undefined ? { pendingQty: nextPending } : {}),
+      };
     });
     this.#manualSettlementKeys.clear();
     this.#savedSettlementKeys.clear();
@@ -654,6 +679,7 @@ export class V2SalesMatrixSession {
     }
     const rowId = `sales-row-${++this.#nextRow}`;
     const direction: 'POS' | 'NEG' = this.#state.draft.businessType === 'RETURN' ? 'NEG' : 'POS';
+    const defaultQty = direction === 'NEG' ? '-1' : '1';
     const autoDeal = defaultDealPriceForProduct(product, this.#state.draft.customer, this.#isOperationalSalesperson());
     const initialRow: SalesMatrixDraftRow = {
       id: rowId,
@@ -662,6 +688,8 @@ export class V2SalesMatrixSession {
       skus: [],
       color: null,
       fit: null,
+      size: null,
+      pendingQty: defaultQty,
       direction,
       pricingRule: 'UNIT_PRICE',
       dealPrice: autoDeal,
@@ -684,14 +712,28 @@ export class V2SalesMatrixSession {
         });
         return { ok: false };
       }
-      const { color, fit } = defaultColorAndFit(skus);
+      const { color, fit, size } = defaultColorFitAndSize(skus);
       const current = this.#state.draft.rows.find(r => r.id === rowId);
       if (!current) return { ok: false };
+      const chosenSize = current.size ?? size;
+      const qtyForChosen = chosenSize
+        ? (current.sizeQuantities[chosenSize.id] ?? current.pendingQty ?? defaultQty)
+        : '';
       this.#publish({
-        draft: {
+        draft: this.#syncAutoSettlements({
           ...this.#state.draft,
-          rows: this.#state.draft.rows.map(r => (r.id === rowId ? { ...r, phase: 'ready', skus, color: r.color ?? color, fit: r.fit ?? fit } : r)),
-        },
+          rows: this.#state.draft.rows.map(r => (r.id === rowId
+            ? {
+                ...r,
+                phase: 'ready',
+                skus,
+                color: r.color ?? color,
+                fit: r.fit ?? fit,
+                size: chosenSize,
+                ...(chosenSize ? { sizeQuantities: { [chosenSize.id]: qtyForChosen }, pendingQty: '' } : {}),
+              }
+            : r)),
+        }),
       });
       return { ok: true, rowId };
     } catch (err) {
@@ -730,12 +772,26 @@ export class V2SalesMatrixSession {
         });
         return false;
       }
-      const { color, fit } = defaultColorAndFit(skus);
+      const { color, fit, size } = defaultColorFitAndSize(skus);
       this.#publish({
-        draft: {
+        draft: this.#syncAutoSettlements({
           ...this.#state.draft,
-          rows: this.#state.draft.rows.map(r => (r.id === rowId ? { ...r, phase: 'ready', skus, color: r.color ?? color, fit: r.fit ?? fit } : r)),
-        },
+          rows: this.#state.draft.rows.map(r => {
+            if (r.id !== rowId) return r;
+            const chosenSize = r.size ?? size;
+            const fallbackQty = r.direction === 'NEG' ? '-1' : '1';
+            const qtyForChosen = chosenSize ? (r.sizeQuantities[chosenSize.id] ?? r.pendingQty ?? fallbackQty) : '';
+            return {
+              ...r,
+              phase: 'ready',
+              skus,
+              color: r.color ?? color,
+              fit: r.fit ?? fit,
+              size: chosenSize,
+              ...(chosenSize ? { sizeQuantities: { [chosenSize.id]: qtyForChosen }, pendingQty: '' } : {}),
+            };
+          }),
+        }),
       });
       return true;
     } catch (err) {
@@ -763,12 +819,6 @@ export class V2SalesMatrixSession {
       this.#publish({ notice: `商品「${nextProduct.code} ${nextProduct.name}」未配置尺码组，无法替换。` });
       return { ok: false, message: '未配置尺码组' };
     }
-    const hasAnyQty = Object.values(current.sizeQuantities).some(v => v.trim() !== '');
-    if (hasAnyQty && current.product.sizeGroupId && current.product.sizeGroupId !== nextProduct.sizeGroupId) {
-      const msg = `「${nextProduct.code}」与原款「${current.product.code}」尺码组不同，无法直接跨尺码组改款，请删除原行后重新添加。`;
-      this.#publish({ notice: msg });
-      return { ok: false, message: msg };
-    }
 
     try {
       const skus = await this.readProductSkusComplete(nextProduct.id, nextProduct.sizeGroupId, this.#scope.signal);
@@ -780,12 +830,14 @@ export class V2SalesMatrixSession {
       }
       const latest = this.#state.draft.rows.find(r => r.id === rowId);
       if (!latest) return { ok: false };
-      const { color, fit } = defaultColorAndFit(skus);
-      const validSizeIds = new Set<string>(skus.map(s => s.sizeId));
+      const { color, fit, size: autoSize } = defaultColorFitAndSize(skus);
+      const prevQty = getSalesRowQuantity(latest);
+      const matchingSkus = color && fit ? skus.filter(s => s.colorId === color.id && s.fitId === fit.id) : skus;
+      const keptSize = latest.size && matchingSkus.some(s => s.sizeId === latest.size!.id)
+        ? latest.size
+        : autoSize;
       const carriedQtys: Record<string, string> = {};
-      for (const [sid, val] of Object.entries(latest.sizeQuantities)) {
-        if (val.trim() !== '' && validSizeIds.has(sid)) carriedQtys[sid] = val;
-      }
+      if (keptSize && prevQty.trim() !== '') carriedQtys[keptSize.id] = prevQty;
       const autoDeal = latest.isGift === true
         ? '0.00'
         : defaultDealPriceForProduct(nextProduct, this.#state.draft.customer, this.#isOperationalSalesperson());
@@ -799,6 +851,8 @@ export class V2SalesMatrixSession {
               skus,
               color,
               fit,
+              size: keptSize,
+              pendingQty: keptSize ? '' : prevQty,
               dealPrice: autoDeal,
               pricingRule: 'UNIT_PRICE',
               discount: '',
@@ -821,32 +875,47 @@ export class V2SalesMatrixSession {
     }
   }
 
-  replaceRowSpec(rowId: string, kind: 'color' | 'fit', nextId: string, forceMerge = false): SalesRowSpecReplaceResult {
+  replaceRowSpec(rowId: string, kind: 'color' | 'fit' | 'size', nextId: string, forceMerge = false): SalesRowSpecReplaceResult {
     const row = this.#state.draft.rows.find(r => r.id === rowId);
     if (!row || row.phase !== 'ready' || !nextId) return { status: 'noop' };
 
-    const findLabel = (specKind: 'color' | 'fit', id: string): string | null => {
-      const hit = row.skus.find(s => (specKind === 'color' ? s.colorId === id : s.fitId === id));
-      return hit ? (specKind === 'color' ? hit.colorName : hit.fitName) : null;
+    const findLabel = (specKind: 'color' | 'fit' | 'size', id: string): string | null => {
+      const hit = row.skus.find(s => (specKind === 'color' ? s.colorId === id : specKind === 'fit' ? s.fitId === id : s.sizeId === id));
+      return hit ? (specKind === 'color' ? hit.colorName : specKind === 'fit' ? hit.fitName : hit.sizeName) : null;
     };
     const nextLabel = findLabel(kind, nextId);
     if (!nextLabel) return { status: 'noop' };
 
     const nextColor = kind === 'color' ? { id: nextId, name: nextLabel } : row.color;
     let nextFit = kind === 'fit' ? { id: nextId, name: nextLabel } : row.fit;
+    let nextSize = kind === 'size' ? { id: nextId, name: nextLabel } : row.size;
+
     // When color changes, ensure fit is still valid for the new color
     if (kind === 'color' && nextColor) {
       const fitsForColor = row.skus.filter(s => s.colorId === nextColor.id);
-      if (nextFit && !fitsForColor.some(s => s.fitId === nextFit!.id)) {
-        const autoFit = defaultDocumentFit(fitsForColor);
+      if (!nextFit || !fitsForColor.some(s => s.fitId === nextFit!.id)) {
+        const autoFit = defaultDocumentFit(row.skus, nextColor.id);
         nextFit = autoFit ? { id: autoFit.id, name: autoFit.name } : null;
       }
     }
+    // When color or fit changes, ensure size is still valid under the new color+fit
+    if ((kind === 'color' || kind === 'fit') && nextColor && nextFit) {
+      const sizesForSpec = row.skus.filter(s => s.colorId === nextColor.id && s.fitId === nextFit!.id);
+      if (nextSize && !sizesForSpec.some(s => s.sizeId === nextSize!.id)) {
+        nextSize = sizesForSpec.length === 1 ? { id: sizesForSpec[0]!.sizeId, name: sizesForSpec[0]!.sizeName } : null;
+      } else if (!nextSize && sizesForSpec.length === 1) {
+        nextSize = { id: sizesForSpec[0]!.sizeId, name: sizesForSpec[0]!.sizeName };
+      }
+    }
 
-    if (nextColor?.id === row.color?.id && nextFit?.id === row.fit?.id) return { status: 'noop' };
+    if (nextColor?.id === row.color?.id && nextFit?.id === row.fit?.id && nextSize?.id === row.size?.id) {
+      return { status: 'noop' };
+    }
 
-    // Check if another row matches the exact same product + color + fit + pricing signature
-    if (nextColor && nextFit) {
+    const curQty = getSalesRowQuantity(row);
+
+    // Check if another SKU row matches the exact same product + color + fit + size + pricing signature
+    if (nextColor && nextFit && nextSize) {
       const targetMergeKey = salesMatrixMergeKey({
         productId: row.product.id,
         colorId: nextColor.id,
@@ -859,7 +928,7 @@ export class V2SalesMatrixSession {
         zeroConfirmed: row.zeroConfirmed,
       });
       const existingTarget = this.#state.draft.rows.find(other => other.id !== rowId
-        && other.color && other.fit
+        && other.color && other.fit && other.size?.id === nextSize!.id
         && salesMatrixMergeKey({
           productId: other.product.id,
           colorId: other.color.id,
@@ -873,30 +942,29 @@ export class V2SalesMatrixSession {
         }) === targetMergeKey);
 
       if (existingTarget) {
-        const movingQty = sumRowAbsQuantity(row);
+        const movingQty = /^-?[1-9]\d{0,18}$/.test(curQty.trim())
+          ? (BigInt(curQty.trim()) < 0n ? -BigInt(curQty.trim()) : BigInt(curQty.trim()))
+          : 0n;
         if (!forceMerge && movingQty > 0n) {
           return {
             status: 'needs-merge',
             targetRowId: existingTarget.id,
             nextColor,
             nextFit,
+            nextSize,
             movingQuantity: movingQty.toString(),
           };
         }
-        const mergedQtys: Record<string, string> = { ...existingTarget.sizeQuantities };
-        for (const [sid, raw] of Object.entries(row.sizeQuantities)) {
-          const s = raw.trim();
-          if (!/^-?[1-9]\d{0,18}$/.test(s)) continue;
-          const prevRaw = (mergedQtys[sid] ?? '').trim();
-          const prevQ = /^-?[1-9]\d{0,18}$/.test(prevRaw) ? BigInt(prevRaw) : 0n;
-          const sum = prevQ + BigInt(s);
-          mergedQtys[sid] = sum === 0n ? '' : sum.toString();
-        }
+        const prevRaw = (existingTarget.sizeQuantities[nextSize.id] ?? '').trim();
+        const prevQ = /^-?[1-9]\d{0,18}$/.test(prevRaw) ? BigInt(prevRaw) : 0n;
+        const addQ = /^-?[1-9]\d{0,18}$/.test(curQty.trim()) ? BigInt(curQty.trim()) : 0n;
+        const sum = prevQ + addQ;
+        const mergedQtys: Record<string, string> = sum === 0n ? {} : { [nextSize.id]: sum.toString() };
         const nextRows = this.#state.draft.rows
           .filter(r => r.id !== rowId)
           .map(r => (r.id === existingTarget.id ? { ...r, sizeQuantities: mergedQtys } : r));
         this.#edit({ ...this.#state.draft, rows: nextRows });
-        return { status: 'updated', targetRowId: existingTarget.id, nextColor, nextFit };
+        return { status: 'updated', targetRowId: existingTarget.id, nextColor, nextFit, nextSize };
       }
     }
 
@@ -905,10 +973,15 @@ export class V2SalesMatrixSession {
       const hadSavedLines = Object.keys(r.sourceLineBySize).length > 0;
       const freezeDiscount = hadSavedLines && r.pricingRule === 'DISCOUNT' && r.isGift !== true;
       const resolved = freezeDiscount ? resolveSalesRowPriceDisplay(r) : null;
+      const nextQtys: Record<string, string> = {};
+      if (nextSize && curQty.trim() !== '') nextQtys[nextSize.id] = curQty.trim();
       return {
         ...r,
         color: nextColor,
         fit: nextFit,
+        size: nextSize,
+        pendingQty: nextSize ? '' : curQty,
+        sizeQuantities: nextQtys,
         sourceLineBySize: {},
         ...(freezeDiscount
           ? {
@@ -920,19 +993,164 @@ export class V2SalesMatrixSession {
       };
     });
     this.#edit({ ...this.#state.draft, rows: nextRows });
-    return { status: 'updated', targetRowId: rowId, ...(nextColor ? { nextColor } : {}), ...(nextFit ? { nextFit } : {}) };
+    return {
+      status: 'updated',
+      targetRowId: rowId,
+      ...(nextColor ? { nextColor } : {}),
+      ...(nextFit ? { nextFit } : {}),
+      ...(nextSize ? { nextSize } : {}),
+    };
+  }
+
+  setRowQuantity(rowId: string, raw: string): boolean {
+    const row = this.#state.draft.rows.find(r => r.id === rowId);
+    if (!row) return false;
+    const normalized = normalizeSalesQtyInput(raw, this.#state.draft.businessType);
+    const hasNeg = normalized.startsWith('-');
+    const hasPos = /^[1-9]/.test(normalized);
+    const direction: 'POS' | 'NEG' = hasNeg ? 'NEG' : hasPos ? 'POS' : row.direction;
+    const nextRows = this.#state.draft.rows.map(r => {
+      if (r.id !== rowId) return r;
+      if (r.size) {
+        const nextQtys: Record<string, string> = normalized === '' ? {} : { [r.size.id]: normalized };
+        return { ...r, direction, sizeQuantities: nextQtys, pendingQty: '' };
+      }
+      return { ...r, direction, pendingQty: normalized, sizeQuantities: {} };
+    });
+
+    const anyNeg = nextRows.some(r =>
+      Object.values(r.sizeQuantities).some(v => v.trim().startsWith('-'))
+      || Boolean(r.pendingQty?.trim().startsWith('-')),
+    );
+    const rawDiscount = this.#state.draft.orderDiscount.trim();
+    const parsedDiscount = rawDiscount === '' ? 0n : parseYuanToMinor(rawDiscount);
+    const hasNonZeroOrInvalidDiscount = parsedDiscount === null || parsedDiscount !== 0n;
+    const preserveHistorical = Boolean(this.#state.draft.historicalSaleOrigin);
+    const nextDiscount = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? '0.00' : this.#state.draft.orderDiscount;
+    const notice = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? mixedSalesDiscountNotice : null;
+
+    return this.#edit({ ...this.#state.draft, orderDiscount: nextDiscount, rows: nextRows }, notice);
+  }
+
+  /** Batch-append SKU lines expanded from the wholesale size-matrix quick entry modal. */
+  addBatchSkuEntries(entries: readonly SalesBatchSkuInput[]): { readonly ok: boolean; readonly addedCount: number; readonly mergedCount: number; readonly message?: string } {
+    if (this.#state.disposed || !this.#scope.active || entries.length === 0) {
+      return { ok: false, addedCount: 0, mergedCount: 0 };
+    }
+    const draft = this.#state.draft;
+    const nextRows: SalesMatrixDraftRow[] = [...draft.rows];
+    let addedCount = 0;
+    let mergedCount = 0;
+    let hitLineLimit = false;
+
+    for (const item of entries) {
+      const normalized = normalizeSalesQtyInput(item.quantity, draft.businessType);
+      if (!/^-?[1-9]\d{0,18}$/.test(normalized)) continue;
+      const q = BigInt(normalized);
+      const dir: 'POS' | 'NEG' = q < 0n ? 'NEG' : 'POS';
+      const mergeKey = salesMatrixMergeKey({
+        productId: item.product.id,
+        colorId: item.color.id,
+        fitId: item.fit.id,
+        direction: dir,
+        isGift: item.isGift,
+        pricingRule: item.isGift ? 'UNIT_PRICE' : item.pricingRule,
+        dealPrice: item.isGift ? '0.00' : item.dealPrice,
+        discount: item.isGift ? '' : item.discount,
+        zeroConfirmed: item.zeroConfirmed,
+      });
+      const existingIdx = nextRows.findIndex(other => other.color && other.fit && other.size?.id === item.size.id
+        && salesMatrixMergeKey({
+          productId: other.product.id,
+          colorId: other.color.id,
+          fitId: other.fit.id,
+          direction: other.direction,
+          isGift: other.isGift,
+          pricingRule: other.pricingRule,
+          dealPrice: other.dealPrice,
+          discount: other.discount,
+          zeroConfirmed: other.zeroConfirmed,
+        }) === mergeKey);
+
+      if (existingIdx >= 0) {
+        const existing = nextRows[existingIdx]!;
+        const prevRaw = (existing.sizeQuantities[item.size.id] ?? '').trim();
+        const prevQ = /^-?[1-9]\d{0,18}$/.test(prevRaw) ? BigInt(prevRaw) : 0n;
+        const sum = prevQ + q;
+        if (sum === 0n) continue;
+        nextRows[existingIdx] = {
+          ...existing,
+          sizeQuantities: { [item.size.id]: sum.toString() },
+        };
+        mergedCount++;
+      } else {
+        if (nextRows.length >= 200) {
+          hitLineLimit = true;
+          break;
+        }
+        nextRows.push({
+          id: `sales-row-${++this.#nextRow}`,
+          product: structuredClone(item.product),
+          phase: 'ready',
+          skus: item.skus,
+          color: item.color,
+          fit: item.fit,
+          size: item.size,
+          pendingQty: '',
+          direction: dir,
+          pricingRule: item.isGift ? 'UNIT_PRICE' : item.pricingRule,
+          dealPrice: item.isGift ? '0.00' : item.dealPrice,
+          discount: item.isGift ? '' : item.discount,
+          isGift: item.isGift,
+          zeroConfirmed: item.zeroConfirmed,
+          sizeQuantities: { [item.size.id]: normalized },
+          sourceLineBySize: {},
+        });
+        addedCount++;
+      }
+    }
+
+    if (addedCount === 0 && mergedCount === 0) {
+      return {
+        ok: false,
+        addedCount: 0,
+        mergedCount: 0,
+        message: hitLineLimit ? '本单明细已达 200 行上限，无法继续新增明细。' : '未录入有效数量。',
+      };
+    }
+    const anyNeg = nextRows.some(r => Object.values(r.sizeQuantities).some(v => v.trim().startsWith('-')));
+    const rawDiscount = draft.orderDiscount.trim();
+    const parsedDiscount = rawDiscount === '' ? 0n : parseYuanToMinor(rawDiscount);
+    const hasNonZeroOrInvalidDiscount = parsedDiscount === null || parsedDiscount !== 0n;
+    const preserveHistorical = Boolean(draft.historicalSaleOrigin);
+    const nextDiscount = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? '0.00' : draft.orderDiscount;
+    const notices = [
+      ...(hitLineLimit ? ['本单明细已达 200 行上限，部分规格未加入。'] : []),
+      ...(!preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? [mixedSalesDiscountNotice] : []),
+    ];
+    const finalNotice = notices.length ? notices.join('；') : null;
+
+    this.#edit({ ...draft, orderDiscount: nextDiscount, rows: nextRows }, finalNotice);
+    return {
+      ok: true,
+      addedCount,
+      mergedCount,
+      ...(hitLineLimit ? { message: '本单明细已达 200 行上限，部分规格未加入。' } : {}),
+    };
   }
 
   setRowSizeQuantity(rowId: string, sizeId: string, raw: string): boolean {
     const row = this.#state.draft.rows.find(r => r.id === rowId);
     if (!row) return false;
     const normalized = normalizeSalesQtyInput(raw, this.#state.draft.businessType);
+    const matchedSku = row.skus.find(s => s.sizeId === sizeId);
+    const nextSize = row.size ?? (matchedSku ? { id: matchedSku.sizeId, name: matchedSku.sizeName } : { id: sizeId, name: sizeId });
     const nextQtys = { ...row.sizeQuantities, [sizeId]: normalized };
     if (normalized === '') delete nextQtys[sizeId];
     const hasNeg = Object.values(nextQtys).some(v => v.trim().startsWith('-'));
     const hasPos = Object.values(nextQtys).some(v => /^[1-9]/.test(v.trim()));
     const direction: 'POS' | 'NEG' = hasNeg && !hasPos ? 'NEG' : hasPos && !hasNeg ? 'POS' : row.direction;
-    const nextRows = this.#state.draft.rows.map(r => (r.id === rowId ? { ...r, direction, sizeQuantities: nextQtys } : r));
+    const nextRows = this.#state.draft.rows.map(r => (r.id === rowId ? { ...r, size: nextSize, direction, sizeQuantities: nextQtys } : r));
 
     const anyNeg = nextRows.some(r => Object.values(r.sizeQuantities).some(v => v.trim().startsWith('-')));
     const rawDiscount = this.#state.draft.orderDiscount.trim();
@@ -1176,10 +1394,11 @@ export class V2SalesMatrixSession {
           r.product.id === result.sku.productId
           && r.color?.id === result.sku.colorId
           && r.fit?.id === result.sku.fitId
+          && r.size?.id === result.sku.sizeId
           && r.direction === rowDir,
         );
         if (matches.length > 1) {
-          return { ok: false, message: '同款同色同版型存在多条不同价格明细，请在原行明确修改数量。' };
+          return { ok: false, message: '同规格存在多条不同价格明细，请在原行明确修改数量。' };
         }
         const existing = matches[0];
         if (existing) {
@@ -1200,13 +1419,13 @@ export class V2SalesMatrixSession {
             ...draft,
             ...(clearDiscount ? { orderDiscount: '0.00' } : {}),
             rows: draft.rows.map(r => (r.id === existing.id
-              ? { ...r, skus: nextSkus, phase: 'ready', sizeQuantities: { ...r.sizeQuantities, [result.sku.sizeId]: nextQ.toString() } }
+              ? { ...r, skus: nextSkus, phase: 'ready', sizeQuantities: { [result.sku.sizeId]: nextQ.toString() } }
               : r)),
           }, clearDiscount ? mixedSalesDiscountNotice : null);
           return { ok, message: ok ? `已录入 ${result.sku.skuCode}，数量 ${nextQ.toString()}。` : '当前草稿已关闭，未录入。' };
         }
 
-        const totalLines = draft.rows.reduce((s, r) => s + Math.max(1, Object.values(r.sizeQuantities).filter(v => v.trim() !== '').length), 0);
+        const totalLines = draft.rows.length;
         if (totalLines >= 200) {
           return { ok: false, message: '本单明细已达 200 行上限，未新增明细。' };
         }
@@ -1234,6 +1453,8 @@ export class V2SalesMatrixSession {
           skus: hydrated?.skus?.length ? hydrated.skus : [result.sku],
           color: { id: result.sku.colorId, name: result.sku.colorName },
           fit: { id: result.sku.fitId, name: result.sku.fitName },
+          size: { id: result.sku.sizeId, name: result.sku.sizeName },
+          pendingQty: '',
           direction: rowDir,
           pricingRule: 'UNIT_PRICE',
           dealPrice: autoDeal,
@@ -1343,23 +1564,8 @@ export class V2SalesMatrixSession {
       if (signal.aborted || this.#state.disposed || !this.#scope.active) return false;
     }
 
-    // Group saved lines into matrix rows without losing distinct prices, gift flags, or directions
-    const rowMap = new Map<string, {
-      id: string;
-      product: CurrentFormProduct;
-      skus: readonly CurrentFormSku[];
-      color: SalesMatrixSpec;
-      fit: SalesMatrixSpec;
-      direction: 'POS' | 'NEG';
-      pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null;
-      dealPrice: string;
-      discount: string;
-      isGift: boolean | null;
-      zeroConfirmed: boolean | null;
-      sizeQuantities: Record<string, string>;
-      sourceLineBySize: Record<string, SalesLineDto>;
-    }>();
-
+    // Map each persisted sales line 1:1 into an independent SKU draft row preserving exact lineNo order
+    const restoredRows: SalesMatrixDraftRow[] = [];
     for (const line of detail.document.lines) {
       const sku = skuById.get(line.skuId);
       if (!sku) return false;
@@ -1381,38 +1587,24 @@ export class V2SalesMatrixSession {
       const direction: 'POS' | 'NEG' = line.quantity.startsWith('-') ? 'NEG' : 'POS';
       const dealPrice = salesInputMoney(line.dealPrice);
       const discount = line.discountTenths === null ? '' : formatTenthsToDisplay(line.discountTenths);
-      const sig = salesPricingSignature({
+      restoredRows.push({
+        id: `sales-saved-${++this.#nextRow}`,
+        product,
+        phase: 'ready',
+        skus: allSkusByProduct.get(sku.productId) ?? [sku],
+        color: { id: sku.colorId, name: sku.colorName },
+        fit: { id: sku.fitId, name: sku.fitName },
+        size: { id: sku.sizeId, name: sku.sizeName },
+        pendingQty: '',
         direction,
-        isGift: line.isGift,
         pricingRule: line.pricingRule,
         dealPrice,
         discount,
+        isGift: line.isGift,
         zeroConfirmed: line.zeroConfirmed,
+        sizeQuantities: { [sku.sizeId]: line.quantity },
+        sourceLineBySize: { [sku.sizeId]: line },
       });
-      const baseKey = JSON.stringify([sku.productId, sku.colorId, sku.fitId, sig]);
-      const existing = rowMap.get(baseKey);
-      const rowKey = existing && existing.sourceLineBySize[sku.sizeId] ? `${baseKey}:${line.id}` : baseKey;
-      let entry = rowMap.get(rowKey);
-      if (!entry) {
-        entry = {
-          id: `sales-saved-${++this.#nextRow}`,
-          product,
-          skus: allSkusByProduct.get(sku.productId) ?? [sku],
-          color: { id: sku.colorId, name: sku.colorName },
-          fit: { id: sku.fitId, name: sku.fitName },
-          direction,
-          pricingRule: line.pricingRule,
-          dealPrice,
-          discount,
-          isGift: line.isGift,
-          zeroConfirmed: line.zeroConfirmed,
-          sizeQuantities: {},
-          sourceLineBySize: {},
-        };
-        rowMap.set(rowKey, entry);
-      }
-      entry.sizeQuantities[sku.sizeId] = line.quantity;
-      entry.sourceLineBySize[sku.sizeId] = line;
     }
 
     const settlements: SalesSettlementInputLike[] = detail.document.settlements.length > 0
@@ -1452,7 +1644,7 @@ export class V2SalesMatrixSession {
       customer,
       salesperson: h.salespersonId ? makeRef(h.salespersonId, detail.referenceNames.salespersonName) : null,
       warehouse: makeRef(h.warehouseId, detail.referenceNames.warehouseName, { hallId: entityId('hall', h.hallId), hallName: detail.referenceNames.hallName }),
-      rows: [...rowMap.values()].map(r => ({ ...r, phase: 'ready' as const })),
+      rows: restoredRows,
       settlements,
       isCutoffHistory: detail.stockBasis === 'CUTOFF_HISTORY',
       settlementFactsMissing: false,
@@ -1523,6 +1715,11 @@ export class V2SalesMatrixSession {
         errors.push(`商品「${row.product.code}」请选择完整的颜色和版型。`);
         continue;
       }
+      const entries = Object.entries(row.sizeQuantities).filter(([, raw]) => raw.trim() !== '');
+      if (!row.size && entries.length === 0) {
+        errors.push(`商品「${row.product.code}」请选择尺码。`);
+        continue;
+      }
       const { dealMinor } = resolveSalesRowPriceDisplay(row);
       if (row.isGift !== true && dealMinor === null) {
         errors.push(`商品「${row.product.code}」请填写有效的单价或折扣。`);
@@ -1533,7 +1730,6 @@ export class V2SalesMatrixSession {
         continue;
       }
 
-      const entries = Object.entries(row.sizeQuantities).filter(([, raw]) => raw.trim() !== '');
       if (entries.length === 0) {
         errors.push(`商品「${row.product.code}」请填写数量。`);
         continue;

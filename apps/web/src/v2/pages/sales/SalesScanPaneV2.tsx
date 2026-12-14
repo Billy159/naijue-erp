@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Radio } from '@arco-design/web-react';
 import { quantity } from '../../../../../../packages/domain/src/values.ts';
 import type { DocumentScanController } from '../../../components/document-scan-controller.ts';
 import type { SalesDetailDto } from '../../../sales/contracts.ts';
@@ -99,9 +100,8 @@ export function SalesScanEditablePaneV2(p: {
   const [failedReason, setFailedReason] = useState('');
   const [pendingCount, setPendingCount] = useState(0);
   const [undoItem, setUndoItem] = useState<{
-    rowId: string;
-    sizeId: string;
-    prevQty: string;
+    row: SalesMatrixDraftRow;
+    index: number;
     label: string;
   } | null>(null);
 
@@ -283,28 +283,20 @@ export function SalesScanEditablePaneV2(p: {
         </div>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           {p.canSwitchDirection && p.onSwitchDirection ? (
-            <div className="sales-scan-dir-tabs" role="radiogroup" aria-label="扫码方向">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={p.direction === 'OUT'}
-                className={`sales-scan-dir-tab${p.direction === 'OUT' ? ' is-active' : ''}`}
-                disabled={p.busy || pendingCount > 0}
-                onClick={() => { if (p.direction !== 'OUT') p.onSwitchDirection!('OUT'); }}
-              >
-                出库 +1
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={p.direction === 'IN'}
-                className={`sales-scan-dir-tab is-return${p.direction === 'IN' ? ' is-active' : ''}`}
-                disabled={p.busy || pendingCount > 0}
-                onClick={() => { if (p.direction !== 'IN') p.onSwitchDirection!('IN'); }}
-              >
-                退入 -1
-              </button>
-            </div>
+            <Radio.Group
+              type="button"
+              size="small"
+              aria-label="扫码方向"
+              value={p.direction}
+              disabled={p.busy || pendingCount > 0}
+              onChange={val => {
+                const next = val === 'IN' ? 'IN' : 'OUT';
+                if (next !== p.direction) p.onSwitchDirection!(next);
+              }}
+            >
+              <Radio value="OUT">出库 +1</Radio>
+              <Radio value="IN">退入 -1</Radio>
+            </Radio.Group>
           ) : null}
           <UiButton type="text" className="nj-close-btn" disabled={pendingCount > 0} onClick={dismiss} aria-label="关闭扫码录入">
             {CLOSE_ICON}
@@ -383,7 +375,7 @@ export function SalesScanEditablePaneV2(p: {
             actions={
               <UiButton
                 onClick={() => {
-                  p.session.setRowSizeQuantity(undoItem.rowId, undoItem.sizeId, undoItem.prevQty);
+                  p.session.restoreRow(undoItem.row, undoItem.index);
                   setUndoItem(null);
                 }}
               >
@@ -451,13 +443,14 @@ export function SalesScanEditablePaneV2(p: {
                     status="danger"
                     disabled={p.busy}
                     onClick={() => {
-                      setUndoItem({
-                        rowId: it.rowId,
-                        sizeId: it.sizeId,
-                        prevQty: it.quantity,
-                        label: `${it.code} / ${it.color} / ${it.size}`,
-                      });
-                      p.session.setRowSizeQuantity(it.rowId, it.sizeId, '');
+                      const removed = p.session.removeRow(it.rowId);
+                      if (removed) {
+                        setUndoItem({
+                          row: removed.row,
+                          index: removed.index,
+                          label: `${it.code} / ${it.color} / ${it.size}`,
+                        });
+                      }
                     }}
                   >
                     删除

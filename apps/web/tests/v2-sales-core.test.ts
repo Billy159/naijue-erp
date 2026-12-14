@@ -13,6 +13,7 @@ import {
   formatSalesBusinessTypeCell,
   formatSalesListQtyCell,
   formatSalesPaymentStatusText,
+  formatSalesReadOnlyDiscount,
   getSalesRoleCapabilities,
   isLegacyExchangeSale,
   normalizeSalesQtyInput,
@@ -26,7 +27,7 @@ import {
   type SalesMatrixRowLike,
   type SalesSettlementInputLike,
 } from '../src/v2/pages/sales/sales-v2-core.ts';
-import { V2SalesMatrixSession } from '../src/v2/pages/sales/session.ts';
+import { getSalesRowQuantity, V2SalesMatrixSession } from '../src/v2/pages/sales/session.ts';
 import { ReadScope } from '../src/loading/read-scope.ts';
 import type { CurrentFormProduct, CurrentFormSku } from '../../../packages/application/src/current-form-ports.ts';
 
@@ -665,6 +666,192 @@ test('ux upgrade: tolerant live money never flashes null when orderDiscount is e
   assert.equal(overDiscount.discountInvalid, true);
   assert.match(formatSalesPaymentStatusText(overDiscount), /抹零金额无效/);
   assert.equal(sess.applyRoundOffDifference(999999n), false);
+
+  scope.dispose();
+});
+
+test('SKU view refactor: read-only discount back-calculation, inline size change + merge, batch multi-size expansion & 1:1 draft restore', async () => {
+  // 1. Read-only discount back-calculation (matches real SA-2026-12-0134 lines)
+  assert.equal(formatSalesReadOnlyDiscount({ isGift: false, discountTenths: null, dealPrice: '26000', referencePrice: '86800' }), '3折');
+  assert.equal(formatSalesReadOnlyDiscount({ isGift: false, discountTenths: null, dealPrice: '66000', referencePrice: '199800' }), '3.3折');
+  assert.equal(formatSalesReadOnlyDiscount({ isGift: false, discountTenths: null, dealPrice: '24000', referencePrice: '79800' }), '3折');
+  assert.equal(formatSalesReadOnlyDiscount({ isGift: false, discountTenths: 85, dealPrice: '17000', referencePrice: '20000' }), '8.5折');
+  assert.equal(formatSalesReadOnlyDiscount({ isGift: true, discountTenths: null, dealPrice: '0', referencePrice: '20000' }), null);
+  assert.equal(formatSalesReadOnlyDiscount({ isGift: false, discountTenths: null, dealPrice: '20000', referencePrice: null }), '—');
+
+  // 2. Session SKU row editing: multi-size add -> size change -> merge -> batch add -> 1:1 restore
+  const scope = new ReadScope(
+    { accountId: uid(6), sessionRevision: '1', permissionRevision: '1', role: 'ADMIN', roles: ['ADMIN'] },
+    'sales-sku-refactor',
+    null,
+    () => {},
+  );
+  const prodId = entityId('product', uid(70));
+  const sgId = entityId('sizeGroup', uid(20));
+  const colorId = entityId('color', uid(71));
+  const fitId = entityId('fit', uid(72));
+  const sizeM = entityId('size', uid(73));
+  const sizeL = entityId('size', uid(74));
+  const skuM: CurrentFormSku = {
+    id: entityId('sku', uid(75)),
+    skuCode: 'NJ2603-BLK-A-M',
+    productId: prodId,
+    productCode: 'NJ2603',
+    productName: '加绒衬衫',
+    colorId,
+    colorName: '黑色',
+    fitId,
+    fitName: 'A版',
+    sizeId: sizeM,
+    sizeName: '170/M',
+    sizeGroupId: sgId,
+    barcodeAvailability: 'UNAVAILABLE',
+  };
+  const skuL: CurrentFormSku = {
+    ...skuM,
+    id: entityId('sku', uid(76)),
+    skuCode: 'NJ2603-BLK-A-L',
+    sizeId: sizeL,
+    sizeName: '175/L',
+  };
+  const product: CurrentFormProduct = {
+    id: prodId,
+    code: 'NJ2603',
+    name: '加绒衬衫',
+    sizeGroupId: sgId,
+    retailPrice: '868.00',
+    minimumPriceAvailability: 'UNAVAILABLE',
+  };
+  const fakeReader = {
+    readProductSkus: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 2n, items: [skuM, skuL] }),
+    readSavedEditSkuBatch: async () => ({
+      skus: [skuM, skuL],
+      products: [{ productId: prodId, state: 'ELIGIBLE', sizeGroupId: sgId }],
+    }),
+  } as any;
+
+  const sess = new V2SalesMatrixSession(scope, fakeReader);
+  const hall: CurrentSalesReferenceItem = { id: entityId('hall', uid(2)), code: 'H1', name: '杭州厅', hallId: entityId('hall', uid(2)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null };
+  const wh: CurrentSalesReferenceItem = { id: entityId('warehouse', uid(4)), code: 'W1', name: '多立方总仓', hallId: entityId('hall', uid(2)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null };
+  const cust: CurrentSalesReferenceItem = { id: entityId('customer', uid(3)), code: 'C1', name: '零售客户', hallId: entityId('hall', uid(2)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null, isHallDefaultCustomer: true, priceTier: 'retail_price' };
+  const sp: CurrentSalesReferenceItem = { id: entityId('staff', uid(5)), code: 'S1', name: '张三', hallId: entityId('hall', uid(2)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null };
+  sess.setHall(hall);
+  sess.setWarehouse(wh);
+  sess.setSalesperson(sp);
+  await sess.applyCustomer(cust, false);
+  sess.applyDefaultSettlement(sampleMethod(), sampleAccount(), sess.getSnapshot().draft);
+
+  // Add row 1 (multi-size: size stays null until chosen, pendingQty defaults to '1')
+  const r1 = await sess.addProductRow(product);
+  assert.ok(r1.ok && r1.rowId);
+  assert.equal(sess.getSnapshot().draft.rows[0]!.size, null);
+  assert.equal(getSalesRowQuantity(sess.getSnapshot().draft.rows[0]!), '1');
+
+  // Choose size M -> sizeQuantities activates automatically with '1'; set dealPrice to match batch entry
+  const pickM = sess.replaceRowSpec(r1.rowId, 'size', sizeM);
+  assert.equal(pickM.status, 'updated');
+  assert.equal(sess.getSnapshot().draft.rows[0]!.size?.id, sizeM);
+  assert.equal(sess.getSnapshot().draft.rows[0]!.sizeQuantities[sizeM], '1');
+  sess.updateRowPricing(r1.rowId, { dealPrice: '868.00', pricingRule: 'UNIT_PRICE' });
+
+  // Batch add M (qty 2, same price -> merges into row 1 -> qty 3) and L (qty 4 -> appends row 2)
+  const batchRes = sess.addBatchSkuEntries([
+    {
+      product,
+      skus: [skuM, skuL],
+      color: { id: colorId, name: '黑色' },
+      fit: { id: fitId, name: 'A版' },
+      size: { id: sizeM, name: '170/M' },
+      quantity: '2',
+      pricingRule: 'UNIT_PRICE',
+      dealPrice: '868.00',
+      discount: '',
+      isGift: false,
+      zeroConfirmed: false,
+    },
+    {
+      product,
+      skus: [skuM, skuL],
+      color: { id: colorId, name: '黑色' },
+      fit: { id: fitId, name: 'A版' },
+      size: { id: sizeL, name: '175/L' },
+      quantity: '4',
+      pricingRule: 'UNIT_PRICE',
+      dealPrice: '868.00',
+      discount: '',
+      isGift: false,
+      zeroConfirmed: false,
+    },
+  ]);
+  assert.equal(batchRes.ok, true);
+  assert.equal(batchRes.addedCount, 1);
+  assert.equal(batchRes.mergedCount, 1);
+  assert.equal(sess.getSnapshot().draft.rows.length, 2);
+  assert.equal(sess.getSnapshot().draft.rows[0]!.sizeQuantities[sizeM], '3');
+  assert.equal(sess.getSnapshot().draft.rows[1]!.sizeQuantities[sizeL], '4');
+
+  // Changing row 2 size from L -> M triggers duplicate merge prompt, then forceMerge sums 3 + 4 = 7
+  const row2Id = sess.getSnapshot().draft.rows[1]!.id;
+  const conflict = sess.replaceRowSpec(row2Id, 'size', sizeM, false);
+  assert.equal(conflict.status, 'needs-merge');
+  assert.equal(conflict.movingQuantity, '4');
+  const merged = sess.replaceRowSpec(row2Id, 'size', sizeM, true);
+  assert.equal(merged.status, 'updated');
+  assert.equal(sess.getSnapshot().draft.rows.length, 1);
+  assert.equal(sess.getSnapshot().draft.rows[0]!.sizeQuantities[sizeM], '7');
+
+  // Entering negative qty on SALE clears non-zero orderDiscount automatically
+  sess.setHeader({ orderDiscount: '10.00' });
+  assert.equal(sess.getSnapshot().draft.orderDiscount, '10.00');
+  sess.setRowQuantity(sess.getSnapshot().draft.rows[0]!.id, '-2');
+  assert.equal(sess.getSnapshot().draft.orderDiscount, '0.00');
+
+  // initializeFromDetail restores two sizes of same style as 2 independent SKU rows preserving lineNo order
+  const base = sampleDetail();
+  const l1 = { ...base.document.lines[0]!, id: entityId('salesLine', uid(81)), lineNo: 1, skuId: skuL.id, quantity: '1' };
+  const l2 = { ...base.document.lines[0]!, id: entityId('salesLine', uid(82)), lineNo: 2, skuId: skuM.id, quantity: '2' };
+  const restoredOk = await sess.initializeFromDetail(
+    sampleDetail({ document: { ...base.document, lines: [l1, l2] } }),
+    scope.signal,
+  );
+  assert.equal(restoredOk, true);
+  assert.equal(sess.getSnapshot().draft.rows.length, 2);
+  assert.equal(sess.getSnapshot().draft.rows[0]!.size?.id, sizeL);
+  assert.equal(sess.getSnapshot().draft.rows[1]!.size?.id, sizeM);
+
+  // 200-line batch limit preserves exact partial/full notice without being overwritten
+  const bulk = Array.from({ length: 199 }, (_, i) => ({
+    product,
+    skus: [skuM, skuL],
+    color: { id: colorId, name: '黑色' },
+    fit: { id: fitId, name: 'A版' },
+    size: { id: entityId('size', uid(500 + i)), name: `S${i}` },
+    quantity: '1',
+    pricingRule: 'UNIT_PRICE' as const,
+    dealPrice: '868.00',
+    discount: '',
+    isGift: false,
+    zeroConfirmed: false,
+  }));
+  const partialCap = sess.addBatchSkuEntries(bulk);
+  assert.equal(partialCap.ok, true);
+  assert.equal(sess.getSnapshot().draft.rows.length, 200);
+  assert.match(sess.getSnapshot().notice ?? '', /200 行上限/);
+  const fullCap = sess.addBatchSkuEntries([{
+    product,
+    skus: [skuM, skuL],
+    color: { id: colorId, name: '黑色' },
+    fit: { id: fitId, name: 'A版' },
+    size: { id: entityId('size', uid(999)), name: 'S999' },
+    quantity: '1',
+    pricingRule: 'UNIT_PRICE',
+    dealPrice: '868.00',
+    discount: '',
+    isGift: false,
+    zeroConfirmed: false,
+  }]);
+  assert.equal(fullCap.ok, false);
+  assert.match(fullCap.message ?? '', /200 行上限/);
 
   scope.dispose();
 });

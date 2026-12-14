@@ -125,7 +125,7 @@ export function SalesListCategoryCell(p: {
           }}
           content={
             <div className="nj-category-popover" onClick={e => e.stopPropagation()}>
-              {staleNotice ? <div style={{ color: '#d45b00', fontSize: 12 }}>{staleNotice}</div> : null}
+              {staleNotice ? <div style={{ color: 'var(--nj-color-warning-text)', fontSize: 'var(--nj-font-size-small)' }}>{staleNotice}</div> : null}
               {loading ? (
                 <div className="nj-muted">正在读取商品分类…</div>
               ) : error ? (
