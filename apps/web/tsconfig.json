@@ -1,5 +1,6 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": { "jsx": "react-jsx", "noEmit": true },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "tests/**/*.tsx"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "tests/**/*.tsx"],
+  "exclude": ["src/app/**", "src/v2/**"]
 }

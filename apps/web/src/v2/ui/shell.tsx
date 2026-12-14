@@ -1,0 +1,68 @@
+import React from 'react';
+import { Button } from '@arco-design/web-react';
+
+export interface UiAppShellProps { sidebar?: React.ReactNode; children: React.ReactNode; className?: string; }
+export function UiAppShell({ sidebar, children, className = '' }: UiAppShellProps) {
+  return <div className={`nj-theme nj-app-shell ${className}`}>{sidebar}{children}</div>;
+}
+export interface UiNavigationItem { key: string; label: string; disabled?: boolean; }
+export interface UiNavigationGroup { key: string; title: string; icon?: React.ReactNode; items: UiNavigationItem[]; }
+export interface UiSidebarProps {
+  brandMark: React.ReactNode; brandName: string; groups: UiNavigationGroup[];
+  selectedKey: string; expandedGroups: string[]; onExpandedGroupsChange: (keys: string[]) => void;
+  onNavigate?: (key: string) => void; account?: React.ReactNode; label?: string;
+}
+export function UiSidebar({ brandMark, brandName, groups, selectedKey, expandedGroups, onExpandedGroupsChange, onNavigate, account, label = '主导航' }: UiSidebarProps) {
+  return (
+    <aside className="nj-theme nj-sidebar">
+      <div className="nj-brand"><span>{brandMark}</span><strong>{brandName}</strong></div>
+      <nav aria-label={label}>
+        {groups.map(group => {
+          const expanded = expandedGroups.includes(group.key);
+          const current = group.items.some(item => item.key === selectedKey);
+          return (
+            <div key={group.key} className="nj-nav-group">
+              <Button
+                type="text"
+                aria-expanded={expanded}
+                className={`nj-nav-group-title ${current ? 'nj-nav-active-group' : ''}`}
+                onClick={() => onExpandedGroupsChange(expanded ? expandedGroups.filter(key => key !== group.key) : [...expandedGroups, group.key])}
+              >
+                <span className="nj-nav-icon">{group.icon}</span>
+                <strong>{group.title}</strong>
+                <svg className="nj-nav-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transform: `rotate(${expanded ? 90 : 0}deg)` }} aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+              </Button>
+              {expanded && (
+                <div className="nj-nav-items">
+                  {group.items.map(item => (
+                    <Button
+                      type="text"
+                      key={item.key}
+                      className={item.key === selectedKey ? 'nj-nav-current' : ''}
+                      aria-current={item.key === selectedKey ? 'page' : undefined}
+                      aria-disabled={item.disabled || !onNavigate}
+                      onClick={() => { if (!item.disabled) onNavigate?.(item.key); }}
+                    >
+                      {item.label}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </nav>
+      {account}
+    </aside>
+  );
+}
+export interface UiAccountSummaryProps { avatar: React.ReactNode; name: string; role?: string; onSettings?: () => void; }
+export function UiAccountSummary({ avatar, name, role, onSettings }: UiAccountSummaryProps) {
+  return (
+    <div className="nj-theme nj-sidebar-account">
+      <span className="nj-account-avatar">{avatar}</span>
+      <span>{name} {role && <span className="nj-muted">· {role}</span>}</span>
+      <Button type="text" aria-disabled={!onSettings} aria-label="账号设置" {...(onSettings ? { onClick: onSettings } : {})}>设置</Button>
+    </div>
+  );
+}

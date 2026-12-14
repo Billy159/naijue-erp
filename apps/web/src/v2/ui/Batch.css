@@ -1,0 +1,70 @@
+/* The export action uses the same success treatment as its selection bar. */
+.nj-export-button.nj-button.arco-btn-primary {
+  background: var(--nj-color-success);
+  border-color: var(--nj-color-success);
+  color: var(--nj-color-surface);
+}
+.nj-export-button.nj-button.arco-btn-primary:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: #14b8b2;
+  border-color: #14b8b2;
+  color: var(--nj-color-surface);
+}
+.nj-export-button.nj-button.arco-btn-primary:not(.arco-btn-disabled):not(.arco-btn-loading):active {
+  background: var(--nj-color-success-text);
+  border-color: var(--nj-color-success-text);
+  color: var(--nj-color-surface);
+}
+
+/* Shared Arco detail and preview tables. */
+.nj-table .arco-table-container {
+  border-color: var(--nj-color-border);
+  border-radius: var(--nj-radius-control) var(--nj-radius-control) 0 0;
+}
+.nj-table :is(.arco-table-th, .arco-table-td) {
+  padding: var(--nj-table-cell-padding-y) var(--nj-table-cell-padding-x);
+  white-space: nowrap;
+  font-size: var(--nj-font-size-body);
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  color: var(--nj-color-text);
+  border-color: var(--nj-color-border-row);
+}
+.nj-table .arco-table-th {
+  background: var(--nj-color-surface-header);
+  color: var(--nj-color-text-secondary);
+  font-weight: var(--nj-font-weight-semibold);
+  border-bottom-color: var(--nj-color-border);
+}
+.nj-table :is(.arco-table-th, .arco-table-td):first-child { padding-left: var(--nj-space-12); }
+.nj-table :is(.arco-table-th, .arco-table-td):last-child { padding-right: var(--nj-space-14); }
+.nj-table .arco-table-th-item { padding: 0; }
+.nj-table .arco-table-th::after { display: none; }
+.nj-table .arco-table-tr:hover .arco-table-td { background: var(--nj-color-row-hover); }
+
+
+.nj-batch-bar.nj-warning { background: var(--nj-color-error-bg); border-color: var(--nj-color-error-border); }
+.nj-batch-bar.nj-warning .arco-tag { background: var(--nj-color-error-text); }
+
+.nj-batch-bar.nj-warning { flex-wrap: nowrap; align-items: center; }
+.nj-warning .nj-batch-info { flex: 1; min-width: 0; align-items: center; flex-wrap: nowrap; }
+.nj-warning .nj-batch-info > span[role=status] { line-height: 20px; min-width: 0; display: flex; flex-wrap: wrap; column-gap: 18px; }
+.nj-reasons { display: grid; max-height: 100px; overflow: auto; }
+.nj-reasons strong { margin-right: 10px; font-weight: 500; }
+
+
+
+.nj-button.arco-btn-primary[aria-busy="true"] {
+  opacity: 1;
+  background: var(--nj-color-primary);
+  border-color: var(--nj-color-primary);
+  color: var(--nj-color-surface);
+  cursor: wait;
+}
+.nj-export-button.nj-button.arco-btn-primary[aria-busy="true"] {
+  background: var(--nj-color-success-text);
+  border-color: var(--nj-color-success-text);
+}
+.nj-limit { color: #a94b00; }
+.nj-batch-bar:has(.nj-limit) { flex-wrap: nowrap; }
+.nj-batch-bar:has(.nj-limit) .nj-batch-actions { flex: none; }
+.nj-batch-info:has(.nj-limit) > span[role=status] { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }

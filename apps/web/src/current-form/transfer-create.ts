@@ -87,6 +87,12 @@ export class TransferNewDocumentSession {
   readonly subscribe = (listener: () => void): (() => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; };
   #publish(patch: Partial<TransferCreateSnapshot>): void { this.#state = Object.freeze({ ...this.#state, ...patch }); for (const listener of [...this.#listeners]) { try { listener(); } catch { /* preserve cleanup */ } } }
   cancelPreparation(): void { this.#sequence++; this.#request?.abort(); this.#request = null; if (!this.#state.disposed) this.#publish({ preparing: false, notice: null }); }
+  reset(): boolean {
+    if (this.#state.disposed || this.#state.preparing || this.workspace.hasUnresolvedWrite) return false;
+    this.cancelPreparation();
+    this.#publish({ nativeHandoff: false, notice: null });
+    return true;
+  }
   async save(): Promise<boolean> {
     const command = this.workspace.getSnapshot(), retryRejectedCreate = command.write.phase === 'rejected' && command.write.command?.action === 'SAVE' && command.editor?.mode === 'CREATE';
     if (this.#state.disposed || this.#state.preparing || !this.#scope.active || !retryRejectedCreate && (this.#state.nativeHandoff || command.editor || !this.workspace.canLeave())) return false;

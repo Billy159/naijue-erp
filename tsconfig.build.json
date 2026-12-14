@@ -11,6 +11,7 @@
     "**/*.test.ts",
     "**/*.test.tsx",
     "**/tests/**",
-    "apps/web/src/app/**"
+    "apps/web/src/app/**",
+    "apps/web/src/v2/**"
   ]
 }

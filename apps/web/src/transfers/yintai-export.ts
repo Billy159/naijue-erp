@@ -32,7 +32,7 @@ export async function createTransferYintaiWorkbook(details: readonly TransferDet
   const readCtx = { signal, identity: scope.identity, routeInstanceId: scope.routeInstanceId };
   const entries = await runConcurrent([...productIds], 4, async pid => { const basics = await reader.base!.read({ ...readCtx, entityId: pid, parameters: { productId: pid } }); const barcodeInfo = basics ? await readYintaiBarcodeMap(pid, readCtx, reader) : { barcodes: new Map<string, string>(), seen: new Set<string>() }; return [pid, { code: basics?.code ?? null, name: basics?.name ?? null, systemCode: basics?.systemCode ?? null, categoryLabel: basics?.categoryLabel ?? null, retailPrice: basics?.retailPrice ?? null, barcodes: barcodeInfo.barcodes, seenSkus: barcodeInfo.seen }] as const; });
   signal.throwIfAborted();
-  const rows = buildTransferYintaiRows(details, new Map(entries)), build = createWorkbook ?? (async (r, sig) => (await import('../components/document-output.tsx')).createWorkbookRowsAsync(r, { signal: sig }));
+  const rows = buildTransferYintaiRows(details, new Map(entries)), build = createWorkbook ?? (async (r, sig) => (await import('../components/workbook-export.ts')).createWorkbookRowsAsync(r, { signal: sig }));
   return { filename: transferYintaiFilename(details), bytes: await build(rows, signal), dataRowCount: Math.max(0, rows.length - 1) };
 }
 export function assertTransferDetailsUnchanged(expected: readonly { readonly documentId: string; readonly version: number; readonly number: string }[], details: readonly TransferDetailDto[]): void {

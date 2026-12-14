@@ -1,0 +1,142 @@
+.nj-theme,.nj-popup,.nj-modal-wrap {
+  font-family: var(--nj-font-family);
+  color: var(--nj-color-text);
+  font-size: var(--nj-font-size-body);
+  line-height: var(--nj-line-height);
+  font-synthesis: weight style small-caps;
+  -webkit-font-smoothing: auto;
+  --primary-6:var(--nj-color-primary-rgb);
+  --primary-5:var(--nj-color-primary-hover-rgb);
+  --color-primary-light-1:var(--nj-color-primary-soft);
+  --border-radius-small: var(--nj-radius-control);
+  --border-radius-medium: var(--nj-radius-control);
+}
+:is(.nj-theme,.nj-popup,.nj-modal-wrap),:is(.nj-theme,.nj-popup,.nj-modal-wrap) * {
+  box-sizing: border-box;
+}
+.nj-theme,.nj-theme *,.nj-popup *,.nj-modal-wrap *,.nj-popup,.nj-modal-wrap {
+  animation: none!important;
+  transition: none!important;
+  scroll-behavior: auto!important;
+}
+.nj-theme :is(button,input,textarea,select),.nj-popup :is(button,input,textarea,select),.nj-modal-wrap :is(button,input,textarea,select) {
+  font-family: inherit;
+}
+.nj-button.arco-btn {
+  height: var(--nj-control-height);
+  padding: 0 var(--nj-button-padding-x);
+  border-radius: var(--nj-radius-control);
+  font-size: var(--nj-font-size-body);
+  font-weight: var(--nj-font-weight-medium);
+  font-family: var(--nj-font-family);
+  line-height: var(--nj-line-height);
+}
+.nj-button.arco-btn-secondary:where(:not(.arco-btn-status-danger):not(.arco-btn-status-warning)) {
+  background: var(--nj-color-surface);
+  border: 1px solid var(--nj-color-border-control);
+  color: var(--nj-color-text);
+}
+.nj-button.arco-btn-secondary:where(:not(.arco-btn-status-danger):not(.arco-btn-status-warning)):not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  color: var(--nj-color-primary);
+  border-color: var(--nj-color-primary-border);
+  background: var(--nj-color-primary-surface);
+}
+.nj-button.arco-btn-secondary.arco-btn-status-danger {
+  background: var(--nj-color-surface);
+  border: 1px solid var(--nj-color-error-border);
+  color: var(--nj-color-error-text);
+}
+.nj-button.arco-btn-secondary.arco-btn-status-danger:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: var(--nj-color-error-bg);
+  border-color: #f53f3f;
+  color: var(--nj-color-error-text);
+}
+.nj-button.arco-btn-secondary.arco-btn-status-warning {
+  background: var(--nj-color-surface);
+  border: 1px solid var(--nj-color-warning-border);
+  color: var(--nj-color-warning-text);
+}
+.nj-button.arco-btn-secondary.arco-btn-status-warning:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: var(--nj-color-warning-bg);
+  border-color: var(--nj-color-warning);
+  color: var(--nj-color-warning-text);
+}
+.nj-button.arco-btn-primary:where(:not(.arco-btn-status-danger):not(.arco-btn-status-warning)) {
+  background: var(--nj-color-primary);
+  border-color: var(--nj-color-primary);
+  color: var(--nj-color-surface);
+}
+.nj-button.arco-btn-primary:where(:not(.arco-btn-status-danger):not(.arco-btn-status-warning)):not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: var(--nj-color-primary-hover);
+  border-color: var(--nj-color-primary-hover);
+}
+.nj-button.arco-btn-primary:where(:not(.arco-btn-status-danger):not(.arco-btn-status-warning)):not(.arco-btn-disabled):not(.arco-btn-loading):active {
+  background: #0e42d2;
+  border-color: #0e42d2;
+}
+.nj-button.arco-btn-primary.arco-btn-status-danger {
+  background: #f53f3f;
+  border-color: #f53f3f;
+  color: var(--nj-color-surface);
+}
+.nj-button.arco-btn-primary.arco-btn-status-danger:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: #f76560;
+  border-color: #f76560;
+  color: var(--nj-color-surface);
+}
+.nj-button.arco-btn-primary.arco-btn-status-danger:not(.arco-btn-disabled):not(.arco-btn-loading):active {
+  background: #cb2634;
+  border-color: #cb2634;
+  color: var(--nj-color-surface);
+}
+.nj-button.arco-btn-primary.arco-btn-status-warning {
+  background: var(--nj-color-warning);
+  border-color: var(--nj-color-warning);
+  color: var(--nj-color-surface);
+}
+.nj-button.arco-btn-primary.arco-btn-status-warning:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: #ff9a2e;
+  border-color: #ff9a2e;
+  color: var(--nj-color-surface);
+}
+.nj-button.arco-btn-primary.arco-btn-status-warning:not(.arco-btn-disabled):not(.arco-btn-loading):active {
+  background: var(--nj-color-warning-text);
+  border-color: var(--nj-color-warning-text);
+  color: var(--nj-color-surface);
+}
+.nj-button.arco-btn-text:where(:not(.arco-btn-status-danger):not(.arco-btn-status-warning)) {
+  border: 0;
+  background: transparent;
+  color: var(--nj-color-primary);
+}
+.nj-button.arco-btn-text.arco-btn-status-danger {
+  border: 0;
+  background: transparent;
+  color: var(--nj-color-error-text);
+}
+.nj-button.arco-btn-text.arco-btn-status-danger:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: transparent;
+  color: #f53f3f;
+  text-decoration: underline;
+}
+.nj-button.arco-btn-text.arco-btn-status-warning {
+  border: 0;
+  background: transparent;
+  color: var(--nj-color-warning-text);
+}
+.nj-button.arco-btn-text.arco-btn-status-warning:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: transparent;
+  color: var(--nj-color-warning);
+  text-decoration: underline;
+}
+.nj-button.arco-btn-text:where(:not(.arco-btn-status-danger):not(.arco-btn-status-warning)):not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: transparent;
+  text-decoration: underline;
+}
+.nj-button.arco-btn-disabled {
+  opacity: .48;
+}
+.nj-muted {
+  color: var(--nj-color-text-muted);
+  font-size: var(--nj-font-size-small);
+}

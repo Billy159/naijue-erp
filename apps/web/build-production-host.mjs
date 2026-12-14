@@ -66,6 +66,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     absWorkingDir: root,
     entryPoints: {
       application: 'apps/web/src/app/production-bootstrap.ts',
+      v2: 'apps/web/src/v2/bootstrap.tsx',
       'mobile-photo': 'apps/web/src/app/mobile-photo-bootstrap.ts',
       'source-styles/arco': 'apps/web/src/app/styles/arco-shell.css',
       ...Object.fromEntries(finalStyleOrder.map(name => ['source-styles/' + name.slice(0, -4), 'apps/web/src/app/' + finalStyleSources[name]])),
@@ -190,6 +191,8 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
   await writeFile(path.join(outdir, 'index.html'), html);
   const mobilePhotoHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>商品拍照上传</title><style>body{margin:0;background:#f5f6f8;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}</style></head><body><div id="naijue-public-product-photo"></div><script type="module" src="${attribute(releaseAssetReference(checked, 'mobile-photo.js'))}"></script></body></html>`;
   await writeFile(path.join(outdir, 'mobile-photo.html'), mobilePhotoHtml);
+  const v2Html = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>奈爵服饰 ERP</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23165dff'/%3E%3Ctext x='16' y='22.5' text-anchor='middle' font-family='PingFang SC,Microsoft YaHei,sans-serif' font-size='18' font-weight='700' fill='%23fff'%3E%E5%A5%88%3C/text%3E%3C/svg%3E"><link rel="stylesheet" href="${attribute(releaseAssetReference(checked, 'v2.css'))}"></head><body><div id="root"></div><script id="naijue-erp-v2-configuration" type="application/json">${json({ configuration: serializeHostConfiguration(checked) })}</script><script type="module" src="${attribute(releaseAssetReference(checked, 'v2.js'))}"></script></body></html>`;
+  await writeFile(path.join(outdir, 'v2.html'), v2Html);
 
   const sourceInputs = [];
   for (const [filename, record] of [...observed].sort(([a], [b]) => a.localeCompare(b))) {

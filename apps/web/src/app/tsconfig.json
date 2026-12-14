@@ -34,7 +34,9 @@
     "runtime/**/*.tsx",
     "runtime-styles.ts",
     "production-bootstrap.ts",
-    "style-manifest.ts"
+    "style-manifest.ts",
+    "../v2/**/*.ts",
+    "../v2/**/*.tsx"
   ],
   "exclude": []
 }

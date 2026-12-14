@@ -1,0 +1,271 @@
+@import '@arco-design/web-react/dist/css/arco.css';
+@import './tokens.css';
+@import './foundation.css';
+@import './shell.css';
+@import './controls.css';
+@import './filters.css';
+@import './FilterBar.css';
+@import './list.css';
+@import './ProductPicker.css';
+@import './Batch.css';
+@import './Drawer.css';
+@import './SizeMatrix.css';
+@import './SlipPrint.css';
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+}
+html, body {
+  font-family: var(--nj-font-family);
+  color: var(--nj-color-text);
+  font-size: var(--nj-font-size-body);
+  line-height: 1.5;
+  -webkit-font-smoothing: auto;
+}
+body {
+  background: var(--nj-color-surface);
+}
+
+/* Pure V2 app layout helpers (zero legacy CSS, zero !important overrides) */
+.nj-v2-root {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: var(--nj-font-size-body);
+}
+.nj-v2-login-wrap {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--nj-color-surface-header);
+}
+.nj-v2-login-card {
+  width: min(360px, 100%);
+  padding: 28px 28px 24px;
+  border-radius: var(--nj-radius-large);
+  border: 1px solid var(--nj-color-border);
+  background: var(--nj-color-surface);
+  box-shadow: var(--nj-shadow-popup);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.nj-v2-login-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.nj-v2-login-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--nj-color-primary);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  font-weight: 700;
+}
+.nj-v2-login-head strong {
+  font-size: 17px;
+  color: var(--nj-color-text);
+}
+.nj-v2-login-head span {
+  display: block;
+  font-size: 12px;
+  color: var(--nj-color-text-muted);
+}
+.nj-v2-login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.nj-v2-login-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.nj-v2-login-field label {
+  font-size: 12px;
+  color: var(--nj-color-text-secondary);
+}
+.nj-v2-boot {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--nj-color-text-secondary);
+  font-size: 13px;
+}
+.nj-v2-popover-tags {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 320px;
+}
+.nj-v2-popover-tags__head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nj-color-text);
+}
+.nj-v2-popover-tags__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.td-scan-primary-btn.arco-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.nj-drawer-split .td-meta-grid-12 {
+  grid-template-columns: minmax(128px, 2fr) minmax(112px, 2fr) minmax(0, 4fr) minmax(0, 4fr);
+}
+.nj-drawer-split .td-meta-grid-12 .td-col-2,
+.nj-drawer-split .td-meta-grid-12 .td-col-4 {
+  grid-column: auto;
+}
+.nj-drawer-split .td-meta-grid-12 .td-col-12 {
+  grid-column: 1 / -1;
+}
+.td-modal-meta-line {
+  font-size: 13px;
+  color: var(--nj-color-text-secondary);
+  margin: 0 0 10px;
+}
+.td-print-helper-tip {
+  font-size: 11px;
+  color: var(--nj-color-text-muted);
+  word-break: break-all;
+}
+.td-print-helper-tip code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--nj-color-fill);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.td-print-slider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--nj-color-text-secondary);
+}
+.td-print-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.td-print-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nj-color-text);
+}
+.td-label-qty-input {
+  width: 72px;
+}
+.td-label-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  max-height: 400px;
+  overflow: auto;
+}
+.td-label-card {
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-control);
+  padding: 10px 12px;
+  background: var(--nj-color-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.td-label-card__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-weight: 600;
+  color: var(--nj-color-text);
+}
+.td-label-card__meta {
+  color: var(--nj-color-text-secondary);
+  font-size: 11px;
+}
+.td-label-card__price {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--nj-color-text);
+  margin-top: 2px;
+}
+.td-hidden-print-frame {
+  position: fixed;
+  width: 0;
+  height: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Scoped button styling for hardware BarTender LabelPrintModal in standalone V2 */
+.lp-modal-card .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--nj-radius-control);
+  border: 1px solid var(--nj-color-border-control);
+  background: var(--nj-color-surface);
+  color: var(--nj-color-text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.lp-modal-card .btn:hover:not(:disabled) {
+  background: var(--nj-color-surface-header);
+  border-color: #c9cdd4;
+}
+.lp-modal-card .btn.primary {
+  background: var(--nj-color-primary);
+  border-color: var(--nj-color-primary);
+  color: #ffffff;
+}
+.lp-modal-card .btn.primary:hover:not(:disabled) {
+  background: var(--nj-color-primary-hover);
+  border-color: var(--nj-color-primary-hover);
+}
+.lp-modal-card .btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.td-print-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.td-scan-input-box .nj-filter-control .arco-input-inner-wrapper {
+  gap: 8px;
+}
+.td-scan-input-box .nj-filter-control .arco-input-group-prefix {
+  flex-shrink: 0;
+}
+.td-scan-input-box .nj-filter-control .arco-input-clear-wrapper {
+  flex: 1;
+  min-width: 0;
+}
+.td-scan-input-box .nj-filter-control .td-scan-input-icon {
+  margin-right: 0;
+  display: block;
+}
+
+.td-inline-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--nj-color-error-text);
+}

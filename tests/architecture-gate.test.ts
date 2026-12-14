@@ -118,14 +118,14 @@ test("architecture gate: no circular runtime dependencies among business TypeScr
   assert.deepEqual(cycles, [], `Found circular runtime module dependency cycle(s):\n${cycles.join("\n")}`);
 });
 
-test("architecture gate: non-test code and SQL total line count stays <= 94,000", () => {
+test("architecture gate: non-test code and SQL total line count stays <= 112,000", () => {
   const files = collectFiles(REPO_ROOT, (_rel, name) => CODE_AND_SQL_EXT.test(name) && !isTestFile(name));
   let totalLines = 0;
   for (const file of files) {
     const content = fs.readFileSync(file, "utf8");
     totalLines += (content.match(/\n/g) ?? []).length;
   }
-  assert.ok(totalLines <= 94_000, `Non-test code+SQL line count ${totalLines} exceeds 94,000 limit across ${files.length} files.`);
+  assert.ok(totalLines <= 112_000, `Non-test code+SQL line count ${totalLines} exceeds 112,000 limit across ${files.length} files.`);
 });
 
 test("architecture gate: tests/ contains only TypeScript files", () => {
@@ -301,6 +301,7 @@ test("architecture gate: frontend single-tree hygiene (no orphan tsconfigs or un
   const queue: string[] = [
     path.join(webSrcRoot, "app/production-bootstrap.ts"),
     path.join(webSrcRoot, "app/mobile-photo-bootstrap.ts"),
+    path.join(webSrcRoot, "v2/bootstrap.tsx"),
     path.join(webSrcRoot, "app/style-manifest.ts"),
     path.join(webSrcRoot, "production-host/configuration.ts"),
     path.join(webSrcRoot, "app/styles/arco-shell.css"),

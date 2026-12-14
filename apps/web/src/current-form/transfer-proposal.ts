@@ -216,6 +216,420 @@ export class TransferProposalSession {
     if (this.#state.disposed || this.#state.replacement || this.#state.draft !== expectedDraft || this.#state.matrixQuantities !== expectedMatrix) return false;
     return this.#edit(previousDraft, previousMatrix);
   }
+  selectWarehouseDirect(direction: 'FROM' | 'TO', warehouse: CurrentTransferWarehouse): boolean {
+    if (this.#state.disposed) return false;
+    const draft = this.#state.draft;
+    if ((direction === 'FROM' ? draft.to : draft.from)?.id === warehouse.id) {
+      this.#publish({ notice: '调出和调入仓库不能相同。' });
+      return false;
+    }
+    this.closePicker();
+    return this.#edit({ ...draft, ...(direction === 'FROM' ? { from: structuredClone(warehouse) } : { to: structuredClone(warehouse) }) });
+  }
+  async addPendingRowDirect(product: CurrentFormProduct): Promise<{ readonly ok: boolean; readonly rowId: string | null; readonly readyForQty: boolean }> {
+    if (this.#state.disposed) return { ok: false, rowId: null, readyForQty: false };
+    this.closePicker(); this.#cancelSkuRead();
+    const rowId = `pending-row-${++this.#nextPendingRow}`, row: TransferPendingRow = { id: rowId, product: structuredClone(product), color: null, fit: null, skus: [], phase: 'loading', sizeQuantities: {} };
+    this.#revision++; this.#appendBasis = null;
+    this.#publish({ pending: emptyPending(), pendingRows: [...this.#state.pendingRows, row], dirty: true, errors: [], notice: null, appendRequest: null });
+    await this.readPendingRowSkus(rowId);
+    if (this.#state.disposed) return { ok: false, rowId: null, readyForQty: false };
+    const now = this.#state.pendingRows.find(item => item.id === rowId);
+    if (!now) return { ok: true, rowId: null, readyForQty: false };
+    if (now.phase === 'ready' && now.skus.length && !now.color) {
+      const colors = [...new Map(now.skus.map(sku => [sku.colorId, { id: sku.colorId, name: sku.colorName }])).values()];
+      if (colors.length === 1) {
+        this.selectPendingRowSpec(rowId, 'color', colors[0]!.id);
+        const afterColor = this.#state.pendingRows.find(item => item.id === rowId);
+        if (afterColor?.color && !afterColor.fit) {
+          const fits = [...new Map(afterColor.skus.filter(sku => sku.colorId === afterColor.color!.id).map(sku => [sku.fitId, { id: sku.fitId, name: sku.fitName }])).values()];
+          if (fits.length === 1) this.selectPendingRowSpec(rowId, 'fit', fits[0]!.id);
+        }
+      }
+    }
+    const latest = this.#state.pendingRows.find(item => item.id === rowId);
+    return { ok: true, rowId, readyForQty: !!(latest?.color && latest?.fit) };
+  }
+  async readProductSkusComplete(productId: string, sizeGroupId: string, signal: AbortSignal): Promise<readonly CurrentFormSku[]> {
+    if (this.#state.disposed || !this.#scope.active) return [];
+    const merged = AbortSignal.any([signal, this.#scope.signal]);
+    const typedProductId = entityId('product', productId);
+    const complete = await readCompleteSkuPages(
+      this.#skuPool,
+      merged,
+      (nextPage, operationSignal) => this.#reader.readProductSkus({ context: { kind: 'TRANSFER' }, productId: typedProductId, page: nextPage, pageSize: 20 }, operationSignal),
+      1,
+      typedProductId,
+      sizeGroupId,
+    );
+    const known = new Map<string, CurrentFormSku>();
+    for (const sku of complete.items) {
+      if (sku.productId !== productId) throw new TypeError('Foreign product SKU.');
+      known.set(sku.id, sku);
+    }
+    return [...known.values()];
+  }
+  async replacePendingRowProduct(rowId: string, product: CurrentFormProduct): Promise<{ readonly ok: boolean; readonly rowId: string | null; readonly readyForQty: boolean; readonly clearedQuantities: boolean }> {
+    const existing = this.#state.pendingRows.find(item => item.id === rowId);
+    if (this.#state.disposed || !existing) return { ok: false, rowId: null, readyForQty: false, clearedQuantities: false };
+    if (existing.product.id === product.id) return { ok: true, rowId, readyForQty: !!(existing.color && existing.fit), clearedQuantities: false };
+    this.closePicker(); this.#cancelSkuRead(); this.#cancelRowSkuRead(rowId);
+    const sameGroup = Boolean(existing.product.sizeGroupId && product.sizeGroupId && existing.product.sizeGroupId === product.sizeGroupId);
+    const hadQty = Object.values(existing.sizeQuantities).some(raw => raw.trim() !== '' && raw.trim() !== '0');
+    const replaced: TransferPendingRow = {
+      id: rowId,
+      product: structuredClone(product),
+      color: null,
+      fit: null,
+      skus: [],
+      phase: 'loading',
+      sizeQuantities: sameGroup ? { ...existing.sizeQuantities } : {},
+    };
+    this.#revision++; this.#appendBasis = null;
+    this.#publish({
+      pending: emptyPending(),
+      pendingRows: this.#state.pendingRows.map(item => item.id === rowId ? replaced : item),
+      dirty: true,
+      errors: [],
+      notice: !sameGroup && hadQty ? `已更换为「${product.code}」（尺码组不同，原尺码数量已清空，请重新填写）。` : null,
+      appendRequest: null,
+    });
+    await this.readPendingRowSkus(rowId);
+    if (this.#state.disposed) return { ok: false, rowId: null, readyForQty: false, clearedQuantities: !sameGroup && hadQty };
+    const now = this.#state.pendingRows.find(item => item.id === rowId);
+    if (!now || now.product.id !== product.id) return { ok: true, rowId: null, readyForQty: false, clearedQuantities: !sameGroup && hadQty };
+    if (now.phase === 'ready' && now.skus.length && !now.color) {
+      const colors = [...new Map(now.skus.map(sku => [sku.colorId, { id: sku.colorId, name: sku.colorName }])).values()];
+      if (colors.length === 1) {
+        this.selectPendingRowSpec(rowId, 'color', colors[0]!.id);
+        const afterColor = this.#state.pendingRows.find(item => item.id === rowId);
+        if (afterColor?.color && !afterColor.fit) {
+          const fits = [...new Map(afterColor.skus.filter(sku => sku.colorId === afterColor.color!.id).map(sku => [sku.fitId, { id: sku.fitId, name: sku.fitName }])).values()];
+          if (fits.length === 1) this.selectPendingRowSpec(rowId, 'fit', fits[0]!.id);
+        }
+      }
+    }
+    const latest = this.#state.pendingRows.find(item => item.id === rowId);
+    return { ok: true, rowId, readyForQty: !!(latest?.color && latest?.fit), clearedQuantities: !sameGroup && hadQty };
+  }
+  replaceCommittedRowSpec(
+    rowKey: string,
+    kind: 'color' | 'fit',
+    nextId: string,
+    skus: readonly CurrentFormSku[],
+    group: DictionarySizeGroup | undefined,
+    confirmMerge = false,
+  ): {
+    readonly status: 'updated' | 'noop' | 'needs-merge' | 'error';
+    readonly targetRowKey?: string;
+    readonly nextColor?: { readonly id: string; readonly name: string };
+    readonly nextFit?: { readonly id: string; readonly name: string };
+    readonly movingQuantity?: string;
+  } {
+    if (this.#state.disposed) return { status: 'error' };
+    const originals = this.#state.draft.lines.filter(row => transferProposalRowKey(transferProposalLineIdentity(row)) === rowKey);
+    if (!originals.length) return { status: 'error' };
+    const anchor = transferProposalLineIdentity(originals[0]!);
+    const validSkus = skus.filter(sku => sku.productId === anchor.productId && sku.sizeGroupId === anchor.sizeGroupId);
+    let nextColor: { readonly id: string; readonly name: string };
+    let nextFit: { readonly id: string; readonly name: string };
+    if (kind === 'color') {
+      if (nextId === anchor.colorId) return { status: 'noop' };
+      const picked = validSkus.find(sku => sku.colorId === nextId);
+      if (!picked) {
+        this.#publish({ notice: '所选颜色不在当前商品可用规格中，原行未修改。' });
+        return { status: 'error' };
+      }
+      nextColor = { id: picked.colorId, name: picked.colorName };
+      const keepOldFit = validSkus.some(sku => sku.colorId === nextColor.id && sku.fitId === anchor.fitId);
+      if (keepOldFit) {
+        nextFit = { id: anchor.fitId, name: anchor.fitName };
+      } else {
+        const colorFits = [...new Map(validSkus.filter(sku => sku.colorId === nextColor.id).map(sku => [sku.fitId, { id: sku.fitId, name: sku.fitName }])).values()];
+        nextFit = colorFits.length === 1
+          ? colorFits[0]!
+          : defaultDocumentFit(standardDocumentFitSkus(validSkus), nextColor.id) ?? colorFits[0] ?? { id: anchor.fitId, name: anchor.fitName };
+      }
+    } else {
+      if (nextId === anchor.fitId) return { status: 'noop' };
+      const picked = validSkus.find(sku => sku.colorId === anchor.colorId && sku.fitId === nextId)
+        ?? validSkus.find(sku => sku.fitId === nextId);
+      if (!picked) {
+        this.#publish({ notice: '所选版型不在当前商品可用规格中，原行未修改。' });
+        return { status: 'error' };
+      }
+      nextColor = { id: anchor.colorId, name: anchor.colorName };
+      nextFit = { id: picked.fitId, name: picked.fitName };
+    }
+    const targetRowKey = transferProposalRowKey({
+      productId: anchor.productId,
+      colorId: nextColor.id,
+      fitId: nextFit.id,
+      sizeGroupId: anchor.sizeGroupId,
+    });
+    if (targetRowKey === rowKey) return { status: 'noop' };
+    if (group && group.id === anchor.sizeGroupId) {
+      this.#sizeGroups.set(group.id, freeze(structuredClone(group)));
+    }
+    const typedGroupId = entityId('sizeGroup', anchor.sizeGroupId);
+    const typedProductId = entityId('product', anchor.productId);
+    const anchorProduct: CurrentFormProduct = originals[0]!.product
+      ? { ...originals[0]!.product, sizeGroupId: originals[0]!.product.sizeGroupId ?? typedGroupId }
+      : { id: typedProductId, code: anchor.productCode, name: anchor.productName, sizeGroupId: typedGroupId, retailPrice: null, minimumPriceAvailability: 'UNAVAILABLE' };
+
+    const sourceBySize = new Map<string, { readonly sizeId: string; readonly sizeName: string; readonly quantity: string; readonly existingLineId?: string; readonly isMatrixOnly?: boolean }>();
+    for (const orig of originals) {
+      const id = transferProposalLineIdentity(orig);
+      sourceBySize.set(id.sizeId, {
+        sizeId: id.sizeId,
+        sizeName: id.sizeName,
+        quantity: orig.quantity,
+        ...(orig.existingLineId ? { existingLineId: orig.existingLineId } : {}),
+      });
+    }
+    for (const cell of Object.values(this.#state.matrixQuantities)) {
+      if (cell.rowKey !== rowKey) continue;
+      const trimmed = cell.quantity.trim();
+      if (trimmed === '' || trimmed === '0') continue;
+      const prior = sourceBySize.get(cell.sizeId);
+      if (prior && prior.quantity.trim() !== '' && prior.quantity.trim() !== '0') {
+        this.#publish({ notice: '同尺码存在冲突输入，请核对后再修改规格。' });
+        return { status: 'error' };
+      }
+      sourceBySize.set(cell.sizeId, {
+        sizeId: cell.sizeId,
+        sizeName: cell.sizeName,
+        quantity: cell.quantity,
+        ...(prior?.existingLineId ? { existingLineId: prior.existingLineId } : {}),
+        isMatrixOnly: !prior,
+      });
+    }
+
+    const retained = this.#state.draft.lines.filter(row => !originals.includes(row));
+    const hasTargetCollision = retained.some(row => transferProposalRowKey(transferProposalLineIdentity(row)) === targetRowKey)
+      || Object.values(this.#state.matrixQuantities).some(cell => cell.rowKey === targetRowKey && cell.quantity.trim() !== '' && cell.quantity.trim() !== '0');
+
+    if (hasTargetCollision && !confirmMerge) {
+      let sum = 0n;
+      for (const entry of sourceBySize.values()) {
+        const t = entry.quantity.trim();
+        if (/^[1-9]\d{0,18}$/.test(t)) sum += BigInt(t);
+      }
+      return { status: 'needs-merge', targetRowKey, nextColor, nextFit, movingQuantity: sum.toString() };
+    }
+
+    const nextMatrix = Object.fromEntries(
+      Object.entries(this.#state.matrixQuantities).filter(([, cell]) => cell.rowKey !== rowKey),
+    );
+    const usedLineIds = new Set<string>(retained.flatMap(row => row.existingLineId ? [row.existingLineId] : []));
+    const resolveTargetSku = (sizeId: string): CurrentFormSku | null => {
+      const matches = validSkus.filter(sku => sku.colorId === nextColor.id && sku.fitId === nextFit.id && sku.sizeId === sizeId);
+      if (matches.length > 1) throw new Error('AMBIGUOUS_SKU');
+      return matches[0] ?? null;
+    };
+
+    try {
+      if (!hasTargetCollision) {
+        const insertAt = Math.min(
+          Math.max(0, this.#state.draft.lines.findIndex(row => originals.includes(row))),
+          retained.length,
+        );
+        const replacedLines: TransferProposalLine[] = [];
+        for (const entry of sourceBySize.values()) {
+          const resolvedSku = resolveTargetSku(entry.sizeId);
+          const pointer = entry.existingLineId && !usedLineIds.has(entry.existingLineId)
+            ? { existingLineId: entry.existingLineId }
+            : {};
+          if (resolvedSku) {
+            if (retained.some(row => row.sku?.id === resolvedSku.id) || replacedLines.some(row => row.sku?.id === resolvedSku.id)) {
+              throw new Error('DUPLICATE_SKU');
+            }
+            if (pointer.existingLineId) usedLineIds.add(pointer.existingLineId);
+            const provenance = pointer.existingLineId ? this.#savedLines.get(pointer.existingLineId) : undefined;
+            replacedLines.push({
+              sku: resolvedSku,
+              product: anchorProduct,
+              quantity: entry.quantity,
+              ...pointer,
+              ...(provenance?.skuId === resolvedSku.id ? { sourceSnapshot: provenance.snapshot } : {}),
+            });
+          } else {
+            const sizeObj = group?.sizes.find(sz => sz.id === entry.sizeId);
+            if (entry.isMatrixOnly) {
+              const trimmed = entry.quantity.trim();
+              if (trimmed !== '' && trimmed !== '0') {
+                nextMatrix[JSON.stringify([targetRowKey, entry.sizeId])] = {
+                  rowKey: targetRowKey,
+                  product: anchorProduct,
+                  colorId: nextColor.id,
+                  fitId: nextFit.id,
+                  sizeId: entry.sizeId,
+                  sizeName: sizeObj?.name ?? entry.sizeName,
+                  quantity: entry.quantity,
+                };
+              }
+            } else {
+              if (!group || !sizeObj) throw new Error('SIZE_GROUP_UNAVAILABLE');
+              if (pointer.existingLineId) usedLineIds.add(pointer.existingLineId);
+              replacedLines.push({
+                sku: null,
+                product: anchorProduct,
+                quantity: entry.quantity,
+                ...pointer,
+                specification: {
+                  color: nextColor,
+                  fit: nextFit,
+                  size: { id: sizeObj.id, name: sizeObj.name },
+                  sizeGroup: { id: group.id, name: group.name },
+                },
+              });
+            }
+          }
+        }
+        const nextLines = [...retained.slice(0, insertAt), ...replacedLines, ...retained.slice(insertAt)];
+        if (nextLines.length > DOCUMENT_PREPARE_MAX_LINES) throw new Error('LINE_LIMIT');
+        this.closePicker();
+        const ok = this.#edit({ ...this.#state.draft, lines: nextLines }, nextMatrix);
+        return ok ? { status: 'updated', targetRowKey, nextColor, nextFit } : { status: 'error' };
+      }
+
+      let nextLines = [...retained];
+      for (const entry of sourceBySize.values()) {
+        const rawSrc = entry.quantity.trim();
+        if (rawSrc === '' || rawSrc === '0') continue;
+        if (!/^[1-9]\d{0,18}$/.test(rawSrc)) throw new Error('INVALID_QTY');
+        let addQty = quantity(rawSrc);
+        const targetMatrixKey = JSON.stringify([targetRowKey, entry.sizeId]);
+        const targetCell = nextMatrix[targetMatrixKey];
+        if (targetCell && targetCell.quantity.trim() !== '') {
+          const rawCell = targetCell.quantity.trim();
+          if (!/^(?:0|[1-9]\d{0,18})$/.test(rawCell)) throw new Error('INVALID_QTY');
+          addQty = quantity((addQty + quantity(rawCell)).toString());
+        }
+        delete nextMatrix[targetMatrixKey];
+        const existingTarget = nextLines.find(row =>
+          transferProposalRowKey(transferProposalLineIdentity(row)) === targetRowKey
+          && transferProposalLineIdentity(row).sizeId === entry.sizeId,
+        );
+        const resolvedSku = resolveTargetSku(entry.sizeId);
+        if (existingTarget) {
+          const rawExisting = existingTarget.quantity.trim();
+          const baseQty = rawExisting === '' || rawExisting === '0'
+            ? 0n
+            : (/^[1-9]\d{0,18}$/.test(rawExisting) ? quantity(rawExisting) : (() => { throw new Error('INVALID_QTY'); })());
+          const mergedStr = quantity((baseQty + addQty).toString()).toString();
+          nextLines = nextLines.map(row => row === existingTarget ? { ...row, quantity: mergedStr } : row);
+        } else {
+          const mergedStr = addQty.toString();
+          const pointer = entry.existingLineId && !usedLineIds.has(entry.existingLineId)
+            ? { existingLineId: entry.existingLineId }
+            : {};
+          if (resolvedSku) {
+            if (nextLines.some(row => row.sku?.id === resolvedSku.id)) throw new Error('DUPLICATE_SKU');
+            if (pointer.existingLineId) usedLineIds.add(pointer.existingLineId);
+            const provenance = pointer.existingLineId ? this.#savedLines.get(pointer.existingLineId) : undefined;
+            nextLines.push({
+              sku: resolvedSku,
+              product: anchorProduct,
+              quantity: mergedStr,
+              ...pointer,
+              ...(provenance?.skuId === resolvedSku.id ? { sourceSnapshot: provenance.snapshot } : {}),
+            });
+          } else {
+            const sizeObj = group?.sizes.find(sz => sz.id === entry.sizeId);
+            if (!group || !sizeObj) throw new Error('SIZE_GROUP_UNAVAILABLE');
+            if (pointer.existingLineId) usedLineIds.add(pointer.existingLineId);
+            nextLines.push({
+              sku: null,
+              product: anchorProduct,
+              quantity: mergedStr,
+              ...pointer,
+              specification: {
+                color: nextColor,
+                fit: nextFit,
+                size: { id: sizeObj.id, name: sizeObj.name },
+                sizeGroup: { id: group.id, name: group.name },
+              },
+            });
+          }
+        }
+      }
+      if (nextLines.length > DOCUMENT_PREPARE_MAX_LINES) throw new Error('LINE_LIMIT');
+      this.closePicker();
+      const ok = this.#edit({ ...this.#state.draft, lines: nextLines }, nextMatrix);
+      return ok ? { status: 'updated', targetRowKey, nextColor, nextFit } : { status: 'error' };
+    } catch {
+      this.#publish({ notice: '规格切换未完成（数量无效、存在重复规格或超出 200 条上限），已保留原行数据。' });
+      return { status: 'error' };
+    }
+  }
+  async replaceCommittedRowWithProduct(
+    rowKey: string,
+    nextProduct: CurrentFormProduct,
+  ): Promise<{ readonly ok: boolean; readonly rowId: string | null; readonly readyForQty: boolean; readonly clearedQuantities: boolean }> {
+    if (this.#state.disposed) return { ok: false, rowId: null, readyForQty: false, clearedQuantities: false };
+    const originals = this.#state.draft.lines.filter(row => transferProposalRowKey(transferProposalLineIdentity(row)) === rowKey);
+    if (!originals.length) return { ok: false, rowId: null, readyForQty: false, clearedQuantities: false };
+    const anchor = transferProposalLineIdentity(originals[0]!);
+    if (anchor.productId === nextProduct.id) return { ok: true, rowId: null, readyForQty: true, clearedQuantities: false };
+
+    const carried: Record<string, string> = {};
+    for (const orig of originals) {
+      const id = transferProposalLineIdentity(orig);
+      const t = orig.quantity.trim();
+      if (t !== '' && t !== '0') carried[id.sizeId] = orig.quantity;
+    }
+    for (const cell of Object.values(this.#state.matrixQuantities)) {
+      if (cell.rowKey !== rowKey) continue;
+      const t = cell.quantity.trim();
+      if (t !== '' && t !== '0' && !carried[cell.sizeId]) carried[cell.sizeId] = cell.quantity;
+    }
+    const sameSizeGroup = Boolean(anchor.sizeGroupId && nextProduct.sizeGroupId && anchor.sizeGroupId === nextProduct.sizeGroupId);
+    const hadQty = Object.keys(carried).length > 0;
+    const retained = this.#state.draft.lines.filter(row => !originals.includes(row));
+    const nextMatrix = Object.fromEntries(
+      Object.entries(this.#state.matrixQuantities).filter(([, cell]) => cell.rowKey !== rowKey),
+    );
+    const rowId = `pending-row-${++this.#nextPendingRow}`;
+    const newRow: TransferPendingRow = {
+      id: rowId,
+      product: structuredClone(nextProduct),
+      color: null,
+      fit: null,
+      skus: [],
+      phase: 'loading',
+      sizeQuantities: sameSizeGroup ? carried : {},
+    };
+    this.closePicker(); this.#cancelSkuRead();
+    this.#revision++; this.#appendBasis = null;
+    this.#publish({
+      draft: { ...this.#state.draft, lines: retained },
+      matrixQuantities: nextMatrix,
+      pending: emptyPending(),
+      pendingRows: [...this.#state.pendingRows, newRow],
+      dirty: true,
+      errors: [],
+      notice: !sameSizeGroup && hadQty ? `已更换为「${nextProduct.code}」（尺码组不同，原尺码数量已清空，请重新填写）。` : null,
+      appendRequest: null,
+    });
+    await this.readPendingRowSkus(rowId);
+    if (this.#state.disposed) return { ok: false, rowId: null, readyForQty: false, clearedQuantities: !sameSizeGroup && hadQty };
+    const now = this.#state.pendingRows.find(item => item.id === rowId);
+    if (!now || now.product.id !== nextProduct.id) return { ok: true, rowId: null, readyForQty: false, clearedQuantities: !sameSizeGroup && hadQty };
+    if (now.phase === 'ready' && now.skus.length && !now.color) {
+      const colors = [...new Map(now.skus.map(sku => [sku.colorId, { id: sku.colorId, name: sku.colorName }])).values()];
+      if (colors.length === 1) {
+        this.selectPendingRowSpec(rowId, 'color', colors[0]!.id);
+        const afterColor = this.#state.pendingRows.find(item => item.id === rowId);
+        if (afterColor?.color && !afterColor.fit) {
+          const fits = [...new Map(afterColor.skus.filter(sku => sku.colorId === afterColor.color!.id).map(sku => [sku.fitId, { id: sku.fitId, name: sku.fitName }])).values()];
+          if (fits.length === 1) this.selectPendingRowSpec(rowId, 'fit', fits[0]!.id);
+        }
+      }
+    }
+    const latest = this.#state.pendingRows.find(item => item.id === rowId);
+    return { ok: true, rowId, readyForQty: !!(latest?.color && latest?.fit), clearedQuantities: !sameSizeGroup && hadQty };
+  }
   applyDefaultFromWarehouse(warehouse: CurrentTransferWarehouse, expectedDraft: TransferProposal): boolean {
     if (this.#state.disposed || !this.#scope.active || this.#seeded || this.#state.dirty || this.#state.draft !== expectedDraft || this.#state.draft.from !== null || this.#state.draft.to?.id === warehouse.id) return false;
     this.#publish({ draft: { ...this.#state.draft, from: structuredClone(warehouse) }, errors: [], notice: null });
@@ -389,6 +803,26 @@ export class TransferProposalSession {
     }
     const latest = this.#state.pending;
     return { ok, readyForQty: !!(latest.color && latest.fit) };
+  }
+  async selectPendingProductDirect(product: CurrentFormProduct): Promise<{ readonly ok: boolean; readonly readyForQty: boolean }> {
+    if (this.#state.disposed) return { ok: false, readyForQty: false };
+    this.closePicker(); this.#cancelSkuRead(); this.#pending({ ...emptyPending(), product, query: product.code });
+    await this.readPendingSkus(1);
+    if (this.#state.disposed || this.#state.pending.product?.id !== product.id) return { ok: false, readyForQty: false };
+    const now = this.#state.pending;
+    if (now.phase === 'ready' && now.product && now.skus.length && !now.color) {
+      const colors = [...new Map(now.skus.map(sku => [sku.colorId, { id: sku.colorId, name: sku.colorName }])).values()];
+      if (colors.length === 1) {
+        this.selectPendingSpec('color', colors[0]!.id);
+        const afterColor = this.#state.pending;
+        if (afterColor.color && !afterColor.fit) {
+          const fits = [...new Map(afterColor.skus.filter(sku => sku.colorId === afterColor.color!.id).map(sku => [sku.fitId, { id: sku.fitId, name: sku.fitName }])).values()];
+          if (fits.length === 1) this.selectPendingSpec('fit', fits[0]!.id);
+        }
+      }
+    }
+    const latest = this.#state.pending;
+    return { ok: latest.phase === 'ready', readyForQty: !!(latest.color && latest.fit) };
   }
   async readPendingSkus(page = this.#state.pending.page): Promise<void> {
     const pending = this.#state.pending; let product = pending.product;
@@ -750,6 +1184,7 @@ export class TransferProposalSession {
   }
   reset(discardConfirmed = false): boolean {
     if (this.#state.disposed || (this.#state.dirty || !!this.#state.replacement) && !discardConfirmed) return false;
+    if (!this.#seeded) this.#responsibleDefaultClosed = false;
     this.#savedLines.clear(); this.#cancelRead(); this.#cancelSkuRead(); this.#cancelAllRowSkuReads(); this.#appendBasis = null; this.#revision++; this.#publish({ draft: empty(), dirty: false, picker: null, entry: null, matrixQuantities: {}, pending: emptyPending(), pendingRows: [], replacement: null, appendRequest: null, errors: [], notice: null }); return true;
   }
   cancel(discardConfirmed = false): boolean { if (!this.reset(discardConfirmed)) return false; this.dispose(); return true; }

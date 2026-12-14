@@ -60,7 +60,13 @@ test('production build emits zero orphan CSS files outside source-styles/', asyn
       sourceCheckpoint: '0'.repeat(40),
     });
     const cssOutputs = result.outputs.filter((o: { path: string }) => o.path.endsWith('.css'));
-    const orphanCss = cssOutputs.filter((o: { path: string }) => !o.path.startsWith('source-styles/'));
+    const v2Html = fs.readFileSync(path.join(outdir, 'v2.html'), 'utf8');
+    assert.ok(v2Html.includes('/assets/test-verify/v2.css'), 'Expected v2.html to reference standalone v2.css');
+    assert.ok(v2Html.includes('/assets/test-verify/v2.js'), 'Expected v2.html to reference standalone v2.js');
+    assert.ok(!v2Html.includes('source-styles/'), 'Standalone v2.html must not load legacy source-styles/');
+    const orphanCss = cssOutputs.filter(
+      (o: { path: string }) => !o.path.startsWith('source-styles/') && o.path !== 'v2.css',
+    );
     assert.deepEqual(
       orphanCss,
       [],
