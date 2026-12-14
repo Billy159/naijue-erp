@@ -83,8 +83,8 @@
 .nj-select:not(.arco-select-disabled) .arco-select-view:hover {
   background: var(--nj-color-fill-hover);
 }
-.nj-select.arco-select-focused .arco-select-view,
-.nj-select.arco-select-open .arco-select-view {
+.nj-select.arco-select.arco-select-focused .arco-select-view,
+.nj-select.arco-select.arco-select-open .arco-select-view {
   background: var(--nj-color-surface);
   border-color: var(--nj-color-primary);
   box-shadow: var(--nj-focus-ring);

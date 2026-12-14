@@ -217,6 +217,11 @@ export function UiProductPicker({
   const [tab,setTab]=useState<'history'|'selected'>('history');
   const [index,setIndex]=useState(0);
   const detailCache=useRef<Map<string,ProductChoice>>(new Map());
+  const detailCacheScope=useRef({readDetail,historyKey});
+  if(detailCacheScope.current.readDetail!==readDetail || detailCacheScope.current.historyKey!==historyKey){
+    detailCache.current.clear();
+    detailCacheScope.current={readDetail,historyKey};
+  }
   function move(i:number){
     setIndex(i);
   }

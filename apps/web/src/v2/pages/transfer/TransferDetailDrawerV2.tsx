@@ -596,11 +596,9 @@ function TransferProposalBodyV2(p: {
   const staffChoices = useMemo(() => {
     const empId = p.session.currentEmployee.id;
     const myHallId = p.principal.hallId;
-    const merged: readonly V2ResponsibleStaffOption[] = selectedResponsible && !staffList.some(st => st.id === selectedResponsible.id)
-      ? [{ id: selectedResponsible.id, name: selectedResponsible.name, hallId: null, hallName: null, role: null }, ...staffList]
-      : staffList;
-    const sorted = orderedResponsibleStaff(merged, { currentEmployeeId: empId, currentHallId: myHallId });
-    return sorted.map(st => {
+    const inStaffList = Boolean(selectedResponsible && staffList.some(st => st.id === selectedResponsible.id));
+    const sorted = orderedResponsibleStaff(staffList, { currentEmployeeId: empId, currentHallId: myHallId });
+    const mapped = sorted.map(st => {
       const hallText = st.hallName?.trim() || '总部';
       const recommended = isSameResponsibleHall(st, { currentEmployeeId: empId, currentHallId: myHallId });
       return {
@@ -611,6 +609,18 @@ function TransferProposalBodyV2(p: {
         ...(recommended ? { badge: '本厅推荐' } : {}),
       };
     });
+    if (selectedResponsible && !inStaffList) {
+      return [
+        {
+          value: selectedResponsible.id,
+          label: selectedResponsible.name,
+          meta: '已留存',
+          search: selectedResponsible.name,
+        },
+        ...mapped,
+      ];
+    }
+    return mapped;
   }, [staffList, selectedResponsible, p.session.currentEmployee.id, p.principal.hallId]);
 
   const entryProductChoices = useMemo<ProductChoice[]>(() => {
@@ -1548,6 +1558,8 @@ export function TransferDetailDrawerV2(p: {
 
   const [editing, setEditing] = useState(false);
   const [unsupportedEdit, setUnsupportedEdit] = useState(false);
+  const [autoEditLoading, setAutoEditLoading] = useState(false);
+  const [autoEditRetryEpoch, setAutoEditRetryEpoch] = useState(0);
   const [preparing, setPreparing] = useState(false);
   const [approving, setApproving] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -1598,6 +1610,7 @@ export function TransferDetailDrawerV2(p: {
     setLabelModal(null);
     setEditing(false);
     setUnsupportedEdit(false);
+    setAutoEditLoading(false);
     autoEditVersion.current = null;
     autoChecked.current = null;
     approveAfterSavePending.current = false;
@@ -1654,6 +1667,7 @@ export function TransferDetailDrawerV2(p: {
       return;
     }
     setPreparing(true);
+    setAutoEditLoading(true);
     try {
       if (!(await workspace.openExisting(detail.document.header.id))) {
         if (scope.active) setNotice('单据尚未读取完成，请重试。');
@@ -1690,19 +1704,23 @@ export function TransferDetailDrawerV2(p: {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) denied(err);
       else setNotice('编辑资料读取失败，已保留原单据，请重试。');
     } finally {
-      if (scope.active) setPreparing(false);
+      if (scope.active) {
+        setPreparing(false);
+        setAutoEditLoading(false);
+      }
     }
   }, [workspace, scope, runDetail, denied]);
 
+  const hasUnresolvedWrite = workspace.hasUnresolvedWrite;
   useEffect(() => {
     if (!p.visible || isCreate || !data) return;
     const h = data.document.header;
     const editable = p.existingEdit && (session.ordinary || data.stockBasis === 'RUNTIME_LEDGER');
-    if (editable && h.status === 'DRAFT' && ownsTransferDraft(data, principal) && !editing && !unsupportedEdit && !workspace.hasUnresolvedWrite && autoEditVersion.current !== h.version) {
+    if (editable && h.status === 'DRAFT' && ownsTransferDraft(data, principal) && !editing && !unsupportedEdit && !hasUnresolvedWrite && autoEditVersion.current !== h.version) {
       autoEditVersion.current = h.version;
       void beginEditExisting(data);
     }
-  }, [p.visible, isCreate, data, p.existingEdit, session.ordinary, principal, editing, unsupportedEdit, workspace, beginEditExisting]);
+  }, [p.visible, isCreate, data, p.existingEdit, session.ordinary, principal, editing, unsupportedEdit, hasUnresolvedWrite, autoEditRetryEpoch, beginEditExisting]);
 
   const busy = ['submitting', 'checking', 'replaying', 'uncertain', 'committed'].includes(writeState.write.phase)
     || preparing
@@ -1770,6 +1788,7 @@ export function TransferDetailDrawerV2(p: {
     if (!refreshed) return;
     if (refreshed.document.header.version !== savedVersion || refreshed.document.header.status !== 'DRAFT') {
       autoEditVersion.current = null;
+      setAutoEditRetryEpoch(n => n + 1);
       setNotice('单据已保存，但期间已被其他人修改，请核对最新内容后再审核。');
       return;
     }
@@ -1779,12 +1798,14 @@ export function TransferDetailDrawerV2(p: {
       await refreshCommitted();
     } else if (result === 'changed') {
       autoEditVersion.current = null;
+      setAutoEditRetryEpoch(n => n + 1);
       onListChangedRef.current();
       await runDetail();
       setNotice('单据已更新，请核对最新内容后再操作。');
     } else {
       if (!['submitting', 'checking', 'replaying', 'uncertain'].includes(workspace.getSnapshot().write.phase)) {
         autoEditVersion.current = null;
+        setAutoEditRetryEpoch(n => n + 1);
       }
       setNotice(workspace.getSnapshot().notice ?? '单据已保存，但审核尚未完成，请核对后重试。');
     }
@@ -2107,8 +2128,8 @@ export function TransferDetailDrawerV2(p: {
     && data.document.header.status === 'DRAFT'
     && !editing
     && !unsupportedEdit
-    && !workspace.hasUnresolvedWrite
-    && (preparing || autoEditVersion.current !== data.document.header.version),
+    && !hasUnresolvedWrite
+    && (autoEditLoading || autoEditVersion.current !== data.document.header.version),
   );
   const splitActive = Boolean(viewProduct || scanOpen);
   const existingDirty = Boolean(editing && workspace.hasDirtyDraft);

@@ -49,8 +49,8 @@
 .nj-photo-groups-head {display:flex;align-items:center;justify-content:space-between;gap:8px;}
 .nj-photo-groups-title {font-size:12px;font-weight:var(--nj-font-weight-medium);color:var(--nj-color-text-secondary);}
 .nj-photo-groups-title em {font-style:normal;margin-left:4px;font-size:11px;font-weight:var(--nj-font-weight-regular);color:var(--nj-color-text-muted);font-variant-numeric:tabular-nums;}
-.nj-photo-download-btn {border:none;background:none;padding:2px 4px;border-radius:4px;font-size:12px;color:var(--nj-color-primary);cursor:pointer;line-height:18px;}
-.nj-photo-download-btn:hover {background:var(--nj-color-primary-surface);}
+.nj-photo-download-btn,.nj-products button.nj-photo-download-btn {border:none;background:none;padding:2px 4px;border-radius:4px;font-size:12px;color:var(--nj-color-primary);cursor:pointer;line-height:18px;}
+.nj-photo-download-btn:hover,.nj-products button.nj-photo-download-btn:hover {background:var(--nj-color-primary-surface);}
 .nj-photo-group-row {display:grid;grid-template-columns:44px minmax(0,1fr);gap:8px;align-items:start;}
 .nj-photo-group-label {font-size:11px;color:var(--nj-color-text-muted);line-height:32px;white-space:nowrap;}
 .nj-products dl { margin:0;padding:0 16px 4px; }
