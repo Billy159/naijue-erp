@@ -42,7 +42,7 @@ import type { SalesLabelLineInput, SalesLabelModalRequest } from './SalesLabelMo
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import {
   computeSalesCreditStatus,
-  computeSalesMatrixMoney,
+  computeSalesMatrixLiveSummary,
   findBelowMinimumMatrixRows,
   formatBalanceText,
   formatCreditLimitText,
@@ -50,12 +50,13 @@ import {
   formatSalesPaymentStatusText,
   isExplicitZeroSettlementRow,
   isNonRetailCustomer,
+  parseYuanToMinor,
   productReferencePrice,
   resolveEditableSectionSizes,
   resolveSalesRowPriceDisplay,
   salesInputMoney,
   salesRowNeedsZeroConfirmation,
-  type SalesMoneySummary,
+  type SalesLiveMoneySummary,
   type SalesRoleCapabilities,
 } from './sales-v2-core.ts';
 import type { SalesMatrixDraftRow, V2SalesSession, V2SalesStaffOption } from './session.ts';
@@ -82,7 +83,7 @@ export interface SalesHeaderFieldErrors {
 
 export interface SalesEditableFooterStats {
   readonly styles: number;
-  readonly money: SalesMoneySummary | null;
+  readonly money: SalesLiveMoneySummary;
   readonly qtyTotals: {
     readonly outgoingQty: bigint;
     readonly incomingQty: bigint;
@@ -109,6 +110,7 @@ export function SalesEditableBodyV2(p: {
   viewProduct: SalesViewedProductTarget | null;
   onToggleViewProduct: (target: SalesViewedProductTarget) => void;
   scanOpen: boolean;
+  splitActive?: boolean;
   onToggleScan: () => void;
   onOpenRowLabel: (req: SalesLabelModalRequest) => void;
   onFooterChange: (info: SalesEditableFooterStats) => void;
@@ -538,8 +540,8 @@ export function SalesEditableBodyV2(p: {
     return [...byId.values()];
   }, [entryProductMap, draft.rows]);
 
-  // Financial & credit & minimum price projections
-  const money = useMemo(() => computeSalesMatrixMoney({
+  // Live tolerant financial projection (never flashes "¥—" while typing orderDiscount or dealPrice)
+  const money = useMemo(() => computeSalesMatrixLiveSummary({
     businessType: draft.businessType,
     orderDiscount: draft.orderDiscount,
     rows: draft.rows.map(r => ({ ...r, key: r.id })),
@@ -547,6 +549,18 @@ export function SalesEditableBodyV2(p: {
     settlementFactsMissing: draft.settlementFactsMissing,
     preservesHistoricalSale: Boolean(draft.historicalSaleOrigin),
   }), [draft]);
+
+  const hasDiscountRow = useMemo(() => draft.rows.some(r => r.pricingRule === 'DISCOUNT'), [draft.rows]);
+  const [showDiscountCols, setShowDiscountCols] = useState(hasDiscountRow);
+  useEffect(() => {
+    if (hasDiscountRow) setShowDiscountCols(true);
+  }, [hasDiscountRow]);
+
+  const hasFieldError = Object.keys(p.fieldErrors).length > 0;
+  const [headerCollapsed, setHeaderCollapsed] = useState(Boolean(p.splitActive) && !hasFieldError);
+  useEffect(() => {
+    setHeaderCollapsed(Boolean(p.splitActive) && !hasFieldError);
+  }, [p.splitActive, hasFieldError]);
 
   const nonRetail = isNonRetailCustomer(draft.customer);
   const creditStatus = useMemo(() => computeSalesCreditStatus(draft.customer, money, draft.isCutoffHistory), [draft.customer, money, draft.isCutoffHistory]);
@@ -626,151 +640,157 @@ export function SalesEditableBodyV2(p: {
     };
   }), [groupedSections]);
 
-  // Extra columns: 参考价(56) / 折扣(46) / 成交单价(74) / 金额(76)
-  const extraColumns: readonly UiSizeMatrixExtraColumn[] = useMemo(() => [
-    {
-      key: 'refPrice',
-      title: '参考价',
-      width: 56,
-      align: 'right',
-      placement: 'after-subtotal',
-      render: row => {
-        const dr = rowById.get(row.key);
-        const ref = dr ? productReferencePrice(dr.product) : null;
-        return <span className="sales-mx-ref-val">{ref ?? '—'}</span>;
+  // Default 2 price columns: 成交单价(80) / 金额(82); optional 参考价(56) / 折扣(46) on demand
+  const extraColumns: readonly UiSizeMatrixExtraColumn[] = useMemo(() => {
+    const discountCols: UiSizeMatrixExtraColumn[] = showDiscountCols
+      ? [
+          {
+            key: 'refPrice',
+            title: '参考价',
+            width: 56,
+            align: 'right',
+            placement: 'after-subtotal',
+            render: row => {
+              const dr = rowById.get(row.key);
+              const ref = dr ? productReferencePrice(dr.product) : null;
+              return <span className="sales-mx-ref-val">{ref ?? '—'}</span>;
+            },
+          },
+          {
+            key: 'discount',
+            title: '折扣',
+            width: 46,
+            align: 'right',
+            placement: 'after-subtotal',
+            render: (row, ctx) => {
+              const dr = rowById.get(row.key);
+              if (!dr) return null;
+              const disp = resolveSalesRowPriceDisplay(dr);
+              return (
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="sales-mx-input"
+                  aria-label={`${dr.product.code} 折扣`}
+                  placeholder="折"
+                  value={disp.discount}
+                  disabled={ctx.disabled || dr.isGift === true}
+                  onChange={e => {
+                    p.onClearRowError(row.key);
+                    m.updateRowPricing(dr.id, { pricingRule: 'DISCOUNT', discount: e.target.value, zeroConfirmed: false });
+                  }}
+                />
+              );
+            },
+          },
+        ]
+      : [];
+    return [
+      ...discountCols,
+      {
+        key: 'dealPrice',
+        title: '成交单价',
+        width: showDiscountCols ? 74 : 80,
+        align: 'right',
+        placement: 'after-subtotal',
+        render: (row, ctx) => {
+          const dr = rowById.get(row.key);
+          if (!dr) return null;
+          const disp = resolveSalesRowPriceDisplay(dr);
+          const refPrice = productReferencePrice(dr.product);
+          const canShowMenu = !p.caps.hideWholesalePrices
+            && nonRetail
+            && dr.isGift !== true
+            && !ctx.disabled
+            && ((dr.product.wholesalePrices && dr.product.wholesalePrices.length > 0) || dr.product.lastDealPrice != null);
+          const isHistoryMatch = canShowMenu && dr.product.lastDealPrice != null && disp.dealPrice === dr.product.lastDealPrice;
+          const isBelowMin = belowMinKeySet.has(dr.id);
+          const needsZero = salesRowNeedsZeroConfirmation(dr);
+          const titleParts: string[] = [];
+          if (isBelowMin) titleParts.push(`低于最低售价 ¥${dr.product.minimumPrice}`);
+          if (isHistoryMatch && dr.product.lastDealDate) titleParts.push(`客户历史价（${dr.product.lastDealDate}）`);
+          if (refPrice) titleParts.push(`参考价 ¥${refPrice}${disp.discount ? `（${disp.discount}折）` : ''}`);
+          return (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              {dr.isGift === true ? (
+                <span className="sales-mx-gift-tag" style={{ marginLeft: 'auto' }}>赠品 0</span>
+              ) : (
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  data-sales-deal-price={dr.id}
+                  className={`sales-mx-input${ctx.error ? ' is-danger' : isBelowMin ? ' is-warn' : ''}`}
+                  aria-label={`${dr.product.code} 成交单价`}
+                  placeholder={isHistoryMatch ? '' : (refPrice ? `¥${refPrice}` : '单价')}
+                  title={titleParts.length ? titleParts.join(' · ') : undefined}
+                  value={disp.dealPrice}
+                  disabled={ctx.disabled}
+                  onFocus={e => { if (canShowMenu) openPriceMenu(dr.id, e.currentTarget); }}
+                  onClick={e => { if (canShowMenu) openPriceMenu(dr.id, e.currentTarget); }}
+                  onBlur={() => setPriceMenu(cur => (cur?.rowId === dr.id ? null : cur))}
+                  onKeyDown={e => {
+                    if (e.key === 'Escape' && priceMenu?.rowId === dr.id) {
+                      e.stopPropagation();
+                      setPriceMenu(null);
+                    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      setPriceMenu(null);
+                      entryInputRef.current?.focus();
+                      entryInputRef.current?.select();
+                    }
+                  }}
+                  onChange={e => {
+                    p.onClearRowError(row.key);
+                    m.updateRowPricing(dr.id, { dealPrice: e.target.value, pricingRule: 'UNIT_PRICE', zeroConfirmed: false });
+                  }}
+                />
+              )}
+              {needsZero && !ctx.disabled ? (
+                <button
+                  type="button"
+                  className="nj-mx-link"
+                  style={{ fontSize: 11, flexShrink: 0 }}
+                  title="点击确认按 0 元普通商品销售"
+                  onClick={() => setZeroConfirmRowId(dr.id)}
+                >
+                  确0
+                </button>
+              ) : null}
+            </div>
+          );
+        },
       },
-    },
-    {
-      key: 'discount',
-      title: '折扣',
-      width: 46,
-      align: 'right',
-      placement: 'after-subtotal',
-      render: (row, ctx) => {
-        const dr = rowById.get(row.key);
-        if (!dr) return null;
-        const disp = resolveSalesRowPriceDisplay(dr);
-        return (
-          <input
-            type="text"
-            inputMode="decimal"
-            className="sales-mx-input"
-            aria-label={`${dr.product.code} 折扣`}
-            placeholder="折"
-            value={disp.discount}
-            disabled={ctx.disabled || dr.isGift === true}
-            onChange={e => {
-              p.onClearRowError(row.key);
-              m.updateRowPricing(dr.id, { pricingRule: 'DISCOUNT', discount: e.target.value, zeroConfirmed: false });
-            }}
-          />
-        );
+      {
+        key: 'lineAmount',
+        title: '金额',
+        width: showDiscountCols ? 76 : 82,
+        align: 'right',
+        placement: 'after-subtotal',
+        render: row => {
+          const dr = rowById.get(row.key);
+          if (!dr) return null;
+          const { dealMinor } = resolveSalesRowPriceDisplay(dr);
+          if (dealMinor === null) return <span className="nj-muted">—</span>;
+          let qtySum = 0n;
+          let hasQty = false;
+          for (const raw of Object.values(dr.sizeQuantities)) {
+            const s = raw.trim();
+            if (!s) continue;
+            if (!/^-?[1-9]\d{0,18}$/.test(s)) return <span className="nj-muted">—</span>;
+            qtySum += BigInt(s);
+            hasQty = true;
+          }
+          if (!hasQty) return null;
+          const amt = qtySum * dealMinor;
+          return (
+            <span className={`sales-mx-amt-val${amt < 0n ? ' is-negative' : ''}`}>
+              {formatMinorToYuan(amt)}
+            </span>
+          );
+        },
       },
-    },
-    {
-      key: 'dealPrice',
-      title: '成交单价',
-      width: 74,
-      align: 'right',
-      placement: 'after-subtotal',
-      render: (row, ctx) => {
-        const dr = rowById.get(row.key);
-        if (!dr) return null;
-        const disp = resolveSalesRowPriceDisplay(dr);
-        const canShowMenu = !p.caps.hideWholesalePrices
-          && nonRetail
-          && dr.isGift !== true
-          && !ctx.disabled
-          && ((dr.product.wholesalePrices && dr.product.wholesalePrices.length > 0) || dr.product.lastDealPrice != null);
-        const isHistoryMatch = canShowMenu && dr.product.lastDealPrice != null && disp.dealPrice === dr.product.lastDealPrice;
-        const isBelowMin = belowMinKeySet.has(dr.id);
-        const needsZero = salesRowNeedsZeroConfirmation(dr);
-        return (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-            {dr.isGift === true ? (
-              <span className="sales-mx-gift-tag" style={{ marginLeft: 'auto' }}>赠品 0</span>
-            ) : (
-              <input
-                type="text"
-                inputMode="decimal"
-                data-sales-deal-price={dr.id}
-                className={`sales-mx-input${ctx.error ? ' is-danger' : isBelowMin ? ' is-warn' : ''}`}
-                aria-label={`${dr.product.code} 成交单价`}
-                placeholder={isHistoryMatch ? '' : '单价'}
-                title={
-                  isBelowMin
-                    ? `低于最低售价 ¥${dr.product.minimumPrice}`
-                    : isHistoryMatch && dr.product.lastDealDate
-                      ? `客户历史价（${dr.product.lastDealDate}）`
-                      : undefined
-                }
-                value={disp.dealPrice}
-                disabled={ctx.disabled}
-                onFocus={e => { if (canShowMenu) openPriceMenu(dr.id, e.currentTarget); }}
-                onClick={e => { if (canShowMenu) openPriceMenu(dr.id, e.currentTarget); }}
-                onBlur={() => setPriceMenu(cur => (cur?.rowId === dr.id ? null : cur))}
-                onKeyDown={e => {
-                  if (e.key === 'Escape' && priceMenu?.rowId === dr.id) {
-                    e.stopPropagation();
-                    setPriceMenu(null);
-                  } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    setPriceMenu(null);
-                    entryInputRef.current?.focus();
-                    entryInputRef.current?.select();
-                  }
-                }}
-                onChange={e => {
-                  p.onClearRowError(row.key);
-                  m.updateRowPricing(dr.id, { dealPrice: e.target.value, pricingRule: 'UNIT_PRICE', zeroConfirmed: false });
-                }}
-              />
-            )}
-            {needsZero && !ctx.disabled ? (
-              <button
-                type="button"
-                className="nj-mx-link"
-                style={{ fontSize: 11, flexShrink: 0 }}
-                title="点击确认按 0 元普通商品销售"
-                onClick={() => setZeroConfirmRowId(dr.id)}
-              >
-                确0
-              </button>
-            ) : null}
-          </div>
-        );
-      },
-    },
-    {
-      key: 'lineAmount',
-      title: '金额',
-      width: 76,
-      align: 'right',
-      placement: 'after-subtotal',
-      render: row => {
-        const dr = rowById.get(row.key);
-        if (!dr) return null;
-        const { dealMinor } = resolveSalesRowPriceDisplay(dr);
-        if (dealMinor === null) return <span className="nj-muted">—</span>;
-        let qtySum = 0n;
-        let hasQty = false;
-        for (const raw of Object.values(dr.sizeQuantities)) {
-          const s = raw.trim();
-          if (!s) continue;
-          if (!/^-?[1-9]\d{0,18}$/.test(s)) return <span className="nj-muted">—</span>;
-          qtySum += BigInt(s);
-          hasQty = true;
-        }
-        if (!hasQty) return null;
-        const amt = qtySum * dealMinor;
-        return (
-          <span className={`sales-mx-amt-val${amt < 0n ? ' is-negative' : ''}`}>
-            {formatMinorToYuan(amt)}
-          </span>
-        );
-      },
-    },
-  ], [rowById, p.caps.hideWholesalePrices, nonRetail, belowMinKeySet, priceMenu?.rowId, m, p.onClearRowError]);
+    ];
+  }, [rowById, showDiscountCols, p.caps.hideWholesalePrices, nonRetail, belowMinKeySet, priceMenu?.rowId, m, p.onClearRowError]);
 
   // Keyboard flow: Enter after last size cell jumps to that row's dealPrice input (then Enter there jumps to product search)
   const focusDealPriceForLastRow = () => {
@@ -884,7 +904,7 @@ export function SalesEditableBodyV2(p: {
           }}
         >
           <div className="sales-price-popover-head">
-            <span>价格档位</span>
+            <span>价格档位{productReferencePrice(activePriceMenuRow.product) ? ` · 参考价 ¥${productReferencePrice(activePriceMenuRow.product)}` : ''}</span>
             <span>单价</span>
           </div>
           {activePriceMenuRow.product.lastDealPrice != null ? (
@@ -932,10 +952,45 @@ export function SalesEditableBodyV2(p: {
       )
     : null;
 
+  const roundOffBlocked = Boolean(draft.historicalSaleOrigin) || isReturn || money.hasNegativeQty;
+  const canQuickRoundOff = !p.busy
+    && !roundOffBlocked
+    && money.unpricedRowCount === 0
+    && !money.discountInvalid
+    && money.settledMinor !== null
+    && money.settledMinor > 0n
+    && money.differenceMinor !== null
+    && money.differenceMinor > 0n
+    && money.grossMinor >= money.orderDiscountMinor + money.differenceMinor;
+  const showBalanceBox = creditStatus.showBalance && !p.caps.lockRetailCustomer;
+  const showRoundOffField = !isReturn;
+
   return (
     <div ref={rootRef} style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 0%', minHeight: 0 }}>
-      <div className="td-doc-meta is-editable">
-        <div className="sales-meta-grid-12">
+      {headerCollapsed && !hasFieldError ? (
+        <div className="sales-meta-collapsed">
+          <div className="sales-meta-collapsed-items">
+            <strong>{draft.businessDate || '未选日期'}</strong>
+            <span className="sales-meta-collapsed-sep">/</span>
+            <span className={isReturn ? 'sales-neg-num' : undefined}>{isReturn ? '退货' : '销售'}</span>
+            <span className="sales-meta-collapsed-sep">/</span>
+            <span>{draft.hall?.name ?? '未选营业厅'}</span>
+            <span className="sales-meta-collapsed-sep">/</span>
+            <span>{draft.customer?.name ?? '未选客户'}</span>
+            <span className="sales-meta-collapsed-sep">/</span>
+            <span>{draft.warehouse?.name ?? '未选出库仓'}</span>
+            {paymentStatusText ? (
+              <>
+                <span className="sales-meta-collapsed-sep">/</span>
+                <span className={`sales-payment-status ${money.balanced ? 'is-balanced' : 'is-unbalanced'}`}>{paymentStatusText}</span>
+              </>
+            ) : null}
+          </div>
+          <UiCellLink onClick={() => setHeaderCollapsed(false)}>展开表头</UiCellLink>
+        </div>
+      ) : (
+        <div className="td-doc-meta is-editable">
+          <div className="sales-meta-grid-12">
           {/* Row 1: 6 equal columns */}
           <div className="td-meta-field sales-col-2">
             <span className="td-meta-label">单据日期 <em className="td-req">*</em></span>
@@ -1098,8 +1153,8 @@ export function SalesEditableBodyV2(p: {
             </div>
           </div>
 
-          {/* Row 2 (Scheme B): Customer balance (when non-retail) + Multi-payment rows + Note */}
-          {creditStatus.showBalance && !p.caps.lockRetailCustomer ? (
+          {/* Row 2 (Scheme B + Top Round-Off): Customer balance + 抹零 + Multi-payment rows + Note */}
+          {showBalanceBox ? (
             <div className="td-meta-field sales-col-2">
               <div className="sales-balance-label-row">
                 <span className="td-meta-label">客户余额</span>
@@ -1114,18 +1169,60 @@ export function SalesEditableBodyV2(p: {
             </div>
           ) : null}
 
-          <div className={`td-meta-field ${creditStatus.showBalance && !p.caps.lockRetailCustomer ? 'sales-col-6' : 'sales-col-7'}`}>
+          {showRoundOffField ? (
+            <div className="td-meta-field sales-col-2">
+              <span className="td-meta-label">抹零</span>
+              <div className="sales-roundoff-input">
+                <UiFilterInput
+                  aria-label="抹零"
+                  placeholder="0.00"
+                  allowClear={false}
+                  disabled={p.busy || roundOffBlocked}
+                  title={roundOffBlocked ? '含负数数量或历史锁定单据不支持抹零' : undefined}
+                  value={draft.orderDiscount}
+                  onChange={orderDiscount => m.setHeader({ orderDiscount })}
+                  onBlur={() => {
+                    const current = m.getSnapshot().draft.orderDiscount;
+                    const raw = current.trim();
+                    if (raw === '') {
+                      if (current !== '0.00') m.setHeader({ orderDiscount: '0.00' });
+                    } else {
+                      const parsed = parseYuanToMinor(raw.endsWith('.') ? raw.slice(0, -1) : raw);
+                      if (parsed !== null) {
+                        const formatted = formatMinorToYuan(parsed);
+                        if (formatted !== current) m.setHeader({ orderDiscount: formatted });
+                      }
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          <div className={`td-meta-field ${showBalanceBox && showRoundOffField ? 'sales-col-5' : (showBalanceBox || showRoundOffField) ? 'sales-col-6' : 'sales-col-7'}`}>
             <div className="sales-payment-head">
               <span className="td-meta-label">
                 {isReturn ? '退款' : '收款'}
                 {p.caps.disallowZeroCreditSale ? <> <em className="td-req">*</em></> : null}
                 {!p.caps.disallowZeroCreditSale && nonRetail && !isReturn ? <span className="sales-credit-meta" style={{ marginLeft: 6 }}>挂账填 0</span> : null}
               </span>
-              {paymentStatusText ? (
-                <span className={`sales-payment-status ${money?.balanced ? 'is-balanced' : 'is-unbalanced'}`}>
-                  {paymentStatusText}
-                </span>
-              ) : null}
+              <div className="sales-payment-status-wrap">
+                {paymentStatusText ? (
+                  <span className={`sales-payment-status ${money.balanced ? 'is-balanced' : 'is-unbalanced'}`}>
+                    {paymentStatusText}
+                  </span>
+                ) : null}
+                {canQuickRoundOff ? (
+                  <button
+                    type="button"
+                    className="sales-roundoff-btn"
+                    title={`将未收尾数 ¥${formatMinorToYuan(money.differenceMinor!)} 记入抹零并结清`}
+                    onClick={() => m.applyRoundOffDifference(money.differenceMinor!)}
+                  >
+                    抹零
+                  </button>
+                ) : null}
+              </div>
             </div>
             <div className={`nj-field-err-wrap${p.fieldErrors.settlement ? ' is-field-error' : ''}`}>
               <div className="sales-payment-rows">
@@ -1229,8 +1326,11 @@ export function SalesEditableBodyV2(p: {
             </div>
           </div>
 
-          <div className={`td-meta-field ${creditStatus.showBalance && !p.caps.lockRetailCustomer ? 'sales-col-4' : 'sales-col-5'}`}>
-            <span className="td-meta-label">备注</span>
+          <div className={`td-meta-field ${showBalanceBox && showRoundOffField ? 'sales-col-3' : (showBalanceBox || showRoundOffField) ? 'sales-col-4' : 'sales-col-5'}`}>
+            <div className="sales-payment-head">
+              <span className="td-meta-label">备注</span>
+              {p.splitActive && !hasFieldError ? <UiCellLink onClick={() => setHeaderCollapsed(true)}>收起表头</UiCellLink> : null}
+            </div>
             <UiFilterInput
               aria-label="备注"
               value={draft.note}
@@ -1242,6 +1342,7 @@ export function SalesEditableBodyV2(p: {
           </div>
         </div>
       </div>
+      )}
 
       <div className="td-alerts">
         {p.originalDetail?.historicalHallEvidence ? (
@@ -1325,9 +1426,14 @@ export function SalesEditableBodyV2(p: {
             <div className="td-section-title">
               <strong>{isReturn ? '退货明细' : '销售明细'}</strong>
               {matrixSections.length > 0 ? <span className="td-section-sub">{matrixSections.length} 个尺码组</span> : null}
-              {isReturn ? <span className="td-section-sub">（退货单直接输数字自动记为负数）</span> : null}
+              <span className="td-section-sub">
+                {isReturn ? '（退货单直接输数字自动记为负数）' : '（退换货可直接输负数）'}
+              </span>
             </div>
             <div className="td-section-actions">
+              <UiButton onClick={() => setShowDiscountCols(v => !v)}>
+                {showDiscountCols ? '收起折扣列' : '显示折扣列'}
+              </UiButton>
               <UiButton
                 type={p.scanOpen ? 'secondary' : 'primary'}
                 className={p.scanOpen ? 'td-scan-trigger' : 'td-scan-primary-btn'}
@@ -1341,7 +1447,7 @@ export function SalesEditableBodyV2(p: {
           </div>
 
           <UiSizeMatrix
-            className="sales-matrix"
+            className={`sales-matrix${showDiscountCols ? ' has-discount-cols' : ''}`}
             editable={!p.busy && !sizeGroupUnavailable}
             disabled={p.busy || sizeGroupUnavailable}
             allowNegative

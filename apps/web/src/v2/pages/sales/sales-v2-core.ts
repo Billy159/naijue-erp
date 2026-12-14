@@ -96,6 +96,14 @@ export function parseYuanToMinor(raw: string): bigint | null {
   return minor;
 }
 
+/** Tolerant parser for live typing preview: treats empty string as 0n and trailing dot ("120.") as whole yuan. */
+export function parseTolerantYuanToMinor(raw: string): bigint | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return 0n;
+  const normalized = trimmed.endsWith('.') ? trimmed.slice(0, -1) : trimmed;
+  return parseYuanToMinor(normalized);
+}
+
 export function parseSignedYuanToMinor(raw: string | null | undefined): bigint | null {
   if (!raw) return 0n;
   const trimmed = raw.trim();
@@ -325,7 +333,7 @@ export function computeSalesMatrixMoney(params: {
     void rowHasQty;
   }
 
-  const orderDiscountMinor = parseYuanToMinor(params.orderDiscount);
+  const orderDiscountMinor = params.orderDiscount.trim() === '' ? 0n : parseYuanToMinor(params.orderDiscount);
   if (orderDiscountMinor === null) return null;
 
   if (!params.preservesHistoricalSale) {
@@ -389,6 +397,127 @@ export function computeSalesMatrixMoney(params: {
   };
 }
 
+export interface SalesLiveMoneySummary extends SalesMoneySummary {
+  readonly unpricedRowCount: number;
+  readonly discountInvalid: boolean;
+}
+
+/**
+ * Live display summary that never flashes the entire drawer to "¥—" while typing an order discount
+ * (empty string or trailing decimal point) or before every row has a deal price filled in.
+ */
+export function computeSalesMatrixLiveSummary(params: {
+  readonly businessType: 'SALE' | 'RETURN' | 'EXCHANGE';
+  readonly orderDiscount: string;
+  readonly rows: readonly SalesMatrixRowLike[];
+  readonly settlements: readonly SalesSettlementInputLike[];
+  readonly settlementFactsMissing?: boolean;
+  readonly preservesHistoricalSale?: boolean;
+}): SalesLiveMoneySummary {
+  let grossMinor = 0n;
+  let hasNegativeQty = false;
+  let hasPositiveQty = false;
+  let outgoingQty = 0n;
+  let incomingQty = 0n;
+  let giftQty = 0n;
+  let unpricedRowCount = 0;
+
+  for (const row of params.rows) {
+    let rowQtySum = 0n;
+    let rowHasQty = false;
+    for (const raw of Object.values(row.sizeQuantities)) {
+      const s = raw.trim();
+      if (!s || !/^-?[1-9]\d{0,18}$/.test(s)) continue;
+      let q: bigint;
+      try { q = quantity(s); } catch { continue; }
+      rowHasQty = true;
+      rowQtySum += q;
+      if (q < 0n) {
+        hasNegativeQty = true;
+        if (row.isGift === true) giftQty += q;
+        else incomingQty -= q;
+      } else {
+        hasPositiveQty = true;
+        if (row.isGift === true) giftQty += q;
+        else outgoingQty += q;
+      }
+    }
+    if (!rowHasQty) continue;
+    const resolved = resolveSalesRowPriceDisplay(row);
+    const dealMinor = resolved.dealMinor !== null
+      ? resolved.dealMinor
+      : (row.pricingRule !== 'DISCOUNT' && row.dealPrice.trim() !== '' ? parseTolerantYuanToMinor(row.dealPrice) : null);
+    if (dealMinor === null) {
+      unpricedRowCount++;
+    } else {
+      grossMinor += rowQtySum * dealMinor;
+    }
+  }
+
+  const parsedDiscount = parseTolerantYuanToMinor(params.orderDiscount);
+  let orderDiscountMinor = parsedDiscount ?? 0n;
+  let discountInvalid = parsedDiscount === null;
+  if (!params.preservesHistoricalSale) {
+    if ((params.businessType !== 'SALE' || hasNegativeQty) && orderDiscountMinor !== 0n) {
+      discountInvalid = true;
+    } else if (grossMinor > 0n && orderDiscountMinor > grossMinor) {
+      discountInvalid = true;
+    } else if (grossMinor === 0n && orderDiscountMinor > 0n) {
+      discountInvalid = true;
+    }
+  }
+  if (discountInvalid && parsedDiscount === null) orderDiscountMinor = 0n;
+
+  const netDueMinor = grossMinor - orderDiscountMinor;
+
+  let settledMinor: bigint | null = 0n;
+  for (const row of params.settlements) {
+    if (!row.method && !row.account && row.amount.trim() === '' && row.direction === 'RECEIVE') {
+      continue;
+    }
+    if (isExplicitZeroSettlementRow(row)) {
+      continue;
+    }
+    if (!row.method || !row.account || row.account.paymentMethodId !== row.method.id) {
+      settledMinor = null;
+      break;
+    }
+    if (row.amount.trim() === '') {
+      settledMinor = null;
+      break;
+    }
+    const amt = parseTolerantYuanToMinor(row.amount);
+    if (amt === null) {
+      settledMinor = null;
+      break;
+    }
+    settledMinor += (row.direction === 'RECEIVE' ? 1n : -1n) * amt;
+  }
+  if (params.settlementFactsMissing && params.settlements.length === 0) {
+    settledMinor = null;
+  }
+
+  const differenceMinor = settledMinor === null ? null : netDueMinor - settledMinor;
+  const balanced = differenceMinor !== null && differenceMinor === 0n && unpricedRowCount === 0 && !discountInvalid;
+
+  return {
+    grossMinor,
+    orderDiscountMinor,
+    netDueMinor,
+    settledMinor,
+    differenceMinor,
+    balanced,
+    hasNegativeQty,
+    hasPositiveQty,
+    outgoingQty,
+    incomingQty,
+    giftQty,
+    netQty: outgoingQty - incomingQty + giftQty,
+    unpricedRowCount,
+    discountInvalid,
+  };
+}
+
 export interface SalesCreditStatusSummary {
   readonly showBalance: boolean;
   readonly balanceMinor: bigint;
@@ -430,8 +559,19 @@ export function computeSalesCreditStatus(
   };
 }
 
-export function formatSalesPaymentStatusText(money: Pick<SalesMoneySummary, 'netDueMinor' | 'settledMinor' | 'differenceMinor' | 'balanced'> | null): string {
+export function formatSalesPaymentStatusText(
+  money: (Pick<SalesMoneySummary, 'netDueMinor' | 'settledMinor' | 'differenceMinor' | 'balanced'> & {
+    readonly unpricedRowCount?: number;
+    readonly discountInvalid?: boolean;
+  }) | null,
+): string {
   if (!money) return '';
+  if (money.discountInvalid) {
+    return '抹零金额无效或超出商品总额';
+  }
+  if (money.unpricedRowCount && money.unpricedRowCount > 0) {
+    return `还有 ${money.unpricedRowCount} 款待填单价`;
+  }
   if (money.settledMinor === null || money.differenceMinor === null) {
     return '收退款资料未完整或金额无效，待核对';
   }

@@ -78,6 +78,8 @@ export function SalesScanEditablePaneV2(p: {
   controller: DocumentScanController;
   session: V2SalesMatrixSession;
   direction: 'IN' | 'OUT';
+  canSwitchDirection?: boolean;
+  onSwitchDirection?: (next: 'IN' | 'OUT') => void;
   number?: string;
   busy: boolean;
   onClose: () => void;
@@ -276,12 +278,38 @@ export function SalesScanEditablePaneV2(p: {
     >
       <div className="td-scan-head">
         <div className="td-scan-head-title">
-          <strong>{isReturn ? '退货扫码录入' : '扫码录入'}</strong>
+          <strong>{isReturn ? '退入扫码录入' : '扫码录入'}</strong>
           <span className="td-scan-doc">{p.number ?? '新增销货单'}</span>
         </div>
-        <UiButton type="text" className="nj-close-btn" disabled={pendingCount > 0} onClick={dismiss} aria-label="关闭扫码录入">
-          {CLOSE_ICON}
-        </UiButton>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          {p.canSwitchDirection && p.onSwitchDirection ? (
+            <div className="sales-scan-dir-tabs" role="radiogroup" aria-label="扫码方向">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={p.direction === 'OUT'}
+                className={`sales-scan-dir-tab${p.direction === 'OUT' ? ' is-active' : ''}`}
+                disabled={p.busy || pendingCount > 0}
+                onClick={() => { if (p.direction !== 'OUT') p.onSwitchDirection!('OUT'); }}
+              >
+                出库 +1
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={p.direction === 'IN'}
+                className={`sales-scan-dir-tab is-return${p.direction === 'IN' ? ' is-active' : ''}`}
+                disabled={p.busy || pendingCount > 0}
+                onClick={() => { if (p.direction !== 'IN') p.onSwitchDirection!('IN'); }}
+              >
+                退入 -1
+              </button>
+            </div>
+          ) : null}
+          <UiButton type="text" className="nj-close-btn" disabled={pendingCount > 0} onClick={dismiss} aria-label="关闭扫码录入">
+            {CLOSE_ICON}
+          </UiButton>
+        </div>
       </div>
 
       <div>

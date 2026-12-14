@@ -13,7 +13,6 @@ import {
   UiButton,
   UiDocumentStatus,
   UiDrawer,
-  UiFilterInput,
   UiModal,
   type UiSizeMatrixRowError,
 } from '../../ui/index.ts';
@@ -176,7 +175,9 @@ export function SalesDetailDrawerV2(p: {
   const [labelModal, setLabelModal] = useState<SalesLabelModalRequest | null>(null);
   const [recovery, setRecovery] = useState(true);
   const [scanOpen, setScanOpen] = useState(false);
+  const [scanDirection, setScanDirection] = useState<'IN' | 'OUT'>('OUT');
   const [scanController, setScanController] = useState<import('../../../components/document-scan-controller.ts').DocumentScanController | null>(null);
+  const scanControllerRef = useRef<import('../../../components/document-scan-controller.ts').DocumentScanController | null>(null);
   const scanDirRef = useRef<'IN' | 'OUT' | null>(null);
   const scanPendingRef = useRef(0);
   const [scanPendingCount, setScanPendingCount] = useState(0);
@@ -186,7 +187,22 @@ export function SalesDetailDrawerV2(p: {
   const [rowErrors, setRowErrors] = useState<Record<string, UiSizeMatrixRowError>>({});
   const [footerStats, setFooterStats] = useState<SalesEditableFooterStats>({
     styles: 0,
-    money: null,
+    money: {
+      grossMinor: 0n,
+      orderDiscountMinor: 0n,
+      netDueMinor: 0n,
+      settledMinor: 0n,
+      differenceMinor: 0n,
+      balanced: true,
+      hasNegativeQty: false,
+      hasPositiveQty: false,
+      outgoingQty: 0n,
+      incomingQty: 0n,
+      giftQty: 0n,
+      netQty: 0n,
+      unpricedRowCount: 0,
+      discountInvalid: false,
+    },
     qtyTotals: { outgoingQty: 0n, incomingQty: 0n, giftQty: 0n, netQty: 0n },
     sizeGroupBlocked: false,
     belowMinimumCount: 0,
@@ -208,12 +224,21 @@ export function SalesDetailDrawerV2(p: {
     onScanPendingRef.current?.(count);
   }, []);
 
+  const replaceScanController = useCallback((next: import('../../../components/document-scan-controller.ts').DocumentScanController | null) => {
+    const prev = scanControllerRef.current;
+    scanControllerRef.current = next;
+    setScanController(next);
+    if (prev && prev !== next) {
+      queueMicrotask(() => prev.dispose());
+    }
+  }, []);
+
   const stopScan = useCallback(() => {
     scanDirRef.current = null;
-    setScanController(prev => { prev?.dispose(); return null; });
+    replaceScanController(null);
     setScanOpen(false);
     updateScanPending(0);
-  }, [updateScanPending]);
+  }, [replaceScanController, updateScanPending]);
 
   useEffect(() => () => {
     defaultCtrlRef.current?.abort();
@@ -829,22 +854,29 @@ export function SalesDetailDrawerV2(p: {
     setViewProduct(null);
     if (activeMatrix) {
       const dir: 'IN' | 'OUT' = matrixState.draft.businessType === 'RETURN' ? 'IN' : 'OUT';
+      setScanDirection(dir);
       scanDirRef.current = dir;
-      const ctrl = matrix.createScanner(dir);
-      setScanController(prev => { prev?.dispose(); return ctrl; });
+      replaceScanController(matrix.createScanner(dir));
     }
     setScanOpen(true);
   };
 
-  // Rebuild scanController immediately if businessType flips while scan pane is open
+  const switchScanDirection = useCallback((next: 'IN' | 'OUT') => {
+    if (!activeMatrix || matrixState.draft.businessType === 'RETURN') return;
+    setScanDirection(next);
+    scanDirRef.current = next;
+    replaceScanController(matrix.createScanner(next));
+  }, [activeMatrix, matrixState.draft.businessType, matrix, replaceScanController]);
+
+  // Follow businessType switches (RETURN forces IN; SALE resets to OUT)
   useEffect(() => {
-    if (!scanOpen || !activeMatrix) return;
-    const nextDir: 'IN' | 'OUT' = matrixState.draft.businessType === 'RETURN' ? 'IN' : 'OUT';
-    if (scanDirRef.current === nextDir && scanController) return;
-    scanDirRef.current = nextDir;
-    const ctrl = matrix.createScanner(nextDir);
-    setScanController(prev => { prev?.dispose(); return ctrl; });
-  }, [scanOpen, activeMatrix, matrixState.draft.businessType, matrix, scanController]);
+    const defaultDir: 'IN' | 'OUT' = matrixState.draft.businessType === 'RETURN' ? 'IN' : 'OUT';
+    setScanDirection(defaultDir);
+    if (scanOpen && activeMatrix && scanDirRef.current !== defaultDir) {
+      scanDirRef.current = defaultDir;
+      replaceScanController(matrix.createScanner(defaultDir));
+    }
+  }, [matrixState.draft.businessType, scanOpen, activeMatrix, matrix, replaceScanController]);
 
   const toggleViewProduct = (target: SalesViewedProductTarget) => {
     if (viewProduct?.rowKey === target.rowKey) {
@@ -1026,7 +1058,9 @@ export function SalesDetailDrawerV2(p: {
       <SalesScanEditablePaneV2
         controller={scanController}
         session={matrix}
-        direction={matrixState.draft.businessType === 'RETURN' ? 'IN' : 'OUT'}
+        direction={matrixState.draft.businessType === 'RETURN' ? 'IN' : scanDirection}
+        canSwitchDirection={matrixState.draft.businessType === 'SALE'}
+        onSwitchDirection={switchScanDirection}
         {...(h?.number ? { number: h.number } : {})}
         busy={busy}
         onClose={stopScan}
@@ -1037,15 +1071,7 @@ export function SalesDetailDrawerV2(p: {
     ) : null
   ) : undefined;
 
-  // Footer financial summary
-  const editableDiscountBlocked = Boolean(
-    activeMatrix && (
-      Boolean(matrixState.draft.historicalSaleOrigin)
-      || matrixState.draft.businessType !== 'SALE'
-      || footerStats.money?.hasNegativeQty
-    ),
-  );
-
+  // Footer financial summary (round-off input now lives beside top payment section)
   const renderFooter = () => {
     if (activeMatrix) {
       const m = footerStats.money;
@@ -1060,31 +1086,34 @@ export function SalesDetailDrawerV2(p: {
                 : `共 ${footerStats.styles} 款 · 合计 ${qt.netQty.toString()} 件`}
             </strong>
             {qt.giftQty !== 0n ? <span className="td-save-state">其中赠品 {qt.giftQty.toString()} 件</span> : null}
+            {m.unpricedRowCount > 0 ? <span className="td-save-state">（{m.unpricedRowCount} 款待填单价）</span> : null}
           </div>
           <div className="sales-footer-finance">
             {!isRet ? (
               <>
                 <span className="sales-footer-metric">
-                  商品金额 <strong>¥{m ? formatMinorToYuan(m.grossMinor) : '—'}</strong>
+                  商品金额 <strong>¥{formatMinorToYuan(m.grossMinor)}</strong>
                 </span>
-                <label className="sales-footer-discount">
-                  <span>整单优惠 / 抹零</span>
-                  <UiFilterInput
-                    aria-label="整单优惠 / 抹零"
-                    allowClear={false}
-                    disabled={busy || editableDiscountBlocked}
-                    title={editableDiscountBlocked ? '含负数数量的单据不支持整单优惠' : undefined}
-                    value={matrixState.draft.orderDiscount}
-                    onChange={orderDiscount => matrix.setHeader({ orderDiscount })}
-                  />
-                </label>
-                <span className={`sales-footer-metric ${m && m.netDueMinor < 0n ? 'is-refund' : 'is-net'}`}>
-                  {m && m.netDueMinor < 0n ? '应退' : '应结'} <strong>¥{m ? formatMinorToYuan(m.netDueMinor < 0n ? -m.netDueMinor : m.netDueMinor) : '—'}</strong>
-                </span>
+                {m.discountInvalid ? (
+                  <span className="sales-footer-metric is-refund">
+                    <strong>抹零无效</strong>
+                  </span>
+                ) : (
+                  <>
+                    {m.orderDiscountMinor > 0n ? (
+                      <span className="sales-footer-metric">
+                        抹零 <strong>-¥{formatMinorToYuan(m.orderDiscountMinor)}</strong>
+                      </span>
+                    ) : null}
+                    <span className={`sales-footer-metric ${m.netDueMinor < 0n ? 'is-refund' : 'is-net'}`}>
+                      {m.netDueMinor < 0n ? '应退' : '应结'} <strong>¥{formatMinorToYuan(m.netDueMinor < 0n ? -m.netDueMinor : m.netDueMinor)}</strong>
+                    </span>
+                  </>
+                )}
               </>
             ) : (
               <span className="sales-footer-metric is-refund">
-                <strong>{m ? salesExchangeSummary(m.netDueMinor.toString()) : '应退 —'}</strong>
+                <strong>{salesExchangeSummary(m.netDueMinor.toString())}</strong>
               </span>
             )}
             <span className="td-kbd-hint">Enter / Tab 跨码跳格 · Esc 关闭</span>
@@ -1247,6 +1276,7 @@ export function SalesDetailDrawerV2(p: {
             viewProduct={viewProduct}
             onToggleViewProduct={toggleViewProduct}
             scanOpen={scanOpen}
+            splitActive={splitActive}
             onToggleScan={toggleScan}
             onOpenRowLabel={req => { if (caps.canPrintLabels) setLabelModal(req); }}
             onFooterChange={setFooterStats}
@@ -1269,6 +1299,7 @@ export function SalesDetailDrawerV2(p: {
             session={session}
             activeRowKey={viewProduct?.rowKey ?? null}
             scanOpen={scanOpen}
+            splitActive={splitActive}
             canPrintLabels={caps.canPrintLabels}
             {...(preservingEdit && editorState.input
               ? {
