@@ -187,6 +187,7 @@ export function SalesDetailDrawerV2(p: {
   const [footerStats, setFooterStats] = useState<SalesEditableFooterStats>({
     styles: 0,
     money: null,
+    qtyTotals: { outgoingQty: 0n, incomingQty: 0n, giftQty: 0n, netQty: 0n },
     sizeGroupBlocked: false,
     belowMinimumCount: 0,
   });
@@ -1048,16 +1049,17 @@ export function SalesDetailDrawerV2(p: {
   const renderFooter = () => {
     if (activeMatrix) {
       const m = footerStats.money;
+      const qt = footerStats.qtyTotals;
       const isRet = matrixState.draft.businessType === 'RETURN';
       return (
         <div className="td-footer">
           <div className="td-footer-left">
             <strong className="td-footer-total">
               {isRet
-                ? `共 ${footerStats.styles} 款 · 退回 ${m ? m.incomingQty.toString() : '—'} 件`
-                : `共 ${footerStats.styles} 款 · 合计 ${m ? m.netQty.toString() : '—'} 件`}
+                ? `共 ${footerStats.styles} 款 · 退回 ${qt.incomingQty.toString()} 件`
+                : `共 ${footerStats.styles} 款 · 合计 ${qt.netQty.toString()} 件`}
             </strong>
-            {m && m.giftQty !== 0n ? <span className="td-save-state">其中赠品 {m.giftQty.toString()} 件</span> : null}
+            {qt.giftQty !== 0n ? <span className="td-save-state">其中赠品 {qt.giftQty.toString()} 件</span> : null}
           </div>
           <div className="sales-footer-finance">
             {!isRet ? (

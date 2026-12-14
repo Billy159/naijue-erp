@@ -607,7 +607,7 @@ export function SalesListV2(p: {
   }, [page]);
 
   return (
-    <UiListPage>
+    <UiListPage className="sales-list-page">
       <UiPageHeader title="销货单列表" actions={headerActions} />
       <UiFilterRegion aria-label="销货单筛选">
         <div inert={approveSubmitting}>

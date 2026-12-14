@@ -1,20 +1,36 @@
 /* 销货单 V2 专属样式：仅扩展模块所需布局，零修改 v2/ui 公共底座 */
 
-/* 列表页 6 字段主筛选行：1440x900 保证 UiDateRange 日期完整与按钮单行对齐 */
-@container (width > 1000px) {
+/* 列表页 6 字段主筛选行：1278px~1440px 保证 6 个筛选项与按钮严格单行对齐不折行 */
+@container (width > 920px) {
   .sales-filters .nj-filter-line--6 {
     grid-template-columns:
-      minmax(204px, 1.38fr)
-      minmax(144px, 1.04fr)
-      minmax(108px, 0.72fr)
-      minmax(106px, 0.74fr)
-      minmax(120px, 0.9fr)
-      minmax(112px, 0.82fr);
+      minmax(164px, 1.42fr)
+      minmax(84px, 0.78fr)
+      minmax(76px, 0.68fr)
+      minmax(82px, 0.76fr)
+      minmax(82px, 0.78fr)
+      minmax(94px, 0.92fr);
+  }
+  .sales-filters.nj-filter-bar--6 > .nj-filter-actions {
+    grid-area: 1 / 2;
+    flex-wrap: nowrap;
   }
 }
 
 .sales-filters .nj-advanced-fields.nj-filter-line--6 {
   grid-template-columns: repeat(3, minmax(180px, 240px));
+}
+
+/* 销货单列表紧致列间距：保证 11 列（含最右最后更新与操作列）在 1278px/1440px 下不裁切 */
+.sales-list-page .nj-table th,
+.sales-list-page .nj-table td {
+  padding-left: 7px;
+  padding-right: 7px;
+}
+.sales-list-page .nj-table td {
+  max-width: 152px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 详情基础资料区：12 栅格（第 1 行 6 栏均分，第 2 行按方案 B 排客户余额/多笔收退款/备注） */
@@ -179,25 +195,37 @@
   color: var(--nj-color-error-text);
 }
 
-/* 销货单尺码矩阵：1440px 下 11 码上装 + 4 价格列一屏完整平铺不滚条 */
-.sales-matrix .nj-mx-col-product { width: 186px; }
-.sales-matrix .nj-mx-col-color { width: 72px; }
-.sales-matrix .nj-mx-col-fit { width: 64px; }
-.sales-matrix .nj-mx-col-size { width: auto; min-width: 44px; }
-.sales-matrix .nj-mx-col-subtotal { width: 46px; }
-.sales-matrix .nj-mx-col-action { width: 124px; }
-.sales-matrix .nj-mx-sticky-left-2 { left: 186px; }
-.sales-matrix .nj-mx-sticky-left-3 { left: 258px; }
-.sales-matrix .nj-mx-product-cell { max-width: 174px; }
+/* 销货单尺码矩阵：1278px~1440px 下 11 码上装 + 4 价格列零溢出平铺，且取消右侧吸顶避免遮挡金额列 */
+.sales-matrix .nj-mx-col-product { width: 152px; }
+.sales-matrix .nj-mx-col-color { width: 62px; }
+.sales-matrix .nj-mx-col-fit { width: 56px; }
+.sales-matrix .nj-mx-col-size { width: auto; min-width: 42px; }
+.sales-matrix .nj-mx-col-subtotal { width: 42px; }
+.sales-matrix .nj-mx-col-action { width: 118px; }
+.sales-matrix .nj-mx-sticky-left-2 { left: 152px; }
+.sales-matrix .nj-mx-sticky-left-3 { left: 214px; }
+.sales-matrix .nj-mx-sticky-right-1,
+.sales-matrix .nj-mx-sticky-right-2 {
+  position: static;
+}
+.sales-matrix .nj-mx-product-cell { max-width: 140px; }
 .sales-matrix .nj-mx-extra-td {
-  padding: 0 4px;
+  padding: 0 3px;
 }
 .sales-matrix .nj-mx-extra-th {
-  padding: 0 6px;
+  padding: 0 4px;
 }
 .sales-matrix .nj-mx-size-th {
-  font-size: 11px;
-  padding: 0 2px !important;
+  font-size: 10.5px;
+  letter-spacing: -0.3px;
+  padding: 0 1px !important;
+}
+.sales-matrix .nj-mx-act {
+  padding: 0 6px !important;
+}
+.sales-matrix .nj-mx-row-actions {
+  gap: 5px;
+  justify-content: flex-end;
 }
 
 /* 矩阵行内无框单价/折扣输入 */
