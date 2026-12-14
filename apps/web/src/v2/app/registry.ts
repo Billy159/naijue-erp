@@ -1,0 +1,46 @@
+import type { ComponentType } from 'react';
+import type { AuthenticationPrincipal } from '../../authentication/contracts.ts';
+import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
+import { TransferPageV2, type TransferRouteState } from '../pages/transfer/TransferPageV2.tsx';
+import type { V2Session } from './runtime.ts';
+import {
+  canAccessRoute,
+  createDocumentRoutePrompts,
+  formatDocumentSubRouteHash,
+  parseDocumentSubRouteHash,
+  type V2LeaveGuard,
+  type V2RouteDefinition,
+} from './route-registry-core.ts';
+
+export interface V2RegisteredPageProps<TRouteState = unknown> {
+  readonly session: V2Session;
+  readonly principal: AuthenticationPrincipal;
+  readonly configuration: ProductionHostConfiguration;
+  readonly initialRoute: TRouteState;
+  readonly registerLeaveGuard?: (fn: V2LeaveGuard) => void;
+  readonly onRouteChange: (next: TRouteState) => void;
+}
+
+export type V2RegisteredRoute<TRouteState = any> = V2RouteDefinition<
+  TRouteState,
+  ComponentType<V2RegisteredPageProps<TRouteState>>
+>;
+
+/**
+ * Multi-page registry for the standalone `/v2/` workbench.
+ * To add a new module (e.g. purchase, sales), implement its page under `apps/web/src/v2/pages/<module>/`
+ * and append a single entry here — no changes to `V2App.tsx` are required.
+ */
+export const V2_ROUTE_REGISTRY: readonly V2RegisteredRoute[] = [
+  {
+    key: 'transfer',
+    label: '调拨单',
+    defaultHash: '#transfer',
+    matchPath: path => path === 'transfer' || path.startsWith('transfer/'),
+    parseHash: (rawHash): TransferRouteState => parseDocumentSubRouteHash('transfer', rawHash),
+    formatHash: (state: TransferRouteState) => formatDocumentSubRouteHash('transfer', state),
+    canAccess: subject => canAccessRoute('transfer', subject),
+    prompts: createDocumentRoutePrompts('调拨单'),
+    component: TransferPageV2,
+  },
+];
