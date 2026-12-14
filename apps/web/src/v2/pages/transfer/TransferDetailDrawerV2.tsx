@@ -307,6 +307,8 @@ function TransferProposalBodyV2(p: {
   const [autoFocusRowKey, setAutoFocusRowKey] = useState<string | undefined>(undefined);
   const entryInputRef = useRef<HTMLInputElement>(null);
   const [entryProductMap, setEntryProductMap] = useState<ReadonlyMap<string, CurrentFormProduct>>(() => new Map());
+  const entryProductMapRef = useRef(entryProductMap);
+  entryProductMapRef.current = entryProductMap;
 
   useEffect(() => {
     const scope = p.session.scope;
@@ -535,7 +537,7 @@ function TransferProposalBodyV2(p: {
       p.denied(accessErr);
       throw accessErr;
     }
-    const cached = entryProductMap.get(id);
+    const cached = entryProductMapRef.current.get(id);
     const photos = (images?.images ?? []).filter(img => ['MAIN', 'WHITE_BACKGROUND', 'HANG_TAG', 'DETAIL'].includes(img.role ?? '')).map(img => img.thumbnailUrl);
     return {
       id,
@@ -547,7 +549,7 @@ function TransferProposalBodyV2(p: {
       ...(specs?.colors?.length ? { colors: specs.colors.map(c => c.label) } : {}),
       ...(photos.length ? { photos } : {}),
     };
-  }, [p.productReader, p.session.scope, entryProductMap, p.denied]);
+  }, [p.productReader, p.session.scope, p.denied]);
 
   const committedMap = new Map<string, { key: string; identity: ReturnType<typeof transferProposalLineIdentity>; lines: (typeof draft.lines)[number][] }>();
   for (let i = 0; i < draft.lines.length; i++) {
@@ -1056,7 +1058,7 @@ function TransferProposalBodyV2(p: {
                 <UiButton disabled={p.busy} onClick={() => s.cancelReplacement()}>取消</UiButton>
                 <UiButton
                   type="primary"
-                  disabled={p.busy || pend.phase !== 'ready' || !pend.product || !pend.color || !pend.fit}
+                  disabled={p.busy || pend.phase !== 'ready' || !pend.product || !pend.color || !pend.fit || pend.unmapped.length > 0}
                   onClick={() => { s.commitPending(false); }}
                 >
                   确认修改
@@ -1068,14 +1070,15 @@ function TransferProposalBodyV2(p: {
               <p className="td-modal-meta-line">
                 原明细：{origId.productCode} {origId.productName} · {origId.colorName} / {origId.fitName}（共 {origQty} 件，尺码数量已自动带入）
               </p>
+              {state.notice ? <UiAlertBar tone="warning" label="提示">{state.notice}</UiAlertBar> : null}
               {pend.phase === 'error' ? (
                 <UiAlertBar tone="warning" label="读取失败" actions={<UiButton onClick={() => void s.readPendingSkus()}>重试</UiButton>}>
                   商品规格读取失败，请重试。
                 </UiAlertBar>
               ) : null}
               {pend.unmapped.length > 0 ? (
-                <UiAlertBar tone="warning" label="尺码提示">
-                  原尺码「{pend.unmapped.map(u => u.sizeName).join('、')}」在新商品中不存在，请确认下方数量。
+                <UiAlertBar tone="warning" label="尺码组不兼容">
+                  原尺码「{pend.unmapped.map(u => u.sizeName).join('、')}」在新商品尺码组中不存在，暂不支持直接跨尺码组替换；请换回同尺码组商品，或关闭后删除原行再重新添加。
                 </UiAlertBar>
               ) : null}
               <div className="td-meta-field">

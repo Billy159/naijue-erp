@@ -206,13 +206,13 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       const nextHash = location.hash || '#transfer';
       if (nextHash === lastHashRef.current) return;
       if (isLabelPrintActive()) {
-        history.replaceState(null, '', lastHashRef.current);
+        history.pushState(null, '', lastHashRef.current);
         setNavBlocked({ title: '吊牌还在打印中', body: '请等这批吊牌打完，再切换或离开当前页面。' });
         return;
       }
       const guard = canLeaveRef.current();
       if (!guard.canLeave) {
-        history.replaceState(null, '', lastHashRef.current);
+        history.pushState(null, '', lastHashRef.current);
         if (guard.blockedReason) {
           setNavBlocked({ title: guard.blockedTitle ?? '请稍等片刻', body: guard.blockedReason });
           return;
@@ -371,9 +371,13 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       className="nj-theme nj-action-menu"
       onClickMenuItem={key => {
         if (key === 'password') {
-          guardAction(() => { setPwdError(''); setPwdOpen(true); }, {
+          guardAction(() => {
+            performNavigate('transfer');
+            setPwdError('');
+            setPwdOpen(true);
+          }, {
             title: '修改密码前先确认',
-            body: '当前调拨单还有未保存的内容，改密成功后需要重新登录，刚才改的内容会丢失，要继续吗？',
+            body: '当前调拨单还有未保存的内容，将先关闭当前编辑页并打开修改密码窗口，刚才改的内容会丢失，要继续吗？',
           });
         } else if (key === 'logout') {
           guardAction(() => { void p.session.auth.logout(); }, {

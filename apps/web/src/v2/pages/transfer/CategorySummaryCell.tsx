@@ -86,8 +86,10 @@ export function TransferListCategoryCell(p: {
       }
       setError(true);
     } finally {
-      if (fetchCtrlRef.current === ctrl) fetchCtrlRef.current = null;
-      if (!ctrl.signal.aborted) setLoading(false);
+      if (fetchCtrlRef.current === ctrl) {
+        fetchCtrlRef.current = null;
+        setLoading(false);
+      }
     }
   };
 
@@ -109,6 +111,7 @@ export function TransferListCategoryCell(p: {
             if (!next) {
               fetchCtrlRef.current?.abort();
               fetchCtrlRef.current = null;
+              setLoading(false);
               return;
             }
             if (extraItems === null && !loading) void loadMore();

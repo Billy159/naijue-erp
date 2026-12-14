@@ -241,7 +241,7 @@ export function UiProductPicker({
         if(!request.signal.aborted)setAnswer({q,page:1,hasMore:false,error:true});
       }
     },180);
-    return ()=>{window.clearTimeout(timer);request.abort();};
+    return ()=>{window.clearTimeout(timer);request.abort();loadMoreCtrl.current?.abort();loadMoreCtrl.current=null;};
   },[searchPage,searchIds,hasRemoteSearch,q,open,attempt]);
 
   const loadMoreRemote=()=>{

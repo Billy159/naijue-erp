@@ -42,12 +42,12 @@
   font-family: inherit;
   line-height: var(--nj-line-height);
 }
-.nj-modal .arco-btn-secondary:not(.arco-btn-status-danger):not(.arco-btn-status-warning) {
+.nj-modal .arco-btn-secondary:where(:not(.arco-btn-status-danger):not(.arco-btn-status-warning)) {
   background: var(--nj-color-surface);
   border: 1px solid var(--nj-color-border-control);
   color: var(--nj-color-text);
 }
-.nj-modal .arco-btn-secondary:not(.arco-btn-status-danger):not(.arco-btn-status-warning):not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+.nj-modal .arco-btn-secondary:where(:not(.arco-btn-status-danger):not(.arco-btn-status-warning)):not(.arco-btn-disabled):not(.arco-btn-loading):hover {
   color: var(--nj-color-primary);
   border-color: var(--nj-color-primary-border);
   background: var(--nj-color-primary-surface);

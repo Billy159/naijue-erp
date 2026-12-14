@@ -354,6 +354,13 @@ export function TransferListV2(p: {
     }
   };
 
+  const cancelBatchExport = () => {
+    exportCtrlRef.current?.abort();
+    exportCtrlRef.current = null;
+    setExportingBatch(false);
+    setBatchMode('normal');
+  };
+
   const runDirectBatchExport = async () => {
     if (exportingBatch || selectedRows.length === 0) return;
     const targets = [...selectedRows];
@@ -401,15 +408,17 @@ export function TransferListV2(p: {
       setSelectedIds(new Set());
       setBatchBanner(`已合并导出 ${targets.length} 张调拨单（银泰模版）。`);
     } catch (err) {
-      if (ctrl.signal.aborted) return;
+      if (combined.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
         p.denied(err);
         return;
       }
       setBatchNotice(err instanceof Error ? err.message : '银泰模版导出失败，请重试。');
     } finally {
-      if (exportCtrlRef.current === ctrl) exportCtrlRef.current = null;
-      if (p.session.scope.active) setExportingBatch(false);
+      if (exportCtrlRef.current === ctrl) {
+        exportCtrlRef.current = null;
+        if (p.session.scope.active) setExportingBatch(false);
+      }
     }
   };
 
@@ -450,7 +459,7 @@ export function TransferListV2(p: {
           aria-label={batchMode === 'export' ? '全选本页可导出调拨单' : '全选本页可审核调拨单'}
           checked={allSelected}
           indeterminate={someSelected}
-          disabled={maxSelectable === 0 || approveSubmitting}
+          disabled={maxSelectable === 0 || approveSubmitting || exportingBatch}
           onChange={toggleAll}
         />
       ),
@@ -464,7 +473,7 @@ export function TransferListV2(p: {
             <UiCheckbox
               aria-label={`选择调拨单 ${row.number}`}
               checked={activeIds.has(row.id)}
-              disabled={!eligible || approveSubmitting}
+              disabled={!eligible || approveSubmitting || exportingBatch}
               onChange={() => toggleRow(row.id)}
             />
           </span>
@@ -555,13 +564,7 @@ export function TransferListV2(p: {
     </>
   ) : batchMode === 'export' ? (
     <>
-      <UiButton
-        onClick={() => {
-          exportCtrlRef.current?.abort();
-          setExportingBatch(false);
-          setBatchMode('normal');
-        }}
-      >
+      <UiButton onClick={cancelBatchExport}>
         {exportingBatch ? '取消导出' : '取消'}
       </UiButton>
       <UiButton
@@ -597,7 +600,7 @@ export function TransferListV2(p: {
     <UiListPage>
       <UiPageHeader title="调拨单列表" actions={headerActions} />
       <UiFilterRegion aria-label="调拨单筛选">
-        <div inert={approveSubmitting}>
+        <div inert={approveSubmitting || exportingBatch}>
           <UiFilterBar
             className="transfer-filters"
             expanded={more}
@@ -745,8 +748,10 @@ export function TransferListV2(p: {
             tone={batchMode === 'approve' ? 'success' : 'primary'}
             actions={
               <>
-                {selectedRows.length > 0 ? <UiCellLink disabled={approveSubmitting} onClick={() => setSelectedIds(new Set())}>清空选择</UiCellLink> : null}
-                <UiCellLink disabled={approveSubmitting} onClick={() => setBatchMode('normal')}>退出</UiCellLink>
+                {selectedRows.length > 0 ? <UiCellLink disabled={approveSubmitting || exportingBatch} onClick={() => setSelectedIds(new Set())}>清空选择</UiCellLink> : null}
+                <UiCellLink disabled={approveSubmitting} onClick={batchMode === 'export' ? cancelBatchExport : () => setBatchMode('normal')}>
+                  {exportingBatch ? '取消导出' : '退出'}
+                </UiCellLink>
               </>
             }
           >
@@ -769,8 +774,8 @@ export function TransferListV2(p: {
         rowKey={row => documentRowKey(row)}
         ariaLabel={busy ? '正在读取单据' : '调拨单数据列表'}
         isRowSelected={row => showCheckCol && activeIds.has(row.id)}
-        isRowInteractive={row => showCheckCol && eligibleIdSet.has(row.id) && !approveSubmitting}
-        {...(showCheckCol ? { onRowClick: (row: NormalTransferRow) => toggleRow(row.id) } : {})}
+        isRowInteractive={row => showCheckCol && eligibleIdSet.has(row.id) && !approveSubmitting && !exportingBatch}
+        {...(showCheckCol ? { onRowClick: (row: NormalTransferRow) => { if (!exportingBatch) toggleRow(row.id); } } : {})}
         selectionTone={batchMode === 'export' ? 'primary' : 'success'}
         empty={
           <UiDocumentEmpty

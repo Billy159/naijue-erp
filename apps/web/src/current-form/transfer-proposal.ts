@@ -428,7 +428,7 @@ export class TransferProposalSession {
     if (this.#state.disposed) return { ok: false, readyForQty: false };
     this.closePicker(); this.#cancelSkuRead(); this.#pending({ ...emptyPending(), product, query: product.code });
     await this.readPendingSkus(1);
-    if (this.#state.disposed) return { ok: false, readyForQty: false };
+    if (this.#state.disposed || this.#state.pending.product?.id !== product.id) return { ok: false, readyForQty: false };
     const now = this.#state.pending;
     if (now.phase === 'ready' && now.product && now.skus.length && !now.color) {
       const colors = [...new Map(now.skus.map(sku => [sku.colorId, { id: sku.colorId, name: sku.colorName }])).values()];
