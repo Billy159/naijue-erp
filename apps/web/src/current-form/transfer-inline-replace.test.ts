@@ -175,3 +175,46 @@ test('replaceCommittedRowWithProduct preserves quantities on same sizeGroup and 
   assert.equal(pending2.fit?.id, fitAId);
   session.dispose();
 });
+
+test('zero-SKU products remove new pending rows and roll back committed/pending replacements intact', async () => {
+  const emptyProd: CurrentFormProduct = { ...prod1, id: entityId('product', uid(99)), code: 'D5513401-1深灰', name: '针织衫' };
+  const { session } = makeSession({
+    [prod1.id]: [skuW_A_S],
+    [emptyProd.id]: [],
+  });
+  assert.equal(session.initializeFromSaved({
+    businessDate: '2026-12-14',
+    note: '',
+    from: wh(60),
+    to: wh(61),
+    lines: [{ sku: skuW_A_S, product: prod1, quantity: '5', existingLineId: uid(81) }],
+  }), true);
+
+  // 1. Adding a 0-SKU product removes placeholder row and publishes empty-SKU notice
+  const addRes = await session.addPendingRowDirect(emptyProd);
+  assert.equal(addRes.ok, false);
+  assert.equal(session.getSnapshot().pendingRows.length, 0);
+  assert.match(session.getSnapshot().notice ?? '', /暂无可用规格/);
+
+  // 2. Replacing a committed row with a 0-SKU product restores original line & quantity intact
+  const replCommitted = await session.replaceCommittedRowWithProduct(transferProposalRowKey(skuW_A_S), emptyProd);
+  assert.equal(replCommitted.ok, false);
+  assert.equal(session.getSnapshot().pendingRows.length, 0);
+  assert.equal(session.getSnapshot().draft.lines.length, 1);
+  assert.equal(session.getSnapshot().draft.lines[0]!.sku?.id, skuW_A_S.id);
+  assert.equal(session.getSnapshot().draft.lines[0]!.quantity, '5');
+  assert.match(session.getSnapshot().notice ?? '', /暂无可用规格/);
+
+  // 3. Replacing a pending row with a 0-SKU product restores original pending row intact
+  const addValid = await session.addPendingRowDirect(prod1);
+  assert.equal(addValid.ok, true);
+  assert.ok(addValid.rowId);
+  session.setPendingRowSizeQuantity(addValid.rowId, groupA, groupA.sizes[0]!.id, '3');
+  const replPending = await session.replacePendingRowProduct(addValid.rowId, emptyProd);
+  assert.equal(replPending.ok, false);
+  assert.equal(session.getSnapshot().pendingRows.length, 1);
+  assert.equal(session.getSnapshot().pendingRows[0]!.product.id, prod1.id);
+  assert.equal(session.getSnapshot().pendingRows[0]!.sizeQuantities[groupA.sizes[0]!.id], '3');
+  assert.match(session.getSnapshot().notice ?? '', /暂无可用规格/);
+  session.dispose();
+});

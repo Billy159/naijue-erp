@@ -677,6 +677,13 @@ export class V2SalesMatrixSession {
     try {
       const skus = await this.readProductSkusComplete(product.id, product.sizeGroupId, this.#scope.signal);
       if (this.#state.disposed || !this.#scope.active) return { ok: false };
+      if (skus.length === 0) {
+        this.#publish({
+          draft: { ...this.#state.draft, rows: this.#state.draft.rows.filter(r => r.id !== rowId) },
+          notice: `「${product.code} ${product.name}」暂无可用规格，请先在商品信息中维护规格后再录入。`,
+        });
+        return { ok: false };
+      }
       const { color, fit } = defaultColorAndFit(skus);
       const current = this.#state.draft.rows.find(r => r.id === rowId);
       if (!current) return { ok: false };
@@ -716,6 +723,13 @@ export class V2SalesMatrixSession {
     try {
       const skus = await this.readProductSkusComplete(target.product.id, target.product.sizeGroupId, this.#scope.signal);
       if (this.#state.disposed || !this.#scope.active) return false;
+      if (skus.length === 0) {
+        this.#publish({
+          draft: { ...this.#state.draft, rows: this.#state.draft.rows.filter(r => r.id !== rowId) },
+          notice: `「${target.product.code} ${target.product.name}」暂无可用规格，请先在商品信息中维护规格后再录入。`,
+        });
+        return false;
+      }
       const { color, fit } = defaultColorAndFit(skus);
       this.#publish({
         draft: {
@@ -759,6 +773,11 @@ export class V2SalesMatrixSession {
     try {
       const skus = await this.readProductSkusComplete(nextProduct.id, nextProduct.sizeGroupId, this.#scope.signal);
       if (this.#state.disposed || !this.#scope.active) return { ok: false };
+      if (skus.length === 0) {
+        const msg = `「${nextProduct.code} ${nextProduct.name}」暂无可用规格，请先在商品信息中维护规格后再录入。`;
+        this.#publish({ notice: msg });
+        return { ok: false, message: msg };
+      }
       const latest = this.#state.draft.rows.find(r => r.id === rowId);
       if (!latest) return { ok: false };
       const { color, fit } = defaultColorAndFit(skus);
