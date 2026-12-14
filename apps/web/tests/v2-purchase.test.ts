@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { CurrentFormSku } from '../../../packages/application/src/current-form-ports.ts';
+import { entityId } from '../../../packages/domain/src/values.ts';
+import { canAccessRoute } from '../src/v2/app/route-registry-core.ts';
+import {
+  applyPurchaseProductLoadedToRow,
+  applyPurchaseScanHit,
+  canReplaceRowProduct,
+  computePurchaseSummary,
+  convertRowsForBusinessType,
+  normalizePurchaseCellInput,
+  parsePurchaseSubRouteHash,
+  prepareRowForProductReplacement,
+  replaceRowSpec,
+  resolveRowSkuId,
+  validateAndCollectPurchaseLines,
+  type PurchaseRowState,
+} from '../src/v2/pages/purchase/model.ts';
+
+const ID_PROD_1 = entityId('product', '00000000-0000-4000-8000-000000000001');
+const ID_PROD_2 = entityId('product', '00000000-0000-4000-8000-000000000002');
+const ID_SG_TOP = entityId('sizeGroup', '00000000-0000-4000-8000-000000000010');
+const ID_SG_PANTS = entityId('sizeGroup', '00000000-0000-4000-8000-000000000011');
+const ID_COLOR_BLACK = entityId('color', '00000000-0000-4000-8000-000000000020');
+const ID_COLOR_WHITE = entityId('color', '00000000-0000-4000-8000-000000000021');
+const ID_COLOR_RED = entityId('color', '00000000-0000-4000-8000-000000000022');
+const ID_FIT_STD = entityId('fit', '00000000-0000-4000-8000-000000000030');
+const ID_FIT_SLIM = entityId('fit', '00000000-0000-4000-8000-000000000031');
+const ID_SIZE_M = entityId('size', '00000000-0000-4000-8000-000000000040');
+const ID_SIZE_L = entityId('size', '00000000-0000-4000-8000-000000000041');
+const ID_SKU_BM = entityId('sku', '00000000-0000-4000-8000-000000000101');
+const ID_SKU_BL = entityId('sku', '00000000-0000-4000-8000-000000000102');
+const ID_SKU_WM = entityId('sku', '00000000-0000-4000-8000-000000000103');
+const ID_SKU_WL = entityId('sku', '00000000-0000-4000-8000-000000000104');
+const ID_SKU_RM = entityId('sku', '00000000-0000-4000-8000-000000000105');
+
+function makeSku(overrides: { id: CurrentFormSku['id']; colorId: CurrentFormSku['colorId']; colorName: string; fitId: CurrentFormSku['fitId']; fitName: string; sizeId: CurrentFormSku['sizeId']; sizeName: string }): CurrentFormSku {
+  return { productId: ID_PROD_1, productCode: 'NJ001', productName: '纯棉短袖', sizeGroupId: ID_SG_TOP, skuCode: 'SKU-NJ001', barcodeAvailability: 'UNAVAILABLE', ...overrides };
+}
+
+function makeRow(overrides: Partial<PurchaseRowState> = {}): PurchaseRowState {
+  return {
+    key: 'r1', productId: ID_PROD_1, productCode: 'NJ001', productName: '纯棉短袖', sizeGroupId: ID_SG_TOP,
+    colorId: ID_COLOR_BLACK, colorName: '黑色', fitId: ID_FIT_STD, fitName: '标准', unitPrice: '125.50',
+    cells: { [ID_SIZE_M]: { skuId: ID_SKU_BM, quantity: '3' }, [ID_SIZE_L]: { skuId: ID_SKU_BL, quantity: '2' } },
+    skuBySize: { [ID_SIZE_M]: ID_SKU_BM, [ID_SIZE_L]: ID_SKU_BL },
+    ...overrides,
+  };
+}
+
+test('BigInt money and mixed purchase/return summary keeps exact minor precision without drift', () => {
+  const rows: PurchaseRowState[] = [
+    makeRow({ key: 'in-row', unitPrice: '199.99', cells: { [ID_SIZE_M]: { skuId: ID_SKU_BM, quantity: '1000000000' } } }),
+    makeRow({ key: 'ret-row', unitPrice: '199.99', cells: { [ID_SIZE_L]: { skuId: ID_SKU_BL, quantity: '-500000000' } } }),
+  ];
+  const summary = computePurchaseSummary(rows, 'PURCHASE');
+  assert.equal(summary.styles, 1);
+  assert.equal(summary.inQty, 1_000_000_000n);
+  assert.equal(summary.retQty, 500_000_000n);
+  assert.equal(summary.netQty, 500_000_000n);
+  assert.equal(summary.netAmount, 500_000_000n * 19999n);
+  assert.equal(summary.hasInvalid, false);
+});
+
+test('RETURN mode auto-normalizes positive input to negative, clears zero, and flips existing positive rows', () => {
+  assert.equal(normalizePurchaseCellInput('0', 'PURCHASE'), '');
+  assert.equal(normalizePurchaseCellInput('-0', 'RETURN'), '');
+  assert.equal(normalizePurchaseCellInput('05', 'PURCHASE'), '5');
+  assert.equal(normalizePurchaseCellInput('5', 'RETURN'), '-5');
+  assert.equal(normalizePurchaseCellInput('-3', 'RETURN'), '-3');
+  assert.equal(normalizePurchaseCellInput('-', 'RETURN'), '-');
+
+  const flipped = convertRowsForBusinessType([makeRow({ cells: { [ID_SIZE_M]: { skuId: ID_SKU_BM, quantity: '4' }, [ID_SIZE_L]: { skuId: ID_SKU_BL, quantity: '-2' } } })], 'RETURN');
+  assert.equal(flipped.flippedCount, 1);
+  assert.equal(flipped.rows[0]!.cells[ID_SIZE_M]!.quantity, '-4');
+  assert.equal(flipped.rows[0]!.cells[ID_SIZE_L]!.quantity, '-2');
+});
+
+test('inline product replacement guards size group and strips stale skuId/lineId and empty ghost cells', () => {
+  const rowWithQty = makeRow({
+    sizeGroupId: ID_SG_TOP,
+    cells: {
+      [ID_SIZE_M]: { skuId: ID_SKU_BM, lineId: 'old-line-1', quantity: '3' },
+      [ID_SIZE_L]: { skuId: ID_SKU_BL, lineId: 'old-line-2', quantity: '' },
+    },
+  });
+  assert.equal(canReplaceRowProduct(rowWithQty, { id: ID_PROD_2, code: 'NJ200', name: '牛仔裤', sizeGroupId: ID_SG_PANTS }, 'PURCHASE').allowed, false);
+  assert.equal(canReplaceRowProduct(rowWithQty, { id: ID_PROD_2, code: 'NJ999', name: '无码', sizeGroupId: null }, 'PURCHASE').allowed, false);
+  assert.equal(canReplaceRowProduct(rowWithQty, { id: ID_PROD_2, code: 'NJ002', name: '长袖', sizeGroupId: ID_SG_TOP }, 'PURCHASE').allowed, true);
+
+  const swapped = prepareRowForProductReplacement(rowWithQty, { id: ID_PROD_2, code: 'NJ002', name: '长袖', sizeGroupId: ID_SG_TOP }, 'PURCHASE');
+  assert.deepEqual(swapped.cells, { [ID_SIZE_M]: { quantity: '3' } });
+  assert.equal(swapped.cells[ID_SIZE_M]?.skuId, undefined);
+  assert.equal(swapped.cells[ID_SIZE_M]?.lineId, undefined);
+  assert.equal(Object.hasOwn(swapped.cells, ID_SIZE_L), false);
+
+  const clearedRow = makeRow({ sizeGroupId: ID_SG_TOP, cells: { [ID_SIZE_M]: { skuId: ID_SKU_BM, lineId: 'old-line-1', quantity: '' } } });
+  const crossSwapped = prepareRowForProductReplacement(clearedRow, { id: ID_PROD_2, code: 'NJ200', name: '牛仔裤', sizeGroupId: ID_SG_PANTS }, 'PURCHASE');
+  assert.deepEqual(crossSwapped.cells, {});
+});
+
+test('inline color/fit change prompts merge on matching price & sign, fills merged skuId, and keeps distinct prices separate', () => {
+  const skus: CurrentFormSku[] = [
+    makeSku({ id: ID_SKU_BM, colorId: ID_COLOR_BLACK, colorName: '黑色', fitId: ID_FIT_STD, fitName: '标准', sizeId: ID_SIZE_M, sizeName: '170/M' }),
+    makeSku({ id: ID_SKU_BL, colorId: ID_COLOR_BLACK, colorName: '黑色', fitId: ID_FIT_STD, fitName: '标准', sizeId: ID_SIZE_L, sizeName: '175/L' }),
+    makeSku({ id: ID_SKU_WM, colorId: ID_COLOR_WHITE, colorName: '白色', fitId: ID_FIT_STD, fitName: '标准', sizeId: ID_SIZE_M, sizeName: '170/M' }),
+    makeSku({ id: ID_SKU_WL, colorId: ID_COLOR_WHITE, colorName: '白色', fitId: ID_FIT_STD, fitName: '标准', sizeId: ID_SIZE_L, sizeName: '175/L' }),
+  ];
+
+  // Target row only has M in skuBySize (e.g. came from scan); merging black L must resolve white L skuId from skus
+  const samePriceRows: PurchaseRowState[] = [
+    makeRow({ key: 'r1', colorId: ID_COLOR_BLACK, colorName: '黑色', unitPrice: '100', cells: { [ID_SIZE_M]: { skuId: ID_SKU_BM, quantity: '2' }, [ID_SIZE_L]: { skuId: ID_SKU_BL, quantity: '4' } } }),
+    makeRow({ key: 'r2', colorId: ID_COLOR_WHITE, colorName: '白色', unitPrice: '100.00', skuBySize: { [ID_SIZE_M]: ID_SKU_WM }, cells: { [ID_SIZE_M]: { skuId: ID_SKU_WM, quantity: '3' } } }),
+  ];
+  const promptRes = replaceRowSpec(samePriceRows, 'r1', 'color', ID_COLOR_WHITE, skus, 'PURCHASE', false);
+  assert.equal(promptRes.status, 'needs-merge');
+  assert.equal(promptRes.movingQuantity, '6');
+
+  const mergedRes = replaceRowSpec(samePriceRows, 'r1', 'color', ID_COLOR_WHITE, skus, 'PURCHASE', true);
+  assert.equal(mergedRes.status, 'updated');
+  assert.equal(mergedRes.rows?.length, 1);
+  assert.equal(mergedRes.rows?.[0]?.cells[ID_SIZE_M]?.quantity, '5');
+  assert.equal(mergedRes.rows?.[0]?.cells[ID_SIZE_L]?.quantity, '4');
+  assert.equal(mergedRes.rows?.[0]?.cells[ID_SIZE_L]?.skuId, ID_SKU_WL);
+  assert.equal(resolveRowSkuId(mergedRes.rows![0]!, ID_SIZE_L, skus), ID_SKU_WL);
+
+  const diffPriceRows: PurchaseRowState[] = [
+    makeRow({ key: 'r1', colorId: ID_COLOR_BLACK, colorName: '黑色', unitPrice: '80.00', cells: { [ID_SIZE_M]: { skuId: ID_SKU_BM, quantity: '2' } } }),
+    makeRow({ key: 'r2', colorId: ID_COLOR_WHITE, colorName: '白色', unitPrice: '100.00', cells: { [ID_SIZE_M]: { skuId: ID_SKU_WM, quantity: '3' } } }),
+  ];
+  const directRes = replaceRowSpec(diffPriceRows, 'r1', 'color', ID_COLOR_WHITE, skus, 'PURCHASE', false);
+  assert.equal(directRes.status, 'updated');
+  assert.equal(directRes.rows?.length, 2);
+});
+
+test('barcode scan adds new row with default price, increments existing matching row, and decrements in RETURN mode', () => {
+  const sku = { id: ID_SKU_WM, productId: ID_PROD_1, productCode: 'NJ001', productName: '纯棉短袖', sizeGroupId: ID_SG_TOP, colorId: ID_COLOR_WHITE, colorName: '白色', fitId: ID_FIT_STD, fitName: '标准', sizeId: ID_SIZE_M, sizeName: '170/M' };
+  const first = applyPurchaseScanHit({ rows: [], businessType: 'PURCHASE', sku, defaultPrice: '88.50', delta: 1n });
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  assert.equal(first.rows[0]!.unitPrice, '88.50');
+  assert.equal(first.after, '1');
+
+  const second = applyPurchaseScanHit({ rows: first.rows, businessType: 'PURCHASE', sku, defaultPrice: '88.50', delta: 1n });
+  assert.equal(second.ok, true);
+  if (!second.ok) return;
+  assert.equal(second.before, '1');
+  assert.equal(second.after, '2');
+
+  const retScan = applyPurchaseScanHit({ rows: [], businessType: 'RETURN', sku, defaultPrice: '88.50', delta: -1n });
+  assert.equal(retScan.ok, true);
+  if (!retScan.ok) return;
+  assert.equal(retScan.after, '-1');
+});
+
+test('validation produces inline field/row/extra-column errors and enforces ungrouped & lineId reuse', () => {
+  const missingRes = validateAndCollectPurchaseLines({
+    businessDate: '', businessType: 'PURCHASE', supplier: null, warehouse: null, responsible: null,
+    requireResponsible: true, sizeGroupBlocked: false,
+    rows: [makeRow({ key: 'bad-row', colorId: '', fitId: '', unitPrice: '', cells: {} })],
+  });
+  assert.equal(missingRes.ok, false);
+  assert.equal(missingRes.fieldErrors.businessDate, '请选择单据日期');
+  assert.equal(missingRes.fieldErrors.supplier, '请选择供应商');
+  assert.equal(missingRes.fieldErrors.warehouse, '请选择仓库');
+  assert.equal(missingRes.fieldErrors.responsible, '请选择负责人');
+  assert.equal(missingRes.rowErrors['bad-row']?.color, '请选择颜色');
+  assert.equal(missingRes.rowErrors['bad-row']?.fit, '请选择版型');
+  assert.equal(missingRes.rowErrors['bad-row']?.qty, '请填写数量');
+  assert.equal(missingRes.rowErrors['bad-row']?.extra?.unitPrice, '请填写单价');
+
+  const ungroupedRes = validateAndCollectPurchaseLines({
+    businessDate: '2026-12-14', businessType: 'PURCHASE', supplier: { id: 'sup-1', name: 'A厂' }, warehouse: { id: 'wh-1', name: '多立方总仓' },
+    responsible: { id: 'st-1', name: '张三' }, requireResponsible: false, sizeGroupBlocked: false, rows: [makeRow({ ungrouped: true })],
+  });
+  assert.equal(ungroupedRes.ok, false);
+  assert.match(ungroupedRes.bannerError ?? '', /未配置尺码组/);
+
+  const validRes = validateAndCollectPurchaseLines({
+    businessDate: '2026-12-14', businessType: 'RETURN', supplier: { id: 'sup-1', name: 'A厂' }, warehouse: { id: 'wh-1', name: '多立方总仓' },
+    responsible: { id: 'st-1', name: '张三' }, requireResponsible: false, sizeGroupBlocked: false,
+    rows: [makeRow({ unitPrice: '50', cells: { [ID_SIZE_M]: { skuId: ID_SKU_BM, lineId: 'pl-old', quantity: '-2' } } })],
+  });
+  assert.equal(validRes.ok, true);
+  assert.equal(validRes.lines?.[0]?.lineId, 'pl-old');
+  assert.equal(validRes.lines?.[0]?.quantity, '-2');
+  assert.equal(validRes.lines?.[0]?.unitPrice, '50.00');
+});
+
+test('applyPurchaseProductLoadedToRow auto-selects single color/fit and fills default price', () => {
+  const initialRow = makeRow({ key: 'r-new', colorId: '', colorName: '', fitId: '', fitName: '', unitPrice: '', cells: {}, skuBySize: {} });
+  const skus = [makeSku({ id: ID_SKU_RM, colorId: ID_COLOR_RED, colorName: '红色', fitId: ID_FIT_SLIM, fitName: '修身', sizeId: ID_SIZE_M, sizeName: '170/M' })];
+  const loaded = applyPurchaseProductLoadedToRow([initialRow], 'r-new', { id: ID_PROD_1, code: 'NJ001', name: '纯棉短袖', sizeGroupId: ID_SG_TOP }, skus, { purchasePrice: '68.00', supplier: { id: 'sup-1', name: '杭州衣厂' } });
+  assert.equal(loaded.resolvedReady, true);
+  assert.equal(loaded.rows[0]!.colorId, ID_COLOR_RED);
+  assert.equal(loaded.rows[0]!.fitId, ID_FIT_SLIM);
+  assert.equal(loaded.rows[0]!.unitPrice, '68.00');
+  assert.equal(loaded.rows[0]!.defaultSupplier?.id, 'sup-1');
+});
+
+test('purchase route hash parser supports view, legacy edit, create, list and role access matches ADMIN/WAREHOUSE only', () => {
+  assert.deepEqual(parsePurchaseSubRouteHash('#purchase'), { mode: 'list' });
+  assert.deepEqual(parsePurchaseSubRouteHash('#purchase/new'), { mode: 'create' });
+  assert.deepEqual(parsePurchaseSubRouteHash('#purchase/view/p-123'), { mode: 'view', id: 'p-123' });
+  assert.deepEqual(parsePurchaseSubRouteHash('#purchase/edit/p-456'), { mode: 'view', id: 'p-456' });
+  assert.deepEqual(parsePurchaseSubRouteHash('#purchase/view/%E0%A4%A'), { mode: 'list' });
+
+  assert.equal(canAccessRoute('purchase', { role: 'ADMIN' }), true);
+  assert.equal(canAccessRoute('purchase', { role: 'WAREHOUSE' }), true);
+  assert.equal(canAccessRoute('purchase', { role: 'SALESPERSON' }), false);
+  assert.equal(canAccessRoute('purchase', { role: 'FINANCE' }), false);
+  assert.equal(canAccessRoute('purchase', { role: 'FINANCE', roles: ['FINANCE', 'WAREHOUSE'] }), true);
+});
