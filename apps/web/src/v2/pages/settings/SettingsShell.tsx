@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Select, Tabs } from '@arco-design/web-react';
 import type { LatestQuery } from '../../../loading/latest-query.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
-import { auditActionLabels, auditModuleLabels, type SettingsAuditCapability, type SettingsAuditItem, type SettingsAuditValue } from '../../../settings/audit/contracts.ts';
+import { auditActionLabels, auditModuleLabels, blankAuditDraft, type SettingsAuditCapability, type SettingsAuditItem, type SettingsAuditModule, type SettingsAuditValue } from '../../../settings/audit/contracts.ts';
 import { SettingsAuditController } from '../../../settings/audit/controller.ts';
 import type { SettingsDirectoryReader, SettingsReference } from '../../../settings/stores/maintenance-contracts.ts';
-import { UiAlertBar, UiButton, UiDataTable, UiDateRange, UiDrawer, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiModal, UiPagination, UiSelect, type UiDataColumn, type UiSelectChoice } from '../../ui/index.ts';
-import { formatAuditTimestamp, inferLocationRegion, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, sortByRegionOrder, toSettingsPageSize } from './settings-shared.ts';
+import { UiAlertBar, UiButton, UiDataTable, UiDateRange, UiDrawer, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiFilterSelect, UiModal, UiPagination, UiSelect, type UiDataColumn, type UiFilterChoice, type UiSelectChoice } from '../../ui/index.ts';
+import { formatAuditTimestamp, inferLocationInitials, inferLocationRegion, readSettingsErrorMessage, resolveBinaryMultiFilter, SETTINGS_PAGE_SIZES, sortByRegionOrder, toSettingsPageSize } from './settings-shared.ts';
 import './settings.css';
 
 const POPUP_ALIGN = { bottom: 4, top: 4 } as const;
@@ -31,6 +31,46 @@ export function SettingsTabs(p: { readonly items: readonly SettingsTabItem[] }) 
     >
       {p.items.map(it => <Tabs.TabPane key={it.key} title={it.label} />)}
     </Tabs>
+  );
+}
+
+export function SettingsBinaryMultiFilter<TOn extends string, TOff extends string, TAll extends string>(p: {
+  readonly id?: string;
+  readonly label: string;
+  readonly value: TOn | TOff | TAll;
+  readonly onValue: TOn;
+  readonly offValue: TOff;
+  readonly allValue: TAll;
+  readonly choices: readonly [UiFilterChoice & { readonly value: TOn }, UiFilterChoice & { readonly value: TOff }];
+  readonly allLabel: string;
+  readonly placeholder: string;
+  readonly resetEpoch?: number;
+  readonly onChange: (next: TOn | TOff | TAll) => void;
+}) {
+  const [selectAllMode, setSelectAllMode] = useState(false);
+  useEffect(() => {
+    if (p.value !== p.allValue) setSelectAllMode(false);
+  }, [p.value, p.allValue]);
+  useEffect(() => {
+    setSelectAllMode(false);
+  }, [p.resetEpoch]);
+  const selectedValues = p.value === p.allValue
+    ? (selectAllMode ? [p.onValue, p.offValue] : [])
+    : [p.value];
+  return (
+    <UiFilterSelect
+      {...(p.id ? { id: p.id } : {})}
+      label={p.label}
+      value={selectedValues}
+      choices={p.choices}
+      allLabel={p.allLabel}
+      placeholder={p.placeholder}
+      onChange={vals => {
+        const { next, selectAll } = resolveBinaryMultiFilter(vals, p.onValue, p.offValue, p.allValue);
+        setSelectAllMode(selectAll);
+        p.onChange(next);
+      }}
+    />
   );
 }
 
@@ -60,6 +100,7 @@ export function SettingsEditorDrawer(p: {
   readonly okDanger?: boolean;
   readonly okLoading?: boolean;
   readonly okDisabled?: boolean;
+  readonly okTitle?: string | undefined;
   readonly onCancel: () => void;
   readonly onOk?: (() => void) | undefined;
   readonly discardPrompt?: { readonly visible: boolean; readonly title?: string; readonly body?: string; readonly onKeepEditing: () => void; readonly onDiscard: () => void };
@@ -86,7 +127,7 @@ export function SettingsEditorDrawer(p: {
           !p.loading && p.onOk ? (
             <div className="td-head-actions">
               <UiButton onClick={p.onCancel} disabled={Boolean(p.okLoading)}>{p.cancelLabel ?? '取消'}</UiButton>
-              <UiButton type="primary" status={p.okDanger ? 'danger' : 'default'} loading={Boolean(p.okLoading)} disabled={Boolean(p.okDisabled)} onClick={p.onOk}>{p.okLabel ?? '保存'}</UiButton>
+              <UiButton type="primary" status={p.okDanger ? 'danger' : 'default'} loading={Boolean(p.okLoading)} disabled={Boolean(p.okDisabled)} {...(p.okTitle ? { title: p.okTitle } : {})} onClick={p.onOk}>{p.okLabel ?? '保存'}</UiButton>
             </div>
           ) : undefined
         }
@@ -103,7 +144,21 @@ export function SettingsEditorDrawer(p: {
         ) : (
           <>
             <div className="td-alerts">{p.alerts}</div>
-            <div className="nj-settings-form">{p.children}</div>
+            <form
+              className="nj-settings-form"
+              onKeyDown={e => {
+                if (e.key === 'Enter' && (e.nativeEvent.isComposing || (e.target as HTMLElement | null)?.closest('.arco-select'))) {
+                  e.preventDefault();
+                }
+              }}
+              onSubmit={e => {
+                e.preventDefault();
+                if (p.onOk && !p.okDisabled && !p.okLoading) p.onOk();
+              }}
+            >
+              {p.children}
+              {p.onOk ? <button type="submit" hidden tabIndex={-1} aria-hidden="true" /> : null}
+            </form>
           </>
         )}
       </UiDrawer>
@@ -184,7 +239,9 @@ export function toDirectoryChoices(items: readonly SettingsReference[], selected
   return list.map(it => {
     const name = it.name ?? '名称未提供';
     const info = showCity ? inferLocationRegion(name) : null;
-    return { value: it.id, label: name, ...(info?.city ? { meta: info.city } : {}), ...(info?.province ? { search: `${name} ${info.province} ${info.city}` } : {}) };
+    const initials = showCity ? inferLocationInitials(name) : '';
+    const search = showCity ? [name, info?.province ?? '', info?.city ?? '', initials].filter(Boolean).join(' ') : '';
+    return { value: it.id, label: name, ...(info?.city ? { meta: info.city } : {}), ...(search ? { search } : {}) };
   });
 }
 
@@ -298,18 +355,28 @@ const renderChanges = (row: SettingsAuditItem) => {
   );
 };
 
-export function SettingsAuditDrawerV2(p: { readonly visible: boolean; readonly scope: ReadScope; readonly capability: SettingsAuditCapability; readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void; readonly onClose: () => void }) {
+export function SettingsAuditDrawerV2(p: { readonly visible: boolean; readonly scope: ReadScope; readonly capability: SettingsAuditCapability; readonly defaultModule?: SettingsAuditModule; readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void; readonly onClose: () => void }) {
   const accessRef = useRef(p.onAccessFailure);
   accessRef.current = p.onAccessFailure;
-  const [binding, setBinding] = useState<{ scope: ReadScope; capability: SettingsAuditCapability; controller: SettingsAuditController } | null>(null);
+  const [binding, setBinding] = useState<{ scope: ReadScope; capability: SettingsAuditCapability; defaultModule: SettingsAuditModule | undefined; controller: SettingsAuditController } | null>(null);
   useEffect(() => {
     if (!p.visible || !p.scope.active) return;
-    const controller = new SettingsAuditController({ scope: p.scope, reader: p.capability.reader, allowedModules: p.capability.allowedModules, onAccessFailure: k => accessRef.current(k), hasUnresolvedWrite: p.capability.hasUnresolvedWrite });
-    setBinding({ scope: p.scope, capability: p.capability, controller });
+    const retainedView = p.defaultModule && p.capability.allowedModules.includes(p.defaultModule)
+      ? { draft: { ...blankAuditDraft, module: p.defaultModule }, applied: null }
+      : undefined;
+    const controller = new SettingsAuditController({
+      scope: p.scope,
+      reader: p.capability.reader,
+      allowedModules: p.capability.allowedModules,
+      onAccessFailure: k => accessRef.current(k),
+      hasUnresolvedWrite: p.capability.hasUnresolvedWrite,
+      ...(retainedView ? { retainedView } : {}),
+    });
+    setBinding({ scope: p.scope, capability: p.capability, defaultModule: p.defaultModule, controller });
     return () => controller.dispose();
-  }, [p.visible, p.scope, p.capability]);
+  }, [p.visible, p.scope, p.capability, p.defaultModule]);
   if (!p.visible) return null;
-  if (!binding || binding.scope !== p.scope || binding.capability !== p.capability || !binding.controller.scope.active) {
+  if (!binding || binding.scope !== p.scope || binding.capability !== p.capability || binding.defaultModule !== p.defaultModule || !binding.controller.scope.active) {
     return (
       <UiDrawer visible width="min(calc(100vw - 48px), 1120px)" className="nj-settings-audit-drawer" title={<div className="td-head-left"><span className="td-doc-no">基础设置操作记录</span></div>} footer={null} maskClosable onClose={p.onClose}>
         <div className="td-drawer-body" aria-busy="true"><span className="nj-skeleton nj-settings-skel-line" /><span className="nj-skeleton nj-settings-skel-input" /></div>
@@ -334,7 +401,15 @@ function AuditBody({ controller, onClose }: { readonly controller: SettingsAudit
     { key: 'changes', header: '变化字段', className: 'nj-settings-wrap-cell', render: renderChanges },
   ], []);
   if (form.disposed || !form.draft) return null;
-  const d = form.draft, cur = state.success, loading = state.phase === 'loading', rows = form.readDenied ? [] : cur?.data.items ?? [], errs = Object.values(form.errors).filter(Boolean);
+  const d = form.draft, cur = state.success, activeQuery = state.request?.parameters ?? cur?.parameters ?? null, loading = state.phase === 'loading', rows = form.readDenied ? [] : cur?.data.items ?? [], errs = Object.values(form.errors).filter(Boolean);
+  const changed = Boolean(activeQuery && (
+    d.module !== activeQuery.module
+    || d.objectSearch.trim() !== activeQuery.objectSearch.trim()
+    || d.actorSearch.trim() !== activeQuery.actorSearch.trim()
+    || d.action !== activeQuery.action
+    || (d.dateFrom ?? null) !== (activeQuery.dateFrom ?? null)
+    || (d.dateTo ?? null) !== (activeQuery.dateTo ?? null)
+  ));
   return (
     <UiDrawer
       visible
@@ -349,6 +424,7 @@ function AuditBody({ controller, onClose }: { readonly controller: SettingsAudit
         <UiFilterBar
           onQuery={() => controller.apply()}
           onReset={() => controller.reset()}
+          {...(changed ? { actionHint: '筛选条件已修改，点击查询生效' } : {})}
           fields={[
             { key: 'module', label: '模块', render: id => <UiSelect id={id} ariaLabel="模块" placeholder="全部模块" allowClear showSearch={false} value={d.module === 'ALL' ? '' : d.module} choices={modChoices} onChange={v => controller.update({ module: (v || 'ALL') as typeof d.module })} /> },
             { key: 'object', label: '数据对象', render: id => <UiFilterInput id={id} aria-label="数据对象" placeholder="搜索名称或编码" value={d.objectSearch} onChange={objectSearch => controller.update({ objectSearch })} onPressEnter={() => controller.apply()} /> },

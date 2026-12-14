@@ -5,8 +5,8 @@
 .nj-settings-arco-tabs .arco-tabs-header-nav::before { background-color: var(--nj-color-border); }
 .nj-settings-arco-tabs .arco-tabs-header-title { font-size: var(--nj-font-size-body); padding: 6px 0 9px; margin: 0 24px 0 0; }
 .nj-settings-arco-tabs .arco-tabs-content { display: none; }
-@container (width > 670px) { .nj-settings-filter-compact .nj-filter-line--2 { grid-template-columns: minmax(220px, 300px) minmax(140px, 180px); } }
-@container (width > 840px) { .nj-settings-filter-compact .nj-filter-line--3 { grid-template-columns: minmax(220px, 280px) minmax(180px, 220px) minmax(140px, 170px); } }
+@container (width > 670px) { .nj-settings-filter-compact .nj-filter-line--2 { grid-template-columns: minmax(220px, 300px) minmax(160px, 200px); } }
+@container (width > 840px) { .nj-settings-filter-compact .nj-filter-line--3 { grid-template-columns: minmax(220px, 280px) minmax(180px, 220px) minmax(160px, 200px); } }
 .nj-settings-inline-filter { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--nj-filter-column-gap); }
 .nj-settings-inline-search { width: 280px; max-width: 100%; }
 .nj-settings-check-field { min-height: var(--nj-control-height); display: inline-flex; align-items: center; }
@@ -37,8 +37,8 @@
 .nj-settings-form { flex: 1 1 0%; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding-bottom: 8px; }
 .nj-settings-field-help { font-size: var(--nj-font-size-small); line-height: 1.45; color: var(--nj-color-text-muted); }
 .nj-settings-field-error { font-size: var(--nj-font-size-small); line-height: 1.45; color: var(--nj-color-error-text); }
-.nj-settings-role-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; padding: 9px 10px; border-radius: var(--nj-radius-control); background: var(--nj-color-fill); border: 1px solid transparent; }
-.nj-field-err-wrap.is-field-error .nj-settings-role-grid { border-color: var(--nj-color-error-text); background: var(--nj-color-error-bg); }
+.nj-settings-role-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; min-height: var(--nj-control-height); padding: 4px 0; border: 1px solid transparent; border-radius: var(--nj-radius-control); }
+.nj-field-err-wrap.is-field-error .nj-settings-role-row { padding: 6px 10px; border-color: var(--nj-color-error-text); background: var(--nj-color-error-bg); }
 .nj-settings-perm-box { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--nj-color-border-row); display: flex; flex-direction: column; gap: 8px; }
 .nj-settings-perm-box .nj-descriptions .arco-descriptions-item-label { width: 168px; color: var(--nj-color-text-secondary); font-size: var(--nj-font-size-small); }
 .nj-settings-perm-box .nj-descriptions .arco-descriptions-item-value { padding-bottom: 6px; }

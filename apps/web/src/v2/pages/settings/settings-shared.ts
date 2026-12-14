@@ -8,7 +8,7 @@ import type { StaffRoleOption } from '../../../staff-settings/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import type { V2UnsavedPrompts } from '../../app/route-registry-core.ts';
 import type { V2Session } from '../../app/runtime.ts';
-import { inferWarehouseCity, inferWarehouseProvince } from '../transfer/warehouse-region.ts';
+import { inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../transfer/warehouse-region.ts';
 
 export const SETTINGS_ROLES: readonly StaffRoleOption[] = Object.freeze([{ value: 'ADMIN', label: '管理员', requiresHall: false }, { value: 'FINANCE', label: '财务人员', requiresHall: false }, { value: 'WAREHOUSE', label: '仓库人员', requiresHall: false }, { value: 'SALESPERSON', label: '营业员', requiresHall: true }]);
 export type SettingsWriteDomain = 'stores' | 'parties' | 'staff' | 'payments' | 'finance-categories';
@@ -38,6 +38,18 @@ export function createSettingsRoutePrompts(label: string): V2UnsavedPrompts {
 export function inferLocationRegion(name: string, hallName?: string | null) {
   const province = inferWarehouseProvince(name, hallName), city = province ? inferWarehouseCity(name, hallName) : '';
   return { province, city, label: province ? (province === city || !city ? province : `${province} · ${city}`) : '未识别地区' };
+}
+export function inferLocationInitials(name: string, hallName?: string | null): string {
+  const info = inferLocationRegion(name, hallName);
+  return inferWarehouseInitials(name, info.city, hallName);
+}
+export function resolveBinaryMultiFilter<TOn extends string, TOff extends string, TAll extends string>(
+  values: readonly string[], onValue: TOn, offValue: TOff, allValue: TAll,
+): { readonly next: TOn | TOff | TAll; readonly selectAll: boolean } {
+  const hasOn = values.includes(onValue), hasOff = values.includes(offValue);
+  if (hasOn && !hasOff) return { next: onValue, selectAll: false };
+  if (!hasOn && hasOff) return { next: offValue, selectAll: false };
+  return { next: allValue, selectAll: hasOn && hasOff };
 }
 export function sortByRegionOrder<T extends { readonly name: string | null }>(items: readonly T[], hallNameOf?: (i: T) => string | null | undefined): T[] {
   const rank = (item: T) => { const name = item.name?.trim() ?? '', hall = hallNameOf?.(item)?.trim() ?? '', isMain = /多立方总仓|多立方|总仓/.test(`${name} ${hall}`), info = inferLocationRegion(name, hall), isZj = info.province === '浙江' || (!info.province && info.city === '杭州'); return { pRank: isZj ? 0 : info.province ? 1 : 2, p: isZj ? '浙江' : info.province, hz: info.city === '杭州' || isMain, main: isMain, city: info.city, name }; };
