@@ -830,16 +830,55 @@ export function describeSalesBatchApproveImpact(rows: readonly Pick<NormalSalesR
   return '审核后将按各单明细数量逐张更新库存（售出明细扣减库存、退入明细增加库存）并生成对应流水（仍校验最低售价与结算一致）；单张未通过不会影响其他单据正常审核。';
 }
 
-export function formatSalesListQtyCell(row: Pick<NormalSalesRow, 'businessType' | 'quantity' | 'incomingQuantity' | 'outgoingQuantity' | 'dataset' | 'currentPureReturn'>): string {
-  if (row.businessType === 'SALE') return row.quantity ?? '—';
-  if (isCurrentPureReturnListRow(row)) return `退${row.incomingQuantity ?? '—'}`;
-  return `退${row.incomingQuantity ?? '—'} · 换${row.outgoingQuantity ?? '—'}`;
+export type SalesListDisplayKind = 'SALE' | 'RETURN' | 'EXCHANGE';
+
+function parseNonNegBigInt(raw: string | null | undefined): bigint | null {
+  if (!raw) return null;
+  const s = raw.trim();
+  return /^(?:0|[1-9]\d*)$/.test(s) ? BigInt(s) : null;
 }
 
-export function formatSalesBusinessTypeCell(row: Pick<NormalSalesRow, 'businessType' | 'dataset' | 'currentPureReturn'>): string {
-  if (row.businessType === 'SALE') return '销售';
-  if (isCurrentPureReturnListRow(row)) return '退货';
-  return '退货/换货';
+/**
+ * Classify a sales list row purely by actual incoming/outgoing quantities so pure-return rows
+ * (even historical/imported ones with incoming > 0 and outgoing === 0) always display cleanly as "退货"
+ * instead of confusing "退货/换货" + "退1 · 换0".
+ */
+export function classifySalesListRow(
+  row: Pick<NormalSalesRow, 'businessType' | 'incomingQuantity' | 'outgoingQuantity' | 'dataset' | 'currentPureReturn'>,
+): SalesListDisplayKind {
+  const inc = parseNonNegBigInt(row.incomingQuantity);
+  const out = parseNonNegBigInt(row.outgoingQuantity);
+  if (row.businessType === 'SALE') {
+    if (inc !== null && inc > 0n) {
+      return out !== null && out > 0n ? 'EXCHANGE' : 'RETURN';
+    }
+    return 'SALE';
+  }
+  if (out !== null && out > 0n) {
+    return 'EXCHANGE';
+  }
+  if (isCurrentPureReturnListRow(row) || (inc !== null && inc > 0n && (out === null || out === 0n))) {
+    return 'RETURN';
+  }
+  return row.businessType === 'EXCHANGE' ? 'EXCHANGE' : 'RETURN';
+}
+
+export function formatSalesListQtyCell(row: Pick<NormalSalesRow, 'businessType' | 'quantity' | 'incomingQuantity' | 'outgoingQuantity' | 'dataset' | 'currentPureReturn'>): string {
+  const kind = classifySalesListRow(row);
+  if (kind === 'SALE') return row.quantity ?? '—';
+  if (kind === 'RETURN') {
+    const inc = parseNonNegBigInt(row.incomingQuantity);
+    if (inc !== null && inc > 0n) return `-${inc.toString()}`;
+    return row.quantity ?? '—';
+  }
+  return `退${row.incomingQuantity ?? '—'} 换${row.outgoingQuantity ?? '—'}`;
+}
+
+export function formatSalesBusinessTypeCell(row: Pick<NormalSalesRow, 'businessType' | 'incomingQuantity' | 'outgoingQuantity' | 'dataset' | 'currentPureReturn'>): string {
+  const kind = classifySalesListRow(row);
+  if (kind === 'SALE') return '销售';
+  if (kind === 'RETURN') return '退货';
+  return '退换货';
 }
 
 const UPDATED_CLOCK = new Intl.DateTimeFormat('en-GB', {

@@ -1,34 +1,35 @@
 /* 销货单 V2 专属样式：仅扩展模块所需布局，零修改 v2/ui 公共底座 */
 
-/* 列表页 6 字段主筛选行：1278px~1440px 保证 6 个筛选项与按钮严格单行对齐不折行 */
-@container (width > 920px) {
-  .sales-filters .nj-filter-line--6 {
+/* 列表页 5 字段主筛选行 + 4 字段高级筛选行：严格共用同一套 5 列栅格，与调拨单同节奏、竖线对齐 */
+@container (width > 900px) {
+  .sales-filters .nj-filter-line--5 {
     grid-template-columns:
-      minmax(164px, 1.42fr)
-      minmax(84px, 0.78fr)
-      minmax(76px, 0.68fr)
-      minmax(82px, 0.76fr)
-      minmax(82px, 0.78fr)
-      minmax(94px, 0.92fr);
+      minmax(196px, 1.32fr)
+      minmax(136px, 1.04fr)
+      minmax(112px, 0.84fr)
+      minmax(124px, 0.94fr)
+      minmax(124px, 0.94fr);
   }
-  .sales-filters.nj-filter-bar--6 > .nj-filter-actions {
+}
+@container (width > 990px) {
+  .sales-filters .nj-filter-bar--5 > .nj-filter-actions {
     grid-area: 1 / 2;
     flex-wrap: nowrap;
   }
 }
 
-.sales-filters .nj-advanced-fields.nj-filter-line--6 {
-  grid-template-columns: repeat(3, minmax(180px, 240px));
-}
-
-/* 销货单列表紧致列间距：保证 11 列（含最右最后更新与操作列）在 1278px/1440px 下不裁切 */
+/* 销货单列表紧致列间距：11 列在 1278px/1440px 下不裁切最右操作列，金额列与更新时间留出清晰间距 */
 .sales-list-page .nj-table th,
 .sales-list-page .nj-table td {
-  padding-left: 7px;
-  padding-right: 7px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.sales-list-page .nj-table th.sales-money-col,
+.sales-list-page .nj-table td.sales-money-col {
+  padding-right: 18px;
 }
 .sales-list-page .nj-table td {
-  max-width: 152px;
+  max-width: 156px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -619,8 +620,16 @@
   color: var(--nj-color-error-text);
   font-weight: var(--nj-font-weight-medium);
 }
+.sales-type-badge.is-exchange {
+  color: var(--nj-color-warning-text);
+  font-weight: var(--nj-font-weight-medium);
+}
 .sales-neg-num {
   color: var(--nj-color-error-text);
+}
+.sales-exchange-num {
+  color: var(--nj-color-warning-text);
+  font-weight: var(--nj-font-weight-medium);
 }
 .sales-skel-grid {
   display: grid;
