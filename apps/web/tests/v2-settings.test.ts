@@ -12,7 +12,7 @@ import { PaymentSettingsController } from '../src/payment-settings/controller.ts
 import { resolveV2Hash } from '../src/v2/app/route-registry-core.ts';
 import {
   allowedSettingsAuditModules, buildRolePermissionPreview, canWriteSettings, formatCreditLimit,
-  inferLocationRegion, SETTINGS_ROLES, sortByRegionOrder,
+  inferLocationInitials, inferLocationRegion, resolveBinaryMultiFilter, SETTINGS_ROLES, sortByRegionOrder,
 } from '../src/v2/pages/settings/settings-shared.ts';
 import {
   formatFinanceCategoriesHash, formatPartiesHash, formatPaymentsHash, formatStoresHash,
@@ -154,6 +154,17 @@ describe('地区排序口径与客户信用额度/角色权限预览', () => {
     assert.equal(validCreditLimitInput('12.345'), false);
   });
 
+  it('二元多选筛选器映射与首字母检索口径准确且不回弹', () => {
+    assert.deepEqual(resolveBinaryMultiFilter(['normal'], 'normal', 'disabled', 'all'), { next: 'normal', selectAll: false });
+    assert.deepEqual(resolveBinaryMultiFilter(['disabled'], 'normal', 'disabled', 'all'), { next: 'disabled', selectAll: false });
+    assert.deepEqual(resolveBinaryMultiFilter(['normal', 'disabled'], 'normal', 'disabled', 'all'), { next: 'all', selectAll: true });
+    assert.deepEqual(resolveBinaryMultiFilter([], 'normal', 'disabled', 'all'), { next: 'all', selectAll: false });
+    assert.deepEqual(resolveBinaryMultiFilter(['open', 'closed'], 'open', 'closed', ''), { next: '', selectAll: true });
+    const dlf = inferLocationInitials('多立方总仓');
+    assert.equal(dlf.includes('dlf') || dlf.includes('hz'), true, `expected dlf/hz initials, got: ${dlf}`);
+    assert.equal(inferLocationInitials('杭州丁桥仓').includes('hz'), true);
+  });
+
   it('员工角色权限预览实时反映多角色组合', () => {
     const salesOnly = buildRolePermissionPreview(['SALESPERSON']);
     assert.equal(salesOnly.find(r => r.module === '员工与账号管理')?.allowed, false);
@@ -223,10 +234,11 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
     const css = read('../src/v2/pages/settings/settings.css');
     const shell = read('../src/v2/pages/settings/SettingsShell.tsx');
     assert.equal(/#0f5e54|#fff7f7/i.test(css), false, 'Must use CSS variables instead of hardcoded #0F5E54 or #fff7f7');
-    assert.equal(/nj-settings-rail|nj-settings-city-chip|nj-settings-copy-btn|nj-settings-ref-|nj-settings-segment|nj-settings-switch-row|nj-settings-readonly|nj-settings-link-danger|nj-settings-perm-row/.test(css), false, 'Must reuse v2/ui components, Arco Tabs, UiDescriptions, and Drawer.css classes');
+    assert.equal(/nj-settings-rail|nj-settings-city-chip|nj-settings-copy-btn|nj-settings-ref-|nj-settings-segment|nj-settings-switch-row|nj-settings-readonly|nj-settings-link-danger|nj-settings-perm-row|nj-settings-role-grid/.test(css), false, 'Must reuse v2/ui components, Arco Tabs, UiDescriptions, pure-white role row, and Drawer.css classes');
     assert.equal(shell.includes('../../ui/tokens'), false, 'SettingsShell must not import private ui/tokens.ts');
     assert.equal(shell.includes('<UiFilterBar') && shell.includes('advancedFields=') && shell.includes('<UiDateRange') && shell.includes('footer={null}'), true, 'SettingsAuditDrawerV2 must keep 4 primary + advancedFields single-row UiFilterBar, UiDateRange, and footer={null}');
-    assert.equal(shell.includes('td-head-actions') && shell.includes('nj-field-err-wrap') && shell.includes('nj-original-caret'), true, 'SettingsShell must align actions to top-right extra, reuse Drawer.css validation classes, and keep caret parity');
+    assert.equal(shell.includes('SettingsBinaryMultiFilter') && shell.includes('<UiFilterSelect') && shell.includes('defaultModule?: SettingsAuditModule') && shell.includes('actionHint:'), true, 'SettingsShell must provide multi-select binary filter, defaultModule audit scoping, and actionHint');
+    assert.equal(shell.includes('td-head-actions') && shell.includes('nj-field-err-wrap') && shell.includes('nj-original-caret') && shell.includes('<form'), true, 'SettingsShell must align actions to top-right extra, reuse Drawer.css validation classes, keep caret parity, and support Enter submit');
     assert.equal(shell.includes('SettingsSplitWorkbench') || shell.includes('SettingsReferenceSelect') || shell.includes('SettingsObjectAuditCard'), false, 'Must not reintroduce generic split workbench, hand-rolled reference select, or per-edit mini audit sidebar');
     assert.equal(read('../src/v2/app/registry.ts').includes('SETTINGS_V2_ROUTES'), true);
     assert.equal(SETTINGS_V2_ROUTE_SPECS.length, 5);
@@ -235,17 +247,21 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
     for (const file of flatPages) {
       const src = read(`../src/v2/pages/settings/${file}`);
       assert.equal(src.includes('<UiFilterRegion') && src.includes('<UiFilterBar'), true, `${file} must use UiFilterRegion + UiFilterBar so every filter control has a label`);
+      assert.equal(src.includes('<SettingsBinaryMultiFilter') && src.includes('actionHint:') && src.includes('defaultModule='), true, `${file} must use multi-select status filter, actionHint, and defaultModule for audit drawer`);
       assert.equal(src.includes('nj-settings-tree'), false, `${file} must stay flat without a secondary left tree`);
     }
     const financeSrc = read('../src/v2/pages/settings/FinanceCategoriesPageV2.tsx');
     assert.equal(financeSrc.includes('nj-settings-tree') && financeSrc.includes('<UiFilterField'), true, 'FinanceCategoriesPageV2 must keep the left profit-statement tree and labeled filter field');
     assert.equal(financeSrc.includes('全部利润表大类'), false, 'FinanceCategoriesPageV2 must not duplicate profit-group dropdown alongside the left tree');
-    assert.equal(read('../src/v2/pages/settings/StaffPageV2.tsx').includes('当前角色权限预览'), true, 'StaffPageV2 must retain live role permission preview inside the drawer');
+    const staffSrc = read('../src/v2/pages/settings/StaffPageV2.tsx');
+    assert.equal(staffSrc.includes('当前角色权限预览') && staffSrc.includes('nj-settings-role-row') && staffSrc.includes('勾选角色后实时预览可访问模块'), true, 'StaffPageV2 must use pure-white horizontal role row and collapsible permission preview');
+    assert.equal(staffSrc.includes('<SettingsField title="所属营业厅" required error=') && staffSrc.includes('allowClear={false}'), true, 'StaffPageV2 must enforce mandatory 所属营业厅 and disable accidental clear on password/required fields');
 
     const allPages = [...flatPages, 'FinanceCategoriesPageV2.tsx'] as const;
     for (const file of allPages) {
       const src = read(`../src/v2/pages/settings/${file}`);
       assert.equal(src.includes('nj-sticky-action-th') && src.includes('nj-sticky-action-td'), true, `${file} must use sticky right action column classes nj-sticky-action-th/td`);
+      assert.equal(src.includes('<UiCellLink variant="number"'), true, `${file} must make primary name column clickable via UiCellLink variant="number"`);
       assert.equal(src.includes('查看'), true, `${file} must support read-only 查看 action`);
       assert.equal(/from\s*'@arco-design\/web-react'/.test(src), false, `${file} must reuse v2/ui components instead of importing bare Arco controls`);
     }
@@ -258,8 +274,9 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
     // 防止 SettingsCustomerSelect 关后卡 loading 或非手动搜索发请求，以及目录刷新与浏览器后退状态残留
     assert.equal(shell.includes("reason !== 'manual'") && shell.includes('setLoading(false)'), true, 'SettingsCustomerSelect must guard onSearch reason and reset loading on close');
     assert.equal(financeSrc.includes('initialRoute.tab !== tabRef.current'), true, 'FinanceCategoriesPageV2 must close drawer & reset filters when initialRoute.tab changes');
-    // 防止 StoresPageV2 漏传 maintenance 给 StoreSettingsReadController
+    // 防止 StoresPageV2 漏传 maintenance 或错误重试旧查询参数
     assert.equal(read('../src/v2/pages/settings/StoresPageV2.tsx').includes('maintenance: { workspace, directory }'), true);
+    assert.equal(read('../src/v2/pages/settings/StoresPageV2.tsx').includes('onClick={() => run(activeQuery)}>重试'), true);
     // 防止 forceDiscard 遗漏 workspace.close
     assert.equal(read('../src/v2/pages/settings/StoresPageV2.tsx').includes("workspace.close('stores')"), true);
     assert.equal(read('../src/v2/pages/settings/StaffPageV2.tsx').includes('workspace.close()'), true);

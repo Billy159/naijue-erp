@@ -7,14 +7,14 @@ import { createStaffSettingsViewState, createStaffSettingsWorkspace, staffReject
 import { createStaffSettingsCommandClient, createStaffSettingsHttpReader } from '../../../staff-settings/http-client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDescriptions, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { SettingsAuditDrawerV2, SettingsEditorDrawer, SettingsField, toDirectoryChoices, useDetailLoader, useSettingsDirectory, useUncertainAutoRecover } from './SettingsShell.tsx';
+import { SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsEditorDrawer, SettingsField, toDirectoryChoices, useDetailLoader, useSettingsDirectory, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { StaffRouteState } from './routes-core.ts';
 import { buildRolePermissionPreview, canWriteSettings, createSettingsAuditCapability, isAccessHttpError, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, SETTINGS_ROLES, toSettingsPageSize } from './settings-shared.ts';
 
 const ROLE_FILTER_OPTS = SETTINGS_ROLES.map(r => ({ value: r.value, label: r.label }));
-const LOGIN_OPTS = [{ value: 'open', label: '已开通' }, { value: 'closed', label: '已关闭' }] as const;
+const LOGIN_MULTI_CHOICES = [{ value: 'open', label: '已开通' }, { value: 'closed', label: '已关闭' }] as const;
 const LOGIN_ENABLED_OPTS = [{ value: 'true', label: '已开通' }, { value: 'false', label: '已关闭' }] as const;
-const EMP_OPTS = [{ value: '在职', label: '在职员工' }, { value: '离职', label: '离职员工' }, { value: 'all', label: '全部状态' }] as const;
+const EMP_MULTI_CHOICES = [{ value: '在职', label: '在职员工' }, { value: '离职', label: '离职员工' }] as const;
 const IDLE = Object.freeze({ phase: 'idle' as const, request: null, success: null, error: null }), NO_SUB = () => () => {};
 type Queries = { list: LatestQuery<StaffSettingsQuery, StaffSettingsPage>; detail: LatestQuery<{ id: string }, StaffSettingsRecord | null> };
 
@@ -41,7 +41,7 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
   const list = useSyncExternalStore<QuerySnapshot<StaffSettingsQuery, StaffSettingsPage>>(queries?.list.subscribe ?? NO_SUB, queries?.list.getSnapshot ?? (() => IDLE), queries?.list.getSnapshot ?? (() => IDLE));
   const detail = useSyncExternalStore<QuerySnapshot<{ id: string }, StaffSettingsRecord | null>>(queries?.detail.subscribe ?? NO_SUB, queries?.detail.getSnapshot ?? (() => IDLE), queries?.detail.getSnapshot ?? (() => IDLE));
   const editor = useSyncExternalStore(workspace.subscribe, workspace.getSnapshot, workspace.getSnapshot), edState = useSyncExternalStore(editor?.subscribe ?? NO_SUB, editor?.getSnapshot ?? (() => null), editor?.getSnapshot ?? (() => null));
-  const [selected, setSelected] = useState<{ id: string; intent: StaffEditorIntent } | null>(null), [auditOpen, setAuditOpen] = useState(false), [copiedId, setCopiedId] = useState<string | null>(null), [redacted, setRedacted] = useState(false), [, redraw] = useReducer(v => v + 1, 0), tableRef = useRef<HTMLDivElement>(null), lastOp = useRef<string | null>(null);
+  const [selected, setSelected] = useState<{ id: string; intent: StaffEditorIntent } | null>(null), [auditOpen, setAuditOpen] = useState(false), [copiedId, setCopiedId] = useState<string | null>(null), [redacted, setRedacted] = useState(false), [, redraw] = useReducer(v => v + 1, 0), [resetEpoch, bumpReset] = useReducer(v => v + 1, 0), tableRef = useRef<HTMLDivElement>(null), lastOp = useRef<string | null>(null);
   const denied = list.phase === 'error' && isAccessHttpError(list.error);
   useEffect(() => { if (denied) setRedacted(true); else if (list.phase === 'success') setRedacted(false); }, [denied, list.phase]);
   useEffect(() => { const err = list.error ?? detail.error; if (isAccessHttpError(err)) { if (err.kind === 'forbidden' && workspace.hasUnresolvedWrite()) return; if (err.kind === 'unauthenticated') workspace.dispose(); scope.dispose(); onAccessFailure(err.kind); } }, [list.error, detail.error, workspace, scope, onAccessFailure]);
@@ -55,12 +55,13 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
   const hallChoices = useMemo(() => toDirectoryChoices(halls, view.hall, true), [halls, view.hall]);
   if (!scope.active || list.phase === 'disposed') return null;
 
-  const cur = redacted || denied ? null : list.success, data = cur?.data, applied = cur?.parameters ?? view.executed, loading = list.phase === 'loading', draft = view.draft, rows = data?.items ?? [];
+  const cur = redacted || denied ? null : list.success, data = cur?.data, applied = cur?.parameters ?? view.executed, activeQuery = list.request?.parameters ?? cur?.parameters ?? view.executed, loading = list.phase === 'loading', draft = view.draft, rows = data?.items ?? [];
+  const filterChanged = draft.search.trim() !== activeQuery.search.trim() || draft.role !== activeQuery.role || (draft.hallId ?? null) !== (activeQuery.hallId ?? null) || draft.employmentStatus !== activeQuery.employmentStatus || draft.loginStatus !== activeQuery.loginStatus;
   const update = (patch: Partial<StaffSettingsQuery>) => { view.draft = { ...view.draft, ...patch }; redraw(); };
   const handleQuery = () => { if (tableRef.current) tableRef.current.scrollTop = 0; run({ ...draft, page: 1, pageSize: applied.pageSize }); };
-  const handleReset = () => { view.draft = { ...initialStaffSettingsQuery, pageSize: applied.pageSize }; view.hall = null; if (tableRef.current) tableRef.current.scrollTop = 0; run(view.draft); };
+  const handleReset = () => { view.draft = { ...initialStaffSettingsQuery, pageSize: applied.pageSize }; view.hall = null; bumpReset(); if (tableRef.current) tableRef.current.scrollTop = 0; run(view.draft); };
   const columns: readonly UiDataColumn<StaffSettingsRecord>[] = [
-    { key: 'name', header: '姓名', render: r => <span className="nj-settings-strong">{r.name}</span> },
+    { key: 'name', header: '姓名', render: r => <UiCellLink variant="number" disabled={loading} onClick={() => openTarget(r.id, 'edit')}>{r.name}</UiCellLink> },
     { key: 'loginName', header: '登录账号', render: r => r.account?.loginName ?? <span className="nj-settings-muted">未开通</span> },
     { key: 'loginPassword', header: '登录密码', render: r => r.account === null ? <span className="nj-settings-muted">—</span> : !r.account.loginPassword ? <span className="nj-settings-muted">未记录</span> : <span className="nj-settings-pwd-cell"><span className="nj-settings-mono">{r.account.loginPassword}</span><UiCellLink aria-label={`复制${r.name}的登录密码`} onClick={() => copyPwd(r)}>{copiedId === r.id ? '已复制' : '复制'}</UiCellLink></span> },
     { key: 'roles', header: '角色', render: r => { const ls = r.roles?.length ? r.roles : (r.role ? [r.role] : []); return ls.length ? ls.map(v => SETTINGS_ROLES.find(x => x.value === v)?.label ?? '未配置').join(' / ') : <span className="nj-settings-muted">未配置</span>; } },
@@ -76,12 +77,13 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
         <UiFilterBar
           onQuery={handleQuery}
           onReset={handleReset}
+          {...(filterChanged ? { actionHint: '筛选条件已修改，点击查询生效' } : {})}
           fields={[
             { key: 'search', label: '姓名 / 账号', render: id => <UiFilterInput id={id} aria-label="搜索姓名或登录账号" placeholder="搜索姓名或登录账号" value={draft.search} onChange={search => update({ search })} onPressEnter={handleQuery} /> },
             { key: 'role', label: '角色', render: id => <UiSelect id={id} ariaLabel="角色" placeholder="全部角色" allowClear showSearch={false} value={draft.role} choices={ROLE_FILTER_OPTS} onChange={role => update({ role })} /> },
             { key: 'hall', label: '所属营业厅', render: id => <UiSelect id={id} ariaLabel="所属营业厅" placeholder="全部营业厅" allowClear value={draft.hallId ?? ''} choices={hallChoices} onChange={v => { const hit = v ? (halls.find(h => h.id === v) ?? null) : null; view.hall = hit; update({ hallId: hit?.id ?? null }); }} /> },
-            { key: 'emp', label: '员工状态', render: id => <UiSelect id={id} ariaLabel="员工状态" showSearch={false} value={draft.employmentStatus} choices={EMP_OPTS} onChange={v => { if (v === '在职' || v === '离职' || v === 'all') update({ employmentStatus: v }); }} /> },
-            { key: 'login', label: '登录权限', render: id => <UiSelect id={id} ariaLabel="登录权限" placeholder="全部登录权限" allowClear showSearch={false} value={draft.loginStatus} choices={LOGIN_OPTS} onChange={v => update({ loginStatus: v === 'open' || v === 'closed' ? v : '' })} /> },
+            { key: 'emp', label: '员工状态', render: id => <SettingsBinaryMultiFilter id={id} label="员工状态" value={draft.employmentStatus} onValue="在职" offValue="离职" allValue="all" choices={EMP_MULTI_CHOICES} allLabel="全部状态" placeholder="全部状态" resetEpoch={resetEpoch} onChange={employmentStatus => update({ employmentStatus })} /> },
+            { key: 'login', label: '登录权限', render: id => <SettingsBinaryMultiFilter id={id} label="登录权限" value={draft.loginStatus} onValue="open" offValue="closed" allValue="" choices={LOGIN_MULTI_CHOICES} allLabel="全部登录权限" placeholder="全部登录权限" resetEpoch={resetEpoch} onChange={loginStatus => update({ loginStatus })} /> },
           ]}
         />
         {!canWrite || list.phase === 'error' ? (
@@ -94,7 +96,7 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
       <UiDataTable<StaffSettingsRecord> scrollRef={tableRef} ariaLabel="员工与账号列表" rows={rows} columns={columns} rowKey={r => r.id} loading={loading} empty={<UiEmpty message={list.phase === 'error' ? '资料尚未读取' : '暂无符合条件的员工'} actions={applied.search || applied.role || applied.hallId || applied.employmentStatus !== '在职' || applied.loginStatus ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />} />
       <UiPagination total={data?.total ?? 0} current={applied.page} pageSize={applied.pageSize} pageSizes={SETTINGS_PAGE_SIZES} unit="人" onPageChange={page => { if (!loading) run({ ...applied, page }); }} onPageSizeChange={s => { if (!loading) run({ ...applied, page: 1, pageSize: toSettingsPageSize(s) }); }} />
       {editor || (selected && queries) ? <StaffDrawerHost editor={editor} detail={queries?.detail ?? null} selected={selected} halls={halls} canWrite={canWrite} onLoaded={onLoaded} onClose={closeEditor} /> : null}
-      {audit ? <SettingsAuditDrawerV2 visible={auditOpen} scope={scope} capability={audit} onAccessFailure={onAccessFailure} onClose={() => setAuditOpen(false)} /> : null}
+      {audit ? <SettingsAuditDrawerV2 visible={auditOpen} scope={scope} capability={audit} defaultModule="STAFF" onAccessFailure={onAccessFailure} onClose={() => setAuditOpen(false)} /> : null}
     </UiListPage>
   );
 }
@@ -104,8 +106,8 @@ function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; r
   const loader = useDetailLoader(detail, !editor && Boolean(selected), d => d, p.onLoaded);
   const state = useSyncExternalStore(editor?.subscribe ?? NO_SUB, editor?.getSnapshot ?? (() => null), editor?.getSnapshot ?? (() => null));
   const raw = editor?.record?.account?.loginPassword ?? '', savedPwd = /[\r\n]/.test(raw) ? '' : raw;
-  const [pwd, setPwd] = useState(savedPwd), [pwdErr, setPwdErr] = useState<string | undefined>(undefined), doneRef = useRef<string | null>(null);
-  useEffect(() => { setPwd(savedPwd); setPwdErr(undefined); doneRef.current = null; }, [editor, savedPwd]);
+  const [pwd, setPwd] = useState(savedPwd), [pwdErr, setPwdErr] = useState<string | undefined>(undefined), [hallErr, setHallErr] = useState<string | undefined>(undefined), doneRef = useRef<string | null>(null);
+  useEffect(() => { setPwd(savedPwd); setPwdErr(undefined); setHallErr(undefined); doneRef.current = null; }, [editor, savedPwd]);
   useEffect(() => () => editor?.passwordInputDetached(), [editor]);
   useEffect(() => {
     if (!editor || !state) return;
@@ -146,15 +148,18 @@ function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; r
     );
   }
   const selRoles = d.roles.length ? d.roles : (d.role ? [d.role] : []), recRoles = rec ? (rec.roles?.length ? rec.roles : (rec.role ? [rec.role] : [])) : [];
-  const reqHall = selRoles.some(v => SETTINGS_ROLES.find(r => r.value === v)?.requiresHall === true), roleList = SETTINGS_ROLES.map(r => ({ value: r.value, label: r.label }));
+  const roleList = SETTINGS_ROLES.map(r => ({ value: r.value, label: r.label }));
   for (const v of selRoles) if (!roleList.some(r => r.value === v)) roleList.unshift({ value: v, label: '原角色未配置' });
   const permRows = buildRolePermissionPreview(selRoles);
   const forceRelogin = hadAcc && (JSON.stringify(selRoles) !== JSON.stringify(recRoles) || (d.hall?.id ?? null) !== (rec?.hall?.id ?? null) || state.passwordIntent);
   const submit = () => {
     const active = hadAcc || d.loginEnabled, nextPwd = !active ? '' : (hadAcc && savedPwd && pwd === savedPwd ? '' : pwd);
-    if (nextPwd.length > 0 && nextPwd.length < 8) { setPwdErr('密码至少需要 8 位。'); return; }
-    setPwdErr(undefined);
-    if (Object.keys(editor.validate(nextPwd.length > 0)).length) return;
+    const ctrlErrs = editor.validate(nextPwd.length > 0);
+    const nextHallErr = !d.hall ? (ctrlErrs.hall ?? '请选择所属营业厅。') : undefined;
+    const nextPwdErr = nextPwd.length > 0 && nextPwd.length < 8 ? '密码至少需要 8 位。' : undefined;
+    setHallErr(nextHallErr);
+    setPwdErr(nextPwdErr);
+    if (nextHallErr || nextPwdErr || Object.keys(ctrlErrs).length) return;
     void editor.submit(nextPwd);
   };
   return (
@@ -169,6 +174,7 @@ function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; r
       okLabel="保存"
       okLoading={submitting}
       okDisabled={!writable || locked || (Boolean(rec) && !state.dirty)}
+      okTitle={Boolean(rec) && !state.dirty ? '暂无未保存修改' : undefined}
       footerLeft={rec ? `版本 v${rec.version}` : undefined}
       alerts={<>
         {forceRelogin ? <UiAlertBar tone="warning" label="需重新登录">保存后该员工需重新登录，新权限或新密码才会生效。</UiAlertBar> : null}
@@ -180,20 +186,20 @@ function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; r
       </>}
       discardPrompt={{ visible: state.closePrompt, onKeepEditing: () => editor.keepEditing(), onDiscard: () => { if (editor.discard()) p.onClose(); } }}
     >
-      <SettingsField title="姓名" required error={state.errors.name}><UiFilterInput aria-label="姓名" placeholder="请输入员工姓名" value={d.name} disabled={locked} autoComplete="off" onChange={name => editor.update({ name })} /></SettingsField>
-      <SettingsField title="角色（可多选）" required error={state.errors.role}><div className="nj-settings-role-grid" role="group" aria-label="角色（可多选）">{roleList.map(r => <UiCheckbox key={r.value} checked={selRoles.includes(r.value)} disabled={locked} onChange={c => editor.update({ roles: c ? [...selRoles, r.value] : selRoles.filter(v => v !== r.value) })}>{r.label}</UiCheckbox>)}</div></SettingsField>
-      <SettingsField title="所属营业厅" required={reqHall} error={state.errors.hall} help={reqHall ? '包含「营业员」角色时必须指定所属营业厅。' : undefined}><UiSelect ariaLabel="所属营业厅" placeholder="请选择所属营业厅" allowClear={!reqHall} value={d.hall?.id ?? ''} choices={hallChoices} disabled={locked} onChange={v => { const hit = v ? (p.halls.find(h => h.id === v) ?? (d.hall?.id === v ? d.hall : null)) : null; editor.update({ hall: hit }); }} /></SettingsField>
+      <SettingsField title="姓名" required error={state.errors.name}><UiFilterInput aria-label="姓名" placeholder="请输入员工姓名" value={d.name} allowClear={false} disabled={locked} autoComplete="off" onChange={name => editor.update({ name })} /></SettingsField>
+      <SettingsField title="角色（可多选）" required error={state.errors.role}><div className="nj-settings-role-row" role="group" aria-label="角色（可多选）">{roleList.map(r => <UiCheckbox key={r.value} checked={selRoles.includes(r.value)} disabled={locked} onChange={c => editor.update({ roles: c ? [...selRoles, r.value] : selRoles.filter(v => v !== r.value) })}>{r.label}</UiCheckbox>)}</div></SettingsField>
+      <SettingsField title="所属营业厅" required error={hallErr ?? state.errors.hall}><UiSelect ariaLabel="所属营业厅" placeholder="请选择所属营业厅" value={d.hall?.id ?? ''} choices={hallChoices} disabled={locked} onChange={v => { const hit = v ? (p.halls.find(h => h.id === v) ?? (d.hall?.id === v ? d.hall : null)) : null; setHallErr(undefined); editor.update({ hall: hit }); }} /></SettingsField>
       <SettingsField title="联系方式" error={state.errors.contact}><UiFilterInput aria-label="联系方式" placeholder="选填，手机号或微信号" value={d.contact} disabled={locked} onChange={contact => editor.update({ contact })} /></SettingsField>
       {!rec ? <div><UiCheckbox checked={d.loginEnabled} disabled={locked} onChange={on => { editor.update({ loginEnabled: on, ...(!on ? { loginName: '' } : {}) }); if (!on) { setPwd(''); setPwdErr(undefined); editor.setPasswordIntent(false); } }}>同步开通登录账号</UiCheckbox></div> : null}
       {rec && !hadAcc && !d.loginEnabled ? <SettingsField title="登录账号"><div className="td-ro-val is-muted">未开通</div></SettingsField> : null}
       {hadAcc || d.loginEnabled ? <>
-        <SettingsField title="登录账号" required error={state.errors.loginName}><UiFilterInput aria-label="登录账号" placeholder="请输入登录账号" value={d.loginName} disabled={locked} autoComplete="off" onChange={loginName => editor.update({ loginName })} /></SettingsField>
-        <SettingsField title={hadAcc ? '登录密码' : '初始密码'} required={!hadAcc} error={pwdErr ?? state.errors.password} help={hadAcc ? '可直接查看和修改登录密码（至少 8 位）；不修改则保留原密码。' : '至少 8 位字符。'}><UiFilterInput className="nj-settings-mono" aria-label={hadAcc ? '登录密码' : '初始密码'} value={pwd} autoComplete="off" disabled={locked} placeholder={hadAcc ? '留空保留原密码（至少 8 位）' : '请输入初始密码（至少 8 位）'} onChange={v => { setPwd(v); setPwdErr(undefined); editor.setPasswordIntent(hadAcc ? v.length > 0 && v !== savedPwd : v.length > 0); }} /></SettingsField>
+        <SettingsField title="登录账号" required error={state.errors.loginName}><UiFilterInput aria-label="登录账号" placeholder="请输入登录账号" value={d.loginName} allowClear={false} disabled={locked} autoComplete="off" onChange={loginName => editor.update({ loginName })} /></SettingsField>
+        <SettingsField title={hadAcc ? '登录密码' : '初始密码'} required={!hadAcc} error={pwdErr ?? state.errors.password} help={hadAcc ? '可直接查看和修改登录密码（至少 8 位）；不修改则保留原密码。' : '至少 8 位字符。'}><UiFilterInput className="nj-settings-mono" aria-label={hadAcc ? '登录密码' : '初始密码'} value={pwd} allowClear={false} autoComplete="off" disabled={locked} placeholder={hadAcc ? '留空保留原密码（至少 8 位）' : '请输入初始密码（至少 8 位）'} onChange={v => { setPwd(v); setPwdErr(undefined); editor.setPasswordIntent(hadAcc ? v.length > 0 && v !== savedPwd : v.length > 0); }} /></SettingsField>
       </> : null}
       {rec ? <SettingsField title="登录权限" error={state.errors.loginEnabled} help={rec.employmentStatus === '离职' ? '离职员工不可开启登录权限，请先在列表恢复在职。' : undefined}><UiSelect ariaLabel="登录权限" value={d.loginEnabled ? 'true' : 'false'} choices={LOGIN_ENABLED_OPTS} showSearch={false} disabled={locked || rec.employmentStatus === '离职'} onChange={v => { const on = v === 'true'; editor.update({ loginEnabled: on, ...(!hadAcc && !on ? { loginName: '' } : {}) }); if (!hadAcc && !on) { setPwd(''); setPwdErr(undefined); } }} /></SettingsField> : null}
       <div className="nj-settings-perm-box">
-        <div className="td-section-title"><strong>当前角色权限预览</strong><span className="td-section-sub">{selRoles.length ? `已选 ${selRoles.length} 项` : '未选角色'}</span></div>
-        <UiDescriptions column={1} size="small" data={permRows.map(it => ({ label: it.module, value: <UiStatusTag tone={it.allowed ? 'success' : 'neutral'} label={it.note} /> }))} />
+        <div className="td-section-title"><strong>当前角色权限预览</strong><span className="td-section-sub">{selRoles.length ? `已选 ${selRoles.length} 项` : '勾选角色后实时预览可访问模块'}</span></div>
+        {selRoles.length > 0 ? <UiDescriptions column={1} size="small" data={permRows.map(it => ({ label: it.module, value: <UiStatusTag tone={it.allowed ? 'success' : 'neutral'} label={it.note} /> }))} /> : null}
       </div>
     </SettingsEditorDrawer>
   );

@@ -7,12 +7,12 @@ import { createStoreMaintenanceWorkspace, createStoreSettingsViewState, StoreMai
 import { createOrganizationSettingsDirectory, createOrganizationStoreSettingsReader, createStoreSettingsCommandClient } from '../../../settings/stores/maintenance-http-client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiListPage, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { SettingsAuditDrawerV2, SettingsCustomerSelect, SettingsEditorDrawer, SettingsField, SettingsTabs, toDirectoryChoices, useDetailLoader, useSettingsDirectory, useUncertainAutoRecover } from './SettingsShell.tsx';
+import { SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsCustomerSelect, SettingsEditorDrawer, SettingsField, SettingsTabs, toDirectoryChoices, useDetailLoader, useSettingsDirectory, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { StoresRouteState } from './routes-core.ts';
 import { canWriteSettings, createSettingsAuditCapability, isAccessHttpError, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, toSettingsPageSize } from './settings-shared.ts';
 
 const LABELS: Readonly<Record<StoreSettingsKind, string>> = { stores: '营业厅', warehouses: '仓库' };
-const STATUS_OPTS = [{ value: 'normal', label: '正常' }, { value: 'disabled', label: '已停用' }, { value: 'all', label: '全部状态' }] as const;
+const STATUS_MULTI_CHOICES = [{ value: 'normal', label: '正常' }, { value: 'disabled', label: '已停用' }] as const;
 const ENABLED_OPTS = [{ value: 'true', label: '正常' }, { value: 'false', label: '已停用' }] as const;
 
 export function StoresPageV2({ session, principal, configuration, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<StoresRouteState>) {
@@ -47,7 +47,7 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
   const controller = useMemo(() => new StoreSettingsReadController({ scope, reader, maintenance: { workspace, directory }, onAccessFailure: p.onAccessFailure }, kind), [scope, reader, workspace, directory, kind, p.onAccessFailure]);
   useEffect(() => () => controller.dispose(), [controller]);
   const state = useSyncExternalStore(controller.list.subscribe, controller.list.getSnapshot, controller.list.getSnapshot), editor = useSyncExternalStore(workspace.subscribe, workspace.getSnapshot, workspace.getSnapshot)[kind];
-  const [detail, setDetail] = useState<ReturnType<StoreSettingsReadController['openDetail']> | null>(null), [auditOpen, setAuditOpen] = useState(false), [, redraw] = useReducer(v => v + 1, 0), [redacted, setRedacted] = useState(false);
+  const [detail, setDetail] = useState<ReturnType<StoreSettingsReadController['openDetail']> | null>(null), [auditOpen, setAuditOpen] = useState(false), [, redraw] = useReducer(v => v + 1, 0), [resetEpoch, bumpReset] = useReducer(v => v + 1, 0), [redacted, setRedacted] = useState(false);
   const tableRef = useRef<HTMLDivElement>(null), ui = view.tabs[kind];
   const run = useCallback((params = ui.applied) => { ui.applied = { ...params, search: params.search.trim() }; void controller.queryList(ui.applied); redraw(); }, [controller, ui]);
   useEffect(() => { void controller.queryList(ui.applied); }, [controller, ui]);
@@ -56,18 +56,19 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
   useEffect(() => { const s = state.phase === 'success' ? state.success : null; if (s) { const m = Math.max(1, Math.ceil(s.data.total / s.parameters.pageSize)); if (s.parameters.page > m) run({ ...s.parameters, page: m }); } }, [state.phase, state.success, run]);
   const openEditor = useCallback((rec: StoreSettingsEntry | null) => { controller.closeDetail(); setDetail(null); workspace.open(kind, rec); }, [controller, workspace, kind]);
   const closeEditor = useCallback(() => { if (editor && !editor.getSnapshot().disposed && !editor.canLeave()) return; workspace.close(kind); controller.closeDetail(); setDetail(null); }, [editor, workspace, kind, controller]);
-  const cur = redacted || denied ? null : state.success, data = cur?.data, applied = cur?.parameters ?? state.request?.parameters ?? ui.applied, loading = state.phase === 'loading', rows = data?.items ?? [];
+  const cur = redacted || denied ? null : state.success, data = cur?.data, applied = cur?.parameters ?? state.request?.parameters ?? ui.applied, activeQuery = state.request?.parameters ?? cur?.parameters ?? ui.applied, loading = state.phase === 'loading', rows = data?.items ?? [];
+  const filterChanged = ui.draft.search.trim() !== activeQuery.search.trim() || ui.draft.status !== activeQuery.status || (kind === 'warehouses' && (ui.draft.hallId ?? null) !== (activeQuery.hallId ?? null));
   const hallChoices = useMemo(() => toDirectoryChoices(p.halls, ui.hallSelection, true), [p.halls, ui.hallSelection]);
   const handleQuery = () => { if (tableRef.current) tableRef.current.scrollTop = 0; run({ ...ui.draft, page: 1, pageSize: applied.pageSize }); };
-  const handleReset = () => { ui.draft = { search: '', status: 'normal', hallId: null, page: 1, pageSize: applied.pageSize }; ui.hallSelection = null; if (tableRef.current) tableRef.current.scrollTop = 0; run(ui.draft); };
+  const handleReset = () => { ui.draft = { search: '', status: 'normal', hallId: null, page: 1, pageSize: applied.pageSize }; ui.hallSelection = null; bumpReset(); if (tableRef.current) tableRef.current.scrollTop = 0; run(ui.draft); };
   const columns: readonly UiDataColumn<StoreSettingsEntry>[] = kind === 'stores' ? [
-    { key: 'name', header: '名称', render: r => <span className="nj-settings-strong">{r.name}</span> },
+    { key: 'name', header: '名称', render: r => <UiCellLink variant="number" disabled={loading} onClick={() => setDetail(controller.openDetail(r.id))}>{r.name}</UiCellLink> },
     { key: 'defaultCustomer', header: '默认零售客户', render: r => r.kind === 'stores' ? (r.defaultCustomer?.name ?? (r.defaultCustomer ? '名称未提供' : <span className="nj-settings-muted">—</span>)) : '' },
     { key: 'defaultWarehouse', header: '默认出库仓', render: r => r.kind === 'stores' ? (r.defaultWarehouse?.name ?? (r.defaultWarehouse ? '名称未提供' : <span className="nj-settings-muted">—</span>)) : '' },
     { key: 'status', header: '状态', render: r => <UiStatusTag tone={r.enabled ? 'success' : 'neutral'} label={r.enabled ? '正常' : '已停用'} /> },
     { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink disabled={loading} onClick={() => setDetail(controller.openDetail(r.id))}>{canWrite ? '编辑' : '查看'}</UiCellLink> },
   ] : [
-    { key: 'name', header: '仓库名称', render: r => <span className="nj-settings-strong">{r.name}</span> },
+    { key: 'name', header: '仓库名称', render: r => <UiCellLink variant="number" disabled={loading} onClick={() => setDetail(controller.openDetail(r.id))}>{r.name}</UiCellLink> },
     { key: 'hall', header: '所属营业厅', render: r => r.kind === 'warehouses' ? r.hall.name ?? '名称未提供' : '' },
     { key: 'status', header: '状态', render: r => <UiStatusTag tone={r.enabled ? 'success' : 'neutral'} label={r.enabled ? '正常' : '已停用'} /> },
     { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink disabled={loading} onClick={() => setDetail(controller.openDetail(r.id))}>{canWrite ? '编辑' : '查看'}</UiCellLink> },
@@ -85,23 +86,24 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
           className="nj-settings-filter-compact"
           onQuery={handleQuery}
           onReset={handleReset}
+          {...(filterChanged ? { actionHint: '筛选条件已修改，点击查询生效' } : {})}
           fields={[
             { key: 'search', label: kind === 'stores' ? '营业厅名称' : '仓库名称', render: id => <UiFilterInput id={id} aria-label={`搜索${LABELS[kind]}名称`} placeholder={`搜索${LABELS[kind]}名称`} value={ui.draft.search} onChange={search => { ui.draft = { ...ui.draft, search }; redraw(); }} onPressEnter={handleQuery} /> },
             ...(kind === 'warehouses' ? [{ key: 'hall', label: '所属营业厅', render: (id: string) => <UiSelect id={id} ariaLabel="所属营业厅" placeholder="全部营业厅" allowClear disabled={!p.allowHalls} value={ui.draft.hallId ?? ''} choices={hallChoices} onChange={v => { const hit = v ? (p.halls.find(h => h.id === v) ?? null) : null; ui.hallSelection = hit ? { id: hit.id, name: hit.name ?? '名称未提供' } : null; ui.draft = { ...ui.draft, hallId: hit?.id ?? null }; redraw(); }} /> }] : []),
-            { key: 'status', label: '状态', render: id => <UiSelect id={id} ariaLabel="状态" value={ui.draft.status} choices={STATUS_OPTS} showSearch={false} onChange={v => { if (v === 'normal' || v === 'disabled' || v === 'all') { ui.draft = { ...ui.draft, status: v }; redraw(); } }} /> },
+            { key: 'status', label: '状态', render: id => <SettingsBinaryMultiFilter id={id} label="状态" value={ui.draft.status} onValue="normal" offValue="disabled" allValue="all" choices={STATUS_MULTI_CHOICES} allLabel="全部状态" placeholder="全部状态" resetEpoch={resetEpoch} onChange={status => { ui.draft = { ...ui.draft, status }; redraw(); }} /> },
           ]}
         />
         {!canWrite || state.phase === 'error' ? (
           <div className="nj-settings-alerts">
             {!canWrite ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看资料，保存修改未开放。</UiAlertBar> : null}
-            {state.phase === 'error' ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => run(applied)}>重试</UiButton>}>{readSettingsErrorMessage(state.error)}{cur ? ' 当前仍显示上一次查询结果。' : ''}</UiAlertBar> : null}
+            {state.phase === 'error' ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => run(activeQuery)}>重试</UiButton>}>{readSettingsErrorMessage(state.error)}{cur ? ' 当前仍显示上一次查询结果。' : ''}</UiAlertBar> : null}
           </div>
         ) : null}
       </UiFilterRegion>
       <UiDataTable<StoreSettingsEntry> scrollRef={tableRef} ariaLabel={`${LABELS[kind]}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading} empty={<UiEmpty message={state.phase === 'error' ? '资料尚未读取' : `暂无符合条件的${LABELS[kind]}`} actions={ui.applied.search || ui.applied.status !== 'normal' || ui.applied.hallId ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />} />
       <UiPagination total={data?.total ?? 0} current={applied.page} pageSize={applied.pageSize} pageSizes={SETTINGS_PAGE_SIZES} unit="条" onPageChange={page => { if (!loading) run({ ...applied, page }); }} onPageSizeChange={s => { if (!loading) run({ ...applied, page: 1, pageSize: toSettingsPageSize(s) }); }} />
       {editor || detail ? <StoreDrawerHost scope={scope} kind={kind} editor={editor} detail={detail} halls={p.halls} directory={directory} canWrite={canWrite} onLoaded={openEditor} onSaved={() => { if (kind === 'stores') p.onHallsChanged(); run(); }} onClose={closeEditor} /> : null}
-      {audit ? <SettingsAuditDrawerV2 visible={auditOpen} scope={scope} capability={audit} onAccessFailure={p.onAccessFailure} onClose={() => setAuditOpen(false)} /> : null}
+      {audit ? <SettingsAuditDrawerV2 visible={auditOpen} scope={scope} capability={audit} defaultModule={kind === 'stores' ? 'HALL' : 'WAREHOUSE'} onAccessFailure={p.onAccessFailure} onClose={() => setAuditOpen(false)} /> : null}
     </UiListPage>
   );
 }
@@ -144,11 +146,12 @@ function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['
       okLabel="保存"
       okLoading={submitting}
       okDisabled={!canWrite || locked || (editing && !state.dirty)}
+      okTitle={editing && !state.dirty ? '暂无未保存修改' : undefined}
       footerLeft={editing ? `版本 v${editor.record?.version ?? 1}` : undefined}
       alerts={<>{!canWrite ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看，保存修改未开放。</UiAlertBar> : null}{state.write.phase === 'rejected' ? <UiAlertBar tone="danger" label="保存未通过">{storeRejectionMessage(state.write.error?.code ?? '')}</UiAlertBar> : null}{state.write.phase === 'uncertain' || state.write.phase === 'recovering' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" loading={state.write.phase === 'recovering'} disabled={state.write.phase === 'recovering'} onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络刚才抖了一下，还不确定有没有存上，正在帮你核对回执。</UiAlertBar> : null}</>}
       discardPrompt={{ visible: state.closePrompt, onKeepEditing: () => editor.keepEditing(), onDiscard: () => { if (editor.discard()) p.onClose(); } }}
     >
-      <SettingsField title="名称" required error={state.errors.name}><UiFilterInput aria-label="名称" placeholder={`请输入${LABELS[kind]}名称`} value={d.name} autoComplete="off" disabled={locked} onChange={name => editor.update({ name })} /></SettingsField>
+      <SettingsField title="名称" required error={state.errors.name}><UiFilterInput aria-label="名称" placeholder={`请输入${LABELS[kind]}名称`} value={d.name} allowClear={false} autoComplete="off" disabled={locked} onChange={name => editor.update({ name })} /></SettingsField>
       {kind === 'stores' ? <>
         <SettingsField title="默认零售客户" error={state.errors.customer}><SettingsCustomerSelect scope={p.scope} reader={p.directory} selected={d.customer} disabled={locked} onChange={customer => editor.update({ customer })} /></SettingsField>
         {editing ? <SettingsField title="默认出库仓" error={state.errors.warehouse}><UiSelect ariaLabel="默认出库仓" placeholder="请选择默认出库仓" allowClear value={d.warehouse?.id ?? ''} choices={warehouseChoices} disabled={locked} onChange={v => { const hit = v ? (hallWarehouses.find(w => w.id === v) ?? (d.warehouse?.id === v ? d.warehouse : null)) : null; editor.update({ warehouse: hit }); }} /></SettingsField> : null}

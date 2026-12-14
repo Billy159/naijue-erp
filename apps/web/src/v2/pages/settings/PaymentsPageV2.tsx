@@ -7,12 +7,12 @@ import type { SettingsReference } from '../../../settings/stores/maintenance-con
 import { createOrganizationSettingsDirectory } from '../../../settings/stores/maintenance-http-client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiListPage, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { SettingsAuditDrawerV2, SettingsEditorDrawer, SettingsField, SettingsTabs, toDirectoryChoices, useDetailLoader, useSettingsDirectory, useUncertainAutoRecover } from './SettingsShell.tsx';
+import { SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsEditorDrawer, SettingsField, SettingsTabs, toDirectoryChoices, useDetailLoader, useSettingsDirectory, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { PaymentsRouteState } from './routes-core.ts';
 import { canWriteSettings, createSettingsAuditCapability, isAccessHttpError, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, toSettingsPageSize } from './settings-shared.ts';
 
 const LABELS: Readonly<Record<PaymentSettingsKind, string>> = { methods: '收款方式', accounts: '资金账户' };
-const STATUS_OPTS = [{ value: 'normal', label: '正常' }, { value: 'disabled', label: '已停用' }, { value: 'all', label: '全部状态' }] as const;
+const STATUS_MULTI_CHOICES = [{ value: 'normal', label: '正常' }, { value: 'disabled', label: '已停用' }] as const;
 const ENABLED_OPTS = [{ value: 'true', label: '正常' }, { value: 'false', label: '已停用' }] as const;
 const IDLE = Object.freeze({ phase: 'idle' as const, request: null, success: null, error: null }), NO_SUB = () => () => {};
 type Queries = { list: LatestQuery<PaymentSettingsQuery, PaymentSettingsPage>; detail: LatestQuery<{ id: string }, PaymentSettingsRecord | null> };
@@ -51,7 +51,7 @@ function PaymentTab(p: { readonly kind: PaymentSettingsKind; readonly scope: Ret
   const list = useSyncExternalStore<QuerySnapshot<PaymentSettingsQuery, PaymentSettingsPage>>(queries?.list.subscribe ?? NO_SUB, queries?.list.getSnapshot ?? (() => IDLE), queries?.list.getSnapshot ?? (() => IDLE));
   const detail = useSyncExternalStore<QuerySnapshot<{ id: string }, PaymentSettingsRecord | null>>(queries?.detail.subscribe ?? NO_SUB, queries?.detail.getSnapshot ?? (() => IDLE), queries?.detail.getSnapshot ?? (() => IDLE));
   const editor = useSyncExternalStore(workspace.subscribe, workspace.getSnapshot, workspace.getSnapshot)[kind], edState = useSyncExternalStore(editor?.subscribe ?? NO_SUB, editor?.getSnapshot ?? (() => null), editor?.getSnapshot ?? (() => null));
-  const [selId, setSelId] = useState<string | null>(null), [auditOpen, setAuditOpen] = useState(false), [redacted, setRedacted] = useState(false), [, redraw] = useReducer(v => v + 1, 0), tableRef = useRef<HTMLDivElement>(null), lastOp = useRef<string | null>(null);
+  const [selId, setSelId] = useState<string | null>(null), [auditOpen, setAuditOpen] = useState(false), [redacted, setRedacted] = useState(false), [, redraw] = useReducer(v => v + 1, 0), [resetEpoch, bumpReset] = useReducer(v => v + 1, 0), tableRef = useRef<HTMLDivElement>(null), lastOp = useRef<string | null>(null);
   const denied = list.phase === 'error' && isAccessHttpError(list.error);
   useEffect(() => { if (denied) setRedacted(true); else if (list.phase === 'success') setRedacted(false); }, [denied, list.phase]);
   useEffect(() => { const err = list.error ?? detail.error; if (isAccessHttpError(err)) { if (err.kind === 'forbidden' && workspace.hasUnresolvedWrite()) return; if (err.kind === 'unauthenticated') workspace.dispose(); scope.dispose(); p.onAccessFailure(err.kind); } }, [list.error, detail.error, workspace, scope, p.onAccessFailure]);
@@ -63,12 +63,13 @@ function PaymentTab(p: { readonly kind: PaymentSettingsKind; readonly scope: Ret
   const activate = (id: string | null) => { if ((!id && !canWrite) || editor?.getSnapshot().write.phase === 'committed') return; if (id) { setSelId(id); void queries?.detail.run({ id }); } else openRecord(null); };
   const methodChoices = useMemo(() => toDirectoryChoices(p.methods, view.method), [p.methods, view.method]);
   if (!scope.active || list.phase === 'disposed') return null;
-  const cur = redacted || denied ? null : list.success, data = cur?.data, applied = cur?.parameters ?? view.executed[kind], draft = view.drafts[kind], loading = list.phase === 'loading', rows = data?.items ?? [];
+  const cur = redacted || denied ? null : list.success, data = cur?.data, applied = cur?.parameters ?? view.executed[kind], activeQuery = list.request?.parameters ?? cur?.parameters ?? view.executed[kind], draft = view.drafts[kind], loading = list.phase === 'loading', rows = data?.items ?? [];
+  const filterChanged = draft.search.trim() !== activeQuery.search.trim() || draft.status !== activeQuery.status || (kind === 'accounts' && (draft.paymentMethodId ?? null) !== (activeQuery.paymentMethodId ?? null));
   const update = (patch: Partial<PaymentSettingsQuery>) => { view.drafts[kind] = { ...view.drafts[kind], ...patch }; redraw(); };
   const handleQuery = () => { if (tableRef.current) tableRef.current.scrollTop = 0; run({ ...draft, page: 1, pageSize: applied.pageSize }); };
-  const handleReset = () => { view.drafts[kind] = { ...initialPaymentSettingsQuery, pageSize: applied.pageSize }; if (kind === 'accounts') view.method = null; if (tableRef.current) tableRef.current.scrollTop = 0; run(view.drafts[kind]); };
+  const handleReset = () => { view.drafts[kind] = { ...initialPaymentSettingsQuery, pageSize: applied.pageSize }; if (kind === 'accounts') view.method = null; bumpReset(); if (tableRef.current) tableRef.current.scrollTop = 0; run(view.drafts[kind]); };
   const columns: readonly UiDataColumn<PaymentSettingsRecord>[] = [
-    { key: 'name', header: kind === 'methods' ? '名称' : '账户名称', render: r => <span className="nj-settings-strong">{r.name}</span> },
+    { key: 'name', header: kind === 'methods' ? '名称' : '账户名称', render: r => <UiCellLink variant="number" disabled={loading || edState?.write.phase === 'committed'} onClick={() => activate(r.id)}>{r.name}</UiCellLink> },
     ...(kind === 'accounts' ? [{ key: 'paymentMethod', header: '所属收款方式', render: (r: PaymentSettingsRecord) => r.kind === 'accounts' ? (r.paymentMethod.name ?? '名称未提供') : '' }] : []),
     { key: 'status', header: '状态', render: r => <UiStatusTag tone={r.enabled ? 'success' : 'neutral'} label={r.enabled ? '正常' : '已停用'} /> },
     { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink disabled={loading || edState?.write.phase === 'committed'} onClick={() => activate(r.id)}>{canWrite ? '编辑' : '查看'}</UiCellLink> },
@@ -86,10 +87,11 @@ function PaymentTab(p: { readonly kind: PaymentSettingsKind; readonly scope: Ret
           className="nj-settings-filter-compact"
           onQuery={handleQuery}
           onReset={handleReset}
+          {...(filterChanged ? { actionHint: '筛选条件已修改，点击查询生效' } : {})}
           fields={[
             { key: 'search', label: kind === 'methods' ? '收款方式' : '账户名称', render: id => <UiFilterInput id={id} aria-label={kind === 'methods' ? '搜索收款方式' : '搜索账户名称'} placeholder={kind === 'methods' ? '搜索收款方式' : '搜索账户名称'} value={draft.search} onChange={search => update({ search })} onPressEnter={handleQuery} /> },
             ...(kind === 'accounts' ? [{ key: 'method', label: '所属收款方式', render: (id: string) => <UiSelect id={id} ariaLabel="所属收款方式" placeholder="全部收款方式" allowClear disabled={!reader.supportsPaymentMethodFilter} value={draft.paymentMethodId ?? ''} choices={methodChoices} onChange={v => { const hit = v ? (p.methods.find(m => m.id === v) ?? null) : null; view.method = hit; update({ paymentMethodId: hit?.id ?? null }); }} /> }] : []),
-            { key: 'status', label: '状态', render: id => <UiSelect id={id} ariaLabel="状态" value={draft.status} choices={STATUS_OPTS} showSearch={false} onChange={s => { if (s === 'normal' || s === 'disabled' || s === 'all') update({ status: s }); }} /> },
+            { key: 'status', label: '状态', render: id => <SettingsBinaryMultiFilter id={id} label="状态" value={draft.status} onValue="normal" offValue="disabled" allValue="all" choices={STATUS_MULTI_CHOICES} allLabel="全部状态" placeholder="全部状态" resetEpoch={resetEpoch} onChange={status => update({ status })} /> },
           ]}
         />
         {!canWrite || list.phase === 'error' ? (
@@ -102,7 +104,7 @@ function PaymentTab(p: { readonly kind: PaymentSettingsKind; readonly scope: Ret
       <UiDataTable<PaymentSettingsRecord> scrollRef={tableRef} ariaLabel={`${LABELS[kind]}列表`} rows={rows} columns={columns} rowKey={r => r.id} loading={loading} empty={<UiEmpty message={list.phase === 'error' ? '资料尚未读取' : `暂无符合条件的${LABELS[kind]}`} actions={applied.search || applied.status !== 'normal' || applied.paymentMethodId ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />} />
       <UiPagination total={data?.total ?? 0} current={applied.page} pageSize={applied.pageSize} pageSizes={SETTINGS_PAGE_SIZES} unit="条" onPageChange={page => { if (!loading) run({ ...applied, page }); }} onPageSizeChange={s => { if (!loading) run({ ...applied, page: 1, pageSize: toSettingsPageSize(s) }); }} />
       {editor || (selId && queries) ? <PaymentDrawerHost kind={kind} editor={editor} detail={queries?.detail ?? null} hasSelection={Boolean(selId)} methods={p.methods} canWrite={canWrite} onLoaded={openRecord} onClose={closeEditor} /> : null}
-      {audit ? <SettingsAuditDrawerV2 visible={auditOpen} scope={scope} capability={audit} onAccessFailure={p.onAccessFailure} onClose={() => setAuditOpen(false)} /> : null}
+      {audit ? <SettingsAuditDrawerV2 visible={auditOpen} scope={scope} capability={audit} defaultModule={kind === 'methods' ? 'PAYMENT_METHOD' : 'PAYMENT_ACCOUNT'} onAccessFailure={p.onAccessFailure} onClose={() => setAuditOpen(false)} /> : null}
     </UiListPage>
   );
 }
@@ -143,11 +145,12 @@ function PaymentDrawerHost(p: { readonly kind: PaymentSettingsKind; readonly edi
       okLabel="保存"
       okLoading={submitting}
       okDisabled={!writable || locked || (editing && !state.dirty)}
+      okTitle={editing && !state.dirty ? '暂无未保存修改' : undefined}
       footerLeft={editing ? `版本 v${editor.record?.version ?? 1}` : undefined}
       alerts={<>{!writable ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看，保存修改未开放。</UiAlertBar> : null}{state.write.phase === 'rejected' ? <UiAlertBar tone="danger" label="保存未通过">{paymentRejectionMessage(state.write.error?.code ?? '')}</UiAlertBar> : null}{state.write.phase === 'uncertain' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络刚才抖了一下，还不确定有没有存上，正在帮你核对回执。</UiAlertBar> : null}</>}
       discardPrompt={{ visible: state.closePrompt, onKeepEditing: () => editor.keepEditing(), onDiscard: () => { if (editor.discard()) p.onClose(); } }}
     >
-      <SettingsField title={kind === 'accounts' ? '账户名称' : '名称'} required error={state.errors.name}><UiFilterInput aria-label={kind === 'accounts' ? '账户名称' : '名称'} placeholder={kind === 'accounts' ? '请输入资金账户名称' : '请输入收款方式名称'} value={d.name} disabled={locked} autoComplete="off" onChange={name => editor.update({ name })} /></SettingsField>
+      <SettingsField title={kind === 'accounts' ? '账户名称' : '名称'} required error={state.errors.name}><UiFilterInput aria-label={kind === 'accounts' ? '账户名称' : '名称'} placeholder={kind === 'accounts' ? '请输入资金账户名称' : '请输入收款方式名称'} value={d.name} allowClear={false} disabled={locked} autoComplete="off" onChange={name => editor.update({ name })} /></SettingsField>
       {kind === 'accounts' ? <SettingsField title="所属收款方式" required error={state.errors.method}><UiSelect ariaLabel="所属收款方式" placeholder="请选择所属收款方式" value={d.method?.id ?? ''} choices={methodChoices} disabled={locked} onChange={v => { const hit = v ? (p.methods.find(m => m.id === v) ?? (d.method?.id === v ? d.method : null)) : null; editor.update({ method: hit }); }} /></SettingsField> : null}
       {accRec && accRec.halls.length > 0 ? <SettingsField title="适用营业厅"><div className="td-ro-val">{accRec.halls.map(h => h.name ?? '未命名').join('、')}</div></SettingsField> : null}
       {editing ? <SettingsField title="使用状态" help={!d.enabled ? `停用后新单据不能再选此${LABELS[kind]}，历史记录不变。` : undefined}><UiSelect ariaLabel="使用状态" value={d.enabled ? 'true' : 'false'} choices={ENABLED_OPTS} showSearch={false} disabled={locked} onChange={v => editor.update({ enabled: v !== 'false' })} /></SettingsField> : null}
