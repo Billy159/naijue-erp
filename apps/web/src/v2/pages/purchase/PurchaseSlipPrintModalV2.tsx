@@ -115,7 +115,7 @@ export function PurchaseSlipPrintModalV2(p: { visible: boolean; detail: Purchase
           <div className="td-print-bar">
             <span>共 {pages.length || 1} 页 · 241×140mm（宽边进纸，每页最多 {config.purchaseRowsPerPage} 行）</span>
             <span className={`td-print-pill ${bridge.connected ? 'is-online' : ''}`}>{bridge.connected ? `小助手直出：${activePrinter || '未检测到打印机'}` : bridge.outdated ? '需升级小助手（当前使用浏览器打印）' : '浏览器打印模式'}</span>
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}><UiButton onClick={() => setSettingsOpen(v => !v)}>{settingsOpen ? '收起设置' : '打印与版面设置'}</UiButton><UiButton type="primary" loading={printing} disabled={printing || (!bridge.connected && !ready)} onClick={() => void executePrint()}>{printing ? '正在发送…' : bridge.connected ? '立即打印 (Enter)' : '打开打印窗口 (Enter)'}</UiButton></div>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}><UiButton onClick={() => setSettingsOpen(v => !v)}>{settingsOpen ? '收起设置' : '打印与版面设置'}</UiButton><UiButton type="primary" loading={printing} disabled={printing || (!bridge.connected && !ready)} onClick={() => void executePrint()}>{printing ? '正在发送…' : bridge.connected ? '立即打印' : '打开打印窗口'}</UiButton></div>
           </div>
           {notice ? <UiAlertBar tone="info" label="打印" onClose={() => setNotice(null)} actions={bridge.connected && !printing ? <UiButton type="text" onClick={browserPrint}>改用浏览器打印窗口</UiButton> : undefined}>{notice}</UiAlertBar> : null}
           <div className="td-print-pages">{pages.map(pg => <PurchaseSlipPagePreview key={pg.pageIndex} slip={slip} page={pg} title={title} meta={metaItems} voidBanner={voidBanner} showPrice={showPrice} offsetXMm={config.offsetXMm} offsetYMm={config.offsetYMm} />)}</div>

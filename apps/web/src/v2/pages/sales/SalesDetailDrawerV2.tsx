@@ -1116,7 +1116,6 @@ export function SalesDetailDrawerV2(p: {
                 <strong>{salesExchangeSummary(m.netDueMinor.toString())}</strong>
               </span>
             )}
-            <span className="td-kbd-hint">Enter / Tab 跨码跳格 · Esc 关闭</span>
           </div>
         </div>
       );
@@ -1158,7 +1157,6 @@ export function SalesDetailDrawerV2(p: {
           ) : (
             <span className="sales-footer-metric is-refund"><strong>{salesExchangeSummary(h.netDue)}</strong></span>
           )}
-          <span className="td-kbd-hint">Esc 返回列表</span>
         </div>
       </div>
     );

@@ -856,8 +856,8 @@ export function PurchaseDetailDrawerV2(p: {
   const netAmountRaw = isEditable ? summary.netAmount.toString() : (h?.totalAmount ?? '0');
   const drawerFooter = (
     <div className="td-footer">
-      <div className="td-footer-left"><strong className="td-footer-total">共 {summary.styles} 款 · 净入库 <span className={summary.netQty < 0n ? 'pu-neg' : undefined}>{netQtyText}</span> 件</strong>{summary.inQty > 0n && summary.retQty > 0n ? <span className="pu-footer-breakdown">（进货 {transferCount(summary.inQty.toString())} 件 · 退货 <span className="pu-neg">{transferCount(summary.retQty.toString())}</span> 件）</span> : null}<span className="pu-footer-sep" aria-hidden="true" /><strong className={`pu-footer-amount${netAmountRaw.startsWith('-') ? ' is-neg' : ''}`}>应付净额 {formatExactMoney(netAmountRaw)}</strong>{!isEditable && detail?.categorySummary ? <PurchaseDetailCategoryFooterV2 summary={detail.categorySummary} /> : null}</div>
-      <div className="td-footer-right"><span className="td-kbd-hint">{detailLoading ? '正在读取单据…' : isEditable ? 'Enter / Tab 跨码跳格 · Esc 逐层关闭' : '只读查看 · Esc 返回列表'}</span></div>
+      <div className="td-footer-left"><strong className="td-footer-total">共 {summary.styles} 款 · 净入库 <span className={summary.netQty < 0n ? 'pu-neg' : undefined}>{netQtyText}</span> 件</strong>{summary.inQty > 0n && summary.retQty > 0n ? <span className="pu-footer-breakdown">（进货 {transferCount(summary.inQty.toString())} 件 · 退货 <span className="pu-neg">{transferCount(summary.retQty.toString())}</span> 件）</span> : null}{!isEditable && detail?.categorySummary ? <PurchaseDetailCategoryFooterV2 summary={detail.categorySummary} /> : null}</div>
+      <div className="td-footer-right">{detailLoading ? <span className="td-kbd-hint">正在读取单据…</span> : <span className={`pu-footer-metric${netAmountRaw.startsWith('-') ? ' is-neg' : ' is-net'}`}>应付净额 <strong>{formatExactMoney(netAmountRaw)}</strong></span>}</div>
     </div>
   );
   const sidePanelNode: ReactNode = viewProduct
