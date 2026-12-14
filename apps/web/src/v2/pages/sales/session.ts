@@ -200,6 +200,9 @@ export class V2SalesMatrixSession {
   readonly #savedSettlementKeys = new Set<string>();
   readonly #loadingScanners = new Set<DocumentScanController>();
   #salespersonDefaultClosed = false;
+  #autoHallId: string | null = null;
+  #autoCustomerId: string | null = null;
+  #manualSettlementTouched = false;
   #defaultAutoSettlementKey: string | null = null;
   #savedWarehouse: { readonly hallId: string; readonly warehouseId: string } | null = null;
   #lastCustomerTier: string | null = null;
@@ -310,7 +313,7 @@ export class V2SalesMatrixSession {
     }
     const direction: 'RECEIVE' | 'REFUND' = draft.settlements.length > 1
       ? autoRow.direction
-      : (remaining < 0n ? 'REFUND' : 'RECEIVE');
+      : (remaining < 0n || (remaining === 0n && draft.businessType === 'RETURN') ? 'REFUND' : 'RECEIVE');
     const nextAmount = formatMinorToYuan(remaining < 0n ? -remaining : remaining);
     if (autoRow.direction === direction && autoRow.amount === nextAmount) return draft;
     return {
@@ -360,12 +363,82 @@ export class V2SalesMatrixSession {
       || this.#touchedDefaults.has(kind) || this.#state.draft !== expectedDraft || this.#state.draft[kind] !== null) {
       return false;
     }
-    if (kind === 'customer') {
+    if (kind === 'hall') {
+      this.#autoHallId = candidate.id;
+    } else if (kind === 'customer') {
       if (this.#state.draft.rows.length > 0 && isNonRetailCustomer(candidate)) return false;
       this.#lastCustomerTier = candidate.priceTier ?? 'retail_price';
+      this.#autoCustomerId = candidate.id;
     }
     this.#publish({ draft: { ...this.#state.draft, [kind]: structuredClone(candidate) }, errors: [], notice: null });
     return true;
+  }
+
+  canAutoUpdateHall(): boolean {
+    if (this.#state.seeded) return false;
+    const h = this.#state.draft.hall;
+    return !h || h.id === this.#autoHallId;
+  }
+
+  canAutoUpdateCustomer(): boolean {
+    if (this.#state.seeded) return false;
+    const c = this.#state.draft.customer;
+    return !c || c.id === this.#autoCustomerId;
+  }
+
+  isAutoCustomer(id: string | null | undefined): boolean {
+    return Boolean(id && id === this.#autoCustomerId);
+  }
+
+  canAutoUpdateSettlement(): boolean {
+    if (this.#state.seeded) return false;
+    const rows = this.#state.draft.settlements;
+    if (rows.length === 0) return !this.#manualSettlementTouched;
+    if (rows.length === 1) {
+      const only = rows[0]!;
+      return only.key === this.#defaultAutoSettlementKey
+        && !this.#manualSettlementKeys.has(only.key)
+        && !this.#savedSettlementKeys.has(only.key);
+    }
+    return false;
+  }
+
+  applyAutoSettlement(method: CurrentSalesReferenceItem, account: CurrentSalesReferenceItem): boolean {
+    if (this.#state.disposed || !this.#scope.active || !this.canAutoUpdateSettlement()) return false;
+    if (isNonRetailCustomer(this.#state.draft.customer) || account.paymentMethodId !== method.id) return false;
+    const draft = this.#state.draft;
+    const cur = draft.settlements[0];
+    if (cur && cur.method?.id === method.id && cur.account?.id === account.id) return true;
+    const key = `local-settlement-${++this.#nextSettlement}`;
+    this.#defaultAutoSettlementKey = key;
+    const direction: 'RECEIVE' | 'REFUND' = draft.businessType === 'RETURN' ? 'REFUND' : 'RECEIVE';
+    return this.#edit({
+      ...draft,
+      settlements: [{ key, method: structuredClone(method), account: structuredClone(account), direction, amount: '0.00' }],
+    });
+  }
+
+  clearUntouchedAutoSettlement(): boolean {
+    if (this.#state.disposed || this.#state.seeded) return false;
+    const rows = this.#state.draft.settlements;
+    if (rows.length !== 1) return false;
+    const only = rows[0]!;
+    if (only.key !== this.#defaultAutoSettlementKey || this.#manualSettlementKeys.has(only.key) || this.#savedSettlementKeys.has(only.key)) {
+      return false;
+    }
+    this.#defaultAutoSettlementKey = null;
+    return this.#edit({ ...this.#state.draft, settlements: [] });
+  }
+
+  clearAutoCustomer(): boolean {
+    if (this.#state.disposed || this.#state.seeded) return false;
+    const c = this.#state.draft.customer;
+    if (!c || c.id !== this.#autoCustomerId) return false;
+    this.#customerRefreshSeq++;
+    this.#autoCustomerId = null;
+    this.#lastCustomerTier = c.priceTier ?? this.#lastCustomerTier;
+    this.#publish({ customerRefreshing: false });
+    return this.#edit({ ...this.#state.draft, customer: null });
   }
 
   applyDefaultSettlement(method: CurrentSalesReferenceItem, account: CurrentSalesReferenceItem, expectedDraft: SalesMatrixDraft): boolean {
@@ -375,9 +448,10 @@ export class V2SalesMatrixSession {
     }
     const key = `local-settlement-${++this.#nextSettlement}`;
     this.#defaultAutoSettlementKey = key;
+    const direction: 'RECEIVE' | 'REFUND' = this.#state.draft.businessType === 'RETURN' ? 'REFUND' : 'RECEIVE';
     const baseDraft: SalesMatrixDraft = {
       ...this.#state.draft,
-      settlements: [{ key, method: structuredClone(method), account: structuredClone(account), direction: 'RECEIVE', amount: '0.00' }],
+      settlements: [{ key, method: structuredClone(method), account: structuredClone(account), direction, amount: '0.00' }],
     };
     this.#publish({ draft: this.#syncAutoSettlements(baseDraft), errors: [], notice: null });
     return true;
@@ -421,36 +495,40 @@ export class V2SalesMatrixSession {
     return this.#edit({ ...draft, orderDiscount: formatMinorToYuan(nextMinor) });
   }
 
-  setHall(hall: CurrentSalesReferenceItem | null): { readonly clearedWarehouse: boolean } {
-    this.#touchedDefaults.add('hall');
+  setHall(hall: CurrentSalesReferenceItem | null, opts?: { readonly auto?: boolean }): { readonly clearedWarehouse: boolean; readonly hallChanged: boolean } {
+    const isAuto = Boolean(opts?.auto);
+    if (!isAuto) this.#touchedDefaults.add('hall');
     const draft = this.#state.draft;
+    const prevHallId = draft.hall?.id ?? null;
     if (!hall) {
+      this.#autoHallId = null;
       this.#touchedDefaults.add('warehouse');
       this.#savedWarehouse = null;
       this.#edit({ ...draft, hall: null, warehouse: null });
-      return { clearedWarehouse: Boolean(draft.warehouse) };
+      return { clearedWarehouse: Boolean(draft.warehouse), hallChanged: prevHallId !== null };
     }
+    this.#autoHallId = isAuto ? hall.id : null;
     const keepWarehouse = Boolean(
       draft.warehouse
       && (draft.warehouse.hallId === hall.id
         || (this.#savedWarehouse?.hallId === hall.id && this.#savedWarehouse.warehouseId === draft.warehouse.id)),
     );
     if (!keepWarehouse) {
-      this.#touchedDefaults.add('warehouse');
+      if (!isAuto) this.#touchedDefaults.add('warehouse');
       this.#savedWarehouse = null;
     }
     this.#edit({ ...draft, hall: structuredClone(hall), warehouse: keepWarehouse ? draft.warehouse : null });
-    return { clearedWarehouse: Boolean(draft.warehouse && !keepWarehouse) };
+    return { clearedWarehouse: Boolean(draft.warehouse && !keepWarehouse), hallChanged: prevHallId !== hall.id };
   }
 
-  setWarehouse(warehouse: CurrentSalesReferenceItem | null): boolean {
-    this.#touchedDefaults.add('warehouse');
+  setWarehouse(warehouse: CurrentSalesReferenceItem | null, opts?: { readonly auto?: boolean }): boolean {
+    if (!opts?.auto) this.#touchedDefaults.add('warehouse');
     const draft = this.#state.draft;
     if (!warehouse) return this.#edit({ ...draft, warehouse: null });
     const autoHall: CurrentSalesReferenceItem | null = !draft.hall && warehouse.hallId && warehouse.hallName
       ? { id: warehouse.hallId, name: warehouse.hallName, code: null, hallId: warehouse.hallId, hallName: warehouse.hallName, paymentMethodId: null, paymentMethodName: null }
       : null;
-    if (autoHall) this.#touchedDefaults.add('hall');
+    if (autoHall) this.#autoHallId = autoHall.id;
     return this.#edit({ ...draft, ...(autoHall ? { hall: autoHall } : {}), warehouse: structuredClone(warehouse) });
   }
 
@@ -461,6 +539,7 @@ export class V2SalesMatrixSession {
 
   clearCustomer(): boolean {
     this.#customerRefreshSeq++;
+    this.#autoCustomerId = null;
     this.#touchedDefaults.add('customer');
     this.#lastCustomerTier = this.#state.draft.customer?.priceTier ?? this.#lastCustomerTier;
     this.#publish({ customerRefreshing: false });
@@ -476,10 +555,11 @@ export class V2SalesMatrixSession {
     return draft.rows.length > 0;
   }
 
-  async applyCustomer(nextCustomer: CurrentSalesReferenceItem, recalculatePrices: boolean): Promise<boolean> {
+  async applyCustomer(nextCustomer: CurrentSalesReferenceItem, recalculatePrices: boolean, opts?: { readonly auto?: boolean }): Promise<boolean> {
     if (this.#state.disposed || !this.#scope.active) return false;
+    const isAuto = Boolean(opts?.auto);
     const refreshSeq = ++this.#customerRefreshSeq;
-    this.#touchedDefaults.add('customer');
+    if (!isAuto) this.#touchedDefaults.add('customer');
     const draft = this.#state.draft;
     const expectedHallId = draft.hall?.id ?? null;
     const oldTier = draft.customer?.priceTier ?? this.#lastCustomerTier ?? 'retail_price';
@@ -487,14 +567,26 @@ export class V2SalesMatrixSession {
     const customerChanged = (draft.customer?.id ?? null) !== nextCustomer.id;
     const tierChanged = oldTier !== nextTier || (draft.customer === null && nextTier !== 'retail_price');
 
-    const pruneUntouchedAutoForNonRetail = (rows: readonly SalesSettlementInputLike[]): readonly SalesSettlementInputLike[] => {
-      if (!isNonRetailCustomer(nextCustomer)) return rows;
-      const onlyUntouchedAuto = rows.length === 1
-        && rows[0]!.key === this.#defaultAutoSettlementKey
-        && !this.#manualSettlementKeys.has(rows[0]!.key)
-        && !this.#savedSettlementKeys.has(rows[0]!.key);
-      if (onlyUntouchedAuto) {
-        this.#defaultAutoSettlementKey = null;
+    const normalizeSettlementsForCustomer = (rows: readonly SalesSettlementInputLike[]): readonly SalesSettlementInputLike[] => {
+      if (isNonRetailCustomer(nextCustomer)) {
+        const onlyUntouchedAuto = rows.length === 1
+          && rows[0]!.key === this.#defaultAutoSettlementKey
+          && !this.#manualSettlementKeys.has(rows[0]!.key)
+          && !this.#savedSettlementKeys.has(rows[0]!.key);
+        if (onlyUntouchedAuto) {
+          this.#defaultAutoSettlementKey = null;
+          return [];
+        }
+        return rows;
+      }
+      // Switching back to a retail customer clears explicit wholesale credit-sale placeholder row
+      const onlyCreditZero = rows.length === 1
+        && !rows[0]!.method
+        && !rows[0]!.account
+        && isExplicitZeroSettlementRow(rows[0]!);
+      if (onlyCreditZero) {
+        this.#manualSettlementKeys.delete(rows[0]!.key);
+        this.#manualSettlementTouched = false;
         return [];
       }
       return rows;
@@ -503,7 +595,6 @@ export class V2SalesMatrixSession {
     const autoHall: CurrentSalesReferenceItem | null = !draft.hall && nextCustomer.hallId && nextCustomer.hallName
       ? { id: nextCustomer.hallId, name: nextCustomer.hallName, code: null, hallId: nextCustomer.hallId, hallName: nextCustomer.hallName, paymentMethodId: null, paymentMethodName: null }
       : null;
-    if (autoHall) this.#touchedDefaults.add('hall');
 
     const hasRows = draft.rows.length > 0;
     const hasStalePricing = customerChanged && hasRows && (
@@ -517,14 +608,16 @@ export class V2SalesMatrixSession {
           ? { ...r, product: { ...r.product, lastDealPrice: null, lastDealDate: null } }
           : r))
         : draft.rows;
+      if (autoHall && !this.#state.seeded) this.#autoHallId = autoHall.id;
       this.#lastCustomerTier = nextTier;
+      this.#autoCustomerId = isAuto ? nextCustomer.id : null;
       this.#publish({ customerRefreshing: false });
       this.#edit({
         ...draft,
         ...(autoHall ? { hall: autoHall } : {}),
         customer: structuredClone(nextCustomer),
         rows: nextRows,
-        settlements: pruneUntouchedAutoForNonRetail(draft.settlements),
+        settlements: normalizeSettlementsForCustomer(draft.settlements),
       });
       return true;
     }
@@ -619,13 +712,15 @@ export class V2SalesMatrixSession {
       };
     });
 
+    if (autoHall && !latestDraft.hall && !this.#state.seeded) this.#autoHallId = autoHall.id;
     this.#lastCustomerTier = nextTier;
+    this.#autoCustomerId = isAuto ? nextCustomer.id : null;
     this.#edit({
       ...latestDraft,
       ...(autoHall && !latestDraft.hall ? { hall: autoHall } : {}),
       customer: structuredClone(nextCustomer),
       rows: nextRows,
-      settlements: pruneUntouchedAutoForNonRetail(latestDraft.settlements),
+      settlements: normalizeSettlementsForCustomer(latestDraft.settlements),
     });
     return true;
   }
@@ -657,6 +752,7 @@ export class V2SalesMatrixSession {
     });
     this.#manualSettlementKeys.clear();
     this.#savedSettlementKeys.clear();
+    this.#manualSettlementTouched = false;
     this.#defaultAutoSettlementKey = null;
     this.#edit({
       ...this.#state.draft,
@@ -1410,6 +1506,7 @@ export class V2SalesMatrixSession {
     const draft = this.#state.draft;
     if (this.#state.disposed) return false;
     this.#touchedDefaults.add('settlement');
+    this.#manualSettlementTouched = true;
     if (draft.settlements.length >= 3) {
       this.#publish({ notice: '最多添加 3 笔收退款，原输入已保留。' });
       return false;
@@ -1460,6 +1557,7 @@ export class V2SalesMatrixSession {
   setSettlementMethod(key: string | null, method: CurrentSalesReferenceItem | null): boolean {
     const draft = this.#state.draft;
     this.#touchedDefaults.add('settlement');
+    this.#manualSettlementTouched = true;
     if (key === null) {
       if (!method || draft.settlements.length >= 3) return false;
       const nextKey = `local-settlement-${++this.#nextSettlement}`;
@@ -1475,6 +1573,16 @@ export class V2SalesMatrixSession {
       });
     }
     if (key === this.#defaultAutoSettlementKey) this.#defaultAutoSettlementKey = null;
+    if (!method) {
+      const targetRow = draft.settlements.find(r => r.key === key);
+      if (targetRow && targetRow.amount.trim() === '') {
+        this.#manualSettlementKeys.delete(key);
+        return this.#edit({
+          ...draft,
+          settlements: draft.settlements.filter(r => r.key !== key),
+        });
+      }
+    }
     return this.#edit({
       ...draft,
       settlements: draft.settlements.map(r => (r.key === key
@@ -1486,6 +1594,7 @@ export class V2SalesMatrixSession {
   setSettlementAccount(key: string, account: CurrentSalesReferenceItem | null): boolean {
     const draft = this.#state.draft;
     this.#touchedDefaults.add('settlement');
+    this.#manualSettlementTouched = true;
     if (key === this.#defaultAutoSettlementKey) this.#defaultAutoSettlementKey = null;
     return this.#edit({
       ...draft,
@@ -1498,6 +1607,7 @@ export class V2SalesMatrixSession {
   updateSignedSettlement(key: string | null, raw: string): boolean {
     if (this.#state.disposed) return false;
     this.#touchedDefaults.add('settlement');
+    this.#manualSettlementTouched = true;
     const neg = raw.startsWith('-');
     const val = neg ? raw.slice(1) : raw;
     const direction: 'RECEIVE' | 'REFUND' = neg ? 'REFUND' : 'RECEIVE';
@@ -1519,6 +1629,7 @@ export class V2SalesMatrixSession {
 
   removeSettlement(key: string): boolean {
     this.#touchedDefaults.add('settlement');
+    this.#manualSettlementTouched = true;
     this.#manualSettlementKeys.delete(key);
     return this.#edit({
       ...this.#state.draft,
@@ -1529,6 +1640,7 @@ export class V2SalesMatrixSession {
   setExplicitCreditSale(enabled: boolean): boolean {
     if (this.#state.disposed) return false;
     this.#touchedDefaults.add('settlement');
+    this.#manualSettlementTouched = true;
     this.#defaultAutoSettlementKey = null;
     this.#manualSettlementKeys.clear();
     if (enabled) {
@@ -1889,6 +2001,9 @@ export class V2SalesMatrixSession {
       for (const s of settlements) this.#manualSettlementKeys.add(s.key);
     }
 
+    this.#autoHallId = null;
+    this.#autoCustomerId = null;
+    this.#manualSettlementTouched = true;
     this.#revision++;
     this.#publish({ draft, dirty: false, seeded: true, customerRefreshing: false, errors: [], notice: null });
     return true;
@@ -2116,6 +2231,9 @@ export class V2SalesMatrixSession {
   reset(discardConfirmed = false): boolean {
     if (this.#state.disposed || (this.#state.dirty && !discardConfirmed)) return false;
     this.#salespersonDefaultClosed = false;
+    this.#autoHallId = null;
+    this.#autoCustomerId = null;
+    this.#manualSettlementTouched = false;
     this.#touchedDefaults.clear();
     this.#manualSettlementKeys.clear();
     this.#savedSettlementKeys.clear();

@@ -1035,3 +1035,94 @@ test('SKU view refactor: read-only discount back-calculation, inline size change
 
   scope.dispose();
 });
+
+test('auto-vs-manual header linkage: hall/customer/settlement cascade without overwriting manual choices', async () => {
+  const scope = new ReadScope(
+    { accountId: uid(91), sessionRevision: '1', permissionRevision: '1', role: 'ADMIN', roles: ['ADMIN'] },
+    'sales-linkage',
+    null,
+    () => {},
+  );
+  const hallAId = entityId('hall', uid(92));
+  const hallBId = entityId('hall', uid(93));
+  const hallA: CurrentSalesReferenceItem = { id: hallAId, code: 'HA', name: '金华之心AMJ', hallId: hallAId, hallName: '金华之心AMJ', paymentMethodId: null, paymentMethodName: null };
+  const hallB: CurrentSalesReferenceItem = { id: hallBId, code: 'HB', name: '宁海大厦ST', hallId: hallBId, hallName: '宁海大厦ST', paymentMethodId: null, paymentMethodName: null };
+  const custA: CurrentSalesReferenceItem = { id: entityId('customer', uid(94)), code: 'CA', name: '金华之心AMJ零售客户', hallId: hallAId, hallName: '金华之心AMJ', paymentMethodId: null, paymentMethodName: null, isHallDefaultCustomer: true, priceTier: 'retail_price' };
+  const custB: CurrentSalesReferenceItem = { id: entityId('customer', uid(95)), code: 'CB', name: '宁海大厦ST零售客户', hallId: hallBId, hallName: '宁海大厦ST', paymentMethodId: null, paymentMethodName: null, isHallDefaultCustomer: true, priceTier: 'retail_price' };
+  const wholesaleCust: CurrentSalesReferenceItem = { id: entityId('customer', uid(96)), code: 'CW', name: '方钱江 诸暨', hallId: null, hallName: null, paymentMethodId: null, paymentMethodName: null, isHallDefaultCustomer: false, priceTier: 'wholesale5_price', balance: '12500.00', creditLimit: '50000.00' };
+  const pmAId = entityId('paymentMethod', uid(97));
+  const pmA: CurrentSalesReferenceItem = { id: pmAId, code: 'PMA', name: '商场收银台', hallId: hallAId, hallName: '金华之心AMJ', paymentMethodId: null, paymentMethodName: null };
+  const acctA: CurrentSalesReferenceItem = { id: entityId('paymentAccount', uid(98)), code: 'AA', name: '金华之心收银台', hallId: hallAId, hallName: '金华之心AMJ', paymentMethodId: pmAId, paymentMethodName: '商场收银台' };
+  const acctB: CurrentSalesReferenceItem = { id: entityId('paymentAccount', uid(99)), code: 'AB', name: '宁海大厦收银台', hallId: hallBId, hallName: '宁海大厦ST', paymentMethodId: pmAId, paymentMethodName: '商场收银台' };
+
+  const sess = new V2SalesMatrixSession(scope, {
+    readProductSkus: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 0n, items: [] }),
+    readProducts: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 0n, items: [] }),
+  } as any);
+
+  // 1. Fresh create allows auto hall, customer, and settlement
+  assert.equal(sess.canAutoUpdateHall(), true);
+  assert.equal(sess.canAutoUpdateCustomer(), true);
+  assert.equal(sess.canAutoUpdateSettlement(), true);
+
+  // 2. Auto-filled hall (e.g. from salesperson) remains auto-updatable until manually set
+  sess.setHall(hallA, { auto: true });
+  assert.equal(sess.canAutoUpdateHall(), true);
+  await sess.applyCustomer(custA, false, { auto: true });
+  assert.equal(sess.isAutoCustomer(custA.id), true);
+  assert.equal(sess.canAutoUpdateCustomer(), true);
+  assert.equal(sess.applyAutoSettlement(pmA, acctA), true);
+  assert.equal(sess.getSnapshot().draft.settlements[0]!.account?.id, acctA.id);
+  assert.equal(sess.canAutoUpdateSettlement(), true);
+
+  // 3. Manually switching hall locks hall as manual, while still allowing auto retail customer & auto settlement to track new hall
+  sess.setHall(hallB);
+  assert.equal(sess.canAutoUpdateHall(), false);
+  assert.equal(sess.canAutoUpdateCustomer(), true);
+  await sess.applyCustomer(custB, false, { auto: true });
+  assert.equal(sess.getSnapshot().draft.customer?.id, custB.id);
+  assert.equal(sess.applyAutoSettlement(pmA, acctB), true);
+  assert.equal(sess.getSnapshot().draft.settlements[0]!.account?.id, acctB.id);
+
+  // 4. Manually picking a wholesale customer locks customer, prunes untouched retail auto settlement, and blocks retail auto-fill
+  await sess.applyCustomer(wholesaleCust, false);
+  assert.equal(sess.canAutoUpdateCustomer(), false);
+  assert.equal(sess.getSnapshot().draft.settlements.length, 0);
+  assert.equal(sess.applyAutoSettlement(pmA, acctB), false);
+
+  // 5. Toggling explicit credit sale on wholesale, then switching back to retail clears the credit row and re-enables auto settlement
+  sess.setExplicitCreditSale(true);
+  assert.equal(sess.getSnapshot().draft.settlements.length, 1);
+  assert.equal(sess.getSnapshot().draft.settlements[0]!.amount, '0');
+  await sess.applyCustomer(custB, false);
+  assert.equal(sess.getSnapshot().draft.settlements.length, 0);
+  assert.equal(sess.canAutoUpdateSettlement(), true);
+  assert.equal(sess.applyAutoSettlement(pmA, acctB), true);
+  assert.equal(sess.getSnapshot().draft.settlements[0]!.account?.id, acctB.id);
+
+  // 6. Manually editing settlement amount prevents subsequent auto-replacement
+  sess.updateSignedSettlement(sess.getSnapshot().draft.settlements[0]!.key, '200.00');
+  assert.equal(sess.canAutoUpdateSettlement(), false);
+  assert.equal(sess.applyAutoSettlement(pmA, acctA), false);
+  assert.equal(sess.getSnapshot().draft.settlements[0]!.account?.id, acctB.id);
+
+  // 7. RETURN mode: clearing payment method on an empty-amount row removes the orphan REFUND row cleanly
+  sess.setBusinessMode('RETURN_EXCHANGE');
+  assert.equal(sess.getSnapshot().draft.businessType, 'RETURN');
+  sess.setSettlementMethod(null, pmA);
+  assert.equal(sess.getSnapshot().draft.settlements.length, 1);
+  assert.equal(sess.getSnapshot().draft.settlements[0]!.direction, 'REFUND');
+  sess.setSettlementMethod(sess.getSnapshot().draft.settlements[0]!.key, null);
+  assert.equal(sess.getSnapshot().draft.settlements.length, 0);
+
+  // 8. applyDefaultSettlement respects RETURN businessType direction
+  const retSess = new V2SalesMatrixSession(scope, {
+    readProductSkus: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 0n, items: [] }),
+    readProducts: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 0n, items: [] }),
+  } as any);
+  retSess.setBusinessMode('RETURN_EXCHANGE');
+  assert.equal(retSess.applyDefaultSettlement(pmA, acctA, retSess.getSnapshot().draft), true);
+  assert.equal(retSess.getSnapshot().draft.settlements[0]!.direction, 'REFUND');
+
+  scope.dispose();
+});

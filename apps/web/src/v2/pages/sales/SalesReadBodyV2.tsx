@@ -167,37 +167,10 @@ export function SalesReadBodyV2(p: {
   );
   const typeDisplay = h.businessType === 'SALE' ? '销售' : pureReturn ? '退货' : '退货/换货';
 
-  const orderDiscountMinor = BigInt(h.orderDiscount);
-  const showRoundOffRead = h.businessType === 'SALE' && orderDiscountMinor > 0n;
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 0%', minHeight: 0 }}>
       <div className="td-doc-meta is-readonly sales-meta-card">
-        <div className="sales-meta-band-1">
-          <div className="td-meta-field sales-span-6">
-            <div className="sales-field-head">
-              <span className="td-meta-label">客户</span>
-              {showBalance ? (
-                <span className="sales-inline-balance">
-                  <span>{formatBalanceText(balanceMinor)}</span>
-                  {limitMinor !== null ? <span className="sales-credit-meta"> · 额度 {formatCreditLimitText(limitMinor)}</span> : null}
-                </span>
-              ) : null}
-            </div>
-            <div className="td-ro-val" title={n.customerName ?? ''}>{n.customerName ?? '—'}</div>
-          </div>
-          <div className="td-meta-field sales-span-4">
-            <span className="td-meta-label">营业厅</span>
-            <div className="td-ro-val" title={hallDisplay}>{hallDisplay}</div>
-          </div>
-          <div className="td-meta-field sales-span-4">
-            <span className="td-meta-label">出库仓</span>
-            <div className="td-ro-val" title={n.warehouseName ?? ''}>{n.warehouseName ?? '—'}</div>
-          </div>
-          <div className="td-meta-field sales-span-3">
-            <span className="td-meta-label">营业员</span>
-            <div className="td-ro-val" title={n.salespersonName ?? ''}>{n.salespersonName ?? '—'}</div>
-          </div>
+        <div className="sales-meta-row-1">
           <div className="td-meta-field sales-span-4">
             <span className="td-meta-label">单据日期</span>
             <div className="td-ro-val">{h.businessDate}</div>
@@ -206,16 +179,49 @@ export function SalesReadBodyV2(p: {
             <span className="td-meta-label">业务类型</span>
             <div className={`td-ro-val${h.businessType !== 'SALE' ? ' sales-neg-num' : ''}`}>{typeDisplay}</div>
           </div>
+          <div className="td-meta-field sales-span-5">
+            <span className="td-meta-label">营业员</span>
+            <div className="td-ro-val" title={n.salespersonName ?? ''}>{n.salespersonName ?? '—'}</div>
+          </div>
+          <div className="td-meta-field sales-span-6">
+            <span className="td-meta-label">营业厅</span>
+            <div className="td-ro-val" title={hallDisplay}>{hallDisplay}</div>
+          </div>
+          <div className="td-meta-field sales-span-6">
+            <span className="td-meta-label">出库仓</span>
+            <div className="td-ro-val" title={n.warehouseName ?? ''}>{n.warehouseName ?? '—'}</div>
+          </div>
         </div>
 
         <div className="sales-header-divider" />
 
-        <div className="sales-meta-band-2">
-          <div className={`td-meta-field ${showRoundOffRead ? 'sales-span-13' : 'sales-span-16'}`}>
+        <div className="sales-meta-row-2">
+          <div className="td-meta-field sales-span-6">
+            <span className="td-meta-label">客户</span>
+            <div className="td-ro-val" title={n.customerName ?? ''}>{n.customerName ?? '—'}</div>
+          </div>
+
+          <div className="td-meta-field sales-span-4">
+            <div className="sales-field-head">
+              <span className="td-meta-label">客户余额</span>
+              {showBalance && limitMinor !== null ? (
+                <span className="sales-credit-meta">额度 {formatCreditLimitText(limitMinor)}</span>
+              ) : null}
+            </div>
+            <div className="sales-balance-slot is-readonly">
+              {showBalance ? (
+                <strong className="sales-balance-val">{formatBalanceText(balanceMinor)}</strong>
+              ) : (
+                <span className="sales-balance-muted">零售现结</span>
+              )}
+            </div>
+          </div>
+
+          <div className="td-meta-field sales-span-14">
             <div className="sales-field-head">
               <span className="td-meta-label">{pureReturn ? '退款' : '收款'}</span>
               {paymentSummaryText ? (
-                <span className={`sales-payment-status ${difference === 0n ? 'is-balanced' : 'is-unbalanced'}`}>
+                <span className={`sales-payment-status ${difference === 0n ? 'is-balanced' : (difference < 0n && !pureReturn ? 'is-over' : 'is-unbalanced')}`}>
                   {paymentSummaryText}
                 </span>
               ) : null}
@@ -240,16 +246,11 @@ export function SalesReadBodyV2(p: {
               )}
             </div>
           </div>
+        </div>
 
-          {showRoundOffRead ? (
-            <div className="td-meta-field sales-span-3">
-              <span className="td-meta-label">抹零</span>
-              <div className="td-ro-val nj-tabular">¥{salesInputMoney(h.orderDiscount)}</div>
-            </div>
-          ) : null}
-
-          <div className="td-meta-field sales-span-8">
-            <span className="td-meta-label">备注</span>
+        <div className="sales-meta-note-row is-readonly">
+          <span className="td-meta-label sales-note-label">备注</span>
+          <div className="sales-note-input-wrap">
             {p.preservingMode ? (
               <UiFilterInput
                 aria-label="备注"
