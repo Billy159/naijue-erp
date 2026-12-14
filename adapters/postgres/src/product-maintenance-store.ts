@@ -353,13 +353,14 @@ class ProductTransaction implements ProductMaintenanceTransaction {
         UNION SELECT DISTINCT thickness::text FROM naijue_erp.product WHERE deleted_at IS NULL AND thickness IS NOT NULL) t(value)) m` },
       "collar-pants-types": { from: `(SELECT id, name, code FROM (
         VALUES
-          ('01','圆领','01'),('02','中领','02'),('03','高领','03'),('15','西装领','15'),('16','翻领','16'),
-          ('17','立领','17'),('18','立翻领','18'),('19','棒球领','19'),('20','带帽','20'),('21','交叉领','21'),
-          ('22','正常裤脚','22'),('23','裤脚偏小','23'),('24','裤脚偏大','24'),('26','大版裤','26'),('27','小脚裤','27')
+          ('圆领','圆领',NULL::text),('中领','中领',NULL::text),('高领','高领',NULL::text),('西装领','西装领',NULL::text),('翻领','翻领',NULL::text),
+          ('立领','立领',NULL::text),('立翻领','立翻领',NULL::text),('棒球领','棒球领',NULL::text),('带帽','带帽',NULL::text),('交叉领','交叉领',NULL::text),
+          ('平驳头','平驳头',NULL::text),('枪驳头','枪驳头',NULL::text),
+          ('正常裤脚','正常裤脚',NULL::text),('裤脚偏小','裤脚偏小',NULL::text),('裤脚偏大','裤脚偏大',NULL::text),('大版裤','大版裤',NULL::text),('小脚裤','小脚裤',NULL::text),('直筒','直筒',NULL::text)
         UNION
         SELECT DISTINCT collar_pants_type::text, collar_pants_type::text, NULL::text FROM naijue_erp.product
         WHERE deleted_at IS NULL AND collar_pants_type IS NOT NULL
-          AND collar_pants_type NOT IN ('01','02','03','15','16','17','18','19','20','21','22','23','24','26','27')
+          AND collar_pants_type NOT IN ('圆领','中领','高领','西装领','翻领','立领','立翻领','棒球领','带帽','交叉领','平驳头','枪驳头','正常裤脚','裤脚偏小','裤脚偏大','大版裤','小脚裤','直筒')
       ) s(id, name, code)) m`, where: "true", id: "m.id", name: "m.name", code: "m.code", parent: "NULL::text", version: "NULL::integer" }
     };
     const d = definitions[q.kind];
