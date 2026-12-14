@@ -907,5 +907,131 @@ test('SKU view refactor: read-only discount back-calculation, inline size change
   assert.equal(catSummary?.items[0]!.categoryName, '毛衫');
   assert.equal(catSummary?.items[0]!.value, '2');
 
+  // Inline multi-select spec split (color / fit / size) spawns sibling rows right underneath
+  const colorWhite = entityId('color', uid(79));
+  const fitB = entityId('fit', uid(80));
+  const skuWhiteM: CurrentFormSku = { ...skuM, id: entityId('sku', uid(85)), skuCode: 'NJ2603-WHT-A-M', colorId: colorWhite, colorName: '白色' };
+  const skuBlackBM: CurrentFormSku = { ...skuM, id: entityId('sku', uid(86)), skuCode: 'NJ2603-BLK-B-M', fitId: fitB, fitName: 'B版' };
+  const multiSess = new V2SalesMatrixSession(scope, {
+    readProductSkus: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 4n, items: [skuM, skuL, skuWhiteM, skuBlackBM] }),
+  } as any);
+  multiSess.setHall(hall);
+  multiSess.setWarehouse(wh);
+  multiSess.setSalesperson(sp);
+  await multiSess.applyCustomer(cust, false);
+  const mRow = await multiSess.addProductRow(product);
+  assert.ok(mRow.ok && mRow.rowId);
+
+  // Split by 2 colors -> creates 2 rows (黑色 & 白色)
+  const colorSplit = multiSess.replaceRowSpecsMultiple(mRow.rowId, 'color', [colorId, colorWhite]);
+  assert.equal(colorSplit.status, 'updated');
+  assert.equal(multiSess.getSnapshot().draft.rows.length, 2);
+  assert.equal(multiSess.getSnapshot().draft.rows[0]!.color?.id, colorId);
+  assert.equal(multiSess.getSnapshot().draft.rows[1]!.color?.id, colorWhite);
+  assert.equal(multiSess.getSnapshot().draft.rows[1]!.size?.id, sizeM); // 白色 only has 1 size M -> auto-filled
+
+  // Split row 0 (黑色) by 2 fits -> expands into 3 rows total (黑色A版, 黑色B版, 白色A版M)
+  const fitSplit = multiSess.replaceRowSpecsMultiple(multiSess.getSnapshot().draft.rows[0]!.id, 'fit', [fitId, fitB]);
+  assert.equal(fitSplit.status, 'updated');
+  assert.equal(multiSess.getSnapshot().draft.rows.length, 3);
+  assert.equal(multiSess.getSnapshot().draft.rows[0]!.fit?.id, fitId);
+  assert.equal(multiSess.getSnapshot().draft.rows[1]!.fit?.id, fitB);
+
+  // Split row 0 (黑色A版) by 2 sizes (M, L) -> expands into 4 rows total with qty '1' each
+  const sizeSplit = multiSess.replaceRowSpecsMultiple(multiSess.getSnapshot().draft.rows[0]!.id, 'size', [sizeM, sizeL]);
+  assert.equal(sizeSplit.status, 'updated');
+  assert.equal(multiSess.getSnapshot().draft.rows.length, 4);
+  assert.equal(multiSess.getSnapshot().draft.rows[0]!.size?.id, sizeM);
+  assert.equal(multiSess.getSnapshot().draft.rows[0]!.sizeQuantities[sizeM], '1');
+  assert.equal(multiSess.getSnapshot().draft.rows[1]!.size?.id, sizeL);
+  assert.equal(multiSess.getSnapshot().draft.rows[1]!.sizeQuantities[sizeL], '1');
+
+  // Splitting a NEG empty-qty row spawns '-1' rows and clears non-zero orderDiscount
+  const negRowId = multiSess.getSnapshot().draft.rows[1]!.id;
+  multiSess.setRowQuantity(negRowId, '-1');
+  multiSess.setRowQuantity(negRowId, ''); // clears qty while retaining direction === 'NEG'
+  multiSess.setHeader({ orderDiscount: '10.00' });
+  assert.equal(multiSess.getSnapshot().draft.orderDiscount, '10.00');
+  const negSplit = multiSess.replaceRowSpecsMultiple(negRowId, 'size', [sizeM, sizeL]);
+  assert.equal(negSplit.status, 'updated');
+  assert.equal(multiSess.getSnapshot().draft.orderDiscount, '0.00');
+  assert.match(multiSess.getSnapshot().notice ?? '', /整单优惠/);
+
+  // Saved historical/disabled spec not present in row.skus is preserved when multi-selecting alongside a valid spec
+  const legacySizeId = entityId('size', uid(89));
+  const legacySkuId = entityId('sku', uid(84));
+  const legacySku: CurrentFormSku = { ...skuM, id: legacySkuId, skuCode: 'NJ2603-BLK-A-OLD', sizeId: legacySizeId, sizeName: '历史停用码' };
+  const savedSess = new V2SalesMatrixSession(scope, {
+    readSavedEditSkuBatch: async () => ({
+      skus: [legacySku],
+      products: [{ productId: prodId, state: 'ELIGIBLE', sizeGroupId: sgId }],
+    }),
+    readProductSkus: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 3n, items: [skuM, skuL, skuWhiteM] }),
+    readProducts: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 1n, items: [product] }),
+  } as any);
+  const hydratedOk = await savedSess.initializeFromDetail({
+    document: {
+      header: {
+        id: entityId('sales', uid(88)),
+        documentNo: 'SA-2026-12-9001',
+        businessDate: '2026-12-14',
+        businessType: 'SALE',
+        status: 'DRAFT',
+        version: 1,
+        hallId: hall.id,
+        salespersonId: sp.id,
+        customerId: cust.id,
+        warehouseId: wh.id,
+        orderDiscount: '0',
+        note: '',
+        historicalSaleOrigin: null,
+      },
+      lines: [{
+        id: entityId('salesLine', uid(87)),
+        lineNo: 1,
+        skuId: legacySkuId,
+        quantity: '2',
+        pricingRule: 'UNIT_PRICE',
+        dealPrice: '86800',
+        referencePrice: '86800',
+        discountTenths: null,
+        isGift: false,
+        zeroConfirmed: false,
+      }],
+      settlements: [],
+    },
+    settlementNames: [],
+    referenceNames: {
+      hallName: hall.name,
+      salespersonName: sp.name,
+      customerName: cust.name,
+      warehouseName: wh.name,
+    },
+    customerPricing: {
+      priceTier: 'retail_price',
+      creditLimit: null,
+      balance: '0',
+      isHallDefaultCustomer: true,
+    },
+  } as any, scope.signal);
+  assert.equal(hydratedOk, true);
+  const savedRowId = savedSess.getSnapshot().draft.rows[0]!.id;
+  // Splitting by color while keeping original color preserves historical size & sourceLineBySize on original row
+  const legacyColorSplit = savedSess.replaceRowSpecsMultiple(savedRowId, 'color', [colorId, colorWhite]);
+  assert.equal(legacyColorSplit.status, 'updated');
+  assert.equal(savedSess.getSnapshot().draft.rows.length, 2);
+  assert.equal(savedSess.getSnapshot().draft.rows[0]!.size?.id, legacySizeId);
+  assert.ok(savedSess.getSnapshot().draft.rows[0]!.sourceLineBySize[legacySizeId]);
+  assert.equal(savedSess.getSnapshot().draft.rows[1]!.color?.id, colorWhite);
+  assert.equal(savedSess.getSnapshot().draft.rows[1]!.size?.id, sizeM);
+
+  // Splitting by size also preserves historical size alongside a newly selected valid size
+  const legacySplit = savedSess.replaceRowSpecsMultiple(savedSess.getSnapshot().draft.rows[0]!.id, 'size', [legacySizeId, sizeM]);
+  assert.equal(legacySplit.status, 'updated');
+  assert.equal(savedSess.getSnapshot().draft.rows.length, 3);
+  assert.equal(savedSess.getSnapshot().draft.rows[0]!.size?.id, legacySizeId);
+  assert.equal(savedSess.getSnapshot().draft.rows[0]!.size?.name, '历史停用码');
+  assert.equal(savedSess.getSnapshot().draft.rows[1]!.size?.id, sizeM);
+
   scope.dispose();
 });
