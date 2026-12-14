@@ -218,7 +218,7 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
 
   const trends = await q(`/* analysis:trends */
     SELECT s.product_id, sh.hall_id,
-      SUM(sl.quantity) FILTER (WHERE sh.business_date BETWEEN $1::date - 29 AND $1) AS sold30d,
+      SUM(sl.quantity) FILTER (WHERE sh.business_date BETWEEN $1::date - 59 AND $1) AS sold60d,
       SUM(sl.quantity) FILTER (WHERE sh.business_date BETWEEN $1::date - 13 AND $1) AS recent,
       SUM(sl.quantity) FILTER (WHERE sh.business_date BETWEEN $1::date - 27 AND $1::date - 14) AS previous,
       SUM(sl.quantity) FILTER (WHERE sh.business_date BETWEEN $2::date AND $3::date) AS ly
@@ -227,11 +227,11 @@ async function loadFacts(q: PgQuery, meta: AnalysisMeta, query: AnalysisQuery, p
     JOIN naijue_erp.sku s ON s.id = sl.sku_id
     JOIN naijue_erp.warehouse w ON w.id = sh.warehouse_id AND w.name NOT LIKE '%特卖%'
     WHERE sh.status = 'APPROVED' AND sh.hall_id = ANY($4::uuid[]) AND s.product_id = ANY($5::uuid[])
-      AND (sh.business_date BETWEEN $1::date - 29 AND $1 OR sh.business_date BETWEEN $2 AND $3)
+      AND (sh.business_date BETWEEN $1::date - 59 AND $1 OR sh.business_date BETWEEN $2 AND $3)
     GROUP BY s.product_id, sh.hall_id`, [query.endDate, query.lyStart, query.lyEnd, halls, ids]);
   for (const r of trends.rows) {
     const h = hallFacts(products.get(String(r.product_id))!, String(r.hall_id));
-    h.sold30d = safeSales(saleInteger(r.sold30d));
+    h.sold60d = safeSales(saleInteger(r.sold60d));
     h.sold14d = saleInteger(r.recent);
     h.prev14d = saleInteger(r.previous);
     h.lySold = r.ly == null ? null : saleInteger(r.ly);

@@ -96,7 +96,7 @@ export function assessCapacity(onShelfCount: number, sold30d: number, uncertainS
   return { onShelfCount, sold30d, isCrowded, suggestion: isCrowded ? "先退旧款再铺" : pending ? "库存待核，暂缓建议" : "可直接铺货" };
 }
 
-type AllocationHall = Pick<HallAnalysis, "hallId" | "hallName" | "city" | "cells" | "sold" | "sold30d" | "daysInHall" | "daysSinceArrival"> & { readonly hasWarehouseNeg?: boolean };
+type AllocationHall = Pick<HallAnalysis, "hallId" | "hallName" | "city" | "cells" | "sold" | "sold60d" | "daysInHall" | "daysSinceArrival"> & { readonly hasWarehouseNeg?: boolean };
 const specKey = (s: Spec) => [s.colorId, s.fitId, s.sizeId].join("/");
 export function addStock(a: number | null, b: number | null): number | null {
   return a !== null && b !== null && Number.isSafeInteger(a + b) ? a + b : null;
@@ -119,16 +119,16 @@ function line({ skuId, colorId, fitId, sizeId }: Spec, quantity: number): RouteL
 
 // 调出资格与抽屉的滞销标记使用同一保护期和留码规则。
 export function newArrival(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival">) {
-  return (h.daysInHall ?? 30) < 21 || (h.daysSinceArrival ?? 30) < 21;
+  return (h.daysInHall ?? 60) < 21 || (h.daysSinceArrival ?? 60) < 21;
 }
-export function donorPolicy(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival" | "sold30d">) {
-  const days = h.daysInHall ?? 30;
-  if (newArrival(h) || h.sold30d > 1) return "protected";
-  return days >= 30 && h.sold30d === 0 ? "full" : "surplus";
+export function donorPolicy(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival" | "sold60d">) {
+  const days = h.daysInHall ?? 60;
+  if (newArrival(h) || h.sold60d > 1) return "protected";
+  return days >= 60 && h.sold60d === 0 ? "full" : "surplus";
 }
 
-export function canReplenish(h: Pick<AllocationHall, "sold" | "sold30d" | "daysInHall" | "daysSinceArrival">) {
-  return h.sold >= 3 && h.sold30d > 0 && donorPolicy(h) === "protected";
+export function canReplenish(h: Pick<AllocationHall, "sold" | "sold60d" | "daysInHall" | "daysSinceArrival">) {
+  return h.sold >= 3 && h.sold60d > 0 && donorPolicy(h) === "protected";
 }
 
 // 每个真缺码先补一件。所有目标厅共享本次可用量，优先照顾销量高的店。
@@ -194,7 +194,7 @@ export function computeAllocationRoutes(
       donor.lastRoute = routes.length;
       routes.push({ type: "CROSS", fromHallId: donor.h.hallId, fromName: donor.h.hallName,
         toHallId: target.hallId, toName: target.hallName, lines: picked, sameCity, isFullClear: donor.canClearAll,
-        note: !donor.full ? "只抽重码，原店留齐码" : donor.canClearAll ? "30天0销，可整款调出"
+        note: !donor.full ? "只抽重码，原店留齐码" : donor.canClearAll ? "60天0销，可整款调出"
           : `仅调出可调拨规格（${donor.remaining}，需另行处理）` });
     }
   }
@@ -205,9 +205,9 @@ export function computeAllocationRoutes(
     const partial = `退回可调拨 ${left} 件（${remaining}，需另行处理）`;
     if (lastRoute < 0) {
       routes.push({ type: "RETURN", fromHallId: h.hallId, fromName: h.hallName, toHallId: null, toName: sourceName,
-        lines, sameCity: false, isFullClear: canClearAll, note: canClearAll ? `30天0销，整款 ${left} 件全撤，腾出衣架` : partial });
+        lines, sameCity: false, isFullClear: canClearAll, note: canClearAll ? `60天0销，整款 ${left} 件全撤，腾出衣架` : partial });
     } else {
-      routes[lastRoute] = { ...routes[lastRoute]!, note: canClearAll ? `该店30天0销，其余${left}件建议一并退仓腾衣架` : partial };
+      routes[lastRoute] = { ...routes[lastRoute]!, note: canClearAll ? `该店60天0销，其余${left}件建议一并退仓腾衣架` : partial };
     }
   }
   return routes;

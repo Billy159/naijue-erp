@@ -16,7 +16,7 @@ export interface HallFacts {
   retailCents: bigint;
   revenueCents: bigint;
   marginCents: bigint | null;
-  sold30d: number;
+  sold60d: number;
   sold14d: bigint;
   prev14d: bigint;
   lySold: bigint | null;
@@ -38,7 +38,7 @@ export interface ProductFacts {
 
 export function emptyHallFacts(): HallFacts {
   return { stock: new Map(), sold: new Map(), outletStock: 0, outletSold: 0n,
-    retailSold: 0n, retailCents: 0n, revenueCents: 0n, marginCents: 0n, sold30d: 0, sold14d: 0n, prev14d: 0n, lySold: null, first: null, last: null, everSold: false };
+    retailSold: 0n, retailCents: 0n, revenueCents: 0n, marginCents: 0n, sold60d: 0, sold14d: 0n, prev14d: 0n, lySold: null, first: null, last: null, everSold: false };
 }
 function sum(values: Iterable<bigint>) {
   let total = 0n;
@@ -88,7 +88,7 @@ function hallAnalysis(h: Hall, f: HallFacts, matrix: readonly StockCell[], today
   const sales = trend(f);
   const daysInHall = f.first ? daysBetween(f.first, today) : null;
   const daysSinceArrival = f.last ? daysBetween(f.last, today) : null;
-  const eligible = canReplenish({ sold: sales.sold, sold30d: f.sold30d, daysInHall, daysSinceArrival });
+  const eligible = canReplenish({ sold: sales.sold, sold60d: f.sold60d, daysInHall, daysSinceArrival });
   const cells = matrix.map(c => {
     const stock = f.stock.get(c.skuId) ?? null;
     const sold = safeSales(f.sold.get(c.skuId) ?? 0n);
@@ -96,7 +96,7 @@ function hallAnalysis(h: Hall, f: HallFacts, matrix: readonly StockCell[], today
     return { ...c, sold, stock, isMissing: eligible && c.transferable && stock === 0 && !offset && isStoreProvenSize(c.isHot, sold) };
   });
   const stock = cells.length ? sumStock(cells.map(c => c.stock)) : null;
-  return { ...h, ...sales, cells, sold30d: f.sold30d, stockComplete: stock !== null, stock, outletStock: f.outletStock,
+  return { ...h, ...sales, cells, sold60d: f.sold60d, stockComplete: stock !== null, stock, outletStock: f.outletStock,
     firstArrivalDate: f.first, lastArrivalDate: f.last, daysInHall, daysSinceArrival,
     ...(f.hasWarehouseNeg ? { hasWarehouseNeg: true } : {}), isBroken: eligible && cells.some(c => c.isMissing) };
 }
@@ -126,7 +126,7 @@ export function projectProduct(
     const f = facts.halls.get(h.hallId);
     // 列表未铺计数不必为每个空厅展开全款矩阵。
     const hasBalance = Boolean(f && (f.hasWarehouseNeg || [...f.stock.values()].some(qty => qty !== 0)));
-    const hadHistory = Boolean(f && (f.everSold || f.sold.size > 0 || f.retailSold > 0n || f.sold30d !== 0 || f.sold14d !== 0n || f.prev14d !== 0n || f.lySold !== null || f.first !== null));
+    const hadHistory = Boolean(f && (f.everSold || f.sold.size > 0 || f.retailSold > 0n || f.sold60d !== 0 || f.sold14d !== 0n || f.prev14d !== 0n || f.lySold !== null || f.first !== null));
     if (!detail && h.hallId !== q.hallId && !hadHistory && !hasBalance) {
       if (!matrix.length || !f || !matrix.every(c => f.stock.has(c.skuId))) storeStocks.push(null);
       else if (canTransfer) unstockedHallCount++;
