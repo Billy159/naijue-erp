@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
+import { Tag } from '@arco-design/web-react';
 import type { CurrentSalesReferenceItem } from '../../../../../../packages/application/src/current-form-ports.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import { salesPaymentSummary } from '../../../app/runtime/documents/sales-payment-summary.ts';
-import type { SalesDetailDto } from '../../../sales/contracts.ts';
+import type { SalesDetailDto, SalesLineDto } from '../../../sales/contracts.ts';
 import { salesHallLabel } from '../../../sales/historical-hall.ts';
 import { HistoricalHallNote } from '../../../sales/historical-hall-note.tsx';
 import { salesInputMoney } from '../../../sales/commands/form-model.ts';
@@ -10,22 +11,17 @@ import { HttpQueryError } from '../../../transport/http-query.ts';
 import {
   UiAlertBar,
   UiButton,
-  UiCellLink,
   UiFilterInput,
   UiModal,
   UiSelect,
-  UiSizeMatrix,
-  type UiSizeMatrixExtraColumn,
-  type UiSizeMatrixRow,
-  type UiSizeMatrixSection,
 } from '../../ui/index.ts';
 import type { SalesLabelLineInput, SalesLabelModalRequest } from './SalesLabelModalV2.tsx';
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import {
-  buildSalesReadOnlySections,
   formatBalanceText,
   formatCreditLimitText,
   formatMinorToYuan,
+  formatSalesReadOnlyDiscount,
   isCurrentPureReturn,
   isLegacyExchangeSale,
   parseSignedYuanToMinor,
@@ -48,7 +44,6 @@ export function SalesReadBodyV2(p: {
   session: V2SalesSession;
   activeRowKey: string | null;
   scanOpen: boolean;
-  splitActive?: boolean;
   canPrintLabels: boolean;
   preservingMode?: {
     readonly note: string;
@@ -77,17 +72,6 @@ export function SalesReadBodyV2(p: {
   const [pickedHall, setPickedHall] = useState<CurrentSalesReferenceItem | null>(null);
   const [pickedWh, setPickedWh] = useState<CurrentSalesReferenceItem | null>(null);
   const [hallLoading, setHallLoading] = useState(false);
-
-  const hasAnyDiscountRow = useMemo(() => d.lines.some(ln => ln.discountTenths != null), [d.lines]);
-  const [showDiscountCols, setShowDiscountCols] = useState(hasAnyDiscountRow);
-  useEffect(() => {
-    if (hasAnyDiscountRow) setShowDiscountCols(true);
-  }, [hasAnyDiscountRow]);
-
-  const [headerCollapsed, setHeaderCollapsed] = useState(Boolean(p.splitActive));
-  useEffect(() => {
-    setHeaderCollapsed(Boolean(p.splitActive));
-  }, [p.splitActive]);
 
   const openHallReassignModal = async () => {
     setHallModalOpen(true);
@@ -128,119 +112,28 @@ export function SalesReadBodyV2(p: {
     }
   };
 
-  const readSections = useMemo(() => buildSalesReadOnlySections(p.data), [p.data]);
-  const readRowByKey = useMemo(() => {
-    const map = new Map<string, ReturnType<typeof buildSalesReadOnlySections>[number]['rows'][number]>();
-    for (const sec of readSections) {
-      for (const r of sec.rows) map.set(r.key, r);
-    }
-    return map;
-  }, [readSections]);
-
-  const matrixSections: UiSizeMatrixSection[] = useMemo(() => readSections.map(sec => ({
-    sizeGroupId: sec.sizeGroupId,
-    sizeGroupName: sec.sizeGroupName,
-    sizes: sec.sizes,
-    rows: sec.rows.map((r): UiSizeMatrixRow => ({
-      key: r.key,
-      productId: r.productId,
-      productCode: r.productCode,
-      productName: r.productName,
-      color: r.color,
-      fit: r.fit,
-      quantities: r.quantities,
-    })),
-  })), [readSections]);
-
-  const extraColumns: readonly UiSizeMatrixExtraColumn[] = useMemo(() => {
-    const discountCols: UiSizeMatrixExtraColumn[] = showDiscountCols
-      ? [
-          {
-            key: 'refPrice',
-            title: '参考价',
-            width: 56,
-            align: 'right',
-            placement: 'after-subtotal',
-            render: row => {
-              const r = readRowByKey.get(row.key);
-              return <span className="sales-mx-ref-val">{r?.referencePrice != null ? salesInputMoney(r.referencePrice) : '—'}</span>;
-            },
-          },
-          {
-            key: 'discount',
-            title: '折扣',
-            width: 46,
-            align: 'right',
-            placement: 'after-subtotal',
-            render: row => {
-              const r = readRowByKey.get(row.key);
-              if (!r) return null;
-              if (r.isGift === true) return <span className="sales-mx-ref-val">—</span>;
-              return <span className="sales-mx-ref-val">{r.discountTenths != null ? `${r.discountTenths / 10}折` : '—'}</span>;
-            },
-          },
-        ]
-      : [];
-    return [
-      ...discountCols,
-      {
-        key: 'dealPrice',
-        title: '成交单价',
-        width: showDiscountCols ? 74 : 80,
-        align: 'right',
-        placement: 'after-subtotal',
-        render: row => {
-          const r = readRowByKey.get(row.key);
-          if (!r) return null;
-          const titleParts: string[] = [];
-          if (r.referencePrice != null) titleParts.push(`参考价 ¥${salesInputMoney(r.referencePrice)}`);
-          if (r.discountTenths != null) titleParts.push(`${r.discountTenths / 10}折`);
-          return (
-            <span className="nj-tabular" title={titleParts.length ? titleParts.join(' · ') : undefined}>
-              {r.isGift === true ? <span className="sales-mx-gift-tag">赠品 0</span> : salesInputMoney(r.dealPrice)}
-            </span>
-          );
-        },
-      },
-      {
-        key: 'lineAmount',
-        title: '金额',
-        width: showDiscountCols ? 76 : 82,
-        align: 'right',
-        placement: 'after-subtotal',
-        render: row => {
-          const r = readRowByKey.get(row.key);
-          if (!r) return null;
-          return (
-            <span className={`sales-mx-amt-val${r.rowAmountMinor < 0n ? ' is-negative' : ''}`}>
-              {formatMinorToYuan(r.rowAmountMinor)}
-            </span>
-          );
-        },
-      },
-    ];
-  }, [readRowByKey, showDiscountCols]);
-
-  // Resolve SKU -> productId when viewing product archive from a read-only row
-  const handleViewReadRow = async (row: UiSizeMatrixRow) => {
-    const r = readRowByKey.get(row.key);
-    if (!r || !r.lines.length) return;
+  // Resolve SKU -> productId when viewing product archive from a read-only SKU row
+  const handleViewReadLine = async (line: SalesLineDto) => {
     if (h.hallId === null) {
       p.onNotice('营业厅归属待核，暂不可按当前厅读取商品资料。');
       return;
     }
-    const skuId = r.lines[0]!.skuId;
     try {
       const skus = await p.session.current.readSkuBatch({
         context: { kind: 'SALES', hallId: entityId('hall', h.hallId) },
-        skuIds: [entityId('sku', skuId)],
+        skuIds: [entityId('sku', line.skuId)],
       }, p.session.scope.signal);
-      const actual = skus.find(item => item.id === skuId);
+      const actual = skus.find(item => item.id === line.skuId);
       if (!actual) {
         p.onNotice('原规格的当前商品身份尚未取得。');
         return;
       }
-      p.onViewProduct({ rowKey: row.key, productId: actual.productId, code: row.productCode, name: row.productName });
+      p.onViewProduct({
+        rowKey: line.id,
+        productId: actual.productId,
+        code: line.snapshot.productCode ?? actual.productCode,
+        name: line.snapshot.productName ?? actual.productName,
+      });
     } catch (err) {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else p.onNotice('商品资料未能读取，请重试。');
@@ -279,125 +172,99 @@ export function SalesReadBodyV2(p: {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 0%', minHeight: 0 }}>
-      {headerCollapsed ? (
-        <div className="sales-meta-collapsed">
-          <div className="sales-meta-collapsed-items">
-            <strong>{h.businessDate}</strong>
-            <span className="sales-meta-collapsed-sep">/</span>
-            <span className={h.businessType !== 'SALE' ? 'sales-neg-num' : undefined}>{typeDisplay}</span>
-            <span className="sales-meta-collapsed-sep">/</span>
-            <span>{hallDisplay}</span>
-            <span className="sales-meta-collapsed-sep">/</span>
-            <span>{n.customerName ?? '—'}</span>
-            <span className="sales-meta-collapsed-sep">/</span>
-            <span>{n.warehouseName ?? '—'}</span>
-            {paymentSummaryText ? (
-              <>
-                <span className="sales-meta-collapsed-sep">/</span>
-                <span className={`sales-payment-status ${difference === 0n ? 'is-balanced' : 'is-unbalanced'}`}>{paymentSummaryText}</span>
-              </>
-            ) : null}
+      <div className="td-doc-meta is-readonly">
+        <div className="sales-meta-grid-12">
+          <div className="td-meta-field sales-col-2">
+            <span className="td-meta-label">单据日期</span>
+            <div className="td-ro-val">{h.businessDate}</div>
           </div>
-          <UiCellLink onClick={() => setHeaderCollapsed(false)}>展开表头</UiCellLink>
-        </div>
-      ) : (
-        <div className="td-doc-meta is-readonly">
-          <div className="sales-meta-grid-12">
-            <div className="td-meta-field sales-col-2">
-              <span className="td-meta-label">单据日期</span>
-              <div className="td-ro-val">{h.businessDate}</div>
-            </div>
-            <div className="td-meta-field sales-col-2">
-              <span className="td-meta-label">业务类型</span>
-              <div className={`td-ro-val${h.businessType !== 'SALE' ? ' sales-neg-num' : ''}`}>{typeDisplay}</div>
-            </div>
-            <div className="td-meta-field sales-col-2">
-              <span className="td-meta-label">营业厅</span>
-              <div className="td-ro-val" title={hallDisplay}>{hallDisplay}</div>
-            </div>
-            <div className="td-meta-field sales-col-2">
-              <span className="td-meta-label">营业员</span>
-              <div className="td-ro-val" title={n.salespersonName ?? ''}>{n.salespersonName ?? '—'}</div>
-            </div>
-            <div className="td-meta-field sales-col-2">
-              <span className="td-meta-label">客户</span>
-              <div className="td-ro-val" title={n.customerName ?? ''}>{n.customerName ?? '—'}</div>
-            </div>
-            <div className="td-meta-field sales-col-2">
-              <span className="td-meta-label">出库仓</span>
-              <div className="td-ro-val" title={n.warehouseName ?? ''}>{n.warehouseName ?? '—'}</div>
-            </div>
+          <div className="td-meta-field sales-col-2">
+            <span className="td-meta-label">业务类型</span>
+            <div className={`td-ro-val${h.businessType !== 'SALE' ? ' sales-neg-num' : ''}`}>{typeDisplay}</div>
+          </div>
+          <div className="td-meta-field sales-col-2">
+            <span className="td-meta-label">营业厅</span>
+            <div className="td-ro-val" title={hallDisplay}>{hallDisplay}</div>
+          </div>
+          <div className="td-meta-field sales-col-2">
+            <span className="td-meta-label">营业员</span>
+            <div className="td-ro-val" title={n.salespersonName ?? ''}>{n.salespersonName ?? '—'}</div>
+          </div>
+          <div className="td-meta-field sales-col-2">
+            <span className="td-meta-label">客户</span>
+            <div className="td-ro-val" title={n.customerName ?? ''}>{n.customerName ?? '—'}</div>
+          </div>
+          <div className="td-meta-field sales-col-2">
+            <span className="td-meta-label">出库仓</span>
+            <div className="td-ro-val" title={n.warehouseName ?? ''}>{n.warehouseName ?? '—'}</div>
+          </div>
 
-            {showBalance ? (
-              <div className="td-meta-field sales-col-2">
-                <div className="sales-balance-label-row">
-                  <span className="td-meta-label">客户余额</span>
-                  {limitMinor !== null ? <span className="sales-credit-meta">额度 {formatCreditLimitText(limitMinor)}</span> : null}
-                </div>
-                <div className="td-ro-val">{formatBalanceText(balanceMinor)}</div>
+          {showBalance ? (
+            <div className="td-meta-field sales-col-2">
+              <div className="sales-balance-label-row">
+                <span className="td-meta-label">客户余额</span>
+                {limitMinor !== null ? <span className="sales-credit-meta">额度 {formatCreditLimitText(limitMinor)}</span> : null}
               </div>
-            ) : null}
+              <div className="td-ro-val">{formatBalanceText(balanceMinor)}</div>
+            </div>
+          ) : null}
 
-            {showRoundOffRead ? (
-              <div className="td-meta-field sales-col-2">
-                <span className="td-meta-label">抹零</span>
-                <div className="td-ro-val nj-tabular">¥{salesInputMoney(h.orderDiscount)}</div>
-              </div>
-            ) : null}
+          {showRoundOffRead ? (
+            <div className="td-meta-field sales-col-2">
+              <span className="td-meta-label">抹零</span>
+              <div className="td-ro-val nj-tabular">¥{salesInputMoney(h.orderDiscount)}</div>
+            </div>
+          ) : null}
 
-            <div className={`td-meta-field ${showBalance && showRoundOffRead ? 'sales-col-5' : (showBalance || showRoundOffRead) ? 'sales-col-6' : 'sales-col-7'}`}>
-              <div className="sales-payment-head">
-                <span className="td-meta-label">{pureReturn ? '退款' : '收款'}</span>
-                {paymentSummaryText ? (
-                  <span className={`sales-payment-status ${difference === 0n ? 'is-balanced' : 'is-unbalanced'}`}>
-                    {paymentSummaryText}
+          <div className={`td-meta-field ${showBalance && showRoundOffRead ? 'sales-col-5' : (showBalance || showRoundOffRead) ? 'sales-col-6' : 'sales-col-7'}`}>
+            <div className="sales-payment-head">
+              <span className="td-meta-label">{pureReturn ? '退款' : '收款'}</span>
+              {paymentSummaryText ? (
+                <span className={`sales-payment-status ${difference === 0n ? 'is-balanced' : 'is-unbalanced'}`}>
+                  {paymentSummaryText}
+                </span>
+              ) : null}
+            </div>
+            <div className="sales-payment-read-list">
+              {d.settlements.length > 0 ? d.settlements.map(row => {
+                const name = p.data.settlementNames.find(item => item.settlementId === row.id);
+                return (
+                  <span key={row.id} className="sales-payment-read-item">
+                    <span>{name?.methodNameSnapshot ?? '—'}</span>
+                    <span>{name?.accountNameSnapshot ?? '—'}</span>
+                    <strong className={row.direction === 'REFUND' ? 'is-negative' : undefined}>
+                      {row.direction === 'REFUND' ? '-' : ''}¥{salesInputMoney(row.amount)}
+                    </strong>
                   </span>
-                ) : null}
-              </div>
-              <div className="sales-payment-read-list">
-                {d.settlements.length > 0 ? d.settlements.map(row => {
-                  const name = p.data.settlementNames.find(item => item.settlementId === row.id);
-                  return (
-                    <span key={row.id} className="sales-payment-read-item">
-                      <span>{name?.methodNameSnapshot ?? '—'}</span>
-                      <span>{name?.accountNameSnapshot ?? '—'}</span>
-                      <strong className={row.direction === 'REFUND' ? 'is-negative' : undefined}>
-                        {row.direction === 'REFUND' ? '-' : ''}¥{salesInputMoney(row.amount)}
-                      </strong>
-                    </span>
-                  );
-                }) : (
-                  <span className="sales-payment-read-item">
-                    <span>{p.data.stockBasis === 'CUTOFF_HISTORY' ? '未记录' : '挂账'}</span>
-                    <strong>{p.data.stockBasis === 'CUTOFF_HISTORY' ? '—' : '¥0.00'}</strong>
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className={`td-meta-field ${showBalance && showRoundOffRead ? 'sales-col-3' : (showBalance || showRoundOffRead) ? 'sales-col-4' : 'sales-col-5'}`}>
-              <div className="sales-payment-head">
-                <span className="td-meta-label">备注</span>
-                {p.splitActive ? <UiCellLink onClick={() => setHeaderCollapsed(true)}>收起表头</UiCellLink> : null}
-              </div>
-              {p.preservingMode ? (
-                <UiFilterInput
-                  aria-label="备注"
-                  value={p.preservingMode.note}
-                  disabled={p.preservingMode.busy}
-                  allowClear
-                  placeholder="输入本单备注（可选）"
-                  onChange={p.preservingMode.onNoteChange}
-                />
-              ) : (
-                <div className={`td-ro-val${h.note?.trim() ? '' : ' is-muted'}`} title={h.note ?? ''}>
-                  {h.note?.trim() || '无备注'}
-                </div>
+                );
+              }) : (
+                <span className="sales-payment-read-item">
+                  <span>{p.data.stockBasis === 'CUTOFF_HISTORY' ? '未记录' : '挂账'}</span>
+                  <strong>{p.data.stockBasis === 'CUTOFF_HISTORY' ? '—' : '¥0.00'}</strong>
+                </span>
               )}
             </div>
           </div>
+
+          <div className={`td-meta-field ${showBalance && showRoundOffRead ? 'sales-col-3' : (showBalance || showRoundOffRead) ? 'sales-col-4' : 'sales-col-5'}`}>
+            <span className="td-meta-label">备注</span>
+            {p.preservingMode ? (
+              <UiFilterInput
+                aria-label="备注"
+                value={p.preservingMode.note}
+                disabled={p.preservingMode.busy}
+                allowClear
+                placeholder="输入本单备注（可选）"
+                onChange={p.preservingMode.onNoteChange}
+              />
+            ) : (
+              <div className={`td-ro-val${h.note?.trim() ? '' : ' is-muted'}`} title={h.note ?? ''}>
+                {h.note?.trim() || '无备注'}
+              </div>
+            )}
+          </div>
         </div>
-      )}
+      </div>
 
       <div className="td-alerts">
         {p.data.historicalHallEvidence ? (
@@ -438,12 +305,9 @@ export function SalesReadBodyV2(p: {
           <div className="td-section-bar">
             <div className="td-section-title">
               <strong>{h.businessType === 'SALE' ? '销售明细' : pureReturn ? '退货明细' : '退换货明细'}</strong>
-              {matrixSections.length > 0 ? <span className="td-section-sub">{matrixSections.length} 个尺码组</span> : null}
+              <span className="td-section-sub">共 {d.lines.length} 条</span>
             </div>
             <div className="td-section-actions">
-              <UiButton onClick={() => setShowDiscountCols(v => !v)}>
-                {showDiscountCols ? '收起折扣列' : '显示折扣列'}
-              </UiButton>
               <UiButton
                 type={p.scanOpen ? 'secondary' : 'primary'}
                 className={p.scanOpen ? 'td-scan-trigger' : 'td-scan-primary-btn'}
@@ -455,39 +319,130 @@ export function SalesReadBodyV2(p: {
             </div>
           </div>
 
-          <UiSizeMatrix
-            className={`sales-matrix${showDiscountCols ? ' has-discount-cols' : ''}`}
-            editable={false}
-            allowNegative
-            extraColumns={extraColumns}
-            sections={matrixSections}
-            {...(p.activeRowKey ? { activeRowKey: p.activeRowKey } : {})}
-            printRowLabelText="吊牌"
-            {...(!isVoid && p.canPrintLabels
-              ? {
-                  onPrintRowLabel: row => {
-                    const r = readRowByKey.get(row.key);
-                    if (!r) return;
-                    const lines: SalesLabelLineInput[] = r.lines.map(ln => ({
-                      skuId: ln.skuId,
-                      productCode: ln.snapshot.productCode ?? r.productCode,
-                      productName: ln.snapshot.productName ?? r.productName,
-                      colorName: ln.snapshot.colorName ?? r.color,
-                      fitName: ln.snapshot.fitName ?? r.fit,
-                      sizeName: ln.snapshot.sizeName ?? '',
-                      quantity: ln.quantity,
-                    }));
-                    p.onOpenRowLabel({
-                      kind: 'row',
-                      title: `${r.productCode} ${r.color}/${r.fit}`,
-                      sessionScope: row.key,
-                      lines,
-                    });
-                  },
-                }
-              : {})}
-            onViewProduct={row => { void handleViewReadRow(row); }}
-          />
+          <div className="nj-matrix sales-sku-wrap">
+            {d.lines.length === 0 ? (
+              <div className="nj-matrix__empty">暂无商品明细</div>
+            ) : (
+              <div className="nj-matrix__scroll">
+                <table className="sales-sku-table">
+                  <colgroup>
+                    <col className="sales-sku-col-product" />
+                    <col className="sales-sku-col-color" />
+                    <col className="sales-sku-col-fit" />
+                    <col className="sales-sku-col-size" />
+                    <col className="sales-sku-col-qty" />
+                    <col className="sales-sku-col-ref" />
+                    <col className="sales-sku-col-discount" />
+                    <col className="sales-sku-col-price" />
+                    <col className="sales-sku-col-amount" />
+                    <col className="sales-sku-col-action-ro" />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th>款号 / 商品名称</th>
+                      <th>颜色</th>
+                      <th>版型</th>
+                      <th>尺码</th>
+                      <th className="is-right">数量</th>
+                      <th className="is-right">参考价</th>
+                      <th className="is-right">折扣</th>
+                      <th className="is-right">成交单价</th>
+                      <th className="is-right">金额</th>
+                      <th className="is-center">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.lines.map(line => {
+                      const code = line.snapshot.productCode ?? '未记录款号';
+                      const name = line.snapshot.productName ?? '';
+                      const color = line.snapshot.colorName ?? '—';
+                      const fit = line.snapshot.fitName ?? '—';
+                      const size = line.snapshot.sizeName ?? '—';
+                      const qtyNeg = line.quantity.startsWith('-');
+                      const amtMinor = BigInt(line.lineAmount);
+                      const discountText = formatSalesReadOnlyDiscount(line);
+                      const active = p.activeRowKey === line.id;
+
+                      return (
+                        <tr key={line.id} className={active ? 'is-active-view' : undefined}>
+                          <td>
+                            <div className="sales-sku-product-cell" title={name ? `${code} ${name}` : code}>
+                              <span className="nj-mx-code">{code}</span>
+                              {name ? <span className="nj-mx-name">{name}</span> : null}
+                            </div>
+                          </td>
+                          <td title={color}>{color}</td>
+                          <td title={fit}>{fit}</td>
+                          <td title={size}>{size}</td>
+                          <td className={`is-right nj-tabular${qtyNeg ? ' sales-neg-num' : ''}`}>
+                            <span className="sales-sku-qty-ro">{line.quantity}</span>
+                          </td>
+                          <td className="is-right nj-tabular">
+                            <span className="sales-mx-ref-val">
+                              {line.referencePrice != null ? salesInputMoney(line.referencePrice) : '—'}
+                            </span>
+                          </td>
+                          <td className="is-right nj-tabular">
+                            {line.isGift === true ? (
+                              <Tag size="small" color="arcoblue">赠品</Tag>
+                            ) : (
+                              <span className="sales-mx-ref-val">{discountText ?? '—'}</span>
+                            )}
+                          </td>
+                          <td className="is-right nj-tabular">
+                            <span className={line.isGift === true ? 'sales-mx-ref-val' : undefined}>
+                              {salesInputMoney(line.dealPrice)}
+                            </span>
+                          </td>
+                          <td className="is-right nj-tabular">
+                            <span className={`sales-mx-amt-val${amtMinor < 0n ? ' is-negative' : ''}`}>
+                              {formatMinorToYuan(amtMinor)}
+                            </span>
+                          </td>
+                          <td className="is-center">
+                            <div className="nj-mx-row-actions">
+                              <button
+                                type="button"
+                                className="nj-mx-link"
+                                onClick={() => void handleViewReadLine(line)}
+                              >
+                                查看
+                              </button>
+                              {!isVoid && p.canPrintLabels ? (
+                                <button
+                                  type="button"
+                                  className="nj-mx-link"
+                                  onClick={() => {
+                                    const lines: SalesLabelLineInput[] = [{
+                                      skuId: line.skuId,
+                                      productCode: code,
+                                      productName: name,
+                                      colorName: color,
+                                      fitName: fit,
+                                      sizeName: size,
+                                      quantity: line.quantity,
+                                    }];
+                                    p.onOpenRowLabel({
+                                      kind: 'row',
+                                      title: `${code} ${color}/${fit}/${size}`,
+                                      sessionScope: line.id,
+                                      lines,
+                                    });
+                                  }}
+                                >
+                                  吊牌
+                                </button>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
