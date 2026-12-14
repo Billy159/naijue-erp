@@ -4,6 +4,7 @@ import { UiCheckbox } from '../../ui/index.ts';
 import {
   computeVisibleTagCount,
   INVENTORY_POPUP_ALIGN,
+  isAllCategoryTreeSelected,
   normalizeCategoryTreeIds,
   toggleCategoryTreeChild,
   toggleCategoryTreeParent,
@@ -144,30 +145,32 @@ export function InventoryCategorySelectV2({
     return ids;
   }, [term, tree, filteredTree]);
 
+  const isFull = useMemo(() => isAllCategoryTreeSelected(value, tree), [value, tree]);
+
   const allMatchingCovered = useMemo(() => {
     if (!matchingTargetIds.length) return false;
-    if (!term) return value.length === 0;
+    if (!term) return isFull;
     return filteredTree.every(root =>
       root.label.toLowerCase().includes(term)
         ? selectedSet.has(root.id)
         : root.children.every(child => selectedSet.has(root.id) || selectedSet.has(child.id)),
     );
-  }, [matchingTargetIds, term, value.length, filteredTree, selectedSet]);
+  }, [matchingTargetIds, term, isFull, filteredTree, selectedSet]);
 
   const handleToggleAll = () => {
     if (!term) {
-      onChange([]);
+      onChange(isFull ? [] : tree.map(r => r.id));
       return;
     }
     if (allMatchingCovered) {
       let next = [...value];
       for (const root of filteredTree) {
         if (root.label.toLowerCase().includes(term)) {
-          if (new Set(next).has(root.id)) next = [...toggleCategoryTreeParent(next, root.id, tree)];
+          if (new Set(next).has(root.id)) next = [...toggleCategoryTreeParent(next, root.id, tree, false)];
         } else {
           for (const child of root.children) {
             const set = new Set(next);
-            if (set.has(root.id) || set.has(child.id)) next = [...toggleCategoryTreeChild(next, root.id, child.id, tree)];
+            if (set.has(root.id) || set.has(child.id)) next = [...toggleCategoryTreeChild(next, root.id, child.id, tree, false)];
           }
         }
       }
@@ -176,7 +179,7 @@ export function InventoryCategorySelectV2({
     }
     const merged = new Set(value);
     for (const targetId of matchingTargetIds) merged.add(targetId);
-    onChange(normalizeCategoryTreeIds([...merged], tree));
+    onChange(normalizeCategoryTreeIds([...merged], tree, false));
   };
 
   const selectedLabels = useMemo(() => value.map(idKey => labelMap.get(idKey) ?? idKey), [value, labelMap]);
@@ -205,7 +208,7 @@ export function InventoryCategorySelectV2({
         <span>{term ? `匹配 ${filteredTree.length} 项` : `共 ${tree.length} 项`}</span>
         {filteredTree.length > 0 && (
           <Button type="text" size="mini" onClick={handleToggleAll}>
-            {term && allMatchingCovered ? '取消全选' : '全选'}
+            {allMatchingCovered ? '取消全选' : '全选'}
           </Button>
         )}
       </div>
@@ -240,7 +243,7 @@ export function InventoryCategorySelectV2({
                   <UiCheckbox
                     checked={rootChecked}
                     indeterminate={rootIndeterminate}
-                    onChange={() => onChange(toggleCategoryTreeParent(value, root.id, tree))}
+                    onChange={() => onChange(toggleCategoryTreeParent(value, root.id, tree, false))}
                   >
                     <span className="nj-choice">
                       <span title={root.label}>{root.label}</span>
@@ -260,7 +263,7 @@ export function InventoryCategorySelectV2({
                         >
                           <UiCheckbox
                             checked={childChecked}
-                            onChange={() => onChange(toggleCategoryTreeChild(value, root.id, child.id, tree))}
+                            onChange={() => onChange(toggleCategoryTreeChild(value, root.id, child.id, tree, false))}
                           >
                             <span className="nj-choice">
                               <span title={child.label}>{child.label}</span>
@@ -295,13 +298,13 @@ export function InventoryCategorySelectV2({
       popup={() => panel}
     >
       <div
-        className={`nj-theme nj-filter-control inv-cat-control${open ? ' is-open' : ''}`}
+        className={`nj-theme nj-filter-control inv-cat-control${open ? ' is-open' : ''}${isFull && !search ? ' is-full' : ''}`}
         onMouseDown={e => {
           if (e.target !== inputRef.current) e.preventDefault();
         }}
       >
         <div ref={triggerRef} className="inv-cat-trigger">
-          {!search && shownLabels.length > 0 ? (
+          {!search && !isFull && shownLabels.length > 0 ? (
             <div className="inv-cat-tags">
               {shownLabels.map((lbl, idx) => (
                 <span key={value[idx]} className="inv-cat-tag" title={lbl}>
@@ -324,7 +327,7 @@ export function InventoryCategorySelectV2({
             aria-expanded={open}
             autoComplete="off"
             value={search}
-            placeholder={shownLabels.length > 0 ? '' : open ? '搜索商品分类' : placeholder}
+            placeholder={isFull || shownLabels.length > 0 ? '' : open ? '搜索商品分类' : placeholder}
             onClick={e => {
               if (open) e.stopPropagation();
             }}
@@ -340,12 +343,13 @@ export function InventoryCategorySelectV2({
                 e.preventDefault();
                 handleOpenChange(true);
               } else if (e.key === 'Backspace' && !search && value.length > 0) {
-                onChange(value.slice(0, -1));
+                onChange(isFull ? [] : value.slice(0, -1));
               }
             }}
           />
           <Caret open={open} />
         </div>
+        {isFull && !search ? <span className="nj-all-summary">{placeholder}</span> : null}
         {value.length > 0 && !search ? (
           <button
             type="button"

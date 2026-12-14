@@ -9,6 +9,7 @@ import { canViewProductSupplier, canViewProductYear } from '../../../products/pr
 import { createTransferWarehouseHttpReader } from '../../../transfers/http-reader.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import type { ProductChoice, UiFilterChoice, UiProductBatchResolveResult, UiProductSearchPageResult, WarehouseOptions } from '../../ui/index.ts';
+import { buildSupplierChoice } from '../purchase/adapters.ts';
 import { groupRetouchedImages } from '../transfer/adapters.ts';
 import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../transfer/warehouse-region.ts';
 import { buildCategoryFilterChoices } from './preferences.ts';
@@ -154,7 +155,10 @@ export function useInventoryCandidates(p: {
   }, [warehouses, employeeWarehouseId]);
 
   const categoryChoices = useMemo(() => buildCategoryFilterChoices(categories), [categories]);
-  const supplierChoices = useMemo<readonly UiFilterChoice[]>(() => suppliers.filter(s => !s.disabled).map(s => ({ value: s.id, label: s.label, search: s.label })), [suppliers]);
+  const supplierChoices = useMemo<readonly UiFilterChoice[]>(
+    () => suppliers.filter(s => !s.disabled).map(s => buildSupplierChoice({ id: s.id, name: s.label, ...(s.code ? { code: s.code } : {}) })),
+    [suppliers],
+  );
   const fitChoices = useMemo<readonly UiFilterChoice[]>(() => fits.filter(f => !f.disabled).map(f => ({ value: f.id, label: f.label, search: f.label })), [fits]);
   const seasonChoices = useMemo<readonly UiFilterChoice[]>(() => seasons.filter(s => !s.disabled).map(s => ({ value: s.id, label: s.label, search: s.label })), [seasons]);
   const labelByKind = useMemo(() => ({
