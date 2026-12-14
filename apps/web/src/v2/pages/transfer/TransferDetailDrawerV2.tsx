@@ -2383,11 +2383,11 @@ export function TransferDetailDrawerV2(p: {
         </strong>
         {!activeProposal && data ? <TransferDetailCategoryFooter summary={data.categorySummary} /> : null}
       </div>
-      <div className="td-footer-right">
-        <span className="td-kbd-hint">
-          {autoEditPending ? '正在准备编辑…' : activeProposal ? 'Enter / Tab 跨码跳格 · Esc 逐层关闭' : '只读查看 · Esc 返回列表'}
-        </span>
-      </div>
+      {autoEditPending ? (
+        <div className="td-footer-right">
+          <span className="td-kbd-hint">正在准备编辑…</span>
+        </div>
+      ) : null}
     </div>
   );
 

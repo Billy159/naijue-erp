@@ -330,7 +330,7 @@ export function SalesSlipPrintModalV2(p: {
                 {settingsOpen ? '收起设置' : '打印与版面设置'}
               </UiButton>
               <UiButton type="primary" loading={printing} disabled={printing || (!bridge.connected && !ready)} onClick={() => void executePrint()}>
-                {printing ? '正在发送…' : bridge.connected ? '立即打印 (Enter)' : '打开打印窗口 (Enter)'}
+                {printing ? '正在发送…' : bridge.connected ? '立即打印' : '打开打印窗口'}
               </UiButton>
             </div>
           </div>
