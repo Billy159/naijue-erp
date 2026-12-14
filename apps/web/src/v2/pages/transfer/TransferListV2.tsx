@@ -351,6 +351,7 @@ export function TransferListV2(p: {
       try {
         assertTransferDetailsUnchanged(targets, details);
       } catch (stale) {
+        setBatchNotice(stale instanceof Error ? stale.message : '单据状态或内容已更新，已自动刷新列表，请重新选择导出。');
         setExportPreviewRows(null);
         refreshCurrent();
         throw stale;
@@ -360,6 +361,7 @@ export function TransferListV2(p: {
       try {
         assertTransferDetailsUnchanged(targets, recheck);
       } catch (stale) {
+        setBatchNotice(stale instanceof Error ? stale.message : '单据状态或内容已更新，已自动刷新列表，请重新选择导出。');
         setExportPreviewRows(null);
         refreshCurrent();
         throw stale;

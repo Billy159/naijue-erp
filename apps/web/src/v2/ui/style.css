@@ -217,7 +217,7 @@ body {
   height: 32px;
   padding: 0 12px;
   border-radius: var(--nj-radius-control);
-  border: 1px solid var(--nj-color-border-strong);
+  border: 1px solid var(--nj-color-border-control);
   background: var(--nj-color-surface);
   color: var(--nj-color-text);
   font-size: 13px;
@@ -226,7 +226,7 @@ body {
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 .lp-modal-card .btn:hover:not(:disabled) {
-  background: var(--nj-color-surface-subtle);
+  background: var(--nj-color-surface-header);
   border-color: #c9cdd4;
 }
 .lp-modal-card .btn.primary {

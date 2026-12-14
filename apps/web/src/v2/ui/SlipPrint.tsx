@@ -113,7 +113,7 @@ export function UiSlipPrintPreview({
                 <th>款号</th>
                 <th>颜色/版型</th>
                 {headerSizes.map((s, i) => (
-                  <th key={i} className="nj-slip-size-th">{s.replace('/', '/\n')}</th>
+                  <th key={i} className="nj-slip-size-th">{s.includes('\n') ? s : s.replace('/', '/\n')}</th>
                 ))}
                 <th>数量</th>
               </tr>
@@ -133,9 +133,10 @@ export function UiSlipPrintPreview({
                       {secIdx > 0 ? (
                         <tr className="nj-slip-group-row">
                           <td colSpan={4} className="is-left">尺码组切换：{sec.sizeGroupName}</td>
-                          {headerSizes.map((_, i) => (
-                            <td key={i} className="nj-slip-size-th">{(sec.sizes[i] ?? '').replace('/', '/\n')}</td>
-                          ))}
+                          {headerSizes.map((_, i) => {
+                            const lbl = sec.sizes[i] ?? '';
+                            return <td key={i} className="nj-slip-size-th">{lbl.includes('\n') ? lbl : lbl.replace('/', '/\n')}</td>;
+                          })}
                           <td>小计</td>
                         </tr>
                       ) : null}

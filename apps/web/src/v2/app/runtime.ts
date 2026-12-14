@@ -23,9 +23,10 @@ export function createV2Session(options: HttpQueryOptions) {
   const auth = new AuthenticationController({
     client: createAuthHttpClient(http),
     onIdentityChange(identity) {
-      generation++;
-      setForbidden(false);
       baseLifecycle(identity);
+      generation++;
+      forbidden = false;
+      publish();
     },
   });
   return Object.freeze({
@@ -40,10 +41,8 @@ export function createV2Session(options: HttpQueryOptions) {
       return { forbidden, generation };
     },
     async recoverForbidden(): Promise<void> {
-      setForbidden(false);
+      if (auth.busy) return;
       await auth.resolveSession();
-      generation++;
-      publish();
     },
     onAccessFailure(error: { readonly kind: string }): void {
       if (error.kind === 'unauthenticated') {
