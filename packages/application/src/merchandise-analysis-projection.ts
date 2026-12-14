@@ -86,19 +86,19 @@ function buildMatrix(facts: ProductFacts, all: HallFacts): StockCell[] {
 
 function hallAnalysis(h: Hall, f: HallFacts, matrix: readonly StockCell[], today: string): HallAnalysis {
   const sales = trend(f);
+  const daysInHall = f.first ? daysBetween(f.first, today) : null;
+  const daysSinceArrival = f.last ? daysBetween(f.last, today) : null;
+  const eligible = canReplenish({ sold: sales.sold, sold30d: f.sold30d, daysInHall, daysSinceArrival });
   const cells = matrix.map(c => {
     const stock = f.stock.get(c.skuId) ?? null;
     const sold = safeSales(f.sold.get(c.skuId) ?? 0n);
     const offset = f.negSkus?.has(c.skuId) ?? false;
-    return { ...c, sold, stock, isMissing: c.transferable && stock === 0 && !offset && isStoreProvenSize(c.isHot, sold) };
+    return { ...c, sold, stock, isMissing: eligible && c.transferable && stock === 0 && !offset && isStoreProvenSize(c.isHot, sold) };
   });
   const stock = cells.length ? sumStock(cells.map(c => c.stock)) : null;
-  const row = { ...h, ...sales, cells, sold30d: f.sold30d, stockComplete: stock !== null, stock, outletStock: f.outletStock,
-    firstArrivalDate: f.first, lastArrivalDate: f.last,
-    daysInHall: f.first ? daysBetween(f.first, today) : null,
-    daysSinceArrival: f.last ? daysBetween(f.last, today) : null,
-    ...(f.hasWarehouseNeg ? { hasWarehouseNeg: true } : {}) };
-  return { ...row, isBroken: canReplenish(row) && cells.some(c => c.isMissing) };
+  return { ...h, ...sales, cells, sold30d: f.sold30d, stockComplete: stock !== null, stock, outletStock: f.outletStock,
+    firstArrivalDate: f.first, lastArrivalDate: f.last, daysInHall, daysSinceArrival,
+    ...(f.hasWarehouseNeg ? { hasWarehouseNeg: true } : {}), isBroken: eligible && cells.some(c => c.isMissing) };
 }
 
 function summarize(route?: AllocationRoute): RouteSummary | null {

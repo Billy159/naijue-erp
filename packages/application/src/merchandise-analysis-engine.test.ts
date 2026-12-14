@@ -565,3 +565,19 @@ test("利润款按当前范围单件毛利前25%动态取线，全盘需满3件�
   const noProfit = projectProduct(product(), halls, { ...q, canViewProfit: false }, "总仓", false).item;
   assert.equal(noProfit.marginRate, null);
 });
+
+test("历史已售罄零库存或未达补货资格的营业厅，尺码格不标缺也不计入好卖缺码", () => {
+  const p = product();
+  const cold = emptyHallFacts();
+  cold.stock.set(m.skuId, 0);
+  cold.stock.set(l.skuId, 0);
+  cold.everSold = true;
+  p.halls.set("未铺", cold);
+  const { stocked } = projectProduct(p, halls, q, "总仓", true);
+  const hotHall = stocked.find(h => h.hallId === "热卖")!;
+  const coldHall = stocked.find(h => h.hallId === "未铺")!;
+  assert.equal(hotHall.isBroken, true);
+  assert.deepEqual(hotHall.cells.map(c => c.isMissing), [true, false]);
+  assert.equal(coldHall.isBroken, false);
+  assert.deepEqual(coldHall.cells.map(c => c.isMissing), [false, false]);
+});
