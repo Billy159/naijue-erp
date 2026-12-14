@@ -78,7 +78,7 @@ export function InventoryProductDrawerV2(p: InventoryProductDrawerV2Props) {
       }
     >
       {archive.loading ? (
-        <div className="td-skel-side" aria-label="正在读取商品资料" aria-busy="true">
+        <div className="inv-v2-prod-skel" aria-label="正在读取商品资料" aria-busy="true">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
             <span className="nj-skel-bar" style={{ width: '60%', height: 20 }} />
             <span className="nj-skel-bar" style={{ width: 58, height: 18 }} />

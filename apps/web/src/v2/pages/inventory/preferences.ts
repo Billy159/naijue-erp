@@ -213,3 +213,113 @@ export function filterColorsSignature(filter: InventoryFilter): string {
     seasons: filter.seasons.map(x => x.id),
   });
 }
+
+export interface CategoryTreeLeaf {
+  readonly id: string;
+  readonly label: string;
+}
+
+export interface CategoryTreeNode {
+  readonly id: string;
+  readonly label: string;
+  readonly children: readonly CategoryTreeLeaf[];
+}
+
+export function buildCategoryTree(items: readonly Candidate[]): readonly CategoryTreeNode[] {
+  const active = items.filter(item => !item.disabled);
+  const byId = new Map(active.map(item => [item.id, item]));
+  const roots: Candidate[] = [];
+  const childrenByParent = new Map<string, CategoryTreeLeaf[]>();
+
+  for (const item of active) {
+    if (item.parentId && byId.has(item.parentId)) {
+      const list = childrenByParent.get(item.parentId);
+      const leaf = { id: item.id, label: item.label };
+      if (list) list.push(leaf);
+      else childrenByParent.set(item.parentId, [leaf]);
+    } else {
+      roots.push(item);
+    }
+  }
+
+  return roots.map(root => ({
+    id: root.id,
+    label: root.label,
+    children: childrenByParent.get(root.id) ?? [],
+  }));
+}
+
+export function normalizeCategoryTreeIds(
+  rawIds: readonly string[],
+  tree: readonly CategoryTreeNode[],
+): readonly string[] {
+  const set = new Set(rawIds);
+  for (const root of tree) {
+    if (set.has(root.id)) {
+      for (const child of root.children) set.delete(child.id);
+    } else if (root.children.length > 0 && root.children.every(child => set.has(child.id))) {
+      for (const child of root.children) set.delete(child.id);
+      set.add(root.id);
+    }
+  }
+  if (tree.length > 0 && tree.every(root => set.has(root.id))) return [];
+  return [...set];
+}
+
+export function toggleCategoryTreeParent(
+  currentIds: readonly string[],
+  parentId: string,
+  tree: readonly CategoryTreeNode[],
+): readonly string[] {
+  const root = tree.find(node => node.id === parentId);
+  if (!root) return currentIds;
+  const set = new Set(currentIds);
+  if (set.has(parentId)) {
+    set.delete(parentId);
+    for (const child of root.children) set.delete(child.id);
+  } else {
+    set.add(parentId);
+    for (const child of root.children) set.delete(child.id);
+  }
+  return normalizeCategoryTreeIds([...set], tree);
+}
+
+export function toggleCategoryTreeChild(
+  currentIds: readonly string[],
+  parentId: string,
+  childId: string,
+  tree: readonly CategoryTreeNode[],
+): readonly string[] {
+  const root = tree.find(node => node.id === parentId);
+  if (!root) return currentIds;
+  const set = new Set(currentIds);
+  if (set.has(parentId)) {
+    set.delete(parentId);
+    for (const child of root.children) {
+      if (child.id !== childId) set.add(child.id);
+    }
+  } else if (set.has(childId)) {
+    set.delete(childId);
+  } else {
+    set.add(childId);
+  }
+  return normalizeCategoryTreeIds([...set], tree);
+}
+
+export const INVENTORY_POPUP_ALIGN = { top: 4, bottom: 4 } as const;
+
+export type InventoryViewLevel = 'warehouse' | 'color' | 'product';
+
+export function resolveInventoryViewLevel(p: {
+  productCount: number;
+  foldProductsCount: number;
+  foldColors: ReadonlySet<string>;
+  allColorFoldKeys: ReadonlySet<string>;
+}): InventoryViewLevel | null {
+  if (p.productCount > 0 && p.foldProductsCount === p.productCount) return 'product';
+  if (p.foldProductsCount === 0 && p.allColorFoldKeys.size > 0 && [...p.allColorFoldKeys].every(k => p.foldColors.has(k))) {
+    return 'color';
+  }
+  if (p.foldProductsCount === 0 && p.foldColors.size === 0) return 'warehouse';
+  return null;
+}

@@ -1,6 +1,6 @@
 import './inventory.css';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Popover } from '@arco-design/web-react';
+import { Button, Trigger } from '@arco-design/web-react';
 import { INVENTORY_MAX_SELECTIONS } from '../../../../../../packages/application/src/inventory-query-validation.ts';
 import {
   defaultDisplaySettings,
@@ -14,7 +14,7 @@ import {
 } from '../../../inventory/contracts.ts';
 import { createIndependentInventoryTotal, type IndependentTotalState } from '../../../inventory/independent-total.ts';
 import { createInventoryLedgerHttpReader } from '../../../inventory/ledger-http-reader.ts';
-import { createInventoryViewQuery, totalLabel } from '../../../inventory/model.ts';
+import { createInventoryViewQuery, formatQuantity, totalLabel } from '../../../inventory/model.ts';
 import { createInventoryOutputReader } from '../../../inventory/output-adapter.ts';
 import { snapshotQueryParameters } from '../../../loading/query-parameters.ts';
 import { createProductFullPageHttpReader } from '../../../products/product-page-http-reader.ts';
@@ -28,6 +28,7 @@ import {
   UiButton,
   UiCellLink,
   UiCheckbox,
+  UiDescriptions,
   UiEmpty,
   UiFilterBar,
   UiFilterRegion,
@@ -40,25 +41,31 @@ import {
   UiWarehousePicker,
   useWarehouseHistory,
   type UiFilterBarField,
+  type UiFilterChoice,
 } from '../../ui/index.ts';
 import { useInventoryCandidates, useInventoryColorCandidates, useInventoryProductPicker, type BatchPasteFeedback } from './adapters.ts';
+import { InventoryCategorySelectV2 } from './InventoryCategorySelectV2.tsx';
 import { InventoryLedgerDrawerV2 } from './InventoryLedgerDrawerV2.tsx';
 import { InventoryMatrixSkeleton, InventoryMatrixV2 } from './InventoryMatrixV2.tsx';
 import { InventoryOutputModalsV2 } from './InventoryOutputModalsV2.tsx';
 import { InventoryProductDrawerV2 } from './InventoryProductDrawerV2.tsx';
 import {
+  buildCategoryTree,
   collectAllColorFoldKeys,
   collectPageColorSummaries,
   effectiveInventoryDisplaySettings,
   filterColorsSignature,
+  INVENTORY_POPUP_ALIGN,
   mergeInventoryDisplaySettingsUpdate,
   normalizeFilterSelectionIds,
   readInventoryDisplayPreferences,
   readLastInventoryQuerySnapshot,
+  resolveInventoryViewLevel,
   saveInventoryDisplayPreferences,
   saveLastInventoryQuerySnapshot,
   type ColorOptionSummary,
   type InventoryRouteState,
+  type InventoryViewLevel,
 } from './preferences.ts';
 
 const FILTER_LABELS: Readonly<Record<keyof InventoryFilter, string>> = {
@@ -123,6 +130,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const [filterNotice, setFilterNotice] = useState<{ tone: 'info' | 'warning'; label: string; text: string } | null>(null);
   const [originalQuery, setOriginalQuery] = useState<{ parameters: InventoryParameters | null } | null>(null);
 
+  const settingsTriggerRef = useRef<HTMLSpanElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const lastSuccessSig = useRef('');
   const mountedRef = useRef(false);
@@ -163,12 +171,8 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const handleBatchMatch = useCallback((feedback: BatchPasteFeedback) => {
     if (feedback.overflow) {
       setFilterNotice({ tone: 'warning', label: '批量粘贴', text: `最多选择 ${INVENTORY_MAX_SELECTIONS} 款商品，已保留原选择。` });
-    } else if (feedback.skipped > 0) {
-      setFilterNotice({ tone: 'info', label: '批量粘贴', text: `批量粘贴已匹配 ${feedback.matched} 款，跳过 ${feedback.skipped} 个未匹配或已停用款号。` });
-    } else if (feedback.matched > 0) {
-      setFilterNotice({ tone: 'info', label: '批量粘贴', text: `批量粘贴已匹配 ${feedback.matched} 款商品。` });
     } else {
-      setFilterNotice({ tone: 'warning', label: '批量粘贴', text: '粘贴的款号未匹配到可用商品。' });
+      setFilterNotice(null);
     }
   }, []);
 
@@ -300,6 +304,13 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     run({ filter: nextFilter, page: 1, pageSize: success?.parameters.pageSize ?? pageSize }, true);
   };
 
+  const clearAppliedDimension = (key: keyof InventoryFilter) => {
+    const baseFilter = success?.parameters.filter ?? draft;
+    const nextFilter: InventoryFilter = { ...baseFilter, [key]: [] };
+    setDraft(old => ({ ...old, [key]: [] }));
+    run({ filter: nextFilter, page: 1, pageSize: success?.parameters.pageSize ?? pageSize }, true);
+  };
+
   const dirty = Boolean(
     success && JSON.stringify(normalizeFilterForCompare(draft, showSupplier)) !== JSON.stringify(normalizeFilterForCompare(success.parameters.filter, showSupplier)),
   );
@@ -315,9 +326,38 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const outputEnabled = p.configuration.routes.inventoryOutput !== false;
   const outputUnavailable = outputEnabled ? undefined : '当前发布模式未开放库存导出和打印。';
   const ledgerQuantity = ledgerTarget && data?.products.find(x => x.id === ledgerTarget.productId)?.colorFits.find(x => x.color.id === ledgerTarget.color.id && x.fit.id === ledgerTarget.fit.id)?.rows.find(x => x.warehouse.id === ledgerTarget.warehouse.id)?.cells[ledgerTarget.size.id];
-  const allFolded = Boolean(data && data.products.length > 0 && foldProducts.size === data.products.length);
   const allColorFoldKeys = useMemo(() => (data ? collectAllColorFoldKeys(data.products, settings.fit) : new Set<string>()), [data, settings.fit]);
-  const allWarehousesFolded = Boolean(allColorFoldKeys.size > 0 && foldProducts.size === 0 && [...allColorFoldKeys].every(k => foldColors.has(k)));
+  const viewLevel = resolveInventoryViewLevel({
+    productCount: data?.products.length ?? 0,
+    foldProductsCount: foldProducts.size,
+    foldColors,
+    allColorFoldKeys,
+  });
+  const applyViewLevel = (level: InventoryViewLevel) => {
+    if (!data) return;
+    if (level === 'warehouse') {
+      setFoldProducts(new Set());
+      setFoldColors(new Set());
+    } else if (level === 'color') {
+      setFoldProducts(new Set());
+      setFoldColors(new Set(allColorFoldKeys));
+    } else {
+      setFoldProducts(new Set(data.products.map(x => x.id)));
+    }
+  };
+  const categoryTree = useMemo(() => buildCategoryTree(candidates.categories), [candidates.categories]);
+  const draftColorChoices = useMemo<readonly UiFilterChoice[]>(() => {
+    const sig = filterColorsSignature(draft);
+    const qtyMap =
+      scopeColorCache?.signature === sig
+        ? new Map(scopeColorCache.items.filter(x => x.knownQuantity !== undefined).map(x => [x.id, x.knownQuantity!]))
+        : null;
+    if (!qtyMap || qtyMap.size === 0) return colorCandidates.choices;
+    return colorCandidates.choices.map(choice => {
+      const qty = qtyMap.get(choice.value);
+      return qty !== undefined ? { ...choice, meta: `${formatQuantity(qty)} 件` } : choice;
+    });
+  }, [colorCandidates.choices, scopeColorCache, draft]);
   const headerColorOptions = useMemo<readonly ColorOptionSummary[]>(() => {
     if (!success) return [];
     const sig = filterColorsSignature(success.parameters.filter);
@@ -339,6 +379,29 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     return pageItems;
   }, [success, scopeColorCache, colorCandidates.choices, draft.products, draft.categories]);
   const appliedColors = success?.parameters.filter.colors ?? [];
+  const activeChips = useMemo(() => {
+    if (!success) return [];
+    const f = success.parameters.filter;
+    const defs: readonly [keyof InventoryFilter, string, string][] = [
+      ['products', '商品', '款'],
+      ['categories', '分类', '项'],
+      ['warehouses', '仓库', '仓'],
+      ['colors', '颜色', '色'],
+      ...(showSupplier ? [['suppliers', '供应商', '家'] as [keyof InventoryFilter, string, string]] : []),
+      ['fits', '版型', '项'],
+      ['seasons', '季节', '季'],
+    ];
+    return defs.flatMap(([key, label, unit]) => {
+      const items = f[key] ?? [];
+      if (!items.length) return [];
+      const summaryText = items.length === 1
+        ? items[0]!.label
+        : key === 'colors' && items.length === 2
+          ? items.map(x => x.label).join('、')
+          : `${items[0]!.label} 等 ${items.length} ${unit}`;
+      return [{ key, label, summaryText, count: items.length, fullText: items.map(x => x.label).join('、') }];
+    });
+  }, [success, showSupplier]);
 
   const primaryFields: UiFilterBarField[] = [
     {
@@ -362,9 +425,11 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     {
       key: 'categories', label: '商品分类', active: draft.categories.length > 0,
       render: id => (
-        <UiFilterSelect
-          id={id} label="商品分类" choices={candidates.categoryChoices} value={draft.categories.map(c => c.id)}
-          placeholder="全部分类" allLabel="全部分类" searchPlaceholder="搜索商品分类" metaTone="muted"
+        <InventoryCategorySelectV2
+          id={id}
+          tree={categoryTree}
+          value={draft.categories.map(c => c.id)}
+          placeholder="全部分类"
           onChange={ids => updateDimension('categories', ids, candidates.categoryChoices.length)}
         />
       ),
@@ -380,19 +445,19 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
         />
       ),
     },
-  ];
-
-  const advancedFields: UiFilterBarField[] = [
     {
       key: 'colors', label: '颜色', active: (draft.colors?.length ?? 0) > 0,
       render: id => (
         <UiFilterSelect
-          id={id} label="颜色" choices={colorCandidates.choices} value={(draft.colors ?? []).map(c => c.id)}
+          id={id} label="颜色" choices={draftColorChoices} value={(draft.colors ?? []).map(c => c.id)}
           placeholder="全部颜色" allLabel="全部颜色" searchPlaceholder="搜索颜色名称"
           onChange={ids => updateDimension('colors', ids, colorCandidates.choices.length)}
         />
       ),
     },
+  ];
+
+  const advancedFields: UiFilterBarField[] = [
     ...(showSupplier ? [{
       key: 'suppliers', label: '供应商', active: draft.suppliers.length > 0,
       render: (id: string) => (
@@ -425,36 +490,59 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     },
   ];
 
-  const settingsContent = (
-    <div className="inv-v2-settings-pop" role="dialog" aria-label="显示设置">
-      <div className="inv-v2-settings-section">
-        <div className="inv-v2-settings-title">商品辅助字段</div>
-        <div className="inv-v2-settings-grid">
-          {([['category', '商品分类'], ['supplier', '供应商'], ['fit', '版型'], ['sizeGroup', '尺码组'], ['season', '季节']] as const)
-            .filter(([key]) => showSupplier || key !== 'supplier')
-            .map(([key, label]) => (
-              <UiCheckbox key={key} checked={settings[key]} onChange={checked => {
-                updateSettings({ ...settings, [key]: checked });
-                if (key === 'fit') { setFoldColors(new Set()); if (success) run(success.parameters, false); }
-              }}>{label}</UiCheckbox>
+  const settingsPanel = (
+    <div
+      className="nj-select-panel inv-v2-settings-panel"
+      role="dialog"
+      aria-label="显示设置"
+      onKeyDown={e => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          setSettingsOpen(false);
+          settingsTriggerRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
+        }
+      }}
+    >
+      <div className="nj-select-heading">
+        <span>显示设置</span>
+        <Button
+          type="text"
+          size="mini"
+          onClick={() => {
+            const fitChanged = settings.fit !== defaultDisplaySettings.fit;
+            updateSettings(defaultDisplaySettings);
+            if (fitChanged) { setFoldColors(new Set()); if (success) run(success.parameters, false); }
+          }}
+        >
+          恢复默认
+        </Button>
+      </div>
+      <div className="nj-select-menu inv-v2-settings-body">
+        <div className="inv-v2-settings-group">
+          <div className="inv-v2-settings-title">商品辅助字段</div>
+          <div className="inv-v2-settings-grid">
+            {([['category', '商品分类'], ['supplier', '供应商'], ['fit', '版型'], ['sizeGroup', '尺码组'], ['season', '季节']] as const)
+              .filter(([key]) => showSupplier || key !== 'supplier')
+              .map(([key, label]) => (
+                <div key={key} className={`inv-v2-option-row${settings[key] ? ' is-selected' : ''}`}>
+                  <UiCheckbox checked={settings[key]} onChange={checked => {
+                    updateSettings({ ...settings, [key]: checked });
+                    if (key === 'fit') { setFoldColors(new Set()); if (success) run(success.parameters, false); }
+                  }}>{label}</UiCheckbox>
+                </div>
+              ))}
+          </div>
+        </div>
+        <div className="inv-v2-settings-group">
+          <div className="inv-v2-settings-title">汇总显示</div>
+          <div className="inv-v2-settings-list">
+            {([['subtotal', '颜色小计'], ['total', '商品合计'], ['sizeDescription', '显示尺码组说明']] as const).map(([key, label]) => (
+              <div key={key} className={`inv-v2-option-row${settings[key] ? ' is-selected' : ''}`}>
+                <UiCheckbox checked={settings[key]} onChange={checked => updateSettings({ ...settings, [key]: checked })}>{label}</UiCheckbox>
+              </div>
             ))}
+          </div>
         </div>
-      </div>
-      <div className="inv-v2-settings-section">
-        <div className="inv-v2-settings-title">汇总显示</div>
-        <div className="inv-v2-settings-grid inv-v2-settings-grid--single">
-          {([['subtotal', '颜色小计'], ['total', '商品合计'], ['sizeDescription', '显示尺码组说明']] as const).map(([key, label]) => (
-            <UiCheckbox key={key} checked={settings[key]} onChange={checked => updateSettings({ ...settings, [key]: checked })}>{label}</UiCheckbox>
-          ))}
-        </div>
-      </div>
-      <div className="inv-v2-settings-foot">
-        <UiButton type="text" onClick={() => {
-          const fitChanged = settings.fit !== defaultDisplaySettings.fit;
-          updateSettings(defaultDisplaySettings);
-          if (fitChanged) { setFoldColors(new Set()); if (success) run(success.parameters, false); }
-        }}>恢复默认</UiButton>
-        <UiButton type="text" onClick={() => setSettingsOpen(false)}>关闭</UiButton>
       </div>
     </div>
   );
@@ -504,54 +592,64 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       </UiFilterRegion>
 
       <div className="inv-v2-toolbar">
-        <div className="inv-v2-stats">
-          {data ? (
+        <div className="inv-v2-active-chips">
+          {busy ? (
+            <span className="inv-v2-toolbar-hint">正在更新库存…</span>
+          ) : activeChips.length > 0 ? (
             <>
-              <span className="inv-v2-stats-label">{busy ? '正在查询' : '查询结果'}</span>
-              <span>
-                {busy ? '正在更新库存结果…' : (
-                  <>
-                    <strong>{data.exactTotalProducts.toLocaleString('zh-CN')}</strong> 款商品 · <strong>{data.warehouseLabels.length}</strong> 个仓库 · 库存{' '}
-                    {total ? <strong>{totalLabel(total)}</strong> : summary.phase === 'error' ? (
-                      <><span role="status">合计读取失败</span> <UiCellLink onClick={() => success && void independentTotal.start(success.parameters)}>重试合计</UiCellLink></>
-                    ) : <span role="status">{summary.phase === 'loading' ? '合计计算中…' : '合计未取得'}</span>}
-                  </>
-                )}
-              </span>
-              {!busy ? <UiCellLink onClick={() => setScopeModalOpen(true)} title="看看这次用了哪些条件">查看条件</UiCellLink> : null}
-              {!busy && appliedColors.length > 0 ? (
-                <span className="inv-v2-active-color-pill">
-                  <span>颜色：{appliedColors.map(c => c.label).join('、')}</span>
-                  <button type="button" aria-label="清空颜色筛选" title="恢复全部颜色" onClick={() => applyInlineColors([])}>×</button>
+              {activeChips.slice(0, 4).map(chip => (
+                <span key={chip.key} className="inv-v2-filter-chip" title={`${chip.label}：${chip.fullText}`}>
+                  <span>{chip.label}：{chip.summaryText}</span>
+                  <button
+                    type="button"
+                    aria-label={`清空${chip.label}筛选`}
+                    title={`清除${chip.label}`}
+                    onClick={() => clearAppliedDimension(chip.key)}
+                  >
+                    ×
+                  </button>
                 </span>
+              ))}
+              {activeChips.length > 4 || activeChips.some(c => c.count > 1) ? (
+                <UiCellLink onClick={() => setScopeModalOpen(true)}>全部条件</UiCellLink>
               ) : null}
             </>
-          ) : <span>设置筛选条件后点击「查询」查看实时库存矩阵</span>}
+          ) : null}
         </div>
         <div className="inv-v2-toolbar-actions">
-          {data && !busy && allColorFoldKeys.size > 0 ? (
-            <UiButton
-              className="inv-v2-toolbar-btn"
-              onClick={() => {
-                if (allWarehousesFolded) {
-                  setFoldColors(new Set());
-                } else {
-                  setFoldProducts(new Set());
-                  setFoldColors(new Set(allColorFoldKeys));
-                }
-              }}
-            >
-              {allWarehousesFolded ? '展开仓库' : '折叠仓库'}
-            </UiButton>
-          ) : null}
           {data && !busy && data.products.length > 0 ? (
-            <UiButton className="inv-v2-toolbar-btn" onClick={() => setFoldProducts(old => (old.size === data.products.length ? new Set() : new Set(data.products.map(x => x.id))))}>
-              {allFolded ? '全部展开' : '全部折叠'}
-            </UiButton>
+            <div className="inv-v2-view-segment" role="group" aria-label="展开层级">
+              {([
+                ['warehouse', '按仓库'],
+                ['color', '按颜色'],
+                ['product', '按商品'],
+              ] as const).map(([level, label]) => (
+                <button
+                  key={level}
+                  type="button"
+                  className={viewLevel === level ? 'is-active' : undefined}
+                  aria-pressed={viewLevel === level}
+                  onClick={() => applyViewLevel(level)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           ) : null}
-          <Popover trigger="click" position="br" className="nj-popup" popupVisible={settingsOpen} onVisibleChange={setSettingsOpen} content={settingsContent}>
-            <span><UiButton className="inv-v2-toolbar-btn">显示设置</UiButton></span>
-          </Popover>
+          <Trigger
+            trigger="click"
+            position="br"
+            className="nj-popup"
+            classNames="nj-instant"
+            duration={0}
+            popupAlign={INVENTORY_POPUP_ALIGN}
+            escToClose
+            popupVisible={settingsOpen}
+            onVisibleChange={setSettingsOpen}
+            popup={() => settingsPanel}
+          >
+            <span ref={settingsTriggerRef}><UiButton className="inv-v2-toolbar-btn">显示设置</UiButton></span>
+          </Trigger>
         </div>
       </div>
 
@@ -584,11 +682,16 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       <UiModal visible={scopeModalOpen && Boolean(data && success)} title="这次的查询条件" width={480} onCancel={() => setScopeModalOpen(false)} footer={<UiButton type="primary" onClick={() => setScopeModalOpen(false)}>知道了</UiButton>}>
         {data && success ? (
           <>
-            <ul className="inv-v2-scope-list">
-              {(Object.keys(FILTER_LABELS) as (keyof InventoryFilter)[]).filter(key => showSupplier || key !== 'suppliers').map(key => (
-                <li key={key}><strong>{FILTER_LABELS[key]}</strong><span>{formatScopeSummary(success.parameters.filter, key, data.warehouseLabels)}</span></li>
-              ))}
-            </ul>
+            <UiDescriptions
+              column={1}
+              size="small"
+              data={(Object.keys(FILTER_LABELS) as (keyof InventoryFilter)[])
+                .filter(key => showSupplier || key !== 'suppliers')
+                .map(key => ({
+                  label: FILTER_LABELS[key],
+                  value: formatScopeSummary(success.parameters.filter, key, data.warehouseLabels),
+                }))}
+            />
             <p className="inv-v2-scope-tip">翻页或切换每页条数不会改这些条件。</p>
           </>
         ) : null}

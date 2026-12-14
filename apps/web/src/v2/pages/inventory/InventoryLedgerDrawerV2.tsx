@@ -16,7 +16,7 @@ import {
   UiButton,
   UiCellLink,
   UiDataTable,
-  UiDatePicker,
+  UiDateRange,
   UiDrawer,
   UiEmpty,
   UiFilterField,
@@ -249,22 +249,12 @@ export function InventoryLedgerDrawerV2(p: InventoryLedgerDrawerV2Props) {
           read(1);
         }}
       >
-        <UiFilterField label="开始日期">
-          <UiDatePicker
-            ariaLabel="开始日期"
-            allowClear
-            placeholder="不限开始日期"
-            value={draft.dateFrom ?? ''}
-            onChange={val => setDraft(old => ({ ...old, dateFrom: val || null }))}
-          />
-        </UiFilterField>
-        <UiFilterField label="结束日期">
-          <UiDatePicker
-            ariaLabel="结束日期"
-            allowClear
-            placeholder="不限结束日期"
-            value={draft.dateTo ?? ''}
-            onChange={val => setDraft(old => ({ ...old, dateTo: val || null }))}
+        <UiFilterField label="业务日期">
+          <UiDateRange
+            label="业务日期"
+            start={draft.dateFrom ?? ''}
+            end={draft.dateTo ?? ''}
+            onChange={(start, end) => setDraft(old => ({ ...old, dateFrom: start || null, dateTo: end || null }))}
           />
         </UiFilterField>
         <UiFilterField label="业务类型">

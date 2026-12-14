@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { Popover } from '@arco-design/web-react';
+import { Button, Trigger } from '@arco-design/web-react';
 import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
 import type {
   InventoryCellTarget,
@@ -29,8 +29,8 @@ import {
 import { createInventoryRenderPlan, type InventoryColumnPart } from '../../../inventory/windowing/render-plan.ts';
 import { observeInventoryFontGeometry } from '../../../app/runtime/inventory/font-measurement.ts';
 import { inventoryMeasurementKey } from '../../../app/runtime/inventory/measurement-key.ts';
-import { UiButton, UiCheckbox, UiFilterInput } from '../../ui/index.ts';
-import type { ColorOptionSummary } from './preferences.ts';
+import { UiButton, UiCellLink, UiCheckbox, UiFilterInput } from '../../ui/index.ts';
+import { INVENTORY_POPUP_ALIGN, type ColorOptionSummary } from './preferences.ts';
 
 export interface InventoryMatrixV2Props {
   readonly visible: boolean;
@@ -130,14 +130,14 @@ function ProductIdentity(p: {
     <>
       <div className="inv-mx-prod">
         <div className="inv-mx-prod-head">
-          <button
-            type="button"
+          <UiCellLink
+            variant="number"
             className="inv-mx-prod-code"
             title={`查看商品资料：${p.product.code}`}
             onClick={() => p.onProduct({ id: p.product.id, label: p.product.code })}
           >
             {p.product.code}
-          </button>
+          </UiCellLink>
           {p.meta && p.settings.category ? (
             <span className="inv-mx-prod-cat" title={`分类：${categoryText}`}>
               {categoryText}
@@ -169,6 +169,7 @@ function ColorHeaderFilter(p: {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(p.active.map(x => x.id)));
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
@@ -199,80 +200,120 @@ function ColorHeaderFilter(p: {
   };
 
   const count = p.active.length;
+  const allFilteredPicked = filtered.length > 0 && filtered.every(o => picked.has(o.id));
+
+  const toggleAllFiltered = () => {
+    setPicked(old => {
+      const next = new Set(old);
+      if (allFilteredPicked) {
+        for (const opt of filtered) next.delete(opt.id);
+      } else {
+        for (const opt of filtered) {
+          if (next.size >= 100) break;
+          next.add(opt.id);
+        }
+      }
+      return next;
+    });
+  };
+
+  const panel = (
+    <div
+      className="nj-select-panel inv-v2-color-panel"
+      role="dialog"
+      aria-label="按颜色筛选"
+      onKeyDown={e => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          setOpen(false);
+          triggerRef.current?.focus();
+        }
+      }}
+    >
+      <div className="nj-select-heading">
+        <span>{term ? `匹配 ${filtered.length} 色` : `共 ${mergedOptions.length} 色`}</span>
+        {filtered.length > 0 ? (
+          <Button type="text" size="mini" onMouseDown={e => e.preventDefault()} onClick={toggleAllFiltered}>
+            {allFilteredPicked ? '取消全选' : '全选'}
+          </Button>
+        ) : null}
+      </div>
+      {mergedOptions.length > 6 ? (
+        <div className="inv-v2-color-search">
+          <UiFilterInput
+            aria-label="搜索颜色"
+            placeholder="搜索颜色名称"
+            value={search}
+            onChange={setSearch}
+          />
+        </div>
+      ) : null}
+      <div className="nj-select-menu inv-v2-color-menu">
+        {filtered.length === 0 ? (
+          <div className="inv-v2-color-pop-empty">没有匹配的颜色</div>
+        ) : (
+          filtered.map(opt => {
+            const checked = picked.has(opt.id);
+            return (
+              <div key={opt.id} className={`inv-v2-option-row${checked ? ' is-selected' : ''}`}>
+                <UiCheckbox
+                  checked={checked}
+                  onChange={val => {
+                    setPicked(old => {
+                      const next = new Set(old);
+                      if (val) {
+                        if (next.size >= 100) return old;
+                        next.add(opt.id);
+                      } else next.delete(opt.id);
+                      return next;
+                    });
+                  }}
+                >
+                  <span className="nj-choice">
+                    <span title={opt.label}>{opt.label}</span>
+                    {opt.knownQuantity !== undefined ? (
+                      <small className="inv-tabular">{formatQuantity(opt.knownQuantity)} 件</small>
+                    ) : null}
+                  </span>
+                </UiCheckbox>
+              </div>
+            );
+          })
+        )}
+      </div>
+      <div className="inv-v2-panel-foot">
+        <UiButton
+          type="text"
+          disabled={picked.size === 0 && count === 0}
+          onClick={() => {
+            setPicked(new Set());
+            if (count > 0) commit(new Set());
+          }}
+        >
+          全部颜色
+        </UiButton>
+        <UiButton type="primary" onClick={() => commit(picked)}>
+          {picked.size > 0 ? `应用 (${picked.size})` : '应用'}
+        </UiButton>
+      </div>
+    </div>
+  );
 
   return (
-    <Popover
+    <Trigger
       trigger="click"
       position="bl"
       className="nj-popup"
+      classNames="nj-instant"
+      duration={0}
+      popupAlign={INVENTORY_POPUP_ALIGN}
+      escToClose
       popupVisible={open}
       onVisibleChange={handleOpenChange}
-      content={
-        <div className="inv-v2-color-pop" role="dialog" aria-label="按颜色筛选">
-          <div className="inv-v2-color-pop-head">
-            <strong>按颜色筛选</strong>
-            <span>共 {mergedOptions.length} 色</span>
-          </div>
-          {mergedOptions.length > 6 ? (
-            <UiFilterInput
-              aria-label="搜索颜色"
-              placeholder="输入颜色关键字…"
-              value={search}
-              onChange={setSearch}
-            />
-          ) : null}
-          <div className="inv-v2-color-pop-list">
-            {filtered.length === 0 ? (
-              <div className="inv-v2-color-pop-empty">没有匹配的颜色</div>
-            ) : (
-              filtered.map(opt => {
-                const checked = picked.has(opt.id);
-                return (
-                  <div key={opt.id} className={`inv-v2-color-pop-item${checked ? ' is-checked' : ''}`}>
-                    <UiCheckbox
-                      checked={checked}
-                      onChange={val => {
-                        setPicked(old => {
-                          const next = new Set(old);
-                          if (val) {
-                            if (next.size >= 100) return old;
-                            next.add(opt.id);
-                          } else next.delete(opt.id);
-                          return next;
-                        });
-                      }}
-                    >
-                      <span className="inv-v2-color-pop-row">
-                        <span className="inv-v2-color-pop-name" title={opt.label}>{opt.label}</span>
-                        {opt.knownQuantity !== undefined ? (
-                          <small className="inv-tabular">{formatQuantity(opt.knownQuantity)} 件</small>
-                        ) : null}
-                      </span>
-                    </UiCheckbox>
-                  </div>
-                );
-              })
-            )}
-          </div>
-          <div className="inv-v2-color-pop-foot">
-            <UiButton
-              type="text"
-              disabled={picked.size === 0 && count === 0}
-              onClick={() => {
-                setPicked(new Set());
-                if (count > 0) commit(new Set());
-              }}
-            >
-              全部颜色
-            </UiButton>
-            <UiButton type="primary" onClick={() => commit(picked)}>
-              {picked.size > 0 ? `应用 (${picked.size})` : '应用'}
-            </UiButton>
-          </div>
-        </div>
-      }
+      popup={() => panel}
     >
       <button
+        ref={triggerRef}
         type="button"
         className={`inv-mx-col-filter${count > 0 ? ' is-active' : ''}`}
         aria-label={count > 0 ? `按颜色筛选，已选 ${count} 个颜色` : '按颜色筛选'}
@@ -284,7 +325,7 @@ function ColorHeaderFilter(p: {
           <path d="M1.5 2.5h9L7.2 6.3v3.2l-2.4-1.2V6.3L1.5 2.5Z" />
         </svg>
       </button>
-    </Popover>
+    </Trigger>
   );
 }
 
@@ -373,8 +414,12 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
 
   const measurementKey = inventoryMeasurementKey(p.settings);
   const { compact, fixedColumns: fixedColumnWidths, fixedWidth, minimumSizeWidth } = inventoryMatrixDimensions(p.settings);
-  const geometryStyle = (tableWidth: number) =>
-    ({ '--inv-table-width': `${tableWidth}px`, '--inv-col-identity': `${fixedColumnWidths[0]}px` }) as CSSProperties;
+  const geometryStyle = (tableWidth: number, viewportWidth?: number) =>
+    ({
+      '--inv-table-width': `${tableWidth}px`,
+      '--inv-col-identity': `${fixedColumnWidths[0]}px`,
+      ...(viewportWidth ? { '--inv-viewport-width': `${viewportWidth}px` } : {}),
+    }) as CSSProperties;
 
   useLayoutEffect(() => {
     const doc = p.viewport.current?.ownerDocument;
@@ -456,7 +501,7 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
       fixed = [...widths.slice(0, 3), ...widths.slice(-2)];
       sizes.set(key, widths.slice(3, -2));
       heights.set(JSON.stringify(['section', key]), header.getBoundingClientRect().height);
-      heights.set(JSON.stringify(['section-description', key]), section.querySelector('h3')?.getBoundingClientRect().height ?? 0);
+      heights.set(JSON.stringify(['section-description', key]), section.querySelector('[data-probe-desc]')?.getBoundingClientRect().height ?? 0);
       gap = Math.max(gap, parseFloat(getComputedStyle(section).marginBottom) || 0);
     }
 
@@ -630,9 +675,9 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
         <td className="inv-col-total inv-tabular">{matrixTotalLabel(total)}</td>
         <td className="inv-col-action">
           {folded ? (
-            <button type="button" className="inv-mx-view-btn" onClick={() => p.onProduct({ id: product.id, label: product.code })}>
+            <UiCellLink onClick={() => p.onProduct({ id: product.id, label: product.code })}>
               {isActive ? '查看中' : '查看'}
-            </button>
+            </UiCellLink>
           ) : null}
         </td>
       </tr>
@@ -730,9 +775,9 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
         {paddingCell('td', padding[1])}
         <td className="inv-col-total inv-tabular">{matrixTotalLabel(row.total)}</td>
         <td className="inv-col-action">
-          <button type="button" className="inv-mx-view-btn" onClick={() => p.onProduct({ id: product.id, label: product.code })}>
+          <UiCellLink onClick={() => p.onProduct({ id: product.id, label: product.code })}>
             {isActive ? '查看中' : '查看'}
-          </button>
+          </UiCellLink>
         </td>
       </tr>
     );
@@ -829,10 +874,12 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
         const r = g?.rows[0];
         return (
           <section key={key} className="inv-mx-section" data-matrix-compact={compact || undefined} data-probe-section={key} style={probeStyle(first.sizes.length)}>
-            <h3 hidden={!p.settings.sizeDescription}>
-              {first.sizeGroup.label}
-              <small>{first.sizes.map(x => x.label).join(' / ')}</small>
-            </h3>
+            <div className="inv-mx-group-bar" data-probe-desc hidden={!p.settings.sizeDescription}>
+              <div className="inv-mx-group-bar-inner">
+                <strong>{first.sizeGroup.label}</strong>
+                <small>{first.sizes.map(x => x.label).join(' / ')}</small>
+              </div>
+            </div>
             <table className="inv-mx-table">
               {colgroup(cols)}
               {header(cols, [0, 0], true)}
@@ -918,12 +965,14 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
               data-section-key={entry.section.key}
               data-inventory-size-group={product.sizeGroup.label}
               key={entry.section.key}
-              style={{ ...geometryStyle(envelopeWidth), position: 'absolute', top: entry.top, left: 0 }}
+              style={{ ...geometryStyle(envelopeWidth, view.width), position: 'absolute', top: entry.top, left: 0 }}
             >
-              <h3 hidden={!p.settings.sizeDescription}>
-                {product.sizeGroup.label}
-                <small>{product.sizes.map(x => x.label).join(' / ')}</small>
-              </h3>
+              <div className="inv-mx-group-bar" hidden={!p.settings.sizeDescription}>
+                <div className="inv-mx-group-bar-inner">
+                  <strong>{product.sizeGroup.label}</strong>
+                  <small>{product.sizes.map(x => x.label).join(' / ')}</small>
+                </div>
+              </div>
               <table className="inv-mx-table">
                 {colgroup(entry.columns, padding)}
                 {header(entry.columns, padding)}

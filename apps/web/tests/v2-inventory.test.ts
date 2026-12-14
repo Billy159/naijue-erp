@@ -16,6 +16,7 @@ import { parseInventoryCandidateQuery, parseInventoryQuery } from '../../../pack
 import { canAccessRoute, resolveV2Hash, type V2RouteDefinition } from '../src/v2/app/route-registry-core.ts';
 import {
   buildCategoryFilterChoices,
+  buildCategoryTree,
   canOpenLedgerSource,
   collectAllColorFoldKeys,
   collectPageColorSummaries,
@@ -23,12 +24,16 @@ import {
   filterColorsSignature,
   formatInventoryRouteHash,
   mergeInventoryDisplaySettingsUpdate,
+  normalizeCategoryTreeIds,
   normalizeFilterSelectionIds,
   parseInventoryRouteHash,
   readInventoryDisplayPreferences,
   readLastInventoryQuerySnapshot,
+  resolveInventoryViewLevel,
   saveInventoryDisplayPreferences,
   saveLastInventoryQuerySnapshot,
+  toggleCategoryTreeChild,
+  toggleCategoryTreeParent,
   type InventoryRouteState,
 } from '../src/v2/pages/inventory/preferences.ts';
 
@@ -292,10 +297,60 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   assert.ok(pickerSrc.includes('!hasRemoteSearch && products.length>0'), 'ProductPicker must not display 全部商品 in remote search mode');
   assert.ok(pickerSrc.includes('pasteCtrl.current?.abort()'), 'ProductPicker must abort prior remote batch paste');
   assert.ok(pickerSrc.includes('if(!open)setOpen(true)'), 'ProductPicker must open popup to show batch paste progress/results');
+  assert.ok(!pickerSrc.includes('raw.toLowerCase().split'), 'ProductPicker must preserve original casing when splitting pasted codes');
+  assert.ok(pickerSrc.includes('searchPage(rawQ,'), 'ProductPicker must pass case-preserved rawQ to remote searchPage');
+
+  const invCss = fs.readFileSync(path.join(invDir, 'inventory.css'), 'utf8');
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(invCss), 'inventory.css must use pure --nj-* design tokens without hardcoded hex colors');
+
+  for (const file of files) {
+    const content = fs.readFileSync(path.join(invDir, file), 'utf8');
+    assert.ok(!content.includes('td-modal-meta-line'), `${file} must not borrow transfer-only class td-modal-meta-line`);
+    assert.ok(!content.includes('td-skel-side'), `${file} must not borrow transfer-only class td-skel-side`);
+    assert.ok(!content.includes('type="radio"'), `${file} must use Arco Radio instead of native input[type=radio]`);
+  }
+  const ledgerSrc = fs.readFileSync(path.join(invDir, 'InventoryLedgerDrawerV2.tsx'), 'utf8');
+  assert.ok(ledgerSrc.includes('UiDateRange'), 'InventoryLedgerDrawerV2 must use shared UiDateRange');
 
   const v2StyleSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/style.css'), 'utf8');
   assert.ok(v2StyleSrc.includes('.nj-v2-login-head > div > span'), 'V2 login subtitle style must not override .nj-v2-login-mark');
   assert.ok(!/\.nj-v2-login-head\s+span\s*\{/.test(v2StyleSrc), 'V2 login CSS must not use descendant .nj-v2-login-head span');
+});
+
+test('two-level category tree selection semantics and 3-way view level resolution', () => {
+  const tree = buildCategoryTree([
+    { id: 'c-tee', label: 'T恤', parentId: null, depth: 0 },
+    { id: 'c-tee-l', label: '长袖T恤', parentId: 'c-tee', parentLabel: 'T恤', depth: 1 },
+    { id: 'c-tee-s', label: '短袖T恤', parentId: 'c-tee', parentLabel: 'T恤', depth: 1 },
+    { id: 'c-shirt', label: '衬衫', parentId: null, depth: 0 },
+    { id: 'c-shirt-l', label: '长袖衬衫', parentId: 'c-shirt', parentLabel: '衬衫', depth: 1 },
+    { id: 'c-shirt-s', label: '短袖衬衫', parentId: 'c-shirt', parentLabel: '衬衫', depth: 1 },
+    { id: 'c-disabled', label: '停用类', parentId: null, depth: 0, disabled: true },
+  ]);
+  assert.equal(tree.length, 2);
+  assert.deepEqual(tree[0]?.children.map(c => c.id), ['c-tee-l', 'c-tee-s']);
+
+  // Checking parent submits only parent ID (collapsed)
+  const afterParent = toggleCategoryTreeParent([], 'c-tee', tree);
+  assert.deepEqual(afterParent, ['c-tee']);
+
+  // Unchecking one child under selected parent splits into sibling children
+  const afterChildUncheck = toggleCategoryTreeChild(afterParent, 'c-tee', 'c-tee-s', tree);
+  assert.deepEqual(afterChildUncheck, ['c-tee-l']);
+
+  // Checking remaining sibling auto-collapses back to parent
+  const afterAllChildren = toggleCategoryTreeChild(afterChildUncheck, 'c-tee', 'c-tee-s', tree);
+  assert.deepEqual(afterAllChildren, ['c-tee']);
+
+  // Selecting all roots normalizes to [] (all categories)
+  assert.deepEqual(normalizeCategoryTreeIds(['c-tee', 'c-shirt'], tree), []);
+
+  // 3-way view level resolution
+  const colorKeys = new Set(['k1', 'k2']);
+  assert.equal(resolveInventoryViewLevel({ productCount: 3, foldProductsCount: 0, foldColors: new Set(), allColorFoldKeys: colorKeys }), 'warehouse');
+  assert.equal(resolveInventoryViewLevel({ productCount: 3, foldProductsCount: 0, foldColors: colorKeys, allColorFoldKeys: colorKeys }), 'color');
+  assert.equal(resolveInventoryViewLevel({ productCount: 3, foldProductsCount: 3, foldColors: new Set(), allColorFoldKeys: colorKeys }), 'product');
+  assert.equal(resolveInventoryViewLevel({ productCount: 3, foldProductsCount: 1, foldColors: new Set(), allColorFoldKeys: colorKeys }), null);
 });
 
 test('color filter validation, product-linked color candidates, output scope, and matrix color summaries/fold keys', () => {
