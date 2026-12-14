@@ -1,25 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Popover, Tag } from '@arco-design/web-react';
+import { Popover, Spin, Tag } from '@arco-design/web-react';
 import type {
   CurrentFormProduct,
   CurrentFormSku,
   CurrentSalesReferenceItem,
 } from '../../../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
-import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
-import { defaultDocumentFit, documentSpecOptions } from '../../../current-form/document-fit-default.ts';
+import { standardDocumentFitSkus } from '../../../current-form/document-fit-default.ts';
 import {
   UiAlertBar,
   UiButton,
+  UiCellLink,
+  UiCheckbox,
+  UiFilterInput,
   UiModal,
   UiProductPicker,
-  UiSelect,
-  UiSizeMatrix,
   type ProductChoice,
   type UiProductSearchPageResult,
-  type UiSizeMatrixExtraColumn,
-  type UiSizeMatrixRow,
-  type UiSizeMatrixSection,
 } from '../../ui/index.ts';
 import {
   defaultDealPriceForProduct,
@@ -27,12 +24,9 @@ import {
   isNonRetailCustomer,
   normalizeSalesQtyInput,
   productReferencePrice,
-  resolveEditableSectionSizes,
   resolveSalesRowPriceDisplay,
 } from './sales-v2-core.ts';
-import type { SalesBatchSkuInput, SalesMatrixSpec, V2SalesSession } from './session.ts';
-
-const DEFAULT_BATCH_SIZES = ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL', '无尺码'].map(name => ({ id: name, name }));
+import type { SalesBatchSkuInput, V2SalesSession } from './session.ts';
 
 export function SalesPriceInputWithPopover(p: {
   product: CurrentFormProduct;
@@ -62,7 +56,10 @@ export function SalesPriceInputWithPopover(p: {
       title={p.title}
       value={p.value}
       disabled={p.disabled}
-      onFocus={() => { if (p.canShowMenu) setOpen(true); }}
+      onFocus={e => {
+        e.currentTarget.select();
+        if (p.canShowMenu) setOpen(true);
+      }}
       onClick={() => { if (p.canShowMenu) setOpen(true); }}
       onBlur={() => setOpen(false)}
       onKeyDown={e => {
@@ -89,7 +86,7 @@ export function SalesPriceInputWithPopover(p: {
       unmountOnExit
       className="nj-theme nj-popup sales-price-arcopop"
       content={
-        <div className="sales-price-menu" role="listbox" aria-label="批发价与历史价快捷选择">
+        <div className="nj-select-menu sales-price-menu" role="listbox" aria-label="批发价与历史价快捷选择">
           <div className="sales-price-popover-head">
             <span>价格档位{refPrice ? ` · 参考价 ¥${refPrice}` : ''}</span>
             <span>单价</span>
@@ -98,7 +95,7 @@ export function SalesPriceInputWithPopover(p: {
             <button
               type="button"
               role="option"
-              className="sales-price-option is-history"
+              className="arco-select-option sales-price-option is-history"
               onMouseDown={e => {
                 e.preventDefault();
                 p.onPickPrice(p.product.lastDealPrice!);
@@ -114,7 +111,7 @@ export function SalesPriceInputWithPopover(p: {
               type="button"
               role="option"
               key={opt.tier}
-              className="sales-price-option"
+              className="arco-select-option sales-price-option"
               onMouseDown={e => {
                 e.preventDefault();
                 p.onPickPrice(opt.price);
@@ -125,7 +122,7 @@ export function SalesPriceInputWithPopover(p: {
               <strong>¥{opt.price}</strong>
             </button>
           ))}
-          <div className="sales-price-popover-foot">点击选用 · 也可直接手填</div>
+          <div className="sales-price-popover-foot">点击选用，也可直接手填</div>
         </div>
       }
     >
@@ -134,26 +131,11 @@ export function SalesPriceInputWithPopover(p: {
   );
 }
 
-interface BatchMatrixRow {
-  readonly id: string;
-  readonly product: CurrentFormProduct;
-  readonly phase: 'loading' | 'ready' | 'error';
-  readonly skus: readonly CurrentFormSku[];
-  readonly color: SalesMatrixSpec | null;
-  readonly fit: SalesMatrixSpec | null;
-  readonly dealPrice: string;
-  readonly isGift: boolean;
-  readonly sizeQuantities: Readonly<Record<string, string>>;
-}
-
-function defaultColorAndFit(skus: readonly CurrentFormSku[]): { color: SalesMatrixSpec | null; fit: SalesMatrixSpec | null } {
-  const colors = [...new Map(skus.map(s => [s.colorId, s.colorName])).entries()];
-  const color = colors.length === 1 ? { id: colors[0]![0], name: colors[0]![1] } : null;
-  const autoFit = defaultDocumentFit(skus, color?.id);
-  const fit = autoFit ? { id: autoFit.id, name: autoFit.name } : null;
-  return { color, fit };
-}
-
+/**
+ * Multi-spec batch entry modal matching online multi-select workflow:
+ * Pick product -> multi-select Colors, Fits, Sizes -> set shared quantity & dealPrice ->
+ * expands all valid (color × fit × size) combinations into independent SKU rows in one click.
+ */
 export function SalesBatchSizeModalV2(p: {
   visible: boolean;
   businessType: 'SALE' | 'RETURN';
@@ -170,238 +152,244 @@ export function SalesBatchSizeModalV2(p: {
   onConfirm: (entries: readonly SalesBatchSkuInput[]) => { readonly ok: boolean; readonly addedCount: number; readonly mergedCount: number; readonly message?: string };
   onClose: () => void;
 }) {
-  const [rows, setRows] = useState<readonly BatchMatrixRow[]>([]);
+  const isReturn = p.businessType === 'RETURN';
+  const [pickedProduct, setPickedProduct] = useState<CurrentFormProduct | null>(null);
+  const [skus, setSkus] = useState<readonly CurrentFormSku[]>([]);
+  const [loadingSkus, setLoadingSkus] = useState(false);
   const [localGroups, setLocalGroups] = useState<ReadonlyMap<string, DictionarySizeGroup>>(() => new Map(p.initialGroups));
+
+  const [selectedColorIds, setSelectedColorIds] = useState<readonly string[]>([]);
+  const [selectedFitIds, setSelectedFitIds] = useState<readonly string[]>([]);
+  const [selectedSizeIds, setSelectedSizeIds] = useState<readonly string[]>([]);
+  const [qty, setQty] = useState(isReturn ? '-1' : '1');
+  const [dealPrice, setDealPrice] = useState('');
+  const [isGift, setIsGift] = useState(false);
   const [notice, setNotice] = useState('');
-  const [autoFocusRowKey, setAutoFocusRowKey] = useState<string | undefined>(undefined);
-  const nextIdRef = useRef(0);
-  const entryInputRef = useRef<HTMLInputElement>(null);
+  const loadSeqRef = useRef(0);
+  const loadCtrlRef = useRef<AbortController | null>(null);
+
+  const abortPendingLoad = () => {
+    loadSeqRef.current++;
+    loadCtrlRef.current?.abort();
+    loadCtrlRef.current = null;
+  };
+
+  useEffect(() => () => abortPendingLoad(), []);
 
   useEffect(() => {
     if (!p.visible) {
-      setRows([]);
+      abortPendingLoad();
+      setPickedProduct(null);
+      setSkus([]);
+      setLoadingSkus(false);
+      setSelectedColorIds([]);
+      setSelectedFitIds([]);
+      setSelectedSizeIds([]);
+      setQty(isReturn ? '-1' : '1');
+      setDealPrice('');
+      setIsGift(false);
       setNotice('');
-      setAutoFocusRowKey(undefined);
       return;
     }
+    setQty(isReturn ? '-1' : '1');
     setLocalGroups(prev => {
       const merged = new Map(prev);
       for (const [k, v] of p.initialGroups) merged.set(k, v);
       return merged;
     });
-    const timer = window.setTimeout(() => {
-      entryInputRef.current?.focus();
-    }, 80);
-    return () => window.clearTimeout(timer);
-  }, [p.visible, p.initialGroups]);
+  }, [p.visible, isReturn, p.initialGroups]);
 
-  // Fetch any missing size groups referenced in modal rows
-  const wantedGroupIds = JSON.stringify(
-    [...new Set(rows.flatMap(r => (r.product.sizeGroupId ? [String(r.product.sizeGroupId)] : [])))].sort(),
-  );
-  useEffect(() => {
-    if (!p.visible) return;
-    const requested = JSON.parse(wantedGroupIds) as string[];
-    if (!requested.length || requested.every(id => localGroups.has(id))) return;
+  const loadProduct = async (product: CurrentFormProduct) => {
+    abortPendingLoad();
+    const seq = loadSeqRef.current;
     const ctrl = new AbortController();
+    loadCtrlRef.current = ctrl;
     const signal = AbortSignal.any([p.session.scope.signal, ctrl.signal]);
-    void (async () => {
-      try {
-        const found = new Map(localGroups);
-        for (let page = 1; ; page++) {
-          const result = await p.session.matrix.readSizeGroups({ search: '', page, pageSize: 100 }, signal);
-          if (signal.aborted) return;
-          for (const g of result.items) if (requested.includes(g.id)) found.set(g.id, g);
-          if (requested.every(id => found.has(id)) || page * 100 >= result.total) break;
-        }
-        if (!signal.aborted) setLocalGroups(found);
-      } catch {
-        // Fallback to SKU size names via resolveEditableSectionSizes
-      }
-    })();
-    return () => ctrl.abort();
-  }, [p.visible, wantedGroupIds, p.session.matrix, p.session.scope.signal]);
 
-  const addBatchProduct = async (product: CurrentFormProduct) => {
     setNotice('');
+    setPickedProduct(structuredClone(product));
+    setSkus([]);
+    setSelectedColorIds([]);
+    setSelectedFitIds([]);
+    setSelectedSizeIds([]);
+    setIsGift(false);
+    setDealPrice(defaultDealPriceForProduct(product, p.customer, p.isOperationalSalesperson));
     if (!product.sizeGroupId) {
+      setLoadingSkus(false);
       setNotice(`商品「${product.code} ${product.name}」未配置尺码组，无法批量录码。`);
       return;
     }
-    const rowId = `batch-row-${++nextIdRef.current}`;
-    const autoDeal = defaultDealPriceForProduct(product, p.customer, p.isOperationalSalesperson);
-    const initial: BatchMatrixRow = {
-      id: rowId,
-      product: structuredClone(product),
-      phase: 'loading',
-      skus: [],
-      color: null,
-      fit: null,
-      dealPrice: autoDeal,
-      isGift: false,
-      sizeQuantities: {},
-    };
-    setRows(prev => [...prev, initial]);
+
+    setLoadingSkus(true);
     try {
-      const skus = await p.session.matrix.readProductSkusComplete(product.id, product.sizeGroupId, p.session.scope.signal);
-      if (skus.length === 0) {
-        setRows(prev => prev.filter(r => r.id !== rowId));
+      const [loadedSkus] = await Promise.all([
+        p.session.matrix.readProductSkusComplete(product.id, product.sizeGroupId, signal),
+        !localGroups.has(product.sizeGroupId)
+          ? (async () => {
+              try {
+                for (let page = 1; ; page++) {
+                  const res = await p.session.matrix.readSizeGroups({ search: '', page, pageSize: 100 }, signal);
+                  if (signal.aborted || seq !== loadSeqRef.current) return;
+                  const hit = res.items.find(g => g.id === product.sizeGroupId);
+                  if (hit) {
+                    setLocalGroups(prev => new Map(prev).set(hit.id, hit));
+                    break;
+                  }
+                  if (page * 100 >= res.total) break;
+                }
+              } catch { /* fallback to SKU order */ }
+            })()
+          : Promise.resolve(),
+      ]);
+      if (signal.aborted || seq !== loadSeqRef.current) return;
+      if (loadedSkus.length === 0) {
         setNotice(`「${product.code} ${product.name}」暂无可用规格。`);
         return;
       }
-      const { color, fit } = defaultColorAndFit(skus);
-      setRows(prev => prev.map(r => (r.id === rowId ? { ...r, phase: 'ready', skus, color, fit } : r)));
-      setAutoFocusRowKey(rowId);
+      setSkus(loadedSkus);
+
+      // Default selections: sole color auto-selected; standard fit (or sole fit) auto-selected; sole size auto-selected
+      const colorIds = [...new Set(loadedSkus.map(s => s.colorId))];
+      const initColors = colorIds.length === 1 ? colorIds : [];
+      setSelectedColorIds(initColors);
+
+      const fitSource = initColors.length > 0 ? loadedSkus.filter(s => initColors.includes(s.colorId)) : loadedSkus;
+      const fitIds = [...new Set(fitSource.map(s => s.fitId))];
+      const stdFits = [...new Set(standardDocumentFitSkus(fitSource).map(s => s.fitId))];
+      const initFits = fitIds.length === 1 ? fitIds : stdFits.length === 1 ? stdFits : [];
+      setSelectedFitIds(initFits);
+
+      const sizeIds = [...new Set(loadedSkus.map(s => s.sizeId))];
+      setSelectedSizeIds(sizeIds.length === 1 ? sizeIds : []);
     } catch {
-      setRows(prev => prev.map(r => (r.id === rowId ? { ...r, phase: 'error' } : r)));
-      setNotice(`「${product.code}」规格读取失败，请删除后重试。`);
+      if (!signal.aborted && seq === loadSeqRef.current) {
+        setNotice(`「${product.code}」规格读取失败，请重试。`);
+      }
+    } finally {
+      if (!signal.aborted && seq === loadSeqRef.current) {
+        setLoadingSkus(false);
+      }
     }
   };
 
-  const rowById = useMemo(() => new Map(rows.map(r => [r.id, r])), [rows]);
-  const nonRetail = isNonRetailCustomer(p.customer);
+  const colorOptions = useMemo(
+    () => [...new Map(skus.map(s => [s.colorId, { id: s.colorId, name: s.colorName }])).values()],
+    [skus],
+  );
 
-  const groupedSections = useMemo(() => {
-    const sgIds = [...new Set(rows.flatMap(r => (r.product.sizeGroupId ? [String(r.product.sizeGroupId)] : [])))];
-    return sgIds
-      .map(id => ({
-        id,
-        group: localGroups.get(id),
-        rows: rows.filter(r => r.product.sizeGroupId === id),
-      }))
-      .sort((a, b) => compareSizeGroupRank(a.group, b.group));
-  }, [rows, localGroups]);
+  const fitOptions = useMemo(() => {
+    const filtered = selectedColorIds.length > 0
+      ? skus.filter(s => selectedColorIds.includes(s.colorId))
+      : skus;
+    return [...new Map(filtered.map(s => [s.fitId, { id: s.fitId, name: s.fitName }])).values()];
+  }, [skus, selectedColorIds]);
 
-  const matrixSections: UiSizeMatrixSection[] = useMemo(() => groupedSections.map(sec => {
-    const sizeList = resolveEditableSectionSizes(sec.group, sec.rows);
-    const matrixSizes = sizeList.length ? sizeList : DEFAULT_BATCH_SIZES;
-    return {
-      sizeGroupId: sec.id,
-      sizeGroupName: sec.group?.name ?? '尺码组',
-      sizes: matrixSizes,
-      rows: sec.rows.map((row): UiSizeMatrixRow => {
-        const qtyRecord: Record<string, string> = {};
-        for (const sz of matrixSizes) {
-          const raw = row.sizeQuantities[sz.id] ?? '';
-          qtyRecord[sz.id] = raw === '0' || raw === '-0' ? '' : raw;
+  const validFitIdSet = useMemo(() => new Set<string>(fitOptions.map(f => f.id)), [fitOptions]);
+  const effectiveFitIds = useMemo(() => selectedFitIds.filter(id => validFitIdSet.has(id)), [selectedFitIds, validFitIdSet]);
+
+  const sizeOptions = useMemo(() => {
+    const filtered = skus.filter(s =>
+      (selectedColorIds.length === 0 || selectedColorIds.includes(s.colorId))
+      && (effectiveFitIds.length === 0 || effectiveFitIds.includes(s.fitId)),
+    );
+    const byId = new Map<string, string>();
+    for (const s of filtered) if (!byId.has(s.sizeId)) byId.set(s.sizeId, s.sizeName);
+    const sg = pickedProduct?.sizeGroupId ? localGroups.get(pickedProduct.sizeGroupId) : undefined;
+    const orderById = new Map<string, number>();
+    sg?.sizes.forEach((sz, idx) => orderById.set(sz.id, idx));
+    return [...byId.entries()]
+      .sort(([a], [b]) => (orderById.get(a) ?? Number.MAX_SAFE_INTEGER) - (orderById.get(b) ?? Number.MAX_SAFE_INTEGER))
+      .map(([id, name]) => ({ id, name }));
+  }, [skus, selectedColorIds, effectiveFitIds, pickedProduct?.sizeGroupId, localGroups]);
+
+  const validSizeIdSet = useMemo(() => new Set<string>(sizeOptions.map(s => s.id)), [sizeOptions]);
+  const effectiveSizeIds = useMemo(() => selectedSizeIds.filter(id => validSizeIdSet.has(id)), [selectedSizeIds, validSizeIdSet]);
+
+  const matchedCombinations = useMemo(() => {
+    if (!pickedProduct || !selectedColorIds.length || !effectiveFitIds.length || !effectiveSizeIds.length) return [];
+    const skuKeySet = new Set(skus.map(s => `${s.colorId}::${s.fitId}::${s.sizeId}`));
+    const colorName = new Map(colorOptions.map(c => [c.id, c.name]));
+    const fitName = new Map(fitOptions.map(f => [f.id, f.name]));
+    const sizeName = new Map(sizeOptions.map(s => [s.id, s.name]));
+    const combos: {
+      color: { id: string; name: string };
+      fit: { id: string; name: string };
+      size: { id: string; name: string };
+    }[] = [];
+    for (const cid of colorOptions.map(c => c.id).filter(id => selectedColorIds.includes(id))) {
+      for (const fid of fitOptions.map(f => f.id).filter(id => effectiveFitIds.includes(id))) {
+        for (const sid of sizeOptions.map(s => s.id).filter(id => effectiveSizeIds.includes(id))) {
+          if (skuKeySet.has(`${cid}::${fid}::${sid}`)) {
+            combos.push({
+              color: { id: cid, name: colorName.get(cid) ?? cid },
+              fit: { id: fid, name: fitName.get(fid) ?? fid },
+              size: { id: sid, name: sizeName.get(sid) ?? sid },
+            });
+          }
         }
-        return {
-          key: row.id,
-          productId: row.product.id,
-          productCode: row.product.code,
-          productName: row.product.name,
-          color: row.color?.name ?? '',
-          fit: row.fit?.name ?? '',
-          quantities: qtyRecord,
-          ...(row.phase !== 'ready' ? { availableSizeIds: [] } : {}),
-        };
-      }),
-    };
-  }), [groupedSections]);
-
-  const extraColumns: readonly UiSizeMatrixExtraColumn[] = useMemo(() => [
-    {
-      key: 'dealPrice',
-      title: '成交单价',
-      width: 96,
-      align: 'right',
-      placement: 'after-subtotal',
-      render: row => {
-        const dr = rowById.get(row.key);
-        if (!dr) return null;
-        if (dr.isGift) {
-          return <Tag size="small" color="arcoblue">赠品 0</Tag>;
-        }
-        const refPrice = productReferencePrice(dr.product);
-        const canShowMenu = !p.hideWholesalePrices
-          && nonRetail
-          && ((dr.product.wholesalePrices && dr.product.wholesalePrices.length > 0) || dr.product.lastDealPrice != null);
-        return (
-          <SalesPriceInputWithPopover
-            product={dr.product}
-            value={dr.dealPrice}
-            placeholder={refPrice ? `¥${refPrice}` : '单价'}
-            ariaLabel={`${dr.product.code} 批量成交单价`}
-            className="sales-sku-input"
-            disabled={false}
-            canShowMenu={canShowMenu}
-            onChange={val => setRows(prev => prev.map(r => (r.id === dr.id ? { ...r, dealPrice: val } : r)))}
-            onPickPrice={price => setRows(prev => prev.map(r => (r.id === dr.id ? { ...r, dealPrice: price } : r)))}
-            onEnter={() => { entryInputRef.current?.focus(); entryInputRef.current?.select(); }}
-          />
-        );
-      },
-    },
-  ], [rowById, p.hideWholesalePrices, nonRetail]);
-
-  const compiled = useMemo(() => {
-    const entries: SalesBatchSkuInput[] = [];
-    const errors: string[] = [];
-    let totalQty = 0n;
-    const styleSet = new Set<string>();
-
-    for (const row of rows) {
-      const filled = Object.entries(row.sizeQuantities).filter(([, raw]) => raw.trim() !== '');
-      if (filled.length === 0) continue;
-      if (row.phase !== 'ready') {
-        errors.push(`「${row.product.code}」规格未就绪`);
-        continue;
-      }
-      if (!row.color || !row.fit) {
-        errors.push(`「${row.product.code}」请先选择颜色和版型`);
-        continue;
-      }
-      const { dealMinor } = resolveSalesRowPriceDisplay({
-        product: row.product,
-        pricingRule: 'UNIT_PRICE',
-        dealPrice: row.dealPrice,
-        discount: '',
-        isGift: row.isGift,
-        zeroConfirmed: false,
-      });
-      if (!row.isGift && dealMinor === null) {
-        errors.push(`「${row.product.code}」请填写有效成交单价`);
-        continue;
-      }
-      const sg = row.product.sizeGroupId ? localGroups.get(row.product.sizeGroupId) : undefined;
-      for (const [sizeId, rawQty] of filled) {
-        const s = rawQty.trim();
-        if (!/^-?[1-9]\d{0,18}$/.test(s)) {
-          errors.push(`「${row.product.code}」数量「${rawQty}」格式无效`);
-          continue;
-        }
-        const sku = row.skus.find(k => k.colorId === row.color!.id && k.fitId === row.fit!.id && k.sizeId === sizeId);
-        const sizeName = sku?.sizeName ?? sg?.sizes.find(sz => sz.id === sizeId)?.name ?? sizeId;
-        entries.push({
-          product: row.product,
-          skus: row.skus,
-          color: row.color,
-          fit: row.fit,
-          size: { id: sizeId, name: sizeName },
-          quantity: s,
-          pricingRule: 'UNIT_PRICE',
-          dealPrice: row.isGift ? '0.00' : formatMinorToYuan(dealMinor!),
-          discount: '',
-          isGift: row.isGift,
-          zeroConfirmed: false,
-        });
-        totalQty += BigInt(s);
-        styleSet.add(row.product.id);
       }
     }
-    return { entries, errors, totalQty, styleCount: styleSet.size };
-  }, [rows, localGroups]);
+    return combos;
+  }, [pickedProduct, skus, selectedColorIds, effectiveFitIds, effectiveSizeIds, colorOptions, fitOptions, sizeOptions]);
+
+  const toggleId = (list: readonly string[], id: string): string[] =>
+    list.includes(id) ? list.filter(item => item !== id) : [...list, id];
 
   const handleConfirm = () => {
-    if (compiled.errors.length > 0) {
-      setNotice(compiled.errors.join('；'));
+    setNotice('');
+    if (!pickedProduct) {
+      setNotice('请先选择商品。');
       return;
     }
-    if (compiled.entries.length === 0) {
-      setNotice('请先选择商品并在尺码格中填写数量。');
+    if (selectedColorIds.length === 0) {
+      setNotice('请至少选择 1 个颜色。');
       return;
     }
-    const res = p.onConfirm(compiled.entries);
+    if (effectiveFitIds.length === 0) {
+      setNotice('请至少选择 1 个版型。');
+      return;
+    }
+    if (effectiveSizeIds.length === 0) {
+      setNotice('请至少选择 1 个尺码。');
+      return;
+    }
+    if (matchedCombinations.length === 0) {
+      setNotice('所选颜色、版型、尺码下没有可用规格组合，请调整勾选。');
+      return;
+    }
+    const normalizedQty = normalizeSalesQtyInput(qty, p.businessType);
+    if (!/^-?[1-9]\d{0,18}$/.test(normalizedQty)) {
+      setNotice('请填写有效的每行数量（非 0 整数）。');
+      return;
+    }
+    const { dealMinor } = resolveSalesRowPriceDisplay({
+      product: pickedProduct,
+      pricingRule: 'UNIT_PRICE',
+      dealPrice,
+      discount: '',
+      isGift,
+      zeroConfirmed: false,
+    });
+    if (!isGift && dealMinor === null) {
+      setNotice('请填写有效的成交单价。');
+      return;
+    }
+
+    const entries: SalesBatchSkuInput[] = matchedCombinations.map(combo => ({
+      product: pickedProduct,
+      skus,
+      color: combo.color,
+      fit: combo.fit,
+      size: combo.size,
+      quantity: normalizedQty,
+      pricingRule: 'UNIT_PRICE',
+      dealPrice: isGift ? '0.00' : formatMinorToYuan(dealMinor!),
+      discount: '',
+      isGift,
+      zeroConfirmed: false,
+    }));
+
+    const res = p.onConfirm(entries);
     if (!res.ok) {
       setNotice(res.message ?? '未能加入明细，请核对后重试。');
       return;
@@ -409,50 +397,39 @@ export function SalesBatchSizeModalV2(p: {
     p.onClose();
   };
 
-  const lastSec = matrixSections[matrixSections.length - 1];
-  const entrySizes = lastSec ? lastSec.sizes : DEFAULT_BATCH_SIZES;
-  const entryGroupId = lastSec ? lastSec.sizeGroupId : '__batch_default__';
-
-  const entryRowNode = (
-    <UiProductPicker
-      mode="single"
-      variant="inline"
-      allowDisabledSelection={false}
-      placeholder="搜索款号 / 名称添加待录商品"
-      inputRef={entryInputRef}
-      products={p.entryProductChoices}
-      searchPage={p.searchEntryProductsPage}
-      readDetail={p.readEntryProductDetail}
-      historyKey={p.historyKey}
-      value={[]}
-      onChange={ids => {
-        const pickedId = ids[0];
-        if (!pickedId) return;
-        const found = p.entryProductMap.get(pickedId);
-        if (found) void addBatchProduct(found);
-      }}
-    />
+  const nonRetail = isNonRetailCustomer(p.customer);
+  const canShowPriceMenu = Boolean(
+    pickedProduct
+    && !p.hideWholesalePrices
+    && nonRetail
+    && !isGift
+    && ((pickedProduct.wholesalePrices && pickedProduct.wholesalePrices.length > 0) || pickedProduct.lastDealPrice != null),
   );
+  const refPrice = pickedProduct ? productReferencePrice(pickedProduct) : null;
+  const parsedQty = /^-?[1-9]\d{0,18}$/.test(normalizeSalesQtyInput(qty, p.businessType))
+    ? BigInt(normalizeSalesQtyInput(qty, p.businessType))
+    : null;
+  const totalQtyText = parsedQty !== null && matchedCombinations.length > 0
+    ? (parsedQty * BigInt(matchedCombinations.length)).toString()
+    : null;
 
   return (
     <UiModal
       visible={p.visible}
       title="按尺码批量录"
-      width={1120}
+      width={680}
       onCancel={p.onClose}
       footer={
         <div className="sales-batch-footer">
           <span className="sales-batch-summary">
-            {compiled.entries.length > 0
-              ? `待加入 ${compiled.styleCount} 款 · ${compiled.entries.length} 条明细 · 合计 ${compiled.totalQty.toString()} 件`
-              : p.businessType === 'RETURN'
-                ? '批发退货连录：输正数自动记为负数，确认后按 SKU 展开到明细表'
-                : '批发多码连录：横排填完多尺码，确认后自动按 SKU 展开到明细表'}
+            {matchedCombinations.length > 0
+              ? `将拆分为 ${matchedCombinations.length} 条 SKU 明细${totalQtyText ? ` · 合计 ${totalQtyText} 件` : ''}`
+              : '支持颜色、版型、尺码同时多选，确定后拆分为多行'}
           </span>
           <div className="sales-batch-actions">
             <UiButton onClick={p.onClose}>取消</UiButton>
-            <UiButton type="primary" disabled={compiled.entries.length === 0 && compiled.errors.length === 0} onClick={handleConfirm}>
-              加入明细{compiled.entries.length > 0 ? ` (${compiled.entries.length})` : ''}
+            <UiButton type="primary" disabled={!pickedProduct || loadingSkus} onClick={handleConfirm}>
+              加入明细{matchedCombinations.length > 0 ? ` (${matchedCombinations.length})` : ''}
             </UiButton>
           </div>
         </div>
@@ -460,99 +437,185 @@ export function SalesBatchSizeModalV2(p: {
     >
       <div className="sales-batch-body">
         {notice ? <UiAlertBar tone="warning" label="提示" onClose={() => setNotice('')}>{notice}</UiAlertBar> : null}
-        <UiSizeMatrix
-          editable
-          allowNegative
-          extraColumns={extraColumns}
-          sections={matrixSections}
-          {...(autoFocusRowKey ? { autoFocusRowKey } : {})}
-          entryRow={{ sizeGroupId: entryGroupId, sizes: entrySizes, productNode: entryRowNode }}
-          onQuantityChange={(rowKey, sizeId, raw) => {
-            setNotice('');
-            const normalized = normalizeSalesQtyInput(raw, p.businessType);
-            setRows(prev => prev.map(r => {
-              if (r.id !== rowKey) return r;
-              const nextQtys = { ...r.sizeQuantities };
-              if (normalized === '') delete nextQtys[sizeId];
-              else nextQtys[sizeId] = normalized;
-              return { ...r, sizeQuantities: nextQtys };
-            }));
-          }}
-          onEnterAfterLastQty={() => {
-            entryInputRef.current?.focus();
-            entryInputRef.current?.select();
-          }}
-          renderColorCell={row => {
-            const dr = rowById.get(row.key);
-            if (!dr) return null;
-            const opts = [...new Map(
-              documentSpecOptions(dr.skus, 'color', dr).map(s => [s.colorId, { value: s.colorId, label: s.colorName }]),
-            ).values()];
-            return (
-              <div data-nj-spec-empty={dr.color ? undefined : 'true'}>
-                <UiSelect
-                  variant="inline"
-                  ariaLabel="颜色"
-                  value={dr.color?.id ?? ''}
-                  placeholder="颜色"
-                  disabled={dr.phase !== 'ready'}
-                  choices={opts}
-                  onChange={cid => {
-                    const hit = dr.skus.find(s => s.colorId === cid);
-                    if (!hit) return;
-                    const nextColor = { id: hit.colorId, name: hit.colorName };
-                    const fitsForColor = dr.skus.filter(s => s.colorId === nextColor.id);
-                    const nextFit = dr.fit && fitsForColor.some(s => s.fitId === dr.fit!.id)
-                      ? dr.fit
-                      : (() => {
-                          const af = defaultDocumentFit(dr.skus, nextColor.id);
-                          return af ? { id: af.id, name: af.name } : null;
-                        })();
-                    setRows(prev => prev.map(r => (r.id === dr.id ? { ...r, color: nextColor, fit: nextFit } : r)));
-                  }}
+
+        <div className="td-meta-field">
+          <span className="td-meta-label">商品 <em className="td-req">*</em></span>
+          <UiProductPicker
+            mode="single"
+            allowDisabledSelection={false}
+            placeholder="搜索款号 / 名称选择商品"
+            products={p.entryProductChoices}
+            searchPage={p.searchEntryProductsPage}
+            readDetail={p.readEntryProductDetail}
+            historyKey={p.historyKey}
+            value={pickedProduct ? [pickedProduct.id] : []}
+            onChange={ids => {
+              const id = ids[0];
+              if (!id) {
+                abortPendingLoad();
+                setLoadingSkus(false);
+                setPickedProduct(null);
+                setSkus([]);
+                setSelectedColorIds([]);
+                setSelectedFitIds([]);
+                setSelectedSizeIds([]);
+                return;
+              }
+              const found = p.entryProductMap.get(id);
+              if (found) void loadProduct(found);
+            }}
+          />
+        </div>
+
+        {loadingSkus ? (
+          <div className="sales-batch-loading"><Spin size={16} /> 正在读取商品规格…</div>
+        ) : pickedProduct && skus.length > 0 ? (
+          <>
+            <div className="sales-batch-spec-group">
+              <div className="sales-batch-spec-head">
+                <span className="td-meta-label">颜色（可多选）<em className="td-req">*</em></span>
+                <span className="sales-batch-spec-ops">
+                  <UiCellLink onClick={() => setSelectedColorIds(colorOptions.map(c => c.id))}>全选</UiCellLink>
+                  {selectedColorIds.length > 0 ? <UiCellLink onClick={() => setSelectedColorIds([])}>清空</UiCellLink> : null}
+                </span>
+              </div>
+              <div className="sales-batch-chip-list">
+                {colorOptions.map(c => {
+                  const checked = selectedColorIds.includes(c.id);
+                  return (
+                    <Tag
+                      key={c.id}
+                      checkable
+                      checked={checked}
+                      {...(checked ? { color: 'arcoblue' } : {})}
+                      className="sales-batch-chip"
+                      onCheck={() => {
+                        const nextColors = toggleId(selectedColorIds, c.id);
+                        setSelectedColorIds(nextColors);
+                        const nextFitPool = nextColors.length > 0 ? skus.filter(s => nextColors.includes(s.colorId)) : skus;
+                        const nextFitIds = new Set<string>(nextFitPool.map(s => s.fitId));
+                        const prunedFits = effectiveFitIds.filter(id => nextFitIds.has(id));
+                        setSelectedFitIds(prunedFits);
+                        const nextSizePool = skus.filter(s =>
+                          (nextColors.length === 0 || nextColors.includes(s.colorId))
+                          && (prunedFits.length === 0 || prunedFits.includes(s.fitId)),
+                        );
+                        const nextSizeIds = new Set<string>(nextSizePool.map(s => s.sizeId));
+                        setSelectedSizeIds(effectiveSizeIds.filter(id => nextSizeIds.has(id)));
+                      }}
+                    >
+                      {c.name}
+                    </Tag>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="sales-batch-spec-group">
+              <div className="sales-batch-spec-head">
+                <span className="td-meta-label">版型（可多选）<em className="td-req">*</em></span>
+                <span className="sales-batch-spec-ops">
+                  <UiCellLink onClick={() => setSelectedFitIds(fitOptions.map(f => f.id))}>全选</UiCellLink>
+                  {effectiveFitIds.length > 0 ? <UiCellLink onClick={() => setSelectedFitIds([])}>清空</UiCellLink> : null}
+                </span>
+              </div>
+              <div className="sales-batch-chip-list">
+                {fitOptions.map(f => {
+                  const checked = effectiveFitIds.includes(f.id);
+                  return (
+                    <Tag
+                      key={f.id}
+                      checkable
+                      checked={checked}
+                      {...(checked ? { color: 'arcoblue' } : {})}
+                      className="sales-batch-chip"
+                      onCheck={() => {
+                        const nextFits = toggleId(effectiveFitIds, f.id);
+                        setSelectedFitIds(nextFits);
+                        const nextSizePool = skus.filter(s =>
+                          (selectedColorIds.length === 0 || selectedColorIds.includes(s.colorId))
+                          && (nextFits.length === 0 || nextFits.includes(s.fitId)),
+                        );
+                        const nextSizeIds = new Set<string>(nextSizePool.map(s => s.sizeId));
+                        setSelectedSizeIds(effectiveSizeIds.filter(id => nextSizeIds.has(id)));
+                      }}
+                    >
+                      {f.name}
+                    </Tag>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="sales-batch-spec-group">
+              <div className="sales-batch-spec-head">
+                <span className="td-meta-label">尺码（可多选）<em className="td-req">*</em></span>
+                <span className="sales-batch-spec-ops">
+                  <UiCellLink onClick={() => setSelectedSizeIds(sizeOptions.map(s => s.id))}>全选</UiCellLink>
+                  {effectiveSizeIds.length > 0 ? <UiCellLink onClick={() => setSelectedSizeIds([])}>清空</UiCellLink> : null}
+                </span>
+              </div>
+              <div className="sales-batch-chip-list">
+                {sizeOptions.map(s => {
+                  const checked = effectiveSizeIds.includes(s.id);
+                  return (
+                    <Tag
+                      key={s.id}
+                      checkable
+                      checked={checked}
+                      {...(checked ? { color: 'arcoblue' } : {})}
+                      className="sales-batch-chip"
+                      onCheck={() => setSelectedSizeIds(toggleId(effectiveSizeIds, s.id))}
+                    >
+                      {s.name}
+                    </Tag>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="sales-batch-price-row">
+              <div className="td-meta-field">
+                <span className="td-meta-label">每行数量 <em className="td-req">*</em></span>
+                <UiFilterInput
+                  aria-label="每行数量"
+                  allowClear={false}
+                  value={qty}
+                  placeholder={isReturn ? '-1' : '1'}
+                  onChange={raw => setQty(normalizeSalesQtyInput(raw, p.businessType))}
                 />
               </div>
-            );
-          }}
-          renderFitCell={row => {
-            const dr = rowById.get(row.key);
-            if (!dr) return null;
-            const opts = [...new Map(
-              documentSpecOptions(dr.skus, 'fit', dr).map(s => [s.fitId, { value: s.fitId, label: s.fitName }]),
-            ).values()];
-            return (
-              <div data-nj-spec-empty={dr.fit ? undefined : 'true'}>
-                <UiSelect
-                  variant="inline"
-                  ariaLabel="版型"
-                  value={dr.fit?.id ?? ''}
-                  placeholder="版型"
-                  disabled={dr.phase !== 'ready'}
-                  choices={opts}
-                  onChange={fid => {
-                    const hit = dr.skus.find(s => s.fitId === fid);
-                    if (!hit) return;
-                    setRows(prev => prev.map(r => (r.id === dr.id ? { ...r, fit: { id: hit.fitId, name: hit.fitName } } : r)));
-                  }}
-                />
+
+              <div className="td-meta-field">
+                <span className="td-meta-label">
+                  成交单价 {!isGift ? <em className="td-req">*</em> : null}
+                  {refPrice ? <span className="sales-credit-meta" style={{ marginLeft: 6 }}>参考价 ¥{refPrice}</span> : null}
+                </span>
+                <div className="sales-batch-price-shell">
+                  <SalesPriceInputWithPopover
+                    product={pickedProduct}
+                    value={isGift ? '0.00' : dealPrice}
+                    placeholder={refPrice ? `¥${refPrice}` : '输入成交单价'}
+                    ariaLabel="批量成交单价"
+                    className="sales-batch-price-input"
+                    disabled={isGift}
+                    canShowMenu={canShowPriceMenu}
+                    onChange={setDealPrice}
+                    onPickPrice={setDealPrice}
+                    onEnter={handleConfirm}
+                  />
+                </div>
               </div>
-            );
-          }}
-          renderRowLabelAction={row => {
-            const dr = rowById.get(row.key);
-            if (!dr) return null;
-            return (
-              <button
-                type="button"
-                className="nj-mx-link"
-                onClick={() => setRows(prev => prev.map(r => (r.id === dr.id ? { ...r, isGift: !r.isGift } : r)))}
-              >
-                {dr.isGift ? '撤赠' : '赠品'}
-              </button>
-            );
-          }}
-          onDeleteRow={row => setRows(prev => prev.filter(r => r.id !== row.key))}
-        />
+
+              <div className="td-meta-field sales-batch-gift-field">
+                <span className="td-meta-label">赠品</span>
+                <div className="sales-batch-gift-check">
+                  <UiCheckbox checked={isGift} onChange={setIsGift}>设为赠品</UiCheckbox>
+                </div>
+              </div>
+            </div>
+          </>
+        ) : null}
       </div>
     </UiModal>
   );

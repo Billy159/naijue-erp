@@ -518,6 +518,7 @@ export class V2SalesMatrixSession {
           : r))
         : draft.rows;
       this.#lastCustomerTier = nextTier;
+      this.#publish({ customerRefreshing: false });
       this.#edit({
         ...draft,
         ...(autoHall ? { hall: autoHall } : {}),
@@ -1328,6 +1329,25 @@ export class V2SalesMatrixSession {
     });
   }
 
+  setExplicitCreditSale(enabled: boolean): boolean {
+    if (this.#state.disposed) return false;
+    this.#touchedDefaults.add('settlement');
+    this.#defaultAutoSettlementKey = null;
+    this.#manualSettlementKeys.clear();
+    if (enabled) {
+      const key = `local-credit-${++this.#nextSettlement}`;
+      this.#manualSettlementKeys.add(key);
+      return this.#edit({
+        ...this.#state.draft,
+        settlements: [{ key, method: null, account: null, direction: 'RECEIVE', amount: '0' }],
+      });
+    }
+    return this.#edit({
+      ...this.#state.draft,
+      settlements: [],
+    });
+  }
+
   // --- Barcode scanner ---
 
   createScanner(direction: 'IN' | 'OUT'): DocumentScanController {
@@ -1444,6 +1464,7 @@ export class V2SalesMatrixSession {
           ...(sameCustomerHydrated?.product.wholesalePrices !== undefined ? { wholesalePrices: sameCustomerHydrated.product.wholesalePrices } : {}),
           ...(sameCustomerHydrated?.product.lastDealPrice !== undefined ? { lastDealPrice: sameCustomerHydrated.product.lastDealPrice } : {}),
           ...(sameCustomerHydrated?.product.lastDealDate !== undefined ? { lastDealDate: sameCustomerHydrated.product.lastDealDate } : {}),
+          ...(hydrated?.product.category !== undefined ? { category: hydrated.product.category } : {}),
         };
         const autoDeal = defaultDealPriceForProduct(product, draft.customer, this.#isOperationalSalesperson());
         const newRow: SalesMatrixDraftRow = {
@@ -1541,11 +1562,13 @@ export class V2SalesMatrixSession {
         : {},
     );
 
-    // Hydrate wholesalePrices / lastDealPrice / customerPrice for non-retail drafts so the price quick-pick menu works identically on reopen
+    // Hydrate category for all drafts (so live footer categories stay accurate when edited),
+    // and also hydrate wholesalePrices/lastDealPrice for non-retail non-salesperson drafts.
+    const hydrateWholesale = !this.#isOperationalSalesperson() && isNonRetailCustomer(customer);
     const hydratedCatalogByProductId = new Map<string, CurrentFormProduct>();
-    if (!this.#isOperationalSalesperson() && isNonRetailCustomer(customer)) {
+    {
       const uniqueTargets = [...new Map(batch.skus.map(s => [s.productId as string, s.productCode] as const)).entries()];
-      const typedCustomerId = entityId('customer', h.customerId);
+      const typedCustomerId = hydrateWholesale ? entityId('customer', h.customerId) : undefined;
       await Promise.all(uniqueTargets.map(async ([pid, code]) => {
         try {
           const res = await this.#reader.readProducts({
@@ -1553,7 +1576,7 @@ export class V2SalesMatrixSession {
             search: code,
             page: 1,
             pageSize: 20,
-            customerId: typedCustomerId,
+            ...(typedCustomerId ? { customerId: typedCustomerId } : {}),
           }, signal);
           const hit = res.items.find(item => item.id === pid);
           if (hit) hydratedCatalogByProductId.set(pid, hit);
@@ -1580,9 +1603,10 @@ export class V2SalesMatrixSession {
         retailPrice: line.referencePrice === null ? null : salesInputMoney(line.referencePrice),
         minimumPriceAvailability: 'UNAVAILABLE',
         ...(minPrice !== undefined ? { minimumPrice: minPrice } : {}),
-        ...(hydratedProd?.wholesalePrices !== undefined ? { wholesalePrices: hydratedProd.wholesalePrices } : {}),
-        ...(hydratedProd?.lastDealPrice !== undefined ? { lastDealPrice: hydratedProd.lastDealPrice } : {}),
-        ...(hydratedProd?.lastDealDate !== undefined ? { lastDealDate: hydratedProd.lastDealDate } : {}),
+        ...(hydrateWholesale && hydratedProd?.wholesalePrices !== undefined ? { wholesalePrices: hydratedProd.wholesalePrices } : {}),
+        ...(hydrateWholesale && hydratedProd?.lastDealPrice !== undefined ? { lastDealPrice: hydratedProd.lastDealPrice } : {}),
+        ...(hydrateWholesale && hydratedProd?.lastDealDate !== undefined ? { lastDealDate: hydratedProd.lastDealDate } : {}),
+        ...(hydratedProd?.category !== undefined ? { category: hydratedProd.category } : {}),
       };
       const direction: 'POS' | 'NEG' = line.quantity.startsWith('-') ? 'NEG' : 'POS';
       const dealPrice = salesInputMoney(line.dealPrice);
@@ -1821,8 +1845,9 @@ export class V2SalesMatrixSession {
     if (requiresPayment && (draft.settlements.length === 0 || draft.settlements.every(r => r.amount.trim() === ''))) {
       errors.push('请填写收款金额，营业员不允许挂账填 0。');
     } else if (!isSp && !draft.settlementFactsMissing && isNonRetailCustomer(draft.customer)
+      && (money === null || money.netDueMinor !== 0n)
       && (draft.settlements.length === 0 || draft.settlements.every(r => r.amount.trim() === ''))) {
-      errors.push('请填写收款金额；若本单挂账请填 0。');
+      errors.push('请填写收款金额，或勾选「本单挂账」。');
     }
 
     const compiledSettlements: NativeSalesSaveProposal['settlements'][number][] = [];

@@ -47,19 +47,26 @@ import { canLeaveV2Sales, type V2SalesSession } from './session.ts';
 function SalesDetailSkeletonV2({ label }: { label: string }) {
   return (
     <div className="td-skel-root" role="status" aria-label={label} aria-busy="true">
-      <div className="td-doc-meta">
-        <div className="sales-meta-grid-12">
-          {Array.from({ length: 6 }, (_, i) => (
-            <div key={i} className="td-meta-field sales-col-2">
+      <div className="td-doc-meta sales-meta-card">
+        <div className="sales-meta-band-1">
+          {[6, 4, 4, 3, 4, 3].map((span, i) => (
+            <div key={i} className={`td-meta-field sales-span-${span}`}>
               <span className="nj-skel-bar" style={{ width: 48, height: 14 }} />
               <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
             </div>
           ))}
-          <div className="td-meta-field sales-col-7">
+        </div>
+        <div className="sales-header-divider" />
+        <div className="sales-meta-band-2">
+          <div className="td-meta-field sales-span-13">
             <span className="nj-skel-bar" style={{ width: 56, height: 14 }} />
             <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
           </div>
-          <div className="td-meta-field sales-col-5">
+          <div className="td-meta-field sales-span-3">
+            <span className="nj-skel-bar" style={{ width: 32, height: 14 }} />
+            <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
+          </div>
+          <div className="td-meta-field sales-span-8">
             <span className="nj-skel-bar" style={{ width: 32, height: 14 }} />
             <span className="nj-skel-bar" style={{ width: '100%', height: 32 }} />
           </div>
@@ -300,7 +307,20 @@ export function SalesDetailDrawerV2(p: {
     void (async () => {
       try {
         const beforeSp = matrix.getSnapshot().draft;
-        const exact = await session.current.readAuthenticatedSalesperson(signal);
+        let exact: Awaited<ReturnType<typeof session.current.readAuthenticatedSalesperson>>;
+        try {
+          exact = await session.current.readAuthenticatedSalesperson(signal);
+        } catch (firstErr) {
+          if (signal.aborted || (firstErr instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(firstErr.kind))) {
+            throw firstErr;
+          }
+          await new Promise<void>(resolve => {
+            const t = window.setTimeout(resolve, 280);
+            signal.addEventListener('abort', () => { window.clearTimeout(t); resolve(); }, { once: true });
+          });
+          if (signal.aborted) return;
+          exact = await session.current.readAuthenticatedSalesperson(signal);
+        }
         if (signal.aborted || !matrix.matchesIdentity(scope)) return;
         if (exact?.id === session.currentEmployee.id) {
           matrix.applyDefaultSalesperson(exact, session.currentEmployee.id, beforeSp);
@@ -443,8 +463,8 @@ export function SalesDetailDrawerV2(p: {
     || preparing
     || approving
     || editorState.preparing
-    || writeState.editor?.phase === 'loading'
-    || matrixState.customerRefreshing;
+    || writeState.editor?.phase === 'loading';
+  const customerRefreshing = matrixState.customerRefreshing;
 
   const activeMatrix = isCreate || editing;
   const sizeGroupBlocked = Boolean(activeMatrix && footerStats.sizeGroupBlocked);
@@ -653,13 +673,22 @@ export function SalesDetailDrawerV2(p: {
       preservesHistoricalSale: Boolean(draft.historicalSaleOrigin),
     });
     const requiresSalespersonPayment = caps.disallowZeroCreditSale && (money === null || money.netDueMinor !== 0n);
+    const requiresNonRetailDeclaration = !caps.disallowZeroCreditSale
+      && !draft.settlementFactsMissing
+      && isNonRetailCustomer(draft.customer)
+      && (money === null || money.netDueMinor !== 0n);
+    const allSettlementsEmpty = draft.settlements.length === 0 || draft.settlements.every(s => !s.method && !s.account && s.amount.trim() === '');
     const hasSettlementErr = draft.settlements.some(s => {
       if (!s.method && !s.account && s.amount.trim() === '' && s.direction === 'RECEIVE') return false;
       if (isExplicitZeroSettlementRow(s)) return requiresSalespersonPayment;
       return !s.method || !s.account || parseYuanToMinor(s.amount) === null;
     });
-    if (hasSettlementErr) {
-      fErr.settlement = requiresSalespersonPayment ? '请补全支付方式、账户与实收金额' : '请补全支付方式、账户与金额（挂账填 0）';
+    const creditActionHint = draft.businessType === 'RETURN' ? '不退款（冲抵余额）' : '本单挂账';
+    const settleActionLabel = draft.businessType === 'RETURN' ? '退款' : '收款';
+    if (hasSettlementErr || (requiresSalespersonPayment && allSettlementsEmpty)) {
+      fErr.settlement = requiresSalespersonPayment ? `请补全支付方式、账户与实${settleActionLabel}金额` : `请补全支付方式、账户与金额，或勾选「${creditActionHint}」`;
+    } else if (requiresNonRetailDeclaration && allSettlementsEmpty) {
+      fErr.settlement = `请填写${settleActionLabel}信息，或勾选「${creditActionHint}」`;
     }
 
     setFieldErrors(fErr);
@@ -958,12 +987,12 @@ export function SalesDetailDrawerV2(p: {
 
   const drawerExtra = isCreate ? (
     <div className="td-head-actions">
-      <UiButton disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(false)}>
+      <UiButton disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(false)}>
         {busy && !approving ? '保存中…' : '保存'}
       </UiButton>
       <UiButton
         type="primary"
-        disabled={busy || scanPendingCount > 0 || sizeGroupBlocked || salespersonBelowMin}
+        disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked || salespersonBelowMin}
         title={belowMinBlockTitle}
         onClick={() => void handleSaveCreate(true)}
       >
@@ -997,7 +1026,7 @@ export function SalesDetailDrawerV2(p: {
       {editing ? (
         <>
           <UiButton
-            disabled={busy || !existingDirty || scanPendingCount > 0 || sizeGroupBlocked}
+            disabled={busy || customerRefreshing || !existingDirty || scanPendingCount > 0 || sizeGroupBlocked}
             title={!existingDirty ? '暂无未保存修改' : undefined}
             onClick={() => void handleSaveExisting()}
           >
@@ -1005,7 +1034,7 @@ export function SalesDetailDrawerV2(p: {
           </UiButton>
           <UiButton
             type="primary"
-            disabled={busy || scanPendingCount > 0 || sizeGroupBlocked || salespersonBelowMin}
+            disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked || salespersonBelowMin}
             title={belowMinBlockTitle}
             onClick={() => setConfirm('APPROVE')}
           >
@@ -1083,6 +1112,7 @@ export function SalesDetailDrawerV2(p: {
                 : `共 ${footerStats.styles} 款 · 合计 ${qt.netQty.toString()} 件`}
             </strong>
             {qt.giftQty !== 0n ? <span className="td-save-state">其中赠品 {qt.giftQty.toString()} 件</span> : null}
+            <SalesDetailCategoryFooter summary={footerStats.categorySummary} />
             {m.unpricedRowCount > 0 ? <span className="td-save-state">（{m.unpricedRowCount} 款待填单价）</span> : null}
           </div>
           <div className="sales-footer-finance">

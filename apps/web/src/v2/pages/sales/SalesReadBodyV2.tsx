@@ -172,52 +172,47 @@ export function SalesReadBodyV2(p: {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 0%', minHeight: 0 }}>
-      <div className="td-doc-meta is-readonly">
-        <div className="sales-meta-grid-12">
-          <div className="td-meta-field sales-col-2">
-            <span className="td-meta-label">单据日期</span>
-            <div className="td-ro-val">{h.businessDate}</div>
+      <div className="td-doc-meta is-readonly sales-meta-card">
+        <div className="sales-meta-band-1">
+          <div className="td-meta-field sales-span-6">
+            <div className="sales-field-head">
+              <span className="td-meta-label">客户</span>
+              {showBalance ? (
+                <span className="sales-inline-balance">
+                  <span>{formatBalanceText(balanceMinor)}</span>
+                  {limitMinor !== null ? <span className="sales-credit-meta"> · 额度 {formatCreditLimitText(limitMinor)}</span> : null}
+                </span>
+              ) : null}
+            </div>
+            <div className="td-ro-val" title={n.customerName ?? ''}>{n.customerName ?? '—'}</div>
           </div>
-          <div className="td-meta-field sales-col-2">
-            <span className="td-meta-label">业务类型</span>
-            <div className={`td-ro-val${h.businessType !== 'SALE' ? ' sales-neg-num' : ''}`}>{typeDisplay}</div>
-          </div>
-          <div className="td-meta-field sales-col-2">
+          <div className="td-meta-field sales-span-4">
             <span className="td-meta-label">营业厅</span>
             <div className="td-ro-val" title={hallDisplay}>{hallDisplay}</div>
           </div>
-          <div className="td-meta-field sales-col-2">
-            <span className="td-meta-label">营业员</span>
-            <div className="td-ro-val" title={n.salespersonName ?? ''}>{n.salespersonName ?? '—'}</div>
-          </div>
-          <div className="td-meta-field sales-col-2">
-            <span className="td-meta-label">客户</span>
-            <div className="td-ro-val" title={n.customerName ?? ''}>{n.customerName ?? '—'}</div>
-          </div>
-          <div className="td-meta-field sales-col-2">
+          <div className="td-meta-field sales-span-4">
             <span className="td-meta-label">出库仓</span>
             <div className="td-ro-val" title={n.warehouseName ?? ''}>{n.warehouseName ?? '—'}</div>
           </div>
+          <div className="td-meta-field sales-span-3">
+            <span className="td-meta-label">营业员</span>
+            <div className="td-ro-val" title={n.salespersonName ?? ''}>{n.salespersonName ?? '—'}</div>
+          </div>
+          <div className="td-meta-field sales-span-4">
+            <span className="td-meta-label">单据日期</span>
+            <div className="td-ro-val">{h.businessDate}</div>
+          </div>
+          <div className="td-meta-field sales-span-3">
+            <span className="td-meta-label">业务类型</span>
+            <div className={`td-ro-val${h.businessType !== 'SALE' ? ' sales-neg-num' : ''}`}>{typeDisplay}</div>
+          </div>
+        </div>
 
-          {showBalance ? (
-            <div className="td-meta-field sales-col-2">
-              <div className="sales-balance-label-row">
-                <span className="td-meta-label">客户余额</span>
-                {limitMinor !== null ? <span className="sales-credit-meta">额度 {formatCreditLimitText(limitMinor)}</span> : null}
-              </div>
-              <div className="td-ro-val">{formatBalanceText(balanceMinor)}</div>
-            </div>
-          ) : null}
+        <div className="sales-header-divider" />
 
-          {showRoundOffRead ? (
-            <div className="td-meta-field sales-col-2">
-              <span className="td-meta-label">抹零</span>
-              <div className="td-ro-val nj-tabular">¥{salesInputMoney(h.orderDiscount)}</div>
-            </div>
-          ) : null}
-
-          <div className={`td-meta-field ${showBalance && showRoundOffRead ? 'sales-col-5' : (showBalance || showRoundOffRead) ? 'sales-col-6' : 'sales-col-7'}`}>
-            <div className="sales-payment-head">
+        <div className="sales-meta-band-2">
+          <div className={`td-meta-field ${showRoundOffRead ? 'sales-span-13' : 'sales-span-16'}`}>
+            <div className="sales-field-head">
               <span className="td-meta-label">{pureReturn ? '退款' : '收款'}</span>
               {paymentSummaryText ? (
                 <span className={`sales-payment-status ${difference === 0n ? 'is-balanced' : 'is-unbalanced'}`}>
@@ -246,7 +241,14 @@ export function SalesReadBodyV2(p: {
             </div>
           </div>
 
-          <div className={`td-meta-field ${showBalance && showRoundOffRead ? 'sales-col-3' : (showBalance || showRoundOffRead) ? 'sales-col-4' : 'sales-col-5'}`}>
+          {showRoundOffRead ? (
+            <div className="td-meta-field sales-span-3">
+              <span className="td-meta-label">抹零</span>
+              <div className="td-ro-val nj-tabular">¥{salesInputMoney(h.orderDiscount)}</div>
+            </div>
+          ) : null}
+
+          <div className="td-meta-field sales-span-8">
             <span className="td-meta-label">备注</span>
             {p.preservingMode ? (
               <UiFilterInput
@@ -369,6 +371,7 @@ export function SalesReadBodyV2(p: {
                             <div className="sales-sku-product-cell" title={name ? `${code} ${name}` : code}>
                               <span className="nj-mx-code">{code}</span>
                               {name ? <span className="nj-mx-name">{name}</span> : null}
+                              {line.isGift === true ? <Tag size="small" color="arcoblue" className="sales-sku-gift-badge">赠品</Tag> : null}
                             </div>
                           </td>
                           <td title={color}>{color}</td>
@@ -383,11 +386,7 @@ export function SalesReadBodyV2(p: {
                             </span>
                           </td>
                           <td className="is-right nj-tabular">
-                            {line.isGift === true ? (
-                              <Tag size="small" color="arcoblue">赠品</Tag>
-                            ) : (
-                              <span className="sales-mx-ref-val">{discountText ?? '—'}</span>
-                            )}
+                            <span className="sales-mx-ref-val">{line.isGift === true ? '—' : (discountText ?? '—')}</span>
                           </td>
                           <td className="is-right nj-tabular">
                             <span className={line.isGift === true ? 'sales-mx-ref-val' : undefined}>
