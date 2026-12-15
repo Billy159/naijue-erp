@@ -78,6 +78,9 @@ export function SalesSpecMultiSelectV2(p: {
       className="nj-popup"
       classNames="nj-instant"
       duration={0}
+      autoFitPosition
+      popupAlign={{ bottom: 4, top: 4 }}
+      getPopupContainer={() => document.body}
       autoAlignPopupWidth={false}
       autoAlignPopupMinWidth
       onVisibleChange={handleVisibleChange}
