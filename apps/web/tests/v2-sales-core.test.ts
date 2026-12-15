@@ -1090,11 +1090,20 @@ test('auto-vs-manual header linkage: hall/customer/settlement cascade without ov
   assert.equal(sess.getSnapshot().draft.settlements.length, 0);
   assert.equal(sess.applyAutoSettlement(pmA, acctB), false);
 
-  // 5. Toggling explicit credit sale on wholesale, then switching back to retail clears the credit row and re-enables auto settlement
+  // 5. Toggling explicit credit sale on wholesale turns explicitCreditSale on & off reliably; manual '0' does not force bar collapse
+  sess.updateSignedSettlement(null, '0');
+  assert.equal(sess.getSnapshot().explicitCreditSale, false);
   sess.setExplicitCreditSale(true);
+  assert.equal(sess.getSnapshot().explicitCreditSale, true);
   assert.equal(sess.getSnapshot().draft.settlements.length, 1);
   assert.equal(sess.getSnapshot().draft.settlements[0]!.amount, '0');
+  sess.setExplicitCreditSale(false);
+  assert.equal(sess.getSnapshot().explicitCreditSale, false);
+  assert.equal(sess.getSnapshot().draft.settlements.length, 0);
+  sess.setExplicitCreditSale(true);
+  assert.equal(sess.getSnapshot().explicitCreditSale, true);
   await sess.applyCustomer(custB, false);
+  assert.equal(sess.getSnapshot().explicitCreditSale, false);
   assert.equal(sess.getSnapshot().draft.settlements.length, 0);
   assert.equal(sess.canAutoUpdateSettlement(), true);
   assert.equal(sess.applyAutoSettlement(pmA, acctB), true);

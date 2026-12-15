@@ -166,11 +166,13 @@ export function SalesReadBodyV2(p: {
     p.data.historicalHallDiffersFromCurrent,
   );
   const typeDisplay = h.businessType === 'SALE' ? '销售' : pureReturn ? '退货' : '退货/换货';
+  const orderDiscountMinor = BigInt(h.orderDiscount);
+  const showRoundOffRead = h.businessType === 'SALE' && orderDiscountMinor > 0n;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 0%', minHeight: 0 }}>
       <div className="td-doc-meta is-readonly sales-meta-card">
-        <div className="sales-meta-row-1">
+        <div className="sales-meta-grid">
           <div className="td-meta-field sales-span-4">
             <span className="td-meta-label">单据日期</span>
             <div className="td-ro-val">{h.businessDate}</div>
@@ -191,33 +193,40 @@ export function SalesReadBodyV2(p: {
             <span className="td-meta-label">出库仓</span>
             <div className="td-ro-val" title={n.warehouseName ?? ''}>{n.warehouseName ?? '—'}</div>
           </div>
-        </div>
 
-        <div className="sales-header-divider" />
-
-        <div className="sales-meta-row-2">
-          <div className="td-meta-field sales-span-6">
+          <div className="td-meta-field sales-span-7">
             <span className="td-meta-label">客户</span>
             <div className="td-ro-val" title={n.customerName ?? ''}>{n.customerName ?? '—'}</div>
           </div>
 
-          <div className="td-meta-field sales-span-4">
-            <div className="sales-field-head">
-              <span className="td-meta-label">客户余额</span>
-              {showBalance && limitMinor !== null ? (
-                <span className="sales-credit-meta">额度 {formatCreditLimitText(limitMinor)}</span>
-              ) : null}
+          <div className={`sales-span-5 sales-balance-roundoff-group${showRoundOffRead ? '' : ' is-single'}`}>
+            <div className="td-meta-field">
+              <div className="sales-field-head">
+                <span className="td-meta-label">客户余额</span>
+                {showBalance && limitMinor !== null ? (
+                  <span className="sales-credit-meta" title={`销售信用额度 ${formatCreditLimitText(limitMinor)}`}>
+                    额度 {formatCreditLimitText(limitMinor)}
+                  </span>
+                ) : null}
+              </div>
+              <div className="sales-balance-slot is-readonly">
+                {showBalance ? (
+                  <strong className="sales-balance-val">{formatBalanceText(balanceMinor)}</strong>
+                ) : (
+                  <span className="sales-balance-muted">零售现结</span>
+                )}
+              </div>
             </div>
-            <div className="sales-balance-slot is-readonly">
-              {showBalance ? (
-                <strong className="sales-balance-val">{formatBalanceText(balanceMinor)}</strong>
-              ) : (
-                <span className="sales-balance-muted">零售现结</span>
-              )}
-            </div>
+
+            {showRoundOffRead ? (
+              <div className="td-meta-field">
+                <span className="td-meta-label">抹零</span>
+                <div className="td-ro-val nj-tabular">¥{salesInputMoney(h.orderDiscount)}</div>
+              </div>
+            ) : null}
           </div>
 
-          <div className="td-meta-field sales-span-14">
+          <div className="td-meta-field sales-span-12">
             <div className="sales-field-head">
               <span className="td-meta-label">{pureReturn ? '退款' : '收款'}</span>
               {paymentSummaryText ? (
@@ -246,11 +255,9 @@ export function SalesReadBodyV2(p: {
               )}
             </div>
           </div>
-        </div>
 
-        <div className="sales-meta-note-row is-readonly">
-          <span className="td-meta-label sales-note-label">备注</span>
-          <div className="sales-note-input-wrap">
+          <div className="td-meta-field sales-span-24">
+            <span className="td-meta-label">备注</span>
             {p.preservingMode ? (
               <UiFilterInput
                 aria-label="备注"
