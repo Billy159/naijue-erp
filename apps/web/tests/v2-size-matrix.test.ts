@@ -6,10 +6,12 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import {
+  computeMatrixMinWidth,
   formatMatrixSubtotal,
+  isTransientNegativeInput,
   isValidMatrixQty,
   MAX_SIGNED_BIGINT,
-  MIN_SIGNED_BIGINT,
+  MIN_REVERSIBLE_BIGINT,
   partitionExtraColumns,
   sumMatrixRow,
 } from '../src/v2/ui/size-matrix-math.ts';
@@ -38,9 +40,11 @@ test('isValidMatrixQty validates positive integers by default and signed non-zer
   assert.equal(isValidMatrixQty('-1', false, true), true);
   assert.equal(isValidMatrixQty(' -25 ', false, true), true);
   assert.equal(isValidMatrixQty(MAX_SIGNED_BIGINT.toString(), false, true), true);
-  assert.equal(isValidMatrixQty(MIN_SIGNED_BIGINT.toString(), false, true), true);
+  assert.equal(isValidMatrixQty(MIN_REVERSIBLE_BIGINT.toString(), false, true), true);
+  // -9223372036854775808 is NOT reversible on unapprove negation and must be rejected to match backend ledger
+  assert.equal(isValidMatrixQty('-9223372036854775808', false, true), false);
   assert.equal(isValidMatrixQty((MAX_SIGNED_BIGINT + 1n).toString(), false, true), false);
-  assert.equal(isValidMatrixQty((MIN_SIGNED_BIGINT - 1n).toString(), false, true), false);
+  assert.equal(isValidMatrixQty((MIN_REVERSIBLE_BIGINT - 1n).toString(), false, true), false);
   assert.equal(isValidMatrixQty('0', false, true), false);
   assert.equal(isValidMatrixQty('-0', false, true), false);
   assert.equal(isValidMatrixQty('-01', false, true), false);
@@ -49,6 +53,13 @@ test('isValidMatrixQty validates positive integers by default and signed non-zer
   assert.equal(isValidMatrixQty('+1', false, true), false);
   assert.equal(isValidMatrixQty('-1.5', false, true), false);
   assert.equal(isValidMatrixQty('-abc', false, true), false);
+
+  // Transient minus detection prevents jarring red flash while typing a negative quantity
+  assert.equal(isTransientNegativeInput('-', true), true);
+  assert.equal(isTransientNegativeInput(' - ', true), true);
+  assert.equal(isTransientNegativeInput('-', false), false);
+  assert.equal(isTransientNegativeInput('-1', true), false);
+  assert.equal(isTransientNegativeInput('', true), false);
 });
 
 test('sumMatrixRow and formatMatrixSubtotal handle positive, negative, netted-zero, invalid, and overflow cases', () => {
@@ -78,10 +89,18 @@ test('sumMatrixRow and formatMatrixSubtotal handle positive, negative, netted-ze
   assert.equal(sumMatrixRow({ s1: '2', s2: '-2' }, true), 0n);
   assert.deepEqual(formatMatrixSubtotal({ s1: '2', s2: '-2' }, true), { text: '0', negative: false, invalid: false });
 
-  // Invalid inputs & negative overflow
+  // Invalid inputs & reversible negative overflow
   assert.equal(sumMatrixRow({ s1: '2', s2: '-' }, true), null);
   assert.deepEqual(formatMatrixSubtotal({ s1: '2', s2: '0' }, true), { text: '—', negative: false, invalid: true });
-  assert.equal(sumMatrixRow({ s1: MIN_SIGNED_BIGINT.toString(), s2: '-1' }, true), null);
+  assert.equal(sumMatrixRow({ s1: MIN_REVERSIBLE_BIGINT.toString(), s2: '-1' }, true), null);
+});
+
+test('computeMatrixMinWidth preserves 58px per size column when combined with extraColumns', () => {
+  assert.equal(computeMatrixMinWidth(11), 1184);
+  assert.equal(computeMatrixMinWidth(11, [{ width: 84 }, { width: 92 }]), 1360);
+  assert.equal(computeMatrixMinWidth(11, [{ width: 64 }, { width: '92px' }, { width: 96 }]), 1436);
+  assert.equal(computeMatrixMinWidth(2), 720);
+  assert.equal(computeMatrixMinWidth(5, [{}]), 382 + 164 + 5 * 58 + 88);
 });
 
 test('partitionExtraColumns groups columns around subtotal while preserving declaration order', () => {
@@ -257,6 +276,10 @@ test('UiSizeMatrix renders default transfer layout untouched and supports extraC
     assert.ok(salesHtml.includes('data-has-err="yes"'), 'cell error passed into extra column render ctx');
     assert.ok(salesHtml.includes('role="alert">请填写单价</span>'), 'extra column cell error renders red alert bubble');
     assert.ok(salesHtml.includes('data-probe="entry-price"'), 'entry row renders custom renderEntry content');
+    assert.ok(
+      salesHtml.includes(`min-width:${computeMatrixMinWidth(2, [{ width: 64 }, { width: 92 }, { width: 96 }])}px`),
+      'matrix table applies computed min-width to prevent size column crushing',
+    );
 
     // Verify exact header order: sizes -> before-subtotal (类型) -> 小计 -> after-subtotal (单价, 行金额) -> 操作
     const idxSizeL = salesHtml.indexOf('>175/L</th>');

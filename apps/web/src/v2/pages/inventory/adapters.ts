@@ -9,9 +9,9 @@ import { canViewProductSupplier, canViewProductYear } from '../../../products/pr
 import { createTransferWarehouseHttpReader } from '../../../transfers/http-reader.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import type { ProductChoice, UiFilterChoice, UiProductBatchResolveResult, UiProductSearchPageResult, WarehouseOptions } from '../../ui/index.ts';
+import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 import { buildSupplierChoice } from '../purchase/adapters.ts';
 import { groupRetouchedImages } from '../transfer/adapters.ts';
-import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../transfer/warehouse-region.ts';
 import { buildCategoryFilterChoices, buildCategoryTree, isAllCategoryTreeSelected } from './preferences.ts';
 
 const MAX_CANDIDATE_PAGES = 500;

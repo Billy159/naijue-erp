@@ -211,6 +211,7 @@ function LegacyV2Chrome({
         expandedGroups={expandedGroups}
         onExpandedGroupsChange={handleExpandedGroupsChange}
         onNavigate={onNavigate}
+        getItemHref={key => (isV2ManagedRoute(key) ? resolveV2TargetUrl(key) : `/#${key}`)}
         groups={navGroups}
         account={
           <UnifiedAccountFooter

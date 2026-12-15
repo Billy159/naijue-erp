@@ -366,6 +366,10 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
             expandedGroups={expandedGroups}
             onExpandedGroupsChange={handleExpandedGroupsChange}
             onNavigate={handleNavigate}
+            getItemHref={key => {
+              const target = findV2RouteByKey(V2_ROUTE_REGISTRY, key);
+              return target ? `/v2/${target.defaultHash}` : `/#${key}`;
+            }}
             groups={navGroups}
             account={
               <UnifiedAccountFooter

@@ -1,5 +1,10 @@
 export const MAX_SIGNED_BIGINT = 9223372036854775807n;
-export const MIN_SIGNED_BIGINT = -9223372036854775808n;
+/** Symmetric reversible lower bound matching backend ledger (-MAX_SIGNED_BIGINT so unapprove negation never overflows). */
+export const MIN_REVERSIBLE_BIGINT = -MAX_SIGNED_BIGINT;
+
+export function isTransientNegativeInput(raw: string, allowNegative: boolean): boolean {
+  return allowNegative && raw.trim() === '-';
+}
 
 export function isValidMatrixQty(raw: string, allowEmpty: boolean, allowNegative = false): boolean {
   const s = raw.trim();
@@ -8,7 +13,7 @@ export function isValidMatrixQty(raw: string, allowEmpty: boolean, allowNegative
   if (!pattern.test(s)) return false;
   const n = BigInt(s);
   return allowNegative
-    ? n >= MIN_SIGNED_BIGINT && n <= MAX_SIGNED_BIGINT && n !== 0n
+    ? n >= MIN_REVERSIBLE_BIGINT && n <= MAX_SIGNED_BIGINT && n !== 0n
     : n > 0n && n <= MAX_SIGNED_BIGINT;
 }
 
@@ -22,10 +27,34 @@ export function sumMatrixRow(
     if (!s) continue;
     if (!isValidMatrixQty(s, false, allowNegative)) return null;
     const next = total + BigInt(s);
-    if (next > MAX_SIGNED_BIGINT || next < MIN_SIGNED_BIGINT) return null;
+    if (next > MAX_SIGNED_BIGINT || next < MIN_REVERSIBLE_BIGINT) return null;
     total = next;
   }
   return total;
+}
+
+export function parseExtraColumnPx(width?: number | string): number {
+  if (typeof width === 'number' && Number.isFinite(width) && width > 0) return Math.round(width);
+  if (typeof width === 'string') {
+    const m = /^(\d+(?:\.\d+)?)px$/i.exec(width.trim());
+    if (m) return Math.round(Number(m[1]));
+  }
+  return 88;
+}
+
+/**
+ * Computes minimum table width so `table-layout: fixed` never crushes size columns below 58px
+ * when wide size groups are combined with extra columns on 1280-1366px screens.
+ */
+export function computeMatrixMinWidth(
+  sizeColCount: number,
+  extraColumns?: readonly { readonly width?: number | string }[],
+): number {
+  const FIXED_LEFT_PX = 204 + 96 + 82;
+  const FIXED_RIGHT_PX = 56 + 108;
+  const MIN_SIZE_COL_PX = 58;
+  const extraPx = extraColumns?.reduce((sum, col) => sum + parseExtraColumnPx(col.width), 0) ?? 0;
+  return Math.max(720, FIXED_LEFT_PX + FIXED_RIGHT_PX + Math.max(0, sizeColCount) * MIN_SIZE_COL_PX + extraPx);
 }
 
 export function formatMatrixSubtotal(

@@ -13,7 +13,7 @@ import {
   inferWarehouseProvince,
   isSameResponsibleHall,
   orderedResponsibleStaff,
-} from '../transfer/warehouse-region.ts';
+} from '../../ui/warehouse-region.ts';
 import type { V2SalesStaffOption } from './session.ts';
 
 export {

@@ -85,7 +85,12 @@
   flex-direction: column;
   gap: var(--nj-space-2);
 }
-.nj-sidebar .nj-nav-items .arco-btn {
+.nj-sidebar .nj-nav-items .arco-btn,
+.nj-sidebar .nj-nav-items .nj-nav-link {
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  align-items: center;
   height: auto;
   line-height: var(--nj-line-height);
   font-weight: var(--nj-font-weight-regular);
@@ -97,8 +102,19 @@
   background: transparent;
   border-radius: var(--nj-radius-nav);
   font-size: var(--nj-font-size-body);
+  text-decoration: none;
+  cursor: pointer;
 }
-.nj-sidebar .nj-nav-items .nj-nav-current {
+.nj-sidebar .nj-nav-items .nj-nav-link:hover {
+  background: var(--nj-color-fill);
+  color: var(--nj-color-text);
+}
+.nj-sidebar .nj-nav-items .nj-nav-link:focus-visible {
+  outline: 2px solid var(--nj-color-primary);
+  outline-offset: -2px;
+}
+.nj-sidebar .nj-nav-items .nj-nav-current,
+.nj-sidebar .nj-nav-items .nj-nav-link.nj-nav-current:hover {
   background: var(--nj-color-primary-soft);
   color: var(--nj-color-primary);
   font-weight: var(--nj-font-weight-semibold);

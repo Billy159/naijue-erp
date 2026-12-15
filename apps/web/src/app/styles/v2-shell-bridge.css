@@ -325,7 +325,9 @@ body .app > .main > #page > .fin-workbench > .fin-foot {
   flex-direction: column;
   gap: var(--nj-space-2);
 }
-.nj-sidebar .nj-nav-items .arco-btn {
+.nj-sidebar .nj-nav-items .arco-btn,
+.nj-sidebar .nj-nav-items .nj-nav-link {
+  box-sizing: border-box;
   height: auto;
   min-height: 0;
   width: 100%;
@@ -342,13 +344,22 @@ body .app > .main > #page > .fin-workbench > .fin-foot {
   border-radius: var(--nj-radius-nav);
   font-size: var(--nj-font-size-body);
   box-shadow: none;
+  text-decoration: none;
+  cursor: pointer;
 }
-.nj-sidebar .nj-nav-items .arco-btn:hover {
+.nj-sidebar .nj-nav-items .arco-btn:hover,
+.nj-sidebar .nj-nav-items .nj-nav-link:hover {
   background: var(--nj-color-fill);
   color: var(--nj-color-text);
 }
+.nj-sidebar .nj-nav-items .nj-nav-link:focus-visible {
+  outline: 2px solid var(--nj-color-primary);
+  outline-offset: -2px;
+}
 .nj-sidebar .nj-nav-items .nj-nav-current.arco-btn,
-.nj-sidebar .nj-nav-items .nj-nav-current.arco-btn:hover {
+.nj-sidebar .nj-nav-items .nj-nav-current.arco-btn:hover,
+.nj-sidebar .nj-nav-items .nj-nav-current.nj-nav-link,
+.nj-sidebar .nj-nav-items .nj-nav-current.nj-nav-link:hover {
   background: var(--nj-color-primary-soft);
   color: var(--nj-color-primary);
   font-weight: var(--nj-font-weight-semibold);
