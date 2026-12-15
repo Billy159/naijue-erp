@@ -357,7 +357,7 @@ export function SalesReadBodyV2(p: {
             {d.lines.length === 0 ? (
               <div className="nj-matrix__empty">暂无商品明细</div>
             ) : (
-              <div className="nj-matrix__scroll">
+              <div className={`nj-matrix__scroll${p.stockHintsByLineId && Object.keys(p.stockHintsByLineId).length > 0 ? ' has-cell-hints' : ''}`}>
                 <table className="sales-sku-table">
                   <colgroup>
                     <col className="sales-sku-col-product" />
@@ -410,12 +410,13 @@ export function SalesReadBodyV2(p: {
                           <td title={color}>{color}</td>
                           <td title={fit}>{fit}</td>
                           <td title={size}>{size}</td>
-                          <td className={`is-right nj-tabular${qtyNeg ? ' sales-neg-num' : ''}`}>
-                            <div className="sales-qty-bubble-wrap">
+                          <td className={`is-right nj-tabular${qtyNeg ? ' sales-neg-num' : ''}${stockHint ? ' nj-mx-cell-err' : ''}`}>
+                            <div className="nj-field-err-wrap">
                               <span className="sales-sku-qty-ro">{line.quantity}</span>
                               {stockHint ? (
                                 <span
-                                  className={`sales-stock-bubble${stockHint.blocking ? ' is-blocking' : ''}`}
+                                  className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right${stockHint.blocking ? '' : ' nj-err-bubble--warning'}`}
+                                  role="status"
                                   title={`当前库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件`}
                                 >
                                   当前库存 {stockHint.currentStock} 件

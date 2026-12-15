@@ -492,6 +492,22 @@
 .nj-err-bubble--left {
   left: 0;
 }
+.nj-err-bubble--right {
+  left: auto;
+  right: 4px;
+}
+.nj-err-bubble--bottom.nj-err-bubble--right::before,
+.nj-err-bubble--top.nj-err-bubble--right::before {
+  left: auto;
+  right: 12px;
+}
+.nj-err-bubble--warning {
+  background: #ff7d00;
+  box-shadow: 0 4px 12px rgb(255 125 0 / 28%);
+}
+.nj-err-bubble--warning::before {
+  background: #ff7d00;
+}
 .td-meta-label {
   font-size: var(--nj-font-size-small);
   color: var(--nj-color-text-secondary);
@@ -1207,30 +1223,6 @@
 .td-print-foot-btns {
   display: flex;
   gap: 8px;
-}
-.td-stock-bubble-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 2px 0;
-}
-.td-stock-bubble {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: var(--nj-radius-control);
-  background: var(--nj-color-warning-bg);
-  border: 1px solid var(--nj-color-warning);
-  color: var(--nj-color-warning-text);
-  font-size: 11px;
-  line-height: 1.35;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.td-stock-bubble.is-blocking {
-  background: var(--nj-color-error-bg);
-  border-color: var(--nj-color-error-text);
-  color: var(--nj-color-error-text);
 }
 .td-confirm-list {
   margin: 10px 0 0;

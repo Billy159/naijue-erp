@@ -53,6 +53,12 @@ export interface UiSizeMatrixRowError {
   extra?: Readonly<Record<string, string>>;
 }
 
+export interface UiSizeMatrixCellHint {
+  readonly text: string;
+  readonly tone: 'warning' | 'danger';
+  readonly title?: string;
+}
+
 export interface UiSizeMatrixExtraColumn {
   readonly key: string;
   readonly title: ReactNode;
@@ -80,6 +86,7 @@ export interface UiSizeMatrixProps {
   autoFocusRowKey?: string;
   activeRowKey?: string;
   rowErrors?: Record<string, UiSizeMatrixRowError>;
+  cellHints?: Readonly<Record<string, Readonly<Record<string, UiSizeMatrixCellHint>>>>;
   entryError?: string;
   onQuantityChange?: (rowKey: string, sizeId: string, value: string) => void;
   renderProductCell?: (row: UiSizeMatrixRow) => ReactNode;
@@ -120,6 +127,7 @@ export function UiSizeMatrix({
   autoFocusRowKey,
   activeRowKey,
   rowErrors,
+  cellHints,
   entryError,
   onQuantityChange,
   renderProductCell,
@@ -266,10 +274,11 @@ export function UiSizeMatrix({
 
   const showRequired = Boolean(editable || entryRow);
   const hasAnyRows = flatKeys.length > 0;
+  const hasAnyCellHints = Boolean(cellHints && Object.keys(cellHints).length > 0);
 
   return (
     <div ref={rootRef} className={`nj-theme nj-matrix${editable ? ' is-editable' : ''}${className ? ` ${className}` : ''}`}>
-      <div className="nj-matrix__scroll" tabIndex={0} aria-label="商品数量矩阵，可横向与纵向滚动">
+      <div className={`nj-matrix__scroll${!editable && hasAnyCellHints ? ' has-cell-hints' : ''}`} tabIndex={0} aria-label="商品数量矩阵，可横向与纵向滚动">
         {!hasAnyRows && !entryRow ? (
           <div className="nj-matrix__empty">{emptyText}</div>
         ) : (
@@ -404,10 +413,12 @@ export function UiSizeMatrix({
                               const invalid = editable && !isValidMatrixQty(raw, true, allowNegative);
                               const isNegative = allowNegative && trimmed.startsWith('-') && isValidMatrixQty(raw, false, true);
                               const showQtyBubble = Boolean(editable && rowErr?.qty && szIdx === (firstAvailIdx >= 0 ? firstAvailIdx : 0));
+                              const cellHint = !showQtyBubble ? cellHints?.[row.key]?.[sz.id] : undefined;
+                              const showHintBubble = Boolean(cellHint);
                               return (
                                 <td
                                   key={sz.id}
-                                  className={`nj-mx-size-td nj-mx-grid-cell ${!available ? 'nj-mx-size-blank' : ''}${showQtyBubble ? ' nj-mx-cell-err' : ''}`}
+                                  className={`nj-mx-size-td nj-mx-grid-cell ${!available ? 'nj-mx-size-blank' : ''}${showQtyBubble || showHintBubble ? ' nj-mx-cell-err' : ''}`}
                                 >
                                   {available ? (
                                     editable ? (
@@ -422,7 +433,7 @@ export function UiSizeMatrix({
                                           data-row-key={row.key}
                                           data-size-id={sz.id}
                                           aria-label={`${row.productCode} ${row.color} ${row.fit} ${sz.name} 数量`}
-                                          className={`nj-mx-qty-input ${invalid || showQtyBubble ? 'is-invalid' : ''}${cellMeta?.warning && !invalid && !showQtyBubble ? ' is-warning' : ''}${isNegative ? ' is-negative' : ''}`}
+                                          className={`nj-mx-qty-input ${invalid || showQtyBubble || cellHint?.tone === 'danger' ? 'is-invalid' : cellHint?.tone === 'warning' ? 'is-warn' : ''}${cellMeta?.warning && !invalid && !showQtyBubble && !cellHint ? ' is-warning' : ''}${isNegative ? ' is-negative' : ''}`}
                                           value={raw}
                                           disabled={disabled}
                                           onKeyDown={e => handleKeyDown(e)}
@@ -430,7 +441,28 @@ export function UiSizeMatrix({
                                         />
                                         {showQtyBubble ? (
                                           <span className="nj-err-bubble nj-err-bubble--bottom nj-err-bubble--left" role="alert">{rowErr?.qty}</span>
+                                        ) : cellHint ? (
+                                          <span
+                                            className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--left${cellHint.tone === 'warning' ? ' nj-err-bubble--warning' : ''}`}
+                                            role="status"
+                                            {...(cellHint.title ? { title: cellHint.title } : {})}
+                                          >
+                                            {cellHint.text}
+                                          </span>
                                         ) : null}
+                                      </div>
+                                    ) : cellHint ? (
+                                      <div className="nj-mx-qty-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                        <span className={`${(displayText || (trimmed && trimmed !== '0' && trimmed !== '-0')) ? 'nj-mx-qty-val' : 'nj-mx-qty-zero'}${isNegative ? ' is-negative' : ''}`}>
+                                          {displayText || (trimmed && trimmed !== '0' && trimmed !== '-0' ? trimmed : '')}
+                                        </span>
+                                        <span
+                                          className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--left${cellHint.tone === 'warning' ? ' nj-err-bubble--warning' : ''}`}
+                                          role="status"
+                                          {...(cellHint.title ? { title: cellHint.title } : {})}
+                                        >
+                                          {cellHint.text}
+                                        </span>
                                       </div>
                                     ) : (
                                       <span className={`${(displayText || (trimmed && trimmed !== '0' && trimmed !== '-0')) ? 'nj-mx-qty-val' : 'nj-mx-qty-zero'}${isNegative ? ' is-negative' : ''}`}>

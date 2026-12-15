@@ -40,7 +40,7 @@ import {
   UiWarehousePicker,
   type ProductChoice,
   type UiProductSearchPageResult,
-  type UiSizeMatrixExtraColumn,
+  type UiSizeMatrixCellHint,
   type UiSizeMatrixRow,
   type UiSizeMatrixRowError,
   type UiSizeMatrixSection,
@@ -374,43 +374,6 @@ function ownsTransferDraft(data: TransferDetailDto, principal: AuthenticationPri
   return true;
 }
 
-type TransferRowStockHint = {
-  readonly sizeName: string;
-  readonly currentStock: string;
-  readonly afterStock: string;
-  readonly blocking: boolean;
-};
-
-function buildTransferStockExtraColumns(
-  hintsByRowKey: Readonly<Record<string, readonly TransferRowStockHint[]>> | undefined,
-): readonly UiSizeMatrixExtraColumn[] | undefined {
-  if (!hintsByRowKey || Object.keys(hintsByRowKey).length === 0) return undefined;
-  return [{
-    key: 'stockHint',
-    title: '库存提示',
-    width: 168,
-    align: 'left',
-    placement: 'after-subtotal',
-    render: row => {
-      const hints = hintsByRowKey[row.key];
-      if (!hints || hints.length === 0) return null;
-      return (
-        <div className="td-stock-bubble-list">
-          {hints.map(h => (
-            <span
-              key={h.sizeName}
-              className={`td-stock-bubble${h.blocking ? ' is-blocking' : ''}`}
-              title={`${h.sizeName} 当前库存 ${h.currentStock} 件，审核后预计 ${h.afterStock} 件`}
-            >
-              {h.sizeName} 当前库存 {h.currentStock} 件
-            </span>
-          ))}
-        </div>
-      );
-    },
-  }];
-}
-
 function TransferProposalBodyV2(p: {
   proposal: TransferProposalSession;
   session: V2TransferSession;
@@ -433,7 +396,7 @@ function TransferProposalBodyV2(p: {
   canPrintLabels: boolean;
   onOpenRowLabel: (req: LabelModalRequest) => void;
   onFooterChange: (info: { styles: number; totalQty: string | null; sizeGroupBlocked: boolean }) => void;
-  stockHintsByRowKey?: Readonly<Record<string, readonly TransferRowStockHint[]>>;
+  cellHints?: Readonly<Record<string, Readonly<Record<string, UiSizeMatrixCellHint>>>>;
 }) {
   const s = p.proposal;
   const state = useSyncExternalStore(s.subscribe, s.getSnapshot, s.getSnapshot);
@@ -1262,7 +1225,7 @@ function TransferProposalBodyV2(p: {
             editable={!p.busy && !sizeGroupUnavailable}
             disabled={p.busy || sizeGroupUnavailable}
             sections={matrixSections}
-            {...(() => { const cols = buildTransferStockExtraColumns(p.stockHintsByRowKey); return cols ? { extraColumns: cols } : {}; })()}
+            {...(p.cellHints ? { cellHints: p.cellHints } : {})}
             {...(autoFocusRowKey ? { autoFocusRowKey } : {})}
             {...(p.viewProduct?.rowKey ? { activeRowKey: p.viewProduct.rowKey } : {})}
             rowErrors={p.rowErrors}
@@ -1519,7 +1482,7 @@ function TransferReadBodyV2(p: {
   activeRowKey: string | null;
   scanOpen: boolean;
   canPrintLabels: boolean;
-  stockHintsByRowKey?: Readonly<Record<string, readonly TransferRowStockHint[]>>;
+  cellHints?: Readonly<Record<string, Readonly<Record<string, UiSizeMatrixCellHint>>>>;
   onToggleScan: () => void;
   onViewProduct: (target: ViewedProductTarget) => void;
   onOpenRowLabel: (req: LabelModalRequest) => void;
@@ -1632,7 +1595,7 @@ function TransferReadBodyV2(p: {
           <UiSizeMatrix
             editable={false}
             sections={readOnlySections}
-            {...(() => { const cols = buildTransferStockExtraColumns(p.stockHintsByRowKey); return cols ? { extraColumns: cols } : {}; })()}
+            {...(p.cellHints ? { cellHints: p.cellHints } : {})}
             {...(p.activeRowKey ? { activeRowKey: p.activeRowKey } : {})}
             printRowLabelText="吊牌"
             {...(!isVoid && p.canPrintLabels
@@ -1955,12 +1918,12 @@ export function TransferDetailDrawerV2(p: {
     };
   }, [stockLookupTarget?.key, scope, session.current]);
 
-  const stockHintsByRowKey = useMemo(() => {
+  const stockCellHints = useMemo(() => {
     if (activeProposal) {
       const whId = activeProposalSnap.draft.from?.id ?? null;
       if (!stockSnap || !whId || stockSnap.warehouseId !== whId) return undefined;
       const totalOutBySku = new Map<string, bigint>();
-      const cellEntries: { readonly rowKey: string; readonly sizeName: string; readonly skuId: string }[] = [];
+      const cellEntries: { readonly rowKey: string; readonly sizeId: string; readonly sizeName: string; readonly skuId: string }[] = [];
       for (const line of activeProposalSnap.draft.lines) {
         if (!line.sku?.id) continue;
         const raw = line.quantity.trim();
@@ -1968,7 +1931,7 @@ export function TransferDetailDrawerV2(p: {
         const qty = BigInt(raw);
         totalOutBySku.set(line.sku.id, (totalOutBySku.get(line.sku.id) ?? 0n) + qty);
         const ident = transferProposalLineIdentity(line);
-        cellEntries.push({ rowKey: transferProposalRowKey(ident), sizeName: ident.sizeName, skuId: line.sku.id });
+        cellEntries.push({ rowKey: transferProposalRowKey(ident), sizeId: ident.sizeId, sizeName: ident.sizeName, skuId: line.sku.id });
       }
       for (const row of activeProposalSnap.pendingRows) {
         if (!row.color || !row.fit) continue;
@@ -1978,26 +1941,21 @@ export function TransferDetailDrawerV2(p: {
           if (!match) continue;
           const qty = BigInt(raw.trim());
           totalOutBySku.set(match.id, (totalOutBySku.get(match.id) ?? 0n) + qty);
-          cellEntries.push({ rowKey: row.id, sizeName: match.sizeName, skuId: match.id });
+          cellEntries.push({ rowKey: row.id, sizeId, sizeName: match.sizeName, skuId: match.id });
         }
       }
-      const result: Record<string, TransferRowStockHint[]> = {};
-      const seenPerRow = new Set<string>();
+      const result: Record<string, Record<string, UiSizeMatrixCellHint>> = {};
       for (const entry of cellEntries) {
         const out = totalOutBySku.get(entry.skuId) ?? 0n;
         const curStr = stockSnap.balances[entry.skuId];
         if (curStr === undefined || out <= 0n) continue;
         const after = BigInt(curStr) - out;
         if (after < 0n) {
-          const dedup = `${entry.rowKey}|${entry.sizeName}`;
-          if (seenPerRow.has(dedup)) continue;
-          seenPerRow.add(dedup);
-          (result[entry.rowKey] ??= []).push({
-            sizeName: entry.sizeName,
-            currentStock: curStr,
-            afterStock: after.toString(),
-            blocking: !stockSnap.allowNegativeStock,
-          });
+          (result[entry.rowKey] ??= {})[entry.sizeId] = {
+            text: `当前库存 ${curStr} 件`,
+            tone: stockSnap.allowNegativeStock ? 'warning' : 'danger',
+            title: `${entry.sizeName} 当前库存 ${curStr} 件，审核后预计 ${after.toString()} 件`,
+          };
         }
       }
       return Object.keys(result).length > 0 ? result : undefined;
@@ -2008,7 +1966,7 @@ export function TransferDetailDrawerV2(p: {
         const qty = BigInt(line.quantity);
         if (qty > 0n) totalOutBySku.set(line.skuId, (totalOutBySku.get(line.skuId) ?? 0n) + qty);
       }
-      const result: Record<string, TransferRowStockHint[]> = {};
+      const result: Record<string, Record<string, UiSizeMatrixCellHint>> = {};
       const sections = transferMatrix(data);
       for (const sec of sections) {
         for (const row of sec.rows) {
@@ -2020,12 +1978,11 @@ export function TransferDetailDrawerV2(p: {
             if (curStr === undefined || out <= 0n) continue;
             const after = BigInt(curStr) - out;
             if (after < 0n) {
-              (result[row.key] ??= []).push({
-                sizeName: member.name,
-                currentStock: curStr,
-                afterStock: after.toString(),
-                blocking: !stockSnap.allowNegativeStock,
-              });
+              (result[row.key] ??= {})[member.sizeId] = {
+                text: `当前库存 ${curStr} 件`,
+                tone: stockSnap.allowNegativeStock ? 'warning' : 'danger',
+                title: `${member.name} 当前库存 ${curStr} 件，审核后预计 ${after.toString()} 件`,
+              };
             }
           }
         }
@@ -2824,7 +2781,7 @@ export function TransferDetailDrawerV2(p: {
             canPrintLabels={canPrintLabels}
             onOpenRowLabel={req => { if (canPrintLabels) setLabelModal(req); }}
             onFooterChange={setFooterInfo}
-            {...(stockHintsByRowKey ? { stockHintsByRowKey } : {})}
+            {...(stockCellHints ? { cellHints: stockCellHints } : {})}
           />
         ) : invalidDocId ? (
           <UiAlertBar tone="danger" label="地址无效" actions={<UiButton type="primary" onClick={() => onCloseRef.current()}>返回列表</UiButton>}>
@@ -2844,7 +2801,7 @@ export function TransferDetailDrawerV2(p: {
             activeRowKey={viewProduct?.rowKey ?? null}
             scanOpen={scanOpen}
             canPrintLabels={canPrintLabels}
-            {...(stockHintsByRowKey ? { stockHintsByRowKey } : {})}
+            {...(stockCellHints ? { cellHints: stockCellHints } : {})}
             onToggleScan={toggleScan}
             onViewProduct={toggleViewProduct}
             onOpenRowLabel={req => { if (canPrintLabels) setLabelModal(req); }}

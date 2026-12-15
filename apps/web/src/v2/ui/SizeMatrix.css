@@ -16,6 +16,9 @@
   overflow: auto;
   outline: none;
 }
+.nj-matrix__scroll.has-cell-hints {
+  padding-bottom: 30px;
+}
 .nj-matrix__empty {
   padding: 36px 20px;
   text-align: center;
@@ -293,6 +296,10 @@
 .nj-mx-cell-err {
   overflow: visible !important;
   z-index: 8 !important;
+}
+.nj-mx-qty-input.is-warn {
+  border-color: var(--nj-color-warning);
+  background: var(--nj-color-warning-bg);
 }
 .nj-mx-link {
   border: 0;
