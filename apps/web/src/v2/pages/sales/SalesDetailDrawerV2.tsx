@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
+import { salesDocumentOutput } from '../../../components/document-output-contracts.ts';
+import { createDocumentWorkbook } from '../../../components/workbook-export.ts';
 import { salesExchangeSummary, salesQuantitySummary, salesSignedFlowSummary } from '../../../app/runtime/documents/sales-detail-summary.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
@@ -30,6 +32,7 @@ import { SalesScanEditablePaneV2, SalesScanReadOnlyPaneV2 } from './SalesScanPan
 import { SalesSlipPrintModalV2 } from './SalesSlipPrintModalV2.tsx';
 import {
   computeSalesMatrixMoney,
+  findBelowMinimumMatrixRows,
   formatMinorToYuan,
   getSalesRoleCapabilities,
   isCurrentPureReturn,
@@ -41,8 +44,47 @@ import {
   requiresPreservingFactsMode,
   resolveSalesRowPriceDisplay,
   salesRowNeedsZeroConfirmation,
+  type SalesBelowMinimumItem,
 } from './sales-v2-core.ts';
 import { canLeaveV2Sales, type V2SalesSession } from './session.ts';
+
+function downloadSalesWorkbook(detail: SalesDetailDto): void {
+  const bytes = createDocumentWorkbook(salesDocumentOutput(detail));
+  const safeNo = detail.document.header.number.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 100);
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `销货单-${safeNo}-v${detail.document.header.version}.xlsx`;
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+function findBelowMinimumDetailLines(detail: SalesDetailDto): readonly SalesBelowMinimumItem[] {
+  const out: SalesBelowMinimumItem[] = [];
+  for (const line of detail.document.lines) {
+    if (line.isGift === true || BigInt(line.quantity) <= 0n) continue;
+    const minRaw = detail.lineMinimumPrices?.[line.id];
+    if (!minRaw) continue;
+    const minMinor = parseYuanToMinor(minRaw);
+    if (minMinor !== null && BigInt(line.dealPrice) < minMinor) {
+      const spec = [line.snapshot.colorName, line.snapshot.fitName, line.snapshot.sizeName].filter(Boolean).join('/');
+      const title = `${line.snapshot.productCode ?? ''} ${line.snapshot.productName ?? ''}`.trim();
+      out.push({
+        rowKey: line.id,
+        productLabel: spec ? `${title}（${spec}）` : title,
+        dealPrice: salesInputMoney(line.dealPrice),
+        minimumPrice: minRaw,
+      });
+    }
+  }
+  return out;
+}
 
 function SalesDetailSkeletonV2({ label }: { label: string }) {
   return (
@@ -193,6 +235,10 @@ export function SalesDetailDrawerV2(p: {
   const [scanPendingCount, setScanPendingCount] = useState(0);
   const [viewProduct, setViewProduct] = useState<SalesViewedProductTarget | null>(null);
   const [pendingHallNames, setPendingHallNames] = useState<{ readonly hallName: string; readonly warehouseName: string } | null>(null);
+  const [belowMinModal, setBelowMinModal] = useState<{
+    readonly intent: 'SAVE_CREATE' | 'APPROVE_CREATE' | 'SAVE_EXISTING' | 'APPROVE_EXISTING' | 'BLOCK_APPROVE';
+    readonly items: readonly SalesBelowMinimumItem[];
+  } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<SalesHeaderFieldErrors>({});
   const [rowErrors, setRowErrors] = useState<Record<string, SalesSkuRowError>>({});
   const [footerStats, setFooterStats] = useState<SalesEditableFooterStats>({
@@ -265,6 +311,7 @@ export function SalesDetailDrawerV2(p: {
     setRowErrors({});
     setNotice('');
     setConfirm(null);
+    setBelowMinModal(null);
     setDiscardOpen(false);
     setHistoryOpen(false);
     setPrintOpen(false);
@@ -348,14 +395,7 @@ export function SalesDetailDrawerV2(p: {
         if (!hall || signal.aborted) return;
         const hallId = entityId('hall', hall.id);
 
-        const beforeWh = matrix.getSnapshot().draft;
-        const whs = await session.current.readSalesReferences({ kind: 'warehouse', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null);
-        if (signal.aborted || matrix.getSnapshot().draft.hall?.id !== hall.id) return;
-        if (whs) {
-          const rec = whs.recommendationAvailability === 'AVAILABLE' ? whs.items.filter(r => r.isRecommended === true) : [];
-          const pickWh = rec.length === 1 ? rec[0] : whs.items.length === 1 ? whs.items[0] : undefined;
-          if (pickWh && pickWh.hallId === hall.id) matrix.applyDefaultReference('warehouse', pickWh, beforeWh);
-        }
+        // Outbound warehouse stays blank for manual selection (promo / pop-up safety)
 
         const beforeCust = matrix.getSnapshot().draft;
         const custs = await session.current.readSalesReferences({ kind: 'customer', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null);
@@ -380,13 +420,13 @@ export function SalesDetailDrawerV2(p: {
         if (signal.aborted || matrix.getSnapshot().draft.hall?.id !== hall.id) return;
         if (methods && matrix.getSnapshot().draft.settlements.length === 0) {
           const recM = methods.recommendationAvailability === 'AVAILABLE' ? methods.items.filter(r => r.isRecommended === true) : [];
-          const pickM = recM.length === 1 ? recM[0] : methods.items.length === 1 ? methods.items[0] : undefined;
+          const pickM = recM.length === 1 ? recM[0] : (methods.items.length === 1 || caps.lockRetailCustomer ? methods.items[0] : undefined);
           if (pickM) {
             const accts = await session.current.readSalesReferences({ kind: 'paymentAccount', hallId, paymentMethodId: entityId('paymentMethod', pickM.id), search: '', page: 1, pageSize: 20 }, signal).catch(() => null);
             if (signal.aborted || matrix.getSnapshot().draft.hall?.id !== hall.id) return;
             if (accts) {
               const recA = accts.recommendationAvailability === 'AVAILABLE' ? accts.items.filter(r => r.isRecommended === true) : [];
-              const pickA = recA.length === 1 ? recA[0] : accts.items.length === 1 ? accts.items[0] : undefined;
+              const pickA = recA.length === 1 ? recA[0] : (accts.items.length === 1 || caps.lockRetailCustomer ? accts.items[0] : undefined);
               if (pickA) matrix.applyDefaultSettlement(pickM, pickA, beforeSettle);
             }
           }
@@ -700,15 +740,20 @@ export function SalesDetailDrawerV2(p: {
       && isNonRetailCustomer(draft.customer)
       && (money === null || money.netDueMinor !== 0n);
     const allSettlementsEmpty = draft.settlements.length === 0 || draft.settlements.every(s => !s.method && !s.account && s.amount.trim() === '');
+    const isZeroNet = money !== null && money.netDueMinor === 0n;
     const hasSettlementErr = draft.settlements.some(s => {
       if (!s.method && !s.account && s.amount.trim() === '' && s.direction === 'RECEIVE') return false;
+      if (isZeroNet && s.amount.trim() === '') return false;
       if (isExplicitZeroSettlementRow(s)) return requiresSalespersonPayment;
       return !s.method || !s.account || parseYuanToMinor(s.amount) === null;
     });
+    const canShowCreditHint = !caps.disallowZeroCreditSale && isNonRetailCustomer(draft.customer) && !draft.isCutoffHistory;
     const creditActionHint = draft.businessType === 'RETURN' ? '不退款（冲抵余额）' : '本单挂账';
     const settleActionLabel = draft.businessType === 'RETURN' ? '退款' : '收款';
     if (hasSettlementErr || (requiresSalespersonPayment && allSettlementsEmpty)) {
-      fErr.settlement = requiresSalespersonPayment ? `请补全支付方式、账户与实${settleActionLabel}金额` : `请补全支付方式、账户与金额，或勾选「${creditActionHint}」`;
+      fErr.settlement = canShowCreditHint
+        ? `请补全支付方式、账户与金额，或勾选「${creditActionHint}」`
+        : `请补全支付方式、账户与实${settleActionLabel}金额`;
     } else if (requiresNonRetailDeclaration && allSettlementsEmpty) {
       fErr.settlement = `请填写${settleActionLabel}信息，或勾选「${creditActionHint}」`;
     }
@@ -723,10 +768,42 @@ export function SalesDetailDrawerV2(p: {
     return true;
   };
 
-  const handleSaveCreate = async (andApprove: boolean) => {
+  const collectActiveBelowMinItems = (): readonly SalesBelowMinimumItem[] => {
+    if (activeMatrix) {
+      const draft = matrix.getSnapshot().draft;
+      if (!caps.hideWholesalePrices && isNonRetailCustomer(draft.customer)) return [];
+      return findBelowMinimumMatrixRows(draft.rows.map(r => {
+        const spec = [r.color?.name, r.fit?.name, r.size?.name].filter(Boolean).join('/');
+        return {
+          ...r,
+          key: r.id,
+          product: spec ? { ...r.product, name: `${r.product.name}（${spec}）` } : r.product,
+        };
+      }));
+    }
+    if (data && data.document.header.status === 'DRAFT') {
+      const cp = data.customerPricing;
+      const nonRetailDetail = Boolean(cp && (cp.isHallDefaultCustomer !== undefined ? !cp.isHallDefaultCustomer : cp.priceTier !== 'retail_price'));
+      if (!caps.hideWholesalePrices && nonRetailDetail) return [];
+      return findBelowMinimumDetailLines(data);
+    }
+    return [];
+  };
+
+  const handleSaveCreate = async (andApprove: boolean, skipBelowMinConfirm = false) => {
     if (sizeGroupBlocked) { setNotice('商品尺码组尚未读取完成，请重试加载后再操作。'); return; }
     if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成后再保存。'); return; }
     if (!validateMatrixBeforeSave()) return;
+    if (!skipBelowMinConfirm) {
+      const below = collectActiveBelowMinItems();
+      if (below.length > 0) {
+        setBelowMinModal({
+          intent: andApprove ? (caps.blockBelowMinimumApprove ? 'BLOCK_APPROVE' : 'APPROVE_CREATE') : 'SAVE_CREATE',
+          items: below,
+        });
+        return;
+      }
+    }
     const built = matrix.buildSaveProposal(null);
     if (!built.ok) return;
 
@@ -754,7 +831,7 @@ export function SalesDetailDrawerV2(p: {
     }
   };
 
-  const handleSaveExisting = async () => {
+  const handleSaveExisting = async (skipBelowMinConfirm = false) => {
     if (preservingEdit) {
       setNotice('');
       await editor.save();
@@ -765,6 +842,13 @@ export function SalesDetailDrawerV2(p: {
     if (sizeGroupBlocked) { setNotice('商品尺码组尚未读取完成，请重试加载后再保存。'); return; }
     if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成后再保存。'); return; }
     if (!validateMatrixBeforeSave()) return;
+    if (!skipBelowMinConfirm) {
+      const below = collectActiveBelowMinItems();
+      if (below.length > 0) {
+        setBelowMinModal({ intent: 'SAVE_EXISTING', items: below });
+        return;
+      }
+    }
     const origLines = new Set<string>(data.document.lines.map(l => l.id));
     const origSettlements = new Set<string>(data.document.settlements.map(s => s.id));
     const built = matrix.buildSaveProposal(data.document.header.id, origLines, origSettlements, data.document.header.note);
@@ -776,6 +860,19 @@ export function SalesDetailDrawerV2(p: {
     pendingApproveVersion.current = null;
     await commands.submitProposal(built.proposal);
     if (commands.getSnapshot().write.phase === 'committed') await refreshCommitted();
+  };
+
+  const requestExistingApprove = () => {
+    if (editing && !validateMatrixBeforeSave()) return;
+    const below = collectActiveBelowMinItems();
+    if (below.length > 0) {
+      setBelowMinModal({
+        intent: caps.blockBelowMinimumApprove ? 'BLOCK_APPROVE' : 'APPROVE_EXISTING',
+        items: below,
+      });
+      return;
+    }
+    setConfirm('APPROVE');
   };
 
   const handleStatusConfirm = async () => {
@@ -991,7 +1088,16 @@ export function SalesDetailDrawerV2(p: {
   );
 
   const collapseOutputIntoMore = Boolean(!isCreate && h && splitActive && h.status !== 'VOID');
+  const handleExportWorkbook = () => {
+    if (!data || !canOutput) return;
+    try {
+      downloadSalesWorkbook(data);
+    } catch {
+      setNotice('导出 Excel 失败，请稍后重试。');
+    }
+  };
   const moreMenuItems = [
+    ...(collapseOutputIntoMore ? [{ key: 'export', label: '导出 Excel', disabled: !canOutput }] : []),
     ...(collapseOutputIntoMore && caps.canPrintLabels
       ? [{ key: 'labels', label: '打印吊牌', disabled: !canOutput || docLabelLines.length === 0 }]
       : []),
@@ -1004,8 +1110,8 @@ export function SalesDetailDrawerV2(p: {
     || preservingEdit
     || (canEditDraft && h?.status === 'DRAFT')
     || (caps.canUnapprove && !retiredExchange && h?.status === 'APPROVED');
-  const outputDisabledTitle = existingDirty ? '请先保存当前修改后再打印' : undefined;
-  const belowMinBlockTitle = salespersonBelowMin ? '有商品成交单价低于最低售价，营业员无法审核，请先保存草稿并联系仓库人员或管理员审核' : undefined;
+  const outputDisabledTitle = existingDirty ? '请先保存当前修改后再输出' : undefined;
+  const belowMinBlockTitle = salespersonBelowMin ? '有商品成交单价低于最低售价，营业员无法审核，点击查看明细最低售价' : undefined;
 
   const drawerExtra = isCreate ? (
     <div className="td-head-actions">
@@ -1014,7 +1120,7 @@ export function SalesDetailDrawerV2(p: {
       </UiButton>
       <UiButton
         type="primary"
-        disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked || salespersonBelowMin}
+        disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
         title={belowMinBlockTitle}
         onClick={() => void handleSaveCreate(true)}
       >
@@ -1026,6 +1132,11 @@ export function SalesDetailDrawerV2(p: {
       <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={() => setPrintOpen(true)}>
         打印
       </UiButton>
+      {!splitActive ? (
+        <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={handleExportWorkbook}>
+          导出 Excel
+        </UiButton>
+      ) : null}
       {!splitActive && h.status !== 'VOID' && caps.canPrintLabels ? (
         <UiButton disabled={!canOutput || docLabelLines.length === 0} title={outputDisabledTitle} onClick={openWholeDocLabels}>
           打印吊牌
@@ -1038,7 +1149,8 @@ export function SalesDetailDrawerV2(p: {
           items={moreMenuItems}
           disabled={busy}
           onSelect={key => {
-            if (key === 'labels') openWholeDocLabels();
+            if (key === 'export') handleExportWorkbook();
+            else if (key === 'labels') openWholeDocLabels();
             else if (key === 'history') setHistoryOpen(true);
             else if (key === 'void') setConfirm('VOID');
           }}
@@ -1056,9 +1168,9 @@ export function SalesDetailDrawerV2(p: {
           </UiButton>
           <UiButton
             type="primary"
-            disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked || salespersonBelowMin}
+            disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
             title={belowMinBlockTitle}
-            onClick={() => setConfirm('APPROVE')}
+            onClick={requestExistingApprove}
           >
             {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
           </UiButton>
@@ -1074,9 +1186,9 @@ export function SalesDetailDrawerV2(p: {
           </UiButton>
           <UiButton
             type="primary"
-            disabled={busy || salespersonBelowMin}
+            disabled={busy}
             title={belowMinBlockTitle}
-            onClick={() => setConfirm('APPROVE')}
+            onClick={requestExistingApprove}
           >
             {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
           </UiButton>
@@ -1084,7 +1196,7 @@ export function SalesDetailDrawerV2(p: {
       ) : canEditDraft && h.status === 'DRAFT' ? (
         <>
           {!unsupportedEdit ? <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton> : null}
-          <UiButton type="primary" disabled={busy || salespersonBelowMin} title={belowMinBlockTitle} onClick={() => setConfirm('APPROVE')}>审核</UiButton>
+          <UiButton type="primary" disabled={busy} title={belowMinBlockTitle} onClick={requestExistingApprove}>审核</UiButton>
         </>
       ) : caps.canUnapprove && !retiredExchange && h.status === 'APPROVED' ? (
         <UiButton disabled={busy} onClick={() => setConfirm('UNAPPROVE')}>弃审</UiButton>
@@ -1354,6 +1466,7 @@ export function SalesDetailDrawerV2(p: {
             {...(preservingEdit && editorState.input
               ? {
                   preservingMode: {
+                    businessDate: editorState.input.businessDate,
                     note: preservingNote,
                     busy,
                     canReassignHall: Boolean(editor.historicalHallReferenceReader),
@@ -1364,6 +1477,7 @@ export function SalesDetailDrawerV2(p: {
                             : '已选择新营业厅与出库仓（保存后生效）',
                         }
                       : {}),
+                    onBusinessDateChange: nextDate => editor.updateInput({ ...editorState.input!, businessDate: nextDate }),
                     onNoteChange: nextNote => editor.updateInput({ ...editorState.input!, note: nextNote }),
                     onApplyHallWarehouse: (hall, wh) => {
                       setPendingHallNames({ hallName: hall.name, warehouseName: wh.name });
@@ -1394,6 +1508,76 @@ export function SalesDetailDrawerV2(p: {
         }
       >
         <p style={{ margin: 0 }}>{writeState.notice ?? '刚才网络波动，暂不确定是否已存好。可先查一下保存结果，确认未保存再重发。'}</p>
+      </UiModal>
+
+      <UiModal
+        visible={belowMinModal !== null}
+        title={belowMinModal?.intent === 'BLOCK_APPROVE' ? '成交单价低于最低售价，无法审核' : '成交单价低于最低售价，确认继续吗？'}
+        width={520}
+        onCancel={() => setBelowMinModal(null)}
+        footer={
+          belowMinModal?.intent === 'BLOCK_APPROVE' ? (
+            <>
+              <UiButton onClick={() => setBelowMinModal(null)}>我知道了</UiButton>
+              {isCreate ? (
+                <UiButton
+                  type="primary"
+                  disabled={busy}
+                  onClick={() => {
+                    setBelowMinModal(null);
+                    void handleSaveCreate(false, true);
+                  }}
+                >
+                  仅保存草稿
+                </UiButton>
+              ) : editing && existingDirty ? (
+                <UiButton
+                  type="primary"
+                  disabled={busy}
+                  onClick={() => {
+                    setBelowMinModal(null);
+                    void handleSaveExisting(true);
+                  }}
+                >
+                  仅保存草稿
+                </UiButton>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <UiButton onClick={() => setBelowMinModal(null)}>返回修改</UiButton>
+              <UiButton
+                type="primary"
+                status="danger"
+                disabled={busy}
+                onClick={() => {
+                  const intent = belowMinModal?.intent;
+                  setBelowMinModal(null);
+                  if (intent === 'SAVE_CREATE') void handleSaveCreate(false, true);
+                  else if (intent === 'APPROVE_CREATE') void handleSaveCreate(true, true);
+                  else if (intent === 'SAVE_EXISTING') void handleSaveExisting(true);
+                  else if (intent === 'APPROVE_EXISTING') setConfirm('APPROVE');
+                }}
+              >
+                {belowMinModal?.intent === 'APPROVE_CREATE' || belowMinModal?.intent === 'APPROVE_EXISTING' ? '确认并审核' : '确认保存'}
+              </UiButton>
+            </>
+          )
+        }
+      >
+        <p style={{ margin: 0 }}>
+          {belowMinModal?.intent === 'BLOCK_APPROVE'
+            ? '营业员不允许低于最低售价审核以下商品，请调整单价，或先保存草稿后联系管理员审核：'
+            : '以下商品成交单价低于最低售价，请核对后再继续：'}
+        </p>
+        <div className="sales-confirm-list">
+          {(belowMinModal?.items ?? []).map(item => (
+            <div key={item.rowKey} className="sales-confirm-item">
+              <span>{item.productLabel}</span>
+              <strong>成交 ¥{item.dealPrice} / 最低售价 ¥{item.minimumPrice}</strong>
+            </div>
+          ))}
+        </div>
       </UiModal>
 
       <UiModal

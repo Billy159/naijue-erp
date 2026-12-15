@@ -57,7 +57,7 @@ function writeFixture() {
   return { owner, sent, receipts, workspace, keys: () => keys, failures: () => failures, commits: () => commits,
     enable: () => { enabled = true; }, execute: (value: StoreCommandClient['execute']) => { execute = value; }, receipt: (value: StoreCommandClient['receipt']) => { receipt = value; } };
 }
-const hall = (): StoreSettingsEntry => ({ kind: 'stores', id: id(1), version: 6, name: '合成厅', enabled: true, createdAt: null, updatedAt: null, defaultCustomer: { id: id(2), name: null }, defaultWarehouse: { id: id(3), name: '本厅仓' } });
+const hall = (): Extract<StoreSettingsEntry, { kind: 'stores' }> => ({ kind: 'stores', id: id(1), version: 6, name: '合成厅', enabled: true, createdAt: null, updatedAt: null, defaultCustomer: { id: id(2), name: null }, defaultWarehouse: { id: id(3), name: '本厅仓' } });
 const warehouse = (): StoreSettingsEntry => ({ kind: 'warehouses', id: id(3), version: 4, name: '合成仓', enabled: true, createdAt: null, updatedAt: null, hall: { id: id(1), name: '合成厅' }, stockFacts: null });
 test('W5 production gate and dirty close are enforced; new hall defaults remain explicit null', async () => {
   const f = writeFixture(), c = f.workspace.open('stores', null)!; c.update({ name: ' 新厅 ' }); await c.submit(); assert.equal(f.sent.length, 0); assert.equal(f.keys(), 0);
