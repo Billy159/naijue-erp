@@ -1643,14 +1643,14 @@ export function SalesEditableBodyV2(p: {
                           </div>
                         </td>
 
-                        <td className={`sales-sku-input-td sales-sku-grid-cell${rowErr?.qty ? ' nj-mx-cell-err' : ''}`}>
+                        <td className={`sales-sku-input-td sales-sku-grid-cell${rowErr?.qty || stockHint ? ' nj-mx-cell-err' : ''}`}>
                           <div className={`nj-field-err-wrap${rowErr?.qty ? ' is-field-error' : ''}`}>
                             <input
                               type="text"
                               inputMode="numeric"
                               data-sales-qty={dr.id}
                               aria-label={`${dr.product.code} 数量`}
-                              className={`sales-sku-input${qtyNeg ? ' is-negative' : ''}${rowErr?.qty ? ' is-danger' : ''}`}
+                              className={`sales-sku-input${qtyNeg ? ' is-negative' : ''}${rowErr?.qty || stockHint?.blocking ? ' is-danger' : stockHint ? ' is-warn' : ''}`}
                               placeholder={isReturn ? '-1' : '1'}
                               value={rawQty}
                               disabled={tableDisabled || dr.phase !== 'ready'}
@@ -1666,9 +1666,10 @@ export function SalesEditableBodyV2(p: {
                                 m.setRowQuantity(dr.id, e.target.value);
                               }}
                             />
-                            {rowErr?.qty ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.qty}</span> : stockHint ? (
+                            {rowErr?.qty ? <span className="nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right" role="alert">{rowErr.qty}</span> : stockHint ? (
                               <span
-                                className={`sales-stock-bubble${stockHint.blocking ? ' is-blocking' : ''}`}
+                                className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right${stockHint.blocking ? '' : ' nj-err-bubble--warning'}`}
+                                role="status"
                                 title={`当前库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件`}
                               >
                                 当前库存 {stockHint.currentStock} 件
@@ -1709,7 +1710,7 @@ export function SalesEditableBodyV2(p: {
                           )}
                         </td>
 
-                        <td className={`sales-sku-input-td sales-sku-grid-cell${rowErr?.dealPrice ? ' nj-mx-cell-err' : ''}`}>
+                        <td className={`sales-sku-input-td sales-sku-grid-cell${rowErr?.dealPrice || (isBelowMin && dr.product.minimumPrice) ? ' nj-mx-cell-err' : ''}`}>
                           <div className={`nj-field-err-wrap${rowErr?.dealPrice ? ' is-field-error' : ''}`}>
                             <div className="sales-sku-price-cell">
                               {dr.isGift === true ? (
@@ -1722,7 +1723,7 @@ export function SalesEditableBodyV2(p: {
                                   ariaLabel={`${dr.product.code} 成交单价`}
                                   {...(priceTitleParts.length ? { title: priceTitleParts.join(' · ') } : {})}
                                   dataRowId={dr.id}
-                                  className={`sales-sku-input${rowErr?.dealPrice ? ' is-danger' : isBelowMin ? ' is-warn' : ''}`}
+                                  className={`sales-sku-input${rowErr?.dealPrice || (isBelowMin && p.caps.blockBelowMinimumApprove) ? ' is-danger' : isBelowMin ? ' is-warn' : ''}`}
                                   disabled={tableDisabled}
                                   canShowMenu={canShowMenu}
                                   historyLabel={isHistoryMatch ? (dr.product.lastDealDate ? `历史价 ${dr.product.lastDealDate}` : '历史价') : null}
@@ -1750,9 +1751,12 @@ export function SalesEditableBodyV2(p: {
                               ) : null}
                             </div>
                             {rowErr?.dealPrice ? (
-                              <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.dealPrice}</span>
+                              <span className="nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right" role="alert">{rowErr.dealPrice}</span>
                             ) : isBelowMin && dr.product.minimumPrice ? (
-                              <span className={`sales-min-price-bubble${p.caps.blockBelowMinimumApprove ? ' is-blocking' : ''}`}>
+                              <span
+                                className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right${p.caps.blockBelowMinimumApprove ? '' : ' nj-err-bubble--warning'}`}
+                                role="status"
+                              >
                                 最低售价 ¥{dr.product.minimumPrice}
                               </span>
                             ) : null}

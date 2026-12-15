@@ -689,49 +689,6 @@
   pointer-events: none;
   white-space: nowrap;
 }
-.sales-min-price-bubble {
-  display: inline-flex;
-  align-items: center;
-  margin: 2px 4px 3px auto;
-  padding: 1px 6px;
-  border-radius: var(--nj-radius-control);
-  background: var(--nj-color-warning-bg);
-  border: 1px solid var(--nj-color-warning);
-  color: var(--nj-color-warning-text);
-  font-size: 11px;
-  line-height: 1.35;
-  white-space: nowrap;
-  pointer-events: none;
-}
-.sales-min-price-bubble.is-blocking {
-  background: var(--nj-color-error-bg);
-  border-color: var(--nj-color-error-text);
-  color: var(--nj-color-error-text);
-}
-.sales-stock-bubble {
-  display: inline-flex;
-  align-items: center;
-  margin: 2px 4px 3px auto;
-  padding: 1px 6px;
-  border-radius: var(--nj-radius-control);
-  background: var(--nj-color-warning-bg);
-  border: 1px solid var(--nj-color-warning);
-  color: var(--nj-color-warning-text);
-  font-size: 11px;
-  line-height: 1.35;
-  white-space: nowrap;
-  pointer-events: none;
-}
-.sales-stock-bubble.is-blocking {
-  background: var(--nj-color-error-bg);
-  border-color: var(--nj-color-error-text);
-  color: var(--nj-color-error-text);
-}
-.sales-qty-bubble-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-}
 .sales-confirm-list {
   margin: 10px 0 0;
   padding: 8px 10px;
