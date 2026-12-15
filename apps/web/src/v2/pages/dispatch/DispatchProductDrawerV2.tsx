@@ -4,7 +4,7 @@ import type { AllocationRoute, AnalysisProduct, HallAnalysis, Option, StockCell 
 import type { DispatchReferenceHttpClient } from '../../../app/runtime/dispatch/api.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
-import { UiAlertBar, UiButton, UiDrawer } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiDataTable, UiDrawer, type UiDataColumn } from '../../ui/index.ts';
 import { DispatchTag, DispatchTrend } from './DispatchRankingTableV2.tsx';
 import {
   buildInventoryProductHash, computeProductHallRows, filterVisibleRoutes, formatCellsStock, formatInt, formatMoney, formatPct,
@@ -156,7 +156,40 @@ function AllocationRoutesPanel({ product, routes, totalRouteCount, filtered, onC
   const [expanded, setExpanded] = useState(false);
   useEffect(() => { setExpanded(false); }, [product.productId, routes]);
   const hiddenCount = !expanded && routes.length > ROUTE_PREVIEW_LIMIT ? routes.length - ROUTE_PREVIEW_LIMIT : 0;
-  const shownRoutes = hiddenCount > 0 ? routes.slice(0, ROUTE_PREVIEW_LIMIT) : routes;
+  const shownRoutes = useMemo(
+    () => (hiddenCount > 0 ? routes.slice(0, ROUTE_PREVIEW_LIMIT) : routes).map((route, index) => ({ route, key: `${route.type}-${route.fromHallId ?? 'wh'}-${route.toHallId ?? 'wh'}-${index}` })),
+    [routes, hiddenCount],
+  );
+  const routeColumns = useMemo<readonly UiDataColumn<{ readonly route: AllocationRoute; readonly key: string }>[]>(() => [
+    {
+      key: 'type', header: '方式', headerClassName: 'dp-v2-route-col-type', className: 'dp-v2-route-col-type',
+      render: ({ route: r }) => (
+        r.type === 'WH' ? <span className="dp-v2-status-text is-primary">总仓补货</span>
+          : r.type === 'RETURN' ? <DispatchTag tone={r.isFullClear ? 'warning' : 'neutral'}>{r.isFullClear ? '整款退仓' : '部分退仓'}</DispatchTag>
+          : <span className={`dp-v2-status-text ${r.sameCity ? 'is-success' : 'is-warning'}`}>跨厅·{r.sameCity ? '同城' : '跨城'}</span>
+      ),
+    },
+    {
+      key: 'flow', header: '调出 → 调入', headerClassName: 'dp-v2-route-col-flow', className: 'dp-v2-route-col-flow',
+      render: ({ route: r }) => <span className="dp-v2-route-flow"><strong>{r.fromName}</strong><span className="dp-v2-muted">→</span><strong>{r.toName}</strong></span>,
+    },
+    {
+      key: 'detail', header: '尺码与说明', className: 'dp-v2-route-detail-cell',
+      render: ({ route: r }) => (
+        <div className="dp-v2-route-detail">
+          <div className="dp-v2-route-lines">
+            {r.lines.map(l => (
+              <span key={l.skuId} className="nj-category-pill nj-tabular">
+                {product.colors.length > 1 ? `${optionName(product.colors, l.colorId)} ` : ''}{product.isDualFit ? `${optionName(product.fits, l.fitId)} ` : ''}{product.sizeColumns.find(s => s.sizeId === l.sizeId)?.sizeName ?? '—'} ×{l.quantity}
+              </span>
+            ))}
+          </div>
+          <span className="dp-v2-route-note">{r.note}</span>
+        </div>
+      ),
+    },
+  ], [product.colors, product.fits, product.isDualFit, product.sizeColumns]);
+
   return (
     <section className="dp-v2-sec" aria-label="调配建议">
       <div className="dp-v2-sec-head">
@@ -170,35 +203,10 @@ function AllocationRoutesPanel({ product, routes, totalRouteCount, filtered, onC
         </div>
       ) : (
         <div className="dp-v2-table-box">
-          <div className="dp-v2-table-scroll">
-            <table className="dp-v2-subtable dp-v2-routes-table">
-              <thead><tr><th className="dp-v2-route-col-type">方式</th><th className="dp-v2-route-col-flow">调出 → 调入</th><th>尺码与说明</th></tr></thead>
-              <tbody>
-                {shownRoutes.map((r, index) => (
-                  <tr key={`${r.type}-${r.fromHallId ?? 'wh'}-${r.toHallId ?? 'wh'}-${index}`}>
-                    <td>
-                      {r.type === 'WH' ? <span className="dp-v2-status-text is-primary">总仓补货</span>
-                        : r.type === 'RETURN' ? <DispatchTag tone={r.isFullClear ? 'warning' : 'neutral'}>{r.isFullClear ? '整款退仓' : '部分退仓'}</DispatchTag>
-                        : <span className={`dp-v2-status-text ${r.sameCity ? 'is-success' : 'is-warning'}`}>跨厅·{r.sameCity ? '同城' : '跨城'}</span>}
-                    </td>
-                    <td><span className="dp-v2-route-flow"><strong>{r.fromName}</strong><span className="dp-v2-muted">→</span><strong>{r.toName}</strong></span></td>
-                    <td>
-                      <div className="dp-v2-route-detail">
-                        <div className="dp-v2-route-lines">
-                          {r.lines.map(l => (
-                            <span key={l.skuId} className="dp-v2-sku-chip nj-tabular">
-                              {product.colors.length > 1 ? `${optionName(product.colors, l.colorId)} ` : ''}{product.isDualFit ? `${optionName(product.fits, l.fitId)} ` : ''}{product.sizeColumns.find(s => s.sizeId === l.sizeId)?.sizeName ?? '—'} ×{l.quantity}
-                            </span>
-                          ))}
-                        </div>
-                        <span className="dp-v2-route-note">{r.note}</span>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <UiDataTable
+            rows={shownRoutes} columns={routeColumns} rowKey={r => r.key}
+            ariaLabel="调配建议列表" className="dp-v2-drawer-table" tableClassName="dp-v2-routes-table"
+          />
           {routes.length > ROUTE_PREVIEW_LIMIT ? (
             <div className="dp-v2-route-more"><UiButton type="text" onClick={() => setExpanded(v => !v)}>{expanded ? '收起调配建议' : `展开其余 ${hiddenCount} 条调配建议`}</UiButton></div>
           ) : null}
@@ -233,7 +241,13 @@ function HallsDetailPanel({ product, match, filtered }: { readonly product: Anal
   const donorRows = useMemo(() => allRows.filter(r => r.donor), [allRows]);
   const tabGroups = [allRows, brokenRows, donorRows] as const;
   const counts = [allRows.length, brokenRows.length, donorRows.length, product.unstockedHalls.length] as const;
-  const currentBadge = (h: HallAnalysis) => (h.hallId === product.hallId ? <span className="dp-v2-cur-badge">当前</span> : null);
+  const currentBadge = (h: Pick<HallAnalysis, 'hallId'>) => (h.hallId === product.hallId ? <DispatchTag tone="primary">当前</DispatchTag> : null);
+  const unstockedColumns = useMemo<readonly UiDataColumn<AnalysisProduct['unstockedHalls'][number]>[]>(() => [
+    { key: 'hall', header: '营业厅', render: h => <div className="dp-v2-hall-name-line"><strong>{h.hallName}</strong>{h.hallId === product.hallId ? <DispatchTag tone="primary">当前</DispatchTag> : null}</div> },
+    { key: 'city', header: '城市', className: 'nj-muted-cell', render: h => h.city || '—' },
+    { key: 'shelf', header: '同类在架', className: 'nj-tabular', render: h => `${h.onShelfCount}款 · 近30天售${h.sold30d}件` },
+    { key: 'suggestion', header: '铺货建议', render: h => <span className={`dp-v2-status-text ${h.isCrowded ? 'is-warning' : h.suggestion.includes('待核') ? 'is-muted' : 'is-success'}`}>{h.suggestion}</span> },
+  ], [product.hallId]);
   return (
     <section className="dp-v2-sec" aria-label="各营业厅明细">
       <div className="dp-v2-sec-head dp-v2-halls-head">
@@ -254,19 +268,13 @@ function HallsDetailPanel({ product, match, filtered }: { readonly product: Anal
       </div>
       {tab === 3 ? (
         !product.unstockedHalls.length ? <div className="dp-v2-sec-empty">暂无未铺营业厅</div> : (
-          <div className="dp-v2-table-box"><div className="dp-v2-table-scroll">
-            <table className="dp-v2-subtable">
-              <thead><tr><th>营业厅</th><th>城市</th><th>同类在架</th><th>铺货建议</th></tr></thead>
-              <tbody>{product.unstockedHalls.map(h => (
-                <tr key={h.hallId} className={h.hallId === product.hallId ? 'is-selected-hall' : ''}>
-                  <td><div className="dp-v2-hall-name-line"><strong>{h.hallName}</strong>{currentBadge(h)}</div></td>
-                  <td className="nj-muted-cell">{h.city || '—'}</td>
-                  <td className="nj-tabular">{h.onShelfCount}款 · 近30天售{h.sold30d}件</td>
-                  <td><span className={`dp-v2-status-text ${h.isCrowded ? 'is-warning' : h.suggestion.includes('待核') ? 'is-muted' : 'is-success'}`}>{h.suggestion}</span></td>
-                </tr>
-              ))}</tbody>
-            </table>
-          </div></div>
+          <div className="dp-v2-table-box">
+            <UiDataTable
+              rows={product.unstockedHalls} columns={unstockedColumns} rowKey={h => h.hallId}
+              ariaLabel="未铺营业厅列表" className="dp-v2-drawer-table" tableClassName="dp-v2-unstocked-table"
+              isRowSelected={h => h.hallId === product.hallId}
+            />
+          </div>
         )
       ) : !(tabGroups[tab]?.length) ? <div className="dp-v2-sec-empty">暂无符合条件的营业厅</div> : (
         <div className="dp-v2-table-box"><div className="dp-v2-table-scroll">
@@ -350,9 +358,9 @@ export function DispatchProductDrawerV2({ productId, productCodeHint, filters, c
     <div className="dp-v2-drawer-title">
       <strong className="dp-v2-drawer-code nj-tabular">{product.productCode}</strong>
       {product.productName && product.productName !== product.productCode ? <span className="dp-v2-drawer-name" title={product.productName}>{product.productName}</span> : null}
-      {product.isDualFit ? <span className="dp-v2-dual-badge">AB双版</span> : null}
+      {product.isDualFit ? <span className="nj-category-pill">AB双版</span> : null}
       <span className="dp-v2-drawer-meta">{product.categoryName || '—'} · {product.seasons.map(s => s.name).join('/') || '—'}</span>
-      {product.mode === 'STORE' && product.hallName ? <span className="dp-v2-cur-badge">{product.hallName}</span> : null}
+      {product.mode === 'STORE' && product.hallName ? <DispatchTag tone="primary">{product.hallName}</DispatchTag> : null}
     </div>
   ) : <div className="dp-v2-drawer-title"><strong>{productCodeHint || '单款详情'}</strong></div>;
 
@@ -365,7 +373,7 @@ export function DispatchProductDrawerV2({ productId, productCodeHint, filters, c
           ? <><span>占压 <strong>{formatMoney(product.tiedCapital)}</strong></span><span>周期毛利 <strong>{formatMoney(product.totalMargin)}</strong></span></>
           : <><span>总仓 <strong>{formatInt(product.whStock)}件</strong></span><span>{product.mode === 'STORE' ? '本店' : '营业厅'} <strong>{formatInt(product.mode === 'STORE' ? product.hallStock : product.storeStock)}件</strong></span></>}
       </div>
-      <span className="dp-v2-footer-dates nj-tabular">{product.startDate} ~ {product.endDate}</span>
+      <span className="dp-v2-footer-dates nj-tabular">{product.startDate} 至 {product.endDate}</span>
     </div>
   ) : null;
 

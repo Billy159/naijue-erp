@@ -33,6 +33,7 @@ import {
   exitKeywordSearch,
   filterVisibleRoutes,
   formatCellsStock,
+  resolvePeriodDisplay,
   sanitizeFiltersForProfit,
   shouldShowTrendPct,
   sumCellsStock,
@@ -117,11 +118,12 @@ test('v2 dispatch model enforces canViewProfit sanitization, keyword restore, ha
     '—',
   );
 
-  // Inventory deep link helper
+  // Inventory deep link & V2 date range separator
   assert.equal(
     buildInventoryProductHash({ productId: 'prod-1', productCode: 'XY33001' }),
     '#inventory?productId=prod-1&productLabel=XY33001',
   );
+  assert.equal(resolvePeriodDisplay('custom', '2026-10-01', '2026-12-01'), '2026-10-01 至 2026-12-01');
 });
 
 const TEST_HALLS: readonly Hall[] = [
@@ -381,8 +383,12 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
         await wait(() => calls.at(-1)?.searchParams.get('sortCol') === 'rate');
 
         // Keyword search preserves role/category and restores cleanly on exit
-        await clickButton('.dp-v2-cat-pill', '羽绒/大衣');
+        await clickButton('.dp-v2-cat-radio .arco-radio-button', '羽绒/大衣');
         await wait(() => calls.at(-1)?.searchParams.get('catGroup') === 'warm');
+        assert.equal(doc.querySelector('h1')?.textContent, '货品分析');
+        assert.match(doc.querySelector('.dp-v2-header-dates')?.textContent ?? '', /至/);
+        assert.ok(doc.querySelector('.nj-sort-heading svg'), 'sortable column should render V2 SVG sort arrow');
+        assert.ok(doc.querySelector('.nj-category-pill'), 'AB双版 should render with V2 .nj-category-pill');
         const kwInput = doc.querySelector<HTMLInputElement>('#dp-v2-keyword')!;
         const setter = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value')!.set!;
         setter.call(kwInput, '98802');
@@ -393,6 +399,7 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
         assert.equal(calls.at(-1)?.searchParams.get('role'), 'best');
         assert.equal(calls.at(-1)?.searchParams.get('catGroup'), 'all');
         assert.match(doc.body.textContent!, /搜「98802」/);
+        assert.ok(doc.querySelector('.dp-v2-disabled-select svg.nj-original-caret'), 'search-paused season select should render trailing caret');
 
         await clickButton('.dp-v2-search-status button', '退出搜索');
         await wait(() => !calls.at(-1)?.searchParams.has('keyword') && calls.at(-1)?.searchParams.get('role') === 'profit');
@@ -447,9 +454,18 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
       await wait(() => doc.querySelector('.dp-v2-routes-table'));
       assert.match(doc.body.textContent!, /60天0销整撤/);
 
-      // Switch to 未铺 tab via Arco Radio.Group
+      // Switch to 未铺 tab via Arco Radio.Group and verify V2 UiDataTable rendering inside drawer
+      assert.ok(doc.querySelector('.dp-v2-drawer-table .dp-v2-routes-table'), 'allocation routes should render via V2 UiDataTable');
+      assert.ok(doc.querySelector('.dp-v2-routes-table .nj-category-pill'), 'route SKU chip should render via V2 .nj-category-pill');
+      assert.match(doc.querySelector('.dp-v2-footer-dates')?.textContent ?? '', /至/);
       await clickButton('.dp-v2-sec-left .arco-radio-button', '未铺');
       await wait(() => doc.body.textContent?.includes('先退旧款再铺'));
+      assert.ok(doc.querySelector('.dp-v2-drawer-table .dp-v2-unstocked-table'), 'unstocked halls should render via V2 UiDataTable');
+      // Close drawer and verify shortage tab renders V2 UiStatusTag (.nj-status-tag)
+      doc.querySelector<HTMLButtonElement>('button[aria-label="关闭详情"]')?.click();
+      await clickButton('.dp-v2-arco-tabs .arco-tabs-header-title', '缺货款');
+      await wait(() => calls.at(-1)?.searchParams.get('role') === 'shortage' && doc.querySelector('.dp-v2-table .nj-status-tag'));
+      assert.ok(doc.querySelector('.dp-v2-table .nj-status-tag'), 'shortage action tag should render via V2 UiStatusTag');
     } finally {
       root.unmount();
       dom.window.close();

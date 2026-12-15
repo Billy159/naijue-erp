@@ -153,22 +153,18 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
     </span>
   ) : undefined;
 
+  const headerActions = (isStoreMode && activeHall) || listData ? (
+    <>
+      {isStoreMode && activeHall ? (
+        <UiButton onClick={() => handleHallChange('')}>返回全盘（{activeHall.hallName}）</UiButton>
+      ) : null}
+      {listData ? <span className="dp-v2-header-dates nj-tabular">{listData.startDate} 至 {listData.endDate}</span> : null}
+    </>
+  ) : null;
+
   return (
     <UiListPage className="dp-v2-page">
-      <UiPageHeader
-        className="dp-v2-header-tabbed"
-        title={
-          <span className="dp-v2-page-title">
-            <span>货品分析</span>
-            {isStoreMode && activeHall ? (
-              <button type="button" className="dp-v2-hall-chip" aria-label={`退出${activeHall.hallName}`} onClick={() => handleHallChange('')}>
-                <span>{activeHall.hallName}</span><span aria-hidden="true">×</span>
-              </button>
-            ) : null}
-          </span>
-        }
-        actions={listData ? <span className="dp-v2-header-dates nj-tabular">{listData.startDate} ~ {listData.endDate}</span> : null}
-      />
+      <UiPageHeader className="dp-v2-header-tabbed" title="货品分析" actions={headerActions} />
 
       <Tabs
         className="nj-theme dp-v2-arco-tabs"
@@ -204,7 +200,10 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
             <UiFilterField label="季节" htmlFor="dp-v2-season">
               {isSearching ? (
                 <div className="dp-v2-disabled-select" aria-disabled="true">
-                  {effectiveFilters.seasonIds.length ? `已选 ${effectiveFilters.seasonIds.length} 季` : '全部季节'}
+                  <span>{effectiveFilters.seasonIds.length ? `已选 ${effectiveFilters.seasonIds.length} 季` : '全部季节'}</span>
+                  <svg className="nj-original-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
                 </div>
               ) : (
                 <UiFilterSelect id="dp-v2-season" label="季节" value={[...effectiveFilters.seasonIds]} choices={seasonChoices}
@@ -249,18 +248,24 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
             <UiCellLink onClick={handleExitSearch}>退出搜索</UiCellLink>
           </div>
         ) : (
-          <div className="dp-v2-cat-pills" role="group" aria-label="品类">
-            {(meta?.categoryGroups ?? []).map(group => {
-              const active = group.key === effectiveFilters.catGroup;
-              const count = listData?.catGroupCounts[group.key];
-              return (
-                <button key={group.key} type="button" aria-pressed={active}
-                  className={`dp-v2-cat-pill${active ? ' is-active' : ''}`}
-                  onClick={() => { setFilters(prev => applyCategoryFilter(prev, group.key)); scrollTop(); }}>
-                  <span>{group.name}</span><small className="nj-tabular">{count !== undefined ? formatInt(count) : '—'}</small>
-                </button>
-              );
-            })}
+          <div className="dp-v2-cat-scroll">
+            <Radio.Group
+              type="button" size="small" className="dp-v2-radio-group dp-v2-cat-radio" aria-label="品类"
+              value={effectiveFilters.catGroup}
+              onChange={v => { setFilters(prev => applyCategoryFilter(prev, v as DispatchFilters['catGroup'])); scrollTop(); }}
+            >
+              {(meta?.categoryGroups ?? []).map(group => {
+                const count = listData?.catGroupCounts[group.key];
+                return (
+                  <Radio key={group.key} value={group.key}>
+                    <span className="dp-v2-cat-option">
+                      <span>{group.name}</span>
+                      <small className="nj-tabular">{count !== undefined ? formatInt(count) : '—'}</small>
+                    </span>
+                  </Radio>
+                );
+              })}
+            </Radio.Group>
           </div>
         )}
 

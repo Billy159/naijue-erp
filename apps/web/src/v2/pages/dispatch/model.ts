@@ -89,7 +89,7 @@ export function buildHallSelectChoices(halls: readonly Hall[], currentHallId?: s
 }
 
 export const resolvePeriodDisplay = (period: Period, startDate: string, endDate: string): string =>
-  period === 'custom' ? (startDate && endDate ? `${startDate} ~ ${endDate}` : '自选日期') : (PERIOD_PRESETS.find(p => p.key === period)?.label ?? '近 90 天');
+  period === 'custom' ? (startDate && endDate ? `${startDate} 至 ${endDate}` : '自选日期') : (PERIOD_PRESETS.find(p => p.key === period)?.label ?? '近 90 天');
 export const formatMoney = (value: number | null | undefined): string =>
   value == null ? '—' : `¥${value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
 export const formatPct = (value: number | null | undefined): string => (value == null ? '—' : `${value.toFixed(1)}%`);
