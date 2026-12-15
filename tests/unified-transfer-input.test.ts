@@ -52,7 +52,9 @@ test('SYNTHETIC transfer service guard: new direct service create still cannot i
 });
 test('SYNTHETIC transfer approval: factual SKU/quantity/endpoints do not require inventing original display labels',async()=>{
   const f=fixture();f.store.seedDocument(document(nullLabels()),'CUTOFF_HISTORY');
-  await assert.rejects(f.service.execute({actor,action:'APPROVE',requestKey:'sp-blocked',expectedVersion:version(4),transferId:ids.transfer}),{code:'FORBIDDEN'});
+  // Outbound/other-hall salesperson cannot approve; destination-hall salesperson or admin can approve without inventing display labels
+  const otherHallSp={...actor,hallId:ids.otherHall};
+  await assert.rejects(f.service.execute({actor:otherHallSp,action:'APPROVE',requestKey:'sp-other-hall-blocked',expectedVersion:version(4),transferId:ids.transfer}),{code:'FORBIDDEN'});
   await f.service.execute({actor:admin,action:'APPROVE',requestKey:'a',expectedVersion:version(4),transferId:ids.transfer});
   assert.equal(f.balance(ids.fromWarehouse),-2n);assert.equal(f.balance(ids.toWarehouse),2n);assert.equal(f.document().lines[0]?.snapshot.productName,null);
 });

@@ -17,18 +17,22 @@ export function createSourceConfirmedTransferAuthorization(): TransferAuthorizat
       && identity.role === actor.role && identity.hallId === actor.hallId
       && (identity.hallId === null ? identity.hallEnabled === null : validIdentityId("hall", identity.hallId) && identity.hallEnabled === true),
     "FORBIDDEN", "Current account is not authorized for transfer actions");
-    const warehouses = [await tx.getWarehouseFact(document.header.fromWarehouseId),
-      await tx.getWarehouseFact(document.header.toWarehouseId)];
-    requireDomain(warehouses.every((row): row is TransferWarehouseFact => row !== undefined), "WAREHOUSE_UNAVAILABLE", "Both warehouses must exist");
+    const fromWarehouse = await tx.getWarehouseFact(document.header.fromWarehouseId);
+    const toWarehouse = await tx.getWarehouseFact(document.header.toWarehouseId);
+    requireDomain(fromWarehouse !== undefined && toWarehouse !== undefined, "WAREHOUSE_UNAVAILABLE", "Both warehouses must exist");
     if (identity.role !== "SALESPERSON") return;
-    requireDomain(mode === "RECEIPT" || (action !== "APPROVE" && action !== "UNAPPROVE"), "FORBIDDEN", "Salespeople cannot approve or unapprove transfers");
     requireDomain(identity.hallId !== null, "FORBIDDEN", "Salesperson requires an authoritative hall");
     const creator = previous?.header ?? ("createdRole" in document.header ? (document as TransferDocument).header : undefined);
-    const touchesHall = warehouses.some(row => row?.hallId === identity.hallId);
+    const touchesHall = fromWarehouse.hallId === identity.hallId || toWarehouse.hallId === identity.hallId;
     if (mode === "RECEIPT") {
       const createdHere = creator ? creator.createdRole === "SALESPERSON" && creator.createdHallId === identity.hallId
         && creator.createdByAccountId === actor.accountId : false;
       requireDomain(createdHere || touchesHall, "FORBIDDEN", "Transfer is outside current hall visibility");
+      return;
+    }
+    requireDomain(action !== "UNAPPROVE", "FORBIDDEN", "Salespeople cannot unapprove transfers");
+    if (action === "APPROVE") {
+      requireDomain(toWarehouse.hallId === identity.hallId, "FORBIDDEN", "Salespeople can only approve incoming transfers to their current hall");
       return;
     }
     requireDomain(touchesHall, "FORBIDDEN", "Transfer must involve salesperson's current hall");

@@ -57,6 +57,7 @@ import {
   useProductArchive,
 } from './adapters.ts';
 import { TransferDetailCategoryFooter } from './CategorySummaryCell.tsx';
+import { canApproveTransfer, canUnapproveTransfer, ownsTransferDraft } from './permissions.ts';
 import { canLeaveV2Transfer, type V2ResponsibleStaffOption, type V2TransferSession } from './session.ts';
 import { TransferHistoryModalV2 } from './TransferHistoryModalV2.tsx';
 import { TransferLabelModalHostV2, type LabelModalRequest, type V2LabelLineInput } from './TransferLabelModalV2.tsx';
@@ -355,25 +356,6 @@ function TransferDetailSkeletonV2({ label }: { label: string }) {
   );
 }
 
-function ownsTransferDraft(data: TransferDetailDto, principal: AuthenticationPrincipal): boolean {
-  const opRole = effectiveOperationalRole(principal) ?? principal.role;
-  if (opRole !== 'SALESPERSON') return true;
-  const header = data.document.header;
-  const refs = data.references;
-  if (
-    principal.hallId === null
-    || header.createdRole !== 'SALESPERSON'
-    || header.createdHallId !== principal.hallId
-    || header.createdByAccountId !== principal.accountId
-  ) {
-    return false;
-  }
-  if (refs.fromHallId !== undefined || refs.toHallId !== undefined) {
-    return refs.fromHallId === principal.hallId || refs.toHallId === principal.hallId;
-  }
-  return true;
-}
-
 function TransferProposalBodyV2(p: {
   proposal: TransferProposalSession;
   session: V2TransferSession;
@@ -383,6 +365,8 @@ function TransferProposalBodyV2(p: {
   busy: boolean;
   docNumber?: string;
   retainedResponsible?: { id: string; name: string } | null;
+  retainedToWarehouse?: { id: string; hallId: string | null } | null;
+  onToHallResolved?: (hallId: string | null) => void;
   responsibleStaff?: DocumentResponsibleStaffCapability;
   onResponsibleIntent?: () => void;
   fieldErrors: FieldErrors;
@@ -690,6 +674,20 @@ function TransferProposalBodyV2(p: {
       }),
     };
   }, [toList, draft.to, p.principal.hallId]);
+
+  const resolvedToHallId = useMemo<string | null>(() => {
+    if (!draft.to) return null;
+    const fromCatalog = toList.find(w => w.id === draft.to!.id)?.hallId;
+    if (fromCatalog) return fromCatalog;
+    if (p.retainedToWarehouse && p.retainedToWarehouse.id === draft.to.id) {
+      return p.retainedToWarehouse.hallId;
+    }
+    return null;
+  }, [draft.to, toList, p.retainedToWarehouse]);
+
+  useEffect(() => {
+    p.onToHallResolved?.(resolvedToHallId);
+  }, [resolvedToHallId, p.onToHallResolved]);
 
   const selectedResponsible = draft.responsible === undefined ? p.retainedResponsible ?? null : draft.responsible;
   const staffChoices = useMemo(() => {
@@ -1701,6 +1699,7 @@ export function TransferDetailDrawerV2(p: {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [rowErrors, setRowErrors] = useState<Record<string, UiSizeMatrixRowError>>({});
   const [footerInfo, setFooterInfo] = useState<{ styles: number; totalQty: string | null; sizeGroupBlocked: boolean }>({ styles: 0, totalQty: '0', sizeGroupBlocked: false });
+  const [editingToHallId, setEditingToHallId] = useState<string | null>(null);
 
   const autoEditVersion = useRef<number | null>(null);
   const autoChecked = useRef<string | null>(null);
@@ -2317,11 +2316,16 @@ export function TransferDetailDrawerV2(p: {
     if (workspace.getSnapshot().write.phase === 'committed') await refreshCommitted();
   };
 
+  useEffect(() => {
+    setEditingToHallId(null);
+  }, [isCreate, docId]);
+
   const handleStatusConfirm = async () => {
     const action = confirm;
     setConfirm(null);
     if (!action || !data) return;
-    if ((action === 'APPROVE' || action === 'UNAPPROVE') && !canApprove) return;
+    if (action === 'APPROVE' && !canApprove) return;
+    if (action === 'UNAPPROVE' && !canUnapprove) return;
     if (editing && (action === 'APPROVE' || action === 'VOID') && scanPendingRef.current > 0) {
       setNotice('还有扫码未处理，请等待核对完成后再操作。');
       return;
@@ -2491,7 +2495,9 @@ export function TransferDetailDrawerV2(p: {
   const isHistoryDoc = !isCreate && !!data && !session.ordinary && data.stockBasis !== 'RUNTIME_LEDGER';
   const editable = !isCreate && !!data && p.existingEdit && (session.ordinary || data.stockBasis === 'RUNTIME_LEDGER');
   const canEditDraft = editable && !!data && ownsTransferDraft(data, principal);
-  const canApprove = role === 'ADMIN' || role === 'WAREHOUSE';
+  const effectiveToHallId = (isCreate || editing) ? editingToHallId : (data?.references.toHallId ?? null);
+  const canApprove = canApproveTransfer(principal, effectiveToHallId);
+  const canUnapprove = canUnapproveTransfer(principal);
   const canPrintLabels = role === 'ADMIN' || role === 'WAREHOUSE';
   const autoEditPending = Boolean(
     !isCreate
@@ -2531,7 +2537,7 @@ export function TransferDetailDrawerV2(p: {
       <UiDocumentStatus status={isCreate ? 'DRAFT' : (h?.status ?? 'DRAFT')} />
       {existingDirty ? (
         <span className="td-save-state is-dirty">· 有未保存修改</span>
-      ) : !isCreate && h?.status === 'APPROVED' && !splitActive ? (
+      ) : !isCreate && h?.status === 'APPROVED' && !splitActive && canUnapprove ? (
         <span className="td-save-state">修改前请先弃审</span>
       ) : !isCreate && isHistoryDoc && !splitActive ? (
         <span className="td-save-state">历史归档单据</span>
@@ -2553,8 +2559,8 @@ export function TransferDetailDrawerV2(p: {
 
   const hasRightPrimaryAction = isCreate
     || editing
-    || (canEditDraft && h?.status === 'DRAFT' && (!unsupportedEdit || canApprove))
-    || (editable && h?.status === 'APPROVED' && canApprove);
+    || (editable && h?.status === 'DRAFT' && ((canEditDraft && !unsupportedEdit) || canApprove))
+    || (editable && h?.status === 'APPROVED' && canUnapprove);
   const outputDisabledTitle = existingDirty ? '请先保存当前修改后再导出或打印' : undefined;
 
   const drawerExtra = isCreate ? (
@@ -2620,14 +2626,16 @@ export function TransferDetailDrawerV2(p: {
             </UiButton>
           ) : null}
         </>
-      ) : canEditDraft && h.status === 'DRAFT' ? (
+      ) : editable && h.status === 'DRAFT' && (canEditDraft || canApprove) ? (
         <>
-          {!unsupportedEdit ? <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton> : null}
+          {canEditDraft && !unsupportedEdit ? (
+            <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton>
+          ) : null}
           {canApprove ? (
             <UiButton type="primary" disabled={busy} onClick={() => setConfirm('APPROVE')}>审核</UiButton>
           ) : null}
         </>
-      ) : editable && h.status === 'APPROVED' && canApprove ? (
+      ) : editable && h.status === 'APPROVED' && canUnapprove ? (
         <UiButton disabled={busy} onClick={() => setConfirm('UNAPPROVE')}>弃审</UiButton>
       ) : null}
     </div>
@@ -2780,6 +2788,8 @@ export function TransferDetailDrawerV2(p: {
             busy={busy}
             {...(h?.number ? { docNumber: h.number } : {})}
             {...(h?.responsibleStaffId ? { retainedResponsible: { id: h.responsibleStaffId, name: data?.references.responsibleName ?? '—' } } : {})}
+            {...(h ? { retainedToWarehouse: { id: h.toWarehouseId, hallId: data?.references.toHallId ?? null } } : {})}
+            onToHallResolved={setEditingToHallId}
             {...((isCreate ? responsibleStaffCreate : workspace.responsibleStaff) ? { responsibleStaff: (isCreate ? responsibleStaffCreate : workspace.responsibleStaff)! } : {})}
             {...(isCreate ? { onResponsibleIntent: () => { session.proposal.touchResponsibleStaff(); defaultRequest.current?.abort(); } } : {})}
             fieldErrors={fieldErrors}

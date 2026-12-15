@@ -33,6 +33,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0022_perf_100x_zero_admitted_and_daily_summaries.sql"
   "adapters/postgres/migrations/0023_hall_cashier_mode_and_negative_stock.sql"
   "adapters/postgres/migrations/0024_salesperson_no_approve.sql"
+  "adapters/postgres/migrations/0025_salesperson_approve_incoming_transfer.sql"
 )
 
 remote() {

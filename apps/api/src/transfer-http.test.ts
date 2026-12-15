@@ -49,11 +49,9 @@ test("SYNTHETIC transfer HTTP: save/approve/unapprove/edit/reapprove is two-ende
   assert.equal(f.balance(ids.fromWarehouse, ids.sku), from); assert.equal(f.balance(ids.toWarehouse, ids.sku), to);
   assert.equal(f.document().header.createdByAccountId, actor.accountId); assert.equal(f.document().header.createdHallId, actor.hallId);
   assert.equal(f.document().header.createdRole, actor.role);
-  assert.equal((await f.command("APPROVE", 1, "sp-approve")).statusCode, 403);
-  f.authenticateAs(warehouseActor);
-  const approved = await f.command("APPROVE", 1); assert.equal(approved.statusCode, 200, approved.body); assert.equal(approved.json().ledgerEntryIds.length, value.lines.length * 2);
+  // Destination warehouse belongs to actor's hall, so salesperson can approve incoming transfer, but still cannot unapprove
+  const approved = await f.command("APPROVE", 1, "sp-approve"); assert.equal(approved.statusCode, 200, approved.body); assert.equal(approved.json().ledgerEntryIds.length, value.lines.length * 2);
   assert.equal(f.balance(ids.fromWarehouse, ids.sku), from - moved); assert.equal(f.balance(ids.toWarehouse, ids.sku), to + moved);
-  f.authenticateAs(actor);
   assert.equal((await f.command("UNAPPROVE", 2, "sp-unapprove")).statusCode, 403);
   f.authenticateAs(warehouseActor);
   assert.equal((await f.command("UNAPPROVE", 2)).statusCode, 200);
@@ -327,10 +325,11 @@ test("A01 transfer HTTP carries exact capacity errors and keeps rejected SAVE at
   }
 });
 
-test("SYNTHETIC transfer HTTP: salesperson cannot submit APPROVE or UNAPPROVE but can recover or replay a pre-upgrade committed UNAPPROVE receipt within hall visibility", async t => {
+test("SYNTHETIC transfer HTTP: salesperson cannot approve outbound transfer or UNAPPROVE but can recover or replay a pre-upgrade committed UNAPPROVE receipt within hall visibility", async t => {
   const f = await setup(t);
+  f.store.seedWarehouse({ id: ids.toWarehouse, hallId: sid("hall", 909), enabled: true, hallEnabled: true, hasNonzeroInventory: false });
   assert.equal((await f.post(save())).statusCode, 200);
-  assert.equal((await f.command("APPROVE", 1, "sp-approve")).statusCode, 403);
+  assert.equal((await f.command("APPROVE", 1, "sp-outbound-approve")).statusCode, 403);
   f.authenticateAs(warehouseActor);
   assert.equal((await f.command("APPROVE", 1)).statusCode, 200);
   f.authenticateAs(actor);
