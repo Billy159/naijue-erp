@@ -363,7 +363,8 @@ export function ProductTemplateDrawerV2({
     <>
       <UiDrawer
         visible={visible}
-        width="min(calc(100vw - 48px), 1080px)"
+        width="min(940px, 88vw)"
+        className="lbl-drawer"
         closeLabel="关闭模板与号型抽屉"
         maskClosable={!saving && uploadingKind === null}
         escToExit={!saving && uploadingKind === null}
@@ -463,12 +464,12 @@ export function ProductTemplateDrawerV2({
                   <table className="lbl-drawer-table">
                     <thead>
                       <tr>
-                        <th style={{ width: 108 }}>模板类型</th>
-                        <th style={{ width: 92 }}>状态</th>
+                        <th style={{ width: 96 }}>模板类型</th>
+                        <th style={{ width: 82 }}>状态</th>
                         <th>模板文件 (.btw)</th>
-                        <th style={{ width: 196 }}>标签宽度</th>
-                        <th style={{ width: 170 }}>最后更新</th>
-                        <th style={{ width: 290 }}>操作</th>
+                        <th style={{ width: 128 }}>标签宽度</th>
+                        <th style={{ width: 186 }}>最后更新</th>
+                        <th style={{ width: 280 }}>操作</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -520,7 +521,7 @@ export function ProductTemplateDrawerV2({
                                 <span className="lbl-meta-text">—</span>
                               )}
                             </td>
-                            <td className="lbl-meta-text">
+                            <td className="lbl-tpl-updated-cell">
                               {tpl ? `${tpl.updatedAt.slice(0, 16).replace('T', ' ')}（${tpl.updatedByName}）` : '—'}
                             </td>
                             <td>
@@ -531,7 +532,7 @@ export function ProductTemplateDrawerV2({
                                     disabled={loading || saving}
                                     onClick={() => onPreviewTemplate({ ws: srcWs, template: tpl })}
                                   >
-                                    查看样张
+                                    查看模板
                                   </UiButton>
                                 ) : null}
                                 {tpl ? (
@@ -581,15 +582,19 @@ export function ProductTemplateDrawerV2({
                   </div>
                   <div className="lbl-override-controls">
                     {baseWs.fits.length > 0 ? (
-                      <UiSelect
-                        value={fitId}
-                        choices={fitChoices}
-                        showSearch={false}
-                        ariaLabel="当前版型"
-                        popupMinWidth={128}
-                        disabled={busy}
-                        onChange={handleRequestFitSwitch}
-                      />
+                      <span className="lbl-inline-field">
+                        <span>版型</span>
+                        <UiSelect
+                          value={fitId}
+                          choices={fitChoices}
+                          showSearch={false}
+                          ariaLabel="当前版型"
+                          className="lbl-fit-select"
+                          popupMinWidth={128}
+                          disabled={busy}
+                          onChange={handleRequestFitSwitch}
+                        />
+                      </span>
                     ) : null}
                     {canManageTemplates && fitId ? (
                       <UiSelect
@@ -598,6 +603,7 @@ export function ProductTemplateDrawerV2({
                         showSearch={false}
                         placeholder={`一键套用 ${STANDARD_SIZE_PRESETS.length} 套标准预设…`}
                         ariaLabel="一键套用标准预设"
+                        className="lbl-preset-select"
                         popupMinWidth={240}
                         disabled={busy}
                         onChange={val => {

@@ -109,7 +109,7 @@ export function TemplatePreviewModalV2({
       onCancel={onClose}
       title={
         <span>
-          实景样张核对 · {target.ws.productCode}（{isPrice ? '价格牌' : '洗水唛'}）
+          查看{isPrice ? '价格牌' : '洗水唛'}模板 · {target.ws.productCode}
           <span className="lbl-print-head-sub">
             {target.template.fileName} · v{target.template.version}
             {target.template.careWidth ? ` · 宽 ${target.template.careWidth}` : ''}

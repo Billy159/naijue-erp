@@ -42,6 +42,7 @@ import {
   MAX_PRINT_BATCH_SKUS,
   readRecentLabelProducts,
   saveRecentLabelProduct,
+  seedLabelSearchHistoryFromLegacy,
   type LabelBarTenderEditSession,
   type LabelPrintingRouteState,
   type RecentLabelProduct,
@@ -181,6 +182,7 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
   }, []);
 
   useEffect(() => {
+    seedLabelSearchHistoryFromLegacy(principal.accountId);
     setRecentProducts(readRecentLabelProducts(principal.accountId));
   }, [principal.accountId]);
 
@@ -492,8 +494,30 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
     }
   };
 
-  // Keyboard navigation across editable matrix inputs
+  // Keyboard navigation & horizontal overflow cue across matrix
   const matrixRef = useRef<HTMLTableElement | null>(null);
+  const matrixScrollRef = useRef<HTMLDivElement | null>(null);
+  const [matrixScrollState, setMatrixScrollState] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
+
+  const syncMatrixScrollState = useCallback(() => {
+    const el = matrixScrollRef.current;
+    if (!el) {
+      setMatrixScrollState({ left: false, right: false });
+      return;
+    }
+    const left = el.scrollLeft > 2;
+    const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 2;
+    setMatrixScrollState(prev => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  useEffect(() => {
+    syncMatrixScrollState();
+    const el = matrixScrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncMatrixScrollState);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [workspace, labelKind, syncMatrixScrollState]);
   const handleMatrixKeyDown = (e: React.KeyboardEvent<HTMLInputElement>, rowIdx: number, colIdx: number) => {
     if (!['Enter', 'ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
     const table = matrixRef.current;
@@ -624,58 +648,63 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
         ) : null}
 
         {!selectedProductId ? (
-          <div className="lbl-empty-wrap">
-            <div className="lbl-empty-card">
-              <div className="lbl-empty-head">
-                <h2>选择商品，开始打印{labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}</h2>
-                <p>在上方搜索商品款号即可一屏填数出纸；调拨单、进货单、销货单详情页也支持直接整单或单行打标。</p>
-              </div>
-              <div className="lbl-steps-grid">
-                <div className="lbl-step-box">
-                  <span className="lbl-step-num">01</span>
-                  <strong>选款与标签类型</strong>
-                  <span>同款在价格牌与洗水唛间切换时，会自动保留已填张数。</span>
+          <>
+            <div className="lbl-empty-wrap">
+              <div className="lbl-empty-card">
+                <div className="lbl-empty-head">
+                  <h2>选择商品，开始打印{labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}</h2>
+                  <p>在上方搜索商品款号即可一屏填数出纸；调拨单、进货单、销货单详情页也支持整单或单行直接打标。</p>
                 </div>
-                <div className="lbl-step-box">
-                  <span className="lbl-step-num">02</span>
-                  <strong>矩阵快捷填数</strong>
-                  <span>逐码填张数或一键全尺码 +2，右侧抽屉随时看模板与号型。</span>
-                </div>
-                <div className="lbl-step-box">
-                  <span className="lbl-step-num">03</span>
-                  <strong>核对样张并出纸</strong>
-                  <span>支持 BarTender 实景预览、多带宽分组与中断防重打保护。</span>
-                </div>
-              </div>
-
-              {recentProducts.length > 0 ? (
-                <div className="lbl-recent-section">
-                  <div className="lbl-recent-title">最近打标过的款号（点击直接打开）</div>
-                  <div className="lbl-recent-list">
-                    {recentProducts.map(item => (
-                      <button
-                        key={item.productId}
-                        type="button"
-                        className="lbl-recent-btn"
-                        onClick={() => {
-                          mergeProductChoices([
-                            { id: item.productId, styleCode: item.productCode, name: item.productName, systemCode: '' },
-                          ]);
-                          handleSelectProduct(item.productId);
-                        }}
-                      >
-                        <div className="lbl-recent-main">
-                          <span className="lbl-recent-code">{item.productCode}</span>
-                          <span className="lbl-recent-name">{item.productName}</span>
-                        </div>
-                        <span className="lbl-recent-kind">{item.lastKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}</span>
-                      </button>
-                    ))}
+                <div className="lbl-steps-grid">
+                  <div className="lbl-step-box">
+                    <span className="lbl-step-num">01</span>
+                    <strong>选款与标签类型</strong>
+                    <span>搜索款号并切换价格牌或洗水唛，同款切换会自动保留已填张数。</span>
+                  </div>
+                  <div className="lbl-step-box">
+                    <span className="lbl-step-num">02</span>
+                    <strong>填好各尺码张数</strong>
+                    <span>逐码填数或一键全尺码加量，缺主条码的价格牌会自动标明防误打。</span>
+                  </div>
+                  <div className="lbl-step-box">
+                    <span className="lbl-step-num">03</span>
+                    <strong>核对样张并出纸</strong>
+                    <span>出纸前先核对实物样张与条码，支持按洗水唛宽度分批出纸。</span>
                   </div>
                 </div>
-              ) : null}
+
+                {recentProducts.length > 0 ? (
+                  <div className="lbl-recent-section">
+                    <div className="lbl-recent-title">最近打标过的款号（点击直接打开）</div>
+                    <div className="lbl-recent-list">
+                      {recentProducts.map(item => (
+                        <button
+                          key={item.productId}
+                          type="button"
+                          className="lbl-recent-btn"
+                          onClick={() => {
+                            mergeProductChoices([
+                              { id: item.productId, styleCode: item.productCode, name: item.productName, systemCode: '' },
+                            ]);
+                            handleSelectProduct(item.productId);
+                          }}
+                        >
+                          <div className="lbl-recent-main">
+                            <span className="lbl-recent-code">{item.productCode}</span>
+                            <span className="lbl-recent-name">{item.productName}</span>
+                          </div>
+                          <span className="lbl-recent-kind">{item.lastKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
             </div>
-          </div>
+            <footer className="lbl-footer-bar">
+              <span className="lbl-footer-hint">请先在上方搜索并选择商品款号</span>
+            </footer>
+          </>
         ) : wsLoading && !workspace ? (
           <div className="lbl-skel-wrap" role="status" aria-busy="true" aria-label="正在加载商品尺码矩阵">
             <div className="lbl-skel-row">
@@ -692,8 +721,6 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
           <>
             <div className="lbl-status-strip">
               <div className="lbl-status-info">
-                <span className="lbl-style-code">{workspace.productCode}</span>
-                <span className="lbl-style-name">{workspace.productName}</span>
                 {wsLoading ? (
                   <UiStatusTag tone="neutral" label={`正在切换${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板…`} />
                 ) : activeTemplate ? (
@@ -714,16 +741,34 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
                     </span>
                   </>
                 )}
+                {matrixScrollState.right ? (
+                  <span className="lbl-scroll-hint">共 {workspace.sizes.length} 码 · 向右滑动查看全部 →</span>
+                ) : null}
               </div>
 
               <div className="lbl-status-actions">
+                <UiButton
+                  type="secondary"
+                  disabled={resolvingBatch || isPrinting || summary.hasInvalidQty || workspace.rows.length === 0}
+                  onClick={handleBumpAllPlus2}
+                >
+                  全尺码 +2
+                </UiButton>
+                <UiButton
+                  type="secondary"
+                  disabled={resolvingBatch || isPrinting || !hasAnyQtyInput}
+                  onClick={() => setQtyMap({})}
+                >
+                  清空
+                </UiButton>
+                <span className="lbl-toolbar-sep" aria-hidden="true" />
                 {activeTemplate ? (
                   <UiButton
                     type="secondary"
                     disabled={isPrinting}
                     onClick={() => setPreviewTarget({ ws: workspace, template: activeTemplate })}
                   >
-                    查看实景样张
+                    查看模板
                   </UiButton>
                 ) : null}
                 <UiButton
@@ -746,8 +791,15 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
               </div>
             ) : null}
 
-            <div className="lbl-matrix-surface" role="region" aria-label="尺码填数矩阵">
-              <table className="lbl-matrix-table" ref={matrixRef}>
+            <div className="lbl-matrix-stage">
+              <div
+                ref={matrixScrollRef}
+                className={`lbl-matrix-surface${matrixScrollState.left ? ' has-scroll-left' : ''}${matrixScrollState.right ? ' has-scroll-right' : ''}`}
+                role="region"
+                aria-label="尺码填数矩阵"
+                onScroll={syncMatrixScrollState}
+              >
+                <table className="lbl-matrix-table" ref={matrixRef}>
                 <thead>
                   <tr>
                     <th className="lbl-col-color">颜色</th>
@@ -821,28 +873,15 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
                     );
                   })}
                 </tbody>
-              </table>
+                </table>
+              </div>
             </div>
 
             <footer className="lbl-footer-bar">
               <div className="lbl-footer-left">
                 <span className="lbl-total-summary">
-                  已选 <strong>{summary.selectedSkuCount}</strong> 规格，合计 <strong>{summary.totalSelectedQty}</strong> 张
+                  已选 <strong>{summary.selectedSkuCount}</strong> 个规格，合计 <strong>{summary.totalSelectedQty}</strong> 张
                 </span>
-                <UiButton
-                  type="secondary"
-                  disabled={resolvingBatch || isPrinting || summary.hasInvalidQty || workspace.rows.length === 0}
-                  onClick={handleBumpAllPlus2}
-                >
-                  全尺码 +2
-                </UiButton>
-                <UiButton
-                  type="secondary"
-                  disabled={resolvingBatch || isPrinting || !hasAnyQtyInput}
-                  onClick={() => setQtyMap({})}
-                >
-                  清空
-                </UiButton>
                 {summary.skippedWithQtyCount > 0 ? (
                   <span className="lbl-footer-warn">
                     已自动跳过 {summary.skippedWithQtyCount} 个缺主条码尺码（切回洗水唛仍可打）
@@ -859,6 +898,9 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
               </div>
 
               <div className="lbl-footer-right">
+                {printDisabledReason && !summary.hasInvalidQty && !summary.exceedsBatchLimit ? (
+                  <span className="lbl-footer-hint">{printDisabledReason}</span>
+                ) : null}
                 <UiButton
                   type="primary"
                   loading={resolvingBatch}

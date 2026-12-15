@@ -34,7 +34,7 @@ import {
   UiStatusTag,
   type UiSelectChoice,
 } from '../../ui/index.ts';
-import { MAX_LABEL_QTY } from './labels-core.ts';
+import { MAX_LABEL_QTY, sortLabelPrintBatchItems } from './labels-core.ts';
 
 export interface LabelPrintModalV2Props {
   readonly api: LabelApiClient;
@@ -52,12 +52,15 @@ export interface LabelPrintModalV2Props {
 
 export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
   const { api, batch, onClose, onPrinted, onTemplateSynced, onQuantityChange } = p;
-  const [curBatch, setCurBatch] = useState<LabelPrintBatchResult>(batch);
   const [requestedItemsState, setRequestedItemsState] = useState<readonly { readonly skuId: string; readonly quantity: number }[]>(() =>
     p.requestedItems && p.requestedItems.length > 0
       ? p.requestedItems
       : batch.readyItems.map(it => ({ skuId: it.skuId, quantity: it.quantity })),
   );
+  const [curBatch, setCurBatch] = useState<LabelPrintBatchResult>(() => ({
+    ...batch,
+    readyItems: sortLabelPrintBatchItems(batch.readyItems, p.requestedItems),
+  }));
   const [qtyInputs, setQtyInputs] = useState<Readonly<Record<string, string>>>(() => {
     const init: Record<string, string> = {};
     for (const it of batch.readyItems) init[it.skuId] = String(it.quantity);
@@ -487,10 +490,10 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
       }
       const fresh = await api.resolvePrintBatch({ labelKind: curBatch.labelKind, items: unprinted });
       const origBySku = new Map(requestedItemsState.map(it => [it.skuId, it.quantity]));
-      const nextReady = [
+      const nextReady = sortLabelPrintBatchItems([
         ...curBatch.readyItems.filter(it => remQtyFor(it.skuId, it.quantity, confirmedCounts) === 0),
         ...fresh.readyItems.map(r => ({ ...r, quantity: origBySku.get(r.skuId) ?? r.quantity })),
-      ];
+      ], requestedItemsState);
       setCurBatch(prev => ({
         ...prev,
         readyItems: nextReady,
@@ -720,7 +723,11 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
         }
         footer={
           <div className="lbl-print-modal-foot">
-            <span className="lbl-print-progress">{printProgress ?? ''}</span>
+            {printProgress ? (
+              <span className="lbl-print-progress">{printProgress}</span>
+            ) : !probing && !bridgeReady ? (
+              <span className="lbl-print-disabled-note">未连接本机打印小助手，暂无法出纸</span>
+            ) : <span />}
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <UiButton disabled={printing} onClick={requestClose}>关闭</UiButton>
               <UiButton
@@ -735,73 +742,111 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
           </div>
         }
       >
-        <div className="lbl-print-bridge-bar">
-          <UiStatusTag
-            tone={probing ? 'neutral' : bridgeReady ? 'success' : 'warning'}
-            label={
-              probing
-                ? '正在检测本机打印小助手…'
-                : bridgeReady
-                  ? `本机小助手 v${bridge.version} 已就绪 · BarTender 10.1 可用`
-                  : bridge.connected
-                    ? `检测到旧版或非 BarTender 环境（v${bridge.version ?? 0}），请升级 Windows 小助手`
-                    : '未连接本机打印小助手（127.0.0.1:19877）'
-            }
-          />
-          <div className="lbl-print-bridge-actions">
-            {bridgeReady ? (
-              <>
-                <UiSelect
-                  value={printerName}
-                  choices={printerChoices}
-                  placeholder="选择标签打印机"
-                  ariaLabel="选择标签打印机"
-                  className="lbl-printer-select"
-                  showSelectedBadge
-                  disabled={printing}
-                  onChange={setPrinterName}
-                />
-                <UiButton
-                  loading={openingPrefs}
-                  disabled={!printerName || printing || openingPrefs}
-                  onClick={() => void handleOpenPrinterPreferences()}
-                >
-                  {openingPrefs ? '打开中…' : '打印深度/首选项'}
-                </UiButton>
-              </>
-            ) : null}
-            {bridge.connected && bridge.canSelfUpdate && isLocalPrintHelperOutdated(bridge) ? (
-              <UiButton
-                type="primary"
-                loading={updatingHelper}
-                disabled={updatingHelper || printing}
-                onClick={() => {
-                  setUpdatingHelper(true);
-                  setErrorMsg(null);
-                  setPreviewError(null);
-                  setSuccessMsg(null);
-                  void selfUpdateLocalPrintHelper(bridge)
-                    .then(st => {
-                      setBridge(st);
-                      setSuccessMsg(`本机小助手已在线升级至 v${st.version ?? ''} 并自动重启`);
-                    })
-                    .catch(err => setErrorMsg(err instanceof Error ? err.message : '在线升级失败'))
-                    .finally(() => setUpdatingHelper(false));
-                }}
-              >
-                {updatingHelper ? '升级中…' : '一键升级小助手'}
-              </UiButton>
-            ) : null}
-            {!bridgeReady || (isLocalPrintHelperOutdated(bridge) && !bridge.canSelfUpdate) ? (
-              <UiButton disabled={printing} onClick={() => downloadLocalPrintHelper('windows')}>
-                下载 Windows 小助手
-              </UiButton>
-            ) : null}
-            <UiButton loading={probing} disabled={probing || printing} onClick={() => void refreshBridge()}>
-              重新检测
-            </UiButton>
+        {!probing && !bridgeReady ? (
+          <div className="lbl-print-bridge-alert-wrap">
+            <UiAlertBar
+              tone="warning"
+              label={bridge.connected ? '小助手待升级' : '未连小助手'}
+              actions={
+                <>
+                  {bridge.connected && bridge.canSelfUpdate && isLocalPrintHelperOutdated(bridge) ? (
+                    <UiButton
+                      type="primary"
+                      loading={updatingHelper}
+                      disabled={updatingHelper || printing}
+                      onClick={() => {
+                        setUpdatingHelper(true);
+                        setErrorMsg(null);
+                        setPreviewError(null);
+                        setSuccessMsg(null);
+                        void selfUpdateLocalPrintHelper(bridge)
+                          .then(st => {
+                            setBridge(st);
+                            setSuccessMsg(`本机小助手已在线升级至 v${st.version ?? ''} 并自动重启`);
+                          })
+                          .catch(err => setErrorMsg(err instanceof Error ? err.message : '在线升级失败'))
+                          .finally(() => setUpdatingHelper(false));
+                      }}
+                    >
+                      {updatingHelper ? '升级中…' : '一键升级小助手'}
+                    </UiButton>
+                  ) : (
+                    <UiButton disabled={printing} onClick={() => downloadLocalPrintHelper('windows')}>
+                      下载 Windows 小助手
+                    </UiButton>
+                  )}
+                  <UiButton loading={probing} disabled={probing || printing} onClick={() => void refreshBridge()}>
+                    重新检测
+                  </UiButton>
+                </>
+              }
+            >
+              {bridge.connected
+                ? `检测到旧版或非 BarTender 环境（v${bridge.version ?? 0}），升级 Windows 小助手后即可预览样张并出纸。`
+                : '本机打印小助手尚未连接，请先启动 Windows 小助手后点击「重新检测」即可出纸。'}
+            </UiAlertBar>
           </div>
-        </div>
+        ) : (
+          <div className="lbl-print-bridge-bar">
+            <UiStatusTag
+              tone={probing ? 'neutral' : 'success'}
+              label={probing ? '正在检测本机打印小助手…' : `本机小助手 v${bridge.version} 已就绪`}
+            />
+            <div className="lbl-print-bridge-actions">
+              {bridgeReady ? (
+                <>
+                  <UiSelect
+                    value={printerName}
+                    choices={printerChoices}
+                    placeholder="选择标签打印机"
+                    ariaLabel="选择标签打印机"
+                    className="lbl-printer-select"
+                    showSelectedBadge
+                    disabled={printing}
+                    onChange={setPrinterName}
+                  />
+                  <UiButton
+                    loading={openingPrefs}
+                    disabled={!printerName || printing || openingPrefs}
+                    onClick={() => void handleOpenPrinterPreferences()}
+                  >
+                    {openingPrefs ? '打开中…' : '打印深度/首选项'}
+                  </UiButton>
+                </>
+              ) : null}
+              {bridge.connected && bridge.canSelfUpdate && isLocalPrintHelperOutdated(bridge) ? (
+                <UiButton
+                  type="primary"
+                  loading={updatingHelper}
+                  disabled={updatingHelper || printing}
+                  onClick={() => {
+                    setUpdatingHelper(true);
+                    setErrorMsg(null);
+                    setPreviewError(null);
+                    setSuccessMsg(null);
+                    void selfUpdateLocalPrintHelper(bridge)
+                      .then(st => {
+                        setBridge(st);
+                        setSuccessMsg(`本机小助手已在线升级至 v${st.version ?? ''} 并自动重启`);
+                      })
+                      .catch(err => setErrorMsg(err instanceof Error ? err.message : '在线升级失败'))
+                      .finally(() => setUpdatingHelper(false));
+                  }}
+                >
+                  {updatingHelper ? '升级中…' : '一键升级小助手'}
+                </UiButton>
+              ) : null}
+              {bridgeReady && isLocalPrintHelperOutdated(bridge) && !bridge.canSelfUpdate ? (
+                <UiButton disabled={printing} onClick={() => downloadLocalPrintHelper('windows')}>
+                  下载 Windows 小助手
+                </UiButton>
+              ) : null}
+              <UiButton loading={probing} disabled={probing || printing} onClick={() => void refreshBridge()}>
+                重新检测
+              </UiButton>
+            </div>
+          </div>
+        )}
 
         {!isPrice && widthGroups.length > 1 ? (
           <div className="lbl-width-bar" role="group" aria-label="洗水唛带宽分组">
@@ -926,68 +971,76 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
 
         <div className="lbl-print-split">
           <div className="lbl-print-left">
-            {visibleItems.length === 0 ? (
-              <div className="lbl-meta-text" style={{ padding: '42px 16px', textAlign: 'center' }}>
-                没有可打印的就绪明细，请先补齐模板或主条码。
+            <div className="lbl-print-left-scroll">
+              {visibleItems.length === 0 ? (
+                <div className="lbl-meta-text" style={{ padding: '42px 16px', textAlign: 'center' }}>
+                  没有可打印的就绪明细，请先补齐模板或主条码。
+                </div>
+              ) : (
+                <table className="lbl-print-table">
+                  <thead>
+                    <tr>
+                      <th>款号 / 商品</th>
+                      <th>颜色 / 版型</th>
+                      <th>尺码</th>
+                      <th>线下号型</th>
+                      {isPrice ? <th>主条码</th> : <th>宽度</th>}
+                      <th className="is-num">{onQuantityChange ? '张数（可改）' : '张数'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleItems.map((it, idx) => {
+                      const rawVal = qtyInputs[it.skuId] ?? String(it.quantity);
+                      const valid = isValidRowQty(it.skuId, rawVal);
+                      const rem = remQtyFor(it.skuId, it.quantity);
+                      const done = rem === 0;
+                      return (
+                        <tr
+                          key={`${it.skuId}-${idx}`}
+                          className={`${idx === selectedIdx ? 'is-selected' : ''}${done ? ' is-done' : ''}`}
+                          onClick={() => setSelectedIdx(idx)}
+                        >
+                          <td>
+                            <div className="lbl-style-code">{it.productCode}</div>
+                            <div className="lbl-meta-text">{it.productName}</div>
+                          </td>
+                          <td>{it.colorName} / {it.fitName}</td>
+                          <td><strong>{it.sizeName}</strong></td>
+                          <td>{formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName)}</td>
+                          {isPrice ? <td className="lbl-mono">{it.mainBarcode}</td> : <td>{it.template.careWidth || '—'}</td>}
+                          <td className="is-num" onClick={e => { if (onQuantityChange) e.stopPropagation(); }}>
+                            {onQuantityChange ? (
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                aria-label={`${it.productCode} ${it.colorName} ${it.sizeName} 张数`}
+                                className={`lbl-qty-input${!valid ? ' is-invalid' : Number(rawVal.trim()) > 0 ? ' is-filled' : ''}`}
+                                style={{ width: 58, height: 26 }}
+                                disabled={!canEditQty}
+                                value={rawVal}
+                                title={hasAnyPrintProgress ? '本批已开始出标，张数已锁定以防重打' : '修改张数将同步回主页面'}
+                                onChange={e => handleRowQtyInput(it.skuId, e.target.value)}
+                              />
+                            ) : (
+                              <span>
+                                <strong>{it.quantity}</strong>
+                                {done ? <span className="lbl-meta-text" style={{ marginLeft: 4 }}>已出</span> : null}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+            {visibleItems.length > 0 ? (
+              <div className="lbl-print-left-bar">
+                <span>共 {visibleItems.length} 个规格（点击任意行核对右侧样张）</span>
+                {visibleItems.length > 8 ? <span>可上下滚动查看全部</span> : null}
               </div>
-            ) : (
-              <table className="lbl-print-table">
-                <thead>
-                  <tr>
-                    <th>款号 / 商品</th>
-                    <th>颜色 / 版型</th>
-                    <th>尺码</th>
-                    <th>线下号型</th>
-                    {isPrice ? <th>主条码</th> : <th>宽度</th>}
-                    <th className="is-num">{onQuantityChange ? '张数（可改）' : '张数'}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleItems.map((it, idx) => {
-                    const rawVal = qtyInputs[it.skuId] ?? String(it.quantity);
-                    const valid = isValidRowQty(it.skuId, rawVal);
-                    const rem = remQtyFor(it.skuId, it.quantity);
-                    const done = rem === 0;
-                    return (
-                      <tr
-                        key={`${it.skuId}-${idx}`}
-                        className={`${idx === selectedIdx ? 'is-selected' : ''}${done ? ' is-done' : ''}`}
-                        onClick={() => setSelectedIdx(idx)}
-                      >
-                        <td>
-                          <div className="lbl-style-code">{it.productCode}</div>
-                          <div className="lbl-meta-text">{it.productName}</div>
-                        </td>
-                        <td>{it.colorName} / {it.fitName}</td>
-                        <td><strong>{it.sizeName}</strong></td>
-                        <td>{formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName)}</td>
-                        {isPrice ? <td className="lbl-mono">{it.mainBarcode}</td> : <td>{it.template.careWidth || '—'}</td>}
-                        <td className="is-num" onClick={e => { if (onQuantityChange) e.stopPropagation(); }}>
-                          {onQuantityChange ? (
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              aria-label={`${it.productCode} ${it.colorName} ${it.sizeName} 张数`}
-                              className={`lbl-qty-input${!valid ? ' is-invalid' : Number(rawVal.trim()) > 0 ? ' is-filled' : ''}`}
-                              style={{ width: 58, height: 26 }}
-                              disabled={!canEditQty}
-                              value={rawVal}
-                              title={hasAnyPrintProgress ? '本批已开始出标，张数已锁定以防重打' : '修改张数将同步回主页面'}
-                              onChange={e => handleRowQtyInput(it.skuId, e.target.value)}
-                            />
-                          ) : (
-                            <span>
-                              <strong>{it.quantity}</strong>
-                              {done ? <span className="lbl-meta-text" style={{ marginLeft: 4 }}>已出</span> : null}
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
+            ) : null}
           </div>
 
           <div className="lbl-print-right">
@@ -1050,7 +1103,9 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
                   </div>
                 </div>
                 <div className="lbl-print-preview-foot">
-                  点击左侧任意一行可切换核对；打印深度可点上方「打印深度/首选项」调起驱动设置。
+                  {bridgeReady
+                    ? '点击左侧任意一行可切换核对；如需调整深浅，可点击上方「打印深度/首选项」。'
+                    : '点击左侧任意一行可核对替换字段；启动本机 Windows 小助手后可实时预览样张并调打印深度。'}
                 </div>
               </>
             ) : (

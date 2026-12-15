@@ -15,6 +15,7 @@ import {
 } from '../../ui/index.ts';
 import {
   applyExcelReferenceToDefaultDraft,
+  getDefaultModelPlaceholder,
   isSizeDraftDirty,
   type LabelSizeDraftEntry,
 } from './labels-core.ts';
@@ -183,7 +184,8 @@ export function SizeDefaultsDrawerV2({
     <>
       <UiDrawer
         visible={visible}
-        width="min(calc(100vw - 48px), 1040px)"
+        width="min(880px, 86vw)"
+        className="lbl-drawer lbl-drawer--defaults"
         closeLabel="关闭尺码组默认号型抽屉"
         maskClosable={!saving}
         escToExit={!saving}
@@ -199,11 +201,6 @@ export function SizeDefaultsDrawerV2({
             <span className="lbl-section-note">生效优先级：单款版型特例 &gt; 尺码组+版型 &gt; 尺码组通用</span>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <UiButton disabled={saving} onClick={() => guardUnsaved(onClose)}>关闭</UiButton>
-              {canManageTemplates && activeGroup ? (
-                <UiButton disabled={saving || loading} onClick={handleFillReference}>
-                  填入国标参考（杰威亚标准对照）
-                </UiButton>
-              ) : null}
               {canManageTemplates && activeGroup ? (
                 <UiButton type="primary" loading={saving} disabled={loading} onClick={() => void handleSave()}>
                   {saving ? '保存中…' : '保存'}
@@ -261,32 +258,49 @@ export function SizeDefaultsDrawerV2({
                   <div className="lbl-defaults-toolbar">
                     <strong style={{ fontSize: 14, color: 'var(--nj-color-text)' }}>{activeGroup.sizeGroupName}</strong>
                     <div className="lbl-defaults-filters">
-                      <UiSelect
-                        value={activeFitId || DEFAULT_FIT_SENTINEL}
-                        choices={fitChoices}
-                        showSearch={false}
-                        ariaLabel="版型作用域"
-                        popupMinWidth={160}
-                        disabled={saving || loading}
-                        onChange={val => {
-                          const nextFit = val === DEFAULT_FIT_SENTINEL ? '' : val;
-                          if (nextFit === activeFitId) return;
-                          guardUnsaved(() => setActiveFitId(nextFit));
-                        }}
-                      />
-                      <UiSelect
-                        value={activeScope}
-                        choices={SCOPE_CHOICES}
-                        showSearch={false}
-                        ariaLabel="上下装作用域"
-                        popupMinWidth={136}
-                        disabled={saving || loading}
-                        onChange={val => {
-                          const next = (val || 'ALL') as GarmentScope;
-                          if (next === activeScope) return;
-                          guardUnsaved(() => setActiveScope(next));
-                        }}
-                      />
+                      <span className="lbl-inline-field">
+                        <span>版型</span>
+                        <UiSelect
+                          value={activeFitId || DEFAULT_FIT_SENTINEL}
+                          choices={fitChoices}
+                          showSearch={false}
+                          ariaLabel="版型作用域"
+                          className="lbl-fit-select"
+                          popupMinWidth={160}
+                          disabled={saving || loading}
+                          onChange={val => {
+                            const nextFit = val === DEFAULT_FIT_SENTINEL ? '' : val;
+                            if (nextFit === activeFitId) return;
+                            guardUnsaved(() => setActiveFitId(nextFit));
+                          }}
+                        />
+                      </span>
+                      <span className="lbl-inline-field">
+                        <span>上下装</span>
+                        <UiSelect
+                          value={activeScope}
+                          choices={SCOPE_CHOICES}
+                          showSearch={false}
+                          ariaLabel="上下装作用域"
+                          className="lbl-scope-select"
+                          popupMinWidth={136}
+                          disabled={saving || loading}
+                          onChange={val => {
+                            const next = (val || 'ALL') as GarmentScope;
+                            if (next === activeScope) return;
+                            guardUnsaved(() => setActiveScope(next));
+                          }}
+                        />
+                      </span>
+                      {canManageTemplates ? (
+                        <UiButton
+                          disabled={saving || loading}
+                          title="按杰威亚标准对照自动填入空白尺码"
+                          onClick={handleFillReference}
+                        >
+                          填入国标参考
+                        </UiButton>
+                      ) : null}
                     </div>
                   </div>
 
@@ -312,7 +326,7 @@ export function SizeDefaultsDrawerV2({
                                   type="text"
                                   className="lbl-inline-text-input"
                                   disabled={!canManageTemplates || saving || loading}
-                                  placeholder="如 175/92A"
+                                  placeholder={getDefaultModelPlaceholder(activeGroup.sizeGroupName, activeScope, sz.sizeName)}
                                   value={m}
                                   aria-label={`${sz.sizeName} 线下国标号型`}
                                   onChange={e =>
