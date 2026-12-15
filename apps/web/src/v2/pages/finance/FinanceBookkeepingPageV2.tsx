@@ -3,13 +3,14 @@ import type { FinanceDocumentDetail, FinanceDocumentListItem, FinanceDocumentLis
 import type { FinanceScopeKind } from '../../../../../../packages/domain/src/finance.ts';
 import { DOC_KIND_LABELS, FinanceHttpError, createFinanceHttpClient, formatMoney, formatSignedYuan, isDefiniteFinanceWriteFailure, todayIso } from '../../../finance/client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiDateRange, UiEmpty, UiFilterField, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, type UiDataColumn, type UiSelectChoice } from '../../ui/index.ts';
-import { buildBookkeepingDraftPayload, copyEditorAsNew, detailToEditor, editorDirtySnapshot, makeBlankEditor, nextDraftKey, parseExactMoneyMinor, resolveBookkeepingQueryKinds, scopeDisplay, type BookkeepingDocKind, type BookkeepingEditorState, type BookkeepingRouteState, type BookkeepingTab } from './finance-v2-core.ts';
-import { FinanceSegmented, FinanceTabs, FinanceWideSelect, buildAccountChoices, exportFinanceXlsx, makeFinanceRequestKey, navigateV2Hash, useFinanceNotice } from './finance-v2-shared.tsx';
+import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiDateRange, UiEmpty, UiFilterField, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSegmented, UiSelect, UiStatusTag, type UiDataColumn, type UiSelectChoice } from '../../ui/index.ts';
+import { buildBookkeepingDraftPayload, clearPendingDocKey, copyEditorAsNew, detailToEditor, editorDirtySnapshot, getOrCreatePendingDocKey, makeBlankEditor, nextDraftKey, parseExactMoneyMinor, resolveBookkeepingQueryKinds, scopeDisplay, type BookkeepingDocKind, type BookkeepingEditorState, type BookkeepingRouteState, type BookkeepingTab } from './finance-v2-core.ts';
+import { FinanceTabs, buildAccountChoices, exportFinanceXlsx, makeFinanceRequestKey, navigateV2Hash, useFinanceNotice } from './finance-v2-shared.tsx';
 import { FinanceBookkeepingDrawerV2 } from './FinanceBookkeepingDrawerV2.tsx';
 
-export function FinanceBookkeepingPageV2({ session, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<BookkeepingRouteState>) {
+export function FinanceBookkeepingPageV2({ session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<BookkeepingRouteState>) {
   const client = useMemo(() => createFinanceHttpClient(session.http), [session.http]);
+  const accountScope = principal.accountId;
   const { notice, showNotice, clearNotice } = useFinanceNotice();
   const filterIdPrefix = useId();
   const [tab, setTab] = useState<BookkeepingTab>(initialRoute.tab);
@@ -24,7 +25,6 @@ export function FinanceBookkeepingPageV2({ session, initialRoute, registerLeaveG
   const [applied, setApplied] = useState({ scopeFilter: '', dateFrom: '', dateTo: '', accountId: '', search: '' });
   const [editor, setEditor] = useState<BookkeepingEditorState | null>(null), [baselineSnap, setBaselineSnap] = useState<string | null>(null);
   const originalDetailRef = useRef<FinanceDocumentDetail | null>(null);
-  const pendingWriteKeysRef = useRef<Map<string, string>>(new Map());
   const [drawerErr, setDrawerErr] = useState<string | null>(null), [saving, setSaving] = useState(false), [exporting, setExporting] = useState(false);
   const [uncertainAction, setUncertainAction] = useState<'SAVE_AND_APPROVE' | 'SAVE_DRAFT' | null>(null);
   const [confirmVoid, setConfirmVoid] = useState<BookkeepingEditorState | null>(null), [discardConfirm, setDiscardConfirm] = useState<{ readonly run: () => void } | null>(null);
@@ -152,12 +152,13 @@ export function FinanceBookkeepingPageV2({ session, initialRoute, registerLeaveG
     setDrawerErr(null);
     const built = buildBookkeepingDraftPayload(editor, refs);
     if (!built.ok) { setDrawerErr(built.message); return; }
-    const keySlot = `DOC:${editor.id ?? 'new'}`, requestKey = pendingWriteKeysRef.current.get(keySlot) ?? makeFinanceRequestKey();
-    pendingWriteKeysRef.current.set(keySlot, requestKey); ++openReqSeqRef.current; writeLockRef.current = true; setSaving(true);
+    const keySlot = `DOC:${editor.id ?? 'new'}:${editorDirtySnapshot(editor)}`;
+    const requestKey = getOrCreatePendingDocKey(accountScope, keySlot, makeFinanceRequestKey);
+    ++openReqSeqRef.current; writeLockRef.current = true; setSaving(true);
     let settled = false;
     try {
       const res = await client.executeDocumentCommand({ action, requestKey, id: editor.id, expectedVersion: editor.version, values: built.values });
-      pendingWriteKeysRef.current.delete(keySlot); setUncertainAction(null); settled = true;
+      clearPendingDocKey(accountScope, keySlot); setUncertainAction(null); settled = true;
       showNotice(action === 'SAVE_DRAFT' ? `已暂存草稿 ${res.number}` : `已保存 ${res.number}`);
       const targetTab: BookkeepingTab = editor.docKind === 'ACCOUNT_TRANSFER' ? 'transfers' : (editor.docKind === 'RECEIPT' || editor.docKind === 'OTHER_INCOME') ? 'receipts' : 'expenses';
       const switchedTab = targetTab !== tab;
@@ -175,7 +176,7 @@ export function FinanceBookkeepingPageV2({ session, initialRoute, registerLeaveG
       await loadRefs();
       if (!switchedTab && !subMismatch && !scopeMismatch) await latestLoadListRef.current();
     } catch (err) {
-      if (isDefiniteFinanceWriteFailure(err)) { pendingWriteKeysRef.current.delete(keySlot); setUncertainAction(null); settled = true; }
+      if (isDefiniteFinanceWriteFailure(err)) { clearPendingDocKey(accountScope, keySlot); setUncertainAction(null); settled = true; }
       else setUncertainAction(prev => prev ?? action);
       handleErr(err, 'drawer');
     } finally { setSaving(false); if (settled) writeLockRef.current = false; }
@@ -193,9 +194,13 @@ export function FinanceBookkeepingPageV2({ session, initialRoute, registerLeaveG
   };
 
   const filterAccountChoices = useMemo(() => buildAccountChoices(refs, { showBalance: true, includeDisabled: true }), [refs]);
-  const filterScopeChoices = useMemo<readonly UiSelectChoice[]>(() => [{ value: 'HQ', label: '总部公共', badge: '公共', search: '总部公共' }, ...(refs?.halls ?? []).map(h => ({ value: `HALL:${h.id}`, label: h.enabled ? h.name : `${h.name}（已撤柜）`, badge: '门店', search: h.name }))], [refs]);
+  const filterScopeChoices = useMemo<readonly UiSelectChoice[]>(() => [
+    { value: 'HQ', label: '总部公共', badge: '公共', badgeTone: 'neutral', search: '总部公共' },
+    ...(refs?.halls ?? []).map(h => ({ value: `HALL:${h.id}`, label: h.enabled ? h.name : `${h.name}（已撤柜）`, badge: '门店', badgeTone: (h.enabled ? 'primary' : 'neutral') as 'primary' | 'neutral', muted: !h.enabled, search: h.name })),
+  ], [refs]);
   const handleQuery = () => { setApplied({ scopeFilter, dateFrom, dateTo, accountId, search: search.trim() }); setPage(1); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; };
-  const handleReset = () => { setSubFilter('ALL'); setScopeFilter(''); setDateFrom(''); setDateTo(''); setAccountId(''); setSearch(''); setApplied({ scopeFilter: '', dateFrom: '', dateTo: '', accountId: '', search: '' }); setPage(1); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; };
+  // Keep active subFilter (e.g. 费用单 / 付款单) on reset to match legacy finance workflow.
+  const handleReset = () => { setScopeFilter(''); setDateFrom(''); setDateTo(''); setAccountId(''); setSearch(''); setApplied({ scopeFilter: '', dateFrom: '', dateTo: '', accountId: '', search: '' }); setPage(1); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; };
   const hasFilter = Boolean(subFilter !== 'ALL' || applied.scopeFilter || applied.dateFrom || applied.dateTo || applied.accountId || applied.search);
   const lockDisabled = saving || uncertainAction !== null;
 
@@ -213,7 +218,7 @@ export function FinanceBookkeepingPageV2({ session, initialRoute, registerLeaveG
     return [
       { key: 'date', header: '日期', className: 'nj-tabular', render: i => i.businessDate },
       { key: 'number', header: '单据编号', className: 'nj-tabular', render: i => <><UiCellLink variant="number" disabled={saving} onClick={() => void openDocument(i)}>{i.number}</UiCellLink>{i.status === 'DRAFT' ? <span className="fin-v2-sub-pill">草稿</span> : null}</> },
-      { key: 'kind', header: '类型', render: i => <span className={`fin-v2-tag ${isReceipts ? (i.docKind === 'RECEIPT' ? 'fin-v2-tag--success' : 'fin-v2-tag--primary') : (i.docKind === 'EXPENSE' ? 'fin-v2-tag--primary' : 'fin-v2-tag--warning')}`}>{DOC_KIND_LABELS[i.docKind]}</span> },
+      { key: 'kind', header: '类型', render: i => <UiStatusTag tone={isReceipts ? (i.docKind === 'RECEIPT' ? 'success' : 'info') : (i.docKind === 'EXPENSE' ? 'info' : 'warning')} label={DOC_KIND_LABELS[i.docKind]} /> },
       { key: 'scope', header: isReceipts ? '往来单位 / 归属' : '归属 / 往来单位', className: 'fin-v2-ellipsis-md', cellTitle: i => scopeDisplay(i), render: i => scopeDisplay(i) },
       { key: 'category', header: isReceipts ? '收入项目' : '费用项目', className: 'fin-v2-ellipsis-sm', cellTitle: i => ((isReceipts ? i.docKind === 'OTHER_INCOME' : i.docKind === 'EXPENSE') ? i.categorySummary || undefined : undefined), render: i => ((isReceipts ? i.docKind === 'OTHER_INCOME' : i.docKind === 'EXPENSE') && i.categorySummary ? i.categorySummary : <span className="fin-v2-muted">—</span>) },
       { key: 'note', header: '备注', className: 'fin-v2-ellipsis-sm', cellTitle: i => i.note ?? undefined, render: i => i.note || <span className="fin-v2-muted">—</span> },
@@ -240,17 +245,17 @@ export function FinanceBookkeepingPageV2({ session, initialRoute, registerLeaveG
       <FinanceTabs activeKey={tab} disabled={lockDisabled} onChange={k => switchTab(k as BookkeepingTab)} items={[{ key: 'expenses', label: '支出', count: pageData?.tabCounts.expense ?? 0 }, { key: 'receipts', label: '收入', count: pageData?.tabCounts.receipt ?? 0 }, { key: 'transfers', label: '账户转账', count: pageData?.tabCounts.transfer ?? 0 }]} />
       <UiFilterRegion className="fin-v2-filter-region" aria-label="财务记账筛选">
         <div className="fin-v2-filter-row">
-          {tab === 'expenses' ? <UiFilterField label="单据类型"><FinanceSegmented ariaLabel="支出类型筛选" value={subFilter} onChange={v => { setSubFilter(v); if (v === 'SECONDARY' && (scopeFilter || applied.scopeFilter)) { setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); } setPage(1); }} items={[{ value: 'ALL', label: '全部' }, { value: 'PRIMARY', label: '费用单' }, { value: 'SECONDARY', label: '付款单' }]} /></UiFilterField> : tab === 'receipts' ? <UiFilterField label="单据类型"><FinanceSegmented ariaLabel="收入类型筛选" value={subFilter} onChange={v => { setSubFilter(v); setPage(1); }} items={[{ value: 'ALL', label: '全部' }, { value: 'PRIMARY', label: '收款单' }, { value: 'SECONDARY', label: '收入单' }]} /></UiFilterField> : null}
-          {tab === 'expenses' && subFilter !== 'SECONDARY' ? <UiFilterField label="费用归属" htmlFor={`${filterIdPrefix}-scope`} className="fin-v2-filter-select-sm"><FinanceWideSelect id={`${filterIdPrefix}-scope`} choices={filterScopeChoices} value={scopeFilter} allowClear placeholder="全部归属" ariaLabel="归属筛选" onChange={v => { setScopeFilter(v); setApplied(prev => ({ ...prev, scopeFilter: v })); setPage(1); }} /></UiFilterField> : null}
+          {tab === 'expenses' ? <UiFilterField label="单据类型"><UiSegmented ariaLabel="支出类型筛选" value={subFilter} onChange={v => { setSubFilter(v); if (v === 'SECONDARY' && (scopeFilter || applied.scopeFilter)) { setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); } setPage(1); }} items={[{ value: 'ALL', label: '全部' }, { value: 'PRIMARY', label: '费用单' }, { value: 'SECONDARY', label: '付款单' }]} /></UiFilterField> : tab === 'receipts' ? <UiFilterField label="单据类型"><UiSegmented ariaLabel="收入类型筛选" value={subFilter} onChange={v => { setSubFilter(v); setPage(1); }} items={[{ value: 'ALL', label: '全部' }, { value: 'PRIMARY', label: '收款单' }, { value: 'SECONDARY', label: '收入单' }]} /></UiFilterField> : null}
+          {tab === 'expenses' && subFilter !== 'SECONDARY' ? <UiFilterField label="费用归属" htmlFor={`${filterIdPrefix}-scope`} className="fin-v2-filter-select-sm"><UiSelect id={`${filterIdPrefix}-scope`} choices={filterScopeChoices} value={scopeFilter} allowClear popupMatchWidth={false} popupMinWidth={220} highlightMatch placeholder="全部归属" ariaLabel="归属筛选" onChange={v => { setScopeFilter(v); setApplied(prev => ({ ...prev, scopeFilter: v })); setPage(1); }} /></UiFilterField> : null}
           <UiFilterField label="单据日期" htmlFor={`${filterIdPrefix}-date`} className="fin-v2-filter-date"><UiDateRange id={`${filterIdPrefix}-date`} label="单据日期" start={dateFrom} end={dateTo} onChange={(s, e) => { setDateFrom(s); setDateTo(e); }} /></UiFilterField>
-          <UiFilterField label="资金账户" htmlFor={`${filterIdPrefix}-acc`} className="fin-v2-filter-select-md"><FinanceWideSelect id={`${filterIdPrefix}-acc`} choices={filterAccountChoices} value={accountId} allowClear placeholder="全部资金账户" ariaLabel="资金账户筛选" onChange={v => { setAccountId(v); setApplied(prev => ({ ...prev, accountId: v })); setPage(1); }} /></UiFilterField>
+          <UiFilterField label="资金账户" htmlFor={`${filterIdPrefix}-acc`} className="fin-v2-filter-select-md"><UiSelect id={`${filterIdPrefix}-acc`} choices={filterAccountChoices} value={accountId} allowClear popupMatchWidth={false} popupMinWidth={380} highlightMatch placeholder="全部资金账户" ariaLabel="资金账户筛选" onChange={v => { setAccountId(v); setApplied(prev => ({ ...prev, accountId: v })); setPage(1); }} /></UiFilterField>
           <UiFilterField label="关键词" htmlFor={`${filterIdPrefix}-search`} className="fin-v2-filter-grow"><UiFilterInput id={`${filterIdPrefix}-search`} value={search} onChange={setSearch} onPressEnter={handleQuery} placeholder={tab === 'transfers' ? '搜索单号或备注…' : '单号 / 往来单位 / 项目 / 备注'} aria-label="搜索单据" /></UiFilterField>
           <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={handleQuery}>查询</UiButton><UiButton onClick={handleReset}>重置</UiButton></div>
         </div>
         {notice ? <UiAlertBar tone="success" label="操作完成" onClose={clearNotice}>{notice}</UiAlertBar> : null}
         {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void loadList()}>重试</UiButton>}>{error}</UiAlertBar> : null}
       </UiFilterRegion>
-      <UiDataTable<FinanceDocumentListItem> className="fin-v2-table" scrollRef={tableScrollRef} ariaLabel="财务记账单据列表" rows={pageData?.items ?? []} columns={columns} rowKey={item => item.id} loading={loading && !pageData} onRowClick={item => void openDocument(item)} empty={<UiEmpty message={error ? '财务单据尚未读取' : '暂无符合条件的单据'} actions={hasFilter ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />} />
+      <UiDataTable<FinanceDocumentListItem> className="fin-v2-table" scrollRef={tableScrollRef} ariaLabel="财务记账单据列表" rows={pageData?.items ?? []} columns={columns} rowKey={item => item.id} loading={loading && !pageData} onRowClick={item => void openDocument(item)} empty={<UiEmpty message={error ? '财务单据尚未读取' : '暂无符合条件的单据'} actions={hasFilter ? <UiButton onClick={() => { setSubFilter('ALL'); handleReset(); }}>重置筛选</UiButton> : undefined} />} />
       <UiPagination className="fin-v2-footer" total={pageData?.total ?? 0} current={pageData?.page ?? page} pageSize={pageData?.pageSize || pageSize} pageSizes={[20, 50, 100]} unit="张" pageSizeAriaLabel="每页单据数" summary={summaryNode} onPageChange={next => { if (!loading) { setPage(next); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; } }} onPageSizeChange={next => { if (!loading) { setPageSize(next as 20 | 50 | 100); setPage(1); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; } }} />
       {editor ? (
         <FinanceBookkeepingDrawerV2
@@ -261,11 +266,11 @@ export function FinanceBookkeepingPageV2({ session, initialRoute, registerLeaveG
           onCopyAsNew={() => { if (lockDisabled) return; ++openReqSeqRef.current; originalDetailRef.current = null; setDrawerErr(null); const copied = copyEditorAsNew(editor, refs); setEditorWithBaseline(copied); onRouteChange({ tab, docId: null, createKind: copied.docKind }); }}
           onSubmit={(act, keepNext) => void submitEditor(act, keepNext)}
           onRequestVoid={target => { ++openReqSeqRef.current; setConfirmVoid(target); }}
-          onAbandonUncertain={() => { pendingWriteKeysRef.current.delete(`DOC:${editor.id ?? 'new'}`); writeLockRef.current = false; setUncertainAction(null); closeEditorClean(tab); void loadRefs(); void loadList(); }}
+          onAbandonUncertain={() => { clearPendingDocKey(accountScope, `DOC:${editor.id ?? 'new'}:${editorDirtySnapshot(editor)}`); writeLockRef.current = false; setUncertainAction(null); closeEditorClean(tab); void loadRefs(); void loadList(); }}
         />
       ) : null}
-      <UiModal visible={confirmVoid !== null} unmountOnExit wrapClassName="fin-v2-modal-top" title="确认作废这张单据吗？" width={420} onCancel={() => { if (!saving) setConfirmVoid(null); }} footer={<><UiButton disabled={saving} onClick={() => setConfirmVoid(null)}>取消</UiButton><UiButton type="primary" status="danger" loading={saving} onClick={() => void executeVoid()}>{saving ? '处理中…' : '确认作废'}</UiButton></>}><p className="fin-v2-modal-copy">作废后将立即撤回单据 <strong>{confirmVoid?.number}</strong> 对资金账户余额、往来欠款和经营利润表的影响（后台保留操作留痕）。</p></UiModal>
-      <UiModal visible={discardConfirm !== null} unmountOnExit wrapClassName="fin-v2-modal-top" title="这张财务单据还没保存" width={420} onCancel={() => setDiscardConfirm(null)} footer={<><UiButton onClick={() => setDiscardConfirm(null)}>继续编辑</UiButton><UiButton type="primary" status="danger" onClick={() => { const fn = discardConfirm?.run; setDiscardConfirm(null); fn?.(); }}>放弃修改</UiButton></>}><p className="fin-v2-modal-copy">刚才填写的内容还没存，直接关闭或切换会丢失，要放弃修改吗？</p></UiModal>
+      <UiModal visible={confirmVoid !== null} unmountOnExit title="确认作废这张单据吗？" width={420} onCancel={() => { if (!saving) setConfirmVoid(null); }} footer={<><UiButton disabled={saving} onClick={() => setConfirmVoid(null)}>取消</UiButton><UiButton type="primary" status="danger" loading={saving} onClick={() => void executeVoid()}>{saving ? '处理中…' : '确认作废'}</UiButton></>}><p className="fin-v2-modal-copy">作废后将立即撤回单据 <strong>{confirmVoid?.number}</strong> 对资金账户余额、往来欠款和经营利润表的影响（后台保留操作留痕）。</p></UiModal>
+      <UiModal visible={discardConfirm !== null} unmountOnExit title="这张财务单据还没保存" width={420} onCancel={() => setDiscardConfirm(null)} footer={<><UiButton onClick={() => setDiscardConfirm(null)}>继续编辑</UiButton><UiButton type="primary" status="danger" onClick={() => { const fn = discardConfirm?.run; setDiscardConfirm(null); fn?.(); }}>放弃修改</UiButton></>}><p className="fin-v2-modal-copy">刚才填写的内容还没存，直接关闭或切换会丢失，要放弃修改吗？</p></UiModal>
     </UiListPage>
   );
 }

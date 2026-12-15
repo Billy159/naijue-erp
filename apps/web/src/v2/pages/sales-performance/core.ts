@@ -2,16 +2,17 @@ import dayjs from 'dayjs';
 import { beijingTodayIso, formatExactMoney, resolvePerformancePeriod, type PerformancePeriodMode, type PerformancePeriodResolved, type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStyleItem, type SalesPerformanceSummary, type WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { hasStaffRole, type RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
 import { canAccessRoute } from '../../app/route-registry-core.ts';
+import type { UiFilterChoice } from '../../ui/index.ts';
 
 export interface SalesPerformanceRouteState { readonly mode: PerformancePeriodMode; readonly date: string; }
 export type SalesPerformanceSortKey = 'netSalesAmount' | 'salesAmount' | 'salesQty' | 'returnAmount' | 'returnQty' | 'netQty';
 export type SalesPerformanceSortDirection = 'descending' | 'ascending';
 export interface SalesPerformanceSortState { readonly key: SalesPerformanceSortKey; readonly direction: SalesPerformanceSortDirection; }
+export interface CachedHallChoiceInfo { readonly label: string; readonly display: string; readonly closed: boolean; }
 export const DEFAULT_SORT_STATE: SalesPerformanceSortState = Object.freeze({ key: 'netSalesAmount', direction: 'descending' });
 export const PUSH_TIME_OPTIONS = ['18:00', '18:30', '19:00', '19:30', '20:00', '20:30', '21:00', '21:30', '22:00', '22:30', '23:00', '23:30'] as const;
 export const MODE_LABELS: Readonly<Record<PerformancePeriodMode, string>> = Object.freeze({ DAY: '每日业绩报告', WEEK: '每周业绩报告', MONTH: '每月业绩报告' });
 export const MODE_SHORT_LABELS: Readonly<Record<PerformancePeriodMode, string>> = Object.freeze({ DAY: '日报', WEEK: '周报', MONTH: '月报' });
-const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
 export const canAccessSalesPerformance = (subject: RoleSubject): boolean => canAccessRoute('sales-performance', subject);
 export const canManageWecomPush = (subject: RoleSubject): boolean => hasStaffRole(subject, 'ADMIN');
 const isValidIso = (iso: string): boolean => { if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false; const [y, m, d] = iso.split('-').map(Number) as [number, number, number], dt = new Date(Date.UTC(y, m - 1, d)); return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d; };
@@ -24,12 +25,35 @@ const addUtcMonthsFirstDay = (iso: string, delta: number): string => { const [y,
 export const shiftPeriodAnchor = (mode: PerformancePeriodMode, anchorDate: string, delta: -1 | 1, now: Date = new Date()): string => { const r = resolvePeriodBounds(mode, anchorDate, now); return mode === 'DAY' ? addUtcDays(r.anchorDate, delta) : mode === 'WEEK' ? addUtcDays(r.dateFrom, delta * 7) : addUtcMonthsFirstDay(r.dateFrom, delta); };
 export const getQuickPeriodAnchor = (mode: PerformancePeriodMode, preset: 'CURRENT' | 'PREVIOUS' | 'BEFORE_PREVIOUS', now: Date = new Date()): string => { const cur = resolvePeriodBounds(mode, beijingTodayIso(now), now).anchorDate; if (preset === 'CURRENT') return cur; const prev = shiftPeriodAnchor(mode, cur, -1, now); return preset === 'PREVIOUS' ? prev : shiftPeriodAnchor(mode, prev, -1, now); };
 export const isSamePeriod = (mode: PerformancePeriodMode, a: string, b: string, now: Date = new Date()): boolean => resolvePeriodBounds(mode, a, now).periodKey === resolvePeriodBounds(mode, b, now).periodKey;
+export function resolveModeSwitchAnchor(prevMode: PerformancePeriodMode, nextMode: PerformancePeriodMode, currentAnchor: string, rememberedDayAnchor: string, now: Date = new Date()): string {
+  const safeCurrent = normalizePerformanceDate(prevMode, currentAnchor, now);
+  if (nextMode === 'MONTH') return normalizePerformanceDate('MONTH', safeCurrent, now);
+  const safeRemembered = normalizePerformanceDate('DAY', rememberedDayAnchor, now);
+  if (prevMode === 'MONTH' && safeRemembered.slice(0, 7) === safeCurrent.slice(0, 7)) return safeRemembered;
+  if (prevMode === 'WEEK' && isSamePeriod('WEEK', safeCurrent, safeRemembered, now)) return safeRemembered;
+  return normalizePerformanceDate(nextMode, safeCurrent, now);
+}
 export const formatPeriodTriggerLabel = (mode: PerformancePeriodMode, anchorDate: string, now: Date = new Date()): string => { const p = resolvePeriodBounds(mode, anchorDate, now); return mode === 'DAY' ? p.dateFrom : mode === 'MONTH' ? p.displayLabel : p.dateFrom.slice(0, 4) === p.dateTo.slice(0, 4) ? `${p.dateFrom} ~ ${p.dateTo.slice(5)}` : `${p.dateFrom} ~ ${p.dateTo}`; };
-export const formatPeriodChipLabel = (period: PerformancePeriodResolved | null, fallbackMode: PerformancePeriodMode, fallbackDate: string): string => { const p = period ?? resolvePeriodBounds(fallbackMode, fallbackDate); if (p.mode !== 'DAY') return p.displayLabel; const [y, m, d] = p.dateFrom.split('-').map(Number) as [number, number, number]; return `${p.dateFrom} · ${WEEKDAY_CN[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? ''}`; };
 export const parseMinorCents = (value: string): bigint => { const s = value.trim(); if (!s) return 0n; const neg = s.startsWith('-'), [intPart = '0', fracPart = ''] = (neg || s.startsWith('+') ? s.slice(1) : s).split('.'); const cents = BigInt(intPart.replace(/,/g, '') || '0') * 100n + BigInt((fracPart + '00').slice(0, 2)); return neg ? -cents : cents; };
 export const formatMinorCents = (cents: bigint): string => { const neg = cents < 0n, abs = neg ? -cents : cents; return `${neg ? '-' : ''}${(abs / 100n).toString()}.${String(abs % 100n).padStart(2, '0')}`; };
 export const formatMoneyDisplay = (value: string): string => { const f = formatExactMoney(value); return f.startsWith('-') ? `-¥${f.slice(1)}` : `¥${f}`; };
 export const formatHallLabel = (row: Pick<SalesPerformanceHallRow, 'hallName' | 'enabled' | 'hallId'>): string => row.hallName + (!row.enabled && row.hallId !== null ? '（已撤柜）' : '');
+export function buildHallChoicesWithCache(rows: readonly SalesPerformanceHallRow[], selectedHallKeys: readonly string[], cache: ReadonlyMap<string, CachedHallChoiceInfo>): readonly UiFilterChoice[] {
+  const seen = new Set<string>(), out: UiFilterChoice[] = [];
+  for (const r of rows) {
+    const closed = !r.enabled && r.hallId !== null;
+    seen.add(r.hallKey);
+    out.push({ value: r.hallKey, label: r.hallName, display: formatHallLabel(r), ...(closed ? { meta: '已撤柜' } : {}), search: closed ? `${r.hallName} 已撤柜` : r.hallName });
+  }
+  for (const key of selectedHallKeys) {
+    if (seen.has(key)) continue;
+    const cached = cache.get(key);
+    if (!cached) continue;
+    seen.add(key);
+    out.push({ value: key, label: cached.label, display: cached.display, meta: cached.closed ? '已撤柜 · 本期无数据' : '本期无数据', search: `${cached.label} ${cached.display}` });
+  }
+  return out;
+}
 export const isZeroHallRow = (row: Pick<SalesPerformanceHallRow, 'salesQty' | 'returnQty' | 'salesAmount' | 'returnAmount'>): boolean => BigInt(row.salesQty) === 0n && BigInt(row.returnQty) === 0n && parseMinorCents(row.salesAmount) === 0n && parseMinorCents(row.returnAmount) === 0n;
 export function summarizePerformanceRows(rows: readonly SalesPerformanceHallRow[]): SalesPerformanceSummary {
   let sC = 0n, sQ = 0n, rQ = 0n, rC = 0n, nC = 0n, nQ = 0n, z = 0;
@@ -47,12 +71,12 @@ export function sortPerformanceRows(rows: readonly SalesPerformanceHallRow[], so
     const salesTie = parseMinorCents(b.salesAmount) - parseMinorCents(a.salesAmount); return salesTie !== 0n ? (salesTie > 0n ? 1 : -1) : a.hallName.localeCompare(b.hallName, 'zh-CN');
   });
 }
-export const computeNetSalesRatioPercent = (netSalesAmount: string, maxPositiveNetMinor: bigint): number => { if (maxPositiveNetMinor <= 0n) return 0; const minor = parseMinorCents(netSalesAmount); return minor <= 0n ? 0 : Math.max(2, Math.min(100, Math.round((Number((minor * 1000n) / maxPositiveNetMinor) / 10) * 10) / 10)); };
-export interface MainTableProjection { readonly exportRows: readonly SalesPerformanceHallRow[]; readonly activeRows: readonly SalesPerformanceHallRow[]; readonly zeroRows: readonly SalesPerformanceHallRow[]; readonly visibleZeroRows: readonly SalesPerformanceHallRow[]; readonly hiddenZeroCount: number; readonly summary: SalesPerformanceSummary; readonly isHallSubset: boolean; readonly maxPositiveNetMinor: bigint; }
+export interface MainTableProjection { readonly exportRows: readonly SalesPerformanceHallRow[]; readonly activeRows: readonly SalesPerformanceHallRow[]; readonly zeroRows: readonly SalesPerformanceHallRow[]; readonly visibleZeroRows: readonly SalesPerformanceHallRow[]; readonly hiddenZeroCount: number; readonly summary: SalesPerformanceSummary; readonly isHallSubset: boolean; readonly canHideZero: boolean; }
 export function buildMainTableProjection(allRows: readonly SalesPerformanceHallRow[], selectedHallKeys: readonly string[], hideZeroHalls: boolean, sort: SalesPerformanceSortState = DEFAULT_SORT_STATE): MainTableProjection {
-  const scoped = filterRowsBySelectedHalls(allRows, selectedHallKeys), isHallSubset = selectedHallKeys.length > 0 && scoped.length < allRows.length, exportRows = sortPerformanceRows(scoped, sort), activeRows: SalesPerformanceHallRow[] = [], zeroRows: SalesPerformanceHallRow[] = []; let maxPositiveNetMinor = 0n;
-  for (const row of exportRows) { if (isZeroHallRow(row)) zeroRows.push(row); else { activeRows.push(row); const net = parseMinorCents(row.netSalesAmount); if (net > maxPositiveNetMinor) maxPositiveNetMinor = net; } }
-  return { exportRows, activeRows, zeroRows, visibleZeroRows: hideZeroHalls ? [] : zeroRows, hiddenZeroCount: hideZeroHalls ? zeroRows.length : 0, summary: summarizePerformanceRows(scoped), isHallSubset, maxPositiveNetMinor };
+  const scoped = filterRowsBySelectedHalls(allRows, selectedHallKeys), isHallSubset = selectedHallKeys.length > 0 && scoped.length < allRows.length, exportRows = sortPerformanceRows(scoped, sort), activeRows: SalesPerformanceHallRow[] = [], zeroRows: SalesPerformanceHallRow[] = [];
+  for (const row of exportRows) { if (isZeroHallRow(row)) zeroRows.push(row); else activeRows.push(row); }
+  const canHideZero = activeRows.length > 0 && zeroRows.length > 0, effectiveHide = hideZeroHalls && canHideZero;
+  return { exportRows, activeRows, zeroRows, visibleZeroRows: effectiveHide ? [] : zeroRows, hiddenZeroCount: effectiveHide ? zeroRows.length : 0, summary: summarizePerformanceRows(scoped), isHallSubset, canHideZero };
 }
 export const filterDetailStyles = (byStyle: readonly SalesPerformanceStyleItem[], search: string): readonly SalesPerformanceStyleItem[] => { const q = search.trim().toLowerCase(); return q ? byStyle.filter(it => it.productCode.toLowerCase().includes(q) || it.productName.toLowerCase().includes(q) || it.colorName.toLowerCase().includes(q) || it.sizeName.toLowerCase().includes(q)) : byStyle; };
 export const filterDetailLines = (lines: readonly SalesPerformanceLineItem[], kind: 'all' | 'SALE' | 'RETURN', search: string): readonly SalesPerformanceLineItem[] => { const q = search.trim().toLowerCase(); return lines.filter(it => (kind === 'all' || it.kind === kind) && (!q || it.productCode.toLowerCase().includes(q) || it.productName.toLowerCase().includes(q) || it.colorName.toLowerCase().includes(q) || it.sizeName.toLowerCase().includes(q) || it.documentNumber.toLowerCase().includes(q))); };
