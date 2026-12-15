@@ -176,7 +176,7 @@ export function ReplenishListV2(p: {
       render: row => <span className="rp-items-cell">{row.categories.length > 0 ? <UiCategorySummary items={row.categories.map(c => ({ key: c.categoryName, label: c.categoryName, count: c.quantity }))} visibleLimit={2} collapsedVisible={2} unit="件" /> : <span className="rp-pill rp-pill--muted">仅备注</span>}{row.note ? <span className="rp-note-flag" title={row.note}>· 含备注</span> : null}</span>,
     },
     { key: 'qty', header: '数量', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: row => row.totalQuantity },
-    { key: 'author', header: '填写人', className: 'rp-ellipsis', cellTitle: row => row.authorName, render: row => row.authorName },
+    { key: 'author', header: '营业员', className: 'rp-ellipsis', cellTitle: row => row.authorName, render: row => row.authorName },
     {
       key: 'tracking', header: '物流单号',
       render: row => (!row.trackings.length ? <span style={{ color: 'var(--nj-color-text-muted)' }}>—</span> : <span className="rp-tracking-cell"><UiCellLink className="rp-tracking-link" onClick={e => { e.stopPropagation(); setLogisticsOrder(row); }}>{row.trackings[0]!.no}</UiCellLink>{row.trackings.length > 1 ? <span className="rp-pill rp-pill--muted">{row.trackings.length}箱</span> : null}</span>),
@@ -216,7 +216,7 @@ export function ReplenishListV2(p: {
           expanded={more} onExpandedChange={setMore} onQuery={() => loadList(draft, 1, pageSize)} onReset={handleReset}
           {...(changed ? { actionHint: '筛选条件已修改，点击「查询」更新列表' } : {})}
           fields={[
-            { key: 'date', label: '申请日期', active: Boolean(draft.startDate || draft.endDate), render: id => <UiDateRange id={id} label="申请日期" start={draft.startDate ?? ''} end={draft.endDate ?? ''} onChange={(s, e) => setDraft(d => ({ ...d, startDate: s || null, endDate: e || null }))} /> },
+            { key: 'date', label: '单据日期', active: Boolean(draft.startDate || draft.endDate), render: id => <UiDateRange id={id} label="单据日期" start={draft.startDate ?? ''} end={draft.endDate ?? ''} onChange={(s, e) => setDraft(d => ({ ...d, startDate: s || null, endDate: e || null }))} /> },
             { key: 'status', label: '状态', active: draft.status !== 'ALL' && Boolean(draft.status), render: id => <UiSelect id={id} ariaLabel="状态" placeholder="全部状态" allowClear showSearch={false} choices={statusChoices} value={draft.status === 'ALL' || !draft.status ? '' : draft.status} onChange={v => setDraft(d => ({ ...d, status: (v || 'ALL') as 'ALL' | 'PENDING' | 'COMPLETED' }))} /> },
             ...(!isSales ? [{ key: 'store', label: '申请营业厅', active: Boolean(draft.hallId), render: (id: string) => <UiSelect id={id} ariaLabel="申请营业厅" placeholder="全部营业厅" allowClear showSearch choices={storeChoices} value={draft.hallId ?? ''} onChange={v => setDraft(d => ({ ...d, hallId: v || null }))} /> }] : []),
           ]}

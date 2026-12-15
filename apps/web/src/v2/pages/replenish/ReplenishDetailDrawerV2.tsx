@@ -86,33 +86,50 @@ export function ReplenishDetailDrawerV2(p: { orderId: string; accountId: string;
 
   return (
     <>
-      <UiDrawer visible closeLabel="关闭补货单详情" sidePanelWidth={380} onClose={() => (viewProduct ? setViewProduct(null) : p.onClose())}
+      <UiDrawer visible closeLabel="关闭补货单详情" sidePanelWidth={380} bodyClassName="td-drawer-body" onClose={() => (viewProduct ? setViewProduct(null) : p.onClose())}
         sidePanel={viewProduct ? <ReplenishProductSidePanelV2 target={viewProduct} productReader={p.productReader} scope={p.scope} denied={p.denied} onClose={() => setViewProduct(null)} /> : undefined}
-        title={<><span>{order ? order.number : '补货单详情'}</span>{order ? <UiStatusTag tone={isDone ? 'success' : 'warning'} label={isDone ? '已完成' : '待处理'} /> : null}{order && !isDone && countdown.active ? <UiStatusTag tone="info" label={`缓冲中 · ${countdown.shortText}`} /> : null}</>}
-        extra={order ? (isSales ? (order.canWithdraw ? <UiButton status="danger" disabled={busyAction} onClick={() => setWithdrawConfirmOpen(true)}>撤回并重填</UiButton> : null) : (<><UiButton onClick={() => setPrintOpen(true)}>打印配货单</UiButton>{order.lines.length > 0 ? (order.linkedTransferDraftId ? <UiButton onClick={() => p.onOpenTransfer(order.linkedTransferDraftId!)}>打开调拨草稿 {order.linkedTransferDraftNumber ?? ''}</UiButton> : <UiButton disabled={transferBlocked} title={transferBlocked ? (countdown.active ? `缓冲期剩 ${countdown.longText}，结束后才可转调拨单，避免门店撤回冲突` : '缓冲期即将结束，正在核实状态') : undefined} onClick={() => setTransferOpen(true)}>{transferBlocked ? (countdown.active ? `缓冲中（${countdown.shortText}）` : '缓冲即将结束') : '一键转调拨单'}</UiButton>) : null}<span className="rp-head-divider" aria-hidden="true" />{!isDone ? <UiButton type="primary" onClick={() => setShipOpen(true)}>填单号完成</UiButton> : (<><UiButton onClick={() => setShipOpen(true)}>修改单号</UiButton><UiButton status="danger" disabled={busyAction} onClick={() => setRevertConfirmOpen(true)}>退回待处理</UiButton></>)}</>)) : null}
-        footer={order ? <div className="rp-drawer-footer"><span className="rp-footer-hint">{order.source === 'WECHAT' ? '来源：门店微信免登录端' : '来源：电脑端工作台'}</span><span className="rp-footer-totals">{order.lines.length > 0 ? <><span>共 <strong>{styleCount}</strong> 款</span><span>合计 <strong>{order.totalQuantity}</strong> 件</span></> : <span>仅备注需求</span>}</span></div> : null}
+        title={<div className="td-head-left"><span className="td-doc-no">{order ? order.number : '补货单详情'}</span>{order ? <UiStatusTag tone={isDone ? 'success' : 'warning'} label={isDone ? '已完成' : '待处理'} /> : null}{order && !isDone && countdown.active ? <UiStatusTag tone="info" label={`缓冲中 · ${countdown.shortText}`} /> : null}</div>}
+        extra={order ? (isSales ? (order.canWithdraw ? <div className="td-head-actions"><UiButton status="danger" disabled={busyAction} onClick={() => setWithdrawConfirmOpen(true)}>撤回并重填</UiButton></div> : null) : (<div className="td-head-actions"><UiButton onClick={() => setPrintOpen(true)}>打印配货单</UiButton>{order.lines.length > 0 ? (order.linkedTransferDraftId ? <UiButton onClick={() => p.onOpenTransfer(order.linkedTransferDraftId!)}>打开调拨草稿 {order.linkedTransferDraftNumber ?? ''}</UiButton> : <UiButton disabled={transferBlocked} title={transferBlocked ? (countdown.active ? `缓冲期剩 ${countdown.longText}，结束后才可转调拨单，避免门店撤回冲突` : '缓冲期即将结束，正在核实状态') : undefined} onClick={() => setTransferOpen(true)}>{transferBlocked ? (countdown.active ? `缓冲中（${countdown.shortText}）` : '缓冲即将结束') : '一键转调拨单'}</UiButton>) : null}<span className="td-head-sep" aria-hidden="true" />{!isDone ? <UiButton type="primary" onClick={() => setShipOpen(true)}>填单号完成</UiButton> : (<><UiButton onClick={() => setShipOpen(true)}>修改单号</UiButton><UiButton status="danger" disabled={busyAction} onClick={() => setRevertConfirmOpen(true)}>退回待处理</UiButton></>)}</div>)) : null}
+        footer={order ? <div className="td-footer"><div className="td-footer-left"><strong className="td-footer-total">{order.lines.length > 0 ? `共 ${styleCount} 款 · 合计 ${order.totalQuantity} 件` : '仅备注'}</strong></div></div> : null}
       >
         {loading && !order ? (
           <div className="rp-detail-skeleton" aria-busy="true" aria-label="正在读取补货单详情"><div className="rp-skel-grid">{Array.from({ length: 4 }, (_, i) => <div key={i}><span className="nj-skel-bar" style={{ width: 64, height: 12 }} /><span className="nj-skel-bar" style={{ width: '82%', height: 18, marginTop: 6 }} /></div>)}</div><div className="rp-skel-table">{Array.from({ length: 5 }, (_, i) => <span key={i} className="nj-skel-bar" style={{ width: `${75 + (i % 3) * 8}%`, height: 20 }} />)}</div></div>
         ) : error && !order ? (
-          <div className="rp-drawer-content"><UiAlertBar tone="danger" label="读取失败" actions={<UiButton onClick={() => setTick(v => v + 1)}>重试</UiButton>}>{error}</UiAlertBar></div>
+          <div className="td-alerts"><UiAlertBar tone="danger" label="读取失败" actions={<UiButton onClick={() => setTick(v => v + 1)}>重试</UiButton>}>{error}</UiAlertBar></div>
         ) : order ? (
-          <div className="rp-drawer-content">
-            {banner ? <UiAlertBar tone={banner.tone} label={banner.tone === 'danger' ? '提示' : '通知'} onClose={() => setBanner(null)}>{banner.text}</UiAlertBar> : null}
-            {isSales && !isDone && countdown.active ? <UiAlertBar tone="info" label="可撤回修改">缓冲期内可撤回修改（约剩 {countdown.longText}），过时后仓库将自动打单配货。</UiAlertBar> : null}
-            {!isSales && (riskSummary.press > 0 || riskSummary.out > 0) ? <UiAlertBar tone={riskSummary.press > 0 ? 'danger' : 'success'} label="审单参考">{riskSummary.press > 0 ? `本单有 ${riskSummary.press} 款门店压货预警（近90天零动销）` : ''}{riskSummary.press > 0 && riskSummary.out > 0 ? '；' : ''}{riskSummary.out > 0 ? `${riskSummary.out} 款热销断货建议优先配货` : ''}，详见下方款号标记。</UiAlertBar> : null}
-            <div className={`rp-meta-grid${isSales ? ' rp-meta-grid--sales' : ''}`}>
-              <div className="rp-meta-item"><span className="rp-meta-label">申请营业厅</span><span className="rp-meta-value">{order.storeName}</span></div>
-              <div className="rp-meta-item"><span className="rp-meta-label">填写人</span><span className="rp-meta-value">{order.authorName}</span></div>
-              <div className="rp-meta-item"><span className="rp-meta-label">提交时间</span><span className="rp-meta-value nj-tabular">{formatBeijingTime(order.createdAt)}</span></div>
-              {!isSales ? <div className="rp-meta-item"><span className="rp-meta-label">自动打印</span><span className="rp-meta-value">{printStatusText}</span></div> : null}
-              {!isSales ? <div className="rp-meta-item"><span className="rp-meta-label">关联调拨单</span><span className="rp-meta-value">{order.linkedTransferDraftId ? <UiCellLink variant="number" onClick={() => p.onOpenTransfer(order.linkedTransferDraftId!)}>{order.linkedTransferDraftNumber || '查看调拨草稿'} →</UiCellLink> : <span style={{ color: 'var(--nj-color-text-muted)', fontWeight: 400 }}>未生成</span>}</span></div> : null}
-              <div className="rp-meta-item"><span className="rp-meta-label">发货与物流</span><span className="rp-meta-value">{!isDone ? <span style={{ color: 'var(--nj-color-text-muted)', fontWeight: 400 }}>待仓库发货</span> : !order.trackings.length ? <span>已完成（无单号 / 自送）</span> : <><span className="rp-meta-value--mono">{order.trackings[0]!.carrier} {order.trackings[0]!.no}</span>{order.trackings.length > 1 ? <span className="rp-pill rp-pill--muted">共{order.trackings.length}箱</span> : null}<UiCellLink onClick={() => setLogisticsOpen(true)}>查看物流</UiCellLink></>}</span></div>
+          <>
+            <div className="td-doc-meta is-readonly">
+              <div className="td-meta-grid-12">
+                <div className="td-meta-field td-col-2"><span className="td-meta-label">单据日期</span><div className="td-ro-val nj-tabular">{order.businessDate}</div></div>
+                <div className="td-meta-field td-col-2"><span className="td-meta-label">营业员</span><div className="td-ro-val">{order.authorName}</div></div>
+                <div className="td-meta-field td-col-4"><span className="td-meta-label">申请营业厅</span><div className="td-ro-val" title={order.storeName}>{order.storeName}</div></div>
+                <div className="td-meta-field td-col-4"><span className="td-meta-label">发货与物流</span><div className="rp-meta-value">{!isDone ? <span className="td-ro-val is-muted">待仓库发货</span> : !order.trackings.length ? <span>已完成（无单号 / 自送）</span> : <><span className="rp-meta-value--mono">{order.trackings[0]!.carrier} {order.trackings[0]!.no}</span>{order.trackings.length > 1 ? <span className="rp-pill rp-pill--muted">共{order.trackings.length}箱</span> : null}<UiCellLink onClick={() => setLogisticsOpen(true)}>查看物流</UiCellLink></>}</div></div>
+                <div className="td-meta-field td-col-2"><span className="td-meta-label">提交时间</span><div className="td-ro-val nj-tabular">{formatBeijingTime(order.createdAt).slice(5)}</div></div>
+                {!isSales ? <div className="td-meta-field td-col-2"><span className="td-meta-label">自动打印</span><div className="td-ro-val" title={printStatusText}>{printStatusText}</div></div> : null}
+                {!isSales ? <div className="td-meta-field td-col-4"><span className="td-meta-label">关联调拨单</span><div className="td-ro-val">{order.linkedTransferDraftId ? <UiCellLink variant="number" onClick={() => p.onOpenTransfer(order.linkedTransferDraftId!)}>{order.linkedTransferDraftNumber || '查看调拨草稿'} →</UiCellLink> : <span className="td-ro-val is-muted">未生成</span>}</div></div> : null}
+                <div className="td-meta-field td-col-12">
+                  <span className="td-meta-label">备注</span>
+                  <div className={order.note ? 'rp-note-inline rp-note-inline--highlight' : 'td-ro-val is-muted'}>{order.note || '无备注'}</div>
+                </div>
+              </div>
             </div>
-            <div className={`rp-note-box${order.note ? ' rp-note-box--highlight' : ''}`}><span className="rp-note-box__label">门店备注 / 辅料需求</span><span className="rp-note-box__text">{order.note || '无备注'}</span></div>
-            <div className="rp-section-bar"><div className="rp-section-title"><strong>补货明细</strong><span className="rp-section-sub">{order.lines.length > 0 ? `${styleCount} 款 · 共 ${order.totalQuantity} 件` : '本单仅备注需求'}</span></div></div>
-            <div className="rp-matrix-wrap"><UiSizeMatrix sections={sections} editable={false} emptyText="本单无具体款号明细，请查看上方门店备注与辅料需求。" {...(viewProduct ? { activeRowKey: viewProduct.rowKey } : {})} onViewProduct={row => setViewProduct(prev => (prev?.rowKey === row.key ? null : { rowKey: row.key, productId: row.productId, code: row.productCode, name: row.productName }))} {...(!isSales ? { renderProductExtra: row => { const h = hintsByProduct[row.productId]; if (!h) return null; const c = classifyDispatchHint(h); return <div className={`rp-hint-row rp-hint-row--${c.kind}`}><span className="rp-hint-tag">{c.badge}</span><span className="rp-hint-text">{c.text}</span></div>; } } : {})} /></div>
-          </div>
+            <div className="td-alerts">
+              {banner ? <UiAlertBar tone={banner.tone} label={banner.tone === 'danger' ? '提示' : '通知'} onClose={() => setBanner(null)}>{banner.text}</UiAlertBar> : null}
+              {isSales && !isDone && countdown.active ? <UiAlertBar tone="info" label="可撤回修改">缓冲期内可撤回修改（约剩 {countdown.longText}），过时后仓库将自动打单配货。</UiAlertBar> : null}
+              {!isSales && (riskSummary.press > 0 || riskSummary.out > 0) ? <UiAlertBar tone={riskSummary.press > 0 ? 'danger' : 'success'} label="审单参考">{riskSummary.press > 0 ? `本单有 ${riskSummary.press} 款门店压货预警（近90天零动销）` : ''}{riskSummary.press > 0 && riskSummary.out > 0 ? '；' : ''}{riskSummary.out > 0 ? `${riskSummary.out} 款热销断货建议优先配货` : ''}，详见下方款号标记。</UiAlertBar> : null}
+            </div>
+            <div className="td-stage">
+              <div className="td-matrix-pane">
+                <div className="td-section-bar">
+                  <div className="td-section-title">
+                    <strong>补货明细</strong>
+                    {sections.length > 0 ? <span className="td-section-sub">{sections.length} 个尺码组</span> : null}
+                  </div>
+                </div>
+                <UiSizeMatrix sections={sections} editable={false} emptyText="本单无商品明细" {...(viewProduct ? { activeRowKey: viewProduct.rowKey } : {})} onViewProduct={row => setViewProduct(prev => (prev?.rowKey === row.key ? null : { rowKey: row.key, productId: row.productId, code: row.productCode, name: row.productName }))} {...(!isSales ? { renderProductExtra: row => { const h = hintsByProduct[row.productId]; if (!h) return null; const c = classifyDispatchHint(h); return <div className={`rp-hint-row rp-hint-row--${c.kind}`}><span className="rp-hint-tag">{c.badge}</span><span className="rp-hint-text">{c.text}</span></div>; } } : {})} />
+              </div>
+            </div>
+          </>
         ) : null}
       </UiDrawer>
       <ReplenishShipModalV2 targets={shipOpen && order ? [order] : []} onClose={() => setShipOpen(false)} onConfirm={async (ids, tks, exp, expNos, expUpd) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal, expNos, expUpd); setBanner({ tone: 'success', text: '发货信息已保存' }); p.onMutated(); setTick(v => v + 1); }} />

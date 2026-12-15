@@ -1,9 +1,87 @@
 import type { DispatchReplenishmentHintDto } from '../../../../../../packages/application/src/dispatch-reference-contracts.ts';
 import type { ReplenishmentLineDto, ReplenishmentListFilter, ReplenishmentProductStockColorDto, ReplenishmentProductStockDto, ReplenishmentStoreOption } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import { effectiveOperationalRole, type RoleSubject, type StaffRole } from '../../../../../../packages/domain/src/roles.ts';
+import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
+import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
+import type { ReadScope } from '../../../loading/read-scope.ts';
 import { buildReplenishmentMatrixGroups } from '../../../replenishment/print-a4.ts';
+import { createStaffSettingsHttpReader } from '../../../staff-settings/http-client.ts';
+import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import type { UiSelectChoice, UiSizeMatrixCellMeta, UiSizeMatrixRow, UiSizeMatrixSection } from '../../ui/index.ts';
 import { inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
+
+export interface ReplenishStaffOption {
+  readonly id: string;
+  readonly name: string;
+  readonly hallId: string | null;
+  readonly hallName: string | null;
+}
+
+export function todayBusinessDate(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+export async function readReplenishStaffOptions(
+  http: HttpQueryOptions,
+  scope: ReadScope,
+  principal: AuthenticationPrincipal,
+  signal: AbortSignal,
+): Promise<readonly ReplenishStaffOption[]> {
+  if (signal.aborted) throw new HttpQueryError('aborted', 'QUERY_ABORTED');
+  const op = effectiveOperationalRole(principal);
+  if (!scope.active || !(op === 'ADMIN' || op === 'WAREHOUSE' || op === 'SALESPERSON')) {
+    throw new HttpQueryError('forbidden', 'FORBIDDEN');
+  }
+  const collected: ReplenishStaffOption[] = [];
+  const staffReader = createStaffSettingsHttpReader(http);
+  const currentReader = createCurrentFormHttpReader(http);
+  for (let page = 1; page <= 20; page++) {
+    if (op === 'ADMIN') {
+      const res = await staffReader.readList({
+        parameters: { search: '', page, pageSize: 20, employmentStatus: '在职', role: '', hallId: null, loginStatus: '' },
+        signal,
+        identity: scope.identity,
+        routeInstanceId: scope.routeInstanceId,
+        entityId: null,
+      });
+      if (signal.aborted) return [];
+      for (const item of res.items) {
+        collected.push({ id: item.id, name: item.name, hallId: item.hall?.id ?? null, hallName: item.hall?.name ?? null });
+      }
+      if (page * 20 >= res.total || res.items.length === 0) break;
+    } else {
+      const res = await currentReader.readSalesReferences({ kind: 'salesperson', hallId: null, search: '', page, pageSize: 20 }, signal);
+      if (signal.aborted) return [];
+      const total = Number(res.exactTotal);
+      for (const item of res.items) {
+        collected.push({ id: item.id, name: item.name, hallId: item.hallId ?? null, hallName: item.hallName ?? null });
+      }
+      if (!Number.isSafeInteger(total) || page * 20 >= total || res.items.length === 0) break;
+    }
+  }
+  return collected;
+}
+
+export function formatStockSummaryAttributes(stock: ReplenishmentProductStockDto): Record<string, string> {
+  const attrs: Record<string, string> = {
+    多立方总仓: stock.totalStock === null ? '—' : `${stock.totalStock} 件`,
+  };
+  for (const col of stock.colors.slice(0, 6)) {
+    const fitPart = col.fitName && col.fitName !== '均码' && col.fitName !== '标准' ? `/${col.fitName}` : '';
+    const key = `${col.colorName}${fitPart}`;
+    const colSum = col.sizes.every(s => s.stock !== null)
+      ? col.sizes.reduce((a, s) => a + BigInt(s.stock!), 0n).toString()
+      : null;
+    const nonZero = col.sizes.filter(s => s.stock !== null && BigInt(s.stock) > 0n);
+    const detail = nonZero.length
+      ? nonZero.slice(0, 5).map(s => `${s.sizeName}:${s.stock}`).join(' ') + (nonZero.length > 5 ? ' …' : '')
+      : colSum === '0' ? '全码余0' : '—';
+    attrs[key] = colSum !== null ? `余 ${colSum}（${detail}）` : detail;
+  }
+  return attrs;
+}
 
 export interface ReplenishRoleCapabilities { readonly operationalRole: StaffRole | null; readonly canAccess: boolean; readonly isSalesperson: boolean; readonly canManage: boolean; readonly missingSalesHall: boolean }
 export function resolveReplenishCapabilities(principal: RoleSubject & { readonly hallId?: string | null }): ReplenishRoleCapabilities {
@@ -138,7 +216,7 @@ export function readErpRetryWithdraws(aid: string): RetryWithdrawItem[] {
 export const addErpRetryWithdraw = (aid: string, item: RetryWithdrawItem) => { try { window.localStorage.setItem(`${erpRetryPrefix(aid)}${item.id}`, JSON.stringify(item)); } catch {} return readErpRetryWithdraws(aid); };
 export const removeErpRetryWithdraw = (aid: string, id: string) => { try { window.localStorage.removeItem(`${erpRetryPrefix(aid)}${id}`); } catch {} return readErpRetryWithdraws(aid); };
 
-export interface PendingErpCreate { readonly key: string; readonly hallId: string; readonly authorName: string; readonly note: string; readonly rows: ReplenishEditorRow[]; readonly qtyBySku: Record<string, number> }
+export interface PendingErpCreate { readonly key: string; readonly hallId: string; readonly businessDate?: string; readonly authorName: string; readonly note: string; readonly rows: ReplenishEditorRow[]; readonly qtyBySku: Record<string, number> }
 const erpPendingCreatePrefix = (aid: string) => `naijue.replenish.erp.pendingCreate.${aid}.`;
 export function loadErpPendingCreate(aid: string): PendingErpCreate | null {
   try {
@@ -146,7 +224,7 @@ export function loadErpPendingCreate(aid: string): PendingErpCreate | null {
     for (let i = 0; i < window.localStorage.length; i++) {
       const k = window.localStorage.key(i); if (!k || !k.startsWith(pre)) continue;
       const p = JSON.parse(window.localStorage.getItem(k) ?? 'null') as Partial<PendingErpCreate> | null;
-      if (p && typeof p.key === 'string' && p.key && typeof p.hallId === 'string' && typeof p.authorName === 'string' && typeof p.note === 'string' && Array.isArray(p.rows) && p.qtyBySku && typeof p.qtyBySku === 'object') return { key: p.key, hallId: p.hallId, authorName: p.authorName, note: p.note, rows: p.rows as ReplenishEditorRow[], qtyBySku: p.qtyBySku as Record<string, number> };
+      if (p && typeof p.key === 'string' && p.key && typeof p.hallId === 'string' && typeof p.authorName === 'string' && typeof p.note === 'string' && Array.isArray(p.rows) && p.qtyBySku && typeof p.qtyBySku === 'object') return { key: p.key, hallId: p.hallId, ...(typeof p.businessDate === 'string' && p.businessDate ? { businessDate: p.businessDate } : {}), authorName: p.authorName, note: p.note, rows: p.rows as ReplenishEditorRow[], qtyBySku: p.qtyBySku as Record<string, number> };
     }
   } catch {}
   return null;

@@ -15,6 +15,7 @@ import {
   classifyDispatchHint,
   countOverStockSizes,
   formatBufferCountdown,
+  formatStockSummaryAttributes,
   mergeColorRow,
   resolveReplenishCapabilities,
 } from '../src/v2/pages/replenish/model.ts';
@@ -95,7 +96,7 @@ test('classifyDispatchHint distinguishes press-stock, hot out-of-stock, and norm
   assert.ok(normal.text.includes('现存 4 件'));
 });
 
-test('formatBufferCountdown and editor matrix helpers compute stock warnings and multi-SKU display accurately', () => {
+test('formatBufferCountdown, stock summary attributes, and editor matrix helpers compute stock warnings accurately', () => {
   const active = formatBufferCountdown('2026-12-15T04:10:00.000Z', Date.parse('2026-12-15T04:01:30.000Z'));
   assert.equal(active.active, true);
   assert.equal(active.shortText, '8:30');
@@ -117,6 +118,10 @@ test('formatBufferCountdown and editor matrix helpers compute stock warnings and
       ],
     }],
   };
+  const stockAttrs = formatStockSummaryAttributes(pr);
+  assert.equal(stockAttrs['多立方总仓'], '5 件');
+  assert.ok(stockAttrs['黑色/常规']?.includes('170/M:2'));
+
   const merged = mergeColorRow([], {}, pr, pr.colors[0]!, { s1: 4, s2: 2 });
   assert.equal(merged.overflow, false);
   assert.equal(merged.staleSpec, false);
@@ -149,7 +154,6 @@ test('offline QR code generator produces valid ISO-18004 matrix and SVG without 
   assert.ok(qr.version >= 2 && qr.version <= 10);
   assert.equal(qr.size, qr.version * 4 + 17);
   assert.equal(qr.modules.length, qr.size * qr.size);
-  // Top-left finder corner (0,0) and dark module (size-8, 8) must be dark (1)
   assert.equal(qr.modules[0], 1);
   assert.equal(qr.modules[(qr.size - 8) * qr.size + 8], 1);
 
@@ -158,11 +162,9 @@ test('offline QR code generator produces valid ISO-18004 matrix and SVG without 
   assert.ok(svg.includes('<path d="M'));
   assert.ok(!svg.includes('erp.example.com') && !svg.includes('qrserver'));
 
-  // Regression: Version 7+ (107+ bytes) must place alignment patterns at (6, 22) and (22, 6) instead of skipping them due to timing pattern
   const longUrl = 'https://erp.example.com/m/replenish/' + 'a'.repeat(85);
   const qr7 = encodeQrMatrix(longUrl);
   assert.ok(qr7.version >= 7, `expected version >= 7, got ${qr7.version}`);
-  // Alignment pattern at (6, 22) has center=1 and 3x3 ring of 0s around center (e.g. (5,22)=0, (7,22)=0) and 5x5 outer border of 1s (e.g. (4,22)=1, (8,22)=1)
   const at7 = (r: number, c: number) => qr7.modules[r * qr7.size + c];
   const mid = qr7.version === 7 ? 22 : qr7.version === 8 ? 24 : qr7.version === 9 ? 26 : 28;
   assert.equal(at7(6, mid), 1, 'alignment center at (6, mid) must be dark');
@@ -247,20 +249,34 @@ test('UiSizeMatrix optional sizeMeta, renderProductExtra, and quantityDisplay re
   }
 });
 
-test('source guardrails: route registry, brand name, mobile no native prompt/confirm, barcode decoder, and safe area', () => {
+test('source guardrails: route registry, brand name, V2 desktop/transfer alignment, and V2 mobile controls', () => {
   const root = process.cwd();
   const registrySrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/app/registry.ts'), 'utf8');
   assert.ok(registrySrc.includes("key: 'replenish'"), 'registry.ts must register replenish');
 
-  const mobileSrc = fs.readFileSync(path.join(root, 'apps/web/src/app/runtime/documents/replenishment-mobile-public.tsx'), 'utf8');
+  const hostSrc = fs.readFileSync(path.join(root, 'apps/api/src/production-application-host.ts'), 'utf8');
+  assert.ok(hostSrc.includes('pathname.startsWith("/m/replenish/") ? (assets.has("v2.html") ? "v2.html" : entry)'), 'server must serve v2.html for /m/replenish/ routes');
+
+  const bootSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/bootstrap.tsx'), 'utf8');
+  assert.ok(bootSrc.includes("location.pathname.startsWith('/m/replenish/')") && bootSrc.includes('ReplenishMobileV2'), 'v2 bootstrap must mount ReplenishMobileV2 for /m/replenish/');
+
+  const mobileSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishMobileV2.tsx'), 'utf8');
+  const mobileCssSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/replenish-mobile.css'), 'utf8');
   assert.ok(!/window\.prompt\s*\(/.test(mobileSrc), 'mobile must not call native window.prompt');
   assert.ok(!/window\.confirm\s*\(/.test(mobileSrc), 'mobile must not call native window.confirm');
   assert.ok(!mobileSrc.includes('奈爵'), 'mobile UI copy must use 杰卫亚补货表 without 奈爵');
   assert.ok(mobileSrc.includes('杰卫亚补货表'), 'mobile must display 杰卫亚补货表');
   assert.ok(mobileSrc.includes('decodeBarcodeFromRgba'), 'mobile must wire built-in WeChat barcode decoder');
-  assert.ok(mobileSrc.includes('env(safe-area-inset-bottom'), 'mobile must adapt bottom safe area');
+  assert.ok(mobileCssSrc.includes('env(safe-area-inset-bottom'), 'mobile must adapt bottom safe area');
   assert.ok(mobileSrc.includes('client.getOrderDetail'), 'mobile progress must support viewing order detail lines');
   assert.ok(mobileSrc.includes('naijue.replenish.public.hallId'), 'mobile must preserve existing localStorage keys');
+  assert.ok(!/<select[\s>]/.test(mobileSrc), 'mobile must use V2 UiSelect instead of native <select>');
+  for (const v2Comp of ['<UiSelect', '<UiFilterInput', '<UiButton', '<UiModal', '<UiAlertBar', '<UiStatusTag', '<Input.TextArea']) {
+    assert.ok(mobileSrc.includes(v2Comp), `mobile must use V2 control ${v2Comp}`);
+  }
+  assert.ok(mobileSrc.includes('buildOrderedStoreChoices'), 'mobile store picker must reuse Zhejiang->Hangzhou ordering');
+  assert.ok(!/#[0-9a-fA-F]{3,6}/.test(mobileCssSrc), 'replenish-mobile.css must strictly use --nj-* CSS variables without hardcoded hex colors');
+  assert.ok(!/border-radius\s*:\s*(?:999|1[0-9]|2[0-9])px/.test(mobileCssSrc), 'mobile CSS must use V2 crisp radii');
 
   const v2Files = [
     'apps/web/src/v2/pages/replenish/ReplenishListV2.tsx',
@@ -268,6 +284,7 @@ test('source guardrails: route registry, brand name, mobile no native prompt/con
     'apps/web/src/v2/pages/replenish/ReplenishCreateDrawerV2.tsx',
     'apps/web/src/v2/pages/replenish/ReplenishModalsV2.tsx',
     'apps/web/src/v2/pages/replenish/ReplenishPageV2.tsx',
+    'apps/web/src/v2/pages/replenish/ReplenishMobileV2.tsx',
   ];
   for (const rel of v2Files) {
     const src = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -279,28 +296,35 @@ test('source guardrails: route registry, brand name, mobile no native prompt/con
   assert.ok(modalsSrc.includes('<UiSizeMatrix'), 'transfer modal must reuse UiSizeMatrix instead of a hand-written table');
   assert.ok(!modalsSrc.includes('nj-matrix__table'), 'transfer modal must not render a raw hand-written nj-matrix__table');
 
+  // Desktop create drawer alignment with TransferDetailDrawerV2
   const createSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishCreateDrawerV2.tsx'), 'utf8');
-  assert.ok(createSrc.includes('readProductBasics') && createSrc.includes('readProductImages'), 'create drawer search preview must load product image and retail price');
+  assert.ok(createSrc.includes('<UiDatePicker') && createSrc.includes('单据日期'), 'create drawer must include editable 单据日期 defaulting to today');
+  assert.ok(createSrc.includes('ariaLabel="营业员"'), 'create drawer staff field must be named 营业员 with dropdown select');
+  assert.ok(
+    createSrc.indexOf('<span className="td-meta-label">单据日期') < createSrc.indexOf('<span className="td-meta-label">营业员')
+      && createSrc.indexOf('<span className="td-meta-label">营业员') < createSrc.indexOf('<span className="td-meta-label">申请营业厅'),
+    'create drawer field order must match Transfer: 单据日期 -> 营业员 -> 申请营业厅',
+  );
+  assert.ok(createSrc.includes('<UiProductPicker') && createSrc.includes('renderProductCell'), 'create drawer must use UiProductPicker for entry and inline product cells');
+  assert.ok(createSrc.includes('readProductBasics') && createSrc.includes('readProductImages'), 'create drawer product preview must load product image and retail price');
   assert.ok(createSrc.includes('refreshRowSpecs'), 'create drawer inline color/fit selectors must refresh specs live');
+  assert.ok(!createSrc.includes('+同款色') && !createSrc.includes('renderRowLabelAction'), 'create drawer must not render +同款色 action');
+  for (const banned of ['搜款加行', '仅填备注也可提交', '超余量尺码仍可提交', '单元格上方显示多立方总仓当前余量', '提交后自动生成']) {
+    assert.ok(!createSrc.includes(banned), `create drawer must not contain redundant helper copy: ${banned}`);
+  }
   assert.ok(!/disabled=\{[^}]*isSales/.test(createSrc), 'read-only salesperson store field must render as crisp plain text instead of a faded disabled select');
   assert.ok(!/disabled=\{[^}]*choices\.length\s*<=\s*1/.test(createSrc), 'single-option color/fit fields must render as plain text instead of a faded disabled select');
 
   const cssSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/replenish.css'), 'utf8');
   assert.ok(!/#[0-9a-fA-F]{3,6}/.test(cssSrc), 'replenish.css must strictly use --nj-* CSS variables without hardcoded hex colors');
+  assert.ok(cssSrc.includes('.replenish-list-page .nj-filter-bar > .nj-filter-line:not([hidden])'), 'replenish.css must pin list filter columns to Transfer 4-col track widths instead of stretching 2-3 fields across full row');
 
-  // Mobile visual & color consistency guardrails against UI规范.md v2.35
-  assert.ok(!/<select\b/.test(mobileSrc), 'mobile must use in-page searchable store picker instead of native <select>');
-  assert.ok(mobileSrc.includes('buildOrderedStoreChoices'), 'mobile store picker must reuse Zhejiang->Hangzhou ordering');
-  assert.ok(mobileSrc.includes('top:50%;transform:translateY(-50%)'), 'mobile clear button must stay vertically centered');
-  for (const legacyHex of ['#b25e09', '#fff3e0', '#f4f5f7', '#eef4ff', '#f5f6f8']) {
-    assert.ok(!mobileSrc.toLowerCase().includes(legacyHex), `mobile must not keep legacy off-spec color ${legacyHex}`);
-  }
-  // Guardrail against oversized bubbly border-radii on mobile web page (must match V2 crisp 4px/6px/8px radii)
-  assert.ok(!/border-radius\s*:\s*(?:999|1[0-9]|2[0-9])px/.test(mobileSrc), 'mobile CSS must use V2 crisp radii (<=8px), not pill 999px or >=10px corners');
-  assert.ok(!/borderRadius\s*:\s*(?:999|1[0-9]|2[0-9])\b/.test(mobileSrc), 'mobile inline styles must use V2 crisp radii (<=8px), not pill 999 or >=10 corners');
-
-  // Guardrail for batch ship mode parity with TransferListV2 (enter-mode toggle, zero counts inside batch action button labels)
+  // Guardrail for batch ship mode parity with TransferListV2 & 营业员 column naming
   const listSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishListV2.tsx'), 'utf8');
   assert.ok(listSrc.includes("batchMode === 'ship'"), 'ReplenishListV2 must use enter-mode batch ship pattern matching TransferListV2 batch approve');
   assert.ok(!/(?:批量填单号|填单号完成|确认批量填单号)\s*\(\$\{/.test(listSrc), 'ReplenishListV2 batch ship buttons must not embed dynamic counts in button labels');
+  assert.ok(listSrc.includes("header: '营业员'"), 'ReplenishListV2 staff column header must be 营业员');
+
+  const detailSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishDetailDrawerV2.tsx'), 'utf8');
+  assert.ok(detailSrc.includes('td-meta-grid-12') && detailSrc.includes('单据日期') && detailSrc.includes('营业员'), 'ReplenishDetailDrawerV2 must use shared 12-grid meta with 单据日期 and 营业员');
 });
