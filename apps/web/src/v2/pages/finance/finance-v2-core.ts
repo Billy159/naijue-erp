@@ -20,7 +20,9 @@ export interface BookkeepingEditorState {
   readonly number: string | null; readonly sourceNumber: string | null; readonly creatorName: string | null;
   readonly docKind: BookkeepingDocKind; readonly businessDate: string; readonly scopeMode: 'HQ' | 'HALL'; readonly originalScopeKind: FinanceScopeKind | null; readonly hallId: string;
   readonly unpaidCredit: boolean; readonly isPartialCredit: boolean; readonly splitMode: boolean; readonly partyKey: string;
-  readonly fromAccountId: string; readonly toAccountId: string; readonly transferAmount: string; readonly discountAmount: string;
+  readonly fromPaymentMethodId?: string | null | undefined; readonly fromAccountId: string;
+  readonly toPaymentMethodId?: string | null | undefined; readonly toAccountId: string;
+  readonly transferAmount: string; readonly discountAmount: string;
   readonly excludeFromProfit: boolean; readonly note: string; readonly lines: readonly LineDraft[]; readonly settlements: readonly SettlementDraft[];
 }
 export interface FundLedgerDayGroup { readonly businessDate: string; readonly entries: readonly FundAccountLedgerEntry[]; readonly inflowMinor: bigint; readonly outflowMinor: bigint; readonly netMinor: bigint; readonly closingBalanceMinor: bigint; }
@@ -123,6 +125,27 @@ export function quickDateRange(preset: ProfitDatePreset, now: Date = new Date())
   if (preset === 'THIS_QUARTER') return { from: `${y}-${pad(Math.floor(m / 3) * 3 + 1)}-01`, to: fmt(now) };
   return { from: `${y}-01-01`, to: fmt(now) };
 }
+export function currentMonthKey(now: Date = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+export function shiftMonthKey(ym: string, delta: number): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym.trim());
+  const baseY = m ? Number(m[1]) : new Date().getFullYear();
+  const baseM = m ? Number(m[2]) - 1 : new Date().getMonth();
+  const d = new Date(baseY, baseM + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+export function monthDateRange(ym: string): { readonly from: string; readonly to: string } {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym.trim());
+  const y = m ? Number(m[1]) : new Date().getFullYear();
+  const mon = m ? Number(m[2]) : new Date().getMonth() + 1;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const lastDay = new Date(y, mon, 0).getDate();
+  return { from: `${y}-${pad(mon)}-01`, to: `${y}-${pad(mon)}-${pad(lastDay)}` };
+}
+export function shouldHideRetiredZeroProfitRow(row: { readonly enabled: boolean; readonly netSales: string; readonly operatingExpense: string }): boolean {
+  return !row.enabled && toMinorBig(row.netSales) === 0n && toMinorBig(row.operatingExpense) === 0n;
+}
 export function computeWholeDayPagination(totalEntries: number, totalPages: number | undefined, pageSize: number, currentPage: number) {
   const safeSize = Number.isSafeInteger(pageSize) && pageSize > 0 ? pageSize : 200, safeEntries = Number.isSafeInteger(totalEntries) && totalEntries > 0 ? totalEntries : 0;
   if (safeEntries === 0) return { syntheticTotal: 0, effectivePages: 0, safePage: 1 };
@@ -154,9 +177,9 @@ export function makeBlankEditor(kind: BookkeepingDocKind, refs: FinanceReference
   return {
     id: null, version: null, status: null, mode: 'CREATE', copiedFromNumber: null, copyWarning: null, copySeq: 0,
     number: null, sourceNumber: null, creatorName: null, docKind: kind, businessDate: todayIso(), scopeMode: 'HQ', originalScopeKind: null, hallId: '',
-    unpaidCredit: false, isPartialCredit: false, splitMode: false, partyKey: '', fromAccountId: '', toAccountId: '', transferAmount: '', discountAmount: '', excludeFromProfit: false, note: '',
+    unpaidCredit: false, isPartialCredit: false, splitMode: false, partyKey: '', fromPaymentMethodId: null, fromAccountId: '', toPaymentMethodId: null, toAccountId: '', transferAmount: '', discountAmount: '', excludeFromProfit: false, note: '',
     lines: kind === 'EXPENSE' ? [{ key: nextDraftKey(), categoryId: firstExpCat, amount: '', purpose: '' }] : kind === 'OTHER_INCOME' ? [{ key: nextDraftKey(), categoryId: '', amount: '', purpose: '' }] : [],
-    settlements: kind === 'ACCOUNT_TRANSFER' ? [] : [{ key: nextDraftKey(), paymentAccountId: firstAcc?.id ?? '', amount: '' }],
+    settlements: kind === 'ACCOUNT_TRANSFER' ? [] : [{ key: nextDraftKey(), paymentAccountId: firstAcc?.id ?? '', paymentMethodId: firstAcc?.paymentMethodId ?? null, amount: '' }],
   };
 }
 export function detailToEditor(d: FinanceDocumentDetail): BookkeepingEditorState {
@@ -168,7 +191,7 @@ export function detailToEditor(d: FinanceDocumentDetail): BookkeepingEditorState
     unpaidCredit: kind === 'EXPENSE' && d.settlements.length === 0 && Boolean(d.partyId),
     isPartialCredit: kind === 'EXPENSE' && Boolean(d.partyId) && (d.settlements.length === 0 || sumMinorDrafts(d.settlements) !== sumMinorDrafts(d.lines)),
     splitMode: d.settlements.length > 1, partyKey: d.partyKind && d.partyId ? `${d.partyKind}:${d.partyId}` : '',
-    fromAccountId: d.fromAccountId ?? '', toAccountId: d.toAccountId ?? '', transferAmount: kind === 'ACCOUNT_TRANSFER' ? d.totalAmount : '',
+    fromPaymentMethodId: null, fromAccountId: d.fromAccountId ?? '', toPaymentMethodId: null, toAccountId: d.toAccountId ?? '', transferAmount: kind === 'ACCOUNT_TRANSFER' ? d.totalAmount : '',
     discountAmount: parseExactMoneyMinor(d.discountAmount) ? d.discountAmount : '', excludeFromProfit: d.excludeFromProfit, note: d.note ?? '',
     lines: d.lines.map(l => ({ key: l.id, categoryId: l.categoryId, amount: l.amount, purpose: l.purpose ?? '' })),
     settlements: d.settlements.length > 0 ? d.settlements.map(s => ({ key: s.id, paymentAccountId: s.paymentAccountId, paymentMethodId: s.paymentMethodId, amount: s.amount })) : kind === 'ACCOUNT_TRANSFER' ? [] : [{ key: nextDraftKey(), paymentAccountId: '', amount: '' }],
@@ -203,9 +226,9 @@ export function copyEditorAsNew(source: BookkeepingEditorState, refs: FinanceRef
     if (source.toAccountId) { if (hasAcc(source.toAccountId)) toAccountId = source.toAccountId; else warnings.push('转入账户已停用'); }
   }
   const uniq = [...new Set(warnings)];
-  return { id: null, version: null, status: null, mode: 'CREATE', copiedFromNumber: source.number, copyWarning: uniq.length > 0 ? `复制提示：${uniq.join('；')}，相关项已清空，请核对并重新选择` : null, copySeq: source.copySeq + 1, number: null, sourceNumber: null, creatorName: null, docKind: source.docKind, businessDate: todayIso(), scopeMode, originalScopeKind: null, hallId, unpaidCredit: false, isPartialCredit: false, splitMode: rawSettlements.length > 1, partyKey, fromAccountId, toAccountId, transferAmount: '', discountAmount: '', excludeFromProfit: false, note: source.note, lines, settlements: rawSettlements };
+  return { id: null, version: null, status: null, mode: 'CREATE', copiedFromNumber: source.number, copyWarning: uniq.length > 0 ? `复制提示：${uniq.join('；')}，相关项已清空，请核对并重新选择` : null, copySeq: source.copySeq + 1, number: null, sourceNumber: null, creatorName: null, docKind: source.docKind, businessDate: todayIso(), scopeMode, originalScopeKind: null, hallId, unpaidCredit: false, isPartialCredit: false, splitMode: rawSettlements.length > 1, partyKey, fromPaymentMethodId: null, fromAccountId, toPaymentMethodId: null, toAccountId, transferAmount: '', discountAmount: '', excludeFromProfit: false, note: source.note, lines, settlements: rawSettlements };
 }
-export const editorDirtySnapshot = (e: BookkeepingEditorState): string => JSON.stringify({ docKind: e.docKind, businessDate: e.businessDate, scopeMode: e.scopeMode, hallId: e.hallId, partyKey: e.partyKey, fromAccountId: e.fromAccountId, toAccountId: e.toAccountId, transferAmount: e.transferAmount, discountAmount: e.discountAmount, note: e.note, lines: e.lines.map(l => ({ categoryId: l.categoryId, amount: l.amount, purpose: l.purpose })), settlements: e.settlements.map(s => ({ paymentAccountId: s.paymentAccountId, amount: s.amount })) });
+export const editorDirtySnapshot = (e: BookkeepingEditorState): string => JSON.stringify({ docKind: e.docKind, businessDate: e.businessDate, scopeMode: e.scopeMode, hallId: e.hallId, partyKey: e.partyKey, fromAccountId: e.fromAccountId, toAccountId: e.toAccountId, transferAmount: e.transferAmount, discountAmount: e.discountAmount, note: e.note, lines: e.lines.map(l => ({ categoryId: l.categoryId, amount: l.amount, purpose: l.purpose })), settlements: e.settlements.map(s => ({ paymentAccountId: s.paymentAccountId, paymentMethodId: s.paymentMethodId ?? null, amount: s.amount })) });
 export function computePaymentOffsetPreview(settleMinor: bigint, discountRaw: string) {
   const isNegative = settleMinor < 0n, parsed = !isNegative ? (parseExactMoneyMinor(discountRaw) ?? 0n) : 0n, discountMinor = parsed > 0n ? parsed : 0n;
   return { isNegative, discountMinor, offsetTotalMinor: settleMinor > 0n ? settleMinor + discountMinor : settleMinor };
@@ -273,7 +296,7 @@ export function buildBookkeepingDraftPayload(editor: BookkeepingEditorState, ref
   return { ok: true, preservedLineCats, preservedAccId, values: { docKind: editor.docKind, businessDate: editor.businessDate, partyKind: editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT' || keepExpenseParty ? partyKind : null, partyId: editor.docKind === 'PAYMENT' || editor.docKind === 'RECEIPT' || keepExpenseParty ? partyId : null, adjustDirection: null, scopeKind, hallId, fromAccountId: null, toAccountId: null, totalAmount: formatMinorDecimal(totalMinor), discountAmount: discountVal, excludeFromProfit: editor.docKind === 'OTHER_INCOME' ? editor.excludeFromProfit : false, note: editor.note.trim() || null, lines: isLineDoc ? parsedLines.map(l => ({ categoryId: l.categoryId, amount: formatMinorDecimal(l.minor), purpose: l.purpose })) : [], settlements: parsedSettlements.map(s => ({ paymentAccountId: s.paymentAccountId, paymentMethodId: s.paymentMethodId, amount: formatMinorDecimal(s.minor) })) } };
 }
 export const isDebtPayableDirection = (dir: FinanceAdjustDirection | null | undefined): boolean => dir === 'PAYABLE_UP' || dir === 'RECEIVABLE_DOWN';
-export const classifyDebtDisplay = (dir: FinanceAdjustDirection | null | undefined): { readonly label: string; readonly isReceivable: boolean; readonly tone: 'primary' | 'warning' } => { const p = isDebtPayableDirection(dir); return { label: ADJUST_DIRECTION_LABELS[dir ?? (p ? 'PAYABLE_UP' : 'RECEIVABLE_UP')], isReceivable: !p, tone: p ? 'warning' : 'primary' }; };
+export const classifyDebtDisplay = (dir: FinanceAdjustDirection | null | undefined): { readonly label: string; readonly isReceivable: boolean; readonly tone: 'success' | 'danger' } => { const p = isDebtPayableDirection(dir); return { label: ADJUST_DIRECTION_LABELS[dir ?? (p ? 'PAYABLE_UP' : 'RECEIVABLE_UP')], isReceivable: !p, tone: p ? 'danger' : 'success' }; };
 export function buildDebtFinalDirection(p: { readonly debtSide: 'RECEIVABLE' | 'PAYABLE'; readonly includeInProfit: boolean; readonly partyKind: string; readonly editing?: { readonly origPartyKey: string; readonly origDirection: FinanceAdjustDirection; readonly origIncludeInProfit: boolean } | null }): FinanceAdjustDirection {
   const { debtSide, includeInProfit, partyKind, editing } = p;
   if (editing && includeInProfit === editing.origIncludeInProfit && editing.origPartyKey.split(':')[0] === partyKind && (isDebtPayableDirection(editing.origDirection) ? 'PAYABLE' : 'RECEIVABLE') === debtSide) return editing.origDirection;
