@@ -292,14 +292,19 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       "INVALID_CURRENT_FORM_QUERY", "Invalid self salesperson query");
     return this.snapshot(actor, { kind: "sales-references", parameters }, signal, async (query, identity, grant, roles) => {
       const selectedHallInfo = parameters.hallId !== null ? await this.salesHall(query, identity, grant, parameters.hallId) : null;
-      const salespersonAccountPredicate = (accountAlias: string, methodAlias: string, hallParamIdx: number): string => {
-        const mallCounter = `(${methodAlias}.name = '商场收银台' AND EXISTS (SELECT 1 FROM naijue_erp.payment_account_hall sp_ph WHERE sp_ph.payment_account_id = ${accountAlias}.id AND sp_ph.hall_id = $${hallParamIdx}::uuid))`;
-        if (selectedHallInfo?.cashierMode !== "SELF") return mallCounter;
+      const salespersonAccountPredicate = (accountAlias: string, methodAlias: string, bindValues: unknown[], hallId: EntityId<"hall">): string => {
         const xingyeQr = `(${methodAlias}.name = '其它' AND ${accountAlias}.name LIKE '%兴业银行收款码%')`;
-        const isDingqiao = Boolean(selectedHallInfo.name && selectedHallInfo.name.includes("丁桥"));
-        if (!isDingqiao) return `(${mallCounter} OR ${xingyeQr})`;
         const dingqiaoCash = `(${methodAlias}.name = '现金' AND ${accountAlias}.name LIKE '%丁桥%')`;
-        return `(${mallCounter} OR ${xingyeQr} OR ${dingqiaoCash})`;
+        if (selectedHallInfo?.cashierMode === "SELF") {
+          const hallName = selectedHallInfo.name ?? "";
+          if (hallName.includes("嵊州") && hallName.includes("国商")) return xingyeQr;
+          if (hallName.includes("丁桥")) return `(${xingyeQr} OR ${dingqiaoCash})`;
+          bindValues.push(hallId);
+          const mallCounter = `(${methodAlias}.name = '商场收银台' AND EXISTS (SELECT 1 FROM naijue_erp.payment_account_hall sp_ph WHERE sp_ph.payment_account_id = ${accountAlias}.id AND sp_ph.hall_id = $${bindValues.length}::uuid))`;
+          return `(${mallCounter} OR ${xingyeQr})`;
+        }
+        bindValues.push(hallId);
+        return `(${methodAlias}.name = '商场收银台' AND EXISTS (SELECT 1 FROM naijue_erp.payment_account_hall sp_ph WHERE sp_ph.payment_account_id = ${accountAlias}.id AND sp_ph.hall_id = $${bindValues.length}::uuid))`;
       };
       const values: unknown[] = [parameters.search]; const match = (column: string) => `strpos(lower(${column}), lower($1::text)) > 0`;
       let from: string; let where: string; let columns: string; let order = `r.name COLLATE "C", r.id`;
@@ -383,8 +388,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           // eligible account. EXISTS avoids duplicate methods/count fanout; neither
           // the method nor its accounts acquire hall ownership from the form scope.
           if (identity.role === "SALESPERSON" && parameters.hallId !== null && selectedHallInfo?.cashierMode) {
-            values.push(parameters.hallId);
-            const spPred = salespersonAccountPredicate("a", "r", values.length);
+            const spPred = salespersonAccountPredicate("a", "r", values, parameters.hallId);
             where = `r.enabled AND EXISTS (SELECT 1 FROM naijue_erp.payment_account a WHERE a.payment_method_id = r.id AND a.enabled AND ${spPred}) AND ${match("r.name")}`;
             order = `CASE r.name WHEN '商场收银台' THEN 0 WHEN '其它' THEN 1 WHEN '现金' THEN 2 ELSE 9 END, r.id`;
           } else {
@@ -396,8 +400,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           from = "FROM naijue_erp.payment_account r JOIN naijue_erp.payment_method pm ON pm.id = r.payment_method_id";
           values.push(parameters.paymentMethodId);
           if (identity.role === "SALESPERSON" && parameters.hallId !== null && selectedHallInfo?.cashierMode) {
-            values.push(parameters.hallId);
-            const spPred = salespersonAccountPredicate("r", "pm", values.length);
+            const spPred = salespersonAccountPredicate("r", "pm", values, parameters.hallId);
             where = `r.enabled AND pm.enabled AND r.payment_method_id = $2::uuid AND ${spPred} AND (${match("r.name")} OR ${match("pm.name")})`;
           } else {
             where = `r.enabled AND pm.enabled AND r.payment_method_id = $${values.length}::uuid AND (${match("r.name")} OR ${match("pm.name")})`;
