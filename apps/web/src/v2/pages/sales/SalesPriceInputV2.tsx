@@ -84,6 +84,7 @@ export function SalesPriceInputWithPopover(p: {
   return (
     <Trigger
       trigger="click"
+      clickToClose={false}
       position="br"
       popupVisible={open}
       onVisibleChange={setOpen}

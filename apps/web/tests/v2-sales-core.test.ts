@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { businessDate, entityId, version } from '../../../packages/domain/src/values.ts';
 import type { CurrentSalesReferenceItem } from '../../../packages/application/src/current-form-ports.ts';
 import type { SalesDetailDto } from '../src/sales/contracts.ts';
@@ -1229,4 +1231,9 @@ test('sales list customer scope locks salesperson to own-hall lookup and routes 
   assert.deepEqual(resolveSalesListCustomerScope('ADMIN', []), { hallId: null, useListReferences: false });
   assert.deepEqual(resolveSalesListCustomerScope('ADMIN', [entityId('hall', uid(1))]), { hallId: entityId('hall', uid(1)), useListReferences: false });
   assert.deepEqual(resolveSalesListCustomerScope('WAREHOUSE', [entityId('hall', uid(1)), entityId('hall', uid(2))]), { hallId: null, useListReferences: false });
+});
+
+test('wholesale price Trigger disables clickToClose so focus+click opens on first click', () => {
+  const src = fs.readFileSync(path.resolve(import.meta.dirname, '../src/v2/pages/sales/SalesPriceInputV2.tsx'), 'utf8');
+  assert.match(src, /<Trigger[\s\S]*clickToClose=\{false\}/);
 });
