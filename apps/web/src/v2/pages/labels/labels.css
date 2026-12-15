@@ -323,7 +323,7 @@
   color: var(--nj-color-text-secondary);
 }
 
-/* Status & matrix toolbar strip directly above the table */
+/* Status & direct template toolbar strip directly above the table */
 .lbl-status-strip {
   flex-shrink: 0;
   display: flex;
@@ -331,7 +331,11 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--nj-space-8) var(--nj-space-14);
-  padding: var(--nj-space-4) var(--nj-page-inset) var(--nj-space-10);
+  margin: 0 var(--nj-page-inset) var(--nj-space-10);
+  padding: var(--nj-space-8) var(--nj-space-12);
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-surface-header);
 }
 
 .lbl-status-info {
@@ -339,8 +343,16 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--nj-space-8);
+  flex: 1;
   min-width: 0;
   font-size: var(--nj-font-size-body);
+}
+
+.lbl-status-file {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lbl-style-code {
@@ -682,7 +694,10 @@
 /* Drawers: keep visible workbench strip on 1280px+, proper 20px padding + vertical scroll */
 @media (max-width: 1439px) {
   .lbl-drawer.arco-drawer {
-    width: min(920px, 88vw) !important;
+    width: min(860px, 86vw) !important;
+  }
+  .lbl-drawer--override.arco-drawer {
+    width: min(760px, 84vw) !important;
   }
   .lbl-drawer--defaults.arco-drawer {
     width: min(860px, 86vw) !important;
@@ -829,15 +844,17 @@
   white-space: nowrap;
 }
 
-/* Unified V2 form-select skin inside drawers & modals (matches .td-doc-meta in Drawer.css) */
+/* Unified V2 form-select skin inside drawers, modals & inline template bar (matches .td-doc-meta) */
 .lbl-drawer .nj-select.arco-select:not(.nj-select--inline) .arco-select-view,
-.lbl-print-modal .nj-select.arco-select:not(.nj-select--inline) .arco-select-view {
+.lbl-print-modal .nj-select.arco-select:not(.nj-select--inline) .arco-select-view,
+.lbl-form-select.nj-select.arco-select:not(.nj-select--inline) .arco-select-view {
   background: var(--nj-color-surface);
   border-color: var(--nj-color-border-control);
 }
 
 .lbl-drawer .nj-select.arco-select:not(.nj-select--inline):not(.arco-select-disabled) .arco-select-view:hover,
-.lbl-print-modal .nj-select.arco-select:not(.nj-select--inline):not(.arco-select-disabled) .arco-select-view:hover {
+.lbl-print-modal .nj-select.arco-select:not(.nj-select--inline):not(.arco-select-disabled) .arco-select-view:hover,
+.lbl-form-select.nj-select.arco-select:not(.nj-select--inline):not(.arco-select-disabled) .arco-select-view:hover {
   background: var(--nj-color-surface);
   border-color: var(--nj-color-primary-border);
 }
@@ -845,32 +862,52 @@
 .lbl-drawer .nj-select.arco-select:not(.nj-select--inline).arco-select-focused .arco-select-view,
 .lbl-drawer .nj-select.arco-select:not(.nj-select--inline).arco-select-open .arco-select-view,
 .lbl-print-modal .nj-select.arco-select:not(.nj-select--inline).arco-select-focused .arco-select-view,
-.lbl-print-modal .nj-select.arco-select:not(.nj-select--inline).arco-select-open .arco-select-view {
+.lbl-print-modal .nj-select.arco-select:not(.nj-select--inline).arco-select-open .arco-select-view,
+.lbl-form-select.nj-select.arco-select:not(.nj-select--inline).arco-select-focused .arco-select-view,
+.lbl-form-select.nj-select.arco-select:not(.nj-select--inline).arco-select-open .arco-select-view {
   background: var(--nj-color-surface);
   border-color: var(--nj-color-primary);
   box-shadow: var(--nj-focus-ring);
 }
 
 .lbl-drawer .nj-select.arco-select.arco-select-disabled:not(.nj-select--inline) .arco-select-view,
-.lbl-print-modal .nj-select.arco-select.arco-select-disabled:not(.nj-select--inline) .arco-select-view {
+.lbl-print-modal .nj-select.arco-select.arco-select-disabled:not(.nj-select--inline) .arco-select-view,
+.lbl-form-select.nj-select.arco-select.arco-select-disabled:not(.nj-select--inline) .arco-select-view {
   background: var(--nj-color-surface-header);
   border-color: var(--nj-color-border);
 }
 
 /* Explicit compact widths for UiSelect inside horizontal toolbars (overrides .nj-select width:100%) */
 .lbl-care-width-select.arco-select {
-  width: 104px;
+  width: 96px;
   flex: none;
 }
 
 .lbl-fit-select.arco-select {
-  width: 136px;
+  width: 144px;
   flex: none;
+}
+
+.lbl-drawer--override .lbl-fit-select.arco-select {
+  width: 108px;
 }
 
 .lbl-scope-select.arco-select {
   width: 124px;
   flex: none;
+}
+
+.lbl-scheme-select.arco-select {
+  width: 248px;
+  flex: none;
+}
+
+.lbl-override-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--nj-space-10);
 }
 
 .lbl-preview-cell {

@@ -13,6 +13,7 @@ import {
   canManageLabelTemplates,
   computeMatrixSummary,
   countConfiguredDefaultSizes,
+  detectActiveSizeScheme,
   formatFitColumnHeading,
   formatLabelPrintingRouteHash,
   formatOverridePreviewText,
@@ -276,11 +277,23 @@ test('draft dirty detection, sample selection, and override preview work accurat
   assert.equal(firstSample.offlineModel, '160/80A');
   assert.equal(firstSample.offlineSpec, '44');
 
-  // Fit heading & default group configured counter helpers
+  // Fit heading, default group configured counter, and active size scheme detection helpers
   assert.equal(formatFitColumnHeading('A版'), 'A版当前生效');
   assert.equal(formatFitColumnHeading('B型'), 'B型当前生效');
   assert.equal(formatFitColumnHeading('标准'), '标准版型当前生效');
   assert.equal(formatFitColumnHeading(''), '当前生效');
+  const menSizes = [
+    { sizeId: 's160', sizeName: '160/XS' },
+    { sizeId: 's165', sizeName: '165/S' },
+    { sizeId: 'sfree', sizeName: '无尺码' },
+  ];
+  assert.equal(detectActiveSizeScheme(menSizes, 'A版', {}), 'GROUP_DEFAULT');
+  const alphaDraft = applyStandardPresetToDraft('MEN_TOP_ALPHA', 'A版', menSizes, {}).next;
+  assert.equal(detectActiveSizeScheme(menSizes, 'A版', alphaDraft), 'MEN_TOP_ALPHA');
+  assert.equal(
+    detectActiveSizeScheme(menSizes, 'A版', { ...alphaDraft, s160: { offlineModel: '160/82A', offlineSpec: 'XS' } }),
+    'CUSTOM',
+  );
   assert.equal(
     countConfiguredDefaultSizes({
       sizeGroupId: 'sg-1',
@@ -359,11 +372,16 @@ test('v2 label printing guards: registered route, zero legacy controls/brand nam
   assert.match(cssSrc, /\.lbl-width-chip:not\(\.is-active\)/, 'inactive width chip hover must not override active chip text color');
   assert.ok(modalSrc.includes('sortLabelPrintBatchItems'), 'LabelPrintModalV2 must preserve deterministic size order');
   const tplDrawerSrc = fs.readFileSync(path.join(labelsDir, 'ProductTemplateDrawerV2.tsx'), 'utf8');
-  assert.ok(tplDrawerSrc.includes('模板文件与更新'), 'ProductTemplateDrawerV2 must use compact 4-column template table to avoid horizontal scrollbar');
-  assert.ok(tplDrawerSrc.includes('UiActionMenu'), 'ProductTemplateDrawerV2 must use UiActionMenu button dropdown for presets instead of blank UiSelect');
+  assert.ok(tplDrawerSrc.includes('特例配置'), 'ProductTemplateDrawerV2 must act as the focused 特例配置 drawer');
+  assert.ok(tplDrawerSrc.includes('GROUP_DEFAULT'), 'ProductTemplateDrawerV2 must include size-group default in the scheme selector');
+  assert.ok(tplDrawerSrc.includes('编辑特例'), 'ProductTemplateDrawerV2 must default to read-only table with 编辑特例 toggle');
   assert.ok(!tplDrawerSrc.includes('value=""'), 'ProductTemplateDrawerV2 must not render an empty-value UiSelect that looks unfilled');
-  assert.ok(tplDrawerSrc.includes('自定义本款特例'), 'ProductTemplateDrawerV2 must default to read-only table for conventional products (Scheme A)');
-  assert.ok(tplDrawerSrc.includes('formatFitColumnHeading'), 'ProductTemplateDrawerV2 must avoid duplicated fit wording like A版版型');
+  assert.ok(!tplDrawerSrc.includes('模板配置'), 'Template management must live directly on LabelPrintingPageV2, not inside the override drawer');
+  assert.ok(pageSrc.includes('特例配置'), 'LabelPrintingPageV2 must expose 特例配置 drawer entry');
+  assert.ok(pageSrc.includes('handleUploadTemplate') && pageSrc.includes('handleConfirmDeleteTemplate'), 'LabelPrintingPageV2 must manage template upload/replace/delete inline');
+  assert.ok(pageSrc.includes('workspaceMatchesKind'), 'LabelPrintingPageV2 must gate upload/missing-template actions on workspaceMatchesKind');
+  assert.ok(pageSrc.includes("activeTemplate ? (activeTemplate.careWidth ?? '') : pendingCareWidth"), 'LabelPrintingPageV2 must not let stale pendingCareWidth override an existing null-width template');
+  assert.doesNotMatch(pageSrc, /placeholder="0"/, 'Matrix quantity inputs must default to blank instead of placeholder 0');
   assert.ok(modalSrc.includes('showProductCol'), 'LabelPrintModalV2 must hide redundant product column on single-product batches');
   assert.match(cssSrc, /\.lbl-drawer\s+\.nj-select\.arco-select:not\(\.nj-select--inline\)\s+\.arco-select-view/, 'Drawer selects must use unified V2 white-bordered form surface');
   const defaultsDrawerSrc = fs.readFileSync(path.join(labelsDir, 'SizeDefaultsDrawerV2.tsx'), 'utf8');
