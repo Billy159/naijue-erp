@@ -50,6 +50,7 @@ BEGIN
       WHERE name = '杭州多立方';
     END IF;
 
+    SET CONSTRAINTS ALL IMMEDIATE;
     ALTER TABLE naijue_erp.hall ENABLE TRIGGER hall_maintenance_final_consistency;
     ALTER TABLE naijue_erp.hall ENABLE TRIGGER hall_available_administrator;
   END IF;
