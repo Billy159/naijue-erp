@@ -1,0 +1,306 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { canAccessRoute } from '../src/v2/app/route-registry-core.ts';
+import type { LabelProductWorkspace, LabelSizeDefaultGroup } from '../src/app/runtime/labels/api.ts';
+import { STANDARD_SIZE_PRESETS } from '../src/app/runtime/labels/size-reference.ts';
+import {
+  MAX_PRINT_BATCH_SKUS,
+  applyExcelReferenceToDefaultDraft,
+  applyStandardPresetToDraft,
+  bumpAllActiveQtyByTwo,
+  canManageLabelTemplates,
+  computeMatrixSummary,
+  formatLabelPrintingRouteHash,
+  formatOverridePreviewText,
+  isSizeDraftDirty,
+  isValidQtyText,
+  parseLabelPrintingRouteHash,
+  pickSampleForTemplate,
+} from '../src/v2/pages/labels/labels-core.ts';
+
+function makeSampleWorkspace(overrides?: Partial<LabelProductWorkspace>): LabelProductWorkspace {
+  return {
+    productId: 'prod-1',
+    productCode: 'JWY-2026-001',
+    productName: '精纺羊毛西服',
+    categoryName: '男装西服',
+    garmentScope: 'TOP',
+    sizeGroupId: 'sg-men-top',
+    sizeGroupName: '男装上衣',
+    retailPrice: '1280.00',
+    labelKind: 'PRICE_TAG',
+    template: null,
+    sizes: [
+      { sizeId: 'sz-170', sizeCode: '170', sizeName: '170/M', displayOrder: 1 },
+      { sizeId: 'sz-175', sizeCode: '175', sizeName: '175/L', displayOrder: 2 },
+      { sizeId: 'sz-180', sizeCode: '180', sizeName: '180/XL', displayOrder: 3 },
+    ],
+    rows: [
+      {
+        colorId: 'c-black',
+        colorName: '黑色',
+        fitId: 'f-a',
+        fitName: 'A版',
+        cells: [
+          { skuId: 'sku-1', sizeId: 'sz-170', mainBarcode: '6900000000001', offlineModel: '170/88A', offlineSpec: '48', mappingSource: 'GROUP_DEFAULT' },
+          { skuId: 'sku-2', sizeId: 'sz-175', mainBarcode: null, offlineModel: '175/92A', offlineSpec: '50', mappingSource: 'GROUP_DEFAULT' },
+          { skuId: 'sku-3', sizeId: 'sz-180', mainBarcode: '6900000000003', offlineModel: '180/96A', offlineSpec: '52', mappingSource: 'GROUP_DEFAULT' },
+        ],
+      },
+    ],
+    fits: [{ fitId: 'f-a', fitName: 'A版' }],
+    fitSizeMappings: [],
+    ...overrides,
+  };
+}
+
+test('v2 label printing enforces role permissions for ADMIN, WAREHOUSE, SALESPERSON, FINANCE, and multi-role accounts', () => {
+  assert.equal(canAccessRoute('label-printing', { role: 'ADMIN' }), true);
+  assert.equal(canAccessRoute('label-printing', { role: 'WAREHOUSE' }), true);
+  assert.equal(canAccessRoute('label-printing', { role: 'SALESPERSON' }), false);
+  assert.equal(canAccessRoute('label-printing', { role: 'FINANCE' }), false);
+  assert.equal(canAccessRoute('label-printing', { role: 'FINANCE', roles: ['FINANCE', 'WAREHOUSE'] }), true);
+
+  assert.equal(canManageLabelTemplates({ role: 'ADMIN' }), true);
+  assert.equal(canManageLabelTemplates({ role: 'WAREHOUSE' }), true);
+  assert.equal(canManageLabelTemplates({ role: 'SALESPERSON' }), false);
+  assert.equal(canManageLabelTemplates({ role: 'FINANCE' }), false);
+  assert.equal(canManageLabelTemplates({ role: 'SALESPERSON', roles: ['SALESPERSON', 'WAREHOUSE'] }), true);
+  assert.equal(canManageLabelTemplates(null), false);
+});
+
+test('v2 label printing route hash parses and formats productId and labelKind cleanly', () => {
+  assert.deepEqual(parseLabelPrintingRouteHash('#label-printing'), { productId: null, labelKind: null });
+  assert.deepEqual(parseLabelPrintingRouteHash('#label-printing?productId=p-100'), { productId: 'p-100', labelKind: null });
+  assert.deepEqual(
+    parseLabelPrintingRouteHash('#label-printing?productId=p-100&kind=CARE_LABEL'),
+    { productId: 'p-100', labelKind: 'CARE_LABEL' },
+  );
+  assert.deepEqual(parseLabelPrintingRouteHash('#label-printing?productId=p-1&kind=UNKNOWN'), { productId: 'p-1', labelKind: null });
+
+  assert.equal(formatLabelPrintingRouteHash({ productId: null, labelKind: 'PRICE_TAG' }), '#label-printing');
+  assert.equal(formatLabelPrintingRouteHash({ productId: 'p-100', labelKind: 'PRICE_TAG' }), '#label-printing?productId=p-100');
+  assert.equal(
+    formatLabelPrintingRouteHash({ productId: 'p-100', labelKind: 'CARE_LABEL' }),
+    '#label-printing?productId=p-100&kind=CARE_LABEL',
+  );
+});
+
+test('price tag mode blocks missing-barcode SKUs while preserving qtyMap across PRICE_TAG <-> CARE_LABEL toggle', () => {
+  const ws = makeSampleWorkspace();
+  // User entered qty on all 3 SKUs while in CARE_LABEL mode (sku-2 has no mainBarcode)
+  const qtyMap = { 'sku-1': '3', 'sku-2': '5', 'sku-3': '2' };
+
+  const careSummary = computeMatrixSummary(ws, 'CARE_LABEL', qtyMap);
+  assert.equal(careSummary.activeSkuSet.size, 3);
+  assert.equal(careSummary.missingBarcodeCount, 0);
+  assert.equal(careSummary.skippedWithQtyCount, 0);
+  assert.equal(careSummary.selectedSkuCount, 3);
+  assert.equal(careSummary.totalSelectedQty, 10);
+
+  // Switch back to PRICE_TAG with the exact same qtyMap preserved
+  const priceSummary = computeMatrixSummary(ws, 'PRICE_TAG', qtyMap);
+  assert.equal(priceSummary.activeSkuSet.has('sku-1'), true);
+  assert.equal(priceSummary.activeSkuSet.has('sku-2'), false);
+  assert.equal(priceSummary.activeSkuSet.has('sku-3'), true);
+  assert.equal(priceSummary.missingBarcodeCount, 1);
+  assert.equal(priceSummary.skippedWithQtyCount, 1);
+  assert.equal(priceSummary.selectedSkuCount, 2);
+  assert.equal(priceSummary.totalSelectedQty, 5);
+  assert.deepEqual(priceSummary.printableItems, [
+    { skuId: 'sku-1', quantity: 3 },
+    { skuId: 'sku-3', quantity: 2 },
+  ]);
+
+  // +2 bump in PRICE_TAG mode skips missing-barcode sku-2 without erasing its stored care-label qty
+  const bumped = bumpAllActiveQtyByTwo(priceSummary.activeSkuSet, qtyMap);
+  assert.equal(bumped.ok, true);
+  if (bumped.ok) {
+    assert.equal(bumped.next['sku-1'], '5');
+    assert.equal(bumped.next['sku-2'], '5');
+    assert.equal(bumped.next['sku-3'], '4');
+  }
+});
+
+test('quantity validation and 2000-SKU batch limit guard work accurately', () => {
+  assert.equal(isValidQtyText(''), true);
+  assert.equal(isValidQtyText('0'), true);
+  assert.equal(isValidQtyText('1000000'), true);
+  assert.equal(isValidQtyText('1000001'), false);
+  assert.equal(isValidQtyText('-1'), false);
+  assert.equal(isValidQtyText('1.5'), false);
+  assert.equal(isValidQtyText('abc'), false);
+
+  const cells = Array.from({ length: MAX_PRINT_BATCH_SKUS + 1 }, (_, i) => ({
+    skuId: `sku-${i}`,
+    sizeId: 'sz-170',
+    mainBarcode: `690000${String(i).padStart(7, '0')}`,
+    offlineModel: '170/88A',
+    offlineSpec: '48',
+    mappingSource: 'GROUP_DEFAULT' as const,
+  }));
+  const ws = makeSampleWorkspace({
+    rows: [{ colorId: 'c1', colorName: '黑', fitId: 'f1', fitName: 'A版', cells }],
+  });
+  const qtyAll: Record<string, string> = {};
+  for (let i = 0; i < MAX_PRINT_BATCH_SKUS; i++) qtyAll[`sku-${i}`] = '1';
+
+  const atLimit = computeMatrixSummary(ws, 'PRICE_TAG', qtyAll);
+  assert.equal(atLimit.selectedSkuCount, MAX_PRINT_BATCH_SKUS);
+  assert.equal(atLimit.exceedsBatchLimit, false);
+
+  qtyAll[`sku-${MAX_PRINT_BATCH_SKUS}`] = '1';
+  const overLimit = computeMatrixSummary(ws, 'PRICE_TAG', qtyAll);
+  assert.equal(overLimit.selectedSkuCount, MAX_PRINT_BATCH_SKUS + 1);
+  assert.equal(overLimit.exceedsBatchLimit, true);
+
+  const bumpBlocked = bumpAllActiveQtyByTwo(overLimit.activeSkuSet, {});
+  assert.equal(bumpBlocked.ok, false);
+});
+
+test('all 9 standard presets and women garmentScope guard work with 杰威亚标准对照 copy', () => {
+  assert.equal(STANDARD_SIZE_PRESETS.length, 9);
+
+  // Verify Men Alpha & Men Knit Chest presets
+  const alphaRes = applyStandardPresetToDraft(
+    'MEN_TOP_ALPHA',
+    'A版',
+    [{ sizeId: 's1', sizeName: '170/M' }, { sizeId: 's2', sizeName: '175/L' }],
+    {},
+  );
+  assert.equal(alphaRes.filled, 2);
+  assert.deepEqual(alphaRes.next['s1'], { offlineModel: '170/88A', offlineSpec: 'M' });
+  assert.deepEqual(alphaRes.next['s2'], { offlineModel: '175/92A', offlineSpec: 'L' });
+
+  const knitRes = applyStandardPresetToDraft(
+    'MEN_KNIT_CHEST',
+    'B版',
+    [{ sizeId: 'k1', sizeName: '105' }, { sizeId: 'k2', sizeName: '110' }],
+    {},
+  );
+  assert.equal(knitRes.filled, 2);
+  assert.deepEqual(knitRes.next['k1'], { offlineModel: '165/88B', offlineSpec: '105' });
+
+  // Women group with ALL scope must be blocked
+  const womenGroup: LabelSizeDefaultGroup = {
+    sizeGroupId: 'sg-women',
+    sizeGroupName: '女装尺码组',
+    sizes: [
+      { sizeId: 'w1', sizeCode: '160', sizeName: '160/M', displayOrder: 1 },
+      { sizeId: 'w2', sizeCode: '165', sizeName: '165/L', displayOrder: 2 },
+    ],
+    fits: [{ fitId: 'fa', fitName: 'A版' }],
+    mappings: [],
+  };
+  const blocked = applyExcelReferenceToDefaultDraft(womenGroup, 'fa', 'ALL', {});
+  assert.equal(blocked.blocked, true);
+  assert.match(blocked.message, /仅上装.*仅裤装/);
+
+  // Women group with TOP scope fills only empty rows and uses 杰威亚标准对照
+  const topFilled = applyExcelReferenceToDefaultDraft(womenGroup, 'fa', 'TOP', {
+    w1: { offlineModel: '160/84A', offlineSpec: 'CUSTOM' },
+  });
+  assert.equal(topFilled.blocked, false);
+  if (!topFilled.blocked) {
+    assert.equal(topFilled.filled, 1);
+    assert.deepEqual(topFilled.next['w1'], { offlineModel: '160/84A', offlineSpec: 'CUSTOM' });
+    assert.deepEqual(topFilled.next['w2'], { offlineModel: '165/88A', offlineSpec: 'L' });
+    assert.match(topFilled.message, /杰威亚标准对照/);
+    assert.doesNotMatch(topFilled.message, /奈爵|杰卫亚/);
+  }
+});
+
+test('draft dirty detection, sample selection, and override preview work accurately', () => {
+  assert.equal(
+    isSizeDraftDirty(['s1'], { s1: { offlineModel: '170/88A', offlineSpec: '48' } }, { s1: { offlineModel: '170/88A', offlineSpec: '48' } }),
+    false,
+  );
+  assert.equal(
+    isSizeDraftDirty(['s1'], { s1: { offlineModel: '170/88A', offlineSpec: '48' } }, { s1: { offlineModel: '170/92B', offlineSpec: '48' } }),
+    true,
+  );
+
+  const wsNoFirstBc = makeSampleWorkspace({
+    rows: [
+      {
+        colorId: 'c1',
+        colorName: '藏青',
+        fitId: 'f1',
+        fitName: 'A版',
+        cells: [
+          { skuId: 's-no', sizeId: 'sz-170', mainBarcode: null, offlineModel: '170/88A', offlineSpec: '48', mappingSource: 'GROUP_DEFAULT' },
+          { skuId: 's-ok', sizeId: 'sz-175', mainBarcode: '6900000000999', offlineModel: '175/92A', offlineSpec: '50', mappingSource: 'GROUP_DEFAULT' },
+        ],
+      },
+    ],
+  });
+  assert.equal(pickSampleForTemplate(wsNoFirstBc, 'PRICE_TAG').mainBarcode, '6900000000999');
+  assert.equal(pickSampleForTemplate(wsNoFirstBc, 'CARE_LABEL').sizeName, '170/M');
+
+  assert.equal(
+    formatOverridePreviewText('', '', { offlineModel: '170/88A', offlineSpec: '48', overrideModel: '170/90A', overrideSpec: '' }, '170/M'),
+    '（沿用默认号型）(48)',
+  );
+});
+
+test('v2 label printing guards: registered route, zero legacy controls/brand names, and intact print safety state machine', () => {
+  const root = process.cwd();
+  const labelsDir = path.join(root, 'apps/web/src/v2/pages/labels');
+  const files = fs.readdirSync(labelsDir).filter(f => f.endsWith('.ts') || f.endsWith('.tsx'));
+  assert.ok(files.length >= 6);
+
+  for (const file of files) {
+    const src = fs.readFileSync(path.join(labelsDir, file), 'utf8');
+    assert.doesNotMatch(src, /\bwindow\.confirm\s*\(/, `${file} must not use native window.confirm`);
+    assert.doesNotMatch(src, /<select\b/, `${file} must not use native <select>`);
+    // Guard against stale brand names in UI copy (storage key naijue_lbl_batch is an internal compatibility key)
+    const stripped = src.replace(/naijue_lbl_batch|naijue-erp/g, '');
+    assert.doesNotMatch(stripped, /奈爵|杰卫亚/, `${file} must not contain stale brand names`);
+  }
+
+  const registrySrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/app/registry.ts'), 'utf8');
+  assert.match(registrySrc, /key:\s*'label-printing'/);
+
+  const modalSrc = fs.readFileSync(path.join(labelsDir, 'LabelPrintModalV2.tsx'), 'utf8');
+  for (const token of [
+    'setLabelPrintActive(true)',
+    'setLabelPrintActive(false)',
+    'beforeunload',
+    'sessionStorage',
+    'reconcileAttemptedJobs',
+    'checkLabelBridgeCompletedJobs',
+    'uncertainSkuIds',
+    'expectedTemplateId',
+    'expectedSha256',
+    'expectedVersion',
+    'openLocalPrinterPreferences',
+    'selfUpdateLocalPrintHelper',
+    'downloadBtwFileToBrowser',
+  ]) {
+    assert.ok(modalSrc.includes(token), `LabelPrintModalV2 must retain ${token}`);
+  }
+
+  const pageSrc = fs.readFileSync(path.join(labelsDir, 'LabelPrintingPageV2.tsx'), 'utf8');
+  assert.ok(pageSrc.includes('registerLeaveGuard'), 'LabelPrintingPageV2 must register V2 leave guard');
+  assert.ok(pageSrc.includes('UiProductPicker'), 'LabelPrintingPageV2 must reuse UiProductPicker');
+  // Regression guards from independent read-only audit:
+  assert.doesNotMatch(pageSrc, /useEffect\([^)]*onRouteChange\s*\(/s, 'LabelPrintingPageV2 must not call onRouteChange inside useEffect (breaks browser back/reset)');
+  assert.ok(modalSrc.includes('errorMsg || uncertainSkuIds.length > 0'), 'LabelPrintModalV2 must keep uncertainSkuIds recovery UI visible even if errorMsg is cleared');
+
+  for (const drawerFile of ['ProductTemplateDrawerV2.tsx', 'SizeDefaultsDrawerV2.tsx']) {
+    const dSrc = fs.readFileSync(path.join(labelsDir, drawerFile), 'utf8');
+    assert.doesNotMatch(dSrc, /\{\s*value:\s*''\s*,\s*label:/, `${drawerFile} must use non-empty sentinel values for UiSelect choices`);
+  }
+
+  for (const docModal of [
+    'apps/web/src/v2/pages/transfer/TransferLabelModalV2.tsx',
+    'apps/web/src/v2/pages/purchase/PurchaseLabelModalV2.tsx',
+    'apps/web/src/v2/pages/sales/SalesLabelModalV2.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(root, docModal), 'utf8');
+    assert.ok(src.includes('LabelPrintModalV2'), `${docModal} must use LabelPrintModalV2`);
+    assert.ok(!src.includes("from '../../../app/runtime/labels/label-print-modal.tsx'"), `${docModal} should not import legacy LabelPrintModal`);
+  }
+});

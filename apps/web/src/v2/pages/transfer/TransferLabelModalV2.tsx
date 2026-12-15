@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createLabelApiClient, type LabelPrintBatchResult } from '../../../app/runtime/labels/api.ts';
-import { LabelPrintModal } from '../../../app/runtime/labels/label-print-modal.tsx';
-import { ensureLabelPrintingStyles } from '../../../app/runtime/labels/styles.ts';
+import { LabelPrintModalV2 } from '../labels/LabelPrintModalV2.tsx';
 import { UiAlertBar, UiButton, UiCellLink, UiDetailTable, UiFilterInput, UiModal } from '../../ui/index.ts';
 
 export interface V2LabelLineInput {
@@ -96,7 +95,6 @@ export function TransferLabelModalHostV2(p: {
       setResolving(false);
       return;
     }
-    ensureLabelPrintingStyles();
     setError(null);
     if (p.request.kind === 'row') {
       const init: Record<string, string> = {};
@@ -164,7 +162,7 @@ export function TransferLabelModalHostV2(p: {
 
   if (batch) {
     return (
-      <LabelPrintModal
+      <LabelPrintModalV2
         api={api}
         batch={batch.res}
         requestedItems={batch.items}

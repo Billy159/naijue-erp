@@ -1,0 +1,947 @@
+import './labels.css';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  openLabelInBarTender,
+  pollLabelBarTenderEdit,
+  probeLocalPrintBridge,
+  type LocalPrintBridgeStatus,
+} from '../../../components/local-print-bridge.ts';
+import {
+  base64ToUint8,
+  createLabelApiClient,
+  downloadBtwFileToBrowser,
+  formatLabelSizeText,
+  labelTemplateCacheKey,
+  syncTemplatesToLocalBridge,
+  type LabelKind,
+  type LabelPrintBatchResult,
+  type LabelProductSearchItem,
+  type LabelProductWorkspace,
+} from '../../../app/runtime/labels/api.ts';
+import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
+import { HttpQueryError } from '../../../transport/http-query.ts';
+import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
+import { groupRetouchedImages } from '../transfer/adapters.ts';
+import type { V2RegisteredPageProps } from '../../app/registry.ts';
+import {
+  UiAlertBar,
+  UiButton,
+  UiListPage,
+  UiPageHeader,
+  UiProductPicker,
+  UiSegmented,
+  UiStatusTag,
+  type ProductChoice,
+  type UiProductSearchPageResult,
+} from '../../ui/index.ts';
+import {
+  bumpAllActiveQtyByTwo,
+  canManageLabelTemplates,
+  computeMatrixSummary,
+  isValidQtyText,
+  MAX_PRINT_BATCH_SKUS,
+  readRecentLabelProducts,
+  saveRecentLabelProduct,
+  type LabelBarTenderEditSession,
+  type LabelPrintingRouteState,
+  type RecentLabelProduct,
+} from './labels-core.ts';
+import { LabelHelperCapsuleV2 } from './LabelHelperCapsuleV2.tsx';
+import { LabelPrintModalV2 } from './LabelPrintModalV2.tsx';
+import { ProductTemplateDrawerV2 } from './ProductTemplateDrawerV2.tsx';
+import { SizeDefaultsDrawerV2 } from './SizeDefaultsDrawerV2.tsx';
+import { TemplatePreviewModalV2, type TemplatePreviewTarget } from './TemplatePreviewModalV2.tsx';
+
+const KIND_SEG_ITEMS = [
+  { value: 'PRICE_TAG' as const, label: '价格牌' },
+  { value: 'CARE_LABEL' as const, label: '洗水唛' },
+];
+
+interface ToastBanner {
+  readonly id: number;
+  readonly tone: 'info' | 'success' | 'warning' | 'danger';
+  readonly message: string;
+}
+
+export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteState>) {
+  const { session, principal, initialRoute, registerLeaveGuard, onRouteChange } = p;
+  const scope = useMemo(() => session.reads.createScope(`v2-label-printing:${principal.accountId}`), [session.reads, principal.accountId]);
+  useEffect(() => () => scope.dispose(), [scope]);
+
+  const canManage = useMemo(() => canManageLabelTemplates(principal), [principal]);
+  const productReader = useMemo(() => createProductHttpReader(session.http), [session.http]);
+  const showSupplier = canViewProductSupplier(scope.identity);
+  const showYear = canViewProductYear(scope.identity);
+
+  const onAccessFailureRef = useRef(session.onAccessFailure);
+  onAccessFailureRef.current = session.onAccessFailure;
+  const api = useMemo(
+    () =>
+      createLabelApiClient(session.http.basePath, err => {
+        if (!scope.active) return;
+        onAccessFailureRef.current(err);
+        scope.dispose();
+      }),
+    [session.http.basePath, scope],
+  );
+
+  const [labelKind, setLabelKind] = useState<LabelKind>(initialRoute.labelKind ?? 'PRICE_TAG');
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(initialRoute.productId ?? null);
+  const [bridge, setBridge] = useState<LocalPrintBridgeStatus>({ connected: false, printers: [] });
+  const [recentProducts, setRecentProducts] = useState<readonly RecentLabelProduct[]>(() =>
+    readRecentLabelProducts(principal.accountId),
+  );
+
+  const [productCache, setProductCache] = useState<ReadonlyMap<string, ProductChoice>>(() => {
+    const map = new Map<string, ProductChoice>();
+    for (const r of readRecentLabelProducts(principal.accountId)) {
+      map.set(r.productId, { id: r.productId, styleCode: r.productCode, name: r.productName, systemCode: '' });
+    }
+    return map;
+  });
+  const productCacheRef = useRef(productCache);
+  productCacheRef.current = productCache;
+
+  const mergeProductChoices = useCallback((items: readonly ProductChoice[]) => {
+    if (!items.length) return;
+    const next = new Map(productCacheRef.current);
+    let changed = false;
+    for (const item of items) {
+      const prev = next.get(item.id);
+      if (!prev || prev.styleCode !== item.styleCode || prev.name !== item.name || prev.category !== item.category) {
+        next.set(item.id, { ...prev, ...item });
+        changed = true;
+      }
+    }
+    if (changed) {
+      productCacheRef.current = next;
+      setProductCache(next);
+    }
+  }, []);
+
+  const [workspace, setWorkspace] = useState<LabelProductWorkspace | null>(null);
+  const [wsLoading, setWsLoading] = useState(false);
+  const [wsError, setWsError] = useState<string | null>(null);
+  const [qtyMap, setQtyMap] = useState<Record<string, string>>({});
+
+  const [printBatch, setPrintBatch] = useState<{
+    res: LabelPrintBatchResult;
+    items: readonly { skuId: string; quantity: number }[];
+  } | null>(null);
+  const [resolvingBatch, setResolvingBatch] = useState(false);
+  const [isPrinting, setIsPrinting] = useState(false);
+
+  const [templateDrawerOpen, setTemplateDrawerOpen] = useState(false);
+  const [defaultsDrawerOpen, setDefaultsDrawerOpen] = useState(false);
+  const [templateDrawerDirty, setTemplateDrawerDirty] = useState(false);
+  const [defaultsDrawerDirty, setDefaultsDrawerDirty] = useState(false);
+  const [templateReloadTick, setTemplateReloadTick] = useState(0);
+  const [previewTarget, setPreviewTarget] = useState<TemplatePreviewTarget | null>(null);
+
+  const [editSession, setEditSession] = useState<LabelBarTenderEditSession | null>(null);
+  const [syncingEdit, setSyncingEdit] = useState(false);
+
+  const [toast, setToast] = useState<ToastBanner | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const toastIdRef = useRef(0);
+
+  const notify = useCallback((message: string, tone: 'info' | 'success' | 'warning' | 'danger' = 'info') => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    const id = ++toastIdRef.current;
+    setToast({ id, tone, message });
+    if (tone === 'success' || tone === 'info') {
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setToast(cur => (cur?.id === id ? null : cur));
+      }, 4000);
+    }
+  }, []);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+  }, []);
+
+  const wsSeqRef = useRef(0);
+  const resolveSeqRef = useRef(0);
+  const prevProductIdRef = useRef<string | null>(null);
+  const labelKindRef = useRef<LabelKind>(labelKind);
+  labelKindRef.current = labelKind;
+  const selectedProductIdRef = useRef<string | null>(selectedProductId);
+  selectedProductIdRef.current = selectedProductId;
+  const printingRef = useRef(isPrinting);
+  printingRef.current = isPrinting;
+  const dirtyRef = useRef(false);
+  dirtyRef.current = templateDrawerDirty || defaultsDrawerDirty;
+
+  useEffect(() => {
+    void probeLocalPrintBridge().then(setBridge);
+  }, []);
+
+  useEffect(() => {
+    setRecentProducts(readRecentLabelProducts(principal.accountId));
+  }, [principal.accountId]);
+
+  const lastExternalRouteRef = useRef(initialRoute);
+  useEffect(() => {
+    if (lastExternalRouteRef.current === initialRoute) return;
+    lastExternalRouteRef.current = initialRoute;
+    setSelectedProductId(initialRoute.productId ?? null);
+    setLabelKind(initialRoute.labelKind ?? 'PRICE_TAG');
+  }, [initialRoute]);
+
+  const handleSelectProduct = useCallback((nextId: string | null) => {
+    setSelectedProductId(nextId);
+    onRouteChange({ productId: nextId, labelKind: labelKindRef.current });
+  }, [onRouteChange]);
+
+  const handleSwitchLabelKind = useCallback((nextKind: LabelKind) => {
+    setLabelKind(nextKind);
+    onRouteChange({ productId: selectedProductIdRef.current, labelKind: nextKind });
+  }, [onRouteChange]);
+
+  useEffect(() => {
+    if (!registerLeaveGuard) return;
+    registerLeaveGuard(() => {
+      if (printingRef.current) {
+        return {
+          canLeave: false,
+          blockedTitle: '标签还在打印中',
+          blockedReason: '请等这批标签打印完成后，再切换或离开当前页面。',
+        };
+      }
+      if (dirtyRef.current) {
+        return {
+          canLeave: false,
+          forceDiscard: () => {
+            setTemplateDrawerOpen(false);
+            setDefaultsDrawerOpen(false);
+            setTemplateDrawerDirty(false);
+            setDefaultsDrawerDirty(false);
+          },
+        };
+      }
+      return { canLeave: true };
+    });
+  }, [registerLeaveGuard]);
+
+  const loadWorkspace = useCallback(async (productId: string, kind: LabelKind, resetQty: boolean) => {
+    const seq = ++wsSeqRef.current;
+    resolveSeqRef.current++;
+    setResolvingBatch(false);
+    setWsLoading(true);
+    setWsError(null);
+    if (resetQty) {
+      setWorkspace(null);
+      setQtyMap({});
+      setPrintBatch(null);
+      setPreviewTarget(null);
+    }
+    try {
+      const ws = await api.readProductWorkspace(productId, kind);
+      if (wsSeqRef.current !== seq) return;
+      setWorkspace(ws);
+      mergeProductChoices([
+        {
+          id: ws.productId,
+          styleCode: ws.productCode,
+          name: ws.productName,
+          systemCode: '',
+          category: ws.categoryName,
+          ...(ws.retailPrice ? { retailPrice: ws.retailPrice } : {}),
+        },
+      ]);
+    } catch (err) {
+      if (wsSeqRef.current === seq) {
+        setWsError(err instanceof Error ? err.message : '加载商品规格失败');
+      }
+    } finally {
+      if (wsSeqRef.current === seq) setWsLoading(false);
+    }
+  }, [api, mergeProductChoices]);
+
+  useEffect(() => {
+    if (!selectedProductId) {
+      wsSeqRef.current++;
+      resolveSeqRef.current++;
+      prevProductIdRef.current = null;
+      setWorkspace(null);
+      setWsLoading(false);
+      setWsError(null);
+      setQtyMap({});
+      setPrintBatch(null);
+      setResolvingBatch(false);
+      setPreviewTarget(null);
+      setTemplateDrawerOpen(false);
+      return;
+    }
+    // 同款切换价格牌/洗水唛时保留已填张数，仅切换货号时清空
+    const changedProduct = prevProductIdRef.current !== selectedProductId;
+    prevProductIdRef.current = selectedProductId;
+    void loadWorkspace(selectedProductId, labelKind, changedProduct);
+  }, [selectedProductId, labelKind, loadWorkspace]);
+
+  // 2.5s poll BarTender edit session
+  useEffect(() => {
+    if (!editSession || editSession.changed) return;
+    const currentEditId = editSession.editId;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await pollLabelBarTenderEdit(currentEditId);
+        const b64 = res.bytesBase64;
+        if (res.changed && b64) {
+          setEditSession(prev => (prev && prev.editId === currentEditId ? { ...prev, changed: true, bytesBase64: b64 } : prev));
+        }
+      } catch { /* ignore */ }
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [editSession]);
+
+  const toPickerChoice = (item: LabelProductSearchItem): ProductChoice => ({
+    id: item.productId,
+    styleCode: item.productCode,
+    name: item.productName,
+    systemCode: '',
+    category: item.categoryName,
+    ...(item.seasonName ? { season: item.seasonName } : {}),
+    ...(item.retailPrice ? { retailPrice: item.retailPrice } : {}),
+  });
+
+  const searchProductPage = useCallback(async (term: string, page: number, abortSignal: AbortSignal): Promise<UiProductSearchPageResult> => {
+    const signal = AbortSignal.any([scope.signal, abortSignal]);
+    let res = await api.searchProducts({ search: term, labelKind: labelKindRef.current, page, pageSize: 20 }, signal);
+    if (signal.aborted) return { ids: [], hasMore: false };
+    if (res.total === 0 && term !== term.toUpperCase()) {
+      res = await api.searchProducts({ search: term.toUpperCase(), labelKind: labelKindRef.current, page, pageSize: 20 }, signal);
+      if (signal.aborted) return { ids: [], hasMore: false };
+    }
+    mergeProductChoices(res.items.map(toPickerChoice));
+    return {
+      ids: res.items.map(it => it.productId),
+      hasMore: page * 20 < res.total && res.items.length > 0,
+      total: res.total,
+    };
+  }, [api, scope.signal, mergeProductChoices]);
+
+  const readProductDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
+    const signal = AbortSignal.any([scope.signal, abortSignal]);
+    const req = { parameters: { productId: id }, signal, identity: scope.identity, routeInstanceId: scope.routeInstanceId, entityId: id };
+    try {
+      const [basics, specs, images] = await Promise.all([
+        productReader.readProductBasics(req),
+        productReader.readProductSpecifications(req).catch(err => {
+          if (err instanceof HttpQueryError && (err.kind === 'forbidden' || err.kind === 'unauthenticated')) throw err;
+          return null;
+        }),
+        productReader.readProductImages(req).catch(err => {
+          if (err instanceof HttpQueryError && (err.kind === 'forbidden' || err.kind === 'unauthenticated')) throw err;
+          return null;
+        }),
+      ]);
+      const code = basics?.code ?? '';
+      const { flatUrls, groups } = groupRetouchedImages(code, images?.images);
+      const attrs: Record<string, string> = {};
+      if (showYear && basics?.yearLabel) attrs['年份'] = basics.yearLabel;
+      if (basics?.thickness) attrs['厚薄'] = basics.thickness;
+      if (basics?.collarPantsType) attrs['领型 / 裤型'] = basics.collarPantsType;
+      return {
+        id,
+        styleCode: code,
+        name: basics?.name ?? '',
+        systemCode: basics?.systemCode ?? '',
+        ...(basics?.categoryLabel ? { category: basics.categoryLabel } : {}),
+        ...(basics?.retailPrice ? { retailPrice: basics.retailPrice } : {}),
+        ...(basics?.seasonLabel ? { season: basics.seasonLabel } : {}),
+        ...(showSupplier && basics?.supplierLabel ? { supplier: basics.supplierLabel } : {}),
+        ...(specs?.colors?.length ? { colors: specs.colors.map(c => c.label) } : {}),
+        ...(specs?.fits?.length ? { fit: specs.fits.map(f => f.label).join(' / ') } : {}),
+        ...(flatUrls.length ? { photos: flatUrls } : {}),
+        ...(groups.length ? { photoGroups: groups } : {}),
+        ...(Object.keys(attrs).length ? { attributes: attrs } : {}),
+      };
+    } catch (err) {
+      if (!signal.aborted && err instanceof HttpQueryError && (err.kind === 'forbidden' || err.kind === 'unauthenticated')) {
+        session.onAccessFailure(err);
+      }
+      throw err;
+    }
+  }, [productReader, scope, session, showSupplier, showYear]);
+
+  const pickerProducts = useMemo(() => [...productCache.values()], [productCache]);
+  const summary = useMemo(() => computeMatrixSummary(workspace, labelKind, qtyMap), [workspace, labelKind, qtyMap]);
+  const activeTemplate = !wsLoading && workspace?.template?.labelKind === labelKind ? workspace.template : null;
+
+  const handleOpenTemplateInBarTender = useCallback(async (
+    productId: string,
+    kind: LabelKind,
+    template: NonNullable<LabelProductWorkspace['template']>,
+  ) => {
+    const status = await probeLocalPrintBridge();
+    setBridge(status);
+    try {
+      if (!status.connected || (status.version ?? 0) < 9 || !status.bartenderReady) {
+        await downloadBtwFileToBrowser(api, productId, kind, template.fileName);
+        notify(`未连接本机打印小助手，已直接下载「${template.fileName}」，可直接用 BarTender 打开，改完后点「替换」上传`, 'info');
+        return;
+      }
+      const shaMap = await syncTemplatesToLocalBridge(api, [template]);
+      const actualSha = shaMap.get(labelTemplateCacheKey(template)) ?? template.sha256;
+      const opened = await openLabelInBarTender({ sha256: actualSha, fileName: template.fileName });
+      setEditSession({
+        editId: opened.editId,
+        productId,
+        labelKind: kind,
+        fileName: template.fileName,
+        initialTemplateId: template.id,
+        initialSha256: opened.initialSha256,
+        initialVersion: template.version,
+        changed: false,
+      });
+      notify(`已在 BarTender 中打开「${template.fileName}」，保存后可一键同步回 ERP`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '打开 BarTender 失败', 'danger');
+    }
+  }, [api, notify]);
+
+  const handleSyncEdited = useCallback(async () => {
+    if (!editSession) return;
+    setSyncingEdit(true);
+    try {
+      const latest = await pollLabelBarTenderEdit(editSession.editId);
+      if (!latest.changed || !latest.bytesBase64) {
+        setEditSession(prev => (prev && prev.editId === editSession.editId ? { ...prev, changed: false } : prev));
+        notify('当前本地文件与打开时一致，无需同步', 'info');
+        return;
+      }
+      await api.uploadTemplate({
+        productId: editSession.productId,
+        labelKind: editSession.labelKind,
+        fileName: editSession.fileName,
+        careWidth: null,
+        expectedTemplateId: editSession.initialTemplateId,
+        expectedSha256: editSession.initialSha256,
+        expectedVersion: editSession.initialVersion,
+        bytes: base64ToUint8(latest.bytesBase64),
+      });
+      const { productId: pid, labelKind: kind } = editSession;
+      setEditSession(null);
+      notify('模板修改已同步回 ERP 模板库', 'success');
+      setPreviewTarget(prev => (prev && prev.ws.productId === pid && prev.template.labelKind === kind ? null : prev));
+      if (selectedProductIdRef.current === pid && labelKindRef.current === kind) {
+        void loadWorkspace(pid, kind, false);
+      }
+      setTemplateReloadTick(t => t + 1);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '同步模板失败', 'danger');
+    } finally {
+      setSyncingEdit(false);
+    }
+  }, [api, editSession, loadWorkspace, notify]);
+
+  const handleBumpAllPlus2 = () => {
+    if (!workspace) return;
+    const res = bumpAllActiveQtyByTwo(summary.activeSkuSet, qtyMap);
+    if (!res.ok) {
+      notify(res.message, 'warning');
+      return;
+    }
+    setQtyMap(res.next);
+  };
+
+  const handleResolveAndOpenModal = async () => {
+    if (summary.hasInvalidQty) {
+      setWsError('存在无效或超限打印张数，请修正后再打印');
+      return;
+    }
+    if (summary.exceedsBatchLimit) {
+      setWsError(`单次最多打印 ${MAX_PRINT_BATCH_SKUS} 个规格，请分批填写`);
+      return;
+    }
+    if (summary.printableItems.length === 0) {
+      notify('请先填写至少一个尺码的打印张数', 'warning');
+      return;
+    }
+    const seq = ++resolveSeqRef.current;
+    const reqProductId = selectedProductIdRef.current;
+    const reqKind = labelKindRef.current;
+    setResolvingBatch(true);
+    setWsError(null);
+    try {
+      const res = await api.resolvePrintBatch({ labelKind: reqKind, items: summary.printableItems });
+      if (resolveSeqRef.current === seq && selectedProductIdRef.current === reqProductId && labelKindRef.current === reqKind) {
+        setPrintBatch({ res, items: summary.printableItems });
+        if (workspace) {
+          setRecentProducts(
+            saveRecentLabelProduct(principal.accountId, {
+              productId: workspace.productId,
+              productCode: workspace.productCode,
+              productName: workspace.productName,
+              lastKind: reqKind,
+            }),
+          );
+        }
+      }
+    } catch (err) {
+      if (resolveSeqRef.current === seq && selectedProductIdRef.current === reqProductId && labelKindRef.current === reqKind) {
+        setWsError(err instanceof Error ? err.message : '准备打印数据失败');
+      }
+    } finally {
+      if (resolveSeqRef.current === seq) setResolvingBatch(false);
+    }
+  };
+
+  // Keyboard navigation across editable matrix inputs
+  const matrixRef = useRef<HTMLTableElement | null>(null);
+  const handleMatrixKeyDown = (e: React.KeyboardEvent<HTMLInputElement>, rowIdx: number, colIdx: number) => {
+    if (!['Enter', 'ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
+    const table = matrixRef.current;
+    if (!table) return;
+    const inputs = Array.from(table.querySelectorAll<HTMLInputElement>('input[data-lbl-r]:not(:disabled)'));
+    const curIdx = inputs.indexOf(e.currentTarget);
+    if (curIdx < 0) return;
+
+    let target: HTMLInputElement | undefined;
+    if (e.key === 'Enter' || e.key === 'ArrowRight') {
+      target = inputs[curIdx + 1];
+    } else if (e.key === 'ArrowLeft') {
+      target = inputs[curIdx - 1];
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const dir = e.key === 'ArrowDown' ? 1 : -1;
+      const sameCol = inputs.find(el => Number(el.dataset.lblR) === rowIdx + dir && Number(el.dataset.lblC) === colIdx);
+      target = sameCol ?? inputs.find(el => Number(el.dataset.lblR) === rowIdx + dir);
+    }
+    if (target) {
+      e.preventDefault();
+      target.focus();
+      target.select();
+    }
+  };
+
+  const printDisabledReason = summary.hasInvalidQty
+    ? '存在无效或超限打印张数，请先修正'
+    : summary.exceedsBatchLimit
+      ? `单次最多打印 ${MAX_PRINT_BATCH_SKUS} 个规格，请分批填数`
+      : !activeTemplate
+        ? `当前商品尚未上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`
+        : summary.totalSelectedQty === 0
+          ? '请先在下方表格中填写打印张数'
+          : undefined;
+
+  const hasAnyQtyInput = Object.values(qtyMap).some(v => v.trim() !== '');
+
+  return (
+    <UiListPage className="lbl-page">
+      <UiPageHeader
+        title="标签打印"
+        actions={
+          <div className="lbl-header-actions">
+            {canManage ? (
+              <UiButton type="secondary" disabled={isPrinting} onClick={() => setDefaultsDrawerOpen(true)}>
+                尺码组默认号型
+              </UiButton>
+            ) : null}
+            <LabelHelperCapsuleV2 bridge={bridge} onBridgeChange={setBridge} onNotify={notify} />
+          </div>
+        }
+      />
+
+      {(toast || (editSession?.changed && canManage)) ? (
+        <div className="lbl-alerts-stack">
+          {editSession?.changed && canManage ? (
+            <UiAlertBar
+              tone="success"
+              label="BarTender 已保存"
+              actions={
+                <>
+                  <UiButton type="text" disabled={syncingEdit} onClick={() => setEditSession(null)}>暂不同步</UiButton>
+                  <UiButton type="primary" loading={syncingEdit} onClick={() => void handleSyncEdited()}>
+                    {syncingEdit ? '同步中…' : '一键同步回 ERP'}
+                  </UiButton>
+                </>
+              }
+            >
+              检测到你在 BarTender 中保存了「{editSession.fileName}」的修改，是否立即同步回 ERP 模板库？
+            </UiAlertBar>
+          ) : null}
+          {toast ? (
+            <UiAlertBar
+              tone={toast.tone}
+              label={toast.tone === 'danger' ? '错误' : toast.tone === 'warning' ? '提示' : toast.tone === 'success' ? '完成' : '提示'}
+              onClose={() => setToast(null)}
+            >
+              {toast.message}
+            </UiAlertBar>
+          ) : null}
+        </div>
+      ) : null}
+
+      <section className="lbl-query-region" aria-label="商品与标签类型选择">
+        <div className="lbl-query-left">
+          <div className="lbl-query-field lbl-query-field--product">
+            <label className="lbl-query-label" htmlFor="lbl-v2-product-picker">商品款号 / 品名</label>
+            <UiProductPicker
+              id="lbl-v2-product-picker"
+              mode="single"
+              products={pickerProducts}
+              value={selectedProductId ? [selectedProductId] : []}
+              historyKey={`v2:label-printing:${principal.accountId}`}
+              placeholder="输入款号或商品名称搜索…"
+              disabled={isPrinting}
+              searchPage={searchProductPage}
+              readDetail={readProductDetail}
+              onChange={ids => handleSelectProduct(ids[0] ?? null)}
+            />
+          </div>
+
+          <div className="lbl-query-field">
+            <span className="lbl-query-label">标签类型</span>
+            <UiSegmented
+              items={KIND_SEG_ITEMS}
+              value={labelKind}
+              disabled={isPrinting}
+              ariaLabel="标签类型"
+              className="lbl-kind-seg"
+              onChange={handleSwitchLabelKind}
+            />
+          </div>
+        </div>
+      </section>
+
+      <div className="lbl-body">
+        {wsError ? (
+          <div className="lbl-alerts-stack">
+            <UiAlertBar
+              tone="danger"
+              label="加载异常"
+              actions={selectedProductId ? <UiButton type="text" onClick={() => void loadWorkspace(selectedProductId, labelKind, false)}>重试</UiButton> : null}
+              onClose={() => setWsError(null)}
+            >
+              {wsError}
+            </UiAlertBar>
+          </div>
+        ) : null}
+
+        {!selectedProductId ? (
+          <div className="lbl-empty-wrap">
+            <div className="lbl-empty-card">
+              <div className="lbl-empty-head">
+                <h2>选择商品，开始打印{labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}</h2>
+                <p>在上方搜索商品款号即可一屏填数出纸；调拨单、进货单、销货单详情页也支持直接整单或单行打标。</p>
+              </div>
+              <div className="lbl-steps-grid">
+                <div className="lbl-step-box">
+                  <span className="lbl-step-num">01</span>
+                  <strong>选款与标签类型</strong>
+                  <span>同款在价格牌与洗水唛间切换时，会自动保留已填张数。</span>
+                </div>
+                <div className="lbl-step-box">
+                  <span className="lbl-step-num">02</span>
+                  <strong>矩阵快捷填数</strong>
+                  <span>逐码填张数或一键全尺码 +2，右侧抽屉随时看模板与号型。</span>
+                </div>
+                <div className="lbl-step-box">
+                  <span className="lbl-step-num">03</span>
+                  <strong>核对样张并出纸</strong>
+                  <span>支持 BarTender 实景预览、多带宽分组与中断防重打保护。</span>
+                </div>
+              </div>
+
+              {recentProducts.length > 0 ? (
+                <div className="lbl-recent-section">
+                  <div className="lbl-recent-title">最近打标过的款号（点击直接打开）</div>
+                  <div className="lbl-recent-list">
+                    {recentProducts.map(item => (
+                      <button
+                        key={item.productId}
+                        type="button"
+                        className="lbl-recent-btn"
+                        onClick={() => {
+                          mergeProductChoices([
+                            { id: item.productId, styleCode: item.productCode, name: item.productName, systemCode: '' },
+                          ]);
+                          handleSelectProduct(item.productId);
+                        }}
+                      >
+                        <div className="lbl-recent-main">
+                          <span className="lbl-recent-code">{item.productCode}</span>
+                          <span className="lbl-recent-name">{item.productName}</span>
+                        </div>
+                        <span className="lbl-recent-kind">{item.lastKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : wsLoading && !workspace ? (
+          <div className="lbl-skel-wrap" role="status" aria-busy="true" aria-label="正在加载商品尺码矩阵">
+            <div className="lbl-skel-row">
+              <span className="nj-skeleton" style={{ width: 120, height: 18 }} />
+              <span className="nj-skeleton" style={{ width: 220, height: 18 }} />
+              <span className="nj-skeleton" style={{ width: 140, height: 22 }} />
+            </div>
+            <span className="nj-skeleton" style={{ width: '100%', height: 36 }} />
+            <span className="nj-skeleton" style={{ width: '100%', height: 52 }} />
+            <span className="nj-skeleton" style={{ width: '100%', height: 52 }} />
+            <span className="nj-skeleton" style={{ width: '100%', height: 52 }} />
+          </div>
+        ) : workspace ? (
+          <>
+            <div className="lbl-status-strip">
+              <div className="lbl-status-info">
+                <span className="lbl-style-code">{workspace.productCode}</span>
+                <span className="lbl-style-name">{workspace.productName}</span>
+                {wsLoading ? (
+                  <UiStatusTag tone="neutral" label={`正在切换${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板…`} />
+                ) : activeTemplate ? (
+                  <>
+                    <UiStatusTag
+                      tone="success"
+                      label={`已上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'} v${activeTemplate.version}${activeTemplate.careWidth ? ` · ${activeTemplate.careWidth}` : ''}`}
+                    />
+                    <span className="lbl-meta-text">
+                      {activeTemplate.fileName} · {activeTemplate.updatedAt.slice(0, 16).replace('T', ' ')}（{activeTemplate.updatedByName}）
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <UiStatusTag tone="warning" label={`未上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`} />
+                    <span className="lbl-meta-text">
+                      {canManage ? '请先在右侧抽屉上传 .btw 模板后再打印' : '请联系仓库或管理员上传 .btw 模板'}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div className="lbl-status-actions">
+                {activeTemplate ? (
+                  <UiButton
+                    type="secondary"
+                    disabled={isPrinting}
+                    onClick={() => setPreviewTarget({ ws: workspace, template: activeTemplate })}
+                  >
+                    查看实景样张
+                  </UiButton>
+                ) : null}
+                <UiButton
+                  type={!wsLoading && !activeTemplate && canManage ? 'primary' : 'secondary'}
+                  disabled={isPrinting}
+                  onClick={() => setTemplateDrawerOpen(true)}
+                >
+                  {!wsLoading && !activeTemplate && canManage
+                    ? `上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`
+                    : '模板与号型'}
+                </UiButton>
+              </div>
+            </div>
+
+            {activeTemplate?.detectedFields.warning ? (
+              <div className="lbl-inline-warn-wrap">
+                <UiAlertBar tone="warning" label="模板检查提示">
+                  {activeTemplate.detectedFields.warning}
+                </UiAlertBar>
+              </div>
+            ) : null}
+
+            <div className="lbl-matrix-surface" role="region" aria-label="尺码填数矩阵">
+              <table className="lbl-matrix-table" ref={matrixRef}>
+                <thead>
+                  <tr>
+                    <th className="lbl-col-color">颜色</th>
+                    <th className="lbl-col-fit">版型</th>
+                    {workspace.sizes.map(sz => (
+                      <th key={sz.sizeId} className="lbl-col-size">{sz.sizeName}</th>
+                    ))}
+                    <th className="lbl-col-subtotal">小计</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {workspace.rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={3 + workspace.sizes.length} style={{ padding: '36px 16px', color: 'var(--nj-color-text-muted)' }}>
+                        该商品暂无已启用的 SKU 规格
+                      </td>
+                    </tr>
+                  ) : workspace.rows.map((row, rowIdx) => {
+                    const cellBySize = new Map(row.cells.map(c => [c.sizeId, c]));
+                    let rowSum = 0;
+                    for (const sz of workspace.sizes) {
+                      const c = cellBySize.get(sz.sizeId);
+                      if (!c || (labelKind === 'PRICE_TAG' && !c.mainBarcode)) continue;
+                      const t = (qtyMap[c.skuId] ?? '').trim();
+                      if (/^[0-9]+$/.test(t) && Number(t) <= 1_000_000) rowSum += Number(t);
+                    }
+                    return (
+                      <tr key={`${row.colorId}-${row.fitId}`}>
+                        <td className="lbl-col-color"><strong>{row.colorName}</strong></td>
+                        <td className="lbl-col-fit" style={{ color: 'var(--nj-color-text-secondary)' }}>{row.fitName}</td>
+                        {workspace.sizes.map((sz, colIdx) => {
+                          const cell = cellBySize.get(sz.sizeId);
+                          if (!cell) return <td key={sz.sizeId} className="lbl-meta-text">—</td>;
+                          const missingBc = labelKind === 'PRICE_TAG' && !cell.mainBarcode;
+                          const val = qtyMap[cell.skuId] ?? '';
+                          const valid = isValidQtyText(val);
+                          const numVal = valid && val.trim() ? Number(val.trim()) : 0;
+                          const sizeText = formatLabelSizeText(cell.offlineModel, cell.offlineSpec, sz.sizeName);
+                          return (
+                            <td key={sz.sizeId}>
+                              <div className="lbl-cell-box">
+                                {missingBc ? (
+                                  <span
+                                    className="lbl-missing-bc-pill"
+                                    title="该尺码缺少主条码，无法打印价格牌；切至洗水唛可正常打印，或先在商品信息维护主条码"
+                                  >
+                                    缺主条码
+                                  </span>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    data-lbl-r={rowIdx}
+                                    data-lbl-c={colIdx}
+                                    aria-label={`${row.colorName} ${row.fitName} ${sz.sizeName} 张数`}
+                                    className={`lbl-qty-input${!valid ? ' is-invalid' : numVal > 0 ? ' is-filled' : ''}`}
+                                    placeholder="0"
+                                    disabled={resolvingBatch || isPrinting}
+                                    value={val}
+                                    onKeyDown={e => handleMatrixKeyDown(e, rowIdx, colIdx)}
+                                    onChange={e => setQtyMap(prev => ({ ...prev, [cell.skuId]: e.target.value }))}
+                                  />
+                                )}
+                                <span className="lbl-cell-model" title={sizeText}>{sizeText}</span>
+                              </div>
+                            </td>
+                          );
+                        })}
+                        <td className={`lbl-col-subtotal${rowSum === 0 ? ' lbl-row-sum-zero' : ''}`}>{rowSum}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <footer className="lbl-footer-bar">
+              <div className="lbl-footer-left">
+                <span className="lbl-total-summary">
+                  已选 <strong>{summary.selectedSkuCount}</strong> 规格，合计 <strong>{summary.totalSelectedQty}</strong> 张
+                </span>
+                <UiButton
+                  type="secondary"
+                  disabled={resolvingBatch || isPrinting || summary.hasInvalidQty || workspace.rows.length === 0}
+                  onClick={handleBumpAllPlus2}
+                >
+                  全尺码 +2
+                </UiButton>
+                <UiButton
+                  type="secondary"
+                  disabled={resolvingBatch || isPrinting || !hasAnyQtyInput}
+                  onClick={() => setQtyMap({})}
+                >
+                  清空
+                </UiButton>
+                {summary.skippedWithQtyCount > 0 ? (
+                  <span className="lbl-footer-warn">
+                    已自动跳过 {summary.skippedWithQtyCount} 个缺主条码尺码（切回洗水唛仍可打）
+                  </span>
+                ) : null}
+                {summary.hasInvalidQty ? (
+                  <span className="lbl-footer-error">存在无效或超限数量（需为 0~1,000,000 整数）</span>
+                ) : null}
+                {summary.exceedsBatchLimit ? (
+                  <span className="lbl-footer-error">
+                    单次最多打印 {MAX_PRINT_BATCH_SKUS} 个规格（当前 {summary.selectedSkuCount} 个），请分批填数
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="lbl-footer-right">
+                <UiButton
+                  type="primary"
+                  loading={resolvingBatch}
+                  disabled={Boolean(printDisabledReason) || resolvingBatch || isPrinting}
+                  title={printDisabledReason}
+                  onClick={() => void handleResolveAndOpenModal()}
+                >
+                  {resolvingBatch ? '准备中…' : '打印预览'}
+                </UiButton>
+              </div>
+            </footer>
+          </>
+        ) : null}
+      </div>
+
+      <ProductTemplateDrawerV2
+        visible={templateDrawerOpen}
+        productId={selectedProductId}
+        api={api}
+        bridge={bridge}
+        canManageTemplates={canManage}
+        editSession={editSession}
+        syncingEdit={syncingEdit}
+        reloadTick={templateReloadTick}
+        onSyncEdited={() => void handleSyncEdited()}
+        onDismissEditSession={() => setEditSession(null)}
+        onOpenInBarTender={(pid, kind, tpl) => void handleOpenTemplateInBarTender(pid, kind, tpl)}
+        onPreviewTemplate={target => setPreviewTarget(target)}
+        onDataChanged={(pid, kind) => {
+          if (kind) {
+            setPreviewTarget(prev => (prev && prev.ws.productId === pid && prev.template.labelKind === kind ? null : prev));
+          }
+          if (selectedProductIdRef.current === pid) {
+            void loadWorkspace(pid, labelKindRef.current, false);
+          }
+        }}
+        onNotify={notify}
+        onDirtyChange={setTemplateDrawerDirty}
+        onClose={() => setTemplateDrawerOpen(false)}
+      />
+
+      <SizeDefaultsDrawerV2
+        visible={defaultsDrawerOpen}
+        api={api}
+        canManageTemplates={canManage}
+        onSaved={() => {
+          if (selectedProductIdRef.current) {
+            void loadWorkspace(selectedProductIdRef.current, labelKindRef.current, false);
+            setTemplateReloadTick(t => t + 1);
+          }
+        }}
+        onNotify={notify}
+        onDirtyChange={setDefaultsDrawerDirty}
+        onClose={() => setDefaultsDrawerOpen(false)}
+      />
+
+      <TemplatePreviewModalV2
+        target={previewTarget}
+        api={api}
+        bridge={bridge}
+        onBridgeChange={setBridge}
+        onOpenInBarTender={(pid, kind, tpl) => void handleOpenTemplateInBarTender(pid, kind, tpl)}
+        onClose={() => setPreviewTarget(null)}
+      />
+
+      {printBatch ? (
+        <LabelPrintModalV2
+          api={api}
+          batch={printBatch.res}
+          requestedItems={printBatch.items}
+          canManageTemplates={canManage}
+          onPrintingChange={setIsPrinting}
+          onClose={() => setPrintBatch(null)}
+          onPrinted={cnt => notify(`已发送 ${cnt} 张标签到打印机`, 'success')}
+          onQuantityChange={(skuId, qty) => setQtyMap(prev => ({ ...prev, [skuId]: qty > 0 ? String(qty) : '' }))}
+          onTemplateSynced={() => {
+            if (selectedProductIdRef.current) {
+              void loadWorkspace(selectedProductIdRef.current, labelKindRef.current, false);
+              setTemplateReloadTick(t => t + 1);
+            }
+          }}
+        />
+      ) : null}
+    </UiListPage>
+  );
+}
