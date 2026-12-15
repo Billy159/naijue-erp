@@ -321,3 +321,58 @@ export function saveRecentLabelProduct(
   } catch { /* ignore */ }
   return next;
 }
+
+/** Smoothly inherit legacy CandidateSelect search keywords on first V2 visit. */
+export function seedLabelSearchHistoryFromLegacy(accountId: string): void {
+  if (typeof localStorage === 'undefined' || !accountId) return;
+  const v2Key = `v2:label-printing:${accountId}:keywords`;
+  const legacyKey = `inventory-search:${accountId}`;
+  try {
+    if (localStorage.getItem(v2Key)) return;
+    const raw = localStorage.getItem(legacyKey);
+    if (!raw) return;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+    const cleaned = parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 15);
+    if (cleaned.length > 0) localStorage.setItem(v2Key, JSON.stringify(cleaned));
+  } catch { /* ignore */ }
+}
+
+/** Keep print preview rows in exact caller order (matrix displayOrder or document line order). */
+export function sortLabelPrintBatchItems<
+  T extends { readonly skuId: string; readonly productCode: string; readonly colorName: string; readonly fitName: string; readonly sizeName: string },
+>(
+  items: readonly T[],
+  requestedItems?: readonly { readonly skuId: string }[],
+): readonly T[] {
+  if (items.length <= 1) return items;
+  const orderMap = new Map<string, number>();
+  if (requestedItems) {
+    requestedItems.forEach((it, idx) => {
+      if (!orderMap.has(it.skuId)) orderMap.set(it.skuId, idx);
+    });
+  }
+  return [...items].sort((a, b) => {
+    const oa = orderMap.get(a.skuId);
+    const ob = orderMap.get(b.skuId);
+    if (oa !== undefined && ob !== undefined && oa !== ob) return oa - ob;
+    if (oa !== undefined && ob === undefined) return -1;
+    if (oa === undefined && ob !== undefined) return 1;
+    return (
+      a.productCode.localeCompare(b.productCode, 'zh-CN')
+      || a.colorName.localeCompare(b.colorName, 'zh-CN')
+      || a.fitName.localeCompare(b.fitName, 'zh-CN')
+      || a.sizeName.localeCompare(b.sizeName, 'zh-CN', { numeric: true })
+    );
+  });
+}
+
+export function getDefaultModelPlaceholder(groupName: string, scope: GarmentScope, sizeName: string): string {
+  const s = sizeName.trim();
+  if (!s || s.includes('无尺码') || s === '均码') return '可留空';
+  if (groupName.includes('女')) return scope === 'BOTTOM' ? '如 160/68A' : '如 160/84A';
+  if (groupName.includes('裤') || scope === 'BOTTOM') return '如 175/84A';
+  if (groupName.includes('童')) return '如 120/60';
+  if (groupName.includes('鞋') || groupName.includes('配饰')) return '可留空';
+  return '如 175/92A';
+}

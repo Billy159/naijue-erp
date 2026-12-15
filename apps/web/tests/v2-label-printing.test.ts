@@ -14,10 +14,12 @@ import {
   computeMatrixSummary,
   formatLabelPrintingRouteHash,
   formatOverridePreviewText,
+  getDefaultModelPlaceholder,
   isSizeDraftDirty,
   isValidQtyText,
   parseLabelPrintingRouteHash,
   pickSampleForTemplate,
+  sortLabelPrintBatchItems,
 } from '../src/v2/pages/labels/labels-core.ts';
 
 function makeSampleWorkspace(overrides?: Partial<LabelProductWorkspace>): LabelProductWorkspace {
@@ -293,6 +295,30 @@ test('v2 label printing guards: registered route, zero legacy controls/brand nam
     const dSrc = fs.readFileSync(path.join(labelsDir, drawerFile), 'utf8');
     assert.doesNotMatch(dSrc, /\{\s*value:\s*''\s*,\s*label:/, `${drawerFile} must use non-empty sentinel values for UiSelect choices`);
   }
+
+  // Visual & layout regression guards from audit:
+  const cssSrc = fs.readFileSync(path.join(labelsDir, 'labels.css'), 'utf8');
+  assert.doesNotMatch(cssSrc, /#[0-9a-fA-F]{3,8}\b/, 'labels.css must not hardcode raw hex color values; use --nj-* tokens');
+  assert.match(cssSrc, /\.lbl-drawer-stack\s*\{[^}]*overflow-y:\s*auto/s, 'drawer body stack must scroll vertically so 11+ sizes are never clipped');
+  assert.match(cssSrc, /\.lbl-drawer-stack\s*\{[^}]*padding:/s, 'drawer body stack must keep standard inner padding');
+  assert.match(cssSrc, /\.lbl-drawer-stack\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0/s, 'drawer stack children must not shrink inside flex scroll container');
+  assert.match(cssSrc, /\.lbl-width-chip:not\(\.is-active\)/, 'inactive width chip hover must not override active chip text color');
+  assert.ok(modalSrc.includes('sortLabelPrintBatchItems'), 'LabelPrintModalV2 must preserve deterministic size order');
+
+  // Verify deterministic print batch sorting & contextual default model placeholders
+  const sorted = sortLabelPrintBatchItems(
+    [
+      { skuId: 's3', productCode: 'A', colorName: '黑', fitName: 'A版', sizeName: '180/XL' },
+      { skuId: 's1', productCode: 'A', colorName: '黑', fitName: 'A版', sizeName: '160/XS' },
+      { skuId: 's2', productCode: 'A', colorName: '黑', fitName: 'A版', sizeName: '170/M' },
+    ],
+    [{ skuId: 's1' }, { skuId: 's2' }, { skuId: 's3' }],
+  );
+  assert.deepEqual(sorted.map(x => x.skuId), ['s1', 's2', 's3']);
+  assert.equal(getDefaultModelPlaceholder('女装尺码组', 'TOP', '160/M'), '如 160/84A');
+  assert.equal(getDefaultModelPlaceholder('女装尺码组', 'BOTTOM', '160/M'), '如 160/68A');
+  assert.equal(getDefaultModelPlaceholder('女装尺码组', 'TOP', '无尺码'), '可留空');
+  assert.equal(getDefaultModelPlaceholder('男装上衣', 'TOP', '175/L'), '如 175/92A');
 
   for (const docModal of [
     'apps/web/src/v2/pages/transfer/TransferLabelModalV2.tsx',
