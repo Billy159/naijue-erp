@@ -1,5 +1,5 @@
 import React, { useState, type ReactNode } from 'react';
-import { Button, Checkbox, Descriptions, Modal, Select } from '@arco-design/web-react';
+import { Button, Checkbox, Descriptions, Modal, Select, Switch } from '@arco-design/web-react';
 import { popupAlign } from './tokens.ts';
 
 // Keep Arco's runtime behavior while exposing the contract supported by these list controls.
@@ -30,6 +30,50 @@ export interface UiCheckboxProps extends Omit<React.LabelHTMLAttributes<HTMLLabe
 
 export function UiCheckbox({ className = '', ...props }: UiCheckboxProps) {
   return <Checkbox {...(props as any)} className={`nj-theme nj-checkbox ${className}`} />;
+}
+
+export interface UiSwitchProps {
+  checked: boolean;
+  disabled?: boolean;
+  size?: 'default' | 'small';
+  ariaLabel?: string;
+  label?: ReactNode;
+  checkedText?: ReactNode;
+  uncheckedText?: ReactNode;
+  className?: string;
+  onChange: (checked: boolean) => void;
+}
+
+export function UiSwitch({
+  checked,
+  disabled = false,
+  size = 'default',
+  ariaLabel,
+  label,
+  checkedText,
+  uncheckedText,
+  className = '',
+  onChange,
+}: UiSwitchProps) {
+  const control = (
+    <Switch
+      checked={checked}
+      disabled={disabled}
+      size={size}
+      {...(ariaLabel ? { 'aria-label': ariaLabel } : {})}
+      {...(checkedText !== undefined ? { checkedText } : {})}
+      {...(uncheckedText !== undefined ? { uncheckedText } : {})}
+      className={`nj-theme nj-switch ${className}`}
+      onChange={next => onChange(Boolean(next))}
+    />
+  );
+  if (label === undefined) return control;
+  return (
+    <span className={`nj-switch-wrap${disabled ? ' is-disabled' : ''}`}>
+      {control}
+      <span className="nj-switch-label">{label}</span>
+    </span>
+  );
 }
 
 export interface UiModalProps {
