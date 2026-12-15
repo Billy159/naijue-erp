@@ -171,18 +171,6 @@ body:has(.inv-v2-supplier-select.arco-select-open, .inv-v2-supplier-select .arco
 .inv-v2-delta-pos { color: var(--nj-color-success-text); font-weight: var(--nj-font-weight-medium); }
 .inv-v2-delta-neg { color: var(--nj-color-text); font-weight: var(--nj-font-weight-medium); }
 
-.arco-radio-group.inv-v2-export-options { display: flex; flex-direction: column; gap: var(--nj-space-8); width: 100%; }
-.arco-radio-group .inv-v2-export-radio.arco-radio { display: flex; align-items: flex-start; gap: var(--nj-space-8); width: 100%; margin: 0; padding: var(--nj-space-10) var(--nj-space-12); box-sizing: border-box; border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); }
-.arco-radio-group .inv-v2-export-radio.arco-radio:not(.arco-radio-disabled):hover { border-color: var(--nj-color-primary-border); background: var(--nj-color-primary-surface); }
-.arco-radio-group .inv-v2-export-radio.arco-radio.is-checked { border-color: var(--nj-color-primary); background: var(--nj-color-primary-surface); }
-.arco-radio-group .inv-v2-export-radio.arco-radio.arco-radio-disabled { opacity: 0.52; cursor: not-allowed; }
-.arco-radio-group .inv-v2-export-radio.arco-radio:has(> input[type='radio']:focus-visible) { border-color: var(--nj-color-primary); box-shadow: var(--nj-focus-ring); }
-.arco-radio-group .inv-v2-export-radio.arco-radio .arco-radio-mask-wrapper { margin-top: 2px; flex: none; }
-.arco-radio-group .inv-v2-export-radio.arco-radio .arco-radio-text { flex: 1; min-width: 0; margin: 0; }
-.inv-v2-export-copy strong { display: block; font-size: var(--nj-font-size-body); font-weight: var(--nj-font-weight-semibold); color: var(--nj-color-text); line-height: 20px; }
-.inv-v2-export-copy small { display: block; margin-top: 2px; font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); line-height: 18px; }
-.inv-v2-export-note { margin: var(--nj-space-10) 0 0; font-size: var(--nj-font-size-small); color: var(--nj-color-text-muted); }
-
 .inv-v2-print-modal .arco-modal-content { padding-top: var(--nj-space-12); }
 .inv-v2-print-note { margin: 0 0 var(--nj-space-10); font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); }
 .inv-v2-print-frame { width: 100%; height: min(68vh, 660px); border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); display: block; }
