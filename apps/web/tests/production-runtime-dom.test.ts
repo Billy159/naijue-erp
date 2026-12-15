@@ -64,8 +64,12 @@ test('production build emits zero orphan CSS files outside source-styles/', asyn
     assert.ok(v2Html.includes('/assets/test-verify/v2.css'), 'Expected v2.html to reference standalone v2.css');
     assert.ok(v2Html.includes('/assets/test-verify/v2.js'), 'Expected v2.html to reference standalone v2.js');
     assert.ok(!v2Html.includes('source-styles/'), 'Standalone v2.html must not load legacy source-styles/');
+    const helpSalesHtml = fs.readFileSync(path.join(outdir, 'help-sales.html'), 'utf8');
+    assert.ok(helpSalesHtml.includes('/assets/test-verify/help-sales.css'), 'Expected help-sales.html to reference standalone help-sales.css');
+    assert.ok(helpSalesHtml.includes('/assets/test-verify/help-sales.js'), 'Expected help-sales.html to reference standalone help-sales.js');
+    assert.ok(helpSalesHtml.includes('杰威亚服饰'), 'Expected help-sales.html to use unified brand title');
     const orphanCss = cssOutputs.filter(
-      (o: { path: string }) => !o.path.startsWith('source-styles/') && o.path !== 'v2.css',
+      (o: { path: string }) => !o.path.startsWith('source-styles/') && o.path !== 'v2.css' && o.path !== 'help-sales.css',
     );
     assert.deepEqual(
       orphanCss,

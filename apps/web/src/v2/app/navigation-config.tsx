@@ -181,10 +181,12 @@ export function UnifiedAccountFooter(p: {
       className="nj-theme nj-action-menu nj-account-action-menu"
       onClickMenuItem={key => {
         if (key === 'password') p.onChangePassword();
+        else if (key === 'help') window.open('/help/sales', '_blank', 'noopener,noreferrer');
         else if (key === 'logout') p.onLogout();
       }}
     >
       <Menu.Item key="password">修改密码</Menu.Item>
+      <Menu.Item key="help">操作手册</Menu.Item>
       <Menu.Item key="logout" className="nj-action-menu__danger">退出登录</Menu.Item>
     </Menu>
   );
