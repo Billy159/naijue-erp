@@ -354,6 +354,7 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   const matrixSrc = fs.readFileSync(path.join(invDir, 'InventoryMatrixV2.tsx'), 'utf8');
   assert.ok(matrixSrc.includes('ProductColorHeaderFilter'), 'InventoryMatrixV2 must provide product-scoped color header filter');
   assert.ok(!matrixSrc.includes('全部颜色'), 'ProductColorHeaderFilter must not render a bottom footer bar');
+  assert.ok(matrixSrc.includes('compact ? 216 : 232'), 'V2 inventory product identity column must be wide enough for full style codes beside the category badge');
 
   const outputSrc = fs.readFileSync(path.join(invDir, 'InventoryOutputModalsV2.tsx'), 'utf8');
   assert.ok(!outputSrc.includes('inv-v2-export-dot'), 'InventoryOutputModalsV2 must not render custom radio dot');

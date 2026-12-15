@@ -426,7 +426,17 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
   const [fontRevision, setFontRevision] = useState(0);
 
   const measurementKey = inventoryMeasurementKey(p.settings);
-  const { compact, fixedColumns: fixedColumnWidths, fixedWidth, minimumSizeWidth } = inventoryMatrixDimensions(p.settings);
+  const baseDimensions = inventoryMatrixDimensions(p.settings);
+  const compact = baseDimensions.compact;
+  const fixedColumnWidths = [
+    compact ? 216 : 232,
+    baseDimensions.fixedColumns[1],
+    baseDimensions.fixedColumns[2],
+    baseDimensions.fixedColumns[3],
+    baseDimensions.fixedColumns[4],
+  ] as const;
+  const fixedWidth = fixedColumnWidths.reduce((sum, width) => sum + width, 0);
+  const minimumSizeWidth = baseDimensions.minimumSizeWidth;
   const geometryStyle = (tableWidth: number, viewportWidth?: number) =>
     ({
       '--inv-table-width': `${tableWidth}px`,
