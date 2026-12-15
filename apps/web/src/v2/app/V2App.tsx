@@ -419,7 +419,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
         onCancel={() => setPendingAction(null)}
         footer={
           <>
-            <UiButton onClick={() => setPendingAction(null)}>留下来</UiButton>
+            <UiButton onClick={() => setPendingAction(null)}>继续编辑</UiButton>
             <UiButton
               type="primary"
               status="danger"
@@ -429,7 +429,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
                 target?.run();
               }}
             >
-              不保存并离开
+              放弃修改
             </UiButton>
           </>
         }

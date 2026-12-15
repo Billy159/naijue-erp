@@ -95,11 +95,11 @@ export class TransferExistingDocumentSession {
           SAME_WAREHOUSE: '调出和调入仓库不能相同。',
         };
         const message = error instanceof HttpQueryError && error.kind === 'forbidden'
-          ? '本次提案无权准备，原输入已保留；未采用草稿，也未发送保存。'
+          ? '当前账号无权修改这张单据，已填内容仍保留在页面上，未发送保存。'
           : error instanceof HttpQueryError && (error.kind === 'network' || error.kind === 'timeout')
             ? '网络连接异常，尚未发送保存，请稍后重试。'
             : (error instanceof HttpQueryError && byCode[error.code])
-              || '旧单资料准备未完成，输入已保留；请处理资料或版本问题后明确重试。';
+              || '单据资料加载未完成，已填内容已保留，请刷新核对后再试。';
         this.#publish({ notice: message });
       }
       return false;

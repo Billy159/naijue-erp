@@ -27,7 +27,7 @@ const S: readonly GuideShot[] = [
   { id: '08', src: urlOf(img08), title: '调拨单列表：查门店调货与退总仓单据、点右上角新增' },
   { id: '09', src: urlOf(img09), title: '新建调拨单：选出库/入库仓、扫码或搜款填尺码、点「保存」' },
   { id: '10', src: urlOf(img10), title: '微信手机补货：选门店、搜货号/扫吊牌、看总仓余量点尺码下单', mobile: true },
-  { id: '11', src: urlOf(img11), title: '微信手机查进度：10 分钟缓冲期内撤回重填、发货后看物流', mobile: true },
+  { id: '11', src: urlOf(img11), title: '微信手机查进度：10 分钟内撤回重填、发货后看物流', mobile: true },
   { id: '12', src: urlOf(img12), title: '电脑端补货表：左侧进入、新建补货单、撤回与查物流' },
   { id: '13', src: urlOf(img13), title: '商品信息抽屉：查看高清精修图、切换颜色、核对尺码规格' },
 ];
@@ -79,13 +79,13 @@ const SECTIONS: readonly SectionSpec[] = [
   {
     id: 'sec-replenish', nav: '5. 新版补货表', num: '5', title: '新版补货表（明天起统一改用新链接）',
     desc: '旧的补货链接后续停用，明天起统一使用新版补货表，支持手机微信免登录秒开与电脑端同步查看。',
-    tip: { warn: true, body: <>📢 <strong>重要切换提醒：</strong>请收藏或置顶微信群下发的<strong>新版补货链接</strong>，旧链接明天起停用。提交后有 <strong>10 分钟缓冲期</strong>，填错可随时一键撤回重填！</> },
+    tip: { warn: true, body: <>📢 <strong>重要切换提醒：</strong>请收藏或置顶微信群下发的<strong>新版补货链接</strong>，旧链接明天起停用。提交后 <strong>10 分钟内</strong>发现填错，可随时一键撤回重填！</> },
     steps: [
       {
         tag: '手机微信端', title: '免登录秒开下单、10 分钟内撤回重填、实时查物流', shots: [byId('10'), byId('11')], mobilePair: true,
         bullets: [
           <><strong>下单 4 步（左图）：</strong>① 选<strong>自己门店</strong>（自动记住）；② 搜货号或点<strong>「扫吊牌」</strong>；③ 看<strong>多立方总仓各尺码余量</strong>，轻点尺码加件数；④ 点<strong>「提交补货单」</strong>。</>,
-          <><strong>查进度与撤回（右图）：</strong>① 切到<strong>「本店进度」</strong>；② 查看补货明细、状态与发货快递物流；③ 提交后 <strong>10 分钟缓冲期内</strong>可随时点<strong>「撤回」</strong>自动带回明细重填。</>,
+          <><strong>查进度与撤回（右图）：</strong>① 切到<strong>「本店进度」</strong>；② 查看补货明细、状态与发货快递物流；③ 提交后 <strong>10 分钟内</strong>可随时点<strong>「撤回」</strong>自动带回明细重填。</>,
         ],
       },
       { tag: '电脑端', title: '左侧「库存管理 → 补货表」同样支持下单、撤回与查物流', shots: [byId('12')], bullets: [<><strong>① 点左侧「补货表」进入</strong>；<strong>② 点「+ 新增补货单」</strong>可在电脑大屏下单；<strong>③ 点列表记录</strong>查明细、10 分钟内撤回重填以及看仓库发货物流单号。</>] },

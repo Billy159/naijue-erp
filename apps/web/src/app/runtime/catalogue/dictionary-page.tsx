@@ -30,7 +30,7 @@ function Settings({ options }: { options: CataloguePageOptions }) {
   return <div className="pc-workbench pc-settings-page"><Head title="商品设置" /><section className="pc-settings">
     {group.header}
     <Dictionary panel={group.panel} key={tab} options={options} tab={tab} pageSize={pageSizes[tab]??20} rememberSize={size=>setPageSizes(sizes=>({...sizes,[tab]:size}))} guard={receiveGuard} />
-    {deferred && <ConfirmDialog title={unsavedChanges.discardTitle} tone="danger" onCancel={() => setDeferred(null)} confirmDisabled={locked} onConfirm={() => { setTab(deferred); setDeferred(null); }}><p>{unsavedChanges.discardBody}</p></ConfirmDialog>}
+    {deferred && <ConfirmDialog title={unsavedChanges.discardTitle} tone="danger" cancelLabel="继续编辑" confirmLabel="放弃修改" onCancel={() => setDeferred(null)} confirmDisabled={locked} onConfirm={() => { setTab(deferred); setDeferred(null); }}><p>{unsavedChanges.discardBody}</p></ConfirmDialog>}
   </section></div>;
 }
 function Dictionary({ options, tab, guard, pageSize, rememberSize, panel }: { panel: RuntimeTabs['panel']; pageSize:Query['pageSize']; rememberSize:(size:Query['pageSize'])=>void; options: CataloguePageOptions; tab: ProductSettingTab; guard: (value: (() => boolean) | null, locked?: boolean) => void }) {
@@ -76,14 +76,14 @@ function Dictionary({ options, tab, guard, pageSize, rememberSize, panel }: { pa
           signal, identity: options.scope.identity, routeInstanceId: options.scope.routeInstanceId, entityId: null,
         });
         if (!current()) return false;
-        if (!item || item.version < result.version) { setNotice('保存已提交，最新资料版本尚未读回。'); return false; }
+        if (!item || item.version < result.version) { setNotice('已保存成功，列表刷新未完成，请重试。'); return false; }
       }
       if (!current()) return false;
       let outcome = await query.run({ ...parameters });
       if (!current()) return false;
       if (outcome.status === 'success' && outcome.data.page > Math.max(1, Math.ceil(outcome.data.total / outcome.data.pageSize))) outcome = await query.run({ ...parameters, page: Math.max(1, Math.ceil(outcome.data.total / outcome.data.pageSize)) });
       if (!current()) return false;
-      if (outcome.status !== 'success') { setNotice('保存已提交，当前列表尚未读回。'); return false; }
+      if (outcome.status !== 'success') { setNotice('已保存成功，列表刷新未完成，请重试。'); return false; }
       setNotice(action === 'DELETE' ? '已删除' : '已保存'); return true;
     } catch (error) {
       if (!options.scope.active || readback.current.sequence !== sequence || controller.signal.aborted) return false;

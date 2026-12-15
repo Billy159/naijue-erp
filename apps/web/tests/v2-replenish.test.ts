@@ -352,7 +352,7 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   assert.ok(detailSrc.includes('td-meta-grid-12') && detailSrc.includes('单据日期') && detailSrc.includes('营业员'), 'ReplenishDetailDrawerV2 must use shared 12-grid meta with 单据日期 and 营业员');
   assert.ok(detailSrc.includes('Message.success') && detailSrc.includes('<UiActionMenu') && detailSrc.includes('td-skel-root') && detailSrc.includes('td-kbd-hint'), 'ReplenishDetailDrawerV2 must use floating toast, 更多 menu, Transfer skeleton, and footer metadata');
   assert.ok(!detailSrc.includes('rp-note-inline--highlight'), 'ReplenishDetailDrawerV2 must render 备注 as clean plain text without loud orange box');
-  assert.ok(!detailSrc.includes('缓冲中（'), 'ReplenishDetailDrawerV2 must keep 一键转调拨单 button label stable without repeating countdown');
+  assert.ok(!detailSrc.includes('缓冲中（') && detailSrc.includes('可撤回 · 剩'), 'ReplenishDetailDrawerV2 must use plain 可撤回 status copy and keep 一键转调拨单 button label stable');
   assert.ok(detailSrc.includes("c.kind !== 'press' && c.kind !== 'out'"), 'ReplenishDetailDrawerV2 must only render inline dispatch badges for press/out anomalies');
 
   // Prelaunch audit sweep guardrails: mobile CSS vars, dropdown anchoring/onClick, pending store & free-text staff fallback, desktop 401/403 denied recovery

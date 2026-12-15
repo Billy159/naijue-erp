@@ -4,6 +4,7 @@ import type { InventoryReader, Selection } from '../../../inventory/contracts.ts
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { HttpQueryError } from '../../../transport/http-query.ts';
+import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 import { CandidateSelect } from '../inventory/candidates.tsx';
 import { base64ToUint8, createLabelApiClient, downloadBtwFileToBrowser, formatLabelSizeText, labelTemplateCacheKey, syncTemplatesToLocalBridge, type GarmentScope, type LabelKind, type LabelPrintBatchResult, type LabelProductWorkspace, type LabelSizeDefaultGroup } from './api.ts';
 import { LabelPrintModal } from './label-print-modal.tsx';
@@ -42,6 +43,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
   const [detailDraft, setDetailDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingDetail, setSavingDetail] = useState(false), [uploadingKind, setUploadingKind] = useState<LabelKind | null>(null);
   const priceFileRef = useRef<HTMLInputElement | null>(null), careFileRef = useRef<HTMLInputElement | null>(null);
   const [viewTpl, setViewTpl] = useState<{ ws: LabelProductWorkspace; template: NonNullable<LabelProductWorkspace['template']> } | null>(null), [viewTplPng, setViewTplPng] = useState<string | null>(null), [viewTplLoading, setViewTplLoading] = useState(false), [viewTplErr, setViewTplErr] = useState<string | null>(null);
+  const [pendingDeleteTpl, setPendingDeleteTpl] = useState<{ productId: string; productCode: string; kind: LabelKind } | null>(null);
   const [editSession, setEditSession] = useState<{ editId: string; productId: string; labelKind: LabelKind; fileName: string; initialTemplateId: string; initialSha256: string; initialVersion: number; changed: boolean; bytesBase64?: string } | null>(null), [syncingEdit, setSyncingEdit] = useState(false);
   const [defaultGroups, setDefaultGroups] = useState<readonly LabelSizeDefaultGroup[]>([]), [defaultsLoading, setDefaultsLoading] = useState(false), [activeGroupId, setActiveGroupId] = useState(''), [activeFitId, setActiveFitId] = useState(''), [activeScope, setActiveScope] = useState<GarmentScope>('ALL');
   const [defaultDraft, setDefaultDraft] = useState<Record<string, { offlineModel: string; offlineSpec: string }>>({}), [savingDefaults, setSavingDefaults] = useState(false);
@@ -281,8 +283,11 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
     finally { setUploadingKind(null); }
   };
 
-  const handleDeleteTemplate = async (productId: string, productCode: string, kind: LabelKind) => {
-    if (!window.confirm(`确认删除 ${productCode} 的${kind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板吗？`)) return;
+  const handleDeleteTemplate = (productId: string, productCode: string, kind: LabelKind) => {
+    setPendingDeleteTpl({ productId, productCode, kind });
+  };
+
+  const confirmDeleteTemplate = async (productId: string, kind: LabelKind) => {
     setUploadingKind(kind);
     try {
       await api.deleteTemplate(productId, kind);
@@ -661,7 +666,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
                                 {tpl && <button type="button" className="btn" disabled={detailLoading || savingDetail} onClick={() => { const srcWs = isCare ? detailCareWs : detailPriceWs; if (srcWs) setViewTpl({ ws: srcWs, template: tpl }); }}>查看模板</button>}
                                 {tpl && <button type="button" className="btn" disabled={detailLoading || savingDetail} onClick={() => void handleOpenTemplateInBarTender(detailBaseWs.productId, kind, tpl)}>BarTender 打开</button>}
                                 {p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading || savingDetail} onClick={() => (isCare ? careFileRef : priceFileRef).current?.click()}>{uploadingKind === kind ? '上传中…' : tpl ? '替换' : '上传 .btw'}</button>}
-                                {tpl && p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading || savingDetail} style={{ color: 'var(--ca-critical,#b23d42)' }} onClick={() => void handleDeleteTemplate(detailBaseWs.productId, detailBaseWs.productCode, kind)}>删除</button>}
+                                {tpl && p.canManageTemplates && <button type="button" className="btn" disabled={uploadingKind !== null || detailLoading || savingDetail} style={{ color: 'var(--ca-critical,#b23d42)' }} onClick={() => handleDeleteTemplate(detailBaseWs.productId, detailBaseWs.productCode, kind)}>删除</button>}
                               </td>
                             </tr>
                           );
@@ -828,6 +833,24 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
           </div>
         );
       })()}
+
+      {pendingDeleteTpl && (
+        <ConfirmDialog
+          tone="danger"
+          title="确认删除模板"
+          cancelLabel="取消"
+          confirmLabel="确认删除"
+          confirmDisabled={uploadingKind !== null}
+          onCancel={() => setPendingDeleteTpl(null)}
+          onConfirm={() => {
+            const target = pendingDeleteTpl;
+            setPendingDeleteTpl(null);
+            if (target) void confirmDeleteTemplate(target.productId, target.kind);
+          }}
+        >
+          <p>确认删除 <strong>{pendingDeleteTpl.productCode}</strong> 的{pendingDeleteTpl.kind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板吗？删除后需重新上传 .btw 模板才能打印该类标签。</p>
+        </ConfirmDialog>
+      )}
 
       {printBatch && <LabelPrintModal api={api} batch={printBatch.res} requestedItems={printBatch.items} canManageTemplates={p.canManageTemplates} {...(p.onPrintingChange ? { onPrintingChange: p.onPrintingChange } : {})} onClose={() => setPrintBatch(null)} onPrinted={cnt => notify(`已发送 ${cnt} 张标签到打印机`)} onQuantityChange={(skuId, qty) => setQtyMap(prev => ({ ...prev, [skuId]: qty > 0 ? String(qty) : '' }))} onTemplateSynced={() => { if (selectedProductId) void loadWorkspace(selectedProductId, labelKind, false); }} />}
     </div>

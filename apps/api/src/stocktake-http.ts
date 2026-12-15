@@ -55,7 +55,7 @@ export function createStocktakeHttpPlugin(options: StocktakeHttpOptions): Fastif
     const { getActor } = installAuthenticatedPlugin(app, {
       authenticate, mapActor: checkedActor, pragmaNoCache: true, statuses, exactSerialize: exactJson,
       authFailureMessage: "Trusted authentication failed", missingContextMessage: "Missing trusted actor",
-      domainErrorMessage: (_code, status, err) => /[\u4e00-\u9fff]/.test(err.message) ? err.message : (status === 403 ? "仅管理员和仓库人员可操作盘点单" : "盘点请求未通过校验"),
+      domainErrorMessage: (_code, status, err) => /[\u4e00-\u9fff]/.test(err.message) ? err.message : (status === 403 ? "仅管理员和仓库人员可操作盘点单" : "盘点单填写内容有误，请检查后重试"),
       internalErrorMessage: "盘点请求未能完成",
     });
     app.post("/stocktakes/references/query", async (request, reply) => {

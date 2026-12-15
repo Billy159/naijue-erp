@@ -141,7 +141,7 @@ function ExistingForm(p:Options&{id:string;model:SalesExistingDocumentSession;ba
    }else if(intent==='VOID'&&(p.model.hasDirtyDraft||p.session.editor.hasDirtyDraft)){
     discarded=true;disposedAction.current='VOID';
     p.session.editor.discardEditor(true);
-    if(!await p.session.editor.openExisting(p.id)||!p.scope.active){if(p.scope.active)p.reload('重新读取单据失败，请核对后再作废。');return;}
+    if(!await p.session.editor.openExisting(p.id)||!p.scope.active){if(p.scope.active)p.reload('刷新单据失败，请核对后再作废。');return;}
     const reopened=p.session.editor.getSnapshot().command.editor?.detail?.document.header;
     if(!reopened||(originalVersion!==null&&reopened.version!==originalVersion)||reopened.status!=='DRAFT'){p.reload('单据已被其他人修改，请核对最新内容后再确认作废。');return;}
    }
@@ -177,7 +177,7 @@ export function PreservingFactsForm(p:Options&{id:string}){
  const detail=state.command.editor?.detail,input=state.input,busy=state.preparing||owner.commands.hasUnresolvedWrite||state.command.write.phase==='committed';
  const exit=useEditExit(p,busy,()=>owner.hasDirtyDraft);
  const done=()=>{const write=owner.getSnapshot().command.write;if(write.phase==='committed'&&write.result){owner.discardEditor(true);p.onCommitted();p.navigate('sales/view/'+encodeURIComponent(write.result.salesId));}};
- if(!detail||!input)return <p role="alert">单据身份或状态已改变，请重新读取。</p>;
+ if(!detail||!input)return <p role="alert">单据状态已变化，请刷新后查看。</p>;
  const actions=<><SalesHallReassignment owner={owner} scope={p.scope}/><button className="btn" disabled={busy} onClick={exit.cancel}>取消修改</button><button className="btn primary" disabled={busy||!owner.editable||!owner.hasDirtyDraft} onClick={()=>{void owner.save().then(done);}}>保存</button><AsyncLeaf load={loadDocumentOutputActions} scope={p.scope} label="输出功能" pending={<><button className="btn tc-secondary-action" disabled>导出</button><button className="btn tc-secondary-action" disabled>打印</button></>}>{DocumentOutputActions=><DocumentOutputActions sourceKey={`${detail.document.header.id}:${detail.document.header.version}`} {...salesOutputProps(p,detail,!busy&&!owner.hasDirtyDraft&&p.scope.active)} unavailableReason="请先保存当前修改后再导出或打印"/>}</AsyncLeaf></>;
  return <><SalesReadBody detail={detail} title="编辑销货单" backAction={exit.back} actions={actions} noteControl={<input aria-label="备注" placeholder="输入本单备注（可选）" disabled={busy||!owner.editable} value={input.note} onChange={e=>owner.updateInput({...input,note:e.target.value})}/>}/><p role="status">{detail.document.header.hallId===null?'营业厅归属待核；可保留原值修改备注，或明确选择有效厅仓后保存。不会使用登录人营业厅或当前仓库归属补写原值。':'部分价格或付款方式资料尚未明确；当前可保留全部原始事实修改备注。数量、金额及付款方式的修改尚未在此编辑状态开放。'}</p><p role="alert">{state.notice??state.command.notice}</p><WriteRecovery session={p.session} committed={done}/>{exit.dialog}</>;
 }

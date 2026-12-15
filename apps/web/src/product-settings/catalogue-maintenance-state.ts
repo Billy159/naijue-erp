@@ -34,12 +34,12 @@ export class CatalogueEditorController {
   }
   #active(sequence: number) { return this.#options.scope.active && this.#state.phase !== 'disposed' && sequence === this.#sequence; }
   async submit(draft: CatalogueEditorDraft): Promise<void> {
-    if (!this.#options.scope.active || !['idle', 'rejected'].includes(this.#state.phase)) throw new Error('当前目录资料操作尚未完成，请先查回原请求结果。');
+    if (!this.#options.scope.active || !['idle', 'rejected'].includes(this.#state.phase)) throw new Error('上次保存还在确认结果，请先点「查一下结果」。');
     const command = snapshotQueryParameters(parseCatalogueMaintenanceCommand(this.#options.kind, { ...draft, requestKey: this.#options.newRequestKey() }));
     await this.#execute(command);
   }
   async retryOriginal(): Promise<void> {
-    if (this.#state.phase !== 'uncertain' || !this.#state.command || !this.#options.scope.active) throw new Error('当前没有可按原请求恢复的目录资料操作。');
+    if (this.#state.phase !== 'uncertain' || !this.#state.command || !this.#options.scope.active) throw new Error('当前没有待重新提交的保存操作。');
     await this.#execute(this.#state.command, this.#state.command.action === 'REORDER' || this.#state.command.action === 'UNDO_REORDER');
   }
   async #execute(command: CatalogueMaintenanceCommand, retainUnknownOrder = false): Promise<void> {

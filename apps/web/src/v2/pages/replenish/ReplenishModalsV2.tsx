@@ -8,7 +8,7 @@ import { UiAlertBar, UiButton, UiFilterInput, UiModal, UiSelect, UiSizeMatrix, U
 import { inferCourierLabel } from './model.ts';
 import { downloadQrPng, encodeQrMatrix } from './qr-code.ts';
 
-const BUFFER_CHOICES = [{ value: '10', label: '10 分钟（默认）' }, { value: '5', label: '5 分钟' }, { value: '2', label: '2 分钟' }, { value: '0', label: '不缓冲，立即打印' }];
+const BUFFER_CHOICES = [{ value: '10', label: '10 分钟（默认）' }, { value: '5', label: '5 分钟' }, { value: '2', label: '2 分钟' }, { value: '0', label: '不可撤回，立即打印' }];
 const TIME_OPTS = Array.from({ length: 36 }, (_, i) => `${String(Math.floor((360 + i * 30) / 60)).padStart(2, '0')}:${String((360 + i * 30) % 60).padStart(2, '0')}`);
 
 function handleModalDenied(e: unknown, p: { readonly onClose: () => void; readonly denied?: (error: HttpQueryError) => void }, onReset?: () => void): boolean {
@@ -387,12 +387,12 @@ export function ReplenishShipModalV2(p: {
     >
       <div className="rp-modal-stack">
         {err ? <UiAlertBar tone="danger" label="保存未完成">{err}</UiAlertBar> : null}
-        {hasBufferOrder ? <UiAlertBar tone="warning" label="含缓冲中单据">所选单据中含仍在缓冲期内的补货单（门店此时仍可撤回），请确认后再发货。</UiAlertBar> : null}
+        {hasBufferOrder ? <UiAlertBar tone="warning" label="含可撤回单据">所选单据中有刚提交、门店仍可撤回的补货单，请确认后再发货。</UiAlertBar> : null}
         <div className="rp-modal-list-box">
           {p.targets.map(t => (
             <div key={t.id} className="rp-modal-list-row">
               <span><strong className="rp-meta-value--mono">{t.number}</strong> · {t.storeName}（{t.authorName} · {t.totalQuantity}件）</span>
-              {t.canWithdraw ? <UiStatusTag tone="info" label="缓冲中" /> : null}
+              {t.canWithdraw ? <UiStatusTag tone="info" label="可撤回" /> : null}
             </div>
           ))}
         </div>
@@ -723,12 +723,12 @@ export function ReplenishSettingsModalV2(p: {
         {err ? <UiAlertBar tone="danger" label="保存失败">{err}</UiAlertBar> : null}
         <div className="rp-settings-section">
           <div>
-            <div className="rp-settings-title">打单时间与缓冲规则</div>
-            <div className="rp-settings-desc">夜间提交的补货单将在次日开窗时按序自动出纸；缓冲期内门店可自行撤回修改。</div>
+            <div className="rp-settings-title">打单时间与撤回规则</div>
+            <div className="rp-settings-desc">夜间提交的补货单将在次日打单时段按序自动出纸；可撤回时间内门店可自行撤回修改。</div>
           </div>
           <div className="rp-settings-grid">
             <div className="rp-meta-item">
-              <span className="rp-meta-label">自动打印时间窗</span>
+              <span className="rp-meta-label">自动打印时段</span>
               <div className="rp-time-range">
                 <UiSelect value={start} onChange={setStart} choices={timeChoices} showSearch={false} ariaLabel="自动打印开始时间" />
                 <span className="rp-settings-desc">至</span>
@@ -736,8 +736,8 @@ export function ReplenishSettingsModalV2(p: {
               </div>
             </div>
             <div className="rp-meta-item">
-              <span className="rp-meta-label">提交后静默缓冲时间</span>
-              <UiSelect value={buffer} onChange={setBuffer} choices={BUFFER_CHOICES} showSearch={false} ariaLabel="静默缓冲时间" />
+              <span className="rp-meta-label">提交后可撤回时间</span>
+              <UiSelect value={buffer} onChange={setBuffer} choices={BUFFER_CHOICES} showSearch={false} ariaLabel="提交后可撤回时间" />
             </div>
           </div>
           <div className="rp-meta-item rp-sf4-field">

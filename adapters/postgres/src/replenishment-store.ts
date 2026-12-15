@@ -31,8 +31,8 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
   }
   async updateConfig(patch: { readonly printWindowStart?: string; readonly printWindowEnd?: string; readonly bufferMinutes?: number; readonly sfSenderPhoneLast4?: string; readonly logisticsApiUrl?: string | null; readonly logisticsApiKey?: string | null }): Promise<InternalReplenishmentConfig> {
     const cur = await this.getConfig(), s = patch.printWindowStart ?? cur.printWindowStart, e = patch.printWindowEnd ?? cur.printWindowEnd, b = patch.bufferMinutes ?? cur.bufferMinutes, sf4 = (patch.sfSenderPhoneLast4 ?? cur.sfSenderPhoneLast4).trim();
-    if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(s) || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(e)) throw new ReplenishmentError("INVALID_INPUT", "打印时间窗格式须为 HH:MM（00:00-23:59）");
-    if (!Number.isInteger(b) || b < 0 || b > 120) throw new ReplenishmentError("INVALID_INPUT", "缓冲时间须为 0 至 120 分钟的整数");
+    if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(s) || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(e)) throw new ReplenishmentError("INVALID_INPUT", "自动打印时段格式须为 HH:MM（00:00-23:59）");
+    if (!Number.isInteger(b) || b < 0 || b > 120) throw new ReplenishmentError("INVALID_INPUT", "可撤回时间须为 0 至 120 分钟的整数");
     if (sf4.length > 0 && !/^\d{4}$/.test(sf4)) throw new ReplenishmentError("INVALID_INPUT", "顺丰寄件手机号后 4 位须为 4 位数字");
     await this.query(`UPDATE naijue_erp.replenishment_config SET print_window_start=$1,print_window_end=$2,buffer_minutes=$3,sf_sender_phone_last4=$4,logistics_api_url=$5,logistics_api_key=$6,updated_at=$7 WHERE id=1`, [s, e, b, sf4, patch.logisticsApiUrl !== undefined ? (patch.logisticsApiUrl?.trim() || null) : cur.logisticsApiUrl, patch.logisticsApiKey !== undefined ? (patch.logisticsApiKey?.trim() || null) : cur.logisticsApiKey, this.now()]);
     return this.getConfig();
@@ -292,7 +292,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     if (!res.rows.length) {
       const again = await this.getOrderDetail(orderId, restrictHallId, true);
       if (again && again.status === "WITHDRAWN" && (!requireSource || again.source === requireSource)) return again;
-      throw new ReplenishmentError("CANNOT_WITHDRAW", "仓库已开始打单配货或已超出缓冲时间，无法撤回", 409);
+      throw new ReplenishmentError("CANNOT_WITHDRAW", "仓库已开始打单配货或已过可撤回时间，无法撤回", 409);
     }
     return { ...detail, status: "WITHDRAWN", canWithdraw: false };
   }
@@ -378,7 +378,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       const fresh = await this.getOrderDetail(orderId, null);
       if (!fresh) throw new ReplenishmentError("NOT_FOUND", "补货单不存在或已撤回", 404);
       if (fresh.canWithdraw || (fresh.printStatus === "PENDING" && toMs(fresh.printReadyAt) > new Date(this.now()).getTime())) {
-        throw new ReplenishmentError("BUFFER_ACTIVE", "该补货单仍在缓冲期内，门店可能撤回，请缓冲结束后再转调拨单", 409);
+        throw new ReplenishmentError("BUFFER_ACTIVE", "该补货单门店刚提交仍可撤回，请等可撤回时间结束后再转调拨单", 409);
       }
       const fromWarehouseId = fresh.sourceWarehouseId, toWarehouseId = fresh.targetWarehouseId;
       if (!fromWarehouseId || !toWarehouseId) throw new ReplenishmentError("INVALID_STORE", "缺少多立方总仓或营业厅默认仓库配置", 400);
@@ -425,7 +425,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       const res = opts.expectedClaimedAt
         ? await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$2::timestamptz,print_claim_source='MANUAL_V2:' || $3::text WHERE id=$1 AND status<>'WITHDRAWN' AND ((print_claim_source='MANUAL_V2:' || $3::text AND print_claimed_at>$2::timestamptz - interval '900 seconds') OR (print_claim_source='MANUAL:' || $3::text AND print_claimed_at>$2::timestamptz - interval '120 seconds')) RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,substring(print_claim_source from 11) AS claim_token`, [orderId, nowIso, opts.expectedClaimedAt])
         : await this.query(`UPDATE naijue_erp.replenishment_order SET print_claimed_at=$2::timestamptz,print_claim_source='MANUAL_V2:' || $2::text WHERE id=$1 AND status<>'WITHDRAWN' AND (print_claimed_at IS NULL OR print_claim_source='AGENT_INTERRUPTED' OR (COALESCE(print_claim_source,'') LIKE 'MANUAL_V2:%' AND print_claimed_at<=$2::timestamptz - interval '900 seconds') OR (COALESCE(print_claim_source,'') NOT LIKE 'MANUAL_V2:%' AND COALESCE(print_claim_source,'')<>'AGENT' AND print_claimed_at<=$2::timestamptz - interval '120 seconds') OR (print_claim_source='AGENT' AND ($3::int=2 OR (($3::int=1 OR status<>'PENDING' OR print_status<>'PENDING') AND print_claimed_at<=$2::timestamptz - interval '180 seconds')))) RETURNING print_count,COALESCE(printed_at,$2::timestamptz) AS printed_at,substring(print_claim_source from 11) AS claim_token`, [orderId, nowIso, takeLevel]);
-      if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或正由打印任务占用中，请待出纸回执或确认打印机离线后再试", 409);
+      if (!res.rows.length) throw new ReplenishmentError("PRINT_BUSY", "补货单已被撤回或正在打印中，请等出纸完成或确认打印机离线后再试", 409);
       const f = res.rows[0]!;
       return { printCount: Number(f.print_count), printedAt: toIso(f.printed_at), ...(f.claim_token ? { claimedAt: String(f.claim_token) } : {}) };
     }

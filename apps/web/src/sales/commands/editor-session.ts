@@ -181,7 +181,7 @@ export class SalesEditorSession {
   }
   submit(action: Exclude<SalesCommandDto['action'], 'SAVE'>, options?: { readonly confirmNegativeStock?: true }): Promise<boolean> {
     if (!this.actionAllowed(action) || this.#state.preparing) return Promise.resolve(false);
-    if (this.hasDirtyDraft) { this.#notice('请先保存本次输入并重新读取、采用后，再执行审核或作废。'); return Promise.resolve(false); }
+    if (this.hasDirtyDraft) { this.#notice('请先保存当前修改，再执行审核或作废。'); return Promise.resolve(false); }
     return this.commands.submit(action, options);
   }
   adoptCurrent(discardEdits = false): boolean {

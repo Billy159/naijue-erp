@@ -64,7 +64,7 @@ export class AccountSettingsController {
     }
     if (this.intent === 'CREATE' && (!draft.staff || draft.staff.hasAccount)) errors.staff = '请选择尚未开通账号的实际员工。';
     if ((this.intent === 'CREATE' || this.intent === 'RESET_PASSWORD') && !hasPassword) errors.password = this.#snapshot.needsPasswordReentry ? '上次密码已清除，请重新输入。' : '请输入新密码。';
-    if (this.intent === 'DISABLE' && !this.record?.loginEnabled || this.intent === 'RESTORE' && this.record?.loginEnabled) errors.state = '账号状态已改变，请关闭并重新读取。';
+    if (this.intent === 'DISABLE' && !this.record?.loginEnabled || this.intent === 'RESTORE' && this.record?.loginEnabled) errors.state = '账号状态已变化，请关闭后刷新列表查看。';
     if (this.intent === 'RESTORE' && this.record && !mayEnableLogin(this.record.staff)) errors.state = '员工当前不能开通登录，请先核对员工资料。';
     this.#publish({ ...this.#snapshot, errors: Object.freeze(errors) }); return errors;
   }
@@ -164,8 +164,8 @@ export function createAccountSettingsWorkspace(options: AccountWorkspaceOptions)
 }
 export type AccountSettingsWorkspace = ReturnType<typeof createAccountSettingsWorkspace>;
 export function accountRejectionMessage(code: string): string {
-  return ({ VERSION_CONFLICT: '账号已被他人修改，请关闭并重新读取，不能强制覆盖。', ACCOUNT_LOGIN_CONFLICT: '登录名已被使用，或所选员工已有账号。', LAST_AVAILABLE_ADMIN: '必须保留至少一名可正常登录的在职管理员。',
-    ACCOUNT_REFERENCE_UNAVAILABLE: '员工不存在、已有账号或当前不允许开通登录，请重新读取员工资料。', INVALID_ACCOUNT_STATE: '登录状态已改变，请重新读取。', ACCOUNT_NOT_FOUND: '账号不存在或不可访问。',
-    NO_ACCOUNT_CHANGE: '资料没有变化，无需提交。', VERSION_STORAGE_OVERFLOW: '资料修改次数已达上限，请联系管理员。', IDEMPOTENCY_CONFLICT: '本次提交与之前的请求重复，请刷新查看最新结果。',
+  return ({ VERSION_CONFLICT: '账号已被他人修改，请关闭后重新打开，不能强制覆盖。', ACCOUNT_LOGIN_CONFLICT: '登录名已被使用，或所选员工已有账号。', LAST_AVAILABLE_ADMIN: '必须保留至少一名可正常登录的在职管理员。',
+    ACCOUNT_REFERENCE_UNAVAILABLE: '员工不存在、已有账号或当前不允许开通登录，请刷新员工资料后再试。', INVALID_ACCOUNT_STATE: '登录状态已变化，请刷新列表后再试。', ACCOUNT_NOT_FOUND: '账号不存在或不可访问。',
+    NO_ACCOUNT_CHANGE: '资料没有变化，无需提交。', VERSION_STORAGE_OVERFLOW: '资料修改次数已达上限，请联系管理员。', IDEMPOTENCY_CONFLICT: '提交编号发生冲突，本次修改未保存；请关闭后重新打开再试。',
     INVALID_ACCOUNT_PASSWORD: '密码不符合当前要求，请重新输入。', ACCOUNT_CREDENTIALS_NOT_READY: '账号服务暂未就绪，本次保存未执行。', STAFF_READ_FAILED: '员工资料读取失败，请重试读取后再保存。', HTTPS_REQUIRED: '请通过安全连接提交密码。' } as Readonly<Record<string, string>>)[code] ?? '请求未被接受，请检查填写内容后再提交。';
 }

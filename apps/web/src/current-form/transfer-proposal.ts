@@ -1187,7 +1187,7 @@ export class TransferProposalSession {
         this.#publish({ errors: [error.message], notice: '还没保存，已保留你填的内容。' });
         return null;
       }
-      this.#publish({ errors: ['请核对当前尺码组、行改选和数量；重复规格请在原行调整，原输入已保留。'], notice: '保存资料未通过校验，请核对日期、仓库、负责人及原行数量；原输入已保留，未发送业务命令。' }); return null;
+      this.#publish({ errors: ['请核对当前尺码组、行改选和数量；重复规格请在原行调整，已填内容已保留。'], notice: '部分填写内容不合要求，请核对日期、仓库、负责人及明细数量；已填内容已保留，未发送保存。' }); return null;
     }
   }
   /** Explicit local validation/handoff only. The caller receives proposals, not authority. */
@@ -1207,7 +1207,7 @@ export class TransferProposalSession {
       try { if (!/^[1-9]\d{0,18}$/.test(row.quantity) || quantity(row.quantity) <= 0n) throw Error(); }
       catch { errors.push(`${transferProposalLineIdentity(row).productCode} / ${transferProposalLineIdentity(row).colorName} / ${transferProposalLineIdentity(row).fitName} / ${transferProposalLineIdentity(row).sizeName}：数量须为范围内的正整数。`); }
     }
-    this.#publish({ errors, notice: errors.length ? '草稿未通过校验，未发送业务命令。' : null });
+    this.#publish({ errors, notice: errors.length ? '请先修正上方提示的填写问题后再保存。' : null });
     return errors.length ? null : draft;
   }
   reset(discardConfirmed = false): boolean {

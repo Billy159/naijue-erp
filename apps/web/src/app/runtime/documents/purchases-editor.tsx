@@ -2053,7 +2053,7 @@ export function PurchasesEditor(p: {
           tone="danger"
           title={unsavedChanges.leaveTitle}
           cancelLabel="继续编辑"
-          confirmLabel="放弃并返回"
+          confirmLabel="放弃修改"
           onCancel={() => setConfirmLeave(false)}
           onConfirm={() => { markClean(); setConfirmLeave(false); p.back(); }}
         >

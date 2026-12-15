@@ -74,7 +74,7 @@ function salesPreparationNotice(error: unknown): string {
     };
     if (byCode[error.code]) return byCode[error.code]!;
   }
-  return '保存未通过校验（可能商品价格刚有变动或低于最低限价），已保留当前输入，请核对后重试。';
+  return '未能完成保存（可能商品价格刚有变动或低于最低售价），已保留当前输入，请核对后重试。';
 }
 function checkedPreparation(value: unknown, intent: NativeSalesCreateProposal): SalesDraftDto {
   const draft = validateSalesDraft(value), h = draft.header;

@@ -438,9 +438,9 @@ export function mountNormalReplica(
           onCancel={dismissLeave}
           footer={
             <>
-              <UiButton onClick={dismissLeave}>留下来</UiButton>
+              <UiButton onClick={dismissLeave}>继续编辑</UiButton>
               <UiButton type="primary" status="danger" onClick={req.confirm}>
-                不保存并离开
+                放弃修改
               </UiButton>
             </>
           }

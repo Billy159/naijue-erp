@@ -846,7 +846,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
                   <div className="mrp-order-head">
                     <strong className="mrp-search-code">{o.number}</strong>
                     {isDone ? <UiStatusTag tone="success" label="已完成" />
-                      : o.canWithdraw ? <UiStatusTag tone="info" label="缓冲中" />
+                      : o.canWithdraw ? <UiStatusTag tone="info" label="可撤回" />
                         : <UiStatusTag tone="warning" label="待处理" />}
                   </div>
                   <div className="mrp-order-meta">{formatBeijingTime(o.createdAt)} · {o.authorName} · 共 {o.totalQuantity} 件</div>
@@ -886,7 +886,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
                   {o.note ? <div className="mrp-order-note">备注：{o.note}</div> : null}
                   {o.canWithdraw && o.source === 'WECHAT' ? (
                     <div className="mrp-order-sep mrp-order-row-between">
-                      <span className="mrp-muted-sub">缓冲期内可撤回修改</span>
+                      <span className="mrp-muted-sub">刚提交，当前仍可撤回重填</span>
                       <UiCellLink status="danger" disabled={formLocked} onClick={() => setWithdrawConfirm({ id: o.id, number: o.number, hallId: o.hallId })}>撤回</UiCellLink>
                     </div>
                   ) : null}

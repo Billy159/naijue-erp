@@ -26,7 +26,7 @@ export function InlineCatalogueEntry(p: {
      identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: null, signal,
     });
     if (signal.aborted) return false;
-    if (!item || item.id !== result.targetId || item.version < result.version) return '已新增目录资料，但尚未读回该记录的最新版本，请重试读取。';
+    if (!item || item.id !== result.targetId || item.version < result.version) return '已新增成功，列表刷新未完成，请点重试。';
     p.accept(item);
     return true;
    } catch (error) {

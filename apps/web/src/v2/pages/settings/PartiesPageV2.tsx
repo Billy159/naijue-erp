@@ -210,7 +210,7 @@ function PartyEditor({ controller, readOnly, canViewAudit, onOpenRecordAudit }: 
             : <p className="nj-settings-modal-copy">{isDisable ? `停用「${ed.record?.name ?? ''}」后，新单据将不能再选择此${label}，历史单据不受影响。` : `恢复「${ed.record?.name ?? ''}」后，新单据可以重新选择此${label}。`}</p>}
           {state.notice ? <UiAlertBar tone="danger" label="提示">{state.notice}</UiAlertBar> : null}
           {w.phase === 'rejected' ? <UiAlertBar tone="danger" label="操作未通过" actions={ed.id ? <UiButton type="text" onClick={() => void controller.readCurrent()}>看最新资料</UiButton> : undefined}>{rejectionMessage(w.error?.code ?? '')}</UiAlertBar> : null}
-          {uncertain ? <UiAlertBar tone="warning" label="结果待确认" actions={<><UiButton type="text" onClick={() => void controller.checkReceipt()}>查一下结果</UiButton><UiButton type="text" onClick={() => void controller.replayOriginal()}>再试一次</UiButton></>}>网络刚才抖了一下，还不确定有没有生效，可查回执或重试。</UiAlertBar> : null}
+          {uncertain ? <UiAlertBar tone="warning" label="结果待确认" actions={<><UiButton type="text" onClick={() => void controller.checkReceipt()}>查一下结果</UiButton><UiButton type="text" onClick={() => void controller.replayOriginal()}>再试一次</UiButton></>}>网络刚才抖了一下，还不确定有没有生效；请先点「查一下结果」，确认未生效再试一次。</UiAlertBar> : null}
           {ed.current ? <UiAlertBar tone="info" label="资料已更新" actions={<UiButton type="text" onClick={() => controller.prepareCurrentVersion()}>用新资料</UiButton>}>最新记录：{ed.current.name} · {ed.current.enabled ? '正常' : '已停用'}。</UiAlertBar> : null}
         </div>
       </UiModal>
@@ -248,7 +248,7 @@ function PartyEditor({ controller, readOnly, canViewAudit, onOpenRecordAudit }: 
         {ed.phase === 'error' ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void controller.retryDetail()}>重试</UiButton>}>{readSettingsErrorMessage(ed.readError)}</UiAlertBar> : null}
         {state.notice ? <UiAlertBar tone="danger" label="提示">{state.notice}</UiAlertBar> : null}
         {w.phase === 'rejected' ? <UiAlertBar tone="danger" label="保存未通过" actions={ed.id ? <UiButton type="text" onClick={() => void controller.readCurrent()}>看最新资料</UiButton> : undefined}>{rejectionMessage(w.error?.code ?? '')}</UiAlertBar> : null}
-        {uncertain ? <UiAlertBar tone="warning" label="结果待确认" actions={<><UiButton type="text" onClick={() => void controller.checkReceipt()}>查一下结果</UiButton><UiButton type="text" onClick={() => void controller.replayOriginal()}>再试一次</UiButton></>}>网络刚才抖了一下，还不确定有没有存上，可查回执或重试。</UiAlertBar> : null}
+        {uncertain ? <UiAlertBar tone="warning" label="结果待确认" actions={<><UiButton type="text" onClick={() => void controller.checkReceipt()}>查一下结果</UiButton><UiButton type="text" onClick={() => void controller.replayOriginal()}>再试一次</UiButton></>}>网络刚才抖了一下，还不确定有没有存上；请先点「查一下结果」，确认未存上再试一次。</UiAlertBar> : null}
         {ed.current ? <UiAlertBar tone="info" label="资料已更新" actions={<UiButton type="text" onClick={() => controller.prepareCurrentVersion()}>用新资料</UiButton>}>最新记录：{ed.current.name} · {ed.current.enabled ? '正常' : '已停用'}，你填的内容还在。</UiAlertBar> : null}
       </>}
       discardPrompt={{ visible: ed.closePrompt, onKeepEditing: () => controller.keepEditing(), onDiscard: () => controller.discardEditor() }}
