@@ -48,7 +48,6 @@ import {
   formatMinorToYuan,
   formatSalesPaymentStatusText,
   formatTenthsToDisplay,
-  isExplicitZeroSettlementRow,
   isNonRetailCustomer,
   parseYuanToMinor,
   productReferencePrice,
@@ -179,7 +178,6 @@ export function SalesEditableBodyV2(p: {
   const [refError, setRefError] = useState(false);
   const [refRetry, setRefRetry] = useState(0);
   const [retailCustomerAlert, setRetailCustomerAlert] = useState('');
-  const [focusedPayIdx, setFocusedPayIdx] = useState<number | null>(null);
   const hallSyncSeqRef = useRef(0);
   const hallSyncCtrlRef = useRef<AbortController | null>(null);
 
@@ -828,15 +826,10 @@ export function SalesEditableBodyV2(p: {
       .map(([value, label]) => ({ value, label }));
   };
 
-  // Payment rows (Row 2 right)
+  // Payment rows (Row 2 right, aligned 0px with 营业厅 + 出库仓 above)
   const paymentRows = draft.settlements.length > 0 ? draft.settlements : [null];
   const canToggleCreditSale = !p.caps.disallowZeroCreditSale && nonRetail && !draft.isCutoffHistory;
-  const isCreditSale = canToggleCreditSale
-    && draft.settlements.length === 1
-    && !draft.settlements[0]!.method
-    && !draft.settlements[0]!.account
-    && isExplicitZeroSettlementRow(draft.settlements[0]!)
-    && focusedPayIdx !== 0;
+  const isCreditSale = canToggleCreditSale && state.explicitCreditSale;
   const paymentStatusText = draft.rows.length > 0 || draft.settlements.length > 0 ? formatSalesPaymentStatusText(money) : '';
   const paymentStatusTone = money.balanced
     ? 'is-balanced'
@@ -850,6 +843,17 @@ export function SalesEditableBodyV2(p: {
   const failedSkuRows = draft.rows.filter(r => r.product.sizeGroupId && r.phase === 'error');
   const errorBannerText = [state.notice, state.errors.join('；')].filter(Boolean).join('；');
 
+  const roundOffBlocked = Boolean(draft.historicalSaleOrigin) || isReturn || money.hasNegativeQty;
+  const canQuickRoundOff = !p.busy
+    && !roundOffBlocked
+    && money.unpricedRowCount === 0
+    && !money.discountInvalid
+    && money.settledMinor !== null
+    && money.settledMinor > 0n
+    && money.differenceMinor !== null
+    && money.differenceMinor > 0n
+    && money.grossMinor >= money.orderDiscountMinor + money.differenceMinor;
+  const showRoundOffTop = !isReturn;
   const showBalanceSlot = creditStatus.showBalance && !p.caps.lockRetailCustomer;
   const tableDisabled = p.busy || sizeGroupUnavailable;
 
@@ -874,12 +878,12 @@ export function SalesEditableBodyV2(p: {
 
   return (
     <div ref={rootRef} style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 0%', minHeight: 0 }}>
-      {/* 3-row header matching online order & business semantics:
-          Row 1: Date -> Type -> Salesperson -> Hall -> Warehouse
-          Row 2: Customer -> Customer Historical Balance -> V2 Composite Payment Control
-          Row 3: Note (independent full-width compact row) */}
+      {/* Unified 24-col 3-row header (no divider lines; exact vertical seam alignment):
+          Row 1: Date(4) + Type(3) + Salesperson(5) + Hall(6) + Warehouse(6)
+          Row 2: Customer(7) + [Customer Historical Balance + Round-Off](5) + V2 Composite Payment(12)
+          Row 3: Note(24, label above input matching Transfer) */}
       <div className="td-doc-meta is-editable sales-meta-card">
-        <div className="sales-meta-row-1">
+        <div className="sales-meta-grid">
           <div className="td-meta-field sales-span-4">
             <span className="td-meta-label">单据日期 <em className="td-req">*</em></span>
             <UiDatePicker
@@ -1023,12 +1027,8 @@ export function SalesEditableBodyV2(p: {
               {p.fieldErrors.warehouse ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.warehouse}</span> : null}
             </div>
           </div>
-        </div>
 
-        <div className="sales-header-divider" />
-
-        <div className="sales-meta-row-2">
-          <div className="td-meta-field sales-span-6">
+          <div className="td-meta-field sales-span-7">
             <div className="sales-field-head">
               <span className="td-meta-label">客户 <em className="td-req">*</em></span>
               {p.caps.lockRetailCustomer && draft.hall && !draft.customer && !p.busy ? (
@@ -1074,37 +1074,83 @@ export function SalesEditableBodyV2(p: {
             </div>
           </div>
 
-          <div className="td-meta-field sales-span-4">
-            <div className="sales-field-head">
-              <span className="td-meta-label">客户余额</span>
-              {showBalanceSlot && creditStatus.creditLimitMinor !== null ? (
-                <span className="sales-credit-meta" title={`销售信用额度 ${formatCreditLimitText(creditStatus.creditLimitMinor)}`}>
-                  额度 {formatCreditLimitText(creditStatus.creditLimitMinor)}
-                </span>
-              ) : null}
+          <div className={`sales-span-5 sales-balance-roundoff-group${showRoundOffTop ? '' : ' is-single'}`}>
+            <div className="td-meta-field">
+              <div className="sales-field-head">
+                <span className="td-meta-label">客户余额</span>
+                {showBalanceSlot && creditStatus.creditLimitMinor !== null ? (
+                  <span className="sales-credit-meta" title={`销售信用额度 ${formatCreditLimitText(creditStatus.creditLimitMinor)}`}>
+                    额度 {formatCreditLimitText(creditStatus.creditLimitMinor)}
+                  </span>
+                ) : null}
+              </div>
+              <div
+                className="sales-balance-slot"
+                title={showBalanceSlot
+                  ? `${formatBalanceText(creditStatus.balanceMinor)}${creditStatus.creditLimitMinor !== null ? ` · 额度 ${formatCreditLimitText(creditStatus.creditLimitMinor)}` : ''}`
+                  : undefined}
+              >
+                {showBalanceSlot ? (
+                  <>
+                    <strong className={`sales-balance-val${creditStatus.overLimit ? ' is-overlimit' : ''}`}>
+                      {formatBalanceText(creditStatus.balanceMinor)}
+                    </strong>
+                    {creditStatus.overLimit ? <Tag size="small" color="red" className="sales-inline-tag">超额</Tag> : null}
+                  </>
+                ) : draft.customer ? (
+                  <span className="sales-balance-muted">零售现结</span>
+                ) : (
+                  <span className="sales-balance-muted">—</span>
+                )}
+              </div>
             </div>
-            <div
-              className="sales-balance-slot"
-              title={showBalanceSlot
-                ? `${formatBalanceText(creditStatus.balanceMinor)}${creditStatus.creditLimitMinor !== null ? ` · 额度 ${formatCreditLimitText(creditStatus.creditLimitMinor)}` : ''}`
-                : undefined}
-            >
-              {showBalanceSlot ? (
-                <>
-                  <strong className={`sales-balance-val${creditStatus.overLimit ? ' is-overlimit' : ''}`}>
-                    {formatBalanceText(creditStatus.balanceMinor)}
-                  </strong>
-                  {creditStatus.overLimit ? <Tag size="small" color="red" className="sales-inline-tag">超额</Tag> : null}
-                </>
-              ) : draft.customer ? (
-                <span className="sales-balance-muted">零售现结</span>
-              ) : (
-                <span className="sales-balance-muted">—</span>
-              )}
-            </div>
+
+            {showRoundOffTop ? (
+              <div className="td-meta-field">
+                <div className="sales-field-head">
+                  <span className="td-meta-label">抹零</span>
+                  {canQuickRoundOff ? (
+                    <UiCellLink
+                      title={`将未收尾数 ¥${formatMinorToYuan(money.differenceMinor!)} 记入抹零并结清`}
+                      onClick={() => m.applyRoundOffDifference(money.differenceMinor!)}
+                    >
+                      一键抹零
+                    </UiCellLink>
+                  ) : null}
+                </div>
+                <div className={`sales-roundoff-box${money.discountInvalid ? ' is-invalid' : ''}${p.busy || roundOffBlocked ? ' is-disabled' : ''}`}>
+                  <span className="sales-pay-currency" aria-hidden="true">¥</span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    aria-label="抹零"
+                    className="sales-pay-amt-input"
+                    placeholder="0.00"
+                    disabled={p.busy || roundOffBlocked}
+                    title={roundOffBlocked ? '含负数数量或历史锁定单据不支持抹零' : undefined}
+                    value={draft.orderDiscount}
+                    onFocus={e => e.currentTarget.select()}
+                    onChange={e => m.setHeader({ orderDiscount: e.target.value })}
+                    onBlur={() => {
+                      const current = m.getSnapshot().draft.orderDiscount;
+                      const raw = current.trim();
+                      if (raw === '') {
+                        if (current !== '0.00') m.setHeader({ orderDiscount: '0.00' });
+                      } else {
+                        const parsed = parseYuanToMinor(raw.endsWith('.') ? raw.slice(0, -1) : raw);
+                        if (parsed !== null) {
+                          const formatted = formatMinorToYuan(parsed);
+                          if (formatted !== current) m.setHeader({ orderDiscount: formatted });
+                        }
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+            ) : null}
           </div>
 
-          <div className="td-meta-field sales-span-14">
+          <div className="td-meta-field sales-span-12">
             <div className="sales-field-head">
               <span className="td-meta-label">
                 {isReturn ? '退款' : '收款'} <em className="td-req">*</em>
@@ -1115,17 +1161,15 @@ export function SalesEditableBodyV2(p: {
                     {paymentStatusText}
                   </span>
                 ) : null}
-                {canToggleCreditSale ? (
+                {canToggleCreditSale && !isCreditSale ? (
                   <UiCellLink
                     disabled={p.busy}
                     onClick={() => {
                       p.onClearFieldError('settlement');
-                      m.setExplicitCreditSale(!isCreditSale);
+                      m.setExplicitCreditSale(true);
                     }}
                   >
-                    {isCreditSale
-                      ? (isReturn ? '改为退款' : '改为现结')
-                      : (isReturn ? '不退款（冲抵余额）' : '本单挂账')}
+                    {isReturn ? '不退款（冲抵余额）' : '本单挂账'}
                   </UiCellLink>
                 ) : null}
               </div>
@@ -1144,7 +1188,7 @@ export function SalesEditableBodyV2(p: {
                       m.setExplicitCreditSale(false);
                     }}
                   >
-                    {isReturn ? '改为退款' : '改为现结'}
+                    {isReturn ? '取消不退款' : '取消挂账'}
                   </UiCellLink>
                 </div>
               ) : (
@@ -1170,19 +1214,11 @@ export function SalesEditableBodyV2(p: {
                     const isLastRow = idx === paymentRows.length - 1;
                     const canAddMore = isLastRow && paymentRows.length < 3;
                     const canRemoveRow = Boolean(payment) && paymentRows.length > 1;
+                    const isMultiPay = paymentRows.length > 1;
 
                     return (
                       <div key={idx} className="sales-pay-line">
-                        <div
-                          className={`sales-pay-group${p.busy ? ' is-disabled' : ''}`}
-                          onFocus={() => setFocusedPayIdx(idx)}
-                          onBlur={e => {
-                            const nextTarget = e.relatedTarget as Node | null;
-                            if (nextTarget && e.currentTarget.contains(nextTarget)) return;
-                            if (nextTarget instanceof HTMLElement && nextTarget.closest('.nj-popup')) return;
-                            setFocusedPayIdx(cur => (cur === idx ? null : cur));
-                          }}
-                        >
+                        <div className={`sales-pay-group${p.busy ? ' is-disabled' : ''}`}>
                           <div className="sales-pay-seg sales-pay-seg--method">
                             <UiSelect
                               variant="inline"
@@ -1252,7 +1288,7 @@ export function SalesEditableBodyV2(p: {
                             />
                           </div>
                         </div>
-                        <div className="sales-pay-line-ops">
+                        <div className={`sales-pay-line-ops${isMultiPay ? ' is-multi' : ''}`}>
                           {canAddMore ? (
                             <button
                               type="button"
@@ -1286,11 +1322,9 @@ export function SalesEditableBodyV2(p: {
               {p.fieldErrors.settlement ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.settlement}</span> : null}
             </div>
           </div>
-        </div>
 
-        <div className="sales-meta-note-row">
-          <span className="td-meta-label sales-note-label">备注</span>
-          <div className="sales-note-input-wrap">
+          <div className="td-meta-field sales-span-24">
+            <span className="td-meta-label">备注</span>
             <UiFilterInput
               aria-label="备注"
               value={draft.note}

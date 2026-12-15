@@ -124,6 +124,7 @@ export interface SalesMatrixSnapshot {
   readonly disposed: boolean;
   readonly seeded: boolean;
   readonly customerRefreshing: boolean;
+  readonly explicitCreditSale: boolean;
   readonly errors: readonly string[];
   readonly notice: string | null;
 }
@@ -226,6 +227,7 @@ export class V2SalesMatrixSession {
       disposed: false,
       seeded: false,
       customerRefreshing: false,
+      explicitCreditSale: false,
       errors: [],
       notice: null,
     };
@@ -322,11 +324,23 @@ export class V2SalesMatrixSession {
     };
   }
 
-  #edit(draft: SalesMatrixDraft, notice: string | null = null): boolean {
+  #isCreditZeroDraft(draft: SalesMatrixDraft): boolean {
+    return isNonRetailCustomer(draft.customer)
+      && !draft.isCutoffHistory
+      && draft.settlements.length === 1
+      && !draft.settlements[0]!.method
+      && !draft.settlements[0]!.account
+      && isExplicitZeroSettlementRow(draft.settlements[0]!);
+  }
+
+  #edit(draft: SalesMatrixDraft, notice: string | null = null, explicitCreditSaleOverride?: boolean): boolean {
     if (this.#state.disposed) return false;
     this.#revision++;
     const synced = this.#syncAutoSettlements(draft);
-    this.#publish({ draft: synced, dirty: true, errors: [], notice });
+    const nextExplicitCreditSale = explicitCreditSaleOverride !== undefined
+      ? explicitCreditSaleOverride
+      : (this.#state.explicitCreditSale && this.#isCreditZeroDraft(synced));
+    this.#publish({ draft: synced, dirty: true, explicitCreditSale: nextExplicitCreditSale, errors: [], notice });
     return true;
   }
 
@@ -1649,12 +1663,12 @@ export class V2SalesMatrixSession {
       return this.#edit({
         ...this.#state.draft,
         settlements: [{ key, method: null, account: null, direction: 'RECEIVE', amount: '0' }],
-      });
+      }, null, true);
     }
     return this.#edit({
       ...this.#state.draft,
       settlements: [],
-    });
+    }, null, false);
   }
 
   // --- Barcode scanner ---
@@ -2005,7 +2019,15 @@ export class V2SalesMatrixSession {
     this.#autoCustomerId = null;
     this.#manualSettlementTouched = true;
     this.#revision++;
-    this.#publish({ draft, dirty: false, seeded: true, customerRefreshing: false, errors: [], notice: null });
+    this.#publish({
+      draft,
+      dirty: false,
+      seeded: true,
+      customerRefreshing: false,
+      explicitCreditSale: this.#isCreditZeroDraft(draft),
+      errors: [],
+      notice: null,
+    });
     return true;
   }
 
@@ -2247,6 +2269,7 @@ export class V2SalesMatrixSession {
       dirty: false,
       seeded: false,
       customerRefreshing: false,
+      explicitCreditSale: false,
       errors: [],
       notice: null,
     });
@@ -2269,6 +2292,7 @@ export class V2SalesMatrixSession {
       disposed: true,
       seeded: false,
       customerRefreshing: false,
+      explicitCreditSale: false,
       errors: [],
       notice: null,
     });

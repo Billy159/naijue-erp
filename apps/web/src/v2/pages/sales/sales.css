@@ -34,57 +34,113 @@
   text-overflow: ellipsis;
 }
 
-/* 三行式单据表头（24 栅格）：
+/* 统一 24 栅格三行式表头（无隔线，所有列竖线 0px 上下严格对齐）：
    第 1 行：单据日期(4) + 业务类型(3) + 营业员(5) + 营业厅(6) + 出库仓(6)
-   第 2 行：客户(6) + 客户余额历史汇总(4) + 一体式收款组合控件(14)
-   第 3 行：备注独立通栏横排 */
+   第 2 行：客户(7) + [客户余额 + 抹零](5) + 一体式收款组合控件(12，左右与营业厅/出库仓齐平)
+   第 3 行：备注(24，上标签下文本框，与调拨单一致) */
 .sales-meta-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: block;
 }
-.sales-meta-row-1,
-.sales-meta-row-2 {
+.sales-meta-grid {
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
   column-gap: 14px;
   row-gap: 10px;
   align-items: start;
 }
-.sales-header-divider {
-  height: 1px;
-  background: var(--nj-color-border-row);
-}
 .sales-span-3 { grid-column: span 3; }
 .sales-span-4 { grid-column: span 4; }
 .sales-span-5 { grid-column: span 5; }
 .sales-span-6 { grid-column: span 6; }
-.sales-span-14 { grid-column: span 14; }
+.sales-span-7 { grid-column: span 7; }
+.sales-span-12 { grid-column: span 12; }
+.sales-span-24 { grid-column: 1 / -1; }
 
-.nj-drawer-split .sales-meta-row-1,
-.nj-drawer-split .sales-meta-row-2 {
+/* 客户余额 + 抹零 组合子栅格（整体占 5 栏，与上方营业员 0px 对齐） */
+.sales-balance-roundoff-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  column-gap: 10px;
+  align-items: start;
+  min-width: 0;
+}
+.sales-balance-roundoff-group.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.nj-drawer-split .sales-meta-grid {
   grid-template-columns: repeat(12, minmax(0, 1fr));
 }
 .nj-drawer-split .sales-span-3,
-.nj-drawer-split .sales-span-4 { grid-column: span 4; }
+.nj-drawer-split .sales-span-4,
 .nj-drawer-split .sales-span-5 { grid-column: span 4; }
 .nj-drawer-split .sales-span-6 { grid-column: span 6; }
-.nj-drawer-split .sales-meta-row-2 .sales-span-6 { grid-column: span 7; }
-.nj-drawer-split .sales-meta-row-2 .sales-span-4 { grid-column: span 5; }
-.nj-drawer-split .sales-span-14 { grid-column: 1 / -1; }
+.nj-drawer-split .sales-span-7 { grid-column: span 6; }
+.nj-drawer-split .sales-balance-roundoff-group { grid-column: span 6; }
+.nj-drawer-split .sales-span-12,
+.nj-drawer-split .sales-span-24 { grid-column: 1 / -1; }
 
 @media (max-width: 1120px) {
-  .sales-meta-row-1,
-  .sales-meta-row-2 {
+  .sales-meta-grid {
     grid-template-columns: repeat(12, minmax(0, 1fr));
   }
   .sales-span-3,
   .sales-span-4,
   .sales-span-5 { grid-column: span 4; }
-  .sales-span-6 { grid-column: span 6; }
-  .sales-meta-row-2 .sales-span-6 { grid-column: span 7; }
-  .sales-meta-row-2 .sales-span-4 { grid-column: span 5; }
-  .sales-span-14 { grid-column: 1 / -1; }
+  .sales-span-6,
+  .sales-span-7,
+  .sales-balance-roundoff-group { grid-column: span 6; }
+  .sales-span-12,
+  .sales-span-24 { grid-column: 1 / -1; }
+}
+
+/* 修复 Arco 单选下拉箭头因 line-height: 30px 偏下问题，与列表页完全垂直居中齐平 */
+.sales-meta-card .arco-select-suffix,
+.sales-sku-table .arco-select-suffix {
+  line-height: 0;
+  padding: 0;
+}
+.sales-meta-card .arco-select-arrow-icon,
+.sales-meta-card .arco-select-suffix-icon,
+.sales-sku-table .arco-select-arrow-icon,
+.sales-sku-table .arco-select-suffix-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+.sales-meta-card .arco-select-suffix .nj-original-caret,
+.sales-sku-table .arco-select-suffix .nj-original-caret {
+  display: block;
+}
+
+/* 顶部抹零输入格（与 V2 32px 输入控件统一圆角/灰底/蓝聚焦框） */
+.sales-roundoff-box {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 9px 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-fill);
+  box-sizing: border-box;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+.sales-roundoff-box:hover:not(.is-disabled) {
+  background: var(--nj-color-fill-hover);
+}
+.sales-roundoff-box:focus-within:not(.is-disabled) {
+  background: var(--nj-color-surface);
+  border-color: var(--nj-color-primary);
+  box-shadow: var(--nj-focus-ring);
+}
+.sales-roundoff-box.is-invalid {
+  border-color: var(--nj-color-error-text);
+}
+.sales-roundoff-box.is-disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
 }
 
 /* 字段顶栏（客户余额额度 + 收款状态/挂账切换） */
@@ -94,6 +150,11 @@
   justify-content: space-between;
   gap: 8px;
   min-height: 18px;
+  min-width: 0;
+}
+.sales-field-head .td-meta-label {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .sales-inline-tag {
   margin-left: 6px;
@@ -105,6 +166,9 @@
   color: var(--nj-color-text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sales-balance-slot {
   display: flex;
@@ -281,9 +345,12 @@
 .sales-pay-line-ops {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
-  width: 60px;
   flex-shrink: 0;
+}
+.sales-pay-line-ops.is-multi {
+  width: 60px;
 }
 .sales-pay-icon-btn {
   width: 28px;
@@ -332,25 +399,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* 第 3 行：备注独立通栏紧凑横排 */
-.sales-meta-note-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.sales-meta-note-row.is-readonly {
-  padding-top: 2px;
-}
-.sales-note-label {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-.sales-note-input-wrap {
-  flex: 1 1 auto;
-  min-width: 0;
 }
 
 .sales-payment-read-list {
@@ -764,56 +812,6 @@
   font-size: 14px;
   color: var(--nj-color-error-text);
   font-weight: var(--nj-font-weight-bold);
-}
-.sales-footer-roundoff {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  font-size: var(--nj-font-size-body);
-  color: var(--nj-color-text-secondary);
-}
-.sales-footer-roundoff-box {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  width: 92px;
-  height: 28px;
-  padding: 0 8px 0 7px;
-  border: 1px solid var(--nj-color-border);
-  border-radius: var(--nj-radius-control);
-  background: var(--nj-color-surface);
-  box-sizing: border-box;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
-}
-.sales-footer-roundoff-box:focus-within:not(.is-disabled) {
-  border-color: var(--nj-color-primary);
-  box-shadow: var(--nj-focus-ring);
-}
-.sales-footer-roundoff-box.is-invalid {
-  border-color: var(--nj-color-error-text);
-}
-.sales-footer-roundoff-box.is-disabled {
-  background: var(--nj-color-fill);
-  cursor: not-allowed;
-}
-.sales-footer-roundoff-box input {
-  width: 100%;
-  min-width: 0;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--nj-color-text);
-  font-size: var(--nj-font-size-body);
-  font-family: inherit;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  outline: none;
-}
-.sales-footer-roundoff-box input:disabled {
-  color: var(--nj-color-text-muted);
-  cursor: not-allowed;
 }
 
 /* 销货单联单预览扩充样式（复用 SlipPrint.css 纸张壳子） */
