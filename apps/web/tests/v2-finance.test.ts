@@ -258,5 +258,13 @@ test('V2 finance pages adhere to clean V2 UI boundaries, copy hygiene, and uncer
   assert.ok(profitSrc.includes('`${item.documentId}-${idx}`') && profitSrc.includes('`${item.salesId}-${idx}`'), 'Profit drilldown tables must use index-unique row keys');
   assert.ok(bkDrawerSrc.includes('data-finance-uncertain="true"'), 'Bookkeeping drawer must render uncertain write lock banner');
   assert.ok(debtDrawerSrc.includes('data-finance-uncertain="true"'), 'Debt drawer must render uncertain write lock banner');
+  const cssSrc = fs.readFileSync(path.join(dir, 'finance-v2.css'), 'utf8');
+  for (const { f, src } of allSrc) {
+    const modalTags = src.match(/<UiModal\b[^>]*>/g) ?? [];
+    for (const tag of modalTags) {
+      assert.ok(tag.includes('unmountOnExit') && tag.includes('wrapClassName="fin-v2-modal-top"'), `${f} <UiModal> must pass unmountOnExit and wrapClassName="fin-v2-modal-top" so confirmation dialogs never render behind an open UiDrawer`);
+    }
+  }
+  assert.ok(cssSrc.includes('.fin-v2-modal-top.arco-modal-wrapper') && cssSrc.includes('.arco-modal-mask:has(+ .fin-v2-modal-top)'), 'finance-v2.css must elevate .fin-v2-modal-top modal & mask z-index above Arco Drawer (1001)');
   assert.ok(registrySrc.includes('FINANCE_V2_ROUTES'), 'registry.ts must register FINANCE_V2_ROUTES');
 });
