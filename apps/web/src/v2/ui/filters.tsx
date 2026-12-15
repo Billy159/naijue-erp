@@ -1,4 +1,4 @@
-import React, { useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import React, { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button, Calendar, Input, Select, Trigger } from '@arco-design/web-react';
 import dayjs, { type Dayjs } from 'dayjs';
 import { popupAlign } from './tokens.ts';
@@ -30,6 +30,7 @@ export interface UiFilterSelectProps {
   placeholder?: string;
   metaTone?: "muted" | "warning";
   allLabel?: string;
+  onRemoteSearch?: (term: string, signal: AbortSignal) => Promise<readonly string[]>;
   className?: string;
 }
 export interface UiDateRangeProps {
@@ -73,15 +74,38 @@ function UiCaret({ open = false }: { open?: boolean }) {
 }
 
 /** Arco Select owns focus, keyboard selection, native Checkbox rows, and tag removal. */
-export function UiFilterSelect({ id: providedId, label, value, onChange, choices, quickValues, searchPlaceholder, placeholder, metaTone, allLabel, className }: UiFilterSelectProps) {
+export function UiFilterSelect({ id: providedId, label, value, onChange, choices, quickValues, searchPlaceholder, placeholder, metaTone, allLabel, onRemoteSearch, className }: UiFilterSelectProps) {
   const generatedId = useId();
   const id = providedId || `nj-filter-select-${generatedId}`;
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
+  const [remoteMatch, setRemoteMatch] = useState<{ term: string; ids: ReadonlySet<string> } | null>(null);
+  const onRemoteSearchRef = useRef(onRemoteSearch);
+  onRemoteSearchRef.current = onRemoteSearch;
+
+  useEffect(() => {
+    const trimmed = search.trim();
+    setRemoteMatch(null);
+    if (!open || !trimmed || !onRemoteSearchRef.current) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      const fn = onRemoteSearchRef.current;
+      if (!fn) return;
+      void fn(trimmed, ctrl.signal)
+        .then(ids => { if (!ctrl.signal.aborted) setRemoteMatch({ term: trimmed, ids: new Set(ids) }); })
+        .catch(() => { if (!ctrl.signal.aborted) setRemoteMatch(null); });
+    }, 120);
+    return () => { clearTimeout(timer); ctrl.abort(); };
+  }, [open, search, onRemoteSearch]);
+
   const matches=(text:string,input:string)=>quickValues
     ? input.trim().toLowerCase().split(/\s+/).every(part=>text.toLowerCase().includes(part))
     : text.toLowerCase().includes(input.trim().toLowerCase());
-  const matching = choices.filter(choice => matches(choice.search || choice.label,search));
+  const matchesOption = (optionValue: string, text: string, input: string) => {
+    const trimmed = input.trim();
+    return matches(text, input) || (Boolean(trimmed) && remoteMatch?.term === trimmed && remoteMatch.ids.has(optionValue));
+  };
+  const matching = choices.filter(choice => matchesOption(choice.value, choice.search || choice.label, search));
   const shortcuts=quickValues?.flatMap(key=>choices.filter(c=>c.value===key))??[];
   const displayLabels = new Map(choices.map(choice => [choice.value, choice.display ?? choice.label]));
   const selected = new Set(value);
@@ -107,7 +131,7 @@ export function UiFilterSelect({ id: providedId, label, value, onChange, choices
     {...((open && searchPlaceholder ? searchPlaceholder : placeholder) ? { placeholder: open && searchPlaceholder ? searchPlaceholder : placeholder } : {})}
     maxTagCount={{ count: 1, render: n => <span className="nj-select-more">+{n}</span>, showPopover: false }}
     options={choices.map(choice => ({ value: choice.value, label: choice.meta ? <span className="nj-choice"><span title={choice.label}>{choice.label}</span>{choice.badge && <span className="nj-choice-badge">{choice.badge}</span>}<small className={metaTone === "warning" ? "nj-meta-warning" : undefined}>{choice.meta}</small></span> : choice.label, extra: { search: choice.search || choice.label } }))}
-    filterOption={(input, option) => matches(String((option.props as { extra?: { search?: string } }).extra?.search || ''),input)}
+    filterOption={(input, option) => matchesOption(String((option.props as { value?: string }).value ?? ''), String((option.props as { extra?: { search?: string } }).extra?.search || ''), input)}
     renderFormat={(_, selectedValue) => displayLabels.get(String(selectedValue)) ?? String(selectedValue)}
     onSearch={(next, reason) => { if (reason === 'manual') setSearch(next); }}
     onVisibleChange={visible => { setOpen(visible); if (!visible) setSearch(''); }}

@@ -320,6 +320,10 @@
 .nj-pagination-summary { margin-right: var(--nj-action-gap); }
 .nj-page-summary { margin-left: var(--nj-space-4); }
 .nj-pagination-footer .arco-select { width: 84px; }
+.nj-page-size-fixed {
+  color: var(--nj-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
 .nj-pagination-left .arco-select.arco-select-single .arco-select-view {
   height: 28px;
   border-radius: var(--nj-radius-control);

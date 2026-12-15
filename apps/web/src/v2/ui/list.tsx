@@ -308,17 +308,21 @@ export function UiPagination({
   return (
     <footer className={cx('nj-theme', 'nj-pagination-footer', className)}>
       <div className={cx('nj-pagination-left', classNames?.left)}>
-        <Select
-          aria-label={pageSizeAriaLabel}
-          size="small"
-          value={size}
-          triggerProps={{
-            className: cx('nj-popup', 'nj-page-size-popup', classNames?.popup),
-            position: 'tl', popupAlign, autoAlignPopupWidth: true, duration: 0,
-          }}
-          onChange={next => { if (next !== size) onPageSizeChange(next); }}
-          options={Array.from(sizes, value => ({ value, label: `${value}${unit}/页` }))}
-        />
+        {sizes.size > 1 ? (
+          <Select
+            aria-label={pageSizeAriaLabel}
+            size="small"
+            value={size}
+            triggerProps={{
+              className: cx('nj-popup', 'nj-page-size-popup', classNames?.popup),
+              position: 'tl', popupAlign, autoAlignPopupWidth: true, duration: 0,
+            }}
+            onChange={next => { if (next !== size) onPageSizeChange(next); }}
+            options={Array.from(sizes, value => ({ value, label: `${value}${unit}/页` }))}
+          />
+        ) : (
+          <span className="nj-page-size-fixed" aria-label={pageSizeAriaLabel}>{size}{unit}/页</span>
+        )}
         <span>{totalLabel ?? `共 ${count} ${unit}`}</span>
       </div>
       <div className={cx('nj-pagination-right', classNames?.right)}>

@@ -324,10 +324,25 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   assert.ok(pageSrc.includes('清除颜色筛选'), 'Empty state must expose a color-filter clear action when colors filter returns 0 rows');
   assert.ok(!pageSrc.includes('useWarehouseHistory'), 'Inventory warehouse picker must not show 最近使用 history section');
   assert.ok(!pageSrc.includes('recentIds='), 'Inventory warehouse picker must not pass recentIds');
-  assert.ok(pageSrc.includes('搜索供应商名称或城市'), 'Inventory supplier filter must match purchase supplier city search');
+  assert.ok(pageSrc.includes('搜索供应商名称、编码或城市'), 'Inventory supplier filter must support searching by name, code, or city');
+  assert.ok(pageSrc.includes('captureOverlayReturn') && pageSrc.includes('restoreOverlayReturn'), 'InventoryPageV2 must save and restore matrix focus and scroll position across overlays');
+  assert.ok(pageSrc.includes('selectedSuppliers: draft.suppliers'), 'InventoryPageV2 must pass selectedSuppliers to preserve tags on category change');
 
   const adaptersSrc = fs.readFileSync(path.join(invDir, 'adapters.ts'), 'utf8');
   assert.ok(adaptersSrc.includes('buildSupplierChoice'), 'Inventory supplier choices must reuse buildSupplierChoice with city meta');
+  assert.ok(adaptersSrc.includes('Promise.allSettled'), 'useInventoryCandidates must isolate per-dimension candidate load failures with Promise.allSettled');
+  assert.ok(adaptersSrc.includes("fetchAllCandidates(p.inventoryReader, 'supplier', p.scope, signal, { categoryIds: stableSupplierCategoryIds })"), 'Supplier candidates must be linked to selected categories');
+  assert.ok(!adaptersSrc.includes('MAX_CANDIDATE_PAGES = 25'), 'Candidate paging must not cap at 500 items');
+  assert.ok(adaptersSrc.includes('if (isAccessDenied(err)) throw err;'), 'Product detail sub-reads must propagate 401/403 instead of swallowing them');
+  assert.ok(adaptersSrc.includes('searchSuppliers') && adaptersSrc.includes('searchFits') && adaptersSrc.includes('searchSeasons'), 'Inventory candidates must support remote code search for suppliers, fits, and seasons');
+  assert.ok(pageSrc.includes('!candidates.supplierCategoryScoped'), 'Category-scoped supplier list must never falsely collapse to all suppliers');
+  assert.ok(pageSrc.includes('onRemoteSearch={candidates.searchSuppliers}'), 'Supplier filter must wire remote code search');
+
+  const filtersSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/filters.tsx'), 'utf8');
+  assert.ok(filtersSrc.includes('onRemoteSearch?:'), 'UiFilterSelect must support optional remote search callback');
+
+  const listSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/list.tsx'), 'utf8');
+  assert.ok(listSrc.includes('nj-page-size-fixed'), 'UiPagination must render a plain text label instead of a 1-option dropdown when only 1 page size exists');
 
   const catSelectSrc = fs.readFileSync(path.join(invDir, 'InventoryCategorySelectV2.tsx'), 'utf8');
   assert.ok(catSelectSrc.includes('onChange(isFull ? [] : tree.map(r => r.id))'), 'Category select-all must check all roots and toggle to 取消全选');
@@ -347,6 +362,10 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   assert.ok(!invCss.includes('inv-v2-export-'), 'inventory.css must not keep obsolete export-card styles');
   assert.ok(invCss.includes('background: var(--nj-color-row-hover)'), 'Normal inventory row hover must use --nj-color-row-hover matching other V2 list tables');
   assert.ok(invCss.includes('.inv-row-total > td { background: var(--nj-color-surface-header)'), 'Product total row must use light --nj-color-surface-header instead of heavy --nj-color-fill');
+  assert.ok(invCss.includes('td.inv-col-size.inv-col-hover { background: var(--nj-color-row-hover); }'), 'Vertical column hover must match horizontal row hover (--nj-color-row-hover)');
+  assert.ok(invCss.includes(':hover > td.inv-col-size.inv-col-hover { background: var(--nj-color-shortcut-hover); }'), 'Crosshair row+column intersection must stack to deeper --nj-color-shortcut-hover');
+  assert.ok(invCss.includes('.inv-row-total:not(.inv-row-folded):not(.inv-row-active) > td.inv-col-size.inv-col-hover'), 'Column hover must preserve active product total row blue highlight');
+  assert.ok(!invCss.includes('inv-col-hover { background: var(--nj-color-primary-'), 'Column hover must not clash with bright blue primary fills');
 
   const filterBarSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/FilterBar.tsx'), 'utf8');
   assert.ok(
@@ -360,6 +379,7 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   assert.ok(pickerSrc.includes('loading={batchTabLoading}'), 'ProductPicker batch tab submit button must use native Arco loading');
   assert.ok(pickerSrc.includes('nj-product-tag-close'), 'ProductPicker multiple mode must render per-tag delete buttons');
   assert.ok(pickerSrc.includes('computeProductTagCount'), 'ProductPicker multiple mode must adapt visible tag count to input width');
+  assert.ok(pickerSrc.includes('if(!fromBatchTab && tokenCount<2)return false;'), 'Single-code Excel paste stays in fuzzy search while multi-row duplicate paste still batch-matches');
 
   const v2StyleSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/style.css'), 'utf8');
   assert.ok(v2StyleSrc.includes('.nj-v2-login-head > div > span'), 'V2 login subtitle style must not override .nj-v2-login-mark');
