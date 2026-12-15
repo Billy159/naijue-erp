@@ -97,6 +97,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
   const [categories, setCategories] = useState<readonly CatalogueSettingsCategory[]>([]);
   const [catLoading, setCatLoading] = useState(false);
   const [catalogueTick, setCatalogueTick] = useState(0);
+  const [unfilteredTotal, setUnfilteredTotal] = useState<number | null>(null);
 
   const loadCategories = useCallback(async () => {
     if (!scope.active) return;
@@ -568,6 +569,34 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
   const success = listState.success;
   const data = success?.data;
   const busy = listState.phase === 'loading';
+
+  useEffect(() => {
+    if (!success) return;
+    const f = success.parameters.filter;
+    const isUnfiltered = !f.productIds.length
+      && !f.categoryIds.length
+      && !f.years.length
+      && !f.seasonIds.length
+      && !f.supplierIds.length
+      && !f.fitIds.length
+      && !f.thicknesses.length
+      && !f.shapeCodes.length;
+    if (isUnfiltered) setUnfilteredTotal(success.data.exactTotal);
+  }, [success]);
+
+  const allProductsCount = useMemo(() => {
+    if (unfilteredTotal !== null) return unfilteredTotal;
+    if (categories.length === 0) return null;
+    let hasNum = false;
+    let sum = 0;
+    for (const c of categories) {
+      if (c.productCount !== null) {
+        hasNum = true;
+        sum += c.productCount;
+      }
+    }
+    return hasNum ? sum : null;
+  }, [unfilteredTotal, categories]);
   const currentFilterJson = JSON.stringify(buildFilterParams(draft));
   const appliedFilterJson = success ? JSON.stringify(success.parameters.filter) : null;
   const filterChanged = Boolean(appliedFilterJson && currentFilterJson !== appliedFilterJson);
@@ -609,7 +638,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
             configuration={p.configuration}
             categories={categories}
             loading={catLoading}
-            totalProducts={draft.category.length === 0 && data ? data.exactTotal : null}
+            totalProducts={allProductsCount}
             selectedCategoryId={selectedTreeCatId}
             onSelectCategory={handleSelectTreeCategory}
             onCollapse={() => {
@@ -658,6 +687,8 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
             columns={columns}
             rowKey={r => r.id}
             loading={busy}
+            isRowInteractive={() => true}
+            onRowClick={row => openProduct(row.id)}
             empty={
               <UiEmpty
                 message="暂无符合条件的商品"
