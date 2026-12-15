@@ -30,17 +30,6 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
   await mkdir(outdir, { recursive: false });
   const observed = new Map();
   const namespaceSources = new Map();
-  const runtimeCss = new Set([
-    ...[
-      'basic-settings-v2.css',
-      'runtime/settings/settings-runtime.css',
-      'runtime/finance/finance.css',
-      'runtime/sales-performance/sales-performance.css',
-    ].map(name => path.join(frontend, name)),
-    ...['standard-controls.css', 'standard-overlay.css', 'standard-status-tag.css', 'document-output.css'].map(name =>
-      path.join(root, 'apps/web/src/components', name)),
-    path.join(root, 'apps/web/src/sales/historical-hall-note.css'),
-  ]);
 
   const input = async filename => {
     const bytes = await readFile(filename);
@@ -110,10 +99,11 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
           return { path: resolved.path, namespace };
         });
         builder.onResolve({ filter: /\.css$/ }, args => {
-          if (args.kind !== 'import-statement' || !args.importer.endsWith('.tsx')) return;
+          if (args.kind !== 'import-statement' || !/\.(?:ts|tsx)$/.test(args.importer)) return;
           const filename = path.resolve(args.resolveDir, args.path);
-          if (!runtimeCss.has(filename)) return;
-          namespaceSources.set('replica-runtime-css:' + filename, relative(filename));
+          const rel = relative(filename);
+          if (!rel.startsWith('apps/web/src/') || rel.startsWith('apps/web/src/v2/')) return;
+          namespaceSources.set('replica-runtime-css:' + filename, rel);
           return { path: filename, namespace: 'replica-runtime-css' };
         });
         builder.onLoad({ filter: /.*/, namespace: 'replica-runtime-css' }, async args => {
@@ -253,6 +243,12 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     }
   };
   await walk(outdir);
+  const unexpectedCss = files
+    .map(file => file.path)
+    .filter(p => p.endsWith('.css') && p !== 'v2.css' && p !== 'help-sales.css' && !p.startsWith('source-styles/'));
+  if (unexpectedCss.length > 0) {
+    throw new Error('Unexpected unlinked CSS output bundle(s): ' + unexpectedCss.join(', '));
+  }
   const manifest = {
     format: 'naijue-production-web-v1',
     sourceCheckpoint,

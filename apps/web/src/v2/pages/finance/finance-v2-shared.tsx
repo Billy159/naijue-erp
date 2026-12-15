@@ -3,7 +3,7 @@ import { Button, Tabs, Trigger } from '@arco-design/web-react';
 import type { FinanceReferencesResult } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinancePartyKind } from '../../../../../../packages/domain/src/finance.ts';
 import { FinanceHttpError, PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, formatSignedYuan } from '../../../finance/client.ts';
-import { createOriginalWorkbook } from '../../../app/runtime/common/original-workbook.ts';
+import { createOriginalWorkbook } from '../../../workbook/xlsx-workbook.ts';
 import {
   UiFilterSelect,
   UiMoneyInput,

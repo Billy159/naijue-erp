@@ -35,6 +35,7 @@
     "runtime-styles.ts",
     "production-bootstrap.ts",
     "style-manifest.ts",
+    "../workbook/**/*.ts",
     "../v2/**/*.ts",
     "../v2/**/*.tsx"
   ],
