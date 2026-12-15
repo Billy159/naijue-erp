@@ -318,6 +318,7 @@ test('V2 finance pages adhere to clean V2 UI boundaries, copy hygiene, and uncer
   const registrySrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/app/registry.ts'), 'utf8');
 
   assert.ok(!sharedSrc.includes('${count}个'), 'Payment method choices must not render noisy count suffixes like 19个');
+  assert.ok(!sharedSrc.includes('ACCOUNT_GROUP_SHORT_LABELS'), 'Fund account dropdown choices must not render guessed group badges like 对公银行/微信/现金');
   assert.ok(sharedSrc.includes('UiFilterSelect') && sharedSrc.includes('FinanceSingleFilterSelect') && sharedSrc.includes('FinanceAccountPairFieldsV2'), 'Shared finance module must provide UiFilterSelect wrapper and separated payment-method/account fields');
   assert.ok(bkSrc.includes('registerLeaveGuard'), 'Bookkeeping V2 must register V2 leave guard');
   assert.ok(bkSrc.includes('getOrCreatePendingDocKey(accountScope,'), 'Bookkeeping idempotency keys must be persisted per account scope');
