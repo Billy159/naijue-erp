@@ -581,7 +581,7 @@ export function UiProductPicker({
             {showingHistory && history.map((word,i)=><div className="nj-product-row nj-keyword" key={word}>
               <button id={listId+'-'+i} role="option" aria-selected={false} tabIndex={-1} title={word}
                 className={index===i?'current':''} onMouseEnter={()=>move(i)} onClick={()=>replay(word)}>{word}</button>
-              <button className="remove" aria-label={'删除最近搜索 '+word} onClick={()=>{remember(history.filter(x=>x!==word));move(0);}}>×</button>
+              <button type="button" className="remove" aria-label={'删除最近搜索 '+word} onClick={()=>{remember(history.filter(x=>x!==word));move(0);}}><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /></svg></button>
             </div>)}
             {!rowCount&&<div className="nj-product-none">{q && hasRemoteSearch && answer?.q!==q ? '正在读取商品…' : q && answer?.error ? <span role="alert">读取失败，<button onClick={()=>retry(n=>n+1)}>重试</button></span> : q?'没有匹配商品，请更换关键词':showingHistory?'暂无最近搜索':'暂无已选商品'}</div>}
             {items.slice(0,page).map((p,i)=><div key={p.id} className="nj-product-row">
