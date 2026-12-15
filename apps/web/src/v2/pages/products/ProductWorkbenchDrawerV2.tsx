@@ -66,6 +66,7 @@ import {
   PRODUCT_THICKNESS_OPTIONS,
   canMaintainProductMedia,
   canMaintainProducts,
+  formatProductPrice,
   parsePastedPrices,
   resolveDefaultBarcodeSchemeId,
   shapeOptionsForCategoryPath,
@@ -318,6 +319,7 @@ export function ProductWorkbenchDrawerV2(p: {
   categories: readonly CatalogueSettingsCategory[];
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   onDirtyChange: (dirty: boolean) => void;
+  onBusyReasonChange?: (reason: { readonly title: string; readonly reason: string } | null) => void;
   onSaved: (productId: string) => void;
   onCatalogueChanged: () => void;
   onClose: () => void;
@@ -359,6 +361,7 @@ export function ProductWorkbenchDrawerV2(p: {
       categories={p.categories}
       onAccessFailure={p.onAccessFailure}
       onDirtyChange={p.onDirtyChange}
+      {...(p.onBusyReasonChange ? { onBusyReasonChange: p.onBusyReasonChange } : {})}
       onSaved={p.onSaved}
       onCatalogueChanged={p.onCatalogueChanged}
       onClose={p.onClose}
@@ -378,6 +381,7 @@ function EditableProductWorkbench(p: {
   categories: readonly CatalogueSettingsCategory[];
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   onDirtyChange: (dirty: boolean) => void;
+  onBusyReasonChange?: (reason: { readonly title: string; readonly reason: string } | null) => void;
   onSaved: (productId: string) => void;
   onCatalogueChanged: () => void;
   onClose: () => void;
@@ -409,6 +413,7 @@ function EditableProductWorkbenchSession(p: {
   categories: readonly CatalogueSettingsCategory[];
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   onDirtyChange: (dirty: boolean) => void;
+  onBusyReasonChange?: (reason: { readonly title: string; readonly reason: string } | null) => void;
   onSaved: (productId: string) => void;
   onCatalogueChanged: () => void;
   onClose: () => void;
@@ -552,15 +557,20 @@ function EditableProductWorkbenchSession(p: {
     setDirty(false);
   }, [mergeLabels]);
 
+  const detailQuery = useMemo(
+    () => new LatestQuery<{ readonly productId: string }, ProductMaintenanceDetailV2>({
+      scope: p.scope,
+      execute: read => reader.readDetail(read),
+    }),
+    [p.scope, reader],
+  );
+  useEffect(() => () => detailQuery.dispose(), [detailQuery]);
+
   // 读取商品详情 + readProductSpecifications（关键：确保老商品已停用颜色/版型依然显示中文名，绝不出现 UUID！）
   const loadDetail = useCallback(async () => {
     if (!p.productId || !p.scope.active) return;
     setLoadingDetail(true);
     setDetailError(null);
-    const detailQuery = new LatestQuery<{ readonly productId: string }, ProductMaintenanceDetailV2>({
-      scope: p.scope,
-      execute: read => reader.readDetail(read),
-    });
     const specsReq = {
       parameters: { productId: p.productId },
       signal: p.scope.signal,
@@ -593,10 +603,9 @@ function EditableProductWorkbenchSession(p: {
     } catch (err) {
       if (p.scope.active && isAccessDeniedError(err)) deniedHttp(err);
     } finally {
-      detailQuery.dispose();
-      setLoadingDetail(false);
+      if (p.scope.active && detailQuery.getSnapshot().phase !== 'loading') setLoadingDetail(false);
     }
-  }, [p.productId, p.scope, reader, productReader, applyBaseline, mergeLabels, deniedHttp]);
+  }, [p.productId, p.scope, detailQuery, productReader, applyBaseline, mergeLabels, deniedHttp]);
 
   const initializedRef = useRef(false);
   useEffect(() => {
@@ -720,22 +729,40 @@ function EditableProductWorkbenchSession(p: {
     denied: deniedHttp,
   });
 
+  const mediaUploading = media.isUploading();
   useEffect(() => {
-    p.onDirtyChange(dirty || writeBusy || media.isUploading());
+    p.onDirtyChange(dirty);
     return () => p.onDirtyChange(false);
-  }, [dirty, writeBusy, media, p.onDirtyChange]);
+  }, [dirty, p.onDirtyChange]);
+
+  useEffect(() => {
+    if (!p.onBusyReasonChange) return;
+    if (writeBusy) {
+      p.onBusyReasonChange({
+        title: '商品资料正在保存',
+        reason: '系统正在保存商品资料或等待服务端确认结果，请稍候片刻，避免重复提交。',
+      });
+    } else if (mediaUploading) {
+      p.onBusyReasonChange({
+        title: '精修图片正在上传',
+        reason: '仍有精修图片正在上传中，请等待上传完成或先取消上传后再离开。',
+      });
+    } else {
+      p.onBusyReasonChange(null);
+    }
+    return () => p.onBusyReasonChange?.(null);
+  }, [writeBusy, mediaUploading, p.onBusyReasonChange]);
 
   // VERSION_CONFLICT 自动拉最新基准
   useEffect(() => {
     if (writeState.phase !== 'rejected' || !p.productId || !writeState.command || rejectedKeyRef.current === writeState.command.requestKey) return;
     rejectedKeyRef.current = writeState.command.requestKey;
     if (needsBaseline) {
-      const q = new LatestQuery<{ readonly productId: string }, ProductMaintenanceDetailV2>({ scope: p.scope, execute: read => reader.readDetail(read) });
-      void q.run({ productId: p.productId }).then(res => {
+      void detailQuery.run({ productId: p.productId }).then(res => {
         if (p.scope.active && res.status === 'success') setReloadModalBaseline(res.data);
-      }).finally(() => q.dispose());
+      });
     }
-  }, [writeState, p.productId, p.scope, reader, needsBaseline]);
+  }, [writeState, p.productId, p.scope, detailQuery, needsBaseline]);
 
   // 提交成功后清恢复缓存、读回最新资料并核对缺码
   useEffect(() => {
@@ -748,8 +775,7 @@ function EditableProductWorkbenchSession(p: {
     }
     finishingRef.current = true;
     const { result, command } = writeState;
-    const q = new LatestQuery<{ readonly productId: string }, ProductMaintenanceDetailV2>({ scope: p.scope, execute: read => reader.readDetail(read) });
-    void q.run({ productId: result.targetId }).then(outcome => {
+    void detailQuery.run({ productId: result.targetId }).then(outcome => {
       if (!p.scope.active) return;
       if (outcome.status !== 'success' || outcome.data.productId !== result.targetId || outcome.data.version < result.version) {
         setError('商品已保存，但最新资料尚未确认。请关闭后在列表核对，不要重复保存。');
@@ -796,10 +822,9 @@ function EditableProductWorkbenchSession(p: {
       }
       p.onSaved(result.targetId);
     }).finally(() => {
-      q.dispose();
       finishingRef.current = false;
     });
-  }, [writeState, p, reader, base]);
+  }, [writeState, p, detailQuery, base]);
 
   const updateValues = (patch: Partial<ProductWriteValuesV2>) => {
     setValues(old => ({ ...old, ...patch }));
@@ -994,7 +1019,7 @@ function EditableProductWorkbenchSession(p: {
     <>
       <UiDrawer
         visible
-        width={980}
+        width="min(calc(100vw - 48px), 1080px)"
         className="nj-prod-drawer"
         closeLabel="返回商品列表"
         maskClosable={!dirty && !writeBusy}
@@ -1012,7 +1037,6 @@ function EditableProductWorkbenchSession(p: {
         }
         extra={
           <div className="td-head-actions">
-            <UiButton disabled={writeBusy} onClick={requestClose}>取消</UiButton>
             <UiButton type="primary" loading={writeBusy} disabled={!ready || needsBaseline} onClick={() => void handleSubmit()}>
               {isNew ? '保存建档' : '保存修改'}
             </UiButton>
@@ -1060,7 +1084,7 @@ function EditableProductWorkbenchSession(p: {
                 <span className="nj-prod-sum-item">
                   <span className="nj-prod-sum-k">零售价</span>
                   <span className="nj-prod-sum-v is-strong nj-tabular">
-                    {values.prices.retail_price ? `¥${values.prices.retail_price}` : '未设置'}
+                    {values.prices.retail_price ? `¥${formatProductPrice(values.prices.retail_price)}` : '未设置'}
                   </span>
                 </span>
                 <span className="nj-prod-sum-sep" aria-hidden="true" />
@@ -1260,7 +1284,7 @@ function EditableProductWorkbenchSession(p: {
 
               <div style={{ display: activeTab === 'images' ? 'flex' : 'none', flexDirection: 'column', gap: 16 }}>
                 <RetouchedPhotosPanelV2 styleCode={values.productCode} images={media.images} colors={selection.colors.map(id => ({ id, label: labels.get(id) ?? id }))} onPickColors={() => setActiveTab('specs')} scope={p.scope} readOriginal={media.readOriginal} denied={deniedHttp} loading={media.loading} loadError={media.loadError} onRetryLoad={() => void media.reload()} versionMismatch={media.versionMismatch} error={media.error} pendingUploads={media.pendingUploads} onRetryUpload={media.retryUpload} onRemoveUpload={media.removeUpload} {...(media.canEdit ? { edit: { add: media.add, setMain: media.setMain, remove: media.remove } } : { unavailableEditReason: writeBusy ? '正在保存，暂不能修改图片。' : !mediaUpload ? '当前入口未接通精修图上传能力。' : '尚未确认当前商品图片版本，请重新读取。' })} />
-                <MobileColorPhotosPanelV2 productId={base?.productId ?? p.productId} baseUrl={p.http.basePath} canEdit={!writeBusy} onSummaryChange={setMobilePhotoSummary} />
+                <MobileColorPhotosPanelV2 productId={base?.productId ?? p.productId} baseUrl={p.http.basePath} canEdit={!writeBusy} onAccessFailure={p.onAccessFailure} onSummaryChange={setMobilePhotoSummary} />
               </div>
             </div>
           </div>
@@ -1378,7 +1402,7 @@ function ReadOnlyProductWorkbench(p: {
     <>
       <UiDrawer
         visible
-        width={980}
+        width="min(calc(100vw - 48px), 1080px)"
         className="nj-prod-drawer"
         closeLabel="返回商品列表"
         onClose={p.onClose}
@@ -1386,11 +1410,6 @@ function ReadOnlyProductWorkbench(p: {
           <div className="td-head-left">
             <span className="td-doc-no">{basics ? `${basics.code} · ${basics.name}` : '商品档案'}</span>
             <UiStatusTag tone="neutral" label="只读查看" />
-          </div>
-        }
-        extra={
-          <div className="td-head-actions">
-            <UiButton onClick={p.onClose}>关闭</UiButton>
           </div>
         }
       >
@@ -1419,7 +1438,7 @@ function ReadOnlyProductWorkbench(p: {
               <span className="nj-prod-sum-item">
                 <span className="nj-prod-sum-k">零售价</span>
                 <span className="nj-prod-sum-v is-strong nj-tabular">
-                  {prices?.prices.retail_price || basics?.retailPrice ? `¥${prices?.prices.retail_price ?? basics?.retailPrice}` : '未设置'}
+                  {prices?.prices.retail_price || basics?.retailPrice ? `¥${formatProductPrice(prices?.prices.retail_price ?? basics?.retailPrice)}` : '未设置'}
                 </span>
               </span>
               <span className="nj-prod-sum-sep" aria-hidden="true" />
@@ -1500,7 +1519,7 @@ function ReadOnlyProductWorkbench(p: {
                           <div key={pf.key} className="nj-prod-price-core-card">
                             <span className="nj-prod-price-core-label">{pf.label}</span>
                             <span className="nj-prod-ro-val nj-tabular" style={{ fontWeight: pf.key === 'retail_price' ? 600 : 500 }}>
-                              {val !== null && val !== '' ? `¥ ${val}` : '—'}
+                              {val !== null && val !== '' ? `¥${formatProductPrice(val)}` : '—'}
                             </span>
                           </div>
                         );
@@ -1517,7 +1536,7 @@ function ReadOnlyProductWorkbench(p: {
                             return (
                               <tr key={pf.key}>
                                 <th scope="row">{pf.label}</th>
-                                <td className="nj-align-right nj-tabular">{val !== null && val !== '' ? `¥ ${val}` : '—'}</td>
+                                <td className="nj-align-right nj-tabular">{formatProductPrice(val)}</td>
                               </tr>
                             );
                           })}
@@ -1558,7 +1577,7 @@ function ReadOnlyProductWorkbench(p: {
 
               <div style={{ display: activeTab === 'images' ? 'flex' : 'none', flexDirection: 'column', gap: 16 }}>
                 <RetouchedPhotosPanelV2 styleCode={basics?.code ?? ''} images={images?.images ?? []} colors={specs?.colors ?? null} scope={p.scope} readOriginal={readOriginal} denied={deniedHttp} />
-                <MobileColorPhotosPanelV2 productId={p.productId} baseUrl={p.http.basePath} canEdit={false} onSummaryChange={setMobilePhotoSummary} />
+                <MobileColorPhotosPanelV2 productId={p.productId} baseUrl={p.http.basePath} canEdit={false} onAccessFailure={p.onAccessFailure} onSummaryChange={setMobilePhotoSummary} />
               </div>
             </div>
           </div>

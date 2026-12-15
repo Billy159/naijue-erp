@@ -3,6 +3,8 @@ import { beijingTodayIso, formatExactMoney, resolvePerformancePeriod, type Perfo
 import { hasStaffRole, type RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
 import { canAccessRoute } from '../../app/route-registry-core.ts';
 import type { UiFilterChoice } from '../../ui/index.ts';
+import { orderedWarehouses } from '../../ui/warehouse-order.ts';
+import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 
 export interface SalesPerformanceRouteState { readonly mode: PerformancePeriodMode; readonly date: string; }
 export type SalesPerformanceSortKey = 'netSalesAmount' | 'salesAmount' | 'salesQty' | 'returnAmount' | 'returnQty' | 'netQty';
@@ -37,20 +39,25 @@ export const formatPeriodTriggerLabel = (mode: PerformancePeriodMode, anchorDate
 export const parseMinorCents = (value: string): bigint => { const s = value.trim(); if (!s) return 0n; const neg = s.startsWith('-'), [intPart = '0', fracPart = ''] = (neg || s.startsWith('+') ? s.slice(1) : s).split('.'); const cents = BigInt(intPart.replace(/,/g, '') || '0') * 100n + BigInt((fracPart + '00').slice(0, 2)); return neg ? -cents : cents; };
 export const formatMinorCents = (cents: bigint): string => { const neg = cents < 0n, abs = neg ? -cents : cents; return `${neg ? '-' : ''}${(abs / 100n).toString()}.${String(abs % 100n).padStart(2, '0')}`; };
 export const formatMoneyDisplay = (value: string): string => { const f = formatExactMoney(value); return f.startsWith('-') ? `-¥${f.slice(1)}` : `¥${f}`; };
+export const formatPlainMoney = (value: string): string => formatExactMoney(value);
 export const formatHallLabel = (row: Pick<SalesPerformanceHallRow, 'hallName' | 'enabled' | 'hallId'>): string => row.hallName + (!row.enabled && row.hallId !== null ? '（已撤柜）' : '');
-export function buildHallChoicesWithCache(rows: readonly SalesPerformanceHallRow[], selectedHallKeys: readonly string[], cache: ReadonlyMap<string, CachedHallChoiceInfo>): readonly UiFilterChoice[] {
+export function buildHallChoicesWithCache(rows: readonly SalesPerformanceHallRow[], selectedHallKeys: readonly string[], cache: ReadonlyMap<string, CachedHallChoiceInfo>, currentHallId?: string | null): readonly UiFilterChoice[] {
+  const rowByKey = new Map(rows.map(r => [r.hallKey, r]));
+  const warehouseInputs = rows.map(r => { const province = inferWarehouseProvince(r.hallName), city = inferWarehouseCity(r.hallName); return { id: r.hallKey, name: r.hallName, ...(province ? { province } : {}), city, initials: inferWarehouseInitials(r.hallName, city) }; });
+  const mainWarehouseId = findMainWarehouseId(warehouseInputs), employeeHallKey = currentHallId ? rows.find(r => r.hallId === currentHallId)?.hallKey : undefined;
+  const ordered = orderedWarehouses({ warehouses: warehouseInputs, ...(mainWarehouseId ? { mainWarehouseId } : {}), ...(employeeHallKey ? { employeeWarehouseId: employeeHallKey } : {}) });
   const seen = new Set<string>(), out: UiFilterChoice[] = [];
-  for (const r of rows) {
-    const closed = !r.enabled && r.hallId !== null;
+  for (const w of ordered) {
+    const r = rowByKey.get(w.id); if (!r) continue;
+    const closed = !r.enabled && r.hallId !== null, metaParts = [w.city, closed ? '已撤柜' : ''].filter(Boolean);
     seen.add(r.hallKey);
-    out.push({ value: r.hallKey, label: r.hallName, display: formatHallLabel(r), ...(closed ? { meta: '已撤柜' } : {}), search: closed ? `${r.hallName} 已撤柜` : r.hallName });
+    out.push({ value: r.hallKey, label: r.hallName, display: formatHallLabel(r), ...(metaParts.length > 0 ? { meta: metaParts.join(' · ') } : {}), ...(employeeHallKey && r.hallKey === employeeHallKey ? { badge: '本厅' } : {}), search: [r.hallName, w.province, w.city, w.initials, closed ? '已撤柜' : ''].filter(Boolean).join(' ') });
   }
   for (const key of selectedHallKeys) {
-    if (seen.has(key)) continue;
-    const cached = cache.get(key);
-    if (!cached) continue;
+    const cached = !seen.has(key) ? cache.get(key) : undefined; if (!cached) continue;
     seen.add(key);
-    out.push({ value: key, label: cached.label, display: cached.display, meta: cached.closed ? '已撤柜 · 本期无数据' : '本期无数据', search: `${cached.label} ${cached.display}` });
+    const city = inferWarehouseCity(cached.label), metaParts = [city, cached.closed ? '已撤柜 · 本期无数据' : '本期无数据'].filter(Boolean);
+    out.push({ value: key, label: cached.label, display: cached.display, meta: metaParts.join(' · '), search: `${cached.label} ${cached.display} ${city}`.trim() });
   }
   return out;
 }

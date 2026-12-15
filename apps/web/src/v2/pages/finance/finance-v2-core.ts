@@ -111,6 +111,10 @@ export const formatMinorDecimal = (minor: bigint): string => { const abs = absBi
 export const formatExactMoney = (minor: bigint): string => { const abs = absBigInt(minor); return `${minor < 0n ? '-' : ''}${(abs / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${String(abs % 100n).padStart(2, '0')}`; };
 export const formatSignedExactPlain = (minor: bigint): string => (minor === 0n ? '0.00' : minor > 0n ? `+${formatExactMoney(minor)}` : formatExactMoney(minor));
 export const formatPlainMinor = (m: bigint): string => formatMinorDecimal(m);
+export const formatPlainMoneyExact = (val: string | undefined | null, plusPos = false): string => {
+  const m = toMinorBig(val);
+  return m < 0n ? `-${formatExactMoney(-m)}` : m === 0n ? '0.00' : plusPos ? `+${formatExactMoney(m)}` : formatExactMoney(m);
+};
 export const formatSignedYuanMinor = (m: bigint): string => (m === 0n ? '¥0.00' : m > 0n ? `+¥${formatExactMoney(m)}` : `-¥${formatExactMoney(-m)}`);
 export const formatYuanExact = (val: string | undefined | null, plusPos = false): string => { const m = toMinorBig(val); return m < 0n ? `-¥${formatExactMoney(-m)}` : m === 0n ? '¥0.00' : plusPos ? `+¥${formatExactMoney(m)}` : `¥${formatExactMoney(m)}`; };
 export const isZeroDecimal = (s: string | undefined | null): boolean => !s || /^-?0+(?:\.0+)?$/.test(s.trim());
@@ -228,6 +232,36 @@ export function copyEditorAsNew(source: BookkeepingEditorState, refs: FinanceRef
   const uniq = [...new Set(warnings)];
   return { id: null, version: null, status: null, mode: 'CREATE', copiedFromNumber: source.number, copyWarning: uniq.length > 0 ? `复制提示：${uniq.join('；')}，相关项已清空，请核对并重新选择` : null, copySeq: source.copySeq + 1, number: null, sourceNumber: null, creatorName: null, docKind: source.docKind, businessDate: todayIso(), scopeMode, originalScopeKind: null, hallId, unpaidCredit: false, isPartialCredit: false, splitMode: rawSettlements.length > 1, partyKey, fromPaymentMethodId: null, fromAccountId, toPaymentMethodId: null, toAccountId, transferAmount: '', discountAmount: '', excludeFromProfit: false, note: source.note, lines, settlements: rawSettlements };
 }
+export function transitionBookkeepingCreateKind(
+  prev: BookkeepingEditorState,
+  nextKind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME',
+  refs: FinanceReferencesResult | null,
+): BookkeepingEditorState {
+  if (prev.docKind === nextKind) return prev;
+  const firstExpCat = (refs?.recentExpenseCategoryIds ?? []).find(id => refs?.categories.some(c => c.id === id && c.enabled && c.isLeaf))
+    ?? refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled && c.isLeaf)?.id
+    ?? '';
+  const nextLines = nextKind === 'EXPENSE' && prev.lines.length === 0
+    ? [{ key: nextDraftKey(), categoryId: firstExpCat, amount: '', purpose: '' }]
+    : nextKind === 'OTHER_INCOME' && prev.lines.length === 0
+      ? [{ key: nextDraftKey(), categoryId: '', amount: '', purpose: '' }]
+      : prev.lines;
+  const toLineDoc = nextKind === 'EXPENSE' || nextKind === 'OTHER_INCOME';
+  const lineSum = sumMinorDrafts(nextLines);
+  const nextSet = toLineDoc && prev.settlements.length === 1
+    ? [{ ...prev.settlements[0]!, amount: lineSum !== 0n ? formatMinorDecimal(lineSum) : '' }]
+    : prev.settlements;
+  return {
+    ...prev,
+    docKind: nextKind,
+    unpaidCredit: false,
+    isPartialCredit: false,
+    splitMode: prev.settlements.length > 1,
+    partyKey: toLineDoc ? '' : prev.partyKey,
+    lines: nextLines,
+    settlements: nextSet,
+  };
+}
 export const editorDirtySnapshot = (e: BookkeepingEditorState): string => JSON.stringify({ docKind: e.docKind, businessDate: e.businessDate, scopeMode: e.scopeMode, hallId: e.hallId, partyKey: e.partyKey, fromAccountId: e.fromAccountId, toAccountId: e.toAccountId, transferAmount: e.transferAmount, discountAmount: e.discountAmount, note: e.note, lines: e.lines.map(l => ({ categoryId: l.categoryId, amount: l.amount, purpose: l.purpose })), settlements: e.settlements.map(s => ({ paymentAccountId: s.paymentAccountId, paymentMethodId: s.paymentMethodId ?? null, amount: s.amount })) });
 export function computePaymentOffsetPreview(settleMinor: bigint, discountRaw: string) {
   const isNegative = settleMinor < 0n, parsed = !isNegative ? (parseExactMoneyMinor(discountRaw) ?? 0n) : 0n, discountMinor = parsed > 0n ? parsed : 0n;
@@ -309,7 +343,7 @@ export function computeDebtPreviewAfter(p: { readonly partyNetReceivable: string
   const baseMinor = toMinorBig(p.partyNetReceivable) - (p.sameEditingParty ? p.origSignedMinor : 0n), deltaSigned = p.debtSide === 'PAYABLE' ? -amtMinor : amtMinor, nextMinor = baseMinor + deltaSigned;
   return `${formatSignedYuanMinor(baseMinor)} ${deltaSigned >= 0n ? '+' : '-'} ¥${formatExactMoney(amtMinor)} = ${formatSignedYuanMinor(nextMinor)}（${nextMinor === 0n ? '已结清' : nextMinor < 0n ? '应付' : '应收'}）`;
 }
-const PENDING_DEBT_KEYS_STORAGE = 'naijue.finance.pendingDebtKeys.v1', pendingDebtKeysMemory = new Map<string, string>();
+const PENDING_DEBT_KEYS_STORAGE = 'naijue.finance.pendingDebtKeys.v2', pendingDebtKeysMemory = new Map<string, string>();
 function readPendingDebtKeys(): Map<string, string> {
   const map = new Map<string, string>(pendingDebtKeysMemory);
   try { const raw = typeof window !== 'undefined' ? window.sessionStorage?.getItem(PENDING_DEBT_KEYS_STORAGE) : null; if (raw) { const parsed: unknown = JSON.parse(raw); if (Array.isArray(parsed)) for (const it of parsed) if (Array.isArray(it) && typeof it[0] === 'string' && typeof it[1] === 'string') { map.set(it[0], it[1]); pendingDebtKeysMemory.set(it[0], it[1]); } } } catch { /* ignore */ }
@@ -319,8 +353,15 @@ function writePendingDebtKeys(map: Map<string, string>): void {
   pendingDebtKeysMemory.clear(); const entries = Array.from(map.entries()).slice(-50); for (const [k, v] of entries) pendingDebtKeysMemory.set(k, v);
   try { if (typeof window !== 'undefined' && window.sessionStorage) window.sessionStorage.setItem(PENDING_DEBT_KEYS_STORAGE, JSON.stringify(entries)); } catch { /* ignore */ }
 }
-export const getOrCreatePendingDebtKey = (sig: string, newKey: () => string): string => { const map = readPendingDebtKeys(), ex = map.get(sig); if (ex) return ex; const cr = newKey(); map.set(sig, cr); writePendingDebtKeys(map); return cr; };
-export const clearPendingDebtKey = (sig: string): void => { const map = readPendingDebtKeys(); if (map.delete(sig)) writePendingDebtKeys(map); };
+export const getOrCreatePendingDebtKey = (accountScope: string, sig: string, newKey: () => string): string => {
+  const k = `${accountScope}|${sig}`, map = readPendingDebtKeys(), ex = map.get(k);
+  if (ex) return ex;
+  const cr = newKey(); map.set(k, cr); writePendingDebtKeys(map); return cr;
+};
+export const clearPendingDebtKey = (accountScope: string, sig: string): void => {
+  const map = readPendingDebtKeys();
+  if (map.delete(`${accountScope}|${sig}`)) writePendingDebtKeys(map);
+};
 const PENDING_DOC_KEYS_STORAGE = 'naijue.finance.pendingDocKeys.v2', pendingDocKeysMemory = new Map<string, string>();
 function readPendingDocKeys(): Map<string, string> {
   const map = new Map<string, string>(pendingDocKeysMemory);

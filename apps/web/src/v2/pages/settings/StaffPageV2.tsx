@@ -28,7 +28,7 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
   const workspace = useMemo(() => createStaffSettingsWorkspace({ scope, roles: SETTINGS_ROLES, reader, client: createStaffSettingsCommandClient(session.http), newRequestKey: makeRequestKey, writesEnabled, onAccessFailure }), [scope, reader, session.http, writesEnabled, onAccessFailure]);
   useEffect(() => () => workspace.dispose(), [workspace]);
   const audit = useMemo(() => createSettingsAuditCapability(session, principal, () => workspace.hasUnresolvedWrite()), [session, principal, workspace]);
-  const halls = useSettingsDirectory(scope, directory, 'halls');
+  const halls = useSettingsDirectory(scope, directory, 'halls', null, 0, principal.hallId);
   useEffect(() => {
     if (!registerLeaveGuard) return;
     registerLeaveGuard(() => workspace.hasUnresolvedWrite() ? { canLeave: false, blockedTitle: '员工资料正在同步中', blockedReason: '系统正在确认刚才的保存结果，请稍等几秒再离开。' }
@@ -67,7 +67,7 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
   const onLoaded = useCallback((rec: StaffSettingsRecord) => { workspace.open(rec, selected?.intent ?? 'edit'); setSelected(null); queries?.detail.cancel(); }, [selected, workspace, queries]);
   const openTarget = (id: string | null, intent: StaffEditorIntent = 'edit') => { if (!id && !canWrite) return; if (intent !== 'edit' && !canWrite) return; if (id) { setSelected({ id, intent }); void queries?.detail.run({ id }); } else workspace.open(null); };
   const copyPwd = (r: StaffSettingsRecord) => { const pwd = r.account?.loginPassword; if (pwd && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) void navigator.clipboard.writeText(pwd).then(() => { setCopiedId(r.id); setTimeout(() => setCopiedId(p => (p === r.id ? null : p)), 1600); }).catch(() => {}); };
-  const hallChoices = useMemo(() => toDirectoryChoices(halls, view.hall, true), [halls, view.hall]);
+  const hallChoices = useMemo(() => toDirectoryChoices(halls, view.hall, true, principal.hallId), [halls, view.hall, principal.hallId]);
   const cur = redacted || denied ? null : list.success, data = cur?.data, applied = list.request?.parameters ?? cur?.parameters ?? view.executed, loading = list.phase === 'loading', draft = view.draft, rows = data?.items ?? [];
   const searchDebounce = useDebouncedCallback((nextSearch: string) => {
     if (tableRef.current) tableRef.current.scrollTop = 0;
@@ -147,7 +147,7 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
       <UiPagination total={data?.total ?? 0} current={applied.page} pageSize={applied.pageSize} pageSizes={SETTINGS_PAGE_SIZES} unit="人" onPageChange={page => { if (!loading) run({ ...applied, page }); }} onPageSizeChange={s => { if (!loading) run({ ...applied, page: 1, pageSize: toSettingsPageSize(s) }); }} />
       {editor || (selected && queries) ? (
         <StaffDrawerHost
-          editor={editor} detail={queries?.detail ?? null} selected={selected} halls={halls} canWrite={canWrite}
+          editor={editor} detail={queries?.detail ?? null} selected={selected} halls={halls} currentHallId={principal.hallId} canWrite={canWrite}
           canViewAudit={Boolean(audit && audit.allowedModules.includes('STAFF'))}
           onOpenRecordAudit={rec => setAuditModal({ open: true, target: { module: 'STAFF', objectId: rec.id }, label: rec.name })}
           onLoaded={onLoaded} onClose={closeEditor}
@@ -164,7 +164,7 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
   );
 }
 
-function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; readonly detail: LatestQuery<{ id: string }, StaffSettingsRecord | null> | null; readonly selected: { id: string; intent: StaffEditorIntent } | null; readonly halls: readonly SettingsReference[]; readonly canWrite: boolean; readonly canViewAudit: boolean; readonly onOpenRecordAudit: (rec: StaffSettingsRecord) => void; readonly onLoaded: (rec: StaffSettingsRecord) => void; readonly onClose: () => void }) {
+function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; readonly detail: LatestQuery<{ id: string }, StaffSettingsRecord | null> | null; readonly selected: { id: string; intent: StaffEditorIntent } | null; readonly halls: readonly SettingsReference[]; readonly currentHallId: string | null; readonly canWrite: boolean; readonly canViewAudit: boolean; readonly onOpenRecordAudit: (rec: StaffSettingsRecord) => void; readonly onLoaded: (rec: StaffSettingsRecord) => void; readonly onClose: () => void }) {
   const { editor, detail, selected, canWrite } = p;
   const loader = useDetailLoader(detail, !editor && Boolean(selected), d => d, p.onLoaded);
   const state = useSyncExternalStore(editor?.subscribe ?? NO_SUB, editor?.getSnapshot ?? (() => null), editor?.getSnapshot ?? (() => null));
@@ -179,7 +179,7 @@ function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; r
     if (op && doneRef.current !== op) { doneRef.current = op; p.onClose(); }
   }, [state?.write, state?.readback.phase, editor, p.onClose]);
   useUncertainAutoRecover(state?.write.phase ?? 'idle', state?.write.original?.requestKey, () => { void editor?.recover(); });
-  const hallChoices = useMemo(() => toDirectoryChoices(p.halls, state?.draft?.hall ?? null, true), [p.halls, state?.draft?.hall]);
+  const hallChoices = useMemo(() => toDirectoryChoices(p.halls, state?.draft?.hall ?? null, true, p.currentHallId), [p.halls, state?.draft?.hall, p.currentHallId]);
 
   if (!editor) {
     if (selected && selected.intent !== 'edit') {

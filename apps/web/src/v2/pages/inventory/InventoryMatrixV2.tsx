@@ -430,13 +430,13 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
   const compact = baseDimensions.compact;
   const fixedColumnWidths = [
     compact ? 186 : 212,
-    baseDimensions.fixedColumns[1],
-    baseDimensions.fixedColumns[2],
-    baseDimensions.fixedColumns[3],
-    baseDimensions.fixedColumns[4],
+    84,
+    126,
+    68,
+    60,
   ] as const;
   const fixedWidth = fixedColumnWidths.reduce((sum, width) => sum + width, 0);
-  const minimumSizeWidth = baseDimensions.minimumSizeWidth;
+  const minimumSizeWidth = 64;
   const geometryStyle = (tableWidth: number, viewportWidth?: number) =>
     ({
       '--inv-table-width': `${tableWidth}px`,

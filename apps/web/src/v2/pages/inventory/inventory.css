@@ -73,22 +73,22 @@ body:has(.inv-v2-supplier-select.arco-select-open, .inv-v2-supplier-select .arco
 .inv-mx-table thead th { position: sticky; top: 0; z-index: 3; height: 36px; padding: 6px; background: var(--nj-color-surface-header); color: var(--nj-color-text-secondary); font-weight: var(--nj-font-weight-semibold); font-size: var(--nj-font-size-body); text-align: left; white-space: nowrap; border-bottom: 1px solid var(--nj-color-border); }
 
 .inv-mx-table .inv-col-product { position: sticky; left: 0; z-index: 2; width: var(--inv-col-identity, 186px); min-width: var(--inv-col-identity, 186px); max-width: var(--inv-col-identity, 186px); padding: 5px 8px 5px 10px; background: var(--nj-color-surface); white-space: normal; }
-.inv-mx-table .inv-col-color { position: sticky; left: var(--inv-col-identity, 186px); z-index: 2; width: 92px; min-width: 92px; max-width: 92px; padding: 5px 6px; background: var(--nj-color-surface); white-space: nowrap; }
+.inv-mx-table .inv-col-color { position: sticky; left: var(--inv-col-identity, 186px); z-index: 2; width: 84px; min-width: 84px; max-width: 84px; padding: 5px 6px; background: var(--nj-color-surface); white-space: nowrap; }
 .inv-mx-table thead th.inv-col-color { padding-left: 28px; }
 .inv-mx-col-filter { display: inline-flex; align-items: center; gap: 4px; height: 24px; margin-left: -6px; padding: 0 6px; border: 0; border-radius: var(--nj-radius-small); background: transparent; font: inherit; color: var(--nj-color-text-secondary); cursor: pointer; vertical-align: middle; }
 .inv-mx-col-filter:hover, .inv-mx-col-filter.is-open { background: var(--nj-color-primary-soft); color: var(--nj-color-primary); }
 .inv-mx-col-filter.is-active { color: var(--nj-color-primary); }
 .inv-mx-col-filter:focus-visible { outline: 2px solid var(--nj-color-primary); outline-offset: 1px; }
 .inv-mx-col-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--nj-color-primary); color: var(--nj-color-surface); font-size: var(--nj-font-size-micro); font-weight: var(--nj-font-weight-semibold); line-height: 1; font-variant-numeric: tabular-nums; }
-.inv-mx-table .inv-col-warehouse { position: sticky; left: calc(var(--inv-col-identity, 186px) + 92px); z-index: 2; width: 138px; min-width: 138px; max-width: 138px; padding: 5px 8px 5px 4px; background: var(--nj-color-surface); border-right: 1px solid var(--nj-color-border); box-shadow: 4px 0 8px -6px rgba(29, 33, 41, 0.14); white-space: nowrap; }
+.inv-mx-table .inv-col-warehouse { position: sticky; left: calc(var(--inv-col-identity, 186px) + 84px); z-index: 2; width: 126px; min-width: 126px; max-width: 126px; padding: 5px 8px 5px 4px; background: var(--nj-color-surface); border-right: 1px solid var(--nj-color-border); box-shadow: 4px 0 8px -6px rgba(29, 33, 41, 0.14); white-space: nowrap; }
 .inv-mx-table thead th.inv-col-warehouse { padding-left: 26px; }
 
-.inv-mx-table .inv-col-size { text-align: center; min-width: 0; padding: 5px 4px; white-space: nowrap; border-right: 1px solid var(--nj-color-border-row); }
+.inv-mx-table .inv-col-size { text-align: center; min-width: 0; padding: 5px 3px; white-space: nowrap; border-right: 1px solid var(--nj-color-border-row); }
 .inv-mx-table thead th.inv-col-size { text-align: center; font-size: var(--nj-font-size-small); letter-spacing: -0.01em; border-right-color: var(--nj-color-border); }
 .inv-mx-table :is(th, td).inv-col-size:has(+ :is(th, td).inv-col-total), .inv-mx-table :is(th, td)[data-inventory-spacing] { border-right: 0; }
 
-.inv-mx-table .inv-col-total { position: sticky; right: 64px; z-index: 2; width: 72px; min-width: 72px; max-width: 72px; text-align: right; padding: 5px 10px 5px 6px; background: var(--nj-color-surface); border-left: 1px solid var(--nj-color-border); box-shadow: -4px 0 8px -6px rgba(29, 33, 41, 0.14); font-weight: var(--nj-font-weight-medium); white-space: nowrap; }
-.inv-mx-table .inv-col-action { position: sticky; right: 0; z-index: 2; width: 64px; min-width: 64px; max-width: 64px; text-align: center; padding: 5px 6px; background: var(--nj-color-surface); border-left: 1px solid var(--nj-color-border-row); white-space: nowrap; }
+.inv-mx-table .inv-col-total { position: sticky; right: 60px; z-index: 2; width: 68px; min-width: 68px; max-width: 68px; text-align: right; padding: 5px 8px 5px 6px; background: var(--nj-color-surface); border-left: 1px solid var(--nj-color-border); box-shadow: -8px 0 14px -6px rgba(29, 33, 41, 0.18); font-weight: var(--nj-font-weight-medium); white-space: nowrap; }
+.inv-mx-table .inv-col-action { position: sticky; right: 0; z-index: 2; width: 60px; min-width: 60px; max-width: 60px; text-align: center; padding: 5px 4px; background: var(--nj-color-surface); border-left: 1px solid var(--nj-color-border-row); white-space: nowrap; }
 .inv-mx-table thead th:is(.inv-col-product, .inv-col-color, .inv-col-warehouse, .inv-col-total, .inv-col-action) { z-index: 4; background: var(--nj-color-surface-header); }
 .inv-mx-table thead th.inv-col-total { text-align: right; }
 .inv-mx-table thead th.inv-col-action { text-align: center; }
@@ -130,7 +130,7 @@ body:has(.inv-v2-supplier-select.arco-select-open, .inv-v2-supplier-select .arco
 .inv-mx-table td .inv-mx-cell-btn:focus-visible { outline: 2px solid var(--nj-color-primary); outline-offset: 1px; }
 
 .inv-v2-skeleton { padding: 0; min-height: 240px; }
-.inv-v2-skel-head, .inv-v2-skel-row { display: grid; grid-template-columns: 186px 92px 138px repeat(8, minmax(56px, 1fr)) 72px 64px; align-items: center; gap: 8px; padding: 0 10px; }
+.inv-v2-skel-head, .inv-v2-skel-row { display: grid; grid-template-columns: 186px 84px 126px repeat(8, minmax(56px, 1fr)) 68px 60px; align-items: center; gap: 8px; padding: 0 10px; }
 .inv-v2-skel-head { height: 36px; background: var(--nj-color-surface-header); border-bottom: 1px solid var(--nj-color-border); }
 .inv-v2-skel-row { height: 38px; border-bottom: 1px solid var(--nj-color-border-row); }
 

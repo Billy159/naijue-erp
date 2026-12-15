@@ -2,6 +2,7 @@ import React from 'react';
 import {Table,type TableProps} from '@arco-design/web-react';
 import {UiStatusTag,UiEmpty,UiSortHeading,type UiStatusTagProps} from './list.tsx';
 import {UiButton} from './controls.tsx';
+export { formatPlainTableAmount } from './size-matrix-math.ts';
 
 const statuses: Record<string, UiStatusTagProps> = {
   APPROVED: { label: '已审核', tone: 'success' },

@@ -33,6 +33,7 @@ import {
   exitKeywordSearch,
   filterVisibleRoutes,
   formatCellsStock,
+  formatTableMoney,
   sanitizeFiltersForProfit,
   shouldShowTrendPct,
   sumCellsStock,
@@ -80,7 +81,7 @@ test('v2 dispatch model enforces canViewProfit sanitization, keyword restore, ha
   assert.equal(restored.role, 'shortage');
   assert.equal(restored.catGroup, 'warm');
 
-  // Hall ordering: "全部营业厅" first -> employee hall -> Zhejiang (Hangzhou first) -> other provinces
+  // Hall ordering: "全部营业厅" first -> employee hall -> main warehouse -> Hangzhou -> Zhejiang -> other provinces
   const halls: Hall[] = [
     { hallId: 'hf', hallName: '合肥万象厅', city: '合肥' },
     { hallId: 'nb', hallName: '宁波银泰厅', city: '宁波' },
@@ -91,7 +92,29 @@ test('v2 dispatch model enforces canViewProfit sanitization, keyword restore, ha
   assert.deepEqual(ordered.map(c => c.value), [ALL_HALLS_SENTINEL, 'nb', 'hz', 'hf', 'wx']);
   assert.equal(ordered[0]?.label, '全部营业厅');
   assert.equal(ordered[1]?.badge, '我的厅');
+  const orderedWithMain = buildHallSelectChoices(
+    [
+      { hallId: 'hz-a', hallName: '杭州武林厅', city: '杭州' },
+      { hallId: 'main', hallName: '杭州多立方总仓', city: '杭州' },
+      { hallId: 'nb', hallName: '宁波银泰厅', city: '宁波' },
+    ],
+    null,
+    'main',
+  );
+  assert.deepEqual(orderedWithMain.map(c => c.value), [ALL_HALLS_SENTINEL, 'main', 'hz-a', 'nb']);
+  assert.equal(formatTableMoney(107000), '107,000.00');
+  assert.equal(formatTableMoney(-1000.5), '-1,000.50');
+  assert.equal(formatTableMoney(null), '—');
   assert.equal(applyHallFilter(applyHallFilter(DEFAULT_DISPATCH_FILTERS, 'hz'), ALL_HALLS_SENTINEL).hallId, null);
+
+  // Static guardrails: reuse shared warehouse-region, V2 standard 1440px drawer width, no ¥ in table cells
+  const dispatchDir = path.join(process.cwd(), 'apps/web/src/v2/pages/dispatch');
+  const modelSrc = fs.readFileSync(path.join(dispatchDir, 'model.ts'), 'utf8');
+  const drawerSrc = fs.readFileSync(path.join(dispatchDir, 'DispatchProductDrawerV2.tsx'), 'utf8');
+  const tableSrc = fs.readFileSync(path.join(dispatchDir, 'DispatchRankingTableV2.tsx'), 'utf8');
+  assert.ok(modelSrc.includes('warehouse-region.ts') && !modelSrc.includes('REGION_RULES'), 'dispatch/model.ts must reuse shared warehouse-region.ts instead of duplicating REGION_RULES');
+  assert.ok(drawerSrc.includes('min(calc(100vw - 48px), 1440px)') && drawerSrc.includes('formatTableMoney'), 'DispatchProductDrawerV2 must use standard 1440px wide drawer and plain table money');
+  assert.ok(tableSrc.includes('formatTableMoney') && !tableSrc.includes('formatMoney('), 'DispatchRankingTableV2 must render plain table money without ¥');
 
   // Small-base 14d momentum noise suppression
   assert.equal(shouldShowTrendPct(2, 1, 100), false, 'small base 2 vs 1 should suppress +100% noise');

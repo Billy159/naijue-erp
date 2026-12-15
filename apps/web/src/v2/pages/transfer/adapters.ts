@@ -24,6 +24,11 @@ export {
   orderedResponsibleStaff,
 };
 
+export function normalizeTransferQuantityInput(raw: string): string {
+  const trimmed = raw.trim();
+  return trimmed === '' ? '' : /^0+$/.test(trimmed) ? '0' : /^0+[1-9]\d*$/.test(trimmed) ? trimmed.replace(/^0+/, '') : raw;
+}
+
 const RETOUCHED_ROLES: readonly { role: ProductPhotoRole; label: string }[] = [
   { role: 'MAIN', label: '主图' },
   { role: 'WHITE_BACKGROUND', label: '白底图' },

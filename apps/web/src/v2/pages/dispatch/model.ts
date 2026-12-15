@@ -4,6 +4,7 @@ import { hasAnyStaffRole, type RoleSubject } from '../../../../../../packages/do
 import type { Filters } from '../../../app/runtime/dispatch/api.ts';
 import type { UiSelectChoice } from '../../ui/controls.tsx';
 import { orderedWarehouses } from '../../ui/warehouse-order.ts';
+import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 
 export type DispatchRouteState = { readonly mode: 'list' };
 export type DispatchFilters = Filters;
@@ -53,24 +54,26 @@ export const exitKeywordSearch = (filters: DispatchFilters): DispatchFilters =>
 export const shouldShowTrendPct = (sold14d: number | null, prev14d: number | null, pct: number | null): boolean =>
   pct !== null && pct !== 0 && ((sold14d ?? 0) >= TREND_MIN_BASE || (prev14d ?? 0) >= TREND_MIN_BASE);
 
-const REGION_RULES: readonly (readonly [RegExp, string, string, string])[] = [
-  [/杭州|丁桥|多立方|下沙|临平|西湖|萧山|滨江|余杭|富阳|临安|建德|桐庐|淳安/, '浙江', '杭州', 'hz'],
-  [/金华|义乌|兰溪|永康|东阳|浦江|武义|磐安|金义/, '浙江', '金华', 'jh'],
-  [/宁波|余姚|宁海|慈溪|奉化|象山/, '浙江', '宁波', 'nb'], [/舟山|普陀|定海|岱山|嵊泗/, '浙江', '舟山', 'zs'],
-  [/台州|临海|温岭|玉环|天台|仙居|三门|椒江|黄岩|路桥/, '浙江', '台州', 'tz'], [/温州|世贸|大西洋|乐清|瑞安|永嘉|苍南|平阳|龙港/, '浙江', '温州', 'wz'],
-  [/绍兴|嵊州|诸暨|新昌|上虞|柯桥/, '浙江', '绍兴', 'sx'], [/嘉兴|海宁|桐乡|平湖|嘉善|海盐/, '浙江', '嘉兴', 'jx'],
-  [/湖州|德清|长兴|安吉/, '浙江', '湖州', 'huz'], [/衢州|江山|龙游|常山|开化/, '浙江', '衢州', 'qz'],
-  [/丽水|龙泉|青田|缙云|遂昌/, '浙江', '丽水', 'ls'], [/合肥|巢湖|肥东|肥西|长丰|庐江/, '安徽', '合肥', 'hf'],
-  [/六安|舒城|霍邱|金寨|霍山/, '安徽', '六安', 'la'], [/无锡|宜兴|江阴/, '江苏', '无锡', 'wx'],
-  [/苏州|昆山|常熟|张家港|太仓/, '江苏', '苏州', 'sz'], [/上海/, '上海', '上海', 'sh'],
-];
-
-export function buildHallSelectChoices(halls: readonly Hall[], currentHallId?: string | null): readonly UiSelectChoice[] {
+export function buildHallSelectChoices(
+  halls: readonly Hall[],
+  currentHallId?: string | null,
+  mainWarehouseId?: string | null,
+): readonly UiSelectChoice[] {
+  const warehouseInputs = halls.map(h => {
+    const province = inferWarehouseProvince(h.hallName, h.city);
+    const city = h.city || inferWarehouseCity(h.hallName);
+    return {
+      id: h.hallId,
+      name: h.hallName,
+      ...(province ? { province } : {}),
+      city,
+      initials: inferWarehouseInitials(h.hallName, city),
+    };
+  });
+  const resolvedMainId = mainWarehouseId || findMainWarehouseId(warehouseInputs);
   const ordered = orderedWarehouses({
-    warehouses: halls.map(h => {
-      const hit = REGION_RULES.find(([re]) => re.test(`${h.hallName} ${h.city}`));
-      return { id: h.hallId, name: h.hallName, province: hit?.[1] ?? '', city: h.city || hit?.[2] || '', initials: hit?.[3] ?? '' };
-    }),
+    warehouses: warehouseInputs,
+    ...(resolvedMainId ? { mainWarehouseId: resolvedMainId } : {}),
     ...(currentHallId ? { employeeWarehouseId: currentHallId } : {}),
   });
   return [
@@ -85,6 +88,8 @@ export function buildHallSelectChoices(halls: readonly Hall[], currentHallId?: s
 
 export const formatMoney = (value: number | null | undefined): string =>
   value == null ? '—' : `¥${value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
+export const formatTableMoney = (value: number | null | undefined): string =>
+  value == null ? '—' : value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const formatPct = (value: number | null | undefined): string => (value == null ? '—' : `${value.toFixed(1)}%`);
 export const formatInt = (value: number | bigint | null | undefined): string => (value == null ? '—' : value.toLocaleString('zh-CN'));
 export const optionName = (options: readonly Option[], id: string): string => options.find(o => o.id === id)?.name ?? '—';

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { Button, Tabs, Trigger } from '@arco-design/web-react';
 import type { FinanceReferencesResult } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinancePartyKind } from '../../../../../../packages/domain/src/finance.ts';
-import { PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, formatSignedYuan } from '../../../finance/client.ts';
+import { FinanceHttpError, PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, formatSignedYuan } from '../../../finance/client.ts';
 import { createOriginalWorkbook } from '../../../app/runtime/common/original-workbook.ts';
 import {
   UiFilterSelect,
@@ -488,6 +488,39 @@ export function useFinanceNotice(autoHideMs = 4000) {
   }, [autoHideMs]);
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
   return { notice, showNotice, clearNotice };
+}
+
+export function useAbortableRef() {
+  const ref = useRef<AbortController | null>(null);
+  const abort = useCallback(() => { ref.current?.abort(); ref.current = null; }, []);
+  const next = useCallback(() => { ref.current?.abort(); const ctrl = new AbortController(); ref.current = ctrl; return ctrl; }, []);
+  useEffect(() => abort, [abort]);
+  return useMemo(() => ({ ref, abort, next }), [abort, next]);
+}
+
+export function useExportGuard(onError?: (err: unknown) => void) {
+  const [exporting, setExporting] = useState(false);
+  const busyRef = useRef(false);
+  const runExport = useCallback(async (task: () => Promise<void>, customErr?: (err: unknown) => void) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setExporting(true);
+    try { await task(); } catch (err) { (customErr ?? onError)?.(err); } finally { busyRef.current = false; setExporting(false); }
+  }, [onError]);
+  return { exporting, runExport };
+}
+
+export function dispatchFinanceError(
+  err: unknown,
+  onAccessFailure: (failure: { readonly kind: 'unauthenticated' | 'forbidden' }) => void,
+  setMsg: (message: string) => void,
+  fallback: string,
+): void {
+  if (err instanceof FinanceHttpError) {
+    if (err.kind === 'aborted') return;
+    if (err.kind === 'unauthenticated' || err.kind === 'forbidden') { onAccessFailure({ kind: err.kind }); return; }
+    setMsg(err.message);
+  } else setMsg(fallback);
 }
 
 export const makeFinanceRequestKey = (): string =>

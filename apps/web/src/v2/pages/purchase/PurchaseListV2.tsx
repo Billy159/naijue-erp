@@ -17,6 +17,7 @@ import {
   UiListPage, UiPageHeader, UiPagination, UiProductPicker, UiWarehousePicker, useWarehouseHistory, type UiDataColumn,
 } from '../../ui/index.ts';
 import { buildSupplierChoice, usePurchaseSuppliers, usePurchaseWarehouses, useRemoteProductSearch } from './adapters.ts';
+import { formatPurchaseTableMoney } from './model.ts';
 import { PurchaseBatchApproveModalsV2, type PurchaseBatchFailureRow } from './PurchaseBatchDialogsV2.tsx';
 import { PurchaseListCategoryCellV2 } from './PurchaseCategoryCellV2.tsx';
 const BATCH_LIMIT = 50;
@@ -215,9 +216,9 @@ export function PurchaseListV2(p: {
     { key: 'status', header: '状态', render: r => <UiDocumentStatus status={r.status} /> },
     { key: 'businessType', header: '业务类型', render: r => <span className={r.businessType === 'RETURN' ? 'pu-neg' : undefined}>{purchaseBusinessTypeLabels[r.businessType]}</span> },
     { key: 'supplier', header: '供应商', className: 'pu-col-supplier', cellTitle: r => r.supplierName, render: r => r.supplierName || '—' },
-    { key: 'items', header: '商品信息', render: r => <PurchaseListCategoryCellV2 summary={r.categorySummary} /> },
+    { key: 'items', header: '商品信息', className: 'pu-col-items', render: r => <PurchaseListCategoryCellV2 summary={r.categorySummary} /> },
     { key: 'qty', header: '数量', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: renderQtyCell },
-    { key: 'amount', header: '应付净额', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: r => <span className={r.totalAmount.startsWith('-') ? 'pu-neg' : undefined}>{formatExactMoney(r.totalAmount)}</span> },
+    { key: 'amount', header: '应付净额', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: r => <span className={r.totalAmount.startsWith('-') ? 'pu-neg' : undefined}>{formatPurchaseTableMoney(r.totalAmount)}</span> },
     { key: 'responsible', header: '负责人', render: r => r.responsibleName ?? '—' },
     { key: 'updatedAt', header: '最后更新', className: 'nj-tabular', render: r => (r.updatedAt ? transferUpdatedMinute(r.updatedAt) : '—') },
     { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink onClick={e => { e.stopPropagation(); p.onOpen(r); }} aria-label={`查看 ${r.number}`}>查看</UiCellLink> },
@@ -294,6 +295,7 @@ export function PurchaseListV2(p: {
         ) : null}
       </UiFilterRegion>
       <UiDataTable
+        className="pu-list-table"
         scrollRef={scrollRef} loading={busy} rows={rows} columns={columns} rowKey={r => r.id}
         ariaLabel={busy ? '正在读取单据' : '进货单数据列表'}
         isRowSelected={r => batchActive && activeIds.has(r.id)}

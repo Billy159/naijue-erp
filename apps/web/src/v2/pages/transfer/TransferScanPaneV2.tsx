@@ -10,6 +10,7 @@ import {
 } from '../../../current-form/transfer-proposal.ts';
 import type { TransferDetailDto } from '../../../transfers/contracts.ts';
 import { UiAlertBar, UiButton, UiDetailTable, UiFilterInput } from '../../ui/index.ts';
+import { normalizeTransferQuantityInput } from './adapters.ts';
 
 function playErrorBeep() {
   try {
@@ -452,7 +453,7 @@ export function TransferScanEditablePaneV2(p: {
                     <UiFilterInput
                       value={line.quantity}
                       disabled={p.busy}
-                      onChange={val => p.session.setQuantity(line.sku.id, val)}
+                      onChange={val => p.session.setQuantity(line.sku.id, normalizeTransferQuantityInput(val))}
                       onBlur={() => { if (line.quantity === '0') removeWithUndo(line, label, true); }}
                       onPressEnter={() => focusScanInput()}
                       aria-label={`${label} 数量`}

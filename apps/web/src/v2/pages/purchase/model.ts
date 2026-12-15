@@ -4,6 +4,7 @@ import { defaultDocumentFit, standardDocumentFitSkus } from '../../../current-fo
 import { formatPurchaseDecimal, parsePriceToMinor, type PurchaseBusinessType, type PurchaseDetailDto, type PurchaseSaveLineInput } from '../../../purchases/contracts.ts';
 import type { DocumentSubRouteState } from '../../app/route-registry-core.ts';
 import type { UiSizeMatrixRowError } from '../../ui/index.ts';
+import { formatPlainTableAmount } from '../../ui/size-matrix-math.ts';
 export const MAX_REVERSIBLE_QTY = 9_223_372_036_854_775_807n;
 export const MAX_ABS_MINOR = 9_999_999_999_999_999_99n;
 export const MAX_PURCHASE_LINES = 200;
@@ -433,9 +434,17 @@ export function resolvePurchaseSectionSizes(group: DictionarySizeGroup | undefin
   }
   return sizes;
 }
+export const formatPurchaseTableMoney = (minor: string): string => formatPlainTableAmount(minor, { minor: true });
+export function detectProductReplacementMergeConflict(rows: readonly PurchaseRowState[], rowKey: string, businessType: PurchaseBusinessType) {
+  const row = rows.find(r => r.key === rowKey);
+  if (!row || !row.colorId || !row.fitId) return null;
+  const conflict = findMergeConflictRow(rows, rowKey, { productId: row.productId, colorId: row.colorId, fitId: row.fitId, unitPrice: row.unitPrice, sign: rowDirectionSign(row, businessType) }, businessType);
+  if (!conflict) return null;
+  let moving = 0n;
+  for (const c of Object.values(row.cells)) { const q = parsePurchaseQty(c.quantity, businessType); if (q !== null) moving += q < 0n ? -q : q; }
+  return { conflictRowKey: conflict.key, productId: row.productId, productCode: row.productCode, productName: row.productName, nextColorName: row.colorName, nextFitName: row.fitName, movingQuantity: moving.toString() };
+}
 export function formatScanUnitPrice(raw: string): string {
-  const t = raw.trim();
-  if (!t) return '未填';
-  const m = parsePriceToMinor(t);
-  return m === null ? t : `¥${formatPurchaseDecimal(m.toString())}`;
+  const t = raw.trim(), m = t ? parsePriceToMinor(t) : null;
+  return !t ? '未填' : m === null ? t : `¥${formatPurchaseDecimal(m.toString())}`;
 }

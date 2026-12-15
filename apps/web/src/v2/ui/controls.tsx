@@ -102,6 +102,7 @@ export function UiModal({ className = '', wrapClassName = '', width, style, ...p
   const mergedStyle = width !== undefined ? { width, ...style } : style;
   return (
     <Modal
+      simple={false}
       {...props}
       {...(mergedStyle ? { style: mergedStyle } : {})}
       className={`nj-modal ${className}`}

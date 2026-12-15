@@ -273,6 +273,11 @@ export function ReplenishDetailDrawerV2(p: {
       p.onMutated();
       setTick(v => v + 1);
     } catch (e) {
+      if (e instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(e.kind)) {
+        setRevertConfirmOpen(false);
+        p.denied(e);
+        return;
+      }
       setRevertConfirmOpen(false);
       setActionError(e instanceof Error ? e.message : '退回失败，请刷新后重试');
       setTick(v => v + 1);
@@ -519,6 +524,7 @@ export function ReplenishDetailDrawerV2(p: {
       <ReplenishShipModalV2
         targets={shipOpen && order ? [order] : []}
         onClose={() => setShipOpen(false)}
+        denied={p.denied}
         onConfirm={async (ids, tks, exp, expNos, expUpd) => {
           await p.client.shipOrders(ids, tks, exp, p.scope.signal, expNos, expUpd);
           Message.success('发货信息已保存');
@@ -530,6 +536,7 @@ export function ReplenishDetailDrawerV2(p: {
         order={printOpen && order ? order : null}
         client={p.client}
         onClose={() => setPrintOpen(false)}
+        denied={p.denied}
         onPrinted={async (ord, ca) => {
           const r = await p.client.markPrinted(ord.id, undefined, 'confirm', ca);
           Message.success(`已确认 ${ord.number} 出纸并标记已打印`);
@@ -543,6 +550,7 @@ export function ReplenishDetailDrawerV2(p: {
         client={p.client}
         onClose={() => setLogisticsOpen(false)}
         onNotify={msg => Message.info(msg)}
+        denied={p.denied}
       />
       <ReplenishTransferModalV2
         order={transferOpen && order ? order : null}

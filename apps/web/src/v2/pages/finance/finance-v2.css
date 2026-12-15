@@ -79,6 +79,20 @@
 .fin-v2-ellipsis { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fin-v2-ellipsis-md { max-width: 196px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fin-v2-ellipsis-sm { max-width: 156px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fin-v2-bk-scope { max-width: 168px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fin-v2-bk-cat { max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fin-v2-bk-note { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fin-v2-bk-acc { max-width: 136px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (max-width: 1180px) {
+  .fin-v2-table--bk .nj-native-table :is(th, td) { padding-left: var(--nj-space-8); padding-right: var(--nj-space-8); }
+  .fin-v2-table--bk .nj-native-table :is(th, td):first-child { padding-left: var(--nj-space-10); }
+  .fin-v2-table--bk .nj-native-table th.nj-sticky-action-th,
+  .fin-v2-table--bk .nj-native-table td.nj-sticky-action-td { padding-left: var(--nj-space-10); padding-right: var(--nj-space-12); }
+  .fin-v2-bk-scope { max-width: 124px; }
+  .fin-v2-bk-cat { max-width: 100px; }
+  .fin-v2-bk-note { max-width: 108px; }
+  .fin-v2-bk-acc { max-width: 108px; }
+}
 .fin-v2-wrap { white-space: normal !important; max-width: 280px; line-height: 1.45; }
 .fin-v2-pos { color: var(--nj-color-success-text) !important; font-weight: var(--nj-font-weight-semibold); }
 .fin-v2-neg { color: var(--nj-color-error-text) !important; font-weight: var(--nj-font-weight-semibold); }
@@ -114,13 +128,26 @@
 /* 底栏与分页 */
 .fin-v2-footer.nj-pagination-footer { box-sizing: border-box; min-height: var(--nj-footer-height); flex-wrap: nowrap; gap: var(--nj-space-8); }
 .fin-v2-footer .nj-pagination-left { flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+.fin-v2-footer .nj-pagination-left > span,
+.fin-v2-footer .nj-page-summary { white-space: nowrap; flex-shrink: 0; }
 .fin-v2-footer .nj-pagination-right { flex-wrap: nowrap; flex-shrink: 0; }
-.fin-v2-totals { display: inline-flex; align-items: center; gap: var(--nj-space-12); flex-wrap: nowrap; white-space: nowrap; font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); overflow: hidden; text-overflow: ellipsis; }
+.fin-v2-totals { display: inline-flex; align-items: center; gap: var(--nj-space-10); flex-wrap: nowrap; white-space: nowrap; font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); overflow: hidden; text-overflow: ellipsis; }
 .fin-v2-totals strong, .fin-v2-totals-formula strong { color: var(--nj-color-text); font-weight: var(--nj-font-weight-semibold); font-variant-numeric: tabular-nums; }
 .fin-v2-totals-formula { font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); white-space: nowrap; }
 
 /* 清爽白底抽屉布局与结算面板 */
 .fin-v2-drawer-body { display: flex; flex-direction: column; gap: var(--nj-space-16); padding: var(--nj-space-16) var(--nj-page-inset) var(--nj-space-20); }
+.fin-v2-drawer--form .fin-v2-drawer-body,
+.fin-v2-drawer--debt .fin-v2-drawer-body { overflow-y: auto; }
+.fin-v2-view-sheet { display: flex; flex-direction: column; gap: var(--nj-space-16); }
+.fin-v2-view-section-title { font-size: var(--nj-font-size-small); font-weight: var(--nj-font-weight-semibold); color: var(--nj-color-text); line-height: 20px; }
+.fin-v2-view-list { display: flex; flex-direction: column; border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); overflow: hidden; }
+.fin-v2-view-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--nj-space-12); padding: var(--nj-space-8) var(--nj-space-12); border-bottom: 1px solid var(--nj-color-border-row); font-size: var(--nj-font-size-body); color: var(--nj-color-text); }
+.fin-v2-view-row:last-child { border-bottom: 0; }
+.fin-v2-view-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fin-v2-view-row-title { color: var(--nj-color-text); font-weight: var(--nj-font-weight-medium); overflow-wrap: anywhere; }
+.fin-v2-view-row-sub { font-size: var(--nj-font-size-small); color: var(--nj-color-text-muted); overflow-wrap: anywhere; }
+.fin-v2-view-row-amt { flex-shrink: 0; font-weight: var(--nj-font-weight-semibold); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fin-v2-drawer-type-row { display: flex; align-items: center; justify-content: space-between; gap: var(--nj-space-12); }
 .fin-v2-drawer-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--nj-space-12); width: 100%; }
 .fin-v2-drawer-foot-left, .fin-v2-drawer-foot-right { display: flex; align-items: center; gap: var(--nj-action-gap); }

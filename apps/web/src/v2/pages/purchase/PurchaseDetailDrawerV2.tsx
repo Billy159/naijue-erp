@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import type { CurrentFormProduct, CurrentFormSku } from '../../../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
 import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
@@ -29,7 +29,8 @@ import {
 } from './adapters.ts';
 import {
   applyPurchaseProductLoadedToRow, buildInitialPurchaseRows, canReplaceRowProduct, computePurchaseSummary,
-  convertRowsForBusinessType, countRowsSignCells, DEFAULT_PURCHASE_EMPTY_SIZES, freshPurchaseRowKey, normalizePurchaseCellInput,
+  convertRowsForBusinessType, countRowsSignCells, DEFAULT_PURCHASE_EMPTY_SIZES, detectProductReplacementMergeConflict,
+  formatPurchaseTableMoney, freshPurchaseRowKey, mergeRowIntoTarget, normalizePurchaseCellInput,
   parsePurchaseQty, prepareRowForProductReplacement, replaceRowSpec, resolvePurchaseSectionSizes, resolveRowSkuId,
   validateAndCollectPurchaseLines, type PurchaseFieldErrors, type PurchaseRowState,
 } from './model.ts';
@@ -158,7 +159,11 @@ export function PurchaseDetailDrawerV2(p: {
   const [confirmAction, setConfirmAction] = useState<'APPROVE' | 'UNAPPROVE' | 'VOID' | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [deletingRow, setDeletingRow] = useState<{ readonly key: string; readonly label: string } | null>(null);
-  const [mergePrompt, setMergePrompt] = useState<{ readonly rowKey: string; readonly kind: 'color' | 'fit'; readonly nextId: string; readonly productId: string; readonly productCode: string; readonly productName: string; readonly nextColorName: string; readonly nextFitName: string; readonly movingQuantity: string; readonly skus: readonly CurrentFormSku[] } | null>(null);
+  const [mergePrompt, setMergePrompt] = useState<
+    | { readonly kind: 'color' | 'fit'; readonly rowKey: string; readonly nextId: string; readonly productId: string; readonly productCode: string; readonly productName: string; readonly nextColorName: string; readonly nextFitName: string; readonly movingQuantity: string; readonly skus: readonly CurrentFormSku[] }
+    | { readonly kind: 'replace'; readonly rowKey: string; readonly conflictRowKey: string; readonly productId: string; readonly productCode: string; readonly productName: string; readonly nextColorName: string; readonly nextFitName: string; readonly movingQuantity: string; readonly skus: readonly CurrentFormSku[]; readonly previousRow?: PurchaseRowState }
+    | null
+  >(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const [labelModal, setLabelModal] = useState<PurchaseLabelModalRequest | null>(null);
@@ -357,6 +362,19 @@ export function PurchaseDetailDrawerV2(p: {
         supplierRef.current = defaults.supplier; setSupplier(prev => prev ?? defaults.supplier);
         setFieldErrors(prev => { const n = { ...prev }; delete n.supplier; return n; });
       }
+      if (options?.overwritePrice) {
+        const conflict = detectProductReplacementMergeConflict(applied.rows, rowKey, businessTypeRef.current);
+        if (conflict) {
+          setMergePrompt({
+            kind: 'replace',
+            rowKey,
+            ...conflict,
+            skus,
+            ...(options.previousRow ? { previousRow: options.previousRow } : {}),
+          });
+          return;
+        }
+      }
       triggerRowFocus(rowKey);
     } catch (err) {
       if (!isCurrent()) return;
@@ -488,8 +506,30 @@ export function PurchaseDetailDrawerV2(p: {
     }
     if (res.rows) { rowsRef.current = res.rows; setRows(res.rows); markDirty(); triggerRowFocus(res.targetRowKey ?? row.key); }
   };
+  const handleCancelMerge = () => {
+    if (mergePrompt?.kind === 'replace' && mergePrompt.previousRow) {
+      const prevRow = mergePrompt.previousRow;
+      setRows(prev => { const next = prev.map(r => (r.key === mergePrompt.rowKey ? prevRow : r)); rowsRef.current = next; return next; });
+      if (viewProductRef.current?.rowKey === mergePrompt.rowKey) {
+        setViewProduct({ rowKey: mergePrompt.rowKey, productId: prevRow.productId, code: prevRow.productCode, name: prevRow.productName });
+      }
+    }
+    setMergePrompt(null);
+  };
   const handleConfirmMerge = () => {
     if (!mergePrompt) return;
+    if (mergePrompt.kind === 'replace') {
+      const merged = mergeRowIntoTarget(rowsRef.current, mergePrompt.rowKey, mergePrompt.conflictRowKey, businessTypeRef.current, mergePrompt.skus);
+      if (!merged.ok) { setBannerError(merged.message); setMergePrompt(null); return; }
+      rowsRef.current = merged.rows; setRows(merged.rows);
+      if (viewProductRef.current?.rowKey === mergePrompt.rowKey) {
+        setViewProduct({ rowKey: mergePrompt.conflictRowKey, productId: mergePrompt.productId, code: mergePrompt.productCode, name: mergePrompt.productName });
+      }
+      markDirty();
+      setMergePrompt(null);
+      triggerRowFocus(mergePrompt.conflictRowKey);
+      return;
+    }
     const res = replaceRowSpec(rowsRef.current, mergePrompt.rowKey, mergePrompt.kind, mergePrompt.nextId, mergePrompt.skus, businessTypeRef.current, true);
     if (res.status === 'error') { setBannerError(res.message ?? '合并失败'); setMergePrompt(null); return; }
     if (res.rows) {
@@ -552,7 +592,7 @@ export function PurchaseDetailDrawerV2(p: {
       key: 'unitPrice', title: isEditable ? <>进货单价 <em className="td-req">*</em></> : '进货单价', width: 84, align: 'right', placement: 'after-subtotal', className: 'pu-price-cell',
       render: (row, ctx) => {
         const raw = rowByKey.get(row.key)?.unitPrice ?? '', stat = summary.rowStats.get(row.key);
-        if (!ctx.editable) { const minor = parsePriceToMinor(raw); return <span className="pu-amount-text" style={{ paddingRight: 6 }}>{minor !== null ? formatExactMoney(minor.toString()) : (raw || '—')}</span>; }
+        if (!ctx.editable) { const minor = parsePriceToMinor(raw); return <span className="pu-amount-text" style={{ paddingRight: 6 }}>{minor !== null ? formatPurchaseTableMoney(minor.toString()) : (raw || '—')}</span>; }
         return (
           <input
             type="text" inputMode="decimal" data-pu-price-row={row.key} aria-label={`${row.productCode} ${row.color} 进货单价`} placeholder="单价"
@@ -569,7 +609,7 @@ export function PurchaseDetailDrawerV2(p: {
         const stat = summary.rowStats.get(row.key);
         if (!stat || (!stat.hasAnyQty && stat.amount === 0n)) return '';
         if (!stat.priceValid || !stat.qtyValid || stat.overflow) return <span className="pu-amount-text pu-neg">—</span>;
-        return <span className={`pu-amount-text${stat.amount < 0n ? ' pu-neg' : ''}`}>{formatExactMoney(stat.amount.toString())}</span>;
+        return <span className={`pu-amount-text${stat.amount < 0n ? ' pu-neg' : ''}`}>{formatPurchaseTableMoney(stat.amount.toString())}</span>;
       },
     },
   ], [isEditable, rowByKey, summary.rowStats, handlePriceChange]);
@@ -891,6 +931,12 @@ export function PurchaseDetailDrawerV2(p: {
     ? <PurchaseProductArchiveSidePanelV2 key={viewProduct.productId} target={viewProduct} productReader={p.productReader} scope={p.scope} denied={p.denied} onClose={() => setViewProduct(null)} />
     : scanOpen ? (isEditable ? <PurchaseScanEditablePaneV2 scope={p.scope} currentForm={p.currentForm} {...(h?.number ? { number: h.number } : {})} businessType={businessType} rows={rows} rowsRef={rowsRef} sizeGroups={sizeGroups} sizeNames={sizeNames} netQtyText={summary.netQty.toString()} busy={busy} onApplyRows={nextRows => { rowsRef.current = nextRows; setRows(nextRows); markDirty(); }} onUpdateCell={handleScanUpdateCell} onUpdatePrice={handlePriceChange} onRememberSizeName={(sid, sname) => setSizeNames(prev => (prev[sid] === sname ? prev : { ...prev, [sid]: sname }))} onResolveProductDefault={resolveScanProductDefault} onScanGuardChange={setScanGuard} onClose={() => setScanOpen(false)} denied={p.denied} /> : detail ? <PurchaseScanReadOnlyPaneV2 detail={detail} onClose={() => setScanOpen(false)} /> : null) : undefined;
   const lastSec = matrixSections[matrixSections.length - 1];
+  const maxMatrixSizeCols = Math.max(
+    0,
+    ...matrixSections.map(s => s.sizes.length),
+    isEditable ? (lastSec ? lastSec.sizes.length : DEFAULT_PURCHASE_EMPTY_SIZES.length) : 0,
+  );
+  const puTableMinWidth = Math.max(720, 654 + maxMatrixSizeCols * 46);
   const entryRowNode = <UiProductPicker mode="single" variant="inline" placeholder="搜索款号 / 名称添加商品" inputRef={entryInputRef} products={entryProductChoices} searchPage={searchEntryProductsPage} readDetail={readEntryProductDetail} historyKey={`nj.erp.purchase.entryProducts:${p.principal.accountId}`} value={[]} onChange={ids => { const id = ids[0]; if (id) { const found = entryProductMap.get(id); if (found) handleAddProduct(found); } }} />;
   const handleEnterAfterLastQty = () => {
     const activeRowKey = (document.activeElement as HTMLInputElement | null)?.dataset.rowKey;
@@ -981,7 +1027,7 @@ export function PurchaseDetailDrawerV2(p: {
                   <div className="td-section-bar">
                     <div className="td-section-title"><strong>进货明细{isEditable ? <> <em className="td-req">*</em></> : null}</strong>{matrixSections.length > 0 ? <span className="td-section-sub">{matrixSections.length} 个尺码组</span> : null}{isEditable && businessType === 'RETURN' ? <span className="td-section-sub pu-neg">采购退货：输正数自动转为负数扣减库存与应付</span> : null}</div>
                   </div>
-                  <div className="pu-matrix-host" onKeyDownCapture={handleMatrixTabCapture}>
+                  <div className="pu-matrix-host" style={{ '--pu-table-min-w': `${puTableMinWidth}px` } as CSSProperties} onKeyDownCapture={handleMatrixTabCapture}>
                     <UiSizeMatrix
                       className="pu-matrix"
                     editable={isEditable && !busy && !sizeGroupBlocked} disabled={busy || sizeGroupBlocked} allowNegative extraColumns={extraColumns} sections={matrixSections}
@@ -1046,7 +1092,7 @@ export function PurchaseDetailDrawerV2(p: {
       </UiDrawer>
       <UiModal visible={returnToPurchasePrompt !== null} title="切换为「普通采购」" width={460} onCancel={() => setReturnToPurchasePrompt(null)} footer={<><UiButton onClick={() => setReturnToPurchasePrompt(null)}>取消</UiButton><UiButton onClick={() => { setReturnToPurchasePrompt(null); setBusinessType('PURCHASE'); businessTypeRef.current = 'PURCHASE'; setBusinessTypeFlipUndo(null); setNotice('已切换为「普通采购」，已保留现有退货负数明细。'); markDirty(); }}>保留负数</UiButton><UiButton type="primary" onClick={() => { setReturnToPurchasePrompt(null); setBusinessType('PURCHASE'); businessTypeRef.current = 'PURCHASE'; const conv = convertRowsForBusinessType(rowsRef.current, 'PURCHASE'); rowsRef.current = conv.rows; setRows(conv.rows); markDirty(); setNotice(`已切换为「普通采购」，${conv.flippedCount} 格退货数量已恢复为正数进货。`); }}>恢复为正数</UiButton></>}><p style={{ margin: 0 }}>当前明细共有 {returnToPurchasePrompt ?? 0} 格退货负数，是否将它们恢复为正数进货数量？（若本单需混录退货行，可选择「保留负数」）</p></UiModal>
       <UiModal visible={deletingRow !== null} title="删掉这组明细吗？" width={420} onCancel={() => setDeletingRow(null)} footer={<><UiButton onClick={() => setDeletingRow(null)}>取消</UiButton><UiButton type="primary" status="danger" disabled={busy} onClick={() => { if (deletingRow) removeRowDirect(deletingRow.key); setDeletingRow(null); }}>确认删除</UiButton></>}><p style={{ margin: 0 }}>{deletingRow?.label}：只从这张单里删，不会删除商品资料。</p></UiModal>
-      <UiModal visible={mergePrompt !== null} title="合并到已有明细吗？" width={440} onCancel={() => setMergePrompt(null)} footer={<><UiButton onClick={() => setMergePrompt(null)}>取消</UiButton><UiButton type="primary" disabled={busy} onClick={handleConfirmMerge}>确认合并</UiButton></>}><p style={{ margin: 0 }}>{mergePrompt?.productCode} {mergePrompt?.productName} · {mergePrompt?.nextColorName} / {mergePrompt?.nextFitName}：原行 {mergePrompt?.movingQuantity ?? ''} 件将按尺码合并到本单已有的同款同色同版型明细中。</p></UiModal>
+      <UiModal visible={mergePrompt !== null} title="合并到已有明细吗？" width={440} onCancel={handleCancelMerge} footer={<><UiButton onClick={handleCancelMerge}>取消</UiButton><UiButton type="primary" disabled={busy} onClick={handleConfirmMerge}>确认合并</UiButton></>}><p style={{ margin: 0 }}>{mergePrompt?.productCode} {mergePrompt?.productName} · {mergePrompt?.nextColorName} / {mergePrompt?.nextFitName}：原行 {mergePrompt?.movingQuantity ?? ''} 件将按尺码合并到本单已有的同款同色同版型明细中。</p></UiModal>
       <UiModal visible={confirmMeta !== null} title={confirmMeta?.title ?? ''} width={440} onCancel={() => setConfirmAction(null)} footer={<><UiButton disabled={busy} onClick={() => setConfirmAction(null)}>取消</UiButton><UiButton type="primary" {...(confirmMeta?.danger ? { status: 'danger' as const } : {})} disabled={busy} onClick={() => { const act = confirmAction; setConfirmAction(null); if (act === 'APPROVE') void submitSave(true); else if (act === 'UNAPPROVE') void doUnapprove(); else if (act === 'VOID') void doVoid(); }}>{confirmMeta?.confirmText ?? '确定'}</UiButton></>}><p style={{ margin: 0 }}>{confirmMeta?.body}</p></UiModal>
       <UiModal visible={discardOpen} title="这张进货单还没保存" width={420} onCancel={() => setDiscardOpen(false)} footer={<><UiButton onClick={() => setDiscardOpen(false)}>留下来</UiButton><UiButton type="primary" status="danger" disabled={busy} onClick={() => { setDiscardOpen(false); setViewProduct(null); setScanOpen(false); markClean(); p.onClose(); }}>不保存并离开</UiButton></>}><p style={{ margin: 0 }}>刚才改的内容还没存，直接离开会丢失，要继续吗？</p></UiModal>
       <UiModal visible={recoveryOpen} title="正在确认操作结果" width={460} onCancel={() => { if (!busy) setRecoveryOpen(false); }} footer={<><UiButton disabled={busy} onClick={() => void checkPendingReceipts()}>查一下结果</UiButton><UiButton type="primary" disabled={busy} onClick={replayPendingAction}>重新发送</UiButton></>}><p style={{ margin: 0 }}>{recoveryNotice || '刚才网络波动，暂不确定上一次提交是否已生效。可先查一下结果，确认未生效再重发。'}</p></UiModal>

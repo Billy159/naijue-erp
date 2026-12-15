@@ -21,6 +21,7 @@ import { V2_ROUTE_REGISTRY, type V2RegisteredRoute } from './registry.ts';
 import {
   findV2RouteByKey,
   resolveDefaultV2Entry,
+  resolveNavKeyForRoute,
   resolveV2Hash,
   type V2LeaveGuard,
 } from './route-registry-core.ts';
@@ -356,13 +357,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
           <UiSidebar
             brandMark={BRAND_MARK}
             brandName={BRAND_NAME}
-            selectedKey={
-              activeEntry.key === 'product-categories'
-              || activeEntry.key === 'product-settings'
-              || activeEntry.key === 'barcode-schemes'
-                ? 'products'
-                : activeEntry.key
-            }
+            selectedKey={resolveNavKeyForRoute(activeEntry.key)}
             expandedGroups={expandedGroups}
             onExpandedGroupsChange={handleExpandedGroupsChange}
             onNavigate={handleNavigate}

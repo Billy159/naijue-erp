@@ -44,16 +44,21 @@ export function ProductCategoriesPageV2(p: V2RegisteredPageProps<ProductCategori
     p.session.onAccessFailure({ kind });
   }, [p.session]);
 
+  const categoriesQuery = useMemo(
+    () => new LatestQuery<Record<string, never>, { readonly items: readonly CatalogueSettingsCategory[] }>({
+      scope,
+      execute: read => reader.readCategories(read),
+    }),
+    [scope, reader],
+  );
+  useEffect(() => () => categoriesQuery.dispose(), [categoriesQuery]);
+
   const load = useCallback(async () => {
     if (!scope.active) return;
     setLoading(true);
     setError(null);
-    const q = new LatestQuery<Record<string, never>, { readonly items: readonly CatalogueSettingsCategory[] }>({
-      scope,
-      execute: read => reader.readCategories(read),
-    });
     try {
-      const outcome = await q.run({});
+      const outcome = await categoriesQuery.run({});
       if (!scope.active) return;
       if (outcome.status === 'success') setCategories(outcome.data.items);
       else if (outcome.status === 'error') {
@@ -61,10 +66,9 @@ export function ProductCategoriesPageV2(p: V2RegisteredPageProps<ProductCategori
         else setError(readProductsErrorMessage(outcome.error, '商品分类读取失败'));
       }
     } finally {
-      q.dispose();
-      if (scope.active) setLoading(false);
+      if (scope.active && categoriesQuery.getSnapshot().phase !== 'loading') setLoading(false);
     }
-  }, [scope, reader, onAccessFailure]);
+  }, [scope, categoriesQuery, onAccessFailure]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -311,7 +315,9 @@ export function ProductSettingsPageV2(p: V2RegisteredPageProps<ProductSettingsRo
   }, [p.initialRoute.tab, allowedTabs]);
 
   useEffect(() => {
-    p.registerLeaveGuard?.(() => ({ canLeave: !dirtyRef.current }));
+    if (!p.registerLeaveGuard) return;
+    p.registerLeaveGuard(() => ({ canLeave: !dirtyRef.current }));
+    return () => p.registerLeaveGuard?.(() => ({ canLeave: true }));
   }, [p.registerLeaveGuard]);
 
   const onAccessFailure = useCallback((kind: 'unauthenticated' | 'forbidden') => {

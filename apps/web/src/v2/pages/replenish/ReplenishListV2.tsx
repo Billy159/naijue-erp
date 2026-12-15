@@ -160,11 +160,14 @@ export function ReplenishListV2(p: {
 
   useEffect(() => {
     const s = p.scope.signal;
-    void p.client.listStores(s).then(r => { if (!s.aborted) setStores(r.stores); }, () => {});
-    if (!isSales) void p.client.getConfig(s).then(r => { if (!s.aborted) setConfig(r.config); }, () => {});
+    const onAccessErr = (err: unknown) => {
+      if (!s.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+    };
+    void p.client.listStores(s).then(r => { if (!s.aborted) setStores(r.stores); }, onAccessErr);
+    if (!isSales) void p.client.getConfig(s).then(r => { if (!s.aborted) setConfig(r.config); }, onAccessErr);
     loadList(appliedRef.current, pageRef.current, pageSizeRef.current);
     return () => reqCtrl.current?.abort();
-  }, [p.scope, isSales, p.client]);
+  }, [p.scope, isSales, p.client, p.denied]);
 
   const prevRefreshEpoch = useRef(p.refreshEpoch);
   useEffect(() => {
@@ -423,10 +426,10 @@ export function ReplenishListV2(p: {
         onPageChange={n => { if (scrollRef.current) scrollRef.current.scrollTop = 0; loadList(applied, n, pageSize); }}
         onPageSizeChange={ns => { if (scrollRef.current) scrollRef.current.scrollTop = 0; loadList(applied, 1, ns as 20 | 50 | 100 | 200); }}
       />
-      <ReplenishPrintModalV2 order={printOrder} client={p.client} onClose={() => setPrintOrder(null)} onPrinted={async (ord, ca) => { const r = await p.client.markPrinted(ord.id, undefined, 'confirm', ca); Message.success(`已确认 ${ord.number} 出纸并标记已打印`); loadList(appliedRef.current, pageRef.current, pageSizeRef.current); return r; }} />
-      <ReplenishShipModalV2 targets={shipTargets} onClose={() => setShipTargets([])} onConfirm={async (ids, tks, exp, expNos, expUpd) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal, expNos, expUpd); exitBatchMode(); Message.success(tks.length ? `已完成 ${ids.length} 张补货单发货` : `已无单号完成 ${ids.length} 张补货单`); loadList(appliedRef.current, pageRef.current, pageSizeRef.current); }} />
-      <ReplenishLogisticsModalV2 order={logisticsOrder} client={p.client} onClose={() => setLogisticsOrder(null)} onNotify={msg => Message.info(msg)} />
-      <ReplenishSettingsModalV2 visible={settingsOpen} config={config} onClose={() => setSettingsOpen(false)} onNotify={msg => Message.info(msg)} onSave={async patch => { setConfig((await p.client.updateConfig(patch, p.scope.signal)).config); Message.success('补货表设置已保存'); }} />
+      <ReplenishPrintModalV2 order={printOrder} client={p.client} denied={p.denied} onClose={() => setPrintOrder(null)} onPrinted={async (ord, ca) => { const r = await p.client.markPrinted(ord.id, undefined, 'confirm', ca); Message.success(`已确认 ${ord.number} 出纸并标记已打印`); loadList(appliedRef.current, pageRef.current, pageSizeRef.current); return r; }} />
+      <ReplenishShipModalV2 targets={shipTargets} denied={p.denied} onClose={() => setShipTargets([])} onConfirm={async (ids, tks, exp, expNos, expUpd) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal, expNos, expUpd); exitBatchMode(); Message.success(tks.length ? `已完成 ${ids.length} 张补货单发货` : `已无单号完成 ${ids.length} 张补货单`); loadList(appliedRef.current, pageRef.current, pageSizeRef.current); }} />
+      <ReplenishLogisticsModalV2 order={logisticsOrder} client={p.client} denied={p.denied} onClose={() => setLogisticsOrder(null)} onNotify={msg => Message.info(msg)} />
+      <ReplenishSettingsModalV2 visible={settingsOpen} config={config} denied={p.denied} onClose={() => setSettingsOpen(false)} onNotify={msg => Message.info(msg)} onSave={async patch => { setConfig((await p.client.updateConfig(patch, p.scope.signal)).config); Message.success('补货表设置已保存'); }} />
       <ReplenishWithdrawConfirmModalV2 target={withdrawTarget} busy={withdrawing} onCancel={() => setWithdrawTarget(null)} onConfirm={() => { if (withdrawTarget) void executeWithdraw(withdrawTarget.id, withdrawTarget.number); }} />
     </UiListPage>
   );

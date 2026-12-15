@@ -585,13 +585,21 @@ export function BarcodeSchemeDetailModalV2(p: {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const schemeQuery = useMemo(
+    () => new LatestQuery<{ readonly schemeId: string }, DictionaryBarcodeSchemeDetail | null>({
+      scope: p.scope,
+      execute: read => dictReader.readBarcodeScheme(read),
+    }),
+    [p.scope, dictReader],
+  );
+  useEffect(() => () => schemeQuery.dispose(), [schemeQuery]);
+
   const load = useCallback(async () => {
     if (!p.schemeId || !p.scope.active) return;
     setLoading(true);
     setError(null);
-    const query = new LatestQuery<{ readonly schemeId: string }, DictionaryBarcodeSchemeDetail | null>({ scope: p.scope, execute: read => dictReader.readBarcodeScheme(read) });
     try {
-      const outcome = await query.run({ schemeId: p.schemeId });
+      const outcome = await schemeQuery.run({ schemeId: p.schemeId });
       if (!p.scope.active) return;
       if (outcome.status === 'success') setScheme(outcome.data);
       else if (outcome.status === 'error') {
@@ -603,10 +611,9 @@ export function BarcodeSchemeDetailModalV2(p: {
         }
       }
     } finally {
-      query.dispose();
-      setLoading(false);
+      if (p.scope.active && schemeQuery.getSnapshot().phase !== 'loading') setLoading(false);
     }
-  }, [p.schemeId, p.scope, dictReader, p.onAccessFailure]);
+  }, [p.schemeId, p.scope, schemeQuery, p.onAccessFailure]);
 
   useEffect(() => {
     if (p.schemeId) void load();

@@ -120,8 +120,10 @@ export function ReplenishCreateDrawerV2(p: {
       if (s.aborted) return;
       setStores(r.stores);
       setHallId(prev => (prev && (r.stores.some(st => st.hallId === prev) || pendingSubmit) ? prev : (r.stores[0]?.hallId ?? '')));
-    }, () => {});
-  }, [p.scope, p.client]);
+    }, err => {
+      if (!s.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+    });
+  }, [p.scope, p.client, p.denied]);
 
   useEffect(() => {
     if (!p.scope.active) return;

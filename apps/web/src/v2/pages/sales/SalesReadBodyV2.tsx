@@ -10,7 +10,6 @@ import { HttpQueryError } from '../../../transport/http-query.ts';
 import {
   UiAlertBar,
   UiButton,
-  UiDatePicker,
   UiFilterInput,
   UiModal,
   UiSelect,
@@ -21,8 +20,8 @@ import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import {
   formatBalanceText,
   formatCreditLimitText,
-  formatMinorToYuan,
   formatSalesReadOnlyDiscount,
+  formatSalesTableMoney,
   isCurrentPureReturn,
   isLegacyExchangeSale,
   parseSignedYuanToMinor,
@@ -36,12 +35,10 @@ export function SalesReadBodyV2(p: {
   activeRowKey: string | null;
   canPrintLabels: boolean;
   preservingMode?: {
-    readonly businessDate: string;
     readonly note: string;
     readonly busy: boolean;
     readonly canReassignHall: boolean;
     readonly pendingHallLabel?: string;
-    readonly onBusinessDateChange: (nextDate: string) => void;
     readonly onNoteChange: (note: string) => void;
     readonly onApplyHallWarehouse: (hall: CurrentSalesReferenceItem, warehouse: CurrentSalesReferenceItem) => void;
   };
@@ -177,17 +174,7 @@ export function SalesReadBodyV2(p: {
         <div className="sales-meta-grid">
           <div className="td-meta-field sales-span-4">
             <span className="td-meta-label">单据日期</span>
-            {p.preservingMode ? (
-              <UiDatePicker
-                ariaLabel="单据日期"
-                value={p.preservingMode.businessDate}
-                allowClear={false}
-                disabled={p.preservingMode.busy}
-                onChange={p.preservingMode.onBusinessDateChange}
-              />
-            ) : (
-              <div className="td-ro-val">{h.businessDate}</div>
-            )}
+            <div className="td-ro-val">{h.businessDate}</div>
           </div>
           <div className="td-meta-field sales-span-3">
             <span className="td-meta-label">业务类型</span>
@@ -404,7 +391,7 @@ export function SalesReadBodyV2(p: {
                           </td>
                           <td className="is-right nj-tabular">
                             <span className="sales-mx-ref-val">
-                              {line.referencePrice != null ? salesInputMoney(line.referencePrice) : '—'}
+                              {line.referencePrice != null ? formatSalesTableMoney(line.referencePrice) : '—'}
                             </span>
                           </td>
                           <td className="is-right nj-tabular">
@@ -412,12 +399,12 @@ export function SalesReadBodyV2(p: {
                           </td>
                           <td className="is-right nj-tabular">
                             <span className={line.isGift === true ? 'sales-mx-ref-val' : undefined}>
-                              {salesInputMoney(line.dealPrice)}
+                              {formatSalesTableMoney(line.dealPrice)}
                             </span>
                           </td>
                           <td className="is-right nj-tabular">
                             <span className={`sales-mx-amt-val${amtMinor < 0n ? ' is-negative' : ''}`}>
-                              {formatMinorToYuan(amtMinor)}
+                              {formatSalesTableMoney(amtMinor)}
                             </span>
                           </td>
                           <td className="is-center">

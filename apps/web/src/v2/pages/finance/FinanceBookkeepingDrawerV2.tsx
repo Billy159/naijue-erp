@@ -1,22 +1,24 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react';
-import type { FinanceReferencesResult } from '../../../../../../packages/application/src/finance-ports.ts';
-import { STAT_GROUP_LABELS, formatMoney, formatSignedBalance, formatSignedYuan } from '../../../finance/client.ts';
-import { UiAlertBar, UiButton, UiDatePicker, UiDrawer, UiFilterInput, UiMoneyInput, UiSegmented, UiSelect, UiStatusTag, UiWarehousePicker, type UiSelectChoice } from '../../ui/index.ts';
-import { computePaymentOffsetPreview, computeQuickFillDebtAmount, drawerTitleFor, formatMinorDecimal, nextDraftKey, parseExactMoneyMinor, sumMinorDrafts, type BookkeepingEditorState, type LineDraft } from './finance-v2-core.ts';
+import type { FinanceDocumentDetail, FinanceReferencesResult } from '../../../../../../packages/application/src/finance-ports.ts';
+import { PARTY_KIND_LABELS, STAT_GROUP_LABELS, formatMoney, formatSignedBalance, formatSignedYuan } from '../../../finance/client.ts';
+import { UiAlertBar, UiButton, UiDatePicker, UiDescriptions, UiDrawer, UiFilterInput, UiMoneyInput, UiSegmented, UiSelect, UiStatusTag, UiWarehousePicker, type UiSelectChoice } from '../../ui/index.ts';
+import { computePaymentOffsetPreview, computeQuickFillDebtAmount, drawerTitleFor, formatMinorDecimal, formatYuanExact, nextDraftKey, parseExactMoneyMinor, sumMinorDrafts, transitionBookkeepingCreateKind, type BookkeepingEditorState, type LineDraft } from './finance-v2-core.ts';
 import { FinanceAccountPairFieldsV2, buildFinanceHallPickerOptions, buildPartyChoices } from './finance-v2-shared.tsx';
 
 export interface FinanceBookkeepingDrawerV2Props {
-  readonly editor: BookkeepingEditorState; readonly refs: FinanceReferencesResult | null; readonly currentHallId?: string | null | undefined;
+  readonly editor: BookkeepingEditorState; readonly originalDetail?: FinanceDocumentDetail | null | undefined;
+  readonly refs: FinanceReferencesResult | null; readonly currentHallId?: string | null | undefined;
   readonly dirty: boolean; readonly drawerErr: string | null;
   readonly saving: boolean; readonly uncertainAction: 'SAVE_AND_APPROVE' | 'SAVE_DRAFT' | null;
   readonly setEditor: Dispatch<SetStateAction<BookkeepingEditorState | null>>;
+  readonly onSwitchCreateKind?: ((nextKind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME') => void) | undefined;
   readonly onClearError: () => void; readonly onRequestClose: () => void; readonly onEnterEdit: () => void; readonly onCancelEdit: () => void;
   readonly onCopyAsNew: () => void; readonly onSubmit: (action: 'SAVE_AND_APPROVE' | 'SAVE_DRAFT', keepNext?: boolean) => void;
   readonly onRequestVoid: (target: BookkeepingEditorState) => void; readonly onAbandonUncertain: () => void;
 }
 
 export function FinanceBookkeepingDrawerV2(p: FinanceBookkeepingDrawerV2Props) {
-  const { editor, refs, currentHallId, dirty, drawerErr, saving, uncertainAction, setEditor, onClearError, onRequestClose, onEnterEdit, onCancelEdit, onCopyAsNew, onSubmit, onRequestVoid, onAbandonUncertain } = p;
+  const { editor, originalDetail, refs, currentHallId, dirty, drawerErr, saving, uncertainAction, setEditor, onSwitchCreateKind, onClearError, onRequestClose, onEnterEdit, onCancelEdit, onCopyAsNew, onSubmit, onRequestVoid, onAbandonUncertain } = p;
   const isExpenseFamily = editor.docKind === 'EXPENSE' || editor.docKind === 'PAYMENT';
   const isIncomeFamily = editor.docKind === 'RECEIPT' || editor.docKind === 'OTHER_INCOME';
   const isTransfer = editor.docKind === 'ACCOUNT_TRANSFER', isLineDoc = editor.docKind === 'EXPENSE' || editor.docKind === 'OTHER_INCOME';
@@ -80,14 +82,11 @@ export function FinanceBookkeepingDrawerV2(p: FinanceBookkeepingDrawerV2Props) {
   const switchFamilyKind = (nextKind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME') => {
     if (editorLocked || editor.docKind === nextKind) return;
     onClearError();
-    setEditor(prev => {
-      if (!prev) return prev;
-      const firstExpCat = (refs?.recentExpenseCategoryIds ?? []).find(id => refs?.categories.some(c => c.id === id && c.enabled && c.isLeaf)) ?? refs?.categories.find(c => c.kind === 'EXPENSE' && c.enabled && c.isLeaf)?.id ?? '';
-      const nextLines = nextKind === 'EXPENSE' && prev.lines.length === 0 ? [{ key: nextDraftKey(), categoryId: firstExpCat, amount: '', purpose: '' }] : nextKind === 'OTHER_INCOME' && prev.lines.length === 0 ? [{ key: nextDraftKey(), categoryId: '', amount: '', purpose: '' }] : prev.lines;
-      const toLineDoc = nextKind === 'EXPENSE' || nextKind === 'OTHER_INCOME', lineSum = sumMinorDrafts(nextLines);
-      const nextSet = toLineDoc && prev.settlements.length === 1 ? [{ ...prev.settlements[0]!, amount: lineSum !== 0n ? formatMinorDecimal(lineSum) : '' }] : prev.settlements;
-      return { ...prev, docKind: nextKind, unpaidCredit: false, isPartialCredit: false, splitMode: prev.settlements.length > 1, partyKey: toLineDoc ? '' : prev.partyKey, lines: nextLines, settlements: nextSet };
-    });
+    if (onSwitchCreateKind) {
+      onSwitchCreateKind(nextKind);
+      return;
+    }
+    setEditor(prev => (prev ? transitionBookkeepingCreateKind(prev, nextKind, refs) : prev));
   };
 
   const addAccountSplit = () => setEditor(prev => {
@@ -145,6 +144,82 @@ export function FinanceBookkeepingDrawerV2(p: FinanceBookkeepingDrawerV2Props) {
     </div>
   );
 
+  const resolveAccountLabel = (accountId: string, methodId?: string | null, fallbackName?: string | null, fallbackMethod?: string | null) => {
+    const acc = refs?.accounts.find(a => a.id === accountId);
+    return { name: fallbackName || acc?.name || '未指定账户', method: fallbackMethod || (methodId ? refs?.paymentMethods?.find(pm => pm.id === methodId)?.name : undefined) || acc?.paymentMethodName || '' };
+  };
+  const resolveScopeLabel = () => editor.docKind === 'OTHER_INCOME' ? '总部公共' : editor.scopeMode === 'HALL' ? (originalDetail?.hallName || refs?.halls.find(h => h.id === editor.hallId)?.name || '指定门店') : editor.originalScopeKind === 'WAREHOUSE' ? '仓库公共' : '总部公共';
+  const resolvePartyLabel = () => selectedParty ? `${selectedParty.name}（${selectedParty.isRetail ? '零售' : PARTY_KIND_LABELS[selectedParty.kind]}）` : originalDetail?.partyName ? (originalDetail.partyKind ? `${originalDetail.partyName}（${PARTY_KIND_LABELS[originalDetail.partyKind]}）` : originalDetail.partyName) : '—';
+  const renderPartyBalanceText = (isPay: boolean) => selectedParty ? (
+    <span>{isPay ? (partyNetMinor < 0n ? <>当前应付欠款：<strong className="fin-v2-neg">{formatSignedYuan(selectedParty.netReceivable, { showPlus: true })}</strong></> : <>当前往来余额：<strong className={partyNetMinor > 0n ? 'fin-v2-pos' : ''}>{formatSignedBalance(selectedParty.netReceivable).text}</strong></>) : (partyNetMinor > 0n ? <>当前应收欠款：<strong className="fin-v2-pos">{formatSignedYuan(selectedParty.netReceivable, { showPlus: true })}</strong></> : <>当前往来余额：<strong className={partyNetMinor < 0n ? 'fin-v2-neg' : ''}>{formatSignedBalance(selectedParty.netReceivable).text}</strong></>)}</span>
+  ) : null;
+  const renderOffsetSummary = (isPay: boolean) => (
+    <span>{settleMinor < 0n ? <>本次红字冲回 <strong className="fin-v2-neg">¥{formatMoney(formatMinorDecimal(-settleMinor))}</strong></> : offsetPreview.discountMinor > 0n ? <>{isPay ? '实付' : '实收'} ¥{formatMoney(formatMinorDecimal(settleMinor))} + 抹零 ¥{formatMoney(formatMinorDecimal(offsetPreview.discountMinor))} = 冲抵 <strong className="fin-v2-strong">¥{formatMoney(formatMinorDecimal(offsetPreview.offsetTotalMinor))}</strong></> : <>本次共冲抵欠款 <strong className="fin-v2-strong">¥{formatMoney(formatMinorDecimal(offsetPreview.offsetTotalMinor))}</strong></>}</span>
+  );
+  const renderViewSettleList = (detailSettlesById: Map<string, FinanceDocumentDetail['settlements'][number]>, fallbackAmt?: string) => (
+    <div className="fin-v2-view-list">
+      {editor.settlements.map(s => {
+        const orig = detailSettlesById.get(s.key), info = resolveAccountLabel(s.paymentAccountId, s.paymentMethodId, orig?.paymentAccountName, orig?.paymentMethodName);
+        const amtText = s.amount.trim() ? formatYuanExact(s.amount) : formatYuanExact(fallbackAmt ?? '0');
+        const amtMinor = parseExactMoneyMinor(s.amount) ?? 0n;
+        return (
+          <div key={s.key} className="fin-v2-view-row">
+            <div className="fin-v2-view-row-main"><span className="fin-v2-view-row-title">{info.name}</span>{info.method ? <span className="fin-v2-view-row-sub">{info.method}</span> : null}</div>
+            <span className={`fin-v2-view-row-amt${!fallbackAmt && amtMinor < 0n ? ' fin-v2-neg' : ''}`}>{amtText}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const renderViewModeContent = () => {
+    if (isTransfer) {
+      const f = resolveAccountLabel(editor.fromAccountId, editor.fromPaymentMethodId, originalDetail?.fromAccountName), t = resolveAccountLabel(editor.toAccountId, editor.toPaymentMethodId, originalDetail?.toAccountName);
+      return <div className="fin-v2-view-sheet"><UiDescriptions column={2} data={[{ label: '转出账户', value: f.method ? `${f.method} · ${f.name}` : f.name }, { label: '转入账户', value: t.method ? `${t.method} · ${t.name}` : t.name }, { label: '转账金额', value: <strong className="fin-v2-strong">{formatYuanExact(editor.transferAmount)}</strong> }, { label: '单据日期', value: editor.businessDate }, { label: '备注说明', value: editor.note.trim() || '—', span: 2 }]} /></div>;
+    }
+    const detailSettlesById = new Map((originalDetail?.settlements ?? []).map(s => [s.id, s]));
+    if (isLineDoc) {
+      const isExp = editor.docKind === 'EXPENSE', detailLinesById = new Map((originalDetail?.lines ?? []).map(l => [l.id, l]));
+      return (
+        <div className="fin-v2-view-sheet">
+          <UiDescriptions column={2} data={[{ label: isExp ? '费用归属' : '收入归属', value: isExp ? resolveScopeLabel() : '总部公共' }, { label: '单据日期', value: editor.businessDate }, ...(isExp && editor.partyKey ? [{ label: '历史往来单位', value: resolvePartyLabel(), span: 2 }] : []), { label: '备注说明', value: editor.note.trim() || '—', span: 2 }]} />
+          <div className="fin-v2-drawer-section">
+            <div className="fin-v2-view-section-title">{isExp ? '费用明细' : '收入明细'}</div>
+            <div className="fin-v2-view-list">
+              {editor.lines.map(line => {
+                const orig = detailLinesById.get(line.key), cat = refs?.categories.find(c => c.id === line.categoryId), title = orig ? `${orig.categoryCode} ${orig.categoryName}` : cat ? `${cat.code} ${cat.name}` : '未指定项目';
+                return (
+                  <div key={line.key} className="fin-v2-view-row">
+                    <div className="fin-v2-view-row-main"><span className="fin-v2-view-row-title">{title}</span>{line.purpose.trim() ? <span className="fin-v2-view-row-sub">{line.purpose.trim()}</span> : null}</div>
+                    <span className={`fin-v2-view-row-amt${(parseExactMoneyMinor(line.amount) ?? 0n) < 0n ? ' fin-v2-neg' : ''}`}>{formatYuanExact(line.amount)}</span>
+                  </div>
+                );
+              })}
+            </div>
+            {editor.lines.length > 1 ? <div className="fin-v2-section-foot"><span>共 {editor.lines.length} 笔{isExp ? '费用' : '收入'}明细</span><span>{isExp ? '费用' : '收入'}总额 <strong>¥{formatMoney(formatMinorDecimal(lineMinor))}</strong></span></div> : null}
+          </div>
+          <div className="fin-v2-drawer-section">
+            <div className="fin-v2-view-section-title">{isExp ? '付款方式与账户' : '收款方式与账户'}</div>
+            {effectiveUnpaid ? <div className="fin-v2-callout"><span>挂账未付（待后续往来付款结清）</span></div> : renderViewSettleList(detailSettlesById, formatMinorDecimal(lineMinor))}
+            {editor.settlements.length > 1 ? <div className="fin-v2-section-foot"><span>共 {editor.settlements.length} 个账户</span><span>合计 <strong>¥{formatMoney(formatMinorDecimal(settleMinor))}</strong></span></div> : null}
+          </div>
+        </div>
+      );
+    }
+    const isPay = editor.docKind === 'PAYMENT';
+    return (
+      <div className="fin-v2-view-sheet">
+        <UiDescriptions column={2} data={[{ label: '往来单位', value: resolvePartyLabel() }, { label: '单据日期', value: editor.businessDate }, { label: '备注说明', value: editor.note.trim() || '—', span: 2 }]} />
+        {selectedParty ? <div className="fin-v2-callout">{renderPartyBalanceText(isPay)}</div> : null}
+        <div className="fin-v2-drawer-section">
+          <div className="fin-v2-view-section-title">{isPay ? '付款方式与实付明细' : '收款方式与实收明细'}</div>
+          {renderViewSettleList(detailSettlesById)}
+          <div className="fin-v2-section-foot"><span>抹零 <strong>¥{formatMoney(formatMinorDecimal(offsetPreview.discountMinor))}</strong></span>{renderOffsetSummary(isPay)}</div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <UiDrawer visible width={640} maskClosable={!editorLocked && !dirty} escToExit={!editorLocked} closable={!editorLocked} closeLabel="关闭单据抽屉" className={`fin-v2-drawer--form ${isViewMode ? 'fin-v2-drawer-readonly' : 'fin-v2-drawer-form'}`} bodyClassName="fin-v2-drawer-body" onClose={() => { if (!editorLocked) onRequestClose(); }} title={<div className="td-head-left"><span className="td-doc-no">{drawerTitleFor(editor)}</span>{statusTag}{dirty && !isViewMode ? <span className="td-save-state is-dirty">· 有未保存修改</span> : null}</div>} footer={footerNode}>
       {!editor.id && (isExpenseFamily || isIncomeFamily) ? (
@@ -158,6 +233,7 @@ export function FinanceBookkeepingDrawerV2(p: FinanceBookkeepingDrawerV2Props) {
       {!editor.id && editor.copyWarning ? <UiAlertBar tone="warning" label="核对提醒">{editor.copyWarning}</UiAlertBar> : null}
       {uncertainAction ? <div data-finance-uncertain="true"><UiAlertBar tone="danger" label="提交结果待确认" actions={<UiButton disabled={saving} onClick={onAbandonUncertain}>放弃并返回列表</UiButton>}>上次提交结果待确认：表单已锁定原内容，请点「重试保存」取回结果防重复记账；若已确认入账可放弃关闭。</UiAlertBar></div> : null}
 
+      {isViewMode ? renderViewModeContent() : (
       <fieldset disabled={fieldDisabled} className="fin-v2-form-fieldset">
         {(editor.docKind === 'EXPENSE' || editor.docKind === 'OTHER_INCOME') ? (() => {
           const isExp = editor.docKind === 'EXPENSE';
@@ -180,16 +256,7 @@ export function FinanceBookkeepingDrawerV2(p: FinanceBookkeepingDrawerV2Props) {
                     {editor.scopeMode === 'HALL' ? (
                       <div className="fin-v2-field">
                         <span className="fin-v2-field-label">归属营业厅<span className="fin-v2-req">*</span></span>
-                        <UiWarehousePicker
-                          {...hallPickerOptions}
-                          mode="single"
-                          label="归属营业厅"
-                          valueKey="id"
-                          value={editor.hallId ? [editor.hallId] : []}
-                          disabled={fieldDisabled}
-                          placeholder="选择归属营业厅"
-                          onChange={ids => setEditor({ ...editor, hallId: ids[0] ?? '' })}
-                        />
+                        <UiWarehousePicker {...hallPickerOptions} mode="single" label="归属营业厅" valueKey="id" value={editor.hallId ? [editor.hallId] : []} disabled={fieldDisabled} placeholder="选择归属营业厅" onChange={ids => setEditor({ ...editor, hallId: ids[0] ?? '' })} />
                       </div>
                     ) : null}
                   </>
@@ -232,17 +299,7 @@ export function FinanceBookkeepingDrawerV2(p: FinanceBookkeepingDrawerV2Props) {
                       <label>{isExp ? '付款方式与账户' : '收款方式与账户'}<span className="fin-v2-req">*</span></label>
                       {!isViewMode ? <UiButton type="text" disabled={editorLocked} onClick={addAccountSplit}>+ 添加账户拆分</UiButton> : null}
                     </div>
-                    <FinanceAccountPairFieldsV2
-                      refs={refs}
-                      autoSelectSingle
-                      methodId={firstSettle?.paymentMethodId ?? ''}
-                      accountId={firstSettle?.paymentAccountId ?? ''}
-                      disabled={fieldDisabled}
-                      methodPlaceholder={isExp ? '付款方式' : '收款方式'}
-                      accountPlaceholder="搜索账户名称或尾号…"
-                      ariaLabelPrefix={isExp ? '付款账户' : '收款账户'}
-                      onChange={next => updateSettlementAccount(0, next)}
-                    />
+                    <FinanceAccountPairFieldsV2 refs={refs} autoSelectSingle methodId={firstSettle?.paymentMethodId ?? ''} accountId={firstSettle?.paymentAccountId ?? ''} disabled={fieldDisabled} methodPlaceholder={isExp ? '付款方式' : '收款方式'} accountPlaceholder="搜索账户名称或尾号…" ariaLabelPrefix={isExp ? '付款账户' : '收款账户'} onChange={next => updateSettlementAccount(0, next)} />
                   </>
                 ) : (
                   <div className="fin-v2-settle-panel">
@@ -252,19 +309,7 @@ export function FinanceBookkeepingDrawerV2(p: FinanceBookkeepingDrawerV2Props) {
                     </div>
                     {editor.settlements.map((s, idx) => (
                       <div key={s.key} className="fin-v2-split-row">
-                        <FinanceAccountPairFieldsV2
-                          refs={refs}
-                          autoSelectSingle
-                          methodId={s.paymentMethodId ?? ''}
-                          accountId={s.paymentAccountId}
-                          amount={s.amount}
-                          disabled={fieldDisabled}
-                          methodPlaceholder={isExp ? '方式' : '方式'}
-                          accountPlaceholder={`${isExp ? '付款' : '收款'}账户 ${idx + 1}`}
-                          ariaLabelPrefix={`${isExp ? '付款' : '收款'}账户 ${idx + 1}`}
-                          onChange={next => updateSettlementAccount(s.key, next)}
-                          onAmountChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => (x.key === s.key ? { ...x, amount: v } : x)) })}
-                        />
+                        <FinanceAccountPairFieldsV2 refs={refs} autoSelectSingle methodId={s.paymentMethodId ?? ''} accountId={s.paymentAccountId} amount={s.amount} disabled={fieldDisabled} methodPlaceholder="方式" accountPlaceholder={`${isExp ? '付款' : '收款'}账户 ${idx + 1}`} ariaLabelPrefix={`${isExp ? '付款' : '收款'}账户 ${idx + 1}`} onChange={next => updateSettlementAccount(s.key, next)} onAmountChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => (x.key === s.key ? { ...x, amount: v } : x)) })} />
                         {!isViewMode && editor.settlements.length > 1 ? <UiButton type="text" status="danger" className="fin-v2-del-btn" title="删除账户" aria-label="删除账户" disabled={editorLocked} onClick={() => setEditor(prev => {
                           if (!prev) return prev;
                           const next = prev.settlements.filter(x => x.key !== s.key);
@@ -312,7 +357,7 @@ export function FinanceBookkeepingDrawerV2(p: FinanceBookkeepingDrawerV2Props) {
                 </div>
                 {selectedParty ? (
                   <div className="fin-v2-callout">
-                    <span>{isPay ? (partyNetMinor < 0n ? <>当前应付欠款：<strong className="fin-v2-neg">{formatSignedYuan(selectedParty.netReceivable, { showPlus: true })}</strong></> : <>当前往来余额：<strong className={partyNetMinor > 0n ? 'fin-v2-pos' : ''}>{formatSignedBalance(selectedParty.netReceivable).text}</strong></>) : (partyNetMinor > 0n ? <>当前应收欠款：<strong className="fin-v2-pos">{formatSignedYuan(selectedParty.netReceivable, { showPlus: true })}</strong></> : <>当前往来余额：<strong className={partyNetMinor < 0n ? 'fin-v2-neg' : ''}>{formatSignedBalance(selectedParty.netReceivable).text}</strong></>)}</span>
+                    {renderPartyBalanceText(isPay)}
                     {canQuickFillDebt ? <UiButton type="text" disabled={editorLocked} onClick={fillFullDebt}>一键填入全部欠款</UiButton> : null}
                   </div>
                 ) : null}
@@ -324,44 +369,16 @@ export function FinanceBookkeepingDrawerV2(p: FinanceBookkeepingDrawerV2Props) {
                   {!isViewMode ? <UiButton type="text" disabled={editorLocked} onClick={addAccountSplit}>+ 添加账户拆分</UiButton> : null}
                 </div>
                 {editor.settlements.length <= 1 ? (
-                  <FinanceAccountPairFieldsV2
-                    refs={refs}
-                    autoSelectSingle
-                    methodId={editor.settlements[0]?.paymentMethodId ?? ''}
-                    accountId={editor.settlements[0]?.paymentAccountId ?? ''}
-                    amount={editor.settlements[0]?.amount ?? ''}
-                    amountKey={`pay-amt-${editor.copySeq}`}
-                    autoFocusAmount={!editor.id}
-                    disabled={fieldDisabled}
-                    methodPlaceholder={isPay ? '付款方式' : '收款方式'}
-                    accountPlaceholder="搜索账户名称或尾号…"
-                    ariaLabelPrefix={isPay ? '付款账户' : '收款账户'}
-                    onChange={next => updateSettlementAccount(0, next)}
-                    onAmountChange={v => setEditor({ ...editor, settlements: editor.settlements.map((s, i) => (i === 0 ? { ...s, amount: v } : s)) })}
-                  />
+                  <FinanceAccountPairFieldsV2 refs={refs} autoSelectSingle methodId={editor.settlements[0]?.paymentMethodId ?? ''} accountId={editor.settlements[0]?.paymentAccountId ?? ''} amount={editor.settlements[0]?.amount ?? ''} amountKey={`pay-amt-${editor.copySeq}`} autoFocusAmount={!editor.id} disabled={fieldDisabled} methodPlaceholder={isPay ? '付款方式' : '收款方式'} accountPlaceholder="搜索账户名称或尾号…" ariaLabelPrefix={isPay ? '付款账户' : '收款账户'} onChange={next => updateSettlementAccount(0, next)} onAmountChange={v => setEditor({ ...editor, settlements: editor.settlements.map((s, i) => (i === 0 ? { ...s, amount: v } : s)) })} />
                 ) : editor.settlements.map((s, idx) => (
                   <div key={s.key} className="fin-v2-split-row">
-                    <FinanceAccountPairFieldsV2
-                      refs={refs}
-                      autoSelectSingle
-                      methodId={s.paymentMethodId ?? ''}
-                      accountId={s.paymentAccountId}
-                      amount={s.amount}
-                      amountKey={idx === 0 ? `pay-split-0-${editor.copySeq}` : s.key}
-                      autoFocusAmount={idx === 0 && !editor.id}
-                      disabled={fieldDisabled}
-                      methodPlaceholder={isPay ? '方式' : '方式'}
-                      accountPlaceholder={`账户 ${idx + 1}`}
-                      ariaLabelPrefix={`结算账户 ${idx + 1}`}
-                      onChange={next => updateSettlementAccount(s.key, next)}
-                      onAmountChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => (x.key === s.key ? { ...x, amount: v } : x)) })}
-                    />
+                    <FinanceAccountPairFieldsV2 refs={refs} autoSelectSingle methodId={s.paymentMethodId ?? ''} accountId={s.paymentAccountId} amount={s.amount} amountKey={idx === 0 ? `pay-split-0-${editor.copySeq}` : s.key} autoFocusAmount={idx === 0 && !editor.id} disabled={fieldDisabled} methodPlaceholder="方式" accountPlaceholder={`账户 ${idx + 1}`} ariaLabelPrefix={`结算账户 ${idx + 1}`} onChange={next => updateSettlementAccount(s.key, next)} onAmountChange={v => setEditor({ ...editor, settlements: editor.settlements.map(x => (x.key === s.key ? { ...x, amount: v } : x)) })} />
                     {!isViewMode ? <UiButton type="text" status="danger" className="fin-v2-del-btn" title="删除账户" aria-label="删除账户" disabled={editorLocked} onClick={() => setEditor({ ...editor, settlements: editor.settlements.filter(x => x.key !== s.key) })}>×</UiButton> : <span />}
                   </div>
                 ))}
                 <div className="fin-v2-settle-panel-foot">
                   <span className="fin-v2-inline-disc"><span>抹零</span><UiMoneyInput compact value={offsetPreview.isNegative ? '0.00' : editor.discountAmount} onChange={v => setEditor({ ...editor, discountAmount: v })} disabled={fieldDisabled || offsetPreview.isNegative} placeholder={offsetPreview.isNegative ? '红字锁0' : '0.00'} ariaLabel="抹零金额" /></span>
-                  <span>{settleMinor < 0n ? <>本次红字冲回 <strong className="fin-v2-neg">¥{formatMoney(formatMinorDecimal(-settleMinor))}</strong></> : offsetPreview.discountMinor > 0n ? <>{isPay ? '实付' : '实收'} ¥{formatMoney(formatMinorDecimal(settleMinor))} + 抹零 ¥{formatMoney(formatMinorDecimal(offsetPreview.discountMinor))} = 冲抵 <strong className="fin-v2-strong">¥{formatMoney(formatMinorDecimal(offsetPreview.offsetTotalMinor))}</strong></> : <>本次共冲抵欠款 <strong className="fin-v2-strong">¥{formatMoney(formatMinorDecimal(offsetPreview.offsetTotalMinor))}</strong></>}</span>
+                  {renderOffsetSummary(isPay)}
                 </div>
               </div>
 
@@ -377,31 +394,11 @@ export function FinanceBookkeepingDrawerV2(p: FinanceBookkeepingDrawerV2Props) {
             <div className="fin-v2-drawer-section fin-v2-drawer-section--first">
               <div className="fin-v2-field">
                 <span className="fin-v2-field-label">转出账户<span className="fin-v2-req">*</span></span>
-                <FinanceAccountPairFieldsV2
-                  refs={refs}
-                  autoSelectSingle
-                  methodId={editor.fromPaymentMethodId ?? ''}
-                  accountId={editor.fromAccountId}
-                  disabled={fieldDisabled}
-                  methodPlaceholder="转出方式"
-                  accountPlaceholder="搜索转出账户名称或尾号…"
-                  ariaLabelPrefix="转出账户"
-                  onChange={({ methodId, accountId }) => setEditor({ ...editor, fromPaymentMethodId: methodId || null, fromAccountId: accountId })}
-                />
+                <FinanceAccountPairFieldsV2 refs={refs} autoSelectSingle methodId={editor.fromPaymentMethodId ?? ''} accountId={editor.fromAccountId} disabled={fieldDisabled} methodPlaceholder="转出方式" accountPlaceholder="搜索转出账户名称或尾号…" ariaLabelPrefix="转出账户" onChange={({ methodId, accountId }) => setEditor({ ...editor, fromPaymentMethodId: methodId || null, fromAccountId: accountId })} />
               </div>
               <div className="fin-v2-field">
                 <span className="fin-v2-field-label">转入账户<span className="fin-v2-req">*</span></span>
-                <FinanceAccountPairFieldsV2
-                  refs={refs}
-                  autoSelectSingle
-                  methodId={editor.toPaymentMethodId ?? ''}
-                  accountId={editor.toAccountId}
-                  disabled={fieldDisabled}
-                  methodPlaceholder="转入方式"
-                  accountPlaceholder="搜索转入账户名称或尾号…"
-                  ariaLabelPrefix="转入账户"
-                  onChange={({ methodId, accountId }) => setEditor({ ...editor, toPaymentMethodId: methodId || null, toAccountId: accountId })}
-                />
+                <FinanceAccountPairFieldsV2 refs={refs} autoSelectSingle methodId={editor.toPaymentMethodId ?? ''} accountId={editor.toAccountId} disabled={fieldDisabled} methodPlaceholder="转入方式" accountPlaceholder="搜索转入账户名称或尾号…" ariaLabelPrefix="转入账户" onChange={({ methodId, accountId }) => setEditor({ ...editor, toPaymentMethodId: methodId || null, toAccountId: accountId })} />
               </div>
             </div>
             <div className="fin-v2-drawer-section">
@@ -414,6 +411,7 @@ export function FinanceBookkeepingDrawerV2(p: FinanceBookkeepingDrawerV2Props) {
           </>
         ) : null}
       </fieldset>
+      )}
       {(editor.sourceNumber || editor.creatorName) ? <div className="fin-v2-drawer-meta-foot">{editor.creatorName ? `制单人：${editor.creatorName}` : ''}{editor.sourceNumber ? ` ｜ 原始历史单号：${editor.sourceNumber}` : ''}</div> : null}
     </UiDrawer>
   );

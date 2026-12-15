@@ -2,6 +2,22 @@ export const MAX_SIGNED_BIGINT = 9223372036854775807n;
 /** Symmetric reversible lower bound matching backend ledger (-MAX_SIGNED_BIGINT so unapprove negation never overflows). */
 export const MIN_REVERSIBLE_BIGINT = -MAX_SIGNED_BIGINT;
 
+export function formatPlainTableAmount(raw: string | number | bigint | null | undefined, opts?: { readonly minor?: boolean; readonly plusPos?: boolean; readonly empty?: string }): string {
+  if (raw == null) return opts?.empty ?? '—';
+  let trimmed: string;
+  if (opts?.minor) {
+    const v = typeof raw === 'bigint' ? raw : BigInt(String(raw).trim()), abs = v < 0n ? -v : v;
+    trimmed = `${v < 0n ? '-' : ''}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`;
+  } else {
+    trimmed = String(raw).trim();
+    if (!trimmed) return opts?.empty ?? '—';
+  }
+  const m = /^(-)?(\d+)(?:\.(\d+))?$/.exec(trimmed.replace(/,/g, ''));
+  if (!m) return trimmed;
+  const intStr = BigInt(m[2]!).toString(), frac = (m[3] ?? '').slice(0, 2).padEnd(2, '0'), isZero = intStr === '0' && frac === '00';
+  return `${isZero ? '' : m[1] ? '-' : opts?.plusPos ? '+' : ''}${intStr.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${frac}`;
+}
+
 export function isTransientNegativeInput(raw: string, allowNegative: boolean): boolean {
   return allowNegative && raw.trim() === '-';
 }

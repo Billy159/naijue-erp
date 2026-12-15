@@ -415,16 +415,39 @@ export function ProductReadOnlyBarcodesPanelV2(p: {
   const [schemeName, setSchemeName] = useState<string | null>(null);
   const [schemeNameErr, setSchemeNameErr] = useState(false);
 
+  const pageQuery = useMemo(
+    () => new LatestQuery<ProductBarcodeQuery, ProductBarcodeQueryResult | null>({
+      scope: p.scope,
+      execute: read => (p.reader ? p.reader.read(read) : Promise.resolve(null)),
+    }),
+    [p.scope, p.reader],
+  );
+  useEffect(() => () => pageQuery.dispose(), [pageQuery]);
+
+  const schemeQuery = useMemo(
+    () => new LatestQuery<{ readonly schemeId: string }, DictionaryBarcodeScheme | null>({
+      scope: p.scope,
+      execute: read => dictReader.readBarcodeScheme(read),
+    }),
+    [p.scope, dictReader],
+  );
+  useEffect(() => () => schemeQuery.dispose(), [schemeQuery]);
+
+  const skuQuery = useMemo(
+    () => new LatestQuery<ProductBarcodeQuery, ProductBarcodeQueryResult | null>({
+      scope: p.scope,
+      execute: read => (p.reader ? p.reader.read(read) : Promise.resolve(null)),
+    }),
+    [p.scope, p.reader],
+  );
+  useEffect(() => () => skuQuery.dispose(), [skuQuery]);
+
   const loadPage = useCallback(async (nextPage: number, nextSize: 20 | 50 | 100) => {
     if (!p.reader || !p.scope.active) return;
     setLoading(true);
     setError(null);
-    const query = new LatestQuery<ProductBarcodeQuery, ProductBarcodeQueryResult | null>({
-      scope: p.scope,
-      execute: read => p.reader!.read(read),
-    });
     try {
-      const outcome = await query.run({ productId: entityId('product', p.productId), view: 'SKU', page: nextPage, pageSize: nextSize });
+      const outcome = await pageQuery.run({ productId: entityId('product', p.productId), view: 'SKU', page: nextPage, pageSize: nextSize });
       if (!p.scope.active) return;
       if (outcome.status === 'success') {
         const res = outcome.data;
@@ -443,10 +466,9 @@ export function ProductReadOnlyBarcodesPanelV2(p: {
         }
       }
     } finally {
-      query.dispose();
-      setLoading(false);
+      if (p.scope.active && pageQuery.getSnapshot().phase !== 'loading') setLoading(false);
     }
-  }, [p.reader, p.scope, p.productId, p.denied, p.onCountChange]);
+  }, [p.reader, p.scope, p.productId, p.denied, p.onCountChange, pageQuery]);
 
   useEffect(() => {
     void loadPage(page, pageSize);
@@ -457,22 +479,18 @@ export function ProductReadOnlyBarcodesPanelV2(p: {
   const loadSchemeName = useCallback(async () => {
     if (!schemeId || !p.scope.active) return;
     setSchemeNameErr(false);
-    const q = new LatestQuery<{ readonly schemeId: string }, DictionaryBarcodeScheme | null>({
-      scope: p.scope,
-      execute: read => dictReader.readBarcodeScheme(read),
-    });
     try {
-      const res = await q.run({ schemeId });
+      const res = await schemeQuery.run({ schemeId });
       if (!p.scope.active) return;
       if (res.status === 'success') setSchemeName(res.data?.name ?? null);
       else if (res.status === 'error') {
         if (isAccessDeniedError(res.error)) p.denied(res.error);
         else setSchemeNameErr(true);
       }
-    } finally {
-      q.dispose();
+    } catch {
+      /* handled via LatestQuery outcome */
     }
-  }, [schemeId, p.scope, dictReader, p.denied]);
+  }, [schemeId, p.scope, schemeQuery, p.denied]);
 
   useEffect(() => {
     setSchemeName(null);
@@ -483,11 +501,7 @@ export function ProductReadOnlyBarcodesPanelV2(p: {
   useEffect(() => {
     if (!detailSkuId || !p.reader || !p.scope.active) { setSkuBindings([]); return; }
     setSkuLoading(true);
-    const query = new LatestQuery<ProductBarcodeQuery, ProductBarcodeQueryResult | null>({
-      scope: p.scope,
-      execute: read => p.reader!.read(read),
-    });
-    void query.run({ productId: entityId('product', p.productId), skuId: detailSkuId, page: 1, pageSize: 50 })
+    void skuQuery.run({ productId: entityId('product', p.productId), skuId: detailSkuId, page: 1, pageSize: 50 })
       .then(outcome => {
         if (!p.scope.active) return;
         if (outcome.status === 'success' && outcome.data && !('kind' in outcome.data)) {
@@ -495,10 +509,9 @@ export function ProductReadOnlyBarcodesPanelV2(p: {
         }
       })
       .finally(() => {
-        query.dispose();
-        setSkuLoading(false);
+        if (p.scope.active && skuQuery.getSnapshot().phase !== 'loading') setSkuLoading(false);
       });
-  }, [detailSkuId, p.reader, p.scope, p.productId]);
+  }, [detailSkuId, p.reader, p.scope, p.productId, skuQuery]);
 
   type SkuRow = ProductBarcodeSkuPage['items'][number];
   const columns = useMemo<readonly UiDataColumn<SkuRow>[]>(() => [

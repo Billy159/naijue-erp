@@ -1,3 +1,4 @@
+import './transfer.css';
 import { useEffect, useMemo, useState } from 'react';
 import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';

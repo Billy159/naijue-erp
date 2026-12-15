@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Tabs } from '@arco-design/web-react';
 import type { SalesPerformanceHallDetail, SalesPerformanceLineItem, SalesPerformanceStyleItem } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiDrawer, UiEmpty, UiFilterInput, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { buildV2SalesViewHash, filterDetailLines, filterDetailStyles, formatMoneyDisplay, parseMinorCents } from './core.ts';
+import { buildV2SalesViewHash, filterDetailLines, filterDetailStyles, formatMoneyDisplay, formatPlainMoney, parseMinorCents } from './core.ts';
 
 export interface HallDetailDrawerV2Props { readonly visible: boolean; readonly hallKey: string | null; readonly hallNameFallback: string; readonly periodLabelFallback: string; readonly detail: SalesPerformanceHallDetail | null; readonly loading: boolean; readonly error: string | null; readonly exporting: boolean; readonly onClose: () => void; readonly onAfterClose?: () => void; readonly onRetry: () => void; readonly onExport: (view: 'style' | 'doc', filteredStyles: readonly SalesPerformanceStyleItem[], filteredLines: readonly SalesPerformanceLineItem[]) => Promise<void>; readonly onNavigateSalesView: (salesViewHash: string) => void; }
 
@@ -20,7 +20,7 @@ export function HallDetailDrawerV2(p: HallDetailDrawerV2Props) {
     { key: 'salesQty', header: '销件', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: s => s.salesQty },
     { key: 'returnQty', header: '退件', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: s => <span className={BigInt(s.returnQty) > 0n ? 'sp-num-neg' : 'sp-num-muted'}>{s.returnQty}</span> },
     { key: 'netQty', header: '净件数', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: s => <strong>{s.netQty}</strong> },
-    { key: 'netAmount', header: '净销售额', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: s => <strong className={parseMinorCents(s.netAmount) < 0n ? 'sp-num-neg' : undefined}>{formatMoneyDisplay(s.netAmount)}</strong> },
+    { key: 'netAmount', header: '净销售额', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: s => <strong className={parseMinorCents(s.netAmount) < 0n ? 'sp-num-neg' : undefined}>{formatPlainMoney(s.netAmount)}</strong> },
   ], []);
 
   const lineColumns = useMemo<readonly UiDataColumn<SalesPerformanceLineItem>[]>(() => [
@@ -29,15 +29,15 @@ export function HallDetailDrawerV2(p: HallDetailDrawerV2Props) {
     { key: 'style', header: '款式 / 规格', render: l => { const spec = [l.colorName, l.sizeName].filter(Boolean).join(' / '); return <><div className="sp-style-cell">{l.productCode ? <span className="sp-code-mono">{l.productCode}</span> : null}<span className="sp-prod-name">{l.productName}</span></div>{spec ? <div className="sp-line-spec">{spec}</div> : null}</>; } },
     { key: 'kind', header: '类型', render: l => <UiStatusTag tone={l.kind === 'RETURN' ? 'danger' : 'success'} label={l.kind === 'RETURN' ? '退货' : '销售'} /> },
     { key: 'qty', header: '件数', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: l => { const q = BigInt(l.quantity); return <span className={l.kind === 'RETURN' ? 'sp-num-neg' : undefined}>{q > 0n ? `+${l.quantity}` : l.quantity}</span>; } },
-    { key: 'price', header: '单价', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: l => formatMoneyDisplay(l.dealPrice) },
-    { key: 'netAmount', header: '净额', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: l => <strong className={l.kind === 'RETURN' || l.netAmount.startsWith('-') ? 'sp-num-neg' : undefined}>{formatMoneyDisplay(l.netAmount)}</strong> },
+    { key: 'price', header: '单价', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: l => formatPlainMoney(l.dealPrice) },
+    { key: 'netAmount', header: '净额', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: l => <strong className={l.kind === 'RETURN' || l.netAmount.startsWith('-') ? 'sp-num-neg' : undefined}>{formatPlainMoney(l.netAmount)}</strong> },
   ], [p.onNavigateSalesView]);
 
   return (
-    <UiDrawer visible={p.visible} width="min(calc(100vw - 48px), 1080px)" className="sp-detail-drawer" bodyClassName="sp-detail-drawer-body" closeLabel="关闭商品销售明细" maskClosable onClose={p.onClose} {...(p.onAfterClose ? { afterClose: p.onAfterClose } : {})}
+    <UiDrawer visible={p.visible} width="min(calc(100vw - 48px), 1440px)" className="sp-detail-drawer" bodyClassName="sp-detail-drawer-body" closeLabel="关闭商品销售明细" maskClosable onClose={p.onClose} {...(p.onAfterClose ? { afterClose: p.onAfterClose } : {})}
       title={<div className="td-head-left"><span className="td-doc-no">{hallTitle} · 商品销售明细</span>{isClosedHall ? <UiStatusTag tone="neutral" label="已撤柜" /> : null}{periodLabel ? <span className="sp-drawer-period">{periodLabel}</span> : null}</div>}
       extra={<div className="td-head-actions"><UiButton disabled={p.loading || !p.detail || p.exporting} loading={p.exporting} onClick={() => void p.onExport(view, filteredStyles, filteredLines)}>导出明细</UiButton></div>}
-      footer={<div className="sp-drawer-foot"><span className="nj-muted">{p.detail ? (view === 'style' ? `款式汇总：共 ${filteredStyles.length} 项${search.trim() ? `（总 ${p.detail.byStyle.length} 项）` : ''}` : `单据明细：共 ${filteredLines.length} 条${p.detail.truncated ? `（全期 ${p.detail.totalLines} 条，仅展示最近 1000 条）` : ''}`) : ' '}</span><span className="nj-muted">点击销货单号可在新版工作台直接查看原单</span></div>}>
+      footer={<div className="sp-drawer-foot"><span className="nj-muted">{p.detail ? (view === 'style' ? `款式汇总：共 ${filteredStyles.length} 项${search.trim() ? `（总 ${p.detail.byStyle.length} 项）` : ''}` : `单据明细：共 ${filteredLines.length} 条${p.detail.truncated ? `（全期 ${p.detail.totalLines} 条，仅展示最近 1000 条）` : ''}`) : ' '}</span>{view === 'doc' ? <span className="nj-muted">点击销货单号可查看原单详情</span> : null}</div>}>
       {p.detail ? (
         <div className="sp-kpi-grid sp-kpi-grid--3" aria-label="营业厅业绩汇总">
           <div className="sp-kpi-card"><span className="sp-kpi-label">净销售额</span><div className={`sp-kpi-val ${parseMinorCents(p.detail.summary.netSalesAmount) < 0n ? 'sp-num-neg' : ''}`}>{formatMoneyDisplay(p.detail.summary.netSalesAmount)}</div><span className="sp-kpi-sub">净 {p.detail.summary.netQty} 件</span></div>

@@ -3,17 +3,21 @@ import { Tag, Timeline } from '@arco-design/web-react';
 import type { ReplenishmentConfigDto, ReplenishmentOrderDetailDto, ReplenishmentOrderSummaryDto, ReplenishmentTrackingResultDto } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import { ReplenishmentHttpError, type ReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
 import { buildReplenishmentA4PrintHtml, buildReplenishmentMatrixGroups, buildWindowsAutoPrintAgentBat, formatBeijingTime, openReplenishmentPrintWindow } from '../../../replenishment/print-a4.ts';
+import { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiAlertBar, UiButton, UiFilterInput, UiModal, UiSelect, UiSizeMatrix, UiStatusTag, type UiSizeMatrixSection } from '../../ui/index.ts';
 import { inferCourierLabel } from './model.ts';
 import { downloadQrPng, encodeQrMatrix } from './qr-code.ts';
 
-const BUFFER_CHOICES = [
-  { value: '10', label: '10 分钟（默认）' },
-  { value: '5', label: '5 分钟' },
-  { value: '2', label: '2 分钟' },
-  { value: '0', label: '不缓冲，立即打印' },
-];
+const BUFFER_CHOICES = [{ value: '10', label: '10 分钟（默认）' }, { value: '5', label: '5 分钟' }, { value: '2', label: '2 分钟' }, { value: '0', label: '不缓冲，立即打印' }];
 const TIME_OPTS = Array.from({ length: 36 }, (_, i) => `${String(Math.floor((360 + i * 30) / 60)).padStart(2, '0')}:${String((360 + i * 30) % 60).padStart(2, '0')}`);
+
+function handleModalDenied(e: unknown, p: { readonly onClose: () => void; readonly denied?: (error: HttpQueryError) => void }, onReset?: () => void): boolean {
+  if (!(e instanceof HttpQueryError) || (e.kind !== 'unauthenticated' && e.kind !== 'forbidden')) return false;
+  onReset?.();
+  p.onClose();
+  p.denied?.(e);
+  return true;
+}
 
 function OfflineQrSvg({ text }: { readonly text: string }) {
   const pathData = useMemo(() => {
@@ -87,6 +91,7 @@ export function ReplenishPrintModalV2(p: {
   client: ReplenishmentHttpClient;
   onClose: () => void;
   onPrinted: (order: ReplenishmentOrderDetailDto, claimedAt: string) => Promise<{ readonly printCount: number; readonly printedAt: string }>;
+  denied?: (error: HttpQueryError) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -143,10 +148,10 @@ export function ReplenishPrintModalV2(p: {
       if (confirmingRef.current || claimedRef.current?.claimedAt !== lease) return;
       void p.client.markPrinted(oid, undefined, 'claim', lease).catch(e => {
         if (!mountedRef.current || confirmingRef.current || claimedRef.current?.claimedAt !== lease) return;
+        if (handleModalDenied(e, p, () => { claimedRef.current = null; setClaimedAt(null); })) return;
         const msg = e instanceof Error ? e.message : '';
         if (msg.includes('PRINT_BUSY') || msg.includes('占用') || msg.includes('撤回')) {
-          claimedRef.current = null;
-          setClaimedAt(null);
+          claimedRef.current = null; setClaimedAt(null);
           setErr('打印占用已超时或被其他任务接管，请核对是否已出纸后重新操作。');
         }
       });
@@ -211,6 +216,7 @@ export function ReplenishPrintModalV2(p: {
         claimedRef.current = null;
         if (mountedRef.current) setClaimedAt(null);
       }
+      if (handleModalDenied(e, p, () => { claimedRef.current = null; if (mountedRef.current) setClaimedAt(null); })) return;
       if (mountedRef.current) setErr(e instanceof Error ? e.message : '补货单已被撤回或自动打印正在出纸中，请稍候。');
     } finally {
       if (mountedRef.current) setBusy(false);
@@ -230,10 +236,8 @@ export function ReplenishPrintModalV2(p: {
         setLive({ ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt });
       }
     } catch (e) {
-      if (e instanceof ReplenishmentHttpError && e.status === 409) {
-        claimedRef.current = null;
-        if (mountedRef.current) setClaimedAt(null);
-      }
+      if (handleModalDenied(e, p, () => { claimedRef.current = null; if (mountedRef.current) setClaimedAt(null); })) return;
+      if (e instanceof ReplenishmentHttpError && e.status === 409) { claimedRef.current = null; if (mountedRef.current) setClaimedAt(null); }
       if (mountedRef.current) setErr(e instanceof Error ? e.message : '补货单已被撤回或无法标记打印。');
     } finally {
       confirmingRef.current = false;
@@ -297,6 +301,7 @@ export function ReplenishShipModalV2(p: {
     expectedTrackingNos?: readonly string[],
     expectedUpdatedAtById?: Readonly<Record<string, string>>,
   ) => Promise<void>;
+  denied?: (error: HttpQueryError) => void;
 }) {
   const isEdit = p.targets.length === 1 && p.targets[0]!.status === 'COMPLETED';
   const snapUpd = (list: readonly ReplenishmentOrderSummaryDto[]): Record<string, string> => Object.fromEntries(list.flatMap(t => (t.updatedAt ? [[t.id, t.updatedAt]] : [])));
@@ -332,6 +337,7 @@ export function ReplenishShipModalV2(p: {
       await p.onConfirm(ids, list, isEdit ? 'COMPLETED' : 'PENDING', isEdit ? initialNosRef.current : undefined, initialUpdRef.current);
       p.onClose();
     } catch (e) {
+      if (handleModalDenied(e, p)) return;
       setErr(e instanceof Error ? e.message : '保存发货信息失败，已保留你刚扫入的单号，请核对后重试。');
     } finally {
       setBusy(false);
@@ -421,7 +427,7 @@ export function ReplenishShipModalV2(p: {
   );
 }
 
-export function ReplenishLogisticsModalV2(p: { order: ReplenishmentOrderSummaryDto | null; client: ReplenishmentHttpClient; onClose: () => void; onNotify: (msg: string) => void }) {
+export function ReplenishLogisticsModalV2(p: { order: ReplenishmentOrderSummaryDto | null; client: ReplenishmentHttpClient; onClose: () => void; onNotify: (msg: string) => void; denied?: (error: HttpQueryError) => void }) {
   const [results, setResults] = useState<readonly ReplenishmentTrackingResultDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -435,11 +441,14 @@ export function ReplenishLogisticsModalV2(p: { order: ReplenishmentOrderSummaryD
     void Promise.all(p.order.trackings.map(t => p.client.queryTracking(t.no, ctrl.signal)))
       .then(
         l => { if (!ctrl.signal.aborted) setResults(l); },
-        e => { if (!ctrl.signal.aborted) setErr(e instanceof Error ? e.message : '物流轨迹读取失败'); },
+        e => {
+          if (ctrl.signal.aborted || handleModalDenied(e, p)) return;
+          setErr(e instanceof Error ? e.message : '物流轨迹读取失败');
+        },
       )
       .finally(() => { if (!ctrl.signal.aborted) setLoading(false); });
     return () => ctrl.abort();
-  }, [p.order, p.client]);
+  }, [p.order, p.client, p.denied]);
 
   if (!p.order) return null;
   const copyNo = (no: string) => {
@@ -645,6 +654,7 @@ export function ReplenishSettingsModalV2(p: {
   onClose: () => void;
   onSave: (patch: { printWindowStart: string; printWindowEnd: string; bufferMinutes: number; sfSenderPhoneLast4: string }) => Promise<void>;
   onNotify: (msg: string) => void;
+  denied?: (error: HttpQueryError) => void;
 }) {
   const [start, setStart] = useState('08:30');
   const [end, setEnd] = useState('20:30');
@@ -687,6 +697,7 @@ export function ReplenishSettingsModalV2(p: {
       await p.onSave({ printWindowStart: start, printWindowEnd: end, bufferMinutes: Number(buffer), sfSenderPhoneLast4: sf4.trim() });
       p.onClose();
     } catch (e) {
+      if (handleModalDenied(e, p)) return;
       setErr(e instanceof Error ? e.message : '保存设置失败');
     } finally {
       setBusy(false);

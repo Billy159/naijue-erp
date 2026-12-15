@@ -688,7 +688,7 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
       : !activeTemplate
         ? `当前商品尚未上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`
         : summary.totalSelectedQty === 0
-          ? '请先在下方表格中填写打印张数'
+          ? '请先在上方表格中填写打印张数'
           : undefined;
 
   const hasAnyQtyInput = Object.values(qtyMap).some(v => v.trim() !== '');

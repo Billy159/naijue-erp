@@ -90,7 +90,7 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
 
   const isSearching = Boolean(effectiveFilters.keyword);
   const activeHall = useMemo(() => (meta && effectiveFilters.hallId ? meta.halls.find(h => h.hallId === effectiveFilters.hallId) ?? null : null), [meta, effectiveFilters.hallId]);
-  const hallChoices = useMemo(() => (meta ? buildHallSelectChoices(meta.halls, p.principal.hallId) : []), [meta, p.principal.hallId]);
+  const hallChoices = useMemo(() => (meta ? buildHallSelectChoices(meta.halls, p.principal.hallId, meta.sourceWarehouseId) : []), [meta, p.principal.hallId]);
   const seasonChoices = useMemo<readonly UiFilterChoice[]>(() => (meta ? meta.seasons.map(s => ({ value: s.id, label: s.name })) : []), [meta]);
   const selectedPickerItems = useMemo(() => (selectedProduct ? [{ id: selectedProduct.id, label: selectedProduct.label }] : []), [selectedProduct]);
   const productPicker = useInventoryProductPicker({

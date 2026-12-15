@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Dropdown, Image, Menu } from '@arco-design/web-react';
+import { Dropdown, Image, Menu, Trigger } from '@arco-design/web-react';
 import type { ProductImageChange } from '../../../../../../packages/application/src/product-maintenance-ports.ts';
 import type { ProductImageSummary } from '../../../inventory/product-contracts.ts';
 import { LatestQuery } from '../../../loading/latest-query.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
-import { createDesktopColorPhotoClient, type ColorPhotoDto, type ColorPhotoSlot, type ProductColorPhotosDto } from '../../../products/color-photo-client.ts';
+import { preparePhotoForUpload, type ColorPhotoDto, type ColorPhotoSlot, type ProductColorPhotosDto } from '../../../products/color-photo-client.ts';
 import {
   ProductMaintenanceError,
   type ProductEditorImage,
@@ -124,15 +124,23 @@ export function useV2EditorMedia(p: {
     };
   }, []);
 
+  const mediaQuery = useMemo(
+    () => new LatestQuery<{ readonly productId: string }, { readonly productId: string; readonly version: number; readonly images: readonly ProductEditorImage[] } | null>({
+      scope: p.scope,
+      execute: read => (p.mediaReader ? p.mediaReader.readImages(read) : Promise.resolve(null)),
+    }),
+    [p.scope, p.mediaReader],
+  );
+  useEffect(() => () => mediaQuery.dispose(), [mediaQuery]);
+
   const reload = useCallback(async () => {
     if (!p.productId || !p.mediaReader || !p.scope.active) return;
     setLoading(true);
     setLoadError(null);
-    const query = new LatestQuery<{ readonly productId: string }, { readonly productId: string; readonly version: number; readonly images: readonly ProductEditorImage[] }>({ scope: p.scope, execute: read => p.mediaReader!.readImages(read) });
     try {
-      const outcome = await query.run({ productId: p.productId });
+      const outcome = await mediaQuery.run({ productId: p.productId });
       if (!aliveRef.current || !p.scope.active) return;
-      if (outcome.status === 'success') {
+      if (outcome.status === 'success' && outcome.data) {
         setNative({ version: outcome.data.version, images: outcome.data.images });
       } else if (outcome.status === 'error') {
         if (isAccessDeniedError(outcome.error)) {
@@ -143,10 +151,9 @@ export function useV2EditorMedia(p: {
         }
       }
     } finally {
-      query.dispose();
-      if (aliveRef.current) setLoading(false);
+      if (aliveRef.current && mediaQuery.getSnapshot().phase !== 'loading') setLoading(false);
     }
-  }, [p.productId, p.mediaReader, p.scope, p.denied]);
+  }, [p.productId, p.mediaReader, p.scope, p.denied, mediaQuery]);
 
   useEffect(() => {
     if (p.enabled && p.productId) void reload();
@@ -502,48 +509,32 @@ export function RetouchedPhotosPanelV2(p: {
     );
   };
 
-  const renderTile = (img: V2PhotoItem, role: ProductImageRole | null) => (
-    <div key={img.id} className="nj-prod-photo-tile">
-      <img
-        src={img.thumbnailUrl}
-        alt={img.label}
-        loading="lazy"
-        onClick={() => void openOriginal(img)}
-      />
-      {img.uploading ? <span className="nj-prod-photo-uploading">上传中…</span> : null}
-      {p.edit ? (
-        <Dropdown
-          trigger="click"
-          position="br"
-          droplist={
+  const renderTile = (img: V2PhotoItem, role: ProductImageRole | null) => {
+    const thumbImg = <img src={img.thumbnailUrl} alt={img.label} loading="lazy" onClick={() => void openOriginal(img)} />;
+    return (
+      <div key={img.id} className="nj-prod-photo-tile">
+        {img.thumbnailUrl ? (
+          <Trigger trigger="hover" position="top" popupAlign={{ top: 8, bottom: 8, left: 8, right: 8 }} duration={0} popupHoverStay={false} popup={() => <div className="nj-photo-zoom-wrap"><img className="nj-photo-zoom" src={img.thumbnailUrl} alt={img.label} width={260} height={260} />{img.label ? <span className="nj-photo-zoom-cap">{img.label}</span> : null}</div>}>
+            {thumbImg}
+          </Trigger>
+        ) : thumbImg}
+        {img.uploading ? <span className="nj-prod-photo-uploading">上传中…</span> : null}
+        {p.edit ? (
+          <Dropdown trigger="click" position="br" droplist={
             <Menu className="nj-theme nj-action-menu">
-              {role !== 'MAIN' ? (
-                <Menu.Item key="main" onClick={() => p.edit!.setMain(img.id)}>设为主图</Menu.Item>
-              ) : null}
+              {role !== 'MAIN' ? <Menu.Item key="main" onClick={() => p.edit!.setMain(img.id)}>设为主图</Menu.Item> : null}
               <Menu.Item key="replace">
-                <label style={{ display: 'block', cursor: 'pointer', width: '100%' }}>
-                  替换图片
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    hidden
-                    onChange={e => {
-                      const files = e.target.files ? Array.from(e.target.files) : [];
-                      if (files.length) p.edit!.add(files, role, img.colorId ?? null, img.id);
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
+                <label style={{ display: 'block', cursor: 'pointer', width: '100%' }}>替换图片<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e => { const files = e.target.files ? Array.from(e.target.files) : []; if (files.length) p.edit!.add(files, role, img.colorId ?? null, img.id); e.target.value = ''; }} /></label>
               </Menu.Item>
               <Menu.Item key="remove" className="nj-action-menu__danger" onClick={() => p.edit!.remove(img.id)}>删除</Menu.Item>
             </Menu>
-          }
-        >
-          <button type="button" className="nj-prod-photo-more" aria-label={`图片操作 ${img.label}`}>···</button>
-        </Dropdown>
-      ) : null}
-    </div>
-  );
+          }>
+            <button type="button" className="nj-prod-photo-more" aria-label={`图片操作 ${img.label}`}>···</button>
+          </Dropdown>
+        ) : null}
+      </div>
+    );
+  };
 
   const colors = p.colors ?? [];
   const unclassified = p.images.filter(x => !x.role);
@@ -667,98 +658,102 @@ export function MobileColorPhotosPanelV2(p: {
   productId: string | null;
   baseUrl?: string;
   canEdit: boolean;
+  onAccessFailure?: (kind: 'unauthenticated' | 'forbidden') => void;
   onSummaryChange?: (summary: MobilePhotoSummary) => void;
 }) {
-  const client = useMemo(() => createDesktopColorPhotoClient(p.baseUrl ?? '/api'), [p.baseUrl]);
+  const base = useMemo(() => (p.baseUrl ?? '/api').replace(/\/$/, ''), [p.baseUrl]);
   const [data, setData] = useState<ProductColorPhotosDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState('');
+  const loadAbortRef = useRef<AbortController | null>(null), actionAbortRef = useRef<AbortController | null>(null);
+  const nextAbort = (ref: { current: AbortController | null }) => { ref.current?.abort(); const c = new AbortController(); ref.current = c; return c; };
+  const isSilentAbort = (e: unknown, c: AbortController) => c.signal.aborted || (e instanceof DOMException && e.name === 'AbortError') || isAccessDeniedError(e);
+  useEffect(() => () => { loadAbortRef.current?.abort(); actionAbortRef.current?.abort(); }, []);
+
+  const requestJson = useCallback(async <T,>(url: string, init: RequestInit, signal: AbortSignal): Promise<T> => {
+    const res = await fetch(url, { credentials: 'include', ...init, signal });
+    const body = await res.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
+    if (!res.ok) {
+      const msg = body?.error?.message || `请求失败（${res.status}）`;
+      if (res.status === 401 || res.status === 403) {
+        const kind = res.status === 401 ? 'unauthenticated' : 'forbidden';
+        p.onAccessFailure?.(kind);
+        throw new HttpQueryError(kind, body?.error?.code ?? String(res.status), res.status);
+      }
+      throw new Error(msg);
+    }
+    return body as T;
+  }, [p.onAccessFailure]);
 
   const reload = useCallback(async () => {
-    if (!p.productId) {
-      setData(null);
-      p.onSummaryChange?.({ totalPhotos: 0, completeColors: 0, totalColors: 0 });
-      return;
-    }
-    setLoading(true);
-    setError('');
+    loadAbortRef.current?.abort();
+    if (!p.productId) { setData(null); p.onSummaryChange?.({ totalPhotos: 0, completeColors: 0, totalColors: 0 }); return; }
+    const ctrl = nextAbort(loadAbortRef);
+    setLoading(true); setError('');
     try {
-      const res = await client.readProduct(p.productId);
+      const res = await requestJson<ProductColorPhotosDto>(`${base}/products/${encodeURIComponent(p.productId)}/color-photos`, { method: 'GET' }, ctrl.signal);
+      if (ctrl.signal.aborted) return;
       setData(res);
-      const totalPhotos = res.colors.reduce(
-        (sum, c) => sum + (c.front ? 1 : 0) + (c.back ? 1 : 0) + (c.hangTag ? 1 : 0) + c.details.length,
-        0,
-      );
-      const completeColors = res.colors.filter(c => c.isComplete).length;
-      p.onSummaryChange?.({ totalPhotos, completeColors, totalColors: res.colors.length });
+      const totalPhotos = res.colors.reduce((sum, c) => sum + (c.front ? 1 : 0) + (c.back ? 1 : 0) + (c.hangTag ? 1 : 0) + c.details.length, 0);
+      p.onSummaryChange?.({ totalPhotos, completeColors: res.colors.filter(c => c.isComplete).length, totalColors: res.colors.length });
     } catch (e) {
-      setError(e instanceof Error ? e.message : '读取手机实拍图失败');
-    } finally {
-      setLoading(false);
-    }
-  }, [client, p.productId, p.onSummaryChange]);
+      if (!isSilentAbort(e, ctrl)) setError(e instanceof Error ? e.message : '读取手机实拍图失败');
+    } finally { if (loadAbortRef.current === ctrl) setLoading(false); }
+  }, [base, p.productId, p.onSummaryChange, requestJson]);
 
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { void reload(); return () => loadAbortRef.current?.abort(); }, [reload]);
 
   const copyUniversalLink = async () => {
+    const ctrl = nextAbort(actionAbortRef);
     try {
-      const cfg = await client.getConfig();
+      const cfg = await requestJson<{ readonly publicPath: string }>(`${base}/product-color-photos/config`, { method: 'GET' }, ctrl.signal);
+      if (ctrl.signal.aborted) return;
       const url = `${location.origin}${cfg.publicPath}`;
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
-      } else {
-        const ta = document.createElement('textarea');
-        ta.value = url;
-        document.body.append(ta);
-        ta.select();
-        document.execCommand('copy');
-        ta.remove();
-      }
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(url);
+      else { const ta = document.createElement('textarea'); ta.value = url; document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
       setCopyStatus('已复制通用拍照链接');
       window.setTimeout(() => setCopyStatus(''), 2500);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '获取通用手机拍照链接失败');
+      if (!isSilentAbort(e, ctrl)) setError(e instanceof Error ? e.message : '获取通用手机拍照链接失败');
     }
   };
 
   const handleUpload = async (colorId: string, slot: ColorPhotoSlot, fileList: FileList | null, detailRemaining = 5) => {
-    if (!p.productId || !fileList || fileList.length === 0) return;
+    if (!p.productId || !fileList?.length) return;
     const files = slot === 'DETAIL' ? Array.from(fileList).slice(0, Math.max(0, detailRemaining)) : [fileList[0]!];
     if (!files.length) return;
-    setBusyKey(`${colorId}:${slot}`);
-    setError('');
+    const ctrl = nextAbort(actionAbortRef);
+    setBusyKey(`${colorId}:${slot}`); setError('');
     let uploadedCount = 0;
     try {
       for (const f of files) {
-        await client.upload(p.productId, colorId, slot, f);
+        if (ctrl.signal.aborted) return;
+        const prepared = await preparePhotoForUpload(f);
+        if (ctrl.signal.aborted) return;
+        await requestJson<{ photo: ColorPhotoDto }>(`${base}/products/media/uploads`, { method: 'POST', headers: { 'content-type': prepared.mime, 'x-product-id': p.productId, 'x-color-id': colorId, 'x-color-photo-slot': slot }, body: prepared.blob }, ctrl.signal);
         uploadedCount++;
       }
-      await reload();
+      if (!ctrl.signal.aborted) await reload();
     } catch (e) {
+      if (isSilentAbort(e, ctrl)) return;
       if (uploadedCount > 0) await reload();
-      setError(uploadedCount > 0
-        ? `已成功上传 ${uploadedCount} 张，后续失败：${e instanceof Error ? e.message : '图片上传失败'}`
-        : (e instanceof Error ? e.message : '图片上传失败'));
-    } finally {
-      setBusyKey(null);
-    }
+      setError(uploadedCount > 0 ? `已成功上传 ${uploadedCount} 张，后续失败：${e instanceof Error ? e.message : '图片上传失败'}` : (e instanceof Error ? e.message : '图片上传失败'));
+    } finally { if (actionAbortRef.current === ctrl) setBusyKey(null); }
   };
 
   const handleDelete = async (photo: ColorPhotoDto) => {
     if (!p.productId) return;
-    setBusyKey(`del:${photo.id}`);
-    setError('');
+    const ctrl = nextAbort(actionAbortRef);
+    setBusyKey(`del:${photo.id}`); setError('');
     try {
-      await client.remove(p.productId, photo.id);
-      await reload();
+      await requestJson<unknown>(`${base}/products/${encodeURIComponent(p.productId)}/color-photos/${encodeURIComponent(photo.id)}`, { method: 'DELETE' }, ctrl.signal);
+      if (!ctrl.signal.aborted) await reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '图片删除失败');
-    } finally {
-      setBusyKey(null);
-    }
+      if (!isSilentAbort(e, ctrl)) setError(e instanceof Error ? e.message : '图片删除失败');
+    } finally { if (actionAbortRef.current === ctrl) setBusyKey(null); }
   };
 
   const doneCount = data ? data.colors.filter(c => c.isComplete).length : 0;
