@@ -5,11 +5,12 @@
 .nj-settings-arco-tabs .arco-tabs-header-nav::before { background-color: var(--nj-color-border); }
 .nj-settings-arco-tabs .arco-tabs-header-title { font-size: var(--nj-font-size-body); padding: 6px 0 9px; margin: 0 24px 0 0; }
 .nj-settings-arco-tabs .arco-tabs-content { display: none; }
-@container (width > 670px) { .nj-settings-filter-compact .nj-filter-line--2 { grid-template-columns: minmax(220px, 300px) minmax(160px, 200px); } }
-@container (width > 840px) { .nj-settings-filter-compact .nj-filter-line--3 { grid-template-columns: minmax(220px, 280px) minmax(180px, 220px) minmax(160px, 200px); } }
 .nj-settings-inline-filter { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--nj-filter-column-gap); }
 .nj-settings-inline-search { width: 280px; max-width: 100%; }
-.nj-settings-check-field { min-height: var(--nj-control-height); display: inline-flex; align-items: center; }
+.nj-settings-filter-field { width: 220px; max-width: 100%; }
+.nj-settings-filter-field--wide { width: 260px; max-width: 100%; }
+.nj-settings-filter-field--narrow { width: 180px; max-width: 100%; }
+.nj-settings-check-field { min-height: var(--nj-control-height); display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .nj-settings-alerts { display: flex; flex-direction: column; gap: 8px; margin-top: var(--nj-filter-row-gap); }
 /* 仅「费用与收入项目」保留真实二级利润表分类树 */
 .nj-settings-tree-split { display: flex; flex: 1 1 0%; min-width: 0; min-height: 0; overflow: hidden; background: var(--nj-color-surface); }
@@ -32,11 +33,19 @@
 .nj-settings-pwd-cell { display: inline-flex; align-items: center; gap: 8px; }
 .nj-settings-row-actions { display: inline-flex; align-items: center; justify-content: center; gap: 12px; }
 .nj-native-table th.nj-settings-sticky-wide, .nj-native-table td.nj-settings-sticky-wide { width: 124px; min-width: 124px; }
+.nj-native-table th.nj-settings-sticky-staff, .nj-native-table td.nj-settings-sticky-staff { width: 136px; min-width: 136px; }
 .nj-settings-wrap-cell { white-space: normal !important; word-break: break-word; max-width: 360px; }
 .nj-settings-inline-tags { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .nj-settings-form { flex: 1 1 0%; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding-bottom: 8px; }
 .nj-settings-noclear .arco-input-clear-icon { display: none; }
-.nj-settings-drawer-code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: var(--nj-font-size-small); font-variant-numeric: tabular-nums; color: var(--nj-color-text-secondary); background: var(--nj-color-fill); padding: 2px 7px; border-radius: var(--nj-radius-small); user-select: text; }
+.nj-settings-drawer .nj-drawer-head,
+.nj-settings-drawer .nj-drawer-title,
+.nj-settings-drawer .td-head-left { flex-wrap: nowrap; min-width: 0; }
+.nj-settings-drawer .nj-drawer-extra { flex-shrink: 0; flex-wrap: nowrap; }
+.nj-settings-drawer .td-doc-no { flex-shrink: 0; white-space: nowrap; }
+.nj-settings-drawer-code { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: var(--nj-font-size-small); font-variant-numeric: tabular-nums; color: var(--nj-color-text-secondary); background: var(--nj-color-fill); padding: 2px 7px; border-radius: var(--nj-radius-small); user-select: text; }
+.nj-settings-drawer-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--nj-space-12); width: 100%; }
+.nj-settings-drawer-foot-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .nj-settings-field-help { font-size: var(--nj-font-size-small); line-height: 1.45; color: var(--nj-color-text-muted); }
 .nj-settings-field-error { font-size: var(--nj-font-size-small); line-height: 1.45; color: var(--nj-color-error-text); }
 .nj-settings-role-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; min-height: var(--nj-control-height); padding: 4px 0; border: 1px solid transparent; border-radius: var(--nj-radius-control); }

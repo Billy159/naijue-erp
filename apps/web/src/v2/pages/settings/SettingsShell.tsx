@@ -113,9 +113,22 @@ export function SettingsInstantFilterBar(p: {
   readonly fields: readonly UiFilterBarField[];
   readonly hasActiveFilter: boolean;
   readonly onReset: () => void;
+  readonly compact?: boolean;
   readonly className?: string;
 }) {
   const instanceId = useId();
+  if (p.compact) {
+    return (
+      <div className={`nj-settings-inline-filter${p.className ? ` ${p.className}` : ''}`}>
+        {p.fields.map(({ key, label, render }) => {
+          const id = `${instanceId}-${key}`;
+          const cls = key === 'search' ? 'nj-settings-filter-field--wide' : key === 'status' ? 'nj-settings-filter-field--narrow' : 'nj-settings-filter-field';
+          return <UiFilterField key={key} label={label} htmlFor={id} className={cls}>{render(id)}</UiFilterField>;
+        })}
+        {p.hasActiveFilter ? <UiButton onClick={p.onReset}>重置</UiButton> : null}
+      </div>
+    );
+  }
   const cols = Math.min(6, Math.max(1, p.fields.length));
   return (
     <UiFilterGrid {...(p.className ? { className: p.className } : {})} gridClassName={`nj-filter-bar nj-filter-bar--${cols}`}>
@@ -187,23 +200,30 @@ export function SettingsEditorDrawer(p: {
         title={
           <div className="td-head-left">
             <span className="td-doc-no">{p.title}</span>
-            {p.code ? <span className="nj-settings-drawer-code" title="编码">{p.code}</span> : null}
+            {p.code ? <span className="nj-settings-drawer-code" title={p.code}>{p.code}</span> : null}
             {p.statusTag}
-            {p.dirty ? <span className="td-save-state is-dirty">· 有未保存修改</span> : null}
           </div>
         }
         extra={
-          !p.loading && (p.onOk || p.onViewAudit) ? (
+          !p.loading && p.onViewAudit ? (
             <div className="td-head-actions">
-              {p.onViewAudit ? <UiButton type="text" className="td-ghost-btn" onClick={p.onViewAudit}>操作记录</UiButton> : null}
-              {p.onOk ? <>
-                <UiButton onClick={p.onCancel} disabled={Boolean(p.okLoading)}>{p.cancelLabel ?? '取消'}</UiButton>
-                <UiButton type="primary" status={p.okDanger ? 'danger' : 'default'} loading={Boolean(p.okLoading)} disabled={Boolean(p.okDisabled)} {...(p.okTitle ? { title: p.okTitle } : {})} onClick={p.onOk}>{p.okLabel ?? '保存'}</UiButton>
-              </> : null}
+              <UiButton type="text" className="td-ghost-btn" onClick={p.onViewAudit}>操作记录</UiButton>
             </div>
           ) : undefined
         }
-        footer={null}
+        footer={
+          !p.loading && p.onOk ? (
+            <div className="nj-settings-drawer-foot">
+              <div className="nj-settings-drawer-foot-left">
+                {p.dirty ? <span className="td-save-state is-dirty">有未保存修改</span> : null}
+              </div>
+              <div className="td-head-actions">
+                <UiButton onClick={p.onCancel} disabled={Boolean(p.okLoading)}>{p.cancelLabel ?? '取消'}</UiButton>
+                <UiButton type="primary" status={p.okDanger ? 'danger' : 'default'} loading={Boolean(p.okLoading)} disabled={Boolean(p.okDisabled)} {...(p.okTitle ? { title: p.okTitle } : {})} onClick={p.onOk}>{p.okLabel ?? '保存'}</UiButton>
+              </div>
+            </div>
+          ) : null
+        }
       >
         {p.loading ? (
           <div className="nj-settings-form" aria-busy="true">
@@ -275,11 +295,22 @@ export function useUncertainAutoRecover(phase: string, requestKey: string | null
   }, [phase, requestKey, recover]);
 }
 
-export function useSettingsDirectory(scope: ReadScope, reader: SettingsDirectoryReader | undefined, kind: 'halls' | 'payment-methods' | 'warehouses', hallId: string | null = null, refreshKey = 0): readonly SettingsReference[] {
-  const [items, setItems] = useState<readonly SettingsReference[]>([]);
+export interface SettingsDirectoryState {
+  readonly items: readonly SettingsReference[];
+  readonly loading: boolean;
+  readonly loaded: boolean;
+  readonly error: boolean;
+}
+
+export function useSettingsDirectoryState(scope: ReadScope, reader: SettingsDirectoryReader | undefined, kind: 'halls' | 'payment-methods' | 'warehouses', hallId: string | null = null, refreshKey = 0): SettingsDirectoryState {
+  const [state, setState] = useState<SettingsDirectoryState>({ items: [], loading: false, loaded: false, error: false });
   useEffect(() => {
-    if (!reader || !scope.active || (kind === 'warehouses' && !hallId)) { setItems([]); return; }
+    if (!reader || !scope.active || (kind === 'warehouses' && !hallId)) {
+      setState({ items: [], loading: false, loaded: false, error: false });
+      return;
+    }
     const ac = new AbortController();
+    setState({ items: [], loading: true, loaded: false, error: false });
     void (async () => {
       try {
         const all: SettingsReference[] = [];
@@ -291,14 +322,18 @@ export function useSettingsDirectory(scope: ReadScope, reader: SettingsDirectory
           if (all.length >= res.total || res.items.length === 0) break;
           page += 1;
         }
-        setItems(kind === 'halls' || kind === 'warehouses' ? sortByRegionOrder(all) : all);
+        setState({ items: kind === 'halls' || kind === 'warehouses' ? sortByRegionOrder(all) : all, loading: false, loaded: true, error: false });
       } catch {
-        if (!ac.signal.aborted && scope.active) setItems([]);
+        if (!ac.signal.aborted && scope.active) setState({ items: [], loading: false, loaded: false, error: true });
       }
     })();
     return () => ac.abort();
   }, [scope, reader, kind, hallId, refreshKey]);
-  return items;
+  return state;
+}
+
+export function useSettingsDirectory(scope: ReadScope, reader: SettingsDirectoryReader | undefined, kind: 'halls' | 'payment-methods' | 'warehouses', hallId: string | null = null, refreshKey = 0): readonly SettingsReference[] {
+  return useSettingsDirectoryState(scope, reader, kind, hallId, refreshKey).items;
 }
 
 export function toDirectoryChoices(items: readonly SettingsReference[], selected: SettingsReference | null, showCity = false): readonly UiSelectChoice[] {
