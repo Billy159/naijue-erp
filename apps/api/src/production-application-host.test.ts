@@ -480,3 +480,26 @@ test('read timings and first SQLSTATE reach one bounded private host log line, n
   assert.doesNotMatch(lines[0]!,/PRIVATE/);
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test('public /help/sales route serves help-sales.html without auth and caches build-prefixed webp assets immutably', async () => {
+  const root = await build(), p = apiDouble(), configuration = config(root), buildId = configuration.build.buildId;
+  try {
+    await writeFile(path.join(root, 'help-sales.html'), '<!doctype html><title>杰威亚服饰 ERP · 门店营业员操作手册</title>');
+    await mkdir(path.join(root, 'assets'), { recursive: true });
+    await writeFile(path.join(root, 'assets/guide-demo.webp'), Buffer.from('RIFF0000WEBP'));
+    const handle = await createProductionRequestHandler({ api: p.api, configuration });
+    for (const url of ['/help/sales', '/help/sales/']) {
+      const res = invoke(handle, url);
+      assert.equal(res.status, 200, url);
+      assert.ok(res.body?.includes('门店营业员操作手册'), url);
+      assert.equal(res.headers['cache-control'], 'no-store');
+    }
+    const imgRes = invoke(handle, `/assets/${buildId}/assets/guide-demo.webp`);
+    assert.equal(imgRes.status, 200);
+    assert.equal(imgRes.headers['content-type'], 'image/webp');
+    assert.equal(imgRes.headers['cache-control'], 'no-store');
+    assert.deepEqual(p.routed, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

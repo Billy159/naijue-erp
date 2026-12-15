@@ -302,6 +302,7 @@ test("architecture gate: frontend single-tree hygiene (no orphan tsconfigs or un
     path.join(webSrcRoot, "app/production-bootstrap.ts"),
     path.join(webSrcRoot, "app/mobile-photo-bootstrap.ts"),
     path.join(webSrcRoot, "v2/bootstrap.tsx"),
+    path.join(webSrcRoot, "v2/help-sales-bootstrap.tsx"),
     path.join(webSrcRoot, "app/style-manifest.ts"),
     path.join(webSrcRoot, "production-host/configuration.ts"),
     path.join(webSrcRoot, "app/styles/arco-shell.css"),
