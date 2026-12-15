@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { copyProductCode } from '../../../components/copy-product-code.ts';
 import type { Selection } from '../../../inventory/contracts.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
@@ -18,6 +18,8 @@ export interface InventoryProductDrawerV2Props {
 
 export function InventoryProductDrawerV2(p: InventoryProductDrawerV2Props) {
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const copyGenRef = useRef(0);
   const archive = useProductArchive({
     productId: p.product?.id ?? null,
     productReader: p.productReader,
@@ -25,7 +27,16 @@ export function InventoryProductDrawerV2(p: InventoryProductDrawerV2Props) {
     denied: p.denied,
   });
 
-  useEffect(() => { setCopied(false); }, [p.product?.id]);
+  useEffect(() => {
+    setCopied(false);
+    return () => {
+      copyGenRef.current++;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, [p.product?.id]);
 
   const showSupplier = canViewProductSupplier(p.scope.identity);
   const showYear = canViewProductYear(p.scope.identity);
@@ -62,20 +73,38 @@ export function InventoryProductDrawerV2(p: InventoryProductDrawerV2Props) {
         <div className="inv-v2-prod-head-title">
           <strong>商品资料</strong>
           {code ? (
-            <UiButton
-              type="text"
-              className="inv-v2-prod-copy"
-              title="点击复制款号"
-              onClick={() => {
-                void copyProductCode(code, () => {
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 1600);
-                });
-              }}
-            >
-              {code}
-              {copied ? ' · 已复制' : ''}
-            </UiButton>
+            <span className="inv-v2-prod-code-group">
+              <span className="inv-v2-prod-code">{code}</span>
+              <button
+                type="button"
+                className={`inv-v2-prod-copy-icon${copied ? ' is-copied' : ''}`}
+                aria-label={copied ? '已复制款号' : '复制款号'}
+                title={copied ? '已复制款号' : '复制款号'}
+                onClick={() => {
+                  const gen = ++copyGenRef.current;
+                  void copyProductCode(code, (_msg, ok) => {
+                    if (!ok || copyGenRef.current !== gen) return;
+                    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+                    setCopied(true);
+                    copyTimerRef.current = window.setTimeout(() => {
+                      copyTimerRef.current = null;
+                      if (copyGenRef.current === gen) setCopied(false);
+                    }, 1600);
+                  });
+                }}
+              >
+                {copied ? (
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+                  </svg>
+                ) : (
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+                    <path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2" />
+                  </svg>
+                )}
+              </button>
+            </span>
           ) : null}
         </div>
       }

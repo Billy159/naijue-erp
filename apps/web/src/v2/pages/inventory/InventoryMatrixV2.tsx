@@ -429,7 +429,7 @@ export function InventoryMatrixV2(p: InventoryMatrixV2Props) {
   const baseDimensions = inventoryMatrixDimensions(p.settings);
   const compact = baseDimensions.compact;
   const fixedColumnWidths = [
-    compact ? 216 : 232,
+    compact ? 186 : 212,
     baseDimensions.fixedColumns[1],
     baseDimensions.fixedColumns[2],
     baseDimensions.fixedColumns[3],
