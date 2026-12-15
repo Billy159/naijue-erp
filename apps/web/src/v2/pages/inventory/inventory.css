@@ -94,17 +94,17 @@ body:has(.inv-v2-supplier-select.arco-select-open, .inv-v2-supplier-select .arco
 .inv-mx-table thead th.inv-col-action { text-align: center; }
 
 /* Pure --nj-* token row fills & column hover */
-.inv-mx-table tbody tr.inv-row-subtotal > td { background: var(--nj-color-surface-header); color: var(--nj-color-text-secondary); font-weight: var(--nj-font-weight-medium); }
-.inv-mx-table tbody tr.inv-row-total > td { background: var(--nj-color-fill); color: var(--nj-color-text); font-weight: var(--nj-font-weight-semibold); }
-.inv-mx-table tbody tr.inv-row-folded > td { background: var(--nj-color-surface); font-weight: var(--nj-font-weight-regular); }
+.inv-mx-table tbody tr.inv-row-subtotal > td { background: var(--nj-color-surface); color: var(--nj-color-text-secondary); font-weight: var(--nj-font-weight-medium); }
+.inv-mx-table tbody tr.inv-row-total > td { background: var(--nj-color-surface-header); color: var(--nj-color-text); font-weight: var(--nj-font-weight-semibold); border-bottom-color: var(--nj-color-border); }
+.inv-mx-table tbody tr.inv-row-folded > td { background: var(--nj-color-surface); font-weight: var(--nj-font-weight-regular); border-bottom-color: var(--nj-color-border-row); }
 .inv-mx-table tbody tr.inv-row-active > td { background: var(--nj-color-primary-tint); }
 .inv-mx-table tbody tr.inv-row-active > td.inv-col-product { box-shadow: inset 3px 0 0 var(--nj-color-primary); }
 
 .inv-mx-table thead th.inv-col-size.inv-col-hover { background: var(--nj-color-primary-soft); color: var(--nj-color-primary); }
-.inv-mx-table tbody tr:not(.inv-row-subtotal):not(.inv-row-total) > td.inv-col-size.inv-col-hover, .inv-mx-table tbody tr.inv-row-folded > td.inv-col-size.inv-col-hover { background: var(--nj-color-primary-surface); }
-.inv-mx-table tbody tr:is(.inv-row-subtotal, .inv-row-total:not(.inv-row-folded)) > td.inv-col-size.inv-col-hover { background: var(--nj-color-primary-tint); }
-.inv-mx-table tbody tr:not(.inv-row-subtotal):not(.inv-row-total):hover > td, .inv-mx-table tbody tr.inv-row-folded:hover > td { background: var(--nj-color-primary-tint); }
-.inv-mx-table tbody tr:not(.inv-row-subtotal):not(.inv-row-total):hover > td.inv-col-size.inv-col-hover, .inv-mx-table tbody tr.inv-row-folded:hover > td.inv-col-size.inv-col-hover { background: var(--nj-color-primary-soft); }
+.inv-mx-table tbody tr:not(.inv-row-total):not(.inv-row-active) > td.inv-col-size.inv-col-hover, .inv-mx-table tbody tr.inv-row-folded:not(.inv-row-active) > td.inv-col-size.inv-col-hover { background: var(--nj-color-primary-surface); }
+.inv-mx-table tbody tr.inv-row-total:not(.inv-row-folded) > td.inv-col-size.inv-col-hover { background: var(--nj-color-primary-tint); }
+.inv-mx-table tbody tr:not(.inv-row-subtotal):not(.inv-row-total):not(.inv-row-active):hover > td, .inv-mx-table tbody tr.inv-row-folded:not(.inv-row-active):hover > td { background: var(--nj-color-row-hover); }
+.inv-mx-table tbody tr:not(.inv-row-subtotal):not(.inv-row-total):not(.inv-row-active):hover > td.inv-col-size.inv-col-hover, .inv-mx-table tbody tr.inv-row-folded:not(.inv-row-active):hover > td.inv-col-size.inv-col-hover { background: var(--nj-color-primary-tint); }
 
 .inv-tabular { font-variant-numeric: tabular-nums; }
 .inv-mx-table td.is-minus, .inv-mx-table td.is-minus .inv-mx-cell-btn { color: var(--nj-color-text); font-weight: var(--nj-font-weight-regular); }

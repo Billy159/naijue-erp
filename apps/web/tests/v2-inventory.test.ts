@@ -345,6 +345,8 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   assert.ok(!outputSrc.includes('inv-v2-export-radio'), 'Inventory export must use native UiActionMenu dropdown instead of radio-card modal');
   assert.ok(pageSrc.includes('<UiActionMenu'), 'InventoryPageV2 must use shared UiActionMenu for export format selection');
   assert.ok(!invCss.includes('inv-v2-export-'), 'inventory.css must not keep obsolete export-card styles');
+  assert.ok(invCss.includes('background: var(--nj-color-row-hover)'), 'Normal inventory row hover must use --nj-color-row-hover matching other V2 list tables');
+  assert.ok(invCss.includes('.inv-row-total > td { background: var(--nj-color-surface-header)'), 'Product total row must use light --nj-color-surface-header instead of heavy --nj-color-fill');
 
   const filterBarSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/FilterBar.tsx'), 'utf8');
   assert.ok(
