@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
+import { salesDocumentOutput } from '../../../components/document-output-contracts.ts';
+import { createDocumentWorkbook } from '../../../components/workbook-export.ts';
 import { salesExchangeSummary, salesQuantitySummary, salesSignedFlowSummary } from '../../../app/runtime/documents/sales-detail-summary.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
 import { LatestQuery } from '../../../loading/latest-query.ts';
 import type { SalesDetailDto, SalesDetailQuery } from '../../../sales/contracts.ts';
+import { SalesCommandError } from '../../../sales/commands/contracts.ts';
 import { salesInputMoney } from '../../../sales/commands/form-model.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import {
@@ -30,6 +33,7 @@ import { SalesScanEditablePaneV2, SalesScanReadOnlyPaneV2 } from './SalesScanPan
 import { SalesSlipPrintModalV2 } from './SalesSlipPrintModalV2.tsx';
 import {
   computeSalesMatrixMoney,
+  findBelowMinimumMatrixRows,
   formatMinorToYuan,
   getSalesRoleCapabilities,
   isCurrentPureReturn,
@@ -41,8 +45,54 @@ import {
   requiresPreservingFactsMode,
   resolveSalesRowPriceDisplay,
   salesRowNeedsZeroConfirmation,
+  type SalesBelowMinimumItem,
 } from './sales-v2-core.ts';
 import { canLeaveV2Sales, type V2SalesSession } from './session.ts';
+
+function downloadSalesWorkbook(detail: SalesDetailDto): void {
+  const bytes = createDocumentWorkbook(salesDocumentOutput(detail));
+  const safeNo = detail.document.header.number.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 100);
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `销货单-${safeNo}-v${detail.document.header.version}.xlsx`;
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+function findBelowMinimumDetailLines(detail: SalesDetailDto): readonly SalesBelowMinimumItem[] {
+  const out: SalesBelowMinimumItem[] = [];
+  for (const line of detail.document.lines) {
+    if (line.isGift === true || BigInt(line.quantity) <= 0n) continue;
+    const minRaw = detail.lineMinimumPrices?.[line.id];
+    if (!minRaw) continue;
+    const minMinor = parseYuanToMinor(minRaw);
+    const dealMinor = BigInt(line.dealPrice);
+    if (minMinor !== null && dealMinor < minMinor) {
+      const code = line.snapshot.productCode ?? '';
+      const name = line.snapshot.productName ?? '';
+      const spec = [line.snapshot.colorName, line.snapshot.fitName, line.snapshot.sizeName].filter(Boolean).join(' · ');
+      const title = `${code} ${name}`.trim();
+      out.push({
+        rowKey: line.id,
+        productCode: code,
+        productName: name,
+        ...(spec ? { specLabel: spec } : {}),
+        productLabel: spec ? `${title}（${spec}）` : title,
+        dealPrice: salesInputMoney(line.dealPrice),
+        minimumPrice: minRaw,
+        diffAmount: formatMinorToYuan(minMinor - dealMinor),
+      });
+    }
+  }
+  return out;
+}
 
 function SalesDetailSkeletonV2({ label }: { label: string }) {
   return (
@@ -193,6 +243,31 @@ export function SalesDetailDrawerV2(p: {
   const [scanPendingCount, setScanPendingCount] = useState(0);
   const [viewProduct, setViewProduct] = useState<SalesViewedProductTarget | null>(null);
   const [pendingHallNames, setPendingHallNames] = useState<{ readonly hallName: string; readonly warehouseName: string } | null>(null);
+  const [belowMinModal, setBelowMinModal] = useState<{
+    readonly intent: 'SAVE_CREATE' | 'APPROVE_CREATE' | 'SAVE_EXISTING' | 'APPROVE_EXISTING' | 'BLOCK_APPROVE';
+    readonly items: readonly SalesBelowMinimumItem[];
+  } | null>(null);
+  const [negativeStockModal, setNegativeStockModal] = useState<{
+    readonly allowNegativeStock: boolean;
+    readonly warehouseName: string;
+    readonly salesId: string;
+    readonly version: number;
+    readonly wasCreate: boolean;
+    readonly items: readonly {
+      readonly skuId: string;
+      readonly code: string;
+      readonly name: string;
+      readonly spec: string;
+      readonly currentQuantity: string;
+      readonly outQuantity: string;
+      readonly afterQuantity: string;
+    }[];
+  } | null>(null);
+  const [stockSnap, setStockSnap] = useState<{
+    readonly warehouseId: string;
+    readonly allowNegativeStock: boolean;
+    readonly balances: Readonly<Record<string, string>>;
+  } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<SalesHeaderFieldErrors>({});
   const [rowErrors, setRowErrors] = useState<Record<string, SalesSkuRowError>>({});
   const [footerStats, setFooterStats] = useState<SalesEditableFooterStats>({
@@ -265,6 +340,9 @@ export function SalesDetailDrawerV2(p: {
     setRowErrors({});
     setNotice('');
     setConfirm(null);
+    setBelowMinModal(null);
+    setNegativeStockModal(null);
+    setStockSnap(null);
     setDiscardOpen(false);
     setHistoryOpen(false);
     setPrintOpen(false);
@@ -348,14 +426,7 @@ export function SalesDetailDrawerV2(p: {
         if (!hall || signal.aborted) return;
         const hallId = entityId('hall', hall.id);
 
-        const beforeWh = matrix.getSnapshot().draft;
-        const whs = await session.current.readSalesReferences({ kind: 'warehouse', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null);
-        if (signal.aborted || matrix.getSnapshot().draft.hall?.id !== hall.id) return;
-        if (whs) {
-          const rec = whs.recommendationAvailability === 'AVAILABLE' ? whs.items.filter(r => r.isRecommended === true) : [];
-          const pickWh = rec.length === 1 ? rec[0] : whs.items.length === 1 ? whs.items[0] : undefined;
-          if (pickWh && pickWh.hallId === hall.id) matrix.applyDefaultReference('warehouse', pickWh, beforeWh);
-        }
+        // Outbound warehouse stays blank for manual selection (promo / pop-up safety)
 
         const beforeCust = matrix.getSnapshot().draft;
         const custs = await session.current.readSalesReferences({ kind: 'customer', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null);
@@ -380,13 +451,13 @@ export function SalesDetailDrawerV2(p: {
         if (signal.aborted || matrix.getSnapshot().draft.hall?.id !== hall.id) return;
         if (methods && matrix.getSnapshot().draft.settlements.length === 0) {
           const recM = methods.recommendationAvailability === 'AVAILABLE' ? methods.items.filter(r => r.isRecommended === true) : [];
-          const pickM = recM.length === 1 ? recM[0] : methods.items.length === 1 ? methods.items[0] : undefined;
+          const pickM = recM.length === 1 ? recM[0] : (methods.items.length === 1 || caps.lockRetailCustomer ? methods.items[0] : undefined);
           if (pickM) {
             const accts = await session.current.readSalesReferences({ kind: 'paymentAccount', hallId, paymentMethodId: entityId('paymentMethod', pickM.id), search: '', page: 1, pageSize: 20 }, signal).catch(() => null);
             if (signal.aborted || matrix.getSnapshot().draft.hall?.id !== hall.id) return;
             if (accts) {
               const recA = accts.recommendationAvailability === 'AVAILABLE' ? accts.items.filter(r => r.isRecommended === true) : [];
-              const pickA = recA.length === 1 ? recA[0] : accts.items.length === 1 ? accts.items[0] : undefined;
+              const pickA = recA.length === 1 ? recA[0] : (accts.items.length === 1 || caps.lockRetailCustomer ? accts.items[0] : undefined);
               if (pickA) matrix.applyDefaultSettlement(pickM, pickA, beforeSettle);
             }
           }
@@ -474,6 +545,156 @@ export function SalesDetailDrawerV2(p: {
   const customerRefreshing = matrixState.customerRefreshing;
 
   const activeMatrix = isCreate || editing;
+
+  // Live stock lookup for outbound warehouse + SKUs so detail rows show current stock bubbles before approval
+  const stockLookupTarget = useMemo(() => {
+    if (!p.visible) return null;
+    if (activeMatrix) {
+      const whId = matrixState.draft.warehouse?.id ?? null;
+      if (!whId) return null;
+      const skuSet = new Set<string>();
+      for (const row of matrixState.draft.rows) {
+        const sku = row.color && row.fit && row.size
+          ? row.skus.find(s => s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === row.size!.id) ?? null
+          : null;
+        const skuId = sku?.id ?? (row.size ? row.sourceLineBySize[row.size.id]?.skuId ?? null : null);
+        if (skuId) skuSet.add(skuId);
+      }
+      const skuIds = [...skuSet].sort();
+      return skuIds.length > 0 ? { warehouseId: whId, skuIds, key: `${whId}:${skuIds.join(',')}` } : null;
+    }
+    if (data && data.document.header.status === 'DRAFT' && data.document.header.warehouseId) {
+      const whId = data.document.header.warehouseId;
+      const skuIds = [...new Set(data.document.lines.map(l => l.skuId))].sort();
+      return skuIds.length > 0 ? { warehouseId: whId, skuIds, key: `${whId}:${skuIds.join(',')}` } : null;
+    }
+    return null;
+  }, [p.visible, activeMatrix, matrixState.draft.warehouse?.id, matrixState.draft.rows, data]);
+
+  useEffect(() => {
+    if (!stockLookupTarget || !scope.active) {
+      setStockSnap(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const allBalances: Record<string, string> = {};
+          let allowNeg = false;
+          for (let i = 0; i < stockLookupTarget.skuIds.length; i += 200) {
+            const chunk = stockLookupTarget.skuIds.slice(i, i + 200).map(id => entityId('sku', id));
+            const res = await session.current.readWarehouseStock(
+              { warehouseId: entityId('warehouse', stockLookupTarget.warehouseId), skuIds: chunk },
+              AbortSignal.any([scope.signal, ctrl.signal]),
+            );
+            allowNeg = res.allowNegativeStock;
+            Object.assign(allBalances, res.balances);
+          }
+          if (!ctrl.signal.aborted && scope.active) {
+            setStockSnap({ warehouseId: stockLookupTarget.warehouseId, allowNegativeStock: allowNeg, balances: allBalances });
+          }
+        } catch {
+          // Non-blocking hint; server approval remains authoritative
+        }
+      })();
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [stockLookupTarget?.key, scope, session.current]);
+
+  const stockHintsByRowId = useMemo(() => {
+    const activeWhId = matrixState.draft.warehouse?.id ?? null;
+    if (!activeMatrix || !stockSnap || !activeWhId || stockSnap.warehouseId !== activeWhId) return undefined;
+    const netDeltaBySku = new Map<string, bigint>();
+    const rowMeta: { readonly rowId: string; readonly skuId: string; readonly qty: bigint }[] = [];
+    for (const row of matrixState.draft.rows) {
+      const sizeId = row.size?.id ?? null;
+      const rawQty = (sizeId ? row.sizeQuantities[sizeId] : row.pendingQty)?.trim() ?? '';
+      if (!/^-?[1-9]\d*$/.test(rawQty)) continue;
+      const qty = BigInt(rawQty);
+      const sku = row.color && row.fit && row.size
+        ? row.skus.find(s => s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === row.size!.id) ?? null
+        : null;
+      const skuId = sku?.id ?? (sizeId ? row.sourceLineBySize[sizeId]?.skuId ?? null : null);
+      if (!skuId) continue;
+      netDeltaBySku.set(skuId, (netDeltaBySku.get(skuId) ?? 0n) - qty);
+      rowMeta.push({ rowId: row.id, skuId, qty });
+    }
+    const hints: Record<string, { readonly currentStock: string; readonly afterStock: string; readonly blocking: boolean }> = {};
+    for (const item of rowMeta) {
+      if (item.qty <= 0n) continue;
+      const netDelta = netDeltaBySku.get(item.skuId) ?? 0n;
+      if (netDelta >= 0n) continue;
+      const curStr = stockSnap.balances[item.skuId];
+      if (curStr === undefined) continue;
+      const after = BigInt(curStr) + netDelta;
+      if (after < 0n) {
+        hints[item.rowId] = { currentStock: curStr, afterStock: after.toString(), blocking: !stockSnap.allowNegativeStock };
+      }
+    }
+    return Object.keys(hints).length > 0 ? hints : undefined;
+  }, [activeMatrix, stockSnap, matrixState.draft.warehouse?.id, matrixState.draft.rows]);
+
+  const stockHintsByLineId = useMemo(() => {
+    if (activeMatrix || !data || data.document.header.status !== 'DRAFT' || !stockSnap || stockSnap.warehouseId !== data.document.header.warehouseId) return undefined;
+    const netDeltaBySku = new Map<string, bigint>();
+    for (const line of data.document.lines) {
+      const qty = BigInt(line.quantity);
+      netDeltaBySku.set(line.skuId, (netDeltaBySku.get(line.skuId) ?? 0n) - qty);
+    }
+    const hints: Record<string, { readonly currentStock: string; readonly afterStock: string; readonly blocking: boolean }> = {};
+    for (const line of data.document.lines) {
+      if (BigInt(line.quantity) <= 0n) continue;
+      const netDelta = netDeltaBySku.get(line.skuId) ?? 0n;
+      if (netDelta >= 0n) continue;
+      const curStr = stockSnap.balances[line.skuId];
+      if (curStr === undefined) continue;
+      const after = BigInt(curStr) + netDelta;
+      if (after < 0n) {
+        hints[line.id] = { currentStock: curStr, afterStock: after.toString(), blocking: !stockSnap.allowNegativeStock };
+      }
+    }
+    return Object.keys(hints).length > 0 ? hints : undefined;
+  }, [activeMatrix, data, stockSnap]);
+
+  const handleConfirmNegativeStockApprove = async () => {
+    const target = negativeStockModal;
+    if (!target || !target.allowNegativeStock) return;
+    setNegativeStockModal(null);
+    if (target.wasCreate) {
+      await approveNewlyCreated(target.salesId, target.version, true);
+      return;
+    }
+    setPreparing(true);
+    try {
+      const currentData = detailQuery.getSnapshot().success?.data;
+      if (currentData && currentData.document.header.id === target.salesId && currentData.document.header.version === target.version) {
+        const result = await submitDisplayedAction(currentData, 'APPROVE', { confirmNegativeStock: true });
+        if (!scope.active) return;
+        if (result === 'committed') {
+          await refreshCommitted();
+        } else if (result === 'changed') {
+          autoEditVersion.current = null;
+          setAutoEditRetryEpoch(n => n + 1);
+          onListChangedRef.current();
+          await runDetail();
+          setNotice('单据已更新，请核对最新内容后再操作。');
+        } else {
+          const failWrite = commands.getSnapshot().write;
+          if (!tryHandleNegativeStockError(failWrite.error, target, currentData)) {
+            setNotice(commands.getSnapshot().notice ?? '负库存审核未能完成，请重试。');
+          }
+        }
+      } else {
+        await continueSavedApprove(target.version, true);
+      }
+    } finally {
+      if (scope.active) setPreparing(false);
+    }
+  };
   const sizeGroupBlocked = Boolean(activeMatrix && footerStats.sizeGroupBlocked);
   const salespersonBelowMin = Boolean(
     caps.blockBelowMinimumApprove && (
@@ -524,7 +745,11 @@ export function SalesDetailDrawerV2(p: {
     return false;
   }, [docId, commands, scope.active, detailQuery, editor, matrix]);
 
-  const submitDisplayedAction = useCallback(async (shown: SalesDetailDto, action: 'APPROVE' | 'UNAPPROVE' | 'VOID'): Promise<'committed' | 'changed' | 'failed'> => {
+  const submitDisplayedAction = useCallback(async (
+    shown: SalesDetailDto,
+    action: 'APPROVE' | 'UNAPPROVE' | 'VOID',
+    options?: { readonly confirmNegativeStock?: true },
+  ): Promise<'committed' | 'changed' | 'failed'> => {
     if (!scope.active) return 'failed';
     editor.discardEditor(true);
     if (!(await editor.openExisting(shown.document.header.id))) return 'failed';
@@ -534,11 +759,75 @@ export function SalesDetailDrawerV2(p: {
       editor.discardEditor(true);
       return 'changed';
     }
-    await editor.submit(action);
+    await editor.submit(action, options);
     return editor.getSnapshot().command.write.phase === 'committed' ? 'committed' : 'failed';
   }, [scope.active, editor]);
 
-  const continueSavedApprove = useCallback(async (savedVersion: number) => {
+  const tryHandleNegativeStockError = useCallback((
+    err: unknown,
+    target: { readonly salesId: string; readonly version: number; readonly wasCreate: boolean },
+    detailForLabels: SalesDetailDto | null,
+  ): boolean => {
+    if (!(err instanceof SalesCommandError)) return false;
+    if (err.code !== 'INSUFFICIENT_STOCK' && err.code !== 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED') return false;
+    const diag = err.negativeStock;
+    const allowNegativeStock = diag ? diag.allowNegativeStock : err.code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED';
+    const infoBySku = new Map<string, { readonly code: string; readonly name: string; readonly spec: string }>();
+    const detailRef = detailForLabels ?? editor.getSnapshot().command.editor?.detail ?? null;
+    const lines = detailRef?.document.lines ?? [];
+    for (const line of lines) {
+      infoBySku.set(line.skuId, {
+        code: line.snapshot.productCode ?? '',
+        name: line.snapshot.productName ?? '',
+        spec: [line.snapshot.colorName, line.snapshot.fitName, line.snapshot.sizeName].filter(Boolean).join(' · '),
+      });
+    }
+    for (const row of matrix.getSnapshot().draft.rows) {
+      const sku = row.color && row.fit && row.size
+        ? row.skus.find(s => s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === row.size!.id) ?? null
+        : null;
+      const skuId = sku?.id ?? (row.size ? row.sourceLineBySize[row.size.id]?.skuId ?? null : null);
+      if (skuId && !infoBySku.has(skuId)) {
+        infoBySku.set(skuId, {
+          code: row.product.code,
+          name: row.product.name,
+          spec: [row.color?.name, row.fit?.name, row.size?.name].filter(Boolean).join(' · '),
+        });
+      }
+    }
+    const shortages = diag?.shortages ?? [];
+    if (shortages.length > 0) {
+      const whId = shortages[0]!.warehouseId;
+      setStockSnap(prev => {
+        const nextBalances: Record<string, string> = prev && prev.warehouseId === whId ? { ...prev.balances } : {};
+        for (const s of shortages) nextBalances[s.skuId] = s.currentQuantity;
+        return { warehouseId: whId, allowNegativeStock, balances: nextBalances };
+      });
+    }
+    const warehouseName = detailRef?.referenceNames.warehouseName ?? matrix.getSnapshot().draft.warehouse?.name ?? '当前出库仓';
+    setNegativeStockModal({
+      allowNegativeStock,
+      warehouseName,
+      salesId: target.salesId,
+      version: target.version,
+      wasCreate: target.wasCreate,
+      items: shortages.map(s => {
+        const info = infoBySku.get(s.skuId);
+        return {
+          skuId: s.skuId,
+          code: info?.code || s.skuId,
+          name: info?.name ?? '',
+          spec: info?.spec ?? '',
+          currentQuantity: s.currentQuantity,
+          outQuantity: s.deltaQuantity.startsWith('-') ? s.deltaQuantity.slice(1) : s.deltaQuantity,
+          afterQuantity: s.afterQuantity,
+        };
+      }),
+    });
+    return true;
+  }, [editor, matrix]);
+
+  const continueSavedApprove = useCallback(async (savedVersion: number, confirmNegativeStock = false) => {
     if (!docId) return;
     pendingApproveVersion.current = savedVersion;
     const refreshedOk = await refreshCommitted(true);
@@ -552,7 +841,7 @@ export function SalesDetailDrawerV2(p: {
       setNotice('单据已保存，但期间已被其他人修改，请核对最新内容后再审核。');
       return;
     }
-    const result = await submitDisplayedAction(refreshed, 'APPROVE');
+    const result = await submitDisplayedAction(refreshed, 'APPROVE', confirmNegativeStock ? { confirmNegativeStock: true } : undefined);
     if (!scope.active) return;
     if (result === 'committed') {
       await refreshCommitted();
@@ -563,32 +852,40 @@ export function SalesDetailDrawerV2(p: {
       await runDetail();
       setNotice('单据已更新，请核对最新内容后再操作。');
     } else {
+      const writeErr = commands.getSnapshot().write.error;
       if (!['submitting', 'checking', 'replaying', 'uncertain'].includes(commands.getSnapshot().write.phase)) {
         autoEditVersion.current = null;
         setAutoEditRetryEpoch(n => n + 1);
       }
+      if (tryHandleNegativeStockError(writeErr, { salesId: refreshed.document.header.id, version: refreshed.document.header.version, wasCreate: false }, refreshed)) {
+        return;
+      }
       setNotice(commands.getSnapshot().notice ?? '单据已保存，但审核尚未完成，请核对后重试。');
     }
-  }, [docId, refreshCommitted, scope.active, detailQuery, submitDisplayedAction, runDetail, commands]);
+  }, [docId, refreshCommitted, scope.active, detailQuery, submitDisplayedAction, runDetail, commands, tryHandleNegativeStockError]);
 
-  const approveNewlyCreated = useCallback(async (salesId: string, version: number) => {
+  const approveNewlyCreated = useCallback(async (salesId: string, version: number, confirmNegativeStock = false) => {
     setApproving(true);
     try {
       editor.discardEditor(true);
       const opened = await editor.openExisting(salesId);
       if (!scope.active) return;
-      const reopened = editor.getSnapshot().command.editor?.detail?.document.header;
+      const reopenedDetail = editor.getSnapshot().command.editor?.detail ?? null;
+      const reopened = reopenedDetail?.document.header;
       if (opened && reopened && reopened.version === version && reopened.status === 'DRAFT') {
-        await editor.submit('APPROVE');
+        await editor.submit('APPROVE', confirmNegativeStock ? { confirmNegativeStock: true } : undefined);
         if (!scope.active) return;
         const after = editor.getSnapshot().command.write;
         if (['submitting', 'checking', 'replaying', 'uncertain'].includes(after.phase)) return;
+        if (after.phase === 'rejected' && tryHandleNegativeStockError(after.error, { salesId, version, wasCreate: true }, reopenedDetail)) {
+          return;
+        }
       }
       if (scope.active) finishCreatedToView(salesId);
     } finally {
       if (scope.active) setApproving(false);
     }
-  }, [editor, scope.active, finishCreatedToView]);
+  }, [editor, scope.active, finishCreatedToView, tryHandleNegativeStockError]);
 
   const recover = useCallback(async (work: Promise<boolean>) => {
     await work;
@@ -700,15 +997,20 @@ export function SalesDetailDrawerV2(p: {
       && isNonRetailCustomer(draft.customer)
       && (money === null || money.netDueMinor !== 0n);
     const allSettlementsEmpty = draft.settlements.length === 0 || draft.settlements.every(s => !s.method && !s.account && s.amount.trim() === '');
+    const isZeroNet = money !== null && money.netDueMinor === 0n;
     const hasSettlementErr = draft.settlements.some(s => {
       if (!s.method && !s.account && s.amount.trim() === '' && s.direction === 'RECEIVE') return false;
+      if (isZeroNet && s.amount.trim() === '') return false;
       if (isExplicitZeroSettlementRow(s)) return requiresSalespersonPayment;
       return !s.method || !s.account || parseYuanToMinor(s.amount) === null;
     });
+    const canShowCreditHint = !caps.disallowZeroCreditSale && isNonRetailCustomer(draft.customer) && !draft.isCutoffHistory;
     const creditActionHint = draft.businessType === 'RETURN' ? '不退款（冲抵余额）' : '本单挂账';
     const settleActionLabel = draft.businessType === 'RETURN' ? '退款' : '收款';
     if (hasSettlementErr || (requiresSalespersonPayment && allSettlementsEmpty)) {
-      fErr.settlement = requiresSalespersonPayment ? `请补全支付方式、账户与实${settleActionLabel}金额` : `请补全支付方式、账户与金额，或勾选「${creditActionHint}」`;
+      fErr.settlement = canShowCreditHint
+        ? `请补全支付方式、账户与金额，或勾选「${creditActionHint}」`
+        : `请补全支付方式、账户与实${settleActionLabel}金额`;
     } else if (requiresNonRetailDeclaration && allSettlementsEmpty) {
       fErr.settlement = `请填写${settleActionLabel}信息，或勾选「${creditActionHint}」`;
     }
@@ -723,17 +1025,50 @@ export function SalesDetailDrawerV2(p: {
     return true;
   };
 
-  const handleSaveCreate = async (andApprove: boolean) => {
+  const collectActiveBelowMinItems = (): readonly SalesBelowMinimumItem[] => {
+    if (activeMatrix) {
+      const draft = matrix.getSnapshot().draft;
+      if (!caps.hideWholesalePrices && isNonRetailCustomer(draft.customer)) return [];
+      return findBelowMinimumMatrixRows(draft.rows.map(r => {
+        const spec = [r.color?.name, r.fit?.name, r.size?.name].filter(Boolean).join(' · ');
+        return {
+          ...r,
+          key: r.id,
+          ...(spec ? { specLabel: spec } : {}),
+        };
+      }));
+    }
+    if (data && data.document.header.status === 'DRAFT') {
+      const cp = data.customerPricing;
+      const nonRetailDetail = Boolean(cp && (cp.isHallDefaultCustomer !== undefined ? !cp.isHallDefaultCustomer : cp.priceTier !== 'retail_price'));
+      if (!caps.hideWholesalePrices && nonRetailDetail) return [];
+      return findBelowMinimumDetailLines(data);
+    }
+    return [];
+  };
+
+  const handleSaveCreate = async (andApprove: boolean, skipBelowMinConfirm = false) => {
     if (sizeGroupBlocked) { setNotice('商品尺码组尚未读取完成，请重试加载后再操作。'); return; }
     if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成后再保存。'); return; }
     if (!validateMatrixBeforeSave()) return;
+    if (!skipBelowMinConfirm) {
+      const below = collectActiveBelowMinItems();
+      if (below.length > 0) {
+        setBelowMinModal({
+          intent: andApprove ? (caps.blockBelowMinimumApprove ? 'BLOCK_APPROVE' : 'APPROVE_CREATE') : 'SAVE_CREATE',
+          items: below,
+        });
+        return;
+      }
+    }
     const built = matrix.buildSaveProposal(null);
     if (!built.ok) return;
 
+    const effectiveApprove = andApprove && caps.canApprove;
     stopScan();
     setNotice('');
-    approveAfterSavePending.current = andApprove;
-    if (andApprove) setApproving(true);
+    approveAfterSavePending.current = effectiveApprove;
+    if (effectiveApprove) setApproving(true);
     try {
       editor.discardEditor(true);
       await commands.submitProposal(built.proposal);
@@ -754,7 +1089,7 @@ export function SalesDetailDrawerV2(p: {
     }
   };
 
-  const handleSaveExisting = async () => {
+  const handleSaveExisting = async (skipBelowMinConfirm = false) => {
     if (preservingEdit) {
       setNotice('');
       await editor.save();
@@ -765,6 +1100,13 @@ export function SalesDetailDrawerV2(p: {
     if (sizeGroupBlocked) { setNotice('商品尺码组尚未读取完成，请重试加载后再保存。'); return; }
     if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成后再保存。'); return; }
     if (!validateMatrixBeforeSave()) return;
+    if (!skipBelowMinConfirm) {
+      const below = collectActiveBelowMinItems();
+      if (below.length > 0) {
+        setBelowMinModal({ intent: 'SAVE_EXISTING', items: below });
+        return;
+      }
+    }
     const origLines = new Set<string>(data.document.lines.map(l => l.id));
     const origSettlements = new Set<string>(data.document.settlements.map(s => s.id));
     const built = matrix.buildSaveProposal(data.document.header.id, origLines, origSettlements, data.document.header.note);
@@ -778,10 +1120,25 @@ export function SalesDetailDrawerV2(p: {
     if (commands.getSnapshot().write.phase === 'committed') await refreshCommitted();
   };
 
+  const requestExistingApprove = () => {
+    if (editing && !validateMatrixBeforeSave()) return;
+    const below = collectActiveBelowMinItems();
+    if (below.length > 0) {
+      setBelowMinModal({
+        intent: caps.blockBelowMinimumApprove ? 'BLOCK_APPROVE' : 'APPROVE_EXISTING',
+        items: below,
+      });
+      return;
+    }
+    setConfirm('APPROVE');
+  };
+
   const handleStatusConfirm = async () => {
     const action = confirm;
     setConfirm(null);
     if (!action || !data) return;
+    if (action === 'APPROVE' && !caps.canApprove) return;
+    if (action === 'UNAPPROVE' && !caps.canUnapprove) return;
     if (editing && (action === 'APPROVE' || action === 'VOID') && scanPendingRef.current > 0) {
       setNotice('还有扫码未处理，请等待核对完成后再操作。');
       return;
@@ -846,10 +1203,14 @@ export function SalesDetailDrawerV2(p: {
         await runDetail();
         setNotice('单据已更新，请核对最新内容后再操作。');
       } else {
+        const failWrite = commands.getSnapshot().write;
         const failNotice = commands.getSnapshot().notice;
         // Keep user in editing/preservingEdit mode when approve/void fails so they can fix directly
         if (wasPreserving && data) {
           await editor.openExisting(data.document.header.id).catch(() => {});
+        }
+        if (action === 'APPROVE' && tryHandleNegativeStockError(failWrite.error, { salesId: data.document.header.id, version: data.document.header.version, wasCreate: false }, data)) {
+          return;
         }
         setNotice(failNotice ?? '状态操作尚未完成，请检查后重试。');
       }
@@ -991,7 +1352,16 @@ export function SalesDetailDrawerV2(p: {
   );
 
   const collapseOutputIntoMore = Boolean(!isCreate && h && splitActive && h.status !== 'VOID');
+  const handleExportWorkbook = () => {
+    if (!data || !canOutput) return;
+    try {
+      downloadSalesWorkbook(data);
+    } catch {
+      setNotice('导出 Excel 失败，请稍后重试。');
+    }
+  };
   const moreMenuItems = [
+    ...(collapseOutputIntoMore ? [{ key: 'export', label: '导出 Excel', disabled: !canOutput }] : []),
     ...(collapseOutputIntoMore && caps.canPrintLabels
       ? [{ key: 'labels', label: '打印吊牌', disabled: !canOutput || docLabelLines.length === 0 }]
       : []),
@@ -1002,30 +1372,41 @@ export function SalesDetailDrawerV2(p: {
   const hasRightPrimaryAction = isCreate
     || editing
     || preservingEdit
-    || (canEditDraft && h?.status === 'DRAFT')
+    || (canEditDraft && h?.status === 'DRAFT' && (!unsupportedEdit || caps.canApprove))
     || (caps.canUnapprove && !retiredExchange && h?.status === 'APPROVED');
-  const outputDisabledTitle = existingDirty ? '请先保存当前修改后再打印' : undefined;
-  const belowMinBlockTitle = salespersonBelowMin ? '有商品成交单价低于最低售价，营业员无法审核，请先保存草稿并联系仓库人员或管理员审核' : undefined;
+  const outputDisabledTitle = existingDirty ? '请先保存当前修改后再输出' : undefined;
+  const belowMinBlockTitle = salespersonBelowMin ? '有商品成交单价低于最低售价，营业员无法审核，点击查看明细最低售价' : undefined;
 
   const drawerExtra = isCreate ? (
     <div className="td-head-actions">
-      <UiButton disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(false)}>
+      <UiButton
+        type={caps.canApprove ? 'secondary' : 'primary'}
+        disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
+        onClick={() => void handleSaveCreate(false)}
+      >
         {busy && !approving ? '保存中…' : '保存'}
       </UiButton>
-      <UiButton
-        type="primary"
-        disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked || salespersonBelowMin}
-        title={belowMinBlockTitle}
-        onClick={() => void handleSaveCreate(true)}
-      >
-        {approving ? '保存并审核中…' : '保存并审核'}
-      </UiButton>
+      {caps.canApprove ? (
+        <UiButton
+          type="primary"
+          disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
+          title={belowMinBlockTitle}
+          onClick={() => void handleSaveCreate(true)}
+        >
+          {approving ? '保存并审核中…' : '保存并审核'}
+        </UiButton>
+      ) : null}
     </div>
   ) : h && !autoEditPending ? (
     <div className="td-head-actions">
       <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={() => setPrintOpen(true)}>
         打印
       </UiButton>
+      {!splitActive ? (
+        <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={handleExportWorkbook}>
+          导出 Excel
+        </UiButton>
+      ) : null}
       {!splitActive && h.status !== 'VOID' && caps.canPrintLabels ? (
         <UiButton disabled={!canOutput || docLabelLines.length === 0} title={outputDisabledTitle} onClick={openWholeDocLabels}>
           打印吊牌
@@ -1038,7 +1419,8 @@ export function SalesDetailDrawerV2(p: {
           items={moreMenuItems}
           disabled={busy}
           onSelect={key => {
-            if (key === 'labels') openWholeDocLabels();
+            if (key === 'export') handleExportWorkbook();
+            else if (key === 'labels') openWholeDocLabels();
             else if (key === 'history') setHistoryOpen(true);
             else if (key === 'void') setConfirm('VOID');
           }}
@@ -1048,43 +1430,51 @@ export function SalesDetailDrawerV2(p: {
       {editing ? (
         <>
           <UiButton
+            type={caps.canApprove ? 'secondary' : 'primary'}
             disabled={busy || customerRefreshing || !existingDirty || scanPendingCount > 0 || sizeGroupBlocked}
             title={!existingDirty ? '暂无未保存修改' : undefined}
             onClick={() => void handleSaveExisting()}
           >
             {busy && !preparing ? '保存中…' : '保存'}
           </UiButton>
-          <UiButton
-            type="primary"
-            disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked || salespersonBelowMin}
-            title={belowMinBlockTitle}
-            onClick={() => setConfirm('APPROVE')}
-          >
-            {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
-          </UiButton>
+          {caps.canApprove ? (
+            <UiButton
+              type="primary"
+              disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
+              title={belowMinBlockTitle}
+              onClick={requestExistingApprove}
+            >
+              {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
+            </UiButton>
+          ) : null}
         </>
       ) : preservingEdit ? (
         <>
           <UiButton
+            type={caps.canApprove ? 'secondary' : 'primary'}
             disabled={busy || !existingDirty}
             title={!existingDirty ? '暂无未保存修改' : undefined}
             onClick={() => void handleSaveExisting()}
           >
             {busy && !preparing ? '保存中…' : '保存'}
           </UiButton>
-          <UiButton
-            type="primary"
-            disabled={busy || salespersonBelowMin}
-            title={belowMinBlockTitle}
-            onClick={() => setConfirm('APPROVE')}
-          >
-            {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
-          </UiButton>
+          {caps.canApprove ? (
+            <UiButton
+              type="primary"
+              disabled={busy}
+              title={belowMinBlockTitle}
+              onClick={requestExistingApprove}
+            >
+              {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
+            </UiButton>
+          ) : null}
         </>
       ) : canEditDraft && h.status === 'DRAFT' ? (
         <>
           {!unsupportedEdit ? <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton> : null}
-          <UiButton type="primary" disabled={busy || salespersonBelowMin} title={belowMinBlockTitle} onClick={() => setConfirm('APPROVE')}>审核</UiButton>
+          {caps.canApprove ? (
+            <UiButton type="primary" disabled={busy} title={belowMinBlockTitle} onClick={requestExistingApprove}>审核</UiButton>
+          ) : null}
         </>
       ) : caps.canUnapprove && !retiredExchange && h.status === 'APPROVED' ? (
         <UiButton disabled={busy} onClick={() => setConfirm('UNAPPROVE')}>弃审</UiButton>
@@ -1255,7 +1645,7 @@ export function SalesDetailDrawerV2(p: {
       >
         <div className="td-alerts">
           {(() => {
-            const displayNotice = notice || editorState.notice || writeState.notice;
+            const displayNotice = negativeStockModal ? null : (notice || editorState.notice || writeState.notice);
             return displayNotice ? (
               <UiAlertBar tone="info" label="提示" onClose={() => setNotice('')}>
                 {displayNotice}
@@ -1331,6 +1721,7 @@ export function SalesDetailDrawerV2(p: {
             onToggleScan={toggleScan}
             onOpenRowLabel={req => { if (caps.canPrintLabels) setLabelModal(req); }}
             onFooterChange={setFooterStats}
+            {...(stockHintsByRowId ? { stockHintsByRowId } : {})}
           />
         ) : invalidDocId ? (
           <UiAlertBar tone="danger" label="地址无效" actions={<UiButton type="primary" onClick={() => onCloseRef.current()}>返回列表</UiButton>}>
@@ -1354,6 +1745,7 @@ export function SalesDetailDrawerV2(p: {
             {...(preservingEdit && editorState.input
               ? {
                   preservingMode: {
+                    businessDate: editorState.input.businessDate,
                     note: preservingNote,
                     busy,
                     canReassignHall: Boolean(editor.historicalHallReferenceReader),
@@ -1364,6 +1756,7 @@ export function SalesDetailDrawerV2(p: {
                             : '已选择新营业厅与出库仓（保存后生效）',
                         }
                       : {}),
+                    onBusinessDateChange: nextDate => editor.updateInput({ ...editorState.input!, businessDate: nextDate }),
                     onNoteChange: nextNote => editor.updateInput({ ...editorState.input!, note: nextNote }),
                     onApplyHallWarehouse: (hall, wh) => {
                       setPendingHallNames({ hallName: hall.name, warehouseName: wh.name });
@@ -1377,6 +1770,7 @@ export function SalesDetailDrawerV2(p: {
             onOpenRowLabel={req => { if (caps.canPrintLabels) setLabelModal(req); }}
             onNotice={setNotice}
             denied={denied}
+            {...(stockHintsByLineId ? { stockHintsByLineId } : {})}
           />
         )}
       </UiDrawer>
@@ -1394,6 +1788,193 @@ export function SalesDetailDrawerV2(p: {
         }
       >
         <p style={{ margin: 0 }}>{writeState.notice ?? '刚才网络波动，暂不确定是否已存好。可先查一下保存结果，确认未保存再重发。'}</p>
+      </UiModal>
+
+      <UiModal
+        visible={belowMinModal !== null}
+        title={belowMinModal?.intent === 'BLOCK_APPROVE' ? '成交单价低于最低售价，无法审核' : '成交单价低于最低售价，确认继续吗？'}
+        width={600}
+        onCancel={() => setBelowMinModal(null)}
+        footer={
+          belowMinModal?.intent === 'BLOCK_APPROVE' ? (
+            <>
+              <UiButton onClick={() => setBelowMinModal(null)}>我知道了</UiButton>
+              {isCreate ? (
+                <UiButton
+                  type="primary"
+                  disabled={busy}
+                  onClick={() => {
+                    setBelowMinModal(null);
+                    void handleSaveCreate(false, true);
+                  }}
+                >
+                  仅保存草稿
+                </UiButton>
+              ) : editing && existingDirty ? (
+                <UiButton
+                  type="primary"
+                  disabled={busy}
+                  onClick={() => {
+                    setBelowMinModal(null);
+                    void handleSaveExisting(true);
+                  }}
+                >
+                  仅保存草稿
+                </UiButton>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <UiButton onClick={() => setBelowMinModal(null)}>返回修改</UiButton>
+              <UiButton
+                type="primary"
+                status="danger"
+                disabled={busy}
+                onClick={() => {
+                  const intent = belowMinModal?.intent;
+                  setBelowMinModal(null);
+                  if (intent === 'SAVE_CREATE') void handleSaveCreate(false, true);
+                  else if (intent === 'APPROVE_CREATE') void handleSaveCreate(true, true);
+                  else if (intent === 'SAVE_EXISTING') void handleSaveExisting(true);
+                  else if (intent === 'APPROVE_EXISTING') setConfirm('APPROVE');
+                }}
+              >
+                {belowMinModal?.intent === 'APPROVE_CREATE' || belowMinModal?.intent === 'APPROVE_EXISTING' ? '确认并审核' : '确认保存'}
+              </UiButton>
+            </>
+          )
+        }
+      >
+        <p className="td-confirm-lead">
+          {belowMinModal?.intent === 'BLOCK_APPROVE'
+            ? <>共 <strong>{belowMinModal.items.length}</strong> 款商品低于最低售价，营业员不可审核，可调整单价或先存草稿后联系管理员：</>
+            : <>共 <strong>{belowMinModal?.items.length ?? 0}</strong> 款商品成交单价低于最低售价，请核对后再继续：</>}
+        </p>
+        <div className="td-confirm-table-wrap">
+          <table className="td-confirm-table">
+            <thead>
+              <tr>
+                <th>商品 / 规格</th>
+                <th className="is-num">成交单价</th>
+                <th className="is-num">最低售价</th>
+                <th className="is-num">低于底价</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(belowMinModal?.items ?? []).map(item => (
+                <tr key={item.rowKey}>
+                  <td>
+                    <div className="td-confirm-prod">
+                      <div className="td-confirm-prod-main">
+                        <span className="td-confirm-code">{item.productCode || item.productLabel}</span>
+                        {item.productName ? <span className="td-confirm-name" title={item.productName}>{item.productName}</span> : null}
+                      </div>
+                      {item.specLabel ? <span className="td-confirm-spec">{item.specLabel}</span> : null}
+                    </div>
+                  </td>
+                  <td className="is-num">
+                    <span className={belowMinModal?.intent === 'BLOCK_APPROVE' ? 'td-confirm-num-danger' : 'td-confirm-num-warn'}>
+                      ¥{item.dealPrice}
+                    </span>
+                  </td>
+                  <td className="is-num">
+                    <span className="td-confirm-num-strong">¥{item.minimumPrice}</span>
+                  </td>
+                  <td className="is-num">
+                    <span className="td-confirm-pill-danger">
+                      {item.diffAmount ? `-¥${item.diffAmount}` : '—'}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </UiModal>
+
+      <UiModal
+        visible={negativeStockModal !== null}
+        title={negativeStockModal?.allowNegativeStock ? '审核后将产生负库存，确认继续审核吗？' : '当前库存不足，无法审核'}
+        width={600}
+        onCancel={() => {
+          const target = negativeStockModal;
+          setNegativeStockModal(null);
+          if (target?.wasCreate) finishCreatedToView(target.salesId);
+        }}
+        footer={
+          negativeStockModal?.allowNegativeStock ? (
+            <>
+              <UiButton
+                onClick={() => {
+                  const target = negativeStockModal;
+                  setNegativeStockModal(null);
+                  if (target?.wasCreate) finishCreatedToView(target.salesId);
+                }}
+              >
+                返回修改
+              </UiButton>
+              <UiButton
+                type="primary"
+                status="danger"
+                disabled={busy}
+                onClick={() => void handleConfirmNegativeStockApprove()}
+              >
+                确认负库存审核
+              </UiButton>
+            </>
+          ) : (
+            <UiButton
+              type="primary"
+              onClick={() => {
+                const target = negativeStockModal;
+                setNegativeStockModal(null);
+                if (target?.wasCreate) finishCreatedToView(target.salesId);
+              }}
+            >
+              我知道了
+            </UiButton>
+          )
+        }
+      >
+        <p className="td-confirm-lead">
+          {negativeStockModal?.allowNegativeStock
+            ? <>「<strong>{negativeStockModal.warehouseName}</strong>」共 <strong>{negativeStockModal.items.length}</strong> 款商品审核后将变为负库存，请核对后确认：</>
+            : <>「<strong>{negativeStockModal?.warehouseName ?? '当前出库仓'}</strong>」不允许负库存审核，单据已存为草稿，请补货或调整数量：</>}
+        </p>
+        <div className="td-confirm-table-wrap">
+          <table className="td-confirm-table">
+            <thead>
+              <tr>
+                <th>商品 / 规格</th>
+                <th className="is-num">当前库存</th>
+                <th className="is-num">本次出库</th>
+                <th className="is-num">审核后</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(negativeStockModal?.items ?? []).map(item => (
+                <tr key={item.skuId}>
+                  <td>
+                    <div className="td-confirm-prod">
+                      <div className="td-confirm-prod-main">
+                        <span className="td-confirm-code">{item.code}</span>
+                        {item.name ? <span className="td-confirm-name" title={item.name}>{item.name}</span> : null}
+                      </div>
+                      {item.spec ? <span className="td-confirm-spec">{item.spec}</span> : null}
+                    </div>
+                  </td>
+                  <td className="is-num">
+                    <span className="td-confirm-num-strong">{item.currentQuantity} 件</span>
+                  </td>
+                  <td className="is-num">{item.outQuantity} 件</td>
+                  <td className="is-num">
+                    <span className="td-confirm-pill-danger">{item.afterQuantity} 件</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </UiModal>
 
       <UiModal

@@ -9,7 +9,7 @@ import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
 import { SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsEditorDrawer, SettingsField, SettingsInstantFilterBar, SettingsTabs, useDebouncedCallback, useSettingsNotice, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { PartiesRouteState } from './routes-core.ts';
-import { canWriteSettings, createSettingsAuditCapability, formatCreditLimit, makeRequestKey, SETTINGS_PAGE_SIZES, shouldIgnoreRowClick, toSettingsPageSize } from './settings-shared.ts';
+import { canWriteSettings, createSettingsAuditCapability, formatCreditLimit, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, shouldIgnoreRowClick, toSettingsPageSize } from './settings-shared.ts';
 
 const STATUS_MULTI_CHOICES = [{ value: 'ENABLED', label: '正常' }, { value: 'DISABLED', label: '已停用' }] as const;
 const TIER_OPTS = CUSTOMER_PRICE_TIER_OPTIONS.map(o => ({ value: o.value, label: o.label }));
@@ -94,7 +94,7 @@ function PartyTab(p: { readonly controller: PartyMaintenanceController; readonly
       ),
     },
   ];
-  const errMsg = query.error instanceof PartyClientError && query.error.kind === 'forbidden' ? '无权读取此资料。' : query.error instanceof PartyClientError && query.error.kind === 'unauthenticated' ? '登录已失效。' : '资料读取失败，请重试。';
+  const errMsg = readSettingsErrorMessage(query.error);
   return (
     <UiListPage>
       <UiPageHeader
@@ -105,7 +105,7 @@ function PartyTab(p: { readonly controller: PartyMaintenanceController; readonly
       <SettingsTabs items={(['CUSTOMER', 'SUPPLIER'] as const).map(k => ({ key: k, label: partyLabels[k], active: k === kind, onSelect: () => p.onSelectKind(k) }))} />
       <UiFilterRegion aria-label={`${label}筛选`}>
         <SettingsInstantFilterBar
-          className="nj-settings-filter-compact"
+          compact
           hasActiveFilter={hasActiveFilter}
           onReset={handleReset}
           fields={[
@@ -205,7 +205,7 @@ function PartyEditor({ controller, readOnly, canViewAudit, onOpenRecordAudit }: 
       >
         <div className="td-modal-stack">
           {ed.phase === 'loading' ? <span className="nj-settings-field-help">{`正在读取当前${label}资料…`}</span>
-            : ed.phase === 'error' ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void controller.retryDetail()}>重试</UiButton>}>{ed.readError?.kind === 'not-found' ? '找不到这条资料。' : '资料读取失败，请重试。'}</UiAlertBar>
+            : ed.phase === 'error' ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void controller.retryDetail()}>重试</UiButton>}>{readSettingsErrorMessage(ed.readError)}</UiAlertBar>
             : alreadyTarget ? <UiAlertBar tone="info" label="状态已更新">{`「${ed.record?.name ?? ''}」当前已经是${isDisable ? '已停用' : '正常'}状态，无需重复操作。`}</UiAlertBar>
             : <p className="nj-settings-modal-copy">{isDisable ? `停用「${ed.record?.name ?? ''}」后，新单据将不能再选择此${label}，历史单据不受影响。` : `恢复「${ed.record?.name ?? ''}」后，新单据可以重新选择此${label}。`}</p>}
           {state.notice ? <UiAlertBar tone="danger" label="提示">{state.notice}</UiAlertBar> : null}
@@ -237,13 +237,6 @@ function PartyEditor({ controller, readOnly, canViewAudit, onOpenRecordAudit }: 
       loadingLabel={`正在读取当前${label}资料…`}
       autoFocusFirst={ed.action === 'CREATE'}
       onViewAudit={ed.record && canViewAudit ? () => onOpenRecordAudit(ed.record!) : undefined}
-      secondaryAction={ed.action === 'EDIT' && ed.record && !readOnly ? {
-        label: ed.record.enabled ? '停用' : '恢复',
-        danger: ed.record.enabled,
-        disabled: locked || dirty || Boolean(ed.current),
-        title: dirty ? `请先保存或放弃当前修改后再${ed.record.enabled ? '停用' : '恢复'}` : undefined,
-        onClick: () => void controller.openExisting(ed.record!.id, ed.record!.enabled ? 'DISABLE' : 'RESTORE'),
-      } : undefined}
       onCancel={() => controller.requestClose()}
       onOk={readOnly ? undefined : handleOk}
       okLabel="保存"
@@ -252,7 +245,7 @@ function PartyEditor({ controller, readOnly, canViewAudit, onOpenRecordAudit }: 
       okTitle={ed.action === 'EDIT' && unchanged ? '暂无未保存修改' : undefined}
       alerts={<>
         {readOnly ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看，保存修改未开放。</UiAlertBar> : null}
-        {ed.phase === 'error' ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void controller.retryDetail()}>重试</UiButton>}>{ed.readError?.kind === 'not-found' ? '找不到这条资料。' : '没打开，填好的内容还在。'}</UiAlertBar> : null}
+        {ed.phase === 'error' ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void controller.retryDetail()}>重试</UiButton>}>{readSettingsErrorMessage(ed.readError)}</UiAlertBar> : null}
         {state.notice ? <UiAlertBar tone="danger" label="提示">{state.notice}</UiAlertBar> : null}
         {w.phase === 'rejected' ? <UiAlertBar tone="danger" label="保存未通过" actions={ed.id ? <UiButton type="text" onClick={() => void controller.readCurrent()}>看最新资料</UiButton> : undefined}>{rejectionMessage(w.error?.code ?? '')}</UiAlertBar> : null}
         {uncertain ? <UiAlertBar tone="warning" label="结果待确认" actions={<><UiButton type="text" onClick={() => void controller.checkReceipt()}>查一下结果</UiButton><UiButton type="text" onClick={() => void controller.replayOriginal()}>再试一次</UiButton></>}>网络刚才抖了一下，还不确定有没有存上，可查回执或重试。</UiAlertBar> : null}

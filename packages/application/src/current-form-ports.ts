@@ -27,11 +27,14 @@ export interface CurrentSalesReferenceItem {
   readonly creditLimit?: string | null;
   readonly balance?: string;
   readonly balanceScoped?: boolean;
+  readonly cashierMode?: "MALL" | "SELF";
+  readonly allowNegativeStock?: boolean;
 }
 export interface CurrentTransferWarehouseQuery extends CurrentFormSearch { readonly direction: "FROM" | "TO" }
 export interface CurrentTransferWarehouse {
   readonly id: EntityId<"warehouse">; readonly name: string; readonly hallId: EntityId<"hall">; readonly hallName: string;
   readonly enabled: boolean; readonly hallEnabled: boolean; readonly hasNonzeroInventory: boolean;
+  readonly allowNegativeStock?: boolean;
 }
 export interface CurrentFormProductQuery extends CurrentFormSearch { readonly context: CurrentFormLineContext; readonly customerId?: EntityId<"customer"> }
 export interface CurrentFormWholesalePrice {
@@ -92,13 +95,23 @@ export interface CurrentFormIdentity {
   readonly accountId: EntityId<"account">; readonly staffId: EntityId<"staff">;
   readonly role: "ADMIN" | "WAREHOUSE" | "SALESPERSON"; readonly hallId: EntityId<"hall"> | null;
 }
+export interface CurrentFormWarehouseStockQuery {
+  readonly warehouseId: EntityId<"warehouse">;
+  readonly skuIds: readonly EntityId<"sku">[];
+}
+export interface CurrentFormWarehouseStockResult {
+  readonly warehouseId: EntityId<"warehouse">;
+  readonly allowNegativeStock: boolean;
+  readonly balances: Readonly<Record<string, string>>;
+}
 export type CurrentFormIntent = { readonly kind: "sales-references"; readonly parameters: CurrentSalesReferenceQuery }
   | { readonly kind: "transfer-warehouses"; readonly parameters: CurrentTransferWarehouseQuery }
   | { readonly kind: "products"; readonly parameters: CurrentFormProductQuery }
   | { readonly kind: "product-skus"; readonly parameters: CurrentFormProductSkuQuery }
   | { readonly kind: "sku-batch"; readonly parameters: CurrentFormSkuBatchQuery }
   | { readonly kind: "saved-edit-sku-batch"; readonly parameters: CurrentFormSkuBatchQuery }
-  | { readonly kind: "barcode"; readonly parameters: CurrentFormBarcodeQuery };
+  | { readonly kind: "barcode"; readonly parameters: CurrentFormBarcodeQuery }
+  | { readonly kind: "warehouse-stock"; readonly parameters: CurrentFormWarehouseStockQuery };
 export type CurrentFormReadGrant = { readonly kind: "all" }
   | { readonly kind: "halls"; readonly hallIds: readonly EntityId<"hall">[] };
 export interface CurrentFormAuthorization {
@@ -108,6 +121,7 @@ export interface CurrentFormAuthorization {
 export interface CurrentFormReader {
   readSavedEditSkuBatch?(actor: ActorContext, parameters: CurrentFormSkuBatchQuery, signal: AbortSignal): Promise<CurrentFormSavedEditSkuBatch>;
   readBarcode?(actor: ActorContext, parameters: CurrentFormBarcodeQuery, signal: AbortSignal): Promise<CurrentFormBarcodeResult>;
+  readWarehouseStock?(actor: ActorContext, parameters: CurrentFormWarehouseStockQuery, signal: AbortSignal): Promise<CurrentFormWarehouseStockResult>;
   readSalesReferences(actor: ActorContext, parameters: CurrentSalesReferenceQuery, signal: AbortSignal, mode?: "AUTHENTICATED_SELF"): Promise<CurrentFormPage<CurrentSalesReferenceItem>>;
   readTransferWarehouses(actor: ActorContext, parameters: CurrentTransferWarehouseQuery, signal: AbortSignal): Promise<CurrentFormPage<CurrentTransferWarehouse>>;
   readProducts(actor: ActorContext, parameters: CurrentFormProductQuery, signal: AbortSignal): Promise<CurrentFormPage<CurrentFormProduct>>;

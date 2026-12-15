@@ -40,6 +40,7 @@ export function resolveSalesOpRole(principal: Pick<AuthenticationPrincipal, 'rol
 export interface SalesRoleCapabilities {
   readonly role: SalesOperationalRole;
   readonly canCreate: boolean;
+  readonly canApprove: boolean;
   readonly canBatchApprove: boolean;
   readonly canUnapprove: boolean;
   readonly canPrintLabels: boolean;
@@ -53,12 +54,14 @@ export function getSalesRoleCapabilities(principal: Pick<AuthenticationPrincipal
   const role = resolveSalesOpRole(principal);
   const isFinance = role === 'FINANCE';
   const isSalesperson = role === 'SALESPERSON';
+  const isAdminOrWarehouse = role === 'ADMIN' || role === 'WAREHOUSE';
   return {
     role,
     canCreate: !isFinance,
-    canBatchApprove: role === 'ADMIN' || role === 'WAREHOUSE',
-    canUnapprove: role === 'ADMIN' || role === 'WAREHOUSE',
-    canPrintLabels: !isFinance,
+    canApprove: isAdminOrWarehouse,
+    canBatchApprove: isAdminOrWarehouse,
+    canUnapprove: isAdminOrWarehouse,
+    canPrintLabels: isAdminOrWarehouse,
     hideWholesalePrices: isSalesperson,
     lockRetailCustomer: isSalesperson,
     disallowZeroCreditSale: isSalesperson,
@@ -258,14 +261,19 @@ export function salesRowNeedsZeroConfirmation(row: SalesMatrixPricingFields): bo
 
 export interface SalesMatrixRowLike extends SalesMatrixPricingFields {
   readonly key: string;
+  readonly specLabel?: string;
   readonly sizeQuantities: Readonly<Record<string, string>>;
 }
 
 export interface SalesBelowMinimumItem {
   readonly rowKey: string;
+  readonly productCode?: string;
+  readonly productName?: string;
+  readonly specLabel?: string;
   readonly productLabel: string;
   readonly dealPrice: string;
   readonly minimumPrice: string;
+  readonly diffAmount?: string;
 }
 
 export function findBelowMinimumMatrixRows(rows: readonly SalesMatrixRowLike[]): readonly SalesBelowMinimumItem[] {
@@ -286,9 +294,13 @@ export function findBelowMinimumMatrixRows(rows: readonly SalesMatrixRowLike[]):
     if (dealMinor !== null && dealMinor < minMinor) {
       result.push({
         rowKey: row.key,
+        productCode: row.product.code,
+        productName: row.product.name,
+        ...(row.specLabel ? { specLabel: row.specLabel } : {}),
         productLabel: `${row.product.code} ${row.product.name}`.trim(),
         dealPrice: formatMinorToYuan(dealMinor),
         minimumPrice: minRaw,
+        diffAmount: formatMinorToYuan(minMinor - dealMinor),
       });
     }
   }

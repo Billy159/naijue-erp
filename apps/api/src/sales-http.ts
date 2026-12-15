@@ -1,3 +1,4 @@
+import { NegativeStockError } from "../../../packages/domain/src/negative-stock-error.ts";
 import { SalesCreditLimitExceededError, SalesSettlementMismatchError } from "../../../packages/domain/src/sales-settlement-error.ts";
 import { DOCUMENT_PREPARE_MAX_REQUEST_BYTES, DOCUMENT_COMMAND_MAX_REQUEST_BYTES, documentPreparedDraftFitsSaveBudget } from "../../../packages/application/src/document-payload-budget.ts";
 import type { NativeSalesCreateProposal, NativeSalesExistingProposal, NativeSalesExistingPrepared } from "../../../packages/application/src/native-sales-preparation.ts";
@@ -30,6 +31,7 @@ const statuses: Readonly<Record<string, number>> = {
   INVALID_MONEY: 400, MONEY_OVERFLOW: 422, MONEY_PRECISION: 422, MONEY_STORAGE_OVERFLOW: 422, INVALID_VERSION: 400, INVALID_BUSINESS_DATE: 400,
   FORBIDDEN: 403, DESTINATION_SCOPE_FORBIDDEN: 403, DOCUMENT_NOT_FOUND: 404, RECEIPT_NOT_FOUND: 404,
   VERSION_CONFLICT: 409, IDEMPOTENCY_CONFLICT: 409, INVALID_STATE: 409,
+  INSUFFICIENT_STOCK: 409, NEGATIVE_STOCK_CONFIRMATION_REQUIRED: 409,
   UNKNOWN_SETTLEMENT_FACTS: 409, HISTORICAL_SETTLEMENT_FACTS_MISSING: 409, HISTORICAL_HALL_PROVENANCE_REQUIRED: 409, HISTORICAL_SALE_TYPE_CHANGED: 409, HISTORICAL_DISCOUNT_CHANGED: 409,
   SETTLEMENT_METHOD_MISMATCH: 409, IMMUTABLE_SETTLEMENT_METHOD: 409,
   HISTORICAL_POSTING_NOT_IMPLEMENTED: 409, INVENTORY_NOT_READY: 409, MISSING_POSTING_PROVENANCE: 409, UNKNOWN_SNAPSHOT_FACTS: 409, BASELINE_COVERAGE_UNKNOWN: 409,
@@ -72,7 +74,9 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
         ? { settlement: { netDue: error.netDue.toString(), settled: error.settled.toString(), difference: error.difference.toString() } }
         : error instanceof SalesCreditLimitExceededError
           ? { creditLimit: { creditLimit: error.creditLimit.toString() } }
-          : undefined,
+          : error instanceof NegativeStockError
+            ? { negativeStock: { allowNegativeStock: error.allowNegativeStock, shortages: error.shortages } }
+            : undefined,
       internalErrorMessage: "The request could not be completed",
     });
     if (prepare) app.post("/sales/prepare-create", { bodyLimit: DOCUMENT_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {

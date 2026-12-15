@@ -5,9 +5,9 @@ import type { DictionaryListQuery } from '../../../../packages/application/src/d
 import { CURRENT_FORM_SAVED_EDIT_SKU_WIRE_FIELDS } from '../../../../packages/application/src/current-form-ports.ts';
 import { validateDictionaryPage, validateDictionarySizeGroup } from '../../../../packages/application/src/dictionary-read-validation.ts';
 import type { CurrentFormBarcodeQuery, CurrentFormBarcodeResult, CurrentFormPage, CurrentFormProduct, CurrentFormProductQuery, CurrentFormProductSkuQuery, CurrentFormSku,
-  CurrentFormSkuBatchQuery, CurrentFormSavedEditSkuBatch, CurrentFormSavedEditProduct, CurrentSalesReferenceItem, CurrentSalesReferenceQuery, CurrentTransferWarehouse, CurrentTransferWarehouseQuery } from '../../../../packages/application/src/current-form-ports.ts';
+  CurrentFormSkuBatchQuery, CurrentFormSavedEditSkuBatch, CurrentFormSavedEditProduct, CurrentFormWarehouseStockQuery, CurrentFormWarehouseStockResult, CurrentSalesReferenceItem, CurrentSalesReferenceQuery, CurrentTransferWarehouse, CurrentTransferWarehouseQuery } from '../../../../packages/application/src/current-form-ports.ts';
 import { parseCurrentSalesReferenceQuery, parseCurrentTransferWarehouseQuery, parseCurrentFormProductQuery,
-  parseCurrentFormProductSkuQuery, parseCurrentFormSkuBatchQuery, parseCurrentFormBarcodeQuery } from '../../../../packages/application/src/current-form-validation.ts';
+  parseCurrentFormProductSkuQuery, parseCurrentFormSkuBatchQuery, parseCurrentFormBarcodeQuery, parseCurrentFormWarehouseStockQuery } from '../../../../packages/application/src/current-form-validation.ts';
 import { entityId } from '../../../../packages/domain/src/values.ts';
 import type { EntityKind, EntityId } from '../../../../packages/domain/src/values.ts';
 import { createHttpJsonQuery } from '../transport/http-query.ts';
@@ -50,7 +50,7 @@ function signedPrice(value: unknown): string {
   if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d*)\.\d{2}$/.test(value)) invalid(); return value;
 }
 function salesReference(value: unknown, parameters: CurrentSalesReferenceQuery, recommendation?: 'AVAILABLE' | 'UNAVAILABLE'): CurrentSalesReferenceItem {
-  const row = object(value, ['id', 'name', 'code', 'hallId', 'hallName', 'paymentMethodId', 'paymentMethodName'], ['isRecommended', 'priceTier', 'creditLimit', 'balance', 'balanceScoped', 'isHallDefaultCustomer']);
+  const row = object(value, ['id', 'name', 'code', 'hallId', 'hallName', 'paymentMethodId', 'paymentMethodName'], ['isRecommended', 'priceTier', 'creditLimit', 'balance', 'balanceScoped', 'isHallDefaultCustomer', 'cashierMode', 'allowNegativeStock']);
   const kind = ({ hall: 'hall', customer: 'customer', salesperson: 'staff', warehouse: 'warehouse', paymentMethod: 'paymentMethod', paymentAccount: 'paymentAccount' } as const)[parameters.kind];
   const nativeId = id(kind, row.id), hallId = row.hallId === null ? null : id('hall', row.hallId), hallName = nullableText(row.hallName);
   const paymentMethodId = row.paymentMethodId === null ? null : id('paymentMethod', row.paymentMethodId), paymentMethodName = nullableText(row.paymentMethodName);
@@ -67,6 +67,11 @@ function salesReference(value: unknown, parameters: CurrentSalesReferenceQuery, 
   const balance = Object.hasOwn(row, 'balance') ? signedPrice(row.balance) : undefined;
   const balanceScoped = Object.hasOwn(row, 'balanceScoped') ? boolean(row.balanceScoped) : undefined;
   const isHallDefaultCustomer = Object.hasOwn(row, 'isHallDefaultCustomer') ? boolean(row.isHallDefaultCustomer) : undefined;
+  const hasCashierMode = Object.hasOwn(row, 'cashierMode');
+  if (hasCashierMode && (parameters.kind !== 'hall' || (row.cashierMode !== 'MALL' && row.cashierMode !== 'SELF'))) invalid();
+  const hasAllowNeg = Object.hasOwn(row, 'allowNegativeStock');
+  if (hasAllowNeg && (parameters.kind !== 'hall' && parameters.kind !== 'warehouse')) invalid();
+  const allowNegativeStock = hasAllowNeg ? boolean(row.allowNegativeStock) : undefined;
   return Object.freeze({
     ...(Object.hasOwn(row, 'isRecommended') ? { isRecommended: boolean(row.isRecommended) } : {}),
     ...(Object.hasOwn(row, 'priceTier') ? { priceTier: row.priceTier as CustomerPriceTier } : {}),
@@ -74,15 +79,18 @@ function salesReference(value: unknown, parameters: CurrentSalesReferenceQuery, 
     ...(balance !== undefined ? { balance } : {}),
     ...(balanceScoped !== undefined ? { balanceScoped } : {}),
     ...(isHallDefaultCustomer !== undefined ? { isHallDefaultCustomer } : {}),
+    ...(hasCashierMode ? { cashierMode: row.cashierMode as 'MALL' | 'SELF' } : {}),
+    ...(allowNegativeStock !== undefined ? { allowNegativeStock } : {}),
     id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName
   });
 }
 function warehouse(value: unknown, _parameters: CurrentTransferWarehouseQuery): CurrentTransferWarehouse {
-  const row = object(value, ['id', 'name', 'hallId', 'hallName', 'enabled', 'hallEnabled', 'hasNonzeroInventory']);
+  const row = object(value, ['id', 'name', 'hallId', 'hallName', 'enabled', 'hallEnabled', 'hasNonzeroInventory'], ['allowNegativeStock']);
   const enabled = boolean(row.enabled), hasNonzeroInventory = boolean(row.hasNonzeroInventory);
   if (!enabled) invalid();
   return Object.freeze({ id: id('warehouse', row.id), name: text(row.name), hallId: id('hall', row.hallId), hallName: text(row.hallName),
-    enabled, hallEnabled: boolean(row.hallEnabled), hasNonzeroInventory });
+    enabled, hallEnabled: boolean(row.hallEnabled), hasNonzeroInventory,
+    ...(Object.hasOwn(row, 'allowNegativeStock') ? { allowNegativeStock: boolean(row.allowNegativeStock) } : {}) });
 }
 function product(value: unknown): CurrentFormProduct {
   const row = object(value, ['id', 'code', 'name', 'retailPrice', 'minimumPriceAvailability'], ['category', 'sizeGroupId', 'minimumPrice', 'customerPrice', 'priceFallbackToRetail', 'wholesalePrices', 'lastDealPrice', 'lastDealDate']);
@@ -130,6 +138,7 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
   const customerHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','customer-v3');return options.fetch(input,{...init,headers});}});
   const productHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-product-pricing','product-pricing-v2');return options.fetch(input,{...init,headers});}});
   const selfSalespersonHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-salesperson','self-v1');return options.fetch(input,{...init,headers});}});
+  const hallHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','hall-v1');return options.fetch(input,{...init,headers});}});
   const warehouseHttp=createHttpJsonQuery({...options,fetch:(input,init)=>{const headers=new Headers(init.headers);headers.set('x-naijue-current-form-recommendation','warehouse-v1');return options.fetch(input,{...init,headers});}});
   return Object.freeze({
     readAuthenticatedSalesperson(signal: AbortSignal) {
@@ -161,9 +170,28 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
         return Object.freeze({ state: row.state, barcode: parsed.barcode, binding: null, sku: null });
       });
     },
+    readWarehouseStock(parameters: CurrentFormWarehouseStockQuery, signal: AbortSignal): Promise<CurrentFormWarehouseStockResult> {
+      const parsed = parseCurrentFormWarehouseStockQuery(parameters);
+      return http.post('/current-form/warehouse-stock/query', parsed, signal, value => {
+        const row = object(value, ['warehouseId', 'allowNegativeStock', 'balances']);
+        const warehouseId = id('warehouse', row.warehouseId);
+        if (warehouseId !== parsed.warehouseId) invalid();
+        const allowNegativeStock = boolean(row.allowNegativeStock);
+        if (!row.balances || typeof row.balances !== 'object' || Array.isArray(row.balances) || Object.getPrototypeOf(row.balances) !== Object.prototype) invalid();
+        const rawBalances = row.balances as Record<string, unknown>;
+        const balances: Record<string, string> = {};
+        for (const skuId of parsed.skuIds) {
+          const qty = rawBalances[skuId];
+          if (typeof qty !== 'string' || !/^-?(?:0|[1-9]\d*)$/.test(qty)) invalid();
+          balances[skuId] = qty;
+        }
+        return Object.freeze({ warehouseId, allowNegativeStock, balances: Object.freeze(balances) });
+      });
+    },
     readSalesReferences(parameters: CurrentSalesReferenceQuery, signal: AbortSignal) {
       const parsed = parseCurrentSalesReferenceQuery(parameters);
-      return (parsed.kind==='customer'?customerHttp:parsed.kind==='warehouse'?warehouseHttp:http).post('/current-form/sales-references/query', parsed, signal, value => page(value, parsed, (row, recommendation) => salesReference(row, parsed, recommendation), parsed.kind === 'paymentAccount',parsed.kind==='customer',parsed.kind==='warehouse'));
+      const client = parsed.kind === 'customer' ? customerHttp : parsed.kind === 'warehouse' ? warehouseHttp : parsed.kind === 'hall' ? hallHttp : http;
+      return client.post('/current-form/sales-references/query', parsed, signal, value => page(value, parsed, (row, recommendation) => salesReference(row, parsed, recommendation), parsed.kind === 'paymentAccount',parsed.kind==='customer',parsed.kind==='warehouse'));
     },
     readTransferWarehouses(parameters: CurrentTransferWarehouseQuery, signal: AbortSignal) {
       const parsed = parseCurrentTransferWarehouseQuery(parameters);

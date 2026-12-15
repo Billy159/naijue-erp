@@ -15,7 +15,9 @@ export function storeMaintenanceDraft(record: StoreSettingsEntry | null): StoreM
   return { name: record?.name ?? '', enabled: record?.enabled ?? true,
     hall: record?.kind === 'warehouses' ? reference(record.hall) : null,
     customer: record?.kind === 'stores' ? reference(record.defaultCustomer) : null,
-    warehouse: record?.kind === 'stores' ? reference(record.defaultWarehouse) : null };
+    warehouse: record?.kind === 'stores' ? reference(record.defaultWarehouse) : null,
+    cashierMode: record?.kind === 'stores' ? (record.cashierMode ?? 'MALL') : 'MALL',
+    allowNegativeStock: record?.kind === 'stores' ? (record.allowNegativeStock ?? false) : false };
 }
 
 import type { StoreCommand, StoreCommandReceipt, StoreCommandResult } from './maintenance-contracts.ts';

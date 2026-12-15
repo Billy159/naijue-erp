@@ -5,9 +5,10 @@ export const finalStyleSources:Readonly<Record<string,string>>={
  'inventory-workbench.css':'styles/inventory.css','product-current.css':'styles/products.css',
  'basic-settings.css':'styles/settings.css','sales-current.css':'styles/sales.css','transfer-current.css':'styles/transfer.css',
  'inventory-with-products.css':'styles/inventory-with-products.css',
+ 'v2-shell-bridge.css':'styles/v2-shell-bridge.css',
 };
 export const finalStyleOrder=Object.keys(finalStyleSources);
-export const replicaCommonStyles:readonly string[]=['ui-tokens.css','final-base.css','styles.css'];
+export const replicaCommonStyles:readonly string[]=['ui-tokens.css','final-base.css','styles.css','v2-shell-bridge.css'];
 export const replicaRouteStyles:Readonly<Record<string,string>>={inventory:'inventory-workbench.css',products:'product-current.css',catalogue:'product-current.css',settings:'basic-settings.css',sales:'sales-current.css',transfer:'transfer-current.css',purchase:'transfer-current.css',stocktake:'transfer-current.css',replenish:'transfer-current.css'};
 export function replicaStyleGroup(route:string):string{return route==='inventory'?'inventory':route.startsWith('products')?'products':route.startsWith('sales')?'sales':route.startsWith('transfer')?'transfer':route.startsWith('purchase')?'purchase':route.startsWith('stocktake')?'stocktake':route.startsWith('replenish')?'replenish':route.startsWith('finance')||route.startsWith('settings')||route==='customers'||route==='suppliers'?'settings':'catalogue';}
 

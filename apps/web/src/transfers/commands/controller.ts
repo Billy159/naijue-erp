@@ -103,7 +103,7 @@ export class TransferCommandWorkspace {
     catch { this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, input: frozenSnapshot(input), inputError: true }), notice: '请输入有效日期和正整数调拨数量，非法输入未发送。' }); return false; }
     this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, draft, input: frozenSnapshot(input), inputError: false }), notice: null }); return true;
   }
-  submit(action: TransferCommandDto['action']): Promise<boolean> { return action === 'SAVE' && this.#existing?.getSnapshot().phase === 'ready' ? this.#existing.save() : this.#submit(action); }
+  submit(action: TransferCommandDto['action'], options?: { readonly confirmNegativeStock?: true }): Promise<boolean> { return action === 'SAVE' && this.#existing?.getSnapshot().phase === 'ready' ? this.#existing.save() : this.#submit(action, undefined, options); }
   submitProposal(value: NativeTransferSaveProposal, beforeDispatch?: () => boolean): Promise<boolean> {
     const editor = this.#state.editor, header = editor?.detail?.document.header;
     if (!this.#active() || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || this.#state.stale || editor?.current || editor && editor.phase !== 'ready') return Promise.resolve(false);
@@ -120,7 +120,7 @@ export class TransferCommandWorkspace {
     } catch { this.#notice('无法准备新的操作身份或合同，未发送请求。'); return Promise.resolve(false); }
     return this.#send(command, false, beforeDispatch);
   }
-  async #submit(action: TransferCommandDto['action'], beforeDispatch?: () => boolean): Promise<boolean> {
+  async #submit(action: TransferCommandDto['action'], beforeDispatch?: () => boolean, options?: { readonly confirmNegativeStock?: true }): Promise<boolean> {
     const editor = this.#state.editor;
     if (!this.#active() || !editor || editor.phase !== 'ready' || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || editor.current || this.#state.stale) return false;
     const detail = editor.detail, header = detail?.document.header;
@@ -138,7 +138,7 @@ export class TransferCommandWorkspace {
       const requestKey = this.#options.newRequestKey();
       if (!validRequestKey(requestKey) || this.#usedKeys.has(requestKey) || this.#usedKeys.size >= 1024) throw new Error();
       command = validateTransferCommand(action === 'SAVE' ? { action, requestKey, expectedVersion: header?.version ?? null, draft: editor.draft! }
-        : { action, requestKey, expectedVersion: header!.version, transferId: editor.transferId });
+        : { action, requestKey, expectedVersion: header!.version, transferId: editor.transferId, ...(action === 'APPROVE' && options?.confirmNegativeStock ? { confirmNegativeStock: true as const } : {}) });
       this.#usedKeys.add(requestKey);
     } catch { this.#notice('无法准备新的操作身份或合同，未发送请求。'); return false; }
     return this.#send(command, false, beforeDispatch);
@@ -256,7 +256,7 @@ export class TransferCommandWorkspace {
       this.#access(safe); if (!this.#active()) return false;
       const uncertain = replay || !['not-sent', 'rejected'].includes(safe.outcome);
       this.#publish({ ...this.#state, write: Object.freeze({ ...this.#state.write, phase: uncertain ? 'uncertain' : 'rejected', error: safe }),
-        notice: uncertain ? '网络响应较慢，正在自动确认保存结果，请稍候。' : ({ VERSION_CONFLICT: '这张调拨单刚被其他人改过，已保留您填的内容，请刷新后再保存。', SKU_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。', WAREHOUSE_UNAVAILABLE: '所选调拨仓库已停用或不可用，请重新选择。', INVENTORY_NOT_READY: '仓库期初库存尚未就绪，暂时无法操作。', MISSING_POSTING_PROVENANCE: '这是系统切换前的历史调拨单，暂不支持取消审核。' } as Readonly<Record<string, string>>)[safe.code] ?? '本次操作未能完成，请检查单据信息后重试。' }); return false;
+        notice: uncertain ? '网络响应较慢，正在自动确认保存结果，请稍候。' : ({ VERSION_CONFLICT: '这张调拨单刚被其他人改过，已保留您填的内容，请刷新后再保存。', SKU_UNAVAILABLE: '单据里有已停用或不可用的商品规格，请核对后重选。', WAREHOUSE_UNAVAILABLE: '所选调拨仓库已停用或不可用，请重新选择。', INVENTORY_NOT_READY: '仓库期初库存尚未就绪，暂时无法操作。', MISSING_POSTING_PROVENANCE: '这是系统切换前的历史调拨单，暂不支持取消审核。', INSUFFICIENT_STOCK: '调出仓库存不足，当前营业厅不允许负库存审核。', NEGATIVE_STOCK_CONFIRMATION_REQUIRED: '审核后将产生负库存，请核对当前库存并二次确认后再审核。' } as Readonly<Record<string, string>>)[safe.code] ?? '本次操作未能完成，请检查单据信息后重试。' }); return false;
     } finally { if (this.#write === request) this.#write = null; }
   }
   #accept(result: TransferCommandResultDto, command: TransferCommandDto, receipt: TransferCommandReceiptDto | null): void {

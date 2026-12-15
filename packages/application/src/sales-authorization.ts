@@ -18,13 +18,13 @@ export function assertSalesActionAllowed(actor: ActorContext, action: SalesActio
   if (identity.role !== "SALESPERSON") return;
   requireDomain(identity.hallId !== null && document.header.hallId !== null,
     "FORBIDDEN", "Salesperson actions require an assigned hall and a known document hall");
-  requireDomain(action !== "UNAPPROVE", "FORBIDDEN", "Salespeople cannot unapprove sales");
+  requireDomain(mode === "RECEIPT" || (action !== "APPROVE" && action !== "UNAPPROVE"), "FORBIDDEN", "Salespeople cannot approve or unapprove sales");
   if (mode === "RECEIPT") return;
   if ("status" in document.header) {
     requireDomain(document.header.createdByAccountId === actor.accountId,
       "FORBIDDEN", "Salespeople can only operate on stored documents created by their own account");
   } else {
-    requireDomain(action === "SAVE", "FORBIDDEN", "Salespeople can approve or void only a stored document created by their own account");
+    requireDomain(action === "SAVE", "FORBIDDEN", "Salespeople can only save new drafts or void their own stored draft");
   }
 }
 

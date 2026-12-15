@@ -6,11 +6,11 @@ import { readCurrentRecentAccount } from "./current-account-recommendations.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { CurrentFormBarcodeQuery, CurrentFormBarcodeResult, CurrentFormAuthorization, CurrentFormLineContext, CurrentFormIdentity, CurrentFormIntent, CurrentFormPage,
   CurrentFormProduct, CurrentFormProductQuery, CurrentFormProductSkuQuery, CurrentFormReader, CurrentFormReadGrant,
-  CurrentFormSku, CurrentFormSkuBatchQuery, CurrentFormSavedEditSkuBatch, CurrentFormSavedEditProduct, CurrentFormWholesalePrice, CurrentSalesReferenceItem, CurrentSalesReferenceQuery,
+  CurrentFormSku, CurrentFormSkuBatchQuery, CurrentFormSavedEditSkuBatch, CurrentFormSavedEditProduct, CurrentFormWarehouseStockQuery, CurrentFormWarehouseStockResult, CurrentFormWholesalePrice, CurrentSalesReferenceItem, CurrentSalesReferenceQuery,
   CurrentTransferWarehouse, CurrentTransferWarehouseQuery } from "../../../packages/application/src/current-form-ports.ts";
 import { activeCurrentFormRead, checkedCurrentFormActor, checkedCurrentFormGrant, parseCurrentFormProductQuery,
   parseCurrentFormProductSkuQuery, parseCurrentFormSkuBatchQuery, parseCurrentSalesReferenceQuery,
-  parseCurrentTransferWarehouseQuery, parseCurrentFormBarcodeQuery } from "../../../packages/application/src/current-form-validation.ts";
+  parseCurrentTransferWarehouseQuery, parseCurrentFormBarcodeQuery, parseCurrentFormWarehouseStockQuery } from "../../../packages/application/src/current-form-validation.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { effectiveOperationalRole, hasAnyStaffRole, tryNormalizeStaffRoles, type StaffRole } from "../../../packages/domain/src/roles.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
@@ -190,10 +190,20 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       return work(query, identity, grant, roles);
     });
   }
-  private async salesHall(query: Query, _identity: CurrentFormIdentity, grant: CurrentFormReadGrant, hallId: EntityId<"hall">): Promise<void> {
+  private async salesHall(query: Query, _identity: CurrentFormIdentity, grant: CurrentFormReadGrant, hallId: EntityId<"hall">): Promise<{ readonly name: string | null; readonly cashierMode: "MALL" | "SELF" | null; readonly allowNegativeStock: boolean | null }> {
     if (grant.kind === "halls" && !grant.hallIds.includes(hallId)) denied();
-    const rows = (await query("/* current-form:sales-hall */ SELECT id, enabled FROM naijue_erp.hall WHERE id = $1::uuid LIMIT 2", [hallId])).rows;
+    const rows = (await query("/* current-form:sales-hall */ SELECT id, enabled, name, cashier_mode, allow_negative_stock FROM naijue_erp.hall WHERE id = $1::uuid LIMIT 2", [hallId])).rows;
     if (rows.length !== 1 || rows[0]!.id !== hallId || rows[0]!.enabled !== true) denied();
+    const r = rows[0]!;
+    const name = typeof r.name === "string" ? r.name : null;
+    const rawCashier = r.cashier_mode;
+    let cashierMode: "MALL" | "SELF" | null = null;
+    if (rawCashier !== undefined && rawCashier !== null) {
+      requireDomain(rawCashier === "MALL" || rawCashier === "SELF", "INVALID_DATABASE_VALUE", "Invalid hall cashier mode");
+      cashierMode = rawCashier;
+    }
+    const allowNegativeStock = typeof r.allow_negative_stock === "boolean" ? r.allow_negative_stock : null;
+    return { name, cashierMode, allowNegativeStock };
   }
   private async formContext(query: Query, identity: CurrentFormIdentity, grant: CurrentFormReadGrant, context: CurrentFormLineContext): Promise<void> {
     if (context.kind === "SALES") await this.salesHall(query, identity, grant, context.hallId);
@@ -231,8 +241,9 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
     const total = count((await query(`/* current-form:count */ SELECT count(*)::text AS total ${from} WHERE ${where}`, values)).rows);
     const offset = (parameters.page - 1) * 20; let rows: Record<string, unknown>[]; let recommendationAvailability: "AVAILABLE" | "UNAVAILABLE";
     if (parameters.hallId === null) {
+      const base = values.length;
       rows = (await query(`/* current-form:eligible-account-no-hall */ SELECT ${columns} ${from} WHERE ${where}
-        ORDER BY r.id LIMIT $3 OFFSET $4`, [...values, 20, offset])).rows;
+        ORDER BY r.id LIMIT $${base + 1} OFFSET $${base + 2}`, [...values, 20, offset])).rows;
       recommendationAvailability = "UNAVAILABLE";
       return Object.freeze({ ...this.decodedPage(parameters, total, rows, decode), recommendationAvailability });
     }
@@ -249,11 +260,12 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       await query("SELECT set_config('statement_timeout', $1::text, true)", [budget]);
       const crossHallCreator = identity.role === "SALESPERSON" && parameters.hallId !== identity.hallId ? identity.accountId : undefined;
       const recent = await readCurrentRecentAccount(query, parameters.hallId, parameters.paymentMethodId, crossHallCreator);
+      const base = values.length;
       const pageValues = [...values, parameters.hallId, recent, 20, offset];
       rows = (await query(`/* current-form:page */ SELECT ${columns},
-        (EXISTS (SELECT 1 FROM naijue_erp.payment_account_hall ph WHERE ph.payment_account_id = r.id AND ph.hall_id = $3::uuid)
-          OR r.id = $4::uuid) IS TRUE AS is_recommended ${from} WHERE ${where}
-        ORDER BY is_recommended DESC, r.id LIMIT $5 OFFSET $6`, pageValues)).rows;
+        (EXISTS (SELECT 1 FROM naijue_erp.payment_account_hall ph WHERE ph.payment_account_id = r.id AND ph.hall_id = $${base + 1}::uuid)
+          OR r.id = $${base + 2}::uuid) IS TRUE AS is_recommended ${from} WHERE ${where}
+        ORDER BY is_recommended DESC, r.id LIMIT $${base + 3} OFFSET $${base + 4}`, pageValues)).rows;
       for (const row of rows) booleanValue(row.is_recommended);
       await query("SELECT set_config('statement_timeout', $1::text, true)", [original]);
       await query("RELEASE SAVEPOINT current_account_recommendation"); recommendationAvailability = "AVAILABLE";
@@ -263,8 +275,9 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       // recovery fails the whole snapshot fails, rather than faking a usable client.
       await query("ROLLBACK TO SAVEPOINT current_account_recommendation");
       await query("RELEASE SAVEPOINT current_account_recommendation");
+      const base = values.length;
       rows = (await query(`/* current-form:eligible-account-fallback */ SELECT ${columns} ${from} WHERE ${where}
-        ORDER BY r.id LIMIT $3 OFFSET $4`, [...values, 20, offset])).rows;
+        ORDER BY r.id LIMIT $${base + 1} OFFSET $${base + 2}`, [...values, 20, offset])).rows;
       recommendationAvailability = "UNAVAILABLE";
     }
     return Object.freeze({ ...this.decodedPage(parameters, total, rows, row => {
@@ -278,7 +291,21 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
     requireDomain(!self || (parameters.kind === "salesperson" && parameters.hallId === null && parameters.search === "" && parameters.page === 1),
       "INVALID_CURRENT_FORM_QUERY", "Invalid self salesperson query");
     return this.snapshot(actor, { kind: "sales-references", parameters }, signal, async (query, identity, grant, roles) => {
-      if (parameters.hallId !== null) await this.salesHall(query, identity, grant, parameters.hallId);
+      const selectedHallInfo = parameters.hallId !== null ? await this.salesHall(query, identity, grant, parameters.hallId) : null;
+      const salespersonAccountPredicate = (accountAlias: string, methodAlias: string, bindValues: unknown[], hallId: EntityId<"hall">): string => {
+        const xingyeQr = `(${methodAlias}.name = '其它' AND ${accountAlias}.name LIKE '%兴业银行收款码%')`;
+        const dingqiaoCash = `(${methodAlias}.name = '现金' AND ${accountAlias}.name LIKE '%丁桥%')`;
+        if (selectedHallInfo?.cashierMode === "SELF") {
+          const hallName = selectedHallInfo.name ?? "";
+          if (hallName.includes("嵊州") && hallName.includes("国商")) return xingyeQr;
+          if (hallName.includes("丁桥")) return `(${xingyeQr} OR ${dingqiaoCash})`;
+          bindValues.push(hallId);
+          const mallCounter = `(${methodAlias}.name = '商场收银台' AND EXISTS (SELECT 1 FROM naijue_erp.payment_account_hall sp_ph WHERE sp_ph.payment_account_id = ${accountAlias}.id AND sp_ph.hall_id = $${bindValues.length}::uuid))`;
+          return `(${mallCounter} OR ${xingyeQr})`;
+        }
+        bindValues.push(hallId);
+        return `(${methodAlias}.name = '商场收银台' AND EXISTS (SELECT 1 FROM naijue_erp.payment_account_hall sp_ph WHERE sp_ph.payment_account_id = ${accountAlias}.id AND sp_ph.hall_id = $${bindValues.length}::uuid))`;
+      };
       const values: unknown[] = [parameters.search]; const match = (column: string) => `strpos(lower(${column}), lower($1::text)) > 0`;
       let from: string; let where: string; let columns: string; let order = `r.name COLLATE "C", r.id`;
       const orderValues: unknown[] = [];
@@ -291,7 +318,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
             orderValues.push(identity.hallId);
             order = `(r.id = $${values.length + orderValues.length}::uuid) DESC, ${order}`;
           }
-          columns = `r.id, r.name, NULL::text AS code, r.id AS hall_id, r.name AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name`; break;
+          columns = `r.id, r.name, NULL::text AS code, r.id AS hall_id, r.name AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, r.cashier_mode, r.allow_negative_stock`; break;
         }
         case "customer": {
           const isSalesperson = identity.role === "SALESPERSON";
@@ -348,11 +375,11 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           if (parameters.hallId !== null) {
             values.push(parameters.hallId); order = `is_recommended DESC, ${order}`;
             where = `r.enabled AND h.enabled AND r.hall_id = $${values.length}::uuid AND ${match("r.name")}`;
-            columns = `r.id, r.name, NULL::text AS code, r.hall_id, h.name AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=h.default_sales_warehouse_id,FALSE) AS is_recommended`;
+            columns = `r.id, r.name, NULL::text AS code, r.hall_id, h.name AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=h.default_sales_warehouse_id,FALSE) AS is_recommended, h.allow_negative_stock`;
           } else {
             const scope = hallPredicate("r.hall_id", grant, values);
             where = `r.enabled AND h.enabled AND ${scope} AND (${match("r.name")} OR ${match("h.name")})`;
-            columns = `r.id, r.name, NULL::text AS code, r.hall_id, h.name AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name`;
+            columns = `r.id, r.name, NULL::text AS code, r.hall_id, h.name AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, h.allow_negative_stock`;
           }
           break;
         case "paymentMethod":
@@ -360,13 +387,24 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           // Online methodOptions shows enabled native methods with at least one
           // eligible account. EXISTS avoids duplicate methods/count fanout; neither
           // the method nor its accounts acquire hall ownership from the form scope.
-          where = `r.enabled AND EXISTS (SELECT 1 FROM naijue_erp.payment_account a WHERE a.payment_method_id = r.id AND a.enabled) AND ${match("r.name")}`;
-          order = "r.id";
+          if (identity.role === "SALESPERSON" && parameters.hallId !== null && selectedHallInfo?.cashierMode) {
+            const spPred = salespersonAccountPredicate("a", "r", values, parameters.hallId);
+            where = `r.enabled AND EXISTS (SELECT 1 FROM naijue_erp.payment_account a WHERE a.payment_method_id = r.id AND a.enabled AND ${spPred}) AND ${match("r.name")}`;
+            order = `CASE r.name WHEN '商场收银台' THEN 0 WHEN '其它' THEN 1 WHEN '现金' THEN 2 ELSE 9 END, r.id`;
+          } else {
+            where = `r.enabled AND EXISTS (SELECT 1 FROM naijue_erp.payment_account a WHERE a.payment_method_id = r.id AND a.enabled) AND ${match("r.name")}`;
+            order = "r.id";
+          }
           columns = `r.id, r.name, r.enabled AS method_enabled, NULL::text AS code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name`; break;
         case "paymentAccount":
           from = "FROM naijue_erp.payment_account r JOIN naijue_erp.payment_method pm ON pm.id = r.payment_method_id";
           values.push(parameters.paymentMethodId);
-          where = `r.enabled AND pm.enabled AND r.payment_method_id = $${values.length}::uuid AND (${match("r.name")} OR ${match("pm.name")})`;
+          if (identity.role === "SALESPERSON" && parameters.hallId !== null && selectedHallInfo?.cashierMode) {
+            const spPred = salespersonAccountPredicate("r", "pm", values, parameters.hallId);
+            where = `r.enabled AND pm.enabled AND r.payment_method_id = $2::uuid AND ${spPred} AND (${match("r.name")} OR ${match("pm.name")})`;
+          } else {
+            where = `r.enabled AND pm.enabled AND r.payment_method_id = $${values.length}::uuid AND (${match("r.name")} OR ${match("pm.name")})`;
+          }
           order = "r.id";
           columns = `r.id, r.name, NULL::text AS code, NULL::uuid AS hall_id, NULL::text AS hall_name, pm.id AS payment_method_id, pm.name AS payment_method_name`; break;
         default: throw new TypeError("Unsupported current reference kind");
@@ -397,8 +435,21 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           const isHallDefaultCustomer = row.is_hall_default_customer === undefined ? undefined : booleanValue(row.is_hall_default_customer);
           customerExtras = { priceTier: visibleTier, creditLimit, balance, ...(balanceScoped ? { balanceScoped: true } : {}), ...(isHallDefaultCustomer !== undefined ? { isHallDefaultCustomer } : {}) };
         }
+        let hallPolicyExtras: { readonly cashierMode?: "MALL" | "SELF"; readonly allowNegativeStock?: boolean } = {};
+        if (parameters.kind === "hall") {
+          const cm = row.cashier_mode;
+          if (cm !== undefined && cm !== null) {
+            requireDomain(cm === "MALL" || cm === "SELF", "INVALID_DATABASE_VALUE", "Invalid hall cashier mode");
+            hallPolicyExtras = { ...hallPolicyExtras, cashierMode: cm };
+          }
+          if (row.allow_negative_stock !== undefined) {
+            hallPolicyExtras = { ...hallPolicyExtras, allowNegativeStock: booleanValue(row.allow_negative_stock) };
+          }
+        } else if (parameters.kind === "warehouse" && row.allow_negative_stock !== undefined) {
+          hallPolicyExtras = { allowNegativeStock: booleanValue(row.allow_negative_stock) };
+        }
         const hasHallRecommendation = (parameters.kind === "customer" || parameters.kind === "warehouse") && parameters.hallId !== null;
-        return Object.freeze({ id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName, ...(hasHallRecommendation ? { isRecommended: booleanValue(row.is_recommended) } : {}), ...customerExtras });
+        return Object.freeze({ id: nativeId, name: text(row.name), code: nullableText(row.code), hallId, hallName, paymentMethodId, paymentMethodName, ...(hasHallRecommendation ? { isRecommended: booleanValue(row.is_recommended) } : {}), ...customerExtras, ...hallPolicyExtras });
       };
       if (self) {
         // One primary-key lookup, using only the staff ID resolved on this
@@ -421,14 +472,15 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       const nonzero = "EXISTS (SELECT 1 FROM naijue_erp.inventory_balance b WHERE b.warehouse_id = w.id AND b.quantity <> 0)";
       return this.page(query, parameters, "FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id = w.hall_id",
         `${scope} AND w.enabled AND (strpos(lower(w.name), lower($1::text)) > 0 OR strpos(lower(h.name), lower($1::text)) > 0)`,
-        `w.id, w.name, w.hall_id, h.name AS hall_name, w.enabled, h.enabled AS hall_enabled, ${nonzero} AS has_nonzero_inventory`,
+        `w.id, w.name, w.hall_id, h.name AS hall_name, w.enabled, h.enabled AS hall_enabled, h.allow_negative_stock, ${nonzero} AS has_nonzero_inventory`,
         `w.name COLLATE "C", w.id`, values, row => {
           const enabled = booleanValue(row.enabled), hasNonzeroInventory = booleanValue(row.has_nonzero_inventory);
           requireDomain(enabled, "INVALID_DATABASE_VALUE", "Ineligible native transfer warehouse");
           const hallId = id("hall", row.hall_id);
           requireDomain(grant.kind === "all" || grant.hallIds.includes(hallId), "INVALID_DATABASE_VALUE", "Native transfer warehouse exceeds explicit form grant");
           return Object.freeze({ id: id("warehouse", row.id), name: text(row.name), hallId, hallName: text(row.hall_name),
-            enabled, hallEnabled: booleanValue(row.hall_enabled), hasNonzeroInventory });
+            enabled, hallEnabled: booleanValue(row.hall_enabled), hasNonzeroInventory,
+            ...(row.allow_negative_stock !== undefined ? { allowNegativeStock: booleanValue(row.allow_negative_stock) } : {}) });
         });
     });
   }
@@ -597,6 +649,44 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         || !booleanValue(row.color_enabled) || !booleanValue(row.fit_enabled) || !booleanValue(row.references_retained) || (!this.runtime27Ordinary && !booleanValue(row.source_published))
         || row.member_size_id !== row.size_id) return empty("UNAVAILABLE");
       return Object.freeze({ state: "FOUND", barcode: parameters.barcode, binding: Object.freeze({ id: bindingId, kind: row.barcode_kind }), sku: sku(row) });
+    });
+  }
+  readWarehouseStock(actor: ActorContext, input: CurrentFormWarehouseStockQuery, signal: AbortSignal): Promise<CurrentFormWarehouseStockResult> {
+    const parameters = parseCurrentFormWarehouseStockQuery(input);
+    return this.snapshot(actor, { kind: "warehouse-stock", parameters }, signal, async (query, _identity, grant) => {
+      const whRows = (await query(
+        `/* current-form:warehouse-stock-policy */ SELECT w.id, w.hall_id, h.allow_negative_stock
+         FROM naijue_erp.warehouse w
+         JOIN naijue_erp.hall h ON h.id = w.hall_id
+         WHERE w.id = $1::uuid
+         LIMIT 2`,
+        [parameters.warehouseId],
+      )).rows;
+      if (whRows.length !== 1) denied();
+      const wh = whRows[0]!;
+      const hallId = id("hall", wh.hall_id);
+      if (grant.kind === "halls" && !grant.hallIds.includes(hallId)) denied();
+      const allowNegativeStock = booleanValue(wh.allow_negative_stock);
+      const balances: Record<string, string> = {};
+      for (const skuId of parameters.skuIds) balances[skuId] = "0";
+      if (parameters.skuIds.length > 0) {
+        const rows = (await query(
+          `/* current-form:warehouse-stock-balances */ SELECT b.sku_id, b.quantity::text AS quantity
+           FROM naijue_erp.inventory_balance b
+           WHERE b.warehouse_id = $1::uuid AND b.sku_id = ANY($2::uuid[])`,
+          [parameters.warehouseId, parameters.skuIds],
+        )).rows;
+        for (const row of rows) {
+          const skuId = id("sku", row.sku_id);
+          requireDomain(typeof row.quantity === "string" && /^-?(?:0|[1-9]\d*)$/.test(row.quantity), "INVALID_DATABASE_VALUE", "Expected exact integer stock quantity");
+          balances[skuId] = row.quantity;
+        }
+      }
+      return Object.freeze({
+        warehouseId: parameters.warehouseId,
+        allowNegativeStock,
+        balances: Object.freeze(balances),
+      });
     });
   }
 }

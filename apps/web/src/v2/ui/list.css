@@ -125,6 +125,18 @@
   border-color: var(--nj-color-neutral-border);
 }
 .nj-status-neutral i { background: var(--nj-color-text-muted); }
+.nj-status-info {
+  background: var(--nj-color-primary-soft);
+  color: var(--nj-color-primary);
+  border-color: var(--nj-color-primary-border-soft);
+}
+.nj-status-info i { background: var(--nj-color-primary); }
+.nj-status-danger {
+  background: var(--nj-color-error-bg);
+  color: var(--nj-color-error-text);
+  border-color: var(--nj-color-error-border);
+}
+.nj-status-danger i { background: var(--nj-color-error-text); }
 
 .nj-categories { display: flex; align-items: center; }
 .nj-category-pill,

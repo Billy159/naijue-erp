@@ -1,6 +1,7 @@
 import type { ActorContext } from "./ports.ts";
 import type { MaintenanceEvidenceSession, MaintenanceResult } from "./maintenance-commit-ports.ts";
 export type OrganizationMaintenanceKind = "HALL" | "WAREHOUSE" | "STAFF" | "ACCOUNT" | "PAYMENT_METHOD" | "PAYMENT_ACCOUNT";
+export type HallCashierMode = "MALL" | "SELF";
 export interface OrganizationListQuery {
   readonly search: string; readonly status: "normal" | "disabled" | "all"; readonly hallId: string | null;
   readonly page: number; readonly pageSize: 20 | 50 | 100;
@@ -15,7 +16,8 @@ export interface OrganizationReference { readonly id: string; readonly name: str
 interface Base { readonly id: string; readonly version: number; readonly createdAt: string | null; readonly updatedAt: string | null }
 export type OrganizationMaintenanceRecord =
   | (Base & { readonly kind: "HALL"; readonly name: string; readonly enabled: boolean; readonly defaultCustomer: OrganizationReference | null;
-    readonly defaultSalesWarehouse: (OrganizationReference & { readonly hallId: string }) | null })
+    readonly defaultSalesWarehouse: (OrganizationReference & { readonly hallId: string }) | null;
+    readonly cashierMode?: HallCashierMode; readonly allowNegativeStock?: boolean })
   | (Base & { readonly kind: "WAREHOUSE"; readonly name: string; readonly enabled: boolean; readonly hall: OrganizationReference })
   | (Base & { readonly kind: "STAFF"; readonly name: string; readonly hall: OrganizationReference | null; readonly role: string; readonly roles?: readonly string[]; readonly contact: string | null;
     readonly employmentStatus: string; readonly departureDate?: string | null; readonly account: { readonly id: string; readonly loginName: string; readonly loginEnabled: boolean; readonly authVersion: number; readonly version: number; readonly loginPassword?: string | null } | null })
@@ -38,7 +40,11 @@ export interface OrganizationReadService {
 
 export type OrganizationWriteKind = "HALL" | "WAREHOUSE";
 export type OrganizationWriteAction = "CREATE" | "EDIT" | "DISABLE" | "RESTORE";
-export interface HallWriteValues { readonly name: string; readonly enabled: boolean; readonly defaultCustomerId: string | null; readonly defaultSalesWarehouseId: string | null }
+export interface HallWriteValues {
+  readonly name: string; readonly enabled: boolean;
+  readonly defaultCustomerId: string | null; readonly defaultSalesWarehouseId: string | null;
+  readonly cashierMode?: HallCashierMode; readonly allowNegativeStock?: boolean;
+}
 export interface WarehouseWriteValues { readonly name: string; readonly enabled: boolean; readonly hallId: string }
 export type OrganizationWriteRecord =
   | (HallWriteValues & { readonly kind: "HALL"; readonly id: string; readonly version: number })

@@ -31,6 +31,8 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0020_finance_cost_snapshot_and_bad_debt.sql"
   "adapters/postgres/migrations/0021_product_color_photos.sql"
   "adapters/postgres/migrations/0022_perf_100x_zero_admitted_and_daily_summaries.sql"
+  "adapters/postgres/migrations/0023_hall_cashier_mode_and_negative_stock.sql"
+  "adapters/postgres/migrations/0024_salesperson_no_approve.sql"
 )
 
 remote() {

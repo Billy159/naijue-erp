@@ -115,6 +115,7 @@
   border-radius: 999px;
 }
 .nj-sidebar-account {
+  box-sizing: border-box;
   height: var(--nj-footer-height);
   flex-shrink: 0;
   border-top: 1px solid var(--nj-color-border);
@@ -127,6 +128,7 @@
   line-height: 16px;
 }
 .nj-account-avatar {
+  flex: 0 0 24px;
   background: var(--nj-color-border);
   border-radius: 50%;
   width: 24px;
@@ -137,15 +139,30 @@
   font-size: var(--nj-font-size-micro);
   font-weight: var(--nj-font-weight-medium);
 }
-.nj-sidebar-account .arco-btn {
-  height: auto;
-  line-height: 16px;
+.nj-account-identity {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--nj-color-text);
+}
+.nj-sidebar-account .arco-btn,
+.nj-sidebar-account .nj-account-settings-btn {
+  flex: 0 0 auto;
+  height: 24px;
+  line-height: 24px;
   font-size: var(--nj-font-size-small);
   margin-left: auto;
-  padding: 0;
+  padding: 0 4px;
   border: 0;
+  border-radius: var(--nj-radius-control);
   background: transparent;
   color: var(--nj-color-text-muted);
+}
+.nj-sidebar-account .arco-btn:hover,
+.nj-sidebar-account .nj-account-settings-btn:hover {
+  color: var(--nj-color-primary);
+  background: var(--nj-color-fill);
 }
 @media(max-width:1050px) {
   .nj-sidebar {

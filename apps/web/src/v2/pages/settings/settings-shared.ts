@@ -72,4 +72,26 @@ export function buildRolePermissionPreview(roles: readonly string[]) {
 }
 export function formatCreditLimit(value: string | null | undefined): string { if (value == null || value === '') return '不限'; const [w = '0', f = '00'] = value.split('.'); return `¥${w.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${f.padEnd(2, '0').slice(0, 2)}`; }
 export function formatAuditTimestamp(value: string | null | undefined): string { if (!value) return '未知'; const d = new Date(value); return Number.isNaN(d.getTime()) ? '未知' : d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }); }
-export function readSettingsErrorMessage(err: unknown): string { if (err instanceof HttpQueryError) return ({ unauthenticated: '登录已失效，请重新登录。', forbidden: '当前账号无权查看这项基础资料。', timeout: '请求超时了，请稍后重试。', network: '网络连接中断，请检查网络后重试。' } as Record<string, string>)[err.kind] ?? '资料读取失败，请重试。'; return err instanceof Error && err.message ? err.message : '资料读取失败，请重试。'; }
+export function readSettingsErrorMessage(err: unknown): string {
+  const kind = err && typeof err === 'object' && 'kind' in err && typeof (err as { kind?: unknown }).kind === 'string'
+    ? (err as { kind: string }).kind
+    : null;
+  const status = err && typeof err === 'object' && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
+    ? (err as { status: number }).status
+    : null;
+  if (kind) {
+    const map: Readonly<Record<string, string>> = {
+      unauthenticated: '登录已失效，请重新登录。',
+      forbidden: '当前账号无权查看这项基础资料。',
+      'not-found': '找不到这条资料，可能已被移除。',
+      timeout: '请求超时了，请稍后重试。',
+      network: '网络连接中断，请检查网络后重试。',
+      unavailable: '服务器正忙，请稍后重试。',
+      server: '服务器临时繁忙，请稍后重试。',
+    };
+    if (map[kind]) return map[kind]!;
+    if (kind === 'http' && status !== null && status >= 500) return '服务器临时繁忙，请稍后重试。';
+    return '资料读取失败，请重试。';
+  }
+  return err instanceof Error && err.message ? err.message : '资料读取失败，请重试。';
+}

@@ -18,8 +18,13 @@ function nullableName(value: unknown): string | null { return value === null ? n
 function entry(row: Record<string, unknown>, kind: StoreSettingsKind): StoreSettingsEntry {
   const base = { kind, id: nativeId(row.id), name: stringValue(row.name), enabled: booleanValue(row.enabled), version: integerValue(row.version), createdAt: null, updatedAt: null };
   const reference = (id: unknown, name: unknown) => id === null ? null : { id: nativeId(id), name: nullableName(name) };
-  return validateStoreSettingsEntry(kind === 'stores' ? { ...base, defaultCustomer: reference(row.default_customer_id, row.default_customer_name), defaultWarehouse: reference(row.default_sales_warehouse_id, row.default_warehouse_name) }
-    : { ...base, hall: { id: nativeId(row.hall_id), name: nullableName(row.hall_name) }, stockFacts: null }, kind);
+  return validateStoreSettingsEntry(kind === 'stores' ? {
+    ...base,
+    defaultCustomer: reference(row.default_customer_id, row.default_customer_name),
+    defaultWarehouse: reference(row.default_sales_warehouse_id, row.default_warehouse_name),
+    ...(row.cashier_mode !== undefined ? { cashierMode: stringValue(row.cashier_mode) } : {}),
+    ...(row.allow_negative_stock !== undefined ? { allowNegativeStock: booleanValue(row.allow_negative_stock) } : {}),
+  } : { ...base, hall: { id: nativeId(row.hall_id), name: nullableName(row.hall_name) }, stockFacts: null }, kind);
 }
 export class PostgresStoreSettingsReadReader implements StoreSettingsReader {
   private readonly pool: PgStoreSettingsPool;
@@ -57,7 +62,7 @@ export class PostgresStoreSettingsReadReader implements StoreSettingsReader {
     const referenceScope = referenceScopeParameter === undefined ? '' : ` AND ${kind === 'stores' ? 'w' : 'h'}.id=ANY($${referenceScopeParameter}::uuid[])`;
     if (kind === 'stores') return {
       from: 'naijue_erp.hall n', scope: 'n.id',
-      select: `n.id, n.name, n.enabled, n.version, n.default_customer_id, n.default_sales_warehouse_id, ${names ? 'c.name' : 'NULL::text'} AS default_customer_name, ${names ? 'w.name' : 'NULL::text'} AS default_warehouse_name`,
+      select: `n.id, n.name, n.enabled, n.version, n.default_customer_id, n.default_sales_warehouse_id, n.cashier_mode, n.allow_negative_stock, ${names ? 'c.name' : 'NULL::text'} AS default_customer_name, ${names ? 'w.name' : 'NULL::text'} AS default_warehouse_name`,
       joins: names ? ` LEFT JOIN naijue_erp.customer c ON c.id = n.default_customer_id LEFT JOIN naijue_erp.warehouse w ON w.id = n.default_sales_warehouse_id${referenceScope}` : ''
     };
     return { from: 'naijue_erp.warehouse n', scope: grant.scope.kind === 'CORE_MEMBERS' ? 'n.id' : 'n.hall_id', select: `n.id, n.name, n.enabled, n.version, n.hall_id, ${names ? 'h.name' : 'NULL::text'} AS hall_name`, joins: names ? ` LEFT JOIN naijue_erp.hall h ON h.id = n.hall_id${referenceScope}` : '' };

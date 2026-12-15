@@ -7,14 +7,15 @@ import type { SettingsReference } from '../../../settings/stores/maintenance-con
 import { createStoreMaintenanceWorkspace, createStoreSettingsViewState, StoreMaintenanceController, storeRejectionMessage } from '../../../settings/stores/maintenance-controller.ts';
 import { createOrganizationSettingsDirectory, createOrganizationStoreSettingsReader, createStoreSettingsCommandClient } from '../../../settings/stores/maintenance-http-client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsCustomerSelect, SettingsEditorDrawer, SettingsField, SettingsInstantFilterBar, SettingsTabs, toDirectoryChoices, useDebouncedCallback, useDetailLoader, useSettingsDirectory, useSettingsNotice, useUncertainAutoRecover } from './SettingsShell.tsx';
+import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, UiSwitch, type UiDataColumn } from '../../ui/index.ts';
+import { SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsCustomerSelect, SettingsEditorDrawer, SettingsField, SettingsInstantFilterBar, SettingsTabs, toDirectoryChoices, useDebouncedCallback, useDetailLoader, useSettingsDirectory, useSettingsDirectoryState, useSettingsNotice, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { StoresRouteState } from './routes-core.ts';
 import { canWriteSettings, createSettingsAuditCapability, isAccessHttpError, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, shouldIgnoreRowClick, toSettingsPageSize } from './settings-shared.ts';
 
 type StoreActionIntent = 'edit' | 'disable' | 'restore';
 const LABELS: Readonly<Record<StoreSettingsKind, string>> = { stores: '营业厅', warehouses: '仓库' };
 const STATUS_MULTI_CHOICES = [{ value: 'normal', label: '正常' }, { value: 'disabled', label: '已停用' }] as const;
+const CASHIER_MODE_OPTS = [{ value: 'MALL', label: '商场收银' }, { value: 'SELF', label: '自收银' }] as const;
 
 export function StoresPageV2({ session, principal, configuration, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<StoresRouteState>) {
   const cfg = configuration.routes.storeSettings, allowedTabs = useMemo<readonly StoreSettingsKind[]>(() => (cfg ? cfg.allowedTabs : ['stores', 'warehouses']), [cfg]), allowHalls = cfg ? cfg.allowHallDirectoryRead : true;
@@ -99,6 +100,8 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
     { key: 'name', header: '名称', render: r => <span className="nj-settings-strong">{r.name}</span> },
     { key: 'defaultCustomer', header: '默认零售客户', render: r => r.kind === 'stores' ? (r.defaultCustomer?.name ?? (r.defaultCustomer ? '名称未提供' : <span className="nj-settings-muted">—</span>)) : '' },
     { key: 'defaultWarehouse', header: '默认出库仓', render: r => r.kind === 'stores' ? (r.defaultWarehouse?.name ?? (r.defaultWarehouse ? '名称未提供' : <span className="nj-settings-muted">—</span>)) : '' },
+    { key: 'cashierMode', header: '收银模式', render: r => r.kind === 'stores' ? (r.cashierMode === 'SELF' ? '自收银' : '商场收银') : '' },
+    { key: 'allowNegativeStock', header: '审核负库存', render: r => r.kind === 'stores' ? <UiStatusTag tone={r.allowNegativeStock ? 'warning' : 'neutral'} label={r.allowNegativeStock ? '允许' : '不允许'} /> : '' },
     { key: 'status', header: '状态', render: r => <UiStatusTag tone={r.enabled ? 'success' : 'neutral'} label={r.enabled ? '正常' : '已停用'} /> },
     { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th nj-settings-sticky-wide', className: 'nj-sticky-action-td nj-settings-sticky-wide', render: renderActions },
   ] : [
@@ -117,7 +120,7 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
       <SettingsTabs items={p.allowedTabs.map(k => ({ key: k, label: LABELS[k], active: k === kind, onSelect: () => p.onSelectTab(k) }))} />
       <UiFilterRegion aria-label={`${LABELS[kind]}筛选`}>
         <SettingsInstantFilterBar
-          className="nj-settings-filter-compact"
+          compact
           hasActiveFilter={hasActiveFilter}
           onReset={handleReset}
           fields={[
@@ -183,7 +186,6 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
           scope={scope} kind={kind} intent={intent} editor={editor} detail={detail} halls={p.halls} directory={directory} canWrite={canWrite}
           canViewAudit={Boolean(audit && audit.allowedModules.includes(auditMod))}
           onOpenRecordAudit={rec => setAuditModal({ open: true, target: { module: auditMod, objectId: rec.id }, label: rec.name })}
-          onRequestToggle={(id, next) => { workspace.close(kind); openTarget(id, next); }}
           onLoaded={openEditor}
           onRefreshList={() => run()}
           onSaved={msg => { if (kind === 'stores') p.onHallsChanged(); showNotice(msg); run(); }}
@@ -201,7 +203,7 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
   );
 }
 
-function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly kind: StoreSettingsKind; readonly intent: StoreActionIntent; readonly editor: StoreMaintenanceController | null; readonly detail: ReturnType<StoreSettingsReadController['openDetail']> | null; readonly halls: readonly SettingsReference[]; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly canWrite: boolean; readonly canViewAudit: boolean; readonly onOpenRecordAudit: (rec: StoreSettingsEntry) => void; readonly onRequestToggle: (id: string, next: 'disable' | 'restore') => void; readonly onLoaded: (rec: StoreSettingsEntry) => void; readonly onRefreshList: () => void; readonly onSaved: (message: string) => void; readonly onClose: () => void }) {
+function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly kind: StoreSettingsKind; readonly intent: StoreActionIntent; readonly editor: StoreMaintenanceController | null; readonly detail: ReturnType<StoreSettingsReadController['openDetail']> | null; readonly halls: readonly SettingsReference[]; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly canWrite: boolean; readonly canViewAudit: boolean; readonly onOpenRecordAudit: (rec: StoreSettingsEntry) => void; readonly onLoaded: (rec: StoreSettingsEntry) => void; readonly onRefreshList: () => void; readonly onSaved: (message: string) => void; readonly onClose: () => void }) {
   const { editor, detail, kind, intent } = p;
   const loader = useDetailLoader(detail, !editor && Boolean(detail), d => d.item, p.onLoaded);
   const noSub = useCallback(() => () => {}, []);
@@ -221,9 +223,9 @@ function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['
     if (!editor) doneRef.current = null;
   }, [state?.write, state?.draft, editor, intent, kind, p.onSaved, p.onClose]);
   useUncertainAutoRecover(state?.write.phase ?? 'idle', state?.write.command?.requestKey, () => { void editor?.recover(); });
-  const hallWarehouses = useSettingsDirectory(p.scope, kind === 'stores' && editor?.record && intent === 'edit' ? p.directory : undefined, 'warehouses', editor?.record?.id ?? null);
+  const hallWarehouses = useSettingsDirectoryState(p.scope, kind === 'stores' && editor?.record && intent === 'edit' ? p.directory : undefined, 'warehouses', editor?.record?.id ?? null);
   const hallChoices = useMemo(() => toDirectoryChoices(p.halls, state?.draft?.hall ?? null, true), [p.halls, state?.draft?.hall]);
-  const warehouseChoices = useMemo(() => toDirectoryChoices(hallWarehouses, state?.draft?.warehouse ?? null, true), [hallWarehouses, state?.draft?.warehouse]);
+  const warehouseChoices = useMemo(() => toDirectoryChoices(hallWarehouses.items, state?.draft?.warehouse ?? null, true), [hallWarehouses.items, state?.draft?.warehouse]);
 
   if (intent !== 'edit') {
     const isDisable = intent === 'disable';
@@ -288,13 +290,6 @@ function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['
       dirty={state.dirty}
       autoFocusFirst={!editing}
       onViewAudit={editing && p.canViewAudit ? () => p.onOpenRecordAudit(rec) : undefined}
-      secondaryAction={editing && canWrite ? {
-        label: rec.enabled ? '停用' : '恢复',
-        danger: rec.enabled,
-        disabled: locked || state.dirty,
-        title: state.dirty ? `请先保存或放弃当前修改后再${rec.enabled ? '停用' : '恢复'}` : undefined,
-        onClick: () => p.onRequestToggle(rec.id, rec.enabled ? 'disable' : 'restore'),
-      } : undefined}
       onCancel={() => { if (editor.requestClose()) p.onClose(); }}
       onOk={canWrite ? () => void editor.submit() : undefined}
       okLabel="保存"
@@ -307,7 +302,17 @@ function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['
       <SettingsField title="名称" required error={state.errors.name}><UiFilterInput aria-label="名称" placeholder={`请输入${LABELS[kind]}名称`} value={d.name} autoComplete="off" disabled={locked} onChange={name => editor.update({ name })} /></SettingsField>
       {kind === 'stores' ? <>
         <SettingsField title="默认零售客户" error={state.errors.customer}><SettingsCustomerSelect scope={p.scope} reader={p.directory} selected={d.customer} disabled={locked} onChange={customer => editor.update({ customer })} /></SettingsField>
-        {editing ? <SettingsField title="默认出库仓" error={state.errors.warehouse} help={hallWarehouses.length === 0 ? '该营业厅暂未建立仓库，可先到「仓库」标签下新建并归属到此营业厅。' : undefined}><UiSelect ariaLabel="默认出库仓" placeholder="请选择默认出库仓" allowClear value={d.warehouse?.id ?? ''} choices={warehouseChoices} disabled={locked} onChange={v => { const hit = v ? (hallWarehouses.find(w => w.id === v) ?? (d.warehouse?.id === v ? d.warehouse : null)) : null; editor.update({ warehouse: hit }); }} /></SettingsField> : null}
+        {editing ? <SettingsField title="默认出库仓" error={state.errors.warehouse} help={hallWarehouses.loaded && !hallWarehouses.loading && !hallWarehouses.error && hallWarehouses.items.length === 0 && !d.warehouse ? '该营业厅暂未建立仓库，可先到「仓库」标签下新建并归属到此营业厅。' : undefined}><UiSelect ariaLabel="默认出库仓" placeholder={hallWarehouses.loading ? '正在加载本厅仓库…' : '请选择默认出库仓'} allowClear value={d.warehouse?.id ?? ''} choices={warehouseChoices} disabled={locked} onChange={v => { const hit = v ? (hallWarehouses.items.find(w => w.id === v) ?? (d.warehouse?.id === v ? d.warehouse : null)) : null; editor.update({ warehouse: hit }); }} /></SettingsField> : null}
+        <SettingsField title="收银模式" help="商场收银厅仅限营业员使用本厅商场收银台；自收银厅开放兴业银行收款码。"><UiSelect ariaLabel="收银模式" value={d.cashierMode} choices={CASHIER_MODE_OPTS} showSearch={false} disabled={locked} onChange={v => editor.update({ cashierMode: v === 'SELF' ? 'SELF' : 'MALL' })} /></SettingsField>
+        <SettingsField title="审核允许负库存" help="关闭时，本厅仓库出库/调出遇到库存不足将拦截审核；开启时审核前弹二次确认。">
+          <UiSwitch
+            ariaLabel="审核允许负库存"
+            checked={d.allowNegativeStock}
+            disabled={locked}
+            label={d.allowNegativeStock ? '允许负库存审核' : '不允许（默认）'}
+            onChange={allowNegativeStock => editor.update({ allowNegativeStock })}
+          />
+        </SettingsField>
       </> : <SettingsField title="所属营业厅" required error={state.errors.hall}><UiSelect ariaLabel="所属营业厅" placeholder="请选择所属营业厅" value={d.hall?.id ?? ''} choices={hallChoices} disabled={locked} onChange={v => { const hit = v ? (p.halls.find(h => h.id === v) ?? (d.hall?.id === v ? d.hall : null)) : null; editor.update({ hall: hit }); }} /></SettingsField>}
     </SettingsEditorDrawer>
   );

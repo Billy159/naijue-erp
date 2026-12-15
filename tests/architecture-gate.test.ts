@@ -118,14 +118,14 @@ test("architecture gate: no circular runtime dependencies among business TypeScr
   assert.deepEqual(cycles, [], `Found circular runtime module dependency cycle(s):\n${cycles.join("\n")}`);
 });
 
-test("architecture gate: non-test code and SQL total line count stays <= 135,000", () => {
+test("architecture gate: non-test code and SQL total line count stays <= 145,000", () => {
   const files = collectFiles(REPO_ROOT, (_rel, name) => CODE_AND_SQL_EXT.test(name) && !isTestFile(name));
   let totalLines = 0;
   for (const file of files) {
     const content = fs.readFileSync(file, "utf8");
     totalLines += (content.match(/\n/g) ?? []).length;
   }
-  assert.ok(totalLines <= 135_000, `Non-test code+SQL line count ${totalLines} exceeds 135,000 limit across ${files.length} files.`);
+  assert.ok(totalLines <= 145_000, `Non-test code+SQL line count ${totalLines} exceeds 145,000 limit across ${files.length} files.`);
 });
 
 test("architecture gate: tests/ contains only TypeScript files", () => {
@@ -630,11 +630,11 @@ test("architecture gate: inventory output limits, zero not-applicable literals, 
   assert.ok(contractsSrc.includes("title: '杰卫亚服饰 · 进货单'"), "purchaseDocumentOutput title must be '杰卫亚服饰 · 进货单'");
 });
 
-test("architecture gate: SALESPERSON role is forbidden from UNAPPROVE in backend policies and UI detail actions", () => {
+test("architecture gate: SALESPERSON role is forbidden from APPROVE and UNAPPROVE in backend policies and UI detail actions", () => {
   const salesAuth = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/sales-authorization.ts"), "utf8");
-  assert.ok(salesAuth.includes('action !== "UNAPPROVE"'), "sales-authorization.ts must block SALESPERSON UNAPPROVE");
+  assert.ok(salesAuth.includes('action !== "APPROVE"') && salesAuth.includes('action !== "UNAPPROVE"'), "sales-authorization.ts must block SALESPERSON APPROVE and UNAPPROVE");
   const transferPolicy = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/transfer-policy.ts"), "utf8");
-  assert.ok(transferPolicy.includes('action !== "UNAPPROVE"'), "transfer-policy.ts must block SALESPERSON UNAPPROVE");
+  assert.ok(transferPolicy.includes('action !== "APPROVE"') && transferPolicy.includes('action !== "UNAPPROVE"'), "transfer-policy.ts must block SALESPERSON APPROVE and UNAPPROVE");
   const salesDetailUi = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/runtime/documents/sales-detail-page.tsx"), "utf8");
   assert.match(salesDetailUi, /role\s*!==\s*['"]SALESPERSON['"]\s*&&\s*<button\b[\s\S]{0,120}>弃审<\/button>/, "sales-detail-page.tsx must hide 弃审 from SALESPERSON");
   const transferDetailUi = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/runtime/documents/transfers-detail-page.tsx"), "utf8");

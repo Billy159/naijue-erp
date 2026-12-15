@@ -24,8 +24,10 @@ interface StoreSettingsNativeBase {
   readonly id: string; readonly name: string; readonly enabled: boolean; readonly version: number;
   readonly createdAt: null; readonly updatedAt: null;
 }
+export type StoreSettingsHallCashierMode = 'MALL' | 'SELF';
 export interface StoreSettingsStore extends StoreSettingsNativeBase {
   readonly kind: 'stores'; readonly defaultCustomer: StoreSettingsReference | null; readonly defaultWarehouse: StoreSettingsReference | null;
+  readonly cashierMode?: StoreSettingsHallCashierMode; readonly allowNegativeStock?: boolean;
 }
 export interface StoreSettingsWarehouse extends StoreSettingsNativeBase {
   readonly kind: 'warehouses'; readonly hall: StoreSettingsReference;

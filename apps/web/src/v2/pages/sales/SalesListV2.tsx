@@ -46,6 +46,7 @@ import {
   useSalesRemoteProductSearch,
 } from './adapters.ts';
 import { SalesBatchApproveModals, type SalesBatchApproveFailureRow } from './SalesBatchDialogs.tsx';
+import { SalesCustomerSelectV2 } from './SalesCustomerSelectV2.tsx';
 import { SalesListCategoryCell } from './SalesCategoryCell.tsx';
 import {
   classifySalesListRow,
@@ -106,7 +107,6 @@ export function SalesListV2(p: {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const hallsRef = useSalesFilterReferences({ reader: p.session.references, scope: p.session.scope, kind: 'hall', denied: p.denied });
-  const customersRef = useSalesFilterReferences({ reader: p.session.references, scope: p.session.scope, kind: 'customer', denied: p.denied });
   const salespeopleRef = useSalesFilterReferences({
     reader: p.session.references,
     scope: p.session.scope,
@@ -165,10 +165,19 @@ export function SalesListV2(p: {
     return buildSalesStaffChoices(enriched, { currentEmployeeId: p.staffId, currentHallId: p.hallId ?? null });
   }, [salespeopleRef.items, draft.salesperson, staffMeta, p.staffId, p.hallId]);
 
-  const customerChoices = useMemo<UiFilterChoice[]>(() => {
-    const merged = [...new Map([...customersRef.items, ...draft.customer].map(c => [c.id, c])).values()];
-    return merged.map(c => ({ value: c.id, label: c.label }));
-  }, [customersRef.items, draft.customer]);
+  const selectedListCustomer = useMemo(() => {
+    const first = draft.customer[0];
+    if (!first) return null;
+    return {
+      id: first.id,
+      name: first.label,
+      code: null,
+      hallId: null,
+      hallName: null,
+      paymentMethodId: null,
+      paymentMethodName: null,
+    };
+  }, [draft.customer]);
 
   const remoteProducts = useSalesRemoteProductSearch({
     inventoryReader: p.inventoryReader,
@@ -616,7 +625,7 @@ export function SalesListV2(p: {
   const totalCountNum = data ? Number(data.exactTotal) : 0;
   const batchSummaryText = `共选中 ${selectedRows.length} 张销货单，应收净额合计 ¥${selectedDueText}。`;
   const batchImpactText = useMemo(() => describeSalesBatchApproveImpact(selectedRows), [selectedRows]);
-  const refError = hallsRef.error || salespeopleRef.error || customersRef.error || warehousesRef.error;
+  const refError = hallsRef.error || salespeopleRef.error || warehousesRef.error;
 
   useLayoutEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
@@ -710,14 +719,15 @@ export function SalesListV2(p: {
                 key: 'customer',
                 label: '客户',
                 active: draft.customer.length > 0,
-                render: id => (
-                  <UiFilterSelect
-                    id={id}
-                    label="客户"
-                    choices={customerChoices}
-                    value={draft.customer.map(c => c.id)}
-                    placeholder="全部客户"
-                    onChange={ids => setField('customer', mapRefIds(ids, customersRef.items, draft.customer))}
+                render: () => (
+                  <SalesCustomerSelectV2
+                    session={p.session}
+                    hallId={draft.hall.length === 1 ? draft.hall[0]!.id : null}
+                    value={selectedListCustomer}
+                    placeholder="搜索 / 选择客户"
+                    denied={p.denied}
+                    onSelect={hit => setField('customer', [{ id: hit.id, label: hit.name }])}
+                    onClear={() => setField('customer', [])}
                   />
                 ),
               },
@@ -796,7 +806,6 @@ export function SalesListV2(p: {
                 onClick={() => {
                   if (hallsRef.error) hallsRef.retry();
                   if (salespeopleRef.error) salespeopleRef.retry();
-                  if (customersRef.error) customersRef.retry();
                   if (warehousesRef.error) warehousesRef.retry();
                 }}
               >

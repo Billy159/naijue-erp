@@ -63,7 +63,7 @@ test('PRODUCTS_V2_ROUTE_SPECS resolves products, categories, settings, and barco
   assert.equal(labelRes.legacyUrl, '/#label-printing');
 });
 
-test('role permissions enforce strict ADMIN/WAREHOUSE write, SALESPERSON read-only, FINANCE denied', () => {
+test('role permissions enforce strict ADMIN/WAREHOUSE write, SALESPERSON & FINANCE denied on product routes', () => {
   const routes = {
     maintenance: { products: true, categories: true, colors: true, fits: true, categoryOrderReady: true },
     productMediaReady: true,
@@ -88,7 +88,7 @@ test('role permissions enforce strict ADMIN/WAREHOUSE write, SALESPERSON read-on
   for (const spec of PRODUCTS_V2_ROUTE_SPECS) {
     assert.equal(spec.canAccess(admin), true, `ADMIN can access ${spec.key}`);
     assert.equal(spec.canAccess(warehouse), true, `WAREHOUSE can access ${spec.key}`);
-    assert.equal(spec.canAccess(salesperson), true, `SALESPERSON can read ${spec.key}`);
+    assert.equal(spec.canAccess(salesperson), false, `SALESPERSON cannot access ${spec.key}`);
     assert.equal(spec.canAccess(finance), false, `FINANCE cannot access ${spec.key}`);
   }
 });
@@ -161,9 +161,9 @@ test('collectCategorySubtreeIds handles multi-level category trees recursively',
 });
 
 test('sidebar is slimmed to products + label-printing while registry keeps all 4 product routes', () => {
-  const v2AppSrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/app/V2App.tsx'), 'utf8');
+  const navConfigSrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/app/navigation-config.tsx'), 'utf8');
   const registrySrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/app/registry.ts'), 'utf8');
   assert.ok(registrySrc.includes('PRODUCTS_V2_ROUTES'), 'registry.ts must register PRODUCTS_V2_ROUTES');
-  assert.ok(!v2AppSrc.includes("{ key: 'product-categories', label: '商品分类' }"), 'sidebar should be slimmed per option 1B');
-  assert.ok(v2AppSrc.includes("{ key: 'label-printing', label: '标签打印' }"), 'label-printing entry must stay intact');
+  assert.ok(!navConfigSrc.includes("{ key: 'product-categories', label: '商品分类' }"), 'sidebar should be slimmed per option 1B');
+  assert.ok(navConfigSrc.includes("{ key: 'label-printing', label: '标签打印' }"), 'label-printing entry must stay intact');
 });

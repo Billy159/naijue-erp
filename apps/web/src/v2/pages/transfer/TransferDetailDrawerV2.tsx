@@ -20,6 +20,7 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import { createProductFullPageHttpReader } from '../../../products/product-page-http-reader.ts';
 import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
 import type { TransferDetailDto } from '../../../transfers/contracts.ts';
+import { TransferCommandError } from '../../../transfers/commands/contracts.ts';
 import { transferMatrix } from '../../../transfers/matrix.ts';
 import { assertTransferDetailsUnchanged, createTransferYintaiWorkbook, triggerXlsxDownload } from '../../../transfers/yintai-export.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
@@ -39,6 +40,7 @@ import {
   UiWarehousePicker,
   type ProductChoice,
   type UiProductSearchPageResult,
+  type UiSizeMatrixCellHint,
   type UiSizeMatrixRow,
   type UiSizeMatrixRowError,
   type UiSizeMatrixSection,
@@ -394,6 +396,7 @@ function TransferProposalBodyV2(p: {
   canPrintLabels: boolean;
   onOpenRowLabel: (req: LabelModalRequest) => void;
   onFooterChange: (info: { styles: number; totalQty: string | null; sizeGroupBlocked: boolean }) => void;
+  cellHints?: Readonly<Record<string, Readonly<Record<string, UiSizeMatrixCellHint>>>>;
 }) {
   const s = p.proposal;
   const state = useSyncExternalStore(s.subscribe, s.getSnapshot, s.getSnapshot);
@@ -1222,6 +1225,7 @@ function TransferProposalBodyV2(p: {
             editable={!p.busy && !sizeGroupUnavailable}
             disabled={p.busy || sizeGroupUnavailable}
             sections={matrixSections}
+            {...(p.cellHints ? { cellHints: p.cellHints } : {})}
             {...(autoFocusRowKey ? { autoFocusRowKey } : {})}
             {...(p.viewProduct?.rowKey ? { activeRowKey: p.viewProduct.rowKey } : {})}
             rowErrors={p.rowErrors}
@@ -1478,6 +1482,7 @@ function TransferReadBodyV2(p: {
   activeRowKey: string | null;
   scanOpen: boolean;
   canPrintLabels: boolean;
+  cellHints?: Readonly<Record<string, Readonly<Record<string, UiSizeMatrixCellHint>>>>;
   onToggleScan: () => void;
   onViewProduct: (target: ViewedProductTarget) => void;
   onOpenRowLabel: (req: LabelModalRequest) => void;
@@ -1590,6 +1595,7 @@ function TransferReadBodyV2(p: {
           <UiSizeMatrix
             editable={false}
             sections={readOnlySections}
+            {...(p.cellHints ? { cellHints: p.cellHints } : {})}
             {...(p.activeRowKey ? { activeRowKey: p.activeRowKey } : {})}
             printRowLabelText="吊牌"
             {...(!isVoid && p.canPrintLabels
@@ -1661,6 +1667,27 @@ export function TransferDetailDrawerV2(p: {
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState('');
   const [confirm, setConfirm] = useState<'APPROVE' | 'UNAPPROVE' | 'VOID' | null>(null);
+  const [negativeStockModal, setNegativeStockModal] = useState<{
+    readonly allowNegativeStock: boolean;
+    readonly warehouseName: string;
+    readonly transferId: string;
+    readonly version: number;
+    readonly wasCreate: boolean;
+    readonly items: readonly {
+      readonly skuId: string;
+      readonly code: string;
+      readonly name: string;
+      readonly spec: string;
+      readonly currentQuantity: string;
+      readonly outQuantity: string;
+      readonly afterQuantity: string;
+    }[];
+  } | null>(null);
+  const [stockSnap, setStockSnap] = useState<{
+    readonly warehouseId: string;
+    readonly allowNegativeStock: boolean;
+    readonly balances: Readonly<Record<string, string>>;
+  } | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
@@ -1700,6 +1727,8 @@ export function TransferDetailDrawerV2(p: {
     setRowErrors({});
     setNotice('');
     setConfirm(null);
+    setNegativeStockModal(null);
+    setStockSnap(null);
     setDiscardOpen(false);
     setHistoryOpen(false);
     setPrintOpen(false);
@@ -1825,7 +1854,146 @@ export function TransferDetailDrawerV2(p: {
     || writeState.editor?.phase === 'loading'
     || workspace.existingDocument?.getSnapshot().preparing === true;
   const activeProposal = isCreate ? session.proposal : (editing ? (workspace.existingDocument?.getSnapshot().proposal ?? null) : null);
+  const observedProposal = activeProposal ?? session.proposal;
+  const activeProposalSnap = useSyncExternalStore(observedProposal.subscribe, observedProposal.getSnapshot, observedProposal.getSnapshot);
   const sizeGroupBlocked = Boolean(activeProposal && footerInfo.sizeGroupBlocked);
+
+  // Live stock lookup for outbound warehouse + SKUs so detail rows show current stock bubbles before approval
+  const stockLookupTarget = useMemo(() => {
+    if (!p.visible) return null;
+    if (activeProposal) {
+      const whId = activeProposalSnap.draft.from?.id ?? null;
+      if (!whId) return null;
+      const skuSet = new Set<string>();
+      for (const line of activeProposalSnap.draft.lines) {
+        if (line.sku?.id) skuSet.add(line.sku.id);
+      }
+      for (const row of activeProposalSnap.pendingRows) {
+        if (!row.color || !row.fit) continue;
+        for (const [sizeId, rawQty] of Object.entries(row.sizeQuantities)) {
+          if (!/^[1-9]\d*$/.test(rawQty.trim())) continue;
+          const match = row.skus.find(s => s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === sizeId);
+          if (match) skuSet.add(match.id);
+        }
+      }
+      const skuIds = [...skuSet].sort();
+      return skuIds.length > 0 ? { warehouseId: whId, skuIds, key: `${whId}:${skuIds.join(',')}` } : null;
+    }
+    if (data && data.document.header.status === 'DRAFT') {
+      const whId = data.document.header.fromWarehouseId;
+      const skuIds = [...new Set(data.document.lines.map(l => l.skuId))].sort();
+      return skuIds.length > 0 ? { warehouseId: whId, skuIds, key: `${whId}:${skuIds.join(',')}` } : null;
+    }
+    return null;
+  }, [p.visible, activeProposal, activeProposalSnap.draft.from?.id, activeProposalSnap.draft.lines, activeProposalSnap.pendingRows, data]);
+
+  useEffect(() => {
+    if (!stockLookupTarget || !scope.active) {
+      setStockSnap(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const allBalances: Record<string, string> = {};
+          let allowNeg = false;
+          for (let i = 0; i < stockLookupTarget.skuIds.length; i += 200) {
+            const chunk = stockLookupTarget.skuIds.slice(i, i + 200).map(id => entityId('sku', id));
+            const res = await session.current.readWarehouseStock(
+              { warehouseId: entityId('warehouse', stockLookupTarget.warehouseId), skuIds: chunk },
+              AbortSignal.any([scope.signal, ctrl.signal]),
+            );
+            allowNeg = res.allowNegativeStock;
+            Object.assign(allBalances, res.balances);
+          }
+          if (!ctrl.signal.aborted && scope.active) {
+            setStockSnap({ warehouseId: stockLookupTarget.warehouseId, allowNegativeStock: allowNeg, balances: allBalances });
+          }
+        } catch {
+          // Non-blocking hint; server approval remains authoritative
+        }
+      })();
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [stockLookupTarget?.key, scope, session.current]);
+
+  const stockCellHints = useMemo(() => {
+    if (activeProposal) {
+      const whId = activeProposalSnap.draft.from?.id ?? null;
+      if (!stockSnap || !whId || stockSnap.warehouseId !== whId) return undefined;
+      const totalOutBySku = new Map<string, bigint>();
+      const cellEntries: { readonly rowKey: string; readonly sizeId: string; readonly sizeName: string; readonly skuId: string }[] = [];
+      for (const line of activeProposalSnap.draft.lines) {
+        if (!line.sku?.id) continue;
+        const raw = line.quantity.trim();
+        if (!/^[1-9]\d*$/.test(raw)) continue;
+        const qty = BigInt(raw);
+        totalOutBySku.set(line.sku.id, (totalOutBySku.get(line.sku.id) ?? 0n) + qty);
+        const ident = transferProposalLineIdentity(line);
+        cellEntries.push({ rowKey: transferProposalRowKey(ident), sizeId: ident.sizeId, sizeName: ident.sizeName, skuId: line.sku.id });
+      }
+      for (const row of activeProposalSnap.pendingRows) {
+        if (!row.color || !row.fit) continue;
+        for (const [sizeId, raw] of Object.entries(row.sizeQuantities)) {
+          if (!/^[1-9]\d*$/.test(raw.trim())) continue;
+          const match = row.skus.find(s => s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === sizeId);
+          if (!match) continue;
+          const qty = BigInt(raw.trim());
+          totalOutBySku.set(match.id, (totalOutBySku.get(match.id) ?? 0n) + qty);
+          cellEntries.push({ rowKey: row.id, sizeId, sizeName: match.sizeName, skuId: match.id });
+        }
+      }
+      const result: Record<string, Record<string, UiSizeMatrixCellHint>> = {};
+      for (const entry of cellEntries) {
+        const out = totalOutBySku.get(entry.skuId) ?? 0n;
+        const curStr = stockSnap.balances[entry.skuId];
+        if (curStr === undefined || out <= 0n) continue;
+        const after = BigInt(curStr) - out;
+        if (after < 0n) {
+          (result[entry.rowKey] ??= {})[entry.sizeId] = {
+            text: `当前库存 ${curStr} 件`,
+            tone: stockSnap.allowNegativeStock ? 'warning' : 'danger',
+            title: `${entry.sizeName} 当前库存 ${curStr} 件，审核后预计 ${after.toString()} 件`,
+          };
+        }
+      }
+      return Object.keys(result).length > 0 ? result : undefined;
+    }
+    if (data && data.document.header.status === 'DRAFT' && stockSnap && stockSnap.warehouseId === data.document.header.fromWarehouseId) {
+      const totalOutBySku = new Map<string, bigint>();
+      for (const line of data.document.lines) {
+        const qty = BigInt(line.quantity);
+        if (qty > 0n) totalOutBySku.set(line.skuId, (totalOutBySku.get(line.skuId) ?? 0n) + qty);
+      }
+      const result: Record<string, Record<string, UiSizeMatrixCellHint>> = {};
+      const sections = transferMatrix(data);
+      for (const sec of sections) {
+        for (const row of sec.rows) {
+          for (const member of sec.group.members) {
+            const sku = row.skus.get(member.sizeId);
+            if (!sku) continue;
+            const out = totalOutBySku.get(sku.skuId) ?? 0n;
+            const curStr = stockSnap.balances[sku.skuId];
+            if (curStr === undefined || out <= 0n) continue;
+            const after = BigInt(curStr) - out;
+            if (after < 0n) {
+              (result[row.key] ??= {})[member.sizeId] = {
+                text: `当前库存 ${curStr} 件`,
+                tone: stockSnap.allowNegativeStock ? 'warning' : 'danger',
+                title: `${member.name} 当前库存 ${curStr} 件，审核后预计 ${after.toString()} 件`,
+              };
+            }
+          }
+        }
+      }
+      return Object.keys(result).length > 0 ? result : undefined;
+    }
+    return undefined;
+  }, [activeProposal, activeProposalSnap.draft.from?.id, activeProposalSnap.draft.lines, activeProposalSnap.pendingRows, data, stockSnap]);
 
   const finishCreatedToView = useCallback((transferId: string) => {
     stopScan();
@@ -1861,7 +2029,11 @@ export function TransferDetailDrawerV2(p: {
     return false;
   }, [docId, workspace, scope, session.readViewedDetail, detailQuery]);
 
-  const submitDisplayedAction = useCallback(async (shown: TransferDetailDto, action: 'APPROVE' | 'UNAPPROVE' | 'VOID'): Promise<'committed' | 'changed' | 'failed'> => {
+  const submitDisplayedAction = useCallback(async (
+    shown: TransferDetailDto,
+    action: 'APPROVE' | 'UNAPPROVE' | 'VOID',
+    options?: { readonly confirmNegativeStock?: true },
+  ): Promise<'committed' | 'changed' | 'failed'> => {
     if ((!session.ordinary && shown.stockBasis !== 'RUNTIME_LEDGER') || !scope.active) return 'failed';
     if (!(await workspace.openExisting(shown.document.header.id))) return 'failed';
     const current = workspace.getSnapshot().editor?.detail?.document.header;
@@ -1870,11 +2042,62 @@ export function TransferDetailDrawerV2(p: {
       workspace.discardEditor();
       return 'changed';
     }
-    await workspace.submit(action);
+    await workspace.submit(action, options);
     return workspace.getSnapshot().write.phase === 'committed' ? 'committed' : 'failed';
   }, [session.ordinary, scope.active, workspace]);
 
-  const continueSavedApprove = useCallback(async (savedVersion: number) => {
+  const tryHandleNegativeStockError = useCallback((
+    err: unknown,
+    target: { readonly transferId: string; readonly version: number; readonly wasCreate: boolean },
+    detailForLabels: TransferDetailDto | null,
+  ): boolean => {
+    if (!(err instanceof TransferCommandError)) return false;
+    if (err.code !== 'INSUFFICIENT_STOCK' && err.code !== 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED') return false;
+    const diag = err.negativeStock;
+    const allowNegativeStock = diag ? diag.allowNegativeStock : err.code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED';
+    const infoBySku = new Map<string, { readonly code: string; readonly name: string; readonly spec: string }>();
+    const detailRef = detailForLabels ?? workspace.getSnapshot().editor?.detail ?? null;
+    const lines = detailRef?.document.lines ?? [];
+    for (const line of lines) {
+      infoBySku.set(line.skuId, {
+        code: line.snapshot.productCode ?? '',
+        name: line.snapshot.productName ?? '',
+        spec: [line.snapshot.colorName, line.snapshot.fitName, line.snapshot.sizeName].filter(Boolean).join(' · '),
+      });
+    }
+    const shortages = diag?.shortages ?? [];
+    if (shortages.length > 0) {
+      const whId = shortages[0]!.warehouseId;
+      setStockSnap(prev => {
+        const nextBalances: Record<string, string> = prev && prev.warehouseId === whId ? { ...prev.balances } : {};
+        for (const s of shortages) nextBalances[s.skuId] = s.currentQuantity;
+        return { warehouseId: whId, allowNegativeStock, balances: nextBalances };
+      });
+    }
+    const warehouseName = detailRef?.references.fromWarehouseName ?? activeProposal?.getSnapshot().draft.from?.name ?? '当前调出仓';
+    setNegativeStockModal({
+      allowNegativeStock,
+      warehouseName,
+      transferId: target.transferId,
+      version: target.version,
+      wasCreate: target.wasCreate,
+      items: shortages.map(s => {
+        const info = infoBySku.get(s.skuId);
+        return {
+          skuId: s.skuId,
+          code: info?.code || s.skuId,
+          name: info?.name ?? '',
+          spec: info?.spec ?? '',
+          currentQuantity: s.currentQuantity,
+          outQuantity: s.deltaQuantity.startsWith('-') ? s.deltaQuantity.slice(1) : s.deltaQuantity,
+          afterQuantity: s.afterQuantity,
+        };
+      }),
+    });
+    return true;
+  }, [workspace]);
+
+  const continueSavedApprove = useCallback(async (savedVersion: number, confirmNegativeStock = false) => {
     if (!docId) return;
     pendingApproveVersion.current = savedVersion;
     const refreshedOk = await refreshCommitted(true);
@@ -1888,7 +2111,7 @@ export function TransferDetailDrawerV2(p: {
       setNotice('单据已保存，但期间已被其他人修改，请核对最新内容后再审核。');
       return;
     }
-    const result = await submitDisplayedAction(refreshed, 'APPROVE');
+    const result = await submitDisplayedAction(refreshed, 'APPROVE', confirmNegativeStock ? { confirmNegativeStock: true } : undefined);
     if (!scope.active) return;
     if (result === 'committed') {
       await refreshCommitted();
@@ -1899,32 +2122,76 @@ export function TransferDetailDrawerV2(p: {
       await runDetail();
       setNotice('单据已更新，请核对最新内容后再操作。');
     } else {
+      const writeErr = workspace.getSnapshot().write.error;
       if (!['submitting', 'checking', 'replaying', 'uncertain'].includes(workspace.getSnapshot().write.phase)) {
         autoEditVersion.current = null;
         setAutoEditRetryEpoch(n => n + 1);
       }
+      if (tryHandleNegativeStockError(writeErr, { transferId: refreshed.document.header.id, version: refreshed.document.header.version, wasCreate: false }, refreshed)) {
+        return;
+      }
       setNotice(workspace.getSnapshot().notice ?? '单据已保存，但审核尚未完成，请核对后重试。');
     }
-  }, [docId, refreshCommitted, scope.active, detailQuery, submitDisplayedAction, runDetail, workspace]);
+  }, [docId, refreshCommitted, scope.active, detailQuery, submitDisplayedAction, runDetail, workspace, tryHandleNegativeStockError]);
 
-  const approveNewlyCreated = useCallback(async (transferId: string, version: number) => {
+  const approveNewlyCreated = useCallback(async (transferId: string, version: number, confirmNegativeStock = false) => {
     setApproving(true);
     try {
       workspace.discardEditor();
       const opened = await workspace.openExisting(transferId);
       if (!scope.active) return;
-      const reopened = workspace.getSnapshot().editor?.detail?.document.header;
+      const reopenedDetail = workspace.getSnapshot().editor?.detail ?? null;
+      const reopened = reopenedDetail?.document.header;
       if (opened && reopened && reopened.version === version && reopened.status === 'DRAFT') {
-        await workspace.submit('APPROVE');
+        await workspace.submit('APPROVE', confirmNegativeStock ? { confirmNegativeStock: true } : undefined);
         if (!scope.active) return;
         const after = workspace.getSnapshot().write;
         if (['submitting', 'checking', 'replaying', 'uncertain'].includes(after.phase)) return;
+        if (after.phase === 'rejected' && tryHandleNegativeStockError(after.error, { transferId, version, wasCreate: true }, reopenedDetail)) {
+          return;
+        }
       }
       if (scope.active) finishCreatedToView(transferId);
     } finally {
       if (scope.active) setApproving(false);
     }
-  }, [workspace, scope.active, finishCreatedToView]);
+  }, [workspace, scope.active, finishCreatedToView, tryHandleNegativeStockError]);
+
+  const handleConfirmNegativeStockApprove = async () => {
+    const target = negativeStockModal;
+    if (!target || !target.allowNegativeStock) return;
+    setNegativeStockModal(null);
+    if (target.wasCreate) {
+      await approveNewlyCreated(target.transferId, target.version, true);
+      return;
+    }
+    setPreparing(true);
+    try {
+      const currentData = detailQuery.getSnapshot().success?.data;
+      if (currentData && currentData.document.header.id === target.transferId && currentData.document.header.version === target.version) {
+        const result = await submitDisplayedAction(currentData, 'APPROVE', { confirmNegativeStock: true });
+        if (!scope.active) return;
+        if (result === 'committed') {
+          await refreshCommitted();
+        } else if (result === 'changed') {
+          autoEditVersion.current = null;
+          setAutoEditRetryEpoch(n => n + 1);
+          onListChangedRef.current();
+          await runDetail();
+          setNotice('单据已更新，请核对最新内容后再操作。');
+        } else {
+          const failWrite = workspace.getSnapshot().write;
+          if (!tryHandleNegativeStockError(failWrite.error, target, currentData)) {
+            setNotice(workspace.getSnapshot().notice ?? '负库存审核未能完成，请重试。');
+          }
+        }
+      } else {
+        await continueSavedApprove(target.version, true);
+      }
+    } finally {
+      if (scope.active) setPreparing(false);
+    }
+  };
 
   const recover = useCallback(async (work: Promise<boolean>) => {
     await work;
@@ -2011,13 +2278,14 @@ export function TransferDetailDrawerV2(p: {
   };
 
   const handleSaveCreate = async (andApprove: boolean) => {
+    const effectiveApprove = andApprove && canApprove;
     if (sizeGroupBlocked) { setNotice('商品尺码组尚未读取完成，请重试加载后再操作。'); return; }
     if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成后再保存。'); return; }
     if (!validateActiveProposal()) return;
     stopScan();
     setNotice('');
-    approveAfterSavePending.current = andApprove;
-    if (andApprove) setApproving(true);
+    approveAfterSavePending.current = effectiveApprove;
+    if (effectiveApprove) setApproving(true);
     try {
       await session.create.save();
       const current = workspace.getSnapshot().write;
@@ -2053,6 +2321,7 @@ export function TransferDetailDrawerV2(p: {
     const action = confirm;
     setConfirm(null);
     if (!action || !data) return;
+    if ((action === 'APPROVE' || action === 'UNAPPROVE') && !canApprove) return;
     if (editing && (action === 'APPROVE' || action === 'VOID') && scanPendingRef.current > 0) {
       setNotice('还有扫码未处理，请等待核对完成后再操作。');
       return;
@@ -2094,6 +2363,12 @@ export function TransferDetailDrawerV2(p: {
         await runDetail();
         setNotice('单据已更新，请核对最新内容后再操作。');
       } else {
+        const failWrite = workspace.getSnapshot().write;
+        if (action === 'APPROVE' && tryHandleNegativeStockError(failWrite.error, { transferId: data.document.header.id, version: data.document.header.version, wasCreate: false }, data)) {
+          autoEditVersion.current = null;
+          setAutoEditRetryEpoch(n => n + 1);
+          return;
+        }
         setNotice(workspace.getSnapshot().notice ?? '状态操作尚未完成，请检查后重试。');
       }
     } catch (err) {
@@ -2216,7 +2491,8 @@ export function TransferDetailDrawerV2(p: {
   const isHistoryDoc = !isCreate && !!data && !session.ordinary && data.stockBasis !== 'RUNTIME_LEDGER';
   const editable = !isCreate && !!data && p.existingEdit && (session.ordinary || data.stockBasis === 'RUNTIME_LEDGER');
   const canEditDraft = editable && !!data && ownsTransferDraft(data, principal);
-  const canPrintLabels = role !== 'SALESPERSON';
+  const canApprove = role === 'ADMIN' || role === 'WAREHOUSE';
+  const canPrintLabels = role === 'ADMIN' || role === 'WAREHOUSE';
   const autoEditPending = Boolean(
     !isCreate
     && data
@@ -2275,17 +2551,26 @@ export function TransferDetailDrawerV2(p: {
     ...(!isCreate && h?.status === 'DRAFT' && canEditDraft ? [{ key: 'void', label: '作废调拨单', danger: true, dividerBefore: true }] : []),
   ];
 
-  const hasRightPrimaryAction = isCreate || editing || (canEditDraft && h?.status === 'DRAFT') || (editable && h?.status === 'APPROVED' && role !== 'SALESPERSON');
+  const hasRightPrimaryAction = isCreate
+    || editing
+    || (canEditDraft && h?.status === 'DRAFT' && (!unsupportedEdit || canApprove))
+    || (editable && h?.status === 'APPROVED' && canApprove);
   const outputDisabledTitle = existingDirty ? '请先保存当前修改后再导出或打印' : undefined;
 
   const drawerExtra = isCreate ? (
     <div className="td-head-actions">
-      <UiButton disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(false)}>
+      <UiButton
+        type={canApprove ? 'secondary' : 'primary'}
+        disabled={busy || scanPendingCount > 0 || sizeGroupBlocked}
+        onClick={() => void handleSaveCreate(false)}
+      >
         {busy && !approving ? '保存中…' : '保存'}
       </UiButton>
-      <UiButton type="primary" disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(true)}>
-        {approving ? '保存并审核中…' : '保存并审核'}
-      </UiButton>
+      {canApprove ? (
+        <UiButton type="primary" disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(true)}>
+          {approving ? '保存并审核中…' : '保存并审核'}
+        </UiButton>
+      ) : null}
     </div>
   ) : h && !autoEditPending ? (
     <div className="td-head-actions">
@@ -2322,22 +2607,27 @@ export function TransferDetailDrawerV2(p: {
       {editing ? (
         <>
           <UiButton
+            type={canApprove ? 'secondary' : 'primary'}
             disabled={busy || !existingDirty || scanPendingCount > 0 || sizeGroupBlocked}
             title={!existingDirty ? '暂无未保存修改' : undefined}
             onClick={() => void handleSaveExisting()}
           >
             {busy && !preparing ? '保存中…' : '保存'}
           </UiButton>
-          <UiButton type="primary" disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => setConfirm('APPROVE')}>
-            {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
-          </UiButton>
+          {canApprove ? (
+            <UiButton type="primary" disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => setConfirm('APPROVE')}>
+              {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
+            </UiButton>
+          ) : null}
         </>
       ) : canEditDraft && h.status === 'DRAFT' ? (
         <>
           {!unsupportedEdit ? <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton> : null}
-          <UiButton type="primary" disabled={busy} onClick={() => setConfirm('APPROVE')}>审核</UiButton>
+          {canApprove ? (
+            <UiButton type="primary" disabled={busy} onClick={() => setConfirm('APPROVE')}>审核</UiButton>
+          ) : null}
         </>
-      ) : editable && h.status === 'APPROVED' && role !== 'SALESPERSON' ? (
+      ) : editable && h.status === 'APPROVED' && canApprove ? (
         <UiButton disabled={busy} onClick={() => setConfirm('UNAPPROVE')}>弃审</UiButton>
       ) : null}
     </div>
@@ -2424,7 +2714,7 @@ export function TransferDetailDrawerV2(p: {
         <div className="td-alerts">
           {(() => {
             const prepNotice = isCreate ? createState.notice : (workspace.existingDocument?.getSnapshot().notice ?? null);
-            const displayNotice = notice || prepNotice || writeState.notice;
+            const displayNotice = negativeStockModal ? null : (notice || prepNotice || writeState.notice);
             return displayNotice ? (
               <UiAlertBar tone="info" label="提示" onClose={() => setNotice('')}>
                 {displayNotice}
@@ -2503,6 +2793,7 @@ export function TransferDetailDrawerV2(p: {
             canPrintLabels={canPrintLabels}
             onOpenRowLabel={req => { if (canPrintLabels) setLabelModal(req); }}
             onFooterChange={setFooterInfo}
+            {...(stockCellHints ? { cellHints: stockCellHints } : {})}
           />
         ) : invalidDocId ? (
           <UiAlertBar tone="danger" label="地址无效" actions={<UiButton type="primary" onClick={() => onCloseRef.current()}>返回列表</UiButton>}>
@@ -2522,6 +2813,7 @@ export function TransferDetailDrawerV2(p: {
             activeRowKey={viewProduct?.rowKey ?? null}
             scanOpen={scanOpen}
             canPrintLabels={canPrintLabels}
+            {...(stockCellHints ? { cellHints: stockCellHints } : {})}
             onToggleScan={toggleScan}
             onViewProduct={toggleViewProduct}
             onOpenRowLabel={req => { if (canPrintLabels) setLabelModal(req); }}
@@ -2542,6 +2834,91 @@ export function TransferDetailDrawerV2(p: {
         }
       >
         <p style={{ margin: 0 }}>{writeState.notice ?? '刚才网络波动，暂不确定是否已存好。可先查一下保存结果，确认未保存再重发。'}</p>
+      </UiModal>
+
+      <UiModal
+        visible={negativeStockModal !== null}
+        title={negativeStockModal?.allowNegativeStock ? '审核后将产生负库存，确认继续审核吗？' : '当前库存不足，无法审核'}
+        width={600}
+        onCancel={() => {
+          const target = negativeStockModal;
+          setNegativeStockModal(null);
+          if (target?.wasCreate) finishCreatedToView(target.transferId);
+        }}
+        footer={
+          negativeStockModal?.allowNegativeStock ? (
+            <>
+              <UiButton
+                onClick={() => {
+                  const target = negativeStockModal;
+                  setNegativeStockModal(null);
+                  if (target?.wasCreate) finishCreatedToView(target.transferId);
+                }}
+              >
+                返回修改
+              </UiButton>
+              <UiButton
+                type="primary"
+                status="danger"
+                disabled={busy}
+                onClick={() => void handleConfirmNegativeStockApprove()}
+              >
+                确认负库存审核
+              </UiButton>
+            </>
+          ) : (
+            <UiButton
+              type="primary"
+              onClick={() => {
+                const target = negativeStockModal;
+                setNegativeStockModal(null);
+                if (target?.wasCreate) finishCreatedToView(target.transferId);
+              }}
+            >
+              我知道了
+            </UiButton>
+          )
+        }
+      >
+        <p className="td-confirm-lead">
+          {negativeStockModal?.allowNegativeStock
+            ? <>「<strong>{negativeStockModal.warehouseName}</strong>」共 <strong>{negativeStockModal.items.length}</strong> 款商品审核后将变为负库存，请核对后确认：</>
+            : <>「<strong>{negativeStockModal?.warehouseName ?? '当前调出仓'}</strong>」不允许负库存审核，调拨单已存为草稿，请补货或调整数量：</>}
+        </p>
+        <div className="td-confirm-table-wrap">
+          <table className="td-confirm-table">
+            <thead>
+              <tr>
+                <th>商品 / 规格</th>
+                <th className="is-num">当前库存</th>
+                <th className="is-num">本次调出</th>
+                <th className="is-num">审核后</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(negativeStockModal?.items ?? []).map(item => (
+                <tr key={item.skuId}>
+                  <td>
+                    <div className="td-confirm-prod">
+                      <div className="td-confirm-prod-main">
+                        <span className="td-confirm-code">{item.code}</span>
+                        {item.name ? <span className="td-confirm-name" title={item.name}>{item.name}</span> : null}
+                      </div>
+                      {item.spec ? <span className="td-confirm-spec">{item.spec}</span> : null}
+                    </div>
+                  </td>
+                  <td className="is-num">
+                    <span className="td-confirm-num-strong">{item.currentQuantity} 件</span>
+                  </td>
+                  <td className="is-num">{item.outQuantity} 件</td>
+                  <td className="is-num">
+                    <span className="td-confirm-pill-danger">{item.afterQuantity} 件</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </UiModal>
 
       <UiModal

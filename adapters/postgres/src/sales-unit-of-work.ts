@@ -69,8 +69,10 @@ export class PostgresSalesUnitOfWork implements SalesUnitOfWork {
   private readonly historicalCustomers: NativeSalesHistoricalCustomers | undefined;
   private readonly runtime27: Runtime27CommandCapability | undefined;
   private readonly anchorProfile: PublishedDocumentAnchorProfile;
-  constructor(pool: PgSalesPool, options?: { readonly runtime27: Runtime27CommandCapability; readonly catalogueCompleteness?: never; readonly historicalCustomerExclusion?: never } | { readonly runtime27?: never; readonly catalogueCompleteness: NativeCatalogueCompletenessVerifier; readonly historicalCustomerExclusion?: HistoricalCustomerExclusionCapability }, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27') {
+  private readonly enforceNegativeStockPolicy: boolean;
+  constructor(pool: PgSalesPool, options?: { readonly runtime27: Runtime27CommandCapability; readonly catalogueCompleteness?: never; readonly historicalCustomerExclusion?: never } | { readonly runtime27?: never; readonly catalogueCompleteness: NativeCatalogueCompletenessVerifier; readonly historicalCustomerExclusion?: HistoricalCustomerExclusionCapability }, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27', enforceNegativeStockPolicy = false) {
     this.anchorProfile = anchorProfile;
+    this.enforceNegativeStockPolicy = enforceNegativeStockPolicy;
     this.pool = pool;
     if (options !== undefined && !("runtime27" in options) && typeof options.catalogueCompleteness?.assertComplete !== "function")
       throw new TypeError("Native catalogue facts require an explicit real completeness verifier");
@@ -91,7 +93,7 @@ export class PostgresSalesUnitOfWork implements SalesUnitOfWork {
     let tx: PostgresSalesTransaction | undefined;
     let began = false; let commitAttempted = false; let discard: Error | undefined;
     try {
-      tx = new PostgresSalesTransaction(client, this.catalogueCompleteness, this.historicalCustomers, this.pool, this.runtime27, this.anchorProfile);
+      tx = new PostgresSalesTransaction(client, this.catalogueCompleteness, this.historicalCustomers, this.pool, this.runtime27, this.anchorProfile, this.enforceNegativeStockPolicy);
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
       if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       const schema = await client.query(`/* sales:current-schema */ SELECT EXISTS (
@@ -170,9 +172,20 @@ class PostgresSalesTransaction implements SalesTransaction {
   private readonly specificationNativeFacts: PostgresNativeSalesFacts | undefined;
   private specificationResolved = false;
   private specificationResolving = false;
-  constructor(client: PgSalesClient, verifier?: NativeCatalogueCompletenessVerifier, historicalCustomers?: NativeSalesHistoricalCustomers, pool?: PgSalesPool, runtime27?: Runtime27CommandCapability, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27') {
+  readonly getWarehouseAllowNegativeStock?: (warehouseId: EntityId<"warehouse">) => Promise<boolean>;
+  constructor(client: PgSalesClient, verifier?: NativeCatalogueCompletenessVerifier, historicalCustomers?: NativeSalesHistoricalCustomers, pool?: PgSalesPool, runtime27?: Runtime27CommandCapability, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27', enforceNegativeStockPolicy = false) {
     this.anchorProfile = anchorProfile;
     this.runtime27 = runtime27;
+    if (enforceNegativeStockPolicy) {
+      this.getWarehouseAllowNegativeStock = async (warehouseId: EntityId<"warehouse">): Promise<boolean> => {
+        requireDomain(this.active && this.sales && this.balancesLocked, "TRANSACTION_SCOPE", "Lock balances before negative-stock policy lookup");
+        const rows = (await this.query(
+          "/* sales:negative-stock-policy */ SELECT h.allow_negative_stock FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id = w.hall_id WHERE w.id = $1::uuid LIMIT 2",
+          [warehouseId],
+        )).rows;
+        return rows.length === 1 && rows[0]!.allow_negative_stock === true;
+      };
+    }
     this.standardCatalogue = runtime27 ? createStandardCatalogue27TransactionProof(client, runtime27, () => requireDomain(this.active, 'TRANSACTION_CLOSED', 'Runtime27 catalogue cannot outlive original transaction')) : undefined;
     this.client = client;
     this.balances = runtime27

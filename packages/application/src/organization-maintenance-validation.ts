@@ -1,7 +1,7 @@
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
 import { tryNormalizeStaffRoles } from "../../domain/src/roles.ts";
-import type { OrganizationListQuery, OrganizationReadListQuery, StaffRoleFilter, StaffLoginStatusFilter, OrganizationMaintenanceKind, OrganizationMaintenanceRecord, OrganizationReference, OrganizationWriteKind, OrganizationWriteCommand, HallWriteValues, WarehouseWriteValues } from "./organization-maintenance-ports.ts";
+import type { OrganizationListQuery, OrganizationReadListQuery, StaffRoleFilter, StaffLoginStatusFilter, OrganizationMaintenanceKind, OrganizationMaintenanceRecord, OrganizationReference, OrganizationWriteKind, OrganizationWriteCommand, HallCashierMode, HallWriteValues, WarehouseWriteValues } from "./organization-maintenance-ports.ts";
 import { checkedNonBlankName, checkedRequestKey, plainRecord } from "./validation-primitives.ts";
 const kinds: readonly string[] = ["HALL", "WAREHOUSE", "STAFF", "ACCOUNT", "PAYMENT_METHOD", "PAYMENT_ACCOUNT"];
 function invalidCommand(): never { throw new DomainError("INVALID_ORGANIZATION_COMMAND", "Invalid hall/warehouse command"); }
@@ -18,10 +18,34 @@ export function parseOrganizationWriteCommand(kindInput: OrganizationWriteKind, 
   const target = action === "CREATE" ? null : id(row.id), expected = row.expectedVersion;
   if (action !== "CREATE" && (typeof expected !== "number" || !Number.isInteger(expected) || expected < 1 || expected > 2147483647)) invalidCommand();
   if (!full) return { action, requestKey, id: target!, expectedVersion: expected as number };
-  const values = object(row.values, kind === "HALL" ? ["name", "enabled", "defaultCustomerId", "defaultSalesWarehouseId"] : ["name", "enabled", "hallId"]);
+  const rawValues = row.values;
+  if (!rawValues || typeof rawValues !== "object" || Array.isArray(rawValues) || Object.getPrototypeOf(rawValues) !== Object.prototype) invalidCommand();
+  const hallOptionalKeys = kind === "HALL"
+    ? [...(Object.hasOwn(rawValues, "cashierMode") ? ["cashierMode"] : []), ...(Object.hasOwn(rawValues, "allowNegativeStock") ? ["allowNegativeStock"] : [])]
+    : [];
+  const values = object(rawValues, kind === "HALL" ? ["name", "enabled", "defaultCustomerId", "defaultSalesWarehouseId", ...hallOptionalKeys] : ["name", "enabled", "hallId"]);
   if (typeof values.enabled !== "boolean") invalidCommand();
   const base = { name: checkedNonBlankName(values.name), enabled: values.enabled };
-  const parsed: HallWriteValues | WarehouseWriteValues = kind === "HALL" ? { ...base, defaultCustomerId: values.defaultCustomerId === null ? null : id(values.defaultCustomerId), defaultSalesWarehouseId: values.defaultSalesWarehouseId === null ? null : id(values.defaultSalesWarehouseId) }
+  let cashierMode: HallCashierMode | undefined;
+  let allowNegativeStock: boolean | undefined;
+  if (kind === "HALL") {
+    if (Object.hasOwn(values, "cashierMode")) {
+      if (values.cashierMode !== "MALL" && values.cashierMode !== "SELF") invalidCommand();
+      cashierMode = values.cashierMode;
+    }
+    if (Object.hasOwn(values, "allowNegativeStock")) {
+      if (typeof values.allowNegativeStock !== "boolean") invalidCommand();
+      allowNegativeStock = values.allowNegativeStock;
+    }
+  }
+  const parsed: HallWriteValues | WarehouseWriteValues = kind === "HALL"
+    ? {
+        ...base,
+        defaultCustomerId: values.defaultCustomerId === null ? null : id(values.defaultCustomerId),
+        defaultSalesWarehouseId: values.defaultSalesWarehouseId === null ? null : id(values.defaultSalesWarehouseId),
+        ...(cashierMode !== undefined ? { cashierMode } : {}),
+        ...(allowNegativeStock !== undefined ? { allowNegativeStock } : {}),
+      }
     : { ...base, hallId: id(values.hallId) };
   return action === "CREATE" ? { action, requestKey, values: parsed } : { action, requestKey, id: target!, expectedVersion: expected as number, values: parsed };
 }
@@ -68,8 +92,14 @@ export function projectOrganizationRecord(input: unknown, kind: OrganizationMain
   switch (kind) {
     case "HALL": {
       const warehouse = r.defaultSalesWarehouse === null ? null : bag(r.defaultSalesWarehouse);
+      const hasCashierMode = Object.hasOwn(r, "cashierMode") && r.cashierMode !== undefined;
+      const hasAllowNeg = Object.hasOwn(r, "allowNegativeStock") && r.allowNegativeStock !== undefined;
+      if (hasCashierMode) requireDomain(r.cashierMode === "MALL" || r.cashierMode === "SELF", "INVALID_DATABASE_VALUE", "Invalid hall cashier mode");
+      if (hasAllowNeg) requireDomain(typeof r.allowNegativeStock === "boolean", "INVALID_DATABASE_VALUE", "Invalid hall negative stock policy");
       return { ...base, kind, name: text(r.name), enabled: bool(r.enabled), defaultCustomer: r.defaultCustomer === null ? null : ref(r.defaultCustomer),
-        defaultSalesWarehouse: warehouse === null ? null : { ...ref(warehouse), hallId: uuid(warehouse.hallId) } };
+        defaultSalesWarehouse: warehouse === null ? null : { ...ref(warehouse), hallId: uuid(warehouse.hallId) },
+        ...(hasCashierMode ? { cashierMode: r.cashierMode as HallCashierMode } : {}),
+        ...(hasAllowNeg ? { allowNegativeStock: r.allowNegativeStock as boolean } : {}) };
     }
     case "WAREHOUSE": return { ...base, kind, name: text(r.name), enabled: bool(r.enabled), hall: ref(r.hall) };
     case "STAFF": {

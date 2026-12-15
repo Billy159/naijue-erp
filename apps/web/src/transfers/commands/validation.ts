@@ -41,13 +41,22 @@ export function validateTransferCommand(value: unknown): TransferCommandDto {
   const copy: unknown = structuredClone(value), action = (copy as { action?: unknown } | null)?.action;
   if (!['SAVE', 'APPROVE', 'UNAPPROVE', 'VOID'].includes(action as string)) invalid();
   const proposal = action === 'SAVE' && Object.hasOwn(copy as object, 'proposal');
-  const row = object(copy, ['action', 'requestKey', 'expectedVersion', action === 'SAVE' ? proposal ? 'proposal' : 'draft' : 'transferId']); if (!validRequestKey(row.requestKey)) invalid();
+  const hasConfirmNeg = action === 'APPROVE' && Object.hasOwn(copy as object, 'confirmNegativeStock');
+  const row = object(copy, [
+    'action', 'requestKey', 'expectedVersion',
+    action === 'SAVE' ? proposal ? 'proposal' : 'draft' : 'transferId',
+    ...(hasConfirmNeg ? ['confirmNegativeStock'] : []),
+  ]); if (!validRequestKey(row.requestKey)) invalid();
   if (action === 'SAVE') {
     if (row.expectedVersion !== null && !version(row.expectedVersion)) invalid();
     if (proposal) { const parsed = parseNativeTransferSaveProposal(row.proposal); if ((parsed.transferId === null) !== (row.expectedVersion === null)) invalid(); row.proposal = parsed; }
     else row.draft = validateTransferDraft(row.draft, row.expectedVersion === null ? {} : { existingWire: true });
   }
-  else { if (!version(row.expectedVersion)) invalid(); id(row.transferId); } return frozenSnapshot(copy as TransferCommandDto);
+  else {
+    if (!version(row.expectedVersion)) invalid();
+    id(row.transferId);
+    if (hasConfirmNeg && row.confirmNegativeStock !== true) invalid();
+  } return frozenSnapshot(copy as TransferCommandDto);
 }
 export function validateTransferResult(value: unknown, command: TransferCommandDto): TransferCommandResultDto {
   const row = object(value, ['operationId', 'transferId', 'version', 'status', 'ledgerEntryIds']); id(row.operationId); id(row.transferId);

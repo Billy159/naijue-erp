@@ -3,6 +3,7 @@ import type { AuthenticationPrincipal } from '../../authentication/contracts.ts'
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
 import { PRODUCTS_V2_ROUTES } from '../pages/products/index.ts';
 import { SETTINGS_V2_ROUTES } from '../pages/settings/index.ts';
+import { FINANCE_V2_ROUTES } from '../pages/finance/index.ts';
 import { TransferPageV2, type TransferRouteState } from '../pages/transfer/TransferPageV2.tsx';
 import { InventoryPageV2 } from '../pages/inventory/InventoryPageV2.tsx';
 import {
@@ -13,6 +14,11 @@ import {
 import { SalesPageV2, type SalesRouteState } from '../pages/sales/SalesPageV2.tsx';
 import { PurchasePageV2, type PurchaseRouteState } from '../pages/purchase/PurchasePageV2.tsx';
 import { parsePurchaseSubRouteHash } from '../pages/purchase/model.ts';
+import { DispatchPageV2, type DispatchRouteState } from '../pages/dispatch/DispatchPageV2.tsx';
+import { formatDispatchRouteHash, parseDispatchRouteHash } from '../pages/dispatch/model.ts';
+import { ReplenishPageV2, type ReplenishRouteState } from '../pages/replenish/ReplenishPageV2.tsx';
+import { SalesPerformancePageV2, type SalesPerformanceRouteState } from '../pages/sales-performance/SalesPerformancePageV2.tsx';
+import { formatSalesPerformanceRouteHash, parseSalesPerformanceRouteHash } from '../pages/sales-performance/core.ts';
 import type { V2Session } from './runtime.ts';
 import {
   canAccessRoute,
@@ -66,6 +72,17 @@ export const V2_ROUTE_REGISTRY: readonly V2RegisteredRoute[] = [
     component: InventoryPageV2,
   },
   {
+    key: 'dispatch-reference',
+    label: '货品分析',
+    defaultHash: '#dispatch-reference',
+    matchPath: path => path === 'dispatch-reference',
+    parseHash: (rawHash): DispatchRouteState => parseDispatchRouteHash(rawHash),
+    formatHash: (state: DispatchRouteState) => formatDispatchRouteHash(state),
+    canAccess: subject => canAccessRoute('dispatch-reference', subject),
+    prompts: createDocumentRoutePrompts('货品分析'),
+    component: DispatchPageV2,
+  },
+  {
     key: 'sales',
     label: '销货单',
     defaultHash: '#sales',
@@ -88,5 +105,28 @@ export const V2_ROUTE_REGISTRY: readonly V2RegisteredRoute[] = [
     component: PurchasePageV2,
   },
   ...PRODUCTS_V2_ROUTES,
+  ...FINANCE_V2_ROUTES,
+  {
+    key: 'replenish',
+    label: '补货表',
+    defaultHash: '#replenish',
+    matchPath: path => path === 'replenish' || path.startsWith('replenish/'),
+    parseHash: (rawHash): ReplenishRouteState => parseDocumentSubRouteHash('replenish', rawHash),
+    formatHash: (state: ReplenishRouteState) => formatDocumentSubRouteHash('replenish', state),
+    canAccess: subject => canAccessRoute('replenish', subject),
+    prompts: createDocumentRoutePrompts('补货表'),
+    component: ReplenishPageV2,
+  },
+  {
+    key: 'sales-performance',
+    label: '业绩报告',
+    defaultHash: '#sales-performance',
+    matchPath: path => path === 'sales-performance',
+    parseHash: (rawHash): SalesPerformanceRouteState => parseSalesPerformanceRouteHash(rawHash),
+    formatHash: (state: SalesPerformanceRouteState) => formatSalesPerformanceRouteHash(state),
+    canAccess: subject => canAccessRoute('sales-performance', subject),
+    prompts: createDocumentRoutePrompts('业绩报告'),
+    component: SalesPerformancePageV2,
+  },
   ...SETTINGS_V2_ROUTES,
 ];

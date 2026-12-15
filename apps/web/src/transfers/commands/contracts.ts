@@ -1,3 +1,5 @@
+import type { NegativeStockDiagnostic } from '../../sales/commands/contracts.ts';
+import { validatedNegativeStockDiagnostic } from '../../sales/commands/contracts.ts';
 import type { TransferAction, TransferDraft, TransferResult } from '../../../../../packages/application/src/transfer-ports.ts';
 import type { NativeTransferSaveProposal } from '../../../../../packages/application/src/native-transfer-preparation.ts';
 import type { TransferDetailDto, TransferReader, TransferWire } from '../contracts.ts';
@@ -6,7 +8,8 @@ import type { ReadScope } from '../../loading/read-scope.ts';
 export type TransferDraftDto = TransferWire<TransferDraft>;
 export type TransferCommandDto = { readonly action: 'SAVE'; readonly requestKey: string; readonly expectedVersion: number | null; readonly draft: TransferDraftDto }
   | { readonly action: 'SAVE'; readonly requestKey: string; readonly expectedVersion: number | null; readonly proposal: NativeTransferSaveProposal }
-  | { readonly action: Exclude<TransferAction, 'SAVE'>; readonly requestKey: string; readonly expectedVersion: number; readonly transferId: string };
+  | { readonly action: 'APPROVE'; readonly requestKey: string; readonly expectedVersion: number; readonly transferId: string; readonly confirmNegativeStock?: true }
+  | { readonly action: 'UNAPPROVE' | 'VOID'; readonly requestKey: string; readonly expectedVersion: number; readonly transferId: string };
 export type TransferCommandResultDto = TransferWire<TransferResult>;
 export interface TransferCommandReceiptDto { readonly requestKey: string; readonly action: TransferAction; readonly status: 'COMMITTED'; readonly completedAt: string; readonly result: TransferCommandResultDto }
 export interface TransferCommandClient {
@@ -16,10 +19,11 @@ export interface TransferCommandClient {
 export type TransferCommandErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden' | 'not-found' | 'conflict' | 'network' | 'timeout' | 'aborted' | 'malformed-response' | 'server';
 export type TransferCommandOutcome = 'not-sent' | 'rejected' | 'uncertain' | 'read';
 export class TransferCommandError extends Error {
-  readonly kind: TransferCommandErrorKind; readonly code: string; readonly outcome: TransferCommandOutcome; readonly status: number | null;
-  constructor(kind: TransferCommandErrorKind, code: string, outcome: TransferCommandOutcome, status: number | null = null) {
+  readonly kind: TransferCommandErrorKind; readonly code: string; readonly outcome: TransferCommandOutcome; readonly status: number | null; readonly negativeStock: NegativeStockDiagnostic | null;
+  constructor(kind: TransferCommandErrorKind, code: string, outcome: TransferCommandOutcome, status: number | null = null, negativeStock: unknown = null) {
     super(({ 'invalid-request': '调拨请求未通过校验。', unauthenticated: '登录已失效。', forbidden: '无权执行当前操作。', 'not-found': '未找到单据或操作回执。', conflict: '单据版本或状态已改变。', network: '连接中断。', timeout: '请求超时。', aborted: '已停止等待请求。', 'malformed-response': '服务器返回无效。', server: '服务器暂未完成请求。' } as const)[kind]);
     this.name = kind === 'aborted' ? 'AbortError' : 'TransferCommandError'; this.kind = kind; this.code = code; this.outcome = outcome; this.status = status;
+    this.negativeStock = (code === 'INSUFFICIENT_STOCK' || code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED') ? validatedNegativeStockDiagnostic(negativeStock) : null;
   }
 }
 export interface TransferFormPreparationProvider { prepareCreate(signal: AbortSignal): Promise<TransferDraftDto> }

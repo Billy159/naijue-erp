@@ -11,6 +11,11 @@ export interface UiSizeMatrixSize {
   name: string;
 }
 
+export interface UiSizeMatrixCellMeta {
+  readonly hint?: string;
+  readonly warning?: boolean;
+}
+
 export interface UiSizeMatrixRow {
   key: string;
   productId: string;
@@ -19,6 +24,8 @@ export interface UiSizeMatrixRow {
   color: string;
   fit: string;
   quantities: Record<string, string>;
+  quantityDisplay?: Readonly<Record<string, string>>;
+  sizeMeta?: Readonly<Record<string, UiSizeMatrixCellMeta>>;
   availableSizeIds?: readonly string[];
   replacementNotice?: string;
   hideView?: boolean;
@@ -44,6 +51,12 @@ export interface UiSizeMatrixRowError {
   qty?: string;
   /** Per-extra-column error messages keyed by UiSizeMatrixExtraColumn.key */
   extra?: Readonly<Record<string, string>>;
+}
+
+export interface UiSizeMatrixCellHint {
+  readonly text: string;
+  readonly tone: 'warning' | 'danger';
+  readonly title?: string;
 }
 
 export interface UiSizeMatrixExtraColumn {
@@ -73,9 +86,11 @@ export interface UiSizeMatrixProps {
   autoFocusRowKey?: string;
   activeRowKey?: string;
   rowErrors?: Record<string, UiSizeMatrixRowError>;
+  cellHints?: Readonly<Record<string, Readonly<Record<string, UiSizeMatrixCellHint>>>>;
   entryError?: string;
   onQuantityChange?: (rowKey: string, sizeId: string, value: string) => void;
   renderProductCell?: (row: UiSizeMatrixRow) => ReactNode;
+  renderProductExtra?: (row: UiSizeMatrixRow) => ReactNode;
   renderColorCell?: (row: UiSizeMatrixRow) => ReactNode;
   renderFitCell?: (row: UiSizeMatrixRow) => ReactNode;
   onReplaceSpec?: (row: UiSizeMatrixRow, kind: 'color' | 'fit') => void;
@@ -112,9 +127,11 @@ export function UiSizeMatrix({
   autoFocusRowKey,
   activeRowKey,
   rowErrors,
+  cellHints,
   entryError,
   onQuantityChange,
   renderProductCell,
+  renderProductExtra,
   renderColorCell,
   renderFitCell,
   onReplaceSpec,
@@ -257,10 +274,11 @@ export function UiSizeMatrix({
 
   const showRequired = Boolean(editable || entryRow);
   const hasAnyRows = flatKeys.length > 0;
+  const hasAnyCellHints = Boolean(cellHints && Object.keys(cellHints).length > 0);
 
   return (
     <div ref={rootRef} className={`nj-theme nj-matrix${editable ? ' is-editable' : ''}${className ? ` ${className}` : ''}`}>
-      <div className="nj-matrix__scroll" tabIndex={0} aria-label="商品数量矩阵，可横向与纵向滚动">
+      <div className={`nj-matrix__scroll${!editable && hasAnyCellHints ? ' has-cell-hints' : ''}`} tabIndex={0} aria-label="商品数量矩阵，可横向与纵向滚动">
         {!hasAnyRows && !entryRow ? (
           <div className="nj-matrix__empty">{emptyText}</div>
         ) : (
@@ -319,10 +337,17 @@ export function UiSizeMatrix({
                         const firstAvailIdx = sizes.findIndex(sz => !row.availableSizeIds || row.availableSizeIds.includes(sz.id));
                         const isExpanded = Boolean(renderExpandedRow && expandedKey === row.key);
                         const isActiveView = Boolean(activeRowKey && activeRowKey === row.key);
+                        const hasSizeMeta = Boolean(editable && row.sizeMeta && Object.keys(row.sizeMeta).length > 0);
+                        const hasProductExtra = Boolean(renderProductExtra);
+                        const rowCls = [
+                          isExpanded ? 'is-expanded' : isActiveView ? 'is-active-view' : '',
+                          hasSizeMeta ? 'has-size-meta' : '',
+                          hasProductExtra ? 'has-product-extra' : '',
+                        ].filter(Boolean).join(' ') || undefined;
                         const totalSpan = 5 + sizes.length + gapCount + beforeSubtotalCols.length + afterSubtotalCols.length;
                         return (
                           <React.Fragment key={row.key}>
-                          <tr data-nj-mx-row={row.key} className={isExpanded ? 'is-expanded' : isActiveView ? 'is-active-view' : undefined}>
+                          <tr data-nj-mx-row={row.key} className={rowCls}>
                             <td className={`nj-mx-sticky-left-1${editable && renderProductCell ? ' nj-mx-inline-spec-td' : ''}`}>
                               {editable && renderProductCell ? (
                                 renderProductCell(row)
@@ -332,6 +357,7 @@ export function UiSizeMatrix({
                                   <span className="nj-mx-name" title={row.productName}>{row.productName}</span>
                                 </div>
                               )}
+                              {renderProductExtra ? renderProductExtra(row) : null}
                               {row.replacementNotice ? (
                                 <div className="nj-mx-warn-note">{row.replacementNotice}</div>
                               ) : null}
@@ -382,17 +408,24 @@ export function UiSizeMatrix({
                               const available = !row.availableSizeIds || row.availableSizeIds.includes(sz.id);
                               const raw = row.quantities[sz.id] ?? '';
                               const trimmed = raw.trim();
+                              const displayText = row.quantityDisplay?.[sz.id];
+                              const cellMeta = row.sizeMeta?.[sz.id];
                               const invalid = editable && !isValidMatrixQty(raw, true, allowNegative);
                               const isNegative = allowNegative && trimmed.startsWith('-') && isValidMatrixQty(raw, false, true);
                               const showQtyBubble = Boolean(editable && rowErr?.qty && szIdx === (firstAvailIdx >= 0 ? firstAvailIdx : 0));
+                              const cellHint = !showQtyBubble ? cellHints?.[row.key]?.[sz.id] : undefined;
+                              const showHintBubble = Boolean(cellHint);
                               return (
                                 <td
                                   key={sz.id}
-                                  className={`nj-mx-size-td nj-mx-grid-cell ${!available ? 'nj-mx-size-blank' : ''}${showQtyBubble ? ' nj-mx-cell-err' : ''}`}
+                                  className={`nj-mx-size-td nj-mx-grid-cell ${!available ? 'nj-mx-size-blank' : ''}${showQtyBubble || showHintBubble ? ' nj-mx-cell-err' : ''}`}
                                 >
                                   {available ? (
                                     editable ? (
-                                      <div className="nj-mx-qty-wrap">
+                                      <div className={`nj-mx-qty-wrap${cellMeta ? ' has-meta' : ''}`}>
+                                        {cellMeta?.hint ? (
+                                          <span className={`nj-mx-size-hint${cellMeta.warning ? ' is-warning' : ''}`}>{cellMeta.hint}</span>
+                                        ) : null}
                                         <input
                                           type="text"
                                           inputMode={allowNegative ? 'text' : 'numeric'}
@@ -400,7 +433,7 @@ export function UiSizeMatrix({
                                           data-row-key={row.key}
                                           data-size-id={sz.id}
                                           aria-label={`${row.productCode} ${row.color} ${row.fit} ${sz.name} 数量`}
-                                          className={`nj-mx-qty-input ${invalid || showQtyBubble ? 'is-invalid' : ''}${isNegative ? ' is-negative' : ''}`}
+                                          className={`nj-mx-qty-input ${invalid || showQtyBubble || cellHint?.tone === 'danger' ? 'is-invalid' : cellHint?.tone === 'warning' ? 'is-warn' : ''}${cellMeta?.warning && !invalid && !showQtyBubble && !cellHint ? ' is-warning' : ''}${isNegative ? ' is-negative' : ''}`}
                                           value={raw}
                                           disabled={disabled}
                                           onKeyDown={e => handleKeyDown(e)}
@@ -408,11 +441,32 @@ export function UiSizeMatrix({
                                         />
                                         {showQtyBubble ? (
                                           <span className="nj-err-bubble nj-err-bubble--bottom nj-err-bubble--left" role="alert">{rowErr?.qty}</span>
+                                        ) : cellHint ? (
+                                          <span
+                                            className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--left${cellHint.tone === 'warning' ? ' nj-err-bubble--warning' : ''}`}
+                                            role="status"
+                                            {...(cellHint.title ? { title: cellHint.title } : {})}
+                                          >
+                                            {cellHint.text}
+                                          </span>
                                         ) : null}
                                       </div>
+                                    ) : cellHint ? (
+                                      <div className="nj-mx-qty-wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                        <span className={`${(displayText || (trimmed && trimmed !== '0' && trimmed !== '-0')) ? 'nj-mx-qty-val' : 'nj-mx-qty-zero'}${isNegative ? ' is-negative' : ''}`}>
+                                          {displayText || (trimmed && trimmed !== '0' && trimmed !== '-0' ? trimmed : '')}
+                                        </span>
+                                        <span
+                                          className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--left${cellHint.tone === 'warning' ? ' nj-err-bubble--warning' : ''}`}
+                                          role="status"
+                                          {...(cellHint.title ? { title: cellHint.title } : {})}
+                                        >
+                                          {cellHint.text}
+                                        </span>
+                                      </div>
                                     ) : (
-                                      <span className={`${trimmed && trimmed !== '0' && trimmed !== '-0' ? 'nj-mx-qty-val' : 'nj-mx-qty-zero'}${isNegative ? ' is-negative' : ''}`}>
-                                        {trimmed && trimmed !== '0' && trimmed !== '-0' ? trimmed : ''}
+                                      <span className={`${(displayText || (trimmed && trimmed !== '0' && trimmed !== '-0')) ? 'nj-mx-qty-val' : 'nj-mx-qty-zero'}${isNegative ? ' is-negative' : ''}`}>
+                                        {displayText || (trimmed && trimmed !== '0' && trimmed !== '-0' ? trimmed : '')}
                                       </span>
                                     )
                                   ) : null}

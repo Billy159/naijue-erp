@@ -11,6 +11,7 @@ import { HttpQueryError } from '../../../transport/http-query.ts';
 import {
   UiAlertBar,
   UiButton,
+  UiDatePicker,
   UiFilterInput,
   UiModal,
   UiSelect,
@@ -46,13 +47,16 @@ export function SalesReadBodyV2(p: {
   scanOpen: boolean;
   canPrintLabels: boolean;
   preservingMode?: {
+    readonly businessDate: string;
     readonly note: string;
     readonly busy: boolean;
     readonly canReassignHall: boolean;
     readonly pendingHallLabel?: string;
+    readonly onBusinessDateChange: (nextDate: string) => void;
     readonly onNoteChange: (note: string) => void;
     readonly onApplyHallWarehouse: (hall: CurrentSalesReferenceItem, warehouse: CurrentSalesReferenceItem) => void;
   };
+  stockHintsByLineId?: Readonly<Record<string, { readonly currentStock: string; readonly afterStock: string; readonly blocking: boolean }>>;
   onToggleScan: () => void;
   onViewProduct: (target: SalesViewedProductTarget) => void;
   onOpenRowLabel: (req: SalesLabelModalRequest) => void;
@@ -80,8 +84,13 @@ export function SalesReadBodyV2(p: {
     setWhChoices([]);
     setHallLoading(true);
     try {
-      const res = await p.session.current.readSalesReferences({ kind: 'hall', hallId: null, search: '', page: 1, pageSize: 20 }, p.session.scope.signal);
-      setHallChoices(res.items);
+      const all: CurrentSalesReferenceItem[] = [];
+      for (let page = 1; page <= 20; page++) {
+        const res = await p.session.current.readSalesReferences({ kind: 'hall', hallId: null, search: '', page, pageSize: 20 }, p.session.scope.signal);
+        all.push(...res.items);
+        if (res.items.length < 20 || BigInt(page * 20) >= res.exactTotal) break;
+      }
+      setHallChoices(all);
     } catch (err) {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else p.onNotice('营业厅列表读取失败，请重试。');
@@ -97,14 +106,19 @@ export function SalesReadBodyV2(p: {
     if (!found) { setWhChoices([]); return; }
     setHallLoading(true);
     try {
-      const res = await p.session.current.readSalesReferences({
-        kind: 'warehouse',
-        hallId: entityId('hall', found.id),
-        search: '',
-        page: 1,
-        pageSize: 20,
-      }, p.session.scope.signal);
-      setWhChoices(res.items);
+      const all: CurrentSalesReferenceItem[] = [];
+      for (let page = 1; page <= 20; page++) {
+        const res = await p.session.current.readSalesReferences({
+          kind: 'warehouse',
+          hallId: entityId('hall', found.id),
+          search: '',
+          page,
+          pageSize: 20,
+        }, p.session.scope.signal);
+        all.push(...res.items);
+        if (res.items.length < 20 || BigInt(page * 20) >= res.exactTotal) break;
+      }
+      setWhChoices(all);
     } catch (err) {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
     } finally {
@@ -175,7 +189,17 @@ export function SalesReadBodyV2(p: {
         <div className="sales-meta-grid">
           <div className="td-meta-field sales-span-4">
             <span className="td-meta-label">单据日期</span>
-            <div className="td-ro-val">{h.businessDate}</div>
+            {p.preservingMode ? (
+              <UiDatePicker
+                ariaLabel="单据日期"
+                value={p.preservingMode.businessDate}
+                allowClear={false}
+                disabled={p.preservingMode.busy}
+                onChange={p.preservingMode.onBusinessDateChange}
+              />
+            ) : (
+              <div className="td-ro-val">{h.businessDate}</div>
+            )}
           </div>
           <div className="td-meta-field sales-span-3">
             <span className="td-meta-label">业务类型</span>
@@ -333,7 +357,7 @@ export function SalesReadBodyV2(p: {
             {d.lines.length === 0 ? (
               <div className="nj-matrix__empty">暂无商品明细</div>
             ) : (
-              <div className="nj-matrix__scroll">
+              <div className={`nj-matrix__scroll${p.stockHintsByLineId && Object.keys(p.stockHintsByLineId).length > 0 ? ' has-cell-hints' : ''}`}>
                 <table className="sales-sku-table">
                   <colgroup>
                     <col className="sales-sku-col-product" />
@@ -354,7 +378,7 @@ export function SalesReadBodyV2(p: {
                       <th>版型</th>
                       <th>尺码</th>
                       <th className="is-right">数量</th>
-                      <th className="is-right">参考价</th>
+                      <th className="is-right">零售价</th>
                       <th className="is-right">折扣</th>
                       <th className="is-right">成交单价</th>
                       <th className="is-right">金额</th>
@@ -372,6 +396,7 @@ export function SalesReadBodyV2(p: {
                       const amtMinor = BigInt(line.lineAmount);
                       const discountText = formatSalesReadOnlyDiscount(line);
                       const active = p.activeRowKey === line.id;
+                      const stockHint = p.stockHintsByLineId?.[line.id];
 
                       return (
                         <tr key={line.id} className={active ? 'is-active-view' : undefined}>
@@ -385,8 +410,19 @@ export function SalesReadBodyV2(p: {
                           <td title={color}>{color}</td>
                           <td title={fit}>{fit}</td>
                           <td title={size}>{size}</td>
-                          <td className={`is-right nj-tabular${qtyNeg ? ' sales-neg-num' : ''}`}>
-                            <span className="sales-sku-qty-ro">{line.quantity}</span>
+                          <td className={`is-right nj-tabular${qtyNeg ? ' sales-neg-num' : ''}${stockHint ? ' nj-mx-cell-err' : ''}`}>
+                            <div className="nj-field-err-wrap">
+                              <span className="sales-sku-qty-ro">{line.quantity}</span>
+                              {stockHint ? (
+                                <span
+                                  className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right${stockHint.blocking ? '' : ' nj-err-bubble--warning'}`}
+                                  role="status"
+                                  title={`当前库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件`}
+                                >
+                                  当前库存 {stockHint.currentStock} 件
+                                </span>
+                              ) : null}
+                            </div>
                           </td>
                           <td className="is-right nj-tabular">
                             <span className="sales-mx-ref-val">

@@ -16,6 +16,9 @@
   overflow: auto;
   outline: none;
 }
+.nj-matrix__scroll.has-cell-hints {
+  padding-bottom: 30px;
+}
 .nj-matrix__empty {
   padding: 36px 20px;
   text-align: center;
@@ -65,6 +68,19 @@
 }
 .nj-matrix.is-editable .nj-matrix__table tbody tr:not(.nj-mx-entry-tr):not(.nj-mx-expand-tr) td {
   height: 36px;
+}
+.nj-matrix.is-editable .nj-matrix__table tbody tr.has-size-meta td {
+  height: 48px;
+}
+.nj-matrix__table tbody tr.has-product-extra td {
+  height: auto;
+  min-height: 38px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.nj-matrix__table tbody tr.has-product-extra td.nj-mx-size-td {
+  padding-top: 0;
+  padding-bottom: 0;
 }
 .nj-matrix__table tbody tr:hover td {
   background: var(--nj-color-row-hover);
@@ -213,6 +229,15 @@
   color: var(--nj-color-error-text);
   box-shadow: inset 0 0 0 1.5px var(--nj-color-error-text);
 }
+.nj-mx-qty-input.is-warning {
+  background: var(--nj-color-warning-bg);
+  color: var(--nj-color-warning-text);
+  box-shadow: inset 0 0 0 1.5px var(--nj-color-warning-border);
+}
+.nj-mx-qty-input.is-warning:focus {
+  background: var(--nj-color-warning-bg);
+  box-shadow: inset 0 0 0 1.5px var(--nj-color-warning);
+}
 .nj-mx-qty-val {
   font-weight: var(--nj-font-weight-medium);
   font-variant-numeric: tabular-nums;
@@ -243,9 +268,38 @@
   width: 100%;
   height: 36px;
 }
+.nj-mx-qty-wrap.has-meta {
+  display: flex;
+  flex-direction: column;
+  height: 48px;
+}
+.nj-mx-qty-wrap.has-meta .nj-mx-qty-input {
+  flex: 1 1 auto;
+  height: 32px;
+}
+.nj-mx-size-hint {
+  display: block;
+  width: 100%;
+  padding: 2px 2px 0;
+  font-size: 10px;
+  line-height: 12px;
+  color: var(--nj-color-text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  user-select: none;
+  pointer-events: none;
+}
+.nj-mx-size-hint.is-warning {
+  color: var(--nj-color-warning-text);
+  font-weight: var(--nj-font-weight-medium);
+}
 .nj-mx-cell-err {
   overflow: visible !important;
   z-index: 8 !important;
+}
+.nj-mx-qty-input.is-warn {
+  border-color: var(--nj-color-warning);
+  background: var(--nj-color-warning-bg);
 }
 .nj-mx-link {
   border: 0;

@@ -21,7 +21,7 @@ export function createSourceConfirmedTransferAuthorization(): TransferAuthorizat
       await tx.getWarehouseFact(document.header.toWarehouseId)];
     requireDomain(warehouses.every((row): row is TransferWarehouseFact => row !== undefined), "WAREHOUSE_UNAVAILABLE", "Both warehouses must exist");
     if (identity.role !== "SALESPERSON") return;
-    requireDomain(mode === "RECEIPT" || action !== "UNAPPROVE", "FORBIDDEN", "Salespeople cannot unapprove transfers");
+    requireDomain(mode === "RECEIPT" || (action !== "APPROVE" && action !== "UNAPPROVE"), "FORBIDDEN", "Salespeople cannot approve or unapprove transfers");
     requireDomain(identity.hallId !== null, "FORBIDDEN", "Salesperson requires an authoritative hall");
     const creator = previous?.header ?? ("createdRole" in document.header ? (document as TransferDocument).header : undefined);
     const touchesHall = warehouses.some(row => row?.hallId === identity.hallId);

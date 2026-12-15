@@ -68,7 +68,7 @@ export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOpti
     const baseSales: SalesDependencies = {
       ...documentCommands.sales,
       now,
-      unitOfWork: new PostgresSalesUnitOfWork(pool, issuer ? { runtime27: issuer.runtime27 } : undefined, "EXACT35"),
+      unitOfWork: new PostgresSalesUnitOfWork(pool, issuer ? { runtime27: issuer.runtime27 } : undefined, "EXACT35", true),
     };
     const nativeSalesRules = createNativeManualSalesBusinessRules();
     const originalSalesRules = baseSales.rules;

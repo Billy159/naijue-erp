@@ -92,13 +92,13 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
   const hasActiveFilter = Boolean(draft.search.trim() || draft.role || draft.hallId || draft.employmentStatus !== '在职' || draft.loginStatus);
   const columns: readonly UiDataColumn<StaffSettingsRecord>[] = [
     { key: 'name', header: '姓名', render: r => <span className="nj-settings-strong">{r.name}</span> },
-    { key: 'loginName', header: '登录账号', render: r => r.account?.loginName ?? <span className="nj-settings-muted">未开通</span> },
+    { key: 'loginName', header: '登录账号', className: 'nj-tabular', render: r => r.account?.loginName ?? <span className="nj-settings-muted">未开通</span> },
     { key: 'loginPassword', header: '登录密码', render: r => r.account === null ? <span className="nj-settings-muted">—</span> : !r.account.loginPassword ? <span className="nj-settings-muted">未记录</span> : <span className="nj-settings-pwd-cell"><span className="nj-settings-mono">{r.account.loginPassword}</span><UiCellLink aria-label={`复制${r.name}的登录密码`} onClick={() => copyPwd(r)}>{copiedId === r.id ? '已复制' : '复制'}</UiCellLink></span> },
     { key: 'roles', header: '角色', render: r => { const ls = r.roles?.length ? r.roles : (r.role ? [r.role] : []); return ls.length ? ls.map(v => SETTINGS_ROLES.find(x => x.value === v)?.label ?? '未配置').join(' / ') : <span className="nj-settings-muted">未配置</span>; } },
     { key: 'hall', header: '所属营业厅', render: r => r.hall ? (r.hall.name ?? '名称未提供') : <span className="nj-settings-muted">—</span> },
     { key: 'employmentStatus', header: '员工状态', render: r => <UiStatusTag tone={r.employmentStatus === '在职' ? 'success' : 'neutral'} label={r.employmentStatus} /> },
     { key: 'loginEnabled', header: '登录权限', render: r => <UiStatusTag tone={r.account?.loginEnabled ? 'success' : 'neutral'} label={r.account === null ? '未开通' : r.account.loginEnabled ? '已开通' : '已关闭'} /> },
-    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th nj-settings-sticky-wide', className: 'nj-sticky-action-td nj-settings-sticky-wide', render: r => <div className="nj-settings-row-actions"><UiCellLink disabled={loading} onClick={() => openTarget(r.id, 'edit')}>{canWrite ? '编辑' : '查看'}</UiCellLink>{canWrite ? (r.employmentStatus === '离职' ? <UiCellLink disabled={loading} onClick={() => openTarget(r.id, 'REINSTATE')}>恢复在职</UiCellLink> : <UiButton type="text" status="danger" className="nj-cell-link nj-cell-action" disabled={loading} onClick={() => openTarget(r.id, 'LEAVE')}>办理离职</UiButton>) : null}</div> },
+    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th nj-settings-sticky-staff', className: 'nj-sticky-action-td nj-settings-sticky-staff', render: r => <div className="nj-settings-row-actions"><UiCellLink disabled={loading} onClick={() => openTarget(r.id, 'edit')}>{canWrite ? '编辑' : '查看'}</UiCellLink>{canWrite ? (r.employmentStatus === '离职' ? <UiCellLink disabled={loading} onClick={() => openTarget(r.id, 'REINSTATE')}>恢复在职</UiCellLink> : <UiButton type="text" status="danger" className="nj-cell-link nj-cell-action" disabled={loading} onClick={() => openTarget(r.id, 'LEAVE')}>办理离职</UiButton>) : null}</div> },
   ];
   return (
     <UiListPage>
@@ -263,13 +263,26 @@ function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; r
       <SettingsField title="角色（可多选）" required error={state.errors.role}><div className="nj-settings-role-row" role="group" aria-label="角色（可多选）">{roleList.map(r => <UiCheckbox key={r.value} checked={selRoles.includes(r.value)} disabled={locked} onChange={c => editor.update({ roles: c ? [...selRoles, r.value] : selRoles.filter(v => v !== r.value) })}>{r.label}</UiCheckbox>)}</div></SettingsField>
       <SettingsField title="所属营业厅" required error={hallErr ?? state.errors.hall}><UiSelect ariaLabel="所属营业厅" placeholder="请选择所属营业厅" value={d.hall?.id ?? ''} choices={hallChoices} disabled={locked} onChange={v => { const hit = v ? (p.halls.find(h => h.id === v) ?? (d.hall?.id === v ? d.hall : null)) : null; setHallErr(undefined); editor.update({ hall: hit }); }} /></SettingsField>
       <SettingsField title="联系方式" error={state.errors.contact}><UiFilterInput aria-label="联系方式" placeholder="选填，手机号或微信号" value={d.contact} disabled={locked} onChange={contact => editor.update({ contact })} /></SettingsField>
-      {!rec ? <div><UiCheckbox checked={d.loginEnabled} disabled={locked} onChange={on => { editor.update({ loginEnabled: on, ...(!on ? { loginName: '' } : {}) }); if (!on) { setPwd(''); setPwdErr(undefined); editor.setPasswordIntent(false); } }}>同步开通登录账号</UiCheckbox></div> : null}
-      {rec && !hadAcc && !d.loginEnabled ? <SettingsField title="登录账号"><UiFilterInput aria-label="登录账号" value="未开通" disabled className="nj-settings-noclear" /></SettingsField> : null}
+      {!hadAcc ? (
+        <div className="nj-settings-check-field">
+          <UiCheckbox
+            checked={d.loginEnabled}
+            disabled={locked || Boolean(rec && rec.employmentStatus === '离职')}
+            onChange={on => {
+              editor.update({ loginEnabled: on, ...(!on ? { loginName: '' } : {}) });
+              if (!on) { setPwd(''); setPwdErr(undefined); editor.setPasswordIntent(false); }
+            }}
+          >
+            {rec ? '开通登录账号' : '同步开通登录账号'}
+          </UiCheckbox>
+          {rec && rec.employmentStatus === '离职' ? <span className="nj-settings-field-help">（离职员工不可开通，请先在列表恢复在职）</span> : null}
+        </div>
+      ) : null}
       {hadAcc || d.loginEnabled ? <>
         <SettingsField title="登录账号" required error={state.errors.loginName}><UiFilterInput aria-label="登录账号" placeholder="请输入登录账号" value={d.loginName} disabled={locked} autoComplete="off" onChange={loginName => editor.update({ loginName })} /></SettingsField>
         <SettingsField title={hadAcc ? '登录密码' : '初始密码'} required={!hadAcc} error={pwdErr ?? state.errors.password} help={hadAcc ? '可直接查看和修改登录密码（至少 8 位）；不修改则保留原密码。' : '至少 8 位字符。'}><UiFilterInput className="nj-settings-mono nj-settings-noclear" aria-label={hadAcc ? '登录密码' : '初始密码'} value={pwd} autoComplete="off" disabled={locked} placeholder={hadAcc ? '留空保留原密码（至少 8 位）' : '请输入初始密码（至少 8 位）'} onChange={v => { setPwd(v); setPwdErr(undefined); editor.setPasswordIntent(hadAcc ? v.length > 0 && v !== savedPwd : v.length > 0); }} /></SettingsField>
       </> : null}
-      {rec ? <SettingsField title="登录权限" error={state.errors.loginEnabled} help={rec.employmentStatus === '离职' ? '离职员工不可开启登录权限，请先在列表恢复在职。' : undefined}><UiSelect ariaLabel="登录权限" value={d.loginEnabled ? 'true' : 'false'} choices={LOGIN_ENABLED_OPTS} showSearch={false} disabled={locked || rec.employmentStatus === '离职'} onChange={v => { const on = v === 'true'; editor.update({ loginEnabled: on, ...(!hadAcc && !on ? { loginName: '' } : {}) }); if (!hadAcc && !on) { setPwd(''); setPwdErr(undefined); } }} /></SettingsField> : null}
+      {hadAcc ? <SettingsField title="登录权限" error={state.errors.loginEnabled} help={rec?.employmentStatus === '离职' ? '离职员工不可开启登录权限，请先在列表恢复在职。' : undefined}><UiSelect ariaLabel="登录权限" value={d.loginEnabled ? 'true' : 'false'} choices={LOGIN_ENABLED_OPTS} showSearch={false} disabled={locked || rec?.employmentStatus === '离职'} onChange={v => { editor.update({ loginEnabled: v === 'true' }); }} /></SettingsField> : null}
       <div className="nj-settings-perm-box">
         <div className="nj-settings-perm-head">
           <div className="td-section-title">

@@ -6,7 +6,7 @@ import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiEmpty, UiFilterField, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
 import { SettingsEditorDrawer, SettingsField, useSettingsNotice } from './SettingsShell.tsx';
 import type { FinanceCategoriesRouteState } from './routes-core.ts';
-import { canWriteSettings, makeRequestKey, shouldIgnoreRowClick } from './settings-shared.ts';
+import { canWriteSettings, makeRequestKey, readSettingsErrorMessage, shouldIgnoreRowClick } from './settings-shared.ts';
 
 interface Draft { readonly code: string; readonly name: string; readonly statGroup: FinanceStatGroup; readonly includeInProfit: boolean; readonly description: string }
 const FORM_OPTS = STAT_GROUP_OPTIONS.map(o => ({ value: o.value, label: o.label }));
@@ -32,7 +32,8 @@ export function FinanceCategoriesPageV2({ session, principal, configuration, ini
   const [draft, setDraft] = useState<Draft>({ code: '', name: '', statGroup: 'TRAVEL_OFFICE_TAX', includeInProfit: true, description: '' });
   const [fieldErrs, setFieldErrs] = useState<{ code?: string | undefined; name?: string | undefined }>({}), [formErr, setFormErr] = useState<string | null>(null), [busy, setBusy] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false), [pendingToggle, setPendingToggle] = useState<FinanceCategoryRecord | null>(null), pendingRef = useRef<(() => void) | null>(null), abortRef = useRef<AbortController | null>(null), tableRef = useRef<HTMLDivElement>(null);
-  const dirty = Boolean(canWrite && drawerOpen && baseline && JSON.stringify(draft) !== JSON.stringify(baseline)), dirtyRef = useRef(false), busyRef = useRef(false);
+  const editable = canWrite && (!editing || editing.enabled);
+  const dirty = Boolean(editable && drawerOpen && baseline && JSON.stringify(draft) !== JSON.stringify(baseline)), dirtyRef = useRef(false), busyRef = useRef(false);
   dirtyRef.current = dirty; busyRef.current = busy;
 
   useEffect(() => {
@@ -43,8 +44,13 @@ export function FinanceCategoriesPageV2({ session, principal, configuration, ini
   }, [registerLeaveGuard]);
 
   const handleErr = useCallback((err: unknown, target: 'page' | 'form' = 'page') => {
-    if (err instanceof FinanceHttpError) { if (err.kind === 'aborted') return; if (err.kind === 'unauthenticated' || err.kind === 'forbidden') { session.onAccessFailure({ kind: err.kind }); return; } (target === 'form' ? setFormErr : setError)(err.message); return; }
-    (target === 'form' ? setFormErr : setError)('加载收支项目失败，请重试。');
+    if (err instanceof FinanceHttpError) {
+      if (err.kind === 'aborted') return;
+      if (err.kind === 'unauthenticated' || err.kind === 'forbidden') { session.onAccessFailure({ kind: err.kind }); return; }
+      (target === 'form' ? setFormErr : setError)(target === 'form' ? err.message : readSettingsErrorMessage(err));
+      return;
+    }
+    (target === 'form' ? setFormErr : setError)(readSettingsErrorMessage(err));
   }, [session]);
   const load = useCallback(async () => {
     abortRef.current?.abort(); const ac = new AbortController(); abortRef.current = ac; setLoading(true); setError(null);
@@ -92,7 +98,7 @@ export function FinanceCategoriesPageV2({ session, principal, configuration, ini
     { key: 'statGroup', header: tab === 'EXPENSE' ? '利润表大类' : '利润表口径', render: r => !r.enabled ? <span className="nj-settings-muted">{STAT_GROUP_LABELS[r.statGroup]}</span> : tab === 'EXPENSE' ? <span className="nj-settings-inline-tags"><span>{STAT_GROUP_LABELS[r.statGroup]}</span>{!r.includeInProfit ? <UiStatusTag tone="neutral" label="不计利润" /> : null}</span> : <UiStatusTag tone={r.includeInProfit ? 'success' : 'neutral'} label={r.includeInProfit ? '计入经营利润' : '不计经营利润'} /> },
     { key: 'status', header: '状态', render: r => <UiStatusTag tone={r.enabled ? 'success' : 'neutral'} label={r.enabled ? '启用' : '历史停用'} /> },
     { key: 'description', header: '说明', className: 'nj-settings-wrap-cell nj-muted-cell', render: r => r.description ?? '—' },
-    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th nj-settings-sticky-wide', className: 'nj-sticky-action-td nj-settings-sticky-wide', render: r => <div className="nj-settings-row-actions">{r.enabled ? <><UiCellLink disabled={busy} onClick={() => openEditor(r)}>{canWrite ? '编辑' : '查看'}</UiCellLink>{canWrite ? <UiButton type="text" status="danger" className="nj-cell-link nj-cell-action" disabled={busy} onClick={() => setPendingToggle(r)}>停用</UiButton> : null}</> : <>{!canWrite ? <UiCellLink disabled={busy} onClick={() => openEditor(r)}>查看</UiCellLink> : <UiCellLink disabled={busy} onClick={() => setPendingToggle(r)}>恢复</UiCellLink>}</>}</div> },
+    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th nj-settings-sticky-wide', className: 'nj-sticky-action-td nj-settings-sticky-wide', render: r => <div className="nj-settings-row-actions">{r.enabled ? <><UiCellLink disabled={busy} onClick={() => openEditor(r)}>{canWrite ? '编辑' : '查看'}</UiCellLink>{canWrite ? <UiButton type="text" status="danger" className="nj-cell-link nj-cell-action" disabled={busy} onClick={() => setPendingToggle(r)}>停用</UiButton> : null}</> : <><UiCellLink disabled={busy} onClick={() => openEditor(r)}>查看</UiCellLink>{canWrite ? <UiCellLink disabled={busy} onClick={() => setPendingToggle(r)}>恢复</UiCellLink> : null}</>}</div> },
   ];
   const editKind: FinanceCategoryKind = editing ? editing.kind : tab, hasFilter = Boolean(groupFilter || search || showDisabled);
   const handleReset = () => { setGroupFilter(''); setSearch(''); setShowDisabled(false); if (tableRef.current) tableRef.current.scrollTop = 0; };
@@ -126,7 +132,7 @@ export function FinanceCategoriesPageV2({ session, principal, configuration, ini
                 <UiFilterInput id={searchId} aria-label="搜索收支项目" placeholder="搜索项目编码、名称或说明" value={search} onChange={setSearch} />
               </UiFilterField>
               {totalOff > 0 ? <div className="nj-settings-check-field"><UiCheckbox checked={showDisabled} onChange={setShowDisabled}>显示已停用（{totalOff}）</UiCheckbox></div> : null}
-              <UiButton disabled={!hasFilter} onClick={handleReset}>重置</UiButton>
+              {hasFilter ? <UiButton onClick={handleReset}>重置</UiButton> : null}
             </div>
             {!canWrite || notice || error ? (
               <div className="nj-settings-alerts">
@@ -138,38 +144,45 @@ export function FinanceCategoriesPageV2({ session, principal, configuration, ini
           </UiFilterRegion>
           <UiDataTable<FinanceCategoryRecord>
             scrollRef={tableRef} ariaLabel="费用与收入项目列表" rows={visibleRows} columns={columns} rowKey={r => r.id} loading={loading}
-            isRowInteractive={r => r.enabled || !canWrite}
-            onRowClick={r => { if (!busy && (r.enabled || !canWrite) && !shouldIgnoreRowClick()) openEditor(r); }}
+            onRowClick={r => { if (!busy && !shouldIgnoreRowClick()) openEditor(r); }}
             empty={<UiEmpty message={error ? '收支项目尚未读取' : '暂无符合条件的项目'} actions={hasFilter ? <UiButton onClick={handleReset}>重置筛选</UiButton> : undefined} />}
           />
           <footer className="nj-theme nj-pagination-footer">
-            <div className="nj-pagination-left"><span>共 {activeList.length} 项启用{tab === 'EXPENSE' ? '费用' : '收入'}项目{totalOff > 0 ? `（另有 ${totalOff} 项历史停用）` : ''}</span></div>
-            {showDisabled && disabledList.length ? <div className="nj-pagination-right"><span className="nj-page-summary">含 {disabledList.length} 项历史停用</span></div> : null}
+            <div className="nj-pagination-left">
+              <span>
+                共 {activeList.length} 项启用{tab === 'EXPENSE' ? '费用' : '收入'}项目
+                {totalOff > 0 ? (showDisabled ? `，当前同时显示 ${disabledList.length} 项历史停用` : `（另有 ${totalOff} 项历史停用）`) : ''}
+              </span>
+            </div>
           </footer>
         </div>
       </div>
       {drawerOpen ? (
         <SettingsEditorDrawer
           visible
-          title={editing ? `${canWrite ? '编辑' : '查看'}项目` : `新增${tab === 'EXPENSE' ? '费用' : '收入'}项目`}
+          title={editing ? `${editable ? '编辑' : '查看'}项目` : `新增${tab === 'EXPENSE' ? '费用' : '收入'}项目`}
           code={editing?.code}
           statusTag={editing ? <UiStatusTag tone={editing.enabled ? 'success' : 'neutral'} label={editing.enabled ? '启用' : '历史停用'} /> : undefined}
           dirty={dirty}
           autoFocusFirst={!editing}
           onCancel={() => withDirty(() => setDrawerOpen(false))}
-          onOk={canWrite ? () => void save() : undefined}
+          onOk={editable ? () => void save() : undefined}
           okLabel="保存"
           okLoading={busy}
-          okDisabled={!canWrite || busy || (Boolean(editing) && !dirty)}
+          okDisabled={!editable || busy || (Boolean(editing) && !dirty)}
           okTitle={Boolean(editing) && !dirty ? '暂无未保存修改' : undefined}
-          alerts={<>{!canWrite ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看，保存修改未开放。</UiAlertBar> : null}{formErr ? <UiAlertBar tone="danger" label="保存失败">{formErr}</UiAlertBar> : null}</>}
+          alerts={<>
+            {!canWrite ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看，保存修改未开放。</UiAlertBar> : null}
+            {canWrite && editing && !editing.enabled ? <UiAlertBar tone="info" label="历史停用">已停用项目仅支持查看；如需修改，请先在列表中恢复启用。</UiAlertBar> : null}
+            {formErr ? <UiAlertBar tone="danger" label="保存失败">{formErr}</UiAlertBar> : null}
+          </>}
           discardPrompt={{ visible: discardOpen, onKeepEditing: () => { setDiscardOpen(false); pendingRef.current = null; }, onDiscard: () => { const fn = pendingRef.current; pendingRef.current = null; setDiscardOpen(false); if (fn) fn(); else setDrawerOpen(false); } }}
         >
-          {!editing ? <SettingsField title="项目编码" required error={fieldErrs.code}><UiFilterInput className="nj-settings-mono" aria-label="项目编码" value={draft.code} disabled={!canWrite || busy} placeholder="如 0316" autoComplete="off" onChange={code => { setDraft(p => ({ ...p, code })); setFieldErrs(p => ({ ...p, code: undefined })); }} /></SettingsField> : null}
-          <SettingsField title="项目名称" required error={fieldErrs.name}><UiFilterInput aria-label="项目名称" value={draft.name} disabled={!canWrite || busy} placeholder="如 抖音投流推广费" autoComplete="off" onChange={name => { setDraft(p => ({ ...p, name })); setFieldErrs(p => ({ ...p, name: undefined })); }} /></SettingsField>
-          {editKind === 'EXPENSE' ? <SettingsField title="利润表大类" required><UiSelect ariaLabel="利润表大类" value={draft.statGroup} choices={FORM_OPTS} showSearch={false} disabled={!canWrite || busy} onChange={v => { if (v) setDraft(p => ({ ...p, statGroup: v as FinanceStatGroup })); }} /></SettingsField> : null}
-          <SettingsField title="经营利润表口径"><UiCheckbox checked={draft.includeInProfit} disabled={!canWrite || busy} onChange={includeInProfit => setDraft(p => ({ ...p, includeInProfit }))}>{editKind === 'EXPENSE' ? '计入「经营利润表」门店/经营支出（押金、保证金、还贷本金可取消勾选）' : '计入「经营利润表」其他经营收入（如利息、租金；贷款类请取消勾选）'}</UiCheckbox></SettingsField>
-          <SettingsField title="用途说明（选填）"><UiFilterInput aria-label="用途说明" value={draft.description} disabled={!canWrite || busy} placeholder="帮助财务录单时快速对应" onChange={description => setDraft(p => ({ ...p, description }))} /></SettingsField>
+          {!editing ? <SettingsField title="项目编码" required error={fieldErrs.code}><UiFilterInput className="nj-settings-mono" aria-label="项目编码" value={draft.code} disabled={!editable || busy} placeholder="如 0316" autoComplete="off" onChange={code => { setDraft(p => ({ ...p, code })); setFieldErrs(p => ({ ...p, code: undefined })); }} /></SettingsField> : null}
+          <SettingsField title="项目名称" required error={fieldErrs.name}><UiFilterInput aria-label="项目名称" value={draft.name} disabled={!editable || busy} placeholder="如 抖音投流推广费" autoComplete="off" onChange={name => { setDraft(p => ({ ...p, name })); setFieldErrs(p => ({ ...p, name: undefined })); }} /></SettingsField>
+          {editKind === 'EXPENSE' ? <SettingsField title="利润表大类" required><UiSelect ariaLabel="利润表大类" value={draft.statGroup} choices={FORM_OPTS} showSearch={false} disabled={!editable || busy} onChange={v => { if (v) setDraft(p => ({ ...p, statGroup: v as FinanceStatGroup })); }} /></SettingsField> : null}
+          <SettingsField title="经营利润表口径"><UiCheckbox checked={draft.includeInProfit} disabled={!editable || busy} onChange={includeInProfit => setDraft(p => ({ ...p, includeInProfit }))}>{editKind === 'EXPENSE' ? '计入「经营利润表」门店/经营支出（押金、保证金、还贷本金可取消勾选）' : '计入「经营利润表」其他经营收入（如利息、租金；贷款类请取消勾选）'}</UiCheckbox></SettingsField>
+          <SettingsField title="用途说明（选填）"><UiFilterInput aria-label="用途说明" value={draft.description} disabled={!editable || busy} placeholder="帮助财务录单时快速对应" onChange={description => setDraft(p => ({ ...p, description }))} /></SettingsField>
         </SettingsEditorDrawer>
       ) : null}
       <UiModal visible={pendingToggle !== null} title={pendingToggle?.enabled ? '要停用这个收支项目吗？' : '要恢复启用这个收支项目吗？'} width={420} onCancel={() => { if (!busy) setPendingToggle(null); }}
