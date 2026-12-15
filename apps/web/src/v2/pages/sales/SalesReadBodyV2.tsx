@@ -30,21 +30,10 @@ import {
 } from './sales-v2-core.ts';
 import type { V2SalesSession } from './session.ts';
 
-const SCAN_BTN_ICON = (
-  <svg className="td-scan-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 7V5a2 2 0 0 1 2-2h2" />
-    <path d="M17 3h2a2 2 0 0 1 2 2v2" />
-    <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
-    <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
-    <path d="M7 12h10" />
-  </svg>
-);
-
 export function SalesReadBodyV2(p: {
   data: SalesDetailDto;
   session: V2SalesSession;
   activeRowKey: string | null;
-  scanOpen: boolean;
   canPrintLabels: boolean;
   preservingMode?: {
     readonly businessDate: string;
@@ -57,7 +46,6 @@ export function SalesReadBodyV2(p: {
     readonly onApplyHallWarehouse: (hall: CurrentSalesReferenceItem, warehouse: CurrentSalesReferenceItem) => void;
   };
   stockHintsByLineId?: Readonly<Record<string, { readonly currentStock: string; readonly afterStock: string; readonly blocking: boolean }>>;
-  onToggleScan: () => void;
   onViewProduct: (target: SalesViewedProductTarget) => void;
   onOpenRowLabel: (req: SalesLabelModalRequest) => void;
   onNotice: (msg: string) => void;
@@ -340,16 +328,6 @@ export function SalesReadBodyV2(p: {
             <div className="td-section-title">
               <strong>{h.businessType === 'SALE' ? '销售明细' : pureReturn ? '退货明细' : '退换货明细'}</strong>
               <span className="td-section-sub">共 {d.lines.length} 条</span>
-            </div>
-            <div className="td-section-actions">
-              <UiButton
-                type={p.scanOpen ? 'secondary' : 'primary'}
-                className={p.scanOpen ? 'td-scan-trigger' : 'td-scan-primary-btn'}
-                onClick={p.onToggleScan}
-              >
-                {SCAN_BTN_ICON}
-                <span>{p.scanOpen ? '收起扫码记录' : '查看扫码记录'}</span>
-              </UiButton>
             </div>
           </div>
 

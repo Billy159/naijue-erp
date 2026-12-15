@@ -304,19 +304,54 @@
 .nj-date-panel--single .nj-date-shortcuts .nj-month-shortcut {
   flex: 0 0 auto;
 }
-.td-scan-trigger.arco-btn-secondary {
+.td-scan-head-btn.nj-button.arco-btn-secondary {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+.td-scan-head-btn.nj-button.arco-btn-secondary:not(.arco-btn-disabled) {
   background: var(--nj-color-primary-soft);
   border-color: var(--nj-color-primary-border-soft);
   color: var(--nj-color-primary);
   font-weight: var(--nj-font-weight-medium);
 }
-.td-scan-trigger.arco-btn-secondary:hover:not(.arco-btn-disabled) {
-  background: #dce9ff;
+.td-scan-head-btn.nj-button.arco-btn-secondary:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: var(--nj-color-primary-soft-hover);
   border-color: var(--nj-color-primary-border);
   color: var(--nj-color-primary);
+}
+.td-scan-head-btn.is-open.nj-button.arco-btn-secondary:not(.arco-btn-disabled) {
+  background: var(--nj-color-primary-soft-hover);
+  border-color: var(--nj-color-primary);
+  color: var(--nj-color-primary);
+  font-weight: var(--nj-font-weight-semibold);
+}
+.td-scan-head-btn.is-open.nj-button.arco-btn-secondary:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: #c8dfff;
+  border-color: var(--nj-color-primary);
+  color: var(--nj-color-primary);
+}
+.td-scan-record-btn.nj-button.arco-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.td-scan-record-btn.is-open.nj-button.arco-btn-secondary:not(.arco-btn-disabled) {
+  background: var(--nj-color-primary-soft);
+  border-color: var(--nj-color-primary-border);
+  color: var(--nj-color-primary);
+  font-weight: var(--nj-font-weight-medium);
+}
+.td-scan-record-btn.is-open.nj-button.arco-btn-secondary:not(.arco-btn-disabled):not(.arco-btn-loading):hover {
+  background: var(--nj-color-primary-soft-hover);
+  border-color: var(--nj-color-primary-border);
+  color: var(--nj-color-primary);
+}
+.td-scan-head-btn.nj-button.arco-btn-disabled,
+.td-scan-record-btn.nj-button.arco-btn-disabled {
+  background: var(--nj-color-fill);
+  border-color: var(--nj-color-border);
+  color: var(--nj-color-text-disabled);
 }
 .td-scan-btn-icon {
   flex-shrink: 0;
@@ -384,6 +419,23 @@
   height: 16px;
   margin: 0 6px;
   background: var(--nj-color-border);
+}
+.nj-drawer--split .nj-drawer-custom-head {
+  padding: 0 46px 0 16px;
+}
+.nj-drawer--split .td-head-left {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.nj-drawer--split .td-save-state {
+  display: none;
+}
+.nj-drawer--split .td-head-actions {
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+.nj-drawer--split .td-head-sep {
+  margin: 0 3px;
 }
 
 /* 基础资料区：标准 12 栅格（第 1 行：日期2 + 出库仓4 + 入库仓4 + 负责人2；第 2 行：备注通栏12；未审核与已审核/已作废完全同一套骨架） */

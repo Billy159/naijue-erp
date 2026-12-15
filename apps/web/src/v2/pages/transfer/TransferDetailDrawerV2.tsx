@@ -35,6 +35,7 @@ import {
   UiModal,
   UiProductPhotos,
   UiProductPicker,
+  UiScanToggleButton,
   UiSelect,
   UiSizeMatrix,
   UiWarehousePicker,
@@ -65,16 +66,6 @@ import { TransferScanEditablePaneV2, TransferScanReadOnlyPaneV2 } from './Transf
 import { TransferSlipPrintModalV2 } from './TransferSlipPrintModalV2.tsx';
 
 const DEFAULT_EMPTY_SIZES = ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL', '无尺码'].map(name => ({ id: name, name }));
-
-const SCAN_BTN_ICON = (
-  <svg className="td-scan-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 7V5a2 2 0 0 1 2-2h2" />
-    <path d="M17 3h2a2 2 0 0 1 2 2v2" />
-    <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
-    <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
-    <path d="M7 12h10" />
-  </svg>
-);
 
 const CLOSE_ICON = (
   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
@@ -375,8 +366,6 @@ function TransferProposalBodyV2(p: {
   onClearRowError: (rowKey: string) => void;
   viewProduct: ViewedProductTarget | null;
   onToggleViewProduct: (target: ViewedProductTarget) => void;
-  scanOpen: boolean;
-  onToggleScan: () => void;
   canPrintLabels: boolean;
   onOpenRowLabel: (req: LabelModalRequest) => void;
   onFooterChange: (info: { styles: number; totalQty: string | null; sizeGroupBlocked: boolean }) => void;
@@ -1206,17 +1195,6 @@ function TransferProposalBodyV2(p: {
               <strong>调拨明细 <em className="td-req">*</em></strong>
               {matrixSections.length > 0 ? <span className="td-section-sub">{matrixSections.length} 个尺码组</span> : null}
             </div>
-            <div className="td-section-actions">
-              <UiButton
-                type={p.scanOpen ? 'secondary' : 'primary'}
-                className={p.scanOpen ? 'td-scan-trigger' : 'td-scan-primary-btn'}
-                disabled={p.busy || !s.canScan}
-                onClick={p.onToggleScan}
-              >
-                {SCAN_BTN_ICON}
-                <span>{p.scanOpen ? '收起扫码录入' : '扫码录入'}</span>
-              </UiButton>
-            </div>
           </div>
 
           <UiSizeMatrix
@@ -1478,10 +1456,8 @@ function TransferProposalBodyV2(p: {
 function TransferReadBodyV2(p: {
   data: TransferDetailDto;
   activeRowKey: string | null;
-  scanOpen: boolean;
   canPrintLabels: boolean;
   cellHints?: Readonly<Record<string, Readonly<Record<string, UiSizeMatrixCellHint>>>>;
-  onToggleScan: () => void;
   onViewProduct: (target: ViewedProductTarget) => void;
   onOpenRowLabel: (req: LabelModalRequest) => void;
 }) {
@@ -1577,16 +1553,6 @@ function TransferReadBodyV2(p: {
             <div className="td-section-title">
               <strong>调拨明细</strong>
               {readOnlySections.length > 0 ? <span className="td-section-sub">{readOnlySections.length} 个尺码组</span> : null}
-            </div>
-            <div className="td-section-actions">
-              <UiButton
-                type={p.scanOpen ? 'secondary' : 'primary'}
-                className={p.scanOpen ? 'td-scan-trigger' : 'td-scan-primary-btn'}
-                onClick={p.onToggleScan}
-              >
-                {SCAN_BTN_ICON}
-                <span>{p.scanOpen ? '收起扫码记录' : '查看扫码记录'}</span>
-              </UiButton>
             </div>
           </div>
 
@@ -2565,6 +2531,13 @@ export function TransferDetailDrawerV2(p: {
 
   const drawerExtra = isCreate ? (
     <div className="td-head-actions">
+      <UiScanToggleButton
+        mode="edit"
+        open={scanOpen}
+        disabled={busy || !activeProposal?.canScan}
+        onClick={toggleScan}
+      />
+      <span className="td-head-sep" aria-hidden="true" />
       <UiButton
         type={canApprove ? 'secondary' : 'primary'}
         disabled={busy || scanPendingCount > 0 || sizeGroupBlocked}
@@ -2595,6 +2568,9 @@ export function TransferDetailDrawerV2(p: {
           ) : null}
         </>
       ) : null}
+      {!editing ? (
+        <UiScanToggleButton mode="readonly" open={scanOpen} onClick={toggleScan} />
+      ) : null}
       {moreMenuItems.length > 0 ? (
         <UiActionMenu
           label="更多"
@@ -2612,6 +2588,12 @@ export function TransferDetailDrawerV2(p: {
       {hasRightPrimaryAction ? <span className="td-head-sep" aria-hidden="true" /> : null}
       {editing ? (
         <>
+          <UiScanToggleButton
+            mode="edit"
+            open={scanOpen}
+            disabled={busy || !activeProposal?.canScan}
+            onClick={toggleScan}
+          />
           <UiButton
             type={canApprove ? 'secondary' : 'primary'}
             disabled={busy || !existingDirty || scanPendingCount > 0 || sizeGroupBlocked}
@@ -2798,8 +2780,6 @@ export function TransferDetailDrawerV2(p: {
             onClearRowError={rk => setRowErrors(prev => { const next = { ...prev }; delete next[rk]; return next; })}
             viewProduct={viewProduct}
             onToggleViewProduct={toggleViewProduct}
-            scanOpen={scanOpen}
-            onToggleScan={toggleScan}
             canPrintLabels={canPrintLabels}
             onOpenRowLabel={req => { if (canPrintLabels) setLabelModal(req); }}
             onFooterChange={setFooterInfo}
@@ -2821,10 +2801,8 @@ export function TransferDetailDrawerV2(p: {
           <TransferReadBodyV2
             data={data}
             activeRowKey={viewProduct?.rowKey ?? null}
-            scanOpen={scanOpen}
             canPrintLabels={canPrintLabels}
             {...(stockCellHints ? { cellHints: stockCellHints } : {})}
-            onToggleScan={toggleScan}
             onViewProduct={toggleViewProduct}
             onOpenRowLabel={req => { if (canPrintLabels) setLabelModal(req); }}
           />

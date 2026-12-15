@@ -19,7 +19,7 @@ import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-q
 import { formatExactMoney } from '../../../app/runtime/documents/document-list-totals.tsx';
 import {
   UiActionMenu, UiAlertBar, UiButton, UiDatePicker, UiDocumentStatus, UiDrawer, UiFilterInput,
-  UiModal, UiProductPhotos, UiProductPicker, UiSelect, UiSizeMatrix, UiWarehousePicker,
+  UiModal, UiProductPhotos, UiProductPicker, UiScanToggleButton, UiSelect, UiSizeMatrix, UiWarehousePicker,
   type ProductChoice, type UiProductSearchPageResult, type UiSizeMatrixExtraColumn,
   type UiSizeMatrixRow, type UiSizeMatrixRowError, type UiSizeMatrixSection,
 } from '../../ui/index.ts';
@@ -41,7 +41,6 @@ import { PurchaseSlipPrintModalV2 } from './PurchaseSlipPrintModalV2.tsx';
 type CurrentFormReader = ReturnType<typeof createCurrentFormHttpReader>;
 interface ViewedProductTarget { readonly rowKey: string; readonly productId: string; readonly code: string; readonly name: string }
 export interface PurchaseDrawerLeaveState { readonly dirty: boolean; readonly unresolvedWrite: boolean; readonly scanBlocked: boolean; readonly scanBlockedReason: string }
-const SCAN_BTN_ICON = <svg className="td-scan-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2" /><path d="M17 3h2a2 2 0 0 1 2 2v2" /><path d="M21 17v2a2 2 0 0 1-2 2h-2" /><path d="M7 21H5a2 2 0 0 1-2-2v-2" /><path d="M7 12h10" /></svg>;
 const CLOSE_ICON = <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>;
 function isDefiniteNonCommit(err: unknown): boolean {
   if (!(err instanceof HttpQueryError)) return false;
@@ -863,15 +862,21 @@ export function PurchaseDetailDrawerV2(p: {
     setBannerError(''); setConfirmAction('APPROVE');
   };
   const drawerExtra = isCreate ? (
-    <div className="td-head-actions"><UiButton disabled={busy || scanGuard.blocked || sizeGroupBlocked} onClick={() => void submitSave(false)}>{savingMode === 'save' ? '保存中…' : '保存'}</UiButton><UiButton type="primary" disabled={busy || scanGuard.blocked || sizeGroupBlocked} onClick={requestApproveConfirm}>{savingMode === 'approve' ? '保存并审核中…' : savedDoc && !dirty ? '审核' : '保存并审核'}</UiButton></div>
+    <div className="td-head-actions">
+      <UiScanToggleButton mode="edit" open={scanOpen} disabled={busy} onClick={toggleScan} />
+      <span className="td-head-sep" aria-hidden="true" />
+      <UiButton disabled={busy || scanGuard.blocked || sizeGroupBlocked} onClick={() => void submitSave(false)}>{savingMode === 'save' ? '保存中…' : '保存'}</UiButton>
+      <UiButton type="primary" disabled={busy || scanGuard.blocked || sizeGroupBlocked} onClick={requestApproveConfirm}>{savingMode === 'approve' ? '保存并审核中…' : savedDoc && !dirty ? '审核' : '保存并审核'}</UiButton>
+    </div>
   ) : h && !detailLoading ? (
     <div className="td-head-actions">
       <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={() => setPrintOpen(true)}>打印</UiButton>
       {!splitActive ? <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={() => { if (detail) handleExportWorkbook(detail); }}>导出</UiButton> : null}
       {!splitActive && h.status !== 'VOID' ? <UiButton disabled={!canOutput || docLabelLines.length === 0} title={outputDisabledTitle} onClick={() => setLabelModal({ kind: 'whole', labelKind: 'PRICE_TAG', title: `${h.number} · 整单打印吊牌`, lines: docLabelLines })}>打印吊牌</UiButton> : null}
+      {h.status !== 'DRAFT' ? <UiScanToggleButton mode="readonly" open={scanOpen} disabled={busy} onClick={toggleScan} /> : null}
       {moreMenuItems.length > 0 ? <UiActionMenu label="更多" buttonType="secondary" items={moreMenuItems} disabled={busy} onSelect={key => { if (key === 'export' && detail) handleExportWorkbook(detail); else if (key === 'labels-price') setLabelModal({ kind: 'whole', labelKind: 'PRICE_TAG', title: `${h.number} · 整单打印吊牌`, lines: docLabelLines }); else if (key === 'labels-care') setLabelModal({ kind: 'whole', labelKind: 'CARE_LABEL', title: `${h.number} · 整单打印洗水唛`, lines: docLabelLines }); else if (key === 'history') setHistoryOpen(true); else if (key === 'void') setConfirmAction('VOID'); }} /> : null}
       {h.status === 'DRAFT' || h.status === 'APPROVED' ? <span className="td-head-sep" aria-hidden="true" /> : null}
-      {h.status === 'DRAFT' ? <><UiButton disabled={busy || !dirty || scanGuard.blocked || sizeGroupBlocked} title={!dirty ? '暂无未保存修改' : undefined} onClick={() => void submitSave(false)}>{savingMode === 'save' ? '保存中…' : '保存'}</UiButton><UiButton type="primary" disabled={busy || scanGuard.blocked || sizeGroupBlocked} onClick={requestApproveConfirm}>{savingMode === 'approve' ? '处理中…' : dirty ? '保存并审核' : '审核'}</UiButton></> : h.status === 'APPROVED' ? <UiButton disabled={busy} onClick={() => setConfirmAction('UNAPPROVE')}>{savingMode === 'unapprove' ? '处理中…' : '弃审'}</UiButton> : null}
+      {h.status === 'DRAFT' ? <><UiScanToggleButton mode="edit" open={scanOpen} disabled={busy} onClick={toggleScan} /><UiButton disabled={busy || !dirty || scanGuard.blocked || sizeGroupBlocked} title={!dirty ? '暂无未保存修改' : undefined} onClick={() => void submitSave(false)}>{savingMode === 'save' ? '保存中…' : '保存'}</UiButton><UiButton type="primary" disabled={busy || scanGuard.blocked || sizeGroupBlocked} onClick={requestApproveConfirm}>{savingMode === 'approve' ? '处理中…' : dirty ? '保存并审核' : '审核'}</UiButton></> : h.status === 'APPROVED' ? <UiButton disabled={busy} onClick={() => setConfirmAction('UNAPPROVE')}>{savingMode === 'unapprove' ? '处理中…' : '弃审'}</UiButton> : null}
     </div>
   ) : null;
   const netQtyText = summary.netQty < 0n ? `-${transferCount((-summary.netQty).toString())}` : transferCount(summary.netQty.toString());
@@ -975,7 +980,6 @@ export function PurchaseDetailDrawerV2(p: {
                 <div className="td-matrix-pane">
                   <div className="td-section-bar">
                     <div className="td-section-title"><strong>进货明细{isEditable ? <> <em className="td-req">*</em></> : null}</strong>{matrixSections.length > 0 ? <span className="td-section-sub">{matrixSections.length} 个尺码组</span> : null}{isEditable && businessType === 'RETURN' ? <span className="td-section-sub pu-neg">采购退货：输正数自动转为负数扣减库存与应付</span> : null}</div>
-                    <div className="td-section-actions"><UiButton type={scanOpen ? 'secondary' : 'primary'} className={scanOpen ? 'td-scan-trigger' : 'td-scan-primary-btn'} disabled={busy} onClick={toggleScan}>{SCAN_BTN_ICON}<span>{isEditable ? (scanOpen ? '收起扫码录入' : '扫码录入') : (scanOpen ? '收起扫码记录' : '查看扫码记录')}</span></UiButton></div>
                   </div>
                   <div className="pu-matrix-host" onKeyDownCapture={handleMatrixTabCapture}>
                     <UiSizeMatrix

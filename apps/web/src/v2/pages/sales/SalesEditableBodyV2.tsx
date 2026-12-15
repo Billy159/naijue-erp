@@ -64,16 +64,6 @@ import {
   type V2SalesStaffOption,
 } from './session.ts';
 
-const SCAN_BTN_ICON = (
-  <svg className="td-scan-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 7V5a2 2 0 0 1 2-2h2" />
-    <path d="M17 3h2a2 2 0 0 1 2 2v2" />
-    <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
-    <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
-    <path d="M7 12h10" />
-  </svg>
-);
-
 const PAY_PLUS_ICON = (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M12 5v14" />
@@ -159,8 +149,6 @@ export function SalesEditableBodyV2(p: {
   onClearRowError: (rowKey: string) => void;
   viewProduct: SalesViewedProductTarget | null;
   onToggleViewProduct: (target: SalesViewedProductTarget) => void;
-  scanOpen: boolean;
-  onToggleScan: () => void;
   onOpenRowLabel: (req: SalesLabelModalRequest) => void;
   onFooterChange: (info: SalesEditableFooterStats) => void;
   stockHintsByRowId?: Readonly<Record<string, { readonly currentStock: string; readonly afterStock: string; readonly blocking: boolean }>>;
@@ -1479,17 +1467,6 @@ export function SalesEditableBodyV2(p: {
             <div className="td-section-title">
               <strong>{isReturn ? '退货明细' : '销售明细'} <em className="td-req">*</em></strong>
               {draft.rows.length > 0 ? <span className="td-section-sub">共 {draft.rows.length} 条</span> : null}
-            </div>
-            <div className="td-section-actions">
-              <UiButton
-                type={p.scanOpen ? 'secondary' : 'primary'}
-                className={p.scanOpen ? 'td-scan-trigger' : 'td-scan-primary-btn'}
-                disabled={p.busy || !m.canScan}
-                onClick={p.onToggleScan}
-              >
-                {SCAN_BTN_ICON}
-                <span>{p.scanOpen ? '收起扫码录入' : '扫码录入'}</span>
-              </UiButton>
             </div>
           </div>
 
