@@ -270,7 +270,7 @@ function PaymentDrawerHost(p: { readonly kind: PaymentSettingsKind; readonly int
             <p className="nj-settings-modal-copy">{isDisable ? `停用「${editor.record.name}」后，新单据不能再选此${LABELS[kind]}，历史记录保持不变。` : `恢复「${editor.record.name}」后，新单据可以重新选择此${LABELS[kind]}。`}</p>
           )}
           {state.write.phase === 'rejected' ? <UiAlertBar tone="danger" label="操作未通过">{paymentRejectionMessage(state.write.error?.code ?? '')}</UiAlertBar> : null}
-          {state.write.phase === 'uncertain' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络刚才抖了一下，还不确定有没有生效，正在帮你核对回执。</UiAlertBar> : null}
+          {state.write.phase === 'uncertain' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络响应较慢，暂未确认是否已保存；请点「查一下结果」核实，避免重复提交。</UiAlertBar> : null}
         </div>
       </UiModal>
     );
@@ -302,7 +302,7 @@ function PaymentDrawerHost(p: { readonly kind: PaymentSettingsKind; readonly int
       okLoading={submitting}
       okDisabled={!writable || locked || (editing && !state.dirty)}
       okTitle={editing && !state.dirty ? '暂无未保存修改' : undefined}
-      alerts={<>{!writable ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看，保存修改未开放。</UiAlertBar> : null}{state.write.phase === 'rejected' ? <UiAlertBar tone="danger" label="保存未通过">{paymentRejectionMessage(state.write.error?.code ?? '')}</UiAlertBar> : null}{state.write.phase === 'uncertain' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络刚才抖了一下，还不确定有没有存上，正在帮你核对回执。</UiAlertBar> : null}</>}
+      alerts={<>{!writable ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看，保存修改未开放。</UiAlertBar> : null}{state.write.phase === 'rejected' ? <UiAlertBar tone="danger" label="保存未通过">{paymentRejectionMessage(state.write.error?.code ?? '')}</UiAlertBar> : null}{state.write.phase === 'uncertain' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络响应较慢，暂未确认是否已保存；请点「查一下结果」核实，避免重复提交。</UiAlertBar> : null}</>}
       discardPrompt={{ visible: state.closePrompt, onKeepEditing: () => editor.keepEditing(), onDiscard: () => { if (editor.discard()) p.onClose(); } }}
     >
       <SettingsField title={kind === 'accounts' ? '账户名称' : '名称'} required error={state.errors.name}><UiFilterInput aria-label={kind === 'accounts' ? '账户名称' : '名称'} placeholder={kind === 'accounts' ? '请输入资金账户名称' : '请输入收款方式名称'} value={d.name} disabled={locked} autoComplete="off" onChange={name => editor.update({ name })} /></SettingsField>

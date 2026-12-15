@@ -216,7 +216,7 @@ export function useV2EditorMedia(p: {
       return;
     }
     if (p.productId && (!native || native.version !== p.version)) {
-      setError('请先重新读取当前商品的图片资料。');
+      setError('请先刷新当前商品的图片资料。');
       return;
     }
     let nextOrder = Math.max(-1, ...(native?.images ?? []).map(x => x.displayOrder), ...rowsRef.current.map(x => x.order)) + 1;
@@ -561,8 +561,8 @@ export function RetouchedPhotosPanelV2(p: {
         </UiAlertBar>
       ) : null}
       {p.versionMismatch ? (
-        <UiAlertBar tone="warning" label="版本不一致" actions={p.onRetryLoad ? <UiButton type="text" onClick={p.onRetryLoad}>重新读取</UiButton> : undefined}>
-          图片与商品版本不一致，请重新读取后再修改。
+        <UiAlertBar tone="warning" label="资料已更新" actions={p.onRetryLoad ? <UiButton type="text" onClick={p.onRetryLoad}>刷新图片</UiButton> : undefined}>
+          商品资料刚更新过，请先刷新图片后再修改。
         </UiAlertBar>
       ) : null}
       {p.error ? <UiAlertBar tone="danger" label="图片提示">{p.error}</UiAlertBar> : null}

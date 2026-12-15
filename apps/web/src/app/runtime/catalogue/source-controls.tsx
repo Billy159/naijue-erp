@@ -147,6 +147,6 @@ export function EntryEditor({ options, capability, entry, resumeCommand, close, 
       {entry && <div className="field"><span className="pc-field-caption">使用状态</span><label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><input type="checkbox" checked={enabled} disabled={busy || !capability.allowedActions.includes('EDIT')} onChange={event => setEnabled(event.target.checked)} /><span>{enabled ? '正常（可在商品中使用）' : '已停用（新商品不可再选）'}</span></label></div>}
     </form>}
     <div className="inline-error" role="alert">{error}</div>{controller && <Recovery controller={controller} />}
-    {state?.phase === 'committed' && <div className="inline-error">保存已提交，正在刷新列表…<button className="btn ghost" onClick={() => void finish()}>重新读取</button></div>}
+    {state?.phase === 'committed' && <div className="inline-error">已保存，正在刷新列表…<button className="btn ghost" onClick={() => void finish()}>刷新列表</button></div>}
   </SourceModal>{discardConfirm && <ConfirmDialog tone="danger" title={unsavedChanges.discardTitle} cancelLabel="继续编辑" confirmLabel="放弃修改" onCancel={() => setDiscardConfirm(false)} onConfirm={() => { setDiscardConfirm(false); close(); }}><p>{unsavedChanges.discardBody}</p></ConfirmDialog>}</>;
 }

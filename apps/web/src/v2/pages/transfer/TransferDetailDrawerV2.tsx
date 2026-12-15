@@ -2005,7 +2005,7 @@ export function TransferDetailDrawerV2(p: {
       }
     }
     if (isActive() && workspace.getSnapshot().write === write) {
-      setNotice('原操作已确认，当前单据尚需重新读取。');
+      setNotice('已保存成功，请点「刷新单据」查看最新内容。');
     }
     return false;
   }, [docId, workspace, scope, session.readViewedDetail, detailQuery]);
@@ -2774,11 +2774,11 @@ export function TransferDetailDrawerV2(p: {
                     }
                   }}
                 >
-                  重新读取单据
+                  刷新单据
                 </UiButton>
               }
             >
-              {notice || '原操作已确认，当前单据尚需重新读取。'}
+              {notice || '已保存成功，请点「刷新单据」查看最新内容。'}
             </UiAlertBar>
           ) : null}
 
@@ -2971,8 +2971,8 @@ export function TransferDetailDrawerV2(p: {
         onCancel={() => setDiscardOpen(false)}
         footer={
           <>
-            <UiButton onClick={() => setDiscardOpen(false)}>留下来</UiButton>
-            <UiButton type="primary" status="danger" disabled={busy} onClick={confirmDiscard}>不保存并离开</UiButton>
+            <UiButton onClick={() => setDiscardOpen(false)}>继续编辑</UiButton>
+            <UiButton type="primary" status="danger" disabled={busy} onClick={confirmDiscard}>放弃修改</UiButton>
           </>
         }
       >

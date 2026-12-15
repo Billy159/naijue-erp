@@ -93,9 +93,9 @@ function Categories({ options }: { options: CataloguePageOptions }) {
           if (command.action === 'DELETE' ? !item : item && item.version >= result.version) {
             controller.resetAfterReload(result.targetId, item?.version ?? result.version);
             setDeleting(false); setRecord(item); setNotice({ kind: 'status', message: command.action === 'DELETE' ? '已删除' : '分类已保存' });
-          } else setNotice({ kind: 'error', message: command.action === 'DELETE' ? '删除操作已提交，但该分类仍出现在最新目录中，请重新读取目录。' : '保存已提交，最新目录版本尚未确认，请重新读取目录。' });
+          } else setNotice({ kind: 'error', message: command.action === 'DELETE' ? '已提交删除，请点「刷新分类目录」确认最新列表。' : '已保存，请点「刷新分类目录」确认最新列表。' });
         }
-      } else setNotice({ kind: 'error', message: '操作已提交，最新目录读取失败，请重新读取目录。' });
+      } else setNotice({ kind: 'error', message: '已保存，分类目录刷新失败，请点「刷新分类目录」。' });
     } finally { finishing.current = false; setReadingBack(false); }
   }
   useEffect(() => { if (state?.phase === 'committed') void finish(); }, [state]);
@@ -156,10 +156,10 @@ function Categories({ options }: { options: CataloguePageOptions }) {
     <div hidden={deleting && state?.phase === 'committed'} id="pc-category-error" className={notice?.kind === 'error' ? 'inline-error' : 'hint'} role={notice?.kind === 'error' ? 'alert' : 'status'}>{notice?.message}</div>{controller && <Recovery controller={controller} />}
     {state?.phase === 'rejected' && <button className="btn ghost" onClick={() => request(() => { setDraft(null); void query.run({}); })}>读取最新目录</button>}
     <ReadNotice phase={snapshot.phase} error={snapshot.error} retry={() => state?.phase === 'committed' ? void finish() : void query.run({})} cancel={() => query.cancel()} />
-    {state?.phase === 'committed' && !deleting && <button className="btn ghost" disabled={readingBack} onClick={() => void finish()}>重新读取目录</button>}
+    {state?.phase === 'committed' && !deleting && <button className="btn ghost" disabled={readingBack} onClick={() => void finish()}>刷新分类目录</button>}
   </section></div>
-    {deleting && <SourceModal title="删除分类？" close={() => { if (!busy) setDeleting(false); }} footer={<><button className="btn" disabled={busy} onClick={() => setDeleting(false)}>取消</button><button className="btn pc-danger-solid" disabled={busy} onClick={() => { if (draft?.original && canWrite('DELETE')) void submit({ action: 'DELETE', id: draft.original.id, expectedVersion: draft.original.version }); }}>确定</button></>}><p>分类里还有商品或下级分类，就不能删除。</p>{controller && <Recovery controller={controller} />}{state?.phase === 'committed' && <div className={notice?.kind === 'error' ? 'inline-error' : 'hint'} role={notice?.kind === 'error' ? 'alert' : 'status'}>{notice?.message ?? '删除操作已提交，正在读取最新目录。'} <button className="btn ghost" type="button" disabled={readingBack || !options.scope.active} onClick={() => void finish()}>重新读取目录</button></div>}</SourceModal>}
-    {deferred && <ConfirmDialog title={unsavedChanges.discardTitle} tone="danger" onCancel={() => setDeferred(null)} confirmDisabled={busy} onConfirm={() => { const action = deferred; setDeferred(null); action(); }}><p>{unsavedChanges.discardBody}</p></ConfirmDialog>}
+    {deleting && <SourceModal title="删除分类？" close={() => { if (!busy) setDeleting(false); }} footer={<><button className="btn" disabled={busy} onClick={() => setDeleting(false)}>取消</button><button className="btn pc-danger-solid" disabled={busy} onClick={() => { if (draft?.original && canWrite('DELETE')) void submit({ action: 'DELETE', id: draft.original.id, expectedVersion: draft.original.version }); }}>确定</button></>}><p>分类里还有商品或下级分类，就不能删除。</p>{controller && <Recovery controller={controller} />}{state?.phase === 'committed' && <div className={notice?.kind === 'error' ? 'inline-error' : 'hint'} role={notice?.kind === 'error' ? 'alert' : 'status'}>{notice?.message ?? '删除已提交，正在刷新分类目录…'} <button className="btn ghost" type="button" disabled={readingBack || !options.scope.active} onClick={() => void finish()}>刷新分类目录</button></div>}</SourceModal>}
+    {deferred && <ConfirmDialog title={unsavedChanges.discardTitle} tone="danger" cancelLabel="继续编辑" confirmLabel="放弃修改" onCancel={() => setDeferred(null)} confirmDisabled={busy} onConfirm={() => { const action = deferred; setDeferred(null); action(); }}><p>{unsavedChanges.discardBody}</p></ConfirmDialog>}
   </div>;
 }
 export function mount(host: HTMLElement, options: CataloguePageOptions) { const root = createRoot(host); root.render(<Categories options={options} />); return () => root.unmount(); }

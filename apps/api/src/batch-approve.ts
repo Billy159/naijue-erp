@@ -44,7 +44,7 @@ export function parseBatchApproveRequest(body: unknown): BatchApproveRequest {
     "批量审核请求参数不合法",
   );
   const requestKey = parseRequestKey(record.requestKey);
-  requireDomain(requestKey.length <= BATCH_REQUEST_KEY_MAX_LEN, "INVALID_HTTP_INPUT", "批量审核请求键过长");
+  requireDomain(requestKey.length <= BATCH_REQUEST_KEY_MAX_LEN, "INVALID_HTTP_INPUT", "批量审核提交编号过长");
   requireDomain(Array.isArray(record.items), "INVALID_HTTP_INPUT", "缺少待审核单据列表");
   const rawItems = record.items as unknown[];
   requireDomain(rawItems.length >= 1, "INVALID_HTTP_INPUT", "请至少选择一张单据");
@@ -115,7 +115,7 @@ export function formatBatchApproveError(docLabel: string, error: DomainError): s
     case "BASELINE_COVERAGE_UNKNOWN":
       return `该${docLabel}当前不满足过账条件，请打开单据查看详情。`;
     case "IDEMPOTENCY_CONFLICT":
-      return "请求键冲突，请刷新列表后重试。";
+      return "提交编号冲突，本次未执行，请刷新列表后重试。";
     default:
       if (typeof error.message === "string" && error.message.trim().length > 0 && /[\u4e00-\u9fff]/.test(error.message)) {
         return error.message;

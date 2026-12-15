@@ -47,10 +47,10 @@ export default function NativeTransfer(p:Options&{id:string}){
    if(current?.document.header.id===p.id&&(!shown||current.document.header.version>=shown.document.header.version)&&workspace.adoptCurrent()&&active()){
     if(suppressAutoEdit)autoEditVersion.current=current.document.header.version;
     query.acceptAuthoritative({transferId:entityId('transfer',p.id)},current);
-    setEditing(false);p.view.reload=true;setNotice('已重新读取服务器单据。');return true;
+    setEditing(false);p.view.reload=true;setNotice('已刷新最新单据。');return true;
    }
   }
-  if(active()&&workspace.getSnapshot().write===write)setNotice('原操作已确认，当前单据尚需重新读取。');
+  if(active()&&workspace.getSnapshot().write===write)setNotice('已保存成功，请点「刷新单据」查看最新内容。');
   return false;
  };
  const continueSavedApprove=async(savedVersion:number)=>{
@@ -133,8 +133,8 @@ export default function NativeTransfer(p:Options&{id:string}){
  },[data,p.id,p.existingEdit,editing,busy]);
  if(awaitingCurrent){
   const loading=writeState.editor?.phase==='loading';
-  if(loading)return <PageLoadingSkeleton variant="form" title="查看调拨单" label="原操作已确认，正在读取当前单据…" backAction={loadingBack}/>;
-  return <section className="tc-workbench tc-editor"><div className="tc-head">{loadingBack}<h1>查看调拨单</h1></div><p role="status">{notice||'原操作已确认，当前单据尚需重新读取。'}</p><button className="btn" onClick={()=>{const v=pendingApproveVersion.current;if(v!==null){setPreparing(true);void continueSavedApprove(v).finally(()=>{if(p.scope.active)setPreparing(false);});}else void refresh();}}>重新读取单据</button></section>;
+  if(loading)return <PageLoadingSkeleton variant="form" title="查看调拨单" label="已保存，正在刷新当前单据…" backAction={loadingBack}/>;
+  return <section className="tc-workbench tc-editor"><div className="tc-head">{loadingBack}<h1>查看调拨单</h1></div><p role="status">{notice||'已保存成功，请点「刷新单据」查看最新内容。'}</p><button className="btn" onClick={()=>{const v=pendingApproveVersion.current;if(v!==null){setPreparing(true);void continueSavedApprove(v).finally(()=>{if(p.scope.active)setPreparing(false);});}else void refresh();}}>刷新单据</button></section>;
  }
  if(!data)return state.error?<section className="tc-workbench tc-editor"><div className="tc-head">{loadingBack}<h1>查看调拨单</h1></div><p role="alert">调拨单读取失败。<button className="btn" onClick={()=>void run()}>重试</button></p></section>:<PageLoadingSkeleton variant="form" title="查看调拨单" label="正在读取调拨单…" backAction={loadingBack}/>;
  const h=data.document.header,editable=p.existingEdit&&(p.session.ordinary||data.stockBasis==='RUNTIME_LEDGER'),canEditDraft=editable&&ownsTransferDraft(data);

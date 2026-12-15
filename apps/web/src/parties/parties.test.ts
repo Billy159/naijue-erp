@@ -187,7 +187,7 @@ test('uncertain write blocks duplicate/new/close and absent receipt never proves
     assert.equal(await c.checkReceipt(), false);
     assert.equal(c.getSnapshot().write.phase, 'uncertain');
     assert.equal(c.getSnapshot().write.receipt, 'absent');
-    assert.match(c.getSnapshot().notice!, /不代表未提交/);
+    assert.match(c.getSnapshot().notice!, /不代表没存上/);
     c.suspend();
     assert.equal(f.workspace.get('CUSTOMER'), c);
     assert.equal(c.getSnapshot().write.command, originalCommand);
@@ -213,7 +213,7 @@ test('receipt recovery validates native key/action/target/CAS and does not treat
     assert.equal(reads, 1);
     assert.equal(c.getSnapshot().write.receipt, 'found');
     assert.equal(c.getSnapshot().editor?.record?.name, original.name);
-    assert.match(c.getSnapshot().notice!, /后续变更/);
+    assert.match(c.getSnapshot().notice!, /刷新最新资料/);
     assert.equal(f.keys(), 1);
     f.workspace.dispose();
 });

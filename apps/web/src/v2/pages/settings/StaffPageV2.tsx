@@ -213,7 +213,7 @@ function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; r
           <p className="nj-settings-modal-copy">{leave ? `「${rec?.name ?? ''}」离职后将立即无法登录系统，之前经手的单据记录保留不受影响。` : `「${rec?.name ?? ''}」恢复在职后默认仍不开通登录；如需登录，请到员工资料里重新开通登录权限。`}</p>
           {state.errors.employment ? <UiAlertBar tone="danger" label="状态变化">{state.errors.employment}</UiAlertBar> : null}
           {state.write.phase === 'rejected' ? <UiAlertBar tone="danger" label="操作未通过">{staffRejectionMessage(state.write.error?.code ?? '')}</UiAlertBar> : null}
-          {state.write.phase === 'uncertain' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络刚才抖了一下，正在确认是否生效。</UiAlertBar> : null}
+          {state.write.phase === 'uncertain' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络响应较慢，暂未确认是否已保存；请点「查一下结果」核实，避免重复提交。</UiAlertBar> : null}
           {state.write.phase === 'committed' && state.readback.phase === 'error' ? <UiAlertBar tone="info" label="已保存" actions={<UiButton type="text" onClick={() => void editor.readback()}>重试刷新</UiButton>}>已保存，暂时未能刷出最新资料。</UiAlertBar> : null}
         </div>
       </UiModal>
@@ -254,7 +254,7 @@ function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; r
         {!writable ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看，保存修改未开放。</UiAlertBar> : null}
         {state.needsPasswordReentry && !locked ? <UiAlertBar tone="warning" label="核对密码" actions={hadAcc ? <UiButton type="text" onClick={() => { editor.cancelPasswordReset(); setPwd(savedPwd); setPwdErr(undefined); }}>不改密码</UiButton> : undefined}>上次提交未完成，请核对密码后重试。</UiAlertBar> : null}
         {state.write.phase === 'rejected' ? <UiAlertBar tone="danger" label="保存未通过">{staffRejectionMessage(state.write.error?.code ?? '')}</UiAlertBar> : null}
-        {state.write.phase === 'uncertain' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络刚才抖了一下，还不确定有没有存上，正在帮你核对回执。</UiAlertBar> : null}
+        {state.write.phase === 'uncertain' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络响应较慢，暂未确认是否已保存；请点「查一下结果」核实，避免重复提交。</UiAlertBar> : null}
         {state.write.phase === 'committed' ? <UiAlertBar tone="success" label="已保存" actions={state.readback.phase === 'error' ? <UiButton type="text" onClick={() => void editor.readback()}>重试</UiButton> : undefined}>{state.readback.phase === 'error' ? '已保存，暂时看不到最新资料。' : '已保存，正在刷新最新资料…'}</UiAlertBar> : null}
       </>}
       discardPrompt={{ visible: state.closePrompt, onKeepEditing: () => editor.keepEditing(), onDiscard: () => { if (editor.discard()) p.onClose(); } }}

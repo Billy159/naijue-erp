@@ -92,7 +92,7 @@ export class StaffSettingsController {
   validate(hasPassword = false): SettingsErrors {
     if (!this.#snapshot.draft || this.#snapshot.disposed) return Object.freeze({});
     const errors: Record<string, string> = this.intent === 'edit' ? { ...validateStaffSettingsDraft(this.#snapshot.draft, this.record, this.#roles, hasPassword) } : {};
-    if (this.intent !== 'edit' && this.record?.employmentStatus !== (this.intent === 'LEAVE' ? '在职' : '离职')) errors.employment = '员工状态已改变，请关闭并重新读取。';
+    if (this.intent !== 'edit' && this.record?.employmentStatus !== (this.intent === 'LEAVE' ? '在职' : '离职')) errors.employment = '员工状态已变化，请关闭后刷新列表查看。';
     if ((this.#snapshot.needsPasswordReentry || this.#snapshot.passwordIntent) && !hasPassword) errors.password = '上次密码已清除，请重新输入，或取消本次改密。';
     this.#publish({ ...this.#snapshot, errors: Object.freeze(errors) }); return errors;
   }
@@ -227,12 +227,12 @@ export function createStaffSettingsWorkspace(options: StaffWorkspaceOptions) {
 }
 export type StaffSettingsWorkspace = ReturnType<typeof createStaffSettingsWorkspace>;
 export function staffRejectionMessage(code: string): string {
-  return ({ VERSION_CONFLICT: '资料已被他人修改，请关闭并重新读取后填写，不能强制覆盖。',
+  return ({ VERSION_CONFLICT: '资料已被他人修改，请关闭后重新打开填写，不能强制覆盖。',
     ACCOUNT_LOGIN_CONFLICT: '登录账号已被使用，请更换账号名称。', LAST_AVAILABLE_ADMIN: '必须保留至少一名可正常登录的在职管理员。',
-    INVALID_STAFF_STATE: '员工状态已改变，请重新读取。', INVALID_STAFF_ACCOUNT_STATE: '员工或关联账号状态已改变，请重新读取。',
+    INVALID_STAFF_STATE: '员工状态已变化，请刷新列表后再试。', INVALID_STAFF_ACCOUNT_STATE: '员工或关联账号状态已变化，请刷新列表后再试。',
     STAFF_REFERENCE_UNAVAILABLE: '所选营业厅已不可用，请重新选择。', NO_STAFF_CHANGE: '资料没有变化，无需提交。',
-    VERSION_STORAGE_OVERFLOW: '资料版本已达技术上限，不能变更。', IDEMPOTENCY_CONFLICT: '操作身份已被其他内容使用，请核实后重新准备。',
+    VERSION_STORAGE_OVERFLOW: '资料修改次数已达上限，请联系管理员。', IDEMPOTENCY_CONFLICT: '提交编号发生冲突，本次修改未保存；请关闭后重新打开再试。',
     AUTHENTICATION_BUSY: '密码处理繁忙，本次未保存。请稍后重新输入密码并点击确定；也可取消本次编辑。',
     INVALID_ACCOUNT_PASSWORD: '密码至少需要 8 位，请重新输入。', ACCOUNT_CREDENTIALS_NOT_READY: '账号服务暂未就绪，本次保存未执行。',
-    STAFF_NOT_FOUND: '员工不存在或已不可访问，请重新读取。', HTTPS_REQUIRED: '请通过安全连接提交密码。' } as Readonly<Record<string, string>>)[code] ?? '请求未被接受，请检查填写内容后再提交。';
+    STAFF_NOT_FOUND: '员工不存在或已不可访问，请刷新列表。', HTTPS_REQUIRED: '请通过安全连接提交密码。' } as Readonly<Record<string, string>>)[code] ?? '请求未被接受，请检查填写内容后再提交。';
 }

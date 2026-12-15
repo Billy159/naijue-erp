@@ -248,7 +248,7 @@ export function ReplenishListV2(p: {
       key: 'status', header: '状态',
       render: row => {
         if (row.status === 'COMPLETED') return <UiStatusTag tone="success" label="已完成" />;
-        if (row.canWithdraw) return <span title={`缓冲截止：${formatBeijingTime(row.printReadyAt)}`}><UiStatusTag tone="info" label="缓冲中" /></span>;
+        if (row.canWithdraw) return <span title={`可撤回截止：${formatBeijingTime(row.printReadyAt)}`}><UiStatusTag tone="info" label="可撤回" /></span>;
         return <UiStatusTag tone="warning" label="待处理" />;
       },
     },

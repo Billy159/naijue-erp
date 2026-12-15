@@ -12,7 +12,7 @@ export class CatalogueMaintenanceError extends Error {
  readonly kind:CatalogueErrorKind;readonly code:string;readonly outcome:'not-sent'|'rejected'|'uncertain'|'read';readonly status:number|null;
  constructor(kind:CatalogueErrorKind,code:string,outcome:'not-sent'|'rejected'|'uncertain'|'read',status:number|null=null){
   const messages:Readonly<Record<string,string>>={CATALOGUE_ORDER_NOT_READY:'分类排序暂未就绪，请稍后重试。',CATEGORY_ORDER_CONFLICT:'同级分类集合、顺序或版本已变化，请读取最新目录后重排。',CATEGORY_UNDO_CONFLICT:'该次排序后的分类已变化，无法撤销，请读取最新目录。',VERSION_CONFLICT:'资料已被其他操作修改，请读取最新版本。',CATALOGUE_IN_USE:'仍有商品、规格、图片或下级分类引用，无法删除。',CATALOGUE_NAME_CONFLICT:'名称或编码已存在。',CATEGORY_CYCLE:'分类不能移到自身或下级分类。',CATEGORY_DEPTH:'新增或调整父级时只能选择一级分类。',NO_CATALOGUE_CHANGE:'资料没有变化。',CATALOGUE_DELETED:'资料已删除，请刷新目录。',INVALID_CATALOGUE_COMMAND:'请检查名称、编码和必填资料。'};
-  super(messages[code]??({ 'invalid-request':'请求未通过校验。',unauthenticated:'登录已失效。',forbidden:'无权执行当前操作。','not-found':'未找到资料或回执。',conflict:'资料版本或状态已变化。',network:'连接中断。',timeout:'请求超时。',aborted:'已停止等待请求。','malformed-response':'服务器返回无效。',server:'服务器暂未完成请求。'}as const)[kind]);this.name=kind==='aborted'?'AbortError':'CatalogueMaintenanceError';this.kind=kind;this.code=code;this.outcome=outcome;this.status=status;
+  super(messages[code]??({ 'invalid-request':'填写内容不符合要求，请检查后重试。',unauthenticated:'登录已失效。',forbidden:'无权执行当前操作。','not-found':'未找到这条资料或对应的保存记录。',conflict:'资料版本或状态已变化。',network:'连接中断。',timeout:'请求超时。',aborted:'已停止等待请求。','malformed-response':'服务器返回无效。',server:'服务器暂未完成请求。'}as const)[kind]);this.name=kind==='aborted'?'AbortError':'CatalogueMaintenanceError';this.kind=kind;this.code=code;this.outcome=outcome;this.status=status;
  }
 }
 const CATALOGUE_COMMAND_MAX_REQUEST_BYTES = 8192;

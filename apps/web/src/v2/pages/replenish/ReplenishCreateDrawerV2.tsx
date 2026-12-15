@@ -761,7 +761,7 @@ export function ReplenishCreateDrawerV2(p: {
         onCancel={() => setCloseConfirmOpen(false)}
         footer={
           <>
-            <UiButton onClick={() => setCloseConfirmOpen(false)}>留下来</UiButton>
+            <UiButton onClick={() => setCloseConfirmOpen(false)}>继续编辑</UiButton>
             <UiButton
               type="primary"
               status="danger"
@@ -771,7 +771,7 @@ export function ReplenishCreateDrawerV2(p: {
                 p.onClose();
               }}
             >
-              不提交并离开
+              放弃修改
             </UiButton>
           </>
         }

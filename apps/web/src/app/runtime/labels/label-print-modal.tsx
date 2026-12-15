@@ -262,7 +262,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
       setCurBatch(prev => ({ ...prev, readyItems: nextReady, missingTemplates: fresh.missingTemplates, missingBarcodes: fresh.missingBarcodes }));
       setQtyInputs(prev => { const next = { ...prev }; for (const r of nextReady) if (!(r.skuId in next)) next[r.skuId] = String(r.quantity); return next; });
       setStaleDetected(false);
-      setSuccessMsg('已刷新剩余未打印规格的最新状态（已核对小助手回执，已打印张数不会重复打印）');
+      setSuccessMsg('已刷新剩余未打印规格（已核对打印进度，打过的不会重打）');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '刷新剩余规格失败');
     }
@@ -282,7 +282,7 @@ export function LabelPrintModal(p: LabelPrintModalProps) {
           if (existingRaw) {
             const parsed = JSON.parse(existingRaw) as { id?: string; counts?: Record<string, number>; attempted?: Record<string, string[]> };
             if (parsed.id && parsed.id !== batchSessionId && (Object.values(parsed.counts ?? {}).some(v => v > 0) || Object.keys(parsed.attempted ?? {}).length > 0)) {
-              setErrorMsg('该张数组合存在未完成的打印回执，请关闭弹窗并重新打开以核对续打进度');
+              setErrorMsg('这组标签还有上次未确认完的打印进度，请关闭窗口重新打开，系统会自动续打剩余张数');
               return;
             }
           }
