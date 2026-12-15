@@ -913,7 +913,12 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
   for (const [y, width, height] of [['$y', '$w', '$headH'], ['$y', '$w', '$rowH'], ['$sy', '$sw', '$baseRowH'], ['$sy', '$sw', '$srH']]) {
     assert.ok(winPs1.includes(`$g.DrawLine($pen,$ox,${y}+${height},$ox+${width},${y}+${height})`));
   }
-  assert.match(winPs1, /version=13;canSelfUpdate=\$true;paperSize='241x140mm'/);
+  assert.match(winPs1, /version=14;canSelfUpdate=\$true;paperSize='241x140mm'/);
+  assert.ok(winPs1.includes("$iend=[byte[]]@(0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82)"));
+  assert.ok(winPs1.includes("$reSizeLbl='(^|[\\r\\n])([ \\t]*(?:号型/规格|号型/尺码|规格/号型|号型|尺码|规格)[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'"));
+  assert.ok(winPs1.includes("$reColor='(^|[\\r\\n])([ \\t]*颜色[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'"));
+  assert.ok(winPs1.includes("$reFit='(^|[\\r\\n])([ \\t]*版型[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'"));
+  assert.ok(winPs1.includes("elseif(([regex]::Matches($ns,$reSizeBare)).Count -eq 1)"));
   assert.ok(winPs1.includes("if($req.method -eq 'POST' -and $req.path -eq '/self-update')"));
   assert.ok(winPs1.includes("if($req.method -eq 'POST' -and $req.path -eq '/printer-preferences')"));
   assert.ok(winPs1.includes("if([string]$n -ceq $want){$matched=[string]$n; break}"));
@@ -928,7 +933,7 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
     for (const [version, paperSize, current] of [
       [undefined, undefined, false], [1, '241x140mm', false], [2, '241x93mm', false],
       [2, '241x140mm', false], [3, '241x140mm', false], [4, '241x140mm', false],
-      [5, '241x140mm', false], [6, '241x93mm', false], [6, '241x140mm', false], [7, '241x93mm', false], [7, '241x140mm', false], [8, '241x140mm', true], [9, '241x140mm', true], [10, '241x140mm', true], [11, '241x140mm', true], [12, '241x140mm', true], [13, '241x140mm', true],
+      [5, '241x140mm', false], [6, '241x93mm', false], [6, '241x140mm', false], [7, '241x93mm', false], [7, '241x140mm', false], [8, '241x140mm', true], [9, '241x140mm', true], [10, '241x140mm', true], [11, '241x140mm', true], [12, '241x140mm', true], [13, '241x140mm', true], [14, '241x140mm', true],
     ] as const) {
       const printers = [{ name: 'EPSON', isDefault: true }];
       globalThis.fetch = async () => Response.json({ ok: true, service: 'naijue-print-helper', version, paperSize, platform: 'win32', printers });
