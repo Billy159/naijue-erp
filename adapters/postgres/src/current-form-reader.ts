@@ -12,9 +12,10 @@ import { activeCurrentFormRead, checkedCurrentFormActor, checkedCurrentFormGrant
   parseCurrentFormProductSkuQuery, parseCurrentFormSkuBatchQuery, parseCurrentSalesReferenceQuery,
   parseCurrentTransferWarehouseQuery, parseCurrentFormBarcodeQuery, parseCurrentFormWarehouseStockQuery } from "../../../packages/application/src/current-form-validation.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import { effectiveOperationalRole, hasAnyStaffRole, tryNormalizeStaffRoles, type StaffRole } from "../../../packages/domain/src/roles.ts";
+import { isSalespersonOnly, type StaffRole } from "../../../packages/domain/src/roles.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
+import { loadActiveAccountIdentitySnapshot } from "./account-identity.ts";
 import { runRepeatableReadSnapshot, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
 import { booleanValue } from "./codec.ts";
 
@@ -157,22 +158,19 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
     this.pool = pool; this.authorize = authorization.authorize.bind(authorization); this.recommendationTimeoutMillis = timeout;
   }
   private async identity(query: Query, actor: ActorContext): Promise<{ readonly identity: CurrentFormIdentity; readonly roles: readonly StaffRole[] }> {
-    const rows = (await query(`/* current-form:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
-      s.role, s.roles, s.employment_status, s.hall_id, h.id AS native_hall_id, h.enabled AS hall_enabled
-      FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id
-      LEFT JOIN naijue_erp.hall h ON h.id = s.hall_id WHERE a.id = $1::uuid LIMIT 2`, [actor.accountId])).rows;
-    if (rows.length !== 1) denied(); const row = rows[0]!;
-    const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
-    const opRole = roles ? effectiveOperationalRole({ role: String(row.role), roles }) : null;
-    if (row.account_id !== actor.accountId || row.login_enabled !== true || row.employment_status !== "在职"
-      || (opRole !== "ADMIN" && opRole !== "WAREHOUSE" && opRole !== "SALESPERSON")) denied();
-    const hallId = row.hall_id === null ? null : id("hall", row.hall_id);
-    if (hallId !== actor.hallId || (roles!.includes("SALESPERSON") && hallId === null)
-      || (hallId === null && (row.native_hall_id !== null || row.hall_enabled !== null))
-      || (hallId !== null && (row.native_hall_id !== hallId || row.hall_enabled !== true))) denied();
+    const loaded = await loadActiveAccountIdentitySnapshot(query, actor.accountId, {
+      tag: "current-form:identity",
+      expectedHallId: actor.hallId,
+      requireActorHallMatch: true,
+      requireNativeHallMatch: true,
+      requireHallWhenSalesperson: true,
+      forbiddenMessage: "Current form is not available to this account",
+    });
+    const opRole = loaded.operationalRole;
+    if (opRole !== "ADMIN" && opRole !== "WAREHOUSE" && opRole !== "SALESPERSON") denied();
     return {
-      identity: Object.freeze({ accountId: id("account", row.account_id), staffId: id("staff", row.staff_id), role: opRole, hallId }),
-      roles: roles!,
+      identity: Object.freeze({ accountId: loaded.accountId, staffId: loaded.staffId!, role: opRole, hallId: loaded.hallId }),
+      roles: loaded.roles,
     };
   }
   private snapshot<T>(actor: ActorContext, intent: CurrentFormIntent, signal: AbortSignal,
@@ -346,7 +344,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
             where = `r.enabled AND (${match("r.name")} OR ${match("r.code")})${historicalFilter}`;
             baseColumns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, r.price_tier, r.credit_limit::text AS credit_limit`;
           }
-          const canReadFullCustomerBalance = grant.kind === "all" && hasAnyStaffRole({ role: identity.role, roles }, "ADMIN", "FINANCE", "WAREHOUSE");
+          const canReadFullCustomerBalance = grant.kind === "all" && !isSalespersonOnly({ role: identity.role, roles });
           let balanceSql: string;
           if (canReadFullCustomerBalance) {
             balanceSql = `ROUND(COALESCE((SELECT pbs.net_receivable FROM naijue_erp.party_balance_summary pbs WHERE pbs.party_kind = 'CUSTOMER' AND pbs.party_id = r.id), 0)::numeric, 2)::text AS customer_balance`;
@@ -434,7 +432,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           requireDomain(isCustomerPriceTier(tier), "INVALID_DATABASE_VALUE", "Invalid customer price_tier");
           const creditLimit = row.credit_limit === undefined || row.credit_limit === null ? null : price(row.credit_limit);
           const balance = row.customer_balance === undefined ? "0.00" : signedPrice(row.customer_balance);
-          const balanceScoped = grant.kind !== "all" || !hasAnyStaffRole({ role: identity.role, roles }, "ADMIN", "FINANCE", "WAREHOUSE");
+          const balanceScoped = grant.kind !== "all" || isSalespersonOnly({ role: identity.role, roles });
           const visibleTier = identity.role === "SALESPERSON" ? DEFAULT_CUSTOMER_PRICE_TIER : tier;
           const isHallDefaultCustomer = row.is_hall_default_customer === undefined ? undefined : booleanValue(row.is_hall_default_customer);
           customerExtras = { priceTier: visibleTier, creditLimit, balance, ...(balanceScoped ? { balanceScoped: true } : {}), ...(isHallDefaultCustomer !== undefined ? { isHallDefaultCustomer } : {}) };

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import { hasAnyStaffRole, hasStaffRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
+import { hasAnyStaffRole, hasStaffRole } from "../../../packages/domain/src/roles.ts";
 import { computeStocktakeLines, type StocktakeStatus } from "../../../packages/domain/src/stocktake.ts";
 import { addQuantity, businessDate, entityId, negateQuantity, nextVersion, quantity, version } from "../../../packages/domain/src/values.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
@@ -10,6 +10,7 @@ import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
 import type { PgSalesClient, PgSalesPool } from "./sales-unit-of-work.ts";
 import type { Runtime27CommandCapability } from "./runtime27-command-capability.ts";
 import type { OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
+import { loadActiveAccountIdentitySnapshot, loadLockedAccountIdentityRecord } from "./account-identity.ts";
 import { versionToSql } from "./codec.ts";
 
 type Row = Record<string, unknown>;
@@ -46,19 +47,24 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
   }
 
   private async resolveActor(client: PgSalesClient, actor: ActorContext, lockForShare = false): Promise<StocktakeActor> {
-    const row = (await client.query(
-      `/* stocktake:actor */ SELECT a.login_enabled, s.role, s.roles, s.employment_status, s.hall_id FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id WHERE a.id = $1::uuid${lockForShare ? " FOR SHARE OF a, s" : ""}`,
-      [actor.accountId],
-    )).rows[0];
-    const roles = row ? (tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role])) : null;
-    const subject = row ? { role: String(row.role), roles: roles ?? undefined } : null;
-    requireDomain(row && row.login_enabled === true && row.employment_status === "在职" && hasAnyStaffRole(subject, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "仅管理员和仓库人员可操作盘点单");
-    const hallId = row.hall_id === null ? null : String(row.hall_id);
-    if (hallId !== null) {
-      const h = (await client.query(`SELECT enabled FROM naijue_erp.hall WHERE id = $1::uuid${lockForShare ? " FOR SHARE" : ""}`, [hallId])).rows[0];
-      requireDomain(h && h.enabled === true, "FORBIDDEN", "所属营业厅已停用，无权操作盘点单");
+    if (!lockForShare) {
+      const loaded = await loadActiveAccountIdentitySnapshot((sql, values) => client.query(sql, values), actor.accountId, {
+        tag: "stocktake:actor",
+        requireStaffId: false,
+        forbiddenMessage: "仅管理员和仓库人员可操作盘点单",
+      });
+      const subject = { role: loaded.primaryRole, roles: loaded.roles };
+      requireDomain(hasAnyStaffRole(subject, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "仅管理员和仓库人员可操作盘点单");
+      return { role: hasStaffRole(subject, "ADMIN") ? "ADMIN" : "WAREHOUSE", hallId: loaded.hallId };
     }
-    return { role: hasStaffRole(subject, "ADMIN") ? "ADMIN" : "WAREHOUSE", hallId };
+    const record = await loadLockedAccountIdentityRecord((sql, values) => client.query(sql, values), entityId("account", actor.accountId), {
+      tagPrefix: "stocktake",
+      lockRows: true,
+    });
+    const subject = record ? { role: record.rawRole, roles: record.roles ?? undefined } : null;
+    requireDomain(record && record.loginEnabled === true && record.employmentStatus === "在职" && hasAnyStaffRole(subject, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "仅管理员和仓库人员可操作盘点单");
+    if (record.hallId !== null) requireDomain(record.hallEnabled === true, "FORBIDDEN", "所属营业厅已停用，无权操作盘点单");
+    return { role: hasStaffRole(subject, "ADMIN") ? "ADMIN" : "WAREHOUSE", hallId: record.hallId };
   }
 
   private async assertWarehouseAuthorized(client: PgSalesClient, _auth: StocktakeActor, warehouseId: string, requireEnabled = false, lockForShare = false): Promise<void> {

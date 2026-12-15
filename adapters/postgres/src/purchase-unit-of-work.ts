@@ -10,10 +10,11 @@ import type { RuntimeDocumentNumberInput } from "../../../packages/application/s
 import type { DocumentInventoryAnchor } from "../../../packages/domain/src/document-inventory-effects.ts";
 import type { DocumentStatus, PurchaseHeaderRow, PurchaseLineRow } from "../../../packages/domain/src/documents.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-import { effectiveOperationalRole, hasAnyStaffRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
+import { hasAnyStaffRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/domain/src/inventory.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind, Version } from "../../../packages/domain/src/values.ts";
+import { loadLockedAccountIdentityRecord } from "./account-identity.ts";
 import {
   auditJson, booleanValue, integerValue, jsonObject, moneyFromSql, moneyToSql, nullableString, quantityFromSql,
   stringValue, versionFromSql, versionToSql,
@@ -234,21 +235,15 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
   async getCurrentPurchaseIdentity(accountId: EntityId<"account">): Promise<PurchaseCurrentIdentity | undefined> {
     requireDomain(this.active && this.receiptActor === accountId && this.loaded !== undefined, "TRANSACTION_SCOPE", "Bind actor and target first");
     if (this.identityLoaded) return this.identity;
-    const rows = (await this.query(`/* purchase-authorization:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
-      s.role, s.roles, s.employment_status, s.hall_id FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id
-      WHERE a.id = $1::uuid FOR SHARE OF a, s`, [accountId])).rows;
-    requireDomain(rows.length <= 1, "FORBIDDEN", "Ambiguous identity");
-    const row = rows[0];
-    if (!row) { this.identityLoaded = true; return undefined; }
-    const hallId = nullableId("hall", row.hall_id);
-    const halls = hallId === null ? [] : (await this.query("SELECT id, enabled FROM naijue_erp.hall WHERE id = $1::uuid FOR SHARE", [hallId])).rows;
-    const hallEnabled = hallId === null ? null : halls.length === 1 && booleanValue(halls[0]!.enabled);
-    const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
-    const effectiveRole = effectiveOperationalRole({ role: stringValue(row.role), roles: roles ?? undefined }) ?? stringValue(row.role);
+    const record = await loadLockedAccountIdentityRecord((sql, values) => this.query(sql, values), accountId, {
+      tagPrefix: "purchase-authorization",
+      ambiguousMessage: "Ambiguous identity",
+    });
+    if (!record) { this.identityLoaded = true; return undefined; }
     this.identity = Object.freeze({
-      accountId: id("account", row.account_id), staffId: id("staff", row.staff_id),
-      loginEnabled: booleanValue(row.login_enabled), role: effectiveRole,
-      employmentStatus: stringValue(row.employment_status), hallId, hallEnabled,
+      accountId: record.accountId, staffId: record.staffId,
+      loginEnabled: record.loginEnabled, role: record.operationalRole,
+      employmentStatus: record.employmentStatus, hallId: record.hallId, hallEnabled: record.hallEnabled,
     });
     this.identityLoaded = true;
     return this.identity;

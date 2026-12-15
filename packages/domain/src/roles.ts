@@ -73,6 +73,16 @@ export function requiresHallForRoles(roles: readonly string[]): boolean {
 }
 
 /**
+ * True if and only if the subject holds strictly the SALESPERSON role (and no broader
+ * ADMIN, WAREHOUSE, or FINANCE roles). Use for row-level data isolation where multi-role
+ * staff (such as FINANCE + SALESPERSON) retain company-wide visibility.
+ */
+export function isSalespersonOnly(subject: RoleSubject | null | undefined): boolean {
+  const actual = subjectRoles(subject);
+  return actual.length === 1 && actual[0] === "SALESPERSON";
+}
+
+/**
  * Operational role for document/supply-chain permissions where ADMIN > WAREHOUSE > SALESPERSON > FINANCE.
  * For example, a staff member holding both FINANCE and SALESPERSON operates sales/transfers as SALESPERSON
  * while also accessing all FINANCE features.

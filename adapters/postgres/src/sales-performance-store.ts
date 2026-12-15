@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import { hasAnyStaffRole, hasStaffRole, primaryStaffRole, resolveStaffRoles } from "../../../packages/domain/src/roles.ts";
+import { hasAnyStaffRole, hasStaffRole } from "../../../packages/domain/src/roles.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import {
   buildWecomMarkdownMessage, formatMinorToMoney, maskWecomWebhookUrl, parsePerformanceMode, resolvePerformancePeriod, validatePushTime, validateWecomWebhookUrl,
@@ -8,6 +8,7 @@ import {
   type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStorePort, type SalesPerformanceStyleItem,
   type SaveWecomPerformanceSettingsInput, type WecomLastLog, type WecomPerformanceSettingsView,
 } from "../../../packages/application/src/sales-performance-ports.ts";
+import { loadActiveAccountIdentitySnapshot } from "./account-identity.ts";
 import { runRepeatableReadSnapshot, type PgPool, type PgQuery } from "./pg-transactions.ts";
 import { isoDate, toMinor } from "./finance-query-reader.ts";
 import type { MvccDomainCache } from "./mvcc-domain-cache.ts";
@@ -16,16 +17,17 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 interface PerformanceActor { readonly accountId: string; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE"; }
 
 async function assertPerformanceActor(query: PgQuery, actor: ActorContext, adminOnly = false, lockIdentity = false): Promise<PerformanceActor> {
-  const rows = (await query(`/* sales_performance:identity */ SELECT a.id AS account_id, a.login_enabled, s.role, s.roles, s.employment_status, s.hall_id, h.enabled AS hall_enabled FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id LEFT JOIN naijue_erp.hall h ON h.id = s.hall_id WHERE a.id = $1::uuid${lockIdentity ? " FOR SHARE OF a, s" : " LIMIT 2"}`, [actor.accountId])).rows;
-  if (rows.length !== 1) throw new DomainError("FORBIDDEN", "当前账号无权访问业绩报告");
-  const row = rows[0]!;
-  let resolvedRoles: readonly ("ADMIN" | "WAREHOUSE" | "FINANCE" | "SALESPERSON")[];
-  try { resolvedRoles = resolveStaffRoles(String(row.role), Array.isArray(row.roles) ? row.roles.map(String) : null); }
-  catch { throw new DomainError("FORBIDDEN", adminOnly ? "仅管理员可修改企业微信推送设置或发送推送" : "当前账号无权查看业绩报告"); }
-  const subject = { role: primaryStaffRole(resolvedRoles), roles: resolvedRoles };
+  const forbiddenMessage = adminOnly ? "仅管理员可修改企业微信推送设置或发送推送" : "当前账号无权查看业绩报告";
+  const loaded = await loadActiveAccountIdentitySnapshot(query, actor.accountId, {
+    tag: "sales_performance:identity",
+    requireStaffId: false,
+    lockAccountStaff: lockIdentity,
+    forbiddenMessage,
+  });
+  const subject = { role: loaded.primaryRole, roles: loaded.roles };
   const allowed = adminOnly ? hasStaffRole(subject, "ADMIN") : hasAnyStaffRole(subject, "ADMIN", "FINANCE", "WAREHOUSE");
-  if (row.account_id !== actor.accountId || row.login_enabled !== true || row.employment_status !== "在职" || !allowed || (row.hall_id !== null && row.hall_enabled !== true)) throw new DomainError("FORBIDDEN", adminOnly ? "仅管理员可修改企业微信推送设置或发送推送" : "当前账号无权查看业绩报告");
-  return { accountId: String(row.account_id), role: subject.role as PerformanceActor["role"] };
+  if (!allowed) throw new DomainError("FORBIDDEN", forbiddenMessage);
+  return { accountId: loaded.accountId, role: loaded.primaryRole as PerformanceActor["role"] };
 }
 async function runTx<T>(pool: PgPool, work: (query: PgQuery) => Promise<T>): Promise<T> {
   const client = await pool.connect(); let began = false;

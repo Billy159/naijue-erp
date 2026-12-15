@@ -1132,3 +1132,28 @@ test("architecture gate: exact Arco V2 CSS closure, no to_jsonb deleted_at anti-
     assert.ok(m0028.includes(token), `Migration 0028 must include ${token}`);
   }
 });
+
+test("architecture gate: postgres account-staff identity loading stays centralized in account-identity.ts", () => {
+  const allowedIdentityQueryFiles = new Set([
+    "adapters/postgres/src/account-identity.ts",
+    "adapters/postgres/src/auth-store.ts",
+    "adapters/postgres/src/organization-maintenance-store.ts",
+    "adapters/postgres/src/staff-maintenance-store.ts",
+    "adapters/postgres/src/settings-audit-reader.ts",
+  ]);
+  const pgFiles = collectFiles(
+    path.join(REPO_ROOT, "adapters/postgres/src"),
+    (_rel, name) => /\.ts$/.test(name) && !isTestFile(name),
+  );
+  const violations: string[] = [];
+  const adHocIdentityJoin = /FROM\s+naijue_erp\.user_account\s+\w+\s+JOIN\s+naijue_erp\.staff\b/i;
+  for (const file of pgFiles) {
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    if (allowedIdentityQueryFiles.has(rel)) continue;
+    const source = fs.readFileSync(file, "utf8");
+    if (adHocIdentityJoin.test(source)) {
+      violations.push(`${rel}: use loadActiveAccountIdentitySnapshot or loadLockedAccountIdentityRecord from adapters/postgres/src/account-identity.ts instead of hand-writing user_account JOIN staff SQL`);
+    }
+  }
+  assert.deepEqual(violations, [], `Found decentralized Postgres account-staff identity query:\n${violations.join("\n")}`);
+});
