@@ -16,6 +16,8 @@ import { parsePurchaseSubRouteHash } from '../pages/purchase/model.ts';
 import { DispatchPageV2, type DispatchRouteState } from '../pages/dispatch/DispatchPageV2.tsx';
 import { formatDispatchRouteHash, parseDispatchRouteHash } from '../pages/dispatch/model.ts';
 import { ReplenishPageV2, type ReplenishRouteState } from '../pages/replenish/ReplenishPageV2.tsx';
+import { SalesPerformancePageV2, type SalesPerformanceRouteState } from '../pages/sales-performance/SalesPerformancePageV2.tsx';
+import { formatSalesPerformanceRouteHash, parseSalesPerformanceRouteHash } from '../pages/sales-performance/core.ts';
 import type { V2Session } from './runtime.ts';
 import {
   canAccessRoute,
@@ -112,6 +114,17 @@ export const V2_ROUTE_REGISTRY: readonly V2RegisteredRoute[] = [
     canAccess: subject => canAccessRoute('replenish', subject),
     prompts: createDocumentRoutePrompts('补货表'),
     component: ReplenishPageV2,
+  },
+  {
+    key: 'sales-performance',
+    label: '业绩报告',
+    defaultHash: '#sales-performance',
+    matchPath: path => path === 'sales-performance',
+    parseHash: (rawHash): SalesPerformanceRouteState => parseSalesPerformanceRouteHash(rawHash),
+    formatHash: (state: SalesPerformanceRouteState) => formatSalesPerformanceRouteHash(state),
+    canAccess: subject => canAccessRoute('sales-performance', subject),
+    prompts: createDocumentRoutePrompts('业绩报告'),
+    component: SalesPerformancePageV2,
   },
   ...SETTINGS_V2_ROUTES,
 ];

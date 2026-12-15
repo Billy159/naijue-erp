@@ -1,0 +1,421 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import JSZip from 'jszip';
+import type {
+  SalesPerformanceHallDetail,
+  SalesPerformanceHallRow,
+  SalesPerformanceLineItem,
+  SalesPerformanceReport,
+  SalesPerformanceStyleItem,
+  WecomPerformanceSettingsView,
+} from '../../../packages/application/src/sales-performance-ports.ts';
+import {
+  buildMainTableProjection,
+  buildV2SalesViewHash,
+  canAccessSalesPerformance,
+  canManageWecomPush,
+  computeNetSalesRatioPercent,
+  describeWecomStatus,
+  evaluateManualPushGuard,
+  filterDetailLines,
+  filterDetailStyles,
+  formatMinorCents,
+  formatPeriodTriggerLabel,
+  formatSalesPerformanceRouteHash,
+  getQuickPeriodAnchor,
+  isSamePeriod,
+  parseMinorCents,
+  parseSalesPerformanceRouteHash,
+  shiftPeriodAnchor,
+  summarizePerformanceRows,
+} from '../src/v2/pages/sales-performance/core.ts';
+import {
+  buildHallDetailWorkbookSpec,
+  buildMainReportWorkbookSpec,
+  createPerformanceWorkbook,
+} from '../src/v2/pages/sales-performance/workbook.ts';
+import { resolveV2Hash, type V2RouteDefinition } from '../src/v2/app/route-registry-core.ts';
+
+function makeRow(overrides: Partial<SalesPerformanceHallRow> = {}): SalesPerformanceHallRow {
+  return {
+    hallKey: 'h-1',
+    hallId: 'h-1',
+    hallName: '杭州银泰厅',
+    enabled: true,
+    salesAmount: '1000.00',
+    salesQty: '10',
+    returnQty: '1',
+    returnAmount: '100.00',
+    netSalesAmount: '900.00',
+    netQty: '9',
+    ...overrides,
+  };
+}
+
+function makeReport(rows: readonly SalesPerformanceHallRow[]): SalesPerformanceReport {
+  return {
+    period: {
+      mode: 'DAY',
+      anchorDate: '2026-12-15',
+      dateFrom: '2026-12-15',
+      dateTo: '2026-12-15',
+      periodKey: '2026-12-15',
+      displayLabel: '2026-12-15',
+    },
+    rows,
+    summary: summarizePerformanceRows(rows),
+  };
+}
+
+test('role permissions enforce ADMIN/WAREHOUSE/FINANCE access and ADMIN-only WeCom management', () => {
+  assert.equal(canAccessSalesPerformance({ role: 'ADMIN' }), true);
+  assert.equal(canAccessSalesPerformance({ role: 'WAREHOUSE' }), true);
+  assert.equal(canAccessSalesPerformance({ role: 'FINANCE' }), true);
+  assert.equal(canAccessSalesPerformance({ role: 'SALESPERSON' }), false);
+  assert.equal(canAccessSalesPerformance({ role: 'SALESPERSON', roles: ['SALESPERSON'] }), false);
+  assert.equal(canAccessSalesPerformance({ role: 'SALESPERSON', roles: ['SALESPERSON', 'FINANCE'] }), true);
+
+  assert.equal(canManageWecomPush({ role: 'ADMIN' }), true);
+  assert.equal(canManageWecomPush({ role: 'FINANCE', roles: ['FINANCE', 'ADMIN'] }), true);
+  assert.equal(canManageWecomPush({ role: 'FINANCE' }), false);
+  assert.equal(canManageWecomPush({ role: 'WAREHOUSE' }), false);
+  assert.equal(canManageWecomPush({ role: 'SALESPERSON' }), false);
+  assert.equal(canManageWecomPush({ role: 'FINANCE', roles: ['FINANCE', 'WAREHOUSE'] }), false);
+});
+
+test('URL hash parsing and formatting stay 100% compatible with WeCom direct links', () => {
+  const fixedNow = new Date('2026-12-15T12:00:00Z'); // Beijing 2026-12-15 20:00
+
+  assert.deepEqual(parseSalesPerformanceRouteHash('#sales-performance', fixedNow), {
+    mode: 'DAY',
+    date: '2026-12-15',
+  });
+  assert.deepEqual(parseSalesPerformanceRouteHash('#sales-performance?mode=week&date=2026-12-10', fixedNow), {
+    mode: 'WEEK',
+    date: '2026-12-10',
+  });
+  assert.deepEqual(parseSalesPerformanceRouteHash('#sales-performance?mode=MONTH&date=2026-11', fixedNow), {
+    mode: 'MONTH',
+    date: '2026-11-01',
+  });
+  assert.deepEqual(parseSalesPerformanceRouteHash('#sales-performance?mode=MONTH&date=2026-11-18', fixedNow), {
+    mode: 'MONTH',
+    date: '2026-11-01',
+  });
+  // Invalid calendar date falls back cleanly to Beijing today
+  assert.deepEqual(parseSalesPerformanceRouteHash('#sales-performance?mode=DAY&date=2026-02-30', fixedNow), {
+    mode: 'DAY',
+    date: '2026-12-15',
+  });
+  assert.deepEqual(parseSalesPerformanceRouteHash('#sales-performance?mode=UNKNOWN&date=bad', fixedNow), {
+    mode: 'DAY',
+    date: '2026-12-15',
+  });
+
+  assert.equal(
+    formatSalesPerformanceRouteHash({ mode: 'WEEK', date: '2026-12-14' }),
+    '#sales-performance?mode=WEEK&date=2026-12-14',
+  );
+  assert.equal(
+    formatSalesPerformanceRouteHash({ mode: 'MONTH', date: '2026-11-23' }),
+    '#sales-performance?mode=MONTH&date=2026-11-01',
+  );
+
+  // Verify resolveV2Hash passes full query string into parseHash
+  const mockRegistry: readonly V2RouteDefinition<any, string>[] = [
+    {
+      key: 'sales-performance',
+      label: '业绩报告',
+      defaultHash: '#sales-performance',
+      matchPath: p => p === 'sales-performance',
+      parseHash: raw => parseSalesPerformanceRouteHash(raw, fixedNow),
+      formatHash: st => formatSalesPerformanceRouteHash(st),
+      canAccess: canAccessSalesPerformance,
+      prompts: {
+        documentLabel: '业绩报告',
+        leaveTitle: '',
+        leaveBody: '',
+        passwordTitle: '',
+        passwordBody: '',
+        logoutTitle: '',
+        logoutBody: '',
+        forbiddenMessage: '',
+      },
+      component: 'SalesPerformancePageV2',
+    },
+  ];
+  const resolved = resolveV2Hash('#sales-performance?mode=month&date=2026-10', mockRegistry);
+  assert.equal(resolved.kind, 'v2');
+  assert.deepEqual(resolved.routeState, { mode: 'MONTH', date: '2026-10-01' });
+});
+
+test('period shifting handles month-end 31st, leap years, and Monday-Sunday week anchors accurately', () => {
+  // Month end 31st -> previous month must not overflow into March
+  assert.equal(shiftPeriodAnchor('MONTH', '2026-03-31', -1), '2026-02-01');
+  assert.equal(shiftPeriodAnchor('MONTH', '2026-01-31', -1), '2025-12-01');
+  assert.equal(shiftPeriodAnchor('MONTH', '2026-12-01', 1), '2027-01-01');
+
+  // Sunday belongs to the week starting on the preceding Monday
+  assert.equal(isSamePeriod('WEEK', '2026-12-14', '2026-12-20'), true);
+  assert.equal(isSamePeriod('WEEK', '2026-12-20', '2026-12-21'), false);
+  assert.equal(shiftPeriodAnchor('WEEK', '2026-12-20', -1), '2026-12-07');
+  assert.equal(shiftPeriodAnchor('WEEK', '2026-12-20', 1), '2026-12-21');
+
+  // Cross-year week label keeps both years; same-year week label omits repeated year
+  assert.equal(formatPeriodTriggerLabel('WEEK', '2026-12-15'), '2026-12-14 ~ 12-20');
+  assert.equal(formatPeriodTriggerLabel('WEEK', '2026-12-30'), '2026-12-28 ~ 2027-01-03');
+
+  const fixedNow = new Date('2026-12-15T12:00:00Z');
+  assert.equal(getQuickPeriodAnchor('DAY', 'CURRENT', fixedNow), '2026-12-15');
+  assert.equal(getQuickPeriodAnchor('DAY', 'PREVIOUS', fixedNow), '2026-12-14');
+  assert.equal(getQuickPeriodAnchor('WEEK', 'CURRENT', fixedNow), '2026-12-14');
+  assert.equal(getQuickPeriodAnchor('WEEK', 'PREVIOUS', fixedNow), '2026-12-07');
+  assert.equal(getQuickPeriodAnchor('MONTH', 'CURRENT', fixedNow), '2026-12-01');
+  assert.equal(getQuickPeriodAnchor('MONTH', 'PREVIOUS', fixedNow), '2026-11-01');
+
+  // Crossing Beijing midnight (Sunday 23:59 -> Monday 00:00, and month-end 23:59 -> next month 00:00)
+  const beforeSunMidnight = new Date('2026-12-20T15:59:30Z'); // Beijing 2026-12-20 23:59:30 (Sun)
+  const afterSunMidnight = new Date('2026-12-20T16:00:30Z'); // Beijing 2026-12-21 00:00:30 (Mon)
+  assert.equal(getQuickPeriodAnchor('DAY', 'CURRENT', beforeSunMidnight), '2026-12-20');
+  assert.equal(getQuickPeriodAnchor('DAY', 'CURRENT', afterSunMidnight), '2026-12-21');
+  assert.equal(getQuickPeriodAnchor('WEEK', 'CURRENT', beforeSunMidnight), '2026-12-14');
+  assert.equal(getQuickPeriodAnchor('WEEK', 'CURRENT', afterSunMidnight), '2026-12-21');
+
+  const beforeMonthEnd = new Date('2026-12-31T15:59:30Z'); // Beijing 2026-12-31 23:59:30
+  const afterMonthEnd = new Date('2026-12-31T16:00:30Z'); // Beijing 2027-01-01 00:00:30
+  assert.equal(getQuickPeriodAnchor('MONTH', 'CURRENT', beforeMonthEnd), '2026-12-01');
+  assert.equal(getQuickPeriodAnchor('MONTH', 'CURRENT', afterMonthEnd), '2027-01-01');
+});
+
+test('quick period shortcuts recompute dynamically on Beijing midnight rollover rather than freezing on [mode]', () => {
+  const pageSrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/pages/sales-performance/SalesPerformancePageV2.tsx'), 'utf8');
+  const pickerSrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/pages/sales-performance/PeriodDatePickerV2.tsx'), 'utf8');
+  assert.ok(pageSrc.includes('beijingToday'), 'SalesPerformancePageV2 must track live Beijing date');
+  assert.ok(pageSrc.includes('getQuickPeriodAnchor(mode, preset)'), 'quick buttons must compute live anchor on click');
+  assert.ok(pickerSrc.includes('todayKey') && pickerSrc.includes('openEpoch'), 'PeriodDatePickerV2 must refresh shortcuts on midnight and popup open');
+  assert.ok(pickerSrc.includes('commit(getQuickPeriodAnchor(mode, preset))'), 'picker shortcut clicks must compute live anchor');
+});
+
+test('BigInt aggregation maintains exact minor-unit precision without floating-point drift', () => {
+  assert.equal(parseMinorCents('0.10') + parseMinorCents('0.20'), 30n);
+  assert.equal(formatMinorCents(parseMinorCents('0.10') + parseMinorCents('0.20')), '0.30');
+  assert.equal(formatMinorCents(parseMinorCents('-123456789012345.67')), '-123456789012345.67');
+
+  const rows: SalesPerformanceHallRow[] = [
+    makeRow({
+      hallKey: 'h1',
+      hallName: '武林厅',
+      salesAmount: '90071992547409.91',
+      salesQty: '100',
+      returnQty: '2',
+      returnAmount: '0.10',
+      netSalesAmount: '90071992547409.81',
+      netQty: '98',
+    }),
+    makeRow({
+      hallKey: 'h2',
+      hallName: '西湖厅',
+      salesAmount: '0.20',
+      salesQty: '1',
+      returnQty: '3',
+      returnAmount: '150.55',
+      netSalesAmount: '-150.35',
+      netQty: '-2',
+    }),
+  ];
+
+  const sum = summarizePerformanceRows(rows);
+  assert.equal(sum.salesAmount, '90071992547410.11');
+  assert.equal(sum.returnAmount, '150.65');
+  assert.equal(sum.netSalesAmount, '90071992547259.46');
+  assert.equal(sum.salesQty, '101');
+  assert.equal(sum.returnQty, '5');
+  assert.equal(sum.netQty, '96');
+  assert.equal(sum.hallCount, 2);
+  assert.equal(sum.zeroHallCount, 0);
+});
+
+test('zero-hall filter hides zero rows in view while keeping full scope in exportRows and summary, and zero rows stay bottom on sort', () => {
+  const rows: SalesPerformanceHallRow[] = [
+    makeRow({ hallKey: 'h1', hallName: '主力厅', salesAmount: '5000.00', salesQty: '20', returnQty: '0', returnAmount: '0.00', netSalesAmount: '5000.00', netQty: '20' }),
+    makeRow({ hallKey: 'h2', hallName: '退货多厅', salesAmount: '2000.00', salesQty: '10', returnQty: '5', returnAmount: '800.00', netSalesAmount: '1200.00', netQty: '5' }),
+    makeRow({ hallKey: 'h3', hallName: '零业绩B厅', salesAmount: '0.00', salesQty: '0', returnQty: '0', returnAmount: '0.00', netSalesAmount: '0.00', netQty: '0' }),
+    makeRow({ hallKey: 'h4', hallName: '零业绩A厅', salesAmount: '0.00', salesQty: '0', returnQty: '0', returnAmount: '0.00', netSalesAmount: '0.00', netQty: '0' }),
+  ];
+
+  // Hide zero halls: display hides 2 zero rows, but exportRows & summary still contain all 4 halls!
+  const hiddenProj = buildMainTableProjection(rows, [], true);
+  assert.equal(hiddenProj.activeRows.length, 2);
+  assert.equal(hiddenProj.visibleZeroRows.length, 0);
+  assert.equal(hiddenProj.hiddenZeroCount, 2);
+  assert.equal(hiddenProj.exportRows.length, 4);
+  assert.equal(hiddenProj.summary.hallCount, 4);
+  assert.equal(hiddenProj.summary.zeroHallCount, 2);
+  assert.equal(hiddenProj.isHallSubset, false);
+
+  // Ascending sort on netSalesAmount must still keep zero-performance halls at the bottom
+  const ascProj = buildMainTableProjection(rows, [], false, { key: 'netSalesAmount', direction: 'ascending' });
+  assert.deepEqual(
+    ascProj.exportRows.map(r => r.hallKey),
+    ['h2', 'h1', 'h4', 'h3'],
+  );
+
+  // Hall subset filter dynamically recalculates summary and marks isHallSubset = true
+  const subsetProj = buildMainTableProjection(rows, ['h2', 'h3'], true);
+  assert.equal(subsetProj.isHallSubset, true);
+  assert.equal(subsetProj.summary.hallCount, 2);
+  assert.equal(subsetProj.summary.zeroHallCount, 1);
+  assert.equal(subsetProj.summary.netSalesAmount, '1200.00');
+  assert.equal(subsetProj.exportRows.length, 2);
+
+  // Ratio helper
+  assert.equal(computeNetSalesRatioPercent('5000.00', 500000n), 100);
+  assert.equal(computeNetSalesRatioPercent('1200.00', 500000n), 24);
+  assert.equal(computeNetSalesRatioPercent('-100.00', 500000n), 0);
+});
+
+test('detail filtering and V2 sales-view link builder handle document search and unallocated discount rows', () => {
+  const styles: SalesPerformanceStyleItem[] = [
+    { styleKey: 's1', productCode: 'NJ2601', productName: '重磅卫衣', colorName: '黑色', sizeName: 'XL', salesQty: '5', returnQty: '1', netQty: '4', netAmount: '800.00' },
+    { styleKey: 's2', productCode: 'NJ2602', productName: '直筒牛仔裤', colorName: '浅蓝', sizeName: '32', salesQty: '3', returnQty: '0', netQty: '3', netAmount: '600.00' },
+  ];
+  assert.equal(filterDetailStyles(styles, '牛仔').length, 1);
+  assert.equal(filterDetailStyles(styles, 'nj2601').length, 1);
+
+  const lines: SalesPerformanceLineItem[] = [
+    { lineId: 'l1', salesId: 'sale-uuid-1', documentNumber: 'XS20261215001', businessDate: '2026-12-15', kind: 'SALE', productCode: 'NJ2601', productName: '重磅卫衣', colorName: '黑色', sizeName: 'XL', quantity: '2', dealPrice: '200.00', netAmount: '400.00' },
+    { lineId: 'l2', salesId: 'sale-uuid-2', documentNumber: 'XT20261215009', businessDate: '2026-12-15', kind: 'RETURN', productCode: 'NJ2601', productName: '重磅卫衣', colorName: '黑色', sizeName: 'XL', quantity: '-1', dealPrice: '200.00', netAmount: '-200.00' },
+    { lineId: 'UNALLOCATED_SALES_DISCOUNT', salesId: '', documentNumber: '销售整单折让', businessDate: '2026-12-15', kind: 'SALE', productCode: '', productName: '历史销售整单未分摊折让', colorName: '', sizeName: '', quantity: '0', dealPrice: '0.00', netAmount: '-10.00' },
+  ];
+  assert.equal(filterDetailLines(lines, 'RETURN', '').length, 1);
+  assert.equal(filterDetailLines(lines, 'all', 'XT20261215009').length, 1);
+
+  assert.equal(buildV2SalesViewHash('sale-uuid-1'), '#sales/view/sale-uuid-1');
+  assert.equal(buildV2SalesViewHash('doc / 1'), '#sales/view/doc%20%2F%201');
+  assert.equal(buildV2SalesViewHash(''), null);
+  assert.equal(buildV2SalesViewHash(null), null);
+});
+
+test('Excel workbook export preserves numeric cell styles, frozen top row, filenames, and 1000-line truncation note', async () => {
+  const rows = [
+    makeRow({ hallKey: 'h1', hallName: '杭州厅', enabled: true, netSalesAmount: '900.00' }),
+    makeRow({ hallKey: 'h2', hallName: '老银泰厅', enabled: false, hallId: 'h2', salesAmount: '0.00', salesQty: '0', returnQty: '0', returnAmount: '0.00', netSalesAmount: '0.00', netQty: '0' }),
+  ];
+  const report = makeReport(rows);
+  const proj = buildMainTableProjection(rows, [], true); // even when hidden in UI, exportRows keeps both
+  const mainSpec = buildMainReportWorkbookSpec({
+    report,
+    exportRows: proj.exportRows,
+    summary: proj.summary,
+    isHallSubset: proj.isHallSubset,
+  });
+  assert.equal(mainSpec.filename, '每日业绩报告_2026-12-15.xlsx');
+  assert.equal(mainSpec.rows.length, 4); // header + 2 halls + total
+  assert.equal(mainSpec.rows[2]?.[0], '老银泰厅（已撤柜）');
+  assert.equal(mainSpec.rows[3]?.[0], '全公司合计');
+
+  const bytes = await createPerformanceWorkbook(mainSpec.rows, mainSpec.title);
+  const zip = await JSZip.loadAsync(bytes);
+  const sheetXml = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
+  assert.ok(sheetXml.includes('ySplit="1"'), 'must freeze top header row');
+  assert.ok(sheetXml.includes('<c r="B2" s="1"><v>1000.00</v></c>'), 'money cells use style s=1');
+  assert.ok(sheetXml.includes('<c r="C2" s="0"><v>10</v></c>'), 'integer cells use style s=0');
+
+  // Detail truncated doc export appends footnote & _前1000条 filename suffix
+  const detail: SalesPerformanceHallDetail = {
+    period: report.period,
+    hallKey: 'h1',
+    hallId: 'h1',
+    hallName: '杭州/测试厅',
+    enabled: true,
+    summary: { salesAmount: '1000.00', salesQty: '10', returnQty: '0', returnAmount: '0.00', netSalesAmount: '1000.00', netQty: '10' },
+    byStyle: [],
+    lines: [
+      { lineId: 'l1', salesId: 's1', documentNumber: 'XS001', businessDate: '2026-12-15', kind: 'SALE', productCode: 'P1', productName: '外套', colorName: '黑', sizeName: 'L', quantity: '1', dealPrice: '100.00', netAmount: '100.00' },
+    ],
+    totalLines: 1234,
+    truncated: true,
+  };
+  const docSpec = buildHallDetailWorkbookSpec({
+    detail,
+    view: 'doc',
+    filteredStyles: detail.byStyle,
+    filteredLines: detail.lines,
+  });
+  assert.equal(docSpec.filename, '杭州_测试厅_单据明细_2026-12-15_前1000条.xlsx');
+  assert.match(String(docSpec.rows[docSpec.rows.length - 1]?.[0]), /共 1234 条单据明细/);
+});
+
+test('WeCom status description and manual push guard protect against unsaved webhook and non-admin access', () => {
+  const settings: WecomPerformanceSettingsView = {
+    webhookConfigured: true,
+    webhookMasked: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=****abcd',
+    dailyEnabled: true,
+    weeklyEnabled: false,
+    monthlyEnabled: true,
+    pushTime: '22:00',
+    updatedAt: '2026-12-15T10:00:00Z',
+    lastLog: {
+      id: 'log-1',
+      triggerKind: 'SCHEDULED',
+      periodKind: 'DAY',
+      periodKey: '2026-12-14',
+      status: 'FAILED',
+      errorMessage: '网络超时',
+      createdAt: '2026-12-14T14:00:00Z',
+    },
+  };
+  const st = describeWecomStatus(settings);
+  assert.equal(st.tone, 'danger');
+  assert.equal(st.scheduleText, '已启用（每日 / 月末 22:00）');
+  assert.equal(st.lastFailedReason, '网络超时');
+
+  const report = makeReport([makeRow()]);
+  const nonAdmin = evaluateManualPushGuard({
+    isAdmin: false,
+    settings,
+    report,
+    loading: false,
+    error: null,
+    draftWebhook: '',
+    draftClearWebhook: false,
+    wecomSaving: false,
+    wecomPushing: false,
+  });
+  assert.equal(nonAdmin.allowed, false);
+
+  const unsavedWebhook = evaluateManualPushGuard({
+    isAdmin: true,
+    settings,
+    report,
+    loading: false,
+    error: null,
+    draftWebhook: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=newkey1234',
+    draftClearWebhook: false,
+    wecomSaving: false,
+    wecomPushing: false,
+  });
+  assert.equal(unsavedWebhook.allowed, false);
+  assert.equal(unsavedWebhook.buttonLabel, '请先保存地址再补发');
+
+  const ready = evaluateManualPushGuard({
+    isAdmin: true,
+    settings,
+    report,
+    loading: false,
+    error: null,
+    draftWebhook: '',
+    draftClearWebhook: false,
+    wecomSaving: false,
+    wecomPushing: false,
+  });
+  assert.equal(ready.allowed, true);
+});
+
+test('registry.ts registers sales-performance without touching V2App or shared UI components', () => {
+  const registrySrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/app/registry.ts'), 'utf8');
+  assert.ok(registrySrc.includes("key: 'sales-performance'"), 'registry.ts must register sales-performance');
+  assert.ok(registrySrc.includes('SalesPerformancePageV2'), 'registry.ts must wire SalesPerformancePageV2');
+});
