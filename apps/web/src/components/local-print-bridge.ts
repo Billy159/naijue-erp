@@ -1,7 +1,7 @@
 import type { SlipPrintConfig, SlipPrintDocument, SlipRenderedPage } from './slip-print.ts';
 import { clampSlipConfig, formatSlipSubtotalLabel, resolveSlipTitle, SLIP_PRINTABLE_WIDTH_MM, slipBodyFontPt, slipColumnWidths, slipMetadata, slipVoidNotice } from './slip-print.ts';
 export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:19877';
-export const CURRENT_WIN_HELPER_VERSION = 13;
+export const CURRENT_WIN_HELPER_VERSION = 14;
 export interface LocalPrinterInfo { readonly name: string; readonly isDefault: boolean; }
 export interface LocalPrintBridgeStatus {
   readonly connected: boolean;
@@ -312,14 +312,18 @@ function Get-BtwCachePath([string]$sha){
 function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[string]$colorText,[string]$fitText){
   $raw=[System.IO.File]::ReadAllBytes($srcPath)
   $outPath=Join-Path $script:BtwTempDir (([Guid]::NewGuid().ToString('N'))+'.btw')
-  $marker=[byte[]]@(0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82,0x00,0x01)
+  $iend=[byte[]]@(0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82)
   $zpos=-1
-  for($i=$raw.Length-$marker.Length;$i -ge 0;$i--){
-    $ok=$true; for($j=0;$j -lt $marker.Length;$j++){ if($raw[$i+$j] -ne $marker[$j]){ $ok=$false; break } }
-    if($ok){ $zpos=$i+$marker.Length; break }
+  for($i=$raw.Length-$iend.Length;$i -ge 0;$i--){
+    $ok=$true; for($j=0;$j -lt $iend.Length;$j++){ if($raw[$i+$j] -ne $iend[$j]){ $ok=$false; break } }
+    if($ok){
+      $lim=[Math]::Min($raw.Length-2,$i+$iend.Length+24)
+      for($k=$i+$iend.Length;$k -lt $lim;$k++){ if($raw[$k] -eq 0x78 -and ($raw[$k+1] -eq 0x9c -or $raw[$k+1] -eq 0x01 -or $raw[$k+1] -eq 0x5e -or $raw[$k+1] -eq 0xda)){ $zpos=$k; break } }
+      if($zpos -ge 0){ break }
+    }
   }
-  if($zpos -lt 0){ for($i=$raw.Length-2;$i -ge 0;$i--){ if($raw[$i] -eq 0x78 -and $raw[$i+1] -eq 0x9c){ $zpos=$i; break } } }
-  if($zpos -lt 0 -or $zpos+2 -ge $raw.Length -or $raw[$zpos] -ne 0x78 -or $raw[$zpos+1] -ne 0x9c){
+  if($zpos -lt 0){ for($i=0;$i -le $raw.Length-2;$i++){ if($raw[$i] -eq 0x78 -and $raw[$i+1] -eq 0x9c){ $zpos=$i; break } } }
+  if($zpos -lt 0 -or $zpos+2 -ge $raw.Length -or $raw[$zpos] -ne 0x78){
     [System.IO.File]::Copy($srcPath,$outPath,$true); return @{path=$outPath;barcodePatched=$false}
   }
   try{
@@ -341,6 +345,10 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
     }
     $outMs=[System.IO.MemoryStream]::new()
     $i=0; $n=$dec.Length; $patched=$false; $inBcObj=$false; $bcPatched=$false
+    $reSizeLbl='(^|[\\r\\n])([ \\t]*(?:号型/规格|号型/尺码|规格/号型|号型|尺码|规格)[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'
+    $reSizeBare='\\b\\d{3}/\\d{2,3}[A-Za-z](?:[ \\t]*(?:\\([^)]*\\)|（[^）]*）))?'
+    $reColor='(^|[\\r\\n])([ \\t]*颜色[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'
+    $reFit='(^|[\\r\\n])([ \\t]*版型[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'
     while($i -lt $n){
       if($i+4 -le $n -and $dec[$i] -eq 0xff -and $dec[$i+1] -eq 0xfe -and $dec[$i+2] -eq 0xff){
         $lb=$dec[$i+3]; $charLen=0; $hdrLen=4
@@ -354,11 +362,11 @@ function Patch-BtwTempCopy([string]$srcPath,[string]$barcode,[string]$sizeText,[
             elseif($inBcObj -and ($stTrim -match '^\\d{8,18}$')){ $ns=$barcode; $bcPatched=$true }
           }
           if($sizeText){
-            if($ns -match '\\b\\d{3}/\\d{2,3}[A-Za-z]\\b'){ $ns=[regex]::Replace($ns,'\\b\\d{3}/\\d{2,3}[A-Za-z](?:\\s*(?:\\([^)]*\\)|（[^）]*）))?',{ param($m) $sizeText }) }
-            elseif($ns -match '^(?:号型|尺码|规格)[:：]'){ $ns=[regex]::Replace($ns,'^((?:号型|尺码|规格)[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$sizeText }) }
+            if($ns -match $reSizeLbl){ $ns=[regex]::Replace($ns,$reSizeLbl,{ param($m) $m.Groups[1].Value+$m.Groups[2].Value+$sizeText }) }
+            elseif(([regex]::Matches($ns,$reSizeBare)).Count -eq 1){ $ns=[regex]::Replace($ns,$reSizeBare,{ param($m) $sizeText }) }
           }
-          if($colorText -and $ns -match '^(?:颜色)[:：]'){ $ns=[regex]::Replace($ns,'^(颜色[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$colorText }) }
-          if($fitText -and $ns -match '^(?:版型)[:：]'){ $ns=[regex]::Replace($ns,'^(版型[:：]\\s*).*$',{ param($m) $m.Groups[1].Value+$fitText }) }
+          if($colorText -and $ns -match $reColor){ $ns=[regex]::Replace($ns,$reColor,{ param($m) $m.Groups[1].Value+$m.Groups[2].Value+$colorText }) }
+          if($fitText -and $ns -match $reFit){ $ns=[regex]::Replace($ns,$reFit,{ param($m) $m.Groups[1].Value+$m.Groups[2].Value+$fitText }) }
           if($ns -cne $s){
             $patched=$true; $nb=[System.Text.Encoding]::Unicode.GetBytes($ns); $nl=$ns.Length
             if($nl -lt 255){ $outMs.Write([byte[]]@(0xff,0xfe,0xff,[byte]$nl),0,4) }
@@ -475,8 +483,8 @@ while($true){
   try{
     $client.ReceiveTimeout=15000; $client.SendTimeout=15000; $stream=$client.GetStream(); $req=Read-HttpRequest $stream; if($null -eq $req){continue}; $origin=$req.headers['origin']
     if($req.method -eq 'OPTIONS'){if(-not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Write-Http $stream 204 'No Content' $origin $null; continue}
-    if($req.method -eq 'GET' -and $req.path -eq '/health'){if($origin -and -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=13;canSelfUpdate=$true;paperSize='241x140mm';platform='win32';bartenderReady=$script:BtSdkLoaded;pid=$PID;printers=$list}; continue}
-    if($req.method -eq 'POST' -and $req.path -eq '/self-update'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $targetVer=[int]$p.version; if($targetVer -le 13){ throw '当前本机小助手已是最新或更高版本，无需降级' }; $rawBytes=[Convert]::FromBase64String([string]$p.scriptBase64); if($rawBytes.Length -lt 256 -or $rawBytes.Length -gt 524288){ throw '升级脚本大小异常' }; if((Get-FileSha256Hex $rawBytes) -ne ([string]$p.sha256).ToLowerInvariant()){ throw '升级脚本校验和不匹配' }; $txt=[System.Text.Encoding]::UTF8.GetString($rawBytes); if(-not $txt.Contains('naijue-print-helper')){ throw '升级脚本标识无效' }; try{ [System.IO.File]::WriteAllLines((Join-Path $script:BaseDir 'allowed-origins.txt'),[string[]]$script:AllowedOrigins,[System.Text.Encoding]::ASCII) }catch{}; $dst=Join-Path $script:BaseDir 'print-helper.ps1'; $tmp=$dst+'.'+([Guid]::NewGuid().ToString('N'))+'.tmp'; try{ [System.IO.File]::WriteAllBytes($tmp,$rawBytes); [System.IO.File]::Copy($tmp,$dst,$true); Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }catch{ Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; throw }; Write-Http $stream 200 'OK' $origin @{ok=$true;restarting=$true}; $client.Close(); Stop-BtEngine; $listener.Stop(); $vbs=Join-Path ([Environment]::GetFolderPath('Startup')) 'NaijuePrintHelper.vbs'; if(Test-Path -LiteralPath $vbs){ Start-Process -WindowStyle Hidden -FilePath wscript.exe -ArgumentList ('"'+($vbs -replace '"','\\"')+'"') }else{ $psExe=Join-Path $env:WINDIR 'SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe'; if(-not (Test-Path -LiteralPath $psExe)){ $psExe='powershell' }; Start-Process -WindowStyle Hidden -FilePath $psExe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+($dst -replace '"','\\"')+'"') }; exit 0}
+    if($req.method -eq 'GET' -and $req.path -eq '/health'){if($origin -and -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=14;canSelfUpdate=$true;paperSize='241x140mm';platform='win32';bartenderReady=$script:BtSdkLoaded;pid=$PID;printers=$list}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/self-update'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $targetVer=[int]$p.version; if($targetVer -le 14){ throw '当前本机小助手已是最新或更高版本，无需降级' }; $rawBytes=[Convert]::FromBase64String([string]$p.scriptBase64); if($rawBytes.Length -lt 256 -or $rawBytes.Length -gt 524288){ throw '升级脚本大小异常' }; if((Get-FileSha256Hex $rawBytes) -ne ([string]$p.sha256).ToLowerInvariant()){ throw '升级脚本校验和不匹配' }; $txt=[System.Text.Encoding]::UTF8.GetString($rawBytes); if(-not $txt.Contains('naijue-print-helper')){ throw '升级脚本标识无效' }; try{ [System.IO.File]::WriteAllLines((Join-Path $script:BaseDir 'allowed-origins.txt'),[string[]]$script:AllowedOrigins,[System.Text.Encoding]::ASCII) }catch{}; $dst=Join-Path $script:BaseDir 'print-helper.ps1'; $tmp=$dst+'.'+([Guid]::NewGuid().ToString('N'))+'.tmp'; try{ [System.IO.File]::WriteAllBytes($tmp,$rawBytes); [System.IO.File]::Copy($tmp,$dst,$true); Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }catch{ Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; throw }; Write-Http $stream 200 'OK' $origin @{ok=$true;restarting=$true}; $client.Close(); Stop-BtEngine; $listener.Stop(); $vbs=Join-Path ([Environment]::GetFolderPath('Startup')) 'NaijuePrintHelper.vbs'; if(Test-Path -LiteralPath $vbs){ Start-Process -WindowStyle Hidden -FilePath wscript.exe -ArgumentList ('"'+($vbs -replace '"','\\"')+'"') }else{ $psExe=Join-Path $env:WINDIR 'SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe'; if(-not (Test-Path -LiteralPath $psExe)){ $psExe='powershell' }; Start-Process -WindowStyle Hidden -FilePath $psExe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+($dst -replace '"','\\"')+'"') }; exit 0}
     if($req.method -eq 'POST' -and $req.path -eq '/shutdown'){if($req.headers['x-naijue-print'] -ne '1' -or ($origin -and -not (Test-AllowedOrigin $origin))){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Stop-BtEngine; Write-Http $stream 200 'OK' $origin @{ok=$true}; $client.Close(); $listener.Stop(); exit 0}
     if($req.method -eq 'POST' -and $req.path -eq '/print'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; Print-SlipJob $job; Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/label-cache-check'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $cached=@(); foreach($h in @($p.hashes)){ if(Test-ValidSha256 ([string]$h)){ $fp=Join-Path $script:BtwCacheDir (([string]$h)+'.btw'); if(Test-Path -LiteralPath $fp){ try{ if((Get-FileSha256Hex ([System.IO.File]::ReadAllBytes($fp))) -eq [string]$h){ $cached+=[string]$h } else { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } }catch{ Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } } } }; Write-Http $stream 200 'OK' $origin @{ok=$true;cached=$cached}; continue}
