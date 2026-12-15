@@ -931,3 +931,33 @@ test('standard A metadata reads the exact native fit code from the already autho
         client.done();
     }
 });
+test('salesperson payment methods/accounts enforce hall cashier_mode (MALL vs SELF vs Guoshang vs Dingqiao)', async () => {
+    for (const [label, hallName, cashierMode, expectedSql, forbiddenSql, bindsHall] of [
+        ['MALL', '杭州临平银泰ST', 'MALL', /商场收银台/, /兴业银行收款码|丁桥/, true],
+        ['SELF', '金华银泰ST', 'SELF', /商场收银台[\s\S]*兴业银行收款码/, /现金.*丁桥/, true],
+        ['GUOSHANG', '嵊州国商XM', 'SELF', /兴业银行收款码/, /商场收银台|现金.*丁桥/, false],
+        ['DINGQIAO', '丁桥店XM', 'SELF', /兴业银行收款码[\s\S]*现金.*丁桥/, /商场收银台/, false],
+    ] as const) {
+        const methodRow = item({ id: selectedMethod, name: '其它', method_enabled: true, hall_id: null, hall_name: null });
+        const client = new Client([
+            begin(),
+            identity({ role: 'SALESPERSON' }),
+            { sql: /current-form:sales-hall/, rows: [{ id: hall, enabled: true, name: hallName, cashier_mode: cashierMode, allow_negative_stock: false }] },
+            total('1', (values, sql) => {
+                assert.equal(values.length, bindsHall ? 2 : 1, `${label} bind count should match SQL placeholders`);
+                assert.match(sql, expectedSql, `${label} count SQL should match`);
+                assert.doesNotMatch(sql, forbiddenSql, `${label} count SQL should not leak forbidden methods`);
+            }),
+            page([methodRow], (_values, sql) => {
+                const whereSql = sql.split('ORDER BY')[0]!;
+                assert.match(whereSql, expectedSql, `${label} page WHERE SQL should match`);
+                assert.doesNotMatch(whereSql, forbiddenSql, `${label} page WHERE SQL should not leak forbidden methods`);
+                assert.match(sql, /CASE r\.name WHEN '商场收银台' THEN 0/);
+            }),
+            commit(),
+        ]);
+        const result = await reader(client).readSalesReferences(actor, reference('paymentMethod'), signal());
+        assert.equal(result.items.length, 1);
+        client.done();
+    }
+});

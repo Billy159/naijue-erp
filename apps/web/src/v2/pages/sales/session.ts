@@ -144,7 +144,7 @@ function emptyDraft(): SalesMatrixDraft {
     businessType: 'SALE',
     businessDate: currentBusinessDate(),
     note: '',
-    orderDiscount: '0',
+    orderDiscount: '0.00',
     hall: null,
     customer: null,
     salesperson: null,
@@ -316,11 +316,11 @@ export class V2SalesMatrixSession {
     const direction: 'RECEIVE' | 'REFUND' = draft.settlements.length > 1
       ? autoRow.direction
       : (remaining < 0n || (remaining === 0n && draft.businessType === 'RETURN') ? 'REFUND' : 'RECEIVE');
-    const nextAmount = formatMinorToYuan(remaining < 0n ? -remaining : remaining);
-    if (autoRow.direction === direction && autoRow.amount === nextAmount) return draft;
+    // Keep retail auto-settlement amount blank so clerk explicitly verifies & types the received amount
+    if (autoRow.direction === direction) return draft;
     return {
       ...draft,
-      settlements: draft.settlements.map(row => (row.key === autoRow.key ? { ...row, direction, amount: nextAmount } : row)),
+      settlements: draft.settlements.map(row => (row.key === autoRow.key ? { ...row, direction } : row)),
     };
   }
 
@@ -428,7 +428,7 @@ export class V2SalesMatrixSession {
     const direction: 'RECEIVE' | 'REFUND' = draft.businessType === 'RETURN' ? 'REFUND' : 'RECEIVE';
     return this.#edit({
       ...draft,
-      settlements: [{ key, method: structuredClone(method), account: structuredClone(account), direction, amount: '0.00' }],
+      settlements: [{ key, method: structuredClone(method), account: structuredClone(account), direction, amount: '' }],
     });
   }
 
@@ -465,7 +465,7 @@ export class V2SalesMatrixSession {
     const direction: 'RECEIVE' | 'REFUND' = this.#state.draft.businessType === 'RETURN' ? 'REFUND' : 'RECEIVE';
     const baseDraft: SalesMatrixDraft = {
       ...this.#state.draft,
-      settlements: [{ key, method: structuredClone(method), account: structuredClone(account), direction, amount: '0.00' }],
+      settlements: [{ key, method: structuredClone(method), account: structuredClone(account), direction, amount: '' }],
     };
     this.#publish({ draft: this.#syncAutoSettlements(baseDraft), errors: [], notice: null });
     return true;
@@ -699,12 +699,22 @@ export class V2SalesMatrixSession {
       if (!recalculatePrices) {
         const hasSource = Object.keys(row.sourceLineBySize).length > 0;
         if (hasSource || !tierChanged) {
+          const shouldAutoFillEmpty = !hasSource
+            && row.isGift !== true
+            && row.pricingRule === 'UNIT_PRICE'
+            && row.dealPrice.trim() === ''
+            && isNonRetailCustomer(nextCustomer)
+            && !isSp;
+          const autoEmptyDeal = shouldAutoFillEmpty ? defaultDealPriceForProduct(updated, nextCustomer, isSp) : '';
           return {
             ...row,
+            ...(autoEmptyDeal ? { dealPrice: autoEmptyDeal } : {}),
             product: {
               ...row.product,
               ...(updated.minimumPrice !== undefined ? { minimumPrice: updated.minimumPrice } : {}),
               ...(updated.wholesalePrices !== undefined ? { wholesalePrices: updated.wholesalePrices } : {}),
+              ...(updated.customerPrice !== undefined ? { customerPrice: updated.customerPrice } : {}),
+              ...(updated.priceFallbackToRetail !== undefined ? { priceFallbackToRetail: updated.priceFallbackToRetail } : {}),
               lastDealPrice: updated.lastDealPrice ?? null,
               lastDealDate: updated.lastDealDate ?? null,
             },
@@ -771,7 +781,7 @@ export class V2SalesMatrixSession {
     this.#edit({
       ...this.#state.draft,
       businessType: nextType,
-      orderDiscount: '0',
+      orderDiscount: '0.00',
       rows,
       settlements: [],
     });
@@ -792,60 +802,62 @@ export class V2SalesMatrixSession {
     const direction: 'POS' | 'NEG' = this.#state.draft.businessType === 'RETURN' ? 'NEG' : 'POS';
     const defaultQty = direction === 'NEG' ? '-1' : '1';
     const autoDeal = defaultDealPriceForProduct(product, this.#state.draft.customer, this.#isOperationalSalesperson());
-    const initialRow: SalesMatrixDraftRow = {
-      id: rowId,
-      product: structuredClone(product),
-      phase: product.sizeGroupId ? 'loading' : 'error',
-      skus: [],
-      color: null,
-      fit: null,
-      size: null,
-      pendingQty: defaultQty,
-      direction,
-      pricingRule: 'UNIT_PRICE',
-      dealPrice: autoDeal,
-      discount: '',
-      isGift: false,
-      zeroConfirmed: false,
-      sizeQuantities: {},
-      sourceLineBySize: {},
-    };
-    this.#edit({ ...this.#state.draft, rows: [...this.#state.draft.rows, initialRow] });
-    if (!product.sizeGroupId) return { ok: true, rowId };
+    if (!product.sizeGroupId) {
+      const brokenRow: SalesMatrixDraftRow = {
+        id: rowId,
+        product: structuredClone(product),
+        phase: 'error',
+        skus: [],
+        color: null,
+        fit: null,
+        size: null,
+        pendingQty: defaultQty,
+        direction,
+        pricingRule: 'UNIT_PRICE',
+        dealPrice: autoDeal,
+        discount: '',
+        isGift: false,
+        zeroConfirmed: false,
+        sizeQuantities: {},
+        sourceLineBySize: {},
+      };
+      this.#edit({ ...this.#state.draft, rows: [...this.#state.draft.rows, brokenRow] });
+      return { ok: true, rowId };
+    }
 
     try {
+      // Load SKUs before inserting the row so color/fit/size appear hydrated immediately with zero flash
       const skus = await this.readProductSkusComplete(product.id, product.sizeGroupId, this.#scope.signal);
       if (this.#state.disposed || !this.#scope.active) return { ok: false };
       if (skus.length === 0) {
         this.#publish({
-          draft: { ...this.#state.draft, rows: this.#state.draft.rows.filter(r => r.id !== rowId) },
           notice: `「${product.code} ${product.name}」暂无可用规格，请先在商品信息中维护规格后再录入。`,
         });
         return { ok: false };
       }
       const { color, fit, size } = defaultColorFitAndSize(skus);
-      const current = this.#state.draft.rows.find(r => r.id === rowId);
-      if (!current) return { ok: false };
-      const chosenSize = current.size ?? size;
-      const qtyForChosen = chosenSize
-        ? (current.sizeQuantities[chosenSize.id] ?? current.pendingQty ?? defaultQty)
-        : '';
-      this.#publish({
-        draft: this.#syncAutoSettlements({
-          ...this.#state.draft,
-          rows: this.#state.draft.rows.map(r => (r.id === rowId
-            ? {
-                ...r,
-                phase: 'ready',
-                skus,
-                color: r.color ?? color,
-                fit: r.fit ?? fit,
-                size: chosenSize,
-                ...(chosenSize ? { sizeQuantities: { [chosenSize.id]: qtyForChosen }, pendingQty: '' } : {}),
-              }
-            : r)),
-        }),
-      });
+      const latestDirection: 'POS' | 'NEG' = this.#state.draft.businessType === 'RETURN' ? 'NEG' : 'POS';
+      const latestQty = latestDirection === 'NEG' ? '-1' : '1';
+      const latestDeal = defaultDealPriceForProduct(product, this.#state.draft.customer, this.#isOperationalSalesperson());
+      const readyRow: SalesMatrixDraftRow = {
+        id: rowId,
+        product: structuredClone(product),
+        phase: 'ready',
+        skus,
+        color,
+        fit,
+        size,
+        pendingQty: size ? '' : latestQty,
+        direction: latestDirection,
+        pricingRule: 'UNIT_PRICE',
+        dealPrice: latestDeal,
+        discount: '',
+        isGift: false,
+        zeroConfirmed: false,
+        sizeQuantities: size ? { [size.id]: latestQty } : {},
+        sourceLineBySize: {},
+      };
+      this.#edit({ ...this.#state.draft, rows: [...this.#state.draft.rows, readyRow] });
       return { ok: true, rowId };
     } catch (err) {
       if (this.#state.disposed) return { ok: false };
@@ -854,12 +866,25 @@ export class V2SalesMatrixSession {
         this.#onAccessFailure?.(err);
         return { ok: false };
       }
-      this.#publish({
-        draft: {
-          ...this.#state.draft,
-          rows: this.#state.draft.rows.map(r => (r.id === rowId ? { ...r, phase: 'error' } : r)),
-        },
-      });
+      const errRow: SalesMatrixDraftRow = {
+        id: rowId,
+        product: structuredClone(product),
+        phase: 'error',
+        skus: [],
+        color: null,
+        fit: null,
+        size: null,
+        pendingQty: defaultQty,
+        direction,
+        pricingRule: 'UNIT_PRICE',
+        dealPrice: autoDeal,
+        discount: '',
+        isGift: false,
+        zeroConfirmed: false,
+        sizeQuantities: {},
+        sourceLineBySize: {},
+      };
+      this.#edit({ ...this.#state.draft, rows: [...this.#state.draft.rows, errRow] });
       return { ok: false };
     }
   }
@@ -986,13 +1011,23 @@ export class V2SalesMatrixSession {
     }
   }
 
-  replaceRowSpec(rowId: string, kind: 'color' | 'fit' | 'size', nextId: string, forceMerge = false): SalesRowSpecReplaceResult {
+  replaceRowSpec(
+    rowId: string,
+    kind: 'color' | 'fit' | 'size',
+    nextId: string,
+    forceMerge = false,
+    extraSpecs?: readonly SalesMatrixSpec[],
+  ): SalesRowSpecReplaceResult {
     const row = this.#state.draft.rows.find(r => r.id === rowId);
     if (!row || row.phase !== 'ready' || !nextId) return { status: 'noop' };
 
     const findLabel = (specKind: 'color' | 'fit' | 'size', id: string): string | null => {
       const hit = row.skus.find(s => (specKind === 'color' ? s.colorId === id : specKind === 'fit' ? s.fitId === id : s.sizeId === id));
-      return hit ? (specKind === 'color' ? hit.colorName : specKind === 'fit' ? hit.fitName : hit.sizeName) : null;
+      if (hit) return specKind === 'color' ? hit.colorName : specKind === 'fit' ? hit.fitName : hit.sizeName;
+      const fromExtra = extraSpecs?.find(s => s.id === id);
+      if (fromExtra) return fromExtra.name;
+      const existing = specKind === 'color' ? row.color : specKind === 'fit' ? row.fit : row.size;
+      return existing && existing.id === id ? existing.name : null;
     };
     const nextLabel = findLabel(kind, nextId);
     if (!nextLabel) return { status: 'noop' };
@@ -1124,10 +1159,11 @@ export class V2SalesMatrixSession {
     rowId: string,
     kind: 'color' | 'fit' | 'size',
     nextIds: readonly string[],
+    extraSpecs?: readonly SalesMatrixSpec[],
   ): SalesRowSpecReplaceResult & { readonly createdCount?: number; readonly mergedCount?: number } {
     const deduped = [...new Set(nextIds.filter(Boolean))];
     if (deduped.length === 0) return { status: 'noop' };
-    if (deduped.length === 1) return this.replaceRowSpec(rowId, kind, deduped[0]!, false);
+    if (deduped.length === 1) return this.replaceRowSpec(rowId, kind, deduped[0]!, false, extraSpecs);
 
     const draft = this.#state.draft;
     const rowIndex = draft.rows.findIndex(r => r.id === rowId);
@@ -1139,6 +1175,8 @@ export class V2SalesMatrixSession {
       if (hit) {
         return { id, name: specKind === 'color' ? hit.colorName : specKind === 'fit' ? hit.fitName : hit.sizeName };
       }
+      const fromExtra = extraSpecs?.find(s => s.id === id);
+      if (fromExtra) return fromExtra;
       // Preserve historical / disabled spec already attached to a saved row
       const existing = specKind === 'color' ? row.color : specKind === 'fit' ? row.fit : row.size;
       return existing && existing.id === id ? existing : null;
@@ -1148,7 +1186,7 @@ export class V2SalesMatrixSession {
       .map(id => findSpec(kind, id))
       .filter((item): item is SalesMatrixSpec => item !== null);
     if (resolvedSpecs.length === 0) return { status: 'noop' };
-    if (resolvedSpecs.length === 1) return this.replaceRowSpec(rowId, kind, resolvedSpecs[0]!.id, false);
+    if (resolvedSpecs.length === 1) return this.replaceRowSpec(rowId, kind, resolvedSpecs[0]!.id, false, extraSpecs);
 
     const rawQty = getSalesRowQuantity(row).trim();
     const carriedQty = rawQty || (row.direction === 'NEG' ? '-1' : '1');
@@ -1296,7 +1334,7 @@ export class V2SalesMatrixSession {
     const preserveHistorical = Boolean(draft.historicalSaleOrigin);
     const resetDiscount = !preserveHistorical && anyNeg && (rawDiscount === '' || hasNonZeroOrInvalidDiscount);
     const clearedDiscount = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount;
-    const nextDiscount = resetDiscount ? '0' : draft.orderDiscount;
+    const nextDiscount = resetDiscount ? '0.00' : draft.orderDiscount;
     const notices = [
       ...(clearedDiscount ? [mixedSalesDiscountNotice] : []),
       ...(hitLineLimit ? ['本单明细已达 200 行上限，部分规格未展开。'] : []),
@@ -1336,7 +1374,7 @@ export class V2SalesMatrixSession {
     const hasNonZeroOrInvalidDiscount = parsedDiscount === null || parsedDiscount !== 0n;
     const preserveHistorical = Boolean(this.#state.draft.historicalSaleOrigin);
     const nextDiscount = !preserveHistorical && anyNeg && (rawDiscount === '' || hasNonZeroOrInvalidDiscount)
-      ? '0'
+      ? '0.00'
       : this.#state.draft.orderDiscount;
     const notice = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? mixedSalesDiscountNotice : null;
 
@@ -1435,7 +1473,7 @@ export class V2SalesMatrixSession {
     const hasNonZeroOrInvalidDiscount = parsedDiscount === null || parsedDiscount !== 0n;
     const preserveHistorical = Boolean(draft.historicalSaleOrigin);
     const nextDiscount = !preserveHistorical && anyNeg && (rawDiscount === '' || hasNonZeroOrInvalidDiscount)
-      ? '0'
+      ? '0.00'
       : draft.orderDiscount;
     const notices = [
       ...(hitLineLimit ? ['本单明细已达 200 行上限，部分规格未加入。'] : []),
@@ -1471,7 +1509,7 @@ export class V2SalesMatrixSession {
     const hasNonZeroOrInvalidDiscount = parsedDiscount === null || parsedDiscount !== 0n;
     const preserveHistorical = Boolean(this.#state.draft.historicalSaleOrigin);
     const nextDiscount = !preserveHistorical && anyNeg && (rawDiscount === '' || hasNonZeroOrInvalidDiscount)
-      ? '0'
+      ? '0.00'
       : this.#state.draft.orderDiscount;
     const notice = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? mixedSalesDiscountNotice : null;
 
@@ -1769,7 +1807,7 @@ export class V2SalesMatrixSession {
           const clearDiscount = direction === 'IN' && !draft.historicalSaleOrigin && hasNonZeroOrInvalidDisc;
           const ok = this.#edit({
             ...draft,
-            ...(resetDiscount ? { orderDiscount: '0' } : {}),
+            ...(resetDiscount ? { orderDiscount: '0.00' } : {}),
             rows: draft.rows.map(r => (r.id === existing.id
               ? { ...r, skus: nextSkus, phase: 'ready', sizeQuantities: { [result.sku.sizeId]: nextQ.toString() } }
               : r)),
@@ -1824,7 +1862,7 @@ export class V2SalesMatrixSession {
         const clearDiscount = direction === 'IN' && !draft.historicalSaleOrigin && hasNonZeroOrInvalidDisc;
         const ok = this.#edit({
           ...draft,
-          ...(resetDiscount ? { orderDiscount: '0' } : {}),
+          ...(resetDiscount ? { orderDiscount: '0.00' } : {}),
           rows: [...draft.rows, newRow],
         }, clearDiscount ? mixedSalesDiscountNotice : null);
         return {
@@ -1905,15 +1943,19 @@ export class V2SalesMatrixSession {
       const typedCustomerId = hydrateWholesale ? entityId('customer', h.customerId) : undefined;
       await Promise.all(uniqueTargets.map(async ([pid, code]) => {
         try {
-          const res = await this.#reader.readProducts({
-            context: { kind: 'SALES', hallId },
-            search: code,
-            page: 1,
-            pageSize: 20,
-            ...(typedCustomerId ? { customerId: typedCustomerId } : {}),
-          }, signal);
-          const hit = res.items.find(item => item.id === pid);
-          if (hit) hydratedCatalogByProductId.set(pid, hit);
+          for (let page = 1; page <= 20; page++) {
+            const res = await this.#reader.readProducts({
+              context: { kind: 'SALES', hallId },
+              search: code,
+              page,
+              pageSize: 20,
+              ...(typedCustomerId ? { customerId: typedCustomerId } : {}),
+            }, signal);
+            if (signal.aborted) return;
+            const hit = res.items.find(item => item.id === pid);
+            if (hit) { hydratedCatalogByProductId.set(pid, hit); break; }
+            if (res.items.length < 20 || BigInt(page * 20) >= res.exactTotal) break;
+          }
         } catch {
           // Non-fatal: keep saved snapshot prices intact
         }
@@ -1997,7 +2039,7 @@ export class V2SalesMatrixSession {
       businessType: salesBusinessType(salesBusinessMode(h.businessType)),
       businessDate: h.businessDate,
       note: h.note ?? '',
-      orderDiscount: BigInt(h.orderDiscount) === 0n ? '0' : salesInputMoney(h.orderDiscount),
+      orderDiscount: BigInt(h.orderDiscount) === 0n ? '0.00' : salesInputMoney(h.orderDiscount),
       hall: makeRef(h.hallId, detail.referenceNames.hallName, { hallId: entityId('hall', h.hallId), hallName: detail.referenceNames.hallName }),
       customer,
       salesperson: h.salespersonId ? makeRef(h.salespersonId, detail.referenceNames.salespersonName) : null,
@@ -2133,7 +2175,7 @@ export class V2SalesMatrixSession {
           continue;
         }
         if (isDiscount && productReferencePrice(row.product) === null) {
-          errors.push(`商品「${row.product.code}」缺少参考价，无法按折扣计价，请直接填写成交单价。`);
+          errors.push(`商品「${row.product.code}」缺少零售价，无法按折扣计价，请直接填写成交单价。`);
           continue;
         }
 
@@ -2192,21 +2234,23 @@ export class V2SalesMatrixSession {
     const isSp = this.#isOperationalSalesperson();
     const requiresPayment = isSp && !draft.settlementFactsMissing && (money === null || money.netDueMinor !== 0n);
     if (requiresPayment && (draft.settlements.length === 0 || draft.settlements.every(r => r.amount.trim() === ''))) {
-      errors.push('请填写收款金额，营业员不允许挂账填 0。');
+      errors.push('请填写实际收退款金额。');
     } else if (!isSp && !draft.settlementFactsMissing && isNonRetailCustomer(draft.customer)
       && (money === null || money.netDueMinor !== 0n)
       && (draft.settlements.length === 0 || draft.settlements.every(r => r.amount.trim() === ''))) {
       errors.push('请填写收款金额，或勾选「本单挂账」。');
     }
 
+    const isZeroNet = money !== null && money.netDueMinor === 0n;
     const compiledSettlements: NativeSalesSaveProposal['settlements'][number][] = [];
     draft.settlements.forEach((row, index) => {
       const label = `第 ${index + 1} 笔${row.direction === 'REFUND' ? '退款' : '收款'}`;
       if (!row.method && !row.account && row.amount.trim() === '' && row.direction === 'RECEIVE') return;
       const isRetained = originalSettlementIds.has(row.key);
+      if (isZeroNet && !isRetained && row.amount.trim() === '') return;
       if (isExplicitZeroSettlementRow(row)) {
         if (requiresPayment) {
-          errors.push(`${label}：营业员不允许挂账填 0，请填写实际收退款金额。`);
+          errors.push(`${label}：请填写实际收退款金额。`);
           return;
         }
         if (!(isRetained && row.account)) return;

@@ -22,6 +22,7 @@ const readRoutes = new Set([
   '/current-form/saved-edit-sku-batch-v2/query',
   '/current-form/sku-batch/query',
   '/current-form/transfer-warehouses/query',
+  '/current-form/warehouse-stock/query',
   '/customers',
   '/customers/:id',
   '/customers/candidates',

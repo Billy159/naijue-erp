@@ -71,7 +71,15 @@ export class StoreMaintenanceController {
     if (this.record && !this.#snapshot.dirty) return;
     let command: StoreCommand;
     try {
-      const values = this.kind === 'stores' ? { name: draft.name, enabled: draft.enabled, defaultCustomerId: draft.customer?.id ?? null, defaultSalesWarehouseId: draft.warehouse?.id ?? null }
+      const values = this.kind === 'stores'
+        ? {
+            name: draft.name,
+            enabled: draft.enabled,
+            defaultCustomerId: draft.customer?.id ?? null,
+            defaultSalesWarehouseId: draft.warehouse?.id ?? null,
+            cashierMode: draft.cashierMode,
+            allowNegativeStock: draft.allowNegativeStock,
+          }
         : { name: draft.name, enabled: draft.enabled, hallId: draft.hall?.id };
       command = immutable(validateStoreCommand(this.kind, this.record
         ? { action: 'EDIT', requestKey: options.newRequestKey(), id: this.record.id, expectedVersion: this.record.version, values }

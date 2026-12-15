@@ -64,11 +64,29 @@ function text(value: unknown): string { if (typeof value !== 'string') invalidRe
 function integer(value: unknown, minimum: number): number { if (!Number.isSafeInteger(value) || (value as number) < minimum) invalidResponse(); return value as number; }
 function reference(value: unknown): StoreSettingsReference { const row = record(value, ['id', 'name'], invalidResponse); return Object.freeze({ id: id(row.id), name: row.name === null ? null : text(row.name) }); }
 export function validateStoreSettingsEntry(value: unknown, kind: StoreSettingsKind): StoreSettingsEntry {
-  const keys = ['kind', 'id', 'name', 'enabled', 'version', 'createdAt', 'updatedAt', ...(kind === 'stores' ? ['defaultCustomer', 'defaultWarehouse'] : ['hall', 'stockFacts'])];
+  const hasCashierMode = kind === 'stores' && Boolean(value && typeof value === 'object' && Object.hasOwn(value, 'cashierMode'));
+  const hasAllowNeg = kind === 'stores' && Boolean(value && typeof value === 'object' && Object.hasOwn(value, 'allowNegativeStock'));
+  const keys = [
+    'kind', 'id', 'name', 'enabled', 'version', 'createdAt', 'updatedAt',
+    ...(kind === 'stores'
+      ? ['defaultCustomer', 'defaultWarehouse', ...(hasCashierMode ? ['cashierMode'] : []), ...(hasAllowNeg ? ['allowNegativeStock'] : [])]
+      : ['hall', 'stockFacts']),
+  ];
   const row = record(value, keys, invalidResponse);
   if (row.kind !== kind || typeof row.enabled !== 'boolean' || row.createdAt !== null || row.updatedAt !== null) invalidResponse();
   const base = { id: id(row.id), name: text(row.name), enabled: row.enabled as boolean, version: integer(row.version, 1), createdAt: null, updatedAt: null } as const;
-  if (kind === 'stores') return Object.freeze({ ...base, kind: 'stores', defaultCustomer: row.defaultCustomer === null ? null : reference(row.defaultCustomer), defaultWarehouse: row.defaultWarehouse === null ? null : reference(row.defaultWarehouse) });
+  if (kind === 'stores') {
+    if (hasCashierMode && row.cashierMode !== 'MALL' && row.cashierMode !== 'SELF') invalidResponse();
+    if (hasAllowNeg && typeof row.allowNegativeStock !== 'boolean') invalidResponse();
+    return Object.freeze({
+      ...base,
+      kind: 'stores',
+      defaultCustomer: row.defaultCustomer === null ? null : reference(row.defaultCustomer),
+      defaultWarehouse: row.defaultWarehouse === null ? null : reference(row.defaultWarehouse),
+      ...(hasCashierMode ? { cashierMode: row.cashierMode as 'MALL' | 'SELF' } : {}),
+      ...(hasAllowNeg ? { allowNegativeStock: row.allowNegativeStock as boolean } : {}),
+    });
+  }
   if (row.stockFacts !== null) invalidResponse();
   return Object.freeze({ ...base, kind: 'warehouses', hall: reference(row.hall), stockFacts: null });
 }

@@ -163,6 +163,7 @@ export function SalesEditableBodyV2(p: {
   onToggleScan: () => void;
   onOpenRowLabel: (req: SalesLabelModalRequest) => void;
   onFooterChange: (info: SalesEditableFooterStats) => void;
+  stockHintsByRowId?: Readonly<Record<string, { readonly currentStock: string; readonly afterStock: string; readonly blocking: boolean }>>;
 }) {
   const m = p.session.matrix;
   const state = useSyncExternalStore(m.subscribe, m.getSnapshot, m.getSnapshot);
@@ -384,6 +385,8 @@ export function SalesEditableBodyV2(p: {
   useEffect(() => {
     const scope = p.session.scope;
     if (!scope.active) return;
+    // Clear stale previous-customer product cache immediately so picking a product never inherits old pricing
+    setEntryProductMap(new Map());
     const ctrl = new AbortController();
     const signal = AbortSignal.any([scope.signal, ctrl.signal]);
     const context = hallIdValue ? { kind: 'SALES' as const, hallId: entityId('hall', hallIdValue) } : { kind: 'SALES_DRAFT' as const };
@@ -391,7 +394,11 @@ export function SalesEditableBodyV2(p: {
     void p.session.current.readProducts({ context, search: '', page: 1, pageSize: 20, ...(customerId ? { customerId } : {}) }, signal)
       .then(res => {
         if (signal.aborted) return;
-        setEntryProductMap(new Map(res.items.map(item => [item.id, item])));
+        setEntryProductMap(prev => {
+          const next = new Map(prev);
+          for (const item of res.items) next.set(item.id, item);
+          return next;
+        });
       })
       .catch(err => {
         if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
@@ -468,7 +475,9 @@ export function SalesEditableBodyV2(p: {
       if (signal.aborted || seq !== hallSyncSeqRef.current || m.getSnapshot().draft.hall?.id !== nextHallId) return;
       if (!m.canAutoUpdateSettlement() || isNonRetailCustomer(m.getSnapshot().draft.customer)) return;
       const recM = methodsRes.recommendationAvailability === 'AVAILABLE' ? methodsRes.items.filter(r => r.isRecommended === true) : [];
-      const pickM = recM.length === 1 ? recM[0] : (methodsRes.items.length === 1 ? methodsRes.items[0] : undefined);
+      const pickM = recM.length === 1
+        ? recM[0]
+        : (methodsRes.items.length === 1 || p.caps.lockRetailCustomer ? methodsRes.items[0] : undefined);
       if (!pickM) {
         m.clearUntouchedAutoSettlement();
         return;
@@ -484,14 +493,13 @@ export function SalesEditableBodyV2(p: {
       if (signal.aborted || seq !== hallSyncSeqRef.current || m.getSnapshot().draft.hall?.id !== nextHallId) return;
       if (!m.canAutoUpdateSettlement() || isNonRetailCustomer(m.getSnapshot().draft.customer)) return;
       const recA = acctsRes.recommendationAvailability === 'AVAILABLE' ? acctsRes.items.filter(r => r.isRecommended === true) : [];
-      const pickA = recA.length === 1 ? recA[0] : (acctsRes.items.length === 1 ? acctsRes.items[0] : undefined);
+      const pickA = recA.length === 1 ? recA[0] : (acctsRes.items.length === 1 || p.caps.lockRetailCustomer ? acctsRes.items[0] : undefined);
       if (pickA) m.applyAutoSettlement(pickM, pickA);
       else m.clearUntouchedAutoSettlement();
     } catch { /* non-fatal */ }
-  }, [p.session, m]);
+  }, [p.session, p.caps.lockRetailCustomer, m]);
 
-  // Race-safe hall cascade sync: silently links hall -> warehouse -> default retail customer -> default settlement
-  // Never overwrites user-chosen customer or manually edited settlements; never pops noisy sync banners.
+  // Race-safe hall cascade sync: links hall -> default retail customer -> default settlement (warehouse stays manual for promo/pop-up safety)
   const syncHallDependents = useCallback(async (nextHallId: string) => {
     const scope = p.session.scope;
     if (!scope.active) return;
@@ -503,23 +511,13 @@ export function SalesEditableBodyV2(p: {
     const typedHallId = entityId('hall', nextHallId);
     setRetailCustomerAlert('');
     try {
-      const [whRes, custRes, methodsRes] = await Promise.all([
-        p.session.current.readSalesReferences({ kind: 'warehouse', hallId: typedHallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
+      const [custRes, methodsRes] = await Promise.all([
         p.session.current.readSalesReferences({ kind: 'customer', hallId: typedHallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
         p.session.current.readSalesReferences({ kind: 'paymentMethod', hallId: typedHallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
       ]);
       if (signal.aborted || seq !== hallSyncSeqRef.current || m.getSnapshot().draft.hall?.id !== nextHallId) return;
 
-      // 1. Warehouse
-      if (!m.getSnapshot().draft.warehouse && whRes) {
-        const rec = whRes.recommendationAvailability === 'AVAILABLE' ? whRes.items.filter(w => w.isRecommended === true) : [];
-        const pickWh = rec.length === 1 ? rec[0] : (whRes.items.length === 1 ? whRes.items[0] : undefined);
-        if (pickWh && pickWh.hallId === nextHallId) {
-          m.setWarehouse(pickWh, { auto: true });
-        }
-      }
-
-      // 2. Customer (salesperson forced to hall default retail; admin/warehouse only fills empty or replaces prior auto-default retail)
+      // 1. Customer (salesperson forced to hall default retail; admin/warehouse only fills empty or replaces prior auto-default retail)
       if (p.caps.lockRetailCustomer) {
         if (custRes && custRes.items.length === 1) {
           if (m.getSnapshot().draft.customer?.id !== custRes.items[0]!.id) {
@@ -543,13 +541,15 @@ export function SalesEditableBodyV2(p: {
 
       if (signal.aborted || seq !== hallSyncSeqRef.current || m.getSnapshot().draft.hall?.id !== nextHallId) return;
 
-      // 3. Default settlement (only for retail customers when settlement is empty or untouched auto-default)
+      // 2. Default settlement (only for retail customers when settlement is empty or untouched auto-default; amount stays blank for manual check)
       const latestCust = m.getSnapshot().draft.customer;
       if (isNonRetailCustomer(latestCust)) {
         m.clearUntouchedAutoSettlement();
       } else if (m.canAutoUpdateSettlement() && methodsRes) {
         const recM = methodsRes.recommendationAvailability === 'AVAILABLE' ? methodsRes.items.filter(r => r.isRecommended === true) : [];
-        const pickM = recM.length === 1 ? recM[0] : (methodsRes.items.length === 1 ? methodsRes.items[0] : undefined);
+        const pickM = recM.length === 1
+          ? recM[0]
+          : (methodsRes.items.length === 1 || p.caps.lockRetailCustomer ? methodsRes.items[0] : undefined);
         if (!pickM) {
           m.clearUntouchedAutoSettlement();
         } else {
@@ -565,7 +565,7 @@ export function SalesEditableBodyV2(p: {
           if (!m.canAutoUpdateSettlement() || isNonRetailCustomer(m.getSnapshot().draft.customer)) return;
           if (acctsRes) {
             const recA = acctsRes.recommendationAvailability === 'AVAILABLE' ? acctsRes.items.filter(r => r.isRecommended === true) : [];
-            const pickA = recA.length === 1 ? recA[0] : (acctsRes.items.length === 1 ? acctsRes.items[0] : undefined);
+            const pickA = recA.length === 1 ? recA[0] : (acctsRes.items.length === 1 || p.caps.lockRetailCustomer ? acctsRes.items[0] : undefined);
             if (pickA) m.applyAutoSettlement(pickM, pickA);
             else m.clearUntouchedAutoSettlement();
           }
@@ -573,6 +573,17 @@ export function SalesEditableBodyV2(p: {
       }
     } catch { /* non-fatal */ }
   }, [p.session, p.caps.lockRetailCustomer, m]);
+
+  // Auto-retry locked salesperson default retail customer if hall is selected but customer hasn't loaded yet
+  useEffect(() => {
+    if (!p.caps.lockRetailCustomer || !hallIdValue || draft.customer || retailCustomerAlert) return;
+    const t = window.setTimeout(() => {
+      if (!m.getSnapshot().draft.customer && m.getSnapshot().draft.hall?.id === hallIdValue) {
+        void syncHallDependents(hallIdValue);
+      }
+    }, 260);
+    return () => window.clearTimeout(t);
+  }, [p.caps.lockRetailCustomer, hallIdValue, draft.customer, retailCustomerAlert, m, syncHallDependents]);
 
   // Product picker search
   const showEntrySupplier = canViewProductSupplier(p.session.scope.identity);
@@ -786,7 +797,9 @@ export function SalesEditableBodyV2(p: {
   const handleSpecConfirm = (dr: SalesMatrixDraftRow, kind: 'color' | 'fit' | 'size', nextIds: readonly string[]) => {
     if (!nextIds.length) return;
     p.onClearRowError(dr.id);
-    const res = m.replaceRowSpecsMultiple(dr.id, kind, nextIds);
+    const sg = kind === 'size' && dr.product.sizeGroupId ? groups.get(dr.product.sizeGroupId) : undefined;
+    const extraSpecs = sg ? sg.sizes.map(sz => ({ id: sz.id, name: sz.name })) : undefined;
+    const res = m.replaceRowSpecsMultiple(dr.id, kind, nextIds, extraSpecs);
     if (res.status === 'needs-merge' && res.nextColor && res.nextFit && res.nextSize) {
       const mergedNextId = kind === 'color' ? res.nextColor.id : kind === 'fit' ? res.nextFit.id : res.nextSize.id;
       setMergePrompt({
@@ -814,14 +827,17 @@ export function SalesEditableBodyV2(p: {
     );
     const pool = filtered.length ? filtered : dr.skus;
     const byId = new Map<string, string>();
-    for (const s of pool) if (!byId.has(s.sizeId)) byId.set(s.sizeId, s.sizeName);
-    if (dr.size && !byId.has(dr.size.id)) byId.set(dr.size.id, dr.size.name);
-
     const sg = dr.product.sizeGroupId ? groups.get(dr.product.sizeGroupId) : undefined;
     const orderById = new Map<string, number>();
     if (sg) {
-      sg.sizes.forEach((sz, index) => orderById.set(sz.id, index));
+      sg.sizes.forEach((sz, index) => {
+        orderById.set(sz.id, index);
+        byId.set(sz.id, sz.name);
+      });
     }
+    for (const s of pool) if (!byId.has(s.sizeId)) byId.set(s.sizeId, s.sizeName);
+    if (dr.size && !byId.has(dr.size.id)) byId.set(dr.size.id, dr.size.name);
+
     return [...byId.entries()]
       .sort(([idA], [idB]) => (orderById.get(idA) ?? Number.MAX_SAFE_INTEGER) - (orderById.get(idB) ?? Number.MAX_SAFE_INTEGER))
       .map(([value, label]) => ({ value, label }));
@@ -1136,7 +1152,7 @@ export function SalesEditableBodyV2(p: {
                       inputMode="decimal"
                       aria-label="抹零"
                       className="sales-pay-amt-input"
-                      placeholder="0"
+                      placeholder="0.00"
                       disabled={p.busy || roundOffBlocked}
                       title={roundOffBlocked ? '含负数数量或历史锁定单据不支持抹零' : undefined}
                       value={draft.orderDiscount}
@@ -1151,7 +1167,7 @@ export function SalesEditableBodyV2(p: {
                         if (raw === '') return;
                         const parsed = parseYuanToMinor(raw.endsWith('.') ? raw.slice(0, -1) : raw);
                         if (parsed !== null) {
-                          const formatted = parsed === 0n ? '0' : formatMinorToYuan(parsed);
+                          const formatted = formatMinorToYuan(parsed);
                           if (formatted !== current) m.setHeader({ orderDiscount: formatted });
                         }
                       }}
@@ -1225,7 +1241,14 @@ export function SalesEditableBodyV2(p: {
                         ? ''
                         : (payment.direction === 'REFUND' ? '-' : '') + payment.amount;
                     const isLastRow = idx === paymentRows.length - 1;
-                    const canAddMore = isLastRow && paymentRows.length < 3;
+                    const salespersonFixedPayment = p.caps.lockRetailCustomer
+                      && paymentMethods.length === 1
+                      && acctList.length <= 1
+                      && Boolean(payment?.method)
+                      && Boolean(payment?.account);
+                    const salespersonFixedMethod = p.caps.lockRetailCustomer && paymentMethods.length === 1 && Boolean(payment?.method);
+                    const salespersonFixedAccount = p.caps.lockRetailCustomer && acctList.length <= 1 && Boolean(payment?.account);
+                    const canAddMore = isLastRow && paymentRows.length < 3 && !salespersonFixedPayment;
                     const canRemoveRow = Boolean(payment) && paymentRows.length > 1;
                     const isMultiPay = paymentRows.length > 1;
 
@@ -1238,9 +1261,9 @@ export function SalesEditableBodyV2(p: {
                               ariaLabel={`第${idx + 1}笔支付方式`}
                               placeholder="支付方式"
                               value={payment?.method?.id ?? ''}
-                              disabled={p.busy}
-                              allowClear
-                              showSearch
+                              disabled={p.busy || salespersonFixedMethod}
+                              allowClear={!p.caps.lockRetailCustomer}
+                              showSearch={!p.caps.lockRetailCustomer}
                               choices={methodListWithRetained}
                               onChange={mid => {
                                 p.onClearFieldError('settlement');
@@ -1254,7 +1277,7 @@ export function SalesEditableBodyV2(p: {
                                   const cached = accountsByMethod.get(`${hallIdValue ?? ''}:${hit.id}`);
                                   if (targetRow && !targetRow.account && cached?.length) {
                                     const rec = cached.filter(a => a.isRecommended);
-                                    const picked = rec.length === 1 ? rec[0] : (cached.length === 1 ? cached[0] : null);
+                                    const picked = rec.length === 1 ? rec[0] : (cached.length === 1 || p.caps.lockRetailCustomer ? cached[0] : null);
                                     if (picked) m.setSettlementAccount(targetRow.key, picked);
                                   } else {
                                     autoFillAccountForMethodRef.current.add(`${targetRow?.key ?? '*'}:${hit.id}`);
@@ -1270,9 +1293,9 @@ export function SalesEditableBodyV2(p: {
                               ariaLabel={`第${idx + 1}笔资金账户`}
                               placeholder="资金账户"
                               value={payment?.account?.id ?? ''}
-                              disabled={p.busy || !payment?.method}
-                              allowClear
-                              showSearch
+                              disabled={p.busy || !payment?.method || salespersonFixedAccount}
+                              allowClear={!p.caps.lockRetailCustomer}
+                              showSearch={!p.caps.lockRetailCustomer}
                               choices={acctChoices}
                               onChange={aid => {
                                 p.onClearFieldError('settlement');
@@ -1290,7 +1313,7 @@ export function SalesEditableBodyV2(p: {
                               inputMode="decimal"
                               aria-label={`第${idx + 1}笔${isReturn ? '退款金额' : '收款金额'}`}
                               className="sales-pay-amt-input"
-                              placeholder={(p.caps.hideWholesalePrices || nonRetail) && !isReturn ? '待填写' : '0.00'}
+                              placeholder="输入金额"
                               disabled={p.busy}
                               value={amountDisplay}
                               onFocus={e => e.currentTarget.select()}
@@ -1465,7 +1488,7 @@ export function SalesEditableBodyV2(p: {
                     <th>版型 <em className="td-req">*</em></th>
                     <th>尺码 <em className="td-req">*</em></th>
                     <th className="is-right sales-sku-grid-cell">数量 <em className="td-req">*</em></th>
-                    <th className="is-right sales-sku-grid-cell">参考价</th>
+                    <th className="is-right sales-sku-grid-cell">零售价</th>
                     <th className="is-right sales-sku-grid-cell">折扣</th>
                     <th className="is-right sales-sku-grid-cell">成交单价 <em className="td-req">*</em></th>
                     <th className="is-right sales-sku-grid-cell">金额</th>
@@ -1475,6 +1498,7 @@ export function SalesEditableBodyV2(p: {
                 <tbody>
                   {draft.rows.map(dr => {
                     const rowErr = p.rowErrors[dr.id];
+                    const stockHint = p.stockHintsByRowId?.[dr.id];
                     const active = p.viewProduct?.rowKey === dr.id;
                     const colorOpts = [...new Map<string, { value: string; label: string }>(
                       documentSpecOptions(dr.skus, 'color', dr).map(s => [s.colorId, { value: s.colorId, label: s.colorName }]),
@@ -1507,12 +1531,12 @@ export function SalesEditableBodyV2(p: {
                       && !tableDisabled
                       && ((dr.product.wholesalePrices && dr.product.wholesalePrices.length > 0) || dr.product.lastDealPrice != null);
                     const isHistoryMatch = canShowMenu && dr.product.lastDealPrice != null && disp.dealPrice === dr.product.lastDealPrice;
-                    const isBelowMin = belowMinKeySet.has(dr.id);
+                    const isBelowMin = showBelowMinWarning && belowMinKeySet.has(dr.id);
                     const needsZero = salesRowNeedsZeroConfirmation(dr);
                     const priceTitleParts: string[] = [];
                     if (isBelowMin) priceTitleParts.push(`低于最低售价 ¥${dr.product.minimumPrice}`);
                     if (isHistoryMatch && dr.product.lastDealDate) priceTitleParts.push(`客户历史价（${dr.product.lastDealDate}）`);
-                    if (refPrice) priceTitleParts.push(`参考价 ¥${refPrice}${disp.discount ? `（${disp.discount}折）` : impliedDiscount ? `（约${impliedDiscount}）` : ''}`);
+                    if (refPrice) priceTitleParts.push(`零售价 ¥${refPrice}${disp.discount ? `（${disp.discount}折）` : impliedDiscount ? `（约${impliedDiscount}）` : ''}`);
 
                     const amtMinor = disp.dealMinor !== null && qtyValid ? BigInt(qtyClean) * disp.dealMinor : null;
                     const labelLines = buildRowLabelLines(dr);
@@ -1642,7 +1666,14 @@ export function SalesEditableBodyV2(p: {
                                 m.setRowQuantity(dr.id, e.target.value);
                               }}
                             />
-                            {rowErr?.qty ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.qty}</span> : null}
+                            {rowErr?.qty ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.qty}</span> : stockHint ? (
+                              <span
+                                className={`sales-stock-bubble${stockHint.blocking ? ' is-blocking' : ''}`}
+                                title={`当前库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件`}
+                              >
+                                当前库存 {stockHint.currentStock} 件
+                              </span>
+                            ) : null}
                           </div>
                         </td>
 
@@ -1660,7 +1691,7 @@ export function SalesEditableBodyV2(p: {
                               className={`sales-sku-input${impliedDiscount && !disp.discount ? ' has-computed-placeholder' : ''}`}
                               aria-label={`${dr.product.code} 折扣`}
                               placeholder={impliedDiscount ?? '折'}
-                              title={impliedDiscount ? `当前约 ${impliedDiscount}，可直接输入折扣重算单价` : '输入 0～10 折按参考价计算'}
+                              title={impliedDiscount ? `当前约 ${impliedDiscount}，可直接输入折扣重算单价` : '输入 0～10 折按零售价计算'}
                               value={disp.discount}
                               disabled={tableDisabled}
                               onFocus={e => e.currentTarget.select()}
@@ -1687,13 +1718,14 @@ export function SalesEditableBodyV2(p: {
                                 <SalesPriceInputWithPopover
                                   product={dr.product}
                                   value={disp.dealPrice}
-                                  placeholder={isHistoryMatch ? '' : (refPrice ? `¥${refPrice}` : '单价')}
+                                  placeholder=""
                                   ariaLabel={`${dr.product.code} 成交单价`}
                                   {...(priceTitleParts.length ? { title: priceTitleParts.join(' · ') } : {})}
                                   dataRowId={dr.id}
                                   className={`sales-sku-input${rowErr?.dealPrice ? ' is-danger' : isBelowMin ? ' is-warn' : ''}`}
                                   disabled={tableDisabled}
                                   canShowMenu={canShowMenu}
+                                  historyLabel={isHistoryMatch ? (dr.product.lastDealDate ? `历史价 ${dr.product.lastDealDate}` : '历史价') : null}
                                   onChange={val => {
                                     p.onClearRowError(dr.id);
                                     m.updateRowPricing(dr.id, { dealPrice: val, pricingRule: 'UNIT_PRICE', zeroConfirmed: false });
@@ -1717,7 +1749,13 @@ export function SalesEditableBodyV2(p: {
                                 </UiCellLink>
                               ) : null}
                             </div>
-                            {rowErr?.dealPrice ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.dealPrice}</span> : null}
+                            {rowErr?.dealPrice ? (
+                              <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{rowErr.dealPrice}</span>
+                            ) : isBelowMin && dr.product.minimumPrice ? (
+                              <span className={`sales-min-price-bubble${p.caps.blockBelowMinimumApprove ? ' is-blocking' : ''}`}>
+                                最低售价 ¥{dr.product.minimumPrice}
+                              </span>
+                            ) : null}
                           </div>
                         </td>
 
@@ -1796,12 +1834,35 @@ export function SalesEditableBodyV2(p: {
                   })}
 
                   <tr className="nj-mx-entry-tr">
-                    <td className="nj-mx-entry-cell">
+                    <td
+                      className="nj-mx-entry-cell"
+                      onKeyDownCapture={e => {
+                        if (e.key !== 'Enter' || e.nativeEvent.isComposing || tableDisabled) return;
+                        const raw = entryInputRef.current?.value.trim() ?? '';
+                        if (raw.length < 4) return;
+                        const lower = raw.toLowerCase();
+                        const exactProduct = [...entryProductMap.values()].find(item => item.code.toLowerCase() === lower);
+                        if (exactProduct) return;
+                        const hasOpenMatch = Boolean(document.querySelector('.nj-pp-pop .nj-pp-item.is-active, .nj-pp-pop .nj-pp-item'));
+                        if (hasOpenMatch && !/^[A-Za-z0-9_-]{8,}$/.test(raw)) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const ctrl = m.createScanner(isReturn ? 'IN' : 'OUT');
+                        void ctrl.scan(raw).finally(() => {
+                          ctrl.dispose();
+                          if (entryInputRef.current) {
+                            entryInputRef.current.value = '';
+                            entryInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
+                            entryInputRef.current.focus();
+                          }
+                        });
+                      }}
+                    >
                       <UiProductPicker
                         mode="single"
                         variant="inline"
                         allowDisabledSelection={false}
-                        placeholder="搜索款号 / 名称添加商品"
+                        placeholder="搜索款号 / 名称 / 扫码回车添加商品"
                         disabled={tableDisabled}
                         inputRef={entryInputRef}
                         products={entryProductChoices}
@@ -1974,7 +2035,7 @@ export function SalesEditableBodyV2(p: {
         }
       >
         <p style={{ margin: 0 }}>
-          新客户「{customerSwitchPrompt?.name}」的默认价格等级与原客户不同。选择「按新客户重算」会更新已录入商品的参考价与成交单价；选择「保留原价」则维持当前单价不变。
+          新客户「{customerSwitchPrompt?.name}」的默认价格等级与原客户不同。选择「按新客户重算」会更新已录入商品的零售价与成交单价；选择「保留原价」则维持当前单价不变。
         </p>
       </UiModal>
     </div>

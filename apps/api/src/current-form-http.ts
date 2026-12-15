@@ -3,17 +3,22 @@ import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import { CURRENT_FORM_SAVED_EDIT_SKU_WIRE_FIELDS, type CurrentFormPage, type CurrentFormSku, type CurrentFormReader, type CurrentFormSavedEditSkuBatch, type CurrentFormSavedEditSkuBatchWireV2, type CurrentFormSavedEditSkuTupleV2, type CurrentFormSavedEditProductTupleV2 } from "../../../packages/application/src/current-form-ports.ts";
 import { checkedCurrentFormActor, activeCurrentFormRead, parseCurrentSalesReferenceQuery,
   parseCurrentTransferWarehouseQuery, parseCurrentFormProductQuery, parseCurrentFormProductSkuQuery,
-  parseCurrentFormSkuBatchQuery, parseCurrentFormBarcodeQuery } from "../../../packages/application/src/current-form-validation.ts";
+  parseCurrentFormSkuBatchQuery, parseCurrentFormBarcodeQuery, parseCurrentFormWarehouseStockQuery } from "../../../packages/application/src/current-form-validation.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { exactJson } from "./sales-http.ts";
 import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export function currentCustomerRecommendationWire(value: unknown, kind: unknown, version: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  if (kind === "hall") {
+    if (version === "hall-v1") return value;
+    const { items, ...legacy } = value as Record<string, unknown>;
+    return { ...legacy, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { cashierMode: _cm, allowNegativeStock: _an, ...legacyItem } = item; return legacyItem; }) : items };
+  }
   if (kind === "warehouse") {
     if (version === "warehouse-v1") return value;
     const { recommendationAvailability: _availability, items, ...legacy } = value as Record<string, unknown>;
-    return { ...legacy, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { isRecommended: _recommended, ...legacyItem } = item; return legacyItem; }) : items };
+    return { ...legacy, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { isRecommended: _recommended, allowNegativeStock: _an, ...legacyItem } = item; return legacyItem; }) : items };
   }
   if (kind === "customer") {
     if (version === "customer-v3") return value;
@@ -82,7 +87,8 @@ export function createCurrentFormHttpPlugin(options: CurrentFormHttpOptions): Fa
     throw new TypeError("Current form HTTP requires an explicit trusted reader");
   const sales = reader.readSalesReferences.bind(reader), warehouses = reader.readTransferWarehouses.bind(reader),
     products = reader.readProducts.bind(reader), skus = reader.readProductSkus.bind(reader), batch = reader.readSkuBatch.bind(reader),
-    barcode = reader.readBarcode?.bind(reader), savedEditBatch = reader.readSavedEditSkuBatch?.bind(reader);
+    barcode = reader.readBarcode?.bind(reader), savedEditBatch = reader.readSavedEditSkuBatch?.bind(reader),
+    warehouseStock = reader.readWarehouseStock?.bind(reader);
   const routes: readonly (readonly [string, (actor: ActorContext, body: unknown, signal: AbortSignal) => Promise<unknown>])[] = [
     ["/current-form/sales-references/query", (a, b, s) => sales(a, parseCurrentSalesReferenceQuery(b), s)],
     ["/current-form/transfer-warehouses/query", (a, b, s) => warehouses(a, parseCurrentTransferWarehouseQuery(b), s)],
@@ -100,6 +106,11 @@ export function createCurrentFormHttpPlugin(options: CurrentFormHttpOptions): Fa
         throw new DomainError("INVALID_CURRENT_FORM_QUERY", "This host requires complete warehouse scope");
       if (!barcode) throw new DomainError("CURRENT_FORM_READ_UNAVAILABLE", "Explicit current barcode reader unavailable");
       return barcode(a, query, s);
+    }],
+    ["/current-form/warehouse-stock/query", (a, b, s) => {
+      const query = parseCurrentFormWarehouseStockQuery(b);
+      if (!warehouseStock) throw new DomainError("CURRENT_FORM_READ_UNAVAILABLE", "Explicit warehouse stock reader unavailable");
+      return warehouseStock(a, query, s);
     }],
   ];
   return async function currentFormHttp(app) {

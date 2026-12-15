@@ -179,10 +179,10 @@ export class SalesEditorSession {
     if (!this.commands.hasDirtyDraft) { this.#baseline = JSON.stringify(this.#state.input); this.#notice('业务内容未改变，无需保存。'); return false; }
     return this.commands.submit('SAVE');
   }
-  submit(action: Exclude<SalesCommandDto['action'], 'SAVE'>): Promise<boolean> {
+  submit(action: Exclude<SalesCommandDto['action'], 'SAVE'>, options?: { readonly confirmNegativeStock?: true }): Promise<boolean> {
     if (!this.actionAllowed(action) || this.#state.preparing) return Promise.resolve(false);
     if (this.hasDirtyDraft) { this.#notice('请先保存本次输入并重新读取、采用后，再执行审核或作废。'); return Promise.resolve(false); }
-    return this.commands.submit(action);
+    return this.commands.submit(action, options);
   }
   adoptCurrent(discardEdits = false): boolean {
     if (this.hasDirtyDraft && !discardEdits) return false;

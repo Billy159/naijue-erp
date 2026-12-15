@@ -1,7 +1,7 @@
 import { parseNativeTransferSaveProposal, prepareNativeTransferOnTransaction } from './native-transfer-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
 import { businessDate, entityId } from '../../domain/src/values.ts';
-import { applyInventoryEntry, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
+import { applyInventoryEntry, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
 import { planDocumentInventoryTransition } from "../../domain/src/document-inventory-effects.ts";
 import type { DocumentInventoryPriorEvidence } from "../../domain/src/document-inventory-effects.ts";
@@ -151,7 +151,10 @@ export function createTransferService(dependencies: TransferDependencies): {
         next = { ...next, header: { ...next.header, updatedAt: timestamp, approvedAt: command.action === "APPROVE" ? timestamp : null } };
         const effects: readonly InventoryLedgerRow[] = posting.ledgerIntents.map(({ intentKey: _intentKey, ...intent }) => ({ ...intent, id: newId("ledger"), postedAt: timestamp }));
         await assertPostingCoverage(tx, effects);
-        if (command.action === "APPROVE") await references.assertLockedBalances?.(tx, command.action, next);
+        if (command.action === "APPROVE") {
+          await references.assertLockedBalances?.(tx, command.action, next);
+          await assertApprovalNegativeStockPolicy(tx, effects, command.confirmNegativeStock === true);
+        }
         requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
         for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }
       } else if (isPostingAction) {

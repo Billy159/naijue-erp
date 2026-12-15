@@ -673,7 +673,7 @@ test('ux upgrade: tolerant live money never flashes null when orderDiscount is e
   sess.setHeader({ orderDiscount: '' });
   assert.equal(sess.getSnapshot().draft.orderDiscount, '');
   sess.setRowQuantity(added.rowId, '-1');
-  assert.equal(sess.getSnapshot().draft.orderDiscount, '0');
+  assert.equal(sess.getSnapshot().draft.orderDiscount, '0.00');
   assert.equal(sess.getSnapshot().notice, null);
 
   scope.dispose();
@@ -813,7 +813,7 @@ test('SKU view refactor: read-only discount back-calculation, inline size change
   sess.setHeader({ orderDiscount: '10.00' });
   assert.equal(sess.getSnapshot().draft.orderDiscount, '10.00');
   sess.setRowQuantity(sess.getSnapshot().draft.rows[0]!.id, '-2');
-  assert.equal(sess.getSnapshot().draft.orderDiscount, '0');
+  assert.equal(sess.getSnapshot().draft.orderDiscount, '0.00');
 
   // initializeFromDetail restores two sizes of same style as 2 independent SKU rows preserving lineNo order
   const base = sampleDetail();
@@ -961,7 +961,7 @@ test('SKU view refactor: read-only discount back-calculation, inline size change
   assert.equal(multiSess.getSnapshot().draft.orderDiscount, '10.00');
   const negSplit = multiSess.replaceRowSpecsMultiple(negRowId, 'size', [sizeM, sizeL]);
   assert.equal(negSplit.status, 'updated');
-  assert.equal(multiSess.getSnapshot().draft.orderDiscount, '0');
+  assert.equal(multiSess.getSnapshot().draft.orderDiscount, '0.00');
   assert.match(multiSess.getSnapshot().notice ?? '', /整单优惠/);
 
   // Saved historical/disabled spec not present in row.skus is preserved when multi-selecting alongside a valid spec
@@ -1068,12 +1068,12 @@ test('auto-vs-manual header linkage: hall/customer/settlement cascade without ov
   } as any);
 
   // 1. Fresh create allows auto hall, customer, and settlement; round-off defaults to '0' and is required on SALE
-  assert.equal(sess.getSnapshot().draft.orderDiscount, '0');
+  assert.equal(sess.getSnapshot().draft.orderDiscount, '0.00');
   sess.setHeader({ orderDiscount: '' });
   const missingDisc = sess.buildSaveProposal(null);
   assert.equal(missingDisc.ok, false);
   assert.ok(!missingDisc.ok && missingDisc.errors.some(e => e.includes('请填写抹零')));
-  sess.setHeader({ orderDiscount: '0' });
+  sess.setHeader({ orderDiscount: '0.00' });
   assert.equal(sess.canAutoUpdateHall(), true);
   assert.equal(sess.canAutoUpdateCustomer(), true);
   assert.equal(sess.canAutoUpdateSettlement(), true);
@@ -1145,6 +1145,77 @@ test('auto-vs-manual header linkage: hall/customer/settlement cascade without ov
   retSess.setBusinessMode('RETURN_EXCHANGE');
   assert.equal(retSess.applyDefaultSettlement(pmA, acctA, retSess.getSnapshot().draft), true);
   assert.equal(retSess.getSnapshot().draft.settlements[0]!.direction, 'REFUND');
+  assert.equal(retSess.getSnapshot().draft.settlements[0]!.amount, '');
+
+  scope.dispose();
+});
+
+test('Step 2 regressions: atomic addProductRow, uncreated sizeGroup size, and retail->wholesale history auto-fill', async () => {
+  const scope = new ReadScope(
+    { accountId: uid(120), sessionRevision: '1', permissionRevision: '1', role: 'ADMIN', roles: ['ADMIN'] },
+    'sales-step2-regressions',
+    null,
+    () => {},
+  );
+  const hallId = entityId('hall', uid(121));
+  const whId = entityId('warehouse', uid(122));
+  const prodId = entityId('product', uid(123));
+  const sgId = entityId('sizeGroup', uid(124));
+  const colorId = entityId('color', uid(125));
+  const fitId = entityId('fit', uid(126));
+  const sizeM = entityId('size', uid(127));
+  const sizeXL = entityId('size', uid(128));
+  const skuM: CurrentFormSku = {
+    id: entityId('sku', uid(129)),
+    skuCode: 'P123-BLK-A-M',
+    productId: prodId,
+    productCode: 'P123',
+    productName: '毛衫',
+    colorId,
+    colorName: '黑色',
+    fitId,
+    fitName: 'A版',
+    sizeId: sizeM,
+    sizeName: 'M',
+    sizeGroupId: sgId,
+    barcodeAvailability: 'UNAVAILABLE',
+  };
+  const retailCust: CurrentSalesReferenceItem = { id: entityId('customer', uid(130)), code: 'CR', name: '门店零售', hallId, hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null, isHallDefaultCustomer: true, priceTier: 'retail_price' };
+  const wsCustRetailTier: CurrentSalesReferenceItem = { id: entityId('customer', uid(131)), code: 'CW', name: '范玉华', hallId: null, hallName: null, paymentMethodId: null, paymentMethodName: null, isHallDefaultCustomer: false, priceTier: 'retail_price' };
+  const prodBase: CurrentFormProduct = { id: prodId, code: 'P123', name: '毛衫', sizeGroupId: sgId, retailPrice: '898.00', minimumPriceAvailability: 'UNAVAILABLE' };
+
+  let sawLoadingPhase = false;
+  const sess = new V2SalesMatrixSession(scope, {
+    readProductSkus: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 1n, items: [skuM] }),
+    readProducts: async () => ({
+      page: 1,
+      pageSize: 20 as const,
+      exactTotal: 1n,
+      items: [{ ...prodBase, lastDealPrice: '320.00', lastDealDate: '2026-11-20' }],
+    }),
+  } as any);
+  sess.subscribe(() => {
+    if (sess.getSnapshot().draft.rows.some(r => r.phase === 'loading')) sawLoadingPhase = true;
+  });
+
+  sess.setHall({ id: hallId, code: null, name: '杭州厅', hallId, hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null });
+  sess.setWarehouse({ id: whId, code: null, name: '杭州厅仓', hallId, hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null });
+  await sess.applyCustomer(retailCust, false);
+
+  const added = await sess.addProductRow(prodBase);
+  assert.equal(added.ok, true);
+  assert.equal(sawLoadingPhase, false);
+  assert.equal(sess.getSnapshot().draft.rows[0]!.phase, 'ready');
+  assert.equal(sess.getSnapshot().draft.rows[0]!.color?.name, '黑色');
+
+  const sizeRes = sess.replaceRowSpecsMultiple(added.rowId!, 'size', [sizeXL], [{ id: sizeXL, name: 'XL' }]);
+  assert.equal(sizeRes.status, 'updated');
+  assert.equal(sess.getSnapshot().draft.rows[0]!.size?.id, sizeXL);
+
+  assert.equal(sess.getSnapshot().draft.rows[0]!.dealPrice, '');
+  await sess.applyCustomer(wsCustRetailTier, false);
+  assert.equal(sess.getSnapshot().draft.rows[0]!.dealPrice, '320.00');
+  assert.equal(sess.getSnapshot().draft.rows[0]!.product.lastDealDate, '2026-11-20');
 
   scope.dispose();
 });

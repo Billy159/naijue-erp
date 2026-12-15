@@ -1,4 +1,5 @@
 import { requireDomain } from "../../domain/src/errors.ts";
+import { NegativeStockError, type NegativeStockShortage } from "../../domain/src/negative-stock-error.ts";
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../../domain/src/inventory.ts";
 import { addQuantity, checkedQuantity, nextVersion, version } from "../../domain/src/values.ts";
 import type { DocumentInventoryAnchor } from "../../domain/src/document-inventory-effects.ts";
@@ -7,6 +8,7 @@ import type { EntityId } from "../../domain/src/values.ts";
 export interface InventoryPostingTransaction {
   getDocumentInventoryAnchor?(kind: "SALES" | "TRANSFER" | "PURCHASE", documentId: EntityId<"sales"> | EntityId<"transfer"> | EntityId<"purchase">): Promise<DocumentInventoryAnchor | undefined>;
   getBalance(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<InventoryBalanceRow | undefined>;
+  getWarehouseAllowNegativeStock?(warehouseId: EntityId<"warehouse">): Promise<boolean>;
   assertAbsentBalanceIsPublishedZero?(warehouseId: EntityId<"warehouse">, skuId: EntityId<"sku">): Promise<void>;
   appendLedger(row: InventoryLedgerRow): Promise<void>;
   putBalance(row: InventoryBalanceRow): Promise<void>;
@@ -61,4 +63,72 @@ export async function applyInventoryEntry(tx: InventoryPostingTransaction, entry
     : { ...balance, quantity: addQuantity(balance.quantity, entry.quantityDelta), version: nextVersion(balance.version), lastOperationId: entry.operationId, updatedAt: entry.postedAt };
   await tx.appendLedger(entry);
   await tx.putBalance(updated);
+}
+
+/**
+ * Enforces hall-level negative-stock approval policy on already-locked balances:
+ * - SAVE is never checked (negative stock always permitted on drafts).
+ * - UNAPPROVE is never checked (reversals always permitted).
+ * - APPROVE: if any outbound (warehouse, sku) balance would drop below 0:
+ *   - allowNegativeStock === false -> throws INSUFFICIENT_STOCK with exact shortages.
+ *   - allowNegativeStock === true && !confirmNegativeStock -> throws NEGATIVE_STOCK_CONFIRMATION_REQUIRED.
+ *   - allowNegativeStock === true && confirmNegativeStock === true -> permitted.
+ */
+export async function assertApprovalNegativeStockPolicy(
+  tx: InventoryPostingTransaction,
+  entries: readonly InventoryLedgerRow[],
+  confirmNegativeStock: boolean,
+): Promise<void> {
+  if (typeof tx.getWarehouseAllowNegativeStock !== "function") return;
+  const deltaByKey = new Map<string, { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku">; delta: bigint }>();
+  for (const entry of entries) {
+    const key = `${entry.warehouseId}:${entry.skuId}`;
+    const existing = deltaByKey.get(key);
+    const delta = checkedQuantity(entry.quantityDelta);
+    if (existing) existing.delta += delta;
+    else deltaByKey.set(key, { warehouseId: entry.warehouseId, skuId: entry.skuId, delta });
+  }
+  const shortages: NegativeStockShortage[] = [];
+  const affectedWarehouses = new Set<EntityId<"warehouse">>();
+  for (const item of deltaByKey.values()) {
+    if (item.delta >= 0n) continue;
+    const balance = await tx.getBalance(item.warehouseId, item.skuId);
+    const current = balance === undefined ? 0n : checkedQuantity(balance.quantity);
+    const after = checkedQuantity(current + item.delta);
+    if (after < 0n) {
+      affectedWarehouses.add(item.warehouseId);
+      shortages.push({
+        warehouseId: item.warehouseId,
+        skuId: item.skuId,
+        currentQuantity: current.toString(),
+        deltaQuantity: item.delta.toString(),
+        afterQuantity: after.toString(),
+      });
+    }
+  }
+  if (shortages.length === 0) return;
+  let allAllowed = true;
+  for (const warehouseId of affectedWarehouses) {
+    const allowed = await tx.getWarehouseAllowNegativeStock(warehouseId);
+    if (!allowed) {
+      allAllowed = false;
+      break;
+    }
+  }
+  if (!allAllowed) {
+    throw new NegativeStockError(
+      "INSUFFICIENT_STOCK",
+      "出库仓库存不足，当前营业厅不允许负库存审核",
+      false,
+      shortages,
+    );
+  }
+  if (!confirmNegativeStock) {
+    throw new NegativeStockError(
+      "NEGATIVE_STOCK_CONFIRMATION_REQUIRED",
+      "审核后将产生负库存，请核对当前库存并确认后再审核",
+      true,
+      shortages,
+    );
+  }
 }

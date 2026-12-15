@@ -57,18 +57,18 @@ function writeFixture() {
   return { owner, sent, receipts, workspace, keys: () => keys, failures: () => failures, commits: () => commits,
     enable: () => { enabled = true; }, execute: (value: StoreCommandClient['execute']) => { execute = value; }, receipt: (value: StoreCommandClient['receipt']) => { receipt = value; } };
 }
-const hall = (): StoreSettingsEntry => ({ kind: 'stores', id: id(1), version: 6, name: '合成厅', enabled: true, createdAt: null, updatedAt: null, defaultCustomer: { id: id(2), name: null }, defaultWarehouse: { id: id(3), name: '本厅仓' } });
+const hall = (): Extract<StoreSettingsEntry, { kind: 'stores' }> => ({ kind: 'stores', id: id(1), version: 6, name: '合成厅', enabled: true, createdAt: null, updatedAt: null, defaultCustomer: { id: id(2), name: null }, defaultWarehouse: { id: id(3), name: '本厅仓' } });
 const warehouse = (): StoreSettingsEntry => ({ kind: 'warehouses', id: id(3), version: 4, name: '合成仓', enabled: true, createdAt: null, updatedAt: null, hall: { id: id(1), name: '合成厅' }, stockFacts: null });
 test('W5 production gate and dirty close are enforced; new hall defaults remain explicit null', async () => {
   const f = writeFixture(), c = f.workspace.open('stores', null)!; c.update({ name: ' 新厅 ' }); await c.submit(); assert.equal(f.sent.length, 0); assert.equal(f.keys(), 0);
   assert.equal(f.workspace.close('stores'), false); assert.equal(c.getSnapshot().closePrompt, true); c.keepEditing(); assert.equal(f.workspace.canLeave(), false);
-  f.enable(); await c.submit(); assert.deepEqual(f.sent[0], { action: 'CREATE', requestKey: 'w5-test-1', values: { name: ' 新厅 ', enabled: true, defaultCustomerId: null, defaultSalesWarehouseId: null } });
+  f.enable(); await c.submit(); assert.deepEqual(f.sent[0], { action: 'CREATE', requestKey: 'w5-test-1', values: { name: ' 新厅 ', enabled: true, defaultCustomerId: null, defaultSalesWarehouseId: null, cashierMode: 'MALL', allowNegativeStock: false } });
   assert.equal(c.getSnapshot().write.phase, 'committed'); assert.equal(f.workspace.canLeave(), true); assert.equal(f.commits(), 1); f.owner.dispose();
 });
 test('W5 fresh hall version and complete actual defaults survive immutable duplicate-click submission', async () => {
   const f = writeFixture(); f.enable(); let finish!: (result: StoreCommandResult) => void; f.execute(() => new Promise(resolve => { finish = resolve; }));
   const c = f.workspace.open('stores', hall())!; c.update({ name: '改名' }); const pending = c.submit(); await c.submit();
-  assert.deepEqual(f.sent[0], { action: 'EDIT', requestKey: 'w5-test-1', id: id(1), expectedVersion: 6, values: { name: '改名', enabled: true, defaultCustomerId: id(2), defaultSalesWarehouseId: id(3) } });
+  assert.deepEqual(f.sent[0], { action: 'EDIT', requestKey: 'w5-test-1', id: id(1), expectedVersion: 6, values: { name: '改名', enabled: true, defaultCustomerId: id(2), defaultSalesWarehouseId: id(3), cashierMode: 'MALL', allowNegativeStock: false } });
   assert.equal(Object.isFrozen(f.sent[0]), true); assert.equal(f.keys(), 1); assert.equal(f.sent.length, 1); assert.equal(c.requestClose(), false); assert.equal(c.discard(), false);
   c.update({ customer: null, warehouse: null }); assert.equal(c.getSnapshot().draft?.warehouse?.id, id(3));
   finish(saved('stores', f.sent[0]!)); await pending; assert.equal(c.canLeave(), true); f.owner.dispose();
@@ -111,4 +111,21 @@ test('W5 read401 clears both session editors synchronously and ignores a late or
   await read.queryList({ search: '', status: 'all', hallId: null, page: 1, pageSize: 20 }); assert.equal(f.owner.active, false); assert.equal(failures, 1);
   assert.deepEqual(f.workspace.getSnapshot(), { stores: null, warehouses: null }); assert.equal(c.record, null); assert.equal(other.record, null); assert.equal(c.getSnapshot().write.command, null);
   finish(saved('stores', original)); await pending; assert.equal(f.commits(), 0); assert.equal(c.getSnapshot().draft, null);
+});
+test('hall cashierMode and allowNegativeStock roundtrip through store maintenance controller', async () => {
+  const f = writeFixture(); f.enable();
+  const c = f.workspace.open('stores', { ...hall(), cashierMode: 'SELF', allowNegativeStock: true })!;
+  assert.equal(c.getSnapshot().draft?.cashierMode, 'SELF');
+  assert.equal(c.getSnapshot().draft?.allowNegativeStock, true);
+  c.update({ cashierMode: 'MALL', allowNegativeStock: false });
+  assert.equal(c.getSnapshot().dirty, true);
+  await c.submit();
+  assert.deepEqual(f.sent[0], {
+    action: 'EDIT',
+    requestKey: 'w5-test-1',
+    id: id(1),
+    expectedVersion: 6,
+    values: { name: '合成厅', enabled: true, defaultCustomerId: id(2), defaultSalesWarehouseId: id(3), cashierMode: 'MALL', allowNegativeStock: false },
+  });
+  f.owner.dispose();
 });

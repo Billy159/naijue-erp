@@ -2,7 +2,7 @@ import { unsavedChanges, uncertainOperation } from '../common/dialog-copy.ts';
 import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 import { SettingsDialog } from './settings-dialog.tsx';
 import { ModalLoadingSkeleton } from '../common/loading-states.tsx';
-import { Button, Input, Switch } from '@arco-design/web-react';
+import { Button, Input, Radio, Switch } from '@arco-design/web-react';
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { LatestQuery } from '../../../loading/latest-query.ts';
@@ -49,7 +49,9 @@ function Editor(props: Props & { editor: StoreMaintenanceController }) {
     okText="保存" autoFocus={false} okButtonProps={{ disabled: !editor.writesEnabled || locked }}>
     <div className="bs-form-fields iw-form-fields"><Field title="名称" required error={state.errors.name}><Input className="iw-arco-input" aria-label="名称" value={draft.name} autoComplete="off" disabled={locked} onChange={name => editor.update({ name })}/></Field>
       {kind === 'stores' ? <><Field title="默认零售客户" error={state.errors.customer}><ReferenceSelect scope={props.scope} reader={props.directory} kind="customers" label="默认零售客户" selected={draft.customer} disabled={locked} onChange={customer => editor.update({ customer })}/></Field>
-        {editing && <Field title="默认出库仓" error={state.errors.warehouse}><ReferenceSelect scope={props.scope} reader={props.directory} kind="warehouses" label="默认出库仓" selected={draft.warehouse} hallId={editor.record?.id ?? null} disabled={locked} onChange={warehouse => editor.update({ warehouse })}/></Field>}</>
+        {editing && <Field title="默认出库仓" error={state.errors.warehouse}><ReferenceSelect scope={props.scope} reader={props.directory} kind="warehouses" label="默认出库仓" selected={draft.warehouse} hallId={editor.record?.id ?? null} disabled={locked} onChange={warehouse => editor.update({ warehouse })}/></Field>}
+        <Field title="收银模式"><Radio.Group value={draft.cashierMode} disabled={locked} onChange={v => editor.update({ cashierMode: v === 'SELF' ? 'SELF' : 'MALL' })}><Radio value="MALL">商场收银</Radio><Radio value="SELF">自收银</Radio></Radio.Group></Field>
+        <Field title="审核允许负库存"><div className="bs-switch"><Switch aria-label="审核允许负库存" checked={draft.allowNegativeStock} disabled={locked} onChange={allowNegativeStock => editor.update({ allowNegativeStock })}/><span>{draft.allowNegativeStock ? '允许' : '不允许'}</span></div></Field></>
         : <Field title="所属营业厅" required error={state.errors.hall}><ReferenceSelect scope={props.scope} reader={props.directory} kind="halls" label="所属营业厅" selected={draft.hall} required disabled={locked} onChange={hall => editor.update({ hall })}/></Field>}
       {editing && <Field title="使用状态"><div className="bs-switch"><Switch aria-label="使用状态" checked={draft.enabled} disabled={locked} onChange={enabled => editor.update({ enabled })}/><span>{draft.enabled ? '正常' : '已停用'}</span></div>{!draft.enabled && <small>停用后新单据将不能再选择此{names[kind]}，历史单据不受影响。</small>}</Field>}
     </div>

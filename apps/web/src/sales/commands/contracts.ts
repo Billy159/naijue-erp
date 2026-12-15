@@ -12,7 +12,8 @@ export type SalesDraftDto = Omit<Wire<SalesDraft>, 'lines'> & { readonly lines: 
 
 export type SalesCommandDto = { readonly action: 'SAVE'; readonly requestKey: string; readonly expectedVersion: number | null; readonly draft: SalesDraftDto }
   | { readonly action: 'SAVE'; readonly requestKey: string; readonly expectedVersion: number | null; readonly proposal: NativeSalesSaveProposal }
-  | { readonly action: Exclude<SalesAction, 'SAVE'>; readonly requestKey: string; readonly expectedVersion: number; readonly salesId: string };
+  | { readonly action: 'APPROVE'; readonly requestKey: string; readonly expectedVersion: number; readonly salesId: string; readonly confirmNegativeStock?: true }
+  | { readonly action: 'UNAPPROVE' | 'VOID'; readonly requestKey: string; readonly expectedVersion: number; readonly salesId: string };
 export type SalesCommandResultDto = Wire<SalesResult>;
 export interface SalesCommandReceiptDto {
   readonly requestKey: string; readonly action: SalesAction; readonly status: 'COMMITTED'; readonly completedAt: string; readonly result: SalesCommandResultDto;
@@ -42,14 +43,52 @@ export function validatedCreditLimitDiagnostic(value: unknown): SalesCreditLimit
   if (typeof raw !== 'string' || !/^-?(0|[1-9][0-9]{0,39})$/.test(raw) || raw === '-0') return null;
   return Object.freeze({ creditLimit: raw });
 }
+export interface NegativeStockShortageDiagnostic {
+  readonly warehouseId: string;
+  readonly skuId: string;
+  readonly currentQuantity: string;
+  readonly deltaQuantity: string;
+  readonly afterQuantity: string;
+}
+export interface NegativeStockDiagnostic {
+  readonly allowNegativeStock: boolean;
+  readonly shortages: readonly NegativeStockShortageDiagnostic[];
+}
+export function validatedNegativeStockDiagnostic(value: unknown): NegativeStockDiagnostic | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (Object.keys(row).length !== 2 || typeof row.allowNegativeStock !== 'boolean' || !Array.isArray(row.shortages) || row.shortages.length === 0) return null;
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const intRe = /^-?(?:0|[1-9][0-9]{0,20})$/;
+  const shortages: NegativeStockShortageDiagnostic[] = [];
+  for (const item of row.shortages) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const s = item as Record<string, unknown>;
+    if (Object.keys(s).length !== 5
+      || typeof s.warehouseId !== 'string' || !uuidRe.test(s.warehouseId)
+      || typeof s.skuId !== 'string' || !uuidRe.test(s.skuId)
+      || typeof s.currentQuantity !== 'string' || !intRe.test(s.currentQuantity)
+      || typeof s.deltaQuantity !== 'string' || !intRe.test(s.deltaQuantity)
+      || typeof s.afterQuantity !== 'string' || !intRe.test(s.afterQuantity)) return null;
+    shortages.push(Object.freeze({
+      warehouseId: s.warehouseId,
+      skuId: s.skuId,
+      currentQuantity: s.currentQuantity,
+      deltaQuantity: s.deltaQuantity,
+      afterQuantity: s.afterQuantity,
+    }));
+  }
+  return Object.freeze({ allowNegativeStock: row.allowNegativeStock, shortages: Object.freeze(shortages) });
+}
 export class SalesCommandError extends Error {
-  readonly kind: SalesCommandErrorKind; readonly code: string; readonly outcome: SalesCommandOutcome; readonly status: number | null; readonly settlement: SalesSettlementDiagnostic | null; readonly creditLimit: SalesCreditLimitDiagnostic | null;
-  constructor(kind: SalesCommandErrorKind, code: string, outcome: SalesCommandOutcome, status: number | null = null, settlement: unknown = null, creditLimit: unknown = null) {
+  readonly kind: SalesCommandErrorKind; readonly code: string; readonly outcome: SalesCommandOutcome; readonly status: number | null; readonly settlement: SalesSettlementDiagnostic | null; readonly creditLimit: SalesCreditLimitDiagnostic | null; readonly negativeStock: NegativeStockDiagnostic | null;
+  constructor(kind: SalesCommandErrorKind, code: string, outcome: SalesCommandOutcome, status: number | null = null, settlement: unknown = null, creditLimit: unknown = null, negativeStock: unknown = null) {
     super(({ 'invalid-request': '销货请求未通过校验。', unauthenticated: '登录已失效。', forbidden: '无权执行当前操作。', 'not-found': '未找到单据或操作回执。', conflict: '单据版本或状态已改变。', network: '连接中断。', timeout: '请求超时。', aborted: '已停止等待请求。', 'malformed-response': '服务器返回无效。', server: '服务器暂未完成请求。' } as const)[kind]);
     this.name = kind === 'aborted' ? 'AbortError' : 'SalesCommandError';
     this.kind = kind; this.code = code; this.outcome = outcome; this.status = status;
     this.settlement = code === 'SETTLEMENT_MISMATCH' ? validatedSettlementDiagnostic(settlement) : null;
     this.creditLimit = code === 'CREDIT_LIMIT_EXCEEDED' ? validatedCreditLimitDiagnostic(creditLimit) : null;
+    this.negativeStock = (code === 'INSUFFICIENT_STOCK' || code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED') ? validatedNegativeStockDiagnostic(negativeStock) : null;
   }
 }
 export interface SalesFormPreparationProvider {

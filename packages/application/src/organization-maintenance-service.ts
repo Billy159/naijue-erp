@@ -11,7 +11,12 @@ export async function authorizeOrganizationMaintenance(evidence: MaintenanceEvid
 
 function organizationFacts(row: OrganizationWriteRecord): MaintenanceJsonObject {
   return { id: row.id, name: row.name, enabled: row.enabled, version: row.version, ...(row.kind === "HALL"
-    ? { default_customer_id: row.defaultCustomerId, default_sales_warehouse_id: row.defaultSalesWarehouseId }
+    ? {
+        default_customer_id: row.defaultCustomerId,
+        default_sales_warehouse_id: row.defaultSalesWarehouseId,
+        ...(row.cashierMode !== undefined ? { cashier_mode: row.cashierMode } : {}),
+        ...(row.allowNegativeStock !== undefined ? { allow_negative_stock: row.allowNegativeStock } : {}),
+      }
     : { hall_id: row.hallId, created_operation_id: row.createdOperationId }) };
 }
 export function createOrganizationMaintenanceService(dependencies: OrganizationWriteDependencies): OrganizationWriteService {
@@ -32,8 +37,21 @@ export function createOrganizationMaintenanceService(dependencies: OrganizationW
         let next: OrganizationWriteRecord;
         if (command.action === "CREATE" || command.action === "EDIT") {
           const base = { id, version: (previous?.version ?? 0) + 1 };
-          next = kind === "HALL" ? { ...command.values as HallWriteValues, ...base, kind }
-            : { ...command.values as WarehouseWriteValues, ...base, kind, createdOperationId: previous?.kind === "WAREHOUSE" ? previous.createdOperationId : operationId };
+          if (kind === "HALL") {
+            const hv = command.values as HallWriteValues;
+            const prevHall = previous?.kind === "HALL" ? previous : undefined;
+            const cashierMode = hv.cashierMode ?? prevHall?.cashierMode;
+            const allowNegativeStock = hv.allowNegativeStock ?? prevHall?.allowNegativeStock;
+            next = {
+              ...hv,
+              ...(cashierMode !== undefined ? { cashierMode } : {}),
+              ...(allowNegativeStock !== undefined ? { allowNegativeStock } : {}),
+              ...base,
+              kind,
+            };
+          } else {
+            next = { ...command.values as WarehouseWriteValues, ...base, kind, createdOperationId: previous?.kind === "WAREHOUSE" ? previous.createdOperationId : operationId };
+          }
         } else {
           requireDomain(command.action === "DISABLE" ? previous!.enabled : !previous!.enabled, "INVALID_ORGANIZATION_STATE", "State already applied"); next = { ...previous!, enabled: command.action === "RESTORE", version: previous!.version + 1 };
         }
