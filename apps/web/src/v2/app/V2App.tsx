@@ -356,7 +356,13 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
           <UiSidebar
             brandMark={BRAND_MARK}
             brandName={BRAND_NAME}
-            selectedKey={activeEntry.key}
+            selectedKey={
+              activeEntry.key === 'product-categories'
+              || activeEntry.key === 'product-settings'
+              || activeEntry.key === 'barcode-schemes'
+                ? 'products'
+                : activeEntry.key
+            }
             expandedGroups={expandedGroups}
             onExpandedGroupsChange={handleExpandedGroupsChange}
             onNavigate={handleNavigate}

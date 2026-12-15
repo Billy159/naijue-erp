@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { BARCODE_SCHEMES } from '../../../packages/application/src/barcode-generation.ts';
+import { CATALOGUE_PRICE_KEYS } from '../../../packages/application/src/catalogue-price-input.ts';
+import { categoryTreeIndex } from '../src/product-categories/tree-model.ts';
+import { resolveV2Hash } from '../src/v2/app/route-registry-core.ts';
+import {
+  PRODUCTS_V2_ROUTE_SPECS,
+  PRODUCT_BASE_FIELD_ORDER,
+  PRODUCT_PRICE_FIELDS,
+  allowedShapeCodesForCategories,
+  canMaintainCatalogue,
+  canMaintainProductMedia,
+  canMaintainProducts,
+  collectCategorySubtreeIds,
+  formatBarcodeSchemesHash,
+  formatProductCategoriesHash,
+  formatProductSettingsHash,
+  formatProductsHash,
+  parseBarcodeSchemesHash,
+  parsePastedPrices,
+  parseProductCategoriesHash,
+  parseProductSettingsHash,
+  parseProductsHash,
+  resolveDefaultBarcodeSchemeId,
+  shapeOptionsForCategoryPath,
+} from '../src/v2/pages/products/routes-core.ts';
+
+test('PRODUCTS_V2_ROUTE_SPECS resolves products, categories, settings, and barcode-schemes without hijacking label-printing', () => {
+  assert.deepEqual(parseProductsHash('#products'), { mode: 'list' });
+  assert.deepEqual(parseProductsHash('#products/new'), { mode: 'create' });
+  assert.deepEqual(parseProductsHash('#products/edit/prod-1'), { mode: 'edit', id: 'prod-1' });
+  assert.deepEqual(parseProductsHash('#products/view/prod%202'), { mode: 'view', id: 'prod 2' });
+  assert.deepEqual(parseProductsHash('#products/view/%E0%A4%A'), { mode: 'list' });
+  assert.equal(formatProductsHash({ mode: 'create' }), '#products/new');
+  assert.equal(formatProductsHash({ mode: 'edit', id: 'p-1' }), '#products/edit/p-1');
+
+  assert.deepEqual(parseProductCategoriesHash('#product-categories?id=cat-1'), { selectedId: 'cat-1' });
+  assert.equal(formatProductCategoriesHash({ selectedId: 'cat-1' }), '#product-categories?id=cat-1');
+
+  assert.deepEqual(parseProductSettingsHash('#product-settings'), { tab: 'colors' });
+  assert.deepEqual(parseProductSettingsHash('#product-settings?tab=groups'), { tab: 'groups' });
+  assert.deepEqual(parseProductSettingsHash('#product-settings?tab=fits'), { tab: 'fits' });
+  assert.deepEqual(parseProductSettingsHash('#product-settings?tab=seasons'), { tab: 'seasons' });
+  assert.equal(formatProductSettingsHash({ tab: 'fits' }), '#product-settings?tab=fits');
+
+  assert.deepEqual(parseBarcodeSchemesHash('#barcode-schemes?id=s1'), { schemeId: 's1' });
+  assert.equal(formatBarcodeSchemesHash({ schemeId: 's1' }), '#barcode-schemes?id=s1');
+
+  const r1 = resolveV2Hash('#products/new', PRODUCTS_V2_ROUTE_SPECS);
+  assert.equal(r1.kind, 'v2');
+  assert.equal(r1.entry.key, 'products');
+
+  const r2 = resolveV2Hash('#product-settings?tab=seasons', PRODUCTS_V2_ROUTE_SPECS);
+  assert.equal(r2.kind, 'v2');
+  assert.equal(r2.entry.key, 'product-settings');
+
+  // label-printing must stay untouched and fall back to legacy
+  const labelRes = resolveV2Hash('#label-printing', PRODUCTS_V2_ROUTE_SPECS);
+  assert.equal(labelRes.kind, 'legacy');
+  assert.equal(labelRes.legacyUrl, '/#label-printing');
+});
+
+test('role permissions enforce strict ADMIN/WAREHOUSE write, SALESPERSON & FINANCE denied on product routes', () => {
+  const routes = {
+    maintenance: { products: true, categories: true, colors: true, fits: true, categoryOrderReady: true },
+    productMediaReady: true,
+  } as Parameters<typeof canMaintainProducts>[1]['routes'];
+  const config = { routes };
+
+  const admin = { role: 'ADMIN', roles: ['ADMIN'] };
+  const warehouse = { role: 'WAREHOUSE', roles: ['WAREHOUSE'] };
+  const salesperson = { role: 'SALESPERSON', roles: ['SALESPERSON'] };
+  const finance = { role: 'FINANCE', roles: ['FINANCE'] };
+
+  assert.equal(canMaintainProducts(admin, config), true);
+  assert.equal(canMaintainProducts(warehouse, config), true);
+  assert.equal(canMaintainProducts(salesperson, config), false);
+  assert.equal(canMaintainProducts(finance, config), false);
+
+  assert.equal(canMaintainProductMedia(admin, config), true);
+  assert.equal(canMaintainProductMedia(salesperson, config), false);
+  assert.equal(canMaintainCatalogue(warehouse, config, 'CATEGORY'), true);
+  assert.equal(canMaintainCatalogue(salesperson, config, 'COLOR'), false);
+
+  for (const spec of PRODUCTS_V2_ROUTE_SPECS) {
+    assert.equal(spec.canAccess(admin), true, `ADMIN can access ${spec.key}`);
+    assert.equal(spec.canAccess(warehouse), true, `WAREHOUSE can access ${spec.key}`);
+    assert.equal(spec.canAccess(salesperson), false, `SALESPERSON cannot access ${spec.key}`);
+    assert.equal(spec.canAccess(finance), false, `FINANCE cannot access ${spec.key}`);
+  }
+});
+
+test('field order, 9-tier price order, and Excel multi-cell paste preserve online contract', () => {
+  assert.deepEqual(PRODUCT_BASE_FIELD_ORDER, [
+    'productCode',
+    'name',
+    'categoryId',
+    'year',
+    'seasonIds',
+    'supplierId',
+    'thickness',
+    'collarPantsType',
+    'systemItemCode',
+    'enabled',
+  ]);
+  assert.deepEqual(
+    PRODUCT_PRICE_FIELDS.map(f => f.key),
+    [...CATALOGUE_PRICE_KEYS],
+  );
+
+  const blank = Object.fromEntries(CATALOGUE_PRICE_KEYS.map(k => [k, null])) as Record<(typeof CATALOGUE_PRICE_KEYS)[number], string | null>;
+  const pasted = parsePastedPrices('¥ 760\n2,680.50\n1340\n1180\n1480\n1290\n1880\n1120\n2180\n', 'purchase_price', blank);
+  assert.equal(pasted.ok, true);
+  if (pasted.ok) {
+    assert.equal(pasted.multiCell, true);
+    assert.equal(pasted.next.purchase_price, '760');
+    assert.equal(pasted.next.retail_price, '2680.50');
+    assert.equal(pasted.next.wholesale10_price, '1120');
+    assert.equal(pasted.next.minimum_price, '2180');
+  }
+
+  const invalid = parsePastedPrices('-10', 'retail_price', blank);
+  assert.equal(invalid.ok, false);
+});
+
+test('default barcode scheme rule and collar/trouser category linkage match online rules', () => {
+  assert.equal(resolveDefaultBarcodeSchemeId(['西服']), BARCODE_SCHEMES.y2026);
+  assert.equal(resolveDefaultBarcodeSchemeId(['西服', '单西']), BARCODE_SCHEMES.y2026);
+  assert.equal(resolveDefaultBarcodeSchemeId(['长裤', '西裤']), BARCODE_SCHEMES.y2026);
+  assert.equal(resolveDefaultBarcodeSchemeId(['衬衫', '正装衬衫']), BARCODE_SCHEMES.y2023);
+  assert.equal(resolveDefaultBarcodeSchemeId(['毛衫']), BARCODE_SCHEMES.y2023);
+
+  const blazerShapes = shapeOptionsForCategoryPath(['西服', '单西']).map(([c]) => c);
+  assert.ok(blazerShapes.includes('平驳头'));
+  assert.ok(!blazerShapes.includes('直筒'));
+
+  const suitTrouserShapes = shapeOptionsForCategoryPath(['西服', '西裤']).map(([c]) => c);
+  assert.ok(suitTrouserShapes.includes('直筒'));
+  assert.ok(!suitTrouserShapes.includes('圆领'));
+
+  const allowed = allowedShapeCodesForCategories(
+    [{ id: 'c2', label: '西裤' }],
+    new Map([['c2', { label: '西裤', parentLabel: '西服' }]]),
+  );
+  assert.ok(allowed?.has('直筒'));
+  assert.ok(!allowed?.has('圆领'));
+});
+
+test('collectCategorySubtreeIds handles multi-level category trees recursively', () => {
+  const index = categoryTreeIndex([
+    { id: 'r1', code: null, name: '西服', parentId: null, displayOrder: 0, version: 1, productCount: 10, childCount: 1 },
+    { id: 'c1', code: null, name: '单西', parentId: 'r1', displayOrder: 0, version: 1, productCount: 6, childCount: 1 },
+    { id: 'g1', code: null, name: '桑蚕丝单西', parentId: 'c1', displayOrder: 0, version: 1, productCount: 2, childCount: 0 },
+    { id: 'r2', code: null, name: '衬衫', parentId: null, displayOrder: 1, version: 1, productCount: 5, childCount: 0 },
+  ]);
+  assert.deepEqual(collectCategorySubtreeIds(index, 'r1'), ['r1', 'c1', 'g1']);
+  assert.deepEqual(collectCategorySubtreeIds(index, 'r2'), ['r2']);
+});
+
+test('sidebar is slimmed to products + label-printing while registry keeps all 4 product routes', () => {
+  const navConfigSrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/app/navigation-config.tsx'), 'utf8');
+  const registrySrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/app/registry.ts'), 'utf8');
+  assert.ok(registrySrc.includes('PRODUCTS_V2_ROUTES'), 'registry.ts must register PRODUCTS_V2_ROUTES');
+  assert.ok(!navConfigSrc.includes("{ key: 'product-categories', label: '商品分类' }"), 'sidebar should be slimmed per option 1B');
+  assert.ok(navConfigSrc.includes("{ key: 'label-printing', label: '标签打印' }"), 'label-printing entry must stay intact');
+});
+
+test('DictionaryManagerPanelV2 isolates LatestQuery disposal from pageSize changes', () => {
+  const src = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/pages/products/CataloguePanelsV2.tsx'), 'utf8');
+  assert.ok(
+    src.includes('useEffect(() => () => query.dispose(), [query]);'),
+    'LatestQuery disposal must depend only on [query] so changing pageSize never kills the active query instance',
+  );
+  assert.doesNotMatch(
+    src,
+    /query\.dispose\(\);[\s\S]{0,60}pageSize/,
+    'pageSize must never appear in an effect dependency list that disposes query',
+  );
+});

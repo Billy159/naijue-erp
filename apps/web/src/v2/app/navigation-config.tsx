@@ -89,9 +89,6 @@ export const NAV_GROUPS: readonly NavGroupSpec[] = [
     items: [
       { key: 'products', label: '商品信息' },
       { key: 'label-printing', label: '标签打印' },
-      { key: 'product-categories', label: '商品分类' },
-      { key: 'product-settings', label: '商品设置' },
-      { key: 'barcode-schemes', label: '条码方案' },
     ],
   },
   {
@@ -129,8 +126,13 @@ export function filterNavGroupsForSubject(subject: RoleSubject | null): UiNaviga
 }
 
 export function findNavGroupKeyForItem(itemKey: string): string | null {
+  const normalized = itemKey === 'product-categories'
+    || itemKey === 'product-settings'
+    || itemKey === 'barcode-schemes'
+    ? 'products'
+    : itemKey;
   for (const group of NAV_GROUPS) {
-    if (group.items.some(item => item.key === itemKey)) return group.key;
+    if (group.items.some(item => item.key === normalized)) return group.key;
   }
   return null;
 }
