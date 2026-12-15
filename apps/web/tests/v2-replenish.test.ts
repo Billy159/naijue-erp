@@ -293,4 +293,12 @@ test('source guardrails: route registry, brand name, mobile no native prompt/con
   for (const legacyHex of ['#b25e09', '#fff3e0', '#f4f5f7', '#eef4ff', '#f5f6f8']) {
     assert.ok(!mobileSrc.toLowerCase().includes(legacyHex), `mobile must not keep legacy off-spec color ${legacyHex}`);
   }
+  // Guardrail against oversized bubbly border-radii on mobile web page (must match V2 crisp 4px/6px/8px radii)
+  assert.ok(!/border-radius\s*:\s*(?:999|1[0-9]|2[0-9])px/.test(mobileSrc), 'mobile CSS must use V2 crisp radii (<=8px), not pill 999px or >=10px corners');
+  assert.ok(!/borderRadius\s*:\s*(?:999|1[0-9]|2[0-9])\b/.test(mobileSrc), 'mobile inline styles must use V2 crisp radii (<=8px), not pill 999 or >=10 corners');
+
+  // Guardrail for batch ship mode parity with TransferListV2 (enter-mode toggle, zero counts inside batch action button labels)
+  const listSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishListV2.tsx'), 'utf8');
+  assert.ok(listSrc.includes("batchMode === 'ship'"), 'ReplenishListV2 must use enter-mode batch ship pattern matching TransferListV2 batch approve');
+  assert.ok(!/(?:批量填单号|填单号完成|确认批量填单号)\s*\(\$\{/.test(listSrc), 'ReplenishListV2 batch ship buttons must not embed dynamic counts in button labels');
 });
