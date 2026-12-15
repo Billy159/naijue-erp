@@ -87,7 +87,7 @@ test('normalizeTransferQuantityInput strips leading zeros while preserving empty
 
 test('transfer V2 audit guardrails: leading-zero strip, spec focus flow, direct-approve retry edit, focus restore, and 1280px list layout', () => {
   const dir = path.resolve(import.meta.dirname, '../src/v2/pages/transfer');
-  const drawerSrc = fs.readFileSync(path.join(dir, 'TransferDetailDrawerV2.tsx'), 'utf8');
+  const drawerSrc = fs.readFileSync(path.join(dir, 'TransferDetailDrawerV2.tsx'), 'utf8') + '\n' + fs.readFileSync(path.join(dir, 'TransferProposalBodyV2.tsx'), 'utf8');
   const scanSrc = fs.readFileSync(path.join(dir, 'TransferScanPaneV2.tsx'), 'utf8');
   const pageSrc = fs.readFileSync(path.join(dir, 'TransferPageV2.tsx'), 'utf8');
   const listSrc = fs.readFileSync(path.join(dir, 'TransferListV2.tsx'), 'utf8');
