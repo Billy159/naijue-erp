@@ -51,6 +51,9 @@ export function resolveBinaryMultiFilter<TOn extends string, TOff extends string
   if (!hasOn && hasOff) return { next: offValue, selectAll: false };
   return { next: allValue, selectAll: hasOn && hasOff };
 }
+export function shouldIgnoreRowClick(): boolean {
+  return Boolean(typeof window !== 'undefined' && window.getSelection?.()?.toString().trim());
+}
 export function sortByRegionOrder<T extends { readonly name: string | null }>(items: readonly T[], hallNameOf?: (i: T) => string | null | undefined): T[] {
   const rank = (item: T) => { const name = item.name?.trim() ?? '', hall = hallNameOf?.(item)?.trim() ?? '', isMain = /多立方总仓|多立方|总仓/.test(`${name} ${hall}`), info = inferLocationRegion(name, hall), isZj = info.province === '浙江' || (!info.province && info.city === '杭州'); return { pRank: isZj ? 0 : info.province ? 1 : 2, p: isZj ? '浙江' : info.province, hz: info.city === '杭州' || isMain, main: isMain, city: info.city, name }; };
   return [...items].sort((a, b) => { const ra = rank(a), rb = rank(b); return ra.pRank - rb.pRank || ra.p.localeCompare(rb.p, 'zh-CN') || Number(rb.hz) - Number(ra.hz) || Number(rb.main) - Number(ra.main) || ra.city.localeCompare(rb.city, 'zh-CN') || ra.name.localeCompare(rb.name, 'zh-CN'); });
