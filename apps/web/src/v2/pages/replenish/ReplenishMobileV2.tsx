@@ -11,7 +11,7 @@ import type {
 import { decodeBarcodeFromRgba } from '../../../products/barcode-decoder.ts';
 import { createPublicReplenishmentClient, ReplenishmentHttpError, type PublicReplenishmentClient } from '../../../replenishment/http-client.ts';
 import { formatBeijingTime } from '../../../replenishment/print-a4.ts';
-import { UiAlertBar, UiButton, UiCellLink, UiFilterInput, UiModal, UiSelect, UiStatusTag } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiCellLink, UiFilterInput, UiModal, UiStatusTag } from '../../ui/index.ts';
 import { buildOrderedStoreChoices } from './model.ts';
 
 interface CartItem {
@@ -30,22 +30,73 @@ interface PendingMobileCreate {
   note: string;
   cart: Record<string, CartItem>;
 }
-interface QtyEditTarget {
-  readonly product: ReplenishmentProductStockDto;
-  readonly colorLabel: string;
-  readonly size: { readonly skuId: string; readonly sizeName: string; readonly stock: string | null };
-}
 interface WithdrawConfirmTarget {
   readonly id: string;
   readonly number: string;
   readonly hallId: string;
   readonly isRetry?: boolean;
 }
+interface SearchCacheEntry {
+  readonly items: readonly ReplenishmentProductStockDto[];
+  readonly complete: boolean;
+  readonly ts: number;
+}
 
 const LS_HALL = 'naijue.replenish.public.hallId';
 const LS_AUTHOR = 'naijue.replenish.public.author';
+const COOKIE_HALL = 'nj_replenish_pub_hall';
+const COOKIE_AUTHOR = 'nj_replenish_pub_author';
+const COOKIE_MAX_AGE_SEC = 365 * 24 * 3600;
 const LS_RETRY_PREFIX = 'naijue.replenish.public.retry.';
 const LS_PENDING_CREATE_PREFIX = 'naijue.replenish.public.pendingCreate.';
+const SEARCH_CACHE_TTL_MS = 45_000;
+const SEARCH_PAGE_LIMIT = 10;
+
+function readCookieValue(name: string): string {
+  try {
+    const prefix = `${name}=`;
+    for (const part of document.cookie.split(';')) {
+      const trimmed = part.trim();
+      if (trimmed.startsWith(prefix)) return decodeURIComponent(trimmed.slice(prefix.length));
+    }
+  } catch {}
+  return '';
+}
+function writeCookieValue(name: string, value: string) {
+  try {
+    const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = value
+      ? `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${COOKIE_MAX_AGE_SEC}; SameSite=Lax${secure}`
+      : `${name}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
+  } catch {}
+}
+function readMobilePref(lsKey: string, cookieName: string): string {
+  let lsVal = '';
+  try { lsVal = localStorage.getItem(lsKey) ?? ''; } catch {}
+  if (lsVal) {
+    if (readCookieValue(cookieName) !== lsVal) writeCookieValue(cookieName, lsVal);
+    return lsVal;
+  }
+  const ckVal = readCookieValue(cookieName);
+  if (ckVal) {
+    try { localStorage.setItem(lsKey, ckVal); } catch {}
+    return ckVal;
+  }
+  return '';
+}
+function writeMobilePref(lsKey: string, cookieName: string, value: string) {
+  try {
+    if (value) localStorage.setItem(lsKey, value);
+    else localStorage.removeItem(lsKey);
+  } catch {}
+  writeCookieValue(cookieName, value);
+}
+
+const NATIVE_CARET = (
+  <svg className="mrp-native-select-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m6 9 6 6 6-6" />
+  </svg>
+);
 
 const colorKeyOf = (c: { readonly colorName: string; readonly fitName: string | null }) => `${c.colorName}|${c.fitName ?? ''}`;
 const colorLabelOf = (c: { readonly colorName: string; readonly fitName: string | null }) => {
@@ -102,8 +153,8 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
   const savedPending = useRef(loadMobilePendingCreate()).current;
   const [subTab, setSubTab] = useState<'form' | 'list'>('form');
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]);
-  const [hallId, setHallId] = useState(() => savedPending?.hallId ?? (() => { try { return localStorage.getItem(LS_HALL) ?? ''; } catch { return ''; } })());
-  const [authorName, setAuthorName] = useState(() => savedPending?.authorName ?? (() => { try { return localStorage.getItem(LS_AUTHOR) ?? ''; } catch { return ''; } })());
+  const [hallId, setHallId] = useState(() => savedPending?.hallId ?? readMobilePref(LS_HALL, COOKIE_HALL));
+  const [authorName, setAuthorName] = useState(() => savedPending?.authorName ?? readMobilePref(LS_AUTHOR, COOKIE_AUTHOR));
   const [note, setNote] = useState(() => savedPending?.note ?? '');
   const [search, setSearch] = useState('');
   const [suggestions, setSuggestions] = useState<readonly ReplenishmentProductStockDto[]>([]);
@@ -120,7 +171,6 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
   const [cameraFallbackHint, setCameraFallbackHint] = useState('');
   const [retryWithdraws, setRetryWithdraws] = useState<readonly WithdrawConfirmTarget[]>(readMobileRetries);
   const [listTick, setListTick] = useState(0);
-  const [qtyEdit, setQtyEdit] = useState<{ target: QtyEditTarget; draft: string; error: string } | null>(null);
   const [withdrawConfirm, setWithdrawConfirm] = useState<WithdrawConfirmTarget | null>(null);
   const [expandedOrders, setExpandedOrders] = useState<ReadonlySet<string>>(() => new Set());
   const [detailById, setDetailById] = useState<Record<string, ReplenishmentPublicOrderDetailDto>>({});
@@ -135,9 +185,19 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
   const scanSeqRef = useRef(0);
   const timerRef = useRef<number | undefined>(undefined);
   const searchSeqRef = useRef(0);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchCacheRef = useRef<Map<string, SearchCacheEntry>>(new Map());
   const submitKey = useRef(savedPending?.key ?? `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
 
   const orderedStores = useMemo(() => buildOrderedStoreChoices(stores, null), [stores]);
+  const storeById = useMemo(() => new Map(stores.map(s => [s.hallId, s])), [stores]);
+  const activeStoreStaff = useMemo(() => storeById.get(hallId)?.staffNames ?? [], [storeById, hallId]);
+  const staffOptions = useMemo(() => {
+    const trimmed = authorName.trim();
+    if (trimmed && !activeStoreStaff.includes(trimmed)) return [trimmed, ...activeStoreStaff];
+    return activeStoreStaff;
+  }, [activeStoreStaff, authorName]);
+
   const showToast = useCallback((m: string, kind: 'info' | 'success' | 'warning' = 'info') => {
     if (kind === 'success') Message.success({ content: m, duration: 2800 });
     else if (kind === 'warning') Message.warning({ content: m, duration: 3200 });
@@ -160,10 +220,20 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
       setStores(r.stores);
       if (!savedPending) {
         const sorted = buildOrderedStoreChoices(r.stores, null);
-        setHallId(prev => (prev && r.stores.some(s => s.hallId === prev) ? prev : (sorted[0]?.value ?? r.stores[0]?.hallId ?? '')));
+        setHallId(prev => {
+          const resolved = prev && r.stores.some(s => s.hallId === prev) ? prev : (sorted[0]?.value ?? r.stores[0]?.hallId ?? '');
+          const staff = r.stores.find(s => s.hallId === resolved)?.staffNames ?? [];
+          setAuthorName(cur => (cur && staff.includes(cur) ? cur : ''));
+          return resolved;
+        });
       }
     }, e => setLinkError(e instanceof Error ? e.message : '补货表链接无效'));
-    return () => { stopCamera(); window.clearTimeout(timerRef.current); searchSeqRef.current++; };
+    return () => {
+      stopCamera();
+      window.clearTimeout(timerRef.current);
+      searchAbortRef.current?.abort();
+      searchSeqRef.current++;
+    };
   }, [client, stopCamera, savedPending]);
 
   useEffect(() => {
@@ -174,7 +244,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     setExpandedOrders(new Set());
     setDetailById({});
     setDetailErrById({});
-    try { localStorage.setItem(LS_HALL, hallId); } catch {}
+    writeMobilePref(LS_HALL, COOKIE_HALL, hallId);
     void client.listOrders(hallId).then(
       r => { if (!cancelled) setOrders(r.items); },
       e => { if (!cancelled) setOrdersErr(e instanceof Error ? e.message : '加载本店进度失败'); },
@@ -183,7 +253,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
   }, [hallId, subTab, listTick, client]);
 
   useEffect(() => { if (!pendingSubmit) submitKey.current = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, cart, pendingSubmit]);
-  useEffect(() => { try { localStorage.setItem(LS_AUTHOR, authorName); } catch {} }, [authorName]);
+  useEffect(() => { writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, authorName); }, [authorName]);
   useEffect(() => {
     if (subTab !== 'list') return;
     for (const o of orders) {
@@ -197,20 +267,58 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     }
   }, [subTab, orders, client]);
 
+  const handleHallChange = (nextHallId: string) => {
+    if (formLocked) return;
+    setHallId(nextHallId);
+    const nextStaff = storeById.get(nextHallId)?.staffNames ?? [];
+    setAuthorName(cur => (cur && nextStaff.includes(cur) ? cur : ''));
+  };
+
   const onSearch = (v: string) => {
     if (formLocked) return;
     setSearch(v);
     window.clearTimeout(timerRef.current);
+    searchAbortRef.current?.abort();
     const seq = ++searchSeqRef.current;
     const q = v.trim();
     if (!q) { setSuggestions([]); return; }
+
+    const key = q.toUpperCase();
+    const now = Date.now();
+    const cache = searchCacheRef.current;
+    const exact = cache.get(key);
+    if (exact && now - exact.ts < SEARCH_CACHE_TTL_MS) {
+      setSuggestions(exact.items);
+      return;
+    }
+
+    // Check longest cached prefix for instant 0ms optimistic preview, while still letting the fast server query reconcile exact barcode matches
+    for (let len = key.length - 1; len >= 1; len--) {
+      const hit = cache.get(key.slice(0, len));
+      if (!hit || now - hit.ts >= SEARCH_CACHE_TTL_MS) continue;
+      const narrowed = hit.items.filter(pr => pr.productCode.toUpperCase().includes(key) || pr.productName.toUpperCase().includes(key));
+      if (narrowed.length > 0) setSuggestions(narrowed);
+      break;
+    }
+
     timerRef.current = window.setTimeout(() => {
-      void client.searchProductStock(q).then(r => { if (searchSeqRef.current === seq) setSuggestions(r.items); }, () => {});
-    }, 180);
+      const ctrl = new AbortController();
+      searchAbortRef.current = ctrl;
+      void client.searchProductStock(q, ctrl.signal).then(r => {
+        if (searchSeqRef.current !== seq || ctrl.signal.aborted) return;
+        if (cache.size >= 120) {
+          const oldest = cache.keys().next().value;
+          if (oldest !== undefined) cache.delete(oldest);
+        }
+        cache.set(key, { items: r.items, complete: r.items.length < SEARCH_PAGE_LIMIT, ts: Date.now() });
+        setSuggestions(r.items);
+      }, () => {});
+    }, 40);
   };
 
   const pickProd = useCallback((pr: ReplenishmentProductStockDto) => {
     window.clearTimeout(timerRef.current);
+    searchAbortRef.current?.abort();
     searchSeqRef.current++;
     setActiveProduct(pr);
     setActiveColor(pr.colors[0] ? colorKeyOf(pr.colors[0]) : '');
@@ -335,31 +443,6 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
       else c[sz.skuId] = { skuId: sz.skuId, productCode: pr.productCode, productName: pr.productName, colorName: color, sizeName: sz.sizeName, quantity: next, stockRef: sz.stock };
       return c;
     });
-  };
-
-  const openQtyEditor = (pr: ReplenishmentProductStockDto, colorLabel: string, sz: { skuId: string; sizeName: string; stock: string | null }) => {
-    if (!formLocked) setQtyEdit({ target: { product: pr, colorLabel, size: sz }, draft: String(cart[sz.skuId]?.quantity ?? 0), error: '' });
-  };
-
-  const commitQtyEdit = (overrideVal?: number) => {
-    if (!qtyEdit) return;
-    const { product, colorLabel, size } = qtyEdit.target;
-    let num = overrideVal ?? 0;
-    if (overrideVal === undefined) {
-      const t = qtyEdit.draft.trim();
-      if (!/^\d{1,4}$/.test(t)) {
-        setQtyEdit(prev => (prev ? { ...prev, error: '请输入 0 至 9999 的整数' } : null));
-        return;
-      }
-      num = Number(t);
-    }
-    setCart(old => {
-      const c = { ...old };
-      if (!num) delete c[size.skuId];
-      else c[size.skuId] = { skuId: size.skuId, productCode: product.productCode, productName: product.productName, colorName: colorLabel, sizeName: size.sizeName, quantity: num, stockRef: size.stock };
-      return c;
-    });
-    setQtyEdit(null);
   };
 
   const submit = async () => {
@@ -556,46 +639,6 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
       ) : null}
 
       <UiModal
-        visible={qtyEdit !== null}
-        className="mrp-modal"
-        width={340}
-        title="修改补货件数"
-        onCancel={() => setQtyEdit(null)}
-        footer={(
-          <div className="mrp-modal-footer-split">
-            <UiButton type="text" status="danger" onClick={() => commitQtyEdit(0)}>清零移除</UiButton>
-            <div className="mrp-modal-footer-actions">
-              <UiButton onClick={() => setQtyEdit(null)}>取消</UiButton>
-              <UiButton type="primary" onClick={() => commitQtyEdit()}>确定</UiButton>
-            </div>
-          </div>
-        )}
-      >
-        {qtyEdit ? (
-          <div className="mrp-modal-stack">
-            <div className="mrp-muted-sub">
-              {qtyEdit.target.product.productCode} · {qtyEdit.target.colorLabel} / {qtyEdit.target.size.sizeName}（总仓余 {qtyEdit.target.size.stock ?? '—'}）
-            </div>
-            <div className="mrp-qty-row">
-              <UiButton aria-label="减少一件" onClick={() => setQtyEdit(prev => prev ? { ...prev, draft: String(Math.max(0, (Number(prev.draft) || 0) - 1)), error: '' } : null)}>−</UiButton>
-              <UiFilterInput
-                className="mrp-qty-input"
-                allowClear={false}
-                inputMode="numeric"
-                autoFocus
-                aria-label="补货件数"
-                value={qtyEdit.draft}
-                onChange={v => setQtyEdit(prev => prev ? { ...prev, draft: v, error: '' } : null)}
-                onPressEnter={() => commitQtyEdit()}
-              />
-              <UiButton aria-label="增加一件" onClick={() => setQtyEdit(prev => prev ? { ...prev, draft: String(Math.min(9999, (Number(prev.draft) || 0) + 1)), error: '' } : null)}>+</UiButton>
-            </div>
-            {qtyEdit.error ? <div className="mrp-error-text">{qtyEdit.error}</div> : null}
-          </div>
-        ) : null}
-      </UiModal>
-
-      <UiModal
         visible={withdrawConfirm !== null}
         className="mrp-modal"
         width={340}
@@ -638,24 +681,41 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
             <div className="mrp-card">
               <div className="mrp-grid-2">
                 <div className="mrp-field">
-                  <span className="mrp-field-label">门店 <em className="mrp-req">*</em></span>
-                  <UiSelect
-                    ariaLabel="选择所属门店"
-                    placeholder="请选择门店"
-                    disabled={formLocked}
-                    allowClear={false}
-                    showSearch
-                    highlightMatch
-                    popupMatchWidth={false}
-                    popupMinWidth={240}
-                    choices={orderedStores}
-                    value={hallId}
-                    onChange={setHallId}
-                  />
+                  <label className="mrp-field-label" htmlFor="mrp-store-select">门店 <em className="mrp-req">*</em></label>
+                  <div className="mrp-native-select-wrap">
+                    <select
+                      id="mrp-store-select"
+                      aria-label="选择所属门店"
+                      className={`mrp-native-select${!hallId ? ' is-placeholder' : ''}`}
+                      disabled={formLocked || !orderedStores.length}
+                      value={hallId}
+                      onChange={e => handleHallChange(e.target.value)}
+                    >
+                      {!orderedStores.length ? (
+                        <option value="">加载门店中…</option>
+                      ) : (
+                        orderedStores.map(c => <option key={c.value} value={c.value}>{c.label}</option>)
+                      )}
+                    </select>
+                    {NATIVE_CARET}
+                  </div>
                 </div>
                 <div className="mrp-field">
-                  <span className="mrp-field-label">营业员</span>
-                  <UiFilterInput aria-label="营业员" disabled={formLocked} allowClear value={authorName} onChange={setAuthorName} placeholder="姓名（选填）" />
+                  <label className="mrp-field-label" htmlFor="mrp-staff-select">营业员（选填）</label>
+                  <div className="mrp-native-select-wrap">
+                    <select
+                      id="mrp-staff-select"
+                      aria-label="营业员（选填）"
+                      className={`mrp-native-select${!authorName ? ' is-placeholder' : ''}`}
+                      disabled={formLocked}
+                      value={authorName}
+                      onChange={e => setAuthorName(e.target.value)}
+                    >
+                      <option value="">{staffOptions.length ? '不选（选填）' : '暂无关联营业员'}</option>
+                      {staffOptions.map(name => <option key={name} value={name}>{name}</option>)}
+                    </select>
+                    {NATIVE_CARET}
+                  </div>
                 </div>
               </div>
             </div>
@@ -722,7 +782,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
                           ) : null}
                           <div className="mrp-size-name">{sz.sizeName}</div>
                           <div className={`mrp-size-stock${isZero ? ' is-zero' : ''}`}>余{sz.stock === null ? '—' : sz.stock}</div>
-                          {q > 0 ? <button type="button" onClick={e => { e.stopPropagation(); openQtyEditor(activeProduct, lbl, sz); }} className="mrp-size-badge">×{q}</button> : null}
+                          {q > 0 ? <span className="mrp-size-badge">×{q}</span> : null}
                         </div>
                       );
                     })}
@@ -763,7 +823,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
             <div className="mrp-card">
               <div className="mrp-field">
                 <span className="mrp-field-label">备注</span>
-                <Input.TextArea disabled={formLocked} autoSize={{ minRows: 2, maxRows: 4 }} value={note} onChange={setNote} placeholder="输入备注或辅料需求（可选）" />
+                <Input.TextArea className="mrp-textarea" disabled={formLocked} autoSize={{ minRows: 2, maxRows: 4 }} value={note} onChange={setNote} placeholder="输入备注或辅料需求（可选）" />
               </div>
             </div>
           </div>

@@ -270,11 +270,16 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   assert.ok(mobileSrc.includes('decodeBarcodeFromRgba'), 'mobile must wire built-in WeChat barcode decoder');
   assert.ok(mobileCssSrc.includes('env(safe-area-inset-bottom'), 'mobile must adapt bottom safe area');
   assert.ok(mobileSrc.includes('client.getOrderDetail'), 'mobile progress must support viewing order detail lines');
-  assert.ok(mobileSrc.includes('naijue.replenish.public.hallId'), 'mobile must preserve existing localStorage keys');
-  assert.ok(!/<select[\s>]/.test(mobileSrc), 'mobile must use V2 UiSelect instead of native <select>');
-  for (const v2Comp of ['<UiSelect', '<UiFilterInput', '<UiButton', '<UiModal', '<UiAlertBar', '<UiStatusTag', '<Input.TextArea', '<Tabs', 'Message.success']) {
+  assert.ok(mobileSrc.includes('naijue.replenish.public.hallId') && mobileSrc.includes('nj_replenish_pub_hall') && mobileSrc.includes('readMobilePref'), 'mobile must preserve localStorage keys with 1-year cookie dual backup');
+  assert.ok(mobileSrc.includes('id="mrp-store-select"') && mobileSrc.includes('id="mrp-staff-select"') && mobileSrc.includes('营业员（选填）'), 'mobile must use native <select> pickers for 门店 and store-linked 营业员（选填）');
+  assert.ok(mobileSrc.includes('staffNames') && mobileSrc.includes('handleHallChange'), 'mobile 营业员 picker must link to selected store staffNames');
+  assert.ok(!mobileSrc.includes('修改补货件数') && !mobileSrc.includes('qtyEdit'), 'mobile must remove quantity edit modal in favor of pure tap +/-');
+  assert.ok(mobileSrc.includes('searchCacheRef') && mobileSrc.includes('AbortController') && !mobileSrc.includes('prefixHandledComplete'), 'mobile search must use optimistic prefix cache and AbortController without suppressing exact barcode lookup');
+  for (const v2Comp of ['<UiFilterInput', '<UiButton', '<UiModal', '<UiAlertBar', '<UiStatusTag', '<Input.TextArea', '<Tabs', 'Message.success']) {
     assert.ok(mobileSrc.includes(v2Comp), `mobile must use V2/Arco control ${v2Comp}`);
   }
+  const pgStoreSrc = fs.readFileSync(path.join(root, 'adapters/postgres/src/replenishment-store.ts'), 'utf8');
+  assert.ok(pgStoreSrc.includes('fast_zero_scope') && pgStoreSrc.includes('barcode_hits'), 'Postgres searchProductStock must use indexed barcode_hits and fast_zero_scope CTEs');
   assert.ok(!mobileSrc.includes('mrp-toast') && !mobileSrc.includes('mrp-cart-table') && !mobileSrc.includes('mrp-scan-upload'), 'mobile must not keep hand-written toast bar, cart table, or upload label');
   assert.ok(!mobileSrc.includes('style={{'), 'mobile V2 component must keep layout styling in replenish-mobile.css instead of inline style objects');
   assert.ok(mobileSrc.includes('mrp-cart-row'), 'mobile cart must render clean V2 list rows');
