@@ -1,10 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Trigger } from '@arco-design/web-react';
 import { UiButton } from './controls.tsx';
-import { formatMatrixSubtotal, isValidMatrixQty, partitionExtraColumns } from './size-matrix-math.ts';
+import {
+  computeMatrixMinWidth,
+  formatMatrixSubtotal,
+  isTransientNegativeInput,
+  isValidMatrixQty,
+  partitionExtraColumns,
+} from './size-matrix-math.ts';
 import { popupAlign } from './tokens.ts';
 
-export { formatMatrixSubtotal, isValidMatrixQty, partitionExtraColumns, sumMatrixRow } from './size-matrix-math.ts';
+export {
+  computeMatrixMinWidth,
+  formatMatrixSubtotal,
+  isTransientNegativeInput,
+  isValidMatrixQty,
+  MAX_SIGNED_BIGINT,
+  MIN_REVERSIBLE_BIGINT,
+  partitionExtraColumns,
+  sumMatrixRow,
+} from './size-matrix-math.ts';
 
 export interface UiSizeMatrixSize {
   id: string;
@@ -150,6 +165,7 @@ export function UiSizeMatrix({
   const rootRef = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(1);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [focusedQtyKey, setFocusedQtyKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (!autoFocusRowKey || !editable) return;
@@ -196,17 +212,22 @@ export function UiSizeMatrix({
     [sections, entryRow],
   );
 
-  function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+  const MATRIX_FOCUSABLE_SELECTOR =
+    'input[data-nj-mx-qty="true"]:not([disabled]), .nj-mx-extra-td input:not([disabled]):not([type="hidden"]), .nj-mx-extra-td select:not([disabled]), .nj-mx-extra-td [data-nj-mx-focusable="true"]:not([disabled])';
+
+  function handleCellKeyDown(event: React.KeyboardEvent<HTMLElement>) {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key !== 'Enter' && event.key !== 'Tab') return;
-    const inputs = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement>('input[data-nj-mx-qty="true"]:not([disabled])') ?? []);
-    const idx = inputs.indexOf(event.currentTarget);
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (!target) return;
+    const controls = Array.from(rootRef.current?.querySelectorAll<HTMLElement>(MATRIX_FOCUSABLE_SELECTOR) ?? []);
+    const idx = controls.indexOf(target);
     if (idx < 0) return;
-    const next = inputs[idx + (event.shiftKey ? -1 : 1)];
+    const next = controls[idx + (event.shiftKey ? -1 : 1)];
     if (next) {
       event.preventDefault();
       next.focus();
-      next.select();
+      if (next instanceof HTMLInputElement) next.select();
     } else if (!event.shiftKey && event.key === 'Enter' && onEnterAfterLastQty) {
       event.preventDefault();
       onEnterAfterLastQty();
@@ -290,9 +311,10 @@ export function UiSizeMatrix({
               if (!rows.length) return null;
               const sizes = section.sizes;
               const gapCount = Math.max(0, maxCols - sizes.length);
+              const tableMinWidth = computeMatrixMinWidth(sizes.length + gapCount, extraColumns);
               return (
                 <section className="nj-matrix__section" key={section.sizeGroupId}>
-                  <table className="nj-matrix__table">
+                  <table className="nj-matrix__table" style={{ minWidth: `${tableMinWidth}px` }}>
                     <colgroup>
                       <col className="nj-mx-col-product" />
                       <col className="nj-mx-col-color" />
@@ -331,7 +353,16 @@ export function UiSizeMatrix({
                     </thead>
                     <tbody>
                       {rows.map(row => {
-                        const subtotalMeta = formatMatrixSubtotal(row.quantities, allowNegative);
+                        const subtotalQuantities = editable && allowNegative && focusedQtyKey?.startsWith(`${row.key}::`)
+                          ? (() => {
+                              const activeSizeId = focusedQtyKey.slice(row.key.length + 2);
+                              const activeRaw = row.quantities[activeSizeId] ?? '';
+                              return isTransientNegativeInput(activeRaw, true)
+                                ? { ...row.quantities, [activeSizeId]: '' }
+                                : row.quantities;
+                            })()
+                          : row.quantities;
+                        const subtotalMeta = formatMatrixSubtotal(subtotalQuantities, allowNegative);
                         const printDisabledReason = printRowDisabled?.(row) ?? false;
                         const rowErr = rowErrors?.[row.key];
                         const firstAvailIdx = sizes.findIndex(sz => !row.availableSizeIds || row.availableSizeIds.includes(sz.id));
@@ -410,7 +441,9 @@ export function UiSizeMatrix({
                               const trimmed = raw.trim();
                               const displayText = row.quantityDisplay?.[sz.id];
                               const cellMeta = row.sizeMeta?.[sz.id];
-                              const invalid = editable && !isValidMatrixQty(raw, true, allowNegative);
+                              const cellKey = `${row.key}::${sz.id}`;
+                              const transientMinus = editable && focusedQtyKey === cellKey && isTransientNegativeInput(raw, allowNegative);
+                              const invalid = editable && !transientMinus && !isValidMatrixQty(raw, true, allowNegative);
                               const isNegative = allowNegative && trimmed.startsWith('-') && isValidMatrixQty(raw, false, true);
                               const showQtyBubble = Boolean(editable && rowErr?.qty && szIdx === (firstAvailIdx >= 0 ? firstAvailIdx : 0));
                               const cellHint = !showQtyBubble ? cellHints?.[row.key]?.[sz.id] : undefined;
@@ -436,7 +469,9 @@ export function UiSizeMatrix({
                                           className={`nj-mx-qty-input ${invalid || showQtyBubble || cellHint?.tone === 'danger' ? 'is-invalid' : cellHint?.tone === 'warning' ? 'is-warn' : ''}${cellMeta?.warning && !invalid && !showQtyBubble && !cellHint ? ' is-warning' : ''}${isNegative ? ' is-negative' : ''}`}
                                           value={raw}
                                           disabled={disabled}
-                                          onKeyDown={e => handleKeyDown(e)}
+                                          onFocus={() => setFocusedQtyKey(cellKey)}
+                                          onBlur={() => setFocusedQtyKey(prev => (prev === cellKey ? null : prev))}
+                                          onKeyDown={e => handleCellKeyDown(e)}
                                           onChange={e => onQuantityChange?.(row.key, sz.id, e.target.value)}
                                         />
                                         {showQtyBubble ? (
@@ -482,6 +517,7 @@ export function UiSizeMatrix({
                                 <td
                                   key={`db-${col.key}`}
                                   className={`nj-mx-extra-td nj-mx-grid-cell ${extraAlignClass(col.align)}${col.className ? ` ${col.className}` : ''}${cellErr ? ' nj-mx-cell-err' : ''}`}
+                                  onKeyDown={editable ? handleCellKeyDown : undefined}
                                 >
                                   <div className={`nj-field-err-wrap${cellErr ? ' is-field-error' : ''}`}>
                                     {col.render(row, { editable, disabled, ...(cellErr ? { error: cellErr } : {}) })}
@@ -499,6 +535,7 @@ export function UiSizeMatrix({
                                 <td
                                   key={`da-${col.key}`}
                                   className={`nj-mx-extra-td nj-mx-grid-cell ${extraAlignClass(col.align)}${col.className ? ` ${col.className}` : ''}${cellErr ? ' nj-mx-cell-err' : ''}`}
+                                  onKeyDown={editable ? handleCellKeyDown : undefined}
                                 >
                                   <div className={`nj-field-err-wrap${cellErr ? ' is-field-error' : ''}`}>
                                     {col.render(row, { editable, disabled, ...(cellErr ? { error: cellErr } : {}) })}
@@ -596,7 +633,10 @@ export function UiSizeMatrix({
 
             {editable && entryRow && !entryAttachedToSectionId ? (
               <section className="nj-matrix__section nj-matrix__section--entry">
-                <table className="nj-matrix__table">
+                <table
+                  className="nj-matrix__table"
+                  style={{ minWidth: `${computeMatrixMinWidth(Math.max(entryRow.sizes.length, maxCols), extraColumns)}px` }}
+                >
                   <colgroup>
                     <col className="nj-mx-col-product" />
                     <col className="nj-mx-col-color" />

@@ -5,14 +5,29 @@ export interface UiAppShellProps { sidebar?: React.ReactNode; children: React.Re
 export function UiAppShell({ sidebar, children, className = '' }: UiAppShellProps) {
   return <div className={`nj-theme nj-app-shell ${className}`}>{sidebar}{children}</div>;
 }
-export interface UiNavigationItem { key: string; label: string; disabled?: boolean; }
+export interface UiNavigationItem { key: string; label: string; href?: string; disabled?: boolean; }
 export interface UiNavigationGroup { key: string; title: string; icon?: React.ReactNode; items: UiNavigationItem[]; }
 export interface UiSidebarProps {
   brandMark: React.ReactNode; brandName: string; groups: UiNavigationGroup[];
   selectedKey: string; expandedGroups: string[]; onExpandedGroupsChange: (keys: string[]) => void;
-  onNavigate?: (key: string) => void; account?: React.ReactNode; label?: string;
+  onNavigate?: (key: string) => void;
+  getItemHref?: (key: string) => string;
+  account?: React.ReactNode; label?: string;
 }
-export function UiSidebar({ brandMark, brandName, groups, selectedKey, expandedGroups, onExpandedGroupsChange, onNavigate, account, label = '主导航' }: UiSidebarProps) {
+
+export function shouldHandleSidebarClickAsSpa(event: {
+  readonly button: number;
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly defaultPrevented?: boolean;
+}): boolean {
+  if (event.defaultPrevented) return false;
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
+export function UiSidebar({ brandMark, brandName, groups, selectedKey, expandedGroups, onExpandedGroupsChange, onNavigate, getItemHref, account, label = '主导航' }: UiSidebarProps) {
   return (
     <aside className="nj-theme nj-sidebar">
       <div className="nj-brand"><span>{brandMark}</span><strong>{brandName}</strong></div>
@@ -34,18 +49,39 @@ export function UiSidebar({ brandMark, brandName, groups, selectedKey, expandedG
               </Button>
               {expanded && (
                 <div className="nj-nav-items">
-                  {group.items.map(item => (
-                    <Button
-                      type="text"
-                      key={item.key}
-                      className={item.key === selectedKey ? 'nj-nav-current' : ''}
-                      aria-current={item.key === selectedKey ? 'page' : undefined}
-                      aria-disabled={item.disabled || !onNavigate}
-                      onClick={() => { if (!item.disabled) onNavigate?.(item.key); }}
-                    >
-                      {item.label}
-                    </Button>
-                  ))}
+                  {group.items.map(item => {
+                    const href = !item.disabled ? (item.href ?? getItemHref?.(item.key)) : undefined;
+                    const isCurrent = item.key === selectedKey;
+                    if (href) {
+                      return (
+                        <a
+                          key={item.key}
+                          href={href}
+                          className={`nj-nav-link${isCurrent ? ' nj-nav-current' : ''}`}
+                          aria-current={isCurrent ? 'page' : undefined}
+                          onClick={event => {
+                            if (!shouldHandleSidebarClickAsSpa(event)) return;
+                            event.preventDefault();
+                            onNavigate?.(item.key);
+                          }}
+                        >
+                          {item.label}
+                        </a>
+                      );
+                    }
+                    return (
+                      <Button
+                        type="text"
+                        key={item.key}
+                        className={isCurrent ? 'nj-nav-current' : ''}
+                        aria-current={isCurrent ? 'page' : undefined}
+                        aria-disabled={item.disabled || !onNavigate}
+                        onClick={() => { if (!item.disabled) onNavigate?.(item.key); }}
+                      >
+                        {item.label}
+                      </Button>
+                    );
+                  })}
                 </div>
               )}
             </div>

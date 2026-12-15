@@ -8,7 +8,7 @@ import type { StaffRoleOption } from '../../../staff-settings/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import type { V2UnsavedPrompts } from '../../app/route-registry-core.ts';
 import type { V2Session } from '../../app/runtime.ts';
-import { inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../transfer/warehouse-region.ts';
+import { inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 
 export const SETTINGS_ROLES: readonly StaffRoleOption[] = Object.freeze([{ value: 'ADMIN', label: '管理员', requiresHall: false }, { value: 'FINANCE', label: '财务人员', requiresHall: false }, { value: 'WAREHOUSE', label: '仓库人员', requiresHall: false }, { value: 'SALESPERSON', label: '营业员', requiresHall: true }]);
 export type SettingsWriteDomain = 'stores' | 'parties' | 'staff' | 'payments' | 'finance-categories';

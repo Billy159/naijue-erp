@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { orderedWarehouses } from '../src/v2/ui/warehouse-order.ts';
-import { findMainWarehouseId, inferWarehouseCity, inferWarehouseProvince, orderedResponsibleStaff } from '../src/v2/pages/transfer/warehouse-region.ts';
+import { findMainWarehouseId, inferWarehouseCity, inferWarehouseProvince, orderedResponsibleStaff } from '../src/v2/ui/warehouse-region.ts';
 
 test('orderedWarehouses puts Zhejiang first, Hangzhou first within Zhejiang, 多立方总仓 at top of Hangzhou, and groups other provinces', () => {
   const raw = [

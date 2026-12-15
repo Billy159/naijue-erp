@@ -13,7 +13,7 @@ import {
   inferWarehouseProvince,
   isSameResponsibleHall,
   orderedResponsibleStaff,
-} from './warehouse-region.ts';
+} from '../../ui/warehouse-region.ts';
 
 export {
   findMainWarehouseId,

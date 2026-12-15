@@ -3,7 +3,7 @@ import type { ReplenishmentLineDto, ReplenishmentListFilter, ReplenishmentProduc
 import { effectiveOperationalRole, type RoleSubject, type StaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import { buildReplenishmentMatrixGroups } from '../../../replenishment/print-a4.ts';
 import type { UiSelectChoice, UiSizeMatrixCellMeta, UiSizeMatrixRow, UiSizeMatrixSection } from '../../ui/index.ts';
-import { inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../transfer/warehouse-region.ts';
+import { inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 
 export interface ReplenishRoleCapabilities { readonly operationalRole: StaffRole | null; readonly canAccess: boolean; readonly isSalesperson: boolean; readonly canManage: boolean; readonly missingSalesHall: boolean }
 export function resolveReplenishCapabilities(principal: RoleSubject & { readonly hallId?: string | null }): ReplenishRoleCapabilities {
