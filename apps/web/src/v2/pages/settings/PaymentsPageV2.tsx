@@ -194,7 +194,6 @@ function PaymentTab(p: { readonly kind: PaymentSettingsKind; readonly scope: Ret
           kind={kind} intent={intent} editor={editor} detail={queries?.detail ?? null} hasSelection={Boolean(selId)} methods={p.methods} canWrite={canWrite}
           canViewAudit={Boolean(audit && audit.allowedModules.includes(auditMod))}
           onOpenRecordAudit={rec => setAuditModal({ open: true, target: { module: auditMod, objectId: rec.id }, label: rec.name })}
-          onRequestToggle={(id, next) => { workspace.close(kind); activate(id, next); }}
           onRefreshList={() => run(view.executed[kind])}
           onSaved={handleSaved}
           onLoaded={openRecord} onClose={closeEditor}
@@ -211,7 +210,7 @@ function PaymentTab(p: { readonly kind: PaymentSettingsKind; readonly scope: Ret
   );
 }
 
-function PaymentDrawerHost(p: { readonly kind: PaymentSettingsKind; readonly intent: PaymentActionIntent; readonly editor: PaymentSettingsController | null; readonly detail: LatestQuery<{ id: string }, PaymentSettingsRecord | null> | null; readonly hasSelection: boolean; readonly methods: readonly SettingsReference[]; readonly canWrite: boolean; readonly canViewAudit: boolean; readonly onOpenRecordAudit: (rec: PaymentSettingsRecord) => void; readonly onRequestToggle: (id: string, next: 'disable' | 'restore') => void; readonly onRefreshList: () => void; readonly onSaved: (message: string) => void; readonly onLoaded: (rec: PaymentSettingsRecord) => void; readonly onClose: (ok?: true) => void }) {
+function PaymentDrawerHost(p: { readonly kind: PaymentSettingsKind; readonly intent: PaymentActionIntent; readonly editor: PaymentSettingsController | null; readonly detail: LatestQuery<{ id: string }, PaymentSettingsRecord | null> | null; readonly hasSelection: boolean; readonly methods: readonly SettingsReference[]; readonly canWrite: boolean; readonly canViewAudit: boolean; readonly onOpenRecordAudit: (rec: PaymentSettingsRecord) => void; readonly onRefreshList: () => void; readonly onSaved: (message: string) => void; readonly onLoaded: (rec: PaymentSettingsRecord) => void; readonly onClose: (ok?: true) => void }) {
   const { editor, detail, kind, intent, hasSelection, canWrite } = p;
   const loader = useDetailLoader(detail, !editor && hasSelection, d => d, p.onLoaded);
   const state = useSyncExternalStore(editor?.subscribe ?? NO_SUB, editor?.getSnapshot ?? (() => null), editor?.getSnapshot ?? (() => null));
@@ -297,13 +296,6 @@ function PaymentDrawerHost(p: { readonly kind: PaymentSettingsKind; readonly int
       dirty={state.dirty}
       autoFocusFirst={!editing}
       onViewAudit={editing && p.canViewAudit ? () => p.onOpenRecordAudit(rec) : undefined}
-      secondaryAction={editing && writable ? {
-        label: rec.enabled ? '停用' : '恢复',
-        danger: rec.enabled,
-        disabled: locked || state.dirty,
-        title: state.dirty ? `请先保存或放弃当前修改后再${rec.enabled ? '停用' : '恢复'}` : undefined,
-        onClick: () => p.onRequestToggle(rec.id, rec.enabled ? 'disable' : 'restore'),
-      } : undefined}
       onCancel={() => { if (state.write.phase === 'committed') { p.onClose(true); return; } if (editor.requestClose()) p.onClose(); }}
       onOk={writable ? () => void editor.submit() : undefined}
       okLabel="保存"
