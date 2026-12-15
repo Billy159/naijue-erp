@@ -516,14 +516,22 @@ export function ProductCategorySidebarV2(p: {
               ].filter(Boolean).join(' ')}
               style={rowStyle}
               onClick={() => {
-                if (!managing) p.onSelectCategory(item.id);
-                else if (hasChildren) toggleExpand(item.id);
+                if (!managing) {
+                  p.onSelectCategory(item.id);
+                  if (hasChildren && !row.expanded) toggleExpand(item.id);
+                } else if (hasChildren) {
+                  toggleExpand(item.id);
+                }
               }}
               onKeyDown={e => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  if (!managing) p.onSelectCategory(item.id);
-                  else if (hasChildren) toggleExpand(item.id);
+                  if (!managing) {
+                    p.onSelectCategory(item.id);
+                    if (hasChildren && !row.expanded) toggleExpand(item.id);
+                  } else if (hasChildren) {
+                    toggleExpand(item.id);
+                  }
                 }
               }}
               onDragStart={e => {

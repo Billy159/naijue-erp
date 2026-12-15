@@ -381,6 +381,7 @@ export function RetouchedPhotosPanelV2(p: {
   styleCode: string;
   images: readonly V2PhotoItem[];
   colors: readonly { readonly id: string; readonly label: string }[] | null;
+  onPickColors?: () => void;
   scope: ReadScope;
   readOriginal: (id: string, signal: AbortSignal) => Promise<string>;
   denied: (err: HttpQueryError) => void;
@@ -594,7 +595,12 @@ export function RetouchedPhotosPanelV2(p: {
         <div className="nj-prod-photo-group">
           <span className="nj-prod-photo-group-label">精修颜色图</span>
           {colors.length === 0 ? (
-            <span className="nj-prod-hint">{p.edit ? '先在上方选择商品颜色，即可按颜色上传对应精修图。' : '暂无颜色配置'}</span>
+            <div className="nj-prod-inline-row">
+              <span className="nj-prod-hint">{p.edit ? '尚未选择颜色，' : '暂无颜色配置'}</span>
+              {p.edit && p.onPickColors ? (
+                <UiButton type="text" onClick={p.onPickColors}>去「规格与条码」选颜色</UiButton>
+              ) : null}
+            </div>
           ) : (
             <div className="nj-prod-photo-row" style={{ gap: 12 }}>
               {colors.map(color => {
