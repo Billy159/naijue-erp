@@ -58,15 +58,15 @@ export function DispatchPeriodPicker({ id: providedId, period, startDate, endDat
   const activeStart = period === 'custom' ? startDate : '';
   const activeEnd = period === 'custom' ? endDate : '';
   const range = pendingStart ? [pendingStart, hover || pendingStart].sort() : [activeStart, activeEnd];
-  const shown = pendingStart ? `${pendingStart} 至 结束日期` : resolvePeriodDisplay(period, startDate, endDate);
+  const shown = pendingStart ? `${pendingStart} ~ 结束日期` : resolvePeriodDisplay(period, startDate, endDate);
 
   return (
     <Trigger
       {...POPUP_PROPS} position="bl" trigger="click" popupVisible={visible} onVisibleChange={openChange}
       popup={() => (
-        <div ref={panelRef} id={panelId} className="nj-date-panel dp-v2-period-panel" role="dialog" aria-label="选择统计周期"
+        <div ref={panelRef} id={panelId} className="nj-date-panel" role="dialog" aria-label="选择统计周期"
           onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close(); triggerRef.current?.focus(); } }}>
-          <div className="nj-date-shortcuts dp-v2-period-shortcuts">
+          <div className="nj-date-shortcuts">
             {PERIOD_PRESETS.map(p => (
               <Button key={p.key} type="text" aria-label={p.label} aria-pressed={!pendingStart && period === p.key}
                 className="nj-month-shortcut" onClick={() => commitPreset(p.key)}>
@@ -75,9 +75,6 @@ export function DispatchPeriodPicker({ id: providedId, period, startDate, endDat
             ))}
           </div>
           <div className="nj-date-main" onMouseLeave={() => { if (pendingStart) setHover(null); }}>
-            <div className="dp-v2-period-cal-tip">
-              {pendingStart ? `已选开始 ${pendingStart}，请再点选结束日期` : '点选起止日期自选统计区间'}
-            </div>
             <Calendar
               panel panelWidth="100%" panelTodayBtn={false} mode="month" dayStartOfWeek={1}
               {...((pendingStart || activeStart) ? { value: pendingStart || activeStart } : {})}
