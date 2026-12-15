@@ -532,6 +532,48 @@ test("current forms: salesperson customer query with selected hall binds contigu
     assert.equal(res.items[0]!.id, customerId);
     client.done();
 });
+test("current forms: salesperson customer query without selected hall is restricted to own hall default retail customer", async () => {
+    const customerId = sid("customer", 2202);
+    const client = new Client([
+        begin(),
+        identity(),
+        total("1", (values, sql) => {
+            assert.deepEqual(values, ["", hall]);
+            assert.match(sql, /h\.enabled AND h\.id = \$2::uuid AND h\.default_customer_id = r\.id/);
+        }),
+        page([item({ id: customerId, name: "本厅零售客户", code: "C002", hall_id: hall, hall_name: "本营业厅" })], (values, sql) => {
+            assert.deepEqual(values, ["", hall, hall, actor.accountId, 20, 0]);
+            assert.match(sql, /h\.enabled AND h\.id = \$2::uuid AND h\.default_customer_id = r\.id/);
+            assert.match(sql, /\(sh\.hall_id = \$3::uuid OR sh\.created_by_account_id = \$4::uuid\)/);
+            assert.match(sql, /LIMIT \$5 OFFSET \$6/);
+        }),
+        commit(),
+    ]);
+    const res = await reader(client).readSalesReferences(actor, { ...reference("customer"), hallId: null }, signal());
+    assert.equal(res.items.length, 1);
+    assert.equal(res.items[0]!.id, customerId);
+    assert.equal(res.items[0]!.hallId, hall);
+    assert.equal(res.items[0]!.hallName, "本营业厅");
+    client.done();
+
+    const scopedClient = new Client([
+        begin(),
+        identity(),
+        total("1", (values, sql) => {
+            assert.deepEqual(values, ["", [hall], hall]);
+            assert.match(sql, /h\.enabled AND h\.id = ANY\(\$2::uuid\[\]\) AND h\.id = \$3::uuid AND h\.default_customer_id = r\.id/);
+        }),
+        page([item({ id: customerId, name: "本厅零售客户", code: "C002", hall_id: hall, hall_name: "本营业厅" })], (values, sql) => {
+            assert.deepEqual(values, ["", [hall], hall, [hall], hall, actor.accountId, 20, 0]);
+            assert.match(sql, /LIMIT \$7 OFFSET \$8/);
+        }),
+        commit(),
+    ]);
+    const scopedRes = await reader(scopedClient, { async authorize() { return { kind: "halls", hallIds: [hall] }; } })
+        .readSalesReferences(actor, { ...reference("customer"), hallId: null }, signal());
+    assert.equal(scopedRes.items.length, 1);
+    scopedClient.done();
+});
 test("current forms: caller mutations after authorizer await cannot change captured hall/target batch or grant", async () => {
     let unblock!: () => void;
     const blocked = new Promise<void>(resolve => { unblock = resolve; });

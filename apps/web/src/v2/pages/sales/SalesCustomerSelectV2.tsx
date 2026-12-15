@@ -17,6 +17,7 @@ import type { V2SalesSession } from './session.ts';
 export function SalesCustomerSelectV2(p: {
   session: V2SalesSession;
   hallId: string | null;
+  useListReferences?: boolean;
   value: CurrentSalesReferenceItem | null;
   disabled?: boolean;
   refreshing?: boolean;
@@ -51,19 +52,28 @@ export function SalesCustomerSelectV2(p: {
     setLoading(true);
     setError(false);
     try {
-      const res = await p.session.current.readSalesReferences({
-        kind: 'customer',
-        hallId: p.hallId ? entityId('hall', p.hallId) : null,
-        search: term,
-        page: nextPage,
-        pageSize: 20,
-      }, signal);
+      let nextItems: readonly CurrentSalesReferenceItem[];
+      let exactTotal: bigint;
+      let nextRecAvailable = false;
+      if (p.useListReferences) {
+        const res = await p.session.references.readReferences({
+          parameters: { kind: 'customer', search: term, page: nextPage, pageSize: 20 },
+          signal, identity: scope.identity, routeInstanceId: scope.routeInstanceId, entityId: null,
+        });
+        nextItems = res.items.map(row => ({ id: row.id, name: row.label, code: null, hallId: null, hallName: null, paymentMethodId: null, paymentMethodName: null }));
+        exactTotal = BigInt(res.exactTotal);
+      } else {
+        const res = await p.session.current.readSalesReferences({ kind: 'customer', hallId: p.hallId ? entityId('hall', p.hallId) : null, search: term, page: nextPage, pageSize: 20 }, signal);
+        nextItems = res.items;
+        exactTotal = res.exactTotal;
+        nextRecAvailable = res.recommendationAvailability === 'AVAILABLE';
+      }
       if (signal.aborted || seq !== reqSeqRef.current) return;
-      setRecAvailable(res.recommendationAvailability === 'AVAILABLE');
+      setRecAvailable(nextRecAvailable);
       setPage(nextPage);
-      setHasMore(BigInt(nextPage) * 20n < res.exactTotal && res.items.length > 0);
+      setHasMore(BigInt(nextPage) * 20n < exactTotal && nextItems.length > 0);
       setItems(prev => {
-        const merged = append ? [...prev, ...res.items] : [...res.items];
+        const merged = append ? [...prev, ...nextItems] : [...nextItems];
         const deduped = [...new Map(merged.map(row => [row.id, row])).values()];
         const map = new Map(itemByIdRef.current);
         for (const row of deduped) map.set(row.id, row);
@@ -82,9 +92,9 @@ export function SalesCustomerSelectV2(p: {
         setLoading(false);
       }
     }
-  }, [p.session, p.hallId, p.denied]);
+  }, [p.session, p.hallId, p.useListReferences, p.denied]);
 
-  // Reset cached list whenever hall changes; abort any in-flight request or debounce timer
+  // Reset cached list whenever hall or source changes; abort any in-flight request or debounce timer
   useEffect(() => {
     ctrlRef.current?.abort();
     ctrlRef.current = null;
@@ -100,7 +110,7 @@ export function SalesCustomerSelectV2(p: {
     setHasMore(false);
     setError(false);
     if (open) void fetchPage(search, 1, false);
-  }, [p.hallId]);
+  }, [p.hallId, p.useListReferences]);
 
   useEffect(() => () => {
     ctrlRef.current?.abort();

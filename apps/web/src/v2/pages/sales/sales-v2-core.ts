@@ -69,6 +69,15 @@ export function getSalesRoleCapabilities(principal: Pick<AuthenticationPrincipal
   };
 }
 
+export function resolveSalesListCustomerScope(
+  role: SalesOperationalRole,
+  selectedFilterHallIds: readonly string[],
+): { readonly hallId: string | null; readonly useListReferences: boolean } {
+  if (role === 'FINANCE') return { hallId: null, useListReferences: true };
+  if (role === 'SALESPERSON') return { hallId: null, useListReferences: false };
+  return { hallId: selectedFilterHallIds.length === 1 ? selectedFilterHallIds[0]! : null, useListReferences: false };
+}
+
 export function ownsSalesDraft(
   header: Pick<SalesDetailDto['document']['header'], 'hallId' | 'createdByAccountId'>,
   principal: Pick<AuthenticationPrincipal, 'role' | 'roles' | 'accountId' | 'hallId'>,

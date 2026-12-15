@@ -21,6 +21,7 @@ import {
   parseDiscountTenths,
   parseYuanToMinor,
   requiresPreservingFactsMode,
+  resolveSalesListCustomerScope,
   resolveSalesRowPriceDisplay,
   salesPricingSignature,
   salesRowNeedsZeroConfirmation,
@@ -1219,4 +1220,13 @@ test('Step 2 regressions: atomic addProductRow, uncreated sizeGroup size, and re
   assert.equal(sess.getSnapshot().draft.rows[0]!.product.lastDealDate, '2026-11-20');
 
   scope.dispose();
+});
+
+test('sales list customer scope locks salesperson to own-hall lookup and routes finance to list references', () => {
+  assert.deepEqual(resolveSalesListCustomerScope('SALESPERSON', []), { hallId: null, useListReferences: false });
+  assert.deepEqual(resolveSalesListCustomerScope('SALESPERSON', [entityId('hall', uid(1))]), { hallId: null, useListReferences: false });
+  assert.deepEqual(resolveSalesListCustomerScope('FINANCE', [entityId('hall', uid(1))]), { hallId: null, useListReferences: true });
+  assert.deepEqual(resolveSalesListCustomerScope('ADMIN', []), { hallId: null, useListReferences: false });
+  assert.deepEqual(resolveSalesListCustomerScope('ADMIN', [entityId('hall', uid(1))]), { hallId: entityId('hall', uid(1)), useListReferences: false });
+  assert.deepEqual(resolveSalesListCustomerScope('WAREHOUSE', [entityId('hall', uid(1)), entityId('hall', uid(2))]), { hallId: null, useListReferences: false });
 });
