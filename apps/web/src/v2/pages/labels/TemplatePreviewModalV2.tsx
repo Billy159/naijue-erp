@@ -12,7 +12,7 @@ import {
   type LabelApiClient,
   type LabelKind,
   type LabelProductWorkspace,
-} from '../../../app/runtime/labels/api.ts';
+} from '../../../labels/api.ts';
 import { UiButton, UiModal, UiStatusTag } from '../../ui/index.ts';
 import { pickSampleForTemplate } from './labels-core.ts';
 

@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import type { NormalSalesRow } from './normal-list-reader.ts';
+import type { NormalSalesRow } from '../../../documents/normal-list-reader.ts';
 export function CategoryTags({summary,more}:{summary:NormalSalesRow['categorySummary'];more?:(anchor:HTMLButtonElement)=>void}){
  if(!summary)return <span className="tc-product-tags">分类统计未提供</span>;
  if(summary.basis==='UNKNOWN')return <span className="tc-product-tags" title="历史单据未记录分类；未按当前商品资料推断">历史未记录分类</span>;

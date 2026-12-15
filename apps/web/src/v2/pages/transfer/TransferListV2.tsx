@@ -8,9 +8,9 @@ import { transferCount, transferPageFacts, transferUpdatedMinute, type TransferP
 import { transferParameters } from '../../../transfers/model.ts';
 import { assertTransferDetailsUnchanged, createTransferYintaiWorkbook, runConcurrent, triggerXlsxDownload } from '../../../transfers/yintai-export.ts';
 import { createHttpJsonQuery, HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
-import { documentDateOrderMessage } from '../../../app/runtime/documents/date-order-message.ts';
-import { documentRowKey } from '../../../app/runtime/documents/normal-list-reader.ts';
-import { useDocumentListTotals, renderTransferTotalsSummary } from '../../../app/runtime/documents/document-list-totals.tsx';
+import { documentDateOrderMessage } from '../../../documents/date-order-message.ts';
+import { documentRowKey } from '../../../documents/normal-list-reader.ts';
+import { useDocumentListTotals, renderTransferTotalsSummary } from '../../../documents/document-list-totals.tsx';
 import {
   documentStatusChoices,
   UiBatchBar,

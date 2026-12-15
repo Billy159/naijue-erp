@@ -17,7 +17,7 @@ import { FullCategoryTags } from './category-tags.tsx';
 import { DocumentDetailBack } from './document-detail-back.tsx';
 import { DocumentDetailFooter, DocumentDetailSummary } from './document-detail-footer.tsx';
 import { DocumentHistoryDialog } from './document-history-dialog.tsx';
-import { formatExactMoney } from './document-list-totals.tsx';
+import { formatExactMoney } from '../../../documents/document-list-totals.tsx';
 import { DocumentLabelHeaderActions, DocumentRowLabelTrigger, type DocumentLabelLineInput } from '../labels/document-label-actions.tsx';
 
 function PurchaseScanReadOnly(p: { detail: PurchaseDetailDto; anchor: HTMLButtonElement; close: () => void }) {

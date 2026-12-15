@@ -8,8 +8,8 @@ import type {
   StocktakeProductPage,
   StocktakeReferences,
   StocktakeSaveDraftInput,
-} from '../../../../../../packages/application/src/stocktake-ports.ts';
-import { createHttpJsonQuery, type HttpQueryOptions } from '../../../transport/http-query.ts';
+} from '../../../../packages/application/src/stocktake-ports.ts';
+import { createHttpJsonQuery, type HttpQueryOptions } from '../transport/http-query.ts';
 
 export function createStocktakeHttpClient(options: HttpQueryOptions) {
   const http = createHttpJsonQuery(options);

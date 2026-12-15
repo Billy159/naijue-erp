@@ -3,13 +3,13 @@ import type { ProductReadOnlyReader } from '../../../inventory/product-contracts
 import { CandidateSelect } from '../inventory/candidates.tsx';
 import {candidateQuery,useCandidateScroll,CandidateScrollStatus} from '../common/ui/candidate-scroll.tsx';
 import { ExpandCaret } from '../common/ui/expand-caret.tsx';
-import {documentDateOrderMessage} from './date-order-message.ts';
+import {documentDateOrderMessage} from '../../../documents/date-order-message.ts';
 import {useTransferCategoryPopover} from './transfer-category-popover.tsx';
 import {Pagination} from '../common/ui/pagination.tsx';
-import {renderTransferTotalsSummary,useDocumentListTotals} from './document-list-totals.tsx';
+import {renderTransferTotalsSummary,useDocumentListTotals} from '../../../documents/document-list-totals.tsx';
 import {useState,useEffect,useLayoutEffect,useRef,useMemo,useSyncExternalStore} from 'react';
 import type {ReplicaTransferSession} from './transfers-session.ts';
-import {documentRowKey,type NormalTransferRow} from './normal-list-reader.ts';
+import {documentRowKey,type NormalTransferRow} from '../../../documents/normal-list-reader.ts';
 import {emptyTransferFilter,type TransferFilterDraft,type TransferWarehouse,type TransferWarehouseReader,type TransferListQuery} from '../../../transfers/contracts.ts';
 import {transferParameters,transferStatusLabels} from '../../../transfers/model.ts';
 import {transferPageFacts,transferCount,transferUpdatedMinute,type TransferPageSize} from '../../../transfers/format.ts';

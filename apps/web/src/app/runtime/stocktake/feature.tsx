@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { hasAnyStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { MountedReplicaPage, Navigate, ReadyPageOptions } from '../common/feature-contracts.ts';
-import { createStocktakeHttpClient } from './client.ts';
+import { createStocktakeHttpClient } from '../../../stocktake/client.ts';
 import { StocktakeDocumentPage, StocktakeListPage } from './stocktake-page.tsx';
 
 function parseStocktakeRoute(route: string): { readonly mode: 'list' } | { readonly mode: 'doc'; readonly id: string | null } {

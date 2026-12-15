@@ -262,6 +262,12 @@ test("architecture gate: strict layered import matrix (runtime and type imports)
         if (resolved.startsWith("apps/api/") || resolved.startsWith("adapters/") || resolved.startsWith("node:") || ["fastify", "pg", "sharp"].includes(resolved)) {
           violations.push(`${rel} -> ${resolved} (apps/web cannot import backend API, adapters, server packages, or node:* builtins)`);
         }
+        if (rel.startsWith("apps/web/src/v2/") && resolved.startsWith("apps/web/src/app/")) {
+          violations.push(`${rel} -> ${resolved} (apps/web/src/v2 must remain decoupled from legacy apps/web/src/app; place shared modules under apps/web/src/<domain>/)`);
+        }
+        if (!rel.startsWith("apps/web/src/app/") && !rel.startsWith("apps/web/src/v2/") && (resolved.startsWith("apps/web/src/app/") || resolved.startsWith("apps/web/src/v2/"))) {
+          violations.push(`${rel} -> ${resolved} (shared apps/web/src/<domain> modules cannot depend upward on app/ or v2/ UI shells)`);
+        }
       } else if (/^apps\/api\/src\/[^/]+-http\.ts$/.test(rel)) {
         if (resolved.startsWith("adapters/")) {
           violations.push(`${rel} -> ${resolved} (HTTP plugins in apps/api/src/*-http.ts must depend on packages/application ports, never adapters/*)`);
@@ -916,7 +922,10 @@ test("architecture gate: cross-layer module RBAC matrix (finance ADMIN|FINANCE, 
 });
 
 test("architecture gate: CUTOFF_HISTORY sales with empty sales_settlement are unconditionally counted as wholesale credit AR", () => {
-  const financeReaderSrc = fs.readFileSync(path.join(REPO_ROOT, "adapters/postgres/src/finance-query-reader.ts"), "utf8");
+  const financeReaderSrc = [
+    "adapters/postgres/src/finance-query-reader.ts",
+    "adapters/postgres/src/finance-query-shared.ts",
+  ].map(rel => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8")).join("\n");
   const salesArBlock = /SELECT 'CUSTOMER'::text,\s*h\.customer_id[\s\S]{0,1200}?FROM naijue_erp\.sales_header h[\s\S]{0,300}?UNION ALL/.exec(financeReaderSrc);
   assert.ok(salesArBlock, "finance-query-reader.ts partyMovementsCte must include CUSTOMER sales_header AR block");
   assert.doesNotMatch(salesArBlock[0]!, /stock_basis/, "partyMovementsCte CUSTOMER AR block must not filter out CUTOFF_HISTORY sales by stock_basis");

@@ -7,7 +7,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { ReadContext } from '../src/loading/read-scope.ts';
-import { ordinaryTransferTotalsResponse } from '../src/app/runtime/documents/normal-list-reader.ts';
+import { ordinaryTransferTotalsResponse } from '../src/documents/normal-list-reader.ts';
 
 const REPO_ROOT = process.cwd();
 
@@ -71,7 +71,7 @@ test('global Pagination omits current-range copy and renders right-aligned plain
             renderSalesTotalsSummary,
             renderTransferTotalsSummary,
             useDocumentListTotals,
-          } from './apps/web/src/app/runtime/documents/document-list-totals.tsx';
+          } from './apps/web/src/documents/document-list-totals.tsx';
         `,
         resolveDir: REPO_ROOT,
         sourcefile: 'totals-entry.tsx',

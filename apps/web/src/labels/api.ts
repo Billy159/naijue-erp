@@ -7,12 +7,12 @@ import type {
   LabelSizeDefaultGroup,
   LabelTemplateListResult,
   LabelTemplateMeta,
-} from '../../../../../../packages/application/src/label-printing-ports.ts';
+} from '../../../../packages/application/src/label-printing-ports.ts';
 import {
   checkLabelBridgeCache,
   putLabelBridgeCache,
-} from '../../../components/local-print-bridge.ts';
-import { HttpQueryError } from '../../../transport/http-query.ts';
+} from '../components/local-print-bridge.ts';
+import { HttpQueryError } from '../transport/http-query.ts';
 
 export type {
   GarmentScope,

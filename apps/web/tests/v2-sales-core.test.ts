@@ -33,7 +33,7 @@ import {
 } from '../src/v2/pages/sales/sales-v2-core.ts';
 import { getSalesRowQuantity, V2SalesMatrixSession } from '../src/v2/pages/sales/session.ts';
 import { buildSalesHallChoices } from '../src/v2/pages/sales/adapters.ts';
-import { salesDraftCategories } from '../src/app/runtime/documents/sales-detail-summary.ts';
+import { salesDraftCategories } from '../src/documents/sales-detail-summary.ts';
 import { ReadScope } from '../src/loading/read-scope.ts';
 import type { CurrentFormProduct, CurrentFormSku } from '../../../packages/application/src/current-form-ports.ts';
 

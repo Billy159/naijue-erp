@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { checkLabelBridgeCompletedJobs, downloadLocalPrintHelper, isLocalPrintHelperOutdated, openLabelInBarTender, openLocalPrinterPreferences, pollLabelBarTenderEdit, previewLabelViaBridge, printLabelsViaBridge, probeLocalPrintBridge, selfUpdateLocalPrintHelper, type LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
-import { base64ToUint8, downloadBtwFileToBrowser, formatLabelSizeText, labelTemplateCacheKey, pickPreferredLabelPrinter, savePreferredLabelPrinter, setLabelPrintActive, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult } from './api.ts';
+import { base64ToUint8, downloadBtwFileToBrowser, formatLabelSizeText, labelTemplateCacheKey, pickPreferredLabelPrinter, savePreferredLabelPrinter, setLabelPrintActive, syncTemplatesToLocalBridge, type LabelApiClient, type LabelPrintBatchResult } from '../../../labels/api.ts';
 
 export interface LabelPrintModalProps {
   readonly api: LabelApiClient; readonly batch: LabelPrintBatchResult; readonly requestedItems?: readonly { readonly skuId: string; readonly quantity: number }[]; readonly title?: string; readonly sessionScope?: string;

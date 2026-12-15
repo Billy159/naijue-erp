@@ -1,12 +1,12 @@
-import type { InventoryLedgerEntry } from '../../../inventory/ledger-contracts.ts';
-import type { ReadScope } from '../../../loading/read-scope.ts';
-import type { QueryRead } from '../../../loading/latest-query.ts';
-import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
-import { createSalesHttpReader } from '../../../sales/http-reader.ts';
-import { createTransferHttpReader } from '../../../transfers/http-reader.ts';
-import { createPurchaseHttpClient } from '../../../purchases/http-client.ts';
+import type { InventoryLedgerEntry } from '../inventory/ledger-contracts.ts';
+import type { ReadScope } from '../loading/read-scope.ts';
+import type { QueryRead } from '../loading/latest-query.ts';
+import { HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
+import { createSalesHttpReader } from '../sales/http-reader.ts';
+import { createTransferHttpReader } from '../transfers/http-reader.ts';
+import { createPurchaseHttpClient } from '../purchases/http-client.ts';
 import { createStocktakeHttpClient } from '../stocktake/client.ts';
-import { entityId } from '../../../../../../packages/domain/src/values.ts';
+import { entityId } from '../../../../packages/domain/src/values.ts';
 
 export async function resolveInventorySourceRoute({ http, scope, entry, signal: clickSignal }: {
  readonly http: HttpQueryOptions; readonly scope: ReadScope; readonly entry: InventoryLedgerEntry; readonly signal?: AbortSignal;

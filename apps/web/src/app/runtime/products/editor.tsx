@@ -17,7 +17,7 @@ import { DraftEditorBarcodes } from './editor-draft-barcodes.tsx';
 import { EditorStock } from './editor-stock.tsx';
 import { InlineCatalogueEntry } from './inline-catalogue.tsx';
 import { EditorChoice,SpecSelection } from './editor-fields.tsx';
-import { productThicknessOptions,productCollarOptions,productTrouserOptions,productShapeOptions } from './attribute-options.ts';
+import { productThicknessOptions,productCollarOptions,productTrouserOptions,productShapeOptions } from '../../../products/attribute-options.ts';
 import type { SourceProductEditorOptions } from './editor-entry.tsx';
 import { BARCODE_SCHEMES } from '../../../../../../packages/application/src/barcode-generation.ts';
 const currentSchemeId=BARCODE_SCHEMES.y2026, priorSchemeId=BARCODE_SCHEMES.y2023;

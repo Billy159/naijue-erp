@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AnalysisMeta, AnalysisRole, Period } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { Pagination } from '../common/ui/pagination.tsx';
-import type { Filters } from './api.ts';
+import type { Filters } from '../../../dispatch/api.ts';
 import { RankingTable } from './ranking-table.tsx';
 import { ProductDrawer } from './product-drawer.tsx';
 import { money, useRead, type Source } from './shared.tsx';

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createLabelApiClient, type LabelKind, type LabelPrintBatchResult } from '../../../app/runtime/labels/api.ts';
+import { createLabelApiClient, type LabelKind, type LabelPrintBatchResult } from '../../../labels/api.ts';
 import { LabelPrintModalV2 } from '../labels/LabelPrintModalV2.tsx';
 import { UiAlertBar, UiButton, UiCellLink, UiDetailTable, UiFilterInput, UiModal } from '../../ui/index.ts';
 export interface PurchaseLabelLineInput { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string; readonly sizeName: string; readonly quantity: string }

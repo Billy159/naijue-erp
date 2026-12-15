@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { CurrentSalesReferenceItem } from '../../../../../../packages/application/src/current-form-ports.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
-import { salesPaymentSummary } from '../../../app/runtime/documents/sales-payment-summary.ts';
+import { salesPaymentSummary } from '../../../documents/sales-payment-summary.ts';
 import type { SalesDetailDto, SalesLineDto } from '../../../sales/contracts.ts';
 import { salesHallLabel } from '../../../sales/historical-hall.ts';
 import { HistoricalHallNote } from '../../../sales/historical-hall-note.tsx';

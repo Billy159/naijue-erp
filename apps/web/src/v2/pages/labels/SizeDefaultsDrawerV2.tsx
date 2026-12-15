@@ -4,7 +4,7 @@ import {
   type GarmentScope,
   type LabelApiClient,
   type LabelSizeDefaultGroup,
-} from '../../../app/runtime/labels/api.ts';
+} from '../../../labels/api.ts';
 import {
   UiAlertBar,
   UiButton,

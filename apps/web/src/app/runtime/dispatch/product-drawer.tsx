@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { AnalysisProduct as Product, HallAnalysis, Option, Spec, StockCell } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { donorPolicy, routeQuantity } from '../../../../../../packages/application/src/merchandise-analysis-engine.ts';
-import type { Filters } from './api.ts';
+import type { Filters } from '../../../dispatch/api.ts';
 import { money, Tag, Trend, useRead, type Source } from './shared.tsx';
 
 type Match = (spec: Spec) => boolean;

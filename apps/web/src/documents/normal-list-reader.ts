@@ -1,15 +1,15 @@
-import { historicalHallFields } from '../../../sales/historical-hall.ts';
-import type { SalesUnifiedListPage, SalesUnifiedSummary, DocumentListIdentity } from '../../../../../../packages/application/src/sales-query-ports.ts';
-import type { TransferUnifiedListPage, TransferUnifiedSummary } from '../../../../../../packages/application/src/transfer-query-ports.ts';
-import { parseSalesListQuery } from '../../../../../../packages/application/src/sales-query-validation.ts';
-import { parseTransferListQuery } from '../../../../../../packages/application/src/transfer-query-validation.ts';
-import { entityId, type EntityKind } from '../../../../../../packages/domain/src/values.ts';
-import { salesListResponse } from '../../../sales/response-validation.ts';
-import { transferListResponse, transferDetailResponse } from '../../../transfers/response-validation.ts';
-import type { SalesListQuery } from '../../../sales/contracts.ts';
-import type { TransferListQuery } from '../../../transfers/contracts.ts';
-import { createHttpJsonQuery, type HttpQueryOptions } from '../../../transport/http-query.ts';
-import type { QueryRead } from '../../../loading/latest-query.ts';
+import { historicalHallFields } from '../sales/historical-hall.ts';
+import type { SalesUnifiedListPage, SalesUnifiedSummary, DocumentListIdentity } from '../../../../packages/application/src/sales-query-ports.ts';
+import type { TransferUnifiedListPage, TransferUnifiedSummary } from '../../../../packages/application/src/transfer-query-ports.ts';
+import { parseSalesListQuery } from '../../../../packages/application/src/sales-query-validation.ts';
+import { parseTransferListQuery } from '../../../../packages/application/src/transfer-query-validation.ts';
+import { entityId, type EntityKind } from '../../../../packages/domain/src/values.ts';
+import { salesListResponse } from '../sales/response-validation.ts';
+import { transferListResponse, transferDetailResponse } from '../transfers/response-validation.ts';
+import type { SalesListQuery } from '../sales/contracts.ts';
+import type { TransferListQuery } from '../transfers/contracts.ts';
+import { createHttpJsonQuery, type HttpQueryOptions } from '../transport/http-query.ts';
+import type { QueryRead } from '../loading/latest-query.ts';
 type Wire<T> = T extends bigint ? string : T extends string|number|boolean|null ? T : T extends readonly (infer V)[] ? readonly Wire<V>[] : T extends object ? {readonly [K in keyof T]:Wire<T[K]>} : T;
 export type NormalSalesPage=Wire<SalesUnifiedListPage>;
 export type NormalSalesRow=Wire<SalesUnifiedSummary> & {readonly currentPureReturn?: true};
@@ -66,8 +66,8 @@ function transferCategoryReader(http: ReturnType<typeof createHttpJsonQuery>, cu
  };
 }
 
-import type { OrdinaryDocumentPage, OrdinarySalesSummary, OrdinaryTransferSummary, OrdinaryDocumentTotals, OrdinarySalesTotals, OrdinarySalesTotalsQuery, OrdinaryTransferTotals, OrdinaryTransferTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query.ts';
-import { parseOrdinarySalesTotalsQuery, parseOrdinaryTransferTotalsQuery } from '../../../../../../packages/application/src/ordinary-document-query.ts';
+import type { OrdinaryDocumentPage, OrdinarySalesSummary, OrdinaryTransferSummary, OrdinaryDocumentTotals, OrdinarySalesTotals, OrdinarySalesTotalsQuery, OrdinaryTransferTotals, OrdinaryTransferTotalsQuery } from '../../../../packages/application/src/ordinary-document-query.ts';
+import { parseOrdinarySalesTotalsQuery, parseOrdinaryTransferTotalsQuery } from '../../../../packages/application/src/ordinary-document-query.ts';
 export type OrdinarySalesPage=Wire<OrdinaryDocumentPage<OrdinarySalesSummary>>;
 export type OrdinaryTransferPage=Wire<OrdinaryDocumentPage<OrdinaryTransferSummary>>;
 export type OrdinarySalesTotalsPage=Wire<OrdinaryDocumentTotals<OrdinarySalesTotals>>;

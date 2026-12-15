@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { AnalysisItem as Item, AnalysisList, PriceHall, RouteSummary } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
-import type { Filters } from './api.ts';
+import type { Filters } from '../../../dispatch/api.ts';
 import { money, pct, Tag, Trend } from './shared.tsx';
 
 type Sort = Filters['sortCol'];

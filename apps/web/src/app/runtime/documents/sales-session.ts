@@ -5,10 +5,10 @@ import { SalesProposalSession } from '../../../current-form/sales-proposal.ts';
 import { SalesNewDocumentSession, createSalesPreparationHttpClient } from '../../../current-form/sales-create.ts';
 import { createSalesHttpReader } from '../../../sales/http-reader.ts';
 import { LatestQuery } from '../../../loading/latest-query.ts';
-import { createOrdinaryListReader, type OrdinarySalesPage, type NormalSalesPage } from './normal-list-reader.ts';
+import { createOrdinaryListReader, type OrdinarySalesPage, type NormalSalesPage } from '../../../documents/normal-list-reader.ts';
 import { createSalesCommandHttpClient } from '../../../sales/commands/http-client.ts';
 import { SalesEditorSession } from '../../../sales/commands/editor-session.ts';
-import type { NormalSalesRow } from './normal-list-reader.ts';
+import type { NormalSalesRow } from '../../../documents/normal-list-reader.ts';
 import type {SalesListQuery} from '../../../sales/contracts.ts';
 import type { ReplicaSession } from '../common/session.ts';
 

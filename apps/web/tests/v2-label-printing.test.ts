@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { canAccessRoute } from '../src/v2/app/route-registry-core.ts';
-import type { LabelProductWorkspace, LabelSizeDefaultGroup } from '../src/app/runtime/labels/api.ts';
-import { STANDARD_SIZE_PRESETS } from '../src/app/runtime/labels/size-reference.ts';
+import type { LabelProductWorkspace, LabelSizeDefaultGroup } from '../src/labels/api.ts';
+import { STANDARD_SIZE_PRESETS } from '../src/labels/size-reference.ts';
 import {
   MAX_PRINT_BATCH_SKUS,
   applyExcelReferenceToDefaultDraft,

@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { hasAnyStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { FeatureRuntime, ReadyPageOptions } from '../common/feature-contracts.ts';
-import { createDispatchReferenceHttpClient } from './api.ts';
+import { createDispatchReferenceHttpClient } from '../../../dispatch/api.ts';
 import { DispatchReferencePage } from './dispatch-page.tsx';
 import { ensureDispatchReferenceStyles } from './styles.ts';
 

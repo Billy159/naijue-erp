@@ -5,11 +5,11 @@ import { HistoricalHallNote } from '../../../sales/historical-hall-note.tsx';
 import {useEffect,useState} from 'react';
 import {SaleDialog} from './native-dialog.tsx';
 import {FullCategoryTags} from './category-tags.tsx';
-import {salesQuantitySummary,salesExchangeSummary,salesSignedFlowSummary} from './sales-detail-summary.ts';
+import {salesQuantitySummary,salesExchangeSummary,salesSignedFlowSummary} from '../../../documents/sales-detail-summary.ts';
 import type {SalesDetailDto} from '../../../sales/contracts.ts';
 import {salesInputMoney} from '../../../sales/commands/form-model.ts';
 import {salesStatusLabels} from '../../../sales/model.ts';
-import {salesPaymentSummary} from './sales-payment-summary.ts';
+import {salesPaymentSummary} from '../../../documents/sales-payment-summary.ts';
 import {DocumentLabelHeaderActions,DocumentRowLabelTrigger,type DocumentLabelLineInput} from '../labels/document-label-actions.tsx';
 export function SalesReadBody(p:{detail:SalesDetailDto;deferHistoricalHall?:boolean;hideLabelActions?:boolean;actions:React.ReactNode;backAction?:React.ReactNode;title?:string;noteControl?:React.ReactNode;viewSku?:(skuId:string,label:string)=>void}){
  const {document:d,referenceNames:n}=p.detail,h=d.header,money=salesInputMoney;

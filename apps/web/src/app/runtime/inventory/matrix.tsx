@@ -7,9 +7,9 @@ import { cellLabel, matrixCellLabel, matrixTotalLabel } from '../../../inventory
 import { InventoryWindowModel, inventorySectionKey, inventorySectionScrollLeft, type InventoryLogicalCell, type InventoryWindowRow, type InventoryWindowLayout, type InventoryWindowViewport } from '../../../inventory/windowing/model.ts';
 import { createInventoryRenderPlan, type InventoryColumnPart } from '../../../inventory/windowing/render-plan.ts';
 import { inventoryMatrixDimensions } from '../../../inventory/matrix-geometry.ts';
-import { inventoryMeasurementKey } from './measurement-key.ts';
+import { inventoryMeasurementKey } from '../../../inventory/measurement-key.ts';
 import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
-import { observeInventoryFontGeometry } from './font-measurement.ts';
+import { observeInventoryFontGeometry } from '../../../inventory/font-measurement.ts';
 export type DisplaySettings = InventoryDisplaySettings;
 export const defaults: DisplaySettings = defaultDisplaySettings;
 interface Props {visible:boolean;data:InventoryPageRows;settings:DisplaySettings;viewport:RefObject<HTMLDivElement|null>;foldProducts:ReadonlySet<string>;foldColors:ReadonlySet<string>;toggleProduct:(id:string)=>void;toggleColor:(id:string)=>void;onCell:(targets:readonly InventoryCellTarget[])=>void;onProduct:(product:Selection)=>void}

@@ -1,7 +1,7 @@
-import type { DispatchDays, DispatchReferenceMetaDto, DispatchReplenishmentHintDto } from '../../../../../../packages/application/src/dispatch-reference-contracts.ts';
-import type { AnalysisList, AnalysisListFilter, AnalysisMeta, AnalysisProduct } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
-import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
-import { resolveSameOriginBase } from '../../../transport/http-stream.ts';
+import type { DispatchDays, DispatchReferenceMetaDto, DispatchReplenishmentHintDto } from '../../../../packages/application/src/dispatch-reference-contracts.ts';
+import type { AnalysisList, AnalysisListFilter, AnalysisMeta, AnalysisProduct } from '../../../../packages/application/src/merchandise-analysis-contracts.ts';
+import { HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
+import { resolveSameOriginBase } from '../transport/http-stream.ts';
 
 export class DispatchReferenceHttpError extends Error {
   readonly status: number;

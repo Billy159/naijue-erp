@@ -18,7 +18,7 @@ import {
 import { createReplenishmentHttpPlugin } from "../apps/api/src/replenishment-http.ts";
 import { createStocktakeHttpPlugin } from "../apps/api/src/stocktake-http.ts";
 import { createOriginalWorkbook, sanitizeWorksheetTitle } from "../apps/web/src/workbook/xlsx-workbook.ts";
-import { resolveInventorySourceRoute } from "../apps/web/src/app/runtime/documents/inventory-source-navigation.ts";
+import { resolveInventorySourceRoute } from "../apps/web/src/documents/inventory-source-navigation.ts";
 import { ReadContext } from "../apps/web/src/loading/read-scope.ts";
 import {
   canViewConfidentialProductPrices,

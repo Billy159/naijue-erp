@@ -1,7 +1,7 @@
 import { BARCODE_SCHEMES } from '../../../../../../packages/application/src/barcode-generation.ts';
 import { CATALOGUE_PRICE_KEYS, type CataloguePriceKey } from '../../../../../../packages/application/src/catalogue-price-input.ts';
 import { hasAnyStaffRole, type RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
-import { productCollarOptions, productShapeOptions, productThicknessOptions, productTrouserOptions } from '../../../app/runtime/products/attribute-options.ts';
+import { productCollarOptions, productShapeOptions, productThicknessOptions, productTrouserOptions } from '../../../products/attribute-options.ts';
 import type { CategoryTreeIndex } from '../../../product-categories/tree-model.ts';
 import type { ProductSettingTab } from '../../../product-settings/size-groups/contracts.ts';
 import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';

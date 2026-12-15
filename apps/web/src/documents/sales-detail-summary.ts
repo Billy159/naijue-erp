@@ -1,6 +1,6 @@
-import {salesInputMoney} from '../../../sales/commands/form-model.ts';
-import type {SalesDetailDto} from '../../../sales/contracts.ts';
-import type {SalesProposalSnapshot} from '../../../current-form/sales-proposal.ts';
+import {salesInputMoney} from '../sales/commands/form-model.ts';
+import type {SalesDetailDto} from '../sales/contracts.ts';
+import type {SalesProposalSnapshot} from '../current-form/sales-proposal.ts';
 
 export function unchangedSalesCategorySummary(detail:SalesDetailDto|undefined,state:Pick<SalesProposalSnapshot,'draft'|'entries'|'lineEdit'>){
  const summary=detail?.categorySummary;
