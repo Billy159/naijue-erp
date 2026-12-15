@@ -58,29 +58,12 @@ export function SalesCustomerSelectV2(p: {
       if (p.useListReferences) {
         const res = await p.session.references.readReferences({
           parameters: { kind: 'customer', search: term, page: nextPage, pageSize: 20 },
-          signal,
-          identity: scope.identity,
-          routeInstanceId: scope.routeInstanceId,
-          entityId: null,
+          signal, identity: scope.identity, routeInstanceId: scope.routeInstanceId, entityId: null,
         });
-        nextItems = res.items.map(row => ({
-          id: row.id,
-          name: row.label,
-          code: null,
-          hallId: null,
-          hallName: null,
-          paymentMethodId: null,
-          paymentMethodName: null,
-        }));
+        nextItems = res.items.map(row => ({ id: row.id, name: row.label, code: null, hallId: null, hallName: null, paymentMethodId: null, paymentMethodName: null }));
         exactTotal = BigInt(res.exactTotal);
       } else {
-        const res = await p.session.current.readSalesReferences({
-          kind: 'customer',
-          hallId: p.hallId ? entityId('hall', p.hallId) : null,
-          search: term,
-          page: nextPage,
-          pageSize: 20,
-        }, signal);
+        const res = await p.session.current.readSalesReferences({ kind: 'customer', hallId: p.hallId ? entityId('hall', p.hallId) : null, search: term, page: nextPage, pageSize: 20 }, signal);
         nextItems = res.items;
         exactTotal = res.exactTotal;
         nextRecAvailable = res.recommendationAvailability === 'AVAILABLE';

@@ -723,19 +723,8 @@ export function SalesListV2(p: {
                 label: '客户',
                 active: draft.customer.length > 0,
                 render: () => {
-                  const customerScope = resolveSalesListCustomerScope(p.role, draft.hall.map(h => h.id));
-                  return (
-                    <SalesCustomerSelectV2
-                      session={p.session}
-                      hallId={customerScope.hallId}
-                      useListReferences={customerScope.useListReferences}
-                      value={selectedListCustomer}
-                      placeholder="搜索 / 选择客户"
-                      denied={p.denied}
-                      onSelect={hit => setField('customer', [{ id: hit.id, label: hit.name }])}
-                      onClear={() => setField('customer', [])}
-                    />
-                  );
+                  const scope = resolveSalesListCustomerScope(p.role, draft.hall.map(h => h.id));
+                  return <SalesCustomerSelectV2 session={p.session} hallId={scope.hallId} useListReferences={scope.useListReferences} value={selectedListCustomer} placeholder="搜索 / 选择客户" denied={p.denied} onSelect={hit => setField('customer', [{ id: hit.id, label: hit.name }])} onClear={() => setField('customer', [])} />;
                 },
               },
             ]}

@@ -333,19 +333,9 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
             where = `r.enabled AND (${match("r.name")} OR ${match("r.code")})${historicalFilter}`;
             baseColumns = `r.id, r.name, r.code, NULL::uuid AS hall_id, NULL::text AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, COALESCE(r.id=selected_hall.default_customer_id,FALSE) AS is_recommended, r.price_tier, r.credit_limit::text AS credit_limit`;
           } else if (isSalesperson) {
-            let scope: string;
-            if (identity.hallId !== null) {
-              if (grant.kind !== "all") {
-                const grantScope = hallPredicate("h.id", grant, values);
-                values.push(identity.hallId);
-                scope = `${grantScope} AND h.id = $${values.length}::uuid`;
-              } else {
-                values.push(identity.hallId);
-                scope = `h.id = $${values.length}::uuid`;
-              }
-            } else {
-              scope = hallPredicate("h.id", grant, values);
-            }
+            const grantScope = hallPredicate("h.id", grant, values);
+            const scope = identity.hallId === null ? grantScope
+              : (values.push(identity.hallId), grant.kind === "all" ? `h.id = $${values.length}::uuid` : `${grantScope} AND h.id = $${values.length}::uuid`);
             from = `FROM naijue_erp.customer r JOIN LATERAL (SELECT (array_agg(h.id ORDER BY h.name COLLATE "C", h.id))[1] AS id, (array_agg(h.name ORDER BY h.name COLLATE "C", h.id))[1] AS name, COUNT(*) AS hall_count, BOOL_OR(${match("h.name")}) AS hall_matched FROM naijue_erp.hall h WHERE h.enabled AND ${scope} AND h.default_customer_id = r.id) h ON h.hall_count > 0`;
             where = `r.enabled AND (${match("r.name")} OR ${match("r.code")} OR h.hall_matched)${historicalFilter}`;
             baseColumns = `r.id, r.name, r.code, CASE WHEN h.hall_count = 1 THEN h.id ELSE NULL::uuid END AS hall_id, CASE WHEN h.hall_count = 1 THEN h.name ELSE NULL::text END AS hall_name, NULL::uuid AS payment_method_id, NULL::text AS payment_method_name, r.price_tier, r.credit_limit::text AS credit_limit`;
