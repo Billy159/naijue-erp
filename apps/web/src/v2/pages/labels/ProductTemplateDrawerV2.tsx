@@ -379,7 +379,7 @@ export function ProductTemplateDrawerV2({
         footer={
           <div className="lbl-drawer-footer">
             <span className="lbl-section-note">
-              {widthDirty ? '洗水唛宽度已修改，请先点击表格中的「更新宽度」使其生效' : '模板上传与删除即时生效；下方号型覆盖需点击右侧「保存号型」'}
+              {widthDirty ? '洗水唛宽度已修改，请先点击表格中的「更新」按钮使其生效' : '模板上传与删除即时生效；下方号型覆盖需点击右侧「保存号型」'}
             </span>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <UiButton disabled={saving || uploadingKind !== null} onClick={() => guardUnsaved(onClose)}>关闭</UiButton>
@@ -461,34 +461,40 @@ export function ProductTemplateDrawerV2({
                   </div>
                 </div>
                 <div className="lbl-tpl-table-wrap">
-                  <table className="lbl-drawer-table">
+                  <table className="lbl-drawer-table lbl-drawer-table--tpl">
                     <thead>
                       <tr>
-                        <th style={{ width: 96 }}>模板类型</th>
-                        <th style={{ width: 82 }}>状态</th>
-                        <th>模板文件 (.btw)</th>
-                        <th style={{ width: 128 }}>标签宽度</th>
-                        <th style={{ width: 186 }}>最后更新</th>
-                        <th style={{ width: 280 }}>操作</th>
+                        <th style={{ width: 108 }}>模板类型</th>
+                        <th>模板文件与更新</th>
+                        <th style={{ width: 120 }}>标签宽度</th>
+                        <th style={{ width: 248 }}>操作</th>
                       </tr>
                     </thead>
                     <tbody>
                       {([
-                        ['PRICE_TAG', '价格牌模板', priceTpl, priceWs],
-                        ['CARE_LABEL', '洗水唛模板', careTpl, careWs],
+                        ['PRICE_TAG', '价格牌', priceTpl, priceWs],
+                        ['CARE_LABEL', '洗水唛', careTpl, careWs],
                       ] as const).map(([kind, label, tpl, srcWs]) => {
                         const isCare = kind === 'CARE_LABEL';
                         return (
                           <tr key={kind}>
-                            <td style={{ fontWeight: 600 }}>{label}</td>
                             <td>
-                              <UiStatusTag tone={tpl ? 'success' : 'neutral'} label={tpl ? '已上传' : '未上传'} />
+                              <div className="lbl-tpl-kind-cell">
+                                <strong>{label}</strong>
+                                <UiStatusTag tone={tpl ? 'success' : 'neutral'} label={tpl ? '已上传' : '未上传'} />
+                              </div>
                             </td>
                             <td>
                               <div className="lbl-tpl-file-cell">
-                                <span className={tpl ? 'lbl-mono' : 'lbl-meta-text'}>
+                                <span className={tpl ? 'lbl-mono lbl-tpl-filename' : 'lbl-meta-text'}>
                                   {tpl ? `${tpl.fileName} (v${tpl.version})` : '暂未上传 .btw 模板文件'}
                                 </span>
+                                {tpl ? (
+                                  <span className="lbl-tpl-updated-cell">
+                                    更新于 {tpl.updatedAt.slice(0, 16).replace('T', ' ')}
+                                    {tpl.updatedByName ? ` · ${tpl.updatedByName}` : ''}
+                                  </span>
+                                ) : null}
                                 {tpl?.detectedFields.warning ? (
                                   <span className="lbl-tpl-warn-text">检查提示：{tpl.detectedFields.warning}</span>
                                 ) : null}
@@ -513,16 +519,13 @@ export function ProductTemplateDrawerV2({
                                       disabled={busy}
                                       onClick={() => void handleUpdateCareWidth()}
                                     >
-                                      更新宽度
+                                      更新
                                     </UiButton>
                                   ) : null}
                                 </div>
                               ) : (
                                 <span className="lbl-meta-text">—</span>
                               )}
-                            </td>
-                            <td className="lbl-tpl-updated-cell">
-                              {tpl ? `${tpl.updatedAt.slice(0, 16).replace('T', ' ')}（${tpl.updatedByName}）` : '—'}
                             </td>
                             <td>
                               <div className="lbl-tpl-actions">

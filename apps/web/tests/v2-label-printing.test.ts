@@ -304,6 +304,8 @@ test('v2 label printing guards: registered route, zero legacy controls/brand nam
   assert.match(cssSrc, /\.lbl-drawer-stack\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0/s, 'drawer stack children must not shrink inside flex scroll container');
   assert.match(cssSrc, /\.lbl-width-chip:not\(\.is-active\)/, 'inactive width chip hover must not override active chip text color');
   assert.ok(modalSrc.includes('sortLabelPrintBatchItems'), 'LabelPrintModalV2 must preserve deterministic size order');
+  const tplDrawerSrc = fs.readFileSync(path.join(labelsDir, 'ProductTemplateDrawerV2.tsx'), 'utf8');
+  assert.ok(tplDrawerSrc.includes('模板文件与更新'), 'ProductTemplateDrawerV2 must use compact 4-column template table to avoid horizontal scrollbar');
 
   // Verify deterministic print batch sorting & contextual default model placeholders
   const sorted = sortLabelPrintBatchItems(

@@ -762,11 +762,33 @@
   background: var(--nj-color-row-hover);
 }
 
+.lbl-tpl-kind-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--nj-space-4);
+  white-space: nowrap;
+}
+
 .lbl-tpl-file-cell {
   display: flex;
   flex-direction: column;
   gap: var(--nj-space-3);
-  min-width: 150px;
+  min-width: 0;
+}
+
+.lbl-tpl-filename {
+  color: var(--nj-color-text);
+  font-weight: var(--nj-font-weight-medium);
+  word-break: break-word;
+}
+
+.lbl-drawer-table--tpl .lbl-tpl-actions .arco-btn:not(.arco-btn-text) {
+  padding: 0 var(--nj-space-9);
+}
+
+.lbl-drawer-table--tpl .lbl-tpl-actions .arco-btn-text {
+  padding: 0 var(--nj-space-4);
 }
 
 .lbl-mono {
