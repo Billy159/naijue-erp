@@ -24,7 +24,9 @@ export function PurchaseListCategoryCellV2({ summary }: { summary: PurchaseCateg
   );
 }
 export function PurchaseDetailCategoryFooterV2({ summary }: { summary: PurchaseCategorySummaryDto | undefined }) {
-  if (!summary || summary.basis === 'UNKNOWN' || summary.items.length === 0) return null;
+  if (!summary) return null;
+  if (summary.basis === 'UNKNOWN') return <span className="nj-muted" style={{ fontSize: 12 }}>历史未记录分类</span>;
+  if (summary.items.length === 0) return null;
   const items = summary.items.map(it => ({ label: it.categoryName ?? '待确认分类', count: Number(absVal(it.value)) || 0 }));
   return <UiCategorySummary items={items} unit={summary.metric === 'PRODUCT_COUNT' ? '款' : '件'} visibleLimit={6} collapsedVisible={4} />;
 }

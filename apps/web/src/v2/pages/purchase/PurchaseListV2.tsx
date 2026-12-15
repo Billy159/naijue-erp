@@ -12,7 +12,7 @@ import { createHttpJsonQuery, HttpQueryError, type HttpQueryOptions } from '../.
 import { documentDateOrderMessage } from '../../../app/runtime/documents/date-order-message.ts';
 import { formatExactCount, formatExactMoney } from '../../../app/runtime/documents/document-list-totals.tsx';
 import {
-  documentStatusChoices, UiBatchBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDateRange,
+  documentStatusChoices, UiAlertBar, UiBatchBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDateRange,
   UiDocumentEmpty, UiDocumentStatus, UiFilterBar, UiFilterInput, UiFilterRegion, UiFilterSelect,
   UiListPage, UiPageHeader, UiPagination, UiProductPicker, UiWarehousePicker, useWarehouseHistory, type UiDataColumn,
 } from '../../ui/index.ts';
@@ -20,6 +20,7 @@ import { buildSupplierChoice, usePurchaseSuppliers, usePurchaseWarehouses, useRe
 import { PurchaseBatchApproveModalsV2, type PurchaseBatchFailureRow } from './PurchaseBatchDialogsV2.tsx';
 import { PurchaseListCategoryCellV2 } from './PurchaseCategoryCellV2.tsx';
 const BATCH_LIMIT = 50;
+const FILTER_ID_LIMIT = 100;
 interface BatchApproveResponse { readonly totalCount: number; readonly succeededCount: number; readonly failedCount: number; readonly results: readonly { readonly id: string; readonly status: 'APPROVED' | 'FAILED'; readonly message?: string }[] }
 export function PurchaseListV2(p: {
   scope: ReadScope; client: PurchaseHttpClient; http: HttpQueryOptions; accountId: string; hallId?: string | null;
@@ -99,7 +100,13 @@ export function PurchaseListV2(p: {
   const setField = <K extends keyof PurchaseFilterDraft>(key: K, val: PurchaseFilterDraft[K]) => setDraft(old => ({ ...old, [key]: val }));
   const runQuery = (reset = false) => {
     const next = reset ? emptyPurchaseFilter() : draft;
-    if (reset) setDraft(next); else commitRecentWarehouses({ warehouse: next.warehouses.map(w => w.id) });
+    if (reset) { setDraft(next); setFilterError(''); }
+    else {
+      if (next.suppliers.length > FILTER_ID_LIMIT) { setFilterError(`供应商单次最多筛选 ${FILTER_ID_LIMIT} 项，请减少后再查询。`); return; }
+      if (next.warehouses.length > FILTER_ID_LIMIT) { setFilterError(`仓库单次最多筛选 ${FILTER_ID_LIMIT} 项，请减少后再查询。`); return; }
+      setFilterError('');
+      commitRecentWarehouses({ warehouse: next.warehouses.map(w => w.id) });
+    }
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     execute(next, 1, pageSize, 'filter');
   };
@@ -240,7 +247,7 @@ export function PurchaseListV2(p: {
     : <><UiButton disabled={busy} onClick={() => { setBatchBanner(''); setBatchError(''); setBatchActive(true); }}>批量审核</UiButton><UiButton type="primary" onClick={p.onCreate}>+ 新增进货单</UiButton></>;
   const statusChoices = useMemo(() => documentStatusChoices(draftCount), [draftCount]);
   const businessTypeChoices = useMemo(() => (['PURCHASE', 'RETURN'] as const).map(v => ({ value: v, label: purchaseBusinessTypeLabels[v] })), []);
-  const isEmptySource = Boolean(pageData && !pageData.items.length && !draft.startDate && !draft.endDate && !draft.statuses.length && !draft.suppliers.length && !draft.warehouses.length && !draft.products.length && !draft.businessTypes.length && !draft.keyword.trim());
+  const isEmptySource = Boolean(pageData && !pageData.items.length && !applied.startDate && !applied.endDate && !applied.statuses.length && !applied.suppliers.length && !applied.warehouses.length && !applied.products.length && !applied.businessTypes.length && !applied.keyword.trim());
   return (
     <UiListPage>
       <UiPageHeader title="进货单列表" actions={headerActions} />
@@ -265,8 +272,8 @@ export function PurchaseListV2(p: {
                 ),
               },
               { key: 'statuses', label: '状态', active: draft.statuses.length > 0, render: id => <UiFilterSelect id={id} label="状态" choices={statusChoices} value={[...draft.statuses]} className="nj-status-select" metaTone="warning" placeholder="全部状态" onChange={next => setField('statuses', next as PurchaseStatus[])} /> },
-              { key: 'suppliers', label: '供应商', active: draft.suppliers.length > 0, render: id => <UiFilterSelect id={id} label="供应商" className="pu-supplier-select" choices={supplierChoices} value={draft.suppliers.map(s => s.id)} placeholder="全部供应商" searchPlaceholder="搜索供应商名称或城市" allLabel="全部供应商" metaTone="muted" onChange={ids => setField('suppliers', mapById(ids, supplierById, draft.suppliers))} /> },
-              { key: 'warehouses', label: '仓库', active: draft.warehouses.length > 0, render: id => <UiWarehousePicker {...warehouseOptions} id={id} label="仓库" {...(recentWarehouses.warehouse ? { recentIds: recentWarehouses.warehouse } : {})} valueKey="id" value={draft.warehouses.map(w => w.id)} onChange={ids => setField('warehouses', mapById(ids, warehouseById, draft.warehouses))} /> },
+              { key: 'suppliers', label: '供应商', active: draft.suppliers.length > 0, render: id => <UiFilterSelect id={id} label="供应商" className="pu-supplier-select" choices={supplierChoices} value={draft.suppliers.map(s => s.id)} placeholder="全部供应商" searchPlaceholder="搜索供应商名称或城市" allLabel="全部供应商" metaTone="muted" onChange={ids => { if (ids.length > FILTER_ID_LIMIT) { setFilterError(`供应商单次最多筛选 ${FILTER_ID_LIMIT} 项，已保留前 ${FILTER_ID_LIMIT} 项。`); setField('suppliers', mapById(ids.slice(0, FILTER_ID_LIMIT), supplierById, draft.suppliers)); } else { setFilterError(''); setField('suppliers', mapById(ids, supplierById, draft.suppliers)); } }} /> },
+              { key: 'warehouses', label: '仓库', active: draft.warehouses.length > 0, render: id => <UiWarehousePicker {...warehouseOptions} id={id} label="仓库" {...(recentWarehouses.warehouse ? { recentIds: recentWarehouses.warehouse } : {})} valueKey="id" value={draft.warehouses.map(w => w.id)} onChange={ids => { if (ids.length > FILTER_ID_LIMIT) { setFilterError(`仓库单次最多筛选 ${FILTER_ID_LIMIT} 项，已保留前 ${FILTER_ID_LIMIT} 项。`); setField('warehouses', mapById(ids.slice(0, FILTER_ID_LIMIT), warehouseById, draft.warehouses)); } else { setFilterError(''); setField('warehouses', mapById(ids, warehouseById, draft.warehouses)); } }} /> },
             ]}
             advancedFields={[
               { key: 'keyword', label: '单号 / 商品 / 备注', active: Boolean(draft.keyword.trim()), render: id => <UiFilterInput id={id} value={draft.keyword} placeholder="输入单号、款号、商品或备注" onChange={keyword => setField('keyword', keyword)} onPressEnter={() => runQuery(false)} /> },
@@ -276,7 +283,8 @@ export function PurchaseListV2(p: {
         </div>
         {supplierError ? <UiBatchBar label="供应商" tone="primary" actions={<UiCellLink onClick={retrySuppliers}>重试加载</UiCellLink>}>供应商列表加载失败，筛选候选暂不完整。</UiBatchBar> : null}
         {warehouseError ? <UiBatchBar label="仓库列表" tone="primary" actions={<UiCellLink onClick={retryWarehouses}>重试加载</UiCellLink>}>仓库列表加载失败，筛选候选暂不完整。</UiBatchBar> : null}
-        {filterError ? <UiBatchBar label="筛选提示" tone="primary">{filterError}</UiBatchBar> : null}
+        {filterError ? <UiBatchBar label="筛选提示" tone="primary" actions={<UiCellLink onClick={() => setFilterError('')}>关闭</UiCellLink>}>{filterError}</UiBatchBar> : null}
+        {listError && rows.length > 0 ? <UiAlertBar tone="danger" label="查询失败" actions={<UiButton onClick={() => execute(lastAttemptRef.current.filter, lastAttemptRef.current.page, lastAttemptRef.current.pageSize)}>重试</UiButton>}>{listError}</UiAlertBar> : null}
         {batchBanner ? <UiBatchBar label="已完成" tone="success" actions={<UiCellLink onClick={() => setBatchBanner('')}>关闭</UiCellLink>}><span>{batchBanner}</span></UiBatchBar> : null}
         {batchActive ? (
           <UiBatchBar label="批量审核" tone="success" actions={<>{selectedRows.length > 0 ? <UiCellLink disabled={approveSubmitting} onClick={() => setSelectedIds(new Set())}>清空选择</UiCellLink> : null}<UiCellLink disabled={approveSubmitting} onClick={() => setBatchActive(false)}>退出</UiCellLink></>}>

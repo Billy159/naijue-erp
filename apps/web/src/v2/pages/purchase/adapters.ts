@@ -125,7 +125,7 @@ export function usePurchaseSuppliers(p: { client: PurchaseHttpClient; scope: Rea
   const byId = useMemo(() => new Map(suppliers.map(s => [s.id, s])), [suppliers]);
   return { suppliers, byId, loading, error, retry: () => setAttempt(n => n + 1) };
 }
-export interface PurchaseResponsibleOption { readonly id: string; readonly name: string; readonly hallId: string | null; readonly hallName: string | null }
+export interface PurchaseResponsibleOption { readonly id: string; readonly name: string; readonly hallId: string | null; readonly hallName: string | null; readonly hallKnown?: boolean }
 export function usePurchaseResponsibleStaff(p: { client: PurchaseHttpClient; http: HttpQueryOptions; principal: AuthenticationPrincipal; scope: ReadScope; enabled?: boolean; denied: (error: HttpQueryError) => void }) {
   const enabled = p.enabled ?? true;
   const [staff, setStaff] = useState<readonly PurchaseResponsibleOption[]>([]);
@@ -148,6 +148,7 @@ export function usePurchaseResponsibleStaff(p: { client: PurchaseHttpClient; htt
           if (BigInt(collected.length) >= BigInt(res.exactTotal) || res.items.length === 0) break;
         }
         const hallById = new Map<string, { hallId: string | null; hallName: string | null }>();
+        let hallEnriched = false;
         if ((effectiveOperationalRole(p.principal) ?? p.principal.role) === 'ADMIN') {
           try {
             for (let page = 1; page <= 20; page++) {
@@ -157,6 +158,7 @@ export function usePurchaseResponsibleStaff(p: { client: PurchaseHttpClient; htt
               });
               if (signal.aborted) return;
               for (const item of res.items) hallById.set(item.id, { hallId: item.hall?.id ?? null, hallName: item.hall?.name ?? null });
+              hallEnriched = true;
               if (page * 20 >= res.total || res.items.length === 0) break;
             }
           } catch { /* optional hall enrichment */ }
@@ -165,7 +167,12 @@ export function usePurchaseResponsibleStaff(p: { client: PurchaseHttpClient; htt
           const unique = [...new Map(collected.map(it => [it.id, it])).values()];
           setStaff(unique.map(it => {
             const meta = hallById.get(it.id);
-            return { id: it.id, name: it.name, hallId: meta?.hallId ?? (it.id === p.principal.staffId ? p.principal.hallId : null), hallName: meta?.hallName ?? null };
+            return {
+              id: it.id, name: it.name,
+              hallId: meta?.hallId ?? (it.id === p.principal.staffId ? p.principal.hallId : null),
+              hallName: meta?.hallName ?? null,
+              hallKnown: hallEnriched && hallById.has(it.id),
+            };
           }));
         }
       } catch (err) {

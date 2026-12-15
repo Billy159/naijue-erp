@@ -39,6 +39,7 @@
 .pu-scan-price-edit input { text-align: right; font-variant-numeric: tabular-nums; }
 .pu-scan-price-edit.is-invalid input { border-color: var(--nj-color-error-text) !important; background: var(--nj-color-error-bg) !important; color: var(--nj-color-error-text) !important; }
 .pu-scan-qty-neg input { color: var(--nj-color-error-text) !important; }
+.pu-scan-qty-invalid input { border-color: var(--nj-color-error-text) !important; background: var(--nj-color-error-bg) !important; color: var(--nj-color-error-text) !important; }
 .pu-matrix-host { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; max-height: 100%; }
 .pu-slip-table.has-price .nj-slip-c-seq { width: 2.3%; }
 .pu-slip-table.has-price .nj-slip-c-name { width: 13.4%; }

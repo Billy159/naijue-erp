@@ -129,12 +129,12 @@ export function PurchaseSlipPrintModalV2(p: { visible: boolean; detail: Purchase
               {bridge.connected ? (
                 <>
                   {bridge.printers.length > 0 ? <UiSelect ariaLabel="本机默认打印机" value={activePrinter} choices={bridge.printers.map(pr => ({ value: pr.name, label: `${pr.name}${pr.isDefault ? '（系统默认）' : ''}` }))} onChange={printerName => setConfig(prev => ({ ...prev, printerName }))} /> : <span className="nj-muted" style={{ fontSize: 12 }}>已连接小助手，但未检测到可用打印机。</span>}
-                  <div className="td-print-helper-btns">{bridge.canSelfUpdate && isLocalPrintHelperOutdated(bridge) ? <UiButton onClick={() => { setNotice('正在在线升级本机小助手…'); void selfUpdateLocalPrintHelper(bridge).then(st => { setBridge(st); setNotice(`本机小助手已升级至 v${st.version ?? ''} 并自动重启`); }).catch(err => setNotice(err instanceof Error ? err.message : '在线升级失败')); }}>一键在线升级</UiButton> : null}<UiButton onClick={() => { downloadLocalPrintHelper(isMac ? 'macos' : 'windows'); if (isMac) setNotice(`Mac 脚本已下载，请在终端执行：${MAC_HELPER_INSTALL_COMMAND}`); }}>{isMac ? '更新 Mac 脚本' : '更新 Windows 脚本'}</UiButton></div>
+                  <div className="td-print-helper-btns">{bridge.canSelfUpdate && isLocalPrintHelperOutdated(bridge) ? <UiButton onClick={() => { setNotice('正在在线升级本机小助手…'); void selfUpdateLocalPrintHelper(bridge).then(st => { setBridge(st); setNotice(`本机小助手已升级至 v${st.version ?? ''} 并自动重启`); }).catch(err => setNotice(err instanceof Error ? err.message : '在线升级失败')); }}>一键在线升级</UiButton> : null}{(isMac ? (['macos', 'windows'] as const) : (['windows', 'macos'] as const)).map(os => <UiButton key={os} onClick={() => { downloadLocalPrintHelper(os); if (os === 'macos') setNotice(`Mac 脚本已下载，请在终端执行：${MAC_HELPER_INSTALL_COMMAND}`); }}>{os === 'macos' ? '更新 Mac 脚本' : '更新 Windows 脚本'}</UiButton>)}</div>
                 </>
               ) : (
                 <>
                   <span className="nj-muted" style={{ fontSize: 12 }}>未检测到本机打印小助手，当前走浏览器打印窗口。安装一次即可绑死针式机直出：</span>
-                  <div className="td-print-helper-btns"><UiButton onClick={() => { downloadLocalPrintHelper(isMac ? 'macos' : 'windows'); if (isMac) setNotice(`Mac 脚本已下载，请在终端执行：${MAC_HELPER_INSTALL_COMMAND}`); }}>{isMac ? '下载 Mac 安装脚本' : '下载 Windows 安装脚本'}</UiButton></div>
+                  <div className="td-print-helper-btns">{(isMac ? (['macos', 'windows'] as const) : (['windows', 'macos'] as const)).map(os => <UiButton key={os} onClick={() => { downloadLocalPrintHelper(os); if (os === 'macos') setNotice(`Mac 脚本已下载，请在终端执行：${MAC_HELPER_INSTALL_COMMAND}`); }}>{os === 'macos' ? '下载 Mac 安装脚本' : '下载 Windows 安装脚本'}</UiButton>)}</div>
                   {isMac ? <span className="td-print-helper-tip">Mac 终端执行：<code>{MAC_HELPER_INSTALL_COMMAND}</code></span> : null}
                 </>
               )}
