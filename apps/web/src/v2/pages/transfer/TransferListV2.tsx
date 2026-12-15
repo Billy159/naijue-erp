@@ -13,7 +13,9 @@ import { documentRowKey } from '../../../documents/normal-list-reader.ts';
 import { useDocumentListTotals, renderTransferTotalsSummary } from '../../../documents/document-list-totals.tsx';
 import {
   documentStatusChoices,
+  UiBatchApproveModals,
   UiBatchBar,
+  type UiBatchApproveFailureRow,
   UiButton,
   UiCellLink,
   UiCheckbox,
@@ -35,7 +37,6 @@ import {
 } from '../../ui/index.ts';
 import { useRemoteProductSearch, useTransferWarehouses } from './adapters.ts';
 import { TransferListCategoryCell } from './CategorySummaryCell.tsx';
-import { TransferBatchApproveModals, type BatchApproveFailureRow } from './TransferBatchDialogs.tsx';
 import type { NormalTransferRow, V2TransferSession } from './session.ts';
 
 const BATCH_LIMIT = 50;
@@ -194,7 +195,7 @@ export function TransferListV2(p: {
   const [batchError, setBatchError] = useState('');
   const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
   const [approveSubmitting, setApproveSubmitting] = useState(false);
-  const [approveResult, setApproveResult] = useState<{ readonly succeededCount: number; readonly failures: readonly BatchApproveFailureRow[] } | null>(null);
+  const [approveResult, setApproveResult] = useState<{ readonly succeededCount: number; readonly failures: readonly UiBatchApproveFailureRow[] } | null>(null);
   const [exportingBatch, setExportingBatch] = useState(false);
   const exportCtrlRef = useRef<AbortController | null>(null);
   const approveKeyRef = useRef<string | null>(null);
@@ -326,7 +327,7 @@ export function TransferListV2(p: {
       setBatchMode('normal');
       setSelectedIds(new Set());
       refreshCurrent();
-      const failures: BatchApproveFailureRow[] = res.results
+      const failures: UiBatchApproveFailureRow[] = res.results
         .filter(item => item.status === 'FAILED')
         .map(item => {
           const r = rowById.get(item.id);
@@ -791,7 +792,16 @@ export function TransferListV2(p: {
         }}
       />
 
-      <TransferBatchApproveModals
+      <UiBatchApproveModals
+        confirmTitle="确认批量审核调拨单"
+        confirmWidth={640}
+        resultWidth={680}
+        numberColumnTitle="调拨单号"
+        numberColumnWidth={148}
+        summaryColumnTitle="调拨方向"
+        metricColumnTitle="数量"
+        metricColumnWidth={88}
+        impactText="审核后将逐张扣减调出仓库存、增加调入仓库存；单张未通过不会影响其他单据正常审核。"
         confirmOpen={approveConfirmOpen}
         submitting={approveSubmitting}
         error={batchError}

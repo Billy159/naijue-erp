@@ -18,7 +18,7 @@ import { transferCount } from '../../../transfers/format.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import { formatExactMoney } from '../../../documents/document-list-totals.tsx';
 import {
-  UiActionMenu, UiAlertBar, UiButton, UiDatePicker, UiDocumentStatus, UiDrawer, UiFilterInput,
+  UiActionMenu, UiAlertBar, UiButton, UiDatePicker, UiDocumentHistoryModal, UiDocumentStatus, UiDrawer, UiFilterInput,
   UiModal, UiProductPhotos, UiProductPicker, UiScanToggleButton, UiSelect, UiSizeMatrix, UiWarehousePicker,
   type ProductChoice, type UiProductSearchPageResult, type UiSizeMatrixExtraColumn,
   type UiSizeMatrixRow, type UiSizeMatrixRowError, type UiSizeMatrixSection,
@@ -35,8 +35,11 @@ import {
   validateAndCollectPurchaseLines, type PurchaseFieldErrors, type PurchaseRowState,
 } from './model.ts';
 import { PurchaseDetailCategoryFooterV2 } from './PurchaseCategoryCellV2.tsx';
-import { PurchaseHistoryModalV2 } from './PurchaseHistoryModalV2.tsx';
-import { PurchaseLabelModalHostV2, type PurchaseLabelLineInput, type PurchaseLabelModalRequest } from './PurchaseLabelModalV2.tsx';
+import {
+  DocumentLabelModalHostV2,
+  type DocumentLabelLineInput as PurchaseLabelLineInput,
+  type DocumentLabelModalRequest as PurchaseLabelModalRequest,
+} from '../labels/DocumentLabelModalHostV2.tsx';
 import { PurchaseScanEditablePaneV2, PurchaseScanReadOnlyPaneV2, type PurchaseScanGuardState } from './PurchaseScanPaneV2.tsx';
 import { PurchaseSlipPrintModalV2 } from './PurchaseSlipPrintModalV2.tsx';
 type CurrentFormReader = ReturnType<typeof createCurrentFormHttpReader>;
@@ -1070,7 +1073,7 @@ export function PurchaseDetailDrawerV2(p: {
                       onPrintRowLabel: row => {
                         const sr = rowByKey.get(row.key); if (!sr) return;
                         const { lines, missingSku } = buildRowLabelLines(sr);
-                        if (!missingSku && lines.length > 0) setLabelModal({ kind: 'row', labelKind: 'PRICE_TAG', title: `${row.productCode} ${row.color}/${row.fit}`, sessionScope: row.key, lines });
+                        if (!missingSku && lines.length > 0) setLabelModal({ kind: 'row', labelKind: 'PRICE_TAG', allowKindSwitch: true, title: `${row.productCode} ${row.color}/${row.fit}`, sessionScope: row.key, lines });
                       },
                       printRowDisabled: row => {
                         const sr = rowByKey.get(row.key), stat = summary.rowStats.get(row.key);
@@ -1096,9 +1099,19 @@ export function PurchaseDetailDrawerV2(p: {
       <UiModal visible={confirmMeta !== null} title={confirmMeta?.title ?? ''} width={440} onCancel={() => setConfirmAction(null)} footer={<><UiButton disabled={busy} onClick={() => setConfirmAction(null)}>取消</UiButton><UiButton type="primary" {...(confirmMeta?.danger ? { status: 'danger' as const } : {})} disabled={busy} onClick={() => { const act = confirmAction; setConfirmAction(null); if (act === 'APPROVE') void submitSave(true); else if (act === 'UNAPPROVE') void doUnapprove(); else if (act === 'VOID') void doVoid(); }}>{confirmMeta?.confirmText ?? '确定'}</UiButton></>}><p style={{ margin: 0 }}>{confirmMeta?.body}</p></UiModal>
       <UiModal visible={discardOpen} title="这张进货单还没保存" width={420} onCancel={() => setDiscardOpen(false)} footer={<><UiButton onClick={() => setDiscardOpen(false)}>继续编辑</UiButton><UiButton type="primary" status="danger" disabled={busy} onClick={() => { setDiscardOpen(false); setViewProduct(null); setScanOpen(false); markClean(); p.onClose(); }}>放弃修改</UiButton></>}><p style={{ margin: 0 }}>刚才改的内容还没存，直接离开会丢失，要继续吗？</p></UiModal>
       <UiModal visible={recoveryOpen} title="正在确认操作结果" width={460} onCancel={() => { if (!busy) setRecoveryOpen(false); }} footer={<><UiButton disabled={busy} onClick={() => void checkPendingReceipts()}>查一下结果</UiButton><UiButton type="primary" disabled={busy} onClick={replayPendingAction}>重新发送</UiButton></>}><p style={{ margin: 0 }}>{recoveryNotice || '刚才网络波动，暂不确定上一次提交是否已生效。可先查一下结果，确认未生效再重发。'}</p></UiModal>
-      <PurchaseHistoryModalV2 visible={historyOpen} purchaseId={savedDoc?.id ?? docId} {...(h?.number ? { docNumber: h.number } : {})} scope={p.scope} client={p.client} onClose={() => setHistoryOpen(false)} denied={p.denied} />
+      <UiDocumentHistoryModal
+        visible={historyOpen}
+        documentId={savedDoc?.id ?? docId}
+        title={h?.number ? `操作历史 · ${h.number}` : '进货单操作历史'}
+        showActorColumn
+        timeFormat="beijing-second"
+        scope={p.scope}
+        readPage={(page, pageSize, signal) => p.client.readHistory((savedDoc?.id ?? docId)!, page, pageSize, signal)}
+        onClose={() => setHistoryOpen(false)}
+        denied={p.denied}
+      />
       <PurchaseSlipPrintModalV2 visible={printOpen} detail={detail} onClose={() => setPrintOpen(false)} />
-      <PurchaseLabelModalHostV2 request={labelModal} onClose={() => setLabelModal(null)} />
+      <DocumentLabelModalHostV2 request={labelModal} onClose={() => setLabelModal(null)} />
     </>
   );
 }

@@ -12,13 +12,12 @@ import { createHttpJsonQuery, HttpQueryError, type HttpQueryOptions } from '../.
 import { documentDateOrderMessage } from '../../../documents/date-order-message.ts';
 import { formatExactCount, formatExactMoney } from '../../../documents/document-list-totals.tsx';
 import {
-  documentStatusChoices, UiAlertBar, UiBatchBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDateRange,
+  documentStatusChoices, UiAlertBar, UiBatchApproveModals, UiBatchBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDateRange,
   UiDocumentEmpty, UiDocumentStatus, UiFilterBar, UiFilterInput, UiFilterRegion, UiFilterSelect,
-  UiListPage, UiPageHeader, UiPagination, UiProductPicker, UiWarehousePicker, useWarehouseHistory, type UiDataColumn,
+  UiListPage, UiPageHeader, UiPagination, UiProductPicker, UiWarehousePicker, useWarehouseHistory, type UiBatchApproveFailureRow, type UiDataColumn,
 } from '../../ui/index.ts';
 import { buildSupplierChoice, usePurchaseSuppliers, usePurchaseWarehouses, useRemoteProductSearch } from './adapters.ts';
 import { formatPurchaseTableMoney } from './model.ts';
-import { PurchaseBatchApproveModalsV2, type PurchaseBatchFailureRow } from './PurchaseBatchDialogsV2.tsx';
 import { PurchaseListCategoryCellV2 } from './PurchaseCategoryCellV2.tsx';
 const BATCH_LIMIT = 50;
 const FILTER_ID_LIMIT = 100;
@@ -124,7 +123,7 @@ export function PurchaseListV2(p: {
   const [batchError, setBatchError] = useState('');
   const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
   const [approveSubmitting, setApproveSubmitting] = useState(false);
-  const [approveResult, setApproveResult] = useState<{ readonly succeededCount: number; readonly failures: readonly PurchaseBatchFailureRow[] } | null>(null);
+  const [approveResult, setApproveResult] = useState<{ readonly succeededCount: number; readonly failures: readonly UiBatchApproveFailureRow[] } | null>(null);
   const approveKeyRef = useRef<string | null>(null);
   useEffect(() => { setSelectedIds(new Set()); setBatchNotice(''); }, [listSeq, page, size, batchActive]);
   const eligibleRows = useMemo(() => (batchActive ? rows.filter(r => r.status === 'DRAFT') : []), [batchActive, rows]);
@@ -172,7 +171,7 @@ export function PurchaseListV2(p: {
       });
       if (!p.scope.active) return;
       approveKeyRef.current = null; setApproveConfirmOpen(false); setBatchActive(false); setSelectedIds(new Set()); execute(applied, page, size, 'mutate');
-      const failures: PurchaseBatchFailureRow[] = res.results.filter(it => it.status === 'FAILED').map(it => {
+      const failures: UiBatchApproveFailureRow[] = res.results.filter(it => it.status === 'FAILED').map(it => {
         const r = rowById.get(it.id);
         return { id: it.id, number: r?.number ?? it.id, summary: r ? `${r.supplierName} · ${r.warehouseName}` : '', message: it.message ?? '审核未通过，请打开单据核对后再试。', ...(r ? { onOpen: () => p.onOpen(r) } : {}) };
       });
@@ -311,7 +310,17 @@ export function PurchaseListV2(p: {
         summary={pageData ? summaryNode : undefined}
         onPageChange={goto} onPageSizeChange={next => execute(applied, 1, next as TransferPageSize, 'page')}
       />
-      <PurchaseBatchApproveModalsV2
+      <UiBatchApproveModals
+        confirmTitle="确认批量审核进货单"
+        confirmWidth={640}
+        resultWidth={760}
+        numberColumnTitle="进货单号"
+        numberColumnWidth={156}
+        summaryColumnTitle="供应商 · 仓库"
+        metricColumnTitle="应付净额"
+        metricColumnWidth={112}
+        showSummaryInFailures
+        impactText="审核后将逐张按进货/退货明细更新对应仓库库存；单张未通过不会影响其他单据正常审核。"
         confirmOpen={approveConfirmOpen} submitting={approveSubmitting} error={batchError} summaryText={batchSummaryText}
         items={selectedRows.map(r => ({ id: r.id, number: r.number, summary: `${r.supplierName} · ${r.warehouseName}`, metric: formatExactMoney(r.totalAmount), negative: r.totalAmount.startsWith('-') }))}
         result={approveResult} onCancelConfirm={() => setApproveConfirmOpen(false)} onConfirm={() => void submitBatchApprove()} onCloseResult={() => setApproveResult(null)}

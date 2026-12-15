@@ -35,7 +35,10 @@ import {
   groupSalesRetouchedImages,
 } from './adapters.ts';
 import { SalesCustomerSelectV2 } from './SalesCustomerSelectV2.tsx';
-import type { SalesLabelLineInput, SalesLabelModalRequest } from './SalesLabelModalV2.tsx';
+import type {
+  DocumentLabelLineInput as SalesLabelLineInput,
+  DocumentLabelModalRequest as SalesLabelModalRequest,
+} from '../labels/DocumentLabelModalHostV2.tsx';
 import { SalesPriceInputWithPopover } from './SalesPriceInputV2.tsx';
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import { SalesSpecMultiSelectV2 } from './SalesSpecMultiSelectV2.tsx';

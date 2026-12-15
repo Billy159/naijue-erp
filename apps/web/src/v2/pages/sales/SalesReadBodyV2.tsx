@@ -15,7 +15,10 @@ import {
   UiSelect,
   UiStatusTag,
 } from '../../ui/index.ts';
-import type { SalesLabelLineInput, SalesLabelModalRequest } from './SalesLabelModalV2.tsx';
+import type {
+  DocumentLabelLineInput as SalesLabelLineInput,
+  DocumentLabelModalRequest as SalesLabelModalRequest,
+} from '../labels/DocumentLabelModalHostV2.tsx';
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import {
   formatBalanceText,

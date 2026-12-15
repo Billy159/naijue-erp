@@ -17,7 +17,9 @@ import { documentRowKey } from '../../../documents/normal-list-reader.ts';
 import { renderSalesTotalsSummary, useDocumentListTotals } from '../../../documents/document-list-totals.tsx';
 import {
   documentStatusChoices,
+  UiBatchApproveModals,
   UiBatchBar,
+  type UiBatchApproveFailureRow,
   UiButton,
   UiCellLink,
   UiCheckbox,
@@ -45,7 +47,6 @@ import {
   useSalesFilterReferences,
   useSalesRemoteProductSearch,
 } from './adapters.ts';
-import { SalesBatchApproveModals, type SalesBatchApproveFailureRow } from './SalesBatchDialogs.tsx';
 import { SalesCustomerSelectV2 } from './SalesCustomerSelectV2.tsx';
 import { SalesListCategoryCell } from './SalesCategoryCell.tsx';
 import {
@@ -297,7 +298,7 @@ export function SalesListV2(p: {
   const [batchError, setBatchError] = useState('');
   const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
   const [approveSubmitting, setApproveSubmitting] = useState(false);
-  const [approveResult, setApproveResult] = useState<{ readonly succeededCount: number; readonly failures: readonly SalesBatchApproveFailureRow[] } | null>(null);
+  const [approveResult, setApproveResult] = useState<{ readonly succeededCount: number; readonly failures: readonly UiBatchApproveFailureRow[] } | null>(null);
   const approveKeyRef = useRef<string | null>(null);
   const lastResetEpochRef = useRef(p.resetFilterEpoch ?? 0);
 
@@ -412,7 +413,7 @@ export function SalesListV2(p: {
       setBatchMode('normal');
       setSelectedIds(new Set());
       refreshCurrent();
-      const failures: SalesBatchApproveFailureRow[] = res.results
+      const failures: UiBatchApproveFailureRow[] = res.results
         .filter(item => item.status === 'FAILED')
         .map(item => {
           const r = rowById.get(item.id);
@@ -891,7 +892,15 @@ export function SalesListV2(p: {
         }}
       />
 
-      <SalesBatchApproveModals
+      <UiBatchApproveModals
+        confirmTitle="确认批量审核销货单"
+        confirmWidth={660}
+        resultWidth={680}
+        numberColumnTitle="销货单号"
+        numberColumnWidth={152}
+        summaryColumnTitle="营业厅 / 营业员"
+        metricColumnTitle="应收净额"
+        metricColumnWidth={112}
         confirmOpen={approveConfirmOpen}
         submitting={approveSubmitting}
         error={batchError}
