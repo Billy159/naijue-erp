@@ -33,15 +33,22 @@ CREATE INDEX IF NOT EXISTS idx_finance_doc_number_trgm ON naijue_erp.finance_doc
 DO $$
 DECLARE t text;
 BEGIN
-  ALTER TABLE naijue_erp.hall_daily_performance_summary
-    ALTER COLUMN net_sales TYPE numeric, ALTER COLUMN sales_amount TYPE numeric,
-    ALTER COLUMN return_amount TYPE numeric, ALTER COLUMN snapshot_cost TYPE numeric;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = 'naijue_erp.hall_daily_performance_summary'::regclass AND attname IN ('net_sales','sales_amount','return_amount','snapshot_cost') AND atttypmod <> -1) THEN
+    ALTER TABLE naijue_erp.hall_daily_performance_summary
+      ALTER COLUMN net_sales TYPE numeric, ALTER COLUMN sales_amount TYPE numeric,
+      ALTER COLUMN return_amount TYPE numeric, ALTER COLUMN snapshot_cost TYPE numeric;
+  END IF;
   FOREACH t IN ARRAY ARRAY['system_domain_touch','hall_daily_performance_summary','hall_daily_unpriced_sales_summary'] LOOP
-    EXECUTE format('ALTER TABLE naijue_erp.%I OWNER TO erp35_owner_20261110_r3', t);
-    EXECUTE format('ALTER TABLE naijue_erp.%I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('ALTER TABLE naijue_erp.%I NO FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS standard_published_runtime ON naijue_erp.%I', t);
-    EXECUTE format('CREATE POLICY standard_published_runtime ON naijue_erp.%I FOR ALL TO erp_unified27_runtime_2393dbc6db9581c2 USING ((SELECT naijue_erp.standard_business_ready())) WITH CHECK (naijue_erp.standard_business_ready())', t);
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace JOIN pg_catalog.pg_roles r ON r.oid = c.relowner WHERE n.nspname = 'naijue_erp' AND c.relname = t AND r.rolname <> 'erp35_owner_20261110_r3') THEN
+      EXECUTE format('ALTER TABLE naijue_erp.%I OWNER TO erp35_owner_20261110_r3', t);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'naijue_erp' AND c.relname = t AND c.relrowsecurity AND NOT c.relforcerowsecurity) THEN
+      EXECUTE format('ALTER TABLE naijue_erp.%I ENABLE ROW LEVEL SECURITY', t);
+      EXECUTE format('ALTER TABLE naijue_erp.%I NO FORCE ROW LEVEL SECURITY', t);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polrelid = ('naijue_erp.' || t)::regclass AND polname = 'standard_published_runtime') THEN
+      EXECUTE format('CREATE POLICY standard_published_runtime ON naijue_erp.%I FOR ALL TO erp_unified27_runtime_2393dbc6db9581c2 USING ((SELECT naijue_erp.standard_business_ready())) WITH CHECK (naijue_erp.standard_business_ready())', t);
+    END IF;
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE naijue_erp.%I TO erp_unified27_runtime_2393dbc6db9581c2', t);
   END LOOP;
 END $$;
@@ -212,19 +219,24 @@ BEGIN
     'label_template','label_size_default_mapping','label_product_size_override'
   ] LOOP
     IF to_regclass('naijue_erp.' || t) IS NOT NULL THEN
-      EXECUTE format('DROP TRIGGER IF EXISTS a_trg_perf_v3_pre_del ON naijue_erp.%I', t);
-      EXECUTE format('DROP TRIGGER IF EXISTS z_trg_perf_v3_domain_sync ON naijue_erp.%I', t);
-      EXECUTE format('DROP TRIGGER IF EXISTS zzz_trg_perf_v3_domain_flush ON naijue_erp.%I', t);
       IF t = 'sales_header' THEN
-        EXECUTE format('CREATE TRIGGER a_trg_perf_v3_pre_del BEFORE DELETE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v3_domain_sync()', t);
-        EXECUTE format('CREATE TRIGGER z_trg_perf_v3_domain_sync AFTER INSERT OR UPDATE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v3_domain_sync()', t);
-      ELSE EXECUTE format('CREATE TRIGGER z_trg_perf_v3_domain_sync AFTER INSERT OR UPDATE OR DELETE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v3_domain_sync()', t); END IF;
-      EXECUTE format('CREATE CONSTRAINT TRIGGER zzz_trg_perf_v3_domain_flush AFTER INSERT OR UPDATE OR DELETE ON naijue_erp.%I DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v3_domain_flush()', t);
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid = ('naijue_erp.' || t)::regclass AND tgname = 'a_trg_perf_v3_pre_del' AND NOT tgisinternal) THEN
+          EXECUTE format('CREATE TRIGGER a_trg_perf_v3_pre_del BEFORE DELETE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v3_domain_sync()', t);
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid = ('naijue_erp.' || t)::regclass AND tgname = 'z_trg_perf_v3_domain_sync' AND NOT tgisinternal) THEN
+          EXECUTE format('CREATE TRIGGER z_trg_perf_v3_domain_sync AFTER INSERT OR UPDATE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v3_domain_sync()', t);
+        END IF;
+      ELSE
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid = ('naijue_erp.' || t)::regclass AND tgname = 'z_trg_perf_v3_domain_sync' AND NOT tgisinternal) THEN
+          EXECUTE format('CREATE TRIGGER z_trg_perf_v3_domain_sync AFTER INSERT OR UPDATE OR DELETE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v3_domain_sync()', t);
+        END IF;
+      END IF;
+      IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid = ('naijue_erp.' || t)::regclass AND tgname = 'zzz_trg_perf_v3_domain_flush' AND NOT tgisinternal) THEN
+        EXECUTE format('CREATE CONSTRAINT TRIGGER zzz_trg_perf_v3_domain_flush AFTER INSERT OR UPDATE OR DELETE ON naijue_erp.%I DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v3_domain_flush()', t);
+      END IF;
     END IF;
   END LOOP;
   IF naijue_erp.standard_business_ready() THEN
-    PERFORM naijue_erp.recompute_hall_daily_performance_summary(NULL, NULL);
-    FOREACH d IN ARRAY ARRAY['CATALOG','FINANCE','INVENTORY','LABELS','PHOTOS','PURCHASES','REPLENISH','SALES','TRANSFERS'] LOOP PERFORM naijue_erp.touch_system_domain(d); END LOOP;
     WITH raw_perf AS (
       SELECT COALESCE(hall_id::text, 'UNASSIGNED') AS hk, SUM(doc_sales_qty) AS sq, SUM(doc_return_qty) AS rq,
         SUM(CASE WHEN business_type = 'RETURN' THEN doc_sales_amt ELSE doc_sales_amt + (net_due - (doc_sales_amt - doc_return_amt)) END) AS sa,
@@ -245,7 +257,31 @@ BEGIN
     SELECT COUNT(*)::int INTO v_diffs FROM raw_perf r FULL OUTER JOIN sum_perf s ON s.hk = r.hk
     WHERE COALESCE(r.sq, 0) IS DISTINCT FROM COALESCE(s.sq, 0) OR COALESCE(r.rq, 0) IS DISTINCT FROM COALESCE(s.rq, 0)
        OR COALESCE(r.sa, 0) IS DISTINCT FROM COALESCE(s.sa, 0) OR COALESCE(r.ra, 0) IS DISTINCT FROM COALESCE(s.ra, 0);
-    IF v_diffs <> 0 THEN RAISE EXCEPTION 'PERF_V3_HALL_DAILY_PERFORMANCE_DRIFT: %', v_diffs; END IF;
+    IF v_diffs <> 0 OR (SELECT COUNT(*) FROM naijue_erp.system_domain_touch WHERE domain_key = ANY(ARRAY['CATALOG','FINANCE','INVENTORY','LABELS','PHOTOS','PURCHASES','REPLENISH','SALES','TRANSFERS'])) < 9 THEN
+      PERFORM naijue_erp.recompute_hall_daily_performance_summary(NULL, NULL);
+      FOREACH d IN ARRAY ARRAY['CATALOG','FINANCE','INVENTORY','LABELS','PHOTOS','PURCHASES','REPLENISH','SALES','TRANSFERS'] LOOP PERFORM naijue_erp.touch_system_domain(d); END LOOP;
+      WITH raw_perf AS (
+        SELECT COALESCE(hall_id::text, 'UNASSIGNED') AS hk, SUM(doc_sales_qty) AS sq, SUM(doc_return_qty) AS rq,
+          SUM(CASE WHEN business_type = 'RETURN' THEN doc_sales_amt ELSE doc_sales_amt + (net_due - (doc_sales_amt - doc_return_amt)) END) AS sa,
+          SUM(CASE WHEN business_type = 'RETURN' THEN doc_return_amt - (net_due - (doc_sales_amt - doc_return_amt)) ELSE doc_return_amt END) AS ra
+        FROM (
+          SELECT h.id, h.hall_id, h.business_type, h.net_due,
+            COALESCE(SUM(CASE WHEN sl.is_gift IS NOT TRUE AND sl.quantity > 0 THEN sl.quantity::numeric ELSE 0 END), 0) AS doc_sales_qty,
+            COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) >= 0) THEN (sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0) AS doc_sales_amt,
+            COALESCE(SUM(CASE WHEN sl.is_gift IS NOT TRUE AND sl.quantity < 0 THEN ABS(sl.quantity::numeric) ELSE 0 END), 0) AS doc_return_qty,
+            COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN -(sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0) AS doc_return_amt
+          FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true
+          WHERE h.status = 'APPROVED' AND (h.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = h.import_batch_id AND ib.status = 'IMPORTED'))
+          GROUP BY h.id, h.hall_id, h.business_type, h.net_due
+        ) d GROUP BY 1
+      ), sum_perf AS (
+        SELECT hall_key AS hk, SUM(sales_qty) AS sq, SUM(return_qty) AS rq, SUM(sales_amount) AS sa, SUM(return_amount) AS ra FROM naijue_erp.hall_daily_performance_summary GROUP BY 1
+      )
+      SELECT COUNT(*)::int INTO v_diffs FROM raw_perf r FULL OUTER JOIN sum_perf s ON s.hk = r.hk
+      WHERE COALESCE(r.sq, 0) IS DISTINCT FROM COALESCE(s.sq, 0) OR COALESCE(r.rq, 0) IS DISTINCT FROM COALESCE(s.rq, 0)
+         OR COALESCE(r.sa, 0) IS DISTINCT FROM COALESCE(s.sa, 0) OR COALESCE(r.ra, 0) IS DISTINCT FROM COALESCE(s.ra, 0);
+      IF v_diffs <> 0 THEN RAISE EXCEPTION 'PERF_V3_HALL_DAILY_PERFORMANCE_DRIFT: %', v_diffs; END IF;
+    END IF;
   END IF;
 END $$;
 

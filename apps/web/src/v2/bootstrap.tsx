@@ -1,15 +1,9 @@
 import './ui/style.css';
 import './pages/replenish/replenish-mobile.css';
+import '@arco-design/web-react/es/_util/react-19-adapter';
 import { createRoot } from 'react-dom/client';
 import { ConfigProvider } from '@arco-design/web-react';
 import zhCN from '@arco-design/web-react/es/locale/zh-CN';
-import { parseExact35ProductionHostConfiguration } from '../production-host/configuration.ts';
-import { setDefaultLabelApiBase } from '../app/runtime/labels/api.ts';
-import { preloadV2Component } from './app/lazy-page.tsx';
-import { V2_ROUTE_REGISTRY } from './app/registry.ts';
-import { resolveDefaultV2Entry, resolveV2Hash } from './app/route-registry-core.ts';
-import { createV2Session } from './app/runtime.ts';
-import { V2App } from './app/V2App.tsx';
 
 async function startV2App() {
   const rootEl = document.getElementById('root');
@@ -30,6 +24,23 @@ async function startV2App() {
   const el = document.getElementById('naijue-erp-v2-configuration');
   if (!el?.textContent) throw new Error('Missing V2 host configuration.');
   const payload = JSON.parse(el.textContent) as { configuration: unknown };
+  const [
+    { parseExact35ProductionHostConfiguration },
+    { setDefaultLabelApiBase },
+    { preloadV2Component },
+    { V2_ROUTE_REGISTRY },
+    { resolveDefaultV2Entry, resolveV2Hash },
+    { createV2Session },
+    { V2App },
+  ] = await Promise.all([
+    import('../production-host/configuration.ts'),
+    import('../app/runtime/labels/api.ts'),
+    import('./app/lazy-page.tsx'),
+    import('./app/registry.ts'),
+    import('./app/route-registry-core.ts'),
+    import('./app/runtime.ts'),
+    import('./app/V2App.tsx'),
+  ]);
   const configuration = parseExact35ProductionHostConfiguration(payload.configuration, location.origin);
   if (location.protocol !== 'https:' || location.origin !== configuration.http.origin) {
     throw new TypeError('Production requires same-origin HTTPS.');

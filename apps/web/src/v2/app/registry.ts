@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react';
+import { lazy, type ComponentType } from 'react';
 import type { AuthenticationPrincipal } from '../../authentication/contracts.ts';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
 import { PRODUCTS_V2_ROUTES } from '../pages/products/index.ts';

@@ -71,8 +71,8 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
     if (skuIds.length === 0) return;
     const valid = (await client.query(
       `SELECT s.id FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id
-       WHERE s.id = ANY($1::uuid[]) AND s.enabled = true AND p.enabled = true AND c.enabled = true AND f.enabled = true AND p.deleted_at IS NULL AND to_jsonb(c)->>'deleted_at' IS NULL AND to_jsonb(f)->>'deleted_at' IS NULL
-         AND NOT EXISTS (SELECT 1 FROM naijue_erp.product_category pc WHERE pc.id = p.category_id AND to_jsonb(pc)->>'deleted_at' IS NOT NULL)
+       WHERE s.id = ANY($1::uuid[]) AND s.enabled = true AND p.enabled = true AND c.enabled = true AND f.enabled = true AND p.deleted_at IS NULL AND c.deleted_at IS NULL AND f.deleted_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM naijue_erp.product_category pc WHERE pc.id = p.category_id AND pc.deleted_at IS NOT NULL)
          AND EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id = p.size_group_id AND m.size_id = s.size_id) FOR SHARE OF s, p, c, f`,
       [skuIds],
     )).rows;
@@ -138,7 +138,7 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
          FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id JOIN naijue_erp.size z ON z.id = s.size_id
          LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id = $2::uuid AND b.sku_id = s.id
          JOIN naijue_erp.size_group_member m ON m.size_group_id = p.size_group_id AND m.size_id = s.size_id
-         WHERE s.product_id = ANY($1::uuid[]) AND s.enabled = true AND c.enabled = true AND f.enabled = true AND to_jsonb(c)->>'deleted_at' IS NULL AND to_jsonb(f)->>'deleted_at' IS NULL AND NOT EXISTS (SELECT 1 FROM naijue_erp.product_category pc WHERE pc.id = p.category_id AND to_jsonb(pc)->>'deleted_at' IS NOT NULL) AND (b.warehouse_id IS NOT NULL OR ${knownZeroSql("$2::uuid", "s.id")})
+         WHERE s.product_id = ANY($1::uuid[]) AND s.enabled = true AND c.enabled = true AND f.enabled = true AND c.deleted_at IS NULL AND f.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM naijue_erp.product_category pc WHERE pc.id = p.category_id AND pc.deleted_at IS NOT NULL) AND (b.warehouse_id IS NOT NULL OR ${knownZeroSql("$2::uuid", "s.id")})
          ORDER BY c.name ASC, f.name ASC, coalesce(m.display_order, 9999) ASC, z.name ASC`,
         [products.map(r => String(r.id)), warehouseId],
       )).rows;
@@ -234,8 +234,8 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
         `/* stocktake:barcode-scan */ SELECT sb.enabled AS binding_enabled, sb.barcode_kind, s.id AS sku_id, s.sku_code, s.enabled AS sku_enabled,
            p.id AS product_id, p.product_code, p.name AS product_name, p.enabled AS product_enabled, p.deleted_at,
            c.name AS color_name, f.name AS fit_name, z.name AS size_name, sg.name AS size_group_name,
-           (c.enabled AND f.enabled AND to_jsonb(c)->>'deleted_at' IS NULL AND to_jsonb(f)->>'deleted_at' IS NULL
-             AND NOT EXISTS (SELECT 1 FROM naijue_erp.product_category pc WHERE pc.id = p.category_id AND to_jsonb(pc)->>'deleted_at' IS NOT NULL)
+           (c.enabled AND f.enabled AND c.deleted_at IS NULL AND f.deleted_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM naijue_erp.product_category pc WHERE pc.id = p.category_id AND pc.deleted_at IS NOT NULL)
              AND EXISTS (SELECT 1 FROM naijue_erp.size_group_member m WHERE m.size_group_id = p.size_group_id AND m.size_id = s.size_id)) AS refs_ok,
            coalesce(b.quantity, 0)::text AS book_quantity, coalesce(b.version, 0) AS book_stocktake_seq,
            (b.warehouse_id IS NOT NULL OR ${knownZeroSql("$1::uuid", "s.id")}) AS is_known

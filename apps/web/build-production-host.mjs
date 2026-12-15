@@ -1,8 +1,9 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, writeFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
+import { build, transform } from 'esbuild';
 import { finalStyleOrder, finalStyleSources, replicaCommonStyles } from './src/app/style-manifest.ts';
 import {
   parseProductionHostAssets,
@@ -91,6 +92,14 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     plugins: [{
       name: 'production-web-inputs',
       setup(builder) {
+        builder.onResolve({ filter: /^\.\// }, args => {
+          if (!args.importer.endsWith('@arco-design/web-react/es/index.js')) return;
+          return { path: path.join(args.resolveDir, args.path, 'index.js'), sideEffects: false };
+        });
+        builder.onResolve({ filter: /react-19-adapter(?:\.js)?$/ }, args => {
+          if (!args.importer.includes('@arco-design/web-react')) return;
+          return { path: path.join(root, 'node_modules/@arco-design/web-react/es/_util/react-19-adapter.js'), sideEffects: false };
+        });
         builder.onResolve({ filter: /\?(?:inline|inventory-drawer-retry)$/ }, async args => {
           const inline = args.path.endsWith('?inline');
           const request = args.path.slice(0, args.path.lastIndexOf('?'));
@@ -108,7 +117,8 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
           return { path: filename, namespace: 'replica-runtime-css' };
         });
         builder.onLoad({ filter: /.*/, namespace: 'replica-runtime-css' }, async args => {
-          const css = (await input(args.path)).toString();
+          const rawCss = (await input(args.path)).toString();
+          const { code: css } = await transform(rawCss, { loader: 'css', minify: true });
           return {
             contents: `const key=${json(relative(args.path))};if(!document.querySelector('style[data-replica-component="'+key+'"]')){const style=document.createElement('style');style.dataset.replicaComponent=key;style.textContent=${json(css)};document.head.append(style);}`,
             loader: 'js',
@@ -121,6 +131,30 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
           return { contents: inlineCss.outputFiles[0].text, loader: 'text' };
         });
         builder.onLoad({ filter: /.*/, namespace: 'replica-drawer-retry' }, async args => ({ contents: await input(args.path), loader: 'tsx', resolveDir: path.dirname(args.path) }));
+        builder.onLoad({ filter: /apps[\\/]web[\\/]src[\\/].*\.(?:ts|tsx)$/ }, async args => {
+          const buf = await input(args.path);
+          const text = buf.toString();
+          if (!text.includes('@arco-design/web-react')) {
+            return { contents: buf, loader: args.path.endsWith('.tsx') ? 'tsx' : 'ts', resolveDir: path.dirname(args.path) };
+          }
+          const rewritten = text.replace(
+            /import\s+\{([^}]+)\}\s+from\s+(['"])@arco-design\/web-react\2\s*;?/g,
+            (full, specList) => {
+              const lines = [];
+              for (const raw of specList.split(',')) {
+                const s = raw.trim();
+                if (!s || s.startsWith('type ')) continue;
+                const m = /^([A-Z][A-Za-z0-9_]*)(?:\s+as\s+([A-Za-z0-9_$]+))?$/.exec(s);
+                if (!m) return full;
+                const comp = m[1], local = m[2] ?? comp;
+                if (!existsSync(path.join(root, 'node_modules/@arco-design/web-react/es', comp, 'index.js'))) return full;
+                lines.push(`import ${local} from '@arco-design/web-react/es/${comp}/index.js';`);
+              }
+              return lines.join(' ');
+            },
+          );
+          return { contents: rewritten, loader: args.path.endsWith('.tsx') ? 'tsx' : 'ts', resolveDir: path.dirname(args.path) };
+        });
         builder.onLoad({ filter: /.*/, namespace: 'file' }, async args => { await input(args.path); return undefined; });
       },
     }],
