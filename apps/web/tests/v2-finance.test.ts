@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import type { FinanceDocumentDetail, FinanceReferencesResult, FundAccountLedgerEntry } from '../../../packages/application/src/finance-ports.ts';
+import { resolveV2Hash } from '../src/v2/app/route-registry-core.ts';
+import {
+  FINANCE_V2_ROUTE_SPECS,
+  buildBookkeepingDraftPayload,
+  buildDebtFinalDirection,
+  classifyDebtDisplay,
+  computeDebtPreviewAfter,
+  computePaymentOffsetPreview,
+  computeQuickFillDebtAmount,
+  computeWholeDayPagination,
+  copyEditorAsNew,
+  detailToEditor,
+  formatBookkeepingHash,
+  formatExactMoney,
+  formatYuanExact,
+  groupLedgerEntriesByDay,
+  makeBlankEditor,
+  parseBookkeepingHash,
+  parseExactMoneyMinor,
+  resolveCrossModuleHash,
+  toMinorBig,
+} from '../src/v2/pages/finance/finance-v2-core.ts';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+test('V2 finance routes: parses all bookkeeping sub-routes and enforces ADMIN/FINANCE-only access', () => {
+  assert.deepEqual(parseBookkeepingHash('#finance'), { tab: 'expenses', docId: null, createKind: null });
+  assert.deepEqual(parseBookkeepingHash('#finance/bookkeeping'), { tab: 'expenses', docId: null, createKind: null });
+  assert.deepEqual(parseBookkeepingHash('#finance/bookkeeping/expenses'), { tab: 'expenses', docId: null, createKind: null });
+  assert.deepEqual(parseBookkeepingHash('#finance/bookkeeping/receipts'), { tab: 'receipts', docId: null, createKind: null });
+  assert.deepEqual(parseBookkeepingHash('#finance/bookkeeping/transfers'), { tab: 'transfers', docId: null, createKind: null });
+  assert.deepEqual(parseBookkeepingHash('#finance/bookkeeping/new/expense'), { tab: 'expenses', docId: null, createKind: 'EXPENSE' });
+  assert.deepEqual(parseBookkeepingHash('#finance/bookkeeping/new/payment'), { tab: 'expenses', docId: null, createKind: 'PAYMENT' });
+  assert.deepEqual(parseBookkeepingHash('#finance/bookkeeping/new/receipt'), { tab: 'receipts', docId: null, createKind: 'RECEIPT' });
+  assert.deepEqual(parseBookkeepingHash('#finance/bookkeeping/new/income'), { tab: 'receipts', docId: null, createKind: 'OTHER_INCOME' });
+  assert.deepEqual(parseBookkeepingHash('#finance/bookkeeping/doc/doc%2042'), { tab: 'expenses', docId: 'doc 42', createKind: null });
+  assert.deepEqual(parseBookkeepingHash('#finance/bookkeeping/doc/%E0%A4%A'), { tab: 'expenses', docId: null, createKind: null });
+
+  assert.equal(formatBookkeepingHash({ tab: 'expenses', docId: null, createKind: null }), '#finance/bookkeeping');
+  assert.equal(formatBookkeepingHash({ tab: 'receipts', docId: null, createKind: null }), '#finance/bookkeeping/receipts');
+  assert.equal(formatBookkeepingHash({ tab: 'transfers', docId: null, createKind: null }), '#finance/bookkeeping/transfers');
+  assert.equal(formatBookkeepingHash({ tab: 'expenses', docId: null, createKind: 'PAYMENT' }), '#finance/bookkeeping/new/payment');
+  assert.equal(formatBookkeepingHash({ tab: 'expenses', docId: 'd/1', createKind: null }), '#finance/bookkeeping/doc/d%2F1');
+
+  for (const hash of ['#finance', '#finance/bookkeeping/receipts', '#finance/bookkeeping/doc/abc', '#finance/profit', '#finance/reconciliation', '#finance/accounts']) {
+    const resolved = resolveV2Hash(hash, FINANCE_V2_ROUTE_SPECS);
+    assert.equal(resolved.kind, 'v2', `${hash} must resolve to V2 finance route`);
+  }
+
+  for (const spec of FINANCE_V2_ROUTE_SPECS) {
+    assert.equal(spec.canAccess({ role: 'ADMIN' }), true, `ADMIN should access ${spec.key}`);
+    assert.equal(spec.canAccess({ role: 'FINANCE' }), true, `FINANCE should access ${spec.key}`);
+    assert.equal(spec.canAccess({ role: 'WAREHOUSE' }), false, `WAREHOUSE must be blocked from ${spec.key}`);
+    assert.equal(spec.canAccess({ role: 'SALESPERSON' }), false, `SALESPERSON must be blocked from ${spec.key}`);
+    assert.equal(spec.canAccess({ role: 'WAREHOUSE', roles: ['WAREHOUSE', 'FINANCE'] }), true, `Multi-role FINANCE+WAREHOUSE should access ${spec.key}`);
+  }
+});
+
+test('BigInt money, discount offset, quick-fill debt, and debt preview formulas preserve exact cents', () => {
+  // Large values beyond safe float precision for cents
+  assert.equal(parseExactMoneyMinor('90071992547409.99'), 9007199254740999n);
+  assert.equal(formatExactMoney(9007199254740999n), '90,071,992,547,409.99');
+  assert.equal(formatYuanExact('-123456.7', true), '-¥123,456.70');
+  assert.equal(formatYuanExact('123456.7', true), '+¥123,456.70');
+  assert.equal(parseExactMoneyMinor('12.345'), null);
+
+  // Payment/Receipt + discount = offset; red-letter locks discount to 0
+  const normalOffset = computePaymentOffsetPreview(toMinorBig('980.50'), '19.50');
+  assert.equal(normalOffset.isNegative, false);
+  assert.equal(normalOffset.discountMinor, 1950n);
+  assert.equal(normalOffset.offsetTotalMinor, 100000n);
+
+  const redLetter = computePaymentOffsetPreview(toMinorBig('-500.00'), '20.00');
+  assert.equal(redLetter.isNegative, true);
+  assert.equal(redLetter.discountMinor, 0n);
+  assert.equal(redLetter.offsetTotalMinor, -50000n);
+
+  // Quick-fill full debt deducts valid discount so payment + discount === exact debt
+  assert.deepEqual(computeQuickFillDebtAmount(-100000n, '15.25'), { amount: '984.75', keepDiscount: true });
+  assert.deepEqual(computeQuickFillDebtAmount(-100000n, '1000.00'), { amount: '1000.00', keepDiscount: false });
+
+  // Debt +应收 / -应付 direction and preview (including subtracting origSignedMinor on edit)
+  assert.equal(classifyDebtDisplay('RECEIVABLE_UP').isReceivable, true);
+  assert.equal(classifyDebtDisplay('PAYABLE_UP').isReceivable, false);
+  assert.equal(
+    buildDebtFinalDirection({ debtSide: 'PAYABLE', includeInProfit: true, partyKind: 'CUSTOMER' }),
+    'RECEIVABLE_DOWN',
+  );
+  assert.equal(
+    buildDebtFinalDirection({ debtSide: 'RECEIVABLE', includeInProfit: true, partyKind: 'SUPPLIER' }),
+    'PAYABLE_DOWN',
+  );
+
+  // New payable debt against existing +1000.00 receivable -> +700.00 receivable
+  assert.equal(
+    computeDebtPreviewAfter({
+      partyNetReceivable: '1000.00',
+      debtSide: 'PAYABLE',
+      debtAmount: '300.00',
+      sameEditingParty: false,
+      origSignedMinor: 0n,
+    }),
+    '+¥1,000.00 - ¥300.00 = +¥700.00（应收）',
+  );
+
+  // Editing existing -200.00 payable debt (current balance -200.00) to -250.00 -> base becomes 0.00, result -250.00
+  assert.equal(
+    computeDebtPreviewAfter({
+      partyNetReceivable: '-200.00',
+      debtSide: 'PAYABLE',
+      debtAmount: '250.00',
+      sameEditingParty: true,
+      origSignedMinor: -20000n,
+    }),
+    '¥0.00 - ¥250.00 = -¥250.00（应付）',
+  );
+});
+
+test('Whole-day pagination and daily ledger grouping preserve exact totals and page count', () => {
+  // Backend says 4 whole-day pages for 210 entries at pageSize 200 (naive ceil would be 2!)
+  assert.deepEqual(computeWholeDayPagination(210, 4, 200, 3), {
+    syntheticTotal: 800,
+    effectivePages: 4,
+    safePage: 3,
+  });
+  assert.deepEqual(computeWholeDayPagination(0, 0, 200, 1), {
+    syntheticTotal: 0,
+    effectivePages: 0,
+    safePage: 1,
+  });
+
+  const entries: FundAccountLedgerEntry[] = [
+    { businessDate: '2026-12-01', sourceKind: 'SALES_DAILY', documentId: null, number: '日汇总', counterpartyOrSummary: '门店销货', delta: '1200.50', inflow: '1200.50', outflow: '0.00', runningBalance: '5200.50' },
+    { businessDate: '2026-12-01', sourceKind: 'EXPENSE', documentId: 'e1', number: 'FY-001', counterpartyOrSummary: '快递费', delta: '-100.25', inflow: '0.00', outflow: '100.25', runningBalance: '5100.25' },
+    { businessDate: '2026-12-02', sourceKind: 'PAYMENT', documentId: 'p1', number: 'FK-001', counterpartyOrSummary: '供应商A', delta: '-500.00', inflow: '0.00', outflow: '500.00', runningBalance: '4600.25' },
+  ];
+  const days = groupLedgerEntriesByDay(entries);
+  assert.equal(days.length, 2);
+  assert.equal(days[0]!.inflowMinor, 120050n);
+  assert.equal(days[0]!.outflowMinor, 10025n);
+  assert.equal(days[0]!.netMinor, 110025n);
+  assert.equal(days[0]!.closingBalanceMinor, 510025n);
+  assert.equal(days[1]!.netMinor, -50000n);
+  assert.equal(days[1]!.closingBalanceMinor, 460025n);
+});
+
+test('Bookkeeping copy-as-new clears amounts/disabled refs and historical WAREHOUSE/paymentMethodId preserved on edit', () => {
+  const refs: FinanceReferencesResult = {
+    halls: [{ id: 'h1', name: '银泰店', enabled: false }],
+    accounts: [
+      { id: 'a1', name: '工行5733', enabled: true, paymentMethodId: 'pm-new', paymentMethodName: '银行卡', group: 'BANK_PUBLIC', currentBalance: '5000.00' },
+      { id: 'a-old', name: '旧现金', enabled: false, paymentMethodId: 'pm-old', paymentMethodName: '现金', group: 'WECHAT_ALIPAY_CASH', currentBalance: '0.00' },
+    ],
+    categories: [
+      { id: 'c1', kind: 'EXPENSE', code: '0101', name: '房租', parentId: null, parentName: null, statGroup: 'MALL_RENT_COMM', includeInProfit: true, description: null, isLeaf: true, enabled: false, version: 1 },
+    ],
+    recentExpenseCategoryIds: [],
+    parties: [],
+  };
+
+  // New OTHER_INCOME must never pre-select a category
+  const blankInc = makeBlankEditor('OTHER_INCOME', refs);
+  assert.equal(blankInc.lines[0]?.categoryId, '');
+
+  const detail: FinanceDocumentDetail = {
+    id: 'doc-1',
+    number: 'FY-2026-001',
+    docKind: 'EXPENSE',
+    businessDate: '2026-10-01',
+    status: 'APPROVED',
+    originKind: 'NATIVE',
+    sourceNumber: null,
+    partyKind: null,
+    partyId: null,
+    partyName: null,
+    partyCurrentNetReceivable: null,
+    adjustDirection: null,
+    scopeKind: 'WAREHOUSE',
+    hallId: null,
+    hallName: null,
+    fromAccountId: null,
+    fromAccountName: null,
+    toAccountId: null,
+    toAccountName: null,
+    totalAmount: '300.00',
+    discountAmount: '0.00',
+    excludeFromProfit: false,
+    note: '仓库水电',
+    creatorName: '管理员',
+    createdAt: '2026-10-01T00:00:00Z',
+    updatedAt: '2026-10-01T00:00:00Z',
+    version: 2,
+    lines: [{ id: 'l1', lineNo: 1, categoryId: 'c1', categoryCode: '0101', categoryName: '房租', statGroup: 'MALL_RENT_COMM', amount: '300.00', purpose: '10月' }],
+    settlements: [{ id: 's1', lineNo: 1, paymentAccountId: 'a1', paymentAccountName: '工行5733', paymentMethodId: 'pm-historical', paymentMethodName: '历史方式', amount: '300.00' }],
+  };
+
+  const editing = { ...detailToEditor(detail), mode: 'EDIT' as const };
+  const built = buildBookkeepingDraftPayload(editing, refs);
+  assert.equal(built.ok, true);
+  if (built.ok) {
+    assert.equal(built.values.scopeKind, 'WAREHOUSE', 'Editing historical WAREHOUSE expense must preserve WAREHOUSE');
+    assert.equal(built.values.settlements[0]?.paymentMethodId, 'pm-historical', 'Unchanged settlement account must preserve original paymentMethodId');
+  }
+
+  // Copy as new clears amounts, resets date, flags disabled category
+  const copied = copyEditorAsNew(editing, refs);
+  assert.equal(copied.id, null);
+  assert.equal(copied.lines[0]?.amount, '');
+  assert.equal(copied.lines[0]?.categoryId, '');
+  assert.equal(copied.lines[0]?.clearedDisabledRef, true);
+  assert.ok(copied.copyWarning?.includes('费用项目已停用'));
+  const copiedAttempt = buildBookkeepingDraftPayload(copied, refs);
+  assert.equal(copiedAttempt.ok, false);
+});
+
+test('Cross-module links route to /v2/ paths and gate PURCHASE/PRODUCT_EDIT by canViewPurchase', () => {
+  assert.equal(resolveCrossModuleHash('SALES', 'SO-1', false), '#sales/view/SO-1');
+  assert.equal(resolveCrossModuleHash('PURCHASE', 'PO-1', false), null);
+  assert.equal(resolveCrossModuleHash('PURCHASE', 'PO-1', true), '#purchase/view/PO-1');
+  assert.equal(resolveCrossModuleHash('PRODUCT_EDIT', 'P-1', false), null);
+  assert.equal(resolveCrossModuleHash('PRODUCT_EDIT', 'P-1', true), '#products/edit/P-1');
+  assert.equal(resolveCrossModuleHash('PAYMENT', 'FK-1', false), '#finance/bookkeeping/doc/FK-1');
+});
+
+test('V2 finance pages adhere to clean V2 UI boundaries, copy hygiene, and uncertain-write/leave guards', () => {
+  const dir = path.join(ROOT, 'apps/web/src/v2/pages/finance');
+  const files = fs.readdirSync(dir);
+  const allSrc = files.map(f => ({ f, src: fs.readFileSync(path.join(dir, f), 'utf8') }));
+
+  for (const { f, src } of allSrc) {
+    assert.ok(!src.includes('finance.css'), `${f} must not import legacy finance.css`);
+    assert.ok(!src.includes('FinanceDrawer'), `${f} must use V2 UiDrawer instead of legacy FinanceDrawer`);
+    assert.ok(!src.includes('FinanceDateInput'), `${f} must use V2 UiDateRange/UiDatePicker`);
+    assert.ok(!src.includes('FinanceSearchSelect'), `${f} must use V2 UiSelect`);
+    assert.ok(!src.includes('折让'), `${f} must use 抹零 only (never 折让)`);
+    assert.ok(!src.includes('总部公摊'), `${f} must use 总部公共 (never 总部公摊)`);
+    assert.ok(!src.includes('奈爵'), `${f} must not contain 奈爵 branding`);
+  }
+
+  const bkSrc = fs.readFileSync(path.join(dir, 'FinanceBookkeepingPageV2.tsx'), 'utf8');
+  const rcSrc = fs.readFileSync(path.join(dir, 'FinanceReconciliationPageV2.tsx'), 'utf8');
+  const accSrc = fs.readFileSync(path.join(dir, 'FinanceAccountsPageV2.tsx'), 'utf8');
+  const profitSrc = fs.readFileSync(path.join(dir, 'FinanceProfitPageV2.tsx'), 'utf8');
+  const bkDrawerSrc = fs.readFileSync(path.join(dir, 'FinanceBookkeepingDrawerV2.tsx'), 'utf8');
+  const debtDrawerSrc = fs.readFileSync(path.join(dir, 'FinanceDebtDrawerV2.tsx'), 'utf8');
+  const registrySrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/app/registry.ts'), 'utf8');
+
+  assert.ok(bkSrc.includes('registerLeaveGuard'), 'Bookkeeping V2 must register V2 leave guard');
+  assert.ok(bkSrc.includes('pendingWriteKeysRef = useRef'), 'Bookkeeping idempotency keys must be component-scoped, not module-global');
+  assert.ok(rcSrc.includes('registerLeaveGuard'), 'Reconciliation V2 must register V2 leave guard');
+  assert.ok(accSrc.includes("e.sourceKind !== 'PURCHASE'"), 'Fund ledger PURCHASE bridge rows must not link to #purchase/view/<bridge_id>');
+  assert.ok(profitSrc.includes('`${item.documentId}-${idx}`') && profitSrc.includes('`${item.salesId}-${idx}`'), 'Profit drilldown tables must use index-unique row keys');
+  assert.ok(bkDrawerSrc.includes('data-finance-uncertain="true"'), 'Bookkeeping drawer must render uncertain write lock banner');
+  assert.ok(debtDrawerSrc.includes('data-finance-uncertain="true"'), 'Debt drawer must render uncertain write lock banner');
+  assert.ok(registrySrc.includes('FINANCE_V2_ROUTES'), 'registry.ts must register FINANCE_V2_ROUTES');
+});

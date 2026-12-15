@@ -1,0 +1,224 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { FinanceReferencesResult, FundAccountLedgerEntry, FundAccountLedgerReport, FundAccountSalesDayItem, FundAccountSummaryReport, FundAccountSummaryRow } from '../../../../../../packages/application/src/finance-ports.ts';
+import type { FundAccountGroup } from '../../../../../../packages/domain/src/finance.ts';
+import { ACCOUNT_GROUP_LABELS, FinanceHttpError, createFinanceHttpClient, todayIso } from '../../../finance/client.ts';
+import type { V2RegisteredPageProps } from '../../app/registry.ts';
+import { UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDateRange, UiEmpty, UiFilterField, UiFilterRegion, UiListPage, UiPageHeader, UiPagination, UiSelect, type UiDataColumn, type UiSelectChoice } from '../../ui/index.ts';
+import { absDecimal, computeWholeDayPagination, formatExactMoney, formatPlainMinor, formatSignedExactPlain, formatYuanExact, groupLedgerEntriesByDay, isZeroDecimal, resolveCrossModuleHash, toMinorBig, type EmptyFinanceRouteState } from './finance-v2-core.ts';
+import { FinanceKpiStrip, FinanceSegmented, FinanceWideSelect, buildAccountChoices, exportFinanceXlsx, navigateV2Hash, type FinanceKpiCardItem } from './finance-v2-shared.tsx';
+
+const FUND_LABELS: Readonly<Record<FundAccountLedgerEntry['sourceKind'], string>> = { OPENING: '期初余额', SALES: '销货单', SALES_DAILY: '销货日合计', PURCHASE: '进货现付', PAYMENT: '付款单', RECEIPT: '收款单', EXPENSE: '费用单', OTHER_INCOME: '收入单', ACCOUNT_TRANSFER: '账户转账' };
+const GROUP_CHOICES: readonly UiSelectChoice[] = [{ value: 'BANK_PUBLIC', label: '对公与银行卡' }, { value: 'WECHAT_ALIPAY_CASH', label: '微信 / 支付宝 / 现金' }, { value: 'MALL_COUNTER', label: '商场收银台 (9xxxx)' }];
+type FundLedgerDisplayRow =
+  | { readonly kind: 'opening'; readonly key: 'OPENING'; readonly dateLabel: string; readonly openingBalance: string }
+  | { readonly kind: 'entry'; readonly key: string; readonly entry: FundAccountLedgerEntry }
+  | { readonly kind: 'sales-loading'; readonly key: string; readonly businessDate: string }
+  | { readonly kind: 'sales-sub'; readonly key: string; readonly item: FundAccountSalesDayItem }
+  | { readonly kind: 'daily-subtotal'; readonly key: string; readonly inflowMinor: bigint; readonly outflowMinor: bigint; readonly netMinor: bigint; readonly closingBalanceMinor: bigint };
+
+export function FinanceAccountsPageV2({ session }: V2RegisteredPageProps<EmptyFinanceRouteState>) {
+  const client = useMemo(() => createFinanceHttpClient(session.http), [session.http]);
+  const filterIdPrefix = useId();
+  const [group, setGroup] = useState<FundAccountGroup | 'ALL'>('ALL'), [dateFrom, setDateFrom] = useState(''), [dateTo, setDateTo] = useState('');
+  const [onlyNonZero, setOnlyNonZero] = useState(true), [applied, setApplied] = useState({ dateFrom: '', dateTo: '' });
+  const [report, setReport] = useState<FundAccountSummaryReport | null>(null), [refs, setRefs] = useState<FinanceReferencesResult | null>(null);
+  const [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null);
+
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const selectedAccountIdRef = useRef<string | null>(null);
+  const [collapseDailySales, setCollapseDailySales] = useState(true), [ledgerPage, setLedgerPage] = useState(1), [ledgerPageSize, setLedgerPageSize] = useState<50 | 100 | 200>(200);
+  const [ledger, setLedger] = useState<FundAccountLedgerReport | null>(null), [ledgerLoading, setLedgerLoading] = useState(false);
+  const [expandedDays, setExpandedDays] = useState<Record<string, readonly FundAccountSalesDayItem[] | 'loading'>>({});
+  const ledgerReqSeqRef = useRef(0), loadReqSeqRef = useRef(0), dayToggleEpochRef = useRef(0), dayToggleGenRef = useRef(0);
+  const dayToggleSeqRef = useRef<Record<string, number>>({}), lastLedgerQueryRef = useRef<{ dateFrom: string; dateTo: string; collapse: boolean } | null>(null);
+
+  const handleErr = useCallback((err: unknown) => {
+    if (err instanceof FinanceHttpError) { if (err.kind === 'aborted') return; if (err.kind === 'unauthenticated' || err.kind === 'forbidden') { session.onAccessFailure({ kind: err.kind }); return; } setError(err.message); }
+    else setError('加载资金余额失败');
+  }, [session]);
+
+  const load = useCallback(async () => {
+    const reqSeq = ++loadReqSeqRef.current; setLoading(true); setError(null);
+    try {
+      const [res, rf] = await Promise.all([client.queryFundAccountSummary({ group, search: '', dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null, onlyNonZero }), client.readReferences().catch(() => null)]);
+      if (reqSeq === loadReqSeqRef.current) { setReport(res); if (rf) setRefs(rf); }
+    } catch (err) { if (reqSeq === loadReqSeqRef.current) handleErr(err); } finally { if (reqSeq === loadReqSeqRef.current) setLoading(false); }
+  }, [client, group, applied, onlyNonZero, handleErr]);
+  useEffect(() => { void load(); }, [load]);
+
+  const loadLedger = useCallback(async (accId: string, opts?: { collapse?: boolean; dateFrom?: string; dateTo?: string; page?: number; pageSize?: 50 | 100 | 200 }) => {
+    const reqSeq = ++ledgerReqSeqRef.current;
+    const reqDateFrom = opts?.dateFrom ?? lastLedgerQueryRef.current?.dateFrom ?? applied.dateFrom, reqDateTo = opts?.dateTo ?? lastLedgerQueryRef.current?.dateTo ?? applied.dateTo;
+    const reqCollapse = opts?.collapse ?? lastLedgerQueryRef.current?.collapse ?? collapseDailySales, reqPage = opts?.page ?? ledgerPage, reqPageSize = opts?.pageSize ?? ledgerPageSize;
+    lastLedgerQueryRef.current = { dateFrom: reqDateFrom, dateTo: reqDateTo, collapse: reqCollapse };
+    setLedgerLoading(true); setError(null);
+    try {
+      const res = await client.queryFundAccountLedger({ accountId: accId, dateFrom: reqDateFrom || null, dateTo: reqDateTo || null, collapseDailySales: reqCollapse, page: reqPage, pageSize: reqPageSize });
+      if (reqSeq === ledgerReqSeqRef.current && selectedAccountIdRef.current === accId) {
+        setLedger(res); ++dayToggleEpochRef.current; setExpandedDays({}); setLedgerPage(res.page ?? reqPage); setLedgerPageSize((res.pageSize ?? reqPageSize) as 50 | 100 | 200); setCollapseDailySales(reqCollapse);
+        setApplied(prev => (prev.dateFrom === reqDateFrom && prev.dateTo === reqDateTo ? prev : { dateFrom: reqDateFrom, dateTo: reqDateTo }));
+      }
+    } catch (err) {
+      if (reqSeq === ledgerReqSeqRef.current && selectedAccountIdRef.current === accId) { lastLedgerQueryRef.current = { dateFrom: applied.dateFrom, dateTo: applied.dateTo, collapse: collapseDailySales }; handleErr(err); }
+    } finally { if (reqSeq === ledgerReqSeqRef.current) setLedgerLoading(false); }
+  }, [client, collapseDailySales, applied.dateFrom, applied.dateTo, ledgerPage, ledgerPageSize, handleErr]);
+
+  const openAccountLedger = (accId: string) => { selectedAccountIdRef.current = accId; lastLedgerQueryRef.current = null; ++dayToggleEpochRef.current; setSelectedAccountId(accId); setLedgerPage(1); setLedger(null); setExpandedDays({}); void loadLedger(accId, { page: 1 }); };
+  const exitAccountLedger = () => { ++ledgerReqSeqRef.current; selectedAccountIdRef.current = null; lastLedgerQueryRef.current = null; ++dayToggleEpochRef.current; setSelectedAccountId(null); setLedger(null); setExpandedDays({}); };
+
+  const toggleDay = async (day: string) => {
+    const accId = selectedAccountIdRef.current, epoch = dayToggleEpochRef.current;
+    if (!accId) return;
+    if (expandedDays[day]) { dayToggleSeqRef.current[day] = ++dayToggleGenRef.current; setExpandedDays(prev => { const next = { ...prev }; delete next[day]; return next; }); return; }
+    const daySeq = (dayToggleSeqRef.current[day] = ++dayToggleGenRef.current);
+    setExpandedDays(prev => ({ ...prev, [day]: 'loading' }));
+    try {
+      const items = await client.queryFundAccountSalesDay({ accountId: accId, businessDate: day });
+      if (selectedAccountIdRef.current === accId && dayToggleEpochRef.current === epoch && dayToggleSeqRef.current[day] === daySeq) setExpandedDays(prev => ({ ...prev, [day]: items }));
+    } catch (err) {
+      if (selectedAccountIdRef.current === accId && dayToggleEpochRef.current === epoch && dayToggleSeqRef.current[day] === daySeq) { setExpandedDays(prev => { const next = { ...prev }; delete next[day]; return next; }); handleErr(err); }
+    }
+  };
+
+  const exportSummary = async () => { if (!report) return; await exportFinanceXlsx([['账户分组', '资金账户', '期初余额', '本期流入', '本期流出', '期末余额'], ...report.rows.map(r => [ACCOUNT_GROUP_LABELS[r.group], r.accountName, r.openingBalance, r.periodInflow, r.periodOutflow, r.closingBalance])], '资金余额汇总', `资金余额汇总_${todayIso()}.xlsx`); };
+  const exportLedger = async () => {
+    if (!selectedAccountId) return;
+    try {
+      const full = await client.queryFundAccountLedger({ accountId: selectedAccountId, dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null, collapseDailySales, page: 1, pageSize: 0 });
+      const rows: string[][] = [['日期', '业务类型', '单据编号', '归属 / 对方', '备注', '收入 (+)', '支出 (-)', '本笔增减', '账户余额'], [applied.dateFrom || '期初', '期初余额', '', '期初资金结转', '', '', '', '—', full.openingBalance]];
+      for (const day of groupLedgerEntriesByDay(full.entries)) {
+        for (const e of day.entries) {
+          const dM = toMinorBig(e.delta);
+          rows.push([e.businessDate, FUND_LABELS[e.sourceKind], e.number, e.scopeLabel ?? e.counterpartyOrSummary, e.note ?? '', e.inflow !== undefined ? (isZeroDecimal(e.inflow) ? '' : e.inflow) : dM > 0n ? e.delta : '', e.outflow !== undefined ? (isZeroDecimal(e.outflow) ? '' : e.outflow) : dM < 0n ? absDecimal(e.delta) : '', formatSignedExactPlain(dM), e.runningBalance]);
+        }
+        rows.push(['', '日合计', '', '', '', day.inflowMinor > 0n ? formatPlainMinor(day.inflowMinor) : '', day.outflowMinor > 0n ? formatPlainMinor(day.outflowMinor) : '', day.netMinor === 0n ? '0.00' : formatSignedExactPlain(day.netMinor), formatPlainMinor(day.closingBalanceMinor)]);
+      }
+      await exportFinanceXlsx(rows, `${full.accountName}流水`, `${full.accountName}_流水_${todayIso()}.xlsx`);
+    } catch (err) { handleErr(err); }
+  };
+
+  const accountPickerChoices = useMemo(() => buildAccountChoices(refs, { showBalance: true, includeDisabled: true }), [refs]);
+  const summaryKpiItems = useMemo<readonly FinanceKpiCardItem[]>(() => {
+    const s = report?.summary;
+    return [
+      { key: 'total', label: '全部资金总余额', value: formatYuanExact(s?.totalBalance), sub: report ? `当前展示 ${report.rows.length} / ${s?.totalAccountCount ?? 0} 个账户` : '含所有在用与历史账户', tone: toMinorBig(s?.totalBalance) < 0n ? 'neg' : 'primary' },
+      { key: 'bank', label: '对公与银行卡', value: formatYuanExact(s?.bankPublicBalance), sub: '工行 / 农行 / 中行 / 兴业等', tone: toMinorBig(s?.bankPublicBalance) < 0n ? 'neg' : 'default' },
+      { key: 'cash', label: '微信 / 支付宝 / 现金备用金', value: formatYuanExact(s?.wechatAlipayCashBalance), sub: '含备用金及门店收款码', tone: toMinorBig(s?.wechatAlipayCashBalance) < 0n ? 'neg' : 'default' },
+      { key: 'mall', label: '商场收银台 9xxxx', value: formatYuanExact(s?.mallCounterBalance), sub: '在用与历史待结专柜收银台', tone: toMinorBig(s?.mallCounterBalance) < 0n ? 'neg' : 'default' },
+    ];
+  }, [report]);
+
+  const summaryColumns = useMemo<readonly UiDataColumn<FundAccountSummaryRow>[]>(() => [
+    { key: 'group', header: '账户分组', render: r => <span className={`fin-v2-tag ${r.group === 'BANK_PUBLIC' ? 'fin-v2-tag--primary' : r.group === 'WECHAT_ALIPAY_CASH' ? 'fin-v2-tag--success' : 'fin-v2-tag--warning'}`}>{ACCOUNT_GROUP_LABELS[r.group]}</span> },
+    { key: 'name', header: '资金账户', render: r => <><strong className="fin-v2-strong">{r.accountName}</strong>{!r.enabled ? <span className="fin-v2-sub-pill">已停用</span> : null}</> },
+    { key: 'opening', header: '期初余额', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => { const m = toMinorBig(r.openingBalance); return <span className={m < 0n ? 'fin-v2-neg' : m === 0n ? 'fin-v2-muted' : undefined}>{formatYuanExact(r.openingBalance)}</span>; } },
+    { key: 'inflow', header: '本期流入', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => (toMinorBig(r.periodInflow) > 0n ? formatYuanExact(r.periodInflow) : <span className="fin-v2-muted">—</span>) },
+    { key: 'outflow', header: '本期流出', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => (toMinorBig(r.periodOutflow) > 0n ? formatYuanExact(r.periodOutflow) : <span className="fin-v2-muted">—</span>) },
+    { key: 'closing', header: '期末余额', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => <strong className={toMinorBig(r.closingBalance) < 0n ? 'fin-v2-neg' : 'fin-v2-strong'}>{formatYuanExact(r.closingBalance)}</strong> },
+    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink onClick={() => openAccountLedger(r.accountId)}>查看流水</UiCellLink> },
+  ], []);
+
+  if (selectedAccountId) {
+    const totalEntries = ledger?.totalEntries ?? ledger?.entries.length ?? 0, displayedPage = ledger?.page ?? 1, displayedPageSize = (ledger?.pageSize ?? ledgerPageSize) as 50 | 100 | 200;
+    const pager = computeWholeDayPagination(totalEntries, ledger?.totalPages, displayedPageSize, displayedPage);
+    const accGroup = ledger?.group ?? refs?.accounts.find(a => a.id === selectedAccountId)?.group ?? 'BANK_PUBLIC';
+    const accName = ledger?.accountName ?? refs?.accounts.find(a => a.id === selectedAccountId)?.name ?? '资金账户';
+    const closeBalM = ledger ? toMinorBig(ledger.closingBalance) : 0n;
+    const ledgerRows: FundLedgerDisplayRow[] = [];
+    if (ledger) {
+      if (displayedPage === 1) ledgerRows.push({ kind: 'opening', key: 'OPENING', dateLabel: applied.dateFrom || '期初', openingBalance: ledger.openingBalance });
+      for (const day of groupLedgerEntriesByDay(ledger.entries)) {
+        day.entries.forEach((entry, idx) => {
+          ledgerRows.push({ kind: 'entry', key: `${entry.businessDate}-${entry.number}-${idx}`, entry });
+          if (entry.sourceKind === 'SALES_DAILY') {
+            const expanded = expandedDays[entry.businessDate];
+            if (expanded === 'loading') ledgerRows.push({ kind: 'sales-loading', key: `loading-${entry.businessDate}`, businessDate: entry.businessDate });
+            else if (Array.isArray(expanded)) for (const item of expanded) ledgerRows.push({ kind: 'sales-sub', key: `sub-${entry.businessDate}-${item.salesId}`, item });
+          }
+        });
+        ledgerRows.push({ kind: 'daily-subtotal', key: `daily-${day.businessDate}`, inflowMinor: day.inflowMinor, outflowMinor: day.outflowMinor, netMinor: day.netMinor, closingBalanceMinor: day.closingBalanceMinor });
+      }
+    }
+    const ledgerColumns: readonly UiDataColumn<FundLedgerDisplayRow>[] = [
+      { key: 'date', header: '日期', className: 'nj-tabular', render: r => (r.kind === 'opening' ? r.dateLabel : r.kind === 'daily-subtotal' ? '' : r.kind === 'sales-loading' ? <span className="fin-v2-sub-indent fin-v2-muted">↳ 展开中…</span> : r.kind === 'sales-sub' ? <span className="fin-v2-sub-indent">↳ {r.item.businessTime || '当日'}</span> : r.entry.businessDate) },
+      { key: 'type', header: '业务类型', render: r => (r.kind === 'opening' ? '期初余额' : r.kind === 'daily-subtotal' ? '日合计' : r.kind === 'sales-loading' ? '' : r.kind === 'sales-sub' ? '销货单' : <span className={`fin-v2-tag ${r.entry.sourceKind === 'SALES_DAILY' ? 'fin-v2-tag--success' : r.entry.sourceKind === 'EXPENSE' ? 'fin-v2-tag--primary' : 'fin-v2-tag--neutral'}`}>{FUND_LABELS[r.entry.sourceKind]}</span>) },
+      { key: 'number', header: '单据编号', className: 'nj-tabular', render: r => {
+        if (r.kind === 'opening' || r.kind === 'daily-subtotal') return '';
+        if (r.kind === 'sales-loading') return <span className="nj-skeleton fin-v2-skel-inline" aria-hidden="true" />;
+        if (r.kind === 'sales-sub') { const h = resolveCrossModuleHash('SALES', r.item.salesId, false); return h ? <UiCellLink variant="number" onClick={() => navigateV2Hash(h)}>{r.item.number}</UiCellLink> : r.item.number; }
+        const e = r.entry;
+        if (e.sourceKind === 'SALES_DAILY') return <UiCellLink variant="number" onClick={() => void toggleDay(e.businessDate)}>{expandedDays[e.businessDate] ? `▾ 收起 ${e.salesCount ?? 0} 笔` : `▸ 展开 ${e.salesCount ?? 0} 笔`}</UiCellLink>;
+        // PURCHASE rows in fund ledger reference finance_purchase_ap_bridge.id (not purchase_header.id), so stay plain text like legacy.
+        if (e.documentId && e.sourceKind !== 'OPENING' && e.sourceKind !== 'PURCHASE') { const h = resolveCrossModuleHash(e.sourceKind, e.documentId, false); if (h) return <UiCellLink variant="number" onClick={() => navigateV2Hash(h)}>{e.number}</UiCellLink>; }
+        return <span className="fin-v2-muted">{e.number}</span>;
+      } },
+      { key: 'scope', header: '归属 / 对方', className: 'fin-v2-ellipsis', cellTitle: r => (r.kind === 'entry' ? (r.entry.scopeLabel !== undefined ? r.entry.scopeLabel || '—' : r.entry.counterpartyOrSummary) : r.kind === 'sales-sub' ? ([r.item.hallName, r.item.customerName].filter(Boolean).join(' · ') || r.item.customerName) : undefined), render: r => (r.kind === 'opening' ? '期初资金结转' : r.kind === 'daily-subtotal' ? '' : r.kind === 'sales-loading' ? <span className="fin-v2-muted">正在加载 {r.businessDate} 销货明细…</span> : r.kind === 'sales-sub' ? ([r.item.hallName, r.item.customerName].filter(Boolean).join(' · ') || r.item.customerName) : (r.entry.scopeLabel !== undefined ? r.entry.scopeLabel || '—' : r.entry.counterpartyOrSummary)) },
+      { key: 'note', header: '备注', className: 'fin-v2-wrap', cellTitle: r => (r.kind === 'entry' ? r.entry.note ?? undefined : r.kind === 'sales-sub' ? ([r.item.note, r.item.splitSummary].filter(Boolean).join('；') || undefined) : undefined), render: r => (r.kind === 'opening' ? <span className="fin-v2-muted">—</span> : r.kind === 'daily-subtotal' || r.kind === 'sales-loading' ? '' : r.kind === 'sales-sub' ? ([r.item.note, r.item.splitSummary].filter(Boolean).join('；') || <span className="fin-v2-muted">—</span>) : (r.entry.note || <span className="fin-v2-muted">—</span>)) },
+      { key: 'inflow', header: '收入 (+)', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => {
+        if (r.kind === 'opening' || r.kind === 'sales-loading') return '';
+        if (r.kind === 'daily-subtotal') return r.inflowMinor > 0n ? formatExactMoney(r.inflowMinor) : '';
+        const dM = toMinorBig(r.kind === 'sales-sub' ? r.item.delta : r.entry.delta), rawIn = r.kind === 'sales-sub' ? r.item.inflow : r.entry.inflow;
+        const inM = rawIn !== undefined ? toMinorBig(rawIn) : dM > 0n ? dM : 0n;
+        return inM > 0n ? <span className="fin-v2-pos">{formatExactMoney(inM)}</span> : '';
+      } },
+      { key: 'outflow', header: '支出 (-)', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => {
+        if (r.kind === 'opening' || r.kind === 'sales-loading') return '';
+        if (r.kind === 'daily-subtotal') return r.outflowMinor > 0n ? formatExactMoney(r.outflowMinor) : '';
+        const dM = toMinorBig(r.kind === 'sales-sub' ? r.item.delta : r.entry.delta), rawOut = r.kind === 'sales-sub' ? r.item.outflow : r.entry.outflow;
+        const outM = rawOut !== undefined ? toMinorBig(rawOut) : dM < 0n ? -dM : 0n;
+        return outM > 0n ? <span className="fin-v2-neg">{formatExactMoney(outM)}</span> : '';
+      } },
+      { key: 'delta', header: '本笔增减', headerClassName: 'fin-v2-num fin-v2-th-primary', className: 'fin-v2-num', render: r => {
+        if (r.kind === 'opening') return <span className="fin-v2-muted">—</span>;
+        if (r.kind === 'sales-loading') return '';
+        if (r.kind === 'daily-subtotal') return r.netMinor === 0n ? '0.00' : formatSignedExactPlain(r.netMinor);
+        const dM = toMinorBig(r.kind === 'sales-sub' ? r.item.delta : r.entry.delta);
+        return <span className={dM > 0n ? 'fin-v2-pos' : dM < 0n ? 'fin-v2-neg' : 'fin-v2-muted'}>{dM === 0n ? '0.00' : formatSignedExactPlain(dM)}</span>;
+      } },
+      { key: 'balance', header: '账户余额', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => {
+        if (r.kind === 'sales-loading' || r.kind === 'sales-sub') return <span className="fin-v2-muted">—</span>;
+        if (r.kind === 'daily-subtotal') return <strong className="fin-v2-strong">{formatExactMoney(r.closingBalanceMinor)}</strong>;
+        const m = toMinorBig(r.kind === 'opening' ? r.openingBalance : r.entry.runningBalance);
+        return <strong className={m < 0n ? 'fin-v2-neg' : 'fin-v2-strong'}>{formatExactMoney(m)}</strong>;
+      } },
+    ];
+    return (
+      <UiListPage className="fin-v2-page">
+        <UiPageHeader title={<span className="fin-v2-header-title-wrap"><span>资金流水明细</span><span className="fin-v2-header-meta"><span className={`fin-v2-tag ${accGroup === 'BANK_PUBLIC' ? 'fin-v2-tag--primary' : accGroup === 'WECHAT_ALIPAY_CASH' ? 'fin-v2-tag--success' : 'fin-v2-tag--warning'}`}>{ACCOUNT_GROUP_LABELS[accGroup]}</span><strong>{accName}</strong>{ledger ? <span>当前余额 <strong className={closeBalM < 0n ? 'fin-v2-neg' : 'fin-v2-primary'}>{formatYuanExact(ledger.closingBalance)}</strong></span> : null}</span></span>} actions={<><UiButton disabled={!ledger} onClick={() => void exportLedger()}>导出流水</UiButton><UiButton onClick={exitAccountLedger}>← 返回全部账户</UiButton></>} />
+        <UiFilterRegion className="fin-v2-filter-region" aria-label="资金流水筛选">
+          <div className="fin-v2-filter-row">
+            <UiFilterField label="资金账户" htmlFor={`${filterIdPrefix}-ledger-acc`} className="fin-v2-filter-select-lg"><FinanceWideSelect id={`${filterIdPrefix}-ledger-acc`} choices={accountPickerChoices} value={selectedAccountId} allowClear placeholder="直搜尾号切换账户或清空返回" ariaLabel="切换资金账户" onChange={v => { if (!v) exitAccountLedger(); else openAccountLedger(v); }} /></UiFilterField>
+            <UiFilterField label="流水日期" htmlFor={`${filterIdPrefix}-ledger-date`} className="fin-v2-filter-date"><UiDateRange id={`${filterIdPrefix}-ledger-date`} label="流水日期" start={dateFrom} end={dateTo} onChange={(s, e) => { setDateFrom(s); setDateTo(e); }} /></UiFilterField>
+            <UiFilterField label="销货展示"><FinanceSegmented ariaLabel="销货流水展示方式" disabled={ledgerLoading} value={collapseDailySales ? 'DAILY' : 'DETAIL'} onChange={v => void loadLedger(selectedAccountId, { collapse: v === 'DAILY', page: 1 })} items={[{ value: 'DAILY', label: '按日汇总销货' }, { value: 'DETAIL', label: '逐笔明细' }]} /></UiFilterField>
+            <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={() => void loadLedger(selectedAccountId, { dateFrom, dateTo, page: 1 })}>查询</UiButton><UiButton onClick={() => { setDateFrom(''); setDateTo(''); void loadLedger(selectedAccountId, { dateFrom: '', dateTo: '', page: 1 }); }}>重置</UiButton></div>
+          </div>
+          {error ? <UiAlertBar tone="danger" label="读取失败">{error}</UiAlertBar> : null}
+        </UiFilterRegion>
+        <UiDataTable<FundLedgerDisplayRow> className="fin-v2-table fin-v2-table--grid" ariaLabel="资金流水明细表" rows={ledgerRows} columns={ledgerColumns} rowKey={r => r.key} loading={ledgerLoading && !ledger} rowClassName={r => (r.kind === 'opening' ? 'fin-v2-row-opening' : r.kind === 'daily-subtotal' ? 'fin-v2-row-daily' : (r.kind === 'sales-sub' || r.kind === 'sales-loading') ? 'fin-v2-row-sub' : undefined)} empty={<UiEmpty message={error ? '账户流水加载失败，请重试' : '本期暂无账户流水'} />} />
+        <UiPagination className="fin-v2-footer" total={pager.syntheticTotal} current={pager.safePage} pageSize={displayedPageSize} pageSizes={[50, 100, 200]} unit="条" pageSizeAriaLabel="每页流水条数" totalLabel={<span>共 <strong>{totalEntries}</strong> 条</span>} pageSummary={pager.effectivePages > 0 ? `第 ${pager.safePage} / ${pager.effectivePages} 页` : undefined} summary={ledger ? <span className="fin-v2-totals-formula">期初 <strong>{formatExactMoney(toMinorBig(ledger.openingBalance))}</strong> + 本期收入 <strong>{formatExactMoney(toMinorBig(ledger.periodInflow))}</strong> − 本期支出 <strong>{formatExactMoney(toMinorBig(ledger.periodOutflow))}</strong> = 期末 <strong className={closeBalM < 0n ? 'fin-v2-neg' : ''}>{formatExactMoney(closeBalM)}</strong></span> : undefined} onPageChange={p => { if (!ledgerLoading) void loadLedger(selectedAccountId, { page: p }); }} onPageSizeChange={s => { if (!ledgerLoading) void loadLedger(selectedAccountId, { page: 1, pageSize: s as 50 | 100 | 200 }); }} />
+      </UiListPage>
+    );
+  }
+
+  return (
+    <UiListPage className="fin-v2-page">
+      <UiPageHeader title="资金余额与流水" actions={<UiButton disabled={!report} onClick={() => void exportSummary()}>导出余额表</UiButton>} />
+      <UiFilterRegion className="fin-v2-filter-region" aria-label="资金余额筛选">
+        <div className="fin-v2-filter-row">
+          <UiFilterField label="账户分组" htmlFor={`${filterIdPrefix}-grp`} className="fin-v2-filter-select-md"><UiSelect id={`${filterIdPrefix}-grp`} choices={GROUP_CHOICES} value={group === 'ALL' ? '' : group} allowClear showSearch={false} placeholder="全部账户分组" ariaLabel="账户分组" onChange={v => setGroup((v || 'ALL') as FundAccountGroup | 'ALL')} /></UiFilterField>
+          <UiFilterField label="直达账户流水" htmlFor={`${filterIdPrefix}-jump-acc`} className="fin-v2-filter-select-lg"><FinanceWideSelect id={`${filterIdPrefix}-jump-acc`} choices={accountPickerChoices} value="" placeholder="搜账户名或尾号直接看流水…" ariaLabel="选择资金账户看流水" onChange={v => { if (v) openAccountLedger(v); }} /></UiFilterField>
+          <UiFilterField label="统计日期" htmlFor={`${filterIdPrefix}-sum-date`} className="fin-v2-filter-date"><UiDateRange id={`${filterIdPrefix}-sum-date`} label="统计日期" start={dateFrom} end={dateTo} onChange={(s, e) => { setDateFrom(s); setDateTo(e); }} /></UiFilterField>
+          <div className="fin-v2-filter-check"><UiCheckbox checked={onlyNonZero} onChange={setOnlyNonZero}>隐藏无动账零余额</UiCheckbox></div>
+          <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={() => setApplied({ dateFrom, dateTo })}>查询</UiButton><UiButton onClick={() => { setGroup('ALL'); setDateFrom(''); setDateTo(''); setOnlyNonZero(true); setApplied({ dateFrom: '', dateTo: '' }); }}>重置</UiButton></div>
+        </div>
+        {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void load()}>重试</UiButton>}>{error}</UiAlertBar> : null}
+      </UiFilterRegion>
+      <FinanceKpiStrip items={summaryKpiItems} columns={4} loading={loading && !report} />
+      <UiDataTable<FundAccountSummaryRow> className="fin-v2-table" ariaLabel="资金余额汇总表" rows={report?.rows ?? []} columns={summaryColumns} rowKey={row => row.accountId} loading={loading && !report} onRowClick={row => openAccountLedger(row.accountId)} empty={<UiEmpty message={error ? '资金余额尚未读取' : '暂无符合条件的资金账户'} />} />
+      <footer className="nj-theme nj-pagination-footer fin-v2-footer">
+        <div className="nj-pagination-left">{report ? <span>当前展示 <strong>{report.rows.length} / {report.summary.totalAccountCount}</strong> 个账户</span> : <span className="fin-v2-muted">正在计算账户余额…</span>}</div>
+        <div className="nj-pagination-right">{report ? <span>全部资金总余额 <strong className={toMinorBig(report.summary.totalBalance) < 0n ? 'fin-v2-neg' : 'fin-v2-primary'}>{formatYuanExact(report.summary.totalBalance)}</strong></span> : null}</div>
+      </footer>
+    </UiListPage>
+  );
+}
