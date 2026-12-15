@@ -141,6 +141,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     if (filter.status === "PENDING" || filter.status === "COMPLETED") where.push(`o.status=${push(filter.status)}`);
     if (filter.startDate) where.push(`o.business_date>=${push(filter.startDate)}::date`);
     if (filter.endDate) where.push(`o.business_date<=${push(filter.endDate)}::date`);
+    if (filter.productId) where.push(`EXISTS(SELECT 1 FROM naijue_erp.replenishment_line lp WHERE lp.order_id=o.id AND lp.product_id=${push(filter.productId)}::uuid)`);
     if (filter.keyword?.trim()) { const p = push(`%${filter.keyword.trim()}%`); where.push(`(o.number ILIKE ${p} OR o.store_name_snapshot ILIKE ${p} OR o.author_name ILIKE ${p} OR COALESCE(o.note,'') ILIKE ${p} OR o.trackings::text ILIKE ${p} OR EXISTS(SELECT 1 FROM naijue_erp.replenishment_line l WHERE l.order_id=o.id AND (l.product_code_snapshot ILIKE ${p} OR l.product_name_snapshot ILIKE ${p})))`); }
     const wSql = where.join(" AND ");
     const totRes = await this.query(`SELECT COUNT(*)::integer AS total_count,COALESCE((SELECT SUM(l.quantity) FROM naijue_erp.replenishment_line l WHERE l.order_id IN (SELECT o.id FROM naijue_erp.replenishment_order o WHERE ${wSql})),0) AS total_qty FROM naijue_erp.replenishment_order o WHERE ${wSql}`, params);
@@ -162,8 +163,22 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const res = await this.query(`SELECT o.id,o.number,o.business_date::text AS business_date,o.hall_id,o.store_name_snapshot,o.author_name,o.source,o.status,o.note,o.print_ready_at,o.print_status,o.print_claimed_at,o.print_claim_source,o.printed_at,o.print_count,o.trackings,o.created_at,o.updated_at,o.linked_transfer_id,COALESCE(h.default_sales_warehouse_id,(SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id=o.hall_id AND w.enabled=true ORDER BY w.name ASC LIMIT 1)) AS target_warehouse_id FROM naijue_erp.replenishment_order o LEFT JOIN naijue_erp.hall h ON h.id=o.hall_id WHERE o.id=$1${includeWithdrawn ? "" : " AND o.status<>'WITHDRAWN'"}`, [orderId]);
     const r = res.rows[0]; if (!r || (restrictHallId && String(r.hall_id).toLowerCase() !== restrictHallId.trim().toLowerCase())) return null;
     const lr = await this.query(`SELECT l.id,l.line_no,l.sku_id,l.product_id,l.quantity,l.product_code_snapshot,l.product_name_snapshot,l.category_name_snapshot,l.color_name_snapshot,l.fit_name_snapshot,l.size_name_snapshot,CASE WHEN ib.quantity IS NOT NULL THEN ib.quantity WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid,l.sku_id)->>'state'='EXPLICIT_ZERO' THEN 0 ELSE NULL END AS source_stock FROM naijue_erp.replenishment_line l LEFT JOIN naijue_erp.inventory_balance ib ON ib.sku_id=l.sku_id AND ib.warehouse_id=$2 WHERE l.order_id=$1 ORDER BY l.line_no ASC`, [orderId, cfg.sourceWarehouseId]);
+    const prodIds = [...new Set(lr.rows.map(l => String(l.product_id)))];
+    const sizesByProd = new Map<string, string[]>();
+    if (prodIds.length) {
+      const sgr = await this.query(`SELECT p.id AS product_id,sz.name AS size_name FROM naijue_erp.product p JOIN naijue_erp.size_group_member sgm ON sgm.size_group_id=p.size_group_id JOIN naijue_erp.size sz ON sz.id=sgm.size_id WHERE p.id=ANY($1::uuid[]) ORDER BY sgm.display_order ASC,sz.name ASC`, [prodIds]);
+      for (const sr of sgr.rows) {
+        const pid = String(sr.product_id);
+        const list = sizesByProd.get(pid) ?? (sizesByProd.set(pid, []), sizesByProd.get(pid)!);
+        const sname = String(sr.size_name);
+        if (!list.includes(sname)) list.push(sname);
+      }
+    }
     const trDraft = !restrictHallId ? (await this.query(`SELECT id,number FROM naijue_erp.transfer_header WHERE status='DRAFT' AND (id=$1::uuid OR id IN (SELECT target_id FROM naijue_erp.operation_receipt WHERE request_key LIKE $2 AND target_id IS NOT NULL)) ORDER BY (id=$1::uuid) DESC,created_at DESC NULLS LAST,id DESC LIMIT 1`, [r.linked_transfer_id ? String(r.linked_transfer_id) : null, `replenish-transfer-${String(r.id)}-%`])).rows[0] : undefined;
-    const lines: ReplenishmentLineDto[] = lr.rows.map(l => ({ id: String(l.id), lineNo: Number(l.line_no), skuId: String(l.sku_id), productId: String(l.product_id), quantity: Number(l.quantity), productCode: String(l.product_code_snapshot), productName: String(l.product_name_snapshot), categoryName: l.category_name_snapshot ? String(l.category_name_snapshot) : null, colorName: String(l.color_name_snapshot), fitName: l.fit_name_snapshot ? String(l.fit_name_snapshot) : null, sizeName: String(l.size_name_snapshot), sourceStock: l.source_stock === null || l.source_stock === undefined ? null : String(l.source_stock) }));
+    const lines: ReplenishmentLineDto[] = lr.rows.map(l => {
+      const pid = String(l.product_id), sgSizes = sizesByProd.get(pid);
+      return { id: String(l.id), lineNo: Number(l.line_no), skuId: String(l.sku_id), productId: pid, quantity: Number(l.quantity), productCode: String(l.product_code_snapshot), productName: String(l.product_name_snapshot), categoryName: l.category_name_snapshot ? String(l.category_name_snapshot) : null, colorName: String(l.color_name_snapshot), fitName: l.fit_name_snapshot ? String(l.fit_name_snapshot) : null, sizeName: String(l.size_name_snapshot), sourceStock: l.source_stock === null || l.source_stock === undefined ? null : String(l.source_stock), ...(sgSizes?.length ? { sizeGroupSizes: sgSizes } : {}) };
+    });
     const st = String(r.status) as ReplenishmentOrderDetailDto["status"], ps = String(r.print_status) as ReplenishmentOrderDetailDto["printStatus"], readyAt = toIso(r.print_ready_at), nowMs = new Date(this.now()).getTime();
     const claimTtlMs = String(r.print_claim_source ?? "").startsWith("MANUAL_V2:") ? 900_000 : 120_000;
     const printClaimed = ps === "PENDING" && Boolean(r.print_claimed_at) && toMs(r.print_claimed_at) > nowMs - claimTtlMs;

@@ -133,11 +133,12 @@ test('formatBufferCountdown, stock summary attributes, and editor matrix helpers
   assert.equal(sections[0]?.rows[0]?.sizeMeta?.['170/M']?.warning, true);
   assert.equal(sections[0]?.rows[0]?.sizeMeta?.['175/L']?.warning, false);
 
-  // Detail matrix preserves multi-SKU same-size display (e.g. 1+2) while subtotal sums accurately
+  // Detail matrix preserves multi-SKU same-size display (e.g. 1+2) and expands full sizeGroupSizes columns
   const detailSecs = buildDetailMatrixSections([
-    { id: 'l1', lineNo: 1, skuId: 'sku-a', productId: 'p1', quantity: 1, productCode: 'C1', productName: '外套', categoryName: '外套', colorName: '黑', fitName: null, sizeName: '170/M' },
-    { id: 'l2', lineNo: 2, skuId: 'sku-b', productId: 'p1', quantity: 2, productCode: 'C1', productName: '外套', categoryName: '外套', colorName: '黑', fitName: null, sizeName: '170/M' },
+    { id: 'l1', lineNo: 1, skuId: 'sku-a', productId: 'p1', quantity: 1, productCode: 'C1', productName: '外套', categoryName: '外套', colorName: '黑', fitName: null, sizeName: '170/M', sizeGroupSizes: ['160/XS', '165/S', '170/M', '175/L', '180/XL'] },
+    { id: 'l2', lineNo: 2, skuId: 'sku-b', productId: 'p1', quantity: 2, productCode: 'C1', productName: '外套', categoryName: '外套', colorName: '黑', fitName: null, sizeName: '170/M', sizeGroupSizes: ['160/XS', '165/S', '170/M', '175/L', '180/XL'] },
   ]);
+  assert.deepEqual(detailSecs[0]?.sizes.map(s => s.name), ['160/XS', '165/S', '170/M', '175/L', '180/XL']);
   assert.equal(detailSecs[0]?.rows[0]?.quantities['170/M'], '3');
   assert.equal(detailSecs[0]?.rows[0]?.quantityDisplay?.['170/M'], '1+2');
 
@@ -271,9 +272,12 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   assert.ok(mobileSrc.includes('client.getOrderDetail'), 'mobile progress must support viewing order detail lines');
   assert.ok(mobileSrc.includes('naijue.replenish.public.hallId'), 'mobile must preserve existing localStorage keys');
   assert.ok(!/<select[\s>]/.test(mobileSrc), 'mobile must use V2 UiSelect instead of native <select>');
-  for (const v2Comp of ['<UiSelect', '<UiFilterInput', '<UiButton', '<UiModal', '<UiAlertBar', '<UiStatusTag', '<Input.TextArea']) {
-    assert.ok(mobileSrc.includes(v2Comp), `mobile must use V2 control ${v2Comp}`);
+  for (const v2Comp of ['<UiSelect', '<UiFilterInput', '<UiButton', '<UiModal', '<UiAlertBar', '<UiStatusTag', '<Input.TextArea', '<Tabs', 'Message.success']) {
+    assert.ok(mobileSrc.includes(v2Comp), `mobile must use V2/Arco control ${v2Comp}`);
   }
+  assert.ok(!mobileSrc.includes('mrp-toast') && !mobileSrc.includes('mrp-cart-table') && !mobileSrc.includes('mrp-scan-upload'), 'mobile must not keep hand-written toast bar, cart table, or upload label');
+  assert.ok(!mobileSrc.includes('style={{'), 'mobile V2 component must keep layout styling in replenish-mobile.css instead of inline style objects');
+  assert.ok(mobileSrc.includes('mrp-cart-row'), 'mobile cart must render clean V2 list rows');
   assert.ok(mobileSrc.includes('buildOrderedStoreChoices'), 'mobile store picker must reuse Zhejiang->Hangzhou ordering');
   assert.ok(!/#[0-9a-fA-F]{3,6}/.test(mobileCssSrc), 'replenish-mobile.css must strictly use --nj-* CSS variables without hardcoded hex colors');
   assert.ok(!/border-radius\s*:\s*(?:999|1[0-9]|2[0-9])px/.test(mobileCssSrc), 'mobile CSS must use V2 crisp radii');
@@ -292,9 +296,15 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
     assert.ok(!src.includes("principal.role ==="), `${rel} must not branch on raw principal.role`);
   }
   const modalsSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishModalsV2.tsx'), 'utf8');
-  assert.ok(modalsSrc.includes("addEventListener('pagehide'"), 'print modal must release lease with keepalive on pagehide');
+  assert.ok(modalsSrc.includes("addEventListener('pagehide'") && modalsSrc.includes("addEventListener('pageshow'"), 'print modal must release lease on pagehide and clear stale lease on bfcache pageshow');
   assert.ok(modalsSrc.includes('<UiSizeMatrix'), 'transfer modal must reuse UiSizeMatrix instead of a hand-written table');
   assert.ok(!modalsSrc.includes('nj-matrix__table'), 'transfer modal must not render a raw hand-written nj-matrix__table');
+  assert.ok(modalsSrc.includes('<Tag') && modalsSrc.includes('<Timeline') && modalsSrc.includes('<UiFilterInput'), 'modals must use Arco Tag, Timeline, and V2 UiFilterInput');
+  assert.ok(!modalsSrc.includes('rp-tracking-chip') && !modalsSrc.includes('rp-timeline'), 'modals must not keep hand-written tracking chips or timeline');
+  assert.ok(!/#[0-9a-fA-F]{3,6}/.test(modalsSrc), 'ReplenishModalsV2.tsx must use --nj-* CSS variables without hardcoded hex colors');
+
+  const sidePanelSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishProductSidePanelV2.tsx'), 'utf8');
+  assert.ok(sidePanelSrc.includes('rp-prod-copy-icon'), 'product side panel must use crisp copy-icon button matching Inventory');
 
   // Desktop create drawer alignment with TransferDetailDrawerV2
   const createSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishCreateDrawerV2.tsx'), 'utf8');
@@ -319,12 +329,21 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   assert.ok(!/#[0-9a-fA-F]{3,6}/.test(cssSrc), 'replenish.css must strictly use --nj-* CSS variables without hardcoded hex colors');
   assert.ok(cssSrc.includes('.replenish-list-page .nj-filter-bar > .nj-filter-line:not([hidden])'), 'replenish.css must pin list filter columns to Transfer 4-col track widths instead of stretching 2-3 fields across full row');
 
-  // Guardrail for batch ship mode parity with TransferListV2 & 营业员 column naming
+  // Guardrail for batch ship mode parity with TransferListV2, Scheme A toast, single-pill status, Transfer filters, and kept 3 list actions
   const listSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishListV2.tsx'), 'utf8');
   assert.ok(listSrc.includes("batchMode === 'ship'"), 'ReplenishListV2 must use enter-mode batch ship pattern matching TransferListV2 batch approve');
   assert.ok(!/(?:批量填单号|填单号完成|确认批量填单号)\s*\(\$\{/.test(listSrc), 'ReplenishListV2 batch ship buttons must not embed dynamic counts in button labels');
   assert.ok(listSrc.includes("header: '营业员'"), 'ReplenishListV2 staff column header must be 营业员');
+  assert.ok(listSrc.includes('Message.success') && !/<UiAlertBar[^>]*tone="success"/.test(listSrc), 'ReplenishListV2 must use floating Message.success toast instead of green success banner');
+  assert.ok(listSrc.includes('<UiProductPicker') && listSrc.includes('<UiFilterSelect') && listSrc.includes('<UiWarehousePicker'), 'ReplenishListV2 must align filters with Transfer (UiProductPicker + UiFilterSelect + UiWarehousePicker)');
+  assert.ok(!listSrc.includes('rp-status-cell') && !listSrc.includes('rp-print-subtext') && !listSrc.includes('rp-note-flag'), 'ReplenishListV2 must render single-pill status and clean product summary');
+  assert.ok(listSrc.includes('showStaleQueryError') && listSrc.includes('failedQueryRef'), 'ReplenishListV2 must surface failed queries even when previous rows remain displayed');
+  assert.ok(listSrc.includes('>查看<') && listSrc.includes("'填单号'") && listSrc.includes('>打印<'), 'ReplenishListV2 must keep 查看 + 填单号 + 打印 in warehouse/admin action column');
 
   const detailSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishDetailDrawerV2.tsx'), 'utf8');
   assert.ok(detailSrc.includes('td-meta-grid-12') && detailSrc.includes('单据日期') && detailSrc.includes('营业员'), 'ReplenishDetailDrawerV2 must use shared 12-grid meta with 单据日期 and 营业员');
+  assert.ok(detailSrc.includes('Message.success') && detailSrc.includes('<UiActionMenu') && detailSrc.includes('td-skel-root') && detailSrc.includes('td-kbd-hint'), 'ReplenishDetailDrawerV2 must use floating toast, 更多 menu, Transfer skeleton, and footer metadata');
+  assert.ok(!detailSrc.includes('rp-note-inline--highlight'), 'ReplenishDetailDrawerV2 must render 备注 as clean plain text without loud orange box');
+  assert.ok(!detailSrc.includes('缓冲中（'), 'ReplenishDetailDrawerV2 must keep 一键转调拨单 button label stable without repeating countdown');
+  assert.ok(detailSrc.includes("c.kind !== 'press' && c.kind !== 'out'"), 'ReplenishDetailDrawerV2 must only render inline dispatch badges for press/out anomalies');
 });
