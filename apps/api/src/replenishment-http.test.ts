@@ -90,8 +90,8 @@ function createFakeStore(): ReplenishmentStorePort {
     getConfig: async () => cfg,
     updateConfig: async () => cfg,
     listStores: async () => [
-      { hallId: HALL_A, hallName: "杭州西湖店", defaultWarehouseId: "77777777-7777-4777-8777-777777777777" },
-      { hallId: HALL_B, hallName: "宁波天一店", defaultWarehouseId: "77777777-7777-4777-8777-777777777778" },
+      { hallId: HALL_A, hallName: "杭州西湖店", defaultWarehouseId: "77777777-7777-4777-8777-777777777777", staffNames: ["小林", "王水姣"] },
+      { hallId: HALL_B, hallName: "宁波天一店", defaultWarehouseId: "77777777-7777-4777-8777-777777777778", staffNames: ["陈梅"] },
     ],
     searchProductStock: async () => [],
     createOrder: async input => ({ ...order, hallId: input.hallId, ...(input.businessDate ? { businessDate: input.businessDate } : {}) }),
@@ -168,6 +168,12 @@ test("public mobile detail endpoint validates token & store scope and strips int
     url: `/replenishment/public/${PUBLIC_TOKEN}/orders/${ORDER_A}`,
   });
   assert.equal(noHallRes.statusCode, 400);
+
+  // Public stores endpoint returns store-linked active staffNames
+  const pubStores = await app.inject({ method: "GET", url: `/replenishment/public/${PUBLIC_TOKEN}/stores` });
+  assert.equal(pubStores.statusCode, 200);
+  const pubStoresBody = pubStores.json() as { stores: { hallId: string; staffNames?: string[] }[] };
+  assert.deepEqual(pubStoresBody.stores[0]?.staffNames, ["小林", "王水姣"]);
 
   // Invalid token returns 404
   const badTokenRes = await app.inject({

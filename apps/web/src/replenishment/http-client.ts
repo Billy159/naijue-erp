@@ -67,7 +67,7 @@ export function createPublicReplenishmentClient(token: string) {
   };
   return Object.freeze({
     listStores: () => req<{ readonly stores: readonly ReplenishmentStoreOption[] }>('/stores'),
-    searchProductStock: (q: string) => req<{ readonly items: readonly ReplenishmentProductStockDto[] }>(`/product-stock?q=${encodeURIComponent(q)}`),
+    searchProductStock: (q: string, signal?: AbortSignal) => req<{ readonly items: readonly ReplenishmentProductStockDto[] }>(`/product-stock?q=${encodeURIComponent(q)}`, signal ? { signal } : undefined),
     listOrders: (hallId: string) => req<ReplenishmentListPageDto>(`/orders?hallId=${encodeURIComponent(hallId)}`),
     getOrderDetail: (id: string, hallId: string) => req<{ readonly order: ReplenishmentPublicOrderDetailDto }>(`/orders/${encodeURIComponent(id)}?hallId=${encodeURIComponent(hallId)}`),
     createOrder: (input: { readonly hallId: string; readonly authorName: string; readonly note: string; readonly clientRequestKey?: string; readonly items: readonly { readonly skuId: string; readonly quantity: number }[] }) => req<{ readonly order: ReplenishmentOrderDetailDto }>('/orders', { method: 'POST', body: JSON.stringify(input) }),

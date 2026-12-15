@@ -38,15 +38,112 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     return this.getConfig();
   }
   async listStores(): Promise<readonly ReplenishmentStoreOption[]> {
-    const res = await this.query(`SELECT h.id AS hall_id,h.name AS hall_name,COALESCE(h.default_sales_warehouse_id,(SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id=h.id AND w.enabled=true ORDER BY w.name ASC LIMIT 1)) AS default_warehouse_id FROM naijue_erp.hall h WHERE h.enabled=true ORDER BY h.name ASC`);
-    return res.rows.map(r => ({ hallId: String(r.hall_id), hallName: String(r.hall_name), defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null }));
+    const res = await this.query(
+      `SELECT h.id AS hall_id,h.name AS hall_name,COALESCE(h.default_sales_warehouse_id,(SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id=h.id AND w.enabled=true ORDER BY w.name ASC LIMIT 1)) AS default_warehouse_id,COALESCE((SELECT array_agg(DISTINCT btrim(s.name) ORDER BY btrim(s.name) ASC) FROM naijue_erp.staff s WHERE s.hall_id=h.id AND s.employment_status='在职' AND btrim(s.name)<>''),ARRAY[]::text[]) AS staff_names FROM naijue_erp.hall h WHERE h.enabled=true ORDER BY h.name ASC`,
+    );
+    return res.rows.map(r => ({
+      hallId: String(r.hall_id),
+      hallName: String(r.hall_name),
+      defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null,
+      staffNames: Array.isArray(r.staff_names) ? r.staff_names.map(String).filter(Boolean) : [],
+    }));
   }
   async searchProductStock(queryText: string, limit = 12): Promise<readonly ReplenishmentProductStockDto[]> {
     const q = queryText.trim(); if (!q) return [];
-    const cfg = await this.getConfig(), safeLimit = Math.min(20, Math.max(1, limit));
-    const prodRes = await this.query(`SELECT p.id,p.product_code,p.name,c.name AS category_name FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category c ON c.id=p.category_id WHERE p.enabled=true AND p.deleted_at IS NULL AND (p.category_id IS NULL OR to_jsonb(c)->>'deleted_at' IS NULL) AND (p.product_code ILIKE $1 OR p.name ILIKE $1 OR EXISTS(SELECT 1 FROM naijue_erp.sku s JOIN naijue_erp.sku_barcode sb ON sb.sku_id=s.id AND sb.enabled=true JOIN naijue_erp.color col ON col.id=s.color_id AND col.enabled=true AND to_jsonb(col)->>'deleted_at' IS NULL LEFT JOIN naijue_erp.fit fit ON fit.id=s.fit_id JOIN naijue_erp.size_group_member sgm ON sgm.size_group_id=p.size_group_id AND sgm.size_id=s.size_id WHERE s.product_id=p.id AND s.enabled=true AND (s.fit_id IS NULL OR (fit.enabled=true AND to_jsonb(fit)->>'deleted_at' IS NULL)) AND sb.barcode=$2)) ORDER BY CASE WHEN EXISTS(SELECT 1 FROM naijue_erp.sku s JOIN naijue_erp.sku_barcode sb ON sb.sku_id=s.id AND sb.enabled=true WHERE s.product_id=p.id AND s.enabled=true AND sb.barcode=$2) THEN 0 WHEN upper(p.product_code)=upper($2) THEN 1 WHEN upper(p.product_code) LIKE upper($2)||'%' THEN 2 ELSE 3 END,p.product_code ASC LIMIT $3`, [`%${q}%`, q, safeLimit]);
+    const safeLimit = Math.min(20, Math.max(1, limit));
+    const prodRes = await this.query(
+      `WITH barcode_hits AS (
+         SELECT DISTINCT s.product_id
+         FROM naijue_erp.sku_barcode sb
+         JOIN naijue_erp.sku s ON s.id=sb.sku_id AND s.enabled=true
+         JOIN naijue_erp.product p ON p.id=s.product_id AND p.enabled=true AND p.deleted_at IS NULL
+         JOIN naijue_erp.color col ON col.id=s.color_id AND col.enabled=true AND to_jsonb(col)->>'deleted_at' IS NULL
+         LEFT JOIN naijue_erp.fit fit ON fit.id=s.fit_id
+         JOIN naijue_erp.size_group_member sgm ON sgm.size_group_id=p.size_group_id AND sgm.size_id=s.size_id
+         WHERE sb.barcode=$2 AND sb.enabled=true
+           AND (s.fit_id IS NULL OR (fit.enabled=true AND to_jsonb(fit)->>'deleted_at' IS NULL))
+       ),
+       candidates AS (
+         SELECT p.id,p.product_code,p.name,p.category_id,0 AS match_rank
+         FROM barcode_hits bh
+         JOIN naijue_erp.product p ON p.id=bh.product_id
+         UNION ALL
+         SELECT p.id,p.product_code,p.name,p.category_id,
+           CASE WHEN upper(p.product_code)=upper($2) THEN 1 WHEN upper(p.product_code) LIKE upper($2)||'%' THEN 2 ELSE 3 END AS match_rank
+         FROM naijue_erp.product p
+         WHERE p.enabled=true AND p.deleted_at IS NULL AND (p.product_code ILIKE $1 OR p.name ILIKE $1)
+       ),
+       ranked AS (
+         SELECT id,product_code,name,category_id,MIN(match_rank) AS match_rank
+         FROM candidates
+         GROUP BY id,product_code,name,category_id
+       )
+       SELECT r.id,r.product_code,r.name,c.name AS category_name
+       FROM ranked r
+       LEFT JOIN naijue_erp.product_category c ON c.id=r.category_id
+       WHERE r.category_id IS NULL OR to_jsonb(c)->>'deleted_at' IS NULL
+       ORDER BY r.match_rank ASC,r.product_code ASC
+       LIMIT $3`,
+      [`%${q}%`, q, safeLimit],
+    );
     if (!prodRes.rows.length) return [];
-    const skuRes = await this.query(`SELECT s.id AS sku_id,s.product_id,col.name AS color_name,fit.name AS fit_name,sz.name AS size_name,COALESCE(sgm.display_order,999) AS display_order,CASE WHEN ib.quantity IS NOT NULL THEN ib.quantity WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid,s.id)->>'state'='EXPLICIT_ZERO' THEN 0 ELSE NULL END AS stock FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id=s.product_id JOIN naijue_erp.color col ON col.id=s.color_id LEFT JOIN naijue_erp.fit fit ON fit.id=s.fit_id JOIN naijue_erp.size sz ON sz.id=s.size_id JOIN naijue_erp.size_group_member sgm ON sgm.size_group_id=p.size_group_id AND sgm.size_id=s.size_id LEFT JOIN naijue_erp.inventory_balance ib ON ib.sku_id=s.id AND ib.warehouse_id=$2 WHERE s.product_id=ANY($1::uuid[]) AND s.enabled=true AND col.enabled=true AND to_jsonb(col)->>'deleted_at' IS NULL AND (s.fit_id IS NULL OR (fit.enabled=true AND to_jsonb(fit)->>'deleted_at' IS NULL)) ORDER BY col.name ASC,fit.name ASC NULLS FIRST,display_order ASC,sz.name ASC`, [prodRes.rows.map(r => String(r.id)), cfg.sourceWarehouseId]);
+    const prodIds = prodRes.rows.map(r => String(r.id));
+    const skuRes = await this.query(
+      `WITH src_wh AS MATERIALIZED (
+         SELECT COALESCE(
+           (SELECT w.id FROM naijue_erp.replenishment_config c JOIN naijue_erp.warehouse w ON w.id=c.source_warehouse_id AND w.enabled=true WHERE c.id=1),
+           (SELECT w.id FROM naijue_erp.warehouse w WHERE w.enabled=true AND w.name LIKE '%多立方%' ORDER BY w.name ASC LIMIT 1)
+         ) AS id
+       ),
+       fast_zero_scope AS MATERIALIZED (
+         SELECT naijue_erp.baseline_zero_scope_batch_id() AS batch_id
+         FROM src_wh
+         WHERE src_wh.id IS NOT NULL AND naijue_erp.standard_business_ready() AND naijue_erp.baseline_zero_scope_batch_id() IS NOT NULL
+       ),
+       fast_wh_admitted AS MATERIALIZED (
+         SELECT 1 AS ok
+         FROM fast_zero_scope
+         JOIN src_wh ON true
+         JOIN naijue_erp.warehouse_zero_admission wza ON wza.warehouse_id=src_wh.id AND wza.admitted
+         LIMIT 1
+       ),
+       fast_admitted_skus AS MATERIALIZED (
+         SELECT sza.sku_id AS id
+         FROM fast_zero_scope
+         JOIN naijue_erp.sku_zero_admission sza ON sza.product_id=ANY($1::uuid[]) AND sza.admitted
+       ),
+       fast_explicit_key_records AS MATERIALIZED (
+         SELECT substring(scope_key FROM 14)::uuid AS target_id
+         FROM fast_zero_scope
+         JOIN naijue_erp.merchandise_state_touch ON pg_catalog.starts_with(scope_key,'EXPLICIT_KEY:')
+       )
+       SELECT s.id AS sku_id,s.product_id,col.name AS color_name,fit.name AS fit_name,sz.name AS size_name,COALESCE(sgm.display_order,999) AS display_order,
+         CASE
+           WHEN ib.quantity IS NOT NULL THEN ib.quantity
+           WHEN sw.id IS NULL THEN NULL
+           WHEN EXISTS(SELECT 1 FROM fast_wh_admitted)
+             AND EXISTS(SELECT 1 FROM fast_admitted_skus fas WHERE fas.id=s.id)
+             AND NOT EXISTS(SELECT 1 FROM fast_explicit_key_records fek WHERE fek.target_id=naijue_erp.standard_inventory_key_id(sw.id,s.id))
+             THEN 0
+           WHEN EXISTS(SELECT 1 FROM fast_zero_scope)
+             AND NOT EXISTS(SELECT 1 FROM fast_explicit_key_records)
+             THEN NULL
+           WHEN naijue_erp.standard_inventory_key_proof(sw.id,s.id)->>'state'='EXPLICIT_ZERO' THEN 0
+           ELSE NULL
+         END AS stock
+       FROM naijue_erp.sku s
+       CROSS JOIN src_wh sw
+       JOIN naijue_erp.product p ON p.id=s.product_id
+       JOIN naijue_erp.color col ON col.id=s.color_id
+       LEFT JOIN naijue_erp.fit fit ON fit.id=s.fit_id
+       JOIN naijue_erp.size sz ON sz.id=s.size_id
+       JOIN naijue_erp.size_group_member sgm ON sgm.size_group_id=p.size_group_id AND sgm.size_id=s.size_id
+       LEFT JOIN naijue_erp.inventory_balance ib ON ib.sku_id=s.id AND ib.warehouse_id=sw.id
+       WHERE s.product_id=ANY($1::uuid[]) AND s.enabled=true AND col.enabled=true AND to_jsonb(col)->>'deleted_at' IS NULL
+         AND (s.fit_id IS NULL OR (fit.enabled=true AND to_jsonb(fit)->>'deleted_at' IS NULL))
+       ORDER BY col.name ASC,fit.name ASC NULLS FIRST,display_order ASC,sz.name ASC`,
+      [prodIds],
+    );
     const byP = new Map<string, Map<string, { colorName: string; fitName: string | null; sizes: { skuId: string; sizeName: string; displayOrder: number; stock: string | null }[] }>>();
     for (const r of skuRes.rows) {
       const pid = String(r.product_id), cn = String(r.color_name), fn = r.fit_name ? String(r.fit_name) : null, ck = `${cn}|${fn ?? ""}`;
