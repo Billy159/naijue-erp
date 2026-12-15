@@ -92,12 +92,6 @@ function writeMobilePref(lsKey: string, cookieName: string, value: string) {
   writeCookieValue(cookieName, value);
 }
 
-const NATIVE_CARET = (
-  <svg className="mrp-native-select-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="m6 9 6 6 6-6" />
-  </svg>
-);
-
 const colorKeyOf = (c: { readonly colorName: string; readonly fitName: string | null }) => `${c.colorName}|${c.fitName ?? ''}`;
 const colorLabelOf = (c: { readonly colorName: string; readonly fitName: string | null }) => {
   const sf = c.fitName ? c.fitName.split('（')[0]!.trim() : '';
@@ -569,7 +563,10 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     return [...m.values()];
   })();
   const colorObj = activeProduct?.colors.find(c => colorKeyOf(c) === activeColor) ?? activeProduct?.colors[0] ?? null;
-  const hasOver = colorObj ? colorObj.sizes.some(sz => sz.stock !== null && BigInt(cart[sz.skuId]?.quantity ?? 0) > BigInt(sz.stock)) : false;
+  const hasOver = colorObj ? colorObj.sizes.some(sz => {
+    const q = cart[sz.skuId]?.quantity ?? 0;
+    return q > 0 && sz.stock !== null && BigInt(q) > BigInt(sz.stock);
+  }) : false;
 
   const handleRetryBannerClick = (rw: WithdrawConfirmTarget) => {
     if (busy) return;
@@ -697,7 +694,6 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
                         orderedStores.map(c => <option key={c.value} value={c.value}>{c.label}</option>)
                       )}
                     </select>
-                    {NATIVE_CARET}
                   </div>
                 </div>
                 <div className="mrp-field">
@@ -714,7 +710,6 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
                       <option value="">{staffOptions.length ? '不选（选填）' : '暂无关联营业员'}</option>
                       {staffOptions.map(name => <option key={name} value={name}>{name}</option>)}
                     </select>
-                    {NATIVE_CARET}
                   </div>
                 </div>
               </div>
