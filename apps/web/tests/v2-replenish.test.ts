@@ -272,6 +272,8 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   assert.ok(mobileSrc.includes('client.getOrderDetail'), 'mobile progress must support viewing order detail lines');
   assert.ok(mobileSrc.includes('naijue.replenish.public.hallId') && mobileSrc.includes('nj_replenish_pub_hall') && mobileSrc.includes('readMobilePref'), 'mobile must preserve localStorage keys with 1-year cookie dual backup');
   assert.ok(mobileSrc.includes('id="mrp-store-select"') && mobileSrc.includes('id="mrp-staff-select"') && mobileSrc.includes('营业员（选填）'), 'mobile must use native <select> pickers for 门店 and store-linked 营业员（选填）');
+  assert.ok(!mobileSrc.includes('mrp-native-select-caret'), 'mobile native <select> must not overlay a duplicate custom caret');
+  assert.ok(mobileSrc.includes('q > 0 && sz.stock !== null && BigInt(q) > BigInt(sz.stock)'), 'mobile overstock check must ignore zero-quantity negative-stock sizes');
   assert.ok(mobileSrc.includes('staffNames') && mobileSrc.includes('handleHallChange'), 'mobile 营业员 picker must link to selected store staffNames');
   assert.ok(!mobileSrc.includes('修改补货件数') && !mobileSrc.includes('qtyEdit'), 'mobile must remove quantity edit modal in favor of pure tap +/-');
   assert.ok(mobileSrc.includes('searchCacheRef') && mobileSrc.includes('AbortController') && !mobileSrc.includes('prefixHandledComplete'), 'mobile search must use optimistic prefix cache and AbortController without suppressing exact barcode lookup');

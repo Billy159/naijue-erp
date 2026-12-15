@@ -144,7 +144,7 @@
 .mrp-native-select {
   width: 100%;
   height: var(--nj-control-height);
-  padding: 0 28px 0 10px;
+  padding: 0 8px 0 10px;
   border: 1px solid transparent;
   border-radius: var(--nj-radius-control);
   background: var(--nj-color-fill);
@@ -153,8 +153,6 @@
   font-size: var(--nj-font-size-body);
   line-height: calc(var(--nj-control-height) - 2px);
   outline: none;
-  appearance: none;
-  -webkit-appearance: none;
   box-sizing: border-box;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -173,14 +171,6 @@
 }
 .mrp-native-select:disabled {
   opacity: 0.6;
-}
-.mrp-native-select-caret {
-  position: absolute;
-  right: 9px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--nj-color-text-muted);
-  pointer-events: none;
 }
 
 /* 手机端备注框同步 V2 控件灰底聚焦风格 */
