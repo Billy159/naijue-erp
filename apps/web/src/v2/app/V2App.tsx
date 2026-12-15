@@ -89,9 +89,6 @@ const NAV_GROUPS: readonly NavGroupSpec[] = [
     items: [
       { key: 'products', label: '商品信息' },
       { key: 'label-printing', label: '标签打印' },
-      { key: 'product-categories', label: '商品分类' },
-      { key: 'product-settings', label: '商品设置' },
-      { key: 'barcode-schemes', label: '条码方案' },
     ],
   },
   {
@@ -150,8 +147,17 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const canLeaveRef = useRef<V2LeaveGuard>(() => ({ canLeave: true }));
   const [pendingAction, setPendingAction] = useState<{ title: string; body: string; run: () => void } | null>(null);
   const [navBlocked, setNavBlocked] = useState<{ title: string; body: string } | null>(null);
-  const [expandedGroups, setExpandedGroups] = useState<string[]>(['inventory', 'sales']);
   const [activeLoc, setActiveLoc] = useState<ActiveV2Location>(readInitialV2Location);
+  const [expandedGroups, setExpandedGroups] = useState<string[]>(() => {
+    const initial = new Set(['inventory', 'sales']);
+    const initialKey = readInitialV2Location().entry.key;
+    const mappedKey = initialKey === 'product-categories' || initialKey === 'product-settings' || initialKey === 'barcode-schemes'
+      ? 'products'
+      : initialKey;
+    const owner = NAV_GROUPS.find(g => g.items.some(it => it.key === mappedKey));
+    if (owner) initial.add(owner.key);
+    return [...initial];
+  });
   const activeEntryRef = useRef<V2RegisteredRoute>(activeLoc.entry);
   activeEntryRef.current = activeLoc.entry;
   const lastHashRef = useRef<string>(location.hash || DEFAULT_V2_ROUTE.defaultHash);
@@ -441,7 +447,13 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
           <UiSidebar
             brandMark="奈"
             brandName="奈爵服饰"
-            selectedKey={activeEntry.key}
+            selectedKey={
+              activeEntry.key === 'product-categories'
+              || activeEntry.key === 'product-settings'
+              || activeEntry.key === 'barcode-schemes'
+                ? 'products'
+                : activeEntry.key
+            }
             expandedGroups={expandedGroups}
             onExpandedGroupsChange={setExpandedGroups}
             onNavigate={handleNavigate}
