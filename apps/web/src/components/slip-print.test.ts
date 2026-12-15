@@ -919,6 +919,13 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
   assert.ok(winPs1.includes("$reColor='(^|[\\r\\n])([ \\t]*颜色[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'"));
   assert.ok(winPs1.includes("$reFit='(^|[\\r\\n])([ \\t]*版型[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'"));
   assert.ok(winPs1.includes("elseif(([regex]::Matches($ns,$reSizeBare)).Count -eq 1)"));
+  const extractPsRegex = (varName: string) => new RegExp(winPs1.match(new RegExp(`\\$${varName}='([^']+)'`))![1]!);
+  const reSizeLbl = extractPsRegex('reSizeLbl'), reColor = extractPsRegex('reColor'), reFit = extractPsRegex('reFit');
+  const reSizeBare = new RegExp(winPs1.match(/\$reSizeBare='([^']+)'/)![1]!, 'g');
+  const multi = '品名：鹅绒服\r货号：732ER6568252\r颜色：黑色\r号型/规格：170/88A  (48)\r版型：舒适版';
+  assert.equal(multi.replace(reColor, '$1$2雾霾蓝').replace(reSizeLbl, '$1$2185/100A(54)').replace(reFit, '$1$2A版'), '品名：鹅绒服\r货号：732ER6568252\r颜色：雾霾蓝\r号型/规格：185/100A(54)\r版型：A版');
+  assert.equal('颜色：'.replace(reColor, '$1$2雾霾蓝'), '颜色：');
+  assert.equal('170/88A   175/92A   180/96A'.match(reSizeBare)?.length, 3);
   assert.ok(winPs1.includes("if($req.method -eq 'POST' -and $req.path -eq '/self-update')"));
   assert.ok(winPs1.includes("if($req.method -eq 'POST' -and $req.path -eq '/printer-preferences')"));
   assert.ok(winPs1.includes("if([string]$n -ceq $want){$matched=[string]$n; break}"));
