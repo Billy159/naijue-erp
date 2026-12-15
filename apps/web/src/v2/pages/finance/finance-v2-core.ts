@@ -9,6 +9,8 @@ export type BookkeepingDocKind = 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCO
 export type ProfitDatePreset = 'THIS_MONTH' | 'LAST_MONTH' | 'THIS_QUARTER' | 'YTD';
 export type FinanceCrossLinkKind = 'SALES' | 'PURCHASE' | 'PAYMENT' | 'RECEIPT' | 'EXPENSE' | 'OTHER_INCOME' | 'ACCOUNT_TRANSFER' | 'PRODUCT_EDIT';
 export interface BookkeepingRouteState { readonly tab: BookkeepingTab; readonly docId: string | null; readonly createKind: BookkeepingDocKind | null; }
+export interface ReconciliationRouteState { readonly tab: 'summary' | 'debts'; readonly partyKind: FinancePartyKind | null; readonly partyId: string | null; }
+export interface AccountsRouteState { readonly accountId: string | null; }
 export interface EmptyFinanceRouteState { readonly kind: 'default'; }
 export interface LineDraft { readonly key: string; readonly categoryId: string; readonly amount: string; readonly purpose: string; readonly clearedDisabledRef?: boolean; }
 export interface SettlementDraft { readonly key: string; readonly paymentAccountId: string; readonly paymentMethodId?: string | null | undefined; readonly amount: string; readonly clearedDisabledRef?: boolean; }
@@ -55,12 +57,40 @@ export const createFinanceRoutePrompts = (label: string, itemLabel = '财务单�
   passwordTitle: '修改密码前先确认', passwordBody: `当前${itemLabel}还有未保存的内容，将先关闭当前编辑页并打开修改密码窗口，刚才改的内容会丢失，要继续吗？`,
   logoutTitle: '退出登录前先确认', logoutBody: `当前${itemLabel}还有未保存的内容，退出后会丢失，要继续退出吗？`, forbiddenMessage: `当前账号无权查看${label}。`,
 });
+export function parseReconciliationHash(rawHash: string): ReconciliationRouteState {
+  const path = readHashPath(rawHash);
+  if (path === 'finance/reconciliation/debts') return { tab: 'debts', partyKind: null, partyId: null };
+  if (path.startsWith('finance/reconciliation/party/')) {
+    const rest = path.slice('finance/reconciliation/party/'.length).split('/');
+    const rawKind = rest[0], rawId = rest[1];
+    if ((rawKind === 'SUPPLIER' || rawKind === 'CUSTOMER') && rawId) {
+      try { const id = decodeURIComponent(rawId); if (id) return { tab: 'summary', partyKind: rawKind, partyId: id }; }
+      catch { return { tab: 'summary', partyKind: null, partyId: null }; }
+    }
+  }
+  return { tab: 'summary', partyKind: null, partyId: null };
+}
+export function formatReconciliationHash(s: ReconciliationRouteState): string {
+  if (s.partyKind && s.partyId) return `#finance/reconciliation/party/${s.partyKind}/${encodeURIComponent(s.partyId)}`;
+  return s.tab === 'debts' ? '#finance/reconciliation/debts' : '#finance/reconciliation';
+}
+export function parseAccountsHash(rawHash: string): AccountsRouteState {
+  const path = readHashPath(rawHash);
+  if (path.startsWith('finance/accounts/ledger/')) {
+    const rawId = path.slice('finance/accounts/ledger/'.length);
+    if (rawId) { try { const id = decodeURIComponent(rawId); if (id) return { accountId: id }; } catch { return { accountId: null }; } }
+  }
+  return { accountId: null };
+}
+export function formatAccountsHash(s: AccountsRouteState): string {
+  return s.accountId ? `#finance/accounts/ledger/${encodeURIComponent(s.accountId)}` : '#finance/accounts';
+}
 const parseEmpty = (): EmptyFinanceRouteState => ({ kind: 'default' });
 export const FINANCE_V2_ROUTE_SPECS: readonly (Omit<V2RouteDefinition<any, null>, 'component'> & { readonly key: FinanceRouteKey; readonly component: null })[] = [
   { key: 'finance/bookkeeping', label: '财务记账', defaultHash: '#finance/bookkeeping', matchPath: p => p === 'finance' || p === 'finance/bookkeeping' || p.startsWith('finance/bookkeeping/'), parseHash: parseBookkeepingHash, formatHash: formatBookkeepingHash, canAccess: s => canAccessRoute('finance/bookkeeping', s), prompts: createFinanceRoutePrompts('财务记账', '财务单据'), component: null },
   { key: 'finance/profit', label: '经营利润表', defaultHash: '#finance/profit', matchPath: p => p === 'finance/profit', parseHash: parseEmpty, formatHash: () => '#finance/profit', canAccess: s => canAccessRoute('finance/profit', s), prompts: createFinanceRoutePrompts('经营利润表', '经营利润表'), component: null },
-  { key: 'finance/reconciliation', label: '往来对账表', defaultHash: '#finance/reconciliation', matchPath: p => p === 'finance/reconciliation', parseHash: parseEmpty, formatHash: () => '#finance/reconciliation', canAccess: s => canAccessRoute('finance/reconciliation', s), prompts: createFinanceRoutePrompts('往来对账表', '欠账单'), component: null },
-  { key: 'finance/accounts', label: '资金余额与流水', defaultHash: '#finance/accounts', matchPath: p => p === 'finance/accounts', parseHash: parseEmpty, formatHash: () => '#finance/accounts', canAccess: s => canAccessRoute('finance/accounts', s), prompts: createFinanceRoutePrompts('资金余额与流水', '资金流水'), component: null },
+  { key: 'finance/reconciliation', label: '往来对账表', defaultHash: '#finance/reconciliation', matchPath: p => p === 'finance/reconciliation' || p.startsWith('finance/reconciliation/'), parseHash: parseReconciliationHash, formatHash: formatReconciliationHash, canAccess: s => canAccessRoute('finance/reconciliation', s), prompts: createFinanceRoutePrompts('往来对账表', '欠账单'), component: null },
+  { key: 'finance/accounts', label: '资金余额与流水', defaultHash: '#finance/accounts', matchPath: p => p === 'finance/accounts' || p.startsWith('finance/accounts/'), parseHash: parseAccountsHash, formatHash: formatAccountsHash, canAccess: s => canAccessRoute('finance/accounts', s), prompts: createFinanceRoutePrompts('资金余额与流水', '资金流水'), component: null },
 ];
 export function resolveCrossModuleHash(kind: FinanceCrossLinkKind, id: string | null | undefined, canViewPurchase: boolean): string | null {
   if (!id) return null;
@@ -268,6 +298,25 @@ function writePendingDebtKeys(map: Map<string, string>): void {
 }
 export const getOrCreatePendingDebtKey = (sig: string, newKey: () => string): string => { const map = readPendingDebtKeys(), ex = map.get(sig); if (ex) return ex; const cr = newKey(); map.set(sig, cr); writePendingDebtKeys(map); return cr; };
 export const clearPendingDebtKey = (sig: string): void => { const map = readPendingDebtKeys(); if (map.delete(sig)) writePendingDebtKeys(map); };
+const PENDING_DOC_KEYS_STORAGE = 'naijue.finance.pendingDocKeys.v2', pendingDocKeysMemory = new Map<string, string>();
+function readPendingDocKeys(): Map<string, string> {
+  const map = new Map<string, string>(pendingDocKeysMemory);
+  try { const raw = typeof window !== 'undefined' ? window.sessionStorage?.getItem(PENDING_DOC_KEYS_STORAGE) : null; if (raw) { const parsed: unknown = JSON.parse(raw); if (Array.isArray(parsed)) for (const it of parsed) if (Array.isArray(it) && typeof it[0] === 'string' && typeof it[1] === 'string') { map.set(it[0], it[1]); pendingDocKeysMemory.set(it[0], it[1]); } } } catch { /* ignore */ }
+  return map;
+}
+function writePendingDocKeys(map: Map<string, string>): void {
+  pendingDocKeysMemory.clear(); const entries = Array.from(map.entries()).slice(-50); for (const [k, v] of entries) pendingDocKeysMemory.set(k, v);
+  try { if (typeof window !== 'undefined' && window.sessionStorage) window.sessionStorage.setItem(PENDING_DOC_KEYS_STORAGE, JSON.stringify(entries)); } catch { /* ignore */ }
+}
+export const getOrCreatePendingDocKey = (accountScope: string, sig: string, newKey: () => string): string => {
+  const k = `${accountScope}|${sig}`, map = readPendingDocKeys(), ex = map.get(k);
+  if (ex) return ex;
+  const cr = newKey(); map.set(k, cr); writePendingDocKeys(map); return cr;
+};
+export const clearPendingDocKey = (accountScope: string, sig: string): void => {
+  const map = readPendingDocKeys();
+  if (map.delete(`${accountScope}|${sig}`)) writePendingDocKeys(map);
+};
 export const formatPctDisplay = (pct: string | null | undefined): string => (!pct ? '—' : pct.endsWith('%') ? pct : `${pct}%`);
 export const formatDebtExportAmount = (totalAmount: string, isReceivable: boolean): string => (isReceivable ? totalAmount : `-${totalAmount}`);
 export const resolveBookkeepingQueryKinds = (tab: BookkeepingTab, sub: 'ALL' | 'PRIMARY' | 'SECONDARY'): readonly FinanceDocKind[] => tab === 'expenses' ? (sub === 'PRIMARY' ? ['EXPENSE'] : sub === 'SECONDARY' ? ['PAYMENT'] : ['EXPENSE', 'PAYMENT']) : tab === 'receipts' ? (sub === 'PRIMARY' ? ['RECEIPT'] : sub === 'SECONDARY' ? ['OTHER_INCOME'] : ['RECEIPT', 'OTHER_INCOME']) : ['ACCOUNT_TRANSFER'];

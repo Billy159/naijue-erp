@@ -10,19 +10,25 @@ import {
   buildBookkeepingDraftPayload,
   buildDebtFinalDirection,
   classifyDebtDisplay,
+  clearPendingDocKey,
   computeDebtPreviewAfter,
   computePaymentOffsetPreview,
   computeQuickFillDebtAmount,
   computeWholeDayPagination,
   copyEditorAsNew,
   detailToEditor,
+  formatAccountsHash,
   formatBookkeepingHash,
   formatExactMoney,
+  formatReconciliationHash,
   formatYuanExact,
+  getOrCreatePendingDocKey,
   groupLedgerEntriesByDay,
   makeBlankEditor,
+  parseAccountsHash,
   parseBookkeepingHash,
   parseExactMoneyMinor,
+  parseReconciliationHash,
   resolveCrossModuleHash,
   toMinorBig,
 } from '../src/v2/pages/finance/finance-v2-core.ts';
@@ -43,6 +49,24 @@ test('V2 finance routes: parses all bookkeeping sub-routes and enforces ADMIN/FI
   assert.deepEqual(parseBookkeepingHash('#finance/bookkeeping/doc/%E0%A4%A'), { tab: 'expenses', docId: null, createKind: null });
 
   assert.equal(formatBookkeepingHash({ tab: 'expenses', docId: null, createKind: null }), '#finance/bookkeeping');
+  assert.deepEqual(parseReconciliationHash('#finance/reconciliation'), { tab: 'summary', partyKind: null, partyId: null });
+  assert.deepEqual(parseReconciliationHash('#finance/reconciliation/debts'), { tab: 'debts', partyKind: null, partyId: null });
+  assert.deepEqual(parseReconciliationHash('#finance/reconciliation/party/SUPPLIER/S-1'), { tab: 'summary', partyKind: 'SUPPLIER', partyId: 'S-1' });
+  assert.deepEqual(parseReconciliationHash('#finance/reconciliation/party/CUSTOMER/C%202'), { tab: 'summary', partyKind: 'CUSTOMER', partyId: 'C 2' });
+  assert.equal(formatReconciliationHash({ tab: 'summary', partyKind: 'SUPPLIER', partyId: 'S-1' }), '#finance/reconciliation/party/SUPPLIER/S-1');
+  assert.equal(formatReconciliationHash({ tab: 'debts', partyKind: null, partyId: null }), '#finance/reconciliation/debts');
+  assert.deepEqual(parseAccountsHash('#finance/accounts'), { accountId: null });
+  assert.deepEqual(parseAccountsHash('#finance/accounts/ledger/ACC%201'), { accountId: 'ACC 1' });
+  assert.equal(formatAccountsHash({ accountId: 'ACC 1' }), '#finance/accounts/ledger/ACC%201');
+
+  let seq = 0;
+  const kA1 = getOrCreatePendingDocKey('acc-A', 'DOC:new:sig1', () => `rk-${++seq}`);
+  const kA2 = getOrCreatePendingDocKey('acc-A', 'DOC:new:sig1', () => `rk-${++seq}`);
+  const kB1 = getOrCreatePendingDocKey('acc-B', 'DOC:new:sig1', () => `rk-${++seq}`);
+  assert.equal(kA1, kA2);
+  assert.notEqual(kA1, kB1);
+  clearPendingDocKey('acc-A', 'DOC:new:sig1');
+  clearPendingDocKey('acc-B', 'DOC:new:sig1');
   assert.equal(formatBookkeepingHash({ tab: 'receipts', docId: null, createKind: null }), '#finance/bookkeeping/receipts');
   assert.equal(formatBookkeepingHash({ tab: 'transfers', docId: null, createKind: null }), '#finance/bookkeeping/transfers');
   assert.equal(formatBookkeepingHash({ tab: 'expenses', docId: null, createKind: 'PAYMENT' }), '#finance/bookkeeping/new/payment');
@@ -238,6 +262,10 @@ test('V2 finance pages adhere to clean V2 UI boundaries, copy hygiene, and uncer
     assert.ok(!src.includes('FinanceDrawer'), `${f} must use V2 UiDrawer instead of legacy FinanceDrawer`);
     assert.ok(!src.includes('FinanceDateInput'), `${f} must use V2 UiDateRange/UiDatePicker`);
     assert.ok(!src.includes('FinanceSearchSelect'), `${f} must use V2 UiSelect`);
+    assert.ok(!src.includes('FinanceSegmented'), `${f} must use public V2 UiSegmented instead of hand-rolled segmented buttons`);
+    assert.ok(!src.includes('FinanceAmountInput'), `${f} must use public V2 UiMoneyInput instead of hand-rolled amount input`);
+    assert.ok(!src.includes('FinanceWideSelect'), `${f} must use public V2 UiSelect(popupMatchWidth={false}) directly`);
+    assert.ok(!src.includes('fin-v2-tag'), `${f} must use public V2 UiStatusTag instead of hand-rolled fin-v2-tag`);
     assert.ok(!src.includes('折让'), `${f} must use 抹零 only (never 折让)`);
     assert.ok(!src.includes('总部公摊'), `${f} must use 总部公共 (never 总部公摊)`);
     assert.ok(!src.includes('奈爵'), `${f} must not contain 奈爵 branding`);
@@ -249,22 +277,31 @@ test('V2 finance pages adhere to clean V2 UI boundaries, copy hygiene, and uncer
   const profitSrc = fs.readFileSync(path.join(dir, 'FinanceProfitPageV2.tsx'), 'utf8');
   const bkDrawerSrc = fs.readFileSync(path.join(dir, 'FinanceBookkeepingDrawerV2.tsx'), 'utf8');
   const debtDrawerSrc = fs.readFileSync(path.join(dir, 'FinanceDebtDrawerV2.tsx'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(dir, 'finance-v2.css'), 'utf8');
+  const uiControlsCss = fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/ui/controls.css'), 'utf8');
   const registrySrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/app/registry.ts'), 'utf8');
 
   assert.ok(bkSrc.includes('registerLeaveGuard'), 'Bookkeeping V2 must register V2 leave guard');
-  assert.ok(bkSrc.includes('pendingWriteKeysRef = useRef'), 'Bookkeeping idempotency keys must be component-scoped, not module-global');
+  assert.ok(bkSrc.includes('getOrCreatePendingDocKey(accountScope,'), 'Bookkeeping idempotency keys must be persisted per account scope');
   assert.ok(rcSrc.includes('registerLeaveGuard'), 'Reconciliation V2 must register V2 leave guard');
+  assert.ok(rcSrc.includes('onRowClick={openPartyFromRow}'), 'Reconciliation summary table must support row-click into party ledger');
+  assert.ok(rcSrc.includes('onRouteChangeRef') && rcSrc.includes('pendingRetailSyncKeyRef'), 'Reconciliation route sync must keep stable callback identity across parent rerenders and reconcile retail deep-links');
+  assert.ok(accSrc.includes('onRouteChangeRef'), 'Accounts route sync must keep stable callback identity across parent rerenders');
   assert.ok(accSrc.includes("e.sourceKind !== 'PURCHASE'"), 'Fund ledger PURCHASE bridge rows must not link to #purchase/view/<bridge_id>');
+  assert.ok(accSrc.includes('totalPages: ledger.totalPages'), 'Fund ledger pagination must pass native totalPages to UiPagination');
+  assert.ok(profitSrc.includes('<UiSelect id={`${filterIdPrefix}-unit`}') && profitSrc.includes('货品成本') && profitSrc.includes('其他经营收入'), 'Profit V2 must use UiSelect for 营业厅/部门 and preserve full footer summary');
   assert.ok(profitSrc.includes('`${item.documentId}-${idx}`') && profitSrc.includes('`${item.salesId}-${idx}`'), 'Profit drilldown tables must use index-unique row keys');
-  assert.ok(bkDrawerSrc.includes('data-finance-uncertain="true"'), 'Bookkeeping drawer must render uncertain write lock banner');
-  assert.ok(debtDrawerSrc.includes('data-finance-uncertain="true"'), 'Debt drawer must render uncertain write lock banner');
-  const cssSrc = fs.readFileSync(path.join(dir, 'finance-v2.css'), 'utf8');
+  assert.ok(bkDrawerSrc.includes('data-finance-uncertain="true"') && !bkDrawerSrc.includes('allowClear={false}'), 'Bookkeeping drawer must lock uncertain writes and avoid stripping UiFilterInput wrapper');
+  assert.ok(debtDrawerSrc.includes('data-finance-uncertain="true"') && !debtDrawerSrc.includes('allowClear={false}'), 'Debt drawer must lock uncertain writes and avoid stripping UiFilterInput wrapper');
   for (const { f, src } of allSrc) {
     const modalTags = src.match(/<UiModal\b[^>]*>/g) ?? [];
     for (const tag of modalTags) {
-      assert.ok(tag.includes('unmountOnExit') && tag.includes('wrapClassName="fin-v2-modal-top"'), `${f} <UiModal> must pass unmountOnExit and wrapClassName="fin-v2-modal-top" so confirmation dialogs never render behind an open UiDrawer`);
+      assert.ok(tag.includes('unmountOnExit'), `${f} <UiModal> must pass unmountOnExit`);
     }
   }
-  assert.ok(cssSrc.includes('.fin-v2-modal-top.arco-modal-wrapper') && cssSrc.includes('.arco-modal-mask:has(+ .fin-v2-modal-top)'), 'finance-v2.css must elevate .fin-v2-modal-top modal & mask z-index above Arco Drawer (1001)');
+  assert.ok(uiControlsCss.includes('.nj-modal-wrap.arco-modal-wrapper') && uiControlsCss.includes('z-index: 1100'), 'v2/ui/controls.css must globally elevate UiModal above UiDrawer (1001)');
+  assert.ok(!/(#[0-9a-fA-F]{3,8}|rgba?\()/i.test(cssSrc), 'finance-v2.css must use --nj-* tokens only with zero hardcoded color literals');
+  assert.ok(cssSrc.includes('.fin-v2-drawer--form') && cssSrc.includes('.fin-v2-drawer--debt') && cssSrc.includes('.fin-v2-drawer--drill'), 'finance-v2.css must clamp drawer widths on <=1439px viewports');
+  assert.ok(!cssSrc.includes('.nj-native-table th { height: 34px; padding-top: 0; padding-bottom: 0; font-size:'), 'finance-v2.css must not shrink table headers below standard 13px');
   assert.ok(registrySrc.includes('FINANCE_V2_ROUTES'), 'registry.ts must register FINANCE_V2_ROUTES');
 });

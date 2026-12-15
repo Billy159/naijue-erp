@@ -2,11 +2,11 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { hasAnyStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { FinanceDocumentListItem, FinanceDocumentListPage, FinanceReferencesResult, PartyReconciliationReport, PartyReconciliationRow, PartyStatementEntry, PartyStatementReport } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinancePartyKind } from '../../../../../../packages/domain/src/finance.ts';
-import { FinanceHttpError, PARTY_KIND_LABELS, createFinanceHttpClient, formatMoney, formatSignedBalance, formatSignedYuan, isDefiniteFinanceWriteFailure, todayIso } from '../../../finance/client.ts';
+import { FinanceHttpError, PARTY_KIND_LABELS, createFinanceHttpClient, formatMoney, formatSignedBalance, isDefiniteFinanceWriteFailure, todayIso } from '../../../finance/client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDateRange, UiEmpty, UiFilterField, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, type UiDataColumn, type UiSelectChoice } from '../../ui/index.ts';
-import { absBigInt, buildDebtFinalDirection, classifyDebtDisplay, clearPendingDebtKey, formatDebtExportAmount, formatExactMoney, formatSignedExactPlain, formatYuanExact, getOrCreatePendingDebtKey, isDebtPayableDirection, isZeroDecimal, negateDecimal, parseExactMoneyMinor, resolveCrossModuleHash, toMinorBig, type EmptyFinanceRouteState } from './finance-v2-core.ts';
-import { FinanceKpiStrip, FinanceSegmented, FinanceTabs, FinanceWideSelect, exportFinanceXlsx, makeFinanceRequestKey, navigateV2Hash, useFinanceNotice, type FinanceKpiCardItem } from './finance-v2-shared.tsx';
+import { UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDateRange, UiEmpty, UiFilterField, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSegmented, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
+import { buildDebtFinalDirection, classifyDebtDisplay, clearPendingDebtKey, formatDebtExportAmount, formatExactMoney, formatSignedExactPlain, formatYuanExact, getOrCreatePendingDebtKey, isDebtPayableDirection, isZeroDecimal, negateDecimal, parseExactMoneyMinor, resolveCrossModuleHash, toMinorBig, type ReconciliationRouteState } from './finance-v2-core.ts';
+import { FinanceKpiStrip, FinanceTabs, buildPartyChoices, exportFinanceXlsx, makeFinanceRequestKey, navigateV2Hash, useFinanceNotice, type FinanceKpiCardItem } from './finance-v2-shared.tsx';
 import { FinanceDebtDrawerV2, type DebtEditingTarget } from './FinanceDebtDrawerV2.tsx';
 
 const STATEMENT_LABELS: Readonly<Record<PartyStatementEntry['sourceKind'], string>> = { OPENING: '期初余额', PURCHASE: '进货单', SALES: '销货单', PAYMENT: '付款单', RECEIPT: '收款单', EXPENSE: '挂账费用', PARTY_ADJUST: '登记欠账' };
@@ -16,12 +16,12 @@ type StatementDisplayRow =
   | { readonly kind: 'entry'; readonly key: string; readonly rowIndex: number; readonly entry: PartyStatementEntry }
   | { readonly kind: 'total'; readonly key: 'TOTAL'; readonly totalEntries: number; readonly dueTotal: bigint; readonly paidTotal: bigint; readonly discTotal: bigint; readonly totalChangeMinor: bigint; readonly closeMinor: bigint };
 
-export function FinanceReconciliationPageV2({ session, principal, registerLeaveGuard }: V2RegisteredPageProps<EmptyFinanceRouteState>) {
+export function FinanceReconciliationPageV2({ session, principal, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<ReconciliationRouteState>) {
   const client = useMemo(() => createFinanceHttpClient(session.http), [session.http]);
   const canViewPurchase = hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE'), filterIdPrefix = useId();
   const { notice, showNotice, clearNotice } = useFinanceNotice();
 
-  const [rcTab, setRcTab] = useState<'summary' | 'debts'>('summary'), [partyKind, setPartyKind] = useState<FinancePartyKind | 'ALL'>('ALL'), [dateFrom, setDateFrom] = useState(''), [dateTo, setDateTo] = useState(''), [summarySearch, setSummarySearch] = useState(''), [onlyNonZero, setOnlyNonZero] = useState(true), [applied, setApplied] = useState({ dateFrom: '', dateTo: '', search: '' });
+  const [rcTab, setRcTab] = useState<'summary' | 'debts'>(initialRoute.tab), [partyKind, setPartyKind] = useState<FinancePartyKind | 'ALL'>('ALL'), [dateFrom, setDateFrom] = useState(''), [dateTo, setDateTo] = useState(''), [summarySearch, setSummarySearch] = useState(''), [onlyNonZero, setOnlyNonZero] = useState(true), [applied, setApplied] = useState({ dateFrom: '', dateTo: '', search: '' });
   const [summaryPage, setSummaryPage] = useState(1), [summaryPageSize, setSummaryPageSize] = useState<50 | 100 | 200>(50), [report, setReport] = useState<PartyReconciliationReport | null>(null), [refs, setRefs] = useState<FinanceReferencesResult | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null);
   const [selectedParty, setSelectedParty] = useState<SelectedPartyTarget | null>(null), selectedPartyRef = useRef<SelectedPartyTarget | null>(null), [hideCashSettled, setHideCashSettled] = useState(false), [stmtPage, setStmtPage] = useState(1), [stmtPageSize, setStmtPageSize] = useState<50 | 100 | 200>(200), [statement, setStatement] = useState<PartyStatementReport | null>(null), [stmtLoading, setStmtLoading] = useState(false);
   const stmtReqSeqRef = useRef(0), loadReqSeqRef = useRef(0), lastStmtQueryRef = useRef<{ dateFrom: string; dateTo: string; hideCashSettled: boolean; page: number; pageSize: 50 | 100 | 200 } | null>(null);
@@ -31,6 +31,10 @@ export function FinanceReconciliationPageV2({ session, principal, registerLeaveG
   const [debtEditing, setDebtEditing] = useState<DebtEditingTarget | null>(null), [debtPartyKey, setDebtPartyKey] = useState(''), [debtDate, setDebtDate] = useState(todayIso), [debtSide, setDebtSide] = useState<'RECEIVABLE' | 'PAYABLE' | null>(null), [debtAmount, setDebtAmount] = useState(''), [debtNote, setDebtNote] = useState(''), [debtIncludeInProfit, setDebtIncludeInProfit] = useState(false);
   const [debtBaselineSnap, setDebtBaselineSnap] = useState<string | null>(null), [debtBusy, setDebtBusy] = useState(false), [uncertainDebt, setUncertainDebt] = useState(false), [confirmVoidDebt, setConfirmVoidDebt] = useState<{ readonly id: string; readonly version: number; readonly number: string } | null>(null), [discardConfirm, setDiscardConfirm] = useState<{ readonly run: () => void } | null>(null);
   const activeDebtSlotRef = useRef<string | null>(null), debtOpenReqSeqRef = useRef(0), debtWriteLockRef = useRef(false);
+  const refsRef = useRef<FinanceReferencesResult | null>(null); refsRef.current = refs;
+  const onRouteChangeRef = useRef(onRouteChange); onRouteChangeRef.current = onRouteChange;
+  const rcTabRef = useRef(rcTab); rcTabRef.current = rcTab;
+  const userToggledHideCashRef = useRef(false), pendingRetailSyncKeyRef = useRef<string | null>(null);
 
   const debtSnapNow = JSON.stringify({ partyKey: debtPartyKey, date: debtDate, side: debtSide, amount: debtAmount, note: debtNote, includeInProfit: debtIncludeInProfit });
   const isDebtDirty = Boolean(debtDrawerOpen && !debtViewOnly && debtBaselineSnap !== null && debtSnapNow !== debtBaselineSnap);
@@ -99,16 +103,50 @@ export function FinanceReconciliationPageV2({ session, principal, registerLeaveG
   }, [client, applied.dateFrom, applied.dateTo, hideCashSettled, stmtPage, stmtPageSize, handleErr]);
   const latestLoadStatementRef = useRef(loadStatement); latestLoadStatementRef.current = loadStatement;
 
-  const openPartyLedger = (target: SelectedPartyTarget) => { const dh = Boolean(target.isRetail); selectedPartyRef.current = target; lastStmtQueryRef.current = null; setSelectedParty(target); setHideCashSettled(dh); setStmtPage(1); setStatement(null); void loadStatement(target, { hideCashSettled: dh, page: 1 }); };
-  const exitPartyLedger = () => { ++stmtReqSeqRef.current; selectedPartyRef.current = null; lastStmtQueryRef.current = null; setSelectedParty(null); setStatement(null); };
+  const openPartyLedger = useCallback((target: SelectedPartyTarget, pushRoute = true) => {
+    const dh = Boolean(target.isRetail);
+    selectedPartyRef.current = target; lastStmtQueryRef.current = null; userToggledHideCashRef.current = false;
+    pendingRetailSyncKeyRef.current = target.isRetail === undefined ? `${target.partyKind}:${target.partyId}` : null;
+    setSelectedParty(target); setHideCashSettled(dh); setStmtPage(1); setStatement(null);
+    if (pushRoute) onRouteChangeRef.current({ tab: 'summary', partyKind: target.partyKind, partyId: target.partyId });
+    void latestLoadStatementRef.current(target, { hideCashSettled: dh, page: 1 });
+  }, []);
+  const exitPartyLedger = useCallback((pushRoute = true) => {
+    ++stmtReqSeqRef.current; selectedPartyRef.current = null; lastStmtQueryRef.current = null; pendingRetailSyncKeyRef.current = null;
+    setSelectedParty(null); setStatement(null);
+    if (pushRoute) onRouteChangeRef.current({ tab: rcTabRef.current, partyKind: null, partyId: null });
+  }, []);
 
-  const partyChoices = useMemo<readonly UiSelectChoice[]>(() => [...(refs?.parties ?? []).filter(pt => partyKind === 'ALL' || pt.kind === partyKind)].sort((a, b) => {
-    if (Boolean(a.isRetail) !== Boolean(b.isRetail)) return a.isRetail ? 1 : -1;
-    const absA = absBigInt(toMinorBig(a.netReceivable)), absB = absBigInt(toMinorBig(b.netReceivable));
-    return absA !== absB ? (absB > absA ? 1 : -1) : a.name.localeCompare(b.name, 'zh-CN');
-  }).map(pt => ({ value: `${pt.kind}:${pt.id}`, label: pt.name, badge: pt.isRetail ? '零售' : PARTY_KIND_LABELS[pt.kind], meta: formatSignedYuan(pt.netReceivable, { showPlus: true, zeroText: '已结清' }), search: `${pt.code} ${pt.name} ${PARTY_KIND_LABELS[pt.kind]}` })), [refs, partyKind]);
+  useEffect(() => {
+    if (initialRoute.partyKind && initialRoute.partyId) {
+      const cur = selectedPartyRef.current;
+      if (cur && cur.partyKind === initialRoute.partyKind && cur.partyId === initialRoute.partyId) return;
+      const found = refsRef.current?.parties.find(pt => pt.kind === initialRoute.partyKind && pt.id === initialRoute.partyId);
+      openPartyLedger({ partyKind: initialRoute.partyKind, partyId: initialRoute.partyId, code: found?.code ?? '', name: found?.name ?? '往来单位', isRetail: found?.isRetail }, false);
+    } else {
+      if (selectedPartyRef.current) exitPartyLedger(false);
+      setRcTab(initialRoute.tab);
+    }
+  }, [initialRoute, openPartyLedger, exitPartyLedger]);
 
-  const allPartyChoices = useMemo<readonly UiSelectChoice[]>(() => (refs?.parties ?? []).filter(pt => pt.enabled || `${pt.kind}:${pt.id}` === debtEditing?.origPartyKey).map(pt => ({ value: `${pt.kind}:${pt.id}`, label: `${pt.code} ${pt.name}${pt.enabled ? '' : '（已停用）'}`, badge: PARTY_KIND_LABELS[pt.kind], meta: formatSignedYuan(pt.netReceivable, { showPlus: true, zeroText: '已结清' }), search: `${pt.code} ${pt.name} ${PARTY_KIND_LABELS[pt.kind]}` })), [refs, debtEditing?.origPartyKey]);
+  useEffect(() => {
+    const pendingKey = pendingRetailSyncKeyRef.current;
+    if (!refs || !pendingKey || userToggledHideCashRef.current) return;
+    const cur = selectedPartyRef.current;
+    if (!cur || `${cur.partyKind}:${cur.partyId}` !== pendingKey) { pendingRetailSyncKeyRef.current = null; return; }
+    const found = refs.parties.find(pt => pt.kind === cur.partyKind && pt.id === cur.partyId);
+    pendingRetailSyncKeyRef.current = null;
+    if (!found) return;
+    const enriched: SelectedPartyTarget = { partyKind: found.kind, partyId: found.id, code: found.code, name: found.name, isRetail: found.isRetail };
+    selectedPartyRef.current = enriched; setSelectedParty(enriched);
+    if (found.isRetail && !lastStmtQueryRef.current?.hideCashSettled) {
+      setHideCashSettled(true);
+      void latestLoadStatementRef.current(enriched, { hideCashSettled: true, page: 1 });
+    }
+  }, [refs]);
+
+  const partyChoices = useMemo(() => buildPartyChoices(refs, { kindFilter: partyKind, includeDisabled: true, includeCodeInLabel: false, sortByBalanceDesc: true }), [refs, partyKind]);
+  const allPartyChoices = useMemo(() => buildPartyChoices(refs, { alwaysIncludeKey: debtEditing?.origPartyKey, includeCodeInLabel: true }), [refs, debtEditing?.origPartyKey]);
 
   const handleSelectPartyKey = (key: string) => {
     if (!key) { if (selectedPartyRef.current) exitPartyLedger(); return; }
@@ -247,20 +285,25 @@ export function FinanceReconciliationPageV2({ session, principal, registerLeaveG
     ];
   }, [report]);
 
+  const openPartyFromRow = useCallback((r: PartyReconciliationRow) => {
+    const rp = refs?.parties.find(pt => pt.kind === r.partyKind && pt.id === r.partyId);
+    openPartyLedger({ partyKind: r.partyKind, partyId: r.partyId, code: r.code, name: r.name, isRetail: rp?.isRetail });
+  }, [refs, openPartyLedger]);
+
   const summaryColumns = useMemo<readonly UiDataColumn<PartyReconciliationRow>[]>(() => [
-    { key: 'kind', header: '类型', render: r => <span className={`fin-v2-tag ${r.partyKind === 'SUPPLIER' ? 'fin-v2-tag--warning' : 'fin-v2-tag--primary'}`}>{PARTY_KIND_LABELS[r.partyKind]}</span> },
+    { key: 'kind', header: '类型', render: r => <UiStatusTag tone={r.partyKind === 'SUPPLIER' ? 'warning' : 'info'} label={PARTY_KIND_LABELS[r.partyKind]} /> },
     { key: 'code', header: '单位编号', className: 'nj-tabular fin-v2-muted', render: r => r.code },
     { key: 'name', header: '往来单位', className: 'fin-v2-ellipsis', cellTitle: r => r.name, render: r => <strong className="fin-v2-strong">{r.name}</strong> },
     { key: 'opening', header: '期初余额', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => { const m = toMinorBig(r.openingNetReceivable); return <span className={m < 0n ? 'fin-v2-neg' : m > 0n ? 'fin-v2-primary' : 'fin-v2-muted'}>{formatYuanExact(r.openingNetReceivable, true)}</span>; } },
     { key: 'delta', header: '本期净变动', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => { const m = toMinorBig(r.periodNetDelta); return <span className={m < 0n ? 'fin-v2-neg' : m > 0n ? 'fin-v2-primary' : 'fin-v2-muted'}>{m === 0n ? '—' : formatYuanExact(r.periodNetDelta, true)}</span>; } },
     { key: 'closing', header: '期末余额（-应付 / +应收）', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => { const m = toMinorBig(r.closingNetReceivable); return <span className={m < 0n ? 'fin-v2-neg' : m > 0n ? 'fin-v2-primary' : 'fin-v2-muted'}>{r.partyKind === 'CUSTOMER' && m < 0n ? <span className="fin-v2-dir-pill fin-v2-dir-pill--owe">应付</span> : r.partyKind === 'SUPPLIER' && m > 0n ? <span className="fin-v2-dir-pill fin-v2-dir-pill--recv">应收</span> : null}{m === 0n ? '¥0.00' : formatYuanExact(r.closingNetReceivable, true)}</span>; } },
-    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => { const rp = refs?.parties.find(pt => pt.kind === r.partyKind && pt.id === r.partyId); return <UiCellLink onClick={() => openPartyLedger({ partyKind: r.partyKind, partyId: r.partyId, code: r.code, name: r.name, isRetail: rp?.isRetail })}>对账明细</UiCellLink>; } },
-  ], [refs]);
+    { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: r => <UiCellLink onClick={() => openPartyFromRow(r)}>对账明细</UiCellLink> },
+  ], [openPartyFromRow]);
 
   const debtColumns = useMemo<readonly UiDataColumn<FinanceDocumentListItem>[]>(() => [
     { key: 'date', header: '日期', className: 'nj-tabular', render: d => d.businessDate },
     { key: 'number', header: '单据编号', className: 'nj-tabular', render: d => <UiCellLink variant="number" onClick={() => void openEditDebt(d.id)}>{d.number}</UiCellLink> },
-    { key: 'side', header: '类型', render: d => { const info = classifyDebtDisplay(d.adjustDirection); return <span className={`fin-v2-tag ${info.tone === 'primary' ? 'fin-v2-tag--primary' : 'fin-v2-tag--warning'}`}>{info.label}</span>; } },
+    { key: 'side', header: '类型', render: d => { const info = classifyDebtDisplay(d.adjustDirection); return <UiStatusTag tone={info.tone === 'primary' ? 'info' : 'warning'} label={info.label} />; } },
     { key: 'party', header: '往来单位', className: 'fin-v2-ellipsis-md', cellTitle: d => (d.partyName ? (d.partyKind === 'SUPPLIER' ? `${d.partyName}（供应商）` : d.partyName) : undefined), render: d => <strong className="fin-v2-strong">{d.partyName ? (d.partyKind === 'SUPPLIER' ? `${d.partyName}（供应商）` : d.partyName) : '—'}</strong> },
     { key: 'note', header: '备注', className: 'fin-v2-ellipsis fin-v2-muted', cellTitle: d => d.note ?? undefined, render: d => d.note || '—' },
     { key: 'amount', header: '金额', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: d => { const info = classifyDebtDisplay(d.adjustDirection); return <strong className={info.isReceivable ? 'fin-v2-primary' : 'fin-v2-neg'}>{info.isReceivable ? `+¥${formatMoney(d.totalAmount)}` : `-¥${formatMoney(d.totalAmount)}`}</strong>; } },
@@ -270,6 +313,9 @@ export function FinanceReconciliationPageV2({ session, principal, registerLeaveG
   const renderLedgerView = () => {
     if (!selectedParty) return null;
     const isSup = selectedParty.partyKind === 'SUPPLIER';
+    const refParty = refs?.parties.find(pt => pt.kind === selectedParty.partyKind && pt.id === selectedParty.partyId);
+    const displayName = statement?.partyName || refParty?.name || selectedParty.name;
+    const displayCode = statement?.partyCode || refParty?.code || selectedParty.code;
     const openMinor = statement ? (isSup ? -toMinorBig(statement.openingNetReceivable) : toMinorBig(statement.openingNetReceivable)) : 0n;
     const closeMinor = statement ? (isSup ? -toMinorBig(statement.closingNetReceivable) : toMinorBig(statement.closingNetReceivable)) : 0n;
     const dueTotal = toMinorBig(statement?.periodDueTotal), paidTotal = toMinorBig(statement?.periodPaidTotal), discTotal = toMinorBig(statement?.periodDiscountTotal);
@@ -313,16 +359,16 @@ export function FinanceReconciliationPageV2({ session, principal, registerLeaveG
     ];
     return (
       <>
-        <UiPageHeader title={<span className="fin-v2-header-title-wrap"><span>{isSup ? '应付明细账' : '应收明细账'}</span><span className="fin-v2-header-meta"><span className={`fin-v2-tag ${isSup ? 'fin-v2-tag--warning' : 'fin-v2-tag--primary'}`}>{PARTY_KIND_LABELS[selectedParty.partyKind]}</span><strong>{selectedParty.name}（{selectedParty.code}）</strong>{closeTag ? <span>期末 <strong className={closeTag.tone === 'payable' ? 'fin-v2-neg' : closeTag.tone === 'receivable' ? 'fin-v2-primary' : 'fin-v2-muted'}>{closeTag.text}</strong></span> : null}</span></span>} actions={<><UiButton disabled={!statement} onClick={() => void exportStatement()}>导出明细</UiButton><UiButton onClick={exitPartyLedger}>← 返回全部汇总</UiButton><UiButton type="primary" onClick={() => openDebtDrawer({ kind: selectedParty.partyKind, id: selectedParty.partyId })}>+ 登记欠账</UiButton></>} />
+        <UiPageHeader title={<span className="fin-v2-header-title-wrap"><span>{isSup ? '应付明细账' : '应收明细账'}</span><span className="fin-v2-header-meta"><UiStatusTag tone={isSup ? 'warning' : 'info'} label={PARTY_KIND_LABELS[selectedParty.partyKind]} /><strong>{displayName}{displayCode ? `（${displayCode}）` : ''}</strong>{closeTag ? <span>期末 <strong className={closeTag.tone === 'payable' ? 'fin-v2-neg' : closeTag.tone === 'receivable' ? 'fin-v2-primary' : 'fin-v2-muted'}>{closeTag.text}</strong></span> : null}</span></span>} actions={<><UiButton disabled={!statement} onClick={() => void exportStatement()}>导出明细</UiButton><UiButton onClick={() => exitPartyLedger()}>← 返回全部汇总</UiButton><UiButton type="primary" onClick={() => openDebtDrawer({ kind: selectedParty.partyKind, id: selectedParty.partyId })}>+ 登记欠账</UiButton></>} />
         <UiFilterRegion className="fin-v2-filter-region" aria-label="往来明细账筛选">
           <div className="fin-v2-filter-row">
-            <UiFilterField label="往来单位" htmlFor={`${filterIdPrefix}-stmt-party`} className="fin-v2-filter-select-lg"><FinanceWideSelect id={`${filterIdPrefix}-stmt-party`} choices={partyChoices} value={`${selectedParty.partyKind}:${selectedParty.partyId}`} allowClear placeholder="切换往来单位或清空返回汇总" ariaLabel="切换往来单位" onChange={handleSelectPartyKey} /></UiFilterField>
+            <UiFilterField label="往来单位" htmlFor={`${filterIdPrefix}-stmt-party`} className="fin-v2-filter-select-lg"><UiSelect id={`${filterIdPrefix}-stmt-party`} choices={partyChoices} value={`${selectedParty.partyKind}:${selectedParty.partyId}`} allowClear popupMatchWidth={false} popupMinWidth={400} highlightMatch placeholder="切换往来单位或清空返回汇总" ariaLabel="切换往来单位" onChange={handleSelectPartyKey} /></UiFilterField>
             <UiFilterField label="对账日期" htmlFor={`${filterIdPrefix}-stmt-date`} className="fin-v2-filter-date"><UiDateRange id={`${filterIdPrefix}-stmt-date`} label="对账日期" start={dateFrom} end={dateTo} onChange={(s, e) => { setDateFrom(s); setDateTo(e); }} /></UiFilterField>
-            <div className="fin-v2-filter-check"><UiCheckbox checked={hideCashSettled} disabled={stmtLoading} onChange={checked => void loadStatement(selectedParty, { hideCashSettled: checked, page: 1 })}>隐藏当场现结单</UiCheckbox></div>
+            <div className="fin-v2-filter-check"><UiCheckbox checked={hideCashSettled} disabled={stmtLoading} onChange={checked => { userToggledHideCashRef.current = true; pendingRetailSyncKeyRef.current = null; void loadStatement(selectedParty, { hideCashSettled: checked, page: 1 }); }}>隐藏当场现结单</UiCheckbox></div>
             <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={() => void loadStatement(selectedParty, { dateFrom, dateTo, page: 1 })}>查询</UiButton><UiButton onClick={() => { setDateFrom(''); setDateTo(''); void loadStatement(selectedParty, { dateFrom: '', dateTo: '', page: 1 }); }}>重置</UiButton></div>
           </div>
           {notice ? <UiAlertBar tone="success" label="操作完成" onClose={clearNotice}>{notice}</UiAlertBar> : null}
-          {error ? <UiAlertBar tone="danger" label="读取失败">{error}</UiAlertBar> : null}
+          {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void loadStatement(selectedParty)}>重试</UiButton>}>{error}</UiAlertBar> : null}
         </UiFilterRegion>
         <UiDataTable<StatementDisplayRow> className="fin-v2-table fin-v2-table--grid" ariaLabel="往来对账明细表" rows={stmtRows} columns={stmtColumns} rowKey={r => r.key} loading={stmtLoading && !statement} rowClassName={r => (r.kind === 'opening' ? 'fin-v2-row-opening' : r.kind === 'total' ? 'fin-v2-row-total' : undefined)} empty={<UiEmpty message={error ? '对账明细加载失败，请重试' : '本期暂无符合条件的往来明细'} />} />
         <UiPagination className="fin-v2-footer" total={totalEntries} current={displayedPage} pageSize={displayedPageSize} pageSizes={[50, 100, 200]} unit="条" pageSizeAriaLabel="每页明细条数" summary={statement ? <span className="fin-v2-totals-formula">期初 <strong>{formatExactMoney(openMinor)}</strong> + {isSup ? '应付' : '应收'} <strong>{formatExactMoney(dueTotal)}</strong> − {isSup ? '已付' : '已收'} <strong>{formatExactMoney(paidTotal)}</strong>{discTotal !== 0n ? <> − 抹零 <strong>{formatExactMoney(discTotal)}</strong></> : null} = 期末 <strong>{formatExactMoney(closeMinor)}</strong></span> : undefined} onPageChange={p => { if (!stmtLoading) void loadStatement(selectedParty, { page: p }); }} onPageSizeChange={s => { if (!stmtLoading) void loadStatement(selectedParty, { page: 1, pageSize: s as 50 | 100 | 200 }); }} />
@@ -335,13 +381,13 @@ export function FinanceReconciliationPageV2({ session, principal, registerLeaveG
       {selectedParty ? renderLedgerView() : (
         <>
           <UiPageHeader className="fin-v2-header-tabbed" title="往来对账表" actions={<>{rcTab === 'summary' ? <UiButton disabled={!report} onClick={() => void exportSummary()}>导出汇总</UiButton> : <UiButton disabled={!debtPageData} onClick={() => void exportDebts()}>导出记录</UiButton>}<UiButton type="primary" disabled={debtLocked} onClick={() => openDebtDrawer(null)}>+ 登记欠账</UiButton></>} />
-          <FinanceTabs activeKey={rcTab} disabled={debtLocked} onChange={k => guardDebtDirty(() => setRcTab(k as 'summary' | 'debts'))} items={[{ key: 'summary', label: '往来汇总', count: report?.summary.activePartyCount ?? report?.rows.length ?? 0 }, { key: 'debts', label: '欠账记录', count: debtPageData?.tabCounts.debtAdjust ?? report?.summary.debtAdjustCount ?? 0 }]} />
+          <FinanceTabs activeKey={rcTab} disabled={debtLocked} onChange={k => guardDebtDirty(() => { const next = k as 'summary' | 'debts'; setRcTab(next); onRouteChange({ tab: next, partyKind: null, partyId: null }); })} items={[{ key: 'summary', label: '往来汇总', count: report?.summary.activePartyCount ?? report?.rows.length ?? 0 }, { key: 'debts', label: '欠账记录', count: debtPageData?.tabCounts.debtAdjust ?? report?.summary.debtAdjustCount ?? 0 }]} />
           {rcTab === 'summary' ? (
             <>
               <UiFilterRegion className="fin-v2-filter-region" aria-label="往来汇总筛选">
                 <div className="fin-v2-filter-row">
-                  <UiFilterField label="往来类型"><FinanceSegmented ariaLabel="往来单位类型" value={partyKind} onChange={v => { setPartyKind(v); setSummaryPage(1); }} items={[{ value: 'ALL', label: '全部' }, { value: 'SUPPLIER', label: '供应商' }, { value: 'CUSTOMER', label: '客户' }]} /></UiFilterField>
-                  <UiFilterField label="直达单位明细" htmlFor={`${filterIdPrefix}-jump-party`} className="fin-v2-filter-select-md"><FinanceWideSelect id={`${filterIdPrefix}-jump-party`} choices={partyChoices} value="" placeholder="点选单位直接看明细…" ariaLabel="选择往来单位" onChange={handleSelectPartyKey} /></UiFilterField>
+                  <UiFilterField label="往来类型"><UiSegmented ariaLabel="往来单位类型" value={partyKind} onChange={v => { setPartyKind(v); setSummaryPage(1); }} items={[{ value: 'ALL', label: '全部' }, { value: 'SUPPLIER', label: '供应商' }, { value: 'CUSTOMER', label: '客户' }]} /></UiFilterField>
+                  <UiFilterField label="直达单位明细" htmlFor={`${filterIdPrefix}-jump-party`} className="fin-v2-filter-select-md"><UiSelect id={`${filterIdPrefix}-jump-party`} choices={partyChoices} value="" popupMatchWidth={false} popupMinWidth={380} highlightMatch placeholder="点选单位直接看明细…" ariaLabel="选择往来单位" onChange={handleSelectPartyKey} /></UiFilterField>
                   <UiFilterField label="对账日期" htmlFor={`${filterIdPrefix}-sum-date`} className="fin-v2-filter-date"><UiDateRange id={`${filterIdPrefix}-sum-date`} label="对账日期" start={dateFrom} end={dateTo} onChange={(s, e) => { setDateFrom(s); setDateTo(e); }} /></UiFilterField>
                   <UiFilterField label="关键词" htmlFor={`${filterIdPrefix}-sum-search`} className="fin-v2-filter-grow"><UiFilterInput id={`${filterIdPrefix}-sum-search`} value={summarySearch} onChange={setSummarySearch} onPressEnter={() => setApplied({ dateFrom, dateTo, search: summarySearch.trim() })} placeholder="搜单位编码或名称" aria-label="搜索往来单位" /></UiFilterField>
                   <div className="fin-v2-filter-check"><UiCheckbox checked={onlyNonZero} onChange={setOnlyNonZero}>隐藏已结清</UiCheckbox></div>
@@ -351,15 +397,15 @@ export function FinanceReconciliationPageV2({ session, principal, registerLeaveG
                 {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void load()}>重试</UiButton>}>{error}</UiAlertBar> : null}
               </UiFilterRegion>
               <FinanceKpiStrip items={summaryKpiItems} columns={4} loading={loading && !report} />
-              <UiDataTable<PartyReconciliationRow> className="fin-v2-table" ariaLabel="往来对账汇总表" rows={pagedSummaryRows} columns={summaryColumns} rowKey={r => `${r.partyKind}:${r.partyId}`} loading={loading && !report} empty={<UiEmpty message={error ? '往来对账尚未读取' : '暂无符合条件的往来单位'} />} />
+              <UiDataTable<PartyReconciliationRow> className="fin-v2-table" ariaLabel="往来对账汇总表" rows={pagedSummaryRows} columns={summaryColumns} rowKey={r => `${r.partyKind}:${r.partyId}`} loading={loading && !report} onRowClick={openPartyFromRow} empty={<UiEmpty message={error ? '往来对账尚未读取' : '暂无符合条件的往来单位'} />} />
               <UiPagination className="fin-v2-footer" total={totalSummaryRows} current={clampedSummaryPage} pageSize={summaryPageSize} pageSizes={[50, 100, 200]} unit="户" pageSizeAriaLabel="每页单位数" totalLabel={report ? <span>共 <strong>{report.summary.totalPartyCount ?? report.rows.length}</strong> 户（{report.summary.activePartyCount} 户未结清）</span> : undefined} summary={report ? <span className="fin-v2-totals"><span>应付合计 <strong className="fin-v2-neg">{totalPayableAllMinor > 0n ? `-¥${formatExactMoney(totalPayableAllMinor)}` : '¥0.00'}</strong></span><span>应收合计 <strong className="fin-v2-primary">{totalReceivableAllMinor > 0n ? `+¥${formatExactMoney(totalReceivableAllMinor)}` : '¥0.00'}</strong></span></span> : undefined} onPageChange={setSummaryPage} onPageSizeChange={next => { setSummaryPageSize(next as 50 | 100 | 200); setSummaryPage(1); }} />
             </>
           ) : (
             <>
               <UiFilterRegion className="fin-v2-filter-region" aria-label="欠账记录筛选">
                 <div className="fin-v2-filter-row">
-                  <UiFilterField label="欠账方向"><FinanceSegmented ariaLabel="欠账归属筛选" value={debtSideFilter} onChange={v => { setDebtSideFilter(v); setDebtPage(1); }} items={[{ value: 'ALL', label: '全部' }, { value: 'RECEIVABLE', label: '应收' }, { value: 'PAYABLE', label: '应付' }]} /></UiFilterField>
-                  <UiFilterField label="往来单位" htmlFor={`${filterIdPrefix}-debt-party`} className="fin-v2-filter-select-md"><FinanceWideSelect id={`${filterIdPrefix}-debt-party`} choices={allPartyChoices} value={debtFilterPartyKey} allowClear placeholder="全部往来单位" ariaLabel="筛选欠账往来单位" onChange={v => { setDebtFilterPartyKey(v); setDebtApplied(prev => ({ ...prev, partyKey: v })); setDebtPage(1); }} /></UiFilterField>
+                  <UiFilterField label="欠账方向"><UiSegmented ariaLabel="欠账归属筛选" value={debtSideFilter} onChange={v => { setDebtSideFilter(v); setDebtPage(1); }} items={[{ value: 'ALL', label: '全部' }, { value: 'RECEIVABLE', label: '应收' }, { value: 'PAYABLE', label: '应付' }]} /></UiFilterField>
+                  <UiFilterField label="往来单位" htmlFor={`${filterIdPrefix}-debt-party`} className="fin-v2-filter-select-md"><UiSelect id={`${filterIdPrefix}-debt-party`} choices={allPartyChoices} value={debtFilterPartyKey} allowClear popupMatchWidth={false} popupMinWidth={380} highlightMatch placeholder="全部往来单位" ariaLabel="筛选欠账往来单位" onChange={v => { setDebtFilterPartyKey(v); setDebtApplied(prev => ({ ...prev, partyKey: v })); setDebtPage(1); }} /></UiFilterField>
                   <UiFilterField label="业务日期" htmlFor={`${filterIdPrefix}-debt-date`} className="fin-v2-filter-date"><UiDateRange id={`${filterIdPrefix}-debt-date`} label="业务日期" start={debtDateFrom} end={debtDateTo} onChange={(s, e) => { setDebtDateFrom(s); setDebtDateTo(e); }} /></UiFilterField>
                   <UiFilterField label="关键词" htmlFor={`${filterIdPrefix}-debt-search`} className="fin-v2-filter-grow"><UiFilterInput id={`${filterIdPrefix}-debt-search`} value={debtSearch} onChange={setDebtSearch} onPressEnter={() => { setDebtApplied({ partyKey: debtFilterPartyKey, dateFrom: debtDateFrom, dateTo: debtDateTo, search: debtSearch.trim() }); setDebtPage(1); }} placeholder="单号 / 往来单位 / 备注" aria-label="搜索欠账记录" /></UiFilterField>
                   <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={() => { setDebtApplied({ partyKey: debtFilterPartyKey, dateFrom: debtDateFrom, dateTo: debtDateTo, search: debtSearch.trim() }); setDebtPage(1); }}>查询</UiButton><UiButton onClick={() => { setDebtSideFilter('ALL'); setDebtFilterPartyKey(''); setDebtDateFrom(''); setDebtDateTo(''); setDebtSearch(''); setDebtApplied({ partyKey: '', dateFrom: '', dateTo: '', search: '' }); setDebtPage(1); }}>重置</UiButton></div>
@@ -374,8 +420,8 @@ export function FinanceReconciliationPageV2({ session, principal, registerLeaveG
         </>
       )}
       <FinanceDebtDrawerV2 visible={debtDrawerOpen} editing={debtEditing} viewOnly={debtViewOnly} dirty={isDebtDirty} copiedFrom={debtCopiedFrom} copyWarning={debtCopyWarning} copySeq={debtCopySeq} partyKey={debtPartyKey} date={debtDate} side={debtSide} amount={debtAmount} note={debtNote} includeInProfit={debtIncludeInProfit} busy={debtBusy} uncertain={uncertainDebt} error={debtDrawerErr} hasSelectedPartyView={Boolean(selectedParty)} refs={refs} allPartyChoices={allPartyChoices} onPartyChange={handleDebtPartyChange} onDateChange={setDebtDate} onSideChange={setDebtSide} onAmountChange={setDebtAmount} onNoteChange={setDebtNote} onIncludeInProfitChange={setDebtIncludeInProfit} onRequestClose={() => guardDebtDirty(closeDebtDrawerClean)} onEnterEdit={() => { setDebtDrawerErr(null); setDebtViewOnly(false); setDebtBaselineSnap(debtSnapNow); }} onCancelEdit={cancelDebtEdit} onCopyAsNew={copyDebtAsNew} onSubmit={keepNext => void submitDebt(keepNext)} onRequestVoid={target => { ++debtOpenReqSeqRef.current; setConfirmVoidDebt(target); }} onAbandonUncertain={() => { if (activeDebtSlotRef.current) { clearPendingDebtKey(activeDebtSlotRef.current); activeDebtSlotRef.current = null; } debtWriteLockRef.current = false; setUncertainDebt(false); setDebtDrawerErr(null); closeDebtDrawerClean(); void latestLoadRef.current(); if (rcTab === 'debts') void latestLoadDebtListRef.current(); if (selectedPartyRef.current) void latestLoadStatementRef.current(selectedPartyRef.current, lastStmtQueryRef.current ?? undefined); }} onJumpPartyLedger={target => { closeDebtDrawerClean(); openPartyLedger(target); }} />
-      <UiModal visible={confirmVoidDebt !== null} unmountOnExit wrapClassName="fin-v2-modal-top" title="确认作废这张欠账单吗？" width={420} onCancel={() => { if (!debtBusy) setConfirmVoidDebt(null); }} footer={<><UiButton disabled={debtBusy} onClick={() => setConfirmVoidDebt(null)}>取消</UiButton><UiButton type="primary" status="danger" loading={debtBusy} onClick={() => void deleteDebt()}>{debtBusy ? '处理中…' : '确认作废'}</UiButton></>}><p className="fin-v2-modal-copy">作废后将立即撤回欠账单 <strong>{confirmVoidDebt?.number}</strong> 对往来余额的影响（后台保留操作留痕）。</p></UiModal>
-      <UiModal visible={discardConfirm !== null} unmountOnExit wrapClassName="fin-v2-modal-top" title="这张欠账单还没保存" width={420} onCancel={() => setDiscardConfirm(null)} footer={<><UiButton onClick={() => setDiscardConfirm(null)}>继续编辑</UiButton><UiButton type="primary" status="danger" onClick={() => { const fn = discardConfirm?.run; setDiscardConfirm(null); fn?.(); }}>放弃修改</UiButton></>}><p className="fin-v2-modal-copy">刚才填写的欠账内容还没存，直接关闭或切换会丢失，要放弃修改吗？</p></UiModal>
+      <UiModal visible={confirmVoidDebt !== null} unmountOnExit title="确认作废这张欠账单吗？" width={420} onCancel={() => { if (!debtBusy) setConfirmVoidDebt(null); }} footer={<><UiButton disabled={debtBusy} onClick={() => setConfirmVoidDebt(null)}>取消</UiButton><UiButton type="primary" status="danger" loading={debtBusy} onClick={() => void deleteDebt()}>{debtBusy ? '处理中…' : '确认作废'}</UiButton></>}><p className="fin-v2-modal-copy">作废后将立即撤回欠账单 <strong>{confirmVoidDebt?.number}</strong> 对往来余额的影响（后台保留操作留痕）。</p></UiModal>
+      <UiModal visible={discardConfirm !== null} unmountOnExit title="这张欠账单还没保存" width={420} onCancel={() => setDiscardConfirm(null)} footer={<><UiButton onClick={() => setDiscardConfirm(null)}>继续编辑</UiButton><UiButton type="primary" status="danger" onClick={() => { const fn = discardConfirm?.run; setDiscardConfirm(null); fn?.(); }}>放弃修改</UiButton></>}><p className="fin-v2-modal-copy">刚才填写的欠账内容还没存，直接关闭或切换会丢失，要放弃修改吗？</p></UiModal>
     </UiListPage>
   );
 }

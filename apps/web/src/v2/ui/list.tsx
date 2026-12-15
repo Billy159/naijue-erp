@@ -268,6 +268,7 @@ export function UiEmpty({ message, actions, className }: UiEmptyProps) {
 
 export interface UiPaginationProps {
   total: number;
+  totalPages?: number;
   current: number;
   pageSize: number;
   onPageChange: (page: number) => void;
@@ -295,14 +296,15 @@ function handlePagerKey(event: React.KeyboardEvent<HTMLElement>) {
 
 /** Controlled pagination. Page size changes and result-set changes are separate actions. */
 export function UiPagination({
-  total, current, pageSize, onPageChange, onPageSizeChange, pageSizes = DEFAULT_SIZES,
+  total, totalPages, current, pageSize, onPageChange, onPageSizeChange, pageSizes = DEFAULT_SIZES,
   unit = '条', pageSizeAriaLabel = '每页条数', totalLabel, summary, pageSummary, className, classNames,
 }: UiPaginationProps) {
   const count = positiveInteger(total) ? total : 0;
   const sizes = new Set(pageSizes.filter(positiveInteger));
   const size = positiveInteger(pageSize) ? pageSize : (sizes.values().next().value ?? DEFAULT_SIZES[0]!);
   sizes.add(size);
-  const pages = Math.ceil(count / size);
+  const pages = totalPages !== undefined && positiveInteger(totalPages) ? totalPages : Math.ceil(count / size);
+  const pagerTotal = totalPages !== undefined && positiveInteger(totalPages) ? pages * size : count;
   const page = Math.min(positiveInteger(current) ? current : 1, Math.max(1, pages));
 
   return (
@@ -331,7 +333,7 @@ export function UiPagination({
           <Pagination
             current={page}
             pageSize={size}
-            total={count}
+            total={pagerTotal}
             onChange={next => { if (next >= 1 && next <= pages && next !== page) onPageChange(next); }}
             size="small"
             icons={{ prev: '上一页', next: '下一页' }}

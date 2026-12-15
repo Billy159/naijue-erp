@@ -107,13 +107,13 @@
 .nj-advanced-fields[hidden] {
   display: none;
 }
-:is(.nj-field,.nj-filter-control) .arco-select,:is(.nj-field,.nj-filter-control) .arco-input-wrapper,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper {
+:is(.nj-field,.nj-filter-control) .arco-select,:is(.nj-field,.nj-filter-control) .arco-input-wrapper,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper,:is(.nj-field,.nj-filter-control) > .arco-input {
   width: 100%;
   min-height: var(--nj-control-height);
   border-radius: var(--nj-radius-control);
   font-size: var(--nj-font-size-body);
 }
-:is(.nj-field,.nj-filter-control) .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-input-wrapper,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper {
+:is(.nj-field,.nj-filter-control) .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-input-wrapper,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper,:is(.nj-field,.nj-filter-control) > .arco-input {
   height: var(--nj-control-height);
   min-height: var(--nj-control-height);
   border: 1px solid transparent;
@@ -121,16 +121,17 @@
   border-radius: var(--nj-radius-control);
   padding-left: var(--nj-space-9);
   padding-right: var(--nj-space-8);
+  box-sizing: border-box;
 }
 :is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper {
   display: flex;
   align-items: center;
   box-sizing: border-box;
 }
-:is(.nj-field,.nj-filter-control) .arco-select-view:hover,:is(.nj-field,.nj-filter-control) .arco-input-wrapper:hover,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper:hover {
+:is(.nj-field,.nj-filter-control) .arco-select-view:hover,:is(.nj-field,.nj-filter-control) .arco-input-wrapper:hover,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper:hover,:is(.nj-field,.nj-filter-control) > .arco-input:hover {
   background: var(--nj-color-fill-hover);
 }
-:is(.nj-field,.nj-filter-control) .arco-select-focused .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-select-open .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-input-wrapper-focus,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper-focus {
+:is(.nj-field,.nj-filter-control) .arco-select-focused .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-select-open .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-input-wrapper-focus,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper-focus,:is(.nj-field,.nj-filter-control) > .arco-input:focus {
   border-color: var(--nj-color-primary)!important;
   background: var(--nj-color-surface)!important;
   box-shadow: var(--nj-focus-ring);
