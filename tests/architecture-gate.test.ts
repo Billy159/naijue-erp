@@ -708,3 +708,40 @@ test("architecture gate: postgres migration prefixes stay uniquely numbered beyo
   }
   assert.deepEqual(duplicateViolations, [], duplicateViolations.join("\n"));
 });
+
+test("architecture gate: zero jszip imports in non-test web source and production bundler", () => {
+  const violations: string[] = [];
+  const webFiles = collectFiles(
+    path.join(REPO_ROOT, "apps/web/src"),
+    (_rel, name) => /\.(ts|tsx|js|jsx|mjs)$/.test(name) && !isTestFile(name),
+  );
+  webFiles.push(path.join(REPO_ROOT, "apps/web/build-production-host.mjs"));
+  for (const file of webFiles) {
+    const lines = fs.readFileSync(file, "utf8").split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (/\bjszip\b/i.test(lines[i]!)) {
+        violations.push(`${path.relative(REPO_ROOT, file)}:${i + 1}: ${lines[i]!.trim()}`);
+      }
+    }
+  }
+  assert.deepEqual(violations, [], `Production web source must use native CompressionStream ZIP builder instead of jszip:\n${violations.join("\n")}`);
+});
+
+test("architecture gate: zero retired materialized inventory view probes or dead hall batch CTEs in postgres adapters", () => {
+  const violations: string[] = [];
+  const pgFiles = collectFiles(
+    path.join(REPO_ROOT, "adapters/postgres/src"),
+    (_rel, name) => /\.ts$/.test(name) && !isTestFile(name),
+  );
+  const retired = /\b(?:inventory_maintained_state_v1|inventory_maintained_key_v1|HISTORICAL_SALES_HALL_BATCH_CTES)\b/;
+  for (const file of pgFiles) {
+    const lines = fs.readFileSync(file, "utf8").split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const m = retired.exec(lines[i]!);
+      if (m) {
+        violations.push(`${path.relative(REPO_ROOT, file)}:${i + 1}: retired symbol "${m[0]}"`);
+      }
+    }
+  }
+  assert.deepEqual(violations, [], `Found retired dead SQL symbol(s) in adapters/postgres/src:\n${violations.join("\n")}`);
+});

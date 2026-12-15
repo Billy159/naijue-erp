@@ -7,11 +7,6 @@ import type { CurrentFormAuthorization } from "../../../../packages/application/
 import type { ControlledProductMedia, ProductQueryAuthorization } from "../../../../packages/application/src/product-query-ports.ts";
 import type { SalesDependencies } from "../../../../packages/application/src/ports.ts";
 import type { TransferDependencies } from "../../../../packages/application/src/transfer-ports.ts";
-import type { StoreSettingsReadAuthorization } from "../../../../packages/application/src/store-settings-read-ports.ts";
-import type { ProductManagementQueryAuthorization } from "../../../../packages/application/src/product-management-query-ports.ts";
-import type { CatalogueSettingsReadAuthorization } from "../../../../packages/application/src/catalogue-settings-read-ports.ts";
-import type { DictionaryReadAuthorization } from "../../../../packages/application/src/dictionary-read-ports.ts";
-import type { PartyReadAuthorization } from "../../../../packages/application/src/party-read-service.ts";
 import type { CredentialRequestTag } from "../../../../packages/application/src/maintenance-commit-ports.ts";
 import type { AuthenticationPolicy } from "../../../../packages/authentication/src/ports.ts";
 import type { PasswordWorkGate } from "../../../../packages/authentication/src/password-work-gate.ts";
@@ -80,9 +75,4 @@ export interface PostgresApplicationApiOptions extends PostgresReadApiOptions {
   readonly staffMaintenance?: { readonly credentialRequestTag: CredentialRequestTag | null };
   readonly nativeReadExtensions?: { readonly profile: "source-confirmed-r1-v1" };
   readonly documentCommands?: PostgresDocumentCommandsCapability;
-  readonly storeSettingsRead?: { readonly authorization: StoreSettingsReadAuthorization };
-  readonly productManagementRead?: { readonly authorization: ProductManagementQueryAuthorization };
-  readonly catalogueSettingsRead?: { readonly authorization: CatalogueSettingsReadAuthorization };
-  readonly dictionaryRead?: { readonly authorization: DictionaryReadAuthorization };
-  readonly partyRead?: { readonly authorization: PartyReadAuthorization };
 }

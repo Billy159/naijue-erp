@@ -66,6 +66,7 @@ const LEGACY_V2_ROUTE_ALIASES: Readonly<Record<string, { readonly path: string; 
   'settings/fundAccounts': { path: 'settings/payments', defaultTab: 'accounts' }, transfers: { path: 'transfer' },
   purchases: { path: 'purchase' }, dispatch: { path: 'dispatch-reference' }, replenishment: { path: 'replenish' },
   'finance-bookkeeping': { path: 'finance/bookkeeping' }, 'finance-profit': { path: 'finance/profit' },
+  finance: { path: 'finance/bookkeeping' }, 'finance/bookkeeping/expenses': { path: 'finance/bookkeeping' },
   'finance-reconciliation': { path: 'finance/reconciliation' }, 'finance-accounts': { path: 'finance/accounts' },
   'settings-stores': { path: 'settings/stores' }, 'settings-parties': { path: 'settings/parties' },
   'settings-staff': { path: 'settings/staff' }, 'settings-payments': { path: 'settings/payments' },

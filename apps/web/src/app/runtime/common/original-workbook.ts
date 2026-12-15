@@ -1,5 +1,4 @@
 import { InventoryOutputBudget } from '../../../inventory/output-budget.ts';
-import JSZip from 'jszip';
 const XML_RE=/[&<>"'\x00-\x08\x0B\x0C\x0E-\x1F]/,UTF8=new TextEncoder();
 const xml=(v:unknown)=>{if(v===''||v==null)return '';const s=typeof v==='string'?v:String(v);return XML_RE.test(s)?s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]!)).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,''):s;};
 const colName=(n:number)=>{let s='';for(n++;n;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s;};
@@ -19,19 +18,22 @@ async function deflateRaw(input:Uint8Array,budget:InventoryOutputBudget,signal?:
  finally{signal?.removeEventListener('abort',onAbort);}
  if(chunks.length===1)return chunks[0]!;const out=new Uint8Array(total);let off=0;for(let i=0;i<chunks.length;i++){out.set(chunks[i]!,off);off+=chunks[i]!.byteLength;}return out;
 }
-async function buildZipNative(entries:readonly {readonly name:string;readonly data:string}[],budget:InventoryOutputBudget,signal?:AbortSignal):Promise<Uint8Array<ArrayBuffer>>{
- const enc:{n:Uint8Array;crc:number;u:number;c:Uint8Array;off:number}[]=[];let local=0,central=0;
- for(let i=0;i<entries.length;i++){const e=entries[i]!,n=UTF8.encode(e.name),raw=UTF8.encode(e.data),c=await deflateRaw(raw,budget,signal),hl=30+n.byteLength,cl=46+n.byteLength;budget.reserveZip(hl+cl);enc.push({n,crc:crc32(raw),u:raw.byteLength,c,off:local});local+=hl+c.byteLength;central+=cl;}
- budget.reserveZip(22);checkpoint(signal);const out=new Uint8Array(new ArrayBuffer(local+central+22)),v=new DataView(out.buffer);let p=0;
- for(const e of enc){v.setUint32(p,0x04034b50,true);v.setUint16(p+4,20,true);v.setUint16(p+6,0x0800,true);v.setUint16(p+8,8,true);v.setUint16(p+12,0x0021,true);v.setUint32(p+14,e.crc,true);v.setUint32(p+18,e.c.byteLength,true);v.setUint32(p+22,e.u,true);v.setUint16(p+26,e.n.byteLength,true);p+=30;out.set(e.n,p);p+=e.n.byteLength;out.set(e.c,p);p+=e.c.byteLength;}
- for(const e of enc){v.setUint32(p,0x02014b50,true);v.setUint16(p+4,20,true);v.setUint16(p+6,20,true);v.setUint16(p+8,0x0800,true);v.setUint16(p+10,8,true);v.setUint16(p+14,0x0021,true);v.setUint32(p+16,e.crc,true);v.setUint32(p+20,e.c.byteLength,true);v.setUint32(p+24,e.u,true);v.setUint16(p+28,e.n.byteLength,true);v.setUint32(p+42,e.off,true);p+=46;out.set(e.n,p);p+=e.n.byteLength;}
- v.setUint32(p,0x06054b50,true);v.setUint16(p+8,enc.length,true);v.setUint16(p+10,enc.length,true);v.setUint32(p+12,central,true);v.setUint32(p+16,local,true);return out;
-}
 const deflateRawSupport=new WeakMap<Function,boolean>();
 function supportsDeflateRaw():boolean{
  const CS=globalThis.CompressionStream;if(typeof CS!=='function')return false;
  const cached=deflateRawSupport.get(CS);if(cached!==undefined)return cached;
  try{const probe=new CS('deflate-raw');void probe.readable.cancel().catch(()=>{});deflateRawSupport.set(CS,true);return true;}catch{deflateRawSupport.set(CS,false);return false;}
+}
+async function buildZipNative(entries:readonly {readonly name:string;readonly data:string}[],budget:InventoryOutputBudget,signal?:AbortSignal):Promise<Uint8Array<ArrayBuffer>>{
+ const deflate=supportsDeflateRaw(),method=deflate?8:0,enc:{n:Uint8Array;crc:number;u:number;c:Uint8Array;off:number}[]=[];let local=0,central=0;
+ for(let i=0;i<entries.length;i++){const e=entries[i]!,n=UTF8.encode(e.name),raw=UTF8.encode(e.data);let c:Uint8Array;if(deflate){c=await deflateRaw(raw,budget,signal);}else{checkpoint(signal);budget.reserveZip(raw.byteLength);c=raw;}const hl=30+n.byteLength,cl=46+n.byteLength;budget.reserveZip(hl+cl);enc.push({n,crc:crc32(raw),u:raw.byteLength,c,off:local});local+=hl+c.byteLength;central+=cl;}
+ budget.reserveZip(22);checkpoint(signal);const out=new Uint8Array(new ArrayBuffer(local+central+22)),v=new DataView(out.buffer);let p=0;
+ for(const e of enc){v.setUint32(p,0x04034b50,true);v.setUint16(p+4,20,true);v.setUint16(p+6,0x0800,true);v.setUint16(p+8,method,true);v.setUint16(p+12,0x0021,true);v.setUint32(p+14,e.crc,true);v.setUint32(p+18,e.c.byteLength,true);v.setUint32(p+22,e.u,true);v.setUint16(p+26,e.n.byteLength,true);p+=30;out.set(e.n,p);p+=e.n.byteLength;out.set(e.c,p);p+=e.c.byteLength;}
+ for(const e of enc){v.setUint32(p,0x02014b50,true);v.setUint16(p+4,20,true);v.setUint16(p+6,20,true);v.setUint16(p+8,0x0800,true);v.setUint16(p+10,method,true);v.setUint16(p+14,0x0021,true);v.setUint32(p+16,e.crc,true);v.setUint32(p+20,e.c.byteLength,true);v.setUint32(p+24,e.u,true);v.setUint16(p+28,e.n.byteLength,true);v.setUint32(p+42,e.off,true);p+=46;out.set(e.n,p);p+=e.n.byteLength;}
+ v.setUint32(p,0x06054b50,true);v.setUint16(p+8,enc.length,true);v.setUint16(p+10,enc.length,true);v.setUint32(p+12,central,true);v.setUint32(p+16,local,true);return out;
+}
+export function buildNativeZip(entries:readonly {readonly name:string;readonly data:string}[],signal?:AbortSignal):Promise<Uint8Array<ArrayBuffer>>{
+ return buildZipNative(entries,new InventoryOutputBudget(),signal);
 }
 export function sanitizeWorksheetTitle(raw: string): string {
  const cleaned = Array.from(String(raw ?? ''))
@@ -73,15 +75,5 @@ const sstOpen=head+`<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/
 budget.reserveXml(sheetOpen+sheetClose+sstOpen+sstClose);
 const sstXml=sstOpen+sharedXml.join('')+sstClose;sharedXml.length=0;sharedIndex.clear();
 const sheetXml=sheetOpen+sheetChunks.join('')+sheetClose;sheetChunks=[];
-if(supportsDeflateRaw())return buildZipNative([...staticEntries,{name:'xl/sharedStrings.xml',data:sstXml},{name:'xl/worksheets/sheet1.xml',data:sheetXml}],budget,signal);
-const z=new JSZip();for(const e of staticEntries)z.file(e.name,e.data);z.file('xl/sharedStrings.xml',sstXml);z.file('xl/worksheets/sheet1.xml',sheetXml);
-return new Promise((resolve,reject)=>{
- const stream=z.generateInternalStream({type:'uint8array',compression:'DEFLATE'});let chunks:Uint8Array[]=[],size=0,settled=false;
- const cleanup=()=>signal?.removeEventListener('abort',abort),fail=(error:unknown)=>{if(settled)return;settled=true;stream.pause();chunks=[];cleanup();reject(error);},abort=()=>fail(signal?.reason??new DOMException('已取消导出。','AbortError'));
- signal?.addEventListener('abort',abort,{once:true});
- stream.on('data',chunk=>{if(settled)return;try{checkpoint(signal);budget.reserveZip(chunk.byteLength);chunks.push(chunk);size+=chunk.byteLength;}catch(error){fail(error);}});
- stream.on('error',fail);
- stream.on('end',()=>{if(settled)return;if(signal?.aborted){abort();return;}settled=true;cleanup();const result=new Uint8Array(size);let offset=0;for(const chunk of chunks){result.set(chunk,offset);offset+=chunk.byteLength;}chunks=[];resolve(result);});
- if(signal?.aborted)abort();else stream.resume();
-});
+return buildZipNative([...staticEntries,{name:'xl/sharedStrings.xml',data:sstXml},{name:'xl/worksheets/sheet1.xml',data:sheetXml}],budget,signal);
 }

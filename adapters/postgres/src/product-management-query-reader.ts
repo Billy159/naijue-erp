@@ -144,27 +144,7 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
         let stockSql: string;
         if (this.runtime27) {
           const mode = await maintainedInventoryMode(query);
-          stockSql = mode === "maintained" ? `/* product-management:stock */
-        WITH page_products AS (SELECT id FROM naijue_erp.product WHERE id = ANY($1::uuid[])),
-        product_skus AS (SELECT id, product_id FROM naijue_erp.sku WHERE product_id = ANY($1::uuid[])),
-        sku_counts AS (SELECT product_id, count(*)::numeric AS sku_count FROM product_skus GROUP BY product_id),
-        wh_count AS (SELECT count(*)::numeric AS n FROM naijue_erp.warehouse),
-        facts AS (
-          SELECT s.product_id,
-            count(*) FILTER (WHERE k.balance_present OR k.proof_state = 'EXPLICIT_ZERO')::numeric AS accounted_keys,
-            coalesce(sum(k.quantity) FILTER (WHERE k.balance_present), 0) AS known_quantity
-          FROM product_skus s
-          JOIN naijue_erp.inventory_maintained_key_v1 k ON k.sku_id = s.id
-          JOIN naijue_erp.warehouse w ON w.id = k.warehouse_id
-          GROUP BY s.product_id
-        )
-        SELECT p.id,
-          CASE WHEN coalesce(sc.sku_count, 0) * (SELECT n FROM wh_count) = coalesce(f.accounted_keys, 0)
-            THEN coalesce(f.known_quantity, 0)::text ELSE NULL END AS quantity
-        FROM page_products p
-        LEFT JOIN sku_counts sc ON sc.product_id = p.id
-        LEFT JOIN facts f ON f.product_id = p.id
-        ORDER BY p.id` : mode === "zero-admission" ? `/* product-management:stock */
+          stockSql = mode === "zero-admission" ? `/* product-management:stock */
         WITH page_products AS (SELECT id FROM naijue_erp.product WHERE id = ANY($1::uuid[])),
         wh_count AS (SELECT count(*)::integer AS n FROM naijue_erp.warehouse),
         sku_bal AS (

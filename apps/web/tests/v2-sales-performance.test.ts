@@ -388,11 +388,23 @@ test('Excel workbook export preserves numeric cell styles, frozen top row, filen
   assert.equal(mainSpec.rows[3]?.[0], '全公司合计');
 
   const bytes = await createPerformanceWorkbook(mainSpec.rows, mainSpec.title);
-  const zip = await JSZip.loadAsync(bytes);
+  const zip = await JSZip.loadAsync(bytes, { checkCRC32: true });
   const sheetXml = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
   assert.ok(sheetXml.includes('ySplit="1"'), 'must freeze top header row');
   assert.ok(sheetXml.includes('<c r="B2" s="1"><v>1000.00</v></c>'), 'money cells use style s=1');
   assert.ok(sheetXml.includes('<c r="C2" s="0"><v>10</v></c>'), 'integer cells use style s=0');
+
+  // Verify zero-dependency ZIP STORE fallback when CompressionStream('deflate-raw') is absent
+  const savedCS = globalThis.CompressionStream;
+  try {
+    (globalThis as { CompressionStream?: unknown }).CompressionStream = undefined;
+    const storeBytes = await createPerformanceWorkbook(mainSpec.rows, mainSpec.title);
+    const storeZip = await JSZip.loadAsync(storeBytes, { checkCRC32: true });
+    const storeXml = await storeZip.file('xl/worksheets/sheet1.xml')!.async('string');
+    assert.equal(storeXml, sheetXml);
+  } finally {
+    globalThis.CompressionStream = savedCS;
+  }
 
   // Detail truncated doc export appends footnote & _前1000条 filename suffix
   const detail: SalesPerformanceHallDetail = {

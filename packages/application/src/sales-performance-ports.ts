@@ -86,7 +86,7 @@ export function buildWecomMarkdownMessage(report: SalesPerformanceReport, option
   const titleMap: Record<PerformancePeriodMode, string> = { DAY: "每日业绩报告", WEEK: "每周业绩报告", MONTH: "每月业绩报告" };
   const header = `**【${titleMap[report.period.mode]}】${report.period.displayLabel}**`;
   const totalBlock = `> **全公司合计**：净销 **${formatMoneyText(report.summary.netSalesAmount)}**（${report.summary.netQty}件）\n> 销 ${formatMoneyText(report.summary.salesAmount)}（${report.summary.salesQty}件）｜退 ${formatMoneyText(report.summary.returnAmount)}（${report.summary.returnQty}件）`;
-  const footerLines = [options?.cutoffNote ? `<font color="comment">${options.cutoffNote}</font>` : "", options?.appOrigin ? `[点此打开系统查看各营业厅商品明细](${options.appOrigin.replace(/\/+$/, "")}/#sales-performance?mode=${report.period.mode.toLowerCase()}&date=${encodeURIComponent(report.period.anchorDate)})` : ""].filter(Boolean);
+  const footerLines = [options?.cutoffNote ? `<font color="comment">${options.cutoffNote}</font>` : "", options?.appOrigin ? `[点此打开系统查看各营业厅商品明细](${options.appOrigin.replace(/\/+$/, "")}/v2/#sales-performance?mode=${report.period.mode.toLowerCase()}&date=${encodeURIComponent(report.period.anchorDate)})` : ""].filter(Boolean);
   const footer = footerLines.length ? `\n\n${footerLines.join("\n")}` : "", hallLines: string[] = []; let omitted = 0;
   for (const row of report.rows) {
     const entry = `- **${row.hallName}${!row.enabled && row.hallId !== null ? "（已撤柜）" : ""}**：净 **${formatMoneyText(row.netSalesAmount)}**（${row.netQty}件）\n  销 ${formatMoneyText(row.salesAmount)}（${row.salesQty}件）｜退 ${formatMoneyText(row.returnAmount)}（${row.returnQty}件）`;
