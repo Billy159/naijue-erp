@@ -4,14 +4,14 @@ import type { FinanceDocumentListItem, FinanceDocumentListPage, FinanceReference
 import type { FinancePartyKind } from '../../../../../../packages/domain/src/finance.ts';
 import { FinanceHttpError, PARTY_KIND_LABELS, createFinanceHttpClient, formatMoney, formatSignedBalance, isDefiniteFinanceWriteFailure, todayIso } from '../../../finance/client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDateRange, UiEmpty, UiFilterField, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn, type UiSelectChoice } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiDateRange, UiEmpty, UiFilterField, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, UiSwitch, type UiDataColumn, type UiFilterChoice } from '../../ui/index.ts';
 import { buildDebtFinalDirection, classifyDebtDisplay, clearPendingDebtKey, formatDebtExportAmount, formatExactMoney, formatSignedExactPlain, formatYuanExact, getOrCreatePendingDebtKey, isDebtPayableDirection, isZeroDecimal, negateDecimal, parseExactMoneyMinor, resolveCrossModuleHash, toMinorBig, type ReconciliationRouteState } from './finance-v2-core.ts';
-import { FinanceKpiStrip, FinanceTabs, buildPartyChoices, exportFinanceXlsx, makeFinanceRequestKey, navigateV2Hash, useFinanceNotice, type FinanceKpiCardItem } from './finance-v2-shared.tsx';
+import { FinanceKpiStrip, FinanceSingleFilterSelect, FinanceTabs, buildPartyChoices, exportFinanceXlsx, makeFinanceRequestKey, navigateV2Hash, useFinanceNotice, type FinanceKpiCardItem } from './finance-v2-shared.tsx';
 import { FinanceDebtDrawerV2, type DebtEditingTarget } from './FinanceDebtDrawerV2.tsx';
 
 const STATEMENT_LABELS: Readonly<Record<PartyStatementEntry['sourceKind'], string>> = { OPENING: '期初余额', PURCHASE: '进货单', SALES: '销货单', PAYMENT: '付款单', RECEIPT: '收款单', EXPENSE: '挂账费用', PARTY_ADJUST: '登记欠账' };
-const PARTY_KIND_CHOICES: readonly UiSelectChoice[] = [{ value: 'SUPPLIER', label: '供应商' }, { value: 'CUSTOMER', label: '客户' }];
-const DEBT_SIDE_CHOICES: readonly UiSelectChoice[] = [{ value: 'RECEIVABLE', label: '应收' }, { value: 'PAYABLE', label: '应付' }];
+const PARTY_KIND_FILTER_CHOICES: readonly UiFilterChoice[] = [{ value: 'SUPPLIER', label: '供应商' }, { value: 'CUSTOMER', label: '客户' }];
+const DEBT_SIDE_FILTER_CHOICES: readonly UiFilterChoice[] = [{ value: 'RECEIVABLE', label: '应收' }, { value: 'PAYABLE', label: '应付' }];
 
 interface SelectedPartyTarget { readonly partyKind: FinancePartyKind; readonly partyId: string; readonly code: string; readonly name: string; readonly isRetail?: boolean | undefined; }
 type StatementDisplayRow =
@@ -25,6 +25,7 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
   const { notice, showNotice, clearNotice } = useFinanceNotice();
 
   const [rcTab, setRcTab] = useState<'summary' | 'debts'>(initialRoute.tab), [partyKind, setPartyKind] = useState<FinancePartyKind | 'ALL'>('ALL'), [dateFrom, setDateFrom] = useState(''), [dateTo, setDateTo] = useState(''), [summarySearch, setSummarySearch] = useState(''), [onlyNonZero, setOnlyNonZero] = useState(true), [applied, setApplied] = useState({ dateFrom: '', dateTo: '', search: '' });
+  const [resetEpoch, setResetEpoch] = useState(0);
   const [summaryPage, setSummaryPage] = useState(1), [summaryPageSize, setSummaryPageSize] = useState<50 | 100 | 200>(50), [report, setReport] = useState<PartyReconciliationReport | null>(null), [refs, setRefs] = useState<FinanceReferencesResult | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null);
   const [selectedParty, setSelectedParty] = useState<SelectedPartyTarget | null>(null), selectedPartyRef = useRef<SelectedPartyTarget | null>(null), [hideCashSettled, setHideCashSettled] = useState(false), [stmtPage, setStmtPage] = useState(1), [stmtPageSize, setStmtPageSize] = useState<50 | 100 | 200>(200), [statement, setStatement] = useState<PartyStatementReport | null>(null), [stmtLoading, setStmtLoading] = useState(false);
   const stmtReqSeqRef = useRef(0), loadReqSeqRef = useRef(0), lastStmtQueryRef = useRef<{ dateFrom: string; dateTo: string; hideCashSettled: boolean; page: number; pageSize: 50 | 100 | 200 } | null>(null);
@@ -148,8 +149,9 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
     }
   }, [refs]);
 
-  const partyChoices = useMemo(() => buildPartyChoices(refs, { kindFilter: partyKind, includeDisabled: true, includeCodeInLabel: false, sortByBalanceDesc: true }), [refs, partyKind]);
-  const allPartyChoices = useMemo(() => buildPartyChoices(refs, { alwaysIncludeKey: debtEditing?.origPartyKey, includeCodeInLabel: true }), [refs, debtEditing?.origPartyKey]);
+  const partyChoices = useMemo(() => buildPartyChoices(refs, { kindFilter: partyKind, includeDisabled: true, sortByBalanceDesc: true }), [refs, partyKind]);
+  const allPartyChoices = useMemo(() => buildPartyChoices(refs, { alwaysIncludeKey: debtEditing?.origPartyKey }), [refs, debtEditing?.origPartyKey]);
+  const debtPartyFilterChoices = useMemo<readonly UiFilterChoice[]>(() => allPartyChoices.map(c => ({ value: c.value, label: c.label, ...(c.badge ? { badge: c.badge } : {}), ...(c.meta ? { meta: c.meta } : {}), ...(c.search ? { search: c.search } : {}) })), [allPartyChoices]);
 
   const handleSelectPartyKey = (key: string) => {
     if (!key) { if (selectedPartyRef.current) exitPartyLedger(); return; }
@@ -337,7 +339,6 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
       statement.entries.forEach((entry, idx) => stmtRows.push({ kind: 'entry', key: `${entry.businessDate}-${entry.number}-${idx}`, rowIndex: rowOffset + idx + 1, entry }));
       if (statement.entries.length > 0 || displayedPage === 1) stmtRows.push({ kind: 'total', key: 'TOTAL', totalEntries, dueTotal, paidTotal, discTotal, totalChangeMinor, closeMinor });
     }
-    // Unified intuitive color rule (UI spec green #0A7C78 = favorable/receivable/inflow, red #CB2634 = payable/outflow/deduction)
     const renderBal = (val: bigint) => {
       if (val === 0n) return <span className="fin-v2-muted">0.00</span>;
       const isFavorable = isSup ? val < 0n : val > 0n;
@@ -376,10 +377,10 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
         <UiPageHeader title={<span className="fin-v2-header-title-wrap"><span>{isSup ? '应付明细账' : '应收明细账'}</span><span className="fin-v2-header-meta"><UiStatusTag className="fin-v2-status-compact" tone={isSup ? 'warning' : 'success'} label={PARTY_KIND_LABELS[selectedParty.partyKind]} /><strong>{displayName}{displayCode ? `（${displayCode}）` : ''}</strong>{closeTag ? <span>期末 <strong className={closeTag.tone === 'payable' ? 'fin-v2-neg' : closeTag.tone === 'receivable' ? 'fin-v2-pos' : 'fin-v2-muted'}>{closeTag.text}</strong></span> : null}</span></span>} actions={<><UiButton disabled={!statement} onClick={() => void exportStatement()}>导出明细</UiButton><UiButton onClick={() => exitPartyLedger()}>← 返回全部汇总</UiButton><UiButton type="primary" onClick={() => openDebtDrawer({ kind: selectedParty.partyKind, id: selectedParty.partyId })}>+ 登记欠账</UiButton></>} />
         <UiFilterRegion className="fin-v2-filter-region" aria-label="往来明细账筛选">
           <div className="fin-v2-filter-row">
-            <UiFilterField label="往来单位" htmlFor={`${filterIdPrefix}-stmt-party`} className="fin-v2-filter-select-lg"><UiSelect id={`${filterIdPrefix}-stmt-party`} choices={partyChoices} value={`${selectedParty.partyKind}:${selectedParty.partyId}`} allowClear popupMatchWidth={false} popupMinWidth={400} highlightMatch placeholder="切换往来单位或清空返回汇总" ariaLabel="切换往来单位" onChange={handleSelectPartyKey} /></UiFilterField>
+            <UiFilterField label="往来单位" htmlFor={`${filterIdPrefix}-stmt-party`} className="fin-v2-filter-select-lg"><UiSelect id={`${filterIdPrefix}-stmt-party`} choices={partyChoices} value={`${selectedParty.partyKind}:${selectedParty.partyId}`} allowClear popupMatchWidth={false} popupMinWidth={360} highlightMatch placeholder="切换往来单位或清空返回汇总" ariaLabel="切换往来单位" onChange={handleSelectPartyKey} /></UiFilterField>
             <UiFilterField label="对账日期" htmlFor={`${filterIdPrefix}-stmt-date`} className="fin-v2-filter-date"><UiDateRange id={`${filterIdPrefix}-stmt-date`} label="对账日期" start={dateFrom} end={dateTo} onChange={(s, e) => { setDateFrom(s); setDateTo(e); }} /></UiFilterField>
             {hasCashSettledEntries ? (
-              <div className="fin-v2-filter-check"><UiCheckbox checked={hideCashSettled} disabled={stmtLoading} onChange={checked => { userToggledHideCashRef.current = true; pendingRetailSyncKeyRef.current = null; void loadStatement(selectedParty, { hideCashSettled: checked, page: 1 }); }}>只看欠款变动（隐藏现结）</UiCheckbox></div>
+              <div className="fin-v2-filter-switch"><UiSwitch size="small" checked={hideCashSettled} disabled={stmtLoading} onChange={checked => { userToggledHideCashRef.current = true; pendingRetailSyncKeyRef.current = null; void loadStatement(selectedParty, { hideCashSettled: checked, page: 1 }); }} label="只看欠款变动（隐藏现结）" /></div>
             ) : null}
             <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={() => void loadStatement(selectedParty, { dateFrom, dateTo, page: 1 })}>查询</UiButton><UiButton onClick={() => { setDateFrom(''); setDateTo(''); void loadStatement(selectedParty, { dateFrom: '', dateTo: '', page: 1 }); }}>重置</UiButton></div>
           </div>
@@ -402,12 +403,14 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
             <>
               <UiFilterRegion className="fin-v2-filter-region" aria-label="往来汇总筛选">
                 <div className="fin-v2-filter-row">
-                  <UiFilterField label="往来类型" htmlFor={`${filterIdPrefix}-party-kind`} className="fin-v2-filter-select-xs"><UiSelect id={`${filterIdPrefix}-party-kind`} choices={PARTY_KIND_CHOICES} value={partyKind === 'ALL' ? '' : partyKind} allowClear showSearch={false} placeholder="全部类型" ariaLabel="往来单位类型" onChange={v => { setPartyKind((v || 'ALL') as FinancePartyKind | 'ALL'); setSummaryPage(1); }} /></UiFilterField>
-                  <UiFilterField label="直达单位明细" htmlFor={`${filterIdPrefix}-jump-party`} className="fin-v2-filter-select-md"><UiSelect id={`${filterIdPrefix}-jump-party`} choices={partyChoices} value="" popupMatchWidth={false} popupMinWidth={380} highlightMatch placeholder="点选单位直接看明细…" ariaLabel="选择往来单位" onChange={handleSelectPartyKey} /></UiFilterField>
+                  <UiFilterField label="往来类型" htmlFor={`${filterIdPrefix}-party-kind`} className="fin-v2-filter-select-xs">
+                    <FinanceSingleFilterSelect id={`${filterIdPrefix}-party-kind`} label="往来类型" choices={PARTY_KIND_FILTER_CHOICES} value={partyKind === 'ALL' ? '' : partyKind} placeholder="全部类型" allLabel="全部类型" resetEpoch={resetEpoch} onChange={v => { setPartyKind((v || 'ALL') as FinancePartyKind | 'ALL'); setSummaryPage(1); }} />
+                  </UiFilterField>
+                  <UiFilterField label="直达单位明细" htmlFor={`${filterIdPrefix}-jump-party`} className="fin-v2-filter-select-md"><UiSelect id={`${filterIdPrefix}-jump-party`} choices={partyChoices} value="" popupMatchWidth={false} popupMinWidth={360} highlightMatch placeholder="点选单位直接看明细…" ariaLabel="选择往来单位" onChange={handleSelectPartyKey} /></UiFilterField>
                   <UiFilterField label="对账日期" htmlFor={`${filterIdPrefix}-sum-date`} className="fin-v2-filter-date"><UiDateRange id={`${filterIdPrefix}-sum-date`} label="对账日期" start={dateFrom} end={dateTo} onChange={(s, e) => { setDateFrom(s); setDateTo(e); }} /></UiFilterField>
                   <UiFilterField label="关键词" htmlFor={`${filterIdPrefix}-sum-search`} className="fin-v2-filter-grow"><UiFilterInput id={`${filterIdPrefix}-sum-search`} value={summarySearch} onChange={setSummarySearch} onPressEnter={() => setApplied({ dateFrom, dateTo, search: summarySearch.trim() })} placeholder="搜单位编码或名称" aria-label="搜索往来单位" /></UiFilterField>
-                  <div className="fin-v2-filter-check"><UiCheckbox checked={onlyNonZero} onChange={setOnlyNonZero}>隐藏已结清</UiCheckbox></div>
-                  <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={() => setApplied({ dateFrom, dateTo, search: summarySearch.trim() })}>查询</UiButton><UiButton onClick={() => { setPartyKind('ALL'); setDateFrom(''); setDateTo(''); setSummarySearch(''); setOnlyNonZero(true); setApplied({ dateFrom: '', dateTo: '', search: '' }); }}>重置</UiButton></div>
+                  <div className="fin-v2-filter-switch"><UiSwitch size="small" checked={onlyNonZero} onChange={setOnlyNonZero} label="隐藏已结清" /></div>
+                  <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={() => setApplied({ dateFrom, dateTo, search: summarySearch.trim() })}>查询</UiButton><UiButton onClick={() => { setPartyKind('ALL'); setDateFrom(''); setDateTo(''); setSummarySearch(''); setOnlyNonZero(true); setResetEpoch(e => e + 1); setApplied({ dateFrom: '', dateTo: '', search: '' }); }}>重置</UiButton></div>
                 </div>
                 {notice ? <UiAlertBar tone="success" label="操作完成" onClose={clearNotice}>{notice}</UiAlertBar> : null}
                 {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void load()}>重试</UiButton>}>{error}</UiAlertBar> : null}
@@ -420,11 +423,15 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
             <>
               <UiFilterRegion className="fin-v2-filter-region" aria-label="欠账记录筛选">
                 <div className="fin-v2-filter-row">
-                  <UiFilterField label="欠账方向" htmlFor={`${filterIdPrefix}-debt-side`} className="fin-v2-filter-select-xs"><UiSelect id={`${filterIdPrefix}-debt-side`} choices={DEBT_SIDE_CHOICES} value={debtSideFilter === 'ALL' ? '' : debtSideFilter} allowClear showSearch={false} placeholder="全部方向" ariaLabel="欠账归属筛选" onChange={v => { setDebtSideFilter((v || 'ALL') as 'ALL' | 'RECEIVABLE' | 'PAYABLE'); setDebtPage(1); }} /></UiFilterField>
-                  <UiFilterField label="往来单位" htmlFor={`${filterIdPrefix}-debt-party`} className="fin-v2-filter-select-md"><UiSelect id={`${filterIdPrefix}-debt-party`} choices={allPartyChoices} value={debtFilterPartyKey} allowClear popupMatchWidth={false} popupMinWidth={380} highlightMatch placeholder="全部往来单位" ariaLabel="筛选欠账往来单位" onChange={v => { setDebtFilterPartyKey(v); setDebtApplied(prev => ({ ...prev, partyKey: v })); setDebtPage(1); }} /></UiFilterField>
+                  <UiFilterField label="欠账方向" htmlFor={`${filterIdPrefix}-debt-side`} className="fin-v2-filter-select-xs">
+                    <FinanceSingleFilterSelect id={`${filterIdPrefix}-debt-side`} label="欠账方向" choices={DEBT_SIDE_FILTER_CHOICES} value={debtSideFilter === 'ALL' ? '' : debtSideFilter} placeholder="全部方向" allLabel="全部方向" resetEpoch={resetEpoch} onChange={v => { setDebtSideFilter((v || 'ALL') as 'ALL' | 'RECEIVABLE' | 'PAYABLE'); setDebtPage(1); }} />
+                  </UiFilterField>
+                  <UiFilterField label="往来单位" htmlFor={`${filterIdPrefix}-debt-party`} className="fin-v2-filter-select-md">
+                    <FinanceSingleFilterSelect id={`${filterIdPrefix}-debt-party`} label="往来单位" choices={debtPartyFilterChoices} value={debtFilterPartyKey} placeholder="全部往来单位" allLabel="全部往来单位" searchPlaceholder="搜单位名称或编码" resetEpoch={resetEpoch} onChange={v => { setDebtFilterPartyKey(v); setDebtApplied(prev => ({ ...prev, partyKey: v })); setDebtPage(1); }} />
+                  </UiFilterField>
                   <UiFilterField label="业务日期" htmlFor={`${filterIdPrefix}-debt-date`} className="fin-v2-filter-date"><UiDateRange id={`${filterIdPrefix}-debt-date`} label="业务日期" start={debtDateFrom} end={debtDateTo} onChange={(s, e) => { setDebtDateFrom(s); setDebtDateTo(e); }} /></UiFilterField>
                   <UiFilterField label="关键词" htmlFor={`${filterIdPrefix}-debt-search`} className="fin-v2-filter-grow"><UiFilterInput id={`${filterIdPrefix}-debt-search`} value={debtSearch} onChange={setDebtSearch} onPressEnter={() => { setDebtApplied({ partyKey: debtFilterPartyKey, dateFrom: debtDateFrom, dateTo: debtDateTo, search: debtSearch.trim() }); setDebtPage(1); }} placeholder="单号 / 往来单位 / 备注" aria-label="搜索欠账记录" /></UiFilterField>
-                  <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={() => { setDebtApplied({ partyKey: debtFilterPartyKey, dateFrom: debtDateFrom, dateTo: debtDateTo, search: debtSearch.trim() }); setDebtPage(1); }}>查询</UiButton><UiButton onClick={() => { setDebtSideFilter('ALL'); setDebtFilterPartyKey(''); setDebtDateFrom(''); setDebtDateTo(''); setDebtSearch(''); setDebtApplied({ partyKey: '', dateFrom: '', dateTo: '', search: '' }); setDebtPage(1); }}>重置</UiButton></div>
+                  <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={() => { setDebtApplied({ partyKey: debtFilterPartyKey, dateFrom: debtDateFrom, dateTo: debtDateTo, search: debtSearch.trim() }); setDebtPage(1); }}>查询</UiButton><UiButton onClick={() => { setDebtSideFilter('ALL'); setDebtFilterPartyKey(''); setDebtDateFrom(''); setDebtDateTo(''); setDebtSearch(''); setResetEpoch(e => e + 1); setDebtApplied({ partyKey: '', dateFrom: '', dateTo: '', search: '' }); setDebtPage(1); }}>重置</UiButton></div>
                 </div>
                 {notice ? <UiAlertBar tone="success" label="操作完成" onClose={clearNotice}>{notice}</UiAlertBar> : null}
                 {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void loadDebtList()}>重试</UiButton>}>{error}</UiAlertBar> : null}

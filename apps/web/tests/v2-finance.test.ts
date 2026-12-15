@@ -32,6 +32,7 @@ import {
   parseExactMoneyMinor,
   parseReconciliationHash,
   resolveCrossModuleHash,
+  resolveSingleFilterChange,
   shiftMonthKey,
   shouldHideRetiredZeroProfitRow,
   toMinorBig,
@@ -264,6 +265,20 @@ test('Cross-module links route to /v2/ paths and gate PURCHASE/PRODUCT_EDIT by c
   assert.equal(shouldHideRetiredZeroProfitRow({ enabled: false, netSales: '5098.00', operatingExpense: '0.00' }), false);
   assert.equal(shouldHideRetiredZeroProfitRow({ enabled: false, netSales: '0.00', operatingExpense: '5260.00' }), false);
   assert.equal(shouldHideRetiredZeroProfitRow({ enabled: true, netSales: '0.00', operatingExpense: '0.00' }), false);
+
+  // Two-option single-select filter: A -> click B switches to B; A -> click 全选 enters ALL; 全部 -> 取消全选 clears to empty ALL
+  assert.deepEqual(resolveSingleFilterChange('PRIMARY', false, ['PRIMARY', 'SECONDARY'], ['PRIMARY', 'SECONDARY'], false), { value: 'SECONDARY', selectAllMode: false });
+  assert.deepEqual(resolveSingleFilterChange('SECONDARY', false, ['PRIMARY', 'SECONDARY'], ['SECONDARY', 'PRIMARY'], false), { value: 'PRIMARY', selectAllMode: false });
+  assert.deepEqual(resolveSingleFilterChange('PRIMARY', false, ['PRIMARY', 'SECONDARY'], ['PRIMARY', 'SECONDARY'], true), { value: '', selectAllMode: true });
+  assert.deepEqual(resolveSingleFilterChange('', false, ['PRIMARY', 'SECONDARY'], ['PRIMARY', 'SECONDARY'], true), { value: '', selectAllMode: true });
+  assert.deepEqual(resolveSingleFilterChange('', true, ['PRIMARY', 'SECONDARY'], [], true), { value: '', selectAllMode: false });
+  assert.deepEqual(resolveSingleFilterChange('', true, ['PRIMARY', 'SECONDARY'], ['PRIMARY'], false), { value: 'PRIMARY', selectAllMode: false });
+  assert.deepEqual(resolveSingleFilterChange('PRIMARY', false, ['PRIMARY', 'SECONDARY'], [], false), { value: '', selectAllMode: false });
+  // Linked shrink to 2 accounts & 3+ choices selectAll -> click item
+  assert.deepEqual(resolveSingleFilterChange('acc1', false, ['acc1', 'acc2'], ['acc1', 'acc2'], false), { value: 'acc2', selectAllMode: false });
+  assert.deepEqual(resolveSingleFilterChange('acc1', false, ['acc1', 'acc2'], ['acc1', 'acc2'], true), { value: '', selectAllMode: true });
+  assert.deepEqual(resolveSingleFilterChange('', true, ['a', 'b', 'c'], ['a', 'c'], false), { value: 'b', selectAllMode: false });
+  assert.deepEqual(resolveSingleFilterChange('', false, ['only'], ['only'], true), { value: 'only', selectAllMode: false });
 });
 
 test('V2 finance pages adhere to clean V2 UI boundaries, copy hygiene, and uncertain-write/leave guards', () => {
@@ -297,10 +312,13 @@ test('V2 finance pages adhere to clean V2 UI boundaries, copy hygiene, and uncer
   const profitSrc = fs.readFileSync(path.join(dir, 'FinanceProfitPageV2.tsx'), 'utf8');
   const bkDrawerSrc = fs.readFileSync(path.join(dir, 'FinanceBookkeepingDrawerV2.tsx'), 'utf8');
   const debtDrawerSrc = fs.readFileSync(path.join(dir, 'FinanceDebtDrawerV2.tsx'), 'utf8');
+  const sharedSrc = fs.readFileSync(path.join(dir, 'finance-v2-shared.tsx'), 'utf8');
   const cssSrc = fs.readFileSync(path.join(dir, 'finance-v2.css'), 'utf8');
   const uiControlsCss = fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/ui/controls.css'), 'utf8');
   const registrySrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/v2/app/registry.ts'), 'utf8');
 
+  assert.ok(!sharedSrc.includes('${count}个'), 'Payment method choices must not render noisy count suffixes like 19个');
+  assert.ok(sharedSrc.includes('UiFilterSelect') && sharedSrc.includes('FinanceSingleFilterSelect') && sharedSrc.includes('FinanceAccountPairFieldsV2'), 'Shared finance module must provide UiFilterSelect wrapper and separated payment-method/account fields');
   assert.ok(bkSrc.includes('registerLeaveGuard'), 'Bookkeeping V2 must register V2 leave guard');
   assert.ok(bkSrc.includes('getOrCreatePendingDocKey(accountScope,'), 'Bookkeeping idempotency keys must be persisted per account scope');
   assert.ok(
@@ -309,22 +327,25 @@ test('V2 finance pages adhere to clean V2 UI boundaries, copy hygiene, and uncer
       && bkSrc.indexOf('+ 收入') < bkSrc.indexOf('+ 支出'),
     'Bookkeeping header buttons must be ordered: 导出 Excel -> + 转账 -> + 收入 -> + 支出',
   );
-  assert.ok(bkSrc.includes('FinanceAccountComboV2') && !bkSrc.includes('<UiSegmented'), 'Bookkeeping list must use two-step account combo and UiSelect instead of segmented filter');
+  assert.ok(bkSrc.includes('FinanceSingleFilterSelect') && bkSrc.includes('allLabel="全部类型"') && bkSrc.includes('allLabel="全部归属"') && bkSrc.includes('allLabel="全部方式"') && bkSrc.includes('allLabel="全部资金账户"') && !bkSrc.includes('<UiSegmented'), 'Bookkeeping list must align all filter dropdowns with TransferListV2 UiFilterSelect');
   assert.ok(rcSrc.includes('registerLeaveGuard'), 'Reconciliation V2 must register V2 leave guard');
   assert.ok(rcSrc.includes('onRowClick={openPartyFromRow}'), 'Reconciliation summary table must support row-click into party ledger');
   assert.ok(rcSrc.includes('onRouteChangeRef') && rcSrc.includes('pendingRetailSyncKeyRef'), 'Reconciliation route sync must keep stable callback identity across parent rerenders and reconcile retail deep-links');
+  assert.ok(rcSrc.includes('FinanceSingleFilterSelect') && rcSrc.includes('<UiSwitch') && rcSrc.includes('label="隐藏已结清"') && rcSrc.includes('label="只看欠款变动（隐藏现结）"'), 'Reconciliation must use UiFilterSelect and UiSwitch toggles');
   assert.ok(rcSrc.includes('hasCashSettledEntries') && rcSrc.includes('只看欠款变动（隐藏现结）'), 'Reconciliation ledger must gate cash-settled filter by relevance with plain Chinese copy');
   assert.ok(accSrc.includes('onRouteChangeRef'), 'Accounts route sync must keep stable callback identity across parent rerenders');
+  assert.ok(accSrc.includes('<UiFilterSelect') && accSrc.includes('allLabel="全部账户分组"') && accSrc.includes('FinanceSingleFilterSelect') && accSrc.includes('allLabel="全部方式"') && accSrc.includes('<UiSegmented') && accSrc.includes('<UiSwitch') && accSrc.includes('label="隐藏无动账零余额"'), 'Accounts must align all filter controls with UiFilterSelect, UiSegmented, and UiSwitch');
   assert.ok(accSrc.includes("e.sourceKind !== 'PURCHASE'"), 'Fund ledger PURCHASE bridge rows must not link to #purchase/view/<bridge_id>');
   assert.ok(accSrc.includes('totalPages: ledger.totalPages'), 'Fund ledger pagination must pass native totalPages to UiPagination');
   assert.ok(accSrc.includes('ledgerSourceTone') && accSrc.includes('day.entries.length > 1 || hasExpanded'), 'Fund ledger must distinguish payment vs transfer tones and suppress redundant single-entry daily subtotals');
-  assert.ok(profitSrc.includes('<UiSelect id={`${filterIdPrefix}-unit`}') && profitSrc.includes('FinanceMonthPickerV2') && profitSrc.includes('fin-v2-profit-bridge'), 'Profit V2 must use UiSelect, FinanceMonthPickerV2, and separate company-level reconciliation bridge');
+  assert.ok(profitSrc.includes('<UiWarehousePicker') && profitSrc.includes('<UiSwitch') && profitSrc.includes('FinanceMonthPickerV2') && profitSrc.includes('fin-v2-profit-bridge') && profitSrc.includes('allStoreExpMinor') && profitSrc.includes('companySalesCount'), 'Profit V2 must use standard UiWarehousePicker, UiSwitch, FinanceMonthPickerV2, company-level reconciliation bridge, and consistent company-wide KPI sub-metrics');
   assert.ok(!profitSrc.includes('快捷周期'), 'Profit V2 must not render redundant 快捷周期 bar');
   assert.ok(profitSrc.includes('`${item.documentId}-${idx}`') && profitSrc.includes('`${item.salesId}-${idx}`'), 'Profit drilldown tables must use index-unique row keys');
-  assert.ok(bkDrawerSrc.includes('data-finance-uncertain="true"') && bkDrawerSrc.includes('FinanceAccountComboV2') && !bkDrawerSrc.includes('allowClear={false}'), 'Bookkeeping drawer must lock uncertain writes, use FinanceAccountComboV2, and avoid stripping UiFilterInput wrapper');
+  assert.ok(bkDrawerSrc.includes('data-finance-uncertain="true"') && bkDrawerSrc.includes('FinanceAccountPairFieldsV2') && bkDrawerSrc.includes('<UiWarehousePicker') && bkDrawerSrc.includes('fin-v2-settle-panel') && !bkDrawerSrc.includes('allowClear={false}'), 'Bookkeeping drawer must lock uncertain writes, use separated FinanceAccountPairFieldsV2 + settle panel + UiWarehousePicker, and avoid stripping UiFilterInput wrapper');
+  assert.ok(!bkDrawerSrc.includes('popupMatchWidth={false} popupMinWidth={400}') && !debtDrawerSrc.includes('popupMatchWidth={false} popupMinWidth={400}'), 'Party dropdowns inside drawers must not overflow the viewport edge');
   assert.ok(!bkDrawerSrc.includes('>关闭<') && !debtDrawerSrc.includes('>关闭<') && !profitSrc.includes('>关闭<'), 'Drawers must not duplicate bottom 关闭 button when top-right × is present');
   assert.ok(!bkDrawerSrc.includes('只读查看') && !debtDrawerSrc.includes('只读查看'), 'View-only drawers must not render noisy 只读查看 alert banner');
-  assert.ok(debtDrawerSrc.includes('data-finance-uncertain="true"') && !debtDrawerSrc.includes('allowClear={false}'), 'Debt drawer must lock uncertain writes and avoid stripping UiFilterInput wrapper');
+  assert.ok(debtDrawerSrc.includes('data-finance-uncertain="true"') && debtDrawerSrc.includes('<UiSwitch') && !debtDrawerSrc.includes('<UiCheckbox') && !debtDrawerSrc.includes('allowClear={false}'), 'Debt drawer must lock uncertain writes, use UiSwitch instead of UiCheckbox, and avoid stripping UiFilterInput wrapper');
   for (const { f, src } of allSrc) {
     const modalTags = src.match(/<UiModal\b[^>]*>/g) ?? [];
     for (const tag of modalTags) {
@@ -334,8 +355,11 @@ test('V2 finance pages adhere to clean V2 UI boundaries, copy hygiene, and uncer
   assert.ok(uiControlsCss.includes('.nj-modal-wrap.arco-modal-wrapper') && uiControlsCss.includes('z-index: 1100'), 'v2/ui/controls.css must globally elevate UiModal above UiDrawer (1001)');
   assert.ok(!/(#[0-9a-fA-F]{3,8}|rgba?\()/i.test(cssSrc), 'finance-v2.css must use --nj-* tokens only with zero hardcoded color literals');
   assert.ok(cssSrc.includes('.fin-v2-pos { color: var(--nj-color-success-text)') && cssSrc.includes('.fin-v2-neg { color: var(--nj-color-error-text)'), 'finance-v2.css must strictly use V2 UI spec green and red tokens');
+  assert.ok(cssSrc.includes('.fin-v2-field > .nj-segmented:not(.nj-segmented--block)') && cssSrc.includes('align-self: flex-start'), 'finance-v2.css must prevent non-block UiSegmented inside form fields from stretching');
+  assert.ok(cssSrc.includes('.fin-v2-settle-panel') && cssSrc.includes('.fin-v2-pair-row') && cssSrc.includes('.fin-v2-grid-party'), 'finance-v2.css must define settle panel, separated pair row, and party grid layout');
   assert.ok(cssSrc.includes('.arco-input.nj-filter-control'), 'finance-v2.css must style bare drawer UiFilterInput white with border');
   assert.ok(cssSrc.includes('.fin-v2-drawer--form') && cssSrc.includes('.fin-v2-drawer--debt') && cssSrc.includes('.fin-v2-drawer--drill'), 'finance-v2.css must clamp drawer widths on <=1439px viewports');
+  assert.ok(!cssSrc.includes('.nj-status-tag i { display: none; }'), 'finance-v2.css must keep standard V2 UiStatusTag dots');
   assert.ok(!cssSrc.includes('.nj-native-table th { height: 34px; padding-top: 0; padding-bottom: 0; font-size:'), 'finance-v2.css must not shrink table headers below standard 13px');
   assert.ok(registrySrc.includes('FINANCE_V2_ROUTES'), 'registry.ts must register FINANCE_V2_ROUTES');
 });
