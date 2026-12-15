@@ -305,7 +305,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
     return ids.map(id => ({ id, label: map.get(id) ?? id }));
   };
 
-  // 严格沿用线上 8 项筛选排布：主行（商品、商品分类、年份、季节），高级筛选（供应商、版型、厚薄、领型/裤型）
+  // 主行精简为商品、年份、季节（左侧分类树负责高频单选浏览）；多选分类与供应商/版型/厚薄/领型裤型收进高级筛选
   const primaryFields = useMemo<UiFilterBarField[]>(() => {
     const fields: UiFilterBarField[] = [
       {
@@ -328,25 +328,6 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
                 return { id: pid, label: hit?.styleCode || old?.label || pid };
               });
               setDraft(prev => ({ ...prev, product: next }));
-            }}
-          />
-        ),
-      },
-      {
-        key: 'category',
-        label: '商品分类',
-        render: id => (
-          <UiFilterSelect
-            id={id}
-            label="商品分类"
-            placeholder="全部分类"
-            allLabel="全部分类"
-            value={draft.category.map(x => x.id)}
-            choices={categoryChoices}
-            onChange={ids => {
-              const nextCats = ids.map(cid => ({ id: cid, label: categoryIndex.byId.get(cid)?.name ?? cid }));
-              setDraft(prev => ({ ...prev, category: nextCats }));
-              setSelectedTreeCatId(nextCats.length === 1 ? nextCats[0]!.id : null);
             }}
           />
         ),
@@ -385,10 +366,31 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
       ),
     });
     return fields;
-  }, [picker, draft, p.principal.accountId, categoryChoices, categoryIndex, showYear, yearChoices, seasonChoices, candidates]);
+  }, [picker, draft, p.principal.accountId, showYear, yearChoices, seasonChoices, candidates]);
 
   const advancedFields = useMemo<UiFilterBarField[]>(() => {
-    const fields: UiFilterBarField[] = [];
+    const fields: UiFilterBarField[] = [
+      {
+        key: 'category',
+        label: '商品分类（多选）',
+        active: draft.category.length > 1 || (draft.category.length === 1 && (treeCollapsed || !selectedTreeCatId)),
+        render: id => (
+          <UiFilterSelect
+            id={id}
+            label="商品分类（多选）"
+            placeholder="全部分类"
+            allLabel="全部分类"
+            value={draft.category.map(x => x.id)}
+            choices={categoryChoices}
+            onChange={ids => {
+              const nextCats = ids.map(cid => ({ id: cid, label: categoryIndex.byId.get(cid)?.name ?? cid }));
+              setDraft(prev => ({ ...prev, category: nextCats }));
+              setSelectedTreeCatId(nextCats.length === 1 ? nextCats[0]!.id : null);
+            }}
+          />
+        ),
+      },
+    ];
     if (showSupplier) {
       fields.push({
         key: 'supplier',
@@ -458,7 +460,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
       },
     );
     return fields;
-  }, [showSupplier, draft, supplierChoices, fitChoices, thicknessChoices, shapeChoices, candidates]);
+  }, [showSupplier, draft, treeCollapsed, selectedTreeCatId, categoryChoices, categoryIndex, supplierChoices, fitChoices, thicknessChoices, shapeChoices, candidates]);
 
   // 严格恢复线上习惯：点款号一键复制，点右侧「编辑 / 查看」进入双栏建档台
   const columns = useMemo<readonly UiDataColumn<ProductManagementListItem>[]>(() => {

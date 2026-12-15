@@ -124,7 +124,7 @@ export function ProductEditorBarcodesPanelV2(p: {
 
   const selectedGenSet = useMemo(() => new Set(p.generateSkuIds ?? []), [p.generateSkuIds]);
   const allEligibleChecked = eligibleIds.length > 0 && eligibleIds.every(id => selectedGenSet.has(id));
-  const missingPrereqs = [p.missingSystemItemCode && '系统货号（左侧基础资料）', p.missingDefaultScheme && '主条码默认方案'].filter(Boolean) as string[];
+  const missingPrereqs = [p.missingSystemItemCode && '系统货号（商品信息页签）', p.missingDefaultScheme && '主条码默认方案'].filter(Boolean) as string[];
   const selectedRecords = selectedSku ? allBarcodes.filter(x => sameSpec(x, selectedSku)) : [];
 
   const handleConfirmAdd = () => {
