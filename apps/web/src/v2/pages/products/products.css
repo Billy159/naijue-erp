@@ -56,6 +56,12 @@
 /* 右侧列表主区与均衡列宽 */
 .nj-prod-main { flex: 1 1 0%; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--nj-color-surface); }
 .nj-prod-main > .nj-table-surface { flex: 1 1 0%; min-height: 0; }
+@container (width > 840px) {
+  .nj-prod-main .nj-filter-bar > .nj-filter-actions { grid-area: 1 / 2; }
+  .nj-prod-main .nj-filter-bar > .nj-advanced-fields:not([hidden]) { grid-column: 1 / -1; }
+  .nj-prod-main .nj-filter-bar > .nj-advanced-fields.nj-filter-line--5:not([hidden]) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .nj-prod-main .nj-filter-bar > .nj-advanced-fields.nj-filter-line--4:not([hidden]) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 .nj-prod-alerts { display: flex; flex-direction: column; gap: 8px; margin-top: var(--nj-filter-row-gap); }
 .nj-prod-list-table .nj-col-code { width: 138px; white-space: nowrap; }
 .nj-prod-list-table .nj-col-name { min-width: 128px; }
