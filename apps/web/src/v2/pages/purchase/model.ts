@@ -16,6 +16,7 @@ export interface PurchaseRowState {
   readonly skus?: readonly CurrentFormSku[]; readonly skuPhase?: 'loading' | 'ready' | 'error';
   readonly defaultSupplier?: { readonly id: string; readonly name: string } | null;
   readonly ungrouped?: boolean; readonly sourceIsSnapshot?: boolean;
+  readonly allowEmptyOnSave?: boolean; readonly pendingOverwritePrice?: boolean;
 }
 export interface PurchaseFieldErrors { businessDate?: string; supplier?: string; warehouse?: string; responsible?: string }
 let rowSeq = 1;
@@ -115,7 +116,7 @@ export function buildInitialPurchaseRows(detail: PurchaseDetailDto): PurchaseRow
         key, productId: `snapshot:${ln.snapshot.productCode ?? ln.skuId}`, productCode: ln.snapshot.productCode ?? '未记录', productName: ln.snapshot.productName ?? '未记录',
         sizeGroupId: 'other', colorId: `snapshot:${ln.snapshot.colorName ?? ''}`, colorName: ln.snapshot.colorName ?? '未记录',
         fitId: `snapshot:${ln.snapshot.fitName ?? ''}`, fitName: ln.snapshot.fitName ?? '未记录', unitPrice: priceDec,
-        cells: { [sizeKey]: { skuId: ln.skuId, lineId: ln.id, quantity: ln.quantity } }, skuBySize: { [sizeKey]: ln.skuId }, sourceIsSnapshot: true,
+        cells: { [sizeKey]: { skuId: ln.skuId, lineId: ln.id, quantity: ln.quantity } }, skuBySize: { [sizeKey]: ln.skuId }, sourceIsSnapshot: true, allowEmptyOnSave: true,
       });
       rowSign.set(key, sign); continue;
     }
@@ -128,7 +129,7 @@ export function buildInitialPurchaseRows(detail: PurchaseDetailDto): PurchaseRow
       row = {
         key, productId: cat.productId, productCode: ln.snapshot.productCode ?? cat.productCode, productName: ln.snapshot.productName ?? cat.productName,
         sizeGroupId: cat.sizeGroupId, colorId: cat.colorId, colorName: ln.snapshot.colorName ?? cat.colorName,
-        fitId: cat.fitId, fitName: ln.snapshot.fitName ?? cat.fitName, unitPrice: priceDec, cells: {}, skuBySize,
+        fitId: cat.fitId, fitName: ln.snapshot.fitName ?? cat.fitName, unitPrice: priceDec, cells: {}, skuBySize, allowEmptyOnSave: true,
       };
       rowSign.set(key, sign); rows.push(row);
     }
@@ -279,6 +280,7 @@ export function prepareRowForProductReplacement(
     ...row, productId: nextProd.id, productCode: nextProd.code, productName: nextProd.name,
     sizeGroupId: nextProd.sizeGroupId ?? row.sizeGroupId, colorId: '', colorName: '', fitId: '', fitName: '',
     cells: cleanCells, skuBySize: {}, skus: [], skuPhase: 'loading', defaultSupplier: null, ungrouped: false,
+    allowEmptyOnSave: false, pendingOverwritePrice: true,
   };
 }
 export function applyPurchaseProductLoadedToRow(
@@ -303,11 +305,13 @@ export function applyPurchaseProductLoadedToRow(
     if (nextColorId && nextFitId) for (const s of skus) if (s.colorId === nextColorId && s.fitId === nextFitId) skuBySize[s.sizeId] = s.id;
     const updatedCells: Record<string, PurchaseMatrixCell> = {};
     for (const [sid, cell] of Object.entries(r.cells)) updatedCells[sid] = skuBySize[sid] ? { ...cell, skuId: skuBySize[sid] } : { quantity: cell.quantity, ...(cell.lineId ? { lineId: cell.lineId } : {}) };
+    const shouldOverwritePrice = Boolean(options?.overwritePrice || r.pendingOverwritePrice);
     return {
       ...r, sizeGroupId: product.sizeGroupId ?? skus[0]?.sizeGroupId ?? r.sizeGroupId ?? 'other',
       colorId: nextColorId, colorName: nextColorName, fitId: nextFitId, fitName: nextFitName,
-      unitPrice: options?.overwritePrice ? defaults.purchasePrice : (r.unitPrice.trim() ? r.unitPrice : defaults.purchasePrice),
+      unitPrice: shouldOverwritePrice ? defaults.purchasePrice : (r.unitPrice.trim() ? r.unitPrice : defaults.purchasePrice),
       skus, skuBySize, cells: updatedCells, skuPhase: 'ready' as const, defaultSupplier: defaults.supplier, ungrouped: false,
+      pendingOverwritePrice: false,
     };
   });
   return { rows: nextRows, resolvedReady };
@@ -356,6 +360,7 @@ export function validateAndCollectPurchaseLines(input: {
       if (q === null) { hasBadQty = true; continue; }
       if (q !== 0n) activeCells.push({ sizeId, cell, q });
     }
+    if (!hasBadQty && activeCells.length === 0 && r.allowEmptyOnSave) continue;
     if (hasBadQty) err.qty = '数量须为有效整数'; else if (activeCells.length === 0) err.qty = '请填写数量';
     if (!r.colorId) err.color = '请选择颜色';
     if (!r.fitId) err.fit = '请选择版型';
@@ -409,13 +414,13 @@ export function applyPurchaseScanHit({ rows, businessType, sku, defaultPrice, de
     const nextVal = oldVal + delta;
     if (nextVal < -MAX_REVERSIBLE_QTY || nextVal > MAX_REVERSIBLE_QTY) return { ok: false, message: '扫码后数量超出系统上限，请拆单录入。' };
     const nextRows = [...rows];
-    nextRows[idx] = { ...target, skuBySize: { ...target.skuBySize, [sku.sizeId]: sku.id }, cells: { ...target.cells, [sku.sizeId]: { ...(target.cells[sku.sizeId] ?? {}), skuId: sku.id, quantity: nextVal === 0n ? '' : nextVal.toString() } } };
+    nextRows[idx] = { ...target, skuBySize: { ...target.skuBySize, [sku.sizeId]: sku.id }, cells: { ...target.cells, [sku.sizeId]: { ...(target.cells[sku.sizeId] ?? {}), skuId: sku.id, quantity: nextVal === 0n ? '' : nextVal.toString() } }, allowEmptyOnSave: true };
     return { ok: true, rows: nextRows, rowKey: target.key, sizeId: sku.sizeId, before: rawExisting.trim() ? oldVal.toString() : null, after: nextVal.toString(), unitPrice: target.unitPrice };
   }
   const newKey = freshPurchaseRowKey(), afterQty = delta.toString();
   return {
     ok: true, rowKey: newKey, sizeId: sku.sizeId, before: null, after: afterQty, unitPrice: defaultPrice,
-    rows: [...rows, { key: newKey, productId: sku.productId, productCode: sku.productCode, productName: sku.productName, sizeGroupId: sku.sizeGroupId, colorId: sku.colorId, colorName: sku.colorName, fitId: sku.fitId, fitName: sku.fitName, unitPrice: defaultPrice, skuBySize: { [sku.sizeId]: sku.id }, cells: { [sku.sizeId]: { skuId: sku.id, quantity: afterQty } } }],
+    rows: [...rows, { key: newKey, productId: sku.productId, productCode: sku.productCode, productName: sku.productName, sizeGroupId: sku.sizeGroupId, colorId: sku.colorId, colorName: sku.colorName, fitId: sku.fitId, fitName: sku.fitName, unitPrice: defaultPrice, skuBySize: { [sku.sizeId]: sku.id }, cells: { [sku.sizeId]: { skuId: sku.id, quantity: afterQty } }, allowEmptyOnSave: true }],
   };
 }
 export function resolvePurchaseSectionSizes(group: DictionarySizeGroup | undefined, rows: readonly PurchaseRowState[], sizeNames: Readonly<Record<string, string>>): { id: string; name: string; retainedOnly: boolean }[] {

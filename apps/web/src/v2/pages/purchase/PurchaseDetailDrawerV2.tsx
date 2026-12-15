@@ -450,9 +450,19 @@ export function PurchaseDetailDrawerV2(p: {
     });
     markDirty();
   }, [clearRowError, markDirty]);
+  const handleScanUpdateCell = useCallback((rowKey: string, sizeId: string, raw: string) => {
+    handleQtyChange(rowKey, sizeId, raw);
+    if (normalizePurchaseCellInput(raw, businessTypeRef.current) === '') {
+      setRows(prev => {
+        const next = prev.map(r => (r.key === rowKey && !r.allowEmptyOnSave ? { ...r, allowEmptyOnSave: true } : r));
+        rowsRef.current = next;
+        return next;
+      });
+    }
+  }, [handleQtyChange]);
   const handlePriceChange = useCallback((rowKey: string, value: string) => {
     clearRowError(rowKey);
-    setRows(prev => { const next = prev.map(r => (r.key === rowKey ? { ...r, unitPrice: value } : r)); rowsRef.current = next; return next; });
+    setRows(prev => { const next = prev.map(r => (r.key === rowKey ? { ...r, unitPrice: value, pendingOverwritePrice: false } : r)); rowsRef.current = next; return next; });
     markDirty();
   }, [clearRowError, markDirty]);
   const removeRowDirect = useCallback((rowKey: string) => {
@@ -500,8 +510,9 @@ export function PurchaseDetailDrawerV2(p: {
   }, [suppliers, supplier]);
   const staffChoices = useMemo(() => {
     const mapped = orderedResponsibleStaff(staffList, { currentEmployeeId: p.principal.staffId, currentHallId: p.principal.hallId }).map(st => {
-      const hallText = st.hallName?.trim() || '总部', rec = isSameResponsibleHall(st, { currentEmployeeId: p.principal.staffId, currentHallId: p.principal.hallId });
-      return { value: st.id, label: st.name, meta: hallText, search: `${st.name} ${hallText}${rec ? ' 本厅 推荐' : ''}`, ...(rec ? { badge: '本厅推荐' } : {}) };
+      const hallText = st.hallName?.trim() || (st.hallKnown ? '总部' : '');
+      const rec = isSameResponsibleHall(st, { currentEmployeeId: p.principal.staffId, currentHallId: p.principal.hallId });
+      return { value: st.id, label: st.name, ...(hallText ? { meta: hallText } : {}), search: `${st.name}${hallText ? ` ${hallText}` : ''}${rec ? ' 本厅 推荐' : ''}`, ...(rec ? { badge: '本厅推荐' } : {}) };
     });
     return responsible && !staffList.some(st => st.id === responsible.id) ? [{ value: responsible.id, label: responsible.name, meta: '已留存', search: responsible.name }, ...mapped] : mapped;
   }, [staffList, responsible, p.principal.staffId, p.principal.hallId]);
@@ -530,6 +541,7 @@ export function PurchaseDetailDrawerV2(p: {
         }
         return {
           key: r.key, productId: r.productId, productCode: r.productCode, productName: r.productName, color: r.colorName, fit: r.fitName, quantities: qtyRecord,
+          ...(r.sourceIsSnapshot ? { hideView: true } : {}),
           ...(r.skuPhase === 'loading' || r.skuPhase === 'error' ? { availableSizeIds: [] } : availIds.length < sec.sizes.length ? { availableSizeIds: availIds } : {}),
           ...(r.skuPhase === 'loading' ? { replacementNotice: '正在读取规格…' } : r.skuPhase === 'error' ? { replacementNotice: '规格读取失败，请在上方重试或删除' } : {}),
         };
@@ -728,7 +740,9 @@ export function PurchaseDetailDrawerV2(p: {
         let existing: PurchaseDetailDto | null = null;
         try { existing = await p.client.readDetail(target.id, p.scope.signal); } catch { existing = null; }
         if (existing?.document.header.status === 'APPROVED' || existing?.document.header.status === 'VOID') { handleTerminalRecovered(existing.document.header.id, existing.document.header.status); return; }
-        pendingVoidRef.current = null; setConfirmAction(null); setBannerError('该进货单草稿已在其他窗口更新，已重新读取最新内容，请核对后再操作。'); setReloadTick(t => t + 1);
+        pendingVoidRef.current = null; pendingSaveKeyRef.current = null; unconfirmedSaveKeyRef.current = null; pendingApproveRef.current = null;
+        preserveInitialBannerRef.current = true;
+        setConfirmAction(null); setBannerError('该进货单草稿已在其他窗口更新，已重新读取最新内容，请核对后再操作。'); setReloadTick(t => t + 1);
       } else {
         if (isDefiniteNonCommit(err)) pendingVoidRef.current = null;
         if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
@@ -815,9 +829,13 @@ export function PurchaseDetailDrawerV2(p: {
     if (scanOpen && scanGuardRef.current.blocked) { setBannerError(scanGuardRef.current.reason || '请先完成当前扫码处理后再查看商品资料。'); return; }
     setScanOpen(false); setViewProduct(target);
   };
+  const handleExportWorkbook = (docDetail: PurchaseDetailDto) => {
+    try { downloadPurchaseWorkbook(docDetail); }
+    catch (err) { setBannerError(err instanceof Error ? err.message : '导出 Excel 失败，请重试。'); }
+  };
   const h = detail?.document.header, splitActive = Boolean(viewProduct || scanOpen);
-  const canOutput = !isCreate && !detailLoading && !busy && !!detail && !dirty;
-  const outputDisabledTitle = dirty ? '请先保存当前修改后再导出或打印' : undefined;
+  const canOutput = !isCreate && !detailLoading && !busy && !scanGuard.blocked && !!detail && !dirty;
+  const outputDisabledTitle = scanGuard.blocked ? (scanGuard.reason || '请先处理扫码区未完成条码后再导出或打印') : dirty ? '请先保存当前修改后再导出或打印' : undefined;
   const effectiveStatus = isCreate ? 'DRAFT' : (h?.status ?? 'DRAFT');
   const effectiveBusinessType = isEditable ? businessType : (h?.businessType ?? 'PURCHASE');
   const drawerTitle = (
@@ -828,11 +846,14 @@ export function PurchaseDetailDrawerV2(p: {
       {isEditable && dirty ? <span className="td-save-state is-dirty">· 有未保存修改</span> : !isCreate && !detailLoading && h?.status === 'APPROVED' && !splitActive ? <span className="td-save-state">修改前请先弃审</span> : null}
     </div>
   );
-  const collapseOutputIntoMore = Boolean(!isCreate && h && splitActive && h.status !== 'VOID');
+  const collapseOutputIntoMore = Boolean(!isCreate && h && splitActive);
   const moreMenuItems = [
-    ...(collapseOutputIntoMore ? [{ key: 'export', label: '导出 Excel', disabled: !canOutput }, { key: 'labels-price', label: '打印吊牌', disabled: !canOutput || docLabelLines.length === 0 }] : []),
+    ...(collapseOutputIntoMore ? [
+      { key: 'export', label: '导出 Excel', disabled: !canOutput },
+      ...(h?.status !== 'VOID' ? [{ key: 'labels-price', label: '打印吊牌', disabled: !canOutput || docLabelLines.length === 0 }] : []),
+    ] : []),
     ...(!isCreate && h && h.status !== 'VOID' ? [{ key: 'labels-care', label: '打印洗水唛', disabled: !canOutput || docLabelLines.length === 0, dividerBefore: collapseOutputIntoMore }] : []),
-    ...(!isCreate && h ? [{ key: 'history', label: '操作历史', dividerBefore: !collapseOutputIntoMore && h.status !== 'VOID' }] : []),
+    ...(!isCreate && h ? [{ key: 'history', label: '操作历史', dividerBefore: collapseOutputIntoMore || h.status !== 'VOID' }] : []),
     ...(!isCreate && h?.status === 'DRAFT' ? [{ key: 'void', label: '作废进货单', danger: true, dividerBefore: true }] : []),
   ];
   const requestApproveConfirm = () => {
@@ -846,8 +867,9 @@ export function PurchaseDetailDrawerV2(p: {
   ) : h && !detailLoading ? (
     <div className="td-head-actions">
       <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={() => setPrintOpen(true)}>打印</UiButton>
-      {!splitActive && h.status !== 'VOID' ? <><UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={() => { if (detail) downloadPurchaseWorkbook(detail); }}>导出</UiButton><UiButton disabled={!canOutput || docLabelLines.length === 0} title={outputDisabledTitle} onClick={() => setLabelModal({ kind: 'whole', labelKind: 'PRICE_TAG', title: `${h.number} · 整单打印吊牌`, lines: docLabelLines })}>打印吊牌</UiButton></> : null}
-      {moreMenuItems.length > 0 ? <UiActionMenu label="更多" buttonType="secondary" items={moreMenuItems} disabled={busy} onSelect={key => { if (key === 'export' && detail) downloadPurchaseWorkbook(detail); else if (key === 'labels-price') setLabelModal({ kind: 'whole', labelKind: 'PRICE_TAG', title: `${h.number} · 整单打印吊牌`, lines: docLabelLines }); else if (key === 'labels-care') setLabelModal({ kind: 'whole', labelKind: 'CARE_LABEL', title: `${h.number} · 整单打印洗水唛`, lines: docLabelLines }); else if (key === 'history') setHistoryOpen(true); else if (key === 'void') setConfirmAction('VOID'); }} /> : null}
+      {!splitActive ? <UiButton disabled={!canOutput} title={outputDisabledTitle} onClick={() => { if (detail) handleExportWorkbook(detail); }}>导出</UiButton> : null}
+      {!splitActive && h.status !== 'VOID' ? <UiButton disabled={!canOutput || docLabelLines.length === 0} title={outputDisabledTitle} onClick={() => setLabelModal({ kind: 'whole', labelKind: 'PRICE_TAG', title: `${h.number} · 整单打印吊牌`, lines: docLabelLines })}>打印吊牌</UiButton> : null}
+      {moreMenuItems.length > 0 ? <UiActionMenu label="更多" buttonType="secondary" items={moreMenuItems} disabled={busy} onSelect={key => { if (key === 'export' && detail) handleExportWorkbook(detail); else if (key === 'labels-price') setLabelModal({ kind: 'whole', labelKind: 'PRICE_TAG', title: `${h.number} · 整单打印吊牌`, lines: docLabelLines }); else if (key === 'labels-care') setLabelModal({ kind: 'whole', labelKind: 'CARE_LABEL', title: `${h.number} · 整单打印洗水唛`, lines: docLabelLines }); else if (key === 'history') setHistoryOpen(true); else if (key === 'void') setConfirmAction('VOID'); }} /> : null}
       {h.status === 'DRAFT' || h.status === 'APPROVED' ? <span className="td-head-sep" aria-hidden="true" /> : null}
       {h.status === 'DRAFT' ? <><UiButton disabled={busy || !dirty || scanGuard.blocked || sizeGroupBlocked} title={!dirty ? '暂无未保存修改' : undefined} onClick={() => void submitSave(false)}>{savingMode === 'save' ? '保存中…' : '保存'}</UiButton><UiButton type="primary" disabled={busy || scanGuard.blocked || sizeGroupBlocked} onClick={requestApproveConfirm}>{savingMode === 'approve' ? '处理中…' : dirty ? '保存并审核' : '审核'}</UiButton></> : h.status === 'APPROVED' ? <UiButton disabled={busy} onClick={() => setConfirmAction('UNAPPROVE')}>{savingMode === 'unapprove' ? '处理中…' : '弃审'}</UiButton> : null}
     </div>
@@ -862,7 +884,7 @@ export function PurchaseDetailDrawerV2(p: {
   );
   const sidePanelNode: ReactNode = viewProduct
     ? <PurchaseProductArchiveSidePanelV2 key={viewProduct.productId} target={viewProduct} productReader={p.productReader} scope={p.scope} denied={p.denied} onClose={() => setViewProduct(null)} />
-    : scanOpen ? (isEditable ? <PurchaseScanEditablePaneV2 scope={p.scope} currentForm={p.currentForm} {...(h?.number ? { number: h.number } : {})} businessType={businessType} rows={rows} rowsRef={rowsRef} sizeGroups={sizeGroups} sizeNames={sizeNames} netQtyText={summary.netQty.toString()} busy={busy} onApplyRows={nextRows => { rowsRef.current = nextRows; setRows(nextRows); markDirty(); }} onUpdateCell={handleQtyChange} onUpdatePrice={handlePriceChange} onRememberSizeName={(sid, sname) => setSizeNames(prev => (prev[sid] === sname ? prev : { ...prev, [sid]: sname }))} onResolveProductDefault={resolveScanProductDefault} onScanGuardChange={setScanGuard} onClose={() => setScanOpen(false)} denied={p.denied} /> : detail ? <PurchaseScanReadOnlyPaneV2 detail={detail} onClose={() => setScanOpen(false)} /> : null) : undefined;
+    : scanOpen ? (isEditable ? <PurchaseScanEditablePaneV2 scope={p.scope} currentForm={p.currentForm} {...(h?.number ? { number: h.number } : {})} businessType={businessType} rows={rows} rowsRef={rowsRef} sizeGroups={sizeGroups} sizeNames={sizeNames} netQtyText={summary.netQty.toString()} busy={busy} onApplyRows={nextRows => { rowsRef.current = nextRows; setRows(nextRows); markDirty(); }} onUpdateCell={handleScanUpdateCell} onUpdatePrice={handlePriceChange} onRememberSizeName={(sid, sname) => setSizeNames(prev => (prev[sid] === sname ? prev : { ...prev, [sid]: sname }))} onResolveProductDefault={resolveScanProductDefault} onScanGuardChange={setScanGuard} onClose={() => setScanOpen(false)} denied={p.denied} /> : detail ? <PurchaseScanReadOnlyPaneV2 detail={detail} onClose={() => setScanOpen(false)} /> : null) : undefined;
   const lastSec = matrixSections[matrixSections.length - 1];
   const entryRowNode = <UiProductPicker mode="single" variant="inline" placeholder="搜索款号 / 名称添加商品" inputRef={entryInputRef} products={entryProductChoices} searchPage={searchEntryProductsPage} readDetail={readEntryProductDetail} historyKey={`nj.erp.purchase.entryProducts:${p.principal.accountId}`} value={[]} onChange={ids => { const id = ids[0]; if (id) { const found = entryProductMap.get(id); if (found) handleAddProduct(found); } }} />;
   const handleEnterAfterLastQty = () => {
@@ -939,14 +961,14 @@ export function PurchaseDetailDrawerV2(p: {
               <div className="td-alerts">
                 {notice ? <UiAlertBar tone="success" label="提示" onClose={() => { setNotice(''); setBusinessTypeFlipUndo(null); }} actions={businessTypeFlipUndo ? <UiButton disabled={busy} onClick={() => { const prev = businessTypeFlipUndo.previousRows; setBusinessType('PURCHASE'); businessTypeRef.current = 'PURCHASE'; rowsRef.current = prev; setRows(prev); setBusinessTypeFlipUndo(null); setNotice('已撤销切换，恢复为「普通采购」及原进货数量。'); }}>撤销切换</UiButton> : undefined}>{notice}</UiAlertBar> : null}
                 {bannerError ? <UiAlertBar tone="danger" label="提示" onClose={() => setBannerError('')} actions={committedTerminal?.status === 'APPROVED' ? <UiButton type="primary" onClick={() => { markClean(); setCommittedTerminal(null); if (isCreate) onOpenDocumentRef.current(committedTerminal.id); else setReloadTick(t => t + 1); }}>查看已审核单据</UiButton> : committedTerminal?.status === 'VOID' ? <UiButton type="primary" onClick={() => { markClean(); setCommittedTerminal(null); p.onClose(); }}>返回进货单列表</UiButton> : undefined}>{bannerError}</UiAlertBar> : null}
-                {!isEditable && h?.status === 'VOID' ? <UiAlertBar tone="warning" label="已作废">此单已作废，仅可查看与打印，不支持修改、审核、导出或打印吊牌。</UiAlertBar> : null}
+                {!isEditable && h?.status === 'VOID' ? <UiAlertBar tone="warning" label="已作废">此单已作废，仅可查看、打印与导出，不支持修改、审核或打印吊牌。</UiAlertBar> : null}
                 {isEditable && supplierError ? <UiAlertBar tone="warning" label="供应商" actions={<UiButton onClick={retrySuppliers}>重试</UiButton>}>供应商候选读取失败，可点击重试重新加载。</UiAlertBar> : null}
                 {isEditable && warehouseError ? <UiAlertBar tone="warning" label="仓库列表" actions={<UiButton onClick={retryWarehouses}>重试</UiButton>}>仓库候选读取失败，可点击重试重新加载。</UiAlertBar> : null}
                 {isEditable && staffError ? <UiAlertBar tone="warning" label="负责人" actions={<UiButton onClick={retryStaff}>重试</UiButton>}>负责人候选读取失败，可点击重试重新加载。</UiAlertBar> : null}
                 {isEditable && sizeGroupError ? <UiAlertBar tone="warning" label="尺码组" actions={<UiButton onClick={() => setSizeGroupRetry(n => n + 1)}>重试</UiButton>}>商品尺码组尚未读取完成，当前暂不可保存或审核，请重试加载。</UiAlertBar> : null}
                 {isEditable && committedSkuError ? <UiAlertBar tone="warning" label="商品规格" actions={<UiButton onClick={() => setSkuRetryTick(n => n + 1)}>重试</UiButton>}>部分已有明细的可用颜色/版型读取失败，可点击重试恢复下拉切换。</UiAlertBar> : null}
                 {isEditable && ungroupedRows.map(r => <UiAlertBar key={r.key} tone="warning" label="未配尺码组" actions={<UiButton disabled={busy} onClick={() => removeRowDirect(r.key)}>删除该商品</UiButton>}>{r.productCode} {r.productName} 未配置尺码组，无法参与进货，请删除后继续保存。</UiAlertBar>)}
-                {isEditable && failedSkuRows.map(r => <UiAlertBar key={r.key} tone="warning" label="规格读取失败" actions={<><UiButton disabled={busy} onClick={() => { setRows(prev => { const next = prev.map(it => (it.key === r.key ? { ...it, skuPhase: 'loading' as const } : it)); rowsRef.current = next; return next; }); void loadRowProductDetails(r.key, { id: r.productId, code: r.productCode, name: r.productName, sizeGroupId: r.sizeGroupId === 'other' ? null : r.sizeGroupId }); }}>重试</UiButton><UiButton disabled={busy} onClick={() => removeRowDirect(r.key)}>删除</UiButton></>}>{r.productCode} {r.productName} 颜色/版型或默认进价读取失败，可重试或删除重选。</UiAlertBar>)}
+                {isEditable && failedSkuRows.map(r => <UiAlertBar key={r.key} tone="warning" label="规格读取失败" actions={<><UiButton disabled={busy} onClick={() => { setRows(prev => { const next = prev.map(it => (it.key === r.key ? { ...it, skuPhase: 'loading' as const } : it)); rowsRef.current = next; return next; }); void loadRowProductDetails(r.key, { id: r.productId, code: r.productCode, name: r.productName, sizeGroupId: r.sizeGroupId === 'other' ? null : r.sizeGroupId }, { overwritePrice: Boolean(r.pendingOverwritePrice) }); }}>重试</UiButton><UiButton disabled={busy} onClick={() => removeRowDirect(r.key)}>删除</UiButton></>}>{r.productCode} {r.productName} 颜色/版型或默认进价读取失败，可重试或删除重选。</UiAlertBar>)}
                 {hasPendingReceipt() && !busy && !recoveryOpen ? <UiAlertBar tone="warning" label="待确认" actions={<UiButton type="primary" onClick={() => setRecoveryOpen(true)}>查看保存进度</UiButton>}>刚才网络波动，暂不确定上一次提交是否已生效，请先核查结果。</UiAlertBar> : null}
               </div>
               <div className="td-stage">

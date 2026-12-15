@@ -21,6 +21,7 @@ export interface UiSizeMatrixRow {
   quantities: Record<string, string>;
   availableSizeIds?: readonly string[];
   replacementNotice?: string;
+  hideView?: boolean;
 }
 
 export interface UiSizeMatrixSection {
@@ -258,7 +259,7 @@ export function UiSizeMatrix({
 
   return (
     <div ref={rootRef} className={`nj-theme nj-matrix${editable ? ' is-editable' : ''}${className ? ` ${className}` : ''}`}>
-      <div className="nj-matrix__scroll" tabIndex={0} aria-label="调拨数量矩阵，可横向与纵向滚动">
+      <div className="nj-matrix__scroll" tabIndex={0} aria-label="商品数量矩阵，可横向与纵向滚动">
         {!hasAnyRows && !entryRow ? (
           <div className="nj-matrix__empty">{emptyText}</div>
         ) : (
@@ -484,7 +485,7 @@ export function UiSizeMatrix({
                                       查看
                                     </button>
                                   </Trigger>
-                                ) : onViewProduct ? (
+                                ) : onViewProduct && !row.hideView ? (
                                   <button
                                     type="button"
                                     className="nj-mx-link"
@@ -588,7 +589,7 @@ export function UiSizeMatrix({
       </div>
 
       {needsPagination ? (
-        <div className="nj-matrix__pager" role="navigation" aria-label="调拨明细分页">
+        <div className="nj-matrix__pager" role="navigation" aria-label="商品明细分页">
           <span className="nj-matrix__pager-info">长单据按 {pageSize} 组/页展示，共 {flatKeys.length} 组</span>
           <div className="nj-matrix__pager-btns">
             <UiButton disabled={safePage <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>上一页</UiButton>

@@ -26,7 +26,7 @@ export function PurchaseBatchApproveModalsV2(p: {
           />
         </div>
       </UiModal>
-      <UiModal visible={p.result !== null} title="批量审核结果" width={680} onCancel={p.onCloseResult} footer={<UiButton type="primary" onClick={p.onCloseResult}>我知道了</UiButton>}>
+      <UiModal visible={p.result !== null} title="批量审核结果" width={760} onCancel={p.onCloseResult} footer={<UiButton type="primary" onClick={p.onCloseResult}>我知道了</UiButton>}>
         {p.result ? (
           <div className="td-modal-stack">
             <UiAlertBar tone={p.result.failures.length > 0 ? 'warning' : 'success'} label="结果">已审核成功 {p.result.succeededCount} 张，未通过 {p.result.failures.length} 张。</UiAlertBar>
@@ -34,8 +34,9 @@ export function PurchaseBatchApproveModalsV2(p: {
               <UiDetailTable
                 rowKey={(r: PurchaseBatchFailureRow) => r.id} data={[...p.result.failures]} scroll={{ y: 280 }}
                 columns={[
-                  { title: '进货单号', dataIndex: 'number', width: 156 },
-                  { title: '未通过原因', dataIndex: 'message', ellipsis: true },
+                  { title: '进货单号', dataIndex: 'number', width: 152 },
+                  { title: '供应商 · 仓库', dataIndex: 'summary', width: 204, ellipsis: true },
+                  { title: '未通过原因', dataIndex: 'message' },
                   { title: '操作', dataIndex: 'op', width: 64, align: 'right' as const, render: (_: unknown, r: PurchaseBatchFailureRow) => (r.onOpen ? <UiCellLink onClick={() => { p.onCloseResult(); r.onOpen?.(); }}>查看</UiCellLink> : null) },
                 ]}
               />

@@ -260,3 +260,41 @@ test('supplier city inference displays city/hub instead of code and falls back c
   const noCityChoice = buildSupplierChoice({ id: 'sup-0', name: '000上期结存', code: 'AC-06-0000' });
   assert.equal('meta' in noCityChoice, false);
 });
+
+test('scan/saved empty rows are skipped on save without blocking, while product-swap retry keeps overwritePrice', () => {
+  const skuM = makeSku({ id: ID_SKU_BM, colorId: ID_COLOR_BLACK, colorName: '黑色', fitId: ID_FIT_STD, fitName: '常规', sizeId: ID_SIZE_M, sizeName: '170/M' });
+  const scanned = applyPurchaseScanHit({ rows: [], businessType: 'PURCHASE', sku: skuM, defaultPrice: '80.00', delta: 1n });
+  assert.equal(scanned.ok, true);
+  if (!scanned.ok) return;
+  assert.equal(scanned.rows[0]!.allowEmptyOnSave, true);
+
+  // Clearing the scanned row's quantity (like clicking Delete in scan pane) does not block saving another valid row
+  const clearedScanRow = { ...scanned.rows[0]!, cells: { [ID_SIZE_M]: { skuId: ID_SKU_BM, quantity: '' } } };
+  const validRow = makeRow({ key: 'valid-row', unitPrice: '60.00', cells: { [ID_SIZE_L]: { skuId: ID_SKU_BL, quantity: '2' } } });
+  const mixedRes = validateAndCollectPurchaseLines({
+    businessDate: '2026-12-14', businessType: 'PURCHASE', supplier: { id: 'sup-1', name: 'A厂' }, warehouse: { id: 'wh-1', name: '多立方总仓' },
+    responsible: { id: 'st-1', name: '张三' }, requireResponsible: true, sizeGroupBlocked: false,
+    rows: [clearedScanRow, validRow],
+  });
+  assert.equal(mixedRes.ok, true);
+  assert.equal(mixedRes.lines?.length, 1);
+
+  // If ALL rows are cleared scan/saved rows, validation still requires at least one non-zero line
+  const allClearedRes = validateAndCollectPurchaseLines({
+    businessDate: '2026-12-14', businessType: 'PURCHASE', supplier: { id: 'sup-1', name: 'A厂' }, warehouse: { id: 'wh-1', name: '多立方总仓' },
+    responsible: { id: 'st-1', name: '张三' }, requireResponsible: true, sizeGroupBlocked: false,
+    rows: [clearedScanRow],
+  });
+  assert.equal(allClearedRes.ok, false);
+  assert.match(allClearedRes.bannerError ?? '', /至少添加/);
+
+  // Product swap sets pendingOverwritePrice so retrying after network error still overwrites old unitPrice
+  const oldRow = makeRow({ key: 'swap-row', unitPrice: '199.00', cells: { [ID_SIZE_M]: { skuId: ID_SKU_BM, quantity: '3' } } });
+  const swapped = prepareRowForProductReplacement(oldRow, { id: ID_PROD_2, code: 'NJ002', name: '新款夹克', sizeGroupId: ID_SG_TOP }, 'PURCHASE');
+  assert.equal(swapped.pendingOverwritePrice, true);
+  const failedRetryRow = { ...swapped, skuPhase: 'error' as const };
+  const newSku = { ...makeSku({ id: ID_SKU_RM, colorId: ID_COLOR_RED, colorName: '红色', fitId: ID_FIT_SLIM, fitName: '修身', sizeId: ID_SIZE_M, sizeName: '170/M' }), productId: ID_PROD_2, productCode: 'NJ002', productName: '新款夹克' };
+  const loadedAfterRetry = applyPurchaseProductLoadedToRow([failedRetryRow], 'swap-row', { id: ID_PROD_2, code: 'NJ002', name: '新款夹克', sizeGroupId: ID_SG_TOP }, [newSku], { purchasePrice: '75.00', supplier: null });
+  assert.equal(loadedAfterRetry.rows[0]!.unitPrice, '75.00');
+  assert.equal(loadedAfterRetry.rows[0]!.pendingOverwritePrice, false);
+});

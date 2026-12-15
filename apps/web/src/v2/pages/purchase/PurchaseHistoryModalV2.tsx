@@ -5,12 +5,22 @@ import type { PurchaseHttpClient } from '../../../purchases/http-client.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiAlertBar, UiButton, UiDetailTable, UiModal } from '../../ui/index.ts';
 const ACTION_LABELS: Readonly<Record<string, string>> = { CREATE: '创建', SAVE: '保存修改', APPROVE: '审核', UNAPPROVE: '弃审', VOID: '作废' };
+const BJ_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
 function formatTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const parts = Object.fromEntries(BJ_TIME_FORMATTER.formatToParts(d).map(pt => [pt.type, pt.value]));
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
 }
 export function PurchaseHistoryModalV2(p: { visible: boolean; purchaseId: string | null; docNumber?: string; scope: ReadScope; client: PurchaseHttpClient; onClose: () => void; denied: (error: HttpQueryError) => void }) {
   const [page, setPage] = useState(1);
@@ -56,7 +66,7 @@ export function PurchaseHistoryModalV2(p: { visible: boolean; purchaseId: string
         <UiDetailTable
           rowKey={(r: PurchaseHistoryEntryDto) => r.id} loading={loading} data={[...items]} scroll={{ y: 360 }}
           columns={[
-            { title: '时间', dataIndex: 'occurredAt', width: 152, render: (v: string) => formatTime(v) },
+            { title: '时间', dataIndex: 'occurredAt', width: 168, render: (v: string) => formatTime(v) },
             { title: '操作', dataIndex: 'action', width: 96, render: (v: string) => ACTION_LABELS[v] ?? v },
             { title: '操作人', dataIndex: 'actorName', width: 96, render: (v: string | null) => v || '—' },
             { title: '版本变更', dataIndex: 'newVersion', width: 102, render: (_: unknown, r: PurchaseHistoryEntryDto) => (r.oldVersion === null ? `→ v${r.newVersion}` : `v${r.oldVersion} → v${r.newVersion}`) },
