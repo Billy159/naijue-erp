@@ -69,6 +69,28 @@ export function getSalesRoleCapabilities(principal: Pick<AuthenticationPrincipal
   };
 }
 
+/**
+ * Determine how the sales list customer filter queries candidates:
+ * - FINANCE uses /sales/references/query (current-form endpoints are restricted to ADMIN/WAREHOUSE/SALESPERSON).
+ * - SALESPERSON passes hallId=null so backend current-form-reader locks strictly to their own hall's default retail customer.
+ * - ADMIN/WAREHOUSE pass the single selected hall filter (when active) to pin that hall's recommended retail customer.
+ */
+export function resolveSalesListCustomerScope(
+  role: SalesOperationalRole,
+  selectedFilterHallIds: readonly string[],
+): { readonly hallId: string | null; readonly useListReferences: boolean } {
+  if (role === 'FINANCE') {
+    return { hallId: null, useListReferences: true };
+  }
+  if (role === 'SALESPERSON') {
+    return { hallId: null, useListReferences: false };
+  }
+  return {
+    hallId: selectedFilterHallIds.length === 1 ? selectedFilterHallIds[0]! : null,
+    useListReferences: false,
+  };
+}
+
 export function ownsSalesDraft(
   header: Pick<SalesDetailDto['document']['header'], 'hallId' | 'createdByAccountId'>,
   principal: Pick<AuthenticationPrincipal, 'role' | 'roles' | 'accountId' | 'hallId'>,

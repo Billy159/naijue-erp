@@ -108,6 +108,7 @@ export function SalesPageV2(p: V2RegisteredPageProps<SalesRouteState>) {
         accountId={p.principal.accountId}
         staffId={p.principal.staffId}
         hallId={p.principal.hallId}
+        role={caps.role}
         resetFilterEpoch={resetFilterEpoch}
         canCreate={caps.canCreate}
         canBatchApprove={caps.canBatchApprove}

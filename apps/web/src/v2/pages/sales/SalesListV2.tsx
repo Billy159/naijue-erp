@@ -54,6 +54,8 @@ import {
   formatSalesBusinessTypeCell,
   formatSalesListQtyCell,
   formatSalesUpdatedMinute,
+  resolveSalesListCustomerScope,
+  type SalesOperationalRole,
 } from './sales-v2-core.ts';
 import type { NormalSalesRow, V2SalesSession, V2SalesStaffOption } from './session.ts';
 
@@ -81,6 +83,7 @@ export function SalesListV2(p: {
   accountId: string;
   staffId: string;
   hallId?: string | null;
+  role: SalesOperationalRole;
   resetFilterEpoch?: number;
   canCreate: boolean;
   canBatchApprove: boolean;
@@ -719,17 +722,21 @@ export function SalesListV2(p: {
                 key: 'customer',
                 label: '客户',
                 active: draft.customer.length > 0,
-                render: () => (
-                  <SalesCustomerSelectV2
-                    session={p.session}
-                    hallId={draft.hall.length === 1 ? draft.hall[0]!.id : null}
-                    value={selectedListCustomer}
-                    placeholder="搜索 / 选择客户"
-                    denied={p.denied}
-                    onSelect={hit => setField('customer', [{ id: hit.id, label: hit.name }])}
-                    onClear={() => setField('customer', [])}
-                  />
-                ),
+                render: () => {
+                  const customerScope = resolveSalesListCustomerScope(p.role, draft.hall.map(h => h.id));
+                  return (
+                    <SalesCustomerSelectV2
+                      session={p.session}
+                      hallId={customerScope.hallId}
+                      useListReferences={customerScope.useListReferences}
+                      value={selectedListCustomer}
+                      placeholder="搜索 / 选择客户"
+                      denied={p.denied}
+                      onSelect={hit => setField('customer', [{ id: hit.id, label: hit.name }])}
+                      onClear={() => setField('customer', [])}
+                    />
+                  );
+                },
               },
             ]}
             advancedFields={[
