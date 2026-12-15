@@ -237,6 +237,13 @@ function PartyEditor({ controller, readOnly, canViewAudit, onOpenRecordAudit }: 
       loadingLabel={`正在读取当前${label}资料…`}
       autoFocusFirst={ed.action === 'CREATE'}
       onViewAudit={ed.record && canViewAudit ? () => onOpenRecordAudit(ed.record!) : undefined}
+      secondaryAction={ed.action === 'EDIT' && ed.record && !readOnly ? {
+        label: ed.record.enabled ? '停用' : '恢复',
+        danger: ed.record.enabled,
+        disabled: locked || dirty || Boolean(ed.current),
+        title: dirty ? `请先保存或放弃当前修改后再${ed.record.enabled ? '停用' : '恢复'}` : undefined,
+        onClick: () => void controller.openExisting(ed.record!.id, ed.record!.enabled ? 'DISABLE' : 'RESTORE'),
+      } : undefined}
       onCancel={() => controller.requestClose()}
       onOk={readOnly ? undefined : handleOk}
       okLabel="保存"

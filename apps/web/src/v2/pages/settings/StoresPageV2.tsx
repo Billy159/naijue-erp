@@ -183,6 +183,7 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
           scope={scope} kind={kind} intent={intent} editor={editor} detail={detail} halls={p.halls} directory={directory} canWrite={canWrite}
           canViewAudit={Boolean(audit && audit.allowedModules.includes(auditMod))}
           onOpenRecordAudit={rec => setAuditModal({ open: true, target: { module: auditMod, objectId: rec.id }, label: rec.name })}
+          onRequestToggle={(id, next) => { workspace.close(kind); openTarget(id, next); }}
           onLoaded={openEditor}
           onRefreshList={() => run()}
           onSaved={msg => { if (kind === 'stores') p.onHallsChanged(); showNotice(msg); run(); }}
@@ -200,7 +201,7 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
   );
 }
 
-function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly kind: StoreSettingsKind; readonly intent: StoreActionIntent; readonly editor: StoreMaintenanceController | null; readonly detail: ReturnType<StoreSettingsReadController['openDetail']> | null; readonly halls: readonly SettingsReference[]; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly canWrite: boolean; readonly canViewAudit: boolean; readonly onOpenRecordAudit: (rec: StoreSettingsEntry) => void; readonly onLoaded: (rec: StoreSettingsEntry) => void; readonly onRefreshList: () => void; readonly onSaved: (message: string) => void; readonly onClose: () => void }) {
+function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly kind: StoreSettingsKind; readonly intent: StoreActionIntent; readonly editor: StoreMaintenanceController | null; readonly detail: ReturnType<StoreSettingsReadController['openDetail']> | null; readonly halls: readonly SettingsReference[]; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly canWrite: boolean; readonly canViewAudit: boolean; readonly onOpenRecordAudit: (rec: StoreSettingsEntry) => void; readonly onRequestToggle: (id: string, next: 'disable' | 'restore') => void; readonly onLoaded: (rec: StoreSettingsEntry) => void; readonly onRefreshList: () => void; readonly onSaved: (message: string) => void; readonly onClose: () => void }) {
   const { editor, detail, kind, intent } = p;
   const loader = useDetailLoader(detail, !editor && Boolean(detail), d => d.item, p.onLoaded);
   const noSub = useCallback(() => () => {}, []);
@@ -287,6 +288,13 @@ function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['
       dirty={state.dirty}
       autoFocusFirst={!editing}
       onViewAudit={editing && p.canViewAudit ? () => p.onOpenRecordAudit(rec) : undefined}
+      secondaryAction={editing && canWrite ? {
+        label: rec.enabled ? '停用' : '恢复',
+        danger: rec.enabled,
+        disabled: locked || state.dirty,
+        title: state.dirty ? `请先保存或放弃当前修改后再${rec.enabled ? '停用' : '恢复'}` : undefined,
+        onClick: () => p.onRequestToggle(rec.id, rec.enabled ? 'disable' : 'restore'),
+      } : undefined}
       onCancel={() => { if (editor.requestClose()) p.onClose(); }}
       onOk={canWrite ? () => void editor.submit() : undefined}
       okLabel="保存"
