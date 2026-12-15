@@ -1,15 +1,18 @@
 import './dispatch.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Radio, Tabs } from '@arco-design/web-react';
+import dayjs from 'dayjs';
 import type { AnalysisItem, AnalysisList, AnalysisMeta, AnalysisRole } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { createDispatchReferenceHttpClient } from '../../../app/runtime/dispatch/api.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
+import { createInventoryHttpReader } from '../../../transport/inventory-http-reader.ts';
+import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import {
-  UiAlertBar, UiButton, UiCellLink, UiFilterActions, UiFilterField, UiFilterGrid, UiFilterInput, UiFilterRegion,
-  UiFilterSelect, UiListPage, UiPageHeader, UiPagination, UiSelect, type UiFilterChoice,
+  UiAlertBar, UiButton, UiCellLink, UiDateRange, UiFilterActions, UiFilterField, UiFilterGrid, UiFilterRegion,
+  UiFilterSelect, UiListPage, UiPageHeader, UiPagination, UiProductPicker, UiSelect, type UiFilterChoice,
 } from '../../ui/index.ts';
-import { DispatchPeriodPicker } from './DispatchPeriodPicker.tsx';
+import { useInventoryProductPicker } from '../inventory/adapters.ts';
 import { DispatchProductDrawerV2 } from './DispatchProductDrawerV2.tsx';
 import { DispatchRankingTableV2 } from './DispatchRankingTableV2.tsx';
 import {
@@ -26,8 +29,10 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
   useEffect(() => () => scope.dispose(), [scope]);
 
   const client = useMemo(() => createDispatchReferenceHttpClient(p.session.http), [p.session.http]);
+  const inventoryReader = useMemo(() => createInventoryHttpReader(p.session.http), [p.session.http]);
+  const productReader = useMemo(() => createProductHttpReader(p.session.http), [p.session.http]);
   const [filters, setFilters] = useState<DispatchFilters>(DEFAULT_DISPATCH_FILTERS);
-  const [draftKeyword, setDraftKeyword] = useState('');
+  const [selectedProduct, setSelectedProduct] = useState<{ readonly id: string; readonly code: string; readonly label: string } | null>(null);
   const [activeProduct, setActiveProduct] = useState<{ readonly id: string; readonly code: string } | null>(null);
   const [metaAttempt, setMetaAttempt] = useState(0);
   const [metaState, setMetaState] = useState<{ readonly status: 'loading' | 'ready' | 'error'; readonly data: AnalysisMeta | null; readonly error: string }>({ status: 'loading', data: null, error: '' });
@@ -84,25 +89,53 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
   }, [allowed, meta, client, effectiveFilters, requestKey, scope, handleDenied, listAttempt]);
 
   const isSearching = Boolean(effectiveFilters.keyword);
-  const pendingKeyword = draftKeyword.trim() !== effectiveFilters.keyword;
   const activeHall = useMemo(() => (meta && effectiveFilters.hallId ? meta.halls.find(h => h.hallId === effectiveFilters.hallId) ?? null : null), [meta, effectiveFilters.hallId]);
   const hallChoices = useMemo(() => (meta ? buildHallSelectChoices(meta.halls, p.principal.hallId) : []), [meta, p.principal.hallId]);
   const seasonChoices = useMemo<readonly UiFilterChoice[]>(() => (meta ? meta.seasons.map(s => ({ value: s.id, label: s.name })) : []), [meta]);
+  const selectedPickerItems = useMemo(() => (selectedProduct ? [{ id: selectedProduct.id, label: selectedProduct.label }] : []), [selectedProduct]);
+  const productPicker = useInventoryProductPicker({
+    inventoryReader, productReader, scope, selected: selectedPickerItems, categoryIds: [], denied: handleDenied,
+  });
+  const lastDefaultRangeRef = useRef<{ readonly start: string; readonly end: string } | null>(null);
+  if (listData && effectiveFilters.period !== 'custom') {
+    lastDefaultRangeRef.current = { start: listData.startDate, end: listData.endDate };
+  }
+  const fallbackEnd = dayjs().format('YYYY-MM-DD');
+  const fallbackStart = dayjs().subtract(89, 'day').format('YYYY-MM-DD');
+  const dateStart = effectiveFilters.period === 'custom' ? effectiveFilters.startDate : (listData?.startDate ?? lastDefaultRangeRef.current?.start ?? fallbackStart);
+  const dateEnd = effectiveFilters.period === 'custom' ? effectiveFilters.endDate : (listData?.endDate ?? lastDefaultRangeRef.current?.end ?? fallbackEnd);
 
   const scrollTop = () => tableScrollRef.current?.scrollTo({ top: 0 });
   const handleHallChange = (nextHallId: string) => {
-    if (draftKeyword) setDraftKeyword('');
+    setSelectedProduct(null);
     const target = !nextHallId || nextHallId === ALL_HALLS_SENTINEL ? null : nextHallId;
     setFilters(prev => applyHallFilter(prev, target));
     scrollTop();
   };
-  const handleQuerySubmit = () => {
-    if (pendingKeyword) { setFilters(prev => applyKeywordSearch(prev, draftKeyword)); scrollTop(); }
-    else setListAttempt(n => n + 1);
+  const handleProductChange = (ids: string[]) => {
+    const prodId = ids[0];
+    if (!prodId) {
+      setSelectedProduct(null);
+      setFilters(prev => exitKeywordSearch(prev));
+      scrollTop();
+      return;
+    }
+    const hit = productPicker.cacheRef.current.get(prodId);
+    const code = hit?.styleCode || prodId;
+    const label = hit ? `${hit.styleCode} ${hit.name}`.trim() : prodId;
+    setSelectedProduct({ id: prodId, code, label });
+    setFilters(prev => applyKeywordSearch(prev, code));
+    scrollTop();
   };
-  const handleReset = () => { setDraftKeyword(''); setFilters(DEFAULT_DISPATCH_FILTERS); scrollTop(); };
-  const handleExitSearch = () => { setDraftKeyword(''); setFilters(prev => exitKeywordSearch(prev)); scrollTop(); };
-  const handleSelectRole = (role: AnalysisRole) => { if (draftKeyword) setDraftKeyword(''); setFilters(prev => applyRoleFilter(prev, role, canViewProfit)); scrollTop(); };
+  const handleDateRangeChange = (startDate: string, endDate: string) => {
+    if (startDate && endDate) setFilters(prev => ({ ...prev, period: 'custom', startDate, endDate, page: 1 }));
+    else setFilters(prev => ({ ...prev, period: '90d', startDate: '', endDate: '', page: 1 }));
+    scrollTop();
+  };
+  const handleQuerySubmit = () => { setListAttempt(n => n + 1); scrollTop(); };
+  const handleReset = () => { setSelectedProduct(null); setFilters(DEFAULT_DISPATCH_FILTERS); scrollTop(); };
+  const handleExitSearch = () => { setSelectedProduct(null); setFilters(prev => exitKeywordSearch(prev)); scrollTop(); };
+  const handleSelectRole = (role: AnalysisRole) => { setSelectedProduct(null); setFilters(prev => applyRoleFilter(prev, role, canViewProfit)); scrollTop(); };
 
   const handleOpenProduct = (item: AnalysisItem) => {
     const vp = tableScrollRef.current;
@@ -197,6 +230,16 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
               <UiSelect id="dp-v2-hall" ariaLabel="营业厅" value={isSearching ? '' : (effectiveFilters.hallId ?? '')}
                 choices={hallChoices} placeholder="全部营业厅" allowClear showSearch disabled={!meta} onChange={handleHallChange} />
             </UiFilterField>
+            <UiFilterField label="商品" htmlFor="dp-v2-product">
+              <UiProductPicker
+                id="dp-v2-product" mode="single" products={productPicker.products}
+                searchPage={productPicker.searchPage} readDetail={productPicker.readDetail}
+                historyKey={`nj.erp.dispatch.recentProducts:${p.principal.accountId}`}
+                placeholder="款号 / 名称 / 货号"
+                value={selectedProduct ? [selectedProduct.id] : []}
+                onChange={handleProductChange}
+              />
+            </UiFilterField>
             <UiFilterField label="季节" htmlFor="dp-v2-season">
               {isSearching ? (
                 <div className="dp-v2-disabled-select" aria-disabled="true">
@@ -211,20 +254,14 @@ export function DispatchPageV2(p: V2RegisteredPageProps<DispatchRouteState>) {
                   onChange={seasonIds => { setFilters(prev => ({ ...prev, seasonIds, page: 1 })); scrollTop(); }} />
               )}
             </UiFilterField>
-            <UiFilterField label="周期" htmlFor="dp-v2-period">
-              <DispatchPeriodPicker id="dp-v2-period" period={effectiveFilters.period} startDate={effectiveFilters.startDate} endDate={effectiveFilters.endDate}
-                onChange={next => { setFilters(prev => ({ ...prev, ...next, page: 1 })); scrollTop(); }} />
-            </UiFilterField>
-            <UiFilterField label="款号" htmlFor="dp-v2-keyword">
-              <UiFilterInput id="dp-v2-keyword" value={draftKeyword} placeholder="搜款号或尾号"
-                onChange={setDraftKeyword} onClear={() => setDraftKeyword('')} onPressEnter={handleQuerySubmit} />
+            <UiFilterField label="统计日期" htmlFor="dp-v2-date">
+              <UiDateRange id="dp-v2-date" label="统计日期" start={dateStart} end={dateEnd} onChange={handleDateRangeChange} />
             </UiFilterField>
           </div>
           <UiFilterActions>
             <UiButton type="primary" onClick={handleQuerySubmit}>查询</UiButton>
             <UiButton onClick={handleReset}>重置</UiButton>
           </UiFilterActions>
-          {pendingKeyword ? <div role="status" className="nj-filter-hint">点「查询」或回车生效</div> : null}
         </UiFilterGrid>
 
         {metaState.status === 'error' ? (
