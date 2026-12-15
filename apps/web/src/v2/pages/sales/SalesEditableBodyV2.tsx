@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Tag } from '@arco-design/web-react';
 import type {
   CurrentFormProduct,
   CurrentSalesReferenceItem,
@@ -24,6 +23,7 @@ import {
   UiModal,
   UiProductPicker,
   UiSelect,
+  UiStatusTag,
   UiWarehousePicker,
   type ProductChoice,
   type UiProductSearchPageResult,
@@ -1117,7 +1117,7 @@ export function SalesEditableBodyV2(p: {
                     <strong className={`sales-balance-val${creditStatus.overLimit ? ' is-overlimit' : ''}`}>
                       {formatBalanceText(creditStatus.balanceMinor)}
                     </strong>
-                    {creditStatus.overLimit ? <Tag size="small" color="red" className="sales-inline-tag">超额</Tag> : null}
+                    {creditStatus.overLimit ? <UiStatusTag tone="danger" label="超额" className="sales-inline-tag" /> : null}
                   </>
                 ) : draft.customer ? (
                   <span className="sales-balance-muted">零售现结</span>
@@ -1609,7 +1609,7 @@ export function SalesEditableBodyV2(p: {
                                 }}
                               />
                             </div>
-                            {dr.isGift === true ? <Tag size="small" color="arcoblue" className="sales-sku-gift-badge">赠品</Tag> : null}
+                            {dr.isGift === true ? <UiStatusTag tone="info" label="赠品" className="sales-sku-gift-badge" /> : null}
                           </div>
                         </td>
 

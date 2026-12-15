@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Radio } from '@arco-design/web-react';
 import { quantity } from '../../../../../../packages/domain/src/values.ts';
 import type { DocumentScanController } from '../../../components/document-scan-controller.ts';
 import type { SalesDetailDto } from '../../../sales/contracts.ts';
-import { UiAlertBar, UiButton, UiDetailTable, UiFilterInput } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiDetailTable, UiFilterInput, UiSegmented } from '../../ui/index.ts';
 import type { SalesMatrixDraft, SalesMatrixDraftRow, V2SalesMatrixSession } from './session.ts';
 
 function playErrorBeep() {
@@ -283,20 +282,18 @@ export function SalesScanEditablePaneV2(p: {
         </div>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           {p.canSwitchDirection && p.onSwitchDirection ? (
-            <Radio.Group
-              type="button"
-              size="small"
-              aria-label="扫码方向"
+            <UiSegmented
+              ariaLabel="扫码方向"
               value={p.direction}
               disabled={p.busy || pendingCount > 0}
-              onChange={val => {
-                const next = val === 'IN' ? 'IN' : 'OUT';
+              items={[
+                { value: 'OUT' as const, label: '出库 +1' },
+                { value: 'IN' as const, label: '退入 -1', tone: 'danger' as const },
+              ]}
+              onChange={next => {
                 if (next !== p.direction) p.onSwitchDirection!(next);
               }}
-            >
-              <Radio value="OUT">出库 +1</Radio>
-              <Radio value="IN">退入 -1</Radio>
-            </Radio.Group>
+            />
           ) : null}
           <UiButton type="text" className="nj-close-btn" disabled={pendingCount > 0} onClick={dismiss} aria-label="关闭扫码录入">
             {CLOSE_ICON}

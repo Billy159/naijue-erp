@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Tag } from '@arco-design/web-react';
 import type { CurrentSalesReferenceItem } from '../../../../../../packages/application/src/current-form-ports.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import { salesPaymentSummary } from '../../../app/runtime/documents/sales-payment-summary.ts';
@@ -15,6 +14,7 @@ import {
   UiFilterInput,
   UiModal,
   UiSelect,
+  UiStatusTag,
 } from '../../ui/index.ts';
 import type { SalesLabelLineInput, SalesLabelModalRequest } from './SalesLabelModalV2.tsx';
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
@@ -404,7 +404,7 @@ export function SalesReadBodyV2(p: {
                             <div className="sales-sku-product-cell" title={name ? `${code} ${name}` : code}>
                               <span className="nj-mx-code">{code}</span>
                               {name ? <span className="nj-mx-name">{name}</span> : null}
-                              {line.isGift === true ? <Tag size="small" color="arcoblue" className="sales-sku-gift-badge">赠品</Tag> : null}
+                              {line.isGift === true ? <UiStatusTag tone="info" label="赠品" className="sales-sku-gift-badge" /> : null}
                             </div>
                           </td>
                           <td title={color}>{color}</td>
