@@ -8,8 +8,8 @@ import { UiAlertBar } from '../ui/Drawer.tsx';
 import { canAccessRoute } from './route-registry-core.ts';
 
 export const BRAND_MARK = '杰';
-export const BRAND_NAME = '杰卫亚服饰';
-export const BRAND_TITLE = '杰卫亚服饰 ERP';
+export const BRAND_NAME = '杰威亚服饰';
+export const BRAND_TITLE = '杰威亚服饰 ERP';
 export const BRAND_SUBTITLE = '业务管理系统';
 
 export const ROLE_LABELS: Readonly<Record<string, string>> = {

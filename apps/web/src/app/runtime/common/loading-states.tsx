@@ -166,7 +166,7 @@ export function BootLoadingCard(p: { label?: string }) {
     <section className="nj-boot-overlay iw-arco-controls">
       <div className="nj-boot-card">
         <div className="nj-boot-logo" aria-hidden="true">杰</div>
-        <div className="nj-boot-name">杰卫亚服饰</div>
+        <div className="nj-boot-name">杰威亚服饰</div>
         <div className="nj-boot-sub">业务管理系统</div>
         <div className="nj-boot-progress" aria-hidden="true">
           <div className="nj-boot-progress-fill" />

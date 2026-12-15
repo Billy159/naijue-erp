@@ -468,7 +468,7 @@ test('replica rows and print publish nothing until complete AND EOF; post-comple
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(published, false);
     transport.close();
-    assert.deepEqual((await first).value, ['杰卫亚服饰 库存状况']);
+    assert.deepEqual((await first).value, ['杰威亚服饰 库存状况']);
     await rows.return(undefined);
     let broken!: ReadableStreamDefaultController<Uint8Array>;
     const failed = reader(async () => new Response(new ReadableStream({ start(controller) { broken = controller; controller.enqueue(encode(frames())); } }), { headers: { 'content-type': 'application/x-ndjson' } }));
@@ -521,7 +521,7 @@ test('createOriginalWorkbook handles 50,000 realistic 17-column rows without hit
     const { createRequire } = await import('node:module');
     const JSZip = createRequire(new URL('../app/runtime/common/original-workbook.ts', import.meta.url))('jszip');
     const rows = Array.from({ length: 50_000 }, (_, i) => [
-        `00637YR${String(5500000 + (i % 2500))}`, '男士商务休闲羊毛混纺羽绒服外套', '冬季', '杰卫亚服饰有限公司',
+        `00637YR${String(5500000 + (i % 2500))}`, '男士商务休闲羊毛混纺羽绒服外套', '冬季', '杰威亚服饰有限公司',
         '上衣/羽绒服', '黑色', 'A版（标准）', '杭州多立方总仓',
         '', '2', '5', '8', '6', '3', '1', '', '25',
     ]);

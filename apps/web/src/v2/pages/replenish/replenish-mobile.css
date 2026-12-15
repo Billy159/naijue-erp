@@ -1,4 +1,4 @@
-/* 杰卫亚补货表 · 手机端 V2 样式（100% 使用 --nj-* 设计变量与 Arco/V2 控件底座，零硬编码色值） */
+/* 杰威亚补货表 · 手机端 V2 样式（100% 使用 --nj-* 设计变量与 Arco/V2 控件底座，零硬编码色值） */
 .mrp-shell {
   min-height: 100vh;
   background: var(--nj-color-bg);

@@ -20,8 +20,8 @@ import { buildLocalPrintBridgeRequest, buildLocalPrintHelperScript, probeLocalPr
 test('sales and transfer share 241×140mm paper, a 180mm print area and centered table data', () => {
   assert.equal(SLIP_PRINTABLE_WIDTH_MM, 180);
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.viewMode, 'print-only');
-  assert.equal(DEFAULT_SLIP_PRINT_CONFIG.salesTitle, '杰卫亚服饰 · 销货单');
-  assert.equal(DEFAULT_SLIP_PRINT_CONFIG.transferTitle, '杰卫亚服饰 · 调拨单');
+  assert.equal(DEFAULT_SLIP_PRINT_CONFIG.salesTitle, '杰威亚服饰 · 销货单');
+  assert.equal(DEFAULT_SLIP_PRINT_CONFIG.transferTitle, '杰威亚服饰 · 调拨单');
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.transferRowsPerPage, 20);
   assert.equal(DEFAULT_SLIP_PRINT_CONFIG.salesRowsPerPage, 12);
 
@@ -29,7 +29,7 @@ test('sales and transfer share 241×140mm paper, a 180mm print area and centered
   const salesDoc = salesDocumentOutput({ ...sales, referenceNames: { ...sales.referenceNames, salespersonName: '  陈敏  ', responsibleName: '另一引用' } });
   const salesHtml = createDocumentPrintHtml(salesDoc);
   assert.match(salesHtml, /@page\{size:241mm 140mm;margin:0\}/);
-  assert.match(salesHtml, /<h1>杰卫亚服饰 · 销货单<\/h1>/);
+  assert.match(salesHtml, /<h1>杰威亚服饰 · 销货单<\/h1>/);
   assert.match(salesHtml, /h1\{[^}]*font-size:14pt;font-weight:700/);
   assert.match(salesHtml, /\.meta\{[^}]*font-size:9pt/);
   for (const selector of ['pager', 'amount-box', 'address', 'void-banner', 'transfer-extra']) {
@@ -41,11 +41,11 @@ test('sales and transfer share 241×140mm paper, a 180mm print area and centered
 
   const transfer = transferFixture();
   const transferDoc = transferDocumentOutput({ ...transfer, references: { ...transfer.references, responsibleName: '  林清\n远  ', approvedByName: '旧审核签名' } });
-  assert.equal(transferDoc.title, '杰卫亚服饰 · 调拨单');
+  assert.equal(transferDoc.title, '杰威亚服饰 · 调拨单');
   assert.ok(!transferDoc.printSections!.some(sec => sec.rows.some(row => row.includes('—'))));
   const transferHtml = createDocumentPrintHtml(transferDoc);
   assert.match(transferHtml, /@page\{size:241mm 140mm;margin:0\}/);
-  assert.match(transferHtml, /<h1>杰卫亚服饰 · 调拨单<\/h1>/);
+  assert.match(transferHtml, /<h1>杰威亚服饰 · 调拨单<\/h1>/);
   assert.match(transferHtml, /9007199254740995/); // exact BigInt sum preserved
   assert.match(transferHtml, /负责人：<\/strong>林清↵远/);
   const { slipPrint: _slip, ...legacyOutput } = transferDoc;
@@ -131,10 +131,10 @@ test('hideSalesPrice hides unit price, amount, discount and settlements WITHOUT 
   assert.equal(doc.slipPrint?.rows.length, 2);
 
   const hiddenHtml = createDocumentPrintHtml(doc, { hideSalesPrice: true });
-  assert.match(hiddenHtml, /<h1>杰卫亚服饰 · 销货单<\/h1>/);
+  assert.match(hiddenHtml, /<h1>杰威亚服饰 · 销货单<\/h1>/);
   assert.doesNotMatch(hiddenHtml, /无价|发货联|仓库拣货装箱|单据类型/);
   assert.doesNotMatch(hiddenHtml, /<th>单价<\/th>|<th>金额<\/th>|收款金额|抹零优惠/);
-  assert.equal(resolveSlipTitle(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: true }), '杰卫亚服饰 · 销货单');
+  assert.equal(resolveSlipTitle(doc.slipPrint!, { ...DEFAULT_SLIP_PRINT_CONFIG, hideSalesPrice: true }), '杰威亚服饰 · 销货单');
 });
 
 test('mixed size families separate into distinct size-group sections and paginate with each subtotal', () => {
@@ -1126,13 +1126,19 @@ test('sales slip groups tops and pants into full size-group bands and fits 8 rea
   assert.deepEqual(groupSwitches[0]!.sizes, [...pantsSizes, '无尺码']);
   const html = createDocumentPrintHtml(doc);
   assert.match(html, /尺码组切换：男装裤子尺码/);
-  assert.match(html, /<h1>杰卫亚服饰 · 销货单<\/h1>/);
+  assert.match(html, /<h1>杰威亚服饰 · 销货单<\/h1>/);
 
-  // Legacy saved localStorage titles with 奈爵服饰 automatically migrate to 杰卫亚服饰
-  const migrated = clampSlipConfig({ salesTitle: '奈爵服饰 · 销货单', transferTitle: '奈爵服饰 · 调拨单', purchaseTitle: '奈爵服饰 · 进货单' });
-  assert.equal(migrated.salesTitle, '杰卫亚服饰 · 销货单');
-  assert.equal(migrated.transferTitle, '杰卫亚服饰 · 调拨单');
-  assert.equal(migrated.purchaseTitle, '杰卫亚服饰 · 进货单');
+  // Legacy saved localStorage titles & address with 奈爵服饰 or 杰卫亚服饰 automatically migrate to 杰威亚服饰
+  const migrated = clampSlipConfig({
+    salesTitle: '奈爵服饰 · 销货单',
+    transferTitle: '杰卫亚服饰 · 调拨单',
+    purchaseTitle: '奈爵服饰 · 进货单',
+    addressText: '地址：测试门店（杰卫亚服饰）',
+  });
+  assert.equal(migrated.salesTitle, '杰威亚服饰 · 销货单');
+  assert.equal(migrated.transferTitle, '杰威亚服饰 · 调拨单');
+  assert.equal(migrated.purchaseTitle, '杰威亚服饰 · 进货单');
+  assert.equal(migrated.addressText, '地址：测试门店（杰威亚服饰）');
 
   // Historical snapshot size with trailing space ('无尺码 ') must never lose row quantity or amount
   const paddedNoSizeDoc = salesDocumentOutput({

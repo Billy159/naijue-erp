@@ -15,7 +15,7 @@ async function startV2App() {
     const raw = location.pathname.slice('/m/replenish/'.length).split('/')[0] ?? '';
     let token = '';
     try { token = decodeURIComponent(raw); } catch { token = ''; }
-    document.title = '杰卫亚补货表';
+    document.title = '杰威亚补货表';
     const { ReplenishMobileV2 } = await import('./pages/replenish/ReplenishMobileV2.tsx');
     createRoot(rootEl).render(
       <ConfigProvider locale={zhCN} size="default">

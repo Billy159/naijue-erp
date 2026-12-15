@@ -155,7 +155,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
   }, []);
 
   useEffect(() => {
-    document.title = '杰卫亚补货表';
+    document.title = '杰威亚补货表';
     void client.listStores().then(r => {
       setStores(r.stores);
       if (!savedPending) {
@@ -461,7 +461,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     return (
       <div className="nj-theme mrp-empty-page">
         <div className="mrp-empty-card">
-          <div className="mrp-empty-title">杰卫亚补货表链接不可用</div>
+          <div className="mrp-empty-title">杰威亚补货表链接不可用</div>
           <div className="mrp-empty-desc">{linkError}</div>
         </div>
       </div>
@@ -503,7 +503,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
   return (
     <div className="nj-theme mrp-shell">
       <div className="mrp-header">
-        <div className="mrp-title">杰卫亚补货表</div>
+        <div className="mrp-title">杰威亚补货表</div>
         <Tabs
           className="mrp-tabs"
           type="line"

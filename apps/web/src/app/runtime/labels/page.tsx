@@ -393,7 +393,7 @@ export function LabelPrintingPage(p: LabelPrintingPageProps) {
       if (ref) { next[sz.sizeId] = { offlineModel: ref.offlineModel, offlineSpec: ref.offlineSpec }; filled++; }
     }
     setDefaultDraft(next);
-    notify(filled > 0 ? `已按杰卫亚标准对照填入 ${filled} 个空白尺码，点击「保存」生效` : '当前尺码均已填写或暂无可自动匹配的国标参考');
+    notify(filled > 0 ? `已按杰威亚标准对照填入 ${filled} 个空白尺码，点击「保存」生效` : '当前尺码均已填写或暂无可自动匹配的国标参考');
   };
 
   const handleSaveDefaults = async () => {
