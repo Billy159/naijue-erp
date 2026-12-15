@@ -1,4 +1,4 @@
-/* 杰卫亚补货表 V2 样式（100% 复用 Drawer.css 骨架与 --nj-* 设计变量，零硬编码色值） */
+/* 杰威亚补货表 V2 样式（100% 复用 Drawer.css 骨架与 --nj-* 设计变量，零硬编码色值） */
 /* 列表筛选栏保持与调拨单一致的 4 列控件宽度，营业员 3 列时末尾自然留白不拉长 */
 @container (width > 730px) {
   .replenish-list-page .nj-filter-bar > .nj-filter-line:not([hidden]) {

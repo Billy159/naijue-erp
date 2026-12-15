@@ -9,8 +9,8 @@ import type { DocumentOutput } from './document-output-contracts.ts';
 export type SlipPreviewViewMode = 'print-only' | 'realistic';
 export interface SlipPrintConfig { readonly printerName: string; readonly viewMode: SlipPreviewViewMode; readonly offsetXMm: number; readonly offsetYMm: number; readonly salesRowsPerPage: number; readonly transferRowsPerPage: number; readonly purchaseRowsPerPage: number; readonly hideSalesPrice: boolean; readonly hidePurchasePrice: boolean; readonly salesTitle: string; readonly transferTitle: string; readonly purchaseTitle: string; readonly showAddress: boolean; readonly addressText: string; }
 export const SLIP_PRINT_STORAGE_KEY = 'naijue.erp.slipPrintConfig.v1';
-export const DEFAULT_SLIP_ADDRESS = '地址：杭州市上城区九堡科兴街多立方公寓16幢8号（杰卫亚服饰）  0571-88951680 18958021881';
-export const DEFAULT_SLIP_PRINT_CONFIG: SlipPrintConfig = Object.freeze({ printerName: '', viewMode: 'print-only', offsetXMm: 0, offsetYMm: 0, salesRowsPerPage: 12, transferRowsPerPage: 20, purchaseRowsPerPage: 16, hideSalesPrice: false, hidePurchasePrice: false, salesTitle: '杰卫亚服饰 · 销货单', transferTitle: '杰卫亚服饰 · 调拨单', purchaseTitle: '杰卫亚服饰 · 进货单', showAddress: true, addressText: DEFAULT_SLIP_ADDRESS });
+export const DEFAULT_SLIP_ADDRESS = '地址：杭州市上城区九堡科兴街多立方公寓16幢8号（杰威亚服饰）  0571-88951680 18958021881';
+export const DEFAULT_SLIP_PRINT_CONFIG: SlipPrintConfig = Object.freeze({ printerName: '', viewMode: 'print-only', offsetXMm: 0, offsetYMm: 0, salesRowsPerPage: 12, transferRowsPerPage: 20, purchaseRowsPerPage: 16, hideSalesPrice: false, hidePurchasePrice: false, salesTitle: '杰威亚服饰 · 销货单', transferTitle: '杰威亚服饰 · 调拨单', purchaseTitle: '杰威亚服饰 · 进货单', showAddress: true, addressText: DEFAULT_SLIP_ADDRESS });
 export interface SlipMatrixRow { readonly groupKey: string; readonly groupLabel: string; readonly sizes: readonly string[]; readonly productName: string; readonly productCode: string; readonly colorLabel: string; readonly quantities: readonly string[]; readonly rowQuantity: string; readonly unitPrice: string | null; readonly rowAmount: string | null; readonly rowAmountMinor: bigint | null; }
 export interface SlipSettlementRow { readonly methodName: string; readonly accountName: string; readonly amountText: string; }
 export interface SlipPrintDocument {
@@ -27,7 +27,8 @@ export function formatMinorMoney(minor: string): string {
   return `${neg ? '-' : ''}${(abs / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${String(abs % 100n).padStart(2, '0')}`;
 }
 function cleanInline(text: string): string { return text.replace(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/g, '↵'); }
-function normalizeSlipTitle(text: string): string { return cleanInline(text).replaceAll('奈爵服饰', '杰卫亚服饰').slice(0, 60); }
+function normalizeBrandText(text: string): string { return cleanInline(text).replaceAll('奈爵服饰', '杰威亚服饰').replaceAll('杰卫亚服饰', '杰威亚服饰'); }
+function normalizeSlipTitle(text: string): string { return normalizeBrandText(text).slice(0, 60); }
 export function clampSlipConfig(input: Partial<SlipPrintConfig> | null | undefined): SlipPrintConfig {
   const src = input ?? {};
   const legacyRows = (src as { readonly rowsPerPage?: unknown }).rowsPerPage;
@@ -47,7 +48,7 @@ export function clampSlipConfig(input: Partial<SlipPrintConfig> | null | undefin
     transferTitle: typeof src.transferTitle === 'string' ? normalizeSlipTitle(src.transferTitle) : DEFAULT_SLIP_PRINT_CONFIG.transferTitle,
     purchaseTitle: typeof src.purchaseTitle === 'string' ? normalizeSlipTitle(src.purchaseTitle) : DEFAULT_SLIP_PRINT_CONFIG.purchaseTitle,
     showAddress: typeof src.showAddress === 'boolean' ? src.showAddress : DEFAULT_SLIP_PRINT_CONFIG.showAddress,
-    addressText: typeof src.addressText === 'string' ? cleanInline(src.addressText).slice(0, 160) : DEFAULT_SLIP_PRINT_CONFIG.addressText,
+    addressText: typeof src.addressText === 'string' ? normalizeBrandText(src.addressText).slice(0, 160) : DEFAULT_SLIP_PRINT_CONFIG.addressText,
   };
 }
 export function readSlipPrintConfig(): SlipPrintConfig {

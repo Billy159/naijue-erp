@@ -265,8 +265,8 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   const mobileCssSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/replenish-mobile.css'), 'utf8');
   assert.ok(!/window\.prompt\s*\(/.test(mobileSrc), 'mobile must not call native window.prompt');
   assert.ok(!/window\.confirm\s*\(/.test(mobileSrc), 'mobile must not call native window.confirm');
-  assert.ok(!mobileSrc.includes('奈爵'), 'mobile UI copy must use 杰卫亚补货表 without 奈爵');
-  assert.ok(mobileSrc.includes('杰卫亚补货表'), 'mobile must display 杰卫亚补货表');
+  assert.ok(!mobileSrc.includes('奈爵'), 'mobile UI copy must use 杰威亚补货表 without 奈爵');
+  assert.ok(mobileSrc.includes('杰威亚补货表'), 'mobile must display 杰威亚补货表');
   assert.ok(mobileSrc.includes('decodeBarcodeFromRgba'), 'mobile must wire built-in WeChat barcode decoder');
   assert.ok(mobileCssSrc.includes('env(safe-area-inset-bottom'), 'mobile must adapt bottom safe area');
   assert.ok(mobileSrc.includes('client.getOrderDetail'), 'mobile progress must support viewing order detail lines');

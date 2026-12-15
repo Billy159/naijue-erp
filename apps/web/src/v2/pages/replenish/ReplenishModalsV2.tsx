@@ -264,7 +264,7 @@ export function ReplenishPrintModalV2(p: {
         <div className="rp-modal-stack">
           {err ? <UiAlertBar tone="danger" label="打印提示">{err}</UiAlertBar> : null}
           {claimedAt ? <UiAlertBar tone="info" label="已占位">已暂停该单自动打印以防重打。请确认打印机实际出纸后点击「确认已出纸」。</UiAlertBar> : null}
-          <iframe title="杰卫亚服饰补货配货单打印预览" srcDoc={html} className="rp-print-frame" />
+          <iframe title="杰威亚服饰补货配货单打印预览" srcDoc={html} className="rp-print-frame" />
         </div>
       </UiModal>
       <UiModal
@@ -745,7 +745,7 @@ export function ReplenishSettingsModalV2(p: {
               <div className="rp-qr-url">{fullUrl}</div>
               <div className="rp-qr-actions">
                 <UiButton onClick={() => { void navigator.clipboard?.writeText(fullUrl).catch(() => {}); p.onNotify('已复制门店微信免登录补货链接'); }}>复制链接</UiButton>
-                <UiButton onClick={() => { try { downloadQrPng(fullUrl, '杰卫亚补货表-门店微信扫码入口.png'); p.onNotify('已下载门店补货表二维码图片'); } catch { p.onNotify('当前链接较长，暂无法导出二维码，请直接复制链接发送'); } }}>下载二维码</UiButton>
+                <UiButton onClick={() => { try { downloadQrPng(fullUrl, '杰威亚补货表-门店微信扫码入口.png'); p.onNotify('已下载门店补货表二维码图片'); } catch { p.onNotify('当前链接较长，暂无法导出二维码，请直接复制链接发送'); } }}>下载二维码</UiButton>
               </div>
             </div>
           </div>

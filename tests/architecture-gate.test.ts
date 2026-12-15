@@ -625,9 +625,9 @@ test("architecture gate: inventory output limits, zero not-applicable literals, 
   assert.deepEqual(notApplicableHits, [], `Found retired not-applicable UI logic:\n${notApplicableHits.join("\n")}`);
 
   const contractsSrc = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/components/document-output-contracts.ts"), "utf8");
-  assert.ok(contractsSrc.includes("title: '杰卫亚服饰 · 销货单'"), "salesDocumentOutput title must be '杰卫亚服饰 · 销货单'");
-  assert.ok(contractsSrc.includes("title: '杰卫亚服饰 · 调拨单'"), "transferDocumentOutput title must be '杰卫亚服饰 · 调拨单'");
-  assert.ok(contractsSrc.includes("title: '杰卫亚服饰 · 进货单'"), "purchaseDocumentOutput title must be '杰卫亚服饰 · 进货单'");
+  assert.ok(contractsSrc.includes("title: '杰威亚服饰 · 销货单'"), "salesDocumentOutput title must be '杰威亚服饰 · 销货单'");
+  assert.ok(contractsSrc.includes("title: '杰威亚服饰 · 调拨单'"), "transferDocumentOutput title must be '杰威亚服饰 · 调拨单'");
+  assert.ok(contractsSrc.includes("title: '杰威亚服饰 · 进货单'"), "purchaseDocumentOutput title must be '杰威亚服饰 · 进货单'");
 });
 
 test("architecture gate: SALESPERSON role is forbidden from APPROVE and UNAPPROVE in backend policies and UI detail actions", () => {

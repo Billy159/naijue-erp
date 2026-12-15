@@ -274,40 +274,46 @@ test('SALESPERSON route whitelist hides all product-management & label routes wh
   assert.equal(canAccessRoute('finance/profit', { role: 'WAREHOUSE', roles: ['SALESPERSON', 'WAREHOUSE'] }), false);
 });
 
-test('global brand rename replaces all user-visible 奈爵/奈 copy with 杰卫亚服饰/杰 while keeping legacy compatibility', () => {
+test('global brand rename replaces all user-visible 奈爵/奈/杰卫亚 copy with 杰威亚服饰/杰 while keeping legacy compatibility', () => {
   const root = process.cwd();
   const checkedFiles = [
     'apps/web/src/app/runtime.html',
     'apps/web/build-production-host.mjs',
     'apps/web/src/v2/app/V2App.tsx',
     'apps/web/src/v2/app/navigation-config.tsx',
+    'apps/web/src/v2/bootstrap.tsx',
+    'apps/web/src/v2/pages/replenish/ReplenishMobileV2.tsx',
+    'apps/web/src/v2/pages/replenish/ReplenishModalsV2.tsx',
     'apps/web/src/app/runtime/common/brand.tsx',
     'apps/web/src/app/runtime/common/loading-states.tsx',
     'apps/web/src/app/runtime/documents/replenishment-mobile-public.tsx',
     'apps/web/src/app/runtime/labels/page.tsx',
+    'apps/web/src/components/document-output-contracts.ts',
     'apps/web/src/components/local-print-bridge.ts',
+    'apps/web/src/inventory/output-adapter.ts',
     'apps/web/src/replenishment/print-a4.ts',
   ];
   for (const rel of checkedFiles) {
     const src = fs.readFileSync(path.join(root, rel), 'utf8');
-    assert.doesNotMatch(src, /奈爵|%E5%A5%88/, `${rel} must not contain user-visible 奈爵 or %E5%A5%88 favicon`);
+    assert.doesNotMatch(src, /奈爵|杰卫亚|%E5%A5%88/, `${rel} must not contain user-visible 奈爵, 杰卫亚, or %E5%A5%88 favicon`);
   }
 
   const runtimeHtml = fs.readFileSync(path.join(root, 'apps/web/src/app/runtime.html'), 'utf8');
-  assert.ok(runtimeHtml.includes('<title>杰卫亚服饰 ERP</title>'));
+  assert.ok(runtimeHtml.includes('<title>杰威亚服饰 ERP</title>'));
   assert.ok(runtimeHtml.includes('%E6%9D%B0'), 'runtime.html favicon must encode 杰');
 
   const buildHost = fs.readFileSync(path.join(root, 'apps/web/build-production-host.mjs'), 'utf8');
-  assert.ok(buildHost.includes('<title>杰卫亚服饰 ERP</title>'));
-  assert.ok(buildHost.includes('<title>杰卫亚服饰 · 商品拍照上传</title>'));
+  assert.ok(buildHost.includes('<title>杰威亚服饰 ERP</title>'));
+  assert.ok(buildHost.includes('<title>杰威亚服饰 · 商品拍照上传</title>'));
   assert.ok(buildHost.includes('naijue-erp-production-configuration'), 'Keep production config script ID compatible');
   assert.ok(buildHost.includes('naijue-erp-v2-configuration'), 'Keep v2 config script ID compatible');
 
   const slipPrint = fs.readFileSync(path.join(root, 'apps/web/src/components/slip-print.ts'), 'utf8');
-  assert.ok(slipPrint.includes("replaceAll('奈爵服饰', '杰卫亚服饰')"), 'Keep legacy localStorage slip title migration');
+  assert.ok(slipPrint.includes("replaceAll('奈爵服饰', '杰威亚服饰')"), 'Keep legacy localStorage slip title migration from 奈爵服饰');
+  assert.ok(slipPrint.includes("replaceAll('杰卫亚服饰', '杰威亚服饰')"), 'Keep localStorage slip title migration from 杰卫亚服饰');
 
   const localBridge = fs.readFileSync(path.join(root, 'apps/web/src/components/local-print-bridge.ts'), 'utf8');
-  assert.ok(localBridge.includes('杰卫亚本机打印小助手-Windows一键安装.bat'));
+  assert.ok(localBridge.includes('杰威亚本机打印小助手-Windows一键安装.bat'));
   assert.ok(localBridge.includes('NaijuePrintHelper'), 'Keep Windows/macOS local print helper daemon directory compatible');
 });
 

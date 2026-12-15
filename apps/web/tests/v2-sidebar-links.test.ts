@@ -22,7 +22,7 @@ test('UiSidebar renders standard anchor links for native new-tab gestures while 
         return renderToStaticMarkup(
           <UiSidebar
             brandMark="杰"
-            brandName="杰卫亚服饰"
+            brandName="杰威亚服饰"
             selectedKey="transfer"
             expandedGroups={['inventory', 'products']}
             onExpandedGroupsChange={() => {}}
