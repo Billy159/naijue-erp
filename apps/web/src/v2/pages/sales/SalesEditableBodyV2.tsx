@@ -1427,7 +1427,7 @@ export function SalesEditableBodyV2(p: {
         <div className="td-matrix-pane">
           <div className="td-section-bar">
             <div className="td-section-title">
-              <strong>{isReturn ? '退货明细' : '销售明细'}</strong>
+              <strong>{isReturn ? '退货明细' : '销售明细'} <em className="td-req">*</em></strong>
               {draft.rows.length > 0 ? <span className="td-section-sub">共 {draft.rows.length} 条</span> : null}
             </div>
             <div className="td-section-actions">
@@ -1460,14 +1460,14 @@ export function SalesEditableBodyV2(p: {
                 </colgroup>
                 <thead>
                   <tr>
-                    <th>款号 / 商品名称</th>
-                    <th>颜色</th>
-                    <th>版型</th>
-                    <th>尺码</th>
-                    <th className="is-right sales-sku-grid-cell">数量</th>
+                    <th>款号 / 商品名称 <em className="td-req">*</em></th>
+                    <th>颜色 <em className="td-req">*</em></th>
+                    <th>版型 <em className="td-req">*</em></th>
+                    <th>尺码 <em className="td-req">*</em></th>
+                    <th className="is-right sales-sku-grid-cell">数量 <em className="td-req">*</em></th>
                     <th className="is-right sales-sku-grid-cell">参考价</th>
                     <th className="is-right sales-sku-grid-cell">折扣</th>
-                    <th className="is-right sales-sku-grid-cell">成交单价</th>
+                    <th className="is-right sales-sku-grid-cell">成交单价 <em className="td-req">*</em></th>
                     <th className="is-right sales-sku-grid-cell">金额</th>
                     <th className="is-center sales-sku-grid-cell">操作</th>
                   </tr>
