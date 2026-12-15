@@ -126,7 +126,8 @@ body:has(.inv-v2-supplier-select.arco-select-open, .inv-v2-supplier-select .arco
 .inv-mx-fold:hover { background: var(--nj-color-primary-soft); color: var(--nj-color-primary); }
 
 .inv-mx-cell-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 24px; padding: 0 5px; border: 0; border-radius: var(--nj-radius-small); background: transparent; font: inherit; color: var(--nj-color-text); cursor: pointer; }
-.inv-mx-cell-btn:hover, .inv-mx-cell-btn:focus-visible { background: var(--nj-color-primary-soft); color: var(--nj-color-primary); text-decoration: underline; outline: none; }
+.inv-mx-table td .inv-mx-cell-btn:hover, .inv-mx-table td .inv-mx-cell-btn:focus-visible { background: transparent; color: var(--nj-color-primary); text-decoration: underline; outline: none; }
+.inv-mx-table td .inv-mx-cell-btn:focus-visible { outline: 2px solid var(--nj-color-primary); outline-offset: 1px; }
 
 .inv-v2-skeleton { padding: 0; min-height: 240px; }
 .inv-v2-skel-head, .inv-v2-skel-row { display: grid; grid-template-columns: 168px 92px 138px repeat(8, minmax(56px, 1fr)) 72px 64px; align-items: center; gap: 8px; padding: 0 10px; }

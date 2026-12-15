@@ -366,6 +366,7 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   assert.ok(invCss.includes(':hover > td.inv-col-size.inv-col-hover { background: var(--nj-color-shortcut-hover); }'), 'Crosshair row+column intersection must stack to deeper --nj-color-shortcut-hover');
   assert.ok(invCss.includes('.inv-row-total:not(.inv-row-folded):not(.inv-row-active) > td.inv-col-size.inv-col-hover'), 'Column hover must preserve active product total row blue highlight');
   assert.ok(!invCss.includes('inv-col-hover { background: var(--nj-color-primary-'), 'Column hover must not clash with bright blue primary fills');
+  assert.ok(invCss.includes('.inv-mx-table td .inv-mx-cell-btn:hover, .inv-mx-table td .inv-mx-cell-btn:focus-visible { background: transparent; color: var(--nj-color-primary);'), 'Clickable stock cell hover must stay transparent over crosshair cell and turn both positive and negative numbers primary blue');
 
   const filterBarSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/FilterBar.tsx'), 'utf8');
   assert.ok(
