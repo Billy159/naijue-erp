@@ -1060,14 +1060,13 @@ export function SalesEditableBodyV2(p: {
             </div>
             <div className={`nj-field-err-wrap${p.fieldErrors.customer ? ' is-field-error' : ''}`}>
               {p.caps.lockRetailCustomer ? (
-                <UiFilterInput
+                <div
+                  className={`sales-readonly-text${draft.customer ? '' : ' is-muted'}`}
                   aria-label="客户"
-                  disabled
-                  allowClear={false}
                   title={draft.customer?.name ?? '本营业厅默认零售客户'}
-                  value={draft.customer?.name ?? (draft.hall ? '未配置默认零售客户' : '请先选择营业厅')}
-                  onChange={() => {}}
-                />
+                >
+                  {draft.customer?.name ?? (draft.hall ? '未配置默认零售客户' : '请先选择营业厅')}
+                </div>
               ) : (
                 <SalesCustomerSelectV2
                   session={p.session}
@@ -1252,78 +1251,106 @@ export function SalesEditableBodyV2(p: {
                     const canRemoveRow = Boolean(payment) && paymentRows.length > 1;
                     const isMultiPay = paymentRows.length > 1;
 
+                    const amountInput = (
+                      <div className={salespersonFixedPayment ? `sales-pay-amt sales-pay-amt--standalone${p.busy ? ' is-disabled' : ''}` : 'sales-pay-amt'}>
+                        <span className="sales-pay-currency" aria-hidden="true">¥</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          aria-label={`第${idx + 1}笔${isReturn ? '退款金额' : '收款金额'}`}
+                          className="sales-pay-amt-input"
+                          placeholder="输入金额"
+                          disabled={p.busy}
+                          value={amountDisplay}
+                          onFocus={e => e.currentTarget.select()}
+                          onChange={e => {
+                            p.onClearFieldError('settlement');
+                            m.updateSignedSettlement(payment?.key ?? null, e.target.value);
+                          }}
+                        />
+                      </div>
+                    );
+
                     return (
                       <div key={idx} className="sales-pay-line">
-                        <div className={`sales-pay-group${p.busy ? ' is-disabled' : ''}`}>
-                          <div className="sales-pay-seg sales-pay-seg--method">
-                            <UiSelect
-                              variant="inline"
-                              ariaLabel={`第${idx + 1}笔支付方式`}
-                              placeholder="支付方式"
-                              value={payment?.method?.id ?? ''}
-                              disabled={p.busy || salespersonFixedMethod}
-                              allowClear={!p.caps.lockRetailCustomer}
-                              showSearch={!p.caps.lockRetailCustomer}
-                              choices={methodListWithRetained}
-                              onChange={mid => {
-                                p.onClearFieldError('settlement');
-                                const hit = paymentMethods.find(pm => pm.id === mid) ?? null;
-                                m.setSettlementMethod(payment?.key ?? null, hit);
-                                if (hit) {
-                                  const nextSettlements = m.getSnapshot().draft.settlements;
-                                  const targetRow = payment
-                                    ? nextSettlements.find(s => s.key === payment.key)
-                                    : nextSettlements[nextSettlements.length - 1];
-                                  const cached = accountsByMethod.get(`${hallIdValue ?? ''}:${hit.id}`);
-                                  if (targetRow && !targetRow.account && cached?.length) {
-                                    const rec = cached.filter(a => a.isRecommended);
-                                    const picked = rec.length === 1 ? rec[0] : (cached.length === 1 || p.caps.lockRetailCustomer ? cached[0] : null);
-                                    if (picked) m.setSettlementAccount(targetRow.key, picked);
-                                  } else {
-                                    autoFillAccountForMethodRef.current.add(`${targetRow?.key ?? '*'}:${hit.id}`);
-                                  }
-                                }
-                              }}
-                            />
+                        {salespersonFixedPayment ? (
+                          <div className="sales-pay-fixed-row">
+                            <div
+                              className="sales-pay-fixed-info"
+                              title={`${payment!.method!.name} · ${payment!.account!.name}`}
+                            >
+                              {payment!.method!.name} <span className="sales-pay-fixed-dot" aria-hidden="true">·</span> {payment!.account!.name}
+                            </div>
+                            {amountInput}
                           </div>
-                          <span className="sales-pay-sep" aria-hidden="true" />
-                          <div className="sales-pay-seg sales-pay-seg--account">
-                            <UiSelect
-                              variant="inline"
-                              ariaLabel={`第${idx + 1}笔资金账户`}
-                              placeholder="资金账户"
-                              value={payment?.account?.id ?? ''}
-                              disabled={p.busy || !payment?.method || salespersonFixedAccount}
-                              allowClear={!p.caps.lockRetailCustomer}
-                              showSearch={!p.caps.lockRetailCustomer}
-                              choices={acctChoices}
-                              onChange={aid => {
-                                p.onClearFieldError('settlement');
-                                if (!payment) return;
-                                const hit = acctList.find(a => a.id === aid) ?? null;
-                                m.setSettlementAccount(payment.key, hit);
-                              }}
-                            />
+                        ) : (
+                          <div className={`sales-pay-group${p.busy ? ' is-disabled' : ''}`}>
+                            <div className="sales-pay-seg sales-pay-seg--method">
+                              {salespersonFixedMethod ? (
+                                <span className="sales-pay-readonly-seg" title={payment!.method!.name}>
+                                  {payment!.method!.name}
+                                </span>
+                              ) : (
+                                <UiSelect
+                                  variant="inline"
+                                  ariaLabel={`第${idx + 1}笔支付方式`}
+                                  placeholder="支付方式"
+                                  value={payment?.method?.id ?? ''}
+                                  disabled={p.busy}
+                                  allowClear={!p.caps.lockRetailCustomer}
+                                  showSearch={!p.caps.lockRetailCustomer}
+                                  choices={methodListWithRetained}
+                                  onChange={mid => {
+                                    p.onClearFieldError('settlement');
+                                    const hit = paymentMethods.find(pm => pm.id === mid) ?? null;
+                                    m.setSettlementMethod(payment?.key ?? null, hit);
+                                    if (hit) {
+                                      const nextSettlements = m.getSnapshot().draft.settlements;
+                                      const targetRow = payment
+                                        ? nextSettlements.find(s => s.key === payment.key)
+                                        : nextSettlements[nextSettlements.length - 1];
+                                      const cached = accountsByMethod.get(`${hallIdValue ?? ''}:${hit.id}`);
+                                      if (targetRow && !targetRow.account && cached?.length) {
+                                        const rec = cached.filter(a => a.isRecommended);
+                                        const picked = rec.length === 1 ? rec[0] : (cached.length === 1 || p.caps.lockRetailCustomer ? cached[0] : null);
+                                        if (picked) m.setSettlementAccount(targetRow.key, picked);
+                                      } else {
+                                        autoFillAccountForMethodRef.current.add(`${targetRow?.key ?? '*'}:${hit.id}`);
+                                      }
+                                    }
+                                  }}
+                                />
+                              )}
+                            </div>
+                            <span className="sales-pay-sep" aria-hidden="true" />
+                            <div className="sales-pay-seg sales-pay-seg--account">
+                              {salespersonFixedAccount ? (
+                                <span className="sales-pay-readonly-seg" title={payment!.account!.name}>
+                                  {payment!.account!.name}
+                                </span>
+                              ) : (
+                                <UiSelect
+                                  variant="inline"
+                                  ariaLabel={`第${idx + 1}笔资金账户`}
+                                  placeholder="资金账户"
+                                  value={payment?.account?.id ?? ''}
+                                  disabled={p.busy || !payment?.method}
+                                  allowClear={!p.caps.lockRetailCustomer}
+                                  showSearch={!p.caps.lockRetailCustomer}
+                                  choices={acctChoices}
+                                  onChange={aid => {
+                                    p.onClearFieldError('settlement');
+                                    if (!payment) return;
+                                    const hit = acctList.find(a => a.id === aid) ?? null;
+                                    m.setSettlementAccount(payment.key, hit);
+                                  }}
+                                />
+                              )}
+                            </div>
+                            <span className="sales-pay-sep" aria-hidden="true" />
+                            {amountInput}
                           </div>
-                          <span className="sales-pay-sep" aria-hidden="true" />
-                          <div className="sales-pay-amt">
-                            <span className="sales-pay-currency" aria-hidden="true">¥</span>
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              aria-label={`第${idx + 1}笔${isReturn ? '退款金额' : '收款金额'}`}
-                              className="sales-pay-amt-input"
-                              placeholder="输入金额"
-                              disabled={p.busy}
-                              value={amountDisplay}
-                              onFocus={e => e.currentTarget.select()}
-                              onChange={e => {
-                                p.onClearFieldError('settlement');
-                                m.updateSignedSettlement(payment?.key ?? null, e.target.value);
-                              }}
-                            />
-                          </div>
-                        </div>
+                        )}
                         <div className={`sales-pay-line-ops${isMultiPay ? ' is-multi' : ''}`}>
                           {canAddMore ? (
                             <button
@@ -1670,7 +1697,7 @@ export function SalesEditableBodyV2(p: {
                               <span
                                 className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right${stockHint.blocking ? '' : ' nj-err-bubble--warning'}`}
                                 role="status"
-                                title={`当前库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件`}
+                                title={`${draft.warehouse?.name ?? '当前出库仓'}库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件`}
                               >
                                 当前库存 {stockHint.currentStock} 件
                               </span>
