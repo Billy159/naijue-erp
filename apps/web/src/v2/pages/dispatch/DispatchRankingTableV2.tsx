@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react';
 import type { AnalysisItem, AnalysisList, PriceHall, RouteSummary } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
-import { UiButton, UiCellLink, UiDataTable, UiEmpty, type UiDataColumn } from '../../ui/index.ts';
+import { UiButton, UiCellLink, UiDataTable, UiEmpty, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
 import { formatInt, formatMoney, formatPct, shouldShowTrendPct, type DispatchFilters, type DispatchSortCol } from './model.ts';
 
 type BadgeTone = 'primary' | 'success' | 'warning' | 'danger' | 'neutral';
 
 export function DispatchTag({ tone = 'neutral', children, title }: { readonly tone?: BadgeTone; readonly children: ReactNode; readonly title?: string }) {
-  return <span className={`dp-v2-tag dp-v2-tag--${tone}`} {...(title ? { title } : {})}>{children}</span>;
+  const mapped = tone === 'primary' ? 'info' : tone;
+  return title ? <span title={title}><UiStatusTag tone={mapped} label={children} /></span> : <UiStatusTag tone={mapped} label={children} />;
 }
 
 export function DispatchTrend({ sold, prev, pct }: { readonly sold: number | null; readonly prev?: number | null; readonly pct: number | null }) {
@@ -23,12 +24,31 @@ export function DispatchTrend({ sold, prev, pct }: { readonly sold: number | nul
   );
 }
 
+function SortArrow({ dir = 'desc', active = true }: { readonly dir?: 'asc' | 'desc'; readonly active?: boolean }) {
+  return (
+    <span className="nj-sort-arrows" aria-hidden="true">
+      <svg width="7" height="4.5" viewBox="0 0 8 5">
+        <path d={dir === 'asc' ? 'M4 0 8 5H0Z' : 'M0 0H8L4 5Z'} fill={active ? 'currentColor' : 'var(--nj-color-text-disabled)'} />
+      </svg>
+    </span>
+  );
+}
+
 function DescSortHeader({ label, active, onClick }: { readonly label: string; readonly active: boolean; readonly onClick: () => void }) {
   return (
-    <button type="button" className={`dp-v2-sort-th${active ? ' is-active' : ''}`} aria-label={`按${label}降序`} onClick={onClick}>
+    <button type="button" className={`nj-theme nj-sort-heading${active ? ' is-sorted' : ''}`} aria-label={`按${label}降序`} onClick={onClick}>
       <span>{label}</span>
-      <span className="dp-v2-sort-arrow" aria-hidden="true">↓</span>
+      <SortArrow dir="desc" active={active} />
     </button>
+  );
+}
+
+function StaticSortHeader({ label, dir = 'desc' }: { readonly label: string; readonly dir?: 'asc' | 'desc' }) {
+  return (
+    <span className="nj-theme nj-sort-heading is-sorted dp-v2-static-sort">
+      <span>{label}</span>
+      <SortArrow dir={dir} active />
+    </span>
   );
 }
 
@@ -116,9 +136,9 @@ export function DispatchRankingTableV2({
   const rows = data?.items ?? [];
   const pageBase = data ? (data.page - 1) * data.pageSize : 0;
 
-  const numCol = (key: string, label: string, render: (row: AnalysisItem) => ReactNode, sortKey?: DispatchSortCol): UiDataColumn<AnalysisItem> => ({
+  const numCol = (key: string, header: ReactNode, render: (row: AnalysisItem) => ReactNode, sortKey?: DispatchSortCol): UiDataColumn<AnalysisItem> => ({
     key,
-    header: sortKey !== undefined ? <DescSortHeader label={label} active={filters.sortCol === sortKey} onClick={() => onSort(sortKey)} /> : label,
+    header: sortKey !== undefined && typeof header === 'string' ? <DescSortHeader label={header} active={filters.sortCol === sortKey} onClick={() => onSort(sortKey)} /> : header,
     headerClassName: 'nj-align-right',
     className: 'nj-align-right nj-tabular',
     ...(sortKey !== undefined && filters.sortCol === sortKey ? { headerAriaSort: 'descending' as const } : {}),
@@ -136,7 +156,7 @@ export function DispatchRankingTableV2({
   );
   const whCol = numCol('wh', '总仓', r => formatInt(r.whStock));
   const storeStockCol = numCol('storeStock', local ? '本店现货' : '营业厅', r => formatInt(local ? r.hallStock : r.storeStock));
-  const capitalCol = numCol('capital', local ? '本店占压 ↓' : '占压成本 ↓', r => <strong className="dp-v2-num-strong">{formatMoney(r.tiedCapital)}</strong>);
+  const capitalCol = { ...numCol('capital', <StaticSortHeader label={local ? '本店占压' : '占压成本'} />, r => <strong className="dp-v2-num-strong">{formatMoney(r.tiedCapital)}</strong>), headerAriaSort: 'descending' as const };
   const adviceCol = (title: string) => textCol('advice', title, r => <span className="dp-v2-advice-text" title={r.suggestion ?? undefined}>{r.suggestion ?? '—'}</span>);
 
   let middleCols: UiDataColumn<AnalysisItem>[];
@@ -159,7 +179,7 @@ export function DispatchRankingTableV2({
         numCol('soldCompare', '本店 / 全盘', r => <span><strong className="dp-v2-num-strong">{formatInt(r.hallSold)}</strong><span className="dp-v2-muted"> / {formatInt(r.sold)}</span></span>),
         storeStockCol, whCol, adviceCol('建议'),
       ] : [
-        numCol('whShortage', '总仓 ↑', renderShortageStock), soldCol, recentCol, storeStockCol,
+        { ...numCol('whShortage', <StaticSortHeader label="总仓" dir="asc" />, renderShortageStock), headerAriaSort: 'ascending' as const }, soldCol, recentCol, storeStockCol,
         textCol('shortageAction', '处理建议', r => (
           <div className="dp-v2-action-cell">
             {r.needReorder ? <DispatchTag tone="danger">补单</DispatchTag> : <span className="dp-v2-muted">季末勿补</span>}
@@ -189,7 +209,7 @@ export function DispatchRankingTableV2({
       break;
     default:
       middleCols = local ? [
-        numCol('sold', '销量 ↓', r => <strong className="dp-v2-num-strong">{formatInt(r.hallSold)}</strong>), recentCol,
+        { ...numCol('sold', <StaticSortHeader label="销量" />, r => <strong className="dp-v2-num-strong">{formatInt(r.hallSold)}</strong>), headerAriaSort: 'descending' as const }, recentCol,
         numCol('avgCompare', '本店均价(全盘)', r => <span><strong className="dp-v2-num-strong">{formatMoney(r.hallAvgPrice)}</strong><span className="dp-v2-muted"> ({formatMoney(r.avgPrice)})</span></span>),
         storeStockCol, whCol, adviceCol('补货提示'),
       ] : [
@@ -212,7 +232,7 @@ export function DispatchRankingTableV2({
       render: r => (
         <div className="dp-v2-code-cell">
           <UiCellLink variant="number" className="dp-v2-code-link" title={r.productName ? `${r.productCode} · ${r.productName}` : r.productCode} onClick={() => onSelectProduct(r)}>{r.productCode}</UiCellLink>
-          {r.isDualFit ? <span className="dp-v2-dual-badge">AB双版</span> : null}
+          {r.isDualFit ? <span className="nj-category-pill">AB双版</span> : null}
         </div>
       ),
     },

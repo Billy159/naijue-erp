@@ -58,7 +58,7 @@ export function DispatchPeriodPicker({ id: providedId, period, startDate, endDat
   const activeStart = period === 'custom' ? startDate : '';
   const activeEnd = period === 'custom' ? endDate : '';
   const range = pendingStart ? [pendingStart, hover || pendingStart].sort() : [activeStart, activeEnd];
-  const shown = pendingStart ? `${pendingStart} ~ 结束日期` : resolvePeriodDisplay(period, startDate, endDate);
+  const shown = pendingStart ? `${pendingStart} 至 结束日期` : resolvePeriodDisplay(period, startDate, endDate);
 
   return (
     <Trigger
@@ -124,6 +124,10 @@ export function DispatchPeriodPicker({ id: providedId, period, startDate, endDat
             <path d={visible ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'} />
           </svg>
         </Button>
+        {period === 'custom' ? (
+          <Button className="nj-date-clear nj-field-clear" type="text" size="mini" aria-label="恢复默认周期" title="恢复近 90 天"
+            onClick={e => { e.stopPropagation(); commitPreset('90d'); }}>×</Button>
+        ) : null}
       </div>
     </Trigger>
   );
