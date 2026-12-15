@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { beijingTodayIso, type PerformancePeriodMode, type SalesPerformanceHallDetail, type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStyleItem, type SaveWecomPerformanceSettingsInput, type WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { createSalesPerformanceHttpClient, SalesPerformanceHttpError } from '../../../sales-performance/client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiEmpty, UiFilterField, UiFilterRegion, UiFilterSelect, UiListPage, UiPageHeader, UiSortHeading, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterField, UiFilterRegion, UiFilterSelect, UiListPage, UiPageHeader, UiSortHeading, UiStatusTag, UiSwitch, type UiDataColumn } from '../../ui/index.ts';
 import { buildHallChoicesWithCache, buildMainTableProjection, canManageWecomPush, DEFAULT_SORT_STATE, describeWecomStatus, formatHallLabel, formatMoneyDisplay, getQuickPeriodAnchor, isSamePeriod, MODE_LABELS, MODE_SHORT_LABELS, normalizePerformanceDate, parseMinorCents, resolveModeSwitchAnchor, resolvePeriodBounds, type CachedHallChoiceInfo, type SalesPerformanceRouteState, type SalesPerformanceSortKey, type SalesPerformanceSortState } from './core.ts';
 import { HallDetailDrawerV2 } from './HallDetailDrawerV2.tsx';
 import { PeriodDatePickerV2 } from './PeriodDatePickerV2.tsx';
@@ -161,10 +161,15 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
           <UiFilterField label="营业厅" htmlFor={`${filterId}-hall`} className="sp-filter-hall">
             <UiFilterSelect id={`${filterId}-hall`} label="营业厅" value={selectedHallKeys} onChange={setSelectedHallKeys} choices={hallChoices} placeholder="全部营业厅" searchPlaceholder="搜索营业厅名称…" allLabel="全部营业厅" />
           </UiFilterField>
-          <div className="sp-filter-check">
-            <UiCheckbox checked={projection.canHideZero && hideZeroHalls} disabled={!projection.canHideZero} onChange={setHideZeroHalls}>
-              {projection.zeroRows.length > 0 ? `隐藏无业绩营业厅（${projection.zeroRows.length}）` : '隐藏无业绩营业厅'}
-            </UiCheckbox>
+          <div className="sp-filter-switch">
+            <UiSwitch
+              size="small"
+              checked={projection.canHideZero && hideZeroHalls}
+              disabled={!projection.canHideZero}
+              ariaLabel="隐藏无业绩营业厅"
+              label={projection.zeroRows.length > 0 ? `隐藏无业绩营业厅（${projection.zeroRows.length}）` : '隐藏无业绩营业厅'}
+              onChange={setHideZeroHalls}
+            />
           </div>
           <div className="sp-filter-actions"><UiButton disabled={isDefaultState} onClick={handleReset}>重置</UiButton></div>
         </div>

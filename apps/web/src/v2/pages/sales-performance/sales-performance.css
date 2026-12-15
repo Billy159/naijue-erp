@@ -4,7 +4,7 @@
 .sp-filter-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--nj-filter-row-gap) var(--nj-filter-column-gap)}
 .sp-filter-row>.nj-field{min-width:0}
 .sp-filter-hall{flex:0 0 228px}
-.sp-filter-check{min-height:var(--nj-control-height);display:inline-flex;align-items:center;flex:none}
+.sp-filter-switch{min-height:var(--nj-control-height);display:inline-flex;align-items:center;flex:none;padding:0 var(--nj-space-2)}
 .sp-filter-actions{margin-left:auto;display:inline-flex;align-items:center;gap:var(--nj-action-gap);flex:none}
 .sp-seg-group{display:inline-flex;align-items:center;height:var(--nj-control-height);padding:2px;gap:2px;border-radius:var(--nj-radius-control);background:var(--nj-color-fill);flex:none}
 .sp-seg-btn{height:calc(var(--nj-control-height) - 4px);padding:0 var(--nj-space-10);border:1px solid transparent;border-radius:var(--nj-radius-small);background:transparent;color:var(--nj-color-text-secondary);font:400 var(--nj-font-size-body)/1 var(--nj-font-family);white-space:nowrap;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
