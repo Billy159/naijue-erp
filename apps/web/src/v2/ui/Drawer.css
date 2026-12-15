@@ -432,6 +432,57 @@
   gap: 4px;
   min-width: 0;
 }
+/* 单据填写抽屉表头控件统一白底浅灰线框（覆盖调拨单 / 进货单 / 销货单；列表筛选栏不受影响） */
+.td-doc-meta .arco-select-suffix {
+  line-height: 0;
+  padding: 0;
+}
+.td-doc-meta .arco-select-arrow-icon,
+.td-doc-meta .arco-select-suffix-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+.td-doc-meta .arco-select-suffix .nj-original-caret {
+  display: block;
+}
+.td-doc-meta .nj-date-control .nj-date-trigger,
+.td-doc-meta .nj-select.arco-select:not(.nj-select--inline) .arco-select-view,
+.td-doc-meta .nj-filter-control .arco-select-view,
+.td-doc-meta .nj-filter-control .arco-input-inner-wrapper,
+.td-doc-meta .arco-input.nj-filter-control {
+  background: var(--nj-color-surface);
+  border-color: var(--nj-color-border-control);
+}
+.td-doc-meta .nj-date-control .nj-date-trigger:hover:not(:disabled),
+.td-doc-meta .nj-select.arco-select:not(.nj-select--inline):not(.arco-select-disabled) .arco-select-view:hover,
+.td-doc-meta .nj-filter-control .arco-select:not(.arco-select-disabled) .arco-select-view:hover,
+.td-doc-meta .nj-filter-control .arco-input-inner-wrapper:hover:not(.arco-input-inner-wrapper-disabled),
+.td-doc-meta .arco-input.nj-filter-control:hover:not(:disabled) {
+  background: var(--nj-color-surface);
+  border-color: var(--nj-color-primary-border);
+}
+.td-doc-meta .nj-date-control.is-open .nj-date-trigger,
+.td-doc-meta .nj-date-control .nj-date-trigger:focus-visible,
+.td-doc-meta .nj-select.arco-select:not(.nj-select--inline).arco-select-focused .arco-select-view,
+.td-doc-meta .nj-select.arco-select:not(.nj-select--inline).arco-select-open .arco-select-view,
+.td-doc-meta .nj-filter-control .arco-select-focused .arco-select-view,
+.td-doc-meta .nj-filter-control .arco-select-open .arco-select-view,
+.td-doc-meta .nj-filter-control .arco-input-inner-wrapper-focus,
+.td-doc-meta .arco-input.nj-filter-control:focus {
+  background: var(--nj-color-surface);
+  border-color: var(--nj-color-primary);
+  box-shadow: var(--nj-focus-ring);
+}
+.td-doc-meta .nj-date-control .nj-date-trigger:disabled,
+.td-doc-meta .nj-select.arco-select.arco-select-disabled:not(.nj-select--inline) .arco-select-view,
+.td-doc-meta .nj-filter-control .arco-select-disabled .arco-select-view,
+.td-doc-meta .nj-filter-control .arco-input-inner-wrapper-disabled,
+.td-doc-meta .arco-input.nj-filter-control:disabled {
+  background: var(--nj-color-surface-header);
+  border-color: var(--nj-color-border);
+}
 /* 就地红色校验气泡与控件红框 */
 .nj-field-err-wrap {
   position: relative;
