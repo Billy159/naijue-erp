@@ -7,7 +7,7 @@ import type { SettingsReference } from '../../../settings/stores/maintenance-con
 import { createStoreMaintenanceWorkspace, createStoreSettingsViewState, StoreMaintenanceController, storeRejectionMessage } from '../../../settings/stores/maintenance-controller.ts';
 import { createOrganizationSettingsDirectory, createOrganizationStoreSettingsReader, createStoreSettingsCommandClient } from '../../../settings/stores/maintenance-http-client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiSelect, UiStatusTag, UiSwitch, type UiDataColumn } from '../../ui/index.ts';
 import { SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsCustomerSelect, SettingsEditorDrawer, SettingsField, SettingsInstantFilterBar, SettingsTabs, toDirectoryChoices, useDebouncedCallback, useDetailLoader, useSettingsDirectory, useSettingsDirectoryState, useSettingsNotice, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { StoresRouteState } from './routes-core.ts';
 import { canWriteSettings, createSettingsAuditCapability, isAccessHttpError, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, shouldIgnoreRowClick, toSettingsPageSize } from './settings-shared.ts';
@@ -16,7 +16,6 @@ type StoreActionIntent = 'edit' | 'disable' | 'restore';
 const LABELS: Readonly<Record<StoreSettingsKind, string>> = { stores: '营业厅', warehouses: '仓库' };
 const STATUS_MULTI_CHOICES = [{ value: 'normal', label: '正常' }, { value: 'disabled', label: '已停用' }] as const;
 const CASHIER_MODE_OPTS = [{ value: 'MALL', label: '商场收银' }, { value: 'SELF', label: '自收银' }] as const;
-const NEG_STOCK_OPTS = [{ value: 'false', label: '不允许（默认）' }, { value: 'true', label: '允许负库存' }] as const;
 
 export function StoresPageV2({ session, principal, configuration, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<StoresRouteState>) {
   const cfg = configuration.routes.storeSettings, allowedTabs = useMemo<readonly StoreSettingsKind[]>(() => (cfg ? cfg.allowedTabs : ['stores', 'warehouses']), [cfg]), allowHalls = cfg ? cfg.allowHallDirectoryRead : true;
@@ -305,7 +304,15 @@ function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['
         <SettingsField title="默认零售客户" error={state.errors.customer}><SettingsCustomerSelect scope={p.scope} reader={p.directory} selected={d.customer} disabled={locked} onChange={customer => editor.update({ customer })} /></SettingsField>
         {editing ? <SettingsField title="默认出库仓" error={state.errors.warehouse} help={hallWarehouses.loaded && !hallWarehouses.loading && !hallWarehouses.error && hallWarehouses.items.length === 0 && !d.warehouse ? '该营业厅暂未建立仓库，可先到「仓库」标签下新建并归属到此营业厅。' : undefined}><UiSelect ariaLabel="默认出库仓" placeholder={hallWarehouses.loading ? '正在加载本厅仓库…' : '请选择默认出库仓'} allowClear value={d.warehouse?.id ?? ''} choices={warehouseChoices} disabled={locked} onChange={v => { const hit = v ? (hallWarehouses.items.find(w => w.id === v) ?? (d.warehouse?.id === v ? d.warehouse : null)) : null; editor.update({ warehouse: hit }); }} /></SettingsField> : null}
         <SettingsField title="收银模式" help="商场收银厅仅限营业员使用本厅商场收银台；自收银厅开放兴业银行收款码。"><UiSelect ariaLabel="收银模式" value={d.cashierMode} choices={CASHIER_MODE_OPTS} showSearch={false} disabled={locked} onChange={v => editor.update({ cashierMode: v === 'SELF' ? 'SELF' : 'MALL' })} /></SettingsField>
-        <SettingsField title="审核允许负库存" help="关闭时，本厅仓库出库/调出遇到库存不足将拦截审核；开启时审核前弹二次确认。"><UiSelect ariaLabel="审核允许负库存" value={d.allowNegativeStock ? 'true' : 'false'} choices={NEG_STOCK_OPTS} showSearch={false} disabled={locked} onChange={v => editor.update({ allowNegativeStock: v === 'true' })} /></SettingsField>
+        <SettingsField title="审核允许负库存" help="关闭时，本厅仓库出库/调出遇到库存不足将拦截审核；开启时审核前弹二次确认。">
+          <UiSwitch
+            ariaLabel="审核允许负库存"
+            checked={d.allowNegativeStock}
+            disabled={locked}
+            label={d.allowNegativeStock ? '允许负库存审核' : '不允许（默认）'}
+            onChange={allowNegativeStock => editor.update({ allowNegativeStock })}
+          />
+        </SettingsField>
       </> : <SettingsField title="所属营业厅" required error={state.errors.hall}><UiSelect ariaLabel="所属营业厅" placeholder="请选择所属营业厅" value={d.hall?.id ?? ''} choices={hallChoices} disabled={locked} onChange={v => { const hit = v ? (p.halls.find(h => h.id === v) ?? (d.hall?.id === v ? d.hall : null)) : null; editor.update({ hall: hit }); }} /></SettingsField>}
     </SettingsEditorDrawer>
   );

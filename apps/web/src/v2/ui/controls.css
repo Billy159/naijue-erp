@@ -9,6 +9,20 @@
 .nj-checkbox .arco-checkbox-text {
   padding-left: var(--nj-space-8);
 }
+.nj-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nj-space-10);
+  min-height: var(--nj-control-height);
+}
+.nj-switch-label {
+  font-size: var(--nj-font-size-body);
+  color: var(--nj-color-text);
+  line-height: var(--nj-line-height);
+}
+.nj-switch-wrap.is-disabled .nj-switch-label {
+  color: var(--nj-color-text-muted);
+}
 .nj-modal {
   max-width: calc(100vw - 2 * var(--nj-page-inset));
   border-radius: var(--nj-radius-large);
