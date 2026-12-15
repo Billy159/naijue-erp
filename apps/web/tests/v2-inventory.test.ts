@@ -349,12 +349,13 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
 
   const prodDrawerSrc = fs.readFileSync(path.join(invDir, 'InventoryProductDrawerV2.tsx'), 'utf8');
   assert.ok(prodDrawerSrc.includes('inv-v2-prod-title-left'), 'Product drawer must align title and 暂无精修图 inline per UI spec');
+  assert.ok(prodDrawerSrc.includes('inv-v2-prod-copy-icon'), 'Product drawer header must render a subtle copy icon button beside plain style code');
   assert.ok(!invCss.includes('.inv-v2-prod-kv { padding:'), 'Product drawer archive grid must be clean borderless 2-col layout per UI spec');
 
   const matrixSrc = fs.readFileSync(path.join(invDir, 'InventoryMatrixV2.tsx'), 'utf8');
   assert.ok(matrixSrc.includes('ProductColorHeaderFilter'), 'InventoryMatrixV2 must provide product-scoped color header filter');
   assert.ok(!matrixSrc.includes('全部颜色'), 'ProductColorHeaderFilter must not render a bottom footer bar');
-  assert.ok(matrixSrc.includes('compact ? 216 : 232'), 'V2 inventory product identity column must be wide enough for full style codes beside the category badge');
+  assert.ok(matrixSrc.includes('compact ? 186 : 212'), 'V2 inventory product identity column must be wide enough for full style codes beside the category badge without wasting horizontal space');
 
   const outputSrc = fs.readFileSync(path.join(invDir, 'InventoryOutputModalsV2.tsx'), 'utf8');
   assert.ok(!outputSrc.includes('inv-v2-export-dot'), 'InventoryOutputModalsV2 must not render custom radio dot');
