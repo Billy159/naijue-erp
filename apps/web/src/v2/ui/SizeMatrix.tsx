@@ -255,6 +255,7 @@ export function UiSizeMatrix({
     );
   }
 
+  const showRequired = Boolean(editable || entryRow);
   const hasAnyRows = flatKeys.length > 0;
 
   return (
@@ -287,9 +288,9 @@ export function UiSizeMatrix({
                     </colgroup>
                     <thead>
                       <tr>
-                        <th className="nj-mx-sticky-left-1">款号／商品名称</th>
-                        <th className="nj-mx-sticky-left-2">颜色</th>
-                        <th className="nj-mx-sticky-left-3">版型</th>
+                        <th className="nj-mx-sticky-left-1">款号／商品名称 {showRequired ? <em className="td-req">*</em> : null}</th>
+                        <th className="nj-mx-sticky-left-2">颜色 {showRequired ? <em className="td-req">*</em> : null}</th>
+                        <th className="nj-mx-sticky-left-3">版型 {showRequired ? <em className="td-req">*</em> : null}</th>
                         {sizes.map(sz => (
                           <th key={sz.id} className="nj-mx-size-th nj-mx-grid-cell">{sz.name}</th>
                         ))}
@@ -555,9 +556,9 @@ export function UiSizeMatrix({
                   </colgroup>
                   <thead>
                     <tr>
-                      <th className="nj-mx-sticky-left-1">款号／商品名称</th>
-                      <th className="nj-mx-sticky-left-2">颜色</th>
-                      <th className="nj-mx-sticky-left-3">版型</th>
+                      <th className="nj-mx-sticky-left-1">款号／商品名称 {showRequired ? <em className="td-req">*</em> : null}</th>
+                      <th className="nj-mx-sticky-left-2">颜色 {showRequired ? <em className="td-req">*</em> : null}</th>
+                      <th className="nj-mx-sticky-left-3">版型 {showRequired ? <em className="td-req">*</em> : null}</th>
                       {entryRow.sizes.map(sz => (
                         <th key={sz.id} className="nj-mx-size-th nj-mx-grid-cell">{sz.name}</th>
                       ))}

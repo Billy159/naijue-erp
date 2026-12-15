@@ -1202,7 +1202,7 @@ function TransferProposalBodyV2(p: {
         <div className="td-matrix-pane">
           <div className="td-section-bar">
             <div className="td-section-title">
-              <strong>调拨明细</strong>
+              <strong>调拨明细 <em className="td-req">*</em></strong>
               {matrixSections.length > 0 ? <span className="td-section-sub">{matrixSections.length} 个尺码组</span> : null}
             </div>
             <div className="td-section-actions">

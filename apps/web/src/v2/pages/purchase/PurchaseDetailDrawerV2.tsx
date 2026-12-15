@@ -550,7 +550,7 @@ export function PurchaseDetailDrawerV2(p: {
   }), [groupedSections]);
   const extraColumns = useMemo<readonly UiSizeMatrixExtraColumn[]>(() => [
     {
-      key: 'unitPrice', title: '进货单价', width: 84, align: 'right', placement: 'after-subtotal', className: 'pu-price-cell',
+      key: 'unitPrice', title: isEditable ? <>进货单价 <em className="td-req">*</em></> : '进货单价', width: 84, align: 'right', placement: 'after-subtotal', className: 'pu-price-cell',
       render: (row, ctx) => {
         const raw = rowByKey.get(row.key)?.unitPrice ?? '', stat = summary.rowStats.get(row.key);
         if (!ctx.editable) { const minor = parsePriceToMinor(raw); return <span className="pu-amount-text" style={{ paddingRight: 6 }}>{minor !== null ? formatExactMoney(minor.toString()) : (raw || '—')}</span>; }
@@ -573,7 +573,7 @@ export function PurchaseDetailDrawerV2(p: {
         return <span className={`pu-amount-text${stat.amount < 0n ? ' pu-neg' : ''}`}>{formatExactMoney(stat.amount.toString())}</span>;
       },
     },
-  ], [rowByKey, summary.rowStats, handlePriceChange]);
+  ], [isEditable, rowByKey, summary.rowStats, handlePriceChange]);
   const buildRowLabelLines = useCallback((row: PurchaseRowState): { lines: PurchaseLabelLineInput[]; missingSku: boolean } => {
     const out: PurchaseLabelLineInput[] = [], pool = committedSkus.get(row.productId)?.skus, groupSizes = sizeGroups.get(row.sizeGroupId)?.sizes;
     let missingSku = false;
@@ -974,7 +974,7 @@ export function PurchaseDetailDrawerV2(p: {
               <div className="td-stage">
                 <div className="td-matrix-pane">
                   <div className="td-section-bar">
-                    <div className="td-section-title"><strong>进货明细</strong>{matrixSections.length > 0 ? <span className="td-section-sub">{matrixSections.length} 个尺码组</span> : null}{isEditable && businessType === 'RETURN' ? <span className="td-section-sub pu-neg">采购退货：输正数自动转为负数扣减库存与应付</span> : null}</div>
+                    <div className="td-section-title"><strong>进货明细{isEditable ? <> <em className="td-req">*</em></> : null}</strong>{matrixSections.length > 0 ? <span className="td-section-sub">{matrixSections.length} 个尺码组</span> : null}{isEditable && businessType === 'RETURN' ? <span className="td-section-sub pu-neg">采购退货：输正数自动转为负数扣减库存与应付</span> : null}</div>
                     <div className="td-section-actions"><UiButton type={scanOpen ? 'secondary' : 'primary'} className={scanOpen ? 'td-scan-trigger' : 'td-scan-primary-btn'} disabled={busy} onClick={toggleScan}>{SCAN_BTN_ICON}<span>{isEditable ? (scanOpen ? '收起扫码录入' : '扫码录入') : (scanOpen ? '收起扫码记录' : '查看扫码记录')}</span></UiButton></div>
                   </div>
                   <div className="pu-matrix-host" onKeyDownCapture={handleMatrixTabCapture}>
