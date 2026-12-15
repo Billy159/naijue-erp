@@ -330,7 +330,8 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
     assert.ok(!createSrc.includes(banned), `create drawer must not contain redundant helper copy: ${banned}`);
   }
   assert.ok(!/disabled=\{[^}]*isSales/.test(createSrc), 'read-only salesperson store field must render as crisp plain text instead of a faded disabled select');
-  assert.ok(!/disabled=\{[^}]*choices\.length\s*<=\s*1/.test(createSrc), 'single-option color/fit fields must render as plain text instead of a faded disabled select');
+  assert.ok(!/disabled=\{[^}]*choices\.length\s*<=\s*1/.test(createSrc), 'color/fit inline selects must stay enabled instead of a faded disabled select');
+  assert.ok(!createSrc.includes('rp-inline-readonly') && createSrc.includes('ariaLabel="颜色"') && createSrc.includes('ariaLabel="版型"') && !createSrc.includes('showSearch={false}'), 'color/fit matrix cells must always render searchable inline UiSelect matching Transfer');
 
   const cssSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/replenish.css'), 'utf8');
   assert.ok(!/#[0-9a-fA-F]{3,6}/.test(cssSrc), 'replenish.css must strictly use --nj-* CSS variables without hardcoded hex colors');

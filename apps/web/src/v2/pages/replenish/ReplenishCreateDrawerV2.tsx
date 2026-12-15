@@ -681,15 +681,46 @@ export function ReplenishCreateDrawerV2(p: {
                 />
               )}
               renderColorCell={row => {
-                const cached = productCacheRef.current.get(row.productId), choices = (cached ? [...new Set(cached.colors.map(c => c.colorName))] : [row.color]).map(c => ({ value: c, label: c }));
-                if (cached && choices.length <= 1) return <span className="rp-inline-readonly" title={row.color} onPointerDown={() => refreshRowSpecs(row.productId, row.productCode)}>{row.color}</span>;
-                return <span className="rp-inline-spec-wrap" onPointerDown={() => refreshRowSpecs(row.productId, row.productCode)} onFocus={() => refreshRowSpecs(row.productId, row.productCode)}><UiSelect variant="inline" ariaLabel="切换颜色" disabled={formLocked} showSearch={false} choices={choices} value={row.color} onChange={v => applyRowSpecChange(row.key, 'color', v)} /></span>;
+                const cached = productCacheRef.current.get(row.productId);
+                const rawColors = cached ? [...new Set(cached.colors.map(c => c.colorName))] : [];
+                if (row.color && !rawColors.includes(row.color)) rawColors.push(row.color);
+                const choices = rawColors.map(c => ({ value: c, label: c }));
+                return (
+                  <span className="rp-inline-spec-wrap" onPointerDown={() => refreshRowSpecs(row.productId, row.productCode)} onFocus={() => refreshRowSpecs(row.productId, row.productCode)}>
+                    <UiSelect
+                      variant="inline"
+                      ariaLabel="颜色"
+                      placeholder="颜色"
+                      disabled={formLocked}
+                      choices={choices}
+                      value={row.color}
+                      onChange={v => applyRowSpecChange(row.key, 'color', v)}
+                    />
+                  </span>
+                );
               }}
               renderFitCell={row => {
-                const entry = rowByKey.get(row.key)?.row, cached = productCacheRef.current.get(row.productId), rawFits = cached ? [...new Set(cached.colors.filter(c => c.colorName === row.color).map(c => c.fitName))] : [entry?.fitName ?? null], choices = rawFits.map(f => ({ value: f ?? '__DEFAULT__', label: f || '默认' }));
-                const fitLabel = entry?.fitName || '默认';
-                if (cached && choices.length <= 1) return <span className="rp-inline-readonly" title={fitLabel} onPointerDown={() => refreshRowSpecs(row.productId, row.productCode)}>{fitLabel}</span>;
-                return <span className="rp-inline-spec-wrap" onPointerDown={() => refreshRowSpecs(row.productId, row.productCode)} onFocus={() => refreshRowSpecs(row.productId, row.productCode)}><UiSelect variant="inline" ariaLabel="切换版型" disabled={formLocked} showSearch={false} choices={choices} value={entry?.fitName ?? '__DEFAULT__'} onChange={v => applyRowSpecChange(row.key, 'fit', v === '__DEFAULT__' ? null : v)} /></span>;
+                const entry = rowByKey.get(row.key)?.row;
+                const cached = productCacheRef.current.get(row.productId);
+                const colorMatched = cached ? cached.colors.filter(c => c.colorName === row.color) : [];
+                const fitSource = colorMatched.length ? colorMatched : (cached?.colors ?? []);
+                const rawFits = [...new Set(fitSource.map(c => c.fitName))];
+                const curFit = entry?.fitName ?? null;
+                if (!rawFits.includes(curFit)) rawFits.push(curFit);
+                const choices = rawFits.map(f => ({ value: f ?? '__DEFAULT__', label: f || '默认' }));
+                return (
+                  <span className="rp-inline-spec-wrap" onPointerDown={() => refreshRowSpecs(row.productId, row.productCode)} onFocus={() => refreshRowSpecs(row.productId, row.productCode)}>
+                    <UiSelect
+                      variant="inline"
+                      ariaLabel="版型"
+                      placeholder="版型"
+                      disabled={formLocked}
+                      choices={choices}
+                      value={curFit ?? '__DEFAULT__'}
+                      onChange={v => applyRowSpecChange(row.key, 'fit', v === '__DEFAULT__' ? null : v)}
+                    />
+                  </span>
+                );
               }}
             />
           </div>
