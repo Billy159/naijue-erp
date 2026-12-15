@@ -239,7 +239,7 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
     assert.equal(shell.includes('../../ui/tokens'), false, 'SettingsShell must not import private ui/tokens.ts');
     assert.equal(shell.includes('<UiFilterBar') && shell.includes('advancedFields:') && shell.includes('<UiDateRange') && shell.includes('footer={null}'), true, 'SettingsAuditDrawerV2 must keep UiFilterBar, UiDateRange, and footer={null}');
     assert.equal(shell.includes('SettingsBinaryMultiFilter') && shell.includes('SettingsInstantFilterBar') && shell.includes('useSettingsNotice') && shell.includes('useDebouncedCallback'), true, 'SettingsShell must provide multi-select binary filter, instant filter bar, notice hook, and debounce hook');
-    assert.equal(shell.includes('target?: SettingsAuditTarget') && shell.includes('onViewAudit?:') && shell.includes('autoFocusFirst?:') && shell.includes('code?: string'), true, 'SettingsShell must support single-record audit target, auto-focus, header code, and no DB version footer');
+    assert.equal(shell.includes('target?: SettingsAuditTarget') && shell.includes('onViewAudit?:') && shell.includes('secondaryAction?:') && shell.includes('autoFocusFirst?:') && shell.includes('code?: string') && shell.includes('onPopupScroll='), true, 'SettingsShell must support single-record audit target, drawer toggle action, auto-focus, header code, and customer scroll pagination');
     assert.equal(shell.includes('footerLeft'), false, 'SettingsEditorDrawer must not expose DB version footer bar');
     assert.equal(shell.includes('td-head-actions') && shell.includes('nj-field-err-wrap') && shell.includes('nj-original-caret') && shell.includes('<form'), true, 'SettingsShell must align actions to top-right extra, reuse Drawer.css validation classes, keep caret parity, and support Enter submit');
     assert.equal(shell.includes('SettingsSplitWorkbench') || shell.includes('SettingsReferenceSelect') || shell.includes('SettingsObjectAuditCard'), false, 'Must not reintroduce generic split workbench, hand-rolled reference select, or per-edit mini audit sidebar');
@@ -274,7 +274,7 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
     }
     for (const file of ['StoresPageV2.tsx', 'PartiesPageV2.tsx', 'PaymentsPageV2.tsx'] as const) {
       const src = read(`../src/v2/pages/settings/${file}`);
-      assert.equal(src.includes('确认停用') && src.includes('确认恢复') && src.includes('状态已更新'), true, `${file} must provide row-end toggle with confirmation modal and already-transitioned guard`);
+      assert.equal(src.includes('确认停用') && src.includes('确认恢复') && src.includes('状态已更新') && src.includes('secondaryAction='), true, `${file} must provide row-end toggle, drawer header toggle fallback, confirmation modal, and already-transitioned guard`);
       assert.equal(src.includes('title="使用状态"'), false, `${file} must not duplicate enabled toggle dropdown inside edit drawer`);
     }
 

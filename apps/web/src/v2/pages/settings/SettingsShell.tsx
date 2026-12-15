@@ -161,6 +161,7 @@ export function SettingsEditorDrawer(p: {
   readonly okDisabled?: boolean;
   readonly okTitle?: string | undefined;
   readonly onViewAudit?: (() => void) | undefined;
+  readonly secondaryAction?: { readonly label: string; readonly danger?: boolean; readonly disabled?: boolean; readonly title?: string | undefined; readonly onClick: () => void } | undefined;
   readonly onCancel: () => void;
   readonly onOk?: (() => void) | undefined;
   readonly discardPrompt?: { readonly visible: boolean; readonly title?: string; readonly body?: string; readonly onKeepEditing: () => void; readonly onDiscard: () => void };
@@ -178,7 +179,7 @@ export function SettingsEditorDrawer(p: {
     <>
       <UiDrawer
         visible={p.visible}
-        width={isStaff ? 560 : 520}
+        width={580}
         className={isStaff ? 'nj-settings-drawer nj-settings-drawer--staff' : 'nj-settings-drawer'}
         bodyClassName="td-drawer-body"
         closeLabel="返回列表"
@@ -193,9 +194,21 @@ export function SettingsEditorDrawer(p: {
           </div>
         }
         extra={
-          !p.loading && (p.onOk || p.onViewAudit) ? (
+          !p.loading && (p.onOk || p.onViewAudit || p.secondaryAction) ? (
             <div className="td-head-actions">
               {p.onViewAudit ? <UiButton type="text" className="td-ghost-btn" onClick={p.onViewAudit}>操作记录</UiButton> : null}
+              {p.secondaryAction ? (
+                <UiButton
+                  type="text"
+                  status={p.secondaryAction.danger ? 'danger' : 'default'}
+                  className={p.secondaryAction.danger ? 'td-ghost-btn nj-settings-head-danger' : 'td-ghost-btn'}
+                  disabled={Boolean(p.secondaryAction.disabled)}
+                  {...(p.secondaryAction.title ? { title: p.secondaryAction.title } : {})}
+                  onClick={p.secondaryAction.onClick}
+                >
+                  {p.secondaryAction.label}
+                </UiButton>
+              ) : null}
               {p.onOk ? <>
                 <UiButton onClick={p.onCancel} disabled={Boolean(p.okLoading)}>{p.cancelLabel ?? '取消'}</UiButton>
                 <UiButton type="primary" status={p.okDanger ? 'danger' : 'default'} loading={Boolean(p.okLoading)} disabled={Boolean(p.okDisabled)} {...(p.okTitle ? { title: p.okTitle } : {})} onClick={p.onOk}>{p.okLabel ?? '保存'}</UiButton>
@@ -321,12 +334,18 @@ export function toDirectoryChoices(items: readonly SettingsReference[], selected
 export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope: ReadScope; readonly reader: SettingsDirectoryReader | undefined; readonly selected: SettingsReference | null; readonly disabled?: boolean; readonly placeholder?: string; readonly onChange: (v: SettingsReference | null) => void }) {
   const { scope, reader, selected, disabled = false } = p;
   const [open, setOpen] = useState(false);
-  const [items, setItems] = useState<readonly SettingsReference[]>([]);
+  const [listState, setListState] = useState<{ readonly items: readonly SettingsReference[]; readonly total: number; readonly exhausted: boolean }>({ items: [], total: 0, exhausted: false });
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreErr, setLoadMoreErr] = useState(false);
   const openRef = useRef(false);
   const mountedRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queryRef = useRef('');
+  const pageRef = useRef(1);
+  const loadingRef = useRef(false);
+  const loadingMoreRef = useRef(false);
   openRef.current = open;
 
   useEffect(() => {
@@ -338,16 +357,49 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
     };
   }, []);
 
-  const load = useCallback((q: string) => {
+  const loadPage = useCallback((q: string, nextPage: number, append: boolean) => {
     if (!reader || !scope.active || !mountedRef.current || !openRef.current) return;
+    if (append && (loadingRef.current || loadingMoreRef.current)) return;
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
-    setLoading(true);
-    void reader.read('customers', { search: q.trim(), page: 1, pageSize: 50, hallId: null }, ac.signal)
-      .then(res => { if (!ac.signal.aborted && mountedRef.current && scope.active) setItems(res.items); })
-      .catch(() => {})
-      .finally(() => { if (mountedRef.current && abortRef.current === ac) setLoading(false); });
+    const trimmed = q.trim();
+    if (!append) {
+      loadingRef.current = true;
+      loadingMoreRef.current = false;
+      setLoading(true);
+      setLoadingMore(false);
+      setLoadMoreErr(false);
+    } else {
+      loadingMoreRef.current = true;
+      setLoadingMore(true);
+      setLoadMoreErr(false);
+    }
+    void reader.read('customers', { search: trimmed, page: nextPage, pageSize: 50, hallId: null }, ac.signal)
+      .then(res => {
+        if (ac.signal.aborted || !mountedRef.current || !scope.active) return;
+        queryRef.current = trimmed;
+        pageRef.current = nextPage;
+        setListState(prev => {
+          if (!append) {
+            return { items: res.items, total: res.total, exhausted: res.items.length === 0 || res.items.length >= res.total };
+          }
+          const seen = new Set(prev.items.map(it => it.id));
+          const merged = [...prev.items, ...res.items.filter(it => !seen.has(it.id))];
+          return { items: merged, total: res.total, exhausted: res.items.length === 0 || merged.length >= res.total };
+        });
+      })
+      .catch(() => {
+        if (!ac.signal.aborted && mountedRef.current && append) setLoadMoreErr(true);
+      })
+      .finally(() => {
+        if (mountedRef.current && abortRef.current === ac) {
+          loadingRef.current = false;
+          loadingMoreRef.current = false;
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      });
   }, [reader, scope]);
 
   useEffect(() => {
@@ -355,17 +407,24 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
       abortRef.current?.abort();
       abortRef.current = null;
       if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+      loadingRef.current = false;
+      loadingMoreRef.current = false;
       setLoading(false);
+      setLoadingMore(false);
+      setLoadMoreErr(false);
       return;
     }
-    load('');
+    loadPage('', 1, false);
     return () => {
       abortRef.current?.abort();
       abortRef.current = null;
       if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+      loadingRef.current = false;
+      loadingMoreRef.current = false;
     };
-  }, [open, load]);
+  }, [open, loadPage]);
 
+  const { items, total, exhausted } = listState;
   const map = useMemo(() => {
     const m = new Map<string, SettingsReference>();
     for (const it of items) m.set(it.id, it);
@@ -375,6 +434,12 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
     }
     return m;
   }, [items, selected]);
+
+  const hasMore = !exhausted && items.length < total;
+  const triggerNext = () => {
+    if (!hasMore || loadingRef.current || loadingMoreRef.current) return;
+    loadPage(queryRef.current, pageRef.current + 1, true);
+  };
 
   return (
     <Select
@@ -395,15 +460,31 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
         </svg>
       }
       onVisibleChange={setOpen}
+      onPopupScroll={el => {
+        if (!el || !hasMore || loading || loadingMore) return;
+        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 36) triggerNext();
+      }}
       onSearch={(q, reason) => {
         if (!openRef.current || reason !== 'manual') return;
         if (timerRef.current) clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => { if (openRef.current && mountedRef.current) load(q); }, 180);
+        timerRef.current = setTimeout(() => { if (openRef.current && mountedRef.current) loadPage(q, 1, false); }, 180);
       }}
       triggerProps={{ className: 'nj-popup', classNames: 'nj-instant', duration: 0, popupAlign: POPUP_ALIGN, position: 'bl', autoAlignPopupWidth: true, autoAlignPopupMinWidth: true }}
       dropdownMenuClassName="nj-select-menu"
       dropdownMenuStyle={{ maxHeight: 'var(--nj-popup-max-height)' }}
-      dropdownRender={menu => <div className="nj-select-panel nj-select-panel--single">{menu}</div>}
+      dropdownRender={menu => (
+        <div className="nj-select-panel nj-select-panel--single">
+          {menu}
+          {!loading && items.length > 0 && (hasMore || loadingMore || loadMoreErr || total > 50) ? (
+            <div className="nj-settings-select-foot">
+              <span>{loadingMore ? '正在加载更多客户…' : loadMoreErr ? '加载更多失败' : hasMore ? `已显示 ${items.length} / ${total} 个客户` : `已加载全部 ${total} 个客户`}</span>
+              {loadMoreErr || (hasMore && !loadingMore) ? (
+                <UiButton type="text" onMouseDown={e => e.preventDefault()} onClick={triggerNext}>{loadMoreErr ? '重试' : '加载更多'}</UiButton>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      )}
       renderFormat={(_opt, val) => map.get(String(val ?? ''))?.name ?? '名称未提供'}
       onChange={val => p.onChange(val ? (map.get(String(val)) ?? null) : null)}
     >
