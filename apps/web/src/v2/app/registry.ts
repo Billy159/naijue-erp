@@ -15,6 +15,7 @@ import { PurchasePageV2, type PurchaseRouteState } from '../pages/purchase/Purch
 import { parsePurchaseSubRouteHash } from '../pages/purchase/model.ts';
 import { DispatchPageV2, type DispatchRouteState } from '../pages/dispatch/DispatchPageV2.tsx';
 import { formatDispatchRouteHash, parseDispatchRouteHash } from '../pages/dispatch/model.ts';
+import { ReplenishPageV2, type ReplenishRouteState } from '../pages/replenish/ReplenishPageV2.tsx';
 import type { V2Session } from './runtime.ts';
 import {
   canAccessRoute,
@@ -101,5 +102,16 @@ export const V2_ROUTE_REGISTRY: readonly V2RegisteredRoute[] = [
     component: PurchasePageV2,
   },
   ...FINANCE_V2_ROUTES,
+  {
+    key: 'replenish',
+    label: '补货表',
+    defaultHash: '#replenish',
+    matchPath: path => path === 'replenish' || path.startsWith('replenish/'),
+    parseHash: (rawHash): ReplenishRouteState => parseDocumentSubRouteHash('replenish', rawHash),
+    formatHash: (state: ReplenishRouteState) => formatDocumentSubRouteHash('replenish', state),
+    canAccess: subject => canAccessRoute('replenish', subject),
+    prompts: createDocumentRoutePrompts('补货表'),
+    component: ReplenishPageV2,
+  },
   ...SETTINGS_V2_ROUTES,
 ];
