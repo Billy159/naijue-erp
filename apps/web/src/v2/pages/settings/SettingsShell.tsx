@@ -474,7 +474,7 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
       renderFormat={(_opt, val) => map.get(String(val ?? ''))?.name ?? '名称未提供'}
       onChange={val => p.onChange(val ? (map.get(String(val)) ?? null) : null)}
     >
-      {[...map.values()].map(it => (
+      {items.map(it => (
         <Select.Option key={it.id} value={it.id}>
           <span className="nj-choice"><span title={it.name ?? '名称未提供'}>{it.name ?? '名称未提供'}</span></span>
         </Select.Option>
