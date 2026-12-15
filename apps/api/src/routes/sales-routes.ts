@@ -28,15 +28,16 @@ export interface SalesRoutesOptions {
   readonly now: () => string;
   readonly currentForms?: { readonly authorization: CurrentFormAuthorization } | undefined;
   readonly documentCommands?: PostgresDocumentCommandsCapability | undefined;
+  readonly mvccCache?: import("../../../../adapters/postgres/src/mvcc-domain-cache.ts").MvccDomainCache | undefined;
 }
 
 export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOptions): void {
-  const { pool, auth, authorization, issuer, now, currentForms, documentCommands } = input;
+  const { pool, auth, authorization, issuer, now, currentForms, documentCommands, mvccCache } = input;
   const { authenticate } = auth;
 
   if (issuer) {
     const ordinary: NativeOrdinaryDocumentListOptions = { profile: "source-confirmed-unified-native-v1", runtime27: issuer.ordinaryRead };
-    const lists = new PostgresOrdinaryDocumentListReader(pool, ordinary);
+    const lists = new PostgresOrdinaryDocumentListReader(pool, ordinary, mvccCache);
     const sales = new PostgresSalesQueryReader(pool, ordinary, "EXACT35");
     app.register(createSalesQueryHttpPlugin({
       authenticate,
@@ -60,7 +61,7 @@ export function registerSalesRoutes(app: FastifyInstance, input: SalesRoutesOpti
   if (currentForms) {
     app.register(createCurrentFormHttpPlugin({
       authenticate,
-      reader: new PostgresCurrentFormReader(pool, currentForms.authorization, issuer ? { runtime27Ordinary: issuer.ordinaryRead } : undefined),
+      reader: new PostgresCurrentFormReader(pool, currentForms.authorization, issuer ? { runtime27Ordinary: issuer.ordinaryRead, ...(mvccCache ? { mvccCache } : {}) } : undefined),
     }));
   }
 

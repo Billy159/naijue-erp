@@ -143,8 +143,11 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
     let bytes: Buffer; try { bytes = await readFile(abs); } catch { throw new ProductColorPhotoError("PRODUCT_IMAGE_NOT_FOUND", "图片文件不存在", 404); }
     return reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").header("X-Content-Type-Options", "nosniff").type(variant === "thumbnail" ? "image/webp" : row.mime).send(bytes);
   }
+  const retouchedManifestCache = new Map<string, boolean>();
   async function isRetouchedManifest(fileRef: string): Promise<boolean> {
     if (!fileRef.startsWith("staged-product-media:")) return false;
+    const hit = retouchedManifestCache.get(fileRef);
+    if (hit !== undefined) return hit;
     const uploadId = fileRef.slice("staged-product-media:".length);
     if (!UUID_RE.test(uploadId)) return false;
     const abs = path.resolve(mediaRoot, path.posix.join("stages", uploadId, "manifest.json"));
@@ -153,7 +156,10 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
       const st = await lstat(abs);
       if (!st.isFile() || st.isSymbolicLink() || st.size > 16384) return false;
       const parsed = JSON.parse(await readFile(abs, "utf8")) as { commandKey?: unknown };
-      return typeof parsed.commandKey === "string" && parsed.commandKey.startsWith("retouch-");
+      const ok = typeof parsed.commandKey === "string" && parsed.commandKey.startsWith("retouch-");
+      if (retouchedManifestCache.size >= 4096) { const o = retouchedManifestCache.keys().next().value; if (o !== undefined) retouchedManifestCache.delete(o); }
+      retouchedManifestCache.set(fileRef, ok);
+      return ok;
     } catch { return false; }
   }
   async function deliverRetouchedFile(imageId: string, variant: string, downloadName: string | undefined, reply: FastifyReply) {

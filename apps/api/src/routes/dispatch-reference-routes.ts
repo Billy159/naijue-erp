@@ -12,10 +12,11 @@ export interface DispatchReferenceRoutesOptions {
   readonly auth: RegisteredAuthRoutes;
   readonly now: () => string;
   readonly transferDependencies?: TransferDependencies | null;
+  readonly mvccCache?: import("../../../../adapters/postgres/src/mvcc-domain-cache.ts").MvccDomainCache | undefined;
 }
 
 export function registerDispatchReferenceRoutes(app: FastifyInstance, input: DispatchReferenceRoutesOptions): void {
-  const store = new PostgresDispatchReferenceStore(input.pool);
+  const store = new PostgresDispatchReferenceStore(input.pool, input.mvccCache);
   const transferDeps = input.transferDependencies;
   const transferService = transferDeps ? createTransferService(transferDeps) : null;
   const executeTransferCommand = transferDeps && transferService

@@ -133,8 +133,9 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
   private readonly pool: PgPool;
   private hasReplenishmentConfigTable: boolean | null = null;
   private readonly readModel = new MerchandiseIncrementalReadModel();
+  private readonly mvccCache: import("./mvcc-domain-cache.ts").MvccDomainCache | undefined;
 
-  constructor(pool: PgPool) { this.pool = pool; }
+  constructor(pool: PgPool, mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache) { this.pool = pool; this.mvccCache = mvccCache; }
 
   private async checkReplenishmentConfigExists(q: (sql: string, params?: unknown[]) => Promise<{ readonly rows: readonly Record<string, unknown>[] }>): Promise<boolean> {
     if (this.hasReplenishmentConfigTable === true) return true;
@@ -185,8 +186,10 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
   }
 
   getAnalysisMeta(canViewProfit: boolean) {
-    return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "AnalysisMeta" },
-      async q => readAnalysisMeta(q, await this.resolveSourceWarehouse(q), canViewProfit));
+    return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "AnalysisMeta" }, async q => {
+      const compute = async () => readAnalysisMeta(q, await this.resolveSourceWarehouse(q), canViewProfit);
+      return this.mvccCache ? this.mvccCache.getOrCompute(q, ["CATALOG", "REPLENISH"], "disp:ameta", String(canViewProfit), compute) : compute();
+    });
   }
 
   queryAnalysisList(filter: AnalysisListFilter) {
@@ -207,15 +210,13 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
 
   async getMeta(): Promise<DispatchReferenceMetaDto> {
     return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "DispatchReferenceMeta" }, async q => {
-      const src = await this.resolveSourceWarehouse(q);
-      const storesRes = await q(`SELECT h.id AS hall_id, h.name AS hall_name,
-        COALESCE(dw.id, (SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id = h.id AND w.enabled = true ORDER BY w.name ASC LIMIT 1)) AS default_warehouse_id
-        FROM naijue_erp.hall h LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true
-        WHERE h.enabled = true AND ($1::uuid IS NULL OR h.id <> $1::uuid) ORDER BY h.name ASC`, [src.hallId]);
-      const catsRes = await q(`SELECT id AS category_id, name AS category_name FROM naijue_erp.product_category WHERE deleted_at IS NULL ORDER BY display_order ASC, name ASC`);
-      const stores: DispatchStoreOption[] = storesRes.rows.map(r => ({ hallId: String(r.hall_id), hallName: String(r.hall_name), defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null }));
-      const categories: DispatchCategoryOption[] = catsRes.rows.map(r => ({ categoryId: String(r.category_id), categoryName: String(r.category_name) }));
-      return { sourceWarehouseId: src.warehouseId, sourceWarehouseName: src.warehouseName, stores, categories };
+      const compute = async () => {
+        const src = await this.resolveSourceWarehouse(q);
+        const storesRes = await q(`SELECT h.id AS hall_id, h.name AS hall_name, COALESCE(dw.id, (SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id = h.id AND w.enabled = true ORDER BY w.name ASC LIMIT 1)) AS default_warehouse_id FROM naijue_erp.hall h LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true WHERE h.enabled = true AND ($1::uuid IS NULL OR h.id <> $1::uuid) ORDER BY h.name ASC`, [src.hallId]);
+        const catsRes = await q(`SELECT id AS category_id, name AS category_name FROM naijue_erp.product_category WHERE deleted_at IS NULL ORDER BY display_order ASC, name ASC`);
+        return { sourceWarehouseId: src.warehouseId, sourceWarehouseName: src.warehouseName, stores: storesRes.rows.map(r => ({ hallId: String(r.hall_id), hallName: String(r.hall_name), defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null })), categories: catsRes.rows.map(r => ({ categoryId: String(r.category_id), categoryName: String(r.category_name) })) };
+      };
+      return this.mvccCache ? this.mvccCache.getOrCompute(q, ["CATALOG", "REPLENISH"], "disp:meta", "all", compute) : compute();
     });
   }
 

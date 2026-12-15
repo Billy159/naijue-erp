@@ -57,9 +57,13 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
   private readonly runtime27: Runtime27CommandCapability | null;
   private readonly ordinaryRead: OrdinaryDocumentRuntime27Capability | null;
   private readonly now: () => string;
+  private readonly mvccCache: import("./mvcc-domain-cache.ts").MvccDomainCache | undefined;
 
-  constructor(pool: PgSalesPool, options?: { readonly runtime27?: Runtime27CommandCapability; readonly ordinaryRead?: OrdinaryDocumentRuntime27Capability; readonly now?: () => string }) {
-    this.pool = pool; this.runtime27 = options?.runtime27 ?? null; this.ordinaryRead = options?.ordinaryRead ?? null; this.now = options?.now ?? (() => new Date().toISOString());
+  constructor(pool: PgSalesPool, options?: { readonly runtime27?: Runtime27CommandCapability; readonly ordinaryRead?: OrdinaryDocumentRuntime27Capability; readonly now?: () => string; readonly mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache }) {
+    this.pool = pool; this.runtime27 = options?.runtime27 ?? null; this.ordinaryRead = options?.ordinaryRead ?? null; this.now = options?.now ?? (() => new Date().toISOString()); this.mvccCache = options?.mvccCache;
+  }
+  private cached<T>(client: PgSalesClient, bucket: string, key: string, fn: () => Promise<T>): Promise<T> {
+    return this.mvccCache ? this.mvccCache.getOrCompute((s, v) => client.query(s, v), ["CATALOG", "LABELS"], bucket, key, fn) : fn();
   }
 
   private async resolveActor(client: PgSalesClient, actor: ActorContext, requireManage: boolean): Promise<LabelActor> {
@@ -100,7 +104,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
 
   async searchProducts(actor: ActorContext, input: { readonly search: string; readonly labelKind: LabelKind; readonly page: number; readonly pageSize: number }): Promise<{ readonly items: readonly LabelProductSearchItem[]; readonly total: number }> {
     const page = checkedPage(input.page, 1, 100_000), pageSize = checkedPage(input.pageSize, 20, 100), q = input.search.trim();
-    return this.runRead(actor, async (client) => {
+    return this.runRead(actor, client => this.cached(client, "lbl:search", JSON.stringify([input.labelKind, q, page, pageSize]), async () => {
       const countParams: unknown[] = [], params: unknown[] = [input.labelKind];
       let countWhere = `p.deleted_at IS NULL AND p.enabled = true`, where = countWhere;
       let orderBy = `(lt.id IS NOT NULL) DESC, p.product_code ASC`;
@@ -126,12 +130,12 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
          WHERE ${where} ORDER BY ${orderBy} LIMIT $${params.length - 1} OFFSET $${params.length}`, params,
       )).rows;
       return { total, items: rows.map(r => ({ productId: entityId("product", String(r.product_id)), productCode: String(r.product_code), productName: String(r.product_name), categoryName: String(r.category_name ?? ""), seasonName: String(r.season_name ?? ""), sizeGroupName: String(r.size_group_name ?? ""), retailPrice: r.retail_price === null ? null : String(r.retail_price), template: mapOptTemplate(r) })) };
-    });
+    }));
   }
 
   async readProductWorkspace(actor: ActorContext, productIdRaw: string, labelKind: LabelKind): Promise<LabelProductWorkspace> {
     const productId = entityId("product", productIdRaw);
-    return this.runRead(actor, async (client) => {
+    return this.runRead(actor, client => this.cached(client, "lbl:ws", `${productId}:${labelKind}`, async () => {
       const pRow = (await client.query(
         `/* label:workspace-product */ SELECT p.id AS product_id, p.product_code, p.name AS product_name, coalesce(pc.name, '') AS category_name,
          p.size_group_id, sg.name AS size_group_name, CASE WHEN p.retail_price IS NULL THEN NULL ELSE p.retail_price::text END AS retail_price,
@@ -173,12 +177,12 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
         }),
       }));
       return { productId, productCode: String(pRow.product_code), productName: String(pRow.product_name), categoryName, garmentScope, sizeGroupId, sizeGroupName: String(pRow.size_group_name), retailPrice: pRow.retail_price === null ? null : String(pRow.retail_price), labelKind, template: mapOptTemplate(pRow), sizes, rows: [...rowMap.values()], fits, fitSizeMappings };
-    });
+    }));
   }
 
   async listTemplates(actor: ActorContext, input: { readonly labelKind: LabelKind; readonly search: string; readonly status: "ALL" | "READY" | "MISSING"; readonly careWidth: string | null; readonly page: number; readonly pageSize: number }): Promise<LabelTemplateListResult> {
     const page = checkedPage(input.page, 1, 100_000), pageSize = checkedPage(input.pageSize, 50, 200), q = input.search.trim();
-    return this.runRead(actor, async (client) => {
+    return this.runRead(actor, client => this.cached(client, "lbl:tpls", JSON.stringify([input.labelKind, q, input.status, input.careWidth ?? null, page, pageSize]), async () => {
       const params: unknown[] = [input.labelKind];
       let where = `p.deleted_at IS NULL AND p.enabled = true`;
       if (q.length > 0) { params.push(`%${escapeLike(q)}%`); where += ` AND (p.product_code ILIKE $${params.length} ESCAPE '\\' OR p.name ILIKE $${params.length} ESCAPE '\\' OR coalesce(lt.file_name, '') ILIKE $${params.length} ESCAPE '\\')`; }
@@ -197,7 +201,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
          WHERE ${where} ORDER BY (lt.id IS NOT NULL) DESC, lt.updated_at DESC NULLS LAST, p.product_code ASC LIMIT $${params.length - 1} OFFSET $${params.length}`, params,
       )).rows;
       return { total, page, pageSize, items: rows.map(r => ({ productId: entityId("product", String(r.product_id)), productCode: String(r.product_code), productName: String(r.product_name), categoryName: String(r.category_name ?? ""), template: mapOptTemplate(r) })) };
-    });
+    }));
   }
 
   async uploadTemplate(actor: ActorContext, input: { readonly productId: string; readonly labelKind: LabelKind; readonly fileName: string; readonly careWidth: string | null; readonly expectedTemplateId?: string | null; readonly expectedSha256?: string | null; readonly expectedVersion?: number | null; readonly bytes: Buffer }): Promise<LabelTemplateMeta> {

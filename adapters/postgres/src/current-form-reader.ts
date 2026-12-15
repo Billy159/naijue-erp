@@ -145,13 +145,15 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
   private readonly recommendationTimeoutMillis: number;
   private readonly excludeHistoricalCustomers: boolean;
   private readonly runtime27Ordinary: OrdinaryDocumentRuntime27Capability | undefined;
-  constructor(pool: PgPool, authorization: CurrentFormAuthorization, options?: { readonly recommendationTimeoutMillis?: number; readonly historicalCustomerExclusion?: HistoricalCustomerExclusionCapability; readonly runtime27Ordinary?: OrdinaryDocumentRuntime27Capability }) {
+  private readonly mvccCache: import("./mvcc-domain-cache.ts").MvccDomainCache | undefined;
+  constructor(pool: PgPool, authorization: CurrentFormAuthorization, options?: { readonly recommendationTimeoutMillis?: number; readonly historicalCustomerExclusion?: HistoricalCustomerExclusionCapability; readonly runtime27Ordinary?: OrdinaryDocumentRuntime27Capability; readonly mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache }) {
     if (typeof pool?.connect !== "function" || typeof authorization?.authorize !== "function")
       throw new TypeError("Current forms require an explicit PostgreSQL pool and trusted form authorization provider");
     const timeout = options?.recommendationTimeoutMillis ?? 250;
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 1000) throw new TypeError("Optional account recommendation timeout must be an integer from 1 through 1000 milliseconds");
     this.excludeHistoricalCustomers = historicalCustomerExclusionEnabled(pool, options?.historicalCustomerExclusion ?? null);
     this.runtime27Ordinary = options?.runtime27Ordinary ? checkedOrdinaryDocumentListOptions({profile: "source-confirmed-unified-native-v1", runtime27: options.runtime27Ordinary}).runtime27 : undefined;
+    this.mvccCache = options?.mvccCache;
     this.pool = pool; this.authorize = authorization.authorize.bind(authorization); this.recommendationTimeoutMillis = timeout;
   }
   private async identity(query: Query, actor: ActorContext): Promise<{ readonly identity: CurrentFormIdentity; readonly roles: readonly StaffRole[] }> {
@@ -462,37 +464,55 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           "INVALID_DATABASE_VALUE", "Unexpected self salesperson identity");
         return this.decodedPage(parameters, BigInt(rows.length), rows, decode);
       }
-      if (parameters.kind === "paymentAccount") return this.paymentAccounts(query, parameters, identity, signal, from, where, columns, values, decode);
-      const result=await this.page(query, parameters, from, where, columns, order, values, decode, orderValues);
-      return (parameters.kind==="customer"||parameters.kind==="warehouse")?Object.freeze({...result,recommendationAvailability:parameters.hallId!==null?"AVAILABLE" as const:"UNAVAILABLE" as const}):result;
+      if (parameters.kind === "paymentAccount") {
+        const runAcc = () => this.paymentAccounts(query, parameters, identity, signal, from, where, columns, values, decode);
+        return this.mvccCache ? this.mvccCache.getOrCompute(query, ["CATALOG", "SALES"], "cf:pay-acc", JSON.stringify([identity, grant, parameters]), runAcc) : runAcc();
+      }
+      const runRef = async () => {
+        const result = await this.page(query, parameters, from, where, columns, order, values, decode, orderValues);
+        return (parameters.kind === "customer" || parameters.kind === "warehouse") ? Object.freeze({ ...result, recommendationAvailability: parameters.hallId !== null ? "AVAILABLE" as const : "UNAVAILABLE" as const }) : result;
+      };
+      return this.mvccCache ? this.mvccCache.getOrCompute(query, ["CATALOG", "SALES"], "cf:sales-ref", JSON.stringify([identity, grant, roles, parameters]), runRef) : runRef();
     });
   }
   readTransferWarehouses(actor: ActorContext, input: CurrentTransferWarehouseQuery, signal: AbortSignal): Promise<CurrentFormPage<CurrentTransferWarehouse>> {
     const parameters = parseCurrentTransferWarehouseQuery(input);
     return this.snapshot(actor, { kind: "transfer-warehouses", parameters }, signal, async (query, _identity, grant) => {
-      const values: unknown[] = [parameters.search]; const scope = hallPredicate("w.hall_id", grant, values);
-      const nonzero = "EXISTS (SELECT 1 FROM naijue_erp.inventory_balance b WHERE b.warehouse_id = w.id AND b.quantity <> 0)";
-      return this.page(query, parameters, "FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id = w.hall_id",
-        `${scope} AND w.enabled AND (strpos(lower(w.name), lower($1::text)) > 0 OR strpos(lower(h.name), lower($1::text)) > 0)`,
-        `w.id, w.name, w.hall_id, h.name AS hall_name, w.enabled, h.enabled AS hall_enabled, h.allow_negative_stock, ${nonzero} AS has_nonzero_inventory`,
-        `w.name COLLATE "C", w.id`, values, row => {
-          const enabled = booleanValue(row.enabled), hasNonzeroInventory = booleanValue(row.has_nonzero_inventory);
-          requireDomain(enabled, "INVALID_DATABASE_VALUE", "Ineligible native transfer warehouse");
-          const hallId = id("hall", row.hall_id);
-          requireDomain(grant.kind === "all" || grant.hallIds.includes(hallId), "INVALID_DATABASE_VALUE", "Native transfer warehouse exceeds explicit form grant");
-          return Object.freeze({ id: id("warehouse", row.id), name: text(row.name), hallId, hallName: text(row.hall_name),
-            enabled, hallEnabled: booleanValue(row.hall_enabled), hasNonzeroInventory,
-            ...(row.allow_negative_stock !== undefined ? { allowNegativeStock: booleanValue(row.allow_negative_stock) } : {}) });
-        });
+      const runTw = () => {
+        const values: unknown[] = [parameters.search]; const scope = hallPredicate("w.hall_id", grant, values);
+        const nonzero = "EXISTS (SELECT 1 FROM naijue_erp.inventory_balance b WHERE b.warehouse_id = w.id AND b.quantity <> 0)";
+        return this.page(query, parameters, "FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id = w.hall_id",
+          `${scope} AND w.enabled AND (strpos(lower(w.name), lower($1::text)) > 0 OR strpos(lower(h.name), lower($1::text)) > 0)`,
+          `w.id, w.name, w.hall_id, h.name AS hall_name, w.enabled, h.enabled AS hall_enabled, h.allow_negative_stock, ${nonzero} AS has_nonzero_inventory`,
+          `w.name COLLATE "C", w.id`, values, row => {
+            const enabled = booleanValue(row.enabled), hasNonzeroInventory = booleanValue(row.has_nonzero_inventory);
+            requireDomain(enabled, "INVALID_DATABASE_VALUE", "Ineligible native transfer warehouse");
+            const hallId = id("hall", row.hall_id);
+            requireDomain(grant.kind === "all" || grant.hallIds.includes(hallId), "INVALID_DATABASE_VALUE", "Native transfer warehouse exceeds explicit form grant");
+            return Object.freeze({ id: id("warehouse", row.id), name: text(row.name), hallId, hallName: text(row.hall_name),
+              enabled, hallEnabled: booleanValue(row.hall_enabled), hasNonzeroInventory,
+              ...(row.allow_negative_stock !== undefined ? { allowNegativeStock: booleanValue(row.allow_negative_stock) } : {}) });
+          });
+      };
+      return this.mvccCache ? this.mvccCache.getOrCompute(query, ["CATALOG", "INVENTORY"], "cf:tw", JSON.stringify([grant, parameters]), runTw) : runTw();
     });
   }
   readProducts(actor: ActorContext, input: CurrentFormProductQuery, signal: AbortSignal): Promise<CurrentFormPage<CurrentFormProduct>> {
     const parameters = parseCurrentFormProductQuery(input);
     return this.snapshot(actor, { kind: "products", parameters }, signal, async (query, identity, grant) => {
       await this.formContext(query, identity, grant, parameters.context);
-      // Search only admitted native identities. EXISTS keeps a product with many
+      const computeProducts = async (): Promise<CurrentFormPage<CurrentFormProduct>> => {
+      // Search only admitted native identities. EXISTS / semi-join keeps a product with many
       // matching SKUs/main/old codes as one row in both the count and the page.
-      const codes = parameters.search.length < 6 ? "" : ` OR strpos(lower(p.system_item_code), lower($1::text)) > 0 OR EXISTS (
+      const trgmPat = `'%' || replace(replace(replace($1::text, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%'`;
+      const codes = parameters.search.length < 6 ? "" : (this.runtime27Ordinary && this.mvccCache)
+        ? ` OR p.system_item_code ILIKE ${trgmPat} ESCAPE '\\' OR p.id IN (
+          SELECT s.product_id FROM naijue_erp.sku s JOIN naijue_erp.product sp ON sp.id=s.product_id JOIN naijue_erp.color sc ON sc.id=s.color_id JOIN naijue_erp.fit sf ON sf.id=s.fit_id JOIN naijue_erp.size sz ON sz.id=s.size_id JOIN naijue_erp.size_group_member sm ON sm.size_group_id=sp.size_group_id AND sm.size_id=s.size_id
+          WHERE s.enabled AND sc.enabled AND sf.enabled AND sc.deleted_at IS NULL AND sf.deleted_at IS NULL AND s.sku_code ILIKE ${trgmPat} ESCAPE '\\'
+          UNION
+          SELECT s.product_id FROM naijue_erp.sku_barcode b JOIN naijue_erp.sku s ON s.id=b.sku_id JOIN naijue_erp.product sp ON sp.id=s.product_id JOIN naijue_erp.color sc ON sc.id=s.color_id JOIN naijue_erp.fit sf ON sf.id=s.fit_id JOIN naijue_erp.size sz ON sz.id=s.size_id JOIN naijue_erp.size_group_member sm ON sm.size_group_id=sp.size_group_id AND sm.size_id=s.size_id
+          WHERE b.enabled AND b.barcode_kind IN ('MAIN','CONFIRMED_OLD') AND b.barcode ILIKE ${trgmPat} ESCAPE '\\' AND s.enabled AND sc.enabled AND sf.enabled AND sc.deleted_at IS NULL AND sf.deleted_at IS NULL)`
+        : ` OR strpos(lower(p.system_item_code), lower($1::text)) > 0 OR EXISTS (
         SELECT 1 FROM naijue_erp.sku s
         JOIN naijue_erp.color sc ON sc.id=s.color_id JOIN naijue_erp.fit sf ON sf.id=s.fit_id
         JOIN naijue_erp.size sz ON sz.id=s.size_id
@@ -538,16 +558,21 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
           WHERE ib.status<>'IMPORTED' AND src.entity_type='PRODUCT' AND src.field_provenance->>'native_product_id'=p.id::text)`} AND
         (strpos(lower(p.product_code), lower($1::text)) > 0 OR strpos(lower(p.name), lower($1::text)) > 0${codes})`,
         `p.id, p.product_code, p.name, p.retail_price::text, p.minimum_price::text AS minimum_price${tierColSql}${wholesaleColsSql}, p.enabled, p.size_group_id, p.category_id, pc.name AS category_name`, `(lower(p.product_code) = lower($1::text)) DESC, p.product_code COLLATE "C", p.id`, [parameters.search], row => product(row, customerTier, includeWholesale), productOrderValues);
+      };
+      return this.mvccCache
+        ? this.mvccCache.getOrCompute(query, ["CATALOG", "SALES"], "cf:products", JSON.stringify([identity.role, grant, parameters.context.kind, parameters.customerId ?? null, parameters.search, parameters.page]), computeProducts)
+        : computeProducts();
     });
   }
   readProductSkus(actor: ActorContext, input: CurrentFormProductSkuQuery, signal: AbortSignal, includeStandardFit = false): Promise<CurrentFormPage<CurrentFormSku>> {
     const parameters = parseCurrentFormProductSkuQuery(input);
     return this.snapshot(actor, { kind: "product-skus", parameters }, signal, async (query, identity, grant) => {
       await this.formContext(query, identity, grant, parameters.context);
-      return this.page(query, parameters, SKU_JOINS, `${SKU_ENABLED}${this.runtime27Ordinary ? ` AND ${SKU_RETAINED27}` : ""} AND s.product_id = $1::uuid`, includeStandardFit ? SKU_COLUMNS + ", (f.code = '5') IS TRUE AS standard_fit" : SKU_COLUMNS, SKU_ORDER, [parameters.productId], row => {
+      const runSkus = () => this.page(query, parameters, SKU_JOINS, `${SKU_ENABLED}${this.runtime27Ordinary ? ` AND ${SKU_RETAINED27}` : ""} AND s.product_id = $1::uuid`, includeStandardFit ? SKU_COLUMNS + ", (f.code = '5') IS TRUE AS standard_fit" : SKU_COLUMNS, SKU_ORDER, [parameters.productId], row => {
         const result = sku(row); requireDomain(result.productId === parameters.productId, "INVALID_DATABASE_VALUE", "SKU does not match target product");
         return includeStandardFit ? { ...result, standardFit: row.standard_fit === true } : result;
       });
+      return this.mvccCache ? this.mvccCache.getOrCompute(query, ["CATALOG"], "cf:skus", JSON.stringify([parameters.productId, parameters.page, includeStandardFit]), runSkus) : runSkus();
     });
   }
   readSkuBatch(actor: ActorContext, input: CurrentFormSkuBatchQuery, signal: AbortSignal): Promise<readonly CurrentFormSku[]> {
@@ -632,25 +657,28 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
             : warehouseId === context.fromWarehouseId ? !enabled && !nonzero : !enabled) denied();
         }
       }
-      const rows = (await query(`/* current-form:barcode */ SELECT b.id binding_id,b.barcode,b.barcode_kind,b.enabled binding_enabled,
-        ${SKU_COLUMNS}, (to_jsonb(p)->>'deleted_at' IS NULL AND to_jsonb(c)->>'deleted_at' IS NULL AND to_jsonb(f)->>'deleted_at' IS NULL
-          AND NOT EXISTS(SELECT 1 FROM naijue_erp.product_category pc WHERE pc.id=p.category_id AND to_jsonb(pc)->>'deleted_at' IS NOT NULL)) references_retained,
-        ${this.runtime27Ordinary ? "NULL::boolean" : `NOT EXISTS(SELECT 1 FROM naijue_erp.import_source_row src JOIN naijue_erp.import_batch ib ON ib.id=src.batch_id
-          WHERE ib.status<>'IMPORTED' AND ((src.entity_type='SKU' AND src.field_provenance->'native_sku_import'->>'native_sku_id'=s.id::text)
-            OR (src.entity_type='BARCODE' AND src.field_provenance->>'native_sku_id'=s.id::text AND src.field_provenance->>'native_barcode'=b.barcode)))`} source_published
-        ${SKU_JOINS.replace("JOIN naijue_erp.size_group_member", "LEFT JOIN naijue_erp.size_group_member")}
-        JOIN naijue_erp.sku_barcode b ON b.sku_id=s.id
-        WHERE b.barcode COLLATE "C"=$1::text COLLATE "C" LIMIT 2`, [parameters.barcode])).rows;
-      requireDomain(rows.length <= 1, "INVALID_DATABASE_VALUE", "Exact native barcode resolves multiple identities");
-      const empty = (state: "NOT_FOUND" | "UNAVAILABLE"): CurrentFormBarcodeResult => Object.freeze({ state, barcode: parameters.barcode, binding: null, sku: null });
-      if (rows.length === 0) return empty("NOT_FOUND"); const row = rows[0]!;
-      const bindingId = id("barcode", row.binding_id);
-      requireDomain(row.barcode === parameters.barcode && (row.barcode_kind === "MAIN" || row.barcode_kind === "CONFIRMED_OLD"),
-        "INVALID_DATABASE_VALUE", "Exact retained barcode identity changed");
-      if (!booleanValue(row.binding_enabled) || !booleanValue(row.sku_enabled) || !booleanValue(row.product_enabled)
-        || !booleanValue(row.color_enabled) || !booleanValue(row.fit_enabled) || !booleanValue(row.references_retained) || (!this.runtime27Ordinary && !booleanValue(row.source_published))
-        || row.member_size_id !== row.size_id) return empty("UNAVAILABLE");
-      return Object.freeze({ state: "FOUND", barcode: parameters.barcode, binding: Object.freeze({ id: bindingId, kind: row.barcode_kind }), sku: sku(row) });
+      const lookupBarcode = async (): Promise<CurrentFormBarcodeResult> => {
+        const rows = (await query(`/* current-form:barcode */ SELECT b.id binding_id,b.barcode,b.barcode_kind,b.enabled binding_enabled,
+          ${SKU_COLUMNS}, (to_jsonb(p)->>'deleted_at' IS NULL AND to_jsonb(c)->>'deleted_at' IS NULL AND to_jsonb(f)->>'deleted_at' IS NULL
+            AND NOT EXISTS(SELECT 1 FROM naijue_erp.product_category pc WHERE pc.id=p.category_id AND to_jsonb(pc)->>'deleted_at' IS NOT NULL)) references_retained,
+          ${this.runtime27Ordinary ? "NULL::boolean" : `NOT EXISTS(SELECT 1 FROM naijue_erp.import_source_row src JOIN naijue_erp.import_batch ib ON ib.id=src.batch_id
+            WHERE ib.status<>'IMPORTED' AND ((src.entity_type='SKU' AND src.field_provenance->'native_sku_import'->>'native_sku_id'=s.id::text)
+              OR (src.entity_type='BARCODE' AND src.field_provenance->>'native_sku_id'=s.id::text AND src.field_provenance->>'native_barcode'=b.barcode)))`} source_published
+          ${SKU_JOINS.replace("JOIN naijue_erp.size_group_member", "LEFT JOIN naijue_erp.size_group_member")}
+          JOIN naijue_erp.sku_barcode b ON b.sku_id=s.id
+          WHERE b.barcode COLLATE "C"=$1::text COLLATE "C" LIMIT 2`, [parameters.barcode])).rows;
+        requireDomain(rows.length <= 1, "INVALID_DATABASE_VALUE", "Exact native barcode resolves multiple identities");
+        const empty = (state: "NOT_FOUND" | "UNAVAILABLE"): CurrentFormBarcodeResult => Object.freeze({ state, barcode: parameters.barcode, binding: null, sku: null });
+        if (rows.length === 0) return empty("NOT_FOUND"); const row = rows[0]!;
+        const bindingId = id("barcode", row.binding_id);
+        requireDomain(row.barcode === parameters.barcode && (row.barcode_kind === "MAIN" || row.barcode_kind === "CONFIRMED_OLD"),
+          "INVALID_DATABASE_VALUE", "Exact retained barcode identity changed");
+        if (!booleanValue(row.binding_enabled) || !booleanValue(row.sku_enabled) || !booleanValue(row.product_enabled)
+          || !booleanValue(row.color_enabled) || !booleanValue(row.fit_enabled) || !booleanValue(row.references_retained) || (!this.runtime27Ordinary && !booleanValue(row.source_published))
+          || row.member_size_id !== row.size_id) return empty("UNAVAILABLE");
+        return Object.freeze({ state: "FOUND", barcode: parameters.barcode, binding: Object.freeze({ id: bindingId, kind: row.barcode_kind }), sku: sku(row) });
+      };
+      return this.mvccCache ? this.mvccCache.getOrCompute(query, ["CATALOG"], "cf:barcode", parameters.barcode, lookupBarcode, 512) : lookupBarcode();
     });
   }
   readWarehouseStock(actor: ActorContext, input: CurrentFormWarehouseStockQuery, signal: AbortSignal): Promise<CurrentFormWarehouseStockResult> {

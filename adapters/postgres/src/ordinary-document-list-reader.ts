@@ -357,8 +357,9 @@ function transferTotalsSql(p: Predicate, maintained = false, statuses: readonly 
  * receipt scan, source reconciliation or cross-request transaction. Scripted tests are not PG engine proof. */
 export class PostgresOrdinaryDocumentListReader {
   readonly #pool: PgOrdinaryDocumentPool; readonly #options: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions;
-  constructor(pool: PgOrdinaryDocumentPool, options: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions) {
-    this.#options = checkedOrdinaryDocumentListOptions(options); if (typeof pool?.connect !== 'function') throw new TypeError('Explicit ordinary PostgreSQL pool required'); this.#pool = pool;
+  readonly #mvccCache: import('./mvcc-domain-cache.ts').MvccDomainCache | undefined;
+  constructor(pool: PgOrdinaryDocumentPool, options: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions, mvccCache?: import('./mvcc-domain-cache.ts').MvccDomainCache) {
+    this.#options = checkedOrdinaryDocumentListOptions(options); if (typeof pool?.connect !== 'function') throw new TypeError('Explicit ordinary PostgreSQL pool required'); this.#pool = pool; this.#mvccCache = mvccCache;
   }
   #snapshot<T>(kind: Kind, actor: ActorContext, scope: Scope, parameters: Parameters, signal: AbortSignal, work: (query: Query, p: Predicate, context: RevisionContext) => Promise<T>): Promise<T> {
     const active = () => { if (signal.aborted) throw new DomainError(kind === 'sales' ? 'SALES_READ_ABORTED' : 'TRANSFER_READ_ABORTED', 'Ordinary document read aborted'); };
@@ -414,24 +415,35 @@ export class PostgresOrdinaryDocumentListReader {
   }
   async #page<T>(kind: Kind, actor: ActorContext, scope: Scope, parameters: Parameters, signal: AbortSignal, decode: (row: Record<string, unknown>) => T): Promise<OrdinaryDocumentPage<T>> {
     return this.#snapshot(kind, actor, scope, parameters, signal, async (query, p, context) => {
-      const page = await this.#readPageRows(query, p, kind, parameters, true);
-      const { exactTotal, rows } = page;
-      const readRevision = pageRevision(context, parameters, page);
-      return { profile: 'ORDINARY_DOCUMENT_LIST_V1', page: parameters.page, pageSize: parameters.pageSize, exactTotal, readRevision, items: rows.map(decode) };
+      const dom = kind === 'sales' ? (['CATALOG', 'SALES'] as const) : (['CATALOG', 'TRANSFERS'] as const);
+      const cached = this.#mvccCache
+        ? await this.#mvccCache.getOrCompute(query, dom, `ord:page:${kind}`, JSON.stringify([context.queryIdentity, parameters.page, parameters.pageSize]), async () => {
+          const page = await this.#readPageRows(query, p, kind, parameters, true);
+          return { page, items: page.rows.map(decode) };
+        })
+        : await (async () => { const page = await this.#readPageRows(query, p, kind, parameters, true); return { page, items: page.rows.map(decode) }; })();
+      const readRevision = pageRevision(context, parameters, cached.page);
+      return { profile: 'ORDINARY_DOCUMENT_LIST_V1', page: parameters.page, pageSize: parameters.pageSize, exactTotal: cached.page.exactTotal, readRevision, items: cached.items };
     });
   }
   async #readTotalsRow(kind: Kind, query: Query, p: Predicate, parameters: Parameters, context: RevisionContext, expectedRevision: string): Promise<Record<string, unknown>> {
     requireDomain(expectedRevision.startsWith(pageRevisionVersion), 'DOCUMENT_READ_CHANGED', 'Refresh the page before reading totals');
-    // Compare the displayed page and its exact count in the same snapshot as the aggregate.
-    const page = await this.#readPageRows(query, p, kind, parameters);
+    const dom = kind === 'sales' ? (['CATALOG', 'SALES'] as const) : (['CATALOG', 'TRANSFERS'] as const);
+    const pageKey = JSON.stringify([context.queryIdentity, parameters.page, parameters.pageSize]);
+    const page = this.#mvccCache
+      ? (await this.#mvccCache.getOrCompute(query, dom, `ord:prow:${kind}`, pageKey, () => this.#readPageRows(query, p, kind, parameters)))
+      : await this.#readPageRows(query, p, kind, parameters);
     const current = pageRevision(context, parameters, page);
     requireDomain(current.slice(0, -cacheSuffixWidth) === expectedRevision.slice(0, -cacheSuffixWidth),
       'DOCUMENT_READ_CHANGED', 'Ordinary page changed; refresh the page before reading totals');
-    const maintained = this.#options.profile === 'source-confirmed-unified-native-v1' && await maintainedTotalsAvailable(query, kind);
-    const sql = kind === 'sales'
-      ? salesTotalsSql(p, maintained, parameters.filter.statuses)
-      : transferTotalsSql(p, maintained, parameters.filter.statuses);
-    const row = one(await query(sql, p.values));
+    const runTotals = async () => {
+      const maintained = this.#options.profile === 'source-confirmed-unified-native-v1' && await maintainedTotalsAvailable(query, kind);
+      const sql = kind === 'sales' ? salesTotalsSql(p, maintained, parameters.filter.statuses) : transferTotalsSql(p, maintained, parameters.filter.statuses);
+      return one(await query(sql, p.values));
+    };
+    const row = this.#mvccCache
+      ? await this.#mvccCache.getOrCompute(query, dom, `ord:tot:${kind}`, JSON.stringify([context.queryIdentity, parameters.filter.statuses]), runTotals)
+      : await runTotals();
     requireDomain(exact(row.exact_total, true) === page.exactTotal, 'INVALID_DATABASE_VALUE', 'Ordinary totals do not match the authorized count');
     return row;
   }

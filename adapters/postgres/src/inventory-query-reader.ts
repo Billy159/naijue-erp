@@ -367,9 +367,11 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
   private readonly runtime27: OrdinaryDocumentRuntime27Capability | undefined;
   private readonly observePageCheck: ((error: InventoryPageCheckError) => void) | undefined;
   private readonly observeProgress: ((progress: InventoryQueryProgress) => void) | undefined;
-  constructor(pool: PgInventoryQueryPool, seasonArray: ProductSeasonArrayCapability | null = null, retainedDelete: CatalogueRetainedDeleteCapability | null = null, runtime27?: OrdinaryDocumentRuntime27Capability, observePageCheck?: (error: InventoryPageCheckError) => void, observeProgress?: (progress: InventoryQueryProgress) => void) {
+  private readonly mvccCache: import("./mvcc-domain-cache.ts").MvccDomainCache | undefined;
+  constructor(pool: PgInventoryQueryPool, seasonArray: ProductSeasonArrayCapability | null = null, retainedDelete: CatalogueRetainedDeleteCapability | null = null, runtime27?: OrdinaryDocumentRuntime27Capability, observePageCheck?: (error: InventoryPageCheckError) => void, observeProgress?: (progress: InventoryQueryProgress) => void, mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache) {
     this.observePageCheck = observePageCheck;
     this.observeProgress = observeProgress;
+    this.mvccCache = mvccCache;
     if (typeof pool?.connect !== "function") throw new TypeError("Inventory query reader requires an explicit PostgreSQL pool");
     this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27 : undefined;
     this.retainedDelete = this.runtime27 ? true : catalogueRetainedDeleteEnabled(pool, retainedDelete);
@@ -513,29 +515,24 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     observe?.(false);
     return this.snapshot(read.signal, async query => {
       const batchId = await publishedBatch(query, !!this.runtime27), activeScope = await verifyWarehouses(query, scope, batchId, !!this.runtime27);
-      const values = parameters(activeScope, input.filter, batchId);
-      const colorIds = input.filter.colorIds ?? [];
-      const colorParam = colorIds.length ? 11 : undefined;
-      const pageParameters = colorIds.length
-        ? [...values, input.pageSize, String((input.page - 1) * input.pageSize), colorIds]
-        : [...values, input.pageSize, String((input.page - 1) * input.pageSize)];
-      const page = one(await query(`/* inventory:products */ ${catalog(this.seasonArray, colorParam)}${visibleStockProducts(colorParam)},
-        page_products AS (
-          ${productSelection(this.seasonArray)} JOIN visible_products visible ON visible.id=p.id
-          ORDER BY ${sizeGroupLabelRankSql("g.name")}, p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint
-        )
-        SELECT (SELECT count(*)::text FROM visible_products) AS exact_total,
-          (SELECT coalesce(sum(quantity), 0)::text FROM active_balances) AS known_quantity,
-          coalesce(jsonb_agg(page_products ORDER BY ${sizeGroupLabelRankSql("size_group_name")}, product_code COLLATE "C", id),'[]'::jsonb) AS page_rows
-        FROM page_products`, pageParameters));
-      const exactTotalProducts = count(page.exact_total);
-      const allMatchesTotal = total(aggregate(page.known_quantity), 0);
-      integrity(Array.isArray(page.page_rows), "Invalid visible inventory page");
-      const products = page.page_rows as Row[];
-      const { matrices } = await productMatrices(query, products, input, activeScope, batchId, !!this.runtime27, observe, false, false);
+      const computePage = async () => {
+        const values = parameters(activeScope, input.filter, batchId), colorIds = input.filter.colorIds ?? [], colorParam = colorIds.length ? 11 : undefined;
+        const pageParameters = colorIds.length ? [...values, input.pageSize, String((input.page - 1) * input.pageSize), colorIds] : [...values, input.pageSize, String((input.page - 1) * input.pageSize)];
+        const page = one(await query(`/* inventory:products */ ${catalog(this.seasonArray, colorParam)}${visibleStockProducts(colorParam)},
+          page_products AS (${productSelection(this.seasonArray)} JOIN visible_products visible ON visible.id=p.id ORDER BY ${sizeGroupLabelRankSql("g.name")}, p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint)
+          SELECT (SELECT count(*)::text FROM visible_products) AS exact_total, (SELECT coalesce(sum(quantity), 0)::text FROM active_balances) AS known_quantity,
+            coalesce(jsonb_agg(page_products ORDER BY ${sizeGroupLabelRankSql("size_group_name")}, product_code COLLATE "C", id),'[]'::jsonb) AS page_rows FROM page_products`, pageParameters));
+        const exactTotalProducts = count(page.exact_total), allMatchesTotal = total(aggregate(page.known_quantity), 0);
+        integrity(Array.isArray(page.page_rows), "Invalid visible inventory page");
+        let recordedCoverage: InventoryPageCoverage | undefined;
+        const { matrices } = await productMatrices(query, page.page_rows as Row[], input, activeScope, batchId, !!this.runtime27, cov => { recordedCoverage = cov; }, false, false);
+        return { exactTotalProducts, allMatchesTotal, matrices, recordedCoverage };
+      };
+      const cached = this.mvccCache ? await this.mvccCache.getOrCompute(query, ["CATALOG", "INVENTORY"], "inv:page", JSON.stringify([batchId, activeScope, input]), computePage) : await computePage();
+      if (cached.recordedCoverage) observe?.(cached.recordedCoverage);
       const readReference = `inventory:${randomUUID()}`;
-      return checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: input.page, pageSize: input.pageSize, exactTotalProducts,
-        products: matrices, warehouseLabels: activeScope.warehouses.map(row => row.label), allMatchesTotal, readReference } }, input, activeScope);
+      return checkedInventorySnapshot({ readReference, readiness: "ready", data: { page: input.page, pageSize: input.pageSize, exactTotalProducts: cached.exactTotalProducts,
+        products: cached.matrices, warehouseLabels: activeScope.warehouses.map(row => row.label), allMatchesTotal: cached.allMatchesTotal, readReference } }, input, activeScope);
     });
   }
   async readTotal(read: InventoryScopedRead<InventoryQuery>): Promise<InventoryReadSnapshot<InventoryFilterTotal>> {
@@ -543,20 +540,15 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     return this.snapshot(read.signal, async query => {
       const native = !!this.runtime27;
       const batchId = await publishedBatch(query, native), activeScope = await verifyWarehouses(query, scope, batchId, native);
-      const values = parameters(activeScope, input.filter, batchId);
-      const colorIds = input.filter.colorIds ?? [];
-      const colorParam = colorIds.length ? 9 : undefined;
-      const totalValues = colorIds.length ? [...values, colorIds] : values;
-      const readReference = `inventory-total:${randomUUID()}`;
-      const row = one(await query(`/* inventory:total */ ${catalog(this.seasonArray, colorParam)}
-        SELECT coalesce(sum(b.quantity), 0)::text AS known_quantity
-        FROM naijue_erp.inventory_balance b
-        JOIN authorized_warehouses w ON w.id = b.warehouse_id
-        JOIN naijue_erp.sku s ON s.id = b.sku_id
-        JOIN matched_products p ON p.id = s.product_id
-        WHERE b.quantity <> 0 AND (cardinality($6::uuid[]) = 0 OR s.fit_id = ANY($6::uuid[]))${colorParam ? ` AND s.color_id = ANY($${colorParam}::uuid[])` : ""}`, totalValues));
-      const allMatchesTotal = total(aggregate(row.known_quantity), 0);
-      return checkedInventoryTotalSnapshot({ readReference, readiness: "ready", data: { allMatchesTotal } });
+      const computeTotal = async () => {
+        const values = parameters(activeScope, input.filter, batchId), colorIds = input.filter.colorIds ?? [], colorParam = colorIds.length ? 9 : undefined;
+        const row = one(await query(`/* inventory:total */ ${catalog(this.seasonArray, colorParam)}
+          SELECT coalesce(sum(b.quantity), 0)::text AS known_quantity FROM naijue_erp.inventory_balance b JOIN authorized_warehouses w ON w.id = b.warehouse_id JOIN naijue_erp.sku s ON s.id = b.sku_id JOIN matched_products p ON p.id = s.product_id
+          WHERE b.quantity <> 0 AND (cardinality($6::uuid[]) = 0 OR s.fit_id = ANY($6::uuid[]))${colorParam ? ` AND s.color_id = ANY($${colorParam}::uuid[])` : ""}`, colorIds.length ? [...values, colorIds] : values));
+        return total(aggregate(row.known_quantity), 0);
+      };
+      const allMatchesTotal = this.mvccCache ? await this.mvccCache.getOrCompute(query, ["CATALOG", "INVENTORY"], "inv:total", JSON.stringify([batchId, activeScope, input.filter]), computeTotal) : await computeTotal();
+      return checkedInventoryTotalSnapshot({ readReference: `inventory-total:${randomUUID()}`, readiness: "ready", data: { allMatchesTotal } });
     });
   }
   async readCandidates(read: InventoryScopedRead<InventoryCandidateQuery>): Promise<InventoryReadSnapshot<InventoryCandidatePage>> {
@@ -564,40 +556,32 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
     if (input.kind === "warehouse") requireDomain(input.selectedIds.every(id => scope.warehouses.some(warehouse => warehouse.id === id)), "FORBIDDEN", "Selected warehouse is outside authorized inventory scope");
     return this.snapshot(read.signal, async query => {
       const batchId = await publishedBatch(query, !!this.runtime27), activeScope = await verifyWarehouses(query, scope, batchId, !!this.runtime27);
-      const filter: InventoryQuery["filter"] = { productIds: input.kind === "color" ? (input.productIds ?? []) : [], categoryIds: input.kind === "category" || input.kind === "warehouse" ? [] : input.categoryIds,
-        warehouseIds: [], supplierIds: [], fitIds: [], seasonIds: [] };
-      const values = parameters(activeScope, filter, batchId);
-      const source = candidateSource(input.kind, this.seasonArray, this.retainedDelete, input.includeDisabled === true); values.push(input.search);
-      const pageValues = [...values, 20, String((input.page - 1) * 20)];
-      let exactTotal: number, rows: Row[];
-      if (this.runtime27) {
-        // Share the qualified candidate IDs, while leaving label hydration and
-        // relationship checks bounded to the same twenty rows as before.
-        const page = one(await query(`/* inventory:candidates-with-count */ ${catalog(this.seasonArray)},
-          qualified_candidates AS MATERIALIZED (SELECT r.id ${source.from} WHERE ${source.where})
-          SELECT (SELECT count(*)::text FROM qualified_candidates) AS exact_total,
-            ARRAY(SELECT to_jsonb(candidate_page) FROM (
-              SELECT ${source.columns} ${source.from}
-              JOIN qualified_candidates q ON q.id=r.id
-              ORDER BY ${source.order} LIMIT $10 OFFSET $11::bigint
-            ) candidate_page) AS candidate_rows`, pageValues));
-        exactTotal = count(page.exact_total);
-        integrity(Array.isArray(page.candidate_rows) && page.candidate_rows.every(item => item !== null && typeof item === "object" && !Array.isArray(item)), "Invalid projected candidate rows");
-        rows = page.candidate_rows as Row[];
-      } else {
-        exactTotal = count(one(await query(`/* inventory:candidate-count */ ${catalog(this.seasonArray)} SELECT count(*)::text AS exact_total ${source.from} WHERE ${source.where}`, [...values])).exact_total);
-        rows = (await query(`/* inventory:candidates */ ${catalog(this.seasonArray)} SELECT ${source.columns} ${source.from} WHERE ${source.where}
+      const computeCandidates = async () => {
+        const filter: InventoryQuery["filter"] = { productIds: input.kind === "color" ? (input.productIds ?? []) : [], categoryIds: input.kind === "category" || input.kind === "warehouse" ? [] : input.categoryIds, warehouseIds: [], supplierIds: [], fitIds: [], seasonIds: [] };
+        const values = parameters(activeScope, filter, batchId), source = candidateSource(input.kind, this.seasonArray, this.retainedDelete, input.includeDisabled === true); values.push(input.search);
+        const pageValues = [...values, 20, String((input.page - 1) * 20)];
+        let exactTotal: number, rows: Row[];
+        if (this.runtime27) {
+          const page = one(await query(`/* inventory:candidates-with-count */ ${catalog(this.seasonArray)}, qualified_candidates AS MATERIALIZED (SELECT r.id ${source.from} WHERE ${source.where})
+            SELECT (SELECT count(*)::text FROM qualified_candidates) AS exact_total, ARRAY(SELECT to_jsonb(candidate_page) FROM (SELECT ${source.columns} ${source.from} JOIN qualified_candidates q ON q.id=r.id ORDER BY ${source.order} LIMIT $10 OFFSET $11::bigint) candidate_page) AS candidate_rows`, pageValues));
+          exactTotal = count(page.exact_total);
+          integrity(Array.isArray(page.candidate_rows) && page.candidate_rows.every(item => item !== null && typeof item === "object" && !Array.isArray(item)), "Invalid projected candidate rows");
+          rows = page.candidate_rows as Row[];
+        } else {
+          exactTotal = count(one(await query(`/* inventory:candidate-count */ ${catalog(this.seasonArray)} SELECT count(*)::text AS exact_total ${source.from} WHERE ${source.where}`, [...values])).exact_total);
+          rows = (await query(`/* inventory:candidates */ ${catalog(this.seasonArray)} SELECT ${source.columns} ${source.from} WHERE ${source.where}
           ORDER BY ${source.order} LIMIT $10 OFFSET $11::bigint`, pageValues)).rows;
-      }
-      bounded(rows, 20);
-      if (input.kind === "category") for (const row of rows) integrity(booleanValue(row.category_valid), "Returned native category is outside the supported two-level hierarchy");
-      const items: InventoryQueryCandidate[] = rows.map(row => ({ id: id(input.kind, row.id), label: label(row.label),
-        ...(row.disabled === null ? {} : { disabled: booleanValue(row.disabled) }),
-        ...(row.parent_label === null ? {} : { parentLabel: label(row.parent_label) }),
-        ...(row.depth === undefined ? {} : { depth: integerValue(row.depth) as 0 | 1 }),
-        ...(input.kind === "product" ? { code: label(row.code), name: label(row.name) } : {}),
-        ...(input.kind === "category" ? { parentId: row.parent_id === null ? null : id("category", row.parent_id) } : {}) }));
-      await verifyCandidateMembership(query, values.slice(0, 8), input.kind, items.map(item => item.id), this.seasonArray, !!this.runtime27);
+        }
+        bounded(rows, 20);
+        if (input.kind === "category") for (const row of rows) integrity(booleanValue(row.category_valid), "Returned native category is outside the supported two-level hierarchy");
+        const items: InventoryQueryCandidate[] = rows.map(row => ({ id: id(input.kind, row.id), label: label(row.label),
+          ...(row.disabled === null ? {} : { disabled: booleanValue(row.disabled) }), ...(row.parent_label === null ? {} : { parentLabel: label(row.parent_label) }),
+          ...(row.depth === undefined ? {} : { depth: integerValue(row.depth) as 0 | 1 }), ...(input.kind === "product" ? { code: label(row.code), name: label(row.name) } : {}),
+          ...(input.kind === "category" ? { parentId: row.parent_id === null ? null : id("category", row.parent_id) } : {}) }));
+        await verifyCandidateMembership(query, values.slice(0, 8), input.kind, items.map(item => item.id), this.seasonArray, !!this.runtime27);
+        return { items, exactTotal };
+      };
+      const { items, exactTotal } = this.mvccCache ? await this.mvccCache.getOrCompute(query, ["CATALOG", "INVENTORY"], "inv:cand", JSON.stringify([batchId, activeScope, input]), computeCandidates) : await computeCandidates();
       return checkedCandidateSnapshot({ readReference: `inventory:${randomUUID()}`, readiness: "ready", data: { items, exactTotal, page: input.page } }, input, activeScope);
     });
   }

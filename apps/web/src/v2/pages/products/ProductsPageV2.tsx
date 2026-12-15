@@ -1,4 +1,3 @@
-import './products.css';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Selection } from '../../../inventory/contracts.ts';
 import { formatQuantity } from '../../../inventory/model.ts';

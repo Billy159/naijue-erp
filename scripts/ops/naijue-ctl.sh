@@ -35,6 +35,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0024_salesperson_no_approve.sql"
   "adapters/postgres/migrations/0025_salesperson_approve_incoming_transfer.sql"
   "adapters/postgres/migrations/0026_fix_label_import_updater.sql"
+  "adapters/postgres/migrations/0027_perf_10000x_summaries_and_indexes.sql"
 )
 
 remote() {

@@ -14,17 +14,18 @@ export interface InventoryRoutesOptions {
   readonly authorization: InventoryQueryAuthorization;
   readonly issuer: Runtime27CommandIssuer | null;
   readonly outputSpool?: InventoryOutputSpoolOptions | undefined;
+  readonly mvccCache?: import("../../../../adapters/postgres/src/mvcc-domain-cache.ts").MvccDomainCache | undefined;
 }
 
 export function registerInventoryRoutes(app: FastifyInstance, options: InventoryRoutesOptions): void {
-  const { pool, authenticate, authorization, issuer, outputSpool } = options;
+  const { pool, authenticate, authorization, issuer, outputSpool, mvccCache } = options;
   app.register(createInventoryHttpPlugin({
     authenticate,
     ...(outputSpool === undefined ? {} : { outputSpool }),
     dependencies: {
       authorization,
       reader: issuer
-        ? new PostgresInventoryQueryReader(pool, null, null, issuer.ordinaryRead, observeInventoryPageCheck, observeInventoryQueryProgress)
+        ? new PostgresInventoryQueryReader(pool, null, null, issuer.ordinaryRead, observeInventoryPageCheck, observeInventoryQueryProgress, mvccCache)
         : new PostgresInventoryQueryReader(pool, null, null),
     },
   }));

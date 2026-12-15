@@ -121,8 +121,12 @@ async function readPurchaseCatalog(query: Query, lines: readonly PurchaseLineRow
 export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
   private readonly pool: PgPool;
   private readonly runtime27: OrdinaryDocumentRuntime27Capability | undefined;
-  constructor(pool: PgPool, runtime27?: OrdinaryDocumentRuntime27Capability) {
-    this.pool = pool; this.runtime27 = runtime27;
+  private readonly mvccCache: import("./mvcc-domain-cache.ts").MvccDomainCache | undefined;
+  constructor(pool: PgPool, runtime27?: OrdinaryDocumentRuntime27Capability, mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache) {
+    this.pool = pool; this.runtime27 = runtime27; this.mvccCache = mvccCache;
+  }
+  private cached<T>(query: Query, bucket: string, key: string, fn: () => Promise<T>): Promise<T> {
+    return this.mvccCache ? this.mvccCache.getOrCompute(query, ["CATALOG", "PURCHASES"], bucket, key, fn) : fn();
   }
   private snapshot<T>(read: { readonly actor: PurchaseQueryContext<unknown>["actor"]; readonly signal: AbortSignal }, work: (query: Query, client: PgClient) => Promise<T>): Promise<T> {
     return runRepeatableReadSnapshot(this.pool, {
@@ -139,7 +143,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
   }
   async readList(read: PurchaseQueryContext<PurchaseListQuery>): Promise<PurchaseListPage> {
     const p = new PurchasePredicate(); p.filter(read.parameters.filter);
-    return this.snapshot(read, async query => {
+    return this.snapshot(read, query => this.cached(query, "pur:list", JSON.stringify(read.parameters), async () => {
       const exactTotal = bigintVal((await query(`SELECT COUNT(*)::text AS exact_total ${RELATIONS} WHERE ${p.where()}`, [...p.values])).rows[0]!.exact_total);
       const limit = p.param(read.parameters.pageSize);
       const offset = p.param(String((read.parameters.page - 1) * read.parameters.pageSize));
@@ -237,15 +241,14 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
         };
       });
       return { page: read.parameters.page, pageSize: read.parameters.pageSize, exactTotal, items };
-    });
+    }));
   }
   async readTotals(read: PurchaseQueryContext<PurchaseTotalsQuery>): Promise<PurchaseTotals> {
     const f = read.parameters.filter;
     const p = new PurchasePredicate(); p.filter(f);
-    const hasDraft = f.statuses.includes("DRAFT");
-    const hasApproved = f.statuses.includes("APPROVED");
+    const hasDraft = f.statuses.includes("DRAFT"), hasApproved = f.statuses.includes("APPROVED");
     const effCond = hasDraft && hasApproved ? "status IN ('DRAFT', 'APPROVED')" : hasDraft ? "status = 'DRAFT'" : "status = 'APPROVED'";
-    return this.snapshot(read, async query => {
+    return this.snapshot(read, query => this.cached(query, "pur:totals", JSON.stringify(f), async () => {
       const row = (await query(`WITH matched AS (SELECT h.id, h.status, h.total_amount ${RELATIONS} WHERE ${p.where()}),
         effective AS (SELECT id, total_amount FROM matched WHERE ${effCond})
         SELECT (SELECT COUNT(*)::text FROM matched) AS doc_count,
@@ -259,7 +262,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
         returnQuantity: bigintVal(row.ret_qty), netQuantity: bigintVal(row.net_qty),
         totalAmount: decimalToMinor(stringValue(row.total_amount), { scale: 2 }),
       };
-    });
+    }));
   }
   async readDetail(read: PurchaseQueryContext<PurchaseDetailQuery>): Promise<PurchaseDetail> {
     return this.snapshot(read, async query => {
@@ -341,7 +344,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
   }
   async readWarehouses(read: PurchaseQueryContext<TransferWarehouseQuery>): Promise<TransferWarehousePage> {
     const params = read.parameters;
-    return this.snapshot(read, async query => {
+    return this.snapshot(read, query => this.cached(query, "pur:wh", JSON.stringify(params), async () => {
       const values: unknown[] = [];
       const clauses = ["w.enabled = true", "wh.enabled = true"];
       if (params.search) {
@@ -366,7 +369,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
           hallName: stringValue(r.hall_name), enabled: booleanValue(r.enabled), hallEnabled: booleanValue(r.hall_enabled),
         })),
       };
-    });
+    }));
   }
   async readProductDefaults(read: PurchaseQueryContext<PurchaseProductDefaultsQuery>): Promise<PurchaseProductDefaultsResult> {
     return this.snapshot(read, async query => {

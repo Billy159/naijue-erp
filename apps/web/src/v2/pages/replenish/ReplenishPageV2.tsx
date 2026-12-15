@@ -1,4 +1,3 @@
-import './replenish.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReplenishmentOrderDetailDto } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';

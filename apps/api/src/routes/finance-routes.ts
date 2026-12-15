@@ -9,6 +9,7 @@ export interface FinanceRoutesOptions {
   readonly pool: PgPool;
   readonly auth: RegisteredAuthRoutes;
   readonly now: () => string;
+  readonly mvccCache?: import("../../../../adapters/postgres/src/mvcc-domain-cache.ts").MvccDomainCache | undefined;
 }
 
 export function registerFinanceRoutes(app: FastifyInstance, input: FinanceRoutesOptions): void {
@@ -16,7 +17,7 @@ export function registerFinanceRoutes(app: FastifyInstance, input: FinanceRoutes
     authenticate: input.auth.authenticate,
     dependencies: {
       store: new PostgresFinanceStore(input.pool),
-      reader: new PostgresFinanceQueryReader(input.pool),
+      reader: new PostgresFinanceQueryReader(input.pool, input.mvccCache),
       now: input.now,
     },
   }));
