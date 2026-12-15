@@ -134,8 +134,14 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
   const drawerDirtyRef = useRef(false);
 
   useEffect(() => {
+    if (!canCreate && p.initialRoute.mode === 'create') {
+      setDrawerState({ mode: 'list' });
+      p.onRouteChange({ mode: 'list' });
+      setNotice({ tone: 'warning', text: '当前账号无权新增商品。' });
+      return;
+    }
     setDrawerState(p.initialRoute);
-  }, [p.initialRoute]);
+  }, [p.initialRoute, canCreate, p.onRouteChange]);
 
   useEffect(() => {
     p.registerLeaveGuard?.(() => ({
@@ -464,6 +470,8 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
       {
         key: 'code',
         header: '款号',
+        headerClassName: 'nj-col-code',
+        className: 'nj-col-code',
         render: row => (
           <button
             type="button"
@@ -485,16 +493,22 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
       {
         key: 'name',
         header: '商品名称',
-        render: row => <span className="nj-prod-ellipsis" style={{ maxWidth: 220 }} title={row.name}>{row.name}</span>,
+        headerClassName: 'nj-col-name',
+        className: 'nj-col-name',
+        render: row => <span className="nj-prod-ellipsis" style={{ maxWidth: 230 }} title={row.name}>{row.name}</span>,
       },
       {
         key: 'category',
         header: '商品分类',
+        headerClassName: 'nj-col-category',
+        className: 'nj-col-category',
         render: row => <span title={row.categoryLabel ?? ''}>{row.categoryLabel ?? '—'}</span>,
       },
       {
         key: 'yearSeason',
         header: showYear ? '年份 / 季节' : '季节',
+        headerClassName: 'nj-col-season',
+        className: 'nj-col-season',
         render: row => [showYear ? row.year : null, row.seasonLabel].filter(Boolean).join(' / ') || '—',
       },
     ];
@@ -502,39 +516,45 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
       cols.push({
         key: 'supplier',
         header: '供应商',
-        render: row => <span className="nj-prod-ellipsis" title={row.supplierLabel ?? ''}>{row.supplierLabel ?? '—'}</span>,
+        headerClassName: 'nj-col-supplier',
+        className: 'nj-col-supplier',
+        render: row => <span className="nj-prod-ellipsis" style={{ maxWidth: 156 }} title={row.supplierLabel ?? ''}>{row.supplierLabel ?? '—'}</span>,
       });
     }
     cols.push(
       {
         key: 'fit',
         header: '版型',
+        headerClassName: 'nj-col-fit',
+        className: 'nj-col-fit',
         render: row => row.fits.map(f => f.label).join('、') || '—',
       },
       {
         key: 'thickness',
         header: '厚薄',
+        headerClassName: 'nj-col-thickness',
+        className: 'nj-col-thickness',
         render: row => row.thickness ?? '—',
       },
       {
         key: 'retailPrice',
         header: '零售价',
-        headerClassName: 'nj-align-right',
-        className: 'nj-tabular nj-align-right',
+        headerClassName: 'nj-align-right nj-col-price',
+        className: 'nj-tabular nj-align-right nj-col-price',
         render: row => (row.retailPrice ? `¥${row.retailPrice}` : '—'),
       },
       {
         key: 'totalStock',
         header: '总库存',
-        headerClassName: 'nj-align-right',
-        className: 'nj-tabular nj-align-right',
+        headerClassName: 'nj-align-right nj-col-stock',
+        className: 'nj-tabular nj-align-right nj-col-stock',
         render: row => (row.totalStock === null ? '未知' : formatQuantity(row.totalStock)),
       },
       {
         key: 'actions',
         header: '操作',
-        headerClassName: 'nj-align-right',
-        className: 'nj-align-right',
+        headerClassName: 'nj-align-right nj-col-ops',
+        className: 'nj-align-right nj-col-ops',
         render: row => (
           <UiCellLink onClick={() => openProduct(row.id)}>
             {canCreate ? '编辑' : '查看'}
@@ -633,6 +653,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
 
           <UiDataTable<ProductManagementListItem>
             ariaLabel="商品信息列表"
+            tableClassName="nj-prod-list-table"
             rows={data?.items ?? []}
             columns={columns}
             rowKey={r => r.id}
@@ -682,7 +703,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
         visible={drawerState.mode !== 'list'}
         mode={drawerState.mode === 'list' ? 'view' : drawerState.mode}
         productId={drawerState.mode === 'view' || drawerState.mode === 'edit' ? drawerState.id : null}
-        scope={scope}
+        reads={p.session.reads}
         http={p.session.http}
         principal={p.principal}
         configuration={p.configuration}

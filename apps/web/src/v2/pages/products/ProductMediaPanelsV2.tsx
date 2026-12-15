@@ -551,12 +551,7 @@ export function RetouchedPhotosPanelV2(p: {
   return (
     <div className="nj-prod-media-block">
       <div className="nj-prod-sec-head">
-        <div className="nj-prod-inline-row">
-          <h4 className="nj-prod-sec-title">精修图</h4>
-          <span className="nj-prod-hint">
-            {p.edit ? '支持 PNG/JPEG/WebP，超大图自动压缩，随商品保存生效' : '点击缩略图查看原图'}
-          </span>
-        </div>
+        <h4 className="nj-prod-sec-title">精修图</h4>
         {retouchedDownloadList.length > 0 ? (
           <UiButton type="secondary" loading={downloading} onClick={() => void handleDownloadAll()}>
             {downloadedCount ? `已开始下载 ${downloadedCount} 张` : `全部下载（${retouchedDownloadList.length}）`}
@@ -579,19 +574,21 @@ export function RetouchedPhotosPanelV2(p: {
       {previewError ? <UiAlertBar tone="danger" label="预览提示">{previewError}</UiAlertBar> : null}
       {p.unavailableEditReason && !p.edit ? <p className="nj-prod-hint">{p.unavailableEditReason}</p> : null}
 
-      {RETOUCHED_ROLE_LIST.map(({ role, label }) => {
-        const list = p.images.filter(x => x.role === role);
-        return (
-          <div key={role} className="nj-prod-photo-group">
-            <span className="nj-prod-photo-group-label">{label}{role === 'MAIN' ? '（单张）' : ''}</span>
-            <div className="nj-prod-photo-row">
-              {list.map(img => renderTile(img, role))}
-              {renderAddTile(role)}
-              {!p.edit && list.length === 0 ? <span className="nj-prod-hint">暂无{label}</span> : null}
+      <div className="nj-prod-retouched-grid">
+        {RETOUCHED_ROLE_LIST.map(({ role, label }) => {
+          const list = p.images.filter(x => x.role === role);
+          return (
+            <div key={role} className={`nj-prod-photo-group${list.length >= 3 ? ' is-wide' : ''}`}>
+              <span className="nj-prod-photo-group-label">{label}{role === 'MAIN' ? '（单张）' : ''}</span>
+              <div className="nj-prod-photo-row">
+                {list.map(img => renderTile(img, role))}
+                {renderAddTile(role)}
+                {!p.edit && list.length === 0 ? <span className="nj-prod-hint">暂无</span> : null}
+              </div>
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
 
       {p.colors !== null ? (
         <div className="nj-prod-photo-group">
@@ -818,7 +815,7 @@ export function MobileColorPhotosPanelV2(p: {
     })),
     {
       key: 'details',
-      header: '细节图（3~5 张，可拍领口、袖口、拉链）',
+      header: '细节图（3~5 张）',
       render: c => (
         <div className="nj-prod-photo-row">
           {c.details.map((d, idx) => (
