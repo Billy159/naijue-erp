@@ -18,7 +18,7 @@ function staffRecord(r: Record<string, unknown>): StaffMaintenanceRecord {
   const rawRoles = Array.isArray(r.roles) ? r.roles.map(stringValue) : undefined;
   const normalized = tryNormalizeStaffRoles(rawRoles ?? [role]);
   const roles = normalized ?? (rawRoles && rawRoles.length === 1 && rawRoles[0] === role ? Object.freeze([role]) : Object.freeze([role]));
-  return { id: uuid(r.id), name: stringValue(r.name), role: roles[0]!, roles, hallId: nullableId(r.hall_id), contact: nullableString(r.contact), employmentStatus: stringValue(r.employment_status), version: versionFromSql(r.version) };
+  return { id: uuid(r.id), name: stringValue(r.name), role: roles[0]!, roles, hallId: nullableId(r.hall_id), contact: nullableString(r.contact), employmentStatus: stringValue(r.employment_status), departureDate: r.departure_date === undefined ? null : nullableString(r.departure_date), version: versionFromSql(r.version) };
 }
 export class PostgresStaffMaintenanceUnitOfWork implements StaffMaintenanceUnitOfWork {
   private readonly driver: MaintenancePgUnitOfWork;
@@ -39,7 +39,7 @@ class StaffSqlTransaction implements StaffMaintenanceTransaction {
     // standalone account maintenance; a linked account cannot be rebound here.
     const accounts = (await this.query(`SELECT id,staff_id,login_name,login_enabled,auth_version,version,${stamp("created_at")},${stamp("updated_at")}
       FROM naijue_erp.user_account WHERE staff_id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [[id]])).rows;
-    const staff = (await this.query("SELECT id,name,role,roles,hall_id,contact,employment_status,version FROM naijue_erp.staff WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE", [[id]])).rows;
+    const staff = (await this.query("SELECT id,name,role,roles,hall_id,contact,employment_status,to_jsonb(staff)->>'departure_date' AS departure_date,version FROM naijue_erp.staff WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE", [[id]])).rows;
     requireDomain(accounts.length <= 1 && staff.length <= 1 && (staff.length === 1 || accounts.length === 0), "INVALID_DATABASE_VALUE", "Actual staff/account ownership must be unique");
     if (!staff[0]) return undefined;
     const row = staffRecord(staff[0]), account = accounts[0] ? accountRecord(accounts[0]) : null;

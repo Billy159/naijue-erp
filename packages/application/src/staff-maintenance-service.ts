@@ -7,7 +7,7 @@ import { checkedActionTimestamp, checkedActor, checkedNonBlankName, checkedReque
 import type { ActorContext } from "./ports.ts";
 import type { MaintenanceEvidenceSession, MaintenanceJsonObject, MaintenanceResult } from "./maintenance-commit-ports.ts";
 import { accountLoginName, accountMaintenanceFacts, accountPassword, type AccountMaintenanceCredentials, type AccountMaintenanceRecord } from "./account-maintenance-service.ts";
-function facts(row: StaffMaintenanceRecord): MaintenanceJsonObject { return { id: row.id, name: row.name, hall_id: row.hallId, role: row.role, roles: [...row.roles], contact: row.contact, employment_status: row.employmentStatus, version: row.version }; }
+function facts(row: StaffMaintenanceRecord): MaintenanceJsonObject { return { id: row.id, name: row.name, hall_id: row.hallId, role: row.role, roles: [...row.roles], contact: row.contact, employment_status: row.employmentStatus, departure_date: row.departureDate ?? null, version: row.version }; }
 function timestamp(value: string): string { return checkedActionTimestamp(value, true); }
 export function createStaffMaintenanceService(dependencies: StaffMaintenanceDependencies): StaffMaintenanceService {
   if (typeof dependencies?.unitOfWork?.transaction !== "function" || typeof dependencies?.now !== "function" || typeof dependencies?.newId !== "function" || !Object.hasOwn(dependencies, "credentials")) throw new TypeError("Staff writes require explicit providers");
@@ -53,7 +53,7 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
         requireDomain(!previous || previous.staff.version < 2147483647, "VERSION_STORAGE_OVERFLOW", "Staff version exhausted");
         const completedAt = timestamp(dependencies.now()), operationId = entityId("operation", dependencies.newId("operation"));
         let staff: StaffMaintenanceRecord;
-        if (command.action === "CREATE") staff = { ...command.values, id, employmentStatus: "在职", version: 1 };
+        if (command.action === "CREATE") staff = { ...command.values, id, employmentStatus: "在职", departureDate: null, version: 1 };
         else if (command.action === "EDIT") {
           const preservedMulti = !command.values.explicitRoles && previous!.staff.roles.length > 1 && command.values.role === previous!.staff.role;
           const finalRoles = preservedMulti ? previous!.staff.roles : command.values.roles;
@@ -102,7 +102,7 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
 }
 
 export interface StaffWriteValues { readonly name: string; readonly role: StaffRole; readonly roles: readonly StaffRole[]; readonly explicitRoles?: boolean; readonly hallId: string | null; readonly contact: string | null }
-export interface StaffMaintenanceRecord { readonly id: string; readonly name: string; readonly role: string; readonly roles: readonly string[]; readonly hallId: string | null; readonly contact: string | null; readonly employmentStatus: string; readonly version: number }
+export interface StaffMaintenanceRecord { readonly id: string; readonly name: string; readonly role: string; readonly roles: readonly string[]; readonly hallId: string | null; readonly contact: string | null; readonly employmentStatus: string; readonly departureDate?: string | null; readonly version: number }
 export interface StaffMaintenanceAggregate { readonly staff: StaffMaintenanceRecord; readonly account: AccountMaintenanceRecord | null }
 export interface StaffAccountInput { readonly id: string | null; readonly expectedVersion: number | null; readonly loginName: string; readonly loginEnabled: boolean; readonly password: string | null }
 export type StaffMaintenanceCommand = { readonly requestKey: string } & (

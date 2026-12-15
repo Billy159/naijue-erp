@@ -40,8 +40,8 @@ export function createOrganizationMaintenanceService(dependencies: OrganizationW
           if (kind === "HALL") {
             const hv = command.values as HallWriteValues;
             const prevHall = previous?.kind === "HALL" ? previous : undefined;
-            const cashierMode = hv.cashierMode ?? prevHall?.cashierMode;
-            const allowNegativeStock = hv.allowNegativeStock ?? prevHall?.allowNegativeStock;
+            const cashierMode = hv.cashierMode ?? prevHall?.cashierMode ?? (command.action === "CREATE" ? "MALL" : undefined);
+            const allowNegativeStock = hv.allowNegativeStock ?? prevHall?.allowNegativeStock ?? (command.action === "CREATE" ? false : undefined);
             next = {
               ...hv,
               ...(cashierMode !== undefined ? { cashierMode } : {}),
