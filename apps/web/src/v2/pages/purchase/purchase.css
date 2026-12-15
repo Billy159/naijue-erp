@@ -27,7 +27,7 @@
 .pu-footer-breakdown { font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); font-variant-numeric: tabular-nums; }
 .pu-footer-metric { display: inline-flex; align-items: baseline; gap: 4px; font-size: var(--nj-font-size-body); color: var(--nj-color-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pu-footer-metric strong { font-size: 15px; font-weight: var(--nj-font-weight-bold); }
-.pu-footer-metric.is-net strong { color: var(--nj-color-primary); }
+.pu-footer-metric.is-net strong { color: var(--nj-color-text); }
 .pu-footer-metric.is-neg strong { color: var(--nj-color-error-text); }
 .pu-label-kind-tabs { display: inline-flex; align-items: center; gap: 4px; padding: 3px; border-radius: var(--nj-radius-control); background: var(--nj-color-fill); }
 .pu-label-kind-tab { border: 0; height: 26px; padding: 0 12px; border-radius: var(--nj-radius-small); background: transparent; color: var(--nj-color-text-secondary); font-size: var(--nj-font-size-small); font-family: inherit; font-weight: var(--nj-font-weight-medium); cursor: pointer; }
