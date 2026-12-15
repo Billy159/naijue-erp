@@ -3,21 +3,10 @@ import type { PasswordCodec } from "./ports.ts";
 import { createNodeScryptPasswords, isNodeScryptPasswordHash } from "./passwords.ts";
 
 const ENVELOPE = /^naijue:pbkdf2-sha256:1:(600000|210000):([0-9a-f]{48}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):([0-9a-f]{64})$/;
-const SALT = /^(?:[0-9a-f]{48}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 export function isNodeMigratedPasswordHash(encoded: string): boolean {
   if (isNodeScryptPasswordHash(encoded)) return true;
   const match = typeof encoded === 'string' ? ENVELOPE.exec(encoded) : null;
   return match !== null && match[0] === encoded;
-}
-export function wrapTrustedLegacyCredential(input: { readonly salt: string; readonly hash: string }): string {
-  if (!input || typeof input !== "object" || Object.keys(input).length !== 2
-    || typeof input.salt !== "string" || ![36, 48].includes(input.salt.length) || !SALT.test(input.salt)
-    || typeof input.hash !== "string") throw new TypeError("Unsupported source credential format");
-  const modern = /^pbkdf2-sha256:600000:([0-9a-f]{64})$/.exec(input.hash);
-  const legacy = /^[0-9a-f]{64}$/.exec(input.hash);
-  if (modern?.[0] === input.hash) return `naijue:pbkdf2-sha256:1:600000:${input.salt}:${modern[1]}`;
-  if (legacy?.[0] === input.hash) return `naijue:pbkdf2-sha256:1:210000:${input.salt}:${input.hash}`;
-  throw new TypeError("Unsupported source credential format");
 }
 /** Explicit trusted production opt-in. New hashes and own-password changes always
  * use the existing scrypt encoder. Only two source-confirmed fixed PBKDF2 costs

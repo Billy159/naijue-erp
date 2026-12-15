@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildHistoricalSalesHallEvidence } from '../packages/application/src/historical-sales-hall-evidence.ts';
-import { decodeHistoricalSalesHallProjection, HISTORICAL_SALES_HALL_PROJECTION_SQL, HISTORICAL_SALES_HALL_BATCH_CTES } from '../adapters/postgres/src/sales-historical-hall-projection.ts';
+import { decodeHistoricalSalesHallProjection, HISTORICAL_SALES_HALL_PROJECTION_SQL } from '../adapters/postgres/src/sales-historical-hall-projection.ts';
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const e = buildHistoricalSalesHallEvidence({ originalHallId: null, warehouseId: id(1), warehouseHallId: id(2), warehouseVersion: 7, capturedAt: '2026-11-05T03:00:00Z' });
 const row = () => ({ stock_basis: 'CUTOFF_HISTORY', hall_id: id(2), warehouse_id: id(1), historical_hall_proofs: [{ verified: true, evidence: e }] });
@@ -31,32 +31,30 @@ test('readback SQL follows committed sealed import source on already scoped h, n
     assert.match(sql, /source_record->'historical_hall_evidence'/);
     assert.doesNotMatch(sql, /naijue_erp\.warehouse|naijue_erp\.staff|SECURITY DEFINER|GRANT|INSERT|UPDATE|DELETE/);
 });
-test('batch projection pins source chunk operation IDs before expansion after the authorized page; not engine validation', () => {
-    assert.match(HISTORICAL_SALES_HALL_BATCH_CTES, /authorized_hall_headers AS MATERIALIZED \(SELECT \* FROM page_headers\)/);
-    assert.match(HISTORICAL_SALES_HALL_BATCH_CTES, /hall_pointers AS MATERIALIZED/);
-    assert.match(HISTORICAL_SALES_HALL_BATCH_CTES, /JOIN naijue_erp\.import_record s ON s\.id=\(m\.source_record_id\)::uuid/);
-    assert.match(HISTORICAL_SALES_HALL_BATCH_CTES, /a\.operation_id IN\(SELECT \(pointer->>'operationId'\)::uuid FROM hall_pointers/);
-    assert.match(HISTORICAL_SALES_HALL_BATCH_CTES, /FROM hall_chunks a CROSS JOIN LATERAL/);
-    assert.equal(HISTORICAL_SALES_HALL_BATCH_CTES.match(/jsonb_array_elements\(a.after_values->'records'\)/g)?.length, 1);
-    assert.match(HISTORICAL_SALES_HALL_BATCH_CTES, /item.value->>'id' IN\(SELECT source_record_id FROM hall_migration\)/);
-    for (const sql of [HISTORICAL_SALES_HALL_PROJECTION_SQL, HISTORICAL_SALES_HALL_BATCH_CTES]) {
-        let balance = 0;
-        for (const char of sql.replace(/'(?:[^']|'')*'/g, '')) {
-            if (char === '(')
-                balance++;
-            else if (char === ')')
-                balance--;
-            assert.ok(balance >= 0, 'SQL closing delimiter has an opener');
-        }
-        assert.equal(balance, 0);
+test('detail projection pins source chunk operation IDs before expansion on the authorized header', () => {
+    assert.match(HISTORICAL_SALES_HALL_PROJECTION_SQL, /authorized_hall_headers AS \(SELECT h\.\*\)/);
+    assert.match(HISTORICAL_SALES_HALL_PROJECTION_SQL, /hall_pointers AS MATERIALIZED/);
+    assert.match(HISTORICAL_SALES_HALL_PROJECTION_SQL, /JOIN naijue_erp\.import_record s ON s\.id=\(m\.source_record_id\)::uuid/);
+    assert.match(HISTORICAL_SALES_HALL_PROJECTION_SQL, /a\.operation_id IN\(SELECT \(pointer->>'operationId'\)::uuid FROM hall_pointers/);
+    assert.match(HISTORICAL_SALES_HALL_PROJECTION_SQL, /FROM hall_chunks a CROSS JOIN LATERAL/);
+    assert.equal(HISTORICAL_SALES_HALL_PROJECTION_SQL.match(/jsonb_array_elements\(a.after_values->'records'\)/g)?.length, 1);
+    assert.match(HISTORICAL_SALES_HALL_PROJECTION_SQL, /item.value->>'id' IN\(SELECT source_record_id FROM hall_migration\)/);
+    let balance = 0;
+    for (const char of HISTORICAL_SALES_HALL_PROJECTION_SQL.replace(/'(?:[^']|'')*'/g, '')) {
+        if (char === '(')
+            balance++;
+        else if (char === ')')
+            balance--;
+        assert.ok(balance >= 0, 'SQL closing delimiter has an opener');
     }
+    assert.equal(balance, 0);
 });
 test('required new-profile missing, damaged or wrong-batch proof sentinels fail closed while old absence remains compatible', () => {
     for (const reason of ['MISSING_POINTER', 'MISSING_SOURCE_ITEM', 'WRONG_BASELINE', 'DAMAGED_INIT']) {
         assert.throws(() => decodeHistoricalSalesHallProjection({ ...row(), historical_hall_proofs: [{ verified: false, evidence: null, reason }] }), { code: 'INVALID_DATABASE_VALUE' });
     }
     assert.deepEqual(decodeHistoricalSalesHallProjection({ ...row(), historical_hall_proofs: [] }), {});
-    const sql = HISTORICAL_SALES_HALL_BATCH_CTES;
+    const sql = HISTORICAL_SALES_HALL_PROJECTION_SQL;
     assert.match(sql, /hall_roots AS MATERIALIZED/);
     assert.match(sql, /FROM authorized_hall_headers h JOIN naijue_erp\.import_batch b/);
     assert.match(sql, /init_a\.after_values->'request'->'payload'->>'document_batch_id'=b\.id::text/);
@@ -79,7 +77,7 @@ test('V2 final readback preserves source zero and dual history while refusing an
     assert.equal(decodeHistoricalSalesHallProjection({ ...row(), hall_id: id(5), historical_hall_proofs: [{ verified: true, evidence }] }).historicalHallDiffersFromCurrent, true);
 });
 test('authorized V2 projection checks original null input and immutable capture/master linkage before the completed target DTO', () => {
-    const sql = HISTORICAL_SALES_HALL_BATCH_CTES;
+    const sql = HISTORICAL_SALES_HALL_PROJECTION_SQL;
     for (const token of ['hall_capture_proofs AS', 'historicalHallTargetCapturesSha256', "c.capture->>'input_source_record_hash'=s.pointer_hash", 'ms.source_record_hash=encode(sha256', "master.item->'fields'->'version'=c.capture->'version'", 'ma.xmin=roots.root_xmin', "ms.source_key=approved.item->'target_initialization'->>'warehouse_source_key'", 'captured.capture_verified IS TRUE', "jsonb_set(s.source_record->'historical_hall_evidence','{target_snapshot}'"])
         assert(sql.includes(token), token);
     assert.doesNotMatch(sql, /clock_timestamp|transaction_timestamp|naijue_erp\.warehouse/, 'readback does not recapture current target');

@@ -127,7 +127,7 @@ export async function createPostgresApplicationApi(
       database: options.postgres.target.database,
       user: options.postgres.target.user,
       port: options.postgres.target.port,
-    }, "WHOLE_V2");
+    });
     const pool = issuer.pool;
     const maintenanceProof = createDbMaintenanceCapabilities(pool, issuer.runtime27);
 

@@ -111,21 +111,4 @@ export function registerSettingsRoutes(app: FastifyInstance, input: SettingsRout
     app.register(createOrganizationMaintenanceReadHttpPlugin({ authenticate, unitOfWork: new PostgresOrganizationMaintenanceReadUnitOfWork(new PostgresMaintenanceCommandUnitOfWork(pool)) }));
     app.register(createSettingsAuditHttpPlugin({ authenticate, reader: new PostgresSettingsAuditUnitOfWork(new PostgresMaintenanceCommandUnitOfWork(pool)) }));
   }
-
-  if (options.storeSettingsRead) {
-    app.register(createStoreSettingsReadHttpPlugin({ authenticate, dependencies: { authorization: options.storeSettingsRead.authorization, reader: new PostgresStoreSettingsReadReader(pool) } }));
-  }
-  if (options.catalogueSettingsRead) {
-    app.register(createCatalogueSettingsReadHttpPlugin({
-      authenticate,
-      ...(options.catalogueMaintenance ? { exactReadback: true as const } : {}),
-      dependencies: { authorization: options.catalogueSettingsRead.authorization, reader: new PostgresCatalogueSettingsReadReader(pool) },
-    }));
-  }
-  if (options.dictionaryRead) {
-    app.register(createDictionaryReadHttpPlugin({ authenticate, dependencies: { authorization: options.dictionaryRead.authorization, reader: new PostgresDictionaryReadReader(pool) } }));
-  }
-  if (options.partyRead) {
-    app.register(createPartyReadHttpPlugin({ authenticate: authenticateParty, dependencies: { authorization: options.partyRead.authorization, reader: new PostgresPartyReadReader(pool, null) } }));
-  }
 }

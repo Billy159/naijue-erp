@@ -42,7 +42,7 @@ test('native sparse zero proof agrees between page and overview; nonzero/malform
     const conflict = fixture({ zeroProof: 'EXPLICIT_ZERO', inconsistent: true });
     await assert.rejects(new PostgresProductWarehouseStockReader(conflict.pool, conflict.authorization, conflict.runtime).readStock(read));
 });
-test('stock page and overview preserve zero, negative and unknown balances accurately', async () => {
+test('sparse balance paths preserve zero, negative and unknown across page and overview', async () => {
     const p = { productId: product, warehouseMode: 'NON_ZERO' as const };
     const detailed = { actor: inventoryActor, intent: { kind: 'stock-overview' as const, parameters: p }, grant: { kind: 'stock' as const, productId: product }, parameters: p, signal };
     for (const [fixtureOptions, state, amount, count] of [

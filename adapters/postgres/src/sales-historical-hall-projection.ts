@@ -1,14 +1,10 @@
 import {parseHistoricalSalesHallEvidence,type HistoricalSalesHallEvidence} from '../../../packages/application/src/historical-sales-hall-evidence.ts';
 import {requireDomain} from '../../../packages/domain/src/errors.ts';
 
-const legacyApprovalLookup=`    CROSS JOIN LATERAL (SELECT count(*) AS members,min(ap::text)::jsonb AS item
-     FROM jsonb_array_elements(((roots.root_values->'request'->'payload'->'historical_hall_approval'->>'utf8')::jsonb)->'records') ap
-     WHERE ap->>'target_id'=s.document_id::text) approved`;
 const detailApprovalLookup=`    CROSS JOIN LATERAL (SELECT count(*) AS members,min(ap::text)::jsonb AS item
      FROM jsonb_array_elements((selected_approval.utf8::jsonb)->'records') ap
      WHERE ap->>'target_id'=s.document_id::text) approved`;
 
-const legacyApprovalDigest=`   AND encode(sha256(convert_to(roots.root_values->'request'->'payload'->'historical_hall_approval'->>'utf8','UTF8')),'hex')=roots.root_values->'request'->'payload'->'historical_hall_approval'->>'sha256'`;
 const detailApprovalArchive=` CROSS JOIN LATERAL (
  SELECT root_approval.value->>'utf8' AS utf8,root_approval.value->>'sha256' AS sha256
  FROM (SELECT roots.root_values#>'{request,payload,historical_hall_approval}' AS value OFFSET 0) root_approval
@@ -17,12 +13,6 @@ const detailApprovalArchive=` CROSS JOIN LATERAL (
 `;
 const detailApprovalDigest=`   AND encode(sha256(convert_to(selected_approval.utf8,'UTF8')),'hex')=selected_approval.sha256`;
 
-const legacyCaptureCoverage=`   AND NOT EXISTS(SELECT 1 FROM jsonb_object_keys(c.captures) k WHERE NOT EXISTS(SELECT 1 FROM jsonb_array_elements(s.source_audit_values->'records') x
-    WHERE x->>'id'=k AND x->>'entity_type'='SALES_HEADER' AND x->'historical_hall_evidence'->>'format_version'='HISTORICAL_SALES_HALL_EVIDENCE_V2'
-     AND x->'historical_hall_evidence'->'target_snapshot'->'captured_at'='null'::jsonb))
-   AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(s.source_audit_values->'records') x WHERE x->>'entity_type'='SALES_HEADER'
-    AND x->'historical_hall_evidence'->>'format_version'='HISTORICAL_SALES_HALL_EVIDENCE_V2'
-    AND x->'historical_hall_evidence'->'target_snapshot'->'captured_at'='null'::jsonb AND NOT(c.captures ? (x->>'id')))`;
 const detailCaptureCoverage=`   AND (WITH eligible_capture_ids AS MATERIALIZED (
      SELECT DISTINCT x->>'id' AS id FROM jsonb_array_elements(s.source_audit_values->'records') x
      WHERE x->>'entity_type'='SALES_HEADER'
@@ -275,10 +265,6 @@ ${approvalArchive} CROSS JOIN LATERAL (SELECT s.source_audit_values->'historical
    AND NOT EXISTS(SELECT 1 FROM hall_proofs p WHERE p.document_id=roots.document_id)
  ) required_and_present GROUP BY document_id
 )`;
-/** Page scope/pagination precedes immutable record pointers and exact chunk IDs.
- * Each selected source chunk is expanded once; unrelated batch chunks are absent.
- * Query-plan/engine performance still requires separate PostgreSQL acceptance. */
-export const HISTORICAL_SALES_HALL_BATCH_CTES=`authorized_hall_headers AS MATERIALIZED (SELECT * FROM page_headers),${migrationRows(legacyApprovalLookup,legacyApprovalDigest,legacyCaptureCoverage)}`;
 /** Detail use is one authorized header. The historical graph cannot return
  * proof for a runtime header, so don't enter its correlated subplan at all. */
 export const HISTORICAL_SALES_HALL_PROJECTION_SQL=`CASE WHEN h.stock_basis='CUTOFF_HISTORY' THEN

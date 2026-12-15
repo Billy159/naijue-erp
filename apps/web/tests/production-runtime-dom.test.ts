@@ -29,11 +29,16 @@ test('production build emits unified V2 index.html, v2.html, mobile-photo.html, 
       sourceCheckpoint: '0'.repeat(40),
     });
     const cssOutputs = result.outputs.filter((o: { path: string }) => o.path.endsWith('.css'));
+    const cssPaths = cssOutputs.map(o => o.path).sort();
     assert.deepEqual(
-      cssOutputs.map(o => o.path),
-      ['v2.css'],
-      `Production bundle must emit only unified v2.css, found: ${cssOutputs.map(o => o.path).join(', ')}`,
+      cssPaths,
+      ['help-sales.css', 'v2.css'],
+      `Production bundle must emit only unified v2.css and help-sales.css, found: ${cssPaths.join(', ')}`,
     );
+    const helpSalesHtml = fs.readFileSync(path.join(outdir, 'help-sales.html'), 'utf8');
+    assert.ok(helpSalesHtml.includes('/assets/test-verify/help-sales.css'), 'Expected help-sales.html to reference standalone help-sales.css');
+    assert.ok(helpSalesHtml.includes('/assets/test-verify/help-sales.js'), 'Expected help-sales.html to reference standalone help-sales.js');
+    assert.ok(helpSalesHtml.includes('杰威亚服饰'), 'Expected help-sales.html to use unified brand title');
     for (const htmlName of ['index.html', 'v2.html']) {
       const html = fs.readFileSync(path.join(outdir, htmlName), 'utf8');
       assert.ok(html.includes('/assets/test-verify/v2.css'), `Expected ${htmlName} to reference v2.css`);

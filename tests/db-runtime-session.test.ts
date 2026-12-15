@@ -195,7 +195,7 @@ function nativeMaintenanceFixture(observation: Record<string, unknown> = { guard
                     return { rows: [{ database: 'synthetic_test', role: 'erp_unified27_runtime_2393dbc6db9581c2', session_user: 'runtime', server_port: 5432, row_security: 'on', search_path: 'pg_catalog', replication_role: 'origin', superuser: false, bypass: false, session_superuser: false, session_bypass: false, runtime_inherit: false, runtime_membership: false, can_create: false, version_ok: true, gate_ok: true, policies_ok: true, read_only: 'off', isolation: 'read committed' }], rowCount: 1, command: 'SELECT' };
                 }, release(discard?: unknown) { released++; if (discard === true) discarded++; } });
         } };
-    const issuer = createDbRuntimeSession(pool, { database: 'synthetic_test', user: 'runtime', port: 5432 }, 'WHOLE_V2');
+    const issuer = createDbRuntimeSession(pool, { database: 'synthetic_test', user: 'runtime', port: 5432 });
     return { issuer, calls, counts: () => ({ connects, released, discarded }), driver: new PostgresMaintenanceCommandUnitOfWork(issuer.pool),
         proof: createDbMaintenanceCapabilities(issuer.pool, issuer.runtime27) };
 }

@@ -57,6 +57,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     absWorkingDir: root,
     entryPoints: {
       v2: 'apps/web/src/v2/bootstrap.tsx',
+      'help-sales': 'apps/web/src/v2/help-sales-bootstrap.tsx',
       'mobile-photo': 'apps/web/src/mobile-photo/bootstrap.ts',
     },
     outdir,
@@ -75,7 +76,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     define: { 'process.env.NODE_ENV': '"production"' },
     logLevel: 'warning',
     alias: Object.fromEntries(['react', 'react-dom', '@arco-design/web-react'].map(name => [name, path.join(root, 'node_modules', name)])),
-    loader: { '.svg': 'file', '.png': 'file', '.jpg': 'file', '.woff2': 'file' },
+    loader: { '.svg': 'file', '.png': 'file', '.jpg': 'file', '.webp': 'file', '.woff2': 'file' },
     plugins: [{
       name: 'production-web-inputs',
       setup(builder) {
@@ -108,6 +109,9 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     + `<title>杰威亚服饰 · 商品拍照上传</title><link rel="icon" href="${BRAND_FAVICON}"><style>body{margin:0;background:#f5f6f8;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}</style></head>`
     + `<body><div id="naijue-public-product-photo"></div><script type="module" src="${attribute(releaseAssetReference(checked, 'mobile-photo.js'))}"></script></body></html>`;
   await writeFile(path.join(outdir, 'mobile-photo.html'), mobilePhotoHtml);
+
+  const helpSalesHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>杰威亚服饰 ERP · 门店营业员操作手册</title><link rel="icon" href="${BRAND_FAVICON}"><link rel="stylesheet" href="${attribute(releaseAssetReference(checked, 'help-sales.css'))}"></head><body><div id="root"></div><script type="module" src="${attribute(releaseAssetReference(checked, 'help-sales.js'))}"></script></body></html>`;
+  await writeFile(path.join(outdir, 'help-sales.html'), helpSalesHtml);
 
   const sourceInputs = [];
   for (const [filename, record] of [...observed].sort(([a], [b]) => a.localeCompare(b))) {

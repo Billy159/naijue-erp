@@ -1130,3 +1130,76 @@ test("finance query reader: profit report uses sales_line_cost_snapshot and incl
   assert.match(costSql, /LEFT JOIN naijue_erp\.sales_line_cost_snapshot snap ON snap\.sales_line_id = sl\.id/);
   assert.match(costSql, /LEFT JOIN naijue_erp\.product_cost_state pcs ON pcs\.product_id = p\.id/);
 });
+
+test("finance query reader: CUTOFF_HISTORY sale with empty sales_settlement counts 100% toward customer AR and is reduced by RECEIPT", async () => {
+  const capturedSqls: string[] = [];
+  const mockPool: PgPool = {
+    async query() { return { rows: [] }; },
+    async connect() {
+      return {
+        async query(sql: string) {
+          capturedSqls.push(sql);
+          if (sql.includes("FROM naijue_erp.user_account")) {
+            return { rows: [{ account_id: ID_ACTOR, staff_id: ID_PARTY, login_enabled: true, staff_name: "陈春祥", role: "FINANCE", employment_status: "在职", hall_id: null, hall_enabled: null }] };
+          }
+          if (sql.includes("FROM naijue_erp.customer WHERE id")) {
+            return { rows: [{ id: ID_PARTY, code: "C-WHOLESALE-01", name: "温州批发客户" }] };
+          }
+          if (sql.includes("FROM party_movements")) {
+            return {
+              rows: [
+                {
+                  business_date: "2026-11-28",
+                  source_kind: "SALES",
+                  document_id: ID_DOC,
+                  has_detail_page: true,
+                  number: "SA-2026-11-0108",
+                  summary: "多立方总仓 · 批发挂账",
+                  scope_label: "多立方总仓",
+                  doc_note: "T+历史赊销无现结",
+                  amount: "1380.00",
+                  discount_amount: "0.00",
+                  settled_amount: "0.00",
+                  net_delta: "1380.00",
+                  sort_rank: 2,
+                },
+                {
+                  business_date: "2026-12-05",
+                  source_kind: "RECEIPT",
+                  document_id: ID_DOC,
+                  has_detail_page: true,
+                  number: "SK-2026-12-0019",
+                  summary: "往来回款",
+                  scope_label: "工行公户",
+                  doc_note: null,
+                  amount: "380.00",
+                  discount_amount: "0.00",
+                  settled_amount: "380.00",
+                  net_delta: "-380.00",
+                  sort_rank: 3,
+                },
+              ],
+            };
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const reader = new PostgresFinanceQueryReader(mockPool);
+  const stmt = await reader.queryPartyStatement(
+    { accountId: ID_ACTOR, hallId: null },
+    { partyKind: "CUSTOMER", partyId: ID_PARTY, dateFrom: "2026-11-01", dateTo: "2026-12-31" },
+    new AbortController().signal,
+  );
+  assert.equal(stmt.openingNetReceivable, "0.00");
+  assert.equal(stmt.periodDueTotal, "1380.00");
+  assert.equal(stmt.periodPaidTotal, "380.00");
+  assert.equal(stmt.periodSettled, "380.00");
+  assert.equal(stmt.closingNetReceivable, "1000.00");
+  const pmSql = capturedSqls.find(s => s.includes("party_movements AS (")) ?? "";
+  assert.ok(pmSql.includes("FROM naijue_erp.sales_header h"), "partyMovementsCte must query sales_header");
+  assert.equal(pmSql.includes("stock_basis"), false, "partyMovementsCte must include CUTOFF_HISTORY sales alongside RUNTIME_LEDGER sales");
+});

@@ -47,18 +47,8 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
   const { authenticate } = auth;
   const now = options.authentication.now;
 
-  if (issuer && options.productMaintenance && media === undefined) {
-    const driver = new PostgresMaintenanceCommandUnitOfWork(pool);
-    const productCapacity = createProductWriteCapacityFactory(pool, issuer.runtime27);
-    app.register(createProductMaintenanceHttpPlugin({
-      authenticate,
-      dependencies: {
-        unitOfWork: new PostgresProductMaintenanceUnitOfWork(driver, { ordinary27Capacity: productCapacity, deletionGuard: null }),
-        now,
-        newId: () => randomUUID(),
-        media: options.productMedia,
-      },
-    }));
+  if (options.productMaintenance && media === undefined) {
+    throw new TypeError("Product maintenance requires private product media configuration");
   }
 
   const productReader = issuer
@@ -150,12 +140,5 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
         },
       }));
     }
-  }
-
-  if (options.productManagementRead) {
-    app.register(createProductManagementQueryHttpPlugin({
-      authenticate,
-      dependencies: { authorization: options.productManagementRead.authorization, reader: new PostgresProductManagementQueryReader(pool) },
-    }));
   }
 }
