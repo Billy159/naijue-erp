@@ -110,11 +110,6 @@ body {
   flex-wrap: wrap;
   gap: 6px;
 }
-.td-scan-primary-btn.arco-btn-primary {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
 .nj-drawer-split .td-meta-grid-12 {
   grid-template-columns: minmax(128px, 2fr) minmax(112px, 2fr) minmax(0, 4fr) minmax(0, 4fr);
 }

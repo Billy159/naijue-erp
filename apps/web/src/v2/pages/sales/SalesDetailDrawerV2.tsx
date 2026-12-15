@@ -17,6 +17,7 @@ import {
   UiDocumentStatus,
   UiDrawer,
   UiModal,
+  UiScanToggleButton,
 } from '../../ui/index.ts';
 import { SalesDetailCategoryFooter } from './SalesCategoryCell.tsx';
 import {
@@ -1351,7 +1352,7 @@ export function SalesDetailDrawerV2(p: {
     </div>
   );
 
-  const collapseOutputIntoMore = Boolean(!isCreate && h && splitActive && h.status !== 'VOID');
+  const collapseOutputIntoMore = Boolean(!isCreate && h && splitActive);
   const handleExportWorkbook = () => {
     if (!data || !canOutput) return;
     try {
@@ -1362,7 +1363,7 @@ export function SalesDetailDrawerV2(p: {
   };
   const moreMenuItems = [
     ...(collapseOutputIntoMore ? [{ key: 'export', label: '导出 Excel', disabled: !canOutput }] : []),
-    ...(collapseOutputIntoMore && caps.canPrintLabels
+    ...(collapseOutputIntoMore && h?.status !== 'VOID' && caps.canPrintLabels
       ? [{ key: 'labels', label: '打印吊牌', disabled: !canOutput || docLabelLines.length === 0 }]
       : []),
     ...(!isCreate && session.reader.readHistory ? [{ key: 'history', label: '操作历史', dividerBefore: collapseOutputIntoMore }] : []),
@@ -1379,6 +1380,13 @@ export function SalesDetailDrawerV2(p: {
 
   const drawerExtra = isCreate ? (
     <div className="td-head-actions">
+      <UiScanToggleButton
+        mode="edit"
+        open={scanOpen}
+        disabled={busy || !matrix.canScan}
+        onClick={toggleScan}
+      />
+      <span className="td-head-sep" aria-hidden="true" />
       <UiButton
         type={caps.canApprove ? 'secondary' : 'primary'}
         disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
@@ -1412,6 +1420,9 @@ export function SalesDetailDrawerV2(p: {
           打印吊牌
         </UiButton>
       ) : null}
+      {!editing ? (
+        <UiScanToggleButton mode="readonly" open={scanOpen} onClick={toggleScan} />
+      ) : null}
       {moreMenuItems.length > 0 ? (
         <UiActionMenu
           label="更多"
@@ -1429,6 +1440,12 @@ export function SalesDetailDrawerV2(p: {
       {hasRightPrimaryAction ? <span className="td-head-sep" aria-hidden="true" /> : null}
       {editing ? (
         <>
+          <UiScanToggleButton
+            mode="edit"
+            open={scanOpen}
+            disabled={busy || !matrix.canScan}
+            onClick={toggleScan}
+          />
           <UiButton
             type={caps.canApprove ? 'secondary' : 'primary'}
             disabled={busy || customerRefreshing || !existingDirty || scanPendingCount > 0 || sizeGroupBlocked}
@@ -1717,8 +1734,6 @@ export function SalesDetailDrawerV2(p: {
             onClearRowError={rk => setRowErrors(prev => { const next = { ...prev }; delete next[rk]; return next; })}
             viewProduct={viewProduct}
             onToggleViewProduct={toggleViewProduct}
-            scanOpen={scanOpen}
-            onToggleScan={toggleScan}
             onOpenRowLabel={req => { if (caps.canPrintLabels) setLabelModal(req); }}
             onFooterChange={setFooterStats}
             {...(stockHintsByRowId ? { stockHintsByRowId } : {})}
@@ -1740,7 +1755,6 @@ export function SalesDetailDrawerV2(p: {
             data={data}
             session={session}
             activeRowKey={viewProduct?.rowKey ?? null}
-            scanOpen={scanOpen}
             canPrintLabels={caps.canPrintLabels}
             {...(preservingEdit && editorState.input
               ? {
@@ -1765,7 +1779,6 @@ export function SalesDetailDrawerV2(p: {
                   },
                 }
               : {})}
-            onToggleScan={toggleScan}
             onViewProduct={toggleViewProduct}
             onOpenRowLabel={req => { if (caps.canPrintLabels) setLabelModal(req); }}
             onNotice={setNotice}

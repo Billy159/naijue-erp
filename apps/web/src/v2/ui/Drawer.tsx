@@ -236,6 +236,49 @@ export function UiActionMenu({
   );
 }
 
+const SCAN_TOGGLE_ICON = (
+  <svg className="td-scan-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+    <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+    <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+    <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+    <path d="M7 12h10" />
+  </svg>
+);
+
+export interface UiScanToggleButtonProps {
+  mode: 'edit' | 'readonly';
+  open: boolean;
+  disabled?: boolean;
+  title?: string;
+  onClick: () => void;
+}
+
+export function UiScanToggleButton({
+  mode,
+  open,
+  disabled = false,
+  title,
+  onClick,
+}: UiScanToggleButtonProps) {
+  const isEdit = mode === 'edit';
+  const label = isEdit ? (open ? '收起扫码' : '扫码录入') : (open ? '收起记录' : '扫码记录');
+  const cls = `${isEdit ? 'td-scan-head-btn' : 'td-scan-record-btn'}${open ? ' is-open' : ''}`;
+  return (
+    <UiButton
+      type="secondary"
+      className={cls}
+      disabled={disabled}
+      title={title}
+      aria-pressed={open}
+      onClick={onClick}
+    >
+      {SCAN_TOGGLE_ICON}
+      <span>{label}</span>
+    </UiButton>
+  );
+}
+
 export interface UiDatePickerProps {
   id?: string;
   value: string;
