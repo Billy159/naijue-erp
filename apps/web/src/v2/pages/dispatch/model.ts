@@ -1,7 +1,7 @@
 import type { AllocationRoute, AnalysisItem, AnalysisProduct, AnalysisRole, GroupFilter, Hall, HallAnalysis, Option, Spec, StockCell } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { donorPolicy, routeQuantity } from '../../../../../../packages/application/src/merchandise-analysis-engine.ts';
 import { hasAnyStaffRole, type RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
-import type { Filters } from '../../../app/runtime/dispatch/api.ts';
+import type { Filters } from './api.ts';
 import type { UiSelectChoice } from '../../ui/controls.tsx';
 import { orderedWarehouses } from '../../ui/warehouse-order.ts';
 import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';

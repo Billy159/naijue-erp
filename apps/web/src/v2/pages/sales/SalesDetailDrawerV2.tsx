@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import { salesDocumentOutput } from '../../../components/document-output-contracts.ts';
 import { createDocumentWorkbook } from '../../../components/workbook-export.ts';
-import { salesExchangeSummary, salesQuantitySummary, salesSignedFlowSummary } from '../../../app/runtime/documents/sales-detail-summary.ts';
+import { salesExchangeSummary, salesQuantitySummary, salesSignedFlowSummary } from '../../../sales/detail-summary.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
 import { LatestQuery } from '../../../loading/latest-query.ts';

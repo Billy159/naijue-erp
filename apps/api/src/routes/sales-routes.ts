@@ -4,7 +4,7 @@ import { PostgresCurrentFormReader } from "../../../../adapters/postgres/src/cur
 import { PostgresOrdinaryDocumentListReader, type NativeOrdinaryDocumentListOptions } from "../../../../adapters/postgres/src/ordinary-document-list-reader.ts";
 import { PostgresSalesQueryReader } from "../../../../adapters/postgres/src/sales-query-reader.ts";
 import { PostgresSalesUnitOfWork } from "../../../../adapters/postgres/src/sales-unit-of-work.ts";
-import type { Runtime27CommandIssuer } from "../../../../adapters/postgres/src/runtime27-command-issuer.ts";
+import type { DbRuntimeSession } from "../../../../adapters/postgres/src/db-runtime-session.ts";
 import {
   ordinarySalesRules,
   createNativeSalesExistingPreparation,
@@ -24,7 +24,7 @@ export interface SalesRoutesOptions {
   readonly pool: PgPool;
   readonly auth: RegisteredAuthRoutes;
   readonly authorization: SalesQueryAuthorization;
-  readonly issuer: Runtime27CommandIssuer | null;
+  readonly issuer: DbRuntimeSession | null;
   readonly now: () => string;
   readonly currentForms?: { readonly authorization: CurrentFormAuthorization } | undefined;
   readonly documentCommands?: PostgresDocumentCommandsCapability | undefined;

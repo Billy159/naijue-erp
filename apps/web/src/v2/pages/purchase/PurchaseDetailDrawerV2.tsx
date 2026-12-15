@@ -16,7 +16,7 @@ import { parsePriceToMinor, purchaseBusinessTypeLabels, type PurchaseBusinessTyp
 import type { PurchaseHttpClient } from '../../../purchases/http-client.ts';
 import { transferCount } from '../../../transfers/format.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
-import { formatExactMoney } from '../../../app/runtime/documents/document-list-totals.tsx';
+import { formatExactMoney } from '../../../components/document-list-totals.tsx';
 import {
   UiActionMenu, UiAlertBar, UiButton, UiDatePicker, UiDocumentStatus, UiDrawer, UiFilterInput,
   UiModal, UiProductPhotos, UiProductPicker, UiScanToggleButton, UiSelect, UiSizeMatrix, UiWarehousePicker,

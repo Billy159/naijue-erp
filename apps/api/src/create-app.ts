@@ -9,7 +9,7 @@ import {
   createSourceConfirmedPostgresReadAuthorization,
   type SourceConfirmedApplicationReadAuthorization,
 } from "../../../adapters/postgres/src/source-confirmed-read-authorization.ts";
-import { createRuntime27CommandIssuer, createRuntime27MaintenanceCapabilities, verifyDatabaseSchemaReady } from "../../../adapters/postgres/src/runtime27-command-issuer.ts";
+import { createDbRuntimeSession, createDbMaintenanceCapabilities, verifyDatabaseSchemaReady } from "../../../adapters/postgres/src/db-runtime-session.ts";
 import { createSourceConfirmedTransferQueryAuthorization } from "../../../packages/application/src/transfer-query-service.ts";
 import { installRequestDiagnostics, observeRequestStage, requestDiagnostic } from "./request-diagnostics.ts";
 import { registerAuthRoutes } from "./routes/auth-routes.ts";
@@ -102,7 +102,7 @@ export function installDynamicCompression(app: FastifyInstance): void {
   });
 }
 
-export async function createPostgresRuntime35ApplicationApi(
+export async function createPostgresApplicationApi(
   options: PostgresApplicationApiOptions,
   createDriver?: PostgresPoolDriverFactory,
   media?: ProductMediaConfiguration,
@@ -123,13 +123,13 @@ export async function createPostgresRuntime35ApplicationApi(
   let app: FastifyInstance | undefined;
   let closing = false;
   try {
-    const issuer = createRuntime27CommandIssuer(ownedPool, {
+    const issuer = createDbRuntimeSession(ownedPool, {
       database: options.postgres.target.database,
       user: options.postgres.target.user,
       port: options.postgres.target.port,
     }, "WHOLE_V2");
     const pool = issuer.pool;
-    const maintenanceProof = createRuntime27MaintenanceCapabilities(pool, issuer.runtime27);
+    const maintenanceProof = createDbMaintenanceCapabilities(pool, issuer.runtime27);
 
     const checkAdmission = async (signal?: AbortSignal): Promise<boolean> => {
       if (closing || signal?.aborted) return false;

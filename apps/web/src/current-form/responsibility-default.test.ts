@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { entityId } from '../../../../packages/domain/src/values.ts';
 import { ReadContext } from '../loading/read-scope.ts';
 import { TransferProposalSession } from './transfer-proposal.ts';
-import { SalesProposalSession } from './sales-proposal.ts';
+import { V2SalesMatrixSession } from '../v2/pages/sales/session.ts';
 import type { CurrentFormPage, CurrentSalesReferenceItem } from '../../../../packages/application/src/current-form-ports.ts';
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const person = { id: uid(10), name: 'SYN current staff' }, other = { id: uid(11), name: 'SYN manually selected' };
@@ -72,17 +72,16 @@ test('saved transfer keeps responsible including unknown/unset; hand edit serial
         session.dispose();
     }
 });
-test('sales current employee default stays clean and allows later manual selection/clear without refill', async () => {
+test('sales current employee default stays clean and allows later manual selection/clear without refill', () => {
     const context = new ReadContext({ accountId: uid(99), sessionRevision: '1', permissionRevision: '1' }), scope = context.createScope('sales'), hall = { ...reference({ id: uid(20), name: 'SYN hall' }), hallId: entityId('hall', uid(20)), hallName: 'SYN hall' };
-    const session = new SalesProposalSession(scope, { readProducts: async () => page([]), readProductSkus: async () => page([]), readSalesReferences: async (q) => page(q.kind === 'hall' ? [hall] : [reference(person), reference(other)]) });
+    const session = new V2SalesMatrixSession(scope, { readProducts: async () => page([]), readProductSkus: async () => page([]), readSalesReferences: async (q: { readonly kind: string }) => page(q.kind === 'hall' ? [hall] : [reference(person), reference(other)]) } as never);
     assert.equal(session.applyDefaultSalesperson(reference(person), person.id, session.getSnapshot().draft), true);
     assert.equal(session.getSnapshot().dirty, false);
-    await session.openPicker('hall');
-    assert.equal(await session.select(hall.id), true);
-    await session.openPicker('salesperson');
-    assert.equal(await session.select(other.id), true);
+    session.setHall(hall);
+    assert.equal(session.setSalesperson(reference(other)), true);
     assert.equal(session.getSnapshot().draft.salesperson?.id, other.id);
-    session.clearSalesperson();
+    session.touchSalesperson();
+    assert.equal(session.setSalesperson(null), true);
     assert.equal(session.applyDefaultSalesperson(reference(person), person.id, session.getSnapshot().draft), false);
     assert.equal(session.getSnapshot().draft.salesperson === null, true);
     session.dispose();

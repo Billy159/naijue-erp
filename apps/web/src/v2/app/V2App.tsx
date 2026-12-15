@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Input } from '@arco-design/web-react';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
-import { isLabelPrintActive } from '../../app/runtime/labels/api.ts';
+import { isLabelPrintActive } from '../../labels/api.ts';
 import { UiAlertBar, UiAppShell, UiButton, UiCheckbox, UiModal, UiSidebar, type UiNavigationGroup } from '../ui/index.ts';
 import {
   BRAND_MARK,
@@ -32,18 +32,18 @@ const DEFAULT_V2_ROUTE = resolveDefaultV2Entry(V2_ROUTE_REGISTRY) ?? V2_ROUTE_RE
 interface ActiveV2Location {
   readonly entry: V2RegisteredRoute;
   readonly routeState: unknown;
-  readonly legacyUrl: string | null;
+  readonly fallbackCanonicalHash: string | null;
 }
 
 function readInitialV2Location(): ActiveV2Location {
   const resolved = resolveV2Hash(location.hash, V2_ROUTE_REGISTRY);
   if (resolved.kind === 'v2') {
-    return { entry: resolved.entry, routeState: resolved.routeState, legacyUrl: null };
+    return { entry: resolved.entry, routeState: resolved.routeState, fallbackCanonicalHash: null };
   }
   return {
     entry: DEFAULT_V2_ROUTE,
     routeState: DEFAULT_V2_ROUTE.parseHash(DEFAULT_V2_ROUTE.defaultHash),
-    legacyUrl: resolved.legacyUrl,
+    fallbackCanonicalHash: DEFAULT_V2_ROUTE.defaultHash,
   };
 }
 
@@ -89,17 +89,12 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   }, [activeLoc.entry.key]);
 
   useEffect(() => {
-    if (!activeLoc.legacyUrl && !location.hash) {
-      lastHashRef.current = activeLoc.entry.defaultHash;
-      history.replaceState(null, '', activeLoc.entry.defaultHash);
+    const targetHash = activeLoc.fallbackCanonicalHash ?? (!location.hash ? activeLoc.entry.defaultHash : null);
+    if (targetHash) {
+      lastHashRef.current = targetHash;
+      history.replaceState(null, '', targetHash);
     }
-  }, [activeLoc.entry.defaultHash, activeLoc.legacyUrl]);
-
-  useEffect(() => {
-    if (activeLoc.legacyUrl) {
-      window.location.replace(activeLoc.legacyUrl);
-    }
-  }, [activeLoc.legacyUrl]);
+  }, [activeLoc.entry.defaultHash, activeLoc.fallbackCanonicalHash]);
 
   useEffect(() => {
     void p.session.auth.resolveSession();
@@ -134,14 +129,24 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
     const applyResolvedHash = (nextHash: string) => {
       const resolved = resolveV2Hash(nextHash, V2_ROUTE_REGISTRY);
       if (resolved.kind === 'legacy') {
-        window.location.assign(resolved.legacyUrl);
+        const fallbackHash = DEFAULT_V2_ROUTE.defaultHash;
+        if (DEFAULT_V2_ROUTE.key !== activeEntryRef.current.key) {
+          canLeaveRef.current = () => ({ canLeave: true });
+        }
+        lastHashRef.current = fallbackHash;
+        history.replaceState(null, '', fallbackHash);
+        setActiveLoc({
+          entry: DEFAULT_V2_ROUTE,
+          routeState: DEFAULT_V2_ROUTE.parseHash(fallbackHash),
+          fallbackCanonicalHash: null,
+        });
         return;
       }
       if (resolved.entry.key !== activeEntryRef.current.key) {
         canLeaveRef.current = () => ({ canLeave: true });
       }
       lastHashRef.current = nextHash;
-      setActiveLoc({ entry: resolved.entry, routeState: resolved.routeState, legacyUrl: null });
+      setActiveLoc({ entry: resolved.entry, routeState: resolved.routeState, fallbackCanonicalHash: null });
     };
     const onHash = () => {
       const nextHash = location.hash || DEFAULT_V2_ROUTE.defaultHash;
@@ -164,17 +169,8 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
           body: prompts.leaveBody,
           run: () => {
             guard.forceDiscard?.();
-            const resolved = resolveV2Hash(nextHash, V2_ROUTE_REGISTRY);
-            if (resolved.kind === 'legacy') {
-              window.location.assign(resolved.legacyUrl);
-              return;
-            }
-            if (resolved.entry.key !== activeEntryRef.current.key) {
-              canLeaveRef.current = () => ({ canLeave: true });
-            }
-            lastHashRef.current = nextHash;
             history.replaceState(null, '', nextHash);
-            setActiveLoc({ entry: resolved.entry, routeState: resolved.routeState, legacyUrl: null });
+            applyResolvedHash(nextHash);
           },
         });
         return;
@@ -190,10 +186,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   }, []);
 
   const navGroups = useMemo<UiNavigationGroup[]>(() => filterNavGroupsForSubject(principal), [principal]);
-
-  if (activeLoc.legacyUrl) {
-    return <div className="nj-theme nj-v2-boot">正在跳转页面…</div>;
-  }
 
   if (authState.phase === 'unresolved' || authState.phase === 'resolving' || authState.phase === 'logging-out') {
     return <div className="nj-theme nj-v2-boot">正在核对登录状态…</div>;
@@ -273,11 +265,18 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       setActiveLoc({
         entry: targetEntry,
         routeState: targetEntry.parseHash(targetEntry.defaultHash),
-        legacyUrl: null,
+        fallbackCanonicalHash: null,
       });
       return;
     }
-    window.location.assign(`/#${route}`);
+    const fallback = DEFAULT_V2_ROUTE;
+    lastHashRef.current = fallback.defaultHash;
+    history.pushState(null, '', fallback.defaultHash);
+    setActiveLoc({
+      entry: fallback,
+      routeState: fallback.parseHash(fallback.defaultHash),
+      fallbackCanonicalHash: null,
+    });
   };
 
   const guardAction = (action: () => void, opts?: { title?: string; body?: string }) => {

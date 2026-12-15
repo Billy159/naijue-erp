@@ -43,9 +43,7 @@
     "apps/**/*.tsx"
   ],
   "exclude": [
-    "apps/web/src/app/runtime/**",
-    "apps/web/src/app/runtime-styles.ts",
-    "apps/web/src/app/production-bootstrap.ts",
-    "apps/web/src/v2/**"
+    "apps/web/src/v2/**",
+    "apps/web/src/mobile-photo/**"
   ]
 }

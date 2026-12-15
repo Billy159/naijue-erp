@@ -3,11 +3,11 @@ import {
   formatLabelSizeText,
   type LabelApiClient,
   type LabelProductWorkspace,
-} from '../../../app/runtime/labels/api.ts';
+} from '../../../labels/api.ts';
 import {
   STANDARD_SIZE_PRESETS,
   type StandardSizePresetId,
-} from '../../../app/runtime/labels/size-reference.ts';
+} from '../../../labels/size-reference.ts';
 import {
   UiAlertBar,
   UiButton,

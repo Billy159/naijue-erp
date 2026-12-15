@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { PgPool } from "../../../../adapters/postgres/src/pg-transactions.ts";
 import { PostgresPurchaseQueryReader } from "../../../../adapters/postgres/src/purchase-query-reader.ts";
 import { PostgresPurchaseUnitOfWork } from "../../../../adapters/postgres/src/purchase-unit-of-work.ts";
-import type { Runtime27CommandIssuer } from "../../../../adapters/postgres/src/runtime27-command-issuer.ts";
+import type { DbRuntimeSession } from "../../../../adapters/postgres/src/db-runtime-session.ts";
 import { entityId } from "../../../../packages/domain/src/values.ts";
 import type { EntityId, EntityKind } from "../../../../packages/domain/src/values.ts";
 import { createPurchaseHttpPlugin } from "../purchase-http.ts";
@@ -14,7 +14,7 @@ import type { PostgresDocumentCommandsCapability } from "./types.ts";
 export interface PurchaseRoutesOptions {
   readonly pool: PgPool;
   readonly auth: RegisteredAuthRoutes;
-  readonly issuer: Runtime27CommandIssuer | null;
+  readonly issuer: DbRuntimeSession | null;
   readonly now: () => string;
   readonly documentCommands?: PostgresDocumentCommandsCapability | undefined;
 }

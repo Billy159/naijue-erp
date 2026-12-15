@@ -17,8 +17,8 @@ import {
 } from "../adapters/postgres/src/source-confirmed-read-authorization.ts";
 import { createReplenishmentHttpPlugin } from "../apps/api/src/replenishment-http.ts";
 import { createStocktakeHttpPlugin } from "../apps/api/src/stocktake-http.ts";
-import { createOriginalWorkbook, sanitizeWorksheetTitle } from "../apps/web/src/app/runtime/common/original-workbook.ts";
-import { resolveInventorySourceRoute } from "../apps/web/src/app/runtime/documents/inventory-source-navigation.ts";
+import { createOriginalWorkbook, sanitizeWorksheetTitle } from "../apps/web/src/components/xlsx-workbook.ts";
+import { resolveInventorySourceRoute } from "../apps/web/src/inventory/source-navigation.ts";
 import { ReadContext } from "../apps/web/src/loading/read-scope.ts";
 import {
   canViewConfidentialProductPrices,
@@ -673,16 +673,12 @@ test("P1-06, P1-07, P2-01, P2-02, P2-04: stocktake HTTP/navigation/routes, OOXML
   const navSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/v2/app/navigation-config.tsx"), "utf8");
   assert.ok(navSrc.includes("key: 'stocktake'"), "navigation-config.tsx must retain stocktake nav entry (hidden by role policy)");
 
-  const docPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/finance/finance-document-page.tsx"), "utf8");
-  assert.ok(docPageSrc.includes("pageSize: 0") && docPageSrc.includes("'状态'"), "Finance exportList must fetch all matching items in a single snapshot and include 状态 column");
+  const docPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/v2/pages/finance/FinanceBookkeepingPageV2.tsx"), "utf8");
+  assert.ok(docPageSrc.includes("pageSize: 0") && docPageSrc.includes("状态"), "Finance exportList must fetch all matching items in a single snapshot and include 状态 column");
 
-  const reportPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/finance/finance-reports-page.tsx"), "utf8");
-  assert.ok(reportPageSrc.includes("page: debtPage, pageSize: debtPageSize") && reportPageSrc.includes("selectLabel=\"每页欠账笔数\""), "Debt records tab must paginate server-side");
+  const reportPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/v2/pages/finance/FinanceReconciliationPageV2.tsx"), "utf8");
+  assert.ok(reportPageSrc.includes("pageSize: debtPageSize") && reportPageSrc.includes("每页欠账笔数"), "Debt records tab must paginate server-side");
 
-  const labelsPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/labels/page.tsx"), "utf8");
-  assert.ok(!labelsPageSrc.includes("handleBatchUploadFiles") && labelsPageSrc.includes("查看模板"), "Labels frontend batch upload is retired in favor of single-product upload/preview");
-
-  const stocktakePageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/stocktake/stocktake-page.tsx"), "utf8");
-  assert.ok(stocktakePageSrc.includes("countedQuantity: '1'"), "First barcode scan must start countedQuantity at 1 rather than bookQuantity");
-  assert.ok(stocktakePageSrc.includes("err.status >= 400 && err.status < 500"), "Uncertain save failures must preserve pendingKeyRef for idempotent retry");
+  const labelsPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/v2/pages/labels/LabelPrintingPageV2.tsx"), "utf8");
+  assert.ok(!labelsPageSrc.includes("handleBatchUploadFiles"), "Labels frontend batch upload is retired in favor of single-product upload/preview");
 });

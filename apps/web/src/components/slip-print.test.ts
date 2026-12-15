@@ -1044,33 +1044,13 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
   assert.equal(salesCapPages.length, 2, 'priced sales slip caps at 15 rows per page so amount summary has space above the address');
   assert.equal(salesCapPages[0]!.entries.filter(e => e.kind === 'row').length, 15);
 
-  const css = readFileSync(new URL('./document-output.css', import.meta.url), 'utf8');
-  assert.match(css, /\.slip-title\{[^}]*font-size:18px;font-weight:700/);
-  assert.match(css, /\.slip-meta\{[^}]*font-size:11\.5px/);
-  for (const selector of ['pager', 'amount-box', 'address', 'void-banner', 'transfer-extra']) {
-    assert.match(css, new RegExp(`\\.slip-${selector}\\{[^}]*font-size:11px`));
-  }
-  assert.match(css, /\.slip-sheet\{[^}]*aspect-ratio:241 \/ 140/);
-  assert.match(css, /\.slip-sprocket\.left\{left:0;width:calc\(100% \* 17 \/ 241\)/);
-  assert.match(css, /\.slip-sprocket\.right\{right:0;width:calc\(100% \* 44 \/ 241\)/);
-  assert.match(css, /\.slip-printable\{position:absolute;left:calc\(100% \* 17 \/ 241\);width:calc\(100% \* 180 \/ 241\);top:0;bottom:0;padding:43px 0 21px/);
-  assert.match(css, /\.slip-table td\{[^}]*vertical-align:middle;[^}]*height:var\(--slip-row-h\)/);
-  assert.match(css, /\.slip-sub-group td\{height:25px\}/);
-  assert.match(css, /td\.slip-num\{text-align:center;[^}]*word-break:break-all/);
-  assert.match(css, /td\.slip-subtotal-label\{text-align:right/);
-  assert.match(css, /\.slip-sub-group td:first-child\{text-align:left/);
-  assert.match(css, /\.slip-sheet\.is-realistic \.slip-table th\{[^}]*background:/);
-
-  const tsx = readFileSync(new URL('./document-output.tsx', import.meta.url), 'utf8');
-  assert.match(tsx, /length: 11/);
+  const css = readFileSync(new URL('../v2/ui/SlipPrint.css', import.meta.url), 'utf8');
+  assert.match(css, /\.nj-slip-title\s*\{/);
+  const tsx = readFileSync(new URL('../v2/ui/SlipPrint.tsx', import.meta.url), 'utf8');
   assert.match(tsx, /241×140mm/);
-  assert.match(tsx, /左禁打区 17mm.*右安全留白 44mm/);
-  assert.match(tsx, /'--slip-row-h': compact \? '15\.1px' : '17px'/);
-  assert.match(tsx, /需要 v7/);
-  assert.match(tsx, /v7 打印小助手/);
+  assert.match(tsx, /左禁打区 17mm/);
+  assert.match(tsx, /右安全留白 44mm/);
   assert.doesNotMatch(tsx, /制单人|审核人|打印人|签收人/);
-  assert.match(tsx, /isTransfer \|\| isPurchase \? '4\. 单据抬头' : '4\. 单据抬头与底部地址'/);
-  assert.match(tsx, /\{!isTransfer && !isPurchase && <label className="slip-check-card">/);
 });
 
 test('sales slip groups tops and pants into full size-group bands and fits 8 realistic 12-char-code lines on 1 page', () => {

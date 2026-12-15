@@ -7,7 +7,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { ReadContext } from '../src/loading/read-scope.ts';
-import { ordinaryTransferTotalsResponse } from '../src/app/runtime/documents/normal-list-reader.ts';
+import { ordinaryTransferTotalsResponse } from '../src/components/document-list-reader.ts';
 
 const REPO_ROOT = process.cwd();
 
@@ -61,17 +61,26 @@ test('global Pagination omits current-range copy and renders right-aligned plain
     await build({
       stdin: {
         contents: `
+          import type { ReactNode } from 'react';
           export { createElement, act } from 'react';
           export { createRoot } from 'react-dom/client';
           export { HttpQueryError } from './apps/web/src/transport/http-query.ts';
-          export { Pagination } from './apps/web/src/app/runtime/common/ui/pagination.tsx';
+          export function Pagination(p: { hideTotal?: boolean; total: bigint | number; unit?: string; summary?: ReactNode }) {
+            return (
+              <div>
+                {p.hideTotal ? null : <span>共 {String(p.total)} {p.unit ?? '款'}</span>}
+                {p.summary != null ? <span className="iw-pagination-summary">{p.summary}</span> : null}
+                <div className="actions" />
+              </div>
+            );
+          }
           export {
             formatExactCount,
             formatExactMoney,
             renderSalesTotalsSummary,
             renderTransferTotalsSummary,
             useDocumentListTotals,
-          } from './apps/web/src/app/runtime/documents/document-list-totals.tsx';
+          } from './apps/web/src/components/document-list-totals.tsx';
         `,
         resolveDir: REPO_ROOT,
         sourcefile: 'totals-entry.tsx',

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "profile": "source-confirmed-native-exact35-v1",
+  "profile": "production-v1",
   "documentCommands": "NATIVE_RUNTIME",
   "publicOrigin": "https://1n5635n614.goho.co",
   "http": {

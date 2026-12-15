@@ -5,8 +5,8 @@ import type { ProductSkuRecord } from '../../../packages/application/src/product
 import { DomainError, requireDomain } from '../../../packages/domain/src/errors.ts';
 import { entityId } from '../../../packages/domain/src/values.ts';
 import type { EntityId } from '../../../packages/domain/src/values.ts';
-import type { Runtime27CommandCapability } from './runtime27-command-capability.ts';
-import type { StandardCatalogue27TransactionProof } from './standard-catalogue-completeness27.ts';
+import type { DbRuntimeCapability } from './db-runtime-capability.ts';
+import type { CatalogueTransactionGuard } from './catalogue-transaction-guard.ts';
 import { withDocumentSpecificationMaintenanceContext } from './maintenance-command-unit-of-work.ts';
 import { withProductMaintenanceTransaction } from './product-maintenance-store.ts';
 import type { PgSalesClient, PgSalesPool } from './sales-unit-of-work.ts';
@@ -16,8 +16,8 @@ import { PRODUCT_MAINTENANCE_MAX_SKUS } from '../../../packages/application/src/
 
 const tuple = (s: DocumentSpecification) => JSON.stringify([s.productId,s.colorId,s.fitId,s.sizeId]);
 export async function resolveNativeDocumentSpecifications(context: {
-  readonly pool: PgSalesPool; readonly client: PgSalesClient; readonly runtime: Runtime27CommandCapability;
-  readonly catalogue: StandardCatalogue27TransactionProof; readonly assertBound: () => void;
+  readonly pool: PgSalesPool; readonly client: PgSalesClient; readonly runtime: DbRuntimeCapability;
+  readonly catalogue: CatalogueTransactionGuard; readonly assertBound: () => void;
 }, input: DocumentSpecificationResolution): Promise<readonly EntityId<'sku'>[]> {
   context.assertBound();
   const selections = input.selections.map(parseDocumentSkuSelection);

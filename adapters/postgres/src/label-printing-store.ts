@@ -11,7 +11,7 @@ import {
   type LabelSizeDefaultGroup, type LabelSkuCell, type LabelTemplateBinary, type LabelTemplateListResult, type LabelTemplateMeta,
 } from "../../../packages/application/src/label-printing-ports.ts";
 import type { PgSalesClient, PgSalesPool } from "./sales-unit-of-work.ts";
-import type { Runtime27CommandCapability } from "./runtime27-command-capability.ts";
+import type { DbRuntimeCapability } from "./db-runtime-capability.ts";
 import type { OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
 import { inspectBtwTemplateBytes } from "./btw-inspector.ts";
 
@@ -54,11 +54,11 @@ function resolveSizeMapping(defaults: readonly DefaultRec[], overrides: readonly
 
 export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
   private readonly pool: PgSalesPool;
-  private readonly runtime27: Runtime27CommandCapability | null;
+  private readonly runtime27: DbRuntimeCapability | null;
   private readonly ordinaryRead: OrdinaryDocumentRuntime27Capability | null;
   private readonly now: () => string;
 
-  constructor(pool: PgSalesPool, options?: { readonly runtime27?: Runtime27CommandCapability; readonly ordinaryRead?: OrdinaryDocumentRuntime27Capability; readonly now?: () => string }) {
+  constructor(pool: PgSalesPool, options?: { readonly runtime27?: DbRuntimeCapability; readonly ordinaryRead?: OrdinaryDocumentRuntime27Capability; readonly now?: () => string }) {
     this.pool = pool; this.runtime27 = options?.runtime27 ?? null; this.ordinaryRead = options?.ordinaryRead ?? null; this.now = options?.now ?? (() => new Date().toISOString());
   }
 

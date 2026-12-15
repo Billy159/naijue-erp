@@ -12,9 +12,9 @@ import {
 import { salesHallLabel } from '../../../sales/historical-hall.ts';
 import { pageFacts, salesCount, salesMoney, salesParameters } from '../../../sales/model.ts';
 import { createHttpJsonQuery, HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
-import { documentDateOrderMessage } from '../../../app/runtime/documents/date-order-message.ts';
-import { documentRowKey } from '../../../app/runtime/documents/normal-list-reader.ts';
-import { renderSalesTotalsSummary, useDocumentListTotals } from '../../../app/runtime/documents/document-list-totals.tsx';
+import { documentDateOrderMessage } from '../../../components/date-order-message.ts';
+import { documentRowKey } from '../../../components/document-list-reader.ts';
+import { renderSalesTotalsSummary, useDocumentListTotals } from '../../../components/document-list-totals.tsx';
 import {
   documentStatusChoices,
   UiBatchBar,

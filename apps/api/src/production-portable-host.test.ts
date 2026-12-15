@@ -7,8 +7,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createProductionRequestHandler } from './production-application-host.ts';
 import {
   parseProductionRuntimeConfiguration,
-  parseProductionRuntime35Configuration,
-  productionRuntime35HostConfiguration,
+  parseProductionServerConfiguration,
+  toProductionHostConfiguration,
   PRODUCTION_PUBLIC_ORIGIN,
 } from './production-provider-composition.ts';
 
@@ -70,14 +70,14 @@ function exact35Config(root: string, overrides: Record<string, unknown> = {}) {
 }
 
 test('prod and test share identical Exact35 schema, roles, maintenance and blue/green ports', () => {
-  const testCfg = parseProductionRuntime35Configuration(exact35Config('/not-used'));
+  const testCfg = parseProductionServerConfiguration(exact35Config('/not-used'));
   assert.equal(testCfg.publicOrigin, TEST_ORIGIN);
   assert.equal(testCfg.http.host, '127.0.0.1');
   assert.equal(testCfg.http.port, 3101);
   assert.equal(testCfg.postgres.target.database, 'erp_fresh35_20261110_r3');
   assert.equal(testCfg.staffMaintenance, true);
 
-  const prodCfg = parseProductionRuntime35Configuration(exact35Config('/not-used', {
+  const prodCfg = parseProductionServerConfiguration(exact35Config('/not-used', {
     publicOrigin: PRODUCTION_PUBLIC_ORIGIN,
     http: { host: '127.0.0.1', port: 3001, acceptedHosts: ['1n5635n614.goho.co'] },
     postgres: { ...exact35Config('/not-used').postgres, target: { ...exact35Config('/not-used').postgres.target, port: 5432 } },
@@ -85,9 +85,9 @@ test('prod and test share identical Exact35 schema, roles, maintenance and blue/
   assert.equal(prodCfg.publicOrigin, PRODUCTION_PUBLIC_ORIGIN);
   assert.equal(prodCfg.http.port, 3001);
 
-  assert.throws(() => parseProductionRuntime35Configuration(exact35Config('/not-used', { publicOrigin: 'http://100.91.40.86:18443' })), TypeError);
-  assert.throws(() => parseProductionRuntime35Configuration(exact35Config('/not-used', { http: { host: '10.0.0.1', port: 3001, acceptedHosts: ['100.91.40.86:18443'] } })), TypeError);
-  assert.throws(() => parseProductionRuntime35Configuration(exact35Config('/not-used', { http: { host: '127.0.0.1', port: 80, acceptedHosts: ['100.91.40.86:18443'] } })), TypeError);
+  assert.throws(() => parseProductionServerConfiguration(exact35Config('/not-used', { publicOrigin: 'http://100.91.40.86:18443' })), TypeError);
+  assert.throws(() => parseProductionServerConfiguration(exact35Config('/not-used', { http: { host: '10.0.0.1', port: 3001, acceptedHosts: ['100.91.40.86:18443'] } })), TypeError);
+  assert.throws(() => parseProductionServerConfiguration(exact35Config('/not-used', { http: { host: '127.0.0.1', port: 80, acceptedHosts: ['100.91.40.86:18443'] } })), TypeError);
 });
 
 test('homepage revalidates on refresh and API fingerprint matches the same build', async () => {
@@ -105,7 +105,7 @@ test('homepage revalidates on refresh and API fingerprint matches the same build
       },
       async close() {},
     };
-    const configuration = productionRuntime35HostConfiguration(exact35Config(root));
+    const configuration = toProductionHostConfiguration(exact35Config(root));
     assert.equal(parseProductionRuntimeConfiguration(configuration).publicOrigin, TEST_ORIGIN);
     const handle = await createProductionRequestHandler({ api: api as never, configuration });
     function request(url: string, host = '100.91.40.86:18443') {

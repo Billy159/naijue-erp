@@ -22,9 +22,9 @@ import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
 import { readPublishedDocumentInventoryAnchor } from "./published-document-inventory-anchor-reader.ts";
 import { resolveNativeDocumentSpecifications } from "./native-document-specification.ts";
 import { assertRuntimeDocumentNumber, reserveRuntimeDocumentNumber } from "./runtime-document-number.ts";
-import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from "./runtime27-command-capability.ts";
+import { checkedDbRuntimeCapability, type DbRuntimeCapability } from "./db-runtime-capability.ts";
 import type { PgSalesClient, PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
-import { createStandardCatalogue27TransactionProof } from "./standard-catalogue-completeness27.ts";
+import { createCatalogueTransactionGuard } from "./catalogue-transaction-guard.ts";
 
 const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
 const nullableId = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> | null => value === null ? null : id(kind, value);
@@ -76,10 +76,10 @@ function decodeResult(value: unknown): PurchaseResult {
 
 export class PostgresPurchaseUnitOfWork implements PurchaseUnitOfWork {
   private readonly pool: PgSalesPool;
-  private readonly runtime27: Runtime27CommandCapability | undefined;
-  constructor(pool: PgSalesPool, options?: { readonly runtime27: Runtime27CommandCapability }) {
+  private readonly runtime27: DbRuntimeCapability | undefined;
+  constructor(pool: PgSalesPool, options?: { readonly runtime27: DbRuntimeCapability }) {
     this.pool = pool;
-    if (options !== undefined) this.runtime27 = checkedRuntime27CommandCapability(options.runtime27);
+    if (options !== undefined) this.runtime27 = checkedDbRuntimeCapability(options.runtime27);
   }
   async transaction<T>(work: (tx: PurchaseTransaction) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
@@ -130,12 +130,12 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
   private readonly skuFacts = new Map<EntityId<"sku">, PurchaseSkuFact | null>();
   private readonly client: PgSalesClient;
   private readonly pool: PgSalesPool;
-  private readonly runtime27: Runtime27CommandCapability | undefined;
-  private readonly standardCatalogue: ReturnType<typeof createStandardCatalogue27TransactionProof> | undefined;
+  private readonly runtime27: DbRuntimeCapability | undefined;
+  private readonly standardCatalogue: ReturnType<typeof createCatalogueTransactionGuard> | undefined;
 
-  constructor(client: PgSalesClient, pool: PgSalesPool, runtime27?: Runtime27CommandCapability) {
+  constructor(client: PgSalesClient, pool: PgSalesPool, runtime27?: DbRuntimeCapability) {
     this.client = client; this.pool = pool; this.runtime27 = runtime27;
-    this.standardCatalogue = runtime27 ? createStandardCatalogue27TransactionProof(client, runtime27, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction closed")) : undefined;
+    this.standardCatalogue = runtime27 ? createCatalogueTransactionGuard(client, runtime27, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction closed")) : undefined;
     this.balances = runtime27
       ? PostgresPostingBalances.forRuntime27(client, runtime27, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction closed"))
       : new PostgresPostingBalances((sql, values) => this.query(sql, values));

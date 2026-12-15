@@ -3,10 +3,15 @@ import './pages/replenish/replenish-mobile.css';
 import { createRoot } from 'react-dom/client';
 import { ConfigProvider } from '@arco-design/web-react';
 import zhCN from '@arco-design/web-react/es/locale/zh-CN';
-import { parseExact35ProductionHostConfiguration } from '../production-host/configuration.ts';
-import { setDefaultLabelApiBase } from '../app/runtime/labels/api.ts';
+import { parseProductionHostConfiguration } from '../production-host/configuration.ts';
+import { setDefaultLabelApiBase } from '../labels/api.ts';
 import { createV2Session } from './app/runtime.ts';
 import { V2App } from './app/V2App.tsx';
+
+function clearStartupOverlay(): void {
+  document.getElementById('nj-startup-shell')?.remove();
+  document.getElementById('nj-startup-style')?.remove();
+}
 
 async function startV2App() {
   const rootEl = document.getElementById('root');
@@ -17,6 +22,7 @@ async function startV2App() {
     try { token = decodeURIComponent(raw); } catch { token = ''; }
     document.title = '杰威亚补货表';
     const { ReplenishMobileV2 } = await import('./pages/replenish/ReplenishMobileV2.tsx');
+    clearStartupOverlay();
     createRoot(rootEl).render(
       <ConfigProvider locale={zhCN} size="default">
         <ReplenishMobileV2 token={token} />
@@ -24,15 +30,18 @@ async function startV2App() {
     );
     return;
   }
-  const el = document.getElementById('naijue-erp-v2-configuration');
-  if (!el?.textContent) throw new Error('Missing V2 host configuration.');
+  const el =
+    document.getElementById('naijue-erp-v2-configuration')
+    ?? document.getElementById('naijue-erp-production-configuration');
+  if (!el?.textContent) throw new Error('Missing host configuration.');
   const payload = JSON.parse(el.textContent) as { configuration: unknown };
-  const configuration = parseExact35ProductionHostConfiguration(payload.configuration, location.origin);
+  const configuration = parseProductionHostConfiguration(payload.configuration, location.origin);
   if (location.protocol !== 'https:' || location.origin !== configuration.http.origin) {
     throw new TypeError('Production requires same-origin HTTPS.');
   }
   setDefaultLabelApiBase(configuration.http.basePath);
   const session = createV2Session({ ...configuration.http, fetch: globalThis.fetch.bind(globalThis) });
+  clearStartupOverlay();
   createRoot(rootEl).render(
     <ConfigProvider locale={zhCN} size="default">
       <V2App session={session} configuration={configuration} />
@@ -41,8 +50,9 @@ async function startV2App() {
 }
 
 void startV2App().catch(() => {
+  clearStartupOverlay();
   const rootEl = document.getElementById('root');
   if (rootEl) {
-    rootEl.innerHTML = '<div style="padding:32px;text-align:center;color:#4e5969;font-size:13px">新版页面加载失败，请刷新重试。</div>';
+    rootEl.innerHTML = '<div style="padding:32px;text-align:center;color:#4e5969;font-size:13px">页面加载失败，请刷新重试。</div>';
   }
 });

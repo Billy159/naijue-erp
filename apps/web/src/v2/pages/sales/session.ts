@@ -15,7 +15,6 @@ import { businessDate, entityId, minorAmount, quantity } from '../../../../../..
 import { DocumentScanController } from '../../../components/document-scan-controller.ts';
 import { currentBusinessDate } from '../../../current-form/business-date.ts';
 import { defaultDocumentFit } from '../../../current-form/document-fit-default.ts';
-import { createSalesExistingPreparationHttpClient } from '../../../current-form/existing-document-preparation.ts';
 import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
 import { salesBusinessMode, salesBusinessType, type SalesBusinessMode } from '../../../current-form/sales-business-mode.ts';
 import { mixedSalesDiscountNotice } from '../../../current-form/sales-proposal.ts';
@@ -34,7 +33,7 @@ import {
   type NormalSalesPage,
   type NormalSalesRow,
   type OrdinarySalesPage,
-} from '../../../app/runtime/documents/normal-list-reader.ts';
+} from '../../../components/document-list-reader.ts';
 import type { V2Session } from '../../app/runtime.ts';
 import {
   computeSalesMatrixLiveSummary,
@@ -2400,7 +2399,6 @@ export function createV2SalesSession(
     client: createSalesCommandHttpClient(runtime.http),
     newRequestKey: options.newRequestKey,
     onAccessFailure: runtime.onAccessFailure,
-    existingPreparation: createSalesExistingPreparationHttpClient(runtime.http),
     existingReader: current,
   });
 

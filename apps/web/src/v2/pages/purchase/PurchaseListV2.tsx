@@ -9,8 +9,8 @@ import {
 import type { PurchaseHttpClient } from '../../../purchases/http-client.ts';
 import { transferCount, transferPageFacts, transferUpdatedMinute, type TransferPageSize } from '../../../transfers/format.ts';
 import { createHttpJsonQuery, HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
-import { documentDateOrderMessage } from '../../../app/runtime/documents/date-order-message.ts';
-import { formatExactCount, formatExactMoney } from '../../../app/runtime/documents/document-list-totals.tsx';
+import { documentDateOrderMessage } from '../../../components/date-order-message.ts';
+import { formatExactCount, formatExactMoney } from '../../../components/document-list-totals.tsx';
 import {
   documentStatusChoices, UiAlertBar, UiBatchBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDateRange,
   UiDocumentEmpty, UiDocumentStatus, UiFilterBar, UiFilterInput, UiFilterRegion, UiFilterSelect,

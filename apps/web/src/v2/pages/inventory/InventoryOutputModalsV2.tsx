@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { createOriginalWorkbook } from '../../../app/runtime/common/original-workbook.ts';
+import { createOriginalWorkbook } from '../../../components/xlsx-workbook.ts';
 import type { InventoryDisplaySettings, InventoryFilter, InventoryOutputReader } from '../../../inventory/contracts.ts';
 import { createInventoryPrintHtmlStream, inventoryWorkbookRowsStream } from '../../../inventory/output-adapter.ts';
 import { assertInventoryDownloadSize, InventoryOutputTooLargeError } from '../../../inventory/output-budget.ts';

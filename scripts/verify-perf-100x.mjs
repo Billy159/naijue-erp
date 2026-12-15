@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import pg from "pg";
-import { REQUIRED_NAIJUE_TABLES } from "../adapters/postgres/src/runtime27-command-issuer.ts";
+import { REQUIRED_NAIJUE_TABLES } from "../adapters/postgres/src/db-runtime-session.ts";
 
 const PG_URL = process.env.NAIJUE_VERIFY_PG_URL ?? process.env.DATABASE_URL;
 if (!PG_URL) {

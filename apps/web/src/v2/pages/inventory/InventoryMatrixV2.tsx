@@ -28,8 +28,8 @@ import {
   type InventoryWindowViewport,
 } from '../../../inventory/windowing/model.ts';
 import { createInventoryRenderPlan, type InventoryColumnPart } from '../../../inventory/windowing/render-plan.ts';
-import { observeInventoryFontGeometry } from '../../../app/runtime/inventory/font-measurement.ts';
-import { inventoryMeasurementKey } from '../../../app/runtime/inventory/measurement-key.ts';
+import { observeInventoryFontGeometry } from '../../../inventory/font-measurement.ts';
+import { inventoryMeasurementKey } from '../../../inventory/measurement-key.ts';
 import { UiCellLink, UiCheckbox, UiFilterInput } from '../../ui/index.ts';
 import { INVENTORY_POPUP_ALIGN, normalizeFilterSelectionIds, type ColorOptionSummary } from './preferences.ts';
 

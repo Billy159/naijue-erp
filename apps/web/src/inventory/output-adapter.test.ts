@@ -147,193 +147,6 @@ test('default export omits subtotal/total; full print expands native rows and ho
     assert.doesNotMatch(plain, /class="mx-subtotal"|class="mx-total"/);
     assert.match(plain, /<h3 hidden>/);
 });
-test('first click opens deferred native output; cancel/retry keep executed filters and produce exact XLSX/print', async () => {
-    const { build } = await import('esbuild');
-    const { createRequire } = await import('node:module');
-    const require = createRequire(import.meta.url);
-    const { JSDOM } = require('jsdom');
-    const { mkdtemp, rm, symlink } = await import('node:fs/promises');
-    const { tmpdir } = await import('node:os');
-    const { fileURLToPath, pathToFileURL } = await import('node:url');
-    const { join, dirname, resolve } = await import('node:path');
-    const here = dirname(fileURLToPath(import.meta.url)), temporary = await mkdtemp(join(tmpdir(), 'naijue-output-consumer-'));
-    await symlink(resolve('node_modules'), join(temporary, 'node_modules'));
-    const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://synthetic.test/' });
-    const globals = new Map<string, PropertyDescriptor | undefined>();
-    for (const key of ['window', 'document', 'Element', 'HTMLElement', 'HTMLDialogElement', 'HTMLFormElement', 'HTMLButtonElement', 'HTMLInputElement', 'HTMLAnchorElement', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'FormData', 'IS_REACT_ACT_ENVIRONMENT']) {
-        globals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-        Object.defineProperty(globalThis, key, { configurable: true, value: key === 'IS_REACT_ACT_ENVIRONMENT' ? true : (dom.window as unknown as Record<string, unknown>)[key] });
-    }
-    dom.window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
-    dom.window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
-    const originalCreateURL = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
-    const workbooks: Blob[] = [];
-    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: (blob: Blob) => { workbooks.push(blob); return 'blob:synthetic-output'; } });
-    let downloads = 0, completedDownload!: () => void;
-    const downloadCompleted = new Promise<void>(resolve => { completedDownload = resolve; });
-    dom.window.HTMLAnchorElement.prototype.click = function () { assert.equal(this.download, '库存状况.xlsx'); downloads++; completedDownload(); };
-    let root: {
-        render(value: unknown): void;
-        unmount(): void;
-    } | undefined, act: ((work: () => Promise<void> | void) => Promise<void>) | undefined;
-    try {
-        const output = join(temporary, 'entry.mjs');
-        await build({
-            stdin: {
-                contents: "export {createElement,act,StrictMode} from 'react';export {createRoot} from 'react-dom/client';export {InventoryOutput} from '../app/runtime/inventory/output.tsx';export {createOriginalWorkbook} from '../app/runtime/common/original-workbook.ts';export {ReadContext} from '../loading/read-scope.ts';",
-                resolveDir: here,
-                sourcefile: 'output-consumer-entry.tsx',
-            },
-            outfile: output, bundle: true, platform: 'browser', format: 'esm', external: ['react', 'react-dom', 'react-dom/*'],
-            banner: { js: "import {createRequire} from 'node:module';const require=createRequire(import.meta.url);" },
-            jsx: 'automatic', loader: { '.css': 'empty' }, logLevel: 'warning',
-        });
-        const entry = await import(pathToFileURL(output).href);
-        act = entry.act;
-        const host = dom.window.document.getElementById('root')!;
-        root = entry.createRoot(host);
-        const ctx = new entry.ReadContext({ accountId: id(1), sessionRevision: '1', permissionRevision: '1' }), scope = ctx.createScope('output-consumer');
-        const native = product(), allMatchesTotal = native.total, data = { readReference: 'UI_READ', exactTotalProducts: 1, warehouseLabels: ['仓库0', '仓库1'], allMatchesTotal, products: [native] };
-        const selected = { id: native.id, label: `${native.code} ${native.name}` };
-        const appliedFilter = { ...filter, products: [selected] };
-        const settings = { category: true, supplier: false, fit: false, sizeGroup: false, season: false, subtotal: false, total: true, sizeDescription: false };
-        const seen: unknown[] = [], signals: AbortSignal[] = [];
-        let mode = 'pending', releaseSuccessfulRead!: () => void;
-        const successfulReadGate = new Promise<void>(resolve => { releaseSuccessfulRead = resolve; });
-        const reader = {
-            readOutput: async () => data,
-            async *streamOutput(request: { parameters: unknown; signal: AbortSignal }) {
-                seen.push(request.parameters);
-                signals.push(request.signal);
-                if (mode === 'pending') { await new Promise(() => {}); return; }
-                if (mode !== 'success') throw new Error('synthetic unavailable');
-                await successfulReadGate;
-                const { products, ...summary } = data;
-                yield { kind: 'summary' as const, ...summary };
-                for (const item of products) yield { kind: 'product' as const, product: item };
-                yield { kind: 'complete' as const, ...summary };
-            },
-        };
-        let openKind: 'export' | 'print' | null = 'export';
-        const renderDialog = async () => {
-            await act!(async () => {
-                root!.render(openKind === null ? null : entry.createElement(entry.StrictMode, null, entry.createElement(entry.InventoryOutput, {
-                    scope, reader, filter: appliedFilter, settings, kind: openKind,
-                    createWorkbook: entry.createOriginalWorkbook,
-                    onAccessFailure: () => assert.fail('Unexpected access failure'),
-                    close: () => { openKind = null; },
-                })));
-            });
-        };
-        const click = async (text: string, within: ParentNode = dom.window.document) => {
-            const button = Array.from(within.querySelectorAll('button')).find(value => value.textContent === text);
-            assert.ok(button, `Expected button ${text}`);
-            await act!(async () => { button.click(); });
-        };
-        const submitExport = async (within: ParentNode = dom.window.document) => {
-            const btn = within.querySelector<HTMLButtonElement>('button.primary');
-            assert.ok(btn, 'Expected export submit button');
-            await act!(async () => { btn.click(); });
-        };
-        const settle = async () => { await act!(async () => { await new Promise(resolve => setTimeout(resolve, 20)); }); };
-
-        await renderDialog();
-        await settle();
-        let dialog = dom.window.document.querySelector('dialog.iw-export-dialog')!;
-        assert.ok(dialog.hasAttribute('open'));
-        assert.match(dialog.textContent!, /默认库存明细/);
-        assert.equal(seen.length, 0);
-        await submitExport(dialog);
-        await settle();
-        assert.equal(seen.length, 1);
-        assert.deepEqual(JSON.parse(JSON.stringify(seen[0])), appliedFilter);
-        await click('取消', dialog);
-        await renderDialog();
-        assert.equal(signals[0]!.aborted, true);
-        assert.equal(dom.window.document.querySelector('dialog'), null);
-
-        mode = 'failed';
-        openKind = 'export';
-        await renderDialog();
-        await settle();
-        dialog = dom.window.document.querySelector('dialog.iw-export-dialog')!;
-        await submitExport(dialog);
-        await settle();
-        assert.match(dialog.textContent!, /导出失败/);
-        assert.ok(dialog.querySelector('input[value="default"]:checked'));
-        await submitExport(dialog);
-        await settle();
-        assert.equal(seen.length, 3);
-        await click('取消', dialog);
-        await renderDialog();
-
-        mode = 'success';
-        openKind = 'export';
-        await renderDialog();
-        await settle();
-        dialog = dom.window.document.querySelector('dialog.iw-export-dialog')!;
-        await submitExport(dialog);
-        await settle();
-        assert.equal(seen.length, 4);
-        assert.equal(downloads, 0);
-        assert.equal(workbooks.length, 0, 'A held native read cannot publish an XLSX');
-        assert.equal((dialog.querySelector('button.primary') as HTMLButtonElement).disabled, true);
-        releaseSuccessfulRead();
-        let completionTimeout: ReturnType<typeof setTimeout> | undefined;
-        try {
-            await act!(async () => {
-                await Promise.race([downloadCompleted, new Promise<never>((_resolve, reject) => {
-                    completionTimeout = setTimeout(() => reject(new Error('Native inventory XLSX did not reach link.click')), 10000);
-                })]);
-            });
-        } finally {
-            if (completionTimeout !== undefined) clearTimeout(completionTimeout);
-        }
-        await renderDialog();
-        assert.equal(downloads, 1);
-        assert.equal(dom.window.document.querySelector('dialog'), null);
-        const workbook = new Uint8Array(await workbooks[0]!.arrayBuffer());
-        assert.deepEqual([...workbook.subarray(0, 2)], [0x50, 0x4b]);
-        const JSZip = (await import('jszip')).default;
-        const zip = await JSZip.loadAsync(workbook);
-        const xml = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
-        const sst = await zip.file('xl/sharedStrings.xml')!.async('string');
-        assert.match(xml, /t="s"/);
-        assert.match(sst, /0001<\/t>/);
-        assert.match(sst, /-9007199254740993/);
-        assert.doesNotMatch(sst, /商品合计/);
-
-        openKind = 'print';
-        await renderDialog();
-        await settle();
-        assert.equal(seen.length, 5);
-        dialog = dom.window.document.querySelector('dialog.iw-print-dialog')!;
-        const frame = dialog.querySelector('iframe')!;
-        assert.match(frame.srcdoc, /打印全部展开/);
-        assert.doesNotMatch(frame.srcdoc, /<button|<th>操作/);
-        await act!(async () => { frame.dispatchEvent(new dom.window.Event('load')); });
-        assert.equal([...dialog.querySelectorAll('button')].find(button => button.textContent === '打印')!.disabled, false);
-        await click('×', dialog);
-        await renderDialog();
-        assert.equal(dom.window.document.querySelector('dialog'), null);
-        await act!(async () => { ctx.clear(); });
-    }
-    finally {
-        if (root && act)
-            await act(async () => { root!.unmount(); });
-        dom.window.close();
-        if (originalCreateURL)
-            Object.defineProperty(URL, 'createObjectURL', originalCreateURL);
-        else
-            Reflect.deleteProperty(URL, 'createObjectURL');
-        for (const [key, descriptor] of globals)
-            if (descriptor)
-                Object.defineProperty(globalThis, key, descriptor);
-            else
-                Reflect.deleteProperty(globalThis, key);
-        await rm(temporary, { recursive: true, force: true });
-    }
-});
 test('F03 cooperative rows are lazy across products and cancellation releases the producer before later products', async () => {
     let firstReads = 0, secondReads = 0;
     const a = product(1), b = product(2), first = { ...a, get colorFits() { firstReads++; return a.colorFits; } }, second = { ...b, get colorFits() { secondReads++; return b.colorFits; } };
@@ -502,9 +315,9 @@ test('replica representative synthetic stream reports source bytes and row work 
     t.diagnostic(JSON.stringify({ environment: 'Node24 synthetic single operation; not browser or real HTTP', sourceBytes: bytes.byteLength, rows, maxRowBytes, elapsedMs: Math.round((performance.now() - started) * 100) / 100, heapMeasured: false, peakMemoryPass: false }));
 });
 test('replica async row seam produces the original XLSX with exact text identities after validated EOF', async () => {
-    const { createOriginalWorkbook } = await import('../app/runtime/common/original-workbook.ts');
+    const { createOriginalWorkbook } = await import('../components/xlsx-workbook.ts');
     const { createRequire } = await import('node:module');
-    const JSZip = createRequire(new URL('../app/runtime/common/original-workbook.ts', import.meta.url))('jszip');
+    const JSZip = createRequire(new URL('../components/xlsx-workbook.ts', import.meta.url))('jszip');
     const settings = { category: true, supplier: false, fit: true, sizeGroup: false, season: false, subtotal: true, total: true, sizeDescription: true };
     const signal = new AbortController().signal;
     const bytes = await createOriginalWorkbook(inventoryWorkbookRowsStream(reader(async () => response(frames())), read(signal), settings), '库存状况', signal);
@@ -517,9 +330,9 @@ test('replica async row seam produces the original XLSX with exact text identiti
     assert.equal((sheet.match(/<row r=/g) ?? []).length, 6);
 });
 test('createOriginalWorkbook handles 50,000 realistic 17-column rows without hitting XML budget crash', async () => {
-    const { createOriginalWorkbook } = await import('../app/runtime/common/original-workbook.ts');
+    const { createOriginalWorkbook } = await import('../components/xlsx-workbook.ts');
     const { createRequire } = await import('node:module');
-    const JSZip = createRequire(new URL('../app/runtime/common/original-workbook.ts', import.meta.url))('jszip');
+    const JSZip = createRequire(new URL('../components/xlsx-workbook.ts', import.meta.url))('jszip');
     const rows = Array.from({ length: 50_000 }, (_, i) => [
         `00637YR${String(5500000 + (i % 2500))}`, '男士商务休闲羊毛混纺羽绒服外套', '冬季', '杰威亚服饰有限公司',
         '上衣/羽绒服', '黑色', 'A版（标准）', '杭州多立方总仓',

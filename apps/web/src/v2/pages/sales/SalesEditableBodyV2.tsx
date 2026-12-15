@@ -5,7 +5,7 @@ import type {
 } from '../../../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
-import { salesDraftCategories } from '../../../app/runtime/documents/sales-detail-summary.ts';
+import { salesDraftCategories } from '../../../sales/detail-summary.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { documentSpecOptions } from '../../../current-form/document-fit-default.ts';
 import { salesBusinessMode, type SalesBusinessMode } from '../../../current-form/sales-business-mode.ts';

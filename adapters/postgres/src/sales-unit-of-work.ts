@@ -3,8 +3,8 @@ import { minorAmount as parseMinorAmount } from '../../../packages/domain/src/va
 import { readPublishedDocumentInventoryAnchor, type PublishedDocumentAnchorProfile } from './published-document-inventory-anchor-reader.ts';
 import { readSalesRetainedApprovalEvidence } from './sales-retained-approval-reader.ts';
 import { isHistoricalReceiveAmountCorrection, type SalesRetainedApprovalHistory } from '../../../packages/application/src/sales-retained-approval.ts';
-import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from './runtime27-command-capability.ts';
-import { createStandardCatalogue27TransactionProof } from './standard-catalogue-completeness27.ts';
+import { checkedDbRuntimeCapability, type DbRuntimeCapability } from './db-runtime-capability.ts';
+import { createCatalogueTransactionGuard } from './catalogue-transaction-guard.ts';
 import { readDocumentInventoryAnchor } from './document-inventory-anchor-reader.ts';
 import type { DocumentInventoryAnchor } from '../../../packages/domain/src/document-inventory-effects.ts';
 import { historicalCustomerExclusionEnabled } from "./party-read-reader.ts";
@@ -67,10 +67,10 @@ export class PostgresSalesUnitOfWork implements SalesUnitOfWork {
   private readonly pool: PgSalesPool;
   private readonly catalogueCompleteness: NativeCatalogueCompletenessVerifier | undefined;
   private readonly historicalCustomers: NativeSalesHistoricalCustomers | undefined;
-  private readonly runtime27: Runtime27CommandCapability | undefined;
+  private readonly runtime27: DbRuntimeCapability | undefined;
   private readonly anchorProfile: PublishedDocumentAnchorProfile;
   private readonly enforceNegativeStockPolicy: boolean;
-  constructor(pool: PgSalesPool, options?: { readonly runtime27: Runtime27CommandCapability; readonly catalogueCompleteness?: never; readonly historicalCustomerExclusion?: never } | { readonly runtime27?: never; readonly catalogueCompleteness: NativeCatalogueCompletenessVerifier; readonly historicalCustomerExclusion?: HistoricalCustomerExclusionCapability }, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27', enforceNegativeStockPolicy = false) {
+  constructor(pool: PgSalesPool, options?: { readonly runtime27: DbRuntimeCapability; readonly catalogueCompleteness?: never; readonly historicalCustomerExclusion?: never } | { readonly runtime27?: never; readonly catalogueCompleteness: NativeCatalogueCompletenessVerifier; readonly historicalCustomerExclusion?: HistoricalCustomerExclusionCapability }, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27', enforceNegativeStockPolicy = false) {
     this.anchorProfile = anchorProfile;
     this.enforceNegativeStockPolicy = enforceNegativeStockPolicy;
     this.pool = pool;
@@ -80,7 +80,7 @@ export class PostgresSalesUnitOfWork implements SalesUnitOfWork {
       if (Object.getPrototypeOf(options) !== Object.prototype || Object.keys(options).length !== 1 || !Object.hasOwn(options, 'runtime27')) {
         throw new TypeError('Runtime27 options cannot mix legacy authorities');
       }
-      this.runtime27 = checkedRuntime27CommandCapability(options.runtime27!);
+      this.runtime27 = checkedDbRuntimeCapability(options.runtime27!);
     }
     const capability = options?.historicalCustomerExclusion;
     this.historicalCustomers = historicalCustomerExclusionEnabled(pool, capability ?? null) && capability !== undefined
@@ -167,13 +167,13 @@ class PostgresSalesTransaction implements SalesTransaction {
   close(): void { this.active = false; this.invalidateReferenceReads(); }
   private readonly client: PgSalesClient;
   private readonly nativeFacts: PostgresNativeSalesFacts;
-  private readonly standardCatalogue: ReturnType<typeof createStandardCatalogue27TransactionProof> | undefined;
+  private readonly standardCatalogue: ReturnType<typeof createCatalogueTransactionGuard> | undefined;
   private readonly specificationPool: PgSalesPool | undefined;
   private readonly specificationNativeFacts: PostgresNativeSalesFacts | undefined;
   private specificationResolved = false;
   private specificationResolving = false;
   readonly getWarehouseAllowNegativeStock?: (warehouseId: EntityId<"warehouse">) => Promise<boolean>;
-  constructor(client: PgSalesClient, verifier?: NativeCatalogueCompletenessVerifier, historicalCustomers?: NativeSalesHistoricalCustomers, pool?: PgSalesPool, runtime27?: Runtime27CommandCapability, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27', enforceNegativeStockPolicy = false) {
+  constructor(client: PgSalesClient, verifier?: NativeCatalogueCompletenessVerifier, historicalCustomers?: NativeSalesHistoricalCustomers, pool?: PgSalesPool, runtime27?: DbRuntimeCapability, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27', enforceNegativeStockPolicy = false) {
     this.anchorProfile = anchorProfile;
     this.runtime27 = runtime27;
     if (enforceNegativeStockPolicy) {
@@ -186,7 +186,7 @@ class PostgresSalesTransaction implements SalesTransaction {
         return rows.length === 1 && rows[0]!.allow_negative_stock === true;
       };
     }
-    this.standardCatalogue = runtime27 ? createStandardCatalogue27TransactionProof(client, runtime27, () => requireDomain(this.active, 'TRANSACTION_CLOSED', 'Runtime27 catalogue cannot outlive original transaction')) : undefined;
+    this.standardCatalogue = runtime27 ? createCatalogueTransactionGuard(client, runtime27, () => requireDomain(this.active, 'TRANSACTION_CLOSED', 'Runtime27 catalogue cannot outlive original transaction')) : undefined;
     this.client = client;
     this.balances = runtime27
       ? PostgresPostingBalances.forRuntime27(client, runtime27, () => requireDomain(this.active, 'TRANSACTION_CLOSED', 'Runtime27 posting cannot outlive original transaction'))
@@ -427,7 +427,7 @@ class PostgresSalesTransaction implements SalesTransaction {
       requireDomain(written.rowCount === 1, "INVALID_SETTLEMENT_REFERENCE", "Settlement identity or payment account reference is invalid");
     }
   }
-  private readonly runtime27: Runtime27CommandCapability | undefined;
+  private readonly runtime27: DbRuntimeCapability | undefined;
   private readonly anchorProfile: PublishedDocumentAnchorProfile;
   async getDocumentInventoryAnchor(kind: 'SALES' | 'TRANSFER', documentId: EntityId<'sales'> | EntityId<'transfer'>): Promise<DocumentInventoryAnchor | undefined> {
     requireDomain(this.active && kind === 'SALES' && this.sales?.id === documentId, 'TRANSACTION_SCOPE', 'Anchor must belong to the loaded ordinary sales document');

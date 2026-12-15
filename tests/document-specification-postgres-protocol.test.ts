@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resolveNativeDocumentSpecifications } from '../adapters/postgres/src/native-document-specification.ts';
-import { createStandardCatalogue27TransactionProof } from '../adapters/postgres/src/standard-catalogue-completeness27.ts';
+import { createCatalogueTransactionGuard } from '../adapters/postgres/src/catalogue-transaction-guard.ts';
 import type { PgSalesClient, PgSalesPool } from '../adapters/postgres/src/sales-unit-of-work.ts';
-import type { Runtime27CommandCapability } from '../adapters/postgres/src/runtime27-command-capability.ts';
+import type { DbRuntimeCapability } from '../adapters/postgres/src/db-runtime-capability.ts';
 import { PRODUCT_MAINTENANCE_MAX_SKUS, PRODUCT_MAINTENANCE_MAX_BARCODES } from '../packages/application/src/product-maintenance-validation.ts';
 import { COMPLETE_SCOPE_DECISION } from '../adapters/postgres/src/codec.ts';
 import { CATALOGUE_PRICE_KEYS } from '../packages/application/src/catalogue-price-input.ts';
@@ -147,8 +147,8 @@ function fixture(options: {
             return { rows, rowCount: rows.length };
         }, release() { throw Error('Borrowed resolver must never release client'); } };
     const pool: PgSalesPool = { async connect() { throw Error('Borrowed resolver must not connect'); } };
-    const runtime: Runtime27CommandCapability = { profile: 'EXACT27', contract: 'STANDARD_RUNTIME27_COMMAND_V1', async assertReady(actual, purpose) { assert.equal(actual, client); ready.push(purpose); } };
-    const assertBound = () => assert.ok(active, 'SYNTHETIC closed original SAVE'), catalogue = createStandardCatalogue27TransactionProof(client, runtime, assertBound);
+    const runtime: DbRuntimeCapability = { profile: 'EXACT27', contract: 'STANDARD_RUNTIME27_COMMAND_V1', async assertReady(actual, purpose) { assert.equal(actual, client); ready.push(purpose); } };
+    const assertBound = () => assert.ok(active, 'SYNTHETIC closed original SAVE'), catalogue = createCatalogueTransactionGuard(client, runtime, assertBound);
     const scope = { kind: 'SALES' as const, documentId: sid('sales', 901), operationId: sid('operation', 902), actor, completedAt: '2026-10-23T12:00:00.000Z' };
     return { root, skus, barcodes, audits, calls, ready, client, catalogue, scope, context: { pool, client, runtime, assertBound, catalogue }, newId: (kind: 'sku' | 'operation' | 'barcode') => sid(kind, sequence++), close() { active = false; } };
 }
@@ -174,7 +174,7 @@ test('v11 forged append tokens and closed original callback never authorize curr
     f.close();
     await assert.rejects(f.catalogue.captureDocumentAppendBaseline([p]));
 });
-function v27(f: ReturnType<typeof fixture>) { const runtime = { profile: 'EXACT27' as const, contract: 'STANDARD_RUNTIME27_COMMAND_V1' as const, async assertReady(c: object) { assert.equal(c, f.client); } }; return { ...f.context, runtime, catalogue: createStandardCatalogue27TransactionProof(f.client, runtime, f.context.assertBound) }; }
+function v27(f: ReturnType<typeof fixture>) { const runtime = { profile: 'EXACT27' as const, contract: 'STANDARD_RUNTIME27_COMMAND_V1' as const, async assertReady(c: object) { assert.equal(c, f.client); } }; return { ...f.context, runtime, catalogue: createCatalogueTransactionGuard(f.client, runtime, f.context.assertBound) }; }
 test('document creation expands the selected color-fit across the complete size group', async () => {
     const f = fixture({ zeroSku: true, groupTwo: true });
     const out = await resolveNativeDocumentSpecifications(v27(f), { scope: f.scope, selections: [{ spec }], newId: f.newId });
@@ -201,7 +201,7 @@ test('document append without installed barcode successor fails before any produ
 test('runtime27 document append uses normal business rows on the original transaction', async () => {
     const f = fixture({ zeroSku: true, barcode: true, groupTwo: true });
     const runtime = { profile: 'EXACT27' as const, contract: 'STANDARD_RUNTIME27_COMMAND_V1' as const, async assertReady(c: object) { assert.equal(c, f.client); } };
-    const catalogue = createStandardCatalogue27TransactionProof(f.client, runtime, f.context.assertBound);
+    const catalogue = createCatalogueTransactionGuard(f.client, runtime, f.context.assertBound);
     const ids = await resolveNativeDocumentSpecifications({ ...f.context, runtime, catalogue }, { scope: f.scope, selections: [{ spec }], newId: f.newId });
     assert.equal(ids.length, 1);
     assert.equal(f.skus.length, 2);

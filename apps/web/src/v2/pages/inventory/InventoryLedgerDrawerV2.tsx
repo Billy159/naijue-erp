@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
-import { resolveInventorySourceRoute } from '../../../app/runtime/documents/inventory-source-navigation.ts';
+import { resolveInventorySourceRoute } from '../../../inventory/source-navigation.ts';
 import type { InventoryCellTarget } from '../../../inventory/contracts.ts';
 import { ledgerBalanceTransitionView } from '../../../inventory/ledger-balance-transition-view.ts';
 import { ledgerBusinessTypeLabel, ledgerBusinessTypeLabels } from '../../../inventory/ledger-business-type.ts';
@@ -246,7 +246,6 @@ export function InventoryLedgerDrawerV2(p: InventoryLedgerDrawerV2Props) {
         className="inv-v2-ledger-filter"
         onSubmit={e => {
           e.preventDefault();
-          read(1);
         }}
       >
         <UiFilterField label="业务日期">
@@ -274,10 +273,9 @@ export function InventoryLedgerDrawerV2(p: InventoryLedgerDrawerV2Props) {
             placeholder="输入单据编号"
             value={draft.source}
             onChange={source => setDraft(old => ({ ...old, source }))}
-            onPressEnter={() => read(1)}
           />
         </UiFilterField>
-        <UiButton type="primary" htmlType="submit" loading={busy}>
+        <UiButton type="primary" loading={busy} onClick={() => read(1)}>
           查询
         </UiButton>
       </form>

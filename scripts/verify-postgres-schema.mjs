@@ -6,10 +6,10 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { BoundedPostgresPool } from '../adapters/postgres/src/bounded-pool.ts';
 import {
-  createRuntime27CommandIssuer,
+  createDbRuntimeSession,
   verifyDatabaseSchemaReady,
   REQUIRED_NAIJUE_TABLES,
-} from '../adapters/postgres/src/runtime27-command-issuer.ts';
+} from '../adapters/postgres/src/db-runtime-session.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIGRATIONS_DIR = path.join(ROOT, 'adapters/postgres/migrations');
@@ -71,7 +71,7 @@ try {
     assert.ok(counts.size_groups >= 2, `Expected >= 2 builtin size groups, got ${counts.size_groups}`);
     assert.ok(counts.seasons >= 4, `Expected >= 4 builtin seasons, got ${counts.seasons}`);
 
-    // Verify isolated ephemeral runtime login role + BoundedPostgresPool + createRuntime27CommandIssuer reuse + startup readiness check
+    // Verify isolated ephemeral runtime login role + BoundedPostgresPool + createDbRuntimeSession reuse + startup readiness check
     const runtimeUrl = new URL(targetUrl.toString());
     const serverPort = Number((await targetPool.query('SELECT inet_server_port() AS port')).rows[0].port);
     let setupSqlCount = 0;
@@ -118,7 +118,7 @@ try {
       };
     });
     try {
-      const issuer = createRuntime27CommandIssuer(ownedPool, {
+      const issuer = createDbRuntimeSession(ownedPool, {
         database: DB_NAME,
         user: TEMP_RUNTIME_ROLE,
         port: serverPort,
