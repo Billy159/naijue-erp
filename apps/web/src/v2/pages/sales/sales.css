@@ -28,10 +28,15 @@
 .sales-list-page .nj-table td.sales-money-col {
   padding-right: 18px;
 }
-.sales-list-page .nj-table td {
+.sales-list-page .nj-table td:not(.sales-items-col) {
   max-width: 156px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.sales-list-page .nj-table td.sales-items-col,
+.sales-list-page .nj-native-table td.sales-items-col {
+  max-width: none;
+  overflow: visible;
 }
 
 /* 统一 24 栅格三行式表头（无隔线，所有列竖线 0px 上下严格对齐）：
@@ -882,8 +887,14 @@
 }
 .sales-footer-metric.is-net strong {
   font-size: 14px;
-  color: var(--nj-color-primary);
+  color: var(--nj-color-text);
   font-weight: var(--nj-font-weight-bold);
+}
+.sales-inline-scan-err {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: var(--nj-font-size-small);
+  color: var(--nj-color-error-text);
 }
 .sales-footer-metric.is-refund strong {
   font-size: 14px;

@@ -54,6 +54,7 @@ import {
   allowedShapeCodesForCategories,
   canMaintainProducts,
   collectCategorySubtreeIds,
+  formatProductPrice,
   isKnownShapeCode,
   type ProductsRouteState,
 } from './routes-core.ts';
@@ -98,23 +99,27 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
   const [catalogueTick, setCatalogueTick] = useState(0);
   const [unfilteredTotal, setUnfilteredTotal] = useState<number | null>(null);
 
+  const categoriesQuery = useMemo(
+    () => new LatestQuery<Record<string, never>, { readonly items: readonly CatalogueSettingsCategory[] }>({
+      scope,
+      execute: read => catalogueReader.readCategories(read),
+    }),
+    [scope, catalogueReader],
+  );
+  useEffect(() => () => categoriesQuery.dispose(), [categoriesQuery]);
+
   const loadCategories = useCallback(async () => {
     if (!scope.active) return;
     setCatLoading(true);
-    const q = new LatestQuery<Record<string, never>, { readonly items: readonly CatalogueSettingsCategory[] }>({
-      scope,
-      execute: read => catalogueReader.readCategories(read),
-    });
     try {
-      const outcome = await q.run({});
+      const outcome = await categoriesQuery.run({});
       if (!scope.active) return;
       if (outcome.status === 'success') setCategories(outcome.data.items);
       else if (outcome.status === 'error' && isAccessDeniedError(outcome.error)) onHttpAccessFailure(outcome.error);
     } finally {
-      q.dispose();
-      if (scope.active) setCatLoading(false);
+      if (scope.active && categoriesQuery.getSnapshot().phase !== 'loading') setCatLoading(false);
     }
-  }, [scope, catalogueReader, onHttpAccessFailure]);
+  }, [scope, categoriesQuery, onHttpAccessFailure]);
 
   useEffect(() => { void loadCategories(); }, [loadCategories, catalogueTick]);
 
@@ -132,6 +137,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
   const [dictModal, setDictModal] = useState<{ visible: boolean; tab: DictModalTabKey }>({ visible: false, tab: 'colors' });
   const [drawerState, setDrawerState] = useState<ProductsRouteState>(p.initialRoute);
   const drawerDirtyRef = useRef(false);
+  const drawerBusyBlockRef = useRef<{ readonly title: string; readonly reason: string } | null>(null);
 
   useEffect(() => {
     if (!canCreate && p.initialRoute.mode === 'create') {
@@ -144,13 +150,27 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
   }, [p.initialRoute, canCreate, p.onRouteChange]);
 
   useEffect(() => {
-    p.registerLeaveGuard?.(() => ({
-      canLeave: !drawerDirtyRef.current,
-      forceDiscard: () => {
-        drawerDirtyRef.current = false;
-        setDrawerState({ mode: 'list' });
-      },
-    }));
+    if (!p.registerLeaveGuard) return;
+    p.registerLeaveGuard(() => {
+      if (drawerBusyBlockRef.current) {
+        return {
+          canLeave: false,
+          blockedTitle: drawerBusyBlockRef.current.title,
+          blockedReason: drawerBusyBlockRef.current.reason,
+        };
+      }
+      if (drawerDirtyRef.current) {
+        return {
+          canLeave: false,
+          forceDiscard: () => {
+            drawerDirtyRef.current = false;
+            setDrawerState({ mode: 'list' });
+          },
+        };
+      }
+      return { canLeave: true };
+    });
+    return () => p.registerLeaveGuard?.(() => ({ canLeave: true }));
   }, [p.registerLeaveGuard]);
 
   const showToast = useCallback((text: string, tone: 'info' | 'success' | 'warning' = 'info') => {
@@ -493,7 +513,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
         header: '商品名称',
         headerClassName: 'nj-col-name',
         className: 'nj-col-name',
-        render: row => <span className="nj-prod-ellipsis" style={{ maxWidth: 230 }} title={row.name}>{row.name}</span>,
+        render: row => <span className="nj-prod-ellipsis nj-prod-name-text" title={row.name}>{row.name}</span>,
       },
       {
         key: 'category',
@@ -516,7 +536,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
         header: '供应商',
         headerClassName: 'nj-col-supplier',
         className: 'nj-col-supplier',
-        render: row => <span className="nj-prod-ellipsis" style={{ maxWidth: 156 }} title={row.supplierLabel ?? ''}>{row.supplierLabel ?? '—'}</span>,
+        render: row => <span className="nj-prod-ellipsis nj-prod-supplier-text" title={row.supplierLabel ?? ''}>{row.supplierLabel ?? '—'}</span>,
       });
     }
     cols.push(
@@ -539,7 +559,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
         header: '零售价',
         headerClassName: 'nj-align-right nj-col-price',
         className: 'nj-tabular nj-align-right nj-col-price',
-        render: row => (row.retailPrice ? `¥${row.retailPrice}` : '—'),
+        render: row => formatProductPrice(row.retailPrice),
       },
       {
         key: 'totalStock',
@@ -551,8 +571,8 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
       {
         key: 'actions',
         header: '操作',
-        headerClassName: 'nj-align-right nj-col-ops',
-        className: 'nj-align-right nj-col-ops',
+        headerClassName: 'nj-sticky-action-th',
+        className: 'nj-sticky-action-td',
         render: row => (
           <UiCellLink onClick={() => openProduct(row.id)}>
             {canCreate ? '编辑' : '查看'}
@@ -738,16 +758,24 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
         categories={categories}
         onAccessFailure={onAccessFailure}
         onDirtyChange={d => { drawerDirtyRef.current = d; }}
+        onBusyReasonChange={b => { drawerBusyBlockRef.current = b; }}
         onSaved={() => {
+          const wasEdit = drawerState.mode === 'edit';
           drawerDirtyRef.current = false;
+          drawerBusyBlockRef.current = null;
           openDrawer({ mode: 'list' });
-          runListQuery();
+          if (wasEdit && success) {
+            runListQuery({ ...success.parameters });
+          } else {
+            runListQuery();
+          }
           void loadCategories();
           showToast('商品档案已保存。', 'success');
         }}
         onCatalogueChanged={handleCatalogueChanged}
         onClose={() => {
           drawerDirtyRef.current = false;
+          drawerBusyBlockRef.current = null;
           openDrawer({ mode: 'list' });
         }}
       />

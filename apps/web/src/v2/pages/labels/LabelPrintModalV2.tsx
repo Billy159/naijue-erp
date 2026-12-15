@@ -280,17 +280,35 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
     onQuantityChange?.(skuId, nextQty);
   };
 
+  const applyBridgeStatus = (st: LocalPrintBridgeStatus) => {
+    setBridge(st);
+    if (st.connected && st.printers.length > 0) {
+      setPrinterName(prev => (prev && st.printers.some(x => x.name === prev) ? prev : pickPreferredLabelPrinter(st.printers, batch.labelKind)));
+    }
+  };
+
   const refreshBridge = async () => {
     setProbing(true);
     try {
       const st = await probeLocalPrintBridge();
-      setBridge(st);
-      if (st.connected && st.printers.length > 0) {
-        setPrinterName(prev => (prev && st.printers.some(x => x.name === prev) ? prev : pickPreferredLabelPrinter(st.printers, batch.labelKind)));
-      }
+      applyBridgeStatus(st);
     } finally {
       setProbing(false);
     }
+  };
+
+  const handleSelfUpdateHelper = () => {
+    setUpdatingHelper(true);
+    setErrorMsg(null);
+    setPreviewError(null);
+    setSuccessMsg(null);
+    void selfUpdateLocalPrintHelper(bridge)
+      .then(st => {
+        applyBridgeStatus(st);
+        setSuccessMsg(`本机小助手已在线升级至 v${st.version ?? ''} 并自动重启`);
+      })
+      .catch(err => setErrorMsg(err instanceof Error ? err.message : '在线升级失败'))
+      .finally(() => setUpdatingHelper(false));
   };
 
   useEffect(() => { void refreshBridge(); }, [batch.labelKind]);
@@ -588,7 +606,10 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
         if (ctrl.signal.aborted) break;
 
         const actualSha = shaMap.get(labelTemplateCacheKey(it.template)) ?? it.template.sha256;
-        const fresh = await api.resolvePrintBatch({ labelKind: batch.labelKind, items: [{ skuId: it.skuId, quantity: needQty }] });
+        const fresh = await api.resolvePrintBatch(
+          { labelKind: batch.labelKind, items: [{ skuId: it.skuId, quantity: needQty }] },
+          ctrl.signal,
+        );
         if (ctrl.signal.aborted) break;
 
         const cur = fresh.readyItems.find(r => r.skuId === it.skuId);
@@ -766,19 +787,7 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
                       type="primary"
                       loading={updatingHelper}
                       disabled={updatingHelper || printing}
-                      onClick={() => {
-                        setUpdatingHelper(true);
-                        setErrorMsg(null);
-                        setPreviewError(null);
-                        setSuccessMsg(null);
-                        void selfUpdateLocalPrintHelper(bridge)
-                          .then(st => {
-                            setBridge(st);
-                            setSuccessMsg(`本机小助手已在线升级至 v${st.version ?? ''} 并自动重启`);
-                          })
-                          .catch(err => setErrorMsg(err instanceof Error ? err.message : '在线升级失败'))
-                          .finally(() => setUpdatingHelper(false));
-                      }}
+                      onClick={handleSelfUpdateHelper}
                     >
                       {updatingHelper ? '升级中…' : '一键升级小助手'}
                     </UiButton>
@@ -831,19 +840,7 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
                   type="primary"
                   loading={updatingHelper}
                   disabled={updatingHelper || printing}
-                  onClick={() => {
-                    setUpdatingHelper(true);
-                    setErrorMsg(null);
-                    setPreviewError(null);
-                    setSuccessMsg(null);
-                    void selfUpdateLocalPrintHelper(bridge)
-                      .then(st => {
-                        setBridge(st);
-                        setSuccessMsg(`本机小助手已在线升级至 v${st.version ?? ''} 并自动重启`);
-                      })
-                      .catch(err => setErrorMsg(err instanceof Error ? err.message : '在线升级失败'))
-                      .finally(() => setUpdatingHelper(false));
-                  }}
+                  onClick={handleSelfUpdateHelper}
                 >
                   {updatingHelper ? '升级中…' : '一键升级小助手'}
                 </UiButton>

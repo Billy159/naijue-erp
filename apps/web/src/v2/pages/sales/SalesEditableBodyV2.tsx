@@ -47,6 +47,7 @@ import {
   formatCreditLimitText,
   formatMinorToYuan,
   formatSalesPaymentStatusText,
+  formatSalesTableMoney,
   formatTenthsToDisplay,
   isNonRetailCustomer,
   parseYuanToMinor,
@@ -186,6 +187,9 @@ export function SalesEditableBodyV2(p: {
   const entryProductMapRef = useRef(entryProductMap);
   entryProductMapRef.current = entryProductMap;
   const entryInputRef = useRef<HTMLInputElement>(null);
+  const [entryPickerResetKey, setEntryPickerResetKey] = useState(0);
+  const [inlineScanError, setInlineScanError] = useState('');
+  const inlineScanBusyRef = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const [autoFocusRowId, setAutoFocusRowId] = useState<string | null>(null);
 
@@ -1683,7 +1687,13 @@ export function SalesEditableBodyV2(p: {
                         </td>
 
                         <td className="is-right nj-tabular sales-sku-grid-cell">
-                          <span className="sales-mx-ref-val">{refPrice ?? '—'}</span>
+                          <span className="sales-mx-ref-val">
+                            {(() => {
+                              if (!refPrice) return '—';
+                              const refMinor = parseYuanToMinor(refPrice);
+                              return refMinor !== null ? formatSalesTableMoney(refMinor) : refPrice;
+                            })()}
+                          </span>
                         </td>
 
                         <td className="sales-sku-input-td is-right sales-sku-grid-cell">
@@ -1770,7 +1780,7 @@ export function SalesEditableBodyV2(p: {
                         <td className="is-right nj-tabular sales-sku-grid-cell">
                           {amtMinor !== null ? (
                             <span className={`sales-mx-amt-val${amtMinor < 0n ? ' is-negative' : ''}`}>
-                              {formatMinorToYuan(amtMinor)}
+                              {formatSalesTableMoney(amtMinor)}
                             </span>
                           ) : (
                             <span className="nj-muted">—</span>
@@ -1844,8 +1854,14 @@ export function SalesEditableBodyV2(p: {
                   <tr className="nj-mx-entry-tr">
                     <td
                       className="nj-mx-entry-cell"
+                      onInputCapture={() => { if (inlineScanError) setInlineScanError(''); }}
                       onKeyDownCapture={e => {
-                        if (e.key !== 'Enter' || e.nativeEvent.isComposing || tableDisabled) return;
+                        if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229 || tableDisabled) return;
+                        if (inlineScanBusyRef.current) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          return;
+                        }
                         const raw = entryInputRef.current?.value.trim() ?? '';
                         if (raw.length < 4) return;
                         const lower = raw.toLowerCase();
@@ -1855,18 +1871,45 @@ export function SalesEditableBodyV2(p: {
                         if (hasOpenMatch && !/^[A-Za-z0-9_-]{8,}$/.test(raw)) return;
                         e.preventDefault();
                         e.stopPropagation();
+                        inlineScanBusyRef.current = true;
+                        setInlineScanError('');
+                        const playBeep = () => {
+                          try {
+                            const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+                            if (!AudioCtx) return;
+                            const ctx = new AudioCtx();
+                            const osc = ctx.createOscillator();
+                            const gain = ctx.createGain();
+                            osc.type = 'sine';
+                            osc.frequency.value = 320;
+                            gain.gain.value = 0.06;
+                            osc.connect(gain);
+                            gain.connect(ctx.destination);
+                            osc.start();
+                            osc.stop(ctx.currentTime + 0.14);
+                            osc.onended = () => { void ctx.close().catch(() => {}); };
+                          } catch { /* audio optional */ }
+                        };
                         const ctrl = m.createScanner(isReturn ? 'IN' : 'OUT');
-                        void ctrl.scan(raw).finally(() => {
-                          ctrl.dispose();
-                          if (entryInputRef.current) {
-                            entryInputRef.current.value = '';
-                            entryInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
-                            entryInputRef.current.focus();
+                        void ctrl.scan(raw).then(ok => {
+                          if (!ok) {
+                            const reason = ctrl.getSnapshot().message || '未找到对应商品条码，请核对后重试。';
+                            setInlineScanError(`条码「${raw}」扫码失败：${reason}`);
+                            playBeep();
                           }
+                        }).catch(() => {
+                          setInlineScanError(`条码「${raw}」扫码未完成，请重试。`);
+                          playBeep();
+                        }).finally(() => {
+                          ctrl.dispose();
+                          inlineScanBusyRef.current = false;
+                          setEntryPickerResetKey(n => n + 1);
+                          requestAnimationFrame(() => entryInputRef.current?.focus({ preventScroll: true }));
                         });
                       }}
                     >
                       <UiProductPicker
+                        key={entryPickerResetKey}
                         mode="single"
                         variant="inline"
                         allowDisabledSelection={false}
@@ -1879,6 +1922,7 @@ export function SalesEditableBodyV2(p: {
                         historyKey={`nj.erp.sales.entryProducts:${p.principal.accountId}`}
                         value={[]}
                         onChange={ids => {
+                          setInlineScanError('');
                           const pickedId = ids[0];
                           if (!pickedId) return;
                           const found = entryProductMap.get(pickedId);
@@ -1890,7 +1934,9 @@ export function SalesEditableBodyV2(p: {
                         }}
                       />
                     </td>
-                    <td colSpan={9} />
+                    <td colSpan={9}>
+                      {inlineScanError ? <span className="sales-inline-scan-err" role="alert">{inlineScanError}</span> : null}
+                    </td>
                   </tr>
                 </tbody>
               </table>

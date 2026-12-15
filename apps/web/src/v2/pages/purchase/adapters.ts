@@ -5,6 +5,7 @@ import type { AuthenticationPrincipal } from '../../../authentication/contracts.
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { PurchaseSupplierCandidateDto } from '../../../purchases/contracts.ts';
 import type { PurchaseHttpClient } from '../../../purchases/http-client.ts';
+import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
 import { createStaffSettingsHttpReader } from '../../../staff-settings/http-client.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import type { WarehouseOptions } from '../../ui/index.ts';
@@ -133,6 +134,7 @@ export function usePurchaseResponsibleStaff(p: { client: PurchaseHttpClient; htt
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const staffReader = useMemo(() => createStaffSettingsHttpReader(p.http), [p.http]);
+  const currentFormReader = useMemo(() => createCurrentFormHttpReader(p.http), [p.http]);
   useEffect(() => {
     if (!enabled || !p.scope.active) return;
     const ctrl = new AbortController();
@@ -147,9 +149,10 @@ export function usePurchaseResponsibleStaff(p: { client: PurchaseHttpClient; htt
           collected.push(...res.items);
           if (BigInt(collected.length) >= BigInt(res.exactTotal) || res.items.length === 0) break;
         }
+        const role = effectiveOperationalRole(p.principal) ?? p.principal.role;
         const hallById = new Map<string, { hallId: string | null; hallName: string | null }>();
         let hallEnriched = false;
-        if ((effectiveOperationalRole(p.principal) ?? p.principal.role) === 'ADMIN') {
+        if (role === 'ADMIN') {
           try {
             for (let page = 1; page <= 20; page++) {
               const res = await staffReader.readList({
@@ -160,6 +163,20 @@ export function usePurchaseResponsibleStaff(p: { client: PurchaseHttpClient; htt
               for (const item of res.items) hallById.set(item.id, { hallId: item.hall?.id ?? null, hallName: item.hall?.name ?? null });
               hallEnriched = true;
               if (page * 20 >= res.total || res.items.length === 0) break;
+            }
+          } catch { /* optional hall enrichment */ }
+        } else if (role === 'WAREHOUSE' || role === 'SALESPERSON') {
+          try {
+            for (let page = 1; page <= 20; page++) {
+              const res = await currentFormReader.readSalesReferences(
+                { kind: 'salesperson', hallId: null, search: '', page, pageSize: 20 },
+                signal,
+              );
+              if (signal.aborted) return;
+              for (const item of res.items) hallById.set(item.id, { hallId: item.hallId ?? null, hallName: item.hallName ?? null });
+              hallEnriched = true;
+              const total = Number(res.exactTotal);
+              if (!Number.isSafeInteger(total) || page * 20 >= total || res.items.length === 0) break;
             }
           } catch { /* optional hall enrichment */ }
         }
@@ -183,6 +200,6 @@ export function usePurchaseResponsibleStaff(p: { client: PurchaseHttpClient; htt
       } finally { if (!signal.aborted) setLoading(false); }
     })();
     return () => ctrl.abort();
-  }, [enabled, p.client, p.scope, p.principal, staffReader, p.denied, attempt]);
+  }, [enabled, p.client, p.scope, p.principal, staffReader, currentFormReader, p.denied, attempt]);
   return { staff, loading, error, retry: () => setAttempt(n => n + 1) };
 }

@@ -53,6 +53,7 @@ import {
   describeSalesBatchApproveImpact,
   formatSalesBusinessTypeCell,
   formatSalesListQtyCell,
+  formatSalesTableMoney,
   formatSalesUpdatedMinute,
   resolveSalesListCustomerScope,
   type SalesOperationalRole,
@@ -554,6 +555,7 @@ export function SalesListV2(p: {
     {
       key: 'items',
       header: '商品信息',
+      className: 'sales-items-col',
       render: row => <SalesListCategoryCell row={row} session={p.session} denied={p.denied} />,
     },
     {
@@ -579,7 +581,7 @@ export function SalesListV2(p: {
       className: 'nj-align-right nj-tabular sales-money-col',
       render: row => {
         if (row.netDue === null) return '—';
-        const formatted = salesMoney(row.netDue);
+        const formatted = formatSalesTableMoney(row.netDue);
         return <span className={formatted.startsWith('-') ? 'sales-neg-num' : undefined}>{formatted}</span>;
       },
     },

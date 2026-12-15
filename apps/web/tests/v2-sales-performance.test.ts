@@ -23,6 +23,7 @@ import {
   filterDetailStyles,
   formatMinorCents,
   formatPeriodTriggerLabel,
+  formatPlainMoney,
   formatSalesPerformanceRouteHash,
   getQuickPeriodAnchor,
   isSamePeriod,
@@ -305,14 +306,23 @@ test('mode switching preserves remembered day across DAY -> MONTH -> DAY and hal
     ['closed-uuid-99', { label: '老西湖银泰', display: '老西湖银泰（已撤柜）', closed: true }],
   ]);
   const choices = buildHallChoicesWithCache(
-    [makeRow({ hallKey: 'h1', hallName: '杭州银泰厅', enabled: true })],
+    [
+      makeRow({ hallKey: 'hf', hallId: 'hf', hallName: '合肥万象厅', enabled: true }),
+      makeRow({ hallKey: 'nb', hallId: 'nb', hallName: '宁波银泰厅', enabled: true }),
+      makeRow({ hallKey: 'h1', hallId: 'h1', hallName: '杭州银泰厅', enabled: true }),
+    ],
     ['closed-uuid-99'],
     cache,
+    'nb',
   );
-  assert.equal(choices.length, 2);
-  assert.equal(choices[1]?.value, 'closed-uuid-99');
-  assert.equal(choices[1]?.label, '老西湖银泰');
-  assert.equal(choices[1]?.display, '老西湖银泰（已撤柜）');
+  assert.deepEqual(choices.map(c => c.value), ['nb', 'h1', 'hf', 'closed-uuid-99']);
+  assert.equal(choices[0]?.badge, '本厅');
+  assert.equal(choices[1]?.meta, '杭州');
+  assert.equal(choices[3]?.value, 'closed-uuid-99');
+  assert.equal(choices[3]?.label, '老西湖银泰');
+  assert.equal(choices[3]?.display, '老西湖银泰（已撤柜）');
+  assert.equal(formatPlainMoney('107000.00'), '107,000.00');
+  assert.equal(formatPlainMoney('-1000.50'), '-1,000.50');
 });
 
 test('sales-performance V2 uses standard UiDataTable, UiFilterField, UiSwitch, and UiStatusTag without disjointed hand-written chrome', () => {
@@ -329,6 +339,12 @@ test('sales-performance V2 uses standard UiDataTable, UiFilterField, UiSwitch, a
   assert.ok(!drawerSrc.includes('sp-kind-tag') && !drawerSrc.includes('sp-export-btn'), 'Detail drawer must not use hand-written tags or green export overrides');
   assert.ok(pageSrc.includes('}, [p.initialRoute]);'), 'Route sync effect must depend on [p.initialRoute] object identity so browser Back restores period');
   assert.ok(!pageSrc.includes('key={selectedHallKey'), 'HallDetailDrawerV2 must stay mounted across close so afterClose restores focus and scroll');
+  assert.ok(drawerSrc.includes('min(calc(100vw - 48px), 1440px)'), 'HallDetailDrawerV2 must use standard 1440px wide drawer');
+  assert.ok(drawerSrc.includes("view === 'doc'") && drawerSrc.includes('点击销货单号可查看原单详情') && !drawerSrc.includes('新版工作台'), 'HallDetailDrawerV2 footer hint must appear only on doc tab without 新版工作台');
+  assert.ok(drawerSrc.includes('formatPlainMoney') && drawerSrc.includes('formatMoneyDisplay'), 'HallDetailDrawerV2 must strip ¥ in tables while keeping ¥ in KPI cards');
+  assert.ok(pageSrc.includes('formatPlainMoney') && pageSrc.includes('formatMoneyDisplay'), 'SalesPerformancePageV2 must strip ¥ in main table while keeping ¥ in KPI cards');
+  assert.ok(pageSrc.includes('p.principal.hallId'), 'SalesPerformancePageV2 must pass principal.hallId for orderedWarehouses sorting');
+  assert.doesNotMatch(pageSrc, /handleNavigateSalesView[\s\S]{0,220}p\.onRouteChange\(/, 'handleNavigateSalesView must not double-mutate hash via onRouteChange before setting window.location.hash');
 });
 
 test('detail filtering and V2 sales-view link builder handle document search and unallocated discount rows', () => {

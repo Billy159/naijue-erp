@@ -16,6 +16,7 @@ import type { SalesDetailDto, SalesLineDto } from '../../../sales/contracts.ts';
 import { salesInputMoney } from '../../../sales/commands/form-model.ts';
 import { salesMoney } from '../../../sales/model.ts';
 import { isCurrentPureReturn, isCurrentPureReturnListRow } from '../../../sales/sales-return-display.ts';
+import { formatPlainTableAmount } from '../../ui/size-matrix-math.ts';
 
 export {
   defaultDealPriceForProduct,
@@ -174,13 +175,8 @@ export function formatMinorToYuan(minor: bigint): string {
   return `${neg ? '-' : ''}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`;
 }
 
-export function formatGroupedMoney(minor: bigint): string {
-  const neg = minor < 0n;
-  const abs = neg ? -minor : minor;
-  const whole = (abs / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const frac = String(abs % 100n).padStart(2, '0');
-  return `${neg ? '-¥' : '¥'}${whole}.${frac}`;
-}
+export const formatSalesTableMoney = (minor: bigint | string): string => formatPlainTableAmount(minor, { minor: true });
+export const formatGroupedMoney = (minor: bigint): string => minor < 0n ? `-¥${formatPlainTableAmount(-minor, { minor: true })}` : `¥${formatPlainTableAmount(minor, { minor: true })}`;
 
 export function formatBalanceText(balanceMinor: bigint): string {
   if (balanceMinor > 0n) return `欠款 ¥${salesInputMoney(balanceMinor.toString())}`;

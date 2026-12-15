@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { AnalysisItem, AnalysisList, PriceHall, RouteSummary } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { UiButton, UiCellLink, UiDataTable, UiEmpty, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
-import { formatInt, formatMoney, formatPct, shouldShowTrendPct, type DispatchFilters, type DispatchSortCol } from './model.ts';
+import { formatInt, formatPct, formatTableMoney, shouldShowTrendPct, type DispatchFilters, type DispatchSortCol } from './model.ts';
 
 type BadgeTone = 'primary' | 'success' | 'warning' | 'danger' | 'neutral';
 
@@ -78,7 +78,7 @@ function renderCoverage(row: AnalysisItem) {
 }
 
 function renderPriceHall(h: PriceHall | null) {
-  return h ? <span className="dp-v2-price-hall"><span>{h.hallName}</span><strong>{formatMoney(h.avgPrice)}</strong></span> : <span className="dp-v2-muted">—</span>;
+  return h ? <span className="dp-v2-price-hall"><span>{h.hallName}</span><strong>{formatTableMoney(h.avgPrice)}</strong></span> : <span className="dp-v2-muted">—</span>;
 }
 
 function renderPriceSpread(row: AnalysisItem) {
@@ -86,10 +86,10 @@ function renderPriceSpread(row: AnalysisItem) {
   if (!hi || !lo || hi.hallId === lo.hallId) return renderPriceHall(hi);
   const wide = hi.avgPrice - lo.avgPrice >= 180;
   return (
-    <span className="dp-v2-spread" title={`${hi.hallName} ${formatMoney(hi.avgPrice)} / ${lo.hallName} ${formatMoney(lo.avgPrice)}`}>
+    <span className="dp-v2-spread" title={`${hi.hallName} ${formatTableMoney(hi.avgPrice)} / ${lo.hallName} ${formatTableMoney(lo.avgPrice)}`}>
       {renderPriceHall(hi)}
       <span className="dp-v2-muted">/</span>
-      <span className={`dp-v2-price-hall${wide ? ' is-low-warn' : ''}`}><span>{lo.hallName}</span><strong>{formatMoney(lo.avgPrice)}</strong></span>
+      <span className={`dp-v2-price-hall${wide ? ' is-low-warn' : ''}`}><span>{lo.hallName}</span><strong>{formatTableMoney(lo.avgPrice)}</strong></span>
     </span>
   );
 }
@@ -156,17 +156,17 @@ export function DispatchRankingTableV2({
   );
   const whCol = numCol('wh', '总仓', r => formatInt(r.whStock));
   const storeStockCol = numCol('storeStock', local ? '本店现货' : '营业厅', r => formatInt(local ? r.hallStock : r.storeStock));
-  const capitalCol = { ...numCol('capital', <StaticSortHeader label={local ? '本店占压' : '占压成本'} />, r => <strong className="dp-v2-num-strong">{formatMoney(r.tiedCapital)}</strong>), headerAriaSort: 'descending' as const };
+  const capitalCol = { ...numCol('capital', <StaticSortHeader label={local ? '本店占压' : '占压成本'} />, r => <strong className="dp-v2-num-strong">{formatTableMoney(r.tiedCapital)}</strong>), headerAriaSort: 'descending' as const };
   const adviceCol = (title: string) => textCol('advice', title, r => <span className="dp-v2-advice-text" title={r.suggestion ?? undefined}>{r.suggestion ?? '—'}</span>);
 
   let middleCols: UiDataColumn<AnalysisItem>[];
   switch (effectiveRole) {
     case 'profit':
       middleCols = canViewProfit ? [
-        numCol('unitMargin', '单件毛利', r => <strong className="dp-v2-num-strong">{formatMoney(r.unitMargin)}</strong>, ''),
-        numCol('totalMargin', local ? '本店毛利' : '毛利额', r => formatMoney(r.totalMargin), 'margin'),
+        numCol('unitMargin', '单件毛利', r => <strong className="dp-v2-num-strong">{formatTableMoney(r.unitMargin)}</strong>, ''),
+        numCol('totalMargin', local ? '本店毛利' : '毛利额', r => formatTableMoney(r.totalMargin), 'margin'),
         numCol('marginRate', '毛利率', r => formatPct(r.marginRate), 'rate'),
-        numCol('avgPrice', local ? '本店均价' : '均价', r => formatMoney(local ? r.hallAvgPrice : r.avgPrice)),
+        numCol('avgPrice', local ? '本店均价' : '均价', r => formatTableMoney(local ? r.hallAvgPrice : r.avgPrice)),
         soldCol,
         ...(local
           ? [storeStockCol, textCol('highestPriceHall', '最高均价厅', r => renderPriceHall(r.highestPriceHall))]
@@ -210,7 +210,7 @@ export function DispatchRankingTableV2({
     default:
       middleCols = local ? [
         { ...numCol('sold', <StaticSortHeader label="销量" />, r => <strong className="dp-v2-num-strong">{formatInt(r.hallSold)}</strong>), headerAriaSort: 'descending' as const }, recentCol,
-        numCol('avgCompare', '本店均价(全盘)', r => <span><strong className="dp-v2-num-strong">{formatMoney(r.hallAvgPrice)}</strong><span className="dp-v2-muted"> ({formatMoney(r.avgPrice)})</span></span>),
+        numCol('avgCompare', '本店均价(全盘)', r => <span><strong className="dp-v2-num-strong">{formatTableMoney(r.hallAvgPrice)}</strong><span className="dp-v2-muted"> ({formatTableMoney(r.avgPrice)})</span></span>),
         storeStockCol, whCol, adviceCol('补货提示'),
       ] : [
         numCol('sold', '销量', r => <span><strong className="dp-v2-num-strong">{formatInt(r.sold)}</strong><span className="dp-v2-muted"> · {r.sellingHallCount}厅</span></span>, ''),

@@ -8,7 +8,9 @@ import type { StaffRoleOption } from '../../../staff-settings/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import type { V2UnsavedPrompts } from '../../app/route-registry-core.ts';
 import type { V2Session } from '../../app/runtime.ts';
-import { inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
+import { orderedWarehouses } from '../../ui/warehouse-order.ts';
+import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
+import { formatPlainTableAmount } from '../../ui/size-matrix-math.ts';
 
 export const SETTINGS_ROLES: readonly StaffRoleOption[] = Object.freeze([{ value: 'ADMIN', label: '管理员', requiresHall: false }, { value: 'FINANCE', label: '财务人员', requiresHall: false }, { value: 'WAREHOUSE', label: '仓库人员', requiresHall: false }, { value: 'SALESPERSON', label: '营业员', requiresHall: true }]);
 export type SettingsWriteDomain = 'stores' | 'parties' | 'staff' | 'payments' | 'finance-categories';
@@ -54,9 +56,35 @@ export function resolveBinaryMultiFilter<TOn extends string, TOff extends string
 export function shouldIgnoreRowClick(): boolean {
   return Boolean(typeof window !== 'undefined' && window.getSelection?.()?.toString().trim());
 }
-export function sortByRegionOrder<T extends { readonly name: string | null }>(items: readonly T[], hallNameOf?: (i: T) => string | null | undefined): T[] {
-  const rank = (item: T) => { const name = item.name?.trim() ?? '', hall = hallNameOf?.(item)?.trim() ?? '', isMain = /多立方总仓|多立方|总仓/.test(`${name} ${hall}`), info = inferLocationRegion(name, hall), isZj = info.province === '浙江' || (!info.province && info.city === '杭州'); return { pRank: isZj ? 0 : info.province ? 1 : 2, p: isZj ? '浙江' : info.province, hz: info.city === '杭州' || isMain, main: isMain, city: info.city, name }; };
-  return [...items].sort((a, b) => { const ra = rank(a), rb = rank(b); return ra.pRank - rb.pRank || ra.p.localeCompare(rb.p, 'zh-CN') || Number(rb.hz) - Number(ra.hz) || Number(rb.main) - Number(ra.main) || ra.city.localeCompare(rb.city, 'zh-CN') || ra.name.localeCompare(rb.name, 'zh-CN'); });
+export function sortByRegionOrder<T extends { readonly id?: string; readonly name: string | null }>(
+  items: readonly T[],
+  options?: ((i: T) => string | null | undefined) | {
+    readonly hallNameOf?: (i: T) => string | null | undefined;
+    readonly employeeLocationId?: string | null | undefined;
+  },
+): T[] {
+  const hallNameOf = typeof options === 'function' ? options : options?.hallNameOf;
+  const employeeLocationId = typeof options === 'function' ? undefined : (options?.employeeLocationId ?? undefined);
+  const entries = items.map((item, idx) => {
+    const name = item.name?.trim() ?? '';
+    const hall = hallNameOf?.(item)?.trim() ?? '';
+    const info = inferLocationRegion(name, hall);
+    return {
+      id: item.id ?? `__idx_${idx}`,
+      name,
+      province: info.province,
+      city: info.city,
+    };
+  });
+  const byEntry = new Map<object, T>(entries.map((entry, idx) => [entry, items[idx]!]));
+  const mainId = findMainWarehouseId(entries)
+    || entries.find(e => e.name.includes('多立方'))?.id
+    || '';
+  return orderedWarehouses({
+    warehouses: entries,
+    ...(mainId ? { mainWarehouseId: mainId } : {}),
+    ...(employeeLocationId ? { employeeWarehouseId: employeeLocationId } : {}),
+  }).map(e => byEntry.get(e)!);
 }
 export function buildRolePermissionPreview(roles: readonly string[]) {
   const s = new Set(roles), a = s.has('ADMIN'), f = s.has('FINANCE'), w = s.has('WAREHOUSE'), sp = s.has('SALESPERSON');
@@ -70,28 +98,11 @@ export function buildRolePermissionPreview(roles: readonly string[]) {
     { module: '员工与账号管理', allowed: a, note: a ? '仅管理员可维护' : '不可访问' },
   ];
 }
-export function formatCreditLimit(value: string | null | undefined): string { if (value == null || value === '') return '不限'; const [w = '0', f = '00'] = value.split('.'); return `¥${w.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${f.padEnd(2, '0').slice(0, 2)}`; }
+export const formatCreditLimit = (value: string | null | undefined): string => formatPlainTableAmount(value, { empty: '不限' });
 export function formatAuditTimestamp(value: string | null | undefined): string { if (!value) return '未知'; const d = new Date(value); return Number.isNaN(d.getTime()) ? '未知' : d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }); }
+const SETTINGS_ERR_MSG: Readonly<Record<string, string>> = { unauthenticated: '登录已失效，请重新登录。', forbidden: '当前账号无权查看这项基础资料。', 'not-found': '找不到这条资料，可能已被移除。', timeout: '请求超时了，请稍后重试。', network: '网络连接中断，请检查网络后重试。', unavailable: '服务器正忙，请稍后重试。', server: '服务器临时繁忙，请稍后重试。' };
 export function readSettingsErrorMessage(err: unknown): string {
-  const kind = err && typeof err === 'object' && 'kind' in err && typeof (err as { kind?: unknown }).kind === 'string'
-    ? (err as { kind: string }).kind
-    : null;
-  const status = err && typeof err === 'object' && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
-    ? (err as { status: number }).status
-    : null;
-  if (kind) {
-    const map: Readonly<Record<string, string>> = {
-      unauthenticated: '登录已失效，请重新登录。',
-      forbidden: '当前账号无权查看这项基础资料。',
-      'not-found': '找不到这条资料，可能已被移除。',
-      timeout: '请求超时了，请稍后重试。',
-      network: '网络连接中断，请检查网络后重试。',
-      unavailable: '服务器正忙，请稍后重试。',
-      server: '服务器临时繁忙，请稍后重试。',
-    };
-    if (map[kind]) return map[kind]!;
-    if (kind === 'http' && status !== null && status >= 500) return '服务器临时繁忙，请稍后重试。';
-    return '资料读取失败，请重试。';
-  }
+  const o = err && typeof err === 'object' ? (err as { kind?: unknown; status?: unknown }) : null;
+  if (typeof o?.kind === 'string') return SETTINGS_ERR_MSG[o.kind] ?? (o.kind === 'http' && typeof o.status === 'number' && o.status >= 500 ? '服务器临时繁忙，请稍后重试。' : '资料读取失败，请重试。');
   return err instanceof Error && err.message ? err.message : '资料读取失败，请重试。';
 }

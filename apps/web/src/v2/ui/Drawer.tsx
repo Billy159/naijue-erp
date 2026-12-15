@@ -1,4 +1,4 @@
-import React, { useId, useRef, useState, type ReactNode } from 'react';
+import React, { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button, Calendar, Drawer, Dropdown, Menu, Slider, Trigger } from '@arco-design/web-react';
 import dayjs, { type Dayjs } from 'dayjs';
 import { UiButton } from './controls.tsx';
@@ -26,6 +26,34 @@ export interface UiDrawerProps {
   afterClose?: () => void;
 }
 
+export function useDrawerFocusReturn(visible: boolean) {
+  const targetRef = useRef<HTMLElement | null>(null);
+  const wasVisibleRef = useRef(false);
+  const rafRef = useRef(0);
+  if (visible && !wasVisibleRef.current && !targetRef.current && typeof document !== 'undefined') {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) targetRef.current = active;
+  }
+  const scheduleRestore = (clear: boolean) => {
+    const target = targetRef.current;
+    if (clear) { targetRef.current = null; wasVisibleRef.current = false; }
+    if (!target || typeof document === 'undefined' || typeof requestAnimationFrame !== 'function' || !target.isConnected) return;
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0;
+      if (!target.isConnected || !document.contains(target) || ('disabled' in target && (target as HTMLButtonElement).disabled)) return;
+      try { target.focus({ preventScroll: true }); } catch { /* ignore */ }
+    });
+  };
+  useEffect(() => {
+    if (visible) {
+      if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = 0; }
+      wasVisibleRef.current = true;
+    } else if (wasVisibleRef.current) scheduleRestore(true);
+  }, [visible]);
+  useEffect(() => () => { if (wasVisibleRef.current) scheduleRestore(false); }, []);
+}
+
 export function UiDrawer({
   visible,
   title,
@@ -47,6 +75,7 @@ export function UiDrawer({
   onClose,
   afterClose,
 }: UiDrawerProps) {
+  useDrawerFocusReturn(visible);
   const headerNode = title || extra ? (
     <div className="nj-drawer-head">
       <div className="nj-drawer-title">{title}</div>

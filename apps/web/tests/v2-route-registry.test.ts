@@ -137,17 +137,23 @@ test('canAccessRoute enforces role permissions consistently across transfer, pur
 
   assert.equal(canAccessRouteForRole('transfer', 'WAREHOUSE'), true);
   assert.equal(canAccessRouteForRole('purchase', 'WAREHOUSE'), true);
+  assert.equal(canAccessRouteForRole('finance', 'WAREHOUSE'), false);
   assert.equal(canAccessRouteForRole('finance/bookkeeping', 'WAREHOUSE'), false);
+  assert.equal(canAccessRouteForRole('finance-bookkeeping', 'WAREHOUSE'), false);
+  assert.equal(canAccessRouteForRole('settings-staff', 'WAREHOUSE'), false);
 
   assert.equal(canAccessRouteForRole('transfer', 'SALESPERSON'), true);
   assert.equal(canAccessRouteForRole('sales', 'SALESPERSON'), true);
   assert.equal(canAccessRouteForRole('purchase', 'SALESPERSON'), false);
   assert.equal(canAccessRouteForRole('purchase/new', 'SALESPERSON'), false);
+  assert.equal(canAccessRouteForRole('finance', 'SALESPERSON'), false);
   assert.equal(canAccessRouteForRole('settings/stores', 'SALESPERSON'), false);
 
   assert.equal(canAccessRouteForRole('sales', 'FINANCE'), true);
   assert.equal(canAccessRouteForRole('sales/view/abc', 'FINANCE'), true);
+  assert.equal(canAccessRouteForRole('finance', 'FINANCE'), true);
   assert.equal(canAccessRouteForRole('finance/bookkeeping', 'FINANCE'), true);
+  assert.equal(canAccessRouteForRole('finance', 'ADMIN'), true);
   assert.equal(canAccessRouteForRole('transfer', 'FINANCE'), false);
   assert.equal(canAccessRouteForRole('purchase', 'FINANCE'), false);
 
@@ -176,6 +182,8 @@ test('bidirectional routing: default home is inventory, migrated modules route t
   for (const migrated of [
     '#inventory',
     '#inventory?productId=p1&productLabel=A01',
+    '#dispatch-reference',
+    '#sales-performance',
     '#transfer',
     '#transfer/new',
     '#transfer/view/t-1',
@@ -187,6 +195,20 @@ test('bidirectional routing: default home is inventory, migrated modules route t
     '#replenish',
     '#replenish/new',
     '#replenish/view/r-1',
+    '#finance',
+    '#finance/bookkeeping',
+    '#finance/bookkeeping/doc/doc-1',
+    '#finance/profit',
+    '#finance/reconciliation',
+    '#finance/reconciliation/party/CUSTOMER/c-1',
+    '#finance/accounts',
+    '#finance/accounts/ledger/acc-1',
+    '#products',
+    '#products/view/p-1',
+    '#product-categories',
+    '#product-settings',
+    '#barcode-schemes',
+    '#label-printing',
     '#settings/stores',
     '#settings/warehouses',
     '#settings/parties',
@@ -203,28 +225,42 @@ test('bidirectional routing: default home is inventory, migrated modules route t
   }
 
   for (const legacy of [
-    '#products',
-    '#products/view/p-1',
-    '#label-printing',
-    '#product-categories',
-    '#product-settings',
-    '#barcode-schemes',
-    '#dispatch-reference',
-    '#sales-performance',
-    '#finance/bookkeeping',
-    '#finance/profit',
-    '#finance/reconciliation',
-    '#finance/accounts',
+    '#stocktake',
+    '#stocktake/new',
+    '#unknown-legacy-module',
   ]) {
     assert.equal(isV2ManagedRoute(legacy), false, `${legacy} should remain on legacy host with V2 sidebar`);
   }
 
-  // Legacy settings aliases canonicalize cleanly into V2 settings tabs
-  assert.equal(resolveV2TargetUrl('#customers'), '/v2/#settings/parties');
-  assert.equal(resolveV2TargetUrl('#suppliers'), '/v2/#settings/parties?tab=SUPPLIER');
-  assert.equal(resolveV2TargetUrl('#settings/warehouses'), '/v2/#settings/stores?tab=warehouses');
-  assert.equal(resolveV2TargetUrl('#settings/accounts'), '/v2/#settings/staff');
-  assert.equal(resolveV2TargetUrl('#settings/fundAccounts'), '/v2/#settings/payments?tab=accounts');
+  // Legacy and variant route aliases canonicalize cleanly into V2 URLs
+  const aliasCases: readonly (readonly [string, string])[] = [
+    ['#customers', '/v2/#settings/parties'],
+    ['#suppliers', '/v2/#settings/parties?tab=SUPPLIER'],
+    ['#settings/warehouses', '/v2/#settings/stores?tab=warehouses'],
+    ['#settings/accounts', '/v2/#settings/staff'],
+    ['#settings/fundAccounts', '/v2/#settings/payments?tab=accounts'],
+    ['#transfers', '/v2/#transfer'],
+    ['#purchases', '/v2/#purchase'],
+    ['#dispatch', '/v2/#dispatch-reference'],
+    ['#replenishment', '/v2/#replenish'],
+    ['#finance-bookkeeping', '/v2/#finance/bookkeeping'],
+    ['#finance-profit', '/v2/#finance/profit'],
+    ['#finance-reconciliation', '/v2/#finance/reconciliation'],
+    ['#finance-accounts', '/v2/#finance/accounts'],
+    ['#settings-stores', '/v2/#settings/stores'],
+    ['#settings-parties', '/v2/#settings/parties'],
+    ['#settings-staff', '/v2/#settings/staff'],
+    ['#settings-payments', '/v2/#settings/payments'],
+    ['#settings-finance-categories', '/v2/#settings/finance-categories'],
+  ];
+  for (const [raw, expectedUrl] of aliasCases) {
+    assert.equal(isV2ManagedRoute(raw), true, `${raw} alias should be V2-managed`);
+    assert.equal(resolveV2TargetUrl(raw), expectedUrl, `${raw} should canonicalize to ${expectedUrl}`);
+  }
+  const resolvedTransferAlias = resolveV2Hash('#transfers', MULTI_MODULE_REGISTRY);
+  assert.equal(resolvedTransferAlias.kind, 'v2');
+  assert.equal(resolvedTransferAlias.entry.key, 'transfer');
+  assert.equal(resolvedTransferAlias.canonicalHash, '#transfer');
 
   // Legacy edit links resolve to view mode in V2 document sub-route parser
   assert.deepEqual(parseDocumentSubRouteHash('sales', '#sales/edit/SO-99'), { mode: 'view', id: 'SO-99' });
@@ -238,10 +274,31 @@ test('bidirectional routing: default home is inventory, migrated modules route t
 
   // Nav key normalization
   assert.equal(resolveNavKeyForRoute('products/view/123'), 'products');
+  assert.equal(resolveNavKeyForRoute('product-categories'), 'products');
+  assert.equal(resolveNavKeyForRoute('product-settings'), 'products');
+  assert.equal(resolveNavKeyForRoute('barcode-schemes'), 'products');
   assert.equal(resolveNavKeyForRoute('replenish/new'), 'replenish');
+  assert.equal(resolveNavKeyForRoute('finance'), 'finance/bookkeeping');
   assert.equal(resolveNavKeyForRoute('finance/bookkeeping/expenses'), 'finance/bookkeeping');
+  assert.equal(resolveNavKeyForRoute('finance/reconciliation/debts'), 'finance/reconciliation');
+  assert.equal(resolveNavKeyForRoute('finance/reconciliation/party/CUSTOMER/c-1'), 'finance/reconciliation');
+  assert.equal(resolveNavKeyForRoute('finance/accounts/ledger/acc-1'), 'finance/accounts');
   assert.equal(resolveNavKeyForRoute('customers'), 'settings/parties');
   assert.equal(resolveNavKeyForRoute('settings/accounts'), 'settings/staff');
+  assert.equal(resolveNavKeyForRoute('transfers'), 'transfer');
+  assert.equal(resolveNavKeyForRoute('finance-profit'), 'finance/profit');
+});
+
+test('UiModal chrome enforces 1px header/footer dividers, #F7F8FA footer surface, and 32px UnifiedPasswordModal inputs', () => {
+  const root = process.cwd();
+  const controlsCss = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/controls.css'), 'utf8');
+  const controlsTsx = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/controls.tsx'), 'utf8');
+  const styleCss = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/style.css'), 'utf8');
+
+  assert.match(controlsCss, /\.nj-modal-wrap\.arco-modal-wrapper\s+\.nj-modal\.arco-modal\s+\.arco-modal-header\s*\{[^}]*border-bottom:\s*1px solid var\(--nj-color-border\)/s);
+  assert.match(controlsCss, /\.nj-modal-wrap\.arco-modal-wrapper\s+\.nj-modal\.arco-modal\s+\.arco-modal-footer\s*\{[^}]*background:\s*var\(--nj-color-surface-header\)[^}]*border-top:\s*1px solid var\(--nj-color-border\)/s);
+  assert.ok(controlsTsx.includes('simple={false}'), 'UiModal must explicitly disable Arco simple mode so dividers and padding are never stripped');
+  assert.match(styleCss, /\.nj-v2-pwd-modal\s+\.nj-v2-login-field\s+\.arco-input-inner-wrapper[\s\S]*?height:\s*var\(--nj-control-height\)/);
 });
 
 test('SALESPERSON route whitelist hides all product-management & label routes while multi-role unions expand cleanly', () => {

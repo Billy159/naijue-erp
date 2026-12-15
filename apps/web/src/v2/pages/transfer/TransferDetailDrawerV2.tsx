@@ -54,6 +54,7 @@ import {
   inferWarehouseInitials,
   inferWarehouseProvince,
   isSameResponsibleHall,
+  normalizeTransferQuantityInput,
   orderedResponsibleStaff,
   useProductArchive,
 } from './adapters.ts';
@@ -415,7 +416,9 @@ function TransferProposalBodyV2(p: {
   useEffect(() => {
     setMergePrompt(null);
   }, [draft, state.matrixQuantities]);
-  const [autoFocusRowKey, setAutoFocusRowKey] = useState<string | undefined>(undefined);
+  const [focusReq, setFocusReq] = useState<{ rowKey: string; seq: number } | null>(null);
+  const triggerRowFocus = useCallback((rowKey: string) => setFocusReq(prev => ({ rowKey, seq: (prev?.seq ?? 0) + 1 })), []);
+  const matrixPaneRef = useRef<HTMLDivElement>(null);
   const entryInputRef = useRef<HTMLInputElement>(null);
   const [entryProductMap, setEntryProductMap] = useState<ReadonlyMap<string, CurrentFormProduct>>(() => new Map());
   const entryProductMapRef = useRef(entryProductMap);
@@ -826,6 +829,19 @@ function TransferProposalBodyV2(p: {
     p.onFooterChange({ styles: styleCount, totalQty, sizeGroupBlocked: sizeGroupUnavailable });
   }, [styleCount, totalQty, sizeGroupUnavailable]);
 
+  useEffect(() => {
+    if (!focusReq || p.busy || sizeGroupUnavailable) return;
+    const raf = requestAnimationFrame(() => {
+      const rowEl = matrixPaneRef.current?.querySelector<HTMLTableRowElement>(`tr[data-nj-mx-row="${CSS.escape(focusReq.rowKey)}"]`);
+      if (!rowEl) return;
+      const missingSpecInput = rowEl.querySelector<HTMLElement>('[data-nj-spec-empty="true"] input:not([disabled]), [data-nj-spec-empty="true"] .arco-select[tabindex]');
+      if (missingSpecInput) { missingSpecInput.focus(); return; }
+      const qtyInput = rowEl.querySelector<HTMLInputElement>('input[data-nj-mx-qty="true"]:not([disabled])');
+      if (qtyInput) { qtyInput.focus(); qtyInput.select(); }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [focusReq, p.busy, sizeGroupUnavailable]);
+
   const toLabelLine = (line: (typeof draft.lines)[number]): V2LabelLineInput | null => {
     if (!line.sku) return null;
     const raw = line.quantity.trim();
@@ -926,16 +942,17 @@ function TransferProposalBodyV2(p: {
 
   const handleQtyChange = (rowKey: string, sizeId: string, raw: string) => {
     p.onClearRowError(rowKey);
+    const normalized = normalizeTransferQuantityInput(raw);
     const prow = pendingRowByKey.get(rowKey);
     if (prow) {
       const grp = prow.product.sizeGroupId ? groups.get(prow.product.sizeGroupId) : undefined;
-      if (grp) s.setPendingRowSizeQuantity(prow.id, grp, sizeId, raw);
+      if (grp) s.setPendingRowSizeQuantity(prow.id, grp, sizeId, normalized);
       return;
     }
     const crow = committedMap.get(rowKey);
     if (crow) {
       const grp = groups.get(crow.identity.sizeGroupId);
-      if (grp) s.setMatrixSizeQuantity(rowKey, grp, sizeId, raw);
+      if (grp) s.setMatrixSizeQuantity(rowKey, grp, sizeId, normalized);
     }
   };
 
@@ -976,7 +993,7 @@ function TransferProposalBodyV2(p: {
         const found = entryProductMap.get(pickedId);
         if (found) {
           void s.addPendingRowDirect(found).then(res => {
-            if (res.ok && res.rowId) setAutoFocusRowKey(res.rowId);
+            if (res.ok && res.rowId) triggerRowFocus(res.rowId);
           });
         }
       }}
@@ -1189,7 +1206,7 @@ function TransferProposalBodyV2(p: {
       </div>
 
       <div className="td-stage">
-        <div className="td-matrix-pane">
+        <div className="td-matrix-pane" ref={matrixPaneRef}>
           <div className="td-section-bar">
             <div className="td-section-title">
               <strong>调拨明细 <em className="td-req">*</em></strong>
@@ -1202,7 +1219,6 @@ function TransferProposalBodyV2(p: {
             disabled={p.busy || sizeGroupUnavailable}
             sections={matrixSections}
             {...(p.cellHints ? { cellHints: p.cellHints } : {})}
-            {...(autoFocusRowKey ? { autoFocusRowKey } : {})}
             {...(p.viewProduct?.rowKey ? { activeRowKey: p.viewProduct.rowKey } : {})}
             rowErrors={p.rowErrors}
             entryRow={{ sizeGroupId: entryGroupId, sizes: entrySizes, productNode: entryRowNode }}
@@ -1250,12 +1266,12 @@ function TransferProposalBodyV2(p: {
                     p.onClearRowError(row.key);
                     if (prow) {
                       void s.replacePendingRowProduct(prow.id, found).then(res => {
-                        if (res.ok && res.rowId) setAutoFocusRowKey(res.rowId);
+                        if (res.ok && res.rowId) triggerRowFocus(res.rowId);
                       });
                     } else {
                       void s.replaceCommittedRowWithProduct(row.key, found).then(res => {
                         if (res.ok && res.rowId) {
-                          setAutoFocusRowKey(res.rowId);
+                          triggerRowFocus(res.rowId);
                           if (viewProductRef.current?.rowKey === row.key) {
                             p.onToggleViewProduct({ rowKey: res.rowId, productId: found.id, code: found.code, name: found.name });
                           }
@@ -1303,7 +1319,7 @@ function TransferProposalBodyV2(p: {
                     placeholder="颜色"
                     disabled={p.busy || prow.phase !== 'ready'}
                     choices={colorOpts}
-                    onChange={cid => { p.onClearRowError(prow.id); if (cid) s.selectPendingRowSpec(prow.id, 'color', cid); }}
+                    onChange={cid => { p.onClearRowError(prow.id); if (cid && s.selectPendingRowSpec(prow.id, 'color', cid)) triggerRowFocus(prow.id); }}
                   />
                 </div>
               );
@@ -1347,7 +1363,7 @@ function TransferProposalBodyV2(p: {
                     placeholder="版型"
                     disabled={p.busy || prow.phase !== 'ready'}
                     choices={fitOpts}
-                    onChange={fid => { p.onClearRowError(prow.id); if (fid) s.selectPendingRowSpec(prow.id, 'fit', fid); }}
+                    onChange={fid => { p.onClearRowError(prow.id); if (fid && s.selectPendingRowSpec(prow.id, 'fit', fid)) triggerRowFocus(prow.id); }}
                   />
                 </div>
               );
@@ -2146,6 +2162,10 @@ export function TransferDetailDrawerV2(p: {
           setNotice('单据已更新，请核对最新内容后再操作。');
         } else {
           const failWrite = workspace.getSnapshot().write;
+          if (!['submitting', 'checking', 'replaying', 'uncertain'].includes(failWrite.phase)) {
+            autoEditVersion.current = null;
+            setAutoEditRetryEpoch(n => n + 1);
+          }
           if (!tryHandleNegativeStockError(failWrite.error, target, currentData)) {
             setNotice(workspace.getSnapshot().notice ?? '负库存审核未能完成，请重试。');
           }
@@ -2320,6 +2340,7 @@ export function TransferDetailDrawerV2(p: {
         }
         return;
       }
+      const wasEditing = editing;
       if (editing && (action === 'VOID' || action === 'APPROVE')) {
         stopScan();
         workspace.discardEditor();
@@ -2329,21 +2350,33 @@ export function TransferDetailDrawerV2(p: {
       if (!scope.active) return;
       if (result === 'committed') await refreshCommitted();
       else if (result === 'changed') {
+        if (wasEditing) {
+          autoEditVersion.current = null;
+          setAutoEditRetryEpoch(n => n + 1);
+        }
         p.onListChanged();
         await runDetail();
         setNotice('单据已更新，请核对最新内容后再操作。');
       } else {
         const failWrite = workspace.getSnapshot().write;
-        if (action === 'APPROVE' && tryHandleNegativeStockError(failWrite.error, { transferId: data.document.header.id, version: data.document.header.version, wasCreate: false }, data)) {
+        if ((wasEditing || action === 'APPROVE') && !['submitting', 'checking', 'replaying', 'uncertain'].includes(failWrite.phase)) {
           autoEditVersion.current = null;
           setAutoEditRetryEpoch(n => n + 1);
+        }
+        if (action === 'APPROVE' && tryHandleNegativeStockError(failWrite.error, { transferId: data.document.header.id, version: data.document.header.version, wasCreate: false }, data)) {
           return;
         }
         setNotice(workspace.getSnapshot().notice ?? '状态操作尚未完成，请检查后重试。');
       }
     } catch (err) {
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) denied(err);
-      else if (scope.active) setNotice('状态操作尚未完成，请检查后重试。');
+      else if (scope.active) {
+        if (editing || action === 'APPROVE') {
+          autoEditVersion.current = null;
+          setAutoEditRetryEpoch(n => n + 1);
+        }
+        setNotice('状态操作尚未完成，请检查后重试。');
+      }
     } finally {
       if (scope.active) setPreparing(false);
     }

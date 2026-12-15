@@ -371,16 +371,6 @@
   gap: 10px;
   flex-wrap: wrap;
 }
-.td-back-btn.arco-btn-text {
-  padding: 0 6px;
-  color: var(--nj-color-text-secondary);
-  font-weight: var(--nj-font-weight-medium);
-  gap: 4px;
-}
-.td-back-btn.arco-btn-text:hover {
-  color: var(--nj-color-primary);
-  background: var(--nj-color-primary-surface);
-}
 .td-doc-no {
   font-size: 16px;
   font-weight: var(--nj-font-weight-bold);

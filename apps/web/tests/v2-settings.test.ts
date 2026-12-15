@@ -135,19 +135,23 @@ describe('V2 基础设置角色权限与审计隔离', () => {
 });
 
 describe('地区排序口径与客户信用额度/角色权限预览', () => {
-  it('按 浙江 → 杭州 → 多立方总仓 → 其余城市 排序', () => {
-    const sorted = sortByRegionOrder([
+  it('按 本厅置顶 → 浙江 → 杭州多立方总仓 → 杭州其他 → 浙江其他 → 外省同省聚合 排序（复用 orderedWarehouses）', () => {
+    const sample = [
       { id: '1', name: '合肥银泰仓' }, { id: '2', name: '舟山一百AMJ' },
       { id: '3', name: '杭州丁桥仓' }, { id: '4', name: '多立方总仓' }, { id: '5', name: '上海浦东仓' },
-    ]);
+    ];
+    const sorted = sortByRegionOrder(sample);
     assert.deepEqual(sorted.map(x => x.name), ['多立方总仓', '杭州丁桥仓', '舟山一百AMJ', '合肥银泰仓', '上海浦东仓']);
+    const withOwnHall = sortByRegionOrder(sample, { employeeLocationId: '2' });
+    assert.deepEqual(withOwnHall.map(x => x.name), ['舟山一百AMJ', '多立方总仓', '杭州丁桥仓', '合肥银泰仓', '上海浦东仓']);
     assert.equal(inferLocationRegion('多立方总仓').label, '浙江 · 杭州');
     assert.equal(inferLocationRegion('嵊州银泰厅').label, '浙江 · 绍兴');
   });
 
-  it('客户信用额度格式化与校验口径一致', () => {
+  it('客户信用额度格式化（无 ¥、千分位 + 2 位小数）与校验口径一致', () => {
     assert.equal(formatCreditLimit(null), '不限');
-    assert.equal(formatCreditLimit('12000.5'), '¥12,000.50');
+    assert.equal(formatCreditLimit('12000.5'), '12,000.50');
+    assert.equal(formatCreditLimit('30000'), '30,000.00');
     assert.equal(validCreditLimitInput(''), true);
     assert.equal(validCreditLimitInput('5000.25'), true);
     assert.equal(validCreditLimitInput('-100'), false);
@@ -255,15 +259,24 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
       assert.equal(src.includes('nj-settings-tree'), false, `${file} must stay flat without a secondary left tree`);
     }
     const financeSrc = read('../src/v2/pages/settings/FinanceCategoriesPageV2.tsx');
-    assert.equal(financeSrc.includes('nj-settings-tree') && financeSrc.includes('<UiFilterField') && financeSrc.includes('useSettingsNotice') && financeSrc.includes('readSettingsErrorMessage'), true, 'FinanceCategoriesPageV2 must keep the left profit-statement tree, labeled filter field, auto-dismissing notice, and unified read error message');
+    assert.equal(financeSrc.includes('nj-settings-tree') && financeSrc.includes('nj-settings-tree-body') && financeSrc.includes('nj-settings-tree-foot') && financeSrc.includes('<UiFilterField') && financeSrc.includes('useSettingsNotice') && financeSrc.includes('readSettingsErrorMessage'), true, 'FinanceCategoriesPageV2 must keep the left profit-statement tree with aligned 44px footer, labeled filter field, auto-dismissing notice, and unified read error message');
+    assert.equal(financeSrc.includes("label={r.enabled ? '正常' : '历史停用'}") && financeSrc.includes("label={editing.enabled ? '正常' : '历史停用'}"), true, 'FinanceCategoriesPageV2 status tags must use 正常 consistently with other settings pages');
     assert.equal(financeSrc.includes('全部利润表大类') || financeSrc.includes('含 ${disabledList.length} 项历史停用'), false, 'FinanceCategoriesPageV2 must not duplicate profit-group dropdown or footer disabled count');
     assert.equal(/const switchView[^\n]*setShowDisabled\(false\)/.test(financeSrc), false, 'FinanceCategoriesPageV2 must preserve showDisabled when switching categories in the tree');
+    const sharedSrc = read('../src/v2/pages/settings/settings-shared.ts');
+    assert.equal(sharedSrc.includes("from '../../ui/warehouse-order.ts'") && sharedSrc.includes('orderedWarehouses('), true, 'settings-shared must reuse orderedWarehouses from v2/ui/warehouse-order.ts');
+    assert.equal(read('../src/v2/ui/Drawer.tsx').includes('useDrawerFocusReturn'), true, 'UiDrawer must restore trigger focus when drawers close');
+    const partiesSrc = read('../src/v2/pages/settings/PartiesPageV2.tsx');
+    assert.equal(partiesSrc.includes('nj-settings-credit-col') && css.includes('.nj-settings-credit-col') && css.includes('padding-right: 28px'), true, 'PartiesPageV2 must provide >=24px spacing between right-aligned credit limit and status');
+    assert.equal(css.includes('.nj-settings-tree-foot') && css.includes('width: 92px; min-width: 92px;'), true, 'settings.css must align left tree footer and tighten double-action sticky column to 92px');
     const staffSrc = read('../src/v2/pages/settings/StaffPageV2.tsx');
+    assert.equal(staffSrc.includes('principal.hallId') && !staffSrc.includes('useWarehouseHistory'), true, 'StaffPageV2 must pass principal.hallId for hall ordering without recent-used section');
     assert.equal(staffSrc.includes('当前角色权限预览') && staffSrc.includes('nj-settings-role-row') && staffSrc.includes('查看明细') && staffSrc.includes('收起明细') && staffSrc.includes('nj-settings-sticky-staff'), true, 'StaffPageV2 must use pure-white horizontal role row, collapsible permission preview, and wider staff action column');
     assert.equal(staffSrc.includes('<SettingsField title="所属营业厅" required error=') && staffSrc.includes('nj-settings-noclear'), true, 'StaffPageV2 must enforce mandatory 所属营业厅 and hide clear icon on password via CSS without breaking wrapper padding');
     assert.equal(staffSrc.includes('value="未开通"'), false, 'StaffPageV2 must use checkbox onboarding instead of a fake disabled 未开通 input box');
-    assert.equal(read('../src/v2/pages/settings/PartiesPageV2.tsx').includes('没打开，填好的内容还在'), false, 'PartiesPageV2 must use unified read error copy');
-    assert.equal(read('../src/v2/pages/settings/StoresPageV2.tsx').includes('hallWarehouses.loaded'), true, 'StoresPageV2 must guard empty-warehouse help text behind hallWarehouses.loaded');
+    assert.equal(partiesSrc.includes('没打开，填好的内容还在'), false, 'PartiesPageV2 must use unified read error copy');
+    const storesSrc = read('../src/v2/pages/settings/StoresPageV2.tsx');
+    assert.equal(storesSrc.includes('hallWarehouses.loaded') && storesSrc.includes('principal.hallId') && !storesSrc.includes('useWarehouseHistory'), true, 'StoresPageV2 must guard empty-warehouse help text and pass principal.hallId without recent-used section');
     assert.equal(readSettingsErrorMessage({ kind: 'not-found', status: 404 }), '找不到这条资料，可能已被移除。');
     assert.equal(readSettingsErrorMessage({ kind: 'http', status: 500 }), '服务器临时繁忙，请稍后重试。');
     assert.equal(readSettingsErrorMessage({ kind: 'server', status: 500 }), '服务器临时繁忙，请稍后重试。');

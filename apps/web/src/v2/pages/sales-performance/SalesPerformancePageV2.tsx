@@ -4,7 +4,7 @@ import { beijingTodayIso, type PerformancePeriodMode, type SalesPerformanceHallD
 import { createSalesPerformanceHttpClient, SalesPerformanceHttpError } from '../../../sales-performance/client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterField, UiFilterRegion, UiFilterSelect, UiListPage, UiPageHeader, UiSortHeading, UiStatusTag, UiSwitch, type UiDataColumn } from '../../ui/index.ts';
-import { buildHallChoicesWithCache, buildMainTableProjection, canManageWecomPush, DEFAULT_SORT_STATE, describeWecomStatus, formatHallLabel, formatMoneyDisplay, getQuickPeriodAnchor, isSamePeriod, MODE_LABELS, MODE_SHORT_LABELS, normalizePerformanceDate, parseMinorCents, resolveModeSwitchAnchor, resolvePeriodBounds, type CachedHallChoiceInfo, type SalesPerformanceRouteState, type SalesPerformanceSortKey, type SalesPerformanceSortState } from './core.ts';
+import { buildHallChoicesWithCache, buildMainTableProjection, canManageWecomPush, DEFAULT_SORT_STATE, describeWecomStatus, formatHallLabel, formatMoneyDisplay, formatPlainMoney, getQuickPeriodAnchor, isSamePeriod, MODE_LABELS, MODE_SHORT_LABELS, normalizePerformanceDate, parseMinorCents, resolveModeSwitchAnchor, resolvePeriodBounds, type CachedHallChoiceInfo, type SalesPerformanceRouteState, type SalesPerformanceSortKey, type SalesPerformanceSortState } from './core.ts';
 import { HallDetailDrawerV2 } from './HallDetailDrawerV2.tsx';
 import { PeriodDatePickerV2 } from './PeriodDatePickerV2.tsx';
 import { WecomPushModalV2 } from './WecomPushModalV2.tsx';
@@ -60,7 +60,7 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
     finally { if (seq === detailSeqRef.current && !ac.signal.aborted) setDetailLoading(false); }
   }, [client, report, loading, error, handleHttpError]);
 
-  const hallChoices = useMemo(() => buildHallChoicesWithCache(report?.rows ?? [], selectedHallKeys, hallLabelCacheRef.current), [report, selectedHallKeys]);
+  const hallChoices = useMemo(() => buildHallChoicesWithCache(report?.rows ?? [], selectedHallKeys, hallLabelCacheRef.current, p.principal.hallId), [report, selectedHallKeys, p.principal.hallId]);
   const projection = useMemo(() => buildMainTableProjection(report?.rows ?? [], selectedHallKeys, hideZeroHalls, sort), [report, selectedHallKeys, hideZeroHalls, sort]);
   const toggleSort = useCallback((key: SalesPerformanceSortKey) => setSort(prev => prev.key === key ? { key, direction: prev.direction === 'descending' ? 'ascending' : 'descending' } : { key, direction: 'descending' }), []);
   const currentQuickAnchor = useMemo(() => getQuickPeriodAnchor(mode, 'CURRENT'), [mode, beijingToday]), prevQuickAnchor = useMemo(() => getQuickPeriodAnchor(mode, 'PREVIOUS'), [mode, beijingToday]);
@@ -68,7 +68,7 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
   const handleReset = useCallback(() => { setSelectedHallKeys([]); setHideZeroHalls(false); setSort(DEFAULT_SORT_STATE); updatePeriod(mode, getQuickPeriodAnchor(mode, 'CURRENT')); }, [mode, updatePeriod]);
   const handleExportMain = useCallback(async () => { if (!report || loading || error || exportingMain) return; setExportingMain(true); try { const spec = buildMainReportWorkbookSpec({ report, exportRows: projection.exportRows, summary: projection.summary, isHallSubset: projection.isHallSubset }); await downloadPerformanceWorkbook(spec.rows, spec.title, spec.filename); showNotice(`已导出 ${spec.filename}`); } catch (err) { showNotice(err instanceof Error && err.message ? `导出失败：${err.message}` : '导出失败，请缩小筛选范围后重试', 'danger'); } finally { setExportingMain(false); } }, [report, loading, error, exportingMain, projection, showNotice]);
   const handleExportDetail = useCallback(async (view: 'style' | 'doc', filteredStyles: readonly SalesPerformanceStyleItem[], filteredLines: readonly SalesPerformanceLineItem[]) => { if (!detail || exportingDetail) return; setExportingDetail(true); try { const spec = buildHallDetailWorkbookSpec({ detail, view, filteredStyles, filteredLines }); await downloadPerformanceWorkbook(spec.rows, spec.title, spec.filename); showNotice(`已导出 ${spec.filename}`); } catch (err) { showNotice(err instanceof Error && err.message ? `导出失败：${err.message}` : '导出失败，请缩小筛选范围后重试', 'danger'); } finally { setExportingDetail(false); } }, [detail, exportingDetail, showNotice]);
-  const handleNavigateSalesView = useCallback((salesViewHash: string) => { p.onRouteChange({ mode, date: normalizePerformanceDate(mode, anchorDate) }); closeDetail(); window.location.hash = salesViewHash; }, [p, mode, anchorDate, closeDetail]);
+  const handleNavigateSalesView = useCallback((salesViewHash: string) => { closeDetail(); window.location.hash = salesViewHash; }, [closeDetail]);
   const openWecomModal = useCallback(() => { if (!isAdmin || !wecomSettings) return; setWecomError(null); setWecomOpen(true); }, [isAdmin, wecomSettings]);
   const handleSaveWecom = useCallback(async (input: SaveWecomPerformanceSettingsInput) => { if (!isAdmin) return; setWecomSaving(true); setWecomError(null); try { setWecomSettings(await client.saveWecomSettings(input)); setWecomOpen(false); showNotice('企业微信推送设置已保存'); } catch (err) { handleHttpError(err, '保存设置失败，请稍后重试', setWecomError); } finally { setWecomSaving(false); } }, [isAdmin, client, handleHttpError, showNotice]);
   const handlePushWecomNow = useCallback(async () => { if (!isAdmin || !report || loading || error) return; setWecomPushing(true); setWecomError(null); try { const res = await client.pushWecom({ mode: report.period.mode, date: report.period.anchorDate, triggerKind: 'MANUAL' }); await loadWecomSettings(); if (res.ok) showNotice(`已推送【${MODE_LABELS[report.period.mode]}】到企业微信群`); else setWecomError(res.errorMessage ?? '企业微信推送失败'); } catch (err) { handleHttpError(err, '推送失败，请稍后重试', setWecomError); } finally { setWecomPushing(false); } }, [isAdmin, report, loading, error, client, loadWecomSettings, handleHttpError, showNotice]);
@@ -104,7 +104,7 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
           ? <strong>{summaryPrefix}合计</strong>
           : <div className="sp-hall-name-wrap">{item.zero ? <span className="sp-num-muted">{item.row.hallName}</span> : <strong>{item.row.hallName}</strong>}{!item.row.enabled && item.row.hallId !== null ? <UiStatusTag tone="neutral" label="已撤柜" /> : null}</div>,
       },
-      sortCol('salesAmount', '销售额', item => item.kind === 'total' ? formatMoneyDisplay(projection.summary.salesAmount) : <span className={item.zero ? 'sp-num-muted' : undefined}>{formatMoneyDisplay(item.row.salesAmount)}</span>),
+      sortCol('salesAmount', '销售额', item => item.kind === 'total' ? formatPlainMoney(projection.summary.salesAmount) : <span className={item.zero ? 'sp-num-muted' : undefined}>{formatPlainMoney(item.row.salesAmount)}</span>),
       sortCol('salesQty', '件数', item => item.kind === 'total' ? projection.summary.salesQty : <span className={item.zero ? 'sp-num-muted' : undefined}>{item.row.salesQty}</span>),
       sortCol('returnQty', '退货件数', item => {
         const val = item.kind === 'total' ? projection.summary.returnQty : item.row.returnQty;
@@ -112,12 +112,12 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
       }),
       sortCol('returnAmount', '退货金额', item => {
         const val = item.kind === 'total' ? projection.summary.returnAmount : item.row.returnAmount;
-        return <span className={parseMinorCents(val) > 0n ? 'sp-num-neg' : 'sp-num-muted'}>{formatMoneyDisplay(val)}</span>;
+        return <span className={parseMinorCents(val) > 0n ? 'sp-num-neg' : 'sp-num-muted'}>{formatPlainMoney(val)}</span>;
       }),
       sortCol('netSalesAmount', '净销售额', item => {
-        if (item.kind === 'total') return <strong className={parseMinorCents(projection.summary.netSalesAmount) < 0n ? 'sp-num-neg' : undefined}>{formatMoneyDisplay(projection.summary.netSalesAmount)}</strong>;
-        if (item.zero) return <span className="sp-num-muted">{formatMoneyDisplay(item.row.netSalesAmount)}</span>;
-        return <strong className={parseMinorCents(item.row.netSalesAmount) < 0n ? 'sp-num-neg' : undefined}>{formatMoneyDisplay(item.row.netSalesAmount)}</strong>;
+        if (item.kind === 'total') return <strong className={parseMinorCents(projection.summary.netSalesAmount) < 0n ? 'sp-num-neg' : undefined}>{formatPlainMoney(projection.summary.netSalesAmount)}</strong>;
+        if (item.zero) return <span className="sp-num-muted">{formatPlainMoney(item.row.netSalesAmount)}</span>;
+        return <strong className={parseMinorCents(item.row.netSalesAmount) < 0n ? 'sp-num-neg' : undefined}>{formatPlainMoney(item.row.netSalesAmount)}</strong>;
       }),
       sortCol('netQty', '净件数', item => item.kind === 'total' ? <strong>{projection.summary.netQty}</strong> : item.zero ? <span className="sp-num-muted">{item.row.netQty}</span> : <strong>{item.row.netQty}</strong>),
       {
@@ -159,7 +159,7 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
             </div>
           </UiFilterField>
           <UiFilterField label="营业厅" htmlFor={`${filterId}-hall`} className="sp-filter-hall">
-            <UiFilterSelect id={`${filterId}-hall`} label="营业厅" value={selectedHallKeys} onChange={setSelectedHallKeys} choices={hallChoices} placeholder="全部营业厅" searchPlaceholder="搜索营业厅名称…" allLabel="全部营业厅" />
+            <UiFilterSelect id={`${filterId}-hall`} label="营业厅" value={selectedHallKeys} onChange={setSelectedHallKeys} choices={hallChoices} placeholder="全部营业厅" searchPlaceholder="营业厅 / 城市 / 首字母" allLabel="全部营业厅" />
           </UiFilterField>
           <div className="sp-filter-switch">
             <UiSwitch

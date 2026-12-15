@@ -506,18 +506,21 @@ export function TransferListV2(p: {
     {
       key: 'from',
       header: '出库仓',
+      className: 'tf-col-warehouse',
       cellTitle: row => row.fromWarehouseName ?? '',
       render: row => row.fromWarehouseName ?? '—',
     },
     {
       key: 'to',
       header: '入库仓',
+      className: 'tf-col-warehouse',
       cellTitle: row => row.toWarehouseName ?? '',
       render: row => row.toWarehouseName ?? '—',
     },
     {
       key: 'items',
       header: '商品信息',
+      className: 'tf-col-items',
       render: row => <TransferListCategoryCell row={row} session={p.session} denied={p.denied} />,
     },
     {
@@ -752,6 +755,7 @@ export function TransferListV2(p: {
       </UiFilterRegion>
 
       <UiDataTable
+        className="tf-list-table"
         scrollRef={scrollRef}
         loading={busy}
         rows={rows}

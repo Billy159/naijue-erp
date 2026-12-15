@@ -356,6 +356,10 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   assert.ok(matrixSrc.includes('ProductColorHeaderFilter'), 'InventoryMatrixV2 must provide product-scoped color header filter');
   assert.ok(!matrixSrc.includes('全部颜色'), 'ProductColorHeaderFilter must not render a bottom footer bar');
   assert.ok(matrixSrc.includes('compact ? 186 : 212'), 'V2 inventory product identity column must be wide enough for full style codes beside the category badge without wasting horizontal space');
+  assert.match(matrixSrc, /compact \? 186 : 212,\s*84,\s*126,\s*68,\s*60,/, 'V2 inventory fixed columns must fit 10 sizes (160/XS..205/6XL) at 1440px without clipping 205/6XL');
+  assert.ok(matrixSrc.includes('const minimumSizeWidth = 64;'), 'V2 inventory minimum size column width must stay 64px so 10 sizes fit cleanly at 1440px');
+  assert.ok(invCss.includes('.inv-col-total') && invCss.includes('box-shadow: -8px 0 14px -6px'), 'Sticky total column must cast a clear left shadow divider');
+  assert.ok(invCss.includes('.inv-mx-table td.is-minus, .inv-mx-table td.is-minus .inv-mx-cell-btn { color: var(--nj-color-text);'), 'Negative inventory quantities must stay primary text color and never turn red');
 
   const outputSrc = fs.readFileSync(path.join(invDir, 'InventoryOutputModalsV2.tsx'), 'utf8');
   assert.ok(!outputSrc.includes('inv-v2-export-dot'), 'InventoryOutputModalsV2 must not render custom radio dot');

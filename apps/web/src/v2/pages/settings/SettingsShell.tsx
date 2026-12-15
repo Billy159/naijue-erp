@@ -302,7 +302,7 @@ export interface SettingsDirectoryState {
   readonly error: boolean;
 }
 
-export function useSettingsDirectoryState(scope: ReadScope, reader: SettingsDirectoryReader | undefined, kind: 'halls' | 'payment-methods' | 'warehouses', hallId: string | null = null, refreshKey = 0): SettingsDirectoryState {
+export function useSettingsDirectoryState(scope: ReadScope, reader: SettingsDirectoryReader | undefined, kind: 'halls' | 'payment-methods' | 'warehouses', hallId: string | null = null, refreshKey = 0, preferredId: string | null = null): SettingsDirectoryState {
   const [state, setState] = useState<SettingsDirectoryState>({ items: [], loading: false, loaded: false, error: false });
   useEffect(() => {
     if (!reader || !scope.active || (kind === 'warehouses' && !hallId)) {
@@ -322,28 +322,28 @@ export function useSettingsDirectoryState(scope: ReadScope, reader: SettingsDire
           if (all.length >= res.total || res.items.length === 0) break;
           page += 1;
         }
-        setState({ items: kind === 'halls' || kind === 'warehouses' ? sortByRegionOrder(all) : all, loading: false, loaded: true, error: false });
+        setState({ items: kind === 'halls' || kind === 'warehouses' ? sortByRegionOrder(all, { employeeLocationId: preferredId }) : all, loading: false, loaded: true, error: false });
       } catch {
         if (!ac.signal.aborted && scope.active) setState({ items: [], loading: false, loaded: false, error: true });
       }
     })();
     return () => ac.abort();
-  }, [scope, reader, kind, hallId, refreshKey]);
+  }, [scope, reader, kind, hallId, refreshKey, preferredId]);
   return state;
 }
 
-export function useSettingsDirectory(scope: ReadScope, reader: SettingsDirectoryReader | undefined, kind: 'halls' | 'payment-methods' | 'warehouses', hallId: string | null = null, refreshKey = 0): readonly SettingsReference[] {
-  return useSettingsDirectoryState(scope, reader, kind, hallId, refreshKey).items;
+export function useSettingsDirectory(scope: ReadScope, reader: SettingsDirectoryReader | undefined, kind: 'halls' | 'payment-methods' | 'warehouses', hallId: string | null = null, refreshKey = 0, preferredId: string | null = null): readonly SettingsReference[] {
+  return useSettingsDirectoryState(scope, reader, kind, hallId, refreshKey, preferredId).items;
 }
 
-export function toDirectoryChoices(items: readonly SettingsReference[], selected: SettingsReference | null, showCity = false): readonly UiSelectChoice[] {
+export function toDirectoryChoices(items: readonly SettingsReference[], selected: SettingsReference | null, showCity = false, preferredId?: string | null): readonly UiSelectChoice[] {
   const map = new Map<string, SettingsReference>();
   for (const it of items) map.set(it.id, it);
   if (selected) {
     const prev = map.get(selected.id);
     map.set(selected.id, selected.name ? selected : (prev ?? selected));
   }
-  const list = showCity ? sortByRegionOrder([...map.values()]) : [...map.values()];
+  const list = showCity ? sortByRegionOrder([...map.values()], { employeeLocationId: preferredId ?? undefined }) : [...map.values()];
   return list.map(it => {
     const name = it.name ?? '名称未提供';
     const info = showCity ? inferLocationRegion(name) : null;
@@ -564,17 +564,15 @@ export function SettingsAuditDrawerV2(p: {
   }, [p.visible, p.scope, p.capability, p.defaultModule, targetKey, p.target]);
   if (!p.visible) return null;
   const zIndex = p.target ? 1010 : undefined;
-  if (!binding || binding.scope !== p.scope || binding.capability !== p.capability || binding.defaultModule !== p.defaultModule || binding.targetKey !== targetKey || !binding.controller.scope.active) {
-    return (
-      <UiDrawer visible {...(zIndex ? { zIndex } : {})} width="min(calc(100vw - 48px), 1120px)" className="nj-settings-audit-drawer" title={<div className="td-head-left"><span className="td-doc-no">{p.targetLabel ? `操作记录 · ${p.targetLabel}` : '基础设置操作记录'}</span></div>} footer={null} maskClosable onClose={p.onClose}>
-        <div className="td-drawer-body" aria-busy="true"><span className="nj-skeleton nj-settings-skel-line" /><span className="nj-skeleton nj-settings-skel-input" /></div>
-      </UiDrawer>
-    );
-  }
-  return <AuditBody controller={binding.controller} {...(zIndex ? { zIndex } : {})} {...(p.targetLabel ? { targetLabel: p.targetLabel } : {})} onClose={p.onClose} />;
+  const ready = binding && binding.scope === p.scope && binding.capability === p.capability && binding.defaultModule === p.defaultModule && binding.targetKey === targetKey && binding.controller.scope.active;
+  return (
+    <UiDrawer visible {...(zIndex ? { zIndex } : {})} width="min(calc(100vw - 48px), 1120px)" className="nj-settings-audit-drawer" closeLabel="关闭操作记录" footer={null} maskClosable onClose={p.onClose} title={<div className="td-head-left"><span className="td-doc-no">{p.targetLabel ? `操作记录 · ${p.targetLabel}` : '基础设置操作记录'}</span></div>}>
+      {ready ? <AuditBody controller={binding.controller} /> : <div className="td-drawer-body" aria-busy="true"><span className="nj-skeleton nj-settings-skel-line" /><span className="nj-skeleton nj-settings-skel-input" /></div>}
+    </UiDrawer>
+  );
 }
 
-function AuditBody({ controller, targetLabel, zIndex, onClose }: { readonly controller: SettingsAuditController; readonly targetLabel?: string; readonly zIndex?: number; readonly onClose: () => void }) {
+function AuditBody({ controller }: { readonly controller: SettingsAuditController }) {
   const form = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const state = useSyncExternalStore(controller.query.subscribe, controller.query.getSnapshot, controller.query.getSnapshot);
   useEffect(() => { controller.start(); }, [controller]);
@@ -601,16 +599,7 @@ function AuditBody({ controller, targetLabel, zIndex, onClose }: { readonly cont
     || (d.dateTo ?? null) !== (activeQuery.dateTo ?? null)
   ));
   return (
-    <UiDrawer
-      visible
-      {...(zIndex ? { zIndex } : {})}
-      width="min(calc(100vw - 48px), 1120px)"
-      className="nj-settings-audit-drawer"
-      closeLabel="关闭操作记录"
-      footer={null}
-      onClose={onClose}
-      title={<div className="td-head-left"><span className="td-doc-no">{targetLabel ? `操作记录 · ${targetLabel}` : '基础设置操作记录'}</span></div>}
-    >
+    <>
       <UiFilterRegion aria-label="操作记录筛选">
         <UiFilterBar
           onQuery={() => controller.apply()}
@@ -641,6 +630,6 @@ function AuditBody({ controller, targetLabel, zIndex, onClose }: { readonly cont
       </UiFilterRegion>
       <UiDataTable<SettingsAuditItem> ariaLabel="基础设置操作记录表" rows={rows} columns={columns} rowKey={r => r.id} loading={loading} empty={<UiEmpty message="暂无操作记录" />} />
       <UiPagination total={form.readDenied ? 0 : cur?.data.total ?? 0} current={cur?.parameters.page ?? 1} pageSize={cur?.parameters.pageSize ?? 20} pageSizes={SETTINGS_PAGE_SIZES} unit="条" onPageChange={p => { if (!loading) controller.page(p); }} onPageSizeChange={s => { if (!loading) controller.pageSize(toSettingsPageSize(s)); }} />
-    </UiDrawer>
+    </>
   );
 }

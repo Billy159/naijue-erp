@@ -7,7 +7,7 @@ import { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiAlertBar, UiButton, UiDataTable, UiDrawer, type UiDataColumn } from '../../ui/index.ts';
 import { DispatchTag, DispatchTrend } from './DispatchRankingTableV2.tsx';
 import {
-  buildInventoryProductHash, computeProductHallRows, filterVisibleRoutes, formatCellsStock, formatInt, formatMoney, formatPct,
+  buildInventoryProductHash, computeProductHallRows, filterVisibleRoutes, formatCellsStock, formatInt, formatMoney, formatPct, formatTableMoney,
   HALL_DETAIL_TABS, HALL_SORT_OPTIONS, optionName, sumCellsSold, sumCellsStock,
   type DispatchFilters, type DispatchHallSortOrder, type SpecMatcher,
 } from './model.ts';
@@ -306,7 +306,7 @@ function HallsDetailPanel({ product, match, filtered }: { readonly product: Anal
                     </div>
                   </td>
                   <td className="dp-v2-hall-col-num nj-tabular">{formatInt(hall.sold)}</td>
-                  <td className="dp-v2-hall-col-price nj-tabular">{formatMoney(hall.avgPrice)}</td>
+                  <td className="dp-v2-hall-col-price nj-tabular">{formatTableMoney(hall.avgPrice)}</td>
                   <td className="dp-v2-hall-col-num nj-tabular"><strong>{formatCellsStock(cells)}</strong></td>
                   {product.isDualFit ? (
                     <td className="dp-v2-hall-col-fit nj-tabular">{product.fits.map(fit => { const part = cells.filter(c => c.fitId === fit.id); return part.length ? <div key={fit.id} className="dp-v2-fit-line"><span>{fit.name}</span><strong>{formatCellsStock(part)}</strong></div> : null; })}</td>
@@ -378,7 +378,7 @@ export function DispatchProductDrawerV2({ productId, productCodeHint, filters, c
   ) : null;
 
   return (
-    <UiDrawer visible width="min(calc(100vw - 48px), 1320px)" title={titleNode} extra={extraNode} footer={footerNode}
+    <UiDrawer visible width="min(calc(100vw - 48px), 1440px)" title={titleNode} extra={extraNode} footer={footerNode}
       closeLabel="关闭详情" className="dp-v2-drawer" bodyClassName="dp-v2-drawer-body" onClose={onClose}>
       {hasSpecBar && product ? (
         <div className={`dp-v2-spec-bar${filtered ? ' is-filtered' : ''}`}>

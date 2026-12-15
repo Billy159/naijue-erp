@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import {
   canApproveTransfer,
@@ -7,6 +9,7 @@ import {
   ownsTransferDraft,
   type TransferPermissionPrincipal,
 } from '../src/v2/pages/transfer/permissions.ts';
+import { normalizeTransferQuantityInput } from '../src/v2/pages/transfer/adapters.ts';
 
 const HALL_A = '00000000-0000-4000-8000-00000000000a';
 const HALL_B = '00000000-0000-4000-8000-00000000000b';
@@ -69,4 +72,33 @@ test('ownsTransferDraft keeps incoming warehouse/colleague drafts read-only for 
   // Outbound own draft: salesperson can edit/void it, but cannot self-approve it
   assert.equal(ownsTransferDraft(outboundOwn, spA), true);
   assert.equal(canApproveTransfer(spA, outboundOwn.references.toHallId), false);
+});
+
+test('normalizeTransferQuantityInput strips leading zeros while preserving empty and single zero', () => {
+  assert.equal(normalizeTransferQuantityInput(''), '');
+  assert.equal(normalizeTransferQuantityInput('   '), '');
+  assert.equal(normalizeTransferQuantityInput('0'), '0');
+  assert.equal(normalizeTransferQuantityInput('00'), '0');
+  assert.equal(normalizeTransferQuantityInput('05'), '5');
+  assert.equal(normalizeTransferQuantityInput('0012'), '12');
+  assert.equal(normalizeTransferQuantityInput('15'), '15');
+  assert.equal(normalizeTransferQuantityInput('abc'), 'abc');
+});
+
+test('transfer V2 audit guardrails: leading-zero strip, spec focus flow, direct-approve retry edit, focus restore, and 1280px list layout', () => {
+  const dir = path.resolve(import.meta.dirname, '../src/v2/pages/transfer');
+  const drawerSrc = fs.readFileSync(path.join(dir, 'TransferDetailDrawerV2.tsx'), 'utf8');
+  const scanSrc = fs.readFileSync(path.join(dir, 'TransferScanPaneV2.tsx'), 'utf8');
+  const pageSrc = fs.readFileSync(path.join(dir, 'TransferPageV2.tsx'), 'utf8');
+  const listSrc = fs.readFileSync(path.join(dir, 'TransferListV2.tsx'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(dir, 'transfer.css'), 'utf8');
+
+  assert.ok(drawerSrc.includes('normalizeTransferQuantityInput(raw)'), 'TransferDetailDrawerV2 must normalize quantity inputs');
+  assert.ok(scanSrc.includes('normalizeTransferQuantityInput(val)'), 'TransferScanPaneV2 must normalize quantity inputs');
+  assert.ok(drawerSrc.includes('triggerRowFocus(prow.id)') && drawerSrc.includes('setFocusReq'), 'TransferDetailDrawerV2 must advance focus from color -> fit -> first qty');
+  assert.ok(drawerSrc.includes('(wasEditing || action === \'APPROVE\')') && drawerSrc.includes('autoEditVersion.current = null'), 'direct-approve failure must keep user in edit mode');
+  const uiDrawerSrc = fs.readFileSync(path.resolve(dir, '../../ui/Drawer.tsx'), 'utf8');
+  assert.ok(uiDrawerSrc.includes('useDrawerFocusReturn') && uiDrawerSrc.includes('target.focus({ preventScroll: true })'), 'UiDrawer must capture and restore trigger focus');
+  assert.ok(listSrc.includes('tf-list-table') && listSrc.includes('tf-col-warehouse') && listSrc.includes('tf-col-items'), 'TransferListV2 must tag compact 1280px columns');
+  assert.ok(cssSrc.includes('.tf-list-table') && cssSrc.includes('@media (max-width: 1380px)'), 'transfer.css must compact warehouse/items columns at 1280px');
 });

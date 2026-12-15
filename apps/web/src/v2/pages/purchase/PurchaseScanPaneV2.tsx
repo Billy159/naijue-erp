@@ -2,11 +2,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
 import type { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
-import { formatExactMoney } from '../../../app/runtime/documents/document-list-totals.tsx';
 import { parsePriceToMinor, type PurchaseBusinessType, type PurchaseDetailDto } from '../../../purchases/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiAlertBar, UiButton, UiDetailTable, UiFilterInput } from '../../ui/index.ts';
-import { applyPurchaseScanHit, formatScanUnitPrice, normalizePurchaseCellInput, parsePurchaseQty, type PurchaseRowState } from './model.ts';
+import { applyPurchaseScanHit, formatPurchaseTableMoney, formatScanUnitPrice, normalizePurchaseCellInput, parsePurchaseQty, type PurchaseRowState } from './model.ts';
 type CurrentFormReader = ReturnType<typeof createCurrentFormHttpReader>;
 export interface PurchaseScanGuardState { readonly blocked: boolean; readonly reason: string }
 interface ScanRow { readonly key: string; readonly rowKey: string; readonly sizeId: string; readonly code: string; readonly name: string; readonly color: string; readonly fit: string; readonly size: string; readonly unitPrice: string; readonly priceInvalid: boolean; readonly quantity: string }
@@ -199,7 +198,7 @@ export function PurchaseScanReadOnlyPaneV2(p: { detail: PurchaseDetailDto; onClo
               { title: '颜色', dataIndex: 'color', width: 56, render: (_: unknown, l) => l.snapshot.colorName ?? '—' },
               { title: '版型', dataIndex: 'fit', width: 52, render: (_: unknown, l) => l.snapshot.fitName ?? '—' },
               { title: '尺码', dataIndex: 'size', width: 62, render: (_: unknown, l) => l.snapshot.sizeName ?? '—' },
-              { title: '单价', dataIndex: 'unitPrice', width: 74, align: 'right' as const, render: (v: string) => <span className="pu-scan-price">{formatExactMoney(v)}</span> },
+              { title: '单价', dataIndex: 'unitPrice', width: 74, align: 'right' as const, render: (v: string) => <span className="pu-scan-price">{formatPurchaseTableMoney(v)}</span> },
               { title: '数量', dataIndex: 'quantity', width: 58, align: 'right' as const, render: (v: string) => <span className={v.startsWith('-') ? 'pu-neg' : undefined}>{v}</span> },
             ]}
           />

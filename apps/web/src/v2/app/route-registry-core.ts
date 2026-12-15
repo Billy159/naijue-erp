@@ -60,108 +60,72 @@ export function createDocumentRoutePrompts(label: string): V2UnsavedPrompts {
 
 export const DEFAULT_HOME_ROUTE_KEY = 'inventory';
 
+const LEGACY_V2_ROUTE_ALIASES: Readonly<Record<string, { readonly path: string; readonly defaultTab?: string }>> = {
+  customers: { path: 'settings/parties' }, suppliers: { path: 'settings/parties', defaultTab: 'SUPPLIER' },
+  'settings/warehouses': { path: 'settings/stores', defaultTab: 'warehouses' }, 'settings/accounts': { path: 'settings/staff' },
+  'settings/fundAccounts': { path: 'settings/payments', defaultTab: 'accounts' }, transfers: { path: 'transfer' },
+  purchases: { path: 'purchase' }, dispatch: { path: 'dispatch-reference' }, replenishment: { path: 'replenish' },
+  'finance-bookkeeping': { path: 'finance/bookkeeping' }, 'finance-profit': { path: 'finance/profit' },
+  'finance-reconciliation': { path: 'finance/reconciliation' }, 'finance-accounts': { path: 'finance/accounts' },
+  'settings-stores': { path: 'settings/stores' }, 'settings-parties': { path: 'settings/parties' },
+  'settings-staff': { path: 'settings/staff' }, 'settings-payments': { path: 'settings/payments' },
+  'settings-finance-categories': { path: 'settings/finance-categories' },
+};
+const getLegacyV2RouteAlias = (path: string) => Object.prototype.hasOwnProperty.call(LEGACY_V2_ROUTE_ALIASES, path) ? LEGACY_V2_ROUTE_ALIASES[path] : undefined;
+const matchSeg = (base: string, seg: string) => base === seg || base.startsWith(`${seg}/`);
+const splitHashPath = (raw: string) => { const s = raw.replace(/^#/, ''), q = s.indexOf('?'); return { path: (q >= 0 ? s.slice(0, q) : s).replace(/^\/+/, ''), query: q >= 0 ? s.slice(q) : '' }; };
+const formatAliasHash = (alias: { readonly path: string; readonly defaultTab?: string }, query: string) => {
+  const params = new URLSearchParams(query.startsWith('?') ? query.slice(1) : query);
+  if (alias.defaultTab && !params.has('tab')) params.set('tab', alias.defaultTab);
+  const qs = params.toString();
+  return `${alias.path}${qs ? `?${qs}` : ''}`;
+};
+
 export function canAccessRouteForRole(target: string, role: string): boolean {
-  const base = (target.split('?')[0] ?? target).replace(/^\/+/, '');
+  const rawBase = splitHashPath(target).path, base = getLegacyV2RouteAlias(rawBase)?.path ?? rawBase;
   if (base === 'stocktake' || base.startsWith('stocktake/')) return false;
-  if (role === 'SALESPERSON') {
-    return base === 'inventory'
-      || base === 'transfer'
-      || base.startsWith('transfer/')
-      || base === 'replenish'
-      || base.startsWith('replenish/')
-      || base === 'sales'
-      || base.startsWith('sales/');
-  }
-  if (role === 'WAREHOUSE') {
-    return !base.startsWith('finance/')
-      && base !== 'settings/finance-categories'
-      && base !== 'settings/staff'
-      && base !== 'settings/accounts';
-  }
+  if (role === 'SALESPERSON') return base === 'inventory' || matchSeg(base, 'transfer') || matchSeg(base, 'replenish') || matchSeg(base, 'sales');
+  if (role === 'WAREHOUSE') return base !== 'finance' && !base.startsWith('finance/') && base !== 'settings/finance-categories' && base !== 'settings/staff' && base !== 'settings/accounts';
   if (role === 'FINANCE') {
-    return base.startsWith('finance/')
-      || base === 'inventory'
-      || base === 'dispatch-reference'
-      || base === 'sales'
-      || base === 'sales-performance'
-      || base.startsWith('sales/view/')
-      || base === 'settings/parties'
-      || base === 'customers'
-      || base === 'suppliers'
-      || base === 'settings/payments'
-      || base === 'settings/fundAccounts'
-      || base === 'settings/finance-categories';
+    return matchSeg(base, 'finance') || base === 'inventory' || base === 'dispatch-reference' || base === 'sales' || base === 'sales-performance'
+      || base.startsWith('sales/view/') || base === 'settings/parties' || base === 'customers' || base === 'suppliers'
+      || base === 'settings/payments' || base === 'settings/fundAccounts' || base === 'settings/finance-categories';
   }
   return true;
 }
 
-export function canAccessRoute(target: string, subject: RoleSubject): boolean {
+export const canAccessRoute = (target: string, subject: RoleSubject): boolean => {
   const roles = subjectRoles(subject);
   return roles.length > 0 && roles.some(role => canAccessRouteForRole(target, role));
-}
-
-export function isV2ManagedPath(rawPath: string): boolean {
-  const path = rawPath.replace(/^#/, '').split('?')[0]!.replace(/^\/+/, '');
-  if (!path) return true;
-  if (path === 'inventory') return true;
-  if (path === 'transfer' || path.startsWith('transfer/')) return true;
-  if (path === 'purchase' || path.startsWith('purchase/')) return true;
-  if (path === 'sales' || path.startsWith('sales/')) return true;
-  if (path === 'replenish' || path.startsWith('replenish/')) return true;
-  return path === 'settings/stores'
-    || path === 'settings/warehouses'
-    || path === 'settings/parties'
-    || path === 'customers'
-    || path === 'suppliers'
-    || path === 'settings/staff'
-    || path === 'settings/accounts'
-    || path === 'settings/payments'
-    || path === 'settings/fundAccounts'
-    || path === 'settings/finance-categories';
-}
-
-export function isV2ManagedRoute(rawRouteOrHash: string): boolean {
-  return isV2ManagedPath(rawRouteOrHash);
-}
-
-const LEGACY_V2_ROUTE_ALIASES: Readonly<Record<string, { readonly path: string; readonly defaultTab?: string }>> = {
-  customers: { path: 'settings/parties' },
-  suppliers: { path: 'settings/parties', defaultTab: 'SUPPLIER' },
-  'settings/warehouses': { path: 'settings/stores', defaultTab: 'warehouses' },
-  'settings/accounts': { path: 'settings/staff' },
-  'settings/fundAccounts': { path: 'settings/payments', defaultTab: 'accounts' },
 };
 
+const V2_EXACT_PATHS = new Set(['inventory', 'dispatch-reference', 'sales-performance', 'product-categories', 'product-settings', 'barcode-schemes', 'label-printing', 'settings/stores', 'settings/warehouses', 'settings/parties', 'customers', 'suppliers', 'settings/staff', 'settings/accounts', 'settings/payments', 'settings/fundAccounts', 'settings/finance-categories']);
+const V2_SEG_PREFIXES = ['transfer', 'purchase', 'sales', 'replenish', 'finance', 'products'] as const;
+
+export function isV2ManagedPath(rawPath: string): boolean {
+  const raw = splitHashPath(rawPath).path;
+  if (!raw) return true;
+  const p = getLegacyV2RouteAlias(raw)?.path ?? raw;
+  return V2_EXACT_PATHS.has(p) || V2_SEG_PREFIXES.some(seg => matchSeg(p, seg));
+}
+export const isV2ManagedRoute = (rawRouteOrHash: string): boolean => isV2ManagedPath(rawRouteOrHash);
+
 export function resolveV2TargetUrl(rawRouteOrHash: string): string {
-  const withoutHash = rawRouteOrHash.replace(/^#/, '');
-  const qIndex = withoutHash.indexOf('?');
-  const pathPart = (qIndex >= 0 ? withoutHash.slice(0, qIndex) : withoutHash).replace(/^\/+/, '');
-  const queryPart = qIndex >= 0 ? withoutHash.slice(qIndex) : '';
-  if (!pathPart) return `/v2/#${DEFAULT_HOME_ROUTE_KEY}`;
-  const alias = LEGACY_V2_ROUTE_ALIASES[pathPart];
-  if (alias) {
-    const params = new URLSearchParams(queryPart.startsWith('?') ? queryPart.slice(1) : queryPart);
-    if (alias.defaultTab && !params.has('tab')) params.set('tab', alias.defaultTab);
-    const qs = params.toString();
-    return `/v2/#${alias.path}${qs ? `?${qs}` : ''}`;
-  }
-  return `/v2/#${pathPart}${queryPart}`;
+  const { path, query } = splitHashPath(rawRouteOrHash);
+  if (!path) return `/v2/#${DEFAULT_HOME_ROUTE_KEY}`;
+  const alias = getLegacyV2RouteAlias(path);
+  return `/v2/#${alias ? formatAliasHash(alias, query) : `${path}${query}`}`;
 }
 
 export function resolveNavKeyForRoute(rawRoute: string): string {
-  const base = rawRoute.replace(/^#/, '').split('?')[0]!.replace(/^\/+/, '');
-  if (!base) return DEFAULT_HOME_ROUTE_KEY;
-  if (base === 'customers' || base === 'suppliers') return 'settings/parties';
-  if (base === 'settings/accounts') return 'settings/staff';
-  if (base === 'settings/warehouses') return 'settings/stores';
-  if (base === 'settings/fundAccounts') return 'settings/payments';
-  if (base === 'transfer' || base.startsWith('transfer/')) return 'transfer';
-  if (base === 'purchase' || base.startsWith('purchase/')) return 'purchase';
-  if (base === 'stocktake' || base.startsWith('stocktake/')) return 'stocktake';
-  if (base === 'replenish' || base.startsWith('replenish/')) return 'replenish';
-  if (base === 'sales' || base.startsWith('sales/')) return 'sales';
-  if (base === 'products' || base.startsWith('products/')) return 'products';
-  if (base === 'finance' || base.startsWith('finance/bookkeeping/')) return 'finance/bookkeeping';
+  const rawBase = splitHashPath(rawRoute).path;
+  if (!rawBase) return DEFAULT_HOME_ROUTE_KEY;
+  const base = getLegacyV2RouteAlias(rawBase)?.path ?? rawBase;
+  for (const seg of ['transfer', 'purchase', 'stocktake', 'replenish', 'sales'] as const) if (matchSeg(base, seg)) return seg;
+  if (matchSeg(base, 'products') || base === 'product-categories' || base === 'product-settings' || base === 'barcode-schemes') return 'products';
+  if (base === 'finance' || matchSeg(base, 'finance/bookkeeping')) return 'finance/bookkeeping';
+  if (matchSeg(base, 'finance/reconciliation')) return 'finance/reconciliation';
+  if (matchSeg(base, 'finance/accounts')) return 'finance/accounts';
   return base;
 }
 
@@ -219,34 +183,20 @@ export function resolveV2Hash<TEntry extends V2RouteDefinition<any, any>>(
   rawHash: string,
   registry: readonly TEntry[],
 ): V2HashResolution<TEntry> {
-  const withoutHash = rawHash.replace(/^#/, '');
-  const qIndex = withoutHash.indexOf('?');
-  const pathPart = (qIndex >= 0 ? withoutHash.slice(0, qIndex) : withoutHash).replace(/^\/+/, '');
-  const queryPart = qIndex >= 0 ? withoutHash.slice(qIndex) : '';
-
+  const { path: pathPart, query: queryPart } = splitHashPath(rawHash);
   if (!pathPart) {
     const fallback = resolveDefaultV2Entry(registry);
-    if (!fallback) {
-      return { kind: 'legacy', legacyRoute: '', legacyUrl: '/' };
-    }
+    if (!fallback) return { kind: 'legacy', legacyRoute: '', legacyUrl: '/' };
     const routeState = fallback.parseHash(fallback.defaultHash);
-    return {
-      kind: 'v2',
-      entry: fallback,
-      routeState,
-      canonicalHash: fallback.formatHash(routeState),
-    };
+    return { kind: 'v2', entry: fallback, routeState, canonicalHash: fallback.formatHash(routeState) };
   }
-
+  const alias = getLegacyV2RouteAlias(pathPart);
+  const matchPathTarget = alias ? alias.path : pathPart;
+  const matchRawHash = alias ? `#${formatAliasHash(alias, queryPart)}` : rawHash;
   for (const entry of registry) {
-    if (entry.matchPath(pathPart)) {
-      const routeState = entry.parseHash(rawHash);
-      return {
-        kind: 'v2',
-        entry,
-        routeState,
-        canonicalHash: entry.formatHash(routeState),
-      };
+    if (entry.matchPath(matchPathTarget)) {
+      const routeState = entry.parseHash(matchRawHash);
+      return { kind: 'v2', entry, routeState, canonicalHash: entry.formatHash(routeState) };
     }
   }
 

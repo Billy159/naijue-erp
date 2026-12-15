@@ -96,7 +96,7 @@ export function FinanceCategoriesPageV2({ session, principal, configuration, ini
     { key: 'code', header: '编码', className: 'nj-tabular nj-muted-cell', render: r => <span className="nj-settings-mono">{r.code}</span> },
     { key: 'name', header: '项目名称', render: r => <span className={r.enabled ? 'nj-settings-strong' : 'nj-settings-muted'}>{r.name}</span> },
     { key: 'statGroup', header: tab === 'EXPENSE' ? '利润表大类' : '利润表口径', render: r => !r.enabled ? <span className="nj-settings-muted">{STAT_GROUP_LABELS[r.statGroup]}</span> : tab === 'EXPENSE' ? <span className="nj-settings-inline-tags"><span>{STAT_GROUP_LABELS[r.statGroup]}</span>{!r.includeInProfit ? <UiStatusTag tone="neutral" label="不计利润" /> : null}</span> : <UiStatusTag tone={r.includeInProfit ? 'success' : 'neutral'} label={r.includeInProfit ? '计入经营利润' : '不计经营利润'} /> },
-    { key: 'status', header: '状态', render: r => <UiStatusTag tone={r.enabled ? 'success' : 'neutral'} label={r.enabled ? '启用' : '历史停用'} /> },
+    { key: 'status', header: '状态', render: r => <UiStatusTag tone={r.enabled ? 'success' : 'neutral'} label={r.enabled ? '正常' : '历史停用'} /> },
     { key: 'description', header: '说明', className: 'nj-settings-wrap-cell nj-muted-cell', render: r => r.description ?? '—' },
     { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th nj-settings-sticky-wide', className: 'nj-sticky-action-td nj-settings-sticky-wide', render: r => <div className="nj-settings-row-actions">{r.enabled ? <><UiCellLink disabled={busy} onClick={() => openEditor(r)}>{canWrite ? '编辑' : '查看'}</UiCellLink>{canWrite ? <UiButton type="text" status="danger" className="nj-cell-link nj-cell-action" disabled={busy} onClick={() => setPendingToggle(r)}>停用</UiButton> : null}</> : <><UiCellLink disabled={busy} onClick={() => openEditor(r)}>查看</UiCellLink>{canWrite ? <UiCellLink disabled={busy} onClick={() => setPendingToggle(r)}>恢复</UiCellLink> : null}</>}</div> },
   ];
@@ -107,23 +107,26 @@ export function FinanceCategoriesPageV2({ session, principal, configuration, ini
       <UiPageHeader title="费用与收入项目" actions={<UiButton type="primary" disabled={!canWrite} onClick={() => openEditor(null)}>+ 新增{tab === 'EXPENSE' ? '费用' : '收入'}项目</UiButton>} />
       <div className="nj-settings-tree-split">
         <aside className="nj-settings-tree" aria-label="收支分类树">
-          <div className="nj-settings-tree-title">收支分类</div>
-          <button type="button" className={`nj-settings-tree-item${tab === 'EXPENSE' && !groupFilter ? ' is-active' : ''}`} aria-current={tab === 'EXPENSE' && !groupFilter ? 'page' : undefined} onClick={() => switchView('EXPENSE', '')}>
-            <span className="nj-settings-tree-item__label">费用项目</span>
-            <span className="nj-settings-tree-item__count">{expOn.length}</span>
-          </button>
-          <div className="nj-settings-tree-children">
-            {STAT_GROUP_OPTIONS.map(o => (
-              <button key={o.value} type="button" className={`nj-settings-tree-item nj-settings-tree-subitem${tab === 'EXPENSE' && groupFilter === o.value ? ' is-active' : ''}`} aria-current={tab === 'EXPENSE' && groupFilter === o.value ? 'true' : undefined} onClick={() => switchView('EXPENSE', o.value)}>
-                <span className="nj-settings-tree-item__label" title={o.label}>{o.label}</span>
-                <span className="nj-settings-tree-item__count">{groupCnt.get(o.value) ?? 0}</span>
-              </button>
-            ))}
+          <div className="nj-settings-tree-body">
+            <div className="nj-settings-tree-title">收支分类</div>
+            <button type="button" className={`nj-settings-tree-item${tab === 'EXPENSE' && !groupFilter ? ' is-active' : ''}`} aria-current={tab === 'EXPENSE' && !groupFilter ? 'page' : undefined} onClick={() => switchView('EXPENSE', '')}>
+              <span className="nj-settings-tree-item__label">费用项目</span>
+              <span className="nj-settings-tree-item__count">{expOn.length}</span>
+            </button>
+            <div className="nj-settings-tree-children">
+              {STAT_GROUP_OPTIONS.map(o => (
+                <button key={o.value} type="button" className={`nj-settings-tree-item nj-settings-tree-subitem${tab === 'EXPENSE' && groupFilter === o.value ? ' is-active' : ''}`} aria-current={tab === 'EXPENSE' && groupFilter === o.value ? 'true' : undefined} onClick={() => switchView('EXPENSE', o.value)}>
+                  <span className="nj-settings-tree-item__label" title={o.label}>{o.label}</span>
+                  <span className="nj-settings-tree-item__count">{groupCnt.get(o.value) ?? 0}</span>
+                </button>
+              ))}
+            </div>
+            <button type="button" className={`nj-settings-tree-item${tab === 'INCOME' ? ' is-active' : ''}`} aria-current={tab === 'INCOME' ? 'page' : undefined} onClick={() => switchView('INCOME', '')}>
+              <span className="nj-settings-tree-item__label">收入项目</span>
+              <span className="nj-settings-tree-item__count">{incOn.length}</span>
+            </button>
           </div>
-          <button type="button" className={`nj-settings-tree-item${tab === 'INCOME' ? ' is-active' : ''}`} aria-current={tab === 'INCOME' ? 'page' : undefined} onClick={() => switchView('INCOME', '')}>
-            <span className="nj-settings-tree-item__label">收入项目</span>
-            <span className="nj-settings-tree-item__count">{incOn.length}</span>
-          </button>
+          <div className="nj-settings-tree-foot">费用 {expOn.length} · 收入 {incOn.length}</div>
         </aside>
         <div className="nj-settings-tree-main">
           <UiFilterRegion aria-label="收支项目筛选">
@@ -162,7 +165,7 @@ export function FinanceCategoriesPageV2({ session, principal, configuration, ini
           visible
           title={editing ? `${editable ? '编辑' : '查看'}项目` : `新增${tab === 'EXPENSE' ? '费用' : '收入'}项目`}
           code={editing?.code}
-          statusTag={editing ? <UiStatusTag tone={editing.enabled ? 'success' : 'neutral'} label={editing.enabled ? '启用' : '历史停用'} /> : undefined}
+          statusTag={editing ? <UiStatusTag tone={editing.enabled ? 'success' : 'neutral'} label={editing.enabled ? '正常' : '历史停用'} /> : undefined}
           dirty={dirty}
           autoFocusFirst={!editing}
           onCancel={() => withDirty(() => setDrawerOpen(false))}

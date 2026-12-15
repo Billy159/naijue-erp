@@ -84,6 +84,14 @@ body {
 .nj-v2-login-field > .arco-input:hover { border-color: var(--nj-color-primary-border); background: var(--nj-color-surface); }
 .nj-v2-login-field .arco-input-inner-wrapper-focus,
 .nj-v2-login-field > .arco-input:focus { border-color: var(--nj-color-primary); background: var(--nj-color-surface); box-shadow: var(--nj-focus-ring); }
+.nj-v2-pwd-modal .nj-v2-login-field .arco-input-inner-wrapper,
+.nj-v2-pwd-modal .nj-v2-login-field > .arco-input {
+  height: var(--nj-control-height);
+}
+.nj-v2-pwd-modal .nj-v2-login-field .arco-input-inner-wrapper .arco-input {
+  height: 100%;
+  line-height: calc(var(--nj-control-height) - 2px);
+}
 .nj-v2-login-remember { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--nj-color-text-secondary); }
 .nj-v2-login-submit.arco-btn { height: 36px; width: 100%; font-size: 14px; }
 .nj-v2-login-note { margin: 0; text-align: center; font-size: 12px; color: var(--nj-color-text-muted); }
@@ -197,40 +205,6 @@ body {
   border: 0;
   opacity: 0;
   pointer-events: none;
-}
-
-/* Scoped button styling for hardware BarTender LabelPrintModal in standalone V2 */
-.lp-modal-card .btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: var(--nj-radius-control);
-  border: 1px solid var(--nj-color-border-control);
-  background: var(--nj-color-surface);
-  color: var(--nj-color-text);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-.lp-modal-card .btn:hover:not(:disabled) {
-  background: var(--nj-color-surface-header);
-  border-color: #c9cdd4;
-}
-.lp-modal-card .btn.primary {
-  background: var(--nj-color-primary);
-  border-color: var(--nj-color-primary);
-  color: #ffffff;
-}
-.lp-modal-card .btn.primary:hover:not(:disabled) {
-  background: var(--nj-color-primary-hover);
-  border-color: var(--nj-color-primary-hover);
-}
-.lp-modal-card .btn:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
 }
 .td-print-pages {
   display: flex;

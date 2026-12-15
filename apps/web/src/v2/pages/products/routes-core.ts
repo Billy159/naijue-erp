@@ -6,6 +6,7 @@ import type { CategoryTreeIndex } from '../../../product-categories/tree-model.t
 import type { ProductSettingTab } from '../../../product-settings/size-groups/contracts.ts';
 import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
 import { canAccessRoute, type V2RouteDefinition, type V2UnsavedPrompts } from '../../app/route-registry-core.ts';
+import { formatPlainTableAmount } from '../../ui/size-matrix-math.ts';
 
 export type ProductsRouteKey = 'products' | 'product-categories' | 'product-settings' | 'barcode-schemes';
 
@@ -172,6 +173,8 @@ export function cleanPriceToken(text: string): string {
 export function isValidPriceString(text: string): boolean {
   return text === '' || /^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/.test(text);
 }
+
+export const formatProductPrice = (raw: string | number | null | undefined): string => formatPlainTableAmount(raw);
 
 export function parsePastedPrices(
   raw: string,

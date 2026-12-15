@@ -82,7 +82,7 @@ function PartyTab(p: { readonly controller: PartyMaintenanceController; readonly
   const columns: readonly UiDataColumn<PartyRecord>[] = [
     { key: 'name', header: '名称', render: r => <span className="nj-settings-strong">{r.name}</span> },
     { key: 'code', header: '编码', className: 'nj-tabular nj-muted-cell', render: r => <span className="nj-settings-mono">{r.code}</span> },
-    ...(kind === 'CUSTOMER' ? [{ key: 'priceTier', header: '客户价格等级', render: (r: PartyRecord) => customerPriceTierLabel(r.priceTier) }, { key: 'creditLimit', header: '销售信用额度', headerClassName: 'nj-align-right', className: 'nj-align-right nj-tabular', render: (r: PartyRecord) => r.creditLimit == null ? <span className="nj-settings-muted">不限</span> : formatCreditLimit(r.creditLimit) }] : []),
+    ...(kind === 'CUSTOMER' ? [{ key: 'priceTier', header: '客户价格等级', render: (r: PartyRecord) => customerPriceTierLabel(r.priceTier) }, { key: 'creditLimit', header: '销售信用额度', headerClassName: 'nj-align-right nj-settings-credit-col', className: 'nj-align-right nj-tabular nj-settings-credit-col', render: (r: PartyRecord) => r.creditLimit == null ? <span className="nj-settings-muted">不限</span> : formatCreditLimit(r.creditLimit) }] : []),
     { key: 'status', header: '状态', render: r => <UiStatusTag tone={r.enabled ? 'success' : 'neutral'} label={r.enabled ? '正常' : '已停用'} /> },
     {
       key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th nj-settings-sticky-wide', className: 'nj-sticky-action-td nj-settings-sticky-wide',

@@ -3,9 +3,9 @@ import { hasAnyStaffRole } from '../../../../../../packages/domain/src/roles.ts'
 import type { FinanceReferencesResult, ProfitMissingCostItem, ProfitReport, ProfitReportDrillItem, ProfitReportRow } from '../../../../../../packages/application/src/finance-ports.ts';
 import { FinanceHttpError, createFinanceHttpClient, todayIso } from '../../../finance/client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiDateRange, UiDrawer, UiEmpty, UiFilterField, UiFilterRegion, UiListPage, UiPageHeader, UiSegmented, UiStatusTag, UiSwitch, UiWarehousePicker, useWarehouseHistory, type UiDataColumn } from '../../ui/index.ts';
-import { currentMonthKey, formatExactMoney, formatPctDisplay, formatSignedYuanMinor, formatYuanExact, monthDateRange, quickDateRange, resolveCrossModuleHash, shouldHideRetiredZeroProfitRow, toMinorBig, type EmptyFinanceRouteState } from './finance-v2-core.ts';
-import { FinanceKpiStrip, FinanceMonthPickerV2, buildFinanceHallPickerOptions, exportFinanceXlsx, navigateV2Hash, type FinanceKpiCardItem } from './finance-v2-shared.tsx';
+import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiDateRange, UiDrawer, UiEmpty, UiFilterField, UiFilterRegion, UiListPage, UiPageHeader, UiSegmented, UiStatusTag, UiSwitch, UiWarehousePicker, type UiDataColumn } from '../../ui/index.ts';
+import { currentMonthKey, formatExactMoney, formatPctDisplay, formatPlainMoneyExact, formatSignedExactPlain, formatSignedYuanMinor, formatYuanExact, monthDateRange, quickDateRange, resolveCrossModuleHash, shouldHideRetiredZeroProfitRow, toMinorBig, type EmptyFinanceRouteState } from './finance-v2-core.ts';
+import { FinanceKpiStrip, FinanceMonthPickerV2, buildFinanceHallPickerOptions, dispatchFinanceError, exportFinanceXlsx, navigateV2Hash, useAbortableRef, useExportGuard, type FinanceKpiCardItem } from './finance-v2-shared.tsx';
 
 type ProfitPeriodMode = 'MONTH' | 'RANGE';
 type ProfitDisplayRow =
@@ -28,27 +28,28 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
   const [drillUnitKey, setDrillUnitKey] = useState<string | null>(null);
   const [refs, setRefs] = useState<FinanceReferencesResult | null>(null);
   const [report, setReport] = useState<ProfitReport | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null);
-  const loadReqSeqRef = useRef(0);
-  const { recent: recentHalls, commit: commitRecentHalls } = useWarehouseHistory(`nj.erp.finance.profit.recentHalls:${principal.accountId}`);
+  const loadReqSeqRef = useRef(0), refsAbort = useAbortableRef(), loadAbort = useAbortableRef(), tableScrollRef = useRef<HTMLDivElement>(null);
+  const openDrill = useCallback((key: string) => setDrillUnitKey(key), []);
+  const closeDrill = useCallback(() => setDrillUnitKey(null), []);
+  const { exporting, runExport } = useExportGuard();
 
   useEffect(() => {
-    let active = true;
-    void client.readReferences().then(r => { if (active) setRefs(r); }).catch(() => { /* fallback to report rows */ });
-    return () => { active = false; };
-  }, [client]);
+    const ctrl = refsAbort.next();
+    void client.readReferences(ctrl.signal).then(r => { if (!ctrl.signal.aborted) setRefs(r); }).catch(() => {});
+    return () => ctrl.abort();
+  }, [client, refsAbort]);
 
   const load = useCallback(async () => {
+    const ctrl = loadAbort.next();
     const reqSeq = ++loadReqSeqRef.current; setLoading(true); setError(null);
     try {
-      const res = await client.queryProfitReport({ dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null, search: '', drillUnitKey });
-      if (reqSeq === loadReqSeqRef.current) setReport(res);
+      const res = await client.queryProfitReport({ dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null, search: '', drillUnitKey }, ctrl.signal);
+      if (reqSeq === loadReqSeqRef.current && !ctrl.signal.aborted) setReport(res);
     } catch (err) {
-      if (reqSeq !== loadReqSeqRef.current) return;
-      if (err instanceof FinanceHttpError) { if (err.kind === 'aborted') return; if (err.kind === 'unauthenticated' || err.kind === 'forbidden') { session.onAccessFailure({ kind: err.kind }); return; } setError(err.message); }
-      else setError('加载经营利润表失败');
+      if (reqSeq === loadReqSeqRef.current && !ctrl.signal.aborted) dispatchFinanceError(err, session.onAccessFailure, setError, '加载经营利润表失败');
     } finally { if (reqSeq === loadReqSeqRef.current) setLoading(false); }
-  }, [client, applied, drillUnitKey, session]);
-  useEffect(() => { void load(); }, [load]);
+  }, [client, applied, drillUnitKey, session, loadAbort]);
+  useEffect(() => { void load(); return () => loadAbort.abort(); }, [load, loadAbort]);
 
   const hallPickerOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -88,9 +89,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
   const handleQuery = () => {
     setApplied({ dateFrom, dateTo });
     setAppliedHallIds(selectedHallIds);
-    if (selectedHallIds.length > 0 && selectedHallIds.length < hallPickerOptions.warehouses.length) {
-      commitRecentHalls({ halls: selectedHallIds });
-    }
+    if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
   };
   const handleReset = () => {
     const r = quickDateRange('YTD');
@@ -98,6 +97,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
     setDateFrom(r.from); setDateTo(r.to);
     setSelectedHallIds([]); setAppliedHallIds([]); setShowRetiredZero(false);
     setApplied({ dateFrom: r.from, dateTo: r.to });
+    if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
   };
 
   const isHallSubset = appliedHallIds.length > 0 && appliedHallIds.length < hallPickerOptions.warehouses.length;
@@ -132,8 +132,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
     };
   }, [report?.rows, appliedHallIds, isHallSubset, showRetiredZero]);
 
-  const exportReport = async () => {
-    if (!report) return;
+  const exportReport = () => report ? runExport(async () => {
     const exportRows = isHallSubset ? hallRows : report.rows;
     const rows: string[][] = [['营业厅/部门', '销售净额', '货品成本', '参考毛利', '毛利率', '门店支出', '门店利润', '净利率'], ...exportRows.map(r => [r.unitName, r.netSales, r.refCost, r.grossProfit, r.grossMarginPct ?? '—', r.operatingExpense, r.netContribution, r.netMarginPct ?? '—'])];
     if (!isHallSubset) {
@@ -142,11 +141,11 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
       rows.push(['全公司合计', report.summary.netSales, report.summary.refCost, report.summary.grossProfit, report.summary.grossMarginPct ?? '—', report.summary.operatingExpense, report.summary.netProfit, report.summary.netMarginPct ?? '—']);
     }
     await exportFinanceXlsx(rows, '经营利润表', `经营利润表_${applied.dateFrom || '期初'}_${applied.dateTo || todayIso()}.xlsx`);
-  };
-  const exportDrill = async () => {
-    if (!report?.drilldown) return;
-    await exportFinanceXlsx([['日期', '单据编号', '项目', '用途说明', '金额'], ...report.drilldown.items.map(i => [i.businessDate, i.number, i.categoryName, i.purpose ?? '', i.amount])], report.drilldown.unitName, `${report.drilldown.unitName}_明细_${todayIso()}.xlsx`);
-  };
+  }, err => setError(err instanceof FinanceHttpError ? err.message : '导出经营利润表失败，请重试')) : undefined;
+  const exportDrill = () => report?.drilldown ? runExport(
+    () => exportFinanceXlsx([['日期', '单据编号', '项目', '用途说明', '金额'], ...report.drilldown!.items.map(i => [i.businessDate, i.number, i.categoryName, i.purpose ?? '', i.amount])], report.drilldown!.unitName, `${report.drilldown!.unitName}_明细_${todayIso()}.xlsx`),
+    err => setError(err instanceof FinanceHttpError ? err.message : '导出下钻明细失败，请重试'),
+  ) : undefined;
 
   const kpiItems = useMemo<readonly FinanceKpiCardItem[]>(() => {
     const s = report?.summary, expM = toMinorBig(s?.operatingExpense), otherM = toMinorBig(report?.otherIncomeTotal), netM = toMinorBig(s?.netProfit);
@@ -182,22 +181,22 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
 
   const columns = useMemo<readonly UiDataColumn<ProfitDisplayRow>[]>(() => [
     { key: 'unit', header: '营业厅', render: r => r.kind === 'store-subtotal' ? <><strong className="fin-v2-strong">{r.label}</strong>{r.hiddenRetiredCount > 0 ? <span className="fin-v2-inline-meta">含 {r.hiddenRetiredCount} 家已撤柜微调</span> : null}</> : <><strong className="fin-v2-strong">{r.row.unitName}</strong>{!r.row.enabled ? <UiStatusTag tone="neutral" label="已撤柜" className="fin-v2-status-inline" /> : null}</> },
-    { key: 'netSales', header: '销售净额', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => r.kind === 'store-subtotal' ? `¥${formatExactMoney(r.salesMinor)}` : toMinorBig(r.row.netSales) !== 0n ? formatYuanExact(r.row.netSales) : <span className="fin-v2-muted">—</span> },
+    { key: 'netSales', header: '销售净额', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => r.kind === 'store-subtotal' ? formatExactMoney(r.salesMinor) : toMinorBig(r.row.netSales) !== 0n ? formatPlainMoneyExact(r.row.netSales) : <span className="fin-v2-muted">—</span> },
     { key: 'refCost', header: '货品成本', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => {
-      if (r.kind === 'store-subtotal') return `¥${formatExactMoney(r.costMinor)}`;
+      if (r.kind === 'store-subtotal') return formatExactMoney(r.costMinor);
       const costM = toMinorBig(r.row.refCost), mk = r.row.scopeKind === 'HALL' && r.row.hallId ? `MISSING_COST:HALL:${r.row.hallId}` : 'MISSING_COST:HQ';
-      return <>{r.row.missingCostLines > 0 ? <UiButton type="secondary" status="warning" className="fin-v2-missing-btn" title={`点击查看 ${r.row.missingCostLines} 笔缺标准进价明细`} onClick={() => setDrillUnitKey(mk)}>缺价{r.row.missingCostLines}笔</UiButton> : null}{costM !== 0n || r.row.missingCostLines > 0 ? formatYuanExact(r.row.refCost) : <span className="fin-v2-muted">—</span>}</>;
+      return <>{r.row.missingCostLines > 0 ? <UiButton type="secondary" status="warning" className="fin-v2-missing-btn" title={`点击查看 ${r.row.missingCostLines} 笔缺标准进价明细`} onClick={() => openDrill(mk)}>缺价{r.row.missingCostLines}笔</UiButton> : null}{costM !== 0n || r.row.missingCostLines > 0 ? formatPlainMoneyExact(r.row.refCost) : <span className="fin-v2-muted">—</span>}</>;
     } },
-    { key: 'grossProfit', header: '参考毛利', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => r.kind === 'store-subtotal' ? formatSignedYuanMinor(r.grossMinor).replace(/^\+/, '') : (toMinorBig(r.row.netSales) !== 0n || toMinorBig(r.row.grossProfit) !== 0n) ? formatYuanExact(r.row.grossProfit) : <span className="fin-v2-muted">—</span> },
+    { key: 'grossProfit', header: '参考毛利', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => r.kind === 'store-subtotal' ? formatExactMoney(r.grossMinor) : (toMinorBig(r.row.netSales) !== 0n || toMinorBig(r.row.grossProfit) !== 0n) ? formatPlainMoneyExact(r.row.grossProfit) : <span className="fin-v2-muted">—</span> },
     { key: 'grossMargin', header: '毛利率', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => {
       if (r.kind === 'store-subtotal') return r.salesMinor > 0n ? `${((Number(r.grossMinor) / Number(r.salesMinor)) * 100).toFixed(1)}%` : <span className="fin-v2-muted">—</span>;
       return r.row.grossMarginPct ? formatPctDisplay(r.row.grossMarginPct) : <span className="fin-v2-muted">—</span>;
     } },
-    { key: 'expense', header: '门店支出', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => r.kind === 'store-subtotal' ? `¥${formatExactMoney(r.expMinor)}` : (toMinorBig(r.row.operatingExpense) !== 0n || r.row.expenseLines > 0) ? <UiCellLink variant="number" onClick={() => setDrillUnitKey(r.row.unitKey)}>{formatYuanExact(r.row.operatingExpense)}</UiCellLink> : <span className="fin-v2-muted">—</span> },
+    { key: 'expense', header: '门店支出', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => r.kind === 'store-subtotal' ? formatExactMoney(r.expMinor) : (toMinorBig(r.row.operatingExpense) !== 0n || r.row.expenseLines > 0) ? <UiCellLink variant="number" onClick={() => openDrill(r.row.unitKey)}>{formatPlainMoneyExact(r.row.operatingExpense)}</UiCellLink> : <span className="fin-v2-muted">—</span> },
     { key: 'contribution', header: '门店利润', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => {
-      if (r.kind === 'store-subtotal') return <span className={r.contribMinor > 0n ? 'fin-v2-pos' : r.contribMinor < 0n ? 'fin-v2-neg' : 'fin-v2-muted'}>{formatSignedYuanMinor(r.contribMinor)}</span>;
+      if (r.kind === 'store-subtotal') return <span className={r.contribMinor > 0n ? 'fin-v2-pos' : r.contribMinor < 0n ? 'fin-v2-neg' : 'fin-v2-muted'}>{formatSignedExactPlain(r.contribMinor)}</span>;
       const contribM = toMinorBig(r.row.netContribution);
-      return <span className={contribM > 0n ? 'fin-v2-pos' : contribM < 0n ? 'fin-v2-neg' : 'fin-v2-muted'}>{formatYuanExact(r.row.netContribution, true)}</span>;
+      return <span className={contribM > 0n ? 'fin-v2-pos' : contribM < 0n ? 'fin-v2-neg' : 'fin-v2-muted'}>{formatPlainMoneyExact(r.row.netContribution, true)}</span>;
     } },
     { key: 'netMargin', header: '净利率', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: r => {
       if (r.kind === 'store-subtotal') {
@@ -207,7 +206,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
       const contribM = toMinorBig(r.row.netContribution);
       return r.row.netMarginPct ? <span className={contribM > 0n ? 'fin-v2-pos' : contribM < 0n ? 'fin-v2-neg' : undefined}>{formatPctDisplay(r.row.netMarginPct)}</span> : <span className="fin-v2-muted">—</span>;
     } },
-  ], []);
+  ], [openDrill]);
 
   const drillRows = useMemo<readonly IndexedDrillItem[]>(() => (report?.drilldown?.items ?? []).map((item, idx) => ({ rowId: `${item.documentId}-${idx}`, item })), [report?.drilldown?.items]);
   const missingCostRows = useMemo<readonly IndexedMissingCostItem[]>(() => (report?.missingCostDrilldown?.items ?? []).map((item, idx) => ({ rowId: `${item.salesId}-${idx}`, item })), [report?.missingCostDrilldown?.items]);
@@ -217,7 +216,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
     { key: 'number', header: '单据编号', className: 'nj-tabular', render: ({ item }) => { if (item.docKind === 'PARTY_ADJUST') return <span>{item.number}</span>; const h = resolveCrossModuleHash(item.docKind, item.documentId, canViewPurchase); return h ? <UiCellLink variant="number" onClick={() => navigateV2Hash(h)}>{item.number}</UiCellLink> : <span>{item.number}</span>; } },
     { key: 'category', header: '项目', render: ({ item }) => item.categoryName },
     { key: 'purpose', header: '用途说明', className: 'fin-v2-wrap fin-v2-muted', render: ({ item }) => item.purpose ?? '—' },
-    { key: 'amount', header: '金额', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: ({ item }) => <span className={toMinorBig(item.amount) < 0n ? 'fin-v2-neg' : 'fin-v2-strong'}>{formatYuanExact(item.amount, report?.drilldown?.unitKey === 'SETTLEMENT_ADJUST')}</span> },
+    { key: 'amount', header: '金额', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: ({ item }) => <span className={toMinorBig(item.amount) < 0n ? 'fin-v2-neg' : 'fin-v2-strong'}>{formatPlainMoneyExact(item.amount, report?.drilldown?.unitKey === 'SETTLEMENT_ADJUST')}</span> },
   ], [canViewPurchase, report?.drilldown?.unitKey]);
 
   const missingCostColumns = useMemo<readonly UiDataColumn<IndexedMissingCostItem>[]>(() => {
@@ -227,7 +226,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
       { key: 'product', header: '款号 / 商品', className: 'fin-v2-ellipsis', cellTitle: ({ item }) => `${item.productCode} ${item.productName}`, render: ({ item }) => `${item.productCode ? `${item.productCode} ` : ''}${item.productName}` },
       { key: 'spec', header: '规格', className: 'fin-v2-muted', render: ({ item }) => [item.colorName, item.sizeName].filter(Boolean).join(' / ') || '—' },
       { key: 'qty', header: '数量', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: ({ item }) => item.quantity },
-      { key: 'price', header: '成交单价', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: ({ item }) => formatYuanExact(item.dealPrice) },
+      { key: 'price', header: '成交单价', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: ({ item }) => formatPlainMoneyExact(item.dealPrice) },
     ];
     if (canViewPurchase) cols.push({ key: 'action', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: ({ item }) => { const h = resolveCrossModuleHash('PRODUCT_EDIT', item.productId, canViewPurchase); return h ? <UiCellLink onClick={() => navigateV2Hash(h)}>补录进价</UiCellLink> : <span className="fin-v2-muted">—</span>; } });
     return cols;
@@ -246,7 +245,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
 
   return (
     <UiListPage className="fin-v2-page">
-      <UiPageHeader title="经营利润表" actions={<UiButton disabled={!report} onClick={() => void exportReport()}>导出 Excel</UiButton>} />
+      <UiPageHeader title="经营利润表" actions={<UiButton disabled={!report || exporting} loading={exporting} onClick={() => void exportReport()}>{exporting ? '导出中…' : '导出 Excel'}</UiButton>} />
       <UiFilterRegion className="fin-v2-filter-region" aria-label="经营利润表筛选">
         <div className="fin-v2-filter-row">
           <UiFilterField label="统计周期">
@@ -268,7 +267,6 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
               label="营业厅"
               valueKey="id"
               value={selectedHallIds}
-              {...(recentHalls.halls ? { recentIds: recentHalls.halls } : {})}
               placeholder="全部营业厅"
               onChange={next => { setSelectedHallIds(next); setAppliedHallIds(next); }}
             />
@@ -283,7 +281,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
         {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void load()}>重试</UiButton>}>{error}</UiAlertBar> : null}
       </UiFilterRegion>
       <FinanceKpiStrip items={kpiItems} columns={5} loading={loading && !report} />
-      <UiDataTable<ProfitDisplayRow> className="fin-v2-table" ariaLabel="经营利润表门店明细" rows={tableRows} columns={columns} rowKey={item => item.key} loading={loading && !report} rowClassName={item => item.kind === 'store-subtotal' ? 'fin-v2-row-total' : drillUnitKey === item.key ? 'fin-v2-row-selected' : undefined} empty={<UiEmpty message={error ? '经营利润表尚未读取' : '本期暂无符合条件的门店销售与费用数据'} />} />
+      <UiDataTable<ProfitDisplayRow> className="fin-v2-table" scrollRef={tableScrollRef} ariaLabel="经营利润表门店明细" rows={tableRows} columns={columns} rowKey={item => item.key} loading={loading && !report} rowClassName={item => item.kind === 'store-subtotal' ? 'fin-v2-row-total' : drillUnitKey === item.key ? 'fin-v2-row-selected' : undefined} empty={<UiEmpty message={error ? '经营利润表尚未读取' : '本期暂无符合条件的门店销售与费用数据'} />} />
       {report ? (
         <section className="fin-v2-profit-bridge" aria-label="公司级收支调节与全公司合计">
           <div className="fin-v2-profit-bridge-items">
@@ -296,7 +294,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
                 <span className="fin-v2-profit-bridge-op">−</span>
                 <span className="fin-v2-profit-bridge-item">
                   <span>总部公共费用</span>
-                  <UiCellLink variant="number" className="fin-v2-profit-bridge-link" onClick={() => setDrillUnitKey(hqKey)}>¥{formatExactMoney(hqExpenseMinor)}</UiCellLink>
+                  <UiCellLink variant="number" className="fin-v2-profit-bridge-link" onClick={() => openDrill(hqKey)}>¥{formatExactMoney(hqExpenseMinor)}</UiCellLink>
                 </span>
               </>
             ) : null}
@@ -305,7 +303,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
                 <span className="fin-v2-profit-bridge-op">+</span>
                 <span className="fin-v2-profit-bridge-item">
                   <span>其他经营收入</span>
-                  <UiCellLink variant="number" className="fin-v2-profit-bridge-link" onClick={() => setDrillUnitKey('OTHER_INCOME')}>{formatYuanExact(report.otherIncomeTotal, true)}</UiCellLink>
+                  <UiCellLink variant="number" className="fin-v2-profit-bridge-link" onClick={() => openDrill('OTHER_INCOME')}>{formatYuanExact(report.otherIncomeTotal, true)}</UiCellLink>
                 </span>
               </>
             ) : null}
@@ -314,7 +312,7 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
                 <span className="fin-v2-profit-bridge-op">+</span>
                 <span className="fin-v2-profit-bridge-item">
                   <span>抹零与坏账</span>
-                  <UiCellLink variant="number" className="fin-v2-profit-bridge-link" onClick={() => setDrillUnitKey('SETTLEMENT_ADJUST')}>{formatYuanExact(report.settlementAdjustmentTotal, true)}</UiCellLink>
+                  <UiCellLink variant="number" className="fin-v2-profit-bridge-link" onClick={() => openDrill('SETTLEMENT_ADJUST')}>{formatYuanExact(report.settlementAdjustmentTotal, true)}</UiCellLink>
                 </span>
               </>
             ) : null}
@@ -337,14 +335,14 @@ export function FinanceProfitPageV2({ session, principal }: V2RegisteredPageProp
         <div className="nj-pagination-right"><span className="fin-v2-muted">按单据日期实时计算</span></div>
       </footer>
       {showDrill && report?.drilldown ? (
-        <UiDrawer visible width={760} className="fin-v2-drawer--drill" closeLabel="关闭明细抽屉" bodyClassName="fin-v2-drawer-body" onClose={() => setDrillUnitKey(null)} title={<div className="td-head-left"><span className="td-doc-no">{report.drilldown.unitName} · 明细</span><UiStatusTag tone="info" label={formatYuanExact(report.drilldown.totalAmount, report.drilldown.unitKey === 'SETTLEMENT_ADJUST')} /></div>} footer={<div className="fin-v2-drawer-foot"><span className="fin-v2-muted">共 {report.drilldown.items.length} 笔底层单据</span><UiButton onClick={() => void exportDrill()}>导出明细</UiButton></div>}>
+        <UiDrawer visible width={760} className="fin-v2-drawer--drill" closeLabel="关闭明细抽屉" bodyClassName="fin-v2-drawer-body" onClose={closeDrill} title={<div className="td-head-left"><span className="td-doc-no">{report.drilldown.unitName} · 明细</span><UiStatusTag tone="info" label={formatYuanExact(report.drilldown.totalAmount, report.drilldown.unitKey === 'SETTLEMENT_ADJUST')} /></div>} footer={<div className="fin-v2-drawer-foot"><span className="fin-v2-muted">共 {report.drilldown.items.length} 笔底层单据</span><UiButton disabled={exporting} loading={exporting} onClick={() => void exportDrill()}>{exporting ? '导出中…' : '导出明细'}</UiButton></div>}>
           {report.drilldown.unitKey !== 'OTHER_INCOME' && report.drilldown.unitKey !== 'SETTLEMENT_ADJUST' ? <div className="fin-v2-info-strip"><span>人工工资社保 <strong>{formatYuanExact(report.drilldown.groupSummary.staffPayroll)}</strong></span><span>房租扣点物业水电 <strong>{formatYuanExact(report.drilldown.groupSummary.rentUtility)}</strong></span><span>其他经营费用 <strong>{formatYuanExact(report.drilldown.groupSummary.otherExpense)}</strong></span></div> : null}
           <UiDataTable<IndexedDrillItem> className="fin-v2-table fin-v2-drill-table" ariaLabel="经营利润下钻明细" rows={drillRows} columns={drillColumns} rowKey={r => r.rowId} empty={<UiEmpty message="暂无底层单据明细" />} />
           {report.drilldown.truncated ? <UiAlertBar tone="warning" label="数据截断">仅展示最近 500 条明细，请缩小日期区间查看全部。</UiAlertBar> : null}
         </UiDrawer>
       ) : null}
       {showMissing && report?.missingCostDrilldown ? (
-        <UiDrawer visible width={820} className="fin-v2-drawer--drill" closeLabel="关闭缺价明细抽屉" bodyClassName="fin-v2-drawer-body" onClose={() => setDrillUnitKey(null)} title={<div className="td-head-left"><span className="td-doc-no">{report.missingCostDrilldown.unitName} · 缺标准进价明细</span><UiStatusTag tone="warning" label={`${report.missingCostDrilldown.totalCount} 笔`} /></div>} footer={<div className="fin-v2-drawer-foot"><span className="fin-v2-muted">{canViewPurchase ? '点击右侧「补录进价」可前往商品信息补录标准进价' : '请联系管理员或仓库人员在商品信息中补录标准进价'}</span></div>}>
+        <UiDrawer visible width={820} className="fin-v2-drawer--drill" closeLabel="关闭缺价明细抽屉" bodyClassName="fin-v2-drawer-body" onClose={closeDrill} title={<div className="td-head-left"><span className="td-doc-no">{report.missingCostDrilldown.unitName} · 缺标准进价明细</span><UiStatusTag tone="warning" label={`${report.missingCostDrilldown.totalCount} 笔`} /></div>} footer={<div className="fin-v2-drawer-foot"><span className="fin-v2-muted">{canViewPurchase ? '点击右侧「补录进价」可前往商品信息补录标准进价' : '请联系管理员或仓库人员在商品信息中补录标准进价'}</span></div>}>
           <UiDataTable<IndexedMissingCostItem> className="fin-v2-table fin-v2-drill-table" ariaLabel="缺标准进价明细" rows={missingCostRows} columns={missingCostColumns} rowKey={r => r.rowId} empty={<UiEmpty message="暂无缺价销售明细" />} />
           {report.missingCostDrilldown.truncated ? <UiAlertBar tone="warning" label="数据截断">仅展示最近 500 条缺价记录，请缩小日期区间查看全部。</UiAlertBar> : null}
         </UiDrawer>

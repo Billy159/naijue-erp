@@ -354,4 +354,13 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   assert.ok(!detailSrc.includes('rp-note-inline--highlight'), 'ReplenishDetailDrawerV2 must render 备注 as clean plain text without loud orange box');
   assert.ok(!detailSrc.includes('缓冲中（'), 'ReplenishDetailDrawerV2 must keep 一键转调拨单 button label stable without repeating countdown');
   assert.ok(detailSrc.includes("c.kind !== 'press' && c.kind !== 'out'"), 'ReplenishDetailDrawerV2 must only render inline dispatch badges for press/out anomalies');
+
+  // Prelaunch audit sweep guardrails: mobile CSS vars, dropdown anchoring/onClick, pending store & free-text staff fallback, desktop 401/403 denied recovery
+  assert.ok(!mobileCssSrc.includes('var(--nj-color-bg)') && !mobileCssSrc.includes('var(--nj-radius-panel)'), 'replenish-mobile.css must not reference undefined --nj-color-bg or --nj-radius-panel');
+  assert.ok(mobileCssSrc.includes('resize: none;') && mobileCssSrc.includes('.mrp-search-stock.is-unknown'), 'replenish-mobile.css must disable textarea resize and mute unknown stock');
+  assert.ok(!mobileSrc.includes('onMouseDown={e => { e.preventDefault(); pickProd(pr); }}') && mobileSrc.includes('onClick={() => pickProd(pr)}'), 'mobile search options must use onClick instead of onMouseDown');
+  assert.ok(mobileSrc.includes('原提交门店') && mobileSrc.includes('useFreeTextStaff') && mobileSrc.includes('searchRowRef'), 'mobile must support pendingSubmit fallback option, free-text staff fallback, and outside-click close');
+  assert.ok(detailSrc.includes("handleRevert") && detailSrc.includes("denied={p.denied}"), 'ReplenishDetailDrawerV2 must forward 401/403 to denied()');
+  assert.ok(listSrc.includes('onAccessErr') && listSrc.includes('denied={p.denied}'), 'ReplenishListV2 must forward 401/403 to denied() for stores/config/modals');
+  assert.ok(modalsSrc.includes('HttpQueryError') && modalsSrc.includes('p.denied?.(e)'), 'ReplenishModalsV2 must invoke denied() on 401/403');
 });

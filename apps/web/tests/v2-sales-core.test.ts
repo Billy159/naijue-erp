@@ -16,6 +16,7 @@ import {
   formatSalesListQtyCell,
   formatSalesPaymentStatusText,
   formatSalesReadOnlyDiscount,
+  formatSalesTableMoney,
   getSalesRoleCapabilities,
   isLegacyExchangeSale,
   normalizeSalesQtyInput,
@@ -1236,4 +1237,33 @@ test('sales list customer scope locks salesperson to own-hall lookup and routes 
 test('wholesale price Trigger disables clickToClose so focus+click opens on first click', () => {
   const src = fs.readFileSync(path.resolve(import.meta.dirname, '../src/v2/pages/sales/SalesPriceInputV2.tsx'), 'utf8');
   assert.match(src, /<Trigger[\s\S]*clickToClose=\{false\}/);
+  assert.ok(src.includes('interactingPopupRef') && src.includes('clickOutsideToClose'), 'SalesPriceInputV2 must protect scrollbar/menu interaction from premature blur close');
+});
+
+test('formatSalesTableMoney formats thousand-grouped 2-decimal amounts without yen symbol', () => {
+  assert.equal(formatSalesTableMoney(175800n), '1,758.00');
+  assert.equal(formatSalesTableMoney('-19900'), '-199.00');
+  assert.equal(formatSalesTableMoney(0n), '0.00');
+  assert.equal(formatSalesTableMoney('123456789'), '1,234,567.89');
+});
+
+test('sales V2 audit guardrails: read-only historical date, controlled inline scan reset, category cell unclipped, scan pane polish, table money & footer color, focus restore', () => {
+  const dir = path.resolve(import.meta.dirname, '../src/v2/pages/sales');
+  const readSrc = fs.readFileSync(path.join(dir, 'SalesReadBodyV2.tsx'), 'utf8');
+  const editSrc = fs.readFileSync(path.join(dir, 'SalesEditableBodyV2.tsx'), 'utf8');
+  const scanSrc = fs.readFileSync(path.join(dir, 'SalesScanPaneV2.tsx'), 'utf8');
+  const listSrc = fs.readFileSync(path.join(dir, 'SalesListV2.tsx'), 'utf8');
+  const pageSrc = fs.readFileSync(path.join(dir, 'SalesPageV2.tsx'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(dir, 'sales.css'), 'utf8');
+
+  assert.ok(!readSrc.includes('UiDatePicker') && !readSrc.includes('onBusinessDateChange'), 'SalesReadBodyV2 preservingMode must keep businessDate strictly read-only');
+  assert.ok(editSrc.includes('entryPickerResetKey') && editSrc.includes('inlineScanBusyRef') && editSrc.includes('inlineScanError'), 'SalesEditableBodyV2 must use controlled reset, re-entrancy lock, and error feedback for inline scan');
+  assert.ok(!editSrc.includes("entryInputRef.current.value = ''"), 'SalesEditableBodyV2 must not mutate controlled UiProductPicker DOM .value directly');
+  assert.ok(listSrc.includes('allowDisabledSelection={false}') && editSrc.includes('allowDisabledSelection={false}'), 'allowDisabledSelection must stay false');
+  assert.ok(listSrc.includes('sales-items-col') && cssSrc.includes(':not(.sales-items-col)'), 'sales list category column must be exempt from 156px overflow truncation');
+  assert.ok(listSrc.includes('formatSalesTableMoney(row.netDue)') && readSrc.includes('formatSalesTableMoney(line.dealPrice)'), 'sales table money columns must use thousand-grouped 2-decimal format without yen');
+  assert.match(cssSrc, /\.sales-footer-metric\.is-net strong\s*\{[^}]*color:\s*var\(--nj-color-text\)/, 'sales footer positive net amount must use primary text color instead of blue');
+  assert.ok(scanSrc.includes('droppedCodes') && scanSrc.includes('onCompositionStart') && scanSrc.includes('onCompositionEnd') && scanSrc.includes('zeroEditing'), 'SalesScanPaneV2 must support droppedCodes, IME composition lock, and 0-blur delete+undo');
+  const uiDrawerSrc = fs.readFileSync(path.resolve(dir, '../../ui/Drawer.tsx'), 'utf8');
+  assert.ok(uiDrawerSrc.includes('useDrawerFocusReturn') && uiDrawerSrc.includes('target.focus({ preventScroll: true })'), 'UiDrawer must restore trigger focus on close');
 });

@@ -6,7 +6,6 @@ export * from './list.tsx';
 export * from './ProductPicker.tsx';
 export * from './Warehouse.tsx';
 export * from './warehouse-region.ts';
-export * from './Batch.tsx';
 export * from './Documents.tsx';
 export * from './Drawer.tsx';
 export * from './SizeMatrix.tsx';

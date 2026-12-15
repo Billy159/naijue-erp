@@ -14,7 +14,9 @@
 .nj-settings-alerts { display: flex; flex-direction: column; gap: 8px; margin-top: var(--nj-filter-row-gap); }
 /* 仅「费用与收入项目」保留真实二级利润表分类树 */
 .nj-settings-tree-split { display: flex; flex: 1 1 0%; min-width: 0; min-height: 0; overflow: hidden; background: var(--nj-color-surface); }
-.nj-settings-tree { width: 192px; flex: 0 0 192px; border-right: 1px solid var(--nj-color-border); padding: 12px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.nj-settings-tree { width: 192px; flex: 0 0 192px; border-right: 1px solid var(--nj-color-border); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.nj-settings-tree-body { flex: 1 1 0%; min-height: 0; padding: 12px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.nj-settings-tree-foot { flex: 0 0 auto; min-height: var(--nj-footer-height); border-top: 1px solid var(--nj-color-border); padding: var(--nj-space-6) 14px; display: flex; align-items: center; font-size: var(--nj-font-size-small); line-height: 16px; color: var(--nj-color-text-muted); font-variant-numeric: tabular-nums; }
 .nj-settings-tree-title { padding: 4px 8px 6px; font-size: var(--nj-font-size-small); font-weight: var(--nj-font-weight-semibold); color: var(--nj-color-text-muted); }
 .nj-settings-tree-item { position: relative; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border: 0; border-radius: var(--nj-radius-nav); background: transparent; cursor: pointer; color: var(--nj-color-text-secondary); font: 400 var(--nj-font-size-body)/var(--nj-line-height) var(--nj-font-family); text-align: left; }
 .nj-settings-tree-item:hover:not(.is-active) { background: var(--nj-color-row-hover); color: var(--nj-color-text); }
@@ -31,8 +33,9 @@
 .nj-settings-strong { font-weight: var(--nj-font-weight-medium); color: var(--nj-color-text); }
 .nj-settings-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; white-space: pre; }
 .nj-settings-pwd-cell { display: inline-flex; align-items: center; gap: 8px; }
-.nj-settings-row-actions { display: inline-flex; align-items: center; justify-content: center; gap: 12px; }
-.nj-native-table th.nj-settings-sticky-wide, .nj-native-table td.nj-settings-sticky-wide { width: 124px; min-width: 124px; }
+.nj-settings-row-actions { display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
+.nj-native-table th.nj-settings-credit-col, .nj-native-table td.nj-settings-credit-col { padding-right: 28px; min-width: 148px; }
+.nj-native-table th.nj-settings-sticky-wide, .nj-native-table td.nj-settings-sticky-wide { width: 92px; min-width: 92px; padding-left: 12px; padding-right: 12px; }
 .nj-native-table th.nj-settings-sticky-staff, .nj-native-table td.nj-settings-sticky-staff { width: 136px; min-width: 136px; }
 .nj-settings-wrap-cell { white-space: normal !important; word-break: break-word; max-width: 360px; }
 .nj-settings-inline-tags { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -69,7 +72,9 @@
 }
 @media (max-width: 900px) {
   .nj-settings-tree-split { flex-direction: column; }
-  .nj-settings-tree { width: auto; flex: 0 0 auto; border-right: 0; border-bottom: 1px solid var(--nj-color-border); flex-direction: row; flex-wrap: wrap; gap: 4px; padding: 8px var(--nj-page-inset); }
+  .nj-settings-tree { width: auto; flex: 0 0 auto; border-right: 0; border-bottom: 1px solid var(--nj-color-border); }
+  .nj-settings-tree-body { flex-direction: row; flex-wrap: wrap; gap: 4px; padding: 8px var(--nj-page-inset); }
+  .nj-settings-tree-foot { display: none; }
   .nj-settings-tree-item { width: auto; }
   .nj-settings-tree-children { display: none; }
 }

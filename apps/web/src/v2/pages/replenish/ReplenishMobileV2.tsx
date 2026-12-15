@@ -14,81 +14,39 @@ import { formatBeijingTime } from '../../../replenishment/print-a4.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiFilterInput, UiModal, UiStatusTag } from '../../ui/index.ts';
 import { buildOrderedStoreChoices } from './model.ts';
 
-interface CartItem {
-  readonly skuId: string;
-  readonly productCode: string;
-  readonly productName: string;
-  readonly colorName: string;
-  readonly sizeName: string;
-  readonly quantity: number;
-  readonly stockRef: string | null;
-}
-interface PendingMobileCreate {
-  key: string;
-  hallId: string;
-  authorName: string;
-  note: string;
-  cart: Record<string, CartItem>;
-}
-interface WithdrawConfirmTarget {
-  readonly id: string;
-  readonly number: string;
-  readonly hallId: string;
-  readonly isRetry?: boolean;
-}
-interface SearchCacheEntry {
-  readonly items: readonly ReplenishmentProductStockDto[];
-  readonly complete: boolean;
-  readonly ts: number;
-}
+interface CartItem { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly sizeName: string; readonly quantity: number; readonly stockRef: string | null; }
+interface PendingMobileCreate { key: string; hallId: string; authorName: string; note: string; cart: Record<string, CartItem>; }
+interface WithdrawConfirmTarget { readonly id: string; readonly number: string; readonly hallId: string; readonly isRetry?: boolean; }
+interface SearchCacheEntry { readonly items: readonly ReplenishmentProductStockDto[]; readonly complete: boolean; readonly ts: number; }
 
-const LS_HALL = 'naijue.replenish.public.hallId';
-const LS_AUTHOR = 'naijue.replenish.public.author';
-const COOKIE_HALL = 'nj_replenish_pub_hall';
-const COOKIE_AUTHOR = 'nj_replenish_pub_author';
-const COOKIE_MAX_AGE_SEC = 365 * 24 * 3600;
-const LS_RETRY_PREFIX = 'naijue.replenish.public.retry.';
-const LS_PENDING_CREATE_PREFIX = 'naijue.replenish.public.pendingCreate.';
-const SEARCH_CACHE_TTL_MS = 45_000;
-const SEARCH_PAGE_LIMIT = 10;
+const LS_HALL = 'naijue.replenish.public.hallId', LS_AUTHOR = 'naijue.replenish.public.author';
+const COOKIE_HALL = 'nj_replenish_pub_hall', COOKIE_AUTHOR = 'nj_replenish_pub_author', COOKIE_MAX_AGE_SEC = 365 * 24 * 3600;
+const LS_RETRY_PREFIX = 'naijue.replenish.public.retry.', LS_PENDING_CREATE_PREFIX = 'naijue.replenish.public.pendingCreate.';
+const SEARCH_CACHE_TTL_MS = 45_000, SEARCH_PAGE_LIMIT = 10;
 
 function readCookieValue(name: string): string {
   try {
     const prefix = `${name}=`;
-    for (const part of document.cookie.split(';')) {
-      const trimmed = part.trim();
-      if (trimmed.startsWith(prefix)) return decodeURIComponent(trimmed.slice(prefix.length));
-    }
+    for (const part of document.cookie.split(';')) { const t = part.trim(); if (t.startsWith(prefix)) return decodeURIComponent(t.slice(prefix.length)); }
   } catch {}
   return '';
 }
 function writeCookieValue(name: string, value: string) {
   try {
     const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-    document.cookie = value
-      ? `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${COOKIE_MAX_AGE_SEC}; SameSite=Lax${secure}`
-      : `${name}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
+    document.cookie = value ? `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${COOKIE_MAX_AGE_SEC}; SameSite=Lax${secure}` : `${name}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
   } catch {}
 }
 function readMobilePref(lsKey: string, cookieName: string): string {
   let lsVal = '';
   try { lsVal = localStorage.getItem(lsKey) ?? ''; } catch {}
-  if (lsVal) {
-    if (readCookieValue(cookieName) !== lsVal) writeCookieValue(cookieName, lsVal);
-    return lsVal;
-  }
+  if (lsVal) { if (readCookieValue(cookieName) !== lsVal) writeCookieValue(cookieName, lsVal); return lsVal; }
   const ckVal = readCookieValue(cookieName);
-  if (ckVal) {
-    try { localStorage.setItem(lsKey, ckVal); } catch {}
-    return ckVal;
-  }
+  if (ckVal) { try { localStorage.setItem(lsKey, ckVal); } catch {} return ckVal; }
   return '';
 }
 function writeMobilePref(lsKey: string, cookieName: string, value: string) {
-  try {
-    if (value) localStorage.setItem(lsKey, value);
-    else localStorage.removeItem(lsKey);
-  } catch {}
+  try { if (value) localStorage.setItem(lsKey, value); else localStorage.removeItem(lsKey); } catch {}
   writeCookieValue(cookieName, value);
 }
 
@@ -172,6 +130,9 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
   const [detailErrById, setDetailErrById] = useState<Record<string, string>>({});
 
   const formLocked = busy || pendingSubmit;
+  const hallIdRef = useRef(hallId);
+  hallIdRef.current = hallId;
+  const searchRowRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const scanFileInputRef = useRef<HTMLInputElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -214,12 +175,13 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
       setStores(r.stores);
       if (!savedPending) {
         const sorted = buildOrderedStoreChoices(r.stores, null);
-        setHallId(prev => {
-          const resolved = prev && r.stores.some(s => s.hallId === prev) ? prev : (sorted[0]?.value ?? r.stores[0]?.hallId ?? '');
-          const staff = r.stores.find(s => s.hallId === resolved)?.staffNames ?? [];
+        const prev = hallIdRef.current;
+        const resolved = prev && r.stores.some(s => s.hallId === prev) ? prev : (sorted[0]?.value ?? r.stores[0]?.hallId ?? '');
+        const staff = r.stores.find(s => s.hallId === resolved)?.staffNames ?? [];
+        setHallId(resolved);
+        if (staff.length > 0) {
           setAuthorName(cur => (cur && staff.includes(cur) ? cur : ''));
-          return resolved;
-        });
+        }
       }
     }, e => setLinkError(e instanceof Error ? e.message : '补货表链接无效'));
     return () => {
@@ -229,6 +191,21 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
       searchSeqRef.current++;
     };
   }, [client, stopCamera, savedPending]);
+
+  useEffect(() => {
+    if (!suggestions.length) return;
+    const handleOutside = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && searchRowRef.current?.contains(target)) return;
+      setSuggestions([]);
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    document.addEventListener('mousedown', handleOutside);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      document.removeEventListener('mousedown', handleOutside);
+    };
+  }, [suggestions.length]);
 
   useEffect(() => {
     if (!hallId) return;
@@ -265,7 +242,9 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     if (formLocked) return;
     setHallId(nextHallId);
     const nextStaff = storeById.get(nextHallId)?.staffNames ?? [];
-    setAuthorName(cur => (cur && nextStaff.includes(cur) ? cur : ''));
+    if (nextStaff.length > 0) {
+      setAuthorName(cur => (cur && nextStaff.includes(cur) ? cur : ''));
+    }
   };
 
   const onSearch = (v: string) => {
@@ -342,39 +321,28 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     if (!file) return;
     showToast('正在识别吊牌条码…', 'info');
     try {
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
+      const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('no-canvas');
-      let w = 0;
-      let h = 0;
+      const drawScaled = (src: CanvasImageSource, sw: number, sh: number) => {
+        const sc = Math.min(1, 1400 / Math.max(sw, sh)), w = Math.max(1, Math.round(sw * sc)), h = Math.max(1, Math.round(sh * sc));
+        canvas.width = w; canvas.height = h; ctx.drawImage(src, 0, 0, w, h);
+        return { w, h };
+      };
+      let dims: { w: number; h: number };
       if (typeof createImageBitmap === 'function') {
         const bm = await createImageBitmap(file);
-        try {
-          const sc = Math.min(1, 1400 / Math.max(bm.width, bm.height));
-          w = Math.max(1, Math.round(bm.width * sc));
-          h = Math.max(1, Math.round(bm.height * sc));
-          canvas.width = w;
-          canvas.height = h;
-          ctx.drawImage(bm, 0, 0, w, h);
-        } finally { bm.close(); }
+        try { dims = drawScaled(bm, bm.width, bm.height); } finally { bm.close(); }
       } else {
         const url = URL.createObjectURL(file);
         try {
           const img = await new Promise<HTMLImageElement>((res, rej) => { const el = new Image(); el.onload = () => res(el); el.onerror = rej; el.src = url; });
-          const sc = Math.min(1, 1400 / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
-          w = Math.max(1, Math.round((img.naturalWidth || img.width) * sc));
-          h = Math.max(1, Math.round((img.naturalHeight || img.height) * sc));
-          canvas.width = w;
-          canvas.height = h;
-          ctx.drawImage(img, 0, 0, w, h);
+          dims = drawScaled(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
         } finally { URL.revokeObjectURL(url); }
       }
-      const hit = decodeBarcodeFromRgba(ctx.getImageData(0, 0, w, h).data, w, h, true);
+      const hit = decodeBarcodeFromRgba(ctx.getImageData(0, 0, dims.w, dims.h).data, dims.w, dims.h, true);
       if (hit) await handleDecodedBarcode(hit);
       else showToast('未识别出条码，请凑近拍清吊牌条码或直接输货号', 'warning');
-    } catch {
-      showToast('条码图片读取失败，请重试或直接输货号', 'warning');
-    }
+    } catch { showToast('条码图片读取失败，请重试或直接输货号', 'warning'); }
   };
 
   const startScan = async () => {
@@ -580,6 +548,9 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     </UiAlertBar>
   ));
 
+  const missingPendingStore = Boolean(pendingSubmit && hallId && !orderedStores.some(c => c.value === hallId));
+  const useFreeTextStaff = stores.length > 0 && activeStoreStaff.length === 0;
+
   return (
     <div className="nj-theme mrp-shell">
       <div className="mrp-header">
@@ -689,9 +660,12 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
                       onChange={e => handleHallChange(e.target.value)}
                     >
                       {!orderedStores.length ? (
-                        <option value="">加载门店中…</option>
+                        missingPendingStore ? <option value={hallId}>原提交门店</option> : <option value="">加载门店中…</option>
                       ) : (
-                        orderedStores.map(c => <option key={c.value} value={c.value}>{c.label}</option>)
+                        <>
+                          {missingPendingStore ? <option value={hallId}>原提交门店</option> : null}
+                          {orderedStores.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+                        </>
                       )}
                     </select>
                   </div>
@@ -699,24 +673,45 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
                 <div className="mrp-field">
                   <label className="mrp-field-label" htmlFor="mrp-staff-select">营业员（选填）</label>
                   <div className="mrp-native-select-wrap">
-                    <select
-                      id="mrp-staff-select"
-                      aria-label="营业员（选填）"
-                      className={`mrp-native-select${!authorName ? ' is-placeholder' : ''}`}
-                      disabled={formLocked}
-                      value={authorName}
-                      onChange={e => setAuthorName(e.target.value)}
-                    >
-                      <option value="">{staffOptions.length ? '不选（选填）' : '暂无关联营业员'}</option>
-                      {staffOptions.map(name => <option key={name} value={name}>{name}</option>)}
-                    </select>
+                    {useFreeTextStaff ? (
+                      <UiFilterInput
+                        id="mrp-staff-select"
+                        aria-label="营业员（选填）"
+                        disabled={formLocked}
+                        allowClear
+                        value={authorName}
+                        onChange={setAuthorName}
+                        placeholder="输入姓名（选填）"
+                      />
+                    ) : (
+                      <select
+                        id="mrp-staff-select"
+                        aria-label="营业员（选填）"
+                        className={`mrp-native-select${!authorName ? ' is-placeholder' : ''}`}
+                        disabled={formLocked}
+                        value={authorName}
+                        onChange={e => setAuthorName(e.target.value)}
+                      >
+                        <option value="">{staffOptions.length ? '不选（选填）' : '暂无关联营业员'}</option>
+                        {staffOptions.map(name => <option key={name} value={name}>{name}</option>)}
+                      </select>
+                    )}
                   </div>
                 </div>
               </div>
             </div>
 
             <div className="mrp-card">
-              <div className="mrp-search-row">
+              <div
+                ref={searchRowRef}
+                className="mrp-search-row"
+                onBlur={e => {
+                  const next = e.relatedTarget;
+                  if (next instanceof Node && !searchRowRef.current?.contains(next)) {
+                    setSuggestions([]);
+                  }
+                }}
+              >
                 <div className="mrp-search-wrap">
                   <UiFilterInput
                     aria-label="搜索货号"
@@ -724,23 +719,24 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
                     allowClear
                     value={search}
                     onChange={onSearch}
+                    onKeyDown={e => { if (e.key === 'Escape') setSuggestions([]); }}
                     placeholder="输入货号查多立方库存"
                   />
-                  {suggestions.length > 0 && !formLocked ? (
-                    <div className="mrp-search-dropdown" role="listbox">
-                      {suggestions.map(pr => (
-                        <button key={pr.productId} type="button" role="option" className="mrp-search-option" onMouseDown={e => { e.preventDefault(); pickProd(pr); }}>
-                          <span className="mrp-search-main">
-                            <strong className="mrp-search-code">{pr.productCode}</strong>
-                            <span className="mrp-search-name">{pr.productName}</span>
-                          </span>
-                          <span className="mrp-search-stock">余 {pr.totalStock === null ? '—' : pr.totalStock}</span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
                 </div>
                 <UiButton type="secondary" disabled={formLocked} onClick={() => void startScan()}>扫吊牌</UiButton>
+                {suggestions.length > 0 && !formLocked ? (
+                  <div className="mrp-search-dropdown" role="listbox">
+                    {suggestions.map(pr => (
+                      <button key={pr.productId} type="button" role="option" className="mrp-search-option" onClick={() => pickProd(pr)}>
+                        <span className="mrp-search-main">
+                          <strong className="mrp-search-code">{pr.productCode}</strong>
+                          <span className="mrp-search-name">{pr.productName}</span>
+                        </span>
+                        <span className={`mrp-search-stock${pr.totalStock === null ? ' is-unknown' : ''}`}>余 {pr.totalStock === null ? '—' : pr.totalStock}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
 
               {activeProduct && colorObj ? (

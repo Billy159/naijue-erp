@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import type { CurrentFormSku } from '../../../packages/application/src/current-form-ports.ts';
 import { entityId } from '../../../packages/domain/src/values.ts';
@@ -11,6 +13,8 @@ import {
   computePurchaseSummary,
   convertRowsForBusinessType,
   countRowsSignCells,
+  detectProductReplacementMergeConflict,
+  formatPurchaseTableMoney,
   normalizePurchaseCellInput,
   parsePurchaseSubRouteHash,
   prepareRowForProductReplacement,
@@ -297,4 +301,67 @@ test('scan/saved empty rows are skipped on save without blocking, while product-
   const loadedAfterRetry = applyPurchaseProductLoadedToRow([failedRetryRow], 'swap-row', { id: ID_PROD_2, code: 'NJ002', name: '新款夹克', sizeGroupId: ID_SG_TOP }, [newSku], { purchasePrice: '75.00', supplier: null });
   assert.equal(loadedAfterRetry.rows[0]!.unitPrice, '75.00');
   assert.equal(loadedAfterRetry.rows[0]!.pendingOverwritePrice, false);
+});
+
+test('formatPurchaseTableMoney formats thousand-grouped 2-decimal amounts without yen symbol', () => {
+  assert.equal(formatPurchaseTableMoney('175800'), '1,758.00');
+  assert.equal(formatPurchaseTableMoney('-19900'), '-199.00');
+  assert.equal(formatPurchaseTableMoney('0'), '0.00');
+  assert.equal(formatPurchaseTableMoney('123456789'), '1,234,567.89');
+  assert.equal(formatPurchaseTableMoney('-100000050'), '-1,000,000.50');
+});
+
+test('detectProductReplacementMergeConflict catches duplicate product+color+fit+price after inline product swap', () => {
+  const existingRow = makeRow({
+    key: 'existing-row',
+    productId: ID_PROD_2,
+    productCode: 'NJ002',
+    productName: '新款夹克',
+    colorId: ID_COLOR_RED,
+    colorName: '红色',
+    fitId: ID_FIT_SLIM,
+    fitName: '修身',
+    unitPrice: '75.00',
+    cells: { [ID_SIZE_M]: { skuId: ID_SKU_RM, quantity: '2' } },
+  });
+  const swappedRow = makeRow({
+    key: 'swap-row',
+    productId: ID_PROD_2,
+    productCode: 'NJ002',
+    productName: '新款夹克',
+    colorId: ID_COLOR_RED,
+    colorName: '红色',
+    fitId: ID_FIT_SLIM,
+    fitName: '修身',
+    unitPrice: '75.00',
+    cells: { [ID_SIZE_M]: { skuId: ID_SKU_RM, quantity: '3' } },
+  });
+  const conflict = detectProductReplacementMergeConflict([existingRow, swappedRow], 'swap-row', 'PURCHASE');
+  assert.ok(conflict);
+  assert.equal(conflict.conflictRowKey, 'existing-row');
+  assert.equal(conflict.movingQuantity, '3');
+
+  // Distinct unit price stays separate
+  const distinctPriceRow = { ...swappedRow, unitPrice: '80.00' };
+  assert.equal(detectProductReplacementMergeConflict([existingRow, distinctPriceRow], 'swap-row', 'PURCHASE'), null);
+});
+
+test('purchase V2 audit guardrails: table money without yen, 1440/1280 layout, warehouse hall enrichment, and focus restore', () => {
+  const dir = path.resolve(import.meta.dirname, '../src/v2/pages/purchase');
+  const listSrc = fs.readFileSync(path.join(dir, 'PurchaseListV2.tsx'), 'utf8');
+  const drawerSrc = fs.readFileSync(path.join(dir, 'PurchaseDetailDrawerV2.tsx'), 'utf8');
+  const pageSrc = fs.readFileSync(path.join(dir, 'PurchasePageV2.tsx'), 'utf8');
+  const adaptersSrc = fs.readFileSync(path.join(dir, 'adapters.ts'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(dir, 'purchase.css'), 'utf8');
+
+  assert.ok(listSrc.includes('formatPurchaseTableMoney(r.totalAmount)'), 'PurchaseListV2 table amount column must omit yen');
+  assert.ok(listSrc.includes('formatExactMoney(activeTotals.data.totalAmount)'), 'PurchaseListV2 footer summary must keep yen');
+  assert.ok(!listSrc.includes("header: '仓库'"), 'PurchaseListV2 must NOT re-add warehouse column (#149)');
+  assert.ok(drawerSrc.includes('formatPurchaseTableMoney(stat.amount.toString())') && drawerSrc.includes('formatPurchaseTableMoney(minor.toString())'), 'PurchaseDetailDrawerV2 table columns must omit yen');
+  assert.ok(drawerSrc.includes('formatExactMoney(netAmountRaw)'), 'PurchaseDetailDrawerV2 footer must keep yen');
+  assert.ok(drawerSrc.includes('detectProductReplacementMergeConflict'), 'PurchaseDetailDrawerV2 must check merge conflict on inline product replacement');
+  assert.ok(adaptersSrc.includes("role === 'WAREHOUSE'") && adaptersSrc.includes("kind: 'salesperson'"), 'purchase adapters must enrich hallName for WAREHOUSE role without 403');
+  const uiDrawerSrc = fs.readFileSync(path.resolve(dir, '../../ui/Drawer.tsx'), 'utf8');
+  assert.ok(uiDrawerSrc.includes('useDrawerFocusReturn') && uiDrawerSrc.includes('target.focus({ preventScroll: true })'), 'UiDrawer must restore trigger focus on close');
+  assert.ok(cssSrc.includes('--pu-table-min-w') && cssSrc.includes('nj-mx-action-divider') && cssSrc.includes('.pu-list-table'), 'purchase.css must fix 1440px drawer width, action divider, and 1280px list layout');
 });

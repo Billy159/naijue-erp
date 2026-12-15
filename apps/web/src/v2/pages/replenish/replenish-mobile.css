@@ -1,7 +1,7 @@
 /* 杰威亚补货表 · 手机端 V2 样式（100% 使用 --nj-* 设计变量与 Arco/V2 控件底座，零硬编码色值） */
 .mrp-shell {
   min-height: 100vh;
-  background: var(--nj-color-bg);
+  background: var(--nj-color-surface-header);
   color: var(--nj-color-text);
   font-family: var(--nj-font-family);
   display: flex;
@@ -101,7 +101,7 @@
 .mrp-card {
   background: var(--nj-color-surface);
   border: 1px solid var(--nj-color-border);
-  border-radius: var(--nj-radius-panel);
+  border-radius: var(--nj-radius-large);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -180,6 +180,7 @@
   border-radius: var(--nj-radius-control);
   font-size: var(--nj-font-size-body);
   color: var(--nj-color-text);
+  resize: none;
 }
 .mrp-textarea.arco-textarea:hover:not(:disabled) {
   background: var(--nj-color-fill-hover);
@@ -190,6 +191,7 @@
   box-shadow: var(--nj-focus-ring);
 }
 .mrp-search-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -207,7 +209,7 @@
   z-index: 30;
   background: var(--nj-color-surface);
   border: 1px solid var(--nj-color-border);
-  border-radius: var(--nj-radius-panel);
+  border-radius: var(--nj-radius-large);
   box-shadow: var(--nj-shadow-popup);
   max-height: 248px;
   overflow-y: auto;
@@ -255,6 +257,9 @@
   flex-shrink: 0;
   font-size: var(--nj-font-size-small);
   font-variant-numeric: tabular-nums;
+}
+.mrp-search-stock.is-unknown {
+  color: var(--nj-color-text-muted);
 }
 .mrp-active-prod {
   border-top: 1px solid var(--nj-color-border-row);
@@ -617,7 +622,7 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  border-radius: var(--nj-radius-panel);
+  border-radius: var(--nj-radius-large);
 }
 .mrp-scan-video {
   width: 100%;
@@ -631,14 +636,14 @@
   top: 28%;
   height: 44%;
   border: 2px solid var(--nj-color-primary);
-  border-radius: var(--nj-radius-panel);
+  border-radius: var(--nj-radius-large);
   box-shadow: 0 0 0 9999px rgb(0 0 0 / 45%);
   pointer-events: none;
 }
 .mrp-scan-fallback {
   background: rgb(255 255 255 / 12%);
   color: var(--nj-color-surface);
-  border-radius: var(--nj-radius-panel);
+  border-radius: var(--nj-radius-large);
   padding: 18px 16px;
   max-width: 320px;
   text-align: center;
@@ -663,13 +668,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--nj-color-bg);
+  background: var(--nj-color-surface-header);
   padding: 24px;
 }
 .mrp-empty-card {
   background: var(--nj-color-surface);
   border: 1px solid var(--nj-color-border);
-  border-radius: var(--nj-radius-panel);
+  border-radius: var(--nj-radius-large);
   padding: 24px;
   text-align: center;
   max-width: 340px;

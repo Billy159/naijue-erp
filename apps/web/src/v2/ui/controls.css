@@ -29,29 +29,34 @@
 .nj-modal-wrap.arco-modal-wrapper {
   z-index: 1100;
 }
-.nj-modal {
+.nj-modal-wrap.arco-modal-wrapper .nj-modal.arco-modal {
   max-width: calc(100vw - 2 * var(--nj-page-inset));
   border-radius: var(--nj-radius-large);
+  background: var(--nj-color-surface);
   font-family: var(--nj-font-family);
 }
-.nj-modal .arco-modal-header {
-  padding: var(--nj-space-14) var(--nj-page-inset);
+.nj-modal-wrap.arco-modal-wrapper .nj-modal.arco-modal .arco-modal-header {
+  padding: var(--nj-space-14) 44px var(--nj-space-14) var(--nj-page-inset);
   height: auto;
+  background: var(--nj-color-surface);
   border-bottom: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-large) var(--nj-radius-large) 0 0;
 }
-.nj-modal .arco-modal-title {
+.nj-modal-wrap.arco-modal-wrapper .nj-modal.arco-modal .arco-modal-header .arco-modal-title {
   font-size: var(--nj-font-size-brand);
   text-align: left;
   font-weight: var(--nj-font-weight-semibold);
+  color: var(--nj-color-text);
 }
 .nj-modal .arco-modal-content {
   padding: var(--nj-space-16) var(--nj-page-inset);
   font-size: var(--nj-font-size-body);
 }
-.nj-modal .arco-modal-footer {
+.nj-modal-wrap.arco-modal-wrapper .nj-modal.arco-modal .arco-modal-footer {
   padding: var(--nj-space-12) var(--nj-page-inset);
   background: var(--nj-color-surface-header);
   border-top: 1px solid var(--nj-color-border);
+  border-radius: 0 0 var(--nj-radius-large) var(--nj-radius-large);
 }
 .nj-modal .arco-btn {
   height: var(--nj-control-height);

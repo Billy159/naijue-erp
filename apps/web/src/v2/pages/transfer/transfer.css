@@ -1,0 +1,35 @@
+/* 调拨单 V2 列表紧凑列宽：确保 1280×800 下「最后更新」完整展示不被右侧粘性操作列遮挡 */
+.tf-list-table .tf-col-warehouse {
+  max-width: 148px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tf-list-table .tf-col-items {
+  white-space: normal;
+}
+.tf-list-table .tf-col-items .nj-categories {
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.tf-list-table .tf-col-items .nj-category-pill {
+  margin-right: 0;
+}
+@media (max-width: 1380px) {
+  .tf-list-table .nj-native-table :is(th, td):not(.nj-sticky-action-th):not(.nj-sticky-action-td) {
+    padding-left: 4.5px;
+    padding-right: 4.5px;
+  }
+  .tf-list-table .nj-native-table :is(th, td):first-child {
+    padding-left: var(--nj-space-10);
+  }
+  .tf-list-table .tf-col-warehouse {
+    max-width: 108px;
+  }
+  .tf-list-table .tf-col-items {
+    max-width: 196px;
+  }
+  .tf-list-table .tf-col-items .nj-category-pill,
+  .tf-list-table .tf-col-items .nj-categories .nj-category-more.arco-btn {
+    padding: 1px 5px;
+  }
+}

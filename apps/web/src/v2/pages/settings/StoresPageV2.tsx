@@ -32,7 +32,7 @@ export function StoresPageV2({ session, principal, configuration, initialRoute, 
   useEffect(() => { if (allowedTabs.includes(initialRoute.tab)) { view.tab = initialRoute.tab; setTab(initialRoute.tab); } }, [initialRoute, allowedTabs, view]);
   const audit = useMemo(() => createSettingsAuditCapability(session, principal, () => workspace.hasUnresolvedWrite()), [session, principal, workspace]);
   const [hallEpoch, bumpHalls] = useReducer(v => v + 1, 0);
-  const halls = useSettingsDirectory(scope, allowHalls ? directory : undefined, 'halls', null, hallEpoch);
+  const halls = useSettingsDirectory(scope, allowHalls ? directory : undefined, 'halls', null, hallEpoch, principal.hallId);
   useEffect(() => { if (tab === 'warehouses') bumpHalls(); }, [tab]);
   useEffect(() => {
     if (!registerLeaveGuard) return;
@@ -41,10 +41,10 @@ export function StoresPageV2({ session, principal, configuration, initialRoute, 
     return () => registerLeaveGuard(() => ({ canLeave: true }));
   }, [registerLeaveGuard, workspace]);
   const onSelectTab = useCallback((next: StoreSettingsKind) => { if (next === tab) return; const active = workspace.getSnapshot()[tab]; if (active && !active.canLeave()) { active.requestClose(); return; } view.tab = next; setTab(next); onRouteChange({ tab: next }); }, [tab, workspace, view, onRouteChange]);
-  return <StoresTab key={tab} kind={tab} allowedTabs={allowedTabs} allowHalls={allowHalls} halls={halls} onHallsChanged={bumpHalls} scope={scope} reader={reader} directory={directory} workspace={workspace} view={view} audit={audit} canWrite={writesEnabled()} onSelectTab={onSelectTab} onAccessFailure={onAccessFailure} />;
+  return <StoresTab key={tab} kind={tab} allowedTabs={allowedTabs} allowHalls={allowHalls} halls={halls} currentHallId={principal.hallId} onHallsChanged={bumpHalls} scope={scope} reader={reader} directory={directory} workspace={workspace} view={view} audit={audit} canWrite={writesEnabled()} onSelectTab={onSelectTab} onAccessFailure={onAccessFailure} />;
 }
 
-function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: readonly StoreSettingsKind[]; readonly allowHalls: boolean; readonly halls: readonly SettingsReference[]; readonly onHallsChanged: () => void; readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly reader: ReturnType<typeof createOrganizationStoreSettingsReader>; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly workspace: ReturnType<typeof createStoreMaintenanceWorkspace>; readonly view: ReturnType<typeof createStoreSettingsViewState>; readonly audit: ReturnType<typeof createSettingsAuditCapability>; readonly canWrite: boolean; readonly onSelectTab: (t: StoreSettingsKind) => void; readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void }) {
+function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: readonly StoreSettingsKind[]; readonly allowHalls: boolean; readonly halls: readonly SettingsReference[]; readonly currentHallId: string | null; readonly onHallsChanged: () => void; readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly reader: ReturnType<typeof createOrganizationStoreSettingsReader>; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly workspace: ReturnType<typeof createStoreMaintenanceWorkspace>; readonly view: ReturnType<typeof createStoreSettingsViewState>; readonly audit: ReturnType<typeof createSettingsAuditCapability>; readonly canWrite: boolean; readonly onSelectTab: (t: StoreSettingsKind) => void; readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void }) {
   const { kind, scope, reader, directory, workspace, view, audit, canWrite } = p;
   const controller = useMemo(() => new StoreSettingsReadController({ scope, reader, maintenance: { workspace, directory }, onAccessFailure: p.onAccessFailure }, kind), [scope, reader, workspace, directory, kind, p.onAccessFailure]);
   useEffect(() => () => controller.dispose(), [controller]);
@@ -73,7 +73,7 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
     if (tableRef.current) tableRef.current.scrollTop = 0;
     run({ ...ui.draft, search: nextSearch, page: 1, pageSize: ui.applied.pageSize });
   }, 250);
-  const hallChoices = useMemo(() => toDirectoryChoices(p.halls, ui.hallSelection, true), [p.halls, ui.hallSelection]);
+  const hallChoices = useMemo(() => toDirectoryChoices(p.halls, ui.hallSelection, true, p.currentHallId), [p.halls, ui.hallSelection, p.currentHallId]);
   const applyInstant = (patch: Partial<typeof ui.draft>) => {
     searchDebounce.cancel();
     ui.draft = { ...ui.draft, ...patch };
@@ -183,7 +183,7 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
       <UiPagination total={data?.total ?? 0} current={applied.page} pageSize={applied.pageSize} pageSizes={SETTINGS_PAGE_SIZES} unit="条" onPageChange={page => { if (!loading) run({ ...applied, page }); }} onPageSizeChange={s => { if (!loading) run({ ...applied, page: 1, pageSize: toSettingsPageSize(s) }); }} />
       {editor || detail ? (
         <StoreDrawerHost
-          scope={scope} kind={kind} intent={intent} editor={editor} detail={detail} halls={p.halls} directory={directory} canWrite={canWrite}
+          scope={scope} kind={kind} intent={intent} editor={editor} detail={detail} halls={p.halls} currentHallId={p.currentHallId} directory={directory} canWrite={canWrite}
           canViewAudit={Boolean(audit && audit.allowedModules.includes(auditMod))}
           onOpenRecordAudit={rec => setAuditModal({ open: true, target: { module: auditMod, objectId: rec.id }, label: rec.name })}
           onLoaded={openEditor}
@@ -203,7 +203,7 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
   );
 }
 
-function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly kind: StoreSettingsKind; readonly intent: StoreActionIntent; readonly editor: StoreMaintenanceController | null; readonly detail: ReturnType<StoreSettingsReadController['openDetail']> | null; readonly halls: readonly SettingsReference[]; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly canWrite: boolean; readonly canViewAudit: boolean; readonly onOpenRecordAudit: (rec: StoreSettingsEntry) => void; readonly onLoaded: (rec: StoreSettingsEntry) => void; readonly onRefreshList: () => void; readonly onSaved: (message: string) => void; readonly onClose: () => void }) {
+function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['session']['reads']['createScope']>; readonly kind: StoreSettingsKind; readonly intent: StoreActionIntent; readonly editor: StoreMaintenanceController | null; readonly detail: ReturnType<StoreSettingsReadController['openDetail']> | null; readonly halls: readonly SettingsReference[]; readonly currentHallId: string | null; readonly directory: ReturnType<typeof createOrganizationSettingsDirectory>; readonly canWrite: boolean; readonly canViewAudit: boolean; readonly onOpenRecordAudit: (rec: StoreSettingsEntry) => void; readonly onLoaded: (rec: StoreSettingsEntry) => void; readonly onRefreshList: () => void; readonly onSaved: (message: string) => void; readonly onClose: () => void }) {
   const { editor, detail, kind, intent } = p;
   const loader = useDetailLoader(detail, !editor && Boolean(detail), d => d.item, p.onLoaded);
   const noSub = useCallback(() => () => {}, []);
@@ -224,8 +224,8 @@ function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['
   }, [state?.write, state?.draft, editor, intent, kind, p.onSaved, p.onClose]);
   useUncertainAutoRecover(state?.write.phase ?? 'idle', state?.write.command?.requestKey, () => { void editor?.recover(); });
   const hallWarehouses = useSettingsDirectoryState(p.scope, kind === 'stores' && editor?.record && intent === 'edit' ? p.directory : undefined, 'warehouses', editor?.record?.id ?? null);
-  const hallChoices = useMemo(() => toDirectoryChoices(p.halls, state?.draft?.hall ?? null, true), [p.halls, state?.draft?.hall]);
-  const warehouseChoices = useMemo(() => toDirectoryChoices(hallWarehouses.items, state?.draft?.warehouse ?? null, true), [hallWarehouses.items, state?.draft?.warehouse]);
+  const hallChoices = useMemo(() => toDirectoryChoices(p.halls, state?.draft?.hall ?? null, true, p.currentHallId), [p.halls, state?.draft?.hall, p.currentHallId]);
+  const warehouseChoices = useMemo(() => toDirectoryChoices(hallWarehouses.items, state?.draft?.warehouse ?? null, true, p.currentHallId), [hallWarehouses.items, state?.draft?.warehouse, p.currentHallId]);
 
   if (intent !== 'edit') {
     const isDisable = intent === 'disable';

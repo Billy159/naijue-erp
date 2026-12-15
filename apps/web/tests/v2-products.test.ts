@@ -18,6 +18,7 @@ import {
   computeCategorySubtreeCounts,
   formatBarcodeSchemesHash,
   formatProductCategoriesHash,
+  formatProductPrice,
   formatProductSettingsHash,
   formatProductsHash,
   parseBarcodeSchemesHash,
@@ -205,4 +206,47 @@ test('ProductWorkbenchDrawerV2 binds entityId scope, guards read-only create, an
     /applyBaseline\(p\.initialBaseline\)[\s\S]{0,900}writeState\.phase\]/,
     'initialBaseline hydration effect must not depend on writeState.phase',
   );
+});
+
+test('Products prelaunch audit sweep: price formatting, container query, sticky actions, alignment, hover zoom, AbortController, and LatestQuery lifecycle', () => {
+  assert.equal(formatProductPrice(1259), '1,259.00');
+  assert.equal(formatProductPrice('1259.5'), '1,259.50');
+  assert.equal(formatProductPrice('-1000'), '-1,000.00');
+  assert.equal(formatProductPrice(null), '—');
+
+  const prodDir = path.join(process.cwd(), 'apps/web/src/v2/pages/products');
+  const cssSrc = fs.readFileSync(path.join(prodDir, 'products.css'), 'utf8');
+  const listSrc = fs.readFileSync(path.join(prodDir, 'ProductsPageV2.tsx'), 'utf8');
+  const drawerSrc = fs.readFileSync(path.join(prodDir, 'ProductWorkbenchDrawerV2.tsx'), 'utf8');
+  const mediaSrc = fs.readFileSync(path.join(prodDir, 'ProductMediaPanelsV2.tsx'), 'utf8');
+  const catSrc = fs.readFileSync(path.join(prodDir, 'CataloguePagesV2.tsx'), 'utf8');
+  const panelsSrc = fs.readFileSync(path.join(prodDir, 'CataloguePanelsV2.tsx'), 'utf8');
+  const barcodeSrc = fs.readFileSync(path.join(prodDir, 'ProductBarcodesStockV2.tsx'), 'utf8');
+
+  assert.match(cssSrc, /\.nj-prod-main\s*\{[^}]*container-type:\s*inline-size/, 'products.css must attach container-type: inline-size to .nj-prod-main');
+  assert.match(cssSrc, /\.nj-prod-label\s*\{[^}]*height:\s*20px/, 'products.css must fix .nj-prod-label height to 20px so style code and product name inputs align');
+  assert.ok(listSrc.includes('nj-sticky-action-th') && listSrc.includes('nj-sticky-action-td'), 'ProductsPageV2 must use V2 sticky action column');
+  assert.ok(listSrc.includes('formatProductPrice(row.retailPrice)'), 'ProductsPageV2 retail price cell must omit ¥ and format with 2 decimals');
+  assert.ok(listSrc.includes('if (wasEdit && success) {') && listSrc.includes('runListQuery({ ...success.parameters })'), 'Editing a product must preserve current page instead of jumping back to page 1');
+  assert.ok(listSrc.includes('drawerBusyBlockRef') && listSrc.includes('blockedReason:'), 'ProductsPageV2 leave guard must distinguish saving/uploading state and clean up on unmount');
+  assert.ok(!drawerSrc.includes('删除商品'), 'ProductWorkbenchDrawerV2 must not add a delete-product button (V04)');
+  assert.ok(drawerSrc.includes('formatProductPrice(val)'), 'Read-only wholesale price table cells must omit ¥');
+  assert.ok(mediaSrc.includes('nj-photo-zoom-wrap') && mediaSrc.includes('new AbortController()') && mediaSrc.includes('onAccessFailure'), 'RetouchedPhotosPanelV2 must provide 260x260 hover preview and MobileColorPhotosPanelV2 must use AbortController + onAccessFailure');
+
+  // Every new LatestQuery across products/ must be constructed inside useMemo (never ephemeral local instances)
+  for (const [name, src] of [
+    ['ProductsPageV2.tsx', listSrc],
+    ['CataloguePagesV2.tsx', catSrc],
+    ['CataloguePanelsV2.tsx', panelsSrc],
+    ['ProductBarcodesStockV2.tsx', barcodeSrc],
+    ['ProductMediaPanelsV2.tsx', mediaSrc],
+    ['ProductWorkbenchDrawerV2.tsx', drawerSrc],
+  ] as const) {
+    const matches = [...src.matchAll(/new LatestQuery/g)];
+    assert.ok(matches.length > 0, `${name} should use LatestQuery`);
+    for (const m of matches) {
+      const prefix = src.slice(Math.max(0, (m.index ?? 0) - 80), m.index ?? 0);
+      assert.ok(prefix.includes('useMemo('), `${name} must construct LatestQuery inside useMemo, not as a local ephemeral instance`);
+    }
+  }
 });

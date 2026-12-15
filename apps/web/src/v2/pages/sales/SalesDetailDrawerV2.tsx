@@ -1747,7 +1747,6 @@ export function SalesDetailDrawerV2(p: {
             {...(preservingEdit && editorState.input
               ? {
                   preservingMode: {
-                    businessDate: editorState.input.businessDate,
                     note: preservingNote,
                     busy,
                     canReassignHall: Boolean(editor.historicalHallReferenceReader),
@@ -1758,7 +1757,6 @@ export function SalesDetailDrawerV2(p: {
                             : '已选择新营业厅与出库仓（保存后生效）',
                         }
                       : {}),
-                    onBusinessDateChange: nextDate => editor.updateInput({ ...editorState.input!, businessDate: nextDate }),
                     onNoteChange: nextNote => editor.updateInput({ ...editorState.input!, note: nextNote }),
                     onApplyHallWarehouse: (hall, wh) => {
                       setPendingHallNames({ hallName: hall.name, warehouseName: wh.name });

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FinanceDocumentDetail, FinanceDocumentListItem, FinanceDocumentListPage, FinanceReferencesResult } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinanceScopeKind } from '../../../../../../packages/domain/src/finance.ts';
-import { DOC_KIND_LABELS, FinanceHttpError, createFinanceHttpClient, formatMoney, formatSignedYuan, isDefiniteFinanceWriteFailure, todayIso } from '../../../finance/client.ts';
+import { DOC_KIND_LABELS, createFinanceHttpClient, formatMoney, formatSignedYuan, isDefiniteFinanceWriteFailure, todayIso } from '../../../finance/client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiDateRange, UiEmpty, UiFilterField, UiFilterInput, UiFilterRegion, UiListPage, UiModal, UiPageHeader, UiPagination, UiStatusTag, type UiDataColumn, type UiFilterChoice } from '../../ui/index.ts';
-import { buildBookkeepingDraftPayload, clearPendingDocKey, copyEditorAsNew, detailToEditor, editorDirtySnapshot, getOrCreatePendingDocKey, makeBlankEditor, nextDraftKey, parseExactMoneyMinor, resolveBookkeepingQueryKinds, scopeDisplay, type BookkeepingDocKind, type BookkeepingEditorState, type BookkeepingRouteState, type BookkeepingTab } from './finance-v2-core.ts';
-import { FinanceSingleFilterSelect, FinanceTabs, buildAccountFilterChoices, buildFinanceScopeFilterChoices, buildPaymentMethodChoices, exportFinanceXlsx, makeFinanceRequestKey, navigateV2Hash, useFinanceNotice } from './finance-v2-shared.tsx';
+import { buildBookkeepingDraftPayload, clearPendingDocKey, copyEditorAsNew, detailToEditor, editorDirtySnapshot, formatPlainMoneyExact, getOrCreatePendingDocKey, makeBlankEditor, nextDraftKey, parseExactMoneyMinor, resolveBookkeepingQueryKinds, scopeDisplay, transitionBookkeepingCreateKind, type BookkeepingDocKind, type BookkeepingEditorState, type BookkeepingRouteState, type BookkeepingTab } from './finance-v2-core.ts';
+import { FinanceSingleFilterSelect, FinanceTabs, buildAccountFilterChoices, buildFinanceScopeFilterChoices, buildPaymentMethodChoices, dispatchFinanceError, exportFinanceXlsx, makeFinanceRequestKey, navigateV2Hash, useAbortableRef, useExportGuard, useFinanceNotice } from './finance-v2-shared.tsx';
 import { FinanceBookkeepingDrawerV2 } from './FinanceBookkeepingDrawerV2.tsx';
 
 const EXPENSE_SUB_CHOICES: readonly UiFilterChoice[] = [
@@ -35,10 +35,12 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
   const [applied, setApplied] = useState({ scopeFilter: '', dateFrom: '', dateTo: '', paymentMethodId: '', accountId: '', search: '' });
   const [editor, setEditor] = useState<BookkeepingEditorState | null>(null), [baselineSnap, setBaselineSnap] = useState<string | null>(null);
   const originalDetailRef = useRef<FinanceDocumentDetail | null>(null);
-  const [drawerErr, setDrawerErr] = useState<string | null>(null), [saving, setSaving] = useState(false), [exporting, setExporting] = useState(false);
+  const [drawerErr, setDrawerErr] = useState<string | null>(null), [saving, setSaving] = useState(false);
   const [uncertainAction, setUncertainAction] = useState<'SAVE_AND_APPROVE' | 'SAVE_DRAFT' | null>(null);
   const [confirmVoid, setConfirmVoid] = useState<BookkeepingEditorState | null>(null), [discardConfirm, setDiscardConfirm] = useState<{ readonly run: () => void } | null>(null);
   const openReqSeqRef = useRef(0), listReqSeqRef = useRef(0), writeLockRef = useRef(false), tableScrollRef = useRef<HTMLDivElement>(null);
+  const listAbort = useAbortableRef(), openAbort = useAbortableRef(), refsAbort = useAbortableRef();
+  const drawerSavedScrollRef = useRef<number | null>(null);
 
   const isDirty = Boolean(editor && editor.mode !== 'VIEW' && baselineSnap !== null && editorDirtySnapshot(editor) !== baselineSnap);
   const isDirtyRef = useRef(false), isLockedRef = useRef(false);
@@ -48,9 +50,12 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
     setEditor(next); setBaselineSnap(next ? editorDirtySnapshot(next) : null);
   }, []);
   const closeEditorClean = useCallback((targetTab: BookkeepingTab) => {
+    openAbort.abort();
     ++openReqSeqRef.current; originalDetailRef.current = null; setDrawerErr(null); setEditorWithBaseline(null);
     onRouteChange({ tab: targetTab, docId: null, createKind: null });
-  }, [onRouteChange, setEditorWithBaseline]);
+    const savedTop = drawerSavedScrollRef.current; drawerSavedScrollRef.current = null;
+    if (savedTop !== null && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { if (tableScrollRef.current) tableScrollRef.current.scrollTop = savedTop; });
+  }, [openAbort, onRouteChange, setEditorWithBaseline]);
 
   useEffect(() => {
     if (!registerLeaveGuard) return;
@@ -63,14 +68,15 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
   }, [registerLeaveGuard, setEditorWithBaseline]);
 
   const handleErr = useCallback((err: unknown, target: 'page' | 'drawer' = 'page') => {
-    if (err instanceof FinanceHttpError) {
-      if (err.kind === 'aborted') return;
-      if (err.kind === 'unauthenticated' || err.kind === 'forbidden') { session.onAccessFailure({ kind: err.kind }); return; }
-      (target === 'drawer' ? setDrawerErr : setError)(err.message);
-    } else (target === 'drawer' ? setDrawerErr : setError)(target === 'drawer' ? '操作失败，请稍后重试' : '请求失败，请稍后重试');
+    dispatchFinanceError(err, session.onAccessFailure, target === 'drawer' ? setDrawerErr : setError, target === 'drawer' ? '操作失败，请稍后重试' : '请求失败，请稍后重试');
   }, [session]);
+  const { exporting, runExport } = useExportGuard(handleErr);
 
-  const loadRefs = useCallback(async () => { try { const r = await client.readReferences(); setRefs(r); return r; } catch (err) { handleErr(err); return null; } }, [client, handleErr]);
+  const loadRefs = useCallback(async () => {
+    const ctrl = refsAbort.next();
+    try { const r = await client.readReferences(ctrl.signal); if (!ctrl.signal.aborted) setRefs(r); return r; }
+    catch (err) { if (!ctrl.signal.aborted) handleErr(err); return null; }
+  }, [client, handleErr, refsAbort]);
   const queryKinds = useMemo(() => resolveBookkeepingQueryKinds(tab, subFilter), [tab, subFilter]);
   const scopeParams = useMemo((): { scopeKind: FinanceScopeKind | null; hallId: string | null } => {
     if (tab !== 'expenses' || subFilter === 'SECONDARY' || !applied.scopeFilter) return { scopeKind: null, hallId: null };
@@ -79,6 +85,7 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
   }, [tab, subFilter, applied.scopeFilter]);
 
   const loadList = useCallback(async () => {
+    const ctrl = listAbort.next();
     const reqSeq = ++listReqSeqRef.current; setLoading(true); setError(null);
     try {
       const data = await client.listDocuments({
@@ -88,78 +95,88 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
         accountId: applied.accountId || null,
         scopeKind: scopeParams.scopeKind, hallId: scopeParams.hallId,
         search: applied.search, page, pageSize,
-      });
-      if (reqSeq === listReqSeqRef.current) setPageData(data);
-    } catch (err) { if (reqSeq === listReqSeqRef.current) handleErr(err); }
+      }, ctrl.signal);
+      if (reqSeq === listReqSeqRef.current && !ctrl.signal.aborted) setPageData(data);
+    } catch (err) { if (reqSeq === listReqSeqRef.current && !ctrl.signal.aborted) handleErr(err); }
     finally { if (reqSeq === listReqSeqRef.current) setLoading(false); }
-  }, [client, queryKinds, applied, scopeParams, page, pageSize, handleErr]);
+  }, [client, queryKinds, applied, scopeParams, page, pageSize, handleErr, listAbort]);
   const latestLoadListRef = useRef(loadList); latestLoadListRef.current = loadList;
 
   useEffect(() => {
+    const ctrl = openAbort.next();
     const reqSeq = ++openReqSeqRef.current;
     const syncTabReset = (nextTab: BookkeepingTab) => {
       if (nextTab !== tabRef.current) {
+        listAbort.abort();
         ++listReqSeqRef.current; setTab(nextTab); setSubFilter('ALL'); setScopeFilter('');
         setApplied(prev => ({ ...prev, scopeFilter: '' })); setPage(1); setPageData(null);
       }
     };
     void (async () => {
       const loadedRefs = await loadRefs();
-      if (reqSeq !== openReqSeqRef.current || writeLockRef.current) return;
+      if (reqSeq !== openReqSeqRef.current || ctrl.signal.aborted || writeLockRef.current) return;
       if (initialRoute.docId) {
         try {
-          const detail = await client.getDocumentDetail(initialRoute.docId);
-          if (reqSeq !== openReqSeqRef.current || writeLockRef.current) return;
+          const detail = await client.getDocumentDetail(initialRoute.docId, ctrl.signal);
+          if (reqSeq !== openReqSeqRef.current || ctrl.signal.aborted || writeLockRef.current) return;
           if (detail.docKind === 'PARTY_ADJUST') navigateV2Hash('#finance/reconciliation');
           else {
             const nextT: BookkeepingTab = detail.docKind === 'ACCOUNT_TRANSFER' ? 'transfers' : (detail.docKind === 'RECEIPT' || detail.docKind === 'OTHER_INCOME') ? 'receipts' : 'expenses';
             syncTabReset(nextT); originalDetailRef.current = detail; setDrawerErr(null); setEditorWithBaseline(detailToEditor(detail));
           }
-        } catch (err) { if (reqSeq === openReqSeqRef.current && !writeLockRef.current) handleErr(err); }
+        } catch (err) { if (reqSeq === openReqSeqRef.current && !ctrl.signal.aborted && !writeLockRef.current) handleErr(err); }
       } else if (initialRoute.createKind) {
         syncTabReset(initialRoute.tab); originalDetailRef.current = null; setDrawerErr(null); setEditorWithBaseline(makeBlankEditor(initialRoute.createKind, loadedRefs));
       } else {
         syncTabReset(initialRoute.tab); originalDetailRef.current = null; setDrawerErr(null); setEditorWithBaseline(null);
       }
     })();
-  }, [initialRoute, loadRefs, client, handleErr, setEditorWithBaseline]);
-  useEffect(() => { void loadList(); }, [loadList]);
+    return () => ctrl.abort();
+  }, [initialRoute, loadRefs, client, handleErr, setEditorWithBaseline, openAbort, listAbort]);
+  useEffect(() => { void loadList(); return () => listAbort.abort(); }, [loadList, listAbort]);
 
   const guardDirtyAction = (action: () => void) => { if (saving || uncertainAction !== null || writeLockRef.current) return; if (isDirty) { setDiscardConfirm({ run: action }); return; } action(); };
   const switchTab = (nextTab: BookkeepingTab) => guardDirtyAction(() => {
     if (nextTab === tab) { if (subFilter !== 'ALL') { setSubFilter('ALL'); setPage(1); } else if (page !== 1) setPage(1); setError(null); return; }
+    openAbort.abort(); listAbort.abort();
     ++openReqSeqRef.current; ++listReqSeqRef.current; originalDetailRef.current = null; setEditorWithBaseline(null);
     setTab(nextTab); setSubFilter('ALL'); setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); setPage(1); setPageData(null); setError(null);
     if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
     onRouteChange({ tab: nextTab, docId: null, createKind: null });
   });
   const openCreateDrawer = (kind: BookkeepingDocKind) => guardDirtyAction(() => {
+    drawerSavedScrollRef.current = tableScrollRef.current?.scrollTop ?? null;
+    openAbort.abort();
     ++openReqSeqRef.current; originalDetailRef.current = null; setDrawerErr(null); setEditorWithBaseline(makeBlankEditor(kind, refs));
     const targetTab: BookkeepingTab = kind === 'ACCOUNT_TRANSFER' ? 'transfers' : (kind === 'RECEIPT' || kind === 'OTHER_INCOME') ? 'receipts' : 'expenses';
     onRouteChange({ tab: targetTab, docId: null, createKind: kind });
   });
+  const handleSwitchCreateKind = useCallback((nextKind: 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME') => {
+    if (!editor || editor.mode !== 'CREATE' || editor.docKind === nextKind) return;
+    const nextEd = transitionBookkeepingCreateKind(editor, nextKind, refs);
+    if (!isDirty) setEditorWithBaseline(nextEd); else setEditor(nextEd);
+    onRouteChange({ tab: (nextKind === 'RECEIPT' || nextKind === 'OTHER_INCOME') ? 'receipts' : 'expenses', docId: null, createKind: nextKind });
+  }, [editor, isDirty, refs, setEditorWithBaseline, onRouteChange]);
   const openDocument = async (item: FinanceDocumentListItem) => {
     if (saving || uncertainAction !== null || writeLockRef.current) return;
+    drawerSavedScrollRef.current = tableScrollRef.current?.scrollTop ?? null;
+    const ctrl = openAbort.next();
     const reqSeq = ++openReqSeqRef.current; setError(null); setDrawerErr(null);
     try {
-      const detail = await client.getDocumentDetail(item.id);
-      if (reqSeq !== openReqSeqRef.current || writeLockRef.current) return;
+      const detail = await client.getDocumentDetail(item.id, ctrl.signal);
+      if (reqSeq !== openReqSeqRef.current || ctrl.signal.aborted || writeLockRef.current) return;
       originalDetailRef.current = detail; setEditorWithBaseline(detailToEditor(detail)); onRouteChange({ tab, docId: item.id, createKind: null });
-    } catch (err) { if (reqSeq === openReqSeqRef.current && !writeLockRef.current) handleErr(err); }
+    } catch (err) { if (reqSeq === openReqSeqRef.current && !ctrl.signal.aborted && !writeLockRef.current) handleErr(err); }
   };
 
-  const exportList = async () => {
-    if (!pageData || exporting) return;
-    setExporting(true);
-    try {
+  const exportList = () => {
+    if (!pageData) return;
+    return runExport(async () => {
       const maxRows = 10_000;
       const res = await client.listDocuments({
-        docKinds: queryKinds, status: 'ALL',
-        dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null,
-        paymentMethodId: applied.accountId ? null : (applied.paymentMethodId || null),
-        accountId: applied.accountId || null,
-        scopeKind: scopeParams.scopeKind, hallId: scopeParams.hallId,
-        search: applied.search, page: 1, pageSize: 0,
+        docKinds: queryKinds, status: 'ALL', dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null,
+        paymentMethodId: applied.accountId ? null : (applied.paymentMethodId || null), accountId: applied.accountId || null,
+        scopeKind: scopeParams.scopeKind, hallId: scopeParams.hallId, search: applied.search, page: 1, pageSize: 0,
       });
       if (res.total > maxRows) showNotice(`当前筛选共 ${res.total} 条，已导出前 ${maxRows} 条；建议缩小日期范围分批导出`);
       const statusText = (s: FinanceDocumentListItem['status']) => (s === 'DRAFT' ? '草稿' : s === 'VOID' ? '已作废' : '已入账');
@@ -168,7 +185,7 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
         : [['日期', '单据编号', '状态', '类型', '归属/往来单位', tab === 'expenses' ? '费用项目' : '收入项目', '备注', tab === 'expenses' ? '付款账户' : '收款账户', tab === 'expenses' ? '实付金额' : '实收金额', '单据总额', '抹零'], ...res.items.map(i => [i.businessDate, i.number, statusText(i.status), DOC_KIND_LABELS[i.docKind], scopeDisplay(i), i.categorySummary, i.note ?? '', i.accountSummary, i.settledAmount, i.totalAmount, i.discountAmount])];
       const title = tab === 'expenses' ? '支出单据列表' : tab === 'receipts' ? '收入单据列表' : '账户转账列表';
       await exportFinanceXlsx(rows, title, `${title}_${todayIso()}.xlsx`);
-    } catch (err) { handleErr(err); } finally { setExporting(false); }
+    });
   };
 
   const submitEditor = async (action: 'SAVE_AND_APPROVE' | 'SAVE_DRAFT', keepNext = false) => {
@@ -233,7 +250,7 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
       { key: 'number', header: '单据编号', className: 'nj-tabular', render: i => <UiCellLink variant="number" disabled={saving} onClick={() => void openDocument(i)}>{i.number}</UiCellLink> },
       { key: 'from', header: '转出账户', render: i => i.fromAccountName ?? '—' },
       { key: 'to', header: '转入账户', render: i => i.toAccountName ?? '—' },
-      { key: 'amount', header: '转账金额', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: i => <strong className="fin-v2-strong">{formatSignedYuan(i.totalAmount)}</strong> },
+      { key: 'amount', header: '转账金额', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: i => <strong className="fin-v2-strong">{formatPlainMoneyExact(i.totalAmount)}</strong> },
       { key: 'note', header: '备注', className: 'fin-v2-ellipsis fin-v2-muted', cellTitle: i => i.note ?? undefined, render: i => i.note || '—' },
       { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: i => <UiCellLink disabled={saving} onClick={() => void openDocument(i)}>查看</UiCellLink> },
     ];
@@ -242,13 +259,13 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
       { key: 'date', header: '日期', className: 'nj-tabular', render: i => i.businessDate },
       { key: 'number', header: '单据编号', className: 'nj-tabular', render: i => <><UiCellLink variant="number" disabled={saving} onClick={() => void openDocument(i)}>{i.number}</UiCellLink>{i.status === 'DRAFT' ? <UiStatusTag tone="warning" label="草稿" className="fin-v2-status-inline" /> : null}</> },
       { key: 'kind', header: '类型', render: i => <UiStatusTag className="fin-v2-status-compact" tone={isReceipts ? (i.docKind === 'RECEIPT' ? 'success' : 'info') : (i.docKind === 'EXPENSE' ? 'info' : 'warning')} label={DOC_KIND_LABELS[i.docKind]} /> },
-      { key: 'scope', header: isReceipts ? '往来单位 / 归属' : '归属 / 往来单位', className: 'fin-v2-ellipsis-md', cellTitle: i => scopeDisplay(i), render: i => scopeDisplay(i) },
-      { key: 'category', header: isReceipts ? '收入项目' : '费用项目', className: 'fin-v2-ellipsis-sm', cellTitle: i => ((isReceipts ? i.docKind === 'OTHER_INCOME' : i.docKind === 'EXPENSE') ? i.categorySummary || undefined : undefined), render: i => ((isReceipts ? i.docKind === 'OTHER_INCOME' : i.docKind === 'EXPENSE') && i.categorySummary ? i.categorySummary : <span className="fin-v2-muted">—</span>) },
-      { key: 'note', header: '备注', className: 'fin-v2-ellipsis-sm', cellTitle: i => i.note ?? undefined, render: i => i.note || <span className="fin-v2-muted">—</span> },
-      { key: 'account', header: isReceipts ? '收款账户' : '付款账户', className: 'fin-v2-ellipsis-sm', cellTitle: i => i.accountSummary || undefined, render: i => i.accountSummary || <span className="fin-v2-muted">—</span> },
+      { key: 'scope', header: isReceipts ? '往来单位 / 归属' : '归属 / 往来单位', className: 'fin-v2-bk-scope', cellTitle: i => scopeDisplay(i), render: i => scopeDisplay(i) },
+      { key: 'category', header: isReceipts ? '收入项目' : '费用项目', className: 'fin-v2-bk-cat', cellTitle: i => ((isReceipts ? i.docKind === 'OTHER_INCOME' : i.docKind === 'EXPENSE') ? i.categorySummary || undefined : undefined), render: i => ((isReceipts ? i.docKind === 'OTHER_INCOME' : i.docKind === 'EXPENSE') && i.categorySummary ? i.categorySummary : <span className="fin-v2-muted">—</span>) },
+      { key: 'note', header: '备注', className: 'fin-v2-bk-note', cellTitle: i => i.note ?? undefined, render: i => i.note || <span className="fin-v2-muted">—</span> },
+      { key: 'account', header: isReceipts ? '收款账户' : '付款账户', className: 'fin-v2-bk-acc', cellTitle: i => i.accountSummary || undefined, render: i => i.accountSummary || <span className="fin-v2-muted">—</span> },
       { key: 'amount', header: isReceipts ? '实收金额' : '实付金额', headerClassName: 'fin-v2-num', className: 'fin-v2-num', render: i => {
         const sm = parseExactMoneyMinor(i.settledAmount) ?? 0n, tm = parseExactMoneyMinor(i.totalAmount) ?? 0n, dm = parseExactMoneyMinor(i.discountAmount) ?? 0n;
-        return <><strong className={sm < 0n ? 'fin-v2-neg' : isReceipts ? 'fin-v2-pos' : 'fin-v2-strong'}>{formatSignedYuan(i.settledAmount)}</strong>{sm !== tm ? <span className="fin-v2-inline-meta">{!isReceipts && !applied.accountId && !applied.paymentMethodId && sm === 0n ? `挂账 ${formatMoney(i.totalAmount)}` : `总额 ${formatMoney(i.totalAmount)}`}</span> : null}{dm > 0n ? <span className="fin-v2-inline-meta">抹零 {formatMoney(i.discountAmount)}</span> : null}</>;
+        return <><strong className={sm < 0n ? 'fin-v2-neg' : isReceipts ? 'fin-v2-pos' : 'fin-v2-strong'}>{formatPlainMoneyExact(i.settledAmount)}</strong>{sm !== tm ? <span className="fin-v2-inline-meta">{!isReceipts && !applied.accountId && !applied.paymentMethodId && sm === 0n ? `挂账 ${formatMoney(i.totalAmount)}` : `总额 ${formatMoney(i.totalAmount)}`}</span> : null}{dm > 0n ? <span className="fin-v2-inline-meta">抹零 {formatMoney(i.discountAmount)}</span> : null}</>;
       } },
       { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td', render: i => <UiCellLink disabled={saving} onClick={() => void openDocument(i)}>查看</UiCellLink> },
     ];
@@ -281,90 +298,24 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
         <div className="fin-v2-filter-row">
           {tab === 'expenses' ? (
             <UiFilterField label="单据类型" htmlFor={`${filterIdPrefix}-sub`} className="fin-v2-filter-select-xs">
-              <FinanceSingleFilterSelect
-                id={`${filterIdPrefix}-sub`}
-                label="单据类型"
-                choices={EXPENSE_SUB_CHOICES}
-                value={subFilter === 'ALL' ? '' : subFilter}
-                placeholder="全部类型"
-                allLabel="全部类型"
-                resetEpoch={resetEpoch}
-                onChange={v => {
-                  const next = (v || 'ALL') as 'ALL' | 'PRIMARY' | 'SECONDARY';
-                  setSubFilter(next);
-                  if (next === 'SECONDARY' && (scopeFilter || applied.scopeFilter)) { setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); }
-                  setPage(1);
-                }}
-              />
+              <FinanceSingleFilterSelect id={`${filterIdPrefix}-sub`} label="单据类型" choices={EXPENSE_SUB_CHOICES} value={subFilter === 'ALL' ? '' : subFilter} placeholder="全部类型" allLabel="全部类型" resetEpoch={resetEpoch} onChange={v => { const next = (v || 'ALL') as 'ALL' | 'PRIMARY' | 'SECONDARY'; setSubFilter(next); if (next === 'SECONDARY' && (scopeFilter || applied.scopeFilter)) { setScopeFilter(''); setApplied(prev => ({ ...prev, scopeFilter: '' })); } setPage(1); }} />
             </UiFilterField>
           ) : tab === 'receipts' ? (
             <UiFilterField label="单据类型" htmlFor={`${filterIdPrefix}-sub`} className="fin-v2-filter-select-xs">
-              <FinanceSingleFilterSelect
-                id={`${filterIdPrefix}-sub`}
-                label="单据类型"
-                choices={RECEIPT_SUB_CHOICES}
-                value={subFilter === 'ALL' ? '' : subFilter}
-                placeholder="全部类型"
-                allLabel="全部类型"
-                resetEpoch={resetEpoch}
-                onChange={v => { setSubFilter((v || 'ALL') as 'ALL' | 'PRIMARY' | 'SECONDARY'); setPage(1); }}
-              />
+              <FinanceSingleFilterSelect id={`${filterIdPrefix}-sub`} label="单据类型" choices={RECEIPT_SUB_CHOICES} value={subFilter === 'ALL' ? '' : subFilter} placeholder="全部类型" allLabel="全部类型" resetEpoch={resetEpoch} onChange={v => { setSubFilter((v || 'ALL') as 'ALL' | 'PRIMARY' | 'SECONDARY'); setPage(1); }} />
             </UiFilterField>
           ) : null}
           {tab === 'expenses' && subFilter !== 'SECONDARY' ? (
             <UiFilterField label="费用归属" htmlFor={`${filterIdPrefix}-scope`} className="fin-v2-filter-select-sm">
-              <FinanceSingleFilterSelect
-                id={`${filterIdPrefix}-scope`}
-                label="费用归属"
-                choices={filterScopeChoices}
-                value={scopeFilter}
-                placeholder="全部归属"
-                allLabel="全部归属"
-                searchPlaceholder="总部 / 门店 / 城市"
-                resetEpoch={resetEpoch}
-                onChange={v => { setScopeFilter(v); setApplied(prev => ({ ...prev, scopeFilter: v })); setPage(1); }}
-              />
+              <FinanceSingleFilterSelect id={`${filterIdPrefix}-scope`} label="费用归属" choices={filterScopeChoices} value={scopeFilter} placeholder="全部归属" allLabel="全部归属" searchPlaceholder="总部 / 门店 / 城市" resetEpoch={resetEpoch} onChange={v => { setScopeFilter(v); setApplied(prev => ({ ...prev, scopeFilter: v })); setPage(1); }} />
             </UiFilterField>
           ) : null}
           <UiFilterField label="单据日期" htmlFor={`${filterIdPrefix}-date`} className="fin-v2-filter-date"><UiDateRange id={`${filterIdPrefix}-date`} label="单据日期" start={dateFrom} end={dateTo} onChange={(s, e) => { setDateFrom(s); setDateTo(e); }} /></UiFilterField>
           <UiFilterField label={tab === 'receipts' ? '收款方式' : '付款方式'} htmlFor={`${filterIdPrefix}-method`} className="fin-v2-filter-select-xs">
-            <FinanceSingleFilterSelect
-              id={`${filterIdPrefix}-method`}
-              label={tab === 'receipts' ? '收款方式' : '付款方式'}
-              choices={filterMethodChoices}
-              value={paymentMethodId}
-              placeholder="全部方式"
-              allLabel="全部方式"
-              resetEpoch={resetEpoch}
-              onChange={nextM => {
-                const curAcc = refs?.accounts.find(a => a.id === accountId);
-                const keepAcc = nextM && curAcc && curAcc.paymentMethodId === nextM ? accountId : '';
-                setPaymentMethodId(nextM);
-                setAccountId(keepAcc);
-                setApplied(prev => ({ ...prev, paymentMethodId: nextM, accountId: keepAcc }));
-                setPage(1);
-              }}
-            />
+            <FinanceSingleFilterSelect id={`${filterIdPrefix}-method`} label={tab === 'receipts' ? '收款方式' : '付款方式'} choices={filterMethodChoices} value={paymentMethodId} placeholder="全部方式" allLabel="全部方式" resetEpoch={resetEpoch} onChange={nextM => { const curAcc = refs?.accounts.find(a => a.id === accountId), keepAcc = nextM && curAcc && curAcc.paymentMethodId === nextM ? accountId : ''; setPaymentMethodId(nextM); setAccountId(keepAcc); setApplied(prev => ({ ...prev, paymentMethodId: nextM, accountId: keepAcc })); setPage(1); }} />
           </UiFilterField>
           <UiFilterField label="资金账户" htmlFor={`${filterIdPrefix}-acc`} className="fin-v2-filter-select-md">
-            <FinanceSingleFilterSelect
-              id={`${filterIdPrefix}-acc`}
-              label="资金账户"
-              choices={filterAccountChoices}
-              value={accountId}
-              placeholder="全部资金账户"
-              allLabel="全部资金账户"
-              searchPlaceholder="搜索账户名或尾号"
-              resetEpoch={resetEpoch}
-              onChange={nextA => {
-                const acc = nextA ? refs?.accounts.find(a => a.id === nextA) : undefined;
-                const nextM = acc ? acc.paymentMethodId : paymentMethodId;
-                setPaymentMethodId(nextM);
-                setAccountId(nextA);
-                setApplied(prev => ({ ...prev, paymentMethodId: nextM, accountId: nextA }));
-                setPage(1);
-              }}
-            />
+            <FinanceSingleFilterSelect id={`${filterIdPrefix}-acc`} label="资金账户" choices={filterAccountChoices} value={accountId} placeholder="全部资金账户" allLabel="全部资金账户" searchPlaceholder="搜索账户名或尾号" resetEpoch={resetEpoch} onChange={nextA => { const acc = nextA ? refs?.accounts.find(a => a.id === nextA) : undefined, nextM = acc ? acc.paymentMethodId : paymentMethodId; setPaymentMethodId(nextM); setAccountId(nextA); setApplied(prev => ({ ...prev, paymentMethodId: nextM, accountId: nextA })); setPage(1); }} />
           </UiFilterField>
           <UiFilterField label="关键词" htmlFor={`${filterIdPrefix}-search`} className="fin-v2-filter-grow"><UiFilterInput id={`${filterIdPrefix}-search`} value={search} onChange={setSearch} onPressEnter={handleQuery} placeholder={tab === 'transfers' ? '搜索单号或备注…' : '单号 / 往来单位 / 项目 / 备注'} aria-label="搜索单据" /></UiFilterField>
           <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={handleQuery}>查询</UiButton><UiButton onClick={handleReset}>重置</UiButton></div>
@@ -372,11 +323,12 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
         {notice ? <UiAlertBar tone="success" label="操作完成" onClose={clearNotice}>{notice}</UiAlertBar> : null}
         {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void loadList()}>重试</UiButton>}>{error}</UiAlertBar> : null}
       </UiFilterRegion>
-      <UiDataTable<FinanceDocumentListItem> className="fin-v2-table" scrollRef={tableScrollRef} ariaLabel="财务记账单据列表" rows={pageData?.items ?? []} columns={columns} rowKey={item => item.id} loading={loading && !pageData} onRowClick={item => void openDocument(item)} empty={<UiEmpty message={error ? '财务单据尚未读取' : '暂无符合条件的单据'} actions={hasFilter ? <UiButton onClick={() => { setSubFilter('ALL'); handleReset(); }}>重置筛选</UiButton> : undefined} />} />
+      <UiDataTable<FinanceDocumentListItem> className="fin-v2-table fin-v2-table--bk" scrollRef={tableScrollRef} ariaLabel="财务记账单据列表" rows={pageData?.items ?? []} columns={columns} rowKey={item => item.id} loading={loading && !pageData} onRowClick={item => void openDocument(item)} empty={<UiEmpty message={error ? '财务单据尚未读取' : '暂无符合条件的单据'} actions={hasFilter ? <UiButton onClick={() => { setSubFilter('ALL'); handleReset(); }}>重置筛选</UiButton> : undefined} />} />
       <UiPagination className="fin-v2-footer" total={pageData?.total ?? 0} current={pageData?.page ?? page} pageSize={pageData?.pageSize || pageSize} pageSizes={[20, 50, 100]} unit="张" pageSizeAriaLabel="每页单据数" summary={summaryNode} onPageChange={next => { if (!loading) { setPage(next); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; } }} onPageSizeChange={next => { if (!loading) { setPageSize(next as 20 | 50 | 100); setPage(1); if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0; } }} />
       {editor ? (
         <FinanceBookkeepingDrawerV2
-          editor={editor} refs={refs} currentHallId={principal.hallId} dirty={isDirty} drawerErr={drawerErr} saving={saving} uncertainAction={uncertainAction} setEditor={setEditor}
+          editor={editor} originalDetail={originalDetailRef.current} refs={refs} currentHallId={principal.hallId} dirty={isDirty} drawerErr={drawerErr} saving={saving} uncertainAction={uncertainAction} setEditor={setEditor}
+          onSwitchCreateKind={handleSwitchCreateKind}
           onClearError={() => setDrawerErr(null)} onRequestClose={() => guardDirtyAction(() => closeEditorClean(tab))}
           onEnterEdit={() => { setDrawerErr(null); const next: BookkeepingEditorState = { ...editor, mode: 'EDIT' }; setEditorWithBaseline(next); }}
           onCancelEdit={() => guardDirtyAction(() => { setDrawerErr(null); if (originalDetailRef.current) setEditorWithBaseline(detailToEditor(originalDetailRef.current)); else closeEditorClean(tab); })}

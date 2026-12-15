@@ -10,6 +10,7 @@ import {
   buildBookkeepingDraftPayload,
   buildDebtFinalDirection,
   classifyDebtDisplay,
+  clearPendingDebtKey,
   clearPendingDocKey,
   computeDebtPreviewAfter,
   computePaymentOffsetPreview,
@@ -21,8 +22,10 @@ import {
   formatAccountsHash,
   formatBookkeepingHash,
   formatExactMoney,
+  formatPlainMoneyExact,
   formatReconciliationHash,
   formatYuanExact,
+  getOrCreatePendingDebtKey,
   getOrCreatePendingDocKey,
   groupLedgerEntriesByDay,
   makeBlankEditor,
@@ -36,6 +39,7 @@ import {
   shiftMonthKey,
   shouldHideRetiredZeroProfitRow,
   toMinorBig,
+  transitionBookkeepingCreateKind,
 } from '../src/v2/pages/finance/finance-v2-core.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -363,4 +367,68 @@ test('V2 finance pages adhere to clean V2 UI boundaries, copy hygiene, and uncer
   assert.ok(!cssSrc.includes('.nj-status-tag i { display: none; }'), 'finance-v2.css must keep standard V2 UiStatusTag dots');
   assert.ok(!cssSrc.includes('.nj-native-table th { height: 34px; padding-top: 0; padding-bottom: 0; font-size:'), 'finance-v2.css must not shrink table headers below standard 13px');
   assert.ok(registrySrc.includes('FINANCE_V2_ROUTES'), 'registry.ts must register FINANCE_V2_ROUTES');
+});
+
+test('Finance prelaunch audit sweep: plain table money, clean view sheet, create-kind transition, account-scoped debt keys, AbortController, and export locks', () => {
+  // Plain table money strips ¥ while keeping thousand separators and 2 decimals
+  assert.equal(formatPlainMoneyExact('107000'), '107,000.00');
+  assert.equal(formatPlainMoneyExact('-1000.5'), '-1,000.50');
+  assert.equal(formatPlainMoneyExact('0'), '0.00');
+  assert.equal(formatPlainMoneyExact('88.1', true), '+88.10');
+
+  // Blank create-mode docKind switch keeps date/note cleanly without spurious dirty diffs
+  const blankExp = makeBlankEditor('EXPENSE', null);
+  const switchedPay = transitionBookkeepingCreateKind(blankExp, 'PAYMENT', null);
+  assert.equal(switchedPay.docKind, 'PAYMENT');
+  assert.equal(switchedPay.businessDate, blankExp.businessDate);
+  assert.equal(switchedPay.unpaidCredit, false);
+  const switchedBack = transitionBookkeepingCreateKind(switchedPay, 'EXPENSE', null);
+  assert.equal(switchedBack.docKind, 'EXPENSE');
+  assert.equal(switchedBack.lines.length, 1);
+
+  // pendingDebtKeys are isolated per accountScope (principal.accountId)
+  const store = new Map<string, string>();
+  const prevStorage = globalThis.sessionStorage;
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    },
+  });
+  try {
+    let seq = 0;
+    const mk = () => `rk-${++seq}`;
+    const k1 = getOrCreatePendingDebtKey('acc-A', 'slot-1', mk);
+    const k2 = getOrCreatePendingDebtKey('acc-B', 'slot-1', mk);
+    assert.notEqual(k1, k2, 'Different accounts must not share pending debt idempotency keys');
+    assert.equal(getOrCreatePendingDebtKey('acc-A', 'slot-1', mk), k1);
+    clearPendingDebtKey('acc-A', 'slot-1');
+    assert.equal(getOrCreatePendingDebtKey('acc-B', 'slot-1', mk), k2, 'Clearing acc-A must preserve acc-B key');
+  } finally {
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: prevStorage });
+  }
+
+  const dir = path.join(ROOT, 'apps/web/src/v2/pages/finance');
+  const cssSrc = fs.readFileSync(path.join(dir, 'finance-v2.css'), 'utf8');
+  const bkSrc = fs.readFileSync(path.join(dir, 'FinanceBookkeepingPageV2.tsx'), 'utf8');
+  const bkDrawerSrc = fs.readFileSync(path.join(dir, 'FinanceBookkeepingDrawerV2.tsx'), 'utf8');
+  const accSrc = fs.readFileSync(path.join(dir, 'FinanceAccountsPageV2.tsx'), 'utf8');
+  const rcSrc = fs.readFileSync(path.join(dir, 'FinanceReconciliationPageV2.tsx'), 'utf8');
+  const profitSrc = fs.readFileSync(path.join(dir, 'FinanceProfitPageV2.tsx'), 'utf8');
+
+  assert.match(cssSrc, /\.fin-v2-drawer--form \.fin-v2-drawer-body,\s*\.fin-v2-drawer--debt \.fin-v2-drawer-body\s*\{\s*overflow-y:\s*auto;\s*\}/, 'Form and debt drawer bodies must allow vertical scrolling');
+  assert.ok(cssSrc.includes('white-space: nowrap; flex-shrink: 0;'), 'Finance pagination total label must not wrap');
+  assert.ok(bkDrawerSrc.includes('<UiDescriptions') && bkDrawerSrc.includes('fin-v2-view-sheet') && bkDrawerSrc.includes('isViewMode ? renderViewModeContent() :'), 'Bookkeeping view mode must render clean read-only descriptions without form controls or red stars');
+  assert.ok(bkSrc.includes('handleSwitchCreateKind') && bkSrc.includes('formatPlainMoneyExact') && bkSrc.includes('formatSignedYuan'), 'Bookkeeping must sync baseline/hash on create-kind switch, strip ¥ from table amounts, and keep ¥ in footer summary');
+  assert.ok(accSrc.includes('if (jumpMethodId)') && accSrc.includes('placeholder="搜索账户 / 尾号"') && accSrc.includes('formatPlainMoneyExact') && accSrc.includes('formatYuanExact'), 'Fund accounts must filter main table by jumpMethodId, shorten placeholder, strip ¥ from table cells, and keep ¥ in KPI/footer');
+  assert.ok(rcSrc.includes('placeholder="选择单位直达明细"') && rcSrc.includes('getOrCreatePendingDebtKey(accountScope,') && rcSrc.includes('formatPlainMoneyExact'), 'Reconciliation must shorten party-jump placeholder, scope pending debt keys by account, and strip ¥ from summary table');
+  assert.ok(!profitSrc.includes('useWarehouseHistory') && !profitSrc.includes('recentIds') && profitSrc.includes('formatPlainMoneyExact') && profitSrc.includes('formatYuanExact'), 'Profit report must never use warehouse recent history, must strip ¥ from table cells, and keep ¥ in KPI/bridge');
+  const sharedSrc = fs.readFileSync(path.join(dir, 'finance-v2-shared.tsx'), 'utf8');
+  assert.ok(sharedSrc.includes('new AbortController()') && sharedSrc.includes('useAbortableRef') && sharedSrc.includes('useMemo(() => ({ ref, abort, next }), [abort, next])') && sharedSrc.includes('useExportGuard') && sharedSrc.includes('setExporting(false)'), 'finance-v2-shared must implement memoized AbortController and exporting guard hooks (prevent unstable ref render loops)');
+  for (const [name, src] of [['bookkeeping', bkSrc], ['accounts', accSrc], ['reconciliation', rcSrc], ['profit', profitSrc]] as const) {
+    assert.ok(src.includes('useAbortableRef()'), `${name} page must wire useAbortableRef cancellation`);
+    assert.ok(src.includes('useExportGuard('), `${name} page must guard all exports with useExportGuard`);
+  }
 });

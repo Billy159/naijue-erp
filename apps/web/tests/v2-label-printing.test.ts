@@ -356,7 +356,10 @@ test('v2 label printing guards: registered route, zero legacy controls/brand nam
   assert.ok(pageSrc.includes('UiProductPicker'), 'LabelPrintingPageV2 must reuse UiProductPicker');
   // Regression guards from independent read-only audit:
   assert.doesNotMatch(pageSrc, /useEffect\([^)]*onRouteChange\s*\(/s, 'LabelPrintingPageV2 must not call onRouteChange inside useEffect (breaks browser back/reset)');
+  assert.ok(pageSrc.includes('请先在上方表格中填写打印张数') && !pageSrc.includes('请先在下方表格中填写打印张数'), 'LabelPrintingPageV2 footer hint must point to the matrix above it');
   assert.ok(modalSrc.includes('errorMsg || uncertainSkuIds.length > 0'), 'LabelPrintModalV2 must keep uncertainSkuIds recovery UI visible even if errorMsg is cleared');
+  assert.match(modalSrc, /selfUpdateLocalPrintHelper\(bridge\)[\s\S]*?applyBridgeStatus\(st\)/, 'LabelPrintModalV2 must auto-pick default printer via pickPreferredLabelPrinter after self-update');
+  assert.match(modalSrc, /api\.resolvePrintBatch\([\s\S]*?ctrl\.signal\s*,?\s*\)/, 'LabelPrintModalV2 must pass ctrl.signal to api.resolvePrintBatch inside print loop');
 
   for (const drawerFile of ['ProductTemplateDrawerV2.tsx', 'SizeDefaultsDrawerV2.tsx']) {
     const dSrc = fs.readFileSync(path.join(labelsDir, drawerFile), 'utf8');

@@ -1,6 +1,4 @@
-import { UiAlertBar, UiBatchExportDialog, UiButton, UiCellLink, UiDetailTable, UiModal } from '../../ui/index.ts';
-import type { NormalTransferRow } from './session.ts';
-import { transferCount } from '../../../transfers/format.ts';
+import { UiAlertBar, UiButton, UiCellLink, UiDetailTable, UiModal } from '../../ui/index.ts';
 
 export interface BatchApprovePreviewRow {
   readonly id: string;
@@ -100,46 +98,5 @@ export function TransferBatchApproveModals(p: {
         ) : null}
       </UiModal>
     </>
-  );
-}
-
-export function TransferBatchExportModal(p: {
-  rows: readonly NormalTransferRow[] | null;
-  summaryQty: string;
-  onCancel: () => void;
-  onSubmit: (signal: AbortSignal) => Promise<void>;
-  onDone: () => void;
-}) {
-  if (!p.rows) return null;
-  const rows = [...p.rows];
-  return (
-    <UiBatchExportDialog
-      title="合并导出银泰模版"
-      onCancel={p.onCancel}
-      onSubmit={p.onSubmit}
-      onDone={p.onDone}
-    >
-      <p className="td-modal-meta-line">
-        共 <strong>{rows.length}</strong> 张调拨单，涉及商品合计 <strong>{p.summaryQty}</strong> 件；相同款号/颜色/尺码将自动合并数量。
-      </p>
-      <UiDetailTable
-        rowKey={(r: NormalTransferRow) => r.id}
-        data={rows}
-        scroll={{ y: 280 }}
-        columns={[
-          { title: '日期', dataIndex: 'businessDate', width: 100 },
-          { title: '调拨单号', dataIndex: 'number', width: 146 },
-          { title: '出库仓', dataIndex: 'fromWarehouseName', ellipsis: true },
-          { title: '入库仓', dataIndex: 'toWarehouseName', ellipsis: true },
-          {
-            title: '数量',
-            dataIndex: 'totalQuantity',
-            width: 76,
-            align: 'right' as const,
-            render: (val: string | null) => val === null ? '—' : transferCount(val.startsWith('-') ? val.slice(1) : val),
-          },
-        ]}
-      />
-    </UiBatchExportDialog>
   );
 }
