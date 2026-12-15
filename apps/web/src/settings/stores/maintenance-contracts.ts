@@ -18,6 +18,8 @@ export interface StoreMaintenanceDraft {
   readonly name: string; readonly enabled: boolean;
   readonly hall: SettingsReference | null; readonly customer: SettingsReference | null;
   readonly warehouse: SettingsReference | null;
+  readonly cashierMode: 'MALL' | 'SELF';
+  readonly allowNegativeStock: boolean;
 }
 export interface StoreMaintenancePreparation {
   readonly directory?: SettingsDirectoryReader;

@@ -39,12 +39,24 @@ class OrganizationWriteSqlTransaction implements OrganizationWriteTransaction {
   }
   async load(kind: OrganizationWriteKind, id: string): Promise<OrganizationWriteRecord | undefined> {
     requireDomain(this.topology && this.loaded === undefined, "TRANSACTION_SCOPE", "One locked organization root"); entityId("hall", id); this.loaded = { kind, id };
-    const rows = (await this.query(`SELECT id,name,enabled,version,${kind === "HALL" ? "default_customer_id,default_sales_warehouse_id" : "hall_id,created_operation_id"} FROM naijue_erp.${organizationTable(kind)} WHERE id=$1::uuid FOR UPDATE`, [id])).rows;
+    const rows = (await this.query(`SELECT id,name,enabled,version,${kind === "HALL" ? "default_customer_id,default_sales_warehouse_id,cashier_mode,allow_negative_stock" : "hall_id,created_operation_id"} FROM naijue_erp.${organizationTable(kind)} WHERE id=$1::uuid FOR UPDATE`, [id])).rows;
     requireDomain(rows.length <= 1, "INVALID_DATABASE_VALUE", "Organization identity not unique"); if (!rows[0]) return undefined;
     const row = rows[0], base = { id: nativeUuid(row.id), name: stringValue(row.name), enabled: booleanValue(row.enabled), version: versionFromSql(row.version) };
     requireDomain(base.id === id, "INVALID_DATABASE_VALUE", "Organization identity mismatch");
-    return kind === "HALL" ? { ...base, kind, defaultCustomerId: row.default_customer_id === null ? null : nativeUuid(row.default_customer_id), defaultSalesWarehouseId: row.default_sales_warehouse_id === null ? null : nativeUuid(row.default_sales_warehouse_id) }
-      : { ...base, kind, hallId: nativeUuid(row.hall_id), createdOperationId: row.created_operation_id === null ? null : nativeUuid(row.created_operation_id) };
+    if (kind === "HALL") {
+      const cashierMode = row.cashier_mode === undefined ? undefined : stringValue(row.cashier_mode);
+      if (cashierMode !== undefined) requireDomain(cashierMode === "MALL" || cashierMode === "SELF", "INVALID_DATABASE_VALUE", "Invalid hall cashier mode");
+      const allowNegativeStock = row.allow_negative_stock === undefined ? undefined : booleanValue(row.allow_negative_stock);
+      return {
+        ...base,
+        kind,
+        defaultCustomerId: row.default_customer_id === null ? null : nativeUuid(row.default_customer_id),
+        defaultSalesWarehouseId: row.default_sales_warehouse_id === null ? null : nativeUuid(row.default_sales_warehouse_id),
+        ...(cashierMode !== undefined ? { cashierMode } : {}),
+        ...(allowNegativeStock !== undefined ? { allowNegativeStock } : {}),
+      };
+    }
+    return { ...base, kind, hallId: nativeUuid(row.hall_id), createdOperationId: row.created_operation_id === null ? null : nativeUuid(row.created_operation_id) };
   }
   private assertRoot(next: OrganizationWriteRecord) { requireDomain(this.loaded?.kind === next.kind && this.loaded.id === next.id, "TRANSACTION_SCOPE", "Change only the locked hall/warehouse"); }
   async validateChange(previous: OrganizationWriteRecord | undefined, next: OrganizationWriteRecord, actor?: ActorContext): Promise<void> {
@@ -79,12 +91,34 @@ class OrganizationWriteSqlTransaction implements OrganizationWriteTransaction {
   }
   async put(previous: OrganizationWriteRecord | undefined, next: OrganizationWriteRecord): Promise<void> {
     this.assertRoot(next); requireDomain(next.version === (previous?.version ?? 0) + 1, "TRANSACTION_SCOPE", "Organization version advances once");
-    const extra = next.kind === "HALL" ? [next.defaultCustomerId, next.defaultSalesWarehouseId] : [next.hallId, next.createdOperationId];
-    const names = next.kind === "HALL" ? ["default_customer_id", "default_sales_warehouse_id"] : ["hall_id", "created_operation_id"];
     if (previous?.kind === "WAREHOUSE" && next.kind === "WAREHOUSE") requireDomain(previous.createdOperationId === next.createdOperationId, "TRANSACTION_SCOPE", "Historical warehouse creation proof is immutable");
-    const values = [next.id, next.name, next.enabled, next.version, ...extra];
-    const written = previous ? await this.query(`UPDATE naijue_erp.${organizationTable(next.kind)} SET name=$2,enabled=$3,version=$4,${names[0]}=$5${next.kind === "HALL" ? ",default_sales_warehouse_id=$6" : ""} WHERE id=$1::uuid AND version=$7${next.kind === "WAREHOUSE" ? " AND created_operation_id IS NOT DISTINCT FROM $6::uuid" : ""}`, [...values, previous.version])
-      : await this.query(`INSERT INTO naijue_erp.${organizationTable(next.kind)}(id,name,enabled,version,${names.join(",")}) VALUES($1,$2,$3,$4,$5,$6)`, values);
+    let written;
+    if (next.kind === "HALL") {
+      const hasPolicyFields = next.cashierMode !== undefined || next.allowNegativeStock !== undefined;
+      if (hasPolicyFields) {
+        const cashierMode = next.cashierMode ?? "MALL";
+        const allowNegativeStock = next.allowNegativeStock ?? false;
+        written = previous
+          ? await this.query(
+              "UPDATE naijue_erp.hall SET name=$2,enabled=$3,version=$4,default_customer_id=$5,default_sales_warehouse_id=$6,cashier_mode=$7,allow_negative_stock=$8 WHERE id=$1::uuid AND version=$9",
+              [next.id, next.name, next.enabled, next.version, next.defaultCustomerId, next.defaultSalesWarehouseId, cashierMode, allowNegativeStock, previous.version],
+            )
+          : await this.query(
+              "INSERT INTO naijue_erp.hall(id,name,enabled,version,default_customer_id,default_sales_warehouse_id,cashier_mode,allow_negative_stock) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+              [next.id, next.name, next.enabled, next.version, next.defaultCustomerId, next.defaultSalesWarehouseId, cashierMode, allowNegativeStock],
+            );
+      } else {
+        const values = [next.id, next.name, next.enabled, next.version, next.defaultCustomerId, next.defaultSalesWarehouseId];
+        written = previous
+          ? await this.query("UPDATE naijue_erp.hall SET name=$2,enabled=$3,version=$4,default_customer_id=$5,default_sales_warehouse_id=$6 WHERE id=$1::uuid AND version=$7", [...values, previous.version])
+          : await this.query("INSERT INTO naijue_erp.hall(id,name,enabled,version,default_customer_id,default_sales_warehouse_id) VALUES($1,$2,$3,$4,$5,$6)", values);
+      }
+    } else {
+      const values = [next.id, next.name, next.enabled, next.version, next.hallId, next.createdOperationId];
+      written = previous
+        ? await this.query("UPDATE naijue_erp.warehouse SET name=$2,enabled=$3,version=$4,hall_id=$5 WHERE id=$1::uuid AND version=$7 AND created_operation_id IS NOT DISTINCT FROM $6::uuid", [...values, previous.version])
+        : await this.query("INSERT INTO naijue_erp.warehouse(id,name,enabled,version,hall_id,created_operation_id) VALUES($1,$2,$3,$4,$5,$6)", values);
+    }
     requireDomain(written.rowCount === 1, "VERSION_CONFLICT", "Hall/warehouse save did not match exact version");
   }
 }
@@ -96,8 +130,9 @@ function specification(kind: OrganizationMaintenanceKind): Specification {
   switch (kind) {
     case "HALL": return {
       from: "naijue_erp.hall m LEFT JOIN naijue_erp.customer c ON c.id=m.default_customer_id LEFT JOIN naijue_erp.warehouse w ON w.id=m.default_sales_warehouse_id",
-      columns: `${named},m.default_customer_id,m.default_sales_warehouse_id,c.name AS customer_name,c.enabled AS customer_enabled,w.name AS warehouse_name,w.enabled AS warehouse_enabled,w.hall_id AS warehouse_hall_id`,
+      columns: `${named},m.default_customer_id,m.default_sales_warehouse_id,m.cashier_mode,m.allow_negative_stock,c.name AS customer_name,c.enabled AS customer_enabled,w.name AS warehouse_name,w.enabled AS warehouse_enabled,w.hall_id AS warehouse_hall_id`,
       display: "m.name", ...states, hallFilter: "m.id=$3::uuid", record: object({ ...base, name: "m.name", enabled: "m.enabled",
+        cashierMode: "m.cashier_mode", allowNegativeStock: "m.allow_negative_stock",
         defaultCustomer: `CASE WHEN m.default_customer_id IS NULL THEN NULL ELSE ${reference("m.default_customer_id", "m.customer_name", "m.customer_enabled")} END`,
         defaultSalesWarehouse: `CASE WHEN m.default_sales_warehouse_id IS NULL THEN NULL ELSE ${object({ id: "m.default_sales_warehouse_id", name: "m.warehouse_name", enabled: "m.warehouse_enabled", hallId: "m.warehouse_hall_id" })} END` })
     };

@@ -15,6 +15,8 @@ import { canWriteSettings, createSettingsAuditCapability, isAccessHttpError, mak
 type StoreActionIntent = 'edit' | 'disable' | 'restore';
 const LABELS: Readonly<Record<StoreSettingsKind, string>> = { stores: '营业厅', warehouses: '仓库' };
 const STATUS_MULTI_CHOICES = [{ value: 'normal', label: '正常' }, { value: 'disabled', label: '已停用' }] as const;
+const CASHIER_MODE_OPTS = [{ value: 'MALL', label: '商场收银' }, { value: 'SELF', label: '自收银' }] as const;
+const NEG_STOCK_OPTS = [{ value: 'false', label: '不允许（默认）' }, { value: 'true', label: '允许负库存' }] as const;
 
 export function StoresPageV2({ session, principal, configuration, initialRoute, registerLeaveGuard, onRouteChange }: V2RegisteredPageProps<StoresRouteState>) {
   const cfg = configuration.routes.storeSettings, allowedTabs = useMemo<readonly StoreSettingsKind[]>(() => (cfg ? cfg.allowedTabs : ['stores', 'warehouses']), [cfg]), allowHalls = cfg ? cfg.allowHallDirectoryRead : true;
@@ -99,6 +101,8 @@ function StoresTab(p: { readonly kind: StoreSettingsKind; readonly allowedTabs: 
     { key: 'name', header: '名称', render: r => <span className="nj-settings-strong">{r.name}</span> },
     { key: 'defaultCustomer', header: '默认零售客户', render: r => r.kind === 'stores' ? (r.defaultCustomer?.name ?? (r.defaultCustomer ? '名称未提供' : <span className="nj-settings-muted">—</span>)) : '' },
     { key: 'defaultWarehouse', header: '默认出库仓', render: r => r.kind === 'stores' ? (r.defaultWarehouse?.name ?? (r.defaultWarehouse ? '名称未提供' : <span className="nj-settings-muted">—</span>)) : '' },
+    { key: 'cashierMode', header: '收银模式', render: r => r.kind === 'stores' ? (r.cashierMode === 'SELF' ? '自收银' : '商场收银') : '' },
+    { key: 'allowNegativeStock', header: '审核负库存', render: r => r.kind === 'stores' ? <UiStatusTag tone={r.allowNegativeStock ? 'warning' : 'neutral'} label={r.allowNegativeStock ? '允许' : '不允许'} /> : '' },
     { key: 'status', header: '状态', render: r => <UiStatusTag tone={r.enabled ? 'success' : 'neutral'} label={r.enabled ? '正常' : '已停用'} /> },
     { key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th nj-settings-sticky-wide', className: 'nj-sticky-action-td nj-settings-sticky-wide', render: renderActions },
   ] : [
@@ -300,6 +304,8 @@ function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['
       {kind === 'stores' ? <>
         <SettingsField title="默认零售客户" error={state.errors.customer}><SettingsCustomerSelect scope={p.scope} reader={p.directory} selected={d.customer} disabled={locked} onChange={customer => editor.update({ customer })} /></SettingsField>
         {editing ? <SettingsField title="默认出库仓" error={state.errors.warehouse} help={hallWarehouses.length === 0 ? '该营业厅暂未建立仓库，可先到「仓库」标签下新建并归属到此营业厅。' : undefined}><UiSelect ariaLabel="默认出库仓" placeholder="请选择默认出库仓" allowClear value={d.warehouse?.id ?? ''} choices={warehouseChoices} disabled={locked} onChange={v => { const hit = v ? (hallWarehouses.find(w => w.id === v) ?? (d.warehouse?.id === v ? d.warehouse : null)) : null; editor.update({ warehouse: hit }); }} /></SettingsField> : null}
+        <SettingsField title="收银模式" help="商场收银厅仅限营业员使用本厅商场收银台；自收银厅开放兴业银行收款码。"><UiSelect ariaLabel="收银模式" value={d.cashierMode} choices={CASHIER_MODE_OPTS} showSearch={false} allowClear={false} disabled={locked} onChange={v => editor.update({ cashierMode: v === 'SELF' ? 'SELF' : 'MALL' })} /></SettingsField>
+        <SettingsField title="审核允许负库存" help="关闭时，本厅仓库出库/调出遇到库存不足将拦截审核；开启时审核前弹二次确认。"><UiSelect ariaLabel="审核允许负库存" value={d.allowNegativeStock ? 'true' : 'false'} choices={NEG_STOCK_OPTS} showSearch={false} allowClear={false} disabled={locked} onChange={v => editor.update({ allowNegativeStock: v === 'true' })} /></SettingsField>
       </> : <SettingsField title="所属营业厅" required error={state.errors.hall}><UiSelect ariaLabel="所属营业厅" placeholder="请选择所属营业厅" value={d.hall?.id ?? ''} choices={hallChoices} disabled={locked} onChange={v => { const hit = v ? (p.halls.find(h => h.id === v) ?? (d.hall?.id === v ? d.hall : null)) : null; editor.update({ hall: hit }); }} /></SettingsField>}
     </SettingsEditorDrawer>
   );

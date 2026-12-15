@@ -10,10 +10,15 @@ import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, repl
 
 export function currentCustomerRecommendationWire(value: unknown, kind: unknown, version: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  if (kind === "hall") {
+    if (version === "hall-v1") return value;
+    const { items, ...legacy } = value as Record<string, unknown>;
+    return { ...legacy, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { cashierMode: _cm, allowNegativeStock: _an, ...legacyItem } = item; return legacyItem; }) : items };
+  }
   if (kind === "warehouse") {
     if (version === "warehouse-v1") return value;
     const { recommendationAvailability: _availability, items, ...legacy } = value as Record<string, unknown>;
-    return { ...legacy, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { isRecommended: _recommended, ...legacyItem } = item; return legacyItem; }) : items };
+    return { ...legacy, items: Array.isArray(items) ? items.map(item => { if (!item || typeof item !== "object" || Array.isArray(item)) return item; const { isRecommended: _recommended, allowNegativeStock: _an, ...legacyItem } = item; return legacyItem; }) : items };
   }
   if (kind === "customer") {
     if (version === "customer-v3") return value;

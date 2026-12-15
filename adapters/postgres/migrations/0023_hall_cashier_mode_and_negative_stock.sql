@@ -1,0 +1,44 @@
+-- Idempotent migration: Hall cashier_mode (MALL / SELF) and allow_negative_stock policy.
+BEGIN ISOLATION LEVEL READ COMMITTED;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'naijue_erp' AND table_name = 'hall' AND column_name = 'cashier_mode'
+  ) THEN
+    ALTER TABLE naijue_erp.hall
+      ADD COLUMN cashier_mode text NOT NULL DEFAULT 'MALL'
+      CONSTRAINT hall_cashier_mode_check CHECK (cashier_mode IN ('MALL', 'SELF'));
+
+    UPDATE naijue_erp.hall
+    SET cashier_mode = 'SELF'
+    WHERE name IN (
+      '金华银泰ST',
+      '舟山银泰ST',
+      '舟山银泰AMJ',
+      '舟山普陀天地ST',
+      '金华之心AMJ',
+      '嵊州国商XM',
+      '丁桥店XM',
+      '合肥政务银泰ST'
+    );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'naijue_erp' AND table_name = 'hall' AND column_name = 'allow_negative_stock'
+  ) THEN
+    ALTER TABLE naijue_erp.hall
+      ADD COLUMN allow_negative_stock boolean NOT NULL DEFAULT false;
+
+    UPDATE naijue_erp.hall
+    SET allow_negative_stock = true
+    WHERE name = '杭州多立方';
+  END IF;
+END $$;
+
+GRANT INSERT (cashier_mode, allow_negative_stock), UPDATE (cashier_mode, allow_negative_stock)
+  ON TABLE naijue_erp.hall TO erp_unified27_runtime_2393dbc6db9581c2;
+
+COMMIT;

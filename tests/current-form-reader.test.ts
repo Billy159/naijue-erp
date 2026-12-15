@@ -931,3 +931,29 @@ test('standard A metadata reads the exact native fit code from the already autho
         client.done();
     }
 });
+test('salesperson payment methods/accounts enforce hall cashier_mode (MALL vs SELF vs Dingqiao)', async () => {
+    for (const [label, hallName, cashierMode, expectedSql, forbiddenSql] of [
+        ['MALL', '杭州临平银泰ST', 'MALL', /商场收银台/, /兴业银行收款码|丁桥/],
+        ['SELF', '金华银泰ST', 'SELF', /兴业银行收款码/, /现金.*丁桥/],
+        ['DINGQIAO', '丁桥店XM', 'SELF', /现金.*丁桥/, /a^/],
+    ] as const) {
+        const methodRow = item({ id: selectedMethod, name: '商场收银台', method_enabled: true, hall_id: null, hall_name: null });
+        const client = new Client([
+            begin(),
+            identity({ role: 'SALESPERSON' }),
+            { sql: /current-form:sales-hall/, rows: [{ id: hall, enabled: true, name: hallName, cashier_mode: cashierMode, allow_negative_stock: false }] },
+            total('1', (_values, sql) => {
+                assert.match(sql, expectedSql, `${label} count SQL should match`);
+                assert.doesNotMatch(sql, forbiddenSql, `${label} count SQL should not leak extra methods`);
+            }),
+            page([methodRow], (_values, sql) => {
+                assert.match(sql, expectedSql, `${label} page SQL should match`);
+                assert.match(sql, /CASE r\.name WHEN '商场收银台' THEN 0/);
+            }),
+            commit(),
+        ]);
+        const result = await reader(client).readSalesReferences(actor, reference('paymentMethod'), signal());
+        assert.equal(result.items.length, 1);
+        client.done();
+    }
+});

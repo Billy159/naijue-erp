@@ -79,7 +79,9 @@ export function createOrganizationMaintenanceReadClient(options: HttpQueryOption
 function storeReadProjection(item: OrganizationMaintenanceRecord) {
   if (item.kind === 'HALL') return { kind: 'stores' as const, id: item.id, name: item.name, enabled: item.enabled, version: item.version, createdAt: null, updatedAt: null,
     defaultCustomer: item.defaultCustomer ? { id: item.defaultCustomer.id, name: item.defaultCustomer.name } : null,
-    defaultWarehouse: item.defaultSalesWarehouse ? { id: item.defaultSalesWarehouse.id, name: item.defaultSalesWarehouse.name } : null };
+    defaultWarehouse: item.defaultSalesWarehouse ? { id: item.defaultSalesWarehouse.id, name: item.defaultSalesWarehouse.name } : null,
+    cashierMode: item.cashierMode ?? 'MALL',
+    allowNegativeStock: item.allowNegativeStock ?? false };
   if (item.kind === 'WAREHOUSE') return { kind: 'warehouses' as const, id: item.id, name: item.name, enabled: item.enabled, version: item.version, createdAt: null, updatedAt: null,
     hall: { id: item.hall.id, name: item.hall.name }, stockFacts: null };
   throw new Error('Wrong native settings kind');

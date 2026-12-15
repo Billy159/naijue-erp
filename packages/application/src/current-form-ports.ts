@@ -27,11 +27,14 @@ export interface CurrentSalesReferenceItem {
   readonly creditLimit?: string | null;
   readonly balance?: string;
   readonly balanceScoped?: boolean;
+  readonly cashierMode?: "MALL" | "SELF";
+  readonly allowNegativeStock?: boolean;
 }
 export interface CurrentTransferWarehouseQuery extends CurrentFormSearch { readonly direction: "FROM" | "TO" }
 export interface CurrentTransferWarehouse {
   readonly id: EntityId<"warehouse">; readonly name: string; readonly hallId: EntityId<"hall">; readonly hallName: string;
   readonly enabled: boolean; readonly hallEnabled: boolean; readonly hasNonzeroInventory: boolean;
+  readonly allowNegativeStock?: boolean;
 }
 export interface CurrentFormProductQuery extends CurrentFormSearch { readonly context: CurrentFormLineContext; readonly customerId?: EntityId<"customer"> }
 export interface CurrentFormWholesalePrice {
