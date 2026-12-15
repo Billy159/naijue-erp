@@ -94,7 +94,7 @@ function createFakeStore(): ReplenishmentStorePort {
       { hallId: HALL_B, hallName: "宁波天一店", defaultWarehouseId: "77777777-7777-4777-8777-777777777778" },
     ],
     searchProductStock: async () => [],
-    createOrder: async input => ({ ...order, hallId: input.hallId }),
+    createOrder: async input => ({ ...order, hallId: input.hallId, ...(input.businessDate ? { businessDate: input.businessDate } : {}) }),
     listOrders: async (_filter, restrictHallId) => ({
       items: restrictHallId && restrictHallId !== HALL_A ? [] : [order],
       totalCount: restrictHallId && restrictHallId !== HALL_A ? 0 : 1,
@@ -205,6 +205,22 @@ test("role boundaries enforce FINANCE block, SALESPERSON store isolation, and mu
   assert.equal((whStores.json() as { stores: unknown[] }).stores.length, 2);
   assert.equal((await app.inject({ method: "GET", url: "/replenishment/config" })).statusCode, 200);
   assert.equal((await app.inject({ method: "POST", url: `/replenishment/${ORDER_A}/mark-printed`, payload: { mode: "claim" } })).statusCode, 200);
+
+  // Explicit businessDate on ERP create is validated & forwarded
+  const datedCreate = await app.inject({
+    method: "POST",
+    url: "/replenishment/create",
+    payload: { hallId: HALL_A, businessDate: "2026-12-10", authorName: "王水姣", note: "带衣架", items: [] },
+  });
+  assert.equal(datedCreate.statusCode, 201);
+  assert.equal((datedCreate.json() as { order: { businessDate: string } }).order.businessDate, "2026-12-10");
+
+  const badDateCreate = await app.inject({
+    method: "POST",
+    url: "/replenishment/create",
+    payload: { hallId: HALL_A, businessDate: "2026-02-30", authorName: "王水姣", note: "带衣架", items: [] },
+  });
+  assert.equal(badDateCreate.statusCode, 400);
 
   await app.close();
 });

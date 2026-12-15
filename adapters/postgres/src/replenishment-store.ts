@@ -85,7 +85,16 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     };
     const existing = await lookupIdempotent();
     if (existing) return existing;
-    const cfg = await this.getConfig(), nowIso = this.now(), bizDate = beijingDate(nowIso), readyAt = new Date(new Date(nowIso).getTime() + cfg.bufferMinutes * 60_000).toISOString();
+    const cfg = await this.getConfig(), nowIso = this.now(), rawBizDate = input.businessDate?.trim() || "";
+    if (rawBizDate) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawBizDate);
+      const y = m ? Number(m[1]) : 0, mo = m ? Number(m[2]) : 0, d = m ? Number(m[3]) : 0;
+      const dt = m ? new Date(Date.UTC(y, mo - 1, d)) : null;
+      if (!m || y === 0 || !dt || dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== mo || dt.getUTCDate() !== d) {
+        throw new ReplenishmentError("INVALID_DATE", "单据日期格式无效，须为 YYYY-MM-DD", 400);
+      }
+    }
+    const bizDate = rawBizDate || beijingDate(nowIso), readyAt = new Date(new Date(nowIso).getTime() + cfg.bufferMinutes * 60_000).toISOString();
     const client = await this.pool.connect();
     let created: ReplenishmentOrderDetailDto | null = null, dupKey = false;
     try {
