@@ -4,6 +4,7 @@ import type { ReplenishmentOrderDetailDto } from '../../../../../../packages/app
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
 import { createReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
+import { createInventoryHttpReader } from '../../../transport/inventory-http-reader.ts';
 import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
 import type { DocumentSubRouteState, V2LeaveGuard } from '../../app/route-registry-core.ts';
 import type { V2Session } from '../../app/runtime.ts';
@@ -21,6 +22,7 @@ export function ReplenishPageV2(p: {
 }) {
   const caps = useMemo(() => resolveReplenishCapabilities(p.principal), [p.principal]);
   const client = useMemo(() => createReplenishmentHttpClient(p.session.http), [p.session.http]);
+  const inventoryReader = useMemo(() => createInventoryHttpReader(p.session.http), [p.session.http]);
   const productReader = useMemo(() => createProductHttpReader(p.session.http), [p.session.http]);
   const newRequestKey = useMemo(() => () => crypto.randomUUID(), []);
   const scope = useMemo(() => p.session.reads.createScope(`v2-replenish:${p.principal.accountId}`), [p.session, p.principal.accountId]);
@@ -57,7 +59,7 @@ export function ReplenishPageV2(p: {
 
   return (
     <>
-      <ReplenishListV2 scope={scope} accountId={p.principal.accountId} hallId={p.principal.hallId} caps={caps} client={client} refreshEpoch={refreshEpoch} retrySyncEpoch={retrySyncEpoch} createdNotice={createdNotice} onCreate={openCreate} onOpenDetail={openDetail} onWithdrawnToEdit={handleWithdrawnToEdit} onWritingChange={w => { listWritingRef.current = w; }} denied={p.session.onAccessFailure} />
+      <ReplenishListV2 scope={scope} accountId={p.principal.accountId} hallId={p.principal.hallId} caps={caps} client={client} inventoryReader={inventoryReader} productReader={productReader} refreshEpoch={refreshEpoch} retrySyncEpoch={retrySyncEpoch} createdNotice={createdNotice} onCreate={openCreate} onOpenDetail={openDetail} onWithdrawnToEdit={handleWithdrawnToEdit} onWritingChange={w => { listWritingRef.current = w; }} denied={p.session.onAccessFailure} />
       {drawer?.mode === 'create' ? <ReplenishCreateDrawerV2 key={prefillOrder ? `prefill:${prefillOrder.id}` : 'create:fresh'} principal={p.principal} httpOptions={p.session.http} caps={caps} initialPrefill={prefillOrder} scope={scope} client={client} productReader={productReader} onGuardStateChange={st => { createGuardRef.current = st; }} onClose={closeDrawer} onCreated={order => { setCreatedNotice({ order, nonce: Date.now() }); setRefreshEpoch(n => n + 1); closeDrawer(); }} denied={p.session.onAccessFailure} /> : null}
       {drawer?.mode === 'view' ? <ReplenishDetailDrawerV2 key={`view:${drawer.id}`} orderId={drawer.id} accountId={p.principal.accountId} caps={caps} scope={scope} httpOptions={p.session.http} client={client} productReader={productReader} newRequestKey={newRequestKey} onWritingChange={w => { detailWritingRef.current = w; }} onClose={closeDrawer} onMutated={() => setRefreshEpoch(n => n + 1)} onRetrySync={() => setRetrySyncEpoch(n => n + 1)} onWithdrawnToEdit={handleWithdrawnToEdit} onOpenTransfer={handleOpenTransfer} denied={p.session.onAccessFailure} /> : null}
     </>

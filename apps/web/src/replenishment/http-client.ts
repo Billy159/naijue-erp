@@ -35,6 +35,7 @@ export function createReplenishmentHttpClient(options: HttpQueryOptions) {
       const qs = new URLSearchParams();
       if (f.startDate) qs.set('startDate', f.startDate); if (f.endDate) qs.set('endDate', f.endDate);
       if (f.status && f.status !== 'ALL') qs.set('status', f.status); if (f.hallId) qs.set('hallId', f.hallId);
+      if (f.productId) qs.set('productId', f.productId);
       if (f.keyword?.trim()) qs.set('keyword', f.keyword.trim());
       qs.set('page', String(f.page ?? 1)); qs.set('pageSize', String(f.pageSize ?? 20));
       return get<ReplenishmentListPageDto>(`/replenishment/list?${qs.toString()}`, signal);

@@ -1,4 +1,4 @@
-/* 杰卫亚补货表 · 手机端 V2 样式（100% 使用 --nj-* 设计变量与 V2 控件底座） */
+/* 杰卫亚补货表 · 手机端 V2 样式（100% 使用 --nj-* 设计变量与 Arco/V2 控件底座，零硬编码色值） */
 .mrp-shell {
   min-height: 100vh;
   background: var(--nj-color-bg);
@@ -25,34 +25,57 @@
   border-bottom: 1px solid var(--nj-color-border);
 }
 .mrp-title {
-  padding: 12px 16px 8px;
+  padding: 12px 16px 4px;
   text-align: center;
   font-size: 16px;
   font-weight: var(--nj-font-weight-semibold);
   color: var(--nj-color-text);
 }
-.mrp-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+
+/* Arco Tabs 手机端等宽底线页签 */
+.mrp-tabs.arco-tabs {
+  width: 100%;
 }
-.mrp-tab {
-  padding: 10px 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  color: var(--nj-color-text-muted);
-  border-bottom: 2px solid transparent;
-  font-family: inherit;
-  font-size: var(--nj-font-size-body);
-  font-weight: var(--nj-font-weight-medium);
+.mrp-tabs .arco-tabs-header-nav-line::before {
+  display: none;
+}
+.mrp-tabs .arco-tabs-header-scroll {
+  width: 100%;
+}
+.mrp-tabs .arco-tabs-header-wrapper {
+  width: 100%;
+}
+.mrp-tabs .arco-tabs-header-title-list,
+.mrp-tabs .arco-tabs-header-nav-horizontal .arco-tabs-header-wrapper > div {
+  display: flex;
+  width: 100%;
+}
+.mrp-tabs .arco-tabs-header-title {
+  flex: 1 1 50%;
+  margin: 0;
+  padding: 9px 0;
+  text-align: center;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  font-size: var(--nj-font-size-body);
+  font-weight: var(--nj-font-weight-medium);
+  color: var(--nj-color-text-muted);
 }
-.mrp-tab.is-active {
+.mrp-tabs .arco-tabs-header-title-active {
   color: var(--nj-color-primary);
-  border-bottom-color: var(--nj-color-primary);
+}
+.mrp-tabs .arco-tabs-header-ink {
+  background-color: var(--nj-color-primary);
+  height: 2px;
+}
+.mrp-tabs .arco-tabs-content {
+  display: none;
+}
+.mrp-tab-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 .mrp-tab-badge {
   padding: 1px 6px;
@@ -64,6 +87,7 @@
   line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
+
 .mrp-body {
   padding: 12px 12px calc(92px + env(safe-area-inset-bottom, 0px));
   display: flex;
@@ -87,6 +111,9 @@
   padding: 0;
   gap: 0;
   overflow: hidden;
+}
+.mrp-order-card {
+  gap: 8px;
 }
 .mrp-grid-2 {
   display: grid;
@@ -283,6 +310,8 @@
 .mrp-size-cell.is-over .mrp-size-badge {
   background: var(--nj-color-warning-text);
 }
+
+/* 已添加补货 V2 列表行 */
 .mrp-cart-head {
   padding: 9px 12px;
   border-bottom: 1px solid var(--nj-color-border-row);
@@ -291,35 +320,64 @@
   align-items: center;
   font-size: var(--nj-font-size-small);
 }
+.mrp-cart-summary {
+  color: var(--nj-color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
 .mrp-cart-empty {
   padding: 14px 12px;
   text-align: center;
   font-size: var(--nj-font-size-small);
   color: var(--nj-color-text-muted);
 }
-.mrp-cart-table {
-  width: 100%;
-  border-collapse: collapse;
+.mrp-cart-list {
+  display: flex;
+  flex-direction: column;
+}
+.mrp-cart-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--nj-color-border-row);
   font-size: var(--nj-font-size-small);
 }
-.mrp-cart-table tr {
-  border-bottom: 1px solid var(--nj-color-border-row);
-}
-.mrp-cart-table tr:last-child {
+.mrp-cart-row:last-child {
   border-bottom: 0;
 }
-.mrp-cart-table td {
-  padding: 8px 8px;
-  vertical-align: middle;
+.mrp-cart-row-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
-.mrp-cart-table td:first-child {
-  padding-left: 12px;
-  white-space: nowrap;
+.mrp-cart-row-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
 }
-.mrp-cart-table td:last-child {
-  padding-right: 10px;
-  text-align: right;
+.mrp-cart-row-color {
+  color: var(--nj-color-text-secondary);
 }
+.mrp-cart-row-sizes {
+  color: var(--nj-color-text-secondary);
+  line-height: 1.4;
+}
+.mrp-cart-row-right {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.mrp-cart-row-qty {
+  font-weight: var(--nj-font-weight-semibold);
+  color: var(--nj-color-text);
+  font-variant-numeric: tabular-nums;
+}
+
 .mrp-footer {
   position: fixed;
   left: 50%;
@@ -349,23 +407,19 @@
   color: var(--nj-color-text);
   font-variant-numeric: tabular-nums;
 }
-.mrp-toast {
-  position: fixed;
-  top: 64px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 1200;
-  background: var(--nj-color-text);
-  color: var(--nj-color-surface);
-  padding: 8px 14px;
-  border-radius: var(--nj-radius-panel);
-  font-size: var(--nj-font-size-small);
-  max-width: 88vw;
-  text-align: center;
-  box-shadow: var(--nj-shadow-popup);
-}
+
 .mrp-modal {
   max-width: calc(100vw - 24px);
+}
+.mrp-modal-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mrp-modal-copy {
+  margin: 0;
+  line-height: 1.6;
+  color: var(--nj-color-text);
 }
 .mrp-modal-footer-split {
   display: flex;
@@ -384,11 +438,27 @@
   align-items: center;
   gap: 8px;
 }
-.mrp-qty-input.arco-input {
+.mrp-qty-input,
+.mrp-qty-input input {
   text-align: center;
   font-size: 16px;
   font-weight: var(--nj-font-weight-semibold);
   font-variant-numeric: tabular-nums;
+}
+.mrp-muted-sub {
+  font-size: var(--nj-font-size-small);
+  color: var(--nj-color-text-muted);
+}
+.mrp-error-text {
+  font-size: var(--nj-font-size-small);
+  color: var(--nj-color-error-text);
+}
+
+.mrp-list-empty {
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--nj-color-text-muted);
+  font-size: var(--nj-font-size-body);
 }
 .mrp-order-head {
   display: flex;
@@ -430,6 +500,18 @@
   gap: 6px;
   font-size: var(--nj-font-size-small);
 }
+.mrp-detail-loading {
+  color: var(--nj-color-text-muted);
+  text-align: center;
+  padding: 6px 0;
+}
+.mrp-detail-error {
+  color: var(--nj-color-error-text);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
 .mrp-detail-row {
   display: flex;
   justify-content: space-between;
@@ -442,9 +524,43 @@
   border-bottom: 0;
   padding-bottom: 0;
 }
+.mrp-detail-row-main {
+  min-width: 0;
+  flex: 1;
+}
+.mrp-detail-row-color {
+  color: var(--nj-color-text-secondary);
+  margin-left: 6px;
+}
+.mrp-detail-row-pairs {
+  color: var(--nj-color-text-secondary);
+  margin-top: 2px;
+}
+.mrp-detail-row-qty {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.mrp-order-note {
+  color: var(--nj-color-text-secondary);
+  font-size: var(--nj-font-size-small);
+}
 .mrp-order-sep {
   padding-top: 8px;
   border-top: 1px solid var(--nj-color-border-row);
+}
+.mrp-order-row-between {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.mrp-order-track-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mrp-track-no {
+  font-size: var(--nj-font-size-small);
 }
 .mrp-track-box {
   background: var(--nj-color-surface-header);
@@ -453,6 +569,7 @@
   font-size: var(--nj-font-size-small);
   color: var(--nj-color-text-secondary);
 }
+
 .mrp-scan-overlay {
   position: fixed;
   inset: 0;
@@ -477,6 +594,11 @@
   overflow: hidden;
   border-radius: var(--nj-radius-panel);
 }
+.mrp-scan-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .mrp-scan-frame {
   position: absolute;
   left: 8%;
@@ -498,23 +620,18 @@
   font-size: var(--nj-font-size-body);
   line-height: 1.6;
 }
+.mrp-scan-tip {
+  color: var(--nj-color-surface);
+  font-size: var(--nj-font-size-body);
+  text-align: center;
+}
 .mrp-scan-actions {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-.mrp-scan-upload {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 32px;
-  padding: 0 14px;
-  border-radius: var(--nj-radius-control);
-  background: var(--nj-color-primary);
-  color: var(--nj-color-surface);
-  font-size: var(--nj-font-size-body);
-  font-weight: var(--nj-font-weight-medium);
-  cursor: pointer;
+.mrp-hidden-input {
+  display: none;
 }
 .mrp-empty-page {
   min-height: 100vh;
@@ -532,4 +649,13 @@
   text-align: center;
   max-width: 340px;
   width: 100%;
+}
+.mrp-empty-title {
+  font-size: 16px;
+  font-weight: var(--nj-font-weight-semibold);
+  margin-bottom: 8px;
+}
+.mrp-empty-desc {
+  font-size: var(--nj-font-size-body);
+  color: var(--nj-color-text-muted);
 }

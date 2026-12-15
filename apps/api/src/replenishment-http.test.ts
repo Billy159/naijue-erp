@@ -95,13 +95,18 @@ function createFakeStore(): ReplenishmentStorePort {
     ],
     searchProductStock: async () => [],
     createOrder: async input => ({ ...order, hallId: input.hallId, ...(input.businessDate ? { businessDate: input.businessDate } : {}) }),
-    listOrders: async (_filter, restrictHallId) => ({
-      items: restrictHallId && restrictHallId !== HALL_A ? [] : [order],
-      totalCount: restrictHallId && restrictHallId !== HALL_A ? 0 : 1,
-      totalQuantity: restrictHallId && restrictHallId !== HALL_A ? 0 : 3,
-      page: 1,
-      pageSize: 20,
-    }),
+    listOrders: async (filter, restrictHallId) => {
+      const storeOk = !restrictHallId || restrictHallId === HALL_A;
+      const productOk = !filter.productId || order.lines.some(l => l.productId === filter.productId);
+      const matched = storeOk && productOk;
+      return {
+        items: matched ? [order] : [],
+        totalCount: matched ? 1 : 0,
+        totalQuantity: matched ? 3 : 0,
+        page: 1,
+        pageSize: 20,
+      };
+    },
     getOrderDetail: async (orderId, restrictHallId) => {
       if (orderId !== ORDER_A) return null;
       if (restrictHallId && restrictHallId.toLowerCase() !== HALL_A.toLowerCase()) return null;
@@ -221,6 +226,18 @@ test("role boundaries enforce FINANCE block, SALESPERSON store isolation, and mu
     payload: { hallId: HALL_A, businessDate: "2026-02-30", authorName: "王水姣", note: "带衣架", items: [] },
   });
   assert.equal(badDateCreate.statusCode, 400);
+
+  // productId query filter on list endpoint is validated and forwarded
+  const matchedList = await app.inject({ method: "GET", url: `/replenishment/list?productId=${PROD_1}` });
+  assert.equal(matchedList.statusCode, 200);
+  assert.equal((matchedList.json() as { totalCount: number }).totalCount, 1);
+
+  const missedList = await app.inject({ method: "GET", url: "/replenishment/list?productId=00000000-0000-4000-8000-000000000000" });
+  assert.equal(missedList.statusCode, 200);
+  assert.equal((missedList.json() as { totalCount: number }).totalCount, 0);
+
+  const badProductList = await app.inject({ method: "GET", url: "/replenishment/list?productId=not-a-uuid" });
+  assert.equal(badProductList.statusCode, 400);
 
   await app.close();
 });

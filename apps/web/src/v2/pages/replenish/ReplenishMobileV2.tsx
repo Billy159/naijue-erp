@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Input } from '@arco-design/web-react';
-import type { ReplenishmentOrderSummaryDto, ReplenishmentProductStockDto, ReplenishmentPublicLineDto, ReplenishmentPublicOrderDetailDto, ReplenishmentStoreOption, ReplenishmentTrackingResultDto } from '../../../../../../packages/application/src/replenishment-contracts.ts';
+import { Input, Message, Tabs } from '@arco-design/web-react';
+import type {
+  ReplenishmentOrderSummaryDto,
+  ReplenishmentProductStockDto,
+  ReplenishmentPublicLineDto,
+  ReplenishmentPublicOrderDetailDto,
+  ReplenishmentStoreOption,
+  ReplenishmentTrackingResultDto,
+} from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import { decodeBarcodeFromRgba } from '../../../products/barcode-decoder.ts';
 import { createPublicReplenishmentClient, ReplenishmentHttpError, type PublicReplenishmentClient } from '../../../replenishment/http-client.ts';
 import { formatBeijingTime } from '../../../replenishment/print-a4.ts';
@@ -80,7 +87,8 @@ function readMobileRetries(): WithdrawConfirmTarget[] {
 function groupDetailLines(lines: readonly ReplenishmentPublicLineDto[]) {
   const m = new Map<string, { code: string; name: string; color: string; pairs: string[]; total: number }>();
   for (const l of lines) {
-    const color = colorLabelOf(l), k = `${l.productId}|${color}`;
+    const color = colorLabelOf(l);
+    const k = `${l.productId}|${color}`;
     if (!m.has(k)) m.set(k, { code: l.productCode, name: l.productName, color, pairs: [], total: 0 });
     const row = m.get(k)!;
     row.pairs.push(`${l.sizeName}×${l.quantity}`);
@@ -106,7 +114,6 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
   const [tracksByNo, setTracksByNo] = useState<Record<string, ReplenishmentTrackingResultDto>>({});
   const [busy, setBusy] = useState(false);
   const [pendingSubmit, setPendingSubmit] = useState(() => Boolean(savedPending));
-  const [toast, setToast] = useState('');
   const [linkError, setLinkError] = useState('');
   const [ordersErr, setOrdersErr] = useState('');
   const [scanning, setScanning] = useState(false);
@@ -122,20 +129,21 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
 
   const formLocked = busy || pendingSubmit;
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const scanFileInputRef = useRef<HTMLInputElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scanTimerRef = useRef<number | undefined>(undefined);
   const scanSeqRef = useRef(0);
   const timerRef = useRef<number | undefined>(undefined);
   const searchSeqRef = useRef(0);
-  const toastTimer = useRef<number | undefined>(undefined);
   const submitKey = useRef(savedPending?.key ?? `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
 
   const orderedStores = useMemo(() => buildOrderedStoreChoices(stores, null), [stores]);
-  const showToast = useCallback((m: string) => {
-    setToast(m);
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(''), 3200);
+  const showToast = useCallback((m: string, kind: 'info' | 'success' | 'warning' = 'info') => {
+    if (kind === 'success') Message.success({ content: m, duration: 2800 });
+    else if (kind === 'warning') Message.warning({ content: m, duration: 3200 });
+    else Message.info({ content: m, duration: 2800 });
   }, []);
+
   const stopCamera = useCallback(() => {
     scanSeqRef.current++;
     window.clearInterval(scanTimerRef.current);
@@ -161,9 +169,16 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
   useEffect(() => {
     if (!hallId) return;
     let cancelled = false;
-    setOrders([]); setOrdersErr(''); setExpandedOrders(new Set()); setDetailById({}); setDetailErrById({});
+    setOrders([]);
+    setOrdersErr('');
+    setExpandedOrders(new Set());
+    setDetailById({});
+    setDetailErrById({});
     try { localStorage.setItem(LS_HALL, hallId); } catch {}
-    void client.listOrders(hallId).then(r => { if (!cancelled) setOrders(r.items); }, e => { if (!cancelled) setOrdersErr(e instanceof Error ? e.message : '加载本店进度失败'); });
+    void client.listOrders(hallId).then(
+      r => { if (!cancelled) setOrders(r.items); },
+      e => { if (!cancelled) setOrdersErr(e instanceof Error ? e.message : '加载本店进度失败'); },
+    );
     return () => { cancelled = true; };
   }, [hallId, subTab, listTick, client]);
 
@@ -186,7 +201,8 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     if (formLocked) return;
     setSearch(v);
     window.clearTimeout(timerRef.current);
-    const seq = ++searchSeqRef.current, q = v.trim();
+    const seq = ++searchSeqRef.current;
+    const q = v.trim();
     if (!q) { setSuggestions([]); return; }
     timerRef.current = window.setTimeout(() => {
       void client.searchProductStock(q).then(r => { if (searchSeqRef.current === seq) setSuggestions(r.items); }, () => {});
@@ -208,38 +224,55 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     stopCamera();
     try {
       const r = await client.searchProductStock(code);
-      if (r.items[0]) { pickProd(r.items[0]); showToast(`已识别 ${r.items[0].productCode}`); }
-      else { setSearch(code); showToast(`已扫出条码 ${code}，未匹配到启用款号`); }
-    } catch { showToast(`已扫出条码 ${code}，查询商品失败请重试`); }
+      if (r.items[0]) {
+        pickProd(r.items[0]);
+        showToast(`已识别 ${r.items[0].productCode}`, 'success');
+      } else {
+        setSearch(code);
+        showToast(`已扫出条码 ${code}，未匹配到启用款号`, 'warning');
+      }
+    } catch {
+      showToast(`已扫出条码 ${code}，查询商品失败请重试`, 'warning');
+    }
   }, [client, pickProd, showToast, stopCamera]);
 
   const decodeBarcodeFromPhotoFile = async (file: File | undefined) => {
     if (!file) return;
-    showToast('正在识别吊牌条码…');
+    showToast('正在识别吊牌条码…', 'info');
     try {
-      const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('no-canvas');
-      let w = 0, h = 0;
+      let w = 0;
+      let h = 0;
       if (typeof createImageBitmap === 'function') {
         const bm = await createImageBitmap(file);
         try {
           const sc = Math.min(1, 1400 / Math.max(bm.width, bm.height));
-          w = Math.max(1, Math.round(bm.width * sc)); h = Math.max(1, Math.round(bm.height * sc));
-          canvas.width = w; canvas.height = h; ctx.drawImage(bm, 0, 0, w, h);
+          w = Math.max(1, Math.round(bm.width * sc));
+          h = Math.max(1, Math.round(bm.height * sc));
+          canvas.width = w;
+          canvas.height = h;
+          ctx.drawImage(bm, 0, 0, w, h);
         } finally { bm.close(); }
       } else {
         const url = URL.createObjectURL(file);
         try {
           const img = await new Promise<HTMLImageElement>((res, rej) => { const el = new Image(); el.onload = () => res(el); el.onerror = rej; el.src = url; });
           const sc = Math.min(1, 1400 / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
-          w = Math.max(1, Math.round((img.naturalWidth || img.width) * sc)); h = Math.max(1, Math.round((img.naturalHeight || img.height) * sc));
-          canvas.width = w; canvas.height = h; ctx.drawImage(img, 0, 0, w, h);
+          w = Math.max(1, Math.round((img.naturalWidth || img.width) * sc));
+          h = Math.max(1, Math.round((img.naturalHeight || img.height) * sc));
+          canvas.width = w;
+          canvas.height = h;
+          ctx.drawImage(img, 0, 0, w, h);
         } finally { URL.revokeObjectURL(url); }
       }
       const hit = decodeBarcodeFromRgba(ctx.getImageData(0, 0, w, h).data, w, h, true);
       if (hit) await handleDecodedBarcode(hit);
-      else showToast('未识别出条码，请凑近拍清吊牌条码或直接输货号');
-    } catch { showToast('条码图片读取失败，请重试或直接输货号'); }
+      else showToast('未识别出条码，请凑近拍清吊牌条码或直接输货号', 'warning');
+    } catch {
+      showToast('条码图片读取失败，请重试或直接输货号', 'warning');
+    }
   };
 
   const startScan = async () => {
@@ -260,7 +293,8 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
       if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
       if (scanSeqRef.current !== mySeq) { stream.getTracks().forEach(t => t.stop()); if (streamRef.current === stream) streamRef.current = null; return; }
       const nativeDet = BD ? new BD({ formats: ['code_128', 'ean_13', 'ean_8', 'code_39', 'qr_code'] }) : null;
-      const scanCanvas = document.createElement('canvas'), scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
+      const scanCanvas = document.createElement('canvas');
+      const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
       let busyFrame = false;
       scanTimerRef.current = window.setInterval(async () => {
         if (busyFrame || scanSeqRef.current !== mySeq || !videoRef.current || videoRef.current.readyState < 2) return;
@@ -269,10 +303,17 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
           let raw: string | null = null;
           if (nativeDet) { try { raw = (await nativeDet.detect(videoRef.current))[0]?.rawValue?.trim() || null; } catch {} }
           if (!raw && scanCtx && videoRef.current.videoWidth > 0 && videoRef.current.videoHeight > 0) {
-            const vw = videoRef.current.videoWidth, vh = videoRef.current.videoHeight;
-            const sx = Math.floor(vw * 0.08), sw = Math.floor(vw * 0.84), sy = Math.floor(vh * 0.28), sh = Math.floor(vh * 0.44);
-            const cw = Math.min(960, sw), ch = Math.max(1, Math.round((sh * cw) / sw));
-            scanCanvas.width = cw; scanCanvas.height = ch; scanCtx.drawImage(videoRef.current, sx, sy, sw, sh, 0, 0, cw, ch);
+            const vw = videoRef.current.videoWidth;
+            const vh = videoRef.current.videoHeight;
+            const sx = Math.floor(vw * 0.08);
+            const sw = Math.floor(vw * 0.84);
+            const sy = Math.floor(vh * 0.28);
+            const sh = Math.floor(vh * 0.44);
+            const cw = Math.min(960, sw);
+            const ch = Math.max(1, Math.round((sh * cw) / sw));
+            scanCanvas.width = cw;
+            scanCanvas.height = ch;
+            scanCtx.drawImage(videoRef.current, sx, sy, sw, sh, 0, 0, cw, ch);
             raw = decodeBarcodeFromRgba(scanCtx.getImageData(0, 0, cw, ch).data, cw, ch, false);
           }
           if (scanSeqRef.current === mySeq && raw) await handleDecodedBarcode(raw);
@@ -288,7 +329,8 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
   const tap = (pr: ReplenishmentProductStockDto, color: string, sz: { skuId: string; sizeName: string; stock: string | null }, delta: number) => {
     if (formLocked) return;
     setCart(old => {
-      const next = Math.min(9999, Math.max(0, (old[sz.skuId]?.quantity ?? 0) + delta)), c = { ...old };
+      const next = Math.min(9999, Math.max(0, (old[sz.skuId]?.quantity ?? 0) + delta));
+      const c = { ...old };
       if (!next) delete c[sz.skuId];
       else c[sz.skuId] = { skuId: sz.skuId, productCode: pr.productCode, productName: pr.productName, colorName: color, sizeName: sz.sizeName, quantity: next, stockRef: sz.stock };
       return c;
@@ -305,7 +347,10 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     let num = overrideVal ?? 0;
     if (overrideVal === undefined) {
       const t = qtyEdit.draft.trim();
-      if (!/^\d{1,4}$/.test(t)) { setQtyEdit(prev => (prev ? { ...prev, error: '请输入 0 至 9999 的整数' } : null)); return; }
+      if (!/^\d{1,4}$/.test(t)) {
+        setQtyEdit(prev => (prev ? { ...prev, error: '请输入 0 至 9999 的整数' } : null));
+        return;
+      }
       num = Number(t);
     }
     setCart(old => {
@@ -319,46 +364,72 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
 
   const submit = async () => {
     const items = Object.values(cart).map(i => ({ skuId: i.skuId, quantity: i.quantity }));
-    if (!hallId) { showToast('请选择所属门店'); return; }
-    if (!items.length && !note.trim()) { showToast('请先轻点尺码选货或填写备注'); return; }
-    setBusy(true); setPendingSubmit(true);
+    if (!hallId) { showToast('请选择所属门店', 'warning'); return; }
+    if (!items.length && !note.trim()) { showToast('请先轻点尺码选货或填写备注', 'warning'); return; }
+    setBusy(true);
+    setPendingSubmit(true);
     const reqKey = submitKey.current;
     saveMobilePendingCreate({ key: reqKey, hallId, authorName, note, cart });
     try {
       const r = await client.createOrder({ hallId, authorName, note, clientRequestKey: reqKey, items });
-      removeMobilePendingCreate(reqKey); setPendingSubmit(false);
+      removeMobilePendingCreate(reqKey);
+      setPendingSubmit(false);
       submitKey.current = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      setCart({}); setNote(''); setActiveProduct(null); setSearch(''); setSubTab('list');
+      setCart({});
+      setNote('');
+      setActiveProduct(null);
+      setSearch('');
+      setSubTab('list');
       const bufMins = Math.max(0, Math.round((new Date(r.order.printReadyAt).getTime() - new Date(r.order.createdAt).getTime()) / 60000));
-      showToast(r.order.status === 'WITHDRAWN' ? `原补货单 ${r.order.number} 已创建并已撤回` : r.order.canWithdraw && bufMins > 0 ? `已提交 ${r.order.number}！${bufMins} 分钟内可撤回` : `已提交 ${r.order.number}`);
+      showToast(
+        r.order.status === 'WITHDRAWN'
+          ? `原补货单 ${r.order.number} 已创建并已撤回`
+          : r.order.canWithdraw && bufMins > 0
+            ? `已提交 ${r.order.number}（${bufMins} 分钟内可撤回）`
+            : `已提交 ${r.order.number}`,
+        'success',
+      );
       setListTick(v => v + 1);
     } catch (e) {
       if (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429) {
-        removeMobilePendingCreate(reqKey); setPendingSubmit(false);
+        removeMobilePendingCreate(reqKey);
+        setPendingSubmit(false);
       }
-      showToast(e instanceof Error ? e.message : '提交失败，请重试确认');
-    } finally { setBusy(false); }
+      showToast(e instanceof Error ? e.message : '提交失败，请重试确认', 'warning');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const executeWithdraw = async (target: WithdrawConfirmTarget) => {
     if (formLocked) return;
-    setWithdrawConfirm(null); setBusy(true);
+    setWithdrawConfirm(null);
+    setBusy(true);
     try { localStorage.setItem(`${LS_RETRY_PREFIX}${target.id}`, JSON.stringify({ id: target.id, number: target.number, hallId: target.hallId })); } catch {}
     setRetryWithdraws(readMobileRetries());
     try {
-      const r = await client.withdrawOrder(target.id, target.hallId), next: Record<string, CartItem> = {};
+      const r = await client.withdrawOrder(target.id, target.hallId);
+      const next: Record<string, CartItem> = {};
       for (const l of r.order.lines) next[l.skuId] = { skuId: l.skuId, productCode: l.productCode, productName: l.productName, colorName: colorLabelOf(l), sizeName: l.sizeName, quantity: l.quantity, stockRef: l.sourceStock ?? null };
       try { localStorage.removeItem(`${LS_RETRY_PREFIX}${target.id}`); } catch {}
-      setRetryWithdraws(readMobileRetries()); setHallId(r.order.hallId); setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName); setCart(next); setNote(r.order.note); setSubTab('form');
-      showToast(`已撤回 ${r.order.number}，原单明细已带回填单页`);
+      setRetryWithdraws(readMobileRetries());
+      setHallId(r.order.hallId);
+      setAuthorName(r.order.authorName === '未填写' ? '' : r.order.authorName);
+      setCart(next);
+      setNote(r.order.note);
+      setSubTab('form');
+      showToast(`已撤回 ${r.order.number}，原单明细已带回填单页`, 'success');
       setListTick(v => v + 1);
     } catch (e) {
       if (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
         try { localStorage.removeItem(`${LS_RETRY_PREFIX}${target.id}`); } catch {}
-        setRetryWithdraws(readMobileRetries()); setListTick(v => v + 1);
+        setRetryWithdraws(readMobileRetries());
+        setListTick(v => v + 1);
       }
-      showToast(e instanceof Error ? e.message : '撤回失败，可点上方「重试恢复」找回原单');
-    } finally { setBusy(false); }
+      showToast(e instanceof Error ? e.message : '撤回失败，可点上方「重试恢复」找回原单', 'warning');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const loadOrderDetail = async (order: ReplenishmentOrderSummaryDto) => {
@@ -378,7 +449,10 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
 
   const toggleOrderDetail = async (order: ReplenishmentOrderSummaryDto) => {
     const id = order.id;
-    if (expandedOrders.has(id)) { setExpandedOrders(prev => { const n = new Set(prev); n.delete(id); return n; }); return; }
+    if (expandedOrders.has(id)) {
+      setExpandedOrders(prev => { const n = new Set(prev); n.delete(id); return n; });
+      return;
+    }
     setExpandedOrders(prev => new Set(prev).add(id));
     if (!detailById[id]) await loadOrderDetail(order);
   };
@@ -387,8 +461,8 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     return (
       <div className="nj-theme mrp-empty-page">
         <div className="mrp-empty-card">
-          <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>杰卫亚补货表链接不可用</div>
-          <div style={{ fontSize: 13, color: 'var(--nj-color-text-muted)' }}>{linkError}</div>
+          <div className="mrp-empty-title">杰卫亚补货表链接不可用</div>
+          <div className="mrp-empty-desc">{linkError}</div>
         </div>
       </div>
     );
@@ -405,7 +479,9 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
       const k = `${it.productCode}|${it.colorName}`;
       if (!m.has(k)) m.set(k, { code: it.productCode, color: it.colorName, pairs: [], total: 0, skuIds: [] });
       const r = m.get(k)!;
-      r.pairs.push(`${it.sizeName}×${it.quantity}`); r.total += it.quantity; r.skuIds.push(it.skuId);
+      r.pairs.push(`${it.sizeName}×${it.quantity}`);
+      r.total += it.quantity;
+      r.skuIds.push(it.skuId);
     }
     return [...m.values()];
   })();
@@ -428,34 +504,52 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     <div className="nj-theme mrp-shell">
       <div className="mrp-header">
         <div className="mrp-title">杰卫亚补货表</div>
-        <div className="mrp-tabs">
-          <button type="button" disabled={busy} onClick={() => setSubTab('form')} className={`mrp-tab${subTab === 'form' ? ' is-active' : ''}`}>填补货单</button>
-          <button type="button" disabled={busy} onClick={() => setSubTab('list')} className={`mrp-tab${subTab === 'list' ? ' is-active' : ''}`}>
-            本店进度{pendingCount > 0 ? <span className="mrp-tab-badge">{pendingCount}</span> : null}
-          </button>
-        </div>
+        <Tabs
+          className="mrp-tabs"
+          type="line"
+          activeTab={subTab}
+          onChange={key => { if (!busy) setSubTab(key as 'form' | 'list'); }}
+        >
+          <Tabs.TabPane key="form" title="填补货单" />
+          <Tabs.TabPane
+            key="list"
+            title={(
+              <span className="mrp-tab-title">
+                <span>本店进度</span>
+                {pendingCount > 0 ? <span className="mrp-tab-badge">{pendingCount}</span> : null}
+              </span>
+            )}
+          />
+        </Tabs>
       </div>
-
-      {toast ? <div className="mrp-toast" role="status">{toast}</div> : null}
 
       {scanning ? (
         <div className="mrp-scan-overlay">
           {!cameraFallbackHint ? (
             <div className="mrp-scan-viewport">
-              <video ref={videoRef} playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <video ref={videoRef} playsInline muted className="mrp-scan-video" />
               <div aria-hidden="true" className="mrp-scan-frame" />
             </div>
           ) : (
             <div className="mrp-scan-fallback">{cameraFallbackHint}</div>
           )}
-          <div style={{ color: 'var(--nj-color-surface)', fontSize: 13, textAlign: 'center' }}>
+          <div className="mrp-scan-tip">
             {cameraFallbackHint ? '支持拍一张清晰的吊牌条码照本地识别' : '将吊牌一维条码对准蓝框'}
           </div>
           <div className="mrp-scan-actions">
-            <label className="mrp-scan-upload">
-              拍吊牌照片识别
-              <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; void decodeBarcodeFromPhotoFile(f); }} />
-            </label>
+            <input
+              ref={scanFileInputRef}
+              className="mrp-hidden-input"
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={e => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                void decodeBarcodeFromPhotoFile(f);
+              }}
+            />
+            <UiButton type="primary" onClick={() => scanFileInputRef.current?.click()}>拍吊牌照片识别</UiButton>
             <UiButton onClick={stopCamera}>关闭</UiButton>
           </div>
         </div>
@@ -467,7 +561,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
         width={340}
         title="修改补货件数"
         onCancel={() => setQtyEdit(null)}
-        footer={
+        footer={(
           <div className="mrp-modal-footer-split">
             <UiButton type="text" status="danger" onClick={() => commitQtyEdit(0)}>清零移除</UiButton>
             <div className="mrp-modal-footer-actions">
@@ -475,17 +569,18 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
               <UiButton type="primary" onClick={() => commitQtyEdit()}>确定</UiButton>
             </div>
           </div>
-        }
+        )}
       >
         {qtyEdit ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 12, color: 'var(--nj-color-text-muted)' }}>
+          <div className="mrp-modal-stack">
+            <div className="mrp-muted-sub">
               {qtyEdit.target.product.productCode} · {qtyEdit.target.colorLabel} / {qtyEdit.target.size.sizeName}（总仓余 {qtyEdit.target.size.stock ?? '—'}）
             </div>
             <div className="mrp-qty-row">
               <UiButton aria-label="减少一件" onClick={() => setQtyEdit(prev => prev ? { ...prev, draft: String(Math.max(0, (Number(prev.draft) || 0) - 1)), error: '' } : null)}>−</UiButton>
-              <Input
+              <UiFilterInput
                 className="mrp-qty-input"
+                allowClear={false}
                 inputMode="numeric"
                 autoFocus
                 aria-label="补货件数"
@@ -495,7 +590,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
               />
               <UiButton aria-label="增加一件" onClick={() => setQtyEdit(prev => prev ? { ...prev, draft: String(Math.min(9999, (Number(prev.draft) || 0) + 1)), error: '' } : null)}>+</UiButton>
             </div>
-            {qtyEdit.error ? <div style={{ fontSize: 12, color: 'var(--nj-color-error-text)' }}>{qtyEdit.error}</div> : null}
+            {qtyEdit.error ? <div className="mrp-error-text">{qtyEdit.error}</div> : null}
           </div>
         ) : null}
       </UiModal>
@@ -506,18 +601,18 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
         width={340}
         title={withdrawConfirm?.isRetry ? '确认重试恢复原单？' : '确认撤回补货单？'}
         onCancel={() => setWithdrawConfirm(null)}
-        footer={
+        footer={(
           <>
             <UiButton onClick={() => setWithdrawConfirm(null)}>{withdrawConfirm?.isRetry ? '暂不恢复' : '先不撤回'}</UiButton>
             <UiButton type="primary" status="danger" onClick={() => { if (withdrawConfirm) void executeWithdraw(withdrawConfirm); }}>
               {withdrawConfirm?.isRetry ? '确认恢复并覆盖' : hasDraft ? '确认撤回并覆盖' : '确认撤回'}
             </UiButton>
           </>
-        }
+        )}
       >
         {withdrawConfirm ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <p style={{ margin: 0, lineHeight: 1.6 }}>
+          <div className="mrp-modal-stack">
+            <p className="mrp-modal-copy">
               {withdrawConfirm.isRetry
                 ? <>继续恢复 <strong className="mrp-search-code">{withdrawConfirm.number}</strong> 的原单明细将覆盖当前填单页草稿，确认继续吗？</>
                 : <>撤回 <strong className="mrp-search-code">{withdrawConfirm.number}</strong> 后，原单将作废，已填货品与备注会自动带回填单页方便修改重提。</>}
@@ -601,7 +696,8 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
                   </div>
                   <div className="mrp-color-row">
                     {activeProduct.colors.map(c => {
-                      const ck = colorKeyOf(c), lbl = colorLabelOf(c);
+                      const ck = colorKeyOf(c);
+                      const lbl = colorLabelOf(c);
                       const pCnt = c.sizes.reduce((a, sz) => a + (cart[sz.skuId]?.quantity ?? 0), 0);
                       const act = ck === colorKeyOf(colorObj);
                       return (
@@ -639,25 +735,28 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
             <div className="mrp-card mrp-card--flush">
               <div className="mrp-cart-head">
                 <strong>已添加补货</strong>
-                <span style={{ color: 'var(--nj-color-text-muted)', fontVariantNumeric: 'tabular-nums' }}>{styleCount} 款 · {totalQty} 件</span>
+                <span className="mrp-cart-summary">{styleCount} 款 · {totalQty} 件</span>
               </div>
               {!groupedCart.length ? (
                 <div className="mrp-cart-empty">暂未添加商品</div>
               ) : (
-                <table className="mrp-cart-table">
-                  <tbody>
-                    {groupedCart.map(r => (
-                      <tr key={`${r.code}-${r.color}`}>
-                        <td><strong className="mrp-search-code">{r.code}</strong> {r.color}</td>
-                        <td style={{ color: 'var(--nj-color-text-secondary)' }}>{r.pairs.join('、')}</td>
-                        <td style={{ textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{r.total}</td>
-                        <td>
-                          <UiCellLink status="danger" disabled={formLocked} onClick={() => setCart(old => { const c = { ...old }; for (const id of r.skuIds) delete c[id]; return c; })}>删</UiCellLink>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="mrp-cart-list">
+                  {groupedCart.map(r => (
+                    <div key={`${r.code}-${r.color}`} className="mrp-cart-row">
+                      <div className="mrp-cart-row-main">
+                        <div className="mrp-cart-row-title">
+                          <strong className="mrp-search-code">{r.code}</strong>
+                          <span className="mrp-cart-row-color">{r.color}</span>
+                        </div>
+                        <div className="mrp-cart-row-sizes">{r.pairs.join('、')}</div>
+                      </div>
+                      <div className="mrp-cart-row-right">
+                        <strong className="mrp-cart-row-qty">{r.total} 件</strong>
+                        <UiCellLink status="danger" disabled={formLocked} onClick={() => setCart(old => { const c = { ...old }; for (const id of r.skuIds) delete c[id]; return c; })}>删</UiCellLink>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
 
@@ -682,7 +781,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
           {ordersErr ? (
             <UiAlertBar tone="danger" label="加载失败">{ordersErr}</UiAlertBar>
           ) : !orders.length ? (
-            <div style={{ padding: 40, textAlign: 'center', color: 'var(--nj-color-text-muted)', fontSize: 13 }}>本店暂无补货记录</div>
+            <div className="mrp-list-empty">本店暂无补货记录</div>
           ) : (
             orders.map(o => {
               const isDone = o.status === 'COMPLETED';
@@ -692,69 +791,75 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
               const detailErr = detailErrById[o.id];
               const groupedLines = detail ? groupDetailLines(detail.lines) : [];
               return (
-                <div key={o.id} className="mrp-card" style={{ gap: 8 }}>
+                <div key={o.id} className="mrp-card mrp-order-card">
                   <div className="mrp-order-head">
                     <strong className="mrp-search-code">{o.number}</strong>
-                    <UiStatusTag tone={isDone ? 'success' : 'warning'} label={isDone ? '已完成' : '待处理'} />
+                    {isDone ? <UiStatusTag tone="success" label="已完成" />
+                      : o.canWithdraw ? <UiStatusTag tone="info" label="缓冲中" />
+                        : <UiStatusTag tone="warning" label="待处理" />}
                   </div>
                   <div className="mrp-order-meta">{formatBeijingTime(o.createdAt)} · {o.authorName} · 共 {o.totalQuantity} 件</div>
                   <div className="mrp-order-cats">
                     <div className="mrp-cat-tags">
-                      {o.categories.length ? o.categories.map(c => <span key={c.categoryName} className="mrp-cat-tag">{c.categoryName} {c.quantity}</span>) : <span style={{ color: 'var(--nj-color-text-muted)', fontSize: 12 }}>仅备注</span>}
+                      {o.categories.length ? o.categories.map(c => <span key={c.categoryName} className="mrp-cat-tag">{c.categoryName} {c.quantity}</span>) : <span className="mrp-muted-sub">仅备注</span>}
                     </div>
                     {o.totalQuantity > 0 ? <UiCellLink onClick={() => void toggleOrderDetail(o)}>{isExpanded ? '收起明细 ▴' : '看明细 ▾'}</UiCellLink> : null}
                   </div>
                   {isExpanded ? (
                     <div className="mrp-detail-box">
                       {detailLoading ? (
-                        <div style={{ color: 'var(--nj-color-text-muted)', textAlign: 'center', padding: '6px 0' }}>正在加载商品明细…</div>
+                        <div className="mrp-detail-loading">正在加载商品明细…</div>
                       ) : detailErr ? (
-                        <div style={{ color: 'var(--nj-color-error-text)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div className="mrp-detail-error">
                           <span>{detailErr}</span>
                           <UiCellLink onClick={() => void loadOrderDetail(o)}>重试</UiCellLink>
                         </div>
                       ) : !groupedLines.length ? (
-                        <div style={{ color: 'var(--nj-color-text-muted)' }}>无商品明细</div>
+                        <div className="mrp-muted-sub">无商品明细</div>
                       ) : (
                         groupedLines.map(row => (
                           <div key={`${row.code}-${row.color}`} className="mrp-detail-row">
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <div><strong className="mrp-search-code">{row.code}</strong><span style={{ color: 'var(--nj-color-text-secondary)', marginLeft: 6 }}>{row.color}</span></div>
-                              <div style={{ color: 'var(--nj-color-text-secondary)', marginTop: 2 }}>{row.pairs.join('、')}</div>
+                            <div className="mrp-detail-row-main">
+                              <div>
+                                <strong className="mrp-search-code">{row.code}</strong>
+                                <span className="mrp-detail-row-color">{row.color}</span>
+                              </div>
+                              <div className="mrp-detail-row-pairs">{row.pairs.join('、')}</div>
                             </div>
-                            <strong style={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>{row.total}件</strong>
+                            <strong className="mrp-detail-row-qty">{row.total}件</strong>
                           </div>
                         ))
                       )}
                     </div>
                   ) : null}
-                  {o.note ? <div style={{ color: 'var(--nj-color-text-secondary)', fontSize: 12 }}>备注：{o.note}</div> : null}
+                  {o.note ? <div className="mrp-order-note">备注：{o.note}</div> : null}
                   {o.canWithdraw && o.source === 'WECHAT' ? (
-                    <div className="mrp-order-sep" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <UiStatusTag tone="info" label="缓冲期内可撤回" />
+                    <div className="mrp-order-sep mrp-order-row-between">
+                      <span className="mrp-muted-sub">缓冲期内可撤回修改</span>
                       <UiCellLink status="danger" disabled={formLocked} onClick={() => setWithdrawConfirm({ id: o.id, number: o.number, hallId: o.hallId })}>撤回</UiCellLink>
                     </div>
                   ) : null}
                   {isDone && o.trackings.map((tk, idx) => {
                     const tr = tracksByNo[tk.no];
+                    const queryUrl = tr?.queryUrl ?? `https://www.kuaidi100.com/chaxun?nu=${encodeURIComponent(tk.no)}`;
                     return (
-                      <div key={tk.no} className="mrp-order-sep" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <span className="mrp-search-code" style={{ fontSize: 12 }}>{o.trackings.length > 1 ? `箱${idx + 1} · ` : ''}{tk.carrier} {tk.no}</span>
-                          <UiCellLink onClick={() => { void navigator.clipboard?.writeText(tk.no).catch(() => {}); showToast(`已复制 ${tk.no}`); }}>复制</UiCellLink>
+                      <div key={tk.no} className="mrp-order-sep mrp-order-track-wrap">
+                        <div className="mrp-order-row-between">
+                          <span className="mrp-search-code mrp-track-no">{o.trackings.length > 1 ? `箱${idx + 1} · ` : ''}{tk.carrier} {tk.no}</span>
+                          <UiCellLink onClick={() => { void navigator.clipboard?.writeText(tk.no).catch(() => {}); showToast(`已复制 ${tk.no}`, 'success'); }}>复制</UiCellLink>
                         </div>
                         {tr?.tracks.length ? (
                           <div className="mrp-track-box">{tr.tracks[0]!.time} {tr.tracks[0]!.description}</div>
                         ) : (
-                          <div className="mrp-track-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <div className="mrp-track-box mrp-order-row-between">
                             <span>点击直查完整物流</span>
-                            <a href={tr?.queryUrl ?? `https://www.kuaidi100.com/chaxun?nu=${encodeURIComponent(tk.no)}`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--nj-color-primary)', textDecoration: 'none' }}>查轨迹 →</a>
+                            <UiCellLink onClick={() => window.open(queryUrl, '_blank', 'noopener,noreferrer')}>查轨迹 →</UiCellLink>
                           </div>
                         )}
                       </div>
                     );
                   })}
-                  {isDone && !o.trackings.length ? <div className="mrp-order-sep" style={{ color: 'var(--nj-color-text-muted)', fontSize: 12 }}>已完成（无单号 / 自送）</div> : null}
+                  {isDone && !o.trackings.length ? <div className="mrp-order-sep mrp-muted-sub">已完成（无单号 / 自送）</div> : null}
                 </div>
               );
             })

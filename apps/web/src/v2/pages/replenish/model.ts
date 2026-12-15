@@ -7,8 +7,8 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import { buildReplenishmentMatrixGroups } from '../../../replenishment/print-a4.ts';
 import { createStaffSettingsHttpReader } from '../../../staff-settings/http-client.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
-import type { UiSelectChoice, UiSizeMatrixCellMeta, UiSizeMatrixRow, UiSizeMatrixSection } from '../../ui/index.ts';
-import { inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
+import type { UiSelectChoice, UiSizeMatrixCellMeta, UiSizeMatrixRow, UiSizeMatrixSection, WarehouseOptions } from '../../ui/index.ts';
+import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 
 export interface ReplenishStaffOption {
   readonly id: string;
@@ -98,6 +98,26 @@ export function buildOrderedStoreChoices(stores: readonly ReplenishmentStoreOpti
   });
   list.sort((a, b) => Number(b.isMine) - Number(a.isMine) || a.provinceRank - b.provinceRank || a.province.localeCompare(b.province, 'zh-CN') || Number(b.isHz) - Number(a.isHz) || Number(b.isMain) - Number(a.isMain) || a.city.localeCompare(b.city, 'zh-CN') || a.store.hallName.localeCompare(b.store.hallName, 'zh-CN'));
   return list.map(i => ({ value: i.store.hallId, label: i.store.hallName, ...(i.city ? { meta: i.city } : {}), ...(i.isMine ? { badge: '我的营业厅' } : {}), search: `${i.store.hallName} ${i.province} ${i.city} ${i.initials}${i.isMine ? ' 我的营业厅 本厅' : ''}` }));
+}
+
+export function buildStoreWarehouseOptions(stores: readonly ReplenishmentStoreOption[], currentHallId: string | null): WarehouseOptions {
+  const mapped = stores.map(s => ({ id: s.hallId, name: s.hallName }));
+  const mainWarehouseId = findMainWarehouseId(mapped);
+  return {
+    employeeWarehouseId: currentHallId ?? '',
+    ...(mainWarehouseId ? { mainWarehouseId } : {}),
+    warehouses: stores.map(s => {
+      const province = inferWarehouseProvince(s.hallName);
+      const city = inferWarehouseCity(s.hallName);
+      return {
+        id: s.hallId,
+        name: s.hallName,
+        ...(province ? { province } : {}),
+        city,
+        initials: inferWarehouseInitials(s.hallName, city),
+      };
+    }),
+  };
 }
 
 export function inferCourierLabel(no: string): string {
@@ -196,14 +216,30 @@ export function buildEditorMatrixSections(rows: readonly ReplenishEditorRow[], q
 }
 
 export function buildDetailMatrixSections(lines: readonly ReplenishmentLineDto[]): readonly UiSizeMatrixSection[] {
-  return buildReplenishmentMatrixGroups(lines).map(g => ({
-    sizeGroupId: g.groupKey, sizeGroupName: g.label, sizes: g.sizes.map(sz => ({ id: sz, name: sz })),
-    rows: g.rows.map((r): UiSizeMatrixRow => {
-      const quantities: Record<string, string> = {}, quantityDisplay: Record<string, string> = {};
-      for (const sz of g.sizes) { const q = r.qtyBySize[sz] ?? 0; quantities[sz] = q > 0 ? String(q) : ''; if (r.qtyDisplayBySize[sz]) quantityDisplay[sz] = r.qtyDisplayBySize[sz]!; }
-      return { key: `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`, productId: r.productId, productCode: r.productCode, productName: r.productName, color: r.colorName, fit: r.fitName || '—', quantities, quantityDisplay };
-    }),
-  }));
+  const groupSizesByProd = new Map<string, readonly string[]>();
+  for (const l of lines) {
+    if (l.sizeGroupSizes?.length && !groupSizesByProd.has(l.productId)) {
+      groupSizesByProd.set(l.productId, l.sizeGroupSizes);
+    }
+  }
+  return buildReplenishmentMatrixGroups(lines).map(g => {
+    const orderedSizes: string[] = [];
+    const seen = new Set<string>();
+    const addSize = (sz: string) => { if (sz && !seen.has(sz)) { seen.add(sz); orderedSizes.push(sz); } };
+    for (const r of g.rows) {
+      for (const sz of groupSizesByProd.get(r.productId) ?? []) addSize(sz);
+    }
+    for (const sz of g.sizes) addSize(sz);
+    const fullSizes = orderedSizes.length ? orderedSizes : [...g.sizes];
+    return {
+      sizeGroupId: g.groupKey, sizeGroupName: g.label, sizes: fullSizes.map(sz => ({ id: sz, name: sz })),
+      rows: g.rows.map((r): UiSizeMatrixRow => {
+        const quantities: Record<string, string> = {}, quantityDisplay: Record<string, string> = {};
+        for (const sz of fullSizes) { const q = r.qtyBySize[sz] ?? 0; quantities[sz] = q > 0 ? String(q) : ''; if (r.qtyDisplayBySize[sz]) quantityDisplay[sz] = r.qtyDisplayBySize[sz]!; }
+        return { key: `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`, productId: r.productId, productCode: r.productCode, productName: r.productName, color: r.colorName, fit: r.fitName || '—', quantities, quantityDisplay };
+      }),
+    };
+  });
 }
 
 export interface RetryWithdrawItem { readonly id: string; readonly number: string }
@@ -247,18 +283,19 @@ export const saveTransferReqKey = (aid: string, oid: string, val: PendingTransfe
 export interface ReplenishListViewMemory {
   readonly draft: ReplenishmentListFilter;
   readonly applied: ReplenishmentListFilter;
+  readonly productLabel?: string;
   readonly page: number;
   readonly pageSize: 20 | 50 | 100 | 200;
   readonly more: boolean;
 }
 const listViewMemoryByAccount = new Map<string, ReplenishListViewMemory>();
-export const emptyReplenishFilter = (): ReplenishmentListFilter => ({ startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' });
+export const emptyReplenishFilter = (): ReplenishmentListFilter => ({ startDate: null, endDate: null, status: 'ALL', hallId: null, productId: null, keyword: '' });
 export function loadReplenishListViewMemory(accountId: string): ReplenishListViewMemory {
   const saved = listViewMemoryByAccount.get(accountId);
-  if (saved) return { draft: { ...saved.draft }, applied: { ...saved.applied }, page: saved.page, pageSize: saved.pageSize, more: saved.more };
+  if (saved) return { draft: { ...saved.draft }, applied: { ...saved.applied }, ...(saved.productLabel ? { productLabel: saved.productLabel } : {}), page: saved.page, pageSize: saved.pageSize, more: saved.more };
   const empty = emptyReplenishFilter();
   return { draft: { ...empty }, applied: { ...empty }, page: 1, pageSize: 20, more: false };
 }
 export function saveReplenishListViewMemory(accountId: string, state: ReplenishListViewMemory): void {
-  listViewMemoryByAccount.set(accountId, { draft: { ...state.draft }, applied: { ...state.applied }, page: state.page, pageSize: state.pageSize, more: state.more });
+  listViewMemoryByAccount.set(accountId, { draft: { ...state.draft }, applied: { ...state.applied }, ...(state.productLabel ? { productLabel: state.productLabel } : {}), page: state.page, pageSize: state.pageSize, more: state.more });
 }
