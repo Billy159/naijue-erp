@@ -40,10 +40,11 @@ export interface ProductRoutesOptions {
   readonly extensions: SourceConfirmedApplicationReadAuthorization | null;
   readonly media?: ProductMediaConfiguration | undefined;
   readonly colorPhotoUpload?: ((request: FastifyRequest, reply: FastifyReply) => Promise<unknown>) | null;
+  readonly mvccCache?: import("../../../../adapters/postgres/src/mvcc-domain-cache.ts").MvccDomainCache | undefined;
 }
 
 export function registerProductRoutes(app: FastifyInstance, input: ProductRoutesOptions): void {
-  const { pool, options, auth, capacity, issuer, maintenanceProof, policies, extensions, media } = input;
+  const { pool, options, auth, capacity, issuer, maintenanceProof, policies, extensions, media, mvccCache } = input;
   const { authenticate } = auth;
   const now = options.authentication.now;
 
@@ -52,7 +53,7 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
   }
 
   const productReader = issuer
-    ? new PostgresProductQueryReader(pool, null, null, issuer.ordinaryRead)
+    ? new PostgresProductQueryReader(pool, null, null, issuer.ordinaryRead, mvccCache)
     : new PostgresProductQueryReader(pool, null, null);
   let productMedia = options.productMedia;
 
@@ -127,7 +128,7 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
       authenticate,
       dependencies: {
         authorization: extensions.productManagement,
-        reader: issuer ? new PostgresProductManagementQueryReader(pool, null, null, issuer.ordinaryRead) : new PostgresProductManagementQueryReader(pool),
+        reader: issuer ? new PostgresProductManagementQueryReader(pool, null, null, issuer.ordinaryRead, mvccCache) : new PostgresProductManagementQueryReader(pool),
       },
     }));
     if (issuer) {

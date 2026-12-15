@@ -11,6 +11,7 @@ export interface UiSidebarProps {
   brandMark: React.ReactNode; brandName: string; groups: UiNavigationGroup[];
   selectedKey: string; expandedGroups: string[]; onExpandedGroupsChange: (keys: string[]) => void;
   onNavigate?: (key: string) => void;
+  onPrefetch?: (key: string) => void;
   getItemHref?: (key: string) => string;
   account?: React.ReactNode; label?: string;
 }
@@ -27,7 +28,7 @@ export function shouldHandleSidebarClickAsSpa(event: {
   return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 
-export function UiSidebar({ brandMark, brandName, groups, selectedKey, expandedGroups, onExpandedGroupsChange, onNavigate, getItemHref, account, label = '主导航' }: UiSidebarProps) {
+export function UiSidebar({ brandMark, brandName, groups, selectedKey, expandedGroups, onExpandedGroupsChange, onNavigate, onPrefetch, getItemHref, account, label = '主导航' }: UiSidebarProps) {
   return (
     <aside className="nj-theme nj-sidebar">
       <div className="nj-brand"><span>{brandMark}</span><strong>{brandName}</strong></div>
@@ -59,6 +60,8 @@ export function UiSidebar({ brandMark, brandName, groups, selectedKey, expandedG
                           href={href}
                           className={`nj-nav-link${isCurrent ? ' nj-nav-current' : ''}`}
                           aria-current={isCurrent ? 'page' : undefined}
+                          onMouseEnter={() => onPrefetch?.(item.key)}
+                          onFocus={() => onPrefetch?.(item.key)}
                           onClick={event => {
                             if (!shouldHandleSidebarClickAsSpa(event)) return;
                             event.preventDefault();
@@ -76,6 +79,8 @@ export function UiSidebar({ brandMark, brandName, groups, selectedKey, expandedG
                         className={isCurrent ? 'nj-nav-current' : ''}
                         aria-current={isCurrent ? 'page' : undefined}
                         aria-disabled={item.disabled || !onNavigate}
+                        onMouseEnter={() => { if (!item.disabled) onPrefetch?.(item.key); }}
+                        onFocus={() => { if (!item.disabled) onPrefetch?.(item.key); }}
                         onClick={() => { if (!item.disabled) onNavigate?.(item.key); }}
                       >
                         {item.label}

@@ -1,4 +1,3 @@
-import './labels.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   checkLabelBridgeCompletedJobs,

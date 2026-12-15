@@ -1,4 +1,4 @@
-import type { PgClient, PgPool } from "./pg-transactions.ts";
+import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQuery } from "./pg-transactions.ts";
 import { ProductColorPhotoError, type ColorPhotoMime, type ColorPhotoSlot, type ColorPhotoSource, type ProductColorGroup, type ProductColorPhotoQueueResult, type ProductColorPhotoRow, type ProductColorPhotosDetail, type ProductColorPhotoStorePort, type ProductColorPhotoSummary, type RetouchedImageRole, type RetouchedProductImageRow } from "../../../packages/application/src/product-color-photo-ports.ts";
 
 function mapRow(r: Record<string, unknown>): ProductColorPhotoRow {
@@ -19,21 +19,27 @@ function buildGroups(colors: readonly { readonly colorId: string; readonly color
 
 export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePort {
   private readonly pool: PgPool;
-  constructor(pool: PgPool) { this.pool = pool; }
+  private readonly mvccCache: import("./mvcc-domain-cache.ts").MvccDomainCache | undefined;
+  constructor(pool: PgPool, mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache) { this.pool = pool; this.mvccCache = mvccCache; }
   private async withClient<T>(fn: (client: PgClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     try { return await fn(client); } finally { client.release(); }
   }
+  private cachedRead<T>(domains: readonly ("CATALOG" | "PURCHASES" | "PHOTOS")[], bucket: string, key: string, fn: (q: PgQuery) => Promise<T>, max = 128): Promise<T> {
+    if (!this.mvccCache) return this.withClient(c => fn((s, v) => c.query(s, v)));
+    return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "ColorPhotos" }, query => this.mvccCache!.getOrCompute(query, domains, bucket, key, () => fn(query), max));
+  }
   async getPublicToken(): Promise<string> {
-    return this.withClient(async c => {
-      const token = (await c.query("SELECT public_token FROM naijue_erp.product_color_photo_config WHERE id = 1")).rows[0]?.public_token;
+    return this.cachedRead(["PHOTOS"], "pcp:token", "1", async q => {
+      const token = (await q("SELECT public_token FROM naijue_erp.product_color_photo_config WHERE id = 1")).rows[0]?.public_token;
       if (typeof token !== "string" || !token) throw new ProductColorPhotoError("SCHEMA_NOT_READY", "商品实拍图配置尚未初始化", 503);
       return token;
-    });
+    }, 4);
   }
   async listQueue(input: { readonly tab: "pending" | "done"; readonly query: string; readonly limit: number; readonly offset?: number }): Promise<ProductColorPhotoQueueResult> {
-    return this.withClient(async client => {
-      const q = input.query.trim(), hasQuery = q.length > 0, qLike = `%${q.replace(/[%_\\]/g, "\\$&")}%`, offset = Math.max(0, Math.floor(input.offset ?? 0));
+    const q = input.query.trim(), hasQuery = q.length > 0, qLike = `%${q.replace(/[%_\\]/g, "\\$&")}%`, offset = Math.max(0, Math.floor(input.offset ?? 0));
+    return this.cachedRead(["CATALOG", "PURCHASES", "PHOTOS"], "pcp:queue", JSON.stringify([input.tab, q, input.limit, offset]), async runQ => {
+      const client = { query: runQ };
       const res = await client.query(`
         WITH active_pc AS (
           SELECT DISTINCT p.id AS product_id, p.product_code AS product_code, p.name AS product_name, c.id AS color_id, c.name AS color_name
@@ -104,10 +110,11 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
         return { productId: String(r.product_id), productCode: String(r.product_code), productName: String(r.product_name), colorId: String(r.color_id), colorName: String(r.color_name), lastPurchaseDate: typeof r.last_purchase_date_text === "string" && r.last_purchase_date_text.length >= 10 ? r.last_purchase_date_text.slice(0, 10) : null, hasFront: Boolean(r.has_front), hasBack: Boolean(r.has_back), hasHangTag: Boolean(r.has_hang_tag), detailCount: Number(r.detail_count), totalCount: Number(r.total_count), isComplete: Boolean(r.is_complete), ...(refs.length > 0 ? { retouchedFileRefs: refs } : {}), ...(hasQuery && Boolean(r.exact_barcode_match) ? { exactBarcodeMatch: true } : {}) };
       });
       return { pendingCount, doneCount, hasMore, items };
-    });
+    }, 256);
   }
   async getProductColorPhotos(productId: string): Promise<ProductColorPhotosDetail> {
-    return this.withClient(async client => {
+    return this.cachedRead(["CATALOG", "PHOTOS"], "pcp:detail", productId, async runQ => {
+      const client = { query: runQ };
       const p = (await client.query("SELECT id, product_code, name FROM naijue_erp.product WHERE id = $1 AND deleted_at IS NULL AND enabled = true", [productId])).rows[0];
       if (!p) throw new ProductColorPhotoError("PRODUCT_NOT_FOUND", "商品不存在或已停用", 404);
       const colorsRes = await client.query("SELECT DISTINCT c.id AS color_id, c.name AS color_name FROM naijue_erp.sku s JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL AND c.enabled = true WHERE s.product_id = $1 AND s.enabled = true ORDER BY c.name ASC", [productId]);
@@ -121,7 +128,7 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
         )
         : { rows: [] };
       return { productId: String(p.id), productCode: String(p.product_code), productName: String(p.name), colors: groups, retouchedImages: retouchedRes.rows.map(mapRetouchedRow) };
-    });
+    }, 256);
   }
   async assertProductColorExists(productId: string, colorId: string): Promise<void> {
     await this.withClient(async client => {

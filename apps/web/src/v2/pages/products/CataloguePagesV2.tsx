@@ -1,4 +1,3 @@
-import './products.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Tabs } from '@arco-design/web-react';
 import { LatestQuery } from '../../../loading/latest-query.ts';

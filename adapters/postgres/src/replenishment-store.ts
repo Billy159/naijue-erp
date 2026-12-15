@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PgPool } from "./pg-transactions.ts";
+import { runRepeatableReadSnapshot, type PgPool, type PgQuery } from "./pg-transactions.ts";
 import { ReplenishmentError, type InternalReplenishmentConfig, type ReplenishmentCategoryTag, type ReplenishmentCreateInput, type ReplenishmentLineDto, type ReplenishmentListFilter, type ReplenishmentListPageDto, type ReplenishmentOrderDetailDto, type ReplenishmentOrderSummaryDto, type ReplenishmentPrinterStatus, type ReplenishmentProductStockColorDto, type ReplenishmentProductStockDto, type ReplenishmentStoreOption, type ReplenishmentStorePort, type ReplenishmentTrackingItem, type ReplenishmentTrackingStep } from "../../../packages/application/src/replenishment-contracts.ts";
 export { ReplenishmentError, type InternalReplenishmentConfig };
 
@@ -13,7 +13,13 @@ const sumCats = (lines: readonly { readonly categoryName: string | null; readonl
 
 export class PostgresReplenishmentStore implements ReplenishmentStorePort {
   private readonly pool: PgPool; private readonly now: () => string; private readonly activeTransferCreates = new Set<string>();
-  constructor(pool: PgPool, now: () => string) { this.pool = pool; this.now = now; }
+  private readonly mvccCache: import("./mvcc-domain-cache.ts").MvccDomainCache | undefined;
+  constructor(pool: PgPool, now: () => string, mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache) { this.pool = pool; this.now = now; this.mvccCache = mvccCache; }
+  private cachedRead<T>(bucket: string, key: string, fn: (q: (sql: string, params?: readonly unknown[]) => Promise<{ readonly rows: readonly Record<string, unknown>[] }>) => Promise<T>): Promise<T> {
+    if (!this.mvccCache) return fn((s, p) => this.query(s, p));
+    return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "Replenishment" }, (query: PgQuery) =>
+      this.mvccCache!.getOrCompute(query, ["CATALOG", "INVENTORY", "REPLENISH"], bucket, key, () => fn((s, p) => query(s, p ? [...p] : undefined))));
+  }
   private async query(sql: string, params?: readonly unknown[]): Promise<{ readonly rows: readonly Record<string, unknown>[] }> {
     const client = await this.pool.connect();
     try { return { rows: (await client.query(sql, params ? [...params] : undefined)).rows as readonly Record<string, unknown>[] }; }
@@ -38,20 +44,16 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     return this.getConfig();
   }
   async listStores(): Promise<readonly ReplenishmentStoreOption[]> {
-    const res = await this.query(
-      `SELECT h.id AS hall_id,h.name AS hall_name,COALESCE(h.default_sales_warehouse_id,(SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id=h.id AND w.enabled=true ORDER BY w.name ASC LIMIT 1)) AS default_warehouse_id,COALESCE((SELECT array_agg(DISTINCT btrim(s.name) ORDER BY btrim(s.name) ASC) FROM naijue_erp.staff s WHERE s.hall_id=h.id AND s.employment_status='在职' AND btrim(s.name)<>''),ARRAY[]::text[]) AS staff_names FROM naijue_erp.hall h WHERE h.enabled=true ORDER BY h.name ASC`,
-    );
-    return res.rows.map(r => ({
-      hallId: String(r.hall_id),
-      hallName: String(r.hall_name),
-      defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null,
-      staffNames: Array.isArray(r.staff_names) ? r.staff_names.map(String).filter(Boolean) : [],
-    }));
+    return this.cachedRead("rep:stores", "all", async runQ => {
+      const res = await runQ(`SELECT h.id AS hall_id,h.name AS hall_name,COALESCE(h.default_sales_warehouse_id,(SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id=h.id AND w.enabled=true ORDER BY w.name ASC LIMIT 1)) AS default_warehouse_id,COALESCE((SELECT array_agg(DISTINCT btrim(s.name) ORDER BY btrim(s.name) ASC) FROM naijue_erp.staff s WHERE s.hall_id=h.id AND s.employment_status='在职' AND btrim(s.name)<>''),ARRAY[]::text[]) AS staff_names FROM naijue_erp.hall h WHERE h.enabled=true ORDER BY h.name ASC`);
+      return res.rows.map(r => ({ hallId: String(r.hall_id), hallName: String(r.hall_name), defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null, staffNames: Array.isArray(r.staff_names) ? r.staff_names.map(String).filter(Boolean) : [] }));
+    });
   }
   async searchProductStock(queryText: string, limit = 12): Promise<readonly ReplenishmentProductStockDto[]> {
     const q = queryText.trim(); if (!q) return [];
     const safeLimit = Math.min(20, Math.max(1, limit));
-    const prodRes = await this.query(
+    return this.cachedRead("rep:stock", `${q}:${safeLimit}`, async runQ => {
+    const prodRes = await runQ(
       `WITH barcode_hits AS (
          SELECT DISTINCT s.product_id
          FROM naijue_erp.sku_barcode sb
@@ -88,7 +90,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     );
     if (!prodRes.rows.length) return [];
     const prodIds = prodRes.rows.map(r => String(r.id));
-    const skuRes = await this.query(
+    const skuRes = await runQ(
       `WITH src_wh AS MATERIALIZED (
          SELECT COALESCE(
            (SELECT w.id FROM naijue_erp.replenishment_config c JOIN naijue_erp.warehouse w ON w.id=c.source_warehouse_id AND w.enabled=true WHERE c.id=1),
@@ -156,6 +158,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       const allSizes = colors.flatMap(c => c.sizes);
       const totalStock = !allSizes.length || allSizes.some(sz => sz.stock === null) ? null : allSizes.reduce((s, sz) => s + BigInt(sz.stock!), 0n).toString();
       return { productId: pid, productCode: String(p.product_code), productName: String(p.name), categoryName: p.category_name ? String(p.category_name) : null, totalStock, colors };
+    });
     });
   }
   async createOrder(input: ReplenishmentCreateInput, actorAccountId: string | null): Promise<ReplenishmentOrderDetailDto> {

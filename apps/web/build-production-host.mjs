@@ -82,7 +82,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     minify: true,
     metafile: true,
     sourcemap: false,
-    chunkNames: 'chunks/[name]-[hash]',
+    chunkNames: 'chunks/chunk-[hash]',
     assetNames: 'assets/[name]-[hash]',
     define: { 'process.env.NODE_ENV': '"production"' },
     logLevel: 'warning',
@@ -192,7 +192,8 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
   const brandFavicon = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23165dff'/%3E%3Ctext x='16' y='22.5' text-anchor='middle' font-family='PingFang SC,Microsoft YaHei,sans-serif' font-size='18' font-weight='700' fill='%23fff'%3E%E6%9D%B0%3C/text%3E%3C/svg%3E`;
   const mobilePhotoHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>杰威亚服饰 · 商品拍照上传</title><link rel="icon" href="${brandFavicon}"><style>body{margin:0;background:#f5f6f8;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}</style></head><body><div id="naijue-public-product-photo"></div><script type="module" src="${attribute(releaseAssetReference(checked, 'mobile-photo.js'))}"></script></body></html>`;
   await writeFile(path.join(outdir, 'mobile-photo.html'), mobilePhotoHtml);
-  const v2Html = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>杰威亚服饰 ERP</title><link rel="icon" href="${brandFavicon}"><link rel="stylesheet" href="${attribute(releaseAssetReference(checked, 'v2.css'))}"></head><body><div id="root"></div><script id="naijue-erp-v2-configuration" type="application/json">${json({ configuration: serializeHostConfiguration(checked) })}</script><script type="module" src="${attribute(releaseAssetReference(checked, 'v2.js'))}"></script></body></html>`;
+  const v2Prefetch = `<script>if(!location.pathname.startsWith("/m/"))window.__njSessionPrefetch=fetch(location.origin+${json(`${checked.http.basePath}/auth/session`)},{method:"GET",mode:"same-origin",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{Accept:"application/json"}}).then(r=>({ok:true,r}),e=>({ok:false,e}));</script>`;
+  const v2Html = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>杰威亚服饰 ERP</title><link rel="icon" href="${brandFavicon}"><link rel="stylesheet" href="${attribute(releaseAssetReference(checked, 'v2.css'))}"></head><body><div id="root"></div><script id="naijue-erp-v2-configuration" type="application/json">${json({ configuration: serializeHostConfiguration(checked) })}</script>${v2Prefetch}<script type="module" src="${attribute(releaseAssetReference(checked, 'v2.js'))}"></script></body></html>`;
   await writeFile(path.join(outdir, 'v2.html'), v2Html);
   const helpSalesHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>杰威亚服饰 ERP · 门店营业员操作手册</title><link rel="icon" href="${brandFavicon}"><link rel="stylesheet" href="${attribute(releaseAssetReference(checked, 'help-sales.css'))}"></head><body><div id="root"></div><script type="module" src="${attribute(releaseAssetReference(checked, 'help-sales.js'))}"></script></body></html>`;
   await writeFile(path.join(outdir, 'help-sales.html'), helpSalesHtml);

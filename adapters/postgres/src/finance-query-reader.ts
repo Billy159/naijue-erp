@@ -139,8 +139,10 @@ function fundMovementsCte(canViewPurchase: boolean): string {
 
 export class PostgresFinanceQueryReader implements FinanceQueryReader {
   private readonly pool: PgPool;
-  constructor(pool: PgPool) {
-    this.pool = pool;
+  private readonly mvccCache: import("./mvcc-domain-cache.ts").MvccDomainCache | undefined;
+  constructor(pool: PgPool, mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache) { this.pool = pool; this.mvccCache = mvccCache; }
+  private cached<T>(query: PgQuery, bucket: string, key: string, fn: (hasPerfSummary: boolean) => Promise<T>): Promise<T> {
+    return this.mvccCache ? this.mvccCache.getOrCompute(query, ["CATALOG", "FINANCE", "SALES", "PURCHASES"], bucket, key, p => fn(Boolean(p?.hasPerfSummary))) : fn(false);
   }
 
   private snapshot<T>(actor: ActorContext, signal: AbortSignal, work: (query: PgQuery, identity: FinanceActorIdentity) => Promise<T>): Promise<T> {
@@ -155,7 +157,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
   }
 
   async readReferences(actor: ActorContext, signal: AbortSignal): Promise<FinanceReferencesResult> {
-    return this.snapshot(actor, signal, async query => {
+    return this.snapshot(actor, signal, query => this.cached(query, "fin:refs", "all", async () => {
       const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
       const methodsRes = await query(`SELECT id, name, enabled FROM naijue_erp.payment_method ORDER BY enabled DESC, name COLLATE "C"`);
       const accountsRes = await query(`WITH bal AS (SELECT account_id, COALESCE(SUM(net_delta), 0)::numeric AS bal FROM naijue_erp.finance_fund_daily_summary GROUP BY account_id)
@@ -190,11 +192,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           };
         }),
       };
-    });
+    }));
   }
 
   async listDocuments(actor: ActorContext, q: FinanceDocumentListQuery, signal: AbortSignal): Promise<FinanceDocumentListPage> {
-    return this.snapshot(actor, signal, async query => {
+    return this.snapshot(actor, signal, query => this.cached(query, "fin:docs", JSON.stringify(q), async () => {
       const conds: string[] = [];
       const params: unknown[] = [];
       const add = (val: unknown) => { params.push(val); return `$${params.length}`; };
@@ -350,7 +352,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           totalDiscount: formatMinorMoney(toMinor(sumRow.total_discount)),
         },
       };
-    });
+    }));
   }
 
   async getDocumentDetail(actor: ActorContext, id: string, signal: AbortSignal): Promise<FinanceDocumentDetail> {
@@ -396,7 +398,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
   }
 
   async listCategories(actor: ActorContext, q: FinanceCategoryListQuery, signal: AbortSignal): Promise<readonly FinanceCategoryRecord[]> {
-    return this.snapshot(actor, signal, async query => {
+    return this.snapshot(actor, signal, query => this.cached(query, "fin:cats", JSON.stringify(q), async () => {
       const conds: string[] = [];
       const params: unknown[] = [];
       const add = (val: unknown) => { params.push(val); return `$${params.length}`; };
@@ -417,11 +419,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         ORDER BY c.kind, c.enabled DESC, c.code COLLATE "C"
       `, params);
       return res.rows.map(mapCategoryRow);
-    });
+    }));
   }
 
   async queryPartyReconciliation(actor: ActorContext, q: PartyReconciliationQuery, signal: AbortSignal): Promise<PartyReconciliationReport> {
-    return this.snapshot(actor, signal, async query => {
+    return this.snapshot(actor, signal, query => this.cached(query, "fin:party-rec", JSON.stringify(q), async () => {
       const params: unknown[] = [q.dateFrom, q.dateTo];
       const conds: string[] = [];
       if (q.partyKind !== "ALL") { params.push(q.partyKind); conds.push(`ap.party_kind = $${params.length}`); }
@@ -477,11 +479,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           totalPartyCount: res.rows.length, activePartyCount, debtAdjustCount: Number(adjustCntRes.rows[0]?.cnt ?? 0),
         },
       };
-    });
+    }));
   }
 
   async queryPartyStatement(actor: ActorContext, q: PartyStatementQuery, signal: AbortSignal): Promise<PartyStatementReport> {
-    return this.snapshot(actor, signal, async (query, identity) => {
+    return this.snapshot(actor, signal, (query, identity) => this.cached(query, "fin:party-stmt", JSON.stringify([Boolean(identity.canViewPurchase), q]), async () => {
       const table = q.partyKind === "SUPPLIER" ? "supplier" : "customer";
       const partyRes = await query(`SELECT id, code, name FROM naijue_erp.${table} WHERE id = $1::uuid`, [q.partyId]);
       requireDomain(partyRes.rows.length === 1, "FINANCE_NOT_FOUND", "往来单位不存在");
@@ -615,11 +617,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         periodNetDelta: formatMinorMoney(running - opening), closingNetReceivable: formatMinorMoney(running),
         totalEntries: allEntries.length, page, pageSize, entries,
       };
-    });
+    }));
   }
 
   async queryFundAccountSummary(actor: ActorContext, q: FundAccountSummaryQuery, signal: AbortSignal): Promise<FundAccountSummaryReport> {
-    return this.snapshot(actor, signal, async query => {
+    return this.snapshot(actor, signal, query => this.cached(query, "fin:fund-sum", JSON.stringify(q), async () => {
       const res = await query(`WITH fund_movements AS (
           SELECT account_id, business_date, CASE WHEN is_opening THEN 'OPENING'::text ELSE 'PERIOD'::text END AS source_kind, inflow, outflow, net_delta AS delta FROM naijue_erp.finance_fund_daily_summary
         ), first_tx AS (
@@ -674,11 +676,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           periodInflow: formatMinorMoney(totalInflow), periodOutflow: formatMinorMoney(totalOutflow), totalAccountCount: res.rows.length,
         },
       };
-    });
+    }));
   }
 
   async queryFundAccountLedger(actor: ActorContext, q: FundAccountLedgerQuery, signal: AbortSignal): Promise<FundAccountLedgerReport> {
-    return this.snapshot(actor, signal, async (query, identity) => {
+    return this.snapshot(actor, signal, (query, identity) => this.cached(query, "fin:fund-led", JSON.stringify([Boolean(identity.canViewPurchase), q]), async () => {
       const accRes = await query(`SELECT id, name FROM naijue_erp.payment_account WHERE id = $1::uuid`, [q.accountId]);
       requireDomain(accRes.rows.length === 1, "FINANCE_NOT_FOUND", "资金账户不存在");
       const acc = accRes.rows[0]!;
@@ -776,11 +778,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         periodOutflow: formatMinorMoney(periodOutflow), closingBalance: formatMinorMoney(running),
         totalEntries: entries.length, totalPages, page, pageSize, entries: pagedEntries,
       };
-    });
+    }));
   }
 
   async queryFundAccountSalesDay(actor: ActorContext, q: FundAccountSalesDayQuery, signal: AbortSignal): Promise<readonly FundAccountSalesDayItem[]> {
-    return this.snapshot(actor, signal, async query => {
+    return this.snapshot(actor, signal, query => this.cached(query, "fin:sales-day", JSON.stringify(q), async () => {
       const res = await query(`
         SELECT h.id AS sales_id, h.number, COALESCE(h.approved_at, h.created_at) AS ts, hl.name AS hall_name, COALESCE(c.name, '零售') AS customer_name, NULLIF(BTRIM(h.note), '') AS note,
                SUM(CASE WHEN ss.direction = 'REFUND' THEN -ss.amount ELSE ss.amount END)::text AS delta,
@@ -803,15 +805,19 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           splitSummary: r.split_summary ? String(r.split_summary) : null,
         };
       });
-    });
+    }));
   }
 
   async queryProfitReport(actor: ActorContext, q: ProfitReportQuery, signal: AbortSignal): Promise<ProfitReport> {
-    return this.snapshot(actor, signal, async query => {
+    return this.snapshot(actor, signal, query => this.cached(query, "fin:profit", JSON.stringify(q), async usePerfSummary => {
       const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
-      const salesRes = await query(`SELECT h.hall_id, COALESCE(SUM(h.net_due), 0)::text AS net_sales, COUNT(*)::int AS sales_count FROM naijue_erp.sales_header h WHERE h.status = 'APPROVED' AND ($1::date IS NULL OR h.business_date >= $1::date) AND ($2::date IS NULL OR h.business_date <= $2::date) GROUP BY h.hall_id`, [q.dateFrom, q.dateTo]);
       const effectiveUnitCostSql = `CASE WHEN snap.sales_line_id IS NOT NULL THEN snap.unit_cost ELSE COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0), 0) END`;
-      const costRes = await query(`SELECT h.hall_id, ROUND(COALESCE(SUM(${effectiveUnitCostSql} * sl.quantity), 0), 2)::text AS ref_cost, COUNT(*)::int AS total_lines, COUNT(*) FILTER (WHERE ${effectiveUnitCostSql} > 0)::int AS priced_lines, COUNT(*) FILTER (WHERE ${effectiveUnitCostSql} <= 0)::int AS missing_lines FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id LEFT JOIN naijue_erp.sales_line_cost_snapshot snap ON snap.sales_line_id = sl.id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id = p.id WHERE h.status = 'APPROVED' AND sl.is_current = true AND ($1::date IS NULL OR h.business_date >= $1::date) AND ($2::date IS NULL OR h.business_date <= $2::date) GROUP BY h.hall_id`, [q.dateFrom, q.dateTo]);
+      const salesRes = usePerfSummary
+        ? await query(`SELECT hall_id, COALESCE(SUM(net_sales), 0)::text AS net_sales, COALESCE(SUM(sales_count), 0)::int AS sales_count FROM naijue_erp.hall_daily_performance_summary WHERE ($1::date IS NULL OR business_date >= $1::date) AND ($2::date IS NULL OR business_date <= $2::date) GROUP BY hall_id`, [q.dateFrom, q.dateTo])
+        : await query(`SELECT h.hall_id, COALESCE(SUM(h.net_due), 0)::text AS net_sales, COUNT(*)::int AS sales_count FROM naijue_erp.sales_header h WHERE h.status = 'APPROVED' AND ($1::date IS NULL OR h.business_date >= $1::date) AND ($2::date IS NULL OR h.business_date <= $2::date) GROUP BY h.hall_id`, [q.dateFrom, q.dateTo]);
+      const costRes = usePerfSummary
+        ? await query(`WITH s AS (SELECT hall_key, hall_id, SUM(snapshot_cost) AS sc, SUM(total_lines)::int AS tl, SUM(snap_priced_lines)::int AS spl FROM naijue_erp.hall_daily_performance_summary WHERE ($1::date IS NULL OR business_date >= $1::date) AND ($2::date IS NULL OR business_date <= $2::date) GROUP BY hall_key, hall_id), u AS (SELECT u.hall_key, u.hall_id, SUM(u.qty_sum * COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0), 0)) AS fc, COALESCE(SUM(u.line_count) FILTER (WHERE COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0), 0) > 0), 0)::int AS fpl FROM naijue_erp.hall_daily_unpriced_sales_summary u JOIN naijue_erp.product p ON p.id = u.product_id LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id = p.id WHERE ($1::date IS NULL OR u.business_date >= $1::date) AND ($2::date IS NULL OR u.business_date <= $2::date) GROUP BY u.hall_key, u.hall_id) SELECT COALESCE(s.hall_id, u.hall_id) AS hall_id, ROUND(COALESCE(s.sc, 0) + COALESCE(u.fc, 0), 2)::text AS ref_cost, COALESCE(s.tl, 0)::int AS total_lines, (COALESCE(s.spl, 0) + COALESCE(u.fpl, 0))::int AS priced_lines, (COALESCE(s.tl, 0) - COALESCE(s.spl, 0) - COALESCE(u.fpl, 0))::int AS missing_lines FROM s FULL OUTER JOIN u ON u.hall_key = s.hall_key WHERE COALESCE(s.tl, 0) > 0 OR COALESCE(u.fpl, 0) > 0`, [q.dateFrom, q.dateTo])
+        : await query(`SELECT h.hall_id, ROUND(COALESCE(SUM(${effectiveUnitCostSql} * sl.quantity), 0), 2)::text AS ref_cost, COUNT(*)::int AS total_lines, COUNT(*) FILTER (WHERE ${effectiveUnitCostSql} > 0)::int AS priced_lines, COUNT(*) FILTER (WHERE ${effectiveUnitCostSql} <= 0)::int AS missing_lines FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id LEFT JOIN naijue_erp.sales_line_cost_snapshot snap ON snap.sales_line_id = sl.id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id = p.id WHERE h.status = 'APPROVED' AND sl.is_current = true AND ($1::date IS NULL OR h.business_date >= $1::date) AND ($2::date IS NULL OR h.business_date <= $2::date) GROUP BY h.hall_id`, [q.dateFrom, q.dateTo]);
       const expenseRes = await query(`SELECT d.scope_kind, d.hall_id, COALESCE(SUM(l.amount) FILTER (WHERE d.exclude_from_profit = false AND c.include_in_profit = true), 0)::text AS expense_total, COUNT(*) FILTER (WHERE d.exclude_from_profit = false AND c.include_in_profit = true)::int AS expense_lines, COUNT(*)::int AS total_expense_lines FROM naijue_erp.finance_document_line l JOIN naijue_erp.finance_document d ON d.id = l.document_id JOIN naijue_erp.finance_category c ON c.id = l.category_id WHERE d.status = 'APPROVED' AND d.doc_kind = 'EXPENSE' AND ($1::date IS NULL OR d.business_date >= $1::date) AND ($2::date IS NULL OR d.business_date <= $2::date) GROUP BY d.scope_kind, d.hall_id`, [q.dateFrom, q.dateTo]);
       const otherIncRes = await query(`SELECT COALESCE(SUM(l.amount), 0)::text AS other_income_total FROM naijue_erp.finance_document_line l JOIN naijue_erp.finance_document d ON d.id = l.document_id JOIN naijue_erp.finance_category c ON c.id = l.category_id WHERE d.status = 'APPROVED' AND d.doc_kind = 'OTHER_INCOME' AND d.exclude_from_profit = false AND c.include_in_profit = true AND ($1::date IS NULL OR d.business_date >= $1::date) AND ($2::date IS NULL OR d.business_date <= $2::date)`, [q.dateFrom, q.dateTo]);
       const settlementAdjRes = await query(`
@@ -1010,6 +1016,6 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         },
         drilldown, missingCostDrilldown,
       };
-    });
+    }));
   }
 }

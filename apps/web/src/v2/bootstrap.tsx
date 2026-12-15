@@ -5,6 +5,9 @@ import { ConfigProvider } from '@arco-design/web-react';
 import zhCN from '@arco-design/web-react/es/locale/zh-CN';
 import { parseExact35ProductionHostConfiguration } from '../production-host/configuration.ts';
 import { setDefaultLabelApiBase } from '../app/runtime/labels/api.ts';
+import { preloadV2Component } from './app/lazy-page.tsx';
+import { V2_ROUTE_REGISTRY } from './app/registry.ts';
+import { resolveDefaultV2Entry, resolveV2Hash } from './app/route-registry-core.ts';
 import { createV2Session } from './app/runtime.ts';
 import { V2App } from './app/V2App.tsx';
 
@@ -33,6 +36,10 @@ async function startV2App() {
   }
   setDefaultLabelApiBase(configuration.http.basePath);
   const session = createV2Session({ ...configuration.http, fetch: globalThis.fetch.bind(globalThis) });
+  void session.auth.resolveSession();
+  const initial = resolveV2Hash(location.hash, V2_ROUTE_REGISTRY);
+  const initialEntry = initial.kind === 'v2' ? initial.entry : resolveDefaultV2Entry(V2_ROUTE_REGISTRY);
+  if (initialEntry) await preloadV2Component(initialEntry.component);
   createRoot(rootEl).render(
     <ConfigProvider locale={zhCN} size="default">
       <V2App session={session} configuration={configuration} />
