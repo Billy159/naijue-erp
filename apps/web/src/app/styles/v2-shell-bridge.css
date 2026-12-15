@@ -97,132 +97,137 @@ html, body {
 }
 
 /* Align legacy full-height list workbenches so their 44px footer sits flush with the 44px sidebar account footer */
-#page:has(> .pc-workbench) {
-  padding: 12px var(--ui-page-space) 0;
-  height: 100%;
+body.pc-mode:has(.pc-products, .pc-settings-page) #page {
   min-height: 0;
-  overflow: hidden;
-}
-.pc-workbench {
   flex: 1 1 auto;
-  height: 100%;
-  max-height: none;
-  min-height: 0;
+  margin: 0;
+  padding: 12px var(--ui-page-space) calc(var(--nj-footer-height) + 12px);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
-.pc-products .pc-list-table {
-  flex: 1 1 auto;
-  min-height: 0;
-  border-bottom: 0;
-}
-.pc-products .pc-list-table .table-scroll {
-  flex: 1 1 auto;
-  max-height: none !important;
-  min-height: 0;
-}
-.pc-pagination {
+body.pc-mode :is(.pc-products, .pc-settings-page) .pc-pagination {
   box-sizing: border-box;
+  position: fixed;
+  bottom: 0;
+  left: var(--nj-sidebar-width);
+  right: 0;
+  z-index: 40;
   height: var(--nj-footer-height);
   min-height: var(--nj-footer-height);
-  margin-top: auto;
-  padding: 0 12px;
+  margin: 0;
+  padding: 0 var(--ui-page-space);
   border-top: 1px solid var(--nj-color-border);
   background: var(--nj-color-surface);
+  display: flex;
+  align-items: center;
+}
+@media (max-width: 1050px) {
+  body.pc-mode :is(.pc-products, .pc-settings-page) .pc-pagination {
+    left: var(--nj-sidebar-width-compact);
+  }
+}
+@media (max-width: 700px) {
+  body.pc-mode :is(.pc-products, .pc-settings-page) .pc-pagination {
+    left: 0;
+  }
 }
 
-#page:has(> .tc-workbench) {
+body .app > .main > #page:has(.tc-workbench) {
   padding: 12px var(--ui-page-space) 0;
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
-#page > .tc-workbench {
+body .app > .main > #page > div:has(> .tc-workbench) {
   flex: 1 1 auto;
+  height: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
-#page > .tc-workbench > .tc-list-scroll {
+body .app > .main > #page .tc-workbench {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+body .app > .main > #page .tc-workbench > .tc-list-scroll {
   flex: 1 1 auto;
   min-height: 0;
 }
-#page > .tc-workbench .tc-list-pagination,
-#page > .tc-workbench .tc-document-pagination {
+body .app > .main > #page .tc-workbench > .tc-list-pagination {
   box-sizing: border-box;
   height: var(--nj-footer-height);
   min-height: var(--nj-footer-height);
-  margin-top: auto;
-  padding: 0;
+  margin: auto calc(var(--ui-page-space) * -1) 0;
+  padding: 0 var(--ui-page-space);
   border-top: 1px solid var(--nj-color-border);
   background: var(--nj-color-surface);
   display: flex;
   align-items: center;
 }
 
-#page:has(> .ma) {
+body .app > .main > #page:has(> .ma) {
   padding: 12px var(--ui-page-space) 0;
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
-#page > .ma .ma-foot {
+body .app > .main > #page > .ma > .ma-foot {
   box-sizing: border-box;
   height: var(--nj-footer-height);
   min-height: var(--nj-footer-height);
-  margin-top: auto;
+  margin: 0 calc(var(--ui-page-space) * -1);
+  padding: 0 var(--ui-page-space);
   border-top: 1px solid var(--nj-color-border);
+  background: var(--nj-color-surface);
   display: flex;
   align-items: center;
 }
-#page > .ma .ma-foot .iw-pagination {
+body .app > .main > #page > .ma > .ma-foot .iw-pagination {
   min-height: 0;
   padding: 0;
   width: 100%;
 }
 
-#page:has(> .fin-page),
-#page:has(> .fin-workbench:not(.sp-workbench)) {
+body .app > .main > #page:has(> .fin-page),
+body .app > .main > #page:has(> .fin-workbench) {
   padding: 12px var(--ui-page-space) 0;
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
-#page > .fin-page,
-#page > .fin-workbench:not(.sp-workbench) {
+body .app > .main > #page > .fin-page,
+body .app > .main > #page > .fin-workbench {
   flex: 1 1 auto;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
 }
-#page:has(> .sp-workbench) {
-  padding: 12px var(--ui-page-space) 16px;
-  height: auto;
-  overflow: visible;
-}
-#page > .fin-workbench.sp-workbench {
-  height: auto;
-  overflow: visible;
-  min-height: calc(100dvh - 28px);
-}
-@media (max-width: 900px) {
-  #page:has(> .fin-page),
-  #page:has(> .fin-workbench:not(.sp-workbench)) {
-    height: auto;
-    overflow: visible;
-  }
-  #page > .fin-page,
-  #page > .fin-workbench:not(.sp-workbench) {
-    height: auto;
-    overflow: visible;
-  }
-}
-#page > .fin-page .fin-foot,
-#page > .fin-workbench .fin-foot {
+body .app > .main > #page > .fin-page > .fin-foot,
+body .app > .main > #page > .fin-workbench > .fin-foot {
   box-sizing: border-box;
   height: var(--nj-footer-height);
   min-height: var(--nj-footer-height);
-  padding: 0;
+  margin: 0 calc(var(--ui-page-space) * -1);
+  padding: 0 var(--ui-page-space);
   border-top: 1px solid var(--nj-color-border);
+  background: var(--nj-color-surface);
   display: flex;
   align-items: center;
+}
+@media (max-width: 900px) {
+  body .app > .main > #page:has(> .fin-page),
+  body .app > .main > #page:has(> .fin-workbench) {
+    height: auto;
+    overflow: visible;
+  }
+  body .app > .main > #page > .fin-page,
+  body .app > .main > #page > .fin-workbench {
+    height: auto;
+    overflow: visible;
+  }
 }
 
 /* V2 Sidebar exact visual parity inside legacy host */

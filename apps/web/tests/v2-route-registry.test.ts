@@ -218,6 +218,13 @@ test('bidirectional routing: default home is inventory, migrated modules route t
     assert.equal(isV2ManagedRoute(legacy), false, `${legacy} should remain on legacy host with V2 sidebar`);
   }
 
+  // Legacy settings aliases canonicalize cleanly into V2 settings tabs
+  assert.equal(resolveV2TargetUrl('#customers'), '/v2/#settings/parties');
+  assert.equal(resolveV2TargetUrl('#suppliers'), '/v2/#settings/parties?tab=SUPPLIER');
+  assert.equal(resolveV2TargetUrl('#settings/warehouses'), '/v2/#settings/stores?tab=warehouses');
+  assert.equal(resolveV2TargetUrl('#settings/accounts'), '/v2/#settings/staff');
+  assert.equal(resolveV2TargetUrl('#settings/fundAccounts'), '/v2/#settings/payments?tab=accounts');
+
   // Legacy edit links resolve to view mode in V2 document sub-route parser
   assert.deepEqual(parseDocumentSubRouteHash('sales', '#sales/edit/SO-99'), { mode: 'view', id: 'SO-99' });
   assert.deepEqual(parseDocumentSubRouteHash('transfer', '#transfer/edit/TR-99'), { mode: 'view', id: 'TR-99' });
@@ -301,4 +308,26 @@ test('global brand rename replaces all user-visible 奈爵/奈 copy with 杰卫�
   const localBridge = fs.readFileSync(path.join(root, 'apps/web/src/components/local-print-bridge.ts'), 'utf8');
   assert.ok(localBridge.includes('杰卫亚本机打印小助手-Windows一键安装.bat'));
   assert.ok(localBridge.includes('NaijuePrintHelper'), 'Keep Windows/macOS local print helper daemon directory compatible');
+});
+
+test('legacy route stylesheet manager keeps v2-shell-bridge.css always active and last in cascade order', async () => {
+  const { finalStyleOrder, replicaCommonStyles } = await import('../src/app/style-manifest.ts');
+  assert.equal(
+    finalStyleOrder[finalStyleOrder.length - 1],
+    'v2-shell-bridge.css',
+    'v2-shell-bridge.css must be last in finalStyleOrder so it wins over page styles',
+  );
+  assert.ok(
+    replicaCommonStyles.includes('v2-shell-bridge.css'),
+    'v2-shell-bridge.css must be loaded in replicaCommonStyles on initial boot',
+  );
+  const runtimeStylesSrc = fs.readFileSync(
+    path.join(process.cwd(), 'apps/web/src/app/runtime-styles.ts'),
+    'utf8',
+  );
+  assert.match(
+    runtimeStylesSrc,
+    /function routeSheets[\s\S]*?'v2-shell-bridge\.css'/,
+    'routeSheets() must keep v2-shell-bridge.css active on every legacy route',
+  );
 });
