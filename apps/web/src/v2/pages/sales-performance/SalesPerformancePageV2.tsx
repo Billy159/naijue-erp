@@ -1,35 +1,42 @@
 import './sales-performance.css';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { beijingTodayIso, type PerformancePeriodMode, type SalesPerformanceHallDetail, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStyleItem, type SaveWecomPerformanceSettingsInput, type WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { beijingTodayIso, type PerformancePeriodMode, type SalesPerformanceHallDetail, type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStyleItem, type SaveWecomPerformanceSettingsInput, type WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { createSalesPerformanceHttpClient, SalesPerformanceHttpError } from '../../../sales-performance/client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiAlertBar, UiButton, UiCellLink, UiEmpty, UiFilterRegion, UiFilterSelect, UiListPage, UiPageHeader, UiSortHeading, UiStatusTag, type UiFilterChoice } from '../../ui/index.ts';
-import { buildMainTableProjection, canManageWecomPush, computeNetSalesRatioPercent, DEFAULT_SORT_STATE, describeWecomStatus, formatHallLabel, formatMoneyDisplay, formatPeriodChipLabel, getQuickPeriodAnchor, isSamePeriod, MODE_LABELS, MODE_SHORT_LABELS, normalizePerformanceDate, parseMinorCents, resolvePeriodBounds, type SalesPerformanceRouteState, type SalesPerformanceSortKey, type SalesPerformanceSortState } from './core.ts';
+import { UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiEmpty, UiFilterField, UiFilterRegion, UiFilterSelect, UiListPage, UiPageHeader, UiSortHeading, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
+import { buildHallChoicesWithCache, buildMainTableProjection, canManageWecomPush, DEFAULT_SORT_STATE, describeWecomStatus, formatHallLabel, formatMoneyDisplay, getQuickPeriodAnchor, isSamePeriod, MODE_LABELS, MODE_SHORT_LABELS, normalizePerformanceDate, parseMinorCents, resolveModeSwitchAnchor, resolvePeriodBounds, type CachedHallChoiceInfo, type SalesPerformanceRouteState, type SalesPerformanceSortKey, type SalesPerformanceSortState } from './core.ts';
 import { HallDetailDrawerV2 } from './HallDetailDrawerV2.tsx';
 import { PeriodDatePickerV2 } from './PeriodDatePickerV2.tsx';
 import { WecomPushModalV2 } from './WecomPushModalV2.tsx';
 import { buildHallDetailWorkbookSpec, buildMainReportWorkbookSpec, downloadPerformanceWorkbook } from './workbook.ts';
 
 export type { SalesPerformanceRouteState } from './core.ts';
-const SORT_COLS: readonly { readonly key: SalesPerformanceSortKey; readonly label: string; readonly colClass?: string }[] = [{ key: 'salesAmount', label: '销售额' }, { key: 'salesQty', label: '件数' }, { key: 'returnQty', label: '退货件数' }, { key: 'returnAmount', label: '退货金额' }, { key: 'netSalesAmount', label: '净销售额', colClass: 'sp-col-net' }, { key: 'netQty', label: '净件数' }];
+type MainDisplayRow =
+  | { readonly kind: 'hall'; readonly key: string; readonly row: SalesPerformanceHallRow; readonly zero: boolean }
+  | { readonly kind: 'total'; readonly key: '__TOTAL__' };
 
 export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformanceRouteState>) {
-  const client = useMemo(() => createSalesPerformanceHttpClient(p.session.http), [p.session.http]), isAdmin = useMemo(() => canManageWecomPush(p.principal), [p.principal]);
-  const [mode, setMode] = useState<PerformancePeriodMode>(p.initialRoute.mode), [anchorDate, setAnchorDate] = useState<string>(p.initialRoute.date || beijingTodayIso()), [beijingToday, setBeijingToday] = useState<string>(() => beijingTodayIso());
+  const client = useMemo(() => createSalesPerformanceHttpClient(p.session.http), [p.session.http]);
+  const isAdmin = useMemo(() => canManageWecomPush(p.principal), [p.principal]), filterId = useId();
+  const [mode, setMode] = useState<PerformancePeriodMode>(p.initialRoute.mode);
+  const [anchorDate, setAnchorDate] = useState<string>(p.initialRoute.date || beijingTodayIso());
+  const [beijingToday, setBeijingToday] = useState<string>(() => beijingTodayIso());
   const [selectedHallKeys, setSelectedHallKeys] = useState<string[]>([]), [hideZeroHalls, setHideZeroHalls] = useState(false), [sort, setSort] = useState<SalesPerformanceSortState>(DEFAULT_SORT_STATE);
   const [report, setReport] = useState<SalesPerformanceReport | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null), [exportingMain, setExportingMain] = useState(false), [notice, setNotice] = useState<{ readonly tone: 'success' | 'danger'; readonly text: string } | null>(null);
   const [selectedHallKey, setSelectedHallKey] = useState<string | null>(null), [selectedHallFallbackName, setSelectedHallFallbackName] = useState(''), [detail, setDetail] = useState<SalesPerformanceHallDetail | null>(null), [detailLoading, setDetailLoading] = useState(false), [detailError, setDetailError] = useState<string | null>(null), [exportingDetail, setExportingDetail] = useState(false);
   const [wecomSettings, setWecomSettings] = useState<WecomPerformanceSettingsView | null>(null), [wecomOpen, setWecomOpen] = useState(false), [wecomSaving, setWecomSaving] = useState(false), [wecomPushing, setWecomPushing] = useState(false), [wecomError, setWecomError] = useState<string | null>(null);
+  const rememberedDayRef = useRef<string>(p.initialRoute.date || beijingTodayIso());
+  const hallLabelCacheRef = useRef<Map<string, CachedHallChoiceInfo>>(new Map());
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null), reportSeqRef = useRef(0), reportAbortRef = useRef<AbortController | null>(null), detailSeqRef = useRef(0), detailAbortRef = useRef<AbortController | null>(null), tableViewportRef = useRef<HTMLDivElement>(null), restoreRef = useRef<{ trigger: HTMLElement | null; scrollTop: number; scrollLeft: number } | null>(null);
 
   const showNotice = useCallback((text: string, tone: 'success' | 'danger' = 'success') => { if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current); setNotice({ tone, text }); if (tone === 'success') noticeTimerRef.current = setTimeout(() => { noticeTimerRef.current = null; setNotice(null); }, 4000); }, []);
   useEffect(() => { const syncToday = () => { const next = beijingTodayIso(); setBeijingToday(prev => (prev === next ? prev : next)); }; const timer = setInterval(syncToday, 30_000); window.addEventListener('focus', syncToday); document.addEventListener('visibilitychange', syncToday); return () => { clearInterval(timer); window.removeEventListener('focus', syncToday); document.removeEventListener('visibilitychange', syncToday); }; }, []);
   useEffect(() => () => { if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current); reportAbortRef.current?.abort(); detailAbortRef.current?.abort(); }, []);
-  useEffect(() => { const nextDate = p.initialRoute.date || beijingTodayIso(); setMode(prev => (prev === p.initialRoute.mode ? prev : p.initialRoute.mode)); setAnchorDate(prev => (prev === nextDate ? prev : nextDate)); detailAbortRef.current?.abort(); ++detailSeqRef.current; setSelectedHallKey(null); setDetail(null); setDetailError(null); setDetailLoading(false); }, [p.initialRoute.mode, p.initialRoute.date]);
+  useEffect(() => { const nextDate = p.initialRoute.date || beijingTodayIso(); if (p.initialRoute.mode !== 'MONTH') rememberedDayRef.current = nextDate; setMode(prev => (prev === p.initialRoute.mode ? prev : p.initialRoute.mode)); setAnchorDate(prev => (prev === nextDate ? prev : nextDate)); detailAbortRef.current?.abort(); ++detailSeqRef.current; setSelectedHallKey(null); setDetail(null); setDetailError(null); setDetailLoading(false); }, [p.initialRoute]);
   const handleHttpError = useCallback((err: unknown, fallback: string, setMsg: (msg: string) => void) => { if (err instanceof SalesPerformanceHttpError) { if (err.kind === 'aborted') return; if (err.kind === 'unauthenticated' || err.kind === 'forbidden') { p.session.onAccessFailure({ kind: err.kind }); return; } setMsg(err.message); } else setMsg(fallback); }, [p.session]);
   const loadReport = useCallback(async () => {
     reportAbortRef.current?.abort(); const ac = new AbortController(); reportAbortRef.current = ac; const seq = ++reportSeqRef.current; setLoading(true); setError(null);
-    try { const res = await client.queryReport({ mode, date: anchorDate }, ac.signal); if (seq === reportSeqRef.current && !ac.signal.aborted) setReport(res); }
+    try { const res = await client.queryReport({ mode, date: anchorDate }, ac.signal); if (seq === reportSeqRef.current && !ac.signal.aborted) { for (const r of res.rows) hallLabelCacheRef.current.set(r.hallKey, { label: r.hallName, display: formatHallLabel(r), closed: !r.enabled && r.hallId !== null }); setReport(res); } }
     catch (err) { if (seq === reportSeqRef.current && !ac.signal.aborted) handleHttpError(err, '加载业绩报告失败，请稍后重试', setError); }
     finally { if (seq === reportSeqRef.current && !ac.signal.aborted) setLoading(false); }
   }, [client, mode, anchorDate, handleHttpError]);
@@ -37,7 +44,12 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
   useEffect(() => { void loadReport(); }, [loadReport]); useEffect(() => { void loadWecomSettings(); }, [loadWecomSettings]);
   const closeDetail = useCallback(() => { detailAbortRef.current?.abort(); ++detailSeqRef.current; setSelectedHallKey(null); setDetail(null); setDetailError(null); setDetailLoading(false); }, []);
   const restoreFocusAndScroll = useCallback(() => { const saved = restoreRef.current; restoreRef.current = null; if (!saved) return; requestAnimationFrame(() => { if (tableViewportRef.current) { tableViewportRef.current.scrollTop = saved.scrollTop; tableViewportRef.current.scrollLeft = saved.scrollLeft; } if (saved.trigger && document.contains(saved.trigger)) saved.trigger.focus({ preventScroll: true }); }); }, []);
-  const updatePeriod = useCallback((nextMode: PerformancePeriodMode, nextDate: string) => { const n = normalizePerformanceDate(nextMode, nextDate); closeDetail(); setMode(nextMode); setAnchorDate(n); p.onRouteChange({ mode: nextMode, date: n }); }, [closeDetail, p]);
+  const updatePeriod = useCallback((nextMode: PerformancePeriodMode, nextDate: string, preserveDay = false) => {
+    const target = preserveDay ? resolveModeSwitchAnchor(mode, nextMode, nextDate, rememberedDayRef.current) : normalizePerformanceDate(nextMode, nextDate);
+    if (nextMode !== 'MONTH') rememberedDayRef.current = target;
+    else if (!preserveDay) rememberedDayRef.current = target;
+    closeDetail(); setMode(nextMode); setAnchorDate(target); p.onRouteChange({ mode: nextMode, date: target });
+  }, [mode, closeDetail, p]);
   const openHallDetail = useCallback(async (hallKey: string, hallName: string) => {
     if (!report || loading || error) return;
     restoreRef.current = { trigger: document.activeElement instanceof HTMLElement ? document.activeElement : null, scrollTop: tableViewportRef.current?.scrollTop ?? 0, scrollLeft: tableViewportRef.current?.scrollLeft ?? 0 };
@@ -48,7 +60,7 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
     finally { if (seq === detailSeqRef.current && !ac.signal.aborted) setDetailLoading(false); }
   }, [client, report, loading, error, handleHttpError]);
 
-  const hallChoices = useMemo<readonly UiFilterChoice[]>(() => !report ? [] : report.rows.map(r => { const closed = !r.enabled && r.hallId !== null; return { value: r.hallKey, label: r.hallName, display: formatHallLabel(r), ...(closed ? { meta: '已撤柜' } : {}), search: closed ? `${r.hallName} 已撤柜` : r.hallName }; }), [report]);
+  const hallChoices = useMemo(() => buildHallChoicesWithCache(report?.rows ?? [], selectedHallKeys, hallLabelCacheRef.current), [report, selectedHallKeys]);
   const projection = useMemo(() => buildMainTableProjection(report?.rows ?? [], selectedHallKeys, hideZeroHalls, sort), [report, selectedHallKeys, hideZeroHalls, sort]);
   const toggleSort = useCallback((key: SalesPerformanceSortKey) => setSort(prev => prev.key === key ? { key, direction: prev.direction === 'descending' ? 'ascending' : 'descending' } : { key, direction: 'descending' }), []);
   const currentQuickAnchor = useMemo(() => getQuickPeriodAnchor(mode, 'CURRENT'), [mode, beijingToday]), prevQuickAnchor = useMemo(() => getQuickPeriodAnchor(mode, 'PREVIOUS'), [mode, beijingToday]);
@@ -61,59 +73,147 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
   const handleSaveWecom = useCallback(async (input: SaveWecomPerformanceSettingsInput) => { if (!isAdmin) return; setWecomSaving(true); setWecomError(null); try { setWecomSettings(await client.saveWecomSettings(input)); setWecomOpen(false); showNotice('企业微信推送设置已保存'); } catch (err) { handleHttpError(err, '保存设置失败，请稍后重试', setWecomError); } finally { setWecomSaving(false); } }, [isAdmin, client, handleHttpError, showNotice]);
   const handlePushWecomNow = useCallback(async () => { if (!isAdmin || !report || loading || error) return; setWecomPushing(true); setWecomError(null); try { const res = await client.pushWecom({ mode: report.period.mode, date: report.period.anchorDate, triggerKind: 'MANUAL' }); await loadWecomSettings(); if (res.ok) showNotice(`已推送【${MODE_LABELS[report.period.mode]}】到企业微信群`); else setWecomError(res.errorMessage ?? '企业微信推送失败'); } catch (err) { handleHttpError(err, '推送失败，请稍后重试', setWecomError); } finally { setWecomPushing(false); } }, [isAdmin, report, loading, error, client, loadWecomSettings, handleHttpError, showNotice]);
 
-  const wecomStatus = useMemo(() => describeWecomStatus(wecomSettings), [wecomSettings]), periodChipText = useMemo(() => formatPeriodChipLabel(report?.period ?? null, mode, anchorDate), [report?.period, mode, anchorDate]), resolvedPeriod = useMemo(() => report?.period ?? resolvePeriodBounds(mode, anchorDate), [report?.period, mode, anchorDate]);
-  const activeHallCount = projection.summary.hallCount - projection.summary.zeroHallCount, hasReturnSummary = parseMinorCents(projection.summary.returnAmount) > 0n, hasReturnQtySummary = BigInt(projection.summary.returnQty) > 0n, summaryPrefix = projection.isHallSubset ? '所选营业厅' : '全公司', renderedCount = projection.activeRows.length + projection.visibleZeroRows.length;
+  const wecomStatus = useMemo(() => describeWecomStatus(wecomSettings), [wecomSettings]);
+  const resolvedPeriod = useMemo(() => report?.period ?? resolvePeriodBounds(mode, anchorDate), [report?.period, mode, anchorDate]);
+  const activeHallCount = projection.summary.hallCount - projection.summary.zeroHallCount;
+  const hasReturnSummary = parseMinorCents(projection.summary.returnAmount) > 0n, hasReturnQtySummary = BigInt(projection.summary.returnQty) > 0n;
+  const summaryPrefix = projection.isHallSubset ? '所选营业厅' : '全公司';
+
+  const displayRows = useMemo<readonly MainDisplayRow[]>(() => {
+    if (projection.summary.hallCount === 0) return [];
+    const out: MainDisplayRow[] = [];
+    for (const row of projection.activeRows) out.push({ kind: 'hall', key: row.hallKey, row, zero: false });
+    for (const row of projection.visibleZeroRows) out.push({ kind: 'hall', key: row.hallKey, row, zero: true });
+    out.push({ kind: 'total', key: '__TOTAL__' });
+    return out;
+  }, [projection]);
+
+  const columns = useMemo<readonly UiDataColumn<MainDisplayRow>[]>(() => {
+    const sortCol = (key: SalesPerformanceSortKey, label: string, renderCell: (item: MainDisplayRow) => React.ReactNode): UiDataColumn<MainDisplayRow> => ({
+      key,
+      header: <UiSortHeading label={label} {...(sort.key === key ? { direction: sort.direction } : {})} onClick={() => toggleSort(key)} />,
+      headerClassName: 'nj-align-right',
+      className: 'nj-align-right nj-tabular',
+      ...(sort.key === key ? { headerAriaSort: sort.direction } : {}),
+      render: renderCell,
+    });
+    return [
+      {
+        key: 'hall', header: '营业厅', className: 'sp-col-hall', headerClassName: 'sp-col-hall',
+        render: item => item.kind === 'total'
+          ? <strong>{summaryPrefix}合计</strong>
+          : <div className="sp-hall-name-wrap">{item.zero ? <span className="sp-num-muted">{item.row.hallName}</span> : <strong>{item.row.hallName}</strong>}{!item.row.enabled && item.row.hallId !== null ? <UiStatusTag tone="neutral" label="已撤柜" /> : null}</div>,
+      },
+      sortCol('salesAmount', '销售额', item => item.kind === 'total' ? formatMoneyDisplay(projection.summary.salesAmount) : <span className={item.zero ? 'sp-num-muted' : undefined}>{formatMoneyDisplay(item.row.salesAmount)}</span>),
+      sortCol('salesQty', '件数', item => item.kind === 'total' ? projection.summary.salesQty : <span className={item.zero ? 'sp-num-muted' : undefined}>{item.row.salesQty}</span>),
+      sortCol('returnQty', '退货件数', item => {
+        const val = item.kind === 'total' ? projection.summary.returnQty : item.row.returnQty;
+        return <span className={BigInt(val) > 0n ? 'sp-num-neg' : 'sp-num-muted'}>{val}</span>;
+      }),
+      sortCol('returnAmount', '退货金额', item => {
+        const val = item.kind === 'total' ? projection.summary.returnAmount : item.row.returnAmount;
+        return <span className={parseMinorCents(val) > 0n ? 'sp-num-neg' : 'sp-num-muted'}>{formatMoneyDisplay(val)}</span>;
+      }),
+      sortCol('netSalesAmount', '净销售额', item => {
+        if (item.kind === 'total') return <strong className={parseMinorCents(projection.summary.netSalesAmount) < 0n ? 'sp-num-neg' : undefined}>{formatMoneyDisplay(projection.summary.netSalesAmount)}</strong>;
+        if (item.zero) return <span className="sp-num-muted">{formatMoneyDisplay(item.row.netSalesAmount)}</span>;
+        return <strong className={parseMinorCents(item.row.netSalesAmount) < 0n ? 'sp-num-neg' : undefined}>{formatMoneyDisplay(item.row.netSalesAmount)}</strong>;
+      }),
+      sortCol('netQty', '净件数', item => item.kind === 'total' ? <strong>{projection.summary.netQty}</strong> : item.zero ? <span className="sp-num-muted">{item.row.netQty}</span> : <strong>{item.row.netQty}</strong>),
+      {
+        key: 'actions', header: '操作', headerClassName: 'nj-sticky-action-th', className: 'nj-sticky-action-td',
+        render: item => item.kind === 'hall' && !item.zero
+          ? <UiCellLink onClick={() => void openHallDetail(item.row.hallKey, item.row.hallName)}>看明细</UiCellLink>
+          : <span className="sp-num-muted">—</span>,
+      },
+    ];
+  }, [sort, toggleSort, summaryPrefix, projection.summary, openHallDetail]);
 
   return (
     <UiListPage className="sp-v2-page">
-      <UiPageHeader title={<span className="sp-header-title"><span>业绩报告</span><span className="sp-period-chip">{periodChipText}</span></span>} actions={<>{isAdmin ? <UiButton type="secondary" disabled={!wecomSettings} className="sp-wecom-trigger-btn" onClick={openWecomModal}><span className={`sp-status-dot is-${wecomStatus.tone}`} aria-hidden="true" /><span>企微推送设置</span></UiButton> : null}<UiButton type="primary" className="nj-export-button sp-export-primary" disabled={!report || loading || Boolean(error) || exportingMain} loading={exportingMain} onClick={() => void handleExportMain()}>导出 Excel</UiButton></>} />
-      <UiFilterRegion className="sp-filter-region" aria-label="业绩报告筛选与核心摘要">
-        <div className="sp-control-bar">
-          <div className="sp-control-item"><span className="sp-control-label">周期</span><div className="sp-seg-group" role="group" aria-label="报告周期">{(['DAY', 'WEEK', 'MONTH'] as const).map(k => <button key={k} type="button" className={`sp-seg-btn ${mode === k ? 'is-active' : ''}`} aria-pressed={mode === k} onClick={() => updatePeriod(k, anchorDate)}>{MODE_SHORT_LABELS[k]}</button>)}</div></div>
-          <div className="sp-control-item"><span className="sp-control-label">{mode === 'DAY' ? '业务日期' : mode === 'WEEK' ? '统计周' : '统计月份'}</span><PeriodDatePickerV2 mode={mode} value={anchorDate} todayKey={beijingToday} onChange={nextDate => updatePeriod(mode, nextDate)} /></div>
-          <div className="sp-control-item"><div className="sp-seg-group" role="group" aria-label="快捷切换">{([['CURRENT', mode === 'DAY' ? '今天' : mode === 'WEEK' ? '本周' : '本月', currentQuickAnchor], ['PREVIOUS', mode === 'DAY' ? '昨天' : mode === 'WEEK' ? '上周' : '上月', prevQuickAnchor]] as const).map(([preset, label, target]) => { const active = isSamePeriod(mode, anchorDate, target); return <button key={preset} type="button" className={`sp-seg-btn ${active ? 'is-active' : ''}`} aria-pressed={active} onClick={() => updatePeriod(mode, getQuickPeriodAnchor(mode, preset))}>{label}</button>; })}</div></div>
-          <div className="sp-control-item sp-control-item--hall"><UiFilterSelect label="营业厅" value={selectedHallKeys} onChange={setSelectedHallKeys} choices={hallChoices} placeholder="全部营业厅" searchPlaceholder="搜索营业厅名称…" allLabel="全部营业厅" /></div>
-          <div className="sp-control-actions"><UiButton disabled={isDefaultState} onClick={handleReset}>重置</UiButton></div>
-        </div>
-        <div className="sp-kpi-strip" aria-label={`${summaryPrefix}核心业绩摘要`}>
-          {loading && !report ? [0, 1, 2, 3].map(idx => <div key={idx} className="sp-kpi-cell" aria-hidden="true"><span className="nj-skel-bar sp-skel-label" /><span className="nj-skel-bar sp-skel-value" /></div>) : <>
-            <div className="sp-kpi-cell sp-kpi-cell--primary"><span className="sp-kpi-label">{summaryPrefix}净销售额</span><div className="sp-kpi-main"><strong className={parseMinorCents(projection.summary.netSalesAmount) < 0n ? 'sp-num-neg' : 'sp-num-primary'}>{formatMoneyDisplay(projection.summary.netSalesAmount)}</strong><span className="sp-kpi-sub">净 {projection.summary.netQty} 件</span></div></div>
-            <div className="sp-kpi-cell"><span className="sp-kpi-label">销售额</span><div className="sp-kpi-main"><strong>{formatMoneyDisplay(projection.summary.salesAmount)}</strong><span className="sp-kpi-sub">售 {projection.summary.salesQty} 件</span></div></div>
-            <div className="sp-kpi-cell"><span className="sp-kpi-label">退货金额</span><div className="sp-kpi-main"><strong className={hasReturnSummary ? 'sp-num-neg' : 'sp-num-muted'}>{formatMoneyDisplay(projection.summary.returnAmount)}</strong><span className={`sp-kpi-sub ${hasReturnQtySummary ? 'sp-num-neg' : ''}`}>退 {projection.summary.returnQty} 件</span></div></div>
-            <div className="sp-kpi-cell sp-kpi-cell--halls"><div className="sp-kpi-halls-info"><span className="sp-kpi-label">开单门店</span><div className="sp-kpi-main"><strong>{activeHallCount}</strong><span className="sp-kpi-sub">/ 共 {projection.summary.hallCount} 厅 · 无业绩 {projection.summary.zeroHallCount}</span></div></div>{projection.summary.zeroHallCount > 0 ? <button type="button" className={`sp-zero-toggle ${hideZeroHalls ? 'is-active' : ''}`} aria-pressed={hideZeroHalls} onClick={() => setHideZeroHalls(v => !v)}>{hideZeroHalls ? `全部 (${projection.summary.hallCount})` : `仅看有业绩 (${activeHallCount})`}</button> : null}</div>
-          </>}
-        </div>
-        <div className="sp-note-row"><span className="sp-note-text">统计口径：仅统计已审核销货单，按折后行净额计算（销售额 - 退货金额 = 净销售额）；导出 Excel 始终包含所选范围全部营业厅。</span>{loading && report ? <span className="sp-refreshing-tag">正在更新数据…</span> : null}</div>
-        {notice ? <div className="sp-alert-wrap"><UiAlertBar tone={notice.tone === 'danger' ? 'danger' : 'success'} label={notice.tone === 'danger' ? '提示' : '已完成'} onClose={() => setNotice(null)}>{notice.text}</UiAlertBar></div> : null}
-        {error ? <div className="sp-alert-wrap"><UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void loadReport()}>重试</UiButton>}>{error}</UiAlertBar></div> : null}
-      </UiFilterRegion>
-      <div ref={tableViewportRef} className="nj-theme nj-table-surface sp-main-table-surface" role="region" aria-label="营业厅业绩列表" aria-busy={loading} tabIndex={0}>
-        {loading && !report ? (
-          <table className="nj-native-table sp-main-table"><thead><tr><th className="sp-col-rank">#</th><th>营业厅</th><th className="nj-align-right">销售额</th><th className="nj-align-right">件数</th><th className="nj-align-right">退货件数</th><th className="nj-align-right">退货金额</th><th className="nj-align-right">净销售额</th><th className="nj-align-right">净件数</th><th className="nj-sticky-action-th">操作</th></tr></thead><tbody>{Array.from({ length: 12 }, (_, idx) => <tr key={idx} aria-hidden="true"><td className="sp-col-rank"><span className="nj-skel-bar" style={{ width: 18, height: 12 }} /></td><td><span className="nj-skel-bar" style={{ width: `${45 + (idx * 11) % 35}%`, height: 13 }} /></td>{[78, 42, 38, 68, 84, 44].map((w, j) => <td key={j} className="nj-align-right"><span className="nj-skel-bar sp-skel-right" style={{ width: w, height: 13 }} /></td>)}<td className="nj-sticky-action-td"><span className="nj-skel-bar" style={{ width: 40, height: 13, margin: '0 auto' }} /></td></tr>)}</tbody></table>
-        ) : projection.summary.hallCount === 0 ? <UiEmpty message={selectedHallKeys.length > 0 ? '暂无匹配的营业厅' : '本期暂无营业厅业绩数据'} actions={selectedHallKeys.length > 0 ? <UiButton onClick={() => setSelectedHallKeys([])}>清空营业厅筛选</UiButton> : undefined} /> : (
-          <table className="nj-native-table sp-main-table">
-            <thead className="sp-sticky-thead">
-              <tr className="sp-head-row"><th scope="col" className="sp-col-rank">#</th><th scope="col" className="sp-col-hall">营业厅</th>{SORT_COLS.map(col => <th key={col.key} scope="col" className={`nj-align-right${col.colClass ? ` ${col.colClass}` : ''}`} aria-sort={sort.key === col.key ? sort.direction : undefined}><UiSortHeading label={col.label} {...(sort.key === col.key ? { direction: sort.direction } : {})} onClick={() => toggleSort(col.key)} /></th>)}<th scope="col" className="nj-sticky-action-th">操作</th></tr>
-              <tr className="sp-total-thead-row"><th scope="row" className="sp-col-rank">合</th><th className="sp-col-hall">{summaryPrefix}合计</th><th className="nj-align-right nj-tabular">{formatMoneyDisplay(projection.summary.salesAmount)}</th><th className="nj-align-right nj-tabular">{projection.summary.salesQty}</th><th className={`nj-align-right nj-tabular ${hasReturnQtySummary ? 'sp-num-neg' : 'sp-num-muted'}`}>{projection.summary.returnQty}</th><th className={`nj-align-right nj-tabular ${hasReturnSummary ? 'sp-num-neg' : 'sp-num-muted'}`}>{formatMoneyDisplay(projection.summary.returnAmount)}</th><th className={`nj-align-right nj-tabular ${parseMinorCents(projection.summary.netSalesAmount) < 0n ? 'sp-num-neg' : 'sp-num-primary'}`}>{formatMoneyDisplay(projection.summary.netSalesAmount)}</th><th className="nj-align-right nj-tabular">{projection.summary.netQty}</th><th className="nj-sticky-action-th sp-total-action-cell">—</th></tr>
-            </thead>
-            <tbody>
-              {projection.activeRows.length === 0 && hideZeroHalls ? <tr className="sp-zero-divider-row"><td colSpan={9}><span>本期所选营业厅均无成交记录</span><UiButton type="text" className="sp-inline-text-btn" onClick={() => setHideZeroHalls(false)}>展开全部 {projection.zeroRows.length} 个营业厅</UiButton></td></tr> : null}
-              {projection.activeRows.map((row, index) => {
-                const retCents = parseMinorCents(row.returnAmount), retQty = BigInt(row.returnQty), netCents = parseMinorCents(row.netSalesAmount), ratio = computeNetSalesRatioPercent(row.netSalesAmount, projection.maxPositiveNetMinor);
-                return <tr key={row.hallKey} className={`nj-row-interactive ${selectedHallKey === row.hallKey ? 'nj-row-selected' : ''}`} onClick={() => void openHallDetail(row.hallKey, row.hallName)}><td className="sp-col-rank nj-tabular"><span className={`sp-rank-badge ${index < 3 && sort.key === 'netSalesAmount' && sort.direction === 'descending' ? 'is-top' : ''}`}>{index + 1}</span></td><td className="sp-col-hall"><div className="sp-hall-name-wrap"><strong>{row.hallName}</strong>{!row.enabled && row.hallId !== null ? <UiStatusTag tone="neutral" label="已撤柜" /> : null}</div></td><td className="nj-align-right nj-tabular">{formatMoneyDisplay(row.salesAmount)}</td><td className="nj-align-right nj-tabular">{row.salesQty}</td><td className={`nj-align-right nj-tabular ${retQty > 0n ? 'sp-num-neg' : 'sp-num-muted'}`}>{row.returnQty}</td><td className={`nj-align-right nj-tabular ${retCents > 0n ? 'sp-num-neg' : 'sp-num-muted'}`}>{formatMoneyDisplay(row.returnAmount)}</td><td className="nj-align-right nj-tabular sp-col-net"><div className="sp-net-cell"><strong className={netCents < 0n ? 'sp-num-neg' : ''}>{formatMoneyDisplay(row.netSalesAmount)}</strong>{ratio > 0 ? <span className="sp-ratio-track" aria-hidden="true"><span className="sp-ratio-fill" style={{ width: `${ratio}%` }} /></span> : null}</div></td><td className="nj-align-right nj-tabular"><strong>{row.netQty}</strong></td><td className="nj-sticky-action-td"><UiCellLink onClick={e => { e.stopPropagation(); void openHallDetail(row.hallKey, row.hallName); }}>看明细</UiCellLink></td></tr>;
+      <UiPageHeader
+        title="业绩报告"
+        actions={<>
+          {isAdmin ? <UiButton disabled={!wecomSettings} onClick={openWecomModal}>企微推送设置</UiButton> : null}
+          <UiButton disabled={!report || loading || Boolean(error) || exportingMain} loading={exportingMain} onClick={() => void handleExportMain()}>导出 Excel</UiButton>
+        </>}
+      />
+      <UiFilterRegion className="sp-filter-region" aria-label="业绩报告筛选">
+        <div className="sp-filter-row">
+          <UiFilterField label="统计周期">
+            <div className="sp-seg-group" role="group" aria-label="报告周期">
+              {(['DAY', 'WEEK', 'MONTH'] as const).map(k => (
+                <button key={k} type="button" className={`sp-seg-btn ${mode === k ? 'is-active' : ''}`} aria-pressed={mode === k} onClick={() => updatePeriod(k, anchorDate, true)}>{MODE_SHORT_LABELS[k]}</button>
+              ))}
+            </div>
+          </UiFilterField>
+          <UiFilterField label={mode === 'DAY' ? '业务日期' : mode === 'WEEK' ? '统计周' : '统计月份'} htmlFor={`${filterId}-date`}>
+            <PeriodDatePickerV2 id={`${filterId}-date`} mode={mode} value={anchorDate} todayKey={beijingToday} onChange={nextDate => updatePeriod(mode, nextDate)} />
+          </UiFilterField>
+          <UiFilterField label="快捷切换">
+            <div className="sp-seg-group" role="group" aria-label="快捷切换">
+              {([['CURRENT', mode === 'DAY' ? '今天' : mode === 'WEEK' ? '本周' : '本月', currentQuickAnchor], ['PREVIOUS', mode === 'DAY' ? '昨天' : mode === 'WEEK' ? '上周' : '上月', prevQuickAnchor]] as const).map(([preset, label, target]) => {
+                const active = isSamePeriod(mode, anchorDate, target);
+                return <button key={preset} type="button" className={`sp-seg-btn ${active ? 'is-active' : ''}`} aria-pressed={active} onClick={() => updatePeriod(mode, getQuickPeriodAnchor(mode, preset))}>{label}</button>;
               })}
-              {!hideZeroHalls && projection.visibleZeroRows.length > 0 ? <tr className="sp-zero-divider-row"><td colSpan={9}><span>以下 {projection.visibleZeroRows.length} 个营业厅本期无业绩</span><UiButton type="text" className="sp-inline-text-btn" onClick={() => setHideZeroHalls(true)}>收起无业绩厅</UiButton></td></tr> : null}
-              {projection.visibleZeroRows.map(row => <tr key={row.hallKey} className="sp-zero-row"><td className="sp-col-rank nj-tabular sp-num-muted">—</td><td className="sp-col-hall"><div className="sp-hall-name-wrap"><span className="sp-num-muted">{row.hallName}</span>{!row.enabled && row.hallId !== null ? <UiStatusTag tone="neutral" label="已撤柜" /> : null}</div></td><td className="nj-align-right nj-tabular sp-num-muted">{formatMoneyDisplay(row.salesAmount)}</td><td className="nj-align-right nj-tabular sp-num-muted">{row.salesQty}</td><td className="nj-align-right nj-tabular sp-num-muted">{row.returnQty}</td><td className="nj-align-right nj-tabular sp-num-muted">{formatMoneyDisplay(row.returnAmount)}</td><td className="nj-align-right nj-tabular sp-num-muted">{formatMoneyDisplay(row.netSalesAmount)}</td><td className="nj-align-right nj-tabular sp-num-muted">{row.netQty}</td><td className="nj-sticky-action-td sp-num-muted">—</td></tr>)}
-              {hideZeroHalls && projection.hiddenZeroCount > 0 && projection.activeRows.length > 0 ? <tr className="sp-zero-divider-row"><td colSpan={9}><span>已收起 {projection.hiddenZeroCount} 个无业绩营业厅（导出 Excel 仍包含全部营业厅）</span><UiButton type="text" className="sp-inline-text-btn" onClick={() => setHideZeroHalls(false)}>点击展开查看全部</UiButton></td></tr> : null}
-            </tbody>
-          </table>
-        )}
+            </div>
+          </UiFilterField>
+          <UiFilterField label="营业厅" htmlFor={`${filterId}-hall`} className="sp-filter-hall">
+            <UiFilterSelect id={`${filterId}-hall`} label="营业厅" value={selectedHallKeys} onChange={setSelectedHallKeys} choices={hallChoices} placeholder="全部营业厅" searchPlaceholder="搜索营业厅名称…" allLabel="全部营业厅" />
+          </UiFilterField>
+          <div className="sp-filter-check">
+            <UiCheckbox checked={projection.canHideZero && hideZeroHalls} disabled={!projection.canHideZero} onChange={setHideZeroHalls}>
+              {projection.zeroRows.length > 0 ? `隐藏无业绩营业厅（${projection.zeroRows.length}）` : '隐藏无业绩营业厅'}
+            </UiCheckbox>
+          </div>
+          <div className="sp-filter-actions"><UiButton disabled={isDefaultState} onClick={handleReset}>重置</UiButton></div>
+        </div>
+        <div className="sp-note-row">
+          <span>统计口径：仅统计已审核销货单，按折后行净额计算（销售额 − 退货金额 = 净销售额）；导出 Excel 始终包含所选范围全部营业厅。</span>
+          {loading && report ? <span className="sp-refreshing-tag">正在更新数据…</span> : null}
+        </div>
+        {notice ? <UiAlertBar tone={notice.tone === 'danger' ? 'danger' : 'success'} label={notice.tone === 'danger' ? '提示' : '已完成'} onClose={() => setNotice(null)}>{notice.text}</UiAlertBar> : null}
+        {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void loadReport()}>重试</UiButton>}>{error}</UiAlertBar> : null}
+      </UiFilterRegion>
+      <div className="sp-kpi-grid sp-kpi-grid--main" aria-label={`${summaryPrefix}核心业绩摘要`}>
+        {loading && !report ? [0, 1, 2, 3].map(idx => (
+          <div key={idx} className="sp-kpi-card" aria-hidden="true"><span className="nj-skel-bar sp-skel-label" /><span className="nj-skel-bar sp-skel-value" /><span className="nj-skel-bar sp-skel-sub" /></div>
+        )) : <>
+          <div className="sp-kpi-card"><span className="sp-kpi-label">{summaryPrefix}净销售额</span><div className={`sp-kpi-val ${parseMinorCents(projection.summary.netSalesAmount) < 0n ? 'sp-num-neg' : ''}`}>{formatMoneyDisplay(projection.summary.netSalesAmount)}</div><span className="sp-kpi-sub">净 {projection.summary.netQty} 件</span></div>
+          <div className="sp-kpi-card"><span className="sp-kpi-label">销售额</span><div className="sp-kpi-val">{formatMoneyDisplay(projection.summary.salesAmount)}</div><span className="sp-kpi-sub">售 {projection.summary.salesQty} 件</span></div>
+          <div className="sp-kpi-card"><span className="sp-kpi-label">退货金额</span><div className={`sp-kpi-val ${hasReturnSummary ? 'sp-num-neg' : 'sp-num-muted'}`}>{formatMoneyDisplay(projection.summary.returnAmount)}</div><span className={`sp-kpi-sub ${hasReturnQtySummary ? 'sp-num-neg' : ''}`}>退 {projection.summary.returnQty} 件</span></div>
+          <div className="sp-kpi-card"><span className="sp-kpi-label">开单门店</span><div className="sp-kpi-val">{activeHallCount} / {projection.summary.hallCount} 厅</div><span className="sp-kpi-sub">{projection.summary.zeroHallCount > 0 ? `无业绩 ${projection.summary.zeroHallCount} 厅` : '全部门店均有业绩'}</span></div>
+        </>}
       </div>
-      <footer className="nj-theme sp-footer">
-        <div className="sp-footer-left"><span>当前展示 <strong>{renderedCount}</strong> / {projection.summary.hallCount} 个营业厅{projection.hiddenZeroCount > 0 ? `（已收起 ${projection.hiddenZeroCount} 个无业绩厅）` : ''}</span><span className="sp-footer-sep" aria-hidden="true">·</span><span>统计区间：{resolvedPeriod.displayLabel}</span></div>
-        <div className="sp-footer-right"><span className="sp-wecom-foot-status" title={wecomStatus.lastFailedReason ?? undefined}><span className={`sp-status-dot is-${wecomStatus.tone}`} aria-hidden="true" /><span>企微推送：<strong>{wecomStatus.scheduleText}</strong></span>{wecomStatus.lastLogText ? <span className={wecomStatus.lastFailedReason ? 'sp-num-neg' : 'nj-muted'}>· {wecomStatus.lastLogText}</span> : null}</span>{isAdmin ? <UiButton type="text" className="sp-inline-text-btn" disabled={!wecomSettings} onClick={openWecomModal}>预览 / 补发 ›</UiButton> : null}</div>
+      <UiDataTable<MainDisplayRow>
+        scrollRef={tableViewportRef}
+        className="sp-main-table"
+        ariaLabel="营业厅业绩列表"
+        rows={displayRows}
+        columns={columns}
+        rowKey={item => item.key}
+        loading={loading && !report}
+        isRowSelected={item => item.kind === 'hall' && selectedHallKey === item.row.hallKey}
+        isRowInteractive={item => item.kind === 'hall' && !item.zero}
+        rowClassName={item => (item.kind === 'total' ? 'sp-row-total' : item.zero ? 'sp-row-zero' : undefined)}
+        onRowClick={item => { if (item.kind === 'hall' && !item.zero) void openHallDetail(item.row.hallKey, item.row.hallName); }}
+        empty={<UiEmpty message={selectedHallKeys.length > 0 ? '暂无匹配的营业厅' : '本期暂无营业厅业绩数据'} actions={selectedHallKeys.length > 0 ? <UiButton onClick={() => setSelectedHallKeys([])}>清空营业厅筛选</UiButton> : undefined} />}
+      />
+      <footer className="nj-theme nj-pagination-footer sp-footer">
+        <div className="nj-pagination-left">
+          <span>共 <strong>{projection.summary.hallCount}</strong> 个营业厅{projection.hiddenZeroCount > 0 ? `（已隐藏 ${projection.hiddenZeroCount} 个无业绩厅）` : ''}</span>
+          <span className="sp-footer-sep" aria-hidden="true">·</span>
+          <span>统计区间：{resolvedPeriod.displayLabel}</span>
+        </div>
+        <div className="nj-pagination-right">
+          <span className="sp-wecom-foot-status" title={wecomStatus.lastFailedReason ?? undefined}>
+            <span>企微推送：<strong>{wecomStatus.scheduleText}</strong></span>
+            {wecomStatus.lastLogText ? <span className={wecomStatus.lastFailedReason ? 'sp-num-neg' : 'nj-muted'}>· {wecomStatus.lastLogText}</span> : null}
+          </span>
+          {isAdmin ? <UiCellLink disabled={!wecomSettings} onClick={openWecomModal}>预览 / 补发 ›</UiCellLink> : null}
+        </div>
       </footer>
-      <HallDetailDrawerV2 key={selectedHallKey ?? 'closed'} visible={selectedHallKey !== null} hallNameFallback={selectedHallFallbackName || '营业厅'} periodLabelFallback={resolvedPeriod.displayLabel} detail={detail} loading={detailLoading} error={detailError} exporting={exportingDetail} onClose={closeDetail} onAfterClose={restoreFocusAndScroll} onRetry={() => { if (selectedHallKey) void openHallDetail(selectedHallKey, selectedHallFallbackName); }} onExport={handleExportDetail} onNavigateSalesView={handleNavigateSalesView} />
+      <HallDetailDrawerV2 visible={selectedHallKey !== null} hallKey={selectedHallKey} hallNameFallback={selectedHallFallbackName || '营业厅'} periodLabelFallback={resolvedPeriod.displayLabel} detail={detail} loading={detailLoading} error={detailError} exporting={exportingDetail} onClose={closeDetail} onAfterClose={restoreFocusAndScroll} onRetry={() => { if (selectedHallKey) void openHallDetail(selectedHallKey, selectedHallFallbackName); }} onExport={handleExportDetail} onNavigateSalesView={handleNavigateSalesView} />
       {isAdmin ? <WecomPushModalV2 visible={wecomOpen} isAdmin={isAdmin} settings={wecomSettings} report={report} mode={mode} anchorDate={anchorDate} reportLoading={loading} reportError={error} saving={wecomSaving} pushing={wecomPushing} error={wecomError} onClose={() => setWecomOpen(false)} onSave={handleSaveWecom} onPushNow={handlePushWecomNow} /> : null}
     </UiListPage>
   );
