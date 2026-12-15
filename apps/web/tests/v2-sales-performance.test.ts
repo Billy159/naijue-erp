@@ -315,11 +315,14 @@ test('mode switching preserves remembered day across DAY -> MONTH -> DAY and hal
   assert.equal(choices[1]?.display, '老西湖银泰（已撤柜）');
 });
 
-test('sales-performance V2 uses standard UiDataTable, UiFilterField, UiCheckbox, and UiStatusTag without disjointed hand-written chrome', () => {
+test('sales-performance V2 uses standard UiDataTable, UiFilterField, UiSwitch, and UiStatusTag without disjointed hand-written chrome', () => {
   const pageSrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/pages/sales-performance/SalesPerformancePageV2.tsx'), 'utf8');
   const drawerSrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/pages/sales-performance/HallDetailDrawerV2.tsx'), 'utf8');
+  const wecomSrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/pages/sales-performance/WecomPushModalV2.tsx'), 'utf8');
   assert.ok(pageSrc.includes('<UiDataTable'), 'Main report must use UiDataTable instead of hand-written sticky multi-row thead');
-  assert.ok(pageSrc.includes('<UiFilterField') && pageSrc.includes('<UiCheckbox'), 'Main filter bar must align with V2 UiFilterField and UiCheckbox');
+  assert.ok(pageSrc.includes('<UiFilterField') && pageSrc.includes('<UiSwitch'), 'Main filter bar must align with V2 UiFilterField and UiSwitch');
+  assert.ok(!pageSrc.includes('UiCheckbox'), 'Use V2 UiSwitch instead of UiCheckbox for the hide-zero filter toggle');
+  assert.ok(wecomSrc.includes('<UiSwitch') && !wecomSrc.includes('<Switch '), 'WeCom modal must use V2 UiSwitch instead of raw Arco Switch');
   assert.ok(!pageSrc.includes('sp-sticky-thead') && !pageSrc.includes('sp-total-thead-row'), 'Do not inject total row into sticky thead; render total as bottom table row');
   assert.ok(!pageSrc.includes('sp-export-primary') && !pageSrc.includes('sp-period-chip') && !pageSrc.includes('sp-status-dot'), 'Header actions and title must follow restrained V2 report conventions');
   assert.ok(drawerSrc.includes('<UiDataTable') && drawerSrc.includes('<UiStatusTag'), 'Detail drawer must use UiDataTable and UiStatusTag');

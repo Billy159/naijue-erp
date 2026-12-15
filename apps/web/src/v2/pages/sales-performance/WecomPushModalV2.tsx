@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Input, Switch } from '@arco-design/web-react';
+import { Input } from '@arco-design/web-react';
 import type { PerformancePeriodMode, SalesPerformanceReport, SaveWecomPerformanceSettingsInput, WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
-import { UiAlertBar, UiButton, UiModal, UiSelect, type UiSelectChoice } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiModal, UiSelect, UiSwitch, type UiSelectChoice } from '../../ui/index.ts';
 import { describeWecomStatus, evaluateManualPushGuard, formatHallLabel, formatMoneyDisplay, isZeroHallRow, MODE_LABELS, PUSH_TIME_OPTIONS } from './core.ts';
 
 export interface WecomPushModalV2Props { readonly visible: boolean; readonly isAdmin: boolean; readonly settings: WecomPerformanceSettingsView | null; readonly report: SalesPerformanceReport | null; readonly mode: PerformancePeriodMode; readonly anchorDate: string; readonly reportLoading: boolean; readonly reportError: string | null; readonly saving: boolean; readonly pushing: boolean; readonly error: string | null; readonly onClose: () => void; readonly onSave: (input: SaveWecomPerformanceSettingsInput) => Promise<void>; readonly onPushNow: () => Promise<void>; }
@@ -28,7 +28,7 @@ export function WecomPushModalV2(p: WecomPushModalV2Props) {
             </div>
             <div className="sp-form-block">
               <div className="sp-form-label">自动推送计划<span className="sp-form-label-sub">仅正式环境自动发送，重启防漏发防重发</span></div>
-              <div className="sp-switch-list">{([['每日业绩报告', '每天发送当天全公司及各营业厅业绩', draftDaily, setDraftDaily], ['每周业绩报告', '每周日加发一条（统计周一至周日）', draftWeekly, setDraftWeekly], ['每月业绩报告', '每月最后一天加发一条（1 号至月末）', draftMonthly, setDraftMonthly]] as const).map(([title, desc, checked, setter]) => <div key={title} className="sp-switch-row"><div><div className="sp-switch-title">{title}</div><div className="sp-switch-desc">{desc}</div></div><Switch size="small" checked={checked} disabled={p.saving || p.pushing} aria-label={title} onChange={setter} /></div>)}</div>
+              <div className="sp-switch-list">{([['每日业绩报告', '每天发送当天全公司及各营业厅业绩', draftDaily, setDraftDaily], ['每周业绩报告', '每周日加发一条（统计周一至周日）', draftWeekly, setDraftWeekly], ['每月业绩报告', '每月最后一天加发一条（1 号至月末）', draftMonthly, setDraftMonthly]] as const).map(([title, desc, checked, setter]) => <div key={title} className="sp-switch-row"><div><div className="sp-switch-title">{title}</div><div className="sp-switch-desc">{desc}</div></div><UiSwitch size="small" checked={checked} disabled={p.saving || p.pushing} ariaLabel={title} onChange={setter} /></div>)}</div>
               {missingWebhookForSchedule ? <div className="sp-hint-warning">开启自动推送前，请先填写有效的企业微信群机器人地址。</div> : null}
             </div>
             <div className="sp-switch-row sp-time-row"><div><div className="sp-switch-title">每日推送时间</div><div className="sp-switch-desc">日 / 周 / 月报统一按此时间发送</div></div><div className="sp-time-select"><UiSelect ariaLabel="每日推送时间" value={draftPushTime} choices={TIME_CHOICES} showSearch={false} disabled={p.saving || p.pushing} onChange={v => { if (v) setDraftPushTime(v); }} /></div></div>
