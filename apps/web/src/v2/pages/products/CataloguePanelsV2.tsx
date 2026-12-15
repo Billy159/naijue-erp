@@ -700,110 +700,33 @@ export function BarcodeSchemesPanelV2(p: {
   const rows = isCompleteKnown ? [...KNOWN_SCHEME_CAPTIONS.keys()].map(id => nativeById.get(id)!) : nativeRows;
 
   const columns = useMemo<UiDataColumn<DictionaryBarcodeScheme>[]>(() => [
-    {
-      key: 'name',
-      header: '方案名称',
-      render: scheme => <span style={{ fontWeight: 500 }}>{KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.name ?? scheme.name}</span>,
-    },
-    {
-      key: 'barcodeType',
-      header: '条码类型',
-      render: scheme => (KNOWN_SCHEME_CAPTIONS.has(scheme.id) ? 'Code128' : scheme.barcodeType),
-    },
-    {
-      key: 'rule',
-      header: '编码规则',
-      render: scheme => KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.rule ?? scheme.ruleDescription,
-    },
-    {
-      key: 'length',
-      header: '总长度',
-      render: scheme => KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.length ?? (scheme.codeLength === null ? '未知' : `${scheme.codeLength} 位`),
-    },
-    {
-      key: 'status',
-      header: '状态',
-      render: scheme => {
-        const cap = KNOWN_SCHEME_CAPTIONS.get(scheme.id);
-        const isCurrent = scheme.status === 'CURRENT';
-        return <UiStatusTag tone={isCurrent ? 'success' : 'neutral'} label={cap?.status ?? (isCurrent ? '当前' : '历史')} />;
-      },
-    },
-    {
-      key: 'applicability',
-      header: '适用范围',
-      render: scheme => KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.applicability ?? scheme.applicability ?? '未知',
-    },
-    {
-      key: 'actions',
-      header: '操作',
-      headerClassName: 'nj-align-right',
-      className: 'nj-align-right',
-      render: scheme => <UiButton type="text" onClick={() => setSelectedId(scheme.id)}>查看</UiButton>,
-    },
+    { key: 'name', header: '方案名称', render: scheme => <span style={{ fontWeight: 500 }}>{KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.name ?? scheme.name}</span> },
+    { key: 'barcodeType', header: '条码类型', render: scheme => (KNOWN_SCHEME_CAPTIONS.has(scheme.id) ? 'Code128' : scheme.barcodeType) },
+    { key: 'rule', header: '编码规则', render: scheme => KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.rule ?? scheme.ruleDescription },
+    { key: 'length', header: '总长度', render: scheme => KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.length ?? (scheme.codeLength === null ? '未知' : `${scheme.codeLength} 位`) },
+    { key: 'status', header: '状态', render: scheme => { const cap = KNOWN_SCHEME_CAPTIONS.get(scheme.id); const isCurrent = scheme.status === 'CURRENT'; return <UiStatusTag tone={isCurrent ? 'success' : 'neutral'} label={cap?.status ?? (isCurrent ? '当前' : '历史')} />; } },
+    { key: 'applicability', header: '适用范围', render: scheme => KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.applicability ?? scheme.applicability ?? '未知' },
+    { key: 'actions', header: '操作', headerClassName: 'nj-align-right', className: 'nj-align-right', render: scheme => <UiButton type="text" onClick={() => setSelectedId(scheme.id)}>查看</UiButton> },
   ], []);
 
   return (
     <div className="nj-prod-panel-fill">
-      {snapshot.phase === 'error' ? (
-        <div className="nj-prod-drawer-alerts" style={{ paddingBottom: 8 }}>
-          <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void query.run({ search: '', page: 1, pageSize: 20 })}>重试</UiButton>}>
-            {readProductsErrorMessage(snapshot.error, '条码方案读取失败')}
-          </UiAlertBar>
-        </div>
-      ) : null}
-
-      <UiDataTable<DictionaryBarcodeScheme>
-        ariaLabel="条码方案列表"
-        columns={columns}
-        rows={rows}
-        rowKey={row => row.id}
-        loading={snapshot.phase === 'loading' && !data}
-        empty={<UiEmpty message="暂无条码方案" />}
-      />
-
+      {snapshot.phase === 'error' ? <div className="nj-prod-drawer-alerts" style={{ paddingBottom: 8 }}><UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void query.run({ search: '', page: 1, pageSize: 20 })}>重试</UiButton>}>{readProductsErrorMessage(snapshot.error, '条码方案读取失败')}</UiAlertBar></div> : null}
+      <UiDataTable<DictionaryBarcodeScheme> ariaLabel="条码方案列表" columns={columns} rows={rows} rowKey={row => row.id} loading={snapshot.phase === 'loading' && !data} empty={<UiEmpty message="暂无条码方案" />} />
       <div className="nj-prod-scheme-foot-note">
         <UiAlertBar tone="info" label="规则说明">
           历史商品使用已确认的条码记录，商品段采用 T+ 存货默认条码完整原值。历史数据已定稿，不自动重新生成条码。新增商品：西服、西裤及其子分类默认使用 2026 方案，其他分类默认使用 2023 方案；手动选择方案时，以所选方案为准。
         </UiAlertBar>
       </div>
-
-      {data && !isCompleteKnown ? (
-        <UiPagination
-          total={data.total}
-          current={data.page}
-          pageSize={data.pageSize}
-          pageSizes={[20, 50, 100]}
-          unit="条"
-          onPageChange={page => void query.run({ search: '', page, pageSize: data.pageSize })}
-          onPageSizeChange={size => {
-            if (size === 20 || size === 50 || size === 100) void query.run({ search: '', page: 1, pageSize: size });
-          }}
-        />
-      ) : null}
-
-      <BarcodeSchemeDetailModalV2
-        scope={p.scope}
-        http={p.http}
-        schemeId={selectedId}
-        onAccessFailure={p.onAccessFailure}
-        onClose={() => setSelectedId(null)}
-      />
+      {data && !isCompleteKnown ? <UiPagination total={data.total} current={data.page} pageSize={data.pageSize} pageSizes={[20, 50, 100]} unit="条" onPageChange={page => void query.run({ search: '', page, pageSize: data.pageSize })} onPageSizeChange={size => { if (size === 20 || size === 50 || size === 100) void query.run({ search: '', page: 1, pageSize: size }); }} /> : null}
+      <BarcodeSchemeDetailModalV2 scope={p.scope} http={p.http} schemeId={selectedId} onAccessFailure={p.onAccessFailure} onClose={() => setSelectedId(null)} />
     </div>
   );
 }
 
-/* =========================================================
- * 4. 合拢字典弹窗（纯两栏扁平字典：颜色 / 尺码组 / 版型 / 季节 / 条码方案）
- * ========================================================= */
 export type DictModalTabKey = 'colors' | 'groups' | 'fits' | 'seasons' | 'schemes';
-
 const DICT_MODAL_NAV: readonly { readonly key: DictModalTabKey; readonly label: string }[] = [
-  { key: 'colors', label: '颜色' },
-  { key: 'groups', label: '尺码组' },
-  { key: 'fits', label: '版型' },
-  { key: 'seasons', label: '季节' },
-  { key: 'schemes', label: '条码方案' },
+  { key: 'colors', label: '颜色' }, { key: 'groups', label: '尺码组' }, { key: 'fits', label: '版型' }, { key: 'seasons', label: '季节' }, { key: 'schemes', label: '条码方案' },
 ];
 
 export function ProductDictModalV2(p: {
@@ -820,94 +743,29 @@ export function ProductDictModalV2(p: {
   const [tab, setTab] = useState<DictModalTabKey>(p.initialTab);
   const [childDirty, setChildDirty] = useState(false);
   const [pendingSwitch, setPendingSwitch] = useState<(() => void) | null>(null);
-
-  useEffect(() => {
-    if (p.visible) {
-      setTab(p.initialTab);
-      setChildDirty(false);
-    }
-  }, [p.visible, p.initialTab]);
-
-  const requestAction = (fn: () => void) => {
-    if (childDirty) setPendingSwitch(() => fn);
-    else fn();
-  };
+  useEffect(() => { if (p.visible) { setTab(p.initialTab); setChildDirty(false); } }, [p.visible, p.initialTab]);
+  const requestAction = (fn: () => void) => { if (childDirty) setPendingSwitch(() => fn); else fn(); };
 
   return (
     <>
-      <UiModal
-        visible={p.visible}
-        title="商品字典与条码方案"
-        width={1060}
-        className="nj-prod-dict-modal"
-        maskClosable={!childDirty}
-        onCancel={() => requestAction(p.onClose)}
-        footer={null}
-      >
+      <UiModal visible={p.visible} title="商品字典与条码方案" width={1060} className="nj-prod-dict-modal" maskClosable={!childDirty} onCancel={() => requestAction(p.onClose)} footer={null}>
         <div className="nj-prod-dict-shell">
           <nav className="nj-prod-dict-nav" aria-label="商品基础字典分组">
             <div className="nj-prod-dict-nav-title">基础字典与规则</div>
             {DICT_MODAL_NAV.map(item => (
-              <button
-                key={item.key}
-                type="button"
-                className={`nj-prod-dict-nav-item${tab === item.key ? ' is-active' : ''}`}
-                onClick={() => {
-                  if (item.key !== tab) requestAction(() => setTab(item.key));
-                }}
-              >
+              <button key={item.key} type="button" className={`nj-prod-dict-nav-item${tab === item.key ? ' is-active' : ''}`} onClick={() => { if (item.key !== tab) requestAction(() => setTab(item.key)); }}>
                 <span>{item.label}</span>
               </button>
             ))}
           </nav>
-
           <div className="nj-prod-dict-content">
-            {tab === 'schemes' ? (
-              <BarcodeSchemesPanelV2
-                scope={p.scope}
-                http={p.http}
-                onAccessFailure={p.onAccessFailure}
-              />
-            ) : (
-              <DictionaryManagerPanelV2
-                key={tab}
-                scope={p.scope}
-                http={p.http}
-                principal={p.principal}
-                configuration={p.configuration}
-                tab={tab}
-                onAccessFailure={p.onAccessFailure}
-                onChanged={p.onCatalogueChanged}
-                onDirtyChange={setChildDirty}
-              />
-            )}
+            {tab === 'schemes'
+              ? <BarcodeSchemesPanelV2 scope={p.scope} http={p.http} onAccessFailure={p.onAccessFailure} />
+              : <DictionaryManagerPanelV2 key={tab} scope={p.scope} http={p.http} principal={p.principal} configuration={p.configuration} tab={tab} onAccessFailure={p.onAccessFailure} onChanged={p.onCatalogueChanged} onDirtyChange={setChildDirty} />}
           </div>
         </div>
       </UiModal>
-
-      <UiModal
-        visible={pendingSwitch !== null}
-        title="当前字典有未保存修改"
-        width={400}
-        onCancel={() => setPendingSwitch(null)}
-        footer={
-          <>
-            <UiButton onClick={() => setPendingSwitch(null)}>继续编辑</UiButton>
-            <UiButton
-              type="primary"
-              status="danger"
-              onClick={() => {
-                const run = pendingSwitch;
-                setPendingSwitch(null);
-                setChildDirty(false);
-                run?.();
-              }}
-            >
-              放弃并离开
-            </UiButton>
-          </>
-        }
-      >
+      <UiModal visible={pendingSwitch !== null} title="当前字典有未保存修改" width={400} onCancel={() => setPendingSwitch(null)} footer={<><UiButton onClick={() => setPendingSwitch(null)}>继续编辑</UiButton><UiButton type="primary" status="danger" onClick={() => { const run = pendingSwitch; setPendingSwitch(null); setChildDirty(false); run?.(); }}>放弃并离开</UiButton></>}>
         <p style={{ margin: 0 }}>刚才修改的字典内容还没保存，离开后会丢失。</p>
       </UiModal>
     </>
