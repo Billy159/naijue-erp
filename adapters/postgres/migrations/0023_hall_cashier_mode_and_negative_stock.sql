@@ -2,6 +2,9 @@
 BEGIN ISOLATION LEVEL READ COMMITTED;
 
 DO $$
+DECLARE
+  added_cashier_mode boolean := false;
+  added_allow_negative_stock boolean := false;
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
@@ -10,7 +13,19 @@ BEGIN
     ALTER TABLE naijue_erp.hall
       ADD COLUMN cashier_mode text NOT NULL DEFAULT 'MALL'
       CONSTRAINT hall_cashier_mode_check CHECK (cashier_mode IN ('MALL', 'SELF'));
+    added_cashier_mode := true;
+  END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'naijue_erp' AND table_name = 'hall' AND column_name = 'allow_negative_stock'
+  ) THEN
+    ALTER TABLE naijue_erp.hall
+      ADD COLUMN allow_negative_stock boolean NOT NULL DEFAULT false;
+    added_allow_negative_stock := true;
+  END IF;
+
+  IF added_cashier_mode THEN
     UPDATE naijue_erp.hall
     SET cashier_mode = 'SELF'
     WHERE name IN (
@@ -25,13 +40,7 @@ BEGIN
     );
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'naijue_erp' AND table_name = 'hall' AND column_name = 'allow_negative_stock'
-  ) THEN
-    ALTER TABLE naijue_erp.hall
-      ADD COLUMN allow_negative_stock boolean NOT NULL DEFAULT false;
-
+  IF added_allow_negative_stock THEN
     UPDATE naijue_erp.hall
     SET allow_negative_stock = true
     WHERE name = '杭州多立方';

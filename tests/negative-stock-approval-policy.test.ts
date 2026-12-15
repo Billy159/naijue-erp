@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
 import { assertApprovalNegativeStockPolicy, type InventoryPostingTransaction } from "../packages/application/src/inventory-posting.ts";
 import { NegativeStockError } from "../packages/domain/src/negative-stock-error.ts";
@@ -192,5 +194,16 @@ describe("negative-stock approval policy", () => {
     assert.equal(validatedNegativeStockDiagnostic({ allowNegativeStock: true, shortages: [] }), null);
     assert.match(formatBatchApproveError("销货单", new DomainError("INSUFFICIENT_STOCK", "")), /不允许负库存/);
     assert.match(formatBatchApproveError("调拨单", new DomainError("NEGATIVE_STOCK_CONFIRMATION_REQUIRED", "")), /二次确认/);
+  });
+
+  it("keeps all ALTER TABLE DDL before any UPDATE DML in migration 0023 to avoid pending trigger event errors", () => {
+    const sql = fs.readFileSync(
+      path.join(process.cwd(), "adapters/postgres/migrations/0023_hall_cashier_mode_and_negative_stock.sql"),
+      "utf8",
+    );
+    const lastAlter = sql.lastIndexOf("ALTER TABLE");
+    const firstUpdate = sql.indexOf("UPDATE naijue_erp.hall");
+    assert.ok(lastAlter > 0 && firstUpdate > 0, "migration 0023 must contain ALTER TABLE and UPDATE statements");
+    assert.ok(lastAlter < firstUpdate, "all ALTER TABLE statements must precede UPDATE on the same table within a transaction");
   });
 });
