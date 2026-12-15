@@ -4,9 +4,21 @@ import type { FinanceReferencesResult } from '../../../../../../packages/applica
 import type { FinancePartyKind } from '../../../../../../packages/domain/src/finance.ts';
 import { ACCOUNT_GROUP_SHORT_LABELS, PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, formatSignedYuan } from '../../../finance/client.ts';
 import { createOriginalWorkbook } from '../../../app/runtime/common/original-workbook.ts';
-import { UiMoneyInput, UiSelect, type UiSelectChoice } from '../../ui/index.ts';
+import {
+  UiFilterSelect,
+  UiMoneyInput,
+  UiSelect,
+  findMainWarehouseId,
+  inferWarehouseCity,
+  inferWarehouseInitials,
+  inferWarehouseProvince,
+  orderedWarehouses,
+  type UiFilterChoice,
+  type UiSelectChoice,
+  type WarehouseOptions,
+} from '../../ui/index.ts';
 import { popupAlign } from '../../ui/tokens.ts';
-import { absBigInt, currentMonthKey, shiftMonthKey, toMinorBig } from './finance-v2-core.ts';
+import { absBigInt, currentMonthKey, resolveSingleFilterChange, shiftMonthKey, toMinorBig } from './finance-v2-core.ts';
 import './finance-v2.css';
 
 export interface FinanceTabSpec { readonly key: string; readonly label: string; readonly count?: number | undefined; }
@@ -36,6 +48,108 @@ export function FinanceKpiStrip(p: { readonly items: readonly FinanceKpiCardItem
   );
 }
 
+/** Build standard UiWarehousePicker options from finance hall references (Zhejiang/Hangzhou first, city meta, pinyin search). */
+export function buildFinanceHallPickerOptions(
+  halls: readonly { readonly id: string; readonly name: string; readonly enabled: boolean }[],
+  currentHallId: string | null | undefined,
+  opts?: { readonly includeDisabled?: boolean; readonly alwaysIncludeIds?: readonly string[] },
+): WarehouseOptions {
+  const includeDisabled = opts?.includeDisabled ?? false;
+  const keepSet = new Set((opts?.alwaysIncludeIds ?? []).filter(Boolean));
+  const filtered = halls.filter(h => includeDisabled || h.enabled || keepSet.has(h.id));
+  const mainWarehouseId = findMainWarehouseId(filtered);
+  return {
+    ...(currentHallId ? { employeeWarehouseId: currentHallId } : {}),
+    ...(mainWarehouseId ? { mainWarehouseId } : {}),
+    warehouses: filtered.map(h => {
+      const province = inferWarehouseProvince(h.name);
+      const city = inferWarehouseCity(h.name);
+      const label = h.enabled ? h.name : `${h.name}（已撤柜）`;
+      return {
+        id: h.id,
+        name: label,
+        ...(province ? { province } : {}),
+        city,
+        initials: inferWarehouseInitials(h.name, city),
+      };
+    }),
+  };
+}
+
+/** Build ordered scope choices for Bookkeeping filter bar: 总部公共 pinned on top + standard province/city ordered halls. */
+export function buildFinanceScopeFilterChoices(
+  halls: readonly { readonly id: string; readonly name: string; readonly enabled: boolean }[],
+  currentHallId: string | null | undefined,
+): readonly UiFilterChoice[] {
+  const ordered = orderedWarehouses(buildFinanceHallPickerOptions(halls, currentHallId, { includeDisabled: true }));
+  return [
+    { value: 'HQ', label: '总部公共', meta: '总部', search: '总部公共 总部 HQ zbgg' },
+    ...ordered.map(w => ({
+      value: `HALL:${w.id}`,
+      label: w.name,
+      meta: w.city,
+      search: [w.name, w.province, w.city, w.initials].filter(Boolean).join(' '),
+      ...(w.id === currentHallId ? { badge: '本厅' } : {}),
+    })),
+  ];
+}
+
+/** Single-choice filter dropdown built directly on public V2 UiFilterSelect (matches TransferListV2 with 全部 / 全选). */
+export interface FinanceSingleFilterSelectProps {
+  readonly id?: string;
+  readonly label: string;
+  readonly value: string;
+  readonly choices: readonly UiFilterChoice[];
+  readonly placeholder: string;
+  readonly allLabel: string;
+  readonly searchPlaceholder?: string;
+  readonly resetEpoch?: number;
+  readonly className?: string;
+  readonly onChange: (nextValue: string) => void;
+}
+
+export function FinanceSingleFilterSelect(p: FinanceSingleFilterSelectProps) {
+  const [selectAllMode, setSelectAllMode] = useState(false);
+  const selectAllClickRef = useRef(false);
+  useEffect(() => {
+    if (p.value !== '') setSelectAllMode(false);
+  }, [p.value]);
+  useEffect(() => {
+    setSelectAllMode(false);
+  }, [p.resetEpoch]);
+
+  const allValues = useMemo(() => p.choices.map(c => c.value), [p.choices]);
+  const selectedValues = p.value === '' ? (selectAllMode ? allValues : []) : [p.value];
+
+  return (
+    <div
+      style={{ display: 'contents' }}
+      onClickCapture={e => {
+        const el = e.target as HTMLElement | null;
+        selectAllClickRef.current = Boolean(el?.closest?.('.nj-select-heading'));
+      }}
+    >
+      <UiFilterSelect
+        {...(p.id ? { id: p.id } : {})}
+        label={p.label}
+        value={selectedValues}
+        choices={p.choices}
+        placeholder={p.placeholder}
+        allLabel={p.allLabel}
+        {...(p.searchPlaceholder ? { searchPlaceholder: p.searchPlaceholder } : {})}
+        {...(p.className ? { className: p.className } : {})}
+        onChange={vals => {
+          const fromSelectAll = selectAllClickRef.current;
+          selectAllClickRef.current = false;
+          const next = resolveSingleFilterChange(p.value, selectAllMode, allValues, vals, fromSelectAll);
+          setSelectAllMode(next.selectAllMode);
+          p.onChange(next.value);
+        }}
+      />
+    </div>
+  );
+}
+
 export function buildPaymentMethodChoices(
   refs: FinanceReferencesResult | null,
   opts?: { readonly includeDisabled?: boolean; readonly alwaysIncludeMethodId?: string | null | undefined; readonly alwaysIncludeAccountIds?: readonly string[] },
@@ -44,34 +158,30 @@ export function buildPaymentMethodChoices(
   const includeDisabled = opts?.includeDisabled ?? false;
   const alwaysMethod = opts?.alwaysIncludeMethodId || '';
   const alwaysAccSet = new Set((opts?.alwaysIncludeAccountIds ?? []).filter(Boolean));
-  const counts = new Map<string, { name: string; count: number }>();
+  const activeNames = new Map<string, string>();
   for (const a of refs.accounts) {
     if (!includeDisabled && !a.enabled && !alwaysAccSet.has(a.id)) continue;
-    const prev = counts.get(a.paymentMethodId);
-    if (prev) prev.count += 1;
-    else counts.set(a.paymentMethodId, { name: a.paymentMethodName, count: 1 });
+    if (!activeNames.has(a.paymentMethodId)) activeNames.set(a.paymentMethodId, a.paymentMethodName);
   }
   const list: UiSelectChoice[] = [];
   const seen = new Set<string>();
   const sourceMethods = refs.paymentMethods && refs.paymentMethods.length > 0
     ? refs.paymentMethods
-    : Array.from(counts.entries()).map(([id, info]) => ({ id, name: info.name, enabled: true }));
+    : Array.from(activeNames.entries()).map(([id, name]) => ({ id, name, enabled: true }));
   for (const pm of sourceMethods) {
-    const stat = counts.get(pm.id);
-    if (!stat && pm.id !== alwaysMethod) continue;
+    if (!activeNames.has(pm.id) && pm.id !== alwaysMethod) continue;
     seen.add(pm.id);
     list.push({
       value: pm.id,
       label: pm.enabled ? pm.name : `${pm.name}（已停用）`,
-      ...(stat ? { meta: `${stat.count}个`, metaTone: 'muted' as const } : {}),
       muted: !pm.enabled,
       search: pm.name,
     });
   }
-  for (const [id, info] of counts.entries()) {
+  for (const [id, name] of activeNames.entries()) {
     if (seen.has(id)) continue;
     seen.add(id);
-    list.push({ value: id, label: info.name, meta: `${info.count}个`, metaTone: 'muted', search: info.name });
+    list.push({ value: id, label: name, search: name });
   }
   if (alwaysMethod && !seen.has(alwaysMethod)) {
     list.unshift({ value: alwaysMethod, label: '历史方式', muted: true, search: '历史方式' });
@@ -109,8 +219,25 @@ export function buildAccountChoices(
     });
 }
 
-export interface FinanceAccountComboV2Props {
-  readonly id?: string;
+export function buildAccountFilterChoices(
+  refs: FinanceReferencesResult | null,
+  opts?: { readonly paymentMethodId?: string | null | undefined; readonly includeDisabled?: boolean },
+): readonly UiFilterChoice[] {
+  if (!refs) return [];
+  const includeDisabled = opts?.includeDisabled ?? true;
+  const methodFilter = opts?.paymentMethodId || '';
+  return refs.accounts
+    .filter(a => (includeDisabled || a.enabled) && (!methodFilter || a.paymentMethodId === methodFilter))
+    .map(a => ({
+      value: a.id,
+      label: a.enabled ? a.name : `${a.name}（已停用）`,
+      meta: `¥${formatMoney(a.currentBalance)}`,
+      search: `${a.name} ${a.paymentMethodName} ${ACCOUNT_GROUP_SHORT_LABELS[a.group]}`,
+    }));
+}
+
+/** Separated two-control (or three-control with amount) payment method + fund account picker for finance drawers. */
+export interface FinanceAccountPairFieldsV2Props {
   readonly refs: FinanceReferencesResult | null;
   readonly methodId: string;
   readonly accountId: string;
@@ -120,29 +247,28 @@ export interface FinanceAccountComboV2Props {
   readonly amountKey?: string | undefined;
   readonly autoFocusAmount?: boolean | undefined;
   readonly disabled?: boolean | undefined;
-  readonly allowClear?: boolean | undefined;
   readonly includeDisabled?: boolean | undefined;
   readonly autoSelectSingle?: boolean | undefined;
-  readonly variant?: 'filter' | 'form' | undefined;
   readonly methodPlaceholder?: string | undefined;
   readonly accountPlaceholder?: string | undefined;
   readonly ariaLabelPrefix?: string | undefined;
   readonly className?: string | undefined;
 }
 
-export function FinanceAccountComboV2(p: FinanceAccountComboV2Props) {
+export function FinanceAccountPairFieldsV2(p: FinanceAccountPairFieldsV2Props) {
   const {
-    id, refs, methodId, accountId, onChange, amount, onAmountChange, amountKey, autoFocusAmount,
-    disabled = false, allowClear = false, includeDisabled = false, autoSelectSingle = false,
-    variant = 'form', methodPlaceholder = '收款方式', accountPlaceholder = '搜索账户或尾号',
+    refs, methodId, accountId, onChange, amount, onAmountChange, amountKey, autoFocusAmount,
+    disabled = false, includeDisabled = false, autoSelectSingle = true,
+    methodPlaceholder = '收款方式', accountPlaceholder = '搜索账户名称或尾号…',
     ariaLabelPrefix = '资金账户', className = '',
   } = p;
   const hasAmount = onAmountChange !== undefined;
   const [methodCleared, setMethodCleared] = useState(false);
   useEffect(() => {
-    if (methodId) setMethodCleared(false);
-  }, [methodId]);
-  const resolvedMethodId = methodId || (!methodCleared && accountId ? (refs?.accounts.find(a => a.id === accountId)?.paymentMethodId ?? '') : '');
+    setMethodCleared(false);
+  }, [methodId, accountId]);
+
+  const resolvedMethodId = methodCleared ? '' : (methodId || (accountId ? (refs?.accounts.find(a => a.id === accountId)?.paymentMethodId ?? '') : ''));
   const alwaysAccIds = useMemo(() => (accountId ? [accountId] : []), [accountId]);
   const methodChoices = useMemo(
     () => buildPaymentMethodChoices(refs, { includeDisabled, alwaysIncludeMethodId: resolvedMethodId, alwaysIncludeAccountIds: alwaysAccIds }),
@@ -155,8 +281,8 @@ export function FinanceAccountComboV2(p: FinanceAccountComboV2Props) {
 
   const handleMethodChange = (nextMethodId: string) => {
     if (!nextMethodId) {
+      // Only clear local filter so user can search across all methods without overwriting historical paymentMethodId.
       setMethodCleared(true);
-      if (variant === 'filter') onChange({ methodId: '', accountId: '' });
       return;
     }
     setMethodCleared(false);
@@ -186,56 +312,39 @@ export function FinanceAccountComboV2(p: FinanceAccountComboV2Props) {
   };
 
   return (
-    <div className={`fin-v2-pay-group${hasAmount ? ' fin-v2-pay-group--3' : ''}${variant === 'filter' ? ' fin-v2-pay-group--filter' : ''}${disabled ? ' is-disabled' : ''}${className ? ` ${className}` : ''}`}>
-      <div className="fin-v2-pay-seg fin-v2-pay-seg--method">
-        <UiSelect
-          {...(id ? { id: `${id}-method` } : {})}
-          variant="inline"
-          ariaLabel={`${ariaLabelPrefix}方式`}
-          placeholder={methodPlaceholder}
-          value={resolvedMethodId}
-          disabled={disabled}
-          allowClear={allowClear || variant === 'form'}
-          showSearch={false}
-          popupMatchWidth={false}
-          popupMinWidth={168}
-          choices={methodChoices}
-          onChange={handleMethodChange}
-        />
-      </div>
-      <span className="fin-v2-pay-sep" aria-hidden="true" />
-      <div className="fin-v2-pay-seg fin-v2-pay-seg--account">
-        <UiSelect
-          {...(id ? { id } : {})}
-          variant="inline"
-          ariaLabel={ariaLabelPrefix}
-          placeholder={accountPlaceholder}
-          value={accountId}
-          disabled={disabled}
-          allowClear={allowClear}
-          showSearch
-          highlightMatch
-          popupMatchWidth={false}
-          popupMinWidth={360}
-          choices={accountChoices}
-          onChange={handleAccountChange}
-        />
-      </div>
+    <div className={`fin-v2-pair-row${hasAmount ? ' fin-v2-pair-row--3' : ''}${className ? ` ${className}` : ''}`}>
+      <UiSelect
+        ariaLabel={`${ariaLabelPrefix}方式`}
+        placeholder={methodPlaceholder}
+        value={resolvedMethodId}
+        disabled={disabled}
+        allowClear
+        showSearch={false}
+        popupMatchWidth
+        choices={methodChoices}
+        onChange={handleMethodChange}
+      />
+      <UiSelect
+        ariaLabel={ariaLabelPrefix}
+        placeholder={accountPlaceholder}
+        value={accountId}
+        disabled={disabled}
+        allowClear={false}
+        showSearch
+        highlightMatch
+        popupMatchWidth
+        choices={accountChoices}
+        onChange={handleAccountChange}
+      />
       {hasAmount ? (
-        <>
-          <span className="fin-v2-pay-sep" aria-hidden="true" />
-          <div className="fin-v2-pay-seg fin-v2-pay-seg--amount">
-            <UiMoneyInput
-              key={amountKey}
-              value={amount ?? ''}
-              onChange={onAmountChange}
-              disabled={disabled}
-              ariaLabel={`${ariaLabelPrefix}金额`}
-              autoFocus={Boolean(autoFocusAmount)}
-              className="fin-v2-pay-money"
-            />
-          </div>
-        </>
+        <UiMoneyInput
+          key={amountKey}
+          value={amount ?? ''}
+          onChange={onAmountChange}
+          disabled={disabled}
+          ariaLabel={`${ariaLabelPrefix}金额`}
+          autoFocus={Boolean(autoFocusAmount)}
+        />
       ) : null}
     </div>
   );
@@ -322,13 +431,11 @@ export function buildPartyChoices(
     readonly preferKind?: FinancePartyKind;
     readonly includeDisabled?: boolean;
     readonly alwaysIncludeKey?: string | undefined;
-    readonly includeCodeInLabel?: boolean;
     readonly sortByBalanceDesc?: boolean;
   },
 ): readonly UiSelectChoice[] {
   if (!refs) return [];
   const kindFilter = opts?.kindFilter ?? 'ALL', includeDisabled = opts?.includeDisabled ?? false, keep = opts?.alwaysIncludeKey ?? '';
-  const includeCode = opts?.includeCodeInLabel ?? true;
   const list = refs.parties
     .filter(pt => (kindFilter === 'ALL' || pt.kind === kindFilter) && (includeDisabled || pt.enabled || `${pt.kind}:${pt.id}` === keep))
     .sort((a, b) => {
@@ -347,17 +454,16 @@ export function buildPartyChoices(
     });
   return list.map(pt => {
     const bal = formatSignedBalance(pt.netReceivable);
-    const baseLabel = includeCode ? `${pt.code} ${pt.name}` : pt.name;
     return {
       value: `${pt.kind}:${pt.id}`,
-      label: pt.enabled ? baseLabel : `${baseLabel}（已停用）`,
+      label: pt.enabled ? pt.name : `${pt.name}（已停用）`,
       badge: pt.isRetail ? '零售' : PARTY_KIND_LABELS[pt.kind],
       badgeTone: pt.isRetail ? 'neutral' : pt.kind === 'SUPPLIER' ? 'warning' : 'success',
       meta: formatSignedYuan(pt.netReceivable, { showPlus: true, zeroText: '已结清' }),
       metaTone: bal.tone === 'payable' ? 'danger' : 'muted',
       ...(pt.isRetail ? { group: '零售客户' } : {}),
       muted: Boolean(pt.isRetail) || !pt.enabled,
-      search: `${pt.code} ${pt.name} ${PARTY_KIND_LABELS[pt.kind]}`,
+      search: `${pt.name} ${pt.code} ${PARTY_KIND_LABELS[pt.kind]}`,
     };
   });
 }

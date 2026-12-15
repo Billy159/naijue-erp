@@ -343,3 +343,34 @@ export const clearPendingDocKey = (accountScope: string, sig: string): void => {
 export const formatPctDisplay = (pct: string | null | undefined): string => (!pct ? '—' : pct.endsWith('%') ? pct : `${pct}%`);
 export const formatDebtExportAmount = (totalAmount: string, isReceivable: boolean): string => (isReceivable ? totalAmount : `-${totalAmount}`);
 export const resolveBookkeepingQueryKinds = (tab: BookkeepingTab, sub: 'ALL' | 'PRIMARY' | 'SECONDARY'): readonly FinanceDocKind[] => tab === 'expenses' ? (sub === 'PRIMARY' ? ['EXPENSE'] : sub === 'SECONDARY' ? ['PAYMENT'] : ['EXPENSE', 'PAYMENT']) : tab === 'receipts' ? (sub === 'PRIMARY' ? ['RECEIPT'] : sub === 'SECONDARY' ? ['OTHER_INCOME'] : ['RECEIPT', 'OTHER_INCOME']) : ['ACCOUNT_TRANSFER'];
+
+/** Pure state transition for single-choice filter wrapped around multi-check UiFilterSelect. */
+export function resolveSingleFilterChange(
+  currentValue: string,
+  selectAllMode: boolean,
+  allChoiceValues: readonly string[],
+  nextVals: readonly string[],
+  fromSelectAll = false,
+): { readonly value: string; readonly selectAllMode: boolean } {
+  if (nextVals.length === 0) return { value: '', selectAllMode: false };
+  if (fromSelectAll) {
+    return allChoiceValues.length > 1
+      ? { value: '', selectAllMode: true }
+      : { value: nextVals[0]!, selectAllMode: false };
+  }
+  // Direct switch A -> B when exactly one option was active (works consistently even when choices.length === 2).
+  if (currentValue !== '' && nextVals.length === 2 && nextVals.includes(currentValue)) {
+    const newlyPicked = nextVals.find(v => v !== currentValue) ?? '';
+    return { value: newlyPicked, selectAllMode: false };
+  }
+  if (allChoiceValues.length > 1 && nextVals.length >= allChoiceValues.length) {
+    return { value: '', selectAllMode: true };
+  }
+  if (nextVals.length === 1) return { value: nextVals[0]!, selectAllMode: false };
+  if (selectAllMode) {
+    const clicked = allChoiceValues.find(v => !nextVals.includes(v));
+    return { value: clicked ?? '', selectAllMode: false };
+  }
+  const newlyPicked = nextVals.find(v => v !== currentValue) ?? nextVals[nextVals.length - 1] ?? '';
+  return { value: newlyPicked, selectAllMode: false };
+}

@@ -3,13 +3,12 @@ import type { FinanceReferencesResult, FundAccountLedgerEntry, FundAccountLedger
 import type { FundAccountGroup } from '../../../../../../packages/domain/src/finance.ts';
 import { ACCOUNT_GROUP_LABELS, FinanceHttpError, createFinanceHttpClient, todayIso } from '../../../finance/client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDateRange, UiEmpty, UiFilterField, UiFilterRegion, UiListPage, UiPageHeader, UiPagination, UiSelect, UiStatusTag, type UiDataColumn, type UiSelectChoice } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiDateRange, UiEmpty, UiFilterField, UiFilterRegion, UiFilterSelect, UiListPage, UiPageHeader, UiPagination, UiSegmented, UiSelect, UiStatusTag, UiSwitch, type UiDataColumn, type UiFilterChoice } from '../../ui/index.ts';
 import { absDecimal, formatExactMoney, formatPlainMinor, formatSignedExactPlain, formatYuanExact, groupLedgerEntriesByDay, isZeroDecimal, resolveCrossModuleHash, toMinorBig, type AccountsRouteState } from './finance-v2-core.ts';
-import { FinanceAccountComboV2, FinanceKpiStrip, exportFinanceXlsx, navigateV2Hash, type FinanceKpiCardItem } from './finance-v2-shared.tsx';
+import { FinanceKpiStrip, FinanceSingleFilterSelect, buildAccountChoices, buildPaymentMethodChoices, exportFinanceXlsx, navigateV2Hash, type FinanceKpiCardItem } from './finance-v2-shared.tsx';
 
 const FUND_LABELS: Readonly<Record<FundAccountLedgerEntry['sourceKind'], string>> = { OPENING: '期初余额', SALES: '销货单', SALES_DAILY: '销货日合计', PURCHASE: '进货现付', PAYMENT: '付款单', RECEIPT: '收款单', EXPENSE: '费用单', OTHER_INCOME: '收入单', ACCOUNT_TRANSFER: '账户转账' };
-const GROUP_CHOICES: readonly UiSelectChoice[] = [{ value: 'BANK_PUBLIC', label: '对公与银行卡' }, { value: 'WECHAT_ALIPAY_CASH', label: '微信 / 支付宝 / 现金' }, { value: 'MALL_COUNTER', label: '商场收银台 (9xxxx)' }];
-const SALES_DISPLAY_CHOICES: readonly UiSelectChoice[] = [{ value: 'DAILY', label: '按日汇总销货' }, { value: 'DETAIL', label: '逐笔销货明细' }];
+const GROUP_FILTER_CHOICES: readonly UiFilterChoice[] = [{ value: 'BANK_PUBLIC', label: '对公与银行卡' }, { value: 'WECHAT_ALIPAY_CASH', label: '微信 / 支付宝 / 现金' }, { value: 'MALL_COUNTER', label: '商场收银台 (9xxxx)' }];
 
 function ledgerSourceTone(kind: FundAccountLedgerEntry['sourceKind']): 'success' | 'info' | 'warning' | 'neutral' {
   if (kind === 'SALES_DAILY' || kind === 'SALES' || kind === 'RECEIPT' || kind === 'OTHER_INCOME') return 'success';
@@ -28,8 +27,10 @@ type FundLedgerDisplayRow =
 export function FinanceAccountsPageV2({ session, initialRoute, onRouteChange }: V2RegisteredPageProps<AccountsRouteState>) {
   const client = useMemo(() => createFinanceHttpClient(session.http), [session.http]);
   const filterIdPrefix = useId();
-  const [group, setGroup] = useState<FundAccountGroup | 'ALL'>('ALL'), [dateFrom, setDateFrom] = useState(''), [dateTo, setDateTo] = useState('');
+  const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
+  const [dateFrom, setDateFrom] = useState(''), [dateTo, setDateTo] = useState('');
   const [jumpMethodId, setJumpMethodId] = useState('');
+  const [resetEpoch, setResetEpoch] = useState(0);
   const [onlyNonZero, setOnlyNonZero] = useState(true), [applied, setApplied] = useState({ dateFrom: '', dateTo: '' });
   const [report, setReport] = useState<FundAccountSummaryReport | null>(null), [refs, setRefs] = useState<FinanceReferencesResult | null>(null);
   const [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null);
@@ -44,6 +45,8 @@ export function FinanceAccountsPageV2({ session, initialRoute, onRouteChange }: 
   const dayToggleSeqRef = useRef<Record<string, number>>({}), lastLedgerQueryRef = useRef<{ dateFrom: string; dateTo: string; collapse: boolean } | null>(null);
   const onRouteChangeRef = useRef(onRouteChange); onRouteChangeRef.current = onRouteChange;
 
+  const queryGroup: FundAccountGroup | 'ALL' = selectedGroups.length === 1 ? (selectedGroups[0] as FundAccountGroup) : 'ALL';
+
   const handleErr = useCallback((err: unknown) => {
     if (err instanceof FinanceHttpError) { if (err.kind === 'aborted') return; if (err.kind === 'unauthenticated' || err.kind === 'forbidden') { session.onAccessFailure({ kind: err.kind }); return; } setError(err.message); }
     else setError('加载资金余额失败');
@@ -52,10 +55,10 @@ export function FinanceAccountsPageV2({ session, initialRoute, onRouteChange }: 
   const load = useCallback(async () => {
     const reqSeq = ++loadReqSeqRef.current; setLoading(true); setError(null);
     try {
-      const [res, rf] = await Promise.all([client.queryFundAccountSummary({ group, search: '', dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null, onlyNonZero }), client.readReferences().catch(() => null)]);
+      const [res, rf] = await Promise.all([client.queryFundAccountSummary({ group: queryGroup, search: '', dateFrom: applied.dateFrom || null, dateTo: applied.dateTo || null, onlyNonZero }), client.readReferences().catch(() => null)]);
       if (reqSeq === loadReqSeqRef.current) { setReport(res); if (rf) setRefs(rf); }
     } catch (err) { if (reqSeq === loadReqSeqRef.current) handleErr(err); } finally { if (reqSeq === loadReqSeqRef.current) setLoading(false); }
-  }, [client, group, applied, onlyNonZero, handleErr]);
+  }, [client, queryGroup, applied, onlyNonZero, handleErr]);
   useEffect(() => { void load(); }, [load]);
 
   const loadLedger = useCallback(async (accId: string, opts?: { collapse?: boolean; dateFrom?: string; dateTo?: string; page?: number; pageSize?: 50 | 100 | 200 }) => {
@@ -111,7 +114,14 @@ export function FinanceAccountsPageV2({ session, initialRoute, onRouteChange }: 
     }
   };
 
-  const exportSummary = async () => { if (!report) return; await exportFinanceXlsx([['账户分组', '资金账户', '期初余额', '本期流入', '本期流出', '期末余额'], ...report.rows.map(r => [ACCOUNT_GROUP_LABELS[r.group], r.accountName, r.openingBalance, r.periodInflow, r.periodOutflow, r.closingBalance])], '资金余额汇总', `资金余额汇总_${todayIso()}.xlsx`); };
+  const visibleSummaryRows = useMemo(() => {
+    const rows = report?.rows ?? [];
+    if (selectedGroups.length === 0 || selectedGroups.length >= GROUP_FILTER_CHOICES.length) return rows;
+    const set = new Set(selectedGroups);
+    return rows.filter(r => set.has(r.group));
+  }, [report?.rows, selectedGroups]);
+
+  const exportSummary = async () => { if (!report) return; await exportFinanceXlsx([['账户分组', '资金账户', '期初余额', '本期流入', '本期流出', '期末余额'], ...visibleSummaryRows.map(r => [ACCOUNT_GROUP_LABELS[r.group], r.accountName, r.openingBalance, r.periodInflow, r.periodOutflow, r.closingBalance])], '资金余额汇总', `资金余额汇总_${todayIso()}.xlsx`); };
   const exportLedger = async () => {
     if (!selectedAccountId) return;
     try {
@@ -128,15 +138,21 @@ export function FinanceAccountsPageV2({ session, initialRoute, onRouteChange }: 
     } catch (err) { handleErr(err); }
   };
 
+  const methodFilterChoices = useMemo<readonly UiFilterChoice[]>(
+    () => buildPaymentMethodChoices(refs, { includeDisabled: true }).map(c => ({ value: c.value, label: c.label, ...(c.search ? { search: c.search } : {}) })),
+    [refs],
+  );
+  const jumpAccountChoices = useMemo(() => buildAccountChoices(refs, { showBalance: true, includeDisabled: true, paymentMethodId: jumpMethodId || null }), [refs, jumpMethodId]);
+
   const summaryKpiItems = useMemo<readonly FinanceKpiCardItem[]>(() => {
     const s = report?.summary;
     return [
-      { key: 'total', label: '全部资金总余额', value: formatYuanExact(s?.totalBalance), sub: report ? `当前展示 ${report.rows.length} / ${s?.totalAccountCount ?? 0} 个账户` : '含所有在用与历史账户', tone: toMinorBig(s?.totalBalance) < 0n ? 'neg' : 'default' },
+      { key: 'total', label: '全部资金总余额', value: formatYuanExact(s?.totalBalance), sub: report ? `当前展示 ${visibleSummaryRows.length} / ${s?.totalAccountCount ?? 0} 个账户` : '含所有在用与历史账户', tone: toMinorBig(s?.totalBalance) < 0n ? 'neg' : 'default' },
       { key: 'bank', label: '对公与银行卡', value: formatYuanExact(s?.bankPublicBalance), sub: '工行 / 农行 / 中行 / 兴业等', tone: toMinorBig(s?.bankPublicBalance) < 0n ? 'neg' : 'default' },
       { key: 'cash', label: '微信 / 支付宝 / 现金备用金', value: formatYuanExact(s?.wechatAlipayCashBalance), sub: '含备用金及门店收款码', tone: toMinorBig(s?.wechatAlipayCashBalance) < 0n ? 'neg' : 'default' },
       { key: 'mall', label: '商场收银台 9xxxx', value: formatYuanExact(s?.mallCounterBalance), sub: '在用与历史待结专柜收银台', tone: toMinorBig(s?.mallCounterBalance) < 0n ? 'neg' : 'default' },
     ];
-  }, [report]);
+  }, [report, visibleSummaryRows.length]);
 
   const summaryColumns = useMemo<readonly UiDataColumn<FundAccountSummaryRow>[]>(() => [
     { key: 'group', header: '账户分组', render: r => <UiStatusTag className="fin-v2-status-compact" tone={r.group === 'BANK_PUBLIC' ? 'info' : r.group === 'WECHAT_ALIPAY_CASH' ? 'success' : 'warning'} label={ACCOUNT_GROUP_LABELS[r.group]} /> },
@@ -150,8 +166,13 @@ export function FinanceAccountsPageV2({ session, initialRoute, onRouteChange }: 
 
   if (selectedAccountId) {
     const totalEntries = ledger?.totalEntries ?? ledger?.entries.length ?? 0, displayedPage = ledger?.page ?? 1, displayedPageSize = (ledger?.pageSize ?? ledgerPageSize) as 50 | 100 | 200;
-    const accGroup = ledger?.group ?? refs?.accounts.find(a => a.id === selectedAccountId)?.group ?? 'BANK_PUBLIC';
-    const accName = ledger?.accountName ?? refs?.accounts.find(a => a.id === selectedAccountId)?.name ?? '资金账户';
+    const accObj = refs?.accounts.find(a => a.id === selectedAccountId);
+    const accGroup = ledger?.group ?? accObj?.group ?? 'BANK_PUBLIC';
+    const accName = ledger?.accountName ?? accObj?.name ?? '资金账户';
+    const selectedAccMethod = accObj?.paymentMethodId ?? '';
+    const activeMethod = ledgerMethodId === null ? selectedAccMethod : ledgerMethodId;
+    const displayAccId = ledgerMethodId !== null && ledgerMethodId !== '' && ledgerMethodId !== selectedAccMethod ? '' : selectedAccountId;
+    const ledgerAccChoices = buildAccountChoices(refs, { showBalance: true, includeDisabled: true, paymentMethodId: activeMethod || null, alwaysIncludeAccountIds: displayAccId ? [displayAccId] : [] });
     const closeBalM = ledger ? toMinorBig(ledger.closingBalance) : 0n;
     const ledgerRows: FundLedgerDisplayRow[] = [];
     if (ledger) {
@@ -233,39 +254,17 @@ export function FinanceAccountsPageV2({ session, initialRoute, onRouteChange }: 
         <UiPageHeader title={<span className="fin-v2-header-title-wrap"><span>资金流水明细</span><span className="fin-v2-header-meta"><UiStatusTag className="fin-v2-status-compact" tone={accGroup === 'BANK_PUBLIC' ? 'info' : accGroup === 'WECHAT_ALIPAY_CASH' ? 'success' : 'warning'} label={ACCOUNT_GROUP_LABELS[accGroup]} /><strong>{accName}</strong>{ledger ? <span>当前余额 <strong className={closeBalM < 0n ? 'fin-v2-neg' : 'fin-v2-strong'}>{formatYuanExact(ledger.closingBalance)}</strong></span> : null}</span></span>} actions={<><UiButton disabled={!ledger} onClick={() => void exportLedger()}>导出流水</UiButton><UiButton onClick={() => exitAccountLedger()}>← 返回全部账户</UiButton></>} />
         <UiFilterRegion className="fin-v2-filter-region" aria-label="资金流水筛选">
           <div className="fin-v2-filter-row">
-            <UiFilterField label="收款方式 / 资金账户" htmlFor={`${filterIdPrefix}-ledger-acc`} className="fin-v2-filter-account-combo">
-              {(() => {
-                const selectedAccMethod = refs?.accounts.find(a => a.id === selectedAccountId)?.paymentMethodId ?? '';
-                const activeMethod = ledgerMethodId === null ? selectedAccMethod : ledgerMethodId;
-                const displayAccId = ledgerMethodId !== null && ledgerMethodId !== '' && ledgerMethodId !== selectedAccMethod ? '' : selectedAccountId;
-                return (
-                  <FinanceAccountComboV2
-                    id={`${filterIdPrefix}-ledger-acc`}
-                    refs={refs}
-                    variant="filter"
-                    allowClear
-                    includeDisabled
-                    methodId={activeMethod}
-                    accountId={displayAccId}
-                    methodPlaceholder="全部方式"
-                    accountPlaceholder="直搜尾号切换账户"
-                    ariaLabelPrefix="切换资金账户"
-                    onChange={({ methodId: nextM, accountId: nextA }) => {
-                      if (nextA) {
-                        openAccountLedger(nextA);
-                      } else if (nextM !== activeMethod) {
-                        setLedgerMethodId(nextM);
-                      } else {
-                        exitAccountLedger();
-                      }
-                    }}
-                  />
-                );
-              })()}
+            <UiFilterField label="收款方式" htmlFor={`${filterIdPrefix}-ledger-method`} className="fin-v2-filter-select-xs">
+              <FinanceSingleFilterSelect id={`${filterIdPrefix}-ledger-method`} label="收款方式" choices={methodFilterChoices} value={activeMethod} placeholder="全部方式" allLabel="全部方式" resetEpoch={resetEpoch} onChange={v => setLedgerMethodId(v)} />
+            </UiFilterField>
+            <UiFilterField label="资金账户" htmlFor={`${filterIdPrefix}-ledger-acc`} className="fin-v2-filter-select-lg">
+              <UiSelect id={`${filterIdPrefix}-ledger-acc`} choices={ledgerAccChoices} value={displayAccId} allowClear popupMatchWidth={false} popupMinWidth={360} highlightMatch placeholder="直搜尾号切换账户" ariaLabel="切换资金账户" onChange={v => { if (v) openAccountLedger(v); else exitAccountLedger(); }} />
             </UiFilterField>
             <UiFilterField label="流水日期" htmlFor={`${filterIdPrefix}-ledger-date`} className="fin-v2-filter-date"><UiDateRange id={`${filterIdPrefix}-ledger-date`} label="流水日期" start={dateFrom} end={dateTo} onChange={(s, e) => { setDateFrom(s); setDateTo(e); }} /></UiFilterField>
-            <UiFilterField label="销货展示" htmlFor={`${filterIdPrefix}-sales-mode`} className="fin-v2-filter-select-sm"><UiSelect id={`${filterIdPrefix}-sales-mode`} choices={SALES_DISPLAY_CHOICES} value={collapseDailySales ? 'DAILY' : 'DETAIL'} disabled={ledgerLoading} showSearch={false} ariaLabel="销货流水展示方式" onChange={v => { if (v) void loadLedger(selectedAccountId, { collapse: v === 'DAILY', page: 1 }); }} /></UiFilterField>
-            <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={() => void loadLedger(selectedAccountId, { dateFrom, dateTo, page: 1 })}>查询</UiButton><UiButton onClick={() => { setDateFrom(''); setDateTo(''); void loadLedger(selectedAccountId, { dateFrom: '', dateTo: '', page: 1 }); }}>重置</UiButton></div>
+            <UiFilterField label="销货展示">
+              <UiSegmented ariaLabel="销货流水展示方式" disabled={ledgerLoading} value={collapseDailySales ? 'DAILY' : 'DETAIL'} onChange={v => { void loadLedger(selectedAccountId, { collapse: v === 'DAILY', page: 1 }); }} items={[{ value: 'DAILY', label: '按日汇总' }, { value: 'DETAIL', label: '逐笔展开' }]} />
+            </UiFilterField>
+            <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={() => void loadLedger(selectedAccountId, { dateFrom, dateTo, page: 1 })}>查询</UiButton><UiButton onClick={() => { setDateFrom(''); setDateTo(''); setLedgerMethodId(null); setResetEpoch(e => e + 1); void loadLedger(selectedAccountId, { dateFrom: '', dateTo: '', page: 1 }); }}>重置</UiButton></div>
           </div>
           {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void loadLedger(selectedAccountId)}>重试</UiButton>}>{error}</UiAlertBar> : null}
         </UiFilterRegion>
@@ -280,35 +279,25 @@ export function FinanceAccountsPageV2({ session, initialRoute, onRouteChange }: 
       <UiPageHeader title="资金余额与流水" actions={<UiButton disabled={!report} onClick={() => void exportSummary()}>导出余额表</UiButton>} />
       <UiFilterRegion className="fin-v2-filter-region" aria-label="资金余额筛选">
         <div className="fin-v2-filter-row">
-          <UiFilterField label="账户分组" htmlFor={`${filterIdPrefix}-grp`} className="fin-v2-filter-select-md"><UiSelect id={`${filterIdPrefix}-grp`} choices={GROUP_CHOICES} value={group === 'ALL' ? '' : group} allowClear showSearch={false} placeholder="全部账户分组" ariaLabel="账户分组" onChange={v => setGroup((v || 'ALL') as FundAccountGroup | 'ALL')} /></UiFilterField>
-          <UiFilterField label="直达账户流水" htmlFor={`${filterIdPrefix}-jump-acc`} className="fin-v2-filter-account-combo">
-            <FinanceAccountComboV2
-              id={`${filterIdPrefix}-jump-acc`}
-              refs={refs}
-              variant="filter"
-              allowClear
-              includeDisabled
-              methodId={jumpMethodId}
-              accountId=""
-              methodPlaceholder="全部方式"
-              accountPlaceholder="搜账户名或尾号看流水…"
-              ariaLabelPrefix="直达资金账户流水"
-              onChange={({ methodId: nextM, accountId: nextA }) => {
-                setJumpMethodId(nextM);
-                if (nextA) openAccountLedger(nextA);
-              }}
-            />
+          <UiFilterField label="账户分组" htmlFor={`${filterIdPrefix}-grp`} className="fin-v2-filter-select-md">
+            <UiFilterSelect id={`${filterIdPrefix}-grp`} label="账户分组" choices={GROUP_FILTER_CHOICES} value={selectedGroups} placeholder="全部账户分组" allLabel="全部账户分组" onChange={setSelectedGroups} />
+          </UiFilterField>
+          <UiFilterField label="收款方式" htmlFor={`${filterIdPrefix}-jump-method`} className="fin-v2-filter-select-xs">
+            <FinanceSingleFilterSelect id={`${filterIdPrefix}-jump-method`} label="收款方式" choices={methodFilterChoices} value={jumpMethodId} placeholder="全部方式" allLabel="全部方式" resetEpoch={resetEpoch} onChange={setJumpMethodId} />
+          </UiFilterField>
+          <UiFilterField label="直达账户流水" htmlFor={`${filterIdPrefix}-jump-acc`} className="fin-v2-filter-select-md">
+            <UiSelect id={`${filterIdPrefix}-jump-acc`} choices={jumpAccountChoices} value="" allowClear popupMatchWidth={false} popupMinWidth={360} highlightMatch placeholder="搜账户名或尾号看流水…" ariaLabel="直达资金账户流水" onChange={v => { if (v) openAccountLedger(v); }} />
           </UiFilterField>
           <UiFilterField label="统计日期" htmlFor={`${filterIdPrefix}-sum-date`} className="fin-v2-filter-date"><UiDateRange id={`${filterIdPrefix}-sum-date`} label="统计日期" start={dateFrom} end={dateTo} onChange={(s, e) => { setDateFrom(s); setDateTo(e); }} /></UiFilterField>
-          <div className="fin-v2-filter-check"><UiCheckbox checked={onlyNonZero} onChange={setOnlyNonZero}>隐藏无动账零余额</UiCheckbox></div>
-          <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={() => setApplied({ dateFrom, dateTo })}>查询</UiButton><UiButton onClick={() => { setGroup('ALL'); setJumpMethodId(''); setDateFrom(''); setDateTo(''); setOnlyNonZero(true); setApplied({ dateFrom: '', dateTo: '' }); }}>重置</UiButton></div>
+          <div className="fin-v2-filter-switch"><UiSwitch size="small" checked={onlyNonZero} onChange={setOnlyNonZero} label="隐藏无动账零余额" /></div>
+          <div className="fin-v2-filter-actions"><UiButton type="primary" onClick={() => setApplied({ dateFrom, dateTo })}>查询</UiButton><UiButton onClick={() => { setSelectedGroups([]); setJumpMethodId(''); setDateFrom(''); setDateTo(''); setOnlyNonZero(true); setResetEpoch(e => e + 1); setApplied({ dateFrom: '', dateTo: '' }); }}>重置</UiButton></div>
         </div>
         {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void load()}>重试</UiButton>}>{error}</UiAlertBar> : null}
       </UiFilterRegion>
       <FinanceKpiStrip items={summaryKpiItems} columns={4} loading={loading && !report} />
-      <UiDataTable<FundAccountSummaryRow> className="fin-v2-table" ariaLabel="资金余额汇总表" rows={report?.rows ?? []} columns={summaryColumns} rowKey={row => row.accountId} loading={loading && !report} onRowClick={row => openAccountLedger(row.accountId)} empty={<UiEmpty message={error ? '资金余额尚未读取' : '暂无符合条件的资金账户'} />} />
+      <UiDataTable<FundAccountSummaryRow> className="fin-v2-table" ariaLabel="资金余额汇总表" rows={visibleSummaryRows} columns={summaryColumns} rowKey={row => row.accountId} loading={loading && !report} onRowClick={row => openAccountLedger(row.accountId)} empty={<UiEmpty message={error ? '资金余额尚未读取' : '暂无符合条件的资金账户'} />} />
       <footer className="nj-theme nj-pagination-footer fin-v2-footer">
-        <div className="nj-pagination-left">{report ? <span>当前展示 <strong>{report.rows.length} / {report.summary.totalAccountCount}</strong> 个账户</span> : <span className="fin-v2-muted">正在计算账户余额…</span>}</div>
+        <div className="nj-pagination-left">{report ? <span>当前展示 <strong>{visibleSummaryRows.length} / {report.summary.totalAccountCount}</strong> 个账户</span> : <span className="fin-v2-muted">正在计算账户余额…</span>}</div>
         <div className="nj-pagination-right">{report ? <span>全部资金总余额 <strong className={toMinorBig(report.summary.totalBalance) < 0n ? 'fin-v2-neg' : 'fin-v2-strong'}>{formatYuanExact(report.summary.totalBalance)}</strong></span> : null}</div>
       </footer>
     </UiListPage>

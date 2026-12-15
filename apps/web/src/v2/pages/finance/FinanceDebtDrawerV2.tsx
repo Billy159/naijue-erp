@@ -1,6 +1,6 @@
 import type { FinanceReferencesResult } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinanceAdjustDirection, FinancePartyKind } from '../../../../../../packages/domain/src/finance.ts';
-import { UiAlertBar, UiButton, UiCheckbox, UiDatePicker, UiDrawer, UiFilterInput, UiMoneyInput, UiSegmented, UiSelect, UiStatusTag, type UiSelectChoice } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiDatePicker, UiDrawer, UiFilterInput, UiMoneyInput, UiSegmented, UiSelect, UiStatusTag, UiSwitch, type UiSelectChoice } from '../../ui/index.ts';
 import { computeDebtPreviewAfter, formatSignedYuanMinor, toMinorBig } from './finance-v2-core.ts';
 
 export interface DebtEditingTarget {
@@ -64,8 +64,8 @@ export function FinanceDebtDrawerV2(p: FinanceDebtDrawerV2Props) {
       {p.uncertain ? <div data-finance-uncertain="true"><UiAlertBar tone="danger" label="提交结果待确认" actions={<UiButton disabled={p.busy} onClick={p.onAbandonUncertain}>放弃并刷新</UiButton>}>上次提交结果待确认：表单已锁定原内容，请点「重试保存」取回结果；若确认已入账可放弃关闭。</UiAlertBar></div> : null}
       <fieldset disabled={fieldDisabled} className="fin-v2-form-fieldset">
         <div className="fin-v2-drawer-section fin-v2-drawer-section--first">
-          <div className="fin-v2-grid-2">
-            <div className="fin-v2-field"><span className="fin-v2-field-label">往来单位（供应商 / 客户）<span className="fin-v2-req">*</span></span><UiSelect choices={p.allPartyChoices} value={p.partyKey} onChange={p.onPartyChange} popupMatchWidth={false} popupMinWidth={380} highlightMatch placeholder="搜索往来单位名称或编码…" disabled={fieldDisabled} ariaLabel="欠账往来单位" /></div>
+          <div className="fin-v2-grid-party">
+            <div className="fin-v2-field"><span className="fin-v2-field-label">往来单位（供应商 / 客户）<span className="fin-v2-req">*</span></span><UiSelect choices={p.allPartyChoices} value={p.partyKey} onChange={p.onPartyChange} popupMatchWidth highlightMatch placeholder="搜索往来单位名称或编码…" disabled={fieldDisabled} ariaLabel="欠账往来单位" /></div>
             <div className="fin-v2-field"><span className="fin-v2-field-label">业务日期<span className="fin-v2-req">*</span></span><UiDatePicker ariaLabel="业务日期" disabled={fieldDisabled} value={p.date} onChange={v => { if (v) p.onDateChange(v); }} /></div>
           </div>
           {partyObj ? (() => {
@@ -85,7 +85,7 @@ export function FinanceDebtDrawerV2(p: FinanceDebtDrawerV2Props) {
           </div>
           <div className="fin-v2-field"><span className="fin-v2-field-label">备注说明</span><UiFilterInput value={p.note} disabled={fieldDisabled} onChange={p.onNoteChange} placeholder="选填，如 员工工资/社保挂账、坏账核销、质量扣款" aria-label="备注说明" /></div>
           <div className="fin-v2-field">
-            <UiCheckbox checked={p.includeInProfit} disabled={fieldDisabled} onChange={p.onIncludeInProfitChange}>计入经营利润表（坏账核销 / 结账抹零）</UiCheckbox>
+            <UiSwitch size="small" checked={p.includeInProfit} disabled={fieldDisabled} onChange={p.onIncludeInProfitChange} label="计入经营利润表（坏账核销 / 结账抹零）" />
             {p.includeInProfit && p.side ? <span className="fin-v2-muted" style={{ fontSize: 12 }}>{p.side === 'PAYABLE' ? '将按负损益（减少利润、核销应收）计入经营利润表；客户坏账请选择「- 应付」' : '将按正损益（增加利润、减免应付）计入经营利润表；客户坏账请选择「- 应付」'}</span> : null}
           </div>
         </div>
