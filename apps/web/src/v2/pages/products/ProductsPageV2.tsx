@@ -38,7 +38,6 @@ import {
   type UiFilterBarField,
   type UiFilterChoice,
 } from '../../ui/index.ts';
-import { formatInventoryRouteHash } from '../inventory/preferences.ts';
 import {
   isAccessDeniedError,
   readProductsErrorMessage,
@@ -264,10 +263,6 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
 
   const openProduct = (id: string) => {
     openDrawer(canCreate ? { mode: 'edit', id } : { mode: 'view', id });
-  };
-
-  const handleOpenInventory = (product: Selection) => {
-    window.location.hash = formatInventoryRouteHash({ mode: 'list', productContext: product });
   };
 
   const handleCatalogueChanged = useCallback(() => {
@@ -729,7 +724,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
         onClose={() => setDictModal(prev => ({ ...prev, visible: false }))}
       />
 
-      {/* 双栏联动建档 / 只读查看大抽屉 */}
+      {/* 四页签建档 / 只读查看抽屉 */}
       <ProductWorkbenchDrawerV2
         visible={drawerState.mode !== 'list'}
         mode={drawerState.mode === 'list' ? 'view' : drawerState.mode}
@@ -748,15 +743,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
           void loadCategories();
           showToast('商品档案已保存。', 'success');
         }}
-        onDeleted={() => {
-          drawerDirtyRef.current = false;
-          openDrawer({ mode: 'list' });
-          runListQuery();
-          void loadCategories();
-          showToast('商品已删除。', 'success');
-        }}
         onCatalogueChanged={handleCatalogueChanged}
-        onOpenInventory={handleOpenInventory}
         onClose={() => {
           drawerDirtyRef.current = false;
           openDrawer({ mode: 'list' });

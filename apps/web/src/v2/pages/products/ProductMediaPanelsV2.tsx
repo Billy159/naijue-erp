@@ -598,7 +598,7 @@ export function RetouchedPhotosPanelV2(p: {
             <div className="nj-prod-inline-row">
               <span className="nj-prod-hint">{p.edit ? '尚未选择颜色，' : '暂无颜色配置'}</span>
               {p.edit && p.onPickColors ? (
-                <UiButton type="text" onClick={p.onPickColors}>去「规格与条码」选颜色</UiButton>
+                <UiButton type="text" onClick={p.onPickColors}>去「颜色与尺码」选颜色</UiButton>
               ) : null}
             </div>
           ) : (
