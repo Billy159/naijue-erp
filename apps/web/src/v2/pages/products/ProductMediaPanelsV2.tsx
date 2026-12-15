@@ -552,7 +552,10 @@ export function RetouchedPhotosPanelV2(p: {
   return (
     <div className="nj-prod-media-block">
       <div className="nj-prod-sec-head">
-        <h4 className="nj-prod-sec-title">精修图</h4>
+        <div className="nj-prod-inline-row">
+          <h4 className="nj-prod-sec-title">精修图</h4>
+          <span className="nj-prod-hint">对外展示</span>
+        </div>
         {retouchedDownloadList.length > 0 ? (
           <UiButton type="secondary" loading={downloading} onClick={() => void handleDownloadAll()}>
             {downloadedCount ? `已开始下载 ${downloadedCount} 张` : `全部下载（${retouchedDownloadList.length}）`}
@@ -598,7 +601,7 @@ export function RetouchedPhotosPanelV2(p: {
             <div className="nj-prod-inline-row">
               <span className="nj-prod-hint">{p.edit ? '尚未选择颜色，' : '暂无颜色配置'}</span>
               {p.edit && p.onPickColors ? (
-                <UiButton type="text" onClick={p.onPickColors}>去「颜色与尺码」选颜色</UiButton>
+                <UiButton type="text" onClick={p.onPickColors}>去「规格与条码」选颜色</UiButton>
               ) : null}
             </div>
           ) : (
@@ -864,7 +867,7 @@ export function MobileColorPhotosPanelV2(p: {
       <div className="nj-prod-sec-head">
         <div className="nj-prod-inline-row">
           <h4 className="nj-prod-sec-title">手机实拍图（按颜色）</h4>
-          {data ? <span className="nj-prod-hint">共 {data.colors.length} 色 · {doneCount} 色已拍齐</span> : null}
+          <span className="nj-prod-hint">内部拍照{data ? ` · 共 ${data.colors.length} 色，${doneCount} 色已拍齐` : ''}</span>
         </div>
         {p.canEdit ? (
           <UiButton type="secondary" onClick={() => void copyUniversalLink()}>

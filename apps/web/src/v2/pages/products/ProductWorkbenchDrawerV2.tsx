@@ -944,6 +944,22 @@ function EditableProductWorkbenchSession(p: {
     : base.skus.length;
 
   const isNew = !base;
+  const hasMissingBase = isNew && (
+    !values.productCode.trim()
+    || !values.name.trim()
+    || !values.categoryId
+    || values.year === null
+    || !values.supplierId
+    || !values.systemItemCode?.trim()
+  );
+  const hasMissingSpec = isNew && (
+    !selection.colors.length
+    || !values.sizeGroupId
+    || !selection.fits.length
+    || !(schemeTouchedRef.current ? values.defaultBarcodeSchemeId : preferredSchemeId)
+  );
+  const corePriceFields = useMemo(() => PRODUCT_PRICE_FIELDS.filter(f => f.primary), []);
+  const wholesalePriceFields = useMemo(() => PRODUCT_PRICE_FIELDS.filter(f => !f.primary), []);
   const requestClose = () => {
     if (writeBusy || media.isUploading()) return;
     if (dirty) setDiscardOpen(true);
@@ -1034,20 +1050,53 @@ function EditableProductWorkbenchSession(p: {
           </div>
         ) : (
           <div className="nj-prod-drawer-shell">
+            {!isNew ? (
+              <div className="nj-prod-summary-strip" aria-label="商品关键摘要">
+                <span className="nj-prod-sum-item">
+                  <span className="nj-prod-sum-k">分类</span>
+                  <span className="nj-prod-sum-v">{categoryNamePath.join(' / ') || '未分类'}</span>
+                </span>
+                <span className="nj-prod-sum-sep" aria-hidden="true" />
+                <span className="nj-prod-sum-item">
+                  <span className="nj-prod-sum-k">零售价</span>
+                  <span className="nj-prod-sum-v is-strong nj-tabular">
+                    {values.prices.retail_price ? `¥${values.prices.retail_price}` : '未设置'}
+                  </span>
+                </span>
+                <span className="nj-prod-sum-sep" aria-hidden="true" />
+                <span className="nj-prod-sum-item">
+                  <span className="nj-prod-sum-k">规格</span>
+                  <span className="nj-prod-sum-v nj-tabular">{selection.colors.length} 色 · {previewSkuCount} 码</span>
+                </span>
+                <span className="nj-prod-sum-sep" aria-hidden="true" />
+                <span className="nj-prod-sum-item">
+                  <span className="nj-prod-sum-k">图片</span>
+                  <span className="nj-prod-sum-v nj-tabular">精修 {media.totalCount} · 实拍 {mobilePhotoSummary.totalPhotos}</span>
+                </span>
+              </div>
+            ) : null}
+
             <Tabs className="nj-theme nj-prod-drawer-tabs" type="line" headerPadding={false} activeTab={activeTab} onChange={k => setActiveTab(k as DrawerTab)}>
-              <Tabs.TabPane key="info" title="商品信息" />
-              <Tabs.TabPane key="prices" title="商品价格" />
+              <Tabs.TabPane
+                key="info"
+                title={
+                  <span className="nj-prod-tab-label">
+                    <span>商品信息{hasMissingBase ? <i className="nj-prod-req">*</i> : null}</span>
+                  </span>
+                }
+              />
               <Tabs.TabPane
                 key="specs"
                 title={
                   <span className="nj-prod-tab-label">
-                    <span>颜色与尺码</span>
+                    <span>规格与条码{hasMissingSpec ? <i className="nj-prod-req">*</i> : null}</span>
                     <span className={`nj-prod-tab-count${missingMainCount > 0 ? ' is-warn' : ''}`}>
                       {missingMainCount > 0 ? `缺 ${missingMainCount} 码` : previewSkuCount}
                     </span>
                   </span>
                 }
               />
+              <Tabs.TabPane key="prices" title="商品价格" />
               <Tabs.TabPane
                 key="images"
                 title={
@@ -1062,81 +1111,112 @@ function EditableProductWorkbenchSession(p: {
             <div ref={tabBodyRef} className="nj-prod-tab-body">
               {activeTab === 'info' ? (
                 <div className="nj-prod-form-pane">
-                  <div className="nj-prod-form-grid">
-                    <div className="nj-prod-field">
-                      <span className="nj-prod-label">
-                        <span>款号<i className="nj-prod-req">*</i></span>
-                        {!isNew ? <UiButton type="text" onClick={() => void copyProductCode(values.productCode, () => { setCodeCopied(true); window.setTimeout(() => setCodeCopied(false), 1800); })}>{codeCopied ? '已复制' : '复制款号'}</UiButton> : null}
-                      </span>
-                      <Input className="nj-prod-input" aria-label="款号" value={values.productCode} readOnly={!isNew} disabled={!isNew || writeBusy} maxLength={40} placeholder="请输入款号（英文字母/数字/短横线）" onChange={v => updateValues({ productCode: v })} onBlur={() => { if (!isNew) return; const norm = values.productCode.trim().toUpperCase(); if (norm !== values.productCode) updateValues({ productCode: norm }); }} />
-                    </div>
-                    <div className="nj-prod-field">
-                      <span className="nj-prod-label"><span>商品名称<i className="nj-prod-req">*</i></span></span>
-                      <Input className="nj-prod-input" aria-label="商品名称" value={values.name} disabled={writeBusy} maxLength={80} placeholder="请输入商品名称" onChange={v => updateValues({ name: v })} />
-                    </div>
-                    <div className="nj-prod-field nj-prod-span-2">
-                      <span className="nj-prod-label"><span>商品分类<i className="nj-prod-req">*</i></span></span>
-                      <Cascader aria-label="商品分类" className="nj-theme nj-prod-cascader" options={cascaderOptions} value={(categoryValuePath.length > 0 ? categoryValuePath : undefined) as any} changeOnSelect expandTrigger="hover" allowClear showSearch={{ retainInputValueWhileSelect: false }} disabled={writeBusy} placeholder="请选择商品分类" onChange={raw => { const path = (Array.isArray(raw) ? raw : [raw]).filter(Boolean).map(String); const nextCatId = path.at(-1) ?? ''; const nextNames = resolveCategoryNamePath(p.categories, nextCatId); const nextShapes = shapeOptionsForCategoryPath(nextNames); const keepShape = values.collarPantsType && nextShapes.some(([c]) => c === values.collarPantsType); updateValues({ categoryId: nextCatId, ...(keepShape ? {} : { collarPantsType: null }) }); }} />
-                    </div>
-                    <div className="nj-prod-field">
-                      <span className="nj-prod-label"><span>年份{isNew ? <i className="nj-prod-req">*</i> : null}</span></span>
-                      <UiSelect ariaLabel="年份" allowClear placeholder="选择年份" disabled={writeBusy} value={values.year === null ? '' : String(values.year)} choices={yearChoices} onChange={v => updateValues({ year: v ? Number(v) : null })} />
-                    </div>
-                    <div className="nj-prod-field">
-                      <span className="nj-prod-label">季节</span>
-                      <RemoteCandidateSelect scope={p.scope} reader={reader} kind="seasons" mode="multiple" ariaLabel="季节" placeholder="选择季节（可多选）" disabled={writeBusy} value={values.seasonIds ?? []} labels={labels} onLabels={mergeLabels} onChange={ids => updateValues({ seasonIds: ids })} denied={deniedHttp} />
-                    </div>
-                    <div className="nj-prod-field nj-prod-span-2">
-                      <span className="nj-prod-label"><span>供应商{isNew ? <i className="nj-prod-req">*</i> : null}</span></span>
-                      <RemoteCandidateSelect scope={p.scope} reader={reader} kind="suppliers" mode="single" ariaLabel="供应商" placeholder="搜索或选择供应商" disabled={writeBusy} value={values.supplierId ?? ''} labels={labels} onLabels={mergeLabels} onChange={ids => updateValues({ supplierId: ids[0] ?? null })} denied={deniedHttp} />
-                    </div>
-                    <div className="nj-prod-field">
-                      <span className="nj-prod-label">厚薄</span>
-                      <UiSelect ariaLabel="厚薄" allowClear showSearch={false} placeholder="选择厚薄" disabled={writeBusy} value={values.thickness ?? ''} choices={PRODUCT_THICKNESS_OPTIONS.map(t => ({ value: t, label: t }))} onChange={v => updateValues({ thickness: v || null })} />
-                    </div>
-                    <div className="nj-prod-field">
-                      <span className="nj-prod-label">领型 / 裤型</span>
-                      <UiSelect ariaLabel="领型 / 裤型" allowClear placeholder={shapeOptions.length ? '选择领型 / 裤型' : '当前分类无此项'} disabled={writeBusy || shapeOptions.length === 0} value={values.collarPantsType ?? ''} choices={shapeOptions.map(([code, label]) => ({ value: code, label }))} onChange={v => updateValues({ collarPantsType: v || null })} />
-                    </div>
-                    <div className="nj-prod-field nj-prod-span-2">
-                      <span className="nj-prod-label"><span>系统货号{isNew ? <i className="nj-prod-req">*</i> : null}</span><span className="nj-prod-hint">不以款号代填</span></span>
-                      <Input className="nj-prod-input" aria-label="系统货号" value={values.systemItemCode ?? ''} disabled={writeBusy} placeholder={isNew ? '请手工填写，不以款号代填' : '不以款号代填'} onChange={v => updateValues({ systemItemCode: v || null })} />
-                    </div>
-                    {!isNew ? (
-                      <div className="nj-prod-field nj-prod-span-2" style={{ paddingTop: 4 }}>
-                        <UiCheckbox checked={values.enabled} disabled={writeBusy} onChange={checked => updateValues({ enabled: checked })}>{values.enabled ? '商品启用中（开单可选）' : '商品已停用（新单不可选）'}</UiCheckbox>
+                  <div className="nj-prod-form-group">
+                    <div className="nj-prod-group-title">基础身份</div>
+                    <div className="nj-prod-form-grid">
+                      <div className="nj-prod-field">
+                        <span className="nj-prod-label">
+                          <span>款号<i className="nj-prod-req">*</i></span>
+                          {!isNew ? <UiButton type="text" onClick={() => void copyProductCode(values.productCode, () => { setCodeCopied(true); window.setTimeout(() => setCodeCopied(false), 1800); })}>{codeCopied ? '已复制' : '复制款号'}</UiButton> : null}
+                        </span>
+                        <Input className="nj-prod-input" aria-label="款号" value={values.productCode} readOnly={!isNew} disabled={!isNew || writeBusy} maxLength={40} placeholder="请输入款号（英文字母/数字/短横线）" onChange={v => updateValues({ productCode: v })} onBlur={() => { if (!isNew) return; const norm = values.productCode.trim().toUpperCase(); if (norm !== values.productCode) updateValues({ productCode: norm }); }} />
                       </div>
-                    ) : null}
+                      <div className="nj-prod-field">
+                        <span className="nj-prod-label"><span>商品名称<i className="nj-prod-req">*</i></span></span>
+                        <Input className="nj-prod-input" aria-label="商品名称" value={values.name} disabled={writeBusy} maxLength={80} placeholder="请输入商品名称" onChange={v => updateValues({ name: v })} />
+                      </div>
+                      <div className="nj-prod-field nj-prod-span-2">
+                        <span className="nj-prod-label"><span>商品分类<i className="nj-prod-req">*</i></span></span>
+                        <Cascader aria-label="商品分类" className="nj-theme nj-prod-cascader" options={cascaderOptions} value={(categoryValuePath.length > 0 ? categoryValuePath : undefined) as any} changeOnSelect expandTrigger="hover" allowClear showSearch={{ retainInputValueWhileSelect: false }} disabled={writeBusy} placeholder="请选择商品分类" onChange={raw => { const path = (Array.isArray(raw) ? raw : [raw]).filter(Boolean).map(String); const nextCatId = path.at(-1) ?? ''; const nextNames = resolveCategoryNamePath(p.categories, nextCatId); const nextShapes = shapeOptionsForCategoryPath(nextNames); const keepShape = values.collarPantsType && nextShapes.some(([c]) => c === values.collarPantsType); updateValues({ categoryId: nextCatId, ...(keepShape ? {} : { collarPantsType: null }) }); }} />
+                      </div>
+                      <div className="nj-prod-field nj-prod-span-2">
+                        <span className="nj-prod-label"><span>供应商{isNew ? <i className="nj-prod-req">*</i> : null}</span></span>
+                        <RemoteCandidateSelect scope={p.scope} reader={reader} kind="suppliers" mode="single" ariaLabel="供应商" placeholder="搜索或选择供应商" disabled={writeBusy} value={values.supplierId ?? ''} labels={labels} onLabels={mergeLabels} onChange={ids => updateValues({ supplierId: ids[0] ?? null })} denied={deniedHttp} />
+                      </div>
+                      <div className="nj-prod-field">
+                        <span className="nj-prod-label"><span>年份{isNew ? <i className="nj-prod-req">*</i> : null}</span></span>
+                        <UiSelect ariaLabel="年份" allowClear placeholder="选择年份" disabled={writeBusy} value={values.year === null ? '' : String(values.year)} choices={yearChoices} onChange={v => updateValues({ year: v ? Number(v) : null })} />
+                      </div>
+                      <div className="nj-prod-field">
+                        <span className="nj-prod-label">季节</span>
+                        <RemoteCandidateSelect scope={p.scope} reader={reader} kind="seasons" mode="multiple" ariaLabel="季节" placeholder="选择季节（可多选）" disabled={writeBusy} value={values.seasonIds ?? []} labels={labels} onLabels={mergeLabels} onChange={ids => updateValues({ seasonIds: ids })} denied={deniedHttp} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="nj-prod-form-group">
+                    <div className="nj-prod-group-title">货号与属性</div>
+                    <div className="nj-prod-form-grid">
+                      <div className="nj-prod-field nj-prod-span-2">
+                        <span className="nj-prod-label"><span>系统货号{isNew ? <i className="nj-prod-req">*</i> : null}</span><span className="nj-prod-hint">用于条码生成，不以款号代填</span></span>
+                        <Input className="nj-prod-input" aria-label="系统货号" value={values.systemItemCode ?? ''} disabled={writeBusy} placeholder={isNew ? '请手工填写，不以款号代填' : '不以款号代填'} onChange={v => updateValues({ systemItemCode: v || null })} />
+                      </div>
+                      <div className="nj-prod-field">
+                        <span className="nj-prod-label">厚薄</span>
+                        <UiSelect ariaLabel="厚薄" allowClear showSearch={false} placeholder="选择厚薄" disabled={writeBusy} value={values.thickness ?? ''} choices={PRODUCT_THICKNESS_OPTIONS.map(t => ({ value: t, label: t }))} onChange={v => updateValues({ thickness: v || null })} />
+                      </div>
+                      <div className="nj-prod-field">
+                        <span className="nj-prod-label">领型 / 裤型</span>
+                        <UiSelect ariaLabel="领型 / 裤型" allowClear placeholder={shapeOptions.length ? '选择领型 / 裤型' : '当前分类无此项'} disabled={writeBusy || shapeOptions.length === 0} value={values.collarPantsType ?? ''} choices={shapeOptions.map(([code, label]) => ({ value: code, label }))} onChange={v => updateValues({ collarPantsType: v || null })} />
+                      </div>
+                      {!isNew ? (
+                        <div className="nj-prod-field nj-prod-span-2" style={{ paddingTop: 2 }}>
+                          <UiCheckbox checked={values.enabled} disabled={writeBusy} onChange={checked => updateValues({ enabled: checked })}>{values.enabled ? '商品启用中（开单可选）' : '商品已停用（新单不可选）'}</UiCheckbox>
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
               ) : null}
 
               {activeTab === 'prices' ? (
                 <div className="nj-prod-form-pane">
-                  <div className="nj-prod-sec-head" style={{ marginBottom: 10 }}>
-                    <h4 className="nj-prod-sec-title">商品整款价格</h4>
-                    <span className="nj-prod-hint">{priceNotice || '支持从 Excel 按顺序整列复制粘贴'}</span>
-                  </div>
-                  <table className="nj-prod-price-table" aria-label="商品整款价格">
-                    <tbody>
-                      {PRODUCT_PRICE_FIELDS.map(pf => (
-                        <tr key={pf.key} className={pf.primary ? 'is-primary' : undefined}>
-                          <th scope="row">{pf.label}</th>
-                          <td>
-                            <Input
-                              className="nj-prod-input"
-                              aria-label={pf.label}
-                              placeholder="未设置"
-                              disabled={writeBusy}
-                              value={values.prices[pf.key] ?? ''}
-                              onChange={v => updateValues({ prices: { ...values.prices, [pf.key]: v === '' ? null : v } })}
-                              onPaste={e => handlePricePaste(pf.key, e.clipboardData.getData('text/plain'), () => e.preventDefault())}
-                            />
-                          </td>
-                        </tr>
+                  <div className="nj-prod-form-group">
+                    <div className="nj-prod-sec-head">
+                      <div className="nj-prod-group-title" style={{ marginBottom: 0 }}>核心定价</div>
+                      <span className="nj-prod-hint">{priceNotice || '在采购价粘贴 Excel 9 行，自动按线上顺序填满'}</span>
+                    </div>
+                    <div className="nj-prod-price-core" role="group" aria-label="核心定价">
+                      {corePriceFields.map(pf => (
+                        <div key={pf.key} className="nj-prod-price-core-card">
+                          <span className="nj-prod-price-core-label">{pf.label}</span>
+                          <Input
+                            className="nj-prod-input"
+                            aria-label={pf.label}
+                            placeholder="未设置"
+                            disabled={writeBusy}
+                            value={values.prices[pf.key] ?? ''}
+                            onChange={v => updateValues({ prices: { ...values.prices, [pf.key]: v === '' ? null : v } })}
+                            onPaste={e => handlePricePaste(pf.key, e.clipboardData.getData('text/plain'), () => e.preventDefault())}
+                          />
+                        </div>
                       ))}
-                    </tbody>
-                  </table>
+                    </div>
+                  </div>
+
+                  <div className="nj-prod-form-group">
+                    <div className="nj-prod-group-title">渠道批发价（五至十级）</div>
+                    <table className="nj-prod-price-table" aria-label="渠道批发价">
+                      <tbody>
+                        {wholesalePriceFields.map(pf => (
+                          <tr key={pf.key}>
+                            <th scope="row">{pf.label}</th>
+                            <td>
+                              <Input
+                                className="nj-prod-input"
+                                aria-label={pf.label}
+                                placeholder="未设置"
+                                disabled={writeBusy}
+                                value={values.prices[pf.key] ?? ''}
+                                onChange={v => updateValues({ prices: { ...values.prices, [pf.key]: v === '' ? null : v } })}
+                                onPaste={e => handlePricePaste(pf.key, e.clipboardData.getData('text/plain'), () => e.preventDefault())}
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               ) : null}
 
@@ -1330,18 +1410,42 @@ function ReadOnlyProductWorkbench(p: {
           </div>
         ) : (
           <div className="nj-prod-drawer-shell">
+            <div className="nj-prod-summary-strip" aria-label="商品关键摘要">
+              <span className="nj-prod-sum-item">
+                <span className="nj-prod-sum-k">分类</span>
+                <span className="nj-prod-sum-v">{basics?.categoryLabel ?? '未分类'}</span>
+              </span>
+              <span className="nj-prod-sum-sep" aria-hidden="true" />
+              <span className="nj-prod-sum-item">
+                <span className="nj-prod-sum-k">零售价</span>
+                <span className="nj-prod-sum-v is-strong nj-tabular">
+                  {prices?.prices.retail_price || basics?.retailPrice ? `¥${prices?.prices.retail_price ?? basics?.retailPrice}` : '未设置'}
+                </span>
+              </span>
+              <span className="nj-prod-sum-sep" aria-hidden="true" />
+              <span className="nj-prod-sum-item">
+                <span className="nj-prod-sum-k">规格</span>
+                <span className="nj-prod-sum-v nj-tabular">{specs?.colors.length ?? 0} 色 · {skuCount ?? specs?.skus.length ?? 0} 码</span>
+              </span>
+              <span className="nj-prod-sum-sep" aria-hidden="true" />
+              <span className="nj-prod-sum-item">
+                <span className="nj-prod-sum-k">图片</span>
+                <span className="nj-prod-sum-v nj-tabular">精修 {images?.images.length ?? 0} · 实拍 {mobilePhotoSummary.totalPhotos}</span>
+              </span>
+            </div>
+
             <Tabs className="nj-theme nj-prod-drawer-tabs" type="line" headerPadding={false} activeTab={activeTab} onChange={k => setActiveTab(k as DrawerTab)}>
               <Tabs.TabPane key="info" title="商品信息" />
-              <Tabs.TabPane key="prices" title="商品价格" />
               <Tabs.TabPane
                 key="specs"
                 title={
                   <span className="nj-prod-tab-label">
-                    <span>颜色与尺码</span>
+                    <span>规格与条码</span>
                     {skuCount !== null ? <span className="nj-prod-tab-count">{skuCount}</span> : null}
                   </span>
                 }
               />
+              <Tabs.TabPane key="prices" title="商品价格" />
               <Tabs.TabPane
                 key="images"
                 title={
@@ -1356,44 +1460,71 @@ function ReadOnlyProductWorkbench(p: {
             <div ref={tabBodyRef} className="nj-prod-tab-body">
               {activeTab === 'info' ? (
                 <div className="nj-prod-form-pane">
-                  <div className="nj-prod-form-grid">
-                    <div className="nj-prod-field">
-                      <span className="nj-prod-label">款号</span>
-                      <span className="nj-prod-ro-val nj-tabular">
-                        {basics?.code ?? '—'}
-                        {basics?.code ? <UiButton type="text" onClick={() => void copyProductCode(basics.code, () => { setCopied(true); window.setTimeout(() => setCopied(false), 1800); })}>{copied ? '已复制' : '复制'}</UiButton> : null}
-                      </span>
+                  <div className="nj-prod-form-group">
+                    <div className="nj-prod-group-title">基础身份</div>
+                    <div className="nj-prod-form-grid">
+                      <div className="nj-prod-field">
+                        <span className="nj-prod-label">款号</span>
+                        <span className="nj-prod-ro-val nj-tabular">
+                          {basics?.code ?? '—'}
+                          {basics?.code ? <UiButton type="text" onClick={() => void copyProductCode(basics.code, () => { setCopied(true); window.setTimeout(() => setCopied(false), 1800); })}>{copied ? '已复制' : '复制'}</UiButton> : null}
+                        </span>
+                      </div>
+                      <div className="nj-prod-field"><span className="nj-prod-label">商品名称</span><span className="nj-prod-ro-val">{basics?.name ?? '—'}</span></div>
+                      <div className="nj-prod-field nj-prod-span-2"><span className="nj-prod-label">商品分类</span><span className="nj-prod-ro-val">{basics?.categoryLabel ?? '—'}</span></div>
+                      {showSupplier ? <div className="nj-prod-field nj-prod-span-2"><span className="nj-prod-label">供应商</span><span className="nj-prod-ro-val">{basics?.supplierLabel ?? '—'}</span></div> : null}
+                      {showYear ? <div className="nj-prod-field"><span className="nj-prod-label">年份</span><span className="nj-prod-ro-val">{basics?.yearLabel ?? '—'}</span></div> : null}
+                      <div className="nj-prod-field"><span className="nj-prod-label">季节</span><span className="nj-prod-ro-val">{basics?.seasonLabel ?? '—'}</span></div>
                     </div>
-                    <div className="nj-prod-field"><span className="nj-prod-label">商品名称</span><span className="nj-prod-ro-val">{basics?.name ?? '—'}</span></div>
-                    <div className="nj-prod-field nj-prod-span-2"><span className="nj-prod-label">商品分类</span><span className="nj-prod-ro-val">{basics?.categoryLabel ?? '—'}</span></div>
-                    {showYear ? <div className="nj-prod-field"><span className="nj-prod-label">年份</span><span className="nj-prod-ro-val">{basics?.yearLabel ?? '—'}</span></div> : null}
-                    <div className="nj-prod-field"><span className="nj-prod-label">季节</span><span className="nj-prod-ro-val">{basics?.seasonLabel ?? '—'}</span></div>
-                    {showSupplier ? <div className="nj-prod-field nj-prod-span-2"><span className="nj-prod-label">供应商</span><span className="nj-prod-ro-val">{basics?.supplierLabel ?? '—'}</span></div> : null}
-                    <div className="nj-prod-field"><span className="nj-prod-label">厚薄</span><span className="nj-prod-ro-val">{basics?.thickness ?? '—'}</span></div>
-                    <div className="nj-prod-field"><span className="nj-prod-label">领型 / 裤型</span><span className="nj-prod-ro-val">{basics?.collarPantsType ?? '—'}</span></div>
-                    <div className="nj-prod-field nj-prod-span-2"><span className="nj-prod-label">系统货号</span><span className="nj-prod-ro-val nj-prod-mono">{basics?.systemCode ?? '—'}</span></div>
+                  </div>
+
+                  <div className="nj-prod-form-group">
+                    <div className="nj-prod-group-title">货号与属性</div>
+                    <div className="nj-prod-form-grid">
+                      <div className="nj-prod-field nj-prod-span-2"><span className="nj-prod-label">系统货号</span><span className="nj-prod-ro-val nj-prod-mono">{basics?.systemCode ?? '—'}</span></div>
+                      <div className="nj-prod-field"><span className="nj-prod-label">厚薄</span><span className="nj-prod-ro-val">{basics?.thickness ?? '—'}</span></div>
+                      <div className="nj-prod-field"><span className="nj-prod-label">领型 / 裤型</span><span className="nj-prod-ro-val">{basics?.collarPantsType ?? '—'}</span></div>
+                    </div>
                   </div>
                 </div>
               ) : null}
 
               {activeTab === 'prices' ? (
                 <div className="nj-prod-form-pane">
-                  <div className="nj-prod-sec-head" style={{ marginBottom: 10 }}>
-                    <h4 className="nj-prod-sec-title">商品整款价格</h4>
-                  </div>
-                  <table className="nj-prod-price-table" aria-label="商品整款价格">
-                    <tbody>
-                      {visiblePriceFields.map(pf => {
+                  <div className="nj-prod-form-group">
+                    <div className="nj-prod-group-title">核心定价</div>
+                    <div className="nj-prod-price-core">
+                      {visiblePriceFields.filter(f => f.primary).map(pf => {
                         const val = prices?.prices[pf.key] ?? (pf.key === 'retail_price' ? basics?.retailPrice ?? null : null);
                         return (
-                          <tr key={pf.key} className={pf.primary ? 'is-primary' : undefined}>
-                            <th scope="row">{pf.label}</th>
-                            <td className="nj-align-right nj-tabular" style={{ fontWeight: pf.key === 'retail_price' ? 600 : 400 }}>{val !== null && val !== '' ? `¥ ${val}` : '—'}</td>
-                          </tr>
+                          <div key={pf.key} className="nj-prod-price-core-card">
+                            <span className="nj-prod-price-core-label">{pf.label}</span>
+                            <span className="nj-prod-ro-val nj-tabular" style={{ fontWeight: pf.key === 'retail_price' ? 600 : 500 }}>
+                              {val !== null && val !== '' ? `¥ ${val}` : '—'}
+                            </span>
+                          </div>
                         );
                       })}
-                    </tbody>
-                  </table>
+                    </div>
+                  </div>
+                  {showConfidentialPrices ? (
+                    <div className="nj-prod-form-group">
+                      <div className="nj-prod-group-title">渠道批发价（五至十级）</div>
+                      <table className="nj-prod-price-table" aria-label="渠道批发价">
+                        <tbody>
+                          {visiblePriceFields.filter(f => !f.primary).map(pf => {
+                            const val = prices?.prices[pf.key] ?? null;
+                            return (
+                              <tr key={pf.key}>
+                                <th scope="row">{pf.label}</th>
+                                <td className="nj-align-right nj-tabular">{val !== null && val !== '' ? `¥ ${val}` : '—'}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
