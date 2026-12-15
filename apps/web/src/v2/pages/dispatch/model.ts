@@ -1,4 +1,4 @@
-import type { AllocationRoute, AnalysisItem, AnalysisProduct, AnalysisRole, GroupFilter, Hall, HallAnalysis, Option, Period, Spec, StockCell } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
+import type { AllocationRoute, AnalysisItem, AnalysisProduct, AnalysisRole, GroupFilter, Hall, HallAnalysis, Option, Spec, StockCell } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { donorPolicy, routeQuantity } from '../../../../../../packages/application/src/merchandise-analysis-engine.ts';
 import { hasAnyStaffRole, type RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
 import type { Filters } from '../../../app/runtime/dispatch/api.ts';
@@ -20,11 +20,6 @@ export const DEFAULT_DISPATCH_FILTERS: DispatchFilters = {
 export const ROLE_TABS: readonly { readonly key: AnalysisRole; readonly label: string }[] = [
   { key: 'best', label: '畅销款' }, { key: 'profit', label: '利润款' },
   { key: 'shortage', label: '缺货款' }, { key: 'overstock', label: '压货款' },
-];
-export const PERIOD_PRESETS: readonly { readonly key: Exclude<Period, 'custom'>; readonly label: string; readonly hint: string }[] = [
-  { key: '7d', label: '近 7 天', hint: '7日' }, { key: '14d', label: '近 14 天', hint: '14日' },
-  { key: '30d', label: '近 30 天', hint: '30日' }, { key: '90d', label: '近 90 天', hint: '90日' },
-  { key: 'this_month', label: '本月', hint: '当月' }, { key: 'last_month', label: '上月', hint: '上月' },
 ];
 export const PROFIT_SORT_OPTIONS: readonly { readonly key: DispatchSortCol; readonly label: string; readonly storeLabel?: string }[] = [
   { key: '', label: '单件毛利' }, { key: 'margin', label: '毛利额', storeLabel: '本店毛利' }, { key: 'rate', label: '毛利率' },
@@ -88,8 +83,6 @@ export function buildHallSelectChoices(halls: readonly Hall[], currentHallId?: s
   ];
 }
 
-export const resolvePeriodDisplay = (period: Period, startDate: string, endDate: string): string =>
-  period === 'custom' ? (startDate && endDate ? `${startDate} 至 ${endDate}` : '自选日期') : (PERIOD_PRESETS.find(p => p.key === period)?.label ?? '近 90 天');
 export const formatMoney = (value: number | null | undefined): string =>
   value == null ? '—' : `¥${value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
 export const formatPct = (value: number | null | undefined): string => (value == null ? '—' : `${value.toFixed(1)}%`);

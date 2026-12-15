@@ -33,7 +33,6 @@ import {
   exitKeywordSearch,
   filterVisibleRoutes,
   formatCellsStock,
-  resolvePeriodDisplay,
   sanitizeFiltersForProfit,
   shouldShowTrendPct,
   sumCellsStock,
@@ -118,12 +117,11 @@ test('v2 dispatch model enforces canViewProfit sanitization, keyword restore, ha
     '—',
   );
 
-  // Inventory deep link & V2 date range separator
+  // Inventory deep link helper
   assert.equal(
     buildInventoryProductHash({ productId: 'prod-1', productCode: 'XY33001' }),
     '#inventory?productId=prod-1&productLabel=XY33001',
   );
-  assert.equal(resolvePeriodDisplay('custom', '2026-10-01', '2026-12-01'), '2026-10-01 至 2026-12-01');
 });
 
 const TEST_HALLS: readonly Hall[] = [
@@ -318,8 +316,25 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
         origin: w.location.origin,
         basePath: '',
         async fetch(input: string, init?: RequestInit) {
-          assert.equal(init?.method, 'GET');
           const url = new URL(input);
+          if (url.pathname.endsWith('/inventory/candidates/query')) {
+            assert.equal(init?.method, 'POST');
+            const body = JSON.parse(String(init?.body ?? '{}')) as { search?: string; page?: number };
+            const all = [
+              { id: 'prod-1', code: 'XY33001', name: '鹅绒长款大衣', label: 'XY33001 鹅绒长款大衣' },
+              { id: 'prod-2', code: 'XY98802', name: '羊毛西服', label: 'XY98802 羊毛西服' },
+            ];
+            const search = (body.search ?? '').toLowerCase();
+            const items = all.filter(it => !search || it.label.toLowerCase().includes(search));
+            return new Response(JSON.stringify({ items, exactTotal: items.length, page: body.page ?? 1 }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json', 'x-inventory-read-reference': 'ref-1', 'x-inventory-readiness': 'READY' },
+            });
+          }
+          if (url.pathname.startsWith('/products/')) {
+            return new Response(JSON.stringify(null), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          }
+          assert.equal(init?.method, 'GET');
           calls.push(url);
           if (!canViewProfit && url.searchParams.get('role') === 'profit') {
             throw new Error('WAREHOUSE must never request profit role');
@@ -382,23 +397,35 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
         await clickButton('.dp-v2-profit-sort .arco-radio-button', '毛利率');
         await wait(() => calls.at(-1)?.searchParams.get('sortCol') === 'rate');
 
-        // Keyword search preserves role/category and restores cleanly on exit
+        // Product picker search (same UiProductPicker as inventory) preserves role/category and restores cleanly on exit
         await clickButton('.dp-v2-cat-radio .arco-radio-button', '羽绒/大衣');
         await wait(() => calls.at(-1)?.searchParams.get('catGroup') === 'warm');
         assert.equal(doc.querySelector('h1')?.textContent, '货品分析');
         assert.match(doc.querySelector('.dp-v2-header-dates')?.textContent ?? '', /至/);
         assert.ok(doc.querySelector('.nj-sort-heading svg'), 'sortable column should render V2 SVG sort arrow');
         assert.ok(doc.querySelector('.nj-category-pill'), 'AB双版 should render with V2 .nj-category-pill');
-        const kwInput = doc.querySelector<HTMLInputElement>('#dp-v2-keyword')!;
+
+        // Verify UiDateRange matches transfer page shortcuts (今天/昨天/本月/上月/今年/去年)
+        doc.querySelector<HTMLButtonElement>('#dp-v2-date')!.click();
+        await wait(() => doc.querySelector('.nj-date-panel'));
+        assert.match(doc.querySelector('.nj-date-shortcuts')?.textContent ?? '', /今天.*昨天.*本月.*上月.*今年.*去年/);
+        await clickButton('.nj-date-shortcuts button', '本月');
+        await wait(() => calls.at(-1)?.searchParams.get('period') === 'custom');
+        doc.querySelector<HTMLButtonElement>('.nj-date-clear')!.click();
+        await wait(() => calls.at(-1)?.searchParams.get('period') === '90d');
+
+        // Search product via UiProductPicker
+        const pickerInput = doc.querySelector<HTMLInputElement>('#dp-v2-product')!;
+        pickerInput.click();
         const setter = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value')!.set!;
-        setter.call(kwInput, '98802');
-        kwInput.dispatchEvent(new w.Event('input', { bubbles: true }));
-        await wait(() => doc.body.textContent?.includes('点「查询」或回车生效'));
-        await clickButton('.nj-filter-actions button', '查询');
-        await wait(() => calls.at(-1)?.searchParams.get('keyword') === '98802');
+        setter.call(pickerInput, '98802');
+        pickerInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+        await wait(() => Array.from(doc.querySelectorAll('.nj-product-row button')).some(el => el.textContent?.includes('XY98802')));
+        await clickButton('.nj-product-row button', 'XY98802');
+        await wait(() => calls.at(-1)?.searchParams.get('keyword') === 'XY98802');
         assert.equal(calls.at(-1)?.searchParams.get('role'), 'best');
         assert.equal(calls.at(-1)?.searchParams.get('catGroup'), 'all');
-        assert.match(doc.body.textContent!, /搜「98802」/);
+        assert.match(doc.body.textContent!, /搜「XY98802」/);
         assert.ok(doc.querySelector('.dp-v2-disabled-select svg.nj-original-caret'), 'search-paused season select should render trailing caret');
 
         await clickButton('.dp-v2-search-status button', '退出搜索');
