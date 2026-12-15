@@ -16,6 +16,7 @@ import { createIndependentInventoryTotal, type IndependentTotalState } from '../
 import { createInventoryLedgerHttpReader } from '../../../inventory/ledger-http-reader.ts';
 import { createInventoryViewQuery, totalLabel } from '../../../inventory/model.ts';
 import { createInventoryOutputReader } from '../../../inventory/output-adapter.ts';
+import { InventoryOutputTooLargeError } from '../../../inventory/output-budget.ts';
 import { snapshotQueryParameters } from '../../../loading/query-parameters.ts';
 import { createProductFullPageHttpReader } from '../../../products/product-page-http-reader.ts';
 import { canViewProductSupplier, inventoryFilterWithoutSupplier, inventoryParametersWithoutSupplier } from '../../../products/product-supplier-visibility.ts';
@@ -24,6 +25,7 @@ import { createInventoryHttpReader } from '../../../transport/inventory-http-rea
 import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import {
+  UiActionMenu,
   UiAlertBar,
   UiButton,
   UiCellLink,
@@ -44,7 +46,7 @@ import { useInventoryCandidates, useInventoryColorCandidates, useInventoryProduc
 import { InventoryCategorySelectV2 } from './InventoryCategorySelectV2.tsx';
 import { InventoryLedgerDrawerV2 } from './InventoryLedgerDrawerV2.tsx';
 import { InventoryMatrixSkeleton, InventoryMatrixV2 } from './InventoryMatrixV2.tsx';
-import { InventoryOutputModalsV2 } from './InventoryOutputModalsV2.tsx';
+import { downloadInventoryWorkbook, InventoryOutputModalsV2, type InventoryExportTemplate } from './InventoryOutputModalsV2.tsx';
 import { InventoryProductDrawerV2 } from './InventoryProductDrawerV2.tsx';
 import {
   buildCategoryTree,
@@ -117,12 +119,16 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const [viewedProduct, setViewedProduct] = useState<Selection | null>(null);
   const [fitChoices, setFitChoices] = useState<readonly InventoryCellTarget[] | null>(null);
   const [ledgerTarget, setLedgerTarget] = useState<InventoryCellTarget | null>(null);
-  const [outputKind, setOutputKind] = useState<'export' | 'print' | null>(null);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [exporting, setExporting] = useState<InventoryExportTemplate | null>(null);
+  const [exportError, setExportError] = useState<{ template: InventoryExportTemplate; message: string } | null>(null);
   const [filterNotice, setFilterNotice] = useState<{ tone: 'info' | 'warning'; label: string; text: string } | null>(null);
   const [originalQuery, setOriginalQuery] = useState<{ parameters: InventoryParameters | null } | null>(null);
 
   const settingsTriggerRef = useRef<HTMLSpanElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const exportCtrlRef = useRef<AbortController | null>(null);
+  const exportGenRef = useRef(0);
   const lastSuccessSig = useRef('');
   const mountedRef = useRef(false);
   const handledContextRef = useRef<Selection | undefined>(undefined);
@@ -141,6 +147,12 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       queueMicrotask(() => { if (!mountedRef.current) query.dispose(); });
     };
   }, [query, independentTotal]);
+
+  useEffect(() => () => {
+    exportGenRef.current++;
+    exportCtrlRef.current?.abort();
+    exportCtrlRef.current = null;
+  }, []);
 
   useEffect(() => {
     if (state.phase === 'error' && state.error instanceof HttpQueryError && (state.error.kind === 'forbidden' || state.error.kind === 'unauthenticated')) {
@@ -200,6 +212,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const run = useCallback((parameters?: InventoryParameters, refreshTotal = true) => {
     setSettingsOpen(false);
     setFilterNotice(null);
+    setExportError(null);
     const rawParams: InventoryParameters = parameters ?? { filter: effectiveDraft, page: 1, pageSize };
     const productChanged =
       !parameters
@@ -266,6 +279,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     setOriginalQuery(null);
     setSettingsOpen(false);
     setFilterNotice(null);
+    setExportError(null);
     p.onRouteChange({ mode: 'list' });
     if (prev) {
       setDraft(prev.filter);
@@ -273,6 +287,10 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       run(prev, true);
     } else {
       totalGeneration.current++;
+      exportGenRef.current++;
+      exportCtrlRef.current?.abort();
+      exportCtrlRef.current = null;
+      setExporting(null);
       independentTotal.reset();
       query.dispose();
       setQuery(createInventoryViewQuery(scope, inventoryReader));
@@ -364,6 +382,45 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
 
   const outputEnabled = p.configuration.routes.inventoryOutput !== false;
   const outputUnavailable = outputEnabled ? undefined : '当前发布模式未开放库存导出和打印。';
+
+  const handleExport = useCallback(async (template: InventoryExportTemplate) => {
+    if (!outputEnabled || !success || !scope.active || exportCtrlRef.current) return;
+    const own = new AbortController();
+    const gen = ++exportGenRef.current;
+    exportCtrlRef.current = own;
+    const signal = AbortSignal.any([own.signal, scope.signal]);
+    const isCurrent = () => !signal.aborted && exportGenRef.current === gen && mountedRef.current;
+    setExporting(template);
+    setExportError(null);
+    try {
+      await downloadInventoryWorkbook({
+        template,
+        scope,
+        reader: outputReader,
+        yintaiReader,
+        filter: inventoryFilterWithoutSupplier(success.parameters.filter, showSupplier),
+        settings,
+        signal,
+      });
+    } catch (err) {
+      if (!isCurrent()) return;
+      if (err instanceof HttpQueryError && ['forbidden', 'unauthenticated'].includes(err.kind)) {
+        p.session.onAccessFailure(err);
+        scope.dispose();
+        return;
+      }
+      if (err instanceof InventoryOutputTooLargeError) {
+        own.abort(err);
+        setExporting(null);
+        setExportError({ template, message: err.message });
+      } else {
+        setExportError({ template, message: '导出失败了，请再试一次。' });
+      }
+    } finally {
+      if (exportCtrlRef.current === own) exportCtrlRef.current = null;
+      if (exportGenRef.current === gen && mountedRef.current && scope.active) setExporting(null);
+    }
+  }, [outputEnabled, success, scope, outputReader, yintaiReader, showSupplier, settings, p.session]);
   const ledgerQuantity = ledgerTarget && data?.products.find(x => x.id === ledgerTarget.productId)?.colorFits.find(x => x.color.id === ledgerTarget.color.id && x.fit.id === ledgerTarget.fit.id)?.rows.find(x => x.warehouse.id === ledgerTarget.warehouse.id)?.cells[ledgerTarget.size.id];
   const allColorFoldKeys = useMemo(() => (data ? collectAllColorFoldKeys(data.products, settings.fit) : new Set<string>()), [data, settings.fit]);
   const viewLevel = resolveInventoryViewLevel({
@@ -575,8 +632,34 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
             >
               <span ref={settingsTriggerRef}><UiButton>显示设置</UiButton></span>
             </Trigger>
-            <UiButton disabled={!outputEnabled || !data || busy} {...(outputUnavailable ? { title: outputUnavailable } : {})} onClick={() => { if (outputEnabled) setOutputKind('export'); }}>导出</UiButton>
-            <UiButton disabled={!outputEnabled || !data || busy} {...(outputUnavailable ? { title: outputUnavailable } : {})} onClick={() => { if (outputEnabled) setOutputKind('print'); }}>打印</UiButton>
+            {exporting ? (
+              <UiButton loading>导出中…</UiButton>
+            ) : (
+              <span {...(outputUnavailable ? { title: outputUnavailable } : {})}>
+                <UiActionMenu
+                  label="导出"
+                  buttonType="secondary"
+                  position="br"
+                  disabled={!outputEnabled || !data || busy}
+                  items={[
+                    {
+                      key: 'default',
+                      label: '默认库存明细',
+                      title: '按仓库分别展示，尺码横向排列（不含小计和合计）',
+                    },
+                    {
+                      key: 'yintai',
+                      label: '银泰库存模板',
+                      title: '按颜色、尺码合并所选仓库，保留各版型条码',
+                    },
+                  ]}
+                  onSelect={key => {
+                    if (key === 'default' || key === 'yintai') void handleExport(key);
+                  }}
+                />
+              </span>
+            )}
+            <UiButton disabled={!outputEnabled || !data || busy} {...(outputUnavailable ? { title: outputUnavailable } : {})} onClick={() => { if (outputEnabled) setPrintOpen(true); }}>打印</UiButton>
           </>
         }
       />
@@ -598,6 +681,18 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
         {filterNotice ? (
           <div className="inv-v2-alert-wrap">
             <UiAlertBar tone={filterNotice.tone} label={filterNotice.label} onClose={() => setFilterNotice(null)}>{filterNotice.text}</UiAlertBar>
+          </div>
+        ) : null}
+        {exportError ? (
+          <div className="inv-v2-alert-wrap">
+            <UiAlertBar
+              tone="danger"
+              label="导出失败"
+              onClose={() => setExportError(null)}
+              actions={success && !exporting ? <UiCellLink onClick={() => void handleExport(exportError.template)}>重试</UiCellLink> : undefined}
+            >
+              {exportError.message}
+            </UiAlertBar>
           </div>
         ) : null}
         {state.phase === 'error' ? (
@@ -666,11 +761,11 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
         />
       ) : null}
 
-      {outputEnabled && outputKind && success ? (
+      {outputEnabled && printOpen && success ? (
         <InventoryOutputModalsV2
-          kind={outputKind} scope={scope} reader={outputReader} yintaiReader={yintaiReader}
+          scope={scope} reader={outputReader}
           filter={inventoryFilterWithoutSupplier(success.parameters.filter, showSupplier)}
-          settings={settings} onAccessFailure={p.session.onAccessFailure} onClose={() => setOutputKind(null)}
+          settings={settings} onAccessFailure={p.session.onAccessFailure} onClose={() => setPrintOpen(false)}
         />
       ) : null}
     </UiListPage>

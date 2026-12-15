@@ -341,7 +341,10 @@ test('V2 inventory files and ProductPicker guardrails: pure V2, remote batch pas
   assert.ok(!matrixSrc.includes('全部颜色'), 'ProductColorHeaderFilter must not render a bottom footer bar');
 
   const outputSrc = fs.readFileSync(path.join(invDir, 'InventoryOutputModalsV2.tsx'), 'utf8');
-  assert.ok(!outputSrc.includes('inv-v2-export-dot'), 'InventoryOutputModalsV2 must use native Arco Radio instead of custom CSS dot');
+  assert.ok(!outputSrc.includes('inv-v2-export-dot'), 'InventoryOutputModalsV2 must not render custom radio dot');
+  assert.ok(!outputSrc.includes('inv-v2-export-radio'), 'Inventory export must use native UiActionMenu dropdown instead of radio-card modal');
+  assert.ok(pageSrc.includes('<UiActionMenu'), 'InventoryPageV2 must use shared UiActionMenu for export format selection');
+  assert.ok(!invCss.includes('inv-v2-export-'), 'inventory.css must not keep obsolete export-card styles');
 
   const filterBarSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/ui/FilterBar.tsx'), 'utf8');
   assert.ok(

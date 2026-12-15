@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { Radio } from '@arco-design/web-react';
 import { createOriginalWorkbook } from '../../../app/runtime/common/original-workbook.ts';
 import type { InventoryDisplaySettings, InventoryFilter, InventoryOutputReader } from '../../../inventory/contracts.ts';
 import { createInventoryPrintHtmlStream, inventoryWorkbookRowsStream } from '../../../inventory/output-adapter.ts';
@@ -10,11 +9,62 @@ import type { ProductFullPageReadOnlyReader } from '../../../products/product-pa
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiAlertBar, UiButton, UiModal } from '../../ui/index.ts';
 
-export interface InventoryOutputModalsV2Props {
-  readonly kind: 'export' | 'print';
+export type InventoryExportTemplate = 'default' | 'yintai';
+
+export async function downloadInventoryWorkbook(p: {
+  readonly template: InventoryExportTemplate;
   readonly scope: ReadScope;
   readonly reader: InventoryOutputReader;
   readonly yintaiReader?: ProductFullPageReadOnlyReader;
+  readonly filter: InventoryFilter;
+  readonly settings: InventoryDisplaySettings;
+  readonly signal: AbortSignal;
+}): Promise<void> {
+  const read = {
+    parameters: p.filter,
+    signal: p.signal,
+    identity: p.scope.identity,
+    routeInstanceId: p.scope.routeInstanceId,
+    entityId: null,
+  };
+  const useYintai = p.template === 'yintai' && Boolean(p.yintaiReader);
+  const source =
+    useYintai && p.yintaiReader
+      ? yintaiInventoryWorkbookRows(p.reader, read, p.yintaiReader)
+      : inventoryWorkbookRowsStream(p.reader, read, p.settings);
+  let exhausted = false;
+  const rows = (async function* () {
+    for await (const row of source) yield row;
+    exhausted = true;
+  })();
+  let bytes: Uint8Array<ArrayBuffer>;
+  try {
+    bytes = await createOriginalWorkbook(rows, useYintai ? '银泰库存' : '库存状况', p.signal);
+    if (!exhausted) throw new HttpQueryError('malformed-response', 'INVENTORY_OUTPUT_NOT_CONSUMED');
+  } finally {
+    await rows.return(undefined);
+    await source.return(undefined);
+  }
+  if (p.signal.aborted) return;
+  assertInventoryDownloadSize(bytes.byteLength);
+  const url = URL.createObjectURL(
+    new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+  );
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = useYintai ? '银泰库存.xlsx' : '库存状况.xlsx';
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+export interface InventoryOutputModalsV2Props {
+  readonly scope: ReadScope;
+  readonly reader: InventoryOutputReader;
   readonly filter: InventoryFilter;
   readonly settings: InventoryDisplaySettings;
   readonly onAccessFailure: (error: HttpQueryError) => void;
@@ -22,7 +72,6 @@ export interface InventoryOutputModalsV2Props {
 }
 
 export function InventoryOutputModalsV2(p: InventoryOutputModalsV2Props) {
-  const [template, setTemplate] = useState<'default' | 'yintai'>('default');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [html, setHtml] = useState('');
@@ -32,7 +81,7 @@ export function InventoryOutputModalsV2(p: InventoryOutputModalsV2Props) {
   const requestRef = useRef<AbortController | null>(null);
   const generationRef = useRef(0);
 
-  const run = async (selectedTemplate: 'default' | 'yintai' = 'default') => {
+  const run = async () => {
     if (requestRef.current || !p.scope.active) return;
     const own = new AbortController();
     const id = ++generationRef.current;
@@ -53,45 +102,8 @@ export function InventoryOutputModalsV2(p: InventoryOutputModalsV2Props) {
         routeInstanceId: p.scope.routeInstanceId,
         entityId: null,
       };
-      if (p.kind === 'print') {
-        const doc = await createInventoryPrintHtmlStream(p.reader, read, p.settings);
-        if (isCurrent()) setHtml(doc);
-      } else {
-        const useYintai = selectedTemplate === 'yintai' && Boolean(p.yintaiReader);
-        const source =
-          useYintai && p.yintaiReader
-            ? yintaiInventoryWorkbookRows(p.reader, read, p.yintaiReader)
-            : inventoryWorkbookRowsStream(p.reader, read, p.settings);
-        let exhausted = false;
-        const rows = (async function* () {
-          for await (const row of source) yield row;
-          exhausted = true;
-        })();
-        let bytes: Uint8Array<ArrayBuffer>;
-        try {
-          bytes = await createOriginalWorkbook(rows, useYintai ? '银泰库存' : '库存状况', signal);
-          if (!exhausted) throw new HttpQueryError('malformed-response', 'INVENTORY_OUTPUT_NOT_CONSUMED');
-        } finally {
-          await rows.return(undefined);
-          await source.return(undefined);
-        }
-        if (!isCurrent()) return;
-        assertInventoryDownloadSize(bytes.byteLength);
-        const url = URL.createObjectURL(
-          new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-        );
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = useYintai ? '银泰库存.xlsx' : '库存状况.xlsx';
-        document.body.append(link);
-        try {
-          link.click();
-        } finally {
-          link.remove();
-          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-        }
-        p.onClose();
-      }
+      const doc = await createInventoryPrintHtmlStream(p.reader, read, p.settings);
+      if (isCurrent()) setHtml(doc);
     } catch (err) {
       if (!isCurrent()) return;
       if (err instanceof HttpQueryError && ['forbidden', 'unauthenticated'].includes(err.kind)) {
@@ -104,7 +116,7 @@ export function InventoryOutputModalsV2(p: InventoryOutputModalsV2Props) {
         setBusy(false);
         setError(err.message);
       } else {
-        setError(p.kind === 'export' ? '导出失败了，请再试一次。' : '预览没打开，请再试一次。');
+        setError('预览没打开，请再试一次。');
       }
     } finally {
       if (requestRef.current === own) requestRef.current = null;
@@ -114,11 +126,9 @@ export function InventoryOutputModalsV2(p: InventoryOutputModalsV2Props) {
 
   useEffect(() => {
     let mounted = true;
-    if (p.kind === 'print') {
-      queueMicrotask(() => {
-        if (mounted) void run('default');
-      });
-    }
+    queueMicrotask(() => {
+      if (mounted) void run();
+    });
     return () => {
       mounted = false;
       generationRef.current++;
@@ -126,66 +136,6 @@ export function InventoryOutputModalsV2(p: InventoryOutputModalsV2Props) {
       requestRef.current = null;
     };
   }, []);
-
-  if (p.kind === 'export') {
-    return (
-      <UiModal
-        visible
-        title="导出库存"
-        width={460}
-        onCancel={p.onClose}
-        footer={
-          <>
-            <UiButton onClick={p.onClose}>取消</UiButton>
-            <UiButton type="primary" loading={busy} onClick={() => void run(template)}>
-              {busy ? '导出中…' : error ? '重新导出' : '导出'}
-            </UiButton>
-          </>
-        }
-      >
-        <Radio.Group
-          name="inv-v2-export-template"
-          className="inv-v2-export-options"
-          value={template}
-          disabled={busy}
-          onChange={val => setTemplate(val as 'default' | 'yintai')}
-          aria-label="选择导出模板"
-        >
-          <Radio
-            value="default"
-            disabled={busy}
-            className={`inv-v2-export-radio${template === 'default' ? ' is-checked' : ''}`}
-          >
-            <span className="inv-v2-export-copy">
-              <strong>默认库存明细</strong>
-              <small>按仓库分别展示，尺码横向排列。</small>
-            </span>
-          </Radio>
-          <Radio
-            value="yintai"
-            disabled={busy || !p.yintaiReader}
-            className={`inv-v2-export-radio${template === 'yintai' ? ' is-checked' : ''}`}
-          >
-            <span
-              className="inv-v2-export-copy"
-              title={p.yintaiReader ? undefined : '当前入口未接入商品资料。'}
-            >
-              <strong>银泰库存模板</strong>
-              <small>按颜色、尺码合并所选仓库，保留各版型条码。</small>
-            </span>
-          </Radio>
-        </Radio.Group>
-        <p className="inv-v2-export-note">这次查到的明细都会导出，不含小计和合计。</p>
-        {error ? (
-          <div style={{ marginTop: 10 }}>
-            <UiAlertBar tone="danger" label="导出失败">
-              {error}
-            </UiAlertBar>
-          </div>
-        ) : null}
-      </UiModal>
-    );
-  }
 
   return (
     <UiModal
@@ -197,7 +147,7 @@ export function InventoryOutputModalsV2(p: InventoryOutputModalsV2Props) {
       footer={
         <>
           <UiButton onClick={p.onClose}>关闭</UiButton>
-          {error ? <UiButton onClick={() => void run('default')}>再试一次</UiButton> : null}
+          {error ? <UiButton onClick={() => void run()}>再试一次</UiButton> : null}
           <UiButton
             type="primary"
             disabled={!ready}
