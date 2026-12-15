@@ -1224,27 +1224,101 @@
   display: flex;
   gap: 8px;
 }
-.td-confirm-list {
-  margin: 10px 0 0;
-  padding: 8px 10px;
-  max-height: 220px;
-  overflow: auto;
+.td-confirm-lead {
+  margin: 0 0 12px;
+  font-size: var(--nj-font-size-body);
+  line-height: 20px;
+  color: var(--nj-color-text-secondary);
+}
+.td-confirm-lead strong {
+  color: var(--nj-color-text);
+  font-weight: var(--nj-font-weight-semibold);
+}
+.td-confirm-table-wrap {
+  border: 1px solid var(--nj-color-border);
   border-radius: var(--nj-radius-control);
-  background: var(--nj-color-surface-header);
-  border: 1px solid var(--nj-color-border-row);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: var(--nj-font-size-small);
+  background: var(--nj-color-surface);
+  max-height: 280px;
+  overflow: auto;
+}
+.td-confirm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--nj-font-size-body);
   font-variant-numeric: tabular-nums;
 }
-.td-confirm-item {
+.td-confirm-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--nj-color-surface-header);
+  color: var(--nj-color-text-secondary);
+  font-size: var(--nj-font-size-small);
+  font-weight: var(--nj-font-weight-medium);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--nj-color-border);
+  text-align: left;
+  white-space: nowrap;
+}
+.td-confirm-table tbody td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--nj-color-border-row);
+  color: var(--nj-color-text);
+  vertical-align: middle;
+}
+.td-confirm-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.td-confirm-table th.is-num,
+.td-confirm-table td.is-num {
+  text-align: right;
+  white-space: nowrap;
+}
+.td-confirm-prod {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.td-confirm-prod-main {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
+  min-width: 0;
 }
-.td-confirm-item strong {
-  color: var(--nj-color-error-text);
+.td-confirm-code {
+  font-weight: var(--nj-font-weight-semibold);
+  color: var(--nj-color-text);
   white-space: nowrap;
+}
+.td-confirm-name {
+  color: var(--nj-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-confirm-spec {
+  font-size: var(--nj-font-size-small);
+  color: var(--nj-color-text-muted);
+  white-space: nowrap;
+}
+.td-confirm-num-strong {
+  font-weight: var(--nj-font-weight-semibold);
+  color: var(--nj-color-text);
+}
+.td-confirm-num-warn {
+  font-weight: var(--nj-font-weight-semibold);
+  color: var(--nj-color-warning-text);
+}
+.td-confirm-num-danger {
+  font-weight: var(--nj-font-weight-semibold);
+  color: var(--nj-color-error-text);
+}
+.td-confirm-pill-danger {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: var(--nj-radius-small);
+  background: var(--nj-color-error-bg);
+  color: var(--nj-color-error-text);
+  font-weight: var(--nj-font-weight-semibold);
 }

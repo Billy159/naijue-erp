@@ -689,30 +689,6 @@
   pointer-events: none;
   white-space: nowrap;
 }
-.sales-confirm-list {
-  margin: 10px 0 0;
-  padding: 8px 10px;
-  max-height: 220px;
-  overflow: auto;
-  border-radius: var(--nj-radius-control);
-  background: var(--nj-color-surface-header);
-  border: 1px solid var(--nj-color-border-row);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: var(--nj-font-size-small);
-  font-variant-numeric: tabular-nums;
-}
-.sales-confirm-item {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-}
-.sales-confirm-item strong {
-  color: var(--nj-color-error-text);
-  white-space: nowrap;
-}
 .sales-sku-static-pad {
   display: block;
   padding-right: 8px;

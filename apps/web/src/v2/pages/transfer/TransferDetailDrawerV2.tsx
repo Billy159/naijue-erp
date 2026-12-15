@@ -1669,12 +1669,15 @@ export function TransferDetailDrawerV2(p: {
   const [confirm, setConfirm] = useState<'APPROVE' | 'UNAPPROVE' | 'VOID' | null>(null);
   const [negativeStockModal, setNegativeStockModal] = useState<{
     readonly allowNegativeStock: boolean;
+    readonly warehouseName: string;
     readonly transferId: string;
     readonly version: number;
     readonly wasCreate: boolean;
     readonly items: readonly {
       readonly skuId: string;
-      readonly label: string;
+      readonly code: string;
+      readonly name: string;
+      readonly spec: string;
       readonly currentQuantity: string;
       readonly outQuantity: string;
       readonly afterQuantity: string;
@@ -2052,13 +2055,15 @@ export function TransferDetailDrawerV2(p: {
     if (err.code !== 'INSUFFICIENT_STOCK' && err.code !== 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED') return false;
     const diag = err.negativeStock;
     const allowNegativeStock = diag ? diag.allowNegativeStock : err.code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED';
-    const labelBySku = new Map<string, string>();
-    const lines = detailForLabels?.document.lines ?? workspace.getSnapshot().editor?.detail?.document.lines ?? [];
+    const infoBySku = new Map<string, { readonly code: string; readonly name: string; readonly spec: string }>();
+    const detailRef = detailForLabels ?? workspace.getSnapshot().editor?.detail ?? null;
+    const lines = detailRef?.document.lines ?? [];
     for (const line of lines) {
-      const code = line.snapshot.productCode ?? '';
-      const name = line.snapshot.productName ?? '';
-      const spec = [line.snapshot.colorName, line.snapshot.fitName, line.snapshot.sizeName].filter(Boolean).join('/');
-      labelBySku.set(line.skuId, `${code}${name ? ` ${name}` : ''}${spec ? `（${spec}）` : ''}` || line.skuId);
+      infoBySku.set(line.skuId, {
+        code: line.snapshot.productCode ?? '',
+        name: line.snapshot.productName ?? '',
+        spec: [line.snapshot.colorName, line.snapshot.fitName, line.snapshot.sizeName].filter(Boolean).join(' · '),
+      });
     }
     const shortages = diag?.shortages ?? [];
     if (shortages.length > 0) {
@@ -2069,18 +2074,25 @@ export function TransferDetailDrawerV2(p: {
         return { warehouseId: whId, allowNegativeStock, balances: nextBalances };
       });
     }
+    const warehouseName = detailRef?.references.fromWarehouseName ?? activeProposal?.getSnapshot().draft.from?.name ?? '当前调出仓';
     setNegativeStockModal({
       allowNegativeStock,
+      warehouseName,
       transferId: target.transferId,
       version: target.version,
       wasCreate: target.wasCreate,
-      items: shortages.map(s => ({
-        skuId: s.skuId,
-        label: labelBySku.get(s.skuId) ?? s.skuId,
-        currentQuantity: s.currentQuantity,
-        outQuantity: s.deltaQuantity.startsWith('-') ? s.deltaQuantity.slice(1) : s.deltaQuantity,
-        afterQuantity: s.afterQuantity,
-      })),
+      items: shortages.map(s => {
+        const info = infoBySku.get(s.skuId);
+        return {
+          skuId: s.skuId,
+          code: info?.code || s.skuId,
+          name: info?.name ?? '',
+          spec: info?.spec ?? '',
+          currentQuantity: s.currentQuantity,
+          outQuantity: s.deltaQuantity.startsWith('-') ? s.deltaQuantity.slice(1) : s.deltaQuantity,
+          afterQuantity: s.afterQuantity,
+        };
+      }),
     });
     return true;
   }, [workspace]);
@@ -2702,7 +2714,7 @@ export function TransferDetailDrawerV2(p: {
         <div className="td-alerts">
           {(() => {
             const prepNotice = isCreate ? createState.notice : (workspace.existingDocument?.getSnapshot().notice ?? null);
-            const displayNotice = notice || prepNotice || writeState.notice;
+            const displayNotice = negativeStockModal ? null : (notice || prepNotice || writeState.notice);
             return displayNotice ? (
               <UiAlertBar tone="info" label="提示" onClose={() => setNotice('')}>
                 {displayNotice}
@@ -2827,7 +2839,7 @@ export function TransferDetailDrawerV2(p: {
       <UiModal
         visible={negativeStockModal !== null}
         title={negativeStockModal?.allowNegativeStock ? '审核后将产生负库存，确认继续审核吗？' : '当前库存不足，无法审核'}
-        width={540}
+        width={600}
         onCancel={() => {
           const target = negativeStockModal;
           setNegativeStockModal(null);
@@ -2868,18 +2880,44 @@ export function TransferDetailDrawerV2(p: {
           )
         }
       >
-        <p style={{ margin: 0 }}>
+        <p className="td-confirm-lead">
           {negativeStockModal?.allowNegativeStock
-            ? '当前调出营业厅允许负库存审核，但以下商品审核后库存将变为负数，请核对当前库存后确认：'
-            : '当前调出营业厅不允许负库存审核，调拨单已保留为草稿，请先补货或调整调出数量：'}
+            ? <>「<strong>{negativeStockModal.warehouseName}</strong>」共 <strong>{negativeStockModal.items.length}</strong> 款商品审核后将变为负库存，请核对后确认：</>
+            : <>「<strong>{negativeStockModal?.warehouseName ?? '当前调出仓'}</strong>」不允许负库存审核，调拨单已存为草稿，请补货或调整数量：</>}
         </p>
-        <div className="td-confirm-list">
-          {(negativeStockModal?.items ?? []).map(item => (
-            <div key={item.skuId} className="td-confirm-item">
-              <span>{item.label}</span>
-              <strong>当前库存 {item.currentQuantity} 件 · 本次调出 {item.outQuantity} 件 · 审核后 {item.afterQuantity} 件</strong>
-            </div>
-          ))}
+        <div className="td-confirm-table-wrap">
+          <table className="td-confirm-table">
+            <thead>
+              <tr>
+                <th>商品 / 规格</th>
+                <th className="is-num">当前库存</th>
+                <th className="is-num">本次调出</th>
+                <th className="is-num">审核后</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(negativeStockModal?.items ?? []).map(item => (
+                <tr key={item.skuId}>
+                  <td>
+                    <div className="td-confirm-prod">
+                      <div className="td-confirm-prod-main">
+                        <span className="td-confirm-code">{item.code}</span>
+                        {item.name ? <span className="td-confirm-name" title={item.name}>{item.name}</span> : null}
+                      </div>
+                      {item.spec ? <span className="td-confirm-spec">{item.spec}</span> : null}
+                    </div>
+                  </td>
+                  <td className="is-num">
+                    <span className="td-confirm-num-strong">{item.currentQuantity} 件</span>
+                  </td>
+                  <td className="is-num">{item.outQuantity} 件</td>
+                  <td className="is-num">
+                    <span className="td-confirm-pill-danger">{item.afterQuantity} 件</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </UiModal>
 

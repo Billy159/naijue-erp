@@ -73,14 +73,21 @@ function findBelowMinimumDetailLines(detail: SalesDetailDto): readonly SalesBelo
     const minRaw = detail.lineMinimumPrices?.[line.id];
     if (!minRaw) continue;
     const minMinor = parseYuanToMinor(minRaw);
-    if (minMinor !== null && BigInt(line.dealPrice) < minMinor) {
-      const spec = [line.snapshot.colorName, line.snapshot.fitName, line.snapshot.sizeName].filter(Boolean).join('/');
-      const title = `${line.snapshot.productCode ?? ''} ${line.snapshot.productName ?? ''}`.trim();
+    const dealMinor = BigInt(line.dealPrice);
+    if (minMinor !== null && dealMinor < minMinor) {
+      const code = line.snapshot.productCode ?? '';
+      const name = line.snapshot.productName ?? '';
+      const spec = [line.snapshot.colorName, line.snapshot.fitName, line.snapshot.sizeName].filter(Boolean).join(' · ');
+      const title = `${code} ${name}`.trim();
       out.push({
         rowKey: line.id,
+        productCode: code,
+        productName: name,
+        ...(spec ? { specLabel: spec } : {}),
         productLabel: spec ? `${title}（${spec}）` : title,
         dealPrice: salesInputMoney(line.dealPrice),
         minimumPrice: minRaw,
+        diffAmount: formatMinorToYuan(minMinor - dealMinor),
       });
     }
   }
@@ -242,12 +249,15 @@ export function SalesDetailDrawerV2(p: {
   } | null>(null);
   const [negativeStockModal, setNegativeStockModal] = useState<{
     readonly allowNegativeStock: boolean;
+    readonly warehouseName: string;
     readonly salesId: string;
     readonly version: number;
     readonly wasCreate: boolean;
     readonly items: readonly {
       readonly skuId: string;
-      readonly label: string;
+      readonly code: string;
+      readonly name: string;
+      readonly spec: string;
       readonly currentQuantity: string;
       readonly outQuantity: string;
       readonly afterQuantity: string;
@@ -762,22 +772,27 @@ export function SalesDetailDrawerV2(p: {
     if (err.code !== 'INSUFFICIENT_STOCK' && err.code !== 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED') return false;
     const diag = err.negativeStock;
     const allowNegativeStock = diag ? diag.allowNegativeStock : err.code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED';
-    const labelBySku = new Map<string, string>();
-    const lines = detailForLabels?.document.lines ?? editor.getSnapshot().command.editor?.detail?.document.lines ?? [];
+    const infoBySku = new Map<string, { readonly code: string; readonly name: string; readonly spec: string }>();
+    const detailRef = detailForLabels ?? editor.getSnapshot().command.editor?.detail ?? null;
+    const lines = detailRef?.document.lines ?? [];
     for (const line of lines) {
-      const code = line.snapshot.productCode ?? '';
-      const name = line.snapshot.productName ?? '';
-      const spec = [line.snapshot.colorName, line.snapshot.fitName, line.snapshot.sizeName].filter(Boolean).join('/');
-      labelBySku.set(line.skuId, `${code}${name ? ` ${name}` : ''}${spec ? `（${spec}）` : ''}` || line.skuId);
+      infoBySku.set(line.skuId, {
+        code: line.snapshot.productCode ?? '',
+        name: line.snapshot.productName ?? '',
+        spec: [line.snapshot.colorName, line.snapshot.fitName, line.snapshot.sizeName].filter(Boolean).join(' · '),
+      });
     }
     for (const row of matrix.getSnapshot().draft.rows) {
       const sku = row.color && row.fit && row.size
         ? row.skus.find(s => s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === row.size!.id) ?? null
         : null;
       const skuId = sku?.id ?? (row.size ? row.sourceLineBySize[row.size.id]?.skuId ?? null : null);
-      if (skuId && !labelBySku.has(skuId)) {
-        const spec = [row.color?.name, row.fit?.name, row.size?.name].filter(Boolean).join('/');
-        labelBySku.set(skuId, `${row.product.code} ${row.product.name}${spec ? `（${spec}）` : ''}`);
+      if (skuId && !infoBySku.has(skuId)) {
+        infoBySku.set(skuId, {
+          code: row.product.code,
+          name: row.product.name,
+          spec: [row.color?.name, row.fit?.name, row.size?.name].filter(Boolean).join(' · '),
+        });
       }
     }
     const shortages = diag?.shortages ?? [];
@@ -789,18 +804,25 @@ export function SalesDetailDrawerV2(p: {
         return { warehouseId: whId, allowNegativeStock, balances: nextBalances };
       });
     }
+    const warehouseName = detailRef?.referenceNames.warehouseName ?? matrix.getSnapshot().draft.warehouse?.name ?? '当前出库仓';
     setNegativeStockModal({
       allowNegativeStock,
+      warehouseName,
       salesId: target.salesId,
       version: target.version,
       wasCreate: target.wasCreate,
-      items: shortages.map(s => ({
-        skuId: s.skuId,
-        label: labelBySku.get(s.skuId) ?? s.skuId,
-        currentQuantity: s.currentQuantity,
-        outQuantity: s.deltaQuantity.startsWith('-') ? s.deltaQuantity.slice(1) : s.deltaQuantity,
-        afterQuantity: s.afterQuantity,
-      })),
+      items: shortages.map(s => {
+        const info = infoBySku.get(s.skuId);
+        return {
+          skuId: s.skuId,
+          code: info?.code || s.skuId,
+          name: info?.name ?? '',
+          spec: info?.spec ?? '',
+          currentQuantity: s.currentQuantity,
+          outQuantity: s.deltaQuantity.startsWith('-') ? s.deltaQuantity.slice(1) : s.deltaQuantity,
+          afterQuantity: s.afterQuantity,
+        };
+      }),
     });
     return true;
   }, [editor, matrix]);
@@ -1008,11 +1030,11 @@ export function SalesDetailDrawerV2(p: {
       const draft = matrix.getSnapshot().draft;
       if (!caps.hideWholesalePrices && isNonRetailCustomer(draft.customer)) return [];
       return findBelowMinimumMatrixRows(draft.rows.map(r => {
-        const spec = [r.color?.name, r.fit?.name, r.size?.name].filter(Boolean).join('/');
+        const spec = [r.color?.name, r.fit?.name, r.size?.name].filter(Boolean).join(' · ');
         return {
           ...r,
           key: r.id,
-          product: spec ? { ...r.product, name: `${r.product.name}（${spec}）` } : r.product,
+          ...(spec ? { specLabel: spec } : {}),
         };
       }));
     }
@@ -1623,7 +1645,7 @@ export function SalesDetailDrawerV2(p: {
       >
         <div className="td-alerts">
           {(() => {
-            const displayNotice = notice || editorState.notice || writeState.notice;
+            const displayNotice = negativeStockModal ? null : (notice || editorState.notice || writeState.notice);
             return displayNotice ? (
               <UiAlertBar tone="info" label="提示" onClose={() => setNotice('')}>
                 {displayNotice}
@@ -1771,7 +1793,7 @@ export function SalesDetailDrawerV2(p: {
       <UiModal
         visible={belowMinModal !== null}
         title={belowMinModal?.intent === 'BLOCK_APPROVE' ? '成交单价低于最低售价，无法审核' : '成交单价低于最低售价，确认继续吗？'}
-        width={520}
+        width={600}
         onCancel={() => setBelowMinModal(null)}
         footer={
           belowMinModal?.intent === 'BLOCK_APPROVE' ? (
@@ -1823,25 +1845,57 @@ export function SalesDetailDrawerV2(p: {
           )
         }
       >
-        <p style={{ margin: 0 }}>
+        <p className="td-confirm-lead">
           {belowMinModal?.intent === 'BLOCK_APPROVE'
-            ? '营业员不允许低于最低售价审核以下商品，请调整单价，或先保存草稿后联系管理员审核：'
-            : '以下商品成交单价低于最低售价，请核对后再继续：'}
+            ? <>共 <strong>{belowMinModal.items.length}</strong> 款商品低于最低售价，营业员不可审核，可调整单价或先存草稿后联系管理员：</>
+            : <>共 <strong>{belowMinModal?.items.length ?? 0}</strong> 款商品成交单价低于最低售价，请核对后再继续：</>}
         </p>
-        <div className="sales-confirm-list">
-          {(belowMinModal?.items ?? []).map(item => (
-            <div key={item.rowKey} className="sales-confirm-item">
-              <span>{item.productLabel}</span>
-              <strong>成交 ¥{item.dealPrice} / 最低售价 ¥{item.minimumPrice}</strong>
-            </div>
-          ))}
+        <div className="td-confirm-table-wrap">
+          <table className="td-confirm-table">
+            <thead>
+              <tr>
+                <th>商品 / 规格</th>
+                <th className="is-num">成交单价</th>
+                <th className="is-num">最低售价</th>
+                <th className="is-num">低于底价</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(belowMinModal?.items ?? []).map(item => (
+                <tr key={item.rowKey}>
+                  <td>
+                    <div className="td-confirm-prod">
+                      <div className="td-confirm-prod-main">
+                        <span className="td-confirm-code">{item.productCode || item.productLabel}</span>
+                        {item.productName ? <span className="td-confirm-name" title={item.productName}>{item.productName}</span> : null}
+                      </div>
+                      {item.specLabel ? <span className="td-confirm-spec">{item.specLabel}</span> : null}
+                    </div>
+                  </td>
+                  <td className="is-num">
+                    <span className={belowMinModal?.intent === 'BLOCK_APPROVE' ? 'td-confirm-num-danger' : 'td-confirm-num-warn'}>
+                      ¥{item.dealPrice}
+                    </span>
+                  </td>
+                  <td className="is-num">
+                    <span className="td-confirm-num-strong">¥{item.minimumPrice}</span>
+                  </td>
+                  <td className="is-num">
+                    <span className="td-confirm-pill-danger">
+                      {item.diffAmount ? `-¥${item.diffAmount}` : '—'}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </UiModal>
 
       <UiModal
         visible={negativeStockModal !== null}
         title={negativeStockModal?.allowNegativeStock ? '审核后将产生负库存，确认继续审核吗？' : '当前库存不足，无法审核'}
-        width={540}
+        width={600}
         onCancel={() => {
           const target = negativeStockModal;
           setNegativeStockModal(null);
@@ -1882,18 +1936,44 @@ export function SalesDetailDrawerV2(p: {
           )
         }
       >
-        <p style={{ margin: 0 }}>
+        <p className="td-confirm-lead">
           {negativeStockModal?.allowNegativeStock
-            ? '当前营业厅允许负库存审核，但以下商品审核后库存将变为负数，请核对当前库存后确认：'
-            : '当前出库营业厅不允许负库存审核，单据已保留为草稿，请先补货或调整数量：'}
+            ? <>「<strong>{negativeStockModal.warehouseName}</strong>」共 <strong>{negativeStockModal.items.length}</strong> 款商品审核后将变为负库存，请核对后确认：</>
+            : <>「<strong>{negativeStockModal?.warehouseName ?? '当前出库仓'}</strong>」不允许负库存审核，单据已存为草稿，请补货或调整数量：</>}
         </p>
-        <div className="sales-confirm-list">
-          {(negativeStockModal?.items ?? []).map(item => (
-            <div key={item.skuId} className="sales-confirm-item">
-              <span>{item.label}</span>
-              <strong>当前库存 {item.currentQuantity} 件 · 本次出库 {item.outQuantity} 件 · 审核后 {item.afterQuantity} 件</strong>
-            </div>
-          ))}
+        <div className="td-confirm-table-wrap">
+          <table className="td-confirm-table">
+            <thead>
+              <tr>
+                <th>商品 / 规格</th>
+                <th className="is-num">当前库存</th>
+                <th className="is-num">本次出库</th>
+                <th className="is-num">审核后</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(negativeStockModal?.items ?? []).map(item => (
+                <tr key={item.skuId}>
+                  <td>
+                    <div className="td-confirm-prod">
+                      <div className="td-confirm-prod-main">
+                        <span className="td-confirm-code">{item.code}</span>
+                        {item.name ? <span className="td-confirm-name" title={item.name}>{item.name}</span> : null}
+                      </div>
+                      {item.spec ? <span className="td-confirm-spec">{item.spec}</span> : null}
+                    </div>
+                  </td>
+                  <td className="is-num">
+                    <span className="td-confirm-num-strong">{item.currentQuantity} 件</span>
+                  </td>
+                  <td className="is-num">{item.outQuantity} 件</td>
+                  <td className="is-num">
+                    <span className="td-confirm-pill-danger">{item.afterQuantity} 件</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </UiModal>
 
