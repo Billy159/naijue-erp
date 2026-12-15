@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createLabelApiClient, type LabelKind, type LabelPrintBatchResult } from '../../../app/runtime/labels/api.ts';
-import { LabelPrintModal } from '../../../app/runtime/labels/label-print-modal.tsx';
-import { ensureLabelPrintingStyles } from '../../../app/runtime/labels/styles.ts';
+import { LabelPrintModalV2 } from '../labels/LabelPrintModalV2.tsx';
 import { UiAlertBar, UiButton, UiCellLink, UiDetailTable, UiFilterInput, UiModal } from '../../ui/index.ts';
 export interface PurchaseLabelLineInput { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string; readonly sizeName: string; readonly quantity: string }
 interface MergedLabelRow { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly fitName: string; readonly sizeName: string; readonly quantity: number; readonly rawQtyText: string }
@@ -31,7 +30,7 @@ export function PurchaseLabelModalHostV2(p: { request: PurchaseLabelModalRequest
   useEffect(() => {
     resolveCtrlRef.current?.abort(); resolveCtrlRef.current = null;
     if (!p.request) { setBatch(null); setError(null); setResolving(false); return; }
-    ensureLabelPrintingStyles(); setError(null); setSelectedKind(p.request.labelKind);
+    setError(null); setSelectedKind(p.request.labelKind);
     if (p.request.kind === 'row') {
       const init: Record<string, string> = {}; for (const r of mergedRows) init[r.skuId] = r.rawQtyText; setQtys(init); return;
     }
@@ -61,7 +60,7 @@ export function PurchaseLabelModalHostV2(p: { request: PurchaseLabelModalRequest
     } finally { if (resolveCtrlRef.current === ctrl) resolveCtrlRef.current = null; if (!ctrl.signal.aborted) setResolving(false); }
   };
   if (!p.request) return null;
-  if (batch) return <LabelPrintModal api={api} batch={batch.res} requestedItems={batch.items} title={batch.title} {...(batch.sessionScope ? { sessionScope: batch.sessionScope } : {})} onClose={() => { setBatch(null); p.onClose(); }} />;
+  if (batch) return <LabelPrintModalV2 api={api} batch={batch.res} requestedItems={batch.items} title={batch.title} {...(batch.sessionScope ? { sessionScope: batch.sessionScope } : {})} onClose={() => { setBatch(null); p.onClose(); }} />;
   if (p.request.kind === 'whole') {
     const kindLabel = p.request.labelKind === 'PRICE_TAG' ? '吊牌' : '洗水唛';
     return (

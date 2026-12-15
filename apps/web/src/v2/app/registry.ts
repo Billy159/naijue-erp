@@ -19,6 +19,12 @@ import { formatDispatchRouteHash, parseDispatchRouteHash } from '../pages/dispat
 import { ReplenishPageV2, type ReplenishRouteState } from '../pages/replenish/ReplenishPageV2.tsx';
 import { SalesPerformancePageV2, type SalesPerformanceRouteState } from '../pages/sales-performance/SalesPerformancePageV2.tsx';
 import { formatSalesPerformanceRouteHash, parseSalesPerformanceRouteHash } from '../pages/sales-performance/core.ts';
+import {
+  LabelPrintingPageV2,
+  formatLabelPrintingRouteHash,
+  parseLabelPrintingRouteHash,
+  type LabelPrintingRouteState,
+} from '../pages/labels/index.ts';
 import type { V2Session } from './runtime.ts';
 import {
   canAccessRoute,
@@ -105,6 +111,26 @@ export const V2_ROUTE_REGISTRY: readonly V2RegisteredRoute[] = [
     component: PurchasePageV2,
   },
   ...PRODUCTS_V2_ROUTES,
+  {
+    key: 'label-printing',
+    label: '标签打印',
+    defaultHash: '#label-printing',
+    matchPath: path => path === 'label-printing',
+    parseHash: (rawHash): LabelPrintingRouteState => parseLabelPrintingRouteHash(rawHash),
+    formatHash: (state: LabelPrintingRouteState) => formatLabelPrintingRouteHash(state),
+    canAccess: subject => canAccessRoute('label-printing', subject),
+    prompts: {
+      documentLabel: '标签打印配置',
+      leaveTitle: '号型配置还没保存',
+      leaveBody: '刚才修改的号型配置还没保存，直接离开会丢失，要继续吗？',
+      passwordTitle: '修改密码前先确认',
+      passwordBody: '当前还有未保存的号型配置修改，将先关闭当前抽屉并打开修改密码窗口，刚才改的内容会丢失，要继续吗？',
+      logoutTitle: '退出登录前先确认',
+      logoutBody: '当前还有未保存的号型配置修改，退出后会丢失，要继续退出吗？',
+      forbiddenMessage: '当前账号无权使用标签打印。',
+    },
+    component: LabelPrintingPageV2,
+  },
   ...FINANCE_V2_ROUTES,
   {
     key: 'replenish',
