@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { Button, Tabs, Trigger } from '@arco-design/web-react';
 import type { FinanceReferencesResult } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinancePartyKind } from '../../../../../../packages/domain/src/finance.ts';
-import { ACCOUNT_GROUP_SHORT_LABELS, PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, formatSignedYuan } from '../../../finance/client.ts';
+import { PARTY_KIND_LABELS, downloadFinanceWorkbook, formatMoney, formatSignedBalance, formatSignedYuan } from '../../../finance/client.ts';
 import { createOriginalWorkbook } from '../../../app/runtime/common/original-workbook.ts';
 import {
   UiFilterSelect,
@@ -205,16 +205,13 @@ export function buildAccountChoices(
       return true;
     })
     .map(a => {
-      const grpLabel = ACCOUNT_GROUP_SHORT_LABELS[a.group];
       const balMinor = toMinorBig(a.currentBalance);
       return {
         value: a.id,
         label: a.enabled ? a.name : `${a.name}（已停用）`,
-        badge: methodFilter ? grpLabel : a.paymentMethodName,
-        badgeTone: a.group === 'BANK_PUBLIC' ? 'primary' : a.group === 'WECHAT_ALIPAY_CASH' ? 'success' : 'warning',
         ...(showBalance ? { meta: `¥${formatMoney(a.currentBalance)}`, metaTone: balMinor < 0n ? 'danger' : 'muted' } : {}),
         muted: !a.enabled,
-        search: `${a.name} ${a.paymentMethodName} ${grpLabel}`,
+        search: `${a.name} ${a.paymentMethodName}`,
       };
     });
 }
@@ -232,7 +229,7 @@ export function buildAccountFilterChoices(
       value: a.id,
       label: a.enabled ? a.name : `${a.name}（已停用）`,
       meta: `¥${formatMoney(a.currentBalance)}`,
-      search: `${a.name} ${a.paymentMethodName} ${ACCOUNT_GROUP_SHORT_LABELS[a.group]}`,
+      search: `${a.name} ${a.paymentMethodName}`,
     }));
 }
 
@@ -332,7 +329,8 @@ export function FinanceAccountPairFieldsV2(p: FinanceAccountPairFieldsV2Props) {
         allowClear={false}
         showSearch
         highlightMatch
-        popupMatchWidth
+        popupMatchWidth={!hasAmount}
+        {...(hasAmount ? { popupMinWidth: 320 } : {})}
         choices={accountChoices}
         onChange={handleAccountChange}
       />
