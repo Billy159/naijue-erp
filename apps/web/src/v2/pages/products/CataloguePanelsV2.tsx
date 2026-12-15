@@ -313,9 +313,7 @@ export function DictionaryManagerPanelV2(p: {
                 }}
               />
             </div>
-          ) : (
-            <span className="nj-prod-hint">{tabLabel}为基础只读字典，用于商品建档与条码规则对照。</span>
-          )}
+          ) : null}
         </div>
         {kind && canCreate ? (
           <UiButton type="primary" disabled={!fresh} onClick={() => setEditing({ entry: null })}>
@@ -700,23 +698,24 @@ export function BarcodeSchemesPanelV2(p: {
   const rows = isCompleteKnown ? [...KNOWN_SCHEME_CAPTIONS.keys()].map(id => nativeById.get(id)!) : nativeRows;
 
   const columns = useMemo<UiDataColumn<DictionaryBarcodeScheme>[]>(() => [
-    { key: 'name', header: '方案名称', render: scheme => <span style={{ fontWeight: 500 }}>{KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.name ?? scheme.name}</span> },
-    { key: 'barcodeType', header: '条码类型', render: scheme => (KNOWN_SCHEME_CAPTIONS.has(scheme.id) ? 'Code128' : scheme.barcodeType) },
-    { key: 'rule', header: '编码规则', render: scheme => KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.rule ?? scheme.ruleDescription },
-    { key: 'length', header: '总长度', render: scheme => KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.length ?? (scheme.codeLength === null ? '未知' : `${scheme.codeLength} 位`) },
-    { key: 'status', header: '状态', render: scheme => { const cap = KNOWN_SCHEME_CAPTIONS.get(scheme.id); const isCurrent = scheme.status === 'CURRENT'; return <UiStatusTag tone={isCurrent ? 'success' : 'neutral'} label={cap?.status ?? (isCurrent ? '当前' : '历史')} />; } },
-    { key: 'applicability', header: '适用范围', render: scheme => KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.applicability ?? scheme.applicability ?? '未知' },
-    { key: 'actions', header: '操作', headerClassName: 'nj-align-right', className: 'nj-align-right', render: scheme => <UiButton type="text" onClick={() => setSelectedId(scheme.id)}>查看</UiButton> },
+    { key: 'name', header: '方案名称', headerClassName: 'nj-col-sch-name', className: 'nj-col-sch-name', render: scheme => <span style={{ fontWeight: 500 }}>{KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.name ?? scheme.name}</span> },
+    { key: 'barcodeType', header: '条码类型', headerClassName: 'nj-col-sch-type', className: 'nj-col-sch-type', render: scheme => (KNOWN_SCHEME_CAPTIONS.has(scheme.id) ? 'Code128' : scheme.barcodeType) },
+    { key: 'rule', header: '编码规则', headerClassName: 'nj-col-sch-rule', className: 'nj-col-sch-rule', render: scheme => KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.rule ?? scheme.ruleDescription },
+    { key: 'length', header: '总长度', headerClassName: 'nj-col-sch-len', className: 'nj-col-sch-len', render: scheme => KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.length ?? (scheme.codeLength === null ? '未知' : `${scheme.codeLength} 位`) },
+    { key: 'status', header: '状态', headerClassName: 'nj-col-sch-status', className: 'nj-col-sch-status', render: scheme => { const cap = KNOWN_SCHEME_CAPTIONS.get(scheme.id); const isCurrent = scheme.status === 'CURRENT'; const tone = isCurrent ? 'success' : cap?.status ? 'info' : 'neutral'; return <UiStatusTag tone={tone} label={cap?.status ?? (isCurrent ? '当前' : '历史')} />; } },
+    { key: 'applicability', header: '适用范围', headerClassName: 'nj-col-sch-scope', className: 'nj-col-sch-scope', render: scheme => KNOWN_SCHEME_CAPTIONS.get(scheme.id)?.applicability ?? scheme.applicability ?? '未知' },
+    { key: 'actions', header: '操作', headerClassName: 'nj-align-right nj-col-sch-ops', className: 'nj-align-right nj-col-sch-ops', render: scheme => <UiButton type="text" onClick={() => setSelectedId(scheme.id)}>查看</UiButton> },
   ], []);
 
   return (
-    <div className="nj-prod-panel-fill">
+    <div className="nj-prod-panel-fill is-auto-table">
       {snapshot.phase === 'error' ? <div className="nj-prod-drawer-alerts" style={{ paddingBottom: 8 }}><UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void query.run({ search: '', page: 1, pageSize: 20 })}>重试</UiButton>}>{readProductsErrorMessage(snapshot.error, '条码方案读取失败')}</UiAlertBar></div> : null}
-      <UiDataTable<DictionaryBarcodeScheme> ariaLabel="条码方案列表" columns={columns} rows={rows} rowKey={row => row.id} loading={snapshot.phase === 'loading' && !data} empty={<UiEmpty message="暂无条码方案" />} />
+      <UiDataTable<DictionaryBarcodeScheme> ariaLabel="条码方案列表" tableClassName="nj-prod-scheme-table" columns={columns} rows={rows} rowKey={row => row.id} loading={snapshot.phase === 'loading' && !data} empty={<UiEmpty message="暂无条码方案" />} />
       <div className="nj-prod-scheme-foot-note">
-        <UiAlertBar tone="info" label="规则说明">
-          历史商品使用已确认的条码记录，商品段采用 T+ 存货默认条码完整原值。历史数据已定稿，不自动重新生成条码。新增商品：西服、西裤及其子分类默认使用 2026 方案，其他分类默认使用 2023 方案；手动选择方案时，以所选方案为准。
-        </UiAlertBar>
+        <div className="nj-prod-scheme-note">
+          <strong>规则说明：</strong>
+          历史商品使用已确认的条码记录，商品段采用 T+ 存货默认条码完整原值，历史数据已定稿不自动重算。新增商品：西服、西裤及其子分类默认使用 2026 方案，其他分类默认使用 2023 方案；手动选择方案时，以所选方案为准。
+        </div>
       </div>
       {data && !isCompleteKnown ? <UiPagination total={data.total} current={data.page} pageSize={data.pageSize} pageSizes={[20, 50, 100]} unit="条" onPageChange={page => void query.run({ search: '', page, pageSize: data.pageSize })} onPageSizeChange={size => { if (size === 20 || size === 50 || size === 100) void query.run({ search: '', page: 1, pageSize: size }); }} /> : null}
       <BarcodeSchemeDetailModalV2 scope={p.scope} http={p.http} schemeId={selectedId} onAccessFailure={p.onAccessFailure} onClose={() => setSelectedId(null)} />
@@ -748,10 +747,9 @@ export function ProductDictModalV2(p: {
 
   return (
     <>
-      <UiModal visible={p.visible} title="商品字典与条码方案" width={1060} className="nj-prod-dict-modal" maskClosable={!childDirty} onCancel={() => requestAction(p.onClose)} footer={null}>
+      <UiModal visible={p.visible} title="商品字典与条码方案" width={1120} className="nj-prod-dict-modal" maskClosable={!childDirty} onCancel={() => requestAction(p.onClose)} footer={null}>
         <div className="nj-prod-dict-shell">
           <nav className="nj-prod-dict-nav" aria-label="商品基础字典分组">
-            <div className="nj-prod-dict-nav-title">基础字典与规则</div>
             {DICT_MODAL_NAV.map(item => (
               <button key={item.key} type="button" className={`nj-prod-dict-nav-item${tab === item.key ? ' is-active' : ''}`} onClick={() => { if (item.key !== tab) requestAction(() => setTab(item.key)); }}>
                 <span>{item.label}</span>

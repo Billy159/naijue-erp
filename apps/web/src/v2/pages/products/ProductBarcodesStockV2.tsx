@@ -162,22 +162,23 @@ export function ProductEditorBarcodesPanelV2(p: {
   };
 
   const previewColumns = useMemo<readonly UiDataColumn<PreviewRow>[]>(() => [
-    { key: 'color', header: '颜色', render: r => p.names.get(r.colorId) ?? r.colorId },
-    { key: 'fit', header: '版型', render: r => p.names.get(r.fitId) ?? r.fitId },
-    { key: 'size', header: '尺码', render: r => p.names.get(r.sizeId) ?? r.sizeId },
-    { key: 'main', header: '当前主条码', render: () => <UiStatusTag tone="neutral" label="保存后生成" /> },
-    { key: 'old', header: '历史 / 兼容条码', render: () => <span className="nj-prod-hint">—</span> },
+    { key: 'color', header: '颜色', headerClassName: 'nj-col-sku-color', className: 'nj-col-sku-color', render: r => p.names.get(r.colorId) ?? r.colorId },
+    { key: 'fit', header: '版型', headerClassName: 'nj-col-sku-fit', className: 'nj-col-sku-fit', render: r => p.names.get(r.fitId) ?? r.fitId },
+    { key: 'size', header: '尺码', headerClassName: 'nj-col-sku-size', className: 'nj-col-sku-size', render: r => p.names.get(r.sizeId) ?? r.sizeId },
+    { key: 'main', header: '当前主条码', headerClassName: 'nj-col-sku-main', className: 'nj-col-sku-main', render: () => <UiStatusTag tone="neutral" label="保存后生成" /> },
+    { key: 'old', header: '历史 / 兼容条码', headerClassName: 'nj-col-sku-old', className: 'nj-col-sku-old', render: () => <span className="nj-prod-hint">—</span> },
   ], [p.names]);
 
   const skuColumns = useMemo<readonly UiDataColumn<ProductSkuInput>[]>(() => {
     const cols: UiDataColumn<ProductSkuInput>[] = [
-      { key: 'color', header: '颜色', render: sku => p.names.get(sku.colorId) ?? sku.colorId },
-      { key: 'fit', header: '版型', render: sku => p.names.get(sku.fitId) ?? sku.fitId },
-      { key: 'size', header: '尺码', render: sku => p.names.get(sku.sizeId) ?? sku.sizeId },
+      { key: 'color', header: '颜色', headerClassName: 'nj-col-sku-color', className: 'nj-col-sku-color', render: sku => p.names.get(sku.colorId) ?? sku.colorId },
+      { key: 'fit', header: '版型', headerClassName: 'nj-col-sku-fit', className: 'nj-col-sku-fit', render: sku => p.names.get(sku.fitId) ?? sku.fitId },
+      { key: 'size', header: '尺码', headerClassName: 'nj-col-sku-size', className: 'nj-col-sku-size', render: sku => p.names.get(sku.sizeId) ?? sku.sizeId },
       {
         key: 'main',
         header: '当前主条码',
-        className: 'nj-prod-mono',
+        headerClassName: 'nj-col-sku-main',
+        className: 'nj-prod-mono nj-col-sku-main',
         render: sku => {
           const bound = allBarcodes.filter(x => sameSpec(x, sku));
           const main = bound.find(x => x.kind === 'MAIN' && x.enabled) ?? bound.find(x => x.kind === 'MAIN');
@@ -194,7 +195,8 @@ export function ProductEditorBarcodesPanelV2(p: {
       {
         key: 'old',
         header: '历史 / 兼容条码',
-        className: 'nj-prod-mono',
+        headerClassName: 'nj-col-sku-old',
+        className: 'nj-prod-mono nj-col-sku-old',
         render: sku => {
           const olds = allBarcodes.filter(x => sameSpec(x, sku) && x.kind === 'CONFIRMED_OLD');
           return (
@@ -212,6 +214,8 @@ export function ProductEditorBarcodesPanelV2(p: {
       cols.push({
         key: 'gen',
         header: '补主码',
+        headerClassName: 'nj-align-center nj-col-sku-gen',
+        className: 'nj-align-center nj-col-sku-gen',
         render: sku => {
           const bound = allBarcodes.filter(x => sameSpec(x, sku));
           const main = bound.find(x => x.kind === 'MAIN');
@@ -233,13 +237,13 @@ export function ProductEditorBarcodesPanelV2(p: {
     cols.push({
       key: 'ops',
       header: '操作',
-      headerClassName: 'nj-align-right',
-      className: 'nj-align-right',
+      headerClassName: 'nj-align-right nj-col-sku-ops',
+      className: 'nj-align-right nj-col-sku-ops',
       render: sku => {
         const bound = allBarcodes.filter(x => sameSpec(x, sku));
         const enabledMain = bound.find(x => x.kind === 'MAIN' && x.enabled);
         return (
-          <div className="nj-prod-inline-row" style={{ justifyContent: 'flex-end', gap: 10 }}>
+          <div className="nj-prod-inline-row" style={{ justifyContent: 'flex-end', gap: 8, flexWrap: 'nowrap' }}>
             <UiCellLink onClick={() => { setSelectedSku(sku); setModalMode('view'); }}>查看</UiCellLink>
             <UiCellLink
               disabled={!p.canSupplement || !sku.id}
@@ -280,21 +284,17 @@ export function ProductEditorBarcodesPanelV2(p: {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div className="nj-prod-sec-head">
-        <span className="nj-prod-hint">
-          {axes
-            ? '新建商品保存后将按所选方案自动生成各规格主条码。'
-            : '历史商品条码已定稿不自动重算；勾选补码只给无主码的已启用规格补生成，不覆盖已有主码。'}
-        </span>
-        {p.onChangeGenerateSkuIds && eligibleIds.length > 0 ? (
+      {p.onChangeGenerateSkuIds && eligibleIds.length > 0 ? (
+        <div className="nj-prod-sec-head">
+          <span className="nj-prod-hint">勾选补码只给无主码的已启用规格补生成，不覆盖已有主码。</span>
           <UiButton
             type={allEligibleChecked ? 'secondary' : 'primary'}
             onClick={() => p.onChangeGenerateSkuIds!(allEligibleChecked ? [] : eligibleIds)}
           >
             {allEligibleChecked ? '取消全选补码' : `一键勾选缺码规格（${eligibleIds.length}）`}
           </UiButton>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       {p.onChangeGenerateSkuIds && eligibleIds.length > 0 && missingPrereqs.length > 0 ? (
         <UiAlertBar tone="warning" label="补码提醒">
@@ -312,6 +312,7 @@ export function ProductEditorBarcodesPanelV2(p: {
         {axes ? (
           <UiDataTable<PreviewRow>
             ariaLabel="待生成规格条码预览"
+            tableClassName="nj-prod-sku-table"
             rows={previewRows}
             columns={previewColumns}
             rowKey={r => r.key}
@@ -320,6 +321,7 @@ export function ProductEditorBarcodesPanelV2(p: {
         ) : (
           <UiDataTable<ProductSkuInput>
             ariaLabel="商品规格条码表"
+            tableClassName="nj-prod-sku-table"
             rows={pageSkus}
             columns={skuColumns}
             rowKey={sku => sku.id ?? sku.skuCode}
@@ -561,6 +563,7 @@ export function ProductReadOnlyBarcodesPanelV2(p: {
       <div className="nj-prod-table-box">
         <UiDataTable<SkuRow>
           ariaLabel="商品规格条码只读表"
+          tableClassName="nj-prod-sku-table"
           rows={data?.items ?? []}
           columns={columns}
           rowKey={r => r.skuId}

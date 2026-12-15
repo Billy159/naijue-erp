@@ -9,7 +9,7 @@ import { copyProductCode } from '../../../components/copy-product-code.ts';
 import type { Selection } from '../../../inventory/contracts.ts';
 import type { ProductBasics, ProductImages, ProductSpecifications } from '../../../inventory/product-contracts.ts';
 import { LatestQuery } from '../../../loading/latest-query.ts';
-import type { ReadScope } from '../../../loading/read-scope.ts';
+import type { ReadContext, ReadScope } from '../../../loading/read-scope.ts';
 import type { CatalogueMaintenanceResult } from '../../../product-settings/catalogue-maintenance-http-client.ts';
 import type { CatalogueSettingsCategory, CatalogueSettingsEntry } from '../../../product-settings/colors/contracts.ts';
 import { createCatalogueSettingsHttpReader } from '../../../product-settings/colors/http-reader.ts';
@@ -313,7 +313,7 @@ export function ProductWorkbenchDrawerV2(p: {
   visible: boolean;
   mode: 'create' | 'edit' | 'view';
   productId: string | null;
-  scope: ReadScope;
+  reads: ReadContext;
   http: HttpQueryOptions;
   principal: AuthenticationPrincipal;
   configuration: ProductionHostConfiguration;
@@ -328,14 +328,21 @@ export function ProductWorkbenchDrawerV2(p: {
 }) {
   const canEdit = canMaintainProducts(p.principal, p.configuration);
   const useEditor = canEdit && (p.mode === 'create' || p.mode === 'edit');
+  const targetEntityId = p.mode === 'create' ? null : p.productId;
+  const drawerScope = useMemo(
+    () => (p.visible ? p.reads.createScope(`v2-products-drawer:${p.principal.accountId}:${p.mode}`, targetEntityId) : null),
+    [p.visible, p.reads, p.principal.accountId, p.mode, targetEntityId],
+  );
+  useEffect(() => () => drawerScope?.dispose(), [drawerScope]);
 
-  if (!p.visible) return null;
+  if (!p.visible || !drawerScope) return null;
 
-  if (!useEditor && p.productId) {
+  if (!useEditor) {
+    if (!p.productId) return null;
     return (
       <ReadOnlyProductWorkbench
         productId={p.productId}
-        scope={p.scope}
+        scope={drawerScope}
         http={p.http}
         principal={p.principal}
         configuration={p.configuration}
@@ -350,7 +357,7 @@ export function ProductWorkbenchDrawerV2(p: {
     <EditableProductWorkbench
       key={`${p.mode}:${p.productId ?? 'new'}`}
       productId={p.mode === 'create' ? null : p.productId}
-      scope={p.scope}
+      scope={drawerScope}
       http={p.http}
       principal={p.principal}
       configuration={p.configuration}
@@ -599,7 +606,10 @@ function EditableProductWorkbenchSession(p: {
     }
   }, [p.productId, p.scope, reader, productReader, applyBaseline, mergeLabels, deniedHttp]);
 
+  const initializedRef = useRef(false);
   useEffect(() => {
+    if (initializedRef.current) return;
+    initializedRef.current = true;
     if (p.initialBaseline) {
       applyBaseline(p.initialBaseline);
       setLoadingDetail(false);
@@ -620,10 +630,10 @@ function EditableProductWorkbenchSession(p: {
           }
         }).catch(() => {});
       }
-    } else if (p.productId && writeState.phase === 'idle') {
+    } else if (p.productId && !originalCommand) {
       void loadDetail();
     }
-  }, [p.productId, p.initialBaseline, applyBaseline, loadDetail, productReader, p.scope, mergeLabels, writeState.phase]);
+  }, [p.productId, p.initialBaseline, originalCommand, applyBaseline, loadDetail, productReader, p.scope, mergeLabels]);
 
   // 加载轻量基础选项（年份、条码方案、尺码组）
   useEffect(() => {
@@ -986,7 +996,7 @@ function EditableProductWorkbenchSession(p: {
     <>
       <UiDrawer
         visible
-        width="min(calc(100vw - 48px), 1440px)"
+        width="min(100vw, 1520px)"
         className="nj-prod-drawer"
         closeLabel="返回商品列表"
         maskClosable={!dirty && !writeBusy}
@@ -1006,9 +1016,11 @@ function EditableProductWorkbenchSession(p: {
           <div className="td-head-actions">
             {base ? (
               <>
+                <UiButton type="text" status="danger" disabled={writeBusy} onClick={() => setDeleteOpen(true)}>删除商品</UiButton>
+                <span className="nj-prod-head-sep" aria-hidden="true" />
                 <UiButton onClick={() => productSelection && p.onOpenInventory(productSelection)}>查库存</UiButton>
                 <UiButton onClick={() => { window.location.assign('/#label-printing'); }}>打吊牌</UiButton>
-                <UiButton type="text" status="danger" disabled={writeBusy} onClick={() => setDeleteOpen(true)}>删除商品</UiButton>
+                <span className="nj-prod-head-sep" aria-hidden="true" />
               </>
             ) : null}
             <UiButton disabled={writeBusy} onClick={requestClose}>取消</UiButton>
@@ -1051,14 +1063,9 @@ function EditableProductWorkbenchSession(p: {
           <div className="nj-prod-workbench">
             <div className="nj-prod-wb-left">
               <div className="nj-prod-hero">
-                <div className="nj-prod-hero-media-col">
-                  <button type="button" className="nj-prod-hero-thumb" title="点击在右侧管理商品图片（精修图与手机实拍图）" onClick={() => setRightTab('images')}>
-                    {media.coverUrl ? <img src={media.coverUrl} alt={values.name || values.productCode || '主图'} /> : <><span style={{ fontSize: 18 }}>+</span><span>管理图片</span></>}
-                  </button>
-                  <button type="button" className="nj-prod-hero-meta" onClick={() => setRightTab('images')}>
-                    精修 {media.totalCount} · 实拍 {mobilePhotoSummary.totalPhotos}
-                  </button>
-                </div>
+                <button type="button" className="nj-prod-hero-thumb" title="点击在右侧管理商品图片" onClick={() => setRightTab('images')}>
+                  {media.coverUrl ? <img src={media.coverUrl} alt={values.name || values.productCode || '主图'} /> : <><span style={{ fontSize: 18 }}>+</span><span>管理图片</span></>}
+                </button>
                 <div className="nj-prod-form-grid">
                   <div className="nj-prod-field nj-prod-span-2">
                     <span className="nj-prod-label">
@@ -1114,7 +1121,7 @@ function EditableProductWorkbenchSession(p: {
               <div className="nj-prod-price-section">
                 <div className="nj-prod-sec-head">
                   <h4 className="nj-prod-sec-title">价格体系</h4>
-                  <span className="nj-prod-hint">{priceNotice || '可从 Excel 整列复制，按下表顺序粘贴'}</span>
+                  <span className="nj-prod-hint">{priceNotice || '支持 Excel 按序粘贴'}</span>
                 </div>
                 <table className="nj-prod-price-table" aria-label="商品整款价格">
                   <tbody>
@@ -1126,7 +1133,6 @@ function EditableProductWorkbenchSession(p: {
                     ))}
                   </tbody>
                 </table>
-                <span className="nj-prod-hint">空白表示未设置；0 表示价格为零。</span>
               </div>
             </div>
 
@@ -1150,7 +1156,6 @@ function EditableProductWorkbenchSession(p: {
                   <div className="nj-prod-field">
                     <span className="nj-prod-label"><span>尺码组{isNew ? <i className="nj-prod-req">*</i> : null}</span>{!isNew ? <span className="nj-prod-hint">已建档锁定</span> : null}</span>
                     <UiSelect ariaLabel="尺码组" placeholder="选择尺码组" disabled={writeBusy || !isNew} value={values.sizeGroupId} choices={sizeGroupChoices} onChange={v => updateValues({ sizeGroupId: v || '' })} />
-                    {currentSizeGroup ? <span className="nj-prod-hint">{currentSizeGroup.sizes.map(s => s.name).join(' / ')}</span> : null}
                   </div>
                   <div className="nj-prod-field">
                     <span className="nj-prod-label">
@@ -1158,7 +1163,9 @@ function EditableProductWorkbenchSession(p: {
                       {values.defaultBarcodeSchemeId ? <UiButton type="text" onClick={() => setViewSchemeId(values.defaultBarcodeSchemeId)}>查看方案</UiButton> : null}
                     </span>
                     <UiSelect ariaLabel="主条码默认方案" placeholder="选择条码方案" disabled={writeBusy} value={values.defaultBarcodeSchemeId ?? ''} choices={schemeChoices} onChange={v => { schemeTouchedRef.current = true; updateValues({ defaultBarcodeSchemeId: v || null }); }} />
-                    <span className="nj-prod-hint">{isNew ? '西服/西裤默认 2026，其他分类默认 2023' : '修改仅影响以后新生成的条码'}</span>
+                    {!isNew && base && values.defaultBarcodeSchemeId !== base.values.defaultBarcodeSchemeId ? (
+                      <span className="nj-prod-hint">修改仅影响以后新生成的条码</span>
+                    ) : null}
                   </div>
                 </div>
               </div>
@@ -1295,7 +1302,7 @@ function ReadOnlyProductWorkbench(p: {
     <>
       <UiDrawer
         visible
-        width="min(calc(100vw - 48px), 1440px)"
+        width="min(100vw, 1520px)"
         className="nj-prod-drawer"
         closeLabel="返回商品列表"
         onClose={p.onClose}
@@ -1331,14 +1338,9 @@ function ReadOnlyProductWorkbench(p: {
           <div className="nj-prod-workbench">
             <div className="nj-prod-wb-left">
               <div className="nj-prod-hero">
-                <div className="nj-prod-hero-media-col">
-                  <button type="button" className="nj-prod-hero-thumb" onClick={() => setRightTab('images')}>
-                    {coverUrl ? <img src={coverUrl} alt={basics?.name ?? '主图'} /> : <span>暂无主图</span>}
-                  </button>
-                  <button type="button" className="nj-prod-hero-meta" onClick={() => setRightTab('images')}>
-                    精修 {images?.images.length ?? 0} · 实拍 {mobilePhotoSummary.totalPhotos}
-                  </button>
-                </div>
+                <button type="button" className="nj-prod-hero-thumb" onClick={() => setRightTab('images')}>
+                  {coverUrl ? <img src={coverUrl} alt={basics?.name ?? '主图'} /> : <span>暂无主图</span>}
+                </button>
                 <div className="nj-prod-form-grid">
                   <div className="nj-prod-field nj-prod-span-2">
                     <span className="nj-prod-label">款号</span>
@@ -1362,7 +1364,7 @@ function ReadOnlyProductWorkbench(p: {
               </div>
 
               <div className="nj-prod-price-section">
-                <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">价格信息</h4><span className="nj-prod-hint">只读 · 空白表示未设置</span></div>
+                <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">价格信息</h4></div>
                 <table className="nj-prod-price-table">
                   <tbody>
                     {visiblePriceFields.map(pf => {
@@ -1388,7 +1390,6 @@ function ReadOnlyProductWorkbench(p: {
                   <div className="nj-prod-field">
                     <span className="nj-prod-label">尺码组</span>
                     <span className="nj-prod-ro-val">{specs?.sizeGroup?.label ?? '未设置'}</span>
-                    {specs?.sizes.length ? <span className="nj-prod-hint">{specs.sizes.map(s => s.label).join(' / ')}</span> : null}
                   </div>
                 </div>
                 {specs && specs.sizeGroup === null && specs.skus.length > 0 ? (

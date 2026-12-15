@@ -15,6 +15,7 @@ import {
   canMaintainProductMedia,
   canMaintainProducts,
   collectCategorySubtreeIds,
+  computeCategorySubtreeCounts,
   formatBarcodeSchemesHash,
   formatProductCategoriesHash,
   formatProductSettingsHash,
@@ -149,15 +150,23 @@ test('default barcode scheme rule and collar/trouser category linkage match onli
   assert.ok(!allowed?.has('圆领'));
 });
 
-test('collectCategorySubtreeIds handles multi-level category trees recursively', () => {
+test('collectCategorySubtreeIds and computeCategorySubtreeCounts aggregate multi-level trees safely', () => {
   const index = categoryTreeIndex([
     { id: 'r1', code: null, name: '西服', parentId: null, displayOrder: 0, version: 1, productCount: 10, childCount: 1 },
     { id: 'c1', code: null, name: '单西', parentId: 'r1', displayOrder: 0, version: 1, productCount: 6, childCount: 1 },
     { id: 'g1', code: null, name: '桑蚕丝单西', parentId: 'c1', displayOrder: 0, version: 1, productCount: 2, childCount: 0 },
-    { id: 'r2', code: null, name: '衬衫', parentId: null, displayOrder: 1, version: 1, productCount: 5, childCount: 0 },
+    { id: 'r2', code: null, name: '衬衫', parentId: null, displayOrder: 1, version: 1, productCount: 0, childCount: 1 },
+    { id: 'c2', code: null, name: '长袖衬衫', parentId: 'r2', displayOrder: 0, version: 1, productCount: 45, childCount: 0 },
+    { id: 'r3', code: null, name: '未统计类', parentId: null, displayOrder: 2, version: 1, productCount: null, childCount: 0 },
   ]);
   assert.deepEqual(collectCategorySubtreeIds(index, 'r1'), ['r1', 'c1', 'g1']);
-  assert.deepEqual(collectCategorySubtreeIds(index, 'r2'), ['r2']);
+  assert.deepEqual(collectCategorySubtreeIds(index, 'r2'), ['r2', 'c2']);
+  const counts = computeCategorySubtreeCounts(index);
+  assert.equal(counts.get('r1'), 18);
+  assert.equal(counts.get('c1'), 8);
+  assert.equal(counts.get('g1'), 2);
+  assert.equal(counts.get('r2'), 45);
+  assert.equal(counts.get('r3'), null);
 });
 
 test('sidebar is slimmed to products + label-printing while registry keeps all 4 product routes', () => {
@@ -178,5 +187,22 @@ test('DictionaryManagerPanelV2 isolates LatestQuery disposal from pageSize chang
     src,
     /query\.dispose\(\);[\s\S]{0,60}pageSize/,
     'pageSize must never appear in an effect dependency list that disposes query',
+  );
+});
+
+test('ProductWorkbenchDrawerV2 binds entityId scope, guards read-only create, and does not reset baseline on writeState.phase', () => {
+  const src = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx'), 'utf8');
+  assert.ok(
+    src.includes('p.reads.createScope(`v2-products-drawer:${p.principal.accountId}:${p.mode}`, targetEntityId)'),
+    'drawer must create an entityId-bound ReadScope so originalCommand recovery matches scope.entityId',
+  );
+  assert.ok(
+    src.includes('if (!useEditor) {\n    if (!p.productId) return null;'),
+    'read-only roles opening create mode must never fall through to EditableProductWorkbench',
+  );
+  assert.doesNotMatch(
+    src,
+    /applyBaseline\(p\.initialBaseline\)[\s\S]{0,900}writeState\.phase\]/,
+    'initialBaseline hydration effect must not depend on writeState.phase',
   );
 });

@@ -137,6 +137,31 @@ export function collectCategorySubtreeIds(index: CategoryTreeIndex, rootId: stri
   return result;
 }
 
+export function computeCategorySubtreeCounts(index: CategoryTreeIndex): ReadonlyMap<string, number | null> {
+  const memo = new Map<string, number | null>();
+  const visit = (id: string, path: Set<string>): number | null => {
+    if (memo.has(id)) return memo.get(id)!;
+    if (path.has(id)) return null;
+    path.add(id);
+    const node = index.byId.get(id);
+    let hasNumber = node?.productCount !== null && node?.productCount !== undefined;
+    let total = node?.productCount ?? 0;
+    for (const child of index.children.get(id) ?? []) {
+      const sub = visit(child.id, path);
+      if (sub !== null) {
+        hasNumber = true;
+        total += sub;
+      }
+    }
+    path.delete(id);
+    const value = hasNumber ? total : null;
+    memo.set(id, value);
+    return value;
+  };
+  for (const id of index.byId.keys()) visit(id, new Set());
+  return memo;
+}
+
 export function cleanPriceToken(text: string): string {
   const trimmed = text.trim();
   if (!trimmed) return '';

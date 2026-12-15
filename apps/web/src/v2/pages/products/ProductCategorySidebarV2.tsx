@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { Dropdown, Input, Menu } from '@arco-design/web-react';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
-import { categoryPath, categoryReorderDraft, categoryTreeIndex, visibleCategoryRows } from '../../../product-categories/tree-model.ts';
+import {
+  categoryPath,
+  categoryReorderDraft,
+  categoryTreeIndex,
+  visibleCategoryRows,
+  type CategoryTreeIndex,
+} from '../../../product-categories/tree-model.ts';
 import type { CategoryOrderResult } from '../../../product-settings/catalogue-maintenance-http-client.ts';
 import { CatalogueEditorController, type CatalogueEditorDraft } from '../../../product-settings/catalogue-maintenance-state.ts';
 import type { CatalogueSettingsCategory } from '../../../product-settings/colors/contracts.ts';
@@ -10,34 +16,29 @@ import type { ProductionHostConfiguration } from '../../../production-host/confi
 import type { HttpQueryOptions } from '../../../transport/http-query.ts';
 import { UiAlertBar, UiButton, UiFilterInput, UiModal } from '../../ui/index.ts';
 import { buildCatalogueCapability } from './CataloguePanelsV2.tsx';
+import { computeCategorySubtreeCounts } from './routes-core.ts';
 
-export function ProductCategorySidebarV2(p: {
+export type CategoryModalState =
+  | { kind: 'create'; parentId: string | null }
+  | { kind: 'rename'; item: CatalogueSettingsCategory }
+  | { kind: 'delete'; item: CatalogueSettingsCategory }
+  | null;
+
+export function useCategoryMaintenance(p: {
   scope: ReadScope;
   http: HttpQueryOptions;
   principal: AuthenticationPrincipal;
   configuration: ProductionHostConfiguration;
   categories: readonly CatalogueSettingsCategory[];
-  loading: boolean;
-  totalProducts: number | null;
-  selectedCategoryId: string | null;
-  onSelectCategory: (categoryId: string | null) => void;
-  onCollapse?: () => void;
-  standalone?: boolean;
+  selectedCategoryId?: string | null;
+  onSelectCategory?: (categoryId: string | null) => void;
   onCatalogueChanged: () => void;
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
 }) {
-  const [managing, setManaging] = useState(Boolean(p.standalone));
-  const [search, setSearch] = useState('');
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
-  const [modal, setModal] = useState<
-    | { kind: 'create'; parentId: string | null }
-    | { kind: 'rename'; item: CatalogueSettingsCategory }
-    | { kind: 'delete'; item: CatalogueSettingsCategory }
-    | null
-  >(null);
+  const [modal, setModal] = useState<CategoryModalState>(null);
   const [nameInput, setNameInput] = useState('');
   const [formError, setFormError] = useState('');
-  const [orgNotice, setOrgNotice] = useState<{ tone: 'success' | 'info' | 'danger'; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'success' | 'info' | 'danger'; text: string } | null>(null);
   const [lastOrder, setLastOrder] = useState<CategoryOrderResult | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropHint, setDropHint] = useState<{ targetId: string; position: 'before' | 'after' } | null>(null);
@@ -81,7 +82,7 @@ export function ProductCategorySidebarV2(p: {
 
   const busy = Boolean(writeState && !['idle', 'rejected'].includes(writeState.phase));
   const index = useMemo(() => categoryTreeIndex(p.categories), [p.categories]);
-  const rows = useMemo(() => visibleCategoryRows(index, expanded, search), [index, expanded, search]);
+  const subtreeCounts = useMemo(() => computeCategorySubtreeCounts(index), [index]);
   const handledOpRef = useRef<string | null>(null);
 
   const canCreate = Boolean(capability?.allowedActions.includes('CREATE'));
@@ -104,10 +105,10 @@ export function ProductCategorySidebarV2(p: {
   [index]);
 
   const flashNotice = useCallback((text: string, tone: 'success' | 'info' | 'danger' = 'success') => {
-    setOrgNotice({ tone, text });
+    setNotice({ tone, text });
     if (tone !== 'danger') {
       window.setTimeout(() => {
-        setOrgNotice(prev => (prev?.text === text ? null : prev));
+        setNotice(prev => (prev?.text === text ? null : prev));
       }, 2800);
     }
   }, []);
@@ -120,39 +121,24 @@ export function ProductCategorySidebarV2(p: {
       if ('order' in result) {
         controller?.resetAfterOrderReload();
         setLastOrder(cmd?.action === 'REORDER' ? result : null);
-        flashNotice(cmd?.action === 'REORDER' ? '同级顺序已调整，可点击撤销排序。' : '已撤销最近一次排序。', 'success');
+        flashNotice(cmd?.action === 'REORDER' ? '同级顺序已调整。' : '已撤销最近一次排序。', 'success');
       } else {
         const deletingId = modal?.kind === 'delete' ? modal.item.id : null;
         controller?.resetAfterReload(result.targetId, result.version);
         setModal(null);
         setFormError('');
         setLastOrder(null);
-        if (deletingId && p.selectedCategoryId === deletingId) {
-          p.onSelectCategory(null);
-        }
+        if (deletingId && p.selectedCategoryId === deletingId) p.onSelectCategory?.(null);
         flashNotice(cmd?.action === 'DELETE' ? '分类已删除。' : '分类已保存。', 'success');
       }
       p.onCatalogueChanged();
     }
   }, [writeState, controller, modal, p, flashNotice]);
 
-  useEffect(() => {
-    if (!canManage && managing) setManaging(false);
-  }, [canManage, managing]);
-
-  const toggleExpand = (id: string) => {
-    setExpanded(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const submitCommand = async (draft: CatalogueEditorDraft, isModalAction: boolean) => {
+  const submitCommand = useCallback(async (draft: CatalogueEditorDraft, isModalAction: boolean) => {
     if (!controller || busy) return;
     if (isModalAction) setFormError('');
-    else setOrgNotice(null);
+    else setNotice(null);
     try {
       await controller.submit(draft);
     } catch (e) {
@@ -160,9 +146,9 @@ export function ProductCategorySidebarV2(p: {
       if (isModalAction) setFormError(msg);
       else flashNotice(msg, 'danger');
     }
-  };
+  }, [controller, busy, flashNotice]);
 
-  const submitModal = async () => {
+  const submitModal = useCallback(async () => {
     if (!controller || !modal || busy) return;
     setFormError('');
     let draft: CatalogueEditorDraft;
@@ -185,38 +171,246 @@ export function ProductCategorySidebarV2(p: {
       }
     }
     await submitCommand(draft, true);
-  };
+  }, [controller, modal, busy, nameInput, index, submitCommand]);
 
-  const handleDropOnRow = (targetId: string) => {
+  const undoLastOrder = useCallback(() => {
+    if (!lastOrder || busy) return;
+    const siblings = index.children.get(lastOrder.order.parentId) ?? [];
+    void submitCommand({
+      action: 'UNDO_REORDER',
+      originalOperationId: lastOrder.operationId,
+      expectedSiblings: siblings.map(it => ({ id: it.id, expectedVersion: it.version })),
+    }, false);
+  }, [lastOrder, busy, index, submitCommand]);
+
+  const handleDropOnRow = useCallback((targetId: string, enabled: boolean) => {
     const sourceId = dragId;
     const hint = dropHint;
     setDragId(null);
     setDropHint(null);
-    if (!managing || !readyOrder || busy || !sourceId || !hint || hint.targetId !== targetId || sourceId === targetId) return;
+    if (!enabled || !readyOrder || busy || !sourceId || !hint || hint.targetId !== targetId || sourceId === targetId) return;
     const draft = categoryReorderDraft(index, sourceId, targetId, hint.position);
     if (draft) void submitCommand(draft, false);
+  }, [dragId, dropHint, readyOrder, busy, index, submitCommand]);
+
+  const openCreate = useCallback((parentId: string | null) => {
+    setNameInput('');
+    setFormError('');
+    setModal({ kind: 'create', parentId });
+  }, []);
+
+  const openRename = useCallback((item: CatalogueSettingsCategory) => {
+    setNameInput(item.name);
+    setFormError('');
+    setModal({ kind: 'rename', item });
+  }, []);
+
+  const openDelete = useCallback((item: CatalogueSettingsCategory) => {
+    setFormError('');
+    setModal({ kind: 'delete', item });
+  }, []);
+
+  return {
+    index,
+    subtreeCounts,
+    controller,
+    writeState,
+    busy,
+    canCreate,
+    canEdit,
+    canDelete,
+    canManage,
+    readyOrder,
+    canUndoOrder: Boolean(lastOrder && readyOrder && !busy && sameOrder(lastOrder)),
+    modal,
+    setModal,
+    nameInput,
+    setNameInput,
+    formError,
+    setFormError,
+    notice,
+    setNotice,
+    dragId,
+    setDragId,
+    dropHint,
+    setDropHint,
+    openCreate,
+    openRename,
+    openDelete,
+    submitModal,
+    undoLastOrder,
+    handleDropOnRow,
+  };
+}
+
+export function CategoryActionModalV2(p: {
+  index: CategoryTreeIndex;
+  modal: CategoryModalState;
+  busy: boolean;
+  nameInput: string;
+  formError: string;
+  writeState: ReturnType<CatalogueEditorController['getSnapshot']> | null;
+  controller: CatalogueEditorController | null;
+  onNameChange: (v: string) => void;
+  onClose: () => void;
+  onSubmit: () => void;
+}) {
+  return (
+    <UiModal
+      visible={p.modal !== null}
+      title={
+        p.modal?.kind === 'delete'
+          ? '删除分类？'
+          : p.modal?.kind === 'rename'
+            ? '重命名分类'
+            : p.modal?.parentId
+              ? '新增下级分类'
+              : '新增一级分类'
+      }
+      width={420}
+      onCancel={() => { if (!p.busy) p.onClose(); }}
+      footer={
+        <>
+          <UiButton disabled={p.busy} onClick={p.onClose}>取消</UiButton>
+          <UiButton
+            type="primary"
+            status={p.modal?.kind === 'delete' ? 'danger' : 'default'}
+            loading={p.busy}
+            onClick={p.onSubmit}
+          >
+            {p.modal?.kind === 'delete' ? '确认删除' : '保存'}
+          </UiButton>
+        </>
+      }
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {p.modal?.kind === 'delete' ? (
+          <p style={{ margin: 0 }}>
+            分类「{p.modal.item.name}」若还有商品或下级分类将无法删除。确定删除吗？
+          </p>
+        ) : (
+          <>
+            {p.modal?.kind === 'create' && p.modal.parentId ? (
+              <p className="nj-prod-hint">
+                上级分类：{categoryPath(p.index, p.modal.parentId).map(x => x.name).join(' / ')}
+              </p>
+            ) : null}
+            <div className="nj-prod-field">
+              <span className="nj-prod-label"><span>分类名称<i className="nj-prod-req">*</i></span></span>
+              <Input
+                className="nj-prod-input"
+                value={p.nameInput}
+                maxLength={40}
+                autoFocus
+                placeholder="请输入分类名称"
+                disabled={p.busy}
+                onChange={p.onNameChange}
+                onPressEnter={p.onSubmit}
+              />
+            </div>
+          </>
+        )}
+        {p.formError || p.writeState?.error?.message ? (
+          <p className="nj-prod-err-text" role="alert">{p.formError || p.writeState?.error?.message}</p>
+        ) : null}
+        {p.writeState?.phase === 'uncertain' || p.writeState?.phase === 'checking' ? (
+          <UiAlertBar
+            tone="warning"
+            label="结果确认中"
+            actions={
+              <>
+                <UiButton type="text" disabled={p.writeState.phase === 'checking'} onClick={() => void p.controller?.recover()}>重新核对</UiButton>
+                <UiButton type="text" disabled={p.writeState.phase === 'checking'} onClick={() => void p.controller?.retryOriginal()}>重新提交</UiButton>
+              </>
+            }
+          >
+            {p.writeState.phase === 'checking' ? '网络较慢，正在自动确认结果…' : '网络响应较慢，请核对刚才的操作结果。'}
+          </UiAlertBar>
+        ) : null}
+      </div>
+    </UiModal>
+  );
+}
+
+export function ProductCategorySidebarV2(p: {
+  scope: ReadScope;
+  http: HttpQueryOptions;
+  principal: AuthenticationPrincipal;
+  configuration: ProductionHostConfiguration;
+  categories: readonly CatalogueSettingsCategory[];
+  loading: boolean;
+  totalProducts: number | null;
+  selectedCategoryId: string | null;
+  onSelectCategory: (categoryId: string | null) => void;
+  onCollapse?: () => void;
+  onCatalogueChanged: () => void;
+  onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
+}) {
+  const [managing, setManaging] = useState(false);
+  const [search, setSearch] = useState('');
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const maint = useCategoryMaintenance(p);
+  const rows = useMemo(() => visibleCategoryRows(maint.index, expanded, search), [maint.index, expanded, search]);
+
+  useEffect(() => {
+    if (!maint.canManage && managing) setManaging(false);
+  }, [maint.canManage, managing]);
+
+  const toggleExpand = (id: string) => {
+    setExpanded(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   };
 
-  const canUndoOrder = Boolean(lastOrder && readyOrder && !busy && sameOrder(lastOrder));
-  const canDragRows = Boolean(managing && readyOrder && !busy && !search.trim());
+  const canDragRows = Boolean(managing && maint.readyOrder && !maint.busy && !search.trim());
+  const hasInlineAlert = Boolean(
+    maint.notice
+    || (!maint.modal && maint.writeState?.phase === 'rejected' && maint.writeState.error)
+    || (!maint.modal && (maint.writeState?.phase === 'uncertain' || maint.writeState?.phase === 'checking')),
+  );
 
   return (
-    <aside className={`nj-prod-tree-aside${managing ? ' is-managing' : ''}${p.standalone ? ' is-standalone' : ''}`} aria-label="商品分类树">
+    <aside className="nj-prod-tree-aside" aria-label="商品分类树">
       <div className="nj-prod-tree-head">
         <span className={`nj-prod-tree-title${managing ? ' is-managing' : ''}`}>
-          {managing ? '整理分类' : '商品分类'}
+          {managing ? '管理分类' : '商品分类'}
         </span>
         <div className="nj-prod-tree-head-ops">
-          {managing && !p.standalone ? (
-            <button
-              type="button"
-              className="nj-prod-tree-icon-btn"
-              disabled={busy}
-              onClick={() => { setManaging(false); setOrgNotice(null); setDragId(null); setDropHint(null); }}
-            >
-              完成
-            </button>
-          ) : !p.standalone && p.onCollapse ? (
+          {managing ? (
+            <>
+              {maint.canCreate ? (
+                <button
+                  type="button"
+                  className="nj-prod-tree-icon-btn"
+                  disabled={maint.busy}
+                  onClick={() => maint.openCreate(null)}
+                >
+                  + 新增
+                </button>
+              ) : null}
+              {maint.canUndoOrder ? (
+                <button
+                  type="button"
+                  className="nj-prod-tree-icon-btn"
+                  disabled={maint.busy}
+                  onClick={maint.undoLastOrder}
+                >
+                  撤销
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="nj-prod-tree-icon-btn is-done"
+                disabled={maint.busy}
+                onClick={() => { setManaging(false); maint.setNotice(null); maint.setDragId(null); maint.setDropHint(null); }}
+              >
+                完成
+              </button>
+            </>
+          ) : p.onCollapse ? (
             <button
               type="button"
               className="nj-prod-tree-icon-btn is-muted"
@@ -232,71 +426,42 @@ export function ProductCategorySidebarV2(p: {
         </div>
       </div>
 
-      {managing ? (
-        <div className="nj-prod-tree-org-bar">
-          <div className="nj-prod-inline-row" style={{ gap: 6 }}>
-            {canCreate ? (
-              <UiButton
-                type="secondary"
-                disabled={busy}
-                onClick={() => { setNameInput(''); setFormError(''); setModal({ kind: 'create', parentId: null }); }}
-              >
-                + 一级分类
-              </UiButton>
-            ) : null}
-            {canUndoOrder && lastOrder ? (
-              <UiButton
-                disabled={busy}
-                onClick={() => {
-                  const siblings = index.children.get(lastOrder.order.parentId) ?? [];
-                  void submitCommand({
-                    action: 'UNDO_REORDER',
-                    originalOperationId: lastOrder.operationId,
-                    expectedSiblings: siblings.map(it => ({ id: it.id, expectedVersion: it.version })),
-                  }, false);
-                }}
-              >
-                撤销排序
-              </UiButton>
-            ) : null}
-          </div>
-          <p className="nj-prod-hint" style={{ fontSize: 11.5 }}>
-            {readyOrder ? '同级可拖拽排序，点右侧 ··· 维护' : '点右侧 ··· 新增下级、改名或删除'}
-          </p>
-          {orgNotice ? (
-            <UiAlertBar tone={orgNotice.tone} label={orgNotice.tone === 'danger' ? '提示' : '状态'}>
-              {orgNotice.text}
+      <div className="nj-prod-tree-search">
+        <UiFilterInput aria-label="搜索商品分类" placeholder="搜索分类…" value={search} onChange={setSearch} />
+      </div>
+
+      {hasInlineAlert ? (
+        <div className="nj-prod-tree-alerts">
+          {maint.notice ? (
+            <UiAlertBar tone={maint.notice.tone} label={maint.notice.tone === 'danger' ? '提示' : '状态'}>
+              {maint.notice.text}
             </UiAlertBar>
           ) : null}
-          {!modal && writeState?.phase === 'rejected' && writeState.error ? (
+          {!maint.modal && maint.writeState?.phase === 'rejected' && maint.writeState.error ? (
             <UiAlertBar
               tone="danger"
               label="操作失败"
               actions={<UiButton type="text" onClick={() => p.onCatalogueChanged()}>刷新</UiButton>}
             >
-              {writeState.error.message}
+              {maint.writeState.error.message}
             </UiAlertBar>
           ) : null}
-          {!modal && (writeState?.phase === 'uncertain' || writeState?.phase === 'checking') ? (
+          {!maint.modal && (maint.writeState?.phase === 'uncertain' || maint.writeState?.phase === 'checking') ? (
             <UiAlertBar
               tone="warning"
               label="确认中"
               actions={
                 <>
-                  <UiButton type="text" disabled={writeState.phase === 'checking'} onClick={() => void controller?.recover()}>核对</UiButton>
-                  <UiButton type="text" disabled={writeState.phase === 'checking'} onClick={() => void controller?.retryOriginal()}>重试</UiButton>
+                  <UiButton type="text" disabled={maint.writeState.phase === 'checking'} onClick={() => void maint.controller?.recover()}>核对</UiButton>
+                  <UiButton type="text" disabled={maint.writeState.phase === 'checking'} onClick={() => void maint.controller?.retryOriginal()}>重试</UiButton>
                 </>
               }
             >
-              {writeState.phase === 'checking' ? '正在确认排序结果…' : '网络较慢，请核对结果。'}
+              {maint.writeState.phase === 'checking' ? '正在确认排序结果…' : '网络较慢，请核对结果。'}
             </UiAlertBar>
           ) : null}
         </div>
-      ) : (
-        <div className="nj-prod-tree-search">
-          <UiFilterInput aria-label="搜索商品分类" placeholder="搜索分类…" value={search} onChange={setSearch} />
-        </div>
-      )}
+      ) : null}
 
       <div className="nj-prod-tree-scroll" role="tree" aria-label="商品分类列表">
         {!managing ? (
@@ -320,11 +485,16 @@ export function ProductCategorySidebarV2(p: {
 
         {rows.map(row => {
           const item = row.item;
-          const children = index.children.get(item.id) ?? [];
+          const children = maint.index.children.get(item.id) ?? [];
           const hasChildren = children.length > 0;
+          const count = maint.subtreeCounts.get(item.id) ?? item.productCount;
           const isActive = !managing && p.selectedCategoryId === item.id;
-          const isDropBefore = dropHint?.targetId === item.id && dropHint.position === 'before';
-          const isDropAfter = dropHint?.targetId === item.id && dropHint.position === 'after';
+          const isDropBefore = maint.dropHint?.targetId === item.id && maint.dropHint.position === 'before';
+          const isDropAfter = maint.dropHint?.targetId === item.id && maint.dropHint.position === 'after';
+          const rowStyle = {
+            paddingLeft: 6 + row.depth * 18,
+            ...(row.depth > 0 ? { '--nj-guide-x': `${12 + (row.depth - 1) * 18}px` } : {}),
+          } as CSSProperties;
 
           return (
             <div
@@ -336,13 +506,15 @@ export function ProductCategorySidebarV2(p: {
               draggable={canDragRows}
               className={[
                 'nj-prod-tree-row',
+                hasChildren && row.depth === 0 ? 'is-parent' : '',
+                row.depth > 0 ? 'is-child' : '',
                 isActive ? 'is-active' : '',
                 managing ? 'is-org' : '',
-                dragId === item.id ? 'is-dragging' : '',
+                maint.dragId === item.id ? 'is-dragging' : '',
                 isDropBefore ? 'is-drop-before' : '',
                 isDropAfter ? 'is-drop-after' : '',
               ].filter(Boolean).join(' ')}
-              style={{ paddingLeft: 6 + row.depth * 14 }}
+              style={rowStyle}
               onClick={() => {
                 if (!managing) p.onSelectCategory(item.id);
                 else if (hasChildren) toggleExpand(item.id);
@@ -356,35 +528,27 @@ export function ProductCategorySidebarV2(p: {
               }}
               onDragStart={e => {
                 if (!canDragRows) return;
-                setDragId(item.id);
+                maint.setDragId(item.id);
                 e.dataTransfer.effectAllowed = 'move';
                 try { e.dataTransfer.setData('text/plain', item.id); } catch { /* ignore */ }
               }}
               onDragOver={e => {
-                if (!canDragRows || !dragId || dragId === item.id) return;
-                const dragged = index.byId.get(dragId);
+                if (!canDragRows || !maint.dragId || maint.dragId === item.id) return;
+                const dragged = maint.index.byId.get(maint.dragId);
                 if (!dragged || dragged.parentId !== item.parentId) return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'move';
                 const rect = e.currentTarget.getBoundingClientRect();
                 const pos: 'before' | 'after' = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                setDropHint(prev => (prev?.targetId === item.id && prev.position === pos ? prev : { targetId: item.id, position: pos }));
+                maint.setDropHint(prev => (prev?.targetId === item.id && prev.position === pos ? prev : { targetId: item.id, position: pos }));
               }}
-              onDragLeave={() => {
-                setDropHint(prev => (prev?.targetId === item.id ? null : prev));
-              }}
-              onDrop={e => {
-                e.preventDefault();
-                handleDropOnRow(item.id);
-              }}
-              onDragEnd={() => {
-                setDragId(null);
-                setDropHint(null);
-              }}
+              onDragLeave={() => maint.setDropHint(prev => (prev?.targetId === item.id ? null : prev))}
+              onDrop={e => { e.preventDefault(); maint.handleDropOnRow(item.id, managing); }}
+              onDragEnd={() => { maint.setDragId(null); maint.setDropHint(null); }}
             >
-              {managing && readyOrder ? (
+              {managing && maint.readyOrder ? (
                 <span className="nj-prod-tree-grip" title="按住拖动调整同级顺序" aria-hidden="true">
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
                     <circle cx="9" cy="6" r="1.8" /><circle cx="15" cy="6" r="1.8" />
                     <circle cx="9" cy="12" r="1.8" /><circle cx="15" cy="12" r="1.8" />
                     <circle cx="9" cy="18" r="1.8" /><circle cx="15" cy="18" r="1.8" />
@@ -409,45 +573,36 @@ export function ProductCategorySidebarV2(p: {
 
               <span className="nj-prod-tree-label" title={item.name}>{item.name}</span>
 
-              {!managing && item.productCount !== null ? (
-                <span className="nj-prod-tree-count">{item.productCount}</span>
+              {!managing && count !== null ? (
+                <span className="nj-prod-tree-count">{count}</span>
               ) : null}
 
               {managing ? (
                 <span className="nj-prod-tree-org-ops" onClick={e => e.stopPropagation()}>
-                  {item.productCount !== null ? <span className="nj-prod-tree-count">{item.productCount}</span> : null}
+                  {count !== null ? <span className="nj-prod-tree-count">{count}</span> : null}
                   <Dropdown
                     trigger="click"
                     position="br"
                     droplist={
                       <Menu className="nj-theme nj-action-menu">
-                        {canCreate && item.parentId === null ? (
+                        {maint.canCreate && item.parentId === null ? (
                           <Menu.Item
                             key="add-child"
                             onClick={() => {
                               setExpanded(prev => new Set([...prev, item.id]));
-                              setNameInput('');
-                              setFormError('');
-                              setModal({ kind: 'create', parentId: item.id });
+                              maint.openCreate(item.id);
                             }}
                           >
                             新增下级分类
                           </Menu.Item>
                         ) : null}
-                        {canEdit ? (
-                          <Menu.Item
-                            key="rename"
-                            onClick={() => { setNameInput(item.name); setFormError(''); setModal({ kind: 'rename', item }); }}
-                          >
+                        {maint.canEdit ? (
+                          <Menu.Item key="rename" onClick={() => maint.openRename(item)}>
                             重命名
                           </Menu.Item>
                         ) : null}
-                        {canDelete ? (
-                          <Menu.Item
-                            key="delete"
-                            className="nj-action-menu__danger"
-                            onClick={() => { setFormError(''); setModal({ kind: 'delete', item }); }}
-                          >
+                        {maint.canDelete ? (
+                          <Menu.Item key="delete" className="nj-action-menu__danger" onClick={() => maint.openDelete(item)}>
                             删除分类
                           </Menu.Item>
                         ) : null}
@@ -476,98 +631,25 @@ export function ProductCategorySidebarV2(p: {
 
       <div className="nj-prod-tree-foot">
         <span className="nj-prod-hint" style={{ whiteSpace: 'nowrap' }}>共 {p.categories.length} 个分类</span>
-        {canManage && !p.standalone ? (
-          <UiButton
-            type="text"
-            disabled={busy}
-            onClick={() => {
-              if (managing) {
-                setManaging(false);
-                setOrgNotice(null);
-              } else {
-                setSearch('');
-                setManaging(true);
-              }
-            }}
-          >
-            {managing ? '完成整理' : '管理分类'}
+        {maint.canManage && !managing ? (
+          <UiButton type="text" disabled={maint.busy} onClick={() => setManaging(true)}>
+            管理分类
           </UiButton>
         ) : null}
       </div>
 
-      <UiModal
-        visible={modal !== null}
-        title={
-          modal?.kind === 'delete'
-            ? '删除分类？'
-            : modal?.kind === 'rename'
-              ? '重命名分类'
-              : modal?.parentId
-                ? '新增下级分类'
-                : '新增一级分类'
-        }
-        width={420}
-        onCancel={() => { if (!busy) setModal(null); }}
-        footer={
-          <>
-            <UiButton disabled={busy} onClick={() => setModal(null)}>取消</UiButton>
-            <UiButton
-              type="primary"
-              status={modal?.kind === 'delete' ? 'danger' : 'default'}
-              loading={busy}
-              onClick={() => void submitModal()}
-            >
-              {modal?.kind === 'delete' ? '确认删除' : '保存'}
-            </UiButton>
-          </>
-        }
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {modal?.kind === 'delete' ? (
-            <p style={{ margin: 0 }}>
-              分类「{modal.item.name}」若还有商品或下级分类将无法删除。确定删除吗？
-            </p>
-          ) : (
-            <>
-              {modal?.kind === 'create' && modal.parentId ? (
-                <p className="nj-prod-hint">
-                  上级分类：{categoryPath(index, modal.parentId).map(x => x.name).join(' / ')}
-                </p>
-              ) : null}
-              <div className="nj-prod-field">
-                <span className="nj-prod-label"><span>分类名称<i className="nj-prod-req">*</i></span></span>
-                <Input
-                  className="nj-prod-input"
-                  value={nameInput}
-                  maxLength={40}
-                  autoFocus
-                  placeholder="请输入分类名称"
-                  disabled={busy}
-                  onChange={v => { setNameInput(v); setFormError(''); }}
-                  onPressEnter={() => void submitModal()}
-                />
-              </div>
-            </>
-          )}
-          {formError || writeState?.error?.message ? (
-            <p className="nj-prod-err-text" role="alert">{formError || writeState?.error?.message}</p>
-          ) : null}
-          {writeState?.phase === 'uncertain' || writeState?.phase === 'checking' ? (
-            <UiAlertBar
-              tone="warning"
-              label="结果确认中"
-              actions={
-                <>
-                  <UiButton type="text" disabled={writeState.phase === 'checking'} onClick={() => void controller?.recover()}>重新核对</UiButton>
-                  <UiButton type="text" disabled={writeState.phase === 'checking'} onClick={() => void controller?.retryOriginal()}>重新提交</UiButton>
-                </>
-              }
-            >
-              {writeState.phase === 'checking' ? '网络较慢，正在自动确认结果…' : '网络响应较慢，请核对刚才的操作结果。'}
-            </UiAlertBar>
-          ) : null}
-        </div>
-      </UiModal>
+      <CategoryActionModalV2
+        index={maint.index}
+        modal={maint.modal}
+        busy={maint.busy}
+        nameInput={maint.nameInput}
+        formError={maint.formError}
+        writeState={maint.writeState}
+        controller={maint.controller}
+        onNameChange={v => { maint.setNameInput(v); maint.setFormError(''); }}
+        onClose={() => maint.setModal(null)}
+        onSubmit={() => void maint.submitModal()}
+      />
     </aside>
   );
 }
