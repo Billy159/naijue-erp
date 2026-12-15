@@ -393,11 +393,15 @@ export function ReplenishCreateDrawerV2(p: {
           {notice ? <UiAlertBar tone={notice.tone} label={notice.tone === 'danger' ? '请检查' : '提示'} onClose={() => setNotice(null)}>{notice.text}</UiAlertBar> : null}
           <div className="rp-meta-grid rp-meta-grid--create">
             <div className="rp-meta-item">
-              <span className="rp-meta-label">申请营业厅 <em className="td-req">*</em></span>
-              <div className={`nj-field-err-wrap${hallErr ? ' is-field-error' : ''}`}>
-                <UiSelect ariaLabel="申请营业厅" placeholder="请选择申请营业厅" disabled={isSales || formLocked} showSearch choices={storeChoices} value={hallId} onChange={v => { setHallId(v); setHallErr(''); }} />
-                {hallErr ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{hallErr}</span> : null}
-              </div>
+              <span className="rp-meta-label">申请营业厅{!isSales ? <> <em className="td-req">*</em></> : null}</span>
+              {isSales ? (
+                <span className="rp-meta-value rp-meta-value--readonly">{storeName || '—'}</span>
+              ) : (
+                <div className={`nj-field-err-wrap${hallErr ? ' is-field-error' : ''}`}>
+                  <UiSelect ariaLabel="申请营业厅" placeholder="请选择申请营业厅" disabled={formLocked} showSearch choices={storeChoices} value={hallId} onChange={v => { setHallId(v); setHallErr(''); }} />
+                  {hallErr ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{hallErr}</span> : null}
+                </div>
+              )}
             </div>
             <div className="rp-meta-item"><span className="rp-meta-label">填写人</span><Input value={authorName} disabled={formLocked} placeholder="填写人姓名" onChange={setAuthorName} /></div>
             <div className="rp-meta-item"><span className="rp-meta-label">单号</span><span className="rp-meta-value" style={{ height: 32, color: 'var(--nj-color-text-muted)', fontWeight: 400 }}>提交后自动生成</span></div>
@@ -414,11 +418,14 @@ export function ReplenishCreateDrawerV2(p: {
               onViewProduct={row => setViewProduct(prev => (prev?.rowKey === row.key ? null : { rowKey: row.key, productId: row.productId, code: row.productCode, name: row.productName }))}
               renderColorCell={row => {
                 const cached = productCacheRef.current.get(row.productId), choices = (cached ? [...new Set(cached.colors.map(c => c.colorName))] : [row.color]).map(c => ({ value: c, label: c }));
+                if (cached && choices.length <= 1) return <span className="rp-inline-readonly" title={row.color} onPointerDown={() => refreshRowSpecs(row.productId, row.productCode)}>{row.color}</span>;
                 return <span className="rp-inline-spec-wrap" onPointerDown={() => refreshRowSpecs(row.productId, row.productCode)} onFocus={() => refreshRowSpecs(row.productId, row.productCode)}><UiSelect variant="inline" ariaLabel="切换颜色" disabled={formLocked} showSearch={false} choices={choices} value={row.color} onChange={v => applyRowSpecChange(row.key, 'color', v)} /></span>;
               }}
               renderFitCell={row => {
                 const entry = rowByKey.get(row.key)?.row, cached = productCacheRef.current.get(row.productId), rawFits = cached ? [...new Set(cached.colors.filter(c => c.colorName === row.color).map(c => c.fitName))] : [entry?.fitName ?? null], choices = rawFits.map(f => ({ value: f ?? '__DEFAULT__', label: f || '默认' }));
-                return <span className="rp-inline-spec-wrap" onPointerDown={() => refreshRowSpecs(row.productId, row.productCode)} onFocus={() => refreshRowSpecs(row.productId, row.productCode)}><UiSelect variant="inline" ariaLabel="切换版型" disabled={formLocked || choices.length <= 1} showSearch={false} choices={choices} value={entry?.fitName ?? '__DEFAULT__'} onChange={v => applyRowSpecChange(row.key, 'fit', v === '__DEFAULT__' ? null : v)} /></span>;
+                const fitLabel = entry?.fitName || '默认';
+                if (cached && choices.length <= 1) return <span className="rp-inline-readonly" title={fitLabel} onPointerDown={() => refreshRowSpecs(row.productId, row.productCode)}>{fitLabel}</span>;
+                return <span className="rp-inline-spec-wrap" onPointerDown={() => refreshRowSpecs(row.productId, row.productCode)} onFocus={() => refreshRowSpecs(row.productId, row.productCode)}><UiSelect variant="inline" ariaLabel="切换版型" disabled={formLocked} showSearch={false} choices={choices} value={entry?.fitName ?? '__DEFAULT__'} onChange={v => applyRowSpecChange(row.key, 'fit', v === '__DEFAULT__' ? null : v)} /></span>;
               }}
               renderRowLabelAction={row => {
                 const cached = productCacheRef.current.get(row.productId);

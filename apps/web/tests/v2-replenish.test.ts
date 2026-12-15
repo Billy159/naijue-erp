@@ -282,6 +282,8 @@ test('source guardrails: route registry, brand name, mobile no native prompt/con
   const createSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishCreateDrawerV2.tsx'), 'utf8');
   assert.ok(createSrc.includes('readProductBasics') && createSrc.includes('readProductImages'), 'create drawer search preview must load product image and retail price');
   assert.ok(createSrc.includes('refreshRowSpecs'), 'create drawer inline color/fit selectors must refresh specs live');
+  assert.ok(!/disabled=\{[^}]*isSales/.test(createSrc), 'read-only salesperson store field must render as crisp plain text instead of a faded disabled select');
+  assert.ok(!/disabled=\{[^}]*choices\.length\s*<=\s*1/.test(createSrc), 'single-option color/fit fields must render as plain text instead of a faded disabled select');
 
   const cssSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/replenish.css'), 'utf8');
   assert.ok(!/#[0-9a-fA-F]{3,6}/.test(cssSrc), 'replenish.css must strictly use --nj-* CSS variables without hardcoded hex colors');
