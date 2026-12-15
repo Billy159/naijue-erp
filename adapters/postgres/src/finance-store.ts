@@ -22,7 +22,7 @@ import type {
   FinanceStore,
 } from "../../../packages/application/src/finance-ports.ts";
 import { loadActiveAccountIdentitySnapshot } from "./account-identity.ts";
-import type { PgPool, PgQuery } from "./pg-transactions.ts";
+import { runReadCommittedTransaction, type PgPool, type PgQuery } from "./pg-transactions.ts";
 
 export async function assertFinanceActor(query: PgQuery, actor: ActorContext, lock = false): Promise<FinanceActorIdentity> {
   const loaded = await loadActiveAccountIdentitySnapshot(query, actor.accountId, {
@@ -42,26 +42,6 @@ export async function assertFinanceActor(query: PgQuery, actor: ActorContext, lo
     role: hasStaffRole(subject, "ADMIN") ? "ADMIN" : "FINANCE",
     canViewPurchase: hasAnyStaffRole(subject, "ADMIN", "WAREHOUSE"),
   });
-}
-
-async function runTx<T>(pool: PgPool, work: (query: PgQuery) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
-  let began = false;
-  try {
-    await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
-    began = true;
-    const result = await work((sql, values) => client.query(sql, values));
-    await client.query("COMMIT");
-    began = false;
-    return result;
-  } catch (error) {
-    if (began) {
-      try { await client.query("ROLLBACK"); } catch { /* ignore rollback error */ }
-    }
-    throw error;
-  } finally {
-    client.release();
-  }
 }
 
 async function checkIdempotency<T>(
@@ -350,7 +330,7 @@ export class PostgresFinanceStore implements FinanceStore {
     now: string,
   ): Promise<FinanceDocumentCommandResult> {
     const hash = requestHash(command);
-    return runTx(this.pool, async query => {
+    return runReadCommittedTransaction(this.pool, async query => {
       const identity = await assertFinanceActor(query, actor, true);
       const cached = await checkIdempotency<FinanceDocumentCommandResult>(query, identity.accountId, command.requestKey, hash);
       if (cached) return cached;
@@ -684,7 +664,7 @@ export class PostgresFinanceStore implements FinanceStore {
     now: string,
   ): Promise<FinanceCategoryCommandResult> {
     const hash = requestHash(command);
-    return runTx(this.pool, async query => {
+    return runReadCommittedTransaction(this.pool, async query => {
       const identity = await assertFinanceActor(query, actor, true);
       const cached = await checkIdempotency<FinanceCategoryCommandResult>(query, identity.accountId, command.requestKey, hash);
       if (cached) return cached;

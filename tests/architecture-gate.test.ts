@@ -1157,3 +1157,47 @@ test("architecture gate: postgres account-staff identity loading stays centraliz
   }
   assert.deepEqual(violations, [], `Found decentralized Postgres account-staff identity query:\n${violations.join("\n")}`);
 });
+
+test("architecture gate: Postgres microsecond UTC timestamp SQL projection and READ COMMITTED runner stay centralized", async () => {
+  const pgDir = path.join(REPO_ROOT, "adapters/postgres/src");
+  const pgFiles = collectFiles(pgDir, (_rel, name) => name.endsWith(".ts") && !isTestFile(name));
+  const timestampViolations: string[] = [];
+  const txViolations: string[] = [];
+  for (const file of pgFiles) {
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    const source = fs.readFileSync(file, "utf8");
+    if (rel !== "adapters/postgres/src/codec.ts" && source.includes('YYYY-MM-DD"T"HH24:MI:SS.US"Z"')) {
+      timestampViolations.push(`${rel}: inline microsecond UTC timestamp SQL projection must use sqlUtcTimestamp() from codec.ts`);
+    }
+    if (/\b(?:async\s+function|function|const)\s+runTx\b/.test(source)) {
+      txViolations.push(`${rel}: local runTx helper must use runReadCommittedTransaction() from pg-transactions.ts`);
+    }
+  }
+  assert.deepEqual(timestampViolations, [], `Postgres timestamp projection drift:\n${timestampViolations.join("\n")}`);
+  assert.deepEqual(txViolations, [], `Postgres READ COMMITTED runner drift:\n${txViolations.join("\n")}`);
+
+  const { sqlUtcTimestamp, enumFromSql } = await import("../adapters/postgres/src/codec.ts");
+  const { runReadCommittedTransaction } = await import("../adapters/postgres/src/pg-transactions.ts");
+  assert.equal(sqlUtcTimestamp("h.updated_at"), `to_char(h.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`);
+  assert.equal(sqlUtcTimestamp("pg_postmaster_start_time()"), `to_char(pg_postmaster_start_time() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`);
+  assert.throws(() => sqlUtcTimestamp("updated_at) --"), /SQL timestamp projection requires a static column identifier/);
+  assert.equal(enumFromSql("APPROVED", ["DRAFT", "APPROVED"] as const), "APPROVED");
+
+  const sqlLog: string[] = [];
+  let releasedWith: unknown = "not-called";
+  const commitFailPool = {
+    async connect() {
+      return {
+        async query(sql: string) {
+          sqlLog.push(sql);
+          if (sql === "COMMIT") throw new Error("network lost during commit");
+          return { rows: [], rowCount: 0 };
+        },
+        release(err?: Error | boolean) { releasedWith = err; },
+      };
+    },
+  };
+  await assert.rejects(() => runReadCommittedTransaction(commitFailPool, async q => { await q("SELECT 1"); }), /network lost during commit/);
+  assert.deepEqual(sqlLog, ["BEGIN ISOLATION LEVEL READ COMMITTED", "SELECT 1", "COMMIT"]);
+  assert.ok(releasedWith instanceof Error);
+});

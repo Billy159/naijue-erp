@@ -10,6 +10,7 @@ import { checkedCategoryOrderEvidence, checkedCategoryOrderResult } from "../../
 import type { CategoryOrderResult } from "../../../packages/application/src/catalogue-maintenance-ports.ts";
 import type { DocumentSpecificationSaveScope } from "../../../packages/application/src/document-specification.ts";
 import { loadLockedAccountIdentityRecord } from "./account-identity.ts";
+import { sqlUtcTimestamp } from "./codec.ts";
 import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from "./runtime27-command-capability.ts";
 import type { PgClient, PgPool, PgQueryResult } from "./pg-transactions.ts";
 
@@ -214,7 +215,7 @@ class Evidence implements MaintenanceEvidenceSession {
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:receipt:${JSON.stringify([actorAccountId, originalKey])}`]);
     const identity = await this.current(actorAccountId); this.role(identity, family);
     const rows = (await this.query(`/* maintenance:receipt */ SELECT id,request_hash,action,target_type,target_id,result_data,
-      to_char(completed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS completed_at
+      ${sqlUtcTimestamp("completed_at")} AS completed_at
       FROM naijue_erp.operation_receipt WHERE actor_account_id=$1::uuid AND request_key=$2`, [actorAccountId, originalKey])).rows;
     requireDomain(rows.length <= 1, "INVALID_DATABASE_VALUE", "Original key must resolve one receipt"); if (!rows.length) return undefined;
     const row = rows[0]!; requireDomain(row.target_type === family, "IDEMPOTENCY_CONFLICT", "Original actor/key belongs to another family");

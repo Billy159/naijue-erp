@@ -13,18 +13,13 @@ import { activeCurrentFormRead, checkedCurrentFormActor, checkedCurrentFormGrant
   parseCurrentTransferWarehouseQuery, parseCurrentFormBarcodeQuery, parseCurrentFormWarehouseStockQuery } from "../../../packages/application/src/current-form-validation.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { isSalespersonOnly, type StaffRole } from "../../../packages/domain/src/roles.ts";
-import { entityId } from "../../../packages/domain/src/values.ts";
-import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
+import type { EntityId } from "../../../packages/domain/src/values.ts";
 import { loadActiveAccountIdentitySnapshot } from "./account-identity.ts";
 import { runRepeatableReadSnapshot, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
-import { booleanValue } from "./codec.ts";
+import { booleanValue, entityIdFromSql as id } from "./codec.ts";
 
 type Query = (sql: string, values?: unknown[]) => Promise<PgQueryResult>;
 function denied(): never { throw new DomainError("FORBIDDEN", "Current form is not available to this account"); }
-function id<K extends EntityKind>(kind: K, value: unknown): EntityId<K> {
-  requireDomain(typeof value === "string", "INVALID_DATABASE_VALUE", "Expected native reference identity");
-  return entityId(kind, value);
-}
 function text(value: unknown): string {
   requireDomain(typeof value === "string" && value.trim().length > 0 && !/[\x00-\x1f\x7f]/.test(value), "INVALID_DATABASE_VALUE", "Expected full native reference text");
   return value;

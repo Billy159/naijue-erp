@@ -3,15 +3,15 @@ import { sourceConfirmedReadIdentityOn } from "./source-confirmed-read-authoriza
 import type { TransferUnifiedListPage } from "../../../packages/application/src/transfer-query-ports.ts";
 import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
 import type { TransferLineRow } from "../../../packages/domain/src/documents.ts";
-import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
-import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
+import type { EntityId } from "../../../packages/domain/src/values.ts";
+import { businessDate } from "../../../packages/domain/src/values.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { effectiveOperationalRole } from "../../../packages/domain/src/roles.ts";
 import { sizeGroupRankSql } from "../../../packages/domain/src/size-group-order.ts";
 import type { RuntimeTransferHeader } from "../../../packages/application/src/transfer-ports.ts";
 import type { TransferCatalogSku, TransferDetail, TransferDetailCatalog, TransferDetailQuery, TransferHistoryPage, TransferHistoryQuery, TransferListPage, TransferListQuery, TransferReadScope, TransferReferenceNames, TransferScopedRead, TransferSummary, TransferWarehousePage, TransferWarehouseQuery, TrustedTransferSnapshotReader } from "../../../packages/application/src/transfer-query-ports.ts";
 import { activeTransferRead, checkedTransferReadScope, parseTransferDetailQuery, parseTransferHistoryQuery, parseTransferListQuery, parseTransferWarehouseQuery } from "../../../packages/application/src/transfer-query-validation.ts";
-import { booleanValue, integerValue, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
+import { booleanValue, entityIdFromSql as id, enumFromSql as choice, integerValue, nullableEntityIdFromSql as nullableId, nullableString, quantityFromSql, sqlUtcTimestamp, stringValue, versionFromSql } from "./codec.ts";
 
 export type PgTransferQueryResult = PgQueryResult;
 export type PgTransferQueryClient = PgClient;
@@ -19,19 +19,13 @@ export type PgTransferQueryPool = PgPool;
 export const TRANSFER_DETAIL_MAX_CURRENT_LINES = 2000;
 export const TRANSFER_DETAIL_MAX_CATALOG_SKUS = 20_000;
 export const TRANSFER_DETAIL_MAX_SIZE_MEMBERS = 20_000;
-const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
-const nullableId = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> | null => value === null ? null : id(kind, value);
-function choice<T extends string>(value: unknown, choices: readonly T[]): T {
-  requireDomain(typeof value === "string" && choices.includes(value as T), "INVALID_DATABASE_VALUE", "Unexpected persisted transfer enum"); return value as T;
-}
 function count(value: unknown): bigint {
   requireDomain(typeof value === "string" && /^(0|[1-9]\d*)$/.test(value), "INVALID_DATABASE_VALUE", "An exact nonnegative SQL count is required"); return BigInt(value);
 }
-const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const SUMMARY_COLUMNS = `h.id, h.number, to_char(h.business_date, 'YYYY-MM-DD') AS business_date,
-  h.responsible_staff_id, h.from_warehouse_id, h.to_warehouse_id, h.status, h.version, h.created_by_account_id, ${stamp("h.created_at")} AS created_at, ${stamp("h.updated_at")} AS updated_at`;
+  h.responsible_staff_id, h.from_warehouse_id, h.to_warehouse_id, h.status, h.version, h.created_by_account_id, ${sqlUtcTimestamp("h.created_at")} AS created_at, ${sqlUtcTimestamp("h.updated_at")} AS updated_at`;
 const HEADER_COLUMNS = `${SUMMARY_COLUMNS}, h.note, h.created_hall_id, h.created_role,
-  h.approved_by_account_id, ${stamp("h.approved_at")} AS approved_at, h.stock_basis,
+  h.approved_by_account_id, ${sqlUtcTimestamp("h.approved_at")} AS approved_at, h.stock_basis,
   to_jsonb(h) ? 'created_by_staff_id' AS unified_staff_columns,
   to_jsonb(h)->>'created_by_staff_id' AS created_by_staff_id, to_jsonb(h)->>'approved_by_staff_id' AS approved_by_staff_id`;
 const REFERENCES = `fw.name AS from_warehouse_name, tw.name AS to_warehouse_name, fh.name AS from_hall_name, th.name AS to_hall_name,
@@ -261,7 +255,7 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
       const source = `${RELATIONS} JOIN naijue_erp.audit_change a ON a.object_id = h.id AND a.object_type = 'TRANSFER'${businessActions} WHERE ${p.where()}`;
       const exactTotal = count(one(await query(`SELECT COUNT(*)::text AS exact_total ${source}`, [...p.values])).exact_total);
       const paging = p.page(parameters.page, parameters.pageSize);
-      const rows = (await query(`SELECT a.id, a.operation_id, a.actor_account_id, a.action, ${stamp("a.occurred_at")} AS occurred_at,
+      const rows = (await query(`SELECT a.id, a.operation_id, a.actor_account_id, a.action, ${sqlUtcTimestamp("a.occurred_at")} AS occurred_at,
         a.old_version, a.new_version ${source} ORDER BY a.occurred_at DESC, a.id DESC ${paging}`, p.values)).rows;
       const remaining = exactTotal - (BigInt(parameters.page) - 1n) * BigInt(parameters.pageSize);
       const expected = remaining < 0n ? 0n : remaining > BigInt(parameters.pageSize) ? BigInt(parameters.pageSize) : remaining;

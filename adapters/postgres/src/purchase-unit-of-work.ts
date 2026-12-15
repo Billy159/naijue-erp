@@ -13,11 +13,12 @@ import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { hasAnyStaffRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/domain/src/inventory.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
-import type { EntityId, EntityKind, Version } from "../../../packages/domain/src/values.ts";
+import type { EntityId, Version } from "../../../packages/domain/src/values.ts";
 import { loadLockedAccountIdentityRecord } from "./account-identity.ts";
 import {
-  auditJson, booleanValue, integerValue, jsonObject, moneyFromSql, moneyToSql, nullableString, quantityFromSql,
-  stringValue, versionFromSql, versionToSql,
+  auditJson, booleanValue, entityIdFromSql as id, enumFromSql as choice, integerValue, jsonObject, moneyFromSql,
+  moneyToSql, nullableEntityIdFromSql as nullableId, nullableString, quantityFromSql, sqlUtcTimestamp, stringValue,
+  versionFromSql, versionToSql,
 } from "./codec.ts";
 import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
 import { readPublishedDocumentInventoryAnchor } from "./published-document-inventory-anchor-reader.ts";
@@ -26,14 +27,6 @@ import { assertRuntimeDocumentNumber, reserveRuntimeDocumentNumber } from "./run
 import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from "./runtime27-command-capability.ts";
 import type { PgSalesClient, PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
 import { createStandardCatalogue27TransactionProof } from "./standard-catalogue-completeness27.ts";
-
-const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
-const nullableId = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> | null => value === null ? null : id(kind, value);
-const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-function choice<T extends string>(value: unknown, choices: readonly T[]): T {
-  requireDomain(typeof value === "string" && choices.includes(value as T), "INVALID_DATABASE_VALUE", "Unexpected persisted enum");
-  return value as T;
-}
 
 function decodeHeader(row: Record<string, unknown>): PurchaseHeaderRow {
   return {
@@ -254,7 +247,7 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     this.receiptKey = identity; this.receiptActor = actor;
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:receipt:${identity}`]);
     const row = (await this.query(`SELECT id, actor_account_id, request_key, request_hash, action, target_type, target_id, status, result_data,
-      ${stamp("completed_at")} AS completed_at FROM naijue_erp.operation_receipt WHERE actor_account_id = $1 AND request_key = $2`, [actor, requestKey])).rows[0];
+      ${sqlUtcTimestamp("completed_at")} AS completed_at FROM naijue_erp.operation_receipt WHERE actor_account_id = $1 AND request_key = $2`, [actor, requestKey])).rows[0];
     if (!row) return undefined;
     requireDomain(row.target_type === "PURCHASE", "IDEMPOTENCY_CONFLICT", "The original actor/key belongs to another document kind");
     return {
@@ -269,8 +262,8 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:purchase:${purchaseId}`]);
     const row = (await this.query(`SELECT id, number, business_type, to_char(business_date, 'YYYY-MM-DD') AS business_date,
       supplier_id, warehouse_id, status, version, total_amount::text, note, responsible_staff_id,
-      created_by_account_id, created_by_staff_id, created_hall_id, ${stamp("created_at")} AS created_at, ${stamp("updated_at")} AS updated_at,
-      approved_by_account_id, approved_by_staff_id, ${stamp("approved_at")} AS approved_at, stock_basis
+      created_by_account_id, created_by_staff_id, created_hall_id, ${sqlUtcTimestamp("created_at")} AS created_at, ${sqlUtcTimestamp("updated_at")} AS updated_at,
+      approved_by_account_id, approved_by_staff_id, ${sqlUtcTimestamp("approved_at")} AS approved_at, stock_basis
       FROM naijue_erp.purchase_header WHERE id = $1 FOR UPDATE`, [purchaseId])).rows[0];
     if (!row) { this.loaded = { id: purchaseId, version: null, stockBasis: "RUNTIME_LEDGER" }; return undefined; }
     const header = decodeHeader(row);
@@ -354,7 +347,7 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     requireDomain(this.loaded?.id === purchaseId, "TRANSACTION_SCOPE", "Ledger must match loaded purchase");
     return (await this.query(`SELECT l.id, l.operation_id, l.event_kind, l.warehouse_id, l.sku_id, l.quantity_delta::text,
       pl.purchase_id, l.source_purchase_line_id, l.source_document_version, l.reverses_entry_id,
-      l.baseline_anchor_operation_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${stamp("l.posted_at")} AS posted_at
+      l.baseline_anchor_operation_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${sqlUtcTimestamp("l.posted_at")} AS posted_at
       FROM naijue_erp.inventory_ledger l JOIN naijue_erp.purchase_line pl ON pl.id = l.source_purchase_line_id
       WHERE pl.purchase_id = $1 ORDER BY l.source_document_version, l.id`, [purchaseId])).rows.map(row => ({
       id: id("ledger", row.id), operationId: id("operation", row.operation_id),

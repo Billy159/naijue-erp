@@ -3,7 +3,7 @@ import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
-import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, quantityFromSql, stringValue, versionFromSql, versionToSql } from "./codec.ts";
+import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, quantityFromSql, sqlUtcTimestamp, stringValue, versionFromSql, versionToSql } from "./codec.ts";
 import type { PgSalesResult, PgSalesClient } from "./sales-unit-of-work.ts";
 import { addQuantity, quantity, version, nextVersion } from "../../../packages/domain/src/values.ts";
 
@@ -20,7 +20,6 @@ interface PendingLiveLedgerAppend {
   readonly token: PreparedLiveLedgerAppend; appended: boolean;
 }
 const key = (warehouse: string, sku: string): string => JSON.stringify([warehouse, sku]);
-const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const integrity = (condition: unknown, message: string): void => requireDomain(condition, "INVENTORY_INTEGRITY_FAILED", message);
 /** Constant-size native capability proof, exact table/trigger pairs. Not protection against a privileged owner bypassing guards. */
 const GUARDS = `/* posting:guards */ SELECT
@@ -96,7 +95,7 @@ export class PostgresPostingBalances {
     // Separate awaited calls make evaluation order explicit, independent of a SQL planner's target-list evaluation.
     for (const [, row] of unique) await this.query("SELECT naijue_erp.inventory_key_lock($1::uuid, $2::uuid)", [row.warehouseId, row.skuId]);
     if (unique.length === 0) return;
-    const rows = (await this.query(`SELECT b.warehouse_id, b.sku_id, b.quantity::text, b.version, b.last_operation_id, ${stamp("b.updated_at")} AS updated_at
+    const rows = (await this.query(`SELECT b.warehouse_id, b.sku_id, b.quantity::text, b.version, b.last_operation_id, ${sqlUtcTimestamp("b.updated_at")} AS updated_at
       FROM naijue_erp.inventory_balance b JOIN unnest($1::uuid[], $2::uuid[]) AS k(warehouse_id, sku_id)
       ON k.warehouse_id = b.warehouse_id AND k.sku_id = b.sku_id ORDER BY b.warehouse_id, b.sku_id FOR UPDATE OF b`,
     [unique.map(([, row]) => row.warehouseId), unique.map(([, row]) => row.skuId)])).rows;

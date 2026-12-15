@@ -10,20 +10,13 @@ import type { TransferCatalogSizeGroup, TransferCatalogSku, TransferWarehousePag
 import type { PurchaseHeaderRow, PurchaseLineRow } from "../../../packages/domain/src/documents.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { sizeGroupRankSql } from "../../../packages/domain/src/size-group-order.ts";
-import { businessDate, decimalToMinor, entityId } from "../../../packages/domain/src/values.ts";
-import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
-import { booleanValue, integerValue, moneyFromSql, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
+import { businessDate, decimalToMinor } from "../../../packages/domain/src/values.ts";
+import type { EntityId } from "../../../packages/domain/src/values.ts";
+import { booleanValue, entityIdFromSql as id, enumFromSql as choice, integerValue, moneyFromSql, nullableEntityIdFromSql as nullableId, nullableString, quantityFromSql, sqlUtcTimestamp, stringValue, versionFromSql } from "./codec.ts";
 import type { OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
 import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
 import { sourceConfirmedReadIdentityOn } from "./source-confirmed-read-authorization.ts";
 
-const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
-const nullableId = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> | null => value === null ? null : id(kind, value);
-const stamp = (col: string): string => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-function choice<T extends string>(value: unknown, choices: readonly T[]): T {
-  requireDomain(typeof value === "string" && choices.includes(value as T), "INVALID_DATABASE_VALUE", "Unexpected enum value");
-  return value as T;
-}
 function bigintVal(value: unknown): bigint {
   requireDomain(typeof value === "string" && /^-?(?:0|[1-9]\d*)$/.test(value), "INVALID_DATABASE_VALUE", "Expected integer count");
   return BigInt(value);
@@ -152,7 +145,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
         h.warehouse_id, w.name AS warehouse_name, h.status, h.version, h.total_amount::text, h.note,
         h.responsible_staff_id, responsible.name AS responsible_name,
         h.created_by_account_id, creator.name AS created_by_name, approver.name AS approved_by_name,
-        ${stamp("h.created_at")} AS created_at, ${stamp("h.updated_at")} AS updated_at
+        ${sqlUtcTimestamp("h.created_at")} AS created_at, ${sqlUtcTimestamp("h.updated_at")} AS updated_at
         ${RELATIONS} WHERE ${p.where()}
         ORDER BY h.created_at DESC NULLS LAST, h.number COLLATE "C" ASC, h.id ASC LIMIT ${limit} OFFSET ${offset}::bigint`, p.values)).rows;
       const pageIds = rows.map(r => id("purchase", r.id));
@@ -272,7 +265,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
         h.status, h.version, h.total_amount::text, h.note, h.responsible_staff_id,
         responsible.name AS responsible_name, h.created_by_account_id, h.created_by_staff_id, h.created_hall_id,
         creator.name AS created_by_name, h.approved_by_account_id, h.approved_by_staff_id, approver.name AS approved_by_name,
-        ${stamp("h.created_at")} AS created_at, ${stamp("h.updated_at")} AS updated_at, ${stamp("h.approved_at")} AS approved_at, h.stock_basis
+        ${sqlUtcTimestamp("h.created_at")} AS created_at, ${sqlUtcTimestamp("h.updated_at")} AS updated_at, ${sqlUtcTimestamp("h.approved_at")} AS approved_at, h.stock_basis
         ${RELATIONS} WHERE h.id = $1::uuid`, [read.parameters.purchaseId]);
       requireDomain(res.rows.length === 1, "DOCUMENT_NOT_FOUND", "进货单不存在");
       const r = res.rows[0]!;
@@ -323,7 +316,7 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
         WHERE object_type = 'PURCHASE' AND object_id = $1::uuid AND action IN ('SAVE','APPROVE','UNAPPROVE','VOID')`, [read.parameters.purchaseId])).rows[0]!.exact_total);
       const offset = String((read.parameters.page - 1) * read.parameters.pageSize);
       const rows = (await query(`SELECT a.id, a.operation_id, a.actor_account_id, s.name AS actor_name, a.action,
-        ${stamp("a.occurred_at")} AS occurred_at, a.old_version, a.new_version
+        ${sqlUtcTimestamp("a.occurred_at")} AS occurred_at, a.old_version, a.new_version
         FROM naijue_erp.audit_change a
         LEFT JOIN naijue_erp.user_account ua ON ua.id = a.actor_account_id
         LEFT JOIN naijue_erp.staff s ON s.id = ua.staff_id

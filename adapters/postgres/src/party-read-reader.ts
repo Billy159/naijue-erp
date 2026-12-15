@@ -4,7 +4,7 @@ import { activePartyRead, checkedPartyReadScope, checkedPartyReadRecord } from "
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
-import { booleanValue, nullableString, stringValue, versionFromSql } from "./codec.ts";
+import { booleanValue, nullableString, sqlUtcTimestamp, stringValue, versionFromSql } from "./codec.ts";
 export interface HistoricalCustomerExclusionCapability {
   readonly profile: "historical-customer-exact2-v26";
   readonly assertVerified: (target: object) => void;
@@ -24,10 +24,9 @@ export interface PartyCoreReadCapability {
   assertReady(client: PgClient, read: PartyScopedRead): Promise<readonly string[]>;
 }
 type Query = (text: string, values?: unknown[]) => Promise<PgQueryResult>;
-const stamp = (column: string) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const columnsFor = (kind: "CUSTOMER" | "SUPPLIER") => kind === "CUSTOMER"
-  ? `id, code, name, enabled, version, ${stamp("created_at")} AS created_at, ${stamp("updated_at")} AS updated_at, price_tier, credit_limit::text AS credit_limit`
-  : `id, code, name, enabled, version, ${stamp("created_at")} AS created_at, ${stamp("updated_at")} AS updated_at`;
+  ? `id, code, name, enabled, version, ${sqlUtcTimestamp("created_at")} AS created_at, ${sqlUtcTimestamp("updated_at")} AS updated_at, price_tier, credit_limit::text AS credit_limit`
+  : `id, code, name, enabled, version, ${sqlUtcTimestamp("created_at")} AS created_at, ${sqlUtcTimestamp("updated_at")} AS updated_at`;
 /** Real read-only adapter. Abort checks are between bounded queries/acquisition; not in-flight PG cancellation. */
 export class PostgresPartyReadReader implements PartyReadReader {
   private readonly coreRead: PartyCoreReadCapability | null;

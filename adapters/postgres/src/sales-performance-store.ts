@@ -9,7 +9,7 @@ import {
   type SaveWecomPerformanceSettingsInput, type WecomLastLog, type WecomPerformanceSettingsView,
 } from "../../../packages/application/src/sales-performance-ports.ts";
 import { loadActiveAccountIdentitySnapshot } from "./account-identity.ts";
-import { runRepeatableReadSnapshot, type PgPool, type PgQuery } from "./pg-transactions.ts";
+import { runReadCommittedTransaction, runRepeatableReadSnapshot, type PgPool, type PgQuery } from "./pg-transactions.ts";
 import { isoDate, toMinor } from "./finance-query-reader.ts";
 import type { MvccDomainCache } from "./mvcc-domain-cache.ts";
 
@@ -28,11 +28,6 @@ async function assertPerformanceActor(query: PgQuery, actor: ActorContext, admin
   const allowed = adminOnly ? hasStaffRole(subject, "ADMIN") : hasAnyStaffRole(subject, "ADMIN", "FINANCE", "WAREHOUSE");
   if (!allowed) throw new DomainError("FORBIDDEN", forbiddenMessage);
   return { accountId: loaded.accountId, role: loaded.primaryRole as PerformanceActor["role"] };
-}
-async function runTx<T>(pool: PgPool, work: (query: PgQuery) => Promise<T>): Promise<T> {
-  const client = await pool.connect(); let began = false;
-  try { await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true; const result = await work((sql, values) => client.query(sql, values)); await client.query("COMMIT"); began = false; return result; }
-  catch (error) { if (began) { try { await client.query("ROLLBACK"); } catch { /* ignore */ } } throw error; } finally { client.release(); }
 }
 export type WecomWebhookSender = (webhookUrl: string, markdownContent: string) => Promise<{ ok: boolean; errorMessage: string | null }>;
 export async function defaultWecomWebhookSender(webhookUrl: string, markdownContent: string): Promise<{ ok: boolean; errorMessage: string | null }> {
@@ -55,7 +50,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   async #flushPendingLogFinalizations(): Promise<void> {
     for (const [id, entry] of this.#pendingLogFinalizations.entries()) {
       try {
-        const updated = await runTx(this.#pool, async query => {
+        const updated = await runReadCommittedTransaction(this.#pool, async query => {
           const res = await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [id, entry.status, entry.errorMessage]);
           return (res.rowCount ?? 0) > 0;
         });
@@ -65,7 +60,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     }
     if (this.#staleSendingCleaned || this.#sendingWritesInFlight > 0) return;
     const epochBefore = this.#sendingEpoch;
-    const hasRemainingSending = await runTx(this.#pool, async query => {
+    const hasRemainingSending = await runReadCommittedTransaction(this.#pool, async query => {
       const readyRes = await query(`SELECT naijue_erp.standard_business_ready() AS ready`);
       if (readyRes.rows[0]?.ready !== true) return true;
       const check = await query(`SELECT EXISTS (SELECT 1 FROM naijue_erp.sales_performance_wecom_log WHERE status = 'SENDING') AS has_sending`);
@@ -83,7 +78,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     for (const delay of delays) {
       if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
       try {
-        const updated = await runTx(this.#pool, async query => {
+        const updated = await runReadCommittedTransaction(this.#pool, async query => {
           const res = await query(`UPDATE naijue_erp.sales_performance_wecom_log SET status = $2, error_message = $3 WHERE id = $1::uuid`, [id, status, errorMessage]);
           return (res.rowCount ?? 0) > 0;
         });
@@ -271,7 +266,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     requireDomain(rawInput !== null && typeof rawInput === "object", "INVALID_PERFORMANCE_INPUT", "配置参数不能为空");
     const input = rawInput as Partial<SaveWecomPerformanceSettingsInput>, pushTime = validatePushTime(input.pushTime ?? "22:00"), dailyEnabled = Boolean(input.dailyEnabled), weeklyEnabled = Boolean(input.weeklyEnabled), monthlyEnabled = Boolean(input.monthlyEnabled), clearWebhook = input.clearWebhook === true;
     const nextWebhookRaw = typeof input.webhookUrl === "string" ? input.webhookUrl.trim() : "", validatedWebhook = !clearWebhook && nextWebhookRaw ? validateWecomWebhookUrl(nextWebhookRaw) : null;
-    return runTx(this.#pool, async query => {
+    return runReadCommittedTransaction(this.#pool, async query => {
       await query(`INSERT INTO naijue_erp.sales_performance_wecom_config (id) VALUES ('default') ON CONFLICT (id) DO NOTHING`);
       const current = await this.#readRawWecomConfig(query, true), verified = await assertPerformanceActor(query, actor, true, true), finalWebhook = clearWebhook ? null : (validatedWebhook ?? current.webhookUrl);
       if ((dailyEnabled || weeklyEnabled || monthlyEnabled) && !finalWebhook) throw new DomainError("INVALID_PERFORMANCE_INPUT", "开启自动推送前，请先配置企业微信群机器人地址");
@@ -290,7 +285,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     let logId: string;
     let webhookUrl: string;
     try {
-      ({ logId, webhookUrl } = await runTx(this.#pool, async query => {
+      ({ logId, webhookUrl } = await runReadCommittedTransaction(this.#pool, async query => {
         const cfg = await this.#readRawWecomConfig(query, true);
         const verified = await assertPerformanceActor(query, actor, true, true);
         requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "企业微信群机器人地址已清空，请重新配置后再推送");
@@ -333,7 +328,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     this.#staleSendingCleaned = false;
     let claim: { readonly id: string; readonly webhookUrl: string } | null;
     try {
-      claim = await runTx(this.#pool, async query => {
+      claim = await runReadCommittedTransaction(this.#pool, async query => {
         const cfg = await this.#readRawWecomConfig(query, true);
         const stillEnabled = period.mode === "DAY" ? cfg.dailyEnabled : period.mode === "WEEK" ? cfg.weeklyEnabled : cfg.monthlyEnabled;
         if (!cfg.webhookUrl || !stillEnabled || cfg.pushTime !== expectedPushTime) return null;

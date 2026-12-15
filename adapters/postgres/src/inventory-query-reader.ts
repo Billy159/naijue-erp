@@ -9,9 +9,8 @@ import { checkedCandidateSnapshot, checkedInventorySnapshot, checkedInventoryTot
 import { checkedInventoryScope, parseInventoryCandidateQuery, parseInventoryQuery, record } from "../../../packages/application/src/inventory-query-validation.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { sizeGroupLabelRank, sizeGroupLabelRankSql } from "../../../packages/domain/src/size-group-order.ts";
-import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityKind } from "../../../packages/domain/src/values.ts";
-import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, integerValue, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
+import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, entityIdFromSql as id, integerValue, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
 import { GUARD_CAPABILITY } from "./inventory-publication-guards.ts";
 import { productSeasonArrayEnabled, productSeasonLabelJoin, type ProductSeasonArrayCapability } from "./product-query-reader.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
@@ -25,7 +24,6 @@ export const INVENTORY_READ_MAX_PAGE_BALANCES = 250_000;
 export const INVENTORY_READ_MAX_MATRIX_UNITS = INVENTORY_MATRIX_CHUNK_MAX_UNITS;
 type Query = (sql: string, values?: unknown[]) => Promise<PgInventoryQueryResult>;
 type Row = Record<string, unknown>;
-const id = (kind: EntityKind, value: unknown): string => entityId(kind, stringValue(value));
 function integrity(condition: unknown, message: string): asserts condition {
   requireDomain(condition, "INVENTORY_INTEGRITY_FAILED", message);
 }

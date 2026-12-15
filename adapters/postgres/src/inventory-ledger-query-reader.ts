@@ -1,14 +1,12 @@
 import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
 import { randomUUID } from "node:crypto";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import { entityId } from "../../../packages/domain/src/values.ts";
-import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
 import type { InventoryLedgerEntry, InventoryLedgerScopedRead, InventoryLedgerSnapshot, InventoryLedgerSource, TrustedInventoryLedgerSnapshotReader } from "../../../packages/application/src/inventory-ledger-query-contracts.ts";
 import { activeInventoryLedgerRead, checkedInventoryLedgerSnapshot, parseInventoryLedgerQuery } from "../../../packages/application/src/inventory-ledger-query-validation.ts";
 import { checkedInventoryActor } from "../../../packages/application/src/inventory-query-service.ts";
 import { checkedInventoryScope } from "../../../packages/application/src/inventory-query-validation.ts";
 import { GUARD_CAPABILITY } from "./inventory-publication-guards.ts";
-import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, stringValue } from "./codec.ts";
+import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, entityIdFromSql as id, sqlUtcTimestamp, stringValue } from "./codec.ts";
 import { decodeInventoryLedgerBalancePair } from "../../../packages/application/src/inventory-ledger-balance-transition.ts";
 import type { InventoryLedgerBalanceTransition } from "../../../packages/application/src/inventory-ledger-balance-transition.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
@@ -20,8 +18,6 @@ type Query = (sql: string, values?: unknown[]) => Promise<PgInventoryLedgerQuery
 type Row = Record<string, unknown>;
 function integrity(condition: unknown, message: string): asserts condition { requireDomain(condition, "INVENTORY_INTEGRITY_FAILED", message); }
 function one(result: PgInventoryLedgerQueryResult): Row { integrity(result.rows.length === 1, "Expected one exact native inventory ledger fact"); return result.rows[0]!; }
-const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
-const stamp = (column: string) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 /** Only constant-size publication evidence and exact key membership, not a history/source reconciliation. */
 async function publishedKey(query: Query, warehouseId: string, skuId: string): Promise<string> {
@@ -174,7 +170,7 @@ export class PostgresInventoryLedgerQueryReader implements TrustedInventoryLedge
         hr.to_version AS history_revision_version, hr.sales_id AS history_revision_sales_id, hr.transfer_id AS history_revision_transfer_id,
         hsl.header_id AS history_sales_id, hsh.batch_id AS history_sales_batch_id, hsh.hall_id AS history_sales_hall_id,
         htl.header_id AS history_transfer_id, hth.batch_id AS history_transfer_batch_id`},
-        l.source_document_version, l.reverses_entry_id, l.baseline_anchor_operation_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${stamp("l.posted_at")} AS posted_at`;
+        l.source_document_version, l.reverses_entry_id, l.baseline_anchor_operation_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${sqlUtcTimestamp("l.posted_at")} AS posted_at`;
       const source = `FROM naijue_erp.inventory_ledger l JOIN naijue_erp.warehouse w ON w.id = l.warehouse_id
         LEFT JOIN naijue_erp.sales_line sl ON sl.id = l.source_sales_line_id
         LEFT JOIN naijue_erp.transfer_line tl ON tl.id = l.source_transfer_line_id

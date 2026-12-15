@@ -7,15 +7,15 @@ import { nextApprovedPartyNumber, formatApprovedPartyCode } from "../../../packa
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId, Version } from "../../../packages/domain/src/values.ts";
+import { runReadCommittedTransaction } from "./pg-transactions.ts";
 import type { PgSalesClient, PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
-import { auditJson, booleanValue, jsonObject, nullableString, stringValue, versionFromSql, versionToSql } from "./codec.ts";
+import { auditJson, booleanValue, jsonObject, nullableString, sqlUtcTimestamp, stringValue, versionFromSql, versionToSql } from "./codec.ts";
 
 type PgPoolCompatibility = Pool extends PgSalesPool ? true : never;
 const compatible: PgPoolCompatibility = true; void compatible;
-const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const columnsFor = (kind: PartyKind): string => kind === "CUSTOMER"
-  ? `id, code, name, enabled, version, ${stamp("created_at")} AS created_at, ${stamp("updated_at")} AS updated_at, price_tier, credit_limit::text AS credit_limit`
-  : `id, code, name, enabled, version, ${stamp("created_at")} AS created_at, ${stamp("updated_at")} AS updated_at`;
+  ? `id, code, name, enabled, version, ${sqlUtcTimestamp("created_at")} AS created_at, ${sqlUtcTimestamp("updated_at")} AS updated_at, price_tier, credit_limit::text AS credit_limit`
+  : `id, code, name, enabled, version, ${sqlUtcTimestamp("created_at")} AS created_at, ${sqlUtcTimestamp("updated_at")} AS updated_at`;
 const table = (kind: PartyKind): "customer" | "supplier" => kind === "CUSTOMER" ? "customer" : "supplier";
 function record(kind: PartyKind, row: Record<string, unknown>): PartyRecord {
   const values = { code: stringValue(row.code), name: stringValue(row.name),
@@ -38,18 +38,10 @@ export class PostgresPartyUnitOfWork implements PartyUnitOfWork {
   private readonly pool: PgSalesPool; private readonly excludeHistorical: boolean;
   constructor(pool: PgSalesPool, capability: HistoricalCustomerExclusionCapability | null = null) { if (typeof pool?.connect !== "function") throw new TypeError("Party storage requires an explicit PostgreSQL pool"); this.pool = pool; this.excludeHistorical = historicalCustomerExclusionEnabled(pool, capability); }
   async transaction<T>(work: (tx: PartyTransaction) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect(); const tx = new PostgresPartyTransaction(client, this.excludeHistorical);
-    let began = false; let committing = false; let discard: Error | undefined;
-    try {
-      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
-      const value = await work(tx); tx.close(); committing = true; await client.query("COMMIT"); return value;
-    } catch (error) {
-      tx.close(); if (!began || committing) discard = error instanceof Error ? error : new Error("Party transaction failed");
-      // An attempted COMMIT can already have committed. Discard; recover using the original request key.
-      if (began && !committing) try { await client.query("ROLLBACK"); }
-      catch (rollbackError) { discard = rollbackError instanceof Error ? rollbackError : new Error("Party rollback failed"); throw new AggregateError([error, rollbackError], "Party transaction and rollback failed; connection discarded"); }
-      throw error;
-    } finally { client.release(discard); }
+    return runReadCommittedTransaction(this.pool, async (_query, client) => {
+      const tx = new PostgresPartyTransaction(client, this.excludeHistorical);
+      try { return await work(tx); } finally { tx.close(); }
+    }, { label: "Party" });
   }
 }
 class PostgresPartyTransaction implements PartyTransaction {
@@ -71,7 +63,7 @@ class PostgresPartyTransaction implements PartyTransaction {
     // EXACT shared namespace from existing sales + transfer adapters, never kind-scoped.
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:receipt:${identity}`]);
     const row = (await this.query(`SELECT id, actor_account_id, request_key, request_hash, action, target_type, target_id, status, result_data,
-      ${stamp("completed_at")} AS completed_at FROM naijue_erp.operation_receipt WHERE actor_account_id = $1 AND request_key = $2`, [actor, requestKey])).rows[0];
+      ${sqlUtcTimestamp("completed_at")} AS completed_at FROM naijue_erp.operation_receipt WHERE actor_account_id = $1 AND request_key = $2`, [actor, requestKey])).rows[0];
     if (!row) return undefined;
     requireDomain(row.target_type === kind, "IDEMPOTENCY_CONFLICT", "Original actor/key belongs to another operation kind");
     requireDomain(["CREATE", "EDIT", "DISABLE", "RESTORE"].includes(stringValue(row.action)) && row.status === "COMMITTED", "INVALID_DATABASE_VALUE", "Invalid persisted party action or status");

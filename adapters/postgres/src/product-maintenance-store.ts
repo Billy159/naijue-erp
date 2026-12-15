@@ -13,7 +13,7 @@ import { parseProductMaintenanceCandidates, parseProductSeasonIds, PRODUCT_MAINT
 import { productSeasonArrayEnabled, type ProductSeasonArrayCapability, type PgProductQueryResult } from "./product-query-reader.ts";
 import type { MaintenancePgUnitOfWork } from "./maintenance-command-unit-of-work.ts";
 import type { ProductMaintenanceImageSnapshot, ProductMaintenanceImageMetadata, ProductSkuSelection } from "../../../packages/application/src/product-maintenance-ports.ts";
-import { booleanValue, integerValue, nullableString, stringValue, versionFromSql } from "./codec.ts";
+import { booleanValue, integerValue, nullableString, sqlUtcTimestamp, stringValue, versionFromSql } from "./codec.ts";
 
 export interface PgProductMaintenanceContext {
   readonly client: { query(sql: string, values?: unknown[]): Promise<PgProductQueryResult> };
@@ -245,7 +245,7 @@ class ProductTransaction implements ProductMaintenanceTransaction {
   async loadImages(productId: string): Promise<readonly ProductMaintenanceImageMetadata[]> {
     requireDomain(this.imagesReady && productId === this.loadedId && this.loadedImages === undefined, "TRANSACTION_SCOPE", "Load images once under the original product lock");
     const rows = (await this.query(`/* product-maintenance:locked-images */ SELECT id,product_id,file_ref,mime,byte_size::text AS byte_size,display_order,version,image_role,color_id,
-      to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,created_by_account_id
+      ${sqlUtcTimestamp("created_at")} AS created_at,created_by_account_id
       FROM naijue_erp.product_image WHERE product_id=$1::uuid ORDER BY id LIMIT 1001 FOR UPDATE`, [productId])).rows;
     requireDomain(rows.length <= 1000, "PRODUCT_MAINTENANCE_TOO_LARGE", "Actual image edit bound exceeded");
     const images = rows.map(r => {
@@ -287,7 +287,7 @@ class ProductTransaction implements ProductMaintenanceTransaction {
     uuid(productId);
     const rows = (await this.query(`/* product-maintenance:images */ SELECT p.id,p.version,COALESCE((SELECT jsonb_agg(to_jsonb(i) ORDER BY i.display_order,i.id)
       FROM (SELECT i.id,i.product_id,i.file_ref,i.mime,i.byte_size::text AS byte_size,i.display_order,i.version,i.image_role,i.color_id,
-        to_char(i.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,i.created_by_account_id,
+        ${sqlUtcTimestamp("i.created_at")} AS created_at,i.created_by_account_id,
         (i.image_role IS DISTINCT FROM 'COLOR' OR EXISTS(SELECT 1 FROM naijue_erp.sku s WHERE s.product_id=p.id AND s.color_id=i.color_id)) AS valid_color
         FROM naijue_erp.product_image i WHERE i.product_id=p.id ORDER BY i.display_order,i.id LIMIT 1001) i),'[]'::jsonb) AS images
       FROM naijue_erp.product p WHERE p.id=$1::uuid AND p.deleted_at IS NULL`, [productId])).rows;
@@ -391,7 +391,7 @@ class ProductTransaction implements ProductMaintenanceTransaction {
   async load(id: string): Promise<ProductAggregate | undefined> {
     entityId("product", id); requireDomain(this.loadedId === undefined, "TRANSACTION_SCOPE", "Load one product aggregate per command"); this.loadedId = id;
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`naijue:product:${id}`]);
-    const rows = (await this.query(`SELECT ${[...ROOT_COLUMNS, ...(this.seasonArray ? ["season_ids"] : [])].map(k => CATALOGUE_PRICE_KEYS.includes(k as CataloguePriceKey) ? `${k}::text AS ${k}` : k === "deleted_at" ? `to_char(deleted_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS deleted_at` : k).join(", ")}
+    const rows = (await this.query(`SELECT ${[...ROOT_COLUMNS, ...(this.seasonArray ? ["season_ids"] : [])].map(k => CATALOGUE_PRICE_KEYS.includes(k as CataloguePriceKey) ? `${k}::text AS ${k}` : k === "deleted_at" ? `${sqlUtcTimestamp("deleted_at")} AS deleted_at` : k).join(", ")}
       FROM naijue_erp.product WHERE id=$1::uuid FOR UPDATE`, [id])).rows;
     requireDomain(rows.length <= 1, "INVALID_DATABASE_VALUE", "Product identity is not unique"); if (!rows[0]) return undefined;
     const p = productRow(rows[0], this.seasonArray); requireDomain(p.id === id, "INVALID_DATABASE_VALUE", "Mismatched product");
