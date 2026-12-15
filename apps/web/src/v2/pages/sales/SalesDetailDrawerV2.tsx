@@ -649,6 +649,21 @@ export function SalesDetailDrawerV2(p: {
     if (!draft.salesperson && !matrix.getSnapshot().seeded) fErr.salesperson = '请选择营业员';
     if (!draft.customer) fErr.customer = '请选择客户';
     if (!draft.warehouse) fErr.warehouse = '请选择出库仓';
+    if (draft.businessType === 'SALE') {
+      const rawDisc = draft.orderDiscount.trim();
+      const parsedDisc = rawDisc === '' ? null : parseYuanToMinor(rawDisc);
+      if (rawDisc === '') {
+        fErr.orderDiscount = '请填写抹零';
+      } else if (parsedDisc === null) {
+        fErr.orderDiscount = '格式无效';
+      } else if (
+        !draft.historicalSaleOrigin
+        && parsedDisc !== 0n
+        && draft.rows.some(r => Object.values(r.sizeQuantities).some(v => v.trim().startsWith('-')))
+      ) {
+        fErr.orderDiscount = '负数单需为0';
+      }
+    }
 
     for (const row of draft.rows) {
       if (!row.product.sizeGroupId) {

@@ -135,7 +135,8 @@
   border-color: var(--nj-color-primary);
   box-shadow: var(--nj-focus-ring);
 }
-.sales-roundoff-box.is-invalid {
+.sales-roundoff-box.is-invalid,
+.nj-field-err-wrap.is-field-error .sales-roundoff-box {
   border-color: var(--nj-color-error-text);
 }
 .sales-roundoff-box.is-disabled {
