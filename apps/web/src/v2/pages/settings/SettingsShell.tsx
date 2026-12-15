@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Select, Tabs } from '@arco-design/web-react';
 import type { LatestQuery } from '../../../loading/latest-query.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
-import { auditActionLabels, auditModuleLabels, blankAuditDraft, type SettingsAuditCapability, type SettingsAuditItem, type SettingsAuditModule, type SettingsAuditValue } from '../../../settings/audit/contracts.ts';
+import { auditActionLabels, auditModuleLabels, blankAuditDraft, type SettingsAuditCapability, type SettingsAuditItem, type SettingsAuditModule, type SettingsAuditTarget, type SettingsAuditValue } from '../../../settings/audit/contracts.ts';
 import { SettingsAuditController } from '../../../settings/audit/controller.ts';
 import type { SettingsDirectoryReader, SettingsReference } from '../../../settings/stores/maintenance-contracts.ts';
-import { UiAlertBar, UiButton, UiDataTable, UiDateRange, UiDrawer, UiEmpty, UiFilterBar, UiFilterInput, UiFilterRegion, UiFilterSelect, UiModal, UiPagination, UiSelect, type UiDataColumn, type UiFilterChoice, type UiSelectChoice } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiDataTable, UiDateRange, UiDrawer, UiEmpty, UiFilterActions, UiFilterBar, UiFilterField, UiFilterGrid, UiFilterInput, UiFilterRegion, UiFilterSelect, UiModal, UiPagination, UiSelect, type UiDataColumn, type UiFilterBarField, type UiFilterChoice, type UiSelectChoice } from '../../ui/index.ts';
 import { formatAuditTimestamp, inferLocationInitials, inferLocationRegion, readSettingsErrorMessage, resolveBinaryMultiFilter, SETTINGS_PAGE_SIZES, sortByRegionOrder, toSettingsPageSize } from './settings-shared.ts';
 import './settings.css';
 
@@ -74,6 +74,64 @@ export function SettingsBinaryMultiFilter<TOn extends string, TOff extends strin
   );
 }
 
+export function useSettingsNotice(autoHideMs = 4000) {
+  const [notice, setNotice] = useState<string | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearNotice = useCallback(() => {
+    if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+    setNotice(null);
+  }, []);
+  const showNotice = useCallback((message: string) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setNotice(message);
+    timerRef.current = setTimeout(() => { timerRef.current = null; setNotice(null); }, autoHideMs);
+  }, [autoHideMs]);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  return { notice, showNotice, clearNotice };
+}
+
+export function useDebouncedCallback<T>(fn: (arg: T) => void, delayMs = 250) {
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancel = useCallback(() => {
+    if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+  }, []);
+  const schedule = useCallback((arg: T) => {
+    cancel();
+    timerRef.current = setTimeout(() => { timerRef.current = null; fnRef.current(arg); }, delayMs);
+  }, [cancel, delayMs]);
+  const flush = useCallback((arg: T) => {
+    cancel();
+    fnRef.current(arg);
+  }, [cancel]);
+  useEffect(() => cancel, [cancel]);
+  return { schedule, flush, cancel };
+}
+
+export function SettingsInstantFilterBar(p: {
+  readonly fields: readonly UiFilterBarField[];
+  readonly hasActiveFilter: boolean;
+  readonly onReset: () => void;
+  readonly className?: string;
+}) {
+  const instanceId = useId();
+  const cols = Math.min(6, Math.max(1, p.fields.length));
+  return (
+    <UiFilterGrid {...(p.className ? { className: p.className } : {})} gridClassName={`nj-filter-bar nj-filter-bar--${cols}`}>
+      <div className={`nj-filter-line nj-filter-line--${cols}`}>
+        {p.fields.map(({ key, label, render }) => {
+          const id = `${instanceId}-${key}`;
+          return <UiFilterField key={key} label={label} htmlFor={id}>{render(id)}</UiFilterField>;
+        })}
+      </div>
+      <UiFilterActions>
+        <UiButton disabled={!p.hasActiveFilter} onClick={p.onReset}>重置</UiButton>
+      </UiFilterActions>
+    </UiFilterGrid>
+  );
+}
+
 export function SettingsField(p: { readonly title: string; readonly required?: boolean; readonly error?: string | undefined; readonly help?: ReactNode; readonly children: ReactNode }) {
   return (
     <div className="td-meta-field" role="group" aria-label={p.title}>
@@ -88,24 +146,34 @@ export function SettingsEditorDrawer(p: {
   readonly visible: boolean;
   readonly variant?: 'default' | 'staff';
   readonly title: ReactNode;
+  readonly code?: string | undefined;
   readonly statusTag?: ReactNode;
   readonly dirty?: boolean;
   readonly loading?: boolean;
   readonly loadingLabel?: string;
+  readonly autoFocusFirst?: boolean;
   readonly alerts?: ReactNode;
   readonly children: ReactNode;
-  readonly footerLeft?: ReactNode;
   readonly cancelLabel?: string;
   readonly okLabel?: string;
   readonly okDanger?: boolean;
   readonly okLoading?: boolean;
   readonly okDisabled?: boolean;
   readonly okTitle?: string | undefined;
+  readonly onViewAudit?: (() => void) | undefined;
   readonly onCancel: () => void;
   readonly onOk?: (() => void) | undefined;
   readonly discardPrompt?: { readonly visible: boolean; readonly title?: string; readonly body?: string; readonly onKeepEditing: () => void; readonly onDiscard: () => void };
 }) {
   const isStaff = p.variant === 'staff';
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!p.visible || p.loading || !p.autoFocusFirst) return;
+    const raf = requestAnimationFrame(() => {
+      formRef.current?.querySelector<HTMLInputElement>('input:not([disabled]):not([type="checkbox"])')?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [p.visible, p.loading, p.autoFocusFirst]);
   return (
     <>
       <UiDrawer
@@ -119,19 +187,23 @@ export function SettingsEditorDrawer(p: {
         title={
           <div className="td-head-left">
             <span className="td-doc-no">{p.title}</span>
+            {p.code ? <span className="nj-settings-drawer-code" title="编码">{p.code}</span> : null}
             {p.statusTag}
             {p.dirty ? <span className="td-save-state is-dirty">· 有未保存修改</span> : null}
           </div>
         }
         extra={
-          !p.loading && p.onOk ? (
+          !p.loading && (p.onOk || p.onViewAudit) ? (
             <div className="td-head-actions">
-              <UiButton onClick={p.onCancel} disabled={Boolean(p.okLoading)}>{p.cancelLabel ?? '取消'}</UiButton>
-              <UiButton type="primary" status={p.okDanger ? 'danger' : 'default'} loading={Boolean(p.okLoading)} disabled={Boolean(p.okDisabled)} {...(p.okTitle ? { title: p.okTitle } : {})} onClick={p.onOk}>{p.okLabel ?? '保存'}</UiButton>
+              {p.onViewAudit ? <UiButton type="text" className="td-ghost-btn" onClick={p.onViewAudit}>操作记录</UiButton> : null}
+              {p.onOk ? <>
+                <UiButton onClick={p.onCancel} disabled={Boolean(p.okLoading)}>{p.cancelLabel ?? '取消'}</UiButton>
+                <UiButton type="primary" status={p.okDanger ? 'danger' : 'default'} loading={Boolean(p.okLoading)} disabled={Boolean(p.okDisabled)} {...(p.okTitle ? { title: p.okTitle } : {})} onClick={p.onOk}>{p.okLabel ?? '保存'}</UiButton>
+              </> : null}
             </div>
           ) : undefined
         }
-        footer={p.footerLeft ? <div className="td-footer"><div className="td-footer-left"><span className="td-kbd-hint">{p.footerLeft}</span></div></div> : null}
+        footer={null}
       >
         {p.loading ? (
           <div className="nj-settings-form" aria-busy="true">
@@ -145,6 +217,7 @@ export function SettingsEditorDrawer(p: {
           <>
             <div className="td-alerts">{p.alerts}</div>
             <form
+              ref={formRef}
               className="nj-settings-form"
               onKeyDown={e => {
                 if (e.key === 'Enter' && (e.nativeEvent.isComposing || (e.target as HTMLElement | null)?.closest('.arco-select'))) {
@@ -355,13 +428,24 @@ const renderChanges = (row: SettingsAuditItem) => {
   );
 };
 
-export function SettingsAuditDrawerV2(p: { readonly visible: boolean; readonly scope: ReadScope; readonly capability: SettingsAuditCapability; readonly defaultModule?: SettingsAuditModule; readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void; readonly onClose: () => void }) {
+export function SettingsAuditDrawerV2(p: {
+  readonly visible: boolean;
+  readonly scope: ReadScope;
+  readonly capability: SettingsAuditCapability;
+  readonly defaultModule?: SettingsAuditModule;
+  readonly target?: SettingsAuditTarget | undefined;
+  readonly targetLabel?: string | undefined;
+  readonly onAccessFailure: (k: 'unauthenticated' | 'forbidden') => void;
+  readonly onClose: () => void;
+}) {
   const accessRef = useRef(p.onAccessFailure);
   accessRef.current = p.onAccessFailure;
-  const [binding, setBinding] = useState<{ scope: ReadScope; capability: SettingsAuditCapability; defaultModule: SettingsAuditModule | undefined; controller: SettingsAuditController } | null>(null);
+  const targetKey = p.target ? `${p.target.module}:${p.target.objectId}` : '';
+  const [binding, setBinding] = useState<{ scope: ReadScope; capability: SettingsAuditCapability; defaultModule: SettingsAuditModule | undefined; targetKey: string; controller: SettingsAuditController } | null>(null);
   useEffect(() => {
     if (!p.visible || !p.scope.active) return;
-    const retainedView = p.defaultModule && p.capability.allowedModules.includes(p.defaultModule)
+    const validTarget = p.target && p.capability.allowedModules.includes(p.target.module) ? p.target : undefined;
+    const retainedView = !validTarget && p.defaultModule && p.capability.allowedModules.includes(p.defaultModule)
       ? { draft: { ...blankAuditDraft, module: p.defaultModule }, applied: null }
       : undefined;
     const controller = new SettingsAuditController({
@@ -370,23 +454,25 @@ export function SettingsAuditDrawerV2(p: { readonly visible: boolean; readonly s
       allowedModules: p.capability.allowedModules,
       onAccessFailure: k => accessRef.current(k),
       hasUnresolvedWrite: p.capability.hasUnresolvedWrite,
+      ...(validTarget ? { target: validTarget } : {}),
       ...(retainedView ? { retainedView } : {}),
     });
-    setBinding({ scope: p.scope, capability: p.capability, defaultModule: p.defaultModule, controller });
+    setBinding({ scope: p.scope, capability: p.capability, defaultModule: p.defaultModule, targetKey, controller });
     return () => controller.dispose();
-  }, [p.visible, p.scope, p.capability, p.defaultModule]);
+  }, [p.visible, p.scope, p.capability, p.defaultModule, targetKey, p.target]);
   if (!p.visible) return null;
-  if (!binding || binding.scope !== p.scope || binding.capability !== p.capability || binding.defaultModule !== p.defaultModule || !binding.controller.scope.active) {
+  const zIndex = p.target ? 1010 : undefined;
+  if (!binding || binding.scope !== p.scope || binding.capability !== p.capability || binding.defaultModule !== p.defaultModule || binding.targetKey !== targetKey || !binding.controller.scope.active) {
     return (
-      <UiDrawer visible width="min(calc(100vw - 48px), 1120px)" className="nj-settings-audit-drawer" title={<div className="td-head-left"><span className="td-doc-no">基础设置操作记录</span></div>} footer={null} maskClosable onClose={p.onClose}>
+      <UiDrawer visible {...(zIndex ? { zIndex } : {})} width="min(calc(100vw - 48px), 1120px)" className="nj-settings-audit-drawer" title={<div className="td-head-left"><span className="td-doc-no">{p.targetLabel ? `操作记录 · ${p.targetLabel}` : '基础设置操作记录'}</span></div>} footer={null} maskClosable onClose={p.onClose}>
         <div className="td-drawer-body" aria-busy="true"><span className="nj-skeleton nj-settings-skel-line" /><span className="nj-skeleton nj-settings-skel-input" /></div>
       </UiDrawer>
     );
   }
-  return <AuditBody controller={binding.controller} onClose={p.onClose} />;
+  return <AuditBody controller={binding.controller} {...(zIndex ? { zIndex } : {})} {...(p.targetLabel ? { targetLabel: p.targetLabel } : {})} onClose={p.onClose} />;
 }
 
-function AuditBody({ controller, onClose }: { readonly controller: SettingsAuditController; readonly onClose: () => void }) {
+function AuditBody({ controller, targetLabel, zIndex, onClose }: { readonly controller: SettingsAuditController; readonly targetLabel?: string; readonly zIndex?: number; readonly onClose: () => void }) {
   const form = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const state = useSyncExternalStore(controller.query.subscribe, controller.query.getSnapshot, controller.query.getSnapshot);
   useEffect(() => { controller.start(); }, [controller]);
@@ -395,11 +481,13 @@ function AuditBody({ controller, onClose }: { readonly controller: SettingsAudit
   const columns = useMemo<readonly UiDataColumn<SettingsAuditItem>[]>(() => [
     { key: 'occurredAt', header: '时间', className: 'nj-tabular nj-muted-cell', render: r => formatAuditTimestamp(r.occurredAt) },
     { key: 'actor', header: '操作人', render: r => r.actor.name ?? r.actor.loginName ?? '未知' },
-    { key: 'module', header: '模块', render: r => auditModuleLabels[r.module] },
-    { key: 'object', header: '对象', render: r => r.object.name ?? r.object.code ?? '名称未提供' },
+    ...(!controller.targetLocked ? [
+      { key: 'module', header: '模块', render: (r: SettingsAuditItem) => auditModuleLabels[r.module] },
+      { key: 'object', header: '对象', render: (r: SettingsAuditItem) => r.object.name ?? r.object.code ?? '名称未提供' },
+    ] : []),
     { key: 'action', header: '操作', render: r => r.action ? auditActionLabels[r.action] : '未记录' },
     { key: 'changes', header: '变化字段', className: 'nj-settings-wrap-cell', render: renderChanges },
-  ], []);
+  ], [controller.targetLocked]);
   if (form.disposed || !form.draft) return null;
   const d = form.draft, cur = state.success, activeQuery = state.request?.parameters ?? cur?.parameters ?? null, loading = state.phase === 'loading', rows = form.readDenied ? [] : cur?.data.items ?? [], errs = Object.values(form.errors).filter(Boolean);
   const changed = Boolean(activeQuery && (
@@ -413,27 +501,34 @@ function AuditBody({ controller, onClose }: { readonly controller: SettingsAudit
   return (
     <UiDrawer
       visible
+      {...(zIndex ? { zIndex } : {})}
       width="min(calc(100vw - 48px), 1120px)"
       className="nj-settings-audit-drawer"
       closeLabel="关闭操作记录"
       footer={null}
       onClose={onClose}
-      title={<div className="td-head-left"><span className="td-doc-no">基础设置操作记录</span></div>}
+      title={<div className="td-head-left"><span className="td-doc-no">{targetLabel ? `操作记录 · ${targetLabel}` : '基础设置操作记录'}</span></div>}
     >
       <UiFilterRegion aria-label="操作记录筛选">
         <UiFilterBar
           onQuery={() => controller.apply()}
           onReset={() => controller.reset()}
           {...(changed ? { actionHint: '筛选条件已修改，点击查询生效' } : {})}
-          fields={[
+          fields={controller.targetLocked ? [
+            { key: 'actor', label: '操作人', render: id => <UiFilterInput id={id} aria-label="操作人" placeholder="搜索操作人" value={d.actorSearch} onChange={actorSearch => controller.update({ actorSearch })} onPressEnter={() => controller.apply()} /> },
+            { key: 'action', label: '操作类型', render: id => <UiSelect id={id} ariaLabel="操作类型" placeholder="全部操作" allowClear showSearch={false} value={d.action === 'ALL' ? '' : d.action} choices={actChoices} onChange={v => controller.update({ action: (v || 'ALL') as typeof d.action })} /> },
+            { key: 'date', label: '操作日期', render: id => <UiDateRange id={id} label="操作日期" start={d.dateFrom ?? ''} end={d.dateTo ?? ''} onChange={(s, e) => controller.update({ dateFrom: s || null, dateTo: e || null })} /> },
+          ] : [
             { key: 'module', label: '模块', render: id => <UiSelect id={id} ariaLabel="模块" placeholder="全部模块" allowClear showSearch={false} value={d.module === 'ALL' ? '' : d.module} choices={modChoices} onChange={v => controller.update({ module: (v || 'ALL') as typeof d.module })} /> },
             { key: 'object', label: '数据对象', render: id => <UiFilterInput id={id} aria-label="数据对象" placeholder="搜索名称或编码" value={d.objectSearch} onChange={objectSearch => controller.update({ objectSearch })} onPressEnter={() => controller.apply()} /> },
             { key: 'actor', label: '操作人', render: id => <UiFilterInput id={id} aria-label="操作人" placeholder="搜索操作人" value={d.actorSearch} onChange={actorSearch => controller.update({ actorSearch })} onPressEnter={() => controller.apply()} /> },
             { key: 'date', label: '操作日期', render: id => <UiDateRange id={id} label="操作日期" start={d.dateFrom ?? ''} end={d.dateTo ?? ''} onChange={(s, e) => controller.update({ dateFrom: s || null, dateTo: e || null })} /> },
           ]}
-          advancedFields={[
-            { key: 'action', label: '操作类型', active: d.action !== 'ALL', render: id => <UiSelect id={id} ariaLabel="操作类型" placeholder="全部操作" allowClear showSearch={false} value={d.action === 'ALL' ? '' : d.action} choices={actChoices} onChange={v => controller.update({ action: (v || 'ALL') as typeof d.action })} /> },
-          ]}
+          {...(!controller.targetLocked ? {
+            advancedFields: [
+              { key: 'action', label: '操作类型', active: d.action !== 'ALL', render: id => <UiSelect id={id} ariaLabel="操作类型" placeholder="全部操作" allowClear showSearch={false} value={d.action === 'ALL' ? '' : d.action} choices={actChoices} onChange={v => controller.update({ action: (v || 'ALL') as typeof d.action })} /> },
+            ],
+          } : {})}
         />
         {errs.length > 0 || state.phase === 'error' ? (
           <div className="nj-settings-alerts">

@@ -35,13 +35,18 @@
 .nj-settings-wrap-cell { white-space: normal !important; word-break: break-word; max-width: 360px; }
 .nj-settings-inline-tags { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .nj-settings-form { flex: 1 1 0%; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding-bottom: 8px; }
+.nj-settings-noclear .arco-input-clear-icon { display: none; }
+.nj-settings-drawer-code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: var(--nj-font-size-small); font-variant-numeric: tabular-nums; color: var(--nj-color-text-secondary); background: var(--nj-color-fill); padding: 2px 7px; border-radius: var(--nj-radius-small); user-select: text; }
 .nj-settings-field-help { font-size: var(--nj-font-size-small); line-height: 1.45; color: var(--nj-color-text-muted); }
 .nj-settings-field-error { font-size: var(--nj-font-size-small); line-height: 1.45; color: var(--nj-color-error-text); }
 .nj-settings-role-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; min-height: var(--nj-control-height); padding: 4px 0; border: 1px solid transparent; border-radius: var(--nj-radius-control); }
 .nj-field-err-wrap.is-field-error .nj-settings-role-row { padding: 6px 10px; border-color: var(--nj-color-error-text); background: var(--nj-color-error-bg); }
 .nj-settings-perm-box { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--nj-color-border-row); display: flex; flex-direction: column; gap: 8px; }
+.nj-settings-perm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .nj-settings-perm-box .nj-descriptions .arco-descriptions-item-label { width: 168px; color: var(--nj-color-text-secondary); font-size: var(--nj-font-size-small); }
 .nj-settings-perm-box .nj-descriptions .arco-descriptions-item-value { padding-bottom: 6px; }
+.nj-settings-ro-desc { padding-top: 4px; }
+.nj-settings-ro-desc .nj-descriptions .arco-descriptions-item-label { width: 96px; color: var(--nj-color-text-secondary); font-size: var(--nj-font-size-small); }
 .nj-settings-skel-line { width: 48%; height: 14px; }
 .nj-settings-skel-input { width: 100%; height: 32px; }
 .nj-settings-modal-copy { margin: 0; }

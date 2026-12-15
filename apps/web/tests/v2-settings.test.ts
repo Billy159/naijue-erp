@@ -235,9 +235,12 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
     const shell = read('../src/v2/pages/settings/SettingsShell.tsx');
     assert.equal(/#0f5e54|#fff7f7/i.test(css), false, 'Must use CSS variables instead of hardcoded #0F5E54 or #fff7f7');
     assert.equal(/nj-settings-rail|nj-settings-city-chip|nj-settings-copy-btn|nj-settings-ref-|nj-settings-segment|nj-settings-switch-row|nj-settings-readonly|nj-settings-link-danger|nj-settings-perm-row|nj-settings-role-grid/.test(css), false, 'Must reuse v2/ui components, Arco Tabs, UiDescriptions, pure-white role row, and Drawer.css classes');
+    assert.equal(css.includes('.nj-settings-noclear .arco-input-clear-icon') && css.includes('.nj-settings-drawer-code'), true, 'Must preserve Arco input wrapper via .nj-settings-noclear .arco-input-clear-icon and style header code cleanly');
     assert.equal(shell.includes('../../ui/tokens'), false, 'SettingsShell must not import private ui/tokens.ts');
-    assert.equal(shell.includes('<UiFilterBar') && shell.includes('advancedFields=') && shell.includes('<UiDateRange') && shell.includes('footer={null}'), true, 'SettingsAuditDrawerV2 must keep 4 primary + advancedFields single-row UiFilterBar, UiDateRange, and footer={null}');
-    assert.equal(shell.includes('SettingsBinaryMultiFilter') && shell.includes('<UiFilterSelect') && shell.includes('defaultModule?: SettingsAuditModule') && shell.includes('actionHint:'), true, 'SettingsShell must provide multi-select binary filter, defaultModule audit scoping, and actionHint');
+    assert.equal(shell.includes('<UiFilterBar') && shell.includes('advancedFields:') && shell.includes('<UiDateRange') && shell.includes('footer={null}'), true, 'SettingsAuditDrawerV2 must keep UiFilterBar, UiDateRange, and footer={null}');
+    assert.equal(shell.includes('SettingsBinaryMultiFilter') && shell.includes('SettingsInstantFilterBar') && shell.includes('useSettingsNotice') && shell.includes('useDebouncedCallback'), true, 'SettingsShell must provide multi-select binary filter, instant filter bar, notice hook, and debounce hook');
+    assert.equal(shell.includes('target?: SettingsAuditTarget') && shell.includes('onViewAudit?:') && shell.includes('autoFocusFirst?:') && shell.includes('code?: string'), true, 'SettingsShell must support single-record audit target, auto-focus, header code, and no DB version footer');
+    assert.equal(shell.includes('footerLeft'), false, 'SettingsEditorDrawer must not expose DB version footer bar');
     assert.equal(shell.includes('td-head-actions') && shell.includes('nj-field-err-wrap') && shell.includes('nj-original-caret') && shell.includes('<form'), true, 'SettingsShell must align actions to top-right extra, reuse Drawer.css validation classes, keep caret parity, and support Enter submit');
     assert.equal(shell.includes('SettingsSplitWorkbench') || shell.includes('SettingsReferenceSelect') || shell.includes('SettingsObjectAuditCard'), false, 'Must not reintroduce generic split workbench, hand-rolled reference select, or per-edit mini audit sidebar');
     assert.equal(read('../src/v2/app/registry.ts').includes('SETTINGS_V2_ROUTES'), true);
@@ -246,24 +249,33 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
     const flatPages = ['StoresPageV2.tsx', 'PartiesPageV2.tsx', 'StaffPageV2.tsx', 'PaymentsPageV2.tsx'] as const;
     for (const file of flatPages) {
       const src = read(`../src/v2/pages/settings/${file}`);
-      assert.equal(src.includes('<UiFilterRegion') && src.includes('<UiFilterBar'), true, `${file} must use UiFilterRegion + UiFilterBar so every filter control has a label`);
-      assert.equal(src.includes('<SettingsBinaryMultiFilter') && src.includes('actionHint:') && src.includes('defaultModule='), true, `${file} must use multi-select status filter, actionHint, and defaultModule for audit drawer`);
+      assert.equal(src.includes('<UiFilterRegion') && src.includes('<SettingsInstantFilterBar'), true, `${file} must use UiFilterRegion + SettingsInstantFilterBar for instant-apply labeled filters`);
+      assert.equal(src.includes('<SettingsBinaryMultiFilter') && src.includes('defaultModule=') && src.includes('useSettingsNotice') && src.includes('onViewAudit='), true, `${file} must use multi-select status filter, defaultModule + single-record audit, and success notice`);
       assert.equal(src.includes('nj-settings-tree'), false, `${file} must stay flat without a secondary left tree`);
     }
     const financeSrc = read('../src/v2/pages/settings/FinanceCategoriesPageV2.tsx');
-    assert.equal(financeSrc.includes('nj-settings-tree') && financeSrc.includes('<UiFilterField'), true, 'FinanceCategoriesPageV2 must keep the left profit-statement tree and labeled filter field');
+    assert.equal(financeSrc.includes('nj-settings-tree') && financeSrc.includes('<UiFilterField') && financeSrc.includes('useSettingsNotice'), true, 'FinanceCategoriesPageV2 must keep the left profit-statement tree, labeled filter field, and auto-dismissing notice');
     assert.equal(financeSrc.includes('全部利润表大类'), false, 'FinanceCategoriesPageV2 must not duplicate profit-group dropdown alongside the left tree');
+    assert.equal(/const switchView[^\n]*setShowDisabled\(false\)/.test(financeSrc), false, 'FinanceCategoriesPageV2 must preserve showDisabled when switching categories in the tree');
     const staffSrc = read('../src/v2/pages/settings/StaffPageV2.tsx');
-    assert.equal(staffSrc.includes('当前角色权限预览') && staffSrc.includes('nj-settings-role-row') && staffSrc.includes('勾选角色后实时预览可访问模块'), true, 'StaffPageV2 must use pure-white horizontal role row and collapsible permission preview');
-    assert.equal(staffSrc.includes('<SettingsField title="所属营业厅" required error=') && staffSrc.includes('allowClear={false}'), true, 'StaffPageV2 must enforce mandatory 所属营业厅 and disable accidental clear on password/required fields');
+    assert.equal(staffSrc.includes('当前角色权限预览') && staffSrc.includes('nj-settings-role-row') && staffSrc.includes('查看明细') && staffSrc.includes('收起明细'), true, 'StaffPageV2 must use pure-white horizontal role row and collapsible permission preview');
+    assert.equal(staffSrc.includes('<SettingsField title="所属营业厅" required error=') && staffSrc.includes('nj-settings-noclear'), true, 'StaffPageV2 must enforce mandatory 所属营业厅 and hide clear icon on password via CSS without breaking wrapper padding');
 
     const allPages = [...flatPages, 'FinanceCategoriesPageV2.tsx'] as const;
     for (const file of allPages) {
       const src = read(`../src/v2/pages/settings/${file}`);
       assert.equal(src.includes('nj-sticky-action-th') && src.includes('nj-sticky-action-td'), true, `${file} must use sticky right action column classes nj-sticky-action-th/td`);
-      assert.equal(src.includes('<UiCellLink variant="number"'), true, `${file} must make primary name column clickable via UiCellLink variant="number"`);
+      assert.equal(src.includes('onRowClick=') && src.includes('shouldIgnoreRowClick()'), true, `${file} must open drawer on row click while ignoring text drag-selection`);
+      assert.equal(src.includes('variant="number"'), false, `${file} must render clean dark text on primary name column instead of bright-blue document-number links`);
+      assert.equal(src.includes('allowClear={false}'), false, `${file} must not pass allowClear={false} to UiFilterInput (breaks .arco-input-inner-wrapper padding & error border)`);
+      assert.equal(src.includes('版本 v') || src.includes('td-ro-val'), false, `${file} must not leak DB version footer or naked td-ro-val rows inside editable drawers`);
       assert.equal(src.includes('查看'), true, `${file} must support read-only 查看 action`);
       assert.equal(/from\s*'@arco-design\/web-react'/.test(src), false, `${file} must reuse v2/ui components instead of importing bare Arco controls`);
+    }
+    for (const file of ['StoresPageV2.tsx', 'PartiesPageV2.tsx', 'PaymentsPageV2.tsx'] as const) {
+      const src = read(`../src/v2/pages/settings/${file}`);
+      assert.equal(src.includes('确认停用') && src.includes('确认恢复') && src.includes('状态已更新'), true, `${file} must provide row-end toggle with confirmation modal and already-transitioned guard`);
+      assert.equal(src.includes('title="使用状态"'), false, `${file} must not duplicate enabled toggle dropdown inside edit drawer`);
     }
 
     // 防止分 tab 页再次退化为仅依赖 initialRoute.tab（导致浏览器后退不同步）
