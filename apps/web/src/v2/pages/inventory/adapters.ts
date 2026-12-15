@@ -12,31 +12,41 @@ import type { ProductChoice, UiFilterChoice, UiProductBatchResolveResult, UiProd
 import { buildSupplierChoice } from '../purchase/adapters.ts';
 import { groupRetouchedImages } from '../transfer/adapters.ts';
 import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../transfer/warehouse-region.ts';
-import { buildCategoryFilterChoices } from './preferences.ts';
+import { buildCategoryFilterChoices, buildCategoryTree, isAllCategoryTreeSelected } from './preferences.ts';
 
-const MAX_CANDIDATE_PAGES = 25;
+const MAX_CANDIDATE_PAGES = 500;
 const MAX_BATCH_REQUESTS = 400;
 
-async function fetchAllCandidates(
+const isAccessDenied = (err: unknown): err is HttpQueryError =>
+  err instanceof HttpQueryError && (err.kind === 'unauthenticated' || err.kind === 'forbidden');
+
+export async function fetchAllCandidates(
   reader: Pick<InventoryReader, 'readCandidates'>,
   kind: CandidateKind,
   scope: ReadScope,
   signal: AbortSignal,
   extra?: { readonly categoryIds?: readonly string[]; readonly productIds?: readonly string[] },
 ): Promise<readonly Candidate[]> {
-  const all: Candidate[] = [];
-  for (let page = 1; page <= MAX_CANDIDATE_PAGES; page++) {
-    const res = await reader.readCandidates({
-      parameters: {
-        kind, search: '', page, pageSize: 20, selectedIds: [],
-        categoryIds: extra?.categoryIds ?? [],
-        ...(extra?.productIds?.length ? { productIds: extra.productIds } : {}),
-      },
-      signal, identity: scope.identity, routeInstanceId: scope.routeInstanceId, entityId: null,
-    });
+  const categoryIds = extra?.categoryIds ?? [];
+  const productIds = extra?.productIds?.length ? extra.productIds : undefined;
+  const readPage = (page: number, pageSignal: AbortSignal) => reader.readCandidates({
+    parameters: {
+      kind, search: '', page, pageSize: 20, selectedIds: [],
+      categoryIds,
+      ...(productIds ? { productIds } : {}),
+    },
+    signal: pageSignal, identity: scope.identity, routeInstanceId: scope.routeInstanceId, entityId: null,
+  });
+
+  const first = await readPage(1, signal);
+  if (signal.aborted) return [];
+  const all: Candidate[] = [...first.items];
+  const totalPages = first.items.length > 0 ? Math.min(MAX_CANDIDATE_PAGES, Math.ceil(first.exactTotal / 20)) : 1;
+  if (totalPages > 1) {
+    const pages = Array.from({ length: totalPages - 1 }, (_, idx) => idx + 2);
+    const rest = await runBoundedReads(pages, signal, async (page, _idx, pageSignal) => (await readPage(page, pageSignal)).items);
     if (signal.aborted) return [];
-    all.push(...res.items);
-    if (page * 20 >= res.exactTotal || res.items.length === 0) break;
+    for (const items of rest) all.push(...items);
   }
   return [...new Map(all.map(item => [item.id, item])).values()];
 }
@@ -76,7 +86,9 @@ export function useInventoryColorCandidates(p: {
 
 export function useInventoryCandidates(p: {
   inventoryReader: InventoryReader; http: HttpQueryOptions; scope: ReadScope;
-  principal: AuthenticationPrincipal; showSupplier: boolean; denied: (error: HttpQueryError) => void;
+  principal: AuthenticationPrincipal; showSupplier: boolean;
+  categoryIds: readonly string[]; selectedSuppliers?: readonly Selection[];
+  denied: (error: HttpQueryError) => void;
 }) {
   const [warehouses, setWarehouses] = useState<readonly Candidate[]>([]);
   const [employeeWarehouseId, setEmployeeWarehouseId] = useState('');
@@ -84,33 +96,61 @@ export function useInventoryCandidates(p: {
   const [suppliers, setSuppliers] = useState<readonly Candidate[]>([]);
   const [fits, setFits] = useState<readonly Candidate[]>([]);
   const [seasons, setSeasons] = useState<readonly Candidate[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(false);
+  const [baseLoading, setBaseLoading] = useState(false);
+  const [supplierLoading, setSupplierLoading] = useState(false);
+  const [baseError, setBaseError] = useState(false);
+  const [supplierError, setSupplierError] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   const transferWarehouseReader = useMemo(() => createTransferWarehouseHttpReader(p.http), [p.http]);
   const opRole = effectiveOperationalRole(p.principal) ?? p.principal.role;
   const canLookupHallWarehouse = Boolean(p.principal.hallId && opRole !== 'FINANCE');
 
+  const categoryTree = useMemo(() => buildCategoryTree(categories), [categories]);
+  const effectiveCategoryIds = useMemo(
+    () => (isAllCategoryTreeSelected(p.categoryIds, categoryTree) ? [] : [...p.categoryIds]),
+    [p.categoryIds, categoryTree],
+  );
+  const supplierCategoryKey = useMemo(() => JSON.stringify(effectiveCategoryIds), [effectiveCategoryIds]);
+  const stableSupplierCategoryIds = useMemo<readonly string[]>(() => JSON.parse(supplierCategoryKey), [supplierCategoryKey]);
+  const supplierCategoryScoped = stableSupplierCategoryIds.length > 0;
+
   useEffect(() => {
     if (!p.scope.active) return;
     const ctrl = new AbortController();
     const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
-    setLoading(true);
-    setError(false);
+    setBaseLoading(true);
+    setBaseError(false);
     void (async () => {
       try {
-        const [whList, catList, fitList, seasonList, supplierList] = await Promise.all([
+        const [whRes, catRes, fitRes, seasonRes] = await Promise.allSettled([
           fetchAllCandidates(p.inventoryReader, 'warehouse', p.scope, signal),
           fetchAllCandidates(p.inventoryReader, 'category', p.scope, signal),
           fetchAllCandidates(p.inventoryReader, 'fit', p.scope, signal),
           fetchAllCandidates(p.inventoryReader, 'season', p.scope, signal),
-          p.showSupplier ? fetchAllCandidates(p.inventoryReader, 'supplier', p.scope, signal) : Promise.resolve<readonly Candidate[]>([]),
         ]);
         if (signal.aborted) return;
-        setWarehouses(whList); setCategories(catList); setFits(fitList); setSeasons(seasonList); setSuppliers(supplierList);
 
-        if (canLookupHallWarehouse && p.principal.hallId) {
+        let deniedError: HttpQueryError | null = null;
+        let failed = false;
+        const handleResult = (res: PromiseSettledResult<readonly Candidate[]>, apply: (items: readonly Candidate[]) => void) => {
+          if (res.status === 'fulfilled') apply(res.value);
+          else if (isAccessDenied(res.reason)) deniedError ??= res.reason;
+          else failed = true;
+        };
+        handleResult(whRes, setWarehouses);
+        handleResult(catRes, setCategories);
+        handleResult(fitRes, setFits);
+        handleResult(seasonRes, setSeasons);
+
+        if (deniedError) {
+          p.denied(deniedError);
+          return;
+        }
+        if (failed) setBaseError(true);
+
+        if (whRes.status === 'fulfilled' && canLookupHallWarehouse && p.principal.hallId) {
+          const whList = whRes.value;
           try {
             let matchedId = '';
             for (let page = 1; page <= 10; page++) {
@@ -125,20 +165,42 @@ export function useInventoryCandidates(p: {
             }
             if (!signal.aborted) setEmployeeWarehouseId(matchedId);
           } catch { if (!signal.aborted) setEmployeeWarehouseId(''); }
-        } else {
+        } else if (whRes.status === 'fulfilled') {
           setEmployeeWarehouseId('');
         }
-      } catch (err) {
-        if (!signal.aborted) {
-          if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-          else setError(true);
-        }
       } finally {
-        if (!signal.aborted) setLoading(false);
+        if (!signal.aborted) setBaseLoading(false);
       }
     })();
     return () => ctrl.abort();
-  }, [p.inventoryReader, p.scope, p.showSupplier, p.principal.hallId, canLookupHallWarehouse, transferWarehouseReader, p.denied, attempt]);
+  }, [p.inventoryReader, p.scope, p.principal.hallId, canLookupHallWarehouse, transferWarehouseReader, p.denied, attempt]);
+
+  useEffect(() => {
+    if (!p.scope.active || !p.showSupplier) {
+      setSuppliers([]);
+      setSupplierError(false);
+      setSupplierLoading(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
+    setSupplierLoading(true);
+    setSupplierError(false);
+    void fetchAllCandidates(p.inventoryReader, 'supplier', p.scope, signal, { categoryIds: stableSupplierCategoryIds })
+      .then(items => {
+        if (!signal.aborted) setSuppliers(items);
+      })
+      .catch(err => {
+        if (!signal.aborted) {
+          if (isAccessDenied(err)) p.denied(err);
+          else setSupplierError(true);
+        }
+      })
+      .finally(() => {
+        if (!signal.aborted) setSupplierLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [p.inventoryReader, p.scope, p.showSupplier, stableSupplierCategoryIds, p.denied, attempt]);
 
   const warehouseOptions = useMemo<WarehouseOptions>(() => {
     const active = warehouses.filter(w => !w.disabled);
@@ -155,12 +217,28 @@ export function useInventoryCandidates(p: {
   }, [warehouses, employeeWarehouseId]);
 
   const categoryChoices = useMemo(() => buildCategoryFilterChoices(categories), [categories]);
-  const supplierChoices = useMemo<readonly UiFilterChoice[]>(
-    () => suppliers.filter(s => !s.disabled).map(s => buildSupplierChoice({ id: s.id, name: s.label, ...(s.code ? { code: s.code } : {}) })),
-    [suppliers],
+  const activeSuppliers = useMemo(() => suppliers.filter(s => !s.disabled), [suppliers]);
+  const supplierChoices = useMemo<readonly UiFilterChoice[]>(() => {
+    const base = activeSuppliers.map(s => buildSupplierChoice({ id: s.id, name: s.label, ...(s.code ? { code: s.code } : {}) }));
+    if (!p.selectedSuppliers?.length) return base;
+    const seen = new Set(base.map(choice => choice.value));
+    const extras: UiFilterChoice[] = [];
+    for (const sel of p.selectedSuppliers) {
+      if (!seen.has(sel.id)) {
+        seen.add(sel.id);
+        extras.push(buildSupplierChoice({ id: sel.id, name: sel.label }));
+      }
+    }
+    return extras.length ? [...base, ...extras] : base;
+  }, [activeSuppliers, p.selectedSuppliers]);
+  const fitChoices = useMemo<readonly UiFilterChoice[]>(
+    () => fits.filter(f => !f.disabled).map(f => ({ value: f.id, label: f.label, search: [f.label, f.code].filter(Boolean).join(' ') })),
+    [fits],
   );
-  const fitChoices = useMemo<readonly UiFilterChoice[]>(() => fits.filter(f => !f.disabled).map(f => ({ value: f.id, label: f.label, search: f.label })), [fits]);
-  const seasonChoices = useMemo<readonly UiFilterChoice[]>(() => seasons.filter(s => !s.disabled).map(s => ({ value: s.id, label: s.label, search: s.label })), [seasons]);
+  const seasonChoices = useMemo<readonly UiFilterChoice[]>(
+    () => seasons.filter(s => !s.disabled).map(s => ({ value: s.id, label: s.label, search: [s.label, s.code].filter(Boolean).join(' ') })),
+    [seasons],
+  );
   const labelByKind = useMemo(() => ({
     warehouses: new Map(warehouses.map(w => [w.id, w.label])),
     categories: new Map(categories.map(c => [c.id, c.label])),
@@ -169,7 +247,55 @@ export function useInventoryCandidates(p: {
     seasons: new Map(seasons.map(s => [s.id, s.label])),
   }), [warehouses, categories, suppliers, fits, seasons]);
 
-  return { categories, warehouseOptions, categoryChoices, supplierChoices, fitChoices, seasonChoices, labelByKind, loading, error, retry: () => setAttempt(n => n + 1) };
+  const searchRemoteIds = useCallback(async (
+    kind: 'supplier' | 'fit' | 'season',
+    term: string,
+    abortSignal: AbortSignal,
+    categoryIds: readonly string[] = [],
+  ): Promise<readonly string[]> => {
+    const signal = AbortSignal.any([p.scope.signal, abortSignal]);
+    const query = (search: string) => p.inventoryReader.readCandidates({
+      parameters: { kind, search, page: 1, pageSize: 20, selectedIds: [], categoryIds },
+      signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: null,
+    });
+    try {
+      let res = await query(term);
+      if (signal.aborted) return [];
+      const upper = term.toUpperCase();
+      if (res.exactTotal === 0 && upper !== term) {
+        res = await query(upper);
+        if (signal.aborted) return [];
+      }
+      return res.items.filter(item => !item.disabled).map(item => item.id);
+    } catch (err) {
+      if (!signal.aborted && isAccessDenied(err)) p.denied(err);
+      return [];
+    }
+  }, [p.inventoryReader, p.scope, p.denied]);
+
+  const searchSuppliers = useCallback(
+    (term: string, signal: AbortSignal) => searchRemoteIds('supplier', term, signal, stableSupplierCategoryIds),
+    [searchRemoteIds, stableSupplierCategoryIds],
+  );
+  const searchFits = useCallback((term: string, signal: AbortSignal) => searchRemoteIds('fit', term, signal), [searchRemoteIds]);
+  const searchSeasons = useCallback((term: string, signal: AbortSignal) => searchRemoteIds('season', term, signal), [searchRemoteIds]);
+
+  const activeWarehouseIds = useMemo(() => new Set(warehouseOptions.warehouses.map(w => w.id)), [warehouseOptions.warehouses]);
+  const activeSupplierIds = useMemo(() => new Set(activeSuppliers.map(s => s.id)), [activeSuppliers]);
+  const activeFitIds = useMemo(() => new Set(fitChoices.map(f => f.value)), [fitChoices]);
+  const activeSeasonIds = useMemo(() => new Set(seasonChoices.map(s => s.value)), [seasonChoices]);
+
+  return {
+    categories, categoryTree, warehouseOptions, categoryChoices, supplierChoices,
+    activeSupplierCount: activeSuppliers.length,
+    supplierCategoryScoped,
+    activeIds: { warehouses: activeWarehouseIds, suppliers: activeSupplierIds, fits: activeFitIds, seasons: activeSeasonIds },
+    searchSuppliers, searchFits, searchSeasons,
+    fitChoices, seasonChoices, labelByKind,
+    loading: baseLoading || supplierLoading,
+    error: baseError || supplierError,
+    retry: () => setAttempt(n => n + 1),
+  };
 }
 
 export interface BatchPasteFeedback {
@@ -305,30 +431,35 @@ export function useInventoryProductPicker(p: {
   const readDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
     const signal = AbortSignal.any([p.scope.signal, abortSignal]);
     const req = { parameters: { productId: id }, signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: id };
-    const [basics, specs, images] = await Promise.all([
-      p.productReader.readProductBasics(req),
-      p.productReader.readProductSpecifications(req).catch(() => null),
-      p.productReader.readProductImages(req).catch(() => null),
-    ]);
-    const code = basics?.code ?? '';
-    const { flatUrls, groups } = groupRetouchedImages(code, images?.images);
-    const attrs: Record<string, string> = {};
-    if (showYear) attrs['年份'] = basics?.yearLabel ?? '';
-    if (basics?.thickness) attrs['厚薄'] = basics.thickness;
-    if (basics?.collarPantsType) attrs['领型 / 裤型'] = basics.collarPantsType;
-    return {
-      id, styleCode: code, name: basics?.name ?? '', systemCode: basics?.systemCode ?? '',
-      ...(basics?.categoryLabel ? { category: basics.categoryLabel } : {}),
-      ...(basics?.retailPrice ? { retailPrice: basics.retailPrice } : {}),
-      ...(basics?.seasonLabel ? { season: basics.seasonLabel } : {}),
-      ...(showSupplier ? { supplier: basics?.supplierLabel ?? '' } : {}),
-      ...(specs?.colors?.length ? { colors: specs.colors.map(c => c.label) } : {}),
-      ...(specs?.fits?.length ? { fit: specs.fits.map(f => f.label).join(' / ') } : {}),
-      ...(flatUrls.length ? { photos: flatUrls } : {}),
-      ...(groups.length ? { photoGroups: groups } : {}),
-      ...(Object.keys(attrs).length ? { attributes: attrs } : {}),
-    };
-  }, [p.productReader, p.scope, showSupplier, showYear]);
+    try {
+      const [basics, specs, images] = await Promise.all([
+        p.productReader.readProductBasics(req),
+        p.productReader.readProductSpecifications(req).catch(err => { if (isAccessDenied(err)) throw err; return null; }),
+        p.productReader.readProductImages(req).catch(err => { if (isAccessDenied(err)) throw err; return null; }),
+      ]);
+      const code = basics?.code ?? '';
+      const { flatUrls, groups } = groupRetouchedImages(code, images?.images);
+      const attrs: Record<string, string> = {};
+      if (showYear) attrs['年份'] = basics?.yearLabel ?? '';
+      if (basics?.thickness) attrs['厚薄'] = basics.thickness;
+      if (basics?.collarPantsType) attrs['领型 / 裤型'] = basics.collarPantsType;
+      return {
+        id, styleCode: code, name: basics?.name ?? '', systemCode: basics?.systemCode ?? '',
+        ...(basics?.categoryLabel ? { category: basics.categoryLabel } : {}),
+        ...(basics?.retailPrice ? { retailPrice: basics.retailPrice } : {}),
+        ...(basics?.seasonLabel ? { season: basics.seasonLabel } : {}),
+        ...(showSupplier ? { supplier: basics?.supplierLabel ?? '' } : {}),
+        ...(specs?.colors?.length ? { colors: specs.colors.map(c => c.label) } : {}),
+        ...(specs?.fits?.length ? { fit: specs.fits.map(f => f.label).join(' / ') } : {}),
+        ...(flatUrls.length ? { photos: flatUrls } : {}),
+        ...(groups.length ? { photoGroups: groups } : {}),
+        ...(Object.keys(attrs).length ? { attributes: attrs } : {}),
+      };
+    } catch (err) {
+      if (!signal.aborted && isAccessDenied(err)) p.denied(err);
+      throw err;
+    }
+  }, [p.productReader, p.scope, p.denied, showSupplier, showYear]);
 
   const products = useMemo(() => [...cache.values()], [cache]);
   return { products, cache, cacheRef, searchPage, resolveBatchCodes, readDetail };

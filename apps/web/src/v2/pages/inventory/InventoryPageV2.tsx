@@ -49,7 +49,6 @@ import { InventoryMatrixSkeleton, InventoryMatrixV2 } from './InventoryMatrixV2.
 import { downloadInventoryWorkbook, InventoryOutputModalsV2, type InventoryExportTemplate } from './InventoryOutputModalsV2.tsx';
 import { InventoryProductDrawerV2 } from './InventoryProductDrawerV2.tsx';
 import {
-  buildCategoryTree,
   collectAllColorFoldKeys,
   collectPageColorSummaries,
   effectiveInventoryDisplaySettings,
@@ -127,6 +126,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
 
   const settingsTriggerRef = useRef<HTMLSpanElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const overlayReturnRef = useRef<{ trigger: HTMLElement | null; scrollTop: number; scrollLeft: number } | null>(null);
   const exportCtrlRef = useRef<AbortController | null>(null);
   const exportGenRef = useRef(0);
   const lastSuccessSig = useRef('');
@@ -161,8 +161,11 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     }
   }, [state, p.session, scope]);
 
+  const draftCategoryIds = useMemo(() => draft.categories.map(c => c.id), [draft.categories]);
   const candidates = useInventoryCandidates({
-    inventoryReader, http: p.session.http, scope, principal: p.principal, showSupplier, denied: p.session.onAccessFailure,
+    inventoryReader, http: p.session.http, scope, principal: p.principal, showSupplier,
+    categoryIds: draftCategoryIds, selectedSuppliers: draft.suppliers,
+    denied: p.session.onAccessFailure,
   });
   const appliedProductIds = useMemo(() => success?.parameters.filter.products.map(x => x.id) ?? [], [success]);
   const appliedCategoryIds = useMemo(() => success?.parameters.filter.categories.map(x => x.id) ?? [], [success]);
@@ -171,27 +174,34 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   });
   const [scopeColorCache, setScopeColorCache] = useState<{ signature: string; items: readonly ColorOptionSummary[] } | null>(null);
 
-  const categoryTree = useMemo(() => buildCategoryTree(candidates.categories), [candidates.categories]);
+  const { categoryTree } = candidates;
 
   const normalizeFilterForQuery = useCallback((filter: InventoryFilter): InventoryFilter => {
-    const collapseList = (items: readonly Selection[], allCount: number) =>
-      allCount > 0 && items.length >= allCount ? [] : items;
+    const collapseByIds = (items: readonly Selection[], allIds: ReadonlySet<string>) => {
+      if (allIds.size === 0 || items.length < allIds.size) return items;
+      const selected = new Set(items.map(x => x.id));
+      for (const id of allIds) if (!selected.has(id)) return items;
+      return [];
+    };
     const catIds = filter.categories.map(c => c.id);
     const categories = isAllCategoryTreeSelected(catIds, categoryTree) ? [] : filter.categories;
     return {
       ...filter,
       categories,
-      warehouses: collapseList(filter.warehouses, candidates.warehouseOptions.warehouses.length),
-      suppliers: collapseList(filter.suppliers, candidates.supplierChoices.length),
-      fits: collapseList(filter.fits, candidates.fitChoices.length),
-      seasons: collapseList(filter.seasons, candidates.seasonChoices.length),
+      warehouses: collapseByIds(filter.warehouses, candidates.activeIds.warehouses),
+      suppliers: categories.length === 0 && !candidates.supplierCategoryScoped
+        ? collapseByIds(filter.suppliers, candidates.activeIds.suppliers)
+        : filter.suppliers,
+      fits: collapseByIds(filter.fits, candidates.activeIds.fits),
+      seasons: collapseByIds(filter.seasons, candidates.activeIds.seasons),
     };
   }, [
     categoryTree,
-    candidates.warehouseOptions.warehouses.length,
-    candidates.supplierChoices.length,
-    candidates.fitChoices.length,
-    candidates.seasonChoices.length,
+    candidates.activeIds.warehouses,
+    candidates.activeIds.suppliers,
+    candidates.activeIds.fits,
+    candidates.activeIds.seasons,
+    candidates.supplierCategoryScoped,
   ]);
 
   const effectiveDraft = useMemo(() => normalizeFilterForQuery(draft), [draft, normalizeFilterForQuery]);
@@ -225,7 +235,9 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     if (!parameters && (rawParams.filter.products.length === 0 || productChanged) && (draft.colors?.length ?? 0) > 0) {
       setDraft(old => ({ ...old, colors: [] }));
     }
-    const targetParams: InventoryParameters = { ...rawParams, filter: normalizeFilterForQuery(cleanedFilter) };
+    const targetParams: InventoryParameters = parameters
+      ? { ...rawParams, filter: cleanedFilter }
+      : { ...rawParams, filter: normalizeFilterForQuery(cleanedFilter) };
     const input = inventoryParametersWithoutSupplier(targetParams, showSupplier);
     const generation = refreshTotal ? ++totalGeneration.current : totalGeneration.current;
     if (refreshTotal) independentTotal.reset();
@@ -267,6 +279,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     const sig = JSON.stringify(success.parameters);
     if (sig !== lastSuccessSig.current) {
       lastSuccessSig.current = sig;
+      overlayReturnRef.current = null;
       viewportRef.current?.scrollTo({ top: 0, left: 0 });
       setFoldProducts(new Set());
       setFoldColors(new Set());
@@ -313,9 +326,34 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     setter(old => { const next = new Set(old); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   };
 
+  const captureOverlayReturn = useCallback(() => {
+    const vp = viewportRef.current;
+    overlayReturnRef.current = {
+      trigger: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+      scrollTop: vp?.scrollTop ?? 0,
+      scrollLeft: vp?.scrollLeft ?? 0,
+    };
+  }, []);
+
+  const restoreOverlayReturn = useCallback(() => {
+    const saved = overlayReturnRef.current;
+    overlayReturnRef.current = null;
+    if (!saved) return;
+    requestAnimationFrame(() => {
+      const vp = viewportRef.current;
+      if (vp) vp.scrollTo({ top: saved.scrollTop, left: saved.scrollLeft });
+      if (saved.trigger && saved.trigger.isConnected) saved.trigger.focus({ preventScroll: true });
+    });
+  }, []);
+
   const handleCellClick = (targets: readonly InventoryCellTarget[]) => {
-    if (targets.length === 1) setLedgerTarget(targets[0]!);
-    else if (targets.length > 1) setFitChoices(targets);
+    if (targets.length === 1) {
+      captureOverlayReturn();
+      setLedgerTarget(targets[0]!);
+    } else if (targets.length > 1) {
+      captureOverlayReturn();
+      setFitChoices(targets);
+    }
   };
 
   // V2App's hashchange handler routes registered V2 paths in-app and redirects unregistered ones to legacy /#
@@ -343,7 +381,13 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
     const lookup = key === 'colors' ? colorCandidates.labelMap : candidates.labelByKind[key];
     setDraft(old => {
       const existingMap = new Map((old[key] ?? []).map(x => [x.id, x]));
-      return { ...old, [key]: unique.map(id => existingMap.get(id) ?? { id, label: lookup.get(id) ?? id }) };
+      const nextValues = unique.map(id => existingMap.get(id) ?? { id, label: lookup.get(id) ?? id });
+      if (key === 'categories' && !candidates.supplierCategoryScoped && candidates.activeIds.suppliers.size > 0 && old.suppliers.length >= candidates.activeIds.suppliers.size) {
+        const selectedSuppliers = new Set(old.suppliers.map(s => s.id));
+        const wasGlobalFull = [...candidates.activeIds.suppliers].every(id => selectedSuppliers.has(id));
+        if (wasGlobalFull) return { ...old, categories: nextValues, suppliers: [] };
+      }
+      return { ...old, [key]: nextValues };
     });
   };
 
@@ -369,7 +413,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
   const dirty = Boolean(
     success
     && JSON.stringify(normalizeFilterForCompare(effectiveDraft, showSupplier))
-      !== JSON.stringify(normalizeFilterForCompare(normalizeFilterForQuery(success.parameters.filter), showSupplier)),
+      !== JSON.stringify(normalizeFilterForCompare(success.parameters.filter, showSupplier)),
   );
   const total = data?.allMatchesTotal ?? (summary.phase === 'ready' ? summary.total : undefined);
 
@@ -507,8 +551,17 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       render: (id: string) => (
         <UiFilterSelect
           id={id} label="供应商" className="inv-v2-supplier-select" choices={candidates.supplierChoices} value={draft.suppliers.map(s => s.id)}
-          placeholder="全部供应商" allLabel="全部供应商" searchPlaceholder="搜索供应商名称或城市" metaTone="muted"
-          onChange={ids => updateDimension('suppliers', ids, candidates.supplierChoices.length)}
+          placeholder="全部供应商"
+          allLabel={!candidates.supplierCategoryScoped && candidates.activeSupplierCount > 0
+            ? '全部供应商'
+            : draft.suppliers.length === 0
+              ? '全部供应商'
+              : draft.suppliers.length === 1
+                ? draft.suppliers[0]!.label
+                : `${draft.suppliers[0]!.label} +${draft.suppliers.length - 1}`}
+          searchPlaceholder="搜索供应商名称、编码或城市" metaTone="muted"
+          onRemoteSearch={candidates.searchSuppliers}
+          onChange={ids => updateDimension('suppliers', ids, candidates.supplierCategoryScoped || candidates.activeSupplierCount === 0 ? 0 : candidates.supplierChoices.length)}
         />
       ),
     } satisfies UiFilterBarField] : []),
@@ -517,7 +570,8 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       render: id => (
         <UiFilterSelect
           id={id} label="版型" choices={candidates.fitChoices} value={draft.fits.map(f => f.id)}
-          placeholder="全部版型" allLabel="全部版型" searchPlaceholder="搜索版型"
+          placeholder="全部版型" allLabel="全部版型" searchPlaceholder="搜索版型名称或编码"
+          onRemoteSearch={candidates.searchFits}
           onChange={ids => updateDimension('fits', ids, candidates.fitChoices.length)}
         />
       ),
@@ -527,7 +581,8 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
       render: id => (
         <UiFilterSelect
           id={id} label="季节" choices={candidates.seasonChoices} value={draft.seasons.map(s => s.id)}
-          placeholder="全部季节" allLabel="全部季节" searchPlaceholder="搜索季节"
+          placeholder="全部季节" allLabel="全部季节" searchPlaceholder="搜索季节名称或编码"
+          onRemoteSearch={candidates.searchSeasons}
           onChange={ids => updateDimension('seasons', ids, candidates.seasonChoices.length)}
         />
       ),
@@ -713,7 +768,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
               foldProducts={foldProducts} foldColors={foldColors} activeProductId={viewedProduct?.id ?? null}
               {...(hasProductScope ? { colorOptions: productColorSummaries, activeColors: appliedColors, onApplyColors: applyInlineColors } : {})}
               toggleProduct={id => toggleSet(setFoldProducts, id)} toggleColor={id => toggleSet(setFoldColors, id)}
-              onCell={handleCellClick} onProduct={prod => setViewedProduct(prod)}
+              onCell={handleCellClick} onProduct={prod => { captureOverlayReturn(); setViewedProduct(prod); }}
             />
           ) : appliedColors.length > 0 ? (
             <UiEmpty
@@ -740,7 +795,7 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
         onPageSizeChange={nextSize => { const cast = nextSize as InventoryPageSize; setPageSize(cast); if (success) run({ ...success.parameters, page: 1, pageSize: cast }, false); }}
       />
 
-      <UiModal visible={fitChoices !== null} title="看哪个版型的库存流水？" width={400} onCancel={() => setFitChoices(null)} footer={<UiButton onClick={() => setFitChoices(null)}>关闭</UiButton>}>
+      <UiModal visible={fitChoices !== null} title="看哪个版型的库存流水？" width={400} onCancel={() => { setFitChoices(null); restoreOverlayReturn(); }} footer={<UiButton onClick={() => { setFitChoices(null); restoreOverlayReturn(); }}>关闭</UiButton>}>
         <div className="inv-v2-fit-choices">
           {fitChoices?.map(target => (
             <UiButton key={target.skuId} className="inv-v2-fit-choice" onClick={() => { setFitChoices(null); setLedgerTarget(target); }}>
@@ -750,14 +805,14 @@ export function InventoryPageV2(p: V2RegisteredPageProps<InventoryRouteState>) {
         </div>
       </UiModal>
 
-      <InventoryProductDrawerV2 product={viewedProduct} productReader={productReader} scope={scope} denied={p.session.onAccessFailure} onClose={() => setViewedProduct(null)} />
+      <InventoryProductDrawerV2 product={viewedProduct} productReader={productReader} scope={scope} denied={p.session.onAccessFailure} onClose={() => { setViewedProduct(null); restoreOverlayReturn(); }} />
 
       {ledgerTarget && ledgerQuantity ? (
         <InventoryLedgerDrawerV2
           key={`${ledgerTarget.skuId}|${ledgerTarget.warehouse.id}`} target={ledgerTarget}
           quantity={ledgerQuantity.state === 'known' ? ledgerQuantity.quantity : null}
           scope={scope} http={p.session.http} reader={ledgerReader} routes={p.configuration.routes}
-          onAccessFailure={p.session.onAccessFailure} onNavigateSource={handleNavigateSource} onClose={() => setLedgerTarget(null)}
+          onAccessFailure={p.session.onAccessFailure} onNavigateSource={handleNavigateSource} onClose={() => { setLedgerTarget(null); restoreOverlayReturn(); }}
         />
       ) : null}
 

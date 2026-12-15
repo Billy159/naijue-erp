@@ -397,8 +397,10 @@ export function UiProductPicker({
     if(raw.length>65536){if(!open)setOpen(true);setBatchReport(null);tell("粘贴内容过长，请分批粘贴");return true;}
     const seen=new Set<string>();
     const codes:string[]=[];
+    let tokenCount=0;
     for(const token of raw.split(/[\s,，;；、]+/)){
       if(!token)continue;
+      tokenCount++;
       const lower=token.toLowerCase();
       if(seen.has(lower))continue;
       seen.add(lower);
@@ -411,7 +413,7 @@ export function UiProductPicker({
       if(fromBatchTab)tell('请先粘贴或输入款号');
       return false;
     }
-    if(!fromBatchTab && codes.length<2 && !raw.match(/[\s,，;；、]/))return false;
+    if(!fromBatchTab && tokenCount<2)return false;
     if(!open)setOpen(true);
     setBatchReport(null);
     if(resolveBatchCodes){
