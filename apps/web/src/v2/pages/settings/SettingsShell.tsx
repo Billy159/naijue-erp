@@ -161,7 +161,6 @@ export function SettingsEditorDrawer(p: {
   readonly okDisabled?: boolean;
   readonly okTitle?: string | undefined;
   readonly onViewAudit?: (() => void) | undefined;
-  readonly secondaryAction?: { readonly label: string; readonly danger?: boolean; readonly disabled?: boolean; readonly title?: string | undefined; readonly onClick: () => void } | undefined;
   readonly onCancel: () => void;
   readonly onOk?: (() => void) | undefined;
   readonly discardPrompt?: { readonly visible: boolean; readonly title?: string; readonly body?: string; readonly onKeepEditing: () => void; readonly onDiscard: () => void };
@@ -179,7 +178,7 @@ export function SettingsEditorDrawer(p: {
     <>
       <UiDrawer
         visible={p.visible}
-        width={580}
+        width={isStaff ? 560 : 520}
         className={isStaff ? 'nj-settings-drawer nj-settings-drawer--staff' : 'nj-settings-drawer'}
         bodyClassName="td-drawer-body"
         closeLabel="返回列表"
@@ -194,21 +193,9 @@ export function SettingsEditorDrawer(p: {
           </div>
         }
         extra={
-          !p.loading && (p.onOk || p.onViewAudit || p.secondaryAction) ? (
+          !p.loading && (p.onOk || p.onViewAudit) ? (
             <div className="td-head-actions">
               {p.onViewAudit ? <UiButton type="text" className="td-ghost-btn" onClick={p.onViewAudit}>操作记录</UiButton> : null}
-              {p.secondaryAction ? (
-                <UiButton
-                  type="text"
-                  status={p.secondaryAction.danger ? 'danger' : 'default'}
-                  className={p.secondaryAction.danger ? 'td-ghost-btn nj-settings-head-danger' : 'td-ghost-btn'}
-                  disabled={Boolean(p.secondaryAction.disabled)}
-                  {...(p.secondaryAction.title ? { title: p.secondaryAction.title } : {})}
-                  onClick={p.secondaryAction.onClick}
-                >
-                  {p.secondaryAction.label}
-                </UiButton>
-              ) : null}
               {p.onOk ? <>
                 <UiButton onClick={p.onCancel} disabled={Boolean(p.okLoading)}>{p.cancelLabel ?? '取消'}</UiButton>
                 <UiButton type="primary" status={p.okDanger ? 'danger' : 'default'} loading={Boolean(p.okLoading)} disabled={Boolean(p.okDisabled)} {...(p.okTitle ? { title: p.okTitle } : {})} onClick={p.onOk}>{p.okLabel ?? '保存'}</UiButton>
@@ -337,7 +324,7 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
   const [listState, setListState] = useState<{ readonly items: readonly SettingsReference[]; readonly total: number; readonly exhausted: boolean }>({ items: [], total: 0, exhausted: false });
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [loadMoreErr, setLoadMoreErr] = useState(false);
+  const [error, setError] = useState<{ readonly query: string; readonly page: number; readonly append: boolean } | null>(null);
   const openRef = useRef(false);
   const mountedRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
@@ -369,13 +356,13 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
       loadingMoreRef.current = false;
       setLoading(true);
       setLoadingMore(false);
-      setLoadMoreErr(false);
+      setError(null);
     } else {
       loadingMoreRef.current = true;
       setLoadingMore(true);
-      setLoadMoreErr(false);
+      setError(null);
     }
-    void reader.read('customers', { search: trimmed, page: nextPage, pageSize: 50, hallId: null }, ac.signal)
+    void reader.read('customers', { search: trimmed, page: nextPage, pageSize: 20, hallId: null }, ac.signal)
       .then(res => {
         if (ac.signal.aborted || !mountedRef.current || !scope.active) return;
         queryRef.current = trimmed;
@@ -390,7 +377,7 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
         });
       })
       .catch(() => {
-        if (!ac.signal.aborted && mountedRef.current && append) setLoadMoreErr(true);
+        if (!ac.signal.aborted && mountedRef.current) setError({ query: trimmed, page: nextPage, append });
       })
       .finally(() => {
         if (mountedRef.current && abortRef.current === ac) {
@@ -411,7 +398,7 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
       loadingMoreRef.current = false;
       setLoading(false);
       setLoadingMore(false);
-      setLoadMoreErr(false);
+      setError(null);
       return;
     }
     loadPage('', 1, false);
@@ -436,10 +423,6 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
   }, [items, selected]);
 
   const hasMore = !exhausted && items.length < total;
-  const triggerNext = () => {
-    if (!hasMore || loadingRef.current || loadingMoreRef.current) return;
-    loadPage(queryRef.current, pageRef.current + 1, true);
-  };
 
   return (
     <Select
@@ -450,7 +433,7 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
       allowClear
       showSearch
       filterOption={false}
-      loading={loading}
+      loading={open && loading && items.length === 0}
       animation={false}
       aria-label="默认零售客户"
       className="nj-theme nj-select"
@@ -461,27 +444,30 @@ export function SettingsCustomerSelect(p: { readonly id?: string; readonly scope
       }
       onVisibleChange={setOpen}
       onPopupScroll={el => {
-        if (!el || !hasMore || loading || loadingMore) return;
-        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 36) triggerNext();
+        if (!el || !hasMore || loadingRef.current || loadingMoreRef.current) return;
+        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 36) {
+          loadPage(queryRef.current, pageRef.current + 1, true);
+        }
       }}
       onSearch={(q, reason) => {
         if (!openRef.current || reason !== 'manual') return;
         if (timerRef.current) clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => { if (openRef.current && mountedRef.current) loadPage(q, 1, false); }, 180);
+        timerRef.current = setTimeout(() => { if (openRef.current && mountedRef.current) loadPage(q, 1, false); }, 160);
       }}
-      triggerProps={{ className: 'nj-popup', classNames: 'nj-instant', duration: 0, popupAlign: POPUP_ALIGN, position: 'bl', autoAlignPopupWidth: true, autoAlignPopupMinWidth: true }}
+      notFoundContent={loading ? '正在查找客户…' : error ? '读取失败，请重试' : '没有匹配的客户'}
+      triggerProps={{ className: 'nj-popup', classNames: 'nj-instant', duration: 0, popupAlign: POPUP_ALIGN, position: 'bl', autoAlignPopupWidth: false, autoAlignPopupMinWidth: true }}
       dropdownMenuClassName="nj-select-menu"
-      dropdownMenuStyle={{ maxHeight: 'var(--nj-popup-max-height)' }}
+      dropdownMenuStyle={{ maxHeight: 'var(--nj-popup-max-height)', minWidth: 280 }}
       dropdownRender={menu => (
         <div className="nj-select-panel nj-select-panel--single">
           {menu}
-          {!loading && items.length > 0 && (hasMore || loadingMore || loadMoreErr || total > 50) ? (
+          {error ? (
             <div className="nj-settings-select-foot">
-              <span>{loadingMore ? '正在加载更多客户…' : loadMoreErr ? '加载更多失败' : hasMore ? `已显示 ${items.length} / ${total} 个客户` : `已加载全部 ${total} 个客户`}</span>
-              {loadMoreErr || (hasMore && !loadingMore) ? (
-                <UiButton type="text" onMouseDown={e => e.preventDefault()} onClick={triggerNext}>{loadMoreErr ? '重试' : '加载更多'}</UiButton>
-              ) : null}
+              <span className="nj-settings-muted">读取失败</span>
+              <UiButton type="text" onMouseDown={e => e.preventDefault()} onClick={() => loadPage(error.query, error.page, error.append)}>重试</UiButton>
             </div>
+          ) : loadingMore ? (
+            <div className="nj-settings-select-foot"><span className="nj-settings-muted">正在加载更多…</span></div>
           ) : null}
         </div>
       )}
