@@ -196,16 +196,17 @@ describe("negative-stock approval policy", () => {
     assert.match(formatBatchApproveError("调拨单", new DomainError("NEGATIVE_STOCK_CONFIRMATION_REQUIRED", "")), /二次确认/);
   });
 
-  it("keeps ADD COLUMN DDL before UPDATE DML and disables/re-enables hall maintenance triggers around backfill in migration 0023", () => {
+  it("keeps ADD COLUMN DDL before UPDATE DML and disables/flushes/re-enables hall triggers around backfill in migration 0023", () => {
     const sql = fs.readFileSync(
       path.join(process.cwd(), "adapters/postgres/migrations/0023_hall_cashier_mode_and_negative_stock.sql"),
       "utf8",
     );
     const lastAddCol = sql.lastIndexOf("ADD COLUMN");
-    const firstDisable = sql.indexOf("DISABLE TRIGGER hall_maintenance_final_consistency");
+    const firstDisable = sql.indexOf("DISABLE TRIGGER USER");
     const firstUpdate = sql.indexOf("UPDATE naijue_erp.hall");
-    const firstEnable = sql.indexOf("ENABLE TRIGGER hall_maintenance_final_consistency");
-    assert.ok(lastAddCol > 0 && firstDisable > 0 && firstUpdate > 0 && firstEnable > 0);
-    assert.ok(lastAddCol < firstDisable && firstDisable < firstUpdate && firstUpdate < firstEnable);
+    const flushConstraints = sql.indexOf("SET CONSTRAINTS ALL IMMEDIATE");
+    const firstEnable = sql.indexOf("ENABLE TRIGGER USER");
+    assert.ok(lastAddCol > 0 && firstDisable > 0 && firstUpdate > 0 && flushConstraints > 0 && firstEnable > 0);
+    assert.ok(lastAddCol < firstDisable && firstDisable < firstUpdate && firstUpdate < flushConstraints && flushConstraints < firstEnable);
   });
 });

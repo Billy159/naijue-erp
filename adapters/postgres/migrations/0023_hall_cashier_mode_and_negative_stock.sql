@@ -26,8 +26,7 @@ BEGIN
   END IF;
 
   IF added_cashier_mode OR added_allow_negative_stock THEN
-    ALTER TABLE naijue_erp.hall DISABLE TRIGGER hall_maintenance_final_consistency;
-    ALTER TABLE naijue_erp.hall DISABLE TRIGGER hall_available_administrator;
+    ALTER TABLE naijue_erp.hall DISABLE TRIGGER USER;
 
     IF added_cashier_mode THEN
       UPDATE naijue_erp.hall
@@ -50,8 +49,8 @@ BEGIN
       WHERE name = '杭州多立方';
     END IF;
 
-    ALTER TABLE naijue_erp.hall ENABLE TRIGGER hall_maintenance_final_consistency;
-    ALTER TABLE naijue_erp.hall ENABLE TRIGGER hall_available_administrator;
+    SET CONSTRAINTS ALL IMMEDIATE;
+    ALTER TABLE naijue_erp.hall ENABLE TRIGGER USER;
   END IF;
 END $$;
 
