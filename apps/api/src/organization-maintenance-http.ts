@@ -1,18 +1,17 @@
 import type { FastifyPluginAsync } from "fastify";
-import type { ProductQueryAuthenticationInput } from "./product-query-http.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { OrganizationMaintenanceKind, OrganizationReadUnitOfWork, OrganizationWriteDependencies } from "../../../packages/application/src/organization-maintenance-ports.ts";
 import { createOrganizationMaintenanceReadService, createOrganizationMaintenanceService } from "../../../packages/application/src/organization-maintenance-service.ts";
 import { assertNoQuery } from "./input.ts";
-import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType } from "./http-plugin-helpers.ts";
+import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export interface OrganizationMaintenanceReadHttpOptions {
-  readonly authenticate: (input: ProductQueryAuthenticationInput) => Promise<ActorContext | null>;
+  readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly unitOfWork: OrganizationReadUnitOfWork;
   readonly kinds?: readonly OrganizationMaintenanceKind[];
 }
 export interface OrganizationMaintenanceHttpOptions {
-  readonly authenticate: (input: ProductQueryAuthenticationInput) => Promise<ActorContext | null>;
+  readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: OrganizationWriteDependencies;
 }
 const writeStatusFor = (code: string): number | undefined =>

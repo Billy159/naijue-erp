@@ -5,8 +5,7 @@ import { checkedCurrentFormActor, activeCurrentFormRead, parseCurrentSalesRefere
   parseCurrentTransferWarehouseQuery, parseCurrentFormProductQuery, parseCurrentFormProductSkuQuery,
   parseCurrentFormSkuBatchQuery, parseCurrentFormBarcodeQuery, parseCurrentFormWarehouseStockQuery } from "../../../packages/application/src/current-form-validation.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
-import { exactJson } from "./sales-http.ts";
-import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { exactJson, hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export function currentCustomerRecommendationWire(value: unknown, kind: unknown, version: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;

@@ -1,8 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import type { PurchaseActor, TrustedPurchaseQueryReader } from "../../../packages/application/src/purchase-ports.ts";
 import { createPurchaseQueryService, invalidPurchaseQuery } from "../../../packages/application/src/purchase-service.ts";
-import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
-import { exactJson } from "./sales-http.ts";
+import { exactJson, hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export interface PurchaseQueryHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<PurchaseActor | null>;

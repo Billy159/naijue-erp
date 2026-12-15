@@ -4,9 +4,8 @@ import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { SalesQueryDependencies } from "../../../packages/application/src/sales-query-ports.ts";
 import { createSalesQueryService } from "../../../packages/application/src/sales-query-service.ts";
 import { invalidSalesQuery } from "../../../packages/application/src/sales-query-validation.ts";
-import { exactJson } from "./sales-http.ts";
 import { observeSalesDetailMode } from "./request-diagnostics.ts";
-import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { exactJson, hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export type SalesQueryAuthenticationInput = HttpAuthenticationInput;
 export interface SalesQueryHttpOptions {

@@ -3,8 +3,7 @@ import type { PartyActor, PartyDependencies, PartyKind } from "../../../packages
 import { createPartyMaintenanceService } from "../../../packages/application/src/party-maintenance-service.ts";
 import { checkedPartyActor, parsePartyCommand, parsePartySearch } from "../../../packages/application/src/party-maintenance-validation.ts";
 import { assertNoQuery } from "./input.ts";
-import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
-import { partyPricingWire } from "./party-read-http.ts";
+import { installAuthenticatedPlugin, isJsonContentType, partyPricingWire, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export type PartyAuthenticationInput = HttpAuthenticationInput;
 export interface PartyHttpOptions {

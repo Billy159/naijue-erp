@@ -1,13 +1,12 @@
 import type { FastifyPluginAsync } from "fastify";
-import type { ProductQueryAuthenticationInput } from "./product-query-http.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { ProductMaintenanceDependencies } from "../../../packages/application/src/product-maintenance-ports.ts";
 import { createProductMaintenanceService } from "../../../packages/application/src/product-maintenance-service.ts";
 import { assertNoQuery } from "./input.ts";
-import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType } from "./http-plugin-helpers.ts";
+import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export interface ProductMaintenanceHttpOptions {
-  readonly authenticate: (input: ProductQueryAuthenticationInput) => Promise<ActorContext | null>;
+  readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: ProductMaintenanceDependencies;
 }
 const badCodes = ["INVALID_PRODUCT_MEDIA_COMMAND", "INVALID_UPLOAD", "INVALID_MEDIA_TYPE", "INVALID_MEDIA_DIMENSIONS", "INVALID_PRODUCT_MAINTENANCE", "INVALID_PRODUCT_QUERY", "INVALID_PARTY_INPUT", "INVALID_ID", "INVALID_HTTP_INPUT", "INVALID_REQUEST", "INCOMPLETE_CATALOGUE_PRICE_INPUT", "INVALID_CATALOGUE_PRICE_INPUT", "MONEY_PRECISION", "MONEY_OVERFLOW", "PRODUCT_SCHEME_REQUIRED", "PRODUCT_REQUIRED_FIELDS", "PRODUCT_SYSTEM_ITEM_CODE_REQUIRED", "PRODUCT_SPEC_REQUIRED"];

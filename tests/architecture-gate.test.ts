@@ -266,6 +266,9 @@ test("architecture gate: strict layered import matrix (runtime and type imports)
         if (resolved.startsWith("adapters/")) {
           violations.push(`${rel} -> ${resolved} (HTTP plugins in apps/api/src/*-http.ts must depend on packages/application ports, never adapters/*)`);
         }
+        if (/^apps\/api\/src\/[^/]+-http\.ts$/.test(resolved) && resolved !== rel) {
+          violations.push(`${rel} -> ${resolved} (HTTP plugins in apps/api/src/*-http.ts must not laterally import other *-http.ts plugins; share transport primitives via http-plugin-helpers.ts)`);
+        }
       }
     }
   }
