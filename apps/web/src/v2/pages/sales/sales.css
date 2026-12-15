@@ -134,7 +134,7 @@
 .sales-roundoff-box.is-invalid,
 .nj-field-err-wrap.is-field-error .sales-roundoff-box {
   border-color: var(--nj-color-error-text);
-  background: #fff7f7;
+  background: var(--nj-color-error-bg);
 }
 .sales-roundoff-box.is-disabled {
   background: var(--nj-color-surface-header);
@@ -187,7 +187,7 @@
   border: 0;
 }
 .sales-balance-val {
-  font-size: 14px;
+  font-size: var(--nj-font-size-body);
   font-weight: var(--nj-font-weight-semibold);
   color: var(--nj-color-text);
   font-variant-numeric: tabular-nums;
@@ -264,7 +264,7 @@
   border-color: var(--nj-color-error-text);
 }
 .nj-field-err-wrap.is-field-error .sales-pay-amt--standalone {
-  background: #fff7f7;
+  background: var(--nj-color-error-bg);
 }
 .sales-readonly-text {
   display: flex;
@@ -413,13 +413,13 @@
   flex-shrink: 0;
 }
 .sales-pay-line-ops.is-multi {
-  width: 60px;
+  width: 68px;
 }
 .sales-pay-icon-btn {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   padding: 0;
-  border: 1px solid var(--nj-color-border);
+  border: 1px solid var(--nj-color-border-control);
   border-radius: var(--nj-radius-control);
   background: var(--nj-color-surface);
   color: var(--nj-color-text-secondary);
@@ -435,9 +435,9 @@
   background: var(--nj-color-primary-surface);
 }
 .sales-pay-icon-btn.is-danger:hover:not(:disabled) {
-  border-color: var(--nj-color-error-border, #fdcdc5);
+  border-color: var(--nj-color-error-border);
   color: var(--nj-color-error-text);
-  background: var(--nj-color-error-bg, #fff4f3);
+  background: var(--nj-color-error-bg);
 }
 .sales-pay-icon-btn:disabled {
   opacity: 0.4;
@@ -736,20 +736,8 @@
   right: 5px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: 10px;
-  line-height: 1;
   color: var(--nj-color-text-muted);
   pointer-events: none;
-}
-.sales-price-history-tag {
-  position: absolute;
-  left: 6px;
-  bottom: 1px;
-  font-size: 10px;
-  line-height: 1;
-  color: var(--nj-color-primary);
-  pointer-events: none;
-  white-space: nowrap;
 }
 .sales-sku-static-pad {
   display: block;
@@ -822,24 +810,20 @@
   color: var(--nj-color-error-text);
 }
 
-/* 批发价与历史成交价快选菜单（基于 Arco Popover + 原生选项节奏） */
-.sales-price-arcopop .arco-popover-content {
-  padding: 4px;
-}
-.sales-price-menu {
-  width: 228px;
-  max-height: 280px;
-  overflow: auto;
+/* 批发价与历史成交价快选菜单（基于全站统一无尖角 nj-select-panel） */
+.sales-price-panel {
+  width: 236px;
+  background: var(--nj-color-surface);
+  border: 1px solid var(--nj-color-border);
+  border-radius: var(--nj-radius-group);
+  box-shadow: var(--nj-shadow-popup);
+  overflow: hidden;
   font-family: var(--nj-font-family);
 }
-.sales-price-popover-head {
-  display: flex;
-  justify-content: space-between;
-  padding: 4px 10px 6px;
-  font-size: var(--nj-font-size-small);
-  color: var(--nj-color-text-muted);
-  border-bottom: 1px solid var(--nj-color-border-row);
-  margin-bottom: 4px;
+.sales-price-menu {
+  max-height: 240px;
+  overflow: auto;
+  padding: 4px;
 }
 .sales-price-option {
   width: 100%;
@@ -870,9 +854,9 @@
   font-weight: var(--nj-font-weight-semibold);
 }
 .sales-price-popover-foot {
-  padding: 6px 10px 2px;
-  margin-top: 4px;
+  padding: 6px 10px;
   border-top: 1px solid var(--nj-color-border-row);
+  background: var(--nj-color-surface-header);
   font-size: var(--nj-font-size-small);
   color: var(--nj-color-text-muted);
 }

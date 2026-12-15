@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Slider, Switch } from '@arco-design/web-react';
+import { Slider } from '@arco-design/web-react';
 import { salesDocumentOutput } from '../../../components/document-output-contracts.ts';
 import {
   buildLocalPrintBridgeRequest,
@@ -27,7 +27,7 @@ import {
   type SlipRenderedPage,
 } from '../../../components/slip-print.ts';
 import type { SalesDetailDto } from '../../../sales/contracts.ts';
-import { UiAlertBar, UiButton, UiFilterInput, UiModal, UiSelect } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiFilterInput, UiModal, UiSelect, UiSwitch } from '../../ui/index.ts';
 
 function SalesSlipSheetPreview(p: {
   title: string;
@@ -469,16 +469,18 @@ export function SalesSlipPrintModalV2(p: {
               />
               <div className="sales-slip-switch-row">
                 <span>隐藏价格、金额与收款</span>
-                <Switch
+                <UiSwitch
                   size="small"
+                  ariaLabel="隐藏价格、金额与收款"
                   checked={config.hideSalesPrice}
                   onChange={hideSalesPrice => setConfig(prev => ({ ...prev, hideSalesPrice }))}
                 />
               </div>
               <div className="sales-slip-switch-row">
                 <span>显示底部地址与电话</span>
-                <Switch
+                <UiSwitch
                   size="small"
+                  ariaLabel="显示底部地址与电话"
                   checked={config.showAddress}
                   onChange={showAddress => setConfig(prev => ({ ...prev, showAddress }))}
                 />
