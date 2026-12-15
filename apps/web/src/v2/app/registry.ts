@@ -2,6 +2,7 @@ import type { ComponentType } from 'react';
 import type { AuthenticationPrincipal } from '../../authentication/contracts.ts';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
 import { SETTINGS_V2_ROUTES } from '../pages/settings/index.ts';
+import { FINANCE_V2_ROUTES } from '../pages/finance/index.ts';
 import { TransferPageV2, type TransferRouteState } from '../pages/transfer/TransferPageV2.tsx';
 import { InventoryPageV2 } from '../pages/inventory/InventoryPageV2.tsx';
 import {
@@ -99,5 +100,6 @@ export const V2_ROUTE_REGISTRY: readonly V2RegisteredRoute[] = [
     prompts: createDocumentRoutePrompts('进货单'),
     component: PurchasePageV2,
   },
+  ...FINANCE_V2_ROUTES,
   ...SETTINGS_V2_ROUTES,
 ];
