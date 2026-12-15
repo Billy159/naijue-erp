@@ -1,14 +1,15 @@
 import './products.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Tabs } from '@arco-design/web-react';
+import { LatestQuery } from '../../../loading/latest-query.ts';
+import type { CatalogueSettingsCategory } from '../../../product-settings/colors/contracts.ts';
+import { createCatalogueSettingsHttpReader } from '../../../product-settings/colors/http-reader.ts';
 import type { ProductSettingTab } from '../../../product-settings/size-groups/contracts.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
-import { UiButton, UiListPage, UiModal, UiPageHeader } from '../../ui/index.ts';
-import {
-  BarcodeSchemesPanelV2,
-  CategoryManagerPanelV2,
-  DictionaryManagerPanelV2,
-} from './CataloguePanelsV2.tsx';
+import { UiAlertBar, UiButton, UiListPage, UiModal, UiPageHeader } from '../../ui/index.ts';
+import { isAccessDeniedError, readProductsErrorMessage } from './adapters.ts';
+import { BarcodeSchemesPanelV2, DictionaryManagerPanelV2 } from './CataloguePanelsV2.tsx';
+import { ProductCategorySidebarV2 } from './ProductCategorySidebarV2.tsx';
 import {
   PRODUCT_SETTING_TABS,
   type BarcodeSchemesRouteState,
@@ -19,15 +20,39 @@ import {
 export function ProductCategoriesPageV2(p: V2RegisteredPageProps<ProductCategoriesRouteState>) {
   const scope = useMemo(() => p.session.reads.createScope(`v2-product-categories:${p.principal.accountId}`), [p.session.reads, p.principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);
-  const dirtyRef = useRef(false);
-
-  useEffect(() => {
-    p.registerLeaveGuard?.(() => ({ canLeave: !dirtyRef.current }));
-  }, [p.registerLeaveGuard]);
+  const reader = useMemo(() => createCatalogueSettingsHttpReader(p.session.http), [p.session.http]);
+  const [categories, setCategories] = useState<readonly CatalogueSettingsCategory[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(p.initialRoute.selectedId ?? null);
 
   const onAccessFailure = useCallback((kind: 'unauthenticated' | 'forbidden') => {
     p.session.onAccessFailure({ kind });
   }, [p.session]);
+
+  const load = useCallback(async () => {
+    if (!scope.active) return;
+    setLoading(true);
+    setError(null);
+    const q = new LatestQuery<Record<string, never>, { readonly items: readonly CatalogueSettingsCategory[] }>({
+      scope,
+      execute: read => reader.readCategories(read),
+    });
+    try {
+      const outcome = await q.run({});
+      if (!scope.active) return;
+      if (outcome.status === 'success') setCategories(outcome.data.items);
+      else if (outcome.status === 'error') {
+        if (isAccessDeniedError(outcome.error)) onAccessFailure(outcome.error.kind === 'unauthenticated' ? 'unauthenticated' : 'forbidden');
+        else setError(readProductsErrorMessage(outcome.error, '商品分类读取失败'));
+      }
+    } finally {
+      q.dispose();
+      if (scope.active) setLoading(false);
+    }
+  }, [scope, reader, onAccessFailure]);
+
+  useEffect(() => { void load(); }, [load]);
 
   return (
     <UiListPage>
@@ -35,14 +60,24 @@ export function ProductCategoriesPageV2(p: V2RegisteredPageProps<ProductCategori
         title="商品分类"
         actions={<UiButton onClick={() => { window.location.hash = '#products'; }}>返回商品信息</UiButton>}
       />
-      <CategoryManagerPanelV2
+      {error ? (
+        <div className="nj-prod-drawer-alerts">
+          <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void load()}>重试</UiButton>}>{error}</UiAlertBar>
+        </div>
+      ) : null}
+      <ProductCategorySidebarV2
+        standalone
         scope={scope}
         http={p.session.http}
         principal={p.principal}
         configuration={p.configuration}
-        {...(p.initialRoute.selectedId ? { initialSelectedId: p.initialRoute.selectedId } : {})}
+        categories={categories}
+        loading={loading}
+        totalProducts={null}
+        selectedCategoryId={selectedId}
+        onSelectCategory={setSelectedId}
+        onCatalogueChanged={() => void load()}
         onAccessFailure={onAccessFailure}
-        onDirtyChange={d => { dirtyRef.current = d; }}
       />
     </UiListPage>
   );

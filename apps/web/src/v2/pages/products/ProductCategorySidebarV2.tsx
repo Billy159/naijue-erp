@@ -21,11 +21,12 @@ export function ProductCategorySidebarV2(p: {
   totalProducts: number | null;
   selectedCategoryId: string | null;
   onSelectCategory: (categoryId: string | null) => void;
-  onCollapse: () => void;
+  onCollapse?: () => void;
+  standalone?: boolean;
   onCatalogueChanged: () => void;
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
 }) {
-  const [managing, setManaging] = useState(false);
+  const [managing, setManaging] = useState(Boolean(p.standalone));
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [modal, setModal] = useState<
@@ -200,13 +201,13 @@ export function ProductCategorySidebarV2(p: {
   const canDragRows = Boolean(managing && readyOrder && !busy && !search.trim());
 
   return (
-    <aside className={`nj-prod-tree-aside${managing ? ' is-managing' : ''}`} aria-label="商品分类树">
+    <aside className={`nj-prod-tree-aside${managing ? ' is-managing' : ''}${p.standalone ? ' is-standalone' : ''}`} aria-label="商品分类树">
       <div className="nj-prod-tree-head">
         <span className={`nj-prod-tree-title${managing ? ' is-managing' : ''}`}>
           {managing ? '整理分类' : '商品分类'}
         </span>
         <div className="nj-prod-tree-head-ops">
-          {managing ? (
+          {managing && !p.standalone ? (
             <button
               type="button"
               className="nj-prod-tree-icon-btn"
@@ -215,7 +216,7 @@ export function ProductCategorySidebarV2(p: {
             >
               完成
             </button>
-          ) : (
+          ) : !p.standalone && p.onCollapse ? (
             <button
               type="button"
               className="nj-prod-tree-icon-btn is-muted"
@@ -227,7 +228,7 @@ export function ProductCategorySidebarV2(p: {
                 <path d="m15 18-6-6 6-6" />
               </svg>
             </button>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -475,7 +476,7 @@ export function ProductCategorySidebarV2(p: {
 
       <div className="nj-prod-tree-foot">
         <span className="nj-prod-hint" style={{ whiteSpace: 'nowrap' }}>共 {p.categories.length} 个分类</span>
-        {canManage ? (
+        {canManage && !p.standalone ? (
           <UiButton
             type="text"
             disabled={busy}

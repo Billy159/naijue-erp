@@ -4,14 +4,9 @@ import type {
   ProductBarcodeQuery,
   ProductBarcodeQueryResult,
   ProductBarcodeSkuPage,
-  ProductStockOverviewItem,
-  ProductStockOverviewQuery,
-  ProductStockOverviewResult,
 } from '../../../../../../packages/application/src/product-details-query-ports.ts';
 import { PRODUCT_MAINTENANCE_MAX_SKUS } from '../../../../../../packages/application/src/product-maintenance-validation.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
-import type { Selection } from '../../../inventory/contracts.ts';
-import { formatQuantity } from '../../../inventory/model.ts';
 import { LatestQuery } from '../../../loading/latest-query.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { createDictionaryHttpReader } from '../../../product-settings/size-groups/http-reader.ts';
@@ -604,121 +599,6 @@ export function ProductReadOnlyBarcodesPanelV2(p: {
           />
         </div>
       </UiModal>
-    </div>
-  );
-}
-
-export function ProductStockPanelV2(p: {
-  scope: ReadScope;
-  product: Selection | null;
-  reader: ProductFullPageReadOnlyReader['stock'];
-  denied: (err: HttpQueryError) => void;
-  onOpenInventory: (product: Selection) => void;
-  onTotalChange?: (totalText: string | null) => void;
-}) {
-  const [mode, setMode] = useState<'NON_ZERO' | 'ALL'>('NON_ZERO');
-  const [data, setData] = useState<ProductStockOverviewResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    const readOverview = p.reader?.readOverview;
-    if (!p.product || !readOverview || !p.scope.active) return;
-    setLoading(true);
-    setError(null);
-    const query = new LatestQuery<ProductStockOverviewQuery, ProductStockOverviewResult | null>({
-      scope: p.scope,
-      execute: read => readOverview(read),
-    });
-    try {
-      const outcome = await query.run({ productId: entityId('product', p.product.id), warehouseMode: 'ALL' });
-      if (!p.scope.active) return;
-      if (outcome.status === 'success') {
-        setData(outcome.data);
-        if (outcome.data) {
-          p.onTotalChange?.(outcome.data.total.state === 'KNOWN' ? formatQuantity(outcome.data.total.quantity!) : '未知');
-        }
-      } else if (outcome.status === 'error') {
-        if (isAccessDeniedError(outcome.error)) {
-          p.denied(outcome.error);
-          p.scope.dispose();
-        } else {
-          setError(readProductsErrorMessage(outcome.error, '库存读取失败'));
-        }
-      }
-    } finally {
-      query.dispose();
-      setLoading(false);
-    }
-  }, [p.product, p.reader, p.scope, p.denied, p.onTotalChange]);
-
-  useEffect(() => { void load(); }, [load]);
-
-  const columns = useMemo<readonly UiDataColumn<ProductStockOverviewItem>[]>(() => [
-    { key: 'warehouse', header: '仓库', render: r => r.warehouseName },
-    {
-      key: 'qty',
-      header: '现存量',
-      headerClassName: 'nj-align-right',
-      className: 'nj-tabular nj-align-right',
-      render: r => (r.state === 'KNOWN' ? `${formatQuantity(r.quantity!)} 件` : '未知'),
-    },
-  ], []);
-
-  if (!p.product) {
-    return <UiEmpty message="新商品保存后即可查看各仓现存量。" />;
-  }
-
-  const visibleItems = data
-    ? (mode === 'ALL' ? data.items : data.items.filter(row => row.state === 'UNKNOWN' || row.quantity !== '0'))
-    : [];
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {error ? (
-        <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void load()}>重试</UiButton>}>
-          {error}
-        </UiAlertBar>
-      ) : null}
-
-      <div className="nj-prod-sec-head">
-        <strong>
-          {data
-            ? `${data.coverage === 'ALL_BUSINESS_WAREHOUSES' ? '全仓总库存' : '当前可查看库存'}：${data.total.state === 'KNOWN' ? `${formatQuantity(data.total.quantity!)} 件` : '未知'}`
-            : (loading ? '正在读取库存…' : '分仓现存量')}
-        </strong>
-        <div className="nj-prod-inline-row">
-          <UiButton onClick={() => setMode(m => (m === 'ALL' ? 'NON_ZERO' : 'ALL'))}>
-            {mode === 'ALL' ? '仅看有库存' : '查看全部仓库'}
-          </UiButton>
-          <UiButton type="primary" onClick={() => p.onOpenInventory(p.product!)}>
-            查看详细库存
-          </UiButton>
-        </div>
-      </div>
-
-      <div className="nj-prod-table-box">
-        <UiDataTable<ProductStockOverviewItem>
-          ariaLabel="商品分仓现存量表"
-          rows={visibleItems}
-          columns={columns}
-          rowKey={r => r.warehouseId}
-          loading={loading}
-          empty={
-            <UiEmpty
-              message={
-                data?.counts.unknownWarehouses
-                  ? '存在未知库存，尚不能确认全仓为 0'
-                  : !data?.counts.authorizedWarehouses
-                    ? '当前暂无可查看仓库'
-                    : data?.coverage === 'ALL_BUSINESS_WAREHOUSES'
-                      ? '各仓库当前库存为 0'
-                      : '当前可查看仓库库存为 0'
-              }
-            />
-          }
-        />
-      </div>
     </div>
   );
 }
