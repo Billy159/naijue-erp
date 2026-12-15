@@ -5,9 +5,9 @@ import type { DictionaryListQuery } from '../../../../packages/application/src/d
 import { CURRENT_FORM_SAVED_EDIT_SKU_WIRE_FIELDS } from '../../../../packages/application/src/current-form-ports.ts';
 import { validateDictionaryPage, validateDictionarySizeGroup } from '../../../../packages/application/src/dictionary-read-validation.ts';
 import type { CurrentFormBarcodeQuery, CurrentFormBarcodeResult, CurrentFormPage, CurrentFormProduct, CurrentFormProductQuery, CurrentFormProductSkuQuery, CurrentFormSku,
-  CurrentFormSkuBatchQuery, CurrentFormSavedEditSkuBatch, CurrentFormSavedEditProduct, CurrentSalesReferenceItem, CurrentSalesReferenceQuery, CurrentTransferWarehouse, CurrentTransferWarehouseQuery } from '../../../../packages/application/src/current-form-ports.ts';
+  CurrentFormSkuBatchQuery, CurrentFormSavedEditSkuBatch, CurrentFormSavedEditProduct, CurrentFormWarehouseStockQuery, CurrentFormWarehouseStockResult, CurrentSalesReferenceItem, CurrentSalesReferenceQuery, CurrentTransferWarehouse, CurrentTransferWarehouseQuery } from '../../../../packages/application/src/current-form-ports.ts';
 import { parseCurrentSalesReferenceQuery, parseCurrentTransferWarehouseQuery, parseCurrentFormProductQuery,
-  parseCurrentFormProductSkuQuery, parseCurrentFormSkuBatchQuery, parseCurrentFormBarcodeQuery } from '../../../../packages/application/src/current-form-validation.ts';
+  parseCurrentFormProductSkuQuery, parseCurrentFormSkuBatchQuery, parseCurrentFormBarcodeQuery, parseCurrentFormWarehouseStockQuery } from '../../../../packages/application/src/current-form-validation.ts';
 import { entityId } from '../../../../packages/domain/src/values.ts';
 import type { EntityKind, EntityId } from '../../../../packages/domain/src/values.ts';
 import { createHttpJsonQuery } from '../transport/http-query.ts';
@@ -168,6 +168,24 @@ export function createCurrentFormHttpReader(options: HttpQueryOptions) {
         }
         if ((row.state !== 'NOT_FOUND' && row.state !== 'UNAVAILABLE') || row.binding !== null || row.sku !== null) invalid();
         return Object.freeze({ state: row.state, barcode: parsed.barcode, binding: null, sku: null });
+      });
+    },
+    readWarehouseStock(parameters: CurrentFormWarehouseStockQuery, signal: AbortSignal): Promise<CurrentFormWarehouseStockResult> {
+      const parsed = parseCurrentFormWarehouseStockQuery(parameters);
+      return http.post('/current-form/warehouse-stock/query', parsed, signal, value => {
+        const row = object(value, ['warehouseId', 'allowNegativeStock', 'balances']);
+        const warehouseId = id('warehouse', row.warehouseId);
+        if (warehouseId !== parsed.warehouseId) invalid();
+        const allowNegativeStock = boolean(row.allowNegativeStock);
+        if (!row.balances || typeof row.balances !== 'object' || Array.isArray(row.balances) || Object.getPrototypeOf(row.balances) !== Object.prototype) invalid();
+        const rawBalances = row.balances as Record<string, unknown>;
+        const balances: Record<string, string> = {};
+        for (const skuId of parsed.skuIds) {
+          const qty = rawBalances[skuId];
+          if (typeof qty !== 'string' || !/^-?(?:0|[1-9]\d*)$/.test(qty)) invalid();
+          balances[skuId] = qty;
+        }
+        return Object.freeze({ warehouseId, allowNegativeStock, balances: Object.freeze(balances) });
       });
     },
     readSalesReferences(parameters: CurrentSalesReferenceQuery, signal: AbortSignal) {

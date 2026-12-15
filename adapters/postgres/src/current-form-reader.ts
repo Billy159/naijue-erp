@@ -6,11 +6,11 @@ import { readCurrentRecentAccount } from "./current-account-recommendations.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { CurrentFormBarcodeQuery, CurrentFormBarcodeResult, CurrentFormAuthorization, CurrentFormLineContext, CurrentFormIdentity, CurrentFormIntent, CurrentFormPage,
   CurrentFormProduct, CurrentFormProductQuery, CurrentFormProductSkuQuery, CurrentFormReader, CurrentFormReadGrant,
-  CurrentFormSku, CurrentFormSkuBatchQuery, CurrentFormSavedEditSkuBatch, CurrentFormSavedEditProduct, CurrentFormWholesalePrice, CurrentSalesReferenceItem, CurrentSalesReferenceQuery,
+  CurrentFormSku, CurrentFormSkuBatchQuery, CurrentFormSavedEditSkuBatch, CurrentFormSavedEditProduct, CurrentFormWarehouseStockQuery, CurrentFormWarehouseStockResult, CurrentFormWholesalePrice, CurrentSalesReferenceItem, CurrentSalesReferenceQuery,
   CurrentTransferWarehouse, CurrentTransferWarehouseQuery } from "../../../packages/application/src/current-form-ports.ts";
 import { activeCurrentFormRead, checkedCurrentFormActor, checkedCurrentFormGrant, parseCurrentFormProductQuery,
   parseCurrentFormProductSkuQuery, parseCurrentFormSkuBatchQuery, parseCurrentSalesReferenceQuery,
-  parseCurrentTransferWarehouseQuery, parseCurrentFormBarcodeQuery } from "../../../packages/application/src/current-form-validation.ts";
+  parseCurrentTransferWarehouseQuery, parseCurrentFormBarcodeQuery, parseCurrentFormWarehouseStockQuery } from "../../../packages/application/src/current-form-validation.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { effectiveOperationalRole, hasAnyStaffRole, tryNormalizeStaffRoles, type StaffRole } from "../../../packages/domain/src/roles.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
@@ -646,6 +646,44 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
         || !booleanValue(row.color_enabled) || !booleanValue(row.fit_enabled) || !booleanValue(row.references_retained) || (!this.runtime27Ordinary && !booleanValue(row.source_published))
         || row.member_size_id !== row.size_id) return empty("UNAVAILABLE");
       return Object.freeze({ state: "FOUND", barcode: parameters.barcode, binding: Object.freeze({ id: bindingId, kind: row.barcode_kind }), sku: sku(row) });
+    });
+  }
+  readWarehouseStock(actor: ActorContext, input: CurrentFormWarehouseStockQuery, signal: AbortSignal): Promise<CurrentFormWarehouseStockResult> {
+    const parameters = parseCurrentFormWarehouseStockQuery(input);
+    return this.snapshot(actor, { kind: "warehouse-stock", parameters }, signal, async (query, _identity, grant) => {
+      const whRows = (await query(
+        `/* current-form:warehouse-stock-policy */ SELECT w.id, w.hall_id, h.allow_negative_stock
+         FROM naijue_erp.warehouse w
+         JOIN naijue_erp.hall h ON h.id = w.hall_id
+         WHERE w.id = $1::uuid
+         LIMIT 2`,
+        [parameters.warehouseId],
+      )).rows;
+      if (whRows.length !== 1) denied();
+      const wh = whRows[0]!;
+      const hallId = id("hall", wh.hall_id);
+      if (grant.kind === "halls" && !grant.hallIds.includes(hallId)) denied();
+      const allowNegativeStock = booleanValue(wh.allow_negative_stock);
+      const balances: Record<string, string> = {};
+      for (const skuId of parameters.skuIds) balances[skuId] = "0";
+      if (parameters.skuIds.length > 0) {
+        const rows = (await query(
+          `/* current-form:warehouse-stock-balances */ SELECT b.sku_id, b.quantity::text AS quantity
+           FROM naijue_erp.inventory_balance b
+           WHERE b.warehouse_id = $1::uuid AND b.sku_id = ANY($2::uuid[])`,
+          [parameters.warehouseId, parameters.skuIds],
+        )).rows;
+        for (const row of rows) {
+          const skuId = id("sku", row.sku_id);
+          requireDomain(typeof row.quantity === "string" && /^-?(?:0|[1-9]\d*)$/.test(row.quantity), "INVALID_DATABASE_VALUE", "Expected exact integer stock quantity");
+          balances[skuId] = row.quantity;
+        }
+      }
+      return Object.freeze({
+        warehouseId: parameters.warehouseId,
+        allowNegativeStock,
+        balances: Object.freeze(balances),
+      });
     });
   }
 }

@@ -4,7 +4,7 @@ import type { EntityId, EntityKind } from "../../domain/src/values.ts";
 import type { ActorContext } from "./ports.ts";
 import { CURRENT_FORM_MAX_TARGET_SKUS } from "./current-form-ports.ts";
 import type { CurrentFormBarcodeContext, CurrentFormBarcodeQuery, CurrentFormContext, CurrentFormLineContext, CurrentFormProductQuery, CurrentFormProductSkuQuery, CurrentFormReadGrant,
-  CurrentFormSearch, CurrentFormSkuBatchQuery, CurrentSalesReferenceQuery, CurrentTransferWarehouseQuery } from "./current-form-ports.ts";
+  CurrentFormSearch, CurrentFormSkuBatchQuery, CurrentSalesReferenceQuery, CurrentTransferWarehouseQuery, CurrentFormWarehouseStockQuery } from "./current-form-ports.ts";
 
 function invalid(): never { throw new DomainError("INVALID_CURRENT_FORM_QUERY", "Invalid current form query"); }
 function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
@@ -90,6 +90,13 @@ export function parseCurrentFormBarcodeQuery(value: unknown): CurrentFormBarcode
     target = Object.freeze({ kind: "SALES", hallId: id("hall", c.hallId), warehouseId: id("warehouse", c.warehouseId) });
   }
   return Object.freeze({ context: target, barcode: row.barcode });
+}
+export function parseCurrentFormWarehouseStockQuery(value: unknown): CurrentFormWarehouseStockQuery {
+  const row = record(value, ["warehouseId", "skuIds"]);
+  if (!Array.isArray(row.skuIds) || row.skuIds.length < 1 || row.skuIds.length > CURRENT_FORM_MAX_TARGET_SKUS) invalid();
+  const skuIds = row.skuIds.map((item: unknown) => id("sku", item));
+  if (new Set(skuIds).size !== skuIds.length) invalid();
+  return Object.freeze({ warehouseId: id("warehouse", row.warehouseId), skuIds: Object.freeze(skuIds) });
 }
 export function checkedCurrentFormActor(value: ActorContext): ActorContext {
   try {

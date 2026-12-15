@@ -69,7 +69,7 @@ export class SalesCommandWorkspace {
     })) { this.#notice('保留原收退账户及明细时，不能替换原付款方式编号。'); return false; }
     this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, draft }), notice: null }); return true;
   }
-  submit(action: SalesCommandDto['action']): Promise<boolean> { return this.#submit(action); }
+  submit(action: SalesCommandDto['action'], options?: { readonly confirmNegativeStock?: true }): Promise<boolean> { return this.#submit(action, undefined, options); }
   submitProposal(value: NativeSalesSaveProposal, beforeDispatch?: () => boolean): Promise<boolean> {
     const editor = this.#state.editor, header = editor?.detail?.document.header;
     if (!this.#active() || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || this.#state.stale || editor?.current || editor && editor.phase !== 'ready') return Promise.resolve(false);
@@ -89,7 +89,7 @@ export class SalesCommandWorkspace {
   submitPreparedExistingSave(beforeDispatch: () => boolean): Promise<boolean> {
     return this.#state.editor?.mode === 'EXISTING' && typeof beforeDispatch === 'function' ? this.#submit('SAVE', beforeDispatch) : Promise.resolve(false);
   }
-  async #submit(action: SalesCommandDto['action'], beforeDispatch?: () => boolean): Promise<boolean> {
+  async #submit(action: SalesCommandDto['action'], beforeDispatch?: () => boolean, options?: { readonly confirmNegativeStock?: true }): Promise<boolean> {
     const editor = this.#state.editor;
     if (!this.#active() || !editor || editor.phase !== 'ready' || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || editor.current || this.#state.stale) return false;
     const detail = editor.detail, header = detail?.document.header;
@@ -109,7 +109,7 @@ export class SalesCommandWorkspace {
       const requestKey = this.#options.newRequestKey();
       if (!validRequestKey(requestKey) || this.#usedKeys.has(requestKey) || this.#usedKeys.size >= 1024) throw new Error();
       command = validateSalesCommand(action === 'SAVE' ? { action, requestKey, expectedVersion: header?.version ?? null, draft: editor.draft! }
-        : { action, requestKey, expectedVersion: header!.version, salesId: editor.salesId });
+        : { action, requestKey, expectedVersion: header!.version, salesId: editor.salesId, ...(action === 'APPROVE' && options?.confirmNegativeStock ? { confirmNegativeStock: true as const } : {}) });
       this.#usedKeys.add(requestKey);
     } catch { this.#notice('无法准备新的操作身份或合同，未发送请求。'); return false; }
     return this.#send(command, false, beforeDispatch);
@@ -220,7 +220,8 @@ export class SalesCommandWorkspace {
           : safe.code === 'BELOW_MINIMUM_PRICE' ? '有商品成交单价低于最低售价，营业员无法审核，请先保存草稿并联系仓库人员或管理员审核。'
           : safe.code === 'SKU_UNAVAILABLE' ? '单据里有已停用或不存在的商品规格，请核对后重选。'
           : safe.code === 'SALES_REFERENCE_UNAVAILABLE' ? '所选营业厅、客户、仓库、营业员或收款账户已停用，请重新选择。'
-          : safe.code === 'INSUFFICIENT_STOCK' ? '出库仓库存不足，暂时无法审核。'
+          : safe.code === 'INSUFFICIENT_STOCK' ? '出库仓库存不足，当前营业厅不允许负库存审核。'
+          : safe.code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED' ? '审核后将产生负库存，请核对当前库存并二次确认后再审核。'
           : safe.code === 'SETTLEMENT_METHOD_MISMATCH' ? '所选资金账户和支付方式不匹配，请重新选择。'
             : safe.code === 'UNKNOWN_SETTLEMENT_FACTS' ? '收退款缺少支付方式信息，请补全后再保存。'
             : safe.code === 'HISTORICAL_SETTLEMENT_FACTS_MISSING' ? '历史单据缺少收退款记录，请补录实际收退款后再审核。'

@@ -51,11 +51,20 @@ export function parseTransferCommand(body: unknown, actor: TransferActor): Trans
     if((proposal.transferId===null)!==(expectedVersion===null))invalid();
     return {actor,action,requestKey:parseRequestKey(row.requestKey),expectedVersion,proposal};
   }
-  const row = object(body, ["action", "requestKey", "expectedVersion", action === "SAVE" ? "draft" : "transferId"]);
+  const allowConfirm = action === "APPROVE" && Object.hasOwn(body, "confirmNegativeStock");
+  const row = object(body, ["action", "requestKey", "expectedVersion", action === "SAVE" ? "draft" : "transferId", ...(allowConfirm ? ["confirmNegativeStock"] : [])]);
   const requestKey = parseRequestKey(row.requestKey);
   if (action === "SAVE") {
     const expectedVersion = row.expectedVersion === null ? null : version(integer(row.expectedVersion));
     return { actor, action, requestKey, expectedVersion, draft: draft(row.draft, expectedVersion !== null) };
   }
-  return { actor, action, requestKey, expectedVersion: version(integer(row.expectedVersion)), transferId: id("transfer", row.transferId) };
+  if (allowConfirm && row.confirmNegativeStock !== true) invalid();
+  return {
+    actor,
+    action,
+    requestKey,
+    expectedVersion: version(integer(row.expectedVersion)),
+    transferId: id("transfer", row.transferId),
+    ...(allowConfirm ? { confirmNegativeStock: true as const } : {}),
+  };
 }

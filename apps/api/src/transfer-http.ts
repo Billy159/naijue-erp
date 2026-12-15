@@ -1,3 +1,4 @@
+import { NegativeStockError } from "../../../packages/domain/src/negative-stock-error.ts";
 import { DOCUMENT_PREPARE_MAX_REQUEST_BYTES, DOCUMENT_COMMAND_MAX_REQUEST_BYTES, DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH, documentPreparedDraftFitsSaveBudget } from "../../../packages/application/src/document-payload-budget.ts";
 import { parseNativeTransferExistingProposal } from "../../../packages/application/src/native-transfer-preparation.ts";
 import type { NativeTransferCreateProposal, NativeTransferExistingProposal, NativeTransferExistingPrepared } from "../../../packages/application/src/native-transfer-preparation.ts";
@@ -25,7 +26,7 @@ const statuses: Readonly<Record<string, number>> = {
   PRODUCT_EVIDENCE_CAPACITY_EXCEEDED: 409, PRODUCT_EVIDENCE_CAPACITY_NOT_READY: 503, DOCUMENT_BARCODE_SCHEMA_NOT_READY: 503,
   NATIVE_CATALOGUE_FACTS_UNAVAILABLE: 409, TRANSFER_PAYLOAD_TOO_LARGE: 413, INVALID_HTTP_INPUT: 400, INVALID_ID: 400, INVALID_QUANTITY: 400, QUANTITY_OVERFLOW: 422,
   INVALID_VERSION: 400, INVALID_BUSINESS_DATE: 400, FORBIDDEN: 403, DESTINATION_SCOPE_FORBIDDEN: 403, DOCUMENT_NOT_FOUND: 404, RECEIPT_NOT_FOUND: 404,
-  VERSION_CONFLICT: 409, IDEMPOTENCY_CONFLICT: 409, INVALID_STATE: 409, HISTORICAL_POSTING_NOT_IMPLEMENTED: 409, INVENTORY_NOT_READY: 409, MISSING_POSTING_PROVENANCE: 409,
+  VERSION_CONFLICT: 409, IDEMPOTENCY_CONFLICT: 409, INVALID_STATE: 409, INSUFFICIENT_STOCK: 409, NEGATIVE_STOCK_CONFIRMATION_REQUIRED: 409, HISTORICAL_POSTING_NOT_IMPLEMENTED: 409, INVENTORY_NOT_READY: 409, MISSING_POSTING_PROVENANCE: 409,
   UNKNOWN_SNAPSHOT_FACTS: 409, BASELINE_COVERAGE_UNKNOWN: 409, INVALID_NUMBER: 422, SAME_WAREHOUSE: 422, EMPTY_DOCUMENT: 422, INVALID_TRANSFER_LINE: 422,
   INVALID_LINES: 422, INVALID_LINE: 422, FOREIGN_LINE_ID: 422, INVALID_STOCK_EFFECT: 422, WAREHOUSE_UNAVAILABLE: 409, SKU_UNAVAILABLE: 409,
   NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE: 409, TRANSFER_SNAPSHOT_MISMATCH: 409,
@@ -56,6 +57,9 @@ export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyP
       authFailureMessage: "Trusted authentication failed",
       missingContextMessage: "Missing trusted actor",
       domainErrorMessage: (code, status) => status === 403 ? "Access denied" : code === "TRANSFER_PAYLOAD_TOO_LARGE" ? "Prepared transfer exceeds the supported payload size" : "Transfer request rejected",
+      domainErrorExtra: error => error instanceof NegativeStockError
+        ? { negativeStock: { allowNegativeStock: error.allowNegativeStock, shortages: error.shortages } }
+        : undefined,
       internalErrorMessage: "The request could not be completed",
     });
     if (prepare) app.post("/transfers/prepare-create", { bodyLimit: DOCUMENT_PREPARE_MAX_REQUEST_BYTES }, async (request, reply) => {

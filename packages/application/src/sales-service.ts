@@ -3,7 +3,7 @@ import { hasCompleteHistoricalMonetaryFacts, loadHistoricalSaleOrigin, isHistori
 import { assertActiveSalesWrite, isRetiredSalesExchange, parseNativeSalesSaveProposal, prepareNativeSalesOnTransaction } from './native-sales-preparation.ts';
 import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.ts';
 import { businessDate } from '../../domain/src/values.ts';
-import { applyInventoryEntry, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
+import { applyInventoryEntry, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
 import type { InventoryLedgerRow } from "../../domain/src/inventory.ts";
@@ -221,6 +221,9 @@ export function createSalesService(dependencies: SalesDependencies): {
           next = { ...next, header: { ...next.header, updatedAt: timestamp, approvedAt: command.action === "APPROVE" ? timestamp : null } };
           const effects: readonly InventoryLedgerRow[] = posting.ledgerIntents.map(({ intentKey: _intentKey, ...intent }) => ({ ...intent, id: newId("ledger"), postedAt: timestamp }));
           await assertPostingCoverage(tx, effects);
+          if (command.action === "APPROVE") {
+            await assertApprovalNegativeStockPolicy(tx, effects, command.confirmNegativeStock === true);
+          }
           requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
           for (const entry of effects) { await applyInventoryEntry(tx, entry); entryIds.push(entry.id); }
         } else if (isPostingAction) {

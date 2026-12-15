@@ -55,7 +55,7 @@ export function registerTransferRoutes(app: FastifyInstance, input: TransferRout
     const baseTransfers: TransferDependencies = {
       ...documentCommands.transfers,
       now,
-      unitOfWork: new PostgresTransferUnitOfWork(pool, issuer ? { runtime27: issuer.runtime27 } : undefined, "EXACT35"),
+      unitOfWork: new PostgresTransferUnitOfWork(pool, issuer ? { runtime27: issuer.runtime27 } : undefined, "EXACT35", true),
     };
     if (typeof baseTransfers.references?.assertValid !== "function") {
       throw new TypeError("Document commands require complete transfer reference validation");

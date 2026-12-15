@@ -1,7 +1,7 @@
 import type { CurrentFormAuthorization, CurrentFormLineContext, CurrentFormBarcodeContext, CurrentFormIntent } from "./current-form-ports.ts";
 import { activeCurrentFormRead, checkedCurrentFormActor, parseCurrentFormProductQuery,
   parseCurrentFormProductSkuQuery, parseCurrentFormSkuBatchQuery, parseCurrentSalesReferenceQuery,
-  parseCurrentTransferWarehouseQuery, parseCurrentFormBarcodeQuery } from "./current-form-validation.ts";
+  parseCurrentTransferWarehouseQuery, parseCurrentFormBarcodeQuery, parseCurrentFormWarehouseStockQuery } from "./current-form-validation.ts";
 import { DomainError } from "../../domain/src/errors.ts";
 import { entityId } from "../../domain/src/values.ts";
 
@@ -24,6 +24,7 @@ function formContext(intent: CurrentFormIntent): CurrentFormLineContext | Curren
     case "sku-batch": return parseCurrentFormSkuBatchQuery(intent.parameters).context;
     case "saved-edit-sku-batch": return parseCurrentFormSkuBatchQuery(intent.parameters).context;
     case "barcode": return parseCurrentFormBarcodeQuery(intent.parameters).context;
+    case "warehouse-stock": parseCurrentFormWarehouseStockQuery(intent.parameters); return { kind: "TRANSFER" };
     default: return denied();
   }
 }

@@ -1207,3 +1207,51 @@
   display: flex;
   gap: 8px;
 }
+.td-stock-bubble-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 0;
+}
+.td-stock-bubble {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-warning-bg);
+  border: 1px solid var(--nj-color-warning);
+  color: var(--nj-color-warning-text);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.td-stock-bubble.is-blocking {
+  background: var(--nj-color-error-bg);
+  border-color: var(--nj-color-error-text);
+  color: var(--nj-color-error-text);
+}
+.td-confirm-list {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: var(--nj-radius-control);
+  background: var(--nj-color-surface-header);
+  border: 1px solid var(--nj-color-border-row);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--nj-font-size-small);
+  font-variant-numeric: tabular-nums;
+}
+.td-confirm-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.td-confirm-item strong {
+  color: var(--nj-color-error-text);
+  white-space: nowrap;
+}

@@ -118,7 +118,12 @@ export function validateSalesCommand(value: unknown): SalesCommandDto {
   const action = (copy as { action?: unknown } | null)?.action;
   choice(action, ['SAVE', 'APPROVE', 'UNAPPROVE', 'VOID']);
   const proposal = action === 'SAVE' && Object.hasOwn(copy as object, 'proposal');
-  const row = object(copy, ['action', 'requestKey', 'expectedVersion', action === 'SAVE' ? proposal ? 'proposal' : 'draft' : 'salesId']);
+  const hasConfirmNeg = action === 'APPROVE' && Object.hasOwn(copy as object, 'confirmNegativeStock');
+  const row = object(copy, [
+    'action', 'requestKey', 'expectedVersion',
+    action === 'SAVE' ? proposal ? 'proposal' : 'draft' : 'salesId',
+    ...(hasConfirmNeg ? ['confirmNegativeStock'] : []),
+  ]);
   if (!validRequestKey(row.requestKey)) invalid();
   if (action === 'SAVE') {
     if (row.expectedVersion !== null && !version(row.expectedVersion)) invalid();
@@ -127,7 +132,11 @@ export function validateSalesCommand(value: unknown): SalesCommandDto {
       if ((parsed.salesId === null) !== (row.expectedVersion === null)) invalid();
       row.proposal = parsed;
     } else row.draft = validateSalesDraft(row.draft, row.expectedVersion === null ? {} : { existingWire: true });
-  } else { if (!version(row.expectedVersion)) invalid(); id(row.salesId); }
+  } else {
+    if (!version(row.expectedVersion)) invalid();
+    id(row.salesId);
+    if (hasConfirmNeg && row.confirmNegativeStock !== true) invalid();
+  }
   return frozenSnapshot(copy as SalesCommandDto);
 }
 export function validateSalesResult(value: unknown, command: SalesCommandDto): SalesCommandResultDto {

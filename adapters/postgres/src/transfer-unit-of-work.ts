@@ -55,8 +55,10 @@ export class PostgresTransferUnitOfWork implements TransferUnitOfWork {
   private readonly pool: PgSalesPool;
   private readonly runtime27: Runtime27CommandCapability | undefined;
   private readonly anchorProfile: PublishedDocumentAnchorProfile;
-  constructor(pool: PgSalesPool, options?: { readonly runtime27: Runtime27CommandCapability }, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27') {
+  private readonly enforceNegativeStockPolicy: boolean;
+  constructor(pool: PgSalesPool, options?: { readonly runtime27: Runtime27CommandCapability }, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27', enforceNegativeStockPolicy = false) {
     this.anchorProfile = anchorProfile;
+    this.enforceNegativeStockPolicy = enforceNegativeStockPolicy;
     this.pool = pool;
     if (options !== undefined) {
       if (!options || Object.getPrototypeOf(options) !== Object.prototype || Object.keys(options).length !== 1 || !Object.hasOwn(options, 'runtime27')) {
@@ -74,7 +76,7 @@ export class PostgresTransferUnitOfWork implements TransferUnitOfWork {
     const client = await this.pool.connect(); let tx: PostgresTransferTransaction | undefined;
     let began = false; let commitAttempted = false; let discard: Error | undefined;
     try {
-      tx = new PostgresTransferTransaction(client, this.pool, this.runtime27, this.anchorProfile);
+      tx = new PostgresTransferTransaction(client, this.pool, this.runtime27, this.anchorProfile, this.enforceNegativeStockPolicy);
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
       if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       if (beforeWork) await beforeWork(client);
@@ -123,9 +125,20 @@ class PostgresTransferTransaction implements TransferTransaction {
   private readonly client: PgSalesClient;
   private readonly standardCatalogue: ReturnType<typeof createStandardCatalogue27TransactionProof> | undefined;
   private readonly specificationPool: PgSalesPool | undefined;
-  constructor(client: PgSalesClient, pool?: PgSalesPool, runtime27?: Runtime27CommandCapability, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27') {
+  readonly getWarehouseAllowNegativeStock?: (warehouseId: EntityId<"warehouse">) => Promise<boolean>;
+  constructor(client: PgSalesClient, pool?: PgSalesPool, runtime27?: Runtime27CommandCapability, anchorProfile: PublishedDocumentAnchorProfile = 'EXACT27', enforceNegativeStockPolicy = false) {
     this.anchorProfile = anchorProfile;
     this.runtime27 = runtime27;
+    if (enforceNegativeStockPolicy) {
+      this.getWarehouseAllowNegativeStock = async (warehouseId: EntityId<"warehouse">): Promise<boolean> => {
+        requireDomain(this.active && this.balancesLocked, "TRANSACTION_SCOPE", "Lock balances before negative-stock policy lookup");
+        const rows = (await this.query(
+          "/* transfer:negative-stock-policy */ SELECT h.allow_negative_stock FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id = w.hall_id WHERE w.id = $1::uuid LIMIT 2",
+          [warehouseId],
+        )).rows;
+        return rows.length === 1 && rows[0]!.allow_negative_stock === true;
+      };
+    }
     this.standardCatalogue = runtime27 ? createStandardCatalogue27TransactionProof(client, runtime27, () => requireDomain(this.active, 'TRANSACTION_CLOSED', 'Runtime27 catalogue cannot outlive original transaction')) : undefined;
     this.client = client;
     this.balances = runtime27

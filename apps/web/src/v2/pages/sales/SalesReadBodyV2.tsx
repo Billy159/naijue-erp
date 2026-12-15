@@ -396,6 +396,7 @@ export function SalesReadBodyV2(p: {
                       const amtMinor = BigInt(line.lineAmount);
                       const discountText = formatSalesReadOnlyDiscount(line);
                       const active = p.activeRowKey === line.id;
+                      const stockHint = p.stockHintsByLineId?.[line.id];
 
                       return (
                         <tr key={line.id} className={active ? 'is-active-view' : undefined}>
@@ -410,7 +411,17 @@ export function SalesReadBodyV2(p: {
                           <td title={fit}>{fit}</td>
                           <td title={size}>{size}</td>
                           <td className={`is-right nj-tabular${qtyNeg ? ' sales-neg-num' : ''}`}>
-                            <span className="sales-sku-qty-ro">{line.quantity}</span>
+                            <div className="sales-qty-bubble-wrap">
+                              <span className="sales-sku-qty-ro">{line.quantity}</span>
+                              {stockHint ? (
+                                <span
+                                  className={`sales-stock-bubble${stockHint.blocking ? ' is-blocking' : ''}`}
+                                  title={`当前库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件`}
+                                >
+                                  当前库存 {stockHint.currentStock} 件
+                                </span>
+                              ) : null}
+                            </div>
                           </td>
                           <td className="is-right nj-tabular">
                             <span className="sales-mx-ref-val">

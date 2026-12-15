@@ -71,13 +71,22 @@ export function parseSalesCommand(body: unknown, actor: ActorContext): SalesComm
     if((proposal.salesId===null)!==(expectedVersion===null))invalid();
     return {actor,action,requestKey:parseRequestKey(row.requestKey),expectedVersion,proposal};
   }
-  const row = object(body, ["action", "requestKey", "expectedVersion", action === "SAVE" ? "draft" : "salesId"]);
+  const allowConfirm = action === "APPROVE" && Object.hasOwn(body, "confirmNegativeStock");
+  const row = object(body, ["action", "requestKey", "expectedVersion", action === "SAVE" ? "draft" : "salesId", ...(allowConfirm ? ["confirmNegativeStock"] : [])]);
   const requestKey = parseRequestKey(row.requestKey);
   if (action === "SAVE") {
     const expectedVersion = row.expectedVersion === null ? null : version(integer(row.expectedVersion));
     return { actor, action, requestKey, expectedVersion, draft: draft(row.draft, expectedVersion !== null) };
   }
-  return { actor, action, requestKey, expectedVersion: version(integer(row.expectedVersion)), salesId: id("sales", row.salesId) };
+  if (allowConfirm && row.confirmNegativeStock !== true) invalid();
+  return {
+    actor,
+    action,
+    requestKey,
+    expectedVersion: version(integer(row.expectedVersion)),
+    salesId: id("sales", row.salesId),
+    ...(allowConfirm ? { confirmNegativeStock: true as const } : {}),
+  };
 }
 export function assertNoQuery(query: unknown): void {
   if (query === null || typeof query !== "object" || Array.isArray(query) || Object.keys(query).length !== 0) invalid();

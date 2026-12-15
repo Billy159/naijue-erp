@@ -91,6 +91,10 @@ export function formatBatchApproveError(docLabel: string, error: DomainError): s
       return `未找到该${docLabel}，可能已被删除或移除。`;
     case "BELOW_MINIMUM_PRICE":
       return "有商品成交单价低于最低售价，营业员无法审核，请联系仓库人员或管理员审核。";
+    case "INSUFFICIENT_STOCK":
+      return "有商品当前库存不足，且出库营业厅不允许负库存审核，请打开单据查看各款库存后再处理。";
+    case "NEGATIVE_STOCK_CONFIRMATION_REQUIRED":
+      return "审核后将产生负库存，请打开单据核对当前库存并二次确认后再审核。";
     case "CREDIT_LIMIT_EXCEEDED":
       return "客户当前欠款加上本单挂账超出信用额度，无法审核。";
     case "SETTLEMENT_MISMATCH":

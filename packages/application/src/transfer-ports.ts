@@ -23,7 +23,7 @@ export type TransferDraftHeader = Pick<RuntimeTransferHeader, "id" | "number" | 
 export interface TransferDraft { readonly header: TransferDraftHeader; readonly lines: readonly TransferLineRow[] }
 export type LegacyTransferCommand = { readonly actor: TransferActor; readonly requestKey: string } & (
   { readonly action: "SAVE"; readonly expectedVersion: Version | null; readonly draft: TransferDraft }
-  | { readonly action: "APPROVE" | "UNAPPROVE" | "VOID"; readonly transferId: EntityId<"transfer">; readonly expectedVersion: Version }
+  | { readonly action: "APPROVE" | "UNAPPROVE" | "VOID"; readonly transferId: EntityId<"transfer">; readonly expectedVersion: Version; readonly confirmNegativeStock?: true }
 );
 export type TransferCommand = LegacyTransferCommand | { readonly actor: TransferActor; readonly requestKey: string;
   readonly action: 'SAVE'; readonly expectedVersion: Version | null; readonly proposal: NativeTransferSaveProposal };
