@@ -6,7 +6,6 @@ import type { ProductPriceDetails } from '../../../../../../packages/application
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { copyProductCode } from '../../../components/copy-product-code.ts';
-import type { Selection } from '../../../inventory/contracts.ts';
 import type { ProductBasics, ProductImages, ProductSpecifications } from '../../../inventory/product-contracts.ts';
 import { LatestQuery } from '../../../loading/latest-query.ts';
 import type { ReadContext, ReadScope } from '../../../loading/read-scope.ts';
@@ -55,7 +54,6 @@ import {
 import {
   clearPendingProductCommand,
   isAccessDeniedError,
-  pickCoverThumbnailUrl,
   readPendingProductCommand,
   readProductsErrorMessage,
   retainPendingProductCommand,
@@ -73,7 +71,7 @@ import {
   shapeOptionsForCategoryPath,
 } from './routes-core.ts';
 
-type RightStageTab = 'barcodes' | 'images';
+type DrawerTab = 'info' | 'prices' | 'specs' | 'images';
 const POPUP_ALIGN = { bottom: 4, top: 4 } as const;
 
 const newReqKey = () =>
@@ -307,7 +305,7 @@ function RemoteCandidateSelect(p: {
 }
 
 /* =========================================================
- * 对外入口：根据权限自动路由到「双栏编辑/新建」或「双栏只读查看」
+ * 对外入口：根据权限自动路由到「四页签编辑/新建」或「四页签只读查看」
  * ========================================================= */
 export function ProductWorkbenchDrawerV2(p: {
   visible: boolean;
@@ -321,9 +319,7 @@ export function ProductWorkbenchDrawerV2(p: {
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   onDirtyChange: (dirty: boolean) => void;
   onSaved: (productId: string) => void;
-  onDeleted: () => void;
   onCatalogueChanged: () => void;
-  onOpenInventory: (product: Selection) => void;
   onClose: () => void;
 }) {
   const canEdit = canMaintainProducts(p.principal, p.configuration);
@@ -347,7 +343,6 @@ export function ProductWorkbenchDrawerV2(p: {
         principal={p.principal}
         configuration={p.configuration}
         onAccessFailure={p.onAccessFailure}
-        onOpenInventory={p.onOpenInventory}
         onClose={p.onClose}
       />
     );
@@ -365,16 +360,14 @@ export function ProductWorkbenchDrawerV2(p: {
       onAccessFailure={p.onAccessFailure}
       onDirtyChange={p.onDirtyChange}
       onSaved={p.onSaved}
-      onDeleted={p.onDeleted}
       onCatalogueChanged={p.onCatalogueChanged}
-      onOpenInventory={p.onOpenInventory}
       onClose={p.onClose}
     />
   );
 }
 
 /* =========================================================
- * A. 可编辑双栏建档台（新增 / 编辑）
+ * A. 可编辑四页签建档抽屉（商品信息 / 商品价格 / 颜色与尺码 / 商品图片）
  * ========================================================= */
 function EditableProductWorkbench(p: {
   productId: string | null;
@@ -386,9 +379,7 @@ function EditableProductWorkbench(p: {
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   onDirtyChange: (dirty: boolean) => void;
   onSaved: (productId: string) => void;
-  onDeleted: () => void;
   onCatalogueChanged: () => void;
-  onOpenInventory: (product: Selection) => void;
   onClose: () => void;
 }) {
   const [reloadSeq, setReloadSeq] = useState(0);
@@ -419,9 +410,7 @@ function EditableProductWorkbenchSession(p: {
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   onDirtyChange: (dirty: boolean) => void;
   onSaved: (productId: string) => void;
-  onDeleted: () => void;
   onCatalogueChanged: () => void;
-  onOpenInventory: (product: Selection) => void;
   onClose: () => void;
 }) {
   const reader = useMemo(() => createProductMaintenanceHttpReaderV2(p.http), [p.http]);
@@ -499,16 +488,11 @@ function EditableProductWorkbenchSession(p: {
     originalCommand && 'generateBarcodeSkuIds' in originalCommand ? [...(originalCommand.generateBarcodeSkuIds ?? [])] : [],
   );
   const [dirty, setDirty] = useState(Boolean(restoredDraft));
-  const [rightTab, setRightTab] = useState<RightStageTab>('barcodes');
-  const rightBodyRef = useRef<HTMLDivElement | null>(null);
+  const [activeTab, setActiveTab] = useState<DrawerTab>('info');
+  const tabBodyRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    const el = rightBodyRef.current;
-    if (!el) return;
-    el.scrollTop = 0;
-    if (el.scrollHeight <= el.clientHeight && el.parentElement) {
-      el.parentElement.scrollIntoView({ block: 'start' });
-    }
-  }, [rightTab]);
+    if (tabBodyRef.current) tabBodyRef.current.scrollTop = 0;
+  }, [activeTab]);
   const [error, setError] = useState('');
   const [priceNotice, setPriceNotice] = useState('');
   const [codeCopied, setCodeCopied] = useState(false);
@@ -523,7 +507,6 @@ function EditableProductWorkbenchSession(p: {
   // 弹窗状态
   const [inlineModal, setInlineModal] = useState<'COLOR' | 'FIT' | null>(null);
   const [viewSchemeId, setViewSchemeId] = useState<string | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [reloadModalBaseline, setReloadModalBaseline] = useState<ProductMaintenanceDetailV2 | null>(null);
   const [barcodeFeedback, setBarcodeFeedback] = useState<{ targetId: string; missing: readonly string[]; reason: string; emptySpecs?: boolean } | null>(null);
@@ -746,7 +729,6 @@ function EditableProductWorkbenchSession(p: {
   useEffect(() => {
     if (writeState.phase !== 'rejected' || !p.productId || !writeState.command || rejectedKeyRef.current === writeState.command.requestKey) return;
     rejectedKeyRef.current = writeState.command.requestKey;
-    if (writeState.command.action === 'DELETE') setDeleteOpen(false);
     if (needsBaseline) {
       const q = new LatestQuery<{ readonly productId: string }, ProductMaintenanceDetailV2>({ scope: p.scope, execute: read => reader.readDetail(read) });
       void q.run({ productId: p.productId }).then(res => {
@@ -761,7 +743,7 @@ function EditableProductWorkbenchSession(p: {
     clearPendingProductCommand(p.principal.accountId, writeState.command.requestKey);
     if (writeState.command.action === 'DELETE') {
       finishedRef.current = true;
-      p.onDeleted();
+      p.onSaved(writeState.result.targetId);
       return;
     }
     finishingRef.current = true;
@@ -855,20 +837,14 @@ function EditableProductWorkbenchSession(p: {
     }
   };
 
-  const handleSubmit = async (deleting = false) => {
+  const handleSubmit = async () => {
     if (writeBusy || needsBaseline) return;
     setError('');
     let attempted: ProductEditorDraft | undefined;
     try {
-      if (deleting) {
-        if (base) {
-          await controller.submit({ action: 'DELETE', id: base.productId, expectedVersion: base.version });
-        }
-        return;
-      }
       if (media.pending) {
         setError('请等待精修图片上传完成，或移除失败的图片。');
-        setRightTab('images');
+        setActiveTab('images');
         return;
       }
       const isNew = !base;
@@ -890,6 +866,7 @@ function EditableProductWorkbenchSession(p: {
         ].filter(Boolean) as string[];
         if (missingBase.length || missingSpec.length) {
           setError(`请补全必填资料：${[...missingBase, ...missingSpec].join('、')}。`);
+          setActiveTab(missingBase.length > 0 ? 'info' : 'specs');
           return;
         }
       }
@@ -997,15 +974,11 @@ function EditableProductWorkbenchSession(p: {
     return list;
   }, [schemeOptions, values.defaultBarcodeSchemeId, labels]);
 
-  const productSelection: Selection | null = base
-    ? { id: base.productId, label: `${base.values.productCode} · ${base.values.name}` }
-    : null;
-
   return (
     <>
       <UiDrawer
         visible
-        width="min(100vw, 1520px)"
+        width={980}
         className="nj-prod-drawer"
         closeLabel="返回商品列表"
         maskClosable={!dirty && !writeBusy}
@@ -1023,17 +996,8 @@ function EditableProductWorkbenchSession(p: {
         }
         extra={
           <div className="td-head-actions">
-            {base ? (
-              <>
-                <UiButton type="text" status="danger" disabled={writeBusy} onClick={() => setDeleteOpen(true)}>删除商品</UiButton>
-                <span className="nj-prod-head-sep" aria-hidden="true" />
-                <UiButton onClick={() => productSelection && p.onOpenInventory(productSelection)}>查库存</UiButton>
-                <UiButton onClick={() => { window.location.assign('/#label-printing'); }}>打吊牌</UiButton>
-                <span className="nj-prod-head-sep" aria-hidden="true" />
-              </>
-            ) : null}
             <UiButton disabled={writeBusy} onClick={requestClose}>取消</UiButton>
-            <UiButton type="primary" loading={writeBusy} disabled={!ready || needsBaseline} onClick={() => void handleSubmit(false)}>
+            <UiButton type="primary" loading={writeBusy} disabled={!ready || needsBaseline} onClick={() => void handleSubmit()}>
               {isNew ? '保存建档' : '保存修改'}
             </UiButton>
           </div>
@@ -1069,146 +1033,154 @@ function EditableProductWorkbenchSession(p: {
             <span className="nj-skeleton" style={{ width: '100%', height: 32 }} />
           </div>
         ) : (
-          <div className="nj-prod-workbench">
-            <div className="nj-prod-wb-left">
-              <div className="nj-prod-hero">
-                <button type="button" className="nj-prod-hero-thumb" title="点击切换到右侧商品图片" onClick={() => setRightTab('images')}>
-                  {media.coverUrl ? (
-                    <img src={media.coverUrl} alt={values.name || values.productCode || '主图'} />
-                  ) : (
-                    <>
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <rect x="3" y="5" width="18" height="14" rx="2" />
-                        <circle cx="8.5" cy="10" r="1.5" />
-                        <path d="m21 15-4.5-4.5L7 19" />
-                      </svg>
-                      <span>暂无主图</span>
-                    </>
-                  )}
-                </button>
-                <div className="nj-prod-form-grid">
-                  <div className="nj-prod-field nj-prod-span-2">
-                    <span className="nj-prod-label">
-                      <span>款号<i className="nj-prod-req">*</i></span>
-                      {!isNew ? <UiButton type="text" onClick={() => void copyProductCode(values.productCode, () => { setCodeCopied(true); window.setTimeout(() => setCodeCopied(false), 1800); })}>{codeCopied ? '已复制' : '复制款号'}</UiButton> : null}
+          <div className="nj-prod-drawer-shell">
+            <Tabs className="nj-theme nj-prod-drawer-tabs" type="line" headerPadding={false} activeTab={activeTab} onChange={k => setActiveTab(k as DrawerTab)}>
+              <Tabs.TabPane key="info" title="商品信息" />
+              <Tabs.TabPane key="prices" title="商品价格" />
+              <Tabs.TabPane
+                key="specs"
+                title={
+                  <span className="nj-prod-tab-label">
+                    <span>颜色与尺码</span>
+                    <span className={`nj-prod-tab-count${missingMainCount > 0 ? ' is-warn' : ''}`}>
+                      {missingMainCount > 0 ? `缺 ${missingMainCount} 码` : previewSkuCount}
                     </span>
-                    <Input className="nj-prod-input" aria-label="款号" value={values.productCode} readOnly={!isNew} disabled={!isNew || writeBusy} maxLength={40} placeholder="请输入款号（英文字母/数字/短横线）" onChange={v => updateValues({ productCode: v })} onBlur={() => { if (!isNew) return; const norm = values.productCode.trim().toUpperCase(); if (norm !== values.productCode) updateValues({ productCode: norm }); }} />
-                  </div>
-                  <div className="nj-prod-field nj-prod-span-2">
-                    <span className="nj-prod-label"><span>商品名称<i className="nj-prod-req">*</i></span></span>
-                    <Input className="nj-prod-input" aria-label="商品名称" value={values.name} disabled={writeBusy} maxLength={80} placeholder="请输入商品名称" onChange={v => updateValues({ name: v })} />
-                  </div>
-                </div>
-              </div>
+                  </span>
+                }
+              />
+              <Tabs.TabPane
+                key="images"
+                title={
+                  <span className="nj-prod-tab-label">
+                    <span>商品图片</span>
+                    <span className="nj-prod-tab-count">精修 {media.totalCount} · 实拍 {mobilePhotoSummary.totalPhotos}</span>
+                  </span>
+                }
+              />
+            </Tabs>
 
-              <div className="nj-prod-form-grid">
-                <div className="nj-prod-field nj-prod-span-2">
-                  <span className="nj-prod-label"><span>商品分类<i className="nj-prod-req">*</i></span></span>
-                  <Cascader aria-label="商品分类" className="nj-theme nj-prod-cascader" options={cascaderOptions} value={(categoryValuePath.length > 0 ? categoryValuePath : undefined) as any} changeOnSelect expandTrigger="hover" allowClear showSearch={{ retainInputValueWhileSelect: false }} disabled={writeBusy} placeholder="请选择商品分类" onChange={raw => { const path = (Array.isArray(raw) ? raw : [raw]).filter(Boolean).map(String); const nextCatId = path.at(-1) ?? ''; const nextNames = resolveCategoryNamePath(p.categories, nextCatId); const nextShapes = shapeOptionsForCategoryPath(nextNames); const keepShape = values.collarPantsType && nextShapes.some(([c]) => c === values.collarPantsType); updateValues({ categoryId: nextCatId, ...(keepShape ? {} : { collarPantsType: null }) }); }} />
-                </div>
-                <div className="nj-prod-field">
-                  <span className="nj-prod-label"><span>年份{isNew ? <i className="nj-prod-req">*</i> : null}</span></span>
-                  <UiSelect ariaLabel="年份" allowClear placeholder="选择年份" disabled={writeBusy} value={values.year === null ? '' : String(values.year)} choices={yearChoices} onChange={v => updateValues({ year: v ? Number(v) : null })} />
-                </div>
-                <div className="nj-prod-field">
-                  <span className="nj-prod-label">季节</span>
-                  <RemoteCandidateSelect scope={p.scope} reader={reader} kind="seasons" mode="multiple" ariaLabel="季节" placeholder="选择季节（可多选）" disabled={writeBusy} value={values.seasonIds ?? []} labels={labels} onLabels={mergeLabels} onChange={ids => updateValues({ seasonIds: ids })} denied={deniedHttp} />
-                </div>
-                <div className="nj-prod-field nj-prod-span-2">
-                  <span className="nj-prod-label"><span>供应商{isNew ? <i className="nj-prod-req">*</i> : null}</span></span>
-                  <RemoteCandidateSelect scope={p.scope} reader={reader} kind="suppliers" mode="single" ariaLabel="供应商" placeholder="搜索或选择供应商" disabled={writeBusy} value={values.supplierId ?? ''} labels={labels} onLabels={mergeLabels} onChange={ids => updateValues({ supplierId: ids[0] ?? null })} denied={deniedHttp} />
-                </div>
-                <div className="nj-prod-field">
-                  <span className="nj-prod-label">厚薄</span>
-                  <UiSelect ariaLabel="厚薄" allowClear showSearch={false} placeholder="选择厚薄" disabled={writeBusy} value={values.thickness ?? ''} choices={PRODUCT_THICKNESS_OPTIONS.map(t => ({ value: t, label: t }))} onChange={v => updateValues({ thickness: v || null })} />
-                </div>
-                <div className="nj-prod-field">
-                  <span className="nj-prod-label">领型 / 裤型</span>
-                  <UiSelect ariaLabel="领型 / 裤型" allowClear placeholder={shapeOptions.length ? '选择领型 / 裤型' : '当前分类无此项'} disabled={writeBusy || shapeOptions.length === 0} value={values.collarPantsType ?? ''} choices={shapeOptions.map(([code, label]) => ({ value: code, label }))} onChange={v => updateValues({ collarPantsType: v || null })} />
-                </div>
-                <div className="nj-prod-field nj-prod-span-2">
-                  <span className="nj-prod-label"><span>系统货号{isNew ? <i className="nj-prod-req">*</i> : null}</span><span className="nj-prod-hint">不以款号代填</span></span>
-                  <Input className="nj-prod-input" aria-label="系统货号" value={values.systemItemCode ?? ''} disabled={writeBusy} placeholder={isNew ? '请手工填写，不以款号代填' : '不以款号代填'} onChange={v => updateValues({ systemItemCode: v || null })} />
-                </div>
-                {!isNew ? (
-                  <div className="nj-prod-field nj-prod-span-2">
-                    <UiCheckbox checked={values.enabled} disabled={writeBusy} onChange={checked => updateValues({ enabled: checked })}>{values.enabled ? '商品启用中（开单可选）' : '商品已停用（新单不可选）'}</UiCheckbox>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="nj-prod-price-section">
-                <div className="nj-prod-sec-head">
-                  <h4 className="nj-prod-sec-title">价格体系</h4>
-                  <span className="nj-prod-hint">{priceNotice || '支持 Excel 按序粘贴'}</span>
-                </div>
-                <div className="nj-prod-price-grid" role="group" aria-label="商品整款价格">
-                  {PRODUCT_PRICE_FIELDS.map(pf => (
-                    <div key={pf.key} className={`nj-prod-price-item${pf.primary ? ' is-primary' : ''}`}>
-                      <span className="nj-prod-price-item-label" title={pf.label}>{pf.shortLabel}</span>
-                      <Input
-                        className="nj-prod-input"
-                        aria-label={pf.label}
-                        placeholder="未设置"
-                        disabled={writeBusy}
-                        value={values.prices[pf.key] ?? ''}
-                        onChange={v => updateValues({ prices: { ...values.prices, [pf.key]: v === '' ? null : v } })}
-                        onPaste={e => handlePricePaste(pf.key, e.clipboardData.getData('text/plain'), () => e.preventDefault())}
-                      />
+            <div ref={tabBodyRef} className="nj-prod-tab-body">
+              {activeTab === 'info' ? (
+                <div className="nj-prod-form-pane">
+                  <div className="nj-prod-form-grid">
+                    <div className="nj-prod-field">
+                      <span className="nj-prod-label">
+                        <span>款号<i className="nj-prod-req">*</i></span>
+                        {!isNew ? <UiButton type="text" onClick={() => void copyProductCode(values.productCode, () => { setCodeCopied(true); window.setTimeout(() => setCodeCopied(false), 1800); })}>{codeCopied ? '已复制' : '复制款号'}</UiButton> : null}
+                      </span>
+                      <Input className="nj-prod-input" aria-label="款号" value={values.productCode} readOnly={!isNew} disabled={!isNew || writeBusy} maxLength={40} placeholder="请输入款号（英文字母/数字/短横线）" onChange={v => updateValues({ productCode: v })} onBlur={() => { if (!isNew) return; const norm = values.productCode.trim().toUpperCase(); if (norm !== values.productCode) updateValues({ productCode: norm }); }} />
                     </div>
-                  ))}
+                    <div className="nj-prod-field">
+                      <span className="nj-prod-label"><span>商品名称<i className="nj-prod-req">*</i></span></span>
+                      <Input className="nj-prod-input" aria-label="商品名称" value={values.name} disabled={writeBusy} maxLength={80} placeholder="请输入商品名称" onChange={v => updateValues({ name: v })} />
+                    </div>
+                    <div className="nj-prod-field nj-prod-span-2">
+                      <span className="nj-prod-label"><span>商品分类<i className="nj-prod-req">*</i></span></span>
+                      <Cascader aria-label="商品分类" className="nj-theme nj-prod-cascader" options={cascaderOptions} value={(categoryValuePath.length > 0 ? categoryValuePath : undefined) as any} changeOnSelect expandTrigger="hover" allowClear showSearch={{ retainInputValueWhileSelect: false }} disabled={writeBusy} placeholder="请选择商品分类" onChange={raw => { const path = (Array.isArray(raw) ? raw : [raw]).filter(Boolean).map(String); const nextCatId = path.at(-1) ?? ''; const nextNames = resolveCategoryNamePath(p.categories, nextCatId); const nextShapes = shapeOptionsForCategoryPath(nextNames); const keepShape = values.collarPantsType && nextShapes.some(([c]) => c === values.collarPantsType); updateValues({ categoryId: nextCatId, ...(keepShape ? {} : { collarPantsType: null }) }); }} />
+                    </div>
+                    <div className="nj-prod-field">
+                      <span className="nj-prod-label"><span>年份{isNew ? <i className="nj-prod-req">*</i> : null}</span></span>
+                      <UiSelect ariaLabel="年份" allowClear placeholder="选择年份" disabled={writeBusy} value={values.year === null ? '' : String(values.year)} choices={yearChoices} onChange={v => updateValues({ year: v ? Number(v) : null })} />
+                    </div>
+                    <div className="nj-prod-field">
+                      <span className="nj-prod-label">季节</span>
+                      <RemoteCandidateSelect scope={p.scope} reader={reader} kind="seasons" mode="multiple" ariaLabel="季节" placeholder="选择季节（可多选）" disabled={writeBusy} value={values.seasonIds ?? []} labels={labels} onLabels={mergeLabels} onChange={ids => updateValues({ seasonIds: ids })} denied={deniedHttp} />
+                    </div>
+                    <div className="nj-prod-field nj-prod-span-2">
+                      <span className="nj-prod-label"><span>供应商{isNew ? <i className="nj-prod-req">*</i> : null}</span></span>
+                      <RemoteCandidateSelect scope={p.scope} reader={reader} kind="suppliers" mode="single" ariaLabel="供应商" placeholder="搜索或选择供应商" disabled={writeBusy} value={values.supplierId ?? ''} labels={labels} onLabels={mergeLabels} onChange={ids => updateValues({ supplierId: ids[0] ?? null })} denied={deniedHttp} />
+                    </div>
+                    <div className="nj-prod-field">
+                      <span className="nj-prod-label">厚薄</span>
+                      <UiSelect ariaLabel="厚薄" allowClear showSearch={false} placeholder="选择厚薄" disabled={writeBusy} value={values.thickness ?? ''} choices={PRODUCT_THICKNESS_OPTIONS.map(t => ({ value: t, label: t }))} onChange={v => updateValues({ thickness: v || null })} />
+                    </div>
+                    <div className="nj-prod-field">
+                      <span className="nj-prod-label">领型 / 裤型</span>
+                      <UiSelect ariaLabel="领型 / 裤型" allowClear placeholder={shapeOptions.length ? '选择领型 / 裤型' : '当前分类无此项'} disabled={writeBusy || shapeOptions.length === 0} value={values.collarPantsType ?? ''} choices={shapeOptions.map(([code, label]) => ({ value: code, label }))} onChange={v => updateValues({ collarPantsType: v || null })} />
+                    </div>
+                    <div className="nj-prod-field nj-prod-span-2">
+                      <span className="nj-prod-label"><span>系统货号{isNew ? <i className="nj-prod-req">*</i> : null}</span><span className="nj-prod-hint">不以款号代填</span></span>
+                      <Input className="nj-prod-input" aria-label="系统货号" value={values.systemItemCode ?? ''} disabled={writeBusy} placeholder={isNew ? '请手工填写，不以款号代填' : '不以款号代填'} onChange={v => updateValues({ systemItemCode: v || null })} />
+                    </div>
+                    {!isNew ? (
+                      <div className="nj-prod-field nj-prod-span-2" style={{ paddingTop: 4 }}>
+                        <UiCheckbox checked={values.enabled} disabled={writeBusy} onChange={checked => updateValues({ enabled: checked })}>{values.enabled ? '商品启用中（开单可选）' : '商品已停用（新单不可选）'}</UiCheckbox>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-            </div>
+              ) : null}
 
-            <div className="nj-prod-wb-right">
-              <Tabs className="nj-theme nj-prod-wb-right-tabs" type="line" headerPadding={false} activeTab={rightTab} onChange={k => setRightTab(k as RightStageTab)}>
-                <Tabs.TabPane key="barcodes" title={<span className="nj-prod-tab-label"><span>规格与条码</span><span className={`nj-prod-tab-count${missingMainCount > 0 ? ' is-warn' : ''}`}>{missingMainCount > 0 ? `缺 ${missingMainCount} 码` : previewSkuCount}</span></span>} />
-                <Tabs.TabPane key="images" title={<span className="nj-prod-tab-label"><span>商品图片</span><span className="nj-prod-tab-count">精修 {media.totalCount} · 实拍 {mobilePhotoSummary.totalPhotos}</span></span>} />
-              </Tabs>
+              {activeTab === 'prices' ? (
+                <div className="nj-prod-form-pane">
+                  <div className="nj-prod-sec-head" style={{ marginBottom: 10 }}>
+                    <h4 className="nj-prod-sec-title">商品整款价格</h4>
+                    <span className="nj-prod-hint">{priceNotice || '支持从 Excel 按顺序整列复制粘贴'}</span>
+                  </div>
+                  <table className="nj-prod-price-table" aria-label="商品整款价格">
+                    <tbody>
+                      {PRODUCT_PRICE_FIELDS.map(pf => (
+                        <tr key={pf.key} className={pf.primary ? 'is-primary' : undefined}>
+                          <th scope="row">{pf.label}</th>
+                          <td>
+                            <Input
+                              className="nj-prod-input"
+                              aria-label={pf.label}
+                              placeholder="未设置"
+                              disabled={writeBusy}
+                              value={values.prices[pf.key] ?? ''}
+                              onChange={v => updateValues({ prices: { ...values.prices, [pf.key]: v === '' ? null : v } })}
+                              onPaste={e => handlePricePaste(pf.key, e.clipboardData.getData('text/plain'), () => e.preventDefault())}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
 
-              <div ref={rightBodyRef} className="nj-prod-wb-right-body">
-                {rightTab === 'barcodes' ? (
-                  <>
-                    <div className="nj-prod-spec-panel">
-                      <div className="nj-prod-form-grid">
-                        <div className="nj-prod-field">
-                          <span className="nj-prod-label">
-                            <span>颜色{isNew ? <i className="nj-prod-req">*</i> : null}</span>
-                            {colorCapability?.allowedActions.includes('CREATE') ? <UiButton type="text" disabled={writeBusy} onClick={() => setInlineModal('COLOR')}>+ 新增颜色</UiButton> : null}
-                          </span>
-                          <RemoteCandidateSelect scope={p.scope} reader={reader} kind="colors" mode="multiple" ariaLabel="颜色" placeholder="搜索颜色名称或编码（可多选）" disabled={writeBusy} refreshTick={specRefreshTick} value={selection.colors} labels={labels} onLabels={mergeLabels} onChange={ids => { setSelection(prev => ({ ...prev, colors: ids })); setDirty(true); }} denied={deniedHttp} />
-                        </div>
-                        <div className="nj-prod-field">
-                          <span className="nj-prod-label">
-                            <span>版型{isNew ? <i className="nj-prod-req">*</i> : null}</span>
-                            {fitCapability?.allowedActions.includes('CREATE') ? <UiButton type="text" disabled={writeBusy} onClick={() => setInlineModal('FIT')}>+ 新增版型</UiButton> : null}
-                          </span>
-                          <RemoteCandidateSelect scope={p.scope} reader={reader} kind="fits" mode="multiple" ariaLabel="版型" placeholder="搜索或选择版型（可多选）" disabled={writeBusy} refreshTick={specRefreshTick} value={selection.fits} labels={labels} onLabels={mergeLabels} onChange={ids => { setSelection(prev => ({ ...prev, fits: ids })); setDirty(true); }} denied={deniedHttp} />
-                        </div>
-                        <div className="nj-prod-field">
-                          <span className="nj-prod-label"><span>尺码组{isNew ? <i className="nj-prod-req">*</i> : null}</span>{!isNew ? <span className="nj-prod-hint">已建档锁定</span> : null}</span>
-                          <UiSelect ariaLabel="尺码组" placeholder="选择尺码组" disabled={writeBusy || !isNew} value={values.sizeGroupId} choices={sizeGroupChoices} onChange={v => updateValues({ sizeGroupId: v || '' })} />
-                        </div>
-                        <div className="nj-prod-field">
-                          <span className="nj-prod-label">
-                            <span>主条码默认方案{isNew ? <i className="nj-prod-req">*</i> : null}</span>
-                            {values.defaultBarcodeSchemeId ? <UiButton type="text" onClick={() => setViewSchemeId(values.defaultBarcodeSchemeId)}>查看方案</UiButton> : null}
-                          </span>
-                          <UiSelect ariaLabel="主条码默认方案" placeholder="选择条码方案" disabled={writeBusy} value={values.defaultBarcodeSchemeId ?? ''} choices={schemeChoices} onChange={v => { schemeTouchedRef.current = true; updateValues({ defaultBarcodeSchemeId: v || null }); }} />
-                          {!isNew && base && values.defaultBarcodeSchemeId !== base.values.defaultBarcodeSchemeId ? (
-                            <span className="nj-prod-hint">修改仅影响以后新生成的条码</span>
-                          ) : null}
-                        </div>
+              {activeTab === 'specs' ? (
+                <>
+                  <div className="nj-prod-spec-panel">
+                    <div className="nj-prod-form-grid">
+                      <div className="nj-prod-field">
+                        <span className="nj-prod-label">
+                          <span>颜色{isNew ? <i className="nj-prod-req">*</i> : null}</span>
+                          {colorCapability?.allowedActions.includes('CREATE') ? <UiButton type="text" disabled={writeBusy} onClick={() => setInlineModal('COLOR')}>+ 新增颜色</UiButton> : null}
+                        </span>
+                        <RemoteCandidateSelect scope={p.scope} reader={reader} kind="colors" mode="multiple" ariaLabel="颜色" placeholder="搜索颜色名称或编码（可多选）" disabled={writeBusy} refreshTick={specRefreshTick} value={selection.colors} labels={labels} onLabels={mergeLabels} onChange={ids => { setSelection(prev => ({ ...prev, colors: ids })); setDirty(true); }} denied={deniedHttp} />
+                      </div>
+                      <div className="nj-prod-field">
+                        <span className="nj-prod-label">
+                          <span>版型{isNew ? <i className="nj-prod-req">*</i> : null}</span>
+                          {fitCapability?.allowedActions.includes('CREATE') ? <UiButton type="text" disabled={writeBusy} onClick={() => setInlineModal('FIT')}>+ 新增版型</UiButton> : null}
+                        </span>
+                        <RemoteCandidateSelect scope={p.scope} reader={reader} kind="fits" mode="multiple" ariaLabel="版型" placeholder="搜索或选择版型（可多选）" disabled={writeBusy} refreshTick={specRefreshTick} value={selection.fits} labels={labels} onLabels={mergeLabels} onChange={ids => { setSelection(prev => ({ ...prev, fits: ids })); setDirty(true); }} denied={deniedHttp} />
+                      </div>
+                      <div className="nj-prod-field">
+                        <span className="nj-prod-label"><span>尺码组{isNew ? <i className="nj-prod-req">*</i> : null}</span>{!isNew ? <span className="nj-prod-hint">已建档锁定</span> : null}</span>
+                        <UiSelect ariaLabel="尺码组" placeholder="选择尺码组" disabled={writeBusy || !isNew} value={values.sizeGroupId} choices={sizeGroupChoices} onChange={v => updateValues({ sizeGroupId: v || '' })} />
+                      </div>
+                      <div className="nj-prod-field">
+                        <span className="nj-prod-label">
+                          <span>主条码默认方案{isNew ? <i className="nj-prod-req">*</i> : null}</span>
+                          {values.defaultBarcodeSchemeId ? <UiButton type="text" onClick={() => setViewSchemeId(values.defaultBarcodeSchemeId)}>查看方案</UiButton> : null}
+                        </span>
+                        <UiSelect ariaLabel="主条码默认方案" placeholder="选择条码方案" disabled={writeBusy} value={values.defaultBarcodeSchemeId ?? ''} choices={schemeChoices} onChange={v => { schemeTouchedRef.current = true; updateValues({ defaultBarcodeSchemeId: v || null }); }} />
+                        {!isNew && base && values.defaultBarcodeSchemeId !== base.values.defaultBarcodeSchemeId ? (
+                          <span className="nj-prod-hint">修改仅影响以后新生成的条码</span>
+                        ) : null}
                       </div>
                     </div>
-                    <ProductEditorBarcodesPanelV2 canSupplement={Boolean(base) && !writeBusy} canAddMain={Boolean(base?.values.defaultBarcodeSchemeId && !dirty && !writeBusy && !needsBaseline)} onAddMain={(skuId, bc) => void handleAddMainBarcode(skuId, bc)} skus={base?.skus ?? restoredDraft?.skus ?? []} barcodes={base?.barcodes ?? restoredDraft?.barcodes ?? []} draft={barcodeDraft} names={labels} sizeOrder={currentSizeGroup?.sizes.map(s => s.id)} missingSystemItemCode={!values.systemItemCode?.trim()} missingDefaultScheme={!values.defaultBarcodeSchemeId} generateSkuIds={generateSkuIds} onChangeGenerateSkuIds={ids => { setGenerateSkuIds(ids); setDirty(true); }} onChangeDraft={rows => { setBarcodeDraft(rows); setDirty(true); }} {...(!base ? { preview: { colorIds: selection.colors, fitIds: selection.fits, sizeIds: currentSizeGroup?.sizes.map(s => s.id) ?? [] } } : {})} />
-                  </>
-                ) : null}
-                <div style={{ display: rightTab === 'images' ? 'flex' : 'none', flexDirection: 'column', gap: 14 }}>
-                  <RetouchedPhotosPanelV2 styleCode={values.productCode} images={media.images} colors={selection.colors.map(id => ({ id, label: labels.get(id) ?? id }))} onPickColors={() => setRightTab('barcodes')} scope={p.scope} readOriginal={media.readOriginal} denied={deniedHttp} loading={media.loading} loadError={media.loadError} onRetryLoad={() => void media.reload()} versionMismatch={media.versionMismatch} error={media.error} pendingUploads={media.pendingUploads} onRetryUpload={media.retryUpload} onRemoveUpload={media.removeUpload} {...(media.canEdit ? { edit: { add: media.add, setMain: media.setMain, remove: media.remove } } : { unavailableEditReason: writeBusy ? '正在保存，暂不能修改图片。' : !mediaUpload ? '当前入口未接通精修图上传能力。' : '尚未确认当前商品图片版本，请重新读取。' })} />
-                  <MobileColorPhotosPanelV2 productId={base?.productId ?? p.productId} baseUrl={p.http.basePath} canEdit={!writeBusy} onSummaryChange={setMobilePhotoSummary} />
-                </div>
+                  </div>
+                  <ProductEditorBarcodesPanelV2 canSupplement={Boolean(base) && !writeBusy} canAddMain={Boolean(base?.values.defaultBarcodeSchemeId && !dirty && !writeBusy && !needsBaseline)} onAddMain={(skuId, bc) => void handleAddMainBarcode(skuId, bc)} skus={base?.skus ?? restoredDraft?.skus ?? []} barcodes={base?.barcodes ?? restoredDraft?.barcodes ?? []} draft={barcodeDraft} names={labels} sizeOrder={currentSizeGroup?.sizes.map(s => s.id)} missingSystemItemCode={!values.systemItemCode?.trim()} missingDefaultScheme={!values.defaultBarcodeSchemeId} generateSkuIds={generateSkuIds} onChangeGenerateSkuIds={ids => { setGenerateSkuIds(ids); setDirty(true); }} onChangeDraft={rows => { setBarcodeDraft(rows); setDirty(true); }} {...(!base ? { preview: { colorIds: selection.colors, fitIds: selection.fits, sizeIds: currentSizeGroup?.sizes.map(s => s.id) ?? [] } } : {})} />
+                </>
+              ) : null}
+
+              <div style={{ display: activeTab === 'images' ? 'flex' : 'none', flexDirection: 'column', gap: 16 }}>
+                <RetouchedPhotosPanelV2 styleCode={values.productCode} images={media.images} colors={selection.colors.map(id => ({ id, label: labels.get(id) ?? id }))} onPickColors={() => setActiveTab('specs')} scope={p.scope} readOriginal={media.readOriginal} denied={deniedHttp} loading={media.loading} loadError={media.loadError} onRetryLoad={() => void media.reload()} versionMismatch={media.versionMismatch} error={media.error} pendingUploads={media.pendingUploads} onRetryUpload={media.retryUpload} onRemoveUpload={media.removeUpload} {...(media.canEdit ? { edit: { add: media.add, setMain: media.setMain, remove: media.remove } } : { unavailableEditReason: writeBusy ? '正在保存，暂不能修改图片。' : !mediaUpload ? '当前入口未接通精修图上传能力。' : '尚未确认当前商品图片版本，请重新读取。' })} />
+                <MobileColorPhotosPanelV2 productId={base?.productId ?? p.productId} baseUrl={p.http.basePath} canEdit={!writeBusy} onSummaryChange={setMobilePhotoSummary} />
               </div>
             </div>
           </div>
@@ -1217,9 +1189,6 @@ function EditableProductWorkbenchSession(p: {
 
       {inlineModal && (inlineModal === 'COLOR' ? colorCapability : fitCapability) ? <DictionaryEntryModalV2 scope={p.scope} capability={(inlineModal === 'COLOR' ? colorCapability : fitCapability)!} entry={null} onAccessFailure={p.onAccessFailure} onSaved={res => handleInlineCreated(inlineModal, res)} onClose={() => setInlineModal(null)} /> : null}
       <BarcodeSchemeDetailModalV2 scope={p.scope} http={p.http} schemeId={viewSchemeId} onAccessFailure={p.onAccessFailure} onClose={() => setViewSchemeId(null)} />
-      <UiModal visible={deleteOpen} title="删除商品？" width={420} onCancel={() => { if (!writeBusy) setDeleteOpen(false); }} footer={<><UiButton disabled={writeBusy} onClick={() => setDeleteOpen(false)}>取消</UiButton><UiButton type="primary" status="danger" loading={writeBusy} onClick={() => void handleSubmit(true)}>确认删除</UiButton></>}>
-        <p style={{ margin: 0 }}>删除后，商品列表里将不再显示「{values.productCode} · {values.name}」。确定继续吗？</p>
-      </UiModal>
       <UiModal visible={discardOpen} title="商品资料还没保存" width={420} onCancel={() => setDiscardOpen(false)} footer={<><UiButton onClick={() => setDiscardOpen(false)}>继续编辑</UiButton><UiButton type="primary" status="danger" onClick={() => { setDiscardOpen(false); p.onClose(); }}>放弃修改</UiButton></>}>
         <p style={{ margin: 0 }}>刚才修改的商品资料尚未保存，直接关闭会丢失，要放弃修改吗？</p>
       </UiModal>
@@ -1228,7 +1197,7 @@ function EditableProductWorkbenchSession(p: {
 }
 
 /* =========================================================
- * B. 营业员 / 只读角色双栏商品档案抽屉（严格字段隔离 + 无尺码组老商品兜底）
+ * B. 只读角色四页签商品档案抽屉（严格字段隔离 + 无尺码组老商品兜底）
  * ========================================================= */
 function ReadOnlyProductWorkbench(p: {
   productId: string;
@@ -1237,7 +1206,6 @@ function ReadOnlyProductWorkbench(p: {
   principal: AuthenticationPrincipal;
   configuration: ProductionHostConfiguration;
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
-  onOpenInventory: (product: Selection) => void;
   onClose: () => void;
 }) {
   const fullReader = useMemo(
@@ -1258,16 +1226,11 @@ function ReadOnlyProductWorkbench(p: {
   const [images, setImages] = useState<ProductImages | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [rightTab, setRightTab] = useState<RightStageTab>('barcodes');
-  const rightBodyRef = useRef<HTMLDivElement | null>(null);
+  const [activeTab, setActiveTab] = useState<DrawerTab>('info');
+  const tabBodyRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    const el = rightBodyRef.current;
-    if (!el) return;
-    el.scrollTop = 0;
-    if (el.scrollHeight <= el.clientHeight && el.parentElement) {
-      el.parentElement.scrollIntoView({ block: 'start' });
-    }
-  }, [rightTab]);
+    if (tabBodyRef.current) tabBodyRef.current.scrollTop = 0;
+  }, [activeTab]);
   const [skuCount, setSkuCount] = useState<number | null>(null);
   const [mobilePhotoSummary, setMobilePhotoSummary] = useState<MobilePhotoSummary>({ totalPhotos: 0, completeColors: 0, totalColors: 0 });
   const [viewSchemeId, setViewSchemeId] = useState<string | null>(null);
@@ -1308,8 +1271,6 @@ function ReadOnlyProductWorkbench(p: {
 
   useEffect(() => { void loadAll(); }, [loadAll]);
 
-  const coverUrl = useMemo(() => pickCoverThumbnailUrl(images?.images), [images]);
-  const selection: Selection = { id: p.productId, label: basics ? `${basics.code} · ${basics.name}` : p.productId };
   const visiblePriceFields = showConfidentialPrices
     ? PRODUCT_PRICE_FIELDS
     : PRODUCT_PRICE_FIELDS.filter(f => f.key === 'retail_price');
@@ -1337,7 +1298,7 @@ function ReadOnlyProductWorkbench(p: {
     <>
       <UiDrawer
         visible
-        width="min(100vw, 1520px)"
+        width={980}
         className="nj-prod-drawer"
         closeLabel="返回商品列表"
         onClose={p.onClose}
@@ -1349,8 +1310,6 @@ function ReadOnlyProductWorkbench(p: {
         }
         extra={
           <div className="td-head-actions">
-            <UiButton onClick={() => p.onOpenInventory(selection)}>查库存</UiButton>
-            <UiButton onClick={() => { window.location.assign('/#label-printing'); }}>打吊牌</UiButton>
             <UiButton onClick={p.onClose}>关闭</UiButton>
           </div>
         }
@@ -1370,88 +1329,105 @@ function ReadOnlyProductWorkbench(p: {
             <span className="nj-skeleton" style={{ width: '100%', height: 32 }} />
           </div>
         ) : (
-          <div className="nj-prod-workbench">
-            <div className="nj-prod-wb-left">
-              <div className="nj-prod-hero">
-                <button type="button" className="nj-prod-hero-thumb" onClick={() => setRightTab('images')}>
-                  {coverUrl ? <img src={coverUrl} alt={basics?.name ?? '主图'} /> : <span>暂无主图</span>}
-                </button>
-                <div className="nj-prod-form-grid">
-                  <div className="nj-prod-field nj-prod-span-2">
-                    <span className="nj-prod-label">款号</span>
-                    <span className="nj-prod-ro-val nj-tabular">
-                      {basics?.code ?? '—'}
-                      {basics?.code ? <UiButton type="text" onClick={() => void copyProductCode(basics.code, () => { setCopied(true); window.setTimeout(() => setCopied(false), 1800); })}>{copied ? '已复制' : '复制'}</UiButton> : null}
-                    </span>
-                  </div>
-                  <div className="nj-prod-field nj-prod-span-2"><span className="nj-prod-label">商品名称</span><span className="nj-prod-ro-val">{basics?.name ?? '—'}</span></div>
-                </div>
-              </div>
+          <div className="nj-prod-drawer-shell">
+            <Tabs className="nj-theme nj-prod-drawer-tabs" type="line" headerPadding={false} activeTab={activeTab} onChange={k => setActiveTab(k as DrawerTab)}>
+              <Tabs.TabPane key="info" title="商品信息" />
+              <Tabs.TabPane key="prices" title="商品价格" />
+              <Tabs.TabPane
+                key="specs"
+                title={
+                  <span className="nj-prod-tab-label">
+                    <span>颜色与尺码</span>
+                    {skuCount !== null ? <span className="nj-prod-tab-count">{skuCount}</span> : null}
+                  </span>
+                }
+              />
+              <Tabs.TabPane
+                key="images"
+                title={
+                  <span className="nj-prod-tab-label">
+                    <span>商品图片</span>
+                    <span className="nj-prod-tab-count">精修 {images?.images.length ?? 0} · 实拍 {mobilePhotoSummary.totalPhotos}</span>
+                  </span>
+                }
+              />
+            </Tabs>
 
-              <div className="nj-prod-form-grid">
-                <div className="nj-prod-field nj-prod-span-2"><span className="nj-prod-label">商品分类</span><span className="nj-prod-ro-val">{basics?.categoryLabel ?? '—'}</span></div>
-                {showYear ? <div className="nj-prod-field"><span className="nj-prod-label">年份</span><span className="nj-prod-ro-val">{basics?.yearLabel ?? '—'}</span></div> : null}
-                <div className="nj-prod-field"><span className="nj-prod-label">季节</span><span className="nj-prod-ro-val">{basics?.seasonLabel ?? '—'}</span></div>
-                {showSupplier ? <div className="nj-prod-field nj-prod-span-2"><span className="nj-prod-label">供应商</span><span className="nj-prod-ro-val">{basics?.supplierLabel ?? '—'}</span></div> : null}
-                <div className="nj-prod-field"><span className="nj-prod-label">厚薄</span><span className="nj-prod-ro-val">{basics?.thickness ?? '—'}</span></div>
-                <div className="nj-prod-field"><span className="nj-prod-label">领型 / 裤型</span><span className="nj-prod-ro-val">{basics?.collarPantsType ?? '—'}</span></div>
-                <div className="nj-prod-field nj-prod-span-2"><span className="nj-prod-label">系统货号</span><span className="nj-prod-ro-val nj-prod-mono">{basics?.systemCode ?? '—'}</span></div>
-              </div>
-
-              <div className="nj-prod-price-section">
-                <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">价格信息</h4></div>
-                <div className="nj-prod-price-grid">
-                  {visiblePriceFields.map(pf => {
-                    const val = prices?.prices[pf.key] ?? (pf.key === 'retail_price' ? basics?.retailPrice ?? null : null);
-                    return (
-                      <div key={pf.key} className={`nj-prod-price-item${pf.primary ? ' is-primary' : ''}`}>
-                        <span className="nj-prod-price-item-label" title={pf.label}>{pf.shortLabel}</span>
-                        <span className="nj-prod-price-ro-val" style={{ fontWeight: pf.key === 'retail_price' ? 600 : 400 }}>{val !== null && val !== '' ? `¥ ${val}` : '—'}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            <div className="nj-prod-wb-right">
-              <Tabs className="nj-theme nj-prod-wb-right-tabs" type="line" headerPadding={false} activeTab={rightTab} onChange={k => setRightTab(k as RightStageTab)}>
-                <Tabs.TabPane key="barcodes" title={<span className="nj-prod-tab-label"><span>规格与条码</span>{skuCount !== null ? <span className="nj-prod-tab-count">{skuCount}</span> : null}</span>} />
-                <Tabs.TabPane key="images" title={<span className="nj-prod-tab-label"><span>商品图片</span><span className="nj-prod-tab-count">精修 {images?.images.length ?? 0} · 实拍 {mobilePhotoSummary.totalPhotos}</span></span>} />
-              </Tabs>
-
-              <div ref={rightBodyRef} className="nj-prod-wb-right-body">
-                {rightTab === 'barcodes' ? (
-                  <>
-                    <div className="nj-prod-spec-panel">
-                      <div className="nj-prod-form-grid">
-                        <div className="nj-prod-field nj-prod-span-2">
-                          <span className="nj-prod-label">颜色</span>
-                          <div className="nj-prod-pill-row">{specs?.colors.length ? specs.colors.map(c => <span key={c.id} className="nj-prod-pill">{c.label}</span>) : <span className="nj-prod-hint">未设置</span>}</div>
-                        </div>
-                        <div className="nj-prod-field">
-                          <span className="nj-prod-label">版型</span>
-                          <div className="nj-prod-pill-row">{specs?.fits.length ? specs.fits.map(f => <span key={f.id} className="nj-prod-pill">{f.label}</span>) : <span className="nj-prod-hint">未设置</span>}</div>
-                        </div>
-                        <div className="nj-prod-field">
-                          <span className="nj-prod-label">尺码组</span>
-                          <span className="nj-prod-ro-val">{specs?.sizeGroup?.label ?? '未设置'}</span>
-                        </div>
-                      </div>
-                      {specs && specs.sizeGroup === null && specs.skus.length > 0 ? (
-                        <details style={{ marginTop: 4 }}>
-                          <summary className="nj-prod-hint" style={{ cursor: 'pointer' }}>原规格资料（尺码组资料未提供，原始身份保留 · 共 {specs.skus.length} 条）</summary>
-                          <div className="nj-prod-table-box" style={{ marginTop: 6 }}><UiDataTable<HistoricalSku> ariaLabel="历史无尺码组原规格资料" rows={specs.skus} columns={historicalSkuCols} rowKey={r => r.id} /></div>
-                        </details>
-                      ) : null}
+            <div ref={tabBodyRef} className="nj-prod-tab-body">
+              {activeTab === 'info' ? (
+                <div className="nj-prod-form-pane">
+                  <div className="nj-prod-form-grid">
+                    <div className="nj-prod-field">
+                      <span className="nj-prod-label">款号</span>
+                      <span className="nj-prod-ro-val nj-tabular">
+                        {basics?.code ?? '—'}
+                        {basics?.code ? <UiButton type="text" onClick={() => void copyProductCode(basics.code, () => { setCopied(true); window.setTimeout(() => setCopied(false), 1800); })}>{copied ? '已复制' : '复制'}</UiButton> : null}
+                      </span>
                     </div>
-                    <ProductReadOnlyBarcodesPanelV2 scope={p.scope} http={p.http} productId={p.productId} reader={fullReader.barcodes} denied={deniedHttp} onViewScheme={setViewSchemeId} onCountChange={setSkuCount} />
-                  </>
-                ) : null}
-                <div style={{ display: rightTab === 'images' ? 'flex' : 'none', flexDirection: 'column', gap: 14 }}>
-                  <RetouchedPhotosPanelV2 styleCode={basics?.code ?? ''} images={images?.images ?? []} colors={specs?.colors ?? null} scope={p.scope} readOriginal={readOriginal} denied={deniedHttp} />
-                  <MobileColorPhotosPanelV2 productId={p.productId} baseUrl={p.http.basePath} canEdit={false} onSummaryChange={setMobilePhotoSummary} />
+                    <div className="nj-prod-field"><span className="nj-prod-label">商品名称</span><span className="nj-prod-ro-val">{basics?.name ?? '—'}</span></div>
+                    <div className="nj-prod-field nj-prod-span-2"><span className="nj-prod-label">商品分类</span><span className="nj-prod-ro-val">{basics?.categoryLabel ?? '—'}</span></div>
+                    {showYear ? <div className="nj-prod-field"><span className="nj-prod-label">年份</span><span className="nj-prod-ro-val">{basics?.yearLabel ?? '—'}</span></div> : null}
+                    <div className="nj-prod-field"><span className="nj-prod-label">季节</span><span className="nj-prod-ro-val">{basics?.seasonLabel ?? '—'}</span></div>
+                    {showSupplier ? <div className="nj-prod-field nj-prod-span-2"><span className="nj-prod-label">供应商</span><span className="nj-prod-ro-val">{basics?.supplierLabel ?? '—'}</span></div> : null}
+                    <div className="nj-prod-field"><span className="nj-prod-label">厚薄</span><span className="nj-prod-ro-val">{basics?.thickness ?? '—'}</span></div>
+                    <div className="nj-prod-field"><span className="nj-prod-label">领型 / 裤型</span><span className="nj-prod-ro-val">{basics?.collarPantsType ?? '—'}</span></div>
+                    <div className="nj-prod-field nj-prod-span-2"><span className="nj-prod-label">系统货号</span><span className="nj-prod-ro-val nj-prod-mono">{basics?.systemCode ?? '—'}</span></div>
+                  </div>
                 </div>
+              ) : null}
+
+              {activeTab === 'prices' ? (
+                <div className="nj-prod-form-pane">
+                  <div className="nj-prod-sec-head" style={{ marginBottom: 10 }}>
+                    <h4 className="nj-prod-sec-title">商品整款价格</h4>
+                  </div>
+                  <table className="nj-prod-price-table" aria-label="商品整款价格">
+                    <tbody>
+                      {visiblePriceFields.map(pf => {
+                        const val = prices?.prices[pf.key] ?? (pf.key === 'retail_price' ? basics?.retailPrice ?? null : null);
+                        return (
+                          <tr key={pf.key} className={pf.primary ? 'is-primary' : undefined}>
+                            <th scope="row">{pf.label}</th>
+                            <td className="nj-align-right nj-tabular" style={{ fontWeight: pf.key === 'retail_price' ? 600 : 400 }}>{val !== null && val !== '' ? `¥ ${val}` : '—'}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+
+              {activeTab === 'specs' ? (
+                <>
+                  <div className="nj-prod-spec-panel">
+                    <div className="nj-prod-form-grid">
+                      <div className="nj-prod-field nj-prod-span-2">
+                        <span className="nj-prod-label">颜色</span>
+                        <div className="nj-prod-pill-row">{specs?.colors.length ? specs.colors.map(c => <span key={c.id} className="nj-prod-pill">{c.label}</span>) : <span className="nj-prod-hint">未设置</span>}</div>
+                      </div>
+                      <div className="nj-prod-field">
+                        <span className="nj-prod-label">版型</span>
+                        <div className="nj-prod-pill-row">{specs?.fits.length ? specs.fits.map(f => <span key={f.id} className="nj-prod-pill">{f.label}</span>) : <span className="nj-prod-hint">未设置</span>}</div>
+                      </div>
+                      <div className="nj-prod-field">
+                        <span className="nj-prod-label">尺码组</span>
+                        <span className="nj-prod-ro-val">{specs?.sizeGroup?.label ?? '未设置'}</span>
+                      </div>
+                    </div>
+                    {specs && specs.sizeGroup === null && specs.skus.length > 0 ? (
+                      <details style={{ marginTop: 4 }}>
+                        <summary className="nj-prod-hint" style={{ cursor: 'pointer' }}>原规格资料（尺码组资料未提供，原始身份保留 · 共 {specs.skus.length} 条）</summary>
+                        <div className="nj-prod-table-box" style={{ marginTop: 6 }}><UiDataTable<HistoricalSku> ariaLabel="历史无尺码组原规格资料" rows={specs.skus} columns={historicalSkuCols} rowKey={r => r.id} /></div>
+                      </details>
+                    ) : null}
+                  </div>
+                  <ProductReadOnlyBarcodesPanelV2 scope={p.scope} http={p.http} productId={p.productId} reader={fullReader.barcodes} denied={deniedHttp} onViewScheme={setViewSchemeId} onCountChange={setSkuCount} />
+                </>
+              ) : null}
+
+              <div style={{ display: activeTab === 'images' ? 'flex' : 'none', flexDirection: 'column', gap: 16 }}>
+                <RetouchedPhotosPanelV2 styleCode={basics?.code ?? ''} images={images?.images ?? []} colors={specs?.colors ?? null} scope={p.scope} readOriginal={readOriginal} denied={deniedHttp} />
+                <MobileColorPhotosPanelV2 productId={p.productId} baseUrl={p.http.basePath} canEdit={false} onSummaryChange={setMobilePhotoSummary} />
               </div>
             </div>
           </div>
