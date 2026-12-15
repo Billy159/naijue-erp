@@ -10,6 +10,9 @@ export type DispatchFilters = Filters;
 export type DispatchSortCol = DispatchFilters['sortCol'];
 export type DispatchHallSortOrder = 'sold' | 'stock' | 'avgPrice';
 
+export const ALL_HALLS_SENTINEL = '__ALL_HALLS__';
+export const TREND_MIN_BASE = 5;
+
 export const DEFAULT_DISPATCH_FILTERS: DispatchFilters = {
   hallId: null, seasonIds: [], period: '90d', startDate: '', endDate: '', keyword: '',
   role: 'best', catGroup: 'all', sortCol: '', page: 1, pageSize: 50,
@@ -26,7 +29,7 @@ export const PERIOD_PRESETS: readonly { readonly key: Exclude<Period, 'custom'>;
 export const PROFIT_SORT_OPTIONS: readonly { readonly key: DispatchSortCol; readonly label: string; readonly storeLabel?: string }[] = [
   { key: '', label: '单件毛利' }, { key: 'margin', label: '毛利额', storeLabel: '本店毛利' }, { key: 'rate', label: '毛利率' },
 ];
-export const HALL_DETAIL_TABS = ['已铺营业厅', '好卖缺码', '滞销可调', '未铺营业厅'] as const;
+export const HALL_DETAIL_TABS = ['已铺', '缺码', '可调', '未铺'] as const;
 export const HALL_SORT_OPTIONS: readonly { readonly key: DispatchHallSortOrder; readonly label: string }[] = [
   { key: 'sold', label: '销量' }, { key: 'stock', label: '现货' }, { key: 'avgPrice', label: '均价' },
 ];
@@ -42,7 +45,7 @@ export function sanitizeFiltersForProfit(filters: DispatchFilters, canViewProfit
   return role === filters.role && sortCol === filters.sortCol ? filters : { ...filters, role, sortCol };
 }
 export const applyHallFilter = (filters: DispatchFilters, hallId: string | null): DispatchFilters =>
-  ({ ...filters, hallId, keyword: '', sortCol: '', page: 1 });
+  ({ ...filters, hallId: hallId === ALL_HALLS_SENTINEL ? null : hallId, keyword: '', sortCol: '', page: 1 });
 export const applyRoleFilter = (filters: DispatchFilters, role: AnalysisRole, canViewProfit: boolean): DispatchFilters =>
   ({ ...filters, role: role === 'profit' && !canViewProfit ? 'best' : role, keyword: '', catGroup: 'all', sortCol: '', page: 1 });
 export const applyCategoryFilter = (filters: DispatchFilters, catGroup: GroupFilter): DispatchFilters =>
@@ -51,6 +54,9 @@ export const applyKeywordSearch = (filters: DispatchFilters, rawKeyword: string)
   ({ ...filters, keyword: rawKeyword.trim(), sortCol: '', page: 1 });
 export const exitKeywordSearch = (filters: DispatchFilters): DispatchFilters =>
   ({ ...filters, keyword: '', sortCol: '', page: 1 });
+
+export const shouldShowTrendPct = (sold14d: number | null, prev14d: number | null, pct: number | null): boolean =>
+  pct !== null && pct !== 0 && ((sold14d ?? 0) >= TREND_MIN_BASE || (prev14d ?? 0) >= TREND_MIN_BASE);
 
 const REGION_RULES: readonly (readonly [RegExp, string, string, string])[] = [
   [/杭州|丁桥|多立方|下沙|临平|西湖|萧山|滨江|余杭|富阳|临安|建德|桐庐|淳安/, '浙江', '杭州', 'hz'],
@@ -72,15 +78,18 @@ export function buildHallSelectChoices(halls: readonly Hall[], currentHallId?: s
     }),
     ...(currentHallId ? { employeeWarehouseId: currentHallId } : {}),
   });
-  return ordered.map(w => ({
-    value: w.id, label: w.name, ...(w.city ? { meta: w.city } : {}),
-    ...(currentHallId && w.id === currentHallId ? { badge: '我的厅' } : {}),
-    search: [w.name, w.province, w.city, w.initials].filter(Boolean).join(' '),
-  }));
+  return [
+    { value: ALL_HALLS_SENTINEL, label: '全部营业厅', meta: '全盘', search: '全部营业厅 全盘 all' },
+    ...ordered.map(w => ({
+      value: w.id, label: w.name, ...(w.city ? { meta: w.city } : {}),
+      ...(currentHallId && w.id === currentHallId ? { badge: '我的厅' } : {}),
+      search: [w.name, w.province, w.city, w.initials].filter(Boolean).join(' '),
+    })),
+  ];
 }
 
 export const resolvePeriodDisplay = (period: Period, startDate: string, endDate: string): string =>
-  period === 'custom' ? (startDate && endDate ? `${startDate} 至 ${endDate}` : '自选日期') : (PERIOD_PRESETS.find(p => p.key === period)?.label ?? '近 90 天');
+  period === 'custom' ? (startDate && endDate ? `${startDate} ~ ${endDate}` : '自选日期') : (PERIOD_PRESETS.find(p => p.key === period)?.label ?? '近 90 天');
 export const formatMoney = (value: number | null | undefined): string =>
   value == null ? '—' : `¥${value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
 export const formatPct = (value: number | null | undefined): string => (value == null ? '—' : `${value.toFixed(1)}%`);
@@ -108,7 +117,7 @@ export function filterVisibleRoutes(routes: readonly AllocationRoute[], match: S
     const qty = routeQuantity(lines);
     if (r.type === 'WH' && qty === routeQuantity(r.lines)) return [{ ...r, lines }];
     const action = r.type === 'RETURN' ? '可退' : r.type === 'WH' ? '可补' : '可调';
-    return [{ ...r, lines, isFullClear: false, note: `当前筛选${action} ${qty} 件（整款状态请切回全部颜色/版型查看）` }];
+    return [{ ...r, lines, isFullClear: false, note: `当前筛选${action} ${qty} 件（整款请切回全部）` }];
   });
 }
 

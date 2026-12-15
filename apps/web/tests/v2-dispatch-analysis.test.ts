@@ -20,6 +20,7 @@ import {
 import { emptyHallFacts, projectProduct, type HallFacts } from '../../../packages/application/src/merchandise-analysis-projection.ts';
 import { canAccessRoute, canAccessRouteForRole } from '../src/v2/app/route-registry-core.ts';
 import {
+  ALL_HALLS_SENTINEL,
   applyCategoryFilter,
   applyHallFilter,
   applyKeywordSearch,
@@ -33,6 +34,7 @@ import {
   filterVisibleRoutes,
   formatCellsStock,
   sanitizeFiltersForProfit,
+  shouldShowTrendPct,
   sumCellsStock,
 } from '../src/v2/pages/dispatch/model.ts';
 
@@ -78,7 +80,7 @@ test('v2 dispatch model enforces canViewProfit sanitization, keyword restore, ha
   assert.equal(restored.role, 'shortage');
   assert.equal(restored.catGroup, 'warm');
 
-  // Hall ordering: employee hall first -> Zhejiang (Hangzhou first) -> other provinces
+  // Hall ordering: "全部营业厅" first -> employee hall -> Zhejiang (Hangzhou first) -> other provinces
   const halls: Hall[] = [
     { hallId: 'hf', hallName: '合肥万象厅', city: '合肥' },
     { hallId: 'nb', hallName: '宁波银泰厅', city: '宁波' },
@@ -86,8 +88,16 @@ test('v2 dispatch model enforces canViewProfit sanitization, keyword restore, ha
     { hallId: 'wx', hallName: '无锡恒隆厅', city: '无锡' },
   ];
   const ordered = buildHallSelectChoices(halls, 'nb');
-  assert.deepEqual(ordered.map(c => c.value), ['nb', 'hz', 'hf', 'wx']);
-  assert.equal(ordered[0]?.badge, '我的厅');
+  assert.deepEqual(ordered.map(c => c.value), [ALL_HALLS_SENTINEL, 'nb', 'hz', 'hf', 'wx']);
+  assert.equal(ordered[0]?.label, '全部营业厅');
+  assert.equal(ordered[1]?.badge, '我的厅');
+  assert.equal(applyHallFilter(applyHallFilter(DEFAULT_DISPATCH_FILTERS, 'hz'), ALL_HALLS_SENTINEL).hallId, null);
+
+  // Small-base 14d momentum noise suppression
+  assert.equal(shouldShowTrendPct(2, 1, 100), false, 'small base 2 vs 1 should suppress +100% noise');
+  assert.equal(shouldShowTrendPct(1, 2, -50), false, 'small base 1 vs 2 should suppress -50% noise');
+  assert.equal(shouldShowTrendPct(6, 3, 100), true, 'sufficient base >=5 should display momentum %');
+  assert.equal(shouldShowTrendPct(8, 8, 0), false, 'flat 0% should stay silent');
 
   // BigInt exact stock sum and null propagation
   const max = Number.MAX_SAFE_INTEGER;
@@ -235,7 +245,7 @@ test('v2 dispatch route & hall filtering stay aligned with merchandise-analysis 
 
   const onlyBlackA = filterVisibleRoutes(product.routes, s => s.colorId === '黑' && s.fitId === 'A', true);
   assert.ok(onlyBlackA.length > 0, 'filtering to 黑/A keeps matching route');
-  assert.match(onlyBlackA[0]!.note, /整款状态请切回全部颜色\/版型查看/);
+  assert.match(onlyBlackA[0]!.note, /整款请切回全部/);
 
   const hallRowsAll = computeProductHallRows(product, () => true, 'sold');
   assert.equal(hallRowsAll[0]?.hall.hallId, 'hall-hz');
@@ -353,21 +363,21 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
       assert.equal(calls.at(-1)?.searchParams.get('period'), '90d');
 
       if (role === 'WAREHOUSE') {
-        assert.doesNotMatch(doc.body.textContent!, /利润款|当榜毛利|占压成本|进价/);
-        // Switch to 压货款 and verify 进价 and 占压成本 stay hidden
-        await clickButton('.dp-v2-role-tab', '压货款');
+        assert.doesNotMatch(doc.body.textContent!, /利润款|毛利|占压|进价/);
+        // Switch to 压货款 via standard Arco Tabs and verify 进价 and 占压 stay hidden
+        await clickButton('.dp-v2-arco-tabs .arco-tabs-header-title', '压货款');
         await wait(() => calls.at(-1)?.searchParams.get('role') === 'overstock');
         await delay(20);
-        assert.doesNotMatch(doc.body.textContent!, /占压成本|进价|毛利/);
-        assert.match(doc.body.textContent!, /积压现货/);
+        assert.doesNotMatch(doc.body.textContent!, /占压|进价|毛利/);
+        assert.match(doc.body.textContent!, /积压/);
       } else {
         assert.match(doc.body.textContent!, /利润款/);
-        assert.match(doc.body.textContent!, /当榜毛利/);
-        // Switch to 利润款 and toggle 毛利额 / 毛利率 quick sort
-        await clickButton('.dp-v2-role-tab', '利润款');
+        assert.match(doc.body.textContent!, /毛利/);
+        // Switch to 利润款 via standard Arco Tabs and toggle 毛利率 via standard Arco Radio.Group
+        await clickButton('.dp-v2-arco-tabs .arco-tabs-header-title', '利润款');
         await wait(() => calls.at(-1)?.searchParams.get('role') === 'profit');
         await wait(() => doc.querySelector('.dp-v2-profit-sort'));
-        await clickButton('.dp-v2-profit-sort button', '毛利率');
+        await clickButton('.dp-v2-profit-sort .arco-radio-button', '毛利率');
         await wait(() => calls.at(-1)?.searchParams.get('sortCol') === 'rate');
 
         // Keyword search preserves role/category and restores cleanly on exit
@@ -377,37 +387,43 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
         const setter = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value')!.set!;
         setter.call(kwInput, '98802');
         kwInput.dispatchEvent(new w.Event('input', { bubbles: true }));
-        await wait(() => doc.body.textContent?.includes('款号条件已修改'));
+        await wait(() => doc.body.textContent?.includes('点「查询」或回车生效'));
         await clickButton('.nj-filter-actions button', '查询');
         await wait(() => calls.at(-1)?.searchParams.get('keyword') === '98802');
         assert.equal(calls.at(-1)?.searchParams.get('role'), 'best');
         assert.equal(calls.at(-1)?.searchParams.get('catGroup'), 'all');
-        assert.match(doc.body.textContent!, /全盘搜款/);
+        assert.match(doc.body.textContent!, /搜「98802」/);
 
-        await clickButton('.dp-v2-banner-wrap button', '退出搜索并恢复原筛选');
+        await clickButton('.dp-v2-search-status button', '退出搜索');
         await wait(() => !calls.at(-1)?.searchParams.has('keyword') && calls.at(-1)?.searchParams.get('role') === 'profit');
         assert.equal(calls.at(-1)?.searchParams.get('catGroup'), 'warm');
       }
 
       // Open product detail drawer
-      await clickButton('.dp-v2-role-tab', '畅销款');
+      await clickButton('.dp-v2-arco-tabs .arco-tabs-header-title', '畅销款');
       await wait(() => calls.at(-1)?.searchParams.get('role') === 'best' && doc.querySelector('button[aria-label="查看 XY33001"]'));
       const viewBtn = doc.querySelector<HTMLButtonElement>('button[aria-label="查看 XY33001"]');
       assert.ok(viewBtn, 'should render view button for XY33001');
       viewBtn.click();
-      await wait(() => doc.querySelector('.dp-v2-kpi-grid'));
+      await wait(() => doc.querySelector('.dp-v2-matrix-table'));
       assert.match(doc.body.textContent!, /鹅绒长款大衣/);
       assert.match(doc.body.textContent!, /调配建议/);
+      // Verify warehouse matrix precedes allocation routes (legacy-friendly order)
+      const sections = Array.from(doc.querySelectorAll('section.dp-v2-sec')).map(s => s.getAttribute('aria-label'));
+      assert.deepEqual(sections, ['总仓现货矩阵', '调配建议', '各营业厅明细']);
+      // Verify 特卖仓待核 noise is suppressed while real outlet stock (3件) is kept
+      assert.doesNotMatch(doc.body.textContent!, /特卖仓待核/);
+      assert.match(doc.body.textContent!, /特卖仓3件/);
 
       if (role === 'WAREHOUSE') {
-        assert.ok(doc.querySelector('.dp-v2-kpi-grid--4'), 'WAREHOUSE should render 4-column balanced KPI grid');
-        assert.doesNotMatch(doc.body.textContent!, /单件毛利|进价|占压成本|周期毛利/);
-        assert.match(doc.body.textContent!, /吊牌价/);
+        assert.ok(doc.querySelector('.dp-v2-kpi-strip--3'), 'WAREHOUSE should render 3-column balanced KPI strip');
+        assert.doesNotMatch(doc.body.textContent!, /单件毛利|进价|占压|周期毛利/);
+        assert.match(doc.body.textContent!, /吊牌/);
       } else {
-        assert.ok(doc.querySelector('.dp-v2-kpi-grid--5'), 'ADMIN should render 5-column KPI grid');
+        assert.ok(doc.querySelector('.dp-v2-kpi-strip--4'), 'ADMIN should render 4-column KPI strip');
         assert.match(doc.body.textContent!, /单件毛利/);
         assert.match(doc.body.textContent!, /周期毛利/);
-        assert.match(doc.body.textContent!, /占压成本/);
+        assert.match(doc.body.textContent!, /占压/);
       }
 
       // Verify negative warehouse stock (-2) is rendered verbatim and not collapsed to '·'
@@ -417,22 +433,22 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
       assert.match(doc.body.textContent!, /60天0销整撤/);
 
       // Filter color to 白 -> routes empty with explicit restore hint, no 整款退仓/整撤/全撤 anywhere
-      await clickButton('.dp-v2-spec-bar button', '白');
-      await wait(() => doc.body.textContent?.includes('当前所选规格暂无调配建议'));
-      assert.match(doc.body.textContent!, /切回全部规格查看/);
+      await clickButton('.dp-v2-spec-bar .arco-radio-button', '白');
+      await wait(() => doc.body.textContent?.includes('当前规格无调配建议'));
+      assert.match(doc.body.textContent!, /看全部规格/);
       assert.doesNotMatch(doc.body.textContent!, /整款退仓|整撤|全撤/);
 
       // Filter fit to A版 -> still filtered, must also suppress 整撤 on hall row
-      await clickButton('.dp-v2-spec-bar button', '全部');
-      await clickButton('.dp-v2-spec-bar button', 'A版');
-      await wait(() => doc.body.textContent?.includes('当前仅看所选规格'));
+      await clickButton('.dp-v2-spec-bar .arco-radio-button', '全部');
+      await clickButton('.dp-v2-spec-bar .arco-radio-button', 'A版');
+      await wait(() => doc.body.textContent?.includes('仅看所选规格'));
       assert.doesNotMatch(doc.body.textContent!, /整款退仓|整撤|全撤/);
       await clickButton('.dp-v2-spec-notice button', '恢复全部');
       await wait(() => doc.querySelector('.dp-v2-routes-table'));
       assert.match(doc.body.textContent!, /60天0销整撤/);
 
-      // Switch to 未铺营业厅 tab
-      await clickButton('.dp-v2-subtab', '未铺营业厅');
+      // Switch to 未铺 tab via Arco Radio.Group
+      await clickButton('.dp-v2-sec-left .arco-radio-button', '未铺');
       await wait(() => doc.body.textContent?.includes('先退旧款再铺'));
     } finally {
       root.unmount();
@@ -528,7 +544,7 @@ test('v2 DispatchPageV2 guards stale cross-filter data on error and avoids stuck
       }));
       for (let i = 0; i < 150 && !doc.querySelector('button[aria-label="查看 XY33001"]'); i++) await delay(10);
       assert.ok(doc.querySelector('button[aria-label="查看 XY33001"]'));
-      const overstockBtn = Array.from(doc.querySelectorAll<HTMLElement>('.dp-v2-role-tab')).find(el => el.textContent?.includes('压货款'))!;
+      const overstockBtn = Array.from(doc.querySelectorAll<HTMLElement>('.dp-v2-arco-tabs .arco-tabs-header-title')).find(el => el.textContent?.includes('压货款'))!;
       overstockBtn.click();
       for (let i = 0; i < 150 && !doc.body.textContent?.includes('压货查询超时'); i++) await delay(10);
       assert.match(doc.body.textContent!, /压货查询超时/);
