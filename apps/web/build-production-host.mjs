@@ -86,7 +86,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     assetNames: 'assets/[name]-[hash]',
     define: { 'process.env.NODE_ENV': '"production"' },
     logLevel: 'warning',
-    alias: Object.fromEntries(['react', 'react-dom', '@arco-design/web-react', 'jszip'].map(name => [name, path.join(root, 'node_modules', name)])),
+    alias: Object.fromEntries(['react', 'react-dom', '@arco-design/web-react'].map(name => [name, path.join(root, 'node_modules', name)])),
     loader: { '.svg': 'file', '.png': 'file', '.jpg': 'file', '.webp': 'file', '.woff2': 'file' },
     plugins: [{
       name: 'production-web-inputs',

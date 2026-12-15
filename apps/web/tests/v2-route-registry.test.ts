@@ -244,6 +244,8 @@ test('bidirectional routing: default home is inventory, migrated modules route t
     ['#dispatch', '/v2/#dispatch-reference'],
     ['#replenishment', '/v2/#replenish'],
     ['#finance-bookkeeping', '/v2/#finance/bookkeeping'],
+    ['#finance', '/v2/#finance/bookkeeping'],
+    ['#finance/bookkeeping/expenses', '/v2/#finance/bookkeeping'],
     ['#finance-profit', '/v2/#finance/profit'],
     ['#finance-reconciliation', '/v2/#finance/reconciliation'],
     ['#finance-accounts', '/v2/#finance/accounts'],

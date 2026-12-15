@@ -127,9 +127,8 @@ function runtimeIdentitySql(): string {
  true AS policies_ok
  FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_roles sr ON sr.rolname=session_user WHERE r.rolname=current_user`;
 }
-export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly database:string;readonly user:string;readonly port:number},policyProfile:'STANDARD_V1'|'WHOLE_V2'='STANDARD_V1'):Readonly<{pool:PgSalesPool;runtime27:Runtime27CommandCapability;ordinaryRead:OrdinaryDocumentRuntime27Capability}>{
+export function createRuntime27CommandIssuer(pool:PgSalesPool,target:{readonly database:string;readonly user:string;readonly port:number}):Readonly<{pool:PgSalesPool;runtime27:Runtime27CommandCapability;ordinaryRead:OrdinaryDocumentRuntime27Capability}>{
  if(!pool||typeof pool.connect!=='function'||!target||typeof target.database!=='string'||!target.database||typeof target.user!=='string'||!target.user||!Number.isInteger(target.port)||target.port<1||target.port>65535)throw TypeError('Explicit owned pool and target required');
- if(policyProfile!=='STANDARD_V1'&&policyProfile!=='WHOLE_V2')throw TypeError('Exact runtime policy profile required');
  const identitySql=runtimeIdentitySql();
  const lockedCatalogueSql = `WITH identity AS MATERIALIZED (${identitySql})
  SELECT identity.*, CASE WHEN gate_ok AND policies_ok

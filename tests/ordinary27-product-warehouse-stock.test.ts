@@ -12,8 +12,6 @@ function fixture(options: {
     badOverview?: boolean;
     denied?: boolean;
     zeroProof?: string;
-    installed?: boolean;
-    ready?: boolean;
     stockQuantity?: string;
     warehouseEnabled?: boolean;
     fullCoverage?: boolean;
@@ -21,9 +19,7 @@ function fixture(options: {
         rows = [{ id: product }]; if (sql.includes('ordinary-stock:warehouses'))
         rows = [{ id: w.id, hall_id: w.hallId, name: w.label, enabled }]; if (sql.includes('ordinary-stock:count'))
         rows = [{ total: '1', valid_sizes: true }]; if (sql.includes('ordinary-stock:page'))
-        rows = enabled ? [{ warehouse_id: w.id, warehouse_name: w.label, sku_id: sku, balance_present: !!options.present, zero_proof_state: options.present ? null : options.zeroProof ?? 'UNKNOWN', quantity: options.present ? options.stockQuantity ?? '0' : null, version: options.present ? 1 : null, last_operation_id: options.present ? '00000000-0000-0000-0000-000000000050' : null, ledger_present: !!options.present || !!options.inconsistent }] : []; if (sql.includes('ordinary-stock:maintained-capability'))
-        rows = [{ installed: options.installed === true }]; if (sql.includes('ordinary-stock:maintained-generation'))
-        rows = [{ ready: options.ready === true }]; if (sql.includes('ordinary-stock:coverage'))
+        rows = enabled ? [{ warehouse_id: w.id, warehouse_name: w.label, sku_id: sku, balance_present: !!options.present, zero_proof_state: options.present ? null : options.zeroProof ?? 'UNKNOWN', quantity: options.present ? options.stockQuantity ?? '0' : null, version: options.present ? 1 : null, last_operation_id: options.present ? '00000000-0000-0000-0000-000000000050' : null, ledger_present: !!options.present || !!options.inconsistent }] : []; if (sql.includes('ordinary-stock:coverage'))
         rows = [{ full_coverage: options.fullCoverage ?? !enabled }]; if (sql.includes('ordinary-stock:overview'))
         rows = enabled ? [{ warehouse_id: w.id, warehouse_name: w.label, key_count: '1', unknown_keys: options.present || options.zeroProof === 'EXPLICIT_ZERO' ? '0' : '1', known_quantity: options.stockQuantity ?? '0', invalid: !!options.badOverview }] : []; return { rows, rowCount: rows.length }; }, release() { } }; return { calls, bound, pool: { async connect() { return client; } }, authorization: { async authorize() { if (options.denied)
             throw Error('DENIED'); return inventoryScope; } }, runtime: { profile: 'EXACT27' as const, contract: 'UNIFIED_ORDINARY_RUNTIME27_V1' as const, async assertReady(c: object) { assert.equal(c, client); } } }; }
@@ -46,36 +42,33 @@ test('native sparse zero proof agrees between page and overview; nonzero/malform
     const conflict = fixture({ zeroProof: 'EXPLICIT_ZERO', inconsistent: true });
     await assert.rejects(new Ordinary27ProductWarehouseStockReader(conflict.pool, conflict.authorization, conflict.runtime).readStock(read));
 });
-test('certified fast paths preserve zero, negative and unknown; missing certificate falls back', async () => {
+test('sparse balance paths preserve zero, negative and unknown across page and overview', async () => {
     const p = { productId: product, warehouseMode: 'NON_ZERO' as const };
     const detailed = { actor: inventoryActor, intent: { kind: 'stock-overview' as const, parameters: p }, grant: { kind: 'stock' as const, productId: product }, parameters: p, signal };
     for (const [fixtureOptions, state, amount, count] of [
         [{}, 'UNKNOWN', null, 1], [{ zeroProof: 'EXPLICIT_ZERO' }, 'KNOWN', '0', 0], [{ present: true, stockQuantity: '-9' }, 'KNOWN', '-9', 0]
     ] as const) {
-        for (const certificate of [{}, { installed: true }, { installed: true, ready: true }]) {
-            const f = fixture({ ...fixtureOptions, ...certificate }), reader = new Ordinary27ProductWarehouseStockReader(f.pool, f.authorization, f.runtime);
-            const page = await reader.readStock(read);
-            assert.deepEqual(page!.items.map(r => [r.state, r.quantity]), [[state, amount]]);
-            const overview = await reader.readOverview(detailed);
-            assert.deepEqual(overview!.total, { state, quantity: amount, unknownSkuWarehouseKeys: count });
-            assert.equal(overview!.counts.returnedWarehouses, amount === '0' ? 0 : 1);
-            assert.equal(overview!.coverage, 'AUTHORIZED_SUBSET');
-            for (const [i, sql] of f.calls.entries()) {
-                if (sql.includes('ordinary-stock:coverage')) {
-                    assert.ok(sql.includes('ready' in certificate ? 'CROSS JOIN naijue_erp.sku s LEFT JOIN naijue_erp.inventory_maintained_key_v1 k ON k.warehouse_id=w.id AND k.sku_id=s.id' : 'CROSS JOIN naijue_erp.sku s LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id=w.id AND b.sku_id=s.id'));
-                    assert.ok(sql.includes("op.status='COMMITTED' AND op.action='IMPORT_CHUNK'"));
-                    continue;
-                }
-                if (!sql.includes('ordinary-stock:page') && !sql.includes('ordinary-stock:overview'))
-                    continue;
+        const f = fixture(fixtureOptions), reader = new Ordinary27ProductWarehouseStockReader(f.pool, f.authorization, f.runtime);
+        const page = await reader.readStock(read);
+        assert.deepEqual(page!.items.map(r => [r.state, r.quantity]), [[state, amount]]);
+        const overview = await reader.readOverview(detailed);
+        assert.deepEqual(overview!.total, { state, quantity: amount, unknownSkuWarehouseKeys: count });
+        assert.equal(overview!.counts.returnedWarehouses, amount === '0' ? 0 : 1);
+        assert.equal(overview!.coverage, 'AUTHORIZED_SUBSET');
+        for (const [i, sql] of f.calls.entries()) {
+            if (sql.includes('ordinary-stock:coverage')) {
+                assert.ok(sql.includes('CROSS JOIN naijue_erp.sku s LEFT JOIN naijue_erp.inventory_balance b ON b.warehouse_id=w.id AND b.sku_id=s.id'));
                 assert.ok(sql.includes("op.status='COMMITTED' AND op.action='IMPORT_CHUNK'"));
-                assert.equal(sql.includes('standard_inventory_key_proof'), !('ready' in certificate));
-                assert.equal(sql.includes('inventory_maintained_key_v1'), ('ready' in certificate));
-                assert.deepEqual(f.bound[i]?.slice(0, 3), [product, inventoryScope.warehouses.map(w => w.id), inventoryScope.hallIds]);
-                assert.match(sql, /hall_id=ANY\(\$3::uuid\[\]\)/);
-                if (sql.includes('ordinary-stock:page'))
-                    assert.match(sql, /page_keys AS MATERIALIZED/);
+                continue;
             }
+            if (!sql.includes('ordinary-stock:page') && !sql.includes('ordinary-stock:overview'))
+                continue;
+            assert.ok(sql.includes("op.status='COMMITTED' AND op.action='IMPORT_CHUNK'"));
+            assert.equal(sql.includes('standard_inventory_key_proof'), true);
+            assert.deepEqual(f.bound[i]?.slice(0, 3), [product, inventoryScope.warehouses.map(w => w.id), inventoryScope.hallIds]);
+            assert.match(sql, /hall_id=ANY\(\$3::uuid\[\]\)/);
+            if (sql.includes('ordinary-stock:page'))
+                assert.match(sql, /page_keys AS MATERIALIZED/);
         }
     }
 });

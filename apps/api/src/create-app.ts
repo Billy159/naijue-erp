@@ -127,7 +127,7 @@ export async function createPostgresRuntime35ApplicationApi(
       database: options.postgres.target.database,
       user: options.postgres.target.user,
       port: options.postgres.target.port,
-    }, "WHOLE_V2");
+    });
     const pool = issuer.pool;
     const maintenanceProof = createRuntime27MaintenanceCapabilities(pool, issuer.runtime27);
 
