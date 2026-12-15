@@ -144,7 +144,7 @@ function emptyDraft(): SalesMatrixDraft {
     businessType: 'SALE',
     businessDate: currentBusinessDate(),
     note: '',
-    orderDiscount: '0.00',
+    orderDiscount: '0',
     hall: null,
     customer: null,
     salesperson: null,
@@ -771,7 +771,7 @@ export class V2SalesMatrixSession {
     this.#edit({
       ...this.#state.draft,
       businessType: nextType,
-      orderDiscount: '0.00',
+      orderDiscount: '0',
       rows,
       settlements: [],
     });
@@ -1294,8 +1294,9 @@ export class V2SalesMatrixSession {
     const parsedDiscount = rawDiscount === '' ? 0n : parseYuanToMinor(rawDiscount);
     const hasNonZeroOrInvalidDiscount = parsedDiscount === null || parsedDiscount !== 0n;
     const preserveHistorical = Boolean(draft.historicalSaleOrigin);
+    const resetDiscount = !preserveHistorical && anyNeg && (rawDiscount === '' || hasNonZeroOrInvalidDiscount);
     const clearedDiscount = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount;
-    const nextDiscount = clearedDiscount ? '0.00' : draft.orderDiscount;
+    const nextDiscount = resetDiscount ? '0' : draft.orderDiscount;
     const notices = [
       ...(clearedDiscount ? [mixedSalesDiscountNotice] : []),
       ...(hitLineLimit ? ['本单明细已达 200 行上限，部分规格未展开。'] : []),
@@ -1334,7 +1335,9 @@ export class V2SalesMatrixSession {
     const parsedDiscount = rawDiscount === '' ? 0n : parseYuanToMinor(rawDiscount);
     const hasNonZeroOrInvalidDiscount = parsedDiscount === null || parsedDiscount !== 0n;
     const preserveHistorical = Boolean(this.#state.draft.historicalSaleOrigin);
-    const nextDiscount = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? '0.00' : this.#state.draft.orderDiscount;
+    const nextDiscount = !preserveHistorical && anyNeg && (rawDiscount === '' || hasNonZeroOrInvalidDiscount)
+      ? '0'
+      : this.#state.draft.orderDiscount;
     const notice = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? mixedSalesDiscountNotice : null;
 
     return this.#edit({ ...this.#state.draft, orderDiscount: nextDiscount, rows: nextRows }, notice);
@@ -1431,7 +1434,9 @@ export class V2SalesMatrixSession {
     const parsedDiscount = rawDiscount === '' ? 0n : parseYuanToMinor(rawDiscount);
     const hasNonZeroOrInvalidDiscount = parsedDiscount === null || parsedDiscount !== 0n;
     const preserveHistorical = Boolean(draft.historicalSaleOrigin);
-    const nextDiscount = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? '0.00' : draft.orderDiscount;
+    const nextDiscount = !preserveHistorical && anyNeg && (rawDiscount === '' || hasNonZeroOrInvalidDiscount)
+      ? '0'
+      : draft.orderDiscount;
     const notices = [
       ...(hitLineLimit ? ['本单明细已达 200 行上限，部分规格未加入。'] : []),
       ...(!preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? [mixedSalesDiscountNotice] : []),
@@ -1465,7 +1470,9 @@ export class V2SalesMatrixSession {
     const parsedDiscount = rawDiscount === '' ? 0n : parseYuanToMinor(rawDiscount);
     const hasNonZeroOrInvalidDiscount = parsedDiscount === null || parsedDiscount !== 0n;
     const preserveHistorical = Boolean(this.#state.draft.historicalSaleOrigin);
-    const nextDiscount = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? '0.00' : this.#state.draft.orderDiscount;
+    const nextDiscount = !preserveHistorical && anyNeg && (rawDiscount === '' || hasNonZeroOrInvalidDiscount)
+      ? '0'
+      : this.#state.draft.orderDiscount;
     const notice = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? mixedSalesDiscountNotice : null;
 
     return this.#edit({ ...this.#state.draft, orderDiscount: nextDiscount, rows: nextRows }, notice);
@@ -1757,10 +1764,12 @@ export class V2SalesMatrixSession {
           const nextSkus = existing.skus.some(s => s.id === result.sku.id) ? existing.skus : [...existing.skus, result.sku];
           const rawDisc = draft.orderDiscount.trim();
           const parsedDisc = rawDisc === '' ? 0n : parseYuanToMinor(rawDisc);
-          const clearDiscount = direction === 'IN' && !draft.historicalSaleOrigin && (parsedDisc === null || parsedDisc !== 0n);
+          const hasNonZeroOrInvalidDisc = parsedDisc === null || parsedDisc !== 0n;
+          const resetDiscount = direction === 'IN' && !draft.historicalSaleOrigin && (rawDisc === '' || hasNonZeroOrInvalidDisc);
+          const clearDiscount = direction === 'IN' && !draft.historicalSaleOrigin && hasNonZeroOrInvalidDisc;
           const ok = this.#edit({
             ...draft,
-            ...(clearDiscount ? { orderDiscount: '0.00' } : {}),
+            ...(resetDiscount ? { orderDiscount: '0' } : {}),
             rows: draft.rows.map(r => (r.id === existing.id
               ? { ...r, skus: nextSkus, phase: 'ready', sizeQuantities: { [result.sku.sizeId]: nextQ.toString() } }
               : r)),
@@ -1810,10 +1819,12 @@ export class V2SalesMatrixSession {
         };
         const rawDisc = draft.orderDiscount.trim();
         const parsedDisc = rawDisc === '' ? 0n : parseYuanToMinor(rawDisc);
-        const clearDiscount = direction === 'IN' && !draft.historicalSaleOrigin && (parsedDisc === null || parsedDisc !== 0n);
+        const hasNonZeroOrInvalidDisc = parsedDisc === null || parsedDisc !== 0n;
+        const resetDiscount = direction === 'IN' && !draft.historicalSaleOrigin && (rawDisc === '' || hasNonZeroOrInvalidDisc);
+        const clearDiscount = direction === 'IN' && !draft.historicalSaleOrigin && hasNonZeroOrInvalidDisc;
         const ok = this.#edit({
           ...draft,
-          ...(clearDiscount ? { orderDiscount: '0.00' } : {}),
+          ...(resetDiscount ? { orderDiscount: '0' } : {}),
           rows: [...draft.rows, newRow],
         }, clearDiscount ? mixedSalesDiscountNotice : null);
         return {
@@ -1986,7 +1997,7 @@ export class V2SalesMatrixSession {
       businessType: salesBusinessType(salesBusinessMode(h.businessType)),
       businessDate: h.businessDate,
       note: h.note ?? '',
-      orderDiscount: salesInputMoney(h.orderDiscount),
+      orderDiscount: BigInt(h.orderDiscount) === 0n ? '0' : salesInputMoney(h.orderDiscount),
       hall: makeRef(h.hallId, detail.referenceNames.hallName, { hallId: entityId('hall', h.hallId), hallName: detail.referenceNames.hallName }),
       customer,
       salesperson: h.salespersonId ? makeRef(h.salespersonId, detail.referenceNames.salespersonName) : null,
@@ -2154,10 +2165,14 @@ export class V2SalesMatrixSession {
       errors.push('单据明细超过 200 条上限，请分单保存。');
     }
 
-    const normalizedDiscount = draft.orderDiscount.trim() === '' ? '0.00' : draft.orderDiscount;
-    const discountMinor = parseYuanToMinor(normalizedDiscount);
+    const rawDiscount = draft.orderDiscount.trim();
+    const discountMinor = draft.businessType === 'SALE'
+      ? (rawDiscount === '' ? null : parseYuanToMinor(rawDiscount))
+      : parseYuanToMinor(rawDiscount === '' ? '0' : rawDiscount);
     const hasNegLine = compiledLines.some(l => l.quantity.startsWith('-'));
-    if (discountMinor === null) {
+    if (draft.businessType === 'SALE' && rawDiscount === '') {
+      errors.push('请填写抹零金额（无抹零请填 0）。');
+    } else if (discountMinor === null) {
       errors.push('抹零金额格式无效（最多两位小数）。');
     } else if (!draft.historicalSaleOrigin && draft.businessType !== 'SALE' && discountMinor !== 0n) {
       errors.push('退货单不支持抹零，请保持为 0。');

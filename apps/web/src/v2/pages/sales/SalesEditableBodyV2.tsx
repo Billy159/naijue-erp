@@ -93,6 +93,7 @@ export interface SalesHeaderFieldErrors {
   salesperson?: string;
   customer?: string;
   warehouse?: string;
+  orderDiscount?: string;
   settlement?: string;
 }
 
@@ -844,6 +845,11 @@ export function SalesEditableBodyV2(p: {
   const errorBannerText = [state.notice, state.errors.join('；')].filter(Boolean).join('；');
 
   const roundOffBlocked = Boolean(draft.historicalSaleOrigin) || isReturn || money.hasNegativeQty;
+  useEffect(() => {
+    if (roundOffBlocked && p.fieldErrors.orderDiscount) {
+      p.onClearFieldError('orderDiscount');
+    }
+  }, [roundOffBlocked, p.fieldErrors.orderDiscount, p.onClearFieldError]);
   const canQuickRoundOff = !p.busy
     && !roundOffBlocked
     && money.unpricedRowCount === 0
@@ -869,6 +875,7 @@ export function SalesEditableBodyV2(p: {
   };
 
   const applyBusinessModeChange = (nextMode: SalesBusinessMode) => {
+    p.onClearFieldError('orderDiscount');
     m.setBusinessMode(nextMode);
     const after = m.getSnapshot().draft;
     if (after.hall && !isNonRetailCustomer(after.customer)) {
@@ -1108,43 +1115,49 @@ export function SalesEditableBodyV2(p: {
             {showRoundOffTop ? (
               <div className="td-meta-field">
                 <div className="sales-field-head">
-                  <span className="td-meta-label">抹零</span>
+                  <span className="td-meta-label">抹零 <em className="td-req">*</em></span>
                   {canQuickRoundOff ? (
                     <UiCellLink
                       title={`将未收尾数 ¥${formatMinorToYuan(money.differenceMinor!)} 记入抹零并结清`}
-                      onClick={() => m.applyRoundOffDifference(money.differenceMinor!)}
+                      onClick={() => {
+                        p.onClearFieldError('orderDiscount');
+                        m.applyRoundOffDifference(money.differenceMinor!);
+                      }}
                     >
                       一键抹零
                     </UiCellLink>
                   ) : null}
                 </div>
-                <div className={`sales-roundoff-box${money.discountInvalid ? ' is-invalid' : ''}${p.busy || roundOffBlocked ? ' is-disabled' : ''}`}>
-                  <span className="sales-pay-currency" aria-hidden="true">¥</span>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    aria-label="抹零"
-                    className="sales-pay-amt-input"
-                    placeholder="0.00"
-                    disabled={p.busy || roundOffBlocked}
-                    title={roundOffBlocked ? '含负数数量或历史锁定单据不支持抹零' : undefined}
-                    value={draft.orderDiscount}
-                    onFocus={e => e.currentTarget.select()}
-                    onChange={e => m.setHeader({ orderDiscount: e.target.value })}
-                    onBlur={() => {
-                      const current = m.getSnapshot().draft.orderDiscount;
-                      const raw = current.trim();
-                      if (raw === '') {
-                        if (current !== '0.00') m.setHeader({ orderDiscount: '0.00' });
-                      } else {
+                <div className={`nj-field-err-wrap${p.fieldErrors.orderDiscount ? ' is-field-error' : ''}`}>
+                  <div className={`sales-roundoff-box${money.discountInvalid ? ' is-invalid' : ''}${p.busy || roundOffBlocked ? ' is-disabled' : ''}`}>
+                    <span className="sales-pay-currency" aria-hidden="true">¥</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      aria-label="抹零"
+                      className="sales-pay-amt-input"
+                      placeholder="0"
+                      disabled={p.busy || roundOffBlocked}
+                      title={roundOffBlocked ? '含负数数量或历史锁定单据不支持抹零' : undefined}
+                      value={draft.orderDiscount}
+                      onFocus={e => e.currentTarget.select()}
+                      onChange={e => {
+                        p.onClearFieldError('orderDiscount');
+                        m.setHeader({ orderDiscount: e.target.value });
+                      }}
+                      onBlur={() => {
+                        const current = m.getSnapshot().draft.orderDiscount;
+                        const raw = current.trim();
+                        if (raw === '') return;
                         const parsed = parseYuanToMinor(raw.endsWith('.') ? raw.slice(0, -1) : raw);
                         if (parsed !== null) {
-                          const formatted = formatMinorToYuan(parsed);
+                          const formatted = parsed === 0n ? '0' : formatMinorToYuan(parsed);
                           if (formatted !== current) m.setHeader({ orderDiscount: formatted });
                         }
-                      }
-                    }}
-                  />
+                      }}
+                    />
+                  </div>
+                  {p.fieldErrors.orderDiscount ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.orderDiscount}</span> : null}
                 </div>
               </div>
             ) : null}

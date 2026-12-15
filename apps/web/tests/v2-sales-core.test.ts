@@ -669,6 +669,13 @@ test('ux upgrade: tolerant live money never flashes null when orderDiscount is e
   assert.match(formatSalesPaymentStatusText(overDiscount), /抹零金额无效/);
   assert.equal(sess.applyRoundOffDifference(999999n), false);
 
+  // Clearing orderDiscount to blank then entering a negative qty auto-restores '0' (no save deadlock on disabled round-off)
+  sess.setHeader({ orderDiscount: '' });
+  assert.equal(sess.getSnapshot().draft.orderDiscount, '');
+  sess.setRowQuantity(added.rowId, '-1');
+  assert.equal(sess.getSnapshot().draft.orderDiscount, '0');
+  assert.equal(sess.getSnapshot().notice, null);
+
   scope.dispose();
 });
 
@@ -806,7 +813,7 @@ test('SKU view refactor: read-only discount back-calculation, inline size change
   sess.setHeader({ orderDiscount: '10.00' });
   assert.equal(sess.getSnapshot().draft.orderDiscount, '10.00');
   sess.setRowQuantity(sess.getSnapshot().draft.rows[0]!.id, '-2');
-  assert.equal(sess.getSnapshot().draft.orderDiscount, '0.00');
+  assert.equal(sess.getSnapshot().draft.orderDiscount, '0');
 
   // initializeFromDetail restores two sizes of same style as 2 independent SKU rows preserving lineNo order
   const base = sampleDetail();
@@ -954,7 +961,7 @@ test('SKU view refactor: read-only discount back-calculation, inline size change
   assert.equal(multiSess.getSnapshot().draft.orderDiscount, '10.00');
   const negSplit = multiSess.replaceRowSpecsMultiple(negRowId, 'size', [sizeM, sizeL]);
   assert.equal(negSplit.status, 'updated');
-  assert.equal(multiSess.getSnapshot().draft.orderDiscount, '0.00');
+  assert.equal(multiSess.getSnapshot().draft.orderDiscount, '0');
   assert.match(multiSess.getSnapshot().notice ?? '', /整单优惠/);
 
   // Saved historical/disabled spec not present in row.skus is preserved when multi-selecting alongside a valid spec
@@ -1060,7 +1067,13 @@ test('auto-vs-manual header linkage: hall/customer/settlement cascade without ov
     readProducts: async () => ({ page: 1, pageSize: 20 as const, exactTotal: 0n, items: [] }),
   } as any);
 
-  // 1. Fresh create allows auto hall, customer, and settlement
+  // 1. Fresh create allows auto hall, customer, and settlement; round-off defaults to '0' and is required on SALE
+  assert.equal(sess.getSnapshot().draft.orderDiscount, '0');
+  sess.setHeader({ orderDiscount: '' });
+  const missingDisc = sess.buildSaveProposal(null);
+  assert.equal(missingDisc.ok, false);
+  assert.ok(!missingDisc.ok && missingDisc.errors.some(e => e.includes('请填写抹零')));
+  sess.setHeader({ orderDiscount: '0' });
   assert.equal(sess.canAutoUpdateHall(), true);
   assert.equal(sess.canAutoUpdateCustomer(), true);
   assert.equal(sess.canAutoUpdateSettlement(), true);
