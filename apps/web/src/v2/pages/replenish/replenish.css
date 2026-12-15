@@ -25,7 +25,6 @@
 .rp-field-label { margin-bottom: 6px; }
 .rp-note-val { white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
 .rp-inline-spec-wrap { display: block; width: 100%; }
-.rp-inline-readonly { display: block; padding: 0 8px; height: 30px; line-height: 30px; font-size: var(--nj-font-size-body); color: var(--nj-color-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-transfer-matrix { display: flex; flex-direction: column; max-height: 52vh; min-height: 160px; }
 
 /* 详情明细行内审单标记：仅在压货预警 / 热销断货异常时渲染 */
