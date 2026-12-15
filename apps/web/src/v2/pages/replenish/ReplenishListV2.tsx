@@ -25,7 +25,7 @@ export function ReplenishListV2(p: {
   const [more, setMore] = useState(initMem.more);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [pageData, setPageData] = useState<ReplenishmentListPageDto | null>(null), [pendingTotal, setPendingTotal] = useState<number | undefined>(undefined);
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]), [config, setConfig] = useState<ReplenishmentConfigDto | null>(null);
-  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set()), [batchNotice, setBatchNotice] = useState('');
+  const [batchMode, setBatchMode] = useState<'normal' | 'ship'>('normal'), [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set()), [batchNotice, setBatchNotice] = useState('');
   const [banner, setBanner] = useState<{ tone: 'success' | 'danger' | 'info'; text: string; viewOrderId?: string } | null>(null);
   const [shipTargets, setShipTargets] = useState<readonly ReplenishmentOrderSummaryDto[]>([]), [printOrder, setPrintOrder] = useState<ReplenishmentOrderDetailDto | null>(null), [logisticsOrder, setLogisticsOrder] = useState<ReplenishmentOrderSummaryDto | null>(null), [settingsOpen, setSettingsOpen] = useState(false);
   const [withdrawTarget, setWithdrawTarget] = useState<{ id: string; number: string; storeName?: string } | null>(null), [withdrawing, setWithdrawing] = useState(false);
@@ -141,10 +141,10 @@ export function ReplenishListV2(p: {
   };
   const handleReset = () => { const e = emptyReplenishFilter(); setDraft(e); loadList(e, 1, pageSize); };
 
-  const showCheckCol = !isSales;
-  const hasSelection = showCheckCol && selectedOrders.length > 0;
+  const showCheckCol = !isSales && batchMode === 'ship';
   const allSameChecked = Boolean(lockedStore && sameStorePending.length > 0 && sameStorePending.slice(0, BATCH_LIMIT).every(o => selectedIds.has(o.id)));
   const hasActiveFilter = Boolean(applied.startDate || applied.endDate || (applied.status && applied.status !== 'ALL') || applied.hallId || (applied.keyword ?? '').trim());
+  const exitBatchMode = () => { setBatchMode('normal'); setSelectedIds(new Set()); setBatchNotice(''); };
 
   const columns: UiDataColumn<ReplenishmentOrderSummaryDto>[] = [
     ...(showCheckCol ? [{
@@ -198,9 +198,14 @@ export function ReplenishListV2(p: {
     <UiListPage className="replenish-list-page">
       <UiPageHeader
         title="补货表列表"
-        actions={(
+        actions={!isSales && batchMode === 'ship' ? (
           <>
-            {hasSelection ? <UiButton type="primary" disabled={busy} onClick={() => setShipTargets(selectedOrders)}>批量填单号 ({selectedOrders.length})</UiButton> : null}
+            <UiButton onClick={exitBatchMode}>取消</UiButton>
+            <UiButton type="primary" disabled={selectedOrders.length === 0 || busy} onClick={() => setShipTargets(selectedOrders)}>确认批量填单号</UiButton>
+          </>
+        ) : (
+          <>
+            {!isSales ? <UiButton disabled={busy} onClick={() => { setBanner(null); setBatchNotice(''); setSelectedIds(new Set()); setBatchMode('ship'); }}>批量填单号</UiButton> : null}
             {!isSales ? <UiButton disabled={busy} onClick={() => setSettingsOpen(true)}>设置</UiButton> : null}
             <UiButton type="primary" onClick={p.onCreate}>+ 新增补货单</UiButton>
           </>
@@ -235,19 +240,21 @@ export function ReplenishListV2(p: {
               {banner.text}
             </UiAlertBar>
           ) : null}
-          {hasSelection && lockedStore ? (
+          {showCheckCol ? (
             <UiBatchBar
-              label="合箱填单号" tone="primary"
+              label="批量填单号" tone="primary"
               actions={(
                 <>
-                  {sameStorePending.length > selectedOrders.length ? <UiCellLink onClick={selectAllSameStore}>全选本店待处理</UiCellLink> : null}
-                  <UiCellLink onClick={() => { setSelectedIds(new Set()); setBatchNotice(''); }}>清空选择</UiCellLink>
-                  <UiButton type="primary" disabled={busy} onClick={() => setShipTargets(selectedOrders)}>填单号完成 ({selectedOrders.length})</UiButton>
+                  {lockedStore && sameStorePending.length > selectedOrders.length ? <UiCellLink onClick={selectAllSameStore}>全选本店待处理</UiCellLink> : null}
+                  {selectedOrders.length > 0 ? <UiCellLink onClick={() => { setSelectedIds(new Set()); setBatchNotice(''); }}>清空选择</UiCellLink> : null}
+                  <UiCellLink onClick={exitBatchMode}>退出</UiCellLink>
                 </>
               )}
             >
               {batchNotice ? <span>{batchNotice} </span> : null}
-              <span>已锁定 <strong>{lockedStore.storeName}</strong> · 已选 <strong>{selectedOrders.length}</strong> 张（共 {selectedTotalQty} 件）</span>
+              {lockedStore
+                ? <span>已锁定 <strong>{lockedStore.storeName}</strong> · 已选 <strong>{selectedOrders.length}</strong> 张（合计 {selectedTotalQty} 件）</span>
+                : <span>已选 <strong>0</strong> 张（当前页共 {pendingItems.length} 张待处理，同一家门店可合箱）</span>}
             </UiBatchBar>
           ) : null}
         </div>
@@ -267,7 +274,7 @@ export function ReplenishListV2(p: {
         onPageSizeChange={ns => { if (scrollRef.current) scrollRef.current.scrollTop = 0; loadList(applied, 1, ns as 20 | 50 | 100 | 200); }}
       />
       <ReplenishPrintModalV2 order={printOrder} client={p.client} onClose={() => setPrintOrder(null)} onPrinted={async (ord, ca) => { const r = await p.client.markPrinted(ord.id, undefined, 'confirm', ca); showBanner(`已确认 ${ord.number} 出纸并标记已打印`, 'success'); loadList(appliedRef.current, pageRef.current, pageSizeRef.current); return r; }} />
-      <ReplenishShipModalV2 targets={shipTargets} onClose={() => setShipTargets([])} onConfirm={async (ids, tks, exp, expNos, expUpd) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal, expNos, expUpd); setSelectedIds(new Set()); showBanner(tks.length ? `已完成 ${ids.length} 张补货单发货` : `已无单号完成 ${ids.length} 张补货单`, 'success'); loadList(appliedRef.current, pageRef.current, pageSizeRef.current); }} />
+      <ReplenishShipModalV2 targets={shipTargets} onClose={() => setShipTargets([])} onConfirm={async (ids, tks, exp, expNos, expUpd) => { await p.client.shipOrders(ids, tks, exp, p.scope.signal, expNos, expUpd); exitBatchMode(); showBanner(tks.length ? `已完成 ${ids.length} 张补货单发货` : `已无单号完成 ${ids.length} 张补货单`, 'success'); loadList(appliedRef.current, pageRef.current, pageSizeRef.current); }} />
       <ReplenishLogisticsModalV2 order={logisticsOrder} client={p.client} onClose={() => setLogisticsOrder(null)} onNotify={msg => showBanner(msg, 'info')} />
       <ReplenishSettingsModalV2 visible={settingsOpen} config={config} onClose={() => setSettingsOpen(false)} onNotify={msg => showBanner(msg, 'info')} onSave={async patch => { setConfig((await p.client.updateConfig(patch, p.scope.signal)).config); showBanner('补货表设置已保存', 'success'); }} />
       <ReplenishWithdrawConfirmModalV2 target={withdrawTarget} busy={withdrawing} onCancel={() => setWithdrawTarget(null)} onConfirm={() => { if (withdrawTarget) void executeWithdraw(withdrawTarget.id, withdrawTarget.number); }} />
