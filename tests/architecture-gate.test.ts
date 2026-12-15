@@ -121,14 +121,14 @@ test("architecture gate: no circular runtime dependencies among business TypeScr
   assert.deepEqual(cycles, [], `Found circular runtime module dependency cycle(s):\n${cycles.join("\n")}`);
 });
 
-test("architecture gate: non-test code and SQL total line count stays <= 156,000", () => {
+test("architecture gate: non-test code and SQL total line count stays <= 155,000", () => {
   const files = collectFiles(REPO_ROOT, (_rel, name) => CODE_AND_SQL_EXT.test(name) && !isTestFile(name));
   let totalLines = 0;
   for (const file of files) {
     const content = fs.readFileSync(file, "utf8");
     totalLines += (content.match(/\n/g) ?? []).length;
   }
-  assert.ok(totalLines <= 156_000, `Non-test code+SQL line count ${totalLines} exceeds 156,000 limit across ${files.length} files.`);
+  assert.ok(totalLines <= 155_000, `Non-test code+SQL line count ${totalLines} exceeds 155,000 limit across ${files.length} files.`);
 });
 
 test("architecture gate: tests/ contains only TypeScript files", () => {
@@ -584,6 +584,40 @@ test("architecture gate: destructive ConfirmDialog and SettingsDialog actions re
       ts.forEachChild(node, visit);
     };
     visit(sf);
+  }
+  const v2Files = collectFiles(
+    path.join(REPO_ROOT, "apps/web/src/v2"),
+    (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name),
+  );
+  for (const file of v2Files) {
+    const source = fs.readFileSync(file, "utf8");
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    const attrText = (attrs: ts.JsxAttributes, name: string): string | null => {
+      for (const prop of attrs.properties) {
+        if (ts.isJsxAttribute(prop) && prop.name.getText(sf) === name && prop.initializer) {
+          return prop.initializer.getText(sf);
+        }
+      }
+      return null;
+    };
+    const visitV2 = (node: ts.Node): void => {
+      if (ts.isJsxElement(node) && node.openingElement.tagName.getText(sf) === "UiModal") {
+        const footer = attrText(node.openingElement.attributes, "footer") ?? "";
+        if (/确认作废|确认删除|放弃修改|确认停用|确认离职/.test(footer)) {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+          if (!footer.includes("danger")) {
+            violations.push(`${rel}:${line}: destructive UiModal footer must set status="danger" on the confirm button`);
+          }
+          const hasChildren = node.children.some(child => child.getText(sf).trim().length > 0);
+          if (!hasChildren) {
+            violations.push(`${rel}:${line}: destructive UiModal must explain consequences in children`);
+          }
+        }
+      }
+      ts.forEachChild(node, visitV2);
+    };
+    visitV2(sf);
   }
   assert.deepEqual(violations, [], `Found destructive confirmation UX violations:\n${violations.join("\n")}`);
 });
@@ -1209,4 +1243,37 @@ test("architecture gate: Postgres microsecond UTC timestamp SQL projection and R
   await assert.rejects(() => runReadCommittedTransaction(commitFailPool, async q => { await q("SELECT 1"); }), /network lost during commit/);
   assert.deepEqual(sqlLog, ["BEGIN ISOLATION LEVEL READ COMMITTED", "SELECT 1", "COMMIT"]);
   assert.ok(releasedWith instanceof Error);
+});
+
+test("architecture gate: V2 document modals, local print bridge shell, and scan feedback stay canonicalized", () => {
+  const violations: string[] = [];
+  const docPageDirs = [
+    "apps/web/src/v2/pages/transfer",
+    "apps/web/src/v2/pages/sales",
+    "apps/web/src/v2/pages/purchase",
+  ];
+  for (const dirRel of docPageDirs) {
+    const files = collectFiles(path.join(REPO_ROOT, dirRel), (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name));
+    for (const file of files) {
+      const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+      const base = path.basename(file);
+      if (/(?:HistoryModal|BatchDialogs|LabelModal)/.test(base)) {
+        violations.push(`${rel}: use canonical UiDocumentHistoryModal, UiBatchApproveModals, or DocumentLabelModalHostV2 instead of per-page duplicate modal files`);
+      }
+      const source = fs.readFileSync(file, "utf8");
+      if (/\b(?:probeLocalPrintBridge|sendToLocalPrintBridge)\b/.test(source)) {
+        violations.push(`${rel}: delegate local print bridge probing/dispatch to UiSlipPrintModalShell or LabelPrintModalV2`);
+      }
+    }
+  }
+  const v2Files = collectFiles(path.join(REPO_ROOT, "apps/web/src/v2"), (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name));
+  for (const file of v2Files) {
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    if (rel === "apps/web/src/v2/ui/scan-feedback.tsx") continue;
+    const source = fs.readFileSync(file, "utf8");
+    if (/\bfunction\s+playErrorBeep\b/.test(source)) {
+      violations.push(`${rel}: import playScanErrorBeep from v2/ui/scan-feedback.tsx instead of defining local playErrorBeep`);
+    }
+  }
+  assert.deepEqual(violations, [], `Found V2 document UI duplication regressions:\n${violations.join("\n")}`);
 });
