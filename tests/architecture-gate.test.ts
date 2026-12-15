@@ -7,6 +7,9 @@ import { parseProductionRuntime35Configuration } from "../apps/api/src/productio
 import { DIAGNOSTIC_READ_ROUTES, DIAGNOSTIC_ROUTES } from "../apps/api/src/request-diagnostics.ts";
 import { finalStyleSources } from "../apps/web/src/app/style-manifest.ts";
 import { inventoryOutputLimits } from "../apps/web/src/inventory/output-budget.ts";
+import { canAccessRoute, canAccessRouteForRole } from "../apps/web/src/v2/app/route-registry-core.ts";
+import { canOpenLedgerSource } from "../apps/web/src/v2/pages/inventory/preferences.ts";
+import { businessDate, entityId } from "../packages/domain/src/values.ts";
 
 const REPO_ROOT = process.cwd();
 const SOURCE_ROOTS = ["apps", "packages", "adapters"] as const;
@@ -744,4 +747,254 @@ test("architecture gate: zero retired materialized inventory view probes or dead
     }
   }
   assert.deepEqual(violations, [], `Found retired dead SQL symbol(s) in adapters/postgres/src:\n${violations.join("\n")}`);
+});
+
+test("architecture gate: npm run check and CI workflow cover dependencies, all tsconfigs, build smoke, tests, and postgres schema", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  const checkCmd = pkg.scripts.check ?? "";
+  assert.ok(checkCmd.includes("scripts/run-check-parallel.mjs"), "package.json scripts.check must run scripts/run-check-parallel.mjs");
+  for (const cfg of ["tsconfig.json", "apps/web/tsconfig.json", "apps/web/src/app/tsconfig.json"]) {
+    assert.ok(checkCmd.includes(cfg), `package.json scripts.check must typecheck ${cfg}`);
+  }
+
+  const runnerSrc = fs.readFileSync(path.join(REPO_ROOT, "scripts/run-check-parallel.mjs"), "utf8");
+  for (const requiredStep of ["scripts/verify-dependencies.mjs", "tsconfig.build.json", "scripts/smoke-build.mjs", "'npm', ['test']"]) {
+    assert.ok(runnerSrc.includes(requiredStep), `scripts/run-check-parallel.mjs must execute ${requiredStep}`);
+  }
+
+  const ciYml = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
+  assert.match(ciYml, /\bnpm run check\b/, "ci.yml must run npm run check");
+  assert.match(ciYml, /\bnpm run verify:postgres\b/, "ci.yml must run npm run verify:postgres");
+});
+
+test("architecture gate: every post-0010 postgres migration is registered in naijue-ctl.sh DEFAULT_IDEMPOTENT_MIGRATIONS", () => {
+  const ctlSrc = fs.readFileSync(path.join(REPO_ROOT, "scripts/ops/naijue-ctl.sh"), "utf8");
+  const blockMatch = /DEFAULT_IDEMPOTENT_MIGRATIONS=\(\s*([\s\S]*?)\s*\)/.exec(ctlSrc);
+  assert.ok(blockMatch, "scripts/ops/naijue-ctl.sh must declare DEFAULT_IDEMPOTENT_MIGRATIONS=(...)");
+
+  const registered: string[] = [];
+  for (const m of blockMatch[1]!.matchAll(/"([^"]+)"/g)) {
+    registered.push(m[1]!);
+  }
+  assert.ok(registered.length > 0, "DEFAULT_IDEMPOTENT_MIGRATIONS cannot be empty");
+
+  for (const rel of registered) {
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, rel)), `Registered migration does not exist on disk: ${rel}`);
+  }
+
+  const registeredSet = new Set(registered);
+  const pre0011Managed = new Set([
+    "0003_finance_schema.sql",
+    "0009_sales_credit_and_customer_pricing.sql",
+    "0010_sales_ar_balance_and_history_index.sql",
+  ]);
+  const migrationsDir = path.join(REPO_ROOT, "adapters/postgres/migrations");
+  const missing: string[] = [];
+  for (const file of fs.readdirSync(migrationsDir).filter(f => f.endsWith(".sql")).sort()) {
+    const prefixNum = Number(file.slice(0, 4));
+    if (prefixNum >= 11 || pre0011Managed.has(file)) {
+      const rel = `adapters/postgres/migrations/${file}`;
+      if (!registeredSet.has(rel)) {
+        missing.push(rel);
+      }
+    }
+  }
+  assert.deepEqual(
+    missing,
+    [],
+    `Idempotent migrations missing from scripts/ops/naijue-ctl.sh DEFAULT_IDEMPOTENT_MIGRATIONS (required for prod origin/main gate):\n${missing.join("\n")}`,
+  );
+});
+
+test("architecture gate: cross-layer module RBAC matrix (finance ADMIN|FINANCE, purchase/stocktake ADMIN|WAREHOUSE, ledger supplier/cost masking)", () => {
+  const financeRoutes = [
+    "finance",
+    "finance/bookkeeping",
+    "finance/profit",
+    "finance/reconciliation",
+    "finance/accounts",
+    "settings/finance-categories",
+    "finance-bookkeeping",
+    "finance-reconciliation",
+  ];
+  for (const route of financeRoutes) {
+    assert.equal(canAccessRouteForRole(route, "ADMIN"), true, `ADMIN must access ${route}`);
+    assert.equal(canAccessRouteForRole(route, "FINANCE"), true, `FINANCE must access ${route}`);
+    assert.equal(canAccessRouteForRole(route, "WAREHOUSE"), false, `WAREHOUSE must be blocked from ${route}`);
+    assert.equal(canAccessRouteForRole(route, "SALESPERSON"), false, `SALESPERSON must be blocked from ${route}`);
+    assert.equal(canAccessRoute(route, { role: "WAREHOUSE", roles: ["WAREHOUSE", "FINANCE"] }), true, `Multi-role WAREHOUSE+FINANCE must access ${route}`);
+  }
+
+  const purchaseRoutes = ["purchase", "purchase/new", "purchase/view/po-1", "purchases"];
+  for (const route of purchaseRoutes) {
+    assert.equal(canAccessRouteForRole(route, "ADMIN"), true, `ADMIN must access ${route}`);
+    assert.equal(canAccessRouteForRole(route, "WAREHOUSE"), true, `WAREHOUSE must access ${route}`);
+    assert.equal(canAccessRouteForRole(route, "FINANCE"), false, `FINANCE must be blocked from ${route}`);
+    assert.equal(canAccessRouteForRole(route, "SALESPERSON"), false, `SALESPERSON must be blocked from ${route}`);
+    assert.equal(canAccessRoute(route, { role: "WAREHOUSE", roles: ["WAREHOUSE", "FINANCE"] }), true, `Multi-role WAREHOUSE+FINANCE must access ${route}`);
+  }
+
+  for (const role of ["ADMIN", "WAREHOUSE", "FINANCE", "SALESPERSON"] as const) {
+    assert.equal(canAccessRouteForRole("stocktake", role), false, `Unlaunched stocktake UI route must stay hidden for ${role}`);
+    assert.equal(canAccessRouteForRole("stocktake/new", role), false, `Unlaunched stocktake/new UI route must stay hidden for ${role}`);
+  }
+
+  const financeStoreSrc = fs.readFileSync(path.join(REPO_ROOT, "adapters/postgres/src/finance-store.ts"), "utf8");
+  assert.match(financeStoreSrc, /hasAnyStaffRole\(subject,\s*"ADMIN",\s*"FINANCE"\)/, "finance-store.ts must restrict finance access to ADMIN and FINANCE");
+  const financeReaderSrc = fs.readFileSync(path.join(REPO_ROOT, "adapters/postgres/src/finance-query-reader.ts"), "utf8");
+  assert.match(financeReaderSrc, /\bassertFinanceActor\b/, "finance-query-reader.ts must enforce assertFinanceActor on every snapshot read");
+
+  const purchaseReaderSrc = fs.readFileSync(path.join(REPO_ROOT, "adapters/postgres/src/purchase-query-reader.ts"), "utf8");
+  assert.match(
+    purchaseReaderSrc,
+    /identity\.role\s*===\s*"ADMIN"\s*\|\|\s*identity\.role\s*===\s*"WAREHOUSE"|hasAnyStaffRole\([^)]*"ADMIN",\s*"WAREHOUSE"\)/,
+    "purchase-query-reader.ts must restrict purchase reads to ADMIN and WAREHOUSE",
+  );
+  const stocktakeHttpSrc = fs.readFileSync(path.join(REPO_ROOT, "apps/api/src/stocktake-http.ts"), "utf8");
+  assert.match(
+    stocktakeHttpSrc,
+    /actor\.role\s*!==\s*"ADMIN"\s*&&\s*actor\.role\s*!==\s*"WAREHOUSE"/,
+    "stocktake-http.ts must block non-ADMIN/non-WAREHOUSE roles",
+  );
+
+  const readAuthSrc = fs.readFileSync(path.join(REPO_ROOT, "adapters/postgres/src/source-confirmed-read-authorization.ts"), "utf8");
+  assert.match(
+    readAuthSrc,
+    /const canSeeSupplyChain = hasAnyStaffRole\(identity,\s*"ADMIN",\s*"WAREHOUSE"\);\s*if \(canSeeSupplyChain\) return scope;\s*return Object\.freeze\(\{\s*\.\.\.scope,\s*hideSupplier:\s*true as const/,
+    "source-confirmed-read-authorization.ts must set hideSupplier: true for non-ADMIN/non-WAREHOUSE roles (SALESPERSON & FINANCE)",
+  );
+  const ledgerReaderSrc = fs.readFileSync(path.join(REPO_ROOT, "adapters/postgres/src/inventory-ledger-query-reader.ts"), "utf8");
+  assert.match(ledgerReaderSrc, /const maskPurchaseIdentity = hideSupplyChain && entry\.source\.kind === "PURCHASE";/, "inventory-ledger-query-reader.ts must mask purchase IDs/operator when hideSupplyChain is true");
+  assert.doesNotMatch(ledgerReaderSrc, /\bunit_price\b|\bsupplier_id\b|\btotal_amount\b/, "inventory-ledger-query-reader.ts must never project purchase supplier or purchase price columns");
+
+  const ledgerRoutes = { sales: true, transfers: true } as const;
+  const baseLedgerEntry = {
+    id: entityId("ledger", "00000000-0000-4000-8000-000000000001"),
+    operationId: entityId("operation", "00000000-0000-4000-8000-000000000002"),
+    eventKind: "APPROVE" as const,
+    quantityDelta: "2",
+    sourceDocumentVersion: 1,
+    reversesEntryId: null,
+    businessDate: businessDate("2026-12-10"),
+    postedAt: "2026-12-10T00:00:00.000Z",
+    display: {
+      date: "2026-12-10",
+      businessType: "PURCHASE_IN" as const,
+      sourceNumber: "PS-2026-12-0001",
+      operator: { accountId: null, name: null, labelBasis: "CURRENT_REFERENCE" as const },
+      balanceTransition: { state: "UNKNOWN" as const, before: null, after: null, reason: "NO_RECORDED_BALANCE_TRANSITION" as const },
+      navigation: "NOT_CHECKED" as const,
+    },
+  };
+  const purchaseEntry = {
+    ...baseLedgerEntry,
+    source: {
+      kind: "PURCHASE" as const,
+      purchaseId: entityId("purchase", "00000000-0000-4000-8000-000000000010"),
+      purchaseLineId: entityId("purchaseLine", "00000000-0000-4000-8000-000000000011"),
+      endpoint: "PURCHASE_WAREHOUSE" as const,
+    },
+  };
+  const stocktakeEntry = {
+    ...baseLedgerEntry,
+    source: {
+      kind: "STOCKTAKE" as const,
+      stocktakeId: entityId("stocktake", "00000000-0000-4000-8000-000000000030"),
+      stocktakeLineId: entityId("stocktakeLine", "00000000-0000-4000-8000-000000000031"),
+      endpoint: "STOCKTAKE_WAREHOUSE" as const,
+    },
+  };
+  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "ADMIN" }, ledgerRoutes), true);
+  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "WAREHOUSE" }, ledgerRoutes), true);
+  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "FINANCE", roles: ["FINANCE", "WAREHOUSE"] }, ledgerRoutes), true);
+  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "FINANCE" }, ledgerRoutes), false);
+  assert.equal(canOpenLedgerSource(purchaseEntry, { role: "SALESPERSON" }, ledgerRoutes), false);
+  assert.equal(canOpenLedgerSource(stocktakeEntry, { role: "ADMIN" }, ledgerRoutes), false);
+});
+
+test("architecture gate: CUTOFF_HISTORY sales with empty sales_settlement are unconditionally counted as wholesale credit AR", () => {
+  const financeReaderSrc = fs.readFileSync(path.join(REPO_ROOT, "adapters/postgres/src/finance-query-reader.ts"), "utf8");
+  const salesArBlock = /SELECT 'CUSTOMER'::text,\s*h\.customer_id[\s\S]{0,1200}?FROM naijue_erp\.sales_header h[\s\S]{0,300}?UNION ALL/.exec(financeReaderSrc);
+  assert.ok(salesArBlock, "finance-query-reader.ts partyMovementsCte must include CUSTOMER sales_header AR block");
+  assert.doesNotMatch(salesArBlock[0]!, /stock_basis/, "partyMovementsCte CUSTOMER AR block must not filter out CUTOFF_HISTORY sales by stock_basis");
+  assert.match(
+    salesArBlock[0]!,
+    /h\.net_due\s*-\s*COALESCE\(\(SELECT SUM\(CASE WHEN ss\.direction = 'REFUND' THEN -ss\.amount ELSE ss\.amount END\) FROM naijue_erp\.sales_settlement ss WHERE ss\.sales_id = h\.id\),\s*0\)/,
+    "partyMovementsCte must compute full unpaid net_due when sales_settlement is empty",
+  );
+
+  for (const rel of [
+    "adapters/postgres/migrations/0022_perf_100x_zero_admitted_and_daily_summaries.sql",
+    "adapters/postgres/src/merchandise-analysis-reader.ts",
+  ]) {
+    const src = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+    assert.match(
+      src,
+      /NOT\s*\(\s*sh\.stock_basis\s*=\s*'CUTOFF_HISTORY'\s*AND\s*NOT\s*EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+naijue_erp\.sales_settlement\b/,
+      `${rel} must exclude zero-settlement CUTOFF_HISTORY wholesale credit sales from retail classification`,
+    );
+  }
+});
+
+test("architecture gate: request-diagnostics readRoutes stay sorted and duplicate-free", () => {
+  const src = fs.readFileSync(path.join(REPO_ROOT, "apps/api/src/request-diagnostics.ts"), "utf8");
+  const match = /const readRoutes\s*=\s*new Set\(\[([\s\S]*?)\]\);/.exec(src);
+  assert.ok(match, "apps/api/src/request-diagnostics.ts must declare const readRoutes = new Set([...])");
+  const items = [...match[1]!.matchAll(/'([^']+)'/g)].map(m => m[1]!);
+  const sorted = [...new Set(items)].sort();
+  assert.deepEqual(items, sorted, "Keep readRoutes in apps/api/src/request-diagnostics.ts alphabetically sorted with no duplicates");
+});
+
+test("architecture gate: new V2 frontend unit tests live under apps/web/tests rather than root tests/", () => {
+  const frozenRootV2Importers = new Set([
+    "tests/adversarial-audit-regressions.test.ts",
+    "tests/architecture-gate.test.ts",
+    "tests/document-product-search-and-hide-stocktake.test.ts",
+  ]);
+  const violations: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".ts")) {
+        const rel = path.relative(REPO_ROOT, full).replace(/\\/g, "/");
+        if (frozenRootV2Importers.has(rel)) continue;
+        const specs = extractAllModuleSpecifiers(full);
+        if (specs.some(s => s.includes("apps/web/src/v2/"))) {
+          violations.push(`${rel}: place V2 frontend unit tests under apps/web/tests/*.test.ts`);
+        }
+      }
+    }
+  };
+  walk(path.join(REPO_ROOT, "tests"));
+  assert.deepEqual(violations, [], violations.join("\n"));
+});
+
+test("architecture gate: agent-facing unstructured markdown stays within empirically validated context budget", () => {
+  for (const forbiddenDir of [".cursor", ".agents", ".claude", ".codex", "docs"]) {
+    assert.equal(
+      fs.existsSync(path.join(REPO_ROOT, forbiddenDir)),
+      false,
+      `Forbidden unstructured rules/docs directory "${forbiddenDir}/" found — encode enforceable rules as tests/types in tests/architecture-gate.test.ts instead of prose`,
+    );
+  }
+  const mdFiles: string[] = [];
+  const walkMd = (dir: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === "dist" || entry.name === ".git" || entry.name === "handoff") continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkMd(full);
+      else if (/\.(md|mdc)$/i.test(entry.name)) mdFiles.push(path.relative(REPO_ROOT, full).replace(/\\/g, "/"));
+    }
+  };
+  walkMd(REPO_ROOT);
+  assert.deepEqual(
+    mdFiles.sort(),
+    ["AGENTS.md", "README.md"],
+    `Unexpected markdown/rule file(s) in repository (${mdFiles.join(", ")}); convert rules into executable checks instead of adding prose files`,
+  );
+  const agentsBytes = fs.statSync(path.join(REPO_ROOT, "AGENTS.md")).size;
+  const readmeBytes = fs.statSync(path.join(REPO_ROOT, "README.md")).size;
+  assert.ok(agentsBytes <= 600, `AGENTS.md is ${agentsBytes} bytes (budget <= 600 bytes); move enforceable rules into tests/types`);
+  assert.ok(readmeBytes <= 600, `README.md is ${readmeBytes} bytes (budget <= 600 bytes); keep README minimal`);
 });
