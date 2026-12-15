@@ -412,3 +412,46 @@ export function countConfiguredDefaultSizes(group: LabelSizeDefaultGroup): numbe
   }
   return configured.size;
 }
+
+export type ProductSizeSchemeValue = 'GROUP_DEFAULT' | StandardSizePresetId | 'CUSTOM';
+
+/**
+ * Detect which scheme the current product-fit draft represents:
+ * - 'GROUP_DEFAULT' when no size has any override text
+ * - A StandardSizePresetId when every size in `sizes` matches that preset's output
+ * - 'CUSTOM' when manual/partial overrides are present
+ */
+export function detectActiveSizeScheme(
+  sizes: readonly { readonly sizeId: string; readonly sizeName: string }[],
+  fitName: string,
+  draft: LabelSizeDraftMap,
+): ProductSizeSchemeValue {
+  const hasAny = sizes.some(sz => {
+    const entry = draft[sz.sizeId];
+    return Boolean(entry && (entry.offlineModel.trim() !== '' || entry.offlineSpec.trim() !== ''));
+  });
+  if (!hasAny) return 'GROUP_DEFAULT';
+
+  for (const preset of STANDARD_SIZE_PRESETS) {
+    let matchedCount = 0;
+    let allEqual = true;
+    for (const sz of sizes) {
+      const hit = lookupStandardPresetSize(preset.id, fitName, sz.sizeName);
+      const dm = (draft[sz.sizeId]?.offlineModel ?? '').trim();
+      const ds = (draft[sz.sizeId]?.offlineSpec ?? '').trim();
+      if (hit) {
+        matchedCount++;
+        if (dm !== hit.offlineModel.trim() || ds !== hit.offlineSpec.trim()) {
+          allEqual = false;
+          break;
+        }
+      } else if (dm !== '' || ds !== '') {
+        allEqual = false;
+        break;
+      }
+    }
+    if (matchedCount > 0 && allEqual) return preset.id;
+  }
+
+  return 'CUSTOM';
+}

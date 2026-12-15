@@ -27,16 +27,20 @@ import {
   UiAlertBar,
   UiButton,
   UiListPage,
+  UiModal,
   UiPageHeader,
   UiProductPicker,
   UiSegmented,
+  UiSelect,
   UiStatusTag,
   type ProductChoice,
   type UiProductSearchPageResult,
+  type UiSelectChoice,
 } from '../../ui/index.ts';
 import {
   bumpAllActiveQtyByTwo,
   canManageLabelTemplates,
+  CARE_WIDTH_OPTIONS,
   computeMatrixSummary,
   isValidQtyText,
   MAX_PRINT_BATCH_SKUS,
@@ -57,6 +61,8 @@ const KIND_SEG_ITEMS = [
   { value: 'PRICE_TAG' as const, label: '价格牌' },
   { value: 'CARE_LABEL' as const, label: '洗水唛' },
 ];
+
+const UNSET_CARE_WIDTH = '__UNSET__';
 
 interface ToastBanner {
   readonly id: number;
@@ -141,6 +147,10 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
 
   const [editSession, setEditSession] = useState<LabelBarTenderEditSession | null>(null);
   const [syncingEdit, setSyncingEdit] = useState(false);
+  const [templateBusy, setTemplateBusy] = useState(false);
+  const [pendingCareWidth, setPendingCareWidth] = useState('');
+  const [deleteTemplateOpen, setDeleteTemplateOpen] = useState(false);
+  const templateFileRef = useRef<HTMLInputElement | null>(null);
 
   const [toast, setToast] = useState<ToastBanner | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -283,11 +293,15 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
       setResolvingBatch(false);
       setPreviewTarget(null);
       setTemplateDrawerOpen(false);
+      setDeleteTemplateOpen(false);
+      setPendingCareWidth('');
       return;
     }
     // 同款切换价格牌/洗水唛时保留已填张数，仅切换货号时清空
     const changedProduct = prevProductIdRef.current !== selectedProductId;
     prevProductIdRef.current = selectedProductId;
+    if (changedProduct) setPendingCareWidth('');
+    setDeleteTemplateOpen(false);
     void loadWorkspace(selectedProductId, labelKind, changedProduct);
   }, [selectedProductId, labelKind, loadWorkspace]);
 
@@ -379,7 +393,125 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
 
   const pickerProducts = useMemo(() => [...productCache.values()], [productCache]);
   const summary = useMemo(() => computeMatrixSummary(workspace, labelKind, qtyMap), [workspace, labelKind, qtyMap]);
-  const activeTemplate = !wsLoading && workspace?.template?.labelKind === labelKind ? workspace.template : null;
+  const workspaceMatchesKind = Boolean(
+    !wsLoading && workspace && workspace.productId === selectedProductId && workspace.labelKind === labelKind,
+  );
+  const activeTemplate = workspaceMatchesKind && workspace?.template?.labelKind === labelKind ? workspace.template : null;
+  const bridgeReady = bridge.connected && (bridge.version ?? 0) >= 9 && bridge.bartenderReady === true;
+
+  const productOverrideCount = useMemo(() => {
+    if (!workspace) return 0;
+    let cnt = 0;
+    for (const fm of workspace.fitSizeMappings) {
+      for (const item of fm.items) {
+        if (item.overrideModel.trim() || item.overrideSpec.trim()) cnt++;
+      }
+    }
+    return cnt;
+  }, [workspace]);
+
+  const effectiveCareWidth = labelKind === 'CARE_LABEL'
+    ? (activeTemplate ? (activeTemplate.careWidth ?? '') : pendingCareWidth)
+    : '';
+
+  const careWidthChoices = useMemo<UiSelectChoice[]>(() => {
+    const list: UiSelectChoice[] = [];
+    if (!activeTemplate || !activeTemplate.careWidth) list.push({ value: UNSET_CARE_WIDTH, label: '未标注' });
+    const extras = new Set<string>();
+    if (effectiveCareWidth && !(CARE_WIDTH_OPTIONS as readonly string[]).includes(effectiveCareWidth)) extras.add(effectiveCareWidth);
+    for (const w of extras) list.push({ value: w, label: w });
+    for (const w of CARE_WIDTH_OPTIONS) list.push({ value: w, label: w });
+    return list;
+  }, [activeTemplate, effectiveCareWidth]);
+
+  const handleUploadTemplate = async (file: File) => {
+    if (!workspace || !canManage || !workspaceMatchesKind) return;
+    const pid = workspace.productId;
+    const kind = labelKindRef.current;
+    const uploadCareWidth = kind === 'CARE_LABEL'
+      ? (activeTemplate ? (activeTemplate.careWidth ?? null) : (pendingCareWidth || null))
+      : null;
+    setTemplateBusy(true);
+    try {
+      const meta = await api.uploadTemplate({
+        productId: pid,
+        labelKind: kind,
+        fileName: file.name,
+        careWidth: uploadCareWidth,
+        bytes: await file.arrayBuffer(),
+      });
+      notify(
+        `已上传「${meta.fileName}」(v${meta.version})${meta.detectedFields.warning ? ` · 提示：${meta.detectedFields.warning}` : ''}`,
+        'success',
+      );
+      setPreviewTarget(prev => (prev && prev.ws.productId === pid && prev.template.labelKind === kind ? null : prev));
+      if (selectedProductIdRef.current === pid && labelKindRef.current === kind) {
+        if (kind === 'CARE_LABEL') setPendingCareWidth('');
+        await loadWorkspace(pid, kind, false);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '上传模板失败', 'danger');
+    } finally {
+      setTemplateBusy(false);
+    }
+  };
+
+  const handleChangeCareWidth = async (rawVal: string) => {
+    const nextWidth = rawVal === UNSET_CARE_WIDTH ? '' : rawVal.trim();
+    if (!workspace || !canManage || labelKind !== 'CARE_LABEL' || !workspaceMatchesKind) return;
+    if (!activeTemplate) {
+      setPendingCareWidth(nextWidth);
+      return;
+    }
+    if (!nextWidth || nextWidth === (activeTemplate.careWidth || '')) return;
+    const pid = workspace.productId;
+    const tpl = activeTemplate;
+    setTemplateBusy(true);
+    try {
+      const dl = await api.downloadTemplateBytes(pid, 'CARE_LABEL');
+      await api.uploadTemplate({
+        productId: pid,
+        labelKind: 'CARE_LABEL',
+        fileName: tpl.fileName,
+        careWidth: nextWidth,
+        expectedTemplateId: tpl.id,
+        expectedSha256: dl.sha256 ?? tpl.sha256,
+        expectedVersion: tpl.version,
+        bytes: dl.bytes,
+      });
+      notify(`洗水唛宽度已更新为 ${nextWidth}`, 'success');
+      setPreviewTarget(prev => (prev && prev.ws.productId === pid && prev.template.labelKind === 'CARE_LABEL' ? null : prev));
+      if (selectedProductIdRef.current === pid && labelKindRef.current === 'CARE_LABEL') {
+        setPendingCareWidth('');
+        await loadWorkspace(pid, 'CARE_LABEL', false);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '更新洗水唛宽度失败', 'danger');
+    } finally {
+      setTemplateBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteTemplate = async () => {
+    if (!workspace || !activeTemplate || !canManage || !workspaceMatchesKind) return;
+    const pid = workspace.productId;
+    const kind = activeTemplate.labelKind;
+    setDeleteTemplateOpen(false);
+    setTemplateBusy(true);
+    try {
+      await api.deleteTemplate(pid, kind);
+      notify(`已删除${kind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`, 'success');
+      setPreviewTarget(prev => (prev && prev.ws.productId === pid && prev.template.labelKind === kind ? null : prev));
+      if (selectedProductIdRef.current === pid && labelKindRef.current === kind) {
+        if (kind === 'CARE_LABEL') setPendingCareWidth('');
+        await loadWorkspace(pid, kind, false);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '删除模板失败', 'danger');
+    } finally {
+      setTemplateBusy(false);
+    }
+  };
 
   const handleOpenTemplateInBarTender = useCallback(async (
     productId: string,
@@ -618,7 +750,7 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
               value={selectedProductId ? [selectedProductId] : []}
               historyKey={`v2:label-printing:${principal.accountId}`}
               placeholder="输入款号或商品名称搜索…"
-              disabled={isPrinting}
+              disabled={isPrinting || templateBusy}
               searchPage={searchProductPage}
               readDetail={readProductDetail}
               onChange={ids => handleSelectProduct(ids[0] ?? null)}
@@ -630,7 +762,7 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
             <UiSegmented
               items={KIND_SEG_ITEMS}
               value={labelKind}
-              disabled={isPrinting}
+              disabled={isPrinting || templateBusy}
               ariaLabel="标签类型"
               className="lbl-kind-seg"
               onChange={handleSwitchLabelKind}
@@ -640,23 +772,27 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
 
         {workspace ? (
           <div className="lbl-query-right">
-            {activeTemplate ? (
-              <UiButton
-                type="secondary"
-                disabled={isPrinting}
-                onClick={() => setPreviewTarget({ ws: workspace, template: activeTemplate })}
-              >
-                查看模板
-              </UiButton>
-            ) : null}
             <UiButton
-              type={!wsLoading && !activeTemplate && canManage ? 'primary' : 'secondary'}
+              type="secondary"
+              disabled={resolvingBatch || isPrinting || summary.hasInvalidQty || workspace.rows.length === 0}
+              onClick={handleBumpAllPlus2}
+            >
+              全尺码 +2
+            </UiButton>
+            <UiButton
+              type="secondary"
+              disabled={resolvingBatch || isPrinting || !hasAnyQtyInput}
+              onClick={() => setQtyMap({})}
+            >
+              清空
+            </UiButton>
+            <span className="lbl-toolbar-sep" aria-hidden="true" />
+            <UiButton
+              type="secondary"
               disabled={isPrinting}
               onClick={() => setTemplateDrawerOpen(true)}
             >
-              {!wsLoading && !activeTemplate && canManage
-                ? `上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`
-                : '模板与号型'}
+              {productOverrideCount > 0 ? `特例配置 · ${productOverrideCount}` : '特例配置'}
             </UiButton>
           </div>
         ) : null}
@@ -748,17 +884,34 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
           </div>
         ) : workspace ? (
           <>
+            <input
+              ref={templateFileRef}
+              type="file"
+              accept=".btw"
+              hidden
+              onChange={e => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) void handleUploadTemplate(f);
+              }}
+            />
+
             <div className="lbl-status-strip">
               <div className="lbl-status-info">
                 {wsLoading ? (
                   <UiStatusTag tone="neutral" label={`正在切换${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板…`} />
+                ) : !workspaceMatchesKind ? (
+                  <>
+                    <UiStatusTag tone="danger" label={`未能加载${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`} />
+                    <span className="lbl-meta-text">请点击上方「重试」确认线上模板状态后再操作</span>
+                  </>
                 ) : activeTemplate ? (
                   <>
                     <UiStatusTag
                       tone="success"
                       label={`已上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'} v${activeTemplate.version}${activeTemplate.careWidth ? ` · ${activeTemplate.careWidth}` : ''}`}
                     />
-                    <span className="lbl-meta-text">
+                    <span className="lbl-meta-text lbl-status-file" title={`${activeTemplate.fileName} · ${activeTemplate.updatedAt.slice(0, 16).replace('T', ' ')}（${activeTemplate.updatedByName}）`}>
                       {activeTemplate.fileName} · {activeTemplate.updatedAt.slice(0, 16).replace('T', ' ')}（{activeTemplate.updatedByName}）
                     </span>
                   </>
@@ -766,7 +919,7 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
                   <>
                     <UiStatusTag tone="warning" label={`未上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`} />
                     <span className="lbl-meta-text">
-                      {canManage ? '请先在右侧抽屉上传 .btw 模板后再打印' : '请联系仓库或管理员上传 .btw 模板'}
+                      {canManage ? '请直接点击右侧上传 .btw 模板后再打印' : '请联系仓库或管理员上传 .btw 模板'}
                     </span>
                   </>
                 )}
@@ -776,20 +929,68 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
               </div>
 
               <div className="lbl-status-actions">
-                <UiButton
-                  type="secondary"
-                  disabled={resolvingBatch || isPrinting || summary.hasInvalidQty || workspace.rows.length === 0}
-                  onClick={handleBumpAllPlus2}
-                >
-                  全尺码 +2
-                </UiButton>
-                <UiButton
-                  type="secondary"
-                  disabled={resolvingBatch || isPrinting || !hasAnyQtyInput}
-                  onClick={() => setQtyMap({})}
-                >
-                  清空
-                </UiButton>
+                {labelKind === 'CARE_LABEL' && canManage && workspaceMatchesKind ? (
+                  <span className="lbl-inline-field">
+                    <span>带宽</span>
+                    <UiSelect
+                      value={effectiveCareWidth || UNSET_CARE_WIDTH}
+                      choices={careWidthChoices}
+                      showSearch={false}
+                      placeholder="选择带宽"
+                      ariaLabel="洗水唛宽度"
+                      className="lbl-care-width-select lbl-form-select"
+                      disabled={isPrinting || templateBusy}
+                      onChange={val => void handleChangeCareWidth(val)}
+                    />
+                  </span>
+                ) : null}
+                {activeTemplate ? (
+                  <>
+                    <UiButton
+                      type="secondary"
+                      disabled={isPrinting || templateBusy}
+                      onClick={() => setPreviewTarget({ ws: workspace, template: activeTemplate })}
+                    >
+                      查看模板
+                    </UiButton>
+                    <UiButton
+                      type="secondary"
+                      disabled={isPrinting || templateBusy}
+                      onClick={() => void handleOpenTemplateInBarTender(workspace.productId, labelKind, activeTemplate)}
+                    >
+                      {bridgeReady ? 'BarTender 打开' : '下载 .btw'}
+                    </UiButton>
+                    {canManage ? (
+                      <>
+                        <UiButton
+                          type="secondary"
+                          loading={templateBusy}
+                          disabled={isPrinting || templateBusy}
+                          onClick={() => templateFileRef.current?.click()}
+                        >
+                          {templateBusy ? '处理中…' : '替换'}
+                        </UiButton>
+                        <UiButton
+                          type="text"
+                          status="danger"
+                          disabled={isPrinting || templateBusy}
+                          onClick={() => setDeleteTemplateOpen(true)}
+                        >
+                          删除
+                        </UiButton>
+                      </>
+                    ) : null}
+                  </>
+                ) : workspaceMatchesKind && canManage ? (
+                  <UiButton
+                    type="primary"
+                    loading={templateBusy}
+                    disabled={isPrinting || templateBusy}
+                    onClick={() => templateFileRef.current?.click()}
+                  >
+                    {templateBusy ? '上传中…' : `上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'} .btw`}
+                  </UiButton>
+                ) : null}
               </div>
             </div>
 
@@ -866,7 +1067,6 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
                                     data-lbl-c={colIdx}
                                     aria-label={`${row.colorName} ${row.fitName} ${sz.sizeName} 张数`}
                                     className={`lbl-qty-input${!valid ? ' is-invalid' : numVal > 0 ? ' is-filled' : ''}`}
-                                    placeholder="0"
                                     disabled={resolvingBatch || isPrinting}
                                     value={val}
                                     onKeyDown={e => handleMatrixKeyDown(e, rowIdx, colIdx)}
@@ -930,19 +1130,9 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
         visible={templateDrawerOpen}
         productId={selectedProductId}
         api={api}
-        bridge={bridge}
         canManageTemplates={canManage}
-        editSession={editSession}
-        syncingEdit={syncingEdit}
         reloadTick={templateReloadTick}
-        onSyncEdited={() => void handleSyncEdited()}
-        onDismissEditSession={() => setEditSession(null)}
-        onOpenInBarTender={(pid, kind, tpl) => void handleOpenTemplateInBarTender(pid, kind, tpl)}
-        onPreviewTemplate={target => setPreviewTarget(target)}
-        onDataChanged={(pid, kind) => {
-          if (kind) {
-            setPreviewTarget(prev => (prev && prev.ws.productId === pid && prev.template.labelKind === kind ? null : prev));
-          }
+        onDataChanged={pid => {
           if (selectedProductIdRef.current === pid) {
             void loadWorkspace(pid, labelKindRef.current, false);
           }
@@ -951,6 +1141,28 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
         onDirtyChange={setTemplateDrawerDirty}
         onClose={() => setTemplateDrawerOpen(false)}
       />
+
+      <UiModal
+        visible={Boolean(deleteTemplateOpen && workspace && activeTemplate)}
+        title="确认删除模板"
+        width={420}
+        onCancel={() => setDeleteTemplateOpen(false)}
+        footer={
+          <>
+            <UiButton onClick={() => setDeleteTemplateOpen(false)}>取消</UiButton>
+            <UiButton type="primary" status="danger" onClick={() => void handleConfirmDeleteTemplate()}>
+              确认删除
+            </UiButton>
+          </>
+        }
+      >
+        {workspace && activeTemplate ? (
+          <p style={{ margin: 0, lineHeight: 1.6 }}>
+            确认删除 <strong>{workspace.productCode}</strong> 的
+            {activeTemplate.labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板吗？删除后需重新上传 .btw 模板才能打印该类标签。
+          </p>
+        ) : null}
+      </UiModal>
 
       <SizeDefaultsDrawerV2
         visible={defaultsDrawerOpen}
