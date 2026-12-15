@@ -20,7 +20,7 @@ function activate(names:readonly string[]):void{
 function check(signal:AbortSignal):void{if(signal.aborted)throw new DOMException('Style preparation cancelled','AbortError');}
 export async function prepareReplicaCommonStyles(signal:AbortSignal):Promise<void>{check(signal);await Promise.all(common.map(ensure));check(signal);activate(common);}
 function routeSheets(group:string,page:string):string[]{
- return [...(assetBase?[replicaRouteArco[group]!]:[]),'ui-tokens.css','final-base.css',page];
+ return [...(assetBase?[replicaRouteArco[group]!]:[]),'ui-tokens.css','final-base.css',page,'v2-shell-bridge.css'];
 }
 export async function prepareReplicaStyles(route:string,signal:AbortSignal):Promise<void>{
  check(signal);const version=++generation,key=replicaStyleGroup(route),wanted=routeSheets(key,replicaRouteStyles[key]!);

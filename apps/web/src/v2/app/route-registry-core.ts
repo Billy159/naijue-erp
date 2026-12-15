@@ -123,12 +123,27 @@ export function isV2ManagedRoute(rawRouteOrHash: string): boolean {
   return isV2ManagedPath(rawRouteOrHash);
 }
 
+const LEGACY_V2_ROUTE_ALIASES: Readonly<Record<string, { readonly path: string; readonly defaultTab?: string }>> = {
+  customers: { path: 'settings/parties' },
+  suppliers: { path: 'settings/parties', defaultTab: 'SUPPLIER' },
+  'settings/warehouses': { path: 'settings/stores', defaultTab: 'warehouses' },
+  'settings/accounts': { path: 'settings/staff' },
+  'settings/fundAccounts': { path: 'settings/payments', defaultTab: 'accounts' },
+};
+
 export function resolveV2TargetUrl(rawRouteOrHash: string): string {
   const withoutHash = rawRouteOrHash.replace(/^#/, '');
   const qIndex = withoutHash.indexOf('?');
   const pathPart = (qIndex >= 0 ? withoutHash.slice(0, qIndex) : withoutHash).replace(/^\/+/, '');
   const queryPart = qIndex >= 0 ? withoutHash.slice(qIndex) : '';
   if (!pathPart) return `/v2/#${DEFAULT_HOME_ROUTE_KEY}`;
+  const alias = LEGACY_V2_ROUTE_ALIASES[pathPart];
+  if (alias) {
+    const params = new URLSearchParams(queryPart.startsWith('?') ? queryPart.slice(1) : queryPart);
+    if (alias.defaultTab && !params.has('tab')) params.set('tab', alias.defaultTab);
+    const qs = params.toString();
+    return `/v2/#${alias.path}${qs ? `?${qs}` : ''}`;
+  }
   return `/v2/#${pathPart}${queryPart}`;
 }
 
