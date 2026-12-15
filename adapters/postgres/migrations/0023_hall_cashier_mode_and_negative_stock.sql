@@ -25,25 +25,33 @@ BEGIN
     added_allow_negative_stock := true;
   END IF;
 
-  IF added_cashier_mode THEN
-    UPDATE naijue_erp.hall
-    SET cashier_mode = 'SELF'
-    WHERE name IN (
-      '金华银泰ST',
-      '舟山银泰ST',
-      '舟山银泰AMJ',
-      '舟山普陀天地ST',
-      '金华之心AMJ',
-      '嵊州国商XM',
-      '丁桥店XM',
-      '合肥政务银泰ST'
-    );
-  END IF;
+  IF added_cashier_mode OR added_allow_negative_stock THEN
+    ALTER TABLE naijue_erp.hall DISABLE TRIGGER hall_maintenance_final_consistency;
+    ALTER TABLE naijue_erp.hall DISABLE TRIGGER hall_available_administrator;
 
-  IF added_allow_negative_stock THEN
-    UPDATE naijue_erp.hall
-    SET allow_negative_stock = true
-    WHERE name = '杭州多立方';
+    IF added_cashier_mode THEN
+      UPDATE naijue_erp.hall
+      SET cashier_mode = 'SELF'
+      WHERE name IN (
+        '金华银泰ST',
+        '舟山银泰ST',
+        '舟山银泰AMJ',
+        '舟山普陀天地ST',
+        '金华之心AMJ',
+        '嵊州国商XM',
+        '丁桥店XM',
+        '合肥政务银泰ST'
+      );
+    END IF;
+
+    IF added_allow_negative_stock THEN
+      UPDATE naijue_erp.hall
+      SET allow_negative_stock = true
+      WHERE name = '杭州多立方';
+    END IF;
+
+    ALTER TABLE naijue_erp.hall ENABLE TRIGGER hall_maintenance_final_consistency;
+    ALTER TABLE naijue_erp.hall ENABLE TRIGGER hall_available_administrator;
   END IF;
 END $$;
 
