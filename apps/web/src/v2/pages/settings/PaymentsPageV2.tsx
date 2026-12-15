@@ -128,7 +128,7 @@ function PaymentTab(p: { readonly kind: PaymentSettingsKind; readonly scope: Ret
       <SettingsTabs items={(['methods', 'accounts'] as const).map(k => ({ key: k, label: LABELS[k], active: k === kind, onSelect: () => p.onSelectTab(k) }))} />
       <UiFilterRegion aria-label={`${LABELS[kind]}筛选`}>
         <SettingsInstantFilterBar
-          className="nj-settings-filter-compact"
+          compact
           hasActiveFilter={hasActiveFilter}
           onReset={handleReset}
           fields={[

@@ -12,7 +12,7 @@ import { PaymentSettingsController } from '../src/payment-settings/controller.ts
 import { resolveV2Hash } from '../src/v2/app/route-registry-core.ts';
 import {
   allowedSettingsAuditModules, buildRolePermissionPreview, canWriteSettings, formatCreditLimit,
-  inferLocationInitials, inferLocationRegion, resolveBinaryMultiFilter, SETTINGS_ROLES, sortByRegionOrder,
+  inferLocationInitials, inferLocationRegion, readSettingsErrorMessage, resolveBinaryMultiFilter, SETTINGS_ROLES, sortByRegionOrder,
 } from '../src/v2/pages/settings/settings-shared.ts';
 import {
   formatFinanceCategoriesHash, formatPartiesHash, formatPaymentsHash, formatStoresHash,
@@ -235,14 +235,14 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
     const shell = read('../src/v2/pages/settings/SettingsShell.tsx');
     assert.equal(/#0f5e54|#fff7f7/i.test(css), false, 'Must use CSS variables instead of hardcoded #0F5E54 or #fff7f7');
     assert.equal(/nj-settings-rail|nj-settings-city-chip|nj-settings-copy-btn|nj-settings-ref-|nj-settings-segment|nj-settings-switch-row|nj-settings-readonly|nj-settings-link-danger|nj-settings-perm-row|nj-settings-role-grid/.test(css), false, 'Must reuse v2/ui components, Arco Tabs, UiDescriptions, pure-white role row, and Drawer.css classes');
-    assert.equal(css.includes('.nj-settings-noclear .arco-input-clear-icon') && css.includes('.nj-settings-drawer-code'), true, 'Must preserve Arco input wrapper via .nj-settings-noclear .arco-input-clear-icon and style header code cleanly');
+    assert.equal(css.includes('.nj-settings-noclear .arco-input-clear-icon') && css.includes('.nj-settings-drawer-code') && css.includes('.nj-settings-drawer-foot') && css.includes('.nj-settings-sticky-staff') && css.includes('.nj-settings-drawer .td-head-left { flex-wrap: nowrap; min-width: 0; }'), true, 'Must preserve Arco input wrapper, enforce single-line drawer header, and define drawer footer & staff sticky action styles');
     assert.equal(shell.includes('../../ui/tokens'), false, 'SettingsShell must not import private ui/tokens.ts');
     assert.equal(shell.includes('<UiFilterBar') && shell.includes('advancedFields:') && shell.includes('<UiDateRange') && shell.includes('footer={null}'), true, 'SettingsAuditDrawerV2 must keep UiFilterBar, UiDateRange, and footer={null}');
-    assert.equal(shell.includes('SettingsBinaryMultiFilter') && shell.includes('SettingsInstantFilterBar') && shell.includes('useSettingsNotice') && shell.includes('useDebouncedCallback'), true, 'SettingsShell must provide multi-select binary filter, instant filter bar, notice hook, and debounce hook');
-    assert.equal(shell.includes('target?: SettingsAuditTarget') && shell.includes('onViewAudit?:') && shell.includes('autoFocusFirst?:') && shell.includes('code?: string') && shell.includes('onPopupScroll=') && shell.includes('正在加载更多…') && shell.includes('没有匹配的客户'), true, 'SettingsShell must support single-record audit target, auto-focus, header code, and SalesCustomerSelectV2-parity remote customer scroll');
+    assert.equal(shell.includes('SettingsBinaryMultiFilter') && shell.includes('SettingsInstantFilterBar') && shell.includes('useSettingsNotice') && shell.includes('useDebouncedCallback') && shell.includes('useSettingsDirectoryState'), true, 'SettingsShell must provide multi-select binary filter, instant filter bar, notice hook, debounce hook, and stateful directory hook');
+    assert.equal(shell.includes('target?: SettingsAuditTarget') && shell.includes('onViewAudit?:') && shell.includes('autoFocusFirst?:') && shell.includes('code?: string') && shell.includes('onPopupScroll=') && shell.includes('正在加载更多…') && shell.includes('没有匹配的客户') && shell.includes('nj-settings-drawer-foot'), true, 'SettingsShell must support single-record audit target, auto-focus, header code, bottom drawer footer, and SalesCustomerSelectV2-parity remote customer scroll');
     assert.equal(shell.includes('secondaryAction') || shell.includes('已加载全部') || shell.includes('[...map.values()].map'), false, 'SettingsShell must not place toggle button in drawer header, render permanent customer count footer, or pin selected customer into remote search options');
     assert.equal(shell.includes('footerLeft'), false, 'SettingsEditorDrawer must not expose DB version footer bar');
-    assert.equal(shell.includes('td-head-actions') && shell.includes('nj-field-err-wrap') && shell.includes('nj-original-caret') && shell.includes('<form'), true, 'SettingsShell must align actions to top-right extra, reuse Drawer.css validation classes, keep caret parity, and support Enter submit');
+    assert.equal(shell.includes('td-head-actions') && shell.includes('nj-field-err-wrap') && shell.includes('nj-original-caret') && shell.includes('<form'), true, 'SettingsShell must reuse Drawer.css validation classes, keep caret parity, and support Enter submit');
     assert.equal(shell.includes('SettingsSplitWorkbench') || shell.includes('SettingsReferenceSelect') || shell.includes('SettingsObjectAuditCard'), false, 'Must not reintroduce generic split workbench, hand-rolled reference select, or per-edit mini audit sidebar');
     assert.equal(read('../src/v2/app/registry.ts').includes('SETTINGS_V2_ROUTES'), true);
     assert.equal(SETTINGS_V2_ROUTE_SPECS.length, 5);
@@ -255,12 +255,19 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
       assert.equal(src.includes('nj-settings-tree'), false, `${file} must stay flat without a secondary left tree`);
     }
     const financeSrc = read('../src/v2/pages/settings/FinanceCategoriesPageV2.tsx');
-    assert.equal(financeSrc.includes('nj-settings-tree') && financeSrc.includes('<UiFilterField') && financeSrc.includes('useSettingsNotice'), true, 'FinanceCategoriesPageV2 must keep the left profit-statement tree, labeled filter field, and auto-dismissing notice');
-    assert.equal(financeSrc.includes('全部利润表大类'), false, 'FinanceCategoriesPageV2 must not duplicate profit-group dropdown alongside the left tree');
+    assert.equal(financeSrc.includes('nj-settings-tree') && financeSrc.includes('<UiFilterField') && financeSrc.includes('useSettingsNotice') && financeSrc.includes('readSettingsErrorMessage'), true, 'FinanceCategoriesPageV2 must keep the left profit-statement tree, labeled filter field, auto-dismissing notice, and unified read error message');
+    assert.equal(financeSrc.includes('全部利润表大类') || financeSrc.includes('含 ${disabledList.length} 项历史停用'), false, 'FinanceCategoriesPageV2 must not duplicate profit-group dropdown or footer disabled count');
     assert.equal(/const switchView[^\n]*setShowDisabled\(false\)/.test(financeSrc), false, 'FinanceCategoriesPageV2 must preserve showDisabled when switching categories in the tree');
     const staffSrc = read('../src/v2/pages/settings/StaffPageV2.tsx');
-    assert.equal(staffSrc.includes('当前角色权限预览') && staffSrc.includes('nj-settings-role-row') && staffSrc.includes('查看明细') && staffSrc.includes('收起明细'), true, 'StaffPageV2 must use pure-white horizontal role row and collapsible permission preview');
+    assert.equal(staffSrc.includes('当前角色权限预览') && staffSrc.includes('nj-settings-role-row') && staffSrc.includes('查看明细') && staffSrc.includes('收起明细') && staffSrc.includes('nj-settings-sticky-staff'), true, 'StaffPageV2 must use pure-white horizontal role row, collapsible permission preview, and wider staff action column');
     assert.equal(staffSrc.includes('<SettingsField title="所属营业厅" required error=') && staffSrc.includes('nj-settings-noclear'), true, 'StaffPageV2 must enforce mandatory 所属营业厅 and hide clear icon on password via CSS without breaking wrapper padding');
+    assert.equal(staffSrc.includes('value="未开通"'), false, 'StaffPageV2 must use checkbox onboarding instead of a fake disabled 未开通 input box');
+    assert.equal(read('../src/v2/pages/settings/PartiesPageV2.tsx').includes('没打开，填好的内容还在'), false, 'PartiesPageV2 must use unified read error copy');
+    assert.equal(read('../src/v2/pages/settings/StoresPageV2.tsx').includes('hallWarehouses.loaded'), true, 'StoresPageV2 must guard empty-warehouse help text behind hallWarehouses.loaded');
+    assert.equal(readSettingsErrorMessage({ kind: 'not-found', status: 404 }), '找不到这条资料，可能已被移除。');
+    assert.equal(readSettingsErrorMessage({ kind: 'http', status: 500 }), '服务器临时繁忙，请稍后重试。');
+    assert.equal(readSettingsErrorMessage({ kind: 'server', status: 500 }), '服务器临时繁忙，请稍后重试。');
+    assert.equal(readSettingsErrorMessage({ kind: 'network', status: null }), '网络连接中断，请检查网络后重试。');
 
     const allPages = [...flatPages, 'FinanceCategoriesPageV2.tsx'] as const;
     for (const file of allPages) {
