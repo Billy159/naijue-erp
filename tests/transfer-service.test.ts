@@ -84,27 +84,61 @@ test("SYNTHETIC transfer: imported ordinary draft uses the same approval and ret
   await f.service.execute(action("APPROVE",1)); assert.equal(f.balance(ids.fromWarehouse),-2n); assert.equal(f.balance(ids.toWarehouse),2n);
   assert.equal(f.store.snapshot().transfers.get(ids.transfer)?.stockBasis,"CUTOFF_HISTORY"); assert.equal(before.ledger.length,0);
 });
-test("SYNTHETIC transfer policy: salesperson cannot edit/void another salesperson's transfer and cannot approve or unapprove",async()=>{
-  const f=fixture(); await f.service.execute(save()); const other={...actor,accountId:sid("account",240)};
-  f.store.seedIdentity({accountId:other.accountId,staffId:sid("staff",242),loginEnabled:true,role:"SALESPERSON",employmentStatus:"在职",hallId:ids.hall,hallEnabled:true});
-  await assert.rejects(f.service.execute({...action("APPROVE",1,"other-approve"),actor:other}),{code:"FORBIDDEN"});
-  await assert.rejects(f.service.execute({...action("VOID",1,"other-void"),actor:other}),{code:"FORBIDDEN"});
-  await assert.rejects(f.service.execute({...action("APPROVE",1,"own-approve"),actor}),{code:"FORBIDDEN"});
-  await f.service.execute({...action("APPROVE",1,"wh-approve"),actor:warehouseActor});
+test("SYNTHETIC transfer policy: salesperson can approve incoming hall transfers (even created by warehouse/other), cannot edit/void others, cannot self-approve outbound, and cannot unapprove",async()=>{
+  const f=fixture();
+  // 1) Outbound transfer (fromWarehouse=hall -> toWarehouse=otherHall) created by salesperson:
+  //    creator can save/void, but CANNOT self-approve outbound; another salesperson in same hall cannot void or approve.
+  f.store.seedWarehouse({id:ids.toWarehouse,hallId:ids.otherHall,enabled:true,hallEnabled:true,hasNonzeroInventory:false});
+  await f.service.execute(save());
+  const colleague={...actor,accountId:sid("account",240)};
+  f.store.seedIdentity({accountId:colleague.accountId,staffId:sid("staff",242),loginEnabled:true,role:"SALESPERSON",employmentStatus:"在职",hallId:ids.hall,hallEnabled:true});
+  await assert.rejects(f.service.execute({...action("VOID",1,"other-void"),actor:colleague}),{code:"FORBIDDEN"});
+  await assert.rejects(f.service.execute({...action("APPROVE",1,"colleague-outbound-approve"),actor:colleague}),{code:"FORBIDDEN"});
+  await assert.rejects(f.service.execute({...action("APPROVE",1,"own-outbound-approve"),actor}),{code:"FORBIDDEN"});
+
+  // 2) Receiving salesperson in otherHall (destination hall) CANNOT edit/void, CAN approve incoming transfer, and CANNOT unapprove it.
+  const receiver={...actor,accountId:sid("account",245),hallId:ids.otherHall};
+  f.store.seedIdentity({accountId:receiver.accountId,staffId:sid("staff",246),loginEnabled:true,role:"SALESPERSON",employmentStatus:"在职",hallId:ids.otherHall,hallEnabled:true});
+  await assert.rejects(f.service.execute({...save(draft(),1,"receiver-edit"),actor:receiver}),{code:"FORBIDDEN"});
+  await assert.rejects(f.service.execute({...action("VOID",1,"receiver-void"),actor:receiver}),{code:"FORBIDDEN"});
+  const approved=await f.service.execute({...action("APPROVE",1,"receiver-approve"),actor:receiver});
+  assert.equal(approved.status,"APPROVED");
+  assert.equal(f.balance(ids.fromWarehouse),-2n);
+  assert.equal(f.balance(ids.toWarehouse),2n);
+  // Receipt check succeeds for receiving salesperson
+  const receipt=await f.service.receipt(receiver,"receiver-approve");
+  assert.equal(receipt.result.status,"APPROVED");
+  // Neither sender nor receiver salesperson can unapprove
   await assert.rejects(f.service.execute({...action("UNAPPROVE",2,"sp-unapprove-own"),actor}),{code:"FORBIDDEN"});
-  await assert.rejects(f.service.execute({...action("UNAPPROVE",2,"sp-unapprove-other"),actor:other}),{code:"FORBIDDEN"});
+  await assert.rejects(f.service.execute({...action("UNAPPROVE",2,"sp-unapprove-receiver"),actor:receiver}),{code:"FORBIDDEN"});
   await f.service.execute(action("UNAPPROVE",2)); assert.equal(f.balance(ids.fromWarehouse),0n);
+
+  // 3) Warehouse-created draft sent into actor's hall: actor (SALESPERSON) cannot edit/void, CAN approve incoming transfer
+  const f2=fixture();
+  f2.store.seedWarehouse({id:ids.fromWarehouse,hallId:ids.otherHall,enabled:true,hallEnabled:true,hasNonzeroInventory:false});
+  f2.store.seedWarehouse({id:ids.toWarehouse,hallId:ids.hall,enabled:true,hallEnabled:true,hasNonzeroInventory:false});
+  await f2.service.execute({...save(),actor:warehouseActor});
+  await assert.rejects(f2.service.execute({...action("VOID",1,"sp-void-wh"),actor}),{code:"FORBIDDEN"});
+  await assert.rejects(f2.service.execute({...save(draft(),1,"sp-edit-wh"),actor}),{code:"FORBIDDEN"});
+  const whApproved=await f2.service.execute({...action("APPROVE",1,"sp-approve-wh-incoming"),actor});
+  assert.equal(whApproved.status,"APPROVED");
+  await assert.rejects(f2.service.execute({...action("UNAPPROVE",2,"sp-unapprove-wh"),actor}),{code:"FORBIDDEN"});
 });
-test("SYNTHETIC transfer policy: salesperson requires current hall endpoint AND own creator scope",async()=>{
+test("SYNTHETIC transfer policy: salesperson approve requires destination warehouse in current hall, and SAVE/VOID require own hall creator scope",async()=>{
   const f=fixture(); await f.service.execute(save());
   for(const warehouseId of [ids.fromWarehouse,ids.toWarehouse]) f.store.seedWarehouse({id:warehouseId,hallId:ids.otherHall,enabled:true,hallEnabled:true,hasNonzeroInventory:false});
   await assert.rejects(f.service.execute({...action("APPROVE",1,"sp-detached-hall"),actor}),{code:"FORBIDDEN"});
   await f.service.execute({...action("APPROVE",1),actor:warehouseActor}); // warehouse/admin can still approve cross-hall
   await f.service.execute(action("UNAPPROVE",2));
   const outsider={...actor,hallId:sid("hall",999)}; await assert.rejects(f.service.execute({...action("APPROVE",3,"outsider-approve"),actor:outsider}),{code:"FORBIDDEN"});
-  // Moving actor to otherHall mismatches createdHallId, so only admin/warehouse can act after hall transfer
+  // Moving actor to otherHall mismatches createdHallId, so actor still CANNOT edit/void own old draft,
+  // while approving works only when destination warehouse belongs to current hall.
   f.store.seedIdentity({...f.store.snapshot().identities.get(actor.accountId)!,hallId:ids.otherHall});
-  await assert.rejects(f.service.execute({...action("APPROVE",3,"moved-hall-approve"),actor:{...actor,hallId:ids.otherHall}}),{code:"FORBIDDEN"});
+  await assert.rejects(f.service.execute({...action("VOID",3,"moved-hall-void"),actor:{...actor,hallId:ids.otherHall}}),{code:"FORBIDDEN"});
+  await assert.rejects(f.service.execute({...save(draft(),3,"moved-hall-save"),actor:{...actor,hallId:ids.otherHall}}),{code:"FORBIDDEN"});
+  // Destination warehouse is in otherHall, so actor now in otherHall CAN approve receipt of it
+  const movedApproved=await f.service.execute({...action("APPROVE",3,"moved-hall-approve-incoming"),actor:{...actor,hallId:ids.otherHall}});
+  assert.equal(movedApproved.status,"APPROVED");
 });
 test("SYNTHETIC transfer policy: SAVE checks old and proposed scope, preserving original creator role/hall",async()=>{
   let calls=0; const f=fixture({authorization:{async assertAllowed(_a,_action,document,previous){calls++; if(previous&&document.header.toWarehouseId!==previous.header.toWarehouseId) throw Object.assign(new Error("scope"),{code:"FORBIDDEN"});}}});

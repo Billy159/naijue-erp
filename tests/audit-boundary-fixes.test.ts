@@ -38,15 +38,17 @@ test('Item 1 & 2a: transfer blocks salesperson B->C creation and hijacking HQ/co
   const whB = tsid('warehouse', 711), whC = tsid('warehouse', 712);
   f.store.seedWarehouse({ id: whB, hallId: hallB, enabled: true, hallEnabled: true, hasNonzeroInventory: false });
   f.store.seedWarehouse({ id: whC, hallId: hallC, enabled: true, hallEnabled: true, hasNonzeroInventory: false });
+  f.store.seedBalance({ warehouseId: whB, skuId: tids.sku, quantity: quantity('0'), version: version(1), lastOperationId: null, updatedAt: '2026-10-20T00:00:00Z' });
   const bcDraft = { ...transferDraft(), header: { ...transferDraft().header, fromWarehouseId: whB, toWarehouseId: whC } };
   await assert.rejects(
     f.service.execute({ action: 'SAVE', actor: transferSp, requestKey: 'sp-bc', expectedVersion: null, draft: bcDraft }),
     { code: 'FORBIDDEN' },
   );
-  // HQ admin creates a Hall A transfer draft -> Hall A salesperson cannot SAVE, VOID, or APPROVE it
-  await f.service.execute({ action: 'SAVE', actor: transferAdmin, requestKey: 'hq-create', expectedVersion: null, draft: transferDraft() });
+  // HQ admin creates an outbound draft from Hall A -> Hall B: Hall A salesperson cannot SAVE, VOID, or APPROVE it
+  const outboundHqDraft = { ...transferDraft(), header: { ...transferDraft().header, toWarehouseId: whB } };
+  await f.service.execute({ action: 'SAVE', actor: transferAdmin, requestKey: 'hq-create', expectedVersion: null, draft: outboundHqDraft });
   await assert.rejects(
-    f.service.execute({ action: 'SAVE', actor: transferSp, requestKey: 'sp-hijack-save', expectedVersion: version(1), draft: transferDraft() }),
+    f.service.execute({ action: 'SAVE', actor: transferSp, requestKey: 'sp-hijack-save', expectedVersion: version(1), draft: outboundHqDraft }),
     { code: 'FORBIDDEN' },
   );
   await assert.rejects(
@@ -54,11 +56,24 @@ test('Item 1 & 2a: transfer blocks salesperson B->C creation and hijacking HQ/co
     { code: 'FORBIDDEN' },
   );
   await assert.rejects(
-    f.service.execute({ action: 'APPROVE', actor: transferSp, requestKey: 'sp-hijack-approve', expectedVersion: version(1), transferId: tids.transfer }),
+    f.service.execute({ action: 'APPROVE', actor: transferSp, requestKey: 'sp-hijack-outbound-approve', expectedVersion: version(1), transferId: tids.transfer }),
     { code: 'FORBIDDEN' },
   );
   assert.equal(f.document().header.version, 1);
   assert.equal(f.document().header.status, 'DRAFT');
+  // Receiving salesperson in Hall B CAN approve incoming HQ draft to Hall B, but CANNOT edit/void/unapprove it
+  const hallBSp = { ...transferSp, accountId: tsid('account', 720), hallId: hallB };
+  f.store.seedIdentity({ accountId: hallBSp.accountId, staffId: tsid('staff', 721), loginEnabled: true, role: 'SALESPERSON', employmentStatus: '在职', hallId: hallB, hallEnabled: true });
+  await assert.rejects(
+    f.service.execute({ action: 'VOID', actor: hallBSp, requestKey: 'sp-b-void-hq', expectedVersion: version(1), transferId: tids.transfer }),
+    { code: 'FORBIDDEN' },
+  );
+  const recvApproved = await f.service.execute({ action: 'APPROVE', actor: hallBSp, requestKey: 'sp-b-approve-incoming', expectedVersion: version(1), transferId: tids.transfer });
+  assert.equal(recvApproved.status, 'APPROVED');
+  await assert.rejects(
+    f.service.execute({ action: 'UNAPPROVE', actor: hallBSp, requestKey: 'sp-b-unapprove', expectedVersion: version(2), transferId: tids.transfer }),
+    { code: 'FORBIDDEN' },
+  );
 });
 
 test('Item 3: product prices mask confidential prices for SALESPERSON and cross-hall ledger masks source/operator', async () => {
