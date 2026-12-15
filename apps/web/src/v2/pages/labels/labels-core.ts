@@ -99,20 +99,28 @@ export function computeMatrixSummary(
   qtyMap: Readonly<Record<string, string>>,
 ): LabelMatrixSummary {
   const activeSkuSet = new Set<string>();
-  const visibleSizeIds = new Set((workspace?.sizes ?? []).map(sz => sz.sizeId));
   let missingBarcodeCount = 0;
   let skippedWithQtyCount = 0;
 
   for (const row of workspace?.rows ?? []) {
+    const cellsBySize = new Map<string, (typeof row.cells)[number][]>();
     for (const c of row.cells) {
-      if (!visibleSizeIds.has(c.sizeId)) continue;
-      if (labelKind === 'PRICE_TAG' && !c.mainBarcode) {
-        missingBarcodeCount++;
-        const raw = (qtyMap[c.skuId] ?? '').trim();
-        if (/^[0-9]+$/.test(raw) && Number(raw) > 0) skippedWithQtyCount++;
-        continue;
+      const list = cellsBySize.get(c.sizeId);
+      if (list) list.push(c);
+      else cellsBySize.set(c.sizeId, [c]);
+    }
+    for (const sz of workspace?.sizes ?? []) {
+      const list = cellsBySize.get(sz.sizeId);
+      if (!list) continue;
+      for (const c of list) {
+        if (labelKind === 'PRICE_TAG' && !c.mainBarcode) {
+          missingBarcodeCount++;
+          const raw = (qtyMap[c.skuId] ?? '').trim();
+          if (/^[0-9]+$/.test(raw) && Number(raw) > 0) skippedWithQtyCount++;
+          continue;
+        }
+        activeSkuSet.add(c.skuId);
       }
-      activeSkuSet.add(c.skuId);
     }
   }
 
@@ -168,26 +176,36 @@ export function bumpAllActiveQtyByTwo(
 }
 
 export function pickSampleForTemplate(ws: LabelProductWorkspace, kind: LabelKind) {
-  const sizeById = new Map(ws.sizes.map(s => [s.sizeId, s.sizeName]));
   for (const row of ws.rows) {
+    const cellsBySize = new Map<string, (typeof row.cells)[number][]>();
     for (const c of row.cells) {
-      if (kind === 'PRICE_TAG' && !c.mainBarcode) continue;
-      return {
-        colorName: row.colorName,
-        fitName: row.fitName,
-        sizeName: sizeById.get(c.sizeId) ?? '',
-        offlineModel: c.offlineModel,
-        offlineSpec: c.offlineSpec,
-        mainBarcode: c.mainBarcode,
-      };
+      const list = cellsBySize.get(c.sizeId);
+      if (list) list.push(c);
+      else cellsBySize.set(c.sizeId, [c]);
+    }
+    for (const sz of ws.sizes) {
+      for (const c of cellsBySize.get(sz.sizeId) ?? []) {
+        if (kind === 'PRICE_TAG' && !c.mainBarcode) continue;
+        return {
+          colorName: row.colorName,
+          fitName: row.fitName,
+          sizeName: sz.sizeName,
+          offlineModel: c.offlineModel,
+          offlineSpec: c.offlineSpec,
+          mainBarcode: c.mainBarcode,
+        };
+      }
     }
   }
   const firstRow = ws.rows[0];
-  const firstCell = firstRow?.cells[0];
+  const firstSize = ws.sizes[0];
+  const firstCell = firstRow && firstSize
+    ? (firstRow.cells.find(c => c.sizeId === firstSize.sizeId) ?? firstRow.cells[0])
+    : firstRow?.cells[0];
   return {
     colorName: firstRow?.colorName ?? '标准色',
     fitName: firstRow?.fitName ?? '标准',
-    sizeName: firstCell ? (sizeById.get(firstCell.sizeId) ?? '') : (ws.sizes[0]?.sizeName ?? ''),
+    sizeName: firstSize?.sizeName ?? '',
     offlineModel: firstCell?.offlineModel ?? '',
     offlineSpec: firstCell?.offlineSpec ?? '',
     mainBarcode: firstCell?.mainBarcode ?? null,
@@ -375,4 +393,22 @@ export function getDefaultModelPlaceholder(groupName: string, scope: GarmentScop
   if (groupName.includes('童')) return '如 120/60';
   if (groupName.includes('鞋') || groupName.includes('配饰')) return '可留空';
   return '如 175/92A';
+}
+
+/** Avoid awkward duplicated wording like "A版版型当前生效" when fitName already ends with 版/型. */
+export function formatFitColumnHeading(fitName: string): string {
+  const clean = fitName.trim();
+  if (!clean) return '当前生效';
+  return /[版型]$/.test(clean) ? `${clean}当前生效` : `${clean}版型当前生效`;
+}
+
+/** Count how many unique sizes in a size group have at least one default model or spec configured. */
+export function countConfiguredDefaultSizes(group: LabelSizeDefaultGroup): number {
+  const sizeIds = new Set(group.sizes.map(s => s.sizeId));
+  const configured = new Set<string>();
+  for (const m of group.mappings) {
+    if (!sizeIds.has(m.sizeId)) continue;
+    if (m.offlineModel.trim() || m.offlineSpec.trim()) configured.add(m.sizeId);
+  }
+  return configured.size;
 }

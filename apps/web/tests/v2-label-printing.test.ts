@@ -12,6 +12,8 @@ import {
   bumpAllActiveQtyByTwo,
   canManageLabelTemplates,
   computeMatrixSummary,
+  countConfiguredDefaultSizes,
+  formatFitColumnHeading,
   formatLabelPrintingRouteHash,
   formatOverridePreviewText,
   getDefaultModelPlaceholder,
@@ -245,6 +247,58 @@ test('draft dirty detection, sample selection, and override preview work accurat
     formatOverridePreviewText('', '', { offlineModel: '170/88A', offlineSpec: '48', overrideModel: '170/90A', overrideSpec: '' }, '170/M'),
     '（沿用默认号型）(48)',
   );
+
+  // Scrambled row.cells from DB must still follow workspace.sizes displayOrder in both computeMatrixSummary and pickSampleForTemplate
+  const scrambledWs = makeSampleWorkspace({
+    sizes: [
+      { sizeId: 'sz-160', sizeCode: '201', sizeName: '160/XS', displayOrder: 0 },
+      { sizeId: 'sz-180', sizeCode: '205', sizeName: '180/XL', displayOrder: 4 },
+      { sizeId: 'sz-205', sizeCode: '210', sizeName: '205/6XL', displayOrder: 9 },
+    ],
+    rows: [
+      {
+        colorId: 'c1',
+        colorName: '上青色',
+        fitId: 'f1',
+        fitName: 'A版',
+        cells: [
+          { skuId: 'sku-205', sizeId: 'sz-205', mainBarcode: '95133001515510', offlineModel: '205/116A', offlineSpec: '62', mappingSource: 'GROUP_DEFAULT' },
+          { skuId: 'sku-180', sizeId: 'sz-180', mainBarcode: '95133001515505', offlineModel: '180/96A', offlineSpec: '52', mappingSource: 'GROUP_DEFAULT' },
+          { skuId: 'sku-160', sizeId: 'sz-160', mainBarcode: '95133001515501', offlineModel: '160/80A', offlineSpec: '44', mappingSource: 'GROUP_DEFAULT' },
+        ],
+      },
+    ],
+  });
+  const orderedSummary = computeMatrixSummary(scrambledWs, 'PRICE_TAG', { 'sku-205': '2', 'sku-180': '2', 'sku-160': '2' });
+  assert.deepEqual(orderedSummary.printableItems.map(x => x.skuId), ['sku-160', 'sku-180', 'sku-205']);
+  const firstSample = pickSampleForTemplate(scrambledWs, 'PRICE_TAG');
+  assert.equal(firstSample.sizeName, '160/XS');
+  assert.equal(firstSample.offlineModel, '160/80A');
+  assert.equal(firstSample.offlineSpec, '44');
+
+  // Fit heading & default group configured counter helpers
+  assert.equal(formatFitColumnHeading('A版'), 'A版当前生效');
+  assert.equal(formatFitColumnHeading('B型'), 'B型当前生效');
+  assert.equal(formatFitColumnHeading('标准'), '标准版型当前生效');
+  assert.equal(formatFitColumnHeading(''), '当前生效');
+  assert.equal(
+    countConfiguredDefaultSizes({
+      sizeGroupId: 'sg-1',
+      sizeGroupName: '男装上衣尺码',
+      sizes: [
+        { sizeId: 's1', sizeCode: '201', sizeName: '160/XS', displayOrder: 0 },
+        { sizeId: 's2', sizeCode: '202', sizeName: '165/S', displayOrder: 1 },
+        { sizeId: 's3', sizeCode: '900', sizeName: '无尺码', displayOrder: 2 },
+      ],
+      fits: [],
+      mappings: [
+        { sizeId: 's1', fitId: null, garmentScope: 'ALL', offlineModel: '160/80A', offlineSpec: '44' },
+        { sizeId: 's1', fitId: 'f1', garmentScope: 'ALL', offlineModel: '160/84B', offlineSpec: '44' },
+        { sizeId: 's2', fitId: null, garmentScope: 'ALL', offlineModel: '', offlineSpec: '' },
+      ],
+    }),
+    1,
+  );
 });
 
 test('v2 label printing guards: registered route, zero legacy controls/brand names, and intact print safety state machine', () => {
@@ -306,6 +360,14 @@ test('v2 label printing guards: registered route, zero legacy controls/brand nam
   assert.ok(modalSrc.includes('sortLabelPrintBatchItems'), 'LabelPrintModalV2 must preserve deterministic size order');
   const tplDrawerSrc = fs.readFileSync(path.join(labelsDir, 'ProductTemplateDrawerV2.tsx'), 'utf8');
   assert.ok(tplDrawerSrc.includes('模板文件与更新'), 'ProductTemplateDrawerV2 must use compact 4-column template table to avoid horizontal scrollbar');
+  assert.ok(tplDrawerSrc.includes('UiActionMenu'), 'ProductTemplateDrawerV2 must use UiActionMenu button dropdown for presets instead of blank UiSelect');
+  assert.ok(!tplDrawerSrc.includes('value=""'), 'ProductTemplateDrawerV2 must not render an empty-value UiSelect that looks unfilled');
+  assert.ok(tplDrawerSrc.includes('自定义本款特例'), 'ProductTemplateDrawerV2 must default to read-only table for conventional products (Scheme A)');
+  assert.ok(tplDrawerSrc.includes('formatFitColumnHeading'), 'ProductTemplateDrawerV2 must avoid duplicated fit wording like A版版型');
+  assert.ok(modalSrc.includes('showProductCol'), 'LabelPrintModalV2 must hide redundant product column on single-product batches');
+  assert.match(cssSrc, /\.lbl-drawer\s+\.nj-select\.arco-select:not\(\.nj-select--inline\)\s+\.arco-select-view/, 'Drawer selects must use unified V2 white-bordered form surface');
+  const defaultsDrawerSrc = fs.readFileSync(path.join(labelsDir, 'SizeDefaultsDrawerV2.tsx'), 'utf8');
+  assert.ok(defaultsDrawerSrc.includes('尺码组+版型+上下装'), 'SizeDefaultsDrawerV2 footer must document garmentScope priority');
 
   // Verify deterministic print batch sorting & contextual default model placeholders
   const sorted = sortLabelPrintBatchItems(

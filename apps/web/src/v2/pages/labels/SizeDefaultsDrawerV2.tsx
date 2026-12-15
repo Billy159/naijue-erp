@@ -15,6 +15,7 @@ import {
 } from '../../ui/index.ts';
 import {
   applyExcelReferenceToDefaultDraft,
+  countConfiguredDefaultSizes,
   getDefaultModelPlaceholder,
   isSizeDraftDirty,
   type LabelSizeDraftEntry,
@@ -198,11 +199,17 @@ export function SizeDefaultsDrawerV2({
         }
         footer={
           <div className="lbl-drawer-footer">
-            <span className="lbl-section-note">生效优先级：单款版型特例 &gt; 尺码组+版型 &gt; 尺码组通用</span>
+            <span className="lbl-section-note">生效优先级：单款版型特例 &gt; 尺码组+版型+上下装 &gt; 尺码组+版型 &gt; 尺码组通用</span>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <UiButton disabled={saving} onClick={() => guardUnsaved(onClose)}>关闭</UiButton>
               {canManageTemplates && activeGroup ? (
-                <UiButton type="primary" loading={saving} disabled={loading} onClick={() => void handleSave()}>
+                <UiButton
+                  type="primary"
+                  loading={saving}
+                  disabled={loading || !isDirty}
+                  title={!isDirty ? '当前尺码组暂无未保存修改' : undefined}
+                  onClick={() => void handleSave()}
+                >
                   {saving ? '保存中…' : '保存'}
                 </UiButton>
               ) : null}
@@ -222,34 +229,46 @@ export function SizeDefaultsDrawerV2({
           ) : null}
 
           <div className="lbl-defaults-layout">
-            <div className="lbl-group-list" role="listbox" aria-label="尺码组列表">
-              {loading && groups.length === 0 ? (
-                <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {Array.from({ length: 6 }, (_, i) => (
-                    <span key={i} className="nj-skeleton" style={{ width: `${70 + (i % 3) * 10}%`, height: 14 }} />
-                  ))}
-                </div>
-              ) : groups.map(g => (
-                <button
-                  key={g.sizeGroupId}
-                  type="button"
-                  role="option"
-                  aria-selected={g.sizeGroupId === activeGroupId}
-                  className={`lbl-group-item${g.sizeGroupId === activeGroupId ? ' is-active' : ''}`}
-                  disabled={saving}
-                  onClick={() => {
-                    if (g.sizeGroupId === activeGroupId) return;
-                    guardUnsaved(() => {
-                      setActiveGroupId(g.sizeGroupId);
-                      setActiveFitId('');
-                      setActiveScope('ALL');
-                    });
-                  }}
-                >
-                  <span>{g.sizeGroupName}</span>
-                  <span className="lbl-group-count">{g.sizes.length} 码</span>
-                </button>
-              ))}
+            <div className="lbl-defaults-sidebar">
+              <div className="lbl-group-list" role="listbox" aria-label="尺码组列表">
+                {loading && groups.length === 0 ? (
+                  <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {Array.from({ length: 6 }, (_, i) => (
+                      <span key={i} className="nj-skeleton" style={{ width: `${70 + (i % 3) * 10}%`, height: 14 }} />
+                    ))}
+                  </div>
+                ) : groups.map(g => {
+                  const configured = countConfiguredDefaultSizes(g);
+                  return (
+                    <button
+                      key={g.sizeGroupId}
+                      type="button"
+                      role="option"
+                      aria-selected={g.sizeGroupId === activeGroupId}
+                      className={`lbl-group-item${g.sizeGroupId === activeGroupId ? ' is-active' : ''}`}
+                      disabled={saving}
+                      onClick={() => {
+                        if (g.sizeGroupId === activeGroupId) return;
+                        guardUnsaved(() => {
+                          setActiveGroupId(g.sizeGroupId);
+                          setActiveFitId('');
+                          setActiveScope('ALL');
+                        });
+                      }}
+                    >
+                      <span className="lbl-group-name">{g.sizeGroupName}</span>
+                      <span className={`lbl-group-count${configured > 0 ? ' is-configured' : ''}`}>
+                        {configured > 0 ? `已配 ${configured}/${g.sizes.length}` : `${g.sizes.length} 码`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="lbl-defaults-guide">
+                <strong>号型维护说明</strong>
+                <p>常规款直接沿用这里的尺码组默认号型，无需逐款填写；仅少数版型或号型特殊的款式才需在「模板与号型」中设特例。</p>
+                <p>女装因上装胸围与裤装腰围不同，请先切换「仅上装」或「仅裤装」后再填入杰威亚标准对照。</p>
+              </div>
             </div>
 
             <div>
@@ -345,7 +364,7 @@ export function SizeDefaultsDrawerV2({
                                   type="text"
                                   className="lbl-inline-text-input lbl-inline-text-input--narrow"
                                   disabled={!canManageTemplates || saving || loading}
-                                  placeholder={sz.sizeName}
+                                  placeholder="留空沿用线上尺码"
                                   value={sp}
                                   aria-label={`${sz.sizeName} 线下规格`}
                                   onChange={e =>
