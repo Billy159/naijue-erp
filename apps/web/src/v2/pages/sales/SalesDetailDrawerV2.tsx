@@ -236,7 +236,6 @@ export function SalesDetailDrawerV2(p: {
   const [labelModal, setLabelModal] = useState<SalesLabelModalRequest | null>(null);
   const [recovery, setRecovery] = useState(true);
   const [scanOpen, setScanOpen] = useState(false);
-  const [scanDirection, setScanDirection] = useState<'IN' | 'OUT'>('OUT');
   const [scanController, setScanController] = useState<import('../../../components/document-scan-controller.ts').DocumentScanController | null>(null);
   const scanControllerRef = useRef<import('../../../components/document-scan-controller.ts').DocumentScanController | null>(null);
   const scanDirRef = useRef<'IN' | 'OUT' | null>(null);
@@ -1264,24 +1263,15 @@ export function SalesDetailDrawerV2(p: {
     setViewProduct(null);
     if (activeMatrix) {
       const dir: 'IN' | 'OUT' = matrixState.draft.businessType === 'RETURN' ? 'IN' : 'OUT';
-      setScanDirection(dir);
       scanDirRef.current = dir;
       replaceScanController(matrix.createScanner(dir));
     }
     setScanOpen(true);
   };
 
-  const switchScanDirection = useCallback((next: 'IN' | 'OUT') => {
-    if (!activeMatrix || matrixState.draft.businessType === 'RETURN') return;
-    setScanDirection(next);
-    scanDirRef.current = next;
-    replaceScanController(matrix.createScanner(next));
-  }, [activeMatrix, matrixState.draft.businessType, matrix, replaceScanController]);
-
   // Follow businessType switches (RETURN forces IN; SALE resets to OUT)
   useEffect(() => {
     const defaultDir: 'IN' | 'OUT' = matrixState.draft.businessType === 'RETURN' ? 'IN' : 'OUT';
-    setScanDirection(defaultDir);
     if (scanOpen && activeMatrix && scanDirRef.current !== defaultDir) {
       scanDirRef.current = defaultDir;
       replaceScanController(matrix.createScanner(defaultDir));
@@ -1513,9 +1503,7 @@ export function SalesDetailDrawerV2(p: {
       <SalesScanEditablePaneV2
         controller={scanController}
         session={matrix}
-        direction={matrixState.draft.businessType === 'RETURN' ? 'IN' : scanDirection}
-        canSwitchDirection={matrixState.draft.businessType === 'SALE'}
-        onSwitchDirection={switchScanDirection}
+        direction={matrixState.draft.businessType === 'RETURN' ? 'IN' : 'OUT'}
         {...(h?.number ? { number: h.number } : {})}
         busy={busy}
         onClose={stopScan}

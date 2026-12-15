@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { quantity } from '../../../../../../packages/domain/src/values.ts';
 import type { DocumentScanController } from '../../../components/document-scan-controller.ts';
 import type { SalesDetailDto } from '../../../sales/contracts.ts';
-import { UiAlertBar, UiButton, UiDetailTable, UiFilterInput, UiSegmented } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiDetailTable, UiFilterInput } from '../../ui/index.ts';
 import type { SalesMatrixDraft, SalesMatrixDraftRow, V2SalesMatrixSession } from './session.ts';
 
 function playErrorBeep() {
@@ -78,8 +78,6 @@ export function SalesScanEditablePaneV2(p: {
   controller: DocumentScanController;
   session: V2SalesMatrixSession;
   direction: 'IN' | 'OUT';
-  canSwitchDirection?: boolean;
-  onSwitchDirection?: (next: 'IN' | 'OUT') => void;
   number?: string;
   busy: boolean;
   onClose: () => void;
@@ -280,25 +278,9 @@ export function SalesScanEditablePaneV2(p: {
           <strong>{isReturn ? '退入扫码录入' : '扫码录入'}</strong>
           <span className="td-scan-doc">{p.number ?? '新增销货单'}</span>
         </div>
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          {p.canSwitchDirection && p.onSwitchDirection ? (
-            <UiSegmented
-              ariaLabel="扫码方向"
-              value={p.direction}
-              disabled={p.busy || pendingCount > 0}
-              items={[
-                { value: 'OUT' as const, label: '出库 +1' },
-                { value: 'IN' as const, label: '退入 -1', tone: 'danger' as const },
-              ]}
-              onChange={next => {
-                if (next !== p.direction) p.onSwitchDirection!(next);
-              }}
-            />
-          ) : null}
-          <UiButton type="text" className="nj-close-btn" disabled={pendingCount > 0} onClick={dismiss} aria-label="关闭扫码录入">
-            {CLOSE_ICON}
-          </UiButton>
-        </div>
+        <UiButton type="text" className="nj-close-btn" disabled={pendingCount > 0} onClick={dismiss} aria-label="关闭扫码录入">
+          {CLOSE_ICON}
+        </UiButton>
       </div>
 
       <div>
