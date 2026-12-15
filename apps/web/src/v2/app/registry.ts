@@ -12,6 +12,8 @@ import {
 import { SalesPageV2, type SalesRouteState } from '../pages/sales/SalesPageV2.tsx';
 import { PurchasePageV2, type PurchaseRouteState } from '../pages/purchase/PurchasePageV2.tsx';
 import { parsePurchaseSubRouteHash } from '../pages/purchase/model.ts';
+import { DispatchPageV2, type DispatchRouteState } from '../pages/dispatch/DispatchPageV2.tsx';
+import { formatDispatchRouteHash, parseDispatchRouteHash } from '../pages/dispatch/model.ts';
 import type { V2Session } from './runtime.ts';
 import {
   canAccessRoute,
@@ -63,6 +65,17 @@ export const V2_ROUTE_REGISTRY: readonly V2RegisteredRoute[] = [
     canAccess: subject => canAccessRoute('inventory', subject),
     prompts: createDocumentRoutePrompts('库存状况表'),
     component: InventoryPageV2,
+  },
+  {
+    key: 'dispatch-reference',
+    label: '货品分析',
+    defaultHash: '#dispatch-reference',
+    matchPath: path => path === 'dispatch-reference',
+    parseHash: (rawHash): DispatchRouteState => parseDispatchRouteHash(rawHash),
+    formatHash: (state: DispatchRouteState) => formatDispatchRouteHash(state),
+    canAccess: subject => canAccessRoute('dispatch-reference', subject),
+    prompts: createDocumentRoutePrompts('货品分析'),
+    component: DispatchPageV2,
   },
   {
     key: 'sales',
