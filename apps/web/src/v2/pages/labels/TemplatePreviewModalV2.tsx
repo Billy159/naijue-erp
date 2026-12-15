@@ -13,7 +13,7 @@ import {
   type LabelKind,
   type LabelProductWorkspace,
 } from '../../../app/runtime/labels/api.ts';
-import { UiAlertBar, UiButton, UiModal } from '../../ui/index.ts';
+import { UiButton, UiModal, UiStatusTag } from '../../ui/index.ts';
 import { pickSampleForTemplate } from './labels-core.ts';
 
 export interface TemplatePreviewTarget {
@@ -108,8 +108,8 @@ export function TemplatePreviewModalV2({
       maskClosable
       onCancel={onClose}
       title={
-        <span>
-          查看{isPrice ? '价格牌' : '洗水唛'}模板 · {target.ws.productCode}
+        <span className="lbl-print-head-title">
+          <span>查看{isPrice ? '价格牌' : '洗水唛'}模板</span>
           <span className="lbl-print-head-sub">
             {target.template.fileName} · v{target.template.version}
             {target.template.careWidth ? ` · 宽 ${target.template.careWidth}` : ''}
@@ -125,24 +125,7 @@ export function TemplatePreviewModalV2({
         </>
       }
     >
-      {error && !loading ? (
-        <div style={{ marginBottom: 10 }}>
-          <UiAlertBar
-            tone="warning"
-            label="样张提示"
-            actions={
-              <>
-                <UiButton type="text" onClick={() => downloadLocalPrintHelper('windows')}>下载小助手</UiButton>
-                <UiButton type="text" onClick={() => setRetrySeq(v => v + 1)}>重新检测</UiButton>
-              </>
-            }
-          >
-            {error}
-          </UiAlertBar>
-        </div>
-      ) : null}
-
-      <div className="lbl-preview-stage">
+      <div className={`lbl-preview-stage${!loading && !pngUrl ? ' is-disconnected' : ''}`}>
         {loading ? (
           <div style={{ width: '100%', maxWidth: 320, display: 'flex', flexDirection: 'column', gap: 10 }} role="status" aria-busy="true">
             <span className="nj-skeleton" style={{ width: '100%', height: 140 }} />
@@ -151,7 +134,16 @@ export function TemplatePreviewModalV2({
         ) : pngUrl ? (
           <img src={pngUrl} alt="BarTender 实景样张" className="lbl-preview-img" />
         ) : (
-          <div className="lbl-meta-text">连接本机 Windows 小助手并启用 BarTender 10.1 后，这里会显示真实 PNG 样张。</div>
+          <div className="lbl-preview-disconnected">
+            <UiStatusTag tone="warning" label="未连打印小助手" />
+            <p className="lbl-preview-disconnected-desc">
+              {error ?? '在 Windows 电脑启动打印小助手并启用 BarTender 10.1 后，这里会直接渲染真实 PNG 样张。'}
+            </p>
+            <div className="lbl-preview-disconnected-actions">
+              <UiButton type="secondary" onClick={() => downloadLocalPrintHelper('windows')}>下载 Windows 小助手</UiButton>
+              <UiButton type="secondary" onClick={() => setRetrySeq(v => v + 1)}>重新检测</UiButton>
+            </div>
+          </div>
         )}
       </div>
 
@@ -160,7 +152,7 @@ export function TemplatePreviewModalV2({
         <div className="lbl-replace-grid">
           <div className="lbl-replace-cell">
             <small>颜色 / 版型</small>
-            <strong>{sample.colorName} · {sample.fitName}</strong>
+            <strong>{sample.colorName} / {sample.fitName}</strong>
           </div>
           <div className="lbl-replace-cell">
             <small>线下号型 / 规格</small>

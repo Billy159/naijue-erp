@@ -197,6 +197,12 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
   const handleSelectProduct = useCallback((nextId: string | null) => {
     setSelectedProductId(nextId);
     onRouteChange({ productId: nextId, labelKind: labelKindRef.current });
+    if (nextId && typeof document !== 'undefined') {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.closest('#lbl-v2-product-picker, .nj-product-picker')) {
+        active.blur();
+      }
+    }
   }, [onRouteChange]);
 
   const handleSwitchLabelKind = useCallback((nextKind: LabelKind) => {
@@ -631,6 +637,29 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
             />
           </div>
         </div>
+
+        {workspace ? (
+          <div className="lbl-query-right">
+            {activeTemplate ? (
+              <UiButton
+                type="secondary"
+                disabled={isPrinting}
+                onClick={() => setPreviewTarget({ ws: workspace, template: activeTemplate })}
+              >
+                查看模板
+              </UiButton>
+            ) : null}
+            <UiButton
+              type={!wsLoading && !activeTemplate && canManage ? 'primary' : 'secondary'}
+              disabled={isPrinting}
+              onClick={() => setTemplateDrawerOpen(true)}
+            >
+              {!wsLoading && !activeTemplate && canManage
+                ? `上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`
+                : '模板与号型'}
+            </UiButton>
+          </div>
+        ) : null}
       </section>
 
       <div className="lbl-body">
@@ -761,25 +790,6 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
                 >
                   清空
                 </UiButton>
-                <span className="lbl-toolbar-sep" aria-hidden="true" />
-                {activeTemplate ? (
-                  <UiButton
-                    type="secondary"
-                    disabled={isPrinting}
-                    onClick={() => setPreviewTarget({ ws: workspace, template: activeTemplate })}
-                  >
-                    查看模板
-                  </UiButton>
-                ) : null}
-                <UiButton
-                  type={!wsLoading && !activeTemplate && canManage ? 'primary' : 'secondary'}
-                  disabled={isPrinting}
-                  onClick={() => setTemplateDrawerOpen(true)}
-                >
-                  {!wsLoading && !activeTemplate && canManage
-                    ? `上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`
-                    : '模板与号型'}
-                </UiButton>
               </div>
             </div>
 
@@ -908,7 +918,7 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
                   title={printDisabledReason}
                   onClick={() => void handleResolveAndOpenModal()}
                 >
-                  {resolvingBatch ? '准备中…' : '打印预览'}
+                  {resolvingBatch ? '准备中…' : `打印${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}`}
                 </UiButton>
               </div>
             </footer>

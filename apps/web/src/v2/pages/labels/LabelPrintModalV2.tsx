@@ -204,6 +204,13 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
   const [syncingEdit, setSyncingEdit] = useState(false);
 
   const effectiveItems = curBatch.readyItems;
+  const showProductCol = useMemo(
+    () => new Set(effectiveItems.map(it => it.productId)).size > 1,
+    [effectiveItems],
+  );
+  const singleProductSummary = !showProductCol && effectiveItems[0]
+    ? `${effectiveItems[0].productCode} ${effectiveItems[0].productName}`
+    : null;
 
   const widthGroups = useMemo(() => {
     if (isPrice) return [];
@@ -708,10 +715,11 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
         closable={!printing}
         onCancel={requestClose}
         title={
-          <span>
-            {p.title ?? `${kindLabel}打印预览与确认`}
+          <span className="lbl-print-head-title">
+            <span>{p.title ?? `${kindLabel}打印预览与确认`}</span>
             <span className="lbl-print-head-sub">
-              <span>待打 <strong>{remainingItems.length}</strong> 个规格，共 <strong>{totalQty}</strong> 张</span>
+              {singleProductSummary ? <span className="lbl-style-code">{singleProductSummary}</span> : null}
+              <UiStatusTag tone="neutral" label={`待打 ${remainingItems.length} 规格 · 共 ${totalQty} 张`} />
               {curBatch.missingTemplates.length > 0 ? (
                 <UiStatusTag tone="warning" label={`待补模板 ${curBatch.missingTemplates.length} 款`} />
               ) : null}
@@ -725,9 +733,13 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
           <div className="lbl-print-modal-foot">
             {printProgress ? (
               <span className="lbl-print-progress">{printProgress}</span>
-            ) : !probing && !bridgeReady ? (
-              <span className="lbl-print-disabled-note">未连接本机打印小助手，暂无法出纸</span>
-            ) : <span />}
+            ) : (
+              <span className="lbl-footer-hint">
+                {bridgeReady
+                  ? '点击左侧任意一行可核对样张；已打印张数会自动记录防重打'
+                  : '请先按顶部提示连接 Windows 打印小助手后再出纸'}
+              </span>
+            )}
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <UiButton disabled={printing} onClick={requestClose}>关闭</UiButton>
               <UiButton
@@ -980,7 +992,7 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
                 <table className="lbl-print-table">
                   <thead>
                     <tr>
-                      <th>款号 / 商品</th>
+                      {showProductCol ? <th>款号 / 商品</th> : null}
                       <th>颜色 / 版型</th>
                       <th>尺码</th>
                       <th>线下号型</th>
@@ -1000,10 +1012,12 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
                           className={`${idx === selectedIdx ? 'is-selected' : ''}${done ? ' is-done' : ''}`}
                           onClick={() => setSelectedIdx(idx)}
                         >
-                          <td>
-                            <div className="lbl-style-code">{it.productCode}</div>
-                            <div className="lbl-meta-text">{it.productName}</div>
-                          </td>
+                          {showProductCol ? (
+                            <td>
+                              <div className="lbl-style-code">{it.productCode}</div>
+                              <div className="lbl-meta-text">{it.productName}</div>
+                            </td>
+                          ) : null}
                           <td>{it.colorName} / {it.fitName}</td>
                           <td><strong>{it.sizeName}</strong></td>
                           <td>{formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName)}</td>
@@ -1066,46 +1080,50 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
                   ) : (
                     <div className="lbl-preview-fallback">
                       <div className="lbl-meta-text">
-                        {previewError ?? '连接本机 Windows 小助手后将直接渲染 .btw 文件的真实 PNG 样张'}
+                        {previewError ?? '本行自动替换字段如下（成分、价格与静态表沿用原 .btw 不动；连接小助手后可渲染真实 PNG 样张）'}
                       </div>
                       <UiDescriptions
                         column={1}
                         size="small"
                         data={[
                           { label: '模板文件', value: `${selectedItem.template.fileName} (v${selectedItem.template.version})` },
-                          { label: '款号', value: selectedItem.productCode },
+                          { label: '款号 / 品名', value: `${selectedItem.productCode} ${selectedItem.productName}` },
                           { label: '颜色 / 版型', value: `${selectedItem.colorName} / ${selectedItem.fitName}` },
-                          { label: '线下号型', value: formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName) },
-                          ...(isPrice ? [{ label: '主条码', value: <span className="lbl-mono">{selectedItem.mainBarcode || '—'}</span> }] : []),
+                          { label: '线下号型 / 规格', value: formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName) },
+                          isPrice
+                            ? { label: '主条码', value: <span className="lbl-mono">{selectedItem.mainBarcode || '无条码'}</span> }
+                            : { label: '洗水唛带宽', value: <span className="lbl-mono">{selectedItem.template.careWidth || '未标注'}</span> },
                         ]}
                       />
                     </div>
                   )}
                 </div>
 
-                <div className="lbl-replace-strip" style={{ marginTop: 0 }}>
-                  <div className="lbl-replace-title">本行自动替换字段（成分、价格与静态表沿用原 .btw 不动）</div>
-                  <div className="lbl-replace-grid">
-                    <div className="lbl-replace-cell">
-                      <small>颜色 / 版型</small>
-                      <strong>{selectedItem.colorName} · {selectedItem.fitName}</strong>
-                    </div>
-                    <div className="lbl-replace-cell">
-                      <small>线下号型 / 规格</small>
-                      <strong>{formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName)}</strong>
-                    </div>
-                    <div className="lbl-replace-cell">
-                      <small>{isPrice ? '主条码' : '洗水唛带宽'}</small>
-                      <strong className="lbl-mono">
-                        {isPrice ? (selectedItem.mainBarcode || '无条码') : (selectedItem.template.careWidth || '未标注')}
-                      </strong>
+                {previewPng ? (
+                  <div className="lbl-replace-strip" style={{ marginTop: 0 }}>
+                    <div className="lbl-replace-title">本行自动替换字段（成分、价格与静态表沿用原 .btw 不动）</div>
+                    <div className="lbl-replace-grid">
+                      <div className="lbl-replace-cell">
+                        <small>颜色 / 版型</small>
+                        <strong>{selectedItem.colorName} / {selectedItem.fitName}</strong>
+                      </div>
+                      <div className="lbl-replace-cell">
+                        <small>线下号型 / 规格</small>
+                        <strong>{formatLabelSizeText(selectedItem.offlineModel, selectedItem.offlineSpec, selectedItem.sizeName)}</strong>
+                      </div>
+                      <div className="lbl-replace-cell">
+                        <small>{isPrice ? '主条码' : '洗水唛带宽'}</small>
+                        <strong className="lbl-mono">
+                          {isPrice ? (selectedItem.mainBarcode || '无条码') : (selectedItem.template.careWidth || '未标注')}
+                        </strong>
+                      </div>
                     </div>
                   </div>
-                </div>
+                ) : null}
                 <div className="lbl-print-preview-foot">
                   {bridgeReady
                     ? '点击左侧任意一行可切换核对；如需调整深浅，可点击上方「打印深度/首选项」。'
-                    : '点击左侧任意一行可核对替换字段；启动本机 Windows 小助手后可实时预览样张并调打印深度。'}
+                    : '点击左侧任意一行可切换核对当前行替换字段；启动 Windows 小助手后支持实景样张与打印深度调节。'}
                 </div>
               </>
             ) : (

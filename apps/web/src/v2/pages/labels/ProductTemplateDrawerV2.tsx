@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LocalPrintBridgeStatus } from '../../../components/local-print-bridge.ts';
 import {
+  formatLabelSizeText,
   type LabelApiClient,
   type LabelKind,
   type LabelProductWorkspace,
@@ -10,17 +11,20 @@ import {
   type StandardSizePresetId,
 } from '../../../app/runtime/labels/size-reference.ts';
 import {
+  UiActionMenu,
   UiAlertBar,
   UiButton,
   UiDrawer,
   UiModal,
   UiSelect,
   UiStatusTag,
+  type UiActionMenuItem,
   type UiSelectChoice,
 } from '../../ui/index.ts';
 import {
   applyStandardPresetToDraft,
   CARE_WIDTH_OPTIONS,
+  formatFitColumnHeading,
   formatOverridePreviewText,
   isSizeDraftDirty,
   type LabelBarTenderEditSession,
@@ -83,6 +87,7 @@ export function ProductTemplateDrawerV2({
   const [fitId, setFitId] = useState('');
   const [baselineDraft, setBaselineDraft] = useState<Record<string, LabelSizeDraftEntry>>({});
   const [draft, setDraft] = useState<Record<string, LabelSizeDraftEntry>>({});
+  const [editingOverrides, setEditingOverrides] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploadingKind, setUploadingKind] = useState<LabelKind | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ productId: string; productCode: string; kind: LabelKind } | null>(null);
@@ -141,6 +146,7 @@ export function ProductTemplateDrawerV2({
       if (!keptSameFit) {
         setFitId(nextFit);
         setDraft(nextBase);
+        setEditingOverrides(Object.values(nextBase).some(v => v.offlineModel.trim() !== '' || v.offlineSpec.trim() !== ''));
       }
     } catch (err) {
       if (seqRef.current === seq) {
@@ -157,6 +163,7 @@ export function ProductTemplateDrawerV2({
       setLoading(false);
       setLoadError(null);
       setDraft(baselineDraft);
+      setEditingOverrides(Object.values(baselineDraft).some(v => v.offlineModel.trim() !== '' || v.offlineSpec.trim() !== ''));
       setCareWidth(careWs?.productId === productId ? (careWs.template?.careWidth ?? '') : '');
       setDiscardAction(null);
       setDeleteTarget(null);
@@ -201,6 +208,7 @@ export function ProductTemplateDrawerV2({
     const nextBase = buildBaselineDraft(baseWs, nextFitId);
     setBaselineDraft(nextBase);
     setDraft(nextBase);
+    setEditingOverrides(Object.values(nextBase).some(v => v.offlineModel.trim() !== '' || v.offlineSpec.trim() !== ''));
   };
 
   const handleRequestFitSwitch = (nextFitId: string) => {
@@ -285,6 +293,7 @@ export function ProductTemplateDrawerV2({
     if (!baseWs || !fitId) return;
     const fitName = baseWs.fits.find(f => f.fitId === fitId)?.fitName ?? '';
     const res = applyStandardPresetToDraft(presetId, fitName, baseWs.sizes, draft);
+    if (res.filled > 0) setEditingOverrides(true);
     setDraft(res.next);
     onNotify(
       res.filled > 0
@@ -326,6 +335,7 @@ export function ProductTemplateDrawerV2({
     try {
       await api.resetProductSizeOverrides(pid, fitId);
       onNotify('已恢复当前版型的尺码组默认号型', 'success');
+      setEditingOverrides(false);
       onDataChanged(pid);
       await loadDetail(pid, { keepFitId: fitId, preserveDraft: false, syncCareWidth: false });
     } catch (err) {
@@ -351,10 +361,21 @@ export function ProductTemplateDrawerV2({
     [baseWs],
   );
 
-  const presetChoices = useMemo<UiSelectChoice[]>(
-    () => STANDARD_SIZE_PRESETS.map(p => ({ value: p.id, label: `套用：${p.label}` })),
+  const presetMenuItems = useMemo<UiActionMenuItem[]>(
+    () => STANDARD_SIZE_PRESETS.map(p => ({ key: p.id, label: p.label })),
     [],
   );
+
+  const currentFitMappingItems = useMemo(
+    () => baseWs?.fitSizeMappings.find(f => f.fitId === fitId)?.items ?? [],
+    [baseWs, fitId],
+  );
+  const savedOverrideCount = useMemo(
+    () => currentFitMappingItems.filter(i => i.overrideModel.trim() !== '' || i.overrideSpec.trim() !== '').length,
+    [currentFitMappingItems],
+  );
+  const hasSavedOverrides = savedOverrideCount > 0;
+  const showOverrideInputs = canManageTemplates && (editingOverrides || hasSavedOverrides);
 
   const currentFitName = baseWs?.fits.find(f => f.fitId === fitId)?.fitName ?? '';
   const busy = saving || loading || uploadingKind !== null;
@@ -379,12 +400,22 @@ export function ProductTemplateDrawerV2({
         footer={
           <div className="lbl-drawer-footer">
             <span className="lbl-section-note">
-              {widthDirty ? '洗水唛宽度已修改，请先点击表格中的「更新」按钮使其生效' : '模板上传与删除即时生效；下方号型覆盖需点击右侧「保存号型」'}
+              {widthDirty
+                ? '洗水唛宽度已修改，请先点击表格中的「更新」按钮使其生效'
+                : showOverrideInputs
+                  ? '模板上传与删除即时生效；下方特例号型修改后点击「保存号型」生效'
+                  : '模板上传与删除即时生效；当前版型直接沿用尺码组默认号型，无需额外填写'}
             </span>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <UiButton disabled={saving || uploadingKind !== null} onClick={() => guardUnsaved(onClose)}>关闭</UiButton>
-              {canManageTemplates && baseWs && fitId ? (
-                <UiButton type="primary" loading={saving} disabled={busy} onClick={() => void handleSaveOverrides()}>
+              {showOverrideInputs && baseWs && fitId ? (
+                <UiButton
+                  type="primary"
+                  loading={saving}
+                  disabled={busy || !draftDirty}
+                  title={!draftDirty ? '暂无需要保存的号型修改' : undefined}
+                  onClick={() => void handleSaveOverrides()}
+                >
                   {saving ? '保存中…' : '保存号型'}
                 </UiButton>
               ) : null}
@@ -580,8 +611,11 @@ export function ProductTemplateDrawerV2({
               <section className="lbl-section">
                 <div className="lbl-section-head">
                   <div className="lbl-section-title-group">
-                    <h3 className="lbl-section-title">本款线下号型（特例覆盖）</h3>
-                    <span className="lbl-section-note">常规款沿用尺码组默认即可，仅特例款在此覆盖，不影响商品主档尺码</span>
+                    <h3 className="lbl-section-title">本款线下号型</h3>
+                    <UiStatusTag
+                      tone={hasSavedOverrides ? 'warning' : 'neutral'}
+                      label={hasSavedOverrides ? `已设 ${savedOverrideCount} 码特例` : `沿用「${baseWs.sizeGroupName}」默认`}
+                    />
                   </div>
                   <div className="lbl-override-controls">
                     {baseWs.fits.length > 0 ? (
@@ -600,21 +634,38 @@ export function ProductTemplateDrawerV2({
                       </span>
                     ) : null}
                     {canManageTemplates && fitId ? (
-                      <UiSelect
-                        value=""
-                        choices={presetChoices}
-                        showSearch={false}
-                        placeholder={`一键套用 ${STANDARD_SIZE_PRESETS.length} 套标准预设…`}
-                        ariaLabel="一键套用标准预设"
-                        className="lbl-preset-select"
-                        popupMinWidth={240}
+                      <UiActionMenu
+                        label="套用标准预设"
+                        items={presetMenuItems}
                         disabled={busy}
-                        onChange={val => {
-                          if (val) handleApplyPreset(val as StandardSizePresetId);
-                        }}
+                        position="br"
+                        onSelect={key => handleApplyPreset(key as StandardSizePresetId)}
                       />
                     ) : null}
-                    {canManageTemplates && fitId ? (
+                    {canManageTemplates && fitId && !showOverrideInputs ? (
+                      <UiButton disabled={busy} onClick={() => setEditingOverrides(true)}>
+                        自定义本款特例
+                      </UiButton>
+                    ) : null}
+                    {canManageTemplates && fitId && showOverrideInputs && !hasSavedOverrides ? (
+                      <UiButton
+                        disabled={busy}
+                        onClick={() => {
+                          const exit = () => {
+                            setDraft(baselineDraft);
+                            setEditingOverrides(false);
+                          };
+                          if (draftDirty) {
+                            setDiscardAction(() => exit);
+                          } else {
+                            exit();
+                          }
+                        }}
+                      >
+                        退出特例编辑
+                      </UiButton>
+                    ) : null}
+                    {canManageTemplates && fitId && hasSavedOverrides ? (
                       <UiButton disabled={busy} onClick={() => setResetConfirmOpen(true)}>
                         恢复当前版型默认
                       </UiButton>
@@ -623,72 +674,114 @@ export function ProductTemplateDrawerV2({
                 </div>
 
                 <div className="lbl-tpl-table-wrap">
-                  <table className="lbl-drawer-table">
-                    <thead>
-                      <tr>
-                        <th style={{ width: 96 }}>线上尺码</th>
-                        <th style={{ width: 150 }}>{currentFitName || '当前'}版型当前生效</th>
-                        <th style={{ width: 196 }}>本款国标号型</th>
-                        <th style={{ width: 150 }}>本款线下规格</th>
-                        <th>实际打印显示</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {baseWs.sizes.map(sz => {
-                        const cur = baseWs.fitSizeMappings.find(f => f.fitId === fitId)?.items.find(i => i.sizeId === sz.sizeId);
-                        const draftModel = draft[sz.sizeId]?.offlineModel ?? '';
-                        const draftSpec = draft[sz.sizeId]?.offlineSpec ?? '';
-                        const previewText = formatOverridePreviewText(draftModel, draftSpec, cur, sz.sizeName);
-                        return (
-                          <tr key={sz.sizeId}>
-                            <td style={{ fontWeight: 600 }}>{sz.sizeName}</td>
-                            <td className="lbl-meta-text">{cur?.offlineModel || '跟随默认'}</td>
-                            <td>
-                              <input
-                                type="text"
-                                className="lbl-inline-text-input"
-                                disabled={!canManageTemplates || busy}
-                                placeholder={cur?.offlineModel ? `当前：${cur.offlineModel}` : '留空跟随默认'}
-                                value={draftModel}
-                                aria-label={`${sz.sizeName} 本款国标号型`}
-                                onChange={e =>
-                                  setDraft(prev => ({
-                                    ...prev,
-                                    [sz.sizeId]: {
-                                      offlineModel: e.target.value,
-                                      offlineSpec: prev[sz.sizeId]?.offlineSpec ?? '',
-                                    },
-                                  }))
-                                }
-                              />
-                            </td>
-                            <td>
-                              <input
-                                type="text"
-                                className="lbl-inline-text-input lbl-inline-text-input--narrow"
-                                disabled={!canManageTemplates || busy}
-                                placeholder={cur?.offlineSpec ? `当前：${cur.offlineSpec}` : sz.sizeName}
-                                value={draftSpec}
-                                aria-label={`${sz.sizeName} 本款线下规格`}
-                                onChange={e =>
-                                  setDraft(prev => ({
-                                    ...prev,
-                                    [sz.sizeId]: {
-                                      offlineModel: prev[sz.sizeId]?.offlineModel ?? '',
-                                      offlineSpec: e.target.value,
-                                    },
-                                  }))
-                                }
-                              />
-                            </td>
-                            <td className="lbl-mono" style={{ color: 'var(--nj-color-text-secondary)' }}>
-                              {previewText}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                  {!showOverrideInputs ? (
+                    <table className="lbl-drawer-table lbl-drawer-table--readonly">
+                      <thead>
+                        <tr>
+                          <th style={{ width: 120 }}>线上尺码</th>
+                          <th style={{ width: 220 }}>国标号型</th>
+                          <th style={{ width: 140 }}>线下规格</th>
+                          <th>实际打印显示</th>
+                          <th style={{ width: 112 }}>号型来源</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {baseWs.sizes.map(sz => {
+                          const cur = currentFitMappingItems.find(i => i.sizeId === sz.sizeId);
+                          const display = formatLabelSizeText(cur?.offlineModel ?? '', cur?.offlineSpec ?? '', sz.sizeName);
+                          return (
+                            <tr key={sz.sizeId}>
+                              <td style={{ fontWeight: 600 }}>{sz.sizeName}</td>
+                              <td className="lbl-mono">{cur?.offlineModel || <span className="lbl-meta-text">—</span>}</td>
+                              <td className="lbl-mono">{cur?.offlineSpec || <span className="lbl-meta-text">{sz.sizeName}</span>}</td>
+                              <td className="lbl-mono" style={{ color: 'var(--nj-color-text)' }}>{display}</td>
+                              <td>
+                                <span className="lbl-source-pill">尺码组默认</span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <table className="lbl-drawer-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: 96 }}>线上尺码</th>
+                          <th style={{ width: 156 }}>{formatFitColumnHeading(currentFitName)}</th>
+                          <th style={{ width: 196 }}>本款国标号型</th>
+                          <th style={{ width: 146 }}>本款线下规格</th>
+                          <th>实际打印显示</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {baseWs.sizes.map(sz => {
+                          const cur = currentFitMappingItems.find(i => i.sizeId === sz.sizeId);
+                          const draftModel = draft[sz.sizeId]?.offlineModel ?? '';
+                          const draftSpec = draft[sz.sizeId]?.offlineSpec ?? '';
+                          const hasRowOverride = Boolean(draftModel.trim() || draftSpec.trim());
+                          const currentEffective = cur
+                            ? formatLabelSizeText(cur.offlineModel, cur.offlineSpec, sz.sizeName)
+                            : '跟随默认';
+                          const previewText = formatOverridePreviewText(draftModel, draftSpec, cur, sz.sizeName);
+                          return (
+                            <tr key={sz.sizeId} className={hasRowOverride ? 'lbl-row-overridden' : undefined}>
+                              <td style={{ fontWeight: 600 }}>{sz.sizeName}</td>
+                              <td className="lbl-meta-text lbl-mono">{currentEffective}</td>
+                              <td>
+                                <input
+                                  type="text"
+                                  className="lbl-inline-text-input"
+                                  disabled={!canManageTemplates || busy}
+                                  placeholder="留空跟随默认"
+                                  value={draftModel}
+                                  aria-label={`${sz.sizeName} 本款国标号型`}
+                                  onChange={e =>
+                                    setDraft(prev => ({
+                                      ...prev,
+                                      [sz.sizeId]: {
+                                        offlineModel: e.target.value,
+                                        offlineSpec: prev[sz.sizeId]?.offlineSpec ?? '',
+                                      },
+                                    }))
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <input
+                                  type="text"
+                                  className="lbl-inline-text-input lbl-inline-text-input--narrow"
+                                  disabled={!canManageTemplates || busy}
+                                  placeholder="留空跟随默认"
+                                  value={draftSpec}
+                                  aria-label={`${sz.sizeName} 本款线下规格`}
+                                  onChange={e =>
+                                    setDraft(prev => ({
+                                      ...prev,
+                                      [sz.sizeId]: {
+                                        offlineModel: prev[sz.sizeId]?.offlineModel ?? '',
+                                        offlineSpec: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                />
+                              </td>
+                              <td>
+                                <div className="lbl-preview-cell">
+                                  <span className="lbl-mono" style={{ color: hasRowOverride ? 'var(--nj-color-text)' : 'var(--nj-color-text-secondary)' }}>
+                                    {previewText}
+                                  </span>
+                                  <span className={`lbl-source-pill${hasRowOverride ? ' is-override' : ''}`}>
+                                    {hasRowOverride ? '特例' : '默认'}
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
               </section>
             </>
