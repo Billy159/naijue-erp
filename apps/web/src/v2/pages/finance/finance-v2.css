@@ -128,5 +128,7 @@
 .fin-v2-drill-table { margin: 0; border-bottom: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-control); }
 .fin-v2-skel-inline { display: inline-block; width: 140px; height: 13px; vertical-align: middle; }
 .fin-v2-modal-copy { margin: 0; line-height: 1.6; color: var(--nj-color-text-secondary); }
+.arco-modal-mask:has(+ .fin-v2-modal-top) { z-index: 1099; }
+.fin-v2-modal-top.arco-modal-wrapper { z-index: 1100; }
 @media (max-width: 1180px) { .fin-v2-kpi-strip--5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .fin-v2-totals { flex-wrap: wrap; white-space: normal; } }
 @media (max-width: 900px) { .fin-v2-kpi-strip, .fin-v2-kpi-strip--5, .fin-v2-grid-main, .fin-v2-line-row, .fin-v2-sub-line { grid-template-columns: 1fr; } .fin-v2-line-cols { display: none; } .fin-v2-filter-date, .fin-v2-filter-select-sm, .fin-v2-filter-select-md, .fin-v2-filter-select-lg { flex: 1 1 200px; } }
