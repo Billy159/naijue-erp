@@ -107,6 +107,7 @@ export function isV2ManagedPath(rawPath: string): boolean {
   if (path === 'transfer' || path.startsWith('transfer/')) return true;
   if (path === 'purchase' || path.startsWith('purchase/')) return true;
   if (path === 'sales' || path.startsWith('sales/')) return true;
+  if (path === 'replenish' || path.startsWith('replenish/')) return true;
   return path === 'settings/stores'
     || path === 'settings/warehouses'
     || path === 'settings/parties'

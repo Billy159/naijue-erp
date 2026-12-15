@@ -184,6 +184,9 @@ test('bidirectional routing: default home is inventory, migrated modules route t
     '#sales',
     '#sales/edit/s-1',
     '#sales/view/s-2',
+    '#replenish',
+    '#replenish/new',
+    '#replenish/view/r-1',
     '#settings/stores',
     '#settings/warehouses',
     '#settings/parties',
@@ -200,8 +203,6 @@ test('bidirectional routing: default home is inventory, migrated modules route t
   }
 
   for (const legacy of [
-    '#replenish',
-    '#replenish/new',
     '#products',
     '#products/view/p-1',
     '#label-printing',

@@ -99,6 +99,7 @@ const readRoutes = new Set([
   '/replenishment/list',
   '/replenishment/product-stock',
   '/replenishment/public/:token/orders',
+  '/replenishment/public/:token/orders/:id',
   '/replenishment/public/:token/product-stock',
   '/replenishment/public/:token/stores',
   '/replenishment/public/:token/tracking/:trackingNo',
