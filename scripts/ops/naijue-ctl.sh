@@ -34,6 +34,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0023_hall_cashier_mode_and_negative_stock.sql"
   "adapters/postgres/migrations/0024_salesperson_no_approve.sql"
   "adapters/postgres/migrations/0025_salesperson_approve_incoming_transfer.sql"
+  "adapters/postgres/migrations/0026_fix_label_import_updater.sql"
 )
 
 remote() {
