@@ -167,3 +167,16 @@ test('sidebar is slimmed to products + label-printing while registry keeps all 4
   assert.ok(!navConfigSrc.includes("{ key: 'product-categories', label: '商品分类' }"), 'sidebar should be slimmed per option 1B');
   assert.ok(navConfigSrc.includes("{ key: 'label-printing', label: '标签打印' }"), 'label-printing entry must stay intact');
 });
+
+test('DictionaryManagerPanelV2 isolates LatestQuery disposal from pageSize changes', () => {
+  const src = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/pages/products/CataloguePanelsV2.tsx'), 'utf8');
+  assert.ok(
+    src.includes('useEffect(() => () => query.dispose(), [query]);'),
+    'LatestQuery disposal must depend only on [query] so changing pageSize never kills the active query instance',
+  );
+  assert.doesNotMatch(
+    src,
+    /query\.dispose\(\);[\s\S]{0,60}pageSize/,
+    'pageSize must never appear in an effect dependency list that disposes query',
+  );
+});

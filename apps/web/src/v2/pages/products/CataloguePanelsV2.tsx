@@ -163,14 +163,15 @@ export function DictionaryManagerPanelV2(p: {
   const [editing, setEditing] = useState<{ entry: CatalogueSettingsEntry | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  useEffect(() => () => query.dispose(), [query]);
+
   useEffect(() => {
     setSearch('');
     setStatus('normal');
     setNotice(null);
     setEditing(null);
-    void query.run({ search: '', page: 1, pageSize, ...(kind ? { status: 'normal' } : {}) });
-    return () => query.dispose();
-  }, [query, kind, pageSize]);
+    void query.run({ search: '', page: 1, pageSize: 20, ...(kind ? { status: 'normal' } : {}) });
+  }, [query, kind]);
 
   useEffect(() => {
     if (snapshot.phase === 'error' && isAccessDeniedError(snapshot.error)) {
