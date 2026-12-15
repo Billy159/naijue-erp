@@ -5,7 +5,7 @@ import { quantity, version } from "../packages/domain/src/values.ts";
 import { actor, draft, fixture, ids, sid, warehouseActor } from "./support/synthetic-transfer.ts";
 import type { TransferActor, TransferCommand, TransferDraft, TransferDocument } from "../packages/application/src/transfer-ports.ts";
 const save = (value: TransferDraft = draft(), expectedVersion: number | null = null, requestKey = "save"): TransferCommand => ({ actor, action:"SAVE", requestKey, expectedVersion:expectedVersion===null?null:version(expectedVersion), draft:value });
-const action = (name:"APPROVE"|"UNAPPROVE"|"VOID", expectedVersion:number, requestKey:string=name, who:TransferActor=name==="UNAPPROVE"?warehouseActor:actor): TransferCommand => ({ actor:who,action:name,requestKey,expectedVersion:version(expectedVersion),transferId:ids.transfer });
+const action = (name:"APPROVE"|"UNAPPROVE"|"VOID", expectedVersion:number, requestKey:string=name, who:TransferActor=(name==="APPROVE"||name==="UNAPPROVE")?warehouseActor:actor): TransferCommand => ({ actor:who,action:name,requestKey,expectedVersion:version(expectedVersion),transferId:ids.transfer });
 test("SYNTHETIC transfer: save is stock-neutral; approve posts both endpoints with exact quantities and trusted creator", async()=>{
   const f=fixture(); const value=draft(["9007199254740993"]);
   await f.service.execute(save(value)); assert.equal(f.balance(ids.fromWarehouse),0n); assert.equal(f.balance(ids.toWarehouse),0n);
@@ -84,12 +84,13 @@ test("SYNTHETIC transfer: imported ordinary draft uses the same approval and ret
   await f.service.execute(action("APPROVE",1)); assert.equal(f.balance(ids.fromWarehouse),-2n); assert.equal(f.balance(ids.toWarehouse),2n);
   assert.equal(f.store.snapshot().transfers.get(ids.transfer)?.stockBasis,"CUTOFF_HISTORY"); assert.equal(before.ledger.length,0);
 });
-test("SYNTHETIC transfer policy: salesperson cannot edit/void/approve another salesperson's transfer and cannot unapprove",async()=>{
+test("SYNTHETIC transfer policy: salesperson cannot edit/void another salesperson's transfer and cannot approve or unapprove",async()=>{
   const f=fixture(); await f.service.execute(save()); const other={...actor,accountId:sid("account",240)};
   f.store.seedIdentity({accountId:other.accountId,staffId:sid("staff",242),loginEnabled:true,role:"SALESPERSON",employmentStatus:"在职",hallId:ids.hall,hallEnabled:true});
   await assert.rejects(f.service.execute({...action("APPROVE",1,"other-approve"),actor:other}),{code:"FORBIDDEN"});
   await assert.rejects(f.service.execute({...action("VOID",1,"other-void"),actor:other}),{code:"FORBIDDEN"});
-  await f.service.execute({...action("APPROVE",1,"own-approve"),actor});
+  await assert.rejects(f.service.execute({...action("APPROVE",1,"own-approve"),actor}),{code:"FORBIDDEN"});
+  await f.service.execute({...action("APPROVE",1,"wh-approve"),actor:warehouseActor});
   await assert.rejects(f.service.execute({...action("UNAPPROVE",2,"sp-unapprove-own"),actor}),{code:"FORBIDDEN"});
   await assert.rejects(f.service.execute({...action("UNAPPROVE",2,"sp-unapprove-other"),actor:other}),{code:"FORBIDDEN"});
   await f.service.execute(action("UNAPPROVE",2)); assert.equal(f.balance(ids.fromWarehouse),0n);

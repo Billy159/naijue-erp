@@ -663,13 +663,13 @@ export function buildLocalPrintHelperScript(platform: 'windows' | 'macos', curre
       'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$lines=Get-Content -LiteralPath $env:NAIJUE_BAT_SRC;$i=[Array]::IndexOf($lines,\'::NAIJUE_B64_START::\');if($i -lt 0){exit 1};$b64=($lines[($i+1)..($lines.Length-1)] -join \'\');[IO.File]::WriteAllBytes((Join-Path $dir \'print-helper.ps1\'),[Convert]::FromBase64String($b64));exit 0" || (echo 写入本机打印小助手失败 & pause & exit /b 1)',
       'powershell -NoProfile -Command "$ErrorActionPreference=\'Stop\';$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$ps1=Join-Path $dir \'print-helper.ps1\';$vbs=Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'NaijuePrintHelper.vbs\';$q=[string][char]34;$psExe=Join-Path $env:WINDIR \'SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe\';if(-not (Test-Path -LiteralPath $psExe)){$psExe=\'powershell\'};$cmd=$psExe+\' -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \'+$q+$q+$ps1.Replace($q,$q+$q)+$q+$q;[IO.File]::WriteAllText($vbs,\'CreateObject(\'+$q+\'Wscript.Shell\'+$q+\').Run \'+$q+$cmd+$q+\', 0, False\',[Text.Encoding]::Unicode);Start-Process wscript.exe -ArgumentList ($q+$vbs+$q);exit 0" || (echo 启动本机打印小助手失败 & pause & exit /b 1)',
       'powershell -NoProfile -Command "$dir=Join-Path ([Environment]::GetFolderPath(\'LocalApplicationData\')) \'NaijuePrintHelper\';$pf=Join-Path $dir \'helper.pid\';$ok=$false;for($t=0;$t -lt 15;$t++){Start-Sleep -Milliseconds 300;try{if(-not (Test-Path -LiteralPath $pf)){continue};$want=[int](Get-Content -LiteralPath $pf -ErrorAction Stop|Select-Object -First 1);$r=Invoke-RestMethod -Uri \'http://127.0.0.1:19877/health\' -TimeoutSec 1;if($r.ok -and $r.service -eq \'naijue-print-helper\' -and [int]$r.pid -eq $want){$ok=$true;break}}catch{}};if(-not $ok){exit 1};exit 0" || (echo 新版本机打印小助手未能监听 19877 端口 & pause & exit /b 1)',
-      'echo 奈爵本机打印小助手已安装并启动（开机自动在后台运行），现在回到网页点击「重新检测」即可。',
+      'echo 杰卫亚本机打印小助手已安装并启动（开机自动在后台运行），现在回到网页点击「重新检测」即可。',
       'pause',
       'exit /b 0',
       '::NAIJUE_B64_START::',
       ...(b64.match(/.{1,76}/g) ?? []),
     ].join('\r\n') + '\r\n';
-    return { filename: '奈爵本机打印小助手-Windows一键安装.bat', content };
+    return { filename: '杰卫亚本机打印小助手-Windows一键安装.bat', content };
   }
   const perlSrc = MAC_PERL.replace('__NAIJUE_ALLOWED_ORIGINS_PL__', quotedOrigins);
   const shOrigins = allowedOrigins.map(o => `'${o}'`).join(' ');
@@ -704,7 +704,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
   sleep 0.3
 done
 if [ "$OK" -ne 1 ]; then echo "本机打印小助手未能监听 19877 端口，请检查系统权限后重试。" >&2; exit 1; fi
-echo "奈爵本机打印小助手已启动并设置开机自启，请回到浏览器点击「重新检测」。"
+echo "杰卫亚本机打印小助手已启动并设置开机自启，请回到浏览器点击「重新检测」。"
 `;
   return { filename: 'naijue-print-helper-mac.sh', content };
 }

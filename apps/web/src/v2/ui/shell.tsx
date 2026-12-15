@@ -56,13 +56,25 @@ export function UiSidebar({ brandMark, brandName, groups, selectedKey, expandedG
     </aside>
   );
 }
-export interface UiAccountSummaryProps { avatar: React.ReactNode; name: string; role?: string; onSettings?: () => void; }
-export function UiAccountSummary({ avatar, name, role, onSettings }: UiAccountSummaryProps) {
+export interface UiAccountSummaryProps {
+  avatar: React.ReactNode;
+  name: string;
+  role?: string;
+  onSettings?: () => void;
+  settingsTrigger?: React.ReactNode;
+}
+export function UiAccountSummary({ avatar, name, role, onSettings, settingsTrigger }: UiAccountSummaryProps) {
   return (
     <div className="nj-theme nj-sidebar-account">
       <span className="nj-account-avatar">{avatar}</span>
-      <span>{name} {role && <span className="nj-muted">· {role}</span>}</span>
-      <Button type="text" aria-disabled={!onSettings} aria-label="账号设置" {...(onSettings ? { onClick: onSettings } : {})}>设置</Button>
+      <span className="nj-account-identity" title={role ? `${name} · ${role}` : name}>
+        {name} {role && <span className="nj-muted">· {role}</span>}
+      </span>
+      {settingsTrigger ?? (
+        <Button type="text" className="nj-account-settings-btn" aria-disabled={!onSettings} aria-label="账号设置" {...(onSettings ? { onClick: onSettings } : {})}>
+          设置
+        </Button>
+      )}
     </div>
   );
 }

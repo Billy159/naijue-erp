@@ -1,3 +1,4 @@
+import { formatInventoryRouteHash } from '../../../v2/pages/inventory/preferences.ts';
 import {loadInventoryProductDrawerModule} from '../common/inventory-product-loader.ts';
 import {createInventoryProductActivation} from '../common/inventory-product-activation.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
@@ -27,9 +28,10 @@ export function createInventoryFeature(options:ReadyPageOptions,navigate:Navigat
     const contextOwner = inventoryContextOwner();
     const entry = snapshotQueryParameters({ identity: contextOwner.identity, product, previousQuery: inventoryQuery });
     inventoryProductContext = entry;
+    const targetRoute = formatInventoryRouteHash({ mode: 'list', productContext: product }).replace(/^#/, '');
     let accepted = false;
     try {
-      accepted = await navigate('inventory') === true;
+      accepted = await navigate(targetRoute) === true;
       return accepted;
     } finally {
       if (!accepted && inventoryProductContext === entry) inventoryProductContext = null;

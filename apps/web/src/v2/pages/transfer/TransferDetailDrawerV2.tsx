@@ -2309,13 +2309,14 @@ export function TransferDetailDrawerV2(p: {
   };
 
   const handleSaveCreate = async (andApprove: boolean) => {
+    const effectiveApprove = andApprove && canApprove;
     if (sizeGroupBlocked) { setNotice('商品尺码组尚未读取完成，请重试加载后再操作。'); return; }
     if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成后再保存。'); return; }
     if (!validateActiveProposal()) return;
     stopScan();
     setNotice('');
-    approveAfterSavePending.current = andApprove;
-    if (andApprove) setApproving(true);
+    approveAfterSavePending.current = effectiveApprove;
+    if (effectiveApprove) setApproving(true);
     try {
       await session.create.save();
       const current = workspace.getSnapshot().write;
@@ -2351,6 +2352,7 @@ export function TransferDetailDrawerV2(p: {
     const action = confirm;
     setConfirm(null);
     if (!action || !data) return;
+    if ((action === 'APPROVE' || action === 'UNAPPROVE') && !canApprove) return;
     if (editing && (action === 'APPROVE' || action === 'VOID') && scanPendingRef.current > 0) {
       setNotice('还有扫码未处理，请等待核对完成后再操作。');
       return;
@@ -2520,7 +2522,8 @@ export function TransferDetailDrawerV2(p: {
   const isHistoryDoc = !isCreate && !!data && !session.ordinary && data.stockBasis !== 'RUNTIME_LEDGER';
   const editable = !isCreate && !!data && p.existingEdit && (session.ordinary || data.stockBasis === 'RUNTIME_LEDGER');
   const canEditDraft = editable && !!data && ownsTransferDraft(data, principal);
-  const canPrintLabels = role !== 'SALESPERSON';
+  const canApprove = role === 'ADMIN' || role === 'WAREHOUSE';
+  const canPrintLabels = role === 'ADMIN' || role === 'WAREHOUSE';
   const autoEditPending = Boolean(
     !isCreate
     && data
@@ -2579,17 +2582,26 @@ export function TransferDetailDrawerV2(p: {
     ...(!isCreate && h?.status === 'DRAFT' && canEditDraft ? [{ key: 'void', label: '作废调拨单', danger: true, dividerBefore: true }] : []),
   ];
 
-  const hasRightPrimaryAction = isCreate || editing || (canEditDraft && h?.status === 'DRAFT') || (editable && h?.status === 'APPROVED' && role !== 'SALESPERSON');
+  const hasRightPrimaryAction = isCreate
+    || editing
+    || (canEditDraft && h?.status === 'DRAFT' && (!unsupportedEdit || canApprove))
+    || (editable && h?.status === 'APPROVED' && canApprove);
   const outputDisabledTitle = existingDirty ? '请先保存当前修改后再导出或打印' : undefined;
 
   const drawerExtra = isCreate ? (
     <div className="td-head-actions">
-      <UiButton disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(false)}>
+      <UiButton
+        type={canApprove ? 'secondary' : 'primary'}
+        disabled={busy || scanPendingCount > 0 || sizeGroupBlocked}
+        onClick={() => void handleSaveCreate(false)}
+      >
         {busy && !approving ? '保存中…' : '保存'}
       </UiButton>
-      <UiButton type="primary" disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(true)}>
-        {approving ? '保存并审核中…' : '保存并审核'}
-      </UiButton>
+      {canApprove ? (
+        <UiButton type="primary" disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(true)}>
+          {approving ? '保存并审核中…' : '保存并审核'}
+        </UiButton>
+      ) : null}
     </div>
   ) : h && !autoEditPending ? (
     <div className="td-head-actions">
@@ -2626,22 +2638,27 @@ export function TransferDetailDrawerV2(p: {
       {editing ? (
         <>
           <UiButton
+            type={canApprove ? 'secondary' : 'primary'}
             disabled={busy || !existingDirty || scanPendingCount > 0 || sizeGroupBlocked}
             title={!existingDirty ? '暂无未保存修改' : undefined}
             onClick={() => void handleSaveExisting()}
           >
             {busy && !preparing ? '保存中…' : '保存'}
           </UiButton>
-          <UiButton type="primary" disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => setConfirm('APPROVE')}>
-            {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
-          </UiButton>
+          {canApprove ? (
+            <UiButton type="primary" disabled={busy || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => setConfirm('APPROVE')}>
+              {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
+            </UiButton>
+          ) : null}
         </>
       ) : canEditDraft && h.status === 'DRAFT' ? (
         <>
           {!unsupportedEdit ? <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton> : null}
-          <UiButton type="primary" disabled={busy} onClick={() => setConfirm('APPROVE')}>审核</UiButton>
+          {canApprove ? (
+            <UiButton type="primary" disabled={busy} onClick={() => setConfirm('APPROVE')}>审核</UiButton>
+          ) : null}
         </>
-      ) : editable && h.status === 'APPROVED' && role !== 'SALESPERSON' ? (
+      ) : editable && h.status === 'APPROVED' && canApprove ? (
         <UiButton disabled={busy} onClick={() => setConfirm('UNAPPROVE')}>弃审</UiButton>
       ) : null}
     </div>

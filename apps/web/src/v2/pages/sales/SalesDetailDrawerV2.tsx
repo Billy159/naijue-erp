@@ -1042,10 +1042,11 @@ export function SalesDetailDrawerV2(p: {
     const built = matrix.buildSaveProposal(null);
     if (!built.ok) return;
 
+    const effectiveApprove = andApprove && caps.canApprove;
     stopScan();
     setNotice('');
-    approveAfterSavePending.current = andApprove;
-    if (andApprove) setApproving(true);
+    approveAfterSavePending.current = effectiveApprove;
+    if (effectiveApprove) setApproving(true);
     try {
       editor.discardEditor(true);
       await commands.submitProposal(built.proposal);
@@ -1114,6 +1115,8 @@ export function SalesDetailDrawerV2(p: {
     const action = confirm;
     setConfirm(null);
     if (!action || !data) return;
+    if (action === 'APPROVE' && !caps.canApprove) return;
+    if (action === 'UNAPPROVE' && !caps.canUnapprove) return;
     if (editing && (action === 'APPROVE' || action === 'VOID') && scanPendingRef.current > 0) {
       setNotice('还有扫码未处理，请等待核对完成后再操作。');
       return;
@@ -1347,24 +1350,30 @@ export function SalesDetailDrawerV2(p: {
   const hasRightPrimaryAction = isCreate
     || editing
     || preservingEdit
-    || (canEditDraft && h?.status === 'DRAFT')
+    || (canEditDraft && h?.status === 'DRAFT' && (!unsupportedEdit || caps.canApprove))
     || (caps.canUnapprove && !retiredExchange && h?.status === 'APPROVED');
   const outputDisabledTitle = existingDirty ? '请先保存当前修改后再输出' : undefined;
   const belowMinBlockTitle = salespersonBelowMin ? '有商品成交单价低于最低售价，营业员无法审核，点击查看明细最低售价' : undefined;
 
   const drawerExtra = isCreate ? (
     <div className="td-head-actions">
-      <UiButton disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked} onClick={() => void handleSaveCreate(false)}>
+      <UiButton
+        type={caps.canApprove ? 'secondary' : 'primary'}
+        disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
+        onClick={() => void handleSaveCreate(false)}
+      >
         {busy && !approving ? '保存中…' : '保存'}
       </UiButton>
-      <UiButton
-        type="primary"
-        disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
-        title={belowMinBlockTitle}
-        onClick={() => void handleSaveCreate(true)}
-      >
-        {approving ? '保存并审核中…' : '保存并审核'}
-      </UiButton>
+      {caps.canApprove ? (
+        <UiButton
+          type="primary"
+          disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
+          title={belowMinBlockTitle}
+          onClick={() => void handleSaveCreate(true)}
+        >
+          {approving ? '保存并审核中…' : '保存并审核'}
+        </UiButton>
+      ) : null}
     </div>
   ) : h && !autoEditPending ? (
     <div className="td-head-actions">
@@ -1399,43 +1408,51 @@ export function SalesDetailDrawerV2(p: {
       {editing ? (
         <>
           <UiButton
+            type={caps.canApprove ? 'secondary' : 'primary'}
             disabled={busy || customerRefreshing || !existingDirty || scanPendingCount > 0 || sizeGroupBlocked}
             title={!existingDirty ? '暂无未保存修改' : undefined}
             onClick={() => void handleSaveExisting()}
           >
             {busy && !preparing ? '保存中…' : '保存'}
           </UiButton>
-          <UiButton
-            type="primary"
-            disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
-            title={belowMinBlockTitle}
-            onClick={requestExistingApprove}
-          >
-            {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
-          </UiButton>
+          {caps.canApprove ? (
+            <UiButton
+              type="primary"
+              disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
+              title={belowMinBlockTitle}
+              onClick={requestExistingApprove}
+            >
+              {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
+            </UiButton>
+          ) : null}
         </>
       ) : preservingEdit ? (
         <>
           <UiButton
+            type={caps.canApprove ? 'secondary' : 'primary'}
             disabled={busy || !existingDirty}
             title={!existingDirty ? '暂无未保存修改' : undefined}
             onClick={() => void handleSaveExisting()}
           >
             {busy && !preparing ? '保存中…' : '保存'}
           </UiButton>
-          <UiButton
-            type="primary"
-            disabled={busy}
-            title={belowMinBlockTitle}
-            onClick={requestExistingApprove}
-          >
-            {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
-          </UiButton>
+          {caps.canApprove ? (
+            <UiButton
+              type="primary"
+              disabled={busy}
+              title={belowMinBlockTitle}
+              onClick={requestExistingApprove}
+            >
+              {preparing ? '处理中…' : existingDirty ? '保存并审核' : '审核'}
+            </UiButton>
+          ) : null}
         </>
       ) : canEditDraft && h.status === 'DRAFT' ? (
         <>
           {!unsupportedEdit ? <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton> : null}
-          <UiButton type="primary" disabled={busy} title={belowMinBlockTitle} onClick={requestExistingApprove}>审核</UiButton>
+          {caps.canApprove ? (
+            <UiButton type="primary" disabled={busy} title={belowMinBlockTitle} onClick={requestExistingApprove}>审核</UiButton>
+          ) : null}
         </>
       ) : caps.canUnapprove && !retiredExchange && h.status === 'APPROVED' ? (
         <UiButton disabled={busy} onClick={() => setConfirm('UNAPPROVE')}>弃审</UiButton>

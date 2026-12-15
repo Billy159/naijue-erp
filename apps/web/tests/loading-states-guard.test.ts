@@ -25,7 +25,7 @@ test('global shell and entry loading states use unified skeletons instead of raw
   assert.match(runtimeHost, /renderRouteLoadingSkeleton\(/, 'route navigation must render unified page skeleton');
   assert.doesNotMatch(runtimeHost, /status\(['"]正在加载页面…['"]\)/, 'route navigation must not fall back to raw iw-state text bar');
   assert.match(runtimeHost, /<BootLoadingCard\b/, 'auth boot state must render BootLoadingCard');
-  assert.match(runtimeHost, /<AccountMenuSkeleton\b/, 'topbar account menu loading must use AccountMenuSkeleton');
+  assert.match(runtimeHost, /<UnifiedAccountFooter\b/, 'legacy shell must mount unified bottom-left account footer');
 
   const catalogueControls = readAppFile('runtime/catalogue/source-controls.tsx');
   assert.doesNotMatch(

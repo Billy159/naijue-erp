@@ -72,9 +72,8 @@ export function TransferPageV2(p: {
 
   const opRole = effectiveOperationalRole(p.principal) ?? p.principal.role;
   const canCreate = opRole !== 'FINANCE';
-  const canBatchApprove = opRole !== 'FINANCE';
-  const canApproveRow = (row: { readonly createdByAccountId: string | null }) =>
-    opRole !== 'SALESPERSON' || row.createdByAccountId === p.principal.accountId;
+  const canBatchApprove = opRole === 'ADMIN' || opRole === 'WAREHOUSE';
+  const canApproveRow = () => canBatchApprove;
 
   const [resetFilterEpoch, setResetFilterEpoch] = useState(0);
   const refreshList = (resetFilters = false) => {

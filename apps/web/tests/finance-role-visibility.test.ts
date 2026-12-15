@@ -7,8 +7,8 @@ import { FinanceHttpError, isDefiniteFinanceWriteFailure } from "../src/finance/
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
-test("finance web shell: runtime.html exposes 4 finance routes + finance-categories setting and runtime-host enforces 4-role isolation", () => {
-  const html = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime.html"), "utf8");
+test("finance web shell: navigation exposes 4 finance routes + finance-categories setting and route-registry enforces 4-role isolation", () => {
+  const navSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/v2/app/navigation-config.tsx"), "utf8");
   for (const route of [
     "finance/bookkeeping",
     "finance/profit",
@@ -16,13 +16,13 @@ test("finance web shell: runtime.html exposes 4 finance routes + finance-categor
     "finance/accounts",
     "settings/finance-categories",
   ]) {
-    assert.ok(html.includes(`data-route="${route}"`), `Missing nav link for ${route} in runtime.html`);
+    assert.ok(navSrc.includes(`key: '${route}'`), `Missing nav item for ${route} in navigation-config.tsx`);
   }
-  assert.ok(!html.includes('data-route="finance/payments"'), "Legacy 9-route finance nav must be removed");
+  assert.ok(!navSrc.includes("key: 'finance/payments'"), "Legacy 9-route finance nav must be removed");
 
-  const host = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/common/runtime-host.tsx"), "utf8");
-  assert.ok(host.includes("role === 'FINANCE'"), "runtime-host.tsx must explicitly scope FINANCE role routes");
-  assert.ok(host.includes("!target.startsWith('finance/')"), "SALESPERSON and WAREHOUSE must block finance/* routes");
+  const core = fs.readFileSync(path.join(ROOT, "apps/web/src/v2/app/route-registry-core.ts"), "utf8");
+  assert.ok(core.includes("role === 'FINANCE'"), "route-registry-core.ts must explicitly scope FINANCE role routes");
+  assert.ok(core.includes("!base.startsWith('finance/')"), "WAREHOUSE must block finance/* routes");
 
   const salesList = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/documents/sales-list-page.tsx"), "utf8");
   const salesDetail = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/documents/sales-detail-page.tsx"), "utf8");

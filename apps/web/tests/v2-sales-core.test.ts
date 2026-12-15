@@ -404,9 +404,10 @@ test('historical/legacy detection & role permission matrix match online source',
 
   const spCaps = getSalesRoleCapabilities({ role: 'SALESPERSON', roles: ['SALESPERSON'] });
   assert.equal(spCaps.canCreate, true);
+  assert.equal(spCaps.canApprove, false);
   assert.equal(spCaps.canBatchApprove, false);
   assert.equal(spCaps.canUnapprove, false);
-  assert.equal(spCaps.canPrintLabels, true); // Online sales allows SALESPERSON to print price tags!
+  assert.equal(spCaps.canPrintLabels, false);
   assert.equal(spCaps.hideWholesalePrices, true);
   assert.equal(spCaps.lockRetailCustomer, true);
   assert.equal(spCaps.disallowZeroCreditSale, true);

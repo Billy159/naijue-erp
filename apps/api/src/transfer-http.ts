@@ -109,7 +109,7 @@ export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyP
       assertNoQuery(request.query);
       if (!isJsonContentType(request)) return replyUnsupportedMediaType(reply);
       const actor = getActor(request);
-      requireDomain(actor.role !== "FINANCE", "FORBIDDEN", "财务角色无权审核调拨单");
+      requireDomain(actor.role === "ADMIN" || actor.role === "WAREHOUSE", "FORBIDDEN", "调拨单批量审核仅限管理员与仓库人员操作");
       const batch = parseBatchApproveRequest(request.body);
       const disconnect = trackClientDisconnect(reply.raw);
       try {

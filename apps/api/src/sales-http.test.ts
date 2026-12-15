@@ -309,9 +309,15 @@ test("SYNTHETIC HTTP native action policy: unseeded/disabled/changed current ide
   }
 });
 
-test("SYNTHETIC HTTP native action policy: original SAVE receipt remains accessible after APPROVE, salesperson cannot UNAPPROVE", async t => {
+test("SYNTHETIC HTTP native action policy: original SAVE receipt remains accessible after APPROVE, salesperson cannot APPROVE or UNAPPROVE", async t => {
   const policy = createSalesActionAuthorization(); const f = await setup(t, { authorize: policy.assertAllowed }); f.store.seedIdentity(syntheticSalesIdentity());
-  const saved = await f.post(save()); assert.equal(saved.statusCode, 200); const approved = await f.command("APPROVE", 1); assert.equal(approved.statusCode, 200);
+  const saved = await f.post(save()); assert.equal(saved.statusCode, 200);
+  assert.equal((await f.command("APPROVE", 1, "sp-approve")).statusCode, 403);
+  const warehouseActor = { accountId: sid("account", 98), hallId: null };
+  f.store.seedIdentity(syntheticSalesIdentity({ accountId: warehouseActor.accountId, role: "WAREHOUSE", hallId: null, hallEnabled: null }));
+  f.authenticateAs(warehouseActor);
+  const approved = await f.command("APPROVE", 1); assert.equal(approved.statusCode, 200);
+  f.authenticateAs(actor);
   const before = f.store.snapshot();
   const recovered = await f.app.inject({ url: "/sales/receipts/save" }); assert.equal(recovered.statusCode, 200); assert.deepEqual(recovered.json().result, saved.json());
   assert.deepEqual((await f.post(save())).json(), saved.json());
