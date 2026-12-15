@@ -670,8 +670,8 @@ test("P1-06, P1-07, P2-01, P2-02, P2-04: stocktake HTTP/navigation/routes, OOXML
   }
 
   // Shell & frontend source verification for P1-06, P1-07, P2-02, P2-04
-  const runtimeHtml = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime.html"), "utf8");
-  assert.ok(runtimeHtml.includes('data-route="stocktake"'), "runtime.html must include stocktake sidebar link");
+  const navSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/v2/app/navigation-config.tsx"), "utf8");
+  assert.ok(navSrc.includes("key: 'stocktake'"), "navigation-config.tsx must retain stocktake nav entry (hidden by role policy)");
 
   const docPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/app/runtime/finance/finance-document-page.tsx"), "utf8");
   assert.ok(docPageSrc.includes("pageSize: 0") && docPageSrc.includes("'状态'"), "Finance exportList must fetch all matching items in a single snapshot and include 状态 column");

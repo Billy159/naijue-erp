@@ -648,10 +648,10 @@ test('TransferReadBody read-only view hides required asterisks and keeps 查看�
 });
 
 test('runtime shell places 进货单 right below 调拨单 and blocks SALESPERSON from purchase routes and ledger links', () => {
-  const html = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime.html'), 'utf8');
-  assert.match(html, /data-route="transfer">调拨单<\/a><a class="nav child" href="#purchase" data-route="purchase">进货单<\/a>/);
+  const navSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/v2/app/navigation-config.tsx'), 'utf8');
+  assert.match(navSrc, /key:\s*'transfer',\s*label:\s*'调拨单'\s*\},\s*\{\s*key:\s*'purchase',\s*label:\s*'进货单'/);
   const hostSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/common/runtime-host.tsx'), 'utf8');
-  assert.match(hostSrc, /target !== 'purchase' && !target\.startsWith\('purchase\/'\)/);
+  assert.match(hostSrc, /canAccessRoute\(next,\s*principal\)/);
   assert.match(hostSrc, /kind === 'PURCHASE' && \(!options\.routes\.transfers \|\| !hasAnyStaffRole\(principal, 'ADMIN', 'WAREHOUSE'\)\)/);
   const ledgerSrc = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/app/runtime/inventory/ledger.tsx'), 'utf8');
   assert.match(ledgerSrc, /entry\.source\.kind==='PURCHASE'&&!\(p\.scope\.identity\.role&&hasAnyStaffRole\(\{role:p\.scope\.identity\.role,roles:p\.scope\.identity\.roles\},'ADMIN','WAREHOUSE'\)\)/);

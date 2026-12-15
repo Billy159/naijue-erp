@@ -3,13 +3,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  DEFAULT_HOME_ROUTE_KEY,
   canAccessRoute,
   canAccessRouteForRole,
   createDocumentRoutePrompts,
   findV2RouteByKey,
   formatDocumentSubRouteHash,
+  isV2ManagedRoute,
   parseDocumentSubRouteHash,
+  resolveDefaultV2Entry,
+  resolveNavKeyForRoute,
   resolveV2Hash,
+  resolveV2TargetUrl,
   type DocumentSubRouteState,
   type V2RouteDefinition,
 } from '../src/v2/app/route-registry-core.ts';
@@ -160,4 +165,140 @@ test('V2App delegates module routing and unsaved copy to registry without hardco
   assert.ok(!v2AppSrc.includes("from '../pages/transfer/"), 'V2App must not import TransferPageV2 directly');
   assert.ok(v2AppSrc.includes('V2_ROUTE_REGISTRY'), 'V2App must read V2_ROUTE_REGISTRY');
   assert.ok(registrySrc.includes("key: 'transfer'"), 'registry.ts must register transfer');
+});
+
+test('bidirectional routing: default home is inventory, migrated modules route to /v2/, and legacy modules stay on /', () => {
+  assert.equal(DEFAULT_HOME_ROUTE_KEY, 'inventory');
+  assert.equal(isV2ManagedRoute(''), true);
+  assert.equal(resolveV2TargetUrl(''), '/v2/#inventory');
+  assert.equal(resolveV2TargetUrl('#'), '/v2/#inventory');
+
+  for (const migrated of [
+    '#inventory',
+    '#inventory?productId=p1&productLabel=A01',
+    '#transfer',
+    '#transfer/new',
+    '#transfer/view/t-1',
+    '#purchase',
+    '#purchase/edit/p-1',
+    '#sales',
+    '#sales/edit/s-1',
+    '#sales/view/s-2',
+    '#settings/stores',
+    '#settings/warehouses',
+    '#settings/parties',
+    '#customers',
+    '#suppliers',
+    '#settings/staff',
+    '#settings/accounts',
+    '#settings/payments',
+    '#settings/fundAccounts',
+    '#settings/finance-categories',
+  ]) {
+    assert.equal(isV2ManagedRoute(migrated), true, `${migrated} should route to V2`);
+    assert.ok(resolveV2TargetUrl(migrated).startsWith('/v2/#'), `${migrated} target URL must start with /v2/#`);
+  }
+
+  for (const legacy of [
+    '#replenish',
+    '#replenish/new',
+    '#products',
+    '#products/view/p-1',
+    '#label-printing',
+    '#product-categories',
+    '#product-settings',
+    '#barcode-schemes',
+    '#dispatch-reference',
+    '#sales-performance',
+    '#finance/bookkeeping',
+    '#finance/profit',
+    '#finance/reconciliation',
+    '#finance/accounts',
+  ]) {
+    assert.equal(isV2ManagedRoute(legacy), false, `${legacy} should remain on legacy host with V2 sidebar`);
+  }
+
+  // Legacy edit links resolve to view mode in V2 document sub-route parser
+  assert.deepEqual(parseDocumentSubRouteHash('sales', '#sales/edit/SO-99'), { mode: 'view', id: 'SO-99' });
+  assert.deepEqual(parseDocumentSubRouteHash('transfer', '#transfer/edit/TR-99'), { mode: 'view', id: 'TR-99' });
+
+  // Default V2 entry prefers inventory for all roles
+  const withInventory = [...MULTI_MODULE_REGISTRY, makeDocEntry('inventory', '库存状况表')] as const;
+  for (const role of ['ADMIN', 'WAREHOUSE', 'FINANCE', 'SALESPERSON']) {
+    assert.equal(resolveDefaultV2Entry(withInventory, { role })?.key, 'inventory');
+  }
+
+  // Nav key normalization
+  assert.equal(resolveNavKeyForRoute('products/view/123'), 'products');
+  assert.equal(resolveNavKeyForRoute('replenish/new'), 'replenish');
+  assert.equal(resolveNavKeyForRoute('finance/bookkeeping/expenses'), 'finance/bookkeeping');
+  assert.equal(resolveNavKeyForRoute('customers'), 'settings/parties');
+  assert.equal(resolveNavKeyForRoute('settings/accounts'), 'settings/staff');
+});
+
+test('SALESPERSON route whitelist hides all product-management & label routes while multi-role unions expand cleanly', () => {
+  for (const allowed of ['inventory', 'transfer', 'transfer/new', 'transfer/view/1', 'replenish', 'replenish/new', 'sales', 'sales/new', 'sales/view/1']) {
+    assert.equal(canAccessRouteForRole(allowed, 'SALESPERSON'), true, `SALESPERSON should access ${allowed}`);
+  }
+  for (const blocked of [
+    'products',
+    'products/view/1',
+    'label-printing',
+    'product-categories',
+    'product-settings',
+    'barcode-schemes',
+    'dispatch-reference',
+    'purchase',
+    'purchase/new',
+    'stocktake',
+    'sales-performance',
+    'finance/bookkeeping',
+    'settings/stores',
+    'settings/parties',
+  ]) {
+    assert.equal(canAccessRouteForRole(blocked, 'SALESPERSON'), false, `SALESPERSON must NOT access ${blocked}`);
+  }
+
+  // Multi-role account (SALESPERSON + WAREHOUSE) inherits WAREHOUSE routes
+  assert.equal(canAccessRoute('products', { role: 'WAREHOUSE', roles: ['SALESPERSON', 'WAREHOUSE'] }), true);
+  assert.equal(canAccessRoute('label-printing', { role: 'WAREHOUSE', roles: ['SALESPERSON', 'WAREHOUSE'] }), true);
+  assert.equal(canAccessRoute('purchase', { role: 'WAREHOUSE', roles: ['SALESPERSON', 'WAREHOUSE'] }), true);
+  assert.equal(canAccessRoute('finance/profit', { role: 'WAREHOUSE', roles: ['SALESPERSON', 'WAREHOUSE'] }), false);
+});
+
+test('global brand rename replaces all user-visible 奈爵/奈 copy with 杰卫亚服饰/杰 while keeping legacy compatibility', () => {
+  const root = process.cwd();
+  const checkedFiles = [
+    'apps/web/src/app/runtime.html',
+    'apps/web/build-production-host.mjs',
+    'apps/web/src/v2/app/V2App.tsx',
+    'apps/web/src/v2/app/navigation-config.tsx',
+    'apps/web/src/app/runtime/common/brand.tsx',
+    'apps/web/src/app/runtime/common/loading-states.tsx',
+    'apps/web/src/app/runtime/documents/replenishment-mobile-public.tsx',
+    'apps/web/src/app/runtime/labels/page.tsx',
+    'apps/web/src/components/local-print-bridge.ts',
+    'apps/web/src/replenishment/print-a4.ts',
+  ];
+  for (const rel of checkedFiles) {
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.doesNotMatch(src, /奈爵|%E5%A5%88/, `${rel} must not contain user-visible 奈爵 or %E5%A5%88 favicon`);
+  }
+
+  const runtimeHtml = fs.readFileSync(path.join(root, 'apps/web/src/app/runtime.html'), 'utf8');
+  assert.ok(runtimeHtml.includes('<title>杰卫亚服饰 ERP</title>'));
+  assert.ok(runtimeHtml.includes('%E6%9D%B0'), 'runtime.html favicon must encode 杰');
+
+  const buildHost = fs.readFileSync(path.join(root, 'apps/web/build-production-host.mjs'), 'utf8');
+  assert.ok(buildHost.includes('<title>杰卫亚服饰 ERP</title>'));
+  assert.ok(buildHost.includes('<title>杰卫亚服饰 · 商品拍照上传</title>'));
+  assert.ok(buildHost.includes('naijue-erp-production-configuration'), 'Keep production config script ID compatible');
+  assert.ok(buildHost.includes('naijue-erp-v2-configuration'), 'Keep v2 config script ID compatible');
+
+  const slipPrint = fs.readFileSync(path.join(root, 'apps/web/src/components/slip-print.ts'), 'utf8');
+  assert.ok(slipPrint.includes("replaceAll('奈爵服饰', '杰卫亚服饰')"), 'Keep legacy localStorage slip title migration');
+
+  const localBridge = fs.readFileSync(path.join(root, 'apps/web/src/components/local-print-bridge.ts'), 'utf8');
+  assert.ok(localBridge.includes('杰卫亚本机打印小助手-Windows一键安装.bat'));
+  assert.ok(localBridge.includes('NaijuePrintHelper'), 'Keep Windows/macOS local print helper daemon directory compatible');
 });

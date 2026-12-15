@@ -132,7 +132,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
   return (
     <div style={{ minHeight: '100vh', background: '#f4f5f7', color: '#1d2129', fontFamily: 'PingFang SC, Microsoft YaHei, sans-serif', display: 'flex', flexDirection: 'column', maxWidth: 520, margin: '0 auto' }}>
       <div style={{ background: '#fff', position: 'sticky', top: 0, zIndex: 20, borderBottom: '1px solid #e5e6eb' }}>
-        <div style={{ padding: '12px 16px 8px', textAlign: 'center', fontSize: 16, fontWeight: 600 }}>奈爵补货表</div>
+        <div style={{ padding: '12px 16px 8px', textAlign: 'center', fontSize: 16, fontWeight: 600 }}>杰卫亚补货表</div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', fontSize: 13, fontWeight: 500 }}>
           <button type="button" disabled={busy} onClick={() => setSubTab('form')} style={{ padding: '10px 0', border: 0, background: 'transparent', cursor: 'pointer', color: subTab === 'form' ? '#165dff' : '#86909c', borderBottom: `2px solid ${subTab === 'form' ? '#165dff' : 'transparent'}` }}>填补货单</button>
           <button type="button" disabled={busy} onClick={() => setSubTab('list')} style={{ padding: '10px 0', border: 0, background: 'transparent', cursor: 'pointer', color: subTab === 'list' ? '#165dff' : '#86909c', borderBottom: `2px solid ${subTab === 'list' ? '#165dff' : 'transparent'}` }}>本店进度 {pendingCount > 0 && <span style={{ marginLeft: 4, padding: '1px 6px', borderRadius: 999, background: '#fff3e0', color: '#b25e09', fontSize: 11 }}>{pendingCount}</span>}</button>
@@ -206,7 +206,7 @@ function MobileReplenishApp({ client }: { readonly client: PublicReplenishmentCl
 }
 
 export function mountPublicReplenishMobile(token: string): { dispose(): void } {
-  document.title = '奈爵补货表';
+  document.title = '杰卫亚补货表';
   document.documentElement.removeAttribute('data-replica-starting');
   document.getElementById('replica-startup')?.remove();
   document.getElementById('replica-startup-style')?.remove();

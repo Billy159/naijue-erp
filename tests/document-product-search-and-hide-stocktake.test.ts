@@ -50,10 +50,10 @@ test("frontend document filter drafts include products and serialize to productI
 
 test("stocktake navigation and route access are hidden for all roles", () => {
   const html = readFileSync(new URL("../apps/web/src/app/runtime.html", import.meta.url), "utf8");
-  assert.match(html, /data-route="stocktake"\s+hidden/);
+  assert.doesNotMatch(html, /data-route="stocktake"/);
 
-  const host = readFileSync(new URL("../apps/web/src/app/runtime/common/runtime-host.tsx", import.meta.url), "utf8");
-  assert.match(host, /if\s*\(base === 'stocktake' \|\| base\.startsWith\('stocktake\/'\)\)\s*return false;/);
+  const core = readFileSync(new URL("../apps/web/src/v2/app/route-registry-core.ts", import.meta.url), "utf8");
+  assert.match(core, /if\s*\(base === 'stocktake' \|\| base\.startsWith\('stocktake\/'\)\)\s*return false;/);
 });
 
 test("inventory product candidate query accepts includeDisabled for product kind only", () => {

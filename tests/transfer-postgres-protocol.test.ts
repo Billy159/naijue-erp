@@ -7,7 +7,7 @@ import { createTransferService } from "../packages/application/src/transfer-serv
 import { requestHash } from "../packages/application/src/request-hash.ts";
 import type { TransferCommand, TransferDocument, TransferResult, TransferTransaction } from "../packages/application/src/transfer-ports.ts";
 import { quantity, version } from "../packages/domain/src/values.ts";
-import { actor, draft as syntheticDraft, fixture, ids, sid } from "./support/synthetic-transfer.ts";
+import { actor, draft as syntheticDraft, fixture, ids, sid, warehouseActor } from "./support/synthetic-transfer.ts";
 // This file creates its own synthetic NEW SAVE documents. The real PG adapter
 // validates their explicit persisted allocation; shared legacy fixtures stay unchanged.
 const allocatedNumber = "AL-2026-10-0001";
@@ -90,7 +90,7 @@ test("pg protocol transfer: warehouse/SKU facts are current locked database fact
 test("pg protocol transfer: UNAPPROVE reads original two endpoint facts and appends linked exact inverses", async () => {
     const f = fixture();
     await f.service.execute(save);
-    await f.service.execute(approve);
+    await f.service.execute({ ...approve, actor: warehouseActor });
     const document = f.document();
     const originals = f.store.snapshot().ledger;
     const originalRows = originals.map(l => ({ id: l.id, operation_id: l.operationId, event_kind: l.eventKind, warehouse_id: l.warehouseId, sku_id: l.skuId, quantity_delta: l.quantityDelta.toString(), transfer_id: ids.transfer, source_transfer_line_id: ids.line, endpoint: l.source.endpoint, source_document_version: l.sourceDocumentVersion, reverses_entry_id: null, business_date: l.businessDate, posted_at: l.postedAt }));
@@ -171,7 +171,7 @@ test("LIVE layer3 RED transfer writer bridge: both endpoint keys preserve exact 
 test("LIVE layer3 RED transfer writer bridge: current unrelated20/8 balances reverse original endpoints as20→23 and8→5", async () => {
     const f = fixture();
     await f.service.execute({ ...save, draft: draft(["3"]) });
-    await f.service.execute(approve);
+    await f.service.execute({ ...approve, actor: warehouseActor });
     const document = f.document(), originals = f.store.snapshot().ledger;
     const originalRows = originals.map(l => ({ id: l.id, operation_id: l.operationId, event_kind: l.eventKind, warehouse_id: l.warehouseId, sku_id: l.skuId, quantity_delta: l.quantityDelta.toString(), transfer_id: ids.transfer, source_transfer_line_id: ids.line, endpoint: l.source.endpoint, source_document_version: l.sourceDocumentVersion, reverses_entry_id: null, business_date: l.businessDate, posted_at: l.postedAt }));
     const rows = [{ warehouse_id: ids.fromWarehouse, sku_id: ids.sku, quantity: "20", version: 9, last_operation_id: sid("operation", 95000), updated_at: time },
@@ -218,7 +218,7 @@ test("LIVE layer3 transfer writer CAS failure: second acknowledged endpoint fail
 test("LIVE layer3 transfer writer replay: original APPROVE receipt returns without new endpoints or balance writes", async () => {
     const f = fixture();
     await f.service.execute(save);
-    await f.service.execute(approve);
+    await f.service.execute({ ...approve, actor: warehouseActor });
     const document = f.document();
     const result: TransferResult = { operationId: sid("operation", 96000), transferId: ids.transfer, version: version(2), status: "APPROVED", ledgerEntryIds: [sid("ledger", 96001), sid("ledger", 96002)] };
     const row = { id: result.operationId, actor_account_id: actor.accountId, request_key: approve.requestKey, request_hash: requestHash({ ...approve, actor: { accountId: actor.accountId } }), action: "APPROVE", target_type: "TRANSFER", target_id: ids.transfer, status: "COMMITTED", result_data: result, completed_at: time };

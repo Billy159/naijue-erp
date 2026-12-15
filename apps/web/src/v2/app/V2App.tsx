@@ -1,119 +1,32 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Dropdown, Input, Menu } from '@arco-design/web-react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Input } from '@arco-design/web-react';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
 import { isLabelPrintActive } from '../../app/runtime/labels/api.ts';
-import { UiAccountSummary, UiAlertBar, UiAppShell, UiButton, UiCheckbox, UiModal, UiSidebar, type UiNavigationGroup } from '../ui/index.ts';
+import { UiAlertBar, UiAppShell, UiButton, UiCheckbox, UiModal, UiSidebar, type UiNavigationGroup } from '../ui/index.ts';
+import {
+  BRAND_MARK,
+  BRAND_NAME,
+  BRAND_SUBTITLE,
+  BRAND_TITLE,
+  UnifiedAccountFooter,
+  UnifiedPasswordModal,
+  ensureNavGroupExpanded,
+  filterNavGroupsForSubject,
+  formatRoleSummary,
+  readInitialExpandedNavGroups,
+  saveExpandedNavGroups,
+  type UnifiedPasswordFields,
+} from './navigation-config.tsx';
 import { V2_ROUTE_REGISTRY, type V2RegisteredRoute } from './registry.ts';
 import {
-  canAccessRoute,
   findV2RouteByKey,
+  resolveDefaultV2Entry,
   resolveV2Hash,
   type V2LeaveGuard,
 } from './route-registry-core.ts';
 import type { V2Session } from './runtime.ts';
 
-const ROLE_LABELS: Readonly<Record<string, string>> = {
-  ADMIN: '管理员',
-  FINANCE: '财务人员',
-  WAREHOUSE: '仓库人员',
-  SALESPERSON: '营业员',
-};
-
-interface NavGroupSpec {
-  readonly key: string;
-  readonly title: string;
-  readonly icon: ReactNode;
-  readonly items: readonly { readonly key: string; readonly label: string }[];
-}
-
-const NAV_GROUPS: readonly NavGroupSpec[] = [
-  {
-    key: 'inventory',
-    title: '库存管理',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
-        <path d="m3.3 7 8.7 5 8.7-5" />
-        <path d="M12 22V12" />
-      </svg>
-    ),
-    items: [
-      { key: 'inventory', label: '库存状况表' },
-      { key: 'dispatch-reference', label: '货品分析' },
-      { key: 'transfer', label: '调拨单' },
-      { key: 'purchase', label: '进货单' },
-      { key: 'stocktake', label: '盘点单' },
-      { key: 'replenish', label: '补货表' },
-    ],
-  },
-  {
-    key: 'sales',
-    title: '销售管理',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
-        <path d="M3 6h18" />
-        <path d="M16 10a4 4 0 0 1-8 0" />
-      </svg>
-    ),
-    items: [
-      { key: 'sales', label: '销货单' },
-      { key: 'sales-performance', label: '业绩报告' },
-    ],
-  },
-  {
-    key: 'finance',
-    title: '财务管理',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect width="20" height="14" x="2" y="5" rx="2" />
-        <line x1="2" x2="22" y1="10" y2="10" />
-      </svg>
-    ),
-    items: [
-      { key: 'finance/bookkeeping', label: '财务记账' },
-      { key: 'finance/profit', label: '经营利润表' },
-      { key: 'finance/reconciliation', label: '往来对账表' },
-      { key: 'finance/accounts', label: '资金余额与流水' },
-    ],
-  },
-  {
-    key: 'products',
-    title: '商品管理',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z" />
-        <path d="M7 7h.01" />
-      </svg>
-    ),
-    items: [
-      { key: 'products', label: '商品信息' },
-      { key: 'label-printing', label: '标签打印' },
-      { key: 'product-categories', label: '商品分类' },
-      { key: 'product-settings', label: '商品设置' },
-      { key: 'barcode-schemes', label: '条码方案' },
-    ],
-  },
-  {
-    key: 'settings',
-    title: '基础设置',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <circle cx="12" cy="12" r="3" />
-        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
-      </svg>
-    ),
-    items: [
-      { key: 'settings/stores', label: '营业厅与仓库' },
-      { key: 'settings/parties', label: '往来单位' },
-      { key: 'settings/staff', label: '员工与账号' },
-      { key: 'settings/payments', label: '收款配置' },
-      { key: 'settings/finance-categories', label: '费用与收入项目' },
-    ],
-  },
-];
-
-const DEFAULT_V2_ROUTE = V2_ROUTE_REGISTRY[0]!;
+const DEFAULT_V2_ROUTE = resolveDefaultV2Entry(V2_ROUTE_REGISTRY) ?? V2_ROUTE_REGISTRY[0]!;
 
 interface ActiveV2Location {
   readonly entry: V2RegisteredRoute;
@@ -150,8 +63,8 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const canLeaveRef = useRef<V2LeaveGuard>(() => ({ canLeave: true }));
   const [pendingAction, setPendingAction] = useState<{ title: string; body: string; run: () => void } | null>(null);
   const [navBlocked, setNavBlocked] = useState<{ title: string; body: string } | null>(null);
-  const [expandedGroups, setExpandedGroups] = useState<string[]>(['inventory', 'sales']);
   const [activeLoc, setActiveLoc] = useState<ActiveV2Location>(readInitialV2Location);
+  const [expandedGroups, setExpandedGroups] = useState<string[]>(() => readInitialExpandedNavGroups(activeLoc.entry.key));
   const activeEntryRef = useRef<V2RegisteredRoute>(activeLoc.entry);
   activeEntryRef.current = activeLoc.entry;
   const lastHashRef = useRef<string>(location.hash || DEFAULT_V2_ROUTE.defaultHash);
@@ -163,8 +76,23 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   });
   const [password, setPassword] = useState('');
   const [pwdOpen, setPwdOpen] = useState(false);
-  const [pwdFields, setPwdFields] = useState({ currentPassword: '', newPassword: '', confirmation: '' });
+  const [pwdFields, setPwdFields] = useState<UnifiedPasswordFields>({ currentPassword: '', newPassword: '', confirmation: '' });
   const [pwdError, setPwdError] = useState('');
+
+  useEffect(() => {
+    setExpandedGroups(prev => {
+      const next = ensureNavGroupExpanded(prev, activeLoc.entry.key);
+      if (next.length !== prev.length) saveExpandedNavGroups(next);
+      return next;
+    });
+  }, [activeLoc.entry.key]);
+
+  useEffect(() => {
+    if (!activeLoc.legacyUrl && !location.hash) {
+      lastHashRef.current = activeLoc.entry.defaultHash;
+      history.replaceState(null, '', activeLoc.entry.defaultHash);
+    }
+  }, [activeLoc.entry.defaultHash, activeLoc.legacyUrl]);
 
   useEffect(() => {
     if (activeLoc.legacyUrl) {
@@ -260,17 +188,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
     };
   }, []);
 
-  const navGroups = useMemo<UiNavigationGroup[]>(() => {
-    if (!principal) return [];
-    return NAV_GROUPS
-      .map(group => ({
-        key: group.key,
-        title: group.title,
-        icon: group.icon,
-        items: group.items.filter(item => canAccessRoute(item.key, principal)),
-      }))
-      .filter(group => group.items.length > 0);
-  }, [principal]);
+  const navGroups = useMemo<UiNavigationGroup[]>(() => filterNavGroupsForSubject(principal), [principal]);
 
   if (activeLoc.legacyUrl) {
     return <div className="nj-theme nj-v2-boot">正在跳转页面…</div>;
@@ -290,10 +208,10 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       <div className="nj-theme nj-v2-login-wrap">
         <div className="nj-v2-login-card">
           <div className="nj-v2-login-head">
-            <span className="nj-v2-login-mark">奈</span>
+            <span className="nj-v2-login-mark">{BRAND_MARK}</span>
             <div>
-              <strong>奈爵服饰 ERP</strong>
-              <span>新版工作台</span>
+              <strong>{BRAND_TITLE}</strong>
+              <span>{BRAND_SUBTITLE}</span>
             </div>
           </div>
           {msg ? <UiAlertBar tone="danger" label="登录提示">{msg}</UiAlertBar> : null}
@@ -336,11 +254,11 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   }
 
   const staffName = (principal.staffName ?? principal.loginName).trim();
-  const roles = principal.roles && principal.roles.length > 0 ? principal.roles : [principal.role];
-  const roleText = roles.map(r => ROLE_LABELS[r] ?? r).join(' / ');
+  const roleText = formatRoleSummary(principal);
   const activeEntry = activeLoc.entry;
   const activePrompts = activeEntry.prompts;
   const canViewActive = activeEntry.canAccess(principal);
+  const defaultAllowedEntry = resolveDefaultV2Entry(V2_ROUTE_REGISTRY, principal) ?? DEFAULT_V2_ROUTE;
   const ActivePageComponent = activeEntry.component;
 
   const performNavigate = (route: string) => {
@@ -408,55 +326,48 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
     }
   };
 
-  const accountMenu = (
-    <Menu
-      className="nj-theme nj-action-menu"
-      onClickMenuItem={key => {
-        if (key === 'password') {
-          guardAction(() => {
-            performNavigate(activeEntry.key);
-            setPwdError('');
-            setPwdOpen(true);
-          }, {
-            title: activePrompts.passwordTitle,
-            body: activePrompts.passwordBody,
-          });
-        } else if (key === 'logout') {
-          guardAction(() => { void p.session.auth.logout(); }, {
-            title: activePrompts.logoutTitle,
-            body: activePrompts.logoutBody,
-          });
-        }
-      }}
-    >
-      <Menu.Item key="password">修改密码</Menu.Item>
-      <Menu.Item key="logout" className="nj-action-menu__danger">退出登录</Menu.Item>
-    </Menu>
-  );
+  const handleExpandedGroupsChange = (keys: string[]) => {
+    setExpandedGroups(keys);
+    saveExpandedNavGroups(keys);
+  };
+
+  const handleOpenPassword = () => {
+    guardAction(() => {
+      performNavigate(activeEntry.key);
+      setPwdError('');
+      setPwdOpen(true);
+    }, {
+      title: activePrompts.passwordTitle,
+      body: activePrompts.passwordBody,
+    });
+  };
+
+  const handleRequestLogout = () => {
+    guardAction(() => { void p.session.auth.logout(); }, {
+      title: activePrompts.logoutTitle,
+      body: activePrompts.logoutBody,
+    });
+  };
 
   return (
     <div className="nj-theme nj-v2-root">
       <UiAppShell
         sidebar={
           <UiSidebar
-            brandMark="奈"
-            brandName="奈爵服饰"
+            brandMark={BRAND_MARK}
+            brandName={BRAND_NAME}
             selectedKey={activeEntry.key}
             expandedGroups={expandedGroups}
-            onExpandedGroupsChange={setExpandedGroups}
+            onExpandedGroupsChange={handleExpandedGroupsChange}
             onNavigate={handleNavigate}
             groups={navGroups}
             account={
-              <Dropdown trigger="click" position="tl" droplist={accountMenu}>
-                <div>
-                  <UiAccountSummary
-                    avatar={Array.from(staffName)[0] ?? '员'}
-                    name={staffName}
-                    role={roleText}
-                    onSettings={() => {}}
-                  />
-                </div>
-              </Dropdown>
+              <UnifiedAccountFooter
+                name={staffName}
+                roleText={roleText}
+                onChangePassword={handleOpenPassword}
+                onLogout={handleRequestLogout}
+              />
             }
           />
         }
@@ -489,7 +400,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
           />
         ) : (
           <div className="nj-v2-boot">
-            <UiAlertBar tone="warning" label="无权访问" actions={<UiButton onClick={() => window.location.assign('/#inventory')}>返回工作台</UiButton>}>
+            <UiAlertBar tone="warning" label="无权访问" actions={<UiButton onClick={() => performNavigate(defaultAllowedEntry.key)}>返回工作台</UiButton>}>
               {activePrompts.forbiddenMessage}
             </UiAlertBar>
           </div>
@@ -531,34 +442,16 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
         <p style={{ margin: 0 }}>{navBlocked?.body}</p>
       </UiModal>
 
-      <UiModal
+      <UnifiedPasswordModal
         visible={pwdOpen}
-        title="修改密码"
-        width={420}
-        onCancel={() => { if (!p.session.auth.busy) setPwdOpen(false); }}
-        footer={
-          <>
-            <UiButton disabled={p.session.auth.busy} onClick={() => setPwdOpen(false)}>取消</UiButton>
-            <UiButton type="primary" loading={p.session.auth.busy} onClick={() => void handlePasswordSubmit()}>确认修改</UiButton>
-          </>
-        }
-      >
-        <div className="nj-v2-login-form">
-          {pwdError ? <UiAlertBar tone="danger" label="提示">{pwdError}</UiAlertBar> : null}
-          <div className="nj-v2-login-field">
-            <label htmlFor="v2-pwd-old">原密码</label>
-            <Input.Password id="v2-pwd-old" value={pwdFields.currentPassword} onChange={v => setPwdFields(s => ({ ...s, currentPassword: v }))} />
-          </div>
-          <div className="nj-v2-login-field">
-            <label htmlFor="v2-pwd-new">新密码（至少 8 位）</label>
-            <Input.Password id="v2-pwd-new" value={pwdFields.newPassword} onChange={v => setPwdFields(s => ({ ...s, newPassword: v }))} />
-          </div>
-          <div className="nj-v2-login-field">
-            <label htmlFor="v2-pwd-confirm">确认新密码</label>
-            <Input.Password id="v2-pwd-confirm" value={pwdFields.confirmation} onChange={v => setPwdFields(s => ({ ...s, confirmation: v }))} />
-          </div>
-        </div>
-      </UiModal>
+        busy={p.session.auth.busy}
+        fields={pwdFields}
+        error={pwdError}
+        idPrefix="v2-pwd"
+        onFieldChange={(key, value) => setPwdFields(s => ({ ...s, [key]: value }))}
+        onCancel={() => setPwdOpen(false)}
+        onSubmit={() => void handlePasswordSubmit()}
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { createReplicaSession, mountNormalReplica, createReplicaWorkbook } from './runtime/entry.tsx';
 import { configureReplicaStyleAssetBase, prepareReplicaCommonStyles, prepareReplicaStyles } from './runtime-styles.ts';
 import { parseProductionHostAssets, parseExact35ProductionHostConfiguration } from '../production-host/configuration.ts';
+import { isV2ManagedRoute, resolveV2TargetUrl } from '../v2/app/route-registry-core.ts';
 
 export async function startReplicaProductionHost() {
  if (location.pathname.startsWith('/m/replenish/')) {
@@ -15,6 +16,10 @@ export async function startReplicaProductionHost() {
   const { mountPublicProductPhotoMobile } = await import('./runtime/products/product-photo-mobile-public.tsx');
   return mountPublicProductPhotoMobile(token);
  }
+ if (location.pathname === '/' && isV2ManagedRoute(location.hash)) {
+  window.location.replace(resolveV2TargetUrl(location.hash));
+  return { dispose() {} };
+ }
  const element=document.getElementById('naijue-erp-production-configuration');
  if(element?.tagName!=='SCRIPT'||element.getAttribute('type')!=='application/json'||!element.textContent||element.textContent.length>16_384)throw new TypeError('Public production configuration is missing.');
  const payload:unknown=JSON.parse(element.textContent);
@@ -28,7 +33,7 @@ export async function startReplicaProductionHost() {
  const startup=new AbortController();let owner:ReturnType<typeof mountNormalReplica>|undefined,disposed=false;
  const required=(selector:string)=>{const node=document.querySelector<HTMLElement>(selector);if(!node)throw new Error('Missing copied host '+selector);return node;};
  const ledger=document.getElementById('gold-drawer');if(!(ledger instanceof HTMLDialogElement))throw new Error('Missing native ledger host.');
- const mount=()=>{const session=createReplicaSession({...configuration.http,fetch:globalThis.fetch.bind(globalThis)});return mountNormalReplica({session,routes:configuration.routes,newRequestKey:()=>crypto.randomUUID(),inventory:{ledgerDialog:ledger,createWorkbook:createReplicaWorkbook},catalogue:{onChanged:()=>{}},page:required('#page'),accountHost:required('.basic-account'),app:required('.app'),breadcrumb:required('#breadcrumb'),transportMode:'same-origin-https',prepareRoute:prepareReplicaStyles});};
+ const mount=()=>{const session=createReplicaSession({...configuration.http,fetch:globalThis.fetch.bind(globalThis)});return mountNormalReplica({session,routes:configuration.routes,newRequestKey:()=>crypto.randomUUID(),inventory:{ledgerDialog:ledger,createWorkbook:createReplicaWorkbook},catalogue:{onChanged:()=>{}},page:required('#page'),sidebarHost:required('#v2-sidebar-host'),app:required('.app'),transportMode:'same-origin-https',prepareRoute:prepareReplicaStyles});};
  const hide=()=>{startup.abort();owner?.dispose();owner=undefined;};
  const show=(event:PageTransitionEvent)=>{if(!disposed&&event.persisted&&!owner)owner=mount();};
  window.addEventListener('pagehide',hide);window.addEventListener('pageshow',show);

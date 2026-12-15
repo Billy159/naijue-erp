@@ -179,3 +179,38 @@ test("regression guards: label store SQL schema columns, atomic upsert, /api bas
   const replaced = "号型：170/92A(L)".replace(/\b\d{3}\/\d{2,3}[A-Z](?:\s*\([^)]*\))?/, "175/96A(XL)");
   assert.equal(replaced, "号型：175/96A(XL)");
 });
+
+test("label printing HTTP: rejects SALESPERSON and FINANCE with 403 while allowing ADMIN and WAREHOUSE", async () => {
+  const store: LabelPrintingStorePort = {
+    async searchProducts() { return { items: [], total: 0, page: 1, pageSize: 20 }; },
+    async readProductWorkspace() { throw new Error("not used"); },
+    async listTemplates() { return { items: [], total: 0, page: 1, pageSize: 50, careWidths: [] }; },
+    async uploadTemplate() { throw new Error("not used"); },
+    async downloadTemplate() { throw new Error("not used"); },
+    async deleteTemplate() {},
+    async readDefaultSizeMappings() { return { groups: [] }; },
+    async saveDefaultSizeMappings() {},
+    async saveProductSizeOverrides() {},
+    async resetProductSizeOverrides() {},
+    async resolvePrintBatch() { return { labelKind: "PRICE_TAG", readyItems: [], missingTemplates: [], missingBarcodes: [], missingModels: [] }; },
+  };
+  for (const [role, expectedStatus] of [["SALESPERSON", 403], ["FINANCE", 403], ["WAREHOUSE", 200], ["ADMIN", 200]] as const) {
+    const app = Fastify();
+    await app.register(createLabelPrintingHttpPlugin({
+      authenticate: async () => ({
+        accountId: "00000000-0000-4000-8000-000000000001" as never,
+        hallId: role === "SALESPERSON" ? ("00000000-0000-4000-8000-000000000010" as never) : null,
+        role,
+      }),
+      store,
+    }));
+    const res = await app.inject({
+      method: "POST",
+      url: "/labels/products/search",
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ search: "", labelKind: "PRICE_TAG", page: 1, pageSize: 20 }),
+    });
+    assert.equal(res.statusCode, expectedStatus, `role ${role} should receive ${expectedStatus}`);
+    await app.close();
+  }
+});

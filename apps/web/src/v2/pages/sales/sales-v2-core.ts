@@ -40,6 +40,7 @@ export function resolveSalesOpRole(principal: Pick<AuthenticationPrincipal, 'rol
 export interface SalesRoleCapabilities {
   readonly role: SalesOperationalRole;
   readonly canCreate: boolean;
+  readonly canApprove: boolean;
   readonly canBatchApprove: boolean;
   readonly canUnapprove: boolean;
   readonly canPrintLabels: boolean;
@@ -53,12 +54,14 @@ export function getSalesRoleCapabilities(principal: Pick<AuthenticationPrincipal
   const role = resolveSalesOpRole(principal);
   const isFinance = role === 'FINANCE';
   const isSalesperson = role === 'SALESPERSON';
+  const isAdminOrWarehouse = role === 'ADMIN' || role === 'WAREHOUSE';
   return {
     role,
     canCreate: !isFinance,
-    canBatchApprove: role === 'ADMIN' || role === 'WAREHOUSE',
-    canUnapprove: role === 'ADMIN' || role === 'WAREHOUSE',
-    canPrintLabels: !isFinance,
+    canApprove: isAdminOrWarehouse,
+    canBatchApprove: isAdminOrWarehouse,
+    canUnapprove: isAdminOrWarehouse,
+    canPrintLabels: isAdminOrWarehouse,
     hideWholesalePrices: isSalesperson,
     lockRetailCustomer: isSalesperson,
     disallowZeroCreditSale: isSalesperson,

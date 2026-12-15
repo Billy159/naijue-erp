@@ -268,9 +268,10 @@
 .nj-action-menu.arco-dropdown-menu {
   min-width: 120px;
   padding: 4px;
+  background: var(--nj-color-surface);
   border: 1px solid var(--nj-color-border);
   border-radius: var(--nj-radius-group);
-  box-shadow: var(--nj-shadow-popup);
+  box-shadow: 0 6px 20px rgb(29 33 41 / 12%);
 }
 .nj-action-menu.arco-menu .arco-menu-inner,
 .nj-action-menu.arco-menu.arco-menu-vertical .arco-menu-inner {

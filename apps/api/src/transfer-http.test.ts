@@ -49,8 +49,11 @@ test("SYNTHETIC transfer HTTP: save/approve/unapprove/edit/reapprove is two-ende
   assert.equal(f.balance(ids.fromWarehouse, ids.sku), from); assert.equal(f.balance(ids.toWarehouse, ids.sku), to);
   assert.equal(f.document().header.createdByAccountId, actor.accountId); assert.equal(f.document().header.createdHallId, actor.hallId);
   assert.equal(f.document().header.createdRole, actor.role);
+  assert.equal((await f.command("APPROVE", 1, "sp-approve")).statusCode, 403);
+  f.authenticateAs(warehouseActor);
   const approved = await f.command("APPROVE", 1); assert.equal(approved.statusCode, 200, approved.body); assert.equal(approved.json().ledgerEntryIds.length, value.lines.length * 2);
   assert.equal(f.balance(ids.fromWarehouse, ids.sku), from - moved); assert.equal(f.balance(ids.toWarehouse, ids.sku), to + moved);
+  f.authenticateAs(actor);
   assert.equal((await f.command("UNAPPROVE", 2, "sp-unapprove")).statusCode, 403);
   f.authenticateAs(warehouseActor);
   assert.equal((await f.command("UNAPPROVE", 2)).statusCode, 200);
@@ -58,6 +61,7 @@ test("SYNTHETIC transfer HTTP: save/approve/unapprove/edit/reapprove is two-ende
   assert.equal(f.balance(ids.fromWarehouse, ids.sku), from); assert.equal(f.balance(ids.toWarehouse, ids.sku), to);
   value.header.note = "SYNTHETIC HTTP EDIT";
   assert.equal((await f.post(save(value, "edit", 3))).statusCode, 200);
+  f.authenticateAs(warehouseActor);
   assert.equal((await f.command("APPROVE", 4, "reapprove")).statusCode, 200);
   assert.equal(f.document().header.version, 5); assert.equal(f.document().header.createdRole, actor.role);
   assert.equal(f.app.server.listening, false);
@@ -146,7 +150,9 @@ test("SYNTHETIC transfer HTTP: exact key replay and receipts expose only current
   const f = await setup(t, { authorize: async (_actor, action, document, _previous, tx) => {
     if (action === "APPROVE" && "status" in document.header && document.header.status === "APPROVED") { assert.ok(tx); receiptChecked = true; }
   } });
-  assert.equal((await f.post(save())).statusCode, 200); const approved = await f.command("APPROVE", 1); const before = f.store.snapshot();
+  assert.equal((await f.post(save())).statusCode, 200);
+  f.authenticateAs(warehouseActor);
+  const approved = await f.command("APPROVE", 1); const before = f.store.snapshot();
   assert.deepEqual((await f.command("APPROVE", 1)).json(), approved.json());
   const recovered = await f.app.inject({ url: "/transfers/receipts/approve" });
   assert.equal(recovered.statusCode, 200, recovered.body); assert.deepEqual(recovered.json().result, approved.json());
@@ -208,6 +214,7 @@ test("SYNTHETIC transfer HTTP: semantic transfer/reference failures use explicit
 });
 test("SYNTHETIC transfer HTTP: missing inventory and missing original effect evidence are explicit conflicts, never manufactured stock", async t => {
   const f = await setup(t); await f.post(save()); f.store.removeBalance(ids.toWarehouse, ids.sku); const before = f.store.snapshot();
+  f.authenticateAs(warehouseActor);
   const missing = await f.command("APPROVE", 1); assert.equal(missing.statusCode, 409); assert.equal(missing.json().error.code, "INVENTORY_NOT_READY");
   assert.deepEqual(f.store.snapshot(), before);
   const g = await setup(t); await g.post(save());
@@ -320,10 +327,13 @@ test("A01 transfer HTTP carries exact capacity errors and keeps rejected SAVE at
   }
 });
 
-test("SYNTHETIC transfer HTTP: salesperson cannot submit UNAPPROVE but can recover or replay a pre-upgrade committed UNAPPROVE receipt within hall visibility", async t => {
+test("SYNTHETIC transfer HTTP: salesperson cannot submit APPROVE or UNAPPROVE but can recover or replay a pre-upgrade committed UNAPPROVE receipt within hall visibility", async t => {
   const f = await setup(t);
   assert.equal((await f.post(save())).statusCode, 200);
+  assert.equal((await f.command("APPROVE", 1, "sp-approve")).statusCode, 403);
+  f.authenticateAs(warehouseActor);
   assert.equal((await f.command("APPROVE", 1)).statusCode, 200);
+  f.authenticateAs(actor);
   assert.equal((await f.command("UNAPPROVE", 2, "new-unapprove")).statusCode, 403);
   const legacyResult = { operationId: sid("operation", 9001), transferId: ids.transfer, version: 3 as never, status: "DRAFT" as const, ledgerEntryIds: [] };
   await f.store.transaction(async tx => {
