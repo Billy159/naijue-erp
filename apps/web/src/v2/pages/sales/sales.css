@@ -94,14 +94,11 @@
   .sales-span-24 { grid-column: 1 / -1; }
 }
 
-/* 修复 Arco 单选下拉箭头因 line-height: 30px 偏下问题，与列表页完全垂直居中齐平 */
-.sales-meta-card .arco-select-suffix,
+/* 修复明细表内单选下拉箭头垂直居中对齐（表头已在 Drawer.css .td-doc-meta 统一处理） */
 .sales-sku-table .arco-select-suffix {
   line-height: 0;
   padding: 0;
 }
-.sales-meta-card .arco-select-arrow-icon,
-.sales-meta-card .arco-select-suffix-icon,
 .sales-sku-table .arco-select-arrow-icon,
 .sales-sku-table .arco-select-suffix-icon {
   display: inline-flex;
@@ -109,36 +106,8 @@
   justify-content: center;
   line-height: 0;
 }
-.sales-meta-card .arco-select-suffix .nj-original-caret,
 .sales-sku-table .arco-select-suffix .nj-original-caret {
   display: block;
-}
-
-/* 销货单表头所有可编辑/可选控件统一白底浅灰线框（与收款金额框视觉一致），只读字段纯文字展示 */
-.sales-meta-card .nj-date-control .nj-date-trigger,
-.sales-meta-card .nj-select.arco-select:not(.nj-select--inline) .arco-select-view,
-.sales-meta-card .nj-filter-control .arco-select-view,
-.sales-meta-card .nj-filter-control .arco-input-inner-wrapper {
-  background: var(--nj-color-surface);
-  border-color: var(--nj-color-border);
-}
-.sales-meta-card .nj-date-control .nj-date-trigger:hover:not(:disabled),
-.sales-meta-card .nj-select.arco-select:not(.nj-select--inline):not(.arco-select-disabled) .arco-select-view:hover,
-.sales-meta-card .nj-filter-control .arco-select:not(.arco-select-disabled) .arco-select-view:hover,
-.sales-meta-card .nj-filter-control .arco-input-inner-wrapper:hover:not(.arco-input-inner-wrapper-disabled) {
-  background: var(--nj-color-surface);
-  border-color: var(--nj-color-border-hover, #b8bec8);
-}
-.sales-meta-card .nj-date-control.is-open .nj-date-trigger,
-.sales-meta-card .nj-date-control .nj-date-trigger:focus-visible,
-.sales-meta-card .nj-select.arco-select:not(.nj-select--inline).arco-select-focused .arco-select-view,
-.sales-meta-card .nj-select.arco-select:not(.nj-select--inline).arco-select-open .arco-select-view,
-.sales-meta-card .nj-filter-control .arco-select-focused .arco-select-view,
-.sales-meta-card .nj-filter-control .arco-select-open .arco-select-view,
-.sales-meta-card .nj-filter-control .arco-input-inner-wrapper-focus {
-  background: var(--nj-color-surface);
-  border-color: var(--nj-color-primary);
-  box-shadow: var(--nj-focus-ring);
 }
 
 /* 顶部抹零输入格（白底线框，与表头控件及收款金额格统一） */
@@ -148,14 +117,14 @@
   gap: 4px;
   height: 32px;
   padding: 0 9px 0 8px;
-  border: 1px solid var(--nj-color-border);
+  border: 1px solid var(--nj-color-border-control);
   border-radius: var(--nj-radius-control);
   background: var(--nj-color-surface);
   box-sizing: border-box;
   transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
 }
 .sales-roundoff-box:hover:not(.is-disabled) {
-  border-color: var(--nj-color-border-hover, #b8bec8);
+  border-color: var(--nj-color-primary-border);
 }
 .sales-roundoff-box:focus-within:not(.is-disabled) {
   background: var(--nj-color-surface);
@@ -275,14 +244,14 @@
   grid-template-columns: minmax(108px, 0.88fr) 1px minmax(168px, 1.48fr) 1px minmax(112px, 0.84fr);
   align-items: center;
   background: var(--nj-color-surface);
-  border: 1px solid var(--nj-color-border);
+  border: 1px solid var(--nj-color-border-control);
   border-radius: var(--nj-radius-control);
   box-sizing: border-box;
   overflow: hidden;
   transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
 }
 .sales-pay-group:hover:not(.is-disabled) {
-  border-color: var(--nj-color-border-hover, #b8bec8);
+  border-color: var(--nj-color-primary-border);
 }
 .sales-pay-group:focus-within:not(.is-disabled) {
   background: var(--nj-color-surface);
@@ -401,12 +370,12 @@
 .sales-pay-amt--standalone {
   flex: 0 0 156px;
   height: 32px;
-  border: 1px solid var(--nj-color-border);
+  border: 1px solid var(--nj-color-border-control);
   border-radius: var(--nj-radius-control);
   box-sizing: border-box;
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
-.sales-pay-amt--standalone:hover:not(.is-disabled) { border-color: var(--nj-color-border-hover, #b8bec8); }
+.sales-pay-amt--standalone:hover:not(.is-disabled) { border-color: var(--nj-color-primary-border); }
 .sales-pay-amt--standalone:focus-within:not(.is-disabled) { border-color: var(--nj-color-primary); box-shadow: var(--nj-focus-ring); }
 .sales-pay-amt--standalone.is-disabled { opacity: 0.72; cursor: not-allowed; }
 .sales-pay-currency {
