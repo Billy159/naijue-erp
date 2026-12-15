@@ -12,11 +12,11 @@ import type {
   WecomPerformanceSettingsView,
 } from '../../../packages/application/src/sales-performance-ports.ts';
 import {
+  buildHallChoicesWithCache,
   buildMainTableProjection,
   buildV2SalesViewHash,
   canAccessSalesPerformance,
   canManageWecomPush,
-  computeNetSalesRatioPercent,
   describeWecomStatus,
   evaluateManualPushGuard,
   filterDetailLines,
@@ -28,8 +28,10 @@ import {
   isSamePeriod,
   parseMinorCents,
   parseSalesPerformanceRouteHash,
+  resolveModeSwitchAnchor,
   shiftPeriodAnchor,
   summarizePerformanceRows,
+  type CachedHallChoiceInfo,
 } from '../src/v2/pages/sales-performance/core.ts';
 import {
   buildHallDetailWorkbookSpec,
@@ -270,10 +272,60 @@ test('zero-hall filter hides zero rows in view while keeping full scope in expor
   assert.equal(subsetProj.summary.netSalesAmount, '1200.00');
   assert.equal(subsetProj.exportRows.length, 2);
 
-  // Ratio helper
-  assert.equal(computeNetSalesRatioPercent('5000.00', 500000n), 100);
-  assert.equal(computeNetSalesRatioPercent('1200.00', 500000n), 24);
-  assert.equal(computeNetSalesRatioPercent('-100.00', 500000n), 0);
+  // All-zero period or single selected zero hall must never hide everything into an empty table
+  const allZeroRows: SalesPerformanceHallRow[] = [
+    makeRow({ hallKey: 'z1', hallName: '零业绩厅1', salesAmount: '0.00', salesQty: '0', returnQty: '0', returnAmount: '0.00', netSalesAmount: '0.00', netQty: '0' }),
+    makeRow({ hallKey: 'z2', hallName: '零业绩厅2', salesAmount: '0.00', salesQty: '0', returnQty: '0', returnAmount: '0.00', netSalesAmount: '0.00', netQty: '0' }),
+  ];
+  const allZeroProj = buildMainTableProjection(allZeroRows, [], true);
+  assert.equal(allZeroProj.canHideZero, false);
+  assert.equal(allZeroProj.visibleZeroRows.length, 2);
+  assert.equal(allZeroProj.hiddenZeroCount, 0);
+
+  const singleZeroProj = buildMainTableProjection(rows, ['h3'], true);
+  assert.equal(singleZeroProj.canHideZero, false);
+  assert.equal(singleZeroProj.visibleZeroRows.length, 1);
+  assert.equal(singleZeroProj.hiddenZeroCount, 0);
+});
+
+test('mode switching preserves remembered day across DAY -> MONTH -> DAY and hall choice cache keeps vanished closed halls readable', () => {
+  const fixedNow = new Date('2026-12-15T12:00:00Z');
+  // Switching DAY -> MONTH canonicalizes to 1st, then switching back to DAY within same month restores Dec 15
+  assert.equal(resolveModeSwitchAnchor('DAY', 'MONTH', '2026-12-15', '2026-12-15', fixedNow), '2026-12-01');
+  assert.equal(resolveModeSwitchAnchor('MONTH', 'DAY', '2026-12-01', '2026-12-15', fixedNow), '2026-12-15');
+  assert.equal(resolveModeSwitchAnchor('MONTH', 'WEEK', '2026-12-01', '2026-12-15', fixedNow), '2026-12-15');
+  // Navigating to another month then switching to DAY stays in that navigated month
+  assert.equal(resolveModeSwitchAnchor('MONTH', 'DAY', '2026-11-01', '2026-12-15', fixedNow), '2026-11-01');
+  // Switching WEEK -> DAY within the same week restores remembered day; outside week keeps week anchor
+  assert.equal(resolveModeSwitchAnchor('WEEK', 'DAY', '2026-12-14', '2026-12-15', fixedNow), '2026-12-15');
+  assert.equal(resolveModeSwitchAnchor('WEEK', 'DAY', '2026-12-07', '2026-12-15', fixedNow), '2026-12-07');
+
+  // Cached closed hall label survives switching to a period where that closed hall has no data
+  const cache = new Map<string, CachedHallChoiceInfo>([
+    ['closed-uuid-99', { label: '老西湖银泰', display: '老西湖银泰（已撤柜）', closed: true }],
+  ]);
+  const choices = buildHallChoicesWithCache(
+    [makeRow({ hallKey: 'h1', hallName: '杭州银泰厅', enabled: true })],
+    ['closed-uuid-99'],
+    cache,
+  );
+  assert.equal(choices.length, 2);
+  assert.equal(choices[1]?.value, 'closed-uuid-99');
+  assert.equal(choices[1]?.label, '老西湖银泰');
+  assert.equal(choices[1]?.display, '老西湖银泰（已撤柜）');
+});
+
+test('sales-performance V2 uses standard UiDataTable, UiFilterField, UiCheckbox, and UiStatusTag without disjointed hand-written chrome', () => {
+  const pageSrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/pages/sales-performance/SalesPerformancePageV2.tsx'), 'utf8');
+  const drawerSrc = fs.readFileSync(path.join(process.cwd(), 'apps/web/src/v2/pages/sales-performance/HallDetailDrawerV2.tsx'), 'utf8');
+  assert.ok(pageSrc.includes('<UiDataTable'), 'Main report must use UiDataTable instead of hand-written sticky multi-row thead');
+  assert.ok(pageSrc.includes('<UiFilterField') && pageSrc.includes('<UiCheckbox'), 'Main filter bar must align with V2 UiFilterField and UiCheckbox');
+  assert.ok(!pageSrc.includes('sp-sticky-thead') && !pageSrc.includes('sp-total-thead-row'), 'Do not inject total row into sticky thead; render total as bottom table row');
+  assert.ok(!pageSrc.includes('sp-export-primary') && !pageSrc.includes('sp-period-chip') && !pageSrc.includes('sp-status-dot'), 'Header actions and title must follow restrained V2 report conventions');
+  assert.ok(drawerSrc.includes('<UiDataTable') && drawerSrc.includes('<UiStatusTag'), 'Detail drawer must use UiDataTable and UiStatusTag');
+  assert.ok(!drawerSrc.includes('sp-kind-tag') && !drawerSrc.includes('sp-export-btn'), 'Detail drawer must not use hand-written tags or green export overrides');
+  assert.ok(pageSrc.includes('}, [p.initialRoute]);'), 'Route sync effect must depend on [p.initialRoute] object identity so browser Back restores period');
+  assert.ok(!pageSrc.includes('key={selectedHallKey'), 'HallDetailDrawerV2 must stay mounted across close so afterClose restores focus and scroll');
 });
 
 test('detail filtering and V2 sales-view link builder handle document search and unallocated discount rows', () => {
