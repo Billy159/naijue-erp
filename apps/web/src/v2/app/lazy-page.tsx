@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType } from 'react';
-import { UiButton } from '../ui/index.ts';
+import { UiButton } from '../ui/controls.tsx';
 
 export type LazyV2PageComponent<P extends object> = ComponentType<P> & {
   readonly preload: () => Promise<ComponentType<P> | null>;

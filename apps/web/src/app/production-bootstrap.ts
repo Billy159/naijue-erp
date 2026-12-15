@@ -1,9 +1,10 @@
-import { createReplicaSession, mountNormalReplica, createReplicaWorkbook } from './runtime/entry.tsx';
-import { configureReplicaStyleAssetBase, prepareReplicaCommonStyles, prepareReplicaStyles } from './runtime-styles.ts';
-import { parseProductionHostAssets, parseExact35ProductionHostConfiguration } from '../production-host/configuration.ts';
 import { isV2ManagedRoute, resolveV2TargetUrl } from '../v2/app/route-registry-core.ts';
 
 export async function startReplicaProductionHost() {
+ if (location.pathname === '/' && isV2ManagedRoute(location.hash)) {
+  window.location.replace(resolveV2TargetUrl(location.hash));
+  return { dispose() {} };
+ }
  if (location.pathname.startsWith('/m/replenish/')) {
   const token = decodeURIComponent(location.pathname.slice('/m/replenish/'.length).split('/')[0] ?? '');
   const { mountPublicReplenishMobile } = await import('./runtime/documents/replenishment-mobile-public.tsx');
@@ -16,10 +17,15 @@ export async function startReplicaProductionHost() {
   const { mountPublicProductPhotoMobile } = await import('./runtime/products/product-photo-mobile-public.tsx');
   return mountPublicProductPhotoMobile(token);
  }
- if (location.pathname === '/' && isV2ManagedRoute(location.hash)) {
-  window.location.replace(resolveV2TargetUrl(location.hash));
-  return { dispose() {} };
- }
+ const [
+  { createReplicaSession, mountNormalReplica, createReplicaWorkbook },
+  { configureReplicaStyleAssetBase, prepareReplicaCommonStyles, prepareReplicaStyles },
+  { parseProductionHostAssets, parseExact35ProductionHostConfiguration },
+ ] = await Promise.all([
+  import('./runtime/entry.tsx'),
+  import('./runtime-styles.ts'),
+  import('../production-host/configuration.ts'),
+ ]);
  const element=document.getElementById('naijue-erp-production-configuration');
  if(element?.tagName!=='SCRIPT'||element.getAttribute('type')!=='application/json'||!element.textContent||element.textContent.length>16_384)throw new TypeError('Public production configuration is missing.');
  const payload:unknown=JSON.parse(element.textContent);

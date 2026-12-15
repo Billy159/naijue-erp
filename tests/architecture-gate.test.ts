@@ -1058,3 +1058,74 @@ test("architecture gate: zero browser-native confirm/alert/prompt dialogs, unifi
   }
   assert.deepEqual(jargonViolations, [], `Found retired technical jargon in user-facing copy:\n${jargonViolations.join("\n")}`);
 });
+
+test("architecture gate: exact Arco V2 CSS closure, no to_jsonb deleted_at anti-pattern, and migration 0028 SKU indexes", () => {
+
+  // 2. V2 stylesheet uses exact Arco component CSS closure instead of monolithic dist/css/arco.css
+  const v2StyleCss = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/v2/ui/style.css"), "utf8");
+  assert.doesNotMatch(v2StyleCss, /dist\/css\/arco\.css/, "v2/ui/style.css must import ./arco-v2.css instead of monolithic dist/css/arco.css");
+  const arcoV2Css = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/v2/ui/arco-v2.css"), "utf8");
+  const importedArcoCss = new Set(Array.from(arcoV2Css.matchAll(/@import\s+['"]([^'"]+)['"]/g), m => m[1]!));
+
+  const usedComps = new Set<string>();
+  for (const dir of ["apps/web/src/v2", "apps/web/src/components"]) {
+    const tsFiles = collectFiles(path.join(REPO_ROOT, dir), (_r, n) => /\.(ts|tsx)$/.test(n) && !isTestFile(n));
+    for (const f of tsFiles) {
+      const src = fs.readFileSync(f, "utf8");
+      for (const m of src.matchAll(/import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"]@arco-design\/web-react['"]/g)) {
+        for (const part of m[1]!.split(",")) {
+          const clean = part.replace(/\btype\b/g, "").trim().split(/\s+as\s+/)[0]!.trim();
+          if (clean && /^[A-Z]/.test(clean) && !clean.endsWith("Props") && clean !== "ConfigProvider") usedComps.add(clean);
+        }
+      }
+      for (const m of src.matchAll(/from\s+['"]@arco-design\/web-react\/es\/([A-Z][A-Za-z0-9_]*)/g)) {
+        if (m[1] !== "ConfigProvider") usedComps.add(m[1]!);
+      }
+    }
+  }
+  const arcoEsRoot = path.join(REPO_ROOT, "node_modules/@arco-design/web-react/es");
+  const requiredArcoCss = new Set<string>();
+  const visitedJs = new Set<string>();
+  const traceCssJs = (jsFile: string): void => {
+    const abs = path.resolve(jsFile);
+    if (visitedJs.has(abs) || !fs.existsSync(abs)) return;
+    visitedJs.add(abs);
+    const content = fs.readFileSync(abs, "utf8");
+    for (const m of content.matchAll(/import\s+['"]([^'"]+)['"]/g)) {
+      const target = path.resolve(path.dirname(abs), m[1]!);
+      if (target.endsWith(".css")) {
+        requiredArcoCss.add("@arco-design/web-react/es/" + path.relative(arcoEsRoot, target).replace(/\\/g, "/"));
+      } else if (fs.existsSync(target) && fs.statSync(target).isFile()) {
+        traceCssJs(target);
+      } else if (fs.existsSync(target + ".js")) {
+        traceCssJs(target + ".js");
+      } else if (fs.existsSync(path.join(target, "css.js"))) {
+        traceCssJs(path.join(target, "css.js"));
+      }
+    }
+  };
+  for (const comp of usedComps) traceCssJs(path.join(arcoEsRoot, comp, "style/css.js"));
+  const missingArcoCss = [...requiredArcoCss].filter(c => !importedArcoCss.has(c)).sort();
+  assert.deepEqual(missingArcoCss, [], `apps/web/src/v2/ui/arco-v2.css is missing required Arco component stylesheet(s):\n${missingArcoCss.join("\n")}`);
+
+  // 3. Zero to_jsonb(...)->>'deleted_at' planner cardinality anti-pattern in Postgres adapters
+  const pgFiles = collectFiles(path.join(REPO_ROOT, "adapters/postgres/src"), (_r, n) => /\.ts$/.test(n) && !isTestFile(n));
+  const jsonbDeletedHits: string[] = [];
+  for (const f of pgFiles) {
+    const src = fs.readFileSync(f, "utf8");
+    if (/to_jsonb\([^)]+\)->>'deleted_at'/.test(src)) jsonbDeletedHits.push(path.relative(REPO_ROOT, f));
+  }
+  assert.deepEqual(jsonbDeletedHits, [], `Use native col.deleted_at IS NULL instead of to_jsonb(...)->>'deleted_at' in:\n${jsonbDeletedHits.join("\n")}`);
+
+  // 4. Migration 0028 defines SKU-leading partial covering indexes & batch arrival recompute
+  const m0028 = fs.readFileSync(path.join(REPO_ROOT, "adapters/postgres/migrations/0028_perf_line_sku_indexes_and_fast_triggers.sql"), "utf8");
+  for (const token of [
+    "idx_transfer_line_current_sku_transfer",
+    "idx_sales_line_current_sku_sales",
+    "idx_purchase_line_current_sku_purchase",
+    "idx_purchase_header_approved_purchase_date",
+    "recompute_product_hall_arrival_batch",
+  ]) {
+    assert.ok(m0028.includes(token), `Migration 0028 must include ${token}`);
+  }
+});

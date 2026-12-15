@@ -11,7 +11,12 @@ CREATE TABLE IF NOT EXISTS naijue_erp.hall_sku_daily_sales_summary (
   sold numeric, regular_non_gift_sold numeric, outlet_sold numeric NOT NULL DEFAULT 0, retail_sold numeric NOT NULL DEFAULT 0, retail_cents numeric NOT NULL DEFAULT 0, revenue_cents numeric NOT NULL DEFAULT 0,
   before_fallback_cents numeric, fallback_qty numeric NOT NULL DEFAULT 0, needs_fallback boolean NOT NULL DEFAULT false, PRIMARY KEY (business_date, hall_id, sku_id)
 );
-ALTER TABLE naijue_erp.hall_sku_daily_sales_summary ADD COLUMN IF NOT EXISTS revenue_cents numeric NOT NULL DEFAULT 0;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = 'naijue_erp.hall_sku_daily_sales_summary'::regclass AND attname = 'revenue_cents' AND NOT attisdropped) THEN
+    ALTER TABLE naijue_erp.hall_sku_daily_sales_summary ADD COLUMN revenue_cents numeric NOT NULL DEFAULT 0;
+  END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS idx_hall_sku_daily_sales_prod_date ON naijue_erp.hall_sku_daily_sales_summary (product_id, business_date, hall_id);
 CREATE TABLE IF NOT EXISTS naijue_erp.finance_party_daily_summary (party_kind text NOT NULL CHECK (party_kind IN ('CUSTOMER', 'SUPPLIER')), party_id uuid NOT NULL, business_date date NOT NULL, is_opening boolean NOT NULL, net_delta numeric NOT NULL DEFAULT 0, tx_count integer NOT NULL DEFAULT 0, PRIMARY KEY (party_kind, party_id, business_date, is_opening));
 CREATE TABLE IF NOT EXISTS naijue_erp.finance_fund_daily_summary (account_id uuid NOT NULL REFERENCES naijue_erp.payment_account(id) ON DELETE CASCADE, business_date date NOT NULL, is_opening boolean NOT NULL, inflow numeric NOT NULL DEFAULT 0, outflow numeric NOT NULL DEFAULT 0, net_delta numeric NOT NULL DEFAULT 0, tx_count integer NOT NULL DEFAULT 0, PRIMARY KEY (account_id, business_date, is_opening));
@@ -22,10 +27,15 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['warehouse_zero_admission','sku_zero_admission','product_hall_arrival_summary','hall_sku_daily_sales_summary','finance_party_daily_summary','finance_fund_daily_summary','merchandise_state_touch'] LOOP
-    EXECUTE format('ALTER TABLE naijue_erp.%I OWNER TO erp35_owner_20261110_r3', t);
-    EXECUTE format('ALTER TABLE naijue_erp.%I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS standard_published_runtime ON naijue_erp.%I', t);
-    EXECUTE format('CREATE POLICY standard_published_runtime ON naijue_erp.%I FOR ALL TO erp_unified27_runtime_2393dbc6db9581c2 USING ((SELECT naijue_erp.standard_business_ready())) WITH CHECK (naijue_erp.standard_business_ready())', t);
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace JOIN pg_catalog.pg_roles r ON r.oid = c.relowner WHERE n.nspname = 'naijue_erp' AND c.relname = t AND r.rolname <> 'erp35_owner_20261110_r3') THEN
+      EXECUTE format('ALTER TABLE naijue_erp.%I OWNER TO erp35_owner_20261110_r3', t);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'naijue_erp' AND c.relname = t AND c.relrowsecurity) THEN
+      EXECUTE format('ALTER TABLE naijue_erp.%I ENABLE ROW LEVEL SECURITY', t);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polrelid = ('naijue_erp.' || t)::regclass AND polname = 'standard_published_runtime') THEN
+      EXECUTE format('CREATE POLICY standard_published_runtime ON naijue_erp.%I FOR ALL TO erp_unified27_runtime_2393dbc6db9581c2 USING ((SELECT naijue_erp.standard_business_ready())) WITH CHECK (naijue_erp.standard_business_ready())', t);
+    END IF;
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE naijue_erp.%I TO erp_unified27_runtime_2393dbc6db9581c2', t);
   END LOOP;
 END $$;
@@ -43,13 +53,30 @@ ALTER FUNCTION naijue_erp.hidden_import_doc_ids(text) OWNER TO erp35_owner_20261
 REVOKE ALL ON FUNCTION naijue_erp.hidden_import_doc_ids(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION naijue_erp.hidden_import_doc_ids(text) TO erp_unified27_runtime_2393dbc6db9581c2;
 
-ALTER POLICY standard_published_runtime ON naijue_erp.sales_line USING ((SELECT naijue_erp.standard_business_ready()) AND NOT (sales_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('SALES'))))) WITH CHECK (naijue_erp.standard_business_ready() AND NOT (sales_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('SALES')))));
-ALTER POLICY standard_published_runtime ON naijue_erp.sales_settlement USING ((SELECT naijue_erp.standard_business_ready()) AND NOT (sales_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('SALES'))))) WITH CHECK (naijue_erp.standard_business_ready() AND NOT (sales_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('SALES')))));
-ALTER POLICY standard_published_runtime ON naijue_erp.sales_maintained_totals_v1 USING ((SELECT naijue_erp.standard_business_ready()) AND NOT (document_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('SALES'))))) WITH CHECK (naijue_erp.standard_business_ready() AND NOT (document_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('SALES')))));
-ALTER POLICY standard_published_runtime ON naijue_erp.transfer_line USING ((SELECT naijue_erp.standard_business_ready()) AND NOT (transfer_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('TRANSFER'))))) WITH CHECK (naijue_erp.standard_business_ready() AND NOT (transfer_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('TRANSFER')))));
-ALTER POLICY standard_published_runtime ON naijue_erp.transfer_maintained_totals_v1 USING ((SELECT naijue_erp.standard_business_ready()) AND NOT (document_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('TRANSFER'))))) WITH CHECK (naijue_erp.standard_business_ready() AND NOT (document_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('TRANSFER')))));
-ALTER POLICY standard_published_runtime ON naijue_erp.purchase_line USING ((SELECT naijue_erp.standard_business_ready()) AND NOT (purchase_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('PURCHASE'))))) WITH CHECK (naijue_erp.standard_business_ready() AND NOT (purchase_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('PURCHASE')))));
-ALTER POLICY standard_published_runtime ON naijue_erp.stocktake_line USING ((SELECT naijue_erp.standard_business_ready())) WITH CHECK (naijue_erp.standard_business_ready());
+DO $$
+BEGIN
+  IF COALESCE((SELECT pg_get_expr(polqual, polrelid) FROM pg_catalog.pg_policy WHERE polrelid = 'naijue_erp.sales_line'::regclass AND polname = 'standard_published_runtime'), '') NOT LIKE '%hidden_import_doc_ids%' THEN
+    ALTER POLICY standard_published_runtime ON naijue_erp.sales_line USING ((SELECT naijue_erp.standard_business_ready()) AND NOT (sales_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('SALES'))))) WITH CHECK (naijue_erp.standard_business_ready() AND NOT (sales_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('SALES')))));
+  END IF;
+  IF COALESCE((SELECT pg_get_expr(polqual, polrelid) FROM pg_catalog.pg_policy WHERE polrelid = 'naijue_erp.sales_settlement'::regclass AND polname = 'standard_published_runtime'), '') NOT LIKE '%hidden_import_doc_ids%' THEN
+    ALTER POLICY standard_published_runtime ON naijue_erp.sales_settlement USING ((SELECT naijue_erp.standard_business_ready()) AND NOT (sales_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('SALES'))))) WITH CHECK (naijue_erp.standard_business_ready() AND NOT (sales_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('SALES')))));
+  END IF;
+  IF COALESCE((SELECT pg_get_expr(polqual, polrelid) FROM pg_catalog.pg_policy WHERE polrelid = 'naijue_erp.sales_maintained_totals_v1'::regclass AND polname = 'standard_published_runtime'), '') NOT LIKE '%hidden_import_doc_ids%' THEN
+    ALTER POLICY standard_published_runtime ON naijue_erp.sales_maintained_totals_v1 USING ((SELECT naijue_erp.standard_business_ready()) AND NOT (document_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('SALES'))))) WITH CHECK (naijue_erp.standard_business_ready() AND NOT (document_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('SALES')))));
+  END IF;
+  IF COALESCE((SELECT pg_get_expr(polqual, polrelid) FROM pg_catalog.pg_policy WHERE polrelid = 'naijue_erp.transfer_line'::regclass AND polname = 'standard_published_runtime'), '') NOT LIKE '%hidden_import_doc_ids%' THEN
+    ALTER POLICY standard_published_runtime ON naijue_erp.transfer_line USING ((SELECT naijue_erp.standard_business_ready()) AND NOT (transfer_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('TRANSFER'))))) WITH CHECK (naijue_erp.standard_business_ready() AND NOT (transfer_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('TRANSFER')))));
+  END IF;
+  IF COALESCE((SELECT pg_get_expr(polqual, polrelid) FROM pg_catalog.pg_policy WHERE polrelid = 'naijue_erp.transfer_maintained_totals_v1'::regclass AND polname = 'standard_published_runtime'), '') NOT LIKE '%hidden_import_doc_ids%' THEN
+    ALTER POLICY standard_published_runtime ON naijue_erp.transfer_maintained_totals_v1 USING ((SELECT naijue_erp.standard_business_ready()) AND NOT (document_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('TRANSFER'))))) WITH CHECK (naijue_erp.standard_business_ready() AND NOT (document_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('TRANSFER')))));
+  END IF;
+  IF COALESCE((SELECT pg_get_expr(polqual, polrelid) FROM pg_catalog.pg_policy WHERE polrelid = 'naijue_erp.purchase_line'::regclass AND polname = 'standard_published_runtime'), '') NOT LIKE '%hidden_import_doc_ids%' THEN
+    ALTER POLICY standard_published_runtime ON naijue_erp.purchase_line USING ((SELECT naijue_erp.standard_business_ready()) AND NOT (purchase_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('PURCHASE'))))) WITH CHECK (naijue_erp.standard_business_ready() AND NOT (purchase_id = ANY (ARRAY(SELECT naijue_erp.hidden_import_doc_ids('PURCHASE')))));
+  END IF;
+  IF COALESCE((SELECT pg_get_expr(polqual, polrelid) FROM pg_catalog.pg_policy WHERE polrelid = 'naijue_erp.stocktake_line'::regclass AND polname = 'standard_published_runtime'), '') <> '( SELECT naijue_erp.standard_business_ready() AS standard_business_ready)' THEN
+    ALTER POLICY standard_published_runtime ON naijue_erp.stocktake_line USING ((SELECT naijue_erp.standard_business_ready())) WITH CHECK (naijue_erp.standard_business_ready());
+  END IF;
+END $$;
 
 CREATE OR REPLACE FUNCTION naijue_erp.baseline_zero_scope_batch_id() RETURNS uuid
   LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'naijue_erp' AS $$
@@ -552,32 +579,53 @@ ALTER FUNCTION naijue_erp.trg_perf_v2_doc_sync() OWNER TO erp35_owner_20261110_r
 REVOKE ALL ON FUNCTION naijue_erp.trg_perf_v2_doc_sync() FROM PUBLIC;
 
 DO $$
-DECLARE t text;
+DECLARE t text; v_converged boolean := false;
 BEGIN
   FOREACH t IN ARRAY ARRAY['operation_receipt','warehouse','sku','product','size_group_member','inventory_balance','import_record','product_cost_state','hall','customer','import_batch','color','fit','size','season','product_category','replenishment_config'] LOOP
     IF to_regclass('naijue_erp.' || t) IS NOT NULL THEN
-      EXECUTE format('DROP TRIGGER IF EXISTS z_trg_perf_v2_master_sync ON naijue_erp.%I', t);
-      EXECUTE format('DROP TRIGGER IF EXISTS zz_trg_perf_v2_flush ON naijue_erp.%I', t);
-      EXECUTE format('CREATE TRIGGER z_trg_perf_v2_master_sync AFTER INSERT OR UPDATE OR DELETE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v2_master_sync()', t);
-      EXECUTE format('CREATE CONSTRAINT TRIGGER zz_trg_perf_v2_flush AFTER INSERT OR UPDATE OR DELETE ON naijue_erp.%I DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v2_flush()', t);
+      IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid = ('naijue_erp.' || t)::regclass AND tgname = 'z_trg_perf_v2_master_sync' AND NOT tgisinternal) THEN
+        EXECUTE format('CREATE TRIGGER z_trg_perf_v2_master_sync AFTER INSERT OR UPDATE OR DELETE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v2_master_sync()', t);
+      END IF;
+      IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid = ('naijue_erp.' || t)::regclass AND tgname = 'zz_trg_perf_v2_flush' AND NOT tgisinternal) THEN
+        EXECUTE format('CREATE CONSTRAINT TRIGGER zz_trg_perf_v2_flush AFTER INSERT OR UPDATE OR DELETE ON naijue_erp.%I DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v2_flush()', t);
+      END IF;
     END IF;
   END LOOP;
   FOREACH t IN ARRAY ARRAY['sales_header','sales_line','sales_line_cost_snapshot','sales_settlement','transfer_header','transfer_line','purchase_header','purchase_line','finance_opening_party','finance_opening_fund','finance_purchase_ap_bridge','finance_document','finance_document_settlement'] LOOP
     IF to_regclass('naijue_erp.' || t) IS NOT NULL THEN
-      EXECUTE format('DROP TRIGGER IF EXISTS a_trg_perf_v2_doc_pre_del ON naijue_erp.%I', t);
-      EXECUTE format('DROP TRIGGER IF EXISTS z_trg_perf_v2_doc_sync ON naijue_erp.%I', t);
-      EXECUTE format('DROP TRIGGER IF EXISTS zz_trg_perf_v2_flush ON naijue_erp.%I', t);
       IF t IN ('sales_header','transfer_header','purchase_header','finance_document') THEN
-        EXECUTE format('CREATE TRIGGER a_trg_perf_v2_doc_pre_del BEFORE DELETE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v2_doc_sync()', t);
-        EXECUTE format('CREATE TRIGGER z_trg_perf_v2_doc_sync AFTER INSERT OR UPDATE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v2_doc_sync()', t);
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid = ('naijue_erp.' || t)::regclass AND tgname = 'a_trg_perf_v2_doc_pre_del' AND NOT tgisinternal) THEN
+          EXECUTE format('CREATE TRIGGER a_trg_perf_v2_doc_pre_del BEFORE DELETE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v2_doc_sync()', t);
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid = ('naijue_erp.' || t)::regclass AND tgname = 'z_trg_perf_v2_doc_sync' AND NOT tgisinternal) THEN
+          EXECUTE format('CREATE TRIGGER z_trg_perf_v2_doc_sync AFTER INSERT OR UPDATE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v2_doc_sync()', t);
+        END IF;
       ELSE
-        EXECUTE format('CREATE TRIGGER z_trg_perf_v2_doc_sync AFTER INSERT OR UPDATE OR DELETE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v2_doc_sync()', t);
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid = ('naijue_erp.' || t)::regclass AND tgname = 'z_trg_perf_v2_doc_sync' AND NOT tgisinternal) THEN
+          EXECUTE format('CREATE TRIGGER z_trg_perf_v2_doc_sync AFTER INSERT OR UPDATE OR DELETE ON naijue_erp.%I FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v2_doc_sync()', t);
+        END IF;
       END IF;
-      EXECUTE format('CREATE CONSTRAINT TRIGGER zz_trg_perf_v2_flush AFTER INSERT OR UPDATE OR DELETE ON naijue_erp.%I DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v2_flush()', t);
+      IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid = ('naijue_erp.' || t)::regclass AND tgname = 'zz_trg_perf_v2_flush' AND NOT tgisinternal) THEN
+        EXECUTE format('CREATE CONSTRAINT TRIGGER zz_trg_perf_v2_flush AFTER INSERT OR UPDATE OR DELETE ON naijue_erp.%I DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION naijue_erp.trg_perf_v2_flush()', t);
+      END IF;
     END IF;
   END LOOP;
   IF naijue_erp.standard_business_ready() THEN
-    PERFORM naijue_erp.rebuild_perf_100x_v2_summaries();
+    v_converged := EXISTS (SELECT 1 FROM naijue_erp.merchandise_state_touch WHERE scope_key = 'META')
+      AND (SELECT COUNT(*) FROM naijue_erp.warehouse) = (SELECT COUNT(*) FROM naijue_erp.warehouse_zero_admission)
+      AND (SELECT COUNT(*) FROM naijue_erp.sku) = (SELECT COUNT(*) FROM naijue_erp.sku_zero_admission)
+      AND NOT EXISTS (
+        SELECT 1 FROM (
+          SELECT party_kind, party_id, ROUND(COALESCE(SUM(net_delta), 0)::numeric, 2) AS net_receivable, COALESCE(SUM(tx_count), 0)::int AS tx_count
+          FROM naijue_erp.finance_party_daily_summary GROUP BY party_kind, party_id
+          HAVING COALESCE(SUM(tx_count), 0) > 0 OR COALESCE(SUM(net_delta), 0) <> 0
+        ) d FULL OUTER JOIN naijue_erp.party_balance_summary p ON p.party_kind = d.party_kind AND p.party_id = d.party_id
+        WHERE COALESCE(d.net_receivable, 0) IS DISTINCT FROM COALESCE(p.net_receivable, 0)
+           OR COALESCE(d.tx_count, 0) IS DISTINCT FROM COALESCE(p.tx_count, 0)
+      );
+    IF NOT v_converged THEN
+      PERFORM naijue_erp.rebuild_perf_100x_v2_summaries();
+    END IF;
     IF (SELECT COUNT(*) FROM naijue_erp.warehouse) <> (SELECT COUNT(*) FROM naijue_erp.warehouse_zero_admission)
       OR (SELECT COUNT(*) FROM naijue_erp.sku) <> (SELECT COUNT(*) FROM naijue_erp.sku_zero_admission) THEN
       RAISE EXCEPTION 'PERF_V2_ZERO_ADMISSION_COUNT_DRIFT';

@@ -146,15 +146,14 @@ const catalog = (seasonArray: boolean, colorParam?: number) => `WITH published_s
 )`;
 // Direct balance visibility: include every matched product that has at least one
 // non-zero balance (positive, negative, or cross-fit offsetting) in authorized warehouses.
-const visibleStockProducts = (colorParam?: number) => `, active_balances AS MATERIALIZED (
-  SELECT s.product_id, b.quantity
+const visibleStockProducts = (colorParam?: number) => `, visible_products AS MATERIALIZED (
+  SELECT s.product_id AS id, sum(b.quantity) AS product_qty
   FROM naijue_erp.inventory_balance b
   JOIN authorized_warehouses w ON w.id = b.warehouse_id
   JOIN naijue_erp.sku s ON s.id = b.sku_id
   JOIN matched_products p ON p.id = s.product_id
   WHERE b.quantity <> 0 AND (cardinality($6::uuid[]) = 0 OR s.fit_id = ANY($6::uuid[]))${colorParam ? ` AND (cardinality($${colorParam}::uuid[]) = 0 OR s.color_id = ANY($${colorParam}::uuid[]))` : ""}
-), visible_products AS MATERIALIZED (
-  SELECT DISTINCT product_id AS id FROM active_balances
+  GROUP BY s.product_id
 )`;
 function parameters(scope: InventoryReadScope, filter: InventoryQuery["filter"], batchId: string): unknown[] {
   return [scope.warehouses.map(row => row.id), scope.hallIds, filter.productIds, filter.categoryIds, filter.supplierIds, filter.fitIds, filter.seasonIds, batchId];
@@ -418,9 +417,9 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
       const readReference = `inventory:${randomUUID()}`;
       const warehouseLabels = activeScope.warehouses.map(w => w.label);
       if (runtime27) {
-        const productRows = (await query(`/* inventory:output-products-all */ ${catalog(seasonArray, colorParam)}${visibleStockProducts(colorParam)}, product_totals AS (SELECT product_id, sum(quantity)::text AS product_qty FROM active_balances GROUP BY product_id)
-          SELECT p.id, p.product_code, p.name, p.size_group_id, g.name AS size_group_name, c.name AS category_name, su.name AS supplier_name, se.name AS season_name, p.system_item_code, p.retail_price::text AS retail_price, pt.product_qty
-          FROM product_totals pt JOIN naijue_erp.product p ON p.id = pt.product_id JOIN naijue_erp.product_category c ON c.id = p.category_id JOIN naijue_erp.size_group g ON g.id = p.size_group_id LEFT JOIN naijue_erp.supplier su ON su.id = p.supplier_id ${productSeasonLabelJoin(seasonArray)}
+        const productRows = (await query(`/* inventory:output-products-all */ ${catalog(seasonArray, colorParam)}${visibleStockProducts(colorParam)}
+          SELECT p.id, p.product_code, p.name, p.size_group_id, g.name AS size_group_name, c.name AS category_name, su.name AS supplier_name, se.name AS season_name, p.system_item_code, p.retail_price::text AS retail_price, pt.product_qty::text AS product_qty
+          FROM visible_products pt JOIN naijue_erp.product p ON p.id = pt.id JOIN naijue_erp.product_category c ON c.id = p.category_id JOIN naijue_erp.size_group g ON g.id = p.size_group_id LEFT JOIN naijue_erp.supplier su ON su.id = p.supplier_id ${productSeasonLabelJoin(seasonArray)}
           ORDER BY ${sizeGroupLabelRankSql("g.name")}, p.product_code COLLATE "C", p.id`, queryValues)).rows;
         const exactTotal = productRows.length, productIds: string[] = new Array(exactTotal), sizeGroupIdSet = new Set<string>(); let knownQuantity = 0n;
         for (let i = 0; i < exactTotal; i++) { const r = productRows[i]!; productIds[i] = id("product", r.id); sizeGroupIdSet.add(id("sizeGroup", r.size_group_id)); knownQuantity += aggregate(r.product_qty); }
@@ -462,8 +461,7 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
         completion = { kind: "complete", readReference, exactTotalProducts: countProducts, emittedProducts: countProducts, allMatchesTotal }; return;
       }
       const summary = one(await query(`/* inventory:output-summary */ ${catalog(seasonArray, colorParam)}${visibleStockProducts(colorParam)}
-        SELECT (SELECT count(*)::text FROM visible_products) AS exact_total,
-          (SELECT coalesce(sum(quantity), 0)::text FROM active_balances) AS known_quantity`, queryValues));
+        SELECT count(*)::text AS exact_total, coalesce(sum(product_qty), 0)::text AS known_quantity FROM visible_products`, queryValues));
       const exactTotal = count(summary.exact_total);
       const status = { exactTotal, allMatchesTotal: total(aggregate(summary.known_quantity), 0) };
       yield { kind: "summary", readReference, exactTotalProducts: status.exactTotal, warehouseLabels, allMatchesTotal: status.allMatchesTotal };
@@ -520,7 +518,7 @@ export class PostgresInventoryQueryReader implements TrustedInventorySnapshotRea
         const pageParameters = colorIds.length ? [...values, input.pageSize, String((input.page - 1) * input.pageSize), colorIds] : [...values, input.pageSize, String((input.page - 1) * input.pageSize)];
         const page = one(await query(`/* inventory:products */ ${catalog(this.seasonArray, colorParam)}${visibleStockProducts(colorParam)},
           page_products AS (${productSelection(this.seasonArray)} JOIN visible_products visible ON visible.id=p.id ORDER BY ${sizeGroupLabelRankSql("g.name")}, p.product_code COLLATE "C", p.id LIMIT $9 OFFSET $10::bigint)
-          SELECT (SELECT count(*)::text FROM visible_products) AS exact_total, (SELECT coalesce(sum(quantity), 0)::text FROM active_balances) AS known_quantity,
+          SELECT (SELECT count(*)::text FROM visible_products) AS exact_total, (SELECT coalesce(sum(product_qty), 0)::text FROM visible_products) AS known_quantity,
             coalesce(jsonb_agg(page_products ORDER BY ${sizeGroupLabelRankSql("size_group_name")}, product_code COLLATE "C", id),'[]'::jsonb) AS page_rows FROM page_products`, pageParameters));
         const exactTotalProducts = count(page.exact_total), allMatchesTotal = total(aggregate(page.known_quantity), 0);
         integrity(Array.isArray(page.page_rows), "Invalid visible inventory page");

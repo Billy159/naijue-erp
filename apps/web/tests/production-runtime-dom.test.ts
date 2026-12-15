@@ -77,6 +77,49 @@ test('production build emits zero orphan CSS files outside source-styles/', asyn
       `Production bundle emitted unreferenced orphan CSS file(s): ${orphanCss.map((o: { path: string }) => o.path).join(', ')}`,
     );
     assert.ok(cssOutputs.length >= 10, 'Expected production source-styles/* stylesheets');
+
+    // Verify cold-load bundle budgets, zero jszip, and 100% host asset-filter compatibility
+    const meta = JSON.parse(fs.readFileSync(path.join(outdir, 'metafile.json'), 'utf8')) as {
+      inputs: Record<string, unknown>;
+      outputs: Record<string, { bytes: number; imports?: readonly { path: string; kind: string }[] }>;
+    };
+    assert.equal(Object.keys(meta.inputs).some(k => k.includes('jszip')), false, 'Production bundle must not include jszip');
+
+    const forbiddenSeg = (name: string): boolean => name.startsWith('.')
+      || /^(?:source(?:[-_.].*)?|incoming(?:[-_.].*)?|provenance(?:[-_.].*)?|metafile(?:[-_.].*)?)$/i.test(name)
+      || /(?:^|[-_.])(?:keys?|private|secrets?|pem|crt|cert)(?:[-_.]|$)/i.test(name);
+    for (const outKey of Object.keys(meta.outputs)) {
+      const rel = path.relative(outdir, path.resolve(REPO_ROOT, outKey)).replace(/\\/g, '/');
+      const segs = rel.split('/');
+      const ok = segs.every((s, idx) => !forbiddenSeg(s)
+        || (idx === 0 && s === 'source-styles' && segs.length === 2 && rel.endsWith('.css'))
+        || (idx === 1 && segs[0] === 'chunks' && /^source-helpers-[A-Z0-9]{8}\.js$/.test(s)));
+      assert.equal(ok, true, `Emitted production asset "${rel}" would be blocked by production-application-host safeRelative`);
+    }
+
+    const staticClosureBytes = (entryName: string): number => {
+      const start = Object.keys(meta.outputs).find(k => path.relative(outdir, path.resolve(REPO_ROOT, k)).replace(/\\/g, '/') === entryName);
+      assert.ok(start, `Missing output entry ${entryName}`);
+      const seen = new Set<string>();
+      const queue = [start];
+      let bytes = 0;
+      while (queue.length > 0) {
+        const cur = queue.pop()!;
+        if (seen.has(cur) || !meta.outputs[cur]) continue;
+        seen.add(cur);
+        bytes += meta.outputs[cur]!.bytes;
+        for (const imp of meta.outputs[cur]!.imports ?? []) {
+          if (imp.kind === 'import-statement') queue.push(imp.path);
+        }
+      }
+      return bytes;
+    };
+    const appEagerBytes = staticClosureBytes('application.js');
+    const v2EagerBytes = staticClosureBytes('v2.js');
+    const v2CssBytes = fs.statSync(path.join(outdir, 'v2.css')).size;
+    assert.ok(appEagerBytes <= 32 * 1024, `Expected application.js static closure <= 32KB, got ${appEagerBytes}B`);
+    assert.ok(v2EagerBytes <= 350 * 1024, `Expected v2.js bootstrap static closure <= 350KB, got ${v2EagerBytes}B`);
+    assert.ok(v2CssBytes <= 650 * 1024, `Expected standalone v2.css <= 650KB, got ${v2CssBytes}B`);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

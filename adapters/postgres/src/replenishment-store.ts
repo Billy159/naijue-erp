@@ -59,11 +59,11 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
          FROM naijue_erp.sku_barcode sb
          JOIN naijue_erp.sku s ON s.id=sb.sku_id AND s.enabled=true
          JOIN naijue_erp.product p ON p.id=s.product_id AND p.enabled=true AND p.deleted_at IS NULL
-         JOIN naijue_erp.color col ON col.id=s.color_id AND col.enabled=true AND to_jsonb(col)->>'deleted_at' IS NULL
+         JOIN naijue_erp.color col ON col.id=s.color_id AND col.enabled=true AND col.deleted_at IS NULL
          LEFT JOIN naijue_erp.fit fit ON fit.id=s.fit_id
          JOIN naijue_erp.size_group_member sgm ON sgm.size_group_id=p.size_group_id AND sgm.size_id=s.size_id
          WHERE sb.barcode=$2 AND sb.enabled=true
-           AND (s.fit_id IS NULL OR (fit.enabled=true AND to_jsonb(fit)->>'deleted_at' IS NULL))
+           AND (s.fit_id IS NULL OR (fit.enabled=true AND fit.deleted_at IS NULL))
        ),
        candidates AS (
          SELECT p.id,p.product_code,p.name,p.category_id,0 AS match_rank
@@ -83,7 +83,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
        SELECT r.id,r.product_code,r.name,c.name AS category_name
        FROM ranked r
        LEFT JOIN naijue_erp.product_category c ON c.id=r.category_id
-       WHERE r.category_id IS NULL OR to_jsonb(c)->>'deleted_at' IS NULL
+       WHERE r.category_id IS NULL OR c.deleted_at IS NULL
        ORDER BY r.match_rank ASC,r.product_code ASC
        LIMIT $3`,
       [`%${q}%`, q, safeLimit],
@@ -141,8 +141,8 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
        JOIN naijue_erp.size sz ON sz.id=s.size_id
        JOIN naijue_erp.size_group_member sgm ON sgm.size_group_id=p.size_group_id AND sgm.size_id=s.size_id
        LEFT JOIN naijue_erp.inventory_balance ib ON ib.sku_id=s.id AND ib.warehouse_id=sw.id
-       WHERE s.product_id=ANY($1::uuid[]) AND s.enabled=true AND col.enabled=true AND to_jsonb(col)->>'deleted_at' IS NULL
-         AND (s.fit_id IS NULL OR (fit.enabled=true AND to_jsonb(fit)->>'deleted_at' IS NULL))
+       WHERE s.product_id=ANY($1::uuid[]) AND s.enabled=true AND col.enabled=true AND col.deleted_at IS NULL
+         AND (s.fit_id IS NULL OR (fit.enabled=true AND fit.deleted_at IS NULL))
        ORDER BY col.name ASC,fit.name ASC NULLS FIRST,display_order ASC,sz.name ASC`,
       [prodIds],
     );
@@ -206,9 +206,9 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       for (const it of input.items) { const sid = String(it.skuId ?? "").trim().toLowerCase(), q = Math.trunc(it.quantity), next = (qtyBySku.get(sid) ?? 0) + q; if (!sid || !Number.isFinite(q) || q <= 0 || next > 9999) throw new ReplenishmentError("INVALID_QUANTITY", "单规格补货总数须为 1 至 9999 的正整数"); qtyBySku.set(sid, next); if (it.expectedProductId !== undefined || it.expectedColorName !== undefined || it.expectedFitName !== undefined || it.expectedSizeName !== undefined) { const prev = expBySku.get(sid); if (prev && (prev.productId !== it.expectedProductId || prev.colorName !== it.expectedColorName || prev.fitName !== it.expectedFitName || prev.sizeName !== it.expectedSizeName)) throw new ReplenishmentError("SPEC_CHANGED", "商品规格已变更，请删除对应行并重新选择后再提交", 409); expBySku.set(sid, { ...(it.expectedProductId !== undefined ? { productId: it.expectedProductId } : {}), ...(it.expectedColorName !== undefined ? { colorName: it.expectedColorName } : {}), ...(it.expectedFitName !== undefined ? { fitName: it.expectedFitName } : {}), ...(it.expectedSizeName !== undefined ? { sizeName: it.expectedSizeName } : {}) }); } }
       const skuIds = [...qtyBySku.keys()], skuMap = new Map<string, Record<string, unknown>>();
       if (skuIds.length) {
-        const sr = await client.query(`SELECT s.id AS sku_id,s.product_id,s.fit_id,p.product_code,p.name AS product_name,cat.name AS category_name,col.name AS color_name,sz.name AS size_name,CASE WHEN ib.quantity IS NOT NULL THEN ib.quantity WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid,s.id)->>'state'='EXPLICIT_ZERO' THEN 0 ELSE NULL END AS source_stock FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id=s.product_id LEFT JOIN naijue_erp.product_category cat ON cat.id=p.category_id JOIN naijue_erp.color col ON col.id=s.color_id JOIN naijue_erp.size sz ON sz.id=s.size_id LEFT JOIN naijue_erp.inventory_balance ib ON ib.sku_id=s.id AND ib.warehouse_id=$2 WHERE s.id=ANY($1::uuid[]) AND s.enabled=true AND p.enabled=true AND p.deleted_at IS NULL AND (p.category_id IS NULL OR to_jsonb(cat)->>'deleted_at' IS NULL) AND col.enabled=true AND to_jsonb(col)->>'deleted_at' IS NULL AND EXISTS(SELECT 1 FROM naijue_erp.size_group_member sgm WHERE sgm.size_group_id=p.size_group_id AND sgm.size_id=s.size_id) ORDER BY s.id ASC FOR SHARE OF s, p, col, sz`, [skuIds, cfg.sourceWarehouseId]);
+        const sr = await client.query(`SELECT s.id AS sku_id,s.product_id,s.fit_id,p.product_code,p.name AS product_name,cat.name AS category_name,col.name AS color_name,sz.name AS size_name,CASE WHEN ib.quantity IS NOT NULL THEN ib.quantity WHEN $2::uuid IS NOT NULL AND naijue_erp.standard_inventory_key_proof($2::uuid,s.id)->>'state'='EXPLICIT_ZERO' THEN 0 ELSE NULL END AS source_stock FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id=s.product_id LEFT JOIN naijue_erp.product_category cat ON cat.id=p.category_id JOIN naijue_erp.color col ON col.id=s.color_id JOIN naijue_erp.size sz ON sz.id=s.size_id LEFT JOIN naijue_erp.inventory_balance ib ON ib.sku_id=s.id AND ib.warehouse_id=$2 WHERE s.id=ANY($1::uuid[]) AND s.enabled=true AND p.enabled=true AND p.deleted_at IS NULL AND (p.category_id IS NULL OR cat.deleted_at IS NULL) AND col.enabled=true AND col.deleted_at IS NULL AND EXISTS(SELECT 1 FROM naijue_erp.size_group_member sgm WHERE sgm.size_group_id=p.size_group_id AND sgm.size_id=s.size_id) ORDER BY s.id ASC FOR SHARE OF s, p, col, sz`, [skuIds, cfg.sourceWarehouseId]);
         const fitIds = [...new Set(sr.rows.map(r => r.fit_id).filter(Boolean).map(String))].sort(), fitNames = new Map<string, string>();
-        if (fitIds.length) for (const fr of (await client.query(`SELECT id,name FROM naijue_erp.fit WHERE id=ANY($1::uuid[]) AND enabled=true AND to_jsonb(fit)->>'deleted_at' IS NULL ORDER BY id ASC FOR SHARE`, [fitIds])).rows) fitNames.set(String(fr.id), String(fr.name));
+        if (fitIds.length) for (const fr of (await client.query(`SELECT id,name FROM naijue_erp.fit WHERE id=ANY($1::uuid[]) AND enabled=true AND deleted_at IS NULL ORDER BY id ASC FOR SHARE`, [fitIds])).rows) fitNames.set(String(fr.id), String(fr.name));
         for (const r of sr.rows) {
           if (r.fit_id && !fitNames.has(String(r.fit_id))) continue;
           skuMap.set(String(r.sku_id).toLowerCase(), { ...(r as Record<string, unknown>), fit_name: r.fit_id ? (fitNames.get(String(r.fit_id)) ?? null) : null });

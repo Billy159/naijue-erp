@@ -11,7 +11,10 @@ import type {
 import { decodeBarcodeFromRgba } from '../../../products/barcode-decoder.ts';
 import { createPublicReplenishmentClient, ReplenishmentHttpError, type PublicReplenishmentClient } from '../../../replenishment/http-client.ts';
 import { formatBeijingTime } from '../../../replenishment/print-a4.ts';
-import { UiAlertBar, UiButton, UiCellLink, UiFilterInput, UiModal, UiStatusTag } from '../../ui/index.ts';
+import { UiButton, UiModal } from '../../ui/controls.tsx';
+import { UiAlertBar } from '../../ui/Drawer.tsx';
+import { UiFilterInput } from '../../ui/filters.tsx';
+import { UiCellLink, UiStatusTag } from '../../ui/list.tsx';
 import { buildOrderedStoreChoices } from './model.ts';
 
 interface CartItem { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly sizeName: string; readonly quantity: number; readonly stockRef: string | null; }
