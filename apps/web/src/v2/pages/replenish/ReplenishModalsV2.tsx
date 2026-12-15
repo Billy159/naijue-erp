@@ -3,7 +3,7 @@ import { Input } from '@arco-design/web-react';
 import type { ReplenishmentConfigDto, ReplenishmentOrderDetailDto, ReplenishmentOrderSummaryDto, ReplenishmentTrackingResultDto } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import { ReplenishmentHttpError, type ReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
 import { buildReplenishmentA4PrintHtml, buildReplenishmentMatrixGroups, buildWindowsAutoPrintAgentBat, formatBeijingTime, openReplenishmentPrintWindow } from '../../../replenishment/print-a4.ts';
-import { UiAlertBar, UiButton, UiModal, UiSelect, UiStatusTag } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiModal, UiSelect, UiSizeMatrix, UiStatusTag, type UiSizeMatrixSection } from '../../ui/index.ts';
 import { inferCourierLabel } from './model.ts';
 import { downloadQrPng, encodeQrMatrix } from './qr-code.ts';
 
@@ -95,7 +95,7 @@ export function ReplenishShipModalV2(p: { targets: readonly ReplenishmentOrderSu
       <div className="rp-modal-stack">
         {err ? <UiAlertBar tone="danger" label="保存未完成">{err}</UiAlertBar> : null}
         {hasBufferOrder ? <UiAlertBar tone="warning" label="含缓冲中单据">所选单据中含仍在缓冲期内的补货单（门店此时仍可撤回），请确认后再发货。</UiAlertBar> : null}
-        <div className="rp-modal-list-box">{p.targets.map(t => <div key={t.id} className="rp-modal-list-row"><span><strong className="rp-meta-value--mono">{t.number}</strong> · {t.storeName}（{t.authorName} · {t.totalQuantity}件）</span>{t.canWithdraw ? <span className="rp-mini-badge rp-mini-badge--warning">缓冲中</span> : null}</div>)}</div>
+        <div className="rp-modal-list-box">{p.targets.map(t => <div key={t.id} className="rp-modal-list-row"><span><strong className="rp-meta-value--mono">{t.number}</strong> · {t.storeName}（{t.authorName} · {t.totalQuantity}件）</span>{t.canWithdraw ? <UiStatusTag tone="warning" label="缓冲中" /> : null}</div>)}</div>
         <div><div className="rp-meta-label" style={{ marginBottom: 6 }}>扫入或输入快递单号（回车添箱，空框再回车直接完成）</div><Input ref={inst => { inputRef.current = inst?.dom ?? null; }} value={input} onChange={setInput} onPressEnter={onEnter} placeholder="扫码枪扫入面单号，如 SF1689203847123" style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }} allowClear disabled={busy} /></div>
         <div className="rp-tag-list">{!tags.length ? <span className="rp-settings-desc">暂未扫入快递单号，支持多箱连续扫码添加</span> : tags.map(no => <span key={no} className="rp-tracking-chip"><span>{inferCourierLabel(no)} {no}</span><button type="button" disabled={busy} aria-label={`移除单号 ${no}`} onClick={() => setTags(prev => prev.filter(x => x !== no))}>×</button></span>)}</div>
       </div>
@@ -128,20 +128,53 @@ export function ReplenishTransferModalV2(p: { order: ReplenishmentOrderDetailDto
   useEffect(() => { if (!p.pendingLines?.length) return; const next: Record<string, number> = {}; for (const l of p.pendingLines) next[l.skuId] = (next[l.skuId] ?? 0) + l.quantity; setQtyMap(next); setHiddenRows(new Set()); }, [p.pendingLines]);
   if (!p.order) return null;
   const order = p.order, groups = buildReplenishmentMatrixGroups(order.lines), activeLines: { skuId: string; quantity: number }[] = [];
-  for (const g of groups) for (const r of g.rows) { const rk = `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`; if (hiddenRows.has(rk)) continue; for (const sz of g.sizes) for (const id of (r.skusBySize[sz] ?? [])) if ((qtyMap[id] ?? 0) > 0) activeLines.push({ skuId: id, quantity: qtyMap[id]! }); }
+  const skuByRowAndSize = new Map<string, Map<string, readonly string[]>>();
+  const matrixSections: UiSizeMatrixSection[] = [];
+  for (const g of groups) {
+    const vRows = g.rows.filter(r => !hiddenRows.has(`${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`));
+    if (!vRows.length) continue;
+    matrixSections.push({
+      sizeGroupId: g.groupKey,
+      sizeGroupName: g.label,
+      sizes: g.sizes.map(sz => ({ id: sz, name: sz })),
+      rows: vRows.map(r => {
+        const rk = `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`;
+        const quantities: Record<string, string> = {}, availableSizeIds: string[] = [], szMap = new Map<string, readonly string[]>();
+        for (const sz of g.sizes) {
+          const ids = r.skusBySize[sz] ?? [];
+          if (!ids.length) continue;
+          availableSizeIds.push(sz); szMap.set(sz, ids);
+          let sum = 0;
+          for (const id of ids) { const q = qtyMap[id] ?? 0; if (q > 0) { activeLines.push({ skuId: id, quantity: q }); sum += q; } }
+          quantities[sz] = sum > 0 ? String(sum) : '';
+        }
+        skuByRowAndSize.set(rk, szMap);
+        return { key: rk, productId: r.productId, productCode: r.productCode, productName: r.productName, color: r.colorName, fit: r.fitName || '—', quantities, availableSizeIds, hideView: true };
+      }),
+    });
+  }
   const locked = Boolean(p.pendingLines?.length), totalQty = activeLines.reduce((a, b) => a + b.quantity, 0);
+  const handleQtyChange = (rowKey: string, sizeId: string, value: string) => {
+    const ids = skuByRowAndSize.get(rowKey)?.get(sizeId); if (!ids?.length) return;
+    const raw = value.trim();
+    if (raw === '' || raw === '0') { setQtyMap(o => { const n = { ...o }; for (const id of ids) n[id] = 0; return n; }); return; }
+    const stripped = raw.replace(/^0+/, '');
+    if (/^\d{1,4}$/.test(stripped)) setQtyMap(o => { const n = { ...o }; n[ids[0]!] = Number(stripped); for (let i = 1; i < ids.length; i++) n[ids[i]!] = 0; return n; });
+  };
   const run = async () => { if (!activeLines.length) return; setBusy(true); setErr(''); try { await p.onGenerate(activeLines); p.onClose(); } catch (e) { setErr(e instanceof Error ? e.message : '生成调拨单草稿失败'); } finally { setBusy(false); } };
   return (
-    <UiModal visible title="一键生成调拨单草稿" width={860} maskClosable={!busy} escToExit={!busy} onCancel={() => { if (!busy) p.onClose(); }} footer={<div className="rp-modal-footer-split"><span className="rp-footer-hint">本次实配共 <strong style={{ color: 'var(--nj-color-text)' }}>{totalQty}</strong> 件，生成后将直接跳转新版调拨单</span><div className="rp-modal-footer-actions"><UiButton disabled={busy} onClick={p.onClose}>取消</UiButton><UiButton type="primary" loading={busy} disabled={!activeLines.length} onClick={() => void run()}>{locked ? '重试确认原草稿' : '生成并打开调拨单'}</UiButton></div></div>}>
+    <UiModal visible title="一键生成调拨单草稿" width={880} maskClosable={!busy} escToExit={!busy} onCancel={() => { if (!busy) p.onClose(); }} footer={<div className="rp-modal-footer-split"><span className="rp-footer-hint">本次实配共 <strong style={{ color: 'var(--nj-color-text)' }}>{totalQty}</strong> 件，生成后将直接跳转新版调拨单</span><div className="rp-modal-footer-actions"><UiButton disabled={busy} onClick={p.onClose}>取消</UiButton><UiButton type="primary" loading={busy} disabled={!activeLines.length} onClick={() => void run()}>{locked ? '重试确认原草稿' : '生成并打开调拨单'}</UiButton></div></div>}>
       <div className="rp-modal-stack">
         {err ? <UiAlertBar tone="danger" label="生成失败">{err}</UiAlertBar> : null}
         {locked ? <UiAlertBar tone="info" label="待确认上次请求">上次生成调拨草稿尚未收到服务器回复，已锁住上次填写的实配数量以防重复建单；点击「重试确认原草稿」即可安全核实结果。</UiAlertBar> : null}
         <div className="rp-settings-desc">调出仓库：<strong style={{ color: 'var(--nj-color-text)' }}>{order.sourceWarehouseName}</strong> → 调入门店：<strong style={{ color: 'var(--nj-color-text)' }}>{order.storeName}</strong>（可按仓库实际配货数调整下方各尺码件数）</div>
-        <div className="nj-theme nj-matrix is-editable" style={{ maxHeight: '52vh' }}><div className="nj-matrix__scroll">{groups.map(g => {
-          const vRows = g.rows.filter(r => !hiddenRows.has(`${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`));
-          if (!vRows.length) return null;
-          return <section key={g.groupKey} className="nj-matrix__section"><table className="nj-matrix__table"><colgroup><col className="nj-mx-col-product" /><col className="nj-mx-col-color" />{g.sizes.map(sz => <col key={sz} className="nj-mx-col-size" />)}<col className="nj-mx-col-subtotal" /><col style={{ width: 68 }} /></colgroup><thead><tr><th>款号／商品名称</th><th>颜色／版型</th>{g.sizes.map(sz => <th key={sz} className="nj-mx-size-th nj-mx-grid-cell">{sz}</th>)}<th className="nj-mx-num nj-mx-grid-cell">小计</th><th className="nj-mx-action-th nj-mx-grid-cell">操作</th></tr></thead><tbody>{vRows.map(r => { const rk = `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`, rt = g.sizes.reduce((a, sz) => a + (r.skusBySize[sz] ?? []).reduce((s, id) => s + (qtyMap[id] ?? 0), 0), 0); return <tr key={rk}><td><div className="nj-mx-product-cell"><strong className="nj-mx-code">{r.productCode}</strong><span className="nj-mx-name">{r.productName}</span></div></td><td>{r.colorLabel}</td>{g.sizes.map(sz => { const ids = r.skusBySize[sz] ?? []; return !ids.length ? <td key={sz} className="nj-mx-size-td nj-mx-grid-cell nj-mx-size-blank" /> : <td key={sz} className="nj-mx-size-td nj-mx-grid-cell">{ids.map(id => <input key={id} type="text" inputMode="numeric" disabled={busy || locked} className="nj-mx-qty-input" aria-label={`${r.productCode} ${r.colorLabel} ${sz} 实配数量`} value={qtyMap[id] || ''} onChange={e => { const raw = e.target.value.trim(); if (raw === '') setQtyMap(o => ({ ...o, [id]: 0 })); else if (/^\d{1,4}$/.test(raw)) setQtyMap(o => ({ ...o, [id]: Number(raw) })); }} />)}</td>; })} <td className="nj-mx-num nj-mx-subtotal nj-mx-grid-cell">{rt || ''}</td><td className="nj-mx-action-td nj-mx-grid-cell"><button type="button" className="nj-mx-link nj-mx-link--danger" disabled={busy || locked} onClick={() => setHiddenRows(o => new Set(o).add(rk))}>移除</button></td></tr>; })}</tbody></table></section>;
-        })}</div></div>
+        <div className="rp-transfer-matrix">
+          <UiSizeMatrix
+            editable disabled={busy || locked} sections={matrixSections} emptyText="已移除全部商品行，如需恢复请关闭弹窗后重新打开。"
+            onQuantityChange={handleQtyChange}
+            onDeleteRow={row => setHiddenRows(o => new Set(o).add(row.key))}
+          />
+        </div>
       </div>
     </UiModal>
   );

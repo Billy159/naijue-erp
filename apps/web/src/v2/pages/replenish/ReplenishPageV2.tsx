@@ -29,6 +29,7 @@ export function ReplenishPageV2(p: {
   const [drawer, setDrawer] = useState<{ mode: 'create' } | { mode: 'view'; id: string } | null>(() => (p.initialRoute.mode === 'list' ? null : p.initialRoute));
   const [prefillOrder, setPrefillOrder] = useState<ReplenishmentOrderDetailDto | null>(null);
   const [refreshEpoch, setRefreshEpoch] = useState(0), [retrySyncEpoch, setRetrySyncEpoch] = useState(0);
+  const [createdNotice, setCreatedNotice] = useState<{ readonly order: ReplenishmentOrderDetailDto; readonly nonce: number } | null>(null);
   const createGuardRef = useRef({ dirty: false, writing: false }), detailWritingRef = useRef(false), listWritingRef = useRef(false), restoreFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => { setDrawer(p.initialRoute.mode === 'list' ? null : p.initialRoute); }, [p.initialRoute]);
@@ -56,8 +57,8 @@ export function ReplenishPageV2(p: {
 
   return (
     <>
-      <ReplenishListV2 scope={scope} accountId={p.principal.accountId} hallId={p.principal.hallId} caps={caps} client={client} refreshEpoch={refreshEpoch} retrySyncEpoch={retrySyncEpoch} onCreate={openCreate} onOpenDetail={openDetail} onWithdrawnToEdit={handleWithdrawnToEdit} onWritingChange={w => { listWritingRef.current = w; }} denied={p.session.onAccessFailure} />
-      {drawer?.mode === 'create' ? <ReplenishCreateDrawerV2 key={prefillOrder ? `prefill:${prefillOrder.id}` : 'create:fresh'} accountId={p.principal.accountId} caps={caps} defaultHallId={p.principal.hallId} defaultAuthorName={p.principal.staffName ?? p.principal.loginName} initialPrefill={prefillOrder} scope={scope} client={client} productReader={productReader} onGuardStateChange={st => { createGuardRef.current = st; }} onClose={closeDrawer} onCreated={() => { setRefreshEpoch(n => n + 1); closeDrawer(); }} denied={p.session.onAccessFailure} /> : null}
+      <ReplenishListV2 scope={scope} accountId={p.principal.accountId} hallId={p.principal.hallId} caps={caps} client={client} refreshEpoch={refreshEpoch} retrySyncEpoch={retrySyncEpoch} createdNotice={createdNotice} onCreate={openCreate} onOpenDetail={openDetail} onWithdrawnToEdit={handleWithdrawnToEdit} onWritingChange={w => { listWritingRef.current = w; }} denied={p.session.onAccessFailure} />
+      {drawer?.mode === 'create' ? <ReplenishCreateDrawerV2 key={prefillOrder ? `prefill:${prefillOrder.id}` : 'create:fresh'} accountId={p.principal.accountId} caps={caps} defaultHallId={p.principal.hallId} defaultAuthorName={p.principal.staffName ?? p.principal.loginName} initialPrefill={prefillOrder} scope={scope} client={client} productReader={productReader} onGuardStateChange={st => { createGuardRef.current = st; }} onClose={closeDrawer} onCreated={order => { setCreatedNotice({ order, nonce: Date.now() }); setRefreshEpoch(n => n + 1); closeDrawer(); }} denied={p.session.onAccessFailure} /> : null}
       {drawer?.mode === 'view' ? <ReplenishDetailDrawerV2 key={`view:${drawer.id}`} orderId={drawer.id} accountId={p.principal.accountId} caps={caps} scope={scope} httpOptions={p.session.http} client={client} productReader={productReader} newRequestKey={newRequestKey} onWritingChange={w => { detailWritingRef.current = w; }} onClose={closeDrawer} onMutated={() => setRefreshEpoch(n => n + 1)} onRetrySync={() => setRetrySyncEpoch(n => n + 1)} onWithdrawnToEdit={handleWithdrawnToEdit} onOpenTransfer={handleOpenTransfer} denied={p.session.onAccessFailure} /> : null}
     </>
   );
