@@ -276,4 +276,21 @@ test('source guardrails: route registry, brand name, mobile no native prompt/con
   }
   const modalsSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishModalsV2.tsx'), 'utf8');
   assert.ok(modalsSrc.includes("addEventListener('pagehide'"), 'print modal must release lease with keepalive on pagehide');
+  assert.ok(modalsSrc.includes('<UiSizeMatrix'), 'transfer modal must reuse UiSizeMatrix instead of a hand-written table');
+  assert.ok(!modalsSrc.includes('nj-matrix__table'), 'transfer modal must not render a raw hand-written nj-matrix__table');
+
+  const createSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishCreateDrawerV2.tsx'), 'utf8');
+  assert.ok(createSrc.includes('readProductBasics') && createSrc.includes('readProductImages'), 'create drawer search preview must load product image and retail price');
+  assert.ok(createSrc.includes('refreshRowSpecs'), 'create drawer inline color/fit selectors must refresh specs live');
+
+  const cssSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/replenish.css'), 'utf8');
+  assert.ok(!/#[0-9a-fA-F]{3,6}/.test(cssSrc), 'replenish.css must strictly use --nj-* CSS variables without hardcoded hex colors');
+
+  // Mobile visual & color consistency guardrails against UI规范.md v2.35
+  assert.ok(!/<select\b/.test(mobileSrc), 'mobile must use in-page searchable store picker instead of native <select>');
+  assert.ok(mobileSrc.includes('buildOrderedStoreChoices'), 'mobile store picker must reuse Zhejiang->Hangzhou ordering');
+  assert.ok(mobileSrc.includes('top:50%;transform:translateY(-50%)'), 'mobile clear button must stay vertically centered');
+  for (const legacyHex of ['#b25e09', '#fff3e0', '#f4f5f7', '#eef4ff', '#f5f6f8']) {
+    assert.ok(!mobileSrc.toLowerCase().includes(legacyHex), `mobile must not keep legacy off-spec color ${legacyHex}`);
+  }
 });

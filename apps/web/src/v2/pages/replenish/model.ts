@@ -1,5 +1,5 @@
 import type { DispatchReplenishmentHintDto } from '../../../../../../packages/application/src/dispatch-reference-contracts.ts';
-import type { ReplenishmentLineDto, ReplenishmentProductStockColorDto, ReplenishmentProductStockDto, ReplenishmentStoreOption } from '../../../../../../packages/application/src/replenishment-contracts.ts';
+import type { ReplenishmentLineDto, ReplenishmentListFilter, ReplenishmentProductStockColorDto, ReplenishmentProductStockDto, ReplenishmentStoreOption } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import { effectiveOperationalRole, type RoleSubject, type StaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import { buildReplenishmentMatrixGroups } from '../../../replenishment/print-a4.ts';
 import type { UiSelectChoice, UiSizeMatrixCellMeta, UiSizeMatrixRow, UiSizeMatrixSection } from '../../ui/index.ts';
@@ -96,25 +96,25 @@ export function countOverStockSizes(rows: readonly ReplenishEditorRow[], qtyBySk
 }
 
 export function buildEditorMatrixSections(rows: readonly ReplenishEditorRow[], qtyBySku: Readonly<Record<string, number>>) {
-  const grouped = groupEditorRows(rows), rowByKey = new Map<string, { readonly row: ReplenishEditorRow; readonly index: number }>(), primarySkuByRowAndSize = new Map<string, Map<string, string>>();
+  const grouped = groupEditorRows(rows), rowByKey = new Map<string, { readonly row: ReplenishEditorRow; readonly index: number }>(), primarySkuByRowAndSize = new Map<string, Map<string, string>>(), skuIdsByRowAndSize = new Map<string, Map<string, readonly string[]>>();
   const sections: UiSizeMatrixSection[] = grouped.map(sec => ({
     sizeGroupId: sec.key, sizeGroupName: sec.label, sizes: sec.sizeNames.map(name => ({ id: name, name })),
     rows: sec.items.map(({ row, index }) => {
-      const key = editorRowIdentity(row), skuMap = new Map<string, string>(), quantities: Record<string, string> = {}, sizeMeta: Record<string, UiSizeMatrixCellMeta> = {}, availableSizeIds: string[] = [];
+      const key = editorRowIdentity(row), skuMap = new Map<string, string>(), skuListMap = new Map<string, readonly string[]>(), quantities: Record<string, string> = {}, sizeMeta: Record<string, UiSizeMatrixCellMeta> = {}, availableSizeIds: string[] = [];
       rowByKey.set(key, { row, index });
       for (const szName of sec.sizeNames) {
         const matched = row.sizes.filter(s => s.sizeName === szName); if (!matched.length) continue;
-        availableSizeIds.push(szName); skuMap.set(szName, matched[0]!.skuId);
+        availableSizeIds.push(szName); skuMap.set(szName, matched[0]!.skuId); skuListMap.set(szName, matched.map(s => s.skuId));
         const sumQty = matched.reduce((a, s) => a + (qtyBySku[s.skuId] ?? 0), 0);
         quantities[szName] = sumQty > 0 ? String(sumQty) : '';
         const totStock = matched.every(s => s.stock !== null) ? matched.reduce((a, s) => a + BigInt(s.stock!), 0n) : null;
         sizeMeta[szName] = { hint: `余${totStock === null ? '—' : totStock.toString()}`, warning: totStock !== null && sumQty > 0 && BigInt(sumQty) > totStock };
       }
-      primarySkuByRowAndSize.set(key, skuMap);
+      primarySkuByRowAndSize.set(key, skuMap); skuIdsByRowAndSize.set(key, skuListMap);
       return { key, productId: row.productId, productCode: row.productCode, productName: row.productName, color: row.colorName, fit: row.fitName || '默认', quantities, sizeMeta, availableSizeIds };
     }),
   }));
-  return { sections, rowByKey, primarySkuByRowAndSize };
+  return { sections, rowByKey, primarySkuByRowAndSize, skuIdsByRowAndSize };
 }
 
 export function buildDetailMatrixSections(lines: readonly ReplenishmentLineDto[]): readonly UiSizeMatrixSection[] {
@@ -165,3 +165,22 @@ export function loadTransferReqKey(aid: string, oid: string): PendingTransferDra
   } catch { return null; }
 }
 export const saveTransferReqKey = (aid: string, oid: string, val: PendingTransferDraftReq | null) => { try { const k = transferReqStorageKey(aid, oid); if (val) window.localStorage.setItem(k, JSON.stringify(val)); else window.localStorage.removeItem(k); } catch {} };
+
+export interface ReplenishListViewMemory {
+  readonly draft: ReplenishmentListFilter;
+  readonly applied: ReplenishmentListFilter;
+  readonly page: number;
+  readonly pageSize: 20 | 50 | 100 | 200;
+  readonly more: boolean;
+}
+const listViewMemoryByAccount = new Map<string, ReplenishListViewMemory>();
+export const emptyReplenishFilter = (): ReplenishmentListFilter => ({ startDate: null, endDate: null, status: 'ALL', hallId: null, keyword: '' });
+export function loadReplenishListViewMemory(accountId: string): ReplenishListViewMemory {
+  const saved = listViewMemoryByAccount.get(accountId);
+  if (saved) return { draft: { ...saved.draft }, applied: { ...saved.applied }, page: saved.page, pageSize: saved.pageSize, more: saved.more };
+  const empty = emptyReplenishFilter();
+  return { draft: { ...empty }, applied: { ...empty }, page: 1, pageSize: 20, more: false };
+}
+export function saveReplenishListViewMemory(accountId: string, state: ReplenishListViewMemory): void {
+  listViewMemoryByAccount.set(accountId, { draft: { ...state.draft }, applied: { ...state.applied }, page: state.page, pageSize: state.pageSize, more: state.more });
+}
