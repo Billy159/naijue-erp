@@ -140,7 +140,8 @@ export function UiProductPhotos({photos, groups, styleCode, zoomPosition = 'righ
 }
 function ProductInfo({item,read,cache}:{item:ProductChoice;read:UiProductPickerProps['readDetail'];cache?:React.MutableRefObject<Map<string,ProductChoice>>}) {
   const cached = cache?.current.get(item.id);
-  const [data,setData] = useState<ProductChoice | undefined>(cached);
+  const preloaded = item.category !== undefined || item.colors !== undefined || item.retailPrice !== undefined;
+  const [data,setData] = useState<ProductChoice | undefined>(cached ?? (preloaded ? item : undefined));
   const [error,setError] = useState(false);
   const [retry,setRetry] = useState(0);
   useEffect(()=>{
@@ -148,20 +149,22 @@ function ProductInfo({item,read,cache}:{item:ProductChoice;read:UiProductPickerP
     const hit = cache?.current.get(item.id);
     if (hit && retry === 0) { setData(hit); setError(false); return; }
     const task = new AbortController();
-    setData(undefined);
+    if (!preloaded) setData(undefined);
+    else setData(item);
     setError(false);
+    const delay = retry > 0 || preloaded ? 0 : 60;
     const timer = window.setTimeout(()=>{
       read(item.id,task.signal).then(d=>{
         if(task.signal.aborted)return;
         if(cache){
-          if(cache.current.size>=60){const firstKey=cache.current.keys().next().value;if(firstKey)cache.current.delete(firstKey);}
+          if(cache.current.size>=120){const firstKey=cache.current.keys().next().value;if(firstKey)cache.current.delete(firstKey);}
           cache.current.set(item.id,d);
         }
         setData(d);
-      },()=>{if(!task.signal.aborted)setError(true);});
-    }, retry > 0 ? 0 : 60);
+      },()=>{if(!task.signal.aborted && !preloaded)setError(true);});
+    }, delay);
     return ()=>{window.clearTimeout(timer);task.abort();};
-  },[item.id,read,retry,cache]);
+  },[item,preloaded,read,retry,cache]);
   if(error) return <aside>资料读取失败 <button onClick={()=>setRetry(retry+1)}>重试</button></aside>;
   if(read && !data) return <aside>正在读取商品资料…</aside>;
   const d=data??item;
@@ -276,10 +279,11 @@ export function UiProductPicker({
   useEffect(()=>{
     loadMoreCtrl.current?.abort();
     loadMoreCtrl.current=null;
-    setAnswer(undefined);
-    if(!q || !hasRemoteSearch || !open)return;
+    if(!q || !hasRemoteSearch || !open){setAnswer(undefined);return;}
+    const isInstant = Boolean((searchPage as { readonly instant?: boolean } | undefined)?.instant);
+    if (!isInstant) setAnswer(undefined);
     const request=new AbortController();
-    const timer=window.setTimeout(async()=>{
+    const runSearch = async()=>{
       try {
         if(searchPage){
           const res=await searchPage(rawQ,1,request.signal);
@@ -291,7 +295,12 @@ export function UiProductPicker({
       } catch {
         if(!request.signal.aborted)setAnswer({q,page:1,hasMore:false,error:true});
       }
-    },180);
+    };
+    if (isInstant) {
+      void runSearch();
+      return ()=>{request.abort();loadMoreCtrl.current?.abort();loadMoreCtrl.current=null;};
+    }
+    const timer=window.setTimeout(runSearch,180);
     return ()=>{window.clearTimeout(timer);request.abort();loadMoreCtrl.current?.abort();loadMoreCtrl.current=null;};
   },[searchPage,searchIds,hasRemoteSearch,q,rawQ,open,attempt]);
 

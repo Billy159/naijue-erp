@@ -1,16 +1,30 @@
 import { createAuthHttpClient } from '../../authentication/http-client.ts';
 import { AuthenticationController, readContextAuthenticationLifecycle } from '../../authentication/model.ts';
+import { clearCatalogBootstrapMemory, ensureCatalogBootstrap } from '../../catalog/bootstrap-client.ts';
+import { clearAllDocumentListSwrSnapshots } from '../../documents/list-swr-cache.ts';
 import { ReadContext } from '../../loading/read-scope.ts';
 import type { HttpQueryOptions } from '../../transport/http-query.ts';
 
 type PrefetchedSessionBox = Promise<{ readonly ok: true; readonly r: Response } | { readonly ok: false; readonly e: unknown }>;
+interface PrefetchedRouteEntry { readonly url: string; readonly body: string; readonly promise: PrefetchedSessionBox; accountId?: string; sessionRevision?: string }
+interface PrefetchedCatalogEntry { readonly stamp: string | null; readonly promise: PrefetchedSessionBox; accountId?: string; sessionRevision?: string }
 const NON_MUTATING_POST_RE = /\/(?:query|by-id|list|meta|sku-matrix|replenishment-hints|resolve|search|workspace|product-stock)(?:\?|$)/;
 
+function clearBootstrapPrefetches(): void {
+  const g = globalThis as { __njSessionPrefetch?: unknown; __njCatalogPrefetch?: unknown; __njRoutePrefetch?: PrefetchedRouteEntry };
+  delete g.__njSessionPrefetch;
+  delete g.__njCatalogPrefetch;
+  delete g.__njRoutePrefetch;
+}
+
 export function createV2Session(options: HttpQueryOptions) {
-  const sessionUrl = `${options.origin.replace(/\/+$/, '')}${options.basePath}/auth/session`;
+  const baseOrigin = options.origin.replace(/\/+$/, '');
+  const sessionUrl = `${baseOrigin}${options.basePath}/auth/session`;
   let forbidden = false;
   let generation = 0;
   let mutationEpoch = 0;
+  let activeAccountId: string | null = null;
+  let initialResolvePending = true;
   const listeners = new Set<() => void>();
   const publish = () => {
     for (const listener of [...listeners]) {
@@ -33,8 +47,12 @@ export function createV2Session(options: HttpQueryOptions) {
     const isMutation = method !== 'GET' && method !== 'HEAD' && !NON_MUTATING_POST_RE.test(input);
     const pending = options.fetch(input, init);
     if (!isMutation) return pending;
+    initialResolvePending = false;
+    clearBootstrapPrefetches();
     return pending.finally(() => {
       mutationEpoch++;
+      clearAllDocumentListSwrSnapshots();
+      if (activeAccountId) void ensureCatalogBootstrap(http, activeAccountId, true);
       publish();
     });
   };
@@ -48,10 +66,29 @@ export function createV2Session(options: HttpQueryOptions) {
   };
   const auth = new AuthenticationController({
     client: createAuthHttpClient(http),
-    onIdentityChange(identity) {
-      baseLifecycle(identity);
+    onIdentityChange(change) {
+      const prevAccountId = activeAccountId;
+      const nextAccountId = change.principal?.accountId ?? null;
+      activeAccountId = nextAccountId;
+      if (change.reason === 'identity' && nextAccountId && initialResolvePending) {
+        initialResolvePending = false;
+        const g = globalThis as { __njRoutePrefetch?: PrefetchedRouteEntry; __njCatalogPrefetch?: PrefetchedCatalogEntry };
+        if (g.__njRoutePrefetch) { g.__njRoutePrefetch.accountId = nextAccountId; g.__njRoutePrefetch.sessionRevision = change.sessionRevision; }
+        if (g.__njCatalogPrefetch) { g.__njCatalogPrefetch.accountId = nextAccountId; g.__njCatalogPrefetch.sessionRevision = change.sessionRevision; }
+      } else if (change.reason !== 'initial' && !(change.reason === 'verification' && initialResolvePending)) {
+        initialResolvePending = false;
+        clearBootstrapPrefetches();
+      }
+      if (!nextAccountId || (prevAccountId && prevAccountId !== nextAccountId)) {
+        clearAllDocumentListSwrSnapshots();
+        clearCatalogBootstrapMemory(prevAccountId && !nextAccountId ? prevAccountId : null);
+      }
+      baseLifecycle(change);
       generation++;
       forbidden = false;
+      if (nextAccountId) {
+        void ensureCatalogBootstrap(http, nextAccountId, false, change.sessionRevision);
+      }
       publish();
     },
   });
@@ -71,6 +108,10 @@ export function createV2Session(options: HttpQueryOptions) {
       await auth.resolveSession();
     },
     onAccessFailure(error: { readonly kind: string }): void {
+      initialResolvePending = false;
+      clearBootstrapPrefetches();
+      clearAllDocumentListSwrSnapshots();
+      clearCatalogBootstrapMemory(activeAccountId);
       if (error.kind === 'unauthenticated') {
         setForbidden(false);
         auth.expire();
@@ -80,6 +121,8 @@ export function createV2Session(options: HttpQueryOptions) {
       }
     },
     dispose(): void {
+      initialResolvePending = false;
+      clearBootstrapPrefetches();
       listeners.clear();
       auth.dispose();
       reads.clear();

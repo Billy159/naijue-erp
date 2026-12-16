@@ -7,6 +7,12 @@ import type { TransferWarehouse, TransferWarehouseReader } from '../../../transf
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import type { ProductChoice, ProductPhotoGroup, ProductPhotoRole, UiProductSearchPageResult, WarehouseOptions } from '../../ui/index.ts';
 import {
+  catalogProductToChoice,
+  readCatalogProductDetailFast,
+  searchCatalogPageChoices,
+  useCatalogBootstrapSnapshot,
+} from '../../ui/use-catalog-bootstrap.ts';
+import {
   findMainWarehouseId,
   inferWarehouseCity,
   inferWarehouseInitials,
@@ -72,13 +78,18 @@ export function useTransferWarehouses(p: {
   hallId: string | null;
   denied: (error: HttpQueryError) => void;
 }) {
-  const [warehouses, setWarehouses] = useState<readonly TransferWarehouse[]>([]);
+  const catalogSnap = useCatalogBootstrapSnapshot(p.scope.identity.accountId);
+  const [remoteWarehouses, setRemoteWarehouses] = useState<readonly TransferWarehouse[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!p.scope.active) return;
+    if (!p.scope.active || catalogSnap) {
+      setLoading(false);
+      setError(false);
+      return;
+    }
     const ctrl = new AbortController();
     const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
     setLoading(true);
@@ -99,7 +110,7 @@ export function useTransferWarehouses(p: {
           if (BigInt(all.length) >= BigInt(res.exactTotal) || res.items.length === 0) break;
         }
         if (!signal.aborted) {
-          setWarehouses([...new Map(all.map(w => [w.id, w])).values()]);
+          setRemoteWarehouses([...new Map(all.map(w => [w.id, w])).values()]);
         }
       } catch (err) {
         if (!signal.aborted) {
@@ -114,7 +125,9 @@ export function useTransferWarehouses(p: {
       }
     })();
     return () => ctrl.abort();
-  }, [p.reader, p.scope, p.denied, attempt]);
+  }, [p.reader, p.scope, p.denied, attempt, catalogSnap]);
+
+  const warehouses = catalogSnap ? catalogSnap.transferWarehouses : remoteWarehouses;
 
   const byId = useMemo(() => new Map(warehouses.map(w => [w.id, w])), [warehouses]);
 
@@ -148,6 +161,7 @@ export function useRemoteProductSearch(p: {
   selected: readonly Selection[];
   denied: (error: HttpQueryError) => void;
 }) {
+  const catalogSnap = useCatalogBootstrapSnapshot(p.scope.identity.accountId);
   const [cache, setCache] = useState<ReadonlyMap<string, ProductChoice>>(() => new Map());
   const showSupplier = canViewProductSupplier(p.scope.identity);
   const showYear = canViewProductYear(p.scope.identity);
@@ -158,7 +172,11 @@ export function useRemoteProductSearch(p: {
       let changed = false;
       const next = new Map(prev);
       for (const s of p.selected) {
-        if (!next.has(s.id)) {
+        const hit = catalogSnap?.productById.get(s.id);
+        if (hit && (!next.has(s.id) || next.get(s.id)?.category === undefined)) {
+          next.set(s.id, catalogProductToChoice(hit, showSupplier, showYear));
+          changed = true;
+        } else if (!next.has(s.id)) {
           const parts = s.label.trim().split(/\s+/);
           const styleCode = parts[0] || s.label;
           const name = parts.slice(1).join(' ') || s.label;
@@ -168,59 +186,79 @@ export function useRemoteProductSearch(p: {
       }
       return changed ? next : prev;
     });
-  }, [p.selected]);
+  }, [p.selected, catalogSnap, showSupplier, showYear]);
 
-  const searchPage = useCallback(async (term: string, page: number, abortSignal: AbortSignal): Promise<UiProductSearchPageResult> => {
-    const signal = AbortSignal.any([p.scope.signal, abortSignal]);
-    try {
-      const res = await p.inventoryReader.readCandidates({
-        parameters: {
-          kind: 'product',
-          search: term,
-          page,
-          pageSize: 20,
-          selectedIds: [],
-          categoryIds: [],
-          includeDisabled: true,
-        },
-        signal,
-        identity: p.scope.identity,
-        routeInstanceId: p.scope.routeInstanceId,
-        entityId: null,
-      });
-      if (signal.aborted) return { ids: [], hasMore: false };
-      setCache(prev => {
-        const next = new Map(prev);
-        for (const item of res.items) {
-          const parts = item.label.trim().split(/\s+/);
-          const styleCode = item.code || parts[0] || item.label;
-          const name = item.name || parts.slice(1).join(' ') || item.label;
-          const existing = next.get(item.id);
-          next.set(item.id, {
-            ...existing,
-            id: item.id,
-            styleCode,
-            name,
-            systemCode: existing?.systemCode ?? '',
-            ...(item.disabled !== undefined ? { disabled: item.disabled } : {}),
+  const searchPage = useMemo(() => {
+    const fn = async (term: string, page: number, abortSignal: AbortSignal): Promise<UiProductSearchPageResult> => {
+      if (catalogSnap) {
+        const { choices, result } = searchCatalogPageChoices(catalogSnap, term, page, true, showSupplier, showYear);
+        if (choices.length) {
+          setCache(prev => {
+            let changed = false;
+            const next = new Map(prev);
+            for (const c of choices) {
+              if (next.get(c.id)?.category === undefined || next.get(c.id)?.styleCode !== c.styleCode) {
+                next.set(c.id, c);
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
           });
         }
-        return next;
-      });
-      const totalBig = BigInt(res.exactTotal);
-      const totalNum = Number(res.exactTotal);
-      return {
-        ids: res.items.map(item => item.id),
-        hasMore: BigInt(page) * 20n < totalBig && res.items.length > 0,
-        ...(Number.isSafeInteger(totalNum) ? { total: totalNum } : {}),
-      };
-    } catch (err) {
-      if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
-        p.denied(err);
+        return result;
       }
-      throw err;
-    }
-  }, [p.inventoryReader, p.scope, p.denied]);
+      const signal = AbortSignal.any([p.scope.signal, abortSignal]);
+      try {
+        const res = await p.inventoryReader.readCandidates({
+          parameters: {
+            kind: 'product',
+            search: term,
+            page,
+            pageSize: 20,
+            selectedIds: [],
+            categoryIds: [],
+            includeDisabled: true,
+          },
+          signal,
+          identity: p.scope.identity,
+          routeInstanceId: p.scope.routeInstanceId,
+          entityId: null,
+        });
+        if (signal.aborted) return { ids: [], hasMore: false };
+        setCache(prev => {
+          const next = new Map(prev);
+          for (const item of res.items) {
+            const parts = item.label.trim().split(/\s+/);
+            const styleCode = item.code || parts[0] || item.label;
+            const name = item.name || parts.slice(1).join(' ') || item.label;
+            const existing = next.get(item.id);
+            next.set(item.id, {
+              ...existing,
+              id: item.id,
+              styleCode,
+              name,
+              systemCode: existing?.systemCode ?? '',
+              ...(item.disabled !== undefined ? { disabled: item.disabled } : {}),
+            });
+          }
+          return next;
+        });
+        const totalBig = BigInt(res.exactTotal);
+        const totalNum = Number(res.exactTotal);
+        return {
+          ids: res.items.map(item => item.id),
+          hasMore: BigInt(page) * 20n < totalBig && res.items.length > 0,
+          ...(Number.isSafeInteger(totalNum) ? { total: totalNum } : {}),
+        };
+      } catch (err) {
+        if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) {
+          p.denied(err);
+        }
+        throw err;
+      }
+    };
+    return Object.assign(fn, { instant: Boolean(catalogSnap) });
+  }, [catalogSnap, showSupplier, showYear, p.inventoryReader, p.scope, p.denied]);
 
   const searchIds = useCallback(async (term: string, abortSignal: AbortSignal): Promise<readonly string[]> => {
     const res = await searchPage(term, 1, abortSignal);
@@ -229,6 +267,10 @@ export function useRemoteProductSearch(p: {
 
   const readDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
     const signal = AbortSignal.any([p.scope.signal, abortSignal]);
+    if (catalogSnap) {
+      const fast = await readCatalogProductDetailFast(catalogSnap, id, p.productReader, p.scope, signal, showSupplier, showYear, groupRetouchedImages);
+      if (fast) return fast;
+    }
     const req = { parameters: { productId: id }, signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: id };
     const [basics, specs, images] = await Promise.all([
       p.productReader.readProductBasics(req),
@@ -256,7 +298,7 @@ export function useRemoteProductSearch(p: {
       ...(groups.length ? { photoGroups: groups } : {}),
       ...(Object.keys(attrs).length ? { attributes: attrs } : {}),
     };
-  }, [p.productReader, p.scope, showSupplier, showYear]);
+  }, [catalogSnap, p.productReader, p.scope, showSupplier, showYear]);
 
   const products = useMemo(() => [...cache.values()], [cache]);
   return { products, cache, searchIds, searchPage, readDetail };

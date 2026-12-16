@@ -1,15 +1,23 @@
+import './purchase.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
 import { createPurchaseHttpClient } from '../../../purchases/http-client.ts';
 import { createInventoryHttpReader } from '../../../transport/inventory-http-reader.ts';
 import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
+import { createLazyV2Page, useIdlePreload } from '../../app/lazy-page.tsx';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import type { DocumentSubRouteState } from '../../app/route-registry-core.ts';
-import { PurchaseDetailDrawerV2, type PurchaseDrawerLeaveState } from './PurchaseDetailDrawerV2.tsx';
+import type { PurchaseDrawerLeaveState } from './PurchaseDetailDrawerV2.tsx';
 import { PurchaseListV2 } from './PurchaseListV2.tsx';
+
+const PurchaseDetailDrawerV2 = createLazyV2Page(
+  () => import('./PurchaseDetailDrawerV2.tsx').then(m => m.PurchaseDetailDrawerV2),
+  { fallback: null },
+);
 export type PurchaseRouteState = DocumentSubRouteState;
 const CLEAN_LEAVE: PurchaseDrawerLeaveState = { dirty: false, unresolvedWrite: false, scanBlocked: false, scanBlockedReason: '' };
 export function PurchasePageV2(p: V2RegisteredPageProps<PurchaseRouteState>) {
+  useIdlePreload([PurchaseDetailDrawerV2]);
   const newRequestKey = useMemo(() => () => crypto.randomUUID(), []);
   const scope = useMemo(() => p.session.reads.createScope(`v2-purchase:${p.principal.accountId}`), [p.session.reads, p.principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);

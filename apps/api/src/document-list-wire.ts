@@ -1,18 +1,21 @@
 import { DomainError } from '../../../packages/domain/src/errors.ts';
-export function documentListWire(value:unknown,version:unknown,profile?: 'ordinary-v1',negotiation?:unknown,salesReturnDisplay?:unknown,salesCurrentCategories?:unknown,approvalFlags?:unknown):unknown {
+export function documentListWire(value:unknown,version:unknown,profile?: 'ordinary-v1',negotiation?:unknown,salesReturnDisplay?:unknown,salesCurrentCategories?:unknown,approvalFlags?:unknown,firstScreenBundle?:unknown):unknown {
  if(profile==='ordinary-v1'||(value&&typeof value==='object'&&'profile'in value&&value.profile==='ORDINARY_DOCUMENT_LIST_V1')) {
   requireOrdinaryDocumentProfile(negotiation);
   if(!value||typeof value!=='object')throw new Error('Invalid ordinary page');
   const row=value as Record<string,unknown>;
   if(row.profile!=='ORDINARY_DOCUMENT_LIST_V1'||!revision(row.readRevision)||!Array.isArray(row.items)||row.items.some(item=>!item||typeof item!=='object'||item.dataset!=='LIVE'||item.batchId!==null))throw new Error('Invalid ordinary page');
-  const {page,pageSize,exactTotal,readRevision,items}=row;
+  const {page,pageSize,exactTotal,readRevision,items,draftCount,totals}=row;
   const projected = items.map(({currentPureReturn,currentCategoryNames,draftApprovalFlags,...item})=>({
     ...item,
     ...(salesReturnDisplay==='pure-return-v1'&&currentPureReturn!==undefined?{currentPureReturn}:{}),
     ...(salesCurrentCategories==='current-v1'&&currentCategoryNames!==undefined?{currentCategoryNames}:{}),
     ...(approvalFlags==='flags-v1'&&draftApprovalFlags!==undefined?{draftApprovalFlags}:{}),
   }));
-  return categoryListWire({profile:'ORDINARY_DOCUMENT_LIST_V1',page,pageSize,exactTotal,readRevision,items:projected},version);
+  const bundleFields = firstScreenBundle==='bundle-v1'
+    ? { ...(draftCount!==undefined?{draftCount}:{}), ...(totals!==undefined?{totals}:{}) }
+    : {};
+  return categoryListWire({profile:'ORDINARY_DOCUMENT_LIST_V1',page,pageSize,exactTotal,readRevision,items:projected,...bundleFields},version);
  }
 
  return categoryListWire(value,version);

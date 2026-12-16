@@ -8,6 +8,7 @@ const readRoutes = new Set([
   '/accounts/detail/query',
   '/accounts/query',
   '/auth/session',
+  '/catalog-bootstrap/query',
   '/catalogue-settings-read/by-id',
   '/catalogue-settings-read/categories/query',
   '/catalogue-settings-read/colors/query',

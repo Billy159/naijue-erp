@@ -37,8 +37,9 @@ export function createTransferQueryService(dependencies: TransferQueryDependenci
         return reader.readTotals(scoped);
       });
     },
-    readList(actor: TransferActor, input: unknown, signal: AbortSignal) {
-      const parameters = parseTransferListQuery(input); return read(actor, parameters, { kind: "list", parameters }, signal, reader.readList.bind(reader));
+    readList(actor: TransferActor, input: unknown, signal: AbortSignal, firstScreenBundle?: true) {
+      const parameters = parseTransferListQuery(input);
+      return read(actor, parameters, { kind: "list", parameters }, signal, scoped => firstScreenBundle ? reader.readList(scoped, true) : reader.readList(scoped));
     },
     readWarehouses(actor: TransferActor, input: unknown, signal: AbortSignal) {
       const parameters = parseTransferWarehouseQuery(input); return read(actor, parameters, { kind: "warehouses", parameters }, signal, reader.readWarehouses.bind(reader));

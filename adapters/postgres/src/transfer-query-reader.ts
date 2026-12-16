@@ -168,10 +168,12 @@ async function readCatalog(query: ReadQuery, lines: readonly TransferLineRow[], 
 export class PostgresTransferQueryReader implements TrustedTransferSnapshotReader {
   private readonly pool: PgTransferQueryPool;
   private readonly ordinaryDetail: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions | undefined;
-  constructor(pool: PgTransferQueryPool, options?: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions) {
+  private readonly mvccCache: import("./mvcc-domain-cache.ts").MvccDomainCache | undefined;
+  constructor(pool: PgTransferQueryPool, options?: OrdinaryDocumentListOptions | NativeOrdinaryDocumentListOptions, mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache) {
     if (options) this.ordinaryDetail = checkedOrdinaryDocumentListOptions(options);
     if (typeof pool?.connect !== "function") throw new TypeError("Transfer query reader requires an explicit PostgreSQL pool");
     this.pool = pool;
+    this.mvccCache = mvccCache;
   }
   private snapshot<T>(signal: AbortSignal, work: (query: ReadQuery, client: PgTransferQueryClient) => Promise<T>): Promise<T> {
     return runRepeatableReadSnapshot(this.pool, {
@@ -225,18 +227,26 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
           restrictions[0]=`(${restrictions[0]}) AND EXISTS (SELECT 1 ${RELATIONS} WHERE h.status <> 'VOID' AND (h.from_warehouse_id=w.id OR h.to_warehouse_id=w.id) AND (fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))) `;
         }
       }
-      const relation = `FROM naijue_erp.warehouse w JOIN naijue_erp.hall wh ON wh.id = w.hall_id WHERE ${restrictions.join(" AND ")}`;
-      const exactTotal = count(one(await query(`SELECT COUNT(*)::text AS exact_total ${relation}`, [...p.values])).exact_total);
-      const paging = p.page(parameters.page, parameters.pageSize);
-      const rows = (await query(`SELECT w.id, w.name, w.hall_id, wh.name AS hall_name, w.enabled, wh.enabled AS hall_enabled ${relation}
-        ORDER BY w.name, w.id ${paging}`, p.values)).rows;
-      requireDomain(rows.length <= parameters.pageSize && BigInt(rows.length) <= exactTotal, "INVALID_DATABASE_VALUE", "Warehouse reference page exceeds exact authorized relation");
-      const items = rows.map(row => {
-        const enabled = booleanValue(row.enabled); requireDomain(enabled, "INVALID_DATABASE_VALUE", "Disabled warehouse reference returned");
-        return { id: id("warehouse", row.id), name: stringValue(row.name), hallId: id("hall", row.hall_id), hallName: stringValue(row.hall_name), enabled, hallEnabled: booleanValue(row.hall_enabled) };
-      });
-      requireDomain(new Set(items.map(item => item.id)).size === items.length, "INVALID_DATABASE_VALUE", "Duplicate warehouse reference identity");
-      return { page: parameters.page, pageSize: parameters.pageSize, exactTotal, items };
+      const run = async () => {
+        const relation = `FROM naijue_erp.warehouse w JOIN naijue_erp.hall wh ON wh.id = w.hall_id WHERE ${restrictions.join(" AND ")}`;
+        const exactTotal = count(one(await query(`SELECT COUNT(*)::text AS exact_total ${relation}`, [...p.values])).exact_total);
+        const paging = p.page(parameters.page, parameters.pageSize);
+        const rows = (await query(`SELECT w.id, w.name, w.hall_id, wh.name AS hall_name, w.enabled, wh.enabled AS hall_enabled ${relation}
+          ORDER BY w.name, w.id ${paging}`, p.values)).rows;
+        requireDomain(rows.length <= parameters.pageSize && BigInt(rows.length) <= exactTotal, "INVALID_DATABASE_VALUE", "Warehouse reference page exceeds exact authorized relation");
+        const items = rows.map(row => {
+          const enabled = booleanValue(row.enabled); requireDomain(enabled, "INVALID_DATABASE_VALUE", "Disabled warehouse reference returned");
+          return { id: id("warehouse", row.id), name: stringValue(row.name), hallId: id("hall", row.hall_id), hallName: stringValue(row.hall_name), enabled, hallEnabled: booleanValue(row.hall_enabled) };
+        });
+        requireDomain(new Set(items.map(item => item.id)).size === items.length, "INVALID_DATABASE_VALUE", "Duplicate warehouse reference identity");
+        return { page: parameters.page, pageSize: parameters.pageSize, exactTotal, items };
+      };
+      const dom = scope.kind === "all" && this.ordinaryDetail?.profile === "source-confirmed-unified-native-v1" && effectiveOperationalRole(read.actor as never) !== "SALESPERSON"
+        ? (["CATALOG"] as const)
+        : (["CATALOG", "TRANSFERS"] as const);
+      return this.mvccCache
+        ? this.mvccCache.getOrCompute(query, dom, "tq:wh", JSON.stringify([restrictions, p.values, parameters]), run, 64)
+        : run();
     });
   }
   private async addOrdinaryDocumentScope(read: Pick<TransferScopedRead<TransferDetailQuery>, 'actor' | 'signal'>,

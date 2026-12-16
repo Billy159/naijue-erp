@@ -2,14 +2,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import type { InventoryReader } from '../../../inventory/contracts.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
-import { createProductFullPageHttpReader } from '../../../products/product-page-http-reader.ts';
 import { emptyTransferFilter, type TransferFilterDraft, type TransferListQuery, type TransferWarehouse } from '../../../transfers/contracts.ts';
 import { transferCount, transferPageFacts, transferUpdatedMinute, type TransferPageSize } from '../../../transfers/format.ts';
 import { transferParameters } from '../../../transfers/model.ts';
-import { assertTransferDetailsUnchanged, createTransferYintaiWorkbook, runConcurrent, triggerXlsxDownload } from '../../../transfers/yintai-export.ts';
 import { createHttpJsonQuery, HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import { documentDateOrderMessage } from '../../../documents/date-order-message.ts';
-import { documentRowKey } from '../../../documents/normal-list-reader.ts';
+import { readDocumentListSwrSnapshot, writeDocumentListSwrSnapshot } from '../../../documents/list-swr-cache.ts';
+import { documentRowKey, type OrdinaryTransferPage } from '../../../documents/normal-list-reader.ts';
 import { useDocumentListTotals, renderTransferTotalsSummary } from '../../../documents/document-list-totals.tsx';
 import {
   documentStatusChoices,
@@ -70,15 +69,27 @@ export function TransferListV2(p: {
 }) {
   const query = p.session.list;
   const state = useSyncExternalStore(query.subscribe, query.getSnapshot, query.getSnapshot);
-  const data = state.success?.data;
-  const busy = state.phase === 'loading';
+  const sessionRev = p.session.scope.identity.sessionRevision ?? '';
+  const swrSeed = useMemo(
+    () => readDocumentListSwrSnapshot<OrdinaryTransferPage>('transfers', p.accountId, sessionRev),
+    [p.accountId, sessionRev],
+  );
 
   const [draft, setDraft] = useState<TransferFilterDraft>(() => emptyTransferFilter());
   const [applied, setApplied] = useState<TransferFilterDraft>(() => emptyTransferFilter());
   const [pageSize, setPageSize] = useState<TransferPageSize>(20);
   const [more, setMore] = useState(false);
   const [error, setError] = useState('');
-  const [draftCount, setDraftCount] = useState<number | undefined>(undefined);
+  const [draftCount, setDraftCount] = useState<number | undefined>(() => {
+    if (swrSeed?.draftCount !== undefined) {
+      const n = Number(swrSeed.draftCount);
+      if (Number.isSafeInteger(n) && n >= 0) return n;
+    }
+    return undefined;
+  });
+  const isDefaultFirstPage = pageSize === 20 && JSON.stringify(applied) === JSON.stringify(emptyTransferFilter());
+  const data = state.success?.data ?? (isDefaultFirstPage ? swrSeed ?? undefined : undefined);
+  const busy = state.phase === 'loading' && !data;
   const requestedRef = useRef<{ sequence: number; draft: TransferFilterDraft } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -114,6 +125,13 @@ export function TransferListV2(p: {
       if (requestedRef.current?.sequence === success.sequence) {
         setApplied(nextApplied);
       }
+      if (
+        success.parameters.page === 1
+        && success.parameters.pageSize === 20
+        && JSON.stringify(nextApplied) === JSON.stringify(emptyTransferFilter())
+      ) {
+        writeDocumentListSwrSnapshot('transfers', p.accountId, sessionRev, success.data);
+      }
       const total = success.data.exactTotal !== null ? Number(success.data.exactTotal) : 0;
       const currentPage = success.data.page ?? success.parameters.page;
       const pageSizeNow = success.parameters.pageSize;
@@ -136,6 +154,11 @@ export function TransferListV2(p: {
   // Global pending-review count (DRAFT) for 状态 dropdown badge 全库 N 张
   useEffect(() => {
     if (!p.session.scope.active) return;
+    if (data && 'draftCount' in data && typeof data.draftCount === 'string') {
+      const bundled = Number(data.draftCount);
+      if (Number.isSafeInteger(bundled) && bundled >= 0) setDraftCount(bundled);
+      return;
+    }
     const ctrl = new AbortController();
     const signal = AbortSignal.any([p.session.scope.signal, ctrl.signal]);
     void p.session.readOrdinaryList({
@@ -154,7 +177,7 @@ export function TransferListV2(p: {
       if (Number.isSafeInteger(n) && n >= 0) setDraftCount(n);
     }).catch(() => {});
     return () => ctrl.abort();
-  }, [p.session, state.success?.sequence]);
+  }, [p.session, state.success?.sequence, data]);
 
   useEffect(() => {
     if (state.error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(state.error.kind)) {
@@ -232,8 +255,6 @@ export function TransferListV2(p: {
     setSelectedIds(new Set());
     setBatchNotice('');
   }, [listResetKey, batchMode]);
-
-  const yintaiReader = useMemo(() => createProductFullPageHttpReader(p.http, ['barcodes']), [p.http]);
 
   const eligibleRows = useMemo(() => {
     if (batchMode === 'approve') {
@@ -382,18 +403,27 @@ export function TransferListV2(p: {
     setExportingBatch(true);
     setBatchNotice('');
     setBatchBanner('');
-    const readAll = () => runConcurrent(
-      targets,
-      4,
-      row => p.session.readViewedDetail({
-        parameters: { transferId: entityId('transfer', row.documentId) },
-        signal: combined,
-        identity: p.session.scope.identity,
-        routeInstanceId: p.session.scope.routeInstanceId,
-        entityId: row.documentId,
-      }),
-    );
     try {
+      const [
+        { assertTransferDetailsUnchanged, createTransferYintaiWorkbook, runConcurrent, triggerXlsxDownload },
+        { createProductFullPageHttpReader },
+      ] = await Promise.all([
+        import('../../../transfers/yintai-export.ts'),
+        import('../../../products/product-page-http-reader.ts'),
+      ]);
+      if (combined.aborted) return;
+      const yintaiReader = createProductFullPageHttpReader(p.http, ['barcodes']);
+      const readAll = () => runConcurrent(
+        targets,
+        4,
+        row => p.session.readViewedDetail({
+          parameters: { transferId: entityId('transfer', row.documentId) },
+          signal: combined,
+          identity: p.session.scope.identity,
+          routeInstanceId: p.session.scope.routeInstanceId,
+          entityId: row.documentId,
+        }),
+      );
       const details = await readAll();
       if (combined.aborted) return;
       try {
@@ -436,10 +466,11 @@ export function TransferListV2(p: {
   const totals = useDocumentListTotals({
     scope: p.session.scope,
     busy,
-    filter: state.success?.parameters.filter ?? null,
+    filter: state.success?.parameters.filter ?? (data ? transferParameters(applied, pageSize).filter : null),
     exactTotal: data?.exactTotal ?? null,
     readRevision: data && 'readRevision' in data ? data.readRevision : null,
-    listSequence: state.success?.sequence ?? null,
+    listSequence: state.success?.sequence ?? (data ? 0 : null),
+    bundledTotals: data && 'readRevision' in data ? (data.totals ?? null) : null,
     zeroTotals: { totalQuantity: '0' },
     readTotals: p.session.readTotals,
     onAccessFailure: p.denied,

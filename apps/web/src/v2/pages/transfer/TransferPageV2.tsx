@@ -1,3 +1,4 @@
+import './transfer.css';
 import { useEffect, useMemo, useState } from 'react';
 import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
@@ -6,10 +7,15 @@ import type { ProductionHostConfiguration } from '../../../production-host/confi
 import { transferParameters } from '../../../transfers/model.ts';
 import { emptyTransferFilter } from '../../../transfers/contracts.ts';
 import { createInventoryHttpReader } from '../../../transport/inventory-http-reader.ts';
+import { createLazyV2Page, useIdlePreload } from '../../app/lazy-page.tsx';
 import type { V2Session } from '../../app/runtime.ts';
 import { canLeaveV2Transfer, createV2TransferSession } from './session.ts';
-import { TransferDetailDrawerV2 } from './TransferDetailDrawerV2.tsx';
 import { TransferListV2 } from './TransferListV2.tsx';
+
+const TransferDetailDrawerV2 = createLazyV2Page(
+  () => import('./TransferDetailDrawerV2.tsx').then(m => m.TransferDetailDrawerV2),
+  { fallback: null },
+);
 
 export type TransferRouteState = { mode: 'list' } | { mode: 'create' } | { mode: 'view'; id: string };
 
@@ -21,6 +27,7 @@ export function TransferPageV2(p: {
   registerLeaveGuard?: (fn: () => { readonly canLeave: boolean; readonly blockedTitle?: string; readonly blockedReason?: string; readonly forceDiscard?: () => void }) => void;
   onRouteChange: (next: TransferRouteState) => void;
 }) {
+  useIdlePreload([TransferDetailDrawerV2]);
   const newRequestKey = useMemo(() => () => crypto.randomUUID(), []);
   const transferSession = useMemo(() => createV2TransferSession(p.session, {
     instanceId: `v2-transfer:${p.principal.accountId}`,

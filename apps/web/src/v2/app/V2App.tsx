@@ -2,10 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Input } from '@arco-design/web-react';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
 import { isLabelPrintActive } from '../../labels/api.ts';
-import { UiButton, UiCheckbox, UiModal } from '../ui/controls.tsx';
-import { UiAlertBar } from '../ui/Drawer.tsx';
+import { UiAlertBar, UiButton, UiCheckbox, UiModal } from '../ui/controls.tsx';
 import { UiAppShell, UiSidebar, type UiNavigationGroup } from '../ui/shell.tsx';
-import { preloadV2Component } from './lazy-page.tsx';
+import { V2RouteWorkbenchSkeleton, preloadV2Component } from './lazy-page.tsx';
 import {
   BRAND_MARK,
   BRAND_NAME,
@@ -197,24 +196,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   }, [mutationEpoch]);
 
   useEffect(() => {
-    if (!principal || accessForbidden) return;
-    let cancelled = false;
-    const allowed = V2_ROUTE_REGISTRY.filter(entry => entry.canAccess(principal));
-    const timer = setTimeout(() => {
-      void (async () => {
-        for (const entry of allowed) {
-          if (cancelled) return;
-          await preloadV2Component(entry.component);
-        }
-      })();
-    }, 180);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [principal, accessForbidden]);
-
-  useEffect(() => {
     setExpandedGroups(prev => {
       const next = ensureNavGroupExpanded(prev, activeLoc.entry.key);
       if (next.length !== prev.length) saveExpandedNavGroups(next);
@@ -313,7 +294,25 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const navGroups = useMemo<UiNavigationGroup[]>(() => filterNavGroupsForSubject(principal), [principal]);
 
   if (authState.phase === 'unresolved' || authState.phase === 'resolving' || authState.phase === 'logging-out') {
-    return <div className="nj-theme nj-v2-boot">正在核对登录状态…</div>;
+    return (
+      <div className="nj-theme nj-v2-root">
+        <UiAppShell
+          sidebar={
+            <UiSidebar
+              brandMark={BRAND_MARK}
+              brandName={BRAND_NAME}
+              selectedKey={resolveNavKeyForRoute(activeLoc.entry.key)}
+              expandedGroups={expandedGroups}
+              onExpandedGroupsChange={setExpandedGroups}
+              onNavigate={() => {}}
+              groups={[]}
+            />
+          }
+        >
+          <V2RouteWorkbenchSkeleton />
+        </UiAppShell>
+      </div>
+    );
   }
 
   if (!principal) {

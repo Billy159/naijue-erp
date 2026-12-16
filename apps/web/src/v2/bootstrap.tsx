@@ -6,6 +6,8 @@ import { ConfigProvider } from '@arco-design/web-react';
 import zhCN from '@arco-design/web-react/es/locale/zh-CN';
 
 function clearStartupOverlay(): void {
+  document.getElementById('nj-instant-shell')?.remove();
+  document.getElementById('nj-instant-style')?.remove();
   document.getElementById('nj-startup-shell')?.remove();
   document.getElementById('nj-startup-style')?.remove();
 }
@@ -44,7 +46,7 @@ async function startV2App() {
   void session.auth.resolveSession();
   const initial = resolveV2Hash(location.hash, V2_ROUTE_REGISTRY);
   const initialEntry = initial.kind === 'v2' ? initial.entry : resolveDefaultV2Entry(V2_ROUTE_REGISTRY);
-  if (initialEntry) await preloadV2Component(initialEntry.component);
+  if (initialEntry) void preloadV2Component(initialEntry.component);
   clearStartupOverlay();
   createRoot(rootEl).render(
     <ConfigProvider locale={zhCN} size="default">

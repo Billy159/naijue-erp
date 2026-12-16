@@ -42,10 +42,10 @@ test('production build emits unified V2 index.html, v2.html, replenish-mobile.ht
 
     for (const htmlName of ['index.html', 'v2.html']) {
       const html = fs.readFileSync(path.join(outdir, htmlName), 'utf8');
-      assert.ok(html.includes('/assets/test-verify/v2.css'), `Expected ${htmlName} to reference v2.css`);
-      assert.ok(html.includes('/assets/test-verify/v2.js'), `Expected ${htmlName} to reference v2.js`);
-      assert.ok(html.includes('nj-startup-card'), `Expected ${htmlName} to include branded startup card`);
-      assert.ok(html.includes('__njSessionPrefetch'), `Expected ${htmlName} to start parallel /auth/session preflight`);
+      assert.match(html, /\/assets\/immutable\/v2-[A-F0-9]{8}\.css/, `Expected ${htmlName} to reference immutable content-hashed v2.css`);
+      assert.match(html, /\/assets\/immutable\/v2-[A-F0-9]{8}\.js/, `Expected ${htmlName} to reference immutable content-hashed v2.js`);
+      assert.ok(html.includes('nj-instant-shell') && !html.includes('nj-startup-card'), `Expected ${htmlName} to render instant workbench shell without blocking splash card`);
+      assert.ok(html.includes('__njSessionPrefetch') && html.includes('__njCatalogPrefetch'), `Expected ${htmlName} to start parallel session & catalog preflight in <head>`);
       assert.ok(!html.includes('source-styles/'), `${htmlName} must not load retired legacy source-styles/`);
     }
 

@@ -2,8 +2,9 @@ import type { CurrentFormSku } from '../../../../../../packages/application/src/
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
 import { defaultDocumentFit, standardDocumentFitSkus } from '../../../current-form/document-fit-default.ts';
 import { formatPurchaseDecimal, parsePriceToMinor, type PurchaseBusinessType, type PurchaseDetailDto, type PurchaseSaveLineInput } from '../../../purchases/contracts.ts';
-import type { DocumentSubRouteState } from '../../app/route-registry-core.ts';
+import { parsePurchaseSubRouteHash } from '../../app/route-specs.ts';
 import type { UiSizeMatrixRowError } from '../../ui/index.ts';
+export { parsePurchaseSubRouteHash };
 import { formatPlainTableAmount } from '../../ui/size-matrix-math.ts';
 export const MAX_REVERSIBLE_QTY = 9_223_372_036_854_775_807n;
 export const MAX_ABS_MINOR = 9_999_999_999_999_999_99n;
@@ -22,15 +23,6 @@ export interface PurchaseRowState {
 export interface PurchaseFieldErrors { businessDate?: string; supplier?: string; warehouse?: string; responsible?: string }
 let rowSeq = 1;
 export function freshPurchaseRowKey(): string { return `pu-row-${rowSeq++}`; }
-export function parsePurchaseSubRouteHash(rawHash: string): DocumentSubRouteState {
-  const path = (rawHash.replace(/^#/, '').split('?')[0] ?? '').replace(/^\/+/, '');
-  if (path === 'purchase/new') return { mode: 'create' };
-  const match = /^purchase\/(?:view|edit)\/(.+)$/.exec(path);
-  if (match?.[1]) {
-    try { const id = decodeURIComponent(match[1]); if (id) return { mode: 'view', id }; } catch { return { mode: 'list' }; }
-  }
-  return { mode: 'list' };
-}
 export function normalizePurchaseCellInput(raw: string, businessType: PurchaseBusinessType): string {
   const t = raw.trim();
   if (t === '' || t === '0' || t === '-0' || t === '+0') return '';

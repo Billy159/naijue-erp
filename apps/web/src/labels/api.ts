@@ -8,10 +8,6 @@ import type {
   LabelTemplateListResult,
   LabelTemplateMeta,
 } from '../../../../packages/application/src/label-printing-ports.ts';
-import {
-  checkLabelBridgeCache,
-  putLabelBridgeCache,
-} from '../components/local-print-bridge.ts';
 import { HttpQueryError } from '../transport/http-query.ts';
 
 export type {
@@ -195,6 +191,7 @@ export async function syncTemplatesToLocalBridge(
   const resolvedSha = new Map<string, string>();
   const allHashes = [...new Set([...uniqueByProduct.values()].map(t => t.sha256))];
   if (allHashes.length === 0) return resolvedSha;
+  const { checkLabelBridgeCache, putLabelBridgeCache } = await import('../components/local-print-bridge.ts');
   const cached = new Set(await checkLabelBridgeCache(allHashes, signal));
   for (const [key, meta] of uniqueByProduct.entries()) {
     if (cached.has(meta.sha256)) { resolvedSha.set(key, meta.sha256); continue; }

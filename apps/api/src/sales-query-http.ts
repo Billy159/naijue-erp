@@ -41,9 +41,15 @@ export function createSalesQueryHttpPlugin(options: SalesQueryHttpOptions): Fast
         const requestedMode = detailRoute && options.listProfile === "ordinary-v1" ? request.headers["x-naijue-sales-detail"] : undefined;
         const detailMode = requestedMode === "view-v1" ? "VIEW" : requestedMode === "edit-v1" && options.dependencies.reader.readEditDetail ? "EDIT" : "FULL";
         if (detailRoute) observeSalesDetailMode(detailMode);
-        const result = detailRoute ? await service.readDetail(actor, request.body, controller.signal, detailMode) : await read(actor, request.body, controller.signal);
+        const firstScreenBundle = options.listProfile === "ordinary-v1" && url === "/sales/query"
+          && request.headers["x-naijue-document-first-screen"] === "bundle-v1";
+        const result = detailRoute
+          ? await service.readDetail(actor, request.body, controller.signal, detailMode)
+          : firstScreenBundle
+            ? await service.readList(actor, request.body, controller.signal, true)
+            : await read(actor, request.body, controller.signal);
         return reply.type("application/json").send(exactJson(
-          url === "/sales/query" ? documentListWire(result, request.headers["x-naijue-document-summary"], options.listProfile, request.headers["x-naijue-document-list"], request.headers["x-naijue-sales-return-display"], request.headers["x-naijue-sales-list-categories"], request.headers["x-naijue-document-approval-flags"])
+          url === "/sales/query" ? documentListWire(result, request.headers["x-naijue-document-summary"], options.listProfile, request.headers["x-naijue-document-list"], request.headers["x-naijue-sales-return-display"], request.headers["x-naijue-sales-list-categories"], request.headers["x-naijue-document-approval-flags"], request.headers["x-naijue-document-first-screen"])
           : url === "/sales/totals/query" ? ordinaryDocumentTotalsWire(result)
           : url === "/sales/detail/query" ? salesDetailWire(result, request.headers["x-naijue-document-summary"], request.headers["x-naijue-sales-detail-pricing"], request.headers["x-naijue-sales-print-catalog"]) : result));
       });

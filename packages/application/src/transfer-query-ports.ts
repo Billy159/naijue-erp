@@ -74,7 +74,7 @@ export interface TransferDetail {
 export interface TrustedTransferSnapshotReader {
   readHistory?(read: TransferScopedRead<TransferHistoryQuery>): Promise<TransferHistoryPage>;
   readTotals?(read: TransferScopedRead<OrdinaryTransferTotalsQuery>): Promise<OrdinaryDocumentTotals<OrdinaryTransferTotals>>;
-  readList(read: TransferScopedRead<TransferListQuery>): Promise<TransferListPage | TransferUnifiedListPage | OrdinaryDocumentPage<OrdinaryTransferSummary>>;
+  readList(read: TransferScopedRead<TransferListQuery>, firstScreenBundle?: true): Promise<TransferListPage | TransferUnifiedListPage | OrdinaryDocumentPage<OrdinaryTransferSummary, OrdinaryTransferTotals>>;
   readDetail(read: TransferScopedRead<TransferDetailQuery>, currentListCategories?: true): Promise<TransferDetail>;
   readWarehouses(read: TransferScopedRead<TransferWarehouseQuery>): Promise<TransferWarehousePage>;
 }

@@ -108,7 +108,7 @@ export class PostgresProductQueryReader implements TrustedProductSnapshotReader 
   }
   async readBasics(read: ProductScopedRead<ProductQuery>): Promise<ProductBasicsDto | null> {
     const parameters = parseProductQuery(read.parameters); this.validate(read, parameters);
-    return this.snapshot(read.signal, async query => {
+    return this.snapshot(read.signal, query => this.cached(query, "pq:basics", parameters.productId, async () => {
       const row = oneOrMissing((await query(`SELECT p.id, p.product_code, p.name, p.year, p.system_item_code, p.retail_price::text${this.retainedDelete ? ", p.thickness, p.collar_pants_type" : ""},
         c.name AS category_name, se.name AS season_name, su.name AS supplier_name
         FROM naijue_erp.product p JOIN naijue_erp.product_category c ON c.id = p.category_id
@@ -120,11 +120,11 @@ export class PostgresProductQueryReader implements TrustedProductSnapshotReader 
         yearLabel: row.year === null ? null : String(integerValue(row.year)), systemCode: optionalText(row.system_item_code),
         seasonLabel: optionalText(row.season_name), supplierLabel: optionalText(row.supplier_name), retailPrice: retailPrice(row.retail_price),
         ...(this.retainedDelete ? { thickness: optionalText(row.thickness), collarPantsType: optionalText(row.collar_pants_type) } : {}) };
-    });
+    }, 1024));
   }
   async readSpecifications(read: ProductScopedRead<ProductQuery>): Promise<ProductSpecificationsDto | null> {
     const parameters = parseProductQuery(read.parameters); this.validate(read, parameters);
-    return this.snapshot(read.signal, async query => {
+    return this.snapshot(read.signal, query => this.cached(query, "pq:specs", parameters.productId, async () => {
       const row = oneOrMissing((await query(`SELECT p.id, p.size_group_id, g.name AS size_group_name
         FROM naijue_erp.product p JOIN naijue_erp.size_group g ON g.id = p.size_group_id WHERE p.id = $1::uuid${this.retainedDelete ? " AND p.deleted_at IS NULL" : ""}`, [parameters.productId])).rows);
       if (row === null) return null;
@@ -161,7 +161,7 @@ export class PostgresProductQueryReader implements TrustedProductSnapshotReader 
       });
       return { productId: parameters.productId, sizeGroup: { id: groupId, label: text(row.size_group_name) },
         colors: [...colors.values()], fits: [...fits.values()], sizes, skus };
-    });
+    }, 1024));
   }
   async readImages(read: ProductScopedRead<ProductQuery>): Promise<ProductImageMetadataSet | null> {
     const parameters = parseProductQuery(read.parameters); this.validate(read, parameters);

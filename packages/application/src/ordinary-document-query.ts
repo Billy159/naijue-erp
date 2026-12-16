@@ -8,9 +8,10 @@ export interface OrdinaryDocumentIdentity {
 }
 export type OrdinarySalesSummary = SalesSummary & OrdinaryDocumentIdentity & { readonly currentPureReturn?: true; readonly currentCategoryNames?: readonly string[] };
 export type OrdinaryTransferSummary = TransferSummary & OrdinaryDocumentIdentity;
-export interface OrdinaryDocumentPage<T> {
+export interface OrdinaryDocumentPage<T, TTotals = unknown> {
   readonly profile: 'ORDINARY_DOCUMENT_LIST_V1'; readonly page: number; readonly pageSize: number;
   readonly exactTotal: bigint; readonly readRevision: string; readonly items: readonly T[];
+  readonly draftCount?: bigint; readonly totals?: TTotals;
 }
 export interface OrdinarySalesTotalsQuery { readonly filter: SalesQueryFilter; readonly expectedRevision: string }
 export interface OrdinarySalesTotals extends SalesSummaryQuantities { readonly grossAmount: bigint; readonly orderDiscount: bigint; readonly netDue: bigint }

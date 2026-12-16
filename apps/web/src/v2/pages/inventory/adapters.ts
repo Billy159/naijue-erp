@@ -12,6 +12,13 @@ import type { ProductChoice, UiFilterChoice, UiProductBatchResolveResult, UiProd
 import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 import { buildSupplierChoice } from '../purchase/adapters.ts';
 import { groupRetouchedImages } from '../transfer/adapters.ts';
+import {
+  catalogProductToChoice,
+  readCatalogProductDetailFast,
+  resolveCatalogBatchChoices,
+  searchCatalogPageChoices,
+  useCatalogBootstrapSnapshot,
+} from '../../ui/use-catalog-bootstrap.ts';
 import { buildCategoryFilterChoices, buildCategoryTree, isAllCategoryTreeSelected } from './preferences.ts';
 
 const MAX_CANDIDATE_PAGES = 500;
@@ -318,6 +325,7 @@ export function useInventoryProductPicker(p: {
   selectedIdsRef.current = p.selected.map(s => s.id);
 
   const [pool] = useState(() => new BoundedReadPool());
+  const catalogSnap = useCatalogBootstrapSnapshot(p.scope.identity.accountId);
   const showSupplier = canViewProductSupplier(p.scope.identity);
   const showYear = canViewProductYear(p.scope.identity);
   const categoryKey = useMemo(() => JSON.stringify([...p.categoryIds]), [p.categoryIds]);
@@ -329,7 +337,7 @@ export function useInventoryProductPicker(p: {
     let changed = false;
     for (const item of items) {
       const existing = next.get(item.id);
-      if (!existing || existing.styleCode !== item.styleCode || existing.name !== item.name || existing.disabled !== item.disabled) {
+      if (!existing || existing.category === undefined && item.category !== undefined || existing.styleCode !== item.styleCode || existing.name !== item.name || existing.disabled !== item.disabled) {
         next.set(item.id, { ...existing, ...item });
         changed = true;
       }
@@ -341,13 +349,16 @@ export function useInventoryProductPicker(p: {
     if (!p.selected.length) return;
     const toAdd: ProductChoice[] = [];
     for (const s of p.selected) {
-      if (!cacheRef.current.has(s.id)) {
+      const hit = catalogSnap?.productById.get(s.id);
+      if (hit && (!cacheRef.current.has(s.id) || cacheRef.current.get(s.id)?.category === undefined)) {
+        toAdd.push(catalogProductToChoice(hit, showSupplier, showYear));
+      } else if (!cacheRef.current.has(s.id)) {
         const parts = s.label.trim().split(/\s+/);
         toAdd.push({ id: s.id, styleCode: parts[0] || s.label, name: parts.slice(1).join(' ') || s.label, systemCode: '' });
       }
     }
     if (toAdd.length) mergeChoices(toAdd);
-  }, [p.selected, mergeChoices]);
+  }, [p.selected, catalogSnap, showSupplier, showYear, mergeChoices]);
 
   const toProductChoice = (item: Candidate): ProductChoice => {
     const parts = item.label.trim().split(/\s+/);
@@ -358,31 +369,47 @@ export function useInventoryProductPicker(p: {
     };
   };
 
-  const searchPage = useCallback(async (term: string, page: number, abortSignal: AbortSignal): Promise<UiProductSearchPageResult> => {
-    const signal = AbortSignal.any([p.scope.signal, abortSignal]);
-    try {
-      let res = await p.inventoryReader.readCandidates({
-        parameters: { kind: 'product', search: term, page, pageSize: 20, selectedIds: [], categoryIds: stableCategoryIds },
-        signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: null,
-      });
-      if (signal.aborted) return { ids: [], hasMore: false };
-      if (res.exactTotal === 0 && term !== term.toUpperCase()) {
-        res = await p.inventoryReader.readCandidates({
-          parameters: { kind: 'product', search: term.toUpperCase(), page, pageSize: 20, selectedIds: [], categoryIds: stableCategoryIds },
+  const searchPage = useMemo(() => {
+    const useLocal = Boolean(catalogSnap && stableCategoryIds.length === 0);
+    const fn = async (term: string, page: number, abortSignal: AbortSignal): Promise<UiProductSearchPageResult> => {
+      if (catalogSnap && stableCategoryIds.length === 0) {
+        const { choices, result } = searchCatalogPageChoices(catalogSnap, term, page, false, showSupplier, showYear);
+        mergeChoices(choices);
+        return result;
+      }
+      const signal = AbortSignal.any([p.scope.signal, abortSignal]);
+      try {
+        let res = await p.inventoryReader.readCandidates({
+          parameters: { kind: 'product', search: term, page, pageSize: 20, selectedIds: [], categoryIds: stableCategoryIds },
           signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: null,
         });
         if (signal.aborted) return { ids: [], hasMore: false };
+        if (res.exactTotal === 0 && term !== term.toUpperCase()) {
+          res = await p.inventoryReader.readCandidates({
+            parameters: { kind: 'product', search: term.toUpperCase(), page, pageSize: 20, selectedIds: [], categoryIds: stableCategoryIds },
+            signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: null,
+          });
+          if (signal.aborted) return { ids: [], hasMore: false };
+        }
+        mergeChoices(res.items.map(toProductChoice));
+        const totalNum = Number(res.exactTotal);
+        return { ids: res.items.map(item => item.id), hasMore: page * 20 < res.exactTotal && res.items.length > 0, ...(Number.isSafeInteger(totalNum) ? { total: totalNum } : {}) };
+      } catch (err) {
+        if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
+        throw err;
       }
-      mergeChoices(res.items.map(toProductChoice));
-      const totalNum = Number(res.exactTotal);
-      return { ids: res.items.map(item => item.id), hasMore: page * 20 < res.exactTotal && res.items.length > 0, ...(Number.isSafeInteger(totalNum) ? { total: totalNum } : {}) };
-    } catch (err) {
-      if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      throw err;
-    }
-  }, [p.inventoryReader, p.scope, p.denied, stableCategoryIds, mergeChoices]);
+    };
+    return Object.assign(fn, { instant: useLocal });
+  }, [catalogSnap, showSupplier, showYear, p.inventoryReader, p.scope, p.denied, stableCategoryIds, mergeChoices]);
 
   const resolveBatchCodes = useCallback(async (codes: readonly string[], abortSignal: AbortSignal): Promise<UiProductBatchResolveResult> => {
+    if (catalogSnap && stableCategoryIds.length === 0) {
+      const { matchedChoices, matchedIds, unmatchedCodes } = resolveCatalogBatchChoices(catalogSnap, codes, false, showSupplier, showYear);
+      mergeChoices(matchedChoices);
+      const overflow = new Set([...selectedIdsRef.current, ...matchedIds]).size > 100;
+      p.onBatchMatch?.({ requested: codes.length, matched: matchedIds.length, skipped: unmatchedCodes.length, unmatchedCodes, overflow });
+      return { matchedIds, unmatchedCodes };
+    }
     const signal = AbortSignal.any([p.scope.signal, abortSignal]);
     let requests = 0;
     const lookupExact = async (code: string, searchTerm: string, operationSignal: AbortSignal): Promise<Candidate | null> => {
@@ -426,10 +453,14 @@ export function useInventoryProductPicker(p: {
       if (!signal.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       throw err;
     }
-  }, [p.inventoryReader, p.scope, p.denied, p.onBatchMatch, stableCategoryIds, pool, mergeChoices]);
+  }, [catalogSnap, showSupplier, showYear, p.inventoryReader, p.scope, p.denied, p.onBatchMatch, stableCategoryIds, pool, mergeChoices]);
 
   const readDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
     const signal = AbortSignal.any([p.scope.signal, abortSignal]);
+    if (catalogSnap) {
+      const fast = await readCatalogProductDetailFast(catalogSnap, id, p.productReader, p.scope, signal, showSupplier, showYear, groupRetouchedImages);
+      if (fast) return fast;
+    }
     const req = { parameters: { productId: id }, signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: id };
     try {
       const [basics, specs, images] = await Promise.all([
@@ -459,7 +490,7 @@ export function useInventoryProductPicker(p: {
       if (!signal.aborted && isAccessDenied(err)) p.denied(err);
       throw err;
     }
-  }, [p.productReader, p.scope, p.denied, showSupplier, showYear]);
+  }, [catalogSnap, p.productReader, p.scope, p.denied, showSupplier, showYear]);
 
   const products = useMemo(() => [...cache.values()], [cache]);
   return { products, cache, cacheRef, searchPage, resolveBatchCodes, readDetail };

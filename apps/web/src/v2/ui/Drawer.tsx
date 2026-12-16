@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button, Calendar, Drawer, Dropdown, Menu, Slider, Trigger } from '@arco-design/web-react';
 import dayjs, { type Dayjs } from 'dayjs';
-import { UiButton } from './controls.tsx';
+import { UiAlertBar, UiButton, type UiAlertBarProps } from './controls.tsx';
 import { popupAlign } from './tokens.ts';
 
 export interface UiDrawerProps {
@@ -160,45 +160,7 @@ export function UiDrawer({
   );
 }
 
-export interface UiAlertBarProps {
-  tone?: 'info' | 'warning' | 'danger' | 'success';
-  label?: ReactNode;
-  children: ReactNode;
-  actions?: ReactNode;
-  onClose?: () => void;
-  className?: string;
-}
-
-export function UiAlertBar({
-  tone = 'info',
-  label,
-  children,
-  actions,
-  onClose,
-  className = '',
-}: UiAlertBarProps) {
-  return (
-    <div
-      className={`nj-alert-bar nj-alert-bar--${tone} ${className}`}
-      role={tone === 'danger' ? 'alert' : 'status'}
-    >
-      <div className="nj-alert-bar__main">
-        {label ? <span className="nj-alert-bar__label">{label}</span> : null}
-        <span className="nj-alert-bar__text">{children}</span>
-      </div>
-      {actions || onClose ? (
-        <div className="nj-alert-bar__actions">
-          {actions}
-          {onClose ? (
-            <UiButton type="text" className="nj-alert-bar__close" onClick={onClose} aria-label="关闭提示">
-              ×
-            </UiButton>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
-}
+export { UiAlertBar, type UiAlertBarProps };
 
 export interface UiActionMenuItem {
   key: string;

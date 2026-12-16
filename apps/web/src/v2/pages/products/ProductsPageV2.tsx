@@ -19,6 +19,7 @@ import { canViewProductSupplier, canViewProductYear } from '../../../products/pr
 import { createProductManagementQuery, guardedProductManagementReader } from '../../../products/query-controller.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
+import { createLazyV2Page, useIdlePreload } from '../../app/lazy-page.tsx';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import {
   UiAlertBar,
@@ -45,9 +46,17 @@ import {
   useProductFilterCandidates,
   useProductManagementPicker,
 } from './adapters.ts';
-import { ProductDictModalV2, type DictModalTabKey } from './CataloguePanelsV2.tsx';
+import type { DictModalTabKey } from './CataloguePanelsV2.tsx';
 import { ProductCategorySidebarV2 } from './ProductCategorySidebarV2.tsx';
-import { ProductWorkbenchDrawerV2 } from './ProductWorkbenchDrawerV2.tsx';
+
+const ProductDictModalV2 = createLazyV2Page(
+  () => import('./CataloguePanelsV2.tsx').then(m => m.ProductDictModalV2),
+  { fallback: null },
+);
+const ProductWorkbenchDrawerV2 = createLazyV2Page(
+  () => import('./ProductWorkbenchDrawerV2.tsx').then(m => m.ProductWorkbenchDrawerV2),
+  { fallback: null },
+);
 import {
   SHAPE_LABEL_MAP,
   allowedShapeCodesForCategories,
@@ -61,6 +70,7 @@ import {
 type ProductManagementListItem = ProductManagementListPage['items'][number];
 
 export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
+  useIdlePreload([ProductWorkbenchDrawerV2]);
   const scope = useMemo(() => p.session.reads.createScope(`v2-products:${p.principal.accountId}`), [p.session.reads, p.principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);
 
@@ -733,51 +743,55 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
       </div>
 
       {/* 合拢字典弹窗（颜色 / 尺码组 / 版型 / 季节 / 条码方案） */}
-      <ProductDictModalV2
-        visible={dictModal.visible}
-        initialTab={dictModal.tab}
-        scope={scope}
-        http={p.session.http}
-        principal={p.principal}
-        configuration={p.configuration}
-        onAccessFailure={onAccessFailure}
-        onCatalogueChanged={handleCatalogueChanged}
-        onClose={() => setDictModal(prev => ({ ...prev, visible: false }))}
-      />
+      {dictModal.visible ? (
+        <ProductDictModalV2
+          visible={dictModal.visible}
+          initialTab={dictModal.tab}
+          scope={scope}
+          http={p.session.http}
+          principal={p.principal}
+          configuration={p.configuration}
+          onAccessFailure={onAccessFailure}
+          onCatalogueChanged={handleCatalogueChanged}
+          onClose={() => setDictModal(prev => ({ ...prev, visible: false }))}
+        />
+      ) : null}
 
       {/* 四页签建档 / 只读查看抽屉 */}
-      <ProductWorkbenchDrawerV2
-        visible={drawerState.mode !== 'list'}
-        mode={drawerState.mode === 'list' ? 'view' : drawerState.mode}
-        productId={drawerState.mode === 'view' || drawerState.mode === 'edit' ? drawerState.id : null}
-        reads={p.session.reads}
-        http={p.session.http}
-        principal={p.principal}
-        configuration={p.configuration}
-        categories={categories}
-        onAccessFailure={onAccessFailure}
-        onDirtyChange={d => { drawerDirtyRef.current = d; }}
-        onBusyReasonChange={b => { drawerBusyBlockRef.current = b; }}
-        onSaved={() => {
-          const wasEdit = drawerState.mode === 'edit';
-          drawerDirtyRef.current = false;
-          drawerBusyBlockRef.current = null;
-          openDrawer({ mode: 'list' });
-          if (wasEdit && success) {
-            runListQuery({ ...success.parameters });
-          } else {
-            runListQuery();
-          }
-          void loadCategories();
-          showToast('商品档案已保存。', 'success');
-        }}
-        onCatalogueChanged={handleCatalogueChanged}
-        onClose={() => {
-          drawerDirtyRef.current = false;
-          drawerBusyBlockRef.current = null;
-          openDrawer({ mode: 'list' });
-        }}
-      />
+      {drawerState.mode !== 'list' ? (
+        <ProductWorkbenchDrawerV2
+          visible
+          mode={drawerState.mode}
+          productId={drawerState.mode === 'view' || drawerState.mode === 'edit' ? drawerState.id : null}
+          reads={p.session.reads}
+          http={p.session.http}
+          principal={p.principal}
+          configuration={p.configuration}
+          categories={categories}
+          onAccessFailure={onAccessFailure}
+          onDirtyChange={d => { drawerDirtyRef.current = d; }}
+          onBusyReasonChange={b => { drawerBusyBlockRef.current = b; }}
+          onSaved={() => {
+            const wasEdit = drawerState.mode === 'edit';
+            drawerDirtyRef.current = false;
+            drawerBusyBlockRef.current = null;
+            openDrawer({ mode: 'list' });
+            if (wasEdit && success) {
+              runListQuery({ ...success.parameters });
+            } else {
+              runListQuery();
+            }
+            void loadCategories();
+            showToast('商品档案已保存。', 'success');
+          }}
+          onCatalogueChanged={handleCatalogueChanged}
+          onClose={() => {
+            drawerDirtyRef.current = false;
+            drawerBusyBlockRef.current = null;
+            openDrawer({ mode: 'list' });
+          }}
+        />
+      ) : null}
     </UiListPage>
   );
 }

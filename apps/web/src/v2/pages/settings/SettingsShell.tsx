@@ -1,3 +1,4 @@
+import './settings.css';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Select, Tabs } from '@arco-design/web-react';
 import type { LatestQuery } from '../../../loading/latest-query.ts';

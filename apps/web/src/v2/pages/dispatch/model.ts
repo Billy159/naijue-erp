@@ -2,11 +2,16 @@ import type { AllocationRoute, AnalysisItem, AnalysisProduct, AnalysisRole, Grou
 import { donorPolicy, routeQuantity } from '../../../../../../packages/application/src/merchandise-analysis-engine.ts';
 import { hasAnyStaffRole, type RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
 import type { Filters } from '../../../dispatch/api.ts';
+import {
+  formatDispatchRouteHash,
+  parseDispatchRouteHash,
+  type DispatchRouteState,
+} from '../../app/route-specs.ts';
 import type { UiSelectChoice } from '../../ui/controls.tsx';
 import { orderedWarehouses } from '../../ui/warehouse-order.ts';
 import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 
-export type DispatchRouteState = { readonly mode: 'list' };
+export { formatDispatchRouteHash, parseDispatchRouteHash, type DispatchRouteState };
 export type DispatchFilters = Filters;
 export type DispatchSortCol = DispatchFilters['sortCol'];
 export type DispatchHallSortOrder = 'sold' | 'stock' | 'avgPrice';
@@ -30,8 +35,6 @@ export const HALL_SORT_OPTIONS: readonly { readonly key: DispatchHallSortOrder; 
   { key: 'sold', label: '销量' }, { key: 'stock', label: '现货' }, { key: 'avgPrice', label: '均价' },
 ];
 
-export const parseDispatchRouteHash = (_rawHash: string): DispatchRouteState => ({ mode: 'list' });
-export const formatDispatchRouteHash = (_state: DispatchRouteState): string => '#dispatch-reference';
 export const canAccessDispatchAnalysis = (subject: RoleSubject): boolean => hasAnyStaffRole(subject, 'ADMIN', 'WAREHOUSE', 'FINANCE');
 
 export function sanitizeFiltersForProfit(filters: DispatchFilters, canViewProfit: boolean): DispatchFilters {

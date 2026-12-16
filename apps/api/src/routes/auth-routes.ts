@@ -16,6 +16,7 @@ export interface RegisteredAuthRoutes {
   readonly authenticate: ReturnType<typeof createSalesSessionAuthenticator>;
   readonly authenticateTransfer: ReturnType<typeof createTransferSessionAuthenticator>;
   readonly authenticateParty: ReturnType<typeof createPartySessionAuthenticator>;
+  readonly clearSessionCache: () => void;
 }
 
 export function registerAuthRoutes(
@@ -23,11 +24,13 @@ export function registerAuthRoutes(
   pool: PgPool,
   auth: PostgresReadApiOptions["authentication"],
   capacity: CapacityAdmission,
+  sessionCacheTtlMs = 0,
 ): RegisteredAuthRoutes {
   const work = auth.work!;
   const migrated = auth.credentialCompatibility === "legacy-pbkdf2-v1";
+  const store = new PostgresAuthenticationStore(pool, sessionCacheTtlMs);
   const service = createAuthenticationService({
-    store: new PostgresAuthenticationStore(pool),
+    store,
     now: auth.now,
     policy: auth.policy,
     sessionAdmission: { acquire: signal => capacity.acquire("session", signal) },
@@ -48,5 +51,6 @@ export function registerAuthRoutes(
     authenticate: createSalesSessionAuthenticator(authentication),
     authenticateTransfer: createTransferSessionAuthenticator(authentication),
     authenticateParty: createPartySessionAuthenticator(authentication),
+    clearSessionCache: () => store.clearSessionCache(),
   });
 }
