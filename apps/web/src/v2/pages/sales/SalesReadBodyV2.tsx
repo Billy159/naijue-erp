@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { CurrentSalesReferenceItem } from '../../../../../../packages/application/src/current-form-ports.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import { salesPaymentSummary } from '../../../documents/sales-payment-summary.ts';
@@ -19,7 +19,9 @@ import type {
   DocumentLabelLineInput as SalesLabelLineInput,
   DocumentLabelModalRequest as SalesLabelModalRequest,
 } from '../labels/DocumentLabelModalHostV2.tsx';
+import { SalesMinPriceTd, SalesStockTd } from './SalesPriceInputV2.tsx';
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
+import { findBelowMinimumDetailLines, type SalesStockCellInfo } from './sales-drawer-helpers.ts';
 import {
   formatBalanceText,
   formatCreditLimitText,
@@ -45,7 +47,9 @@ export function SalesReadBodyV2(p: {
     readonly onNoteChange: (note: string) => void;
     readonly onApplyHallWarehouse: (hall: CurrentSalesReferenceItem, warehouse: CurrentSalesReferenceItem) => void;
   };
-  stockHintsByLineId?: Readonly<Record<string, { readonly currentStock: string; readonly afterStock: string; readonly blocking: boolean }>>;
+  stockCellsByLineId?: Readonly<Record<string, SalesStockCellInfo>>;
+  hideWholesalePrices?: boolean;
+  blockBelowMinimumApprove?: boolean;
   onViewProduct: (target: SalesViewedProductTarget) => void;
   onOpenRowLabel: (req: SalesLabelModalRequest) => void;
   onNotice: (msg: string) => void;
@@ -170,6 +174,13 @@ export function SalesReadBodyV2(p: {
   const typeDisplay = h.businessType === 'SALE' ? '销售' : pureReturn ? '退货' : '退货/换货';
   const orderDiscountMinor = BigInt(h.orderDiscount);
   const showRoundOffRead = h.businessType === 'SALE' && orderDiscountMinor > 0n;
+  const showStockCol = h.status === 'DRAFT';
+  const belowMinLineIds = useMemo(() => {
+    if (isVoid) return new Set<string>();
+    const nonRetailDetail = showBalance;
+    if (!p.hideWholesalePrices && nonRetailDetail) return new Set<string>();
+    return new Set(findBelowMinimumDetailLines(p.data).map(item => item.rowKey));
+  }, [isVoid, showBalance, p.hideWholesalePrices, p.data]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 0%', minHeight: 0 }}>
@@ -313,7 +324,9 @@ export function SalesReadBodyV2(p: {
           <div className="td-section-bar">
             <div className="td-section-title">
               <strong>{h.businessType === 'SALE' ? '销售明细' : pureReturn ? '退货明细' : '退换货明细'}</strong>
-              <span className="td-section-sub">共 {d.lines.length} 条</span>
+              <span className="td-section-sub">
+                共 {d.lines.length} 条{showStockCol && n.warehouseName ? ` · 库存按「${n.warehouseName}」` : ''}
+              </span>
             </div>
           </div>
 
@@ -321,15 +334,17 @@ export function SalesReadBodyV2(p: {
             {d.lines.length === 0 ? (
               <div className="nj-matrix__empty">暂无商品明细</div>
             ) : (
-              <div className={`nj-matrix__scroll${p.stockHintsByLineId && Object.keys(p.stockHintsByLineId).length > 0 ? ' has-cell-hints' : ''}`}>
-                <table className="sales-sku-table">
+              <div className="nj-matrix__scroll">
+                <table className={`sales-sku-table${showStockCol ? '' : ' is-readonly-no-stock'}`}>
                   <colgroup>
                     <col className="sales-sku-col-product" />
                     <col className="sales-sku-col-color" />
                     <col className="sales-sku-col-fit" />
                     <col className="sales-sku-col-size" />
+                    {showStockCol ? <col className="sales-sku-col-stock" /> : null}
                     <col className="sales-sku-col-qty" />
                     <col className="sales-sku-col-ref" />
+                    <col className="sales-sku-col-min" />
                     <col className="sales-sku-col-discount" />
                     <col className="sales-sku-col-price" />
                     <col className="sales-sku-col-amount" />
@@ -341,12 +356,14 @@ export function SalesReadBodyV2(p: {
                       <th>颜色</th>
                       <th>版型</th>
                       <th>尺码</th>
-                      <th className="is-right">数量</th>
-                      <th className="is-right">零售价</th>
-                      <th className="is-right">折扣</th>
-                      <th className="is-right">成交单价</th>
-                      <th className="is-right">金额</th>
-                      <th className="is-center">操作</th>
+                      {showStockCol ? <th className="is-right sales-sku-grid-cell sales-sku-ref-head">可用库存</th> : null}
+                      <th className="is-right sales-sku-grid-cell">数量</th>
+                      <th className="is-right sales-sku-grid-cell">零售价</th>
+                      <th className="is-right sales-sku-grid-cell sales-sku-ref-head">最低售价</th>
+                      <th className="is-right sales-sku-grid-cell">折扣</th>
+                      <th className="is-right sales-sku-grid-cell">成交单价</th>
+                      <th className="is-right sales-sku-grid-cell">金额</th>
+                      <th className="is-center sales-sku-grid-cell">操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -360,7 +377,17 @@ export function SalesReadBodyV2(p: {
                       const amtMinor = BigInt(line.lineAmount);
                       const discountText = formatSalesReadOnlyDiscount(line);
                       const active = p.activeRowKey === line.id;
-                      const stockHint = p.stockHintsByLineId?.[line.id];
+                      const stockCell = showStockCol ? p.stockCellsByLineId?.[line.id] : undefined;
+                      const stockShort = Boolean(stockCell?.isShortage);
+                      const whLabel = n.warehouseName ?? '当前出库仓';
+                      const stockTooltip = !stockCell
+                        ? undefined
+                        : stockCell.isShortage
+                          ? `${whLabel}当前库存 ${stockCell.currentStock} 件，审核后预计 ${stockCell.afterStock ?? stockCell.currentStock} 件`
+                          : `${whLabel}当前可用库存 ${stockCell.currentStock} 件${stockCell.afterStock !== null ? `，本单后预计 ${stockCell.afterStock} 件` : ''}`;
+                      const minRaw = p.data.lineMinimumPrices?.[line.id] ?? null;
+                      const isBelowMin = belowMinLineIds.has(line.id);
+                      const minDanger = isBelowMin && h.status === 'DRAFT' && Boolean(p.blockBelowMinimumApprove);
 
                       return (
                         <tr key={line.id} className={active ? 'is-active-view' : undefined}>
@@ -374,39 +401,36 @@ export function SalesReadBodyV2(p: {
                           <td title={color}>{color}</td>
                           <td title={fit}>{fit}</td>
                           <td title={size}>{size}</td>
-                          <td className={`is-right nj-tabular${qtyNeg ? ' sales-neg-num' : ''}${stockHint ? ' nj-mx-cell-err' : ''}`}>
-                            <div className="nj-field-err-wrap">
-                              <span className="sales-sku-qty-ro">{line.quantity}</span>
-                              {stockHint ? (
-                                <span
-                                  className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right${stockHint.blocking ? '' : ' nj-err-bubble--warning'}`}
-                                  role="status"
-                                  title={`当前库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件；审核时将弹出二次确认`}
-                                >
-                                  当前库存 {stockHint.currentStock} 件
-                                </span>
-                              ) : null}
-                            </div>
+                          {showStockCol ? <SalesStockTd {...(stockCell ? { cell: stockCell } : {})} {...(stockTooltip ? { title: stockTooltip } : {})} /> : null}
+                          <td
+                            className={`is-right nj-tabular sales-sku-grid-cell${qtyNeg || stockCell?.blocking ? ' sales-neg-num' : stockShort ? ' sales-warn-num' : ''}`}
+                            title={stockShort ? stockTooltip : undefined}
+                          >
+                            <span className="sales-sku-qty-ro">{line.quantity}</span>
                           </td>
-                          <td className="is-right nj-tabular">
+                          <td className="is-right nj-tabular sales-sku-grid-cell">
                             <span className="sales-mx-ref-val">
                               {line.referencePrice != null ? formatSalesTableMoney(line.referencePrice) : '—'}
                             </span>
                           </td>
-                          <td className="is-right nj-tabular">
+                          <SalesMinPriceTd isGift={line.isGift === true} rawMinPrice={minRaw} isBelowMin={isBelowMin} danger={minDanger} />
+                          <td className="is-right nj-tabular sales-sku-grid-cell">
                             <span className="sales-mx-ref-val">{line.isGift === true ? '—' : (discountText ?? '—')}</span>
                           </td>
-                          <td className="is-right nj-tabular">
-                            <span className={line.isGift === true ? 'sales-mx-ref-val' : undefined}>
+                          <td
+                            className="is-right nj-tabular sales-sku-grid-cell"
+                            title={isBelowMin && minRaw ? `低于最低售价 ¥${minRaw}` : undefined}
+                          >
+                            <span className={line.isGift === true ? 'sales-mx-ref-val' : minDanger ? 'sales-neg-num sales-sku-qty-ro' : isBelowMin ? 'sales-warn-num sales-sku-qty-ro' : undefined}>
                               {formatSalesTableMoney(line.dealPrice)}
                             </span>
                           </td>
-                          <td className="is-right nj-tabular">
+                          <td className="is-right nj-tabular sales-sku-grid-cell">
                             <span className={`sales-mx-amt-val${amtMinor < 0n ? ' is-negative' : ''}`}>
                               {formatSalesTableMoney(amtMinor)}
                             </span>
                           </td>
-                          <td className="is-center">
+                          <td className="is-center sales-sku-grid-cell">
                             <div className="nj-mx-row-actions">
                               <button
                                 type="button"

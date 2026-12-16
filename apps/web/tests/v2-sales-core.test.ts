@@ -38,7 +38,12 @@ import {
   type SalesSettlementInputLike,
 } from '../src/v2/pages/sales/sales-v2-core.ts';
 import { getSalesRowQuantity, V2SalesMatrixSession } from '../src/v2/pages/sales/session.ts';
-import { validateSalesMatrixDraftForSave } from '../src/v2/pages/sales/sales-drawer-helpers.ts';
+import {
+  computeSalesDetailStockCells,
+  computeSalesMatrixStockCells,
+  countShortageStockCells,
+  validateSalesMatrixDraftForSave,
+} from '../src/v2/pages/sales/sales-drawer-helpers.ts';
 import { buildSalesHallChoices } from '../src/v2/pages/sales/adapters.ts';
 import { salesDraftCategories } from '../src/documents/sales-detail-summary.ts';
 import { ReadScope } from '../src/loading/read-scope.ts';
@@ -1499,4 +1504,90 @@ test('negative unit price input: accepted on return/negative-qty sales rows, rej
   assert.equal(compiled.proposal.lines[0]?.dealPrice, '759.00');
   sess.dispose();
   scope.dispose();
+});
+
+test('sales stock cells always display current stock, distinguish shortages, and count only shortages', () => {
+  const prodId = entityId('product', uid(701));
+  const sgId = entityId('sizeGroup', uid(702));
+  const c1 = entityId('color', uid(703));
+  const f1 = entityId('fit', uid(704));
+  const s1 = entityId('size', uid(705));
+  const s2 = entityId('size', uid(706));
+  const s3 = entityId('size', uid(707));
+  const sku1 = entityId('sku', uid(711));
+  const sku2 = entityId('sku', uid(712));
+  const sku3 = entityId('sku', uid(713));
+  const whId = entityId('warehouse', uid(720));
+
+  const makeSku = (id: typeof sku1, sizeId: typeof s1, sizeName: string): CurrentFormSku => ({
+    id, productId: prodId, productCode: 'NJ26W108', productName: '羊毛大衣', skuCode: `SKU-${sizeName}`,
+    colorId: c1, colorName: '炭黑', fitId: f1, fitName: '修身', sizeGroupId: sgId, sizeId, sizeName, barcodeAvailability: 'UNAVAILABLE',
+  });
+  const skus = [makeSku(sku1, s1, 'L'), makeSku(sku2, s2, 'M'), makeSku(sku3, s3, 'XL')];
+  const product: CurrentFormProduct = {
+    id: prodId, code: 'NJ26W108', name: '羊毛大衣', sizeGroupId: sgId, retailPrice: '1680.00', minimumPrice: '880.00', minimumPriceAvailability: 'UNAVAILABLE',
+  };
+  const makeRow = (id: string, sizeId: typeof s1 | null, sizeName: string, qty: string) => ({
+    id,
+    product,
+    phase: 'ready' as const,
+    skus,
+    color: { id: c1, name: '炭黑' },
+    fit: { id: f1, name: '修身' },
+    size: sizeId ? { id: sizeId, name: sizeName } : null,
+    pendingQty: sizeId ? '' : qty,
+    direction: qty.startsWith('-') ? 'NEG' as const : 'POS' as const,
+    pricingRule: 'UNIT_PRICE' as const,
+    dealPrice: '1260.00',
+    discount: '',
+    isGift: false,
+    zeroConfirmed: false,
+    sizeQuantities: sizeId ? { [sizeId]: qty } : {},
+    sourceLineBySize: {},
+  });
+
+  const snap = {
+    warehouseId: whId,
+    allowNegativeStock: true,
+    balances: { [sku1]: '14', [sku2]: '2', [sku3]: '0' },
+  };
+
+  const rows = [
+    makeRow('r-ok', s1, 'L', '2'),           // sufficient stock: 14 -> 12
+    makeRow('r-empty', s3, 'XL', ''),        // zero stock, qty empty -> show 0, not shortage
+    makeRow('r-short-1', s2, 'M', '2'),      // combined with r-short-2: 2+1=3 > 2 -> shortage
+    makeRow('r-short-2', s2, 'M', '1'),
+    makeRow('r-return', s3, 'XL', '-1'),     // return on 0 stock -> adds stock, not shortage
+    makeRow('r-nospec', null, '', '1'),      // spec incomplete -> omitted (renders —)
+  ];
+
+  // Salesperson: blockingOnShortage = true
+  const spCells = computeSalesMatrixStockCells(rows, snap, true);
+  assert.ok(spCells);
+  assert.deepEqual(spCells['r-ok'], { currentStock: '14', afterStock: '12', isZeroOrNegative: false, isShortage: false, blocking: false });
+  assert.deepEqual(spCells['r-empty'], { currentStock: '0', afterStock: null, isZeroOrNegative: true, isShortage: false, blocking: false });
+  assert.deepEqual(spCells['r-short-1'], { currentStock: '2', afterStock: '-1', isZeroOrNegative: false, isShortage: true, blocking: true });
+  assert.deepEqual(spCells['r-short-2'], { currentStock: '2', afterStock: '-1', isZeroOrNegative: false, isShortage: true, blocking: true });
+  assert.deepEqual(spCells['r-return'], { currentStock: '0', afterStock: '1', isZeroOrNegative: true, isShortage: false, blocking: false });
+  assert.equal(spCells['r-nospec'], undefined);
+  assert.equal(countShortageStockCells(spCells), 2);
+
+  // Admin / Warehouse: blockingOnShortage = false (soft warning, still shortage)
+  const adminCells = computeSalesMatrixStockCells(rows, snap, false);
+  assert.equal(adminCells?.['r-short-1']?.isShortage, true);
+  assert.equal(adminCells?.['r-short-1']?.blocking, false);
+  assert.equal(countShortageStockCells(adminCells), 2);
+
+  // Read-only detail stock cells (DRAFT)
+  const detail = sampleDetail();
+  const detailLine = detail.document.lines[0]!;
+  const detailSnap = { warehouseId: detail.document.header.warehouseId, allowNegativeStock: false, balances: { [detailLine.skuId]: '5' } };
+  const okDetailCells = computeSalesDetailStockCells(detail.document.lines, detailSnap, true);
+  assert.deepEqual(okDetailCells?.[detailLine.id], { currentStock: '5', afterStock: '3', isZeroOrNegative: false, isShortage: false, blocking: false });
+  assert.equal(countShortageStockCells(okDetailCells), 0);
+
+  const shortDetailSnap = { warehouseId: detail.document.header.warehouseId, allowNegativeStock: false, balances: { [detailLine.skuId]: '1' } };
+  const shortDetailCells = computeSalesDetailStockCells(detail.document.lines, shortDetailSnap, true);
+  assert.deepEqual(shortDetailCells?.[detailLine.id], { currentStock: '1', afterStock: '-1', isZeroOrNegative: false, isShortage: true, blocking: true });
+  assert.equal(countShortageStockCells(shortDetailCells), 1);
 });

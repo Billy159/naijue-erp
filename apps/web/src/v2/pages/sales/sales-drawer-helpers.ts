@@ -24,9 +24,11 @@ export interface SalesStockSnapshot {
   readonly balances: Readonly<Record<string, string>>;
 }
 
-export interface SalesStockHint {
+export interface SalesStockCellInfo {
   readonly currentStock: string;
-  readonly afterStock: string;
+  readonly afterStock: string | null;
+  readonly isZeroOrNegative: boolean;
+  readonly isShortage: boolean;
   readonly blocking: boolean;
 }
 
@@ -100,62 +102,67 @@ export function findBelowMinimumDetailLines(detail: SalesDetailDto): readonly Sa
   return out;
 }
 
-export function computeSalesMatrixStockHints(
+function buildSalesStockCells(
+  entries: readonly { readonly key: string; readonly skuId: string; readonly qty: bigint | null }[],
+  stockSnap: SalesStockSnapshot,
+  blockingOnShortage: boolean,
+): Readonly<Record<string, SalesStockCellInfo>> | undefined {
+  const netDeltaBySku = new Map<string, bigint>();
+  for (const item of entries) {
+    if (item.qty !== null) netDeltaBySku.set(item.skuId, (netDeltaBySku.get(item.skuId) ?? 0n) - item.qty);
+  }
+  const cells: Record<string, SalesStockCellInfo> = {};
+  for (const item of entries) {
+    const curStr = stockSnap.balances[item.skuId];
+    if (curStr === undefined) continue;
+    const cur = BigInt(curStr);
+    const netDelta = item.qty !== null ? (netDeltaBySku.get(item.skuId) ?? 0n) : null;
+    const after = netDelta !== null ? cur + netDelta : null;
+    const isShortage = item.qty !== null && item.qty > 0n && netDelta !== null && netDelta < 0n && after !== null && after < 0n;
+    cells[item.key] = {
+      currentStock: curStr,
+      afterStock: after !== null ? after.toString() : null,
+      isZeroOrNegative: cur <= 0n,
+      isShortage,
+      blocking: isShortage && blockingOnShortage,
+    };
+  }
+  return Object.keys(cells).length > 0 ? cells : undefined;
+}
+
+export function computeSalesMatrixStockCells(
   rows: readonly SalesMatrixDraftRow[],
   stockSnap: SalesStockSnapshot,
-): Readonly<Record<string, SalesStockHint>> | undefined {
-  const netDeltaBySku = new Map<string, bigint>();
-  const rowMeta: { readonly rowId: string; readonly skuId: string; readonly qty: bigint }[] = [];
+  blockingOnShortage = false,
+): Readonly<Record<string, SalesStockCellInfo>> | undefined {
+  const entries: { readonly key: string; readonly skuId: string; readonly qty: bigint | null }[] = [];
   for (const row of rows) {
     const sizeId = row.size?.id ?? null;
-    const rawQty = (sizeId ? row.sizeQuantities[sizeId] : row.pendingQty)?.trim() ?? '';
-    if (!/^-?[1-9]\d*$/.test(rawQty)) continue;
-    const qty = BigInt(rawQty);
     const sku = row.color && row.fit && row.size
       ? row.skus.find(s => s.colorId === row.color!.id && s.fitId === row.fit!.id && s.sizeId === row.size!.id) ?? null
       : null;
     const skuId = sku?.id ?? (sizeId ? row.sourceLineBySize[sizeId]?.skuId ?? null : null);
     if (!skuId) continue;
-    netDeltaBySku.set(skuId, (netDeltaBySku.get(skuId) ?? 0n) - qty);
-    rowMeta.push({ rowId: row.id, skuId, qty });
+    const rawQty = (sizeId ? row.sizeQuantities[sizeId] : row.pendingQty)?.trim() ?? '';
+    entries.push({ key: row.id, skuId, qty: /^-?[1-9]\d*$/.test(rawQty) ? BigInt(rawQty) : null });
   }
-  const hints: Record<string, SalesStockHint> = {};
-  for (const item of rowMeta) {
-    if (item.qty <= 0n) continue;
-    const netDelta = netDeltaBySku.get(item.skuId) ?? 0n;
-    if (netDelta >= 0n) continue;
-    const curStr = stockSnap.balances[item.skuId];
-    if (curStr === undefined) continue;
-    const after = BigInt(curStr) + netDelta;
-    if (after < 0n) {
-      hints[item.rowId] = { currentStock: curStr, afterStock: after.toString(), blocking: false };
-    }
-  }
-  return Object.keys(hints).length > 0 ? hints : undefined;
+  return buildSalesStockCells(entries, stockSnap, blockingOnShortage);
 }
 
-export function computeSalesDetailStockHints(
+export function computeSalesDetailStockCells(
   lines: SalesDetailDto['document']['lines'],
   stockSnap: SalesStockSnapshot,
-): Readonly<Record<string, SalesStockHint>> | undefined {
-  const netDeltaBySku = new Map<string, bigint>();
-  for (const line of lines) {
-    const qty = BigInt(line.quantity);
-    netDeltaBySku.set(line.skuId, (netDeltaBySku.get(line.skuId) ?? 0n) - qty);
-  }
-  const hints: Record<string, SalesStockHint> = {};
-  for (const line of lines) {
-    if (BigInt(line.quantity) <= 0n) continue;
-    const netDelta = netDeltaBySku.get(line.skuId) ?? 0n;
-    if (netDelta >= 0n) continue;
-    const curStr = stockSnap.balances[line.skuId];
-    if (curStr === undefined) continue;
-    const after = BigInt(curStr) + netDelta;
-    if (after < 0n) {
-      hints[line.id] = { currentStock: curStr, afterStock: after.toString(), blocking: false };
-    }
-  }
-  return Object.keys(hints).length > 0 ? hints : undefined;
+  blockingOnShortage = false,
+): Readonly<Record<string, SalesStockCellInfo>> | undefined {
+  return buildSalesStockCells(
+    lines.map(line => ({ key: line.id, skuId: line.skuId, qty: BigInt(line.quantity) })),
+    stockSnap,
+    blockingOnShortage,
+  );
+}
+
+export function countShortageStockCells(cells: Readonly<Record<string, SalesStockCellInfo>> | undefined): number {
+  return cells ? Object.values(cells).filter(info => info.isShortage).length : 0;
 }
 
 export function parseSalesNegativeStockError(input: {

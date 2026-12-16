@@ -35,8 +35,9 @@ import { SalesProductSidePanelV2, type SalesViewedProductTarget } from './SalesP
 import { SalesReadBodyV2 } from './SalesReadBodyV2.tsx';
 import { SalesScanEditablePaneV2, SalesScanReadOnlyPaneV2 } from './SalesScanPaneV2.tsx';
 import {
-  computeSalesDetailStockHints,
-  computeSalesMatrixStockHints,
+  computeSalesDetailStockCells,
+  computeSalesMatrixStockCells,
+  countShortageStockCells,
   downloadSalesWorkbook,
   findBelowMinimumDetailLines,
   parseSalesNegativeStockError,
@@ -467,16 +468,16 @@ export function SalesDetailDrawerV2(p: {
     };
   }, [stockLookupTarget?.key, scope, session.current]);
 
-  const stockHintsByRowId = useMemo(() => {
+  const stockCellsByRowId = useMemo(() => {
     const activeWhId = matrixState.draft.warehouse?.id ?? null;
     if (!activeMatrix || !stockSnap || !activeWhId || stockSnap.warehouseId !== activeWhId) return undefined;
-    return computeSalesMatrixStockHints(matrixState.draft.rows, stockSnap);
-  }, [activeMatrix, stockSnap, matrixState.draft.warehouse?.id, matrixState.draft.rows]);
+    return computeSalesMatrixStockCells(matrixState.draft.rows, stockSnap, caps.restrictSpecialApprove);
+  }, [activeMatrix, stockSnap, matrixState.draft.warehouse?.id, matrixState.draft.rows, caps.restrictSpecialApprove]);
 
-  const stockHintsByLineId = useMemo(() => {
+  const stockCellsByLineId = useMemo(() => {
     if (activeMatrix || !data || data.document.header.status !== 'DRAFT' || !stockSnap || stockSnap.warehouseId !== data.document.header.warehouseId) return undefined;
-    return computeSalesDetailStockHints(data.document.lines, stockSnap);
-  }, [activeMatrix, data, stockSnap]);
+    return computeSalesDetailStockCells(data.document.lines, stockSnap, caps.restrictSpecialApprove);
+  }, [activeMatrix, data, stockSnap, caps.restrictSpecialApprove]);
 
   const sizeGroupBlocked = Boolean(activeMatrix && footerStats.sizeGroupBlocked);
   const salespersonBelowMin = Boolean(
@@ -1290,8 +1291,8 @@ export function SalesDetailDrawerV2(p: {
           {(() => {
             if (negativeStockModal) return null;
             const activeHintCount = activeMatrix
-              ? Object.keys(stockHintsByRowId ?? {}).length
-              : (h?.status === 'DRAFT' ? Object.keys(stockHintsByLineId ?? {}).length : 0);
+              ? countShortageStockCells(stockCellsByRowId)
+              : (h?.status === 'DRAFT' ? countShortageStockCells(stockCellsByLineId) : 0);
             if (activeHintCount === 0) return null;
             const hintText = activeMatrix
               ? (!caps.restrictSpecialApprove
@@ -1373,7 +1374,7 @@ export function SalesDetailDrawerV2(p: {
             onToggleViewProduct={toggleViewProduct}
             onOpenRowLabel={req => { if (caps.canPrintLabels) setLabelModal(req); }}
             onFooterChange={setFooterStats}
-            {...(stockHintsByRowId ? { stockHintsByRowId } : {})}
+            {...(stockCellsByRowId ? { stockCellsByRowId } : {})}
           />
         ) : invalidDocId ? (
           <UiAlertBar tone="danger" label="地址无效" actions={<UiButton type="primary" onClick={() => onCloseRef.current()}>返回列表</UiButton>}>
@@ -1418,7 +1419,9 @@ export function SalesDetailDrawerV2(p: {
             onOpenRowLabel={req => { if (caps.canPrintLabels) setLabelModal(req); }}
             onNotice={setNotice}
             denied={denied}
-            {...(stockHintsByLineId ? { stockHintsByLineId } : {})}
+            hideWholesalePrices={caps.hideWholesalePrices}
+            blockBelowMinimumApprove={caps.blockBelowMinimumApprove}
+            {...(stockCellsByLineId ? { stockCellsByLineId } : {})}
           />
         )}
       </UiDrawer>
