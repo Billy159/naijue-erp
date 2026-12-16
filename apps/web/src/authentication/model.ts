@@ -151,13 +151,14 @@ export class AuthenticationController {
   }
   async changeOwnPassword(input: PasswordChangeInput): Promise<boolean> {
     if (this.#disposed || this.busy || !this.#state.principal) return false;
-    if (!validPasswordInput(input?.currentPassword) || !validPasswordInput(input?.newPassword)) {
+    if (this.#state.principal.mustChangePassword !== true && !validPasswordInput(input?.currentPassword ?? '') || !validPasswordInput(input?.newPassword)) {
       this.#publish({ ...this.#state, phase: 'error', operation: 'password', error: new AuthClientError('invalid-input'), notice: null }); return false;
     }
     const request = this.#begin('password');
     try {
-      await this.#client.changeOwnPassword(input, request.controller.signal);
+      const result = await this.#client.changeOwnPassword(input, request.controller.signal);
       if (!this.#done(request)) return false;
+      if (result) { this.#authenticated(result.principal, result.expiresAt); return true; }
       this.#identity('password-changed');
       this.#publish({ phase: 'anonymous', principal: null, operation: null, error: null, notice: 'password-changed' }); return true;
     } catch (error: unknown) {

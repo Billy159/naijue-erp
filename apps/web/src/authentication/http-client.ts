@@ -8,7 +8,6 @@ import {
   waitForResponse,
 } from '../transport/http-stream.ts';
 import { AuthClientError, validLoginInput, validPasswordInput, type AuthClient, type AuthenticationPrincipal, type LoginResult } from './contracts.ts';
-
 export interface AuthHttpOptions {
   readonly origin: string;
   readonly basePath: string;
@@ -22,17 +21,19 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
   return value as Record<string, unknown>;
 }
 function principal(value: unknown): AuthenticationPrincipal {
+  const hasMustChangePassword = value !== null && typeof value === 'object' && Object.hasOwn(value, 'mustChangePassword');
   const hasStaffName = value !== null && typeof value === 'object' && Object.hasOwn(value, 'staffName');
   const hasRoles = value !== null && typeof value === 'object' && Object.hasOwn(value, 'roles');
-  const keys = ['accountId', 'staffId', 'loginName', 'role', 'hallId', 'authVersion', ...(hasStaffName ? ['staffName'] : []), ...(hasRoles ? ['roles'] : [])];
+  const keys = [...(hasMustChangePassword ? ['mustChangePassword'] : []), 'accountId', 'staffId', 'loginName', 'role', 'hallId', 'authVersion', ...(hasStaffName ? ['staffName'] : []), ...(hasRoles ? ['roles'] : [])];
   const row = record(value, keys);
   if (typeof row.accountId !== 'string' || typeof row.staffId !== 'string' || typeof row.loginName !== 'string' || !row.loginName
     || new TextEncoder().encode(row.loginName).byteLength > 256 || typeof row.role !== 'string' || !row.role || row.role.length > 1024
     || !Number.isSafeInteger(row.authVersion) || (row.authVersion as number) < 1 || (row.hallId !== null && typeof row.hallId !== 'string')
+    || hasMustChangePassword && typeof row.mustChangePassword !== 'boolean'
     || hasStaffName && typeof row.staffName !== 'string'
     || hasRoles && (!Array.isArray(row.roles) || row.roles.length === 0 || row.roles.some(item => typeof item !== 'string' || !item || item.length > 1024))) throw new AuthClientError('invalid-response');
   try {
-    return Object.freeze({ accountId: entityId('account', row.accountId), staffId: entityId('staff', row.staffId), loginName: row.loginName,
+    return Object.freeze({ ...(hasMustChangePassword ? {mustChangePassword: row.mustChangePassword as boolean} : {}), accountId: entityId('account', row.accountId), staffId: entityId('staff', row.staffId), loginName: row.loginName,
       role: row.role, ...(hasRoles ? { roles: Object.freeze([...(row.roles as string[])]) } : {}),
       hallId: row.hallId === null ? null : entityId('hall', row.hallId), authVersion: row.authVersion as number,
       ...(hasStaffName ? { staffName: row.staffName as string } : {}) });
@@ -47,6 +48,8 @@ function errorKind(status: number, body: unknown): AuthClientError {
   let code: unknown;
   if (body && typeof body === 'object' && 'error' in body && body.error && typeof body.error === 'object' && 'code' in body.error) code = body.error.code;
   if (status === 401) return new AuthClientError(code === 'INVALID_CREDENTIALS' ? 'credentials' : 'unauthenticated');
+  if (status === 422 && code === 'DEFAULT_PASSWORD_FORBIDDEN') return new AuthClientError('default-password');
+  if (status === 422 && code === 'PASSWORD_UNCHANGED') return new AuthClientError('same-password');
   if (status === 422 && code === 'PASSWORD_REJECTED') return new AuthClientError('password-rejected');
   if (status === 403) return new AuthClientError('forbidden');
   if (status === 429 || status === 503) return new AuthClientError('busy');
@@ -98,7 +101,7 @@ export function createAuthHttpClient(options: AuthHttpOptions): AuthClient {
         checkpoint();
         throw errorKind(response.status, data);
       }
-      if (path === '/auth/logout' || path === '/auth/password') {
+      if (path === '/auth/logout' || path === '/auth/password' && response.status === 204) {
         cancelBody(response);
         if (response.status !== 204) throw new AuthClientError('invalid-response');
         const result = validate(undefined); checkpoint(); return result;
@@ -124,8 +127,8 @@ export function createAuthHttpClient(options: AuthHttpOptions): AuthClient {
     }),
     logout: signal => request('/auth/logout', {}, signal, () => undefined),
     async changeOwnPassword(input, signal) {
-      if (!validPasswordInput(input?.currentPassword) || !validPasswordInput(input?.newPassword)) throw new AuthClientError('invalid-input');
-      return request('/auth/password', { currentPassword: input.currentPassword, newPassword: input.newPassword }, signal, () => undefined);
+      if (input?.currentPassword !== undefined && input.currentPassword !== '' && !validPasswordInput(input.currentPassword) || !validPasswordInput(input?.newPassword)) throw new AuthClientError('invalid-input');
+      return request('/auth/password', { currentPassword: input.currentPassword, newPassword: input.newPassword }, signal, value => value === undefined ? undefined : loginResult(value));
     },
   } satisfies AuthClient);
 }

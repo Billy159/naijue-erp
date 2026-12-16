@@ -6,7 +6,6 @@ import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
 import {PostgresCommitNotDispatched} from "./bounded-pool.ts";
 import { booleanValue, integerValue, nullableString, stringValue } from "./codec.ts";
-
 export interface PgAuthenticationResult { readonly rows: Record<string, unknown>[]; readonly rowCount: number | null }
 export interface PgAuthenticationClient {
   query(text: string, values?: unknown[]): Promise<PgAuthenticationResult>;
@@ -17,7 +16,7 @@ type PgPoolCompatibility = Pool extends PgAuthenticationPool ? true : never;
 const pgPoolCompatibility: PgPoolCompatibility = true;
 void pgPoolCompatibility;
 const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
-const ACCOUNT = `SELECT a.id AS account_id, a.staff_id, a.login_name, a.password_hash, a.login_enabled, a.auth_version,
+const ACCOUNT = `SELECT a.id AS account_id, a.staff_id, a.login_name, a.password_hash, a.login_enabled, a.auth_version, a.must_change_password,
   s.role, s.roles, s.employment_status, s.hall_id, s.name AS staff_name
   FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id`;
 const LOGIN_SNAPSHOT = `/* auth:login-snapshot */ SELECT id AS account_id,login_name,password_hash,auth_version
@@ -31,6 +30,7 @@ function decodeIdentity(row: Record<string, unknown>): Omit<AuthenticationAccoun
   const rawRoles = Array.isArray(row.roles) ? row.roles.map(stringValue) : undefined;
   const roles = rawRoles ? (tryNormalizeStaffRoles(rawRoles) ?? (rawRoles.length === 1 && rawRoles[0] === role ? Object.freeze([role]) : Object.freeze([...rawRoles]))) : undefined;
   return { accountId: entityId("account", stringValue(row.account_id)), staffId: entityId("staff", stringValue(row.staff_id)),
+    ...(row.must_change_password === undefined ? {} : {mustChangePassword: booleanValue(row.must_change_password)}),
     loginName: stringValue(row.login_name), loginEnabled: booleanValue(row.login_enabled),
     authVersion: integerValue(row.auth_version), role, ...(roles ? { roles } : {}), employmentStatus: stringValue(row.employment_status),
     hallId: row.hall_id === null ? null : entityId("hall", stringValue(row.hall_id)), hallEnabled: row.hall_enabled === null ? null : booleanValue(row.hall_enabled),
@@ -73,7 +73,7 @@ export class PostgresAuthenticationStore implements AuthenticationStore {
     return this.snapshot(LOGIN_SNAPSHOT, [loginName], decodeLoginSnapshot);
   }
   readSessionSnapshot(tokenHash: string): Promise<AuthenticationSessionSnapshot | undefined> {
-    const load = () => this.snapshot(`/* auth:session-snapshot */ SELECT a.id AS account_id,a.staff_id,a.login_name,a.login_enabled,a.auth_version,
+    const load = () => this.snapshot(`/* auth:session-snapshot */ SELECT a.id AS account_id,a.staff_id,a.login_name,a.login_enabled,a.auth_version,a.must_change_password,
       s.role,s.roles,s.employment_status,s.hall_id,s.name AS staff_name,h.enabled AS hall_enabled,
       se.token_hash,se.account_id AS session_account_id,se.auth_version AS session_auth_version,
       ${stamp('se.created_at')} AS created_at,${stamp('se.expires_at')} AS expires_at,${stamp('se.revoked_at')} AS revoked_at
@@ -107,7 +107,7 @@ export class PostgresAuthenticationStore implements AuthenticationStore {
     return task;
   }
   readPasswordChangeSnapshot(tokenHash: string): Promise<AuthenticationPasswordChangeSnapshot | undefined> {
-    return this.snapshot(`/* auth:password-snapshot */ SELECT a.id AS account_id,a.staff_id,a.login_name,a.password_hash,a.login_enabled,a.auth_version,
+    return this.snapshot(`/* auth:password-snapshot */ SELECT a.id AS account_id,a.staff_id,a.login_name,a.password_hash,a.login_enabled,a.auth_version,a.must_change_password,
       s.role,s.roles,s.employment_status,s.hall_id,s.name AS staff_name,h.enabled AS hall_enabled,
       se.token_hash,se.account_id AS session_account_id,se.auth_version AS session_auth_version,
       ${stamp('se.created_at')} AS created_at,${stamp('se.expires_at')} AS expires_at,${stamp('se.revoked_at')} AS revoked_at
@@ -195,11 +195,11 @@ class PostgresAuthenticationTransaction implements AuthenticationTransaction {
   async changePassword(accountId: EntityId<"account">, expectedAuthVersion: number, expectedPasswordHash: string, passwordHash: string, changedAt: string, loginPassword: string | null = null): Promise<boolean> {
     const account = this.loaded.get(accountId);
     if (!account || account.authVersion !== expectedAuthVersion || account.passwordHash !== expectedPasswordHash) throw new Error("Password change requires its locked current account");
-    const result = await this.query(`UPDATE naijue_erp.user_account SET password_hash = $4, login_password = $6, auth_version = auth_version + 1, version = version + 1, updated_at = $5
+    const result = await this.query(`UPDATE naijue_erp.user_account SET password_hash = $4, login_password = $6, must_change_password = false, auth_version = auth_version + 1, version = version + 1, updated_at = $5
       WHERE id = $1 AND auth_version = $2 AND password_hash = $3`, [accountId, expectedAuthVersion, expectedPasswordHash, passwordHash, changedAt, loginPassword]);
     if (result.rowCount !== 1) return false;
     await this.query("UPDATE naijue_erp.auth_session SET revoked_at = COALESCE(revoked_at, $2) WHERE account_id = $1", [accountId, changedAt]);
-    this.loaded.delete(accountId);
+    this.loaded.set(accountId, {...account, passwordHash, authVersion: expectedAuthVersion + 1, mustChangePassword: false});
     return true;
   }
 }

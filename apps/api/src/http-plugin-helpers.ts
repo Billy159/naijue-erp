@@ -166,7 +166,8 @@ export function installAuthenticatedPlugin<TActor>(app: FastifyInstance, config:
     if (authFailureMessage) {
       try {
         actor = await authenticate(authInput);
-      } catch {
+      } catch (error) {
+        if (error instanceof DomainError && error.code === "PASSWORD_CHANGE_REQUIRED") throw error;
         throw new Error(authFailureMessage);
       }
     } else {
@@ -187,6 +188,7 @@ export function installAuthenticatedPlugin<TActor>(app: FastifyInstance, config:
   });
 
   app.setErrorHandler((error, request, reply) => {
+    if (error instanceof DomainError && error.code === "PASSWORD_CHANGE_REQUIRED") return reply.code(403).send({error: {code: error.code, message: error.message}});
     if (beforeDomainError) {
       const handled = beforeDomainError(error, request, reply);
       if (handled !== undefined) return handled;

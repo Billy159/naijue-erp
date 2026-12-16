@@ -96,7 +96,7 @@ test('HTTP validation rejects oversize/empty inputs without fetching and sanitiz
   await assert.rejects(http.login({ loginName: '', password: 'x' }, signal()), AuthClientError);
   await assert.rejects(http.login({ loginName: '界'.repeat(100), password: 'x' }, signal()), AuthClientError);
   await assert.rejects(http.login({ loginName: 'a', password: '界'.repeat(400) }, signal()), AuthClientError);
-  await assert.rejects(http.changeOwnPassword({ currentPassword: '', newPassword: 'synthetic-new' }, signal()), AuthClientError);
+  await assert.rejects(http.changeOwnPassword({ currentPassword: 'x'.repeat(1025), newPassword: 'synthetic-new' }, signal()), AuthClientError);
   assert.equal(count, 0);
   await assert.rejects(http.login(credentials, signal()), (error: unknown) => {
     assert.ok(error instanceof AuthClientError); assert.equal(error.kind, 'credentials');
@@ -286,4 +286,22 @@ test('client-side failure before fetch starts is reported as client instead of m
     return true;
   });
   assert.equal(fetched, 0);
+});
+test('forced password HTTP strictly decodes optional boolean and model keeps renewed identity', async () => {
+  const forced = {...identity(), mustChangePassword: true};
+  for (const flag of [true, false, 'true', null, 1]) {
+    const http = createAuthHttpClient({origin, basePath: '', fetch: async () => response({principal: {...identity(), mustChangePassword: flag}})});
+    if (typeof flag === 'boolean') assert.equal((await http.session(signal()))?.mustChangePassword, flag);
+    else await assert.rejects(http.session(signal()), {kind: 'invalid-response'});
+  }
+  const http = createAuthHttpClient({origin, basePath: '', fetch: async (_url, init) => {
+    assert.deepEqual(JSON.parse(String(init.body)), {newPassword: 'synthetic-new'}); return response(result(identity('1', 2)));
+  }});
+  const {model} = controller(client({login: async () => result(forced), changeOwnPassword: http.changeOwnPassword}));
+  await model.login(credentials);
+  assert.equal(await model.changeOwnPassword({newPassword: 'synthetic-new'}), true);
+  assert.equal(model.getSnapshot().phase, 'authenticated');
+  assert.equal(model.getSnapshot().principal?.authVersion, 2);
+  assert.equal(model.getSnapshot().principal?.mustChangePassword, undefined);
+  model.dispose();
 });

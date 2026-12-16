@@ -9,7 +9,6 @@ import type { ProductManagementQueryDependencies } from "../../../packages/appli
 import { createProductManagementQueryService } from "../../../packages/application/src/product-management-query-service.ts";
 import { invalidProductManagementQuery } from "../../../packages/application/src/product-management-query-validation.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
-
 export interface ProductManagementQueryAuthenticationInput {
   readonly headers: Readonly<IncomingHttpHeaders>; readonly ip: string; readonly method: string; readonly url: string;
 }
@@ -48,7 +47,7 @@ export function createProductManagementQueryHttpPlugin(options: ProductManagemen
       reads.set(request, state);
       let actor: ActorContext | null;
       try { actor = await awaitRead(authenticate({ headers: Object.freeze({ ...request.headers }), ip: request.ip, method: request.method, url: request.url }), controller.signal, cancelled); }
-      catch (error) { if (controller.signal.aborted) throw cancelled(); throw new Error("Trusted product management authentication failed"); }
+      catch (error) { if (error instanceof DomainError && error.code === "PASSWORD_CHANGE_REQUIRED") throw error; if (controller.signal.aborted) throw cancelled(); throw new Error("Trusted product management authentication failed"); }
       if (actor === null) {
         observeRequestStage("AUTHENTICATION", { code: "UNAUTHENTICATED" });
         return reply.code(401).send({ error: { code: "UNAUTHENTICATED", message: "Authentication required" } });
@@ -90,6 +89,7 @@ export function createProductManagementQueryHttpPlugin(options: ProductManagemen
     app.setErrorHandler((error, _request, reply) => {
       const state = reads.get(_request); state?.bodyCleanup();
       if (reply.sent || reply.raw.destroyed) return;
+      if (error instanceof DomainError && error.code === "PASSWORD_CHANGE_REQUIRED") return reply.code(403).send({error: {code: error.code, message: error.message}});
       if (state && performance.now() >= state.deadline) error = state.cancelled() as typeof error;
       if (error instanceof DomainError) {
         const statuses: Readonly<Record<string, number>> = { INVALID_PRODUCT_MANAGEMENT_QUERY: 400, FORBIDDEN: 403,

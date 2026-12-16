@@ -5,6 +5,7 @@ export interface AuthenticationAccount {
   readonly staffId: EntityId<"staff">;
   readonly loginName: string;
   readonly staffName?: string;
+  readonly mustChangePassword?: boolean;
   readonly passwordHash: string;
   readonly loginEnabled: boolean;
   readonly authVersion: number;
@@ -81,6 +82,7 @@ export interface AuthenticationPrincipal {
   readonly staffId: EntityId<"staff">;
   readonly loginName: string;
   readonly staffName?: string;
+  readonly mustChangePassword?: boolean;
   readonly role: string;
   readonly roles?: readonly string[];
   readonly hallId: EntityId<"hall"> | null;

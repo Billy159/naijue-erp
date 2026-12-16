@@ -331,3 +331,45 @@ describe('表单校验、多角色营业厅规则、未保存离开拦截与审�
     assertOrdered('FinanceCategoriesPageV2.tsx', ["header: '编码'", "header: '项目名称'", "header: '状态'", "header: '说明'", "header: '操作'"]);
   });
 });
+
+describe('首次改密边界与员工复制交互', () => {
+  it('强制改密在业务 shell 挂载前独立返回，不提供取消或关闭入口', () => {
+    const app = readFileSync('apps/web/src/v2/app/V2App.tsx', 'utf8');
+    const screen = readFileSync('apps/web/src/v2/app/ForcedPasswordScreen.tsx', 'utf8');
+    assert.match(app, /mustChangePassword === true \? <ForcedPasswordScreen[^\n]+: <UnrestrictedV2App/);
+    assert.doesNotMatch(screen, /onCancel|onClose|createScope|session\.reads|currentPassword/);
+    for (const text of ['请先修改初始密码', '确认修改并进入系统', '退出登录', "password === '12345678'", 'password.length < 8']) assert.ok(screen.includes(text));
+  });
+  it('三列使用独立复制键、可访问图标和固定尺寸 hover/focus/touch 样式', () => {
+    const page = readFileSync('apps/web/src/v2/pages/settings/StaffPageV2.tsx', 'utf8');
+    const css = readFileSync('apps/web/src/v2/pages/settings/settings.css', 'utf8');
+    for (const field of ['name', 'loginName', 'loginPassword']) assert.ok(page.includes(`copyCell(r, '${field}'`));
+    assert.match(page, /\$\{r.id\}:\$\{field\}/); assert.match(page, /1600/);
+    assert.match(page, /width="14" height="14"/); assert.match(page, /aria-label=\{copied/);
+    assert.match(css, /width: 22px; height: 22px/); assert.match(css, /:focus-visible/); assert.match(css, /@media \(hover: none\)/);
+  });
+  it('clipboard succeeds, and denied/missing clipboard falls back without leaving a textarea', async () => {
+    const {copyStaffText} = await import('../src/v2/pages/settings/staff-copy.ts');
+    const jsdomModule = 'jsdom';
+    const {JSDOM} = await import(jsdomModule);
+    const dom = new JSDOM('<button id="focus">focus</button>');
+    const keys = ['navigator', 'document', 'HTMLElement'] as const;
+    const previous = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
+    let copied = '', fallback = 0;
+    try {
+      Object.defineProperty(globalThis, 'document', {configurable: true, value: dom.window.document});
+      Object.defineProperty(globalThis, 'HTMLElement', {configurable: true, value: dom.window.HTMLElement});
+      Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {clipboard: {async writeText(text: string) {copied = text;}}}});
+      dom.window.document.execCommand = () => {fallback++; return true;};
+      await copyStaffText('姓名'); assert.equal(copied, '姓名'); assert.equal(fallback, 0);
+      Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {clipboard: {async writeText() {throw Error('denied');}}}});
+      await copyStaffText('登录账号'); assert.equal(fallback, 1);
+      Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {}});
+      await copyStaffText('登录密码'); assert.equal(fallback, 2);
+      assert.equal(dom.window.document.querySelector('textarea'), null);
+    } finally {
+      keys.forEach((key, i) => { const descriptor = previous[i]; if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
+      dom.window.close();
+    }
+  });
+});

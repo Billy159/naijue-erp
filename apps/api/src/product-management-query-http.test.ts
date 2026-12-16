@@ -358,3 +358,18 @@ for (const [path, input] of [[paths[0], listInput], [paths[1], candidateInput]] 
         });
     }
 }
+
+test('product management custom authentication preserves password restriction and redacts unexpected provider failures', async t => {
+    for (const restricted of [true, false]) {
+        const f = await fixture(t, {authenticate: async () => {throw restricted
+            ? new DomainError('PASSWORD_CHANGE_REQUIRED', '请先修改初始密码') : new Error('PRIVATE AUTH PROVIDER');}});
+        for (const [path, input] of [[paths[0], listInput], [paths[1], candidateInput]] as const) {
+            const response = await f.post(path, input);
+            assert.equal(response.statusCode, restricted ? 403 : 500);
+            assert.equal(response.json().error.code, restricted ? 'PASSWORD_CHANGE_REQUIRED' : 'INTERNAL_ERROR');
+            if (restricted) assert.equal(response.json().error.message, '请先修改初始密码');
+            assert.ok(!response.body.includes('PRIVATE'));
+        }
+        assert.deepEqual(f.counts(), {policies: 0, reads: 0});
+    }
+});

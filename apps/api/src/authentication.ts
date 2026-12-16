@@ -1,3 +1,4 @@
+import { DomainError } from "../../../packages/domain/src/errors.ts";
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyPluginAsync } from "fastify";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
@@ -10,7 +11,6 @@ import type { LoginAdmission } from './login-admission.ts';
 import { CapacityAdmissionRejected } from './capacity-admission.ts';
 import { observeRequestStage } from './request-diagnostics.ts';
 import { SESSION_REQUEST_RAW } from './http-plugin-helpers.ts';
-
 const COOKIE = "__Host-naijue_session";
 class RequestRejected extends Error {
   readonly code: "INVALID_AUTH_INPUT" | "ORIGIN_REJECTED";
@@ -99,7 +99,7 @@ export function createAuthenticationHttpPlugin(options: AuthenticationHttpOption
       }
       if (error instanceof AuthenticationError) {
         observeRequestStage('AUTHENTICATION', { code: error.code });
-        const status = error.code === "INVALID_AUTH_INPUT" ? 400 : error.code === "PASSWORD_REJECTED" ? 422 : 401;
+        const status = error.code === "INVALID_AUTH_INPUT" ? 400 : ["PASSWORD_REJECTED", "DEFAULT_PASSWORD_FORBIDDEN", "PASSWORD_UNCHANGED"].includes(error.code) ? 422 : 401;
         return reply.code(status).send({ error: { code: error.code, message: error.message } });
       }
       const code = (error as { code?: string }).code;
@@ -157,11 +157,14 @@ export function createAuthenticationHttpPlugin(options: AuthenticationHttpOption
     });
     app.post("/auth/password", { bodyLimit: 8192 }, async (request, reply) => {
       noQuery(request.query); json(request.headers);
-      const body = fields(request.body, ["currentPassword", "newPassword"]);
+      const body = fields(request.body, ["newPassword", ...(Object.hasOwn(request.body ?? {}, "currentPassword") ? ["currentPassword"] : [])]);
       const token = cookieToken(request.headers);
       if (!token) throw new AuthenticationError("UNAUTHENTICATED");
       const work = workSignal(request, reply);
-      try { await service.changeOwnPassword(token, stringField(body, "currentPassword"), stringField(body, "newPassword"), work.signal); }
+      try {
+        const result = await service.changeOwnPassword(token, Object.hasOwn(body, "currentPassword") ? stringField(body, "currentPassword") : undefined, stringField(body, "newPassword"), work.signal);
+        if (result) return reply.header("Set-Cookie", `${COOKIE}=${result.token}; Path=/; HttpOnly; Secure; SameSite=Strict; Expires=${new Date(result.expiresAt).toUTCString()}`).code(200).send({principal: result.principal, expiresAt: result.expiresAt});
+      }
       finally { work.close(); }
       return reply.header("Set-Cookie", clearCookie()).code(204).send();
     });
@@ -172,9 +175,11 @@ export interface SessionRequestInput {
   readonly method: string;
   readonly url: string;
 }
-
+function businessPrincipal(principal: Awaited<ReturnType<AuthenticationService["resolve"]>>) {
+  if (principal?.mustChangePassword === true) throw new DomainError("PASSWORD_CHANGE_REQUIRED", "请先修改初始密码");
+  return principal;
+}
 const perRequestPrincipalCache = new WeakMap<object, Map<string, ReturnType<AuthenticationService["resolve"]>>>();
-
 export async function resolveSessionPrincipal(
   service: Pick<AuthenticationService, "resolve">,
   trustedOrigin: string,
@@ -203,15 +208,14 @@ export async function resolveSessionPrincipal(
         });
         byKey.set(cacheKey, pending);
       }
-      return await pending;
+      return businessPrincipal(await pending);
     }
-    return await service.resolve(token);
+    return businessPrincipal(await service.resolve(token));
   } catch (error) {
     if (error instanceof RequestRejected) return null;
     throw error;
   }
 }
-
 /** Plug directly into SalesHttpOptions.authenticate. Business authorization remains separately mandatory. */
 export function createSalesSessionAuthenticator(options: AuthenticationHttpOptions): (input: SalesAuthenticationInput) => Promise<ActorContext | null> {
   const { service, trustedOrigin } = configuration(options);
