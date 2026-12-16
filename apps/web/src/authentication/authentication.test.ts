@@ -251,3 +251,18 @@ test('absolute monotonic deadline rejects microtask-starved streams and late fet
   await assert.rejects(lateFetch.session(signal()), (error: unknown) => error instanceof AuthClientError && error.kind === 'timeout');
   assert.equal(cancelled, true);
 });
+
+test('client-side failure before fetch starts is reported as client instead of misleading server error', async context => {
+  context.mock.method(performance, 'now', () => {
+    throw new TypeError('SYNTHETIC-LEGACY-CLIENT-MISSING-API');
+  });
+  let fetched = 0;
+  const http = createAuthHttpClient({ origin, basePath: '', fetch: async () => { fetched++; return response(result()); } });
+  await assert.rejects(http.login(credentials, signal()), (error: unknown) => {
+    assert.ok(error instanceof AuthClientError);
+    assert.equal(error.kind, 'client');
+    assert.doesNotMatch(String(error), /SYNTHETIC-LEGACY-CLIENT-MISSING-API/);
+    return true;
+  });
+  assert.equal(fetched, 0);
+});

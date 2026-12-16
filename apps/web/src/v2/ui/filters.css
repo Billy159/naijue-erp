@@ -276,7 +276,10 @@ Arco's size rules otherwise add it again inside InputTag. */
 .nj-popup .arco-select-option-wrapper-selected {
   background: var(--nj-color-option-selected);
 }
-.nj-popup .arco-select-option-wrapper:not(.arco-select-option-wrapper-disabled):hover,.nj-popup .arco-select-option-wrapper:not(.arco-select-option-wrapper-disabled):has(.arco-select-option-hover) {
+.nj-popup .arco-select-option-wrapper:not(.arco-select-option-wrapper-disabled):hover {
+  background: var(--nj-color-fill);
+}
+.nj-popup .arco-select-option-wrapper:not(.arco-select-option-wrapper-disabled):has(.arco-select-option-hover) {
   background: var(--nj-color-fill);
 }
 .nj-popup .arco-select-checkbox {

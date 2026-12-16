@@ -1,0 +1,409 @@
+/**
+ * Runtime compatibility shims for legacy desktop browsers still used in retail stores
+ * (e.g. Windows 7 Chrome/Edge 109, Chromium 86+ based 360/QQ browsers, Safari 14-17.3).
+ *
+ * Every polyfill is strictly guarded so native implementations on modern browsers run untouched.
+ */
+
+function createAbortError(message = 'The operation was aborted.'): Error {
+  if (typeof DOMException === 'function') {
+    try {
+      return new DOMException(message, 'AbortError');
+    } catch {
+      /* Fallback below for older DOMException constructors. */
+    }
+  }
+  const error = new Error(message);
+  error.name = 'AbortError';
+  return error;
+}
+
+function createTimeoutError(): Error {
+  if (typeof DOMException === 'function') {
+    try {
+      return new DOMException('The operation timed out.', 'TimeoutError');
+    } catch {
+      /* Fallback below. */
+    }
+  }
+  const error = new Error('The operation timed out.');
+  error.name = 'TimeoutError';
+  return error;
+}
+
+function signalReason(signal: AbortSignal): unknown {
+  if ('reason' in signal && signal.reason !== undefined) return signal.reason;
+  return createAbortError();
+}
+
+function abortControllerWithReason(controller: AbortController, reason: unknown): void {
+  try {
+    controller.abort(reason);
+  } catch {
+    controller.abort();
+  }
+}
+
+type CleanupEntry = {
+  readonly sources: readonly AbortSignal[];
+  readonly onAbort: () => void;
+};
+
+const cleanupRegistry = typeof FinalizationRegistry === 'function'
+  ? new FinalizationRegistry<CleanupEntry>(entry => {
+      for (const source of entry.sources) {
+        try {
+          source.removeEventListener('abort', entry.onAbort);
+        } catch {
+          /* Ignore detached targets. */
+        }
+      }
+    })
+  : null;
+
+/**
+ * Combines multiple AbortSignals into one that aborts as soon as any input aborts.
+ * Uses native AbortSignal.any when available; otherwise uses a leak-free fallback.
+ */
+export function combineAbortSignals(signals: Iterable<AbortSignal>): AbortSignal {
+  if (typeof AbortSignal === 'function' && typeof (AbortSignal as { any?: unknown }).any === 'function') {
+    return (AbortSignal as unknown as { any(input: Iterable<AbortSignal>): AbortSignal }).any(signals);
+  }
+  return combineAbortSignalsFallback(signals);
+}
+
+export function combineAbortSignalsFallback(signals: Iterable<AbortSignal>): AbortSignal {
+  if (signals === null || signals === undefined || typeof signals[Symbol.iterator] !== 'function') {
+    throw new TypeError('AbortSignal.any requires an iterable of AbortSignal objects.');
+  }
+  const list = Array.from(signals);
+  const unique: AbortSignal[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || typeof item.aborted !== 'boolean' || typeof item.addEventListener !== 'function') {
+      throw new TypeError('AbortSignal.any received a non-AbortSignal element.');
+    }
+    if (item.aborted) {
+      const controller = new AbortController();
+      abortControllerWithReason(controller, signalReason(item));
+      return controller.signal;
+    }
+    if (!unique.includes(item)) unique.push(item);
+  }
+
+  const controller = new AbortController();
+  if (unique.length === 0) return controller.signal;
+
+  const controllerRef = typeof WeakRef === 'function' ? new WeakRef(controller) : null;
+  let settled = false;
+  const detachAll = (listener: () => void) => {
+    for (const source of unique) {
+      try {
+        source.removeEventListener('abort', listener);
+      } catch {
+        /* Ignore detached targets. */
+      }
+    }
+  };
+  const onAbort = function (this: AbortSignal) {
+    if (settled) return;
+    settled = true;
+    detachAll(onAbort);
+    const target = controllerRef ? controllerRef.deref() : controller;
+    if (target && !target.signal.aborted) {
+      abortControllerWithReason(target, signalReason(this));
+    }
+  };
+  for (const source of unique) {
+    source.addEventListener('abort', onAbort, { once: true });
+  }
+  if (cleanupRegistry && controllerRef) {
+    cleanupRegistry.register(controller.signal, { sources: unique, onAbort });
+  }
+  return controller.signal;
+}
+
+function timeoutAbortSignalFallback(milliseconds: number): AbortSignal {
+  const ms = Number(milliseconds);
+  if (!Number.isFinite(ms) || ms < 0) {
+    throw new TypeError('AbortSignal.timeout requires a non-negative finite number of milliseconds.');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    abortControllerWithReason(controller, createTimeoutError());
+  }, ms);
+  const maybeTimer = timer as unknown as { unref?: () => void };
+  maybeTimer.unref?.();
+  return controller.signal;
+}
+
+function defineMethod(target: object, name: PropertyKey, value: unknown): void {
+  Object.defineProperty(target, name, {
+    value,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+}
+
+function structuredCloneFallback<T>(value: T, seen = new WeakMap<object, unknown>()): T {
+  if (value === null || typeof value !== 'object') {
+    if (typeof value === 'function' || typeof value === 'symbol') {
+      throw new TypeError('Cannot clone function or symbol.');
+    }
+    return value;
+  }
+  const objectValue = value as unknown as object;
+  if (seen.has(objectValue)) return seen.get(objectValue) as T;
+
+  if (value instanceof Date) return new Date(value.getTime()) as unknown as T;
+  if (value instanceof RegExp) return new RegExp(value.source, value.flags) as unknown as T;
+  if (value instanceof ArrayBuffer) return value.slice(0) as unknown as T;
+  if (ArrayBuffer.isView(value)) {
+    const view = value as ArrayBufferView;
+    const copiedBytes = new Uint8Array(view.byteLength);
+    copiedBytes.set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+    const bufferCopy = copiedBytes.buffer;
+    if (view instanceof DataView) return new DataView(bufferCopy) as unknown as T;
+    const Ctor = (view as unknown as { constructor: new (buf: ArrayBuffer) => ArrayBufferView }).constructor;
+    return new Ctor(bufferCopy) as unknown as T;
+  }
+  if (Array.isArray(value)) {
+    const out: unknown[] = new Array(value.length);
+    seen.set(objectValue, out);
+    for (let i = 0; i < value.length; i++) {
+      if (i in value) out[i] = structuredCloneFallback(value[i], seen);
+    }
+    return out as unknown as T;
+  }
+  if (value instanceof Map) {
+    const out = new Map<unknown, unknown>();
+    seen.set(objectValue, out);
+    value.forEach((v, k) => {
+      out.set(structuredCloneFallback(k, seen), structuredCloneFallback(v, seen));
+    });
+    return out as unknown as T;
+  }
+  if (value instanceof Set) {
+    const out = new Set<unknown>();
+    seen.set(objectValue, out);
+    value.forEach(v => {
+      out.add(structuredCloneFallback(v, seen));
+    });
+    return out as unknown as T;
+  }
+
+  const out: Record<string, unknown> = Object.getPrototypeOf(objectValue) === null ? Object.create(null) : {};
+  seen.set(objectValue, out);
+  for (const key of Object.keys(objectValue as Record<string, unknown>)) {
+    Object.defineProperty(out, key, {
+      value: structuredCloneFallback((objectValue as Record<string, unknown>)[key], seen),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out as unknown as T;
+}
+
+function randomUuidFallback(getRandomValues: (array: Uint8Array) => Uint8Array): `${string}-${string}-${string}-${string}-${string}` {
+  const bytes = getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex: string[] = [];
+  for (let i = 0; i < 16; i++) {
+    hex.push(bytes[i]!.toString(16).padStart(2, '0'));
+  }
+  return `${hex[0]}${hex[1]}${hex[2]}${hex[3]}-${hex[4]}${hex[5]}-${hex[6]}${hex[7]}-${hex[8]}${hex[9]}-${hex[10]}${hex[11]}${hex[12]}${hex[13]}${hex[14]}${hex[15]}`;
+}
+
+export interface BrowserCompatEnvironment {
+  AbortSignal?: typeof AbortSignal;
+  Object?: typeof Object;
+  Array?: typeof Array;
+  String?: typeof String;
+  structuredClone?: typeof structuredClone;
+  crypto?: {
+    getRandomValues?: (array: Uint8Array) => Uint8Array;
+    randomUUID?: () => string;
+  };
+}
+
+/**
+ * Installs missing modern JS/Web APIs on the given environment (defaults to globalThis).
+ * Safe to call repeatedly; existing native implementations are never overwritten.
+ */
+export function installBrowserCompat(env: BrowserCompatEnvironment = globalThis as unknown as BrowserCompatEnvironment): void {
+  const SignalCtor = env.AbortSignal as (typeof AbortSignal & { any?: unknown; timeout?: unknown }) | undefined;
+  if (typeof SignalCtor === 'function') {
+    if (typeof SignalCtor.any !== 'function') {
+      defineMethod(SignalCtor, 'any', combineAbortSignalsFallback);
+    }
+    if (typeof SignalCtor.timeout !== 'function') {
+      defineMethod(SignalCtor, 'timeout', timeoutAbortSignalFallback);
+    }
+  }
+
+  const ObjectCtor = env.Object as (typeof Object & { hasOwn?: unknown }) | undefined;
+  if (typeof ObjectCtor === 'function' && typeof ObjectCtor.hasOwn !== 'function') {
+    defineMethod(ObjectCtor, 'hasOwn', function hasOwn(target: object, property: PropertyKey): boolean {
+      if (target === null || target === undefined) {
+        throw new TypeError('Cannot convert undefined or null to object');
+      }
+      return Object.prototype.hasOwnProperty.call(Object(target), property);
+    });
+  }
+
+  const ArrayProto = env.Array?.prototype as (unknown[] & Record<string, unknown>) | undefined;
+  if (ArrayProto) {
+    if (typeof ArrayProto.at !== 'function') {
+      defineMethod(ArrayProto, 'at', function at<T>(this: readonly T[], index: number): T | undefined {
+        const len = this.length >>> 0;
+        const n = Math.trunc(Number(index)) || 0;
+        const k = n < 0 ? len + n : n;
+        if (k < 0 || k >= len) return undefined;
+        return this[k];
+      });
+    }
+    if (typeof ArrayProto.findLast !== 'function') {
+      defineMethod(ArrayProto, 'findLast', function findLast<T>(
+        this: readonly T[],
+        predicate: (value: T, index: number, obj: readonly T[]) => unknown,
+        thisArg?: unknown,
+      ): T | undefined {
+        for (let i = (this.length >>> 0) - 1; i >= 0; i--) {
+          const val = this[i]!;
+          if (predicate.call(thisArg, val, i, this)) return val;
+        }
+        return undefined;
+      });
+    }
+    if (typeof ArrayProto.findLastIndex !== 'function') {
+      defineMethod(ArrayProto, 'findLastIndex', function findLastIndex<T>(
+        this: readonly T[],
+        predicate: (value: T, index: number, obj: readonly T[]) => unknown,
+        thisArg?: unknown,
+      ): number {
+        for (let i = (this.length >>> 0) - 1; i >= 0; i--) {
+          if (predicate.call(thisArg, this[i]!, i, this)) return i;
+        }
+        return -1;
+      });
+    }
+    if (typeof ArrayProto.toSorted !== 'function') {
+      defineMethod(ArrayProto, 'toSorted', function toSorted<T>(this: readonly T[], compareFn?: (a: T, b: T) => number): T[] {
+        if (compareFn !== undefined && typeof compareFn !== 'function') {
+          throw new TypeError('The comparison function must be either a function or undefined.');
+        }
+        return Array.from(this).sort(compareFn);
+      });
+    }
+    if (typeof ArrayProto.toReversed !== 'function') {
+      defineMethod(ArrayProto, 'toReversed', function toReversed<T>(this: readonly T[]): T[] {
+        return Array.from(this).reverse();
+      });
+    }
+    if (typeof ArrayProto.toSpliced !== 'function') {
+      defineMethod(ArrayProto, 'toSpliced', function toSpliced<T>(
+        this: readonly T[],
+        start?: number,
+        deleteCount?: number,
+        ...items: T[]
+      ): T[] {
+        const copy = Array.from(this);
+        if (arguments.length === 0) return copy;
+        if (arguments.length === 1) {
+          copy.splice(start!);
+        } else {
+          copy.splice(start!, deleteCount!, ...items);
+        }
+        return copy;
+      });
+    }
+    if (typeof ArrayProto.with !== 'function') {
+      defineMethod(ArrayProto, 'with', function arrayWith<T>(this: readonly T[], index: number, value: T): T[] {
+        const copy = Array.from(this);
+        const len = copy.length;
+        const n = Math.trunc(Number(index)) || 0;
+        const actual = n < 0 ? len + n : n;
+        if (actual < 0 || actual >= len) {
+          throw new RangeError(`Invalid index : ${index}`);
+        }
+        copy[actual] = value;
+        return copy;
+      });
+    }
+  }
+
+  const StringProto = env.String?.prototype as (string & Record<string, unknown>) | undefined;
+  if (StringProto) {
+    if (typeof StringProto.at !== 'function') {
+      defineMethod(StringProto, 'at', function at(this: string, index: number): string | undefined {
+        const s = String(this);
+        const n = Math.trunc(Number(index)) || 0;
+        const k = n < 0 ? s.length + n : n;
+        if (k < 0 || k >= s.length) return undefined;
+        return s.charAt(k);
+      });
+    }
+    if (typeof StringProto.replaceAll !== 'function') {
+      defineMethod(StringProto, 'replaceAll', function replaceAll(
+        this: string,
+        searchValue: string | RegExp,
+        replaceValue: string | ((substring: string, ...args: unknown[]) => string),
+      ): string {
+        if (this === null || this === undefined) {
+          throw new TypeError('String.prototype.replaceAll called on null or undefined');
+        }
+        const str = String(this);
+        if (searchValue instanceof RegExp) {
+          if (!searchValue.global) {
+            throw new TypeError('String.prototype.replaceAll called with a non-global RegExp argument');
+          }
+          return str.replace(searchValue, replaceValue as never);
+        }
+        const search = String(searchValue);
+        if (search.length === 0) {
+          const chars = Array.from(str);
+          if (typeof replaceValue === 'function') {
+            let out = replaceValue('', 0, str);
+            let offset = 0;
+            for (const ch of chars) {
+              offset += ch.length;
+              out += ch + replaceValue('', offset, str);
+            }
+            return out;
+          }
+          const rep = String(replaceValue);
+          return rep + chars.join(rep) + rep;
+        }
+        if (typeof replaceValue === 'function') {
+          let out = '';
+          let pos = 0;
+          while (true) {
+            const idx = str.indexOf(search, pos);
+            if (idx < 0) return out + str.slice(pos);
+            out += str.slice(pos, idx) + String(replaceValue(search, idx, str));
+            pos = idx + search.length;
+          }
+        }
+        const rep = String(replaceValue);
+        return str.split(search).join(rep);
+      });
+    }
+  }
+
+  if (typeof env.structuredClone !== 'function') {
+    env.structuredClone = structuredCloneFallback as typeof structuredClone;
+  }
+
+  const cryptoObj = env.crypto;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function' && typeof cryptoObj.randomUUID !== 'function') {
+    try {
+      defineMethod(cryptoObj, 'randomUUID', () => randomUuidFallback(arr => cryptoObj.getRandomValues!(arr)));
+    } catch {
+      /* Ignore read-only crypto objects on locked-down environments. */
+    }
+  }
+}
+
+installBrowserCompat();

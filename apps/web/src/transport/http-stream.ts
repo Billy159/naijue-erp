@@ -1,3 +1,5 @@
+import { combineAbortSignals } from '../browser-compat.ts';
+
 const DEFAULT_MAX_RESPONSE_CHUNKS = 65_536;
 
 export function boundedResourceOption(
@@ -90,7 +92,7 @@ export function createDeadlineContext(
     timedOut = true;
     controller.abort();
   }, timeoutMs);
-  const signal = AbortSignal.any([callerSignal, controller.signal]);
+  const signal = combineAbortSignals([callerSignal, controller.signal]);
   const isTimedOut = () => timedOut && !callerSignal.aborted;
   const interrupted = () => createInterrupted(isTimedOut());
   // Immediate stream promises can starve the timer's task queue. Check the same
