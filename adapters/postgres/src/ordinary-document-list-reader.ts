@@ -139,23 +139,9 @@ function salesCurrentCategoryNames(value: unknown): readonly string[] {
     && new Set(value).size === value.length, 'INVALID_DATABASE_VALUE', 'Bounded current category labels required');
   return value as string[];
 }
-const DRAFT_APPROVAL_FLAG_SET = new Set(['BELOW_MINIMUM_PRICE', 'GIFT_OR_ZERO', 'INSUFFICIENT_STOCK']);
-function draftApprovalFlags(value: unknown): readonly ('BELOW_MINIMUM_PRICE' | 'GIFT_OR_ZERO' | 'INSUFFICIENT_STOCK')[] | undefined {
-  if (value === undefined || value === null) return undefined;
-  requireDomain(
-    Array.isArray(value)
-    && value.length <= 3
-    && value.every(flag => typeof flag === 'string' && DRAFT_APPROVAL_FLAG_SET.has(flag))
-    && new Set(value).size === value.length,
-    'INVALID_DATABASE_VALUE',
-    'Bounded draft approval flags required',
-  );
-  return value.length > 0 ? (value as ('BELOW_MINIMUM_PRICE' | 'GIFT_OR_ZERO' | 'INSUFFICIENT_STOCK')[]) : undefined;
-}
 function salesSummary(row: Record<string, unknown>): OrdinarySalesSummary {
   const documentId = id('sales', row.id), version = versionFromSql(row.version), q = quantities(row);
   const currentPureReturn = row.stock_basis === 'RUNTIME_LEDGER' && row.business_type === 'RETURN' && row.pure_return_lines === true;
-  const approvalFlags = row.status === 'DRAFT' ? draftApprovalFlags(row.draft_approval_flags) : undefined;
   // The list presents the stored document hall and warehouse. Historical
   // source proof belongs to detail, not to this page's availability.
   return { id: documentId, number: stringValue(row.number), businessType: choice(row.business_type, ['SALE', 'RETURN', 'EXCHANGE']), businessDate: businessDate(stringValue(row.business_date)),
@@ -164,18 +150,15 @@ function salesSummary(row: Record<string, unknown>): OrdinarySalesSummary {
     updatedAt: nullableString(row.updated_at), responsibleStaffId: nullableId('staff', row.responsible_staff_id), responsibleName: nullableString(row.responsible_name), createdByName: nullableString(row.created_by_name),
     hallName: nullableString(row.hall_name), warehouseName: stringValue(row.warehouse_name), customerName: stringValue(row.customer_name), salespersonName: nullableString(row.salesperson_name), ...q, ...(currentPureReturn ? {currentPureReturn:true as const} : {}),
     dataset: 'LIVE', batchId: null, documentId, effectiveVersion: version, productSummary: products(row), categorySummary: categories(row, 'sales', q.quantity === null),
-    ...(row.current_category_names === undefined ? {} : { currentCategoryNames: salesCurrentCategoryNames(row.current_category_names) }),
-    ...(approvalFlags === undefined ? {} : { draftApprovalFlags: approvalFlags }) };
+    ...(row.current_category_names === undefined ? {} : { currentCategoryNames: salesCurrentCategoryNames(row.current_category_names) }) };
 }
 function transferSummary(row: Record<string, unknown>): OrdinaryTransferSummary {
   const documentId = id('transfer', row.id), version = versionFromSql(row.version);
-  const approvalFlags = row.status === 'DRAFT' ? draftApprovalFlags(row.draft_approval_flags) : undefined;
   return { id: documentId, number: stringValue(row.number), businessDate: businessDate(stringValue(row.business_date)), fromWarehouseId: id('warehouse', row.from_warehouse_id), toWarehouseId: id('warehouse', row.to_warehouse_id),
     status: choice(row.status, ['DRAFT', 'APPROVED', 'VOID']), version, createdByAccountId: nullableId('account', row.created_by_account_id), createdAt: nullableString(row.created_at), updatedAt: nullableString(row.updated_at),
     responsibleStaffId: nullableId('staff', row.responsible_staff_id), responsibleName: nullableString(row.responsible_name), createdByName: nullableString(row.created_by_name), approvedByName: nullableString(row.approved_by_name),
     fromWarehouseName: stringValue(row.from_warehouse_name), toWarehouseName: stringValue(row.to_warehouse_name), fromHallName: stringValue(row.from_hall_name), toHallName: stringValue(row.to_hall_name), totalQuantity: exact(row.quantity, true),
-    dataset: 'LIVE', batchId: null, documentId, effectiveVersion: version, productSummary: products(row), categorySummary: categories(row, 'transfers', false),
-    ...(approvalFlags === undefined ? {} : { draftApprovalFlags: approvalFlags }) };
+    dataset: 'LIVE', batchId: null, documentId, effectiveVersion: version, productSummary: products(row), categorySummary: categories(row, 'transfers', false) };
 }
 function canonical(value: unknown): unknown {
   if (typeof value === 'bigint') return value.toString();
@@ -190,8 +173,7 @@ function pageRevision(context: RevisionContext, parameters: Parameters, page: Pa
   const position = pageRevisionVersion
     + parameters.page.toString(16).padStart(pageNumberWidth, '0')
     + parameters.pageSize.toString(16).padStart(pageSizeWidth, '0');
-  const stableRows = page.rows.map(({ draft_approval_flags: _flags, ...rest }) => rest);
-  const content = JSON.stringify(canonical([context.queryIdentity, page.exactTotal, stableRows]));
+  const content = JSON.stringify(canonical([context.queryIdentity, page.exactTotal, page.rows]));
   const proof = createHash('sha256').update(content).digest('hex').slice(0, 64 - position.length - cacheSuffixWidth);
   // Snapshot changes keep the client's cached totals fresh when it rereads an unchanged page.
   const cache = createHash('sha256').update(context.snapshot).digest('hex').slice(0, cacheSuffixWidth);
@@ -274,16 +256,10 @@ function pageSql(kind: Kind, p: Predicate, parameters: Parameters, includeOrderK
     : `page_keys AS MATERIALIZED (SELECT h.id,h.created_at ${authorizedPage}),
        page_headers AS MATERIALIZED (SELECT h.* FROM page_keys k JOIN naijue_erp.${headerTable} h ON h.id=k.id)`;
   return `/* ordinary-document:page:${kind} */ WITH ${pageHeaders},
-    page_lines AS MATERIALIZED (SELECT p.id AS document_id,p.status AS doc_status,p.stock_basis,l.id AS line_id,l.line_no,l.sku_id,l.quantity::numeric AS quantity,${kind === 'sales' ? 'p.warehouse_id AS out_warehouse_id,l.is_gift,l.deal_price,l.line_amount,l.allocated_discount,cp.minimum_price' : 'p.from_warehouse_id AS out_warehouse_id,false AS is_gift'},
+    page_lines AS MATERIALIZED (SELECT p.id AS document_id,p.stock_basis,l.id AS line_id,l.line_no,l.quantity::numeric AS quantity,${kind === 'sales' ? 'l.is_gift' : 'false AS is_gift'},
       s.product_id,l.product_code_snapshot,l.product_name_snapshot,cc.id AS category_id,cc.name AS category_name
       FROM page_headers p JOIN naijue_erp.${lineTable} l ON l.${owner}=p.id AND l.is_current
       LEFT JOIN naijue_erp.sku s ON s.id=l.sku_id LEFT JOIN naijue_erp.product cp ON cp.id=s.product_id LEFT JOIN naijue_erp.product_category cc ON cc.id=cp.category_id),
-    draft_stock_shortage AS (SELECT d.document_id FROM (SELECT document_id,out_warehouse_id,sku_id,sum(quantity) AS net_out FROM page_lines WHERE doc_status='DRAFT' AND stock_basis='RUNTIME_LEDGER' GROUP BY document_id,out_warehouse_id,sku_id HAVING sum(quantity)>0) d LEFT JOIN naijue_erp.inventory_balance ib ON ib.warehouse_id=d.out_warehouse_id AND ib.sku_id=d.sku_id WHERE coalesce(ib.quantity,0)<d.net_out GROUP BY d.document_id),
-    draft_approval_flags AS (SELECT p.id AS document_id,array_remove(ARRAY[${kind === 'sales'
-      ? `CASE WHEN EXISTS (SELECT 1 FROM page_lines pl WHERE pl.document_id=p.id AND (pl.is_gift IS TRUE OR pl.deal_price<=0 OR (pl.quantity>0 AND (pl.line_amount - coalesce(pl.allocated_discount,0))<=0))) THEN 'GIFT_OR_ZERO' END,
-         CASE WHEN EXISTS (SELECT 1 FROM page_lines pl WHERE pl.document_id=p.id AND pl.is_gift IS NOT TRUE AND pl.quantity>0 AND pl.minimum_price IS NOT NULL AND (pl.deal_price<pl.minimum_price OR (pl.line_amount - coalesce(pl.allocated_discount,0)) < (pl.minimum_price * pl.quantity))) THEN 'BELOW_MINIMUM_PRICE' END,
-         CASE WHEN EXISTS (SELECT 1 FROM draft_stock_shortage ds WHERE ds.document_id=p.id) THEN 'INSUFFICIENT_STOCK' END`
-      : `CASE WHEN EXISTS (SELECT 1 FROM draft_stock_shortage ds WHERE ds.document_id=p.id) THEN 'INSUFFICIENT_STOCK' END`}],NULL) AS flags FROM page_headers p WHERE p.status='DRAFT' AND p.stock_basis='RUNTIME_LEDGER'),
     page_metrics AS (${quantityMetrics('page_lines',kind==='sales')}),
     category_groups AS (SELECT document_id,category_id,category_name,min(line_no) AS first_line,
       ${kind === 'sales' ? 'sum(quantity)' : 'CASE WHEN bool_or(product_id IS NULL) THEN NULL ELSE count(DISTINCT product_id) END'} AS value
@@ -304,9 +280,9 @@ function pageSql(kind: Kind, p: Predicate, parameters: Parameters, includeOrderK
       count(*)>3 AS product_has_more FROM previews GROUP BY document_id)
     SELECT ${headerColumns}${includeOrderKey ? ',h.created_at AS list_order_created_at' : ''},${quantity},${kind==='sales'?'q.pure_return_lines,':''}CASE WHEN ps.document_id IS NULL THEN '0' ELSE ps.product_count END AS product_count,
       coalesce(ps.product_items,'[]'::jsonb) AS product_items,coalesce(ps.product_has_more,false) AS product_has_more,
-      coalesce(cs.category_items,'[]'::jsonb) AS category_items,coalesce(cs.category_count,'0') AS category_count,coalesce(cs.category_has_more,false) AS category_has_more${kind === 'sales' ? ',coalesce(cn.names,ARRAY[]::text[]) AS current_category_names' : ''},coalesce(daf.flags,ARRAY[]::text[]) AS draft_approval_flags
+      coalesce(cs.category_items,'[]'::jsonb) AS category_items,coalesce(cs.category_count,'0') AS category_count,coalesce(cs.category_has_more,false) AS category_has_more${kind === 'sales' ? ',coalesce(cn.names,ARRAY[]::text[]) AS current_category_names' : ''}
     FROM page_headers h ${headerJoins} LEFT JOIN naijue_erp.staff responsible ON responsible.id=h.responsible_staff_id LEFT JOIN naijue_erp.staff creator ON creator.id=h.created_by_staff_id
-      LEFT JOIN page_metrics q ON q.document_id=h.id LEFT JOIN product_summaries ps ON ps.document_id=h.id LEFT JOIN category_summaries cs ON cs.document_id=h.id${kind === 'sales' ? ' LEFT JOIN current_category_names cn ON cn.document_id=h.id' : ''} LEFT JOIN draft_approval_flags daf ON daf.document_id=h.id
+      LEFT JOIN page_metrics q ON q.document_id=h.id LEFT JOIN product_summaries ps ON ps.document_id=h.id LEFT JOIN category_summaries cs ON cs.document_id=h.id${kind === 'sales' ? ' LEFT JOIN current_category_names cn ON cn.document_id=h.id' : ''}
     ORDER BY h.created_at DESC NULLS LAST,h.id ASC`;
 }
 function countSql(kind: Kind, p: Predicate): string {

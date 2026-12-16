@@ -59,15 +59,40 @@ test("native sales rules: unknown minimum is not known absent; exact minimum rem
     { code: "BELOW_MINIMUM_PRICE" },
   );
   await rules.assertReferencesAndEconomics(discountedDoc, txFacts({ ...facts, actorRole: "WAREHOUSE", products: [{ ...facts.products[0]!, minimumPrice: minorAmount("125") }] }));
+  // Marked gifts (isGift === true) are allowed for pure SALESPERSON self-approval
   const giftDoc = {
     ...asDoc,
     header: { ...asDoc.header, grossAmount: minorAmount("0"), orderDiscount: minorAmount("0"), netDue: minorAmount("0") },
     lines: asDoc.lines.map(l => ({ ...l, dealPrice: minorAmount("0"), lineAmount: minorAmount("0"), allocatedDiscount: minorAmount("0"), isGift: true })),
     settlements: [],
   };
-  await assert.rejects(async () => rules.assertReferencesAndEconomics(giftDoc, txFacts({ ...facts, actorRole: "SALESPERSON" })), { code: "SALESPERSON_GIFT_OR_ZERO_PRICE_APPROVE_FORBIDDEN" });
+  await rules.assertReferencesAndEconomics(giftDoc, txFacts({ ...facts, actorRole: "SALESPERSON" }));
   await rules.assertReferencesAndEconomics(giftDoc, txFacts({ ...facts, actorRole: "FINANCE" }));
   await rules.assertReferencesAndEconomics(giftDoc, txFacts({ ...facts, actorRole: "SALESPERSON", actorHasFinanceRole: true }));
+  // Normal line + marked gift + small orderDiscount (leaving normal line > 0 and >= min) is allowed for SALESPERSON
+  const mixedGiftDiscountDoc = {
+    ...asDoc,
+    header: { ...asDoc.header, orderDiscount: minorAmount("1"), netDue: minorAmount((asDoc.header.grossAmount - 1n).toString()) },
+    lines: [
+      { ...asDoc.lines[0]!, lineNo: 1, allocatedDiscount: minorAmount("1") },
+      { ...asDoc.lines[0]!, id: sid("salesLine", 909), lineNo: 2, quantity: quantity("1"), dealPrice: minorAmount("0"), lineAmount: minorAmount("0"), allocatedDiscount: minorAmount("0"), isGift: true },
+    ],
+    settlements: asDoc.settlements.map((s, idx) => idx === 0 ? { ...s, amount: minorAmount((s.amount - 1n).toString()) } : s),
+  };
+  await rules.assertReferencesAndEconomics(mixedGiftDiscountDoc, txFacts({ ...facts, actorRole: "SALESPERSON", products: [{ ...facts.products[0]!, minimumPrice: minorAmount("100") }] }));
+  // Non-gift zero-price line (isGift === false, zeroConfirmed === true) remains strictly blocked for pure SALESPERSON
+  const nonGiftZeroDoc = {
+    ...asDoc,
+    header: { ...asDoc.header, grossAmount: minorAmount("0"), orderDiscount: minorAmount("0"), netDue: minorAmount("0") },
+    lines: asDoc.lines.map(l => ({ ...l, dealPrice: minorAmount("0"), lineAmount: minorAmount("0"), allocatedDiscount: minorAmount("0"), isGift: false, zeroConfirmed: true })),
+    settlements: [],
+  };
+  await assert.rejects(
+    async () => rules.assertReferencesAndEconomics(nonGiftZeroDoc, txFacts({ ...facts, actorRole: "SALESPERSON", products: [{ ...facts.products[0]!, minimumPrice: null }] })),
+    { code: "SALESPERSON_GIFT_OR_ZERO_PRICE_APPROVE_FORBIDDEN" },
+  );
+  await rules.assertReferencesAndEconomics(nonGiftZeroDoc, txFacts({ ...facts, actorRole: "WAREHOUSE", products: [{ ...facts.products[0]!, minimumPrice: null }] }));
+  await rules.assertReferencesAndEconomics(nonGiftZeroDoc, txFacts({ ...facts, actorRole: "FINANCE", products: [{ ...facts.products[0]!, minimumPrice: null }] }));
   // 100% orderDiscount wiping a positive line's net amount to 0 (even when product.minimumPrice is null) must be blocked for pure SALESPERSON
   const fullDiscountDoc = {
     ...asDoc,

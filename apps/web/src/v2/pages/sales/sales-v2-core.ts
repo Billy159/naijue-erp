@@ -395,6 +395,18 @@ function expandSalesMatrixLines(rows: readonly SalesMatrixRowLike[]): {
   return { lines, hasAnyNegative, totalGross };
 }
 
+const ZERO_PRICE_MATRIX_BLOCK: SalespersonSpecialBlockInfo = {
+  reason: 'GIFT_OR_ZERO',
+  title: '包含非赠品 0 元商品，营业员无法审核',
+  body: '单据中包含非赠品 0 元（或抹零后 0 元）商品，营业员无法直接审核。你可以先保存草稿，再联系仓库人员、财务人员或管理员审核。',
+};
+
+const ZERO_PRICE_DETAIL_BLOCK: SalespersonSpecialBlockInfo = {
+  reason: 'GIFT_OR_ZERO',
+  title: '包含非赠品 0 元商品，营业员无法审核',
+  body: '单据包含非赠品 0 元（或抹零后 0 元）商品，营业员无法直接审核，请联系仓库人员、财务人员或管理员审核。',
+};
+
 export function detectSalespersonSpecialBlockForMatrix(input: {
   readonly businessType: 'SALE' | 'RETURN' | 'EXCHANGE';
   readonly rows: readonly SalesMatrixRowLike[];
@@ -402,22 +414,9 @@ export function detectSalespersonSpecialBlockForMatrix(input: {
 }): SalespersonSpecialBlockInfo | null {
   for (const row of input.rows) {
     const hasQty = Object.values(row.sizeQuantities).some(raw => /^-?[1-9]\d{0,18}$/.test(raw.trim()));
-    if (!hasQty) continue;
-    if (row.isGift === true) {
-      return {
-        reason: 'GIFT_OR_ZERO',
-        title: '包含赠品或抹零后 0 元商品，营业员无法审核',
-        body: '单据中包含赠品或抹零后 0 元商品，营业员无法直接审核。你可以先保存草稿，再联系仓库人员、财务人员或管理员审核。',
-      };
-    }
+    if (!hasQty || row.isGift === true) continue;
     const { dealMinor } = resolveSalesRowPriceDisplay(row);
-    if (dealMinor === 0n) {
-      return {
-        reason: 'GIFT_OR_ZERO',
-        title: '包含赠品或抹零后 0 元商品，营业员无法审核',
-        body: '单据中包含赠品或抹零后 0 元商品，营业员无法直接审核。你可以先保存草稿，再联系仓库人员、财务人员或管理员审核。',
-      };
-    }
+    if (dealMinor === 0n) return ZERO_PRICE_MATRIX_BLOCK;
   }
   if (input.businessType === 'SALE' && input.orderDiscount) {
     const discountMinor = parseYuanToMinor(input.orderDiscount) ?? 0n;
@@ -431,13 +430,7 @@ export function detectSalespersonSpecialBlockForMatrix(input: {
         for (const [index, entry] of lines.entries()) {
           if (entry.qty <= 0n || entry.dealMinor === null || entry.row.isGift === true) continue;
           const allocated = allocatedShares[index] ?? 0n;
-          if (entry.lineAmount - allocated <= 0n) {
-            return {
-              reason: 'GIFT_OR_ZERO',
-              title: '包含赠品或抹零后 0 元商品，营业员无法审核',
-              body: '单据中包含赠品或抹零后 0 元商品，营业员无法直接审核。你可以先保存草稿，再联系仓库人员、财务人员或管理员审核。',
-            };
-          }
+          if (entry.lineAmount - allocated <= 0n) return ZERO_PRICE_MATRIX_BLOCK;
         }
       }
     }
@@ -446,12 +439,8 @@ export function detectSalespersonSpecialBlockForMatrix(input: {
 }
 
 export function detectSalespersonSpecialBlockForDetail(detail: SalesDetailDto): SalespersonSpecialBlockInfo | null {
-  if (detail.document.lines.some(line => line.isGift === true || BigInt(line.dealPrice) === 0n)) {
-    return {
-      reason: 'GIFT_OR_ZERO',
-      title: '包含赠品或抹零后 0 元商品，营业员无法审核',
-      body: '单据包含赠品或抹零后 0 元商品，营业员无法直接审核，请联系仓库人员、财务人员或管理员审核。',
-    };
+  if (detail.document.lines.some(line => line.isGift !== true && BigInt(line.dealPrice) <= 0n)) {
+    return ZERO_PRICE_DETAIL_BLOCK;
   }
   if (detail.document.header.businessType === 'SALE') {
     const discountMinor = BigInt(detail.document.header.orderDiscount);
@@ -475,17 +464,11 @@ export function detectSalespersonSpecialBlockForDetail(detail: SalesDetailDto): 
         }
       }
       for (const [index, line] of detail.document.lines.entries()) {
-        if (BigInt(line.quantity) <= 0n) continue;
+        if (line.isGift === true || BigInt(line.quantity) <= 0n) continue;
         const allocated = line.allocatedDiscount !== null
           ? BigInt(line.allocatedDiscount)
           : (computedShares ? (computedShares[index] ?? 0n) : 0n);
-        if (BigInt(line.lineAmount) - allocated <= 0n) {
-          return {
-            reason: 'GIFT_OR_ZERO',
-            title: '包含赠品或抹零后 0 元商品，营业员无法审核',
-            body: '单据包含赠品或抹零后 0 元商品，营业员无法直接审核，请联系仓库人员、财务人员或管理员审核。',
-          };
-        }
+        if (BigInt(line.lineAmount) - allocated <= 0n) return ZERO_PRICE_DETAIL_BLOCK;
       }
     }
   }

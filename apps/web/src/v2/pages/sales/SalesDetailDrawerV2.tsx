@@ -1328,18 +1328,39 @@ export function SalesDetailDrawerV2(p: {
             const activeHintCount = activeMatrix
               ? countShortageStockCells(stockCellsByRowId)
               : (h?.status === 'DRAFT' ? countShortageStockCells(stockCellsByLineId) : 0);
-            if (activeHintCount === 0) return null;
-            const hintText = activeMatrix
-              ? (!caps.restrictSpecialApprove
-                  ? `当前有 ${activeHintCount} 款商品超出出库仓库存，仍可正常保存草稿；审核时将弹出二次确认。`
-                  : `当前有 ${activeHintCount} 款商品超出出库仓库存，营业员无法负库存审核；可先保存草稿后由仓库人员、财务或管理员核对审核。`)
-              : (!caps.restrictSpecialApprove
-                  ? `当前有 ${activeHintCount} 款商品超出出库仓库存，审核时将弹出二次确认。`
-                  : `当前有 ${activeHintCount} 款商品超出出库仓库存，营业员无法负库存审核，请联系仓库人员、财务或管理员核对审核。`);
+            const activeZeroBlock = activeMatrix
+              ? detectSalespersonSpecialBlockForMatrix({ businessType: matrixState.draft.businessType, orderDiscount: matrixState.draft.orderDiscount, rows: matrixState.draft.rows.map(r => ({ ...r, key: r.id })) })
+              : (data && h?.status === 'DRAFT' ? detectSalespersonSpecialBlockForDetail(data) : null);
+            const roBelowMin = !activeMatrix && data && h?.status === 'DRAFT'
+              ? ((!caps.hideWholesalePrices && Boolean(data.customerPricing && (data.customerPricing.isHallDefaultCustomer !== undefined ? !data.customerPricing.isHallDefaultCustomer : data.customerPricing.priceTier !== 'retail_price'))) ? [] : findBelowMinimumDetailLines(data))
+              : [];
             return (
-              <UiAlertBar tone="warning" label="负库存提示">
-                {hintText}
-              </UiAlertBar>
+              <>
+                {activeHintCount > 0 ? (
+                  <UiAlertBar tone={caps.restrictSpecialApprove ? 'danger' : 'warning'} label="负库存提示">
+                    {activeMatrix
+                      ? (!caps.restrictSpecialApprove
+                          ? `当前有 ${activeHintCount} 款商品超出出库仓库存，仍可正常保存草稿；审核时将弹出二次确认。`
+                          : `当前有 ${activeHintCount} 款商品超出出库仓库存，营业员无法负库存审核；可先保存草稿后由仓库人员、财务或管理员核对审核。`)
+                      : (!caps.restrictSpecialApprove
+                          ? `当前有 ${activeHintCount} 款商品超出出库仓库存，审核时将弹出二次确认。`
+                          : `当前有 ${activeHintCount} 款商品超出出库仓库存，营业员无法负库存审核，请联系仓库人员、财务或管理员核对审核。`)}
+                  </UiAlertBar>
+                ) : null}
+                {roBelowMin.length > 0 ? (
+                  <UiAlertBar tone={caps.blockBelowMinimumApprove ? 'danger' : 'warning'} label="最低售价">
+                    {roBelowMin.map(b => `${b.productLabel} ${b.afterOrderDiscount ? '抹零折算价' : '成交价'} ¥${b.dealPrice} 低于最低售价 ¥${b.minimumPrice}`).join('；')}。
+                    {caps.blockBelowMinimumApprove ? '营业员无法审核，请联系仓库人员、财务或管理员核对审核。' : '请确认价格无误后再审核。'}
+                  </UiAlertBar>
+                ) : null}
+                {activeZeroBlock ? (
+                  <UiAlertBar tone={caps.restrictSpecialApprove ? 'danger' : 'warning'} label="非赠品 0 元">
+                    {caps.restrictSpecialApprove
+                      ? '单据包含非赠品 0 元（或抹零后 0 元）商品，营业员无法审核；如属赠品请点「赠品」标记，否则请先保存草稿并联系仓库人员、财务或管理员核对审核。'
+                      : '单据包含非赠品 0 元（或抹零后 0 元）商品，请确认价格或是否需标记为赠品后再审核。'}
+                  </UiAlertBar>
+                ) : null}
+              </>
             );
           })()}
 

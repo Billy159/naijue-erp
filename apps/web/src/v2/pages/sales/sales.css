@@ -25,8 +25,7 @@
 /* 销货单列表紧致列间距：11 列在 1278px/1440px 下不裁切最右操作列，金额列与更新时间留出清晰间距 */
 .sales-list-page .nj-table th, .sales-list-page .nj-table td { padding-left: 8px; padding-right: 8px; }
 .sales-list-page .nj-table th.sales-money-col, .sales-list-page .nj-table td.sales-money-col { padding-right: 18px; }
-.sales-list-page .nj-table td:not(.sales-items-col):not(.sales-status-col) { max-width: 156px; overflow: hidden; text-overflow: ellipsis; }
-.sales-list-page .nj-table td.sales-status-col { max-width: none; overflow: visible; white-space: normal; }
+.sales-list-page .nj-table td:not(.sales-items-col) { max-width: 156px; overflow: hidden; text-overflow: ellipsis; }
 .sales-list-page .nj-table td.sales-items-col, .sales-list-page .nj-native-table td.sales-items-col { max-width: none; overflow: visible; }
 
 /* 统一 24 栅格三行式表头（无隔线，所有列竖线 0px 上下严格对齐）：

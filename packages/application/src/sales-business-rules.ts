@@ -111,9 +111,9 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
     requireDomain(lines.length > 0, "INVALID_LINES", "At least one actual sales line is required");
     if (forbidGiftAndZeroPrice) {
       requireDomain(
-        lines.every(line => line.isGift !== true && line.dealPrice > 0n),
+        lines.every(line => line.isGift === true || line.dealPrice > 0n),
         "SALESPERSON_GIFT_OR_ZERO_PRICE_APPROVE_FORBIDDEN",
-        "包含赠品或 0 元商品的销货单，营业员无法审核，请保存草稿并联系仓库人员、财务人员或管理员审核",
+        "包含非赠品 0 元商品的销货单，营业员无法审核，请保存草稿并联系仓库人员、财务人员或管理员审核",
       );
     }
     const products = new Map<EntityId<"product">, ProductSalesPricingFacts>();
@@ -160,13 +160,13 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
     }
     if (forbidGiftAndZeroPrice) {
       for (const [index, line] of lines.entries()) {
-        if (line.quantity <= 0n) continue;
+        if (line.isGift === true || line.quantity <= 0n) continue;
         const effectiveAllocated = historicalSigned ? (line.allocatedDiscount ?? 0n) : shares[index]!;
         const netLineAmount = line.lineAmount - effectiveAllocated;
         requireDomain(
           netLineAmount > 0n,
           "SALESPERSON_GIFT_OR_ZERO_PRICE_APPROVE_FORBIDDEN",
-          "包含赠品或抹零后 0 元商品的销货单，营业员无法审核，请保存草稿并联系仓库人员、财务人员或管理员审核",
+          "包含非赠品 0 元（含抹零后 0 元）商品的销货单，营业员无法审核，请保存草稿并联系仓库人员、财务人员或管理员审核",
         );
       }
     }
