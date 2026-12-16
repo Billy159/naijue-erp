@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { beijingTodayIso, type PerformancePeriodMode, type SalesPerformanceHallDetail, type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStyleItem, type SaveWecomPerformanceSettingsInput, type WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
+import { beijingTodayIso, type WecomPushPreviewView, type PerformancePeriodMode, type SalesPerformanceHallDetail, type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStyleItem, type SaveWecomPerformanceSettingsInput, type WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { createSalesPerformanceHttpClient, SalesPerformanceHttpError } from '../../../sales-performance/client.ts';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDataTable, UiEmpty, UiFilterField, UiFilterRegion, UiFilterSelect, UiListPage, UiPageHeader, UiSortHeading, UiStatusTag, UiSwitch, type UiDataColumn } from '../../ui/index.ts';
@@ -24,6 +24,8 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
   const [report, setReport] = useState<SalesPerformanceReport | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null), [exportingMain, setExportingMain] = useState(false), [notice, setNotice] = useState<{ readonly tone: 'success' | 'danger'; readonly text: string } | null>(null);
   const [selectedHallKey, setSelectedHallKey] = useState<string | null>(null), [selectedHallFallbackName, setSelectedHallFallbackName] = useState(''), [detail, setDetail] = useState<SalesPerformanceHallDetail | null>(null), [detailLoading, setDetailLoading] = useState(false), [detailError, setDetailError] = useState<string | null>(null), [exportingDetail, setExportingDetail] = useState(false);
   const [wecomSettings, setWecomSettings] = useState<WecomPerformanceSettingsView | null>(null), [wecomOpen, setWecomOpen] = useState(false), [wecomSaving, setWecomSaving] = useState(false), [wecomPushing, setWecomPushing] = useState(false), [wecomError, setWecomError] = useState<string | null>(null);
+  const [wecomPreview, setWecomPreview] = useState<WecomPushPreviewView | null>(null), [previewError, setPreviewError] = useState<string | null>(null);
+  useEffect(() => { setWecomPreview(null); setPreviewError(null); if (!wecomOpen || !isAdmin) return; const ac = new AbortController(); void client.getWecomPreview({ mode, date: anchorDate }, ac.signal).then(v => { if (!ac.signal.aborted) setWecomPreview(v); }).catch(() => { if (!ac.signal.aborted) setPreviewError('战报预览加载失败，请关闭后重试'); }); return () => ac.abort(); }, [wecomOpen, isAdmin, client, mode, anchorDate]);
   const rememberedDayRef = useRef<string>(p.initialRoute.date || beijingTodayIso());
   const hallLabelCacheRef = useRef<Map<string, CachedHallChoiceInfo>>(new Map());
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null), reportSeqRef = useRef(0), reportAbortRef = useRef<AbortController | null>(null), detailSeqRef = useRef(0), detailAbortRef = useRef<AbortController | null>(null), tableViewportRef = useRef<HTMLDivElement>(null), restoreRef = useRef<{ trigger: HTMLElement | null; scrollTop: number; scrollLeft: number } | null>(null);
@@ -39,7 +41,7 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
     catch (err) { if (seq === reportSeqRef.current && !ac.signal.aborted) handleHttpError(err, '加载业绩报告失败，请稍后重试', setError); }
     finally { if (seq === reportSeqRef.current && !ac.signal.aborted) setLoading(false); }
   }, [client, mode, anchorDate, handleHttpError]);
-  const loadWecomSettings = useCallback(async () => { try { setWecomSettings(await client.getWecomSettings()); } catch { /* Non-blocking */ } }, [client]);
+  const loadWecomSettings = useCallback(async () => { if (!isAdmin) return; try { setWecomSettings(await client.getWecomSettings()); } catch { /* Non-blocking */ } }, [client, isAdmin]);
   useEffect(() => { void loadReport(); }, [loadReport]); useEffect(() => { void loadWecomSettings(); }, [loadWecomSettings]);
   const closeDetail = useCallback(() => { detailAbortRef.current?.abort(); ++detailSeqRef.current; setSelectedHallKey(null); setDetail(null); setDetailError(null); setDetailLoading(false); }, []);
   const restoreFocusAndScroll = useCallback(() => { const saved = restoreRef.current; restoreRef.current = null; if (!saved) return; requestAnimationFrame(() => { if (tableViewportRef.current) { tableViewportRef.current.scrollTop = saved.scrollTop; tableViewportRef.current.scrollLeft = saved.scrollLeft; } if (saved.trigger && document.contains(saved.trigger)) saved.trigger.focus({ preventScroll: true }); }); }, []);
@@ -209,16 +211,18 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
           <span className="sp-footer-sep" aria-hidden="true">·</span>
           <span>统计区间：{resolvedPeriod.displayLabel}</span>
         </div>
-        <div className="nj-pagination-right">
-          <span className="sp-wecom-foot-status" title={wecomStatus.lastFailedReason ?? undefined}>
-            <span>企微推送：<strong>{wecomStatus.scheduleText}</strong></span>
-            {wecomStatus.lastLogText ? <span className={wecomStatus.lastFailedReason ? 'sp-num-neg' : 'nj-muted'}>· {wecomStatus.lastLogText}</span> : null}
-          </span>
-          {isAdmin ? <UiCellLink disabled={!wecomSettings} onClick={openWecomModal}>预览 / 补发 ›</UiCellLink> : null}
-        </div>
+        {isAdmin ? (
+          <div className="nj-pagination-right">
+            <span className="sp-wecom-foot-status" title={wecomStatus.lastFailedReason ?? undefined}>
+              <span>企微推送：<strong>{wecomStatus.scheduleText}</strong></span>
+              {wecomStatus.lastLogText ? <span className={wecomStatus.lastFailedReason ? 'sp-num-neg' : 'nj-muted'}>· {wecomStatus.lastLogText}</span> : null}
+            </span>
+            <UiCellLink disabled={!wecomSettings} onClick={openWecomModal}>预览 / 补发 ›</UiCellLink>
+          </div>
+        ) : null}
       </footer>
       <HallDetailDrawerV2 visible={selectedHallKey !== null} hallKey={selectedHallKey} hallNameFallback={selectedHallFallbackName || '营业厅'} periodLabelFallback={resolvedPeriod.displayLabel} detail={detail} loading={detailLoading} error={detailError} exporting={exportingDetail} onClose={closeDetail} onAfterClose={restoreFocusAndScroll} onRetry={() => { if (selectedHallKey) void openHallDetail(selectedHallKey, selectedHallFallbackName); }} onExport={handleExportDetail} onNavigateSalesView={handleNavigateSalesView} />
-      {isAdmin ? <WecomPushModalV2 visible={wecomOpen} isAdmin={isAdmin} settings={wecomSettings} report={report} mode={mode} anchorDate={anchorDate} reportLoading={loading} reportError={error} saving={wecomSaving} pushing={wecomPushing} error={wecomError} onClose={() => setWecomOpen(false)} onSave={handleSaveWecom} onPushNow={handlePushWecomNow} /> : null}
+      {isAdmin ? <WecomPushModalV2 preview={wecomPreview} previewError={previewError} visible={wecomOpen} isAdmin={isAdmin} settings={wecomSettings} report={report} mode={mode} anchorDate={anchorDate} reportLoading={loading} reportError={error} saving={wecomSaving} pushing={wecomPushing} error={wecomError} onClose={() => setWecomOpen(false)} onSave={handleSaveWecom} onPushNow={handlePushWecomNow} /> : null}
     </UiListPage>
   );
 }

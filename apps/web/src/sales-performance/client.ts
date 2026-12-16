@@ -1,5 +1,5 @@
 import type { HttpQueryOptions } from '../transport/http-query.ts';
-import type { PerformancePeriodMode, PushWecomPerformanceInput, PushWecomPerformanceResult, SalesPerformanceHallDetail, SalesPerformanceReport, SaveWecomPerformanceSettingsInput, WecomPerformanceSettingsView } from '../../../../packages/application/src/sales-performance-ports.ts';
+import type { WecomPushPreviewView, PerformancePeriodMode, PushWecomPerformanceInput, PushWecomPerformanceResult, SalesPerformanceHallDetail, SalesPerformanceReport, SaveWecomPerformanceSettingsInput, WecomPerformanceSettingsView } from '../../../../packages/application/src/sales-performance-ports.ts';
 
 export class SalesPerformanceHttpError extends Error {
   readonly kind: 'unauthenticated' | 'forbidden' | 'invalid' | 'network' | 'aborted' | 'server';
@@ -33,6 +33,7 @@ export function createSalesPerformanceHttpClient(http: HttpQueryOptions) {
   return Object.freeze({
     queryReport: (input: { readonly mode: PerformancePeriodMode; readonly date?: string | null }, signal?: AbortSignal) => post<SalesPerformanceReport>('/sales/performance/query', input, signal),
     queryHallDetail: (input: { readonly mode: PerformancePeriodMode; readonly date?: string | null; readonly hallKey: string }, signal?: AbortSignal) => post<SalesPerformanceHallDetail>('/sales/performance/hall-detail/query', input, signal),
+    getWecomPreview: (input: { readonly mode: PerformancePeriodMode; readonly date?: string | null }, signal?: AbortSignal) => post<WecomPushPreviewView>('/sales/performance/wecom/preview/query', input, signal),
     getWecomSettings: (signal?: AbortSignal) => post<WecomPerformanceSettingsView>('/sales/performance/wecom/settings/query', {}, signal),
     saveWecomSettings: (input: SaveWecomPerformanceSettingsInput, signal?: AbortSignal) => post<WecomPerformanceSettingsView>('/sales/performance/wecom/settings/save', input, signal),
     pushWecom: (input: PushWecomPerformanceInput, signal?: AbortSignal) => post<PushWecomPerformanceResult>('/sales/performance/wecom/push', input, signal),

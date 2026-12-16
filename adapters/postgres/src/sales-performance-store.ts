@@ -3,7 +3,8 @@ import { DomainError, requireDomain } from "../../../packages/domain/src/errors.
 import { hasAnyStaffRole, hasStaffRole } from "../../../packages/domain/src/roles.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import {
-  buildWecomMarkdownMessage, formatMinorToMoney, maskWecomWebhookUrl, parsePerformanceMode, resolvePerformancePeriod, validatePushTime, validateWecomWebhookUrl,
+  beijingTodayIso, buildWecomBannerData, buildWecomNewsNoticeCard, buildWecomTextNoticeCard, publicWecomOrigin, wecomPercent,
+  type WecomPushInsights, type WecomPushPreviewView, type WecomWebhookMessage, type WecomCardBannerData, formatMinorToMoney, maskWecomWebhookUrl, parsePerformanceMode, resolvePerformancePeriod, validatePushTime, validateWecomWebhookUrl,
   type PerformancePeriodMode, type PerformancePeriodResolved, type PushWecomPerformanceInput, type PushWecomPerformanceResult, type SalesPerformanceHallDetail,
   type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStorePort, type SalesPerformanceStyleItem,
   type SaveWecomPerformanceSettingsInput, type WecomLastLog, type WecomPerformanceSettingsView,
@@ -29,24 +30,25 @@ async function assertPerformanceActor(query: PgQuery, actor: ActorContext, admin
   if (!allowed) throw new DomainError("FORBIDDEN", forbiddenMessage);
   return { accountId: loaded.accountId, role: loaded.primaryRole as PerformanceActor["role"] };
 }
-export type WecomWebhookSender = (webhookUrl: string, markdownContent: string) => Promise<{ ok: boolean; errorMessage: string | null }>;
-export async function defaultWecomWebhookSender(webhookUrl: string, markdownContent: string): Promise<{ ok: boolean; errorMessage: string | null }> {
+export type WecomWebhookSender = (webhookUrl: string, markdownContent: string | WecomWebhookMessage) => Promise<{ ok: boolean; errorMessage: string | null }>;
+export async function defaultWecomWebhookSender(webhookUrl: string, markdownContent: string | WecomWebhookMessage): Promise<{ ok: boolean; errorMessage: string | null }> {
   try {
-    const res = await fetch(webhookUrl, { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify({ msgtype: "markdown", markdown: { content: markdownContent } }), signal: AbortSignal.timeout(10_000) });
+    const res = await fetch(webhookUrl, { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(typeof markdownContent === "string" ? { msgtype: "markdown", markdown: { content: markdownContent } } : markdownContent), signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return { ok: false, errorMessage: `企业微信接口返回 HTTP ${res.status}` };
     const body = (await res.json().catch(() => null)) as { errcode?: unknown; errmsg?: unknown } | null;
     if (!body || body.errcode !== 0) return { ok: false, errorMessage: `企业微信返回错误 (${body?.errcode ?? "unknown"}): ${typeof body?.errmsg === "string" ? body.errmsg : "未知错误"}` };
     return { ok: true, errorMessage: null };
   } catch (err) { return { ok: false, errorMessage: `发送失败：${(err instanceof Error ? err.message : "网络请求失败").slice(0, 180)}` }; }
 }
-export interface SalesPerformanceStoreOptions { readonly appOrigin?: string | null | undefined; readonly sender?: WecomWebhookSender | undefined; readonly now?: (() => Date) | undefined; readonly mvccCache?: MvccDomainCache | undefined; }
+export interface SalesPerformanceStoreOptions { readonly cardTokenEncoder?: ((data: WecomCardBannerData, webhookUrl: string) => string) | undefined; readonly appOrigin?: string | null | undefined; readonly sender?: WecomWebhookSender | undefined; readonly now?: (() => Date) | undefined; readonly mvccCache?: MvccDomainCache | undefined; }
 export interface WecomRawConfig { readonly webhookUrl: string | null; readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushTime: string; readonly updatedAt: string; }
 
 export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort {
+  readonly #cardTokenEncoder: SalesPerformanceStoreOptions["cardTokenEncoder"];
   readonly #pool: PgPool; readonly #appOrigin: string | null; readonly #sender: WecomWebhookSender; readonly #now: () => Date; readonly #mvccCache: MvccDomainCache | undefined;
   readonly #pendingLogFinalizations = new Map<string, { readonly status: "SENT" | "FAILED"; readonly errorMessage: string | null }>();
   #staleSendingCleaned = false; #sendingWritesInFlight = 0; #sendingEpoch = 0;
-  constructor(pool: PgPool, options?: SalesPerformanceStoreOptions) { this.#pool = pool; this.#appOrigin = options?.appOrigin ?? null; this.#sender = options?.sender ?? defaultWecomWebhookSender; this.#now = options?.now ?? (() => new Date()); this.#mvccCache = options?.mvccCache; }
+  constructor(pool: PgPool, options?: SalesPerformanceStoreOptions) { this.#cardTokenEncoder = options?.cardTokenEncoder; this.#pool = pool; this.#appOrigin = options?.appOrigin ?? null; this.#sender = options?.sender ?? defaultWecomWebhookSender; this.#now = options?.now ?? (() => new Date()); this.#mvccCache = options?.mvccCache; }
   async #flushPendingLogFinalizations(): Promise<void> {
     for (const [id, entry] of this.#pendingLogFinalizations.entries()) {
       try {
@@ -118,27 +120,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
       const linesRes = usePerfSummary
         ? await query(`SELECT hall_id, COALESCE(SUM(sales_qty), 0)::text AS sales_qty, COALESCE(SUM(sales_amount), 0)::text AS sales_amount, COALESCE(SUM(return_qty), 0)::text AS return_qty, COALESCE(SUM(return_amount), 0)::text AS return_amount FROM naijue_erp.hall_daily_performance_summary WHERE business_date >= $1::date AND business_date <= $2::date GROUP BY hall_id`, [period.dateFrom, period.dateTo])
-        : await query(
-          `WITH line_rows AS (
-             SELECT h.id, h.hall_id, h.business_type, h.net_due, sl.quantity, sl.is_gift, (sl.line_amount - COALESCE(sl.allocated_discount, 0)) AS line_net
-             FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true
-             WHERE h.status = 'APPROVED' AND h.business_date >= $1::date AND h.business_date <= $2::date
-           ), per_doc AS (
-             SELECT id, hall_id, business_type, net_due,
-                    COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity > 0 THEN quantity::numeric ELSE 0 END), 0) AS doc_sales_qty,
-                    COALESCE(SUM(CASE WHEN quantity > 0 OR (quantity = 0 AND line_net >= 0) THEN line_net ELSE 0 END), 0) AS doc_sales_amt,
-                    COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity < 0 THEN ABS(quantity::numeric) ELSE 0 END), 0) AS doc_return_qty,
-                    COALESCE(SUM(CASE WHEN quantity < 0 OR (quantity = 0 AND line_net < 0) THEN -line_net ELSE 0 END), 0) AS doc_return_amt
-             FROM line_rows GROUP BY id, hall_id, business_type, net_due
-           ), adjusted AS (
-             SELECT hall_id, doc_sales_qty, doc_return_qty,
-                    CASE WHEN business_type = 'RETURN' THEN doc_sales_amt ELSE doc_sales_amt + (net_due - (doc_sales_amt - doc_return_amt)) END AS adj_sales_amt,
-                    CASE WHEN business_type = 'RETURN' THEN doc_return_amt - (net_due - (doc_sales_amt - doc_return_amt)) ELSE doc_return_amt END AS adj_return_amt
-             FROM per_doc
-           )
-           SELECT hall_id, COALESCE(SUM(doc_sales_qty), 0)::text AS sales_qty, COALESCE(SUM(adj_sales_amt), 0)::text AS sales_amount, COALESCE(SUM(doc_return_qty), 0)::text AS return_qty, COALESCE(SUM(adj_return_amt), 0)::text AS return_amount FROM adjusted GROUP BY hall_id`,
-          [period.dateFrom, period.dateTo],
-        );
+        : await query(`WITH line_rows AS (SELECT h.id, h.hall_id, h.business_type, h.net_due, sl.quantity, sl.is_gift, (sl.line_amount - COALESCE(sl.allocated_discount, 0)) AS line_net FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true WHERE h.status = 'APPROVED' AND h.business_date >= $1::date AND h.business_date <= $2::date), per_doc AS (SELECT id, hall_id, business_type, net_due, COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity > 0 THEN quantity::numeric ELSE 0 END), 0) AS doc_sales_qty, COALESCE(SUM(CASE WHEN quantity > 0 OR (quantity = 0 AND line_net >= 0) THEN line_net ELSE 0 END), 0) AS doc_sales_amt, COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity < 0 THEN ABS(quantity::numeric) ELSE 0 END), 0) AS doc_return_qty, COALESCE(SUM(CASE WHEN quantity < 0 OR (quantity = 0 AND line_net < 0) THEN -line_net ELSE 0 END), 0) AS doc_return_amt FROM line_rows GROUP BY id, hall_id, business_type, net_due), adjusted AS (SELECT hall_id, doc_sales_qty, doc_return_qty, CASE WHEN business_type = 'RETURN' THEN doc_sales_amt ELSE doc_sales_amt + (net_due - (doc_sales_amt - doc_return_amt)) END AS adj_sales_amt, CASE WHEN business_type = 'RETURN' THEN doc_return_amt - (net_due - (doc_sales_amt - doc_return_amt)) ELSE doc_return_amt END AS adj_return_amt FROM per_doc) SELECT hall_id, COALESCE(SUM(doc_sales_qty), 0)::text AS sales_qty, COALESCE(SUM(adj_sales_amt), 0)::text AS sales_amount, COALESCE(SUM(doc_return_qty), 0)::text AS return_qty, COALESCE(SUM(adj_return_amt), 0)::text AS return_amount FROM adjusted GROUP BY hall_id`, [period.dateFrom, period.dateTo]);
     const lineMap = new Map<string, { salesQty: bigint; salesMinor: bigint; returnQty: bigint; returnMinor: bigint }>();
     const toBigInt = (v: unknown): bigint => { const s = String(v ?? "0").trim(); return s ? BigInt(s) : 0n; };
     for (const r of linesRes.rows) lineMap.set(r.hall_id ? String(r.hall_id) : "UNASSIGNED", { salesQty: toBigInt(r.sales_qty), salesMinor: toMinor(r.sales_amount), returnQty: toBigInt(r.return_qty), returnMinor: toMinor(r.return_amount) });
@@ -167,6 +149,40 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       : await computeReport(false);
     return { report, snapshotAt };
   }
+  async #computeWecomPushInsights(query: PgQuery, period: PerformancePeriodResolved, report: SalesPerformanceReport, snapshotAt: Date): Promise<WecomPushInsights> {
+    const usePerfSummary = (await query(`/* sales_performance:wecom_summary_check */ SELECT to_regclass('naijue_erp.hall_daily_performance_summary') IS NOT NULL AS ready`)).rows[0]?.ready === true;
+    const todayIso = beijingTodayIso(snapshotAt), effectiveAsOf = period.dateTo <= todayIso ? period.dateTo : todayIso;
+    const split = await query(`/* sales_performance:wecom_split */ SELECT h.hall_id, COALESCE(ha.name, '未指定营业厅') AS hall_name, COALESCE(pc.name = '袜子' OR p.name LIKE '%袜%' OR sl.product_name_snapshot LIKE '%袜%', false) AS socks, SUM(CASE WHEN sl.quantity > 0 THEN sl.quantity::numeric ELSE 0 END)::text AS sales_qty, SUM(CASE WHEN sl.quantity < 0 THEN -sl.quantity::numeric ELSE 0 END)::text AS return_qty, SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))::text AS net_amount FROM naijue_erp.sales_header h JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id LEFT JOIN naijue_erp.hall ha ON ha.id = h.hall_id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND sl.is_gift IS NOT TRUE AND h.business_date BETWEEN $1::date AND $2::date GROUP BY h.hall_id, ha.name, COALESCE(pc.name = '袜子' OR p.name LIKE '%袜%' OR sl.product_name_snapshot LIKE '%袜%', false)`, [period.dateFrom, period.dateTo]);
+    let mainSales = 0n, mainReturns = 0n, socksSales = 0n, socksReturns = 0n, socksMinor = 0n;
+    const halls = new Map<string, { name: string; main: bigint; socks: bigint }>();
+    for (const r of split.rows) { const sales = BigInt(String(r.sales_qty ?? 0)), returns = BigInt(String(r.return_qty ?? 0)), key = String(r.hall_id ?? 'UNASSIGNED'), hall = halls.get(key) ?? { name: String(r.hall_name), main: 0n, socks: 0n }; if (r.socks === true) { socksSales += sales; socksReturns += returns; socksMinor += toMinor(r.net_amount); hall.socks += sales + returns; } else { mainSales += sales; mainReturns += returns; hall.main += sales + returns; } halls.set(key, hall); }
+    const netFor = async (from: string, to: string): Promise<bigint> => toMinor((await query(usePerfSummary ? `/* sales_performance:wecom_net */ SELECT COALESCE(SUM(sales_amount - return_amount), 0)::text AS net_amount FROM naijue_erp.hall_daily_performance_summary WHERE business_date BETWEEN $1::date AND $2::date` : `/* sales_performance:wecom_net */ SELECT COALESCE(SUM(net_due), 0)::text AS net_amount FROM naijue_erp.sales_header WHERE status = 'APPROVED' AND business_date BETWEEN $1::date AND $2::date`, [from, to])).rows[0]?.net_amount ?? '0');
+    const prevDt = new Date(`${period.dateFrom}T00:00:00Z`); prevDt.setUTCDate(prevDt.getUTCDate() - 1);
+    const prev = resolvePerformancePeriod(period.mode, prevDt.toISOString().slice(0, 10)), previousNet = await netFor(prev.dateFrom, prev.dateTo), mtd = period.mode === 'MONTH' ? null : await netFor(effectiveAsOf.slice(0, 7) + '-01', effectiveAsOf);
+    const totalReturns = toMinor(report.summary.returnAmount), totalNet = toMinor(report.summary.netSalesAmount);
+    const highReturnAlerts = report.rows.filter(r => { const ret = toMinor(r.returnAmount), sales = toMinor(r.salesAmount); return ret >= 200_000n || (sales > 0n && ret >= 50_000n && ret * 100n >= sales * 30n); }).sort((a, b) => { const d = toMinor(b.returnAmount) - toMinor(a.returnAmount); return d > 0n ? 1 : d < 0n ? -1 : a.hallName.localeCompare(b.hallName); }).map(r => ({ hallName: r.hallName, returnAmount: r.returnAmount, returnQty: r.returnQty, returnRatePct: wecomPercent(toMinor(r.returnAmount), toMinor(r.salesAmount)), shareOfTotalReturnPct: wecomPercent(toMinor(r.returnAmount), totalReturns) }));
+    const streaks = await query(`/* sales_performance:wecom_streak */ WITH positive_days AS (${usePerfSummary ? `SELECT hall_id, business_date FROM naijue_erp.hall_daily_performance_summary WHERE (sales_qty > 0 OR sales_amount > 0) AND business_date <= $1::date` : `SELECT h.hall_id, h.business_date FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true WHERE h.status = 'APPROVED' AND h.business_date <= $1::date GROUP BY h.id HAVING COALESCE(SUM(CASE WHEN sl.is_gift IS NOT TRUE AND sl.quantity > 0 THEN sl.quantity::numeric ELSE 0 END), 0) > 0 OR (CASE WHEN h.business_type = 'RETURN' THEN COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND sl.line_amount - COALESCE(sl.allocated_discount, 0) >= 0) THEN sl.line_amount - COALESCE(sl.allocated_discount, 0) ELSE 0 END), 0) ELSE h.net_due + COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND sl.line_amount - COALESCE(sl.allocated_discount, 0) < 0) THEN -(sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0) END) > 0`}) SELECT ha.name AS hall_name, MAX(p.business_date)::text AS last_sale_date, ($1::date - MAX(p.business_date))::int AS zero_days FROM naijue_erp.hall ha JOIN positive_days p ON p.hall_id = ha.id WHERE ha.enabled = true GROUP BY ha.id, ha.name HAVING $1::date - MAX(p.business_date) >= 3 ORDER BY zero_days DESC, ha.name ASC`, [effectiveAsOf]);
+    const draftHalls = (await query(`/* sales_performance:wecom_drafts */ SELECT COALESCE(ha.name, '未指定营业厅') AS hall_name, COUNT(*)::int AS count FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.hall ha ON ha.id = h.hall_id WHERE h.status = 'DRAFT' AND h.business_date BETWEEN $1::date AND $2::date GROUP BY h.hall_id, ha.name ORDER BY count DESC, hall_name ASC`, [period.dateFrom, period.dateTo])).rows.map(r => ({ hallName: String(r.hall_name), count: Number(r.count) }));
+    const mainNet = mainSales - mainReturns, mainMinor = totalNet - socksMinor;
+    return { mainSalesQty: String(mainSales), mainReturnQty: String(mainReturns), mainNetQty: String(mainNet), socksSalesQty: String(socksSales), socksReturnQty: String(socksReturns), socksNetQty: String(socksSales - socksReturns), socksNetAmount: formatMinorToMoney(socksMinor), mainUnitAvgPrice: mainNet > 0n && mainMinor >= 0n ? String((mainMinor + mainNet * 50n) / (mainNet * 100n)) : null, socksOnlyHalls: [...halls.values()].filter(h => h.socks > 0n && h.main === 0n).map(h => h.name), previousNetSalesAmount: formatMinorToMoney(previousNet), periodDeltaPct: wecomPercent(totalNet - previousNet, previousNet, true), mtdNetSalesAmount: mtd === null ? null : formatMinorToMoney(mtd), highReturnAlerts, zeroStreakAlerts: streaks.rows.map(r => ({ hallName: String(r.hall_name), lastSaleDate: isoDate(r.last_sale_date), zeroDays: Number(r.zero_days) })), draftHalls, draftTotalCount: draftHalls.reduce((n, r) => n + r.count, 0) };
+  }
+  #buildPushCard(report: SalesPerformanceReport, insights: WecomPushInsights, cutoffNote: string, webhookUrl: string | null) {
+    const origin = publicWecomOrigin(this.#appOrigin), options = { appOrigin: origin ?? this.#appOrigin, cutoffNote };
+    if (origin && webhookUrl && this.#cardTokenEncoder) { const token = this.#cardTokenEncoder(buildWecomBannerData(report, insights), webhookUrl); return buildWecomNewsNoticeCard(report, insights, { ...options, cardImageUrl: `${origin}/api/sales/performance/wecom/card-image.png?t=${token}`, brandIconUrl: `${origin}/api/sales/performance/wecom/brand-icon.png` }); }
+    return buildWecomTextNoticeCard(report, insights, options);
+  }
+  async queryWecomPreview(actor: ActorContext, input: { readonly mode?: unknown; readonly date?: unknown }, signal?: AbortSignal): Promise<WecomPushPreviewView> {
+    const period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? 'DAY'), typeof input.date === 'string' ? input.date : null, this.#now());
+    return this.#snapshot(signal, async query => {
+      await assertPerformanceActor(query, actor, true);
+      const { report, snapshotAt } = await this.#computeReportWithSnapshot(query, period, signal);
+      const insights = await this.#computeWecomPushInsights(query, period, report, snapshotAt);
+      const cutoffNote = `实时预览 · 截至 ${this.#beijingHhmm(snapshotAt)} 已审核数据`;
+      const cfg = await this.#readRawWecomConfig(query);
+      return { period, cutoffNote, insights, banner: buildWecomBannerData(report, insights), card: this.#buildPushCard(report, insights, cutoffNote, cfg.webhookUrl), hasPublicImageOrigin: Boolean(publicWecomOrigin(this.#appOrigin)) };
+    });
+  }
+  async getWecomWebhookUrlForCardSigning(): Promise<string | null> { return this.#snapshot(undefined, async query => (await this.#readRawWecomConfig(query)).webhookUrl); }
   async queryHallDetail(actor: ActorContext, input: { readonly mode?: unknown; readonly date?: unknown; readonly hallKey?: unknown }, signal?: AbortSignal): Promise<SalesPerformanceHallDetail> {
     const period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now());
     const rawHallKey = typeof input.hallKey === "string" ? input.hallKey.trim() : "";
@@ -185,29 +201,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       const linesRes = await query(`SELECT sl.id AS line_id, h.id AS sales_id, h.number AS document_number, h.business_date, COALESCE(NULLIF(sl.product_code_snapshot, ''), p.product_code, '') AS product_code, COALESCE(NULLIF(sl.product_name_snapshot, ''), p.name, '未命名商品') AS product_name, COALESCE(NULLIF(sl.color_name_snapshot, ''), c.name, '') AS color_name, COALESCE(NULLIF(CONCAT_WS(' / ', COALESCE(NULLIF(sl.fit_name_snapshot, ''), ft.name), COALESCE(NULLIF(sl.size_name_snapshot, ''), sz.name)), ''), '') AS size_name, (CASE WHEN sl.is_gift IS NOT TRUE THEN sl.quantity ELSE 0 END)::text AS quantity, (CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN 'RETURN' ELSE 'SALE' END) AS line_kind, sl.deal_price::text AS deal_price, (sl.line_amount - COALESCE(sl.allocated_discount, 0))::text AS net_amount FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id LEFT JOIN naijue_erp.color c ON c.id = sk.color_id LEFT JOIN naijue_erp.fit ft ON ft.id = sk.fit_id LEFT JOIN naijue_erp.size sz ON sz.id = sk.size_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND ${giftLinePredicate} AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate} ORDER BY h.business_date DESC, h.number DESC, sl.line_no ASC LIMIT ${DETAIL_LINE_LIMIT}`, params);
       const hallSummaryRes = usePerfSummary
         ? await query(`SELECT COALESCE(SUM(sales_qty), 0)::text AS sales_qty, COALESCE(SUM(sales_amount), 0)::text AS sales_amount, COALESCE(SUM(return_qty), 0)::text AS return_qty, COALESCE(SUM(return_amount), 0)::text AS return_amount FROM naijue_erp.hall_daily_performance_summary WHERE hall_key = $3 AND business_date >= $1::date AND business_date <= $2::date`, [period.dateFrom, period.dateTo, hallKey])
-        : await query(
-        `WITH line_rows AS (
-           SELECT h.id, h.business_type, h.net_due, sl.quantity, sl.is_gift, (sl.line_amount - COALESCE(sl.allocated_discount, 0)) AS line_net
-           FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true
-           WHERE h.status = 'APPROVED' AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate}
-         ), per_doc AS (
-           SELECT id, business_type, net_due,
-                  COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity > 0 THEN quantity::numeric ELSE 0 END), 0) AS doc_sales_qty,
-                  COALESCE(SUM(CASE WHEN quantity > 0 OR (quantity = 0 AND line_net >= 0) THEN line_net ELSE 0 END), 0) AS doc_sales_amt,
-                  COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity < 0 THEN ABS(quantity::numeric) ELSE 0 END), 0) AS doc_return_qty,
-                  COALESCE(SUM(CASE WHEN quantity < 0 OR (quantity = 0 AND line_net < 0) THEN -line_net ELSE 0 END), 0) AS doc_return_amt
-           FROM line_rows GROUP BY id, business_type, net_due
-         ), adjusted AS (
-           SELECT doc_sales_qty, doc_return_qty,
-                  CASE WHEN business_type = 'RETURN' THEN doc_sales_amt ELSE doc_sales_amt + (net_due - (doc_sales_amt - doc_return_amt)) END AS adj_sales_amt,
-                  CASE WHEN business_type = 'RETURN' THEN doc_return_amt - (net_due - (doc_sales_amt - doc_return_amt)) ELSE doc_return_amt END AS adj_return_amt
-           FROM per_doc
-         )
-         SELECT COALESCE(SUM(doc_sales_qty), 0)::text AS sales_qty, COALESCE(SUM(adj_sales_amt), 0)::text AS sales_amount,
-                COALESCE(SUM(doc_return_qty), 0)::text AS return_qty, COALESCE(SUM(adj_return_amt), 0)::text AS return_amount
-         FROM adjusted`,
-        params,
-      );
+        : await query(`WITH line_rows AS (SELECT h.id, h.business_type, h.net_due, sl.quantity, sl.is_gift, (sl.line_amount - COALESCE(sl.allocated_discount, 0)) AS line_net FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true WHERE h.status = 'APPROVED' AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate}), per_doc AS (SELECT id, business_type, net_due, COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity > 0 THEN quantity::numeric ELSE 0 END), 0) AS doc_sales_qty, COALESCE(SUM(CASE WHEN quantity > 0 OR (quantity = 0 AND line_net >= 0) THEN line_net ELSE 0 END), 0) AS doc_sales_amt, COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity < 0 THEN ABS(quantity::numeric) ELSE 0 END), 0) AS doc_return_qty, COALESCE(SUM(CASE WHEN quantity < 0 OR (quantity = 0 AND line_net < 0) THEN -line_net ELSE 0 END), 0) AS doc_return_amt FROM line_rows GROUP BY id, business_type, net_due), adjusted AS (SELECT doc_sales_qty, doc_return_qty, CASE WHEN business_type = 'RETURN' THEN doc_sales_amt ELSE doc_sales_amt + (net_due - (doc_sales_amt - doc_return_amt)) END AS adj_sales_amt, CASE WHEN business_type = 'RETURN' THEN doc_return_amt - (net_due - (doc_sales_amt - doc_return_amt)) ELSE doc_return_amt END AS adj_return_amt FROM per_doc) SELECT COALESCE(SUM(doc_sales_qty), 0)::text AS sales_qty, COALESCE(SUM(adj_sales_amt), 0)::text AS sales_amount, COALESCE(SUM(doc_return_qty), 0)::text AS return_qty, COALESCE(SUM(adj_return_amt), 0)::text AS return_amount FROM adjusted`, params);
       const toQtyBig = (v: unknown): bigint => { const s = String(v ?? "0").trim(); return s ? BigInt(s) : 0n; };
       const sumRow = hallSummaryRes.rows[0];
       const hallSalesQty = toQtyBig(sumRow?.sales_qty), hallReturnQty = toQtyBig(sumRow?.return_qty);
@@ -260,7 +254,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   #toSettingsView(raw: WecomRawConfig, lastLog: WecomLastLog | null): WecomPerformanceSettingsView { return { webhookConfigured: Boolean(raw.webhookUrl), webhookMasked: maskWecomWebhookUrl(raw.webhookUrl), dailyEnabled: raw.dailyEnabled, weeklyEnabled: raw.weeklyEnabled, monthlyEnabled: raw.monthlyEnabled, pushTime: raw.pushTime, updatedAt: raw.updatedAt, lastLog }; }
   async getWecomSettings(actor: ActorContext, signal?: AbortSignal): Promise<WecomPerformanceSettingsView> {
     await this.#flushPendingLogFinalizations();
-    return this.#snapshot(signal, async query => { if (signal?.aborted) throw new DomainError("PERFORMANCE_READ_ABORTED", "设置查询已取消"); await assertPerformanceActor(query, actor, false); return this.#toSettingsView(await this.#readRawWecomConfig(query), await this.#readLastWecomLog(query)); });
+    return this.#snapshot(signal, async query => { if (signal?.aborted) throw new DomainError("PERFORMANCE_READ_ABORTED", "设置查询已取消"); await assertPerformanceActor(query, actor, true); return this.#toSettingsView(await this.#readRawWecomConfig(query), await this.#readLastWecomLog(query)); });
   }
   async saveWecomSettings(actor: ActorContext, rawInput: unknown): Promise<WecomPerformanceSettingsView> {
     requireDomain(rawInput !== null && typeof rawInput === "object", "INVALID_PERFORMANCE_INPUT", "配置参数不能为空");
@@ -278,7 +272,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     requireDomain(rawInput !== null && typeof rawInput === "object", "INVALID_PERFORMANCE_INPUT", "推送参数不能为空");
     await this.#flushPendingLogFinalizations();
     const input = rawInput as Partial<PushWecomPerformanceInput>, period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now()), triggerKind = input.triggerKind === "TEST" ? "TEST" : "MANUAL";
-    const { report, snapshotAt } = await this.#snapshot(undefined, async query => { const snapAt = await this.#assertBusinessReadyAndSnapshotAt(query); await assertPerformanceActor(query, actor, true); const cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); const computed = await this.#computeReportWithSnapshot(query, period, undefined, true); return { report: computed.report, snapshotAt: snapAt }; });
+    const { report, snapshotAt, insights } = await this.#snapshot(undefined, async query => { const snapAt = await this.#assertBusinessReadyAndSnapshotAt(query); await assertPerformanceActor(query, actor, true); const cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); const computed = await this.#computeReportWithSnapshot(query, period, undefined, true); return { report: computed.report, snapshotAt: snapAt, insights: await this.#computeWecomPushInsights(query, period, computed.report, snapAt) }; });
     this.#sendingEpoch += 1;
     this.#sendingWritesInFlight += 1;
     this.#staleSendingCleaned = false;
@@ -300,7 +294,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     }
     const hhmm = this.#beijingHhmm(snapshotAt);
     try {
-      const sendRes = await this.#sender(webhookUrl, buildWecomMarkdownMessage(report, { appOrigin: this.#appOrigin, cutoffNote: `${triggerKind === "TEST" ? "测试推送" : "手动补发"} · 截至 ${hhmm} 已审核数据` })), status = sendRes.ok ? "SENT" : "FAILED";
+      const sendRes = await this.#sender(webhookUrl, this.#buildPushCard(report, insights, `${triggerKind === "TEST" ? "测试推送" : "手动补发"} · 截至 ${hhmm} 已审核数据`, webhookUrl)), status = sendRes.ok ? "SENT" : "FAILED";
       const sentAt = this.#now().toISOString();
       await this.#finalizeWecomLog(logId, status, sendRes.errorMessage);
       return { ok: sendRes.ok, period, status, errorMessage: sendRes.errorMessage, sentAt };
@@ -318,11 +312,10 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       return claimedRes.rows.length === 0;
     });
     if (!readyAndUnclaimed) return false;
-    let computed: { readonly report: SalesPerformanceReport; readonly snapshotAt: Date };
-    try { computed = await this.#queryReportSystemWithSnapshot(period); }
+    let computed: { readonly report: SalesPerformanceReport; readonly snapshotAt: Date; readonly insights: WecomPushInsights };
+    try { computed = await this.#snapshot(undefined, async query => { const result = await this.#computeReportWithSnapshot(query, period); return { ...result, insights: await this.#computeWecomPushInsights(query, period, result.report, result.snapshotAt) }; }); }
     catch (err) { if (err instanceof DomainError && err.code === "PERFORMANCE_UNAVAILABLE") return false; throw err; }
     const actualHhmm = this.#beijingHhmm(computed.snapshotAt);
-    const markdown = buildWecomMarkdownMessage(computed.report, { appOrigin: this.#appOrigin, cutoffNote: `定时推送 · 截至 ${actualHhmm} 已审核数据` });
     this.#sendingEpoch += 1;
     this.#sendingWritesInFlight += 1;
     this.#staleSendingCleaned = false;
@@ -342,7 +335,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     }
     if (!claim) return false;
     try {
-      const sendRes = await this.#sender(claim.webhookUrl, markdown);
+      const sendRes = await this.#sender(claim.webhookUrl, this.#buildPushCard(computed.report, computed.insights, `定时推送 · 截至 ${actualHhmm} 已审核数据`, claim.webhookUrl));
       await this.#finalizeWecomLog(claim.id, sendRes.ok ? "SENT" : "FAILED", sendRes.errorMessage);
       return sendRes.ok;
     } catch (err) {

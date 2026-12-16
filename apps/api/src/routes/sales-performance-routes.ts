@@ -1,3 +1,4 @@
+import { encryptCardBannerToken } from '../wecom-card-renderer.ts';
 import type { FastifyInstance } from "fastify";
 import type { PgPool } from "../../../../adapters/postgres/src/pg-transactions.ts";
 import { PostgresSalesPerformanceStore } from "../../../../adapters/postgres/src/sales-performance-store.ts";
@@ -22,7 +23,7 @@ function isDefaultSchedulerOrigin(appOrigin: string): boolean {
 }
 
 export function registerSalesPerformanceRoutes(app: FastifyInstance, input: SalesPerformanceRoutesOptions): void {
-  const store = new PostgresSalesPerformanceStore(input.pool, { appOrigin: input.appOrigin, mvccCache: input.mvccCache });
+  const store = new PostgresSalesPerformanceStore(input.pool, { cardTokenEncoder: encryptCardBannerToken, appOrigin: input.appOrigin, mvccCache: input.mvccCache });
   app.register(createSalesPerformanceHttpPlugin({ authenticate: input.auth.authenticate, store }));
   const envFlag = process.env.WECOM_REPORT_SCHEDULER_ENABLED;
   const schedulerEnabled = input.enableScheduler ?? (envFlag === "true" ? true : envFlag === "false" ? false : isDefaultSchedulerOrigin(input.appOrigin));
