@@ -106,8 +106,13 @@ export class SalesEditorSession {
     if (opRole === 'ADMIN' || opRole === 'WAREHOUSE') return true;
     if (hasAnyStaffRole(principal, 'FINANCE') && (action === 'APPROVE' || action === 'UNAPPROVE')) return Boolean(editor.detail);
     if (opRole !== 'SALESPERSON') return false;
-    if (principal.hallId === null || header.hallId === null || action === 'APPROVE' || action === 'UNAPPROVE') return false;
-    if (editor.detail) return editor.detail.document.header.createdByAccountId === principal.accountId;
+    if (principal.hallId === null || header.hallId === null || action === 'UNAPPROVE') return false;
+    if (editor.detail) {
+      if (action === 'APPROVE') {
+        return header.hallId === principal.hallId || editor.detail.document.header.createdByAccountId === principal.accountId;
+      }
+      return editor.detail.document.header.createdByAccountId === principal.accountId;
+    }
     return action === 'SAVE';
   }
   async openExisting(salesId: string): Promise<boolean> {
@@ -153,7 +158,11 @@ export class SalesEditorSession {
     return this.commands.submit('SAVE');
   }
   submit(action: Exclude<SalesCommandDto['action'], 'SAVE'>, options?: { readonly confirmNegativeStock?: true }): Promise<boolean> {
-    if (!this.actionAllowed(action) || this.#state.preparing) return Promise.resolve(false);
+    if (this.#state.preparing) return Promise.resolve(false);
+    if (!this.actionAllowed(action)) {
+      this.#notice(action === 'UNAPPROVE' ? '当前账号无权弃审该销货单。' : '当前账号无权执行该单据操作。');
+      return Promise.resolve(false);
+    }
     if (this.hasDirtyDraft) { this.#notice('请先保存当前修改，再执行审核或作废。'); return Promise.resolve(false); }
     return this.commands.submit(action, options);
   }
