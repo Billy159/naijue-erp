@@ -156,18 +156,29 @@ test("PostgresSalesPerformanceStore honors multi-role staff (FINANCE+SALESPERSON
   await assert.rejects(() => finSalesStore.saveWecomSettings({ accountId, hallId: null }, { dailyEnabled: false, weeklyEnabled: false, monthlyEnabled: false, pushTime: "22:00" }), { code: "FORBIDDEN" });
   await assert.rejects(() => finSalesStore.queryWecomPreview({ accountId, hallId: null }, { mode: "DAY", date: "2026-12-08" }), { code: "FORBIDDEN" });
 
-  // Ongoing week/month preview must clamp zero-streak cutoff to snapshot Beijing date, never future period.dateTo
+  // Ongoing week/month preview must clamp zero-streak cutoff to snapshot Beijing date, never future period.dateTo,
+  // and must never issue concurrent queries on a single BoundedPgPool snapshot client (PG_QUERY_IN_PROGRESS guard).
   const streakParams: unknown[][] = [];
   const adminStore = new PostgresSalesPerformanceStore({
-    connect: async () => ({
-      query: async (sql: string, params?: unknown[]) => {
-        if (sql.includes("sales_performance:identity")) return { rows: [{ account_id: accountId, login_enabled: true, role: "ADMIN", roles: ["ADMIN"], employment_status: "在职", hall_id: null, hall_enabled: null }] };
-        if (sql.includes("sales_performance:ready")) return { rows: [{ ready: true, snapshot_at: new Date("2026-12-15T14:00:00.000Z") }] };
-        if (sql.includes("sales_performance:wecom_streak")) streakParams.push(params ?? []);
-        return { rows: [] };
-      },
-      release: () => {},
-    }),
+    connect: async () => {
+      let inFlight = false;
+      return {
+        query: async (sql: string, params?: unknown[]) => {
+          if (inFlight) throw new Error("PG_QUERY_IN_PROGRESS: snapshot client forbids concurrent queries; use sequential await");
+          inFlight = true;
+          try {
+            await Promise.resolve();
+            if (sql.includes("sales_performance:identity")) return { rows: [{ account_id: accountId, login_enabled: true, role: "ADMIN", roles: ["ADMIN"], employment_status: "在职", hall_id: null, hall_enabled: null }] };
+            if (sql.includes("sales_performance:ready")) return { rows: [{ ready: true, snapshot_at: new Date("2026-12-15T14:00:00.000Z") }] };
+            if (sql.includes("sales_performance:wecom_streak")) streakParams.push(params ?? []);
+            return { rows: [] };
+          } finally {
+            inFlight = false;
+          }
+        },
+        release: () => {},
+      };
+    },
   } as never, { now: () => new Date("2026-12-15T14:00:00.000Z") });
   await adminStore.queryWecomPreview({ accountId, hallId: null }, { mode: "MONTH", date: "2026-12" });
   assert.deepEqual(streakParams[0], ["2026-12-15"]);
