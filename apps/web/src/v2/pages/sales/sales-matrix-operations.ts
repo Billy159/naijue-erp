@@ -19,6 +19,7 @@ import {
   computeSalesMatrixMoney,
   formatMinorToYuan,
   formatTenthsToDisplay,
+  hasNegativeSalesDealPriceMismatch,
   isExplicitZeroSettlementRow,
   isNonRetailCustomer,
   normalizeSalesQtyInput,
@@ -862,6 +863,10 @@ export function compileSalesMatrixSaveProposal(input: {
       continue;
     }
     const { dealMinor } = resolveSalesRowPriceDisplay(row);
+    if (hasNegativeSalesDealPriceMismatch(row)) {
+      errors.push(`商品「${row.product.code}」数量为正数时单价不能为负；若是退换货，请先将数量改为负数。`);
+      continue;
+    }
     if (row.isGift !== true && dealMinor === null) {
       errors.push(`商品「${row.product.code}」请填写有效的单价或折扣。`);
       continue;

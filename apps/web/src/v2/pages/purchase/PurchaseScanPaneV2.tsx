@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
 import type { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
-import { parsePriceToMinor, type PurchaseBusinessType, type PurchaseDetailDto } from '../../../purchases/contracts.ts';
+import type { PurchaseBusinessType, PurchaseDetailDto } from '../../../purchases/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import {
   playScanErrorBeep,
@@ -13,7 +13,7 @@ import {
   UiDetailTable,
   UiFilterInput,
 } from '../../ui/index.ts';
-import { applyPurchaseScanHit, formatPurchaseTableMoney, formatScanUnitPrice, normalizePurchaseCellInput, parsePurchaseQty, type PurchaseRowState } from './model.ts';
+import { applyPurchaseScanHit, formatPurchaseTableMoney, formatScanUnitPrice, normalizePurchaseCellInput, parsePurchaseQty, parsePurchaseRowUnitPriceToMinor, type PurchaseRowState } from './model.ts';
 type CurrentFormReader = ReturnType<typeof createCurrentFormHttpReader>;
 export interface PurchaseScanGuardState { readonly blocked: boolean; readonly reason: string }
 interface ScanRow { readonly key: string; readonly rowKey: string; readonly sizeId: string; readonly code: string; readonly name: string; readonly color: string; readonly fit: string; readonly size: string; readonly unitPrice: string; readonly priceInvalid: boolean; readonly quantity: string }
@@ -93,7 +93,7 @@ export function PurchaseScanEditablePaneV2(p: {
           cur.onApplyRows(hit.rows);
           const cellKey = `${hit.rowKey}:${hit.sizeId}`;
           setLatestKey(cellKey);
-          setSuccessInfo({ key: cellKey, delta, before: hit.before, after: hit.after, code: sku.productCode, name: sku.productName, color: sku.colorName, fit: sku.fitName, size: sku.sizeName, priceLabel: formatScanUnitPrice(hit.unitPrice) });
+          setSuccessInfo({ key: cellKey, delta, before: hit.before, after: hit.after, code: sku.productCode, name: sku.productName, color: sku.colorName, fit: sku.fitName, size: sku.sizeName, priceLabel: formatScanUnitPrice(hit.unitPrice, enqueuedType === 'RETURN' || delta < 0n) });
         } catch (err) {
           if (!mountedRef.current) return;
           if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) { queueRef.current.length = 0; cur.denied(err); return; }
@@ -122,7 +122,7 @@ export function PurchaseScanEditablePaneV2(p: {
   const scanRows = useMemo<ScanRow[]>(() => {
     const out: ScanRow[] = [];
     for (const r of p.rows) {
-      const groupSizes = p.sizeGroups.get(r.sizeGroupId)?.sizes, priceInvalid = parsePriceToMinor(r.unitPrice) === null;
+      const groupSizes = p.sizeGroups.get(r.sizeGroupId)?.sizes, priceInvalid = parsePurchaseRowUnitPriceToMinor(r, p.businessType) === null;
       for (const [sizeId, cell] of Object.entries(r.cells)) {
         const key = `${r.key}:${sizeId}`;
         if (cell.quantity.trim() === '' && activeCellKey !== key) continue;
@@ -131,7 +131,7 @@ export function PurchaseScanEditablePaneV2(p: {
     }
     if (latestKey) { const idx = out.findIndex(it => it.key === latestKey); if (idx > 0) { const [top] = out.splice(idx, 1); out.unshift(top!); } }
     return out;
-  }, [p.rows, p.sizeGroups, p.sizeNames, activeCellKey, latestKey]);
+  }, [p.rows, p.businessType, p.sizeGroups, p.sizeNames, activeCellKey, latestKey]);
   const failed = status === 'error';
   return (
     <aside ref={paneRef} className="td-scan-pane is-split" aria-label="进货扫码录入" onKeyDown={e => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); if (canDismiss) p.onClose(); } }}>

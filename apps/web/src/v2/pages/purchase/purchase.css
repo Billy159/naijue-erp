@@ -27,6 +27,7 @@
 .pu-price-input::placeholder { color: var(--nj-color-text-disabled); font-weight: var(--nj-font-weight-regular); }
 .pu-price-input:hover:not(:disabled) { background: var(--nj-color-primary-surface); }
 .pu-price-input:focus { background: var(--nj-color-surface); box-shadow: inset 0 0 0 1.5px var(--nj-color-primary); }
+.pu-price-input.pu-neg { color: var(--nj-color-error-text); }
 .pu-price-input.is-invalid { background: var(--nj-color-error-bg); color: var(--nj-color-error-text); box-shadow: inset 0 0 0 1.5px var(--nj-color-error-text); }
 .pu-amount-text { display: block; width: 100%; text-align: right; font-variant-numeric: tabular-nums; font-weight: var(--nj-font-weight-medium); }
 .pu-footer-breakdown { font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); font-variant-numeric: tabular-nums; }

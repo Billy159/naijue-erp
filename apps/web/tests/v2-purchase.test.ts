@@ -16,7 +16,9 @@ import {
   countRowsSignCells,
   detectProductReplacementMergeConflict,
   formatPurchaseTableMoney,
+  hasNegativePurchaseUnitPriceMismatch,
   normalizePurchaseCellInput,
+  parsePurchaseRowUnitPriceToMinor,
   parsePurchaseSubRouteHash,
   prepareRowForProductReplacement,
   replaceRowSpec,
@@ -445,4 +447,45 @@ test('Bug 6 & Bug 7 V2 purchase guards: blocks pure-negative PURCHASE in form wh
   const approved = await client.transition('APPROVE', 'rk-2', '00000000-0000-4000-8000-000000000301', 1, new AbortController().signal, { confirmNegativeStock: true });
   assert.equal(approved.status, 'APPROVED');
   assert.equal(sentBodies[1]!.confirmNegativeStock, true);
+});
+
+test('negative unit price input on purchase return/negative-qty rows computes negative amount and saves positive unitPrice, while positive-qty rows reject negative price', () => {
+  const negRow = makeRow({ unitPrice: '-300', cells: { [ID_SIZE_M]: { skuId: ID_SKU_BM, quantity: '-2' } } });
+  assert.equal(hasNegativePurchaseUnitPriceMismatch(negRow, 'RETURN'), false);
+  assert.equal(parsePurchaseRowUnitPriceToMinor(negRow, 'RETURN'), 30000n);
+  const retSummary = computePurchaseSummary([negRow], 'RETURN');
+  assert.equal(retSummary.hasInvalid, false);
+  assert.equal(retSummary.netAmount, -60000n);
+
+  const retValidated = validateAndCollectPurchaseLines({
+    businessDate: '2026-12-16',
+    businessType: 'RETURN',
+    supplier: { id: 'sup-1', name: 'A厂' },
+    warehouse: { id: 'wh-1', name: '多立方总仓' },
+    responsible: { id: 'st-1', name: '张三' },
+    requireResponsible: true,
+    sizeGroupBlocked: false,
+    rows: [negRow],
+  });
+  assert.equal(retValidated.ok, true);
+  assert.equal(retValidated.lines?.[0]?.quantity, '-2');
+  assert.equal(retValidated.lines?.[0]?.unitPrice, '300.00');
+
+  const badPosRow = makeRow({ unitPrice: '-300', cells: { [ID_SIZE_M]: { skuId: ID_SKU_BM, quantity: '2' } } });
+  assert.equal(hasNegativePurchaseUnitPriceMismatch(badPosRow, 'PURCHASE'), true);
+  assert.equal(parsePurchaseRowUnitPriceToMinor(badPosRow, 'PURCHASE'), null);
+  const posSummary = computePurchaseSummary([badPosRow], 'PURCHASE');
+  assert.equal(posSummary.hasInvalid, true);
+  const posValidated = validateAndCollectPurchaseLines({
+    businessDate: '2026-12-16',
+    businessType: 'PURCHASE',
+    supplier: { id: 'sup-1', name: 'A厂' },
+    warehouse: { id: 'wh-1', name: '多立方总仓' },
+    responsible: { id: 'st-1', name: '张三' },
+    requireResponsible: true,
+    sizeGroupBlocked: false,
+    rows: [badPosRow],
+  });
+  assert.equal(posValidated.ok, false);
+  assert.equal(posValidated.rowErrors[badPosRow.key]?.extra?.unitPrice, '退货请先将数量改为负数');
 });
