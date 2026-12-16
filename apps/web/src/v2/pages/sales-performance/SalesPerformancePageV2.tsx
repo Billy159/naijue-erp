@@ -69,8 +69,8 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
   const handleExportDetail = useCallback(async (view: 'style' | 'doc', filteredStyles: readonly SalesPerformanceStyleItem[], filteredLines: readonly SalesPerformanceLineItem[]) => { if (!detail || exportingDetail) return; setExportingDetail(true); try { const spec = buildHallDetailWorkbookSpec({ detail, view, filteredStyles, filteredLines }); await downloadPerformanceWorkbook(spec.rows, spec.title, spec.filename); showNotice(`已导出 ${spec.filename}`); } catch (err) { showNotice(err instanceof Error && err.message ? `导出失败：${err.message}` : '导出失败，请缩小筛选范围后重试', 'danger'); } finally { setExportingDetail(false); } }, [detail, exportingDetail, showNotice]);
   const handleNavigateSalesView = useCallback((salesViewHash: string) => { closeDetail(); window.location.hash = salesViewHash; }, [closeDetail]);
   const openWecomModal = useCallback(() => { if (!isAdmin || !wecomSettings) return; setWecomError(null); setWecomOpen(true); }, [isAdmin, wecomSettings]);
-  const handleSaveWecom = useCallback(async (input: SaveWecomPerformanceSettingsInput) => { if (!isAdmin) return; setWecomSaving(true); setWecomError(null); try { setWecomSettings(await client.saveWecomSettings(input)); setWecomOpen(false); showNotice('企业微信推送设置已保存'); } catch (err) { handleHttpError(err, '保存设置失败，请稍后重试', setWecomError); } finally { setWecomSaving(false); } }, [isAdmin, client, handleHttpError, showNotice]);
-  const handlePushWecomNow = useCallback(async () => { if (!isAdmin || !report || loading || error) return; setWecomPushing(true); setWecomError(null); try { const res = await client.pushWecom({ mode: report.period.mode, date: report.period.anchorDate, triggerKind: 'MANUAL' }); await loadWecomSettings(); if (res.ok) showNotice(`已推送【${MODE_LABELS[report.period.mode]}】到企业微信群`); else setWecomError(res.errorMessage ?? '企业微信推送失败'); } catch (err) { handleHttpError(err, '推送失败，请稍后重试', setWecomError); } finally { setWecomPushing(false); } }, [isAdmin, report, loading, error, client, loadWecomSettings, handleHttpError, showNotice]);
+  const handleSaveWecom = useCallback(async (input: SaveWecomPerformanceSettingsInput) => { if (!isAdmin) return; setWecomSaving(true); setWecomError(null); try { setWecomSettings(await client.saveWecomSettings(input)); setWecomOpen(false); showNotice('业绩推送设置已保存'); } catch (err) { handleHttpError(err, '保存设置失败，请稍后重试', setWecomError); } finally { setWecomSaving(false); } }, [isAdmin, client, handleHttpError, showNotice]);
+  const handlePushWecomNow = useCallback(async () => { if (!isAdmin || !report || loading || error) return; setWecomPushing(true); setWecomError(null); try { const res = await client.pushWecom({ mode: report.period.mode, date: report.period.anchorDate, triggerKind: 'MANUAL' }); await loadWecomSettings(); if (res.ok) showNotice(`已推送【${MODE_LABELS[report.period.mode]}】`); else setWecomError(res.errorMessage ?? '业绩推送失败'); } catch (err) { handleHttpError(err, '推送失败，请稍后重试', setWecomError); } finally { setWecomPushing(false); } }, [isAdmin, report, loading, error, client, loadWecomSettings, handleHttpError, showNotice]);
 
   const wecomStatus = useMemo(() => describeWecomStatus(wecomSettings), [wecomSettings]);
   const resolvedPeriod = useMemo(() => report?.period ?? resolvePeriodBounds(mode, anchorDate), [report?.period, mode, anchorDate]);
@@ -133,7 +133,7 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
       <UiPageHeader
         title="业绩报告"
         actions={<>
-          {isAdmin ? <UiButton disabled={!wecomSettings} onClick={openWecomModal}>企微推送设置</UiButton> : null}
+          {isAdmin ? <UiButton disabled={!wecomSettings} onClick={openWecomModal}>业绩推送设置</UiButton> : null}
           <UiButton disabled={!report || loading || Boolean(error) || exportingMain} loading={exportingMain} onClick={() => void handleExportMain()}>导出 Excel</UiButton>
         </>}
       />
@@ -211,7 +211,7 @@ export function SalesPerformancePageV2(p: V2RegisteredPageProps<SalesPerformance
         </div>
         <div className="nj-pagination-right">
           <span className="sp-wecom-foot-status" title={wecomStatus.lastFailedReason ?? undefined}>
-            <span>企微推送：<strong>{wecomStatus.scheduleText}</strong></span>
+            <span>业绩推送：<strong>{wecomStatus.scheduleText}</strong></span>
             {wecomStatus.lastLogText ? <span className={wecomStatus.lastFailedReason ? 'sp-num-neg' : 'nj-muted'}>· {wecomStatus.lastLogText}</span> : null}
           </span>
           {isAdmin ? <UiCellLink disabled={!wecomSettings} onClick={openWecomModal}>预览 / 补发 ›</UiCellLink> : null}

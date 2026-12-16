@@ -452,8 +452,12 @@ test('WeCom status description and manual push guard protect against unsaved web
   };
   const st = describeWecomStatus(settings);
   assert.equal(st.tone, 'danger');
-  assert.equal(st.scheduleText, '已启用（每日 / 月末 22:00）');
+  assert.equal(st.scheduleText, '已启用 · 企微群（每日 / 月末 22:00）');
   assert.equal(st.lastFailedReason, '网络超时');
+
+  const wxOnly = describeWecomStatus({ ...settings, webhookConfigured: false, webhookMasked: null, wxpusherConfigured: true, wxpusherAppTokenConfigured: true, wxpusherAppTokenMasked: 'AT_****9999', wxpusherTopicIds: [12345], wxpusherUids: [], lastLog: null });
+  assert.equal(wxOnly.tone, 'success');
+  assert.equal(wxOnly.scheduleText, '已启用 · 微信推送（每日 / 月末 22:00）');
 
   const report = makeReport([makeRow()]);
   const nonAdmin = evaluateManualPushGuard({
@@ -481,7 +485,55 @@ test('WeCom status description and manual push guard protect against unsaved web
     wecomPushing: false,
   });
   assert.equal(unsavedWebhook.allowed, false);
-  assert.equal(unsavedWebhook.buttonLabel, '请先保存地址再补发');
+  assert.equal(unsavedWebhook.buttonLabel, '请先保存配置再补发');
+
+  const wxReady = evaluateManualPushGuard({
+    isAdmin: true,
+    settings: { ...settings, webhookConfigured: false, webhookMasked: null, wxpusherConfigured: true, wxpusherAppTokenConfigured: true, wxpusherAppTokenMasked: 'AT_****9999', wxpusherTopicIds: [12345], wxpusherUids: [] },
+    report,
+    loading: false,
+    error: null,
+    draftWebhook: '',
+    draftClearWebhook: false,
+    draftWxpusherDirty: false,
+    draftClearWxpusher: false,
+    wecomSaving: false,
+    wecomPushing: false,
+  });
+  assert.equal(wxReady.allowed, true);
+
+  // Marking one channel for clearing while another remains configured must still require saving before manual push
+  const clearingOneWhileBothConfigured = evaluateManualPushGuard({
+    isAdmin: true,
+    settings: { ...settings, webhookConfigured: true, wxpusherConfigured: true, wxpusherAppTokenConfigured: true, wxpusherAppTokenMasked: 'AT_****9999', wxpusherTopicIds: [12345], wxpusherUids: [] },
+    report,
+    loading: false,
+    error: null,
+    draftWebhook: '',
+    draftClearWebhook: true,
+    draftWxpusherDirty: false,
+    draftClearWxpusher: false,
+    wecomSaving: false,
+    wecomPushing: false,
+  });
+  assert.equal(clearingOneWhileBothConfigured.allowed, false);
+  assert.equal(clearingOneWhileBothConfigured.buttonLabel, '请先保存配置再补发');
+
+  const clearingWxWhileBothConfigured = evaluateManualPushGuard({
+    isAdmin: true,
+    settings: { ...settings, webhookConfigured: true, wxpusherConfigured: true, wxpusherAppTokenConfigured: true, wxpusherAppTokenMasked: 'AT_****9999', wxpusherTopicIds: [12345], wxpusherUids: [] },
+    report,
+    loading: false,
+    error: null,
+    draftWebhook: '',
+    draftClearWebhook: false,
+    draftWxpusherDirty: false,
+    draftClearWxpusher: true,
+    wecomSaving: false,
+    wecomPushing: false,
+  });
+  assert.equal(clearingWxWhileBothConfigured.allowed, false);
+  assert.equal(clearingWxWhileBothConfigured.buttonLabel, '请先保存配置再补发');
 
   const ready = evaluateManualPushGuard({
     isAdmin: true,
