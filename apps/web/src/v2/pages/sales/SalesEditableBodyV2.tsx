@@ -93,6 +93,7 @@ export function SalesEditableBodyV2(p: {
   denied: (error: HttpQueryError) => void;
   busy: boolean;
   docNumber?: string;
+  defaultsLoading?: boolean;
   originalDetail?: SalesDetailDto | null;
   fieldErrors: SalesHeaderFieldErrors;
   rowErrors: Record<string, SalesSkuRowError>;
@@ -488,6 +489,7 @@ export function SalesEditableBodyV2(p: {
         caps={p.caps}
         denied={p.denied}
         busy={p.busy}
+        defaultsLoading={Boolean(p.defaultsLoading)}
         {...(p.originalDetail !== undefined ? { originalDetail: p.originalDetail } : {})}
         fieldErrors={p.fieldErrors}
         onClearFieldError={p.onClearFieldError}

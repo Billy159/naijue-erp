@@ -1,4 +1,5 @@
 import { requireDomain } from "../../domain/src/errors.ts";
+import { isSalespersonOnly, tryNormalizeStaffRoles } from "../../domain/src/roles.ts";
 import { entityId } from "../../domain/src/values.ts";
 import type { EntityId } from "../../domain/src/values.ts";
 import type { TransferAuthorization, TransferDocument, TransferReferences, TransferWarehouseFact } from "./transfer-ports.ts";
@@ -14,6 +15,7 @@ export function createSourceConfirmedTransferAuthorization(): TransferAuthorizat
     requireDomain(identity && validIdentityId("account", actor.accountId) && identity.accountId === actor.accountId
       && validIdentityId("staff", identity.staffId) && identity.loginEnabled === true && identity.employmentStatus === "在职"
       && ["ADMIN", "WAREHOUSE", "SALESPERSON"].includes(identity.role)
+      && (identity.roles === undefined || tryNormalizeStaffRoles(identity.roles) !== null)
       && identity.role === actor.role && identity.hallId === actor.hallId
       && (identity.hallId === null ? identity.hallEnabled === null : validIdentityId("hall", identity.hallId) && identity.hallEnabled === true),
     "FORBIDDEN", "Current account is not authorized for transfer actions");
@@ -21,6 +23,7 @@ export function createSourceConfirmedTransferAuthorization(): TransferAuthorizat
     const toWarehouse = await tx.getWarehouseFact(document.header.toWarehouseId);
     requireDomain(fromWarehouse !== undefined && toWarehouse !== undefined, "WAREHOUSE_UNAVAILABLE", "Both warehouses must exist");
     if (identity.role !== "SALESPERSON") return;
+    const pureSalesperson = isSalespersonOnly(identity);
     requireDomain(identity.hallId !== null, "FORBIDDEN", "Salesperson requires an authoritative hall");
     const creator = previous?.header ?? ("createdRole" in document.header ? (document as TransferDocument).header : undefined);
     const touchesHall = fromWarehouse.hallId === identity.hallId || toWarehouse.hallId === identity.hallId;
@@ -35,7 +38,9 @@ export function createSourceConfirmedTransferAuthorization(): TransferAuthorizat
       requireDomain(toWarehouse.hallId === identity.hallId, "FORBIDDEN", "Salespeople can only approve incoming transfers to their current hall");
       return;
     }
-    requireDomain(touchesHall, "FORBIDDEN", "Transfer must involve salesperson's current hall");
+    if (action === "SAVE") {
+      if (pureSalesperson) requireDomain(fromWarehouse.hallId === identity.hallId, "FORBIDDEN", "Salespeople can only save transfers from their current hall");
+    } else requireDomain(touchesHall, "FORBIDDEN", "Transfer must involve salesperson's current hall");
     if (creator) {
       requireDomain(creator.createdRole === "SALESPERSON" && creator.createdHallId === identity.hallId
         && creator.createdByAccountId === actor.accountId,

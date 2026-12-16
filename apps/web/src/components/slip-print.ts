@@ -297,7 +297,7 @@ export function buildSalesSlipPrint(data: SalesDetailDto): SlipPrintDocument {
   const pureReturn = isCurrentPureReturn(data);
   const nonGiftQtySummary = h.businessType === 'SALE'
     ? `数量（不含赠品）：${giftKnown ? (outgoing - incoming).toString() : '未记录'}`
-    : `${pureReturn ? '退货数量（不含赠品）' : '退回数量（不含赠品）'}：${giftKnown ? incoming.toString() : '未记录'}${!pureReturn ? ` 换出数量（不含赠品）：${giftKnown ? outgoing.toString() : '未记录'}` : ''}`;
+    : `${pureReturn ? '退货数量（不含赠品）' : '退回数量（不含赠品）'}：${giftKnown ? incoming.toString() : '未记录'}${!pureReturn ? ` 售出数量（不含赠品）：${giftKnown ? outgoing.toString() : '未记录'}` : ''}`;
   return {
     kind: 'sales', status: h.status, number: h.number, businessDate: h.businessDate, slotCount, rows, totalQuantity: totalQuantity.toString(),
     note: cleanInline(h.note?.trim() ?? ''), responsibleName: cleanInline(data.referenceNames.salespersonName?.trim() || '—'),

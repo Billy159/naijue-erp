@@ -165,7 +165,7 @@ export function SalesDrawerFooterV2(p: {
         <strong className="td-footer-total">
           {h.businessType === 'SALE'
             ? `共 ${p.data.productSummary?.productCount ?? '—'} 款 · 合计 ${totalQty} 件`
-            : `${pureReturn ? '退货' : '退回'} ${units?.incoming ?? '—'} 件${!pureReturn ? ` · 换出 ${units?.outgoing ?? '—'} 件` : ''}`}
+            : `${pureReturn ? `退货 ${units?.incoming ?? '—'} 件` : `售出 ${units?.outgoing ?? '—'} 件 · 退回 ${units?.incoming ?? '—'} 件`}`}
         </strong>
         {signedFlow ? <span className="td-save-state">卖出 {signedFlow.sold} · 退回 {signedFlow.returned}</span> : null}
         {units && units.giftQuantity !== '0' ? <span className="td-save-state">赠品 {units.giftQuantity} 件</span> : null}

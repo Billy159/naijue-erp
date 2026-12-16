@@ -499,10 +499,10 @@ test("pg protocol sales authorization: existing SAVE checks source/proposed scop
   assert.equal((await actionService(client).execute(command)).version, 2);
   assert.equal(client.calls.filter(call => /sales-authorization:identity/.test(call.sql)).length, 1); client.done();
   const moved: SalesCommand = { ...command, draft: { ...command.draft, header: { ...command.draft.header, hallId: sid("hall", 99) } } };
-  const allowedCrossHall = new ProtocolClient([begin(), ...receiptRead(moved), ...salesRead(storedDocument()), ...identityRead(),
-    ...documentWrites(storedDocument(moved.draft, "DRAFT", 2)), ...finalWrites("SAVE"), commit()]);
-  assert.equal((await actionService(allowedCrossHall).execute(moved)).version, 2);
-  allowedCrossHall.done();
+  const blockedCrossHall = new ProtocolClient([begin(), ...receiptRead(moved), ...salesRead(storedDocument()), ...identityRead(), rollback()]);
+  await assert.rejects(() => actionService(blockedCrossHall).execute(moved), { code: "FORBIDDEN" });
+  assert.ok(blockedCrossHall.calls.every(call => !/^(INSERT|UPDATE|DELETE)/.test(call.sql)));
+  blockedCrossHall.done();
 });
 
 test("pg protocol sales authorization: disabled/current hall/role/staff facts fail before any write", async () => {

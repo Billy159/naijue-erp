@@ -31,6 +31,7 @@ export function assertSalesActionAllowed(actor: ActorContext, action: SalesActio
     "FORBIDDEN", "Salesperson actions require an assigned hall and a known document hall");
   requireDomain(mode === "RECEIPT" || action !== "UNAPPROVE", "FORBIDDEN", "Salespeople cannot unapprove sales");
   if (mode === "RECEIPT") return;
+  if (action === "SAVE" && !hasFinance) requireDomain(document.header.hallId === identity.hallId, "FORBIDDEN", "Salespeople can only save sales documents for their current hall");
   if ("status" in document.header) {
     if (action === "APPROVE") {
       requireDomain(

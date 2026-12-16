@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CurrentSalesReferenceItem } from '../../../../../../packages/application/src/current-form-ports.ts';
+import { isSalespersonOnly } from '../../../../../../packages/domain/src/roles.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { salesBusinessMode, type SalesBusinessMode } from '../../../current-form/sales-business-mode.ts';
@@ -88,12 +89,14 @@ export function SalesEditableHeaderMetaV2(p: {
   money: SalesLiveMoneySummary;
   creditStatus: ReturnType<typeof computeSalesCreditStatus>;
   nonRetail: boolean;
+  defaultsLoading?: boolean;
   extraAlerts: ReactNode;
 }) {
   const m = p.session.matrix;
   const { draft } = p.state;
   const isReturn = draft.businessType === 'RETURN';
   const hallIdValue = draft.hall?.id ?? null;
+  const lockOwnHall = isSalespersonOnly(p.principal);
 
   const [halls, setHalls] = useState<readonly CurrentSalesReferenceItem[]>([]);
   const [warehouses, setWarehouses] = useState<readonly CurrentSalesReferenceItem[]>([]);
@@ -101,7 +104,10 @@ export function SalesEditableHeaderMetaV2(p: {
   const [paymentMethods, setPaymentMethods] = useState<readonly CurrentSalesReferenceItem[]>([]);
   const [accountsByMethod, setAccountsByMethod] = useState<ReadonlyMap<string, readonly CurrentSalesReferenceItem[]>>(() => new Map());
   const autoFillAccountForMethodRef = useRef<Set<string>>(new Set());
-  const [refError, setRefError] = useState(false);
+  const [baseRefError, setBaseRefError] = useState(false);
+  const [hallRefError, setHallRefError] = useState(false);
+  const refError = baseRefError || hallRefError;
+  const [retailCustomerLoading, setRetailCustomerLoading] = useState(false);
   const [refRetry, setRefRetry] = useState(0);
   const [retailCustomerAlert, setRetailCustomerAlert] = useState('');
   const [typeSwitchTarget, setTypeSwitchTarget] = useState<SalesBusinessMode | null>(null);
@@ -120,7 +126,7 @@ export function SalesEditableHeaderMetaV2(p: {
     if (!scope.active) return;
     const ctrl = new AbortController();
     const signal = AbortSignal.any([scope.signal, ctrl.signal]);
-    setRefError(false);
+    setBaseRefError(false);
     const loadAllHalls = async () => {
       const all: CurrentSalesReferenceItem[] = [];
       for (let page = 1; page <= 20; page++) {
@@ -133,6 +139,7 @@ export function SalesEditableHeaderMetaV2(p: {
     };
     let hadErr = false;
     const onErr = (err: unknown) => {
+      if (signal.aborted) return null;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else hadErr = true;
       return null;
@@ -144,7 +151,7 @@ export function SalesEditableHeaderMetaV2(p: {
       if (signal.aborted) return;
       if (hList) setHalls(hList);
       if (sList) setStaffList(sList);
-      setRefError(hadErr);
+      setBaseRefError(hadErr);
     });
     return () => ctrl.abort();
   }, [p.session, p.denied, refRetry]);
@@ -155,7 +162,9 @@ export function SalesEditableHeaderMetaV2(p: {
     if (!scope.active) return;
     const ctrl = new AbortController();
     const signal = AbortSignal.any([scope.signal, ctrl.signal]);
-    const typedHallId = hallIdValue ? entityId('hall', hallIdValue) : null;
+    setHallRefError(false);
+    const effectiveHallId = hallIdValue ?? (lockOwnHall ? p.principal.hallId : null);
+    const typedHallId = effectiveHallId ? entityId('hall', effectiveHallId) : null;
 
     const loadAll = async (kind: 'warehouse' | 'paymentMethod') => {
       const all: CurrentSalesReferenceItem[] = [];
@@ -167,9 +176,11 @@ export function SalesEditableHeaderMetaV2(p: {
       }
       return all;
     };
+    let hadErr = false;
     const onErr = (err: unknown) => {
+      if (signal.aborted) return null;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      else setRefError(true);
+      else hadErr = true;
       return null;
     };
     void Promise.all([
@@ -177,11 +188,16 @@ export function SalesEditableHeaderMetaV2(p: {
       withTransientRetry(() => loadAll('paymentMethod'), signal).catch(onErr),
     ]).then(([whs, methods]) => {
       if (signal.aborted) return;
-      if (whs) setWarehouses(whs);
+      if (whs) {
+        setWarehouses(whs);
+        const ownWh = lockOwnHall && effectiveHallId ? whs.filter(w => w.hallId === effectiveHallId) : [];
+        if (ownWh.length === 1 && !m.getSnapshot().draft.warehouse) m.setWarehouse(ownWh[0]!, { auto: true });
+      }
       if (methods) setPaymentMethods(methods);
+      setHallRefError(hadErr);
     });
     return () => ctrl.abort();
-  }, [p.session.current, p.session.scope, hallIdValue, p.denied, refRetry]);
+  }, [p.session.current, p.session.scope, hallIdValue, p.principal.hallId, lockOwnHall, p.denied, refRetry]);
 
   // Load payment accounts for all methods currently referenced in settlements
   const methodIdsWanted = JSON.stringify(
@@ -242,24 +258,13 @@ export function SalesEditableHeaderMetaV2(p: {
     return () => ctrl.abort();
   }, [methodIdsWanted, hallIdValue, p.session.current, p.session.scope, p.denied, m]);
 
-  const hallChoices = useMemo(() => {
-    const merged = draft.hall && !halls.some(h => h.id === draft.hall!.id) ? [draft.hall, ...halls] : halls;
-    return buildSalesHallChoices(merged, p.principal.hallId);
-  }, [halls, draft.hall, p.principal.hallId]);
-
-  const staffChoices = useMemo(
-    () => buildSalesStaffChoices(
-      staffList,
-      { currentEmployeeId: p.session.currentEmployee.id, currentHallId: draft.hall?.id ?? p.principal.hallId },
-      draft.salesperson ? { id: draft.salesperson.id, name: draft.salesperson.name } : null,
-    ),
-    [staffList, p.session.currentEmployee.id, draft.hall?.id, p.principal.hallId, draft.salesperson],
-  );
-
-  const warehouseOptions = useMemo(() => {
-    const merged = draft.warehouse && !warehouses.some(w => w.id === draft.warehouse!.id) ? [draft.warehouse, ...warehouses] : warehouses;
-    return buildSalesWarehousePickerOptions(merged, draft.hall?.id ?? p.principal.hallId);
-  }, [warehouses, draft.warehouse, draft.hall?.id, p.principal.hallId]);
+  const lockedHallId = lockOwnHall ? (p.principal.hallId ?? draft.hall?.id ?? null) : null;
+  const ownHallLabel = draft.hall?.name ?? halls.find(h => h.id === p.principal.hallId)?.name ?? '—';
+  const scopedStaffList = useMemo(() => (lockOwnHall && lockedHallId ? staffList.filter(st => st.hallId === lockedHallId) : staffList), [staffList, lockOwnHall, lockedHallId]);
+  const scopedWarehouses = useMemo(() => (lockOwnHall && lockedHallId ? warehouses.filter(w => w.hallId === lockedHallId) : warehouses), [warehouses, lockOwnHall, lockedHallId]);
+  const hallChoices = useMemo(() => buildSalesHallChoices(draft.hall && !halls.some(h => h.id === draft.hall!.id) ? [draft.hall, ...halls] : halls, p.principal.hallId), [halls, draft.hall, p.principal.hallId]);
+  const staffChoices = useMemo(() => buildSalesStaffChoices(scopedStaffList, { currentEmployeeId: p.session.currentEmployee.id, currentHallId: lockedHallId ?? draft.hall?.id ?? p.principal.hallId }, draft.salesperson ? { id: draft.salesperson.id, name: draft.salesperson.name } : null), [scopedStaffList, p.session.currentEmployee.id, lockedHallId, draft.hall?.id, p.principal.hallId, draft.salesperson]);
+  const warehouseOptions = useMemo(() => buildSalesWarehousePickerOptions(draft.warehouse && !scopedWarehouses.some(w => w.id === draft.warehouse!.id) ? [draft.warehouse, ...scopedWarehouses] : scopedWarehouses, lockedHallId ?? draft.hall?.id ?? p.principal.hallId), [scopedWarehouses, draft.warehouse, lockedHallId, draft.hall?.id, p.principal.hallId]);
 
   // Race-safe settlement default sync (used when switching wholesale -> retail or business mode)
   const syncHallSettlement = useCallback(async (nextHallId: string) => {
@@ -311,6 +316,7 @@ export function SalesEditableHeaderMetaV2(p: {
     const signal = AbortSignal.any([scope.signal, ctrl.signal]);
     const typedHallId = entityId('hall', nextHallId);
     setRetailCustomerAlert('');
+    setRetailCustomerLoading(true);
     try {
       const [custRes, methodsRes] = await Promise.all([
         p.session.current.readSalesReferences({ kind: 'customer', hallId: typedHallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
@@ -370,19 +376,17 @@ export function SalesEditableHeaderMetaV2(p: {
           }
         }
       }
-    } catch { /* non-fatal */ }
+    } catch { /* non-fatal */ } finally {
+      if (!signal.aborted && seq === hallSyncSeqRef.current) setRetailCustomerLoading(false);
+    }
   }, [p.session, p.caps.lockRetailCustomer, m]);
 
-  // Auto-retry locked salesperson default retail customer if hall is selected but customer hasn't loaded yet
+  const customerLookupPending = Boolean(p.defaultsLoading || retailCustomerLoading);
   useEffect(() => {
-    if (!p.caps.lockRetailCustomer || !hallIdValue || draft.customer || retailCustomerAlert) return;
-    const t = window.setTimeout(() => {
-      if (!m.getSnapshot().draft.customer && m.getSnapshot().draft.hall?.id === hallIdValue) {
-        void syncHallDependents(hallIdValue);
-      }
-    }, 260);
+    if (!p.caps.lockRetailCustomer || !hallIdValue || draft.customer || retailCustomerAlert || customerLookupPending) return;
+    const t = window.setTimeout(() => { if (!m.getSnapshot().draft.customer && m.getSnapshot().draft.hall?.id === hallIdValue) void syncHallDependents(hallIdValue); }, 260);
     return () => window.clearTimeout(t);
-  }, [p.caps.lockRetailCustomer, hallIdValue, draft.customer, retailCustomerAlert, m, syncHallDependents]);
+  }, [p.caps.lockRetailCustomer, hallIdValue, draft.customer, retailCustomerAlert, customerLookupPending, m, syncHallDependents]);
 
   const roundOffBlocked = Boolean(draft.historicalSaleOrigin) || isReturn || p.money.hasNegativeQty;
   useEffect(() => {
@@ -485,32 +489,13 @@ export function SalesEditableHeaderMetaV2(p: {
                 onChange={id => {
                   p.onClearFieldError('salesperson');
                   m.touchSalesperson();
-                  const hit = staffList.find(s => s.id === id);
+                  const hit = scopedStaffList.find(s => s.id === id);
                   if (!hit) return;
-                  m.setSalesperson({
-                    id: hit.id,
-                    name: hit.name,
-                    code: null,
-                    hallId: hit.hallId ? entityId('hall', hit.hallId) : null,
-                    hallName: hit.hallName,
-                    paymentMethodId: null,
-                    paymentMethodName: null,
-                  });
-                  if (hit.hallId && m.canAutoUpdateHall()) {
-                    const matchedHall = halls.find(h => h.id === hit.hallId) ?? (hit.hallName
-                      ? {
-                          id: hit.hallId,
-                          name: hit.hallName,
-                          code: null,
-                          hallId: entityId('hall', hit.hallId),
-                          hallName: hit.hallName,
-                          paymentMethodId: null,
-                          paymentMethodName: null,
-                        }
-                      : null);
+                  m.setSalesperson({ id: hit.id, name: hit.name, code: null, hallId: hit.hallId ? entityId('hall', hit.hallId) : null, hallName: hit.hallName, paymentMethodId: null, paymentMethodName: null });
+                  if (!lockOwnHall && hit.hallId && m.canAutoUpdateHall()) {
+                    const matchedHall = halls.find(h => h.id === hit.hallId) ?? (hit.hallName ? { id: hit.hallId, name: hit.hallName, code: null, hallId: entityId('hall', hit.hallId), hallName: hit.hallName, paymentMethodId: null, paymentMethodName: null } : null);
                     if (matchedHall && m.getSnapshot().draft.hall?.id !== matchedHall.id) {
-                      p.onClearFieldError('hall');
-                      p.onClearFieldError('warehouse');
+                      p.onClearFieldError('hall'); p.onClearFieldError('warehouse');
                       m.setHall(matchedHall, { auto: true });
                       if (p.caps.lockRetailCustomer && m.getSnapshot().draft.customer) m.clearCustomer();
                       void syncHallDependents(matchedHall.id);
@@ -525,6 +510,9 @@ export function SalesEditableHeaderMetaV2(p: {
           <div className="td-meta-field sales-span-6">
             <span className="td-meta-label">营业厅 <em className="td-req">*</em></span>
             <div className={`nj-field-err-wrap${p.fieldErrors.hall ? ' is-field-error' : ''}`}>
+              {lockOwnHall ? (
+                <div className="sales-readonly-text" aria-label="营业厅" title={ownHallLabel}>{ownHallLabel}</div>
+              ) : (
               <UiSelect
                 ariaLabel="营业厅"
                 value={draft.hall?.id ?? ''}
@@ -547,6 +535,7 @@ export function SalesEditableHeaderMetaV2(p: {
                   void syncHallDependents(hit.id);
                 }}
               />
+              )}
               {p.fieldErrors.hall ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.hall}</span> : null}
             </div>
           </div>
@@ -554,30 +543,30 @@ export function SalesEditableHeaderMetaV2(p: {
           <div className="td-meta-field sales-span-6">
             <span className="td-meta-label">出库仓 <em className="td-req">*</em></span>
             <div className={`nj-field-err-wrap${p.fieldErrors.warehouse ? ' is-field-error' : ''}`}>
-              <UiWarehousePicker
-                {...warehouseOptions}
-                mode="single"
-                label="出库仓"
-                valueKey="id"
-                value={draft.warehouse ? [draft.warehouse.id] : []}
-                disabled={p.busy}
-                placeholder="选择出库仓"
-                onChange={ids => {
-                  p.onClearFieldError('warehouse');
-                  setRetailCustomerAlert('');
-                  const id = ids[0];
-                  if (!id) { m.setWarehouse(null); return; }
-                  const hit = warehouses.find(w => w.id === id);
-                  if (hit) {
-                    const hadHall = Boolean(draft.hall);
-                    m.setWarehouse(hit);
-                    if (!hadHall && hit.hallId) {
-                      p.onClearFieldError('hall');
-                      void syncHallDependents(hit.hallId);
+              {lockOwnHall && scopedWarehouses.length === 1 && (!draft.warehouse || draft.warehouse.id === scopedWarehouses[0]!.id) ? (
+                <div className="sales-readonly-text" aria-label="出库仓" title={scopedWarehouses[0]!.name}>{scopedWarehouses[0]!.name}</div>
+              ) : (
+                <UiWarehousePicker
+                  {...warehouseOptions}
+                  mode="single"
+                  label="出库仓"
+                  valueKey="id"
+                  value={draft.warehouse ? [draft.warehouse.id] : []}
+                  disabled={p.busy}
+                  placeholder="选择出库仓"
+                  onChange={ids => {
+                    p.onClearFieldError('warehouse'); setRetailCustomerAlert('');
+                    const id = ids[0];
+                    if (!id) { m.setWarehouse(null); return; }
+                    const hit = scopedWarehouses.find(w => w.id === id);
+                    if (hit) {
+                      const hadHall = Boolean(draft.hall);
+                      m.setWarehouse(hit);
+                      if (!hadHall && hit.hallId) { p.onClearFieldError('hall'); void syncHallDependents(hit.hallId); }
                     }
-                  }
-                }}
-              />
+                  }}
+                />
+              )}
               {p.fieldErrors.warehouse ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.warehouse}</span> : null}
             </div>
           </div>
@@ -585,7 +574,7 @@ export function SalesEditableHeaderMetaV2(p: {
           <div className="td-meta-field sales-span-7">
             <div className="sales-field-head">
               <span className="td-meta-label">客户 <em className="td-req">*</em></span>
-              {p.caps.lockRetailCustomer && draft.hall && !draft.customer && !p.busy ? (
+              {p.caps.lockRetailCustomer && draft.hall && !draft.customer && !p.busy && !customerLookupPending ? (
                 <UiCellLink onClick={() => void syncHallDependents(draft.hall!.id)}>重试</UiCellLink>
               ) : null}
             </div>
@@ -596,7 +585,7 @@ export function SalesEditableHeaderMetaV2(p: {
                   aria-label="客户"
                   title={draft.customer?.name ?? '本营业厅默认零售客户'}
                 >
-                  {draft.customer?.name ?? (draft.hall ? '未配置默认零售客户' : '请先选择营业厅')}
+                  {draft.customer?.name ?? (customerLookupPending ? '正在读取默认客户…' : (draft.hall ? '未配置默认零售客户' : '请先选择营业厅'))}
                 </div>
               ) : (
                 <SalesCustomerSelectV2

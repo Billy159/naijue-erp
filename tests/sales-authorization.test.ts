@@ -33,7 +33,7 @@ test("sales action policy: exact salesperson hall/creator matrix is independent 
       if (action === "APPROVE") assert.doesNotThrow(() => assertSalesActionAllowed(actor, action, otherSameHall, syntheticSalesIdentity()));
       else assert.throws(() => assertSalesActionAllowed(actor, action, otherSameHall, syntheticSalesIdentity()), { code: "FORBIDDEN" });
 
-      if (action === "UNAPPROVE") assert.throws(() => assertSalesActionAllowed(actor, action, mineCrossHall, syntheticSalesIdentity()), { code: "FORBIDDEN" });
+      if (action === "UNAPPROVE" || action === "SAVE") assert.throws(() => assertSalesActionAllowed(actor, action, mineCrossHall, syntheticSalesIdentity()), { code: "FORBIDDEN" });
       else assert.doesNotThrow(() => assertSalesActionAllowed(actor, action, mineCrossHall, syntheticSalesIdentity()));
 
       assert.throws(() => assertSalesActionAllowed(actor, action, otherCrossHall, syntheticSalesIdentity()), { code: "FORBIDDEN" });
@@ -94,10 +94,16 @@ test("sales transaction authorization: service preserves true creator, checks pr
   await f.service.execute({ action: "SAVE", actor, requestKey: "edit", expectedVersion: version(1), draft: original });
   assert.equal(calls[1], calls[2]); assert.notEqual(calls[0], calls[1]);
   for (const key of ["createdByAccountId", "createdHallId", "createdAt"] as const) assert.equal(f.document().header[key], created[key]);
-  await f.service.execute({ action: "SAVE", actor, requestKey: "move", expectedVersion: version(2),
-    draft: { ...original, header: { ...original.header, hallId: sid("hall", 99) } } });
-  assert.equal(f.document().header.hallId, sid("hall", 99));
+  await assert.rejects(() => f.service.execute({ action: "SAVE", actor, requestKey: "move", expectedVersion: version(2),
+    draft: { ...original, header: { ...original.header, hallId: sid("hall", 99) } } }), { code: "FORBIDDEN" });
+  assert.equal(f.document().header.hallId, ids.hall);
   assert.equal(f.document().header.createdByAccountId, created.createdByAccountId);
+  // Multi-role staff (SALESPERSON + WAREHOUSE / FINANCE) remain unrestricted across halls.
+  for (const roles of [["SALESPERSON", "WAREHOUSE"], ["SALESPERSON", "FINANCE"]] as const) {
+    assert.doesNotThrow(() => assertSalesActionAllowed(actor, "SAVE",
+      { ...original, header: { ...original.header, hallId: sid("hall", 99) } },
+      syntheticSalesIdentity({ role: "SALESPERSON", roles })));
+  }
 });
 
 test("sales transaction authorization: salesperson cannot save or void colleague's draft, can approve same-hall colleague draft, cannot approve cross-hall colleague draft", async () => {
