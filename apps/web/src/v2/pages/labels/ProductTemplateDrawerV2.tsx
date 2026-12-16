@@ -21,6 +21,7 @@ import {
   applyStandardPresetToDraft,
   detectActiveSizeScheme,
   formatOverridePreviewText,
+  isExplicitLabelClearToken,
   isSizeDraftDirty,
   type LabelSizeDraftEntry,
   type ProductSizeSchemeValue,
@@ -368,8 +369,8 @@ export function ProductTemplateDrawerV2({
                   <thead>
                     <tr>
                       <th style={{ width: 108 }}>线上尺码</th>
-                      <th style={{ width: 204 }}>{editing ? '国标号型（留空跟默认）' : '国标号型'}</th>
-                      <th style={{ width: 152 }}>{editing ? '线下规格（留空跟默认）' : '线下规格'}</th>
+                      <th style={{ width: 204 }}>{editing ? '国标号型（留空跟默认，填 - 清空）' : '国标号型'}</th>
+                      <th style={{ width: 152 }}>{editing ? '线下规格（留空跟默认，填 - 清空）' : '线下规格'}</th>
                       <th>实际打印显示</th>
                     </tr>
                   </thead>
@@ -378,11 +379,15 @@ export function ProductTemplateDrawerV2({
                       const cur = currentFitMappingItems.find(i => i.sizeId === sz.sizeId);
                       const draftModel = draft[sz.sizeId]?.offlineModel ?? '';
                       const draftSpec = draft[sz.sizeId]?.offlineSpec ?? '';
-                      const hasRowOverride = Boolean(draftModel.trim() || draftSpec.trim());
-                      const clearedModel = !draftModel.trim() && Boolean(cur?.overrideModel);
-                      const clearedSpec = !draftSpec.trim() && Boolean(cur?.overrideSpec);
-                      const effModel = draftModel.trim() || (clearedModel ? '' : (cur?.offlineModel || ''));
-                      const effSpec = draftSpec.trim() || (clearedSpec ? '' : (cur?.offlineSpec || ''));
+                      const tm = draftModel.trim();
+                      const ts = draftSpec.trim();
+                      const hasRowOverride = Boolean(tm || ts);
+                      const explicitNoModel = isExplicitLabelClearToken(tm) || (!tm && (ts === '均码' || ts.includes('无尺码')));
+                      const explicitNoSpec = isExplicitLabelClearToken(ts);
+                      const clearedModel = !tm && !explicitNoModel && Boolean(cur?.overrideModel);
+                      const clearedSpec = !ts && !explicitNoSpec && Boolean(cur?.overrideSpec);
+                      const effModel = explicitNoModel ? '' : (tm || (clearedModel ? '' : (cur?.offlineModel || '')));
+                      const effSpec = explicitNoSpec ? '' : (ts || (clearedSpec ? '' : (cur?.offlineSpec || '')));
                       const previewText = editing
                         ? formatOverridePreviewText(draftModel, draftSpec, cur, sz.sizeName)
                         : (clearedModel || clearedSpec

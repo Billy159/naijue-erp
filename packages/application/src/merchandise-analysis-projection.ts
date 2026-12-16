@@ -17,6 +17,7 @@ export interface HallFacts {
   revenueCents: bigint;
   marginCents: bigint | null;
   sold60d: number;
+  liveSold60d?: number;
   sold14d: bigint;
   prev14d: bigint;
   lySold: bigint | null;
@@ -84,11 +85,11 @@ function buildMatrix(facts: ProductFacts, all: HallFacts): StockCell[] {
   });
 }
 
-function hallAnalysis(h: Hall, f: HallFacts, matrix: readonly StockCell[], today: string): HallAnalysis {
+function hallAnalysis(h: Hall, f: HallFacts, matrix: readonly StockCell[], today: string): HallAnalysis & { readonly liveSold60d?: number } {
   const sales = trend(f);
-  const daysInHall = f.first ? daysBetween(f.first, today) : null;
-  const daysSinceArrival = f.last ? daysBetween(f.last, today) : null;
-  const eligible = canReplenish({ sold: sales.sold, sold60d: f.sold60d, daysInHall, daysSinceArrival });
+  const daysInHall = f.first ? Math.max(0, daysBetween(f.first, today)) : null;
+  const daysSinceArrival = f.last ? Math.max(0, daysBetween(f.last, today)) : null;
+  const eligible = canReplenish({ sold: sales.sold, sold60d: f.sold60d, ...(f.liveSold60d !== undefined ? { liveSold60d: f.liveSold60d } : {}), daysInHall, daysSinceArrival });
   const cells = matrix.map(c => {
     const stock = f.stock.get(c.skuId) ?? null;
     const sold = safeSales(f.sold.get(c.skuId) ?? 0n);
@@ -96,7 +97,8 @@ function hallAnalysis(h: Hall, f: HallFacts, matrix: readonly StockCell[], today
     return { ...c, sold, stock, isMissing: eligible && c.transferable && stock === 0 && !offset && isStoreProvenSize(c.isHot, sold) };
   });
   const stock = cells.length ? sumStock(cells.map(c => c.stock)) : null;
-  return { ...h, ...sales, cells, sold60d: f.sold60d, stockComplete: stock !== null, stock, outletStock: f.outletStock,
+  return { ...h, ...sales, cells, sold60d: f.sold60d, ...(f.liveSold60d !== undefined ? { liveSold60d: f.liveSold60d } : {}),
+    stockComplete: stock !== null, stock, outletStock: f.outletStock,
     firstArrivalDate: f.first, lastArrivalDate: f.last, daysInHall, daysSinceArrival,
     ...(f.hasWarehouseNeg ? { hasWarehouseNeg: true } : {}), isBroken: eligible && cells.some(c => c.isMissing) };
 }
@@ -169,8 +171,8 @@ export function projectProduct(
   const totalMargin = amount(marginCents);
   const hallStock = selected?.stockComplete ? selected.stock : null;
   const capitalStock = q.hallId ? hallStock : totalStock;
-  const costCents = facts.costCents === undefined ? moneyCents(facts.base.cost) : facts.costCents;
-  const capitalCents = capitalStock === null || costCents === null ? null : BigInt(capitalStock) * costCents;
+  const costCents = !q.canViewProfit ? null : (facts.costCents === undefined ? moneyCents(facts.base.cost) : facts.costCents);
+  const capitalCents = !q.canViewProfit || capitalStock === null || costCents === null ? null : BigInt(capitalStock) * costCents;
   const units = selected?.sold ?? global.sold;
   const isUnstockedHot = global.sold >= 15 && !!selected && unstocked.includes(selected);
   const related = selected && routes.find(r => r.fromHallId === selected.hallId || r.toHallId === selected.hallId);
@@ -178,7 +180,7 @@ export function projectProduct(
     : isUnstockedHot ? "全盘畅销，建议评估铺货" : selected.isBroken ? "缺码待补" :
       (selected.stock ?? 0) > 0 && newArrival(selected) ? "新到保护期，暂不抽调" : "暂无调配建议";
   const item: AnalysisItem = {
-    ...facts.base, ...global, whStock, whPositiveStock, storeStock, totalStock, whHotStock, canTransfer,
+    ...facts.base, cost: q.canViewProfit ? facts.base.cost : null, ...global, whStock, whPositiveStock, storeStock, totalStock, whHotStock, canTransfer,
     hasAnyHotSpec: hot.length > 0, needReorder: global.momentumPct >= 0 && (global.lySold === null || global.lySold >= 30),
     totalMargin, unitMargin: units > 0 && marginCents !== null ? amount(divideCentsRoundHalfUp(marginCents, BigInt(units))) : null,
     marginRate, tiedCapital: amount(capitalCents),

@@ -221,7 +221,7 @@ describe("negative-stock approval policy", () => {
     assert.ok(salesBody.includes("可保存"), "SalesEditableBodyV2 row stock bubble must explicitly indicate draft saving is allowed");
     assert.ok(!salesDrawer.includes("blocking: !stockSnap.allowNegativeStock"), "SalesDetailDrawerV2 must not show blocking red stock errors");
 
-    const m0029 = fs.readFileSync(path.join(process.cwd(), "adapters/postgres/migrations/0029_finance_sales_approve.sql"), "utf8");
-    assert.ok(m0029.includes("'FINANCE' = ANY(actor.roles)") && m0029.includes("command IN ('APPROVE', 'UNAPPROVE')"));
+    const m0030 = fs.readFileSync(path.join(process.cwd(), "adapters/postgres/migrations/0030_finance_sales_approve.sql"), "utf8");
+    assert.ok(m0030.includes("'FINANCE' = ANY(actor.roles)") && m0030.includes("command IN ('APPROVE', 'UNAPPROVE')"));
   });
 });

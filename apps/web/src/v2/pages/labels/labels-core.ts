@@ -43,6 +43,7 @@ export interface LabelBarTenderEditSession {
   readonly productId: string;
   readonly labelKind: LabelKind;
   readonly fileName: string;
+  readonly careWidth?: string | null;
   readonly initialTemplateId: string;
   readonly initialSha256: string;
   readonly initialVersion: number;
@@ -281,18 +282,30 @@ export function isSizeDraftDirty(
   return false;
 }
 
+export function isExplicitLabelClearToken(raw: string): boolean {
+  const t = raw.trim();
+  return t === '-' || t === '—' || t === '–' || t === '无';
+}
+
 export function formatOverridePreviewText(
   draftModel: string,
   draftSpec: string,
   cur: { readonly offlineModel: string; readonly offlineSpec: string; readonly overrideModel: string; readonly overrideSpec: string } | undefined,
   sizeName: string,
 ): string {
-  const clearedModel = !draftModel.trim() && Boolean(cur?.overrideModel);
-  const clearedSpec = !draftSpec.trim() && Boolean(cur?.overrideSpec);
-  const effModel = draftModel.trim() || (clearedModel ? '' : (cur?.offlineModel || ''));
-  const effSpec = draftSpec.trim() || (clearedSpec ? '' : (cur?.offlineSpec || ''));
+  const tm = draftModel.trim();
+  const ts = draftSpec.trim();
+  const explicitNoModel = isExplicitLabelClearToken(tm) || (!tm && (ts === '均码' || ts.includes('无尺码')));
+  const explicitNoSpec = isExplicitLabelClearToken(ts);
+  const clearedModel = !tm && !explicitNoModel && Boolean(cur?.overrideModel);
+  const clearedSpec = !ts && !explicitNoSpec && Boolean(cur?.overrideSpec);
+  const effModel = explicitNoModel ? '' : (tm || (clearedModel ? '' : (cur?.offlineModel || '')));
+  const effSpec = explicitNoSpec ? '' : (ts || (clearedSpec ? '' : (cur?.offlineSpec || '')));
   if (clearedModel || clearedSpec) {
     return `${effModel || '（沿用默认号型）'}${effSpec ? `(${effSpec})` : clearedSpec ? '（沿用默认规格）' : ''}`;
+  }
+  if (explicitNoModel || explicitNoSpec) {
+    return effModel && effSpec ? `${effModel}(${effSpec})` : (effModel || effSpec || '（不打印号型规格）');
   }
   return formatLabelSizeText(effModel, effSpec, sizeName);
 }

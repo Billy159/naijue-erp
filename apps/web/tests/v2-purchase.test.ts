@@ -5,6 +5,7 @@ import test from 'node:test';
 import type { CurrentFormSku } from '../../../packages/application/src/current-form-ports.ts';
 import { entityId } from '../../../packages/domain/src/values.ts';
 import { canAccessRoute } from '../src/v2/app/route-registry-core.ts';
+import { createPurchaseHttpClient, PurchaseCommandError } from '../src/purchases/http-client.ts';
 import { buildSupplierChoice, inferSupplierCity } from '../src/v2/pages/purchase/adapters.ts';
 import {
   applyPurchaseProductLoadedToRow,
@@ -364,4 +365,84 @@ test('purchase V2 audit guardrails: table money without yen, 1440/1280 layout, w
   const uiDrawerSrc = fs.readFileSync(path.resolve(dir, '../../ui/Drawer.tsx'), 'utf8');
   assert.ok(uiDrawerSrc.includes('useDrawerFocusReturn') && uiDrawerSrc.includes('target.focus({ preventScroll: true })'), 'UiDrawer must restore trigger focus on close');
   assert.ok(cssSrc.includes('--pu-table-min-w') && cssSrc.includes('nj-mx-action-divider') && cssSrc.includes('.pu-list-table'), 'purchase.css must fix 1440px drawer width, action divider, and 1280px list layout');
+});
+
+test('Bug 6 & Bug 7 V2 purchase guards: blocks pure-negative PURCHASE in form while decoding negativeStock 409 and sending confirmNegativeStock on APPROVE', async () => {
+  const pureNegPurchase = validateAndCollectPurchaseLines({
+    businessDate: '2026-12-15',
+    businessType: 'PURCHASE',
+    supplier: { id: 'sup-1', name: 'A厂' },
+    warehouse: { id: 'wh-1', name: '多立方总仓' },
+    responsible: { id: 'st-1', name: '张三' },
+    requireResponsible: true,
+    sizeGroupBlocked: false,
+    rows: [makeRow({ unitPrice: '80.00', cells: { [ID_SIZE_M]: { skuId: ID_SKU_BM, quantity: '-3' } } })],
+  });
+  assert.equal(pureNegPurchase.ok, false);
+  assert.match(pureNegPurchase.bannerError ?? '', /普通采购单至少需要一条正数入库明细/);
+
+  const mixedPurchase = validateAndCollectPurchaseLines({
+    businessDate: '2026-12-15',
+    businessType: 'PURCHASE',
+    supplier: { id: 'sup-1', name: 'A厂' },
+    warehouse: { id: 'wh-1', name: '多立方总仓' },
+    responsible: { id: 'st-1', name: '张三' },
+    requireResponsible: true,
+    sizeGroupBlocked: false,
+    rows: [makeRow({ unitPrice: '80.00', cells: { [ID_SIZE_M]: { skuId: ID_SKU_BM, quantity: '5' }, [ID_SIZE_L]: { skuId: ID_SKU_BL, quantity: '-2' } } })],
+  });
+  assert.equal(mixedPurchase.ok, true);
+  assert.equal(mixedPurchase.lines?.length, 2);
+
+  const sentBodies: Record<string, unknown>[] = [];
+  let callIndex = 0;
+  const client = createPurchaseHttpClient({
+    origin: 'https://erp.example.com',
+    basePath: '/api',
+    async fetch(url, init) {
+      sentBodies.push(JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>);
+      callIndex += 1;
+      if (callIndex === 1) {
+        return new Response(JSON.stringify({
+          error: {
+            code: 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED',
+            message: '审核后将产生负库存，需二次确认',
+            negativeStock: {
+              allowNegativeStock: true,
+              shortages: [{
+                warehouseId: '00000000-0000-4000-8000-000000000201',
+                skuId: ID_SKU_BM,
+                currentQuantity: '2',
+                deltaQuantity: '-5',
+                afterQuantity: '-3',
+              }],
+            },
+          },
+        }), { status: 409, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        operationId: '00000000-0000-4000-8000-000000000901',
+        purchaseId: '00000000-0000-4000-8000-000000000301',
+        version: 2,
+        status: 'APPROVED',
+        ledgerEntryIds: ['00000000-0000-4000-8000-000000000801'],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+
+  await assert.rejects(
+    () => client.transition('APPROVE', 'rk-1', '00000000-0000-4000-8000-000000000301', 1, new AbortController().signal),
+    (err: unknown) => {
+      assert.ok(err instanceof PurchaseCommandError);
+      assert.equal(err.code, 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED');
+      assert.equal(err.negativeStock?.allowNegativeStock, true);
+      assert.equal(err.negativeStock?.shortages[0]?.afterQuantity, '-3');
+      return true;
+    },
+  );
+  assert.equal(Object.hasOwn(sentBodies[0]!, 'confirmNegativeStock'), false);
+
+  const approved = await client.transition('APPROVE', 'rk-2', '00000000-0000-4000-8000-000000000301', 1, new AbortController().signal, { confirmNegativeStock: true });
+  assert.equal(approved.status, 'APPROVED');
+  assert.equal(sentBodies[1]!.confirmNegativeStock, true);
 });

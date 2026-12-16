@@ -534,49 +534,51 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         let dueDelta = 0n;
         let paidDelta = 0n;
         let signedDisc = 0n;
+        let incDebtDelta = 0n;
+        let settledDelta = 0n;
         if (sk === "OPENING") {
           dueDelta = q.partyKind === "SUPPLIER" ? -delta : delta;
         } else if (q.partyKind === "CUSTOMER") {
           if (sk === "SALES") {
             const gross = delta + settledAmt;
-            if (gross > 0n) periodIncreaseDebt += gross;
-            periodSettled += settledAmt;
+            if (gross > 0n) incDebtDelta = gross;
+            settledDelta = settledAmt;
             dueDelta = gross;
             paidDelta = settledAmt;
           } else if (sk === "EXPENSE") {
             const gross = delta - settledAmt;
-            if (gross > 0n) periodIncreaseDebt += gross;
-            periodSettled -= settledAmt;
+            if (gross > 0n) incDebtDelta = gross;
+            settledDelta = -settledAmt;
             dueDelta = -(amt);
             paidDelta = -settledAmt;
           } else if (sk === "PARTY_ADJUST") {
-            if (delta > 0n) periodIncreaseDebt += delta;
+            if (delta > 0n) incDebtDelta = delta;
             dueDelta = delta;
           } else if (sk === "RECEIPT") {
-            periodSettled += amt;
+            settledDelta = amt;
             paidDelta = amt;
             signedDisc = disc;
           } else if (sk === "PAYMENT") {
-            periodSettled -= amt;
+            settledDelta = -amt;
             paidDelta = -amt;
             signedDisc = -disc;
           }
         } else {
           if (sk === "PURCHASE" || sk === "EXPENSE") {
             const gross = -(delta - settledAmt);
-            if (gross > 0n) periodIncreaseDebt += gross;
-            periodSettled += settledAmt;
+            if (gross > 0n) incDebtDelta = gross;
+            settledDelta = settledAmt;
             dueDelta = gross;
             paidDelta = settledAmt;
           } else if (sk === "PARTY_ADJUST") {
-            if (delta < 0n) periodIncreaseDebt += -delta;
+            if (delta < 0n) incDebtDelta = -delta;
             dueDelta = -delta;
           } else if (sk === "PAYMENT") {
-            periodSettled += amt;
+            settledDelta = amt;
             paidDelta = amt;
             signedDisc = disc;
           } else if (sk === "RECEIPT") {
-            periodSettled -= amt;
+            settledDelta = -amt;
             paidDelta = -amt;
             signedDisc = -disc;
           }
@@ -585,6 +587,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         const isCashOnlyZeroDelta = sk !== "OPENING" && delta === 0n && settledAmt !== 0n;
         if (q.hideCashSettled && isCashOnlyZeroDelta) continue;
 
+        periodIncreaseDebt += incDebtDelta;
+        periodSettled += settledDelta;
         periodDueTotal += dueDelta;
         periodPaidTotal += paidDelta;
         periodDiscountTotal += signedDisc;
@@ -629,8 +633,8 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
         ), agg AS (
           SELECT fm.account_id,
             COALESCE(SUM(fm.delta) FILTER (WHERE ${openingBucketSql("fm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS opening_bal,
-            COALESCE(SUM(fm.inflow) FILTER (WHERE ${periodBucketSql("fm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS period_in,
-            COALESCE(SUM(fm.outflow) FILTER (WHERE ${periodBucketSql("fm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS period_out,
+            COALESCE(SUM(fm.inflow) FILTER (WHERE fm.source_kind <> 'OPENING' AND ${periodBucketSql("fm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS period_in,
+            COALESCE(SUM(fm.outflow) FILTER (WHERE fm.source_kind <> 'OPENING' AND ${periodBucketSql("fm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS period_out,
             COALESCE(SUM(fm.delta) FILTER (WHERE $2::date IS NULL OR fm.business_date <= $2::date), 0)::numeric(18,2) AS closing_bal
           FROM fund_movements fm LEFT JOIN first_tx ft ON ft.account_id = fm.account_id GROUP BY fm.account_id
         )
@@ -695,10 +699,11 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
           SELECT business_date, source_kind, document_id, number, summary, scope_label, doc_note, delta, sort_rank, tie_key
           FROM classified WHERE NOT is_opening AND ($2::date IS NULL OR business_date >= $2::date) AND ($3::date IS NULL OR business_date <= $3::date)
         ),
-        period_totals AS (SELECT COALESCE(SUM(GREATEST(delta, 0)), 0)::text AS period_inflow, COALESCE(SUM(GREATEST(-delta, 0)), 0)::text AS period_outflow FROM in_range),
+        period_totals AS (SELECT COALESCE(SUM(GREATEST(delta, 0)) FILTER (WHERE source_kind <> 'OPENING'), 0)::text AS period_inflow, COALESCE(SUM(GREATEST(-delta, 0)) FILTER (WHERE source_kind <> 'OPENING'), 0)::text AS period_outflow FROM in_range),
         collapsed AS (
           SELECT business_date, source_kind, document_id, number, summary, scope_label, doc_note, delta::numeric AS delta,
-                 GREATEST(delta, 0)::numeric AS inflow, GREATEST(-delta, 0)::numeric AS outflow, sort_rank, tie_key, 1::int AS sales_count
+                 CASE WHEN source_kind = 'OPENING' THEN 0::numeric ELSE GREATEST(delta, 0)::numeric END AS inflow,
+                 CASE WHEN source_kind = 'OPENING' THEN 0::numeric ELSE GREATEST(-delta, 0)::numeric END AS outflow, sort_rank, tie_key, 1::int AS sales_count
           FROM in_range WHERE NOT $4::boolean OR source_kind <> 'SALES'
           UNION ALL
           SELECT business_date, 'SALES_DAILY'::text, NULL::uuid, '销货日合计'::text,
@@ -811,7 +816,7 @@ export class PostgresFinanceQueryReader implements FinanceQueryReader {
   async queryProfitReport(actor: ActorContext, q: ProfitReportQuery, signal: AbortSignal): Promise<ProfitReport> {
     return this.snapshot(actor, signal, query => this.cached(query, "fin:profit", JSON.stringify(q), async usePerfSummary => {
       const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
-      const effectiveUnitCostSql = `CASE WHEN snap.sales_line_id IS NOT NULL THEN snap.unit_cost ELSE COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0), 0) END`;
+      const effectiveUnitCostSql = `CASE WHEN snap.sales_line_id IS NOT NULL AND snap.cost_source IS DISTINCT FROM 'MISSING' THEN snap.unit_cost ELSE COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0), 0) END`;
       const salesRes = usePerfSummary
         ? await query(`SELECT hall_id, COALESCE(SUM(net_sales), 0)::text AS net_sales, COALESCE(SUM(sales_count), 0)::int AS sales_count FROM naijue_erp.hall_daily_performance_summary WHERE ($1::date IS NULL OR business_date >= $1::date) AND ($2::date IS NULL OR business_date <= $2::date) GROUP BY hall_id`, [q.dateFrom, q.dateTo])
         : await query(`SELECT h.hall_id, COALESCE(SUM(h.net_due), 0)::text AS net_sales, COUNT(*)::int AS sales_count FROM naijue_erp.sales_header h WHERE h.status = 'APPROVED' AND ($1::date IS NULL OR h.business_date >= $1::date) AND ($2::date IS NULL OR h.business_date <= $2::date) GROUP BY h.hall_id`, [q.dateFrom, q.dateTo]);

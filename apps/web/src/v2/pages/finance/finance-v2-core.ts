@@ -230,7 +230,11 @@ export function copyEditorAsNew(source: BookkeepingEditorState, refs: FinanceRef
     if (source.toAccountId) { if (hasAcc(source.toAccountId)) toAccountId = source.toAccountId; else warnings.push('转入账户已停用'); }
   }
   const uniq = [...new Set(warnings)];
-  return { id: null, version: null, status: null, mode: 'CREATE', copiedFromNumber: source.number, copyWarning: uniq.length > 0 ? `复制提示：${uniq.join('；')}，相关项已清空，请核对并重新选择` : null, copySeq: source.copySeq + 1, number: null, sourceNumber: null, creatorName: null, docKind: source.docKind, businessDate: todayIso(), scopeMode, originalScopeKind: null, hallId, unpaidCredit: false, isPartialCredit: false, splitMode: rawSettlements.length > 1, partyKey, fromPaymentMethodId: null, fromAccountId, toPaymentMethodId: null, toAccountId, transferAmount: '', discountAmount: '', excludeFromProfit: false, note: source.note, lines, settlements: rawSettlements };
+  const whScopeNote = source.docKind === 'EXPENSE' && source.originalScopeKind === 'WAREHOUSE' ? '原单归属历史总仓，新单已按现行口径归入总部公共' : '';
+  const copyWarning = uniq.length > 0
+    ? `复制提示：${uniq.join('；')}，相关项已清空，请核对并重新选择${whScopeNote ? `；${whScopeNote}` : ''}`
+    : (whScopeNote ? `复制提示：${whScopeNote}` : null);
+  return { id: null, version: null, status: null, mode: 'CREATE', copiedFromNumber: source.number, copyWarning, copySeq: source.copySeq + 1, number: null, sourceNumber: null, creatorName: null, docKind: source.docKind, businessDate: todayIso(), scopeMode, originalScopeKind: null, hallId, unpaidCredit: false, isPartialCredit: false, splitMode: rawSettlements.length > 1, partyKey, fromPaymentMethodId: null, fromAccountId, toPaymentMethodId: null, toAccountId, transferAmount: '', discountAmount: '', excludeFromProfit: false, note: source.note, lines, settlements: rawSettlements };
 }
 export function transitionBookkeepingCreateKind(
   prev: BookkeepingEditorState,

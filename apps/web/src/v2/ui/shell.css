@@ -130,6 +130,28 @@
   background: var(--nj-color-primary);
   border-radius: 999px;
 }
+.nj-sidebar-footer {
+  flex-shrink: 0;
+  background: var(--nj-color-surface);
+}
+.nj-sidebar-help-bar {
+  padding: 2px var(--nj-space-12) 6px;
+}
+.nj-sidebar-help-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 2px;
+  color: var(--nj-color-primary);
+  font-size: var(--nj-font-size-small);
+  font-weight: var(--nj-font-weight-medium);
+  text-decoration: none;
+}
+.nj-sidebar-help-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .nj-sidebar-account {
   box-sizing: border-box;
   height: var(--nj-footer-height);
