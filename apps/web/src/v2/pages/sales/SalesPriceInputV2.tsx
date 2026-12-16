@@ -1,7 +1,33 @@
 import { useEffect, useRef, useState } from 'react';
 import { Trigger } from '@arco-design/web-react';
 import type { CurrentFormProduct } from '../../../../../../packages/application/src/current-form-ports.ts';
-import { productReferencePrice } from './sales-v2-core.ts';
+import type { SalesStockCellInfo } from './sales-drawer-helpers.ts';
+import { formatSalesTableMoney, parseYuanToMinor, productReferencePrice } from './sales-v2-core.ts';
+
+export function SalesStockTd(p: { cell?: SalesStockCellInfo; title?: string }) {
+  const { cell } = p;
+  return (
+    <td className="is-right nj-tabular sales-sku-grid-cell sales-sku-ref-cell" title={p.title}>
+      {!cell ? <span className="nj-muted">—</span>
+        : cell.isShortage ? <span className={`sales-sku-pill ${cell.blocking ? 'is-danger' : 'is-warn'}`}>{cell.currentStock}</span>
+        : cell.isZeroOrNegative ? <span className="sales-sku-pill is-zero">{cell.currentStock}</span>
+        : <span className="sales-mx-stock-val">{cell.currentStock}</span>}
+    </td>
+  );
+}
+
+export function SalesMinPriceTd(p: { isGift: boolean; rawMinPrice?: string | null; isBelowMin: boolean; danger: boolean }) {
+  const minMinor = p.rawMinPrice ? parseYuanToMinor(p.rawMinPrice) : null;
+  const display = minMinor !== null ? formatSalesTableMoney(minMinor) : (p.rawMinPrice ?? null);
+  const title = p.isGift ? '赠品不校验最低售价' : display ? (p.isBelowMin ? `成交价低于最低售价 ¥${display}` : `最低售价 ¥${display}`) : '该商品未设置最低售价';
+  return (
+    <td className="is-right nj-tabular sales-sku-grid-cell sales-sku-ref-cell" title={title}>
+      {p.isGift || !display ? <span className="nj-muted">—</span>
+        : p.isBelowMin ? <span className={`sales-sku-pill ${p.danger ? 'is-danger' : 'is-warn'}`}>{display}</span>
+        : <span className="sales-mx-min-val">{display}</span>}
+    </td>
+  );
+}
 
 export function SalesPriceInputWithPopover(p: {
   product: CurrentFormProduct;

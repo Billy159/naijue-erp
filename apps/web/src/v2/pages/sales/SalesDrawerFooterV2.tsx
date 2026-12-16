@@ -55,8 +55,10 @@ export function SalesDetailSkeletonV2({ label }: { label: string }) {
           <span className="nj-skel-bar" style={{ width: 32, height: 13 }} />
           <span className="nj-skel-bar" style={{ width: 32, height: 13 }} />
           <span className="nj-skel-bar" style={{ width: 32, height: 13 }} />
+          <span className="nj-skel-bar" style={{ width: 44, height: 13, marginLeft: 'auto' }} />
           <span className="nj-skel-bar" style={{ width: 28, height: 13, marginLeft: 'auto' }} />
           <span className="nj-skel-bar" style={{ width: 42, height: 13, marginLeft: 'auto' }} />
+          <span className="nj-skel-bar" style={{ width: 48, height: 13, marginLeft: 'auto' }} />
           <span className="nj-skel-bar" style={{ width: 32, height: 13, marginLeft: 'auto' }} />
           <span className="nj-skel-bar" style={{ width: 52, height: 13, marginLeft: 'auto' }} />
           <span className="nj-skel-bar" style={{ width: 42, height: 13, marginLeft: 'auto' }} />
@@ -65,10 +67,12 @@ export function SalesDetailSkeletonV2({ label }: { label: string }) {
         {Array.from({ length: 6 }, (_, rowIdx) => (
           <div key={rowIdx} className="td-skel-tr sales-skel-grid">
             <span className="nj-skel-bar" style={{ width: `${62 + (rowIdx % 3) * 10}%`, height: 15 }} />
-            <span className="nj-skel-bar" style={{ width: 44, height: 15 }} />
-            <span className="nj-skel-bar" style={{ width: 36, height: 15 }} />
             <span className="nj-skel-bar" style={{ width: 40, height: 15 }} />
+            <span className="nj-skel-bar" style={{ width: 34, height: 15 }} />
+            <span className="nj-skel-bar" style={{ width: 36, height: 15 }} />
+            <span className="nj-skel-bar" style={{ width: 28, height: 14, marginLeft: 'auto' }} />
             <span className="nj-skel-bar" style={{ width: 24, height: 15, marginLeft: 'auto' }} />
+            <span className="nj-skel-bar" style={{ width: 48, height: 14, marginLeft: 'auto' }} />
             <span className="nj-skel-bar" style={{ width: 48, height: 14, marginLeft: 'auto' }} />
             <span className="nj-skel-bar" style={{ width: 30, height: 14, marginLeft: 'auto' }} />
             <span className="nj-skel-bar" style={{ width: 52, height: 15, marginLeft: 'auto' }} />

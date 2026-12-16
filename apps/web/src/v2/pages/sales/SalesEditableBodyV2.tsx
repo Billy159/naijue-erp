@@ -25,9 +25,10 @@ import type {
   DocumentLabelLineInput as SalesLabelLineInput,
   DocumentLabelModalRequest as SalesLabelModalRequest,
 } from '../labels/DocumentLabelModalHostV2.tsx';
-import { SalesPriceInputWithPopover } from './SalesPriceInputV2.tsx';
+import { SalesMinPriceTd, SalesPriceInputWithPopover, SalesStockTd } from './SalesPriceInputV2.tsx';
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import { SalesSpecMultiSelectV2 } from './SalesSpecMultiSelectV2.tsx';
+import type { SalesStockCellInfo } from './sales-drawer-helpers.ts';
 import {
   computeSalesCreditStatus,
   computeSalesMatrixLiveSummary,
@@ -101,7 +102,7 @@ export function SalesEditableBodyV2(p: {
   onToggleViewProduct: (target: SalesViewedProductTarget) => void;
   onOpenRowLabel: (req: SalesLabelModalRequest) => void;
   onFooterChange: (info: SalesEditableFooterStats) => void;
-  stockHintsByRowId?: Readonly<Record<string, { readonly currentStock: string; readonly afterStock: string; readonly blocking: boolean }>>;
+  stockCellsByRowId?: Readonly<Record<string, SalesStockCellInfo>>;
 }) {
   const m = p.session.matrix;
   const state = useSyncExternalStore(m.subscribe, m.getSnapshot, m.getSnapshot);
@@ -557,7 +558,11 @@ export function SalesEditableBodyV2(p: {
           <div className="td-section-bar">
             <div className="td-section-title">
               <strong>{isReturn ? '退货明细' : '销售明细'} <em className="td-req">*</em></strong>
-              {draft.rows.length > 0 ? <span className="td-section-sub">共 {draft.rows.length} 条</span> : null}
+              {draft.rows.length > 0 ? (
+                <span className="td-section-sub">
+                  共 {draft.rows.length} 条{draft.warehouse?.name ? ` · 库存按「${draft.warehouse.name}」` : ''}
+                </span>
+              ) : null}
             </div>
           </div>
 
@@ -569,8 +574,10 @@ export function SalesEditableBodyV2(p: {
                   <col className="sales-sku-col-color" />
                   <col className="sales-sku-col-fit" />
                   <col className="sales-sku-col-size" />
+                  <col className="sales-sku-col-stock" />
                   <col className="sales-sku-col-qty" />
                   <col className="sales-sku-col-ref" />
+                  <col className="sales-sku-col-min" />
                   <col className="sales-sku-col-discount" />
                   <col className="sales-sku-col-price" />
                   <col className="sales-sku-col-amount" />
@@ -582,8 +589,10 @@ export function SalesEditableBodyV2(p: {
                     <th>颜色 <em className="td-req">*</em></th>
                     <th>版型 <em className="td-req">*</em></th>
                     <th>尺码 <em className="td-req">*</em></th>
+                    <th className="is-right sales-sku-grid-cell sales-sku-ref-head">可用库存</th>
                     <th className="is-right sales-sku-grid-cell">数量 <em className="td-req">*</em></th>
                     <th className="is-right sales-sku-grid-cell">零售价</th>
+                    <th className="is-right sales-sku-grid-cell sales-sku-ref-head">最低售价</th>
                     <th className="is-right sales-sku-grid-cell">折扣</th>
                     <th className="is-right sales-sku-grid-cell">成交单价 <em className="td-req">*</em></th>
                     <th className="is-right sales-sku-grid-cell">金额</th>
@@ -593,7 +602,8 @@ export function SalesEditableBodyV2(p: {
                 <tbody>
                   {draft.rows.map(dr => {
                     const rowErr = p.rowErrors[dr.id];
-                    const stockHint = p.stockHintsByRowId?.[dr.id];
+                    const stockCell = p.stockCellsByRowId?.[dr.id];
+                    const stockShort = Boolean(stockCell?.isShortage);
                     const active = p.viewProduct?.rowKey === dr.id;
                     const colorOpts = [...new Map<string, { value: string; label: string }>(
                       documentSpecOptions(dr.skus, 'color', dr).map(s => [s.colorId, { value: s.colorId, label: s.colorName }]),
@@ -635,6 +645,13 @@ export function SalesEditableBodyV2(p: {
                     if (isBelowMin) priceTitleParts.push(`低于最低售价 ¥${dr.product.minimumPrice}`);
                     if (isHistoryMatch && dr.product.lastDealDate) priceTitleParts.push(`客户历史价（${dr.product.lastDealDate}）`);
                     if (refPrice) priceTitleParts.push(`零售价 ¥${refPrice}${disp.discount ? `（${disp.discount}折）` : impliedDiscount ? `（约${impliedDiscount}）` : ''}`);
+
+                    const whLabel = draft.warehouse?.name ?? '当前出库仓';
+                    const stockTooltip = !stockCell
+                      ? '选齐颜色/版型/尺码并选择出库仓后显示可用库存'
+                      : stockCell.isShortage
+                        ? `${whLabel}当前库存 ${stockCell.currentStock} 件，审核后预计 ${stockCell.afterStock ?? stockCell.currentStock} 件；${p.caps.restrictSpecialApprove ? '负库存仍可保存草稿，营业员无法负库存审核，请联系仓库人员、财务或管理员审核' : '负库存仍可正常保存草稿，审核时需二次确认'}`
+                        : `${whLabel}当前可用库存 ${stockCell.currentStock} 件${stockCell.afterStock !== null ? `，本单后预计 ${stockCell.afterStock} 件` : ''}`;
 
                     const amtMinor = disp.dealMinor !== null && qtyValid ? BigInt(qtyClean) * disp.dealMinor : null;
                     const labelLines = buildRowLabelLines(dr);
@@ -741,14 +758,17 @@ export function SalesEditableBodyV2(p: {
                           </div>
                         </td>
 
-                        <td className={`sales-sku-input-td sales-sku-grid-cell${rowErr?.qty || stockHint ? ' nj-mx-cell-err' : ''}`}>
+                        <SalesStockTd {...(stockCell ? { cell: stockCell } : {})} title={stockTooltip} />
+
+                        <td className={`sales-sku-input-td sales-sku-grid-cell${rowErr?.qty ? ' nj-mx-cell-err' : ''}`}>
                           <div className={`nj-field-err-wrap${rowErr?.qty ? ' is-field-error' : ''}`}>
                             <input
                               type="text"
                               inputMode="numeric"
                               data-sales-qty={dr.id}
                               aria-label={`${dr.product.code} 数量`}
-                              className={`sales-sku-input${qtyNeg ? ' is-negative' : ''}${rowErr?.qty || stockHint?.blocking ? ' is-danger' : stockHint ? ' is-warn' : ''}`}
+                              title={stockShort ? stockTooltip : undefined}
+                              className={`sales-sku-input${qtyNeg ? ' is-negative' : ''}${rowErr?.qty || stockCell?.blocking ? ' is-danger' : stockShort ? ' is-warn' : ''}`}
                               placeholder={isReturn ? '-1' : '1'}
                               value={rawQty}
                               disabled={tableDisabled || dr.phase !== 'ready'}
@@ -764,15 +784,7 @@ export function SalesEditableBodyV2(p: {
                                 m.setRowQuantity(dr.id, e.target.value);
                               }}
                             />
-                            {rowErr?.qty ? <span className="nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right" role="alert">{rowErr.qty}</span> : stockHint ? (
-                              <span
-                                className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right${stockHint.blocking ? '' : ' nj-err-bubble--warning'}`}
-                                role="status"
-                                title={`${draft.warehouse?.name ?? '当前出库仓'}库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件；${p.caps.restrictSpecialApprove ? '负库存仍可保存草稿，营业员无法负库存审核，请联系仓库人员、财务或管理员审核' : '负库存仍可正常保存草稿，审核时需二次确认'}`}
-                              >
-                                库存 {stockHint.currentStock} 件（可保存）
-                              </span>
-                            ) : null}
+                            {rowErr?.qty ? <span className="nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right" role="alert">{rowErr.qty}</span> : null}
                           </div>
                         </td>
 
@@ -785,6 +797,8 @@ export function SalesEditableBodyV2(p: {
                             })()}
                           </span>
                         </td>
+
+                        <SalesMinPriceTd isGift={dr.isGift === true} rawMinPrice={dr.product.minimumPrice ?? null} isBelowMin={isBelowMin} danger={p.caps.blockBelowMinimumApprove} />
 
                         <td className="sales-sku-input-td is-right sales-sku-grid-cell">
                           {dr.isGift === true ? (
@@ -814,7 +828,7 @@ export function SalesEditableBodyV2(p: {
                           )}
                         </td>
 
-                        <td className={`sales-sku-input-td sales-sku-grid-cell${dealPriceErrText || (isBelowMin && dr.product.minimumPrice) ? ' nj-mx-cell-err' : ''}`}>
+                        <td className={`sales-sku-input-td sales-sku-grid-cell${dealPriceErrText ? ' nj-mx-cell-err' : ''}`}>
                           <div className={`nj-field-err-wrap${dealPriceErrText ? ' is-field-error' : ''}`}>
                             <div className="sales-sku-price-cell">
                               {dr.isGift === true ? (
@@ -856,13 +870,6 @@ export function SalesEditableBodyV2(p: {
                             </div>
                             {dealPriceErrText ? (
                               <span className="nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right" role="alert">{dealPriceErrText}</span>
-                            ) : isBelowMin && dr.product.minimumPrice ? (
-                              <span
-                                className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right${p.caps.blockBelowMinimumApprove ? '' : ' nj-err-bubble--warning'}`}
-                                role="status"
-                              >
-                                最低售价 ¥{dr.product.minimumPrice}
-                              </span>
                             ) : null}
                           </div>
                         </td>
@@ -1024,7 +1031,7 @@ export function SalesEditableBodyV2(p: {
                         }}
                       />
                     </td>
-                    <td colSpan={9}>
+                    <td colSpan={11}>
                       {inlineScanError ? <span className="sales-inline-scan-err" role="alert">{inlineScanError}</span> : null}
                     </td>
                   </tr>
