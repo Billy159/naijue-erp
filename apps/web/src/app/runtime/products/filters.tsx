@@ -16,7 +16,7 @@ import { HttpQueryError } from '../../../transport/http-query.ts';
 import { SourceControl } from '../common/ui/source-control.tsx';
 import { categoryCss, filterCss, productCss } from '../inventory/source-control-css.ts';
 import { ProductCandidatePreview } from './preview.tsx';
-import { productCollarOptions, productTrouserOptions } from './attribute-options.ts';
+import { productCollarOptions, productTrouserOptions } from '../../../products/attribute-options.ts';
 import { categoryFilterRoots, useVerifiedCategoryParents } from '../inventory/category-parent-verification.ts';
 import { ALL_FILTER_VALUE as ALL, assertSelectionBudget, pasteCodes, SelectionBudgetError } from '../inventory/filter-selection.ts';
 export const filterLabels={product:'商品',category:'商品分类',year:'年份',season:'季节',supplier:'供应商',fit:'版型',thickness:'厚薄',shape:'领型 / 裤型'};

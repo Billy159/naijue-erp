@@ -2,20 +2,18 @@ import type { FastifyPluginAsync } from "fastify";
 import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
 import { LABEL_TEMPLATE_MAX_BYTES, type GarmentScope, type LabelKind, type LabelPrintingStorePort } from "../../../packages/application/src/label-printing-ports.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import { entityId } from "../../../packages/domain/src/values.ts";
 import { assertNoQuery } from "./input.ts";
-import { exactJson } from "./sales-http.ts";
-import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { checkedRoleActor, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export interface LabelPrintingHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>;
   readonly store: LabelPrintingStorePort;
 }
 const statuses: Readonly<Record<string, number>> = { FORBIDDEN: 403, NOT_FOUND: 404, VERSION_CONFLICT: 409, SERVICE_UNAVAILABLE: 503, INVALID_HTTP_INPUT: 400, INVALID_ID: 400, INVALID_QUERY: 400, INVALID_QUANTITY: 400, INVALID_UPLOAD: 400, MEDIA_TOO_LARGE: 413, FST_ERR_CTP_BODY_TOO_LARGE: 413 };
-function checkedActor(v: TransferActor): TransferActor {
-  if (!v || typeof v !== "object" || !["ADMIN", "WAREHOUSE", "SALESPERSON", "FINANCE"].includes(v.role)) throw new Error("Invalid trusted authentication result");
-  if (v.role !== "ADMIN" && v.role !== "WAREHOUSE") throw new DomainError("FORBIDDEN", "当前账号无权执行该标签打印操作");
-  return Object.freeze({ accountId: entityId("account", v.accountId), hallId: v.hallId === null ? null : entityId("hall", v.hallId), role: v.role });
+function checkedLabelActor(v: TransferActor): TransferActor {
+  const actor = checkedRoleActor(v);
+  if (actor.role !== "ADMIN" && actor.role !== "WAREHOUSE") throw new DomainError("FORBIDDEN", "当前账号无权执行该标签打印操作");
+  return actor;
 }
 const asObject = (v: unknown): Record<string, unknown> => { requireDomain(v !== null && typeof v === "object" && !Array.isArray(v), "INVALID_HTTP_INPUT", "Expected JSON object body"); return v as Record<string, unknown>; };
 const parseLabelKind = (v: unknown): LabelKind => { requireDomain(v === "PRICE_TAG" || v === "CARE_LABEL", "INVALID_HTTP_INPUT", "标签类型仅支持 PRICE_TAG 或 CARE_LABEL"); return v; };
@@ -36,7 +34,7 @@ export function createLabelPrintingHttpPlugin(options: LabelPrintingHttpOptions)
   return async function labelPrintingHttp(app) {
     app.addContentTypeParser(["application/octet-stream", "application/x-bartender"], { parseAs: "buffer", bodyLimit: LABEL_TEMPLATE_MAX_BYTES + 1024 }, (_r, body, done) => done(null, body));
     const { getActor } = installAuthenticatedPlugin(app, {
-      authenticate, mapActor: checkedActor, pragmaNoCache: true, statuses, exactSerialize: exactJson,
+      authenticate, mapActor: checkedLabelActor, pragmaNoCache: true, statuses, exactSerialize: exactJson,
       authFailureMessage: "Trusted authentication failed", missingContextMessage: "Missing trusted actor",
       domainErrorMessage: (_c, s, err) => /[\u4e00-\u9fff]/.test(err.message) ? err.message : (s === 403 ? "当前账号无权执行该标签打印操作" : "标签打印参数有误，请刷新页面后重试"),
       internalErrorMessage: "标签打印请求未能完成",

@@ -1,16 +1,6 @@
 import type { SalesHeaderRow, SalesLineRow, SalesSettlementRow } from "../../../packages/domain/src/documents.ts";
-import { requireDomain } from "../../../packages/domain/src/errors.ts";
-import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
-import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
-import { booleanValue, integerValue, moneyFromSql, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
-
-const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
-const nullableId = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> | null => value === null ? null : id(kind, value);
-
-function choice<T extends string>(value: unknown, choices: readonly T[]): T {
-  requireDomain(typeof value === "string" && choices.includes(value as T), "INVALID_DATABASE_VALUE", "Unexpected persisted sales enum value");
-  return value as T;
-}
+import { businessDate } from "../../../packages/domain/src/values.ts";
+import { booleanValue, entityIdFromSql as id, enumFromSql as choice, integerValue, moneyFromSql, nullableEntityIdFromSql as nullableId, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
 
 export function decodeSalesHeader(row: Record<string, unknown>): SalesHeaderRow {
   return {

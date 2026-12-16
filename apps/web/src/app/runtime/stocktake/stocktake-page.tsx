@@ -15,7 +15,7 @@ import { PageLoadingSkeleton } from '../common/loading-states.tsx';
 import { Pagination } from '../common/ui/pagination.tsx';
 import { DocumentDetailBack } from '../documents/document-detail-back.tsx';
 import { SourceDate } from '../documents/source-controls.tsx';
-import type { StocktakeHttpClient } from './client.ts';
+import type { StocktakeHttpClient } from '../../../stocktake/client.ts';
 
 interface EditableLine {
   readonly skuId: string;

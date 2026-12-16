@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   PRODUCTION_PUBLIC_ORIGIN,
+  parseProductionHostConfiguration,
   parseProductionRuntimeConfiguration,
   parseProductionRuntime35Configuration,
   productionApplicationOptions,
@@ -77,6 +78,8 @@ test("exact35 configuration preserves host pool budgets, maintenance switches, a
   const hostCfg = productionRuntime35HostConfiguration(exact35);
   assert.equal(hostCfg.profile, "source-confirmed-native-v1");
   assert.equal(hostCfg.publicOrigin, PRODUCTION_PUBLIC_ORIGIN);
+  assert.deepEqual(parseProductionHostConfiguration(exact35), hostCfg);
+  assert.deepEqual(parseProductionHostConfiguration(validBaseConfig()), parseProductionRuntimeConfiguration(validBaseConfig()));
 
   assert.throws(() => parseProductionRuntime35Configuration({ ...exact35, unknownExtra: true }), TypeError);
   assert.throws(() => parseProductionRuntime35Configuration({ ...exact35, profile: "source-confirmed-native-v1" }), TypeError);

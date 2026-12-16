@@ -17,8 +17,8 @@ import { CandidateSelect } from '../inventory/candidates.tsx';
 import { ExpandCaret } from '../common/ui/expand-caret.tsx';
 import { Pagination } from '../common/ui/pagination.tsx';
 import { FullCategoryTags } from './category-tags.tsx';
-import { documentDateOrderMessage } from './date-order-message.ts';
-import { formatExactCount, formatExactMoney } from './document-list-totals.tsx';
+import { documentDateOrderMessage } from '../../../documents/date-order-message.ts';
+import { formatExactCount, formatExactMoney } from '../../../documents/document-list-totals.tsx';
 import { SourceDate, SourceMulti } from './source-controls.tsx';
 
 export interface PurchaseListViewState {

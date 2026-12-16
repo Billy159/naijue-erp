@@ -4,7 +4,7 @@ import { effectiveOperationalRole, hasAnyStaffRole } from '../../../../../../pac
 import { allocateSalesDiscount, discountUnitPrice } from '../../../../../../packages/domain/src/sales-money.ts';
 import { minorAmount, quantity } from '../../../../../../packages/domain/src/values.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
-import type { NormalSalesRow } from '../../../app/runtime/documents/normal-list-reader.ts';
+import type { NormalSalesRow } from '../../../documents/normal-list-reader.ts';
 import { isLegacyExchangeSale } from '../../../current-form/sales-business-mode.ts';
 import {
   defaultDealPriceForProduct,

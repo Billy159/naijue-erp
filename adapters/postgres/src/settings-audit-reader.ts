@@ -10,6 +10,7 @@ import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { StoreSettingsScope } from "../../../packages/application/src/store-settings-read-ports.ts";
 import { storeSettingsId } from "../../../packages/application/src/store-settings-read-validation.ts";
 import type { MaintenancePgContext, MaintenancePgUnitOfWork } from "./maintenance-command-unit-of-work.ts";
+import { sqlUtcTimestamp } from "./codec.ts";
 import { EXACT_HISTORICAL_CUSTOMER_EXCLUSION, historicalCustomerExclusionEnabled } from "./party-read-reader.ts";
 import type { HistoricalCustomerExclusionCapability } from "./party-read-reader.ts";
 
@@ -68,7 +69,7 @@ function statement(modules: readonly SettingsAuditModule[], excludeHistorical: b
     'id',m.id,'operation_id',m.operation_id,'module',m.module,'object_id',m.object_id,'object_name',m.object_name,'object_code',m.object_code,
      'actor_account_id',m.actor_account_id,'actor_staff_id',${filterActor ? "m.actor_staff_id" : "s.id"},'actor_name',${filterActor ? "m.actor_name" : "s.name"},'actor_login_name',${filterActor ? "m.actor_login_name" : "u.login_name"},
     'action',m.action,'old_version',m.old_version,'new_version',m.new_version,
-    'occurred_at',to_char(m.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'occurred_at',${sqlUtcTimestamp("m.occurred_at")},
     'before_values',${projection("before_values", modules)},'after_values',${projection("after_values", modules)},
     'credential_actions',CASE WHEN m.module NOT IN ('STAFF','ACCOUNT') OR NOT (a.after_values ? 'account_credentials') THEN '[]'::jsonb
       WHEN jsonb_typeof(a.after_values->'account_credentials')='array' THEN

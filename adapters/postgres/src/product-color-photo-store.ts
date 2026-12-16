@@ -1,4 +1,4 @@
-import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQuery } from "./pg-transactions.ts";
+import { runReadCommittedTransaction, runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQuery } from "./pg-transactions.ts";
 import { ProductColorPhotoError, type ColorPhotoMime, type ColorPhotoSlot, type ColorPhotoSource, type ProductColorGroup, type ProductColorPhotoQueueResult, type ProductColorPhotoRow, type ProductColorPhotosDetail, type ProductColorPhotoStorePort, type ProductColorPhotoSummary, type RetouchedImageRole, type RetouchedProductImageRow } from "../../../packages/application/src/product-color-photo-ports.ts";
 
 function mapRow(r: Record<string, unknown>): ProductColorPhotoRow {
@@ -138,10 +138,7 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
     });
   }
   async savePhoto(input: { readonly id: string; readonly productId: string; readonly colorId: string; readonly slot: ColorPhotoSlot; readonly filePath: string; readonly thumbPath: string; readonly mime: ColorPhotoMime; readonly byteSize: number; readonly source: ColorPhotoSource; readonly uploadedByAccountId: string | null }): Promise<{ readonly photo: ProductColorPhotoRow; readonly replacedFiles: readonly string[] }> {
-    const client = await this.pool.connect();
-    let began = false;
-    try {
-      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
+    return runReadCommittedTransaction(this.pool, async (_query, client) => {
       await client.query("SELECT pg_advisory_xact_lock(hashtext(lower($1)))", [`${input.productId}:${input.colorId}`]);
       const valid = await client.query("SELECT 1 AS ok FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id AND p.deleted_at IS NULL AND p.enabled = true JOIN naijue_erp.color c ON c.id = s.color_id AND c.deleted_at IS NULL AND c.enabled = true WHERE s.product_id = $1 AND s.color_id = $2 AND s.enabled = true LIMIT 1", [input.productId, input.colorId]);
       if (valid.rows.length === 0) throw new ProductColorPhotoError("PRODUCT_COLOR_NOT_FOUND", "该商品下不存在指定启用颜色", 404);
@@ -155,12 +152,8 @@ export class PostgresProductColorPhotoStore implements ProductColorPhotoStorePor
         for (const r of old.rows) replacedFiles.push(String(r.file_path), String(r.thumb_path));
       }
       const inserted = await client.query("INSERT INTO naijue_erp.product_color_photo (id, product_id, color_id, slot, file_path, thumb_path, mime, byte_size, display_order, source, uploaded_by_account_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id, product_id, color_id, slot, file_path, thumb_path, mime, byte_size, display_order, source, created_at", [input.id, input.productId, input.colorId, input.slot, input.filePath, input.thumbPath, input.mime, input.byteSize, displayOrder, input.source, input.uploadedByAccountId]);
-      await client.query("COMMIT"); began = false;
       return { photo: mapRow(inserted.rows[0]!), replacedFiles };
-    } catch (err) {
-      if (began) { try { await client.query("ROLLBACK"); } catch { /* ignore */ } }
-      throw err;
-    } finally { client.release(); }
+    });
   }
   async deletePhoto(photoId: string, productId?: string): Promise<{ readonly deleted: boolean; readonly filesToRemove: readonly string[] }> {
     return this.withClient(async client => {

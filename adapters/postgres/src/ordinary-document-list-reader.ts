@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { effectiveOperationalRole } from '../../../packages/domain/src/roles.ts';
+import { effectiveOperationalRole, isSalespersonOnly } from '../../../packages/domain/src/roles.ts';
 import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from './pg-transactions.ts';
 import type { ActorContext } from '../../../packages/application/src/ports.ts';
 import type { OrdinarySalesSummary } from '../../../packages/application/src/ordinary-document-query.ts';
@@ -8,8 +8,8 @@ import type { TransferListQuery, TransferQueryFilter, TransferReadScope, Transfe
 import { checkedSalesReadScope, parseSalesListQuery } from '../../../packages/application/src/sales-query-validation.ts';
 import { checkedTransferReadScope, parseTransferListQuery } from '../../../packages/application/src/transfer-query-validation.ts';
 import { DomainError, requireDomain } from '../../../packages/domain/src/errors.ts';
-import { businessDate, decimalToMinor, entityId, type EntityKind } from '../../../packages/domain/src/values.ts';
-import { moneyFromSql, nullableString, stringValue, versionFromSql } from './codec.ts';
+import { businessDate, decimalToMinor, entityId } from '../../../packages/domain/src/values.ts';
+import { entityIdFromSql as id, enumFromSql as choice, moneyFromSql, nullableEntityIdFromSql as nullableId, nullableString, sqlUtcTimestamp, stringValue, versionFromSql } from './codec.ts';
 import { sourceConfirmedReadIdentityOn, type CurrentIdentity } from './source-confirmed-read-authorization.ts';
 
 export type PgOrdinaryDocumentResult = PgQueryResult;
@@ -60,7 +60,6 @@ const pageSizeWidth = 2; // Both document lists cap the page size at 200.
 const pageNumberEnd = pageRevisionVersion.length + pageNumberWidth;
 const pageSizeEnd = pageNumberEnd + pageSizeWidth;
 const cacheSuffixWidth = 14;
-const stamp = (column: string) => `to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const salesFrom = 'naijue_erp.sales_header h';
 const transferFrom = 'naijue_erp.transfer_header h JOIN naijue_erp.warehouse fw ON fw.id=h.from_warehouse_id JOIN naijue_erp.warehouse tw ON tw.id=h.to_warehouse_id';
 /** A statement-local plan expression; distinct statements still verify their snapshot. */
@@ -86,7 +85,7 @@ export async function addOrdinaryDetailScopeOn(
   predicate.parts.push(options.profile === 'source-confirmed-unified-native-v1' ? STATEMENT_PUBLICATION_READY_SQL : ORDINARY_DOCUMENT_PUBLICATION_SQL);
   const opRole = effectiveOperationalRole(identity);
   if (kind !== 'sales') requireDomain(opRole === 'ADMIN' || opRole === 'WAREHOUSE' || opRole === 'SALESPERSON', 'FORBIDDEN', 'Current account cannot read transfers');
-  if (kind === 'sales' ? identity.role === 'SALESPERSON' : opRole === 'SALESPERSON') {
+  if (kind === 'sales' ? isSalespersonOnly(identity) : opRole === 'SALESPERSON') {
     requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required');
     const hall = `${predicate.parameter(identity.hallId)}::uuid`;
     predicate.parts.push(kind === 'sales' ? `(h.hall_id=${hall} OR h.created_by_account_id=${predicate.parameter(identity.accountId)}::uuid)`
@@ -99,9 +98,6 @@ function exact(value: unknown, unsigned = false): bigint {
   return BigInt(value);
 }
 function nullableExact(value: unknown, unsigned = false): bigint | null { return value === null ? null : exact(value, unsigned); }
-const id = <K extends EntityKind>(kind: K, value: unknown) => entityId(kind, stringValue(value));
-const nullableId = <K extends EntityKind>(kind: K, value: unknown) => value === null ? null : id(kind, value);
-function choice<T extends string>(value: unknown, choices: readonly T[]): T { if (typeof value !== 'string' || !choices.includes(value as T)) fail('Unexpected ordinary enum'); return value as T; }
 function quantities(row: Record<string, unknown>): SalesSummaryQuantities {
   const quantity = nullableExact(row.quantity), incomingQuantity = nullableExact(row.incoming_quantity, true), outgoingQuantity = nullableExact(row.outgoing_quantity, true);
   requireDomain(quantity === null ? incomingQuantity === null && outgoingQuantity === null : incomingQuantity !== null && outgoingQuantity !== null && quantity === outgoingQuantity - incomingQuantity,
@@ -214,7 +210,7 @@ class Predicate {
     if (scope.kind === 'restricted') this.parts.push(`(${scope.clauses.map(clause => `(${Object.entries(clause).map(([key, value]) => `${columns[key]}=${this.bind(value)}::${key === 'createdRole' ? 'text' : 'uuid'}`).join(' AND ')})`).join(' OR ')})`);
     const opRole = effectiveOperationalRole(identity);
     if (kind !== 'sales') requireDomain(opRole === 'ADMIN' || opRole === 'WAREHOUSE' || opRole === 'SALESPERSON', 'FORBIDDEN', 'Current account cannot read transfers');
-    if (kind === 'sales' ? identity.role === 'SALESPERSON' : opRole === 'SALESPERSON') {
+    if (kind === 'sales' ? isSalespersonOnly(identity) : opRole === 'SALESPERSON') {
       requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); const hall = `${this.bind(identity.hallId)}::uuid`;
       this.parts.push(kind === 'sales' ? `(h.hall_id=${hall} OR h.created_by_account_id=${this.bind(identity.accountId)}::uuid)` : `(fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))`);
     }
@@ -241,9 +237,9 @@ function pageSql(kind: Kind, p: Predicate, parameters: Parameters, includeOrderK
   const quantity = ['quantity', 'incoming_quantity', 'outgoing_quantity'].map(column => `CASE WHEN q.document_id IS NULL THEN '0' ELSE q.${column}::text END AS ${column}`).join(',');
   const headerColumns = kind === 'sales'
     ? `h.id,h.stock_basis,h.number,h.business_type,to_char(h.business_date,'YYYY-MM-DD') AS business_date,h.hall_id,h.customer_id,h.salesperson_id,h.warehouse_id,h.status,h.version,
-       h.responsible_staff_id,responsible.name AS responsible_name,creator.name AS created_by_name,h.gross_amount::text,h.order_discount::text,h.net_due::text,${stamp('h.updated_at')} AS updated_at,
+       h.responsible_staff_id,responsible.name AS responsible_name,creator.name AS created_by_name,h.gross_amount::text,h.order_discount::text,h.net_due::text,${sqlUtcTimestamp('h.updated_at')} AS updated_at,
        hall.name AS hall_name,wh.name AS warehouse_name,c.name AS customer_name,sp.name AS salesperson_name`
-    : `h.id,h.stock_basis,h.number,to_char(h.business_date,'YYYY-MM-DD') AS business_date,h.from_warehouse_id,h.to_warehouse_id,h.status,h.version,h.created_by_account_id,${stamp('h.created_at')} AS created_at,${stamp('h.updated_at')} AS updated_at,
+    : `h.id,h.stock_basis,h.number,to_char(h.business_date,'YYYY-MM-DD') AS business_date,h.from_warehouse_id,h.to_warehouse_id,h.status,h.version,h.created_by_account_id,${sqlUtcTimestamp('h.created_at')} AS created_at,${sqlUtcTimestamp('h.updated_at')} AS updated_at,
        h.responsible_staff_id,responsible.name AS responsible_name,creator.name AS created_by_name,approver.name AS approved_by_name,fw.name AS from_warehouse_name,tw.name AS to_warehouse_name,fh.name AS from_hall_name,th.name AS to_hall_name`;
   const headerJoins = kind === 'sales'
     ? 'LEFT JOIN naijue_erp.hall hall ON hall.id=h.hall_id JOIN naijue_erp.warehouse wh ON wh.id=h.warehouse_id JOIN naijue_erp.customer c ON c.id=h.customer_id LEFT JOIN naijue_erp.staff sp ON sp.id=h.salesperson_id'
@@ -372,7 +368,7 @@ export class PostgresOrdinaryDocumentListReader {
     }, async query => {
       const identity = await sourceConfirmedReadIdentityOn({ query }, actor, signal); active();
       const native = this.#options.profile === 'source-confirmed-unified-native-v1';
-      const revision = one(await query(`/* ordinary-document:revision */ SELECT pg_current_snapshot()::text AS read_snapshot,${stamp('pg_postmaster_start_time()')} AS database_started_at,naijue_erp.standard_business_ready() AS business_ready${native ? ", concat_ws(':', coalesce(inet_server_addr()::text, 'local'), inet_server_port()::text, (SELECT oid::text FROM pg_database WHERE datname=current_database()), current_database()) AS database_identity" : ''}`));
+      const revision = one(await query(`/* ordinary-document:revision */ SELECT pg_current_snapshot()::text AS read_snapshot,${sqlUtcTimestamp('pg_postmaster_start_time()')} AS database_started_at,naijue_erp.standard_business_ready() AS business_ready${native ? ", concat_ws(':', coalesce(inet_server_addr()::text, 'local'), inet_server_port()::text, (SELECT oid::text FROM pg_database WHERE datname=current_database()), current_database()) AS database_identity" : ''}`));
       requireDomain(typeof revision.business_ready === 'boolean', 'INVALID_DATABASE_VALUE', 'Explicit ordinary publication readiness required');
       requireDomain(revision.business_ready, 'ORDINARY_DOCUMENTS_NOT_READY', 'Ordinary business documents are not published');
       const snapshot = stringValue(revision.read_snapshot), started = stringValue(revision.database_started_at);

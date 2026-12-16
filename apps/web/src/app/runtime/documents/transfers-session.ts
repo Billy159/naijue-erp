@@ -1,4 +1,4 @@
-import {createResponsibleCapability} from './responsible-capability.ts';
+import {createResponsibleCapability} from '../../../documents/responsible-capability.ts';
 import type {DocumentResponsibleStaffCapability} from '../../../application/contracts.ts';
 import {createCurrentFormHttpReader} from '../../../current-form/http-reader.ts';
 import {createTransferExistingPreparationHttpClient} from '../../../current-form/existing-document-preparation.ts';
@@ -8,7 +8,7 @@ import {createTransferHttpReader,createTransferWarehouseHttpReader} from '../../
 import {TransferCommandWorkspace} from '../../../transfers/commands/controller.ts';
 import {createTransferCommandHttpClient} from '../../../transfers/commands/http-client.ts';
 import {LatestQuery} from '../../../loading/latest-query.ts';
-import {createOrdinaryListReader,type NormalTransferRow,type NormalTransferPage,type OrdinaryTransferPage} from './normal-list-reader.ts';
+import {createOrdinaryListReader,type NormalTransferRow,type NormalTransferPage,type OrdinaryTransferPage} from '../../../documents/normal-list-reader.ts';
 import type {TransferListQuery} from '../../../transfers/contracts.ts';
 import type {ReplicaSession} from '../common/session.ts';
 export function createReplicaTransferSession(runtime:ReplicaSession,options:{documentListProfile?:'source-confirmed-ordinary-documents-v1';instanceId:string;newRequestKey:()=>string;responsibleStaff?:DocumentResponsibleStaffCapability;responsibleReady?:boolean;newTransferResponsibleReady?:true;existingTransferResponsibleReady?:true}){

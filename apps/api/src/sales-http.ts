@@ -12,8 +12,9 @@ import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { entityId, version } from "../../../packages/domain/src/values.ts";
 import { executeBatchApprove, parseBatchApproveRequest, trackClientDisconnect } from "./batch-approve.ts";
 import { assertNoQuery, parseRequestKey, parseSalesCommand } from "./input.ts";
-import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { checkedActorContext, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
+export { exactJson };
 export type SalesAuthenticationInput = HttpAuthenticationInput;
 export interface SalesHttpOptions {
   readonly authenticate: (input: SalesAuthenticationInput) => Promise<ActorContext | null>;
@@ -41,17 +42,6 @@ const statuses: Readonly<Record<string, number>> = {
   INVALID_LINE_DISCOUNT: 422, INVALID_ORDER_DISCOUNT: 422, DISCOUNT_PRICE_MISMATCH: 422, INVALID_GIFT_PRICE: 422, ZERO_PRICE_NOT_CONFIRMED: 422, BELOW_MINIMUM_PRICE: 422,
   LINE_AMOUNT_MISMATCH: 422, INVALID_ALLOCATION_ORDER: 422, INDEPENDENT_RETURN_DISCOUNT: 422, MIXED_SALES_ORDER_DISCOUNT: 422, DISCOUNT_ALLOCATION_MISMATCH: 422, DOCUMENT_AMOUNT_MISMATCH: 422,
 };
-export function exactJson(value: unknown): string {
-  const encoded = JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? item.toString() : item);
-  if (typeof encoded !== "string") throw new TypeError("Response must be JSON serializable");
-  return encoded;
-}
-function checkedActor(value: ActorContext): ActorContext {
-  try {
-    if (!value || typeof value !== "object" || !Object.hasOwn(value, "hallId")) throw new Error("Invalid actor");
-    return Object.freeze({ accountId: entityId("account", value.accountId), hallId: value.hallId === null ? null : entityId("hall", value.hallId) });
-  } catch { throw new Error("Invalid trusted authentication result"); }
-}
 export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginAsync {
   const dependencies = options?.dependencies;
   if (typeof options?.authenticate !== "function" || typeof dependencies?.unitOfWork?.transaction !== "function"
@@ -67,7 +57,7 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
   const prepareExisting = options.existingPreparation?.prepareExisting.bind(options.existingPreparation);
   return async function salesHttp(app) {
     const { getActor } = installAuthenticatedPlugin(app, {
-      authenticate: options.authenticate, mapActor: checkedActor, pragmaNoCache: false, statuses, exactSerialize: exactJson,
+      authenticate: options.authenticate, mapActor: checkedActorContext, pragmaNoCache: false, statuses, exactSerialize: exactJson,
       authFailureMessage: "Trusted authentication failed",
       missingContextMessage: "Missing trusted actor",
       domainErrorMessage: (_code, status) => status === 403 ? "Access denied" : "Sales request rejected",

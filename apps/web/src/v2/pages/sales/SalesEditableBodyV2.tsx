@@ -5,7 +5,7 @@ import type {
 } from '../../../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
-import { salesDraftCategories } from '../../../app/runtime/documents/sales-detail-summary.ts';
+import { salesDraftCategories } from '../../../documents/sales-detail-summary.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { documentSpecOptions } from '../../../current-form/document-fit-default.ts';
 import { salesBusinessMode, type SalesBusinessMode } from '../../../current-form/sales-business-mode.ts';
@@ -35,7 +35,10 @@ import {
   groupSalesRetouchedImages,
 } from './adapters.ts';
 import { SalesCustomerSelectV2 } from './SalesCustomerSelectV2.tsx';
-import type { SalesLabelLineInput, SalesLabelModalRequest } from './SalesLabelModalV2.tsx';
+import type {
+  DocumentLabelLineInput as SalesLabelLineInput,
+  DocumentLabelModalRequest as SalesLabelModalRequest,
+} from '../labels/DocumentLabelModalHostV2.tsx';
 import { SalesPriceInputWithPopover } from './SalesPriceInputV2.tsx';
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import { SalesSpecMultiSelectV2 } from './SalesSpecMultiSelectV2.tsx';

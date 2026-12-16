@@ -14,7 +14,7 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { ReplicaSession } from './session.ts';
 import type { InventoryLedgerEntry } from '../../../inventory/ledger-contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
-import { isLabelPrintActive, setDefaultLabelApiBase } from '../labels/api.ts';
+import { isLabelPrintActive, setDefaultLabelApiBase } from '../../../labels/api.ts';
 import { UiButton, UiModal } from '../../../v2/ui/controls.tsx';
 import { UiSidebar } from '../../../v2/ui/shell.tsx';
 import {
@@ -385,7 +385,7 @@ export function mountNormalReplica(
     const close = () => controller.abort();
     dialog.addEventListener('close', close, { once: true });
     try {
-      const { resolveInventorySourceRoute } = await import('../documents/inventory-source-navigation.ts');
+      const { resolveInventorySourceRoute } = await import('../../../documents/inventory-source-navigation.ts');
       if (!active()) return false;
       const next = await resolveInventorySourceRoute({ entry, scope: activeScope, http: session.http, signal: controller.signal });
       if (!active() || next === null) return false;

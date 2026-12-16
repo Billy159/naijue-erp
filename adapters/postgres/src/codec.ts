@@ -1,6 +1,28 @@
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-import { decimalToMinor, quantity, version } from "../../../packages/domain/src/values.ts";
-import type { MinorAmount, Quantity, Version } from "../../../packages/domain/src/values.ts";
+import { decimalToMinor, entityId, quantity, version } from "../../../packages/domain/src/values.ts";
+import type { EntityId, EntityKind, MinorAmount, Quantity, Version } from "../../../packages/domain/src/values.ts";
+
+const SQL_TIMESTAMP_EXPR_RE = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\(\))?$/;
+/** Canonical microsecond ISO-8601 UTC timestamp SQL projection (`YYYY-MM-DD"T"HH24:MI:SS.US"Z"`). */
+export function sqlUtcTimestamp(column: string): string {
+  requireDomain(SQL_TIMESTAMP_EXPR_RE.test(column), "INVALID_DATABASE_VALUE", "SQL timestamp projection requires a static column identifier");
+  return `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+}
+export function entityIdFromSql<K extends EntityKind>(kind: K, value: unknown): EntityId<K> {
+  return entityId(kind, stringValue(value));
+}
+export function nullableEntityIdFromSql<K extends EntityKind>(kind: K, value: unknown): EntityId<K> | null {
+  return value === null ? null : entityIdFromSql(kind, value);
+}
+export function enumFromSql<T extends string>(
+  value: unknown,
+  choices: readonly T[],
+  errorCode = "INVALID_DATABASE_VALUE",
+  message = "Unexpected persisted enum value",
+): T {
+  requireDomain(typeof value === "string" && choices.includes(value as T), errorCode, message);
+  return value as T;
+}
 
 export function moneyToSql(value: MinorAmount): string {
   const magnitude = value < 0n ? -value : value;

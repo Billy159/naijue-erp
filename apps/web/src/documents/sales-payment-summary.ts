@@ -1,5 +1,5 @@
-import type {salesProposalMoney} from '../../../current-form/sales-proposal.ts';
-import {salesInputMoney} from '../../../sales/commands/form-model.ts';
+import type {salesProposalMoney} from '../current-form/sales-proposal.ts';
+import {salesInputMoney} from '../sales/commands/form-model.ts';
 export function salesPaymentSummary(money:ReturnType<typeof salesProposalMoney>):string {
  if(!money)return '';
  if(money.settledMinor===null||money.differenceMinor===null)return '收退款资料未完整或金额无效，已收／已退金额暂无法计算。';

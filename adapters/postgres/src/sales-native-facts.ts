@@ -2,18 +2,17 @@ import { historicalCustomerExclusionEnabled } from "./party-read-reader.ts";
 import type { HistoricalCustomerExclusionCapability } from "./party-read-reader.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../../packages/domain/src/documents.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
-import { entityId, version } from "../../../packages/domain/src/values.ts";
+import { version } from "../../../packages/domain/src/values.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { SALES_NATIVE_FACT_MAX_LINES, SALES_NATIVE_FACT_QUERY_BATCH_SIZE } from "../../../packages/application/src/sales-native-facts.ts";
 import type { NativeSalesReferenceFacts, NativeSalesReferenceMode } from "../../../packages/application/src/sales-native-facts.ts";
 import type { PgSalesResult } from "./sales-unit-of-work.ts";
-import { booleanValue, moneyFromSql, stringValue } from "./codec.ts";
+import { booleanValue, entityIdFromSql as id, moneyFromSql, stringValue } from "./codec.ts";
 
 export type NativeSalesFactQuery = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
 export interface NativeCatalogueCompletenessVerifier {
   assertComplete(context: { readonly productIds: readonly EntityId<"product">[]; readonly query: NativeSalesFactQuery }): Promise<void>;
 }
-const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
 const unique = <T extends string>(values: readonly T[]): T[] => [...new Set(values)].sort();
 const label = (value: unknown): string => { const result = stringValue(value); requireDomain(result.trim().length > 0, "INVALID_DATABASE_VALUE", "Native snapshot label is missing"); return result; };
 function amount(value: unknown) {

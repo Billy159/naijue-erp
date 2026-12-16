@@ -1,7 +1,7 @@
 import {createPortal} from 'react-dom';
 import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {CategoryTags} from './category-tags.tsx';
-import {documentRowKey,type NormalTransferRow} from './normal-list-reader.ts';
+import {documentRowKey,type NormalTransferRow} from '../../../documents/normal-list-reader.ts';
 import type {ReplicaTransferSession} from './transfers-session.ts';
 import {HttpQueryError} from '../../../transport/http-query.ts';
 export function useTransferCategoryPopover(session:ReplicaTransferSession,listRevision:unknown,denied:(error:HttpQueryError)=>void){

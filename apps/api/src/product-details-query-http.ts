@@ -1,14 +1,13 @@
 import type { FastifyPluginAsync } from "fastify";
-import type { ProductQueryAuthenticationInput } from "./product-query-http.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { ProductDetailsQueryDependencies } from "../../../packages/application/src/product-details-query-ports.ts";
 import { createProductDetailsQueryService } from "../../../packages/application/src/product-details-query-service.ts";
 import { invalidProductDetailsQuery } from "../../../packages/application/src/product-details-query-validation.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
-import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType } from "./http-plugin-helpers.ts";
+import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export interface ProductDetailsQueryHttpOptions {
-  readonly authenticate: (input: ProductQueryAuthenticationInput) => Promise<ActorContext | null>;
+  readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: ProductDetailsQueryDependencies;
 }
 const statuses: Readonly<Record<string, number>> = {

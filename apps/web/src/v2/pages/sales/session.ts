@@ -34,7 +34,7 @@ import {
   type NormalSalesPage,
   type NormalSalesRow,
   type OrdinarySalesPage,
-} from '../../../app/runtime/documents/normal-list-reader.ts';
+} from '../../../documents/normal-list-reader.ts';
 import type { V2Session } from '../../app/runtime.ts';
 import {
   computeSalesMatrixLiveSummary,

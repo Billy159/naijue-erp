@@ -3,11 +3,11 @@ import {
   formatLabelSizeText,
   type LabelApiClient,
   type LabelProductWorkspace,
-} from '../../../app/runtime/labels/api.ts';
+} from '../../../labels/api.ts';
 import {
   STANDARD_SIZE_PRESETS,
   type StandardSizePresetId,
-} from '../../../app/runtime/labels/size-reference.ts';
+} from '../../../labels/size-reference.ts';
 import {
   UiAlertBar,
   UiButton,
@@ -479,7 +479,7 @@ export function ProductTemplateDrawerV2({
             <UiButton onClick={() => setDiscardAction(null)}>继续编辑</UiButton>
             <UiButton
               type="primary"
-              status="warning"
+              status="danger"
               onClick={() => {
                 const run = discardAction;
                 setDiscardAction(null);

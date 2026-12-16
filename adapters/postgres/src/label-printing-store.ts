@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import { effectiveOperationalRole, hasAnyStaffRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
+import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import {
@@ -13,7 +13,10 @@ import {
 import type { PgSalesClient, PgSalesPool } from "./sales-unit-of-work.ts";
 import type { Runtime27CommandCapability } from "./runtime27-command-capability.ts";
 import type { OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
+import { loadActiveAccountIdentitySnapshot } from "./account-identity.ts";
 import { inspectBtwTemplateBytes } from "./btw-inspector.ts";
+import { sqlUtcTimestamp } from "./codec.ts";
+import { runReadCommittedTransaction } from "./pg-transactions.ts";
 
 type Row = Record<string, unknown>;
 type LabelActor = { readonly accountId: string; readonly staffName: string; readonly role: "ADMIN" | "WAREHOUSE" | "SALESPERSON" };
@@ -22,7 +25,6 @@ type OverrideRec = { readonly productId: string; readonly fitId: string; readonl
 const CLEAR_OVERRIDE_TOKENS = new Set(["-", "—", "–", "无"]);
 const isModelLessSpecText = (spec: string) => spec === "均码" || spec.includes("无尺码");
 
-const stamp = (col: string) => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const escapeLike = (raw: string): string => raw.replace(/[\\%_]/g, "\\$&");
 const mapSchemaErr = (e: unknown): unknown => (e && typeof e === "object" && (e as { code?: unknown }).code === "42P01") ? new DomainError("SERVICE_UNAVAILABLE", "标签打印数据表尚未初始化，请联系管理员先执行 0010_label_printing.sql 数据库迁移") : e;
 function checkedPage(raw: number | undefined, fb: number, max: number): number {
@@ -77,18 +79,16 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
   }
 
   private async resolveActor(client: PgSalesClient, actor: ActorContext, requireManage: boolean): Promise<LabelActor> {
-    const row = (await client.query(`/* label:actor */ SELECT a.id, a.login_enabled, s.name AS staff_name, s.role, s.roles, s.employment_status, s.hall_id FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id WHERE a.id = $1::uuid`, [actor.accountId])).rows[0];
-    requireDomain(row && row.login_enabled === true && row.employment_status === "在职", "FORBIDDEN", "当前账号无权使用标签打印");
-    const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
-    const subject = { role: String(row.role), roles: roles ?? undefined };
-    const opRole = effectiveOperationalRole(subject);
-    requireDomain(opRole === "ADMIN" || opRole === "WAREHOUSE" || opRole === "SALESPERSON", "FORBIDDEN", "当前角色无权使用标签打印");
+    const loaded = await loadActiveAccountIdentitySnapshot((sql, values) => client.query(sql, values), actor.accountId, {
+      tag: "label:actor",
+      requireStaffId: false,
+      includeStaffName: true,
+      forbiddenMessage: "当前账号无权使用标签打印",
+    });
+    const subject = { role: loaded.primaryRole, roles: loaded.roles };
+    requireDomain(loaded.operationalRole === "ADMIN" || loaded.operationalRole === "WAREHOUSE" || loaded.operationalRole === "SALESPERSON", "FORBIDDEN", "当前角色无权使用标签打印");
     if (requireManage) requireDomain(hasAnyStaffRole(subject, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "仅管理员和仓库人员可维护标签模板与号型对照");
-    if (row.hall_id !== null) {
-      const h = (await client.query(`SELECT enabled FROM naijue_erp.hall WHERE id = $1::uuid`, [String(row.hall_id)])).rows[0];
-      requireDomain(h && h.enabled === true, "FORBIDDEN", "所属营业厅已停用，无权操作");
-    }
-    return { accountId: String(row.id), staffName: String(row.staff_name ?? ""), role: opRole as LabelActor["role"] };
+    return { accountId: loaded.accountId, staffName: loaded.staffName ?? "", role: loaded.operationalRole as LabelActor["role"] };
   }
 
   private async runRead<T>(actor: ActorContext, work: (client: PgSalesClient, auth: LabelActor) => Promise<T>): Promise<T> {
@@ -102,14 +102,12 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
   }
 
   private async runWrite<T>(actor: ActorContext, requireManage: boolean, work: (client: PgSalesClient, auth: LabelActor) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect(); let began = false;
     try {
-      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
-      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
-      const result = await work(client, await this.resolveActor(client, actor, requireManage));
-      await client.query("COMMIT"); began = false; return result;
-    } catch (error) { if (began) await client.query("ROLLBACK").catch(() => {}); throw mapSchemaErr(error); }
-    finally { client.release(began ? true : undefined); }
+      return await runReadCommittedTransaction(this.pool, async (_query, client) => {
+        if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
+        return work(client, await this.resolveActor(client, actor, requireManage));
+      });
+    } catch (error) { throw mapSchemaErr(error); }
   }
 
   async searchProducts(actor: ActorContext, input: { readonly search: string; readonly labelKind: LabelKind; readonly page: number; readonly pageSize: number }): Promise<{ readonly items: readonly LabelProductSearchItem[]; readonly total: number }> {
@@ -131,7 +129,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
          coalesce(se.name, '') AS season_name, coalesce(sg.name, '') AS size_group_name,
          CASE WHEN p.retail_price IS NULL THEN NULL ELSE p.retail_price::text END AS retail_price,
          lt.id AS template_id, lt.label_kind, lt.file_name, lt.care_width, lt.sha256, lt.byte_size, lt.version, lt.detected_fields,
-         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${stamp("lt.updated_at")} END AS updated_at
+         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${sqlUtcTimestamp("lt.updated_at")} END AS updated_at
          FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
          LEFT JOIN LATERAL (SELECT string_agg(d.name, '、' ORDER BY d.display_order, d.id) AS name FROM naijue_erp.season d WHERE d.id = ANY(coalesce(p.season_ids, CASE WHEN p.season_id IS NOT NULL THEN ARRAY[p.season_id] ELSE '{}'::uuid[] END))) se ON true
          LEFT JOIN naijue_erp.size_group sg ON sg.id = p.size_group_id
@@ -150,7 +148,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
         `/* label:workspace-product */ SELECT p.id AS product_id, p.product_code, p.name AS product_name, coalesce(pc.name, '') AS category_name,
          p.size_group_id, sg.name AS size_group_name, CASE WHEN p.retail_price IS NULL THEN NULL ELSE p.retail_price::text END AS retail_price,
          lt.id AS template_id, lt.label_kind, lt.file_name, lt.care_width, lt.sha256, lt.byte_size, lt.version, lt.detected_fields,
-         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${stamp("lt.updated_at")} END AS updated_at
+         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${sqlUtcTimestamp("lt.updated_at")} END AS updated_at
          FROM naijue_erp.product p JOIN naijue_erp.size_group sg ON sg.id = p.size_group_id
          LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
          LEFT JOIN naijue_erp.label_template lt ON lt.product_id = p.id AND lt.label_kind = $2::text
@@ -204,7 +202,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
       const rows = (await client.query(
         `SELECT p.id AS product_id, p.product_code, p.name AS product_name, coalesce(pc.name, '') AS category_name,
          lt.id AS template_id, lt.label_kind, lt.file_name, lt.care_width, lt.sha256, lt.byte_size, lt.version, lt.detected_fields,
-         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${stamp("lt.updated_at")} END AS updated_at
+         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${sqlUtcTimestamp("lt.updated_at")} END AS updated_at
          FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
          LEFT JOIN naijue_erp.label_template lt ON lt.product_id = p.id AND lt.label_kind = $1::text
          LEFT JOIN naijue_erp.user_account ua ON ua.id = lt.updated_by_account_id LEFT JOIN naijue_erp.staff st ON st.id = ua.staff_id
@@ -238,7 +236,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
         `INSERT INTO naijue_erp.label_template (id, product_id, label_kind, file_name, care_width, sha256, byte_size, btw_bytes, detected_fields, version, updated_by_account_id, updated_at)
          VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::integer, $8::bytea, $9::jsonb, 1, $10::uuid, $11::timestamptz)
          ON CONFLICT (product_id, label_kind) DO UPDATE SET file_name = EXCLUDED.file_name, care_width = EXCLUDED.care_width, sha256 = EXCLUDED.sha256, byte_size = EXCLUDED.byte_size, btw_bytes = EXCLUDED.btw_bytes, detected_fields = EXCLUDED.detected_fields, version = naijue_erp.label_template.version + 1, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = EXCLUDED.updated_at
-         RETURNING id AS template_id, product_id, label_kind, file_name, care_width, sha256, byte_size, version, detected_fields, ${stamp("updated_at")} AS updated_at`,
+         RETURNING id AS template_id, product_id, label_kind, file_name, care_width, sha256, byte_size, version, detected_fields, ${sqlUtcTimestamp("updated_at")} AS updated_at`,
         [randomUUID(), productId, input.labelKind, fileName, careWidth, sha256, input.bytes.length, input.bytes, JSON.stringify(detected), auth.accountId, this.now()],
       )).rows[0]!;
       return mapTemplateRow({ ...row, updated_by_name: auth.staffName });
@@ -348,7 +346,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
          c.name AS color_name, s.fit_id, f.name AS fit_name, s.size_id, z.name AS size_name,
          (SELECT sb.barcode FROM naijue_erp.sku_barcode sb WHERE sb.sku_id = s.id AND sb.barcode_kind = 'MAIN' AND sb.enabled = true ORDER BY sb.barcode ASC LIMIT 1) AS main_barcode,
          lt.id AS template_id, lt.label_kind, lt.file_name, lt.care_width, lt.sha256, lt.byte_size, lt.version, lt.detected_fields,
-         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${stamp("lt.updated_at")} END AS updated_at
+         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${sqlUtcTimestamp("lt.updated_at")} END AS updated_at
          FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
          JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id JOIN naijue_erp.size z ON z.id = s.size_id
          LEFT JOIN naijue_erp.label_template lt ON lt.product_id = p.id AND lt.label_kind = $2::text

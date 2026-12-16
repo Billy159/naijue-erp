@@ -31,7 +31,7 @@ import { SourceControl } from '../common/ui/source-control.tsx';
 import { ProductCandidatePreview } from '../products/preview.tsx';
 import { DocumentDetailBack } from './document-detail-back.tsx';
 import { DocumentHistoryDialog } from './document-history-dialog.tsx';
-import { formatExactMoney } from './document-list-totals.tsx';
+import { formatExactMoney } from '../../../documents/document-list-totals.tsx';
 import { FinderMatch, FinderProgress } from './product-finder-presentation.tsx';
 import { ProposalTrigger } from './proposal-picker.tsx';
 import { ResponsibleSelect } from './responsible-select.tsx';

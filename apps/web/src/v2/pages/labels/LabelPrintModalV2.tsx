@@ -23,7 +23,7 @@ import {
   syncTemplatesToLocalBridge,
   type LabelApiClient,
   type LabelPrintBatchResult,
-} from '../../../app/runtime/labels/api.ts';
+} from '../../../labels/api.ts';
 import {
   UiAlertBar,
   UiButton,

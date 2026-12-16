@@ -4,8 +4,7 @@ import type { StocktakeCommand, StocktakeListQuery, StocktakeStorePort } from ".
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
 import { assertNoQuery } from "./input.ts";
-import { exactJson } from "./sales-http.ts";
-import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { checkedRoleActor, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export interface StocktakeHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>;
@@ -18,10 +17,6 @@ const statuses: Readonly<Record<string, number>> = {
   DUPLICATE_SKU: 422, EMPTY_DOCUMENT: 422, INVALID_STATE: 409, VERSION_CONFLICT: 409, IDEMPOTENCY_CONFLICT: 409,
   INVENTORY_NOT_READY: 409, INVENTORY_INTEGRITY_FAILED: 500,
 };
-function checkedActor(value: TransferActor): TransferActor {
-  if (!value || typeof value !== "object" || !["ADMIN", "FINANCE", "WAREHOUSE", "SALESPERSON"].includes(value.role)) throw new Error("Invalid trusted authentication result");
-  return Object.freeze({ accountId: entityId("account", value.accountId), hallId: value.hallId === null ? null : entityId("hall", value.hallId), role: value.role });
-}
 function assertStocktakeActor(actor: TransferActor): void {
   if (actor.role !== "ADMIN" && actor.role !== "WAREHOUSE") throw new DomainError("FORBIDDEN", "仅管理员和仓库人员可操作盘点单");
 }
@@ -53,7 +48,7 @@ export function createStocktakeHttpPlugin(options: StocktakeHttpOptions): Fastif
   const { authenticate, store } = options;
   return async function stocktakeHttp(app) {
     const { getActor } = installAuthenticatedPlugin(app, {
-      authenticate, mapActor: checkedActor, pragmaNoCache: true, statuses, exactSerialize: exactJson,
+      authenticate, mapActor: checkedRoleActor, pragmaNoCache: true, statuses, exactSerialize: exactJson,
       authFailureMessage: "Trusted authentication failed", missingContextMessage: "Missing trusted actor",
       domainErrorMessage: (_code, status, err) => /[\u4e00-\u9fff]/.test(err.message) ? err.message : (status === 403 ? "仅管理员和仓库人员可操作盘点单" : "盘点单填写内容有误，请检查后重试"),
       internalErrorMessage: "盘点请求未能完成",

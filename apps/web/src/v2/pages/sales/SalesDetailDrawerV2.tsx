@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import { salesDocumentOutput } from '../../../components/document-output-contracts.ts';
 import { createDocumentWorkbook } from '../../../components/workbook-export.ts';
-import { salesExchangeSummary, salesQuantitySummary, salesSignedFlowSummary } from '../../../app/runtime/documents/sales-detail-summary.ts';
+import { salesExchangeSummary, salesQuantitySummary, salesSignedFlowSummary } from '../../../documents/sales-detail-summary.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
 import { LatestQuery } from '../../../loading/latest-query.ts';
@@ -14,6 +14,7 @@ import {
   UiActionMenu,
   UiAlertBar,
   UiButton,
+  UiDocumentHistoryModal,
   UiDocumentStatus,
   UiDrawer,
   UiModal,
@@ -26,8 +27,11 @@ import {
   type SalesHeaderFieldErrors,
   type SalesSkuRowError,
 } from './SalesEditableBodyV2.tsx';
-import { SalesHistoryModalV2 } from './SalesHistoryModalV2.tsx';
-import { SalesLabelModalHostV2, type SalesLabelLineInput, type SalesLabelModalRequest } from './SalesLabelModalV2.tsx';
+import {
+  DocumentLabelModalHostV2,
+  type DocumentLabelLineInput as SalesLabelLineInput,
+  type DocumentLabelModalRequest as SalesLabelModalRequest,
+} from '../labels/DocumentLabelModalHostV2.tsx';
 import { SalesProductSidePanelV2, type SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import { SalesReadBodyV2 } from './SalesReadBodyV2.tsx';
 import { SalesScanEditablePaneV2, SalesScanReadOnlyPaneV2 } from './SalesScanPaneV2.tsx';
@@ -2034,12 +2038,24 @@ export function SalesDetailDrawerV2(p: {
         <p style={{ margin: 0 }}>刚才改的内容还没存，直接离开会丢失，要继续吗？</p>
       </UiModal>
 
-      <SalesHistoryModalV2
+      <UiDocumentHistoryModal
         visible={historyOpen}
-        salesId={docId}
-        {...(h?.number ? { docNumber: h.number } : {})}
+        documentId={docId}
+        title={h?.number ? `操作历史 · ${h.number}` : '销货单操作历史'}
+        subtitle="仅显示本系统已记录的保存、审核、弃审和作废；旧系统操作记录未必保留。"
         scope={scope}
-        {...(session.reader.readHistory ? { reader: { readHistory: session.reader.readHistory } } : {})}
+        {...(session.reader.readHistory && docId
+          ? {
+              readPage: (page, pageSize, signal) =>
+                session.reader.readHistory!({
+                  parameters: { salesId: entityId('sales', docId), page, pageSize },
+                  signal,
+                  identity: scope.identity,
+                  routeInstanceId: scope.routeInstanceId,
+                  entityId: docId,
+                }),
+            }
+          : {})}
         onClose={() => setHistoryOpen(false)}
         denied={denied}
       />
@@ -2050,7 +2066,7 @@ export function SalesDetailDrawerV2(p: {
         onClose={() => setPrintOpen(false)}
       />
 
-      <SalesLabelModalHostV2
+      <DocumentLabelModalHostV2
         request={labelModal}
         onClose={() => setLabelModal(null)}
       />

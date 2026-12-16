@@ -6,9 +6,9 @@ import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { HttpQueryError } from '../../../transport/http-query.ts';
 import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 import { CandidateSelect } from '../inventory/candidates.tsx';
-import { base64ToUint8, createLabelApiClient, downloadBtwFileToBrowser, formatLabelSizeText, labelTemplateCacheKey, syncTemplatesToLocalBridge, type GarmentScope, type LabelKind, type LabelPrintBatchResult, type LabelProductWorkspace, type LabelSizeDefaultGroup } from './api.ts';
+import { base64ToUint8, createLabelApiClient, downloadBtwFileToBrowser, formatLabelSizeText, labelTemplateCacheKey, syncTemplatesToLocalBridge, type GarmentScope, type LabelKind, type LabelPrintBatchResult, type LabelProductWorkspace, type LabelSizeDefaultGroup } from '../../../labels/api.ts';
 import { LabelPrintModal } from './label-print-modal.tsx';
-import { lookupExcelStandardSize, lookupStandardPresetSize, STANDARD_SIZE_PRESETS, type StandardSizePresetId } from './size-reference.ts';
+import { lookupExcelStandardSize, lookupStandardPresetSize, STANDARD_SIZE_PRESETS, type StandardSizePresetId } from '../../../labels/size-reference.ts';
 import { ensureLabelPrintingStyles } from './styles.ts';
 
 type PageView = 'print' | 'detail' | 'defaults';

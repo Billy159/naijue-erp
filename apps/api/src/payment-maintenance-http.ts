@@ -1,13 +1,12 @@
 import type { FastifyPluginAsync } from "fastify";
-import type { ProductQueryAuthenticationInput } from "./product-query-http.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { PaymentMaintenanceDependencies, PaymentMaintenanceKind } from "../../../packages/application/src/payment-maintenance-service.ts";
 import { createPaymentMaintenanceService } from "../../../packages/application/src/payment-maintenance-service.ts";
 import { assertNoQuery } from "./input.ts";
-import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType } from "./http-plugin-helpers.ts";
+import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export interface PaymentMaintenanceHttpOptions {
-  readonly authenticate: (input: ProductQueryAuthenticationInput) => Promise<ActorContext | null>;
+  readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: PaymentMaintenanceDependencies;
 }
 const statusFor = (code: string): number | undefined =>

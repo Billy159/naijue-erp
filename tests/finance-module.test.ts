@@ -620,7 +620,16 @@ test("finance security: pure FINANCE cannot read purchase_header.note in party s
   assert.equal(finWh.stmtSql.includes("ph.note") && finWh.stmtSql.includes("b.note"), true, "FINANCE+WAREHOUSE party statement may read purchase notes");
   assert.equal(finWh.ledgerSql.includes("ph.note") && finWh.ledgerSql.includes("b.note"), true, "FINANCE+WAREHOUSE fund ledger may read purchase notes");
 
-  const readerSrc = fs.readFileSync(path.join(path.resolve(import.meta.dirname, ".."), "adapters/postgres/src/finance-query-reader.ts"), "utf8");
+  const financeQueryFiles = [
+    "adapters/postgres/src/finance-query-reader.ts",
+    "adapters/postgres/src/finance-query-shared.ts",
+    "adapters/postgres/src/finance-document-query-reader.ts",
+    "adapters/postgres/src/finance-party-report-reader.ts",
+    "adapters/postgres/src/finance-fund-report-reader.ts",
+    "adapters/postgres/src/finance-profit-report-reader.ts",
+  ];
+  const rootDir = path.resolve(import.meta.dirname, "..");
+  const readerSrc = financeQueryFiles.map(rel => fs.readFileSync(path.join(rootDir, rel), "utf8")).join("\n");
   assert.ok(
     readerSrc.includes("d.adjust_direction IN ('RECEIVABLE_UP', 'PAYABLE_DOWN')") && readerSrc.includes("d.adjust_direction IN ('PAYABLE_UP', 'RECEIVABLE_DOWN')") && !readerSrc.includes("应收增加") && !readerSrc.includes("应付增加"),
     "PARTY_ADJUST filter, summary, and statement fallback must classify + (RECEIVABLE_UP/PAYABLE_DOWN) as 应收 and - (PAYABLE_UP/RECEIVABLE_DOWN) as 应付",
@@ -629,7 +638,15 @@ test("finance security: pure FINANCE cannot read purchase_header.note in party s
 
 test("finance accounting guard: sales_header.net_due stays natively signed without -ABS(net_due) coercion", () => {
   const root = path.resolve(import.meta.dirname, "..");
-  for (const rel of ["adapters/postgres/src/finance-query-reader.ts", "scripts/ops/import-tplus-finance.py"]) {
+  for (const rel of [
+    "adapters/postgres/src/finance-query-reader.ts",
+    "adapters/postgres/src/finance-query-shared.ts",
+    "adapters/postgres/src/finance-document-query-reader.ts",
+    "adapters/postgres/src/finance-party-report-reader.ts",
+    "adapters/postgres/src/finance-fund-report-reader.ts",
+    "adapters/postgres/src/finance-profit-report-reader.ts",
+    "scripts/ops/import-tplus-finance.py",
+  ]) {
     const src = fs.readFileSync(path.join(root, rel), "utf8");
     assert.equal(
       /-ABS\(\s*h\.net_due\s*\)/i.test(src),

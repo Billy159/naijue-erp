@@ -5,13 +5,13 @@ import {
   type LabelKind,
   type LabelProductWorkspace,
   type LabelSizeDefaultGroup,
-} from '../../../app/runtime/labels/api.ts';
+} from '../../../labels/api.ts';
 import {
   lookupExcelStandardSize,
   lookupStandardPresetSize,
   STANDARD_SIZE_PRESETS,
   type StandardSizePresetId,
-} from '../../../app/runtime/labels/size-reference.ts';
+} from '../../../labels/size-reference.ts';
 
 export const CARE_WIDTH_OPTIONS = ['7.0cm', '6.5cm', '6.0cm', '5.5cm', '3.5cm', '3.0cm'] as const;
 export const MAX_PRINT_BATCH_SKUS = 2000;

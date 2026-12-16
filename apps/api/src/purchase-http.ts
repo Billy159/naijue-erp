@@ -6,9 +6,8 @@ import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { NegativeStockError } from "../../../packages/domain/src/negative-stock-error.ts";
 import { entityId, version } from "../../../packages/domain/src/values.ts";
 import { executeBatchApprove, parseBatchApproveRequest, trackClientDisconnect } from "./batch-approve.ts";
-import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { checkedRoleActor, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 import { assertNoQuery, parseRequestKey } from "./input.ts";
-import { exactJson } from "./sales-http.ts";
 
 export interface PurchaseHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<PurchaseActor | null>;
@@ -29,16 +28,6 @@ const statuses: Readonly<Record<string, number>> = {
   EMPTY_DOCUMENT: 422, INVALID_LINE: 422, INVALID_LINES: 422, INVALID_PURCHASE_QUANTITY: 422,
   INVALID_RESPONSIBLE_STAFF: 422, FOREIGN_LINE_ID: 422, SUPPLIER_UNAVAILABLE: 409, WAREHOUSE_UNAVAILABLE: 409, SKU_UNAVAILABLE: 409,
 };
-
-function checkedActor(value: PurchaseActor): PurchaseActor {
-  try {
-    if (!value || typeof value !== "object" || !Object.hasOwn(value, "accountId") || !Object.hasOwn(value, "hallId") || !Object.hasOwn(value, "role")) {
-      throw new Error("Invalid actor");
-    }
-    if (!["ADMIN", "FINANCE", "WAREHOUSE", "SALESPERSON"].includes(value.role)) throw new Error("Invalid role");
-    return Object.freeze({ accountId: entityId("account", value.accountId), hallId: value.hallId === null ? null : entityId("hall", value.hallId), role: value.role });
-  } catch { throw new Error("Invalid trusted authentication result"); }
-}
 
 function parsePurchaseCommand(input: unknown, actor: PurchaseActor): PurchaseCommand {
   requireDomain(input !== null && typeof input === "object" && !Array.isArray(input) && Object.getPrototypeOf(input) === Object.prototype,
@@ -72,7 +61,7 @@ export function createPurchaseHttpPlugin(options: PurchaseHttpOptions): FastifyP
   const service = createPurchaseService(options.dependencies);
   return async function purchaseHttp(app) {
     const { getActor } = installAuthenticatedPlugin(app, {
-      authenticate: options.authenticate, mapActor: checkedActor, pragmaNoCache: false, statuses, exactSerialize: exactJson,
+      authenticate: options.authenticate, mapActor: checkedRoleActor, pragmaNoCache: false, statuses, exactSerialize: exactJson,
       authFailureMessage: "Trusted authentication failed",
       missingContextMessage: "Missing trusted actor",
       domainErrorMessage: (code, status, error) => {

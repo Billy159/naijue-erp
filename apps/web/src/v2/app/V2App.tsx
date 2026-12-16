@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Input } from '@arco-design/web-react';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
-import { isLabelPrintActive } from '../../app/runtime/labels/api.ts';
+import { isLabelPrintActive } from '../../labels/api.ts';
 import { UiButton, UiCheckbox, UiModal } from '../ui/controls.tsx';
 import { UiAlertBar } from '../ui/Drawer.tsx';
 import { UiAppShell, UiSidebar, type UiNavigationGroup } from '../ui/shell.tsx';

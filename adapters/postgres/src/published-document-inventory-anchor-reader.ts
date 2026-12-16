@@ -1,15 +1,12 @@
 import type { DocumentInventoryAnchor } from '../../../packages/domain/src/document-inventory-effects.ts';
 import { canonicalDocumentInventorySnapshot, planPublishedDocumentInventoryAnchor } from '../../../packages/domain/src/document-inventory-effects.ts';
 import { requireDomain } from '../../../packages/domain/src/errors.ts';
-import { entityId } from '../../../packages/domain/src/values.ts';
-import type { EntityId, EntityKind } from '../../../packages/domain/src/values.ts';
-import { stringValue, versionFromSql, jsonObject } from './codec.ts';
+import type { EntityId } from '../../../packages/domain/src/values.ts';
+import { entityIdFromSql as id, jsonObject, sqlUtcTimestamp, stringValue, versionFromSql } from './codec.ts';
 import type { PgSalesResult } from './sales-unit-of-work.ts';
 import { decodeInventorySnapshot } from './document-inventory-anchor-reader.ts';
 type Query=(sql:string,values?:unknown[])=>Promise<PgSalesResult>;
 export type PublishedDocumentAnchorProfile = 'EXACT27' | 'EXACT35';
-const id=<K extends EntityKind>(kind:K,value:unknown):EntityId<K>=>entityId(kind,stringValue(value));
-const stamp=(column:string):string=>`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 /** Runtime reads only the published ordinary audit, receipt and baseline control facts.
  * Import-time source validation is retained; no source identity is invented here. */
 export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'SALES'|'TRANSFER'|'PURCHASE',documentId:EntityId<'sales'>|EntityId<'transfer'>|EntityId<'purchase'>,_profile:PublishedDocumentAnchorProfile='EXACT27'):Promise<{readonly anchor:DocumentInventoryAnchor;readonly snapshot:Record<string,unknown>}|undefined>{
@@ -25,7 +22,7 @@ export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'S
     FROM naijue_erp.operation_receipt r JOIN naijue_erp.audit_change a ON a.operation_id=r.id
     CROSS JOIN current_document c WHERE r.target_type=$1::text AND r.target_id=$2::uuid AND r.action='MIGRATE_DOCUMENT'
   ) SELECT r.id, r.target_type, r.target_id, r.actor_account_id, r.new_version AS target_version,
-    ${stamp('r.completed_at')} AS completed_at, ${stamp('r.occurred_at')} AS occurred_at,
+    ${sqlUtcTimestamp('r.completed_at')} AS completed_at, ${sqlUtcTimestamp('r.occurred_at')} AS occurred_at,
     r.audit_operation_id, r.audit_actor, r.old_version, r.new_version, r.snapshot,
     jsonb_build_object('header',r.snapshot->'header'||jsonb_build_object(
       'gross_amount',r.snapshot->'header'->>'gross_amount','order_discount',r.snapshot->'header'->>'order_discount','net_due',r.snapshot->'header'->>'net_due'),
@@ -33,7 +30,7 @@ export async function readVerifiedPublishedDocumentMigration(query:Query,kind:'S
         'deal_price',item->>'deal_price','line_amount',item->>'line_amount','allocated_discount',item->>'allocated_discount')),'[]'::jsonb) FROM jsonb_array_elements(r.snapshot->'lines') item),
       'settlements',(SELECT COALESCE(jsonb_agg(item||jsonb_build_object('amount',item->>'amount')),'[]'::jsonb) FROM jsonb_array_elements(r.snapshot->'settlements') item)) AS financial_snapshot,
     b.id AS batch_id, baseline.id AS baseline_batch_id, baseline.source_hash AS baseline_manifest_sha256,
-    ${stamp('baseline.cutoff_at')} AS cutoff_at,
+    ${sqlUtcTimestamp('baseline.cutoff_at')} AS cutoff_at,
     (EXISTS(SELECT 1 FROM naijue_erp.schema_migration WHERE version=27)
       AND EXISTS(SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid='naijue_erp.inventory_ledger'::regclass
         AND attname='baseline_anchor_operation_id' AND NOT attisdropped)

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
-import type { DispatchReferenceHttpClient } from './api.ts';
+import type { DispatchReferenceHttpClient } from '../../../dispatch/api.ts';
 
 export interface Source {
   client: DispatchReferenceHttpClient;

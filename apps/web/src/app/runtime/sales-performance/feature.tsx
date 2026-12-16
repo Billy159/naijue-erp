@@ -3,8 +3,8 @@ import { hasAnyStaffRole, hasStaffRole } from '../../../../../../packages/domain
 import { beijingTodayIso, type PerformancePeriodMode } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { FeatureRuntime, MountedReplicaPage, Navigate, ReadyPageOptions } from '../common/feature-contracts.ts';
+import { createTypedWorkbook } from '../../../workbook/xlsx-workbook.ts';
 import { createSalesPerformanceHttpClient } from '../../../sales-performance/client.ts';
-import { createPerformanceWorkbook } from '../../../v2/pages/sales-performance/workbook.ts';
 import type { PerformanceWorkbookCell } from './sales-performance-page.tsx';
 import '../finance/finance.css';
 import './sales-performance.css';
@@ -24,7 +24,7 @@ export function createSalesPerformanceFeature(options: ReadyPageOptions, navigat
     if (!hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE', 'FINANCE')) throw new Error('当前账号无权查看业绩报告。');
     const mod = await import('./sales-performance-page.tsx');
     if (!scope.active) return { dispose: () => {}, canLeave: () => true };
-    const workbook = (rows: readonly (readonly PerformanceWorkbookCell[])[], title: string) => createPerformanceWorkbook(rows, title);
+    const workbook = (rows: readonly (readonly PerformanceWorkbookCell[])[], title: string) => createTypedWorkbook(rows, title, '业绩报告');
     const { mode, date } = parseRouteParams(route);
     let root: Root | null = createRoot(host);
     root.render(<mod.SalesPerformancePage client={client} isAdmin={hasStaffRole(principal, 'ADMIN')} initialMode={mode} initialDate={date} createWorkbook={workbook} onAccessFailure={kind => { if (scope.active) access(kind); }} onNavigate={next => { if (scope.active) void navigate(next); }} notify={notify} />);

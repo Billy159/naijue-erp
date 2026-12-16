@@ -2,22 +2,16 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { quantity } from '../../../../../../packages/domain/src/values.ts';
 import type { DocumentScanController } from '../../../components/document-scan-controller.ts';
 import type { SalesDetailDto } from '../../../sales/contracts.ts';
-import { UiAlertBar, UiButton, UiDetailTable, UiFilterInput } from '../../ui/index.ts';
+import {
+  playScanErrorBeep,
+  SCAN_BARCODE_PREFIX_ICON,
+  SCAN_CLOSE_ICON,
+  UiAlertBar,
+  UiButton,
+  UiDetailTable,
+  UiFilterInput,
+} from '../../ui/index.ts';
 import type { SalesMatrixDraft, SalesMatrixDraftRow, V2SalesMatrixSession } from './session.ts';
-
-function playErrorBeep() {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx(), osc = ctx.createOscillator(), gain = ctx.createGain();
-    osc.type = 'sine'; osc.frequency.value = 320; gain.gain.value = 0.06;
-    osc.connect(gain); gain.connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime + 0.14);
-    osc.onended = () => { void ctx.close().catch(() => {}); };
-  } catch { /* audio optional */ }
-}
-
-const CLOSE_ICON = <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>;
-const SCAN_PREFIX_ICON = <svg className="td-scan-input-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10" /></svg>;
 
 interface FlatScanItem { readonly key: string; readonly rowId: string; readonly sizeId: string; readonly code: string; readonly name: string; readonly color: string; readonly fit: string; readonly size: string; readonly quantity: string; }
 
@@ -93,7 +87,7 @@ export function SalesScanEditablePaneV2(p: {
     setDroppedCodes(dropped);
     changeRaw('');
     setFeedback('error');
-    playErrorBeep();
+    playScanErrorBeep();
   };
 
   useLayoutEffect(() => {
@@ -261,7 +255,7 @@ export function SalesScanEditablePaneV2(p: {
           <span className="td-scan-doc">{p.number ?? '新增销货单'}</span>
         </div>
         <UiButton type="text" className="nj-close-btn" disabled={pendingCount > 0} onClick={dismiss} aria-label="关闭扫码录入">
-          {CLOSE_ICON}
+          {SCAN_CLOSE_ICON}
         </UiButton>
       </div>
 
@@ -322,7 +316,7 @@ export function SalesScanEditablePaneV2(p: {
 
         <div className="td-scan-input-box">
           <span className="td-meta-label">条码</span>
-          <UiFilterInput value={raw} onChange={changeRaw} disabled={p.busy || failed || !p.session.canScan} prefix={SCAN_PREFIX_ICON} placeholder={failed ? '扫码已暂停，请先处理异常' : '扫描条码回车自动录入，清空后可连续扫下一件'} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onPressEnter={e => { if (!composingRef.current && !e.nativeEvent.isComposing && e.keyCode !== 229) scan(); }} aria-label="扫码条码输入" />
+          <UiFilterInput value={raw} onChange={changeRaw} disabled={p.busy || failed || !p.session.canScan} prefix={SCAN_BARCODE_PREFIX_ICON} placeholder={failed ? '扫码已暂停，请先处理异常' : '扫描条码回车自动录入，清空后可连续扫下一件'} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onPressEnter={e => { if (!composingRef.current && !e.nativeEvent.isComposing && e.keyCode !== 229) scan(); }} aria-label="扫码条码输入" />
         </div>
       </div>
 
@@ -386,7 +380,7 @@ export function SalesScanReadOnlyPaneV2(p: { detail: SalesDetailDto; onClose: ()
     <aside className="td-scan-pane is-split" aria-label="查看扫码记录" onKeyDown={e => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); p.onClose(); } }}>
       <div className="td-scan-head">
         <div className="td-scan-head-title"><strong>查看扫码记录</strong><span className="td-scan-doc">{header.number}</span></div>
-        <UiButton type="text" className="nj-close-btn" onClick={p.onClose} aria-label="关闭扫码记录">{CLOSE_ICON}</UiButton>
+        <UiButton type="text" className="nj-close-btn" onClick={p.onClose} aria-label="关闭扫码记录">{SCAN_CLOSE_ICON}</UiButton>
       </div>
       <div className="td-scan-undo-wrap"><UiAlertBar tone={statusMeta.tone} label={statusMeta.label}>{statusMeta.text}</UiAlertBar></div>
       <div className="td-scan-list-wrap">

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createLabelApiClient, type LabelKind, type LabelPrintBatchResult } from './api.ts';
+import { createLabelApiClient, type LabelKind, type LabelPrintBatchResult } from '../../../labels/api.ts';
 import { LabelPrintModal } from './label-print-modal.tsx';
 import { ensureLabelPrintingStyles } from './styles.ts';
 

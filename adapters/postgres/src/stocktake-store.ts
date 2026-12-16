@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import { hasAnyStaffRole, hasStaffRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
+import { hasAnyStaffRole, hasStaffRole } from "../../../packages/domain/src/roles.ts";
 import { computeStocktakeLines, type StocktakeStatus } from "../../../packages/domain/src/stocktake.ts";
 import { addQuantity, businessDate, entityId, negateQuantity, nextVersion, quantity, version } from "../../../packages/domain/src/values.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
@@ -10,10 +10,11 @@ import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
 import type { PgSalesClient, PgSalesPool } from "./sales-unit-of-work.ts";
 import type { Runtime27CommandCapability } from "./runtime27-command-capability.ts";
 import type { OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
-import { versionToSql } from "./codec.ts";
+import { loadActiveAccountIdentitySnapshot, loadLockedAccountIdentityRecord } from "./account-identity.ts";
+import { sqlUtcTimestamp, versionToSql } from "./codec.ts";
+import { runReadCommittedTransaction } from "./pg-transactions.ts";
 
 type Row = Record<string, unknown>;
-const stamp = (col: string) => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 function monotonicPostIso(nowIso: string, priorIsos: readonly (string | null | undefined)[]): string {
   let maxMs = -Infinity;
   for (const raw of priorIsos) { if (!raw) continue; const ms = Date.parse(raw); if (Number.isFinite(ms) && ms > maxMs) maxMs = ms; }
@@ -46,19 +47,24 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
   }
 
   private async resolveActor(client: PgSalesClient, actor: ActorContext, lockForShare = false): Promise<StocktakeActor> {
-    const row = (await client.query(
-      `/* stocktake:actor */ SELECT a.login_enabled, s.role, s.roles, s.employment_status, s.hall_id FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id WHERE a.id = $1::uuid${lockForShare ? " FOR SHARE OF a, s" : ""}`,
-      [actor.accountId],
-    )).rows[0];
-    const roles = row ? (tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role])) : null;
-    const subject = row ? { role: String(row.role), roles: roles ?? undefined } : null;
-    requireDomain(row && row.login_enabled === true && row.employment_status === "在职" && hasAnyStaffRole(subject, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "仅管理员和仓库人员可操作盘点单");
-    const hallId = row.hall_id === null ? null : String(row.hall_id);
-    if (hallId !== null) {
-      const h = (await client.query(`SELECT enabled FROM naijue_erp.hall WHERE id = $1::uuid${lockForShare ? " FOR SHARE" : ""}`, [hallId])).rows[0];
-      requireDomain(h && h.enabled === true, "FORBIDDEN", "所属营业厅已停用，无权操作盘点单");
+    if (!lockForShare) {
+      const loaded = await loadActiveAccountIdentitySnapshot((sql, values) => client.query(sql, values), actor.accountId, {
+        tag: "stocktake:actor",
+        requireStaffId: false,
+        forbiddenMessage: "仅管理员和仓库人员可操作盘点单",
+      });
+      const subject = { role: loaded.primaryRole, roles: loaded.roles };
+      requireDomain(hasAnyStaffRole(subject, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "仅管理员和仓库人员可操作盘点单");
+      return { role: hasStaffRole(subject, "ADMIN") ? "ADMIN" : "WAREHOUSE", hallId: loaded.hallId };
     }
-    return { role: hasStaffRole(subject, "ADMIN") ? "ADMIN" : "WAREHOUSE", hallId };
+    const record = await loadLockedAccountIdentityRecord((sql, values) => client.query(sql, values), entityId("account", actor.accountId), {
+      tagPrefix: "stocktake",
+      lockRows: true,
+    });
+    const subject = record ? { role: record.rawRole, roles: record.roles ?? undefined } : null;
+    requireDomain(record && record.loginEnabled === true && record.employmentStatus === "在职" && hasAnyStaffRole(subject, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "仅管理员和仓库人员可操作盘点单");
+    if (record.hallId !== null) requireDomain(record.hallEnabled === true, "FORBIDDEN", "所属营业厅已停用，无权操作盘点单");
+    return { role: hasStaffRole(subject, "ADMIN") ? "ADMIN" : "WAREHOUSE", hallId: record.hallId };
   }
 
   private async assertWarehouseAuthorized(client: PgSalesClient, _auth: StocktakeActor, warehouseId: string, requireEnabled = false, lockForShare = false): Promise<void> {
@@ -91,16 +97,15 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
   }
 
   private async runWrite<T>(actor: ActorContext, work: (client: PgSalesClient, auth: StocktakeActor, assertActive: () => void) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect(); let active = true, began = false;
+    let active = true;
     const assertActive = () => { if (!active) throw new DomainError("TRANSACTION_SCOPE", "Stocktake write transaction is no longer active"); };
-    try {
-      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
-      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
-      const auth = await this.resolveActor(client, actor);
-      const result = await work(client, auth, assertActive);
-      await client.query("COMMIT"); began = false; return result;
-    } catch (error) { if (began) await client.query("ROLLBACK").catch(() => {}); throw error; }
-    finally { active = false; client.release(began ? true : undefined); }
+    return runReadCommittedTransaction(this.pool, async (_query, client) => {
+      try {
+        if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
+        const auth = await this.resolveActor(client, actor);
+        return await work(client, auth, assertActive);
+      } finally { active = false; }
+    });
   }
 
   private mapHeader(row: Row): StocktakeListItem {
@@ -163,7 +168,7 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
            sh.responsible_staff_id, st.name AS responsible_staff_name, sh.status, sh.total_book_quantity::text AS total_book_quantity,
            sh.total_counted_quantity::text AS total_counted_quantity, sh.total_variance_quantity::text AS total_variance_quantity,
            (SELECT count(*)::int FROM naijue_erp.stocktake_line sl WHERE sl.stocktake_id = sh.id AND sl.is_current = true) AS line_count,
-           sh.notes, sh.version, ${stamp("sh.created_at")} AS created_at, ${stamp("sh.updated_at")} AS updated_at
+           sh.notes, sh.version, ${sqlUtcTimestamp("sh.created_at")} AS created_at, ${sqlUtcTimestamp("sh.updated_at")} AS updated_at
          FROM naijue_erp.stocktake_header sh JOIN naijue_erp.warehouse w ON w.id = sh.warehouse_id LEFT JOIN naijue_erp.staff st ON st.id = sh.responsible_staff_id
          WHERE ${where} ORDER BY sh.created_at DESC, sh.id ASC LIMIT $6 OFFSET $7`,
         [...params, pageSize, offset],
@@ -180,7 +185,7 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
            sh.responsible_staff_id, st.name AS responsible_staff_name, sh.status, sh.total_book_quantity::text AS total_book_quantity,
            sh.total_counted_quantity::text AS total_counted_quantity, sh.total_variance_quantity::text AS total_variance_quantity,
            (SELECT count(*)::int FROM naijue_erp.stocktake_line sl WHERE sl.stocktake_id = sh.id AND sl.is_current = true) AS line_count,
-           sh.notes, sh.version, ${stamp("sh.created_at")} AS created_at, ${stamp("sh.updated_at")} AS updated_at
+           sh.notes, sh.version, ${sqlUtcTimestamp("sh.created_at")} AS created_at, ${sqlUtcTimestamp("sh.updated_at")} AS updated_at
          FROM naijue_erp.stocktake_header sh JOIN naijue_erp.warehouse w ON w.id = sh.warehouse_id LEFT JOIN naijue_erp.staff st ON st.id = sh.responsible_staff_id WHERE sh.id = $1::uuid`,
         [id],
       )).rows;
@@ -282,7 +287,7 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
         const retainedBookMap = new Map<string, { book: string; seq: number }>();
         if (draft.stocktakeId) {
           stocktakeId = entityId("stocktake", draft.stocktakeId);
-          const cur = (await client.query(`SELECT id, number, warehouse_id, status, version, total_variance_quantity, ${stamp("updated_at")} AS updated_at FROM naijue_erp.stocktake_header WHERE id = $1::uuid FOR UPDATE`, [stocktakeId])).rows[0];
+          const cur = (await client.query(`SELECT id, number, warehouse_id, status, version, total_variance_quantity, ${sqlUtcTimestamp("updated_at")} AS updated_at FROM naijue_erp.stocktake_header WHERE id = $1::uuid FOR UPDATE`, [stocktakeId])).rows[0];
           requireDomain(cur, "NOT_FOUND", "盘点单不存在");
           await this.assertWarehouseAuthorized(client, auth, String(cur.warehouse_id), false);
           requireDomain(cur.status === "DRAFT", "INVALID_STATE", "只有草稿状态的盘点单允许修改");
@@ -363,7 +368,7 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
       }
 
       const stocktakeId = entityId("stocktake", command.stocktakeId);
-      const header = (await client.query(`SELECT id, number, to_char(business_date, 'YYYY-MM-DD') AS business_date, warehouse_id, status, version, approved_seq, ${stamp("updated_at")} AS updated_at, CASE WHEN approved_at IS NULL THEN NULL ELSE ${stamp("approved_at")} END AS approved_at FROM naijue_erp.stocktake_header WHERE id = $1::uuid FOR UPDATE`, [stocktakeId])).rows[0];
+      const header = (await client.query(`SELECT id, number, to_char(business_date, 'YYYY-MM-DD') AS business_date, warehouse_id, status, version, approved_seq, ${sqlUtcTimestamp("updated_at")} AS updated_at, CASE WHEN approved_at IS NULL THEN NULL ELSE ${sqlUtcTimestamp("approved_at")} END AS approved_at FROM naijue_erp.stocktake_header WHERE id = $1::uuid FOR UPDATE`, [stocktakeId])).rows[0];
       requireDomain(header, "NOT_FOUND", "未找到该盘点单");
       const warehouseId = entityId("warehouse", String(header.warehouse_id));
       await this.assertWarehouseAuthorized(client, auth, warehouseId, false);

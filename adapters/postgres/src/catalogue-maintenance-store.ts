@@ -5,7 +5,7 @@ import { checkedCategoryOrderEvidence, checkedCategoryOrderResult } from "../../
 import { CATALOGUE_SETTINGS_MAX_CATEGORIES } from "../../../packages/application/src/catalogue-settings-read-ports.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
 import type { MaintenancePgContext, MaintenancePgUnitOfWork } from "./maintenance-command-unit-of-work.ts";
-import { booleanValue, integerValue, jsonObject, nullableString, stringValue, versionFromSql } from "./codec.ts";
+import { booleanValue, integerValue, jsonObject, nullableString, sqlUtcTimestamp, stringValue, versionFromSql } from "./codec.ts";
 const table = (kind: CatalogueMaintenanceKind): "product_category" | "color" | "fit" => kind === "CATEGORY" ? "product_category" : kind === "COLOR" ? "color" : "fit";
 const uuid = (v: unknown): string => entityId("category", stringValue(v));
 export interface CategoryOrderWriteCapability {
@@ -52,7 +52,7 @@ class CatalogueSqlTransaction implements CatalogueMaintenanceTransaction {
   async lockDirectory() { if (!this.directory) { requireDomain(!this.loaded, "TRANSACTION_SCOPE", "Lock directory before native identity"); await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["naijue:catalogue-maintenance"]); this.directory = true; } }
   async load(kind: CatalogueMaintenanceKind, id: string): Promise<CatalogueWriteRecord | undefined> {
     requireDomain(this.directory && !this.loaded && !this.siblings, "TRANSACTION_SCOPE", "One catalogue root per command"); entityId("category", id); this.loaded = { kind, id };
-    const rows = (await this.query(`SELECT id,name,version,to_char(deleted_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS deleted_at,${kind === "CATEGORY" ? "parent_id,display_order" : "code,enabled"} FROM naijue_erp.${table(kind)} WHERE id=$1::uuid FOR UPDATE`, [id])).rows;
+    const rows = (await this.query(`SELECT id,name,version,${sqlUtcTimestamp("deleted_at")} AS deleted_at,${kind === "CATEGORY" ? "parent_id,display_order" : "code,enabled"} FROM naijue_erp.${table(kind)} WHERE id=$1::uuid FOR UPDATE`, [id])).rows;
     requireDomain(rows.length <= 1, "INVALID_DATABASE_VALUE", "Catalogue identity not unique"); if (!rows[0]) return undefined;
     const r = rows[0], base = { id: uuid(r.id), name: stringValue(r.name), version: versionFromSql(r.version), deletedAt: nullableString(r.deleted_at) }; requireDomain(base.id === id, "INVALID_DATABASE_VALUE", "Catalogue identity mismatch");
     return kind === "CATEGORY" ? { ...base, kind, parentId: r.parent_id === null ? null : uuid(r.parent_id), displayOrder: integerValue(r.display_order) } : { ...base, kind, code: stringValue(r.code), enabled: booleanValue(r.enabled) };

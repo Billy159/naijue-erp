@@ -23,10 +23,10 @@ import { sameSalesLine, sameSalesSettlement } from "../../../packages/applicatio
 import type { SalesDocument, SalesDraft, SalesHeaderRow, SalesLineRow, SalesSettlementRow } from "../../../packages/domain/src/documents.ts";
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/domain/src/inventory.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-import { effectiveOperationalRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
+import { loadLockedAccountIdentityRecord } from "./account-identity.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
-import type { EntityId, EntityKind, Version } from "../../../packages/domain/src/values.ts";
-import { auditJson, booleanValue, jsonObject, moneyToSql, nullableString, quantityFromSql, stringValue, versionFromSql, versionToSql } from "./codec.ts";
+import type { EntityId, Version } from "../../../packages/domain/src/values.ts";
+import { auditJson, booleanValue, entityIdFromSql as id, enumFromSql as choice, jsonObject, moneyToSql, nullableEntityIdFromSql as nullableId, nullableString, quantityFromSql, sqlUtcTimestamp, stringValue, versionFromSql, versionToSql } from "./codec.ts";
 import { resolveNativeDocumentSpecifications } from './native-document-specification.ts';
 import type { DocumentSpecificationResolution } from '../../../packages/application/src/document-specification.ts';
 
@@ -34,17 +34,10 @@ export type PgSalesResult = PgQueryResult;
 export type PgSalesClient = PgClient;
 export type PgSalesPool = PgPool;
 
-const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
-const nullableId = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> | null => value === null ? null : id(kind, value);
-function choice<T extends string>(value: unknown, choices: readonly T[]): T {
-  requireDomain(typeof value === "string" && choices.includes(value as T), "INVALID_DATABASE_VALUE", "Unexpected persisted enum value");
-  return value as T;
-}
-const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const HEADER_SELECT = `SELECT id, number, business_type, to_char(business_date, 'YYYY-MM-DD') AS business_date, hall_id, customer_id, salesperson_id, warehouse_id,
   responsible_staff_id, status, version, gross_amount::text, order_discount::text, net_due::text, note, created_by_account_id, created_hall_id,
-  ${stamp("created_at")} AS created_at, ${stamp("updated_at")} AS updated_at,
-  approved_by_account_id, ${stamp("approved_at")} AS approved_at, stock_basis,
+  ${sqlUtcTimestamp("created_at")} AS created_at, ${sqlUtcTimestamp("updated_at")} AS updated_at,
+  approved_by_account_id, ${sqlUtcTimestamp("approved_at")} AS approved_at, stock_basis,
   to_jsonb(sales_header) ? 'created_by_staff_id' AS unified_staff_columns,
   to_jsonb(sales_header)->>'created_by_staff_id' AS created_by_staff_id, to_jsonb(sales_header)->>'approved_by_staff_id' AS approved_by_staff_id
   FROM naijue_erp.sales_header WHERE id = $1 FOR UPDATE`;
@@ -286,29 +279,17 @@ class PostgresSalesTransaction implements SalesTransaction {
     };
     check();
     if (this.identityLoaded) return this.identity;
-    const rows = (await this.query(`/* sales-authorization:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
-      s.role, s.roles, s.employment_status, s.hall_id
-      FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id
-      WHERE a.id = $1::uuid FOR SHARE OF a, s`, [accountId])).rows;
-    check();
-    requireDomain(rows.length <= 1, "FORBIDDEN", "Current sales identity is ambiguous");
-    const row = rows[0];
-    if (!row) { this.identityLoaded = true; return undefined; }
-    const nativeAccountId = id("account", row.account_id);
-    requireDomain(nativeAccountId === accountId, "FORBIDDEN", "Current identity must match the receipt account");
-    const hallId = nullableId("hall", row.hall_id);
-    // Separate READ COMMITTED statement observes hall changes after account/staff
-    // lock waits; never lock the nullable side of an outer join.
-    const halls = hallId === null ? [] : (await this.query(`/* sales-authorization:hall */ SELECT id, enabled
-      FROM naijue_erp.hall WHERE id = $1::uuid FOR SHARE`, [hallId])).rows;
-    check();
-    requireDomain(halls.length <= 1, "FORBIDDEN", "Current sales hall is ambiguous");
-    const hall = halls[0];
-    const hallEnabled = hallId === null ? null : !!hall && id("hall", hall.id) === hallId && booleanValue(hall.enabled);
-    const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
-    const effectiveRole = effectiveOperationalRole({ role: stringValue(row.role), roles: roles ?? undefined }) ?? stringValue(row.role);
-    this.identity = Object.freeze({ accountId: nativeAccountId, staffId: id("staff", row.staff_id), loginEnabled: booleanValue(row.login_enabled),
-      role: effectiveRole, ...(roles ? { roles } : {}), employmentStatus: stringValue(row.employment_status), hallId, hallEnabled });
+    const record = await loadLockedAccountIdentityRecord((sql, values) => this.query(sql, values), accountId, {
+      tagPrefix: "sales-authorization",
+      ambiguousMessage: "Current sales identity is ambiguous",
+      hallAmbiguousMessage: "Current sales hall is ambiguous",
+      afterStep: check,
+    });
+    if (!record) { this.identityLoaded = true; return undefined; }
+    this.identity = Object.freeze({
+      accountId: record.accountId, staffId: record.staffId, loginEnabled: record.loginEnabled,
+      role: record.operationalRole, ...(record.roles ? { roles: record.roles } : {}), employmentStatus: record.employmentStatus, hallId: record.hallId, hallEnabled: record.hallEnabled,
+    });
     this.identityLoaded = true;
     return this.identity;
   }
@@ -318,7 +299,7 @@ class PostgresSalesTransaction implements SalesTransaction {
     this.receiptKey = identity;
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:receipt:${identity}`]);
     const row = (await this.query(`SELECT id, actor_account_id, request_key, request_hash, action, target_type, target_id AS target_sales_id, status, result_data AS result,
-      ${stamp("completed_at")} AS completed_at FROM naijue_erp.operation_receipt WHERE actor_account_id = $1 AND request_key = $2`, [actorId, requestKey])).rows[0];
+      ${sqlUtcTimestamp("completed_at")} AS completed_at FROM naijue_erp.operation_receipt WHERE actor_account_id = $1 AND request_key = $2`, [actorId, requestKey])).rows[0];
     requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction handle cannot be used after its callback completes");
     this.receiptActor = actorId;
     if (!row) return undefined;
@@ -476,7 +457,7 @@ class PostgresSalesTransaction implements SalesTransaction {
   async listSalesLedger(salesId: EntityId<"sales">): Promise<readonly InventoryLedgerRow[]> {
     requireDomain(this.sales?.id === salesId, "TRANSACTION_SCOPE", "Ledger must belong to the loaded document");
     return (await this.query(`SELECT l.id, l.operation_id, l.event_kind, l.warehouse_id, l.sku_id, l.quantity_delta::text, sl.sales_id, l.source_sales_line_id AS sales_line_id,
-      l.source_document_version, l.reverses_entry_id, to_jsonb(l)->>'baseline_anchor_operation_id' AS baseline_anchor_operation_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${stamp("l.posted_at")} AS posted_at
+      l.source_document_version, l.reverses_entry_id, to_jsonb(l)->>'baseline_anchor_operation_id' AS baseline_anchor_operation_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${sqlUtcTimestamp("l.posted_at")} AS posted_at
       FROM naijue_erp.inventory_ledger l JOIN naijue_erp.sales_line sl ON sl.id = l.source_sales_line_id
       WHERE sl.sales_id = $1 ORDER BY l.source_document_version, l.id`, [salesId])).rows.map(row => ({
         id: id("ledger", row.id), operationId: id("operation", row.operation_id), eventKind: choice(row.event_kind, ["APPROVE", "UNAPPROVE"]), warehouseId: id("warehouse", row.warehouse_id),

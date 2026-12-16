@@ -645,6 +645,7 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
   targetUrl.pathname = `/${dbName}`;
 
   const adminPool = new pg.Pool({ connectionString: adminUrl.toString(), max: 2 });
+  adminPool.on("error", () => {});
   let targetPool: pg.Pool | null = null;
   let ownedRuntimePool: BoundedPostgresPool | null = null;
 
@@ -678,6 +679,7 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
     }
 
     targetPool = new pg.Pool({ connectionString: targetUrl.toString(), max: 4 });
+    targetPool.on("error", () => {});
     const serverPort = Number((await targetPool.query("SELECT inet_server_port() AS port")).rows[0].port);
 
     // Seed baseline import batches + receipt so standard_business_ready() === true under RLS
@@ -1054,7 +1056,8 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
   } finally {
     if (ownedRuntimePool) await ownedRuntimePool.dispose().catch(() => {});
     if (targetPool) await targetPool.end().catch(() => {});
-    await adminPool.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`).catch(() => {});
+    await adminPool.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, [dbName]).catch(() => {});
+    await adminPool.query(`DROP DATABASE IF EXISTS ${dbName}`).catch(() => {});
     await adminPool.query(`DROP ROLE IF EXISTS ${rtRole}`).catch(() => {});
     await adminPool.end().catch(() => {});
   }

@@ -34,7 +34,7 @@ async function startV2App() {
     { V2App },
   ] = await Promise.all([
     import('../production-host/configuration.ts'),
-    import('../app/runtime/labels/api.ts'),
+    import('../labels/api.ts'),
     import('./app/lazy-page.tsx'),
     import('./app/registry.ts'),
     import('./app/route-registry-core.ts'),

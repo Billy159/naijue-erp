@@ -4,8 +4,7 @@ import type { TransferActor } from "../../../packages/application/src/transfer-p
 import type { TransferQueryDependencies } from "../../../packages/application/src/transfer-query-ports.ts";
 import { createTransferQueryService } from "../../../packages/application/src/transfer-query-service.ts";
 import { invalidTransferQuery } from "../../../packages/application/src/transfer-query-validation.ts";
-import { exactJson } from "./sales-http.ts";
-import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { exactJson, hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export type TransferQueryAuthenticationInput = HttpAuthenticationInput;
 export interface TransferQueryHttpOptions {

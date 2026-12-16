@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { canAccessRoute } from '../src/v2/app/route-registry-core.ts';
-import type { LabelProductWorkspace, LabelSizeDefaultGroup } from '../src/app/runtime/labels/api.ts';
-import { STANDARD_SIZE_PRESETS } from '../src/app/runtime/labels/size-reference.ts';
+import type { LabelProductWorkspace, LabelSizeDefaultGroup } from '../src/labels/api.ts';
+import { STANDARD_SIZE_PRESETS } from '../src/labels/size-reference.ts';
 import {
   MAX_PRINT_BATCH_SKUS,
   applyExcelReferenceToDefaultDraft,
@@ -424,13 +424,15 @@ test('v2 label printing guards: registered route, zero legacy controls/brand nam
   assert.equal(getDefaultModelPlaceholder('女装尺码组', 'TOP', '无尺码'), '可留空');
   assert.equal(getDefaultModelPlaceholder('男装上衣', 'TOP', '175/L'), '如 175/92A');
 
-  for (const docModal of [
+  const docModal = 'apps/web/src/v2/pages/labels/DocumentLabelModalHostV2.tsx';
+  const docModalSrc = fs.readFileSync(path.join(root, docModal), 'utf8');
+  assert.ok(docModalSrc.includes('LabelPrintModalV2'), `${docModal} must use LabelPrintModalV2`);
+  assert.ok(!docModalSrc.includes("from '../../../app/runtime/labels/label-print-modal.tsx'"), `${docModal} should not import legacy LabelPrintModal`);
+  for (const retiredDuplicate of [
     'apps/web/src/v2/pages/transfer/TransferLabelModalV2.tsx',
     'apps/web/src/v2/pages/purchase/PurchaseLabelModalV2.tsx',
     'apps/web/src/v2/pages/sales/SalesLabelModalV2.tsx',
   ]) {
-    const src = fs.readFileSync(path.join(root, docModal), 'utf8');
-    assert.ok(src.includes('LabelPrintModalV2'), `${docModal} must use LabelPrintModalV2`);
-    assert.ok(!src.includes("from '../../../app/runtime/labels/label-print-modal.tsx'"), `${docModal} should not import legacy LabelPrintModal`);
+    assert.equal(fs.existsSync(path.join(root, retiredDuplicate)), false, `${retiredDuplicate} must stay deleted in favor of DocumentLabelModalHostV2`);
   }
 });

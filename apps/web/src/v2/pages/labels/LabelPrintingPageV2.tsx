@@ -16,7 +16,7 @@ import {
   type LabelPrintBatchResult,
   type LabelProductSearchItem,
   type LabelProductWorkspace,
-} from '../../../app/runtime/labels/api.ts';
+} from '../../../labels/api.ts';
 import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';

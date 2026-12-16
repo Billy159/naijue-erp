@@ -1,80 +1,40 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createLabelApiClient, type LabelPrintBatchResult } from '../../../app/runtime/labels/api.ts';
-import { LabelPrintModalV2 } from '../labels/LabelPrintModalV2.tsx';
+import { createLabelApiClient, type LabelKind, type LabelPrintBatchResult } from '../../../labels/api.ts';
+import {
+  isValidDocumentLabelQuantity,
+  mergeDocumentLabelLines,
+  type DocumentLabelLineInput,
+  type MergedDocumentLabelRow,
+} from '../../ui/document-modal-core.ts';
 import { UiAlertBar, UiButton, UiCellLink, UiDetailTable, UiFilterInput, UiModal } from '../../ui/index.ts';
+import { LabelPrintModalV2 } from './LabelPrintModalV2.tsx';
 
-export interface SalesLabelLineInput {
-  readonly skuId: string;
-  readonly productCode: string;
-  readonly productName: string;
-  readonly colorName: string;
-  readonly fitName: string;
-  readonly sizeName: string;
-  readonly quantity: string;
-}
+export {
+  isValidDocumentLabelQuantity,
+  mergeDocumentLabelLines,
+  type DocumentLabelLineInput,
+  type MergedDocumentLabelRow,
+};
 
-interface MergedSalesLabelRow {
-  readonly skuId: string;
-  readonly productCode: string;
-  readonly productName: string;
-  readonly colorName: string;
-  readonly fitName: string;
-  readonly sizeName: string;
-  readonly quantity: number;
-  readonly rawQtyText: string;
-}
-
-export function mergeSalesLabelLines(lines: readonly SalesLabelLineInput[]): { readonly rows: readonly MergedSalesLabelRow[]; readonly overLimit: boolean } {
-  const bySku = new Map<string, Omit<MergedSalesLabelRow, 'quantity' | 'rawQtyText'> & { sum: bigint }>();
-  let overLimit = false;
-  for (const ln of lines) {
-    const s = ln.quantity.trim().replace(/^-/, '');
-    if (!s || s === '0') continue;
-    if (!/^[0-9]+$/.test(s)) { overLimit = true; continue; }
-    const q = BigInt(s);
-    const nextSum = (bySku.get(ln.skuId)?.sum ?? 0n) + q;
-    if (nextSum > 1_000_000n) overLimit = true;
-    bySku.set(ln.skuId, {
-      skuId: ln.skuId,
-      productCode: ln.productCode,
-      productName: ln.productName,
-      colorName: ln.colorName,
-      fitName: ln.fitName,
-      sizeName: ln.sizeName,
-      sum: nextSum,
-    });
-  }
-  return {
-    rows: [...bySku.values()].map(x => ({
-      skuId: x.skuId,
-      productCode: x.productCode,
-      productName: x.productName,
-      colorName: x.colorName,
-      fitName: x.fitName,
-      sizeName: x.sizeName,
-      quantity: x.sum <= 1_000_000n ? Number(x.sum) : 0,
-      rawQtyText: x.sum.toString(),
-    })),
-    overLimit,
-  };
-}
-
-export interface SalesLabelModalRequest {
+export interface DocumentLabelModalRequest {
   readonly kind: 'whole' | 'row';
   readonly title: string;
+  readonly labelKind?: LabelKind;
+  readonly allowKindSwitch?: boolean;
   readonly sessionScope?: string;
-  readonly lines: readonly SalesLabelLineInput[];
+  readonly lines: readonly DocumentLabelLineInput[];
 }
 
-export function SalesLabelModalHostV2(p: {
-  request: SalesLabelModalRequest | null;
+export function DocumentLabelModalHostV2(p: {
+  request: DocumentLabelModalRequest | null;
   onClose: () => void;
 }) {
   const api = useMemo(() => createLabelApiClient(), []);
   const { rows: mergedRows, overLimit } = useMemo(
-    () => (p.request ? mergeSalesLabelLines(p.request.lines) : { rows: [], overLimit: false }),
+    () => (p.request ? mergeDocumentLabelLines(p.request.lines) : { rows: [], overLimit: false }),
     [p.request],
   );
+  const [selectedKind, setSelectedKind] = useState<LabelKind>('PRICE_TAG');
   const [qtys, setQtys] = useState<Record<string, string>>({});
   const [resolving, setResolving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,28 +55,32 @@ export function SalesLabelModalHostV2(p: {
       setResolving(false);
       return;
     }
+    const reqKind = p.request.labelKind ?? 'PRICE_TAG';
     setError(null);
+    setSelectedKind(reqKind);
     if (p.request.kind === 'row') {
       const init: Record<string, string> = {};
       for (const r of mergedRows) init[r.skuId] = r.rawQtyText;
       setQtys(init);
       return;
     }
+    const kindLabel = reqKind === 'PRICE_TAG' ? '吊牌' : '洗水唛';
     if (overLimit || mergedRows.length === 0) {
-      setError(overLimit ? '单据存在无效或超过 1,000,000 的明细数量，请改用单行选码打印。' : '当前单据暂无可打印吊牌的商品明细。');
+      setError(overLimit ? '单据存在无效或超过 1,000,000 的明细数量，请改用单行选码打印。' : `当前单据暂无可打印${kindLabel}的商品明细。`);
       return;
     }
     const req = p.request;
     const ctrl = new AbortController();
     setResolving(true);
     const items = mergedRows.map(r => ({ skuId: r.skuId, quantity: Math.max(1, Math.round(r.quantity)) }));
-    void api.resolvePrintBatch({ labelKind: 'PRICE_TAG', items }, ctrl.signal)
+    void api.resolvePrintBatch({ labelKind: reqKind, items }, ctrl.signal)
       .then(res => {
-        if (ctrl.signal.aborted) return;
-        setBatch({ res, items, title: req.title, ...(req.sessionScope ? { sessionScope: req.sessionScope } : {}) });
+        if (!ctrl.signal.aborted) {
+          setBatch({ res, items, title: req.title, ...(req.sessionScope ? { sessionScope: req.sessionScope } : {}) });
+        }
       })
       .catch(err => {
-        if (!ctrl.signal.aborted) setError(err instanceof Error ? err.message : '加载吊牌打印数据失败');
+        if (!ctrl.signal.aborted) setError(err instanceof Error ? err.message : `加载${kindLabel}打印数据失败`);
       })
       .finally(() => {
         if (!ctrl.signal.aborted) setResolving(false);
@@ -128,12 +92,7 @@ export function SalesLabelModalHostV2(p: {
     };
   }, [p.request, api]);
 
-  const isValidQty = (raw: string) => {
-    const t = raw.trim();
-    return t === '' || (/^[0-9]+$/.test(t) && Number(t) <= 1_000_000);
-  };
-
-  const resolveItems = async (items: readonly { skuId: string; quantity: number }[]) => {
+  const resolveItems = async (kind: LabelKind, items: readonly { skuId: string; quantity: number }[]) => {
     const req = p.request;
     if (!req) return;
     if (items.length === 0) {
@@ -145,12 +104,15 @@ export function SalesLabelModalHostV2(p: {
     resolveCtrlRef.current = ctrl;
     setResolving(true);
     setError(null);
+    const kindName = kind === 'PRICE_TAG' ? '吊牌' : '洗水唛';
     try {
-      const res = await api.resolvePrintBatch({ labelKind: 'PRICE_TAG', items }, ctrl.signal);
+      const res = await api.resolvePrintBatch({ labelKind: kind, items }, ctrl.signal);
       if (ctrl.signal.aborted) return;
-      setBatch({ res, items, title: req.title, ...(req.sessionScope ? { sessionScope: req.sessionScope } : {}) });
+      const batchTitle = req.allowKindSwitch ? `${req.title} · 打印${kindName}` : req.title;
+      const batchScope = req.sessionScope ? (req.allowKindSwitch ? `${req.sessionScope}:${kind}` : req.sessionScope) : undefined;
+      setBatch({ res, items, title: batchTitle, ...(batchScope ? { sessionScope: batchScope } : {}) });
     } catch (err) {
-      if (!ctrl.signal.aborted) setError(err instanceof Error ? err.message : '加载吊牌打印数据失败');
+      if (!ctrl.signal.aborted) setError(err instanceof Error ? err.message : `加载${kindName}打印数据失败`);
     } finally {
       if (resolveCtrlRef.current === ctrl) resolveCtrlRef.current = null;
       if (!ctrl.signal.aborted) setResolving(false);
@@ -173,6 +135,7 @@ export function SalesLabelModalHostV2(p: {
   }
 
   if (p.request.kind === 'whole') {
+    const kindLabel = (p.request.labelKind ?? 'PRICE_TAG') === 'PRICE_TAG' ? '吊牌' : '洗水唛';
     return (
       <UiModal
         visible
@@ -182,7 +145,7 @@ export function SalesLabelModalHostV2(p: {
         footer={<UiButton disabled={resolving} onClick={p.onClose}>关闭</UiButton>}
       >
         {resolving ? (
-          <div className="nj-muted" style={{ padding: '16px 0' }}>正在准备整单吊牌打印数据…</div>
+          <div className="nj-muted" style={{ padding: '16px 0' }}>正在准备整单{kindLabel}打印数据…</div>
         ) : error ? (
           <UiAlertBar tone="danger" label="打印提示">{error}</UiAlertBar>
         ) : null}
@@ -190,12 +153,14 @@ export function SalesLabelModalHostV2(p: {
     );
   }
 
-  const hasInvalid = mergedRows.some(r => !isValidQty(qtys[r.skuId] ?? ''));
+  const hasInvalid = mergedRows.some(r => !isValidDocumentLabelQuantity(qtys[r.skuId] ?? ''));
+  const activeKindLabel = selectedKind === 'PRICE_TAG' ? '吊牌' : '洗水唛';
+  const submitLabel = p.request.allowKindSwitch ? `预览并打印选中${activeKindLabel}` : '预览并打印选中尺码';
 
   return (
     <UiModal
       visible
-      title={`打印吊牌 · ${p.request.title}`}
+      title={`打印${activeKindLabel} · ${p.request.title}`}
       width={560}
       onCancel={() => { if (!resolving) p.onClose(); }}
       footer={
@@ -212,15 +177,35 @@ export function SalesLabelModalHostV2(p: {
               const items = mergedRows
                 .map(r => ({ skuId: r.skuId, quantity: Number((qtys[r.skuId] ?? '').trim() || 0) }))
                 .filter(it => Number.isSafeInteger(it.quantity) && it.quantity > 0);
-              void resolveItems(items);
+              void resolveItems(selectedKind, items);
             }}
           >
-            {resolving ? '准备中…' : '预览并打印选中尺码'}
+            {resolving ? '准备中…' : submitLabel}
           </UiButton>
         </>
       }
     >
       <div className="td-modal-stack">
+        {p.request.allowKindSwitch ? (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <span className="nj-muted" style={{ fontSize: 12 }}>选择标签类型</span>
+            <div className="pu-label-kind-tabs" role="tablist" aria-label="标签类型">
+              {([['PRICE_TAG', '吊牌（价格牌）'], ['CARE_LABEL', '洗水唛']] as const).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedKind === k}
+                  className={`pu-label-kind-tab${selectedKind === k ? ' is-active' : ''}`}
+                  disabled={resolving}
+                  onClick={() => { setError(null); setSelectedKind(k); }}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
         {error ? <UiAlertBar tone="danger" label="提示">{error}</UiAlertBar> : null}
         <UiDetailTable
           rowKey={r => r.skuId}
@@ -253,11 +238,11 @@ export function SalesLabelModalHostV2(p: {
                   disabled={resolving}
                   onClick={() => {
                     const raw = (qtys[r.skuId] ?? '').trim();
-                    if (!isValidQty(raw) || (raw !== '' && Number(raw) <= 0)) {
+                    if (!isValidDocumentLabelQuantity(raw) || (raw !== '' && Number(raw) <= 0)) {
                       setError('打印张数必须为 1 ~ 1,000,000 之间的正整数。');
                       return;
                     }
-                    void resolveItems([{ skuId: r.skuId, quantity: raw === '' ? 1 : Number(raw) }]);
+                    void resolveItems(selectedKind, [{ skuId: r.skuId, quantity: raw === '' ? 1 : Number(raw) }]);
                   }}
                 >
                   只打此码

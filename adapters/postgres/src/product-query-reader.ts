@@ -2,9 +2,7 @@ import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResu
 import type { ProductBasicsDto, ProductImageMetadata, ProductImageMetadataSet, ProductImageMime, ProductImageQuery, ProductQuery, ProductScopedRead, ProductSelection, ProductSpecificationsDto, TrustedProductSnapshotReader } from "../../../packages/application/src/product-query-ports.ts";
 import { activeProductRead, checkedProductActor, checkedProductGrant, parseProductImageQuery, parseProductQuery } from "../../../packages/application/src/product-query-validation.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-import { entityId } from "../../../packages/domain/src/values.ts";
-import type { EntityKind } from "../../../packages/domain/src/values.ts";
-import { integerValue, nullableString, stringValue } from "./codec.ts";
+import { entityIdFromSql as id, integerValue, nullableString, stringValue } from "./codec.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
 
 export type PgProductQueryResult = PgQueryResult;
@@ -58,7 +56,6 @@ function retailPrice(value: unknown): string | null {
   requireDomain(typeof value === "string" && /^(?:0|[1-9]\d{0,15})\.\d{2}$/.test(value), "INVALID_DATABASE_VALUE", "Invalid exact native retail price");
   return value;
 }
-function id(kind: EntityKind, value: unknown): string { return entityId(kind, stringValue(value)); }
 function oneOrMissing(rows: readonly Record<string, unknown>[]): Record<string, unknown> | null {
   requireDomain(rows.length <= 1, "INVALID_DATABASE_VALUE", "Product target is not unique"); return rows[0] ?? null;
 }

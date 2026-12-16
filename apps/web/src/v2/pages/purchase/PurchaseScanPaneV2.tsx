@@ -4,23 +4,19 @@ import type { createCurrentFormHttpReader } from '../../../current-form/http-rea
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { parsePriceToMinor, type PurchaseBusinessType, type PurchaseDetailDto } from '../../../purchases/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
-import { UiAlertBar, UiButton, UiDetailTable, UiFilterInput } from '../../ui/index.ts';
+import {
+  playScanErrorBeep,
+  SCAN_BARCODE_PREFIX_ICON,
+  SCAN_CLOSE_ICON,
+  UiAlertBar,
+  UiButton,
+  UiDetailTable,
+  UiFilterInput,
+} from '../../ui/index.ts';
 import { applyPurchaseScanHit, formatPurchaseTableMoney, formatScanUnitPrice, normalizePurchaseCellInput, parsePurchaseQty, type PurchaseRowState } from './model.ts';
 type CurrentFormReader = ReturnType<typeof createCurrentFormHttpReader>;
 export interface PurchaseScanGuardState { readonly blocked: boolean; readonly reason: string }
 interface ScanRow { readonly key: string; readonly rowKey: string; readonly sizeId: string; readonly code: string; readonly name: string; readonly color: string; readonly fit: string; readonly size: string; readonly unitPrice: string; readonly priceInvalid: boolean; readonly quantity: string }
-function playErrorBeep() {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx(), osc = ctx.createOscillator(), gain = ctx.createGain();
-    osc.type = 'sine'; osc.frequency.value = 320; gain.gain.value = 0.06;
-    osc.connect(gain); gain.connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime + 0.14);
-    osc.onended = () => { void ctx.close().catch(() => {}); };
-  } catch { /* audio optional */ }
-}
-const CLOSE_ICON = <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>;
-const SCAN_PREFIX_ICON = <svg className="td-scan-input-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2" /><path d="M17 3h2a2 2 0 0 1 2 2v2" /><path d="M21 17v2a2 2 0 0 1-2 2h-2" /><path d="M7 21H5a2 2 0 0 1-2-2v-2" /><path d="M7 12h10" /></svg>;
 export function PurchaseScanEditablePaneV2(p: {
   scope: ReadScope; currentForm: CurrentFormReader; number?: string; businessType: PurchaseBusinessType;
   rows: readonly PurchaseRowState[]; rowsRef: React.RefObject<readonly PurchaseRowState[]>;
@@ -64,7 +60,7 @@ export function PurchaseScanEditablePaneV2(p: {
   });
   const lockError = (code: string, delta: bigint, message: string) => {
     setFailedCode(code); failedDeltaRef.current = delta; setFailedReason(message);
-    setStatus('error'); statusRef.current = 'error'; setQueuedCount(queueRef.current.length); syncGuard(); playErrorBeep();
+    setStatus('error'); statusRef.current = 'error'; setQueuedCount(queueRef.current.length); syncGuard(); playScanErrorBeep();
     requestAnimationFrame(() => paneRef.current?.querySelector<HTMLButtonElement>('[data-scan-retry="true"]')?.focus({ preventScroll: true }));
   };
   useLayoutEffect(() => {
@@ -141,7 +137,7 @@ export function PurchaseScanEditablePaneV2(p: {
     <aside ref={paneRef} className="td-scan-pane is-split" aria-label="进货扫码录入" onKeyDown={e => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); if (canDismiss) p.onClose(); } }}>
       <div className="td-scan-head">
         <div className="td-scan-head-title"><strong>扫码录入</strong><span className="td-scan-doc">{p.number ?? '新增进货单'}</span>{p.businessType === 'RETURN' ? <span className="pu-biz-tag pu-biz-tag--return">退货 -1</span> : null}</div>
-        <UiButton type="text" className="nj-close-btn" disabled={!canDismiss} title={!canDismiss ? '请先完成当前扫码处理后再关闭' : '关闭扫码录入'} onClick={() => { if (canDismiss) p.onClose(); }} aria-label="关闭扫码录入">{CLOSE_ICON}</UiButton>
+        <UiButton type="text" className="nj-close-btn" disabled={!canDismiss} title={!canDismiss ? '请先完成当前扫码处理后再关闭' : '关闭扫码录入'} onClick={() => { if (canDismiss) p.onClose(); }} aria-label="关闭扫码录入">{SCAN_CLOSE_ICON}</UiButton>
       </div>
       <div>
         <div className={`td-scan-card is-${failed ? 'error' : status === 'success' && successInfo ? 'success' : 'idle'}`} role={failed ? 'alert' : 'status'}>
@@ -158,7 +154,7 @@ export function PurchaseScanEditablePaneV2(p: {
           </div>
           <div className="td-scan-total" aria-label={`当前净入库数量 ${p.netQtyText}`}><strong className={p.netQtyText.startsWith('-') ? 'pu-neg' : undefined} style={p.netQtyText.length >= 8 ? { fontSize: 22 } : p.netQtyText.length >= 5 ? { fontSize: 32 } : undefined}>{p.netQtyText}</strong></div>
         </div>
-        <div className="td-scan-input-box"><span className="td-meta-label">条码</span><UiFilterInput value={raw} onChange={changeRaw} disabled={p.busy || failed} prefix={SCAN_PREFIX_ICON} placeholder={failed ? '扫码已暂停，请先处理异常' : '扫描条码回车自动录入，清空后可连续扫下一件'} onPressEnter={e => { if (!e.nativeEvent.isComposing && e.keyCode !== 229) enqueueScan(); }} aria-label="进货扫码条码输入" /></div>
+        <div className="td-scan-input-box"><span className="td-meta-label">条码</span><UiFilterInput value={raw} onChange={changeRaw} disabled={p.busy || failed} prefix={SCAN_BARCODE_PREFIX_ICON} placeholder={failed ? '扫码已暂停，请先处理异常' : '扫描条码回车自动录入，清空后可连续扫下一件'} onPressEnter={e => { if (!e.nativeEvent.isComposing && e.keyCode !== 229) enqueueScan(); }} aria-label="进货扫码条码输入" /></div>
       </div>
       {undoItem && !p.busy ? <div className="td-scan-undo-wrap"><UiAlertBar tone="info" actions={<UiButton onClick={() => { p.onUpdateCell(undoItem.rowKey, undoItem.sizeId, undoItem.previousQty); setUndoItem(null); }}>撤回</UiButton>}>已删除「{undoItem.label}」（5 秒内可撤回）</UiAlertBar></div> : null}
       <div className="td-scan-list-wrap">
@@ -186,7 +182,7 @@ export function PurchaseScanReadOnlyPaneV2(p: { detail: PurchaseDetailDto; onClo
   const meta = header.status === 'APPROVED' ? { tone: 'success' as const, label: '已审核', text: '仅查看扫码录入记录，修改前请先弃审。' } : header.status === 'DRAFT' ? { tone: 'warning' as const, label: '未审核', text: '当前为只读状态，仅查看录入记录。' } : { tone: 'warning' as const, label: '已作废', text: '此单已作废，仅查看扫码录入记录。' };
   return (
     <aside className="td-scan-pane is-split" aria-label="查看扫码记录" onKeyDown={e => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); p.onClose(); } }}>
-      <div className="td-scan-head"><div className="td-scan-head-title"><strong>查看扫码记录</strong><span className="td-scan-doc">{header.number}</span></div><UiButton type="text" className="nj-close-btn" onClick={p.onClose} aria-label="关闭扫码记录">{CLOSE_ICON}</UiButton></div>
+      <div className="td-scan-head"><div className="td-scan-head-title"><strong>查看扫码记录</strong><span className="td-scan-doc">{header.number}</span></div><UiButton type="text" className="nj-close-btn" onClick={p.onClose} aria-label="关闭扫码记录">{SCAN_CLOSE_ICON}</UiButton></div>
       <div className="td-scan-undo-wrap"><UiAlertBar tone={meta.tone} label={meta.label}>{meta.text}</UiAlertBar></div>
       <div className="td-scan-list-wrap">
         <div className="td-scan-list-head"><strong>录入明细</strong><span>{lines.length} 条明细</span></div>

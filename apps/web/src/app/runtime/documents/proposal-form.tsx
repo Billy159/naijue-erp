@@ -1,6 +1,6 @@
 import {AsyncLeaf} from '../common/async-leaf.tsx';
 import {FullCategoryTags} from './category-tags.tsx';
-import {salesQuantitySummary,salesExchangeSummary,salesDraftCategories,unchangedSalesCategorySummary} from './sales-detail-summary.ts';
+import {salesQuantitySummary,salesExchangeSummary,salesDraftCategories,unchangedSalesCategorySummary} from '../../../documents/sales-detail-summary.ts';
 import type {SalesDetailDto} from '../../../sales/contracts.ts';
 import { useState, useRef, useEffect, useId, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
@@ -15,8 +15,8 @@ import { SourceDate, SourceSingle } from './source-controls.tsx';
 import { ProposalReference, ProposalPopup, ProposalTrigger } from './proposal-picker.tsx';
 import { ConfirmDialog } from '../common/confirm-dialog.tsx';
 
-import {salesPaymentSummary} from './sales-payment-summary.ts';
-export {salesPaymentSummary} from './sales-payment-summary.ts';
+import {salesPaymentSummary} from '../../../documents/sales-payment-summary.ts';
+export {salesPaymentSummary} from '../../../documents/sales-payment-summary.ts';
 type Direction='IN'|'OUT';
 type Spec='color'|'fit'|'size';
 type Target={key:string;direction:Direction;spec:Spec|null;line:boolean};

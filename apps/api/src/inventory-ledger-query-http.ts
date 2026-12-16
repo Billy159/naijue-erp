@@ -5,11 +5,10 @@ import { createInventoryLedgerQueryService } from "../../../packages/application
 import { checkedInventoryActor } from "../../../packages/application/src/inventory-query-service.ts";
 import { invalidInventoryLedgerQuery, parseInventoryLedgerQuery } from "../../../packages/application/src/inventory-ledger-query-validation.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
-import type { InventoryAuthenticationInput } from "./inventory-http.ts";
-import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType } from "./http-plugin-helpers.ts";
+import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export interface InventoryLedgerQueryHttpOptions {
-  readonly authenticate: (input: InventoryAuthenticationInput) => Promise<ActorContext | null>;
+  readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly dependencies: InventoryLedgerQueryDependencies;
 }
 const statuses: Readonly<Record<string, number>> = {
