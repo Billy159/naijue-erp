@@ -84,6 +84,7 @@ test('global Pagination omits current-range copy and renders right-aligned plain
         `,
         resolveDir: REPO_ROOT,
         sourcefile: 'totals-entry.tsx',
+        loader: 'tsx',
       },
       outfile,
       bundle: true,

@@ -4,190 +4,71 @@ import type {
   CurrentFormSku,
   CurrentSalesReferenceItem,
 } from '../../../../../../packages/application/src/current-form-ports.ts';
-import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
-import {
-  parseNativeSalesSaveProposal,
-  type NativeSalesSaveProposal,
-} from '../../../../../../packages/application/src/native-sales-preparation.ts';
+import type { NativeSalesSaveProposal } from '../../../../../../packages/application/src/native-sales-preparation.ts';
 import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
-import { discountUnitPrice } from '../../../../../../packages/domain/src/sales-money.ts';
-import { businessDate, entityId, minorAmount, quantity } from '../../../../../../packages/domain/src/values.ts';
-import { DocumentScanController } from '../../../components/document-scan-controller.ts';
-import { currentBusinessDate } from '../../../current-form/business-date.ts';
-import { defaultDocumentFit } from '../../../current-form/document-fit-default.ts';
-import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
-import { salesBusinessMode, salesBusinessType, type SalesBusinessMode } from '../../../current-form/sales-business-mode.ts';
-import { mixedSalesDiscountNotice } from '../../../current-form/sales-proposal.ts';
-import { BoundedReadPool, readCompleteSkuPages } from '../../../loading/bounded-read-pool.ts';
-import { LatestQuery } from '../../../loading/latest-query.ts';
-import type { ReadScope } from '../../../loading/read-scope.ts';
-import { createSalesCommandHttpClient } from '../../../sales/commands/http-client.ts';
-import { SalesEditorSession } from '../../../sales/commands/editor-session.ts';
-import { salesInputMoney } from '../../../sales/commands/form-model.ts';
-import type { SalesDetailDto, SalesLineDto, SalesListQuery } from '../../../sales/contracts.ts';
-import { createSalesFilterReferenceHttpReader, createSalesHttpReader } from '../../../sales/http-reader.ts';
-import { createStaffSettingsHttpReader } from '../../../staff-settings/http-client.ts';
-import { HttpQueryError } from '../../../transport/http-query.ts';
+import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import {
   createOrdinaryListReader,
   type NormalSalesPage,
   type NormalSalesRow,
   type OrdinarySalesPage,
 } from '../../../components/document-list-reader.ts';
+import { DocumentScanController } from '../../../components/document-scan-controller.ts';
+import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
+import { salesBusinessType, type SalesBusinessMode } from '../../../current-form/sales-business-mode.ts';
+import { mixedSalesDiscountNotice } from '../../../current-form/sales-proposal.ts';
+import { BoundedReadPool, readCompleteSkuPages } from '../../../loading/bounded-read-pool.ts';
+import { LatestQuery } from '../../../loading/latest-query.ts';
+import type { ReadScope } from '../../../loading/read-scope.ts';
+import { SalesEditorSession } from '../../../sales/commands/editor-session.ts';
+import { createSalesCommandHttpClient } from '../../../sales/commands/http-client.ts';
+import type { SalesDetailDto, SalesListQuery } from '../../../sales/contracts.ts';
+import { createSalesFilterReferenceHttpReader, createSalesHttpReader } from '../../../sales/http-reader.ts';
+import { createStaffSettingsHttpReader } from '../../../staff-settings/http-client.ts';
+import { HttpQueryError } from '../../../transport/http-query.ts';
 import type { V2Session } from '../../app/runtime.ts';
+import {
+  compileSalesMatrixSaveProposal,
+  computeBatchSalesSkuInsertion,
+  computeReplacedSalesRowSpec,
+  computeReplacedSalesRowSpecsMultiple,
+  createEmptySalesMatrixDraft,
+  defaultColorFitAndSize,
+  getSalesRowQuantity,
+  hydrateSavedSalesDraftDetail,
+  type SalesBatchSkuInput,
+  type SalesMatrixDraft,
+  type SalesMatrixDraftRow,
+  type SalesMatrixSnapshot,
+  type SalesMatrixSpec,
+  type SalesRowSpecReplaceResult,
+  type V2SalesStaffOption,
+} from './sales-matrix-operations.ts';
 import {
   computeSalesMatrixLiveSummary,
   computeSalesMatrixMoney,
   defaultDealPriceForProduct,
   formatMinorToYuan,
-  formatTenthsToDisplay,
   isExplicitZeroSettlementRow,
   isNonRetailCustomer,
   normalizeSalesQtyInput,
-  parseDiscountTenths,
   parseTolerantYuanToMinor,
   parseYuanToMinor,
-  productReferencePrice,
   resolveSalesRowPriceDisplay,
-  salesMatrixMergeKey,
   type SalesSettlementInputLike,
 } from './sales-v2-core.ts';
 
-export type { NormalSalesRow };
-
-export interface V2SalesStaffOption {
-  readonly id: string;
-  readonly name: string;
-  readonly hallId: string | null;
-  readonly hallName: string | null;
-  readonly role: string | null;
-}
-
-export interface SalesMatrixSpec {
-  readonly id: string;
-  readonly name: string;
-}
-
-export interface SalesMatrixDraftRow {
-  readonly id: string;
-  readonly product: CurrentFormProduct;
-  readonly phase: 'loading' | 'ready' | 'error';
-  readonly skus: readonly CurrentFormSku[];
-  readonly color: SalesMatrixSpec | null;
-  readonly fit: SalesMatrixSpec | null;
-  readonly size: SalesMatrixSpec | null;
-  readonly pendingQty?: string;
-  readonly direction: 'POS' | 'NEG';
-  readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT' | null;
-  readonly dealPrice: string;
-  readonly discount: string;
-  readonly isGift: boolean | null;
-  readonly zeroConfirmed: boolean | null;
-  readonly sizeQuantities: Readonly<Record<string, string>>;
-  readonly sourceLineBySize: Readonly<Record<string, SalesLineDto>>;
-}
-
-export interface SalesBatchSkuInput {
-  readonly product: CurrentFormProduct;
-  readonly skus: readonly CurrentFormSku[];
-  readonly color: SalesMatrixSpec;
-  readonly fit: SalesMatrixSpec;
-  readonly size: SalesMatrixSpec;
-  readonly quantity: string;
-  readonly pricingRule: 'UNIT_PRICE' | 'DISCOUNT';
-  readonly dealPrice: string;
-  readonly discount: string;
-  readonly isGift: boolean;
-  readonly zeroConfirmed: boolean;
-}
-
-export interface SalesMatrixDraft {
-  readonly businessType: 'SALE' | 'RETURN';
-  readonly businessDate: string;
-  readonly note: string;
-  readonly orderDiscount: string;
-  readonly hall: CurrentSalesReferenceItem | null;
-  readonly customer: CurrentSalesReferenceItem | null;
-  readonly salesperson: CurrentSalesReferenceItem | null;
-  readonly warehouse: CurrentSalesReferenceItem | null;
-  readonly rows: readonly SalesMatrixDraftRow[];
-  readonly settlements: readonly SalesSettlementInputLike[];
-  readonly isCutoffHistory: boolean;
-  readonly settlementFactsMissing: boolean;
-  readonly historicalSaleOrigin?: { readonly kind: 'SIGNED_SALE'; readonly originalOrderDiscount: string };
-}
-
-export interface SalesMatrixSnapshot {
-  readonly draft: SalesMatrixDraft;
-  readonly dirty: boolean;
-  readonly disposed: boolean;
-  readonly seeded: boolean;
-  readonly customerRefreshing: boolean;
-  readonly explicitCreditSale: boolean;
-  readonly errors: readonly string[];
-  readonly notice: string | null;
-}
-
-export interface SalesRowSpecReplaceResult {
-  readonly status: 'updated' | 'needs-merge' | 'noop' | 'blocked';
-  readonly targetRowId?: string;
-  readonly nextColor?: SalesMatrixSpec;
-  readonly nextFit?: SalesMatrixSpec;
-  readonly nextSize?: SalesMatrixSpec;
-  readonly movingQuantity?: string;
-  readonly message?: string;
-}
-
-function emptyDraft(): SalesMatrixDraft {
-  return {
-    businessType: 'SALE',
-    businessDate: currentBusinessDate(),
-    note: '',
-    orderDiscount: '0.00',
-    hall: null,
-    customer: null,
-    salesperson: null,
-    warehouse: null,
-    rows: [],
-    settlements: [],
-    isCutoffHistory: false,
-    settlementFactsMissing: false,
-  };
-}
-
-function defaultColorFitAndSize(skus: readonly CurrentFormSku[]): {
-  readonly color: SalesMatrixSpec | null;
-  readonly fit: SalesMatrixSpec | null;
-  readonly size: SalesMatrixSpec | null;
-} {
-  const colorMap = new Map<string, string>();
-  for (const sku of skus) {
-    if (!colorMap.has(sku.colorId)) colorMap.set(sku.colorId, sku.colorName);
-  }
-  const color = colorMap.size === 1
-    ? { id: [...colorMap.keys()][0]!, name: [...colorMap.values()][0]! }
-    : null;
-  const fitChoice = defaultDocumentFit(skus, color?.id);
-  const fit = fitChoice ? { id: fitChoice.id, name: fitChoice.name } : null;
-  let size: SalesMatrixSpec | null = null;
-  if (color && fit) {
-    const matching = skus.filter(s => s.colorId === color.id && s.fitId === fit.id);
-    const sizeMap = new Map<string, string>();
-    for (const s of matching) {
-      if (!sizeMap.has(s.sizeId)) sizeMap.set(s.sizeId, s.sizeName);
-    }
-    if (sizeMap.size === 1) {
-      size = { id: [...sizeMap.keys()][0]!, name: [...sizeMap.values()][0]! };
-    }
-  }
-  return { color, fit, size };
-}
-
-export function getSalesRowQuantity(row: SalesMatrixDraftRow): string {
-  if (row.size) return row.sizeQuantities[row.size.id] ?? '';
-  const first = Object.values(row.sizeQuantities).find(v => v.trim() !== '');
-  return first ?? row.pendingQty ?? '';
-}
+export {
+  getSalesRowQuantity,
+  type NormalSalesRow,
+  type SalesBatchSkuInput,
+  type SalesMatrixDraft,
+  type SalesMatrixDraftRow,
+  type SalesMatrixSnapshot,
+  type SalesMatrixSpec,
+  type SalesRowSpecReplaceResult,
+  type V2SalesStaffOption,
+};
 
 export class V2SalesMatrixSession {
   readonly #skuPool = new BoundedReadPool();
@@ -221,7 +102,7 @@ export class V2SalesMatrixSession {
     this.#reader = reader;
     this.#onAccessFailure = onAccessFailure;
     this.#state = {
-      draft: emptyDraft(),
+      draft: createEmptySalesMatrixDraft(),
       dirty: false,
       disposed: false,
       seeded: false,
@@ -315,7 +196,6 @@ export class V2SalesMatrixSession {
     const direction: 'RECEIVE' | 'REFUND' = draft.settlements.length > 1
       ? autoRow.direction
       : (remaining < 0n || (remaining === 0n && draft.businessType === 'RETURN') ? 'REFUND' : 'RECEIVE');
-    // Keep retail auto-settlement amount blank so clerk explicitly verifies & types the received amount
     if (autoRow.direction === direction) return draft;
     return {
       ...draft,
@@ -483,7 +363,6 @@ export class V2SalesMatrixSession {
     return this.#edit({ ...this.#state.draft, ...patch });
   }
 
-  /** Apply current positive unpaid difference directly into orderDiscount (抹零) without overwriting manual settlements. */
   applyRoundOffDifference(differenceMinor: bigint): boolean {
     if (this.#state.disposed || this.#state.draft.historicalSaleOrigin) return false;
     const draft = this.#state.draft;
@@ -501,7 +380,6 @@ export class V2SalesMatrixSession {
     if (curMinor === null) return false;
     const nextMinor = curMinor + differenceMinor;
     if (nextMinor > live.grossMinor) return false;
-    // Lock current settlement rows as manual so #syncAutoSettlements does not alter the paid amount
     for (const row of draft.settlements) {
       this.#manualSettlementKeys.add(row.key);
     }
@@ -592,7 +470,6 @@ export class V2SalesMatrixSession {
         }
         return rows;
       }
-      // Switching back to a retail customer clears explicit wholesale credit-sale placeholder row
       const onlyCreditZero = rows.length === 1
         && !rows[0]!.method
         && !rows[0]!.account
@@ -825,7 +702,6 @@ export class V2SalesMatrixSession {
     }
 
     try {
-      // Load SKUs before inserting the row so color/fit/size appear hydrated immediately with zero flash
       const skus = await this.readProductSkusComplete(product.id, product.sizeGroupId, this.#scope.signal);
       if (this.#state.disposed || !this.#scope.active) return { ok: false };
       if (skus.length === 0) {
@@ -1017,335 +893,32 @@ export class V2SalesMatrixSession {
     forceMerge = false,
     extraSpecs?: readonly SalesMatrixSpec[],
   ): SalesRowSpecReplaceResult {
-    const row = this.#state.draft.rows.find(r => r.id === rowId);
-    if (!row || row.phase !== 'ready' || !nextId) return { status: 'noop' };
-
-    const findLabel = (specKind: 'color' | 'fit' | 'size', id: string): string | null => {
-      const hit = row.skus.find(s => (specKind === 'color' ? s.colorId === id : specKind === 'fit' ? s.fitId === id : s.sizeId === id));
-      if (hit) return specKind === 'color' ? hit.colorName : specKind === 'fit' ? hit.fitName : hit.sizeName;
-      const fromExtra = extraSpecs?.find(s => s.id === id);
-      if (fromExtra) return fromExtra.name;
-      const existing = specKind === 'color' ? row.color : specKind === 'fit' ? row.fit : row.size;
-      return existing && existing.id === id ? existing.name : null;
-    };
-    const nextLabel = findLabel(kind, nextId);
-    if (!nextLabel) return { status: 'noop' };
-
-    const nextColor = kind === 'color' ? { id: nextId, name: nextLabel } : row.color;
-    let nextFit = kind === 'fit' ? { id: nextId, name: nextLabel } : row.fit;
-    let nextSize = kind === 'size' ? { id: nextId, name: nextLabel } : row.size;
-
-    // When color changes, ensure fit is still valid for the new color
-    if (kind === 'color' && nextColor) {
-      const fitsForColor = row.skus.filter(s => s.colorId === nextColor.id);
-      if (!nextFit || !fitsForColor.some(s => s.fitId === nextFit!.id)) {
-        const autoFit = defaultDocumentFit(row.skus, nextColor.id);
-        nextFit = autoFit ? { id: autoFit.id, name: autoFit.name } : null;
-      }
-    }
-    // When color or fit changes, ensure size is still valid under the new color+fit
-    if ((kind === 'color' || kind === 'fit') && nextColor && nextFit) {
-      const sizesForSpec = row.skus.filter(s => s.colorId === nextColor.id && s.fitId === nextFit!.id);
-      if (nextSize && !sizesForSpec.some(s => s.sizeId === nextSize!.id)) {
-        nextSize = sizesForSpec.length === 1 ? { id: sizesForSpec[0]!.sizeId, name: sizesForSpec[0]!.sizeName } : null;
-      } else if (!nextSize && sizesForSpec.length === 1) {
-        nextSize = { id: sizesForSpec[0]!.sizeId, name: sizesForSpec[0]!.sizeName };
-      }
-    }
-
-    if (nextColor?.id === row.color?.id && nextFit?.id === row.fit?.id && nextSize?.id === row.size?.id) {
-      return { status: 'noop' };
-    }
-
-    const curQty = getSalesRowQuantity(row);
-
-    // Check if another SKU row matches the exact same product + color + fit + size + pricing signature
-    if (nextColor && nextFit && nextSize) {
-      const targetMergeKey = salesMatrixMergeKey({
-        productId: row.product.id,
-        colorId: nextColor.id,
-        fitId: nextFit.id,
-        direction: row.direction,
-        isGift: row.isGift,
-        pricingRule: row.pricingRule,
-        dealPrice: row.dealPrice,
-        discount: row.discount,
-        zeroConfirmed: row.zeroConfirmed,
-      });
-      const existingTarget = this.#state.draft.rows.find(other => other.id !== rowId
-        && other.color && other.fit && other.size?.id === nextSize!.id
-        && salesMatrixMergeKey({
-          productId: other.product.id,
-          colorId: other.color.id,
-          fitId: other.fit.id,
-          direction: other.direction,
-          isGift: other.isGift,
-          pricingRule: other.pricingRule,
-          dealPrice: other.dealPrice,
-          discount: other.discount,
-          zeroConfirmed: other.zeroConfirmed,
-        }) === targetMergeKey);
-
-      if (existingTarget) {
-        const movingQty = /^-?[1-9]\d{0,18}$/.test(curQty.trim())
-          ? (BigInt(curQty.trim()) < 0n ? -BigInt(curQty.trim()) : BigInt(curQty.trim()))
-          : 0n;
-        if (!forceMerge && movingQty > 0n) {
-          return {
-            status: 'needs-merge',
-            targetRowId: existingTarget.id,
-            nextColor,
-            nextFit,
-            nextSize,
-            movingQuantity: movingQty.toString(),
-          };
-        }
-        const prevRaw = (existingTarget.sizeQuantities[nextSize.id] ?? '').trim();
-        const prevQ = /^-?[1-9]\d{0,18}$/.test(prevRaw) ? BigInt(prevRaw) : 0n;
-        const addQ = /^-?[1-9]\d{0,18}$/.test(curQty.trim()) ? BigInt(curQty.trim()) : 0n;
-        const sum = prevQ + addQ;
-        const mergedQtys: Record<string, string> = sum === 0n ? {} : { [nextSize.id]: sum.toString() };
-        const nextRows = this.#state.draft.rows
-          .filter(r => r.id !== rowId)
-          .map(r => (r.id === existingTarget.id ? { ...r, sizeQuantities: mergedQtys } : r));
-        this.#edit({ ...this.#state.draft, rows: nextRows });
-        return { status: 'updated', targetRowId: existingTarget.id, nextColor, nextFit, nextSize };
-      }
-    }
-
-    const nextRows = this.#state.draft.rows.map(r => {
-      if (r.id !== rowId) return r;
-      const hadSavedLines = Object.keys(r.sourceLineBySize).length > 0;
-      const freezeDiscount = hadSavedLines && r.pricingRule === 'DISCOUNT' && r.isGift !== true;
-      const resolved = freezeDiscount ? resolveSalesRowPriceDisplay(r) : null;
-      const nextQtys: Record<string, string> = {};
-      if (nextSize && curQty.trim() !== '') nextQtys[nextSize.id] = curQty.trim();
-      return {
-        ...r,
-        color: nextColor,
-        fit: nextFit,
-        size: nextSize,
-        pendingQty: nextSize ? '' : curQty,
-        sizeQuantities: nextQtys,
-        sourceLineBySize: {},
-        ...(freezeDiscount
-          ? {
-              pricingRule: 'UNIT_PRICE' as const,
-              dealPrice: resolved?.dealPrice ?? r.dealPrice,
-              discount: '',
-            }
-          : {}),
-      };
-    });
-    this.#edit({ ...this.#state.draft, rows: nextRows });
-    return {
-      status: 'updated',
-      targetRowId: rowId,
-      ...(nextColor ? { nextColor } : {}),
-      ...(nextFit ? { nextFit } : {}),
-      ...(nextSize ? { nextSize } : {}),
-    };
+    const { result, nextDraft } = computeReplacedSalesRowSpec(this.#state.draft, rowId, kind, nextId, forceMerge, extraSpecs);
+    if (nextDraft) this.#edit(nextDraft);
+    return result;
   }
 
-  /**
-   * Inline multi-select spec split (color / fit / size):
-   * - 1 selected id delegates to replaceRowSpec (preserving duplicate merge prompt).
-   * - >=2 selected ids splits the row in-place into multiple independent SKU rows right underneath,
-   *   carrying quantity & pricing, freezing saved DISCOUNT clones to UNIT_PRICE, merging exact duplicates,
-   *   and enforcing the 200-line cap.
-   */
   replaceRowSpecsMultiple(
     rowId: string,
     kind: 'color' | 'fit' | 'size',
     nextIds: readonly string[],
     extraSpecs?: readonly SalesMatrixSpec[],
   ): SalesRowSpecReplaceResult & { readonly createdCount?: number; readonly mergedCount?: number } {
-    const deduped = [...new Set(nextIds.filter(Boolean))];
-    if (deduped.length === 0) return { status: 'noop' };
-    if (deduped.length === 1) return this.replaceRowSpec(rowId, kind, deduped[0]!, false, extraSpecs);
-
-    const draft = this.#state.draft;
-    const rowIndex = draft.rows.findIndex(r => r.id === rowId);
-    const row = rowIndex >= 0 ? draft.rows[rowIndex] : undefined;
-    if (!row || row.phase !== 'ready') return { status: 'noop' };
-
-    const findSpec = (specKind: 'color' | 'fit' | 'size', id: string): SalesMatrixSpec | null => {
-      const hit = row.skus.find(s => (specKind === 'color' ? s.colorId === id : specKind === 'fit' ? s.fitId === id : s.sizeId === id));
-      if (hit) {
-        return { id, name: specKind === 'color' ? hit.colorName : specKind === 'fit' ? hit.fitName : hit.sizeName };
-      }
-      const fromExtra = extraSpecs?.find(s => s.id === id);
-      if (fromExtra) return fromExtra;
-      // Preserve historical / disabled spec already attached to a saved row
-      const existing = specKind === 'color' ? row.color : specKind === 'fit' ? row.fit : row.size;
-      return existing && existing.id === id ? existing : null;
-    };
-
-    const resolvedSpecs = deduped
-      .map(id => findSpec(kind, id))
-      .filter((item): item is SalesMatrixSpec => item !== null);
-    if (resolvedSpecs.length === 0) return { status: 'noop' };
-    if (resolvedSpecs.length === 1) return this.replaceRowSpec(rowId, kind, resolvedSpecs[0]!.id, false, extraSpecs);
-
-    const rawQty = getSalesRowQuantity(row).trim();
-    const carriedQty = rawQty || (row.direction === 'NEG' ? '-1' : '1');
-    const carriedNum = /^-?[1-9]\d{0,18}$/.test(carriedQty) ? BigInt(carriedQty) : 0n;
-    const hadSavedLines = Object.keys(row.sourceLineBySize).length > 0;
-    const freezeSavedDiscount = hadSavedLines && row.pricingRule === 'DISCOUNT' && row.isGift !== true;
-    const frozenPrice = freezeSavedDiscount ? resolveSalesRowPriceDisplay(row) : null;
-
-    // Build working list excluding the original row (we will re-insert the split rows at rowIndex)
-    const beforeRows = draft.rows.slice(0, rowIndex);
-    const afterRows = draft.rows.slice(rowIndex + 1);
-    const workingRows: SalesMatrixDraftRow[] = [...beforeRows, ...afterRows];
-    const insertedRows: SalesMatrixDraftRow[] = [];
-
-    let usedOriginalRowId = false;
-    let firstRowId: string | undefined;
-    let createdCount = 0;
-    let mergedCount = 0;
-    let hitLineLimit = false;
-
-    for (const spec of resolvedSpecs) {
-      const nextColor = kind === 'color' ? spec : row.color;
-      let nextFit = kind === 'fit' ? spec : row.fit;
-      let nextSize = kind === 'size' ? spec : row.size;
-
-      if (kind === 'color' && nextColor && nextColor.id !== row.color?.id) {
-        const fitsForColor = row.skus.filter(s => s.colorId === nextColor.id);
-        if (!nextFit || !fitsForColor.some(s => s.fitId === nextFit!.id)) {
-          const autoFit = defaultDocumentFit(row.skus, nextColor.id);
-          nextFit = autoFit ? { id: autoFit.id, name: autoFit.name } : null;
-        }
-      }
-      if (((kind === 'color' && nextColor?.id !== row.color?.id) || (kind === 'fit' && nextFit?.id !== row.fit?.id)) && nextColor && nextFit) {
-        const sizesForSpec = row.skus.filter(s => s.colorId === nextColor.id && s.fitId === nextFit!.id);
-        if (nextSize && !sizesForSpec.some(s => s.sizeId === nextSize!.id)) {
-          nextSize = sizesForSpec.length === 1 ? { id: sizesForSpec[0]!.sizeId, name: sizesForSpec[0]!.sizeName } : null;
-        } else if (!nextSize && sizesForSpec.length === 1) {
-          nextSize = { id: sizesForSpec[0]!.sizeId, name: sizesForSpec[0]!.sizeName };
-        }
-      }
-
-      const sameAsOriginal = nextColor?.id === row.color?.id
-        && nextFit?.id === row.fit?.id
-        && nextSize?.id === row.size?.id;
-      const pricingPatch = !sameAsOriginal && freezeSavedDiscount
-        ? {
-            pricingRule: 'UNIT_PRICE' as const,
-            dealPrice: frozenPrice?.dealPrice ?? row.dealPrice,
-            discount: '',
-          }
-        : {
-            pricingRule: row.pricingRule,
-            dealPrice: row.dealPrice,
-            discount: row.discount,
-          };
-
-      // Check duplicate merge against existing rows + already inserted rows
-      if (nextColor && nextFit && nextSize) {
-        const mergeKey = salesMatrixMergeKey({
-          productId: row.product.id,
-          colorId: nextColor.id,
-          fitId: nextFit.id,
-          direction: row.direction,
-          isGift: row.isGift,
-          pricingRule: pricingPatch.pricingRule,
-          dealPrice: pricingPatch.dealPrice,
-          discount: pricingPatch.discount,
-          zeroConfirmed: row.zeroConfirmed,
-        });
-
-        const matchRow = (other: SalesMatrixDraftRow) =>
-          Boolean(other.color && other.fit && other.size?.id === nextSize!.id)
-          && salesMatrixMergeKey({
-            productId: other.product.id,
-            colorId: other.color!.id,
-            fitId: other.fit!.id,
-            direction: other.direction,
-            isGift: other.isGift,
-            pricingRule: other.pricingRule,
-            dealPrice: other.dealPrice,
-            discount: other.discount,
-            zeroConfirmed: other.zeroConfirmed,
-          }) === mergeKey;
-
-        const existingIdx = workingRows.findIndex(matchRow);
-        const insertedIdx = existingIdx < 0 ? insertedRows.findIndex(matchRow) : -1;
-        if (existingIdx >= 0 || insertedIdx >= 0) {
-          const target = existingIdx >= 0 ? workingRows[existingIdx]! : insertedRows[insertedIdx]!;
-          const prevRaw = (target.sizeQuantities[nextSize.id] ?? '').trim();
-          const prevQ = /^-?[1-9]\d{0,18}$/.test(prevRaw) ? BigInt(prevRaw) : 0n;
-          const sum = prevQ + carriedNum;
-          const updatedTarget: SalesMatrixDraftRow = {
-            ...target,
-            sizeQuantities: sum === 0n ? {} : { [nextSize.id]: sum.toString() },
-          };
-          if (existingIdx >= 0) workingRows[existingIdx] = updatedTarget;
-          else insertedRows[insertedIdx] = updatedTarget;
-          if (!firstRowId) firstRowId = target.id;
-          mergedCount++;
-          continue;
-        }
-      }
-
-      if (workingRows.length + insertedRows.length >= 200) {
-        hitLineLimit = true;
-        break;
-      }
-
-      const id = !usedOriginalRowId ? row.id : `sales-row-${++this.#nextRow}`;
-      usedOriginalRowId = true;
-      if (!firstRowId) firstRowId = id;
-      insertedRows.push({
-        ...row,
-        id,
-        color: nextColor,
-        fit: nextFit,
-        size: nextSize,
-        pendingQty: nextSize ? '' : carriedQty,
-        sizeQuantities: nextSize ? { [nextSize.id]: carriedQty } : {},
-        sourceLineBySize: sameAsOriginal ? row.sourceLineBySize : {},
-        ...pricingPatch,
-      });
-      createdCount++;
-    }
-
-    if (insertedRows.length === 0 && mergedCount === 0) {
-      if (hitLineLimit) {
-        this.#edit(draft, '本单明细已达 200 行上限，部分规格未展开。');
-      }
-      return { status: 'noop' };
-    }
-
-    const finalRows = [
-      ...workingRows.slice(0, beforeRows.length),
-      ...insertedRows,
-      ...workingRows.slice(beforeRows.length),
-    ];
-    const anyNeg = finalRows.some(r =>
-      Object.values(r.sizeQuantities).some(v => v.trim().startsWith('-'))
-      || Boolean(r.pendingQty?.trim().startsWith('-')),
+    const step = computeReplacedSalesRowSpecsMultiple(
+      this.#state.draft,
+      rowId,
+      kind,
+      nextIds,
+      () => `sales-row-${++this.#nextRow}`,
+      extraSpecs,
     );
-    const rawDiscount = draft.orderDiscount.trim();
-    const parsedDiscount = rawDiscount === '' ? 0n : parseYuanToMinor(rawDiscount);
-    const hasNonZeroOrInvalidDiscount = parsedDiscount === null || parsedDiscount !== 0n;
-    const preserveHistorical = Boolean(draft.historicalSaleOrigin);
-    const resetDiscount = !preserveHistorical && anyNeg && (rawDiscount === '' || hasNonZeroOrInvalidDiscount);
-    const clearedDiscount = !preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount;
-    const nextDiscount = resetDiscount ? '0.00' : draft.orderDiscount;
-    const notices = [
-      ...(clearedDiscount ? [mixedSalesDiscountNotice] : []),
-      ...(hitLineLimit ? ['本单明细已达 200 行上限，部分规格未展开。'] : []),
-    ];
-    const notice = notices.length > 0 ? notices.join('；') : null;
-    this.#edit({ ...draft, orderDiscount: nextDiscount, rows: finalRows }, notice);
-    return {
-      status: 'updated',
-      ...(firstRowId ? { targetRowId: firstRowId } : {}),
-      createdCount,
-      mergedCount,
-    };
+    if (step.delegateSingleId) {
+      return this.replaceRowSpec(rowId, kind, step.delegateSingleId, false, extraSpecs);
+    }
+    if (step.nextDraft) {
+      this.#edit(step.nextDraft, step.notice ?? null);
+    }
+    return step.result;
   }
 
   setRowQuantity(rowId: string, raw: string): boolean {
@@ -1380,113 +953,19 @@ export class V2SalesMatrixSession {
     return this.#edit({ ...this.#state.draft, orderDiscount: nextDiscount, rows: nextRows }, notice);
   }
 
-  /** Batch-append SKU lines expanded from the wholesale size-matrix quick entry modal. */
   addBatchSkuEntries(entries: readonly SalesBatchSkuInput[]): { readonly ok: boolean; readonly addedCount: number; readonly mergedCount: number; readonly message?: string } {
     if (this.#state.disposed || !this.#scope.active || entries.length === 0) {
       return { ok: false, addedCount: 0, mergedCount: 0 };
     }
-    const draft = this.#state.draft;
-    const nextRows: SalesMatrixDraftRow[] = [...draft.rows];
-    let addedCount = 0;
-    let mergedCount = 0;
-    let hitLineLimit = false;
-
-    for (const item of entries) {
-      const normalized = normalizeSalesQtyInput(item.quantity, draft.businessType);
-      if (!/^-?[1-9]\d{0,18}$/.test(normalized)) continue;
-      const q = BigInt(normalized);
-      const dir: 'POS' | 'NEG' = q < 0n ? 'NEG' : 'POS';
-      const mergeKey = salesMatrixMergeKey({
-        productId: item.product.id,
-        colorId: item.color.id,
-        fitId: item.fit.id,
-        direction: dir,
-        isGift: item.isGift,
-        pricingRule: item.isGift ? 'UNIT_PRICE' : item.pricingRule,
-        dealPrice: item.isGift ? '0.00' : item.dealPrice,
-        discount: item.isGift ? '' : item.discount,
-        zeroConfirmed: item.zeroConfirmed,
-      });
-      const existingIdx = nextRows.findIndex(other => other.color && other.fit && other.size?.id === item.size.id
-        && salesMatrixMergeKey({
-          productId: other.product.id,
-          colorId: other.color.id,
-          fitId: other.fit.id,
-          direction: other.direction,
-          isGift: other.isGift,
-          pricingRule: other.pricingRule,
-          dealPrice: other.dealPrice,
-          discount: other.discount,
-          zeroConfirmed: other.zeroConfirmed,
-        }) === mergeKey);
-
-      if (existingIdx >= 0) {
-        const existing = nextRows[existingIdx]!;
-        const prevRaw = (existing.sizeQuantities[item.size.id] ?? '').trim();
-        const prevQ = /^-?[1-9]\d{0,18}$/.test(prevRaw) ? BigInt(prevRaw) : 0n;
-        const sum = prevQ + q;
-        if (sum === 0n) continue;
-        nextRows[existingIdx] = {
-          ...existing,
-          sizeQuantities: { [item.size.id]: sum.toString() },
-        };
-        mergedCount++;
-      } else {
-        if (nextRows.length >= 200) {
-          hitLineLimit = true;
-          break;
-        }
-        nextRows.push({
-          id: `sales-row-${++this.#nextRow}`,
-          product: structuredClone(item.product),
-          phase: 'ready',
-          skus: item.skus,
-          color: item.color,
-          fit: item.fit,
-          size: item.size,
-          pendingQty: '',
-          direction: dir,
-          pricingRule: item.isGift ? 'UNIT_PRICE' : item.pricingRule,
-          dealPrice: item.isGift ? '0.00' : item.dealPrice,
-          discount: item.isGift ? '' : item.discount,
-          isGift: item.isGift,
-          zeroConfirmed: item.zeroConfirmed,
-          sizeQuantities: { [item.size.id]: normalized },
-          sourceLineBySize: {},
-        });
-        addedCount++;
-      }
+    const step = computeBatchSalesSkuInsertion(
+      this.#state.draft,
+      entries,
+      () => `sales-row-${++this.#nextRow}`,
+    );
+    if (step.nextDraft) {
+      this.#edit(step.nextDraft, step.notice ?? null);
     }
-
-    if (addedCount === 0 && mergedCount === 0) {
-      return {
-        ok: false,
-        addedCount: 0,
-        mergedCount: 0,
-        message: hitLineLimit ? '本单明细已达 200 行上限，无法继续新增明细。' : '未录入有效数量。',
-      };
-    }
-    const anyNeg = nextRows.some(r => Object.values(r.sizeQuantities).some(v => v.trim().startsWith('-')));
-    const rawDiscount = draft.orderDiscount.trim();
-    const parsedDiscount = rawDiscount === '' ? 0n : parseYuanToMinor(rawDiscount);
-    const hasNonZeroOrInvalidDiscount = parsedDiscount === null || parsedDiscount !== 0n;
-    const preserveHistorical = Boolean(draft.historicalSaleOrigin);
-    const nextDiscount = !preserveHistorical && anyNeg && (rawDiscount === '' || hasNonZeroOrInvalidDiscount)
-      ? '0.00'
-      : draft.orderDiscount;
-    const notices = [
-      ...(hitLineLimit ? ['本单明细已达 200 行上限，部分规格未加入。'] : []),
-      ...(!preserveHistorical && anyNeg && hasNonZeroOrInvalidDiscount ? [mixedSalesDiscountNotice] : []),
-    ];
-    const finalNotice = notices.length ? notices.join('；') : null;
-
-    this.#edit({ ...draft, orderDiscount: nextDiscount, rows: nextRows }, finalNotice);
-    return {
-      ok: true,
-      addedCount,
-      mergedCount,
-      ...(hitLineLimit ? { message: '本单明细已达 200 行上限，部分规格未加入。' } : {}),
-    };
+    return step.response;
   }
 
   setRowSizeQuantity(rowId: string, sizeId: string, raw: string): boolean {
@@ -1557,8 +1036,6 @@ export class V2SalesMatrixSession {
     const next = [...this.#state.draft.rows.slice(0, at), row, ...this.#state.draft.rows.slice(at)];
     return this.#edit({ ...this.#state.draft, rows: next });
   }
-
-  // --- Settlements (max 3 rows, exact parity with online sales-proposal.ts) ---
 
   addSettlement(): boolean {
     const draft = this.#state.draft;
@@ -1714,8 +1191,6 @@ export class V2SalesMatrixSession {
       settlements: [],
     }, null, false);
   }
-
-  // --- Barcode scanner ---
 
   createScanner(direction: 'IN' | 'OUT'): DocumentScanController {
     const scannedProducts = new WeakMap<object, { readonly product: CurrentFormProduct; readonly customerId: string | null; readonly skus: readonly CurrentFormSku[] }>();
@@ -1879,211 +1354,42 @@ export class V2SalesMatrixSession {
     return controller;
   }
 
-  // --- Initialize from saved DRAFT detail ---
-
   async initializeFromDetail(detail: SalesDetailDto, signal: AbortSignal): Promise<boolean> {
-    const h = detail.document.header;
-    if (this.#state.disposed || !this.#scope.active || h.hallId === null || h.status !== 'DRAFT') return false;
-    const hallId = entityId('hall', h.hallId);
-    const skuIds = [...new Set(detail.document.lines.map(l => entityId('sku', l.skuId)))];
-    const batch = await this.#reader.readSavedEditSkuBatch({ context: { kind: 'SALES', hallId }, skuIds }, signal);
-    if (signal.aborted || this.#state.disposed || !this.#scope.active) return false;
-
-    const skuById = new Map(batch.skus.map(s => [s.id as string, s]));
-    const sgByProductId = new Map(
-      batch.products.flatMap(p => (p.state === 'ELIGIBLE' ? [[p.productId as string, p.sizeGroupId] as const] : [])),
-    );
-
-    // Fetch complete SKUs for all products in the draft so inline color/fit/size editing works immediately
-    const productTargets = [...new Map(batch.skus.map(s => [s.productId as string, sgByProductId.get(s.productId) ?? s.sizeGroupId] as const)).entries()];
-    const allSkusByProduct = new Map<string, readonly CurrentFormSku[]>();
-    await Promise.all(productTargets.map(async ([pid, sgId]) => {
-      try {
-        const items = await this.readProductSkusComplete(pid, sgId, signal);
-        allSkusByProduct.set(pid, items);
-      } catch {
-        allSkusByProduct.set(pid, batch.skus.filter(s => s.productId === pid));
-      }
-    }));
-    if (signal.aborted || this.#state.disposed || !this.#scope.active) return false;
-
-    const cp = detail.customerPricing;
-    const makeRef = (id: string, name: string | null, patch: Partial<CurrentSalesReferenceItem> = {}): CurrentSalesReferenceItem => ({
-      id,
-      name: name ?? '未提供',
-      code: null,
-      hallId: null,
-      hallName: null,
-      paymentMethodId: null,
-      paymentMethodName: null,
-      ...patch,
+    const hydrated = await hydrateSavedSalesDraftDetail({
+      detail,
+      reader: this.#reader,
+      readProductSkusComplete: (pid, sgId, sig) => this.readProductSkusComplete(pid, sgId, sig),
+      isOperationalSalesperson: this.#isOperationalSalesperson(),
+      allocateSavedRowId: () => `sales-saved-${++this.#nextRow}`,
+      isStillActive: () => !this.#state.disposed && this.#scope.active,
+      signal,
     });
+    if (!hydrated) return false;
 
-    const customer = makeRef(
-      h.customerId,
-      detail.referenceNames.customerName,
-      cp
-        ? {
-            priceTier: cp.priceTier,
-            creditLimit: cp.creditLimit,
-            balance: cp.balance,
-            ...(cp.balanceScoped ? { balanceScoped: true } : {}),
-            ...(cp.isHallDefaultCustomer !== undefined ? { isHallDefaultCustomer: cp.isHallDefaultCustomer } : {}),
-          }
-        : {},
-    );
-
-    // Hydrate category for all drafts (so live footer categories stay accurate when edited),
-    // and also hydrate wholesalePrices/lastDealPrice for non-retail non-salesperson drafts.
-    const hydrateWholesale = !this.#isOperationalSalesperson() && isNonRetailCustomer(customer);
-    const hydratedCatalogByProductId = new Map<string, CurrentFormProduct>();
-    {
-      const uniqueTargets = [...new Map(batch.skus.map(s => [s.productId as string, s.productCode] as const)).entries()];
-      const typedCustomerId = hydrateWholesale ? entityId('customer', h.customerId) : undefined;
-      await Promise.all(uniqueTargets.map(async ([pid, code]) => {
-        try {
-          for (let page = 1; page <= 20; page++) {
-            const res = await this.#reader.readProducts({
-              context: { kind: 'SALES', hallId },
-              search: code,
-              page,
-              pageSize: 20,
-              ...(typedCustomerId ? { customerId: typedCustomerId } : {}),
-            }, signal);
-            if (signal.aborted) return;
-            const hit = res.items.find(item => item.id === pid);
-            if (hit) { hydratedCatalogByProductId.set(pid, hit); break; }
-            if (res.items.length < 20 || BigInt(page * 20) >= res.exactTotal) break;
-          }
-        } catch {
-          // Non-fatal: keep saved snapshot prices intact
-        }
-      }));
-      if (signal.aborted || this.#state.disposed || !this.#scope.active) return false;
-    }
-
-    // Map each persisted sales line 1:1 into an independent SKU draft row preserving exact lineNo order
-    const restoredRows: SalesMatrixDraftRow[] = [];
-    for (const line of detail.document.lines) {
-      const sku = skuById.get(line.skuId);
-      if (!sku) return false;
-      const sizeGroupId = sgByProductId.get(sku.productId) ?? sku.sizeGroupId;
-      const minPrice = detail.lineMinimumPrices?.[line.id];
-      const hydratedProd = hydratedCatalogByProductId.get(sku.productId);
-      const product: CurrentFormProduct = {
-        id: sku.productId,
-        code: sku.productCode,
-        name: sku.productName,
-        sizeGroupId,
-        retailPrice: line.referencePrice === null ? null : salesInputMoney(line.referencePrice),
-        minimumPriceAvailability: 'UNAVAILABLE',
-        ...(minPrice !== undefined ? { minimumPrice: minPrice } : {}),
-        ...(hydrateWholesale && hydratedProd?.wholesalePrices !== undefined ? { wholesalePrices: hydratedProd.wholesalePrices } : {}),
-        ...(hydrateWholesale && hydratedProd?.lastDealPrice !== undefined ? { lastDealPrice: hydratedProd.lastDealPrice } : {}),
-        ...(hydrateWholesale && hydratedProd?.lastDealDate !== undefined ? { lastDealDate: hydratedProd.lastDealDate } : {}),
-        ...(hydratedProd?.category !== undefined ? { category: hydratedProd.category } : {}),
-      };
-      const direction: 'POS' | 'NEG' = line.quantity.startsWith('-') ? 'NEG' : 'POS';
-      const dealPrice = salesInputMoney(line.dealPrice);
-      const discount = line.discountTenths === null ? '' : formatTenthsToDisplay(line.discountTenths);
-      restoredRows.push({
-        id: `sales-saved-${++this.#nextRow}`,
-        product,
-        phase: 'ready',
-        skus: allSkusByProduct.get(sku.productId) ?? [sku],
-        color: { id: sku.colorId, name: sku.colorName },
-        fit: { id: sku.fitId, name: sku.fitName },
-        size: { id: sku.sizeId, name: sku.sizeName },
-        pendingQty: '',
-        direction,
-        pricingRule: line.pricingRule,
-        dealPrice,
-        discount,
-        isGift: line.isGift,
-        zeroConfirmed: line.zeroConfirmed,
-        sizeQuantities: { [sku.sizeId]: line.quantity },
-        sourceLineBySize: { [sku.sizeId]: line },
-      });
-    }
-
-    const settlements: SalesSettlementInputLike[] = detail.document.settlements.length > 0
-      ? detail.document.settlements.map(row => {
-          const names = detail.settlementNames.find(n => n.settlementId === row.id);
-          const methodId = row.paymentMethodId === null ? null : entityId('paymentMethod', row.paymentMethodId);
-          return {
-            key: row.id,
-            method: methodId === null ? null : makeRef(methodId, names?.methodNameSnapshot ?? names?.currentMethodName ?? null),
-            account: makeRef(row.paymentAccountId, names?.accountNameSnapshot ?? names?.currentAccountName ?? null, {
-              paymentMethodId: methodId,
-              paymentMethodName: names?.methodNameSnapshot ?? names?.currentMethodName ?? null,
-            }),
-            direction: row.direction as 'RECEIVE' | 'REFUND',
-            amount: salesInputMoney(row.amount),
-          };
-        })
-      : isNonRetailCustomer(customer)
-        ? [{ key: 'local-settlement-saved-zero', method: null, account: null, direction: 'RECEIVE', amount: '0' }]
-        : [];
-
-    this.#savedWarehouse = { hallId: h.hallId, warehouseId: h.warehouseId };
-    this.#lastCustomerTier = customer.priceTier ?? null;
+    this.#savedWarehouse = hydrated.savedWarehouse;
+    this.#lastCustomerTier = hydrated.lastCustomerTier;
     this.#manualSettlementKeys.clear();
     this.#savedSettlementKeys.clear();
     this.#defaultAutoSettlementKey = null;
-    for (const s of settlements) {
-      if (s.key !== 'local-settlement-saved-zero') this.#savedSettlementKeys.add(s.key);
-    }
-
-    const draft: SalesMatrixDraft = {
-      businessType: salesBusinessType(salesBusinessMode(h.businessType)),
-      businessDate: h.businessDate,
-      note: h.note ?? '',
-      orderDiscount: BigInt(h.orderDiscount) === 0n ? '0.00' : salesInputMoney(h.orderDiscount),
-      hall: makeRef(h.hallId, detail.referenceNames.hallName, { hallId: entityId('hall', h.hallId), hallName: detail.referenceNames.hallName }),
-      customer,
-      salesperson: h.salespersonId ? makeRef(h.salespersonId, detail.referenceNames.salespersonName) : null,
-      warehouse: makeRef(h.warehouseId, detail.referenceNames.warehouseName, { hallId: entityId('hall', h.hallId), hallName: detail.referenceNames.hallName }),
-      rows: restoredRows,
-      settlements,
-      isCutoffHistory: detail.stockBasis === 'CUTOFF_HISTORY',
-      settlementFactsMissing: false,
-      ...(detail.historicalSaleOrigin ? { historicalSaleOrigin: detail.historicalSaleOrigin } : {}),
-    };
-
-    const singleBalancedSaved = settlements.length === 1
-      && !isNonRetailCustomer(customer)
-      && (!customer.balanceScoped || customer.isHallDefaultCustomer === true)
-      && (() => {
-        const money = computeSalesMatrixMoney({
-          businessType: draft.businessType,
-          orderDiscount: draft.orderDiscount,
-          rows: draft.rows.map(r => ({ ...r, key: r.id })),
-          settlements,
-          preservesHistoricalSale: Boolean(detail.historicalSaleOrigin),
-        });
-        return Boolean(money?.balanced && settlements[0]!.method);
-      })();
-    if (!singleBalancedSaved) {
-      for (const s of settlements) this.#manualSettlementKeys.add(s.key);
-    }
+    for (const k of hydrated.savedSettlementKeys) this.#savedSettlementKeys.add(k);
+    for (const k of hydrated.manualSettlementKeys) this.#manualSettlementKeys.add(k);
 
     this.#autoHallId = null;
     this.#autoCustomerId = null;
     this.#manualSettlementTouched = true;
     this.#revision++;
     this.#publish({
-      draft,
+      draft: hydrated.draft,
       dirty: false,
       seeded: true,
       customerRefreshing: false,
-      explicitCreditSale: this.#isCreditZeroDraft(draft),
+      explicitCreditSale: this.#isCreditZeroDraft(hydrated.draft),
       errors: [],
       notice: null,
     });
     return true;
   }
 
-  /** Compile current matrix state into an authoritative NativeSalesSaveProposal. */
   buildSaveProposal(
     salesId: string | null,
     originalLineIds: ReadonlySet<string> = new Set(),
@@ -2094,218 +1400,22 @@ export class V2SalesMatrixSession {
     if (this.hasActiveScan) return { ok: false, errors: ['正在核对条码，请等扫码完成再保存。'] };
     if (this.#state.customerRefreshing) return { ok: false, errors: ['正在更新新客户价格，请稍候片刻后再保存。'] };
 
-    const draft = this.#state.draft;
-    const errors: string[] = [];
-
-    try { businessDate(draft.businessDate); } catch { errors.push('请选择有效的单据日期。'); }
-    if (!draft.hall) errors.push('请选择营业厅。');
-    if (!draft.salesperson && !this.#state.seeded) errors.push('请选择营业员。');
-    if (!draft.customer) errors.push('请选择客户。');
-    if (!draft.warehouse) errors.push('请选择出库仓。');
-    if (
-      draft.hall && draft.warehouse && draft.warehouse.hallId !== null && draft.warehouse.hallId !== draft.hall.id
-      && !(this.#savedWarehouse?.hallId === draft.hall.id && this.#savedWarehouse.warehouseId === draft.warehouse.id)
-    ) {
-      errors.push('出库仓不属于所选营业厅，请重新选择。');
-    }
-
-    const compiledLines: NativeSalesSaveProposal['lines'][number][] = [];
-    const usedOriginalLineIds = new Set<string>();
-
-    for (const row of draft.rows) {
-      if (!row.product.sizeGroupId) {
-        errors.push(`商品「${row.product.code}」未配置尺码组，请删除后再保存。`);
-        continue;
-      }
-      if (row.phase !== 'ready') {
-        errors.push(`商品「${row.product.code}」规格未加载完成，请稍候或重试。`);
-        continue;
-      }
-      if (!row.color || !row.fit) {
-        errors.push(`商品「${row.product.code}」请选择完整的颜色和版型。`);
-        continue;
-      }
-      const entries = Object.entries(row.sizeQuantities).filter(([, raw]) => raw.trim() !== '');
-      if (!row.size && entries.length === 0) {
-        errors.push(`商品「${row.product.code}」请选择尺码。`);
-        continue;
-      }
-      const { dealMinor } = resolveSalesRowPriceDisplay(row);
-      if (row.isGift !== true && dealMinor === null) {
-        errors.push(`商品「${row.product.code}」请填写有效的单价或折扣。`);
-        continue;
-      }
-      if (row.isGift !== true && dealMinor === 0n && row.zeroConfirmed !== true) {
-        errors.push(`商品「${row.product.code}」单价为 0 元，请标记赠品或点击「确认零价」。`);
-        continue;
-      }
-
-      if (entries.length === 0) {
-        errors.push(`商品「${row.product.code}」请填写数量。`);
-        continue;
-      }
-
-      for (const [sizeId, rawQty] of entries) {
-        const s = rawQty.trim();
-        if (!/^-?[1-9]\d{0,18}$/.test(s)) {
-          errors.push(`商品「${row.product.code}」存在无效数量「${rawQty}」。`);
-          continue;
-        }
-        if (draft.businessType === 'RETURN' && !s.startsWith('-')) {
-          errors.push(`退货单商品「${row.product.code}」数量必须为负数。`);
-          continue;
-        }
-        const matchedSku = row.skus.find(sku => sku.colorId === row.color!.id && sku.fitId === row.fit!.id && sku.sizeId === sizeId);
-        const origLine = row.sourceLineBySize[sizeId];
-        const existingLineId = origLine && originalLineIds.has(origLine.id) && !usedOriginalLineIds.has(origLine.id)
-          ? origLine.id
-          : null;
-        if (existingLineId) usedOriginalLineIds.add(existingLineId);
-
-        // Fresh sizes added into an existing saved DISCOUNT row freeze to displayed UNIT_PRICE so stale snapshot referencePrice never triggers SALES_DISPLAYED_PRICE_CHANGED.
-        const freezeFreshInSavedDiscountRow = !existingLineId
-          && Object.keys(row.sourceLineBySize).length > 0
-          && row.pricingRule === 'DISCOUNT'
-          && row.isGift !== true;
-        const isDiscount = row.pricingRule === 'DISCOUNT' && row.isGift !== true && !freezeFreshInSavedDiscountRow;
-        const tenths = isDiscount ? parseDiscountTenths(row.discount) : null;
-        if (isDiscount && tenths === null) {
-          errors.push(`商品「${row.product.code}」折扣格式无效（0～10 折，最多一位小数）。`);
-          continue;
-        }
-        if (isDiscount && productReferencePrice(row.product) === null) {
-          errors.push(`商品「${row.product.code}」缺少零售价，无法按折扣计价，请直接填写成交单价。`);
-          continue;
-        }
-
-        const selection = matchedSku
-          ? { skuId: matchedSku.id }
-          : { spec: { productId: row.product.id, colorId: row.color.id, fitId: row.fit.id, sizeId } };
-
-        const dealPriceStr = row.isGift === true
-          ? '0.00'
-          : formatMinorToYuan(dealMinor!);
-
-        compiledLines.push({
-          existingLineId,
-          ...selection,
-          quantity: s,
-          dealPrice: dealPriceStr,
-          pricingRule: row.isGift === true ? 'UNIT_PRICE' : (isDiscount ? 'DISCOUNT' : 'UNIT_PRICE'),
-          discountTenths: isDiscount ? tenths : null,
-          isGift: row.isGift ?? false,
-          zeroConfirmed: row.zeroConfirmed ?? false,
-        });
-      }
-    }
-
-    if (compiledLines.length === 0 && errors.length === 0) {
-      errors.push('请至少添加一款商品并填写数量。');
-    }
-    if (compiledLines.length > 200) {
-      errors.push('单据明细超过 200 条上限，请分单保存。');
-    }
-
-    const rawDiscount = draft.orderDiscount.trim();
-    const discountMinor = draft.businessType === 'SALE'
-      ? (rawDiscount === '' ? null : parseYuanToMinor(rawDiscount))
-      : parseYuanToMinor(rawDiscount === '' ? '0' : rawDiscount);
-    const hasNegLine = compiledLines.some(l => l.quantity.startsWith('-'));
-    if (draft.businessType === 'SALE' && rawDiscount === '') {
-      errors.push('请填写抹零金额（无抹零请填 0）。');
-    } else if (discountMinor === null) {
-      errors.push('抹零金额格式无效（最多两位小数）。');
-    } else if (!draft.historicalSaleOrigin && draft.businessType !== 'SALE' && discountMinor !== 0n) {
-      errors.push('退货单不支持抹零，请保持为 0。');
-    } else if (!draft.historicalSaleOrigin && hasNegLine && discountMinor !== 0n) {
-      errors.push(mixedSalesDiscountNotice);
-    }
-
-    // Settlement checks
-    const money = computeSalesMatrixMoney({
-      businessType: draft.businessType,
-      orderDiscount: draft.orderDiscount,
-      rows: draft.rows.map(r => ({ ...r, key: r.id })),
-      settlements: draft.settlements,
-      settlementFactsMissing: draft.settlementFactsMissing,
-      preservesHistoricalSale: Boolean(draft.historicalSaleOrigin),
+    const compiled = compileSalesMatrixSaveProposal({
+      draft: this.#state.draft,
+      seeded: this.#state.seeded,
+      savedWarehouse: this.#savedWarehouse,
+      isOperationalSalesperson: this.#isOperationalSalesperson(),
+      salesId,
+      originalLineIds,
+      originalSettlementIds,
+      originalNote,
     });
-    const isSp = this.#isOperationalSalesperson();
-    const requiresPayment = isSp && !draft.settlementFactsMissing && (money === null || money.netDueMinor !== 0n);
-    if (requiresPayment && (draft.settlements.length === 0 || draft.settlements.every(r => r.amount.trim() === ''))) {
-      errors.push('请填写实际收退款金额。');
-    } else if (!isSp && !draft.settlementFactsMissing && isNonRetailCustomer(draft.customer)
-      && (money === null || money.netDueMinor !== 0n)
-      && (draft.settlements.length === 0 || draft.settlements.every(r => r.amount.trim() === ''))) {
-      errors.push('请填写收款金额，或勾选「本单挂账」。');
+    if (!compiled.ok) {
+      this.#publish({ errors: compiled.errors, notice: compiled.notice });
+      return { ok: false, errors: compiled.errors };
     }
-
-    const isZeroNet = money !== null && money.netDueMinor === 0n;
-    const compiledSettlements: NativeSalesSaveProposal['settlements'][number][] = [];
-    draft.settlements.forEach((row, index) => {
-      const label = `第 ${index + 1} 笔${row.direction === 'REFUND' ? '退款' : '收款'}`;
-      if (!row.method && !row.account && row.amount.trim() === '' && row.direction === 'RECEIVE') return;
-      const isRetained = originalSettlementIds.has(row.key);
-      if (isZeroNet && !isRetained && row.amount.trim() === '') return;
-      if (isExplicitZeroSettlementRow(row)) {
-        if (requiresPayment) {
-          errors.push(`${label}：请填写实际收退款金额。`);
-          return;
-        }
-        if (!(isRetained && row.account)) return;
-      }
-      if (!row.account || (!row.method && !isRetained)) {
-        errors.push(`${label}：请选择完整的支付方式和资金账户。`);
-        return;
-      }
-      if (row.account.paymentMethodId !== (row.method?.id ?? null)) {
-        errors.push(`${label}：资金账户和支付方式不匹配，请重新选择。`);
-        return;
-      }
-      const amt = parseYuanToMinor(row.amount);
-      if (amt === null) {
-        errors.push(`${label}：请填写有效金额（最多两位小数）。`);
-        return;
-      }
-      compiledSettlements.push({
-        existingSettlementId: isRetained ? row.key : null,
-        paymentAccountId: row.account.id,
-        paymentMethodId: row.method?.id ?? null,
-        direction: row.direction,
-        amount: formatMinorToYuan(amt),
-      });
-    });
-
-    if (errors.length > 0 || !draft.hall || !draft.customer || !draft.warehouse || discountMinor === null) {
-      this.#publish({ errors, notice: '请先修正标红提示后再保存。' });
-      return { ok: false, errors };
-    }
-
-    const noteValue = salesId !== null && draft.note === (originalNote ?? '')
-      ? originalNote
-      : (draft.note === '' ? null : draft.note);
-
-    try {
-      const proposal = parseNativeSalesSaveProposal({
-        salesId,
-        businessType: draft.businessType,
-        businessDate: draft.businessDate,
-        note: noteValue,
-        hallId: draft.hall.id,
-        customerId: draft.customer.id,
-        salespersonId: draft.salesperson?.id ?? null,
-        warehouseId: draft.warehouse.id,
-        orderDiscount: formatMinorToYuan(discountMinor),
-        lines: compiledLines,
-        settlements: compiledSettlements,
-      });
-      this.#publish({ errors: [], notice: null });
-      return { ok: true, proposal };
-    } catch {
-      const msg = '部分填写内容不合要求，请核对商品单价、抹零金额（不超过商品总额）及收退款信息后再保存。';
-      this.#publish({ errors: [msg], notice: msg });
-      return { ok: false, errors: [msg] };
-    }
+    this.#publish({ errors: [], notice: null });
+    return { ok: true, proposal: compiled.proposal };
   }
 
   reset(discardConfirmed = false): boolean {
@@ -2323,7 +1433,7 @@ export class V2SalesMatrixSession {
     this.#customerRefreshSeq++;
     this.#revision++;
     this.#publish({
-      draft: emptyDraft(),
+      draft: createEmptySalesMatrixDraft(),
       dirty: false,
       seeded: false,
       customerRefreshing: false,
@@ -2345,7 +1455,7 @@ export class V2SalesMatrixSession {
     this.#customerRefreshSeq++;
     this.#scope.signal.removeEventListener('abort', this.dispose);
     this.#publish({
-      draft: emptyDraft(),
+      draft: createEmptySalesMatrixDraft(),
       dirty: false,
       disposed: true,
       seeded: false,

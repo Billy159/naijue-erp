@@ -122,14 +122,25 @@ test("architecture gate: no circular runtime dependencies among business TypeScr
   assert.deepEqual(cycles, [], `Found circular runtime module dependency cycle(s):\n${cycles.join("\n")}`);
 });
 
-test("architecture gate: non-test code and SQL total line count stays <= 133,000", () => {
+test("architecture gate: non-test code and SQL total line count stays <= 133,000 and no web source file exceeds 1,800 lines", () => {
   const files = collectFiles(REPO_ROOT, (_rel, name) => CODE_AND_SQL_EXT.test(name) && !isTestFile(name));
   let totalLines = 0;
+  const oversizedWebFiles: string[] = [];
   for (const file of files) {
     const content = fs.readFileSync(file, "utf8");
-    totalLines += (content.match(/\n/g) ?? []).length;
+    const lines = (content.match(/\n/g) ?? []).length;
+    totalLines += lines;
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    if (rel.startsWith("apps/web/src/") && lines > 1_800) {
+      oversizedWebFiles.push(`${rel} (${lines} lines)`);
+    }
   }
   assert.ok(totalLines <= 133_000, `Non-test code+SQL line count ${totalLines} exceeds 133,000 limit across ${files.length} files.`);
+  assert.deepEqual(
+    oversizedWebFiles,
+    [],
+    `Frontend modules under apps/web/src/ must stay <= 1,800 lines (split large components/sessions into cohesive submodules):\n${oversizedWebFiles.join("\n")}`,
+  );
 });
 
 test("architecture gate: tests/ contains only TypeScript files", () => {
