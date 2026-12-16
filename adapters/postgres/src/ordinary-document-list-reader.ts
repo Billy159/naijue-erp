@@ -245,9 +245,9 @@ class Predicate {
 }
 function quantityMetrics(source: string, sales: boolean): string {
   return `SELECT document_id,
-    CASE WHEN count(*) FILTER(WHERE is_gift IS NULL)>0 THEN NULL ELSE sum(CASE WHEN is_gift IS FALSE THEN quantity ELSE 0 END) END AS quantity,
-    CASE WHEN count(*) FILTER(WHERE is_gift IS NULL)>0 THEN NULL ELSE sum(CASE WHEN is_gift IS FALSE AND quantity<0 THEN -quantity ELSE 0 END) END AS incoming_quantity,
-    CASE WHEN count(*) FILTER(WHERE is_gift IS NULL)>0 THEN NULL ELSE sum(CASE WHEN is_gift IS FALSE AND quantity>0 THEN quantity ELSE 0 END) END AS outgoing_quantity${sales ? ',bool_and(quantity<0) AS pure_return_lines' : ''}
+    sum(quantity) AS quantity,
+    sum(CASE WHEN quantity<0 THEN -quantity ELSE 0 END) AS incoming_quantity,
+    sum(CASE WHEN quantity>0 THEN quantity ELSE 0 END) AS outgoing_quantity${sales ? ',bool_and(quantity<0) AS pure_return_lines' : ''}
     FROM ${source} GROUP BY document_id`;
 }
 function pageSql(kind: Kind, p: Predicate, parameters: Parameters, includeOrderKey = false): string {
@@ -342,24 +342,23 @@ async function maintainedTotalsAvailable(query: Query, kind: Kind): Promise<bool
 function effectiveTotalsStatusSql(statuses: readonly string[]): string {
   const hasDraft = statuses.includes('DRAFT');
   const hasApproved = statuses.includes('APPROVED');
-  if (hasDraft && hasApproved) return "h.status IN ('DRAFT','APPROVED')";
+  if (statuses.length === 0 || (hasDraft && hasApproved)) return "h.status IN ('DRAFT','APPROVED')";
   if (hasDraft) return "h.status='DRAFT'";
-  return "h.status='APPROVED'";
+  if (hasApproved) return "h.status='APPROVED'";
+  return 'FALSE';
 }
 function salesTotalsSql(p: Predicate, maintained: boolean, statuses: readonly string[] = []): string {
   const money = ',' + ['gross_amount', 'order_discount', 'net_due'].map(column => `coalesce(sum(h.${column}::numeric),0)::text AS ${column}`).join(',');
-  // Aggregate the authorized headers and current sales lines separately, preserving unknown gift provenance.
+  // Aggregate the authorized headers and current sales lines separately (including gifts and DRAFT, excluding VOID).
   const metrics = maintained
-    ? `coalesce(bool_or(l.unknown_count>0),false) AS unknown_gift,
-       coalesce(bool_or(EXISTS(SELECT 1 FROM naijue_erp.sales_line sl WHERE sl.sales_id=h.id AND sl.is_current)) FILTER(WHERE l.document_id IS NULL),false) AS missing_maintained,
+    ? `coalesce(bool_or(EXISTS(SELECT 1 FROM naijue_erp.sales_line sl WHERE sl.sales_id=h.id AND sl.is_current)) FILTER(WHERE l.document_id IS NULL),false) AS missing_maintained,
        coalesce(sum(l.quantity),0) AS quantity,coalesce(sum(l.incoming_quantity),0) AS incoming_quantity,
        coalesce(sum(l.outgoing_quantity),0) AS outgoing_quantity`
-    : `coalesce(bool_or(l.is_gift IS NULL),false) AS unknown_gift,
-       false AS missing_maintained,
-       coalesce(sum(l.quantity::numeric) FILTER(WHERE l.is_gift IS FALSE),0) AS quantity,
-       coalesce(sum(-(l.quantity::numeric)) FILTER(WHERE l.is_gift IS FALSE AND l.quantity<0),0) AS incoming_quantity,
-       coalesce(sum(l.quantity::numeric) FILTER(WHERE l.is_gift IS FALSE AND l.quantity>0),0) AS outgoing_quantity`;
-  const values = ['quantity','incoming_quantity','outgoing_quantity'].map(column => `CASE WHEN q.unknown_gift THEN NULL ELSE q.${column}::text END AS ${column}`).join(',');
+    : `false AS missing_maintained,
+       coalesce(sum(l.quantity::numeric),0) AS quantity,
+       coalesce(sum(-(l.quantity::numeric)) FILTER(WHERE l.quantity<0),0) AS incoming_quantity,
+       coalesce(sum(l.quantity::numeric) FILTER(WHERE l.quantity>0),0) AS outgoing_quantity`;
+  const values = ['quantity','incoming_quantity','outgoing_quantity'].map(column => `q.${column}::text AS ${column}`).join(',');
   const eff = effectiveTotalsStatusSql(statuses);
   return `/* ordinary-document:totals:sales */ WITH matched AS MATERIALIZED (SELECT h.id,h.status,h.gross_amount,h.order_discount,h.net_due FROM ${salesFrom} WHERE ${p.where()}),
     effective AS (SELECT h.id,h.gross_amount,h.order_discount,h.net_due FROM matched h WHERE ${eff}),

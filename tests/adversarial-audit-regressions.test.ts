@@ -274,7 +274,7 @@ test("P0-02: confidential product prices, supplier, year & stocktake are white-l
   assert.equal(canViewProductSupplier({ role: "ADMIN", roles: ["ADMIN"] }), true);
 });
 
-test("P0-03: sales, transfer, and purchase list totals exclude VOID and default-view DRAFT documents", async () => {
+test("P0-03: sales, transfer, and purchase list totals include DRAFT+APPROVED in default view and always exclude VOID", async () => {
   const actor = { accountId: entityId("account", uid(1)), hallId: entityId("hall", uid(2)), role: "ADMIN" as const };
   const capturedTotalsSql: string[] = [];
   const client = {
@@ -307,17 +307,22 @@ test("P0-03: sales, transfer, and purchase list totals exclude VOID and default-
 
   const p1 = await ordinaryReader.readSalesList({ actor, scope: { kind: "all" }, parameters: { filter: baseSalesFilter, page: 1, pageSize: 20 }, signal });
   await ordinaryReader.readSalesTotals({ actor, scope: { kind: "all" }, parameters: { filter: baseSalesFilter, expectedRevision: p1.readRevision }, signal });
-  assert.match(capturedTotalsSql.at(-1)!, /effective AS \(SELECT h\.id,h\.gross_amount,h\.order_discount,h\.net_due FROM matched h WHERE h\.status='APPROVED'\)/);
+  assert.match(capturedTotalsSql.at(-1)!, /effective AS \(SELECT h\.id,h\.gross_amount,h\.order_discount,h\.net_due FROM matched h WHERE h\.status IN \('DRAFT','APPROVED'\)\)/);
 
   const draftFilter = { ...baseSalesFilter, statuses: ["DRAFT"] as const };
   const p2 = await ordinaryReader.readSalesList({ actor, scope: { kind: "all" }, parameters: { filter: draftFilter, page: 1, pageSize: 20 }, signal });
   await ordinaryReader.readSalesTotals({ actor, scope: { kind: "all" }, parameters: { filter: draftFilter, expectedRevision: p2.readRevision }, signal });
   assert.match(capturedTotalsSql.at(-1)!, /WHERE h\.status='DRAFT'/);
 
+  const approvedFilter = { ...baseSalesFilter, statuses: ["APPROVED"] as const };
+  const p2b = await ordinaryReader.readSalesList({ actor, scope: { kind: "all" }, parameters: { filter: approvedFilter, page: 1, pageSize: 20 }, signal });
+  await ordinaryReader.readSalesTotals({ actor, scope: { kind: "all" }, parameters: { filter: approvedFilter, expectedRevision: p2b.readRevision }, signal });
+  assert.match(capturedTotalsSql.at(-1)!, /WHERE h\.status='APPROVED'/);
+
   const voidTransferFilter = { startDate: null, endDate: null, statuses: ["VOID"] as const, fromWarehouseIds: [], toWarehouseIds: [], number: null };
   const p3 = await ordinaryReader.readTransferList({ actor, scope: { kind: "all" }, parameters: { filter: voidTransferFilter, page: 1, pageSize: 20 }, signal });
   await ordinaryReader.readTransferTotals({ actor, scope: { kind: "all" }, parameters: { filter: voidTransferFilter, expectedRevision: p3.readRevision }, signal });
-  assert.match(capturedTotalsSql.at(-1)!, /effective AS \(SELECT h\.id FROM matched h WHERE h\.status='APPROVED'\)/);
+  assert.match(capturedTotalsSql.at(-1)!, /effective AS \(SELECT h\.id FROM matched h WHERE FALSE\)/);
 
   // Purchase totals reader
   const purchaseSqls: string[] = [];
@@ -337,7 +342,10 @@ test("P0-03: sales, transfer, and purchase list totals exclude VOID and default-
   });
   const basePurchaseFilter = { startDate: null, endDate: null, businessTypes: [], statuses: [], supplierIds: [], warehouseIds: [], responsibleStaffId: null, keyword: null };
   await purchaseReader.readTotals({ actor, parameters: { filter: basePurchaseFilter }, signal });
-  assert.match(purchaseSqls.find(s => s.includes("WITH matched AS"))!, /WHERE status = 'APPROVED'/);
+  assert.match(purchaseSqls.find(s => s.includes("WITH matched AS"))!, /WHERE status IN \('DRAFT', 'APPROVED'\)/);
+  purchaseSqls.length = 0;
+  await purchaseReader.readTotals({ actor, parameters: { filter: { ...basePurchaseFilter, statuses: ["VOID"] } }, signal });
+  assert.match(purchaseSqls.find(s => s.includes("WITH matched AS"))!, /WHERE FALSE/);
 });
 
 test("P0-04: profit report uses LEFT JOIN for null-SKU historical sales lines and computes filtered store cost coverage", async () => {

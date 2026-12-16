@@ -240,7 +240,9 @@ export class PostgresPurchaseQueryReader implements TrustedPurchaseQueryReader {
     const f = read.parameters.filter;
     const p = new PurchasePredicate(); p.filter(f);
     const hasDraft = f.statuses.includes("DRAFT"), hasApproved = f.statuses.includes("APPROVED");
-    const effCond = hasDraft && hasApproved ? "status IN ('DRAFT', 'APPROVED')" : hasDraft ? "status = 'DRAFT'" : "status = 'APPROVED'";
+    const effCond = f.statuses.length === 0 || (hasDraft && hasApproved)
+      ? "status IN ('DRAFT', 'APPROVED')"
+      : hasDraft ? "status = 'DRAFT'" : hasApproved ? "status = 'APPROVED'" : "FALSE";
     return this.snapshot(read, query => this.cached(query, "pur:totals", JSON.stringify(f), async () => {
       const row = (await query(`WITH matched AS (SELECT h.id, h.status, h.total_amount ${RELATIONS} WHERE ${p.where()}),
         effective AS (SELECT id, total_amount FROM matched WHERE ${effCond})

@@ -169,9 +169,9 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       const pageIds = rows.map(row => id("sales", row.id)); const pageIdSet = new Set(pageIds);
       requireDomain(pageIdSet.size === pageIds.length, "INVALID_DATABASE_VALUE", "Duplicate sales page identity");
       const aggregateRows = pageIds.length === 0 ? [] : (await query(`SELECT page.id AS sales_id,
-        CASE WHEN count(l.id) FILTER (WHERE l.is_gift IS NULL)>0 THEN NULL ELSE COALESCE(SUM(CASE WHEN l.is_gift IS FALSE THEN l.quantity::numeric ELSE 0 END), 0) END::text AS quantity,
-        CASE WHEN count(l.id) FILTER (WHERE l.is_gift IS NULL)>0 THEN NULL ELSE COALESCE(SUM(CASE WHEN l.is_gift IS FALSE AND l.quantity < 0 THEN -(l.quantity::numeric) ELSE 0 END), 0) END::text AS incoming_quantity,
-        CASE WHEN count(l.id) FILTER (WHERE l.is_gift IS NULL)>0 THEN NULL ELSE COALESCE(SUM(CASE WHEN l.is_gift IS FALSE AND l.quantity > 0 THEN l.quantity::numeric ELSE 0 END), 0) END::text AS outgoing_quantity
+        COALESCE(SUM(l.quantity::numeric), 0)::text AS quantity,
+        COALESCE(SUM(CASE WHEN l.quantity < 0 THEN -(l.quantity::numeric) ELSE 0 END), 0)::text AS incoming_quantity,
+        COALESCE(SUM(CASE WHEN l.quantity > 0 THEN l.quantity::numeric ELSE 0 END), 0)::text AS outgoing_quantity
         FROM unnest($1::uuid[]) AS page(id) LEFT JOIN naijue_erp.sales_line l
           ON l.sales_id = page.id AND l.is_current GROUP BY page.id`, [pageIds])).rows;
       requireDomain(aggregateRows.length === pageIds.length, "INVALID_DATABASE_VALUE", "Sales quantity batch does not match page");
