@@ -1,17 +1,9 @@
-import type { ReplenishmentConfigDto, ReplenishmentCreateInput, ReplenishmentListFilter, ReplenishmentListPageDto, ReplenishmentOrderDetailDto, ReplenishmentProductStockDto, ReplenishmentPublicOrderDetailDto, ReplenishmentStoreOption, ReplenishmentTrackingResultDto } from '../../../../packages/application/src/replenishment-contracts.ts';
+import type { ReplenishmentConfigDto, ReplenishmentCreateInput, ReplenishmentListFilter, ReplenishmentListPageDto, ReplenishmentOrderDetailDto, ReplenishmentProductStockDto, ReplenishmentStoreOption, ReplenishmentTrackingResultDto } from '../../../../packages/application/src/replenishment-contracts.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
 import { resolveSameOriginBase } from '../transport/http-stream.ts';
+import { createPublicReplenishmentClient, ReplenishmentHttpError, type PublicReplenishmentClient } from './public-http-client.ts';
 
-export class ReplenishmentHttpError extends Error {
-  readonly status: number;
-  readonly code: string;
-  constructor(message: string, status: number, code = 'HTTP_ERROR') {
-    super(message);
-    this.name = 'ReplenishmentHttpError';
-    this.status = status;
-    this.code = code;
-  }
-}
+export { createPublicReplenishmentClient, ReplenishmentHttpError, type PublicReplenishmentClient };
 
 async function parseJson<T>(res: Response): Promise<T> {
   if (res.status === 401) throw new HttpQueryError('unauthenticated', 'UNAUTHENTICATED', 401);
@@ -54,26 +46,3 @@ export function createReplenishmentHttpClient(options: HttpQueryOptions) {
   });
 }
 export type ReplenishmentHttpClient = ReturnType<typeof createReplenishmentHttpClient>;
-
-export function createPublicReplenishmentClient(token: string) {
-  const prefix = `/api/replenishment/public/${encodeURIComponent(token)}`;
-  const req = async <T>(path: string, init?: RequestInit): Promise<T> => {
-    const res = await fetch(`${prefix}${path}`, { mode: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}) }, ...init });
-    const text = await res.text(); let data: unknown = null; try { data = text ? JSON.parse(text) : null; } catch {}
-    if (!res.ok) {
-      const errObj = (data as { error?: { message?: string; code?: string } } | null)?.error;
-      throw new ReplenishmentHttpError(errObj?.message ?? `请求失败（${res.status}）`, res.status, errObj?.code ?? 'HTTP_ERROR');
-    }
-    return data as T;
-  };
-  return Object.freeze({
-    listStores: () => req<{ readonly stores: readonly ReplenishmentStoreOption[] }>('/stores'),
-    searchProductStock: (q: string, signal?: AbortSignal) => req<{ readonly items: readonly ReplenishmentProductStockDto[] }>(`/product-stock?q=${encodeURIComponent(q)}`, signal ? { signal } : undefined),
-    listOrders: (hallId: string) => req<ReplenishmentListPageDto>(`/orders?hallId=${encodeURIComponent(hallId)}`),
-    getOrderDetail: (id: string, hallId: string) => req<{ readonly order: ReplenishmentPublicOrderDetailDto }>(`/orders/${encodeURIComponent(id)}?hallId=${encodeURIComponent(hallId)}`),
-    createOrder: (input: { readonly hallId: string; readonly authorName: string; readonly note: string; readonly clientRequestKey?: string; readonly items: readonly { readonly skuId: string; readonly quantity: number }[] }) => req<{ readonly order: ReplenishmentOrderDetailDto }>('/orders', { method: 'POST', body: JSON.stringify(input) }),
-    withdrawOrder: (id: string, hallId: string) => req<{ readonly order: ReplenishmentOrderDetailDto }>(`/orders/${encodeURIComponent(id)}/withdraw`, { method: 'POST', body: JSON.stringify({ hallId }) }),
-    queryTracking: (no: string) => req<ReplenishmentTrackingResultDto>(`/tracking/${encodeURIComponent(no)}`),
-  });
-}
-export type PublicReplenishmentClient = ReturnType<typeof createPublicReplenishmentClient>;
