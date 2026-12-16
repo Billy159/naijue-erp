@@ -124,7 +124,19 @@ export function ProductEditorBarcodesPanelV2(p: {
 
   const selectedGenSet = useMemo(() => new Set(p.generateSkuIds ?? []), [p.generateSkuIds]);
   const allEligibleChecked = eligibleIds.length > 0 && eligibleIds.every(id => selectedGenSet.has(id));
-  const missingPrereqs = [p.missingSystemItemCode && '系统货号（商品信息页签）', p.missingDefaultScheme && '主条码默认方案'].filter(Boolean) as string[];
+  const cfHasMain = useMemo(() => {
+    const enabledMain = new Set(allBarcodes.filter(x => x.kind === 'MAIN' && x.enabled).map(x => `${x.colorId}:${x.fitId}:${x.sizeId}`));
+    return new Set(sortedSkus.filter(sku => sku.enabled && enabledMain.has(`${sku.colorId}:${sku.fitId}:${sku.sizeId}`)).map(sku => `${sku.colorId}:${sku.fitId}`));
+  }, [allBarcodes, sortedSkus]);
+  const hasSiblingRefillable = useMemo(
+    () => !p.missingDefaultScheme && sortedSkus.some(sku => sku.id && eligibleIds.includes(sku.id) && cfHasMain.has(`${sku.colorId}:${sku.fitId}`)),
+    [p.missingDefaultScheme, sortedSkus, eligibleIds, cfHasMain],
+  );
+  const allEligibleHaveSibling = useMemo(
+    () => !p.missingDefaultScheme && eligibleIds.length > 0 && sortedSkus.filter(sku => sku.id && eligibleIds.includes(sku.id)).every(sku => cfHasMain.has(`${sku.colorId}:${sku.fitId}`)),
+    [p.missingDefaultScheme, sortedSkus, eligibleIds, cfHasMain],
+  );
+  const missingPrereqs = [p.missingSystemItemCode && !allEligibleHaveSibling && '系统货号（商品信息页签）', p.missingDefaultScheme && '主条码默认方案'].filter(Boolean) as string[];
   const selectedRecords = selectedSku ? allBarcodes.filter(x => sameSpec(x, selectedSku)) : [];
 
   const handleConfirmAdd = () => {
@@ -298,7 +310,7 @@ export function ProductEditorBarcodesPanelV2(p: {
 
       {p.onChangeGenerateSkuIds && eligibleIds.length > 0 && missingPrereqs.length > 0 ? (
         <UiAlertBar tone="warning" label="补码提醒">
-          当前缺少 {missingPrereqs.join('、')}，请先补填后再勾选补码保存，才能生成主条码。
+          当前缺少 {missingPrereqs.join('、')}{hasSiblingRefillable ? '；同色同版型已有主条码的规格可直接勾选顺推补齐，其余缺码需补填后再生成。' : '，请先补填后再勾选补码保存，才能生成主条码。'}
         </UiAlertBar>
       ) : null}
 
