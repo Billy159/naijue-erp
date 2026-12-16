@@ -10,6 +10,18 @@
     grid-template-columns: minmax(228px, 1.28fr) minmax(180px, 1.14fr) minmax(148px, .78fr) minmax(160px, 1fr);
   }
 }
+@supports not (container-type: inline-size) {
+  @media (min-width: 950px) {
+    .replenish-list-page .nj-filter-bar > .nj-filter-line:not([hidden]) {
+      grid-template-columns: minmax(210px, 1.28fr) minmax(168px, 1.14fr) minmax(136px, .78fr);
+    }
+  }
+  @media (min-width: 1230px) {
+    .replenish-list-page .nj-filter-bar > .nj-filter-line:not([hidden]) {
+      grid-template-columns: minmax(228px, 1.28fr) minmax(180px, 1.14fr) minmax(148px, .78fr) minmax(160px, 1fr);
+    }
+  }
+}
 
 .replenish-list-page .nj-table-surface td.rp-ellipsis { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .rp-row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; white-space: nowrap; }

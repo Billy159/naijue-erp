@@ -16,10 +16,16 @@ import {
   countOverStockSizes,
   formatBufferCountdown,
   formatStockSummaryAttributes,
+  loadMobilePendingCreate,
   mergeColorRow,
+  mobilePendingTokenScope,
+  removeMobilePendingCreate,
   resolveReplenishCapabilities,
+  saveMobilePendingCreate,
+  shouldClearMobilePendingSubmit,
 } from '../src/v2/pages/replenish/model.ts';
 import { buildQrSvgMarkup, encodeQrMatrix } from '../src/v2/pages/replenish/qr-code.ts';
+import { ReplenishmentHttpError } from '../src/replenishment/http-client.ts';
 
 test('resolveReplenishCapabilities handles single-role, multi-role union, FINANCE deny, and missing salesperson hall', () => {
   assert.deepEqual(
@@ -363,4 +369,58 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   assert.ok(detailSrc.includes("handleRevert") && detailSrc.includes("denied={p.denied}"), 'ReplenishDetailDrawerV2 must forward 401/403 to denied()');
   assert.ok(listSrc.includes('onAccessErr') && listSrc.includes('denied={p.denied}'), 'ReplenishListV2 must forward 401/403 to denied() for stores/config/modals');
   assert.ok(modalsSrc.includes('HttpQueryError') && modalsSrc.includes('p.denied?.(e)'), 'ReplenishModalsV2 must invoke denied() on 401/403');
+  assert.ok(mobileSrc.includes('mobilePendingTokenScope') && mobileSrc.includes('放弃待提交草稿') && mobileSrc.includes('shouldClearMobilePendingSubmit'), 'ReplenishMobileV2 must isolate pending drafts by token, offer abandon confirmation, and clear on terminal 401/409');
+});
+
+test('ReplenishMobileV2 isolates pending drafts per token scope and clears on terminal 401/409 errors only', () => {
+  const store = new Map<string, string>();
+  const mockLocalStorage = {
+    get length() { return store.size; },
+    key(index: number) { return [...store.keys()][index] ?? null; },
+    getItem(key: string) { return store.has(key) ? store.get(key)! : null; },
+    setItem(key: string, value: string) { store.set(key, String(value)); },
+    removeItem(key: string) { store.delete(key); },
+    clear() { store.clear(); },
+  };
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { value: mockLocalStorage, configurable: true, writable: true });
+  try {
+    const scopeA = mobilePendingTokenScope('token-store-alpha');
+    const scopeB = mobilePendingTokenScope('token-store-beta');
+    assert.notEqual(scopeA, scopeB);
+    assert.equal(scopeA, mobilePendingTokenScope('token-store-alpha'));
+    assert.ok(!scopeA.includes('token-store-alpha'), 'scope key must hash token instead of exposing raw secret');
+
+    const draftA = {
+      key: 'wx-1',
+      hallId: 'hall-a',
+      authorName: '张三',
+      note: '加急',
+      cart: {
+        sku1: { skuId: 'sku1', productCode: 'C1', productName: '外套', colorName: '黑', sizeName: 'M', quantity: 2, stockRef: '5' },
+      },
+    };
+    saveMobilePendingCreate(scopeA, draftA);
+    assert.deepEqual(loadMobilePendingCreate(scopeA), draftA);
+    assert.equal(loadMobilePendingCreate(scopeB), null, 'different token link must never load another token pending draft');
+
+    removeMobilePendingCreate(scopeA, draftA.key);
+    assert.equal(loadMobilePendingCreate(scopeA), null);
+  } finally {
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage);
+    else delete (globalThis as Record<string, unknown>).localStorage;
+  }
+
+  // Terminal 401 and 409 conflict codes must unlock and clear pending draft
+  assert.equal(shouldClearMobilePendingSubmit(new ReplenishmentHttpError('链接已失效', 401, 'UNAUTHORIZED')), true);
+  assert.equal(shouldClearMobilePendingSubmit(new ReplenishmentHttpError('原单已删除', 409, 'ORDER_DELETED')), true);
+  assert.equal(shouldClearMobilePendingSubmit(new ReplenishmentHttpError('原单已撤回', 409, 'ORDER_WITHDRAWN')), true);
+  assert.equal(shouldClearMobilePendingSubmit(new ReplenishmentHttpError('请求冲突', 409, 'REQUEST_KEY_CONFLICT')), true);
+  assert.equal(shouldClearMobilePendingSubmit(new ReplenishmentHttpError('参数无效', 400, 'BAD_REQUEST')), true);
+
+  // Transient network / 408 / 429 / 5xx must keep pending draft locked for safe idempotent retry
+  assert.equal(shouldClearMobilePendingSubmit(new ReplenishmentHttpError('超时', 408, 'TIMEOUT')), false);
+  assert.equal(shouldClearMobilePendingSubmit(new ReplenishmentHttpError('限流', 429, 'RATE_LIMIT')), false);
+  assert.equal(shouldClearMobilePendingSubmit(new ReplenishmentHttpError('服务异常', 502, 'BAD_GATEWAY')), false);
+  assert.equal(shouldClearMobilePendingSubmit(new TypeError('Failed to fetch')), false);
 });

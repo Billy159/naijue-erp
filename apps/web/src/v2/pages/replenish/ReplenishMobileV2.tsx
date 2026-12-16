@@ -15,16 +15,22 @@ import { UiButton, UiModal } from '../../ui/controls.tsx';
 import { UiAlertBar } from '../../ui/Drawer.tsx';
 import { UiFilterInput } from '../../ui/filters.tsx';
 import { UiCellLink, UiStatusTag } from '../../ui/list.tsx';
-import { buildOrderedStoreChoices } from './model.ts';
+import {
+  buildOrderedStoreChoices,
+  loadMobilePendingCreate,
+  mobilePendingTokenScope,
+  removeMobilePendingCreate,
+  saveMobilePendingCreate,
+  shouldClearMobilePendingSubmit,
+  type MobileCartItem as CartItem,
+} from './model.ts';
 
-interface CartItem { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly sizeName: string; readonly quantity: number; readonly stockRef: string | null; }
-interface PendingMobileCreate { key: string; hallId: string; authorName: string; note: string; cart: Record<string, CartItem>; }
 interface WithdrawConfirmTarget { readonly id: string; readonly number: string; readonly hallId: string; readonly isRetry?: boolean; }
 interface SearchCacheEntry { readonly items: readonly ReplenishmentProductStockDto[]; readonly complete: boolean; readonly ts: number; }
 
 const LS_HALL = 'naijue.replenish.public.hallId', LS_AUTHOR = 'naijue.replenish.public.author';
 const COOKIE_HALL = 'nj_replenish_pub_hall', COOKIE_AUTHOR = 'nj_replenish_pub_author', COOKIE_MAX_AGE_SEC = 365 * 24 * 3600;
-const LS_RETRY_PREFIX = 'naijue.replenish.public.retry.', LS_PENDING_CREATE_PREFIX = 'naijue.replenish.public.pendingCreate.';
+const LS_RETRY_PREFIX = 'naijue.replenish.public.retry.';
 const SEARCH_CACHE_TTL_MS = 45_000, SEARCH_PAGE_LIMIT = 10;
 
 function readCookieValue(name: string): string {
@@ -59,21 +65,7 @@ const colorLabelOf = (c: { readonly colorName: string; readonly fitName: string 
   return sf && sf !== '均码' && sf !== '标准' ? `${c.colorName}/${sf}` : c.colorName;
 };
 
-function loadMobilePendingCreate(): PendingMobileCreate | null {
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (!k || !k.startsWith(LS_PENDING_CREATE_PREFIX)) continue;
-      const p = JSON.parse(localStorage.getItem(k) ?? 'null') as Partial<PendingMobileCreate> | null;
-      if (p && typeof p.key === 'string' && p.key && typeof p.hallId === 'string' && typeof p.authorName === 'string' && typeof p.note === 'string' && p.cart && typeof p.cart === 'object') {
-        return { key: p.key, hallId: p.hallId, authorName: p.authorName, note: p.note, cart: p.cart as Record<string, CartItem> };
-      }
-    }
-  } catch {}
-  return null;
-}
-const saveMobilePendingCreate = (v: PendingMobileCreate) => { try { localStorage.setItem(`${LS_PENDING_CREATE_PREFIX}${v.key}`, JSON.stringify(v)); } catch {} };
-const removeMobilePendingCreate = (key: string) => { try { localStorage.removeItem(`${LS_PENDING_CREATE_PREFIX}${key}`); } catch {} };
+const newMobileSubmitKey = () => `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 function readMobileRetries(): WithdrawConfirmTarget[] {
   const out: WithdrawConfirmTarget[] = [];
@@ -105,7 +97,8 @@ function groupDetailLines(lines: readonly ReplenishmentPublicLineDto[]) {
 
 export function ReplenishMobileV2({ token, client: providedClient }: { readonly token?: string; readonly client?: PublicReplenishmentClient }) {
   const client = useMemo(() => providedClient ?? createPublicReplenishmentClient(token ?? ''), [providedClient, token]);
-  const savedPending = useRef(loadMobilePendingCreate()).current;
+  const tokenScope = useMemo(() => mobilePendingTokenScope(token), [token]);
+  const savedPending = useRef(loadMobilePendingCreate(tokenScope)).current;
   const [subTab, setSubTab] = useState<'form' | 'list'>('form');
   const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]);
   const [hallId, setHallId] = useState(() => savedPending?.hallId ?? readMobilePref(LS_HALL, COOKIE_HALL));
@@ -127,6 +120,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
   const [retryWithdraws, setRetryWithdraws] = useState<readonly WithdrawConfirmTarget[]>(readMobileRetries);
   const [listTick, setListTick] = useState(0);
   const [withdrawConfirm, setWithdrawConfirm] = useState<WithdrawConfirmTarget | null>(null);
+  const [abandonConfirmOpen, setAbandonConfirmOpen] = useState(false);
   const [expandedOrders, setExpandedOrders] = useState<ReadonlySet<string>>(() => new Set());
   const [detailById, setDetailById] = useState<Record<string, ReplenishmentPublicOrderDetailDto>>({});
   const [detailLoadingIds, setDetailLoadingIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -145,7 +139,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
   const searchSeqRef = useRef(0);
   const searchAbortRef = useRef<AbortController | null>(null);
   const searchCacheRef = useRef<Map<string, SearchCacheEntry>>(new Map());
-  const submitKey = useRef(savedPending?.key ?? `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  const submitKey = useRef(savedPending?.key ?? newMobileSubmitKey());
 
   const orderedStores = useMemo(() => buildOrderedStoreChoices(stores, null), [stores]);
   const storeById = useMemo(() => new Map(stores.map(s => [s.hallId, s])), [stores]);
@@ -226,7 +220,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     return () => { cancelled = true; };
   }, [hallId, subTab, listTick, client]);
 
-  useEffect(() => { if (!pendingSubmit) submitKey.current = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, cart, pendingSubmit]);
+  useEffect(() => { if (!pendingSubmit) submitKey.current = newMobileSubmitKey(); }, [hallId, authorName, note, cart, pendingSubmit]);
   useEffect(() => { writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, authorName); }, [authorName]);
   useEffect(() => {
     if (subTab !== 'list') return;
@@ -410,6 +404,14 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     });
   };
 
+  const abandonPendingSubmit = () => {
+    removeMobilePendingCreate(tokenScope, submitKey.current);
+    setPendingSubmit(false);
+    setAbandonConfirmOpen(false);
+    submitKey.current = newMobileSubmitKey();
+    showToast('已放弃待提交草稿，现可重新编辑提交', 'info');
+  };
+
   const submit = async () => {
     const items = Object.values(cart).map(i => ({ skuId: i.skuId, quantity: i.quantity }));
     if (!hallId) { showToast('请选择所属门店', 'warning'); return; }
@@ -417,12 +419,12 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
     setBusy(true);
     setPendingSubmit(true);
     const reqKey = submitKey.current;
-    saveMobilePendingCreate({ key: reqKey, hallId, authorName, note, cart });
+    saveMobilePendingCreate(tokenScope, { key: reqKey, hallId, authorName, note, cart });
     try {
       const r = await client.createOrder({ hallId, authorName, note, clientRequestKey: reqKey, items });
-      removeMobilePendingCreate(reqKey);
+      removeMobilePendingCreate(tokenScope, reqKey);
       setPendingSubmit(false);
-      submitKey.current = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      submitKey.current = newMobileSubmitKey();
       setCart({});
       setNote('');
       setActiveProduct(null);
@@ -439,9 +441,10 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
       );
       setListTick(v => v + 1);
     } catch (e) {
-      if (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429) {
-        removeMobilePendingCreate(reqKey);
+      if (shouldClearMobilePendingSubmit(e)) {
+        removeMobilePendingCreate(tokenScope, reqKey);
         setPendingSubmit(false);
+        submitKey.current = newMobileSubmitKey();
       }
       showToast(e instanceof Error ? e.message : '提交失败，请重试确认', 'warning');
     } finally {
@@ -640,12 +643,39 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
         ) : null}
       </UiModal>
 
+      <UiModal
+        visible={abandonConfirmOpen}
+        className="mrp-modal"
+        width={340}
+        title="确认放弃待提交草稿？"
+        onCancel={() => setAbandonConfirmOpen(false)}
+        footer={(
+          <>
+            <UiButton onClick={() => setAbandonConfirmOpen(false)}>先不放弃</UiButton>
+            <UiButton type="primary" status="danger" onClick={abandonPendingSubmit}>确认放弃</UiButton>
+          </>
+        )}
+      >
+        <div className="mrp-modal-stack">
+          <p className="mrp-modal-copy">
+            放弃后将解除表单锁定并换发新的提交编号，当前已选商品和备注仍会保留在页面中，方便重新核对提交。
+          </p>
+          <UiAlertBar tone="warning" label="提醒">
+            请先到「本店进度」确认刚才没有下单成功，避免重复提交补货单。
+          </UiAlertBar>
+        </div>
+      </UiModal>
+
       {subTab === 'form' ? (
         <>
           <div className="mrp-body">
             {retryBanners}
             {pendingSubmit && !busy ? (
-              <UiAlertBar tone="warning" label="待确认">
+              <UiAlertBar
+                tone="warning"
+                label="待确认"
+                actions={<UiButton disabled={busy} onClick={() => setAbandonConfirmOpen(true)}>放弃待提交草稿</UiButton>}
+              >
                 上次提交没收到服务器回复，已锁住当前内容防止重复下单；请直接点底部「重试确认提交」核实结果。
               </UiAlertBar>
             ) : null}

@@ -159,7 +159,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       return { hallId: hall ? uuid(hall, "hallId") : null, canViewProfit,
         ...resolveAnalysisDates(period, now(), singleQueryStr(q.startDate, "startDate"), singleQueryStr(q.endDate, "endDate")) };
     };
-    const canProfit = (s: RoleSubject) => hasAnyStaffRole(s, "ADMIN", "FINANCE");
+    const canProfit = (s: RoleSubject) => hasAnyStaffRole(s, "ADMIN", "WAREHOUSE", "FINANCE");
 
     app.get("/dispatch-reference/analysis/meta", async (req, reply) => {
       const auth = await requireReadPrincipal(req, reply);

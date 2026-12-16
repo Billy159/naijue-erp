@@ -62,6 +62,16 @@ export function PurchaseListV2(p: {
     setBusy(true); setListError('');
     void p.client.readList(snap, targetPage, targetPageSize, signal).then(res => {
       if (signal.aborted) return;
+      const total = Number(res.exactTotal);
+      const currentPage = res.page ?? targetPage;
+      const sizeNow = res.pageSize || targetPageSize;
+      if (res.items.length === 0 && Number.isSafeInteger(total) && total > 0 && currentPage > 1 && sizeNow > 0) {
+        const safePage = Math.max(1, Math.ceil(total / sizeNow));
+        if (safePage < currentPage) {
+          execute(snap, safePage, sizeNow as TransferPageSize, reason);
+          return;
+        }
+      }
       lastExactTotalRef.current = res.exactTotal;
       setPageSize(res.pageSize as TransferPageSize); setPageData(res); setListSeq(s => s + 1);
       if (reason !== 'page') { totalsFilterRef.current = snap; setApplied(snap); setTotalsQuerySeq(s => s + 1); }

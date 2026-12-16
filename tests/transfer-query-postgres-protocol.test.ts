@@ -312,6 +312,7 @@ test("transfer pg query: restricted filter references use identical whole-clause
                 assert.deepEqual(parameters, [ids.hall, ids.fromWarehouse, ids.account, ids.otherHall, ids.toWarehouse, ids.hall, "SALESPERSON", [ids.fromWarehouse]]);
                 assert.match(sql, /EXISTS \(SELECT 1 FROM naijue_erp.transfer_header h/);
                 assert.match(sql, /\(fw.hall_id = \$1::uuid AND h.from_warehouse_id = \$2::uuid AND h.created_by_account_id = \$3::uuid\) OR \(tw.hall_id = \$4::uuid AND h.to_warehouse_id = \$5::uuid AND h.created_hall_id = \$6::uuid AND h.created_role = \$7\)/);
+                assert.ok(sql.includes("AND h.status <> 'VOID'"));
                 assert.match(sql, /AND \(h.from_warehouse_id = w.id OR h.to_warehouse_id = w.id\)\) AND w.enabled = true AND w.id = ANY\(\$8::uuid\[\]\)/);
                 assert.ok(!/creator.hall_id|creator.role|inventory_balance|FOR UPDATE/.test(sql));
                 relation = sql.slice(sql.indexOf("FROM naijue_erp.warehouse w"));

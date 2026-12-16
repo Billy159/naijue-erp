@@ -76,3 +76,53 @@
   line-height: 18px;
   margin-top: -4px;
 }
+
+/* Legacy fallback (Chrome 86-104 / Safari 14-15) when CSS container queries are unsupported.
+   Viewport breakpoints mirror @container widths plus desktop sidebar and page inset (~220px). */
+@supports not (container-type: inline-size) {
+  @media (min-width: 640px) {
+    .nj-filter-line--2, .nj-filter-line--3, .nj-filter-line--4 {
+      grid-template-columns: minmax(220px, 1.2fr) minmax(180px, 1fr);
+    }
+    .nj-filter-line--5 { grid-template-columns: minmax(224px, 1.2fr) minmax(178px, 1fr); }
+    .nj-filter-line--6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (min-width: 730px) {
+    .nj-filter-bar--1 > .nj-filter-actions { grid-area: 1 / 2; }
+  }
+  @media (min-width: 790px) {
+    .nj-filter-line--3 {
+      grid-template-columns: minmax(240px, 1.45fr) minmax(140px, .85fr) minmax(160px, 1fr);
+    }
+  }
+  @media (min-width: 890px) {
+    .nj-filter-bar--2 > .nj-filter-actions { grid-area: 1 / 2; }
+    .nj-filter-line--5 { grid-template-columns: minmax(230px, 1.2fr) repeat(2, minmax(180px, 1fr)); }
+  }
+  @media (min-width: 940px) {
+    .nj-filter-line--6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (min-width: 950px) {
+    .nj-filter-line--4 {
+      grid-template-columns: minmax(240px, 1.45fr) minmax(140px, .85fr) repeat(2, minmax(160px, 1fr));
+    }
+  }
+  @media (min-width: 1060px) {
+    .nj-filter-bar--3 > .nj-filter-actions { grid-area: 1 / 2; }
+  }
+  @media (min-width: 1120px) {
+    .nj-filter-line--5 { grid-template-columns: minmax(228px, 1.28fr) minmax(180px, 1.14fr) minmax(148px, .78fr) repeat(2, minmax(160px, 1fr)); }
+  }
+  @media (min-width: 1220px) {
+    .nj-filter-line--6 { grid-template-columns: minmax(122px, .92fr) minmax(122px, .92fr) minmax(144px, 1.15fr) minmax(108px, .78fr) repeat(2, minmax(134px, 1fr)); }
+  }
+  @media (min-width: 1230px) {
+    .nj-filter-bar--4 > .nj-filter-actions { grid-area: 1 / 2; }
+  }
+  @media (min-width: 1340px) {
+    .nj-filter-bar--6 > .nj-filter-actions { grid-area: 1 / 2; }
+  }
+  @media (min-width: 1370px) {
+    .nj-filter-bar--5 > .nj-filter-actions { grid-area: 1 / 2; }
+  }
+}

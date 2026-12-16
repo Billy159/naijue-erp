@@ -6,7 +6,14 @@
   container-type: inline-size;
   width: 100%;
 }
-.nj-filters :is(button,input,select,textarea),.nj-popup :is(button,input,select,textarea) {
+.nj-filters button,
+.nj-filters input,
+.nj-filters select,
+.nj-filters textarea,
+.nj-popup button,
+.nj-popup input,
+.nj-popup select,
+.nj-popup textarea {
   font-family: inherit;
 }
 .nj-filter-grid {
@@ -15,13 +22,15 @@
   row-gap: var(--nj-filter-row-gap);
   align-items: end;
 }
-:is(.nj-field,.nj-filter-control) {
+.nj-field,
+.nj-filter-control {
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--nj-field-gap);
 }
-:is(.nj-field,.nj-filter-control) > label {
+.nj-field > label,
+.nj-filter-control > label {
   display: block;
   font-size: var(--nj-font-size-small);
   font-weight: var(--nj-font-weight-regular);
@@ -71,7 +80,10 @@
   font-weight: var(--nj-font-weight-medium);
 }
 .nj-theme.arco-btn.nj-filter-disclosure > * { margin: 0; }
-.nj-theme.arco-btn.nj-filter-disclosure:is(:hover,:active,.has-values,[aria-expanded=true]) {
+.nj-theme.arco-btn.nj-filter-disclosure:hover,
+.nj-theme.arco-btn.nj-filter-disclosure:active,
+.nj-theme.arco-btn.nj-filter-disclosure.has-values,
+.nj-theme.arco-btn.nj-filter-disclosure[aria-expanded=true] {
   background: var(--nj-color-primary-surface);
   border-color: var(--nj-color-primary-border);
   color: var(--nj-color-primary);
@@ -98,7 +110,9 @@
   height: 12px;
   color: var(--nj-color-text-muted);
 }
-.nj-original-caret.is-open,:is(.nj-field,.nj-filter-control) .arco-select-open .nj-original-caret {
+.nj-original-caret.is-open,
+.nj-field .arco-select-open .nj-original-caret,
+.nj-filter-control .arco-select-open .nj-original-caret {
   color: var(--nj-color-primary);
 }
 .nj-advanced-fields {
@@ -107,13 +121,27 @@
 .nj-advanced-fields[hidden] {
   display: none;
 }
-:is(.nj-field,.nj-filter-control) .arco-select,:is(.nj-field,.nj-filter-control) .arco-input-wrapper,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper,:is(.nj-field,.nj-filter-control) > .arco-input {
+.nj-field .arco-select,
+.nj-filter-control .arco-select,
+.nj-field .arco-input-wrapper,
+.nj-filter-control .arco-input-wrapper,
+.nj-field .arco-input-inner-wrapper,
+.nj-filter-control .arco-input-inner-wrapper,
+.nj-field > .arco-input,
+.nj-filter-control > .arco-input {
   width: 100%;
   min-height: var(--nj-control-height);
   border-radius: var(--nj-radius-control);
   font-size: var(--nj-font-size-body);
 }
-:is(.nj-field,.nj-filter-control) .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-input-wrapper,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper,:is(.nj-field,.nj-filter-control) > .arco-input {
+.nj-field .arco-select-view,
+.nj-filter-control .arco-select-view,
+.nj-field .arco-input-wrapper,
+.nj-filter-control .arco-input-wrapper,
+.nj-field .arco-input-inner-wrapper,
+.nj-filter-control .arco-input-inner-wrapper,
+.nj-field > .arco-input,
+.nj-filter-control > .arco-input {
   height: var(--nj-control-height);
   min-height: var(--nj-control-height);
   border: 1px solid transparent;
@@ -123,71 +151,119 @@
   padding-right: var(--nj-space-8);
   box-sizing: border-box;
 }
-:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper {
+.nj-field .arco-input-inner-wrapper,
+.nj-filter-control .arco-input-inner-wrapper {
   display: flex;
   align-items: center;
   box-sizing: border-box;
 }
-:is(.nj-field,.nj-filter-control) .arco-select-view:hover,:is(.nj-field,.nj-filter-control) .arco-input-wrapper:hover,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper:hover,:is(.nj-field,.nj-filter-control) > .arco-input:hover {
+.nj-field .arco-select-view:hover,
+.nj-filter-control .arco-select-view:hover,
+.nj-field .arco-input-wrapper:hover,
+.nj-filter-control .arco-input-wrapper:hover,
+.nj-field .arco-input-inner-wrapper:hover,
+.nj-filter-control .arco-input-inner-wrapper:hover,
+.nj-field > .arco-input:hover,
+.nj-filter-control > .arco-input:hover {
   background: var(--nj-color-fill-hover);
 }
-:is(.nj-field,.nj-filter-control) .arco-select-focused .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-select-open .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-input-wrapper-focus,:is(.nj-field,.nj-filter-control) .arco-input-inner-wrapper-focus,:is(.nj-field,.nj-filter-control) > .arco-input:focus {
+.nj-field .arco-select-focused .arco-select-view,
+.nj-filter-control .arco-select-focused .arco-select-view,
+.nj-field .arco-select-open .arco-select-view,
+.nj-filter-control .arco-select-open .arco-select-view,
+.nj-field .arco-input-wrapper-focus,
+.nj-filter-control .arco-input-wrapper-focus,
+.nj-field .arco-input-inner-wrapper-focus,
+.nj-filter-control .arco-input-inner-wrapper-focus,
+.nj-field > .arco-input:focus,
+.nj-filter-control > .arco-input:focus {
   border-color: var(--nj-color-primary)!important;
   background: var(--nj-color-surface)!important;
   box-shadow: var(--nj-focus-ring);
 }
-:is(.nj-field,.nj-filter-control) .arco-input {
+.nj-field .arco-input,
+.nj-filter-control .arco-input {
   font-size: var(--nj-font-size-body);
   line-height: calc(var(--nj-control-height) - 2px);
   height: calc(var(--nj-control-height) - 2px);
   padding: 0;
 }
-:is(.nj-field,.nj-filter-control) .arco-input::placeholder,:is(.nj-field,.nj-filter-control) .arco-select-view-placeholder,:is(.nj-field,.nj-filter-control) .arco-select-view-input::placeholder,:is(.nj-field,.nj-filter-control) .arco-input-tag-input::placeholder {
+.nj-field .arco-input::placeholder,
+.nj-filter-control .arco-input::placeholder,
+.nj-field .arco-select-view-placeholder,
+.nj-filter-control .arco-select-view-placeholder,
+.nj-field .arco-select-view-input::placeholder,
+.nj-filter-control .arco-select-view-input::placeholder,
+.nj-field .arco-input-tag-input::placeholder,
+.nj-filter-control .arco-input-tag-input::placeholder {
   color: var(--nj-color-text-muted);
   font-family: inherit;
   font-size: var(--nj-font-size-body);
   font-weight: var(--nj-font-weight-regular);
 }
-:is(.nj-field,.nj-filter-control) .arco-select-view-input,:is(.nj-field,.nj-filter-control) .arco-input-tag-input,:is(.nj-field,.nj-filter-control) .arco-select-view-value {
+.nj-field .arco-select-view-input,
+.nj-filter-control .arco-select-view-input,
+.nj-field .arco-input-tag-input,
+.nj-filter-control .arco-input-tag-input,
+.nj-field .arco-select-view-value,
+.nj-filter-control .arco-select-view-value {
   font-family: inherit;
   font-size: var(--nj-font-size-body);
   font-weight: var(--nj-font-weight-regular);
 }
-:is(.nj-field,.nj-filter-control) .arco-input-tag-input {
+.nj-field .arco-input-tag-input,
+.nj-filter-control .arco-input-tag-input {
   height: var(--nj-tag-height);
   line-height: var(--nj-tag-height);
 }
 /* Own the inset at the Select surface;
 Arco's size rules otherwise add it again inside InputTag. */
-:is(.nj-field,.nj-filter-control) .arco-select.arco-select-multiple .arco-select-view,:is(.nj-field,.nj-filter-control) .arco-select.arco-select-single .arco-select-view {
+.nj-field .arco-select.arco-select-multiple .arco-select-view,
+.nj-filter-control .arco-select.arco-select-multiple .arco-select-view,
+.nj-field .arco-select.arco-select-single .arco-select-view,
+.nj-filter-control .arco-select.arco-select-single .arco-select-view {
   height: var(--nj-control-height);
   padding: 0 var(--nj-space-8) 0 var(--nj-space-9);
   font-size: var(--nj-font-size-body);
 }
-:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag,:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag-view,:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag-inner {
+.nj-field .arco-select .arco-select-view .arco-input-tag,
+.nj-filter-control .arco-select .arco-select-view .arco-input-tag,
+.nj-field .arco-select .arco-select-view .arco-input-tag-view,
+.nj-filter-control .arco-select .arco-select-view .arco-input-tag-view,
+.nj-field .arco-select .arco-select-view .arco-input-tag-inner,
+.nj-filter-control .arco-select .arco-select-view .arco-input-tag-inner {
   margin: 0;
   padding: 0;
 }
-:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag-view {
+.nj-field .arco-select .arco-select-view .arco-input-tag-view,
+.nj-filter-control .arco-select .arco-select-view .arco-input-tag-view {
   min-height: calc(var(--nj-control-height) - 2px);
 }
-:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view input.arco-input-tag-input,:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view input.arco-select-view-input,:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-input-tag-input-mirror {
+.nj-field .arco-select .arco-select-view input.arco-input-tag-input,
+.nj-filter-control .arco-select .arco-select-view input.arco-input-tag-input,
+.nj-field .arco-select .arco-select-view input.arco-select-view-input,
+.nj-filter-control .arco-select .arco-select-view input.arco-select-view-input,
+.nj-field .arco-select .arco-select-view .arco-input-tag-input-mirror,
+.nj-filter-control .arco-select .arco-select-view .arco-input-tag-input-mirror {
   padding: 0;
   font-family: inherit;
   font-size: var(--nj-font-size-body);
   font-weight: var(--nj-font-weight-regular);
   line-height: var(--nj-tag-height);
 }
-:is(.nj-field,.nj-filter-control) .arco-select .arco-select-view .arco-select-suffix {
+.nj-field .arco-select .arco-select-view .arco-select-suffix,
+.nj-filter-control .arco-select .arco-select-view .arco-select-suffix {
   padding: 0;
 }
-:is(.nj-field,.nj-filter-control) .arco-input-tag-inner {
+.nj-field .arco-input-tag-inner,
+.nj-filter-control .arco-input-tag-inner {
   gap: var(--nj-tag-gap);
   flex-wrap: nowrap;
   padding-top: 0;
   padding-bottom: 0;
 }
-:is(.nj-field,.nj-filter-control) .arco-select-tag {
+.nj-field .arco-select-tag,
+.nj-filter-control .arco-select-tag {
   height: var(--nj-tag-height);
   line-height: calc(var(--nj-tag-height) - 2px);
   padding: 0 var(--nj-space-6);
@@ -200,10 +276,12 @@ Arco's size rules otherwise add it again inside InputTag. */
   color: var(--nj-color-text);
   background: var(--nj-color-surface);
 }
-:is(.nj-field,.nj-filter-control) .arco-select-tag .arco-tag-close-btn {
+.nj-field .arco-select-tag .arco-tag-close-btn,
+.nj-filter-control .arco-select-tag .arco-tag-close-btn {
   display: none;
 }
-:is(.nj-field,.nj-filter-control) .arco-select-tag:has(.nj-select-more) {
+.nj-field .arco-select-tag:has(.nj-select-more),
+.nj-filter-control .arco-select-tag:has(.nj-select-more) {
   background:transparent;
   border:0;
   padding:0 1px;
@@ -211,12 +289,14 @@ Arco's size rules otherwise add it again inside InputTag. */
   max-width: none;
   flex-shrink: 0;
 }
-:is(.nj-field,.nj-filter-control) .arco-tag-content {
+.nj-field .arco-tag-content,
+.nj-filter-control .arco-tag-content {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:is(.nj-field,.nj-filter-control) .arco-select-arrow-icon svg {
+.nj-field .arco-select-arrow-icon svg,
+.nj-filter-control .arco-select-arrow-icon svg {
   transition: none!important;
 }
 .nj-select-panel {
@@ -513,7 +593,12 @@ Arco's size rules otherwise add it again inside InputTag. */
 }
 
 .nj-filter-control { position: relative; }
-.nj-filter-control:is(.is-full,.is-typing) :is(.arco-select-tag,.arco-tag,.nj-select-more) { display: none !important; }
+.nj-filter-control.is-full .arco-select-tag,
+.nj-filter-control.is-full .arco-tag,
+.nj-filter-control.is-full .nj-select-more,
+.nj-filter-control.is-typing .arco-select-tag,
+.nj-filter-control.is-typing .arco-tag,
+.nj-filter-control.is-typing .nj-select-more { display: none !important; }
 .nj-filter-control.is-typing .arco-input-tag-input { width: 100% !important; }
 .nj-filter-control.is-full input { caret-color: transparent; }
 .nj-all-summary {
@@ -529,7 +614,9 @@ Arco's size rules otherwise add it again inside InputTag. */
 .nj-choice .nj-meta-warning { color: var(--nj-color-warning-text); }
 
 /* One trailing action per filter. Keep its space reserved when hidden. */
-:is(.nj-filter-control,.nj-date-control,.nj-product-input) > button.nj-field-clear {
+.nj-filter-control > button.nj-field-clear,
+.nj-date-control > button.nj-field-clear,
+.nj-product-input > button.nj-field-clear {
   position: absolute;
   top: 50%;
   right: 4px;
@@ -545,14 +632,21 @@ Arco's size rules otherwise add it again inside InputTag. */
   text-align: center;
   cursor: pointer;
 }
-:is(.nj-filter-control,.nj-date-control,.nj-product-input) > button.nj-field-clear:hover {
+.nj-filter-control > button.nj-field-clear:hover,
+.nj-date-control > button.nj-field-clear:hover,
+.nj-product-input > button.nj-field-clear:hover {
   color: var(--nj-color-text);
 }
+.nj-filter-control.nj-has-clear .nj-original-caret,
+.nj-date-control.nj-has-clear .nj-original-caret,
+.nj-product-input.nj-has-clear > svg { visibility: hidden; }
 .nj-filter-control:has(> .nj-field-clear) .nj-original-caret,
 .nj-date-control:has(> .nj-field-clear) .nj-original-caret,
 .nj-product-input:has(> .nj-field-clear) > svg { visibility: hidden; }
 @media (hover: hover) and (pointer: fine) {
-  :is(.nj-filter-control,.nj-date-control,.nj-product-input):not(:hover,:focus-within,.open,.is-open):not(:has(.arco-select-open)) > .nj-field-clear {
+  .nj-filter-control:not(:hover):not(:focus-within):not(.open):not(.is-open) > .nj-field-clear,
+  .nj-date-control:not(:hover):not(:focus-within):not(.open):not(.is-open) > .nj-field-clear,
+  .nj-product-input:not(:hover):not(:focus-within):not(.open):not(.is-open) > .nj-field-clear {
     opacity: 0;
     pointer-events: none;
   }

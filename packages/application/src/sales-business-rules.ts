@@ -149,6 +149,27 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
     } else requireDomain(lines.every((line, index) => ((retained || previous?.lines.some(old => old.isCurrent && sameSalesLinePricingFacts(old, line))) && line.allocatedDiscount === null) || line.allocatedDiscount === shares[index]), "DISCOUNT_ALLOCATION_MISMATCH", "Allocated discounts must match stable largest-remainder calculation");
     requireDomain(document.header.grossAmount === gross && document.header.netDue === gross - discount,
       "DOCUMENT_AMOUNT_MISMATCH", "Header gross/net must exactly match signed line economics");
+    if (forbidGiftAndZeroPrice && discount > 0n && historicalSigned) {
+      const hasNullAllocation = lines.some(line => line.allocatedDiscount === null);
+      const allocatedSum = hasNullAllocation ? 0n : lines.reduce((sum, line) => sum + line.allocatedDiscount!, 0n);
+      requireDomain(
+        !hasNullAllocation && allocatedSum === discount,
+        "BELOW_MINIMUM_PRICE",
+        "历史签名单缺少完整抹零分摊明细，营业员无法审核，请联系仓库人员、财务人员或管理员审核",
+      );
+    }
+    if (forbidGiftAndZeroPrice) {
+      for (const [index, line] of lines.entries()) {
+        if (line.quantity <= 0n) continue;
+        const effectiveAllocated = historicalSigned ? (line.allocatedDiscount ?? 0n) : shares[index]!;
+        const netLineAmount = line.lineAmount - effectiveAllocated;
+        requireDomain(
+          netLineAmount > 0n,
+          "SALESPERSON_GIFT_OR_ZERO_PRICE_APPROVE_FORBIDDEN",
+          "包含赠品或抹零后 0 元商品的销货单，营业员无法审核，请保存草稿并联系仓库人员、财务人员或管理员审核",
+        );
+      }
+    }
     if (enforceMinimumPrice) {
       for (const [index, line] of lines.entries()) {
         if (line.isGift === true || line.quantity <= 0n) continue;

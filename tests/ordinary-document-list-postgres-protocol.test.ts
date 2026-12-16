@@ -410,6 +410,10 @@ test('maintained EXACT27 totals use only certified source and preserve original 
         assert.equal(answer.totals.netDue, 200n);
         const sql = c.calls.find(x => x.sql.includes('ordinary-document:totals:sales'))!.sql;
         assert.match(sql, /standard_business_ready\(\)/);
+        if (mode !== 'absent') {
+            const certSql = c.calls.find(x => x.sql.includes('ordinary-document:maintained-certified'))!.sql;
+            assert.match(certSql, /pg_catalog\.pg_get_functiondef\(pg_catalog\.to_regprocedure\('naijue_erp\.refresh_sales_maintained_totals_v1\(uuid\[\]\)'\)\) NOT LIKE '%is_gift IS FALSE%'/);
+        }
         if (mode === 'certified') {
             assert.ok(sql.includes(`JOIN naijue_erp.sales_maintained_totals_v1 l ON l.document_id=h.id`));
             assert.ok(sql.includes('missing_maintained'));
@@ -417,6 +421,8 @@ test('maintained EXACT27 totals use only certified source and preserve original 
         }
         else
             assert.ok(sql.includes(`JOIN naijue_erp.sales_line l ON l.sales_id=h.id AND l.is_current`));
+        const pageSql = c.calls.find(x => x.sql.includes('ordinary-document:initial-page:sales'))!.sql;
+        assert.match(pageSql, /pl\.quantity>0 AND \(pl\.line_amount - coalesce\(pl\.allocated_discount,0\)\)<=0/);
     }
 });
 test('maintained EXACT27 totals fall back to live line aggregation when any matched document with lines is missing from maintained totals', async () => {

@@ -179,15 +179,36 @@ test('successful password change clears all scopes and requires explicit fresh l
   assert.equal(s.changes.at(-1)?.reason, 'password-changed'); s.model.dispose();
 });
 test('old-password/policy rejection retain verified identity, real expiry/uncertain writes clear it', async () => {
-  for (const kind of ['credentials', 'password-rejected', 'busy', 'unauthenticated', 'network'] as const) {
+  for (const kind of ['credentials', 'password-rejected', 'busy', 'client', 'unauthenticated', 'network'] as const) {
     const s = controller(client({ changeOwnPassword: async () => { throw new AuthClientError(kind); } }));
     await s.model.login(credentials); const scope = s.readContext.createScope('SYNTHETIC-READ');
     await s.model.changeOwnPassword({ currentPassword: 'synthetic-old', newPassword: 'synthetic-new' });
     assert.equal(s.model.getSnapshot().error?.kind, kind);
-    const keepIdentity = kind === 'credentials' || kind === 'password-rejected' || kind === 'busy';
+    const keepIdentity = kind === 'credentials' || kind === 'password-rejected' || kind === 'busy' || kind === 'client';
     assert.equal(s.model.getSnapshot().principal !== null, keepIdentity);
     assert.equal(scope.active, keepIdentity); s.model.dispose();
   }
+});
+test('client pre-flight error during changeOwnPassword preserves principal, avoids uncertain logout, and uses generic copy', async () => {
+  const s = controller(client({ changeOwnPassword: async () => { throw new AuthClientError('client'); } }));
+  await s.model.login(credentials);
+  const loggedInPrincipal = s.model.getSnapshot().principal;
+  assert.ok(loggedInPrincipal);
+  const scope = s.readContext.createScope('SYNTHETIC-CLIENT-ERROR-READ');
+  const changesBefore = s.changes.length;
+
+  const ok = await s.model.changeOwnPassword({ currentPassword: 'synthetic-old', newPassword: 'synthetic-new' });
+  const snap = s.model.getSnapshot();
+  assert.equal(ok, false);
+  assert.equal(snap.phase, 'error');
+  assert.equal(snap.operation, 'password');
+  assert.equal(snap.error?.kind, 'client');
+  assert.equal(snap.error?.message, '当前浏览器未能发起请求，请刷新页面或更换新版浏览器重试。');
+  assert.deepEqual(snap.principal, loggedInPrincipal);
+  assert.equal(snap.notice, null);
+  assert.equal(scope.active, true);
+  assert.equal(s.changes.length, changesBefore);
+  s.model.dispose();
 });
 test('logout failure is not success, cancellation/disposal/expiry clear host context and detach late responses', async () => {
   const s = controller(client({ logout: async () => { throw new Error('SYNTHETIC-PRIVATE-PROVIDER-DETAIL'); } }));

@@ -146,7 +146,18 @@ export function ReplenishListV2(p: {
     if (f.hallId) commitRecentStores({ store: [f.hallId] });
     void p.client.listOrders({ ...f, page: nextPage, pageSize: nextSize }, signal).then(res => {
       if (signal.aborted) return;
-      setApplied({ ...f }); setPage(nextPage); setPageSize(nextSize);
+      const total = res.totalCount;
+      const currentPage = res.page ?? nextPage;
+      const sizeNow = (res.pageSize || nextSize) as 20 | 50 | 100 | 200;
+      if (res.items.length === 0 && total > 0 && currentPage > 1 && sizeNow > 0) {
+        const safePage = Math.max(1, Math.ceil(total / sizeNow));
+        if (safePage < currentPage) {
+          setPage(safePage);
+          loadList(f, safePage, sizeNow);
+          return;
+        }
+      }
+      setApplied({ ...f }); setPage(currentPage); setPageSize(sizeNow);
       setPageData(res); setSelectedIds(new Set()); setBatchNotice(''); fetchPendingTotal();
     }, err => {
       if (signal.aborted) return;
@@ -155,7 +166,7 @@ export function ReplenishListV2(p: {
         failedQueryRef.current = { filter: { ...f }, page: nextPage, pageSize: nextSize };
         setError(err instanceof Error ? err.message : '补货表列表读取失败');
       }
-    }).finally(() => { if (!signal.aborted) setBusy(false); });
+    }).finally(() => { if (reqCtrl.current === ctrl && !signal.aborted) setBusy(false); });
   }, [p.client, p.scope, p.denied, fetchPendingTotal, commitRecentStores]);
 
   useEffect(() => {

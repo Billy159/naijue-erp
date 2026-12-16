@@ -68,6 +68,45 @@ test("native sales rules: unknown minimum is not known absent; exact minimum rem
   await assert.rejects(async () => rules.assertReferencesAndEconomics(giftDoc, txFacts({ ...facts, actorRole: "SALESPERSON" })), { code: "SALESPERSON_GIFT_OR_ZERO_PRICE_APPROVE_FORBIDDEN" });
   await rules.assertReferencesAndEconomics(giftDoc, txFacts({ ...facts, actorRole: "FINANCE" }));
   await rules.assertReferencesAndEconomics(giftDoc, txFacts({ ...facts, actorRole: "SALESPERSON", actorHasFinanceRole: true }));
+  // 100% orderDiscount wiping a positive line's net amount to 0 (even when product.minimumPrice is null) must be blocked for pure SALESPERSON
+  const fullDiscountDoc = {
+    ...asDoc,
+    header: { ...asDoc.header, orderDiscount: asDoc.header.grossAmount, netDue: minorAmount("0") },
+    lines: asDoc.lines.map(l => ({ ...l, allocatedDiscount: l.lineAmount })),
+    settlements: [],
+  };
+  await assert.rejects(
+    async () => rules.assertReferencesAndEconomics(fullDiscountDoc, txFacts({ ...facts, actorRole: "SALESPERSON", products: [{ ...facts.products[0]!, minimumPrice: null }] })),
+    { code: "SALESPERSON_GIFT_OR_ZERO_PRICE_APPROVE_FORBIDDEN" },
+  );
+  await rules.assertReferencesAndEconomics(fullDiscountDoc, txFacts({ ...facts, actorRole: "WAREHOUSE", products: [{ ...facts.products[0]!, minimumPrice: null }] }));
+  await rules.assertReferencesAndEconomics(fullDiscountDoc, txFacts({ ...facts, actorRole: "FINANCE", products: [{ ...facts.products[0]!, minimumPrice: null }] }));
+  // Historical signed mixed sale with orderDiscount > 0 and missing/incomplete allocatedDiscount must fail closed for pure SALESPERSON
+  const historicalSignedDoc = {
+    ...asDoc,
+    header: { ...asDoc.header, grossAmount: minorAmount("125"), orderDiscount: minorAmount("25"), netDue: minorAmount("100") },
+    lines: [
+      { ...asDoc.lines[0]!, lineNo: 1, quantity: quantity("2"), dealPrice: minorAmount("125"), lineAmount: minorAmount("250"), allocatedDiscount: null },
+      { ...asDoc.lines[0]!, id: sid("salesLine", 902), lineNo: 2, quantity: quantity("-1"), dealPrice: minorAmount("125"), lineAmount: minorAmount("-125"), allocatedDiscount: null },
+    ],
+    settlements: [{ ...asDoc.settlements[0]!, amount: minorAmount("100") }],
+  };
+  await assert.rejects(
+    async () => rules.assertReferencesAndEconomics(historicalSignedDoc, txFacts({ ...facts, actorRole: "SALESPERSON", products: [{ ...facts.products[0]!, minimumPrice: null }] }), undefined, "CUTOFF_HISTORY"),
+    { code: "BELOW_MINIMUM_PRICE" },
+  );
+  const historicalSignedBadSumDoc = {
+    ...historicalSignedDoc,
+    lines: [
+      { ...historicalSignedDoc.lines[0]!, allocatedDiscount: minorAmount("10") },
+      { ...historicalSignedDoc.lines[1]!, allocatedDiscount: minorAmount("0") },
+    ],
+  };
+  await assert.rejects(
+    async () => rules.assertReferencesAndEconomics(historicalSignedBadSumDoc, txFacts({ ...facts, actorRole: "SALESPERSON", products: [{ ...facts.products[0]!, minimumPrice: null }] }), undefined, "CUTOFF_HISTORY"),
+    { code: "BELOW_MINIMUM_PRICE" },
+  );
+  await rules.assertReferencesAndEconomics(historicalSignedDoc, txFacts({ ...facts, actorRole: "ADMIN", products: [{ ...facts.products[0]!, minimumPrice: null }] }), undefined, "CUTOFF_HISTORY");
   const returnDoc = {
     ...asDoc,
     header: { ...asDoc.header, businessType: "RETURN" as const, grossAmount: minorAmount("-250"), orderDiscount: minorAmount("0"), netDue: minorAmount("-250") },
