@@ -936,7 +936,7 @@ function EditableProductWorkbenchSession(p: {
         routeInstanceId: p.scope.routeInstanceId,
         entityId: null,
       });
-      if (!item || item.version < result.version) return '已新增，但最新资料尚未读回，请重试。';
+      if (!item || item.version < result.version) return '已新增成功，列表刷新未完成，请点重试。';
       const entry = item as CatalogueSettingsEntry;
       mergeLabels([[entry.id, entry.name]]);
       if (entry.enabled) {
@@ -1053,8 +1053,8 @@ function EditableProductWorkbenchSession(p: {
               </UiAlertBar>
             ) : null}
             {writeState.phase === 'uncertain' || writeState.phase === 'checking' ? (
-              <UiAlertBar tone="warning" label="结果确认中" actions={<><UiButton type="text" disabled={writeState.phase === 'checking'} onClick={() => void controller.recover()}>查回结果</UiButton>{writeState.phase === 'uncertain' && writeState.recovery === 'absent' ? <UiButton type="text" onClick={() => void controller.retryOriginal()}>按原请求重试</UiButton> : null}</>}>
-                {writeState.phase === 'checking' ? '网络较慢，正在自动查回保存结果…' : '保存结果尚未确认，已填内容已保留，请先查回原请求。'}
+              <UiAlertBar tone="warning" label="结果确认中" actions={<><UiButton type="text" disabled={writeState.phase === 'checking'} onClick={() => void controller.recover()}>查一下结果</UiButton>{writeState.phase === 'uncertain' && writeState.recovery === 'absent' ? <UiButton type="text" onClick={() => void controller.retryOriginal()}>重新保存</UiButton> : null}</>}>
+                {writeState.phase === 'checking' ? '网络较慢，正在自动核对是否已保存…' : '网络较慢，还不确定是否已保存；你填的内容还在，请先点「查一下结果」。'}
               </UiAlertBar>
             ) : null}
             {barcodeFeedback ? (
@@ -1283,7 +1283,7 @@ function EditableProductWorkbenchSession(p: {
               ) : null}
 
               <div style={{ display: activeTab === 'images' ? 'flex' : 'none', flexDirection: 'column', gap: 16 }}>
-                <RetouchedPhotosPanelV2 styleCode={values.productCode} images={media.images} colors={selection.colors.map(id => ({ id, label: labels.get(id) ?? id }))} onPickColors={() => setActiveTab('specs')} scope={p.scope} readOriginal={media.readOriginal} denied={deniedHttp} loading={media.loading} loadError={media.loadError} onRetryLoad={() => void media.reload()} versionMismatch={media.versionMismatch} error={media.error} pendingUploads={media.pendingUploads} onRetryUpload={media.retryUpload} onRemoveUpload={media.removeUpload} {...(media.canEdit ? { edit: { add: media.add, setMain: media.setMain, remove: media.remove } } : { unavailableEditReason: writeBusy ? '正在保存，暂不能修改图片。' : !mediaUpload ? '当前入口未接通精修图上传能力。' : '尚未确认当前商品图片版本，请重新读取。' })} />
+                <RetouchedPhotosPanelV2 styleCode={values.productCode} images={media.images} colors={selection.colors.map(id => ({ id, label: labels.get(id) ?? id }))} onPickColors={() => setActiveTab('specs')} scope={p.scope} readOriginal={media.readOriginal} denied={deniedHttp} loading={media.loading} loadError={media.loadError} onRetryLoad={() => void media.reload()} versionMismatch={media.versionMismatch} error={media.error} pendingUploads={media.pendingUploads} onRetryUpload={media.retryUpload} onRemoveUpload={media.removeUpload} {...(media.canEdit ? { edit: { add: media.add, setMain: media.setMain, remove: media.remove } } : { unavailableEditReason: writeBusy ? '正在保存，暂不能修改图片。' : !mediaUpload ? '当前入口未接通精修图上传能力。' : '图片资料还在同步中，请点刷新后再修改。' })} />
                 <MobileColorPhotosPanelV2 productId={base?.productId ?? p.productId} baseUrl={p.http.basePath} canEdit={!writeBusy} onAccessFailure={p.onAccessFailure} onSummaryChange={setMobilePhotoSummary} />
               </div>
             </div>

@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Input } from '@arco-design/web-react';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
 import { isLabelPrintActive } from '../../labels/api.ts';
-import { UiAlertBar, UiAppShell, UiButton, UiCheckbox, UiModal, UiSidebar, type UiNavigationGroup } from '../ui/index.ts';
+import { UiButton, UiCheckbox, UiModal } from '../ui/controls.tsx';
+import { UiAlertBar } from '../ui/Drawer.tsx';
+import { UiAppShell, UiSidebar, type UiNavigationGroup } from '../ui/shell.tsx';
+import { preloadV2Component } from './lazy-page.tsx';
 import {
   BRAND_MARK,
   BRAND_NAME,
@@ -28,21 +31,42 @@ import {
 import type { V2Session } from './runtime.ts';
 
 const DEFAULT_V2_ROUTE = resolveDefaultV2Entry(V2_ROUTE_REGISTRY) ?? V2_ROUTE_REGISTRY[0]!;
+const MAX_KEEP_ALIVE_PAGES = 6;
 
 interface ActiveV2Location {
   readonly entry: V2RegisteredRoute;
   readonly routeState: unknown;
+  readonly canonicalHash: string;
   readonly fallbackCanonicalHash: string | null;
+}
+
+interface KeepAliveSlot {
+  readonly entry: V2RegisteredRoute;
+  readonly routeState: unknown;
+  readonly currentHash: string;
+  readonly mountRev: number;
+  readonly lastActiveSeq: number;
+}
+
+function hasVisibleOverlayPortal(): boolean {
+  if (typeof document === 'undefined') return false;
+  for (const el of document.querySelectorAll<HTMLElement>('.arco-drawer-wrapper, .arco-modal-wrapper')) {
+    if (el.style.display !== 'none' && getComputedStyle(el).display !== 'none') return true;
+  }
+  return false;
 }
 
 function readInitialV2Location(): ActiveV2Location {
   const resolved = resolveV2Hash(location.hash, V2_ROUTE_REGISTRY);
   if (resolved.kind === 'v2') {
-    return { entry: resolved.entry, routeState: resolved.routeState, fallbackCanonicalHash: null };
+    return { entry: resolved.entry, routeState: resolved.routeState, canonicalHash: resolved.canonicalHash, fallbackCanonicalHash: null };
   }
+  const routeState = DEFAULT_V2_ROUTE.parseHash(DEFAULT_V2_ROUTE.defaultHash);
+  const canonicalHash = DEFAULT_V2_ROUTE.formatHash(routeState);
   return {
     entry: DEFAULT_V2_ROUTE,
-    routeState: DEFAULT_V2_ROUTE.parseHash(DEFAULT_V2_ROUTE.defaultHash),
+    routeState,
+    canonicalHash,
     fallbackCanonicalHash: DEFAULT_V2_ROUTE.defaultHash,
   };
 }
@@ -53,18 +77,25 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
     p.session.subscribeAccess,
     () => {
       const s = p.session.getAccessState();
-      return `${s.forbidden ? '1' : '0'}:${s.generation}`;
+      return `${s.forbidden ? '1' : '0'}:${s.generation}:${s.mutationEpoch}`;
     },
-    () => '0:0',
+    () => '0:0:0',
   );
-  const accessForbidden = accessSnapshot.startsWith('1:');
-  const accessGeneration = accessSnapshot.slice(2);
+  const [forbiddenFlag = '0', accessGeneration = '0', mutationEpochRaw = '0'] = accessSnapshot.split(':');
+  const accessForbidden = forbiddenFlag === '1';
+  const mutationEpoch = Number(mutationEpochRaw) || 0;
   const principal = authState.principal;
 
-  const canLeaveRef = useRef<V2LeaveGuard>(() => ({ canLeave: true }));
+  const leaveGuardsRef = useRef<Map<string, V2LeaveGuard>>(new Map());
+  const keepAliveSeqRef = useRef(1);
+  const lastMutationEpochRef = useRef(mutationEpoch);
   const [pendingAction, setPendingAction] = useState<{ title: string; body: string; run: () => void } | null>(null);
   const [navBlocked, setNavBlocked] = useState<{ title: string; body: string } | null>(null);
   const [activeLoc, setActiveLoc] = useState<ActiveV2Location>(readInitialV2Location);
+  const [keepAlive, setKeepAlive] = useState<{ readonly scopeKey: string; readonly items: readonly KeepAliveSlot[] }>(() => ({
+    scopeKey: '',
+    items: [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: 1 }],
+  }));
   const [expandedGroups, setExpandedGroups] = useState<string[]>(() => readInitialExpandedNavGroups(activeLoc.entry.key));
   const activeEntryRef = useRef<V2RegisteredRoute>(activeLoc.entry);
   activeEntryRef.current = activeLoc.entry;
@@ -79,6 +110,101 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const [pwdOpen, setPwdOpen] = useState(false);
   const [pwdFields, setPwdFields] = useState<UnifiedPasswordFields>({ currentPassword: '', newPassword: '', confirmation: '' });
   const [pwdError, setPwdError] = useState('');
+
+  const getActiveGuard = useCallback((): ReturnType<V2LeaveGuard> => {
+    const fn = leaveGuardsRef.current.get(activeEntryRef.current.key);
+    return fn ? fn() : { canLeave: true };
+  }, []);
+
+  const activateV2Route = useCallback((nextEntry: V2RegisteredRoute, nextRouteState: unknown, nextCanonicalHash: string, evictOutgoing = false) => {
+    const prevKey = activeEntryRef.current.key;
+    const overlayOpen = evictOutgoing || hasVisibleOverlayPortal();
+    void preloadV2Component(nextEntry.component);
+    setKeepAlive(prev => {
+      const next = [...prev.items];
+      if (prevKey !== nextEntry.key) {
+        const prevIdx = next.findIndex(s => s.entry.key === prevKey);
+        if (prevIdx >= 0 && (overlayOpen || next[prevIdx]!.currentHash !== next[prevIdx]!.entry.defaultHash)) {
+          leaveGuardsRef.current.delete(prevKey);
+          next.splice(prevIdx, 1);
+        }
+      }
+      const seq = ++keepAliveSeqRef.current;
+      const targetIdx = next.findIndex(s => s.entry.key === nextEntry.key);
+      if (targetIdx >= 0) {
+        const existing = next[targetIdx]!;
+        if (!evictOutgoing && existing.currentHash === nextCanonicalHash) {
+          next[targetIdx] = { ...existing, lastActiveSeq: seq };
+        } else {
+          leaveGuardsRef.current.delete(nextEntry.key);
+          next[targetIdx] = { entry: nextEntry, routeState: nextRouteState, currentHash: nextCanonicalHash, mountRev: existing.mountRev + 1, lastActiveSeq: seq };
+        }
+      } else {
+        if (next.length >= MAX_KEEP_ALIVE_PAGES) {
+          let lruIdx = -1;
+          for (let i = 0; i < next.length; i++) {
+            if (next[i]!.entry.key === nextEntry.key) continue;
+            if (lruIdx < 0 || next[i]!.lastActiveSeq < next[lruIdx]!.lastActiveSeq) lruIdx = i;
+          }
+          if (lruIdx >= 0) {
+            leaveGuardsRef.current.delete(next[lruIdx]!.entry.key);
+            next.splice(lruIdx, 1);
+          }
+        }
+        next.push({ entry: nextEntry, routeState: nextRouteState, currentHash: nextCanonicalHash, mountRev: 0, lastActiveSeq: seq });
+      }
+      return { ...prev, items: next };
+    });
+    setActiveLoc({ entry: nextEntry, routeState: nextRouteState, canonicalHash: nextCanonicalHash, fallbackCanonicalHash: null });
+  }, []);
+
+  const principalAccountId = principal?.accountId ?? null;
+  const activeScopeKey = !principal || accessForbidden ? '' : `${principal.accountId}:${accessGeneration}`;
+
+  useEffect(() => {
+    if (keepAlive.scopeKey === activeScopeKey) return;
+    leaveGuardsRef.current.clear();
+    const seq = ++keepAliveSeqRef.current;
+    setKeepAlive({
+      scopeKey: activeScopeKey,
+      items: !activeScopeKey
+        ? []
+        : [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: seq }],
+    });
+  }, [activeScopeKey, keepAlive.scopeKey, activeLoc]);
+
+  useEffect(() => {
+    if (lastMutationEpochRef.current === mutationEpoch) return;
+    lastMutationEpochRef.current = mutationEpoch;
+    const currentKey = activeEntryRef.current.key;
+    setKeepAlive(prev => {
+      if (prev.items.length <= 1) return prev;
+      const retained = prev.items.filter(item => {
+        const keep = item.entry.key === currentKey;
+        if (!keep) leaveGuardsRef.current.delete(item.entry.key);
+        return keep;
+      });
+      return retained.length === prev.items.length ? prev : { ...prev, items: retained };
+    });
+  }, [mutationEpoch]);
+
+  useEffect(() => {
+    if (!principal || accessForbidden) return;
+    let cancelled = false;
+    const allowed = V2_ROUTE_REGISTRY.filter(entry => entry.canAccess(principal));
+    const timer = setTimeout(() => {
+      void (async () => {
+        for (const entry of allowed) {
+          if (cancelled) return;
+          await preloadV2Component(entry.component);
+        }
+      })();
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [principal, accessForbidden]);
 
   useEffect(() => {
     setExpandedGroups(prev => {
@@ -97,14 +223,14 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   }, [activeLoc.entry.defaultHash, activeLoc.fallbackCanonicalHash]);
 
   useEffect(() => {
-    void p.session.auth.resolveSession();
+    if (p.session.auth.getSnapshot().phase === 'unresolved') {
+      void p.session.auth.resolveSession();
+    }
   }, [p.session]);
-
-  const principalAccountId = principal?.accountId ?? null;
 
   useEffect(() => {
     if (accessForbidden || !principal || !activeLoc.entry.canAccess(principal)) {
-      canLeaveRef.current = () => ({ canLeave: true });
+      leaveGuardsRef.current.delete(activeLoc.entry.key);
     }
   }, [accessForbidden, principal, activeLoc.entry]);
 
@@ -121,32 +247,23 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
 
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (isLabelPrintActive() || !canLeaveRef.current().canLeave) {
+      if (isLabelPrintActive() || !getActiveGuard().canLeave) {
         e.preventDefault();
         e.returnValue = '';
       }
     };
-    const applyResolvedHash = (nextHash: string) => {
+    const applyResolvedHash = (nextHash: string, evictOutgoing = false) => {
       const resolved = resolveV2Hash(nextHash, V2_ROUTE_REGISTRY);
       if (resolved.kind === 'legacy') {
         const fallbackHash = DEFAULT_V2_ROUTE.defaultHash;
-        if (DEFAULT_V2_ROUTE.key !== activeEntryRef.current.key) {
-          canLeaveRef.current = () => ({ canLeave: true });
-        }
+        const fallbackState = DEFAULT_V2_ROUTE.parseHash(fallbackHash);
         lastHashRef.current = fallbackHash;
         history.replaceState(null, '', fallbackHash);
-        setActiveLoc({
-          entry: DEFAULT_V2_ROUTE,
-          routeState: DEFAULT_V2_ROUTE.parseHash(fallbackHash),
-          fallbackCanonicalHash: null,
-        });
+        activateV2Route(DEFAULT_V2_ROUTE, fallbackState, DEFAULT_V2_ROUTE.formatHash(fallbackState), true);
         return;
       }
-      if (resolved.entry.key !== activeEntryRef.current.key) {
-        canLeaveRef.current = () => ({ canLeave: true });
-      }
       lastHashRef.current = nextHash;
-      setActiveLoc({ entry: resolved.entry, routeState: resolved.routeState, fallbackCanonicalHash: null });
+      activateV2Route(resolved.entry, resolved.routeState, resolved.canonicalHash, evictOutgoing);
     };
     const onHash = () => {
       const nextHash = location.hash || DEFAULT_V2_ROUTE.defaultHash;
@@ -156,7 +273,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
         setNavBlocked({ title: '吊牌还在打印中', body: '请等这批吊牌打完，再切换或离开当前页面。' });
         return;
       }
-      const guard = canLeaveRef.current();
+      const guard = getActiveGuard();
       if (!guard.canLeave) {
         history.pushState(null, '', lastHashRef.current);
         if (guard.blockedReason) {
@@ -170,7 +287,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
           run: () => {
             guard.forceDiscard?.();
             history.replaceState(null, '', nextHash);
-            applyResolvedHash(nextHash);
+            applyResolvedHash(nextHash, true);
           },
         });
         return;
@@ -183,7 +300,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('hashchange', onHash);
     };
-  }, []);
+  }, [activateV2Route, getActiveGuard]);
 
   const navGroups = useMemo<UiNavigationGroup[]>(() => filterNavGroupsForSubject(principal), [principal]);
 
@@ -252,39 +369,33 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const activePrompts = activeEntry.prompts;
   const canViewActive = activeEntry.canAccess(principal);
   const defaultAllowedEntry = resolveDefaultV2Entry(V2_ROUTE_REGISTRY, principal) ?? DEFAULT_V2_ROUTE;
-  const ActivePageComponent = activeEntry.component;
+  const renderedSlots: readonly KeepAliveSlot[] = keepAlive.scopeKey === activeScopeKey && keepAlive.items.some(s => s.entry.key === activeEntry.key)
+    ? keepAlive.items
+    : [{ entry: activeEntry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: 1 }];
 
-  const performNavigate = (route: string) => {
+  const performNavigate = (route: string, evictOutgoing = false) => {
     const targetEntry = findV2RouteByKey(V2_ROUTE_REGISTRY, route);
     if (targetEntry) {
-      if (targetEntry.key !== activeEntryRef.current.key) {
-        canLeaveRef.current = () => ({ canLeave: true });
-      }
+      const nextState = targetEntry.parseHash(targetEntry.defaultHash);
+      const nextCanonicalHash = targetEntry.formatHash(nextState);
       lastHashRef.current = targetEntry.defaultHash;
       if (location.hash !== targetEntry.defaultHash) history.pushState(null, '', targetEntry.defaultHash);
-      setActiveLoc({
-        entry: targetEntry,
-        routeState: targetEntry.parseHash(targetEntry.defaultHash),
-        fallbackCanonicalHash: null,
-      });
+      activateV2Route(targetEntry, nextState, nextCanonicalHash, evictOutgoing);
       return;
     }
     const fallback = DEFAULT_V2_ROUTE;
+    const fallbackState = fallback.parseHash(fallback.defaultHash);
     lastHashRef.current = fallback.defaultHash;
     history.pushState(null, '', fallback.defaultHash);
-    setActiveLoc({
-      entry: fallback,
-      routeState: fallback.parseHash(fallback.defaultHash),
-      fallbackCanonicalHash: null,
-    });
+    activateV2Route(fallback, fallbackState, fallback.formatHash(fallbackState), evictOutgoing);
   };
 
-  const guardAction = (action: () => void, opts?: { title?: string; body?: string }) => {
+  const guardAction = (action: (discarded: boolean) => void, opts?: { title?: string; body?: string }) => {
     if (isLabelPrintActive()) {
       setNavBlocked({ title: '吊牌还在打印中', body: '请等这批吊牌打完，再离开页面或退出账号。' });
       return;
     }
-    const guard = canLeaveRef.current();
+    const guard = getActiveGuard();
     if (!guard.canLeave) {
       if (guard.blockedReason) {
         setNavBlocked({ title: guard.blockedTitle ?? '请稍等片刻', body: guard.blockedReason });
@@ -295,16 +406,21 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
         body: opts?.body ?? activePrompts.leaveBody,
         run: () => {
           guard.forceDiscard?.();
-          action();
+          action(true);
         },
       });
       return;
     }
-    action();
+    action(false);
   };
 
   const handleNavigate = (route: string) => {
-    guardAction(() => performNavigate(route));
+    guardAction(discarded => performNavigate(route, discarded));
+  };
+
+  const handlePrefetch = (route: string) => {
+    const target = findV2RouteByKey(V2_ROUTE_REGISTRY, route);
+    if (target && target.canAccess(principal)) void preloadV2Component(target.component);
   };
 
   const handlePasswordSubmit = async () => {
@@ -332,8 +448,8 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   };
 
   const handleOpenPassword = () => {
-    guardAction(() => {
-      performNavigate(activeEntry.key);
+    guardAction(discarded => {
+      performNavigate(activeEntry.key, discarded);
       setPwdError('');
       setPwdOpen(true);
     }, {
@@ -360,6 +476,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
             expandedGroups={expandedGroups}
             onExpandedGroupsChange={handleExpandedGroupsChange}
             onNavigate={handleNavigate}
+            onPrefetch={handlePrefetch}
             getItemHref={key => {
               const target = findV2RouteByKey(V2_ROUTE_REGISTRY, key);
               return target ? `/v2/${target.defaultHash}` : `/#${key}`;
@@ -387,24 +504,44 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
             </UiAlertBar>
           </div>
         ) : canViewActive ? (
-          <ActivePageComponent
-            key={`${activeEntry.key}:${principal.accountId}:${accessGeneration}`}
-            session={p.session}
-            principal={principal}
-            configuration={p.configuration}
-            initialRoute={activeLoc.routeState}
-            registerLeaveGuard={fn => { canLeaveRef.current = fn; }}
-            onRouteChange={next => {
-              const targetHash = activeEntry.formatHash(next);
-              if (location.hash !== targetHash) {
-                lastHashRef.current = targetHash;
-                history.pushState(null, '', targetHash);
-              }
-            }}
-          />
+          renderedSlots
+            .filter(slot => slot.entry.canAccess(principal))
+            .map(slot => {
+              const PageComponent = slot.entry.component;
+              const isActive = slot.entry.key === activeEntry.key;
+              return (
+                <div
+                  key={`${slot.entry.key}:${principal.accountId}:${accessGeneration}:${slot.mountRev}`}
+                  style={{ display: isActive ? 'contents' : 'none' }}
+                  aria-hidden={!isActive || undefined}
+                >
+                  <PageComponent
+                    session={p.session}
+                    principal={principal}
+                    configuration={p.configuration}
+                    initialRoute={slot.routeState}
+                    registerLeaveGuard={fn => { leaveGuardsRef.current.set(slot.entry.key, fn); }}
+                    onRouteChange={next => {
+                      const targetHash = slot.entry.formatHash(next);
+                      setKeepAlive(prev => {
+                        const idx = prev.items.findIndex(s => s.entry.key === slot.entry.key);
+                        if (idx < 0 || prev.items[idx]!.currentHash === targetHash) return prev;
+                        const items = [...prev.items];
+                        items[idx] = { ...items[idx]!, currentHash: targetHash };
+                        return { ...prev, items };
+                      });
+                      if (slot.entry.key === activeEntryRef.current.key && location.hash !== targetHash) {
+                        lastHashRef.current = targetHash;
+                        history.pushState(null, '', targetHash);
+                      }
+                    }}
+                  />
+                </div>
+              );
+            })
         ) : (
           <div className="nj-v2-boot">
-            <UiAlertBar tone="warning" label="无权访问" actions={<UiButton onClick={() => performNavigate(defaultAllowedEntry.key)}>返回工作台</UiButton>}>
+            <UiAlertBar tone="warning" label="无权访问" actions={<UiButton onClick={() => performNavigate(defaultAllowedEntry.key, true)}>返回工作台</UiButton>}>
               {activePrompts.forbiddenMessage}
             </UiAlertBar>
           </div>
@@ -418,7 +555,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
         onCancel={() => setPendingAction(null)}
         footer={
           <>
-            <UiButton onClick={() => setPendingAction(null)}>留下来</UiButton>
+            <UiButton onClick={() => setPendingAction(null)}>继续编辑</UiButton>
             <UiButton
               type="primary"
               status="danger"
@@ -428,7 +565,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
                 target?.run();
               }}
             >
-              不保存并离开
+              放弃修改
             </UiButton>
           </>
         }

@@ -1,4 +1,3 @@
-import './products.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Tabs } from '@arco-design/web-react';
 import { LatestQuery } from '../../../loading/latest-query.ts';
@@ -378,7 +377,7 @@ export function ProductSettingsPageV2(p: V2RegisteredPageProps<ProductSettingsRo
                 p.onRouteChange({ tab: next });
               }}
             >
-              放弃并切换
+              放弃修改
             </UiButton>
           </>
         }

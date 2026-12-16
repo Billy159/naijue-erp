@@ -34,13 +34,13 @@ export class ProductEditorController {
     return this.#preparedKey??=this.#options.newRequestKey();
   }
   async submit(draft: ProductEditorDraft): Promise<void> {
-    if (!this.#options.scope.active || !['idle', 'rejected'].includes(this.#state.phase)) throw new Error('当前商品操作尚未完成，请先查回原请求结果。');
+    if (!this.#options.scope.active || !['idle', 'rejected'].includes(this.#state.phase)) throw new Error('上次保存还在确认结果，请先点「查一下结果」。');
     const parse = Object.hasOwn(draft, 'imageChanges') ? parseProductMaintenanceMediaCommandV2 : parseProductMaintenanceCommandV2;
     const command = snapshotQueryParameters(parse({ ...draft, requestKey: Object.hasOwn(draft,'imageChanges')?(this.#preparedKey??this.#options.newRequestKey()):this.#options.newRequestKey() }));
     await this.#execute(command);
   }
   async retryOriginal(): Promise<void> {
-    if (this.#state.phase !== 'uncertain' || !this.#state.command || !this.#options.scope.active) throw new Error('当前没有可按原请求恢复的商品操作。');
+    if (this.#state.phase !== 'uncertain' || !this.#state.command || !this.#options.scope.active) throw new Error('当前没有待重新提交的保存操作。');
     await this.#execute(this.#state.command);
   }
   async #execute(command: ProductMaintenanceCommand): Promise<void> {

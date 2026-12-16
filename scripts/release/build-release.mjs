@@ -4,10 +4,14 @@ import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
-import { buildProductionHost } from '../../apps/web/build-production-host.mjs';
+import { ensureWorktreeNodeModules } from '../worktree-deps.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+ensureWorktreeNodeModules(ROOT);
+const [{ build }, { buildProductionHost }] = await Promise.all([
+  import('esbuild'),
+  import('../../apps/web/build-production-host.mjs'),
+]);
 
 function parseArgs(argv) {
   let buildId = '';

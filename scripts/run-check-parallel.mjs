@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureWorktreeNodeModules, worktreeTscCacheDir } from './worktree-deps.ts';
@@ -63,8 +63,17 @@ function tscNoEmitJob(tsconfigRel) {
 }
 
 function tscBuildJob() {
-  // Always run full emit for tsconfig.build.json so partially deleted dist/ subtrees are cleanly rebuilt.
-  return run('build', TSC, ['-p', 'tsconfig.build.json']);
+  mkdirSync(CACHE_DIR, { recursive: true });
+  const buildInfo = path.join(CACHE_DIR, 'tsconfig_build_json.tsbuildinfo');
+  const requiredOutputs = [
+    'dist/packages/domain/src/values.js',
+    'dist/packages/application/src/sales-service.js',
+    'dist/apps/web/src/loading/latest-query.js',
+  ];
+  if (requiredOutputs.some(rel => !existsSync(path.join(ROOT, rel)))) {
+    rmSync(buildInfo, { force: true });
+  }
+  return run('build', TSC, ['--incremental', '--tsBuildInfoFile', buildInfo, '-p', 'tsconfig.build.json']);
 }
 
 if (typecheckOnly) {

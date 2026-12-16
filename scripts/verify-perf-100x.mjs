@@ -23,6 +23,7 @@ try {
       "sales_performance_wecom_config", "sales_performance_wecom_log", "party_balance_summary", "customer_product_last_deal",
       "warehouse_zero_admission", "sku_zero_admission", "product_hall_arrival_summary", "hall_sku_daily_sales_summary",
       "finance_party_daily_summary", "finance_fund_daily_summary", "merchandise_state_touch",
+      "system_domain_touch", "hall_daily_performance_summary", "hall_daily_unpriced_sales_summary",
     ]) {
       assert.equal(byTable.get(rlsTable), true, `Expected RLS enabled on naijue_erp.${rlsTable}`);
     }
@@ -158,6 +159,52 @@ try {
     assert.equal(dealAndMerchRes.rows[0]?.wh_adm_diffs, 0, `warehouse_zero_admission count drift: ${dealAndMerchRes.rows[0]?.wh_adm_diffs}`);
     assert.equal(dealAndMerchRes.rows[0]?.sku_adm_diffs, 0, `sku_zero_admission count drift: ${dealAndMerchRes.rows[0]?.sku_adm_diffs}`);
 
+    // 4b. Zero-diff reconciliation: hall_daily_performance_summary & hall_daily_unpriced_sales_summary vs raw sales & profit cost
+    const perfV3Res = await client.query(`
+      WITH raw_cost AS (
+        SELECT COALESCE(h.hall_id::text, 'UNASSIGNED') AS hk,
+          COUNT(h.id)::int AS line_or_hdr,
+          ROUND(COALESCE(SUM((CASE WHEN snap.sales_line_id IS NOT NULL THEN snap.unit_cost ELSE COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0), 0) END) * sl.quantity), 0), 2) AS ref_cost,
+          COUNT(sl.id)::int AS total_lines,
+          COUNT(sl.id) FILTER (WHERE (CASE WHEN snap.sales_line_id IS NOT NULL THEN snap.unit_cost ELSE COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0), 0) END) > 0)::int AS priced_lines
+        FROM naijue_erp.sales_line sl
+        JOIN naijue_erp.sales_header h ON h.id = sl.sales_id
+        LEFT JOIN naijue_erp.sales_line_cost_snapshot snap ON snap.sales_line_id = sl.id
+        LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id
+        LEFT JOIN naijue_erp.product p ON p.id = sk.product_id
+        LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id = p.id
+        WHERE h.status = 'APPROVED' AND sl.is_current = true
+          AND (h.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = h.import_batch_id AND ib.status = 'IMPORTED'))
+        GROUP BY 1
+      ),
+      sum_cost AS (
+        SELECT COALESCE(s.hk, u.hk) AS hk,
+          ROUND(COALESCE(s.snap_cost, 0) + COALESCE(u.fb_cost, 0), 2) AS ref_cost,
+          COALESCE(s.total_lines, 0)::int AS total_lines,
+          (COALESCE(s.snap_priced, 0) + COALESCE(u.fb_priced, 0))::int AS priced_lines
+        FROM (
+          SELECT hall_key AS hk, SUM(snapshot_cost) AS snap_cost, SUM(total_lines)::int AS total_lines, SUM(snap_priced_lines)::int AS snap_priced
+          FROM naijue_erp.hall_daily_performance_summary GROUP BY 1
+        ) s
+        FULL OUTER JOIN (
+          SELECT u.hall_key AS hk,
+            SUM(u.qty_sum * COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0), 0)) AS fb_cost,
+            COALESCE(SUM(u.line_count) FILTER (WHERE COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0), 0) > 0), 0)::int AS fb_priced
+          FROM naijue_erp.hall_daily_unpriced_sales_summary u
+          JOIN naijue_erp.product p ON p.id = u.product_id
+          LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id = p.id
+          GROUP BY 1
+        ) u ON u.hk = s.hk
+        WHERE COALESCE(s.total_lines, 0) > 0 OR COALESCE(u.fb_priced, 0) > 0
+      )
+      SELECT COUNT(*)::int AS cost_diffs
+      FROM raw_cost r FULL OUTER JOIN sum_cost s ON s.hk = r.hk
+      WHERE COALESCE(r.ref_cost, 0) IS DISTINCT FROM COALESCE(s.ref_cost, 0)
+         OR COALESCE(r.total_lines, 0) IS DISTINCT FROM COALESCE(s.total_lines, 0)
+         OR COALESCE(r.priced_lines, 0) IS DISTINCT FROM COALESCE(s.priced_lines, 0)
+    `);
+    assert.equal(perfV3Res.rows[0]?.cost_diffs, 0, `hall_daily_performance_summary cost drift: ${perfV3Res.rows[0]?.cost_diffs}`);
+
     // 5. Micro-benchmark O(1) summary query latency
     const t0 = performance.now();
     const summaryStats = (await client.query(`SELECT
@@ -166,7 +213,9 @@ try {
       (SELECT COUNT(*)::int FROM naijue_erp.finance_fund_daily_summary) AS fund_daily_rows,
       (SELECT COUNT(*)::int FROM naijue_erp.customer_product_last_deal) AS last_deal_rows,
       (SELECT COUNT(*)::int FROM naijue_erp.product_hall_arrival_summary) AS arrival_rows,
-      (SELECT COUNT(*)::int FROM naijue_erp.hall_sku_daily_sales_summary) AS hall_sku_daily_sales_rows`)).rows[0];
+      (SELECT COUNT(*)::int FROM naijue_erp.hall_sku_daily_sales_summary) AS hall_sku_daily_sales_rows,
+      (SELECT COUNT(*)::int FROM naijue_erp.hall_daily_performance_summary) AS hall_daily_perf_rows,
+      (SELECT COUNT(*)::int FROM naijue_erp.system_domain_touch) AS domain_touch_rows`)).rows[0];
     const summaryReadMs = Number((performance.now() - t0).toFixed(2));
     console.log(JSON.stringify({ status: "PERF_100X_DB_VERIFIED", diffs: 0, ...summaryStats, summaryReadMs }));
   } finally {

@@ -59,7 +59,7 @@ export type StaffErrorKind = 'invalid-request' | 'unauthenticated' | 'forbidden'
 export class StaffClientError extends Error {
   readonly kind: StaffErrorKind; readonly code: string; readonly outcome: 'not-sent' | 'rejected' | 'uncertain' | 'read'; readonly status: number | null;
   constructor(kind: StaffErrorKind, code: string, outcome: 'not-sent' | 'rejected' | 'uncertain' | 'read', status: number | null = null) {
-    super(({ 'invalid-request': '请求未通过校验。', unauthenticated: '登录已失效。', forbidden: '无权访问当前资料。', 'not-found': '未找到当前资料或回执。', conflict: '资料已改变或有关联限制。', network: '连接中断。', timeout: '请求超时。', aborted: '请求已中止。', 'malformed-response': '服务器返回无效。', server: '服务器暂未完成请求。' } as const)[kind]);
+    super(({ 'invalid-request': '填写内容不符合要求，请检查后重试。', unauthenticated: '登录已失效。', forbidden: '无权访问当前资料。', 'not-found': '未找到这条资料或对应的保存记录。', conflict: '资料已改变或有关联限制。', network: '连接中断。', timeout: '请求超时。', aborted: '请求已中止。', 'malformed-response': '服务器返回无效。', server: '服务器暂未完成请求。' } as const)[kind]);
     this.name = kind === 'aborted' ? 'AbortError' : 'StaffClientError'; this.kind = kind; this.code = code; this.outcome = outcome; this.status = status;
   }
 }

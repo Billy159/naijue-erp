@@ -1,4 +1,3 @@
-import './purchase.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
 import { createPurchaseHttpClient } from '../../../purchases/http-client.ts';

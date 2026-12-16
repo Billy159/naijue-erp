@@ -128,7 +128,7 @@ export class PartyMaintenanceController {
     this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, draftCreditLimit: creditLimit, closePrompt: false }) });
   }
   requestClose(): boolean {
-    if (this.hasUnresolvedWrite) { this.#publish({ ...this.#state, notice: '操作结果尚未确认，请先查询回执或重放原请求。关闭请求不代表服务端取消。' }); return false; }
+    if (this.hasUnresolvedWrite) { this.#publish({ ...this.#state, notice: '上次保存还在确认结果，请先点「查一下结果」；直接关闭窗口不会取消后台提交。' }); return false; }
     if (this.hasDirtyDraft && this.#state.write.phase !== 'committed') { this.#publish({ ...this.#state, editor: this.#state.editor ? Object.freeze({ ...this.#state.editor, closePrompt: true }) : null }); return false; }
     return this.discardEditor();
   }
@@ -172,7 +172,7 @@ export class PartyMaintenanceController {
       command = validateCommand(editor.action === 'CREATE' ? { action: 'CREATE', requestKey, name: editor.draftName, ...customerExtras }
         : editor.action === 'EDIT' ? { action: 'EDIT', requestKey, id: editor.record!.id, expectedVersion: editor.record!.version, name: editor.draftName, enabled: editor.draftEnabled, ...customerExtras }
           : { action: editor.action, requestKey, id: editor.record!.id, expectedVersion: editor.record!.version });
-    } catch { this.#publish({ ...this.#state, notice: '无法准备新的操作身份，未发送请求。' }); return false; }
+    } catch { this.#publish({ ...this.#state, notice: '保存准备未完成，本次尚未提交，请重试。' }); return false; }
     return this.#send(command, false);
   }
   async checkReceipt(): Promise<boolean> {
@@ -188,7 +188,7 @@ export class PartyMaintenanceController {
       if (!this.#current(generation, request, 'write')) return false;
       const safe = safeReadError(error); this.#access(safe); if (!this.scope.active) return false;
       const absent = safe.code === 'RECEIPT_NOT_FOUND' && safe.kind === 'not-found';
-      this.#publish({ ...this.#state, write: Object.freeze({ ...original, phase: 'uncertain', error: safe, receipt: absent ? 'absent' : 'failed' }), notice: absent ? '暂未查到原操作回执，不代表未提交。请保留原请求并核实，或明确重放原请求。' : '回执暂不可读取，原操作仍未确认。' }); return false;
+      this.#publish({ ...this.#state, write: Object.freeze({ ...original, phase: 'uncertain', error: safe, receipt: absent ? 'absent' : 'failed' }), notice: absent ? '暂未查到保存结果，后台可能仍在处理（不代表没存上）；可稍候再查，或点「再试一次」重试。' : '暂时查不到保存结果，请稍候再试。' }); return false;
     } finally { if (this.#write === request) this.#write = null; }
   }
   replayOriginal(): Promise<boolean> {
@@ -198,7 +198,7 @@ export class PartyMaintenanceController {
   suspend(): void {
     this.list.cancel(); this.#generation++; this.#read?.abort(); this.#read = null; this.#write?.abort(); this.#write = null;
     if (this.#state.editor?.phase === 'loading') this.#publish({ ...this.#state, editor: Object.freeze({ ...this.#state.editor, phase: 'error', readError: new PartyClientError('aborted', 'DETAIL_DETACHED', 'read') }) });
-    if (['submitting', 'checking', 'replaying'].includes(this.#state.write.phase)) this.#publish({ ...this.#state, write: Object.freeze({ ...this.#state.write, phase: 'uncertain', error: new PartyClientError('aborted', 'WRITE_DETACHED', 'uncertain') }), notice: '请求已停止等待，服务端可能已提交。请核实原操作，勿另建重复操作。' });
+    if (['submitting', 'checking', 'replaying'].includes(this.#state.write.phase)) this.#publish({ ...this.#state, write: Object.freeze({ ...this.#state.write, phase: 'uncertain', error: new PartyClientError('aborted', 'WRITE_DETACHED', 'uncertain') }), notice: '已停止等待，刚才的保存可能仍在后台完成；请先查一下结果，避免重复新增。' });
   }
   leaveRoute(): boolean {
     if (this.#state.disposed || this.hasDirtyDraft || this.hasUnresolvedWrite) return false;
@@ -248,7 +248,7 @@ export class PartyMaintenanceController {
       const safe = error instanceof PartyClientError ? error : new PartyClientError('malformed-response', 'UNCONFIRMED_RESPONSE', 'uncertain');
       const uncertain = replay || !['rejected', 'not-sent'].includes(safe.outcome);
       this.#access(safe, uncertain); if (!this.scope.active) return false;
-      this.#publish({ ...this.#state, write: Object.freeze({ ...this.#state.write, phase: uncertain ? 'uncertain' : 'rejected', error: safe }), notice: uncertain ? '提交结果不确定。输入和原操作身份已保留；请先核实，不要重复新建。' : rejectionMessage(safe.code) }); return false;
+      this.#publish({ ...this.#state, write: Object.freeze({ ...this.#state.write, phase: uncertain ? 'uncertain' : 'rejected', error: safe }), notice: uncertain ? '网络响应较慢，还不确定是否已保存；你填的内容还在，请先点「查一下结果」，不要重复新增。' : rejectionMessage(safe.code) }); return false;
     } finally { if (this.#write === request) this.#write = null; }
   }
   #acceptResult(result: PartyResult, command: PartyCommand, receipt: PartyWriteState['receipt']): void {
@@ -256,7 +256,7 @@ export class PartyMaintenanceController {
     if (record && (result.code !== record.code)) throw new PartyClientError('malformed-response', 'UNCONFIRMED_RESPONSE', 'uncertain');
     this.list.cancel();
     this.#publish({ ...this.#state, write: Object.freeze({ phase: 'committed', command, result, error: null, receipt }), listStale: this.list.getSnapshot().success !== null,
-      notice: '原操作已确认。当前资料可能已有后续变更，请重新读取后再操作。' });
+      notice: '已保存生效。如需继续修改，请刷新最新资料后再操作。' });
   }
   #current(generation: number, request: AbortController, channel: 'read' | 'write'): boolean {
     return this.scope.active && !this.#state.disposed && generation === this.#generation && !request.signal.aborted && (channel === 'read' ? this.#read : this.#write) === request;
@@ -273,7 +273,7 @@ export class PartyMaintenanceController {
   }
 }
 export function rejectionMessage(code: string): string {
-  return ({ VERSION_CONFLICT: '资料已被他人修改。您的输入已保留，请读取最新状态并明确重新准备，不能强制覆盖。', CUSTOMER_DEFAULT_IN_USE: '该客户仍是已启用营业厅的默认客户，不能停用。', INVALID_PARTY_STATE: '当前状态已改变，请读取最新状态。', NO_PARTY_CHANGE: '名称和使用状态均未改变，无需提交。', PARTY_CODE_CONFLICT: '自动编号发生冲突，请由管理员核实原编码；不会修改旧编码。', PARTY_CODE_EXHAUSTED: '自动编号已达技术上限，不能创建。', VERSION_STORAGE_OVERFLOW: '资料版本已达技术上限，不能变更。', IDEMPOTENCY_CONFLICT: '操作身份已被其他内容使用，本次请求被拒绝，请核实后重新准备。' } as Readonly<Record<string, string>>)[code] ?? '请求已被拒绝，输入已保留。请检查后再提交。';
+  return ({ VERSION_CONFLICT: '资料已被他人修改，你填的内容已保留；请先查看最新资料后再保存，不能强制覆盖。', CUSTOMER_DEFAULT_IN_USE: '该客户仍是已启用营业厅的默认客户，不能停用。', INVALID_PARTY_STATE: '当前状态已变化，请刷新查看最新状态。', NO_PARTY_CHANGE: '名称和使用状态均未改变，无需提交。', PARTY_CODE_CONFLICT: '自动编号发生冲突，请联系管理员核实编码；不会修改旧编码。', PARTY_CODE_EXHAUSTED: '自动编号已用满，请联系管理员处理。', VERSION_STORAGE_OVERFLOW: '资料修改次数已达上限，请联系管理员。', IDEMPOTENCY_CONFLICT: '提交编号发生冲突，本次修改未保存；请关闭后重新打开再试。' } as Readonly<Record<string, string>>)[code] ?? '请求未通过，已填内容已保留，请检查后再提交。';
 }
 export function createPartyWorkspace(options: PartyWorkspaceOptions) {
   const controllers = new Map<PartyKind, PartyMaintenanceController>();

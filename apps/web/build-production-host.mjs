@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, writeFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -26,7 +27,7 @@ const STARTUP_STYLE =
 const STARTUP_MARKUP =
   '<div id="nj-startup-shell" role="status"><div class="nj-startup-card"><div class="nj-startup-logo" aria-hidden="true">杰</div><div class="nj-startup-name">杰威亚服饰</div><div class="nj-startup-sub">业务管理系统</div><div class="nj-startup-progress" aria-hidden="true"><div class="nj-startup-progress-fill"></div></div><div class="nj-startup-status"><span class="nj-startup-spinner" aria-hidden="true"></span><span>正在加载系统…</span></div></div></div>';
 
-/** Production frontend builder emitting the unified V2 workbench and mobile photo uploader. */
+/** Production frontend builder emitting the code-split V2 workbench, public guide, and mobile photo uploader. */
 export async function buildProductionHost({ configuration, outdir, sourceCheckpoint }) {
   const checked = parseProductionHostConfiguration(configuration, BUILD_VALIDATION_ORIGIN);
   if (!path.isAbsolute(outdir ?? '') || !/^[a-f0-9]{40}$/.test(sourceCheckpoint ?? '')) {
@@ -71,7 +72,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     minify: true,
     metafile: true,
     sourcemap: false,
-    chunkNames: 'chunks/[name]-[hash]',
+    chunkNames: 'chunks/chunk-[hash]',
     assetNames: 'assets/[name]-[hash]',
     define: { 'process.env.NODE_ENV': '"production"' },
     logLevel: 'warning',
@@ -80,6 +81,38 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     plugins: [{
       name: 'production-web-inputs',
       setup(builder) {
+        builder.onResolve({ filter: /^\.\// }, args => {
+          if (!args.importer.endsWith('@arco-design/web-react/es/index.js')) return;
+          return { path: path.join(args.resolveDir, args.path, 'index.js'), sideEffects: false };
+        });
+        builder.onResolve({ filter: /react-19-adapter(?:\.js)?$/ }, args => {
+          if (!args.importer.includes('@arco-design/web-react')) return;
+          return { path: path.join(root, 'node_modules/@arco-design/web-react/es/_util/react-19-adapter.js'), sideEffects: false };
+        });
+        builder.onLoad({ filter: /apps[\\/]web[\\/]src[\\/].*\.(?:ts|tsx)$/ }, async args => {
+          const buf = await input(args.path);
+          const text = buf.toString();
+          if (!text.includes('@arco-design/web-react')) {
+            return { contents: buf, loader: args.path.endsWith('.tsx') ? 'tsx' : 'ts', resolveDir: path.dirname(args.path) };
+          }
+          const rewritten = text.replace(
+            /import\s+\{([^}]+)\}\s+from\s+(['"])@arco-design\/web-react\2\s*;?/g,
+            (full, specList) => {
+              const lines = [];
+              for (const raw of specList.split(',')) {
+                const s = raw.trim();
+                if (!s || s.startsWith('type ')) continue;
+                const m = /^([A-Z][A-Za-z0-9_]*)(?:\s+as\s+([A-Za-z0-9_$]+))?$/.exec(s);
+                if (!m) return full;
+                const comp = m[1], local = m[2] ?? comp;
+                if (!existsSync(path.join(root, 'node_modules/@arco-design/web-react/es', comp, 'index.js'))) return full;
+                lines.push(`import ${local} from '@arco-design/web-react/es/${comp}/index.js';`);
+              }
+              return lines.join(' ');
+            },
+          );
+          return { contents: rewritten, loader: args.path.endsWith('.tsx') ? 'tsx' : 'ts', resolveDir: path.dirname(args.path) };
+        });
         builder.onLoad({ filter: /.*/, namespace: 'file' }, async args => {
           await input(args.path);
           return undefined;
@@ -93,12 +126,14 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
   const serializedConfig = json({ configuration: serializeHostConfiguration(checked) });
   const v2CssHref = attribute(releaseAssetReference(checked, 'v2.css'));
   const v2JsHref = attribute(releaseAssetReference(checked, 'v2.js'));
+  const v2Prefetch = `<script>if(!location.pathname.startsWith("/m/"))window.__njSessionPrefetch=fetch(location.origin+${json(`${checked.http.basePath}/auth/session`)},{method:"GET",mode:"same-origin",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{Accept:"application/json"}}).then(r=>({ok:true,r}),e=>({ok:false,e}));</script>`;
   const appHtml =
     `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
     + `<title>杰威亚服饰 ERP</title><link rel="icon" href="${BRAND_FAVICON}"><link rel="stylesheet" href="${v2CssHref}">${STARTUP_STYLE}</head>`
     + `<body>${STARTUP_MARKUP}<div id="root"></div>`
     + `<script id="naijue-erp-v2-configuration" type="application/json">${serializedConfig}</script>`
     + `<script id="naijue-erp-production-configuration" type="application/json">${serializedConfig}</script>`
+    + `${v2Prefetch}`
     + `<script type="module" src="${v2JsHref}"></script></body></html>`;
 
   await writeFile(path.join(outdir, 'index.html'), appHtml);
@@ -148,11 +183,11 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  const args = process.argv.slice(2);
-  if (args.length !== 6 || args[0] !== '--config' || args[2] !== '--outdir' || args[4] !== '--source-checkpoint') {
-    throw new TypeError('Use --config ABS_PUBLIC_JSON --outdir ABS_FRESH_OUTPUT --source-checkpoint FULL_SHA');
-  }
-  const configuration = JSON.parse(await readFile(args[1], 'utf8'));
-  const result = await buildProductionHost({ configuration, outdir: args[3], sourceCheckpoint: args[5] });
-  process.stdout.write(`Built production frontend: ${result.outputs.length} outputs, ${result.inputs.length} inputs.\n`);
+  const index = process.argv.indexOf('--outdir');
+  const outdir = index >= 0 ? process.argv[index + 1] : undefined;
+  const checkpoint = process.argv.indexOf('--checkpoint');
+  const sourceCheckpoint = checkpoint >= 0 ? process.argv[checkpoint + 1] : '0'.repeat(40);
+  const configPath = process.argv.indexOf('--config');
+  const configuration = JSON.parse(await readFile(configPath >= 0 ? process.argv[configPath + 1] : path.join(root, 'config/public-host.json'), 'utf8'));
+  await buildProductionHost({ configuration, outdir: path.resolve(outdir ?? path.join(root, 'dist/production-web')), sourceCheckpoint });
 }

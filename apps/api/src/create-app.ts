@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import Fastify, { type FastifyInstance } from "fastify";
 
 import { BoundedPostgresPool, type PostgresPoolDriverFactory } from "../../../adapters/postgres/src/bounded-pool.ts";
+import { MvccDomainCache } from "../../../adapters/postgres/src/mvcc-domain-cache.ts";
 import {
   createSourceConfirmedApplicationReadAuthorization,
   createSourceConfirmedPostgresReadAuthorization,
@@ -82,6 +83,7 @@ function negotiateCompression(acceptEncoding: string | string[] | undefined): "b
 }
 
 export function installDynamicCompression(app: FastifyInstance): void {
+  const compressedCache = new Map<string, Buffer>();
   app.addHook("onSend", async (request, reply, payload) => {
     if (request.method === "HEAD" || (typeof payload !== "string" && !Buffer.isBuffer(payload)) || reply.hasHeader("content-encoding")) return payload;
     const ct = String(reply.getHeader("content-type") ?? "");
@@ -92,9 +94,19 @@ export function installDynamicCompression(app: FastifyInstance): void {
     if (!/\baccept-encoding\b/i.test(prevVary)) reply.header("Vary", prevVary ? `${prevVary}, Accept-Encoding` : "Accept-Encoding");
     const enc = negotiateCompression(request.headers["accept-encoding"]);
     if (!enc) return payload;
-    const compressed = enc === "br"
-      ? await brotliAsync(buf, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4, [zlibConstants.BROTLI_PARAM_SIZE_HINT]: buf.byteLength } })
-      : await gzipAsync(buf, { level: 6 });
+    const cacheable = buf.byteLength <= 524_288;
+    const cKey = cacheable ? `${enc}:${buf.byteLength}:${createHash("sha1").update(buf).digest("base64")}` : "";
+    let compressed = cacheable ? compressedCache.get(cKey) : undefined;
+    if (compressed) { compressedCache.delete(cKey); compressedCache.set(cKey, compressed); }
+    else {
+      compressed = enc === "br"
+        ? await brotliAsync(buf, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4, [zlibConstants.BROTLI_PARAM_SIZE_HINT]: buf.byteLength } })
+        : await gzipAsync(buf, { level: 6 });
+      if (cacheable) {
+        if (compressedCache.size >= 256) { const oldest = compressedCache.keys().next().value; if (oldest !== undefined) compressedCache.delete(oldest); }
+        compressedCache.set(cKey, compressed);
+      }
+    }
     if (compressed.byteLength >= buf.byteLength) return payload;
     reply.header("Content-Encoding", enc);
     reply.removeHeader("content-length");
@@ -175,24 +187,25 @@ export async function createPostgresApplicationApi(
     });
 
     const auth = registerAuthRoutes(app, pool, authConfig, capacity);
+    const mvccCache = createDriver === undefined ? new MvccDomainCache(128) : undefined;
     registerSettingsRoutes(app, { pool, options, auth, issuer, maintenanceProof, extensions });
     const colorPhotoOptions = media !== undefined ? {
       authenticate: auth.authenticateTransfer,
-      store: new PostgresProductColorPhotoStore(pool),
+      store: new PostgresProductColorPhotoStore(pool, mvccCache),
       codec: new SharpProductImageCodec(),
       mediaRoot: media.root,
     } : null;
-    registerProductRoutes(app, { pool, options, auth, capacity, issuer, maintenanceProof, policies, extensions, media, colorPhotoUpload: colorPhotoOptions ? createProductColorPhotoMediaUploadHandler(colorPhotoOptions) : null });
-    registerInventoryRoutes(app, { pool, authenticate: auth.authenticate, authorization: policies.inventory, issuer, outputSpool: options.inventoryOutputSpool });
-    registerSalesRoutes(app, { pool, auth, authorization: policies.sales, issuer, now: authConfig.now, currentForms: options.currentForms, documentCommands: options.documentCommands });
-    registerSalesPerformanceRoutes(app, { pool, auth, appOrigin: authConfig.trustedOrigin });
-    const transferDependencies = registerTransferRoutes(app, { pool, auth, authorization: policies.transfers, issuer, now: authConfig.now, documentCommands: options.documentCommands });
-    registerFinanceRoutes(app, { pool, auth, now: authConfig.now });
-    registerPurchaseRoutes(app, { pool, auth, issuer, now: authConfig.now, documentCommands: options.documentCommands });
+    registerProductRoutes(app, { pool, options, auth, capacity, issuer, maintenanceProof, policies, extensions, media, colorPhotoUpload: colorPhotoOptions ? createProductColorPhotoMediaUploadHandler(colorPhotoOptions) : null, mvccCache });
+    registerInventoryRoutes(app, { pool, authenticate: auth.authenticate, authorization: policies.inventory, issuer, outputSpool: options.inventoryOutputSpool, mvccCache });
+    registerSalesRoutes(app, { pool, auth, authorization: policies.sales, issuer, now: authConfig.now, currentForms: options.currentForms, documentCommands: options.documentCommands, mvccCache });
+    registerSalesPerformanceRoutes(app, { pool, auth, appOrigin: authConfig.trustedOrigin, mvccCache });
+    const transferDependencies = registerTransferRoutes(app, { pool, auth, authorization: policies.transfers, issuer, now: authConfig.now, documentCommands: options.documentCommands, mvccCache });
+    registerFinanceRoutes(app, { pool, auth, now: authConfig.now, mvccCache });
+    registerPurchaseRoutes(app, { pool, auth, issuer, now: authConfig.now, documentCommands: options.documentCommands, mvccCache });
     registerStocktakeRoutes(app, { pool, auth, issuer, now: authConfig.now, documentCommands: options.documentCommands });
-    registerLabelPrintingRoutes(app, { pool, auth, issuer, now: authConfig.now });
-    registerReplenishmentRoutes(app, { pool, auth, now: authConfig.now, transferDependencies });
-    registerDispatchReferenceRoutes(app, { pool, auth, now: authConfig.now, transferDependencies });
+    registerLabelPrintingRoutes(app, { pool, auth, issuer, now: authConfig.now, mvccCache });
+    registerReplenishmentRoutes(app, { pool, auth, now: authConfig.now, transferDependencies, mvccCache });
+    registerDispatchReferenceRoutes(app, { pool, auth, now: authConfig.now, transferDependencies, mvccCache });
     if (colorPhotoOptions !== null) {
       app.register(createProductColorPhotoHttpPlugin(colorPhotoOptions));
     }

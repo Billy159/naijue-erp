@@ -47,7 +47,7 @@ function transferPreparationNotice(error: unknown): string {
     };
     if (byCode[error.code]) return byCode[error.code]!;
   }
-  return '调拨单保存未通过校验（可能商品规格或仓库状态刚有变动），已保留当前输入，请核对后重试。';
+  return '调拨单未能完成保存（可能商品规格或仓库状态刚有变动），已保留当前输入，请核对后重试。';
 }
 function checkedPreparation(value: unknown, intent: NativeTransferCreateProposal): TransferDraftDto {
   const draft = validateTransferDraft(value), h = draft.header;

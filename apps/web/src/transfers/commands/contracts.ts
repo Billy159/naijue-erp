@@ -21,7 +21,7 @@ export type TransferCommandOutcome = 'not-sent' | 'rejected' | 'uncertain' | 're
 export class TransferCommandError extends Error {
   readonly kind: TransferCommandErrorKind; readonly code: string; readonly outcome: TransferCommandOutcome; readonly status: number | null; readonly negativeStock: NegativeStockDiagnostic | null;
   constructor(kind: TransferCommandErrorKind, code: string, outcome: TransferCommandOutcome, status: number | null = null, negativeStock: unknown = null) {
-    super(({ 'invalid-request': '调拨请求未通过校验。', unauthenticated: '登录已失效。', forbidden: '无权执行当前操作。', 'not-found': '未找到单据或操作回执。', conflict: '单据版本或状态已改变。', network: '连接中断。', timeout: '请求超时。', aborted: '已停止等待请求。', 'malformed-response': '服务器返回无效。', server: '服务器暂未完成请求。' } as const)[kind]);
+    super(({ 'invalid-request': '调拨单填写内容有误，请检查后重试。', unauthenticated: '登录已失效。', forbidden: '无权执行当前操作。', 'not-found': '未找到该单据或对应的保存记录。', conflict: '单据版本或状态已改变。', network: '连接中断。', timeout: '请求超时。', aborted: '已停止等待请求。', 'malformed-response': '服务器返回无效。', server: '服务器暂未完成请求。' } as const)[kind]);
     this.name = kind === 'aborted' ? 'AbortError' : 'TransferCommandError'; this.kind = kind; this.code = code; this.outcome = outcome; this.status = status;
     this.negativeStock = (code === 'INSUFFICIENT_STOCK' || code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED') ? validatedNegativeStockDiagnostic(negativeStock) : null;
   }

@@ -1,31 +1,39 @@
-import type { ComponentType } from 'react';
+import { lazy, type ComponentType } from 'react';
 import type { AuthenticationPrincipal } from '../../authentication/contracts.ts';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
 import { PRODUCTS_V2_ROUTES } from '../pages/products/index.ts';
 import { SETTINGS_V2_ROUTES } from '../pages/settings/index.ts';
 import { FINANCE_V2_ROUTES } from '../pages/finance/index.ts';
-import { TransferPageV2, type TransferRouteState } from '../pages/transfer/TransferPageV2.tsx';
-import { InventoryPageV2 } from '../pages/inventory/InventoryPageV2.tsx';
+import type { TransferRouteState } from '../pages/transfer/TransferPageV2.tsx';
 import {
   formatInventoryRouteHash,
   parseInventoryRouteHash,
   type InventoryRouteState,
 } from '../pages/inventory/preferences.ts';
-import { SalesPageV2, type SalesRouteState } from '../pages/sales/SalesPageV2.tsx';
-import { PurchasePageV2, type PurchaseRouteState } from '../pages/purchase/PurchasePageV2.tsx';
+import type { SalesRouteState } from '../pages/sales/SalesPageV2.tsx';
+import type { PurchaseRouteState } from '../pages/purchase/PurchasePageV2.tsx';
 import { parsePurchaseSubRouteHash } from '../pages/purchase/model.ts';
-import { DispatchPageV2, type DispatchRouteState } from '../pages/dispatch/DispatchPageV2.tsx';
+import type { DispatchRouteState } from '../pages/dispatch/DispatchPageV2.tsx';
 import { formatDispatchRouteHash, parseDispatchRouteHash } from '../pages/dispatch/model.ts';
-import { ReplenishPageV2, type ReplenishRouteState } from '../pages/replenish/ReplenishPageV2.tsx';
-import { SalesPerformancePageV2, type SalesPerformanceRouteState } from '../pages/sales-performance/SalesPerformancePageV2.tsx';
+import type { ReplenishRouteState } from '../pages/replenish/ReplenishPageV2.tsx';
+import type { SalesPerformanceRouteState } from '../pages/sales-performance/SalesPerformancePageV2.tsx';
 import { formatSalesPerformanceRouteHash, parseSalesPerformanceRouteHash } from '../pages/sales-performance/core.ts';
 import {
-  LabelPrintingPageV2,
   formatLabelPrintingRouteHash,
   parseLabelPrintingRouteHash,
   type LabelPrintingRouteState,
-} from '../pages/labels/index.ts';
+} from '../pages/labels/labels-core.ts';
+import { createLazyV2Page } from './lazy-page.tsx';
 import type { V2Session } from './runtime.ts';
+
+const TransferPageV2 = createLazyV2Page(() => import('../pages/transfer/TransferPageV2.tsx').then(m => m.TransferPageV2));
+const InventoryPageV2 = createLazyV2Page(() => import('../pages/inventory/InventoryPageV2.tsx').then(m => m.InventoryPageV2));
+const DispatchPageV2 = createLazyV2Page(() => import('../pages/dispatch/DispatchPageV2.tsx').then(m => m.DispatchPageV2));
+const SalesPageV2 = createLazyV2Page(() => import('../pages/sales/SalesPageV2.tsx').then(m => m.SalesPageV2));
+const PurchasePageV2 = createLazyV2Page(() => import('../pages/purchase/PurchasePageV2.tsx').then(m => m.PurchasePageV2));
+const LabelPrintingPageV2 = createLazyV2Page(() => import('../pages/labels/index.ts').then(m => m.LabelPrintingPageV2));
+const ReplenishPageV2 = createLazyV2Page(() => import('../pages/replenish/ReplenishPageV2.tsx').then(m => m.ReplenishPageV2));
+const SalesPerformancePageV2 = createLazyV2Page(() => import('../pages/sales-performance/SalesPerformancePageV2.tsx').then(m => m.SalesPerformancePageV2));
 import {
   canAccessRoute,
   createDocumentRoutePrompts,

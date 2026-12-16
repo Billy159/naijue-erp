@@ -10,6 +10,7 @@ import {
 } from "../../../packages/application/src/sales-performance-ports.ts";
 import { runRepeatableReadSnapshot, type PgPool, type PgQuery } from "./pg-transactions.ts";
 import { isoDate, toMinor } from "./finance-query-reader.ts";
+import type { MvccDomainCache } from "./mvcc-domain-cache.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, DETAIL_LINE_LIMIT = 1000;
 interface PerformanceActor { readonly accountId: string; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE"; }
@@ -41,16 +42,14 @@ export async function defaultWecomWebhookSender(webhookUrl: string, markdownCont
     return { ok: true, errorMessage: null };
   } catch (err) { return { ok: false, errorMessage: `发送失败：${(err instanceof Error ? err.message : "网络请求失败").slice(0, 180)}` }; }
 }
-export interface SalesPerformanceStoreOptions { readonly appOrigin?: string | null | undefined; readonly sender?: WecomWebhookSender | undefined; readonly now?: (() => Date) | undefined; }
+export interface SalesPerformanceStoreOptions { readonly appOrigin?: string | null | undefined; readonly sender?: WecomWebhookSender | undefined; readonly now?: (() => Date) | undefined; readonly mvccCache?: MvccDomainCache | undefined; }
 export interface WecomRawConfig { readonly webhookUrl: string | null; readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushTime: string; readonly updatedAt: string; }
 
 export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort {
-  readonly #pool: PgPool; readonly #appOrigin: string | null; readonly #sender: WecomWebhookSender; readonly #now: () => Date;
+  readonly #pool: PgPool; readonly #appOrigin: string | null; readonly #sender: WecomWebhookSender; readonly #now: () => Date; readonly #mvccCache: MvccDomainCache | undefined;
   readonly #pendingLogFinalizations = new Map<string, { readonly status: "SENT" | "FAILED"; readonly errorMessage: string | null }>();
-  #staleSendingCleaned = false;
-  #sendingWritesInFlight = 0;
-  #sendingEpoch = 0;
-  constructor(pool: PgPool, options?: SalesPerformanceStoreOptions) { this.#pool = pool; this.#appOrigin = options?.appOrigin ?? null; this.#sender = options?.sender ?? defaultWecomWebhookSender; this.#now = options?.now ?? (() => new Date()); }
+  #staleSendingCleaned = false; #sendingWritesInFlight = 0; #sendingEpoch = 0;
+  constructor(pool: PgPool, options?: SalesPerformanceStoreOptions) { this.#pool = pool; this.#appOrigin = options?.appOrigin ?? null; this.#sender = options?.sender ?? defaultWecomWebhookSender; this.#now = options?.now ?? (() => new Date()); this.#mvccCache = options?.mvccCache; }
   async #flushPendingLogFinalizations(): Promise<void> {
     for (const [id, entry] of this.#pendingLogFinalizations.entries()) {
       try {
@@ -118,28 +117,31 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   async #computeReportWithSnapshot(query: PgQuery, period: PerformancePeriodResolved, signal?: AbortSignal, readyChecked = false): Promise<{ readonly report: SalesPerformanceReport; readonly snapshotAt: Date }> {
     if (signal?.aborted) throw new DomainError("PERFORMANCE_READ_ABORTED", "业绩查询已取消");
     const snapshotAt = readyChecked ? this.#now() : await this.#assertBusinessReadyAndSnapshotAt(query);
-    const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
-    const linesRes = await query(
-      `WITH line_rows AS (
-         SELECT h.id, h.hall_id, h.business_type, h.net_due, sl.quantity, sl.is_gift, (sl.line_amount - COALESCE(sl.allocated_discount, 0)) AS line_net
-         FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true
-         WHERE h.status = 'APPROVED' AND h.business_date >= $1::date AND h.business_date <= $2::date
-       ), per_doc AS (
-         SELECT id, hall_id, business_type, net_due,
-                COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity > 0 THEN quantity::numeric ELSE 0 END), 0) AS doc_sales_qty,
-                COALESCE(SUM(CASE WHEN quantity > 0 OR (quantity = 0 AND line_net >= 0) THEN line_net ELSE 0 END), 0) AS doc_sales_amt,
-                COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity < 0 THEN ABS(quantity::numeric) ELSE 0 END), 0) AS doc_return_qty,
-                COALESCE(SUM(CASE WHEN quantity < 0 OR (quantity = 0 AND line_net < 0) THEN -line_net ELSE 0 END), 0) AS doc_return_amt
-         FROM line_rows GROUP BY id, hall_id, business_type, net_due
-       ), adjusted AS (
-         SELECT hall_id, doc_sales_qty, doc_return_qty,
-                CASE WHEN business_type = 'RETURN' THEN doc_sales_amt ELSE doc_sales_amt + (net_due - (doc_sales_amt - doc_return_amt)) END AS adj_sales_amt,
-                CASE WHEN business_type = 'RETURN' THEN doc_return_amt - (net_due - (doc_sales_amt - doc_return_amt)) ELSE doc_return_amt END AS adj_return_amt
-         FROM per_doc
-       )
-       SELECT hall_id, COALESCE(SUM(doc_sales_qty), 0)::text AS sales_qty, COALESCE(SUM(adj_sales_amt), 0)::text AS sales_amount, COALESCE(SUM(doc_return_qty), 0)::text AS return_qty, COALESCE(SUM(adj_return_amt), 0)::text AS return_amount FROM adjusted GROUP BY hall_id`,
-      [period.dateFrom, period.dateTo],
-    );
+    const computeReport = async (usePerfSummary: boolean): Promise<SalesPerformanceReport> => {
+      const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
+      const linesRes = usePerfSummary
+        ? await query(`SELECT hall_id, COALESCE(SUM(sales_qty), 0)::text AS sales_qty, COALESCE(SUM(sales_amount), 0)::text AS sales_amount, COALESCE(SUM(return_qty), 0)::text AS return_qty, COALESCE(SUM(return_amount), 0)::text AS return_amount FROM naijue_erp.hall_daily_performance_summary WHERE business_date >= $1::date AND business_date <= $2::date GROUP BY hall_id`, [period.dateFrom, period.dateTo])
+        : await query(
+          `WITH line_rows AS (
+             SELECT h.id, h.hall_id, h.business_type, h.net_due, sl.quantity, sl.is_gift, (sl.line_amount - COALESCE(sl.allocated_discount, 0)) AS line_net
+             FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true
+             WHERE h.status = 'APPROVED' AND h.business_date >= $1::date AND h.business_date <= $2::date
+           ), per_doc AS (
+             SELECT id, hall_id, business_type, net_due,
+                    COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity > 0 THEN quantity::numeric ELSE 0 END), 0) AS doc_sales_qty,
+                    COALESCE(SUM(CASE WHEN quantity > 0 OR (quantity = 0 AND line_net >= 0) THEN line_net ELSE 0 END), 0) AS doc_sales_amt,
+                    COALESCE(SUM(CASE WHEN is_gift IS NOT TRUE AND quantity < 0 THEN ABS(quantity::numeric) ELSE 0 END), 0) AS doc_return_qty,
+                    COALESCE(SUM(CASE WHEN quantity < 0 OR (quantity = 0 AND line_net < 0) THEN -line_net ELSE 0 END), 0) AS doc_return_amt
+             FROM line_rows GROUP BY id, hall_id, business_type, net_due
+           ), adjusted AS (
+             SELECT hall_id, doc_sales_qty, doc_return_qty,
+                    CASE WHEN business_type = 'RETURN' THEN doc_sales_amt ELSE doc_sales_amt + (net_due - (doc_sales_amt - doc_return_amt)) END AS adj_sales_amt,
+                    CASE WHEN business_type = 'RETURN' THEN doc_return_amt - (net_due - (doc_sales_amt - doc_return_amt)) ELSE doc_return_amt END AS adj_return_amt
+             FROM per_doc
+           )
+           SELECT hall_id, COALESCE(SUM(doc_sales_qty), 0)::text AS sales_qty, COALESCE(SUM(adj_sales_amt), 0)::text AS sales_amount, COALESCE(SUM(doc_return_qty), 0)::text AS return_qty, COALESCE(SUM(adj_return_amt), 0)::text AS return_amount FROM adjusted GROUP BY hall_id`,
+          [period.dateFrom, period.dateTo],
+        );
     const lineMap = new Map<string, { salesQty: bigint; salesMinor: bigint; returnQty: bigint; returnMinor: bigint }>();
     const toBigInt = (v: unknown): bigint => { const s = String(v ?? "0").trim(); return s ? BigInt(s) : 0n; };
     for (const r of linesRes.rows) lineMap.set(r.hall_id ? String(r.hall_id) : "UNASSIGNED", { salesQty: toBigInt(r.sales_qty), salesMinor: toMinor(r.sales_amount), returnQty: toBigInt(r.return_qty), returnMinor: toMinor(r.return_amount) });
@@ -161,7 +163,12 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     });
     let totalSalesMinor = 0n, totalReturnMinor = 0n, totalSalesQty = 0n, totalReturnQty = 0n, zeroHallCount = 0;
     for (const r of rows) { const sM = toMinor(r.salesAmount), rM = toMinor(r.returnAmount), sQ = BigInt(r.salesQty), rQ = BigInt(r.returnQty); totalSalesMinor += sM; totalReturnMinor += rM; totalSalesQty += sQ; totalReturnQty += rQ; if (sQ === 0n && rQ === 0n && sM === 0n && rM === 0n) zeroHallCount++; }
-    return { report: { period, rows, summary: { salesAmount: formatMinorToMoney(totalSalesMinor), salesQty: totalSalesQty.toString(), returnQty: totalReturnQty.toString(), returnAmount: formatMinorToMoney(totalReturnMinor), netSalesAmount: formatMinorToMoney(totalSalesMinor - totalReturnMinor), netQty: (totalSalesQty - totalReturnQty).toString(), hallCount: rows.length, zeroHallCount } }, snapshotAt };
+    return { period, rows, summary: { salesAmount: formatMinorToMoney(totalSalesMinor), salesQty: totalSalesQty.toString(), returnQty: totalReturnQty.toString(), returnAmount: formatMinorToMoney(totalReturnMinor), netSalesAmount: formatMinorToMoney(totalSalesMinor - totalReturnMinor), netQty: (totalSalesQty - totalReturnQty).toString(), hallCount: rows.length, zeroHallCount } };
+    };
+    const report = this.#mvccCache
+      ? await this.#mvccCache.getOrCompute(query, ["CATALOG", "SALES"], "perf:report", `${period.mode}:${period.dateFrom}:${period.dateTo}`, p => computeReport(Boolean(p?.hasPerfSummary)))
+      : await computeReport(false);
+    return { report, snapshotAt };
   }
   async queryHallDetail(actor: ActorContext, input: { readonly mode?: unknown; readonly date?: unknown; readonly hallKey?: unknown }, signal?: AbortSignal): Promise<SalesPerformanceHallDetail> {
     const period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now());
@@ -171,6 +178,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     return this.#snapshot(signal, async query => {
       await this.#assertBusinessReadyAndSnapshotAt(query);
       await assertPerformanceActor(query, actor, false);
+      const computeDetail = async (usePerfSummary: boolean): Promise<SalesPerformanceHallDetail> => {
       let hallName = "未指定营业厅", enabled = false; const hallId = hallKey === "UNASSIGNED" ? null : hallKey;
       if (hallId) { const hallRes = await query(`SELECT name, enabled FROM naijue_erp.hall WHERE id = $1::uuid LIMIT 1`, [hallId]); if (hallRes.rows.length > 0) { hallName = String(hallRes.rows[0]!.name); enabled = Boolean(hallRes.rows[0]!.enabled); } else hallName = "历史营业厅"; }
       const hallPredicate = hallId ? `h.hall_id = $3::uuid` : `h.hall_id IS NULL`, params = hallId ? [period.dateFrom, period.dateTo, hallId] : [period.dateFrom, period.dateTo];
@@ -178,7 +186,9 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       const styleRes = await query(`SELECT COALESCE(MAX(NULLIF(p.product_code, '')), MAX(NULLIF(sl.product_code_snapshot, '')), '') AS product_code, COALESCE(MAX(NULLIF(p.name, '')), MAX(NULLIF(sl.product_name_snapshot, '')), '未命名商品') AS product_name, COALESCE(MAX(NULLIF(c.name, '')), MAX(NULLIF(sl.color_name_snapshot, '')), '') AS color_name, COALESCE(NULLIF(CONCAT_WS(' / ', COALESCE(MAX(NULLIF(ft.name, '')), MAX(NULLIF(sl.fit_name_snapshot, ''))), COALESCE(MAX(NULLIF(sz.name, '')), MAX(NULLIF(sl.size_name_snapshot, '')))), ''), '') AS size_name, COALESCE(SUM(CASE WHEN sl.is_gift IS NOT TRUE AND sl.quantity > 0 THEN sl.quantity::numeric ELSE 0 END), 0)::text AS sales_qty, COALESCE(SUM(CASE WHEN sl.is_gift IS NOT TRUE AND sl.quantity < 0 THEN ABS(sl.quantity::numeric) ELSE 0 END), 0)::text AS return_qty, COALESCE(SUM(CASE WHEN sl.is_gift IS NOT TRUE THEN sl.quantity::numeric ELSE 0 END), 0)::text AS net_qty, COALESCE(SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0)), 0)::text AS net_amount FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id LEFT JOIN naijue_erp.color c ON c.id = sk.color_id LEFT JOIN naijue_erp.fit ft ON ft.id = sk.fit_id LEFT JOIN naijue_erp.size sz ON sz.id = sk.size_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND ${giftLinePredicate} AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate} GROUP BY sl.sku_id ORDER BY SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0)) DESC, 1, 3, 4`, params);
       const totalLines = Number((await query(`SELECT COUNT(*)::int AS total_lines FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND ${giftLinePredicate} AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate}`, params)).rows[0]?.total_lines ?? 0);
       const linesRes = await query(`SELECT sl.id AS line_id, h.id AS sales_id, h.number AS document_number, h.business_date, COALESCE(NULLIF(sl.product_code_snapshot, ''), p.product_code, '') AS product_code, COALESCE(NULLIF(sl.product_name_snapshot, ''), p.name, '未命名商品') AS product_name, COALESCE(NULLIF(sl.color_name_snapshot, ''), c.name, '') AS color_name, COALESCE(NULLIF(CONCAT_WS(' / ', COALESCE(NULLIF(sl.fit_name_snapshot, ''), ft.name), COALESCE(NULLIF(sl.size_name_snapshot, ''), sz.name)), ''), '') AS size_name, (CASE WHEN sl.is_gift IS NOT TRUE THEN sl.quantity ELSE 0 END)::text AS quantity, (CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND (sl.line_amount - COALESCE(sl.allocated_discount, 0)) < 0) THEN 'RETURN' ELSE 'SALE' END) AS line_kind, sl.deal_price::text AS deal_price, (sl.line_amount - COALESCE(sl.allocated_discount, 0))::text AS net_amount FROM naijue_erp.sales_line sl JOIN naijue_erp.sales_header h ON h.id = sl.sales_id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id LEFT JOIN naijue_erp.color c ON c.id = sk.color_id LEFT JOIN naijue_erp.fit ft ON ft.id = sk.fit_id LEFT JOIN naijue_erp.size sz ON sz.id = sk.size_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND ${giftLinePredicate} AND h.business_date >= $1::date AND h.business_date <= $2::date AND ${hallPredicate} ORDER BY h.business_date DESC, h.number DESC, sl.line_no ASC LIMIT ${DETAIL_LINE_LIMIT}`, params);
-      const hallSummaryRes = await query(
+      const hallSummaryRes = usePerfSummary
+        ? await query(`SELECT COALESCE(SUM(sales_qty), 0)::text AS sales_qty, COALESCE(SUM(sales_amount), 0)::text AS sales_amount, COALESCE(SUM(return_qty), 0)::text AS return_qty, COALESCE(SUM(return_amount), 0)::text AS return_amount FROM naijue_erp.hall_daily_performance_summary WHERE hall_key = $3 AND business_date >= $1::date AND business_date <= $2::date`, [period.dateFrom, period.dateTo, hallKey])
+        : await query(
         `WITH line_rows AS (
            SELECT h.id, h.business_type, h.net_due, sl.quantity, sl.is_gift, (sl.line_amount - COALESCE(sl.allocated_discount, 0)) AS line_net
            FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true
@@ -234,6 +244,10 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
         }
       }
       return { period, hallKey, hallId, hallName, enabled, summary: { salesAmount: hallRow?.salesAmount ?? "0.00", salesQty: hallRow?.salesQty ?? "0", returnQty: hallRow?.returnQty ?? "0", returnAmount: hallRow?.returnAmount ?? "0.00", netSalesAmount: hallRow?.netSalesAmount ?? "0.00", netQty: hallRow?.netQty ?? "0" }, byStyle, lines, totalLines, truncated: totalLines > DETAIL_LINE_LIMIT };
+      };
+      return this.#mvccCache
+        ? this.#mvccCache.getOrCompute(query, ["CATALOG", "SALES"], "perf:detail", `${period.mode}:${period.dateFrom}:${period.dateTo}:${hallKey}`, p => computeDetail(Boolean(p?.hasPerfSummary)))
+        : computeDetail(false);
     });
   }
   async #readRawWecomConfig(query: PgQuery, forUpdate = false): Promise<WecomRawConfig> {

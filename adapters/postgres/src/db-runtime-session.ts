@@ -17,14 +17,15 @@ export const REQUIRED_NAIJUE_TABLES: readonly string[] = Object.freeze([
   'audit_change', 'auth_session', 'barcode_scheme', 'color', 'customer', 'customer_product_last_deal',
   'finance_category', 'finance_document', 'finance_document_line', 'finance_document_settlement',
   'finance_fund_daily_summary', 'finance_opening_fund', 'finance_opening_party', 'finance_operation',
-  'finance_party_daily_summary', 'finance_purchase_ap_bridge', 'fit', 'hall', 'hall_sku_daily_sales_summary',
+  'finance_party_daily_summary', 'finance_purchase_ap_bridge', 'fit', 'hall', 'hall_daily_performance_summary',
+  'hall_daily_unpriced_sales_summary', 'hall_sku_daily_sales_summary',
   'import_batch', 'import_record', 'inventory_balance', 'inventory_ledger', 'merchandise_state_touch',
   'operation_receipt', 'party_balance_summary', 'payment_account', 'payment_account_hall', 'payment_method',
   'product', 'product_category', 'product_hall_arrival_summary', 'product_image', 'purchase_header', 'purchase_line',
   'runtime_document_number_allocation', 'sales_header', 'sales_line', 'sales_performance_wecom_config',
   'sales_performance_wecom_log', 'sales_settlement', 'schema_migration', 'season', 'size',
   'size_group', 'size_group_member', 'sku', 'sku_barcode', 'sku_zero_admission', 'staff',
-  'stocktake_header', 'stocktake_line', 'supplier', 'transfer_header', 'transfer_line',
+  'stocktake_header', 'stocktake_line', 'supplier', 'system_domain_touch', 'transfer_header', 'transfer_line',
   'user_account', 'warehouse', 'warehouse_zero_admission',
 ]);
 

@@ -7,7 +7,6 @@ import { SettingsAuditController } from '../../../settings/audit/controller.ts';
 import type { SettingsDirectoryReader, SettingsReference } from '../../../settings/stores/maintenance-contracts.ts';
 import { UiAlertBar, UiButton, UiDataTable, UiDateRange, UiDrawer, UiEmpty, UiFilterActions, UiFilterBar, UiFilterField, UiFilterGrid, UiFilterInput, UiFilterRegion, UiFilterSelect, UiModal, UiPagination, UiSelect, type UiDataColumn, type UiFilterBarField, type UiFilterChoice, type UiSelectChoice } from '../../ui/index.ts';
 import { formatAuditTimestamp, inferLocationInitials, inferLocationRegion, readSettingsErrorMessage, resolveBinaryMultiFilter, SETTINGS_PAGE_SIZES, sortByRegionOrder, toSettingsPageSize } from './settings-shared.ts';
-import './settings.css';
 
 const POPUP_ALIGN = { bottom: 4, top: 4 } as const;
 

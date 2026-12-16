@@ -7,6 +7,7 @@ import { createSalesPerformanceHttpPlugin } from "../sales-performance-http.ts";
 
 export interface SalesPerformanceRoutesOptions {
   readonly pool: PgPool; readonly auth: RegisteredAuthRoutes; readonly appOrigin: string; readonly enableScheduler?: boolean | undefined;
+  readonly mvccCache?: import("../../../../adapters/postgres/src/mvcc-domain-cache.ts").MvccDomainCache | undefined;
 }
 const CATCHUP_WINDOW_MINUTES = 120;
 
@@ -21,7 +22,7 @@ function isDefaultSchedulerOrigin(appOrigin: string): boolean {
 }
 
 export function registerSalesPerformanceRoutes(app: FastifyInstance, input: SalesPerformanceRoutesOptions): void {
-  const store = new PostgresSalesPerformanceStore(input.pool, { appOrigin: input.appOrigin });
+  const store = new PostgresSalesPerformanceStore(input.pool, { appOrigin: input.appOrigin, mvccCache: input.mvccCache });
   app.register(createSalesPerformanceHttpPlugin({ authenticate: input.auth.authenticate, store }));
   const envFlag = process.env.WECOM_REPORT_SCHEDULER_ENABLED;
   const schedulerEnabled = input.enableScheduler ?? (envFlag === "true" ? true : envFlag === "false" ? false : isDefaultSchedulerOrigin(input.appOrigin));

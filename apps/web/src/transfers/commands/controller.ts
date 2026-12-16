@@ -109,7 +109,7 @@ export class TransferCommandWorkspace {
     if (!this.#active() || this.hasUnresolvedWrite || this.#state.write.phase === 'committed' || this.#state.stale || editor?.current || editor && editor.phase !== 'ready') return Promise.resolve(false);
     let proposal: NativeTransferSaveProposal;
     try { proposal = parseNativeTransferSaveProposal(value); }
-    catch { this.#notice('规格及保存资料未通过校验，输入已保留，未发送请求。'); return Promise.resolve(false); }
+    catch { this.#notice('部分商品规格或单据资料填写有误，已填内容已保留，未发送保存。'); return Promise.resolve(false); }
     if (proposal.transferId === null ? editor !== null : !editor || editor.mode !== 'EXISTING' || proposal.transferId !== editor.transferId || !header || header.status !== 'DRAFT' || !editor.detail || !this.allowsDocumentBasis(editor.detail) || header.version >= Number.MAX_SAFE_INTEGER) return Promise.resolve(false);
     let command: TransferCommandDto;
     try {
@@ -117,7 +117,7 @@ export class TransferCommandWorkspace {
       if (!validRequestKey(requestKey) || this.#usedKeys.has(requestKey) || this.#usedKeys.size >= 1024) throw new Error();
       command = validateTransferCommand({ action: 'SAVE', requestKey, expectedVersion: header?.version ?? null, proposal });
       this.#usedKeys.add(requestKey);
-    } catch { this.#notice('无法准备新的操作身份或合同，未发送请求。'); return Promise.resolve(false); }
+    } catch { this.#notice('单据提交准备失败，本次尚未发送，请重试。'); return Promise.resolve(false); }
     return this.#send(command, false, beforeDispatch);
   }
   async #submit(action: TransferCommandDto['action'], beforeDispatch?: () => boolean, options?: { readonly confirmNegativeStock?: true }): Promise<boolean> {
@@ -130,7 +130,7 @@ export class TransferCommandWorkspace {
       if (!editor.draft || editor.inputError || header && header.status !== 'DRAFT' || editor.mode === 'EXISTING' && !header || editor.mode === 'EXISTING' && !this.hasDirtyDraft) return false;
     } else {
       if (!header || header.status !== (action === 'UNAPPROVE' ? 'APPROVED' : 'DRAFT')) return false;
-      if (this.hasDirtyDraft) { this.#notice('请先保存草稿并重新读取，再执行状态操作。'); return false; }
+      if (this.hasDirtyDraft) { this.#notice('请先保存修改，再执行审核或作废。'); return false; }
 
     }
     let command: TransferCommandDto;
@@ -140,7 +140,7 @@ export class TransferCommandWorkspace {
       command = validateTransferCommand(action === 'SAVE' ? { action, requestKey, expectedVersion: header?.version ?? null, draft: editor.draft! }
         : { action, requestKey, expectedVersion: header!.version, transferId: editor.transferId, ...(action === 'APPROVE' && options?.confirmNegativeStock ? { confirmNegativeStock: true as const } : {}) });
       this.#usedKeys.add(requestKey);
-    } catch { this.#notice('无法准备新的操作身份或合同，未发送请求。'); return false; }
+    } catch { this.#notice('单据提交准备失败，本次尚未发送，请重试。'); return false; }
     return this.#send(command, false, beforeDispatch);
   }
   async checkReceipt(): Promise<boolean> {
@@ -158,7 +158,7 @@ export class TransferCommandWorkspace {
       const safe = safeReadError(error); this.#access(safe); if (!this.#active()) return false;
       const absent = safe.kind === 'not-found' && safe.code === 'RECEIPT_NOT_FOUND';
       this.#publish({ ...this.#state, write: Object.freeze({ ...original, phase: 'uncertain', error: safe, recovery: absent ? 'absent' : 'failed' }),
-        notice: absent ? '暂未查到回执，不代表原操作未提交。请保留原请求核实。' : '回执暂不可确认，原操作仍不确定。' }); return false;
+        notice: absent ? '暂未查到保存结果，可能仍在处理中；请稍候再查，或确认未保存后再重发。' : '暂时无法确认是否已保存成功，请稍候再试。' }); return false;
     } finally { if (this.#write === request) this.#write = null; }
   }
   replayOriginal(): Promise<boolean> { const write = this.#state.write; return this.#active() && write.phase === 'uncertain' && write.command ? this.#send(write.command, true) : Promise.resolve(false); }
@@ -168,7 +168,7 @@ export class TransferCommandWorkspace {
     const uncertain = write.phase !== 'submitting' || this.#writeInvoked;
     this.#generation++; this.#write?.abort(); this.#write = null;
     this.#publish({ ...this.#state, write: Object.freeze({ ...write, phase: uncertain ? 'uncertain' : 'rejected', error: new TransferCommandError('aborted', 'WAIT_CANCELLED', uncertain ? 'uncertain' : 'not-sent') }),
-      notice: uncertain ? '已停止等待，服务端可能已提交。请核实原操作，勿另建重复操作。' : '请求尚未调用，已取消本次提交。' }); return true;
+      notice: uncertain ? '已停止等待，刚才的提交可能仍在后台完成；请先查一下结果，避免重复开单。' : '已取消本次提交。' }); return true;
   }
   readCurrent(): Promise<boolean> {
     return this.#active() && !this.hasUnresolvedWrite && (this.#state.editor?.mode === 'EXISTING' || this.#state.write.phase === 'committed') ? this.#loadDetail(true) : Promise.resolve(false);
@@ -185,7 +185,7 @@ export class TransferCommandWorkspace {
     this.#clearExisting();
     this.#baseline = draft ? JSON.stringify(draft) : null; this.#inputBaseline = draft ? JSON.stringify(inputFromTransferDraft(draft)) : null;
     this.#publish({ editor: Object.freeze({ ...editor, mode: 'EXISTING', detail: current, draft, input: draft ? inputFromTransferDraft(draft) : null, inputError: false, current: null }), write: idle(), stale: false, disposed: false,
-      notice: '已采用最新单据；原操作回执不代表当前单据内容。' }); return true;
+      notice: '已加载最新单据内容。' }); return true;
   }
   discardEditor(): boolean {
     if (!this.#active() || this.hasUnresolvedWrite) return false;
@@ -231,7 +231,7 @@ export class TransferCommandWorkspace {
       this.#knownDocument = Object.freeze({ version: header.version, status: header.status });
       const draft = preserve ? editor.draft : this.#editableDraft(detail);
       if (!preserve) { this.#baseline = draft ? JSON.stringify(draft) : null; this.#inputBaseline = draft ? JSON.stringify(inputFromTransferDraft(draft)) : null; }
-      this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, phase: 'ready', detail: preserve ? editor.detail : detail, draft, input: preserve ? editor.input : draft ? inputFromTransferDraft(draft) : null, inputError: preserve ? editor.inputError : false, current: preserve ? detail : null, readError: null }), notice: preserve ? '已读取当前单据；请明确采用后再操作，原请求未改变。' : !this.allowsDocumentBasis(detail) ? '历史单据尚未开放写入。' : null }); return true;
+      this.#publish({ ...this.#state, editor: Object.freeze({ ...editor, phase: 'ready', detail: preserve ? editor.detail : detail, draft, input: preserve ? editor.input : draft ? inputFromTransferDraft(draft) : null, inputError: preserve ? editor.inputError : false, current: preserve ? detail : null, readError: null }), notice: preserve ? '已获取最新单据内容，请确认加载后再继续操作。' : !this.allowsDocumentBasis(detail) ? '历史单据尚未开放写入。' : null }); return true;
     } catch (error) {
       if (!this.#current(generation, request, 'read')) return false;
       const safe = view && !view.scope.active ? new TransferCommandError('aborted', 'DETAIL_DETACHED', 'read') : safeReadError(error);
@@ -245,7 +245,7 @@ export class TransferCommandWorkspace {
     this.#publish({ ...this.#state, write: Object.freeze({ ...idle(), command, phase: replay ? 'replaying' : 'submitting' }), notice: null });
     try {
       await Promise.resolve(); if (!this.#current(generation, request, 'write')) return false;
-      if (beforeDispatch) { let allowed = false; try { allowed = beforeDispatch() === true; } catch { /* deny before transport */ } if (!this.#current(generation, request, 'write')) return false; if (!allowed) { this.#publish({ ...this.#state, write: Object.freeze({ ...idle(), phase: 'rejected', command, error: new TransferCommandError('invalid-request', 'PROPOSAL_CHANGED_BEFORE_SUBMIT', 'not-sent') }), notice: '输入已变化，未发送保存；请重新准备后保存。' }); return false; } }
+      if (beforeDispatch) { let allowed = false; try { allowed = beforeDispatch() === true; } catch { /* deny before transport */ } if (!this.#current(generation, request, 'write')) return false; if (!allowed) { this.#publish({ ...this.#state, write: Object.freeze({ ...idle(), phase: 'rejected', command, error: new TransferCommandError('invalid-request', 'PROPOSAL_CHANGED_BEFORE_SUBMIT', 'not-sent') }), notice: '填写内容刚有变动，本次未发送保存，请重新点保存。' }); return false; } }
       this.#writeInvoked = true;
       const result = validateTransferResult(await this.#options.client.execute(command, AbortSignal.any([this.#options.scope.signal, request.signal])), command);
       if (!this.#current(generation, request, 'write')) return false;

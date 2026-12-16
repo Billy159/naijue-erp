@@ -1,5 +1,5 @@
 export { LabelPrintingPageV2 } from './LabelPrintingPageV2.tsx';
-export { LabelPrintModalV2, type LabelPrintModalV2Props } from './LabelPrintModalV2.tsx';
+export type { LabelPrintModalV2Props } from './LabelPrintModalV2.tsx';
 export {
   CARE_WIDTH_OPTIONS,
   MAX_LABEL_QTY,

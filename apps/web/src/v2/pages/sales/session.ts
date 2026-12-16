@@ -2302,7 +2302,7 @@ export class V2SalesMatrixSession {
       this.#publish({ errors: [], notice: null });
       return { ok: true, proposal };
     } catch {
-      const msg = '保存资料未通过校验（请核对商品单价、抹零不超过商品金额及收退款信息）。';
+      const msg = '部分填写内容不合要求，请核对商品单价、抹零金额（不超过商品总额）及收退款信息后再保存。';
       this.#publish({ errors: [msg], notice: msg });
       return { ok: false, errors: [msg] };
     }

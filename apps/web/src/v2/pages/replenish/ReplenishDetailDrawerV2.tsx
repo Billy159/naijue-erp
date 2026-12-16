@@ -340,9 +340,9 @@ export function ReplenishDetailDrawerV2(p: {
     : order.printStatus === 'PRINTED'
       ? `已打印 ${order.printCount} 次`
       : order.printClaimed
-        ? '打印占用中'
+        ? '正在打印中'
         : countdown.active
-          ? '待缓冲结束自动打印'
+          ? '过可撤回期后自动打印'
           : '待自动打印';
 
   const hasAlerts = Boolean(
@@ -365,7 +365,7 @@ export function ReplenishDetailDrawerV2(p: {
             <span className="td-doc-no">{order ? order.number : '补货单详情'}</span>
             {order ? (
               isDone ? <UiStatusTag tone="success" label="已完成" />
-                : countdown.active ? <UiStatusTag tone="info" label={`缓冲中 · ${countdown.shortText}`} />
+                : countdown.active ? <UiStatusTag tone="info" label={`可撤回 · 剩 ${countdown.shortText}`} />
                   : <UiStatusTag tone="warning" label="待处理" />
             ) : null}
           </div>
@@ -388,7 +388,7 @@ export function ReplenishDetailDrawerV2(p: {
                 ) : (
                   <UiButton
                     disabled={transferBlocked}
-                    title={transferBlocked ? (countdown.active ? `缓冲期剩 ${countdown.longText}，结束后才可转调拨单，避免门店撤回冲突` : '缓冲期即将结束，正在核实状态') : undefined}
+                    title={transferBlocked ? (countdown.active ? `门店刚提交，${countdown.longText}内仍可撤回修改，到时后即可转调拨单` : '可撤回时间即将结束，正在刷新状态') : undefined}
                     onClick={() => setTransferOpen(true)}
                   >
                     一键转调拨单
@@ -475,7 +475,7 @@ export function ReplenishDetailDrawerV2(p: {
                 {actionError ? <UiAlertBar tone="danger" label="提示" onClose={() => setActionError('')}>{actionError}</UiAlertBar> : null}
                 {isSales && !isDone && countdown.active ? (
                   <UiAlertBar tone="info" label="可撤回修改">
-                    缓冲期内可撤回修改（约剩 {countdown.longText}），过时后仓库将自动打单配货。
+                    提交后还剩约 {countdown.longText} 可撤回重填，到时后仓库将自动打单配货。
                   </UiAlertBar>
                 ) : null}
                 {!isSales && (riskSummary.press > 0 || riskSummary.out > 0) ? (

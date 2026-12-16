@@ -9,7 +9,6 @@ import { getSalesRoleCapabilities } from './sales-v2-core.ts';
 import { SalesDetailDrawerV2 } from './SalesDetailDrawerV2.tsx';
 import { SalesListV2 } from './SalesListV2.tsx';
 import { canLeaveV2Sales, createV2SalesSession } from './session.ts';
-import './sales.css';
 
 export type SalesRouteState = DocumentSubRouteState;
 

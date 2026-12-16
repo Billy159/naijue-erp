@@ -47,7 +47,7 @@ test("parseBatchApproveRequest rejects empty, over-limit, duplicate, and malform
   );
   assert.throws(
     () => parseBatchApproveRequest({ requestKey: "a".repeat(151), items: [{ id: "doc-1", expectedVersion: 1 }] }),
-    /请求键过长/,
+    /提交编号过长/,
   );
 });
 

@@ -88,10 +88,15 @@ export class PostgresProductQueryReader implements TrustedProductSnapshotReader 
   private readonly pool: PgProductQueryPool;
   private readonly retainedDelete: boolean; private readonly seasonArray: boolean;
   private readonly runtime27: OrdinaryDocumentRuntime27Capability | undefined;
-  constructor(pool: PgProductQueryPool, capability: CatalogueRetainedDeleteCapability | null = null, seasonCapability: ProductSeasonArrayCapability | null = null, runtime27?: OrdinaryDocumentRuntime27Capability) {
+  private readonly mvccCache: import("./mvcc-domain-cache.ts").MvccDomainCache | undefined;
+  constructor(pool: PgProductQueryPool, capability: CatalogueRetainedDeleteCapability | null = null, seasonCapability: ProductSeasonArrayCapability | null = null, runtime27?: OrdinaryDocumentRuntime27Capability, mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache) {
     if (typeof pool?.connect !== "function") throw new TypeError("Product query reader requires an explicit PostgreSQL pool");
     this.pool = pool; this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({profile:"source-confirmed-unified-native-v1",runtime27}).runtime27 : undefined;
     this.retainedDelete = this.runtime27 ? true : catalogueRetainedDeleteEnabled(pool, capability); this.seasonArray = this.runtime27 ? true : productSeasonArrayEnabled(pool, seasonCapability);
+    this.mvccCache = mvccCache;
+  }
+  private cached<T>(query: Query, bucket: string, key: string, fn: () => Promise<T>, max = 256): Promise<T> {
+    return this.mvccCache ? this.mvccCache.getOrCompute(query, ["CATALOG", "PHOTOS"], bucket, key, fn, max) : fn();
   }
   private validate<P extends ProductQuery>(read: ProductScopedRead<P>, parameters: P): void {
     checkedProductActor(read.actor); checkedProductGrant(read.grant, parameters); activeProductRead(read.signal);
@@ -163,7 +168,7 @@ export class PostgresProductQueryReader implements TrustedProductSnapshotReader 
   }
   async readImages(read: ProductScopedRead<ProductQuery>): Promise<ProductImageMetadataSet | null> {
     const parameters = parseProductQuery(read.parameters); this.validate(read, parameters);
-    return this.snapshot(read.signal, async query => {
+    return this.snapshot(read.signal, query => this.cached(query, "pq:imgs", parameters.productId, async () => {
       const product = oneOrMissing((await query(`SELECT p.id, p.name FROM naijue_erp.product p WHERE p.id = $1::uuid${this.retainedDelete ? " AND p.deleted_at IS NULL" : ""}`, [parameters.productId])).rows);
       if (product === null) return null;
       requireDomain(id("product", product.id) === parameters.productId, "INVALID_DATABASE_VALUE", "Mismatched product target");
@@ -173,17 +178,17 @@ export class PostgresProductQueryReader implements TrustedProductSnapshotReader 
       const images = rows.map(row => metadata(row, parameters.productId, this.retainedDelete));
       requireDomain(new Set(images.map(image => image.id)).size === images.length, "INVALID_DATABASE_VALUE", "Repeated image relation identity");
       return { productId: parameters.productId, productName: text(product.name), images };
-    });
+    }, 512));
   }
   async readImage(read: ProductScopedRead<ProductImageQuery>): Promise<ProductImageMetadata | null> {
     const parameters = parseProductImageQuery(read.parameters); this.validate(read, parameters);
-    return this.snapshot(read.signal, async query => {
+    return this.snapshot(read.signal, query => this.cached(query, "pq:img", `${parameters.productId}:${parameters.imageId}`, async () => {
       const row = oneOrMissing((await query(`SELECT ${IMAGE_COLUMNS} FROM naijue_erp.product_image i
         JOIN naijue_erp.product p ON p.id = i.product_id WHERE p.id = $1::uuid AND i.id = $2::uuid${this.retainedDelete ? " AND p.deleted_at IS NULL" : ""}`, [parameters.productId, parameters.imageId])).rows);
       if (row === null) return null;
       const result = metadata(row, parameters.productId);
       requireDomain(result.id === parameters.imageId, "INVALID_DATABASE_VALUE", "Mismatched image target"); return result;
-    });
+    }, 1024));
   }
   async readCurrentImage(read: ProductScopedRead<ProductImageQuery>): Promise<ProductImageMetadata | null> {
     // Capability was verified against this actual pool by the constructor. Legacy reads remain separate.

@@ -960,3 +960,134 @@ test("architecture gate: agent-facing unstructured markdown stays within empiric
   assert.ok(agentsBytes <= 600, `AGENTS.md is ${agentsBytes} bytes (budget <= 600 bytes); move enforceable rules into tests/types`);
   assert.ok(readmeBytes <= 600, `README.md is ${readmeBytes} bytes (budget <= 600 bytes); keep README minimal`);
 });
+
+test("architecture gate: zero browser-native confirm/alert/prompt dialogs, unified unsaved-leave button labels, and zero retired technical UI jargon", () => {
+  const webFiles = collectFiles(
+    path.join(REPO_ROOT, "apps/web/src"),
+    (_rel, name) => /\.(ts|tsx)$/.test(name) && !/\.d\.ts$/.test(name) && !isTestFile(name),
+  );
+  const nativeDialogViolations: string[] = [];
+  const retiredLeaveButtonViolations: string[] = [];
+  const nativeDialogPattern = /\bwindow\.(?:confirm|alert|prompt)\s*\(/;
+  const retiredLeavePattern = />\s*(?:留下来|留在本页|返回编辑|继续填写|放弃更改|放弃编辑)\s*<|不保存并离开|不提交并离开|放弃并离开|放弃并切换|放弃并关闭|放弃修改并离开|(?:cancelLabel|confirmLabel)="(?:留下来|留在本页|返回编辑|继续填写|放弃更改|放弃编辑|放弃并返回)"/;
+
+  for (const file of webFiles) {
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    const lines = fs.readFileSync(file, "utf8").split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!;
+      if (nativeDialogPattern.test(line)) {
+        nativeDialogViolations.push(`${rel}:${i + 1}: replace browser-native dialog with UiModal or ConfirmDialog`);
+      }
+      if (retiredLeavePattern.test(line)) {
+        retiredLeaveButtonViolations.push(`${rel}:${i + 1}: unify unsaved-leave modal buttons to 「继续编辑」 / 「放弃修改」`);
+      }
+    }
+  }
+  assert.deepEqual(nativeDialogViolations, [], `Found browser-native blocking dialog(s):\n${nativeDialogViolations.join("\n")}`);
+  assert.deepEqual(retiredLeaveButtonViolations, [], `Found non-unified unsaved-leave button label(s):\n${retiredLeaveButtonViolations.join("\n")}`);
+
+  const retiredJargonPattern = /缓冲中|缓冲期|静默缓冲|缓冲规则|不缓冲|缓冲截止|出纸回执|小助手回执|未完成的打印回执|原操作回执|原操作已确认|尚需重新读取|重新读取单据|尚未读回|查回原请求|查回结果|按原请求重试|正在帮你核对回执|可查回执或重试|本次提案|伪造原行|不以完整存货编码替代|技术上限|未通过校验|请求键|幂等键/;
+  const copyTargets = [
+    ...webFiles,
+    path.join(REPO_ROOT, "adapters/postgres/src/replenishment-store.ts"),
+    path.join(REPO_ROOT, "apps/api/src/batch-approve.ts"),
+    path.join(REPO_ROOT, "apps/api/src/dispatch-reference-http.ts"),
+    path.join(REPO_ROOT, "apps/api/src/label-printing-http.ts"),
+    path.join(REPO_ROOT, "apps/api/src/stocktake-http.ts"),
+  ];
+  const jargonViolations: string[] = [];
+  for (const file of copyTargets) {
+    const source = fs.readFileSync(file, "utf8");
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    const checkText = (text: string, pos: number) => {
+      const hit = retiredJargonPattern.exec(text);
+      if (hit) {
+        const line = sf.getLineAndCharacterOfPosition(pos).line + 1;
+        jargonViolations.push(`${rel}:${line}: replace technical jargon "${hit[0]}" with plain user-facing Chinese`);
+      }
+    };
+    const visit = (node: ts.Node): void => {
+      if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isJsxText(node)) {
+        checkText(node.text, node.getStart(sf));
+      } else if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+        checkText(node.text, node.getStart(sf));
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+  assert.deepEqual(jargonViolations, [], `Found retired technical jargon in user-facing copy:\n${jargonViolations.join("\n")}`);
+});
+
+test("architecture gate: exact Arco V2 CSS closure, no to_jsonb deleted_at anti-pattern, and migration 0028 SKU indexes", () => {
+
+  // 2. V2 stylesheet uses exact Arco component CSS closure instead of monolithic dist/css/arco.css
+  const v2StyleCss = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/v2/ui/style.css"), "utf8");
+  assert.doesNotMatch(v2StyleCss, /dist\/css\/arco\.css/, "v2/ui/style.css must import ./arco-v2.css instead of monolithic dist/css/arco.css");
+  const arcoV2Css = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/v2/ui/arco-v2.css"), "utf8");
+  const importedArcoCss = new Set(Array.from(arcoV2Css.matchAll(/@import\s+['"]([^'"]+)['"]/g), m => m[1]!));
+
+  const usedComps = new Set<string>();
+  for (const dir of ["apps/web/src/v2", "apps/web/src/components"]) {
+    const tsFiles = collectFiles(path.join(REPO_ROOT, dir), (_r, n) => /\.(ts|tsx)$/.test(n) && !isTestFile(n));
+    for (const f of tsFiles) {
+      const src = fs.readFileSync(f, "utf8");
+      for (const m of src.matchAll(/import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"]@arco-design\/web-react['"]/g)) {
+        for (const part of m[1]!.split(",")) {
+          const clean = part.replace(/\btype\b/g, "").trim().split(/\s+as\s+/)[0]!.trim();
+          if (clean && /^[A-Z]/.test(clean) && !clean.endsWith("Props") && clean !== "ConfigProvider") usedComps.add(clean);
+        }
+      }
+      for (const m of src.matchAll(/from\s+['"]@arco-design\/web-react\/es\/([A-Z][A-Za-z0-9_]*)/g)) {
+        if (m[1] !== "ConfigProvider") usedComps.add(m[1]!);
+      }
+    }
+  }
+  const arcoEsRoot = path.join(REPO_ROOT, "node_modules/@arco-design/web-react/es");
+  const requiredArcoCss = new Set<string>();
+  const visitedJs = new Set<string>();
+  const traceCssJs = (jsFile: string): void => {
+    const abs = path.resolve(jsFile);
+    if (visitedJs.has(abs) || !fs.existsSync(abs)) return;
+    visitedJs.add(abs);
+    const content = fs.readFileSync(abs, "utf8");
+    for (const m of content.matchAll(/import\s+['"]([^'"]+)['"]/g)) {
+      const target = path.resolve(path.dirname(abs), m[1]!);
+      if (target.endsWith(".css")) {
+        requiredArcoCss.add("@arco-design/web-react/es/" + path.relative(arcoEsRoot, target).replace(/\\/g, "/"));
+      } else if (fs.existsSync(target) && fs.statSync(target).isFile()) {
+        traceCssJs(target);
+      } else if (fs.existsSync(target + ".js")) {
+        traceCssJs(target + ".js");
+      } else if (fs.existsSync(path.join(target, "css.js"))) {
+        traceCssJs(path.join(target, "css.js"));
+      }
+    }
+  };
+  for (const comp of usedComps) traceCssJs(path.join(arcoEsRoot, comp, "style/css.js"));
+  const missingArcoCss = [...requiredArcoCss].filter(c => !importedArcoCss.has(c)).sort();
+  assert.deepEqual(missingArcoCss, [], `apps/web/src/v2/ui/arco-v2.css is missing required Arco component stylesheet(s):\n${missingArcoCss.join("\n")}`);
+
+  // 3. Zero to_jsonb(...)->>'deleted_at' planner cardinality anti-pattern in Postgres adapters
+  const pgFiles = collectFiles(path.join(REPO_ROOT, "adapters/postgres/src"), (_r, n) => /\.ts$/.test(n) && !isTestFile(n));
+  const jsonbDeletedHits: string[] = [];
+  for (const f of pgFiles) {
+    const src = fs.readFileSync(f, "utf8");
+    if (/to_jsonb\([^)]+\)->>'deleted_at'/.test(src)) jsonbDeletedHits.push(path.relative(REPO_ROOT, f));
+  }
+  assert.deepEqual(jsonbDeletedHits, [], `Use native col.deleted_at IS NULL instead of to_jsonb(...)->>'deleted_at' in:\n${jsonbDeletedHits.join("\n")}`);
+
+  // 4. Migration 0028 defines SKU-leading partial covering indexes & batch arrival recompute
+  const m0028 = fs.readFileSync(path.join(REPO_ROOT, "adapters/postgres/migrations/0028_perf_line_sku_indexes_and_fast_triggers.sql"), "utf8");
+  for (const token of [
+    "idx_transfer_line_current_sku_transfer",
+    "idx_sales_line_current_sku_sales",
+    "idx_purchase_line_current_sku_purchase",
+    "idx_purchase_header_approved_purchase_date",
+    "recompute_product_hall_arrival_batch",
+  ]) {
+    assert.ok(m0028.includes(token), `Migration 0028 must include ${token}`);
+  }
+});

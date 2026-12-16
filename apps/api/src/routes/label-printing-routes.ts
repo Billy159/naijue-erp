@@ -10,11 +10,13 @@ export interface LabelPrintingRoutesOptions {
   readonly auth: RegisteredAuthRoutes;
   readonly issuer: DbRuntimeSession | null;
   readonly now: () => string;
+  readonly mvccCache?: import("../../../../adapters/postgres/src/mvcc-domain-cache.ts").MvccDomainCache | undefined;
 }
 
 export function registerLabelPrintingRoutes(app: FastifyInstance, input: LabelPrintingRoutesOptions): void {
   const store = new PostgresLabelPrintingStore(input.pool, {
     ...(input.issuer ? { runtime27: input.issuer.runtime27, ordinaryRead: input.issuer.ordinaryRead } : {}),
+    ...(input.mvccCache ? { mvccCache: input.mvccCache } : {}),
     now: input.now,
   });
   app.register(createLabelPrintingHttpPlugin({

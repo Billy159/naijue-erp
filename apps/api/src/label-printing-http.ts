@@ -38,7 +38,7 @@ export function createLabelPrintingHttpPlugin(options: LabelPrintingHttpOptions)
     const { getActor } = installAuthenticatedPlugin(app, {
       authenticate, mapActor: checkedActor, pragmaNoCache: true, statuses, exactSerialize: exactJson,
       authFailureMessage: "Trusted authentication failed", missingContextMessage: "Missing trusted actor",
-      domainErrorMessage: (_c, s, err) => /[\u4e00-\u9fff]/.test(err.message) ? err.message : (s === 403 ? "当前账号无权执行该标签打印操作" : "标签打印请求未通过校验"),
+      domainErrorMessage: (_c, s, err) => /[\u4e00-\u9fff]/.test(err.message) ? err.message : (s === 403 ? "当前账号无权执行该标签打印操作" : "标签打印参数有误，请刷新页面后重试"),
       internalErrorMessage: "标签打印请求未能完成",
     });
 

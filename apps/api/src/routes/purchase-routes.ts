@@ -17,15 +17,16 @@ export interface PurchaseRoutesOptions {
   readonly issuer: DbRuntimeSession | null;
   readonly now: () => string;
   readonly documentCommands?: PostgresDocumentCommandsCapability | undefined;
+  readonly mvccCache?: import("../../../../adapters/postgres/src/mvcc-domain-cache.ts").MvccDomainCache | undefined;
 }
 
 export function registerPurchaseRoutes(app: FastifyInstance, input: PurchaseRoutesOptions): void {
-  const { pool, auth, issuer, now, documentCommands } = input;
+  const { pool, auth, issuer, now, documentCommands, mvccCache } = input;
   const { authenticateTransfer } = auth;
 
   app.register(createPurchaseQueryHttpPlugin({
     authenticate: authenticateTransfer,
-    reader: new PostgresPurchaseQueryReader(pool, issuer?.ordinaryRead),
+    reader: new PostgresPurchaseQueryReader(pool, issuer?.ordinaryRead, mvccCache),
   }));
 
   if (documentCommands) {

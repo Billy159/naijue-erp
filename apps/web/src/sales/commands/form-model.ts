@@ -49,7 +49,7 @@ export function compileSalesForm(base: SalesDraftDto, input: SalesFormInput): Sa
   };
   const retainedLines = retainedSubset(base.lines, input.lines), retainedSettlements = retainedSubset(base.settlements, input.settlements);
   if (!retainedLines || !retainedSettlements)
-    return { ok: false, errors: Object.freeze({ form: '原行身份或顺序无效，请重新读取；不能合并、替换或伪造原行。' }) };
+    return { ok: false, errors: Object.freeze({ form: '明细行顺序已变化，请刷新单据后重试。' }) };
   if (!retainedLines.length) return { ok: false, errors: Object.freeze({ form: '请至少保留一条实际商品明细。' }) };
   const originalInput = salesFormInput(base);
   if (base.header.hallId === null && (input.orderDiscount !== originalInput.orderDiscount || JSON.stringify(input.lines) !== JSON.stringify(originalInput.lines) || JSON.stringify(input.settlements) !== JSON.stringify(originalInput.settlements)))

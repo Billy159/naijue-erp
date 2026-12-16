@@ -81,10 +81,15 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
   private readonly pool: PgProductManagementQueryPool;
   private readonly retainedDelete: boolean; private readonly seasonArray: boolean;
   private readonly runtime27: OrdinaryDocumentRuntime27Capability | undefined;
-  constructor(pool: PgProductManagementQueryPool, capability: CatalogueRetainedDeleteCapability | null = null, seasonCapability: ProductSeasonArrayCapability | null = null, runtime27?: OrdinaryDocumentRuntime27Capability) {
+  private readonly mvccCache: import("./mvcc-domain-cache.ts").MvccDomainCache | undefined;
+  constructor(pool: PgProductManagementQueryPool, capability: CatalogueRetainedDeleteCapability | null = null, seasonCapability: ProductSeasonArrayCapability | null = null, runtime27?: OrdinaryDocumentRuntime27Capability, mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache) {
     if (typeof pool?.connect !== "function") throw new TypeError("Product management reader requires an explicit PostgreSQL pool");
     this.pool = pool; this.runtime27 = runtime27 ? checkedOrdinaryDocumentListOptions({ profile: "source-confirmed-unified-native-v1", runtime27 }).runtime27 : undefined;
     this.retainedDelete = this.runtime27 ? true : catalogueRetainedDeleteEnabled(pool, capability); this.seasonArray = this.runtime27 ? true : productSeasonArrayEnabled(pool, seasonCapability);
+    this.mvccCache = mvccCache;
+  }
+  private cached<T>(query: Query, bucket: string, key: string, fn: () => Promise<T>): Promise<T> {
+    return this.mvccCache ? this.mvccCache.getOrCompute(query, ["CATALOG", "INVENTORY"], bucket, key, fn) : fn();
   }
   private async snapshot<T>(signal: AbortSignal, work: (query: Query, client: PgProductQueryClient) => Promise<T>): Promise<T> {
     activeProductManagementRead(signal);
@@ -112,7 +117,7 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
   }
   async readList(read: ProductManagementScopedRead<ProductManagementListQuery>): Promise<ProductManagementListPage> {
     checkedProductActor(read.actor); const grant = checkedProductManagementGrant(read.grant), parameters = parseProductManagementListQuery(read.parameters);
-    return this.snapshot(read.signal, async query => {
+    return this.snapshot(read.signal, query => this.cached(query, "pm:list", JSON.stringify([grant, parameters]), async () => {
       const values = listValues(grant, parameters), matchedSql = matched(this.retainedDelete, this.seasonArray);
       const status = one((await query(`/* product-management:count */ ${matchedSql} SELECT count(*)::text AS exact_total,
         EXISTS (SELECT 1 FROM matched_products p JOIN naijue_erp.product_category c ON c.id = p.category_id
@@ -253,11 +258,11 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
           retailPrice: nullableString(row.retail_price), totalStock: grant.totalStock === "all-warehouses" ? totals.get(id)! : null };
       }) };
       try { return checkedProductManagementListPage(result); } catch { throw new Error("Invalid native product management list response"); }
-    });
+    }));
   }
   async readCandidates(read: ProductManagementScopedRead<ProductManagementCandidateQuery>): Promise<ProductManagementCandidatePage> {
     checkedProductActor(read.actor); const grant = checkedProductManagementGrant(read.grant), parameters = parseProductManagementCandidateQuery(read.parameters);
-    return this.snapshot(read.signal, async query => {
+    return this.snapshot(read.signal, query => this.cached(query, "pm:cand", JSON.stringify([grant, parameters]), async () => {
       const candidates = candidateSource(parameters.kind, this.seasonArray, this.retainedDelete);
       // Broad whole-catalogue product reads benefit from independent count/top-N
       // plans rather than storing every matching product label in a shared spool.
@@ -288,7 +293,7 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
       });
       try { return checkedProductManagementCandidatePage({ page: parameters.page, pageSize: 20, exactTotal: total, items }, parameters.kind); }
       catch { throw new Error("Invalid native product management candidates response"); }
-    });
+    }));
   }
 }
 /** Only fixed trusted SQL fragments are selected by validated enum. No client field becomes SQL.

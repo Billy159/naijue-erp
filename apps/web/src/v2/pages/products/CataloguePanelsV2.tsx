@@ -204,7 +204,7 @@ export function DictionaryManagerPanelV2(p: {
           routeInstanceId: p.scope.routeInstanceId,
           entityId: null,
         });
-        if (!item || item.version < result.version) return '保存已提交，最新资料版本尚未读回，请重试。';
+        if (!item || item.version < result.version) return '已保存成功，列表刷新未完成，请点重试。';
       } catch (e) {
         if (isAccessDeniedError(e)) {
           p.scope.dispose();
@@ -770,7 +770,7 @@ export function ProductDictModalV2(p: {
           </div>
         </div>
       </UiModal>
-      <UiModal visible={pendingSwitch !== null} title="当前字典有未保存修改" width={400} onCancel={() => setPendingSwitch(null)} footer={<><UiButton onClick={() => setPendingSwitch(null)}>继续编辑</UiButton><UiButton type="primary" status="danger" onClick={() => { const run = pendingSwitch; setPendingSwitch(null); setChildDirty(false); run?.(); }}>放弃并离开</UiButton></>}>
+      <UiModal visible={pendingSwitch !== null} title="当前字典有未保存修改" width={400} onCancel={() => setPendingSwitch(null)} footer={<><UiButton onClick={() => setPendingSwitch(null)}>继续编辑</UiButton><UiButton type="primary" status="danger" onClick={() => { const run = pendingSwitch; setPendingSwitch(null); setChildDirty(false); run?.(); }}>放弃修改</UiButton></>}>
         <p style={{ margin: 0 }}>刚才修改的字典内容还没保存，离开后会丢失。</p>
       </UiModal>
     </>

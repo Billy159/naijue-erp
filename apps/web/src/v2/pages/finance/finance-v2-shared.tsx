@@ -19,7 +19,6 @@ import {
 } from '../../ui/index.ts';
 import { popupAlign } from '../../ui/tokens.ts';
 import { absBigInt, currentMonthKey, resolveSingleFilterChange, shiftMonthKey, toMinorBig } from './finance-v2-core.ts';
-import './finance-v2.css';
 
 export interface FinanceTabSpec { readonly key: string; readonly label: string; readonly count?: number | undefined; }
 export function FinanceTabs(p: { readonly activeKey: string; readonly items: readonly FinanceTabSpec[]; readonly disabled?: boolean; readonly onChange: (key: string) => void }) {

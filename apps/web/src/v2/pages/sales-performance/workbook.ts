@@ -1,5 +1,6 @@
+import { InventoryOutputBudget } from '../../../inventory/output-budget.ts';
+import { buildNativeZip } from '../../../components/native-zip.ts';
 import type { SalesPerformanceHallDetail, SalesPerformanceHallRow, SalesPerformanceLineItem, SalesPerformanceReport, SalesPerformanceStyleItem, SalesPerformanceSummary } from '../../../../../../packages/application/src/sales-performance-ports.ts';
-import { buildNativeZip } from '../../../components/xlsx-workbook.ts';
 import { formatHallLabel, MODE_LABELS } from './core.ts';
 
 export type PerformanceWorkbookCell = string | { readonly num: string; readonly money?: boolean };
@@ -25,6 +26,7 @@ export async function createPerformanceWorkbook(rows: readonly (readonly Perform
     for (let j = 0; j < row.length; j++) { const cell = row[j]!, ref = `${colName(j)}${r}`; if (typeof cell === 'object' && cell !== null) { const t = cell.num.trim(), sig = t.replace(/^-/, '').replace('.', '').replace(/^0+/, '').length; cells += NUMERIC_RE.test(t) && sig <= 15 ? `<c r="${ref}" s="${cell.money ? 1 : 0}"><v>${t}</v></c>` : t === '' ? `<c r="${ref}" s="2"/>` : `<c r="${ref}" s="2" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(t)}</t></is></c>`; } else cells += cell === '' ? `<c r="${ref}" s="2"/>` : `<c r="${ref}" s="2" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(cell)}</t></is></c>`; }
     return `<row r="${r}">${cells}</row>`;
   });
+  const budget = new InventoryOutputBudget();
   return buildNativeZip([
     { name: '[Content_Types].xml', data: head + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>' },
     { name: '_rels/.rels', data: head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
@@ -32,7 +34,7 @@ export async function createPerformanceWorkbook(rows: readonly (readonly Perform
     { name: 'xl/_rels/workbook.xml.rels', data: head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>' },
     { name: 'xl/styles.xml', data: head + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Arial"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="2" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>' },
     { name: 'xl/worksheets/sheet1.xml', data: head + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="15" width="18" customWidth="1"/></cols><sheetData>' + rowXmls.join('') + '</sheetData></worksheet>' },
-  ]);
+  ], { reserveBytes: n => budget.reserveZip(n) });
 }
 export async function downloadPerformanceWorkbook(rows: readonly (readonly PerformanceWorkbookCell[])[], title: string, filename: string): Promise<void> {
   const blob = new Blob([await createPerformanceWorkbook(rows, title)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), url = URL.createObjectURL(blob), a = document.createElement('a');

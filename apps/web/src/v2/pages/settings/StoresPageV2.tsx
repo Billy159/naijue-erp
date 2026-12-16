@@ -265,7 +265,7 @@ function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['
             <p className="nj-settings-modal-copy">{isDisable ? `停用「${editor.record.name}」后，新单据将不能再选择此${LABELS[kind]}，历史单据不受影响。` : `恢复「${editor.record.name}」后，新单据可以重新选择此${LABELS[kind]}。`}</p>
           )}
           {state.write.phase === 'rejected' ? <UiAlertBar tone="danger" label="操作未通过">{storeRejectionMessage(state.write.error?.code ?? '')}</UiAlertBar> : null}
-          {state.write.phase === 'uncertain' || state.write.phase === 'recovering' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" loading={state.write.phase === 'recovering'} disabled={state.write.phase === 'recovering'} onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络刚才抖了一下，还不确定有没有生效，正在帮你核对回执。</UiAlertBar> : null}
+          {state.write.phase === 'uncertain' || state.write.phase === 'recovering' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" loading={state.write.phase === 'recovering'} disabled={state.write.phase === 'recovering'} onClick={() => void editor.recover()}>查一下结果</UiButton>}>{state.write.phase === 'recovering' ? '网络响应较慢，正在自动核对是否已保存…' : '网络响应较慢，暂未确认是否已保存；请点「查一下结果」核实，避免重复提交。'}</UiAlertBar> : null}
         </div>
       </UiModal>
     );
@@ -296,7 +296,7 @@ function StoreDrawerHost(p: { readonly scope: ReturnType<V2RegisteredPageProps['
       okLoading={submitting}
       okDisabled={!canWrite || locked || (editing && !state.dirty)}
       okTitle={editing && !state.dirty ? '暂无未保存修改' : undefined}
-      alerts={<>{!canWrite ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看，保存修改未开放。</UiAlertBar> : null}{state.write.phase === 'rejected' ? <UiAlertBar tone="danger" label="保存未通过">{storeRejectionMessage(state.write.error?.code ?? '')}</UiAlertBar> : null}{state.write.phase === 'uncertain' || state.write.phase === 'recovering' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" loading={state.write.phase === 'recovering'} disabled={state.write.phase === 'recovering'} onClick={() => void editor.recover()}>查一下结果</UiButton>}>网络刚才抖了一下，还不确定有没有存上，正在帮你核对回执。</UiAlertBar> : null}</>}
+      alerts={<>{!canWrite ? <UiAlertBar tone="info" label="只读状态">当前账号仅可查看，保存修改未开放。</UiAlertBar> : null}{state.write.phase === 'rejected' ? <UiAlertBar tone="danger" label="保存未通过">{storeRejectionMessage(state.write.error?.code ?? '')}</UiAlertBar> : null}{state.write.phase === 'uncertain' || state.write.phase === 'recovering' ? <UiAlertBar tone="warning" label="结果待确认" actions={<UiButton type="text" loading={state.write.phase === 'recovering'} disabled={state.write.phase === 'recovering'} onClick={() => void editor.recover()}>查一下结果</UiButton>}>{state.write.phase === 'recovering' ? '网络响应较慢，正在自动核对是否已保存…' : '网络响应较慢，暂未确认是否已保存；请点「查一下结果」核实，避免重复提交。'}</UiAlertBar> : null}</>}
       discardPrompt={{ visible: state.closePrompt, onKeepEditing: () => editor.keepEditing(), onDiscard: () => { if (editor.discard()) p.onClose(); } }}
     >
       <SettingsField title="名称" required error={state.errors.name}><UiFilterInput aria-label="名称" placeholder={`请输入${LABELS[kind]}名称`} value={d.name} autoComplete="off" disabled={locked} onChange={name => editor.update({ name })} /></SettingsField>

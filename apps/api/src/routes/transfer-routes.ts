@@ -24,15 +24,16 @@ export interface TransferRoutesOptions {
   readonly issuer: DbRuntimeSession | null;
   readonly now: () => string;
   readonly documentCommands?: PostgresDocumentCommandsCapability | undefined;
+  readonly mvccCache?: import("../../../../adapters/postgres/src/mvcc-domain-cache.ts").MvccDomainCache | undefined;
 }
 
 export function registerTransferRoutes(app: FastifyInstance, input: TransferRoutesOptions): TransferDependencies | null {
-  const { pool, auth, authorization, issuer, now, documentCommands } = input;
+  const { pool, auth, authorization, issuer, now, documentCommands, mvccCache } = input;
   const { authenticateTransfer } = auth;
 
   if (issuer) {
     const ordinary: NativeOrdinaryDocumentListOptions = { profile: "source-confirmed-unified-native-v1", runtime27: issuer.ordinaryRead };
-    const lists = new PostgresOrdinaryDocumentListReader(pool, ordinary);
+    const lists = new PostgresOrdinaryDocumentListReader(pool, ordinary, mvccCache);
     const transfers = new PostgresTransferQueryReader(pool, ordinary);
     app.register(createTransferQueryHttpPlugin({
       authenticate: authenticateTransfer,
