@@ -42,8 +42,9 @@ test('production build emits unified V2 index.html, v2.html, replenish-mobile.ht
 
     for (const htmlName of ['index.html', 'v2.html']) {
       const html = fs.readFileSync(path.join(outdir, htmlName), 'utf8');
-      assert.match(html, /\/assets\/immutable\/v2-[A-F0-9]{8}\.css/, `Expected ${htmlName} to reference immutable content-hashed v2.css`);
-      assert.match(html, /\/assets\/immutable\/v2-[A-F0-9]{8}\.js/, `Expected ${htmlName} to reference immutable content-hashed v2.js`);
+      assert.ok(html.includes('/assets/test-verify/v2.css'), `Expected ${htmlName} to reference build-scoped v2.css for retained-asset fallback`);
+      assert.ok(html.includes('/assets/test-verify/v2.js'), `Expected ${htmlName} to reference build-scoped v2.js for retained-asset fallback`);
+      assert.ok(!html.includes('/assets/immutable/'), `${htmlName} must keep build-scoped /assets/<buildId>/ URLs so nginx @retained_assets prevents cross-release chunk 404s`);
       assert.ok(html.includes('nj-instant-shell') && !html.includes('nj-startup-card'), `Expected ${htmlName} to render instant workbench shell without blocking splash card`);
       assert.ok(html.includes('__njSessionPrefetch') && html.includes('__njCatalogPrefetch'), `Expected ${htmlName} to start parallel session & catalog preflight in <head>`);
       assert.ok(!html.includes('source-styles/'), `${htmlName} must not load retired legacy source-styles/`);
