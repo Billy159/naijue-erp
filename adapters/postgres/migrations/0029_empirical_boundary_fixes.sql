@@ -142,6 +142,51 @@ ALTER FUNCTION naijue_erp.refresh_product_cost_state(uuid[]) OWNER TO erp35_owne
 REVOKE ALL ON FUNCTION naijue_erp.refresh_product_cost_state(uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION naijue_erp.refresh_product_cost_state(uuid[]) TO erp_unified27_runtime_2393dbc6db9581c2;
 
+CREATE OR REPLACE FUNCTION naijue_erp.backfill_historical_sales_cost_snapshots(p_overwrite boolean DEFAULT false)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = naijue_erp, pg_catalog AS $$
+BEGIN
+  PERFORM naijue_erp.refresh_product_cost_state(ARRAY(
+    SELECT DISTINCT sk.product_id
+    FROM naijue_erp.purchase_line pl
+    JOIN naijue_erp.purchase_header ph ON ph.id = pl.purchase_id
+    JOIN naijue_erp.sku sk ON sk.id = pl.sku_id
+    WHERE ph.status = 'APPROVED'
+      AND (ph.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = ph.import_batch_id AND ib.status = 'IMPORTED'))
+      AND pl.is_current = true AND pl.unit_price > 0
+  ));
+  DELETE FROM naijue_erp.sales_line_cost_snapshot s
+   USING naijue_erp.sales_line sl
+   JOIN naijue_erp.sales_header sh ON sh.id = sl.sales_id
+   WHERE s.sales_line_id = sl.id
+     AND (sh.status <> 'APPROVED' OR sl.is_current = false
+       OR (sh.import_batch_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = sh.import_batch_id AND ib.status = 'IMPORTED')));
+  WITH target_lines AS (
+    SELECT sl.id AS sales_line_id, sk.product_id, sh.business_date
+    FROM naijue_erp.sales_line sl
+    JOIN naijue_erp.sales_header sh ON sh.id = sl.sales_id
+    LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id
+    WHERE sh.status = 'APPROVED' AND sl.is_current = true
+      AND (sh.import_batch_id IS NULL OR EXISTS (SELECT 1 FROM naijue_erp.import_batch ib WHERE ib.id = sh.import_batch_id AND ib.status = 'IMPORTED'))
+      AND (p_overwrite OR NOT EXISTS (SELECT 1 FROM naijue_erp.sales_line_cost_snapshot x WHERE x.sales_line_id = sl.id))
+  ), sale_dates AS (
+    SELECT DISTINCT product_id, business_date FROM target_lines WHERE product_id IS NOT NULL
+  ), resolved AS (
+    SELECT sd.product_id, sd.business_date, rc.unit_cost, rc.cost_source
+    FROM sale_dates sd
+    CROSS JOIN LATERAL naijue_erp.resolve_sales_unit_cost(sd.product_id, sd.business_date) rc
+  )
+  INSERT INTO naijue_erp.sales_line_cost_snapshot (sales_line_id, unit_cost, cost_source, snapped_at)
+  SELECT tl.sales_line_id, COALESCE(rp.unit_cost, 0::numeric(18,2)), COALESCE(rp.cost_source, 'MISSING'), now()
+  FROM target_lines tl
+  LEFT JOIN resolved rp ON rp.product_id = tl.product_id AND rp.business_date = tl.business_date
+  ON CONFLICT (sales_line_id) DO UPDATE SET
+    unit_cost = CASE WHEN p_overwrite THEN EXCLUDED.unit_cost ELSE naijue_erp.sales_line_cost_snapshot.unit_cost END,
+    cost_source = CASE WHEN p_overwrite THEN EXCLUDED.cost_source ELSE naijue_erp.sales_line_cost_snapshot.cost_source END,
+    snapped_at = CASE WHEN p_overwrite THEN now() ELSE naijue_erp.sales_line_cost_snapshot.snapped_at END;
+END; $$;
+ALTER FUNCTION naijue_erp.backfill_historical_sales_cost_snapshots(boolean) OWNER TO erp35_owner_20261110_r3;
+REVOKE ALL ON FUNCTION naijue_erp.backfill_historical_sales_cost_snapshots(boolean) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION naijue_erp.recompute_hall_daily_performance_summary(p_date date DEFAULT NULL, p_hall_key text DEFAULT NULL) RETURNS void
   LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'naijue_erp' AS $$
 DECLARE v_all boolean := (p_date IS NULL AND p_hall_key IS NULL);

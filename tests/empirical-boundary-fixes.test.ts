@@ -920,6 +920,26 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
     // Old naive SUM(line_amount)/SUM(qty) = (1000 - 50) / (10 - 5) = 190.00! Moving average keeps exact 100.00!
     assert.equal(pcsRow.avg_purchase_cost, "100.00");
 
+    // Also prove backfill_historical_sales_cost_snapshots uses moving average (100.00, never 190.00)
+    const sale2Id = randomUUID();
+    const sale2LineId = randomUUID();
+    await runSeed(async c => {
+      await c.query(
+        `INSERT INTO naijue_erp.sales_header (id, number, business_type, business_date, hall_id, customer_id, warehouse_id, status, version, gross_amount, order_discount, net_due, created_by_account_id, approved_by_account_id, approved_at, stock_basis)
+         VALUES ($1::uuid, 'SA-2026-12-0002', 'SALE', '2026-12-12', $2::uuid, $3::uuid, $4::uuid, 'APPROVED', 2, 599.00, 0.00, 599.00, $5::uuid, $5::uuid, '2026-12-12T09:00:00Z', 'RUNTIME_LEDGER')`,
+        [sale2Id, storeHallId, customerId, storeMainWhId, adminAccId],
+      );
+      await c.query(
+        `INSERT INTO naijue_erp.sales_line (id, sales_id, line_no, sku_id, quantity, is_current, reference_price, deal_price, pricing_rule, zero_confirmed, line_amount, allocated_discount, is_gift, product_code_snapshot, product_name_snapshot, color_name_snapshot, fit_name_snapshot, size_name_snapshot)
+         VALUES ($1::uuid, $2::uuid, 1, $3::uuid, 1, true, 599.00, 599.00, 'UNIT_PRICE', false, 599.00, 0.00, false, 'EMP-002', '实证桑蚕丝T恤', '藏青', 'A版', '170/M')`,
+        [sale2LineId, sale2Id, skuId2],
+      );
+    });
+    await targetPool.query(`SELECT naijue_erp.backfill_historical_sales_cost_snapshots(false)`);
+    const backfillSnap = (await targetPool.query(`SELECT unit_cost::text, cost_source FROM naijue_erp.sales_line_cost_snapshot WHERE sales_line_id = $1::uuid`, [sale2LineId])).rows[0]!;
+    assert.equal(backfillSnap.unit_cost, "100.00");
+    assert.equal(backfillSnap.cost_source, "PURCHASE_AVG");
+
     const dispatchStore = new PostgresDispatchReferenceStore(issuer.pool as unknown as PgPool, mvccCache);
     const analysisRes = await dispatchStore.queryAnalysisList({
       period: "custom",
