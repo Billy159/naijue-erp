@@ -54,7 +54,6 @@ import { LabelHelperCapsuleV2 } from './LabelHelperCapsuleV2.tsx';
 import { LabelPrintModalV2 } from './LabelPrintModalV2.tsx';
 import { ProductTemplateDrawerV2 } from './ProductTemplateDrawerV2.tsx';
 import { SizeDefaultsDrawerV2 } from './SizeDefaultsDrawerV2.tsx';
-import { TemplatePreviewModalV2, type TemplatePreviewTarget } from './TemplatePreviewModalV2.tsx';
 
 const KIND_SEG_ITEMS = [
   { value: 'PRICE_TAG' as const, label: '价格牌' },
@@ -142,10 +141,11 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
   const [templateDrawerDirty, setTemplateDrawerDirty] = useState(false);
   const [defaultsDrawerDirty, setDefaultsDrawerDirty] = useState(false);
   const [templateReloadTick, setTemplateReloadTick] = useState(0);
-  const [previewTarget, setPreviewTarget] = useState<TemplatePreviewTarget | null>(null);
 
   const [editSession, setEditSession] = useState<LabelBarTenderEditSession | null>(null);
   const [syncingEdit, setSyncingEdit] = useState(false);
+  const syncingEditRef = useRef(false);
+  const pendingEditShaRef = useRef<string | null>(null);
   const [templateBusy, setTemplateBusy] = useState(false);
   const [pendingCareWidth, setPendingCareWidth] = useState('');
   const [deleteTemplateOpen, setDeleteTemplateOpen] = useState(false);
@@ -254,7 +254,6 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
       setWorkspace(null);
       setQtyMap({});
       setPrintBatch(null);
-      setPreviewTarget(null);
     }
     try {
       const ws = await api.readProductWorkspace(productId, kind);
@@ -290,35 +289,104 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
       setQtyMap({});
       setPrintBatch(null);
       setResolvingBatch(false);
-      setPreviewTarget(null);
       setTemplateDrawerOpen(false);
       setDeleteTemplateOpen(false);
       setPendingCareWidth('');
+      setEditSession(null);
+      pendingEditShaRef.current = null;
       return;
     }
     // 同款切换价格牌/洗水唛时保留已填张数，仅切换货号时清空
     const changedProduct = prevProductIdRef.current !== selectedProductId;
     prevProductIdRef.current = selectedProductId;
-    if (changedProduct) setPendingCareWidth('');
+    if (changedProduct) {
+      setPendingCareWidth('');
+      setEditSession(null);
+      pendingEditShaRef.current = null;
+    }
     setDeleteTemplateOpen(false);
     void loadWorkspace(selectedProductId, labelKind, changedProduct);
   }, [selectedProductId, labelKind, loadWorkspace]);
 
-  // 2.5s poll BarTender edit session
+  // Auto-sync BarTender saves: poll every 1.8s, debounce 1 poll so file write completes cleanly, then auto-upload
+  const uploadBarTenderEdit = useCallback(async (sess: LabelBarTenderEditSession, bytesBase64: string, nextDiskSha: string) => {
+    if (syncingEditRef.current) return;
+    syncingEditRef.current = true;
+    setSyncingEdit(true);
+    try {
+      const meta = await api.uploadTemplate({
+        productId: sess.productId,
+        labelKind: sess.labelKind,
+        fileName: sess.fileName,
+        careWidth: sess.careWidth ?? null,
+        expectedTemplateId: sess.initialTemplateId,
+        expectedSha256: sess.initialSha256,
+        expectedVersion: sess.initialVersion,
+        bytes: base64ToUint8(bytesBase64),
+      });
+      pendingEditShaRef.current = null;
+      setEditSession(prev => (prev && prev.editId === sess.editId
+        ? {
+          ...prev,
+          initialTemplateId: meta.id,
+          initialSha256: meta.sha256,
+          initialVersion: meta.version,
+          lastSyncedSha256: nextDiskSha,
+          syncError: null,
+          changed: false,
+        }
+        : prev));
+      notify(
+        `检测到本地保存，「${meta.fileName}」已自动同步为 v${meta.version}，可直接打印${meta.detectedFields.warning ? ` · 提示：${meta.detectedFields.warning}` : ''}`,
+        meta.detectedFields.warning ? 'warning' : 'success',
+      );
+      if (selectedProductIdRef.current === sess.productId && labelKindRef.current === sess.labelKind) {
+        void loadWorkspace(sess.productId, sess.labelKind, false);
+      }
+      setTemplateReloadTick(t => t + 1);
+    } catch (err) {
+      pendingEditShaRef.current = null;
+      const msg = err instanceof Error ? err.message : '自动同步模板失败';
+      setEditSession(prev => (prev && prev.editId === sess.editId ? { ...prev, changed: true, syncError: msg } : prev));
+      notify(`本地模板自动同步失败：${msg}`, 'warning');
+    } finally {
+      syncingEditRef.current = false;
+      setSyncingEdit(false);
+    }
+  }, [api, loadWorkspace, notify]);
+
+  const editSessionRef = useRef(editSession);
+  editSessionRef.current = editSession;
+
   useEffect(() => {
-    if (!editSession || editSession.changed) return;
+    if (!editSession || !canManage || editSession.syncError) return;
     const currentEditId = editSession.editId;
-    const timer = window.setInterval(async () => {
+    let cancelled = false;
+    let timer: number | null = null;
+    const schedule = () => { if (!cancelled) timer = window.setTimeout(() => void tick(), 1800); };
+    const tick = async () => {
+      const pre = editSessionRef.current;
+      if (cancelled || !pre || pre.editId !== currentEditId || pre.syncError) return;
+      if (syncingEditRef.current) { schedule(); return; }
       try {
         const res = await pollLabelBarTenderEdit(currentEditId);
-        const b64 = res.bytesBase64;
-        if (res.changed && b64) {
-          setEditSession(prev => (prev && prev.editId === currentEditId ? { ...prev, changed: true, bytesBase64: b64 } : prev));
+        if (cancelled) return;
+        const latest = editSessionRef.current;
+        if (!latest || latest.editId !== currentEditId || latest.syncError || syncingEditRef.current) return;
+        const diskSha = res.sha256 ?? '';
+        if (!res.changed || !diskSha || diskSha === latest.lastSyncedSha256 || !res.bytesBase64) {
+          pendingEditShaRef.current = null;
+        } else if (pendingEditShaRef.current !== diskSha) {
+          pendingEditShaRef.current = diskSha;
+        } else {
+          await uploadBarTenderEdit(latest, res.bytesBase64, diskSha);
         }
-      } catch { /* ignore */ }
-    }, 2500);
-    return () => window.clearInterval(timer);
-  }, [editSession]);
+      } catch { /* ignore transient local bridge poll errors */ }
+      schedule();
+    };
+    schedule();
+    return () => { cancelled = true; if (timer !== null) window.clearTimeout(timer); };
+  }, [editSession?.editId, editSession?.syncError, canManage, uploadBarTenderEdit]);
 
   const toPickerChoice = (item: LabelProductSearchItem): ProductChoice => ({
     id: item.productId,
@@ -442,7 +510,8 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
         `已上传「${meta.fileName}」(v${meta.version})${meta.detectedFields.warning ? ` · 提示：${meta.detectedFields.warning}` : ''}`,
         'success',
       );
-      setPreviewTarget(prev => (prev && prev.ws.productId === pid && prev.template.labelKind === kind ? null : prev));
+      pendingEditShaRef.current = null;
+      setEditSession(prev => (prev && prev.productId === pid && prev.labelKind === kind ? null : prev));
       if (selectedProductIdRef.current === pid && labelKindRef.current === kind) {
         if (kind === 'CARE_LABEL') setPendingCareWidth('');
         await loadWorkspace(pid, kind, false);
@@ -478,7 +547,8 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
         bytes: dl.bytes,
       });
       notify(nextWidth ? `洗水唛宽度已更新为 ${nextWidth}` : '已清除洗水唛宽度标注', 'success');
-      setPreviewTarget(prev => (prev && prev.ws.productId === pid && prev.template.labelKind === 'CARE_LABEL' ? null : prev));
+      pendingEditShaRef.current = null;
+      setEditSession(prev => (prev && prev.productId === pid && prev.labelKind === 'CARE_LABEL' ? null : prev));
       if (selectedProductIdRef.current === pid && labelKindRef.current === 'CARE_LABEL') {
         setPendingCareWidth('');
         await loadWorkspace(pid, 'CARE_LABEL', false);
@@ -499,7 +569,8 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
     try {
       await api.deleteTemplate(pid, kind);
       notify(`已删除${kind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}模板`, 'success');
-      setPreviewTarget(prev => (prev && prev.ws.productId === pid && prev.template.labelKind === kind ? null : prev));
+      pendingEditShaRef.current = null;
+      setEditSession(prev => (prev && prev.productId === pid && prev.labelKind === kind ? null : prev));
       if (selectedProductIdRef.current === pid && labelKindRef.current === kind) {
         if (kind === 'CARE_LABEL') setPendingCareWidth('');
         await loadWorkspace(pid, kind, false);
@@ -521,12 +592,13 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
     try {
       if (!status.connected || (status.version ?? 0) < 9 || !status.bartenderReady) {
         await downloadBtwFileToBrowser(api, productId, kind, template.fileName);
-        notify(`未连接本机打印小助手，已直接下载「${template.fileName}」，可直接用 BarTender 打开，改完后点「替换」上传`, 'info');
+        notify(`未连接本机打印小助手，已直接下载「${template.fileName}」，改完后点击「重新上传」即可`, 'info');
         return;
       }
       const shaMap = await syncTemplatesToLocalBridge(api, [template]);
       const actualSha = shaMap.get(labelTemplateCacheKey(template)) ?? template.sha256;
       const opened = await openLabelInBarTender({ sha256: actualSha, fileName: template.fileName });
+      pendingEditShaRef.current = null;
       setEditSession({
         editId: opened.editId,
         productId,
@@ -536,9 +608,11 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
         initialTemplateId: template.id,
         initialSha256: opened.initialSha256,
         initialVersion: template.version,
+        lastSyncedSha256: opened.initialSha256,
+        syncError: null,
         changed: false,
       });
-      notify(`已在 BarTender 中打开「${template.fileName}」，保存后可一键同步回 ERP`, 'success');
+      notify(`已在 BarTender 中打开「${template.fileName}」，修改保存后将自动同步回 ERP`, 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : '打开 BarTender 失败', 'danger');
     }
@@ -546,38 +620,18 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
 
   const handleSyncEdited = useCallback(async () => {
     if (!editSession) return;
-    setSyncingEdit(true);
     try {
       const latest = await pollLabelBarTenderEdit(editSession.editId);
-      if (!latest.changed || !latest.bytesBase64) {
-        setEditSession(prev => (prev && prev.editId === editSession.editId ? { ...prev, changed: false } : prev));
-        notify('当前本地文件与打开时一致，无需同步', 'info');
+      if (!latest.changed || !latest.bytesBase64 || !latest.sha256) {
+        setEditSession(prev => (prev && prev.editId === editSession.editId ? { ...prev, changed: false, syncError: null } : prev));
+        notify('当前本地文件与上次同步一致，无需重复上传', 'info');
         return;
       }
-      await api.uploadTemplate({
-        productId: editSession.productId,
-        labelKind: editSession.labelKind,
-        fileName: editSession.fileName,
-        careWidth: editSession.careWidth ?? null,
-        expectedTemplateId: editSession.initialTemplateId,
-        expectedSha256: editSession.initialSha256,
-        expectedVersion: editSession.initialVersion,
-        bytes: base64ToUint8(latest.bytesBase64),
-      });
-      const { productId: pid, labelKind: kind } = editSession;
-      setEditSession(null);
-      notify('模板修改已同步回 ERP 模板库', 'success');
-      setPreviewTarget(prev => (prev && prev.ws.productId === pid && prev.template.labelKind === kind ? null : prev));
-      if (selectedProductIdRef.current === pid && labelKindRef.current === kind) {
-        void loadWorkspace(pid, kind, false);
-      }
-      setTemplateReloadTick(t => t + 1);
+      await uploadBarTenderEdit({ ...editSession, careWidth: editSession.careWidth ?? null }, latest.bytesBase64, latest.sha256);
     } catch (err) {
       notify(err instanceof Error ? err.message : '同步模板失败', 'danger');
-    } finally {
-      setSyncingEdit(false);
     }
-  }, [api, editSession, loadWorkspace, notify]);
+  }, [editSession, notify, uploadBarTenderEdit]);
 
   const handleBumpAllPlus2 = () => {
     if (!workspace) return;
@@ -708,22 +762,22 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
         }
       />
 
-      {(toast || (editSession?.changed && canManage)) ? (
+      {(toast || (editSession?.syncError && canManage)) ? (
         <div className="lbl-alerts-stack">
-          {editSession?.changed && canManage ? (
+          {editSession?.syncError && canManage ? (
             <UiAlertBar
-              tone="success"
-              label="BarTender 已保存"
+              tone="warning"
+              label="自动同步暂停"
               actions={
                 <>
-                  <UiButton type="text" disabled={syncingEdit} onClick={() => setEditSession(null)}>暂不同步</UiButton>
+                  <UiButton type="text" disabled={syncingEdit} onClick={() => { pendingEditShaRef.current = null; setEditSession(null); }}>关闭</UiButton>
                   <UiButton type="primary" loading={syncingEdit} onClick={() => void handleSyncEdited()}>
-                    {syncingEdit ? '同步中…' : '一键同步回 ERP'}
+                    {syncingEdit ? '同步中…' : '重试同步'}
                   </UiButton>
                 </>
               }
             >
-              检测到你在 BarTender 中保存了「{editSession.fileName}」的修改，是否立即同步回 ERP 模板库？
+              检测到你在 BarTender 修改了「{editSession.fileName}」，但自动回传失败：{editSession.syncError}
             </UiAlertBar>
           ) : null}
           {toast ? (
@@ -928,6 +982,16 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
               </div>
 
               <div className="lbl-status-actions">
+                {activeTemplate && canManage ? (
+                  <UiButton
+                    type="secondary"
+                    status="danger"
+                    disabled={isPrinting || templateBusy}
+                    onClick={() => setDeleteTemplateOpen(true)}
+                  >
+                    删除
+                  </UiButton>
+                ) : null}
                 {labelKind === 'CARE_LABEL' && canManage && workspaceMatchesKind ? (
                   <span className="lbl-inline-field">
                     <span>带宽</span>
@@ -948,48 +1012,42 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
                     <UiButton
                       type="secondary"
                       disabled={isPrinting || templateBusy}
-                      onClick={() => setPreviewTarget({ ws: workspace, template: activeTemplate })}
-                    >
-                      查看模板
-                    </UiButton>
-                    <UiButton
-                      type="secondary"
-                      disabled={isPrinting || templateBusy}
+                      title={bridgeReady ? '在 BarTender 中打开，保存后自动同步回 ERP' : '下载 .btw 模板到本地'}
                       onClick={() => void handleOpenTemplateInBarTender(workspace.productId, labelKind, activeTemplate)}
                     >
-                      {bridgeReady ? 'BarTender 打开' : '下载 .btw'}
+                      打开模板
                     </UiButton>
                     {canManage ? (
-                      <>
-                        <UiButton
-                          type="secondary"
-                          loading={templateBusy}
-                          disabled={isPrinting || templateBusy}
-                          onClick={() => templateFileRef.current?.click()}
-                        >
-                          {templateBusy ? '处理中…' : '替换'}
-                        </UiButton>
-                        <UiButton
-                          type="text"
-                          status="danger"
-                          disabled={isPrinting || templateBusy}
-                          onClick={() => setDeleteTemplateOpen(true)}
-                        >
-                          删除
-                        </UiButton>
-                      </>
+                      <UiButton
+                        type="secondary"
+                        loading={templateBusy}
+                        disabled={isPrinting || templateBusy}
+                        onClick={() => templateFileRef.current?.click()}
+                      >
+                        {templateBusy ? '上传中…' : '重新上传'}
+                      </UiButton>
                     ) : null}
                   </>
                 ) : workspaceMatchesKind && canManage ? (
                   <UiButton
-                    type="primary"
+                    type="secondary"
                     loading={templateBusy}
                     disabled={isPrinting || templateBusy}
                     onClick={() => templateFileRef.current?.click()}
                   >
-                    {templateBusy ? '上传中…' : `上传${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'} .btw`}
+                    {templateBusy ? '上传中…' : '上传模板'}
                   </UiButton>
                 ) : null}
+                <span className="lbl-toolbar-sep" aria-hidden="true" />
+                <UiButton
+                  type="primary"
+                  loading={resolvingBatch}
+                  disabled={Boolean(printDisabledReason) || resolvingBatch || isPrinting || templateBusy}
+                  title={printDisabledReason}
+                  onClick={() => void handleResolveAndOpenModal()}
+                >
+                  {resolvingBatch ? '准备中…' : `打印${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}`}
+                </UiButton>
               </div>
             </div>
 
@@ -1107,18 +1165,11 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
               </div>
 
               <div className="lbl-footer-right">
-                {printDisabledReason && !summary.hasInvalidQty && !summary.exceedsBatchLimit ? (
-                  <span className="lbl-footer-hint">{printDisabledReason}</span>
-                ) : null}
-                <UiButton
-                  type="primary"
-                  loading={resolvingBatch}
-                  disabled={Boolean(printDisabledReason) || resolvingBatch || isPrinting}
-                  title={printDisabledReason}
-                  onClick={() => void handleResolveAndOpenModal()}
-                >
-                  {resolvingBatch ? '准备中…' : `打印${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}`}
-                </UiButton>
+                <span className="lbl-footer-hint">
+                  {printDisabledReason && !summary.hasInvalidQty && !summary.exceedsBatchLimit
+                    ? printDisabledReason
+                    : `填完张数后直接点击上方右侧「打印${labelKind === 'PRICE_TAG' ? '价格牌' : '洗水唛'}」即可核对出纸`}
+                </span>
               </div>
             </footer>
           </>
@@ -1176,15 +1227,6 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
         onNotify={notify}
         onDirtyChange={setDefaultsDrawerDirty}
         onClose={() => setDefaultsDrawerOpen(false)}
-      />
-
-      <TemplatePreviewModalV2
-        target={previewTarget}
-        api={api}
-        bridge={bridge}
-        onBridgeChange={setBridge}
-        onOpenInBarTender={(pid, kind, tpl) => void handleOpenTemplateInBarTender(pid, kind, tpl)}
-        onClose={() => setPreviewTarget(null)}
       />
 
       {printBatch ? (

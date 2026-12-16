@@ -244,26 +244,42 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
     () => remainingItems.reduce((sum, it) => sum + remQtyFor(it.skuId, it.quantity), 0),
     [remainingItems, printedCounts],
   );
+  const visibleTotalQty = useMemo(
+    () => visibleItems.reduce((sum, it) => sum + it.quantity, 0),
+    [visibleItems],
+  );
   const selectedItem = visibleItems[selectedIdx] ?? visibleItems[0] ?? null;
   const bridgeReady = bridge.connected && (bridge.version ?? 0) >= 9 && bridge.bartenderReady === true;
+
+  const hasAnyPrintProgress = Object.values(printedCounts).some(v => v > 0) || attemptedJobsRef.current.size > 0;
+  const allVisibleCompleted = visibleItems.length > 0 && remainingItems.length === 0 && uncertainSkuIds.length === 0 && visibleTotalQty > 0;
+  const allRequestedCompleted =
+    requestedItemsState.length > 0
+    && uncertainSkuIds.length === 0
+    && attemptedJobsRef.current.size === 0
+    && requestedItemsState.every(it => remQtyFor(it.skuId, it.quantity) === 0);
+  const hasUnfinishedProgress = hasAnyPrintProgress && !allRequestedCompleted;
 
   const isValidRowQty = (skuId: string, raw: string) => {
     const t = raw.trim();
     if (!/^[0-9]+$/.test(t)) return false;
     const n = Number(t);
-    const min = Math.max(0, printedCounts[skuId] ?? 0);
+    const min = allRequestedCompleted ? 0 : Math.max(0, printedCounts[skuId] ?? 0);
     return Number.isSafeInteger(n) && n >= min && n <= MAX_LABEL_QTY;
   };
 
-  const hasAnyPrintProgress = Object.values(printedCounts).some(v => v > 0) || attemptedJobsRef.current.size > 0;
-  const canEditQty = Boolean(onQuantityChange) && !printing && !syncingEdit && !refreshingStale && uncertainSkuIds.length === 0 && !hasAnyPrintProgress;
+  const canEditQty = Boolean(onQuantityChange) && !printing && !syncingEdit && !refreshingStale && uncertainSkuIds.length === 0 && !hasUnfinishedProgress;
   const hasInvalidModalQty = useMemo(
     () => canEditQty && effectiveItems.some(it => !isValidRowQty(it.skuId, qtyInputs[it.skuId] ?? String(it.quantity))),
-    [canEditQty, effectiveItems, qtyInputs, printedCounts],
+    [canEditQty, effectiveItems, qtyInputs, printedCounts, allRequestedCompleted],
   );
 
   const handleRowQtyInput = (skuId: string, raw: string) => {
     if (!canEditQty) return;
+    if (allRequestedCompleted && Object.keys(printedCounts).length > 0) {
+      setPrintedCounts({});
+      setBatchSessionId(`lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    }
     setQtyInputs(prev => ({ ...prev, [skuId]: raw }));
     setErrorMsg(null);
     if (!isValidRowQty(skuId, raw)) return;
@@ -570,6 +586,7 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
       }
     }
 
+    const isReprint = allVisibleCompleted;
     setPrinting(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -579,10 +596,20 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
     let sentThisRun = 0;
 
     try {
-      const confirmedCounts = await reconcileAttemptedJobs(ctrl.signal, printedCounts, batchSessionId);
+      let activeSessionId = batchSessionId;
+      let confirmedCounts: Record<string, number> = { ...(await reconcileAttemptedJobs(ctrl.signal, printedCounts, activeSessionId)) };
+      if (isReprint) {
+        activeSessionId = `lbl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        for (const it of visibleItems) {
+          confirmedCounts[it.skuId] = 0;
+          attemptedJobsRef.current.delete(it.skuId);
+        }
+        setBatchSessionId(activeSessionId);
+        setPrintedCounts(confirmedCounts);
+      }
       const pending = visibleItems.filter(it => remQtyFor(it.skuId, it.quantity, confirmedCounts) > 0);
       if (pending.length === 0) {
-        setSuccessMsg('经小助手核对，当前列表规格均已打印完成，无需重复出标');
+        setSuccessMsg(isReprint ? '当前列表张数为 0，无需发送打印' : '经小助手核对，当前列表规格均已打印完成，无需重复出标');
         return;
       }
       savePreferredLabelPrinter(batch.labelKind, printerName);
@@ -632,11 +659,11 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
         const sizeText = formatLabelSizeText(it.offlineModel, it.offlineSpec, it.sizeName);
         const bcVal = isPrice ? it.mainBarcode : null;
         const printedBefore = Math.max(0, runningCounts[it.skuId] ?? 0);
-        const jobKey = `${batchSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${printedBefore}:${needQty}`;
+        const jobKey = `${activeSessionId}:${printerName}:${it.skuId}:${actualSha}:${bcVal ?? ''}:${sizeText}:${it.colorName}:${it.fitName}:${printedBefore}:${needQty}`;
         const prevKeys = attemptedJobsRef.current.get(it.skuId) ?? [];
         if (!prevKeys.includes(jobKey)) {
           attemptedJobsRef.current.set(it.skuId, [...prevKeys, jobKey]);
-          persistSession(batchSessionId, runningCounts);
+          persistSession(activeSessionId, runningCounts);
         }
 
         try {
@@ -655,7 +682,7 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
           if (!ctrl.signal.aborted) {
             const snap = { ...runningCounts };
             setPrintedCounts(snap);
-            persistSession(batchSessionId, snap);
+            persistSession(activeSessionId, snap);
           }
         } catch (printErr) {
           const pm = printErr instanceof Error ? printErr.message : '';
@@ -718,11 +745,15 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
 
   const printBtnLabel = printing
     ? '正在打印…'
-    : remainingItems.length === 0
-      ? '当前列表全部已发送'
-      : widthGroups.length > 1
-        ? `确认打印 ${selectedWidthGroup} · ${totalQty} 张${kindLabel}`
-        : `确认打印 ${totalQty} 张${kindLabel}`;
+    : allVisibleCompleted
+      ? (widthGroups.length > 1
+        ? `再次打印 ${selectedWidthGroup} · ${visibleTotalQty} 张${kindLabel}`
+        : `再次打印 ${visibleTotalQty} 张${kindLabel}`)
+      : visibleTotalQty === 0
+        ? '请先填写打印张数'
+        : widthGroups.length > 1
+          ? `确认打印 ${selectedWidthGroup} · ${totalQty} 张${kindLabel}`
+          : `确认打印 ${totalQty} 张${kindLabel}`;
 
   return (
     <>
@@ -739,7 +770,12 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
             <span>{p.title ?? `${kindLabel}打印预览与确认`}</span>
             <span className="lbl-print-head-sub">
               {singleProductSummary ? <span className="lbl-style-code">{singleProductSummary}</span> : null}
-              <UiStatusTag tone="neutral" label={`待打 ${remainingItems.length} 规格 · 共 ${totalQty} 张`} />
+              <UiStatusTag
+                tone={allVisibleCompleted ? 'success' : 'neutral'}
+                label={allVisibleCompleted
+                  ? `已打完 ${visibleItems.length} 规格 · 可再次打印`
+                  : `待打 ${remainingItems.length} 规格 · 共 ${totalQty} 张`}
+              />
               {curBatch.missingTemplates.length > 0 ? (
                 <UiStatusTag tone="warning" label={`待补模板 ${curBatch.missingTemplates.length} 款`} />
               ) : null}
@@ -765,7 +801,7 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
               <UiButton
                 type="primary"
                 loading={printing}
-                disabled={printing || syncingEdit || refreshingStale || hasInvalidModalQty || remainingItems.length === 0 || !bridgeReady}
+                disabled={printing || syncingEdit || refreshingStale || hasInvalidModalQty || uncertainSkuIds.length > 0 || visibleTotalQty === 0 || !bridgeReady}
                 onClick={() => void handlePrint()}
               >
                 {printBtnLabel}
@@ -1028,7 +1064,7 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
                                 style={{ width: 58, height: 26 }}
                                 disabled={!canEditQty}
                                 value={rawVal}
-                                title={hasAnyPrintProgress ? '本批已开始出标，张数已锁定以防重打' : '修改张数将同步回主页面'}
+                                title={hasUnfinishedProgress ? '本批已开始出标，张数已锁定以防重打' : '修改张数将同步回主页面'}
                                 onChange={e => handleRowQtyInput(it.skuId, e.target.value)}
                               />
                             ) : (
@@ -1058,7 +1094,7 @@ export function LabelPrintModalV2(p: LabelPrintModalV2Props) {
               <strong>实景样张核对</strong>
               {selectedItem ? (
                 <UiButton type="secondary" disabled={printing} onClick={() => void handleOpenInBarTender()}>
-                  {bridgeReady ? '在 BarTender 中打开' : '下载 .btw 模板'}
+                  打开模板
                 </UiButton>
               ) : null}
             </div>
