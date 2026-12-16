@@ -414,8 +414,7 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
     : '';
 
   const careWidthChoices = useMemo<UiSelectChoice[]>(() => {
-    const list: UiSelectChoice[] = [];
-    if (!activeTemplate || !activeTemplate.careWidth) list.push({ value: UNSET_CARE_WIDTH, label: '未标注' });
+    const list: UiSelectChoice[] = [{ value: UNSET_CARE_WIDTH, label: '未标注' }];
     const extras = new Set<string>();
     if (effectiveCareWidth && !(CARE_WIDTH_OPTIONS as readonly string[]).includes(effectiveCareWidth)) extras.add(effectiveCareWidth);
     for (const w of extras) list.push({ value: w, label: w });
@@ -462,7 +461,7 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
       setPendingCareWidth(nextWidth);
       return;
     }
-    if (!nextWidth || nextWidth === (activeTemplate.careWidth || '')) return;
+    if (nextWidth === (activeTemplate.careWidth || '')) return;
     const pid = workspace.productId;
     const tpl = activeTemplate;
     setTemplateBusy(true);
@@ -472,13 +471,13 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
         productId: pid,
         labelKind: 'CARE_LABEL',
         fileName: tpl.fileName,
-        careWidth: nextWidth,
+        careWidth: nextWidth || null,
         expectedTemplateId: tpl.id,
         expectedSha256: dl.sha256 ?? tpl.sha256,
         expectedVersion: tpl.version,
         bytes: dl.bytes,
       });
-      notify(`洗水唛宽度已更新为 ${nextWidth}`, 'success');
+      notify(nextWidth ? `洗水唛宽度已更新为 ${nextWidth}` : '已清除洗水唛宽度标注', 'success');
       setPreviewTarget(prev => (prev && prev.ws.productId === pid && prev.template.labelKind === 'CARE_LABEL' ? null : prev));
       if (selectedProductIdRef.current === pid && labelKindRef.current === 'CARE_LABEL') {
         setPendingCareWidth('');
@@ -533,6 +532,7 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
         productId,
         labelKind: kind,
         fileName: template.fileName,
+        careWidth: template.careWidth ?? null,
         initialTemplateId: template.id,
         initialSha256: opened.initialSha256,
         initialVersion: template.version,
@@ -558,7 +558,7 @@ export function LabelPrintingPageV2(p: V2RegisteredPageProps<LabelPrintingRouteS
         productId: editSession.productId,
         labelKind: editSession.labelKind,
         fileName: editSession.fileName,
-        careWidth: null,
+        careWidth: editSession.careWidth ?? null,
         expectedTemplateId: editSession.initialTemplateId,
         expectedSha256: editSession.initialSha256,
         expectedVersion: editSession.initialVersion,
