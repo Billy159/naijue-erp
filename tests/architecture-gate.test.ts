@@ -681,6 +681,12 @@ test("architecture gate: SALESPERSON approval is strictly guarded (no UNAPPROVE/
   const salesAuth = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/sales-authorization.ts"), "utf8");
   assert.ok(salesAuth.includes('action !== "UNAPPROVE"'), "sales-authorization.ts must block SALESPERSON UNAPPROVE");
   assert.ok(salesAuth.includes("document.header.hallId === identity.hallId || document.header.createdByAccountId === actor.accountId"), "sales-authorization.ts must scope SALESPERSON APPROVE to current hall or own creator");
+  const editorSession = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/sales/commands/editor-session.ts"), "utf8");
+  assert.ok(
+    editorSession.includes("header.hallId === null || action === 'UNAPPROVE'")
+      && !editorSession.includes("header.hallId === null || action === 'APPROVE' || action === 'UNAPPROVE'"),
+    "editor-session.ts must allow SALESPERSON APPROVE (scoped to hall/creator) and still block UNAPPROVE",
+  );
   const salesFacts = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/sales-native-facts.ts"), "utf8");
   assert.ok(salesFacts.includes("enforceMinimumPriceOnApprove") && salesFacts.includes("forbidGiftAndZeroPriceOnApprove"), "sales-native-facts.ts must enforce salesperson special-case approval guards");
   const salesService = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/sales-service.ts"), "utf8");
