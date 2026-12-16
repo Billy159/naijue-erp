@@ -1,3 +1,4 @@
+import '../browser-compat.ts';
 import { mountPublicProductPhotoMobile } from './ProductPhotoMobilePage.tsx';
 
 const raw = location.pathname.startsWith('/m/photo/')

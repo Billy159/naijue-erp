@@ -1,3 +1,4 @@
+import '../browser-compat.ts';
 import './pages/help/salesperson-guide.css';
 import { createRoot } from 'react-dom/client';
 import { SalespersonGuidePage } from './pages/help/SalespersonGuidePage.tsx';

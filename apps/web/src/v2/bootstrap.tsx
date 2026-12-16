@@ -1,3 +1,4 @@
+import '../browser-compat.ts';
 import './ui/style.css';
 import './pages/replenish/replenish-mobile.css';
 import '@arco-design/web-react/es/_util/react-19-adapter';

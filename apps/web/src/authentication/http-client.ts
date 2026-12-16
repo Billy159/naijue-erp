@@ -64,26 +64,28 @@ export function createAuthHttpClient(options: AuthHttpOptions): AuthClient {
   const timeoutMs = boundedResourceOption(options.timeoutMs, 30_000, 120_000, 'Invalid authentication timeout.');
   async function request<T>(path: '/auth/login' | '/auth/session' | '/auth/logout' | '/auth/password', body: unknown, callerSignal: AbortSignal, validate: (value: unknown) => T): Promise<T> {
     if (callerSignal.aborted) throw new AuthClientError('aborted');
-    const deadline = createDeadlineContext(callerSignal, timeoutMs, timedOut => new AuthClientError(timedOut ? 'timeout' : 'aborted'));
-    const { signal, checkpoint, interrupted } = deadline;
-    const readJson = (res: Response) =>
-      readBoundedResponseJson(res, {
-        signal,
-        limit: MAX_RESPONSE_BYTES,
-        maxChunks: MAX_RESPONSE_BYTES,
-        checkpoint,
-        interrupted,
-        invalidError: () => new AuthClientError('invalid-response'),
-        tooLargeError: () => new AuthClientError('invalid-response'),
-      });
+    let deadline: ReturnType<typeof createDeadlineContext> | null = null;
     let response: Response | null = null;
+    let fetchStarted = false;
     const url = `${base}${path}`;
     try {
+      deadline = createDeadlineContext(callerSignal, timeoutMs, timedOut => new AuthClientError(timedOut ? 'timeout' : 'aborted'));
+      const { signal, checkpoint, interrupted } = deadline;
+      const readJson = (res: Response) =>
+        readBoundedResponseJson(res, {
+          signal,
+          limit: MAX_RESPONSE_BYTES,
+          maxChunks: MAX_RESPONSE_BYTES,
+          checkpoint,
+          interrupted,
+          invalidError: () => new AuthClientError('invalid-response'),
+          tooLargeError: () => new AuthClientError('invalid-response'),
+        });
       const init: RequestInit = { method: path === '/auth/session' ? 'GET' : 'POST', mode: 'same-origin', credentials: 'same-origin',
         cache: 'no-store', redirect: 'error', headers: path === '/auth/session' ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' }, signal };
       if (path !== '/auth/session') init.body = JSON.stringify(body);
       checkpoint();
-      const pending = Promise.resolve().then(() => { checkpoint(); return fetch(url, init); });
+      const pending = Promise.resolve().then(() => { checkpoint(); fetchStarted = true; return fetch(url, init); });
       void pending.then(res => { if (signal.aborted) cancelBody(res); }, () => {});
       response = await waitForResponse(pending, signal, interrupted);
       checkpoint();
@@ -107,10 +109,10 @@ export function createAuthHttpClient(options: AuthHttpOptions): AuthClient {
       const result = validate(data);
       checkpoint(); return result;
     } catch (error: unknown) {
-      try { checkpoint(); } catch (interruption: unknown) { if (response) cancelBody(response); throw interruption; }
+      try { deadline?.checkpoint(); } catch (interruption: unknown) { if (response) cancelBody(response); throw interruption; }
       if (error instanceof AuthClientError) throw error;
-      throw new AuthClientError('network');
-    } finally { deadline.cleanup(); }
+      throw new AuthClientError(fetchStarted ? 'network' : 'client');
+    } finally { deadline?.cleanup(); }
   }
   return Object.freeze({
     async login(input, signal) {

@@ -85,7 +85,8 @@ body:has(.inv-v2-supplier-select.arco-select-open, .inv-v2-supplier-select .arco
 
 .inv-mx-table .inv-col-size { text-align: center; min-width: 0; padding: 5px 3px; white-space: nowrap; border-right: 1px solid var(--nj-color-border-row); }
 .inv-mx-table thead th.inv-col-size { text-align: center; font-size: var(--nj-font-size-small); letter-spacing: -0.01em; border-right-color: var(--nj-color-border); }
-.inv-mx-table :is(th, td).inv-col-size:has(+ :is(th, td).inv-col-total), .inv-mx-table :is(th, td)[data-inventory-spacing] { border-right: 0; }
+.inv-mx-table :is(th, td)[data-inventory-spacing] { border-right: 0; }
+.inv-mx-table :is(th, td).inv-col-size:has(+ :is(th, td).inv-col-total) { border-right: 0; }
 
 .inv-mx-table .inv-col-total { position: sticky; right: 60px; z-index: 2; width: 68px; min-width: 68px; max-width: 68px; text-align: right; padding: 5px 8px 5px 6px; background: var(--nj-color-surface); border-left: 1px solid var(--nj-color-border); box-shadow: -8px 0 14px -6px rgba(29, 33, 41, 0.18); font-weight: var(--nj-font-weight-medium); white-space: nowrap; }
 .inv-mx-table .inv-col-action { position: sticky; right: 0; z-index: 2; width: 60px; min-width: 60px; max-width: 60px; text-align: center; padding: 5px 4px; background: var(--nj-color-surface); border-left: 1px solid var(--nj-color-border-row); white-space: nowrap; }
