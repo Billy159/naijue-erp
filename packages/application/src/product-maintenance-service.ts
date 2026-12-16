@@ -9,39 +9,65 @@ export async function authorizeProductMaintenance(evidence: ProductMaintenanceEv
   await evidence.assertAllowed(checkedActor(actor), "PRODUCT", action);
 }
 import { requestHash } from "./request-hash.ts";
-import { BARCODE_SCHEMES, generateSkuBarcode } from "./barcode-generation.ts";
+import { BARCODE_SCHEMES, generateSkuBarcode, inferSiblingMainBarcode } from "./barcode-generation.ts";
 import type { ActorContext } from "./ports.ts";
 import type { ProductAggregate, ProductAuditObject, ProductBarcodeRecord, ProductMaintenanceAction, ProductMaintenanceDependencies, ProductMaintenanceDetailV2, ProductMaintenanceResult, ProductSkuRecord, ProductStoredRecord, ProductMaintenanceImagesDto } from "./product-maintenance-ports.ts";
 import type { DocumentProductSkuAppendInput, ProductSkuInput, ProductMaintenanceMediaCommandV2, ProductMaintenanceTransaction, ProductMaintenanceImageMetadata } from "./product-maintenance-ports.ts";
 
 async function generateNewSkuMainBarcodes(tx: ProductMaintenanceTransaction, product: ProductStoredRecord,
-  added: readonly ProductSkuRecord[], barcodes: Map<string, ProductBarcodeRecord>, newId: ProductMaintenanceDependencies["newId"]): Promise<void> {
+  added: readonly ProductSkuRecord[], barcodes: Map<string, ProductBarcodeRecord>, newId: ProductMaintenanceDependencies["newId"],
+  allSkus?: readonly ProductSkuRecord[]): Promise<void> {
   const retainedMain = new Set([...barcodes.values()].filter(b => b.kind === "MAIN").map(b => b.skuId));
   const targets = added.filter(s => s.enabled && !retainedMain.has(s.id));
-  if (!targets.length || product.defaultBarcodeSchemeId === null || product.systemItemCode === null) return;
-  requireDomain(typeof tx.readBarcodeGenerationReferences === "function", "PRODUCT_SPEC_GENERATION_NOT_READY", "Original transaction barcode reference reader required");
+  if (!targets.length || product.defaultBarcodeSchemeId === null) return;
   const selectedScheme = product.defaultBarcodeSchemeId;
+  const enabledMainBySku = new Map<string, string>();
+  if (allSkus) for (const b of barcodes.values()) if (b.enabled && b.kind === "MAIN") enabledMainBySku.set(b.skuId, b.barcode);
+  const targetCfKeys = new Set(targets.map(s => `${s.colorId}:${s.fitId}`));
+  const siblingSkus = allSkus ? allSkus.filter(s => s.enabled && enabledMainBySku.has(s.id) && targetCfKeys.has(`${s.colorId}:${s.fitId}`)) : [];
+  if (product.systemItemCode === null && siblingSkus.length === 0) return;
+  requireDomain(typeof tx.readBarcodeGenerationReferences === "function", "PRODUCT_SPEC_GENERATION_NOT_READY", "Original transaction barcode reference reader required");
   if (selectedScheme !== BARCODE_SCHEMES.y2026 && [...barcodes.values()].some(b => b.kind === "CONFIRMED_OLD" && b.enabled)) return;
-  const refs = await tx.readBarcodeGenerationReferences(product.id, selectedScheme, targets);
+  const refSkus = [...new Map([...targets, ...siblingSkus].map(s => [s.id, s])).values()];
+  const refs = await tx.readBarcodeGenerationReferences(product.id, selectedScheme, refSkus);
   requireDomain(refs.scheme.id === selectedScheme, "PRODUCT_REFERENCE_UNAVAILABLE", "所选条码方案不存在");
   const index = (rows: readonly { readonly id: string; readonly code: string | null }[], ids: readonly string[]) => {
     const expected = new Set(ids), found = new Map(rows.map(row => [row.id, row.code]));
     requireDomain(rows.length === found.size && rows.every(row => expected.has(row.id) && (row.code === null || typeof row.code === "string")),
       "INVALID_DATABASE_VALUE", "Barcode reference identities must be exact and unique"); return found;
   };
-  const colors = index(refs.colors, targets.map(s => s.colorId)), fits = index(refs.fits, targets.map(s => s.fitId)), sizes = index(refs.sizes, targets.map(s => s.sizeId));
+  const colors = index(refs.colors, refSkus.map(s => s.colorId)), fits = index(refs.fits, refSkus.map(s => s.fitId)), sizes = index(refs.sizes, refSkus.map(s => s.sizeId));
+  let groupHasDuplicateLast2: boolean | null = null;
   const pending: { sku: ProductSkuRecord; raw: string }[] = [];
   const unable = new Set(["PRODUCT_BARCODE_SCHEME_NOT_READY", "PRODUCT_BARCODE_ITEM_CODE_REQUIRED", "PRODUCT_BARCODE_COLOR_CODE_REQUIRED", "PRODUCT_BARCODE_SIZE_CODE_REQUIRED", "PRODUCT_BARCODE_FIT_CODE_REQUIRED", "PRODUCT_BARCODE_TOO_LONG"]);
   for (const sku of targets) {
     const fit = fits.get(sku.fitId) ?? null;
     const sizeCode = sizes.get(sku.sizeId) ?? null;
     if (selectedScheme !== BARCODE_SCHEMES.y2026 && sizeCode === "900") continue;
-    try {
-      const raw = generateSkuBarcode({ schemeId: selectedScheme, productSegment: product.systemItemCode, fitCode: fit, colorCode: colors.get(sku.colorId) ?? null, sizeCode });
-      pending.push({ sku, raw });
-    } catch (error) {
-      if (!(error instanceof DomainError) || !unable.has(error.code)) throw error;
+    let raw: string | null = null;
+    if (product.systemItemCode !== null) {
+      try {
+        raw = generateSkuBarcode({ schemeId: selectedScheme, productSegment: product.systemItemCode, fitCode: fit, colorCode: colors.get(sku.colorId) ?? null, sizeCode });
+      } catch (error) {
+        if (!(error instanceof DomainError) || !unable.has(error.code)) throw error;
+      }
     }
+    if (raw === null && siblingSkus.length > 0) {
+      if (groupHasDuplicateLast2 === null) {
+        const groupCodes = tx.readSizeGroupCodes ? await tx.readSizeGroupCodes(product.sizeGroupId) : [...sizes.values()];
+        const seen = new Set<string>(); groupHasDuplicateLast2 = false;
+        for (const code of groupCodes) {
+          const sc = code?.trim() ?? "";
+          if (sc.length >= 2 && sc !== "900") { const l2 = sc.slice(-2); if (seen.has(l2)) groupHasDuplicateLast2 = true; seen.add(l2); }
+        }
+      }
+      const siblings = siblingSkus
+        .filter(sib => sib.colorId === sku.colorId && sib.fitId === sku.fitId)
+        .map(sib => ({ barcode: enabledMainBySku.get(sib.id)!, sizeCode: sizes.get(sib.sizeId) ?? null }))
+        .filter(sib => (sib.sizeCode?.trim().length ?? 0) >= 2 && sib.sizeCode?.trim() !== "900");
+      raw = inferSiblingMainBarcode({ targetSizeCode: sizeCode, siblings, expectedCodeLength: refs.scheme.codeLength, groupHasDuplicateLast2 });
+    }
+    if (raw !== null) pending.push({ sku, raw });
   }
   if (!pending.length) return;
   requireDomain(typeof tx.readExistingBarcodeValues === "function", "PRODUCT_SPEC_GENERATION_NOT_READY", "Original transaction barcode conflict reader required");
@@ -121,6 +147,7 @@ export async function appendProductSkusInTransaction(tx: ProductMaintenanceTrans
   requireDomain(previous.product.enabled, "PRODUCT_REFERENCE_UNAVAILABLE", "Document specification requires an enabled product");
   requireDomain(expectedVersion < 2147483647, "VERSION_STORAGE_OVERFLOW", "Product version exhausted");
   requireDomain(previous.skus.every(s => !ids.has(s.id) && !coordinates.has(coordinate(s)) && !codes.has(s.skuCode)), "PRODUCT_SPEC_CONFLICT", "Retained SKU identity, code or coordinate cannot be recreated or restored");
+  requireDomain(previous.skus.length + skus.length <= PRODUCT_MAINTENANCE_MAX_SKUS, "PRODUCT_MAINTENANCE_TOO_LARGE", "Saved aggregate would exceed readable SKU bound");
   const barcodeMap = new Map(previous.barcodes.map(b => [b.id, b]));
   if (options) await generateNewSkuMainBarcodes(tx, previous.product, skus, barcodeMap, kind => {
     requireDomain(kind === "barcode", "TRANSACTION_SCOPE", "Only barcode identities may be allocated here");
@@ -378,7 +405,8 @@ export function createProductMaintenanceService(dependencies: ProductMaintenance
           const requested = skus.get(requestedId);
           requireDomain(requested && oldIds.has(requestedId) && requested.enabled, "PRODUCT_BARCODE_SKU_NOT_AVAILABLE", "指定SKU不存在或已停用");
         }
-        await generateNewSkuMainBarcodes(tx, nextProduct, [...skus.values()].filter(s => !oldIds.has(s.id) || refill.has(s.id)), barcodes, dependencies.newId);
+        requireDomain(skus.size <= PRODUCT_MAINTENANCE_MAX_SKUS, "PRODUCT_MAINTENANCE_TOO_LARGE", "Saved aggregate would exceed the readable edit bound");
+        await generateNewSkuMainBarcodes(tx, nextProduct, [...skus.values()].filter(s => !oldIds.has(s.id) || refill.has(s.id)), barcodes, dependencies.newId, [...skus.values()]);
         const main = new Set<string>();
         for (const b of barcodes.values()) if (b.enabled && b.kind === "MAIN") {
           requireDomain(!main.has(b.skuId), "BARCODE_CONFLICT", "Only one enabled main barcode per SKU"); main.add(b.skuId);

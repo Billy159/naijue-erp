@@ -29,3 +29,31 @@ export function generateSkuBarcode(input: {
   requireDomain(raw.length <= 512, "PRODUCT_BARCODE_TOO_LONG", "条码超过系统可扫码长度，未生成");
   return raw;
 }
+/** Infer a missing MAIN barcode from unambiguous same-(color, fit) sibling MAIN barcodes. */
+export function inferSiblingMainBarcode(input: {
+  readonly targetSizeCode: string | null;
+  readonly siblings: readonly { readonly barcode: string; readonly sizeCode: string | null }[];
+  readonly expectedCodeLength: number | null;
+  readonly groupHasDuplicateLast2?: boolean;
+}): string | null {
+  const tc = input.targetSizeCode?.trim() ?? "";
+  if (tc.length < 2 || tc === "900" || input.groupHasDuplicateLast2 || input.siblings.length === 0) return null;
+  const len = input.siblings[0]!.barcode.length;
+  if (len <= 2 || len > 512) return null;
+  if (input.siblings.length === 1 && (input.expectedCodeLength === null || len !== input.expectedCodeLength)) return null;
+  let pref2: string | null = null, allMatch3 = true, pref3: string | null = null;
+  for (const s of input.siblings) {
+    const sc = s.sizeCode?.trim() ?? "";
+    if (s.barcode.length !== len || sc.length < 2 || sc === "900" || !s.barcode.endsWith(sc.slice(-2))) return null;
+    const p2 = s.barcode.slice(0, -2);
+    if (pref2 === null) pref2 = p2; else if (pref2 !== p2) return null;
+    if (sc.length === 3 && len > 3 && s.barcode.endsWith(sc)) {
+      const p3 = s.barcode.slice(0, -3);
+      if (pref3 === null) pref3 = p3; else if (pref3 !== p3) allMatch3 = false;
+    } else { allMatch3 = false; }
+  }
+  if (pref2 === null) return null;
+  const candidate = `${pref2}${tc.slice(-2)}`;
+  if (allMatch3 && pref3 !== null && `${pref3}${tc}` !== candidate) return null;
+  return candidate.length <= 512 ? candidate : null;
+}

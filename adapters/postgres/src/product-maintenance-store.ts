@@ -423,6 +423,11 @@ class ProductTransaction implements ProductMaintenanceTransaction {
       fits: (await codes("fit", skus.map(s => s.fitId))).map(row => ({ ...row, code: nullableString(row.code) })),
       sizes: (await codes("size", skus.map(s => s.sizeId))).map(row => ({ ...row, code: nullableString(row.code) })) };
   }
+  async readSizeGroupCodes(sizeGroupId: string): Promise<readonly (string | null)[]> {
+    requireDomain(this.active && this.loadedId !== undefined, "TRANSACTION_SCOPE", "Read size group codes in the original product transaction");
+    const rows = (await this.query("/* product-barcode:group-sizes */ SELECT z.code FROM naijue_erp.size_group_member m JOIN naijue_erp.size z ON z.id=m.size_id WHERE m.size_group_id=$1::uuid ORDER BY z.id FOR SHARE", [sizeGroupId])).rows;
+    return rows.map(row => nullableString(row.code));
+  }
   /** Only unambiguous A/5 within the role's visible, active retained FIT rows.
    * The runtime host must establish complete FIT RLS visibility. */
   async readDefaultHistoricalFit(): Promise<string | null> {

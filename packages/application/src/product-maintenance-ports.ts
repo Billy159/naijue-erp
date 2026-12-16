@@ -125,6 +125,7 @@ export interface ProductMaintenanceTransaction {
   readReferences(product: ProductStoredRecord): Promise<ProductDetailReferences>;
   readCandidates(query: ProductMaintenanceCandidateQuery): Promise<ProductMaintenanceCandidatePage>;
   readBarcodeGenerationReferences?(productId: string, schemeId: string, skus: readonly ProductSkuRecord[]): Promise<ProductBarcodeGenerationReferences>;
+  readSizeGroupCodes?(sizeGroupId: string): Promise<readonly (string | null)[]>;
   readDefaultHistoricalFit?(): Promise<string | null>;
   readExistingBarcodeValues?(values: readonly string[]): Promise<readonly string[]>;
   readSkuSelectionSizes?(productId: string, sizeGroupId: string, selection: ProductSkuSelection): Promise<readonly string[]>;
