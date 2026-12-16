@@ -192,8 +192,8 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       });
       if (canViewProfit) return result;
       return { ...result, canViewProfit, roleCounts: { ...result.roleCounts, profit: null },
-        summary: { ...result.summary, totalMargin: null },
-        items: result.items.map(item => ({ ...item, totalMargin: null, unitMargin: null, marginRate: null })) };
+        summary: { ...result.summary, totalMargin: null, totalTiedCapital: null },
+        items: result.items.map(item => ({ ...item, cost: null, tiedCapital: null, totalMargin: null, unitMargin: null, marginRate: null })) };
     });
 
     app.get("/dispatch-reference/analysis/product/:productId", async (req, reply) => {
@@ -203,7 +203,7 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       const productId = uuid((req.params as { productId: string }).productId, "productId");
       const data = await store.getAnalysisProduct(productId, analysisQuery(req.query as Record<string, unknown>, canViewProfit));
       if (!data) throw new DispatchReferenceError("NOT_FOUND", "商品不存在", 404);
-      return canViewProfit ? data : { ...data, canViewProfit, totalMargin: null, unitMargin: null, marginRate: null };
+      return canViewProfit ? data : { ...data, canViewProfit, cost: null, tiedCapital: null, totalMargin: null, unitMargin: null, marginRate: null };
     });
 
     app.get("/dispatch-reference/list", async (req, reply) => {

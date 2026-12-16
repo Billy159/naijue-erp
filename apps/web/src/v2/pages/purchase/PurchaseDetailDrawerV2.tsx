@@ -13,7 +13,7 @@ import type { ProductReadOnlyReader } from '../../../inventory/product-contracts
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
 import { parsePriceToMinor, purchaseBusinessTypeLabels, type PurchaseBusinessType, type PurchaseDetailDto } from '../../../purchases/contracts.ts';
-import type { PurchaseHttpClient } from '../../../purchases/http-client.ts';
+import { PurchaseCommandError, type PurchaseHttpClient } from '../../../purchases/http-client.ts';
 import { transferCount } from '../../../transfers/format.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import { formatExactMoney } from '../../../app/runtime/documents/document-list-totals.tsx';
@@ -157,6 +157,22 @@ export function PurchaseDetailDrawerV2(p: {
   const [fieldErrors, setFieldErrors] = useState<PurchaseFieldErrors>({});
   const [rowErrors, setRowErrors] = useState<Record<string, UiSizeMatrixRowError>>({});
   const [confirmAction, setConfirmAction] = useState<'APPROVE' | 'UNAPPROVE' | 'VOID' | null>(null);
+  const [negativeStockModal, setNegativeStockModal] = useState<{
+    readonly allowNegativeStock: boolean;
+    readonly warehouseName: string;
+    readonly purchaseId: string;
+    readonly version: number;
+    readonly wasCreate: boolean;
+    readonly items: readonly {
+      readonly skuId: string;
+      readonly code: string;
+      readonly name: string;
+      readonly spec: string;
+      readonly currentQuantity: string;
+      readonly outQuantity: string;
+      readonly afterQuantity: string;
+    }[];
+  } | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [deletingRow, setDeletingRow] = useState<{ readonly key: string; readonly label: string } | null>(null);
   const [mergePrompt, setMergePrompt] = useState<
@@ -647,6 +663,93 @@ export function PurchaseDetailDrawerV2(p: {
     if (!check.ok || !check.lines) { setBannerError(check.bannerError ?? ''); return null; }
     return check.lines;
   };
+  const tryHandleNegativeStockError = useCallback((
+    err: unknown,
+    target: { readonly id: string; readonly version: number },
+  ): boolean => {
+    if (!(err instanceof PurchaseCommandError)) return false;
+    if (err.code !== 'INSUFFICIENT_STOCK' && err.code !== 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED') return false;
+    const diag = err.negativeStock;
+    const allowNegativeStock = diag ? diag.allowNegativeStock : err.code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED';
+    const infoBySku = new Map<string, { readonly code: string; readonly name: string; readonly spec: string }>();
+    for (const line of detail?.document.lines ?? []) {
+      infoBySku.set(line.skuId, {
+        code: line.snapshot.productCode ?? '',
+        name: line.snapshot.productName ?? '',
+        spec: [line.snapshot.colorName, line.snapshot.fitName, line.snapshot.sizeName].filter(Boolean).join(' · '),
+      });
+    }
+    for (const r of rowsRef.current) {
+      const pool = committedSkusRef.current.get(r.productId)?.skus;
+      const groupSizes = sizeGroups.get(r.sizeGroupId)?.sizes;
+      for (const sizeId of Object.keys(r.cells)) {
+        const skuId = resolveRowSkuId(r, sizeId, pool);
+        if (skuId && !infoBySku.has(skuId)) {
+          const szLabel = sizeNames[sizeId] ?? groupSizes?.find(s => s.id === sizeId)?.name ?? '';
+          infoBySku.set(skuId, {
+            code: r.productCode,
+            name: r.productName,
+            spec: [r.colorName, r.fitName, szLabel].filter(Boolean).join(' · '),
+          });
+        }
+      }
+    }
+    const shortages = diag?.shortages ?? [];
+    setNegativeStockModal({
+      allowNegativeStock,
+      warehouseName: warehouse?.name ?? detail?.references.warehouseName ?? '当前仓库',
+      purchaseId: target.id,
+      version: target.version,
+      wasCreate: isCreate,
+      items: shortages.map(s => {
+        const info = infoBySku.get(s.skuId);
+        return {
+          skuId: s.skuId,
+          code: info?.code || s.skuId,
+          name: info?.name ?? '',
+          spec: info?.spec ?? '',
+          currentQuantity: s.currentQuantity,
+          outQuantity: s.deltaQuantity.startsWith('-') ? s.deltaQuantity.slice(1) : s.deltaQuantity,
+          afterQuantity: s.afterQuantity,
+        };
+      }),
+    });
+    return true;
+  }, [detail, isCreate, sizeGroups, sizeNames, warehouse]);
+  const dismissNegativeStockModal = useCallback(() => {
+    const cur = negativeStockModal;
+    setNegativeStockModal(null);
+    if (cur?.wasCreate) { markClean(); onOpenDocumentRef.current(cur.purchaseId); }
+  }, [markClean, negativeStockModal]);
+  const confirmNegativeStockApprove = async () => {
+    const cur = negativeStockModal;
+    if (!cur || busyRef.current) return;
+    setNegativeStockModal(null);
+    setBannerError(''); setNotice(''); setBusy(true); busyRef.current = true; setSavingMode('approve'); pushLeaveState();
+    const approveKey = p.newRequestKey();
+    pendingApproveRef.current = { requestKey: approveKey, targetKey: `${cur.purchaseId}:${cur.version}:neg` };
+    try {
+      await p.client.transition('APPROVE', approveKey, cur.purchaseId, cur.version, p.scope.signal, { confirmNegativeStock: true });
+      pendingApproveRef.current = null;
+      setRecoveryOpen(false); setScanOpen(false); markClean(); onListChangedRef.current(cur.wasCreate);
+      setNotice(businessTypeRef.current === 'RETURN' ? '采购退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。');
+      if (cur.wasCreate) onOpenDocumentRef.current(cur.purchaseId); else setReloadTick(t => t + 1);
+    } catch (approveErr) {
+      if (isDefiniteNonCommit(approveErr)) pendingApproveRef.current = null;
+      if (approveErr instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(approveErr.kind)) { p.denied(approveErr); return; }
+      if (tryHandleNegativeStockError(approveErr, { id: cur.purchaseId, version: cur.version })) return;
+      const errMsg = `草稿已保存，但审核失败：${approveErr instanceof Error ? approveErr.message : '审核未完成'}。可核对后再次点击「审核」重试，不会重复建单。`;
+      if (isDefiniteNonCommit(approveErr)) {
+        if (cur.wasCreate) { markClean(); onOpenDocumentRef.current(cur.purchaseId, { initialError: errMsg }); return; }
+        setBannerError(errMsg);
+        return;
+      }
+      setBannerError(errMsg);
+      setRecoveryNotice('刚才网络波动，暂不确定审核是否已生效。可先查一下结果，确认未生效再重试。'); setRecoveryOpen(true);
+    } finally {
+      setBusy(false); busyRef.current = false; setSavingMode(null); pushLeaveState();
+    }
+  };
   const submitSave = async (andApprove: boolean) => {
     if (busyRef.current || committedTerminal !== null) return;
     if (scanGuardRef.current.blocked) { setBannerError(scanGuardRef.current.reason || '扫码区尚有未处理完成的条码，请先处理后再提交。'); return; }
@@ -723,8 +826,9 @@ export function PurchaseDetailDrawerV2(p: {
         } catch (approveErr) {
           if (isDefiniteNonCommit(approveErr)) pendingApproveRef.current = null;
           if (approveErr instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(approveErr.kind)) { p.denied(approveErr); return; }
-          const errMsg = `草稿已保存，但审核失败：${approveErr instanceof Error ? approveErr.message : '审核未完成'}。可核对后再次点击「审核」重试，不会重复建单。`;
           onListChangedRef.current(isCreate);
+          if (tryHandleNegativeStockError(approveErr, target)) return;
+          const errMsg = `草稿已保存，但审核失败：${approveErr instanceof Error ? approveErr.message : '审核未完成'}。可核对后再次点击「审核」重试，不会重复建单。`;
           if (isDefiniteNonCommit(approveErr)) {
             if (isCreate) { markClean(); onOpenDocumentRef.current(target.id, { initialError: errMsg }); return; }
             setBannerError(errMsg);
@@ -1093,6 +1197,43 @@ export function PurchaseDetailDrawerV2(p: {
       <UiModal visible={returnToPurchasePrompt !== null} title="切换为「普通采购」" width={460} onCancel={() => setReturnToPurchasePrompt(null)} footer={<><UiButton onClick={() => setReturnToPurchasePrompt(null)}>取消</UiButton><UiButton onClick={() => { setReturnToPurchasePrompt(null); setBusinessType('PURCHASE'); businessTypeRef.current = 'PURCHASE'; setBusinessTypeFlipUndo(null); setNotice('已切换为「普通采购」，已保留现有退货负数明细。'); markDirty(); }}>保留负数</UiButton><UiButton type="primary" onClick={() => { setReturnToPurchasePrompt(null); setBusinessType('PURCHASE'); businessTypeRef.current = 'PURCHASE'; const conv = convertRowsForBusinessType(rowsRef.current, 'PURCHASE'); rowsRef.current = conv.rows; setRows(conv.rows); markDirty(); setNotice(`已切换为「普通采购」，${conv.flippedCount} 格退货数量已恢复为正数进货。`); }}>恢复为正数</UiButton></>}><p style={{ margin: 0 }}>当前明细共有 {returnToPurchasePrompt ?? 0} 格退货负数，是否将它们恢复为正数进货数量？（若本单需混录退货行，可选择「保留负数」）</p></UiModal>
       <UiModal visible={deletingRow !== null} title="删掉这组明细吗？" width={420} onCancel={() => setDeletingRow(null)} footer={<><UiButton onClick={() => setDeletingRow(null)}>取消</UiButton><UiButton type="primary" status="danger" disabled={busy} onClick={() => { if (deletingRow) removeRowDirect(deletingRow.key); setDeletingRow(null); }}>确认删除</UiButton></>}><p style={{ margin: 0 }}>{deletingRow?.label}：只从这张单里删，不会删除商品资料。</p></UiModal>
       <UiModal visible={mergePrompt !== null} title="合并到已有明细吗？" width={440} onCancel={handleCancelMerge} footer={<><UiButton onClick={handleCancelMerge}>取消</UiButton><UiButton type="primary" disabled={busy} onClick={handleConfirmMerge}>确认合并</UiButton></>}><p style={{ margin: 0 }}>{mergePrompt?.productCode} {mergePrompt?.productName} · {mergePrompt?.nextColorName} / {mergePrompt?.nextFitName}：原行 {mergePrompt?.movingQuantity ?? ''} 件将按尺码合并到本单已有的同款同色同版型明细中。</p></UiModal>
+      <UiModal visible={negativeStockModal !== null} title={negativeStockModal?.allowNegativeStock ? '审核后将产生负库存，确认继续审核吗？' : '当前库存不足，无法审核'} width={600} onCancel={dismissNegativeStockModal} footer={negativeStockModal?.allowNegativeStock ? <><UiButton onClick={dismissNegativeStockModal}>返回修改</UiButton><UiButton type="primary" status="danger" disabled={busy} onClick={() => void confirmNegativeStockApprove()}>确认负库存审核</UiButton></> : <UiButton type="primary" onClick={dismissNegativeStockModal}>我知道了</UiButton>}>
+        <p className="td-confirm-lead">
+          {negativeStockModal?.allowNegativeStock
+            ? <>「<strong>{negativeStockModal.warehouseName}</strong>」共 <strong>{negativeStockModal.items.length}</strong> 款商品退货审核后将变为负库存，请核对后确认：</>
+            : <>「<strong>{negativeStockModal?.warehouseName ?? '当前仓库'}</strong>」不允许负库存审核，单据已存为草稿，请核对库存或调整退货数量：</>}
+        </p>
+        <div className="td-confirm-table-wrap">
+          <table className="td-confirm-table">
+            <thead>
+              <tr>
+                <th>商品 / 规格</th>
+                <th className="is-num">当前库存</th>
+                <th className="is-num">本次退货</th>
+                <th className="is-num">审核后</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(negativeStockModal?.items ?? []).map(item => (
+                <tr key={item.skuId}>
+                  <td>
+                    <div className="td-confirm-prod">
+                      <div className="td-confirm-prod-main">
+                        <span className="td-confirm-code">{item.code}</span>
+                        {item.name ? <span className="td-confirm-name" title={item.name}>{item.name}</span> : null}
+                      </div>
+                      {item.spec ? <span className="td-confirm-spec">{item.spec}</span> : null}
+                    </div>
+                  </td>
+                  <td className="is-num"><span className="td-confirm-num-strong">{item.currentQuantity} 件</span></td>
+                  <td className="is-num">{item.outQuantity} 件</td>
+                  <td className="is-num"><span className="td-confirm-pill-danger">{item.afterQuantity} 件</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </UiModal>
       <UiModal visible={confirmMeta !== null} title={confirmMeta?.title ?? ''} width={440} onCancel={() => setConfirmAction(null)} footer={<><UiButton disabled={busy} onClick={() => setConfirmAction(null)}>取消</UiButton><UiButton type="primary" {...(confirmMeta?.danger ? { status: 'danger' as const } : {})} disabled={busy} onClick={() => { const act = confirmAction; setConfirmAction(null); if (act === 'APPROVE') void submitSave(true); else if (act === 'UNAPPROVE') void doUnapprove(); else if (act === 'VOID') void doVoid(); }}>{confirmMeta?.confirmText ?? '确定'}</UiButton></>}><p style={{ margin: 0 }}>{confirmMeta?.body}</p></UiModal>
       <UiModal visible={discardOpen} title="这张进货单还没保存" width={420} onCancel={() => setDiscardOpen(false)} footer={<><UiButton onClick={() => setDiscardOpen(false)}>继续编辑</UiButton><UiButton type="primary" status="danger" disabled={busy} onClick={() => { setDiscardOpen(false); setViewProduct(null); setScanOpen(false); markClean(); p.onClose(); }}>放弃修改</UiButton></>}><p style={{ margin: 0 }}>刚才改的内容还没存，直接离开会丢失，要继续吗？</p></UiModal>
       <UiModal visible={recoveryOpen} title="正在确认操作结果" width={460} onCancel={() => { if (!busy) setRecoveryOpen(false); }} footer={<><UiButton disabled={busy} onClick={() => void checkPendingReceipts()}>查一下结果</UiButton><UiButton type="primary" disabled={busy} onClick={replayPendingAction}>重新发送</UiButton></>}><p style={{ margin: 0 }}>{recoveryNotice || '刚才网络波动，暂不确定上一次提交是否已生效。可先查一下结果，确认未生效再重发。'}</p></UiModal>

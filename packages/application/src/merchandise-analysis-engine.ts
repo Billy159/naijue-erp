@@ -96,7 +96,10 @@ export function assessCapacity(onShelfCount: number, sold30d: number, uncertainS
   return { onShelfCount, sold30d, isCrowded, suggestion: isCrowded ? "先退旧款再铺" : pending ? "库存待核，暂缓建议" : "可直接铺货" };
 }
 
-type AllocationHall = Pick<HallAnalysis, "hallId" | "hallName" | "city" | "cells" | "sold" | "sold60d" | "daysInHall" | "daysSinceArrival"> & { readonly hasWarehouseNeg?: boolean };
+type AllocationHall = Pick<HallAnalysis, "hallId" | "hallName" | "city" | "cells" | "sold" | "sold60d" | "daysInHall" | "daysSinceArrival"> & {
+  readonly hasWarehouseNeg?: boolean;
+  readonly liveSold60d?: number;
+};
 const specKey = (s: Spec) => [s.colorId, s.fitId, s.sizeId].join("/");
 export function addStock(a: number | null, b: number | null): number | null {
   return a !== null && b !== null && Number.isSafeInteger(a + b) ? a + b : null;
@@ -121,14 +124,15 @@ function line({ skuId, colorId, fitId, sizeId }: Spec, quantity: number): RouteL
 export function newArrival(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival">) {
   return (h.daysInHall ?? 60) < 21 || (h.daysSinceArrival ?? 60) < 21;
 }
-export function donorPolicy(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival" | "sold60d">) {
+export function donorPolicy(h: Pick<AllocationHall, "daysInHall" | "daysSinceArrival" | "sold60d" | "liveSold60d">) {
   const days = h.daysInHall ?? 60;
-  if (newArrival(h) || h.sold60d > 1) return "protected";
-  return days >= 60 && h.sold60d === 0 ? "full" : "surplus";
+  const recentSold = Math.max(h.sold60d, h.liveSold60d ?? h.sold60d);
+  if (newArrival(h) || recentSold > 1) return "protected";
+  return days >= 60 && recentSold === 0 ? "full" : "surplus";
 }
 
-export function canReplenish(h: Pick<AllocationHall, "sold" | "sold60d" | "daysInHall" | "daysSinceArrival">) {
-  return h.sold >= 3 && h.sold60d > 0 && donorPolicy(h) === "protected";
+export function canReplenish(h: Pick<AllocationHall, "sold" | "sold60d" | "liveSold60d" | "daysInHall" | "daysSinceArrival">) {
+  return h.sold >= 3 && Math.max(h.sold60d, h.liveSold60d ?? h.sold60d) > 0 && donorPolicy(h) === "protected";
 }
 
 // 每个真缺码先补一件。所有目标厅共享本次可用量，优先照顾销量高的店。
@@ -288,11 +292,15 @@ export function buildAnalysisList(
   const whStocks: (number | null)[] = [], storeStocks: (number | null)[] = [], overstockQtys: (number | null)[] = [];
   let totalSold = 0n;
   let margin: bigint | null = null;
-  let capital: bigint | null = 0n;
+  let capital: bigint | null = null;
+  let capitalPoisoned = !canViewProfit;
   for (const row of items) {
-    const { item, marginCents, capitalCents } = "item" in row ? row : {
-      item: row, marginCents: moneyCents(row.totalMargin), capitalCents: moneyCents(row.tiedCapital),
-    };
+    const rawItem = "item" in row ? row.item : row;
+    const item = canViewProfit
+      ? rawItem
+      : { ...rawItem, cost: null, totalMargin: null, unitMargin: null, marginRate: null, tiedCapital: null };
+    const marginCents = !canViewProfit ? null : ("item" in row ? row.marginCents : moneyCents(rawItem.totalMargin));
+    const capitalCents = !canViewProfit ? null : ("item" in row ? row.capitalCents : moneyCents(rawItem.tiedCapital));
     if (!isSearching && item.catGroup === "other") continue;
     const ranks = resolveRankings(item, q.periodDays, profitThreshold);
     if (ranks.best) roleCounts.best++;
@@ -310,12 +318,18 @@ export function buildAnalysisList(
     const stock = q.hallId ? item.hallStock : item.totalStock;
     if (stock === null || ranks.overstock) overstockQtys.push(stock);
     if (canViewProfit && marginCents !== null) margin = (margin ?? 0n) + marginCents;
-    capital = capital === null || capitalCents === null || item.tiedCapital === null ? null : capital + capitalCents;
+    if (!capitalPoisoned) {
+      if (stock === null || (capitalCents !== null && item.tiedCapital === null)) {
+        capitalPoisoned = true;
+      } else if (capitalCents !== null && item.tiedCapital !== null) {
+        capital = (capital ?? 0n) + capitalCents;
+      }
+    }
   }
   const totalWhStock = sumStock(whStocks), totalStoreStock = sumStock(storeStocks), totalOverstockQty = sumStock(overstockQtys);
   selected.sort((a, b) => compareItems(a, b, q) || a.productCode.localeCompare(b.productCode) || a.productId.localeCompare(b.productId));
   return { ...analysisContext(q, halls), isSearching, roleCounts, catGroupCounts, total: selected.length, page, pageSize,
     summary: { totalSold: safeSales(totalSold), totalWhStock, totalStoreStock, totalOverstockQty,
-      totalMargin: amount(margin), totalTiedCapital: amount(capital) },
+      totalMargin: amount(margin), totalTiedCapital: capitalPoisoned ? null : (selected.length === 0 ? 0 : amount(capital)) },
     items: selected.slice((page - 1) * pageSize, page * pageSize) };
 }

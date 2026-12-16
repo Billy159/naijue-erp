@@ -20,15 +20,25 @@ CREATE TABLE IF NOT EXISTS naijue_erp.hall_daily_unpriced_sales_summary (
   PRIMARY KEY (business_date, hall_key, product_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_sku_code_trgm ON naijue_erp.sku USING gin (sku_code gin_trgm_ops) WHERE enabled = true;
-CREATE INDEX IF NOT EXISTS idx_sku_barcode_trgm ON naijue_erp.sku_barcode USING gin (barcode gin_trgm_ops) WHERE enabled = true;
-CREATE INDEX IF NOT EXISTS idx_product_system_code_trgm ON naijue_erp.product USING gin (system_item_code gin_trgm_ops) WHERE deleted_at IS NULL AND system_item_code IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_sku_barcode_c_collate ON naijue_erp.sku_barcode (barcode COLLATE "C") INCLUDE (id, sku_id, barcode_kind, enabled);
 CREATE INDEX IF NOT EXISTS idx_purchase_line_current_purchase_sku ON naijue_erp.purchase_line (purchase_id) INCLUDE (sku_id) WHERE is_current = true;
-CREATE INDEX IF NOT EXISTS idx_sales_header_number_trgm ON naijue_erp.sales_header USING gin (number gin_trgm_ops);
-CREATE INDEX IF NOT EXISTS idx_transfer_header_number_trgm ON naijue_erp.transfer_header USING gin (number gin_trgm_ops);
-CREATE INDEX IF NOT EXISTS idx_purchase_header_number_trgm ON naijue_erp.purchase_header USING gin (number gin_trgm_ops);
-CREATE INDEX IF NOT EXISTS idx_finance_doc_number_trgm ON naijue_erp.finance_document USING gin (number gin_trgm_ops);
+DO $$
+DECLARE v_ext_schema text;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_available_extensions WHERE name = 'pg_trgm') THEN
+    CREATE EXTENSION IF NOT EXISTS pg_trgm;
+    SELECT n.nspname INTO v_ext_schema FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'pg_trgm';
+    IF v_ext_schema IS NOT NULL THEN
+      EXECUTE format('CREATE INDEX IF NOT EXISTS idx_sku_code_trgm ON naijue_erp.sku USING gin (sku_code %I.gin_trgm_ops) WHERE enabled = true', v_ext_schema);
+      EXECUTE format('CREATE INDEX IF NOT EXISTS idx_sku_barcode_trgm ON naijue_erp.sku_barcode USING gin (barcode %I.gin_trgm_ops) WHERE enabled = true', v_ext_schema);
+      EXECUTE format('CREATE INDEX IF NOT EXISTS idx_product_system_code_trgm ON naijue_erp.product USING gin (system_item_code %I.gin_trgm_ops) WHERE deleted_at IS NULL AND system_item_code IS NOT NULL', v_ext_schema);
+      EXECUTE format('CREATE INDEX IF NOT EXISTS idx_sales_header_number_trgm ON naijue_erp.sales_header USING gin (number %I.gin_trgm_ops)', v_ext_schema);
+      EXECUTE format('CREATE INDEX IF NOT EXISTS idx_transfer_header_number_trgm ON naijue_erp.transfer_header USING gin (number %I.gin_trgm_ops)', v_ext_schema);
+      EXECUTE format('CREATE INDEX IF NOT EXISTS idx_purchase_header_number_trgm ON naijue_erp.purchase_header USING gin (number %I.gin_trgm_ops)', v_ext_schema);
+      EXECUTE format('CREATE INDEX IF NOT EXISTS idx_finance_doc_number_trgm ON naijue_erp.finance_document USING gin (number %I.gin_trgm_ops)', v_ext_schema);
+    END IF;
+  END IF;
+END $$;
 
 DO $$
 DECLARE t text;

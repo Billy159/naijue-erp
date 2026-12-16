@@ -125,7 +125,7 @@ function hallFacts(p: ProductFacts, id: string): HallFacts {
 }
 
 function buildProductFacts(
-  cp: CachedProduct, topo: Topology, startDate: string, endDate: string, lyStart: string, lyEnd: string,
+  cp: CachedProduct, topo: Topology, startDate: string, endDate: string, lyStart: string, lyEnd: string, today: string,
   labels?: { colors: Map<string, string>; fits: Map<string, string> },
 ): ProductFacts {
   const facts: ProductFacts = {
@@ -133,10 +133,11 @@ function buildProductFacts(
     wh: new Map(), halls: new Map(), specs: new Map(), soldByColorFit: new Map(),
   };
   const d59 = addDaysIso(endDate, -59), d13 = addDaysIso(endDate, -13), d27 = addDaysIso(endDate, -27), d14 = addDaysIso(endDate, -14);
+  const liveD59 = addDaysIso(today, -59);
   const activeHalls = new Set(topo.halls.map(h => h.hallId));
   type SkuHallAgg = { hasSold: boolean; sold: bigint; outSold: bigint; retSold: bigint; retCents: bigint; revCents: bigint; bf: bigint; nf: boolean; fbQty: bigint };
   const salesBySku = new Map<string, Map<string, SkuHallAgg>>();
-  const trendsByHall = new Map<string, { s60: bigint; s14: bigint; p14: bigint; hasLy: boolean; ly: bigint }>();
+  const trendsByHall = new Map<string, { s60: bigint; liveS60: bigint; s14: bigint; p14: bigint; hasLy: boolean; ly: bigint }>();
 
   for (const ds of cp.dailySales) {
     if (!activeHalls.has(ds.hallId)) continue;
@@ -153,15 +154,17 @@ function buildProductFacts(
     }
     if (ds.rng !== null) {
       const in60 = ds.d >= d59 && ds.d <= endDate;
+      const inLive60 = ds.d >= liveD59 && ds.d <= today;
       const inLy = ds.d >= lyStart && ds.d <= lyEnd;
-      if (in60 || inLy) {
+      if (in60 || inLive60 || inLy) {
         let tr = trendsByHall.get(ds.hallId);
-        if (!tr) { tr = { s60: 0n, s14: 0n, p14: 0n, hasLy: false, ly: 0n }; trendsByHall.set(ds.hallId, tr); }
+        if (!tr) { tr = { s60: 0n, liveS60: 0n, s14: 0n, p14: 0n, hasLy: false, ly: 0n }; trendsByHall.set(ds.hallId, tr); }
         if (in60) {
           tr.s60 += ds.rng;
           if (ds.d >= d13) tr.s14 += ds.rng;
           else if (ds.d >= d27 && ds.d <= d14) tr.p14 += ds.rng;
         }
+        if (inLive60) tr.liveS60 += ds.rng;
         if (inLy) { tr.hasLy = true; tr.ly += ds.rng; }
       }
     }
@@ -220,7 +223,7 @@ function buildProductFacts(
   for (const [hf, list] of outletValues) hf.outletStock = sumStock(list);
   for (const [hid, tr] of trendsByHall) {
     const hf = hallFacts(facts, hid);
-    hf.sold60d = safeSales(tr.s60); hf.sold14d = tr.s14; hf.prev14d = tr.p14; hf.lySold = tr.hasLy ? tr.ly : null;
+    hf.sold60d = safeSales(tr.s60); hf.liveSold60d = safeSales(tr.liveS60); hf.sold14d = tr.s14; hf.prev14d = tr.p14; hf.lySold = tr.hasLy ? tr.ly : null;
   }
   for (const [hid, arr] of cp.arrivals) {
     if (!activeHalls.has(hid)) continue;
@@ -282,7 +285,7 @@ async function loadProductsSlice(q: PgQuery, topo: Topology, filterIds: readonly
   const prodRes = await q(`/* analysis:v2-products */
     SELECT p.id, p.product_code, p.name, p.enabled, p.category_id, p.size_group_id, p.season_ids, p.retail_price,
            COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0)) AS fallback_cost,
-           COALESCE(NULLIF(p.purchase_price, 0), NULLIF(pcs.avg_purchase_cost, 0)) AS cost
+           COALESCE(NULLIF(p.purchase_price, 0), NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0)) AS cost
     FROM naijue_erp.product p LEFT JOIN naijue_erp.product_cost_state pcs ON pcs.product_id = p.id
     WHERE p.deleted_at IS NULL ${scoped ? "AND p.id = ANY($1::uuid[])" : ""}`, scoped ? [filterIds] : []);
   if (prodRes.rows.length === 0) return new Map();
@@ -548,7 +551,7 @@ export class MerchandiseIncrementalReadModel {
       }
       let entry = entriesMap.get(pid);
       if (!entry) {
-        const facts = buildProductFacts(cp, state.topology, filter.startDate, filter.endDate, filter.lyStart, filter.lyEnd);
+        const facts = buildProductFacts(cp, state.topology, filter.startDate, filter.endDate, filter.lyStart, filter.lyEnd, filter.today);
         entry = projectProduct(facts, state.topology.halls, filter, state.topology.src.warehouseName, false, allowReturn).listEntry;
         entriesMap.set(pid, entry);
       }
@@ -568,7 +571,7 @@ export class MerchandiseIncrementalReadModel {
     const cp = state.products.get(productId);
     if (!cp) return { found: true, value: null };
     const colors = new Map<string, string>(), fits = new Map<string, string>();
-    const facts = buildProductFacts(cp, state.topology, query.startDate, query.endDate, query.lyStart, query.lyEnd, { colors, fits });
+    const facts = buildProductFacts(cp, state.topology, query.startDate, query.endDate, query.lyStart, query.lyEnd, query.today, { colors, fits });
     const { item, routes, matrix, stocked, unstocked } = projectProduct(facts, meta.halls, query, src.warehouseName, true, src.warehouseId !== null);
 
     const unstockedSet = new Set(unstocked.map(h => h.hallId));
