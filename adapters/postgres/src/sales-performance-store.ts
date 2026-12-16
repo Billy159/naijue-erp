@@ -169,7 +169,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     const sumMap = (m: Map<string, bigint>) => { let s = 0n; for (const v of m.values()) s += v; return s; }, prevDt = new Date(`${period.dateFrom}T00:00:00Z`); prevDt.setUTCDate(prevDt.getUTCDate() - 1);
     const prevPeriod = resolvePerformancePeriod(period.mode, prevDt.toISOString().slice(0, 10)), prevPeriodNet = sumMap(await netMapFor(prevPeriod.dateFrom, prevPeriod.dateTo));
     const curMtdFrom = `${effectiveAsOf.slice(0, 7)}-01`, prevMtdTo = shiftMonthClamped(effectiveAsOf, -1), prevMtdFrom = `${prevMtdTo.slice(0, 7)}-01`, yoyMtdTo = shiftMonthClamped(effectiveAsOf, -12), yoyMtdFrom = `${yoyMtdTo.slice(0, 7)}-01`;
-    const [curMtdMap, prevMtdMap, yoyMtdMap] = await Promise.all([netMapFor(curMtdFrom, effectiveAsOf), netMapFor(prevMtdFrom, prevMtdTo), netMapFor(yoyMtdFrom, yoyMtdTo)]);
+    const curMtdMap = await netMapFor(curMtdFrom, effectiveAsOf), prevMtdMap = await netMapFor(prevMtdFrom, prevMtdTo), yoyMtdMap = await netMapFor(yoyMtdFrom, yoyMtdTo);
     const curMtdTotal = sumMap(curMtdMap), prevMtdTotal = sumMap(prevMtdMap), yoyMtdTotal = sumMap(yoyMtdMap);
     const rankRetail = (m: Map<string, bigint>) => { const rnk = new Map<string, number>(); [...m.entries()].filter(([k, v]) => v > 0n && !hqIds.has(k) && (enabledRetailIds.size === 0 || enabledRetailIds.has(k))).sort((a, b) => (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : a[0].localeCompare(b[0]))).forEach(([k], idx) => rnk.set(k, idx + 1)); return rnk; };
     const curRank = rankRetail(curMtdMap), prevRank = rankRetail(prevMtdMap);
