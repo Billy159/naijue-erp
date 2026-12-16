@@ -223,6 +223,63 @@ export interface SalesMatrixPricingFields {
   readonly discount: string;
   readonly isGift: boolean | null;
   readonly zeroConfirmed: boolean | null;
+  readonly direction?: 'POS' | 'NEG';
+  readonly sizeQuantities?: Readonly<Record<string, string>>;
+  readonly pendingQty?: string;
+}
+
+/** True when a sales row represents a negative-quantity return/exchange-in line (no positive qty present). */
+export function isSalesRowNegativeReturn(
+  row: Pick<SalesMatrixPricingFields, 'direction' | 'sizeQuantities' | 'pendingQty'>,
+): boolean {
+  const rawValues: string[] = [];
+  if (row.sizeQuantities) {
+    for (const raw of Object.values(row.sizeQuantities)) {
+      const s = raw.trim();
+      if (s && s !== '0' && s !== '-0') rawValues.push(s);
+    }
+  }
+  if (rawValues.length === 0 && row.pendingQty) {
+    const p = row.pendingQty.trim();
+    if (p && p !== '0' && p !== '-0') rawValues.push(p);
+  }
+  if (rawValues.length > 0) {
+    const hasPos = rawValues.some(s => /^\+?[1-9]\d{0,18}$/.test(s));
+    const hasNeg = rawValues.some(s => s.startsWith('-'));
+    return hasNeg && !hasPos;
+  }
+  return row.direction === 'NEG';
+}
+
+/**
+ * Parse a sales unit price input into exact nonnegative minor units.
+ * Negative input (e.g. "-759") is accepted ONLY when `allowNegative` is true (return / negative-quantity row),
+ * resolving to its exact nonnegative magnitude (75900n) so `quantity (-1) * dealMinor (75900n) = -75900n`.
+ */
+export function parseSalesUnitPriceToMinor(
+  raw: string,
+  allowNegative: boolean,
+  tolerant = false,
+): bigint | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const isNeg = trimmed.startsWith('-');
+  if (isNeg && !allowNegative) return null;
+  let unsigned = isNeg ? trimmed.slice(1) : trimmed;
+  if (!unsigned) return null;
+  if (tolerant && unsigned.endsWith('.')) {
+    unsigned = unsigned.slice(0, -1);
+    if (!unsigned) return null;
+  }
+  return parseYuanToMinor(unsigned);
+}
+
+/** True when the user typed a negative unit price on a row whose quantity is not negative. */
+export function hasNegativeSalesDealPriceMismatch(row: SalesMatrixPricingFields): boolean {
+  return row.isGift !== true
+    && row.pricingRule !== 'DISCOUNT'
+    && row.dealPrice.trim().startsWith('-')
+    && !isSalesRowNegativeReturn(row);
 }
 
 /** Resolve displayed unit price & discount string from a matrix row without mutating raw input. */
@@ -250,7 +307,7 @@ export function resolveSalesRowPriceDisplay(row: SalesMatrixPricingFields): {
     };
   }
 
-  const dealMinor = parseYuanToMinor(row.dealPrice);
+  const dealMinor = parseSalesUnitPriceToMinor(row.dealPrice, isSalesRowNegativeReturn(row));
   let discount = '';
   if (dealMinor !== null && refMinor !== null && refMinor > 0n) {
     const tenths = (dealMinor * 100n + refMinor / 2n) / refMinor;
@@ -492,7 +549,9 @@ export function computeSalesMatrixLiveSummary(params: {
     const resolved = resolveSalesRowPriceDisplay(row);
     const dealMinor = resolved.dealMinor !== null
       ? resolved.dealMinor
-      : (row.pricingRule !== 'DISCOUNT' && row.dealPrice.trim() !== '' ? parseTolerantYuanToMinor(row.dealPrice) : null);
+      : (row.pricingRule !== 'DISCOUNT' && row.dealPrice.trim() !== ''
+        ? parseSalesUnitPriceToMinor(row.dealPrice, isSalesRowNegativeReturn(row), true)
+        : null);
     if (dealMinor === null) {
       unpricedRowCount++;
     } else {
@@ -642,11 +701,20 @@ export function salesPricingSignature(input: {
   readonly discount: string;
   readonly zeroConfirmed: boolean | null;
 }): string {
+  const rawDeal = input.dealPrice.trim();
+  const canonicalDeal = input.isGift
+    ? '0.00'
+    : input.pricingRule === 'DISCOUNT'
+      ? rawDeal
+      : (() => {
+          const parsed = parseSalesUnitPriceToMinor(rawDeal, input.direction === 'NEG');
+          return parsed !== null ? formatMinorToYuan(parsed) : rawDeal;
+        })();
   return JSON.stringify([
     input.direction,
     input.isGift,
     input.pricingRule,
-    input.isGift ? '0.00' : input.dealPrice.trim(),
+    canonicalDeal,
     input.pricingRule === 'DISCOUNT' ? input.discount.trim() : '',
     input.zeroConfirmed,
   ]);

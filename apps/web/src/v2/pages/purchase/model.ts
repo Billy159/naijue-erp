@@ -91,8 +91,30 @@ export function rowDirectionSign(row: PurchaseRowState, businessType: PurchaseBu
   }
   return pos && neg ? 'MIXED' : pos ? 'IN' : neg ? 'OUT' : 'EMPTY';
 }
-export function normalizedPriceKey(unitPrice: string): string {
-  const minor = parsePriceToMinor(unitPrice);
+export function parsePurchaseUnitPriceInput(raw: string, allowNegative: boolean): bigint | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('-')) {
+    if (!allowNegative) return null;
+    const unsigned = trimmed.slice(1);
+    return unsigned ? parsePriceToMinor(unsigned) : null;
+  }
+  return parsePriceToMinor(trimmed);
+}
+export function parsePurchaseRowUnitPriceToMinor(
+  row: PurchaseRowState,
+  businessType: PurchaseBusinessType,
+): bigint | null {
+  return parsePurchaseUnitPriceInput(row.unitPrice, rowDirectionSign(row, businessType) === 'OUT');
+}
+export function hasNegativePurchaseUnitPriceMismatch(
+  row: PurchaseRowState,
+  businessType: PurchaseBusinessType,
+): boolean {
+  return row.unitPrice.trim().startsWith('-') && rowDirectionSign(row, businessType) !== 'OUT';
+}
+export function normalizedPriceKey(unitPrice: string, allowNegative = false): string {
+  const minor = parsePurchaseUnitPriceInput(unitPrice, allowNegative);
   return minor !== null ? formatPurchaseDecimal(minor.toString()) : unitPrice.trim();
 }
 export function resolveRowSkuId(row: PurchaseRowState, sizeId: string, loadedSkus?: readonly CurrentFormSku[]): string | undefined {
@@ -145,7 +167,7 @@ export function computePurchaseSummary(rows: readonly PurchaseRowState[], busine
   const products = new Set<string>();
   const rowStats = new Map<string, PurchaseRowStat>();
   for (const r of rows) {
-    const priceMinor = parsePriceToMinor(r.unitPrice);
+    const priceMinor = parsePurchaseRowUnitPriceToMinor(r, businessType);
     let rowQty = 0n, qtyValid = true, hasAnyQty = false, overflow = false;
     for (const cell of Object.values(r.cells)) {
       const t = cell.quantity.trim();
@@ -177,12 +199,12 @@ export function findMergeConflictRow(
   businessType: PurchaseBusinessType,
 ): PurchaseRowState | null {
   if (!target.colorId || !target.fitId) return null;
-  const targetPrice = normalizedPriceKey(target.unitPrice);
+  const targetPrice = normalizedPriceKey(target.unitPrice, target.sign === 'OUT' || businessType === 'RETURN');
   for (const r of rows) {
     if (r.key === sourceRowKey || r.sourceIsSnapshot) continue;
     if (r.productId !== target.productId || r.colorId !== target.colorId || r.fitId !== target.fitId) continue;
-    if (normalizedPriceKey(r.unitPrice) !== targetPrice) continue;
     const sign = rowDirectionSign(r, businessType);
+    if (normalizedPriceKey(r.unitPrice, sign === 'OUT' || businessType === 'RETURN') !== targetPrice) continue;
     if (target.sign === 'MIXED' || sign === 'MIXED') continue;
     if (target.sign === 'EMPTY' || sign === 'EMPTY' || target.sign === sign) return r;
   }
@@ -339,7 +361,7 @@ export function validateAndCollectPurchaseLines(input: {
   }
   const clearedLineIdByCoord = new Map<string, string>();
   for (const r of input.rows) {
-    const pm = parsePriceToMinor(r.unitPrice); if (pm === null || !r.colorId || !r.fitId) continue;
+    const pm = parsePurchaseRowUnitPriceToMinor(r, input.businessType); if (pm === null || !r.colorId || !r.fitId) continue;
     const up = formatPurchaseDecimal(pm.toString());
     for (const [sid, cell] of Object.entries(r.cells)) {
       if (cell.lineId && (cell.quantity.trim() === '' || cell.quantity.trim() === '0')) {
@@ -365,8 +387,12 @@ export function validateAndCollectPurchaseLines(input: {
     if (hasBadQty) err.qty = '数量须为有效整数'; else if (activeCells.length === 0) err.qty = '请填写数量';
     if (!r.colorId) err.color = '请选择颜色';
     if (!r.fitId) err.fit = '请选择版型';
-    const priceMinor = parsePriceToMinor(r.unitPrice);
-    if (priceMinor === null) extraErr.unitPrice = r.unitPrice.trim() ? '单价需为非负数(最多2位小数)' : '请填写单价';
+    const priceMinor = parsePurchaseRowUnitPriceToMinor(r, input.businessType);
+    if (hasNegativePurchaseUnitPriceMismatch(r, input.businessType)) {
+      extraErr.unitPrice = '退货请先将数量改为负数';
+    } else if (priceMinor === null) {
+      extraErr.unitPrice = r.unitPrice.trim() ? '单价需为非负数(最多2位小数)' : '请填写单价';
+    }
     if (Object.keys(extraErr).length > 0) err.extra = extraErr;
     if (Object.keys(err).length > 0) { rowErrors[r.key] = err; continue; }
     const unitPrice = formatPurchaseDecimal(priceMinor!.toString());
@@ -407,9 +433,9 @@ export function applyPurchaseScanHit({ rows, businessType, sku, defaultPrice, de
   const sameSize = rows.map((r, i) => (!r.sourceIsSnapshot && r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && cellMatchesSign(r) ? i : -1)).filter(i => i >= 0);
   let idx = sameSize.length === 1 ? sameSize[0]! : -1;
   if (idx < 0) {
-    const tp = normalizedPriceKey(defaultPrice);
+    const tp = normalizedPriceKey(defaultPrice, wantedSign === 'OUT');
     const sameSpecCompatible = rows.map((r, i) => (!r.sourceIsSnapshot && r.productId === sku.productId && r.colorId === sku.colorId && r.fitId === sku.fitId && compatible(r) ? i : -1)).filter(i => i >= 0);
-    const samePriceIdx = sameSpecCompatible.find(i => normalizedPriceKey(rows[i]!.unitPrice) === tp);
+    const samePriceIdx = sameSpecCompatible.find(i => normalizedPriceKey(rows[i]!.unitPrice, wantedSign === 'OUT') === tp);
     idx = samePriceIdx !== undefined ? samePriceIdx : (sameSpecCompatible.length === 1 ? sameSpecCompatible[0]! : -1);
   }
   if (idx >= 0) {
@@ -447,7 +473,7 @@ export function detectProductReplacementMergeConflict(rows: readonly PurchaseRow
   for (const c of Object.values(row.cells)) { const q = parsePurchaseQty(c.quantity, businessType); if (q !== null) moving += q < 0n ? -q : q; }
   return { conflictRowKey: conflict.key, productId: row.productId, productCode: row.productCode, productName: row.productName, nextColorName: row.colorName, nextFitName: row.fitName, movingQuantity: moving.toString() };
 }
-export function formatScanUnitPrice(raw: string): string {
-  const t = raw.trim(), m = t ? parsePriceToMinor(t) : null;
+export function formatScanUnitPrice(raw: string, allowNegative = false): string {
+  const t = raw.trim(), m = t ? parsePurchaseUnitPriceInput(t, allowNegative) : null;
   return !t ? '未填' : m === null ? t : `¥${formatPurchaseDecimal(m.toString())}`;
 }

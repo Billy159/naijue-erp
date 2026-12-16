@@ -18,10 +18,13 @@ import {
   formatSalesReadOnlyDiscount,
   formatSalesTableMoney,
   getSalesRoleCapabilities,
+  hasNegativeSalesDealPriceMismatch,
   isLegacyExchangeSale,
+  isSalesRowNegativeReturn,
   normalizeSalesQtyInput,
   ownsSalesDraft,
   parseDiscountTenths,
+  parseSalesUnitPriceToMinor,
   parseYuanToMinor,
   requiresPreservingFactsMode,
   resolveSalesListCustomerScope,
@@ -32,6 +35,7 @@ import {
   type SalesSettlementInputLike,
 } from '../src/v2/pages/sales/sales-v2-core.ts';
 import { getSalesRowQuantity, V2SalesMatrixSession } from '../src/v2/pages/sales/session.ts';
+import { validateSalesMatrixDraftForSave } from '../src/v2/pages/sales/sales-drawer-helpers.ts';
 import { buildSalesHallChoices } from '../src/v2/pages/sales/adapters.ts';
 import { salesDraftCategories } from '../src/documents/sales-detail-summary.ts';
 import { ReadScope } from '../src/loading/read-scope.ts';
@@ -1340,4 +1344,123 @@ test('saved draft split-payment auto-fills remaining balance without flipping ov
   histSession.setHeader({ orderDiscount: '100.00' });
   assert.equal(histSession.getSnapshot().draft.settlements[0]?.amount, '800.00');
   histSession.dispose();
+});
+
+test('negative unit price input: accepted on return/negative-qty sales rows, rejected with clear hint on positive-qty rows, and normalized to positive dealPrice on save', async () => {
+  assert.equal(parseSalesUnitPriceToMinor('-759', true), 75900n);
+  assert.equal(parseSalesUnitPriceToMinor('-759.25', true), 75925n);
+  assert.equal(parseSalesUnitPriceToMinor('-759.', true, true), 75900n);
+  assert.equal(parseSalesUnitPriceToMinor('-759.', true, false), null);
+  assert.equal(parseSalesUnitPriceToMinor('-', true, true), null);
+  assert.equal(parseSalesUnitPriceToMinor('--759', true, true), null);
+  assert.equal(parseSalesUnitPriceToMinor('-0', true), 0n);
+  assert.equal(parseSalesUnitPriceToMinor('-759', false), null);
+
+  // Exact mixed sale/exchange scenario: 1x359 + 1x1079 + (-1)x(-759) = 679.00
+  const row1 = sampleRow({ key: 'jeans', product: { code: '963KZ5589181', name: '牛仔裤', retailPrice: '798.00', customerPrice: null, minimumPrice: null }, sizeQuantities: { '34': '1' }, dealPrice: '359' });
+  const row2 = sampleRow({ key: 'down', product: { code: '601YR5578151', name: '羽绒服', retailPrice: '2698.00', customerPrice: null, minimumPrice: null }, sizeQuantities: { XL: '1' }, dealPrice: '1079' });
+  const row3 = sampleRow({ key: 'jacket', product: { code: '732JK5366135', name: '茄克', retailPrice: '1898.00', customerPrice: null, minimumPrice: null }, sizeQuantities: { XL: '-1' }, dealPrice: '-759' });
+
+  assert.equal(isSalesRowNegativeReturn(row3), true);
+  assert.equal(hasNegativeSalesDealPriceMismatch(row3), false);
+  const resolved3 = resolveSalesRowPriceDisplay(row3);
+  assert.equal(resolved3.dealPrice, '-759');
+  assert.equal(resolved3.dealMinor, 75900n);
+  assert.equal(resolved3.discount, '4');
+
+  const live = computeSalesMatrixLiveSummary({ businessType: 'SALE', orderDiscount: '0.00', rows: [row1, row2, row3], settlements: [] });
+  assert.equal(live.unpricedRowCount, 0);
+  assert.equal(live.grossMinor, 67900n);
+  assert.equal(live.netDueMinor, 67900n);
+
+  // Live typing trailing decimal point on negative unit price does not flash unpriced
+  const liveTypingDot = computeSalesMatrixLiveSummary({
+    businessType: 'SALE',
+    orderDiscount: '0.00',
+    rows: [row1, row2, { ...row3, dealPrice: '-759.' }],
+    settlements: [],
+  });
+  assert.equal(liveTypingDot.unpricedRowCount, 0);
+  assert.equal(liveTypingDot.grossMinor, 67900n);
+
+  // Bare "-" while typing stays unpriced (never treated as 0)
+  const liveBareMinus = computeSalesMatrixLiveSummary({
+    businessType: 'SALE',
+    orderDiscount: '0.00',
+    rows: [row1, row2, { ...row3, dealPrice: '-' }],
+    settlements: [],
+  });
+  assert.equal(liveBareMinus.unpricedRowCount, 1);
+  assert.equal(liveBareMinus.grossMinor, 143800n);
+
+  // Negative -0 still requires zero-price confirmation
+  assert.equal(salesRowNeedsZeroConfirmation({ ...row3, dealPrice: '-0' }), true);
+
+  // Positive-quantity row with negative unit price must NOT silently charge +759
+  const badPosRow = sampleRow({ key: 'pos-neg', sizeQuantities: { XL: '1' }, dealPrice: '-759' });
+  assert.equal(isSalesRowNegativeReturn(badPosRow), false);
+  assert.equal(hasNegativeSalesDealPriceMismatch(badPosRow), true);
+  assert.equal(resolveSalesRowPriceDisplay(badPosRow).dealMinor, null);
+  const badLive = computeSalesMatrixLiveSummary({ businessType: 'SALE', orderDiscount: '0.00', rows: [badPosRow], settlements: [] });
+  assert.equal(badLive.unpricedRowCount, 1);
+  assert.equal(badLive.grossMinor, 0n);
+
+  // Pricing signature treats "-759" and "759.00" identically on NEG direction rows
+  assert.equal(
+    salesPricingSignature({ direction: 'NEG', isGift: false, pricingRule: 'UNIT_PRICE', dealPrice: '-759', discount: '', zeroConfirmed: false }),
+    salesPricingSignature({ direction: 'NEG', isGift: false, pricingRule: 'UNIT_PRICE', dealPrice: '759.00', discount: '', zeroConfirmed: false }),
+  );
+
+  // End-to-end session compilation sends positive dealPrice ("759.00") with quantity "-1"
+  const identity = { accountId: entityId('account', uid(600)), sessionRevision: '1', permissionRevision: '1', role: 'SALESPERSON' as const, hallId: entityId('hall', uid(601)) };
+  const prodId = entityId('product', uid(602)), sgId = entityId('sizeGroup', uid(603)), skuId = entityId('sku', uid(604));
+  const colorId = entityId('color', uid(605)), fitId = entityId('fit', uid(606)), sizeId = entityId('size', uid(607));
+  const sku: CurrentFormSku = {
+    id: skuId, productId: prodId, productCode: '732JK5366135', productName: '茄克', skuCode: 'SKU604',
+    colorId, colorName: '哈青色', fitId, fitName: 'A版', sizeGroupId: sgId, sizeId, sizeName: '180/XL', barcodeAvailability: 'UNAVAILABLE',
+  };
+  const prod: CurrentFormProduct = { id: prodId, code: '732JK5366135', name: '茄克', sizeGroupId: sgId, retailPrice: '1898.00', minimumPriceAvailability: 'UNAVAILABLE' };
+  const scope = new ReadScope(identity, 'neg-price-session', null, () => {});
+  const sess = new V2SalesMatrixSession(scope, {
+    async readProductSkus() { return { page: 1, pageSize: 20 as const, exactTotal: 1n, items: [sku] }; },
+    async readProducts() { return { page: 1, pageSize: 20 as const, exactTotal: 1n, items: [prod] }; },
+  } as never);
+  const hall = { id: entityId('hall', uid(601)), code: null, name: '杭州厅', hallId: entityId('hall', uid(601)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null };
+  const wh = { id: entityId('warehouse', uid(608)), code: null, name: '杭州仓', hallId: entityId('hall', uid(601)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null };
+  const cust = { id: entityId('customer', uid(609)), code: null, name: '零售客户', hallId: entityId('hall', uid(601)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null, priceTier: 'retail_price' as const };
+  const staff = { id: entityId('staff', uid(610)), code: null, name: '陈选娅', hallId: entityId('hall', uid(601)), hallName: '杭州厅', paymentMethodId: null, paymentMethodName: null };
+  const method = sampleMethod(uid(611), '商场收银台');
+  const account = sampleAccount(uid(612), uid(611), '银泰收银台');
+  sess.setHall(hall);
+  sess.setWarehouse(wh);
+  sess.setSalesperson(staff);
+  await sess.applyCustomer(cust, false);
+  sess.applyAutoSettlement(method, account);
+  const added = await sess.addProductRow(prod);
+  assert.equal(added.ok, true);
+  const rowId = added.rowId!;
+  sess.replaceRowSpecsMultiple(rowId, 'size', [sizeId], [{ id: sizeId, name: '180/XL' }]);
+
+  // Positive qty + negative price -> inline validation catches mismatch clearly
+  sess.setRowQuantity(rowId, '1');
+  sess.updateRowPricing(rowId, { dealPrice: '-759', pricingRule: 'UNIT_PRICE', zeroConfirmed: false });
+  const badInline = validateSalesMatrixDraftForSave(sess.getSnapshot().draft, false, getSalesRoleCapabilities(identity));
+  assert.equal(badInline.ok, false);
+  assert.equal(badInline.rowErrors?.[rowId]?.dealPrice, '退货请先将数量改为负数');
+  const badCompiled = sess.buildSaveProposal(null);
+  assert.equal(badCompiled.ok, false);
+  assert.match(badCompiled.errors.join(' '), /数量为正数时单价不能为负/);
+
+  // Flip qty to -1 -> same "-759" price immediately becomes valid and compiles to dealPrice "759.00"
+  sess.setRowQuantity(rowId, '-1');
+  const settleKey = sess.getSnapshot().draft.settlements[0]!.key;
+  sess.updateSignedSettlement(settleKey, '-759');
+  const okInline = validateSalesMatrixDraftForSave(sess.getSnapshot().draft, false, getSalesRoleCapabilities(identity));
+  assert.equal(okInline.ok, true);
+  const compiled = sess.buildSaveProposal(null);
+  assert.equal(compiled.ok, true);
+  assert.equal(compiled.proposal.lines[0]?.quantity, '-1');
+  assert.equal(compiled.proposal.lines[0]?.dealPrice, '759.00');
+  sess.dispose();
+  scope.dispose();
 });

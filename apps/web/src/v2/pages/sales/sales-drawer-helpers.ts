@@ -7,6 +7,7 @@ import type { SalesHeaderFieldErrors, SalesSkuRowError } from './SalesEditableBo
 import {
   computeSalesMatrixMoney,
   formatMinorToYuan,
+  hasNegativeSalesDealPriceMismatch,
   isExplicitZeroSettlementRow,
   isNonRetailCustomer,
   parseYuanToMinor,
@@ -264,7 +265,9 @@ export function validateSalesMatrixDraftForSave(
     if (!row.size && !hasQty) err.size = '请选择尺码';
     else if (!hasQty) err.qty = '请填写数量';
     const { dealMinor } = resolveSalesRowPriceDisplay(row);
-    if (row.isGift !== true && dealMinor === null) {
+    if (hasNegativeSalesDealPriceMismatch(row)) {
+      err.dealPrice = '退货请先将数量改为负数';
+    } else if (row.isGift !== true && dealMinor === null) {
       err.dealPrice = '请填写单价';
     } else if (salesRowNeedsZeroConfirmation(row)) {
       err.dealPrice = '请确认0元或设赠品';

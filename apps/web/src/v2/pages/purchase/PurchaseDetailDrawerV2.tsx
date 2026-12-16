@@ -30,8 +30,8 @@ import {
 import {
   applyPurchaseProductLoadedToRow, buildInitialPurchaseRows, canReplaceRowProduct, computePurchaseSummary,
   convertRowsForBusinessType, countRowsSignCells, DEFAULT_PURCHASE_EMPTY_SIZES, detectProductReplacementMergeConflict,
-  formatPurchaseTableMoney, freshPurchaseRowKey, mergeRowIntoTarget, normalizePurchaseCellInput,
-  parsePurchaseQty, prepareRowForProductReplacement, replaceRowSpec, resolvePurchaseSectionSizes, resolveRowSkuId,
+  formatPurchaseTableMoney, freshPurchaseRowKey, hasNegativePurchaseUnitPriceMismatch, mergeRowIntoTarget, normalizePurchaseCellInput,
+  parsePurchaseQty, parsePurchaseRowUnitPriceToMinor, prepareRowForProductReplacement, replaceRowSpec, resolvePurchaseSectionSizes, resolveRowSkuId,
   validateAndCollectPurchaseLines, type PurchaseFieldErrors, type PurchaseRowState,
 } from './model.ts';
 import { PurchaseDetailCategoryFooterV2 } from './PurchaseCategoryCellV2.tsx';
@@ -610,12 +610,15 @@ export function PurchaseDetailDrawerV2(p: {
     {
       key: 'unitPrice', title: isEditable ? <>进货单价 <em className="td-req">*</em></> : '进货单价', width: 84, align: 'right', placement: 'after-subtotal', className: 'pu-price-cell',
       render: (row, ctx) => {
-        const raw = rowByKey.get(row.key)?.unitPrice ?? '', stat = summary.rowStats.get(row.key);
+        const targetRow = rowByKey.get(row.key), raw = targetRow?.unitPrice ?? '', stat = summary.rowStats.get(row.key);
         if (!ctx.editable) { const minor = parsePriceToMinor(raw); return <span className="pu-amount-text" style={{ paddingRight: 6 }}>{minor !== null ? formatPurchaseTableMoney(minor.toString()) : (raw || '—')}</span>; }
+        const negMismatch = targetRow ? hasNegativePurchaseUnitPriceMismatch(targetRow, businessType) : false;
+        const priceNeg = raw.trim().startsWith('-') && !negMismatch;
         return (
           <input
             type="text" inputMode="decimal" data-pu-price-row={row.key} aria-label={`${row.productCode} ${row.color} 进货单价`} placeholder="单价"
-            className={`pu-price-input${ctx.error || (stat && !stat.priceValid) ? ' is-invalid' : ''}`} disabled={ctx.disabled} value={raw}
+            title={negMismatch ? '退货请先将数量改为负数' : undefined}
+            className={`pu-price-input${ctx.error || negMismatch || (stat && !stat.priceValid) ? ' is-invalid' : priceNeg ? ' pu-neg' : ''}`} disabled={ctx.disabled} value={raw}
             onChange={e => handlePriceChange(row.key, e.target.value)}
             onKeyDown={e => { if (!e.nativeEvent.isComposing && e.keyCode !== 229 && e.key === 'Enter') { e.preventDefault(); entryInputRef.current?.focus(); entryInputRef.current?.select(); } }}
           />
@@ -631,7 +634,7 @@ export function PurchaseDetailDrawerV2(p: {
         return <span className={`pu-amount-text${stat.amount < 0n ? ' pu-neg' : ''}`}>{formatPurchaseTableMoney(stat.amount.toString())}</span>;
       },
     },
-  ], [isEditable, rowByKey, summary.rowStats, handlePriceChange]);
+  ], [isEditable, rowByKey, summary.rowStats, handlePriceChange, businessType]);
   const buildRowLabelLines = useCallback((row: PurchaseRowState): { lines: PurchaseLabelLineInput[]; missingSku: boolean } => {
     const out: PurchaseLabelLineInput[] = [], pool = committedSkus.get(row.productId)?.skus, groupSizes = sizeGroups.get(row.sizeGroupId)?.sizes;
     let missingSku = false;
@@ -1049,7 +1052,7 @@ export function PurchaseDetailDrawerV2(p: {
     const activeRowKey = (document.activeElement as HTMLInputElement | null)?.dataset.rowKey;
     if (activeRowKey) {
       const targetRow = rowByKey.get(activeRowKey);
-      if (targetRow && parsePriceToMinor(targetRow.unitPrice) === null) {
+      if (targetRow && parsePurchaseRowUnitPriceToMinor(targetRow, businessType) === null) {
         const priceEl = drawerBodyRef.current?.querySelector<HTMLInputElement>(`input[data-pu-price-row="${CSS.escape(activeRowKey)}"]`);
         if (priceEl) { priceEl.focus(); priceEl.select(); return; }
       }

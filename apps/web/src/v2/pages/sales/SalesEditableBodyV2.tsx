@@ -35,6 +35,7 @@ import {
   formatBalanceText,
   formatSalesTableMoney,
   formatTenthsToDisplay,
+  hasNegativeSalesDealPriceMismatch,
   isNonRetailCustomer,
   parseYuanToMinor,
   productReferencePrice,
@@ -611,6 +612,9 @@ export function SalesEditableBodyV2(p: {
                     const qtyValid = /^-?[1-9]\d{0,18}$/.test(qtyClean);
 
                     const disp = resolveSalesRowPriceDisplay(dr);
+                    const priceNeg = dr.isGift !== true && dr.pricingRule !== 'DISCOUNT' && disp.dealPrice.trim().startsWith('-');
+                    const negativePriceMismatch = hasNegativeSalesDealPriceMismatch(dr);
+                    const dealPriceErrText = rowErr?.dealPrice ?? (negativePriceMismatch ? '退货请先将数量改为负数' : undefined);
                     const refPrice = productReferencePrice(dr.product);
                     const impliedDiscount = dr.pricingRule !== 'DISCOUNT' && dr.isGift !== true
                       ? computeImpliedDiscountLabel(disp.dealMinor, refPrice)
@@ -807,8 +811,8 @@ export function SalesEditableBodyV2(p: {
                           )}
                         </td>
 
-                        <td className={`sales-sku-input-td sales-sku-grid-cell${rowErr?.dealPrice || (isBelowMin && dr.product.minimumPrice) ? ' nj-mx-cell-err' : ''}`}>
-                          <div className={`nj-field-err-wrap${rowErr?.dealPrice ? ' is-field-error' : ''}`}>
+                        <td className={`sales-sku-input-td sales-sku-grid-cell${dealPriceErrText || (isBelowMin && dr.product.minimumPrice) ? ' nj-mx-cell-err' : ''}`}>
+                          <div className={`nj-field-err-wrap${dealPriceErrText ? ' is-field-error' : ''}`}>
                             <div className="sales-sku-price-cell">
                               {dr.isGift === true ? (
                                 <span className="sales-mx-ref-val sales-sku-static-pad">0.00</span>
@@ -820,7 +824,7 @@ export function SalesEditableBodyV2(p: {
                                   ariaLabel={`${dr.product.code} 成交单价`}
                                   {...(priceTitleParts.length ? { title: priceTitleParts.join(' · ') } : {})}
                                   dataRowId={dr.id}
-                                  className={`sales-sku-input${rowErr?.dealPrice || (isBelowMin && p.caps.blockBelowMinimumApprove) ? ' is-danger' : isBelowMin ? ' is-warn' : ''}`}
+                                  className={`sales-sku-input${dealPriceErrText || (isBelowMin && p.caps.blockBelowMinimumApprove) ? ' is-danger' : isBelowMin ? ' is-warn' : priceNeg ? ' is-negative' : ''}`}
                                   disabled={tableDisabled}
                                   canShowMenu={canShowMenu}
                                   historyLabel={isHistoryMatch ? (dr.product.lastDealDate ? `历史价 ${dr.product.lastDealDate}` : '历史价') : null}
@@ -847,8 +851,8 @@ export function SalesEditableBodyV2(p: {
                                 </UiCellLink>
                               ) : null}
                             </div>
-                            {rowErr?.dealPrice ? (
-                              <span className="nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right" role="alert">{rowErr.dealPrice}</span>
+                            {dealPriceErrText ? (
+                              <span className="nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right" role="alert">{dealPriceErrText}</span>
                             ) : isBelowMin && dr.product.minimumPrice ? (
                               <span
                                 className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right${p.caps.blockBelowMinimumApprove ? '' : ' nj-err-bubble--warning'}`}
