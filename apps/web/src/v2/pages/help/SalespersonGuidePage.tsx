@@ -67,10 +67,10 @@ const SECTIONS: readonly SectionSpec[] = [
   {
     id: 'sec-sales', nav: '3. 销货单', num: '3', title: '销货单（日常开单、扫码录单、退换货、改草稿）',
     desc: '门店每天最高频的操作都在左侧「销售管理 → 销货单」里完成。',
-    tip: { warn: true, body: <>⏰ <strong>重要约定：</strong>每天晚上 <strong>22:00 前</strong>请尽量把当天门店的销货单做完并审核！正常开单和退货单核对无误后直接点<strong>「保存并审核」</strong>（审核后库存才会变动，也可审核本厅同事的未审核草稿）；如遇<strong>低于最低售价（含抹零折算）、赠品/0元商品或库存不足（负库存）</strong>，系统会自动拦住并引导<strong>仅保存草稿</strong>，交由仓库人员、财务或管理员核对审核。已审核单据如需修改，请联系他们弃审。</> },
+    tip: { warn: true, body: <>⏰ <strong>重要约定：</strong>每天晚上 <strong>22:00 前</strong>请尽量把当天门店的销货单做完并审核！正常开单、赠品和退货单核对无误后直接点<strong>「保存并审核」</strong>（审核后库存才会变动，也可审核本厅同事的未审核草稿）；如遇<strong>低于最低售价（含抹零折算）、非赠品 0 元商品或库存不足（负库存）</strong>，系统会自动拦住并引导<strong>仅保存草稿</strong>，交由仓库人员、财务或管理员核对审核。已审核单据如需修改，请联系他们弃审。</> },
     steps: [
       { tag: '列表与草稿', title: '新增开单、查历史单、修改或审核草稿', shots: [byId('05')], bullets: [<><strong>① 点右上角「+ 新增销货单」</strong>开新单；<strong>② 点日期按钮或「高级筛选」</strong>查历史单。</>, <><strong>③ 点单号或「查看」</strong>进入详情，未审核草稿本人可修改或直接点<strong>「审核」</strong>（本厅同事的正常草稿也可核对后直接审核）。</>] },
-      { tag: '日常开单', title: '选客户、扫码或选款填尺码、选收款与抹零，点「保存并审核」', shots: [byId('06')], bullets: [<><strong>① 核对营业厅、出库仓与客户</strong>（门店零售选默认零售客户即可）。</>, <><strong>② 扫码枪直扫吊牌</strong>（件数自动 +1），无吊牌时手选款号填尺码；<strong>③ 选收款方式并填抹零</strong>；<strong>④ 核对无误点右上角「保存并审核」</strong>即入账完成！遇到低价、赠品或库存不足时点<strong>「仅保存草稿」</strong>转交上级审核。</>] },
+      { tag: '日常开单', title: '选客户、扫码或选款填尺码、选收款与抹零，点「保存并审核」', shots: [byId('06')], bullets: [<><strong>① 核对营业厅、出库仓与客户</strong>（门店零售选默认零售客户即可）。</>, <><strong>② 扫码枪直扫吊牌</strong>（件数自动 +1），无吊牌时手选款号填尺码；<strong>③ 选收款方式并填抹零</strong>；<strong>④ 核对无误点右上角「保存并审核」</strong>即入账完成！遇到低价、非赠品 0 元或库存不足时点<strong>「仅保存草稿」</strong>转交上级审核。</>] },
       { tag: '退货 / 换货', title: '业务类型切「退货」填负数，核对无误点「保存并审核」', shots: [byId('07')], bullets: [<><strong>① 把顶部「业务类型」从「销售」切换为「退货」</strong>。</>, <><strong>② 退货填负数（如 <span className="sg-code">-1</span>）</strong>，扫码会自动记为 -1；办理<strong>顾客换货</strong>时，先把退回的衣服做一张<strong>「退货」单</strong>（填负数），再把换出的新衣服另开一张<strong>「销售」单</strong>（填正数）；<strong>③ 核对无误后点「保存并审核」</strong>即可入账。</>] },
     ],
   },
@@ -189,7 +189,7 @@ export function SalespersonGuidePage() {
           <ol className="sg-notice__list">
             <li className="sg-notice__item"><span className="sg-notice__num">1</span><div><strong>一人一号 &amp; 首次登录必改密码：</strong>账号是本人<strong>手机号</strong>，初始密码 <span className="sg-code">12345678</span>，首次登录请第一时间改密；请务必用本人账号操作，方便后续准确核算个人销售业绩。任何问题联系 <strong>陈泽浩</strong>。</div></li>
             <li className="sg-notice__item"><span className="sg-notice__num">2</span><div><strong>补货链接切换：</strong><span className="sg-highlight">旧的补货链接后续停用，明天起统一使用新的补货链接</span>（也可在电脑端「库存管理 → 补货表」提交）。</div></li>
-            <li className="sg-notice__item"><span className="sg-notice__num">3</span><div><strong>销货单每日审结：</strong><span className="sg-highlight">每天晚上 22:00 前尽量把当天门店的销货单做完并审核</span>（核对无误点「保存并审核」，审核完库存才会变动；遇低价、赠品/0元或库存不足时仅保存草稿，交由仓库/财务/管理员审核）。</div></li>
+            <li className="sg-notice__item"><span className="sg-notice__num">3</span><div><strong>销货单每日审结：</strong><span className="sg-highlight">每天晚上 22:00 前尽量把当天门店的销货单做完并审核</span>（核对无误点「保存并审核」，审核完库存才会变动；遇低价、非赠品 0 元或库存不足时仅保存草稿，交由仓库/财务/管理员审核）。</div></li>
           </ol>
         </section>
 

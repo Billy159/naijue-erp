@@ -455,11 +455,25 @@ test('historical/legacy detection & role permission matrix match online source',
   assert.equal(detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', rows: [rowAtMin] }), null);
   assert.equal(detectSalespersonSpecialBlockForMatrix({ businessType: 'RETURN', rows: [rowAtMin] }), null);
   assert.equal(detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', rows: [{ ...rowAtMin, sizeQuantities: { s1: '-1' } }] }), null);
-  assert.equal(detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', rows: [{ ...rowAtMin, isGift: true, dealPrice: '0.00' }] })?.reason, 'GIFT_OR_ZERO');
+  // Marked gifts are allowed for salesperson self-approval; non-gift 0-yuan (or discounted to 0) stays blocked
+  assert.equal(detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', rows: [{ ...rowAtMin, isGift: true, dealPrice: '0.00' }] }), null);
+  assert.equal(detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', orderDiscount: '1.00', rows: [rowAtMin, { ...rowAtMin, key: 'r-gift', isGift: true, dealPrice: '0.00' }] }), null);
   assert.equal(detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', rows: [{ ...rowAtMin, dealPrice: '0.00', zeroConfirmed: true }] })?.reason, 'GIFT_OR_ZERO');
+  assert.equal(detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', orderDiscount: '200.00', rows: [rowAtMin] })?.reason, 'GIFT_OR_ZERO');
   assert.equal(detectSalespersonSpecialBlockForDetail(normal), null);
   assert.equal(detectSalespersonSpecialBlockForDetail(sampleDetail({ document: { ...normal.document, header: { ...normal.document.header, businessType: 'RETURN' } } })), null);
-  assert.equal(detectSalespersonSpecialBlockForDetail(sampleDetail({ document: { ...normal.document, lines: [{ ...normal.document.lines[0]!, isGift: true, dealPrice: '0' }] } }))?.reason, 'GIFT_OR_ZERO');
+  assert.equal(detectSalespersonSpecialBlockForDetail(sampleDetail({ document: { ...normal.document, lines: [{ ...normal.document.lines[0]!, isGift: true, dealPrice: '0', lineAmount: '0' }] } })), null);
+  assert.equal(detectSalespersonSpecialBlockForDetail(sampleDetail({
+    document: {
+      ...normal.document,
+      header: { ...normal.document.header, orderDiscount: '100', netDue: '39900' },
+      lines: [
+        { ...normal.document.lines[0]!, allocatedDiscount: '100' },
+        { ...normal.document.lines[0]!, id: entityId('salesLine', uid(19)), lineNo: 2, isGift: true, dealPrice: '0', lineAmount: '0', allocatedDiscount: '0' },
+      ],
+    },
+  })), null);
+  assert.equal(detectSalespersonSpecialBlockForDetail(sampleDetail({ document: { ...normal.document, lines: [{ ...normal.document.lines[0]!, isGift: false, dealPrice: '0', lineAmount: '0', zeroConfirmed: true }] } }))?.reason, 'GIFT_OR_ZERO');
 
   const finCaps = getSalesRoleCapabilities({ role: 'FINANCE', roles: ['FINANCE'] });
   assert.equal(finCaps.canCreate, false);
@@ -1604,7 +1618,7 @@ test('salesperson precheck blocks post-discount 0-yuan SKU lines and checks mini
   );
   const zeroAfterDisc = detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', orderDiscount: '50.01', rows: twoRows });
   assert.equal(zeroAfterDisc?.reason, 'GIFT_OR_ZERO');
-  assert.match(zeroAfterDisc?.title ?? '', /包含赠品或抹零后 0 元商品/);
+  assert.match(zeroAfterDisc?.title ?? '', /包含非赠品 0 元商品/);
 
   // Full order discount equals gross -> every positive SKU net amount is 0 -> blocked
   const fullDisc = detectSalespersonSpecialBlockForMatrix({
@@ -1625,7 +1639,7 @@ test('salesperson precheck blocks post-discount 0-yuan SKU lines and checks mini
   });
   const detailBlock = detectSalespersonSpecialBlockForDetail(detailZeroAfterDisc);
   assert.equal(detailBlock?.reason, 'GIFT_OR_ZERO');
-  assert.match(detailBlock?.title ?? '', /包含赠品或抹零后 0 元商品/);
+  assert.match(detailBlock?.title ?? '', /包含非赠品 0 元商品/);
 
   // 2. Mixed negative + positive sizes in the same matrix row must still check positive sizes for minimum price
   const mixedRow = sampleRow({

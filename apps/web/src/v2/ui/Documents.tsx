@@ -18,31 +18,10 @@ export function documentStatusChoices(draftCount?:number){
 }
 export interface UiDocumentStatusProps {
   status: string;
-  draftApprovalFlags?: readonly ('BELOW_MINIMUM_PRICE' | 'GIFT_OR_ZERO' | 'INSUFFICIENT_STOCK')[] | undefined;
 }
-const DRAFT_APPROVAL_FLAG_META: Readonly<Record<'BELOW_MINIMUM_PRICE' | 'GIFT_OR_ZERO' | 'INSUFFICIENT_STOCK', { readonly label: string; readonly tone: UiStatusTagProps['tone']; readonly title: string }>> = {
-  BELOW_MINIMUM_PRICE: { label: '低价', tone: 'danger', title: '有商品成交单价（含抹零折算）低于最低售价，需仓库人员、财务或管理员审核' },
-  INSUFFICIENT_STOCK: { label: '缺货', tone: 'danger', title: '出库仓库存不足，审核将产生负库存，需仓库人员、财务或管理员核对处理' },
-  GIFT_OR_ZERO: { label: '赠品/0元', tone: 'warning', title: '包含赠品或 0 元商品，需仓库人员、财务或管理员审核' },
-};
-export function UiDocumentStatus({ status, draftApprovalFlags }: UiDocumentStatusProps) {
+export function UiDocumentStatus({ status }: UiDocumentStatusProps) {
   const props = statuses[status] ?? { label: status, tone: 'neutral' };
-  const flags = status === 'DRAFT' && draftApprovalFlags && draftApprovalFlags.length > 0 ? draftApprovalFlags : null;
-  if (!flags) return <UiStatusTag {...props} />;
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-      <UiStatusTag {...props} />
-      {flags.map(flag => {
-        const meta = DRAFT_APPROVAL_FLAG_META[flag];
-        if (!meta) return null;
-        return (
-          <span key={flag} title={meta.title}>
-            <UiStatusTag tone={meta.tone} label={meta.label} />
-          </span>
-        );
-      })}
-    </span>
-  );
+  return <UiStatusTag {...props} />;
 }
 
 

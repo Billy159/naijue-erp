@@ -232,6 +232,11 @@ describe("negative-stock approval policy", () => {
     assert.ok(m0031.includes("salesperson cannot approve negative-stock sales document"));
     assert.ok(m0031.includes("salesperson cannot approve negative-stock transfer document"));
 
+    const m0037 = fs.readFileSync(path.join(process.cwd(), "adapters/postgres/migrations/0037_salesperson_allow_gift_approve.sql"), "utf8");
+    assert.ok(m0037.includes("l.is_gift IS NOT TRUE AND l.deal_price <= 0"));
+    assert.ok(m0037.includes("l.is_gift IS NOT TRUE") && m0037.includes("salesperson cannot approve zero-price sales document"));
+    assert.ok(!m0037.includes("l.is_gift IS TRUE OR l.deal_price <= 0"));
+
     const transferServiceSrc = fs.readFileSync(path.join(process.cwd(), "packages/application/src/transfer-service.ts"), "utf8");
     assert.ok(transferServiceSrc.includes("isSalespersonOnly(currentIdentity)"), "transfer-service must scope negative-stock hard-block to pure SALESPERSON only (not FINANCE+SALESPERSON)");
   });

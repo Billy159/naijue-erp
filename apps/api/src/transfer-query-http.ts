@@ -46,7 +46,7 @@ export function createTransferQueryHttpPlugin(options: TransferQueryHttpOptions)
             ? await service.readList(actor, request.body, controller.signal, true)
             : await read(actor, request.body, controller.signal);
         return reply.type("application/json").send(exactJson(
-          url === "/transfers/query" ? documentListWire(result, request.headers["x-naijue-document-summary"], options.listProfile, request.headers["x-naijue-document-list"], undefined, undefined, request.headers["x-naijue-document-approval-flags"], request.headers["x-naijue-document-first-screen"])
+          url === "/transfers/query" ? documentListWire(result, request.headers["x-naijue-document-summary"], options.listProfile, request.headers["x-naijue-document-list"], undefined, undefined, request.headers["x-naijue-document-first-screen"])
           : url === "/transfers/totals/query" ? ordinaryDocumentTotalsWire(result)
           : url === "/transfers/detail/query" ? transferDetailWire(result, request.headers["x-naijue-document-summary"]) : result));
       });

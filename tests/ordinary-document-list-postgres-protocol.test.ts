@@ -422,7 +422,7 @@ test('maintained EXACT27 totals use only certified source and preserve original 
         else
             assert.ok(sql.includes(`JOIN naijue_erp.sales_line l ON l.sales_id=h.id AND l.is_current`));
         const pageSql = c.calls.find(x => x.sql.includes('ordinary-document:initial-page:sales'))!.sql;
-        assert.match(pageSql, /pl\.quantity>0 AND \(pl\.line_amount - coalesce\(pl\.allocated_discount,0\)\)<=0/);
+        assert.ok(!pageSql.includes('draft_approval_flags') && !pageSql.includes('draft_stock_shortage'));
     }
 });
 test('maintained EXACT27 totals fall back to live line aggregation when any matched document with lines is missing from maintained totals', async () => {

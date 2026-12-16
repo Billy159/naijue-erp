@@ -12,9 +12,9 @@ import { createHttpJsonQuery, type HttpQueryOptions } from '../transport/http-qu
 import type { QueryRead } from '../loading/latest-query.ts';
 type Wire<T> = T extends bigint ? string : T extends string|number|boolean|null ? T : T extends readonly (infer V)[] ? readonly Wire<V>[] : T extends object ? {readonly [K in keyof T]:Wire<T[K]>} : T;
 export type NormalSalesPage=Wire<SalesUnifiedListPage>;
-export type NormalSalesRow=Wire<SalesUnifiedSummary> & {readonly currentPureReturn?: true; readonly draftApprovalFlags?: readonly DraftApprovalFlag[]};
+export type NormalSalesRow=Wire<SalesUnifiedSummary> & {readonly currentPureReturn?: true};
 export type NormalTransferPage=Wire<TransferUnifiedListPage>;
-export type NormalTransferRow=Wire<TransferUnifiedSummary> & {readonly draftApprovalFlags?: readonly DraftApprovalFlag[]};
+export type NormalTransferRow=Wire<TransferUnifiedSummary>;
 const identityFields=['dataset','batchId','documentId','effectiveVersion','productSummary'];
 const salesFields=['id','number','businessType','businessDate','hallId','salespersonId','customerId','warehouseId','status','version','grossAmount','orderDiscount','netDue','responsibleStaffId','hallName','warehouseName','customerName','salespersonName','responsibleName','createdByName','quantity','incomingQuantity','outgoingQuantity','updatedAt'];
 const transferFields=['id','number','businessDate','fromWarehouseId','toWarehouseId','status','version','createdByAccountId','createdAt','updatedAt','responsibleStaffId','fromWarehouseName','toWarehouseName','fromHallName','toHallName','createdByName','approvedByName','responsibleName','totalQuantity'];
@@ -66,7 +66,7 @@ function transferCategoryReader(http: ReturnType<typeof createHttpJsonQuery>, cu
  };
 }
 
-import type { DraftApprovalFlag, OrdinaryDocumentPage, OrdinarySalesSummary, OrdinaryTransferSummary, OrdinaryDocumentTotals, OrdinarySalesTotals, OrdinarySalesTotalsQuery, OrdinaryTransferTotals, OrdinaryTransferTotalsQuery } from '../../../../packages/application/src/ordinary-document-query.ts';
+import type { OrdinaryDocumentPage, OrdinarySalesSummary, OrdinaryTransferSummary, OrdinaryDocumentTotals, OrdinarySalesTotals, OrdinarySalesTotalsQuery, OrdinaryTransferTotals, OrdinaryTransferTotalsQuery } from '../../../../packages/application/src/ordinary-document-query.ts';
 import { parseOrdinarySalesTotalsQuery, parseOrdinaryTransferTotalsQuery } from '../../../../packages/application/src/ordinary-document-query.ts';
 export type OrdinarySalesPage=Wire<OrdinaryDocumentPage<OrdinarySalesSummary, OrdinarySalesTotals>>;
 export type OrdinaryTransferPage=Wire<OrdinaryDocumentPage<OrdinaryTransferSummary, OrdinaryTransferTotals>>;
@@ -92,30 +92,23 @@ function currentCategoryFields(value:unknown):string[]{
  if(!Array.isArray(names)||names.length>3||names.some(name=>typeof name!=='string'||!name.trim())||new Set(names).size!==names.length)invalid();
  return ['currentCategoryNames'];
 }
-const VALID_DRAFT_APPROVAL_FLAGS=new Set(['BELOW_MINIMUM_PRICE','GIFT_OR_ZERO','INSUFFICIENT_STOCK']);
-function draftApprovalFlagFields(value:unknown):string[]{
- if(!value||typeof value!=='object'||!Object.hasOwn(value,'draftApprovalFlags'))return [];
- const flags=(value as Record<string,unknown>).draftApprovalFlags;
- if(!Array.isArray(flags)||flags.length===0||flags.length>3||flags.some(f=>typeof f!=='string'||!VALID_DRAFT_APPROVAL_FLAGS.has(f))||new Set(flags).size!==flags.length)invalid();
- return ['draftApprovalFlags'];
-}
 export function ordinarySalesResponse(value:unknown,p:Readonly<SalesListQuery>):OrdinarySalesPage {
  const row=ordinaryPage(value,p);
  if(Object.hasOwn(row,'totals')){const tot=record(row.totals,salesTotals);salesQuantities(tot);for(const field of ['grossAmount','orderDiscount','netDue'])exact(tot[field]);}
- const seen=new Set<string>();for(const value of row.items as unknown[]){const item=record(value,[...salesFields,...historicalHallFields(value),...identityFields,...categoryFields(value,'QUANTITY',true),...returnDisplayFields(value),...currentCategoryFields(value),...draftApprovalFlagFields(value)]);const key=identity(item);if(seen.has(key))invalid();seen.add(key);salesListResponse({page:1,pageSize:p.pageSize,exactTotal:'1',items:[nativeFields(item,[...salesFields,...historicalHallFields(item)])]},{...p,page:1});}
+ const seen=new Set<string>();for(const value of row.items as unknown[]){const item=record(value,[...salesFields,...historicalHallFields(value),...identityFields,...categoryFields(value,'QUANTITY',true),...returnDisplayFields(value),...currentCategoryFields(value)]);const key=identity(item);if(seen.has(key))invalid();seen.add(key);salesListResponse({page:1,pageSize:p.pageSize,exactTotal:'1',items:[nativeFields(item,[...salesFields,...historicalHallFields(item)])]},{...p,page:1});}
  return value as OrdinarySalesPage;
 }
 export function ordinaryTransferResponse(value:unknown,p:Readonly<TransferListQuery>):OrdinaryTransferPage {
  const row=ordinaryPage(value,p),seen=new Set<string>();
  if(Object.hasOwn(row,'totals')){const tot=record(row.totals,transferTotals);exact(tot.totalQuantity,true);}
- for(const value of row.items as unknown[]){const item=record(value,[...transferFields,...identityFields,...categoryFields(value,'PRODUCT_COUNT',true),...draftApprovalFlagFields(value)]);const key=identity(item);if(seen.has(key))invalid();seen.add(key);transferListResponse({page:1,pageSize:p.pageSize,exactTotal:'1',items:[nativeFields(item,transferFields)]},{...p,page:1});}
+ for(const value of row.items as unknown[]){const item=record(value,[...transferFields,...identityFields,...categoryFields(value,'PRODUCT_COUNT',true)]);const key=identity(item);if(seen.has(key))invalid();seen.add(key);transferListResponse({page:1,pageSize:p.pageSize,exactTotal:'1',items:[nativeFields(item,transferFields)]},{...p,page:1});}
  return value as OrdinaryTransferPage;
 }
 function ordinaryTotals(value:unknown,expectedRevision:string,fields:readonly string[]){readRevision(expectedRevision);const row=record(value,['profile','readRevision','exactTotal','totals']);if(row.profile!=='ORDINARY_DOCUMENT_TOTALS_V1'||row.readRevision!==expectedRevision)invalid();exact(row.exactTotal,true);const totals=record(row.totals,fields);return totals;}
 export function ordinarySalesTotalsResponse(value:unknown,expectedRevision:string):OrdinarySalesTotalsPage {const totals=ordinaryTotals(value,expectedRevision,salesTotals);salesQuantities(totals);for(const field of ['grossAmount','orderDiscount','netDue'])exact(totals[field]);return value as OrdinarySalesTotalsPage;}
 export function ordinaryTransferTotalsResponse(value:unknown,expectedRevision:string):OrdinaryTransferTotalsPage {const totals=ordinaryTotals(value,expectedRevision,transferTotals);exact(totals.totalQuantity,true);return value as OrdinaryTransferTotalsPage;}
 export function createOrdinaryListReader(options:HttpQueryOptions){
- const headersFor=(init:RequestInit)=>{const h=new Headers(init.headers);h.set('x-naijue-document-list','ordinary-v1');h.set('x-naijue-document-summary','category-v2');h.set('x-naijue-sales-return-display','pure-return-v1');h.set('x-naijue-sales-list-categories','current-v1');h.set('x-naijue-document-approval-flags','flags-v1');h.set('x-naijue-document-first-screen','bundle-v1');return h;};
+ const headersFor=(init:RequestInit)=>{const h=new Headers(init.headers);h.set('x-naijue-document-list','ordinary-v1');h.set('x-naijue-document-summary','category-v2');h.set('x-naijue-sales-return-display','pure-return-v1');h.set('x-naijue-sales-list-categories','current-v1');h.set('x-naijue-document-first-screen','bundle-v1');return h;};
  const http=createHttpJsonQuery({...options,fetch:(input,init)=>options.fetch(input,{...init,headers:headersFor(init)})});
  const listHttp=(id:{readonly accountId:string;readonly sessionRevision:string})=>createHttpJsonQuery({...options,fetch:async(input,init)=>{
   const g=globalThis as {__njRoutePrefetch?:{readonly url:string;readonly body:string;readonly accountId?:string;readonly sessionRevision?:string;readonly promise:Promise<{readonly ok:true;readonly r:Response}|{readonly ok:false;readonly e:unknown}>}};

@@ -45,6 +45,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0034_audit_remediation.sql"
   "adapters/postgres/migrations/0035_backfill_sibling_main_barcodes.sql"
   "adapters/postgres/migrations/0036_perf_100x_first_principles.sql"
+  "adapters/postgres/migrations/0037_salesperson_allow_gift_approve.sql"
 )
 
 remote() {

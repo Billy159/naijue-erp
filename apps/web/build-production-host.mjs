@@ -266,7 +266,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     + `var h=(location.hash||"").replace(/^#\\/*/,"").split("?")[0];`
     + `var ru=h==="transfer"||h==="transfers"?"/transfers/query":h==="sales"?"/sales/query":"";`
     + `if(ru){var rb=ru==="/transfers/query"?${json(transferDefaultBody)}:${json(salesDefaultBody)};`
-    + `window.__njRoutePrefetch={url:ru,body:rb,promise:w(fetch(b+ru,{method:"POST",mode:"same-origin",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{Accept:"application/json","Content-Type":"application/json","x-naijue-document-list":"ordinary-v1","x-naijue-document-summary":"category-v2","x-naijue-sales-return-display":"pure-return-v1","x-naijue-sales-list-categories":"current-v1","x-naijue-document-approval-flags":"flags-v1","x-naijue-document-first-screen":"bundle-v1"},body:rb}))};}`
+    + `window.__njRoutePrefetch={url:ru,body:rb,promise:w(fetch(b+ru,{method:"POST",mode:"same-origin",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{Accept:"application/json","Content-Type":"application/json","x-naijue-document-list":"ordinary-v1","x-naijue-document-summary":"category-v2","x-naijue-sales-return-display":"pure-return-v1","x-naijue-sales-list-categories":"current-v1","x-naijue-document-first-screen":"bundle-v1"},body:rb}))};}`
     + `})();</script>`;
 
   const appHtml =
