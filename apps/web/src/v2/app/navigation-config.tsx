@@ -198,7 +198,17 @@ export function UnifiedAccountFooter(p: {
           rel="noopener noreferrer"
           className="nj-sidebar-help-link"
         >
-          操作手册
+          <span className="nj-sidebar-help-icon" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+            </svg>
+          </span>
+          <span className="nj-sidebar-help-label">操作手册</span>
+          <svg className="nj-sidebar-help-ext" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M7 17 17 7" />
+            <path d="M8 7h9v9" />
+          </svg>
         </a>
       </div>
       <UiAccountSummary

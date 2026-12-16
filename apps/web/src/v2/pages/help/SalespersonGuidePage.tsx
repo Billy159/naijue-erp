@@ -3,6 +3,7 @@ import img00 from './assets/00-browser-bookmark.webp';
 import img01 from './assets/01-login.webp';
 import img02 from './assets/02-settings-menu.webp';
 import img03 from './assets/03-password-modal.webp';
+import img03b from './assets/03b-help-entry.webp';
 import img04 from './assets/04-inventory-search.webp';
 import img05 from './assets/05-sales-list.webp';
 import img06 from './assets/06-sales-create.webp';
@@ -22,6 +23,7 @@ const S: readonly GuideShot[] = [
   { id: '01', src: urlOf(img01), title: '第 2 步：登录杰威亚服饰 ERP（手机号 + 初始密码 12345678）' },
   { id: '02', src: urlOf(img02), title: '第 3 步：点左下角「设置 → 修改密码」' },
   { id: '03', src: urlOf(img03), title: '第 4 步：填入原密码与至少 8 位新密码完成改密' },
+  { id: '03b', src: urlOf(img03b), title: '常驻入口：左侧栏最下方一键打开「操作手册」（新标签不打断当前单据）' },
   { id: '04', src: urlOf(img04), title: '库存状况表：搜款号、选仓库、看颜色尺码现存量' },
   { id: '05', src: urlOf(img05), title: '销货单列表：新增开单、按日期查历史单、改未审核草稿' },
   { id: '06', src: urlOf(img06), title: '日常开单：选客户、扫码或选款、选收款抹零、点「保存」' },
@@ -46,8 +48,9 @@ const SECTIONS: readonly SectionSpec[] = [
     steps: [
       { tag: '第 1 步', title: '把网址复制到浏览器地址栏打开，并收藏到常驻书签栏', shots: [byId('00')], bullets: [<><strong>① 打开浏览器并粘贴网址：</strong>打开电脑上的 <strong>360 浏览器 / Edge / Chrome</strong>，把登录网址 <span className="sg-code">https://1n5635n614.goho.co/v2/</span> 复制粘贴到最顶部<strong>地址栏</strong>里，按回车即可打开。</>, <><strong>② 点右侧小星星 ★ 收藏：</strong>点击地址栏最右侧的小星星图标，<strong>③ 文件夹选「书签栏 / 收藏夹栏」后点「完成」</strong>。</>, <><strong>④ 常驻书签栏：</strong>若顶部看不到书签栏，按键盘 <strong>Ctrl + Shift + B</strong> 即可常驻显示，以后一开浏览器直接点「杰威亚服饰 ERP」秒进！</>] },
       { tag: '第 2 步', title: '输入本人手机号和初始密码登录', shots: [byId('01')], bullets: [<><strong>账号：</strong>填本人 <strong>11 位手机号</strong>；<strong>初始密码：</strong><span className="sg-code">12345678</span>。</>, <>建议勾选<strong>「记住账号」</strong>（门店电脑下次免重输手机号），点蓝色<strong>「登录」</strong>进入系统。</>] },
-      { tag: '第 3 步', title: '点左下角「设置 → 修改密码」（顺便记住操作手册常驻位置）', shots: [byId('02')], bullets: [<>登录后看屏幕<strong>左下角</strong>名字旁边，点<strong>「设置」→「修改密码」</strong>。</>, <>以后在系统里随时想查操作步骤，<strong>左侧导航栏最下方（账号栏正上方）常驻着蓝色「操作手册」文字入口</strong>，点一下就新标签页打开，不打断正在填的单据！</>] },
+      { tag: '第 3 步', title: '点左下角「设置 → 修改密码」', shots: [byId('02')], bullets: [<>登录后看屏幕<strong>左下角</strong>名字旁边，点<strong>「设置」→「修改密码」</strong>。</>] },
       { tag: '第 4 步', title: '设置至少 8 位的新密码并确认', shots: [byId('03')], bullets: [<>「原密码」填 <span className="sg-code">12345678</span>，「新密码」和「确认新密码」填本人记得住的密码（<strong>至少 8 位</strong>），点<strong>「确认修改」</strong>即可。</>] },
+      { tag: '常驻入口', title: '记住左下角常驻「操作手册」，随时一键查阅', shots: [byId('03b')], bullets: [<><strong>① 固定位置：</strong>登录后任意页面，<strong>左侧导航栏最下方（账号栏正上方）</strong>都常驻着蓝色<strong>「操作手册」</strong>入口。</>, <><strong>② 新标签打开：</strong>遇到不熟的操作随时点一下，会在浏览器新标签页打开本手册，正在填的销货单或调拨单原样保留不会丢失。</>] },
     ],
   },
   {
@@ -108,7 +111,7 @@ const QA_ITEMS = [
   { q: '密码忘了、或者登录提示密码错误怎么办？', a: '先核对账号是不是本人 11 位手机号、输入法有没有开大写或带空格。确实忘记新密码请直接联系 陈泽浩 重置。' },
   { q: '扫码枪扫吊牌没反应，或者扫出来乱码怎么办？', a: '先用鼠标点一下扫码框（确保光标在框里闪动）并把输入法切到英文状态再扫；若某款仍扫不出条码，先手搜款号录单，再把款号发给 陈泽浩 补录。' },
   { q: '点保存或提交补货时断网，页面提示「待确认 / 未确认」怎么办？', a: '千万不要新开一张单重复录！系统已自动锁住原单防重：等网络恢复后点提示条里的「查看保存进度 / 重试确认」即可自动核实，仍有疑问截图联系 陈泽浩。' },
-  { q: '在电脑上忘了怎么操作，怎么随时打开这份手册？', a: '除了收藏当前微信链接，电脑端登录系统后点左侧栏最下方（账号栏正上方）常驻的「操作手册」也能一键新标签打开本页。' },
+  { q: '在电脑上忘了怎么操作，怎么随时打开这份手册？', a: '除了收藏当前微信链接，电脑端登录系统后点左侧导航栏最下方（账号栏正上方）常驻的蓝色「操作手册」入口，就能一键新标签页打开本页，不打断当前单据。' },
 ] as const;
 
 function ShotCard({ shot, eager, onOpen }: { readonly shot: GuideShot; readonly eager?: boolean; readonly onOpen: (s: GuideShot) => void }) {
