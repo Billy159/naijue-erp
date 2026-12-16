@@ -47,6 +47,8 @@ export interface LabelBarTenderEditSession {
   readonly initialTemplateId: string;
   readonly initialSha256: string;
   readonly initialVersion: number;
+  readonly lastSyncedSha256: string;
+  readonly syncError?: string | null;
   readonly changed: boolean;
   readonly bytesBase64?: string;
 }
@@ -467,4 +469,102 @@ export function detectActiveSizeScheme(
   }
 
   return 'CUSTOM';
+}
+
+const isModelLessSpecText = (spec: string): boolean => spec === '均码' || spec.includes('无尺码');
+
+/** Resolve underlying size-group default (fit+scope > fit+ALL > group+scope > group+ALL > fallback) per size. */
+export function resolveFitGroupDefaultDraft(
+  ws: LabelProductWorkspace,
+  defaultGroups: readonly LabelSizeDefaultGroup[] | null,
+  fitId: string,
+): Record<string, LabelSizeDraftEntry> {
+  const group = defaultGroups?.find(g => g.sizeGroupId === ws.sizeGroupId) ?? null;
+  const mappings = group?.mappings ?? [];
+  const fitItems = ws.fitSizeMappings.find(f => f.fitId === fitId)?.items ?? [];
+  const out: Record<string, LabelSizeDraftEntry> = {};
+  for (const sz of ws.sizes) {
+    if (group) {
+      const hit =
+        mappings.find(m => m.fitId === fitId && m.garmentScope === ws.garmentScope && m.sizeId === sz.sizeId)
+        ?? mappings.find(m => m.fitId === fitId && m.garmentScope === 'ALL' && m.sizeId === sz.sizeId)
+        ?? mappings.find(m => m.fitId === null && m.garmentScope === ws.garmentScope && m.sizeId === sz.sizeId)
+        ?? mappings.find(m => m.fitId === null && m.garmentScope === 'ALL' && m.sizeId === sz.sizeId);
+      out[sz.sizeId] = hit ? { offlineModel: hit.offlineModel, offlineSpec: hit.offlineSpec } : { offlineModel: '', offlineSpec: sz.sizeName };
+    } else {
+      const cur = fitItems.find(i => i.sizeId === sz.sizeId);
+      out[sz.sizeId] = cur && !cur.isOverridden ? { offlineModel: cur.offlineModel, offlineSpec: cur.offlineSpec } : { offlineModel: '', offlineSpec: sz.sizeName };
+    }
+  }
+  return out;
+}
+
+/** Build a WYSIWYG draft containing the actual effective values currently printed for each size. */
+export function buildEffectiveSizeDraft(ws: LabelProductWorkspace | null, fitId: string): Record<string, LabelSizeDraftEntry> {
+  const out: Record<string, LabelSizeDraftEntry> = {};
+  if (!ws) return out;
+  const items = ws.fitSizeMappings.find(f => f.fitId === fitId)?.items ?? [];
+  for (const sz of ws.sizes) {
+    const cur = items.find(i => i.sizeId === sz.sizeId);
+    out[sz.sizeId] = { offlineModel: cur?.offlineModel ?? '', offlineSpec: cur?.offlineSpec ?? '' };
+  }
+  return out;
+}
+
+/** Detect which scheme a WYSIWYG effective draft matches compared against the group default and 9 standard presets. */
+export function detectEffectiveSizeScheme(
+  sizes: readonly { readonly sizeId: string; readonly sizeName: string }[],
+  fitName: string,
+  draft: LabelSizeDraftMap,
+  groupDefault: LabelSizeDraftMap,
+): ProductSizeSchemeValue {
+  const eq = (id: string, m: string, s: string) =>
+    (draft[id]?.offlineModel ?? '').trim() === m.trim() && (draft[id]?.offlineSpec ?? '').trim() === s.trim();
+  if (sizes.every(sz => eq(sz.sizeId, groupDefault[sz.sizeId]?.offlineModel ?? '', groupDefault[sz.sizeId]?.offlineSpec ?? ''))) {
+    return 'GROUP_DEFAULT';
+  }
+  for (const preset of STANDARD_SIZE_PRESETS) {
+    let matchedCount = 0;
+    let allEqual = true;
+    for (const sz of sizes) {
+      const hit = lookupStandardPresetSize(preset.id, fitName, sz.sizeName);
+      if (hit) {
+        matchedCount++;
+        if (!eq(sz.sizeId, hit.offlineModel, hit.offlineSpec)) { allEqual = false; break; }
+      } else if (!eq(sz.sizeId, groupDefault[sz.sizeId]?.offlineModel ?? '', groupDefault[sz.sizeId]?.offlineSpec ?? '')) {
+        allEqual = false;
+        break;
+      }
+    }
+    if (matchedCount > 0 && allEqual) return preset.id;
+  }
+  return 'CUSTOM';
+}
+
+/** Convert a WYSIWYG effective draft into backend override items (auto-detecting group-default reset & '-' clears). */
+export function buildOverrideSaveItems(
+  sizes: readonly { readonly sizeId: string; readonly sizeName: string }[],
+  draft: LabelSizeDraftMap,
+  groupDefault: LabelSizeDraftMap,
+): { readonly allMatchDefault: boolean; readonly items: readonly { readonly sizeId: string; readonly offlineModel: string; readonly offlineSpec: string }[] } {
+  let allMatchDefault = true;
+  const items = sizes.map(sz => {
+    const dm = (draft[sz.sizeId]?.offlineModel ?? '').trim();
+    const ds = (draft[sz.sizeId]?.offlineSpec ?? '').trim();
+    const gm = (groupDefault[sz.sizeId]?.offlineModel ?? '').trim();
+    const gs = (groupDefault[sz.sizeId]?.offlineSpec ?? '').trim();
+    if (dm === gm && ds === gs) return { sizeId: sz.sizeId, offlineModel: '', offlineSpec: '' };
+    allMatchDefault = false;
+    const outSpec = ds === gs ? '' : (ds === '' && gs !== '' ? '-' : ds);
+    const outModel = dm === gm ? (gm !== '' && isModelLessSpecText(ds) ? dm : '') : (dm === '' && gm !== '' ? '-' : dm);
+    return { sizeId: sz.sizeId, offlineModel: outModel, offlineSpec: outSpec };
+  });
+  return { allMatchDefault, items };
+}
+
+/** Format WYSIWYG preview text matching formatLabelSizeText (both-blank falls back to online sizeName). */
+export function formatEffectiveSizePreview(model: string, spec: string, fallbackSizeName: string): string {
+  const m = model.trim();
+  const s = spec.trim();
+  return m && s && m !== s ? `${m}(${s})` : (m || s || fallbackSizeName);
 }

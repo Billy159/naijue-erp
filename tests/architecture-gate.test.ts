@@ -325,6 +325,7 @@ test("architecture gate: frontend single-tree hygiene (no orphan tsconfigs or un
     path.join(webSrcRoot, "v2/bootstrap.tsx"),
     path.join(webSrcRoot, "v2/help-sales-bootstrap.tsx"),
     path.join(webSrcRoot, "mobile-photo/bootstrap.ts"),
+    path.join(webSrcRoot, "v2/mobile-replenish/bootstrap.ts"),
     path.join(webSrcRoot, "production-host/configuration.ts"),
   ];
   const resolveLocal = (fromFile: string, spec: string): string | null => {

@@ -70,7 +70,7 @@ async function captureBuild(root: string, entry: string): Promise<ReadonlyMap<st
       if (await realpath(absolute) !== absolute) throw new TypeError("Build files must be canonical");
       const bytes = await readFile(absolute); total += bytes.byteLength;
       if (bytes.byteLength !== stat.size || total > 64 * 1024 * 1024) throw new TypeError("Build changed during capture");
-      if (/\.(?:js|css)$/i.test(relative)) {
+      if (/\.(?:html|js|css)$/i.test(relative)) {
         const gz = await gzipAsset(bytes);
         const br = await brotliAsset(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } });
         result.set(relative, Object.freeze({ bytes, type,
@@ -164,7 +164,7 @@ export async function createProductionRequestHandler(options: ProductionApplicat
       }); return;
     }
     let name: string;
-    try { name = pathname === "/" ? entry : pathname === "/v2" || pathname.startsWith("/v2/") || pathname.startsWith("/m/replenish/") ? (assets.has("v2.html") ? "v2.html" : entry) : pathname === "/help/sales" || pathname === "/help/sales/" ? (assets.has("help-sales.html") ? "help-sales.html" : entry) : pathname.startsWith("/m/photo/") ? (assets.has("mobile-photo.html") ? "mobile-photo.html" : entry) : pathname.startsWith("/assets/") ? decodeURIComponent(pathname.slice(8)) : ""; }
+    try { name = pathname === "/" ? entry : pathname === "/v2" || pathname.startsWith("/v2/") ? (assets.has("v2.html") ? "v2.html" : entry) : pathname.startsWith("/m/replenish/") ? (assets.has("replenish-mobile.html") ? "replenish-mobile.html" : assets.has("v2.html") ? "v2.html" : entry) : pathname === "/help/sales" || pathname === "/help/sales/" ? (assets.has("help-sales.html") ? "help-sales.html" : entry) : pathname.startsWith("/m/photo/") ? (assets.has("mobile-photo.html") ? "mobile-photo.html" : entry) : pathname.startsWith("/assets/") ? decodeURIComponent(pathname.slice(8)) : ""; }
     catch { return failure(response, 400); }
     const buildPrefix = `${config.build.buildId}/`;
     if (pathname.startsWith("/assets/") && name.startsWith(buildPrefix)) name = name.slice(buildPrefix.length);

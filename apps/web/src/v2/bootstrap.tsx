@@ -1,6 +1,5 @@
 import '../browser-compat.ts';
 import './ui/style.css';
-import './pages/replenish/replenish-mobile.css';
 import '@arco-design/web-react/es/_util/react-19-adapter';
 import { createRoot } from 'react-dom/client';
 import { ConfigProvider } from '@arco-design/web-react';
@@ -14,20 +13,6 @@ function clearStartupOverlay(): void {
 async function startV2App() {
   const rootEl = document.getElementById('root');
   if (!rootEl) throw new Error('Missing #root element.');
-  if (location.pathname.startsWith('/m/replenish/')) {
-    const raw = location.pathname.slice('/m/replenish/'.length).split('/')[0] ?? '';
-    let token = '';
-    try { token = decodeURIComponent(raw); } catch { token = ''; }
-    document.title = '杰威亚补货表';
-    const { ReplenishMobileV2 } = await import('./pages/replenish/ReplenishMobileV2.tsx');
-    clearStartupOverlay();
-    createRoot(rootEl).render(
-      <ConfigProvider locale={zhCN} size="default">
-        <ReplenishMobileV2 token={token} />
-      </ConfigProvider>,
-    );
-    return;
-  }
   const el =
     document.getElementById('naijue-erp-v2-configuration')
     ?? document.getElementById('naijue-erp-production-configuration');
