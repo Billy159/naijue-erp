@@ -1,3 +1,4 @@
+import { ForcedPasswordScreen } from './ForcedPasswordScreen.tsx';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Input } from '@arco-design/web-react';
 import type { ProductionHostConfiguration } from '../../production-host/configuration.ts';
@@ -28,18 +29,15 @@ import {
   type V2LeaveGuard,
 } from './route-registry-core.ts';
 import type { V2Session } from './runtime.ts';
-
 const DEFAULT_V2_ROUTE = resolveDefaultV2Entry(V2_ROUTE_REGISTRY) ?? V2_ROUTE_REGISTRY[0]!;
 const MAX_KEEP_ALIVE_PAGES = 6;
 const KEEP_ALIVE_STALE_MS = 20_000;
-
 interface ActiveV2Location {
   readonly entry: V2RegisteredRoute;
   readonly routeState: unknown;
   readonly canonicalHash: string;
   readonly fallbackCanonicalHash: string | null;
 }
-
 interface KeepAliveSlot {
   readonly entry: V2RegisteredRoute;
   readonly routeState: unknown;
@@ -48,7 +46,6 @@ interface KeepAliveSlot {
   readonly lastActiveSeq: number;
   readonly hiddenAt: number | null;
 }
-
 function hasVisibleOverlayPortal(): boolean {
   if (typeof document === 'undefined') return false;
   for (const el of document.querySelectorAll<HTMLElement>('.arco-drawer-wrapper, .arco-modal-wrapper')) {
@@ -56,7 +53,6 @@ function hasVisibleOverlayPortal(): boolean {
   }
   return false;
 }
-
 function readInitialV2Location(): ActiveV2Location {
   const resolved = resolveV2Hash(location.hash, V2_ROUTE_REGISTRY);
   if (resolved.kind === 'v2') {
@@ -71,8 +67,11 @@ function readInitialV2Location(): ActiveV2Location {
     fallbackCanonicalHash: DEFAULT_V2_ROUTE.defaultHash,
   };
 }
-
 export function V2App(p: { session: V2Session; configuration: ProductionHostConfiguration }) {
+  const state = useSyncExternalStore(p.session.auth.subscribe, p.session.auth.getSnapshot, p.session.auth.getSnapshot);
+  return state.principal?.mustChangePassword === true ? <ForcedPasswordScreen auth={p.session.auth} /> : <UnrestrictedV2App {...p} />;
+}
+function UnrestrictedV2App(p: { session: V2Session; configuration: ProductionHostConfiguration }) {
   const authState = useSyncExternalStore(p.session.auth.subscribe, p.session.auth.getSnapshot, p.session.auth.getSnapshot);
   const accessSnapshot = useSyncExternalStore(
     p.session.subscribeAccess,
@@ -86,7 +85,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const accessForbidden = forbiddenFlag === '1';
   const mutationEpoch = Number(mutationEpochRaw) || 0;
   const principal = authState.principal;
-
   const leaveGuardsRef = useRef<Map<string, V2LeaveGuard>>(new Map());
   const keepAliveSeqRef = useRef(1);
   const lastMutationEpochRef = useRef(mutationEpoch);
@@ -111,12 +109,10 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const [pwdOpen, setPwdOpen] = useState(false);
   const [pwdFields, setPwdFields] = useState<UnifiedPasswordFields>({ currentPassword: '', newPassword: '', confirmation: '' });
   const [pwdError, setPwdError] = useState('');
-
   const getActiveGuard = useCallback((): ReturnType<V2LeaveGuard> => {
     const fn = leaveGuardsRef.current.get(activeEntryRef.current.key);
     return fn ? fn() : { canLeave: true };
   }, []);
-
   const activateV2Route = useCallback((nextEntry: V2RegisteredRoute, nextRouteState: unknown, nextCanonicalHash: string, evictOutgoing = false) => {
     const prevKey = activeEntryRef.current.key;
     const overlayOpen = evictOutgoing || hasVisibleOverlayPortal();
@@ -164,10 +160,8 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
     });
     setActiveLoc({ entry: nextEntry, routeState: nextRouteState, canonicalHash: nextCanonicalHash, fallbackCanonicalHash: null });
   }, []);
-
   const principalAccountId = principal?.accountId ?? null;
   const activeScopeKey = !principal || accessForbidden ? '' : `${principal.accountId}:${accessGeneration}`;
-
   useEffect(() => {
     if (keepAlive.scopeKey === activeScopeKey) return;
     leaveGuardsRef.current.clear();
@@ -179,7 +173,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
         : [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: seq, hiddenAt: null }],
     });
   }, [activeScopeKey, keepAlive.scopeKey, activeLoc]);
-
   useEffect(() => {
     if (lastMutationEpochRef.current === mutationEpoch) return;
     lastMutationEpochRef.current = mutationEpoch;
@@ -194,7 +187,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       return retained.length === prev.items.length ? prev : { ...prev, items: retained };
     });
   }, [mutationEpoch]);
-
   useEffect(() => {
     setExpandedGroups(prev => {
       const next = ensureNavGroupExpanded(prev, activeLoc.entry.key);
@@ -202,7 +194,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       return next;
     });
   }, [activeLoc.entry.key]);
-
   useEffect(() => {
     const targetHash = activeLoc.fallbackCanonicalHash ?? (!location.hash ? activeLoc.entry.defaultHash : null);
     if (targetHash) {
@@ -210,30 +201,25 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       history.replaceState(null, '', targetHash);
     }
   }, [activeLoc.entry.defaultHash, activeLoc.fallbackCanonicalHash]);
-
   useEffect(() => {
     if (p.session.auth.getSnapshot().phase === 'unresolved') {
       void p.session.auth.resolveSession();
     }
   }, [p.session]);
-
   useEffect(() => {
     if (accessForbidden || !principal || !activeLoc.entry.canAccess(principal)) {
       leaveGuardsRef.current.delete(activeLoc.entry.key);
     }
   }, [accessForbidden, principal, activeLoc.entry]);
-
   useEffect(() => {
     setPendingAction(null);
     setNavBlocked(null);
   }, [principalAccountId, accessForbidden, accessGeneration, activeLoc.entry.key]);
-
   useEffect(() => {
     setPwdOpen(false);
     setPwdError('');
     setPwdFields({ currentPassword: '', newPassword: '', confirmation: '' });
   }, [principalAccountId]);
-
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (isLabelPrintActive() || !getActiveGuard().canLeave) {
@@ -290,9 +276,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       window.removeEventListener('hashchange', onHash);
     };
   }, [activateV2Route, getActiveGuard]);
-
   const navGroups = useMemo<UiNavigationGroup[]>(() => filterNavGroupsForSubject(principal), [principal]);
-
   if (authState.phase === 'unresolved' || authState.phase === 'resolving' || authState.phase === 'logging-out') {
     return (
       <div className="nj-theme nj-v2-root">
@@ -314,7 +298,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       </div>
     );
   }
-
   if (!principal) {
     const msg = authState.notice === 'password-changed'
       ? '密码已修改，请使用新密码重新登录。'
@@ -369,7 +352,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       </div>
     );
   }
-
   const staffName = (principal.staffName ?? principal.loginName).trim();
   const roleText = formatRoleSummary(principal);
   const activeEntry = activeLoc.entry;
@@ -379,7 +361,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const renderedSlots: readonly KeepAliveSlot[] = keepAlive.scopeKey === activeScopeKey && keepAlive.items.some(s => s.entry.key === activeEntry.key)
     ? keepAlive.items
     : [{ entry: activeEntry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: 1, hiddenAt: null }];
-
   const performNavigate = (route: string, evictOutgoing = false) => {
     const targetEntry = findV2RouteByKey(V2_ROUTE_REGISTRY, route);
     if (targetEntry) {
@@ -396,7 +377,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
     history.pushState(null, '', fallback.defaultHash);
     activateV2Route(fallback, fallbackState, fallback.formatHash(fallbackState), evictOutgoing);
   };
-
   const guardAction = (action: (discarded: boolean) => void, opts?: { title?: string; body?: string }) => {
     if (isLabelPrintActive()) {
       setNavBlocked({ title: '吊牌还在打印中', body: '请等这批吊牌打完，再离开页面或退出账号。' });
@@ -420,20 +400,18 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
     }
     action(false);
   };
-
   const handleNavigate = (route: string) => {
     guardAction(discarded => performNavigate(route, discarded));
   };
-
   const handlePrefetch = (route: string) => {
     const target = findV2RouteByKey(V2_ROUTE_REGISTRY, route);
     if (target && target.canAccess(principal)) void preloadV2Component(target.component);
   };
-
   const handlePasswordSubmit = async () => {
     if (p.session.auth.busy) return;
     if (!pwdFields.currentPassword) { setPwdError('请输入原密码'); return; }
     if (pwdFields.newPassword.length < 8) { setPwdError('新密码至少 8 位'); return; }
+    if (pwdFields.newPassword === '12345678') { setPwdError('新密码不能使用默认初始密码 12345678'); return; }
     if (pwdFields.confirmation !== pwdFields.newPassword) { setPwdError('两次输入的新密码不一致'); return; }
     setPwdError('');
     const ok = await p.session.auth.changeOwnPassword({
@@ -448,12 +426,10 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       setPwdError(snap.error?.message ?? '修改密码未完成，请稍后重试');
     }
   };
-
   const handleExpandedGroupsChange = (keys: string[]) => {
     setExpandedGroups(keys);
     saveExpandedNavGroups(keys);
   };
-
   const handleOpenPassword = () => {
     guardAction(discarded => {
       performNavigate(activeEntry.key, discarded);
@@ -464,14 +440,12 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       body: activePrompts.passwordBody,
     });
   };
-
   const handleRequestLogout = () => {
     guardAction(() => { void p.session.auth.logout(); }, {
       title: activePrompts.logoutTitle,
       body: activePrompts.logoutBody,
     });
   };
-
   return (
     <div className="nj-theme nj-v2-root">
       <UiAppShell
@@ -554,7 +528,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
           </div>
         )}
       </UiAppShell>
-
       <UiModal
         visible={pendingAction !== null}
         title={pendingAction?.title ?? activePrompts.leaveTitle}
@@ -579,7 +552,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       >
         <p style={{ margin: 0 }}>{pendingAction?.body}</p>
       </UiModal>
-
       <UiModal
         visible={navBlocked !== null}
         title={navBlocked?.title ?? '请稍等片刻'}
@@ -589,7 +561,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       >
         <p style={{ margin: 0 }}>{navBlocked?.body}</p>
       </UiModal>
-
       <UnifiedPasswordModal
         visible={pwdOpen}
         busy={p.session.auth.busy}

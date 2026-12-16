@@ -70,6 +70,7 @@ export function createStaffMaintenanceService(dependencies: StaffMaintenanceDepe
           if (oldAccount) account = { ...oldAccount, loginName: accountInput.loginName, loginEnabled: accountInput.loginEnabled };
           else account = { id: entityId("account", dependencies.newId("account")), staffId: id, loginName: accountInput.loginName, loginEnabled: accountInput.loginEnabled, authVersion: 1, version: 1, createdAt: completedAt, updatedAt: completedAt };
         }
+        if (account && password !== null) account = { ...account, mustChangePassword: !oldAccount || account.id !== actor.accountId || password === "12345678" };
         if (command.action === "LEAVE" || command.action === "REINSTATE") { if (account) account = { ...account, loginEnabled: false }; }
         requireDomain(staff.employmentStatus === "在职" || account?.loginEnabled !== true, "INVALID_STAFF_ACCOUNT_STATE", "Departed staff cannot sign in");
         const accessChanged = previous !== undefined && (previous.staff.role !== staff.role || !sameStaffRoles(previous.staff.roles, staff.roles) || previous.staff.hallId !== staff.hallId || previous.staff.employmentStatus !== staff.employmentStatus);

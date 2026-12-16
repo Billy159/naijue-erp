@@ -17,7 +17,6 @@ import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { hasAnyStaffRole, type RoleSubject } from "../../../packages/domain/src/roles.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { resolveSessionPrincipal, type AuthenticationHttpOptions } from "./authentication.ts";
-
 export interface DispatchTransferWarehouseCheck {
   readonly hallId: string;
   readonly fromWarehouseId: string;
@@ -25,16 +24,13 @@ export interface DispatchTransferWarehouseCheck {
   readonly isRetry: boolean;
   readonly qtyBySku: ReadonlyMap<string, number>;
 }
-
 export interface DispatchReferenceHttpOptions {
   readonly authentication: AuthenticationHttpOptions;
   readonly store: DispatchReferenceStorePort;
   readonly now: () => string;
   readonly executeTransferCommand?: (command: TransferCommand, warehouseCheck?: DispatchTransferWarehouseCheck) => Promise<TransferResult>;
 }
-
 const beijingDate = (iso: string) => new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString().slice(0, 10);
-
 function parseDays(raw: unknown): DispatchDays {
   if (raw === undefined || raw === null || raw === "") return 90;
   if (typeof raw !== "number" && typeof raw !== "string") {
@@ -43,7 +39,6 @@ function parseDays(raw: unknown): DispatchDays {
   const n = Number(raw);
   return n === 30 || n === 180 ? n : 90;
 }
-
 function parseBodyStr(raw: unknown, fieldName: string): string {
   if (raw === undefined || raw === null) return "";
   if (typeof raw !== "string") {
@@ -51,7 +46,6 @@ function parseBodyStr(raw: unknown, fieldName: string): string {
   }
   return raw.trim();
 }
-
 function parseBodyStringList(raw: unknown, fieldName: string): string[] {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw) || raw.some(item => typeof item !== "string")) {
@@ -59,24 +53,20 @@ function parseBodyStringList(raw: unknown, fieldName: string): string[] {
   }
   return (raw as string[]).map(s => s.trim());
 }
-
 function parseSort(raw: unknown): DispatchSortKey {
   const s = String(raw ?? "");
   if (s === "sold" || s === "avgPrice" || s === "storeStock" || s === "priceDiff" || s === "pressStock") return s;
   return "score";
 }
-
 function parseTab(raw: unknown, hasHall: boolean): DispatchGlobalTab | DispatchStoreTab {
   const s = String(raw ?? "");
   if (hasHall) return s === "unpushed" ? "unpushed" : "existing";
   return s === "bad" ? "bad" : "good";
 }
-
 export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttpOptions): FastifyPluginAsync {
   const { authentication, store, now } = options;
   const trustedOrigin = new URL(authentication.trustedOrigin).origin;
   const boundService = Object.freeze({ resolve: authentication.service.resolve.bind(authentication.service) });
-
   async function requireReadPrincipal(req: FastifyRequest, reply: FastifyReply) {
     const principal = await resolveSessionPrincipal(boundService, trustedOrigin, {
       headers: req.headers,
@@ -94,7 +84,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
     }
     return { principal, subject };
   }
-
   async function requireWriteActor(req: FastifyRequest, reply: FastifyReply): Promise<TransferActor | null> {
     const auth = await requireReadPrincipal(req, reply);
     if (!auth) return null;
@@ -109,18 +98,16 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       role,
     });
   }
-
   return async function dispatchReferenceHttp(app) {
     app.addHook("onRequest", async (_req, reply) => {
       reply.header("Cache-Control", "no-store").header("Pragma", "no-cache");
     });
-
     app.setErrorHandler((err, _req, reply) => {
       if (err instanceof DispatchReferenceError) {
         return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
       }
       if (err instanceof DomainError) {
-        const sc = err.code === "FORBIDDEN" || err.code === "DESTINATION_SCOPE_FORBIDDEN" ? 403
+        const sc = err.code === "PASSWORD_CHANGE_REQUIRED" || err.code === "FORBIDDEN" || err.code === "DESTINATION_SCOPE_FORBIDDEN" ? 403
           : err.code === "DOCUMENT_NOT_FOUND" || err.code === "PRODUCT_NOT_FOUND" ? 404
           : err.code === "SAME_WAREHOUSE" || err.code === "EMPTY_DOCUMENT" || err.code === "INVALID_TRANSFER_LINE" || err.code === "INVALID_LINES" ? 422
           : 409;
@@ -132,18 +119,15 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       }
       return reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: "货品分析请求处理失败，请稍后重试" } });
     });
-
     app.get("/dispatch-reference/meta", async (req, reply) => {
       if (!(await requireReadPrincipal(req, reply))) return;
       return store.getMeta();
     });
-
     const singleQueryStr = (v: unknown, field: string): string => {
       if (v === undefined || v === null) return "";
       if (typeof v !== "string") throw new DispatchReferenceError("INVALID_QUERY", `查询参数 ${field} 不支持重复传参`);
       return v.trim();
     };
-
     const invalid = (field: string): never => {
       throw new DispatchReferenceError("INVALID_QUERY", `查询参数 ${field} 无效`);
     };
@@ -160,14 +144,12 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         ...resolveAnalysisDates(period, now(), singleQueryStr(q.startDate, "startDate"), singleQueryStr(q.endDate, "endDate")) };
     };
     const canProfit = (s: RoleSubject) => hasAnyStaffRole(s, "ADMIN", "WAREHOUSE", "FINANCE");
-
     app.get("/dispatch-reference/analysis/meta", async (req, reply) => {
       const auth = await requireReadPrincipal(req, reply);
       if (!auth) return;
       const canViewProfit = canProfit(auth.subject);
       return { ...await store.getAnalysisMeta(canViewProfit), canViewProfit };
     });
-
     app.get("/dispatch-reference/analysis/list", async (req, reply) => {
       const auth = await requireReadPrincipal(req, reply);
       if (!auth) return;
@@ -195,7 +177,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         summary: { ...result.summary, totalMargin: null, totalTiedCapital: null },
         items: result.items.map(item => ({ ...item, cost: null, tiedCapital: null, totalMargin: null, unitMargin: null, marginRate: null })) };
     });
-
     app.get("/dispatch-reference/analysis/product/:productId", async (req, reply) => {
       const auth = await requireReadPrincipal(req, reply);
       if (!auth) return;
@@ -205,7 +186,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       if (!data) throw new DispatchReferenceError("NOT_FOUND", "商品不存在", 404);
       return canViewProfit ? data : { ...data, canViewProfit, cost: null, tiedCapital: null, totalMargin: null, unitMargin: null, marginRate: null };
     });
-
     app.get("/dispatch-reference/list", async (req, reply) => {
       if (!(await requireReadPrincipal(req, reply))) return;
       const q = (req.query ?? {}) as Record<string, unknown>;
@@ -224,7 +204,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         pageSize,
       });
     });
-
     app.get("/dispatch-reference/product/:productId/halls", async (req, reply) => {
       if (!(await requireReadPrincipal(req, reply))) return;
       const productId = String((req.params as { productId?: string }).productId ?? "").trim();
@@ -234,7 +213,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       if (!data) return reply.code(404).send({ error: { code: "NOT_FOUND", message: "商品不存在" } });
       return data;
     });
-
     app.post("/dispatch-reference/sku-matrix", async (req, reply) => {
       if (!(await requireReadPrincipal(req, reply))) return;
       const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
@@ -245,7 +223,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       if (!data) return reply.code(404).send({ error: { code: "NOT_FOUND", message: "目标门店不存在或已停用" } });
       return data;
     });
-
     app.post("/dispatch-reference/replenishment-hints", async (req, reply) => {
       if (!(await requireReadPrincipal(req, reply))) return;
       const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
@@ -255,7 +232,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       if (!hallId || !productIds.length) return { hints: [] };
       return { hints: await store.getReplenishmentHints(hallId, productIds, days) };
     });
-
     // 跟踪在途提交与已主动取消的 requestKey，防止断线重连或在途请求尚未拿锁时被误解锁导致重复建单
     const inFlightByKey = new Map<string, Promise<void>>();
     const cancelledKeys = new Set<string>();
@@ -266,7 +242,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         if (oldest !== undefined) cancelledKeys.delete(oldest);
       }
     };
-
     app.post("/dispatch-reference/cancel-pending", async (req, reply) => {
       const actor = await requireWriteActor(req, reply);
       if (!actor) return;
@@ -283,7 +258,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         : null;
       return { transferId };
     });
-
     app.post("/dispatch-reference/create-transfer", async (req, reply) => {
       const actor = await requireWriteActor(req, reply);
       if (!actor) return;
@@ -308,7 +282,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       if (!hallId) throw new DispatchReferenceError("INVALID_HALL", "缺少目标门店");
       if (!lines.length) throw new DispatchReferenceError("EMPTY_LINES", "请至少填写一件配货数量");
       if (lines.length > 200) throw new DispatchReferenceError("TOO_MANY_LINES", "单张调拨单最多包含 200 条规格明细");
-
       const rawReqKey = typeof b.requestKey === "string" && b.requestKey.trim() ? b.requestKey.trim().slice(0, 80) : "";
       const requestKey = rawReqKey || `dispatch-ref:${randomUUID()}`;
       const flightKey = `${String(actor.accountId)}:${requestKey}`;
@@ -318,7 +291,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
       if (cancelledKeys.has(flightKey)) {
         throw new DispatchReferenceError("REQUEST_CANCELLED", "原提交已被解锁取消，请重新核对后提交", 409);
       }
-
       let releaseFlight!: () => void;
       const flightPromise = new Promise<void>(resolve => { releaseFlight = resolve; });
       inFlightByKey.set(flightKey, flightPromise);
@@ -399,7 +371,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         if (cancelledKeys.has(flightKey)) {
           throw new DispatchReferenceError("REQUEST_CANCELLED", "原提交已被解锁取消，请重新核对后提交", 409);
         }
-
         const rawBizDate = typeof b.businessDate === "string" ? b.businessDate.trim() : "";
         const rawNote = typeof b.note === "string" ? b.note.trim() : "";
         if (isRetry && (!rawReqKey || !/^\d{4}-\d{2}-\d{2}$/.test(rawBizDate) || !rawNote)) {
@@ -409,7 +380,6 @@ export function createDispatchReferenceHttpPlugin(options: DispatchReferenceHttp
         const note = rawNote
           ? rawNote.slice(0, 200)
           : `调拨合单（发往${hallName}）`;
-
         const res = await options.executeTransferCommand({
           actor,
           action: "SAVE",

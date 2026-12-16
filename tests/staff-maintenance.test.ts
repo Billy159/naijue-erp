@@ -173,3 +173,19 @@ test("staff credential work: authority revoked during unlocked hash preparation 
     assert.equal(f.audit.length, 0);
     assert.equal(f.hashCalls(), 1);
 });
+test('staff password restriction follows create, self/other resets and preserves no-password edits', async () => {
+  for (const self of [false, true]) for (const nextPassword of ['12345678', password]) {
+    const f = fixture(), saved = await f.service.execute(actor, create);
+    const first = f.rows.get(saved.targetId)!;
+    assert.equal(first.account?.mustChangePassword, true);
+    const who = self ? {...actor, accountId: first.account!.id as typeof actor.accountId} : actor;
+    await f.service.execute(who, {action: 'EDIT', requestKey: 'reset', id: saved.targetId, expectedVersion: 1, values,
+      account: {...create.account, id: first.account!.id, expectedVersion: 1, password: nextPassword}});
+    const expected = !self || nextPassword === '12345678';
+    assert.equal(f.rows.get(saved.targetId)!.account!.mustChangePassword, expected);
+    await f.service.execute(who, {action: 'EDIT', requestKey: 'name-only', id: saved.targetId, expectedVersion: 2,
+      values: {...values, name: '新姓名'}, account: {...create.account, id: first.account!.id, expectedVersion: 2, password: null}});
+    assert.equal(f.rows.get(saved.targetId)!.account!.mustChangePassword, expected);
+    assert.ok(!JSON.stringify(f.audit).includes('must_change_password'));
+  }
+});

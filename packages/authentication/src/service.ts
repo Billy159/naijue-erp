@@ -3,11 +3,10 @@ import { entityId } from "../../domain/src/values.ts";
 import { primaryStaffRole, tryNormalizeStaffRoles } from "../../domain/src/roles.ts";
 import type { AuthenticationAccount, AuthenticationDependencies, AuthenticationLoginSnapshot, AuthenticationPrincipal, AuthenticationSession, AuthenticationTransaction, AuthenticationLoginTransaction } from "./ports.ts";
 import { assertAuthenticationActive } from './password-work-gate.ts';
-
 export class AuthenticationError extends Error {
-  readonly code: "INVALID_AUTH_INPUT" | "INVALID_CREDENTIALS" | "UNAUTHENTICATED" | "PASSWORD_REJECTED";
+  readonly code: "INVALID_AUTH_INPUT" | "INVALID_CREDENTIALS" | "UNAUTHENTICATED" | "PASSWORD_REJECTED" | "DEFAULT_PASSWORD_FORBIDDEN" | "PASSWORD_UNCHANGED";
   constructor(code: AuthenticationError["code"]) {
-    super(code === "INVALID_AUTH_INPUT" ? "Authentication input is invalid" : code === "PASSWORD_REJECTED" ? "Password change was rejected" : "Authentication required");
+    super(code === "DEFAULT_PASSWORD_FORBIDDEN" ? "新密码不能使用默认初始密码 12345678" : code === "PASSWORD_UNCHANGED" ? "新密码不能与原密码相同" : code === "INVALID_AUTH_INPUT" ? "Authentication input is invalid" : code === "PASSWORD_REJECTED" ? "Password change was rejected" : "Authentication required");
     this.name = "AuthenticationError"; this.code = code;
   }
 }
@@ -28,7 +27,7 @@ export interface AuthenticationService {
   login(loginName: string, password: string, signal?: AbortSignal): Promise<{ readonly token: string; readonly principal: AuthenticationPrincipal; readonly expiresAt: string }>;
   resolve(token: string): Promise<AuthenticationPrincipal | null>;
   logout(token: string): Promise<void>;
-  changeOwnPassword(token: string, currentPassword: string, newPassword: string, signal?: AbortSignal): Promise<void>;
+  changeOwnPassword(token: string, currentPassword: string | undefined, newPassword: string, signal?: AbortSignal): Promise<LoginResult | void>;
 }
 export function createAuthenticationService(dependencies: AuthenticationDependencies): AuthenticationService {
   const service=buildAuthenticationService(dependencies);
@@ -117,6 +116,7 @@ function authenticationRules(dependencies: Pick<AuthenticationDependencies, "now
       const primary = normalized ? primaryStaffRole(normalized) : account.role;
       return Object.freeze({ accountId: entityId("account", account.accountId), staffId: entityId("staff", account.staffId), loginName: account.loginName,
         role: primary, ...(hasMultiRoles ? { roles } : {}), hallId: account.hallId === null ? null : entityId("hall", account.hallId), authVersion: account.authVersion,
+        ...(account.mustChangePassword === true ? { mustChangePassword: true } : {}),
         ...(hasStaffName && typeof staffName === "string" ? { staffName } : {}) });
     } catch { return null; }
   }
@@ -182,32 +182,52 @@ function buildAuthenticationService(dependencies: AuthenticationDependencies): A
       const time = clock();
       await store.transaction(tx => tx.revokeSession(hash, time.text));
     },
-    async changeOwnPassword(token: string, currentPassword: string, newPassword: string, signal?: AbortSignal) {
-      passwordInput(currentPassword); passwordInput(newPassword);
+    async changeOwnPassword(token: string, currentPassword: string | undefined, newPassword: string, signal?: AbortSignal) {
+      passwordInput(newPassword);
       const hash = sessionTokenHash(token);
       if (!hash) throw new AuthenticationError("UNAUTHENTICATED");
       assertAuthenticationActive(signal);
       const snapshot = await store.readPasswordChangeSnapshot(hash);
       assertAuthenticationActive(signal);
       if (!snapshot || !sessionCurrent(snapshot.session, snapshot.account, hash) || !principal(snapshot.account)) throw new AuthenticationError('UNAUTHENTICATED');
-      if (!await passwords.verify(currentPassword, snapshot.account.passwordHash, 'authenticated', signal)) throw new AuthenticationError('INVALID_CREDENTIALS');
+      const forced = snapshot.account.mustChangePassword === true;
+      if (!forced || currentPassword !== undefined && currentPassword !== '') {
+        passwordInput(currentPassword!);
+        if (!await passwords.verify(currentPassword!, snapshot.account.passwordHash, 'authenticated', signal)) throw new AuthenticationError('INVALID_CREDENTIALS');
+      }
+      if (newPassword === '12345678') throw new AuthenticationError('DEFAULT_PASSWORD_FORBIDDEN');
+      if (forced && await passwords.verify(newPassword, snapshot.account.passwordHash, 'authenticated', signal)) throw new AuthenticationError('PASSWORD_UNCHANGED');
       try { await assertNewPassword(newPassword); }
       catch { throw new AuthenticationError('PASSWORD_REJECTED'); }
       assertAuthenticationActive(signal);
       const passwordHash = await passwords.hash(newPassword, signal);
       assertAuthenticationActive(signal);
-      await store.transaction(async tx => {
-        assertAuthenticationActive(signal);
-        const found = await sessionAccount(tx, hash);
-        if (!found || !sameCredential(found.account, snapshot.account)
-          || found.account.staffId !== snapshot.account.staffId || found.account.role !== snapshot.account.role
-          || found.account.hallId !== snapshot.account.hallId || found.account.hallEnabled !== snapshot.account.hallEnabled
-          || found.account.employmentStatus !== snapshot.account.employmentStatus || found.account.loginEnabled !== snapshot.account.loginEnabled) throw new AuthenticationError("UNAUTHENTICATED");
-        assertAuthenticationActive(signal);
-        const time = clock();
-        if (!await tx.changePassword(found.account.accountId, found.account.authVersion, found.account.passwordHash, passwordHash, time.text, newPassword)) throw new AuthenticationError("UNAUTHENTICATED");
-        assertAuthenticationActive(signal);
-      });
+      const capacity = forced ? await sessionAdmission?.acquire(signal) : undefined;
+      let knownOutcome = true;
+      try {
+        if (capacity?.assertOperational) await capacity.assertOperational();
+        return await store.transaction(async tx => {
+          knownOutcome = false; capacity?.assertValid();
+          assertAuthenticationActive(signal);
+          const found = await sessionAccount(tx, hash);
+          if (!found || found.account.mustChangePassword !== snapshot.account.mustChangePassword || !sameCredential(found.account, snapshot.account)
+            || found.account.staffId !== snapshot.account.staffId || found.account.role !== snapshot.account.role
+            || found.account.hallId !== snapshot.account.hallId || found.account.hallEnabled !== snapshot.account.hallEnabled
+            || found.account.employmentStatus !== snapshot.account.employmentStatus || found.account.loginEnabled !== snapshot.account.loginEnabled) throw new AuthenticationError("UNAUTHENTICATED");
+          assertAuthenticationActive(signal);
+          const time = clock();
+          if (!await tx.changePassword(found.account.accountId, found.account.authVersion, found.account.passwordHash, passwordHash, time.text, newPassword)) throw new AuthenticationError("UNAUTHENTICATED");
+          assertAuthenticationActive(signal);
+          if (forced) {
+            const identity = principal({...found.account, authVersion: found.account.authVersion + 1, mustChangePassword: false})!;
+            const token = randomBytes(32).toString('base64url'), expiresAt = new Date(time.milliseconds + rules.ttlMilliseconds).toISOString();
+            capacity?.assertValid();
+            await tx.insertSession({tokenHash: sessionTokenHash(token)!, accountId: identity.accountId, authVersion: identity.authVersion, createdAt: time.text, expiresAt, revokedAt: null});
+            assertAuthenticationActive(signal); capacity?.assertValid();
+            return {token, principal: identity, expiresAt};
+          }
+        }, known => { knownOutcome = known; }).then(result => { knownOutcome = true; return result; });
+      } finally { if (capacity?.complete) await capacity.complete(knownOutcome); else capacity?.release(); }
     }
   });
 }

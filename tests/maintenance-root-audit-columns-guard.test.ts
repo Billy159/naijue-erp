@@ -43,7 +43,7 @@ const ROOT_TABLES = [
 type RootTable = typeof ROOT_TABLES[number];
 
 const TRIGGER_STRIPPED_DB_COLUMNS: Readonly<Partial<Record<RootTable, readonly string[]>>> = {
-  user_account: ["password_hash", "login_password"],
+  user_account: ["password_hash", "login_password", "must_change_password"],
 };
 
 const TRIGGER_STRIPPED_CHILD_KEYS: Readonly<Partial<Record<RootTable, readonly string[]>>> = {

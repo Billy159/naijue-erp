@@ -6,26 +6,22 @@ import { UiAccountSummary } from '../ui/shell.tsx';
 import { UiButton, UiModal } from '../ui/controls.tsx';
 import { UiAlertBar } from '../ui/Drawer.tsx';
 import { canAccessRoute } from './route-registry-core.ts';
-
 export const BRAND_MARK = '杰';
 export const BRAND_NAME = '杰威亚服饰';
 export const BRAND_TITLE = '杰威亚服饰 ERP';
 export const BRAND_SUBTITLE = '业务管理系统';
-
 export const ROLE_LABELS: Readonly<Record<string, string>> = {
   ADMIN: '管理员',
   FINANCE: '财务人员',
   WAREHOUSE: '仓库人员',
   SALESPERSON: '营业员',
 };
-
 export interface NavGroupSpec {
   readonly key: string;
   readonly title: string;
   readonly icon: ReactNode;
   readonly items: readonly { readonly key: string; readonly label: string }[];
 }
-
 export const NAV_GROUPS: readonly NavGroupSpec[] = [
   {
     key: 'inventory',
@@ -109,10 +105,8 @@ export const NAV_GROUPS: readonly NavGroupSpec[] = [
     ],
   },
 ];
-
 const EXPANDED_STORAGE_KEY = 'naijue:sidebar-expanded:v1';
 const DEFAULT_EXPANDED_GROUPS = ['inventory', 'sales'];
-
 export function filterNavGroupsForSubject(subject: RoleSubject | null): UiNavigationGroup[] {
   if (!subject) return [];
   return NAV_GROUPS
@@ -124,7 +118,6 @@ export function filterNavGroupsForSubject(subject: RoleSubject | null): UiNaviga
     }))
     .filter(group => group.items.length > 0);
 }
-
 export function findNavGroupKeyForItem(itemKey: string): string | null {
   const normalized = itemKey === 'product-categories'
     || itemKey === 'product-settings'
@@ -136,13 +129,11 @@ export function findNavGroupKeyForItem(itemKey: string): string | null {
   }
   return null;
 }
-
 export function ensureNavGroupExpanded(keys: readonly string[], selectedKey: string): string[] {
   const groupKey = findNavGroupKeyForItem(selectedKey);
   if (!groupKey || keys.includes(groupKey)) return [...keys];
   return [...keys, groupKey];
 }
-
 export function readInitialExpandedNavGroups(selectedKey: string): string[] {
   let saved: string[] = DEFAULT_EXPANDED_GROUPS;
   try {
@@ -157,18 +148,15 @@ export function readInitialExpandedNavGroups(selectedKey: string): string[] {
   } catch { /* ignore */ }
   return ensureNavGroupExpanded(saved, selectedKey);
 }
-
 export function saveExpandedNavGroups(keys: readonly string[]): void {
   try {
     sessionStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify([...keys]));
   } catch { /* ignore */ }
 }
-
 export function formatRoleSummary(subject: RoleSubject): string {
   const roles = subject.roles && subject.roles.length > 0 ? subject.roles : [subject.role];
   return roles.map(r => ROLE_LABELS[r] ?? r).join(' / ');
 }
-
 export function UnifiedAccountFooter(p: {
   readonly name: string;
   readonly roleText: string;
@@ -188,7 +176,6 @@ export function UnifiedAccountFooter(p: {
       <Menu.Item key="logout" className="nj-action-menu__danger">退出登录</Menu.Item>
     </Menu>
   );
-
   return (
     <div className="nj-sidebar-footer">
       <div className="nj-sidebar-help-bar">
@@ -239,13 +226,12 @@ export function UnifiedAccountFooter(p: {
     </div>
   );
 }
-
+/** Regular settings dialog retains current-password verification; first login uses its standalone boundary. */
 export interface UnifiedPasswordFields {
   readonly currentPassword: string;
   readonly newPassword: string;
   readonly confirmation: string;
 }
-
 export function UnifiedPasswordModal(p: {
   readonly visible: boolean;
   readonly busy: boolean;
@@ -279,42 +265,17 @@ export function UnifiedPasswordModal(p: {
         }}
       >
         {p.error ? <UiAlertBar tone="danger" label="提示">{p.error}</UiAlertBar> : null}
-        <div className="nj-v2-login-field">
-          <label htmlFor={`${prefix}-old`}>原密码</label>
-          <Input.Password
-            id={`${prefix}-old`}
-            data-account-password="currentPassword"
-            autoComplete="current-password"
-            placeholder="请输入原密码"
-            disabled={p.busy}
-            value={p.fields.currentPassword}
-            onChange={v => p.onFieldChange('currentPassword', v)}
-          />
-        </div>
-        <div className="nj-v2-login-field">
-          <label htmlFor={`${prefix}-new`}>新密码（至少 8 位）</label>
-          <Input.Password
-            id={`${prefix}-new`}
-            data-account-password="newPassword"
-            autoComplete="new-password"
-            placeholder="请输入至少 8 位新密码"
-            disabled={p.busy}
-            value={p.fields.newPassword}
-            onChange={v => p.onFieldChange('newPassword', v)}
-          />
-        </div>
-        <div className="nj-v2-login-field">
-          <label htmlFor={`${prefix}-confirm`}>确认新密码</label>
-          <Input.Password
-            id={`${prefix}-confirm`}
-            data-account-password="confirmation"
-            autoComplete="new-password"
-            placeholder="请再次输入新密码"
-            disabled={p.busy}
-            value={p.fields.confirmation}
-            onChange={v => p.onFieldChange('confirmation', v)}
-          />
-        </div>
+        {([
+          ['currentPassword', 'old', '原密码', '请输入原密码', 'current-password'],
+          ['newPassword', 'new', '新密码（至少 8 位）', '请输入至少 8 位新密码', 'new-password'],
+          ['confirmation', 'confirm', '确认新密码', '请再次输入新密码', 'new-password'],
+        ] as const).map(([key, suffix, label, placeholder, autoComplete]) => (
+          <div className="nj-v2-login-field" key={key}>
+            <label htmlFor={`${prefix}-${suffix}`}>{label}</label>
+            <Input.Password id={`${prefix}-${suffix}`} data-account-password={key} autoComplete={autoComplete}
+              placeholder={placeholder} disabled={p.busy} value={p.fields[key]} onChange={v => p.onFieldChange(key, v)} />
+          </div>
+        ))}
         <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
       </form>
     </UiModal>

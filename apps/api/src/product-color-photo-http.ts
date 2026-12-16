@@ -7,7 +7,6 @@ import { PRODUCT_IMAGE_UPLOAD_MAX_BYTES } from "../../../packages/application/sr
 import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import type { HttpAuthenticationInput } from "./http-plugin-helpers.ts";
-
 export interface ProductColorPhotoHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>;
   readonly store: ProductColorPhotoStorePort;
@@ -38,7 +37,6 @@ const reqSlot = (raw: string) => { const s = (raw ?? "").trim().toUpperCase() as
 const fmtPhoto = (r: ProductColorPhotoRow, prefix: string) => ({ id: r.id, productId: r.productId, colorId: r.colorId, slot: r.slot, mime: r.mime, byteSize: r.byteSize, displayOrder: r.displayOrder, source: r.source, createdAt: r.createdAt, thumbnailUrl: `${prefix}/${r.id}/thumbnail`, originalUrl: `${prefix}/${r.id}/original` });
 const fmtRetouched = (r: RetouchedProductImageRow, prefix: string) => ({ id: r.id, productId: r.productId, role: r.role, colorId: r.colorId, mime: r.mime, byteSize: r.byteSize, displayOrder: r.displayOrder, createdAt: r.createdAt, thumbnailUrl: `${prefix}/${r.id}/thumbnail`, originalUrl: `${prefix}/${r.id}/original` });
 const fmtGroup = (g: ProductColorGroup, prefix: string) => ({ colorId: g.colorId, colorName: g.colorName, isComplete: g.isComplete, front: g.front ? fmtPhoto(g.front, prefix) : null, back: g.back ? fmtPhoto(g.back, prefix) : null, hangTag: g.hangTag ? fmtPhoto(g.hangTag, prefix) : null, details: g.details.map(d => fmtPhoto(d, prefix)) });
-
 export function createProductColorPhotoMediaUploadHandler(options: ProductColorPhotoHttpOptions) {
   const { authenticate, store, codec } = options, mediaRoot = path.resolve(options.mediaRoot);
   const allowPubWrite = createLimiter(600), allowBadToken = createLimiter(60);
@@ -96,6 +94,7 @@ export function createProductColorPhotoMediaUploadHandler(options: ProductColorP
       } finally { req.raw.off("aborted", abort); }
     } catch (err) {
       if (err instanceof ProductColorPhotoError) return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
+      if (err instanceof DomainError && err.code === "PASSWORD_CHANGE_REQUIRED") return reply.code(403).send({error: {code: err.code, message: err.message}});
       if (err instanceof DomainError) {
         const s = err.code === "MEDIA_TOO_LARGE" ? 413 : err.code === "INVALID_MEDIA_TYPE" ? 415 : err.code === "PRODUCT_READ_ABORTED" ? 408 : err.code === "PRODUCT_MEDIA_NOT_READY" ? 503 : 400;
         return reply.code(s).send({ error: { code: err.code, message: err.message } });
@@ -104,7 +103,6 @@ export function createProductColorPhotoMediaUploadHandler(options: ProductColorP
     }
   };
 }
-
 export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttpOptions): FastifyPluginAsync {
   const { authenticate, store, codec } = options, mediaRoot = path.resolve(options.mediaRoot);
   const allowPubRead = createLimiter(6000), allowPubWrite = createLimiter(600), allowBadToken = createLimiter(60);
@@ -183,6 +181,7 @@ export function createProductColorPhotoHttpPlugin(options: ProductColorPhotoHttp
     app.addContentTypeParser(["image/png", "image/jpeg", "image/webp"], { parseAs: "buffer", bodyLimit: PRODUCT_IMAGE_UPLOAD_MAX_BYTES }, (_r, body, done) => done(null, body));
     app.setErrorHandler((err, _req, reply) => {
       if (err instanceof ProductColorPhotoError) return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
+      if (err instanceof DomainError && err.code === "PASSWORD_CHANGE_REQUIRED") return reply.code(403).send({error: {code: err.code, message: err.message}});
       if (err instanceof DomainError) {
         const s = err.code === "MEDIA_TOO_LARGE" ? 413 : err.code === "INVALID_MEDIA_TYPE" ? 415 : err.code === "PRODUCT_READ_ABORTED" ? 408 : err.code === "PRODUCT_MEDIA_NOT_READY" ? 503 : 400;
         return reply.code(s).send({ error: { code: err.code, message: err.message } });

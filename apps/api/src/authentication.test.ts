@@ -85,7 +85,7 @@ class SyntheticAuthenticationStore implements AuthenticationStore {
       changePassword: async (id, expectedVersion, expectedHash, passwordHash, changedAt) => {
         const row = accounts.get(id);
         if (!row || row.authVersion !== expectedVersion || row.passwordHash !== expectedHash) return false;
-        accounts.set(id, { ...row, passwordHash, authVersion: row.authVersion + 1 });
+        accounts.set(id, { ...row, mustChangePassword: false, passwordHash, authVersion: row.authVersion + 1 });
         for (const [hash, session] of sessions) if (session.accountId === id) sessions.set(hash, { ...session, revokedAt: changedAt });
         if (this.failChange) throw new Error("SYNTHETIC failure after mutation");
         return true;
@@ -396,7 +396,7 @@ test("SCRIPTED pg auth: password CAS and all-session revocation share the same t
   let captured: AuthenticationTransaction | undefined;
   const client = new ProtocolClient([begin(), { sql: /WHERE a.id = \$1 FOR UPDATE OF a, s$/, rows: [accountRow()] },
     { sql: /^SELECT enabled FROM naijue_erp.hall WHERE id = \$1 FOR SHARE$/, rows: [{ enabled: true }] },
-    { sql: /^UPDATE naijue_erp.user_account SET password_hash = \$4, login_password = \$6, auth_version = auth_version \+ 1, version = version \+ 1/, count: 1, inspect(values, sql) {
+    { sql: /^UPDATE naijue_erp.user_account SET password_hash = \$4, login_password = \$6, must_change_password = false, auth_version = auth_version \+ 1, version = version \+ 1/, count: 1, inspect(values, sql) {
       assert.deepEqual(values, [ACCOUNT_ID, 1, OLD_HASH, NEW_HASH, TIME, NEW_PASSWORD]); assert.match(sql, /WHERE id = \$1 AND auth_version = \$2 AND password_hash = \$3/);
     } }, { sql: /^UPDATE naijue_erp.auth_session SET revoked_at = COALESCE\(revoked_at, \$2\) WHERE account_id = \$1$/, inspect(values) { assert.deepEqual(values, [ACCOUNT_ID, TIME]); } }, commit()]);
   const store = pgStore(client);
@@ -465,4 +465,60 @@ test("STATIC schema contract only: baseline defines auth_session table with no c
   assert.match(sql, /auth_version integer NOT NULL/);
   assert.match(sql, /expires_at > created_at/);
   assert.doesNotMatch(sql, /^INSERT INTO naijue_erp\.user_account|^COPY naijue_erp\.user_account/m);
+});
+test('forced password: optional current credential, default/same rejection, atomic new session and business denial', async t => {
+  const f = setupService({account: account({mustChangePassword: true})});
+  const first = await f.service.login(account().loginName, OLD_PASSWORD);
+  assert.equal(first.principal.mustChangePassword, true);
+  const http = await setupHttp(t, f.service), cookie = `${COOKIE}=${first.token}`;
+  const input = {headers: {cookie}, method: 'GET', url: '/sales', ip: '127.0.0.1'};
+  const {createTransferSessionAuthenticator} = await import('./transfer-authentication.ts');
+  const {createPartySessionAuthenticator} = await import('./party-authentication.ts');
+  for (const factory of [createSalesSessionAuthenticator, createTransferSessionAuthenticator, createPartySessionAuthenticator]) {
+    await assert.rejects(factory({service: f.service, trustedOrigin: ORIGIN})(input), {code: 'PASSWORD_CHANGE_REQUIRED'});
+  }
+  assert.equal((await http.app.inject({method: 'GET', url: '/auth/session', headers: {cookie}})).json().principal.mustChangePassword, true);
+  for (const [payload, code] of [
+    [{newPassword: '12345678'}, 'DEFAULT_PASSWORD_FORBIDDEN'],
+    [{newPassword: OLD_PASSWORD}, 'PASSWORD_UNCHANGED'],
+    [{currentPassword: 'wrong', newPassword: NEW_PASSWORD}, 'INVALID_CREDENTIALS'],
+  ] as const) assert.equal((await http.post('/auth/password', payload, cookie)).json().error.code, code);
+  const changed = await http.post('/auth/password', {currentPassword: '', newPassword: NEW_PASSWORD}, cookie);
+  assert.equal(changed.statusCode, 200);
+  assert.equal(changed.json().principal.authVersion, 2);
+  assert.equal(changed.json().principal.mustChangePassword, undefined);
+  assert.equal(await f.service.resolve(first.token), null);
+  const newCookie = responseCookie(changed.headers['set-cookie']);
+  assert.notEqual(newCookie, cookie);
+  assert.equal((await http.app.inject({method: 'GET', url: '/auth/session', headers: {cookie: newCookie}})).json().principal.authVersion, 2);
+  assert.ok(await createSalesSessionAuthenticator({service: f.service, trustedOrigin: ORIGIN})({...input, headers: {cookie: newCookie}}));
+  assert.equal((await http.post('/auth/logout', {}, newCookie)).statusCode, 204);
+});
+test('forced password capacity admission fails before mutation and reports transaction completion', async () => {
+  const f = setupService({account: account({mustChangePassword: true})}), login = await f.service.login(account().loginName, OLD_PASSWORD);
+  const denied = createAuthenticationService({...f.dependencies, sessionAdmission: {async acquire() { throw Error('capacity'); }}});
+  await assert.rejects(denied.changeOwnPassword(login.token, undefined, NEW_PASSWORD), /capacity/);
+  assert.equal(f.store.accounts.get(ACCOUNT_ID)!.authVersion, 1);
+  const completed: boolean[] = [];
+  const service = createAuthenticationService({...f.dependencies, sessionAdmission: {async acquire() { return {assertValid() {}, release() {}, async complete(known) { completed.push(known); }}; }}});
+  const next = await service.changeOwnPassword(login.token, undefined, NEW_PASSWORD);
+  assert.ok(next); assert.deepEqual(completed, [true]);
+  assert.equal((await service.resolve(next.token))?.mustChangePassword, undefined);
+  await assert.rejects(service.changeOwnPassword(next.token, undefined, OLD_PASSWORD), {code: 'INVALID_AUTH_INPUT'});
+  await assert.rejects(service.changeOwnPassword(next.token, NEW_PASSWORD, '12345678'), {code: 'DEFAULT_PASSWORD_FORBIDDEN'});
+});
+test('forced password business HTTP returns 403 before executing a command; mutation failure rolls back', async t => {
+  const f = setupService({account: account({mustChangePassword: true})}), login = await f.service.login(account().loginName, OLD_PASSWORD);
+  const app = Fastify({logger: false}), business = fixture(); let authorized = false;
+  app.register(createSalesHttpPlugin({authenticate: createSalesSessionAuthenticator({service: f.service, trustedOrigin: ORIGIN}),
+    dependencies: {unitOfWork: business.store, rules: SYNTHETIC_RULES, authorization: {async assertAllowed() {authorized = true;}}, now: () => TIME, newId: kind => sid(kind, 333)}}));
+  t.after(() => app.close());
+  const rejected = await app.inject({method: 'POST', url: '/sales/commands', headers: {cookie: `${COOKIE}=${login.token}`, origin: ORIGIN, 'content-type': 'application/json'},
+    payload: exactJson({action: 'SAVE', requestKey: 'forced-denied', expectedVersion: null, draft: syntheticDraft()})});
+  assert.equal(rejected.statusCode, 403); assert.equal(rejected.json().error.code, 'PASSWORD_CHANGE_REQUIRED');
+  assert.equal(authorized, false);
+  f.store.failChange = true;
+  await assert.rejects(f.service.changeOwnPassword(login.token, undefined, NEW_PASSWORD), /after mutation/);
+  assert.equal((await f.service.resolve(login.token))?.mustChangePassword, true);
+  assert.equal(f.store.sessions.size, 1); assert.equal(f.store.accounts.get(ACCOUNT_ID)!.authVersion, 1);
 });

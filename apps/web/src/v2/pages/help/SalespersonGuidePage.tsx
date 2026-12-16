@@ -14,15 +14,13 @@ import img10 from './assets/10-replenish-mobile-order.webp';
 import img11 from './assets/11-replenish-mobile-progress.webp';
 import img12 from './assets/12-replenish-pc.webp';
 import img13 from './assets/13-product-drawer.webp';
-
 const urlOf = (rel: string): string => { try { return new URL(rel, import.meta.url).href; } catch { return rel; } };
-
 interface GuideShot { readonly id: string; readonly src: string; readonly title: string; readonly mobile?: boolean }
 const S: readonly GuideShot[] = [
   { id: '00', src: urlOf(img00), title: '第 1 步：用浏览器地址栏打开系统并收藏到常驻书签栏' },
   { id: '01', src: urlOf(img01), title: '第 2 步：登录杰威亚服饰 ERP（手机号 + 初始密码 12345678）' },
-  { id: '02', src: urlOf(img02), title: '第 3 步：点左下角「设置 → 修改密码」' },
-  { id: '03', src: urlOf(img03), title: '第 4 步：填入原密码与至少 8 位新密码完成改密' },
+  { id: '02', src: urlOf(img02), title: '第 3 步：首次登录自动进入强制改密界面' },
+  { id: '03', src: urlOf(img03), title: '第 4 步：设置至少 8 位新密码后直接进入系统' },
   { id: '03b', src: urlOf(img03b), title: '常驻入口：左侧栏最下方一键打开「操作手册」（新标签不打断当前单据）' },
   { id: '04', src: urlOf(img04), title: '库存状况表：搜款号、选仓库、看颜色尺码现存量' },
   { id: '05', src: urlOf(img05), title: '销货单列表：新增开单、按日期查历史单、改未审核草稿' },
@@ -36,10 +34,8 @@ const S: readonly GuideShot[] = [
   { id: '13', src: urlOf(img13), title: '商品信息抽屉：查看高清精修图、切换颜色、核对尺码规格' },
 ];
 const byId = (id: string): GuideShot => S.find(x => x.id === id)!;
-
 interface StepSpec { readonly tag: string; readonly title: string; readonly bullets: readonly ReactNode[]; readonly shots: readonly GuideShot[]; readonly mobilePair?: boolean }
 interface SectionSpec { readonly id: string; readonly nav: string; readonly num: string; readonly title: string; readonly desc: string; readonly tip?: { readonly warn?: boolean; readonly body: ReactNode }; readonly steps: readonly StepSpec[] }
-
 const SECTIONS: readonly SectionSpec[] = [
   {
     id: 'sec-login', nav: '1. 登录改密', num: '1', title: '浏览器打开、收藏书签栏 & 首次登录改密',
@@ -48,8 +44,8 @@ const SECTIONS: readonly SectionSpec[] = [
     steps: [
       { tag: '第 1 步', title: '把网址复制到浏览器地址栏打开，并收藏到常驻书签栏', shots: [byId('00')], bullets: [<><strong>① 打开浏览器并粘贴网址：</strong>打开电脑上的 <strong>360 浏览器 / Edge / Chrome</strong>，把登录网址 <span className="sg-code">https://1n5635n614.goho.co/v2/</span> 复制粘贴到最顶部<strong>地址栏</strong>里，按回车即可打开。</>, <><strong>② 点右侧小星星 ★ 收藏：</strong>点击地址栏最右侧的小星星图标，<strong>③ 文件夹选「书签栏 / 收藏夹栏」后点「完成」</strong>。</>, <><strong>④ 常驻书签栏：</strong>若顶部看不到书签栏，按键盘 <strong>Ctrl + Shift + B</strong> 即可常驻显示，以后一开浏览器直接点「杰威亚服饰 ERP」秒进！</>] },
       { tag: '第 2 步', title: '输入本人手机号和初始密码登录', shots: [byId('01')], bullets: [<><strong>账号：</strong>填本人 <strong>11 位手机号</strong>；<strong>初始密码：</strong><span className="sg-code">12345678</span>。</>, <>建议勾选<strong>「记住账号」</strong>（门店电脑下次免重输手机号），点蓝色<strong>「登录」</strong>进入系统。</>] },
-      { tag: '第 3 步', title: '点左下角「设置 → 修改密码」', shots: [byId('02')], bullets: [<>登录后看屏幕<strong>左下角</strong>名字旁边，点<strong>「设置」→「修改密码」</strong>。</>] },
-      { tag: '第 4 步', title: '设置至少 8 位的新密码并确认', shots: [byId('03')], bullets: [<>「原密码」填 <span className="sg-code">12345678</span>，「新密码」和「确认新密码」填本人记得住的密码（<strong>至少 8 位</strong>），点<strong>「确认修改」</strong>即可。</>] },
+      { tag: '第 3 步', title: '首次登录自动进入强制改密界面', shots: [byId('02')], bullets: [<>首次登录或管理员重置密码后，系统会要求<strong>先修改初始密码</strong>，完成后才能进入业务页面；无需填写原密码。</>] },
+      { tag: '第 4 步', title: '设置至少 8 位的新密码并确认', shots: [byId('03')], bullets: [<>「新密码」和「确认新密码」填本人记得住的密码（<strong>至少 8 位，不能为 12345678，也不能与原密码相同</strong>），点<strong>「确认修改并进入系统」</strong>，无需再次登录。日后可在左下角「设置 → 修改密码」使用原密码修改。</>] },
       { tag: '常驻入口', title: '记住左下角常驻「操作手册」，随时一键查阅', shots: [byId('03b')], bullets: [<><strong>① 固定位置：</strong>登录后任意页面，<strong>左侧导航栏最下方（账号栏正上方）</strong>都常驻着蓝色<strong>「操作手册」</strong>入口。</>, <><strong>② 新标签打开：</strong>遇到不熟的操作随时点一下，会在浏览器新标签页打开本手册，正在填的销货单或调拨单原样保留不会丢失。</>] },
     ],
   },
@@ -106,14 +102,12 @@ const SECTIONS: readonly SectionSpec[] = [
     }],
   },
 ];
-
 const QA_ITEMS = [
   { q: '密码忘了、或者登录提示密码错误怎么办？', a: '先核对账号是不是本人 11 位手机号、输入法有没有开大写或带空格。确实忘记新密码请直接联系 陈泽浩 重置。' },
   { q: '扫码枪扫吊牌没反应，或者扫出来乱码怎么办？', a: '先用鼠标点一下扫码框（确保光标在框里闪动）并把输入法切到英文状态再扫；若某款仍扫不出条码，先手搜款号录单，再把款号发给 陈泽浩 补录。' },
   { q: '点保存或提交补货时断网，页面提示「待确认 / 未确认」怎么办？', a: '千万不要新开一张单重复录！系统已自动锁住原单防重：等网络恢复后点提示条里的「查看保存进度 / 重试确认」即可自动核实，仍有疑问截图联系 陈泽浩。' },
   { q: '在电脑上忘了怎么操作，怎么随时打开这份手册？', a: '除了收藏当前微信链接，电脑端登录系统后点左侧导航栏最下方（账号栏正上方）常驻的蓝色「操作手册」入口，就能一键新标签页打开本页，不打断当前单据。' },
 ] as const;
-
 function ShotCard({ shot, eager, onOpen }: { readonly shot: GuideShot; readonly eager?: boolean; readonly onOpen: (s: GuideShot) => void }) {
   return (
     <figure className={`sg-figure${shot.mobile ? ' sg-mobile-card' : ''}`}>
@@ -125,12 +119,10 @@ function ShotCard({ shot, eager, onOpen }: { readonly shot: GuideShot; readonly 
     </figure>
   );
 }
-
 export function SalespersonGuidePage() {
   const [activeId, setActiveId] = useState<string>('sec-login');
   const [lightbox, setLightbox] = useState<GuideShot | null>(null);
   const [zoomed, setZoomed] = useState(false);
-
   useEffect(() => {
     const els = SECTIONS.map(s => document.getElementById(s.id)).filter((e): e is HTMLElement => e !== null);
     const onScroll = () => {
@@ -143,7 +135,6 @@ export function SalespersonGuidePage() {
     onScroll();
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
-
   useEffect(() => {
     if (!lightbox) return;
     const onKey = (e: KeyboardEvent) => {
@@ -156,10 +147,8 @@ export function SalespersonGuidePage() {
     window.addEventListener('keydown', onKey);
     return () => { document.body.style.overflow = ''; window.removeEventListener('keydown', onKey); };
   }, [lightbox]);
-
   const idx = lightbox ? S.findIndex(x => x.id === lightbox.id) : -1;
   const openShot = (shot: GuideShot) => { setLightbox(shot); setZoomed(false); };
-
   return (
     <div className="sg-page" id="top">
       <header className="sg-hero">
@@ -174,7 +163,6 @@ export function SalespersonGuidePage() {
           <a className="sg-hero__cta" href="/v2/">进入新版系统登录 →</a>
         </div>
       </header>
-
       <nav className="sg-nav-wrap" aria-label="章节导航">
         <div className="sg-nav">
           {SECTIONS.map(s => (
@@ -182,17 +170,15 @@ export function SalespersonGuidePage() {
           ))}
         </div>
       </nav>
-
       <main className="sg-main">
         <section className="sg-notice" aria-label="重要通知">
           <div className="sg-notice__head"><span className="sg-notice__badge">置顶必读</span><span>上线重要通知（请每位门店同事先看这 3 条）</span></div>
           <ol className="sg-notice__list">
-            <li className="sg-notice__item"><span className="sg-notice__num">1</span><div><strong>一人一号 &amp; 首次登录必改密码：</strong>账号是本人<strong>手机号</strong>，初始密码 <span className="sg-code">12345678</span>，首次登录请第一时间改密；请务必用本人账号操作，方便后续准确核算个人销售业绩。任何问题联系 <strong>陈泽浩</strong>。</div></li>
+            <li className="sg-notice__item"><span className="sg-notice__num">1</span><div><strong>一人一号 &amp; 首次登录必改密码：</strong>账号是本人<strong>手机号</strong>，初始密码 <span className="sg-code">12345678</span>，首次登录必须先改密才能进入系统；请务必用本人账号操作，方便后续准确核算个人销售业绩。任何问题联系 <strong>陈泽浩</strong>。</div></li>
             <li className="sg-notice__item"><span className="sg-notice__num">2</span><div><strong>补货链接切换：</strong><span className="sg-highlight">旧的补货链接后续停用，明天起统一使用新的补货链接</span>（也可在电脑端「库存管理 → 补货表」提交）。</div></li>
             <li className="sg-notice__item"><span className="sg-notice__num">3</span><div><strong>销货单每日审结：</strong><span className="sg-highlight">每天晚上 22:00 前尽量把当天门店的销货单做完并审核</span>（核对无误点「保存并审核」，审核完库存才会变动；遇低价、非赠品 0 元或库存不足时仅保存草稿，交由仓库/财务/管理员审核）。</div></li>
           </ol>
         </section>
-
         {SECTIONS.map(sec => (
           <section className="sg-section" id={sec.id} key={sec.id}>
             <div className="sg-section__head"><span className="sg-section__num">{sec.num}</span><h2 className="sg-section__title">{sec.title}</h2></div>
@@ -221,15 +207,12 @@ export function SalespersonGuidePage() {
             </div>
           </section>
         ))}
-
         <footer className="sg-footer">
           <div>杰威亚服饰 ERP · 门店营业员操作手册</div>
           <div>使用过程中如有任何账号、条码、库存或单据疑问，请联系 <strong>陈泽浩</strong> 处理</div>
         </footer>
       </main>
-
       <button type="button" className="sg-back-top" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>↑ 顶部</button>
-
       {lightbox ? (
         <div className="sg-lightbox" role="dialog" aria-modal="true" aria-label={lightbox.title} onClick={e => { if (e.target === e.currentTarget) { setLightbox(null); setZoomed(false); } }}>
           <div className="sg-lightbox__bar">

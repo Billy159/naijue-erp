@@ -52,6 +52,7 @@ export function createProductMediaHttpPlugin(options: ProductMediaHttpOptions): 
     app.addHook('onError', async request => { await finish(request); });
     app.addHook('onRequestAbort', async request => { await finish(request); });
     app.setErrorHandler((error, request, reply) => {
+      if (error instanceof DomainError && error.code === "PASSWORD_CHANGE_REQUIRED") return reply.code(403).send({error: {code: error.code, message: error.message}});
       if (error instanceof CapacityAdmissionRejected) {
         observeRequestStage("HANDLER", { code: error.code });
         return reply.header('Retry-After', String(error.retryAfterSeconds)).code(503).send({error: {code:error.code,message:error.message}});

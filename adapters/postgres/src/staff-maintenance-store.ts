@@ -10,7 +10,7 @@ const nullableId = (v: unknown): string | null => v === null ? null : uuid(v);
 function accountRecord(r: Record<string, unknown>): AccountMaintenanceRecord {
   const createdAt = stringValue(r.created_at), updatedAt = stringValue(r.updated_at);
   requireDomain(Number.isFinite(Date.parse(createdAt)) && Number.isFinite(Date.parse(updatedAt)), "INVALID_DATABASE_VALUE", "Actual account timestamps required");
-  return { id: uuid(r.id), staffId: uuid(r.staff_id), loginName: stringValue(r.login_name), loginEnabled: booleanValue(r.login_enabled), authVersion: versionFromSql(r.auth_version), version: versionFromSql(r.version), createdAt, updatedAt };
+  return { ...(r.must_change_password === undefined ? {} : {mustChangePassword: booleanValue(r.must_change_password)}), id: uuid(r.id), staffId: uuid(r.staff_id), loginName: stringValue(r.login_name), loginEnabled: booleanValue(r.login_enabled), authVersion: versionFromSql(r.auth_version), version: versionFromSql(r.version), createdAt, updatedAt };
 }
 function staffRecord(r: Record<string, unknown>): StaffMaintenanceRecord {
   const role = stringValue(r.role);
@@ -36,7 +36,7 @@ class StaffSqlTransaction implements StaffMaintenanceTransaction {
     requireDomain(this.loaded === undefined, "TRANSACTION_SCOPE", "One staff root per command"); entityId("staff", id); this.loaded = id;
     // The shared administrator mutex is already held. Account -> staff matches
     // standalone account maintenance; a linked account cannot be rebound here.
-    const accounts = (await this.query(`SELECT id,staff_id,login_name,login_enabled,auth_version,version,${sqlUtcTimestamp("created_at")} AS created_at,${sqlUtcTimestamp("updated_at")} AS updated_at
+    const accounts = (await this.query(`SELECT id,staff_id,login_name,login_enabled,must_change_password,auth_version,version,${sqlUtcTimestamp("created_at")} AS created_at,${sqlUtcTimestamp("updated_at")} AS updated_at
       FROM naijue_erp.user_account WHERE staff_id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [[id]])).rows;
     const staff = (await this.query("SELECT id,name,role,roles,hall_id,contact,employment_status,to_jsonb(staff)->>'departure_date' AS departure_date,version FROM naijue_erp.staff WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE", [[id]])).rows;
     requireDomain(accounts.length <= 1 && staff.length <= 1 && (staff.length === 1 || accounts.length === 0), "INVALID_DATABASE_VALUE", "Actual staff/account ownership must be unique");
@@ -80,10 +80,10 @@ class StaffSqlTransaction implements StaffMaintenanceTransaction {
     requireDomain(previous !== null || passwordHash !== null, "INVALID_CREDENTIAL_PROVIDER", "New account requires a current password encoding");
     if (passwordHash !== null) requireDomain(/^naijue:scrypt:1:32768:8:1:[0-9a-f]{32}:[0-9a-f]{128}$/.test(passwordHash), "INVALID_CREDENTIAL_PROVIDER", "Supported password encoding required");
     try {
-      const result = previous ? await this.query(`UPDATE naijue_erp.user_account SET login_name=$3,login_enabled=$4,auth_version=$5,version=$6,updated_at=$8::timestamptz${passwordHash !== null ? ",password_hash=$11,login_password=$12" : ""}
+      const result = previous ? await this.query(`UPDATE naijue_erp.user_account SET login_name=$3,login_enabled=$4,auth_version=$5,version=$6,updated_at=$8::timestamptz${passwordHash !== null ? ",password_hash=$11,login_password=$12,must_change_password=$13" : ""}
         WHERE id=$1::uuid AND staff_id=$2::uuid AND auth_version=$9 AND version=$10 AND created_at=$7::timestamptz`,
-      [next.id, next.staffId, next.loginName, next.loginEnabled, next.authVersion, next.version, next.createdAt, next.updatedAt, previous.authVersion, previous.version, ...(passwordHash !== null ? [passwordHash, loginPassword] : [])])
-        : await this.query("INSERT INTO naijue_erp.user_account(id,staff_id,login_name,login_enabled,auth_version,version,created_at,updated_at,password_hash,login_password) VALUES($1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz,$9,$10)",
+      [next.id, next.staffId, next.loginName, next.loginEnabled, next.authVersion, next.version, next.createdAt, next.updatedAt, previous.authVersion, previous.version, ...(passwordHash !== null ? [passwordHash, loginPassword, next.mustChangePassword === true] : [])])
+        : await this.query("INSERT INTO naijue_erp.user_account(id,staff_id,login_name,login_enabled,must_change_password,auth_version,version,created_at,updated_at,password_hash,login_password) VALUES($1,$2,$3,$4,true,$5,$6,$7::timestamptz,$8::timestamptz,$9,$10)",
           [next.id, next.staffId, next.loginName, next.loginEnabled, next.authVersion, next.version, next.createdAt, next.updatedAt, passwordHash, loginPassword]);
       requireDomain(result.rowCount === 1, "VERSION_CONFLICT", "Linked account changed");
       if (previous) await this.query("UPDATE naijue_erp.auth_session SET revoked_at=$2::timestamptz WHERE account_id=$1::uuid AND revoked_at IS NULL", [next.id, next.updatedAt]);

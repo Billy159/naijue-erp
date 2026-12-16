@@ -150,6 +150,7 @@ try {
     } finally {
       await ownedPool.dispose();
     }
+    await (await import('../tests/password-change-postgres-verification.test.ts')).verifyPasswordChangePostgres(targetPool, fs.readFileSync(path.join(MIGRATIONS_DIR, '0038_user_account_must_change_password.sql'), 'utf8'));
     console.log(JSON.stringify({ status: 'POSTGRES_SCHEMA_VERIFIED', migrations: files, ...counts }));
   } finally {
     await targetPool.end();

@@ -32,7 +32,12 @@
 .nj-settings-muted { color: var(--nj-color-text-muted); }
 .nj-settings-strong { font-weight: var(--nj-font-weight-medium); color: var(--nj-color-text); }
 .nj-settings-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; white-space: pre; }
-.nj-settings-pwd-cell { display: inline-flex; align-items: center; gap: 8px; }
+.nj-settings-copy-cell { display: inline-flex; align-items: center; gap: 6px; }
+.nj-settings-copy-button { width: 22px; height: 22px; flex: 0 0 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: #92969e; opacity: 0; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+td:hover .nj-settings-copy-button, .nj-settings-copy-button:focus-visible, .nj-settings-copy-button.is-copied { opacity: 1; }
+.nj-settings-copy-button:hover { color: #626771; background: #f0f1f3; }
+.nj-settings-copy-button.is-copied { color: #27995b; }
+@media (hover: none) { .nj-settings-copy-button { opacity: .6; } }
 .nj-settings-row-actions { display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
 .nj-native-table th.nj-settings-credit-col, .nj-native-table td.nj-settings-credit-col { padding-right: 28px; min-width: 148px; }
 .nj-native-table th.nj-settings-sticky-wide, .nj-native-table td.nj-settings-sticky-wide { width: 92px; min-width: 92px; padding-left: 12px; padding-right: 12px; }

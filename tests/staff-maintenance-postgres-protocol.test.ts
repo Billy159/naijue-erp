@@ -133,6 +133,8 @@ test("staff PG credential protocol: preliminary key/current-authority transactio
     assert.match(accountUpdate.sql, /password_hash=\$11,login_password=\$12/);
     assert.equal(accountUpdate.values[10], encoded);
     assert.equal(accountUpdate.values[11], "synthetic-password-only");
+    assert.match(accountUpdate.sql, /must_change_password=\$13/);
+    assert.equal(accountUpdate.values[12], true);
     const audit = f.calls.find(c => c.sql.includes("maintenance:audit"))!;
     assert.ok(!JSON.stringify(audit.values).includes("synthetic-password-only"));
     assert.equal(f.calls.filter(c => c.sql.includes("maintenance:complete")).length, 1);

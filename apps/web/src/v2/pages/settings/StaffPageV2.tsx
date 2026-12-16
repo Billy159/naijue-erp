@@ -1,3 +1,4 @@
+import { copyStaffText } from './staff-copy.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { LatestQuery, type QuerySnapshot } from '../../../loading/latest-query.ts';
 import type { SettingsAuditTarget } from '../../../settings/audit/contracts.ts';
@@ -11,14 +12,12 @@ import { UiAlertBar, UiButton, UiCellLink, UiCheckbox, UiDataTable, UiDescriptio
 import { SettingsAuditDrawerV2, SettingsBinaryMultiFilter, SettingsEditorDrawer, SettingsField, SettingsInstantFilterBar, toDirectoryChoices, useDebouncedCallback, useDetailLoader, useSettingsDirectory, useSettingsNotice, useUncertainAutoRecover } from './SettingsShell.tsx';
 import type { StaffRouteState } from './routes-core.ts';
 import { buildRolePermissionPreview, canWriteSettings, createSettingsAuditCapability, isAccessHttpError, makeRequestKey, readSettingsErrorMessage, SETTINGS_PAGE_SIZES, SETTINGS_ROLES, shouldIgnoreRowClick, toSettingsPageSize } from './settings-shared.ts';
-
 const ROLE_FILTER_OPTS = SETTINGS_ROLES.map(r => ({ value: r.value, label: r.label }));
 const LOGIN_MULTI_CHOICES = [{ value: 'open', label: '已开通' }, { value: 'closed', label: '已关闭' }] as const;
 const LOGIN_ENABLED_OPTS = [{ value: 'true', label: '已开通' }, { value: 'false', label: '已关闭' }] as const;
 const EMP_MULTI_CHOICES = [{ value: '在职', label: '在职员工' }, { value: '离职', label: '离职员工' }] as const;
 const IDLE = Object.freeze({ phase: 'idle' as const, request: null, success: null, error: null }), NO_SUB = () => () => {};
 type Queries = { list: LatestQuery<StaffSettingsQuery, StaffSettingsPage>; detail: LatestQuery<{ id: string }, StaffSettingsRecord | null> };
-
 export function StaffPageV2({ session, principal, configuration, registerLeaveGuard }: V2RegisteredPageProps<StaffRouteState>) {
   const scope = useMemo(() => session.reads.createScope(`v2-settings-staff:${principal.accountId}`), [session, principal.accountId]);
   useEffect(() => () => scope.dispose(), [scope]);
@@ -35,7 +34,6 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
       : !workspace.canLeave() ? { canLeave: false, forceDiscard: () => { workspace.getSnapshot()?.discard(); workspace.close(); } } : { canLeave: true });
     return () => registerLeaveGuard(() => ({ canLeave: true }));
   }, [registerLeaveGuard, workspace]);
-
   const [view] = useState(() => workspace.getViewState() ?? createStaffSettingsViewState()), [binding, setBinding] = useState<{ scope: typeof scope; queries: Queries } | null>(null);
   useEffect(() => { if (!scope.active) return; const queries: Queries = { list: new LatestQuery({ scope, execute: r => reader.readList(r) }), detail: new LatestQuery({ scope, execute: r => reader.readDetail(r) }) }; setBinding({ scope, queries }); void queries.list.run(view.executed); return () => { queries.list.dispose(); queries.detail.dispose(); }; }, [scope, reader, view]);
   const queries = binding?.scope === scope ? binding.queries : null;
@@ -45,7 +43,7 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
   const [selected, setSelected] = useState<{ id: string; intent: StaffEditorIntent } | null>(null);
   const [auditModal, setAuditModal] = useState<{ open: boolean; target?: SettingsAuditTarget; label?: string }>({ open: false });
   const { notice, showNotice, clearNotice } = useSettingsNotice();
-  const [copiedId, setCopiedId] = useState<string | null>(null), [redacted, setRedacted] = useState(false), [, redraw] = useReducer(v => v + 1, 0), [resetEpoch, bumpReset] = useReducer(v => v + 1, 0), tableRef = useRef<HTMLDivElement>(null), lastOp = useRef<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null), [redacted, setRedacted] = useState(false), [, redraw] = useReducer(v => v + 1, 0), [resetEpoch, bumpReset] = useReducer(v => v + 1, 0), tableRef = useRef<HTMLDivElement>(null), lastOp = useRef<string | null>(null);
   const denied = list.phase === 'error' && isAccessHttpError(list.error);
   useEffect(() => { if (denied) setRedacted(true); else if (list.phase === 'success') setRedacted(false); }, [denied, list.phase]);
   useEffect(() => { const err = list.error ?? detail.error; if (isAccessHttpError(err)) { if (err.kind === 'forbidden' && workspace.hasUnresolvedWrite()) return; if (err.kind === 'unauthenticated') workspace.dispose(); scope.dispose(); onAccessFailure(err.kind); } }, [list.error, detail.error, workspace, scope, onAccessFailure]);
@@ -66,7 +64,13 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
   const closeEditor = useCallback(() => { if (!workspace.close()) return; setSelected(null); queries?.detail.cancel(); }, [workspace, queries]);
   const onLoaded = useCallback((rec: StaffSettingsRecord) => { workspace.open(rec, selected?.intent ?? 'edit'); setSelected(null); queries?.detail.cancel(); }, [selected, workspace, queries]);
   const openTarget = (id: string | null, intent: StaffEditorIntent = 'edit') => { if (!id && !canWrite) return; if (intent !== 'edit' && !canWrite) return; if (id) { setSelected({ id, intent }); void queries?.detail.run({ id }); } else workspace.open(null); };
-  const copyPwd = (r: StaffSettingsRecord) => { const pwd = r.account?.loginPassword; if (pwd && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) void navigator.clipboard.writeText(pwd).then(() => { setCopiedId(r.id); setTimeout(() => setCopiedId(p => (p === r.id ? null : p)), 1600); }).catch(() => {}); };
+  const copyCell = (r: StaffSettingsRecord, field: 'name' | 'loginName' | 'loginPassword', text: string, label: string) => {
+    const key = `${r.id}:${field}`, copied = copiedKey === key;
+    return <span className="nj-settings-copy-cell"><span>{text}</span><button type="button" className={`nj-settings-copy-button${copied ? ' is-copied' : ''}`} title={copied ? '已复制' : label} aria-label={copied ? '已复制' : label}
+      onClick={event => { event.stopPropagation(); void copyStaffText(text).then(() => { setCopiedKey(key); setTimeout(() => setCopiedKey(value => value === key ? null : value), 1600); }).catch(() => {}); }}>
+      {copied ? <span aria-hidden="true">✓</span> : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>}
+    </button></span>;
+  };
   const hallChoices = useMemo(() => toDirectoryChoices(halls, view.hall, true, principal.hallId), [halls, view.hall, principal.hallId]);
   const cur = redacted || denied ? null : list.success, data = cur?.data, applied = list.request?.parameters ?? cur?.parameters ?? view.executed, loading = list.phase === 'loading', draft = view.draft, rows = data?.items ?? [];
   const searchDebounce = useDebouncedCallback((nextSearch: string) => {
@@ -74,7 +78,6 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
     run({ ...view.draft, search: nextSearch, page: 1, pageSize: view.executed.pageSize });
   }, 250);
   if (!scope.active || list.phase === 'disposed') return null;
-
   const applyInstant = (patch: Partial<StaffSettingsQuery>) => {
     searchDebounce.cancel();
     view.draft = { ...view.draft, ...patch };
@@ -91,9 +94,9 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
   };
   const hasActiveFilter = Boolean(draft.search.trim() || draft.role || draft.hallId || draft.employmentStatus !== '在职' || draft.loginStatus);
   const columns: readonly UiDataColumn<StaffSettingsRecord>[] = [
-    { key: 'name', header: '姓名', render: r => <span className="nj-settings-strong">{r.name}</span> },
-    { key: 'loginName', header: '登录账号', className: 'nj-tabular', render: r => r.account?.loginName ?? <span className="nj-settings-muted">未开通</span> },
-    { key: 'loginPassword', header: '登录密码', render: r => r.account === null ? <span className="nj-settings-muted">—</span> : !r.account.loginPassword ? <span className="nj-settings-muted">未记录</span> : <span className="nj-settings-pwd-cell"><span className="nj-settings-mono">{r.account.loginPassword}</span><UiCellLink aria-label={`复制${r.name}的登录密码`} onClick={() => copyPwd(r)}>{copiedId === r.id ? '已复制' : '复制'}</UiCellLink></span> },
+    { key: 'name', header: '姓名', render: r => <span className="nj-settings-strong">{copyCell(r, 'name', r.name, '复制姓名')}</span> },
+    { key: 'loginName', header: '登录账号', className: 'nj-tabular', render: r => r.account ? copyCell(r, 'loginName', r.account.loginName, '复制登录账号') : <span className="nj-settings-muted">未开通</span> },
+    { key: 'loginPassword', header: '登录密码', render: r => r.account === null ? <span className="nj-settings-muted">—</span> : !r.account.loginPassword ? <span className="nj-settings-muted">未记录</span> : <span className="nj-settings-mono">{copyCell(r, 'loginPassword', r.account.loginPassword, '复制登录密码')}</span> },
     { key: 'roles', header: '角色', render: r => { const ls = r.roles?.length ? r.roles : (r.role ? [r.role] : []); return ls.length ? ls.map(v => SETTINGS_ROLES.find(x => x.value === v)?.label ?? '未配置').join(' / ') : <span className="nj-settings-muted">未配置</span>; } },
     { key: 'hall', header: '所属营业厅', render: r => r.hall ? (r.hall.name ?? '名称未提供') : <span className="nj-settings-muted">—</span> },
     { key: 'employmentStatus', header: '员工状态', render: r => <UiStatusTag tone={r.employmentStatus === '在职' ? 'success' : 'neutral'} label={r.employmentStatus} /> },
@@ -163,7 +166,6 @@ export function StaffPageV2({ session, principal, configuration, registerLeaveGu
     </UiListPage>
   );
 }
-
 function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; readonly detail: LatestQuery<{ id: string }, StaffSettingsRecord | null> | null; readonly selected: { id: string; intent: StaffEditorIntent } | null; readonly halls: readonly SettingsReference[]; readonly currentHallId: string | null; readonly canWrite: boolean; readonly canViewAudit: boolean; readonly onOpenRecordAudit: (rec: StaffSettingsRecord) => void; readonly onLoaded: (rec: StaffSettingsRecord) => void; readonly onClose: () => void }) {
   const { editor, detail, selected, canWrite } = p;
   const loader = useDetailLoader(detail, !editor && Boolean(selected), d => d, p.onLoaded);
@@ -180,7 +182,6 @@ function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; r
   }, [state?.write, state?.readback.phase, editor, p.onClose]);
   useUncertainAutoRecover(state?.write.phase ?? 'idle', state?.write.original?.requestKey, () => { void editor?.recover(); });
   const hallChoices = useMemo(() => toDirectoryChoices(p.halls, state?.draft?.hall ?? null, true, p.currentHallId), [p.halls, state?.draft?.hall, p.currentHallId]);
-
   if (!editor) {
     if (selected && selected.intent !== 'edit') {
       const leave = selected.intent === 'LEAVE';
@@ -201,7 +202,6 @@ function StaffDrawerHost(p: { readonly editor: StaffSettingsController | null; r
     );
   }
   if (!state || state.disposed || !state.draft) return null;
-
   const d = state.draft, rec = editor.record, editing = editor.intent === 'edit', hadAcc = Boolean(rec?.account), writable = editor.writesEnabled, locked = editor.locked || !writable, submitting = state.write.phase === 'submitting' || state.write.phase === 'recovering';
   const cancel = () => { if (editor.requestClose()) p.onClose(); };
   if (!editing) {
