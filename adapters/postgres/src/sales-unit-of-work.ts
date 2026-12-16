@@ -177,13 +177,11 @@ class PostgresSalesTransaction implements SalesTransaction {
     this.anchorProfile = anchorProfile;
     this.runtime27 = runtime27;
     if (enforceNegativeStockPolicy) {
-      this.getWarehouseAllowNegativeStock = async (warehouseId: EntityId<"warehouse">): Promise<boolean> => {
+      this.getWarehouseAllowNegativeStock = async (_warehouseId: EntityId<"warehouse">): Promise<boolean> => {
         requireDomain(this.active && this.sales && this.balancesLocked, "TRANSACTION_SCOPE", "Lock balances before negative-stock policy lookup");
-        const rows = (await this.query(
-          "/* sales:negative-stock-policy */ SELECT h.allow_negative_stock FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id = w.hall_id WHERE w.id = $1::uuid LIMIT 2",
-          [warehouseId],
-        )).rows;
-        return rows.length === 1 && rows[0]!.allow_negative_stock === true;
+        // Sales orders allow negative-stock approval across all halls for authorized approvers
+        // (ADMIN / WAREHOUSE / FINANCE) with mandatory secondary confirmation (confirmNegativeStock: true).
+        return true;
       };
     }
     this.standardCatalogue = runtime27 ? createStandardCatalogue27TransactionProof(client, runtime27, () => requireDomain(this.active, 'TRANSACTION_CLOSED', 'Runtime27 catalogue cannot outlive original transaction')) : undefined;
@@ -195,11 +193,11 @@ class PostgresSalesTransaction implements SalesTransaction {
     this.nativeFacts = new PostgresNativeSalesFacts(this.standardCatalogue?.query ?? ((sql, values) => this.query(sql, values)), salesId => {
       requireDomain(this.active && this.receiptActor !== undefined && this.sales?.id === salesId,
         "TRANSACTION_SCOPE", "Native facts require the original bound sales actor and target in an active transaction");
-    }, () => [...this.previousLines.values()].filter(line => line.isCurrent).map(line => ({ id: line.id, skuId: line.skuId, snapshot: line.snapshot })), this.standardCatalogue?.verifier ?? verifier, historicalCustomers, () => this.identity?.role ?? null);
+    }, () => [...this.previousLines.values()].filter(line => line.isCurrent).map(line => ({ id: line.id, skuId: line.skuId, snapshot: line.snapshot })), this.standardCatalogue?.verifier ?? verifier, historicalCustomers, () => this.identity?.role ?? null, () => Boolean(this.identity?.roles?.includes("FINANCE")));
     this.specificationNativeFacts = this.standardCatalogue ? new PostgresNativeSalesFacts(this.standardCatalogue.query, salesId => {
       requireDomain(this.active && this.specificationResolved && this.receiptActor !== undefined && this.sales?.id === salesId,
         'TRANSACTION_SCOPE', 'Native proposal facts require the original resolved SAVE target');
-    }, () => [...this.previousLines.values()].filter(l => l.isCurrent).map(l => ({ id: l.id, skuId: l.skuId, snapshot: l.snapshot })), this.standardCatalogue.verifier, historicalCustomers, () => this.identity?.role ?? null) : undefined;
+    }, () => [...this.previousLines.values()].filter(l => l.isCurrent).map(l => ({ id: l.id, skuId: l.skuId, snapshot: l.snapshot })), this.standardCatalogue.verifier, historicalCustomers, () => this.identity?.role ?? null, () => Boolean(this.identity?.roles?.includes("FINANCE"))) : undefined;
   }
   async resolveDocumentSkus(input: DocumentSpecificationResolution): Promise<readonly EntityId<'sku'>[]> {
     await this.assertOrdinaryOrigin();
@@ -310,7 +308,7 @@ class PostgresSalesTransaction implements SalesTransaction {
     const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
     const effectiveRole = effectiveOperationalRole({ role: stringValue(row.role), roles: roles ?? undefined }) ?? stringValue(row.role);
     this.identity = Object.freeze({ accountId: nativeAccountId, staffId: id("staff", row.staff_id), loginEnabled: booleanValue(row.login_enabled),
-      role: effectiveRole, employmentStatus: stringValue(row.employment_status), hallId, hallEnabled });
+      role: effectiveRole, ...(roles ? { roles } : {}), employmentStatus: stringValue(row.employment_status), hallId, hallEnabled });
     this.identityLoaded = true;
     return this.identity;
   }

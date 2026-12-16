@@ -41,7 +41,9 @@ export function createSourceConfirmedCurrentFormAuthorization(): CurrentFormAuth
       entityId("staff", identity.staffId);
       const hallId = identity.hallId === null ? null
         : typeof identity.hallId === "string" ? entityId("hall", identity.hallId) : denied();
-      if (hallId !== actor.hallId || (identity.role !== "ADMIN" && identity.role !== "WAREHOUSE" && identity.role !== "SALESPERSON")
+      const isFinanceWarehouseStock = identity.role === "FINANCE" && intent.kind === "warehouse-stock";
+      if (hallId !== actor.hallId
+        || (!isFinanceWarehouseStock && identity.role !== "ADMIN" && identity.role !== "WAREHOUSE" && identity.role !== "SALESPERSON")
         || (identity.role === "SALESPERSON" && hallId === null)) denied();
       formContext(intent);
       return Object.freeze({ kind: "all" as const });

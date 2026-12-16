@@ -146,3 +146,31 @@ test('unknown source sales hall grants no salesperson action through warehouse o
  const document={...syntheticDraft(),header:{...syntheticDraft().header,hallId:null}};
  for(const action of ['SAVE','APPROVE','UNAPPROVE','VOID'] as const) assert.throws(()=>assertSalesActionAllowed(actor,action,document,syntheticSalesIdentity()),{code:'FORBIDDEN'});
 });
+
+test("sales action policy: FINANCE may approve/unapprove across halls (including batch approve) but cannot save or void", async () => {
+  const finActor: ActorContext = { accountId: sid("account", 88), hallId: null };
+  const finIdentity = syntheticSalesIdentity({ accountId: finActor.accountId, role: "FINANCE", roles: ["FINANCE"], hallId: null, hallEnabled: null });
+  const targetDoc = document({ hallId: sid("hall", 99), createdByAccountId: sid("account", 99) });
+  assert.doesNotThrow(() => assertSalesActionAllowed(finActor, "APPROVE", targetDoc, finIdentity));
+  assert.doesNotThrow(() => assertSalesActionAllowed(finActor, "UNAPPROVE", targetDoc, finIdentity));
+  assert.throws(() => assertSalesActionAllowed(finActor, "SAVE", targetDoc, finIdentity), { code: "FORBIDDEN" });
+  assert.throws(() => assertSalesActionAllowed(finActor, "SAVE", syntheticDraft(), finIdentity), { code: "FORBIDDEN" });
+  assert.throws(() => assertSalesActionAllowed(finActor, "VOID", targetDoc, finIdentity), { code: "FORBIDDEN" });
+
+  // Multi-role FINANCE + SALESPERSON can approve/unapprove across halls and still save/void own drafts
+  const dualIdentity = syntheticSalesIdentity({ role: "SALESPERSON", roles: ["FINANCE", "SALESPERSON"] });
+  assert.doesNotThrow(() => assertSalesActionAllowed(actor, "APPROVE", targetDoc, dualIdentity));
+  assert.doesNotThrow(() => assertSalesActionAllowed(actor, "UNAPPROVE", targetDoc, dualIdentity));
+  assert.doesNotThrow(() => assertSalesActionAllowed(actor, "SAVE", document(), dualIdentity));
+  assert.throws(() => assertSalesActionAllowed(actor, "SAVE", targetDoc, dualIdentity), { code: "FORBIDDEN" });
+
+  // End-to-end service check: pure FINANCE can approve, batch-approve, and unapprove a salesperson's saved draft
+  const f = actionFixture();
+  await f.service.execute(save());
+  f.store.seedIdentity(finIdentity);
+  const approved = await f.service.execute({ action: "APPROVE", actor: finActor, requestKey: "fin-batch-approve", expectedVersion: version(1), salesId: ids.sales, batchApprove: true });
+  assert.equal(approved.status, "APPROVED");
+  const unapproved = await f.service.execute({ action: "UNAPPROVE", actor: finActor, requestKey: "fin-unapprove", expectedVersion: approved.version, salesId: ids.sales });
+  assert.equal(unapproved.status, "DRAFT");
+  await assert.rejects(() => f.service.execute({ action: "VOID", actor: finActor, requestKey: "fin-void", expectedVersion: unapproved.version, salesId: ids.sales }), { code: "FORBIDDEN" });
+});

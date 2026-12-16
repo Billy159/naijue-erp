@@ -382,7 +382,7 @@ export function SalesReadBodyV2(p: {
                                 <span
                                   className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right${stockHint.blocking ? '' : ' nj-err-bubble--warning'}`}
                                   role="status"
-                                  title={`当前库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件`}
+                                  title={`当前库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件；审核时将弹出二次确认`}
                                 >
                                   当前库存 {stockHint.currentStock} 件
                                 </span>

@@ -208,4 +208,20 @@ describe("negative-stock approval policy", () => {
     assert.ok(lastAddCol > 0 && firstDisable > 0 && firstUpdate > 0 && firstEnable > 0);
     assert.ok(lastAddCol < firstDisable && firstDisable < firstUpdate && firstUpdate < firstEnable);
   });
+
+  it("allows sales negative-stock approval with secondary confirmation across all halls while preserving transfer hall policy and draft-save hints", () => {
+    const salesUow = fs.readFileSync(path.join(process.cwd(), "adapters/postgres/src/sales-unit-of-work.ts"), "utf8");
+    const transferUow = fs.readFileSync(path.join(process.cwd(), "adapters/postgres/src/transfer-unit-of-work.ts"), "utf8");
+    assert.ok(!salesUow.includes("SELECT h.allow_negative_stock"), "sales UoW must not hard-block negative stock by hall switch");
+    assert.ok(transferUow.includes("SELECT h.allow_negative_stock"), "transfer UoW must keep hall allow_negative_stock enforcement unchanged");
+
+    const salesDrawer = fs.readFileSync(path.join(process.cwd(), "apps/web/src/v2/pages/sales/SalesDetailDrawerV2.tsx"), "utf8");
+    const salesBody = fs.readFileSync(path.join(process.cwd(), "apps/web/src/v2/pages/sales/SalesEditableBodyV2.tsx"), "utf8");
+    assert.ok(salesDrawer.includes("仍可正常保存草稿"), "SalesDetailDrawerV2 must explicitly inform users that negative-stock drafts can be saved");
+    assert.ok(salesBody.includes("可保存"), "SalesEditableBodyV2 row stock bubble must explicitly indicate draft saving is allowed");
+    assert.ok(!salesDrawer.includes("blocking: !stockSnap.allowNegativeStock"), "SalesDetailDrawerV2 must not show blocking red stock errors");
+
+    const m0029 = fs.readFileSync(path.join(process.cwd(), "adapters/postgres/migrations/0029_finance_sales_approve.sql"), "utf8");
+    assert.ok(m0029.includes("'FINANCE' = ANY(actor.roles)") && m0029.includes("command IN ('APPROVE', 'UNAPPROVE')"));
+  });
 });

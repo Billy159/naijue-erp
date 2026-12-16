@@ -1678,9 +1678,9 @@ export function SalesEditableBodyV2(p: {
                               <span
                                 className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right${stockHint.blocking ? '' : ' nj-err-bubble--warning'}`}
                                 role="status"
-                                title={`${draft.warehouse?.name ?? '当前出库仓'}库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件`}
+                                title={`${draft.warehouse?.name ?? '当前出库仓'}库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件；负库存仍可正常保存草稿，审核时需二次确认`}
                               >
-                                当前库存 {stockHint.currentStock} 件
+                                库存 {stockHint.currentStock} 件（可保存）
                               </span>
                             ) : null}
                           </div>

@@ -6,6 +6,7 @@ import { businessDate } from '../../domain/src/values.ts';
 import { applyInventoryEntry, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
+import { hasAnyStaffRole } from "../../domain/src/roles.ts";
 import type { InventoryLedgerRow } from "../../domain/src/inventory.ts";
 import { checkedQuantity, entityId, minorAmount, nextVersion, version } from "../../domain/src/values.ts";
 import type { EntityId } from "../../domain/src/values.ts";
@@ -133,9 +134,9 @@ export function createSalesService(dependencies: SalesDependencies): {
           ? await tx.getCurrentSalesIdentity(command.actor.accountId) : undefined;
         if (command.action === "APPROVE" && command.batchApprove === true) {
           requireDomain(
-            currentIdentity !== undefined && (currentIdentity.role === "ADMIN" || currentIdentity.role === "WAREHOUSE"),
+            currentIdentity !== undefined && hasAnyStaffRole(currentIdentity, "ADMIN", "WAREHOUSE", "FINANCE"),
             "FORBIDDEN",
-            "销货单批量审核仅限管理员与仓库人员操作",
+            "销货单批量审核仅限管理员、仓库人员与财务人员操作",
           );
           if (options?.shouldAbort?.()) throw new DomainError("BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
         }

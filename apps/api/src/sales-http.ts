@@ -8,6 +8,7 @@ import type { FastifyPluginAsync } from "fastify";
 import type { ActorContext, SalesDependencies } from "../../../packages/application/src/ports.ts";
 import { createSalesService } from "../../../packages/application/src/sales-service.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { entityId, version } from "../../../packages/domain/src/values.ts";
 import { executeBatchApprove, parseBatchApproveRequest, trackClientDisconnect } from "./batch-approve.ts";
 import { assertNoQuery, parseRequestKey, parseSalesCommand } from "./input.ts";
@@ -16,7 +17,7 @@ import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaTyp
 export type SalesAuthenticationInput = HttpAuthenticationInput;
 export interface SalesHttpOptions {
   readonly authenticate: (input: SalesAuthenticationInput) => Promise<ActorContext | null>;
-  readonly authenticateBatchApprove?: (input: SalesAuthenticationInput) => Promise<{ readonly accountId: string; readonly hallId: string | null; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON" } | null>;
+  readonly authenticateBatchApprove?: (input: SalesAuthenticationInput) => Promise<{ readonly accountId: string; readonly hallId: string | null; readonly role: "ADMIN" | "FINANCE" | "WAREHOUSE" | "SALESPERSON"; readonly roles?: readonly string[] } | null>;
   readonly dependencies: SalesDependencies;
   readonly preparation?: { prepareCreate(actor: ActorContext, proposal: NativeSalesCreateProposal): Promise<SalesDraft> };
   readonly existingPreparation?: { prepareExisting(actor: ActorContext, proposal: NativeSalesExistingProposal): Promise<NativeSalesExistingPrepared> };
@@ -106,13 +107,13 @@ export function createSalesHttpPlugin(options: SalesHttpOptions): FastifyPluginA
       const disconnect = trackClientDisconnect(reply.raw);
       try {
         const assertBatchRole = async () => {
-          requireDomain(typeof options.authenticateBatchApprove === "function", "FORBIDDEN", "销货单批量审核仅限管理员与仓库人员操作");
+          requireDomain(typeof options.authenticateBatchApprove === "function", "FORBIDDEN", "销货单批量审核仅限管理员、仓库人员与财务人员操作");
           // Perform a fresh unlocked session lookup after body upload so a logout during upload is immediately enforced.
           const roleActor = await options.authenticateBatchApprove({ headers: request.headers, ip: request.ip, method: request.method, url: request.url });
           requireDomain(
-            roleActor !== null && roleActor.accountId === actor.accountId && (roleActor.role === "ADMIN" || roleActor.role === "WAREHOUSE"),
+            roleActor !== null && roleActor.accountId === actor.accountId && hasAnyStaffRole(roleActor, "ADMIN", "WAREHOUSE", "FINANCE"),
             "FORBIDDEN",
-            "销货单批量审核仅限管理员与仓库人员操作",
+            "销货单批量审核仅限管理员、仓库人员与财务人员操作",
           );
         };
         await assertBatchRole();

@@ -418,8 +418,18 @@ test('historical/legacy detection & role permission matrix match online source',
 
   const finCaps = getSalesRoleCapabilities({ role: 'FINANCE', roles: ['FINANCE'] });
   assert.equal(finCaps.canCreate, false);
-  assert.equal(finCaps.canBatchApprove, false);
+  assert.equal(finCaps.canApprove, true);
+  assert.equal(finCaps.canBatchApprove, true);
+  assert.equal(finCaps.canUnapprove, true);
   assert.equal(finCaps.canPrintLabels, false);
+  assert.equal(finCaps.blockBelowMinimumApprove, false);
+
+  const finSalesCaps = getSalesRoleCapabilities({ role: 'SALESPERSON', roles: ['FINANCE', 'SALESPERSON'] });
+  assert.equal(finSalesCaps.canCreate, true);
+  assert.equal(finSalesCaps.canApprove, true);
+  assert.equal(finSalesCaps.canBatchApprove, true);
+  assert.equal(finSalesCaps.canUnapprove, true);
+  assert.equal(finSalesCaps.blockBelowMinimumApprove, false);
 
   const hallId = entityId('hall', uid(2));
   const acct1 = entityId('account', uid(6));
