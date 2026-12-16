@@ -20,7 +20,11 @@ END $$;
 -- Trusted migration-only backfill has no maintenance command/audit or credential change.
 ALTER TABLE naijue_erp.user_account DISABLE TRIGGER account_maintenance_event;
 ALTER TABLE naijue_erp.user_account DISABLE TRIGGER user_account_maintenance_final_consistency;
-UPDATE naijue_erp.user_account SET must_change_password = true WHERE login_password = '12345678';
+UPDATE naijue_erp.user_account a
+   SET must_change_password = (s.role <> 'ADMIN' AND NOT ('ADMIN' = ANY(coalesce(s.roles, ARRAY[]::text[]))))
+  FROM naijue_erp.staff s
+ WHERE s.id = a.staff_id
+   AND a.login_password = '12345678';
 SET CONSTRAINTS ALL IMMEDIATE;
 ALTER TABLE naijue_erp.user_account ENABLE TRIGGER account_maintenance_event;
 ALTER TABLE naijue_erp.user_account ENABLE TRIGGER user_account_maintenance_final_consistency;
