@@ -181,42 +181,52 @@ export function UnifiedAccountFooter(p: {
       className="nj-theme nj-action-menu nj-account-action-menu"
       onClickMenuItem={key => {
         if (key === 'password') p.onChangePassword();
-        else if (key === 'help') window.open('/help/sales', '_blank', 'noopener,noreferrer');
         else if (key === 'logout') p.onLogout();
       }}
     >
       <Menu.Item key="password">修改密码</Menu.Item>
-      <Menu.Item key="help">操作手册</Menu.Item>
       <Menu.Item key="logout" className="nj-action-menu__danger">退出登录</Menu.Item>
     </Menu>
   );
 
   return (
-    <UiAccountSummary
-      avatar={Array.from(displayName)[0] ?? '员'}
-      name={displayName}
-      role={p.roleText}
-      settingsTrigger={
-        <Dropdown
-          trigger="click"
-          position="tr"
-          triggerProps={{
-            autoAlignPopupWidth: false,
-            escToClose: true,
-            popupAlign: { top: 8, bottom: 8 },
-          }}
-          droplist={accountMenu}
+    <div className="nj-sidebar-footer">
+      <div className="nj-sidebar-help-bar">
+        <a
+          href="/help/sales"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="nj-sidebar-help-link"
         >
-          <Button
-            type="text"
-            className="nj-account-settings-btn"
-            aria-label="账号设置"
+          操作手册
+        </a>
+      </div>
+      <UiAccountSummary
+        avatar={Array.from(displayName)[0] ?? '员'}
+        name={displayName}
+        role={p.roleText}
+        settingsTrigger={
+          <Dropdown
+            trigger="click"
+            position="tr"
+            triggerProps={{
+              autoAlignPopupWidth: false,
+              escToClose: true,
+              popupAlign: { top: 8, bottom: 8 },
+            }}
+            droplist={accountMenu}
           >
-            设置
-          </Button>
-        </Dropdown>
-      }
-    />
+            <Button
+              type="text"
+              className="nj-account-settings-btn"
+              aria-label="账号设置"
+            >
+              设置
+            </Button>
+          </Dropdown>
+        }
+      />
+    </div>
   );
 }
 
