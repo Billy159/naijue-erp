@@ -42,6 +42,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0031_salesperson_approve_sales.sql"
   "adapters/postgres/migrations/0032_reconcile_document_maintained_totals.sql"
   "adapters/postgres/migrations/0033_sales_maintained_totals_include_gifts.sql"
+  "adapters/postgres/migrations/0034_audit_remediation.sql"
 )
 
 remote() {

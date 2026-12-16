@@ -91,7 +91,18 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
       let pk: FinancePartyKind | null = null, pid: string | null = null;
       if (debtApplied.partyKey.includes(':')) { const parts = debtApplied.partyKey.split(':'); pk = parts[0] as FinancePartyKind; pid = parts[1] ?? null; }
       const res = await client.listDocuments({ docKind: 'PARTY_ADJUST', status: 'APPROVED', adjustSign: debtSideFilter, partyKind: pk, partyId: pid, dateFrom: debtApplied.dateFrom || null, dateTo: debtApplied.dateTo || null, search: debtApplied.search, page: debtPage, pageSize: debtPageSize }, ctrl.signal);
-      if (reqSeq === debtListReqSeqRef.current && !ctrl.signal.aborted) setDebtPageData(res);
+      if (reqSeq === debtListReqSeqRef.current && !ctrl.signal.aborted) {
+        const currentPage = res.page ?? debtPage;
+        const sizeNow = res.pageSize || debtPageSize;
+        if (res.items.length === 0 && res.total > 0 && currentPage > 1 && sizeNow > 0) {
+          const safePage = Math.max(1, Math.ceil(res.total / sizeNow));
+          if (safePage < currentPage) {
+            setDebtPage(safePage);
+            return;
+          }
+        }
+        setDebtPageData(res);
+      }
     } catch (err) { if (reqSeq === debtListReqSeqRef.current && !ctrl.signal.aborted) handleErr(err); } finally { if (reqSeq === debtListReqSeqRef.current) setDebtListLoading(false); }
   }, [client, debtSideFilter, debtApplied, debtPage, debtPageSize, handleErr, debtListAbort]);
   const latestLoadDebtListRef = useRef(loadDebtList); latestLoadDebtListRef.current = loadDebtList;
@@ -112,7 +123,17 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
     try {
       const res = await client.queryPartyStatement({ partyKind: target.partyKind, partyId: target.partyId, dateFrom: reqDateFrom || null, dateTo: reqDateTo || null, hideCashSettled: reqHide, page: reqPage, pageSize: reqPageSize }, ctrl.signal);
       if (reqSeq === stmtReqSeqRef.current && !ctrl.signal.aborted && isCurrent()) {
-        setStatement(res); setStmtPage(res.page ?? reqPage); setStmtPageSize((res.pageSize ?? reqPageSize) as 50 | 100 | 200); setHideCashSettled(reqHide);
+        const total = res.totalEntries ?? res.entries.length;
+        const currentPage = res.page ?? reqPage;
+        const sizeNow = (res.pageSize ?? reqPageSize) as 50 | 100 | 200;
+        if (res.entries.length === 0 && total > 0 && currentPage > 1 && sizeNow > 0) {
+          const safePage = Math.max(1, Math.ceil(total / sizeNow));
+          if (safePage < currentPage) {
+            void latestLoadStatementRef.current(target, { dateFrom: reqDateFrom, dateTo: reqDateTo, hideCashSettled: reqHide, page: safePage, pageSize: sizeNow });
+            return;
+          }
+        }
+        setStatement(res); setStmtPage(currentPage); setStmtPageSize(sizeNow); setHideCashSettled(reqHide);
         setApplied(prev => (prev.dateFrom === reqDateFrom && prev.dateTo === reqDateTo ? prev : { ...prev, dateFrom: reqDateFrom, dateTo: reqDateTo }));
       }
     } catch (err) {
@@ -268,7 +289,7 @@ export function FinanceReconciliationPageV2({ session, principal, initialRoute, 
       setConfirmVoidDebt(null); closeDebtDrawerClean(); await latestLoadRef.current();
       if (partyAtCommit && stmtReqSeqRef.current === stmtSeqAtCommit && selectedPartyRef.current?.partyKind === partyAtCommit.partyKind && selectedPartyRef.current?.partyId === partyAtCommit.partyId) await latestLoadStatementRef.current(partyAtCommit, lastStmtQueryRef.current ?? undefined);
       if (rcTab === 'debts') await latestLoadDebtListRef.current();
-    } catch (err) { handleErr(err, 'drawer'); } finally { debtWriteLockRef.current = false; setDebtBusy(false); }
+    } catch (err) { setConfirmVoidDebt(null); handleErr(err, 'drawer'); } finally { debtWriteLockRef.current = false; setDebtBusy(false); }
   };
 
   const exportSummary = () => report ? runExport(() => exportFinanceXlsx([['类型', '单位编号', '往来单位', '期初余额', '本期净变动', '期末余额（-应付/+应收）'], ...report.rows.map(r => [PARTY_KIND_LABELS[r.partyKind], r.code, r.name, r.openingNetReceivable, r.periodNetDelta, r.closingNetReceivable])], '往来对账汇总', `往来对账汇总_${todayIso()}.xlsx`)) : undefined;

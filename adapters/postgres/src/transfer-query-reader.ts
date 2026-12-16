@@ -209,7 +209,7 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
     requireDomain(this.ordinaryDetail === undefined || this.ordinaryDetail.profile === 'source-confirmed-unified-native-v1', 'ORDINARY_DOCUMENTS_NOT_READY', 'Explicit ordinary provider required for this operation');
     const parameters = parseTransferWarehouseQuery(read.parameters); const scope = checkedTransferReadScope(read.scope); const p = new Predicate(scope);
     // Broad warehouse-catalog visibility is explicit only for all scope. Restricted scopes use complete authorized document relations.
-    const authorized = scope.kind === "all" ? "TRUE" : `EXISTS (SELECT 1 ${RELATIONS} WHERE (${p.where()}) AND (h.from_warehouse_id = w.id OR h.to_warehouse_id = w.id))`;
+    const authorized = scope.kind === "all" ? "TRUE" : `EXISTS (SELECT 1 ${RELATIONS} WHERE (${p.where()}) AND h.status <> 'VOID' AND (h.from_warehouse_id = w.id OR h.to_warehouse_id = w.id))`;
     const restrictions = [authorized, "w.enabled = true"];
     if (parameters.search) { const search = p.parameter(parameters.search); restrictions.push(`(strpos(w.name, ${search}) > 0 OR strpos(wh.name, ${search}) > 0)`); }
     if (parameters.selectedIds.length) restrictions.push(`w.id = ANY(${p.parameter([...parameters.selectedIds])}::uuid[])`);
@@ -222,7 +222,7 @@ export class PostgresTransferQueryReader implements TrustedTransferSnapshotReade
         if (opRole === 'SALESPERSON') {
           requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required');
           const hall=`${p.parameter(identity.hallId)}::uuid`;
-          restrictions[0]=`(${restrictions[0]}) AND EXISTS (SELECT 1 ${RELATIONS} WHERE (h.from_warehouse_id=w.id OR h.to_warehouse_id=w.id) AND (fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))) `;
+          restrictions[0]=`(${restrictions[0]}) AND EXISTS (SELECT 1 ${RELATIONS} WHERE h.status <> 'VOID' AND (h.from_warehouse_id=w.id OR h.to_warehouse_id=w.id) AND (fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))) `;
         }
       }
       const relation = `FROM naijue_erp.warehouse w JOIN naijue_erp.hall wh ON wh.id = w.hall_id WHERE ${restrictions.join(" AND ")}`;

@@ -279,7 +279,7 @@ function pageSql(kind: Kind, p: Predicate, parameters: Parameters, includeOrderK
       LEFT JOIN naijue_erp.sku s ON s.id=l.sku_id LEFT JOIN naijue_erp.product cp ON cp.id=s.product_id LEFT JOIN naijue_erp.product_category cc ON cc.id=cp.category_id),
     draft_stock_shortage AS (SELECT d.document_id FROM (SELECT document_id,out_warehouse_id,sku_id,sum(quantity) AS net_out FROM page_lines WHERE doc_status='DRAFT' AND stock_basis='RUNTIME_LEDGER' GROUP BY document_id,out_warehouse_id,sku_id HAVING sum(quantity)>0) d LEFT JOIN naijue_erp.inventory_balance ib ON ib.warehouse_id=d.out_warehouse_id AND ib.sku_id=d.sku_id WHERE coalesce(ib.quantity,0)<d.net_out GROUP BY d.document_id),
     draft_approval_flags AS (SELECT p.id AS document_id,array_remove(ARRAY[${kind === 'sales'
-      ? `CASE WHEN EXISTS (SELECT 1 FROM page_lines pl WHERE pl.document_id=p.id AND (pl.is_gift IS TRUE OR pl.deal_price=0)) THEN 'GIFT_OR_ZERO' END,
+      ? `CASE WHEN EXISTS (SELECT 1 FROM page_lines pl WHERE pl.document_id=p.id AND (pl.is_gift IS TRUE OR pl.deal_price<=0 OR (pl.quantity>0 AND (pl.line_amount - coalesce(pl.allocated_discount,0))<=0))) THEN 'GIFT_OR_ZERO' END,
          CASE WHEN EXISTS (SELECT 1 FROM page_lines pl WHERE pl.document_id=p.id AND pl.is_gift IS NOT TRUE AND pl.quantity>0 AND pl.minimum_price IS NOT NULL AND (pl.deal_price<pl.minimum_price OR (pl.line_amount - coalesce(pl.allocated_discount,0)) < (pl.minimum_price * pl.quantity))) THEN 'BELOW_MINIMUM_PRICE' END,
          CASE WHEN EXISTS (SELECT 1 FROM draft_stock_shortage ds WHERE ds.document_id=p.id) THEN 'INSUFFICIENT_STOCK' END`
       : `CASE WHEN EXISTS (SELECT 1 FROM draft_stock_shortage ds WHERE ds.document_id=p.id) THEN 'INSUFFICIENT_STOCK' END`}],NULL) AS flags FROM page_headers p WHERE p.status='DRAFT' AND p.stock_basis='RUNTIME_LEDGER'),
@@ -331,6 +331,9 @@ async function maintainedTotalsAvailable(query: Query, kind: Kind): Promise<bool
     SELECT coalesce(pg_catalog.has_table_privilege(pg_catalog.to_regclass('naijue_erp.document_maintained_totals_state_v1'),'SELECT')
       AND pg_catalog.has_table_privilege(pg_catalog.to_regclass('naijue_erp.${projection}'),'SELECT'),false) installed`));
   if (installed.installed !== true) return false;
+  const salesRefreshGiftCheck = kind === 'sales'
+    ? `\n      AND coalesce(pg_catalog.pg_get_functiondef(pg_catalog.to_regprocedure('naijue_erp.refresh_sales_maintained_totals_v1(uuid[])')) NOT LIKE '%is_gift IS FALSE%', false)`
+    : '';
   return one(await query(`/* ordinary-document:maintained-certified */
     SELECT EXISTS(SELECT 1 FROM naijue_erp.document_maintained_totals_state_v1 WHERE singleton)
       AND (SELECT count(*) FROM pg_catalog.pg_trigger t
@@ -338,7 +341,7 @@ async function maintainedTotalsAvailable(query: Query, kind: Kind): Promise<bool
           ON t.tgname='${prefix}_maintained_totals_'||expected.event||'_v1'
         WHERE t.tgrelid='naijue_erp.${source}'::regclass
           AND t.tgfoid=pg_catalog.to_regprocedure('naijue_erp.${prefix}_maintained_totals_'||expected.event||'_v1()')
-          AND t.tgenabled IN ('O','A'))=4 certified`)).certified === true;
+          AND t.tgenabled IN ('O','A'))=4${salesRefreshGiftCheck} certified`)).certified === true;
 }
 function effectiveTotalsStatusSql(statuses: readonly string[]): string {
   const hasDraft = statuses.includes('DRAFT');

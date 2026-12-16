@@ -690,3 +690,195 @@ test("P1-06, P1-07, P2-01, P2-02, P2-04: stocktake HTTP/navigation/routes, OOXML
   const labelsPageSrc = fs.readFileSync(path.join(ROOT, "apps/web/src/v2/pages/labels/LabelPrintingPageV2.tsx"), "utf8");
   assert.ok(!labelsPageSrc.includes("handleBatchUploadFiles"), "Labels frontend batch upload is retired in favor of single-product upload/preview");
 });
+
+test("Audit remediation (0034): warehouse-deleted replenishment cannot be withdrawn/revived, request_hash detects key conflicts, and migration 0034 guards hold", async t => {
+  const nowIso = "2026-12-16T08:00:00.000Z";
+  const orderId = uid(901);
+  const hallId = uid(20);
+  const skuA = uid(30);
+  const skuB = uid(31);
+  const actorId = uid(1);
+  const sqlLog: { sql: string; params: readonly unknown[] | undefined }[] = [];
+
+  type RowState = {
+    id: string;
+    number: string;
+    hall_id: string;
+    source: "ERP" | "WECHAT";
+    status: "PENDING" | "WITHDRAWN" | "COMPLETED";
+    deleted_at: string | null;
+    request_hash: string | null;
+    created_by_account_id: string | null;
+    transfer_claim_key: string | null;
+    transfer_claim_at: string | null;
+  };
+  let rowState: RowState | null = {
+    id: orderId,
+    number: "BH-202612-0001",
+    hall_id: hallId,
+    source: "ERP",
+    status: "PENDING",
+    deleted_at: null,
+    request_hash: null,
+    created_by_account_id: actorId,
+    transfer_claim_key: null,
+    transfer_claim_at: null,
+  };
+  let simulate23505 = false;
+  let simulateRaceDeleteOnWithdraw = false;
+
+  const pool: PgPool = {
+    async query() { return { rows: [] }; },
+    async connect() {
+      return {
+        async query(sql: string, params?: unknown[]) {
+          sqlLog.push({ sql, params });
+          if (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) return { rows: [] };
+          if (sql.includes("FROM naijue_erp.replenishment_config")) {
+            return { rows: [{ public_token: "pub-tok-0034", print_token: "prt-tok-0034", active_source_warehouse_id: uid(10), source_warehouse_name: "多立方总仓", print_window_start: "08:30", print_window_end: "20:30", buffer_minutes: 10, sf_sender_phone_last4: "1881", printer_status: "OFFLINE", printer_heartbeat_at: null }] };
+          }
+          if (sql.includes("FOR UPDATE") && sql.includes("FROM naijue_erp.replenishment_order WHERE id=$1")) {
+            return { rows: rowState ? [rowState] : [] };
+          }
+          if (sql.includes("UPDATE naijue_erp.replenishment_order SET status='WITHDRAWN',deleted_at=")) {
+            if (rowState && rowState.status === "PENDING") {
+              rowState = { ...rowState, status: "WITHDRAWN", deleted_at: String(params?.[1] ?? nowIso) };
+            }
+            return { rows: [] };
+          }
+          if (sql.includes("SELECT id,hall_id,source,status,deleted_at FROM naijue_erp.replenishment_order WHERE id=$1")) {
+            return { rows: rowState ? [rowState] : [] };
+          }
+          if (sql.includes("SELECT status,deleted_at,source,hall_id FROM naijue_erp.replenishment_order WHERE id=$1")
+            || sql.includes("SELECT deleted_at FROM naijue_erp.replenishment_order WHERE id=$1")) {
+            return { rows: rowState ? [rowState] : [] };
+          }
+          if (sql.includes("UPDATE naijue_erp.replenishment_order SET status='WITHDRAWN',print_claimed_at=NULL")) {
+            if (simulateRaceDeleteOnWithdraw && rowState) {
+              rowState = { ...rowState, status: "WITHDRAWN", deleted_at: nowIso };
+              return { rows: [] };
+            }
+            return { rows: [{ id: orderId }] };
+          }
+          if (sql.includes("WHERE hall_id=$1::uuid AND source=$2") && sql.includes("client_request_key=$5")) {
+            if (simulate23505) {
+              // On first lookup before INSERT return empty so INSERT triggers 23505; on second lookup return conflicting row
+              simulate23505 = false;
+              return { rows: [] };
+            }
+            return { rows: rowState ? [rowState] : [] };
+          }
+          if (sql.includes("FROM naijue_erp.replenishment_order o LEFT JOIN naijue_erp.hall h")) {
+            if (!rowState) return { rows: [] };
+            return {
+              rows: [{
+                id: rowState.id, number: rowState.number, business_date: "2026-12-16", hall_id: rowState.hall_id,
+                store_name_snapshot: "温岭店", author_name: "营业员", source: rowState.source, status: rowState.status,
+                note: "", print_ready_at: "2026-12-16T08:10:00.000Z", print_status: "PENDING", print_claimed_at: null,
+                print_claim_source: null, printed_at: null, print_count: 0, trackings: [], created_at: nowIso,
+                updated_at: nowIso, linked_transfer_id: null, target_warehouse_id: uid(21),
+              }],
+            };
+          }
+          if (sql.includes("FROM naijue_erp.replenishment_line l")) return { rows: [] };
+          if (sql.includes("FROM naijue_erp.transfer_header")) return { rows: [] };
+          if (sql.includes("FROM naijue_erp.hall h WHERE h.id=$1 AND h.enabled=true")) {
+            return { rows: [{ id: hallId, name: "温岭店", target_warehouse_id: uid(21) }] };
+          }
+          if (sql.includes("FROM naijue_erp.sku s JOIN naijue_erp.product p")) {
+            return {
+              rows: [
+                { sku_id: skuA, product_id: uid(40), fit_id: null, product_code: "NJ01", product_name: "羊毛衫", category_name: "针织", color_name: "黑", size_name: "L", source_stock: 5 },
+                { sku_id: skuB, product_id: uid(40), fit_id: null, product_code: "NJ01", product_name: "羊毛衫", category_name: "针织", color_name: "黑", size_name: "XL", source_stock: 5 },
+              ].filter(r => Array.isArray(params?.[0]) && (params![0] as string[]).includes(r.sku_id)),
+            };
+          }
+          if (sql.includes("next_monthly_document_number")) return { rows: [{ number: "BH-202612-0002" }] };
+          if (sql.includes("INSERT INTO naijue_erp.replenishment_order")) {
+            const err = new Error("duplicate key value violates unique constraint") as Error & { code: string };
+            err.code = "23505";
+            throw err;
+          }
+          return { rows: [] };
+        },
+        release() {},
+      };
+    },
+  } as unknown as PgPool;
+
+  const store = new PostgresReplenishmentStore(pool, () => nowIso);
+
+  // 1. Warehouse deleteOrder sets deleted_at and subsequent withdrawOrder returns 409 ORDER_DELETED (never 200)
+  const deleted = await store.deleteOrder(orderId);
+  assert.equal(deleted.id, orderId);
+  assert.ok(sqlLog.some(c => c.sql.includes("deleted_at=GREATEST($2::timestamptz,clock_timestamp())")));
+  assert.equal(rowState!.deleted_at, nowIso);
+
+  await assert.rejects(
+    () => store.withdrawOrder(orderId, hallId),
+    { code: "ORDER_DELETED", status: 409 },
+  );
+
+  // 1b. Concurrent warehouse delete racing between withdrawOrder head-check and UPDATE also throws 409 ORDER_DELETED
+  rowState = { ...rowState!, status: "PENDING", deleted_at: null };
+  simulateRaceDeleteOnWithdraw = true;
+  await assert.rejects(
+    () => store.withdrawOrder(orderId, hallId),
+    { code: "ORDER_DELETED", status: 409 },
+  );
+  simulateRaceDeleteOnWithdraw = false;
+
+  // 2. createOrder idempotency replay against deleted order throws 409 ORDER_DELETED
+  await assert.rejects(
+    () => store.createOrder({ hallId, authorName: "营业员", note: "", source: "ERP", clientRequestKey: "rk-del-1", items: [{ skuId: skuA, quantity: 2 }] }, actorId),
+    { code: "ORDER_DELETED", status: 409 },
+  );
+
+  // 3. createOrder with same clientRequestKey but different items/payload throws 409 REQUEST_KEY_CONFLICT (both direct & via 23505 race)
+  rowState = { ...rowState!, status: "PENDING", deleted_at: null, request_hash: "a".repeat(64) };
+  await assert.rejects(
+    () => store.createOrder({ hallId, authorName: "营业员", note: "改动备注", source: "ERP", clientRequestKey: "rk-conflict-1", items: [{ skuId: skuB, quantity: 3 }] }, actorId),
+    { code: "REQUEST_KEY_CONFLICT", status: 409 },
+  );
+
+  simulate23505 = true;
+  await assert.rejects(
+    () => store.createOrder({ hallId, authorName: "营业员", note: "并发冲突", source: "ERP", clientRequestKey: "rk-conflict-race", items: [{ skuId: skuB, quantity: 1 }] }, actorId),
+    { code: "REQUEST_KEY_CONFLICT", status: 409 },
+  );
+
+  // 4. HTTP layer passes 409 ORDER_DELETED & REQUEST_KEY_CONFLICT through cleanly (both ERP and public WeChat endpoints)
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  await app.register(createReplenishmentHttpPlugin({
+    authenticate: async () => ({ accountId: entityId("account", actorId), hallId: entityId("hall", hallId), role: "SALESPERSON" }),
+    store,
+    now: () => nowIso,
+  }));
+
+  const conflictRes = await app.inject({
+    method: "POST",
+    url: "/replenishment/create",
+    payload: { hallId, authorName: "营业员", note: "不同内容", clientRequestKey: "rk-conflict-1", items: [{ skuId: skuB, quantity: 1 }] },
+  });
+  assert.equal(conflictRes.statusCode, 409);
+  assert.equal(conflictRes.json().error.code, "REQUEST_KEY_CONFLICT");
+
+  rowState = { ...rowState!, source: "WECHAT", status: "WITHDRAWN", deleted_at: nowIso };
+  const pubWithdrawRes = await app.inject({
+    method: "POST",
+    url: `/replenishment/public/pub-tok-0034/orders/${orderId}/withdraw`,
+    payload: { hallId },
+  });
+  assert.equal(pubWithdrawRes.statusCode, 409);
+  assert.equal(pubWithdrawRes.json().error.code, "ORDER_DELETED");
+  assert.equal(pubWithdrawRes.json().order, undefined);
+
+  // 5. Migration 0034 structural guards
+  const m0034 = fs.readFileSync(path.join(ROOT, "adapters/postgres/migrations/0034_audit_remediation.sql"), "utf8");
+  assert.ok(m0034.includes("(l.line_amount - coalesce(l.allocated_discount, 0)) <= 0"), "0034 must block 100%-discounted zero-net lines in assert_unified_current_actor");
+  assert.ok(m0034.includes("ADD COLUMN IF NOT EXISTS deleted_at timestamptz") && m0034.includes("ADD COLUMN IF NOT EXISTS request_hash text"), "0034 must add deleted_at and request_hash to replenishment_order");
+  assert.ok(m0034.includes("erp_unified27_runtime_2393dbc6db9581c2"), "0034 must grant runtime role privileges on new columns");
+  assert.ok(m0034.includes("((v_old->>'sales_id')::uuid), ((v_new->>'sales_id')::uuid)"), "0034 must traverse both OLD and NEW sales_id in trg_perf_v3_domain_sync");
+  assert.ok(m0034.includes("((v_old->>'sales_line_id')::uuid), ((v_new->>'sales_line_id')::uuid)"), "0034 must traverse both OLD and NEW sales_line_id in trg_perf_v3_domain_sync");
+});

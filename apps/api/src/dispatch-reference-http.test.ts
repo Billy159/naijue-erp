@@ -39,7 +39,7 @@ function stubAuthService(role: "ADMIN" | "WAREHOUSE" | "FINANCE" | "SALESPERSON"
 }
 
 const halls = [{ hallId: HALL_ID, hallName: "舟山银泰ST", city: "舟山" }];
-// 模拟返回未脱敏的端口，单独验证 HTTP 层不会向仓库泄漏毛利。
+// 模拟返回未脱敏的端口，验证 ADMIN/WAREHOUSE/FINANCE 均可查看毛利，SALESPERSON 仍被拒绝。
 function projected(query: AnalysisQuery) {
   const hall = emptyHallFacts();
   hall.sold.set(SKU_ID, 3n);
@@ -189,7 +189,7 @@ for (const role of ["ADMIN", "FINANCE", "WAREHOUSE", "SALESPERSON"] as const) {
     const { app } = await buildApp(role);
     t.after(() => app.close());
     const get = (path: string) => app.inject({ method: "GET", headers, url: root + path });
-    const allowed = role === "ADMIN" || role === "FINANCE";
+    const allowed = role === "ADMIN" || role === "WAREHOUSE" || role === "FINANCE";
     const meta = await get("/meta");
     const list = await get("/list?canViewProfit=true");
     const detail = await get("/product/" + SKU_ID);

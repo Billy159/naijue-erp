@@ -49,30 +49,77 @@ type CleanupEntry = {
   readonly onAbort: () => void;
 };
 
+const fallbackControllers = new WeakMap<AbortSignal, AbortController>();
+
+function detachAbortListeners(sources: readonly AbortSignal[], listener: () => void): void {
+  for (const source of sources) {
+    try {
+      source.removeEventListener('abort', listener);
+    } catch {
+      /* Ignore detached targets. */
+    }
+  }
+}
+
 const cleanupRegistry = typeof FinalizationRegistry === 'function'
   ? new FinalizationRegistry<CleanupEntry>(entry => {
-      for (const source of entry.sources) {
-        try {
-          source.removeEventListener('abort', entry.onAbort);
-        } catch {
-          /* Ignore detached targets. */
-        }
-      }
+      detachAbortListeners(entry.sources, entry.onAbort);
     })
   : null;
 
-/**
- * Combines multiple AbortSignals into one that aborts as soon as any input aborts.
- * Uses native AbortSignal.any when available; otherwise uses a leak-free fallback.
- */
-export function combineAbortSignals(signals: Iterable<AbortSignal>): AbortSignal {
-  if (typeof AbortSignal === 'function' && typeof (AbortSignal as { any?: unknown }).any === 'function') {
-    return (AbortSignal as unknown as { any(input: Iterable<AbortSignal>): AbortSignal }).any(signals);
-  }
-  return combineAbortSignalsFallback(signals);
+function createWeakAbortListener(
+  sources: readonly AbortSignal[],
+  controllerRef: WeakRef<AbortController>,
+  unregisterToken: object | null,
+): { readonly onAbort: (this: AbortSignal) => void; readonly dispose: () => void } {
+  let settled = false;
+  const dispose = () => {
+    if (settled) return;
+    settled = true;
+    detachAbortListeners(sources, onAbort);
+    if (cleanupRegistry && unregisterToken) {
+      try {
+        cleanupRegistry.unregister(unregisterToken);
+      } catch {
+        /* Ignore already unregistered tokens. */
+      }
+    }
+  };
+  const onAbort = function (this: AbortSignal) {
+    if (settled) return;
+    dispose();
+    const target = controllerRef.deref();
+    if (target && !target.signal.aborted) {
+      abortControllerWithReason(target, signalReason(this));
+    }
+  };
+  return { onAbort, dispose };
 }
 
-export function combineAbortSignalsFallback(signals: Iterable<AbortSignal>): AbortSignal {
+function createStrongAbortListener(
+  sources: readonly AbortSignal[],
+  controller: AbortController,
+): { readonly onAbort: (this: AbortSignal) => void; readonly dispose: () => void } {
+  let settled = false;
+  const dispose = () => {
+    if (settled) return;
+    settled = true;
+    detachAbortListeners(sources, onAbort);
+  };
+  const onAbort = function (this: AbortSignal) {
+    if (settled) return;
+    dispose();
+    if (!controller.signal.aborted) {
+      abortControllerWithReason(controller, signalReason(this));
+    }
+  };
+  return { onAbort, dispose };
+}
+
+function combineAbortSignalsFallbackInternal(signals: Iterable<AbortSignal>): {
+  readonly signal: AbortSignal;
+  readonly dispose: () => void;
+} {
   if (signals === null || signals === undefined || typeof signals[Symbol.iterator] !== 'function') {
     throw new TypeError('AbortSignal.any requires an iterable of AbortSignal objects.');
   }
@@ -85,41 +132,61 @@ export function combineAbortSignalsFallback(signals: Iterable<AbortSignal>): Abo
     if (item.aborted) {
       const controller = new AbortController();
       abortControllerWithReason(controller, signalReason(item));
-      return controller.signal;
+      return { signal: controller.signal, dispose: () => {} };
     }
     if (!unique.includes(item)) unique.push(item);
   }
 
   const controller = new AbortController();
-  if (unique.length === 0) return controller.signal;
+  const signal = controller.signal;
+  if (unique.length === 0) return { signal, dispose: () => {} };
 
-  const controllerRef = typeof WeakRef === 'function' ? new WeakRef(controller) : null;
-  let settled = false;
-  const detachAll = (listener: () => void) => {
-    for (const source of unique) {
-      try {
-        source.removeEventListener('abort', listener);
-      } catch {
-        /* Ignore detached targets. */
-      }
+  let onAbort: (this: AbortSignal) => void;
+  let dispose: () => void;
+  if (typeof WeakRef === 'function') {
+    fallbackControllers.set(signal, controller);
+    const unregisterToken = cleanupRegistry ? {} : null;
+    ({ onAbort, dispose } = createWeakAbortListener(unique, new WeakRef(controller), unregisterToken));
+    if (cleanupRegistry && unregisterToken) {
+      cleanupRegistry.register(signal, { sources: unique, onAbort }, unregisterToken);
     }
-  };
-  const onAbort = function (this: AbortSignal) {
-    if (settled) return;
-    settled = true;
-    detachAll(onAbort);
-    const target = controllerRef ? controllerRef.deref() : controller;
-    if (target && !target.signal.aborted) {
-      abortControllerWithReason(target, signalReason(this));
-    }
-  };
+  } else {
+    ({ onAbort, dispose } = createStrongAbortListener(unique, controller));
+  }
+
   for (const source of unique) {
     source.addEventListener('abort', onAbort, { once: true });
   }
-  if (cleanupRegistry && controllerRef) {
-    cleanupRegistry.register(controller.signal, { sources: unique, onAbort });
+  return { signal, dispose };
+}
+
+/**
+ * Combines multiple AbortSignals and returns an explicit dispose handle so callers can detach
+ * fallback listeners deterministically when an operation completes without waiting for GC.
+ */
+export function combineAbortSignalsWithCleanup(signals: Iterable<AbortSignal>): {
+  readonly signal: AbortSignal;
+  readonly dispose: () => void;
+} {
+  const currentAny = typeof AbortSignal === 'function'
+    ? (AbortSignal as unknown as { any?: (input: Iterable<AbortSignal>) => AbortSignal }).any
+    : undefined;
+  if (typeof currentAny === 'function' && currentAny !== combineAbortSignalsFallback) {
+    return { signal: currentAny.call(AbortSignal, signals), dispose: () => {} };
   }
-  return controller.signal;
+  return combineAbortSignalsFallbackInternal(signals);
+}
+
+/**
+ * Combines multiple AbortSignals into one that aborts as soon as any input aborts.
+ * Uses native AbortSignal.any when available; otherwise uses a leak-free fallback.
+ */
+export function combineAbortSignals(signals: Iterable<AbortSignal>): AbortSignal {
+  return combineAbortSignalsWithCleanup(signals).signal;
+}
+
+export function combineAbortSignalsFallback(signals: Iterable<AbortSignal>): AbortSignal {
+  return combineAbortSignalsFallbackInternal(signals).signal;
 }
 
 function timeoutAbortSignalFallback(milliseconds: number): AbortSignal {

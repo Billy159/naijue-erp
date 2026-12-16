@@ -650,10 +650,10 @@ export function PurchaseDetailDrawerV2(p: {
   const docLabelLines = useMemo<PurchaseLabelLineInput[]>(() => (!detail || detail.document.header.status === 'VOID' ? [] : detail.document.lines.map(ln => ({
     skuId: ln.skuId, productCode: ln.snapshot.productCode ?? '', productName: ln.snapshot.productName ?? '', colorName: ln.snapshot.colorName ?? '', fitName: ln.snapshot.fitName ?? '', sizeName: ln.snapshot.sizeName ?? '', quantity: ln.quantity,
   }))), [detail]);
-  const handleTerminalRecovered = useCallback((id: string, status: 'APPROVED' | 'VOID') => {
+  const handleTerminalRecovered = useCallback((id: string, status: 'APPROVED' | 'VOID', confirmedSelfVoid = false) => {
     pendingApproveRef.current = null; pendingVoidRef.current = null; pendingSaveKeyRef.current = null; unconfirmedSaveKeyRef.current = null;
     setRecoveryOpen(false); setConfirmAction(null); onListChangedRef.current(isCreate);
-    if (!dirtyRef.current) {
+    if (!dirtyRef.current || (status === 'VOID' && confirmedSelfVoid)) {
       markClean();
       if (status === 'VOID') { Message.success('进货单已删除'); p.onClose(); return; }
       setNotice(businessTypeRef.current === 'RETURN' ? '采购退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。');
@@ -878,7 +878,7 @@ export function PurchaseDetailDrawerV2(p: {
       let voidKey: string;
       if (pendingVoidRef.current?.targetKey === targetKey) {
         const prevKey = pendingVoidRef.current.requestKey, rec = await p.client.readReceipt(prevKey, p.scope.signal);
-        if (rec) { handleTerminalRecovered(rec.purchaseId, 'VOID'); return; }
+        if (rec) { handleTerminalRecovered(rec.purchaseId, 'VOID', true); return; }
         voidKey = prevKey;
       } else voidKey = p.newRequestKey();
       pendingVoidRef.current = { requestKey: voidKey, targetKey };
@@ -890,7 +890,15 @@ export function PurchaseDetailDrawerV2(p: {
       if (err instanceof HttpQueryError && err.kind === 'conflict') {
         let existing: PurchaseDetailDto | null = null;
         try { existing = await p.client.readDetail(target.id, p.scope.signal); } catch { existing = null; }
-        if (existing?.document.header.status === 'APPROVED' || existing?.document.header.status === 'VOID') { handleTerminalRecovered(existing.document.header.id, existing.document.header.status); return; }
+        if (existing?.document.header.status === 'APPROVED') { handleTerminalRecovered(existing.document.header.id, 'APPROVED'); return; }
+        if (existing?.document.header.status === 'VOID') {
+          let selfVoid = false;
+          if (pendingVoidRef.current) {
+            try { selfVoid = Boolean(await p.client.readReceipt(pendingVoidRef.current.requestKey, p.scope.signal)); } catch { selfVoid = false; }
+          }
+          handleTerminalRecovered(existing.document.header.id, 'VOID', selfVoid);
+          return;
+        }
         pendingVoidRef.current = null; pendingSaveKeyRef.current = null; unconfirmedSaveKeyRef.current = null; pendingApproveRef.current = null;
         preserveInitialBannerRef.current = true;
         setConfirmAction(null); setBannerError('该进货单草稿已在其他窗口更新，已刷新为最新内容，请核对后再操作。'); setReloadTick(t => t + 1);
@@ -941,7 +949,7 @@ export function PurchaseDetailDrawerV2(p: {
           pendingUnapproveRef.current = null; setRecoveryOpen(false); markClean();
           onListChangedRef.current(false); setNotice('已确认进货单弃审成功，现可直接修改。'); setReloadTick(t => t + 1); return;
         }
-        if (rec.status === 'APPROVED' || rec.status === 'VOID') { handleTerminalRecovered(rec.purchaseId, rec.status); return; }
+        if (rec.status === 'APPROVED' || rec.status === 'VOID') { handleTerminalRecovered(rec.purchaseId, rec.status, item.kind === 'VOID' && rec.status === 'VOID'); return; }
         pendingSaveKeyRef.current = null; unconfirmedSaveKeyRef.current = null;
         const adopted = { id: rec.purchaseId, version: rec.version }; savedDocRef.current = adopted; setSavedDoc(adopted);
         setRecoveryOpen(false); markClean(); onListChangedRef.current(isCreate); setNotice('已确认刚才的草稿保存成功。');

@@ -277,7 +277,7 @@ test('v2 dispatch route & hall filtering stay aligned with merchandise-analysis 
   assert.equal(hallRowsB[0]?.broken, false, 'fit B has no missing size');
 });
 
-test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolation, keyword restore, and drawer spec filtering', async () => {
+test('v2 DispatchPageV2 DOM integration: ADMIN & WAREHOUSE profit visibility, no-profit isolation, keyword restore, and drawer spec filtering', async () => {
   const { JSDOM } = createRequire(import.meta.url)('jsdom');
   const bundle = await build({
     stdin: {
@@ -299,7 +299,13 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
     loader: { '.css': 'empty' },
   });
 
-  for (const role of ['ADMIN', 'WAREHOUSE'] as const) {
+  const scenarios = [
+    { label: 'ADMIN', role: 'ADMIN' as const, canViewProfit: true },
+    { label: 'WAREHOUSE', role: 'WAREHOUSE' as const, canViewProfit: true },
+    { label: 'NO_PROFIT', role: 'FINANCE' as const, canViewProfit: false },
+  ] as const;
+
+  for (const { label, role, canViewProfit } of scenarios) {
     const dom = new JSDOM('<div id="root"></div>', {
       url: 'https://erp.invalid/v2/#dispatch-reference',
       pretendToBeVisual: true,
@@ -326,9 +332,8 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
 
     const mod = (w as unknown as { eval: (code: string) => any }).eval(bundle.outputFiles[0]!.text + '\ndispatchV2Test');
     const calls: URL[] = [];
-    const canViewProfit = role === 'ADMIN';
     const reads = new mod.ReadContext({
-      accountId: `acc-${role}`,
+      accountId: `acc-${label}`,
       sessionRevision: 's1',
       permissionRevision: 'p1',
       role,
@@ -360,10 +365,10 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
           assert.equal(init?.method, 'GET');
           calls.push(url);
           if (!canViewProfit && url.searchParams.get('role') === 'profit') {
-            throw new Error('WAREHOUSE must never request profit role');
+            throw new Error(`${label} must never request profit role when canViewProfit=false`);
           }
           if (!canViewProfit && ['margin', 'rate'].includes(url.searchParams.get('sortCol') ?? '')) {
-            throw new Error('WAREHOUSE must never request profit sort');
+            throw new Error(`${label} must never request profit sort when canViewProfit=false`);
           }
           return new Response(JSON.stringify(buildMockResponse(url, canViewProfit)), {
             status: 200,
@@ -380,7 +385,7 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
     const root = mod.createRoot(doc.getElementById('root')!);
     root.render(mod.createElement(mod.DispatchPageV2, {
       session,
-      principal: { accountId: `acc-${role}`, loginName: role.toLowerCase(), role, roles: [role], hallId: null },
+      principal: { accountId: `acc-${label}`, loginName: label.toLowerCase(), role, roles: [role], hallId: null },
       configuration: { routes: {} },
       initialRoute: { mode: 'list' },
       onRouteChange: () => {},
@@ -402,7 +407,7 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
       await wait(() => doc.querySelector('.dp-v2-table tbody tr:not([aria-hidden="true"])'));
       assert.equal(calls.at(-1)?.searchParams.get('period'), '90d');
 
-      if (role === 'WAREHOUSE') {
+      if (!canViewProfit) {
         assert.doesNotMatch(doc.body.textContent!, /利润款|毛利|占压|进价/);
         // Switch to 压货款 via standard Arco Tabs and verify 进价 and 占压 stay hidden
         await clickButton('.dp-v2-arco-tabs .arco-tabs-header-title', '压货款');
@@ -472,12 +477,12 @@ test('v2 DispatchPageV2 DOM integration: ADMIN vs WAREHOUSE profit/cost isolatio
       assert.doesNotMatch(doc.body.textContent!, /特卖仓待核/);
       assert.match(doc.body.textContent!, /特卖仓3件/);
 
-      if (role === 'WAREHOUSE') {
-        assert.ok(doc.querySelector('.dp-v2-kpi-strip--3'), 'WAREHOUSE should render 3-column balanced KPI strip');
+      if (!canViewProfit) {
+        assert.ok(doc.querySelector('.dp-v2-kpi-strip--3'), `${label} should render 3-column balanced KPI strip when canViewProfit=false`);
         assert.doesNotMatch(doc.body.textContent!, /单件毛利|进价|占压|周期毛利/);
         assert.match(doc.body.textContent!, /吊牌/);
       } else {
-        assert.ok(doc.querySelector('.dp-v2-kpi-strip--4'), 'ADMIN should render 4-column KPI strip');
+        assert.ok(doc.querySelector('.dp-v2-kpi-strip--4'), `${label} should render 4-column KPI strip`);
         assert.match(doc.body.textContent!, /单件毛利/);
         assert.match(doc.body.textContent!, /周期毛利/);
         assert.match(doc.body.textContent!, /占压/);

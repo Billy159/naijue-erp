@@ -1,4 +1,4 @@
-import { combineAbortSignals } from '../browser-compat.ts';
+import { combineAbortSignalsWithCleanup } from '../browser-compat.ts';
 
 const DEFAULT_MAX_RESPONSE_CHUNKS = 65_536;
 
@@ -87,12 +87,12 @@ export function createDeadlineContext(
 ): DeadlineContext {
   const controller = new AbortController();
   const deadline = performance.now() + timeoutMs;
+  const { signal, dispose } = combineAbortSignalsWithCleanup([callerSignal, controller.signal]);
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, timeoutMs);
-  const signal = combineAbortSignals([callerSignal, controller.signal]);
   const isTimedOut = () => timedOut && !callerSignal.aborted;
   const interrupted = () => createInterrupted(isTimedOut());
   // Immediate stream promises can starve the timer's task queue. Check the same
@@ -111,7 +111,10 @@ export function createDeadlineContext(
     isTimedOut,
     interrupted,
     checkpoint,
-    cleanup: () => clearTimeout(timer),
+    cleanup: () => {
+      clearTimeout(timer);
+      dispose();
+    },
   };
 }
 

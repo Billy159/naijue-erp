@@ -1,6 +1,20 @@
 /* 商品管理 /v2/ 样式：100% 沿用 v2/ui/tokens.css 语义色与纯白扁平画布 */
-:is(.nj-prod-main, .nj-prod-drawer, .nj-prod-panel-fill, .nj-prod-dict-content, .nj-prod-cat-table, .nj-prod-list-table, .nj-prod-sku-table, .nj-prod-scheme-table) .nj-align-right { text-align: right !important; }
-:is(.nj-prod-main, .nj-prod-drawer, .nj-prod-panel-fill, .nj-prod-dict-content, .nj-prod-cat-table, .nj-prod-list-table, .nj-prod-sku-table, .nj-prod-scheme-table) .nj-align-center { text-align: center !important; }
+.nj-prod-main .nj-align-right,
+.nj-prod-drawer .nj-align-right,
+.nj-prod-panel-fill .nj-align-right,
+.nj-prod-dict-content .nj-align-right,
+.nj-prod-cat-table .nj-align-right,
+.nj-prod-list-table .nj-align-right,
+.nj-prod-sku-table .nj-align-right,
+.nj-prod-scheme-table .nj-align-right { text-align: right !important; }
+.nj-prod-main .nj-align-center,
+.nj-prod-drawer .nj-align-center,
+.nj-prod-panel-fill .nj-align-center,
+.nj-prod-dict-content .nj-align-center,
+.nj-prod-cat-table .nj-align-center,
+.nj-prod-list-table .nj-align-center,
+.nj-prod-sku-table .nj-align-center,
+.nj-prod-scheme-table .nj-align-center { text-align: center !important; }
 .nj-prod-head-actions { display: inline-flex; align-items: center; gap: var(--nj-action-gap); flex-wrap: wrap; }
 
 /* 1. 左侧可收起/就地整理多级分类树（全程固定 204px，不挤垮右侧筛选栏） */
@@ -62,6 +76,14 @@
   .nj-prod-main .nj-filter-bar > .nj-advanced-fields.nj-filter-line--5:not([hidden]) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .nj-prod-main .nj-filter-bar > .nj-advanced-fields.nj-filter-line--4:not([hidden]) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+@supports not (container-type: inline-size) {
+  @media (min-width: 1220px) {
+    .nj-prod-main .nj-filter-bar > .nj-filter-actions { grid-area: 1 / 2; }
+    .nj-prod-main .nj-filter-bar > .nj-advanced-fields:not([hidden]) { grid-column: 1 / -1; }
+    .nj-prod-main .nj-filter-bar > .nj-advanced-fields.nj-filter-line--5:not([hidden]) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .nj-prod-main .nj-filter-bar > .nj-advanced-fields.nj-filter-line--4:not([hidden]) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+}
 .nj-prod-alerts { display: flex; flex-direction: column; gap: 8px; margin-top: var(--nj-filter-row-gap); }
 .nj-prod-list-table .nj-col-code { width: 124px; white-space: nowrap; }
 .nj-prod-list-table .nj-col-name { min-width: 112px; }
@@ -75,10 +97,22 @@
 .nj-prod-list-table .nj-prod-name-text { max-width: 188px; }
 .nj-prod-list-table .nj-prod-supplier-text { max-width: 120px; }
 @container (max-width: 980px) {
-  .nj-prod-list-table :is(th, td) { padding-left: 5px; padding-right: 5px; }
-  .nj-prod-list-table :is(th, td):first-child { padding-left: var(--nj-space-10); }
+  .nj-prod-list-table th,
+  .nj-prod-list-table td { padding-left: 5px; padding-right: 5px; }
+  .nj-prod-list-table th:first-child,
+  .nj-prod-list-table td:first-child { padding-left: var(--nj-space-10); }
   .nj-prod-list-table .nj-prod-name-text { max-width: 136px; }
   .nj-prod-list-table .nj-prod-supplier-text { max-width: 96px; }
+}
+@supports not (container-type: inline-size) {
+  @media (max-width: 1350px) {
+    .nj-prod-list-table th,
+    .nj-prod-list-table td { padding-left: 5px; padding-right: 5px; }
+    .nj-prod-list-table th:first-child,
+    .nj-prod-list-table td:first-child { padding-left: var(--nj-space-10); }
+    .nj-prod-list-table .nj-prod-name-text { max-width: 136px; }
+    .nj-prod-list-table .nj-prod-supplier-text { max-width: 96px; }
+  }
 }
 .nj-prod-code-copy { border: 0; padding: 0; background: transparent; color: var(--nj-color-text); font: 500 var(--nj-font-size-body)/1.4 var(--nj-font-family); font-variant-numeric: tabular-nums; cursor: pointer; text-align: left; display: inline-flex; align-items: center; gap: 5px; }
 .nj-prod-code-copy:hover { color: var(--nj-color-primary); }
@@ -98,9 +132,12 @@
 .nj-prod-cascader.arco-cascader:not(.arco-cascader-disabled) .arco-cascader-view:hover { background: var(--nj-color-fill-hover); }
 .nj-prod-cascader.arco-cascader.arco-cascader-focused .arco-cascader-view, .nj-prod-cascader.arco-cascader.arco-cascader-open .arco-cascader-view { background: var(--nj-color-surface); border-color: var(--nj-color-primary); box-shadow: var(--nj-focus-ring); }
 .nj-prod-multiselect.arco-select .arco-select-view { min-height: var(--nj-control-height); height: auto; padding: 2px var(--nj-space-8); }
-.nj-prod-multiselect.arco-select :is(.arco-select-tag, .arco-tag) { height: 22px; line-height: 20px; margin: 2px 4px 2px 0; padding: 0 7px; border-radius: var(--nj-radius-small); background: var(--nj-color-primary-soft) !important; border: 1px solid var(--nj-color-primary-border-soft) !important; color: var(--nj-color-primary) !important; font-size: var(--nj-font-size-small); font-weight: var(--nj-font-weight-medium); }
-.nj-prod-multiselect.arco-select :is(.arco-select-tag, .arco-tag) .arco-tag-close-btn { color: var(--nj-color-primary); opacity: 0.72; }
-.nj-prod-multiselect.arco-select :is(.arco-select-tag, .arco-tag) .arco-tag-close-btn:hover { opacity: 1; background: transparent; }
+.nj-prod-multiselect.arco-select .arco-select-tag,
+.nj-prod-multiselect.arco-select .arco-tag { height: 22px; line-height: 20px; margin: 2px 4px 2px 0; padding: 0 7px; border-radius: var(--nj-radius-small); background: var(--nj-color-primary-soft) !important; border: 1px solid var(--nj-color-primary-border-soft) !important; color: var(--nj-color-primary) !important; font-size: var(--nj-font-size-small); font-weight: var(--nj-font-weight-medium); }
+.nj-prod-multiselect.arco-select .arco-select-tag .arco-tag-close-btn,
+.nj-prod-multiselect.arco-select .arco-tag .arco-tag-close-btn { color: var(--nj-color-primary); opacity: 0.72; }
+.nj-prod-multiselect.arco-select .arco-select-tag .arco-tag-close-btn:hover,
+.nj-prod-multiselect.arco-select .arco-tag .arco-tag-close-btn:hover { opacity: 1; background: transparent; }
 
 /* 3. 单栏四页签商品抽屉（商品信息 / 商品价格 / 颜色与尺码 / 商品图片） */
 .nj-prod-drawer.arco-drawer { max-width: 100vw !important; }

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
 import {
   DOCUMENT_HISTORY_ACTION_LABELS,
   formatDocumentHistoryTime,
@@ -128,4 +131,77 @@ test('delete replaces void: web UI contains no 作废 copy and status choices ex
   };
   walk(path.join(repoRoot, 'apps/web/src'));
   assert.deepEqual(offenders, [], `Found retired 作废 copy in web source: ${offenders.join(', ')}`);
+});
+
+test('UiPagination allows clicking page 1 to recover when external current exceeds total pages', async () => {
+  const { JSDOM } = createRequire(import.meta.url)('jsdom');
+  const bundle = await build({
+    stdin: {
+      contents: `
+        export { createRoot } from 'react-dom/client';
+        export { createElement } from 'react';
+        export { UiPagination } from './apps/web/src/v2/ui/list.tsx';
+      `,
+      resolveDir: repoRoot,
+      loader: 'tsx',
+    },
+    bundle: true,
+    write: false,
+    format: 'iife',
+    globalName: 'uiPaginationTest',
+    jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    loader: { '.css': 'empty' },
+  });
+
+  const dom = new JSDOM('<div id="root"></div>', {
+    url: 'https://erp.invalid/v2/',
+    pretendToBeVisual: true,
+    runScripts: 'outside-only',
+  });
+  const w = dom.window as unknown as Window & typeof globalThis;
+  const doc = w.document;
+  const mod = (w as unknown as { eval: (code: string) => any }).eval(bundle.outputFiles[0]!.text + '\nuiPaginationTest');
+  const clickedPages: number[] = [];
+  const root = mod.createRoot(doc.getElementById('root')!);
+  try {
+    root.render(mod.createElement(mod.UiPagination, {
+      total: 20,
+      current: 2,
+      pageSize: 20,
+      onPageChange: (next: number) => clickedPages.push(next),
+      onPageSizeChange: () => {},
+    }));
+    for (let i = 0; i < 60 && !doc.querySelector('.arco-pagination-item'); i++) await delay(10);
+    const pageOneItem = Array.from(doc.querySelectorAll<HTMLElement>('.arco-pagination-item')).find(el => el.textContent?.trim() === '1');
+    assert.ok(pageOneItem, 'page 1 item should render');
+    pageOneItem.click();
+    await delay(10);
+    assert.deepEqual(clickedPages, [1], 'clicking page 1 when external current=2 exceeds pages=1 must emit onPageChange(1)');
+  } finally {
+    root.unmount();
+    dom.window.close();
+  }
+});
+
+test('sales and transfer drawers preserve notice across auto re-edit after existing-draft approve rejection and clear on switch', () => {
+  for (const rel of [
+    'apps/web/src/v2/pages/sales/SalesDetailDrawerV2.tsx',
+    'apps/web/src/v2/pages/transfer/TransferDetailDrawerV2.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+    const continueIdx = src.indexOf('const continueSavedApprove = useCallback');
+    assert.ok(continueIdx > 0, `${rel} must define continueSavedApprove`);
+    const approveNewIdx = src.indexOf('const approveNewlyCreated = useCallback', continueIdx);
+    const continueSlice = src.slice(continueIdx, approveNewIdx);
+    assert.equal(
+      (continueSlice.match(/preserveInitialNoticeRef\.current = true;/g) ?? []).length,
+      3,
+      `${rel} continueSavedApprove must preserve notice across all 3 auto re-edit branches (stale draft, changed, rejected)`,
+    );
+    assert.ok(
+      src.includes('if (!p.visible) {\n      preserveInitialNoticeRef.current = false;\n      return;\n    }'),
+      `${rel} must clear preserveInitialNoticeRef when drawer closes`,
+    );
+  }
 });

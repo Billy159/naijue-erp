@@ -8,17 +8,23 @@ import type {
 } from '../../../../../packages/application/src/replenishment-contracts.ts';
 import { decodeBarcodeFromRgba } from '../../products/barcode-decoder.ts';
 import { createPublicReplenishmentClient, ReplenishmentHttpError, type PublicReplenishmentClient } from '../../replenishment/public-http-client.ts';
-import { buildOrderedStoreChoices } from '../pages/replenish/store-order.ts';
+import {
+  buildOrderedStoreChoices,
+  loadMobilePendingCreate,
+  mobilePendingTokenScope,
+  removeMobilePendingCreate,
+  saveMobilePendingCreate,
+  shouldClearMobilePendingSubmit,
+  type MobileCartItem as CartItem,
+} from '../pages/replenish/store-order.ts';
 
-interface CartItem { readonly skuId: string; readonly productCode: string; readonly productName: string; readonly colorName: string; readonly sizeName: string; readonly quantity: number; readonly stockRef: string | null; }
-interface PendingMobileCreate { key: string; hallId: string; authorName: string; note: string; cart: Record<string, CartItem>; }
 interface WithdrawConfirmTarget { readonly id: string; readonly number: string; readonly hallId: string; readonly isRetry?: boolean; }
 interface SearchCacheEntry { readonly items: readonly ReplenishmentProductStockDto[]; readonly complete: boolean; readonly ts: number; }
 declare global { interface Window { __njInitTab?: 'form' | 'list' | undefined; } }
 
 const LS_HALL = 'naijue.replenish.public.hallId', LS_AUTHOR = 'naijue.replenish.public.author';
 const COOKIE_HALL = 'nj_replenish_pub_hall', COOKIE_AUTHOR = 'nj_replenish_pub_author', COOKIE_MAX_AGE_SEC = 365 * 24 * 3600;
-const LS_RETRY_PREFIX = 'naijue.replenish.public.retry.', LS_PENDING_CREATE_PREFIX = 'naijue.replenish.public.pendingCreate.';
+const LS_RETRY_PREFIX = 'naijue.replenish.public.retry.';
 const SEARCH_CACHE_TTL_MS = 45_000, SEARCH_PAGE_LIMIT = 10;
 
 const formatBeijingTime = (iso: string | null): string => {
@@ -61,22 +67,6 @@ function writeMobilePref(lsKey: string, cookieName: string, value: string): void
   try { if (value) localStorage.setItem(lsKey, value); else localStorage.removeItem(lsKey); } catch {}
   writeCookieValue(cookieName, value);
 }
-
-function loadMobilePendingCreate(): PendingMobileCreate | null {
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (!k || !k.startsWith(LS_PENDING_CREATE_PREFIX)) continue;
-      const p = JSON.parse(localStorage.getItem(k) ?? 'null') as Partial<PendingMobileCreate> | null;
-      if (p && typeof p.key === 'string' && p.key && typeof p.hallId === 'string' && typeof p.authorName === 'string' && typeof p.note === 'string' && p.cart && typeof p.cart === 'object') {
-        return { key: p.key, hallId: p.hallId, authorName: p.authorName, note: p.note, cart: p.cart as Record<string, CartItem> };
-      }
-    }
-  } catch {}
-  return null;
-}
-const saveMobilePendingCreate = (v: PendingMobileCreate): void => { try { localStorage.setItem(`${LS_PENDING_CREATE_PREFIX}${v.key}`, JSON.stringify(v)); } catch {} };
-const removeMobilePendingCreate = (key: string): void => { try { localStorage.removeItem(`${LS_PENDING_CREATE_PREFIX}${key}`); } catch {} };
 
 function readMobileRetries(): WithdrawConfirmTarget[] {
   const out: WithdrawConfirmTarget[] = [];
@@ -128,7 +118,8 @@ export interface MobileReplenishOptions { readonly token?: string; readonly clie
 
 export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplenishOptions): { destroy(): void } {
   const client = options.client ?? createPublicReplenishmentClient(options.token ?? '');
-  const savedPending = loadMobilePendingCreate();
+  const tokenScope = mobilePendingTokenScope(options.token);
+  const savedPending = loadMobilePendingCreate(tokenScope);
 
   // Preserve early interaction on the 0ms static HTML shell before JS booted
   const earlySearchEl = root.querySelector<HTMLInputElement>('#mrp-search-input');
@@ -151,6 +142,7 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
   let scanning = false, cameraFallbackHint = '';
   let retryWithdraws: readonly WithdrawConfirmTarget[] = readMobileRetries();
   let withdrawConfirm: WithdrawConfirmTarget | null = null;
+  let abandonPendingConfirm = false;
   const expandedOrders = new Set<string>(), detailById: Record<string, ReplenishmentPublicOrderDetailDto> = {};
   const detailLoadingIds = new Set<string>(), detailErrById: Record<string, string> = {};
 
@@ -420,7 +412,10 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
     buildRetryBanners(formRetrySlot); buildRetryBanners(listRetrySlot);
     if (pendingSubmit && !busy) {
       pendingBannerSlot.hidden = false;
-      pendingBannerSlot.replaceChildren(makeAlert('warning', '待确认', ['上次提交没收到服务器回复，已锁住当前内容防止重复下单；请直接点底部「重试确认提交」核实结果。']));
+      const abandonBtn = h('button', 'mrp-btn mrp-btn--sm', '放弃待提交草稿');
+      abandonBtn.type = 'button';
+      abandonBtn.addEventListener('click', () => { abandonPendingConfirm = true; renderModal(); });
+      pendingBannerSlot.replaceChildren(makeAlert('warning', '待确认', ['上次提交没收到服务器回复，已锁住当前内容防止重复下单；请直接点底部「重试确认提交」核实结果。'], abandonBtn));
     } else { pendingBannerSlot.hidden = true; pendingBannerSlot.replaceChildren(); }
     searchInput.disabled = locked; searchClearBtn.hidden = !search || locked; scanBtn.disabled = locked; noteInput.disabled = locked;
     syncStoreAndStaff(); renderSuggestions(); renderCartAndFooter();
@@ -484,6 +479,30 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
   };
 
   const renderModal = () => {
+    if (abandonPendingConfirm) {
+      const closeBtn = h('button', 'mrp-modal-close', '×'); closeBtn.type = 'button'; closeBtn.setAttribute('aria-label', '关闭');
+      closeBtn.addEventListener('click', () => { abandonPendingConfirm = false; renderModal(); });
+      const cancelBtn = h('button', 'mrp-btn', '暂不放弃'); cancelBtn.type = 'button';
+      cancelBtn.addEventListener('click', () => { abandonPendingConfirm = false; renderModal(); });
+      const confirmBtn = h('button', 'mrp-btn mrp-btn--danger', '确认放弃草稿'); confirmBtn.type = 'button';
+      confirmBtn.addEventListener('click', () => {
+        removeMobilePendingCreate(tokenScope, submitKey);
+        abandonPendingConfirm = false;
+        pendingSubmit = false;
+        submitKey = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        renderModal();
+        renderFormLocksAndBanners();
+        renderOrdersList();
+        showToast('已放弃上次待提交草稿，可重新编辑提交', 'info');
+      });
+      const copy = h('p', 'mrp-modal-copy', '放弃后将解除表单锁定，若上次请求已到服务器可能造成重复补货；确认已在「本店进度」核对过并放弃本次待提交草稿吗？');
+      const dialog = h('div', 'mrp-modal-dialog', h('div', 'mrp-modal-head', '放弃待提交草稿？', closeBtn), h('div', 'mrp-modal-body', copy), h('div', 'mrp-modal-foot', cancelBtn, confirmBtn));
+      dialog.setAttribute('role', 'dialog'); dialog.setAttribute('aria-modal', 'true');
+      const backdrop = h('div', 'mrp-modal-backdrop', dialog);
+      backdrop.addEventListener('click', e => { if (e.target === backdrop) { abandonPendingConfirm = false; renderModal(); } });
+      modalSlot.replaceChildren(backdrop);
+      return;
+    }
     const target = withdrawConfirm;
     if (!target) { modalSlot.replaceChildren(); return; }
     const totalQty = getCartList().reduce((a, b) => a + b.quantity, 0);
@@ -681,12 +700,12 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
     if (!items.length && !note.trim()) { showToast('请先轻点尺码选货或填写备注', 'warning'); return; }
     busy = true; pendingSubmit = true;
     const reqKey = submitKey;
-    saveMobilePendingCreate({ key: reqKey, hallId, authorName, note, cart });
+    saveMobilePendingCreate(tokenScope, { key: reqKey, hallId, authorName, note, cart });
     renderFormLocksAndBanners();
     try {
       const r = await client.createOrder({ hallId, authorName, note, clientRequestKey: reqKey, items });
       if (destroyed) return;
-      removeMobilePendingCreate(reqKey); pendingSubmit = false;
+      removeMobilePendingCreate(tokenScope, reqKey); pendingSubmit = false;
       submitKey = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       cart = {}; note = ''; noteInput.value = ''; syncNoteHeight();
       activeProduct = null; search = ''; searchInput.value = ''; suggestions = []; subTab = 'list';
@@ -695,7 +714,11 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
       renderActiveProduct(); loadOrders(hallId);
     } catch (e) {
       if (destroyed) return;
-      if (e instanceof ReplenishmentHttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429) { removeMobilePendingCreate(reqKey); pendingSubmit = false; }
+      if (shouldClearMobilePendingSubmit(e)) {
+        removeMobilePendingCreate(tokenScope, reqKey);
+        pendingSubmit = false;
+        submitKey = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      }
       showToast(e instanceof Error ? e.message : '提交失败，请重试确认', 'warning');
     } finally {
       if (!destroyed) { busy = false; renderTabs(); renderFormLocksAndBanners(); renderOrdersList(); }

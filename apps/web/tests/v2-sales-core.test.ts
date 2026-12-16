@@ -1591,3 +1591,72 @@ test('sales stock cells always display current stock, distinguish shortages, and
   assert.deepEqual(shortDetailCells?.[detailLine.id], { currentStock: '1', afterStock: '-1', isZeroOrNegative: false, isShortage: true, blocking: true });
   assert.equal(countShortageStockCells(shortDetailCells), 1);
 });
+
+test('salesperson precheck blocks post-discount 0-yuan SKU lines and checks minimum price per expanded SKU line', () => {
+  // 1. Order discount pushing a positive SKU line net amount to <= 0 triggers GIFT_OR_ZERO block
+  const twoRows: SalesMatrixRowLike[] = [
+    sampleRow({ key: 'tiny', dealPrice: '0.01', sizeQuantities: { S: '1' } }),
+    sampleRow({ key: 'big', dealPrice: '100.00', sizeQuantities: { M: '1' } }),
+  ];
+  assert.equal(
+    detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', orderDiscount: '50.00', rows: twoRows }),
+    null,
+  );
+  const zeroAfterDisc = detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', orderDiscount: '50.01', rows: twoRows });
+  assert.equal(zeroAfterDisc?.reason, 'GIFT_OR_ZERO');
+  assert.match(zeroAfterDisc?.title ?? '', /包含赠品或抹零后 0 元商品/);
+
+  // Full order discount equals gross -> every positive SKU net amount is 0 -> blocked
+  const fullDisc = detectSalespersonSpecialBlockForMatrix({
+    businessType: 'SALE',
+    orderDiscount: '200.00',
+    rows: [sampleRow({ key: 'full', dealPrice: '200.00', sizeQuantities: { S: '1' } })],
+  });
+  assert.equal(fullDisc?.reason, 'GIFT_OR_ZERO');
+
+  // Detail-level post-discount 0-yuan check aligns with matrix check
+  const baseDetail = sampleDetail();
+  const detailZeroAfterDisc = sampleDetail({
+    document: {
+      ...baseDetail.document,
+      header: { ...baseDetail.document.header, orderDiscount: '40000', grossAmount: '40000', netDue: '0' },
+      lines: [{ ...baseDetail.document.lines[0]!, lineAmount: '40000', allocatedDiscount: '40000' }],
+    },
+  });
+  const detailBlock = detectSalespersonSpecialBlockForDetail(detailZeroAfterDisc);
+  assert.equal(detailBlock?.reason, 'GIFT_OR_ZERO');
+  assert.match(detailBlock?.title ?? '', /包含赠品或抹零后 0 元商品/);
+
+  // 2. Mixed negative + positive sizes in the same matrix row must still check positive sizes for minimum price
+  const mixedRow = sampleRow({
+    key: 'mixed',
+    dealPrice: '100.00',
+    sizeQuantities: { S: '-1', M: '2', L: '1' }, // min is 120.00
+  });
+  const mixedBelow = findBelowMinimumMatrixRows([mixedRow], '0', 'SALE');
+  assert.equal(mixedBelow.length, 1, 'positive sizes in mixed row must not be skipped and must deduplicate per matrix row');
+  assert.equal(mixedBelow[0]!.rowKey, 'mixed');
+  assert.equal(mixedBelow[0]!.dealPrice, '100.00');
+
+  // 3. Expanded SKU-level discount allocation matches backend largest-remainder order
+  // Two SKUs in row1 (100.00 each) + one SKU in row2 (100.00) with orderDiscount = 0.02:
+  // Expanded SKU lines: [10000, 10000, 10000], discount = 2n -> shares = [1n, 1n, 0n]
+  // So row1's S and M both drop to 99.99 (deduplicated to 1 hit for row1), while row2's L stays 100.00 (no hit!).
+  const r1 = sampleRow({
+    key: 'r1',
+    product: { code: 'P1', name: '款1', retailPrice: '200.00', customerPrice: null, minimumPrice: '100.00' },
+    dealPrice: '100.00',
+    sizeQuantities: { S: '1', M: '1' },
+  });
+  const r2 = sampleRow({
+    key: 'r2',
+    product: { code: 'P2', name: '款2', retailPrice: '200.00', customerPrice: null, minimumPrice: '100.00' },
+    dealPrice: '100.00',
+    sizeQuantities: { L: '1' },
+  });
+  const skuGranularHits = findBelowMinimumMatrixRows([r1, r2], '0.02', 'SALE');
+  assert.equal(skuGranularHits.length, 1);
+  assert.equal(skuGranularHits[0]!.rowKey, 'r1');
+  assert.equal(skuGranularHits[0]!.afterOrderDiscount, true);
+  assert.equal(skuGranularHits[0]!.dealPrice, '99.99');
+});

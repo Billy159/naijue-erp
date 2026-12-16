@@ -96,7 +96,18 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
         scopeKind: scopeParams.scopeKind, hallId: scopeParams.hallId,
         search: applied.search, page, pageSize,
       }, ctrl.signal);
-      if (reqSeq === listReqSeqRef.current && !ctrl.signal.aborted) setPageData(data);
+      if (reqSeq === listReqSeqRef.current && !ctrl.signal.aborted) {
+        const currentPage = data.page ?? page;
+        const sizeNow = data.pageSize || pageSize;
+        if (data.items.length === 0 && data.total > 0 && currentPage > 1 && sizeNow > 0) {
+          const safePage = Math.max(1, Math.ceil(data.total / sizeNow));
+          if (safePage < currentPage) {
+            setPage(safePage);
+            return;
+          }
+        }
+        setPageData(data);
+      }
     } catch (err) { if (reqSeq === listReqSeqRef.current && !ctrl.signal.aborted) handleErr(err); }
     finally { if (reqSeq === listReqSeqRef.current) setLoading(false); }
   }, [client, queryKinds, applied, scopeParams, page, pageSize, handleErr, listAbort]);
@@ -231,7 +242,7 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
     try {
       await client.executeDocumentCommand({ action: 'VOID', requestKey: makeFinanceRequestKey(), id, expectedVersion: version });
       showNotice(`已删除单据 ${number ?? ''}`); setConfirmVoid(null); closeEditorClean(tab); await loadRefs(); await latestLoadListRef.current();
-    } catch (err) { handleErr(err, 'drawer'); } finally { writeLockRef.current = false; setSaving(false); }
+    } catch (err) { setConfirmVoid(null); handleErr(err, 'drawer'); } finally { writeLockRef.current = false; setSaving(false); }
   };
 
   const filterScopeChoices = useMemo(() => buildFinanceScopeFilterChoices(refs?.halls ?? [], principal.hallId), [refs, principal.hallId]);

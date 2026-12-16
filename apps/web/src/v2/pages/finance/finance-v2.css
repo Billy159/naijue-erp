@@ -53,12 +53,28 @@
 .fin-v2-month-cell.is-selected { background: var(--nj-color-primary); color: var(--nj-color-surface); font-weight: var(--nj-font-weight-semibold); }
 
 /* 抽屉内统一白底描边表单（同时覆盖纯 .arco-input 与带包装的 .arco-input-inner-wrapper） */
-.fin-v2-drawer-form :is(.nj-select.arco-select:not(.nj-select--inline) .arco-select-view, .nj-date-picker-host .nj-date-trigger.arco-btn, .nj-filter-control .arco-input-inner-wrapper, .arco-input.nj-filter-control) { background: var(--nj-color-surface); border: 1px solid var(--nj-color-border-control); }
-.fin-v2-drawer-form :is(.nj-select.arco-select:not(.nj-select--inline):not(.arco-select-disabled) .arco-select-view:hover, .nj-date-picker-host:not(.is-disabled) .nj-date-trigger.arco-btn:hover, .nj-filter-control .arco-input-inner-wrapper:hover, .arco-input.nj-filter-control:not(:disabled):hover) { border-color: var(--nj-color-primary-border); background: var(--nj-color-surface); }
-.fin-v2-drawer-form :is(.nj-select.arco-select:not(.nj-select--inline):is(.arco-select-focused, .arco-select-open) .arco-select-view, .nj-date-picker-host.is-open .nj-date-trigger.arco-btn, .nj-filter-control .arco-input-inner-wrapper-focus, .arco-input.nj-filter-control:focus) { border-color: var(--nj-color-primary); box-shadow: var(--nj-focus-ring); background: var(--nj-color-surface); }
+.fin-v2-drawer-form .nj-select.arco-select:not(.nj-select--inline) .arco-select-view,
+.fin-v2-drawer-form .nj-date-picker-host .nj-date-trigger.arco-btn,
+.fin-v2-drawer-form .nj-filter-control .arco-input-inner-wrapper,
+.fin-v2-drawer-form .arco-input.nj-filter-control { background: var(--nj-color-surface); border: 1px solid var(--nj-color-border-control); }
+.fin-v2-drawer-form .nj-select.arco-select:not(.nj-select--inline):not(.arco-select-disabled) .arco-select-view:hover,
+.fin-v2-drawer-form .nj-date-picker-host:not(.is-disabled) .nj-date-trigger.arco-btn:hover,
+.fin-v2-drawer-form .nj-filter-control .arco-input-inner-wrapper:hover,
+.fin-v2-drawer-form .arco-input.nj-filter-control:not(:disabled):hover { border-color: var(--nj-color-primary-border); background: var(--nj-color-surface); }
+.fin-v2-drawer-form .nj-select.arco-select:not(.nj-select--inline).arco-select-focused .arco-select-view,
+.fin-v2-drawer-form .nj-select.arco-select:not(.nj-select--inline).arco-select-open .arco-select-view,
+.fin-v2-drawer-form .nj-date-picker-host.is-open .nj-date-trigger.arco-btn,
+.fin-v2-drawer-form .nj-filter-control .arco-input-inner-wrapper-focus,
+.fin-v2-drawer-form .arco-input.nj-filter-control:focus { border-color: var(--nj-color-primary); box-shadow: var(--nj-focus-ring); background: var(--nj-color-surface); }
 .fin-v2-drawer-form .nj-money-input.is-neg .arco-input-inner-wrapper { border-color: var(--nj-color-error-border); background: var(--nj-color-error-bg); }
-.fin-v2-drawer-readonly :is(.nj-select.arco-select-disabled:not(.nj-select--inline) .arco-select-view, .nj-date-picker-host .nj-date-trigger.arco-btn-disabled, .nj-filter-control .arco-input-inner-wrapper-disabled, .arco-input.nj-filter-control:disabled) { background: var(--nj-color-surface-header); border-color: var(--nj-color-border); color: var(--nj-color-text); opacity: 1; }
-.fin-v2-drawer-readonly :is(.arco-select-disabled .arco-select-view-value, .arco-input-disabled, .arco-input:disabled, .nj-date-trigger.arco-btn-disabled .nj-date-value) { color: var(--nj-color-text); -webkit-text-fill-color: var(--nj-color-text); }
+.fin-v2-drawer-readonly .nj-select.arco-select-disabled:not(.nj-select--inline) .arco-select-view,
+.fin-v2-drawer-readonly .nj-date-picker-host .nj-date-trigger.arco-btn-disabled,
+.fin-v2-drawer-readonly .nj-filter-control .arco-input-inner-wrapper-disabled,
+.fin-v2-drawer-readonly .arco-input.nj-filter-control:disabled { background: var(--nj-color-surface-header); border-color: var(--nj-color-border); color: var(--nj-color-text); opacity: 1; }
+.fin-v2-drawer-readonly .arco-select-disabled .arco-select-view-value,
+.fin-v2-drawer-readonly .arco-input-disabled,
+.fin-v2-drawer-readonly .arco-input:disabled,
+.fin-v2-drawer-readonly .nj-date-trigger.arco-btn-disabled .nj-date-value { color: var(--nj-color-text); -webkit-text-fill-color: var(--nj-color-text); }
 .fin-v2-drawer-readonly .nj-segmented-btn:disabled { opacity: 1; cursor: default; }
 
 /* 顶部指标卡 */
@@ -84,14 +100,30 @@
 .fin-v2-bk-note { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fin-v2-bk-acc { max-width: 136px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container (max-width: 1180px) {
-  .fin-v2-table--bk .nj-native-table :is(th, td) { padding-left: var(--nj-space-8); padding-right: var(--nj-space-8); }
-  .fin-v2-table--bk .nj-native-table :is(th, td):first-child { padding-left: var(--nj-space-10); }
+  .fin-v2-table--bk .nj-native-table th,
+  .fin-v2-table--bk .nj-native-table td { padding-left: var(--nj-space-8); padding-right: var(--nj-space-8); }
+  .fin-v2-table--bk .nj-native-table th:first-child,
+  .fin-v2-table--bk .nj-native-table td:first-child { padding-left: var(--nj-space-10); }
   .fin-v2-table--bk .nj-native-table th.nj-sticky-action-th,
   .fin-v2-table--bk .nj-native-table td.nj-sticky-action-td { padding-left: var(--nj-space-10); padding-right: var(--nj-space-12); }
   .fin-v2-bk-scope { max-width: 124px; }
   .fin-v2-bk-cat { max-width: 100px; }
   .fin-v2-bk-note { max-width: 108px; }
   .fin-v2-bk-acc { max-width: 108px; }
+}
+@supports not (container-type: inline-size) {
+  @media (max-width: 1400px) {
+    .fin-v2-table--bk .nj-native-table th,
+    .fin-v2-table--bk .nj-native-table td { padding-left: var(--nj-space-8); padding-right: var(--nj-space-8); }
+    .fin-v2-table--bk .nj-native-table th:first-child,
+    .fin-v2-table--bk .nj-native-table td:first-child { padding-left: var(--nj-space-10); }
+    .fin-v2-table--bk .nj-native-table th.nj-sticky-action-th,
+    .fin-v2-table--bk .nj-native-table td.nj-sticky-action-td { padding-left: var(--nj-space-10); padding-right: var(--nj-space-12); }
+    .fin-v2-bk-scope { max-width: 124px; }
+    .fin-v2-bk-cat { max-width: 100px; }
+    .fin-v2-bk-note { max-width: 108px; }
+    .fin-v2-bk-acc { max-width: 108px; }
+  }
 }
 .fin-v2-wrap { white-space: normal !important; max-width: 280px; line-height: 1.45; }
 .fin-v2-pos { color: var(--nj-color-success-text) !important; font-weight: var(--nj-font-weight-semibold); }

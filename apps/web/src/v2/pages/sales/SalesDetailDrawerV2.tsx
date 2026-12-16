@@ -64,11 +64,12 @@ export function SalesDetailDrawerV2(p: {
   visible: boolean;
   mode: 'create' | 'view';
   documentId: string | null;
+  initialNotice?: string;
   session: V2SalesSession;
   principal: AuthenticationPrincipal;
   productReader: ProductReadOnlyReader;
   onClose: () => void;
-  onOpenDocument: (id: string) => void;
+  onOpenDocument: (id: string, opts?: { readonly initialNotice?: string }) => void;
   onListChanged: (resetFilters?: boolean) => void;
   onScanPendingChange?: (count: number) => void;
   denied: (error: HttpQueryError) => void;
@@ -117,7 +118,8 @@ export function SalesDetailDrawerV2(p: {
   const [autoEditRetryEpoch, setAutoEditRetryEpoch] = useState(0);
   const [preparing, setPreparing] = useState(false);
   const [approving, setApproving] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState(p.initialNotice ?? '');
+  const preserveInitialNoticeRef = useRef(Boolean(p.initialNotice));
   const [confirm, setConfirm] = useState<SalesDrawerConfirmAction | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -201,14 +203,24 @@ export function SalesDetailDrawerV2(p: {
   }, [commands, editor]);
 
   useEffect(() => {
-    if (!p.visible) return;
+    if (!p.visible) {
+      preserveInitialNoticeRef.current = false;
+      return;
+    }
     stopScan();
     setViewProduct(null);
     setFieldErrors({});
     setRowErrors({});
-    setNotice('');
+    if (p.initialNotice) {
+      preserveInitialNoticeRef.current = true;
+      setNotice(p.initialNotice);
+    } else {
+      preserveInitialNoticeRef.current = false;
+      setNotice('');
+    }
     setConfirm(null);
     setBelowMinModal(null);
+    setSpecialBlockModal(null);
     setNegativeStockModal(null);
     setStockSnap(null);
     setDiscardOpen(false);
@@ -345,7 +357,11 @@ export function SalesDetailDrawerV2(p: {
   const beginEditExisting = useCallback(async (detail: SalesDetailDto) => {
     setUnsupportedEdit(false);
     setPreservingEdit(false);
-    setNotice('');
+    if (preserveInitialNoticeRef.current) {
+      preserveInitialNoticeRef.current = false;
+    } else {
+      setNotice('');
+    }
     setPreparing(true);
     setAutoEditLoading(true);
     try {
@@ -488,12 +504,12 @@ export function SalesDetailDrawerV2(p: {
     ),
   );
 
-  const finishCreatedToView = useCallback((salesId: string) => {
+  const finishCreatedToView = useCallback((salesId: string, initialNotice?: string) => {
     stopScan();
     editor.discardEditor(true);
     matrix.reset(true);
     onListChangedRef.current(true);
-    onOpenDocumentRef.current(salesId);
+    onOpenDocumentRef.current(salesId, initialNotice ? { initialNotice } : undefined);
   }, [stopScan, editor, matrix]);
 
   const refreshCommitted = useCallback(async (suppressAutoEdit = false): Promise<boolean> => {
@@ -575,6 +591,7 @@ export function SalesDetailDrawerV2(p: {
     const refreshed = detailQuery.getSnapshot().success?.data;
     if (!refreshed) return;
     if (refreshed.document.header.version !== savedVersion || refreshed.document.header.status !== 'DRAFT') {
+      if (refreshed.document.header.status === 'DRAFT') preserveInitialNoticeRef.current = true;
       autoEditVersion.current = null;
       setAutoEditRetryEpoch(n => n + 1);
       setNotice('单据已保存，但期间已被其他人修改，请核对最新内容后再审核。');
@@ -585,6 +602,7 @@ export function SalesDetailDrawerV2(p: {
     if (result === 'committed') {
       await refreshCommitted();
     } else if (result === 'changed') {
+      preserveInitialNoticeRef.current = true;
       autoEditVersion.current = null;
       setAutoEditRetryEpoch(n => n + 1);
       onListChangedRef.current();
@@ -592,16 +610,23 @@ export function SalesDetailDrawerV2(p: {
       setNotice('单据已更新，请核对最新内容后再操作。');
     } else {
       const writeErr = commands.getSnapshot().write.error;
-      if (!['submitting', 'checking', 'replaying', 'uncertain'].includes(commands.getSnapshot().write.phase)) {
+      const willAutoEdit = !['submitting', 'checking', 'replaying', 'uncertain'].includes(commands.getSnapshot().write.phase);
+      if (tryHandleNegativeStockError(writeErr, { salesId: refreshed.document.header.id, version: refreshed.document.header.version, wasCreate: false }, refreshed)) {
+        if (willAutoEdit) {
+          autoEditVersion.current = null;
+          setAutoEditRetryEpoch(n => n + 1);
+        }
+        return;
+      }
+      const failMsg = editor.getSnapshot().notice ?? commands.getSnapshot().notice ?? '单据已保存，但审核尚未完成，请核对后重试。';
+      if (willAutoEdit) {
+        preserveInitialNoticeRef.current = true;
         autoEditVersion.current = null;
         setAutoEditRetryEpoch(n => n + 1);
       }
-      if (tryHandleNegativeStockError(writeErr, { salesId: refreshed.document.header.id, version: refreshed.document.header.version, wasCreate: false }, refreshed)) {
-        return;
-      }
-      setNotice(commands.getSnapshot().notice ?? '单据已保存，但审核尚未完成，请核对后重试。');
+      setNotice(failMsg);
     }
-  }, [docId, refreshCommitted, scope.active, detailQuery, submitDisplayedAction, runDetail, commands, tryHandleNegativeStockError]);
+  }, [docId, refreshCommitted, scope.active, detailQuery, submitDisplayedAction, runDetail, editor, commands, tryHandleNegativeStockError]);
 
   const approveNewlyCreated = useCallback(async (salesId: string, version: number, confirmNegativeStock = false) => {
     setApproving(true);
@@ -611,6 +636,7 @@ export function SalesDetailDrawerV2(p: {
       if (!scope.active) return;
       const reopenedDetail = editor.getSnapshot().command.editor?.detail ?? null;
       const reopened = reopenedDetail?.document.header;
+      let failMsg: string | undefined;
       if (opened && reopened && reopened.version === version && reopened.status === 'DRAFT') {
         await editor.submit('APPROVE', confirmNegativeStock ? { confirmNegativeStock: true } : undefined);
         if (!scope.active) return;
@@ -619,12 +645,20 @@ export function SalesDetailDrawerV2(p: {
         if (after.phase === 'rejected' && tryHandleNegativeStockError(after.error, { salesId, version, wasCreate: true }, reopenedDetail)) {
           return;
         }
+        if (after.phase !== 'committed') {
+          failMsg = editor.getSnapshot().notice ?? commands.getSnapshot().notice ?? '单据已保存为草稿，但自动审核未通过，请核对后重试。';
+        }
+      } else {
+        failMsg = editor.getSnapshot().notice ?? commands.getSnapshot().notice ?? '单据已保存为草稿，但自动审核未通过，请核对后重试。';
       }
-      if (scope.active) finishCreatedToView(salesId);
+      if (failMsg) {
+        Message.warning(failMsg);
+      }
+      if (scope.active) finishCreatedToView(salesId, failMsg);
     } finally {
       if (scope.active) setApproving(false);
     }
-  }, [editor, scope.active, finishCreatedToView, tryHandleNegativeStockError]);
+  }, [editor, commands, scope.active, finishCreatedToView, tryHandleNegativeStockError]);
 
   const handleConfirmNegativeStockApprove = async () => {
     const target = negativeStockModal;
@@ -651,7 +685,7 @@ export function SalesDetailDrawerV2(p: {
         } else {
           const failWrite = commands.getSnapshot().write;
           if (!tryHandleNegativeStockError(failWrite.error, target, currentData)) {
-            setNotice(commands.getSnapshot().notice ?? '负库存审核未能完成，请重试。');
+            setNotice(editor.getSnapshot().notice ?? commands.getSnapshot().notice ?? '负库存审核未能完成，请重试。');
           }
         }
       } else {
@@ -755,6 +789,7 @@ export function SalesDetailDrawerV2(p: {
       const draft = matrix.getSnapshot().draft;
       return detectSalespersonSpecialBlockForMatrix({
         businessType: draft.businessType,
+        orderDiscount: draft.orderDiscount,
         rows: draft.rows.map(r => ({ ...r, key: r.id })),
       });
     }
@@ -936,7 +971,7 @@ export function SalesDetailDrawerV2(p: {
         setNotice('单据已更新，请核对最新内容后再操作。');
       } else {
         const failWrite = commands.getSnapshot().write;
-        const failNotice = commands.getSnapshot().notice;
+        const failNotice = editor.getSnapshot().notice ?? commands.getSnapshot().notice;
         if (wasPreserving && data) {
           await editor.openExisting(data.document.header.id).catch(() => {});
         }
@@ -1282,7 +1317,7 @@ export function SalesDetailDrawerV2(p: {
           {(() => {
             const displayNotice = negativeStockModal ? null : (notice || editorState.notice || writeState.notice);
             return displayNotice ? (
-              <UiAlertBar tone="info" label="提示" onClose={() => setNotice('')}>
+              <UiAlertBar tone="info" label="提示" onClose={() => { preserveInitialNoticeRef.current = false; setNotice(''); }}>
                 {displayNotice}
               </UiAlertBar>
             ) : null;

@@ -587,7 +587,7 @@ test("Bug 9, Bug 10 & Bug 11: merchandise analysis protects live recent donors o
   assert.equal(listNoProfit.items[0]!.cost, null);
   assert.equal(listNoProfit.items[0]!.tiedCapital, null);
 
-  // Verify HTTP redaction layer on GET /dispatch-reference/analysis/list for WAREHOUSE (canViewProfit = false)
+  // Verify HTTP layer on GET /dispatch-reference/analysis/list grants WAREHOUSE full profit/cost/tiedCapital visibility (matching ADMIN)
   const app = Fastify();
   await app.register(createDispatchReferenceHttpPlugin({
     authentication: {
@@ -619,14 +619,15 @@ test("Bug 9, Bug 10 & Bug 11: merchandise analysis protects live recent donors o
   }));
   const res = await app.inject({
     method: "GET",
-    url: "/dispatch-reference/analysis/list?role=best&period=30d",
+    url: "/dispatch-reference/analysis/list?role=profit&period=30d",
     headers: { cookie: "__Host-naijue_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", origin: "https://erp.example.test" },
   });
   assert.equal(res.statusCode, 200);
   const body = res.json();
-  assert.equal(body.summary.totalTiedCapital, null);
-  assert.equal(body.items[0].cost, null);
-  assert.equal(body.items[0].tiedCapital, null);
+  assert.equal(body.canViewProfit, true);
+  assert.equal(body.summary.totalTiedCapital, 600);
+  assert.equal(body.items[0].cost, 200);
+  assert.equal(body.items[0].tiedCapital, 600);
   await app.close();
 });
 

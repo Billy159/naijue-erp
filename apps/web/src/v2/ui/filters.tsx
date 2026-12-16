@@ -111,7 +111,8 @@ export function UiFilterSelect({ id: providedId, label, value, onChange, choices
   const selected = new Set(value);
   const full = choices.length > 0 && choices.every(choice => selected.has(choice.value));
   const allSelected = matching.length > 0 && matching.every(choice => selected.has(choice.value));
-  return <div className={`nj-theme nj-filter-control${search ? " is-typing" : full ? " is-full" : ""}${className ? ` ${className}` : ''}`}
+  const hasClear = value.length > 0 && !search;
+  return <div className={`nj-theme nj-filter-control${search ? " is-typing" : full ? " is-full" : ""}${open ? " is-open" : ""}${hasClear ? " nj-has-clear" : ""}${className ? ` ${className}` : ''}`}
     onKeyDownCapture={e=>{
       if(!quickValues || !open || !search.trim() || matching.length!==1 || e.key!=='Enter' || e.nativeEvent.isComposing)return;
       e.preventDefault();e.stopPropagation();
@@ -156,7 +157,7 @@ export function UiFilterSelect({ id: providedId, label, value, onChange, choices
         </button>)}
       </div>}
     </div>}
-  />{!!value.length && !search && <button type="button" className="nj-field-clear"
+  />{hasClear && <button type="button" className="nj-field-clear"
     aria-label={'清空' + label} title={'清空' + label}
     onMouseDown={e => e.preventDefault()}
     onClick={() => onChange([])}>×</button>}
@@ -213,6 +214,7 @@ export function UiDateRange({ id: providedId, label = '日期', start, end, onCh
       return { text, hint: year.format('YYYY'), from: fmt(year.startOf('year')), to: fmt(year.endOf('year')) };
     }),
   ];
+  const hasClear = Boolean(start || end);
   return <Trigger {...popupProps} position="bl" trigger="click" popupVisible={visible} onVisibleChange={openChange}
     popup={() => <div ref={panelRef} id={panelId} className="nj-date-panel" role="dialog" aria-label={`选择${label}范围`} onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); close(); triggerRef.current?.focus(); }
@@ -267,7 +269,7 @@ export function UiDateRange({ id: providedId, label = '日期', start, end, onCh
         />
       </div>
     </div>}>
-    <div className={`nj-theme nj-date-control ${visible ? 'is-open' : ''}${className ? ` ${className}` : ''}`} onKeyDown={event => {
+    <div className={`nj-theme nj-date-control${visible ? ' is-open' : ''}${hasClear ? ' nj-has-clear' : ''}${className ? ` ${className}` : ''}`} onKeyDown={event => {
       if (event.key === 'Escape') { close(); }
     }}>
       <Button id={id} ref={triggerRef} className="nj-date-trigger" aria-label={label} aria-controls={panelId} aria-haspopup="dialog" aria-expanded={visible} title={shown} onKeyDown={event => {
@@ -279,7 +281,7 @@ export function UiDateRange({ id: providedId, label = '日期', start, end, onCh
         <span className={`nj-date-value${start || end || pendingStart ? '' : ' is-placeholder'}`}>{shown}</span>
         <UiCaret open={visible} />
       </Button>
-      {(start || end) && <Button className="nj-date-clear nj-field-clear" type="text" size="mini" aria-label="清空日期" title="不限日期" onClick={event => {
+      {hasClear && <Button className="nj-date-clear nj-field-clear" type="text" size="mini" aria-label="清空日期" title="不限日期" onClick={event => {
         event.stopPropagation(); commit('', '');
       }}>×</Button>}
     </div>

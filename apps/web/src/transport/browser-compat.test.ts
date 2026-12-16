@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   combineAbortSignalsFallback,
+  combineAbortSignalsWithCleanup,
   installBrowserCompat,
   type BrowserCompatEnvironment,
 } from '../browser-compat.ts';
@@ -45,6 +46,91 @@ test('combineAbortSignalsFallback handles pre-aborted signals, first-to-abort pr
   b.abort(new Error('second-abort'));
   assert.equal(abortEvents, 1);
   assert.equal(combined.reason, firstReason);
+});
+
+test('combineAbortSignalsWithCleanup and createDeadlineContext detach callerSignal listeners on dispose/cleanup without leaking', () => {
+  const originalAny = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+  try {
+    for (const mockedAny of [undefined, combineAbortSignalsFallback]) {
+      Object.defineProperty(AbortSignal, 'any', { value: mockedAny, writable: true, configurable: true });
+
+      const caller = new AbortController();
+      const activeListeners = new Set<EventListenerOrEventListenerObject>();
+      const origAdd = caller.signal.addEventListener.bind(caller.signal);
+      const origRemove = caller.signal.removeEventListener.bind(caller.signal);
+      caller.signal.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
+        if (type === 'abort' && listener) activeListeners.add(listener);
+        return origAdd(type, listener as EventListenerOrEventListenerObject, options);
+      }) as AbortSignal['addEventListener'];
+      caller.signal.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions) => {
+        if (type === 'abort' && listener) activeListeners.delete(listener);
+        return origRemove(type, listener as EventListenerOrEventListenerObject, options);
+      }) as AbortSignal['removeEventListener'];
+
+      const inner = new AbortController();
+      const { signal, dispose } = combineAbortSignalsWithCleanup([caller.signal, inner.signal]);
+      assert.equal(signal.aborted, false);
+      assert.equal(activeListeners.size, 1, 'fallback must attach one abort listener to callerSignal');
+      dispose();
+      dispose();
+      assert.equal(activeListeners.size, 0, 'dispose() must immediately detach abort listener from callerSignal');
+
+      const deadline = createDeadlineContext(caller.signal, 5_000, () => new Error('interrupted'));
+      assert.equal(activeListeners.size, 1, 'createDeadlineContext attaches abort listener to callerSignal');
+      deadline.cleanup();
+      assert.equal(activeListeners.size, 0, 'deadline.cleanup() must detach abort listener from callerSignal');
+
+      // Aborting caller after dispose/cleanup must not abort previously disposed signals.
+      caller.abort(new Error('late-abort'));
+      assert.equal(signal.aborted, false);
+      assert.equal(deadline.signal.aborted, false);
+    }
+  } finally {
+    if (originalAny) Object.defineProperty(AbortSignal, 'any', originalAny);
+  }
+});
+
+test('combineAbortSignalsFallback propagates abort reason with and without WeakRef and avoids closing over controller strongly', () => {
+  const originalAny = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+  const originalWeakRef = Object.getOwnPropertyDescriptor(globalThis, 'WeakRef');
+  try {
+    Object.defineProperty(AbortSignal, 'any', { value: undefined, writable: true, configurable: true });
+
+    // WeakRef-enabled path (Chrome 86-115 / Safari 14.5-17.3): controller stays alive via WeakMap while signal is referenced.
+    const c1 = new AbortController();
+    const c2 = new AbortController();
+    const merged = combineAbortSignalsFallback([c1.signal, c2.signal]);
+    const reason = new Error('weakref-reason');
+    c1.abort(reason);
+    assert.equal(merged.aborted, true);
+    assert.equal(merged.reason, reason);
+
+    // WeakRef-absent path (older Safari 14.0): strong listener fallback still works and cleans up remaining sources.
+    Object.defineProperty(globalThis, 'WeakRef', { value: undefined, writable: true, configurable: true });
+    const c3 = new AbortController();
+    const c4 = new AbortController();
+    let c4Removed = 0;
+    const origRemove = c4.signal.removeEventListener.bind(c4.signal);
+    c4.signal.removeEventListener = ((...args: Parameters<AbortSignal['removeEventListener']>) => {
+      c4Removed++;
+      return origRemove(...args);
+    }) as AbortSignal['removeEventListener'];
+    const legacyMerged = combineAbortSignalsFallback([c3.signal, c4.signal]);
+    const legacyReason = new Error('no-weakref-reason');
+    c3.abort(legacyReason);
+    assert.equal(legacyMerged.aborted, true);
+    assert.equal(legacyMerged.reason, legacyReason);
+    assert.equal(c4Removed, 1);
+
+    // Structural guard: createWeakAbortListener must only reference WeakRef, never a strong AbortController binding.
+    const compatSource = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/browser-compat.ts'), 'utf8');
+    const weakFnMatch = compatSource.match(/function createWeakAbortListener[\s\S]*?return \{ onAbort, dispose \};\n\}/);
+    assert.ok(weakFnMatch, 'createWeakAbortListener helper must exist');
+    assert.doesNotMatch(weakFnMatch[0], /\bcontroller\b/, 'WeakRef abort handler must not capture controller strongly');
+  } finally {
+    if (originalAny) Object.defineProperty(AbortSignal, 'any', originalAny);
+    if (originalWeakRef) Object.defineProperty(globalThis, 'WeakRef', originalWeakRef);
+  }
 });
 
 test('installBrowserCompat installs all legacy browser shims onto a bare Chrome-86-like environment', async () => {
@@ -256,4 +342,38 @@ test('regression guard: CSS rules must not combine :has() with plain selectors i
       }
     }
   }
+});
+
+test('regression guard: legacy CSS compat for @container fallbacks, :is() expansion, and :not() single-arg in filters/Batch/pages', () => {
+  const walkCss = (dir: string): string[] => {
+    const files: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) files.push(...walkCss(full));
+      else if (entry.isFile() && entry.name.endsWith('.css')) files.push(full);
+    }
+    return files;
+  };
+  const scopedCssFiles = [
+    path.join(REPO_ROOT, 'apps/web/src/v2/ui/FilterBar.css'),
+    path.join(REPO_ROOT, 'apps/web/src/v2/ui/filters.css'),
+    path.join(REPO_ROOT, 'apps/web/src/v2/ui/Batch.css'),
+    ...walkCss(path.join(REPO_ROOT, 'apps/web/src/v2/pages')),
+  ];
+  for (const file of scopedCssFiles) {
+    const rel = path.relative(REPO_ROOT, file);
+    const content = fs.readFileSync(file, 'utf8');
+    assert.equal(content.includes(':is('), false, `${rel} must not use :is() (breaks Chrome 86-87)`);
+    assert.doesNotMatch(content, /:not\([^)]*,/, `${rel} must not use multi-argument :not(a, b) (breaks Chrome 86-87)`);
+    if (content.includes('@container')) {
+      assert.match(
+        content,
+        /@supports\s+not\s*\(\s*container-type:\s*inline-size\s*\)/,
+        `${rel} uses @container and must include an @supports not (container-type: inline-size) media fallback`,
+      );
+    }
+  }
+  const filtersCss = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/v2/ui/filters.css'), 'utf8');
+  assert.match(filtersCss, /\.nj-filter-control\.nj-has-clear\s+\.nj-original-caret/, 'filters.css must provide plain .nj-has-clear caret rule');
+  assert.equal(filtersCss.includes(':not(:has(.arco-select-open))'), false, 'filters.css must not rely on :not(:has(.arco-select-open))');
 });

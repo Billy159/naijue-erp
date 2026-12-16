@@ -203,8 +203,18 @@ export function SalesListV2(p: {
     const success = state.success;
     if (success) {
       setPageSize(success.parameters.pageSize);
+      const nextApplied = requestedRef.current?.sequence === success.sequence ? requestedRef.current.draft : applied;
       if (requestedRef.current?.sequence === success.sequence) {
-        setApplied(requestedRef.current.draft);
+        setApplied(nextApplied);
+      }
+      const total = success.data.exactTotal !== null ? Number(success.data.exactTotal) : 0;
+      const currentPage = success.data.page ?? success.parameters.page;
+      const pageSizeNow = success.parameters.pageSize;
+      if (success.data.items.length === 0 && Number.isSafeInteger(total) && total > 0 && currentPage > 1 && pageSizeNow > 0) {
+        const safePage = Math.max(1, Math.ceil(total / pageSizeNow));
+        if (safePage < currentPage) {
+          execute({ ...success.parameters, page: safePage }, nextApplied);
+        }
       }
     }
   }, [state.success]);

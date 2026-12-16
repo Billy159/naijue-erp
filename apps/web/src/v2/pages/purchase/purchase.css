@@ -62,11 +62,13 @@ body:has(.pu-supplier-select.arco-select-open, .pu-supplier-select .arco-select-
 .pu-list-table .pu-col-items .nj-categories { flex-wrap: wrap; gap: 3px; }
 .pu-list-table .pu-col-items .nj-category-pill { margin-right: 0; }
 @media (max-width: 1380px) {
-  .pu-list-table .nj-native-table :is(th, td):not(.nj-sticky-action-th):not(.nj-sticky-action-td) {
+  .pu-list-table .nj-native-table th:not(.nj-sticky-action-th):not(.nj-sticky-action-td),
+  .pu-list-table .nj-native-table td:not(.nj-sticky-action-th):not(.nj-sticky-action-td) {
     padding-left: 4px;
     padding-right: 4px;
   }
-  .pu-list-table .nj-native-table :is(th, td):first-child {
+  .pu-list-table .nj-native-table th:first-child,
+  .pu-list-table .nj-native-table td:first-child {
     padding-left: var(--nj-space-10);
   }
   .pu-list-table .pu-col-supplier { max-width: 128px; }

@@ -2,6 +2,7 @@ import { inflateSync } from "node:zlib";
 import type { BtwDetectedFields, LabelKind } from "../../../packages/application/src/label-printing-ports.ts";
 
 const IEND_MARKER = Buffer.from("49454e44ae4260820001", "hex");
+const MAX_BTW_INFLATE_BYTES = 32 * 1024 * 1024;
 
 function extractMfcUtf16Strings(dec: Buffer): string[] {
   const out: string[] = [];
@@ -32,7 +33,15 @@ export function inspectBtwTemplateBytes(bytes: Buffer, kind: LabelKind): BtwDete
     return fail(isBtwHeader ? "该文件为早期旧版 .btw，建议用 BarTender 10.1 打开另存后再上传" : "文件内容不是有效的 BarTender (.btw) 模板");
   }
   let dec: Buffer;
-  try { dec = inflateSync(bytes.subarray(zpos)); } catch { return fail("无法解压 .btw 数据块，请确认文件未损坏"); }
+  try {
+    dec = inflateSync(bytes.subarray(zpos), { maxOutputLength: MAX_BTW_INFLATE_BYTES });
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    if (code === "ERR_BUFFER_TOO_LARGE" || err instanceof RangeError) {
+      return fail("标签模板解压体积异常，请确认 .btw 文件未损坏");
+    }
+    return fail("无法解压 .btw 数据块，请确认文件未损坏");
+  }
   const strings = extractMfcUtf16Strings(dec), joined = strings.join("\n");
   const hasNamedBarcode = strings.some(s => /^(?:barcode|条码)$/i.test(s.trim()));
   const hasNamedSize = strings.some(s => /^(?:size_text|model_text|号型|规格|尺码)$/i.test(s.trim()));

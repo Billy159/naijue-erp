@@ -45,6 +45,17 @@ test("inspectBtwTemplateBytes detects named fields, model pattern, barcode and r
   const invalid = inspectBtwTemplateBytes(Buffer.from("not a btw file"), "PRICE_TAG");
   assert.equal(invalid.zlibOk, false);
   assert.match(invalid.warning ?? "", /不是有效/);
+
+  // Zip-bomb guard: > 32 MB inflated payload is rejected safely with clear warning
+  const bombCompressed = deflateSync(Buffer.alloc(34 * 1024 * 1024, 0));
+  const bombBtw = Buffer.concat([
+    Buffer.from("Bar Tender Format 10.1\r\nSeagull Scientific\r\n", "latin1"),
+    Buffer.from("49454e44ae4260820001", "hex"),
+    bombCompressed,
+  ]);
+  const bombInspected = inspectBtwTemplateBytes(bombBtw, "PRICE_TAG");
+  assert.equal(bombInspected.zlibOk, false);
+  assert.equal(bombInspected.warning, "标签模板解压体积异常，请确认 .btw 文件未损坏");
 });
 
 test("inferGarmentScopeFromCategory distinguishes bottoms and tops", () => {

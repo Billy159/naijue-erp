@@ -305,7 +305,8 @@ export function UiPagination({
   sizes.add(size);
   const pages = totalPages !== undefined && positiveInteger(totalPages) ? totalPages : Math.ceil(count / size);
   const pagerTotal = totalPages !== undefined && positiveInteger(totalPages) ? pages * size : count;
-  const page = Math.min(positiveInteger(current) ? current : 1, Math.max(1, pages));
+  const rawCurrent = positiveInteger(current) ? current : 1;
+  const page = Math.min(rawCurrent, Math.max(1, pages));
 
   return (
     <footer className={cx('nj-theme', 'nj-pagination-footer', className)}>
@@ -334,7 +335,7 @@ export function UiPagination({
             current={page}
             pageSize={size}
             total={pagerTotal}
-            onChange={next => { if (next >= 1 && next <= pages && next !== page) onPageChange(next); }}
+            onChange={next => { if (next >= 1 && next <= pages && next !== rawCurrent) onPageChange(next); }}
             size="small"
             icons={{ prev: '上一页', next: '下一页' }}
           />

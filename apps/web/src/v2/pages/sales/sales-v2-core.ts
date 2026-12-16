@@ -360,9 +360,45 @@ export interface SalespersonSpecialBlockInfo {
   readonly body: string;
 }
 
+interface ExpandedSalesMatrixLine {
+  readonly row: SalesMatrixRowLike;
+  readonly qty: bigint;
+  readonly dealMinor: bigint | null;
+  readonly lineAmount: bigint;
+}
+
+function expandSalesMatrixLines(rows: readonly SalesMatrixRowLike[]): {
+  readonly lines: readonly ExpandedSalesMatrixLine[];
+  readonly hasAnyNegative: boolean;
+  readonly totalGross: bigint;
+} {
+  const lines: ExpandedSalesMatrixLine[] = [];
+  let hasAnyNegative = false;
+  let totalGross = 0n;
+  for (const row of rows) {
+    const { dealMinor } = resolveSalesRowPriceDisplay(row);
+    for (const raw of Object.values(row.sizeQuantities)) {
+      const s = raw.trim();
+      if (!/^-?[1-9]\d{0,18}$/.test(s)) continue;
+      let q: bigint;
+      try {
+        q = quantity(s);
+      } catch {
+        continue;
+      }
+      if (q < 0n) hasAnyNegative = true;
+      const lineAmount = dealMinor !== null && row.isGift !== true ? dealMinor * q : 0n;
+      if (lineAmount > 0n) totalGross += lineAmount;
+      lines.push({ row, qty: q, dealMinor, lineAmount });
+    }
+  }
+  return { lines, hasAnyNegative, totalGross };
+}
+
 export function detectSalespersonSpecialBlockForMatrix(input: {
   readonly businessType: 'SALE' | 'RETURN' | 'EXCHANGE';
   readonly rows: readonly SalesMatrixRowLike[];
+  readonly orderDiscount?: string;
 }): SalespersonSpecialBlockInfo | null {
   for (const row of input.rows) {
     const hasQty = Object.values(row.sizeQuantities).some(raw => /^-?[1-9]\d{0,18}$/.test(raw.trim()));
@@ -370,17 +406,40 @@ export function detectSalespersonSpecialBlockForMatrix(input: {
     if (row.isGift === true) {
       return {
         reason: 'GIFT_OR_ZERO',
-        title: '包含赠品或 0 元商品，营业员无法审核',
-        body: '单据中包含赠品或 0 元商品，营业员无法直接审核。你可以先保存草稿，再联系仓库人员、财务人员或管理员审核。',
+        title: '包含赠品或抹零后 0 元商品，营业员无法审核',
+        body: '单据中包含赠品或抹零后 0 元商品，营业员无法直接审核。你可以先保存草稿，再联系仓库人员、财务人员或管理员审核。',
       };
     }
     const { dealMinor } = resolveSalesRowPriceDisplay(row);
     if (dealMinor === 0n) {
       return {
         reason: 'GIFT_OR_ZERO',
-        title: '包含赠品或 0 元商品，营业员无法审核',
-        body: '单据中包含赠品或 0 元商品，营业员无法直接审核。你可以先保存草稿，再联系仓库人员、财务人员或管理员审核。',
+        title: '包含赠品或抹零后 0 元商品，营业员无法审核',
+        body: '单据中包含赠品或抹零后 0 元商品，营业员无法直接审核。你可以先保存草稿，再联系仓库人员、财务人员或管理员审核。',
       };
+    }
+  }
+  if (input.businessType === 'SALE' && input.orderDiscount) {
+    const discountMinor = parseYuanToMinor(input.orderDiscount) ?? 0n;
+    if (discountMinor > 0n) {
+      const { lines, hasAnyNegative, totalGross } = expandSalesMatrixLines(input.rows);
+      if (!hasAnyNegative && lines.length > 0 && discountMinor <= totalGross) {
+        const allocatedShares = allocateSalesDiscount(
+          lines.map(item => minorAmount((item.lineAmount >= 0n ? item.lineAmount : 0n).toString())),
+          minorAmount(discountMinor.toString()),
+        );
+        for (const [index, entry] of lines.entries()) {
+          if (entry.qty <= 0n || entry.dealMinor === null || entry.row.isGift === true) continue;
+          const allocated = allocatedShares[index] ?? 0n;
+          if (entry.lineAmount - allocated <= 0n) {
+            return {
+              reason: 'GIFT_OR_ZERO',
+              title: '包含赠品或抹零后 0 元商品，营业员无法审核',
+              body: '单据中包含赠品或抹零后 0 元商品，营业员无法直接审核。你可以先保存草稿，再联系仓库人员、财务人员或管理员审核。',
+            };
+          }
+        }
+      }
     }
   }
   return null;
@@ -390,9 +449,45 @@ export function detectSalespersonSpecialBlockForDetail(detail: SalesDetailDto): 
   if (detail.document.lines.some(line => line.isGift === true || BigInt(line.dealPrice) === 0n)) {
     return {
       reason: 'GIFT_OR_ZERO',
-      title: '包含赠品或 0 元商品，营业员无法审核',
-      body: '单据包含赠品或 0 元商品，营业员无法直接审核，请联系仓库人员、财务人员或管理员审核。',
+      title: '包含赠品或抹零后 0 元商品，营业员无法审核',
+      body: '单据包含赠品或抹零后 0 元商品，营业员无法直接审核，请联系仓库人员、财务人员或管理员审核。',
     };
+  }
+  if (detail.document.header.businessType === 'SALE') {
+    const discountMinor = BigInt(detail.document.header.orderDiscount);
+    if (discountMinor > 0n && detail.document.lines.length > 0) {
+      const hasMissingAlloc = detail.document.lines.some(line => line.allocatedDiscount === null);
+      let computedShares: readonly bigint[] | null = null;
+      if (hasMissingAlloc) {
+        const hasNeg = detail.document.lines.some(line => BigInt(line.quantity) < 0n);
+        const totalGross = detail.document.lines.reduce((sum, line) => {
+          const amt = BigInt(line.lineAmount);
+          return amt > 0n ? sum + amt : sum;
+        }, 0n);
+        if (!hasNeg && discountMinor <= totalGross) {
+          computedShares = allocateSalesDiscount(
+            detail.document.lines.map(line => {
+              const amt = BigInt(line.lineAmount);
+              return minorAmount((amt >= 0n ? amt : 0n).toString());
+            }),
+            minorAmount(discountMinor.toString()),
+          );
+        }
+      }
+      for (const [index, line] of detail.document.lines.entries()) {
+        if (BigInt(line.quantity) <= 0n) continue;
+        const allocated = line.allocatedDiscount !== null
+          ? BigInt(line.allocatedDiscount)
+          : (computedShares ? (computedShares[index] ?? 0n) : 0n);
+        if (BigInt(line.lineAmount) - allocated <= 0n) {
+          return {
+            reason: 'GIFT_OR_ZERO',
+            title: '包含赠品或抹零后 0 元商品，营业员无法审核',
+            body: '单据包含赠品或抹零后 0 元商品，营业员无法直接审核，请联系仓库人员、财务人员或管理员审核。',
+          };
+        }
+      }
+    }
   }
   return null;
 }
@@ -402,82 +497,73 @@ export function findBelowMinimumMatrixRows(
   orderDiscountRaw?: string,
   businessType: 'SALE' | 'RETURN' | 'EXCHANGE' = 'SALE',
 ): readonly SalesBelowMinimumItem[] {
-  const parsedRows: {
-    readonly row: SalesMatrixRowLike;
-    readonly qty: bigint;
-    readonly dealMinor: bigint | null;
-    readonly lineAmount: bigint;
-    readonly hasNegative: boolean;
-  }[] = [];
-  let hasAnyNegative = false;
-  let totalGross = 0n;
-  for (const row of rows) {
-    let rowQty = 0n;
-    let rowNeg = false;
-    for (const raw of Object.values(row.sizeQuantities)) {
-      const s = raw.trim();
-      if (!/^-?[1-9]\d{0,18}$/.test(s)) continue;
-      try {
-        const q = quantity(s);
-        if (q < 0n) { rowNeg = true; hasAnyNegative = true; }
-        rowQty += q;
-      } catch { /* ignore invalid */ }
-    }
-    const { dealMinor } = resolveSalesRowPriceDisplay(row);
-    const lineAmount = dealMinor !== null && row.isGift !== true ? dealMinor * rowQty : 0n;
-    if (lineAmount > 0n) totalGross += lineAmount;
-    parsedRows.push({ row, qty: rowQty, dealMinor, lineAmount, hasNegative: rowNeg });
-  }
+  const { lines, hasAnyNegative, totalGross } = expandSalesMatrixLines(rows);
   const discountMinor = businessType === 'SALE' && !hasAnyNegative && orderDiscountRaw
     ? (parseYuanToMinor(orderDiscountRaw) ?? 0n)
     : 0n;
-  const allocatedShares = discountMinor > 0n && discountMinor <= totalGross && parsedRows.length > 0
+  const allocatedShares = discountMinor > 0n && discountMinor <= totalGross && lines.length > 0
     ? allocateSalesDiscount(
-        parsedRows.map(item => minorAmount((item.lineAmount >= 0n ? item.lineAmount : 0n).toString())),
+        lines.map(item => minorAmount((item.lineAmount >= 0n ? item.lineAmount : 0n).toString())),
         minorAmount(discountMinor.toString()),
       )
     : null;
 
-  const result: SalesBelowMinimumItem[] = [];
-  for (const [index, entry] of parsedRows.entries()) {
-    const { row, qty, dealMinor, lineAmount, hasNegative } = entry;
-    if (row.isGift === true || hasNegative || qty <= 0n) continue;
+  const hitsByRowKey = new Map<string, { readonly item: SalesBelowMinimumItem; readonly effectiveMinor: bigint }>();
+  const recordHit = (rowKey: string, item: SalesBelowMinimumItem, effectiveMinor: bigint) => {
+    const existing = hitsByRowKey.get(rowKey);
+    if (!existing || effectiveMinor < existing.effectiveMinor) {
+      hitsByRowKey.set(rowKey, { item, effectiveMinor });
+    }
+  };
+
+  for (const [index, entry] of lines.entries()) {
+    const { row, qty, dealMinor, lineAmount } = entry;
+    if (row.isGift === true || qty <= 0n) continue;
     const minRaw = row.product.minimumPrice;
     if (!minRaw) continue;
     const minMinor = parseYuanToMinor(minRaw);
     if (minMinor === null || dealMinor === null) continue;
     const label = `${row.product.code} ${row.product.name}`.trim();
     if (dealMinor < minMinor) {
-      result.push({
-        rowKey: row.key,
-        productCode: row.product.code,
-        productName: row.product.name,
-        ...(row.specLabel ? { specLabel: row.specLabel } : {}),
-        productLabel: label,
-        dealPrice: formatMinorToYuan(dealMinor),
-        minimumPrice: minRaw,
-        diffAmount: formatMinorToYuan(minMinor - dealMinor),
-      });
-    } else if (allocatedShares !== null) {
-      const allocated = allocatedShares[index] ?? 0n;
-      const netLineAmount = lineAmount - allocated;
-      if (netLineAmount < minMinor * qty) {
-        const effectiveUnit = netLineAmount / qty;
-        result.push({
+      recordHit(
+        row.key,
+        {
           rowKey: row.key,
           productCode: row.product.code,
           productName: row.product.name,
           ...(row.specLabel ? { specLabel: row.specLabel } : {}),
           productLabel: label,
-          dealPrice: formatMinorToYuan(effectiveUnit),
+          dealPrice: formatMinorToYuan(dealMinor),
           minimumPrice: minRaw,
-          diffAmount: formatMinorToYuan(minMinor - effectiveUnit),
-          afterOrderDiscount: true,
-        });
+          diffAmount: formatMinorToYuan(minMinor - dealMinor),
+        },
+        dealMinor,
+      );
+    } else if (allocatedShares !== null) {
+      const allocated = allocatedShares[index] ?? 0n;
+      const netLineAmount = lineAmount - allocated;
+      if (netLineAmount < minMinor * qty) {
+        const rawUnit = netLineAmount / qty;
+        const effectiveUnit = rawUnit < 0n ? 0n : rawUnit;
+        recordHit(
+          row.key,
+          {
+            rowKey: row.key,
+            productCode: row.product.code,
+            productName: row.product.name,
+            ...(row.specLabel ? { specLabel: row.specLabel } : {}),
+            productLabel: label,
+            dealPrice: formatMinorToYuan(effectiveUnit),
+            minimumPrice: minRaw,
+            diffAmount: formatMinorToYuan(minMinor - effectiveUnit),
+            afterOrderDiscount: true,
+          },
+          effectiveUnit,
+        );
       }
     }
   }
-  return result;
+  return [...hitsByRowKey.values()].map(entry => entry.item);
 }
 
 export interface SalesSettlementInputLike {

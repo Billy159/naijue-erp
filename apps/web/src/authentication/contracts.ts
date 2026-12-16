@@ -18,7 +18,7 @@ const messages: Readonly<Record<AuthErrorKind, string>> = {
   forbidden: '请求来源异常，请刷新页面后重试。', busy: '当前操作人数较多，请稍后再试。', network: '无法连接服务器，请稍后重试。',
   aborted: '请求已取消。', timeout: '网络响应较慢，正在核对登录状态。',
   'invalid-response': '服务器返回无效，请稍后重试。',
-  client: '当前浏览器未能发起登录请求，请刷新页面或更换新版浏览器重试。',
+  client: '当前浏览器未能发起请求，请刷新页面或更换新版浏览器重试。',
   server: '服务器未能完成请求，请稍后重试。',
 };
 export class AuthClientError extends Error {

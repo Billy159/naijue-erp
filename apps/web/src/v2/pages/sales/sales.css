@@ -17,6 +17,24 @@
     flex-wrap: nowrap;
   }
 }
+@supports not (container-type: inline-size) {
+  @media (min-width: 1120px) {
+    .sales-filters .nj-filter-line--5 {
+      grid-template-columns:
+        minmax(196px, 1.32fr)
+        minmax(136px, 1.04fr)
+        minmax(112px, 0.84fr)
+        minmax(124px, 0.94fr)
+        minmax(124px, 0.94fr);
+    }
+  }
+  @media (min-width: 1210px) {
+    .sales-filters .nj-filter-bar--5 > .nj-filter-actions {
+      grid-area: 1 / 2;
+      flex-wrap: nowrap;
+    }
+  }
+}
 
 /* 销货单列表紧致列间距：11 列在 1278px/1440px 下不裁切最右操作列，金额列与更新时间留出清晰间距 */
 .sales-list-page .nj-table th,

@@ -95,4 +95,7 @@
 .sp-skel-value{width:68%;height:22px;margin:2px 0}
 .sp-skel-sub{width:52%;height:13px}
 @container (max-width:1020px){.sp-kpi-grid--main{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@supports not (container-type: inline-size) {
+  @media (max-width: 1240px) { .sp-kpi-grid--main { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+}
 @media (max-width:760px){.sp-wecom-grid,.sp-kpi-grid--3{grid-template-columns:1fr}.sp-filter-hall{flex:1 1 200px}}

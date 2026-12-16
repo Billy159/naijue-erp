@@ -62,9 +62,11 @@ export function SalesPageV2(p: V2RegisteredPageProps<SalesRouteState>) {
   const [drawer, setDrawer] = useState<{ mode: 'create' } | { mode: 'view'; id: string } | null>(() =>
     p.initialRoute.mode === 'list' ? null : p.initialRoute,
   );
+  const [handoff, setHandoff] = useState<{ readonly id: string; readonly notice: string } | null>(null);
 
   useEffect(() => {
     setDrawer(p.initialRoute.mode === 'list' ? null : p.initialRoute);
+    if (p.initialRoute.mode === 'list') setHandoff(null);
   }, [p.initialRoute]);
 
   const caps = useMemo(() => getSalesRoleCapabilities(p.principal), [p.principal]);
@@ -85,16 +87,19 @@ export function SalesPageV2(p: V2RegisteredPageProps<SalesRouteState>) {
     if (salesSession.editor.getSnapshot().command.editor && !salesSession.editor.commands.hasUnresolvedWrite) {
       salesSession.editor.discardEditor(true);
     }
+    setHandoff(null);
     setDrawer({ mode: 'create' });
     p.onRouteChange({ mode: 'create' });
   };
 
-  const openView = (id: string) => {
+  const openView = (id: string, opts?: { readonly initialNotice?: string }) => {
+    setHandoff(opts?.initialNotice ? { id, notice: opts.initialNotice } : null);
     setDrawer({ mode: 'view', id });
     p.onRouteChange({ mode: 'view', id });
   };
 
   const closeDrawer = () => {
+    setHandoff(null);
     setDrawer(null);
     p.onRouteChange({ mode: 'list' });
   };
@@ -125,6 +130,7 @@ export function SalesPageV2(p: V2RegisteredPageProps<SalesRouteState>) {
           visible
           mode={drawer.mode}
           documentId={drawer.mode === 'view' ? drawer.id : null}
+          {...(drawer.mode === 'view' && handoff?.id === drawer.id ? { initialNotice: handoff.notice } : {})}
           session={salesSession}
           principal={p.principal}
           productReader={productReader}

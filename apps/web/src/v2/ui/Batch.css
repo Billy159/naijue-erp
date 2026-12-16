@@ -20,7 +20,8 @@
   border-color: var(--nj-color-border);
   border-radius: var(--nj-radius-control) var(--nj-radius-control) 0 0;
 }
-.nj-table :is(.arco-table-th, .arco-table-td) {
+.nj-table .arco-table-th,
+.nj-table .arco-table-td {
   padding: var(--nj-table-cell-padding-y) var(--nj-table-cell-padding-x);
   white-space: nowrap;
   font-size: var(--nj-font-size-body);
@@ -35,8 +36,10 @@
   font-weight: var(--nj-font-weight-semibold);
   border-bottom-color: var(--nj-color-border);
 }
-.nj-table :is(.arco-table-th, .arco-table-td):first-child { padding-left: var(--nj-space-12); }
-.nj-table :is(.arco-table-th, .arco-table-td):last-child { padding-right: var(--nj-space-14); }
+.nj-table .arco-table-th:first-child,
+.nj-table .arco-table-td:first-child { padding-left: var(--nj-space-12); }
+.nj-table .arco-table-th:last-child,
+.nj-table .arco-table-td:last-child { padding-right: var(--nj-space-14); }
 .nj-table .arco-table-th-item { padding: 0; }
 .nj-table .arco-table-th::after { display: none; }
 .nj-table .arco-table-tr:hover .arco-table-td { background: var(--nj-color-row-hover); }

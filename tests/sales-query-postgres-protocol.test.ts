@@ -215,6 +215,7 @@ test("sales filter references pg protocol: all kinds filter active masters (enab
     const client = new ProtocolClient([begin(), { sql: /^SELECT COUNT/, rows: [{ exact_total: "1" }], inspect(values, sql) {
       scoped(values, sql); countValues = [...values]; assert.deepEqual(values, [ids.hall, ids.warehouse, ids.account, search]);
       assert.ok(sql.includes(`FROM naijue_erp.${table} r ${expectedWhere}SELECT 1 FROM naijue_erp.sales_header h WHERE`));
+      assert.ok(sql.includes("AND h.status <> 'VOID'"));
       assert.ok(sql.includes(`AND h.${column} = r.id)`)); assert.match(sql, /strpos\(r.name, \$4\) > 0/);
       assert.equal(sql.includes("strpos(r.code, $4) > 0"), kind === "customer");
       assert.equal(sql.includes("r.enabled = true"), kind !== "salesperson");
