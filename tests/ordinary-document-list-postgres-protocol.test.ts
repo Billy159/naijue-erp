@@ -89,7 +89,7 @@ test('ordinary filter values stay bound, are intersections, and precede count/pa
     assert.match(call.sql, /h.hall_id=ANY\(\$\d+::uuid\[\]\)/);
     assert.doesNotMatch(call.sql, /\bLIKE\b/);
 } });
-test('ordinary unknown gift classification never becomes zero or partial known category', async () => { const c = new Client(); c.exactTotal = '1'; c.pageRows = [salesRow({ quantity: null, incoming_quantity: null, outgoing_quantity: null })]; const result = await reader(c).reader.readSalesList(sales()); assert.equal(result.items[0]!.quantity, null); assert.deepEqual(result.items[0]!.categorySummary, { basis: 'UNKNOWN', metric: 'QUANTITY', items: [], hasMore: false, categoryCount: null }); assert.match(c.calls.find(x => x.sql.includes('ordinary-document:page'))!.sql, /count\(\*\) FILTER\(WHERE is_gift IS NULL\)>0 THEN NULL/); });
+test('ordinary sales list row metrics include gift lines while preserving nullable decoding', async () => { const c = new Client(); c.exactTotal = '1'; c.pageRows = [salesRow({ quantity: null, incoming_quantity: null, outgoing_quantity: null })]; const result = await reader(c).reader.readSalesList(sales()); assert.equal(result.items[0]!.quantity, null); assert.deepEqual(result.items[0]!.categorySummary, { basis: 'UNKNOWN', metric: 'QUANTITY', items: [], hasMore: false, categoryCount: null }); const pageSql = c.calls.find(x => x.sql.includes('ordinary-document:page'))!.sql; assert.match(pageSql, /sum\(quantity\) AS quantity/); assert.doesNotMatch(pageSql, /sum\(CASE WHEN is_gift IS FALSE THEN quantity/); });
 test('ordinary malformed/duplicate/page-count/partial-null summary facts roll back rather than fake zero', async () => { for (const rows of [[salesRow(), salesRow()], [salesRow({ incoming_quantity: null })], [salesRow({ quantity: '3' })], [salesRow({ product_count: '0' })], [salesRow({ category_count: '0' })], []]) {
     const c = new Client();
     c.exactTotal = rows.length === 2 ? '2' : '1';
@@ -162,20 +162,20 @@ test('ordinary successful commit followed by abort never issues fictitious rollb
 test('ordinary commit failure discards client; rollback failure retains both causes; no retry', async () => { const c = new Client(); c.failure = sql => sql === 'COMMIT' ? Error('commit failed') : undefined; const f = reader(c); await assert.rejects(f.reader.readSalesList(sales())); assert.equal(f.connects(), 1); assert.ok(c.releaseError instanceof Error); const d = new Client(); d.failure = sql => sql.includes('ordinary-document:count') ? Error('query failed') : sql === 'ROLLBACK' ? Error('rollback failed') : undefined; await assert.rejects(reader(d).reader.readSalesList(sales()), AggregateError); assert.ok(d.releaseError instanceof Error); });
 test('ordinary adapter source has no raw source/proof/history import, xid allocator, sequence, cache or lock', () => { const source = readFileSync(new URL('../adapters/postgres/src/ordinary-document-list-reader.ts', import.meta.url), 'utf8'); assert.doesNotMatch(source, /from ["'][^"']*(?:history|sales-query-reader)|pg_current_xact_id\(|nextval\(|FOR UPDATE|FOR SHARE|new Map|import_source_row/); });
 test('ordinary revisions canonicalize equivalent selected sets and authorization clause unions', async () => { const c = new Client(), f = reader(c), a = sales(), b = sales(); a.parameters.filter = { ...salesFilter, statuses: ['DRAFT', 'APPROVED'], hallIds: [actor.hallId, entityId('hall', id(22))] } as never; b.parameters.filter = { ...salesFilter, statuses: ['APPROVED', 'DRAFT'], hallIds: [entityId('hall', id(22)), actor.hallId] } as never; assert.equal((await f.reader.readSalesList(a)).readRevision, (await f.reader.readSalesList(b)).readRevision); const t = transfer(), u = transfer(); u.scope.clauses.reverse(); assert.equal((await f.reader.readTransferList(t)).readRevision, (await f.reader.readTransferList(u)).readRevision); });
-test('ordinary sums distinguish actual empty/gift-only zero from unknown gift facts', async () => {
+test('ordinary sums include gift lines and DRAFT+APPROVED in default view without grouping per header', async () => {
     const c = new Client(), f = reader(c);
     c.exactTotal = '1';
     c.pageRows = [salesRow()];
     const page = await f.reader.readSalesList(sales());
-    for (const expected of [0n, null]) {
-        c.totals = { exact_total: '1', quantity: expected === null ? null : '0', incoming_quantity: expected === null ? null : '0',
-            outgoing_quantity: expected === null ? null : '0', gross_amount: '0.00', order_discount: '0.00', net_due: '0.00' };
+    for (const expected of [0n, 49n]) {
+        c.totals = { exact_total: '1', quantity: expected.toString(), incoming_quantity: '0',
+            outgoing_quantity: expected.toString(), gross_amount: '0.00', order_discount: '0.00', net_due: '0.00' };
         const result = await f.reader.readSalesTotals({ ...sales(), parameters: { filter: salesFilter, expectedRevision: page.readRevision } });
         assert.equal(result.totals.quantity, expected);
     }
     const sql = c.calls.find(x => x.sql.includes('ordinary-document:totals'))!.sql;
-    assert.match(sql, /bool_or\(l\.is_gift IS NULL\)/);
-    assert.match(sql, /CASE WHEN q\.unknown_gift THEN NULL ELSE q\.quantity::text END AS quantity/);
+    assert.match(sql, /coalesce\(sum\(l\.quantity::numeric\),0\) AS quantity/);
+    assert.doesNotMatch(sql, /is_gift IS FALSE/);
     assert.doesNotMatch(sql, /GROUP BY document_id/);
 });
 test('ordinary abort after readiness, identity or revision stops subsequent scans', async () => { for (const stage of ['read-authorization:identity', 'ordinary-document:revision']) {
@@ -412,8 +412,8 @@ test('maintained EXACT27 totals use only certified source and preserve original 
         assert.match(sql, /standard_business_ready\(\)/);
         if (mode === 'certified') {
             assert.ok(sql.includes(`JOIN naijue_erp.sales_maintained_totals_v1 l ON l.document_id=h.id`));
-            assert.ok(sql.includes('unknown_count>0'));
             assert.ok(sql.includes('missing_maintained'));
+            assert.ok(!sql.includes('unknown_count>0'));
         }
         else
             assert.ok(sql.includes(`JOIN naijue_erp.sales_line l ON l.sales_id=h.id AND l.is_current`));

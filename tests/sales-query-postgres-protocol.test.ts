@@ -73,8 +73,8 @@ test("sales query pg protocol: exact count, relational page and one page-batched
   } }, { sql: /^SELECT page.id AS sales_id/, rows: [quantities()], inspect(values, sql) {
     assert.deepEqual(values, [[ids.sales]]); assert.match(sql, /FROM unnest\(\$1::uuid\[\]\) AS page\(id\) LEFT JOIN naijue_erp.sales_line l/);
     assert.match(sql, /ON l.sales_id = page.id AND l.is_current GROUP BY page.id$/);
-    assert.match(sql, /SUM\(CASE WHEN l.is_gift IS FALSE THEN l.quantity::numeric/); assert.match(sql, /WHEN l.is_gift IS FALSE AND l.quantity < 0 THEN -\(l.quantity::numeric\)/);
-    assert.match(sql, /WHEN l.is_gift IS FALSE AND l.quantity > 0 THEN l.quantity::numeric/); assert.ok(!/product|sku|line_amount|LIMIT|OFFSET/.test(sql));
+    assert.match(sql, /COALESCE\(SUM\(l\.quantity::numeric\), 0\)::text AS quantity/); assert.match(sql, /WHEN l\.quantity < 0 THEN -\(l\.quantity::numeric\)/);
+    assert.match(sql, /WHEN l\.quantity > 0 THEN l\.quantity::numeric/); assert.ok(!/product|sku|line_amount|LIMIT|OFFSET/.test(sql));
   } }, commit()]);
   const result = await reader(client).readList(read(input)); assert.equal(result.exactTotal, 9007199254740993n); assert.equal(result.items[0]!.netDue, 9007199254740993n);
   assert.equal(result.items[0]!.quantity, 9007199254740993n); assert.equal(result.items[0]!.incomingQuantity, 0n); assert.equal(result.items[0]!.outgoingQuantity, 9007199254740993n);
@@ -86,9 +86,9 @@ test('ordinary native list preserves null creator/time and unknown non-gift aggr
       assert.match(sql, /LEFT JOIN naijue_erp.user_account creator_account/);
     } },
     { sql: /^SELECT page.id AS sales_id/, rows: [{ sales_id: ids.sales, quantity: null, incoming_quantity: null, outgoing_quantity: null }], inspect(_values, sql) {
-      assert.match(sql, /count\(l.id\) FILTER \(WHERE l.is_gift IS NULL\)>0 THEN NULL/);
+      assert.match(sql, /COALESCE\(SUM\(l\.quantity::numeric\), 0\)::text AS quantity/);
       assert.match(sql, /ON l.sales_id = page.id AND l.is_current GROUP BY page.id$/);
-      assert.doesNotMatch(sql, /AND NOT l.is_gift/);
+      assert.doesNotMatch(sql, /is_gift/);
     } }, commit()]);
   const result = await reader(client).readList(read(parameters()));
   assert.equal(result.items[0]?.quantity, null); assert.equal(result.items[0]?.incomingQuantity, null); assert.equal(result.items[0]?.outgoingQuantity, null);
