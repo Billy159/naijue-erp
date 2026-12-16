@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Input } from '@arco-design/web-react';
-import type { PerformancePeriodMode, SalesPerformanceReport, SaveWecomPerformanceSettingsInput, WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
+import type { WecomPushPreviewView, PerformancePeriodMode, SalesPerformanceReport, SaveWecomPerformanceSettingsInput, WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { UiAlertBar, UiButton, UiModal, UiSelect, UiSwitch, type UiSelectChoice } from '../../ui/index.ts';
-import { describeWecomStatus, evaluateManualPushGuard, formatHallLabel, formatMoneyDisplay, isZeroHallRow, MODE_LABELS, PUSH_TIME_OPTIONS } from './core.ts';
+import { describeWecomStatus, evaluateManualPushGuard, formatMoneyDisplay, MODE_LABELS, PUSH_TIME_OPTIONS } from './core.ts';
 
-export interface WecomPushModalV2Props { readonly visible: boolean; readonly isAdmin: boolean; readonly settings: WecomPerformanceSettingsView | null; readonly report: SalesPerformanceReport | null; readonly mode: PerformancePeriodMode; readonly anchorDate: string; readonly reportLoading: boolean; readonly reportError: string | null; readonly saving: boolean; readonly pushing: boolean; readonly error: string | null; readonly onClose: () => void; readonly onSave: (input: SaveWecomPerformanceSettingsInput) => Promise<void>; readonly onPushNow: () => Promise<void>; }
+export interface WecomPushModalV2Props { readonly preview?: WecomPushPreviewView | null; readonly previewError?: string | null; readonly visible: boolean; readonly isAdmin: boolean; readonly settings: WecomPerformanceSettingsView | null; readonly report: SalesPerformanceReport | null; readonly mode: PerformancePeriodMode; readonly anchorDate: string; readonly reportLoading: boolean; readonly reportError: string | null; readonly saving: boolean; readonly pushing: boolean; readonly error: string | null; readonly onClose: () => void; readonly onSave: (input: SaveWecomPerformanceSettingsInput) => Promise<void>; readonly onPushNow: () => Promise<void>; }
 const TIME_CHOICES: readonly UiSelectChoice[] = PUSH_TIME_OPTIONS.map(t => ({ value: t, label: t }));
 export function WecomPushModalV2(p: WecomPushModalV2Props) {
   const [draftWebhook, setDraftWebhook] = useState(''), [draftClearWebhook, setDraftClearWebhook] = useState(false), [draftDaily, setDraftDaily] = useState(false), [draftWeekly, setDraftWeekly] = useState(false), [draftMonthly, setDraftMonthly] = useState(false), [draftPushTime, setDraftPushTime] = useState('22:00'), [confirmPushOpen, setConfirmPushOpen] = useState(false);
@@ -16,7 +16,7 @@ export function WecomPushModalV2(p: WecomPushModalV2Props) {
   const submitSave = () => { if (!p.isAdmin || p.saving || p.pushing) return; void p.onSave({ webhookUrl: draftClearWebhook ? null : (draftWebhook.trim() || null), clearWebhook: draftClearWebhook, dailyEnabled: draftDaily, weeklyEnabled: draftWeekly, monthlyEnabled: draftMonthly, pushTime: draftPushTime }); };
   return (
     <>
-      <UiModal visible={p.visible} title="企业微信群机器人推送设置" width={820} className="sp-wecom-modal" maskClosable={!p.saving && !p.pushing} escToExit={!p.saving && !p.pushing && !confirmPushOpen} onCancel={() => { if (!p.saving && !p.pushing) p.onClose(); }}
+      <UiModal visible={p.visible} title="企业微信群机器人推送设置" width={860} className="sp-wecom-modal" maskClosable={!p.saving && !p.pushing} escToExit={!p.saving && !p.pushing && !confirmPushOpen} onCancel={() => { if (!p.saving && !p.pushing) p.onClose(); }}
         footer={<div className="sp-modal-footer"><UiButton disabled={!pushGuard.allowed} loading={p.pushing} title={pushGuard.disabledReason} onClick={() => { if (pushGuard.allowed) setConfirmPushOpen(true); }}>{pushGuard.buttonLabel}</UiButton><div className="sp-modal-footer-right"><UiButton disabled={p.saving || p.pushing} onClick={p.onClose}>取消</UiButton><UiButton type="primary" loading={p.saving} disabled={p.pushing} onClick={submitSave}>{p.saving ? '保存中…' : '保存设置'}</UiButton></div></div>}>
         <div className="sp-wecom-grid">
           <div className="sp-wecom-form">
@@ -34,13 +34,24 @@ export function WecomPushModalV2(p: WecomPushModalV2Props) {
             <div className="sp-switch-row sp-time-row"><div><div className="sp-switch-title">每日推送时间</div><div className="sp-switch-desc">日 / 周 / 月报统一按此时间发送</div></div><div className="sp-time-select"><UiSelect ariaLabel="每日推送时间" value={draftPushTime} choices={TIME_CHOICES} showSearch={false} disabled={p.saving || p.pushing} onChange={v => { if (v) setDraftPushTime(v); }} /></div></div>
           </div>
           <div className="sp-wecom-preview">
-            <div className="sp-preview-head"><strong>企微群消息效果预览</strong><span className="nj-muted">每天 {draftPushTime} 自动发送</span></div>
-            <div className="sp-preview-bubble">
-              <div className="sp-preview-title">【{MODE_LABELS[activeMode]}】{activePeriodLabel}</div>
-              <div className="sp-preview-total"><div><strong>全公司合计</strong>：净销 <strong>{formatMoneyDisplay(p.report?.summary.netSalesAmount ?? '0.00')}</strong>（{p.report?.summary.netQty ?? '0'}件）</div><div className="nj-muted">销 {formatMoneyDisplay(p.report?.summary.salesAmount ?? '0.00')}（{p.report?.summary.salesQty ?? '0'}件）｜退 {formatMoneyDisplay(p.report?.summary.returnAmount ?? '0.00')}（{p.report?.summary.returnQty ?? '0'}件）</div></div>
-              <div className="sp-preview-halls">{(p.report?.rows ?? []).slice(0, 5).map(r => <div key={r.hallKey} className={`sp-preview-hall ${isZeroHallRow(r) ? 'is-zero' : ''}`}><div><strong>{formatHallLabel(r)}</strong>：净 <strong>{formatMoneyDisplay(r.netSalesAmount)}</strong>（{r.netQty}件）</div><div className="nj-muted">销 {formatMoneyDisplay(r.salesAmount)}（{r.salesQty}件）｜退 {formatMoneyDisplay(r.returnAmount)}（{r.returnQty}件）</div></div>)}{(p.report?.rows.length ?? 0) > 5 ? <div className="nj-muted">… 其余 {(p.report?.rows.length ?? 0) - 5} 个营业厅（共 {p.report?.rows.length} 个）</div> : null}</div>
-              <div className="sp-preview-foot"><div className="nj-muted">定时推送 · 截至 {draftPushTime} 已审核数据</div><div className="sp-num-primary">点此打开系统查看各营业厅商品明细 ›</div></div>
-            </div>
+            <div className="sp-preview-head"><strong>企微原生图文战报卡（第三版）</strong><span className="nj-muted">每天 {draftPushTime} 自动发送</span></div>
+            {!p.preview ? <div className="sp-preview-bubble" role="status">{p.previewError ?? '正在加载实时战报…'}</div> : <div className="sp-preview-bubble sp-news-card">
+              <div className={`sp-news-source ${p.preview.card.template_card.source.desc_color === 2 ? 'is-alert' : ''}`}><span className="sp-news-brand">杰</span>{p.preview.card.template_card.source.desc}</div>
+              <div className="sp-preview-title">{p.preview.card.template_card.main_title.title}</div>
+              <div className="sp-news-subtitle">{p.preview.card.template_card.main_title.desc}</div>
+              <div className="sp-news-banner">
+                <div className="sp-news-hero">
+                  <div className="sp-news-hero-left"><div>全公司净销售额</div><strong>{formatMoneyDisplay(p.preview.banner.netSalesAmount)}</strong></div>
+                  <div className="sp-news-hero-right"><span className={`sp-news-pill ${!/^-?0\.00$/.test(p.preview.banner.returnAmount) ? 'is-return' : ''}`}>{/^-?0\.00$/.test(p.preview.banner.returnAmount) ? '本期零退货' : `退 ${formatMoneyDisplay(p.preview.banner.returnAmount)}${p.preview.banner.returnRatePct ? ` · ${p.preview.banner.returnRatePct}` : ''}`}</span><small>{p.preview.banner.activeHallCount} / {p.preview.banner.totalHallCount} 厅开单{p.preview.banner.mtdCompact ? ` · 月累 ${p.preview.banner.mtdCompact.startsWith('-') ? `-¥${p.preview.banner.mtdCompact.slice(1)}` : `¥${p.preview.banner.mtdCompact}`}` : p.preview.banner.deltaPct ? ` · 较上期 ${p.preview.banner.deltaPct}` : ''}</small></div>
+                </div>
+                <div className="sp-news-bars"><div className="sp-news-bars-heading"><span>前 6 名净销售额占比{p.preview.banner.bars.some(b => b.highReturn) ? '（红条含大额退货）' : ''}</span><span>净销售额</span></div>{p.preview.banner.bars.length ? p.preview.banner.bars.map((b, index) => <div className="sp-news-bar-row" key={index}><span title={b.name}>{index + 1}. {b.name}</span><div className="sp-news-bar-track"><i style={{ width: `${b.sharePct}%`, background: b.highReturn ? '#F53F3F' : '#165DFF' }} /></div><span>{b.netFormatted.startsWith('-') ? `-¥${b.netFormatted.slice(1)}` : `¥${b.netFormatted}`}</span></div>) : <div className="sp-news-empty">本期暂无已审核销售记录</div>}</div>
+              </div>
+              <div className="sp-news-alert">{p.preview.card.template_card.vertical_content_list?.map(v => <div key={v.title}><strong>{v.title}</strong><p>{v.desc}</p></div>) ?? <p>{p.preview.card.template_card.sub_title_text}</p>}</div>
+              <dl className="sp-news-summary">{p.preview.card.template_card.horizontal_content_list.map(v => <div key={v.keyname}><dt>{v.keyname}</dt><dd>{v.value}</dd></div>)}</dl>
+              <div className="sp-preview-foot">{p.preview.card.template_card.jump_list.map(j => <div className="sp-num-primary" key={j.url}>{j.title} ›</div>)}</div>
+              {!p.preview.hasPublicImageOrigin ? <small className="nj-muted">当前未配置公网 HTTPS 地址，实际发送为原生文字卡片。</small> : null}
+            </div>}
+
           </div>
         </div>
       </UiModal>

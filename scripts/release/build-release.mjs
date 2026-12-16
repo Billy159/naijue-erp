@@ -76,6 +76,9 @@ export async function buildRelease({ buildId, outDir, allowDirty = false }) {
     logLevel: 'warning',
   });
 
+  await mkdir(path.join(stageDir, 'backend/assets/fonts'), { recursive: true });
+  await copyFile(path.join(ROOT, 'apps/api/assets/fonts/NotoSansSC-Medium.otf'), path.join(stageDir, 'backend/assets/fonts/NotoSansSC-Medium.otf'));
+
   await mkdir(path.join(stageDir, 'migrations'), { recursive: true });
   const migrationFiles = ['0003_finance_schema.sql'];
   for (const name of migrationFiles) {
