@@ -15,7 +15,7 @@ const typecheckOnly = rawArgs.includes('--typecheck-only');
 const tsconfigs = rawArgs.filter(arg => arg !== '--typecheck-only');
 const projects = tsconfigs.length > 0
   ? tsconfigs
-  : ['tsconfig.json', 'apps/web/tsconfig.json', 'apps/web/src/app/tsconfig.json'];
+  : ['tsconfig.json', 'apps/web/tsconfig.json'];
 
 function slugFor(relPath) {
   return relPath.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '');

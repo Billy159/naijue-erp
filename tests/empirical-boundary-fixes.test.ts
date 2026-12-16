@@ -12,7 +12,7 @@ import { PostgresLabelPrintingStore } from "../adapters/postgres/src/label-print
 import { MvccDomainCache } from "../adapters/postgres/src/mvcc-domain-cache.ts";
 import type { PgPool } from "../adapters/postgres/src/pg-transactions.ts";
 import { PostgresReplenishmentStore } from "../adapters/postgres/src/replenishment-store.ts";
-import { createRuntime27CommandIssuer } from "../adapters/postgres/src/runtime27-command-issuer.ts";
+import { createDbRuntimeSession } from "../adapters/postgres/src/db-runtime-session.ts";
 import { createDispatchReferenceHttpPlugin } from "../apps/api/src/dispatch-reference-http.ts";
 import { createPurchaseHttpPlugin } from "../apps/api/src/purchase-http.ts";
 import { parseFinanceDocumentValues } from "../packages/application/src/finance-service.ts";
@@ -829,7 +829,7 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
       disposeGraceMillis: 500,
       disposeTimeoutMillis: 3000,
     });
-    const issuer = createRuntime27CommandIssuer(ownedRuntimePool, { database: dbName, user: rtRole, port: serverPort });
+    const issuer = createDbRuntimeSession(ownedRuntimePool, { database: dbName, user: rtRole, port: serverPort });
     const mvccCache = new MvccDomainCache();
     const actor = { accountId: entityId("account", adminAccId), hallId: null, role: "ADMIN" as const };
 

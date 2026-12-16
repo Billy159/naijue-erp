@@ -8,7 +8,7 @@ import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { StocktakeBarcodeScanResult, StocktakeBookStockItem, StocktakeCommand, StocktakeCommandResult, StocktakeDetailResponse, StocktakeListItem, StocktakeListQuery, StocktakeListResponse, StocktakeProductOption, StocktakeProductPage, StocktakeReferences, StocktakeStorePort } from "../../../packages/application/src/stocktake-ports.ts";
 import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
 import type { PgSalesClient, PgSalesPool } from "./sales-unit-of-work.ts";
-import type { Runtime27CommandCapability } from "./runtime27-command-capability.ts";
+import type { DbRuntimeCapability } from "./db-runtime-capability.ts";
 import type { OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
 import { loadActiveAccountIdentitySnapshot, loadLockedAccountIdentityRecord } from "./account-identity.ts";
 import { sqlUtcTimestamp, versionToSql } from "./codec.ts";
@@ -38,11 +38,11 @@ interface StocktakeActor { readonly role: "ADMIN" | "WAREHOUSE"; readonly hallId
 
 export class PostgresStocktakeStore implements StocktakeStorePort {
   private readonly pool: PgSalesPool;
-  private readonly runtime27: Runtime27CommandCapability | null;
+  private readonly runtime27: DbRuntimeCapability | null;
   private readonly ordinaryRead: OrdinaryDocumentRuntime27Capability | null;
   private readonly now: () => string;
 
-  constructor(pool: PgSalesPool, options?: { readonly runtime27?: Runtime27CommandCapability; readonly ordinaryRead?: OrdinaryDocumentRuntime27Capability; readonly now?: () => string }) {
+  constructor(pool: PgSalesPool, options?: { readonly runtime27?: DbRuntimeCapability; readonly ordinaryRead?: OrdinaryDocumentRuntime27Capability; readonly now?: () => string }) {
     this.pool = pool; this.runtime27 = options?.runtime27 ?? null; this.ordinaryRead = options?.ordinaryRead ?? null; this.now = options?.now ?? (() => new Date().toISOString());
   }
 

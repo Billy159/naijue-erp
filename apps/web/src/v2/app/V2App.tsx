@@ -38,7 +38,7 @@ interface ActiveV2Location {
   readonly entry: V2RegisteredRoute;
   readonly routeState: unknown;
   readonly canonicalHash: string;
-  readonly legacyUrl: string | null;
+  readonly fallbackCanonicalHash: string | null;
 }
 
 interface KeepAliveSlot {
@@ -61,14 +61,15 @@ function hasVisibleOverlayPortal(): boolean {
 function readInitialV2Location(): ActiveV2Location {
   const resolved = resolveV2Hash(location.hash, V2_ROUTE_REGISTRY);
   if (resolved.kind === 'v2') {
-    return { entry: resolved.entry, routeState: resolved.routeState, canonicalHash: resolved.canonicalHash, legacyUrl: null };
+    return { entry: resolved.entry, routeState: resolved.routeState, canonicalHash: resolved.canonicalHash, fallbackCanonicalHash: null };
   }
   const routeState = DEFAULT_V2_ROUTE.parseHash(DEFAULT_V2_ROUTE.defaultHash);
+  const canonicalHash = DEFAULT_V2_ROUTE.formatHash(routeState);
   return {
     entry: DEFAULT_V2_ROUTE,
     routeState,
-    canonicalHash: DEFAULT_V2_ROUTE.formatHash(routeState),
-    legacyUrl: resolved.legacyUrl,
+    canonicalHash,
+    fallbackCanonicalHash: DEFAULT_V2_ROUTE.defaultHash,
   };
 }
 
@@ -95,9 +96,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const [activeLoc, setActiveLoc] = useState<ActiveV2Location>(readInitialV2Location);
   const [keepAlive, setKeepAlive] = useState<{ readonly scopeKey: string; readonly items: readonly KeepAliveSlot[] }>(() => ({
     scopeKey: '',
-    items: activeLoc.legacyUrl
-      ? []
-      : [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: 1, hiddenAt: null }],
+    items: [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: 1, hiddenAt: null }],
   }));
   const [expandedGroups, setExpandedGroups] = useState<string[]>(() => readInitialExpandedNavGroups(activeLoc.entry.key));
   const activeEntryRef = useRef<V2RegisteredRoute>(activeLoc.entry);
@@ -164,7 +163,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       }
       return { ...prev, items: next };
     });
-    setActiveLoc({ entry: nextEntry, routeState: nextRouteState, canonicalHash: nextCanonicalHash, legacyUrl: null });
+    setActiveLoc({ entry: nextEntry, routeState: nextRouteState, canonicalHash: nextCanonicalHash, fallbackCanonicalHash: null });
   }, []);
 
   const principalAccountId = principal?.accountId ?? null;
@@ -176,7 +175,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
     const seq = ++keepAliveSeqRef.current;
     setKeepAlive({
       scopeKey: activeScopeKey,
-      items: !activeScopeKey || activeLoc.legacyUrl
+      items: !activeScopeKey
         ? []
         : [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: seq, hiddenAt: null }],
     });
@@ -224,15 +223,12 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   }, [activeLoc.entry.key]);
 
   useEffect(() => {
-    if (!activeLoc.legacyUrl && !location.hash) {
-      lastHashRef.current = activeLoc.entry.defaultHash;
-      history.replaceState(null, '', activeLoc.entry.defaultHash);
+    const targetHash = activeLoc.fallbackCanonicalHash ?? (!location.hash ? activeLoc.entry.defaultHash : null);
+    if (targetHash) {
+      lastHashRef.current = targetHash;
+      history.replaceState(null, '', targetHash);
     }
-  }, [activeLoc.entry.defaultHash, activeLoc.legacyUrl]);
-
-  useEffect(() => {
-    if (activeLoc.legacyUrl) window.location.replace(activeLoc.legacyUrl);
-  }, [activeLoc.legacyUrl]);
+  }, [activeLoc.entry.defaultHash, activeLoc.fallbackCanonicalHash]);
 
   useEffect(() => {
     if (p.session.auth.getSnapshot().phase === 'unresolved') {
@@ -267,7 +263,11 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
     const applyResolvedHash = (nextHash: string, evictOutgoing = false) => {
       const resolved = resolveV2Hash(nextHash, V2_ROUTE_REGISTRY);
       if (resolved.kind === 'legacy') {
-        window.location.assign(resolved.legacyUrl);
+        const fallbackHash = DEFAULT_V2_ROUTE.defaultHash;
+        const fallbackState = DEFAULT_V2_ROUTE.parseHash(fallbackHash);
+        lastHashRef.current = fallbackHash;
+        history.replaceState(null, '', fallbackHash);
+        activateV2Route(DEFAULT_V2_ROUTE, fallbackState, DEFAULT_V2_ROUTE.formatHash(fallbackState), true);
         return;
       }
       lastHashRef.current = nextHash;
@@ -312,7 +312,6 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
 
   const navGroups = useMemo<UiNavigationGroup[]>(() => filterNavGroupsForSubject(principal), [principal]);
 
-  if (activeLoc.legacyUrl) return <div className="nj-theme nj-v2-boot">正在跳转页面…</div>;
   if (authState.phase === 'unresolved' || authState.phase === 'resolving' || authState.phase === 'logging-out') {
     return <div className="nj-theme nj-v2-boot">正在核对登录状态…</div>;
   }
@@ -392,7 +391,11 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       activateV2Route(targetEntry, nextState, nextCanonicalHash, evictOutgoing);
       return;
     }
-    window.location.assign(`/#${route}`);
+    const fallback = DEFAULT_V2_ROUTE;
+    const fallbackState = fallback.parseHash(fallback.defaultHash);
+    lastHashRef.current = fallback.defaultHash;
+    history.pushState(null, '', fallback.defaultHash);
+    activateV2Route(fallback, fallbackState, fallback.formatHash(fallbackState), evictOutgoing);
   };
 
   const guardAction = (action: (discarded: boolean) => void, opts?: { title?: string; body?: string }) => {

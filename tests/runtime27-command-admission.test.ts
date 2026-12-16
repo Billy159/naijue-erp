@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkedRuntime27CommandCapability } from '../adapters/postgres/src/runtime27-command-capability.ts';
+import { checkedDbRuntimeCapability } from '../adapters/postgres/src/db-runtime-capability.ts';
 import { PostgresPostingBalances } from '../adapters/postgres/src/inventory-posting-balances.ts';
 import { entityId } from '../packages/domain/src/values.ts';
 const warehouseId=entityId('warehouse','00000000-0000-4000-8000-000000000001'), skuId=entityId('sku','00000000-0000-4000-8000-000000000002');
 const batch='00000000-0000-4000-8000-000000000003';
 const capability={profile:'EXACT27' as const,contract:'STANDARD_RUNTIME27_COMMAND_V1' as const,async assertReady(_client:object,_purpose:string){}};
 test('27 rejects absent,26 and boolean substitutes without pretending to issue host proof',async()=>{
- for(const value of [undefined,{...capability,profile:'EXACT26'},true]) assert.throws(()=>checkedRuntime27CommandCapability(value as never));
- await assert.rejects(checkedRuntime27CommandCapability({...capability,assertReady:async()=>true} as never).assertReady({},'DOCUMENT_COMMAND'));
+ for(const value of [undefined,{...capability,profile:'EXACT26'},true]) assert.throws(()=>checkedDbRuntimeCapability(value as never));
+ await assert.rejects(checkedDbRuntimeCapability({...capability,assertReady:async()=>true} as never).assertReady({},'DOCUMENT_COMMAND'));
 });
 test('27 absent scope or an out-of-domain key remains unknown after the same-client database check',async()=>{
  for(const state of ['UNKNOWN',null]){const calls:string[]=[];const client={release(){},async query(sql:string){calls.push(sql);return {rows:sql.includes('runtime27:baseline-scope-zero')?[{state,balance_absent:true,ledger_absent:true}]:[],rowCount:0};}};
@@ -57,9 +57,9 @@ for(const kind of ['sales','transfers'])test(`runtime27 host composition contrac
  let connects=0;const pool={async connect(){connects++;throw Error('must not connect');}};
  for(const runtime27 of [undefined,{...capability,profile:'EXACT26'},
    {profile:'EXACT27',contract:'UNIFIED_ORDINARY_RUNTIME27_V1',async assertReady(){} }]){
-   // The27 host must call checkedRuntime27CommandCapability on required input;
+   // The27 host must call checkedDbRuntimeCapability on required input;
    // legacy omitted constructors intentionally remain outside27 composition.
-   assert.throws(()=>checkedRuntime27CommandCapability(runtime27 as never));
+   assert.throws(()=>checkedDbRuntimeCapability(runtime27 as never));
    assert.throws(()=>kind==='sales'?new PostgresSalesUnitOfWork(pool,{runtime27} as never):new PostgresTransferUnitOfWork(pool,{runtime27} as never));
  }
  assert.equal(connects,0);

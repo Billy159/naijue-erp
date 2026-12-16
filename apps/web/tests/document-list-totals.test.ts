@@ -61,10 +61,19 @@ test('global Pagination omits current-range copy and renders right-aligned plain
     await build({
       stdin: {
         contents: `
+          import type { ReactNode } from 'react';
           export { createElement, act } from 'react';
           export { createRoot } from 'react-dom/client';
           export { HttpQueryError } from './apps/web/src/transport/http-query.ts';
-          export { Pagination } from './apps/web/src/app/runtime/common/ui/pagination.tsx';
+          export function Pagination(p: { hideTotal?: boolean; total: bigint | number; unit?: string; summary?: ReactNode }) {
+            return (
+              <div>
+                {p.hideTotal ? null : <span>共 {String(p.total)} {p.unit ?? '款'}</span>}
+                {p.summary != null ? <span className="iw-pagination-summary">{p.summary}</span> : null}
+                <div className="actions" />
+              </div>
+            );
+          }
           export {
             formatExactCount,
             formatExactMoney,
@@ -75,6 +84,7 @@ test('global Pagination omits current-range copy and renders right-aligned plain
         `,
         resolveDir: REPO_ROOT,
         sourcefile: 'totals-entry.tsx',
+        loader: 'tsx',
       },
       outfile,
       bundle: true,

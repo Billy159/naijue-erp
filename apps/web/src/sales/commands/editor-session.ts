@@ -1,7 +1,5 @@
 import { isLegacyExchangeSale } from '../../current-form/sales-business-mode.ts';
 import { effectiveOperationalRole, hasAnyStaffRole } from '../../../../../packages/domain/src/roles.ts';
-import { SalesExistingDocumentSession } from '../../current-form/sales-existing-document.ts';
-import type { SalesExistingPreparation } from '../../current-form/existing-document-preparation.ts';
 import type { createCurrentFormHttpReader } from '../../current-form/http-reader.ts';
 import type { ReadScope } from '../../loading/read-scope.ts';
 import type { AuthenticationPrincipal } from '../../authentication/contracts.ts';
@@ -22,7 +20,7 @@ export interface SalesEditorSnapshot {
 export interface SalesEditorSessionOptions extends SalesCommandWorkspaceOptions {
   readonly responsibleStaff?: DocumentResponsibleStaffCapability;
   readonly principal: AuthenticationPrincipal; readonly preparation?: SalesFormPreparationProvider;
-  readonly existingPreparation?: SalesExistingPreparation; readonly existingReader?: ReturnType<typeof createCurrentFormHttpReader>;
+  readonly existingReader?: ReturnType<typeof createCurrentFormHttpReader>;
 }
 export class SalesEditorSession {
   get responsibleStaff(): DocumentResponsibleStaffCapability | undefined { return this.#options.responsibleStaff; }
@@ -31,7 +29,6 @@ export class SalesEditorSession {
   readonly #options: SalesEditorSessionOptions;
   readonly #listeners = new Set<() => void>();
   #state: SalesEditorSnapshot;
-  #existing: SalesExistingDocumentSession | null = null; #existingUnsubscribe: (() => void) | null = null;
   #baseline: string | null = null;
   #preparing: AbortController | null = null;
   #sequence = 0;
@@ -48,7 +45,7 @@ export class SalesEditorSession {
       if (command.write.phase === 'committed' && command.write.result && command.write.result.operationId !== this.#committedOperation) {
         this.#committedOperation = command.write.result.operationId; commitRevision++;
       }
-      if (command.disposed) { this.#clearExisting(); this.#sequence++; this.#preparing?.abort(); this.#preparing = null; this.#baseline = null; }
+      if (command.disposed) { this.#sequence++; this.#preparing?.abort(); this.#preparing = null; this.#baseline = null; }
       this.#publish({ ...this.#state, command, commitRevision, ...(command.disposed ? { input: null, errors: Object.freeze({}), preparing: false, notice: null } : {}) });
     });
   }
@@ -61,38 +58,14 @@ export class SalesEditorSession {
   get canCreate(): boolean { return !!this.#options.preparation && !this.#state.command.disposed; }
   get hasDirtyDraft(): boolean {
     return this.#state.command.write.phase !== 'committed' && (this.commands.hasDirtyDraft || !!this.#state.input
-      && (this.#state.command.editor?.mode === 'CREATE' || JSON.stringify(this.#state.input) !== this.#baseline) || this.#existing?.hasDirtyDraft === true);
+      && (this.#state.command.editor?.mode === 'CREATE' || JSON.stringify(this.#state.input) !== this.#baseline));
   }
-  canLeave(): boolean { return !this.#state.preparing && !this.hasDirtyDraft && this.commands.canLeave() && this.#existing?.canLeave() !== false; }
-  get canUseExistingProposal(): boolean {
-    const state = this.#state.command, editor = state.editor;
-    return !this.#state.viewOnly && !!this.#options.existingPreparation && !!this.#options.existingReader && !state.disposed && editor?.mode === 'EXISTING' && !!editor.detail && !!editor.draft && !!this.#state.input
-      && this.commands.allowsDocumentBasis(editor.detail) && editor.detail.document.header.status === 'DRAFT' && editor.detail.document.header.hallId !== null;
-  }
+  canLeave(): boolean { return !this.#state.preparing && !this.hasDirtyDraft && this.commands.canLeave(); }
   get historicalHallReferenceReader() { return this.#state.command.editor?.detail?.stockBasis === 'CUTOFF_HISTORY' ? this.#options.existingReader : undefined; }
   applyHistoricalHallWarehouse(hall: CurrentSalesReferenceItem, warehouse: CurrentSalesReferenceItem): boolean {
     const editor = this.#state.command.editor;
     if (!this.editable || editor?.mode !== 'EXISTING' || editor.detail?.stockBasis !== 'CUTOFF_HISTORY' || !editor.draft || hall.hallId !== hall.id || warehouse.hallId !== hall.id) return false;
     return this.commands.replaceDraft({ ...editor.draft, header: { ...editor.draft.header, hallId: hall.id, warehouseId: warehouse.id } });
-  }
-  get existingDocument(): SalesExistingDocumentSession | null { return this.#existing; }
-  prepareExistingDocument(): SalesExistingDocumentSession | null {
-    const editor = this.#state.command.editor;
-    if (this.#existing && this.#existing.original === editor?.detail && !this.#existing.getSnapshot().disposed) return this.#existing;
-    if (!this.canUseExistingProposal || !this.editable || !editor?.detail || !this.#state.input) return null;
-    const dirty = this.hasDirtyDraft; this.#clearExisting();
-    const model = new SalesExistingDocumentSession({ owner: this, scope: this.#options.scope, reader: this.#options.existingReader!, preparation: this.#options.existingPreparation!, original: editor.detail, input: this.#state.input, dirty });
-    this.#existing = model; this.#existingUnsubscribe = model.subscribe(() => { if (this.#existing === model && !this.#state.command.disposed) this.#publish({ ...this.#state }); }); return model;
-  }
-  expireExistingIdentity(): void { this.#options.scope.dispose(); try { this.#options.onAccessFailure(new SalesCommandError('unauthenticated', 'UNAUTHENTICATED', 'read', 401)); } catch { /* cleared before callback */ } }
-  async applyExistingPrepared(model: SalesExistingDocumentSession, response: { readonly expectedVersion: number; readonly draft: SalesDraftDto }, originalInput: SalesFormInput | null, stillCurrent: () => boolean): Promise<boolean> {
-    const editor = this.#state.command.editor;
-    if (this.#existing !== model || !this.editable || !editor?.detail || editor.detail !== model.original || response.expectedVersion !== editor.detail.document.header.version || this.#state.input !== originalInput || !stillCurrent()) return false;
-    if (!this.commands.replaceDraft(response.draft) || !stillCurrent()) return false;
-    this.#adoptInput(true);
-    if (!this.commands.hasDirtyDraft) { if (stillCurrent()) model.markUnchanged(); this.#notice('内容未改变，无需保存。'); return false; }
-    const preparedInput = this.#state.input, preparedDraft = this.commands.getSnapshot().editor?.draft;
-    return this.commands.submitPreparedExistingSave(() => this.#existing === model && stillCurrent() && this.#state.input === preparedInput && this.commands.getSnapshot().editor?.draft === preparedDraft && this.commands.getSnapshot().editor?.detail === model.original);
   }
   get editable(): boolean {
     return !this.#state.viewOnly && this.#canEdit();
@@ -118,7 +91,7 @@ export class SalesEditorSession {
     this.#publish({ ...this.#state, preparing: true, notice: null });
     try {
       if (!await this.commands.readCurrent() || sequence !== this.#sequence || !this.#options.scope.active) return false;
-      if (!this.adoptCurrent(true)) return false;
+      if (!this.adoptCurrent()) return false;
       this.#publish({ ...this.#state, viewOnly: true }); return true;
     } finally {
       if (sequence === this.#sequence && !this.#state.command.disposed) this.#publish({ ...this.#state, preparing: false });
@@ -139,7 +112,6 @@ export class SalesEditorSession {
   }
   async openExisting(salesId: string): Promise<boolean> {
     if (!this.canLeave()) return false;
-    this.#clearExisting();
     this.#publish({ ...this.#state, viewOnly: false });
     const sequence = ++this.#sequence, ok = await this.commands.openExisting(salesId);
     if (sequence !== this.#sequence || !this.#options.scope.active) return false;
@@ -173,7 +145,6 @@ export class SalesEditorSession {
     this.#publish({ ...this.#state, input: frozenSnapshot(input), errors: Object.freeze({}), notice: null }); return true;
   }
   async save(): Promise<boolean> {
-    if (this.#existing?.getSnapshot().phase === 'ready') return this.#existing.save();
     if (!this.editable || !this.#state.input) return false;
     const base = this.#state.command.editor!.draft!, result = compileSalesForm(base, this.#state.input);
     if (!result.ok) { this.#publish({ ...this.#state, errors: result.errors, notice: '请先修正表单里的错误项后再保存。' }); return false; }
@@ -200,11 +171,9 @@ export class SalesEditorSession {
   }
   dispose(): void {
     this.#sequence++; this.#preparing?.abort(); this.#preparing = null;
-    this.#clearExisting(); this.commands.dispose(); this.#unsubscribe(); this.#listeners.clear();
+    this.commands.dispose(); this.#unsubscribe(); this.#listeners.clear();
   }
-  #clearExisting(): void { const model = this.#existing; this.#existing = null; this.#existingUnsubscribe?.(); this.#existingUnsubscribe = null; model?.dispose(); }
-  #adoptInput(preserveExisting = false): void {
-    if (!preserveExisting) this.#clearExisting();
+  #adoptInput(): void {
     const draft = this.commands.getSnapshot().editor?.draft; const input = draft ? salesFormInput(draft) : null;
     this.#baseline = input ? JSON.stringify(input) : null;
     this.#publish({ ...this.#state, input, errors: Object.freeze({}), notice: null, viewOnly: false });

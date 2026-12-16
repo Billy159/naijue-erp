@@ -1277,3 +1277,67 @@ test('sales V2 audit guardrails: read-only historical date, controlled inline sc
   const uiDrawerSrc = fs.readFileSync(path.resolve(dir, '../../ui/Drawer.tsx'), 'utf8');
   assert.ok(uiDrawerSrc.includes('useDrawerFocusReturn') && uiDrawerSrc.includes('target.focus({ preventScroll: true })'), 'UiDrawer must restore trigger focus on close');
 });
+
+test('saved draft split-payment auto-fills remaining balance without flipping overentry into REFUND, and unknown-method historical settlement stays manual', async () => {
+  const identity = { accountId: entityId('account', uid(500)), sessionRevision: '1', permissionRevision: '1', role: 'ADMIN' as const };
+  const prodId = uid(501), sgId = uid(502), skuId = uid(503), lineId = uid(504), settleId = uid(505), salesId = uid(506);
+  const sku: CurrentFormSku = {
+    id: entityId('sku', skuId), productId: entityId('product', prodId), productCode: 'P501', productName: '夹克',
+    skuCode: 'SKU501', colorId: entityId('color', uid(507)), colorName: '黑色', fitId: entityId('fit', uid(508)), fitName: 'A',
+    sizeGroupId: entityId('sizeGroup', sgId), sizeId: entityId('size', uid(509)), sizeName: '175', barcodeAvailability: 'UNAVAILABLE',
+  };
+  const product: CurrentFormProduct = {
+    id: sku.productId, code: 'P501', name: '夹克', sizeGroupId: sku.sizeGroupId, retailPrice: '500.00', minimumPriceAvailability: 'UNAVAILABLE',
+  };
+  const scope = new ReadScope(identity, 'split-saved', null, () => {});
+  const makeReader = () => ({
+    async readSalesReferences() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 as const }; },
+    async readProducts() { return { items: [product], exactTotal: 1n, page: 1, pageSize: 20 as const }; },
+    async readProductSkus() { return { items: [sku], exactTotal: 1n, page: 1, pageSize: 20 as const }; },
+    async readSavedEditSkuBatch() { return { skus: [sku], products: [{ productId: sku.productId, state: 'ELIGIBLE' as const, sizeGroupId: sku.sizeGroupId }] }; },
+    async readSizeGroups() { return { items: [], total: 0, page: 1, pageSize: 20 as const }; },
+  });
+  const makeDetail = (paymentMethodId: string | null) => ({
+    stockBasis: 'RUNTIME_LEDGER' as const,
+    document: {
+      header: {
+        id: entityId('sales', salesId), number: 'XS-20261207-0001', businessType: 'SALE' as const, businessDate: '2026-12-07',
+        status: 'DRAFT' as const, hallId: entityId('hall', uid(510)), customerId: entityId('customer', uid(511)),
+        salespersonId: entityId('staff', uid(512)), warehouseId: entityId('warehouse', uid(513)),
+        grossAmount: '100000', orderDiscount: '0', netDue: '100000', note: null, version: 1,
+        createdAt: '2026-12-07T00:00:00Z', createdByAccountId: entityId('account', uid(514)), approvedAt: null, approvedByAccountId: null,
+      },
+      lines: [{
+        id: entityId('salesLine', lineId), salesId: entityId('sales', salesId), lineNo: 1, skuId: sku.id, quantity: '2',
+        referencePrice: '50000', dealPrice: '50000', pricingRule: 'UNIT_PRICE' as const, discountTenths: null,
+        isGift: false, zeroConfirmed: false, lineAmount: '100000', allocatedDiscount: '0', isCurrent: true,
+        snapshot: { productCode: 'P501', productName: '夹克', colorName: '黑色', fitName: 'A', sizeName: '175', barcode: null },
+      }],
+      settlements: [{
+        id: entityId('settlement', settleId), salesId: entityId('sales', salesId), lineNo: 1,
+        paymentAccountId: entityId('paymentAccount', uid(515)), paymentMethodId: paymentMethodId ? entityId('paymentMethod', paymentMethodId) : null,
+        direction: 'RECEIVE' as const, amount: '80000',
+      }],
+    },
+    referenceNames: { hallName: '一厅', customerName: '散客', salespersonName: '小张', warehouseName: '一厅仓' },
+    settlementNames: [{ settlementId: entityId('settlement', settleId), accountNameSnapshot: '微信1号', currentAccountName: '微信1号', methodNameSnapshot: paymentMethodId ? '微信' : null, currentMethodName: paymentMethodId ? '微信' : null }],
+  });
+
+  const session = new V2SalesMatrixSession(scope, makeReader() as never);
+  assert.equal(await session.initializeFromDetail(makeDetail(uid(516)) as never, new AbortController().signal), true);
+  assert.equal(session.addSettlement(), true);
+  assert.equal(session.getSnapshot().draft.settlements[1]?.amount, '200.00');
+  assert.equal(session.getSnapshot().draft.settlements[1]?.direction, 'RECEIVE');
+  session.updateSignedSettlement(session.getSnapshot().draft.settlements[1]!.key, '500.00');
+  assert.equal(session.addSettlement(), true);
+  assert.equal(session.getSnapshot().draft.settlements[2]?.amount, '');
+  assert.equal(session.getSnapshot().draft.settlements[2]?.direction, 'RECEIVE');
+  session.dispose();
+
+  const histScope = new ReadScope(identity, 'hist-saved', null, () => {});
+  const histSession = new V2SalesMatrixSession(histScope, makeReader() as never);
+  assert.equal(await histSession.initializeFromDetail(makeDetail(null) as never, new AbortController().signal), true);
+  histSession.setHeader({ orderDiscount: '100.00' });
+  assert.equal(histSession.getSnapshot().draft.settlements[0]?.amount, '800.00');
+  histSession.dispose();
+});

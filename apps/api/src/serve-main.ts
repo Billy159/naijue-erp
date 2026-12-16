@@ -6,8 +6,9 @@ import { createLocalDiskCapacityAdmission } from './local-disk-capacity.ts';
 import { startProductionApplicationHost } from './production-application-host.ts';
 import { readProductionCredentialRequestKey } from './production-credential-key.ts';
 import {
-  createProductionRuntime35ApplicationApi,
-  parseProductionRuntime35Configuration,
+  createProductionApplicationApi,
+  parseProductionServerConfiguration,
+  toProductionHostConfiguration,
 } from './production-provider-composition.ts';
 
 async function readStaffCredentialTag(
@@ -39,9 +40,9 @@ export async function runServeCli(args: readonly string[]): Promise<void> {
   }
 
   const raw = JSON.parse(await readFile(configPath, 'utf8'));
-  const config = parseProductionRuntime35Configuration(raw);
-  if (config.profile !== 'source-confirmed-native-exact35-v1') {
-    throw new TypeError('serve-main requires profile source-confirmed-native-exact35-v1');
+  const config = parseProductionServerConfiguration(raw);
+  if (config.profile !== 'production-v1' && config.profile !== 'source-confirmed-native-exact35-v1') {
+    throw new TypeError('serve-main requires profile production-v1 (or legacy source-confirmed-native-exact35-v1)');
   }
 
   const tag = await readStaffCredentialTag(config.staffMaintenance, config.staffCredentialRequestKeyFile);
@@ -70,14 +71,14 @@ export async function runServeCli(args: readonly string[]): Promise<void> {
   process.once('SIGTERM', () => shutdown('SIGTERM'));
   process.once('SIGINT', () => shutdown('SIGINT'));
 
-  const api = await createProductionRuntime35ApplicationApi(config, undefined, tag, capacity);
+  const api = await createProductionApplicationApi(config, undefined, tag, capacity);
   if (stopping) {
     await api.close();
     return;
   }
   host = await startProductionApplicationHost({
     api,
-    configuration: config,
+    configuration: toProductionHostConfiguration(config),
   });
   process.stdout.write(JSON.stringify({
     event: 'NAIJUE_HOST_STARTED',

@@ -1,4 +1,4 @@
-import { assertOrdinary27ProductDriver, assertOrdinary27ProductContext } from './ordinary27-product-capacity.ts';
+import { assertProductWriteDriver, assertProductWriteContext } from './product-write-capacity.ts';
 import type { MaintenanceCompletion } from "../../../packages/application/src/maintenance-commit-ports.ts";
 import { COMPLETE_SCOPE_DECISION } from "./codec.ts";
 import { requestHash } from "../../../packages/application/src/request-hash.ts";
@@ -171,7 +171,7 @@ export class PostgresProductMaintenanceUnitOfWork implements ProductMaintenanceU
       || (options.deletionGuard !== null && typeof options.deletionGuard?.assertCanDelete !== "function")) throw new TypeError("Product maintenance requires D1 driver and explicit deletion guard availability");
     if (options.ordinary27Capacity) {
       requireDomain(!options.capacity, "NATIVE_RUNTIME27_NOT_READY", "Choose one product capacity factory");
-      assertOrdinary27ProductDriver(driver, options.ordinary27Capacity);
+      assertProductWriteDriver(driver, options.ordinary27Capacity);
     }
     this.ordinaryBusiness = options.ordinary27Capacity !== undefined;
     this.capacity = options.ordinary27Capacity ?? options.capacity;
@@ -183,7 +183,7 @@ export class PostgresProductMaintenanceUnitOfWork implements ProductMaintenanceU
   }
   transaction<T>(work: (tx: ProductMaintenanceTransaction) => Promise<T>): Promise<T> {
     return this.driver.transaction(async context => {
-      if (this.ordinaryBusiness) await assertOrdinary27ProductContext(this.capacity!, context);
+      if (this.ordinaryBusiness) await assertProductWriteContext(this.capacity!, context);
       const tx = new ProductTransaction(context, this.deletion, this.seasonContract !== undefined, this.imageCapability, this.swapCapability, this.capacity?.(context), this.defaultFitVisibility, this.ordinaryBusiness, this.ordinaryBusiness);
       try { return await work(tx); } finally { tx.close(); }
     });

@@ -24,9 +24,9 @@ import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
 import { readPublishedDocumentInventoryAnchor } from "./published-document-inventory-anchor-reader.ts";
 import { resolveNativeDocumentSpecifications } from "./native-document-specification.ts";
 import { assertRuntimeDocumentNumber, reserveRuntimeDocumentNumber } from "./runtime-document-number.ts";
-import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from "./runtime27-command-capability.ts";
+import { checkedDbRuntimeCapability, type DbRuntimeCapability } from "./db-runtime-capability.ts";
 import type { PgSalesClient, PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
-import { createStandardCatalogue27TransactionProof } from "./standard-catalogue-completeness27.ts";
+import { createCatalogueTransactionGuard } from "./catalogue-transaction-guard.ts";
 
 function decodeHeader(row: Record<string, unknown>): PurchaseHeaderRow {
   return {
@@ -70,11 +70,11 @@ function decodeResult(value: unknown): PurchaseResult {
 
 export class PostgresPurchaseUnitOfWork implements PurchaseUnitOfWork {
   private readonly pool: PgSalesPool;
-  private readonly runtime27: Runtime27CommandCapability | undefined;
+  private readonly runtime27: DbRuntimeCapability | undefined;
   private readonly enforceNegativeStockPolicy: boolean;
-  constructor(pool: PgSalesPool, options?: { readonly runtime27?: Runtime27CommandCapability; readonly enforceNegativeStockPolicy?: boolean }) {
+  constructor(pool: PgSalesPool, options?: { readonly runtime27?: DbRuntimeCapability; readonly enforceNegativeStockPolicy?: boolean }) {
     this.pool = pool;
-    if (options?.runtime27 !== undefined) this.runtime27 = checkedRuntime27CommandCapability(options.runtime27);
+    if (options?.runtime27 !== undefined) this.runtime27 = checkedDbRuntimeCapability(options.runtime27);
     this.enforceNegativeStockPolicy = options?.enforceNegativeStockPolicy === true;
   }
   async transaction<T>(work: (tx: PurchaseTransaction) => Promise<T>): Promise<T> {
@@ -126,11 +126,11 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
   private readonly skuFacts = new Map<EntityId<"sku">, PurchaseSkuFact | null>();
   private readonly client: PgSalesClient;
   private readonly pool: PgSalesPool;
-  private readonly runtime27: Runtime27CommandCapability | undefined;
-  private readonly standardCatalogue: ReturnType<typeof createStandardCatalogue27TransactionProof> | undefined;
+  private readonly runtime27: DbRuntimeCapability | undefined;
+  private readonly standardCatalogue: ReturnType<typeof createCatalogueTransactionGuard> | undefined;
   readonly getWarehouseAllowNegativeStock?: (warehouseId: EntityId<"warehouse">) => Promise<boolean>;
 
-  constructor(client: PgSalesClient, pool: PgSalesPool, runtime27?: Runtime27CommandCapability, enforceNegativeStockPolicy = false) {
+  constructor(client: PgSalesClient, pool: PgSalesPool, runtime27?: DbRuntimeCapability, enforceNegativeStockPolicy = false) {
     this.client = client; this.pool = pool; this.runtime27 = runtime27;
     if (enforceNegativeStockPolicy) {
       this.getWarehouseAllowNegativeStock = async (warehouseId: EntityId<"warehouse">): Promise<boolean> => {
@@ -142,7 +142,7 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
         return rows.length === 1 && rows[0]!.allow_negative_stock === true;
       };
     }
-    this.standardCatalogue = runtime27 ? createStandardCatalogue27TransactionProof(client, runtime27, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction closed")) : undefined;
+    this.standardCatalogue = runtime27 ? createCatalogueTransactionGuard(client, runtime27, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction closed")) : undefined;
     this.balances = runtime27
       ? PostgresPostingBalances.forRuntime27(client, runtime27, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction closed"))
       : new PostgresPostingBalances((sql, values) => this.query(sql, values));

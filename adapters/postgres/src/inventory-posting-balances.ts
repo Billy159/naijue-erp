@@ -1,4 +1,4 @@
-import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from './runtime27-command-capability.ts';
+import { checkedDbRuntimeCapability, type DbRuntimeCapability } from './db-runtime-capability.ts';
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/domain/src/inventory.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
@@ -72,12 +72,12 @@ export class PostgresPostingBalances {
   private readonly liveByKey = new Map<string, PendingLiveLedgerAppend>();
   private liveWriteFailed = false;
   private batchId: string | undefined;
-  private runtime27: { readonly client: PgSalesClient; readonly capability: Runtime27CommandCapability } | undefined;
+  private runtime27: { readonly client: PgSalesClient; readonly capability: DbRuntimeCapability } | undefined;
   constructor(query: Query) {
     this.query = query;
   }
-  static forRuntime27(client: PgSalesClient, capability: Runtime27CommandCapability, assertActive: () => void): PostgresPostingBalances {
-    const checked = checkedRuntime27CommandCapability(capability);
+  static forRuntime27(client: PgSalesClient, capability: DbRuntimeCapability, assertActive: () => void): PostgresPostingBalances {
+    const checked = checkedDbRuntimeCapability(capability);
     if (typeof client?.query !== "function" || typeof assertActive !== "function") throw new TypeError("Original active runtime27 client required");
     const active = () => { const result: unknown = assertActive(); if (result !== undefined) throw new TypeError("Active transaction guard cannot return a substitute"); };
     const balances = new PostgresPostingBalances(async (sql, values) => { active(); const result = await client.query(sql, values); active(); return result; });

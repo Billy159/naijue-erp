@@ -19,6 +19,7 @@
 @import '../pages/purchase/purchase.css';
 @import '../pages/replenish/replenish.css';
 @import '../pages/sales/sales.css';
+@import '../../sales/historical-hall-note.css';
 @import '../pages/sales-performance/sales-performance.css';
 @import '../pages/settings/settings.css';
 @import '../pages/transfer/transfer.css';

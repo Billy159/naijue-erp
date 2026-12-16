@@ -246,7 +246,6 @@ export function InventoryLedgerDrawerV2(p: InventoryLedgerDrawerV2Props) {
         className="inv-v2-ledger-filter"
         onSubmit={e => {
           e.preventDefault();
-          read(1);
         }}
       >
         <UiFilterField label="业务日期">
@@ -274,10 +273,9 @@ export function InventoryLedgerDrawerV2(p: InventoryLedgerDrawerV2Props) {
             placeholder="输入单据编号"
             value={draft.source}
             onChange={source => setDraft(old => ({ ...old, source }))}
-            onPressEnter={() => read(1)}
           />
         </UiFilterField>
-        <UiButton type="primary" htmlType="submit" loading={busy}>
+        <UiButton type="primary" loading={busy} onClick={() => read(1)}>
           查询
         </UiButton>
       </form>

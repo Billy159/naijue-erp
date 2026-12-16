@@ -5,6 +5,11 @@ import { createRoot } from 'react-dom/client';
 import { ConfigProvider } from '@arco-design/web-react';
 import zhCN from '@arco-design/web-react/es/locale/zh-CN';
 
+function clearStartupOverlay(): void {
+  document.getElementById('nj-startup-shell')?.remove();
+  document.getElementById('nj-startup-style')?.remove();
+}
+
 async function startV2App() {
   const rootEl = document.getElementById('root');
   if (!rootEl) throw new Error('Missing #root element.');
@@ -14,6 +19,7 @@ async function startV2App() {
     try { token = decodeURIComponent(raw); } catch { token = ''; }
     document.title = '杰威亚补货表';
     const { ReplenishMobileV2 } = await import('./pages/replenish/ReplenishMobileV2.tsx');
+    clearStartupOverlay();
     createRoot(rootEl).render(
       <ConfigProvider locale={zhCN} size="default">
         <ReplenishMobileV2 token={token} />
@@ -21,11 +27,13 @@ async function startV2App() {
     );
     return;
   }
-  const el = document.getElementById('naijue-erp-v2-configuration');
-  if (!el?.textContent) throw new Error('Missing V2 host configuration.');
+  const el =
+    document.getElementById('naijue-erp-v2-configuration')
+    ?? document.getElementById('naijue-erp-production-configuration');
+  if (!el?.textContent) throw new Error('Missing host configuration.');
   const payload = JSON.parse(el.textContent) as { configuration: unknown };
   const [
-    { parseExact35ProductionHostConfiguration },
+    { parseProductionHostConfiguration },
     { setDefaultLabelApiBase },
     { preloadV2Component },
     { V2_ROUTE_REGISTRY },
@@ -41,7 +49,7 @@ async function startV2App() {
     import('./app/runtime.ts'),
     import('./app/V2App.tsx'),
   ]);
-  const configuration = parseExact35ProductionHostConfiguration(payload.configuration, location.origin);
+  const configuration = parseProductionHostConfiguration(payload.configuration, location.origin);
   if (location.protocol !== 'https:' || location.origin !== configuration.http.origin) {
     throw new TypeError('Production requires same-origin HTTPS.');
   }
@@ -51,6 +59,7 @@ async function startV2App() {
   const initial = resolveV2Hash(location.hash, V2_ROUTE_REGISTRY);
   const initialEntry = initial.kind === 'v2' ? initial.entry : resolveDefaultV2Entry(V2_ROUTE_REGISTRY);
   if (initialEntry) await preloadV2Component(initialEntry.component);
+  clearStartupOverlay();
   createRoot(rootEl).render(
     <ConfigProvider locale={zhCN} size="default">
       <V2App session={session} configuration={configuration} />
@@ -58,9 +67,10 @@ async function startV2App() {
   );
 }
 
-void startV2App().catch(() => {
+void startV2App().catch(err => {
+  clearStartupOverlay();
   const rootEl = document.getElementById('root');
   if (rootEl) {
-    rootEl.innerHTML = '<div style="padding:32px;text-align:center;color:#4e5969;font-size:13px">新版页面加载失败，请刷新重试。</div>';
+    rootEl.textContent = err instanceof Error ? `系统启动失败：${err.message}` : '系统启动失败';
   }
 });

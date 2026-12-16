@@ -1,40 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type {
-  CurrentFormProduct,
-  CurrentSalesReferenceItem,
-} from '../../../../../../packages/application/src/current-form-ports.ts';
+import type { CurrentFormProduct } from '../../../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
-import { salesDraftCategories } from '../../../documents/sales-detail-summary.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { documentSpecOptions } from '../../../current-form/document-fit-default.ts';
-import { salesBusinessMode, type SalesBusinessMode } from '../../../current-form/sales-business-mode.ts';
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
 import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
-import { HistoricalHallNote } from '../../../sales/historical-hall-note.tsx';
 import type { SalesDetailDto } from '../../../sales/contracts.ts';
+import { salesDraftCategories } from '../../../documents/sales-detail-summary.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import {
   UiAlertBar,
   UiButton,
   UiCellLink,
-  UiDatePicker,
-  UiFilterInput,
-  UiModal,
   UiProductPicker,
-  UiSelect,
   UiStatusTag,
-  UiWarehousePicker,
   type ProductChoice,
   type UiProductSearchPageResult,
 } from '../../ui/index.ts';
-import {
-  buildSalesHallChoices,
-  buildSalesStaffChoices,
-  buildSalesWarehousePickerOptions,
-  groupSalesRetouchedImages,
-} from './adapters.ts';
-import { SalesCustomerSelectV2 } from './SalesCustomerSelectV2.tsx';
+import { groupSalesRetouchedImages } from './adapters.ts';
+import { SalesEditableHeaderMetaV2, type SalesHeaderFieldErrors } from './SalesEditableHeaderMetaV2.tsx';
+import { SalesEditableRowModalsV2, type SalesSpecMergePrompt } from './SalesEditableRowModalsV2.tsx';
 import type {
   DocumentLabelLineInput as SalesLabelLineInput,
   DocumentLabelModalRequest as SalesLabelModalRequest,
@@ -47,9 +33,6 @@ import {
   computeSalesMatrixLiveSummary,
   findBelowMinimumMatrixRows,
   formatBalanceText,
-  formatCreditLimitText,
-  formatMinorToYuan,
-  formatSalesPaymentStatusText,
   formatSalesTableMoney,
   formatTenthsToDisplay,
   isNonRetailCustomer,
@@ -65,31 +48,9 @@ import {
   getSalesRowQuantity,
   type SalesMatrixDraftRow,
   type V2SalesSession,
-  type V2SalesStaffOption,
 } from './session.ts';
 
-const PAY_PLUS_ICON = (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M12 5v14" />
-    <path d="M5 12h14" />
-  </svg>
-);
-
-const PAY_REMOVE_ICON = (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M18 6 6 18" />
-    <path d="m6 6 12 12" />
-  </svg>
-);
-
-export interface SalesHeaderFieldErrors {
-  hall?: string;
-  salesperson?: string;
-  customer?: string;
-  warehouse?: string;
-  orderDiscount?: string;
-  settlement?: string;
-}
+export type { SalesHeaderFieldErrors };
 
 export interface SalesSkuRowError {
   readonly color?: string;
@@ -122,22 +83,6 @@ function computeImpliedDiscountLabel(dealMinor: bigint | null, refPrice: string 
   return `${formatTenthsToDisplay(tenths)}折`;
 }
 
-async function withTransientRetry<T>(task: () => Promise<T>, signal: AbortSignal): Promise<T> {
-  try {
-    return await task();
-  } catch (err) {
-    if (signal.aborted || (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind))) {
-      throw err;
-    }
-    await new Promise<void>(resolve => {
-      const t = window.setTimeout(resolve, 280);
-      signal.addEventListener('abort', () => { window.clearTimeout(t); resolve(); }, { once: true });
-    });
-    if (signal.aborted) throw err;
-    return task();
-  }
-}
-
 export function SalesEditableBodyV2(p: {
   session: V2SalesSession;
   principal: AuthenticationPrincipal;
@@ -161,31 +106,13 @@ export function SalesEditableBodyV2(p: {
   const state = useSyncExternalStore(m.subscribe, m.getSnapshot, m.getSnapshot);
   const { draft } = state;
   const isReturn = draft.businessType === 'RETURN';
+  const hallIdValue = draft.hall?.id ?? null;
+  const customerIdValue = draft.customer?.id ?? null;
 
-  // Dropdown candidate lists (customers are loaded remotely on demand via SalesCustomerSelectV2)
-  const [halls, setHalls] = useState<readonly CurrentSalesReferenceItem[]>([]);
-  const [warehouses, setWarehouses] = useState<readonly CurrentSalesReferenceItem[]>([]);
-  const [staffList, setStaffList] = useState<readonly V2SalesStaffOption[]>([]);
-  const [paymentMethods, setPaymentMethods] = useState<readonly CurrentSalesReferenceItem[]>([]);
-  const [accountsByMethod, setAccountsByMethod] = useState<ReadonlyMap<string, readonly CurrentSalesReferenceItem[]>>(() => new Map());
-  const autoFillAccountForMethodRef = useRef<Set<string>>(new Set());
-  const [refError, setRefError] = useState(false);
-  const [refRetry, setRefRetry] = useState(0);
-  const [retailCustomerAlert, setRetailCustomerAlert] = useState('');
-  const hallSyncSeqRef = useRef(0);
-  const hallSyncCtrlRef = useRef<AbortController | null>(null);
-
-  useEffect(() => () => {
-    hallSyncCtrlRef.current?.abort();
-    hallSyncCtrlRef.current = null;
-  }, []);
-
-  // Size groups dictionary (canonical size ordering)
   const [groups, setGroups] = useState<ReadonlyMap<string, DictionarySizeGroup>>(() => new Map());
   const [groupError, setGroupError] = useState(false);
   const [groupRetry, setGroupRetry] = useState(0);
 
-  // Entry product search cache (customer-scoped for accurate wholesale/lastDealPrice/minimumPrice)
   const [entryProductMap, setEntryProductMap] = useState<ReadonlyMap<string, CurrentFormProduct>>(() => new Map());
   const entryProductMapRef = useRef(entryProductMap);
   entryProductMapRef.current = entryProductMap;
@@ -196,23 +123,10 @@ export function SalesEditableBodyV2(p: {
   const rootRef = useRef<HTMLDivElement>(null);
   const [autoFocusRowId, setAutoFocusRowId] = useState<string | null>(null);
 
-  // Confirmation dialogs
   const [deleting, setDeleting] = useState<{ rowId: string; label: string } | null>(null);
   const [undoRow, setUndoRow] = useState<{ row: SalesMatrixDraftRow; index: number; label: string } | null>(null);
-  const [mergePrompt, setMergePrompt] = useState<{
-    rowId: string;
-    kind: 'color' | 'fit' | 'size';
-    nextId: string;
-    productCode: string;
-    productName: string;
-    nextColorName: string;
-    nextFitName: string;
-    nextSizeName: string;
-    movingQuantity: string;
-  } | null>(null);
+  const [mergePrompt, setMergePrompt] = useState<SalesSpecMergePrompt | null>(null);
   const [zeroConfirmRowId, setZeroConfirmRowId] = useState<string | null>(null);
-  const [typeSwitchTarget, setTypeSwitchTarget] = useState<SalesBusinessMode | null>(null);
-  const [customerSwitchPrompt, setCustomerSwitchPrompt] = useState<CurrentSalesReferenceItem | null>(null);
 
   useEffect(() => {
     if (!undoRow) return;
@@ -220,7 +134,6 @@ export function SalesEditableBodyV2(p: {
     return () => window.clearTimeout(t);
   }, [undoRow]);
 
-  // Auto-focus the next missing field (color -> fit -> size -> qty) after adding/replacing a product row
   useEffect(() => {
     if (!autoFocusRowId) return;
     const row = draft.rows.find(r => r.id === autoFocusRowId);
@@ -246,141 +159,9 @@ export function SalesEditableBodyV2(p: {
     });
   }, [autoFocusRowId, draft.rows]);
 
-  // Load halls & staff with automatic single retry on transient errors
   useEffect(() => {
     const scope = p.session.scope;
     if (!scope.active) return;
-    const ctrl = new AbortController();
-    const signal = AbortSignal.any([scope.signal, ctrl.signal]);
-    setRefError(false);
-    const loadAllHalls = async () => {
-      const all: CurrentSalesReferenceItem[] = [];
-      for (let page = 1; page <= 20; page++) {
-        const res = await p.session.current.readSalesReferences({ kind: 'hall', hallId: null, search: '', page, pageSize: 20 }, signal);
-        if (signal.aborted) return null;
-        all.push(...res.items);
-        if (BigInt(page * 20) >= res.exactTotal || res.items.length < 20) break;
-      }
-      return all;
-    };
-    let hadErr = false;
-    const onErr = (err: unknown) => {
-      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      else hadErr = true;
-      return null;
-    };
-    void Promise.all([
-      withTransientRetry(loadAllHalls, signal).catch(onErr),
-      withTransientRetry(() => p.session.readStaffOptions(signal), signal).catch(onErr),
-    ]).then(([hList, sList]) => {
-      if (signal.aborted) return;
-      if (hList) setHalls(hList);
-      if (sList) setStaffList(sList);
-      setRefError(hadErr);
-    });
-    return () => ctrl.abort();
-  }, [p.session, p.denied, refRetry]);
-
-  // Load hall-scoped warehouses & payment methods (customers are loaded remotely via SalesCustomerSelectV2)
-  const hallIdValue = draft.hall?.id ?? null;
-  useEffect(() => {
-    const scope = p.session.scope;
-    if (!scope.active) return;
-    const ctrl = new AbortController();
-    const signal = AbortSignal.any([scope.signal, ctrl.signal]);
-    const typedHallId = hallIdValue ? entityId('hall', hallIdValue) : null;
-
-    const loadAll = async (kind: 'warehouse' | 'paymentMethod') => {
-      const all: CurrentSalesReferenceItem[] = [];
-      for (let page = 1; page <= 20; page++) {
-        const res = await p.session.current.readSalesReferences({ kind, hallId: typedHallId, search: '', page, pageSize: 20 }, signal);
-        if (signal.aborted) return null;
-        all.push(...res.items);
-        if (BigInt(page * 20) >= res.exactTotal || res.items.length < 20) break;
-      }
-      return all;
-    };
-    const onErr = (err: unknown) => {
-      if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-      else setRefError(true);
-      return null;
-    };
-    void Promise.all([
-      withTransientRetry(() => loadAll('warehouse'), signal).catch(onErr),
-      withTransientRetry(() => loadAll('paymentMethod'), signal).catch(onErr),
-    ]).then(([whs, methods]) => {
-      if (signal.aborted) return;
-      if (whs) setWarehouses(whs);
-      if (methods) setPaymentMethods(methods);
-    });
-    return () => ctrl.abort();
-  }, [p.session.current, p.session.scope, hallIdValue, p.denied, refRetry]);
-
-  // Load payment accounts for all methods currently referenced in settlements
-  const methodIdsWanted = JSON.stringify(
-    [...new Set(draft.settlements.map(s => s.method?.id).filter((id): id is string => Boolean(id)))].sort(),
-  );
-  useEffect(() => {
-    const scope = p.session.scope;
-    const ids = JSON.parse(methodIdsWanted) as string[];
-    if (!scope.active || ids.length === 0) return;
-    const ctrl = new AbortController();
-    const signal = AbortSignal.any([scope.signal, ctrl.signal]);
-    const typedHallId = hallIdValue ? entityId('hall', hallIdValue) : null;
-    void Promise.all(ids.map(async mid => {
-      try {
-        const all: CurrentSalesReferenceItem[] = [];
-        for (let page = 1; page <= 10; page++) {
-          const res = await p.session.current.readSalesReferences({
-            kind: 'paymentAccount',
-            hallId: typedHallId,
-            paymentMethodId: entityId('paymentMethod', mid),
-            search: '',
-            page,
-            pageSize: 20,
-          }, signal);
-          if (signal.aborted) return [mid, null] as const;
-          all.push(...res.items);
-          if (BigInt(page * 20) >= res.exactTotal || res.items.length < 20) break;
-        }
-        return [mid, all] as const;
-      } catch (err) {
-        if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-        return [mid, null] as const;
-      }
-    })).then(results => {
-      if (signal.aborted) return;
-      setAccountsByMethod(prev => {
-        const next = new Map(prev);
-        for (const [mid, list] of results) {
-          if (list) next.set(`${hallIdValue ?? ''}:${mid}`, list);
-        }
-        return next;
-      });
-      const resultMap = new Map(results.filter((entry): entry is readonly [string, CurrentSalesReferenceItem[]] => entry[1] !== null));
-      const latestSettlements = m.getSnapshot().draft.settlements;
-      for (const row of latestSettlements) {
-        if (!row.method || row.account) continue;
-        const token = `${row.key}:${row.method.id}`;
-        if (!autoFillAccountForMethodRef.current.has(token) && !autoFillAccountForMethodRef.current.has(`*:${row.method.id}`)) continue;
-        const list = resultMap.get(row.method.id);
-        if (!list?.length) continue;
-        const recommended = list.filter(a => a.isRecommended);
-        const picked = recommended.length === 1 ? recommended[0] : (list.length === 1 ? list[0] : null);
-        if (picked) m.setSettlementAccount(row.key, picked);
-        autoFillAccountForMethodRef.current.delete(token);
-        autoFillAccountForMethodRef.current.delete(`*:${row.method.id}`);
-      }
-    });
-    return () => ctrl.abort();
-  }, [methodIdsWanted, hallIdValue, p.session.current, p.session.scope, p.denied, m]);
-
-  // Preload initial products for picker whenever hall/customer changes
-  const customerIdValue = draft.customer?.id ?? null;
-  useEffect(() => {
-    const scope = p.session.scope;
-    if (!scope.active) return;
-    // Clear stale previous-customer product cache immediately so picking a product never inherits old pricing
     setEntryProductMap(new Map());
     const ctrl = new AbortController();
     const signal = AbortSignal.any([scope.signal, ctrl.signal]);
@@ -401,7 +182,6 @@ export function SalesEditableBodyV2(p: {
     return () => ctrl.abort();
   }, [p.session.current, p.session.scope, hallIdValue, customerIdValue, p.denied]);
 
-  // Ensure size groups for all rows are loaded
   const groupIdsWanted = JSON.stringify(
     [...new Set(draft.rows.flatMap(r => (r.product.sizeGroupId ? [String(r.product.sizeGroupId)] : [])))].sort(),
   );
@@ -435,152 +215,6 @@ export function SalesEditableBodyV2(p: {
     return () => ctrl.abort();
   }, [m, p.session.scope, groupIdsWanted, groupRetry, p.denied]);
 
-  // Options for header controls (halls ordered with city meta matching warehouse region rules)
-  const hallChoices = useMemo(() => {
-    const merged = draft.hall && !halls.some(h => h.id === draft.hall!.id) ? [draft.hall, ...halls] : halls;
-    return buildSalesHallChoices(merged, p.principal.hallId);
-  }, [halls, draft.hall, p.principal.hallId]);
-
-  const staffChoices = useMemo(
-    () => buildSalesStaffChoices(
-      staffList,
-      { currentEmployeeId: p.session.currentEmployee.id, currentHallId: draft.hall?.id ?? p.principal.hallId },
-      draft.salesperson ? { id: draft.salesperson.id, name: draft.salesperson.name } : null,
-    ),
-    [staffList, p.session.currentEmployee.id, draft.hall?.id, p.principal.hallId, draft.salesperson],
-  );
-
-  const warehouseOptions = useMemo(() => {
-    const merged = draft.warehouse && !warehouses.some(w => w.id === draft.warehouse!.id) ? [draft.warehouse, ...warehouses] : warehouses;
-    return buildSalesWarehousePickerOptions(merged, draft.hall?.id ?? p.principal.hallId);
-  }, [warehouses, draft.warehouse, draft.hall?.id, p.principal.hallId]);
-
-  // Race-safe settlement default sync (used when switching wholesale -> retail or business mode)
-  const syncHallSettlement = useCallback(async (nextHallId: string) => {
-    const scope = p.session.scope;
-    if (!scope.active || !m.canAutoUpdateSettlement() || isNonRetailCustomer(m.getSnapshot().draft.customer)) return;
-    hallSyncCtrlRef.current?.abort();
-    const ctrl = new AbortController();
-    hallSyncCtrlRef.current = ctrl;
-    const seq = ++hallSyncSeqRef.current;
-    const signal = AbortSignal.any([scope.signal, ctrl.signal]);
-    const typedHallId = entityId('hall', nextHallId);
-    try {
-      const methodsRes = await p.session.current.readSalesReferences({ kind: 'paymentMethod', hallId: typedHallId, search: '', page: 1, pageSize: 20 }, signal);
-      if (signal.aborted || seq !== hallSyncSeqRef.current || m.getSnapshot().draft.hall?.id !== nextHallId) return;
-      if (!m.canAutoUpdateSettlement() || isNonRetailCustomer(m.getSnapshot().draft.customer)) return;
-      const recM = methodsRes.recommendationAvailability === 'AVAILABLE' ? methodsRes.items.filter(r => r.isRecommended === true) : [];
-      const pickM = recM.length === 1
-        ? recM[0]
-        : (methodsRes.items.length === 1 || p.caps.lockRetailCustomer ? methodsRes.items[0] : undefined);
-      if (!pickM) {
-        m.clearUntouchedAutoSettlement();
-        return;
-      }
-      const acctsRes = await p.session.current.readSalesReferences({
-        kind: 'paymentAccount',
-        hallId: typedHallId,
-        paymentMethodId: entityId('paymentMethod', pickM.id),
-        search: '',
-        page: 1,
-        pageSize: 20,
-      }, signal);
-      if (signal.aborted || seq !== hallSyncSeqRef.current || m.getSnapshot().draft.hall?.id !== nextHallId) return;
-      if (!m.canAutoUpdateSettlement() || isNonRetailCustomer(m.getSnapshot().draft.customer)) return;
-      const recA = acctsRes.recommendationAvailability === 'AVAILABLE' ? acctsRes.items.filter(r => r.isRecommended === true) : [];
-      const pickA = recA.length === 1 ? recA[0] : (acctsRes.items.length === 1 || p.caps.lockRetailCustomer ? acctsRes.items[0] : undefined);
-      if (pickA) m.applyAutoSettlement(pickM, pickA);
-      else m.clearUntouchedAutoSettlement();
-    } catch { /* non-fatal */ }
-  }, [p.session, p.caps.lockRetailCustomer, m]);
-
-  // Race-safe hall cascade sync: links hall -> default retail customer -> default settlement (warehouse stays manual for promo/pop-up safety)
-  const syncHallDependents = useCallback(async (nextHallId: string) => {
-    const scope = p.session.scope;
-    if (!scope.active) return;
-    hallSyncCtrlRef.current?.abort();
-    const ctrl = new AbortController();
-    hallSyncCtrlRef.current = ctrl;
-    const seq = ++hallSyncSeqRef.current;
-    const signal = AbortSignal.any([scope.signal, ctrl.signal]);
-    const typedHallId = entityId('hall', nextHallId);
-    setRetailCustomerAlert('');
-    try {
-      const [custRes, methodsRes] = await Promise.all([
-        p.session.current.readSalesReferences({ kind: 'customer', hallId: typedHallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
-        p.session.current.readSalesReferences({ kind: 'paymentMethod', hallId: typedHallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
-      ]);
-      if (signal.aborted || seq !== hallSyncSeqRef.current || m.getSnapshot().draft.hall?.id !== nextHallId) return;
-
-      // 1. Customer (salesperson forced to hall default retail; admin/warehouse only fills empty or replaces prior auto-default retail)
-      if (p.caps.lockRetailCustomer) {
-        if (custRes && custRes.items.length === 1) {
-          if (m.getSnapshot().draft.customer?.id !== custRes.items[0]!.id) {
-            await m.applyCustomer(custRes.items[0]!, false, { auto: true });
-          }
-        } else if (custRes) {
-          if (m.getSnapshot().draft.customer) m.clearCustomer();
-          setRetailCustomerAlert('当前营业厅未配置默认零售客户，请联系管理员在「营业厅与仓库」中设置。');
-        }
-      } else if (custRes && m.canAutoUpdateCustomer()) {
-        const recC = custRes.recommendationAvailability === 'AVAILABLE' ? custRes.items.filter(c => c.isRecommended === true) : [];
-        const pickCust = recC.length === 1 ? recC[0] : (custRes.items.length === 1 ? custRes.items[0] : undefined);
-        if (pickCust && !isNonRetailCustomer(pickCust)) {
-          if (m.getSnapshot().draft.customer?.id !== pickCust.id) {
-            await m.applyCustomer(pickCust, false, { auto: true });
-          }
-        } else if (m.isAutoCustomer(m.getSnapshot().draft.customer?.id)) {
-          m.clearAutoCustomer();
-        }
-      }
-
-      if (signal.aborted || seq !== hallSyncSeqRef.current || m.getSnapshot().draft.hall?.id !== nextHallId) return;
-
-      // 2. Default settlement (only for retail customers when settlement is empty or untouched auto-default; amount stays blank for manual check)
-      const latestCust = m.getSnapshot().draft.customer;
-      if (isNonRetailCustomer(latestCust)) {
-        m.clearUntouchedAutoSettlement();
-      } else if (m.canAutoUpdateSettlement() && methodsRes) {
-        const recM = methodsRes.recommendationAvailability === 'AVAILABLE' ? methodsRes.items.filter(r => r.isRecommended === true) : [];
-        const pickM = recM.length === 1
-          ? recM[0]
-          : (methodsRes.items.length === 1 || p.caps.lockRetailCustomer ? methodsRes.items[0] : undefined);
-        if (!pickM) {
-          m.clearUntouchedAutoSettlement();
-        } else {
-          const acctsRes = await p.session.current.readSalesReferences({
-            kind: 'paymentAccount',
-            hallId: typedHallId,
-            paymentMethodId: entityId('paymentMethod', pickM.id),
-            search: '',
-            page: 1,
-            pageSize: 20,
-          }, signal).catch(() => null);
-          if (signal.aborted || seq !== hallSyncSeqRef.current || m.getSnapshot().draft.hall?.id !== nextHallId) return;
-          if (!m.canAutoUpdateSettlement() || isNonRetailCustomer(m.getSnapshot().draft.customer)) return;
-          if (acctsRes) {
-            const recA = acctsRes.recommendationAvailability === 'AVAILABLE' ? acctsRes.items.filter(r => r.isRecommended === true) : [];
-            const pickA = recA.length === 1 ? recA[0] : (acctsRes.items.length === 1 || p.caps.lockRetailCustomer ? acctsRes.items[0] : undefined);
-            if (pickA) m.applyAutoSettlement(pickM, pickA);
-            else m.clearUntouchedAutoSettlement();
-          }
-        }
-      }
-    } catch { /* non-fatal */ }
-  }, [p.session, p.caps.lockRetailCustomer, m]);
-
-  // Auto-retry locked salesperson default retail customer if hall is selected but customer hasn't loaded yet
-  useEffect(() => {
-    if (!p.caps.lockRetailCustomer || !hallIdValue || draft.customer || retailCustomerAlert) return;
-    const t = window.setTimeout(() => {
-      if (!m.getSnapshot().draft.customer && m.getSnapshot().draft.hall?.id === hallIdValue) {
-        void syncHallDependents(hallIdValue);
-      }
-    }, 260);
-    return () => window.clearTimeout(t);
-  }, [p.caps.lockRetailCustomer, hallIdValue, draft.customer, retailCustomerAlert, m, syncHallDependents]);
-
-  // Product picker search
   const showEntrySupplier = canViewProductSupplier(p.session.scope.identity);
   const showEntryYear = canViewProductYear(p.session.scope.identity);
 
@@ -674,7 +308,6 @@ export function SalesEditableBodyV2(p: {
     return [...byId.values()];
   }, [entryProductMap, draft.rows]);
 
-  // Live tolerant financial projection
   const money = useMemo(() => computeSalesMatrixLiveSummary({
     businessType: draft.businessType,
     orderDiscount: draft.orderDiscount,
@@ -708,7 +341,6 @@ export function SalesEditableBodyV2(p: {
     return { outgoingQty, incomingQty, giftQty, netQty: outgoingQty - incomingQty + giftQty };
   }, [draft.rows]);
 
-  // Live category breakdown (matches online salesDraftCategories: excludes gifts, counts normal sales categories)
   const draftCategorySummary = useMemo<SalesDetailDto['categorySummary'] | undefined>(() => {
     if (isReturn) return undefined;
     if (p.originalDetail?.categorySummary) {
@@ -766,7 +398,6 @@ export function SalesEditableBodyV2(p: {
     entryInputRef.current?.select();
   };
 
-  // Row label print helper
   const buildRowLabelLines = (dr: SalesMatrixDraftRow): SalesLabelLineInput[] => {
     const lines: SalesLabelLineInput[] = [];
     for (const [sizeId, raw] of Object.entries(dr.sizeQuantities)) {
@@ -838,635 +469,84 @@ export function SalesEditableBodyV2(p: {
       .map(([value, label]) => ({ value, label }));
   };
 
-  // Payment rows (Row 2 right, aligned 0px with 营业厅 + 出库仓 above)
-  const paymentRows = draft.settlements.length > 0 ? draft.settlements : [null];
-  const canToggleCreditSale = !p.caps.disallowZeroCreditSale && nonRetail && !draft.isCutoffHistory;
-  const isCreditSale = canToggleCreditSale && state.explicitCreditSale;
-  const paymentStatusText = draft.rows.length > 0 || draft.settlements.length > 0 ? formatSalesPaymentStatusText(money) : '';
-  const paymentStatusTone = money.balanced
-    ? 'is-balanced'
-    : (money.differenceMinor !== null && money.differenceMinor < 0n && !isReturn ? 'is-over' : 'is-unbalanced');
-  const paymentMethodChoices = useMemo(
-    () => paymentMethods.map(pm => ({ value: pm.id, label: pm.name, ...(pm.isRecommended ? { badge: '推荐' } : {}) })),
-    [paymentMethods],
-  );
-
   const ungroupedRows = draft.rows.filter(r => !r.product.sizeGroupId);
   const failedSkuRows = draft.rows.filter(r => r.product.sizeGroupId && r.phase === 'error');
   const errorBannerText = [state.notice, state.errors.join('；')].filter(Boolean).join('；');
-
-  const roundOffBlocked = Boolean(draft.historicalSaleOrigin) || isReturn || money.hasNegativeQty;
-  useEffect(() => {
-    if (roundOffBlocked && p.fieldErrors.orderDiscount) {
-      p.onClearFieldError('orderDiscount');
-    }
-  }, [roundOffBlocked, p.fieldErrors.orderDiscount, p.onClearFieldError]);
-  const canQuickRoundOff = !p.busy
-    && !roundOffBlocked
-    && money.unpricedRowCount === 0
-    && !money.discountInvalid
-    && money.settledMinor !== null
-    && money.settledMinor > 0n
-    && money.differenceMinor !== null
-    && money.differenceMinor > 0n
-    && money.grossMinor >= money.orderDiscountMinor + money.differenceMinor;
-  const showRoundOffTop = !isReturn;
-  const showBalanceSlot = creditStatus.showBalance && !p.caps.lockRetailCustomer;
   const tableDisabled = p.busy || sizeGroupUnavailable;
-
-  const afterCustomerApplied = (ok: boolean, picked: CurrentSalesReferenceItem, hadHallBefore: boolean) => {
-    if (!ok) return;
-    const after = m.getSnapshot().draft;
-    if (!after.hall) return;
-    if (!hadHallBefore || !after.warehouse) {
-      void syncHallDependents(after.hall.id);
-    } else if (!isNonRetailCustomer(picked) && m.canAutoUpdateSettlement()) {
-      void syncHallSettlement(after.hall.id);
-    }
-  };
-
-  const applyBusinessModeChange = (nextMode: SalesBusinessMode) => {
-    p.onClearFieldError('orderDiscount');
-    m.setBusinessMode(nextMode);
-    const after = m.getSnapshot().draft;
-    if (after.hall && !isNonRetailCustomer(after.customer)) {
-      void syncHallSettlement(after.hall.id);
-    }
-  };
 
   return (
     <div ref={rootRef} style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 0%', minHeight: 0 }}>
-      {/* Unified 24-col 3-row header (no divider lines; exact vertical seam alignment):
-          Row 1: Date(4) + Type(3) + Salesperson(5) + Hall(6) + Warehouse(6)
-          Row 2: Customer(7) + [Customer Historical Balance + Round-Off](5) + V2 Composite Payment(12)
-          Row 3: Note(24, label above input matching Transfer) */}
-      <div className="td-doc-meta is-editable sales-meta-card">
-        <div className="sales-meta-grid">
-          <div className="td-meta-field sales-span-4">
-            <span className="td-meta-label">单据日期 <em className="td-req">*</em></span>
-            <UiDatePicker
-              ariaLabel="单据日期"
-              value={draft.businessDate}
-              allowClear={false}
-              disabled={p.busy}
-              onChange={businessDate => m.setHeader({ businessDate })}
-            />
-          </div>
-
-          <div className="td-meta-field sales-span-3">
-            <span className="td-meta-label">业务类型 <em className="td-req">*</em></span>
-            <UiSelect
-              ariaLabel="业务类型"
-              value={salesBusinessMode(draft.businessType)}
-              allowClear={false}
-              showSearch={false}
-              disabled={p.busy || Boolean(draft.historicalSaleOrigin)}
-              choices={[
-                { value: 'SALE', label: '销售' },
-                { value: 'RETURN_EXCHANGE', label: '退货' },
-              ]}
-              onChange={raw => {
-                const nextMode: SalesBusinessMode = raw === 'RETURN_EXCHANGE' ? 'RETURN_EXCHANGE' : 'SALE';
-                if (nextMode === salesBusinessMode(draft.businessType)) return;
-                if (draft.rows.length > 0) setTypeSwitchTarget(nextMode);
-                else applyBusinessModeChange(nextMode);
-              }}
-            />
-          </div>
-
-          <div className="td-meta-field sales-span-5">
-            <span className="td-meta-label">营业员 <em className="td-req">*</em></span>
-            <div className={`nj-field-err-wrap${p.fieldErrors.salesperson ? ' is-field-error' : ''}`}>
-              <UiSelect
-                ariaLabel="营业员"
-                value={draft.salesperson?.id ?? ''}
-                placeholder="选择营业员"
-                disabled={p.busy}
-                allowClear={false}
-                showSearch
-                choices={staffChoices}
-                onChange={id => {
-                  p.onClearFieldError('salesperson');
-                  m.touchSalesperson();
-                  const hit = staffList.find(s => s.id === id);
-                  if (!hit) return;
-                  m.setSalesperson({
-                    id: hit.id,
-                    name: hit.name,
-                    code: null,
-                    hallId: hit.hallId ? entityId('hall', hit.hallId) : null,
-                    hallName: hit.hallName,
-                    paymentMethodId: null,
-                    paymentMethodName: null,
-                  });
-                  // Auto-fill hall from salesperson when hall is empty or still auto-filled
-                  if (hit.hallId && m.canAutoUpdateHall()) {
-                    const matchedHall = halls.find(h => h.id === hit.hallId) ?? (hit.hallName
-                      ? {
-                          id: hit.hallId,
-                          name: hit.hallName,
-                          code: null,
-                          hallId: entityId('hall', hit.hallId),
-                          hallName: hit.hallName,
-                          paymentMethodId: null,
-                          paymentMethodName: null,
-                        }
-                      : null);
-                    if (matchedHall && m.getSnapshot().draft.hall?.id !== matchedHall.id) {
-                      p.onClearFieldError('hall');
-                      p.onClearFieldError('warehouse');
-                      m.setHall(matchedHall, { auto: true });
-                      if (p.caps.lockRetailCustomer && m.getSnapshot().draft.customer) m.clearCustomer();
-                      void syncHallDependents(matchedHall.id);
-                    }
-                  }
-                }}
-              />
-              {p.fieldErrors.salesperson ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.salesperson}</span> : null}
-            </div>
-          </div>
-
-          <div className="td-meta-field sales-span-6">
-            <span className="td-meta-label">营业厅 <em className="td-req">*</em></span>
-            <div className={`nj-field-err-wrap${p.fieldErrors.hall ? ' is-field-error' : ''}`}>
-              <UiSelect
-                ariaLabel="营业厅"
-                value={draft.hall?.id ?? ''}
-                placeholder="选择营业厅"
-                disabled={p.busy}
-                allowClear={false}
-                showSearch
-                choices={hallChoices}
-                onChange={id => {
-                  p.onClearFieldError('hall');
-                  p.onClearFieldError('warehouse');
-                  setRetailCustomerAlert('');
-                  const hit = halls.find(h => h.id === id) ?? (draft.hall?.id === id ? draft.hall : null);
-                  if (!hit) return;
-                  const prevId = draft.hall?.id ?? null;
-                  m.setHall(hit);
-                  if (prevId !== hit.id && p.caps.lockRetailCustomer && m.getSnapshot().draft.customer) {
-                    m.clearCustomer();
-                  }
-                  void syncHallDependents(hit.id);
-                }}
-              />
-              {p.fieldErrors.hall ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.hall}</span> : null}
-            </div>
-          </div>
-
-          <div className="td-meta-field sales-span-6">
-            <span className="td-meta-label">出库仓 <em className="td-req">*</em></span>
-            <div className={`nj-field-err-wrap${p.fieldErrors.warehouse ? ' is-field-error' : ''}`}>
-              <UiWarehousePicker
-                {...warehouseOptions}
-                mode="single"
-                label="出库仓"
-                valueKey="id"
-                value={draft.warehouse ? [draft.warehouse.id] : []}
-                disabled={p.busy}
-                placeholder="选择出库仓"
-                onChange={ids => {
-                  p.onClearFieldError('warehouse');
-                  setRetailCustomerAlert('');
-                  const id = ids[0];
-                  if (!id) { m.setWarehouse(null); return; }
-                  const hit = warehouses.find(w => w.id === id);
-                  if (hit) {
-                    const hadHall = Boolean(draft.hall);
-                    m.setWarehouse(hit);
-                    if (!hadHall && hit.hallId) {
-                      p.onClearFieldError('hall');
-                      void syncHallDependents(hit.hallId);
-                    }
-                  }
-                }}
-              />
-              {p.fieldErrors.warehouse ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.warehouse}</span> : null}
-            </div>
-          </div>
-
-          <div className="td-meta-field sales-span-7">
-            <div className="sales-field-head">
-              <span className="td-meta-label">客户 <em className="td-req">*</em></span>
-              {p.caps.lockRetailCustomer && draft.hall && !draft.customer && !p.busy ? (
-                <UiCellLink onClick={() => void syncHallDependents(draft.hall!.id)}>重试</UiCellLink>
-              ) : null}
-            </div>
-            <div className={`nj-field-err-wrap${p.fieldErrors.customer ? ' is-field-error' : ''}`}>
-              {p.caps.lockRetailCustomer ? (
-                <div
-                  className={`sales-readonly-text${draft.customer ? '' : ' is-muted'}`}
-                  aria-label="客户"
-                  title={draft.customer?.name ?? '本营业厅默认零售客户'}
-                >
-                  {draft.customer?.name ?? (draft.hall ? '未配置默认零售客户' : '请先选择营业厅')}
-                </div>
-              ) : (
-                <SalesCustomerSelectV2
-                  session={p.session}
-                  hallId={hallIdValue}
-                  value={draft.customer}
-                  disabled={p.busy}
-                  refreshing={state.customerRefreshing}
-                  placeholder="选择客户"
-                  denied={p.denied}
-                  onClear={() => {
-                    p.onClearFieldError('customer');
-                    m.clearCustomer();
-                  }}
-                  onSelect={hit => {
-                    p.onClearFieldError('customer');
-                    setRetailCustomerAlert('');
-                    const hadHallBefore = Boolean(draft.hall);
-                    if (!p.caps.hideWholesalePrices && m.customerTierChangeRequiresPrompt(hit)) {
-                      setCustomerSwitchPrompt(hit);
-                    } else {
-                      void m.applyCustomer(hit, false).then(ok => afterCustomerApplied(ok, hit, hadHallBefore));
-                    }
-                  }}
-                />
-              )}
-              {p.fieldErrors.customer ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.customer}</span> : null}
-            </div>
-          </div>
-
-          <div className={`sales-span-5 sales-balance-roundoff-group${showRoundOffTop ? '' : ' is-single'}`}>
-            <div className="td-meta-field">
-              <div className="sales-field-head">
-                <span className="td-meta-label">客户余额</span>
-                {showBalanceSlot && creditStatus.creditLimitMinor !== null ? (
-                  <span className="sales-credit-meta" title={`销售信用额度 ${formatCreditLimitText(creditStatus.creditLimitMinor)}`}>
-                    额度 {formatCreditLimitText(creditStatus.creditLimitMinor)}
-                  </span>
-                ) : null}
-              </div>
-              <div
-                className="sales-balance-slot"
-                title={showBalanceSlot
-                  ? `${formatBalanceText(creditStatus.balanceMinor)}${creditStatus.creditLimitMinor !== null ? ` · 额度 ${formatCreditLimitText(creditStatus.creditLimitMinor)}` : ''}`
-                  : undefined}
-              >
-                {showBalanceSlot ? (
-                  <>
-                    <strong className={`sales-balance-val${creditStatus.overLimit ? ' is-overlimit' : ''}`}>
-                      {formatBalanceText(creditStatus.balanceMinor)}
-                    </strong>
-                    {creditStatus.overLimit ? <UiStatusTag tone="danger" label="超额" className="sales-inline-tag" /> : null}
-                  </>
-                ) : draft.customer ? (
-                  <span className="sales-balance-muted">零售现结</span>
-                ) : (
-                  <span className="sales-balance-muted">—</span>
-                )}
-              </div>
-            </div>
-
-            {showRoundOffTop ? (
-              <div className="td-meta-field">
-                <div className="sales-field-head">
-                  <span className="td-meta-label">抹零 <em className="td-req">*</em></span>
-                  {canQuickRoundOff ? (
-                    <UiCellLink
-                      title={`将未收尾数 ¥${formatMinorToYuan(money.differenceMinor!)} 记入抹零并结清`}
-                      onClick={() => {
-                        p.onClearFieldError('orderDiscount');
-                        m.applyRoundOffDifference(money.differenceMinor!);
-                      }}
-                    >
-                      一键抹零
-                    </UiCellLink>
-                  ) : null}
-                </div>
-                <div className={`nj-field-err-wrap${p.fieldErrors.orderDiscount ? ' is-field-error' : ''}`}>
-                  <div className={`sales-roundoff-box${money.discountInvalid ? ' is-invalid' : ''}${p.busy || roundOffBlocked ? ' is-disabled' : ''}`}>
-                    <span className="sales-pay-currency" aria-hidden="true">¥</span>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      aria-label="抹零"
-                      className="sales-pay-amt-input"
-                      placeholder="0.00"
-                      disabled={p.busy || roundOffBlocked}
-                      title={roundOffBlocked ? '含负数数量或历史锁定单据不支持抹零' : undefined}
-                      value={draft.orderDiscount}
-                      onFocus={e => e.currentTarget.select()}
-                      onChange={e => {
-                        p.onClearFieldError('orderDiscount');
-                        m.setHeader({ orderDiscount: e.target.value });
-                      }}
-                      onBlur={() => {
-                        const current = m.getSnapshot().draft.orderDiscount;
-                        const raw = current.trim();
-                        if (raw === '') return;
-                        const parsed = parseYuanToMinor(raw.endsWith('.') ? raw.slice(0, -1) : raw);
-                        if (parsed !== null) {
-                          const formatted = formatMinorToYuan(parsed);
-                          if (formatted !== current) m.setHeader({ orderDiscount: formatted });
-                        }
-                      }}
-                    />
-                  </div>
-                  {p.fieldErrors.orderDiscount ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.orderDiscount}</span> : null}
-                </div>
-              </div>
+      <SalesEditableHeaderMetaV2
+        session={p.session}
+        state={state}
+        principal={p.principal}
+        caps={p.caps}
+        denied={p.denied}
+        busy={p.busy}
+        {...(p.originalDetail !== undefined ? { originalDetail: p.originalDetail } : {})}
+        fieldErrors={p.fieldErrors}
+        onClearFieldError={p.onClearFieldError}
+        money={money}
+        creditStatus={creditStatus}
+        nonRetail={nonRetail}
+        extraAlerts={
+          <>
+            {showBelowMinWarning ? (
+              <UiAlertBar tone={p.caps.blockBelowMinimumApprove ? 'danger' : 'warning'} label="最低售价">
+                {belowMinRows.map(b => `${b.productLabel} 成交价 ¥${b.dealPrice} 低于最低售价 ¥${b.minimumPrice}`).join('；')}。
+                {p.caps.blockBelowMinimumApprove
+                  ? '可先点击「保存」存为草稿，需仓库人员或管理员审核通过。'
+                  : '请确认价格无误后再保存或审核。'}
+              </UiAlertBar>
             ) : null}
-          </div>
-
-          <div className="td-meta-field sales-span-12">
-            <div className="sales-field-head">
-              <span className="td-meta-label">
-                {isReturn ? '退款' : '收款'} <em className="td-req">*</em>
-              </span>
-              <div className="sales-payment-status-wrap">
-                {paymentStatusText ? (
-                  <span className={`sales-payment-status ${paymentStatusTone}`}>
-                    {paymentStatusText}
-                  </span>
-                ) : null}
-                {canToggleCreditSale && !isCreditSale ? (
-                  <UiCellLink
-                    disabled={p.busy}
-                    onClick={() => {
-                      p.onClearFieldError('settlement');
-                      m.setExplicitCreditSale(true);
-                    }}
-                  >
-                    {isReturn ? '不退款（冲抵余额）' : '本单挂账'}
-                  </UiCellLink>
-                ) : null}
-              </div>
-            </div>
-
-            <div className={`nj-field-err-wrap${p.fieldErrors.settlement ? ' is-field-error' : ''}`}>
-              {isCreditSale ? (
-                <div className="sales-pay-credit-bar">
-                  <span className="sales-pay-credit-text">
-                    {isReturn ? '不退款 · 实退 ¥0.00（冲抵客户往来余额）' : '本单挂账 · 实收 ¥0.00（计入客户应收账款）'}
-                  </span>
-                  <UiCellLink
-                    disabled={p.busy}
-                    onClick={() => {
-                      p.onClearFieldError('settlement');
-                      m.setExplicitCreditSale(false);
-                    }}
-                  >
-                    {isReturn ? '取消不退款' : '取消挂账'}
-                  </UiCellLink>
-                </div>
-              ) : (
-                <div className="sales-payment-rows">
-                  {paymentRows.map((payment, idx) => {
-                    const acctKey = `${hallIdValue ?? ''}:${payment?.method?.id ?? ''}`;
-                    const acctList = payment?.method ? (accountsByMethod.get(acctKey) ?? []) : [];
-                    const acctChoices = [
-                      ...(payment?.account && !acctList.some(a => a.id === payment.account!.id) ? [payment.account] : []),
-                      ...acctList,
-                    ].map(a => ({ value: a.id, label: a.name, ...(a.isRecommended ? { badge: '推荐' } : {}) }));
-                    const methodListWithRetained = [
-                      ...(payment?.method && !paymentMethods.some(pm => pm.id === payment.method!.id)
-                        ? [{ value: payment.method.id, label: payment.method.name }]
-                        : []),
-                      ...paymentMethodChoices,
-                    ];
-                    const amountDisplay = !payment
-                      ? ''
-                      : (payment.amount === '' && (payment.method !== null || payment.account !== null))
-                        ? ''
-                        : (payment.direction === 'REFUND' ? '-' : '') + payment.amount;
-                    const isLastRow = idx === paymentRows.length - 1;
-                    const salespersonFixedPayment = p.caps.lockRetailCustomer
-                      && paymentMethods.length === 1
-                      && acctList.length <= 1
-                      && Boolean(payment?.method)
-                      && Boolean(payment?.account);
-                    const salespersonFixedMethod = p.caps.lockRetailCustomer && paymentMethods.length === 1 && Boolean(payment?.method);
-                    const salespersonFixedAccount = p.caps.lockRetailCustomer && acctList.length <= 1 && Boolean(payment?.account);
-                    const canAddMore = isLastRow && paymentRows.length < 3 && !salespersonFixedPayment;
-                    const canRemoveRow = Boolean(payment) && paymentRows.length > 1;
-                    const isMultiPay = paymentRows.length > 1;
-
-                    const amountInput = (
-                      <div className={salespersonFixedPayment ? `sales-pay-amt sales-pay-amt--standalone${p.busy ? ' is-disabled' : ''}` : 'sales-pay-amt'}>
-                        <span className="sales-pay-currency" aria-hidden="true">¥</span>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          aria-label={`第${idx + 1}笔${isReturn ? '退款金额' : '收款金额'}`}
-                          className="sales-pay-amt-input"
-                          placeholder="输入金额"
-                          disabled={p.busy}
-                          value={amountDisplay}
-                          onFocus={e => e.currentTarget.select()}
-                          onChange={e => {
-                            p.onClearFieldError('settlement');
-                            m.updateSignedSettlement(payment?.key ?? null, e.target.value);
-                          }}
-                        />
-                      </div>
-                    );
-
-                    return (
-                      <div key={idx} className="sales-pay-line">
-                        {salespersonFixedPayment ? (
-                          <div className="sales-pay-fixed-row">
-                            <div
-                              className="sales-pay-fixed-info"
-                              title={`${payment!.method!.name} · ${payment!.account!.name}`}
-                            >
-                              {payment!.method!.name} <span className="sales-pay-fixed-dot" aria-hidden="true">·</span> {payment!.account!.name}
-                            </div>
-                            {amountInput}
-                          </div>
-                        ) : (
-                          <div className={`sales-pay-group${p.busy ? ' is-disabled' : ''}`}>
-                            <div className="sales-pay-seg sales-pay-seg--method">
-                              {salespersonFixedMethod ? (
-                                <span className="sales-pay-readonly-seg" title={payment!.method!.name}>
-                                  {payment!.method!.name}
-                                </span>
-                              ) : (
-                                <UiSelect
-                                  variant="inline"
-                                  ariaLabel={`第${idx + 1}笔支付方式`}
-                                  placeholder="支付方式"
-                                  value={payment?.method?.id ?? ''}
-                                  disabled={p.busy}
-                                  allowClear={!p.caps.lockRetailCustomer}
-                                  showSearch={!p.caps.lockRetailCustomer}
-                                  choices={methodListWithRetained}
-                                  onChange={mid => {
-                                    p.onClearFieldError('settlement');
-                                    const hit = paymentMethods.find(pm => pm.id === mid) ?? null;
-                                    m.setSettlementMethod(payment?.key ?? null, hit);
-                                    if (hit) {
-                                      const nextSettlements = m.getSnapshot().draft.settlements;
-                                      const targetRow = payment
-                                        ? nextSettlements.find(s => s.key === payment.key)
-                                        : nextSettlements[nextSettlements.length - 1];
-                                      const cached = accountsByMethod.get(`${hallIdValue ?? ''}:${hit.id}`);
-                                      if (targetRow && !targetRow.account && cached?.length) {
-                                        const rec = cached.filter(a => a.isRecommended);
-                                        const picked = rec.length === 1 ? rec[0] : (cached.length === 1 || p.caps.lockRetailCustomer ? cached[0] : null);
-                                        if (picked) m.setSettlementAccount(targetRow.key, picked);
-                                      } else {
-                                        autoFillAccountForMethodRef.current.add(`${targetRow?.key ?? '*'}:${hit.id}`);
-                                      }
-                                    }
-                                  }}
-                                />
-                              )}
-                            </div>
-                            <span className="sales-pay-sep" aria-hidden="true" />
-                            <div className="sales-pay-seg sales-pay-seg--account">
-                              {salespersonFixedAccount ? (
-                                <span className="sales-pay-readonly-seg" title={payment!.account!.name}>
-                                  {payment!.account!.name}
-                                </span>
-                              ) : (
-                                <UiSelect
-                                  variant="inline"
-                                  ariaLabel={`第${idx + 1}笔资金账户`}
-                                  placeholder="资金账户"
-                                  value={payment?.account?.id ?? ''}
-                                  disabled={p.busy || !payment?.method}
-                                  allowClear={!p.caps.lockRetailCustomer}
-                                  showSearch={!p.caps.lockRetailCustomer}
-                                  choices={acctChoices}
-                                  onChange={aid => {
-                                    p.onClearFieldError('settlement');
-                                    if (!payment) return;
-                                    const hit = acctList.find(a => a.id === aid) ?? null;
-                                    m.setSettlementAccount(payment.key, hit);
-                                  }}
-                                />
-                              )}
-                            </div>
-                            <span className="sales-pay-sep" aria-hidden="true" />
-                            {amountInput}
-                          </div>
-                        )}
-                        <div className={`sales-pay-line-ops${isMultiPay ? ' is-multi' : ''}`}>
-                          {canAddMore ? (
-                            <button
-                              type="button"
-                              className="sales-pay-icon-btn"
-                              title="添加一笔收退款（最多 3 笔）"
-                              aria-label="添加一笔收退款"
-                              disabled={p.busy || !payment}
-                              onClick={() => m.addSettlement()}
-                            >
-                              {PAY_PLUS_ICON}
-                            </button>
-                          ) : null}
-                          {canRemoveRow ? (
-                            <button
-                              type="button"
-                              className="sales-pay-icon-btn is-danger"
-                              title="删除这笔收退款"
-                              aria-label="删除这笔收退款"
-                              disabled={p.busy}
-                              onClick={() => m.removeSettlement(payment!.key)}
-                            >
-                              {PAY_REMOVE_ICON}
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-              {p.fieldErrors.settlement ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.settlement}</span> : null}
-            </div>
-          </div>
-
-          <div className="td-meta-field sales-span-24">
-            <span className="td-meta-label">备注</span>
-            <UiFilterInput
-              aria-label="备注"
-              value={draft.note}
-              disabled={p.busy}
-              allowClear
-              placeholder="输入本单备注（可选）"
-              onChange={note => m.setHeader({ note })}
-            />
-          </div>
-        </div>
-      </div>
-
-      <div className="td-alerts">
-        {p.originalDetail?.historicalHallEvidence ? (
-          <HistoricalHallNote
-            evidence={p.originalDetail.historicalHallEvidence}
-            differsFromCurrent={
-              p.originalDetail.historicalHallEvidence.selected_hall_id !== draft.hall?.id
-              || p.originalDetail.historicalHallEvidence.warehouse_id !== draft.warehouse?.id
-            }
-          />
-        ) : null}
-        {retailCustomerAlert ? (
-          <UiAlertBar tone="warning" label="默认客户" onClose={() => setRetailCustomerAlert('')}>{retailCustomerAlert}</UiAlertBar>
-        ) : null}
-        {refError ? (
-          <UiAlertBar tone="warning" label="资料读取" actions={<UiButton onClick={() => setRefRetry(n => n + 1)}>重试</UiButton>}>
-            营业厅 / 仓库 / 营业员候选读取失败，可点击重试恢复。
-          </UiAlertBar>
-        ) : null}
-        {showBelowMinWarning ? (
-          <UiAlertBar tone={p.caps.blockBelowMinimumApprove ? 'danger' : 'warning'} label="最低售价">
-            {belowMinRows.map(b => `${b.productLabel} 成交价 ¥${b.dealPrice} 低于最低售价 ¥${b.minimumPrice}`).join('；')}。
-            {p.caps.blockBelowMinimumApprove
-              ? '可先点击「保存」存为草稿，需仓库人员或管理员审核通过。'
-              : '请确认价格无误后再保存或审核。'}
-          </UiAlertBar>
-        ) : null}
-        {creditStatus.overLimit && !p.caps.lockRetailCustomer ? (
-          <UiAlertBar tone="warning" label="超出信用额度">
-            当前{formatBalanceText(creditStatus.balanceMinor)} + 本单挂账 ¥{salesInputMoney(creditStatus.thisUnpaidMinor.toString())} = 预计总欠款 ¥{salesInputMoney(creditStatus.projectedDebtMinor.toString())}，已超出该客户销售信用额度（¥{salesInputMoney(creditStatus.creditLimitMinor!.toString())}），仍可直接审核，请注意控制应收风险。
-          </UiAlertBar>
-        ) : null}
-        {errorBannerText ? <UiAlertBar tone="danger" label="提示">{errorBannerText}</UiAlertBar> : null}
-        {groupError ? (
-          <UiAlertBar tone="warning" label="尺码组" actions={<UiButton onClick={() => setGroupRetry(n => n + 1)}>重试</UiButton>}>
-            商品尺码组尚未读取完成，当前明细暂不可编辑或审核，请重试加载。
-          </UiAlertBar>
-        ) : null}
-        {ungroupedRows.map(row => (
-          <UiAlertBar
-            key={row.id}
-            tone="warning"
-            label="未配尺码组"
-            actions={<UiButton disabled={p.busy} onClick={() => m.removeRow(row.id)}>删除该商品</UiButton>}
-          >
-            {row.product.code} {row.product.name} 未配置尺码组，无法参与销货，请删除后继续保存。
-          </UiAlertBar>
-        ))}
-        {failedSkuRows.map(row => (
-          <UiAlertBar
-            key={row.id}
-            tone="warning"
-            label="规格读取失败"
-            actions={
-              <>
-                <UiButton disabled={p.busy} onClick={() => void m.retryRowSkus(row.id)}>重试</UiButton>
-                <UiButton disabled={p.busy} onClick={() => m.removeRow(row.id)}>删除</UiButton>
-              </>
-            }
-          >
-            {row.product.code} {row.product.name} 颜色/版型读取失败，可重试或删除重选。
-          </UiAlertBar>
-        ))}
-        {undoRow && !p.busy ? (
-          <UiAlertBar
-            tone="info"
-            label="已删除"
-            actions={<UiButton onClick={() => { m.restoreRow(undoRow.row, undoRow.index); setUndoRow(null); }}>撤回</UiButton>}
-          >
-            已从本单移除「{undoRow.label}」（5 秒内可撤回）
-          </UiAlertBar>
-        ) : null}
-      </div>
+            {creditStatus.overLimit && !p.caps.lockRetailCustomer ? (
+              <UiAlertBar tone="warning" label="超出信用额度">
+                当前{formatBalanceText(creditStatus.balanceMinor)} + 本单挂账 ¥{salesInputMoney(creditStatus.thisUnpaidMinor.toString())} = 预计总欠款 ¥{salesInputMoney(creditStatus.projectedDebtMinor.toString())}，已超出该客户销售信用额度（¥{salesInputMoney(creditStatus.creditLimitMinor!.toString())}），仍可直接审核，请注意控制应收风险。
+              </UiAlertBar>
+            ) : null}
+            {errorBannerText ? <UiAlertBar tone="danger" label="提示">{errorBannerText}</UiAlertBar> : null}
+            {groupError ? (
+              <UiAlertBar tone="warning" label="尺码组" actions={<UiButton onClick={() => setGroupRetry(n => n + 1)}>重试</UiButton>}>
+                商品尺码组尚未读取完成，当前明细暂不可编辑或审核，请重试加载。
+              </UiAlertBar>
+            ) : null}
+            {ungroupedRows.map(row => (
+              <UiAlertBar
+                key={row.id}
+                tone="warning"
+                label="未配尺码组"
+                actions={<UiButton disabled={p.busy} onClick={() => m.removeRow(row.id)}>删除该商品</UiButton>}
+              >
+                {row.product.code} {row.product.name} 未配置尺码组，无法参与销货，请删除后继续保存。
+              </UiAlertBar>
+            ))}
+            {failedSkuRows.map(row => (
+              <UiAlertBar
+                key={row.id}
+                tone="warning"
+                label="规格读取失败"
+                actions={
+                  <>
+                    <UiButton disabled={p.busy} onClick={() => void m.retryRowSkus(row.id)}>重试</UiButton>
+                    <UiButton disabled={p.busy} onClick={() => m.removeRow(row.id)}>删除</UiButton>
+                  </>
+                }
+              >
+                {row.product.code} {row.product.name} 颜色/版型读取失败，可重试或删除重选。
+              </UiAlertBar>
+            ))}
+            {undoRow && !p.busy ? (
+              <UiAlertBar
+                tone="info"
+                label="已删除"
+                actions={<UiButton onClick={() => { m.restoreRow(undoRow.row, undoRow.index); setUndoRow(null); }}>撤回</UiButton>}
+              >
+                已从本单移除「{undoRow.label}」（5 秒内可撤回）
+              </UiAlertBar>
+            ) : null}
+          </>
+        }
+      />
 
       <div className="td-stage">
         <div className="td-matrix-pane">
@@ -1948,153 +1028,18 @@ export function SalesEditableBodyV2(p: {
         </div>
       </div>
 
-      {/* Modals */}
-      <UiModal
-        visible={deleting !== null}
-        title="删掉这条明细吗？"
-        width={420}
-        onCancel={() => setDeleting(null)}
-        footer={
-          <>
-            <UiButton onClick={() => setDeleting(null)}>取消</UiButton>
-            <UiButton
-              type="primary"
-              status="danger"
-              disabled={p.busy}
-              onClick={() => {
-                if (deleting) {
-                  p.onClearRowError(deleting.rowId);
-                  const removed = m.removeRow(deleting.rowId);
-                  if (removed) setUndoRow({ row: removed.row, index: removed.index, label: deleting.label });
-                }
-                setDeleting(null);
-              }}
-            >
-              确认删除
-            </UiButton>
-          </>
-        }
-      >
-        <p style={{ margin: 0 }}>{deleting?.label}：只从这张单里删，不会删除商品资料。</p>
-      </UiModal>
-
-      <UiModal
-        visible={mergePrompt !== null}
-        title="合并到已有明细吗？"
-        width={440}
-        onCancel={() => setMergePrompt(null)}
-        footer={
-          <>
-            <UiButton onClick={() => setMergePrompt(null)}>取消</UiButton>
-            <UiButton
-              type="primary"
-              disabled={p.busy}
-              onClick={() => {
-                if (!mergePrompt) return;
-                m.replaceRowSpec(mergePrompt.rowId, mergePrompt.kind, mergePrompt.nextId, true);
-                setMergePrompt(null);
-              }}
-            >
-              确认合并
-            </UiButton>
-          </>
-        }
-      >
-        <p style={{ margin: 0 }}>
-          {mergePrompt?.productCode} {mergePrompt?.productName} · {mergePrompt?.nextColorName} / {mergePrompt?.nextFitName} / {mergePrompt?.nextSizeName}：
-          原行 {mergePrompt?.movingQuantity ?? ''} 件将合并到本单已有的同规格同价明细中。
-        </p>
-      </UiModal>
-
-      <UiModal
-        visible={zeroConfirmRowId !== null}
-        title="按 0 元录入吗？"
-        width={420}
-        onCancel={() => setZeroConfirmRowId(null)}
-        footer={
-          <>
-            <UiButton onClick={() => setZeroConfirmRowId(null)}>取消</UiButton>
-            <UiButton
-              type="primary"
-              onClick={() => {
-                if (zeroConfirmRowId) {
-                  p.onClearRowError(zeroConfirmRowId);
-                  m.updateRowPricing(zeroConfirmRowId, { zeroConfirmed: true });
-                }
-                setZeroConfirmRowId(null);
-              }}
-            >
-              确认 0 元录入
-            </UiButton>
-          </>
-        }
-      >
-        <p style={{ margin: 0 }}>这条明细的单价是 0 元，不算赠品，审核时仍会计入库存变动并参与销售数量统计。</p>
-      </UiModal>
-
-      <UiModal
-        visible={typeSwitchTarget !== null}
-        title="切换业务类型吗？"
-        width={420}
-        onCancel={() => setTypeSwitchTarget(null)}
-        footer={
-          <>
-            <UiButton onClick={() => setTypeSwitchTarget(null)}>取消</UiButton>
-            <UiButton
-              type="primary"
-              onClick={() => {
-                if (typeSwitchTarget) applyBusinessModeChange(typeSwitchTarget);
-                setTypeSwitchTarget(null);
-              }}
-            >
-              确认切换
-            </UiButton>
-          </>
-        }
-      >
-        <p style={{ margin: 0 }}>切换后，已录商品数量的正负方向会跟着翻转，抹零与收退款也会清零，请切换后重新核对。</p>
-      </UiModal>
-
-      <UiModal
-        visible={customerSwitchPrompt !== null}
-        title="按新客户价格等级重算单价吗？"
-        width={480}
-        onCancel={() => setCustomerSwitchPrompt(null)}
-        footer={
-          <>
-            <UiButton onClick={() => setCustomerSwitchPrompt(null)}>取消</UiButton>
-            <UiButton
-              onClick={() => {
-                const target = customerSwitchPrompt;
-                const hadHallBefore = Boolean(draft.hall);
-                setCustomerSwitchPrompt(null);
-                if (target) {
-                  void m.applyCustomer(target, false).then(ok => afterCustomerApplied(ok, target, hadHallBefore));
-                }
-              }}
-            >
-              保留原价
-            </UiButton>
-            <UiButton
-              type="primary"
-              onClick={() => {
-                const target = customerSwitchPrompt;
-                const hadHallBefore = Boolean(draft.hall);
-                setCustomerSwitchPrompt(null);
-                if (target) {
-                  void m.applyCustomer(target, true).then(ok => afterCustomerApplied(ok, target, hadHallBefore));
-                }
-              }}
-            >
-              按新客户重算
-            </UiButton>
-          </>
-        }
-      >
-        <p style={{ margin: 0 }}>
-          新客户「{customerSwitchPrompt?.name}」的默认价格等级与原客户不同。选择「按新客户重算」会更新已录入商品的零售价与成交单价；选择「保留原价」则维持当前单价不变。
-        </p>
-      </UiModal>
+      <SalesEditableRowModalsV2
+        matrix={m}
+        busy={p.busy}
+        deleting={deleting}
+        onCloseDeleting={() => setDeleting(null)}
+        onDeletedRow={setUndoRow}
+        mergePrompt={mergePrompt}
+        onCloseMergePrompt={() => setMergePrompt(null)}
+        zeroConfirmRowId={zeroConfirmRowId}
+        onCloseZeroConfirm={() => setZeroConfirmRowId(null)}
+        onClearRowError={p.onClearRowError}
+      />
     </div>
   );
 }

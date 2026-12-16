@@ -26,12 +26,15 @@ export const GUARD_CAPABILITY = `/* inventory:guards */ SELECT
       JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid WHERE n.nspname = 'naijue_erp' AND c.relname = required.table_name
       AND x.relname = required.index_name AND i.indisunique AND i.indisvalid AND i.indisready)) AS integrity_guards_present`;
 
-export async function maintainedInventoryMode(query: PgSalesClient['query']): Promise<'zero-admission' | 'legacy'> {
+export async function detectInventoryStockMode(query: PgSalesClient['query']): Promise<'zero-admission' | 'legacy'> {
   const catalog = (await query(`/* ordinary-stock:zero-admission-capability */
     SELECT CASE WHEN coalesce(pg_catalog.has_table_privilege(pg_catalog.to_regclass('naijue_erp.sku_zero_admission'),'SELECT')
         AND pg_catalog.has_table_privilege(pg_catalog.to_regclass('naijue_erp.warehouse_zero_admission'),'SELECT')
-        AND pg_catalog.to_regprocedure('naijue_erp.has_explicit_inventory_keys()') IS NOT NULL AND pg_catalog.to_regprocedure('naijue_erp.baseline_zero_scope_batch_id()') IS NOT NULL, false)
-      THEN naijue_erp.standard_business_ready() AND naijue_erp.baseline_zero_scope_batch_id() IS NOT NULL AND NOT naijue_erp.has_explicit_inventory_keys()
+        AND pg_catalog.to_regprocedure('naijue_erp.has_explicit_inventory_keys()') IS NOT NULL
+        AND pg_catalog.to_regprocedure('naijue_erp.baseline_zero_scope_batch_id()') IS NOT NULL, false)
+      THEN naijue_erp.standard_business_ready()
+        AND naijue_erp.baseline_zero_scope_batch_id() IS NOT NULL
+        AND NOT naijue_erp.has_explicit_inventory_keys()
         AND (SELECT count(*) FROM naijue_erp.warehouse) = (SELECT count(*) FROM naijue_erp.warehouse_zero_admission WHERE admitted)
       ELSE false END AS zero_ready`)).rows;
   return catalog.length === 1 && catalog[0]?.zero_ready === true ? 'zero-admission' : 'legacy';

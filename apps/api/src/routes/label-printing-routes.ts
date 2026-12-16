@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { PgSalesPool } from "../../../../adapters/postgres/src/sales-unit-of-work.ts";
-import type { Runtime27CommandIssuer } from "../../../../adapters/postgres/src/runtime27-command-issuer.ts";
+import type { DbRuntimeSession } from "../../../../adapters/postgres/src/db-runtime-session.ts";
 import { PostgresLabelPrintingStore } from "../../../../adapters/postgres/src/label-printing-store.ts";
 import type { RegisteredAuthRoutes } from "./auth-routes.ts";
 import { createLabelPrintingHttpPlugin } from "../label-printing-http.ts";
@@ -8,7 +8,7 @@ import { createLabelPrintingHttpPlugin } from "../label-printing-http.ts";
 export interface LabelPrintingRoutesOptions {
   readonly pool: PgSalesPool;
   readonly auth: RegisteredAuthRoutes;
-  readonly issuer: Runtime27CommandIssuer | null;
+  readonly issuer: DbRuntimeSession | null;
   readonly now: () => string;
   readonly mvccCache?: import("../../../../adapters/postgres/src/mvcc-domain-cache.ts").MvccDomainCache | undefined;
 }

@@ -8,7 +8,7 @@ import { checkedProductActor } from "../../../packages/application/src/product-q
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import { booleanValue, COMPLETE_SCOPE_DECISION, decodeImportCheckpoint, integerValue, nullableString, stringValue } from "./codec.ts";
-import { GUARD_CAPABILITY, maintainedInventoryMode } from "./inventory-publication-guards.ts";
+import { GUARD_CAPABILITY, detectInventoryStockMode } from "./inventory-publication-guards.ts";
 import type { PgProductQueryClient, PgProductQueryPool, PgProductQueryResult } from "./product-query-reader.ts";
 import { catalogueRetainedDeleteEnabled, productSeasonArrayEnabled, productSeasonLabelJoin, type ProductSeasonArrayCapability, type CatalogueRetainedDeleteCapability } from "./product-query-reader.ts";
 import { checkedOrdinaryDocumentListOptions, type OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
@@ -148,7 +148,7 @@ export class PostgresProductManagementQueryReader implements TrustedProductManag
       if (grant.totalStock === "all-warehouses" && ids.length) {
         let stockSql: string;
         if (this.runtime27) {
-          const mode = await maintainedInventoryMode(query);
+          const mode = await detectInventoryStockMode(query);
           stockSql = mode === "zero-admission" ? `/* product-management:stock */
         WITH page_products AS (SELECT id FROM naijue_erp.product WHERE id = ANY($1::uuid[])),
         wh_count AS (SELECT count(*)::integer AS n FROM naijue_erp.warehouse),

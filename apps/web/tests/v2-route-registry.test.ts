@@ -336,17 +336,13 @@ test('SALESPERSON route whitelist hides all product-management & label routes wh
 test('global brand rename replaces all user-visible 奈爵/奈/杰卫亚 copy with 杰威亚服饰/杰 while keeping legacy compatibility', () => {
   const root = process.cwd();
   const checkedFiles = [
-    'apps/web/src/app/runtime.html',
     'apps/web/build-production-host.mjs',
     'apps/web/src/v2/app/V2App.tsx',
     'apps/web/src/v2/app/navigation-config.tsx',
     'apps/web/src/v2/bootstrap.tsx',
     'apps/web/src/v2/pages/replenish/ReplenishMobileV2.tsx',
     'apps/web/src/v2/pages/replenish/ReplenishModalsV2.tsx',
-    'apps/web/src/app/runtime/common/brand.tsx',
-    'apps/web/src/app/runtime/common/loading-states.tsx',
-    'apps/web/src/app/runtime/documents/replenishment-mobile-public.tsx',
-    'apps/web/src/app/runtime/labels/page.tsx',
+    'apps/web/src/v2/pages/labels/LabelPrintingPageV2.tsx',
     'apps/web/src/components/document-output-contracts.ts',
     'apps/web/src/components/local-print-bridge.ts',
     'apps/web/src/inventory/output-adapter.ts',
@@ -357,13 +353,10 @@ test('global brand rename replaces all user-visible 奈爵/奈/杰卫亚 copy wi
     assert.doesNotMatch(src, /奈爵|杰卫亚|%E5%A5%88/, `${rel} must not contain user-visible 奈爵, 杰卫亚, or %E5%A5%88 favicon`);
   }
 
-  const runtimeHtml = fs.readFileSync(path.join(root, 'apps/web/src/app/runtime.html'), 'utf8');
-  assert.ok(runtimeHtml.includes('<title>杰威亚服饰 ERP</title>'));
-  assert.ok(runtimeHtml.includes('%E6%9D%B0'), 'runtime.html favicon must encode 杰');
-
   const buildHost = fs.readFileSync(path.join(root, 'apps/web/build-production-host.mjs'), 'utf8');
   assert.ok(buildHost.includes('<title>杰威亚服饰 ERP</title>'));
   assert.ok(buildHost.includes('<title>杰威亚服饰 · 商品拍照上传</title>'));
+  assert.ok(buildHost.includes('%E6%9D%B0'), 'build-production-host.mjs favicon must encode 杰');
   assert.ok(buildHost.includes('naijue-erp-production-configuration'), 'Keep production config script ID compatible');
   assert.ok(buildHost.includes('naijue-erp-v2-configuration'), 'Keep v2 config script ID compatible');
 
@@ -374,26 +367,4 @@ test('global brand rename replaces all user-visible 奈爵/奈/杰卫亚 copy wi
   const localBridge = fs.readFileSync(path.join(root, 'apps/web/src/components/local-print-bridge.ts'), 'utf8');
   assert.ok(localBridge.includes('杰威亚本机打印小助手-Windows一键安装.bat'));
   assert.ok(localBridge.includes('NaijuePrintHelper'), 'Keep Windows/macOS local print helper daemon directory compatible');
-});
-
-test('legacy route stylesheet manager keeps v2-shell-bridge.css always active and last in cascade order', async () => {
-  const { finalStyleOrder, replicaCommonStyles } = await import('../src/app/style-manifest.ts');
-  assert.equal(
-    finalStyleOrder[finalStyleOrder.length - 1],
-    'v2-shell-bridge.css',
-    'v2-shell-bridge.css must be last in finalStyleOrder so it wins over page styles',
-  );
-  assert.ok(
-    replicaCommonStyles.includes('v2-shell-bridge.css'),
-    'v2-shell-bridge.css must be loaded in replicaCommonStyles on initial boot',
-  );
-  const runtimeStylesSrc = fs.readFileSync(
-    path.join(process.cwd(), 'apps/web/src/app/runtime-styles.ts'),
-    'utf8',
-  );
-  assert.match(
-    runtimeStylesSrc,
-    /function routeSheets[\s\S]*?'v2-shell-bridge\.css'/,
-    'routeSheets() must keep v2-shell-bridge.css active on every legacy route',
-  );
 });

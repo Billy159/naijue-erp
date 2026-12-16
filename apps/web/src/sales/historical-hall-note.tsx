@@ -1,4 +1,3 @@
-import './historical-hall-note.css';
 import type { HistoricalSalesHallEvidence } from '../../../../packages/application/src/historical-sales-hall-evidence.ts';
 import { historicalHallFacts } from './historical-hall.ts';
 export function HistoricalHallNote({ evidence, differsFromCurrent = false }: { readonly evidence?: HistoricalSalesHallEvidence | undefined; readonly differsFromCurrent?: boolean | undefined }) {

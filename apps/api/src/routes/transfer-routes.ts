@@ -3,7 +3,7 @@ import type { PgPool } from "../../../../adapters/postgres/src/pg-transactions.t
 import { PostgresOrdinaryDocumentListReader, type NativeOrdinaryDocumentListOptions } from "../../../../adapters/postgres/src/ordinary-document-list-reader.ts";
 import { PostgresTransferQueryReader } from "../../../../adapters/postgres/src/transfer-query-reader.ts";
 import { PostgresTransferUnitOfWork } from "../../../../adapters/postgres/src/transfer-unit-of-work.ts";
-import type { Runtime27CommandIssuer } from "../../../../adapters/postgres/src/runtime27-command-issuer.ts";
+import type { DbRuntimeSession } from "../../../../adapters/postgres/src/db-runtime-session.ts";
 import {
   ordinaryTransferReferences,
   createNativeTransferExistingPreparation,
@@ -21,7 +21,7 @@ export interface TransferRoutesOptions {
   readonly pool: PgPool;
   readonly auth: RegisteredAuthRoutes;
   readonly authorization: TransferQueryAuthorization;
-  readonly issuer: Runtime27CommandIssuer | null;
+  readonly issuer: DbRuntimeSession | null;
   readonly now: () => string;
   readonly documentCommands?: PostgresDocumentCommandsCapability | undefined;
   readonly mvccCache?: import("../../../../adapters/postgres/src/mvcc-domain-cache.ts").MvccDomainCache | undefined;

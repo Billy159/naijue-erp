@@ -13,7 +13,7 @@ import { PostgresPaymentMaintenanceUnitOfWork } from "../../../../adapters/postg
 import { PostgresStaffMaintenanceUnitOfWork } from "../../../../adapters/postgres/src/staff-maintenance-store.ts";
 import { PostgresOrganizationMaintenanceUnitOfWork, PostgresOrganizationMaintenanceReadUnitOfWork } from "../../../../adapters/postgres/src/organization-maintenance-store.ts";
 import { PostgresSettingsAuditUnitOfWork } from "../../../../adapters/postgres/src/settings-audit-reader.ts";
-import type { Runtime27CommandIssuer, Runtime27MaintenanceCapabilities } from "../../../../adapters/postgres/src/runtime27-command-issuer.ts";
+import type { DbRuntimeSession, DbMaintenanceCapabilities } from "../../../../adapters/postgres/src/db-runtime-session.ts";
 import { createSourcePartyAuthorization } from "../../../../packages/application/src/party-maintenance-service.ts";
 import { createApprovedPartyCodeAllocator } from "../../../../packages/application/src/party-numbering.ts";
 import { createNodeScryptPasswords } from "../../../../packages/authentication/src/passwords.ts";
@@ -36,8 +36,8 @@ export interface SettingsRoutesOptions {
   readonly pool: PgPool;
   readonly options: PostgresApplicationApiOptions;
   readonly auth: RegisteredAuthRoutes;
-  readonly issuer: Runtime27CommandIssuer | null;
-  readonly maintenanceProof: Runtime27MaintenanceCapabilities | null;
+  readonly issuer: DbRuntimeSession | null;
+  readonly maintenanceProof: DbMaintenanceCapabilities | null;
   readonly extensions: SourceConfirmedApplicationReadAuthorization | null;
 }
 

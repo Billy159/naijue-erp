@@ -11,7 +11,7 @@ import type { CategoryOrderResult } from "../../../packages/application/src/cata
 import type { DocumentSpecificationSaveScope } from "../../../packages/application/src/document-specification.ts";
 import { loadLockedAccountIdentityRecord } from "./account-identity.ts";
 import { sqlUtcTimestamp } from "./codec.ts";
-import { checkedRuntime27CommandCapability, type Runtime27CommandCapability } from "./runtime27-command-capability.ts";
+import { checkedDbRuntimeCapability, type DbRuntimeCapability } from "./db-runtime-capability.ts";
 import type { PgClient, PgPool, PgQueryResult } from "./pg-transactions.ts";
 
 export interface MaintenancePgContext {
@@ -313,7 +313,7 @@ class Evidence implements MaintenanceEvidenceSession {
  * releases or acquires a connection. The exact parent is closed by the deferred
  * database constraint before the outer SAVE may commit. */
 export async function withDocumentSpecificationMaintenanceContext<T>(input: {
-  readonly pool: PgPool; readonly client: PgClient; readonly runtime: Runtime27CommandCapability;
+  readonly pool: PgPool; readonly client: PgClient; readonly runtime: DbRuntimeCapability;
   readonly assertBound: () => void; readonly append: DocumentAppendScope;
 }, work: (context: MaintenancePgContext) => Promise<T>): Promise<Readonly<{ value: T; proof: DocumentAppendEvidence }>> {
   const append = structuredClone(input.append); input.assertBound();
@@ -340,11 +340,11 @@ export async function withDocumentSpecificationMaintenanceContext<T>(input: {
  * receipt. Caller owns the shared bounded pool. No retry/migration or hidden pool. */
 export class PostgresMaintenanceCommandUnitOfWork implements MaintenancePgUnitOfWork {
   private readonly pool: PgPool;
-  private readonly runtime27: Runtime27CommandCapability | undefined;
-  constructor(pool: PgPool, runtime27?: Runtime27CommandCapability) {
+  private readonly runtime27: DbRuntimeCapability | undefined;
+  constructor(pool: PgPool, runtime27?: DbRuntimeCapability) {
     if (typeof pool?.connect !== "function") throw new TypeError("Explicit shared PostgreSQL pool required");
     this.pool = pool;
-    this.runtime27 = runtime27 === undefined ? undefined : checkedRuntime27CommandCapability(runtime27);
+    this.runtime27 = runtime27 === undefined ? undefined : checkedDbRuntimeCapability(runtime27);
     ownedDrivers.set(this, pool);
   }
   async transaction<T>(work: (context: MaintenancePgContext) => Promise<T>): Promise<T> {

@@ -15,7 +15,7 @@ import type { LoginRateBudget } from "./login-admission.ts";
 import type { InventoryOutputSpoolOptions } from "./inventory-http.ts";
 import type { CapacityAdmission } from "./capacity-admission.ts";
 import {
-  createPostgresRuntime35ApplicationApi,
+  createPostgresApplicationApi,
   type PostgresApplicationApi,
   type PostgresApplicationApiOptions,
 } from "./create-app.ts";
@@ -56,9 +56,11 @@ export interface ProductionRuntimeConfiguration {
   };
 }
 
-export interface ProductionRuntime35Configuration
+export type ProductionServerProfile = "production-v1" | "source-confirmed-native-exact35-v1";
+
+export interface ProductionServerConfiguration
   extends Omit<ProductionRuntimeConfiguration, "profile" | "documentCommands">, MaintenanceSelection {
-  readonly profile: "source-confirmed-native-exact35-v1";
+  readonly profile: ProductionServerProfile;
   readonly documentCommands: "NATIVE_RUNTIME";
   readonly productMedia: { readonly root: string; readonly rootKey: string };
   readonly staffCredentialRequestKeyFile?: string;
@@ -177,7 +179,7 @@ export function productionApplicationOptions(
   return buildProductionApplicationOptions(parseProductionRuntimeConfiguration(input, privateStage), capacityAdmission);
 }
 
-export function parseProductionRuntime35Configuration(input: unknown, privateStage = false): ProductionRuntime35Configuration {
+export function parseProductionServerConfiguration(input: unknown, privateStage = false): ProductionServerConfiguration {
   const optional = [
     "organizationMaintenance", "catalogueMaintenance", "paymentMaintenance", "partyMaintenance",
     "staffMaintenance", "productMaintenance", "staffCredentialRequestKeyFile", "inventoryOutputSpool",
@@ -186,8 +188,8 @@ export function parseProductionRuntime35Configuration(input: unknown, privateSta
     "schemaVersion", "profile", "documentCommands", "publicOrigin", "http", "assets", "build", "postgres", "authentication", "productMedia",
     ...(input !== null && typeof input === "object" ? optional.filter(key => Object.hasOwn(input, key)) : []),
   ]);
-  if (c.profile !== "source-confirmed-native-exact35-v1" || c.documentCommands !== "NATIVE_RUNTIME") {
-    throw new TypeError("Explicit exact35 native runtime profile required");
+  if ((c.profile !== "production-v1" && c.profile !== "source-confirmed-native-exact35-v1") || c.documentCommands !== "NATIVE_RUNTIME") {
+    throw new TypeError("Explicit production native runtime profile required");
   }
   const media = bag(c.productMedia, ["root", "rootKey"]);
   if (!text(media.root) || !path.isAbsolute(media.root) || path.resolve(media.root) !== media.root
@@ -214,7 +216,7 @@ export function parseProductionRuntime35Configuration(input: unknown, privateSta
   const checked = parseProductionRuntimeConfiguration({ ...base, profile: "source-confirmed-native-v1" }, privateStage);
   return {
     ...checked,
-    profile: "source-confirmed-native-exact35-v1",
+    profile: c.profile,
     documentCommands: "NATIVE_RUNTIME",
     ...maintenance,
     productMedia: { root: media.root, rootKey: media.rootKey },
@@ -222,19 +224,22 @@ export function parseProductionRuntime35Configuration(input: unknown, privateSta
   };
 }
 
-export function productionRuntime35HostConfiguration(input: unknown, privateStage = false): ProductionRuntimeConfiguration {
+export function toProductionHostConfiguration(input: unknown, privateStage = false): ProductionRuntimeConfiguration {
   const {
     productMedia: _media, staffCredentialRequestKeyFile: _credential,
     organizationMaintenance: _organization, catalogueMaintenance: _catalogue,
     paymentMaintenance: _payment, partyMaintenance: _party, staffMaintenance: _staff, productMaintenance: _product,
     ...base
-  } = parseProductionRuntime35Configuration(input, privateStage);
+  } = parseProductionServerConfiguration(input, privateStage);
   return parseProductionRuntimeConfiguration({ ...base, profile: "source-confirmed-native-v1" }, privateStage);
 }
 
 export function parseProductionHostConfiguration(input: unknown, privateStage = false): ProductionRuntimeConfiguration {
-  if (input !== null && typeof input === "object" && !Array.isArray(input) && (input as { profile?: unknown }).profile === "source-confirmed-native-exact35-v1") {
-    return productionRuntime35HostConfiguration(input, privateStage);
+  if (input !== null && typeof input === "object" && !Array.isArray(input)) {
+    const profile = (input as { profile?: unknown }).profile;
+    if (profile === "production-v1" || profile === "source-confirmed-native-exact35-v1") {
+      return toProductionHostConfiguration(input, privateStage);
+    }
   }
   return parseProductionRuntimeConfiguration(input, privateStage);
 }
@@ -253,15 +258,15 @@ function maintenanceOptions(config: MaintenanceSelection, staffCredentialRequest
   };
 }
 
-export async function createProductionRuntime35ApplicationApi(
+export async function createProductionApplicationApi(
   input: unknown,
   driver?: PostgresPoolDriverFactory,
   staffCredentialRequestTag: CredentialRequestTag | null = null,
   capacityAdmission?: CapacityAdmission,
 ): Promise<PostgresApplicationApi> {
-  const config = parseProductionRuntime35Configuration(input);
+  const config = parseProductionServerConfiguration(input);
   const options = buildProductionApplicationOptions(config, capacityAdmission);
-  return createPostgresRuntime35ApplicationApi(
+  return createPostgresApplicationApi(
     { ...options, ...maintenanceOptions(config, staffCredentialRequestTag) },
     driver,
     { ...config.productMedia, publicRoots: [config.assets.root] },

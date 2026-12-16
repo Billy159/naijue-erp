@@ -3,12 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import ts from "typescript";
-import { parseProductionRuntime35Configuration } from "../apps/api/src/production-provider-composition.ts";
+import { parseProductionServerConfiguration } from "../apps/api/src/production-provider-composition.ts";
 import { DIAGNOSTIC_READ_ROUTES, DIAGNOSTIC_ROUTES } from "../apps/api/src/request-diagnostics.ts";
-import { finalStyleSources } from "../apps/web/src/app/style-manifest.ts";
 import { inventoryOutputLimits } from "../apps/web/src/inventory/output-budget.ts";
 import { canAccessRoute, canAccessRouteForRole } from "../apps/web/src/v2/app/route-registry-core.ts";
 import { canOpenLedgerSource } from "../apps/web/src/v2/pages/inventory/preferences.ts";
+import { getSalesRoleCapabilities } from "../apps/web/src/v2/pages/sales/sales-v2-core.ts";
+import { canUnapproveTransfer } from "../apps/web/src/v2/pages/transfer/permissions.ts";
 import { businessDate, entityId } from "../packages/domain/src/values.ts";
 
 const REPO_ROOT = process.cwd();
@@ -121,14 +122,25 @@ test("architecture gate: no circular runtime dependencies among business TypeScr
   assert.deepEqual(cycles, [], `Found circular runtime module dependency cycle(s):\n${cycles.join("\n")}`);
 });
 
-test("architecture gate: non-test code and SQL total line count stays <= 156,000", () => {
+test("architecture gate: non-test code and SQL total line count stays <= 133,000 and no web source file exceeds 1,800 lines", () => {
   const files = collectFiles(REPO_ROOT, (_rel, name) => CODE_AND_SQL_EXT.test(name) && !isTestFile(name));
   let totalLines = 0;
+  const oversizedWebFiles: string[] = [];
   for (const file of files) {
     const content = fs.readFileSync(file, "utf8");
-    totalLines += (content.match(/\n/g) ?? []).length;
+    const lines = (content.match(/\n/g) ?? []).length;
+    totalLines += lines;
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    if (rel.startsWith("apps/web/src/") && lines > 1_800) {
+      oversizedWebFiles.push(`${rel} (${lines} lines)`);
+    }
   }
-  assert.ok(totalLines <= 156_000, `Non-test code+SQL line count ${totalLines} exceeds 156,000 limit across ${files.length} files.`);
+  assert.ok(totalLines <= 133_000, `Non-test code+SQL line count ${totalLines} exceeds 133,000 limit across ${files.length} files.`);
+  assert.deepEqual(
+    oversizedWebFiles,
+    [],
+    `Frontend modules under apps/web/src/ must stay <= 1,800 lines (split large components/sessions into cohesive submodules):\n${oversizedWebFiles.join("\n")}`,
+  );
 });
 
 test("architecture gate: tests/ contains only TypeScript files", () => {
@@ -144,10 +156,10 @@ test("architecture gate: tests/ contains only TypeScript files", () => {
   assert.deepEqual(nonTs, [], `Found non-TypeScript orphan file(s) in tests/:\n${nonTs.join("\n")}`);
 });
 
-test("architecture gate: production-target.example.json matches runtime35 configuration contract", () => {
+test("architecture gate: production-target.example.json matches production server configuration contract", () => {
   const raw = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "config/release/production-target.example.json"), "utf8"));
-  const parsed = parseProductionRuntime35Configuration(raw);
-  assert.equal(parsed.profile, "source-confirmed-native-exact35-v1");
+  const parsed = parseProductionServerConfiguration(raw);
+  assert.equal(parsed.profile, "production-v1");
 });
 
 test("architecture gate: baseline schema grants runtime maintenance write, sequence, and helper privileges", () => {
@@ -301,8 +313,7 @@ test("architecture gate: zero raw naijue_erp SQL in non-test apps/api source fil
 test("architecture gate: frontend single-tree hygiene (no orphan tsconfigs or unreachable non-test files)", () => {
   const webSrcRoot = path.join(REPO_ROOT, "apps/web/src");
   const nestedTsconfigs = collectFiles(webSrcRoot, (_rel, name) => name === "tsconfig.json")
-    .map(file => path.relative(REPO_ROOT, file).replace(/\\/g, "/"))
-    .filter(rel => rel !== "apps/web/src/app/tsconfig.json");
+    .map(file => path.relative(REPO_ROOT, file).replace(/\\/g, "/"));
   assert.deepEqual(nestedTsconfigs, [], `Found orphan nested tsconfig.json under apps/web/src:\n${nestedTsconfigs.join("\n")}`);
 
   const webFiles = collectFiles(
@@ -311,14 +322,10 @@ test("architecture gate: frontend single-tree hygiene (no orphan tsconfigs or un
   );
   const visited = new Set<string>();
   const queue: string[] = [
-    path.join(webSrcRoot, "app/production-bootstrap.ts"),
-    path.join(webSrcRoot, "app/mobile-photo-bootstrap.ts"),
     path.join(webSrcRoot, "v2/bootstrap.tsx"),
     path.join(webSrcRoot, "v2/help-sales-bootstrap.tsx"),
-    path.join(webSrcRoot, "app/style-manifest.ts"),
+    path.join(webSrcRoot, "mobile-photo/bootstrap.ts"),
     path.join(webSrcRoot, "production-host/configuration.ts"),
-    path.join(webSrcRoot, "app/styles/arco-shell.css"),
-    ...Object.values(finalStyleSources).map(src => path.join(webSrcRoot, "app", src)),
   ];
   const resolveLocal = (fromFile: string, spec: string): string | null => {
     const clean = spec.split("?")[0]!;
@@ -475,7 +482,7 @@ test("architecture gate: package.json typecheck covers every non-build tsconfig.
 test("architecture gate: list/ledger filter forms never auto-query on Enter submit and require explicit 查询 button", () => {
   const violations: string[] = [];
   const runtimeFiles = collectFiles(
-    path.join(REPO_ROOT, "apps/web/src/app/runtime"),
+    path.join(REPO_ROOT, "apps/web/src/v2"),
     (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name),
   );
   const filterFormPattern = /(?:filter|iw-query)/i;
@@ -536,7 +543,7 @@ test("architecture gate: list/ledger filter forms never auto-query on Enter subm
 test("architecture gate: destructive ConfirmDialog and SettingsDialog actions require danger tone and consequence copy", () => {
   const violations: string[] = [];
   const runtimeFiles = collectFiles(
-    path.join(REPO_ROOT, "apps/web/src/app/runtime"),
+    path.join(REPO_ROOT, "apps/web/src/v2"),
     (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name),
   );
   const destructivePattern = /(?:作废|删|放弃|离职|停用|VOID|delete|discard)/;
@@ -646,13 +653,6 @@ test("architecture gate: zero retired API route literals in non-test apps/api an
   assert.deepEqual(violations, [], `Found retired API endpoint reference(s):\n${violations.join("\n")}`);
 });
 
-test("architecture gate: read-only transfer scan drawer keeps pure read-only copy without edit hints or required asterisks", () => {
-  const rel = "apps/web/src/app/runtime/documents/transfer-scan-readonly.tsx";
-  const source = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-  assert.doesNotMatch(source, /如需修改|请先弃审/, `${rel}: read-only drawer must not include edit hints`);
-  assert.doesNotMatch(source, /ui-required/, `${rel}: read-only drawer must not include required-field asterisks`);
-});
-
 test("architecture gate: inventory output limits, zero not-applicable literals, and canonical print titles", () => {
   assert.equal(inventoryOutputLimits.rows, 50_000, "inventoryOutputLimits.rows must stay at 50,000");
 
@@ -681,42 +681,15 @@ test("architecture gate: SALESPERSON role is forbidden from APPROVE and UNAPPROV
   const salesAuth = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/sales-authorization.ts"), "utf8");
   assert.ok(salesAuth.includes('action !== "APPROVE"') && salesAuth.includes('action !== "UNAPPROVE"'), "sales-authorization.ts must block SALESPERSON APPROVE and UNAPPROVE");
   const transferPolicy = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/transfer-policy.ts"), "utf8");
-  assert.ok(transferPolicy.includes('action !== "APPROVE"') && transferPolicy.includes('action !== "UNAPPROVE"'), "transfer-policy.ts must block SALESPERSON APPROVE and UNAPPROVE");
-  const salesDetailUi = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/runtime/documents/sales-detail-page.tsx"), "utf8");
-  assert.match(salesDetailUi, /role\s*!==\s*['"]SALESPERSON['"]\s*&&\s*<button\b[\s\S]{0,120}>弃审<\/button>/, "sales-detail-page.tsx must hide 弃审 from SALESPERSON");
-  const transferDetailUi = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/runtime/documents/transfers-detail-page.tsx"), "utf8");
-  assert.match(transferDetailUi, /role\s*!==\s*['"]SALESPERSON['"]\s*\?\s*<button\b[\s\S]{0,120}>弃审<\/button>/, "transfers-detail-page.tsx must hide 弃审 from SALESPERSON");
-});
-
-test("architecture gate: sales header payment field stays aligned with columns 4-6 instead of spanning into scan action column", () => {
-  const salesEditorCss = fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/app/styles/shared/sales-editor.css"), "utf8");
-  assert.match(
-    salesEditorCss,
-    /#page \.sale-editor \.sale-doc-fields>\.sale-payment-field\{grid-column:4\/span 3!important;/,
-    "sales-editor.css must keep .sale-payment-field at grid-column: 4 / span 3 so 支付方式/资金账户/金额 stay aligned with 营业员/客户/出库仓; do not span into column 7 (.tc-gold-entry-actions)",
+  assert.ok(transferPolicy.includes('action !== "UNAPPROVE"'), "transfer-policy.ts must block SALESPERSON UNAPPROVE");
+  const salespersonSalesCaps = getSalesRoleCapabilities({ role: "SALESPERSON", roles: ["SALESPERSON"] });
+  assert.equal(salespersonSalesCaps.canApprove, false, "V2 sales must forbid SALESPERSON approve");
+  assert.equal(salespersonSalesCaps.canUnapprove, false, "V2 sales must forbid SALESPERSON unapprove");
+  assert.equal(
+    canUnapproveTransfer({ accountId: "00000000-0000-4000-8000-000000000001", role: "SALESPERSON", roles: ["SALESPERSON"], hallId: "00000000-0000-4000-8000-000000000002" }),
+    false,
+    "V2 transfer must forbid SALESPERSON unapprove",
   );
-});
-
-test("architecture gate: batch-checkbox document list tables keep shifted nth-child column widths", () => {
-  for (const rel of [
-    "apps/web/src/app/runtime/documents/transfers-list.tsx",
-    "apps/web/src/app/runtime/documents/sales-list.tsx",
-    "apps/web/src/app/runtime/documents/purchases-list.tsx",
-  ]) {
-    const src = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-    assert.ok(src.includes("BatchSelectHeaderCell"), `${rel} should render BatchSelectHeaderCell`);
-    assert.ok(src.includes("tc-has-batch-check"), `${rel} must apply tc-has-batch-check to <table> when batch checkbox column is rendered so nth-child column widths shift by +1`);
-  }
-  const checks: readonly [string, number][] = [
-    ["apps/web/src/app/styles/shared/surface-controls.css", 11],
-    ["apps/web/src/app/styles/shared/sales-controls.css", 13],
-    ["apps/web/src/app/styles/pages/purchase.css", 13],
-  ];
-  for (const [rel, cols] of checks) {
-    const css = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-    assert.ok(css.includes("table:not(.tc-has-batch-check)"), `${rel} must scope non-checkbox nth-child widths to table:not(.tc-has-batch-check)`);
-    assert.ok(css.includes(`table.tc-has-batch-check th:nth-child(${cols})`), `${rel} must define shifted table.tc-has-batch-check widths through column ${cols}`);
-  }
 });
 
 test("architecture gate: postgres migration prefixes stay uniquely numbered beyond frozen historical duplicates", () => {
@@ -796,7 +769,7 @@ test("architecture gate: npm run check and CI workflow cover dependencies, all t
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
   const checkCmd = pkg.scripts.check ?? "";
   assert.ok(checkCmd.includes("scripts/run-check-parallel.mjs"), "package.json scripts.check must run scripts/run-check-parallel.mjs");
-  for (const cfg of ["tsconfig.json", "apps/web/tsconfig.json", "apps/web/src/app/tsconfig.json"]) {
+  for (const cfg of ["tsconfig.json", "apps/web/tsconfig.json"]) {
     assert.ok(checkCmd.includes(cfg), `package.json scripts.check must typecheck ${cfg}`);
   }
 

@@ -5,11 +5,11 @@ import type { PgPool } from "../../../../adapters/postgres/src/pg-transactions.t
 import { PostgresProductQueryReader } from "../../../../adapters/postgres/src/product-query-reader.ts";
 import { PostgresProductManagementQueryReader } from "../../../../adapters/postgres/src/product-management-query-reader.ts";
 import { PostgresProductDetailsQueryReader, isProductImageFileRefRetained } from "../../../../adapters/postgres/src/product-details-query-reader.ts";
-import { Ordinary27ProductWarehouseStockReader } from "../../../../adapters/postgres/src/ordinary27-product-warehouse-stock-reader.ts";
+import { PostgresProductWarehouseStockReader } from "../../../../adapters/postgres/src/product-warehouse-stock-reader.ts";
 import { PostgresMaintenanceCommandUnitOfWork } from "../../../../adapters/postgres/src/maintenance-command-unit-of-work.ts";
 import { PostgresProductMaintenanceUnitOfWork } from "../../../../adapters/postgres/src/product-maintenance-store.ts";
-import { createOrdinary27ProductCapacityFactory } from "../../../../adapters/postgres/src/ordinary27-product-capacity.ts";
-import type { Runtime27CommandIssuer, Runtime27MaintenanceCapabilities } from "../../../../adapters/postgres/src/runtime27-command-issuer.ts";
+import { createProductWriteCapacityFactory } from "../../../../adapters/postgres/src/product-write-capacity.ts";
+import type { DbRuntimeSession, DbMaintenanceCapabilities } from "../../../../adapters/postgres/src/db-runtime-session.ts";
 import { PrivateProductMediaStage } from "../../../../adapters/media/src/product-media-stage.ts";
 import { PrivateControlledProductMedia } from "../../../../adapters/media/src/controlled-product-media.ts";
 import { SharpProductImageCodec } from "../../../../adapters/media/src/sharp-product-image-codec.ts";
@@ -34,8 +34,8 @@ export interface ProductRoutesOptions {
   readonly options: PostgresApplicationApiOptions;
   readonly auth: RegisteredAuthRoutes;
   readonly capacity: CapacityAdmission;
-  readonly issuer: Runtime27CommandIssuer | null;
-  readonly maintenanceProof: Runtime27MaintenanceCapabilities | null;
+  readonly issuer: DbRuntimeSession | null;
+  readonly maintenanceProof: DbMaintenanceCapabilities | null;
   readonly policies: { readonly inventory: InventoryQueryAuthorization; readonly products: ProductQueryAuthorization };
   readonly extensions: SourceConfirmedApplicationReadAuthorization | null;
   readonly media?: ProductMediaConfiguration | undefined;
@@ -62,7 +62,7 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
     const driver = new PostgresMaintenanceCommandUnitOfWork(pool);
     const originalWork = new PostgresProductMaintenanceUnitOfWork(driver, {
       deletionGuard: null,
-      ordinary27Capacity: createOrdinary27ProductCapacityFactory(pool, issuer.runtime27),
+      ordinary27Capacity: createProductWriteCapacityFactory(pool, issuer.runtime27),
       mediaWriteCapability: maintenanceProof.productMediaWrite,
       imageColorSwapCapability: maintenanceProof.imageColorSwap,
     });
@@ -137,7 +137,7 @@ export function registerProductRoutes(app: FastifyInstance, input: ProductRoutes
         dependencies: {
           authorization: extensions.productDetails,
           reader: new PostgresProductDetailsQueryReader(pool, null, issuer.ordinaryRead),
-          stockReader: new Ordinary27ProductWarehouseStockReader(pool, policies.inventory, issuer.ordinaryRead),
+          stockReader: new PostgresProductWarehouseStockReader(pool, policies.inventory, issuer.ordinaryRead),
         },
       }));
     }

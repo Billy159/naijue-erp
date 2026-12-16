@@ -1,6 +1,40 @@
 {
   "extends": "../../tsconfig.json",
-  "compilerOptions": { "jsx": "react-jsx", "noEmit": true },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "tests/**/*.tsx"],
-  "exclude": ["src/app/**", "src/v2/**"]
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "noEmit": true,
+    "types": [
+      "node",
+      "react",
+      "react-dom"
+    ],
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "paths": {
+      "react": [
+        "../../node_modules/@types/react/index.d.ts"
+      ],
+      "react/*": [
+        "../../node_modules/@types/react/*"
+      ],
+      "react-dom": [
+        "../../node_modules/@types/react-dom/index.d.ts"
+      ],
+      "react-dom/*": [
+        "../../node_modules/@types/react-dom/*"
+      ]
+    }
+  },
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "tests/**/*.ts",
+    "tests/**/*.tsx"
+  ],
+  "exclude": []
 }

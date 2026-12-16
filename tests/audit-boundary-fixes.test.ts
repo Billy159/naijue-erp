@@ -23,7 +23,6 @@ import { paginateSlipDocument, DEFAULT_SLIP_PRINT_CONFIG, type SlipPrintDocument
 import { yintaiProductRows, yintaiInventoryWorkbookRows } from '../apps/web/src/inventory/yintai-workbook.ts';
 import { checkedLedgerPage } from '../apps/web/src/inventory/ledger-http-reader.ts';
 import type { InventoryProduct } from '../apps/web/src/inventory/contracts.ts';
-import { SalesProposalSession } from '../apps/web/src/current-form/sales-proposal.ts';
 import { ReadScope } from '../apps/web/src/loading/read-scope.ts';
 import { businessDate, entityId, minorAmount, quantity, version } from '../packages/domain/src/values.ts';
 import { DomainError } from '../packages/domain/src/errors.ts';
@@ -564,85 +563,6 @@ test('Item 10: local print bridge v8 enforces strict Origin allowlist, embeds cu
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test('Item 11a & 11b: SalesProposalSession auto-syncs saved single-payment draft & balances split payment', () => {
-  const scope = new ReadScope({ accountId: salesActor.accountId, sessionRevision: '1', permissionRevision: '1', role: 'ADMIN' }, 'route-1', null, () => {});
-  const session = new SalesProposalSession(scope, {
-    async readSalesReferences() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 as const }; },
-    async readProducts() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 as const }; },
-    async readProductSkus() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 as const }; },
-    async readSizeGroups() { return { items: [], total: 0, page: 1, pageSize: 20 as const }; },
-  });
-  const spStaffId = ssid('staff', 16), pmId = ssid('paymentMethod', 15), prodId = ssid('product', 12);
-  const hall = { id: sids.hall, name: '一厅', code: null, hallId: null, hallName: null, paymentMethodId: null, paymentMethodName: null };
-  const customer = { id: sids.customer, name: '散客', code: 'C1', hallId: null, hallName: null, paymentMethodId: null, paymentMethodName: null };
-  const warehouse = { id: sids.warehouse, name: '一厅仓', code: null, hallId: sids.hall, hallName: '一厅', paymentMethodId: null, paymentMethodName: null };
-  const salesperson = { id: spStaffId, name: '小张', code: null, hallId: sids.hall, hallName: '一厅', paymentMethodId: null, paymentMethodName: null };
-  const method = { id: pmId, name: '微信', code: null, hallId: null, hallName: null, paymentMethodId: null, paymentMethodName: null };
-  const account = { id: sids.payment, name: '微信1号', code: null, hallId: null, hallName: null, paymentMethodId: pmId, paymentMethodName: '微信' };
-  const sku = { id: sids.sku, productId: prodId, productCode: 'P1', productName: '外套', skuCode: 'SKU1', colorId: ssid('color', 1), colorName: '黑', fitId: ssid('fit', 1), fitName: 'A', sizeGroupId: ssid('sizeGroup', 1), sizeId: ssid('size', 1), sizeName: 'M', barcodeAvailability: 'UNAVAILABLE' as const };
-  const product = { id: prodId, code: 'P1', name: '外套', retailPrice: '500.00', minimumPriceAvailability: 'UNAVAILABLE' as const };
-  assert.equal(session.initializeFromSaved({
-    businessType: 'SALE', businessDate: businessDate('2026-12-07'), note: '', orderDiscount: '0.00',
-    hall, customer, warehouse, salesperson,
-    lines: [{ key: 'l1', product, sku, quantity: '2', dealPrice: '500.00', pricingRule: 'UNIT_PRICE', discount: '', isGift: false, zeroConfirmed: false }],
-    settlements: [{ key: 's1', method, account, direction: 'RECEIVE', amount: '1000.00' }],
-  }), true);
-  // 11a: changing orderDiscount on saved single-payment draft auto-syncs settlement from 1000.00 -> 900.00
-  session.setHeader({ orderDiscount: '100.00' });
-  assert.equal(session.getSnapshot().draft.settlements[0]!.amount, '900.00');
-  // 11b: adding a 2nd settlement keeps row 1 auto-balancing when row 2 is entered
-  assert.equal(session.addSettlement(), true);
-  const s2 = session.getSnapshot().draft.settlements[1]!;
-  assert.equal(s2.amount, '');
-  session.updateSettlement(s2.key, { amount: '200.00' });
-  assert.equal(session.getSnapshot().draft.settlements[0]!.amount, '700.00');
-  assert.equal(session.getSnapshot().draft.settlements[1]!.amount, '200.00');
-  // Split-payment overentry (> 900.00) must NOT flip row 1 from RECEIVE into a REFUND
-  session.updateSettlement(s2.key, { amount: '1000.00' });
-  assert.equal(session.getSnapshot().draft.settlements[0]!.direction, 'RECEIVE');
-  assert.equal(session.getSnapshot().draft.settlements[0]!.amount, '700.00');
-  assert.equal(session.getSnapshot().draft.settlements[1]!.amount, '1000.00');
-  // Adding a 3rd settlement while overshot must NOT pre-fill a REFUND
-  assert.equal(session.addSettlement(), true);
-  const s3 = session.getSnapshot().draft.settlements[2]!;
-  assert.equal(s3.direction, 'RECEIVE');
-  assert.equal(s3.amount, '');
-  session.removeSettlement(s3.key);
-  session.updateSettlement(s2.key, { amount: '200.00' });
-  session.updateSettlement(session.getSnapshot().draft.settlements[0]!.key, { amount: '700.00' });
-  // 7b: selectResponsibleStaff and clearResponsibleStaff serialize into saveProposal
-  const respId = ssid('staff', 701);
-  assert.equal(session.selectResponsibleStaff({ id: respId, name: '负责人A' }), true);
-  session.removeSettlement(s2.key);
-  session.updateSettlement(session.getSnapshot().draft.settlements[0]!.key, { amount: '900.00' });
-  const prop1 = session.saveProposal(sids.sales);
-  assert.ok(prop1, `saveProposal failed: ${JSON.stringify(session.getSnapshot().errors)} / ${session.getSnapshot().notice}`);
-  assert.equal(prop1.responsibleStaffId, respId);
-  assert.equal(session.clearResponsibleStaff(), true);
-  const prop2 = session.saveProposal(sids.sales);
-  assert.ok(prop2, `saveProposal failed: ${JSON.stringify(session.getSnapshot().errors)}`);
-  assert.equal(prop2.responsibleStaffId, null);
-  scope.dispose();
-
-  // Unknown-method historical saved settlement must stay manual so line/discount edits do not corrupt it
-  const histScope = new ReadScope({ accountId: salesActor.accountId, sessionRevision: '1', permissionRevision: '1', role: 'ADMIN' }, 'route-2', null, () => {});
-  const histSession = new SalesProposalSession(histScope, {
-    async readSalesReferences() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 as const }; },
-    async readProducts() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 as const }; },
-    async readProductSkus() { return { items: [], exactTotal: 0n, page: 1, pageSize: 20 as const }; },
-    async readSizeGroups() { return { items: [], total: 0, page: 1, pageSize: 20 as const }; },
-  });
-  assert.equal(histSession.initializeFromSaved({
-    businessType: 'SALE', businessDate: businessDate('2026-12-07'), note: '', orderDiscount: '0.00',
-    hall, customer, warehouse, salesperson,
-    lines: [{ key: 'l1', product, sku, quantity: '2', dealPrice: '500.00', pricingRule: 'UNIT_PRICE', discount: '', isGift: false, zeroConfirmed: false }],
-    settlements: [{ key: 's-hist', method: null, account, direction: 'RECEIVE', amount: '1000.00' }],
-  }), true);
-  histSession.setHeader({ orderDiscount: '100.00' });
-  assert.equal(histSession.getSnapshot().draft.settlements[0]!.amount, '1000.00');
-  histScope.dispose();
 });
 
 test('Item 12b-ii & 12b-iii: Yintai aggregates empty-barcode multi-fit rows and 12-row sales slip + 2 settlements fit on 1 page', async () => {

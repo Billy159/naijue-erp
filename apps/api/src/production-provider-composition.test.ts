@@ -5,9 +5,9 @@ import {
   PRODUCTION_PUBLIC_ORIGIN,
   parseProductionHostConfiguration,
   parseProductionRuntimeConfiguration,
-  parseProductionRuntime35Configuration,
+  parseProductionServerConfiguration,
   productionApplicationOptions,
-  productionRuntime35HostConfiguration,
+  toProductionHostConfiguration,
 } from "./production-provider-composition.ts";
 import { createSourceConfirmedApplicationReadAuthorization } from "./create-app.ts";
 
@@ -70,19 +70,20 @@ test("exact35 configuration preserves host pool budgets, maintenance switches, a
     staffMaintenance: true as const,
     staffCredentialRequestKeyFile: "/srv/naijue-erp/env/prod/staff.key",
   };
-  const parsed = parseProductionRuntime35Configuration(exact35);
+  const parsed = parseProductionServerConfiguration(exact35);
   assert.equal(parsed.profile, "source-confirmed-native-exact35-v1");
+  assert.equal(parseProductionServerConfiguration({ ...exact35, profile: "production-v1" }).profile, "production-v1");
   assert.equal(parsed.productMedia.rootKey, "prod-media");
   assert.equal(parsed.staffMaintenance, true);
 
-  const hostCfg = productionRuntime35HostConfiguration(exact35);
+  const hostCfg = toProductionHostConfiguration(exact35);
   assert.equal(hostCfg.profile, "source-confirmed-native-v1");
   assert.equal(hostCfg.publicOrigin, PRODUCTION_PUBLIC_ORIGIN);
   assert.deepEqual(parseProductionHostConfiguration(exact35), hostCfg);
   assert.deepEqual(parseProductionHostConfiguration(validBaseConfig()), parseProductionRuntimeConfiguration(validBaseConfig()));
 
-  assert.throws(() => parseProductionRuntime35Configuration({ ...exact35, unknownExtra: true }), TypeError);
-  assert.throws(() => parseProductionRuntime35Configuration({ ...exact35, profile: "source-confirmed-native-v1" }), TypeError);
+  assert.throws(() => parseProductionServerConfiguration({ ...exact35, unknownExtra: true }), TypeError);
+  assert.throws(() => parseProductionServerConfiguration({ ...exact35, profile: "source-confirmed-native-v1" }), TypeError);
   assert.throws(() => parseProductionRuntimeConfiguration({ ...validBaseConfig(), publicOrigin: "http://insecure.example" }), TypeError);
   assert.throws(() => parseProductionRuntimeConfiguration({ ...validBaseConfig(), http: { ...validBaseConfig().http, port: 80 } }), TypeError);
 });
