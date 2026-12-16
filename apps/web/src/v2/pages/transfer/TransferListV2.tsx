@@ -502,7 +502,7 @@ export function TransferListV2(p: {
     {
       key: 'status',
       header: '状态',
-      render: row => <UiDocumentStatus status={row.status} />,
+      render: row => <UiDocumentStatus status={row.status} draftApprovalFlags={row.draftApprovalFlags} />,
     },
     {
       key: 'from',

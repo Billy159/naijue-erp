@@ -44,14 +44,17 @@ import {
   type SalesStockSnapshot,
 } from './sales-drawer-helpers.ts';
 import {
+  canApproveSalesDocument,
+  detectSalespersonSpecialBlockForDetail,
+  detectSalespersonSpecialBlockForMatrix,
   findBelowMinimumMatrixRows,
   getSalesRoleCapabilities,
   isLegacyExchangeSale,
   isNonRetailCustomer,
   ownsSalesDraft,
-  parseYuanToMinor,
   requiresPreservingFactsMode,
   type SalesBelowMinimumItem,
+  type SalespersonSpecialBlockInfo,
 } from './sales-v2-core.ts';
 import { canLeaveV2Sales, type V2SalesSession } from './session.ts';
 
@@ -128,6 +131,7 @@ export function SalesDetailDrawerV2(p: {
   const [viewProduct, setViewProduct] = useState<SalesViewedProductTarget | null>(null);
   const [pendingHallNames, setPendingHallNames] = useState<{ readonly hallName: string; readonly warehouseName: string } | null>(null);
   const [belowMinModal, setBelowMinModal] = useState<SalesBelowMinModalState | null>(null);
+  const [specialBlockModal, setSpecialBlockModal] = useState<SalespersonSpecialBlockInfo | null>(null);
   const [negativeStockModal, setNegativeStockModal] = useState<SalesNegativeStockModalState | null>(null);
   const [stockSnap, setStockSnap] = useState<SalesStockSnapshot | null>(null);
   const [fieldErrors, setFieldErrors] = useState<SalesHeaderFieldErrors>({});
@@ -478,13 +482,7 @@ export function SalesDetailDrawerV2(p: {
     caps.blockBelowMinimumApprove && (
       activeMatrix
         ? footerStats.belowMinimumCount > 0
-        : data?.document.header.status === 'DRAFT' && data.document.lines.some(line => {
-            if (line.isGift === true || BigInt(line.quantity) <= 0n) return false;
-            const minRaw = data.lineMinimumPrices?.[line.id];
-            if (!minRaw) return false;
-            const minMinor = parseYuanToMinor(minRaw);
-            return minMinor !== null && BigInt(line.dealPrice) < minMinor;
-          })
+        : data?.document.header.status === 'DRAFT' && findBelowMinimumDetailLines(data).length > 0
     ),
   );
 
@@ -724,14 +722,18 @@ export function SalesDetailDrawerV2(p: {
     if (activeMatrix) {
       const draft = matrix.getSnapshot().draft;
       if (!caps.hideWholesalePrices && isNonRetailCustomer(draft.customer)) return [];
-      return findBelowMinimumMatrixRows(draft.rows.map(r => {
-        const spec = [r.color?.name, r.fit?.name, r.size?.name].filter(Boolean).join(' · ');
-        return {
-          ...r,
-          key: r.id,
-          ...(spec ? { specLabel: spec } : {}),
-        };
-      }));
+      return findBelowMinimumMatrixRows(
+        draft.rows.map(r => {
+          const spec = [r.color?.name, r.fit?.name, r.size?.name].filter(Boolean).join(' · ');
+          return {
+            ...r,
+            key: r.id,
+            ...(spec ? { specLabel: spec } : {}),
+          };
+        }),
+        draft.orderDiscount,
+        draft.businessType,
+      );
     }
     if (data && data.document.header.status === 'DRAFT') {
       const cp = data.customerPricing;
@@ -742,10 +744,32 @@ export function SalesDetailDrawerV2(p: {
     return [];
   };
 
+  const collectActiveSpecialBlock = (): SalespersonSpecialBlockInfo | null => {
+    if (!caps.restrictSpecialApprove) return null;
+    if (activeMatrix) {
+      const draft = matrix.getSnapshot().draft;
+      return detectSalespersonSpecialBlockForMatrix({
+        businessType: draft.businessType,
+        rows: draft.rows.map(r => ({ ...r, key: r.id })),
+      });
+    }
+    if (data && data.document.header.status === 'DRAFT') {
+      return detectSalespersonSpecialBlockForDetail(data);
+    }
+    return null;
+  };
+
   const handleSaveCreate = async (andApprove: boolean, skipBelowMinConfirm = false) => {
     if (sizeGroupBlocked) { setNotice('商品尺码组尚未读取完成，请重试加载后再操作。'); return; }
     if (scanPendingRef.current > 0) { setNotice('还有扫码未处理，请等待核对完成后再保存。'); return; }
     if (!validateMatrixBeforeSave()) return;
+    if (andApprove && caps.restrictSpecialApprove) {
+      const specialBlock = collectActiveSpecialBlock();
+      if (specialBlock) {
+        setSpecialBlockModal(specialBlock);
+        return;
+      }
+    }
     if (!skipBelowMinConfirm) {
       const below = collectActiveBelowMinItems();
       if (below.length > 0) {
@@ -817,6 +841,13 @@ export function SalesDetailDrawerV2(p: {
 
   const requestExistingApprove = () => {
     if (editing && !validateMatrixBeforeSave()) return;
+    if (caps.restrictSpecialApprove) {
+      const specialBlock = collectActiveSpecialBlock();
+      if (specialBlock) {
+        setSpecialBlockModal(specialBlock);
+        return;
+      }
+    }
     const below = collectActiveBelowMinItems();
     if (below.length > 0) {
       setBelowMinModal({
@@ -832,7 +863,7 @@ export function SalesDetailDrawerV2(p: {
     const action = confirm;
     setConfirm(null);
     if (!action || !data) return;
-    if (action === 'APPROVE' && !caps.canApprove) return;
+    if (action === 'APPROVE' && !canApproveSalesDocument(data.document.header, principal)) return;
     if (action === 'UNAPPROVE' && !caps.canUnapprove) return;
     if (editing && (action === 'APPROVE' || action === 'VOID') && scanPendingRef.current > 0) {
       setNotice('还有扫码未处理，请等待核对完成后再操作。');
@@ -988,6 +1019,9 @@ export function SalesDetailDrawerV2(p: {
   const isHistoryDoc = !isCreate && Boolean(data && data.stockBasis === 'CUTOFF_HISTORY');
   const retiredExchange = Boolean(data && isLegacyExchangeSale(data.document));
   const canEditDraft = !isCreate && Boolean(data && h && caps.role !== 'FINANCE' && !retiredExchange && ownsSalesDraft(h, principal));
+  const canApproveThisDoc = isCreate
+    ? caps.canApprove
+    : Boolean(data && h && caps.canApprove && !retiredExchange && canApproveSalesDocument(h, principal));
   const autoEditPending = Boolean(
     !isCreate
     && data
@@ -1056,8 +1090,8 @@ export function SalesDetailDrawerV2(p: {
   const hasRightPrimaryAction = isCreate
     || editing
     || preservingEdit
-    || (canEditDraft && h?.status === 'DRAFT' && (!unsupportedEdit || caps.canApprove))
-    || (!retiredExchange && caps.canApprove && h?.status === 'DRAFT')
+    || (canEditDraft && h?.status === 'DRAFT' && (!unsupportedEdit || canApproveThisDoc))
+    || (canApproveThisDoc && h?.status === 'DRAFT')
     || (caps.canUnapprove && !retiredExchange && h?.status === 'APPROVED');
   const outputDisabledTitle = existingDirty ? '请先保存当前修改后再输出' : undefined;
   const belowMinBlockTitle = salespersonBelowMin ? '有商品成交单价低于最低售价，营业员无法审核，点击查看明细最低售价' : undefined;
@@ -1131,14 +1165,14 @@ export function SalesDetailDrawerV2(p: {
             onClick={toggleScan}
           />
           <UiButton
-            type={caps.canApprove ? 'secondary' : 'primary'}
+            type={canApproveThisDoc ? 'secondary' : 'primary'}
             disabled={busy || customerRefreshing || !existingDirty || scanPendingCount > 0 || sizeGroupBlocked}
             title={!existingDirty ? '暂无未保存修改' : undefined}
             onClick={() => void handleSaveExisting()}
           >
             {busy && !preparing ? '保存中…' : '保存'}
           </UiButton>
-          {caps.canApprove ? (
+          {canApproveThisDoc ? (
             <UiButton
               type="primary"
               disabled={busy || customerRefreshing || scanPendingCount > 0 || sizeGroupBlocked}
@@ -1152,14 +1186,14 @@ export function SalesDetailDrawerV2(p: {
       ) : preservingEdit ? (
         <>
           <UiButton
-            type={caps.canApprove ? 'secondary' : 'primary'}
+            type={canApproveThisDoc ? 'secondary' : 'primary'}
             disabled={busy || !existingDirty}
             title={!existingDirty ? '暂无未保存修改' : undefined}
             onClick={() => void handleSaveExisting()}
           >
             {busy && !preparing ? '保存中…' : '保存'}
           </UiButton>
-          {caps.canApprove ? (
+          {canApproveThisDoc ? (
             <UiButton
               type="primary"
               disabled={busy}
@@ -1170,10 +1204,10 @@ export function SalesDetailDrawerV2(p: {
             </UiButton>
           ) : null}
         </>
-      ) : (canEditDraft || (caps.canApprove && !retiredExchange)) && h.status === 'DRAFT' ? (
+      ) : (canEditDraft || canApproveThisDoc) && h.status === 'DRAFT' ? (
         <>
           {canEditDraft && !unsupportedEdit ? <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton> : null}
-          {caps.canApprove && !retiredExchange ? (
+          {canApproveThisDoc ? (
             <UiButton type="primary" disabled={busy} title={belowMinBlockTitle} onClick={requestExistingApprove}>审核</UiButton>
           ) : null}
         </>
@@ -1255,12 +1289,12 @@ export function SalesDetailDrawerV2(p: {
               : (h?.status === 'DRAFT' ? Object.keys(stockHintsByLineId ?? {}).length : 0);
             if (activeHintCount === 0) return null;
             const hintText = activeMatrix
-              ? (caps.canApprove
+              ? (!caps.restrictSpecialApprove
                   ? `当前有 ${activeHintCount} 款商品超出出库仓库存，仍可正常保存草稿；审核时将弹出二次确认。`
-                  : `当前有 ${activeHintCount} 款商品超出出库仓库存，仍可正常保存草稿；保存后由仓库人员、财务或管理员二次确认审核。`)
-              : (caps.canApprove
+                  : `当前有 ${activeHintCount} 款商品超出出库仓库存，营业员无法负库存审核；可先保存草稿后由仓库人员、财务或管理员核对审核。`)
+              : (!caps.restrictSpecialApprove
                   ? `当前有 ${activeHintCount} 款商品超出出库仓库存，审核时将弹出二次确认。`
-                  : `当前有 ${activeHintCount} 款商品超出出库仓库存，已保存为草稿，需由仓库人员、财务或管理员二次确认审核。`);
+                  : `当前有 ${activeHintCount} 款商品超出出库仓库存，营业员无法负库存审核，请联系仓库人员、财务或管理员核对审核。`);
             return (
               <UiAlertBar tone="warning" label="负库存提示">
                 {hintText}
@@ -1403,6 +1437,9 @@ export function SalesDetailDrawerV2(p: {
         onReplayOriginal={() => void recover(commands.replayOriginal())}
         belowMinModal={belowMinModal}
         onCloseBelowMinModal={() => setBelowMinModal(null)}
+        specialBlockModal={specialBlockModal}
+        onCloseSpecialBlockModal={() => setSpecialBlockModal(null)}
+        isRestrictedApprover={caps.restrictSpecialApprove}
         onSaveCreate={(andApprove, skip) => void handleSaveCreate(andApprove, skip)}
         onSaveExisting={skip => void handleSaveExisting(skip)}
         onSetConfirm={setConfirm}

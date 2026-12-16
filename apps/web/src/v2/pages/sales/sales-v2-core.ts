@@ -49,6 +49,7 @@ export interface SalesRoleCapabilities {
   readonly lockRetailCustomer: boolean;
   readonly disallowZeroCreditSale: boolean;
   readonly blockBelowMinimumApprove: boolean;
+  readonly restrictSpecialApprove: boolean;
 }
 
 export function getSalesRoleCapabilities(principal: Pick<AuthenticationPrincipal, 'role' | 'roles'>): SalesRoleCapabilities {
@@ -56,19 +57,32 @@ export function getSalesRoleCapabilities(principal: Pick<AuthenticationPrincipal
   const isFinance = role === 'FINANCE';
   const isSalesperson = role === 'SALESPERSON';
   const isAdminOrWarehouse = role === 'ADMIN' || role === 'WAREHOUSE';
-  const canApproveSales = hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE', 'FINANCE');
+  const hasFullApproverRole = hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE', 'FINANCE');
+  const canApproveSales = hasFullApproverRole || isSalesperson;
   return {
     role,
     canCreate: !isFinance,
     canApprove: canApproveSales,
-    canBatchApprove: canApproveSales,
-    canUnapprove: canApproveSales,
+    canBatchApprove: hasFullApproverRole,
+    canUnapprove: hasFullApproverRole,
     canPrintLabels: isAdminOrWarehouse,
     hideWholesalePrices: isSalesperson,
     lockRetailCustomer: isSalesperson,
     disallowZeroCreditSale: isSalesperson,
-    blockBelowMinimumApprove: !canApproveSales,
+    blockBelowMinimumApprove: !hasFullApproverRole,
+    restrictSpecialApprove: !hasFullApproverRole,
   };
+}
+
+export function canApproveSalesDocument(
+  header: Pick<SalesDetailDto['document']['header'], 'hallId' | 'createdByAccountId'>,
+  principal: Pick<AuthenticationPrincipal, 'role' | 'roles' | 'accountId' | 'hallId'>,
+): boolean {
+  if (hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE', 'FINANCE')) return true;
+  if (resolveSalesOpRole(principal) !== 'SALESPERSON') return false;
+  return principal.hallId !== null
+    && header.hallId !== null
+    && (header.hallId === principal.hallId || header.createdByAccountId === principal.accountId);
 }
 
 export function resolveSalesListCustomerScope(
@@ -337,34 +351,130 @@ export interface SalesBelowMinimumItem {
   readonly dealPrice: string;
   readonly minimumPrice: string;
   readonly diffAmount?: string;
+  readonly afterOrderDiscount?: boolean;
 }
 
-export function findBelowMinimumMatrixRows(rows: readonly SalesMatrixRowLike[]): readonly SalesBelowMinimumItem[] {
-  const result: SalesBelowMinimumItem[] = [];
+export interface SalespersonSpecialBlockInfo {
+  readonly reason: 'GIFT_OR_ZERO';
+  readonly title: string;
+  readonly body: string;
+}
+
+export function detectSalespersonSpecialBlockForMatrix(input: {
+  readonly businessType: 'SALE' | 'RETURN' | 'EXCHANGE';
+  readonly rows: readonly SalesMatrixRowLike[];
+}): SalespersonSpecialBlockInfo | null {
+  for (const row of input.rows) {
+    const hasQty = Object.values(row.sizeQuantities).some(raw => /^-?[1-9]\d{0,18}$/.test(raw.trim()));
+    if (!hasQty) continue;
+    if (row.isGift === true) {
+      return {
+        reason: 'GIFT_OR_ZERO',
+        title: '包含赠品或 0 元商品，营业员无法审核',
+        body: '单据中包含赠品或 0 元商品，营业员无法直接审核。你可以先保存草稿，再联系仓库人员、财务人员或管理员审核。',
+      };
+    }
+    const { dealMinor } = resolveSalesRowPriceDisplay(row);
+    if (dealMinor === 0n) {
+      return {
+        reason: 'GIFT_OR_ZERO',
+        title: '包含赠品或 0 元商品，营业员无法审核',
+        body: '单据中包含赠品或 0 元商品，营业员无法直接审核。你可以先保存草稿，再联系仓库人员、财务人员或管理员审核。',
+      };
+    }
+  }
+  return null;
+}
+
+export function detectSalespersonSpecialBlockForDetail(detail: SalesDetailDto): SalespersonSpecialBlockInfo | null {
+  if (detail.document.lines.some(line => line.isGift === true || BigInt(line.dealPrice) === 0n)) {
+    return {
+      reason: 'GIFT_OR_ZERO',
+      title: '包含赠品或 0 元商品，营业员无法审核',
+      body: '单据包含赠品或 0 元商品，营业员无法直接审核，请联系仓库人员、财务人员或管理员审核。',
+    };
+  }
+  return null;
+}
+
+export function findBelowMinimumMatrixRows(
+  rows: readonly SalesMatrixRowLike[],
+  orderDiscountRaw?: string,
+  businessType: 'SALE' | 'RETURN' | 'EXCHANGE' = 'SALE',
+): readonly SalesBelowMinimumItem[] {
+  const parsedRows: {
+    readonly row: SalesMatrixRowLike;
+    readonly qty: bigint;
+    readonly dealMinor: bigint | null;
+    readonly lineAmount: bigint;
+    readonly hasNegative: boolean;
+  }[] = [];
+  let hasAnyNegative = false;
+  let totalGross = 0n;
   for (const row of rows) {
-    if (row.isGift === true) continue;
+    let rowQty = 0n;
+    let rowNeg = false;
+    for (const raw of Object.values(row.sizeQuantities)) {
+      const s = raw.trim();
+      if (!/^-?[1-9]\d{0,18}$/.test(s)) continue;
+      try {
+        const q = quantity(s);
+        if (q < 0n) { rowNeg = true; hasAnyNegative = true; }
+        rowQty += q;
+      } catch { /* ignore invalid */ }
+    }
+    const { dealMinor } = resolveSalesRowPriceDisplay(row);
+    const lineAmount = dealMinor !== null && row.isGift !== true ? dealMinor * rowQty : 0n;
+    if (lineAmount > 0n) totalGross += lineAmount;
+    parsedRows.push({ row, qty: rowQty, dealMinor, lineAmount, hasNegative: rowNeg });
+  }
+  const discountMinor = businessType === 'SALE' && !hasAnyNegative && orderDiscountRaw
+    ? (parseYuanToMinor(orderDiscountRaw) ?? 0n)
+    : 0n;
+  const allocatedShares = discountMinor > 0n && discountMinor <= totalGross && parsedRows.length > 0
+    ? allocateSalesDiscount(
+        parsedRows.map(item => minorAmount((item.lineAmount >= 0n ? item.lineAmount : 0n).toString())),
+        minorAmount(discountMinor.toString()),
+      )
+    : null;
+
+  const result: SalesBelowMinimumItem[] = [];
+  for (const [index, entry] of parsedRows.entries()) {
+    const { row, qty, dealMinor, lineAmount, hasNegative } = entry;
+    if (row.isGift === true || hasNegative || qty <= 0n) continue;
     const minRaw = row.product.minimumPrice;
     if (!minRaw) continue;
     const minMinor = parseYuanToMinor(minRaw);
-    if (minMinor === null) continue;
-    const hasPositive = Object.values(row.sizeQuantities).some(raw => {
-      const s = raw.trim();
-      if (!/^[1-9]\d{0,18}$/.test(s)) return false;
-      try { return quantity(s) > 0n; } catch { return false; }
-    });
-    if (!hasPositive) continue;
-    const { dealMinor } = resolveSalesRowPriceDisplay(row);
-    if (dealMinor !== null && dealMinor < minMinor) {
+    if (minMinor === null || dealMinor === null) continue;
+    const label = `${row.product.code} ${row.product.name}`.trim();
+    if (dealMinor < minMinor) {
       result.push({
         rowKey: row.key,
         productCode: row.product.code,
         productName: row.product.name,
         ...(row.specLabel ? { specLabel: row.specLabel } : {}),
-        productLabel: `${row.product.code} ${row.product.name}`.trim(),
+        productLabel: label,
         dealPrice: formatMinorToYuan(dealMinor),
         minimumPrice: minRaw,
         diffAmount: formatMinorToYuan(minMinor - dealMinor),
       });
+    } else if (allocatedShares !== null) {
+      const allocated = allocatedShares[index] ?? 0n;
+      const netLineAmount = lineAmount - allocated;
+      if (netLineAmount < minMinor * qty) {
+        const effectiveUnit = netLineAmount / qty;
+        result.push({
+          rowKey: row.key,
+          productCode: row.product.code,
+          productName: row.product.name,
+          ...(row.specLabel ? { specLabel: row.specLabel } : {}),
+          productLabel: label,
+          dealPrice: formatMinorToYuan(effectiveUnit),
+          minimumPrice: minRaw,
+          diffAmount: formatMinorToYuan(minMinor - effectiveUnit),
+          afterOrderDiscount: true,
+        });
+      }
     }
   }
   return result;

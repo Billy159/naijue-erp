@@ -78,6 +78,7 @@ export async function assertApprovalNegativeStockPolicy(
   tx: InventoryPostingTransaction,
   entries: readonly InventoryLedgerRow[],
   confirmNegativeStock: boolean,
+  options?: { readonly disallowNegativeStock?: boolean; readonly disallowMessage?: string },
 ): Promise<void> {
   if (typeof tx.getWarehouseAllowNegativeStock !== "function") return;
   const deltaByKey = new Map<string, { readonly warehouseId: EntityId<"warehouse">; readonly skuId: EntityId<"sku">; delta: bigint }>();
@@ -107,6 +108,14 @@ export async function assertApprovalNegativeStockPolicy(
     }
   }
   if (shortages.length === 0) return;
+  if (options?.disallowNegativeStock === true) {
+    throw new NegativeStockError(
+      "INSUFFICIENT_STOCK",
+      options.disallowMessage ?? "出库仓库存不足，当前账号无法进行负库存审核",
+      false,
+      shortages,
+    );
+  }
   let allAllowed = true;
   for (const warehouseId of affectedWarehouses) {
     const allowed = await tx.getWarehouseAllowNegativeStock(warehouseId);

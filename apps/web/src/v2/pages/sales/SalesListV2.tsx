@@ -520,7 +520,8 @@ export function SalesListV2(p: {
     {
       key: 'status',
       header: '状态',
-      render: row => <UiDocumentStatus status={row.status} />,
+      className: 'sales-status-col',
+      render: row => <UiDocumentStatus status={row.status} draftApprovalFlags={row.draftApprovalFlags} />,
     },
     {
       key: 'businessType',

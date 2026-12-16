@@ -7,10 +7,13 @@ import type { CurrentSalesReferenceItem } from '../../../packages/application/sr
 import type { SalesDetailDto } from '../src/sales/contracts.ts';
 import {
   buildSalesReadOnlySections,
+  canApproveSalesDocument,
   computeSalesCreditStatus,
   computeSalesMatrixLiveSummary,
   computeSalesMatrixMoney,
   describeSalesBatchApproveImpact,
+  detectSalespersonSpecialBlockForDetail,
+  detectSalespersonSpecialBlockForMatrix,
   findBelowMinimumMatrixRows,
   formatSalesBusinessTypeCell,
   formatSalesListQtyCell,
@@ -412,13 +415,46 @@ test('historical/legacy detection & role permission matrix match online source',
 
   const spCaps = getSalesRoleCapabilities({ role: 'SALESPERSON', roles: ['SALESPERSON'] });
   assert.equal(spCaps.canCreate, true);
-  assert.equal(spCaps.canApprove, false);
+  assert.equal(spCaps.canApprove, true);
   assert.equal(spCaps.canBatchApprove, false);
   assert.equal(spCaps.canUnapprove, false);
   assert.equal(spCaps.canPrintLabels, false);
   assert.equal(spCaps.hideWholesalePrices, true);
   assert.equal(spCaps.lockRetailCustomer, true);
   assert.equal(spCaps.disallowZeroCreditSale, true);
+  assert.equal(spCaps.blockBelowMinimumApprove, true);
+  assert.equal(spCaps.restrictSpecialApprove, true);
+
+  // Salesperson approval scope: same hall OR own cross-hall draft
+  const spPrincipal = { role: 'SALESPERSON' as const, roles: ['SALESPERSON'] as const, accountId: entityId('account', uid(10)), hallId: entityId('hall', uid(20)) };
+  assert.equal(canApproveSalesDocument({ hallId: entityId('hall', uid(20)), createdByAccountId: entityId('account', uid(99)) }, spPrincipal), true);
+  assert.equal(canApproveSalesDocument({ hallId: entityId('hall', uid(21)), createdByAccountId: entityId('account', uid(10)) }, spPrincipal), true);
+  assert.equal(canApproveSalesDocument({ hallId: entityId('hall', uid(21)), createdByAccountId: entityId('account', uid(99)) }, spPrincipal), false);
+  assert.equal(canApproveSalesDocument({ hallId: null, createdByAccountId: entityId('account', uid(10)) }, spPrincipal), false);
+
+  // Post-orderDiscount (抹零) below-minimum detection & special-case salesperson blocks
+  const rowAtMin: SalesMatrixRowLike = {
+    key: 'r1',
+    product: { code: 'P001', name: 'T恤', retailPrice: '200.00', minimumPrice: '100.00' },
+    pricingRule: 'UNIT_PRICE',
+    dealPrice: '100.00',
+    discount: '',
+    isGift: false,
+    zeroConfirmed: false,
+    sizeQuantities: { s1: '2' },
+  };
+  assert.equal(findBelowMinimumMatrixRows([rowAtMin], '0', 'SALE').length, 0);
+  const afterDiscBelow = findBelowMinimumMatrixRows([rowAtMin], '1.00', 'SALE');
+  assert.equal(afterDiscBelow.length, 1);
+  assert.equal(afterDiscBelow[0]!.afterOrderDiscount, true);
+  assert.equal(detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', rows: [rowAtMin] }), null);
+  assert.equal(detectSalespersonSpecialBlockForMatrix({ businessType: 'RETURN', rows: [rowAtMin] }), null);
+  assert.equal(detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', rows: [{ ...rowAtMin, sizeQuantities: { s1: '-1' } }] }), null);
+  assert.equal(detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', rows: [{ ...rowAtMin, isGift: true, dealPrice: '0.00' }] })?.reason, 'GIFT_OR_ZERO');
+  assert.equal(detectSalespersonSpecialBlockForMatrix({ businessType: 'SALE', rows: [{ ...rowAtMin, dealPrice: '0.00', zeroConfirmed: true }] })?.reason, 'GIFT_OR_ZERO');
+  assert.equal(detectSalespersonSpecialBlockForDetail(normal), null);
+  assert.equal(detectSalespersonSpecialBlockForDetail(sampleDetail({ document: { ...normal.document, header: { ...normal.document.header, businessType: 'RETURN' } } })), null);
+  assert.equal(detectSalespersonSpecialBlockForDetail(sampleDetail({ document: { ...normal.document, lines: [{ ...normal.document.lines[0]!, isGift: true, dealPrice: '0' }] } }))?.reason, 'GIFT_OR_ZERO');
 
   const finCaps = getSalesRoleCapabilities({ role: 'FINANCE', roles: ['FINANCE'] });
   assert.equal(finCaps.canCreate, false);

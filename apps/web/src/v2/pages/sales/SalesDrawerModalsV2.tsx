@@ -10,7 +10,7 @@ import {
 } from '../labels/DocumentLabelModalHostV2.tsx';
 import { SalesSlipPrintModalV2 } from './SalesSlipPrintModalV2.tsx';
 import type { SalesNegativeStockModalState } from './sales-drawer-helpers.ts';
-import type { SalesBelowMinimumItem } from './sales-v2-core.ts';
+import type { SalesBelowMinimumItem, SalespersonSpecialBlockInfo } from './sales-v2-core.ts';
 
 export type SalesDrawerConfirmAction = 'APPROVE' | 'UNAPPROVE' | 'VOID';
 
@@ -38,6 +38,9 @@ export function SalesDrawerModalsV2(p: {
   onReplayOriginal: () => void;
   belowMinModal: SalesBelowMinModalState | null;
   onCloseBelowMinModal: () => void;
+  specialBlockModal: SalespersonSpecialBlockInfo | null;
+  onCloseSpecialBlockModal: () => void;
+  isRestrictedApprover: boolean;
   onSaveCreate: (andApprove: boolean, skipBelowMinConfirm?: boolean) => void;
   onSaveExisting: (skipBelowMinConfirm?: boolean) => void;
   onSetConfirm: (action: SalesDrawerConfirmAction | null) => void;
@@ -86,6 +89,43 @@ export function SalesDrawerModalsV2(p: {
         }
       >
         <p style={{ margin: 0 }}>{p.uncertainNotice ?? '刚才网络波动，暂不确定是否已存好。可先查一下保存结果，确认未保存再重发。'}</p>
+      </UiModal>
+
+      <UiModal
+        visible={p.specialBlockModal !== null}
+        title={p.specialBlockModal?.title ?? '当前单据营业员无法审核'}
+        width={480}
+        onCancel={p.onCloseSpecialBlockModal}
+        footer={
+          <>
+            <UiButton onClick={p.onCloseSpecialBlockModal}>我知道了</UiButton>
+            {p.isCreate ? (
+              <UiButton
+                type="primary"
+                disabled={p.busy}
+                onClick={() => {
+                  p.onCloseSpecialBlockModal();
+                  p.onSaveCreate(false, true);
+                }}
+              >
+                仅保存草稿
+              </UiButton>
+            ) : p.editing && p.existingDirty ? (
+              <UiButton
+                type="primary"
+                disabled={p.busy}
+                onClick={() => {
+                  p.onCloseSpecialBlockModal();
+                  p.onSaveExisting(true);
+                }}
+              >
+                仅保存草稿
+              </UiButton>
+            ) : null}
+          </>
+        }
+      >
+        <p style={{ margin: 0 }}>{p.specialBlockModal?.body}</p>
       </UiModal>
 
       <UiModal
@@ -172,7 +212,7 @@ export function SalesDrawerModalsV2(p: {
                   </td>
                   <td className="is-num">
                     <span className={p.belowMinModal?.intent === 'BLOCK_APPROVE' ? 'td-confirm-num-danger' : 'td-confirm-num-warn'}>
-                      ¥{item.dealPrice}
+                      ¥{item.dealPrice}{item.afterOrderDiscount ? '（含抹零）' : ''}
                     </span>
                   </td>
                   <td className="is-num">
@@ -220,7 +260,9 @@ export function SalesDrawerModalsV2(p: {
         <p className="td-confirm-lead">
           {p.negativeStockModal?.allowNegativeStock
             ? <>「<strong>{p.negativeStockModal.warehouseName}</strong>」共 <strong>{p.negativeStockModal.items.length}</strong> 款商品审核后将变为负库存，单据已保存，请核对当前库存后再确认审核：</>
-            : <>「<strong>{p.negativeStockModal?.warehouseName ?? '当前出库仓'}</strong>」不允许负库存审核，单据已存为草稿，请补货或调整数量：</>}
+            : p.isRestrictedApprover
+              ? <>「<strong>{p.negativeStockModal?.warehouseName ?? '当前出库仓'}</strong>」库存不足，营业员不可负库存审核，单据已存为草稿，请调整数量或联系仓库人员、财务或管理员审核：</>
+              : <>「<strong>{p.negativeStockModal?.warehouseName ?? '当前出库仓'}</strong>」不允许负库存审核，单据已存为草稿，请补货或调整数量：</>}
         </p>
         <div className="td-confirm-table-wrap">
           <table className="td-confirm-table">

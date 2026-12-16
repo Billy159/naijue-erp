@@ -677,14 +677,24 @@ test("architecture gate: inventory output limits, zero not-applicable literals, 
   assert.ok(contractsSrc.includes("title: '杰威亚服饰 · 进货单'"), "purchaseDocumentOutput title must be '杰威亚服饰 · 进货单'");
 });
 
-test("architecture gate: SALESPERSON role is forbidden from APPROVE and UNAPPROVE in backend policies and UI detail actions", () => {
+test("architecture gate: SALESPERSON approval is strictly guarded (no UNAPPROVE/batch, special-case & negative-stock hard blocks)", () => {
   const salesAuth = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/sales-authorization.ts"), "utf8");
-  assert.ok(salesAuth.includes('action !== "APPROVE"') && salesAuth.includes('action !== "UNAPPROVE"'), "sales-authorization.ts must block SALESPERSON APPROVE and UNAPPROVE");
+  assert.ok(salesAuth.includes('action !== "UNAPPROVE"'), "sales-authorization.ts must block SALESPERSON UNAPPROVE");
+  assert.ok(salesAuth.includes("document.header.hallId === identity.hallId || document.header.createdByAccountId === actor.accountId"), "sales-authorization.ts must scope SALESPERSON APPROVE to current hall or own creator");
+  const salesFacts = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/sales-native-facts.ts"), "utf8");
+  assert.ok(salesFacts.includes("enforceMinimumPriceOnApprove") && salesFacts.includes("forbidGiftAndZeroPriceOnApprove"), "sales-native-facts.ts must enforce salesperson special-case approval guards");
+  const salesService = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/sales-service.ts"), "utf8");
+  assert.ok(salesService.includes("disallowNegativeStock"), "sales-service.ts must hard-block salesperson negative stock approval");
+  const transferService = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/transfer-service.ts"), "utf8");
+  assert.ok(transferService.includes("disallowNegativeStock"), "transfer-service.ts must hard-block salesperson negative stock approval");
   const transferPolicy = fs.readFileSync(path.join(REPO_ROOT, "packages/application/src/transfer-policy.ts"), "utf8");
   assert.ok(transferPolicy.includes('action !== "UNAPPROVE"'), "transfer-policy.ts must block SALESPERSON UNAPPROVE");
   const salespersonSalesCaps = getSalesRoleCapabilities({ role: "SALESPERSON", roles: ["SALESPERSON"] });
-  assert.equal(salespersonSalesCaps.canApprove, false, "V2 sales must forbid SALESPERSON approve");
+  assert.equal(salespersonSalesCaps.canApprove, true, "V2 sales allows SALESPERSON single-document approve");
+  assert.equal(salespersonSalesCaps.canBatchApprove, false, "V2 sales must forbid SALESPERSON batch approve");
   assert.equal(salespersonSalesCaps.canUnapprove, false, "V2 sales must forbid SALESPERSON unapprove");
+  assert.equal(salespersonSalesCaps.blockBelowMinimumApprove, true, "V2 sales must enforce below-minimum block for SALESPERSON");
+  assert.equal(salespersonSalesCaps.restrictSpecialApprove, true, "V2 sales must enforce special-case approval restrictions for SALESPERSON");
   assert.equal(
     canUnapproveTransfer({ accountId: "00000000-0000-4000-8000-000000000001", role: "SALESPERSON", roles: ["SALESPERSON"], hallId: "00000000-0000-4000-8000-000000000002" }),
     false,

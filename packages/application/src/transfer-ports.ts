@@ -54,7 +54,8 @@ export interface TransferWarehouseFact {
 export interface TransferSkuFact { readonly id: EntityId<"sku">; readonly enabled: boolean }
 export interface TransferCurrentIdentity {
   readonly accountId: EntityId<"account">; readonly staffId: EntityId<"staff">;
-  readonly loginEnabled: boolean; readonly role: string; readonly employmentStatus: string;
+  readonly loginEnabled: boolean; readonly role: string; readonly roles?: readonly string[] | undefined;
+  readonly employmentStatus: string;
   readonly hallId: EntityId<"hall"> | null; readonly hallEnabled: boolean | null;
 }
 export interface TransferTransaction extends InventoryPostingTransaction, RuntimeDocumentNumberTransaction {

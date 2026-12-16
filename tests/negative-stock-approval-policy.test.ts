@@ -223,5 +223,33 @@ describe("negative-stock approval policy", () => {
 
     const m0030 = fs.readFileSync(path.join(process.cwd(), "adapters/postgres/migrations/0030_finance_sales_approve.sql"), "utf8");
     assert.ok(m0030.includes("'FINANCE' = ANY(actor.roles)") && m0030.includes("command IN ('APPROVE', 'UNAPPROVE')"));
+
+    const m0031 = fs.readFileSync(path.join(process.cwd(), "adapters/postgres/migrations/0031_salesperson_approve_sales.sql"), "utf8");
+    assert.ok(m0031.includes("ELSIF command = 'APPROVE'") && m0031.includes("target_hall IS DISTINCT FROM actor.hall_id"));
+    assert.ok(m0031.includes("salesperson cannot approve gift or zero-price sales document"));
+    assert.ok(m0031.includes("salesperson cannot approve sales with unallocated order discount"));
+    assert.ok(m0031.includes("salesperson cannot approve sales below minimum price"));
+    assert.ok(m0031.includes("salesperson cannot approve negative-stock sales document"));
+    assert.ok(m0031.includes("salesperson cannot approve negative-stock transfer document"));
+
+    const transferServiceSrc = fs.readFileSync(path.join(process.cwd(), "packages/application/src/transfer-service.ts"), "utf8");
+    assert.ok(transferServiceSrc.includes("isSalespersonOnly(currentIdentity)"), "transfer-service must scope negative-stock hard-block to pure SALESPERSON only (not FINANCE+SALESPERSON)");
+  });
+
+  it("hard-blocks negative stock when disallowNegativeStock is true even if hall allows negative stock and confirmNegativeStock is true", async () => {
+    const tx = makeTx({ [SKU_1]: 0n }, true);
+    await assert.rejects(
+      () => assertApprovalNegativeStockPolicy(tx, [ledgerEntry(LEDGER_1, SKU_1, -2n)], true, {
+        disallowNegativeStock: true,
+        disallowMessage: "出库仓库存不足，营业员无法进行负库存审核",
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof NegativeStockError);
+        assert.equal(err.code, "INSUFFICIENT_STOCK");
+        assert.equal(err.allowNegativeStock, false);
+        assert.match(err.message, /营业员无法进行负库存审核/);
+        return true;
+      },
+    );
   });
 });

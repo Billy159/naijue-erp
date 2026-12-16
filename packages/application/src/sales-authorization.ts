@@ -29,9 +29,17 @@ export function assertSalesActionAllowed(actor: ActorContext, action: SalesActio
   requireDomain(hasSalesperson, "FORBIDDEN", "Finance accounts can only approve or unapprove sales documents");
   requireDomain(identity.hallId !== null && document.header.hallId !== null,
     "FORBIDDEN", "Salesperson actions require an assigned hall and a known document hall");
-  requireDomain(mode === "RECEIPT" || (action !== "APPROVE" && action !== "UNAPPROVE"), "FORBIDDEN", "Salespeople cannot approve or unapprove sales");
+  requireDomain(mode === "RECEIPT" || action !== "UNAPPROVE", "FORBIDDEN", "Salespeople cannot unapprove sales");
   if (mode === "RECEIPT") return;
   if ("status" in document.header) {
+    if (action === "APPROVE") {
+      requireDomain(
+        document.header.hallId === identity.hallId || document.header.createdByAccountId === actor.accountId,
+        "FORBIDDEN",
+        "Salespeople can only approve sales documents in their current hall or created by their own account",
+      );
+      return;
+    }
     requireDomain(document.header.createdByAccountId === actor.accountId,
       "FORBIDDEN", "Salespeople can only operate on stored documents created by their own account");
   } else {

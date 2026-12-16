@@ -17,6 +17,7 @@ export interface SalesRuleFactResolver {
   productPricing(productId: EntityId<"product">): ProductSalesPricingFacts | undefined;
   assertDocumentReferences(document: SalesDraft | SalesDocument): void;
   readonly enforceMinimumPriceOnApprove?: boolean;
+  readonly forbidGiftAndZeroPriceOnApprove?: boolean;
 }
 export function sameSalesLinePricingFacts(left: SalesLineRow, right: SalesLineRow): boolean {
   return sameSalesLine(left, { ...right, lineNo: left.lineNo });
@@ -95,11 +96,28 @@ export function preservesHistoricalSignedSale(previous: SalesDocument | undefine
 export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver): SalesBusinessRules {
   requireDomain(facts && typeof facts.sku === "function" && typeof facts.productPricing === "function"
     && typeof facts.assertDocumentReferences === "function", "MISSING_SALES_FACT_PROVIDER", "Explicit trusted catalogue/reference providers are required");
-  function assertEconomics(document: SalesDraft | SalesDocument, retained = false, historicalSigned = false, previous?: SalesDocument, draftIncomplete = false, enforceMinimumPrice = false, historical = false): void {
+  function assertEconomics(
+    document: SalesDraft | SalesDocument,
+    retained = false,
+    historicalSigned = false,
+    previous?: SalesDocument,
+    draftIncomplete = false,
+    enforceMinimumPrice = false,
+    historical = false,
+    forbidGiftAndZeroPrice = false,
+  ): void {
     const lines = document.lines.filter(line => line.isCurrent);
     facts.assertDocumentReferences({ ...document, lines });
     requireDomain(lines.length > 0, "INVALID_LINES", "At least one actual sales line is required");
+    if (forbidGiftAndZeroPrice) {
+      requireDomain(
+        lines.every(line => line.isGift !== true && line.dealPrice > 0n),
+        "SALESPERSON_GIFT_OR_ZERO_PRICE_APPROVE_FORBIDDEN",
+        "包含赠品或 0 元商品的销货单，营业员无法审核，请保存草稿并联系仓库人员、财务人员或管理员审核",
+      );
+    }
     const products = new Map<EntityId<"product">, ProductSalesPricingFacts>();
+    const lineProducts: ProductSalesPricingFacts[] = [];
     for (const [index, line] of lines.entries()) {
       requireDomain(index === 0 || lines[index - 1]!.lineNo < line.lineNo, "INVALID_ALLOCATION_ORDER", "Current row array must preserve ascending persisted lineNo order");
       requireDomain(line.quantity !== 0n, "INVALID_SALES_QUANTITY", "Sales quantities must be nonzero signed quantities");
@@ -114,6 +132,7 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
         "PRODUCT_PRICING_UNAVAILABLE", "Trusted product price facts are unavailable or incomplete; missing is not zero");
         products.set(sku.productId, product);
       }
+      lineProducts.push(product);
       const unchanged = previous?.lines.some(old => old.isCurrent && sameSalesLinePricingFacts(old, line));
       if (retained || unchanged || (historical && hasCompleteHistoricalMonetaryFacts(line)) || draftIncomplete && (line.pricingRule===null || line.isGift===null || line.zeroConfirmed===null)) checkRetainedPricing(line, product, enforceMinimumPrice); else checkPricing(line, product, historicalSigned && previous?.lines.some(old=>old.id===line.id && old.allocatedDiscount===line.allocatedDiscount), enforceMinimumPrice);
       requireDomain(line.lineAmount === multiplyMoney(line.dealPrice, line.quantity), "LINE_AMOUNT_MISMATCH", "Line amount is signed gross quantity times discounted unit price");
@@ -130,6 +149,21 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
     } else requireDomain(lines.every((line, index) => ((retained || previous?.lines.some(old => old.isCurrent && sameSalesLinePricingFacts(old, line))) && line.allocatedDiscount === null) || line.allocatedDiscount === shares[index]), "DISCOUNT_ALLOCATION_MISMATCH", "Allocated discounts must match stable largest-remainder calculation");
     requireDomain(document.header.grossAmount === gross && document.header.netDue === gross - discount,
       "DOCUMENT_AMOUNT_MISMATCH", "Header gross/net must exactly match signed line economics");
+    if (enforceMinimumPrice) {
+      for (const [index, line] of lines.entries()) {
+        if (line.isGift === true || line.quantity <= 0n) continue;
+        const product = lineProducts[index]!;
+        if (product.minimumPrice === null) continue;
+        const effectiveAllocated = historicalSigned ? (line.allocatedDiscount ?? 0n) : shares[index]!;
+        const netLineAmount = line.lineAmount - effectiveAllocated;
+        const minLineAmount = multiplyMoney(product.minimumPrice, line.quantity);
+        requireDomain(
+          netLineAmount >= minLineAmount,
+          "BELOW_MINIMUM_PRICE",
+          "扣除整单抹零后折算成交单价低于商品最低售价，营业员无法审核",
+        );
+      }
+    }
   }
   return {
     assertDraftChange(previous, draft, tx, stockBasis) {
@@ -145,7 +179,16 @@ export function createCandidateSalesBusinessRules(facts: SalesRuleFactResolver):
     assertReferencesAndEconomics(document, tx, retained, stockBasis) {
       const priorApproved = retained ? retainedSalesApprovalSnapshot(retained, document, tx) : undefined;
       const historicalSigned=isHistoricalSignedSale(document,stockBasis,tx);
-      assertEconomics(document, retained !== undefined || historicalSigned, historicalSigned, priorApproved, false, facts.enforceMinimumPriceOnApprove !== false, stockBasis === "CUTOFF_HISTORY");
+      assertEconomics(
+        document,
+        retained !== undefined || historicalSigned,
+        historicalSigned,
+        priorApproved,
+        false,
+        facts.enforceMinimumPriceOnApprove !== false,
+        stockBasis === "CUTOFF_HISTORY",
+        facts.forbidGiftAndZeroPriceOnApprove === true,
+      );
     }
   };
 }

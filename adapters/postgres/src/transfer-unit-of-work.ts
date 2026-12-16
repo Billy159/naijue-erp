@@ -196,7 +196,7 @@ class PostgresTransferTransaction implements TransferTransaction {
     if (!record) { this.identityLoaded = true; return undefined; }
     this.identity = Object.freeze({
       accountId: record.accountId, staffId: record.staffId, loginEnabled: record.loginEnabled,
-      role: record.operationalRole, employmentStatus: record.employmentStatus, hallId: record.hallId, hallEnabled: record.hallEnabled,
+      role: record.operationalRole, ...(record.roles ? { roles: record.roles } : {}), employmentStatus: record.employmentStatus, hallId: record.hallId, hallEnabled: record.hallEnabled,
     });
     this.identityLoaded = true;
     return this.identity;
