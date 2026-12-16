@@ -152,7 +152,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
     this.mvccCache = options?.mvccCache;
     this.pool = pool; this.authorize = authorization.authorize.bind(authorization); this.recommendationTimeoutMillis = timeout;
   }
-  private async identity(query: Query, actor: ActorContext): Promise<{ readonly identity: CurrentFormIdentity; readonly roles: readonly StaffRole[] }> {
+  private async identity(query: Query, actor: ActorContext, intent: CurrentFormIntent): Promise<{ readonly identity: CurrentFormIdentity; readonly roles: readonly StaffRole[] }> {
     const loaded = await loadActiveAccountIdentitySnapshot(query, actor.accountId, {
       tag: "current-form:identity",
       expectedHallId: actor.hallId,
@@ -162,7 +162,8 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       forbiddenMessage: "Current form is not available to this account",
     });
     const opRole = loaded.operationalRole;
-    if (opRole !== "ADMIN" && opRole !== "WAREHOUSE" && opRole !== "SALESPERSON") denied();
+    const financeStockLookup = opRole === "FINANCE" && intent.kind === "warehouse-stock";
+    if (!financeStockLookup && opRole !== "ADMIN" && opRole !== "WAREHOUSE" && opRole !== "SALESPERSON") denied();
     return {
       identity: Object.freeze({ accountId: loaded.accountId, staffId: loaded.staffId!, role: opRole, hallId: loaded.hallId }),
       roles: loaded.roles,
@@ -179,7 +180,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       checkAfterBegin: true,
       ...(needsOrdinary ? { beforeWork: client => this.runtime27Ordinary!.assertReady(client, "ORDINARY_DOCUMENT_READ") } : {}),
     }, async query => {
-      const { identity, roles } = await this.identity(query, trusted);
+      const { identity, roles } = await this.identity(query, trusted, intent);
       const grant = checkedCurrentFormGrant(await this.authorize(Object.freeze({ actor: trusted, identity }), Object.freeze(intent), signal));
       activeCurrentFormRead(signal);
       return work(query, identity, grant, roles);

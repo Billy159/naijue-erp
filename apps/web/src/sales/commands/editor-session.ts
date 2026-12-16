@@ -1,5 +1,5 @@
 import { isLegacyExchangeSale } from '../../current-form/sales-business-mode.ts';
-import { effectiveOperationalRole } from '../../../../../packages/domain/src/roles.ts';
+import { effectiveOperationalRole, hasAnyStaffRole } from '../../../../../packages/domain/src/roles.ts';
 import { SalesExistingDocumentSession } from '../../current-form/sales-existing-document.ts';
 import type { SalesExistingPreparation } from '../../current-form/existing-document-preparation.ts';
 import type { createCurrentFormHttpReader } from '../../current-form/http-reader.ts';
@@ -127,11 +127,13 @@ export class SalesEditorSession {
   actionAllowed(action: SalesCommandDto['action']): boolean {
     const { editor, disposed } = this.#state.command, principal = this.#options.principal;
     const opRole = effectiveOperationalRole(principal);
-    if (disposed || !editor || !(opRole === 'ADMIN' || opRole === 'WAREHOUSE' || opRole === 'SALESPERSON')) return false;
+    if (disposed || !editor || !(opRole === 'ADMIN' || opRole === 'WAREHOUSE' || opRole === 'SALESPERSON' || opRole === 'FINANCE')) return false;
     const header = editor.detail?.document.header ?? editor.draft?.header;
     if (!header || editor.detail && isLegacyExchangeSale(editor.detail.document)) return false;
-    if (opRole !== 'SALESPERSON') return true;
-    if (principal.hallId === null || header.hallId === null || action === 'UNAPPROVE') return false;
+    if (opRole === 'ADMIN' || opRole === 'WAREHOUSE') return true;
+    if (hasAnyStaffRole(principal, 'FINANCE') && (action === 'APPROVE' || action === 'UNAPPROVE')) return Boolean(editor.detail);
+    if (opRole !== 'SALESPERSON') return false;
+    if (principal.hallId === null || header.hallId === null || action === 'APPROVE' || action === 'UNAPPROVE') return false;
     if (editor.detail) return editor.detail.document.header.createdByAccountId === principal.accountId;
     return action === 'SAVE';
   }

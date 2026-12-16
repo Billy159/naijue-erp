@@ -636,7 +636,7 @@ export function SalesDetailDrawerV2(p: {
       if (curStr === undefined) continue;
       const after = BigInt(curStr) + netDelta;
       if (after < 0n) {
-        hints[item.rowId] = { currentStock: curStr, afterStock: after.toString(), blocking: !stockSnap.allowNegativeStock };
+        hints[item.rowId] = { currentStock: curStr, afterStock: after.toString(), blocking: false };
       }
     }
     return Object.keys(hints).length > 0 ? hints : undefined;
@@ -658,7 +658,7 @@ export function SalesDetailDrawerV2(p: {
       if (curStr === undefined) continue;
       const after = BigInt(curStr) + netDelta;
       if (after < 0n) {
-        hints[line.id] = { currentStock: curStr, afterStock: after.toString(), blocking: !stockSnap.allowNegativeStock };
+        hints[line.id] = { currentStock: curStr, afterStock: after.toString(), blocking: false };
       }
     }
     return Object.keys(hints).length > 0 ? hints : undefined;
@@ -1368,6 +1368,7 @@ export function SalesDetailDrawerV2(p: {
     || editing
     || preservingEdit
     || (canEditDraft && h?.status === 'DRAFT' && (!unsupportedEdit || caps.canApprove))
+    || (!retiredExchange && caps.canApprove && h?.status === 'DRAFT')
     || (caps.canUnapprove && !retiredExchange && h?.status === 'APPROVED');
   const outputDisabledTitle = existingDirty ? '请先保存当前修改后再输出' : undefined;
   const belowMinBlockTitle = salespersonBelowMin ? '有商品成交单价低于最低售价，营业员无法审核，点击查看明细最低售价' : undefined;
@@ -1480,10 +1481,10 @@ export function SalesDetailDrawerV2(p: {
             </UiButton>
           ) : null}
         </>
-      ) : canEditDraft && h.status === 'DRAFT' ? (
+      ) : (canEditDraft || (caps.canApprove && !retiredExchange)) && h.status === 'DRAFT' ? (
         <>
-          {!unsupportedEdit ? <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton> : null}
-          {caps.canApprove ? (
+          {canEditDraft && !unsupportedEdit ? <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton> : null}
+          {caps.canApprove && !retiredExchange ? (
             <UiButton type="primary" disabled={busy} title={belowMinBlockTitle} onClick={requestExistingApprove}>审核</UiButton>
           ) : null}
         </>
@@ -1660,6 +1661,26 @@ export function SalesDetailDrawerV2(p: {
                 {displayNotice}
               </UiAlertBar>
             ) : null;
+          })()}
+
+          {(() => {
+            if (negativeStockModal) return null;
+            const activeHintCount = activeMatrix
+              ? Object.keys(stockHintsByRowId ?? {}).length
+              : (h?.status === 'DRAFT' ? Object.keys(stockHintsByLineId ?? {}).length : 0);
+            if (activeHintCount === 0) return null;
+            const hintText = activeMatrix
+              ? (caps.canApprove
+                  ? `当前有 ${activeHintCount} 款商品超出出库仓库存，仍可正常保存草稿；审核时将弹出二次确认。`
+                  : `当前有 ${activeHintCount} 款商品超出出库仓库存，仍可正常保存草稿；保存后由仓库人员、财务或管理员二次确认审核。`)
+              : (caps.canApprove
+                  ? `当前有 ${activeHintCount} 款商品超出出库仓库存，审核时将弹出二次确认。`
+                  : `当前有 ${activeHintCount} 款商品超出出库仓库存，已保存为草稿，需由仓库人员、财务或管理员二次确认审核。`);
+            return (
+              <UiAlertBar tone="warning" label="负库存提示">
+                {hintText}
+              </UiAlertBar>
+            );
           })()}
 
           {['submitting', 'checking', 'replaying'].includes(writeState.write.phase) ? (
@@ -1850,7 +1871,7 @@ export function SalesDetailDrawerV2(p: {
       >
         <p className="td-confirm-lead">
           {belowMinModal?.intent === 'BLOCK_APPROVE'
-            ? <>共 <strong>{belowMinModal.items.length}</strong> 款商品低于最低售价，营业员不可审核，可调整单价或先存草稿后联系管理员：</>
+            ? <>共 <strong>{belowMinModal.items.length}</strong> 款商品低于最低售价，营业员不可审核，可调整单价或先存草稿后联系仓库人员、财务或管理员：</>
             : <>共 <strong>{belowMinModal?.items.length ?? 0}</strong> 款商品成交单价低于最低售价，请核对后再继续：</>}
         </p>
         <div className="td-confirm-table-wrap">
@@ -1914,7 +1935,7 @@ export function SalesDetailDrawerV2(p: {
                   if (target?.wasCreate) finishCreatedToView(target.salesId);
                 }}
               >
-                返回修改
+                {canEditDraft || negativeStockModal?.wasCreate ? '返回修改' : '取消'}
               </UiButton>
               <UiButton
                 type="primary"
@@ -1941,7 +1962,7 @@ export function SalesDetailDrawerV2(p: {
       >
         <p className="td-confirm-lead">
           {negativeStockModal?.allowNegativeStock
-            ? <>「<strong>{negativeStockModal.warehouseName}</strong>」共 <strong>{negativeStockModal.items.length}</strong> 款商品审核后将变为负库存，请核对后确认：</>
+            ? <>「<strong>{negativeStockModal.warehouseName}</strong>」共 <strong>{negativeStockModal.items.length}</strong> 款商品审核后将变为负库存，单据已保存，请核对当前库存后再确认审核：</>
             : <>「<strong>{negativeStockModal?.warehouseName ?? '当前出库仓'}</strong>」不允许负库存审核，单据已存为草稿，请补货或调整数量：</>}
         </p>
         <div className="td-confirm-table-wrap">

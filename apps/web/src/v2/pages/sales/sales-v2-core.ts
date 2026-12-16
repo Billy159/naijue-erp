@@ -1,6 +1,6 @@
 import type { CurrentFormProduct, CurrentFormSku, CurrentSalesReferenceItem } from '../../../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
-import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
+import { effectiveOperationalRole, hasAnyStaffRole } from '../../../../../../packages/domain/src/roles.ts';
 import { allocateSalesDiscount, discountUnitPrice } from '../../../../../../packages/domain/src/sales-money.ts';
 import { minorAmount, quantity } from '../../../../../../packages/domain/src/values.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
@@ -56,17 +56,18 @@ export function getSalesRoleCapabilities(principal: Pick<AuthenticationPrincipal
   const isFinance = role === 'FINANCE';
   const isSalesperson = role === 'SALESPERSON';
   const isAdminOrWarehouse = role === 'ADMIN' || role === 'WAREHOUSE';
+  const canApproveSales = hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE', 'FINANCE');
   return {
     role,
     canCreate: !isFinance,
-    canApprove: isAdminOrWarehouse,
-    canBatchApprove: isAdminOrWarehouse,
-    canUnapprove: isAdminOrWarehouse,
+    canApprove: canApproveSales,
+    canBatchApprove: canApproveSales,
+    canUnapprove: canApproveSales,
     canPrintLabels: isAdminOrWarehouse,
     hideWholesalePrices: isSalesperson,
     lockRetailCustomer: isSalesperson,
     disallowZeroCreditSale: isSalesperson,
-    blockBelowMinimumApprove: isSalesperson,
+    blockBelowMinimumApprove: !canApproveSales,
   };
 }
 

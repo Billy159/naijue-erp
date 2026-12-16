@@ -43,6 +43,8 @@ test("native sales rules: unknown minimum is not known absent; exact minimum rem
   const asDoc = { ...draft, header: { ...draft.header, status: "DRAFT" as const, version: version(1), createdByAccountId: null, createdHallId: null, createdAt: null, updatedAt: null, approvedByAccountId: null, approvedAt: null, responsibleStaffId: null } };
   await assert.rejects(async () => rules.assertReferencesAndEconomics(asDoc, txFacts({ ...facts, actorRole: "SALESPERSON", products: [{ ...facts.products[0]!, minimumPrice: minorAmount("126") }] })), { code: "BELOW_MINIMUM_PRICE" });
   await rules.assertReferencesAndEconomics(asDoc, txFacts({ ...facts, actorRole: "WAREHOUSE", products: [{ ...facts.products[0]!, minimumPrice: minorAmount("126") }] }));
+  await rules.assertReferencesAndEconomics(asDoc, txFacts({ ...facts, actorRole: "FINANCE", products: [{ ...facts.products[0]!, minimumPrice: minorAmount("126") }] }));
+  await rules.assertReferencesAndEconomics(asDoc, txFacts({ ...facts, actorRole: "SALESPERSON", actorHasFinanceRole: true, products: [{ ...facts.products[0]!, minimumPrice: minorAmount("126") }] }));
   await rules.assertReferencesAndEconomics(asDoc, txFacts({ ...facts, actorRole: "ADMIN", products: [{ ...facts.products[0]!, minimumPrice: minorAmount("126") }] }));
   await rules.assertDraftChange(undefined, draft, txFacts(facts));
 });
