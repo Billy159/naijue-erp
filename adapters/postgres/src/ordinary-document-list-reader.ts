@@ -351,9 +351,11 @@ function salesTotalsSql(p: Predicate, maintained: boolean, statuses: readonly st
   // Aggregate the authorized headers and current sales lines separately, preserving unknown gift provenance.
   const metrics = maintained
     ? `coalesce(bool_or(l.unknown_count>0),false) AS unknown_gift,
+       coalesce(bool_or(EXISTS(SELECT 1 FROM naijue_erp.sales_line sl WHERE sl.sales_id=h.id AND sl.is_current)) FILTER(WHERE l.document_id IS NULL),false) AS missing_maintained,
        coalesce(sum(l.quantity),0) AS quantity,coalesce(sum(l.incoming_quantity),0) AS incoming_quantity,
        coalesce(sum(l.outgoing_quantity),0) AS outgoing_quantity`
     : `coalesce(bool_or(l.is_gift IS NULL),false) AS unknown_gift,
+       false AS missing_maintained,
        coalesce(sum(l.quantity::numeric) FILTER(WHERE l.is_gift IS FALSE),0) AS quantity,
        coalesce(sum(-(l.quantity::numeric)) FILTER(WHERE l.is_gift IS FALSE AND l.quantity<0),0) AS incoming_quantity,
        coalesce(sum(l.quantity::numeric) FILTER(WHERE l.is_gift IS FALSE AND l.quantity>0),0) AS outgoing_quantity`;
@@ -363,15 +365,18 @@ function salesTotalsSql(p: Predicate, maintained: boolean, statuses: readonly st
     effective AS (SELECT h.id,h.gross_amount,h.order_discount,h.net_due FROM matched h WHERE ${eff}),
     header_totals AS (SELECT (SELECT count(*)::text FROM matched) AS exact_total${money} FROM effective h),
     line_totals AS (SELECT ${metrics} FROM effective h ${maintained ? 'LEFT JOIN naijue_erp.sales_maintained_totals_v1 l ON l.document_id=h.id' : 'JOIN naijue_erp.sales_line l ON l.sales_id=h.id AND l.is_current'})
-    SELECT t.*,${values} FROM header_totals t CROSS JOIN line_totals q`;
+    SELECT t.*,q.missing_maintained,${values} FROM header_totals t CROSS JOIN line_totals q`;
 }
 function transferTotalsSql(p: Predicate, maintained = false, statuses: readonly string[] = []): string {
   const eff = effectiveTotalsStatusSql(statuses);
+  const missingExpr = maintained
+    ? `coalesce(bool_or(EXISTS(SELECT 1 FROM naijue_erp.transfer_line tl WHERE tl.transfer_id=h.id AND tl.is_current)) FILTER(WHERE l.document_id IS NULL),false) AS missing_maintained`
+    : `false AS missing_maintained`;
   return `/* ordinary-document:totals:transfers */ WITH matched AS MATERIALIZED (SELECT h.id,h.status FROM ${transferFrom} WHERE ${p.where()}),
     effective AS (SELECT h.id FROM matched h WHERE ${eff}),
     header_totals AS (SELECT count(*)::text AS exact_total FROM matched),
-    line_totals AS (SELECT coalesce(sum(${maintained ? 'l.total_quantity' : 'l.quantity::numeric'}),0)::text AS total_quantity FROM effective h ${maintained ? 'LEFT JOIN naijue_erp.transfer_maintained_totals_v1 l ON l.document_id=h.id' : 'JOIN naijue_erp.transfer_line l ON l.transfer_id=h.id AND l.is_current'})
-    SELECT t.exact_total,q.total_quantity FROM header_totals t CROSS JOIN line_totals q`;
+    line_totals AS (SELECT ${missingExpr},coalesce(sum(${maintained ? 'l.total_quantity' : 'l.quantity::numeric'}),0)::text AS total_quantity FROM effective h ${maintained ? 'LEFT JOIN naijue_erp.transfer_maintained_totals_v1 l ON l.document_id=h.id' : 'JOIN naijue_erp.transfer_line l ON l.transfer_id=h.id AND l.is_current'})
+    SELECT t.exact_total,q.missing_maintained,q.total_quantity FROM header_totals t CROSS JOIN line_totals q`;
 }
 /** New ordinary-only adapter. No Pool ownership, listener, schema issuer, mutation, persistent cache,
  * receipt scan, source reconciliation or cross-request transaction. Scripted tests are not PG engine proof. */
@@ -461,8 +466,14 @@ export class PostgresOrdinaryDocumentListReader {
       'DOCUMENT_READ_CHANGED', 'Ordinary page changed; refresh the page before reading totals');
     const runTotals = async () => {
       const maintained = this.#options.profile === 'source-confirmed-unified-native-v1' && await maintainedTotalsAvailable(query, kind);
-      const sql = kind === 'sales' ? salesTotalsSql(p, maintained, parameters.filter.statuses) : transferTotalsSql(p, maintained, parameters.filter.statuses);
-      return one(await query(sql, p.values));
+      const buildSql = (useMaintained: boolean) => kind === 'sales'
+        ? salesTotalsSql(p, useMaintained, parameters.filter.statuses)
+        : transferTotalsSql(p, useMaintained, parameters.filter.statuses);
+      const first = one(await query(buildSql(maintained), p.values));
+      if (maintained && first.missing_maintained === true) {
+        return one(await query(buildSql(false), p.values));
+      }
+      return first;
     };
     const row = this.#mvccCache
       ? await this.#mvccCache.getOrCompute(query, dom, `ord:tot:${kind}`, JSON.stringify([context.queryIdentity, parameters.filter.statuses]), runTotals)

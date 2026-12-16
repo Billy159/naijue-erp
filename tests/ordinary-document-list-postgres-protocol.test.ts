@@ -413,9 +413,65 @@ test('maintained EXACT27 totals use only certified source and preserve original 
         if (mode === 'certified') {
             assert.ok(sql.includes(`JOIN naijue_erp.sales_maintained_totals_v1 l ON l.document_id=h.id`));
             assert.ok(sql.includes('unknown_count>0'));
+            assert.ok(sql.includes('missing_maintained'));
         }
         else
             assert.ok(sql.includes(`JOIN naijue_erp.sales_line l ON l.sales_id=h.id AND l.is_current`));
+    }
+});
+test('maintained EXACT27 totals fall back to live line aggregation when any matched document with lines is missing from maintained totals', async () => {
+    // Sales fallback
+    {
+        const c = new Client();
+        c.maintainedInstalled = true;
+        c.maintainedCertified = true;
+        c.exactTotal = '2';
+        c.pageRows = [salesRow(), salesRow({ id: id(15), number: '新单0015', quantity: '11', incoming_quantity: '0', outgoing_quantity: '11' })];
+        const f = nativeInitial(c);
+        const page = await f.readSalesList(sales());
+        c.totals = {
+            exact_total: '2', missing_maintained: true, quantity: '35', incoming_quantity: '0', outgoing_quantity: '35',
+            gross_amount: '19555.00', order_discount: '0.00', net_due: '19555.00',
+        };
+        c.onQuery = sql => {
+            if (sql.includes('ordinary-document:totals:sales') && sql.includes('JOIN naijue_erp.sales_line l ON l.sales_id=h.id AND l.is_current')) {
+                c.totals = {
+                    exact_total: '2', missing_maintained: false, quantity: '46', incoming_quantity: '0', outgoing_quantity: '46',
+                    gross_amount: '19555.00', order_discount: '0.00', net_due: '19555.00',
+                };
+            }
+        };
+        const answer = await f.readSalesTotals({ ...sales(), parameters: { filter: salesFilter, expectedRevision: page.readRevision } });
+        assert.equal(answer.totals.quantity, 46n);
+        assert.equal(answer.totals.netDue, 1955500n);
+        const totalsCalls = c.calls.filter(x => x.sql.includes('ordinary-document:totals:sales'));
+        assert.equal(totalsCalls.length, 2);
+        assert.ok(totalsCalls[0]!.sql.includes('sales_maintained_totals_v1'));
+        assert.ok(totalsCalls[0]!.sql.includes('missing_maintained'));
+        assert.ok(totalsCalls[1]!.sql.includes('JOIN naijue_erp.sales_line l ON l.sales_id=h.id AND l.is_current'));
+    }
+    // Transfer fallback
+    {
+        const c = new Client();
+        c.maintainedInstalled = true;
+        c.maintainedCertified = true;
+        c.exactTotal = '2';
+        c.pageRows = [transferRow(), transferRow({ id: id(15), number: '新调0015', quantity: '8' })];
+        const f = nativeInitial(c);
+        const page = await f.readTransferList(transfer());
+        c.totals = { exact_total: '2', missing_maintained: true, total_quantity: '2' };
+        c.onQuery = sql => {
+            if (sql.includes('ordinary-document:totals:transfers') && sql.includes('JOIN naijue_erp.transfer_line l ON l.transfer_id=h.id AND l.is_current')) {
+                c.totals = { exact_total: '2', missing_maintained: false, total_quantity: '10' };
+            }
+        };
+        const answer = await f.readTransferTotals({ ...transfer(), parameters: { filter: transferFilter, expectedRevision: page.readRevision } });
+        assert.equal(answer.totals.totalQuantity, 10n);
+        const totalsCalls = c.calls.filter(x => x.sql.includes('ordinary-document:totals:transfers'));
+        assert.equal(totalsCalls.length, 2);
+        assert.ok(totalsCalls[0]!.sql.includes('transfer_maintained_totals_v1'));
+        assert.ok(totalsCalls[0]!.sql.includes('missing_maintained'));
+        assert.ok(totalsCalls[1]!.sql.includes('JOIN naijue_erp.transfer_line l ON l.transfer_id=h.id AND l.is_current'));
     }
 });
 test('ordinary sales list projects current category names for cutoff history without inventing quantities', async () => {
