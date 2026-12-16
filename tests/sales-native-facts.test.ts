@@ -46,6 +46,36 @@ test("native sales rules: unknown minimum is not known absent; exact minimum rem
   await rules.assertReferencesAndEconomics(asDoc, txFacts({ ...facts, actorRole: "FINANCE", products: [{ ...facts.products[0]!, minimumPrice: minorAmount("126") }] }));
   await rules.assertReferencesAndEconomics(asDoc, txFacts({ ...facts, actorRole: "SALESPERSON", actorHasFinanceRole: true, products: [{ ...facts.products[0]!, minimumPrice: minorAmount("126") }] }));
   await rules.assertReferencesAndEconomics(asDoc, txFacts({ ...facts, actorRole: "ADMIN", products: [{ ...facts.products[0]!, minimumPrice: minorAmount("126") }] }));
+  // Post-orderDiscount (抹零) below-minimum, gift, zero-price, and return blocks for pure SALESPERSON
+  const discountedDraft = {
+    ...draft,
+    header: { ...draft.header, orderDiscount: minorAmount("1"), netDue: minorAmount((draft.header.grossAmount - 1n).toString()) },
+    lines: draft.lines.map((l, idx) => idx === 0 ? { ...l, allocatedDiscount: minorAmount("1") } : l),
+    settlements: draft.settlements.map((s, idx) => idx === 0 ? { ...s, amount: minorAmount((s.amount - 1n).toString()) } : s),
+  };
+  const discountedDoc = { ...discountedDraft, header: { ...discountedDraft.header, status: "DRAFT" as const, version: version(1), createdByAccountId: null, createdHallId: null, createdAt: null, updatedAt: null, approvedByAccountId: null, approvedAt: null, responsibleStaffId: null } };
+  await assert.rejects(
+    async () => rules.assertReferencesAndEconomics(discountedDoc, txFacts({ ...facts, actorRole: "SALESPERSON", products: [{ ...facts.products[0]!, minimumPrice: minorAmount("125") }] })),
+    { code: "BELOW_MINIMUM_PRICE" },
+  );
+  await rules.assertReferencesAndEconomics(discountedDoc, txFacts({ ...facts, actorRole: "WAREHOUSE", products: [{ ...facts.products[0]!, minimumPrice: minorAmount("125") }] }));
+  const giftDoc = {
+    ...asDoc,
+    header: { ...asDoc.header, grossAmount: minorAmount("0"), orderDiscount: minorAmount("0"), netDue: minorAmount("0") },
+    lines: asDoc.lines.map(l => ({ ...l, dealPrice: minorAmount("0"), lineAmount: minorAmount("0"), allocatedDiscount: minorAmount("0"), isGift: true })),
+    settlements: [],
+  };
+  await assert.rejects(async () => rules.assertReferencesAndEconomics(giftDoc, txFacts({ ...facts, actorRole: "SALESPERSON" })), { code: "SALESPERSON_GIFT_OR_ZERO_PRICE_APPROVE_FORBIDDEN" });
+  await rules.assertReferencesAndEconomics(giftDoc, txFacts({ ...facts, actorRole: "FINANCE" }));
+  await rules.assertReferencesAndEconomics(giftDoc, txFacts({ ...facts, actorRole: "SALESPERSON", actorHasFinanceRole: true }));
+  const returnDoc = {
+    ...asDoc,
+    header: { ...asDoc.header, businessType: "RETURN" as const, grossAmount: minorAmount("-250"), orderDiscount: minorAmount("0"), netDue: minorAmount("-250") },
+    lines: asDoc.lines.map(l => ({ ...l, quantity: quantity("-2"), lineAmount: minorAmount("-250"), allocatedDiscount: minorAmount("0") })),
+    settlements: asDoc.settlements.map(s => ({ ...s, direction: "REFUND" as const, amount: minorAmount("250") })),
+  };
+  await rules.assertReferencesAndEconomics(returnDoc, txFacts({ ...facts, actorRole: "SALESPERSON" }));
+  await rules.assertReferencesAndEconomics(returnDoc, txFacts({ ...facts, actorRole: "ADMIN" }));
   await rules.assertDraftChange(undefined, draft, txFacts(facts));
 });
 test("native sales rules: enabled same-hall refs and actual method are required; staff role/hall and account hall are not invented", async () => {

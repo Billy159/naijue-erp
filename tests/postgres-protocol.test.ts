@@ -613,8 +613,8 @@ test("pg protocol sales provenance defense: INSERT creator must be the receipt a
   }
 });
 
-test("pg protocol sales authorization: approval uses the locked stored creator, not the selected salesperson", async () => {
-  const source = storedDocument(); const other = { ...source, header: { ...source.header, createdByAccountId: sid("account", 99), salespersonId: sid("staff", 16) } };
+test("pg protocol sales authorization: cross-hall approval uses the locked stored creator and hall, not the selected salesperson", async () => {
+  const source = storedDocument(); const other = { ...source, header: { ...source.header, hallId: sid("hall", 99), createdByAccountId: sid("account", 99), salespersonId: sid("staff", 16) } };
   const command = approve(); const client = new ProtocolClient([begin(), ...receiptRead(command), ...salesRead(other), ...identityRead(), rollback()]);
   await assert.rejects(() => actionService(client).execute(command), { code: "FORBIDDEN" });
   assert.ok(client.calls.every(call => !/^(INSERT|UPDATE|DELETE)/.test(call.sql))); client.done();

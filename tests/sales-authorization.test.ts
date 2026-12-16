@@ -22,18 +22,26 @@ const save = (requestKey = "save") => ({ action: "SAVE" as const, actor, request
 
 test("sales action policy: exact salesperson hall/creator matrix is independent of document state", () => {
   for (const status of ["DRAFT", "APPROVED", "VOID"] as const) {
-    const mine = document({ status }); const other = document({ status, createdByAccountId: sid("account", 99) });
+    const mine = document({ status });
+    const otherSameHall = document({ status, createdByAccountId: sid("account", 99) });
+    const mineCrossHall = document({ status, hallId: sid("hall", 99) });
+    const otherCrossHall = document({ status, hallId: sid("hall", 99), createdByAccountId: sid("account", 99) });
     for (const action of actions) {
-      if (action === "APPROVE" || action === "UNAPPROVE") assert.throws(() => assertSalesActionAllowed(actor, action, mine, syntheticSalesIdentity()), { code: "FORBIDDEN" });
+      if (action === "UNAPPROVE") assert.throws(() => assertSalesActionAllowed(actor, action, mine, syntheticSalesIdentity()), { code: "FORBIDDEN" });
       else assert.doesNotThrow(() => assertSalesActionAllowed(actor, action, mine, syntheticSalesIdentity()));
-      assert.throws(() => assertSalesActionAllowed(actor, action, other, syntheticSalesIdentity()), { code: "FORBIDDEN" });
-      if (action === "APPROVE" || action === "UNAPPROVE") assert.throws(() => assertSalesActionAllowed(actor, action, document({ status, hallId: sid("hall", 99) }), syntheticSalesIdentity()), { code: "FORBIDDEN" });
-      else assert.doesNotThrow(() => assertSalesActionAllowed(actor, action, document({ status, hallId: sid("hall", 99) }), syntheticSalesIdentity()));
+
+      if (action === "APPROVE") assert.doesNotThrow(() => assertSalesActionAllowed(actor, action, otherSameHall, syntheticSalesIdentity()));
+      else assert.throws(() => assertSalesActionAllowed(actor, action, otherSameHall, syntheticSalesIdentity()), { code: "FORBIDDEN" });
+
+      if (action === "UNAPPROVE") assert.throws(() => assertSalesActionAllowed(actor, action, mineCrossHall, syntheticSalesIdentity()), { code: "FORBIDDEN" });
+      else assert.doesNotThrow(() => assertSalesActionAllowed(actor, action, mineCrossHall, syntheticSalesIdentity()));
+
+      assert.throws(() => assertSalesActionAllowed(actor, action, otherCrossHall, syntheticSalesIdentity()), { code: "FORBIDDEN" });
     }
   }
   assert.throws(() => assertSalesActionAllowed(actor, "APPROVE", syntheticDraft(), syntheticSalesIdentity()), { code: "FORBIDDEN" });
-  // Salesperson selection is a business reference, never the creator account.
-  assert.throws(() => assertSalesActionAllowed(actor, "APPROVE", document({ salespersonId: sid("staff", 16), createdByAccountId: sid("account", 99) }), syntheticSalesIdentity()), { code: "FORBIDDEN" });
+  // Salesperson selection is a business reference, never grants cross-hall approval on colleague's draft.
+  assert.throws(() => assertSalesActionAllowed(actor, "APPROVE", document({ hallId: sid("hall", 99), salespersonId: sid("staff", 16), createdByAccountId: sid("account", 99) }), syntheticSalesIdentity()), { code: "FORBIDDEN" });
 });
 
 test("sales action policy: ADMIN and WAREHOUSE may act across halls, including a genuine null current hall", () => {
@@ -92,7 +100,7 @@ test("sales transaction authorization: service preserves true creator, checks pr
   assert.equal(f.document().header.createdByAccountId, created.createdByAccountId);
 });
 
-test("sales transaction authorization: salesperson cannot save, void, approve, or unapprove a colleague's draft", async () => {
+test("sales transaction authorization: salesperson cannot save or void colleague's draft, can approve same-hall colleague draft, cannot approve cross-hall colleague draft", async () => {
   const f = actionFixture(syntheticSalesIdentity({ role: "ADMIN" }));
   const colleague = { ...actor, accountId: sid("account", 99) };
   f.store.seedIdentity(syntheticSalesIdentity({ ...colleague, role: "SALESPERSON" }));
@@ -100,18 +108,19 @@ test("sales transaction authorization: salesperson cannot save, void, approve, o
   f.store.seedIdentity(syntheticSalesIdentity());
   const before = f.store.snapshot();
   await assert.rejects(() => f.service.execute({ action: "SAVE", actor, requestKey: "edit", expectedVersion: version(1), draft: syntheticDraft() }), { code: "FORBIDDEN" });
-  await assert.rejects(() => f.service.execute({ action: "APPROVE", actor, requestKey: "approve", expectedVersion: version(1), salesId: ids.sales }), { code: "FORBIDDEN" });
   await assert.rejects(() => f.service.execute({ action: "VOID", actor, requestKey: "void", expectedVersion: version(1), salesId: ids.sales }), { code: "FORBIDDEN" });
   assert.deepEqual(f.store.snapshot(), before); assert.equal(f.document().header.createdByAccountId, colleague.accountId);
-  await f.service.execute({ action: "VOID", actor: colleague, requestKey: "owner-void", expectedVersion: version(1), salesId: ids.sales }); assert.equal(f.balance(), 0n);
+  // Same-hall colleague draft CAN be approved by another salesperson in the same hall, but not unapproved or batch-approved
+  await assert.rejects(() => f.service.execute({ action: "APPROVE", actor, requestKey: "batch-sp", expectedVersion: version(1), salesId: ids.sales, batchApprove: true }), { code: "FORBIDDEN" });
+  const approved = await f.service.execute({ action: "APPROVE", actor, requestKey: "approve", expectedVersion: version(1), salesId: ids.sales });
+  assert.equal(approved.status, "APPROVED");
+  await assert.rejects(() => f.service.execute({ action: "UNAPPROVE", actor, requestKey: "unapprove", expectedVersion: approved.version, salesId: ids.sales }), { code: "FORBIDDEN" });
 });
 
-test("sales transaction authorization: replay remains recoverable after approval, but current identity is rechecked", async () => {
+test("sales transaction authorization: replay remains recoverable after approval, and salesperson can approve own draft but never unapprove", async () => {
   const f = actionFixture(); const command = save(); const saved = await f.service.execute(command);
-  await assert.rejects(() => f.service.execute({ action: "APPROVE", actor, requestKey: "sp-approve", expectedVersion: version(1), salesId: ids.sales }), { code: "FORBIDDEN" });
-  const warehouseActor: ActorContext = { accountId: sid("account", 98), hallId: null };
-  f.store.seedIdentity(syntheticSalesIdentity({ accountId: warehouseActor.accountId, role: "WAREHOUSE", hallId: null, hallEnabled: null }));
-  const approved = await f.service.execute({ action: "APPROVE", actor: warehouseActor, requestKey: "approve", expectedVersion: version(1), salesId: ids.sales });
+  const approved = await f.service.execute({ action: "APPROVE", actor, requestKey: "sp-approve", expectedVersion: version(1), salesId: ids.sales });
+  assert.equal(approved.status, "APPROVED");
   const before = f.store.snapshot(); assert.deepEqual(await f.service.execute(command), saved); assert.deepEqual(f.store.snapshot(), before);
   await assert.rejects(() => f.service.execute({ action: "UNAPPROVE", actor, requestKey: "unapprove", expectedVersion: approved.version, salesId: ids.sales }), { code: "FORBIDDEN" });
   await assert.rejects(() => f.service.execute({ ...command, requestKey: "edit-approved", expectedVersion: approved.version }), { code: "INVALID_STATE" });

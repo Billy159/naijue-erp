@@ -90,7 +90,9 @@ export function formatBatchApproveError(docLabel: string, error: DomainError): s
     case "DOCUMENT_NOT_FOUND":
       return `未找到该${docLabel}，可能已被删除或移除。`;
     case "BELOW_MINIMUM_PRICE":
-      return "有商品成交单价低于最低售价，营业员无法审核，请联系仓库人员、财务人员或管理员审核。";
+      return "有商品成交单价（含抹零折算）低于最低售价，营业员无法审核，请联系仓库人员、财务人员或管理员审核。";
+    case "SALESPERSON_GIFT_OR_ZERO_PRICE_APPROVE_FORBIDDEN":
+      return "单据包含赠品或 0 元商品，营业员无法审核，请联系仓库人员、财务人员或管理员审核。";
     case "INSUFFICIENT_STOCK":
       return "有商品当前库存不足，且出库营业厅不允许负库存审核，请打开单据查看各款库存后再处理。";
     case "NEGATIVE_STOCK_CONFIRMATION_REQUIRED":

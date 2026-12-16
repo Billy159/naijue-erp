@@ -34,9 +34,11 @@ function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesRefere
   const accounts = new Map(facts.paymentAccounts.map(row => [row.id, row])); const retained = new Map(facts.retainedLines.map(row => [row.id, row]));
   requireDomain(skus.size === facts.skus.length && products.size === facts.products.length && accounts.size === facts.paymentAccounts.length
     && retained.size === facts.retainedLines.length, "INVALID_NATIVE_SALES_FACTS", "Repeated native fact identities are not accepted");
+  const isRestrictedSalesperson = facts.actorRole === "SALESPERSON" && facts.actorHasFinanceRole !== true;
   return {
     sku: id => skus.get(id), productPricing: id => products.get(id),
-    enforceMinimumPriceOnApprove: (facts.actorRole === "SALESPERSON" && facts.actorHasFinanceRole !== true) || facts.actorRole === undefined,
+    enforceMinimumPriceOnApprove: isRestrictedSalesperson || facts.actorRole === undefined,
+    forbidGiftAndZeroPriceOnApprove: isRestrictedSalesperson,
     assertDocumentReferences(proposed) {
       const h = proposed.header;
       const retainedHall = retainedHallProof !== undefined && previous !== undefined && h.hallId === previous.header.hallId && h.warehouseId === previous.header.warehouseId;

@@ -320,7 +320,10 @@ export function SalesEditableBodyV2(p: {
 
   const nonRetail = isNonRetailCustomer(draft.customer);
   const creditStatus = useMemo(() => computeSalesCreditStatus(draft.customer, money, draft.isCutoffHistory), [draft.customer, money, draft.isCutoffHistory]);
-  const belowMinRows = useMemo(() => findBelowMinimumMatrixRows(draft.rows.map(r => ({ ...r, key: r.id }))), [draft.rows]);
+  const belowMinRows = useMemo(
+    () => findBelowMinimumMatrixRows(draft.rows.map(r => ({ ...r, key: r.id })), draft.orderDiscount, draft.businessType),
+    [draft.rows, draft.orderDiscount, draft.businessType],
+  );
   const belowMinKeySet = useMemo(() => new Set(belowMinRows.map(b => b.rowKey)), [belowMinRows]);
   const showBelowMinWarning = belowMinRows.length > 0 && (p.caps.hideWholesalePrices || !nonRetail);
 
@@ -494,9 +497,9 @@ export function SalesEditableBodyV2(p: {
           <>
             {showBelowMinWarning ? (
               <UiAlertBar tone={p.caps.blockBelowMinimumApprove ? 'danger' : 'warning'} label="最低售价">
-                {belowMinRows.map(b => `${b.productLabel} 成交价 ¥${b.dealPrice} 低于最低售价 ¥${b.minimumPrice}`).join('；')}。
+                {belowMinRows.map(b => `${b.productLabel} ${b.afterOrderDiscount ? '抹零折算价' : '成交价'} ¥${b.dealPrice} 低于最低售价 ¥${b.minimumPrice}`).join('；')}。
                 {p.caps.blockBelowMinimumApprove
-                  ? '可先点击「保存」存为草稿，需仓库人员或管理员审核通过。'
+                  ? '营业员无法审核，可调整价格或先点击「保存」存为草稿，再联系仓库人员、财务或管理员审核。'
                   : '请确认价格无误后再保存或审核。'}
               </UiAlertBar>
             ) : null}
@@ -765,7 +768,7 @@ export function SalesEditableBodyV2(p: {
                               <span
                                 className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right${stockHint.blocking ? '' : ' nj-err-bubble--warning'}`}
                                 role="status"
-                                title={`${draft.warehouse?.name ?? '当前出库仓'}库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件；负库存仍可正常保存草稿，审核时需二次确认`}
+                                title={`${draft.warehouse?.name ?? '当前出库仓'}库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件；${p.caps.restrictSpecialApprove ? '负库存仍可保存草稿，营业员无法负库存审核，请联系仓库人员、财务或管理员审核' : '负库存仍可正常保存草稿，审核时需二次确认'}`}
                               >
                                 库存 {stockHint.currentStock} 件（可保存）
                               </span>

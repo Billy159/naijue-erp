@@ -3,6 +3,7 @@ import { sourceConfirmedCreateDocumentNumber } from './runtime-document-number.t
 import { businessDate, entityId } from '../../domain/src/values.ts';
 import { applyInventoryEntry, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import { requireDomain } from "../../domain/src/errors.ts";
+import { isSalespersonOnly } from "../../domain/src/roles.ts";
 import { planDocumentInventoryTransition } from "../../domain/src/document-inventory-effects.ts";
 import type { DocumentInventoryPriorEvidence } from "../../domain/src/document-inventory-effects.ts";
 import { planTransferEffects } from "../../domain/src/inventory.ts";
@@ -97,8 +98,9 @@ export function createTransferService(dependencies: TransferDependencies): {
         requireDomain(!Number.isNaN(Date.parse(timestamp)) && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp), "INVALID_ACTION_TIME", "A real action time with timezone is required");
       }
       const operationId = preparedOperationId ?? newId("operation");
-      const actionStaffId = (command.action === "APPROVE" || (command.action === "SAVE" && previous === undefined))
-        ? (await tx.getCurrentTransferIdentity?.(command.actor.accountId))?.staffId ?? null : null;
+      const currentIdentity = (command.action === "APPROVE" || (command.action === "SAVE" && previous === undefined))
+        ? await tx.getCurrentTransferIdentity?.(command.actor.accountId) : undefined;
+      const actionStaffId = currentIdentity?.staffId ?? null;
       const ledgerEntryIds: EntityId<"ledger">[] = [];
       let next: TransferDocument;
       if (command.action === "SAVE") {
@@ -153,7 +155,20 @@ export function createTransferService(dependencies: TransferDependencies): {
         await assertPostingCoverage(tx, effects);
         if (command.action === "APPROVE") {
           await references.assertLockedBalances?.(tx, command.action, next);
-          await assertApprovalNegativeStockPolicy(tx, effects, command.confirmNegativeStock === true);
+          const disallowNegativeStock = currentIdentity !== undefined
+            ? isSalespersonOnly(currentIdentity)
+            : command.actor.role === "SALESPERSON";
+          await assertApprovalNegativeStockPolicy(
+            tx,
+            effects,
+            command.confirmNegativeStock === true,
+            disallowNegativeStock
+              ? {
+                disallowNegativeStock: true,
+                disallowMessage: "调出仓库存不足，营业员无法进行负库存审核，请联系仓库人员或管理员处理",
+              }
+              : undefined,
+          );
         }
         requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
         for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }

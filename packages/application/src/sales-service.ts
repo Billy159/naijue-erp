@@ -6,7 +6,7 @@ import { businessDate } from '../../domain/src/values.ts';
 import { applyInventoryEntry, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../domain/src/documents.ts";
 import { DomainError, requireDomain } from "../../domain/src/errors.ts";
-import { hasAnyStaffRole } from "../../domain/src/roles.ts";
+import { hasAnyStaffRole, isSalespersonOnly } from "../../domain/src/roles.ts";
 import type { InventoryLedgerRow } from "../../domain/src/inventory.ts";
 import { checkedQuantity, entityId, minorAmount, nextVersion, version } from "../../domain/src/values.ts";
 import type { EntityId } from "../../domain/src/values.ts";
@@ -223,7 +223,18 @@ export function createSalesService(dependencies: SalesDependencies): {
           const effects: readonly InventoryLedgerRow[] = posting.ledgerIntents.map(({ intentKey: _intentKey, ...intent }) => ({ ...intent, id: newId("ledger"), postedAt: timestamp }));
           await assertPostingCoverage(tx, effects);
           if (command.action === "APPROVE") {
-            await assertApprovalNegativeStockPolicy(tx, effects, command.confirmNegativeStock === true);
+            const disallowNegativeStock = currentIdentity !== undefined && isSalespersonOnly(currentIdentity);
+            await assertApprovalNegativeStockPolicy(
+              tx,
+              effects,
+              command.confirmNegativeStock === true,
+              disallowNegativeStock
+                ? {
+                  disallowNegativeStock: true,
+                  disallowMessage: "出库仓库存不足，营业员无法进行负库存审核，请先保存草稿并联系仓库人员、财务人员或管理员审核",
+                }
+                : undefined,
+            );
           }
           requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
           for (const entry of effects) { await applyInventoryEntry(tx, entry); entryIds.push(entry.id); }

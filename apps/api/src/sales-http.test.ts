@@ -309,15 +309,10 @@ test("SYNTHETIC HTTP native action policy: unseeded/disabled/changed current ide
   }
 });
 
-test("SYNTHETIC HTTP native action policy: original SAVE receipt remains accessible after APPROVE, salesperson cannot APPROVE or UNAPPROVE", async t => {
+test("SYNTHETIC HTTP native action policy: original SAVE receipt remains accessible after APPROVE, salesperson can APPROVE own draft but cannot UNAPPROVE", async t => {
   const policy = createSalesActionAuthorization(); const f = await setup(t, { authorize: policy.assertAllowed }); f.store.seedIdentity(syntheticSalesIdentity());
   const saved = await f.post(save()); assert.equal(saved.statusCode, 200);
-  assert.equal((await f.command("APPROVE", 1, "sp-approve")).statusCode, 403);
-  const warehouseActor = { accountId: sid("account", 98), hallId: null };
-  f.store.seedIdentity(syntheticSalesIdentity({ accountId: warehouseActor.accountId, role: "WAREHOUSE", hallId: null, hallEnabled: null }));
-  f.authenticateAs(warehouseActor);
-  const approved = await f.command("APPROVE", 1); assert.equal(approved.statusCode, 200);
-  f.authenticateAs(actor);
+  const approved = await f.command("APPROVE", 1, "sp-approve"); assert.equal(approved.statusCode, 200);
   const before = f.store.snapshot();
   const recovered = await f.app.inject({ url: "/sales/receipts/save" }); assert.equal(recovered.statusCode, 200); assert.deepEqual(recovered.json().result, saved.json());
   assert.deepEqual((await f.post(save())).json(), saved.json());
@@ -326,7 +321,7 @@ test("SYNTHETIC HTTP native action policy: original SAVE receipt remains accessi
   assert.deepEqual(f.store.snapshot(), before);
 });
 
-test("SYNTHETIC HTTP native action policy: colleague-owned draft cannot be edited, voided, or approved by another salesperson", async t => {
+test("SYNTHETIC HTTP native action policy: colleague-owned draft cannot be edited or voided by another salesperson, cross-hall colleague draft cannot be approved, same-hall colleague draft can be approved", async t => {
   const policy = createSalesActionAuthorization(); const f = await setup(t, { authorize: policy.assertAllowed });
   const colleague = { ...actor, accountId: sid("account", 99) }; f.store.seedIdentity(syntheticSalesIdentity(colleague)); f.authenticateAs(colleague);
   assert.equal((await f.post(save())).statusCode, 200);
@@ -334,11 +329,10 @@ test("SYNTHETIC HTTP native action policy: colleague-owned draft cannot be edite
   const changed = draft(); changed.header.salespersonId = sid("staff", 16);
   const before = f.store.snapshot();
   assert.equal((await f.post(save(changed, "edit", 1))).statusCode, 403);
-  assert.equal((await f.command("APPROVE", 1)).statusCode, 403);
   assert.equal((await f.command("VOID", 1)).statusCode, 403);
   assert.equal(f.document().header.createdByAccountId, colleague.accountId); assert.deepEqual(f.store.snapshot(), before);
-  f.authenticateAs(colleague);
-  assert.equal((await f.command("VOID", 1)).statusCode, 200); assert.equal(f.balance(), 0n);
+  assert.equal((await f.command("APPROVE", 1)).statusCode, 200);
+  assert.equal((await f.command("UNAPPROVE", 2)).statusCode, 403);
 });
 
 test("SYNTHETIC HTTP transaction forwarding: receipt recovery receives the same transaction as its receipt and target reads", async t => {

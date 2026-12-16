@@ -67,25 +67,33 @@ export function downloadSalesWorkbook(detail: SalesDetailDto): void {
 export function findBelowMinimumDetailLines(detail: SalesDetailDto): readonly SalesBelowMinimumItem[] {
   const out: SalesBelowMinimumItem[] = [];
   for (const line of detail.document.lines) {
-    if (line.isGift === true || BigInt(line.quantity) <= 0n) continue;
+    const qty = BigInt(line.quantity);
+    if (line.isGift === true || qty <= 0n) continue;
     const minRaw = detail.lineMinimumPrices?.[line.id];
     if (!minRaw) continue;
     const minMinor = parseYuanToMinor(minRaw);
+    if (minMinor === null) continue;
     const dealMinor = BigInt(line.dealPrice);
-    if (minMinor !== null && dealMinor < minMinor) {
+    const allocatedMinor = line.allocatedDiscount ? BigInt(line.allocatedDiscount) : 0n;
+    const netLineAmount = BigInt(line.lineAmount) - allocatedMinor;
+    const directBelow = dealMinor < minMinor;
+    const afterDiscountBelow = !directBelow && netLineAmount < minMinor * qty;
+    if (directBelow || afterDiscountBelow) {
       const code = line.snapshot.productCode ?? '';
       const name = line.snapshot.productName ?? '';
       const spec = [line.snapshot.colorName, line.snapshot.fitName, line.snapshot.sizeName].filter(Boolean).join(' · ');
       const title = `${code} ${name}`.trim();
+      const shownMinor = directBelow ? dealMinor : netLineAmount / qty;
       out.push({
         rowKey: line.id,
         productCode: code,
         productName: name,
         ...(spec ? { specLabel: spec } : {}),
         productLabel: spec ? `${title}（${spec}）` : title,
-        dealPrice: salesInputMoney(line.dealPrice),
+        dealPrice: salesInputMoney(shownMinor.toString()),
         minimumPrice: minRaw,
-        diffAmount: formatMinorToYuan(minMinor - dealMinor),
+        diffAmount: formatMinorToYuan(minMinor - shownMinor),
+        ...(afterDiscountBelow ? { afterOrderDiscount: true } : {}),
       });
     }
   }

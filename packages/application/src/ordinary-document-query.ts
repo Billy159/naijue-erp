@@ -1,8 +1,10 @@
 import type { DocumentCategorySummary, DocumentProductSummary, SalesQueryFilter, SalesSummary, SalesSummaryQuantities } from './sales-query-ports.ts';
 import type { TransferQueryFilter, TransferSummary } from './transfer-query-ports.ts';
+export type DraftApprovalFlag = 'BELOW_MINIMUM_PRICE' | 'GIFT_OR_ZERO' | 'INSUFFICIENT_STOCK';
 export interface OrdinaryDocumentIdentity {
   readonly dataset: 'LIVE'; readonly batchId: null; readonly documentId: string; readonly effectiveVersion: number;
   readonly productSummary: DocumentProductSummary; readonly categorySummary: DocumentCategorySummary;
+  readonly draftApprovalFlags?: readonly DraftApprovalFlag[];
 }
 export type OrdinarySalesSummary = SalesSummary & OrdinaryDocumentIdentity & { readonly currentPureReturn?: true; readonly currentCategoryNames?: readonly string[] };
 export type OrdinaryTransferSummary = TransferSummary & OrdinaryDocumentIdentity;

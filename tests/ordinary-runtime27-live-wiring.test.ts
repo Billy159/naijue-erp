@@ -65,7 +65,7 @@ test('runtime27 ordinary count and page bind one authorized snapshot; only the v
     assert.deepEqual(nativeTables(count.sql), new Set(['sales_header']));
     assert.doesNotMatch(count.sql, /import_|audit_change|operation_receipt|historical_hall|LIMIT|OFFSET/i);
     for (const table of nativeTables(page.sql))
-        assert.ok(['sales_header', 'sales_line', 'hall', 'warehouse', 'customer', 'staff', 'sku', 'product', 'product_category'].includes(table), `unexpected source/table lookup: ${table}`);
+        assert.ok(['sales_header', 'sales_line', 'hall', 'warehouse', 'customer', 'staff', 'sku', 'product', 'product_category', 'inventory_balance'].includes(table), `unexpected source/table lookup: ${table}`);
     assert.doesNotMatch(page.sql, /\b(?:import_source\w*|raw_fields|source_file|history_(?:sales|transfer)\w*)\b|\bFOR (?:UPDATE|SHARE)\b/i);
 });
 test('runtime27 ordinary transfer list binds contiguous SQL parameters for SALESPERSON without unused accountId hole', async () => {

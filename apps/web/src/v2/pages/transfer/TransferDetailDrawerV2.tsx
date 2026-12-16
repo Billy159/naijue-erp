@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
+import { effectiveOperationalRole, isSalespersonOnly } from '../../../../../../packages/domain/src/roles.ts';
 import { entityId, quantity } from '../../../../../../packages/domain/src/values.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { transferProposalLineIdentity, transferProposalRowKey } from '../../../current-form/transfer-proposal.ts';
@@ -374,7 +374,7 @@ export function TransferDetailDrawerV2(p: {
         if (after < 0n) {
           (result[entry.rowKey] ??= {})[entry.sizeId] = {
             text: `当前库存 ${curStr} 件`,
-            tone: stockSnap.allowNegativeStock ? 'warning' : 'danger',
+            tone: (stockSnap.allowNegativeStock && !isSalespersonOnly(principal)) ? 'warning' : 'danger',
             title: `${entry.sizeName} 当前库存 ${curStr} 件，审核后预计 ${after.toString()} 件`,
           };
         }
@@ -401,7 +401,7 @@ export function TransferDetailDrawerV2(p: {
             if (after < 0n) {
               (result[row.key] ??= {})[member.sizeId] = {
                 text: `当前库存 ${curStr} 件`,
-                tone: stockSnap.allowNegativeStock ? 'warning' : 'danger',
+                tone: (stockSnap.allowNegativeStock && !isSalespersonOnly(principal)) ? 'warning' : 'danger',
                 title: `${member.name} 当前库存 ${curStr} 件，审核后预计 ${after.toString()} 件`,
               };
             }
@@ -411,7 +411,7 @@ export function TransferDetailDrawerV2(p: {
       return Object.keys(result).length > 0 ? result : undefined;
     }
     return undefined;
-  }, [activeProposal, activeProposalSnap.draft.from?.id, activeProposalSnap.draft.lines, activeProposalSnap.pendingRows, data, stockSnap]);
+  }, [activeProposal, activeProposalSnap.draft.from?.id, activeProposalSnap.draft.lines, activeProposalSnap.pendingRows, data, stockSnap, principal]);
 
   const finishCreatedToView = useCallback((transferId: string) => {
     stopScan();
@@ -1341,7 +1341,9 @@ export function TransferDetailDrawerV2(p: {
         <p className="td-confirm-lead">
           {negativeStockModal?.allowNegativeStock
             ? <>「<strong>{negativeStockModal.warehouseName}</strong>」共 <strong>{negativeStockModal.items.length}</strong> 款商品审核后将变为负库存，请核对后确认：</>
-            : <>「<strong>{negativeStockModal?.warehouseName ?? '当前调出仓'}</strong>」不允许负库存审核，调拨单已存为草稿，请补货或调整数量：</>}
+            : isSalespersonOnly(principal)
+              ? <>「<strong>{negativeStockModal?.warehouseName ?? '当前调出仓'}</strong>」库存不足，营业员不可负库存审核，请联系仓库人员或管理员处理：</>
+              : <>「<strong>{negativeStockModal?.warehouseName ?? '当前调出仓'}</strong>」不允许负库存审核，调拨单已存为草稿，请补货或调整数量：</>}
         </p>
         <div className="td-confirm-table-wrap">
           <table className="td-confirm-table">

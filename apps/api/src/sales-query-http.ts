@@ -43,7 +43,7 @@ export function createSalesQueryHttpPlugin(options: SalesQueryHttpOptions): Fast
         if (detailRoute) observeSalesDetailMode(detailMode);
         const result = detailRoute ? await service.readDetail(actor, request.body, controller.signal, detailMode) : await read(actor, request.body, controller.signal);
         return reply.type("application/json").send(exactJson(
-          url === "/sales/query" ? documentListWire(result, request.headers["x-naijue-document-summary"], options.listProfile, request.headers["x-naijue-document-list"], request.headers["x-naijue-sales-return-display"], request.headers["x-naijue-sales-list-categories"])
+          url === "/sales/query" ? documentListWire(result, request.headers["x-naijue-document-summary"], options.listProfile, request.headers["x-naijue-document-list"], request.headers["x-naijue-sales-return-display"], request.headers["x-naijue-sales-list-categories"], request.headers["x-naijue-document-approval-flags"])
           : url === "/sales/totals/query" ? ordinaryDocumentTotalsWire(result)
           : url === "/sales/detail/query" ? salesDetailWire(result, request.headers["x-naijue-document-summary"], request.headers["x-naijue-sales-detail-pricing"], request.headers["x-naijue-sales-print-catalog"]) : result));
       });
