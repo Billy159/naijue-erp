@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { PgPool } from "../../../../adapters/postgres/src/pg-transactions.ts";
-import { hasAnyPerformancePushChannel, PostgresSalesPerformanceStore } from "../../../../adapters/postgres/src/sales-performance-store.ts";
+import { PostgresSalesPerformanceStore } from "../../../../adapters/postgres/src/sales-performance-store.ts";
 import { findDueScheduledPeriods } from "../../../../packages/application/src/sales-performance-ports.ts";
 import type { RegisteredAuthRoutes } from "./auth-routes.ts";
 import { createSalesPerformanceHttpPlugin } from "../sales-performance-http.ts";
@@ -33,7 +33,7 @@ export function registerSalesPerformanceRoutes(app: FastifyInstance, input: Sale
     running = true;
     try {
       const cfg = await store.getRawConfigForScheduler();
-      if (!hasAnyPerformancePushChannel(cfg) || (!cfg.dailyEnabled && !cfg.weeklyEnabled && !cfg.monthlyEnabled)) return;
+      if (!cfg.webhookUrl || (!cfg.dailyEnabled && !cfg.weeklyEnabled && !cfg.monthlyEnabled)) return;
       const duePeriods = findDueScheduledPeriods(new Date(), cfg.pushTime, { dailyEnabled: cfg.dailyEnabled, weeklyEnabled: cfg.weeklyEnabled, monthlyEnabled: cfg.monthlyEnabled }, CATCHUP_WINDOW_MINUTES);
       for (const period of duePeriods) await store.runScheduledPushIfDue(period, cfg.webhookUrl, cfg.pushTime);
     } catch { /* Scheduler errors are isolated and will retry on the next 60s tick. */ } finally { running = false; }

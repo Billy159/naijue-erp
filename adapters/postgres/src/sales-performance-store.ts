@@ -3,10 +3,10 @@ import { DomainError, requireDomain } from "../../../packages/domain/src/errors.
 import { hasAnyStaffRole, hasStaffRole } from "../../../packages/domain/src/roles.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import {
-  buildWecomMarkdownMessage, buildWxpusherPerformancePayload, formatMinorToMoney, maskWecomWebhookUrl, maskWxpusherAppToken, parsePerformanceMode, parseWxpusherTopicIds, parseWxpusherUids, resolvePerformancePeriod, validatePushTime, validateWecomWebhookUrl, validateWxpusherAppToken,
+  buildWecomMarkdownMessage, formatMinorToMoney, maskWecomWebhookUrl, parsePerformanceMode, resolvePerformancePeriod, validatePushTime, validateWecomWebhookUrl,
   type PerformancePeriodMode, type PerformancePeriodResolved, type PushWecomPerformanceInput, type PushWecomPerformanceResult, type SalesPerformanceHallDetail,
   type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStorePort, type SalesPerformanceStyleItem,
-  type SaveWecomPerformanceSettingsInput, type WecomLastLog, type WecomPerformanceSettingsView, type WxpusherMessagePayload, type WxpusherPushTarget,
+  type SaveWecomPerformanceSettingsInput, type WecomLastLog, type WecomPerformanceSettingsView,
 } from "../../../packages/application/src/sales-performance-ports.ts";
 import { loadActiveAccountIdentitySnapshot } from "./account-identity.ts";
 import { runReadCommittedTransaction, runRepeatableReadSnapshot, type PgPool, type PgQuery } from "./pg-transactions.ts";
@@ -30,7 +30,6 @@ async function assertPerformanceActor(query: PgQuery, actor: ActorContext, admin
   return { accountId: loaded.accountId, role: loaded.primaryRole as PerformanceActor["role"] };
 }
 export type WecomWebhookSender = (webhookUrl: string, markdownContent: string) => Promise<{ ok: boolean; errorMessage: string | null }>;
-export type WxpusherSender = (target: WxpusherPushTarget, payload: WxpusherMessagePayload) => Promise<{ ok: boolean; errorMessage: string | null }>;
 export async function defaultWecomWebhookSender(webhookUrl: string, markdownContent: string): Promise<{ ok: boolean; errorMessage: string | null }> {
   try {
     const res = await fetch(webhookUrl, { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify({ msgtype: "markdown", markdown: { content: markdownContent } }), signal: AbortSignal.timeout(10_000) });
@@ -40,54 +39,14 @@ export async function defaultWecomWebhookSender(webhookUrl: string, markdownCont
     return { ok: true, errorMessage: null };
   } catch (err) { return { ok: false, errorMessage: `发送失败：${(err instanceof Error ? err.message : "网络请求失败").slice(0, 180)}` }; }
 }
-export async function defaultWxpusherSender(target: WxpusherPushTarget, payload: WxpusherMessagePayload): Promise<{ ok: boolean; errorMessage: string | null }> {
-  try {
-    const res = await fetch("https://wxpusher.zjiecode.com/api/send/message", {
-      method: "POST",
-      headers: { "content-type": "application/json; charset=utf-8" },
-      body: JSON.stringify({
-        appToken: target.appToken,
-        content: payload.content,
-        summary: payload.summary,
-        contentType: payload.contentType,
-        ...(target.topicIds.length > 0 ? { topicIds: [...target.topicIds] } : {}),
-        ...(target.uids.length > 0 ? { uids: [...target.uids] } : {}),
-        ...(payload.url ? { url: payload.url } : {}),
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) return { ok: false, errorMessage: `微信推送（WxPusher）返回 HTTP ${res.status}` };
-    const body = (await res.json().catch(() => null)) as { code?: unknown; msg?: unknown; success?: unknown; data?: Array<{ code?: unknown; status?: unknown }> } | null;
-    if (!body || body.code !== 1000 || body.success !== true) {
-      return { ok: false, errorMessage: `微信推送失败 (${body?.code ?? "unknown"}): ${typeof body?.msg === "string" ? body.msg : "未知错误"}` };
-    }
-    const failedItems = Array.isArray(body.data) ? body.data.filter(d => d && d.code !== 1000) : [];
-    if (failedItems.length > 0) {
-      const reason = typeof failedItems[0]?.status === "string" ? failedItems[0].status : "请确认接收人已扫码关注主题";
-      const total = body.data?.length ?? failedItems.length;
-      const prefix = failedItems.length < total ? `微信推送部分未送达（${failedItems.length}/${total}失败）` : "微信推送未送达";
-      return { ok: false, errorMessage: `${prefix}：${reason}` };
-    }
-    return { ok: true, errorMessage: null };
-  } catch (err) { return { ok: false, errorMessage: `微信推送网络异常：${(err instanceof Error ? err.message : "网络请求失败").slice(0, 180)}` }; }
-}
-export interface SalesPerformanceStoreOptions { readonly appOrigin?: string | null | undefined; readonly sender?: WecomWebhookSender | undefined; readonly wxpusherSender?: WxpusherSender | undefined; readonly now?: (() => Date) | undefined; readonly mvccCache?: MvccDomainCache | undefined; }
-export interface WecomRawConfig {
-  readonly webhookUrl: string | null;
-  readonly wxpusherAppToken: string | null;
-  readonly wxpusherTopicIds: readonly number[];
-  readonly wxpusherUids: readonly string[];
-  readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushTime: string; readonly updatedAt: string;
-}
-export function hasAnyPerformancePushChannel(cfg: Pick<WecomRawConfig, "webhookUrl" | "wxpusherAppToken" | "wxpusherTopicIds" | "wxpusherUids">): boolean {
-  return Boolean(cfg.webhookUrl) || Boolean(cfg.wxpusherAppToken && (cfg.wxpusherTopicIds.length > 0 || cfg.wxpusherUids.length > 0));
-}
+export interface SalesPerformanceStoreOptions { readonly appOrigin?: string | null | undefined; readonly sender?: WecomWebhookSender | undefined; readonly now?: (() => Date) | undefined; readonly mvccCache?: MvccDomainCache | undefined; }
+export interface WecomRawConfig { readonly webhookUrl: string | null; readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushTime: string; readonly updatedAt: string; }
 
 export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort {
-  readonly #pool: PgPool; readonly #appOrigin: string | null; readonly #sender: WecomWebhookSender; readonly #wxpusherSender: WxpusherSender; readonly #now: () => Date; readonly #mvccCache: MvccDomainCache | undefined;
+  readonly #pool: PgPool; readonly #appOrigin: string | null; readonly #sender: WecomWebhookSender; readonly #now: () => Date; readonly #mvccCache: MvccDomainCache | undefined;
   readonly #pendingLogFinalizations = new Map<string, { readonly status: "SENT" | "FAILED"; readonly errorMessage: string | null }>();
   #staleSendingCleaned = false; #sendingWritesInFlight = 0; #sendingEpoch = 0;
-  constructor(pool: PgPool, options?: SalesPerformanceStoreOptions) { this.#pool = pool; this.#appOrigin = options?.appOrigin ?? null; this.#sender = options?.sender ?? defaultWecomWebhookSender; this.#wxpusherSender = options?.wxpusherSender ?? defaultWxpusherSender; this.#now = options?.now ?? (() => new Date()); this.#mvccCache = options?.mvccCache; }
+  constructor(pool: PgPool, options?: SalesPerformanceStoreOptions) { this.#pool = pool; this.#appOrigin = options?.appOrigin ?? null; this.#sender = options?.sender ?? defaultWecomWebhookSender; this.#now = options?.now ?? (() => new Date()); this.#mvccCache = options?.mvccCache; }
   async #flushPendingLogFinalizations(): Promise<void> {
     for (const [id, entry] of this.#pendingLogFinalizations.entries()) {
       try {
@@ -289,97 +248,29 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     });
   }
   async #readRawWecomConfig(query: PgQuery, forUpdate = false): Promise<WecomRawConfig> {
-    const res = await query(`SELECT webhook_url, wxpusher_app_token, wxpusher_topic_ids, wxpusher_uids, daily_enabled, weekly_enabled, monthly_enabled, push_time, updated_at FROM naijue_erp.sales_performance_wecom_config WHERE id = 'default'${forUpdate ? " FOR UPDATE" : " LIMIT 1"}`);
-    if (res.rows.length === 0) return { webhookUrl: null, wxpusherAppToken: null, wxpusherTopicIds: [], wxpusherUids: [], dailyEnabled: false, weeklyEnabled: false, monthlyEnabled: false, pushTime: "22:00", updatedAt: this.#now().toISOString() };
-    const r = res.rows[0]!;
-    const safeTopics = (() => { try { return parseWxpusherTopicIds(r.wxpusher_topic_ids ? String(r.wxpusher_topic_ids) : ""); } catch { return []; } })();
-    const safeUids = (() => { try { return parseWxpusherUids(r.wxpusher_uids ? String(r.wxpusher_uids) : ""); } catch { return []; } })();
-    return {
-      webhookUrl: r.webhook_url ? String(r.webhook_url) : null,
-      wxpusherAppToken: r.wxpusher_app_token ? String(r.wxpusher_app_token) : null,
-      wxpusherTopicIds: safeTopics,
-      wxpusherUids: safeUids,
-      dailyEnabled: Boolean(r.daily_enabled),
-      weeklyEnabled: Boolean(r.weekly_enabled),
-      monthlyEnabled: Boolean(r.monthly_enabled),
-      pushTime: String(r.push_time ?? "22:00"),
-      updatedAt: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
-    };
+    const res = await query(`SELECT webhook_url, daily_enabled, weekly_enabled, monthly_enabled, push_time, updated_at FROM naijue_erp.sales_performance_wecom_config WHERE id = 'default'${forUpdate ? " FOR UPDATE" : " LIMIT 1"}`);
+    if (res.rows.length === 0) return { webhookUrl: null, dailyEnabled: false, weeklyEnabled: false, monthlyEnabled: false, pushTime: "22:00", updatedAt: this.#now().toISOString() };
+    const r = res.rows[0]!; return { webhookUrl: r.webhook_url ? String(r.webhook_url) : null, dailyEnabled: Boolean(r.daily_enabled), weeklyEnabled: Boolean(r.weekly_enabled), monthlyEnabled: Boolean(r.monthly_enabled), pushTime: String(r.push_time ?? "22:00"), updatedAt: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at) };
   }
   async #readLastWecomLog(query: PgQuery): Promise<WecomLastLog | null> {
     const res = await query(`SELECT id, trigger_kind, period_kind, period_key, status, error_message, created_at FROM naijue_erp.sales_performance_wecom_log WHERE status IN ('SENT', 'FAILED') ORDER BY created_at DESC LIMIT 1`);
     if (res.rows.length === 0) return null; const r = res.rows[0]!;
     return { id: String(r.id), triggerKind: String(r.trigger_kind) as WecomLastLog["triggerKind"], periodKind: String(r.period_kind) as PerformancePeriodMode, periodKey: String(r.period_key), status: String(r.status) as WecomLastLog["status"], errorMessage: r.error_message ? String(r.error_message) : null, createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at) };
   }
-  #toSettingsView(raw: WecomRawConfig, lastLog: WecomLastLog | null): WecomPerformanceSettingsView {
-    return {
-      webhookConfigured: Boolean(raw.webhookUrl),
-      webhookMasked: maskWecomWebhookUrl(raw.webhookUrl),
-      wxpusherConfigured: Boolean(raw.wxpusherAppToken && (raw.wxpusherTopicIds.length > 0 || raw.wxpusherUids.length > 0)),
-      wxpusherAppTokenConfigured: Boolean(raw.wxpusherAppToken),
-      wxpusherAppTokenMasked: maskWxpusherAppToken(raw.wxpusherAppToken),
-      wxpusherTopicIds: raw.wxpusherTopicIds,
-      wxpusherUids: raw.wxpusherUids,
-      dailyEnabled: raw.dailyEnabled,
-      weeklyEnabled: raw.weeklyEnabled,
-      monthlyEnabled: raw.monthlyEnabled,
-      pushTime: raw.pushTime,
-      updatedAt: raw.updatedAt,
-      lastLog,
-    };
-  }
-  async #dispatchChannels(cfg: Pick<WecomRawConfig, "webhookUrl" | "wxpusherAppToken" | "wxpusherTopicIds" | "wxpusherUids">, report: SalesPerformanceReport, cutoffNote: string): Promise<{ ok: boolean; errorMessage: string | null }> {
-    const errors: string[] = [];
-    let attempted = 0;
-    if (cfg.wxpusherAppToken && (cfg.wxpusherTopicIds.length > 0 || cfg.wxpusherUids.length > 0)) {
-      attempted += 1;
-      const wxRes = await this.#wxpusherSender(
-        { appToken: cfg.wxpusherAppToken, topicIds: cfg.wxpusherTopicIds, uids: cfg.wxpusherUids },
-        buildWxpusherPerformancePayload(report, { appOrigin: this.#appOrigin, cutoffNote }),
-      );
-      if (!wxRes.ok) errors.push(wxRes.errorMessage ?? "微信推送（WxPusher）失败");
-    }
-    if (cfg.webhookUrl) {
-      attempted += 1;
-      const wcRes = await this.#sender(cfg.webhookUrl, buildWecomMarkdownMessage(report, { appOrigin: this.#appOrigin, cutoffNote }));
-      if (!wcRes.ok) errors.push(wcRes.errorMessage ?? "企业微信群机器人推送失败");
-    }
-    if (attempted === 0) return { ok: false, errorMessage: "尚未配置任何推送通道" };
-    return errors.length === 0 ? { ok: true, errorMessage: null } : { ok: false, errorMessage: errors.join("；").slice(0, 220) };
-  }
+  #toSettingsView(raw: WecomRawConfig, lastLog: WecomLastLog | null): WecomPerformanceSettingsView { return { webhookConfigured: Boolean(raw.webhookUrl), webhookMasked: maskWecomWebhookUrl(raw.webhookUrl), dailyEnabled: raw.dailyEnabled, weeklyEnabled: raw.weeklyEnabled, monthlyEnabled: raw.monthlyEnabled, pushTime: raw.pushTime, updatedAt: raw.updatedAt, lastLog }; }
   async getWecomSettings(actor: ActorContext, signal?: AbortSignal): Promise<WecomPerformanceSettingsView> {
     await this.#flushPendingLogFinalizations();
     return this.#snapshot(signal, async query => { if (signal?.aborted) throw new DomainError("PERFORMANCE_READ_ABORTED", "设置查询已取消"); await assertPerformanceActor(query, actor, false); return this.#toSettingsView(await this.#readRawWecomConfig(query), await this.#readLastWecomLog(query)); });
   }
   async saveWecomSettings(actor: ActorContext, rawInput: unknown): Promise<WecomPerformanceSettingsView> {
     requireDomain(rawInput !== null && typeof rawInput === "object", "INVALID_PERFORMANCE_INPUT", "配置参数不能为空");
-    const input = rawInput as Partial<SaveWecomPerformanceSettingsInput>, pushTime = validatePushTime(input.pushTime ?? "22:00"), dailyEnabled = Boolean(input.dailyEnabled), weeklyEnabled = Boolean(input.weeklyEnabled), monthlyEnabled = Boolean(input.monthlyEnabled), clearWebhook = input.clearWebhook === true, clearWxpusher = input.clearWxpusher === true;
+    const input = rawInput as Partial<SaveWecomPerformanceSettingsInput>, pushTime = validatePushTime(input.pushTime ?? "22:00"), dailyEnabled = Boolean(input.dailyEnabled), weeklyEnabled = Boolean(input.weeklyEnabled), monthlyEnabled = Boolean(input.monthlyEnabled), clearWebhook = input.clearWebhook === true;
     const nextWebhookRaw = typeof input.webhookUrl === "string" ? input.webhookUrl.trim() : "", validatedWebhook = !clearWebhook && nextWebhookRaw ? validateWecomWebhookUrl(nextWebhookRaw) : null;
-    const nextTokenRaw = typeof input.wxpusherAppToken === "string" ? input.wxpusherAppToken.trim() : "", validatedToken = !clearWxpusher && nextTokenRaw ? validateWxpusherAppToken(nextTokenRaw) : null;
-    const hasTopicInput = Object.prototype.hasOwnProperty.call(input, "wxpusherTopicIds"), hasUidInput = Object.prototype.hasOwnProperty.call(input, "wxpusherUids");
-    const parsedTopics = !clearWxpusher && hasTopicInput ? parseWxpusherTopicIds(input.wxpusherTopicIds) : null;
-    const parsedUids = !clearWxpusher && hasUidInput ? parseWxpusherUids(input.wxpusherUids) : null;
     return runReadCommittedTransaction(this.#pool, async query => {
       await query(`INSERT INTO naijue_erp.sales_performance_wecom_config (id) VALUES ('default') ON CONFLICT (id) DO NOTHING`);
-      const current = await this.#readRawWecomConfig(query, true), verified = await assertPerformanceActor(query, actor, true, true);
-      const finalWebhook = clearWebhook ? null : (validatedWebhook ?? current.webhookUrl);
-      const finalWxToken = clearWxpusher ? null : (validatedToken ?? current.wxpusherAppToken);
-      const finalWxTopics = clearWxpusher ? [] : (parsedTopics ?? current.wxpusherTopicIds);
-      const finalWxUids = clearWxpusher ? [] : (parsedUids ?? current.wxpusherUids);
-      if (finalWxToken && finalWxTopics.length === 0 && finalWxUids.length === 0) {
-        throw new DomainError("INVALID_PERFORMANCE_INPUT", "配置微信推送（WxPusher）时，请至少填写一个主题 ID 或接收人 UID");
-      }
-      if (!finalWxToken && (finalWxTopics.length > 0 || finalWxUids.length > 0)) {
-        throw new DomainError("INVALID_PERFORMANCE_INPUT", "请先填写 WxPusher AppToken，再保存主题 ID 或接收人 UID");
-      }
-      const nextCfg = { webhookUrl: finalWebhook, wxpusherAppToken: finalWxToken, wxpusherTopicIds: finalWxTopics, wxpusherUids: finalWxUids };
-      if ((dailyEnabled || weeklyEnabled || monthlyEnabled) && !hasAnyPerformancePushChannel(nextCfg)) {
-        throw new DomainError("INVALID_PERFORMANCE_INPUT", "开启自动推送前，请先配置微信推送（WxPusher）或企业微信群机器人");
-      }
-      await query(
-        `INSERT INTO naijue_erp.sales_performance_wecom_config (id, webhook_url, wxpusher_app_token, wxpusher_topic_ids, wxpusher_uids, daily_enabled, weekly_enabled, monthly_enabled, push_time, updated_by_account_id, updated_at) VALUES ('default', $1, $2, $3, $4, $5, $6, $7, $8, $9::uuid, now()) ON CONFLICT (id) DO UPDATE SET webhook_url = EXCLUDED.webhook_url, wxpusher_app_token = EXCLUDED.wxpusher_app_token, wxpusher_topic_ids = EXCLUDED.wxpusher_topic_ids, wxpusher_uids = EXCLUDED.wxpusher_uids, daily_enabled = EXCLUDED.daily_enabled, weekly_enabled = EXCLUDED.weekly_enabled, monthly_enabled = EXCLUDED.monthly_enabled, push_time = EXCLUDED.push_time, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = now()`,
-        [finalWebhook, finalWxToken, finalWxTopics.length > 0 ? finalWxTopics.join(",") : null, finalWxUids.length > 0 ? finalWxUids.join(",") : null, dailyEnabled, weeklyEnabled, monthlyEnabled, pushTime, verified.accountId],
-      );
+      const current = await this.#readRawWecomConfig(query, true), verified = await assertPerformanceActor(query, actor, true, true), finalWebhook = clearWebhook ? null : (validatedWebhook ?? current.webhookUrl);
+      if ((dailyEnabled || weeklyEnabled || monthlyEnabled) && !finalWebhook) throw new DomainError("INVALID_PERFORMANCE_INPUT", "开启自动推送前，请先配置企业微信群机器人地址");
+      await query(`INSERT INTO naijue_erp.sales_performance_wecom_config (id, webhook_url, daily_enabled, weekly_enabled, monthly_enabled, push_time, updated_by_account_id, updated_at) VALUES ('default', $1, $2, $3, $4, $5, $6::uuid, now()) ON CONFLICT (id) DO UPDATE SET webhook_url = EXCLUDED.webhook_url, daily_enabled = EXCLUDED.daily_enabled, weekly_enabled = EXCLUDED.weekly_enabled, monthly_enabled = EXCLUDED.monthly_enabled, push_time = EXCLUDED.push_time, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = now()`, [finalWebhook, dailyEnabled, weeklyEnabled, monthlyEnabled, pushTime, verified.accountId]);
       return this.#toSettingsView(await this.#readRawWecomConfig(query), await this.#readLastWecomLog(query));
     });
   }
@@ -387,20 +278,20 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     requireDomain(rawInput !== null && typeof rawInput === "object", "INVALID_PERFORMANCE_INPUT", "推送参数不能为空");
     await this.#flushPendingLogFinalizations();
     const input = rawInput as Partial<PushWecomPerformanceInput>, period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now()), triggerKind = input.triggerKind === "TEST" ? "TEST" : "MANUAL";
-    const { report, snapshotAt } = await this.#snapshot(undefined, async query => { const snapAt = await this.#assertBusinessReadyAndSnapshotAt(query); await assertPerformanceActor(query, actor, true); const cfg = await this.#readRawWecomConfig(query); requireDomain(hasAnyPerformancePushChannel(cfg), "INVALID_PERFORMANCE_INPUT", "尚未配置微信推送（WxPusher）或企业微信群机器人"); const computed = await this.#computeReportWithSnapshot(query, period, undefined, true); return { report: computed.report, snapshotAt: snapAt }; });
+    const { report, snapshotAt } = await this.#snapshot(undefined, async query => { const snapAt = await this.#assertBusinessReadyAndSnapshotAt(query); await assertPerformanceActor(query, actor, true); const cfg = await this.#readRawWecomConfig(query); requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "尚未配置企业微信群机器人地址"); const computed = await this.#computeReportWithSnapshot(query, period, undefined, true); return { report: computed.report, snapshotAt: snapAt }; });
     this.#sendingEpoch += 1;
     this.#sendingWritesInFlight += 1;
     this.#staleSendingCleaned = false;
     let logId: string;
-    let pushCfg: WecomRawConfig;
+    let webhookUrl: string;
     try {
-      ({ logId, pushCfg } = await runReadCommittedTransaction(this.#pool, async query => {
+      ({ logId, webhookUrl } = await runReadCommittedTransaction(this.#pool, async query => {
         const cfg = await this.#readRawWecomConfig(query, true);
         const verified = await assertPerformanceActor(query, actor, true, true);
-        requireDomain(hasAnyPerformancePushChannel(cfg), "INVALID_PERFORMANCE_INPUT", "推送配置已清空，请重新配置后再推送");
+        requireDomain(Boolean(cfg.webhookUrl), "INVALID_PERFORMANCE_INPUT", "企业微信群机器人地址已清空，请重新配置后再推送");
         const id = randomUUID();
         await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, $2, $3, $4, 'SENDING', NULL, $5::uuid, now())`, [id, triggerKind, period.mode, period.periodKey, verified.accountId]);
-        return { logId: id, pushCfg: cfg };
+        return { logId: id, webhookUrl: cfg.webhookUrl! };
       }));
     } finally {
       this.#sendingEpoch += 1;
@@ -409,8 +300,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     }
     const hhmm = this.#beijingHhmm(snapshotAt);
     try {
-      const sendRes = await this.#dispatchChannels(pushCfg, report, `${triggerKind === "TEST" ? "测试推送" : "手动补发"} · 截至 ${hhmm} 已审核数据`);
-      const status = sendRes.ok ? "SENT" : "FAILED";
+      const sendRes = await this.#sender(webhookUrl, buildWecomMarkdownMessage(report, { appOrigin: this.#appOrigin, cutoffNote: `${triggerKind === "TEST" ? "测试推送" : "手动补发"} · 截至 ${hhmm} 已审核数据` })), status = sendRes.ok ? "SENT" : "FAILED";
       const sentAt = this.#now().toISOString();
       await this.#finalizeWecomLog(logId, status, sendRes.errorMessage);
       return { ok: sendRes.ok, period, status, errorMessage: sendRes.errorMessage, sentAt };
@@ -420,7 +310,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     }
   }
   async getRawConfigForScheduler(): Promise<WecomRawConfig> { await this.#flushPendingLogFinalizations(); return this.#snapshot(undefined, query => this.#readRawWecomConfig(query)); }
-  async runScheduledPushIfDue(period: PerformancePeriodResolved, _webhookUrl: string | null, expectedPushTime: string): Promise<boolean> {
+  async runScheduledPushIfDue(period: PerformancePeriodResolved, _webhookUrl: string, expectedPushTime: string): Promise<boolean> {
     const readyAndUnclaimed = await this.#snapshot(undefined, async query => {
       const readyRes = await query(`SELECT naijue_erp.standard_business_ready() AS ready`);
       if (readyRes.rows[0]?.ready !== true) return false;
@@ -432,17 +322,18 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     try { computed = await this.#queryReportSystemWithSnapshot(period); }
     catch (err) { if (err instanceof DomainError && err.code === "PERFORMANCE_UNAVAILABLE") return false; throw err; }
     const actualHhmm = this.#beijingHhmm(computed.snapshotAt);
+    const markdown = buildWecomMarkdownMessage(computed.report, { appOrigin: this.#appOrigin, cutoffNote: `定时推送 · 截至 ${actualHhmm} 已审核数据` });
     this.#sendingEpoch += 1;
     this.#sendingWritesInFlight += 1;
     this.#staleSendingCleaned = false;
-    let claim: { readonly id: string; readonly pushCfg: WecomRawConfig } | null;
+    let claim: { readonly id: string; readonly webhookUrl: string } | null;
     try {
       claim = await runReadCommittedTransaction(this.#pool, async query => {
         const cfg = await this.#readRawWecomConfig(query, true);
         const stillEnabled = period.mode === "DAY" ? cfg.dailyEnabled : period.mode === "WEEK" ? cfg.weeklyEnabled : cfg.monthlyEnabled;
-        if (!hasAnyPerformancePushChannel(cfg) || !stillEnabled || cfg.pushTime !== expectedPushTime) return null;
+        if (!cfg.webhookUrl || !stillEnabled || cfg.pushTime !== expectedPushTime) return null;
         const ins = await query(`INSERT INTO naijue_erp.sales_performance_wecom_log (id, trigger_kind, period_kind, period_key, status, error_message, triggered_by_account_id, created_at) VALUES ($1::uuid, 'SCHEDULED', $2, $3, 'SENDING', NULL, NULL, now()) ON CONFLICT (period_kind, period_key) WHERE trigger_kind = 'SCHEDULED' DO NOTHING RETURNING id`, [randomUUID(), period.mode, period.periodKey]);
-        return ins.rows.length === 1 ? { id: String(ins.rows[0]!.id), pushCfg: cfg } : null;
+        return ins.rows.length === 1 ? { id: String(ins.rows[0]!.id), webhookUrl: cfg.webhookUrl } : null;
       });
     } finally {
       this.#sendingEpoch += 1;
@@ -451,7 +342,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     }
     if (!claim) return false;
     try {
-      const sendRes = await this.#dispatchChannels(claim.pushCfg, computed.report, `定时推送 · 截至 ${actualHhmm} 已审核数据`);
+      const sendRes = await this.#sender(claim.webhookUrl, markdown);
       await this.#finalizeWecomLog(claim.id, sendRes.ok ? "SENT" : "FAILED", sendRes.errorMessage);
       return sendRes.ok;
     } catch (err) {

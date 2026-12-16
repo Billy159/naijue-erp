@@ -92,36 +92,19 @@ export const formatWecomLogTime = (iso: string): string => { const d = dayjs(iso
 export interface WecomStatusSummary { readonly tone: 'success' | 'neutral' | 'danger'; readonly scheduleText: string; readonly lastLogText: string | null; readonly lastFailedReason: string | null; }
 export function describeWecomStatus(settings: WecomPerformanceSettingsView | null): WecomStatusSummary {
   if (!settings) return { tone: 'neutral', scheduleText: '读取中…', lastLogText: null, lastFailedReason: null };
-  const hasWx = Boolean(settings.wxpusherConfigured), hasWc = Boolean(settings.webhookConfigured);
-  const channelLabel = hasWx && hasWc ? '微信 + 企微' : hasWx ? '微信推送' : hasWc ? '企微群' : '';
-  let scheduleText = '未配置推送通道', scheduled = false;
-  if (channelLabel) {
-    const parts = [settings.dailyEnabled && '每日', settings.weeklyEnabled && '周日', settings.monthlyEnabled && '月末'].filter(Boolean) as string[];
-    scheduled = parts.length > 0;
-    scheduleText = scheduled ? `已启用 · ${channelLabel}（${parts.join(' / ')} ${settings.pushTime}）` : `已配置 ${channelLabel}（定时推送已关闭）`;
-  }
+  let scheduleText = '未配置群机器人', scheduled = false;
+  if (settings.webhookConfigured) { const parts = [settings.dailyEnabled && '每日', settings.weeklyEnabled && '周日', settings.monthlyEnabled && '月末'].filter(Boolean) as string[]; scheduled = parts.length > 0; scheduleText = scheduled ? `已启用（${parts.join(' / ')} ${settings.pushTime}）` : '已配置机器人（定时推送已关闭）'; }
   const last = settings.lastLog, lastLogText = last ? `上次 ${formatWecomLogTime(last.createdAt)}（${last.status === 'SENT' ? '成功' : '失败'}）` : null;
-  const lastFailedReason = last?.status === 'FAILED' ? (last.errorMessage?.trim() || '发送失败，请检查推送配置或网络') : null;
+  const lastFailedReason = last?.status === 'FAILED' ? (last.errorMessage?.trim() || '发送失败，请检查群机器人地址或网络') : null;
   return { tone: lastFailedReason ? 'danger' : scheduled ? 'success' : 'neutral', scheduleText, lastLogText, lastFailedReason };
 }
-export function evaluateManualPushGuard(input: {
-  readonly isAdmin: boolean; readonly settings: WecomPerformanceSettingsView | null; readonly report: SalesPerformanceReport | null;
-  readonly loading: boolean; readonly error: string | null;
-  readonly draftWebhook: string; readonly draftClearWebhook: boolean;
-  readonly draftWxpusherDirty?: boolean | undefined; readonly draftClearWxpusher?: boolean | undefined;
-  readonly wecomSaving: boolean; readonly wecomPushing: boolean;
-}): { readonly allowed: boolean; readonly buttonLabel: string; readonly disabledReason?: string } {
+export function evaluateManualPushGuard(input: { readonly isAdmin: boolean; readonly settings: WecomPerformanceSettingsView | null; readonly report: SalesPerformanceReport | null; readonly loading: boolean; readonly error: string | null; readonly draftWebhook: string; readonly draftClearWebhook: boolean; readonly wecomSaving: boolean; readonly wecomPushing: boolean; }): { readonly allowed: boolean; readonly buttonLabel: string; readonly disabledReason?: string } {
   const defaultLabel = `立即补发当前${MODE_SHORT_LABELS[input.report?.period.mode ?? 'DAY']}`;
   if (!input.isAdmin) return { allowed: false, buttonLabel: defaultLabel, disabledReason: '仅管理员可手动补发' };
   if (input.wecomPushing) return { allowed: false, buttonLabel: '发送中…', disabledReason: '正在发送推送' };
-  if (input.draftWebhook.trim() || input.draftWxpusherDirty || input.draftClearWebhook || input.draftClearWxpusher) {
-    return { allowed: false, buttonLabel: '请先保存配置再补发', disabledReason: '有未保存的推送通道修改或清空操作，请先保存后再补发' };
-  }
-  const activeWecom = Boolean(input.settings?.webhookConfigured);
-  const activeWxpusher = Boolean(input.settings?.wxpusherConfigured);
-  if (!activeWecom && !activeWxpusher) {
-    return { allowed: false, buttonLabel: defaultLabel, disabledReason: '尚未配置微信推送（WxPusher）或企业微信群机器人' };
-  }
+  if (input.draftWebhook.trim()) return { allowed: false, buttonLabel: '请先保存地址再补发', disabledReason: '请先保存新的群机器人地址后再补发' };
+  if (input.draftClearWebhook) return { allowed: false, buttonLabel: defaultLabel, disabledReason: '当前已标记清空群机器人地址' };
+  if (!input.settings?.webhookConfigured) return { allowed: false, buttonLabel: defaultLabel, disabledReason: '尚未配置企业微信群机器人地址' };
   if (input.wecomSaving || input.loading || !input.report || Boolean(input.error)) return { allowed: false, buttonLabel: defaultLabel, disabledReason: '等待业绩数据就绪后再补发' };
   return { allowed: true, buttonLabel: defaultLabel };
 }

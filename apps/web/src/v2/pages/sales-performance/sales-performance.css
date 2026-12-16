@@ -68,9 +68,6 @@
 .sp-line-spec{font-size:var(--nj-font-size-micro);color:var(--nj-color-text-muted);margin-top:1px}
 .sp-wecom-grid{display:grid;grid-template-columns:1.08fr 0.92fr;gap:var(--nj-space-16);align-items:start}
 .sp-wecom-form{display:flex;flex-direction:column;gap:var(--nj-space-12)}
-.sp-channel-tabs{display:block}
-.sp-channel-box{display:flex;flex-direction:column;gap:var(--nj-space-10)}
-.sp-channel-note{font-size:var(--nj-font-size-small);line-height:18px}
 .sp-form-block{display:flex;flex-direction:column;gap:var(--nj-space-6)}
 .sp-form-label{display:flex;align-items:baseline;justify-content:space-between;gap:var(--nj-space-8);font-size:var(--nj-font-size-small);font-weight:var(--nj-font-weight-semibold);color:var(--nj-color-text)}
 .sp-form-label-sub{font-weight:var(--nj-font-weight-regular);color:var(--nj-color-text-muted);font-size:var(--nj-font-size-micro)}
