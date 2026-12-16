@@ -31,6 +31,8 @@ test("0036 migration enforces O(1) RLS-safe standard_business_ready() state tabl
   assert.match(sql, /ENABLE ROW LEVEL SECURITY/);
   assert.match(sql, /LANGUAGE plpgsql STABLE SECURITY DEFINER/);
   assert.match(sql, /WHEN \(NEW\.target_type = 'IMPORT' AND NEW\.action = 'IMPORT_PUBLISH'\)/);
+  assert.match(sql, /OLD\.target_type = 'IMPORT' AND OLD\.action = 'IMPORT_PUBLISH'/);
+  assert.match(sql, /ENABLE ALWAYS TRIGGER/);
   assert.match(sql, /idx_purchase_line_current_sku_purchase/);
 });
 

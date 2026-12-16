@@ -60,17 +60,28 @@ DROP TRIGGER IF EXISTS trg_sync_publication_ready_state ON naijue_erp.import_bat
 CREATE TRIGGER trg_sync_publication_ready_state
   AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON naijue_erp.import_batch
   FOR EACH STATEMENT EXECUTE FUNCTION naijue_erp.sync_publication_ready_state();
+ALTER TABLE naijue_erp.import_batch ENABLE ALWAYS TRIGGER trg_sync_publication_ready_state;
 
 DROP TRIGGER IF EXISTS trg_sync_publication_ready_ins_upd ON naijue_erp.operation_receipt;
-CREATE TRIGGER trg_sync_publication_ready_ins_upd
-  AFTER INSERT OR UPDATE ON naijue_erp.operation_receipt
+DROP TRIGGER IF EXISTS trg_sync_publication_ready_ins ON naijue_erp.operation_receipt;
+CREATE TRIGGER trg_sync_publication_ready_ins
+  AFTER INSERT ON naijue_erp.operation_receipt
   FOR EACH ROW WHEN (NEW.target_type = 'IMPORT' AND NEW.action = 'IMPORT_PUBLISH')
   EXECUTE FUNCTION naijue_erp.sync_publication_ready_state();
+ALTER TABLE naijue_erp.operation_receipt ENABLE ALWAYS TRIGGER trg_sync_publication_ready_ins;
+
+DROP TRIGGER IF EXISTS trg_sync_publication_ready_upd ON naijue_erp.operation_receipt;
+CREATE TRIGGER trg_sync_publication_ready_upd
+  AFTER UPDATE ON naijue_erp.operation_receipt
+  FOR EACH ROW WHEN ((NEW.target_type = 'IMPORT' AND NEW.action = 'IMPORT_PUBLISH') OR (OLD.target_type = 'IMPORT' AND OLD.action = 'IMPORT_PUBLISH'))
+  EXECUTE FUNCTION naijue_erp.sync_publication_ready_state();
+ALTER TABLE naijue_erp.operation_receipt ENABLE ALWAYS TRIGGER trg_sync_publication_ready_upd;
 
 DROP TRIGGER IF EXISTS trg_sync_publication_ready_del_trunc ON naijue_erp.operation_receipt;
 CREATE TRIGGER trg_sync_publication_ready_del_trunc
   AFTER DELETE OR TRUNCATE ON naijue_erp.operation_receipt
   FOR EACH STATEMENT EXECUTE FUNCTION naijue_erp.sync_publication_ready_state();
+ALTER TABLE naijue_erp.operation_receipt ENABLE ALWAYS TRIGGER trg_sync_publication_ready_del_trunc;
 
 INSERT INTO naijue_erp.publication_ready_state (singleton, is_ready)
 VALUES (true, naijue_erp.compute_standard_business_ready_truth())
@@ -78,11 +89,10 @@ ON CONFLICT (singleton) DO UPDATE SET is_ready = EXCLUDED.is_ready;
 
 CREATE OR REPLACE FUNCTION naijue_erp.standard_business_ready() RETURNS boolean
   LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'naijue_erp', 'pg_temp' AS $$
-DECLARE
-  v_ready boolean;
+DECLARE v_ready boolean;
 BEGIN
   SELECT s.is_ready INTO v_ready FROM naijue_erp.publication_ready_state s WHERE s.singleton;
-  IF FOUND THEN RETURN v_ready; END IF;
+  IF v_ready THEN RETURN true; END IF;
   RETURN naijue_erp.compute_standard_business_ready_truth();
 END; $$;
 
