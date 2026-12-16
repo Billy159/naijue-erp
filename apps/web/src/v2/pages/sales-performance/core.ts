@@ -2,11 +2,22 @@ import dayjs from 'dayjs';
 import { beijingTodayIso, formatExactMoney, resolvePerformancePeriod, type PerformancePeriodMode, type PerformancePeriodResolved, type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStyleItem, type SalesPerformanceSummary, type WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { hasStaffRole, type RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
 import { canAccessRoute } from '../../app/route-registry-core.ts';
+import {
+  formatSalesPerformanceRouteHash,
+  normalizePerformanceDate,
+  parseSalesPerformanceRouteHash,
+  type SalesPerformanceRouteState,
+} from '../../app/route-specs.ts';
 import type { UiFilterChoice } from '../../ui/index.ts';
 import { orderedWarehouses } from '../../ui/warehouse-order.ts';
 import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
 
-export interface SalesPerformanceRouteState { readonly mode: PerformancePeriodMode; readonly date: string; }
+export {
+  formatSalesPerformanceRouteHash,
+  normalizePerformanceDate,
+  parseSalesPerformanceRouteHash,
+  type SalesPerformanceRouteState,
+};
 export type SalesPerformanceSortKey = 'netSalesAmount' | 'salesAmount' | 'salesQty' | 'returnAmount' | 'returnQty' | 'netQty';
 export type SalesPerformanceSortDirection = 'descending' | 'ascending';
 export interface SalesPerformanceSortState { readonly key: SalesPerformanceSortKey; readonly direction: SalesPerformanceSortDirection; }
@@ -17,10 +28,6 @@ export const MODE_LABELS: Readonly<Record<PerformancePeriodMode, string>> = Obje
 export const MODE_SHORT_LABELS: Readonly<Record<PerformancePeriodMode, string>> = Object.freeze({ DAY: '日报', WEEK: '周报', MONTH: '月报' });
 export const canAccessSalesPerformance = (subject: RoleSubject): boolean => canAccessRoute('sales-performance', subject);
 export const canManageWecomPush = (subject: RoleSubject): boolean => hasStaffRole(subject, 'ADMIN');
-const isValidIso = (iso: string): boolean => { if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false; const [y, m, d] = iso.split('-').map(Number) as [number, number, number], dt = new Date(Date.UTC(y, m - 1, d)); return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d; };
-export const normalizePerformanceDate = (mode: PerformancePeriodMode, rawDate: string | null | undefined, now: Date = new Date()): string => { const t = (rawDate ?? '').trim(), c = /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : /^\d{4}-\d{2}$/.test(t) ? `${t}-01` : '', safe = c && isValidIso(c) ? c : beijingTodayIso(now); return mode === 'MONTH' ? `${safe.slice(0, 7)}-01` : safe; };
-export const parseSalesPerformanceRouteHash = (rawHash: string, now: Date = new Date()): SalesPerformanceRouteState => { const clean = rawHash.replace(/^#/, ''), qIdx = clean.indexOf('?'); if (qIdx === -1) return { mode: 'DAY', date: beijingTodayIso(now) }; const p = new URLSearchParams(clean.slice(qIdx + 1)), rm = (p.get('mode') ?? '').trim().toUpperCase(), mode: PerformancePeriodMode = rm === 'WEEK' ? 'WEEK' : rm === 'MONTH' ? 'MONTH' : 'DAY'; return { mode, date: normalizePerformanceDate(mode, p.get('date'), now) }; };
-export const formatSalesPerformanceRouteHash = (state: SalesPerformanceRouteState): string => `#sales-performance?mode=${state.mode}&date=${encodeURIComponent(normalizePerformanceDate(state.mode, state.date))}`;
 export const resolvePeriodBounds = (mode: PerformancePeriodMode, anchorDate: string, now: Date = new Date()): PerformancePeriodResolved => resolvePerformancePeriod(mode, normalizePerformanceDate(mode, anchorDate, now), now);
 const addUtcDays = (iso: string, delta: number): string => { const [y, m, d] = iso.split('-').map(Number) as [number, number, number], dt = new Date(Date.UTC(y, m - 1, d + delta)); return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`; };
 const addUtcMonthsFirstDay = (iso: string, delta: number): string => { const [y, m] = iso.split('-').map(Number) as [number, number], dt = new Date(Date.UTC(y, m - 1 + delta, 1)); return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-01`; };

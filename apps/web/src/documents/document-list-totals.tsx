@@ -44,12 +44,13 @@ export function useDocumentListTotals<F, T>(options: {
   readonly exactTotal: string | null;
   readonly readRevision: string | null;
   readonly listSequence: number | null;
+  readonly bundledTotals?: NoInfer<T> | null;
   readonly zeroTotals: NoInfer<T>;
   readonly readTotals: (read: QueryRead<{ readonly filter: F; readonly expectedRevision: string }>) => Promise<{ readonly exactTotal: string; readonly totals: T }>;
   readonly onAccessFailure: (error: HttpQueryError) => void;
   readonly onConflictRetry: () => void;
 }): { readonly state: DocumentTotalsState<T>; readonly retry: () => void } {
-  const { scope, busy, filter, exactTotal, readRevision, listSequence, zeroTotals, readTotals, onAccessFailure, onConflictRetry } = options;
+  const { scope, busy, filter, exactTotal, readRevision, listSequence, bundledTotals, zeroTotals, readTotals, onAccessFailure, onConflictRetry } = options;
   const cacheKey = filter && exactTotal !== null && readRevision
     ? JSON.stringify([filter, exactTotal, readRevision.slice(-SNAPSHOT_SUFFIX_WIDTH)])
     : null;
@@ -57,10 +58,11 @@ export function useDocumentListTotals<F, T>(options: {
   const [retryToken, setRetryToken] = useState(0);
 
   const isZero = cacheKey !== null && exactTotal === '0';
-  const fetchSequence = entry?.key === cacheKey && entry.phase === 'ready' ? null : listSequence;
+  const hasBundled = cacheKey !== null && bundledTotals !== undefined && bundledTotals !== null;
+  const fetchSequence = hasBundled || (entry?.key === cacheKey && entry.phase === 'ready') ? null : listSequence;
 
   useEffect(() => {
-    if (!cacheKey || !filter || !readRevision || isZero || !scope.active) return;
+    if (!cacheKey || !filter || !readRevision || isZero || hasBundled || !scope.active) return;
     if (entry?.key === cacheKey && entry.phase === 'ready') return;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, scope.signal]);
@@ -95,13 +97,15 @@ export function useDocumentListTotals<F, T>(options: {
       active = false;
       controller.abort();
     };
-  }, [cacheKey, fetchSequence, retryToken, isZero, scope]);
+  }, [cacheKey, fetchSequence, retryToken, isZero, hasBundled, scope]);
 
   let state: DocumentTotalsState<T>;
   if (!cacheKey) {
     state = { phase: 'idle' };
   } else if (isZero) {
     state = { phase: 'ready', totals: zeroTotals };
+  } else if (hasBundled) {
+    state = { phase: 'ready', totals: bundledTotals! };
   } else if (entry?.key === cacheKey && entry.phase === 'ready' && entry.totals !== null) {
     state = { phase: 'ready', totals: entry.totals };
   } else if (entry?.key === cacheKey && entry.phase === 'error') {

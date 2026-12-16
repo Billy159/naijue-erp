@@ -34,9 +34,10 @@ export interface OrdinaryDocumentIdentity {
 }
 export type { OrdinarySalesSummary } from '../../../packages/application/src/ordinary-document-query.ts';
 export type OrdinaryTransferSummary = TransferSummary & OrdinaryDocumentIdentity;
-export interface OrdinaryDocumentPage<T> {
+export interface OrdinaryDocumentPage<T, TTotals = unknown> {
   readonly profile: 'ORDINARY_DOCUMENT_LIST_V1'; readonly page: number; readonly pageSize: number;
   readonly exactTotal: bigint; readonly readRevision: string; readonly items: readonly T[];
+  readonly draftCount?: bigint; readonly totals?: TTotals;
 }
 export interface OrdinarySalesTotalsQuery { readonly filter: SalesQueryFilter; readonly expectedRevision: string }
 export interface OrdinarySalesTotals extends SalesSummaryQuantities {
@@ -51,7 +52,7 @@ type Kind = 'sales' | 'transfers';
 type Scope = SalesReadScope | TransferReadScope;
 type Parameters = SalesListQuery | TransferListQuery;
 type Query = (sql: string, values?: unknown[]) => Promise<PgOrdinaryDocumentResult>;
-type RevisionContext = { readonly queryIdentity: readonly unknown[]; readonly snapshot: string };
+type RevisionContext = { readonly queryIdentity: readonly unknown[]; readonly scopeIdentity: readonly unknown[]; readonly identity: CurrentIdentity; readonly scope: Scope; readonly native: boolean; readonly snapshot: string };
 type PageRows = { readonly exactTotal: bigint; readonly rows: readonly Record<string, unknown>[] };
 const revisionPattern = /^[a-f0-9]{64}$/;
 const pageRevisionVersion = '02';
@@ -407,8 +408,9 @@ export class PostgresOrdinaryDocumentListReader {
       requireDomain(/^\d+:\d+:(?:\d+(?:,\d+)*)?$/.test(snapshot) && started.length > 0, 'INVALID_DATABASE_VALUE', 'Explicit ordinary MVCC snapshot metadata required');
       const target = native ? stringValue(revision.database_identity) : `${this.#options.databaseGeneration}:${this.#options.schemaDigest}`;
       requireDomain(target.length > 0, 'INVALID_DATABASE_VALUE', 'Actual database identity required');
-      const queryIdentity = ['ORDINARY_DOCUMENT_LIST_V1', target, started, actor.accountId, identity, revisionScope(scope), kind, revisionFilter(parameters.filter)];
-      return work(query, new Predicate(kind, scope, identity, parameters, native), { queryIdentity, snapshot });
+      const scopeIdentity = ['ORDINARY_DOCUMENT_LIST_V1', target, started, actor.accountId, identity, revisionScope(scope), kind];
+      const queryIdentity = [...scopeIdentity, revisionFilter(parameters.filter)];
+      return work(query, new Predicate(kind, scope, identity, parameters, native), { queryIdentity, scopeIdentity, identity, scope, native, snapshot });
     });
   }
   async #readPageRows(query: Query, p: Predicate, kind: Kind, parameters: Parameters, combineInitialRead = false): Promise<PageRows> {
@@ -441,7 +443,42 @@ export class PostgresOrdinaryDocumentListReader {
     }
     return { exactTotal, rows };
   }
-  async #page<T>(kind: Kind, actor: ActorContext, scope: Scope, parameters: Parameters, signal: AbortSignal, decode: (row: Record<string, unknown>) => T): Promise<OrdinaryDocumentPage<T>> {
+  async #computeTotalsRow(kind: Kind, query: Query, p: Predicate, parameters: Parameters, context: RevisionContext): Promise<Record<string, unknown>> {
+    const dom = kind === 'sales' ? (['CATALOG', 'SALES'] as const) : (['CATALOG', 'TRANSFERS'] as const);
+    const runTotals = async () => {
+      const maintained = this.#options.profile === 'source-confirmed-unified-native-v1' && (
+        this.#mvccCache
+          ? await this.#mvccCache.memoizeEphemeral(`ord:maint:${kind}`, () => maintainedTotalsAvailable(query, kind), 30_000)
+          : await maintainedTotalsAvailable(query, kind)
+      );
+      const buildSql = (useMaintained: boolean) => kind === 'sales'
+        ? salesTotalsSql(p, useMaintained, parameters.filter.statuses)
+        : transferTotalsSql(p, useMaintained, parameters.filter.statuses);
+      const first = one(await query(buildSql(maintained), p.values));
+      if (maintained && first.missing_maintained === true) {
+        return one(await query(buildSql(false), p.values));
+      }
+      return first;
+    };
+    return this.#mvccCache
+      ? this.#mvccCache.getOrCompute(query, dom, `ord:tot:${kind}`, JSON.stringify([context.queryIdentity, parameters.filter.statuses]), runTotals)
+      : runTotals();
+  }
+  #decodeSalesTotals(row: Record<string, unknown>): OrdinarySalesTotals {
+    const q = quantities(row), grossAmount = decimalToMinor(stringValue(row.gross_amount), { scale: 2 }), orderDiscount = decimalToMinor(stringValue(row.order_discount), { scale: 2 }), netDue = decimalToMinor(stringValue(row.net_due), { scale: 2 });
+    requireDomain(grossAmount - orderDiscount === netDue, 'INVALID_DATABASE_VALUE', 'Ordinary money totals disagree');
+    return { ...q, grossAmount, orderDiscount, netDue };
+  }
+  async #readGlobalDraftCount(kind: Kind, query: Query, context: RevisionContext): Promise<bigint> {
+    const dom = kind === 'sales' ? (['SALES'] as const) : (['TRANSFERS'] as const);
+    const draftParams: Parameters = kind === 'sales'
+      ? { page: 1, pageSize: 20, filter: { startDate: null, endDate: null, statuses: ['DRAFT'], businessTypes: [], hallIds: [], salespersonIds: [], customerIds: [], warehouseIds: [], number: null } }
+      : { page: 1, pageSize: 20, filter: { startDate: null, endDate: null, statuses: ['DRAFT'], fromWarehouseIds: [], toWarehouseIds: [], number: null } };
+    const dp = new Predicate(kind, context.scope, context.identity, draftParams, context.native);
+    const run = async () => exact(one(await query(`/* ordinary-document:draft-count:${kind} */ ${countSql(kind, dp)}`, [...dp.values])).exact_total, true);
+    return this.#mvccCache ? this.#mvccCache.getOrCompute(query, dom, `ord:draft:${kind}`, JSON.stringify(context.scopeIdentity), run) : run();
+  }
+  async #page<T, TTotals>(kind: Kind, actor: ActorContext, scope: Scope, parameters: Parameters, signal: AbortSignal, decode: (row: Record<string, unknown>) => T, decodeTotals?: (row: Record<string, unknown>) => TTotals, zeroTotals?: TTotals): Promise<OrdinaryDocumentPage<T, TTotals>> {
     return this.#snapshot(kind, actor, scope, parameters, signal, async (query, p, context) => {
       const mayIncludeDraft = parameters.filter.statuses.length === 0 || parameters.filter.statuses.includes('DRAFT');
       const dom = kind === 'sales'
@@ -454,7 +491,29 @@ export class PostgresOrdinaryDocumentListReader {
         })
         : await (async () => { const page = await this.#readPageRows(query, p, kind, parameters, true); return { page, items: page.rows.map(decode) }; })();
       const readRevision = pageRevision(context, parameters, cached.page);
-      return { profile: 'ORDINARY_DOCUMENT_LIST_V1', page: parameters.page, pageSize: parameters.pageSize, exactTotal: cached.page.exactTotal, readRevision, items: cached.items };
+      if (!decodeTotals || !context.native) {
+        return { profile: 'ORDINARY_DOCUMENT_LIST_V1', page: parameters.page, pageSize: parameters.pageSize, exactTotal: cached.page.exactTotal, readRevision, items: cached.items };
+      }
+      const isUnfilteredDraftOnly = parameters.filter.statuses.length === 1 && parameters.filter.statuses[0] === 'DRAFT'
+        && parameters.filter.startDate === null && parameters.filter.endDate === null && parameters.filter.number === null
+        && !(parameters.filter.productIds?.length)
+        && (kind === 'sales'
+          ? (() => { const f = parameters.filter as SalesQueryFilter; return !f.businessTypes.length && !f.hallIds.length && !f.salespersonIds.length && !f.customerIds.length && !f.warehouseIds.length; })()
+          : (() => { const f = parameters.filter as TransferQueryFilter; return !f.fromWarehouseIds.length && !f.toWarehouseIds.length; })());
+      const draftCount = isUnfilteredDraftOnly ? cached.page.exactTotal : await this.#readGlobalDraftCount(kind, query, context);
+      let totals: TTotals | undefined;
+      if (cached.page.exactTotal === 0n && zeroTotals !== undefined) {
+        totals = zeroTotals;
+      } else {
+        const totRow = await this.#computeTotalsRow(kind, query, p, parameters, context);
+        requireDomain(exact(totRow.exact_total, true) === cached.page.exactTotal, 'INVALID_DATABASE_VALUE', 'Ordinary totals do not match the authorized count');
+        totals = decodeTotals(totRow);
+      }
+      return {
+        profile: 'ORDINARY_DOCUMENT_LIST_V1', page: parameters.page, pageSize: parameters.pageSize,
+        exactTotal: cached.page.exactTotal, readRevision, items: cached.items,
+        draftCount, ...(totals !== undefined ? { totals } : {}),
+      };
     });
   }
   async #readTotalsRow(kind: Kind, query: Query, p: Predicate, parameters: Parameters, context: RevisionContext, expectedRevision: string): Promise<Record<string, unknown>> {
@@ -467,36 +526,31 @@ export class PostgresOrdinaryDocumentListReader {
     const current = pageRevision(context, parameters, page);
     requireDomain(current.slice(0, -cacheSuffixWidth) === expectedRevision.slice(0, -cacheSuffixWidth),
       'DOCUMENT_READ_CHANGED', 'Ordinary page changed; refresh the page before reading totals');
-    const runTotals = async () => {
-      const maintained = this.#options.profile === 'source-confirmed-unified-native-v1' && await maintainedTotalsAvailable(query, kind);
-      const buildSql = (useMaintained: boolean) => kind === 'sales'
-        ? salesTotalsSql(p, useMaintained, parameters.filter.statuses)
-        : transferTotalsSql(p, useMaintained, parameters.filter.statuses);
-      const first = one(await query(buildSql(maintained), p.values));
-      if (maintained && first.missing_maintained === true) {
-        return one(await query(buildSql(false), p.values));
-      }
-      return first;
-    };
-    const row = this.#mvccCache
-      ? await this.#mvccCache.getOrCompute(query, dom, `ord:tot:${kind}`, JSON.stringify([context.queryIdentity, parameters.filter.statuses]), runTotals)
-      : await runTotals();
+    const row = await this.#computeTotalsRow(kind, query, p, parameters, context);
     requireDomain(exact(row.exact_total, true) === page.exactTotal, 'INVALID_DATABASE_VALUE', 'Ordinary totals do not match the authorized count');
     return row;
   }
-  async readSalesList(read: SalesScopedRead<SalesListQuery>): Promise<OrdinaryDocumentPage<OrdinarySalesSummary>> {
-    const parameters = parseSalesListQuery(read.parameters), scope = checkedSalesReadScope(read.scope), actor = actorCopy(read.actor); return this.#page('sales', actor, scope, parameters, read.signal, salesSummary);
+  async readSalesList(read: SalesScopedRead<SalesListQuery>, firstScreenBundle?: true): Promise<OrdinaryDocumentPage<OrdinarySalesSummary, OrdinarySalesTotals>> {
+    const parameters = parseSalesListQuery(read.parameters), scope = checkedSalesReadScope(read.scope), actor = actorCopy(read.actor);
+    return this.#page(
+      'sales', actor, scope, parameters, read.signal, salesSummary,
+      firstScreenBundle ? row => this.#decodeSalesTotals(row) : undefined,
+      firstScreenBundle ? { quantity: 0n, incomingQuantity: 0n, outgoingQuantity: 0n, grossAmount: 0n, orderDiscount: 0n, netDue: 0n } : undefined,
+    );
   }
-  async readTransferList(read: TransferScopedRead<TransferListQuery>): Promise<OrdinaryDocumentPage<OrdinaryTransferSummary>> {
-    const parameters = parseTransferListQuery(read.parameters), scope = checkedTransferReadScope(read.scope), actor = actorCopy(read.actor); return this.#page('transfers', actor, scope, parameters, read.signal, transferSummary);
+  async readTransferList(read: TransferScopedRead<TransferListQuery>, firstScreenBundle?: true): Promise<OrdinaryDocumentPage<OrdinaryTransferSummary, OrdinaryTransferTotals>> {
+    const parameters = parseTransferListQuery(read.parameters), scope = checkedTransferReadScope(read.scope), actor = actorCopy(read.actor);
+    return this.#page(
+      'transfers', actor, scope, parameters, read.signal, transferSummary,
+      firstScreenBundle ? row => ({ totalQuantity: exact(row.total_quantity, true) }) : undefined,
+      firstScreenBundle ? { totalQuantity: 0n } : undefined,
+    );
   }
   async readSalesTotals(read: SalesScopedRead<OrdinarySalesTotalsQuery>): Promise<OrdinaryDocumentTotals<OrdinarySalesTotals>> {
     const parameters = this.#totalsParameters('sales', read.parameters), scope = checkedSalesReadScope(read.scope), actor = actorCopy(read.actor), expectedRevision = read.parameters.expectedRevision;
     return this.#snapshot('sales', actor, scope, parameters, read.signal, async (query, p, context) => {
       const row = await this.#readTotalsRow('sales', query, p, parameters, context, expectedRevision);
-      const q = quantities(row), grossAmount = decimalToMinor(stringValue(row.gross_amount), { scale: 2 }), orderDiscount = decimalToMinor(stringValue(row.order_discount), { scale: 2 }), netDue = decimalToMinor(stringValue(row.net_due), { scale: 2 });
-      requireDomain(grossAmount - orderDiscount === netDue, 'INVALID_DATABASE_VALUE', 'Ordinary money totals disagree');
-      return { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision: expectedRevision, exactTotal: exact(row.exact_total, true), totals: { ...q, grossAmount, orderDiscount, netDue } };
+      return { profile: 'ORDINARY_DOCUMENT_TOTALS_V1', readRevision: expectedRevision, exactTotal: exact(row.exact_total, true), totals: this.#decodeSalesTotals(row) };
     });
   }
   async readTransferTotals(read: TransferScopedRead<OrdinaryTransferTotalsQuery>): Promise<OrdinaryDocumentTotals<OrdinaryTransferTotals>> {

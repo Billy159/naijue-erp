@@ -24,7 +24,9 @@ import { registerLabelPrintingRoutes } from "./routes/label-printing-routes.ts";
 import { registerReplenishmentRoutes } from "./routes/replenishment-routes.ts";
 import { registerDispatchReferenceRoutes } from "./routes/dispatch-reference-routes.ts";
 import { PostgresProductColorPhotoStore } from "../../../adapters/postgres/src/product-color-photo-store.ts";
+import { PostgresCatalogBootstrapReader } from "../../../adapters/postgres/src/catalog-bootstrap-reader.ts";
 import { SharpProductImageCodec } from "../../../adapters/media/src/sharp-product-image-codec.ts";
+import { createCatalogBootstrapHttpPlugin } from "./catalog-bootstrap-http.ts";
 import { createProductColorPhotoHttpPlugin, createProductColorPhotoMediaUploadHandler } from "./product-color-photo-http.ts";
 import { registerSettingsRoutes } from "./routes/settings-routes.ts";
 import { registerFinanceRoutes } from "./routes/finance-routes.ts";
@@ -173,10 +175,11 @@ export async function createPostgresApplicationApi(
     await checkAdmission();
     await verifyDatabaseSchemaReady(pool);
 
+    const mvccCache = createDriver === undefined ? new MvccDomainCache(256, 200) : undefined;
     const policies = options.authorization.mode === "source-confirmed-native"
-      ? Object.freeze({ ...createSourceConfirmedPostgresReadAuthorization(pool), transfers: createSourceConfirmedTransferQueryAuthorization() })
+      ? Object.freeze({ ...createSourceConfirmedPostgresReadAuthorization(pool, mvccCache), transfers: createSourceConfirmedTransferQueryAuthorization() })
       : options.authorization;
-    const extensions = options.nativeReadExtensions ? createSourceConfirmedApplicationReadAuthorization(pool) : null;
+    const extensions = options.nativeReadExtensions ? createSourceConfirmedApplicationReadAuthorization(pool, mvccCache) : null;
 
     app = Fastify({ logger: false, trustProxy: false, bodyLimit: 65_536, genReqId: request => requestDiagnostic(request)?.requestId ?? randomUUID() });
     installRequestDiagnostics(app);
@@ -186,8 +189,20 @@ export async function createPostgresApplicationApi(
       try { capacity.close(); } finally { await ownedPool.dispose(); }
     });
 
-    const auth = registerAuthRoutes(app, pool, authConfig, capacity);
-    const mvccCache = createDriver === undefined ? new MvccDomainCache(128) : undefined;
+    const auth = registerAuthRoutes(app, pool, authConfig, capacity, createDriver === undefined ? 250 : 0);
+    if (mvccCache) {
+      app.addHook("onSend", async (request, _reply, payload) => {
+        if (requestDiagnostic(request.raw)?.operation === "WRITE") {
+          mvccCache.invalidateFastStamps();
+          auth.clearSessionCache();
+        }
+        return payload;
+      });
+    }
+    app.register(createCatalogBootstrapHttpPlugin({
+      authenticate: auth.authenticate,
+      reader: new PostgresCatalogBootstrapReader(pool, issuer.ordinaryRead, mvccCache),
+    }));
     registerSettingsRoutes(app, { pool, options, auth, issuer, maintenanceProof, extensions });
     const colorPhotoOptions = media !== undefined ? {
       authenticate: auth.authenticateTransfer,

@@ -46,9 +46,19 @@ function decodeSession(row: Record<string, unknown>): AuthenticationSession {
 /** Parameterized pg adapter only. Does not create a Pool, connect on construction, migrate, seed or execute a server. */
 export class PostgresAuthenticationStore implements AuthenticationStore {
   private readonly pool: PgAuthenticationPool;
-  constructor(pool: PgAuthenticationPool) {
+  private readonly sessionCacheTtlMs: number;
+  private sessionCacheEpoch = 0;
+  private readonly sessionCache = new Map<string, { readonly expiresAt: number; readonly value: AuthenticationSessionSnapshot | undefined }>();
+  private readonly sessionInflight = new Map<string, Promise<AuthenticationSessionSnapshot | undefined>>();
+  constructor(pool: PgAuthenticationPool, sessionCacheTtlMs = 0) {
     if (typeof pool?.connect !== "function") throw new TypeError("Authentication requires an explicit trusted PostgreSQL pool");
     this.pool = pool;
+    this.sessionCacheTtlMs = Math.max(0, sessionCacheTtlMs);
+  }
+  clearSessionCache(): void {
+    this.sessionCacheEpoch++;
+    this.sessionCache.clear();
+    this.sessionInflight.clear();
   }
   private async snapshot<T>(sql: string, values: unknown[], decode: (row: Record<string, unknown>) => T): Promise<T | undefined> {
     const client = await this.pool.connect(); let discard: Error | undefined;
@@ -63,7 +73,7 @@ export class PostgresAuthenticationStore implements AuthenticationStore {
     return this.snapshot(LOGIN_SNAPSHOT, [loginName], decodeLoginSnapshot);
   }
   readSessionSnapshot(tokenHash: string): Promise<AuthenticationSessionSnapshot | undefined> {
-    return this.snapshot(`/* auth:session-snapshot */ SELECT a.id AS account_id,a.staff_id,a.login_name,a.login_enabled,a.auth_version,
+    const load = () => this.snapshot(`/* auth:session-snapshot */ SELECT a.id AS account_id,a.staff_id,a.login_name,a.login_enabled,a.auth_version,
       s.role,s.roles,s.employment_status,s.hall_id,s.name AS staff_name,h.enabled AS hall_enabled,
       se.token_hash,se.account_id AS session_account_id,se.auth_version AS session_auth_version,
       ${stamp('se.created_at')} AS created_at,${stamp('se.expires_at')} AS expires_at,${stamp('se.revoked_at')} AS revoked_at
@@ -72,6 +82,29 @@ export class PostgresAuthenticationStore implements AuthenticationStore {
       account: decodeIdentity({...row, hall_enabled: row.hall_id === null ? null : row.hall_enabled ?? false}),
       session: decodeSession({...row, account_id: row.session_account_id, auth_version: row.session_auth_version})
     }));
+    if (this.sessionCacheTtlMs <= 0) return load();
+    const now = performance.now();
+    const cached = this.sessionCache.get(tokenHash);
+    if (cached && now < cached.expiresAt) return Promise.resolve(cached.value);
+    const pending = this.sessionInflight.get(tokenHash);
+    if (pending) return pending;
+    const epoch = this.sessionCacheEpoch;
+    const task = load().then(value => {
+      if (this.sessionCacheEpoch === epoch) {
+        if (this.sessionCache.size >= 512) {
+          const oldest = this.sessionCache.keys().next().value;
+          if (oldest !== undefined) this.sessionCache.delete(oldest);
+        }
+        this.sessionCache.set(tokenHash, { expiresAt: performance.now() + this.sessionCacheTtlMs, value });
+      }
+      if (this.sessionInflight.get(tokenHash) === task) this.sessionInflight.delete(tokenHash);
+      return value;
+    }, err => {
+      if (this.sessionInflight.get(tokenHash) === task) this.sessionInflight.delete(tokenHash);
+      throw err;
+    });
+    this.sessionInflight.set(tokenHash, task);
+    return task;
   }
   readPasswordChangeSnapshot(tokenHash: string): Promise<AuthenticationPasswordChangeSnapshot | undefined> {
     return this.snapshot(`/* auth:password-snapshot */ SELECT a.id AS account_id,a.staff_id,a.login_name,a.password_hash,a.login_enabled,a.auth_version,
@@ -85,6 +118,7 @@ export class PostgresAuthenticationStore implements AuthenticationStore {
     }));
   }
   async transaction<T>(work: (tx: AuthenticationTransaction) => Promise<T>, onOutcome?: (known: boolean) => void): Promise<T> {
+    this.clearSessionCache();
     const client = await this.pool.connect();
     const tx = new PostgresAuthenticationTransaction(client);
     let began = false; let commitAttempted = false; let known = true; let discard: Error | undefined;
@@ -110,6 +144,7 @@ export class PostgresAuthenticationStore implements AuthenticationStore {
     } finally {
       try {
         client.release(discard);
+        this.clearSessionCache();
         if (refusedBeforeDispatch && discard) known = true;
       } finally { onOutcome?.(known); }
     }

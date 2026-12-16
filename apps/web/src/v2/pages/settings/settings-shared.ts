@@ -6,7 +6,6 @@ import { blankAuditDraft, type SettingsAuditCapability, type SettingsAuditModule
 import { createSettingsAuditHttpReader } from '../../../settings/audit/http-reader.ts';
 import type { StaffRoleOption } from '../../../staff-settings/contracts.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
-import type { V2UnsavedPrompts } from '../../app/route-registry-core.ts';
 import type { V2Session } from '../../app/runtime.ts';
 import { orderedWarehouses } from '../../ui/warehouse-order.ts';
 import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
@@ -34,9 +33,8 @@ export function createSettingsAuditCapability(session: V2Session, p: Authenticat
   const allowedModules = allowedSettingsAuditModules(p);
   return allowedModules.length ? { reader: createSettingsAuditHttpReader(session.http), allowedModules, hasUnresolvedWrite } : undefined;
 }
-export function createSettingsRoutePrompts(label: string): V2UnsavedPrompts {
-  return { documentLabel: label, leaveTitle: `${label}还有未保存修改`, leaveBody: '刚才改的内容还没保存，直接离开会丢失，要继续吗？', passwordTitle: '修改密码前先确认', passwordBody: `当前${label}还有未保存的修改，将先放弃修改并打开修改密码窗口，要继续吗？`, logoutTitle: '退出登录前先确认', logoutBody: `当前${label}还有未保存的修改，退出后会丢失，要继续退出吗？`, forbiddenMessage: `当前账号无权查看${label}。` };
-}
+import { createSettingsRoutePrompts } from '../../app/route-specs.ts';
+export { createSettingsRoutePrompts };
 export function inferLocationRegion(name: string, hallName?: string | null) {
   const province = inferWarehouseProvince(name, hallName), city = province ? inferWarehouseCity(name, hallName) : '';
   return { province, city, label: province ? (province === city || !city ? province : `${province} · ${city}`) : '未识别地区' };

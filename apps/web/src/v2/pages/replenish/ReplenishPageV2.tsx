@@ -1,3 +1,4 @@
+import './replenish.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReplenishmentOrderDetailDto } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
@@ -5,13 +6,21 @@ import type { ProductionHostConfiguration } from '../../../production-host/confi
 import { createReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
 import { createInventoryHttpReader } from '../../../transport/inventory-http-reader.ts';
 import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
+import { createLazyV2Page, useIdlePreload } from '../../app/lazy-page.tsx';
 import type { DocumentSubRouteState, V2LeaveGuard } from '../../app/route-registry-core.ts';
 import type { V2Session } from '../../app/runtime.ts';
 import { UiAlertBar, UiButton } from '../../ui/index.ts';
 import { resolveReplenishCapabilities } from './model.ts';
-import { ReplenishCreateDrawerV2 } from './ReplenishCreateDrawerV2.tsx';
-import { ReplenishDetailDrawerV2 } from './ReplenishDetailDrawerV2.tsx';
 import { ReplenishListV2 } from './ReplenishListV2.tsx';
+
+const ReplenishCreateDrawerV2 = createLazyV2Page(
+  () => import('./ReplenishCreateDrawerV2.tsx').then(m => m.ReplenishCreateDrawerV2),
+  { fallback: null },
+);
+const ReplenishDetailDrawerV2 = createLazyV2Page(
+  () => import('./ReplenishDetailDrawerV2.tsx').then(m => m.ReplenishDetailDrawerV2),
+  { fallback: null },
+);
 
 export type ReplenishRouteState = DocumentSubRouteState;
 
@@ -19,6 +28,7 @@ export function ReplenishPageV2(p: {
   session: V2Session; principal: AuthenticationPrincipal; configuration: ProductionHostConfiguration; initialRoute: ReplenishRouteState;
   registerLeaveGuard?: (fn: V2LeaveGuard) => void; onRouteChange: (next: ReplenishRouteState) => void;
 }) {
+  useIdlePreload([ReplenishCreateDrawerV2, ReplenishDetailDrawerV2]);
   const caps = useMemo(() => resolveReplenishCapabilities(p.principal), [p.principal]);
   const client = useMemo(() => createReplenishmentHttpClient(p.session.http), [p.session.http]);
   const inventoryReader = useMemo(() => createInventoryHttpReader(p.session.http), [p.session.http]);

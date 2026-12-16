@@ -12,16 +12,18 @@ import {
   STANDARD_SIZE_PRESETS,
   type StandardSizePresetId,
 } from '../../../labels/size-reference.ts';
+import {
+  formatLabelPrintingRouteHash,
+  parseLabelPrintingRouteHash,
+  type LabelPrintingRouteState,
+} from '../../app/route-specs.ts';
+
+export { formatLabelPrintingRouteHash, parseLabelPrintingRouteHash, type LabelPrintingRouteState };
 
 export const CARE_WIDTH_OPTIONS = ['7.0cm', '6.5cm', '6.0cm', '5.5cm', '3.5cm', '3.0cm'] as const;
 export const MAX_PRINT_BATCH_SKUS = 2000;
 export const MAX_LABEL_QTY = 1_000_000;
 const RECENT_PRODUCTS_LIMIT = 6;
-
-export interface LabelPrintingRouteState {
-  readonly productId: string | null;
-  readonly labelKind: LabelKind | null;
-}
 
 export interface LabelSizeDraftEntry {
   readonly offlineModel: string;
@@ -66,29 +68,6 @@ export interface LabelMatrixSummary {
 
 export function canManageLabelTemplates(subject: RoleSubject | null | undefined): boolean {
   return Boolean(subject && hasAnyStaffRole(subject, 'ADMIN', 'WAREHOUSE'));
-}
-
-export function parseLabelPrintingRouteHash(rawHash: string): LabelPrintingRouteState {
-  const clean = rawHash.replace(/^#/, '');
-  const qIndex = clean.indexOf('?');
-  if (qIndex < 0) return { productId: null, labelKind: null };
-  try {
-    const params = new URLSearchParams(clean.slice(qIndex + 1));
-    const rawId = params.get('productId')?.trim() ?? '';
-    const rawKind = params.get('kind')?.trim().toUpperCase() ?? '';
-    const labelKind: LabelKind | null = rawKind === 'PRICE_TAG' || rawKind === 'CARE_LABEL' ? rawKind : null;
-    return { productId: rawId || null, labelKind };
-  } catch {
-    return { productId: null, labelKind: null };
-  }
-}
-
-export function formatLabelPrintingRouteHash(state: LabelPrintingRouteState): string {
-  const params = new URLSearchParams();
-  if (state.productId) params.set('productId', state.productId);
-  if (state.labelKind && state.labelKind !== 'PRICE_TAG') params.set('kind', state.labelKind);
-  const qs = params.toString();
-  return qs ? `#label-printing?${qs}` : '#label-printing';
 }
 
 export function isValidQtyText(raw: string): boolean {

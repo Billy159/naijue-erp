@@ -14,12 +14,14 @@ import { inventorySourceRowVisible } from '../../../inventory/display-projection
 import type { InventoryLedgerEntry } from '../../../inventory/ledger-contracts.ts';
 import { inventoryColorFitKey } from '../../../inventory/windowing/model.ts';
 import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
+import {
+  formatInventoryRouteHash,
+  parseInventoryRouteHash,
+  type InventoryRouteState,
+} from '../../app/route-specs.ts';
 import type { UiFilterChoice } from '../../ui/filters.tsx';
 
-export interface InventoryRouteState {
-  readonly mode: 'list';
-  readonly productContext?: Selection;
-}
+export { formatInventoryRouteHash, parseInventoryRouteHash, type InventoryRouteState };
 
 const DISPLAY_PREF_PREFIX = 'naijue:inventory-display:v1:';
 const LAST_QUERY_PREFIX = 'naijue:inventory-last-query:v2:';
@@ -88,26 +90,6 @@ export function saveLastInventoryQuerySnapshot(accountId: string, parameters: In
     if (!parameters) sessionStorage.removeItem(LAST_QUERY_PREFIX + accountId);
     else sessionStorage.setItem(LAST_QUERY_PREFIX + accountId, JSON.stringify(parameters));
   } catch { /* ignore */ }
-}
-
-export function parseInventoryRouteHash(rawHash: string): InventoryRouteState {
-  const clean = rawHash.replace(/^#/, '');
-  const qIndex = clean.indexOf('?');
-  if (qIndex < 0) return { mode: 'list' };
-  try {
-    const params = new URLSearchParams(clean.slice(qIndex + 1));
-    const productId = (params.get('productId') ?? '').trim();
-    if (!productId) return { mode: 'list' };
-    const productLabel = (params.get('productLabel') ?? productId).trim() || productId;
-    return { mode: 'list', productContext: { id: productId, label: productLabel } };
-  } catch { return { mode: 'list' }; }
-}
-
-export function formatInventoryRouteHash(state: InventoryRouteState): string {
-  if (!state.productContext?.id) return '#inventory';
-  const params = new URLSearchParams({ productId: state.productContext.id });
-  if (state.productContext.label && state.productContext.label !== state.productContext.id) params.set('productLabel', state.productContext.label);
-  return `#inventory?${params.toString()}`;
 }
 
 export function normalizeFilterSelectionIds(

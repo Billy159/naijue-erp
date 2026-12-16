@@ -38,9 +38,15 @@ export function createTransferQueryHttpPlugin(options: TransferQueryHttpOptions)
         if (options.listProfile === "ordinary-v1" && (url === "/transfers/query" || url === "/transfers/totals/query")) requireOrdinaryDocumentProfile(request.headers["x-naijue-document-list"]);
         const listCategoryDetail = options.listProfile === "ordinary-v1" && url === "/transfers/detail/query"
           && request.headers["x-naijue-document-list"] === "ordinary-v1" && request.headers["x-naijue-document-summary"] === "category-v2";
-        const result = listCategoryDetail ? await service.readDetail(actor, request.body, controller.signal, true) : await read(actor, request.body, controller.signal);
+        const firstScreenBundle = options.listProfile === "ordinary-v1" && url === "/transfers/query"
+          && request.headers["x-naijue-document-first-screen"] === "bundle-v1";
+        const result = listCategoryDetail
+          ? await service.readDetail(actor, request.body, controller.signal, true)
+          : firstScreenBundle
+            ? await service.readList(actor, request.body, controller.signal, true)
+            : await read(actor, request.body, controller.signal);
         return reply.type("application/json").send(exactJson(
-          url === "/transfers/query" ? documentListWire(result, request.headers["x-naijue-document-summary"], options.listProfile, request.headers["x-naijue-document-list"], undefined, undefined, request.headers["x-naijue-document-approval-flags"])
+          url === "/transfers/query" ? documentListWire(result, request.headers["x-naijue-document-summary"], options.listProfile, request.headers["x-naijue-document-list"], undefined, undefined, request.headers["x-naijue-document-approval-flags"], request.headers["x-naijue-document-first-screen"])
           : url === "/transfers/totals/query" ? ordinaryDocumentTotalsWire(result)
           : url === "/transfers/detail/query" ? transferDetailWire(result, request.headers["x-naijue-document-summary"]) : result));
       });

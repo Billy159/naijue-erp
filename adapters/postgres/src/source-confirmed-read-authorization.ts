@@ -79,7 +79,10 @@ async function allInventoryWarehouses(query: Query): Promise<InventoryReadScope>
   return checkedInventoryScope({ hallIds: [...new Set(warehouses.map(row => row.hallId))], warehouses });
 }
 
-export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAuthorizationPool): SourceConfirmedPostgresReadAuthorization {
+export function createSourceConfirmedPostgresReadAuthorization(
+  pool: PgReadAuthorizationPool,
+  mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache,
+): SourceConfirmedPostgresReadAuthorization {
   if (typeof pool?.connect !== "function") throw new TypeError("Native read authorization requires an explicit trusted PostgreSQL pool");
   function snapshot<T>(actor: ActorContext, signal: AbortSignal, active: (signal: AbortSignal) => void,
     work: (identity: CurrentIdentity, query: Query) => Promise<T>): Promise<T> {
@@ -92,10 +95,30 @@ export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAutho
       return work(identity, query);
     });
   }
+  async function fastIdentity(actor: ActorContext, signal: AbortSignal, active: (signal: AbortSignal) => void): Promise<CurrentIdentity> {
+    active(signal);
+    const key = `authz:id:${actor.accountId}:${actor.hallId ?? ""}:${"role" in actor ? String(actor.role) : ""}`;
+    const id = await (mvccCache
+      ? mvccCache.memoizeEphemeral(key, () => snapshot(actor, signal, active, async resolved => resolved))
+      : snapshot(actor, signal, active, async resolved => resolved));
+    active(signal);
+    return id;
+  }
   return Object.freeze({
     inventory: Object.freeze<InventoryQueryAuthorization>({ async authorize(actor, intent, signal) {
       const trusted = checkedInventoryActor(actor);
       if (intent?.kind !== "inventory" && intent?.kind !== "candidates") throw new TypeError("Unsupported inventory read intent");
+      if (mvccCache) {
+        activeInventoryRead(signal);
+        const key = `authz:inv:${trusted.accountId}:${trusted.hallId ?? ""}`;
+        const res = await mvccCache.memoizeEphemeral(key, () => snapshot(trusted, signal, activeInventoryRead, async (identity, query) => {
+          const scope = await allInventoryWarehouses(query);
+          if (hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE")) return scope;
+          return Object.freeze({ ...scope, hideSupplier: true as const, ...(hasAnyStaffRole(identity, "FINANCE") ? { allowCrossHallSales: true as const } : {}) });
+        }));
+        activeInventoryRead(signal);
+        return res;
+      }
       return snapshot(trusted, signal, activeInventoryRead, async (identity, query) => {
         const scope = await allInventoryWarehouses(query);
         const canSeeSupplyChain = hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE");
@@ -110,18 +133,18 @@ export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAutho
     sales: Object.freeze<SalesQueryAuthorization>({ async authorize(actor, intent, signal) {
       const trusted = checkedInventoryActor(actor);
       if (!["list", "detail", "history"].includes(intent?.kind)) throw new TypeError("Unsupported sales read intent");
-      return snapshot(trusted, signal, activeSalesRead, async identity => {
-        if (!isSalespersonOnly(identity)) return Object.freeze({ kind: "all" as const });
-        if (identity.hallId === null) denied();
-        return Object.freeze({ kind: "restricted" as const, clauses: Object.freeze([Object.freeze({ hallId: identity.hallId }), Object.freeze({ createdByAccountId: identity.accountId })]) });
-      });
+      const identity = await fastIdentity(trusted, signal, activeSalesRead);
+      if (!isSalespersonOnly(identity)) return Object.freeze({ kind: "all" as const });
+      if (identity.hallId === null) denied();
+      return Object.freeze({ kind: "restricted" as const, clauses: Object.freeze([Object.freeze({ hallId: identity.hallId }), Object.freeze({ createdByAccountId: identity.accountId })]) });
     } }),
     products: Object.freeze<ProductQueryAuthorization>({ async authorize(actor, intent, signal) {
       const trusted = checkedInventoryActor(actor);
       if (!["basics", "specifications", "images", "image"].includes(intent?.kind)) throw new TypeError("Unsupported product read intent");
       const target = intent.kind === "image" ? parseProductImageQuery(intent.parameters) : parseProductQuery(intent.parameters);
-      return snapshot(trusted, signal, activeProductRead, async identity => Object.freeze({ productId: target.productId,
-        ...(intent.kind === "basics" && !hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE") ? { hideSupplier: true as const, hideYear: true as const } : {}) }));
+      const identity = await fastIdentity(trusted, signal, activeProductRead);
+      return Object.freeze({ productId: target.productId,
+        ...(intent.kind === "basics" && !hasAnyStaffRole(identity, "ADMIN", "WAREHOUSE") ? { hideSupplier: true as const, hideYear: true as const } : {}) });
     } })
   });
 }
@@ -135,10 +158,13 @@ export interface SourceConfirmedApplicationReadAuthorization {
   readonly productDetails: ProductDetailsQueryAuthorization;
 }
 
-export function createSourceConfirmedApplicationReadAuthorization(pool: PgReadAuthorizationPool): SourceConfirmedApplicationReadAuthorization {
+export function createSourceConfirmedApplicationReadAuthorization(
+  pool: PgReadAuthorizationPool,
+  mvccCache?: import("./mvcc-domain-cache.ts").MvccDomainCache,
+): SourceConfirmedApplicationReadAuthorization {
   if (typeof pool?.connect !== "function") throw new TypeError("Explicit shared native read pool required");
   const allowed = (condition: unknown): void => requireDomain(condition, "FORBIDDEN", "Current native read authority unavailable");
-  async function current(actor: ActorContext, signal: AbortSignal): Promise<CurrentIdentity> {
+  async function currentUncached(actor: ActorContext, signal: AbortSignal): Promise<CurrentIdentity> {
     allowed(!signal.aborted);
     entityId("account", actor.accountId);
     if (actor.hallId !== null) entityId("hall", actor.hallId);
@@ -157,6 +183,17 @@ export function createSourceConfirmedApplicationReadAuthorization(pool: PgReadAu
       if ("role" in actor) allowed(actor.role === identity.role || identity.roles.includes(actor.role as Role));
       return identity;
     } finally { release(); }
+  }
+  async function current(actor: ActorContext, signal: AbortSignal): Promise<CurrentIdentity> {
+    allowed(!signal.aborted);
+    entityId("account", actor.accountId);
+    if (actor.hallId !== null) entityId("hall", actor.hallId);
+    if (!mvccCache) return currentUncached(actor, signal);
+    const key = `app-authz:${actor.accountId}:${actor.hallId ?? ""}:${"role" in actor ? String(actor.role) : ""}`;
+    const identity = await mvccCache.memoizeEphemeral(key, () => currentUncached(actor, signal));
+    allowed(!signal.aborted);
+    if ("role" in actor) allowed(actor.role === identity.role || identity.roles.includes(actor.role as Role));
+    return identity;
   }
   return Object.freeze({
     settings: Object.freeze<StoreSettingsReadAuthorization>({

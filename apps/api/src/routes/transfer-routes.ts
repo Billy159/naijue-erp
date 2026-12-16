@@ -34,7 +34,7 @@ export function registerTransferRoutes(app: FastifyInstance, input: TransferRout
   if (issuer) {
     const ordinary: NativeOrdinaryDocumentListOptions = { profile: "source-confirmed-unified-native-v1", runtime27: issuer.ordinaryRead };
     const lists = new PostgresOrdinaryDocumentListReader(pool, ordinary, mvccCache);
-    const transfers = new PostgresTransferQueryReader(pool, ordinary);
+    const transfers = new PostgresTransferQueryReader(pool, ordinary, mvccCache);
     app.register(createTransferQueryHttpPlugin({
       authenticate: authenticateTransfer,
       listProfile: "ordinary-v1",

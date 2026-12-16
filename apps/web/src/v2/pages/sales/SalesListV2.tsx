@@ -13,7 +13,8 @@ import { salesHallLabel } from '../../../sales/historical-hall.ts';
 import { pageFacts, salesCount, salesMoney, salesParameters } from '../../../sales/model.ts';
 import { createHttpJsonQuery, HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import { documentDateOrderMessage } from '../../../documents/date-order-message.ts';
-import { documentRowKey } from '../../../documents/normal-list-reader.ts';
+import { readDocumentListSwrSnapshot, writeDocumentListSwrSnapshot } from '../../../documents/list-swr-cache.ts';
+import { documentRowKey, type OrdinarySalesPage } from '../../../documents/normal-list-reader.ts';
 import { renderSalesTotalsSummary, useDocumentListTotals } from '../../../documents/document-list-totals.tsx';
 import {
   documentStatusChoices,
@@ -99,15 +100,27 @@ export function SalesListV2(p: {
 }) {
   const query = p.session.list;
   const state = useSyncExternalStore(query.subscribe, query.getSnapshot, query.getSnapshot);
-  const data = state.success?.data;
-  const busy = state.phase === 'loading';
+  const sessionRev = p.session.scope.identity.sessionRevision ?? '';
+  const swrSeed = useMemo(
+    () => readDocumentListSwrSnapshot<OrdinarySalesPage>('sales', p.accountId, sessionRev),
+    [p.accountId, sessionRev],
+  );
 
   const [draft, setDraft] = useState<SalesFilterDraft>(() => emptySalesFilter());
   const [applied, setApplied] = useState<SalesFilterDraft>(() => emptySalesFilter());
   const [pageSize, setPageSize] = useState<SalesQueryPageSize>(20);
   const [more, setMore] = useState(false);
   const [error, setError] = useState('');
-  const [draftCount, setDraftCount] = useState<number | undefined>(undefined);
+  const [draftCount, setDraftCount] = useState<number | undefined>(() => {
+    if (swrSeed?.draftCount !== undefined) {
+      const n = Number(swrSeed.draftCount);
+      if (Number.isSafeInteger(n) && n >= 0) return n;
+    }
+    return undefined;
+  });
+  const isDefaultFirstPage = pageSize === 20 && JSON.stringify(applied) === JSON.stringify(emptySalesFilter());
+  const data = state.success?.data ?? (isDefaultFirstPage ? swrSeed ?? undefined : undefined);
+  const busy = state.phase === 'loading' && !data;
   const requestedRef = useRef<{ sequence: number; draft: SalesFilterDraft } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -207,6 +220,13 @@ export function SalesListV2(p: {
       if (requestedRef.current?.sequence === success.sequence) {
         setApplied(nextApplied);
       }
+      if (
+        success.parameters.page === 1
+        && success.parameters.pageSize === 20
+        && JSON.stringify(nextApplied) === JSON.stringify(emptySalesFilter())
+      ) {
+        writeDocumentListSwrSnapshot('sales', p.accountId, sessionRev, success.data);
+      }
       const total = success.data.exactTotal !== null ? Number(success.data.exactTotal) : 0;
       const currentPage = success.data.page ?? success.parameters.page;
       const pageSizeNow = success.parameters.pageSize;
@@ -229,6 +249,11 @@ export function SalesListV2(p: {
   // Global pending-review count (DRAFT) for 状态 dropdown badge 全库 N 张
   useEffect(() => {
     if (!p.session.scope.active) return;
+    if (data && 'draftCount' in data && typeof data.draftCount === 'string') {
+      const bundled = Number(data.draftCount);
+      if (Number.isSafeInteger(bundled) && bundled >= 0) setDraftCount(bundled);
+      return;
+    }
     const ctrl = new AbortController();
     const signal = AbortSignal.any([p.session.scope.signal, ctrl.signal]);
     void p.session.readOrdinaryList({
@@ -257,7 +282,7 @@ export function SalesListV2(p: {
       if (Number.isSafeInteger(n) && n >= 0) setDraftCount(n);
     }).catch(() => {});
     return () => ctrl.abort();
-  }, [p.session, state.success?.sequence]);
+  }, [p.session, state.success?.sequence, data]);
 
   useEffect(() => {
     if (state.error instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(state.error.kind)) {
@@ -456,10 +481,11 @@ export function SalesListV2(p: {
   const totals = useDocumentListTotals({
     scope: p.session.scope,
     busy,
-    filter: state.success?.parameters.filter ?? null,
+    filter: state.success?.parameters.filter ?? (data ? salesParameters(applied, pageSize).filter : null),
     exactTotal: data?.exactTotal ?? null,
     readRevision: data && 'readRevision' in data ? data.readRevision : null,
-    listSequence: state.success?.sequence ?? null,
+    listSequence: state.success?.sequence ?? (data ? 0 : null),
+    bundledTotals: data && 'readRevision' in data ? (data.totals ?? null) : null,
     zeroTotals: { quantity: '0', incomingQuantity: '0', outgoingQuantity: '0', grossAmount: '0', orderDiscount: '0', netDue: '0' },
     readTotals: p.session.readTotals,
     onAccessFailure: p.denied,

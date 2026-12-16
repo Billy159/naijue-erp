@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import { createLazyV2Page } from '../../app/lazy-page.tsx';
 import type { V2RegisteredPageProps, V2RegisteredRoute } from '../../app/registry.ts';
-import { PRODUCTS_V2_ROUTE_SPECS, type ProductsRouteKey } from './routes-core.ts';
+import { PRODUCTS_V2_ROUTE_SPECS, type ProductsRouteKey } from '../../app/route-specs.ts';
 
 const ProductsPageV2 = createLazyV2Page(() => import('./ProductsPageV2.tsx').then(m => m.ProductsPageV2));
 const ProductCategoriesPageV2 = createLazyV2Page(() => import('./CataloguePagesV2.tsx').then(m => m.ProductCategoriesPageV2));
@@ -20,5 +20,4 @@ export const PRODUCTS_V2_ROUTES: readonly V2RegisteredRoute[] = PRODUCTS_V2_ROUT
   component: COMPONENTS[spec.key],
 }));
 
-export * from './routes-core.ts';
 export { ProductsPageV2, ProductCategoriesPageV2, ProductSettingsPageV2, BarcodeSchemesPageV2 };

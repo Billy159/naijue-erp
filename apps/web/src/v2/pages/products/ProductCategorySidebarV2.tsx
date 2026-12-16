@@ -1,3 +1,4 @@
+import './products.css';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { Dropdown, Input, Menu } from '@arco-design/web-react';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';

@@ -15,6 +15,13 @@ import type { ProductMaintenanceCommand } from '../../../products/product-editor
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import type { ProductChoice, UiProductBatchResolveResult, UiProductSearchPageResult } from '../../ui/index.ts';
 import { groupRetouchedImages } from '../transfer/adapters.ts';
+import {
+  catalogProductToChoice,
+  readCatalogProductDetailFast,
+  resolveCatalogBatchChoices,
+  searchCatalogPageChoices,
+  useCatalogBootstrapSnapshot,
+} from '../../ui/use-catalog-bootstrap.ts';
 
 type ProductManagementCandidate = ProductManagementCandidatePage['items'][number];
 
@@ -197,6 +204,7 @@ export function useProductManagementPicker(p: {
   const cacheRef = useRef(cache);
   cacheRef.current = cache;
   const [pool] = useState(() => new BoundedReadPool());
+  const catalogSnap = useCatalogBootstrapSnapshot(p.scope.identity.accountId);
   const showSupplier = canViewProductSupplier(p.scope.identity);
   const showYear = canViewProductYear(p.scope.identity);
 
@@ -214,11 +222,17 @@ export function useProductManagementPicker(p: {
 
   useEffect(() => {
     if (!p.selected.length) return;
-    const missing = p.selected
-      .filter(sel => !cacheRef.current.has(sel.id))
-      .map<ProductChoice>(sel => ({ id: sel.id, styleCode: sel.label, name: '', systemCode: '' }));
+    const missing: ProductChoice[] = [];
+    for (const sel of p.selected) {
+      const hit = catalogSnap?.productById.get(sel.id);
+      if (hit && (!cacheRef.current.has(sel.id) || cacheRef.current.get(sel.id)?.category === undefined)) {
+        missing.push(catalogProductToChoice(hit, showSupplier, showYear));
+      } else if (!cacheRef.current.has(sel.id)) {
+        missing.push({ id: sel.id, styleCode: sel.label, name: '', systemCode: '' });
+      }
+    }
     if (missing.length) mergeChoices(missing);
-  }, [p.selected, mergeChoices]);
+  }, [p.selected, catalogSnap, showSupplier, showYear, mergeChoices]);
 
   const toChoice = (item: ProductManagementCandidate): ProductChoice => {
     const existing = cacheRef.current.get(item.id);
@@ -232,40 +246,56 @@ export function useProductManagementPicker(p: {
     };
   };
 
-  const searchPage = useCallback(async (term: string, page: number, abortSignal: AbortSignal): Promise<UiProductSearchPageResult> => {
-    const signal = AbortSignal.any([p.scope.signal, abortSignal]);
-    try {
-      let res = await p.reader.readCandidates({
-        parameters: { kind: 'product', search: term, page, pageSize: 20, selectedIds: [] },
-        signal,
-        identity: p.scope.identity,
-        routeInstanceId: p.scope.routeInstanceId,
-        entityId: null,
-      });
-      if (signal.aborted) return { ids: [], hasMore: false };
-      if (res.exactTotal === 0 && term !== term.toUpperCase()) {
-        res = await p.reader.readCandidates({
-          parameters: { kind: 'product', search: term.toUpperCase(), page, pageSize: 20, selectedIds: [] },
+  const searchPage = useMemo(() => {
+    const fn = async (term: string, page: number, abortSignal: AbortSignal): Promise<UiProductSearchPageResult> => {
+      if (catalogSnap) {
+        const { choices, result } = searchCatalogPageChoices(catalogSnap, term, page, true, showSupplier, showYear);
+        mergeChoices(choices);
+        return result;
+      }
+      const signal = AbortSignal.any([p.scope.signal, abortSignal]);
+      try {
+        let res = await p.reader.readCandidates({
+          parameters: { kind: 'product', search: term, page, pageSize: 20, selectedIds: [] },
           signal,
           identity: p.scope.identity,
           routeInstanceId: p.scope.routeInstanceId,
           entityId: null,
         });
         if (signal.aborted) return { ids: [], hasMore: false };
+        if (res.exactTotal === 0 && term !== term.toUpperCase()) {
+          res = await p.reader.readCandidates({
+            parameters: { kind: 'product', search: term.toUpperCase(), page, pageSize: 20, selectedIds: [] },
+            signal,
+            identity: p.scope.identity,
+            routeInstanceId: p.scope.routeInstanceId,
+            entityId: null,
+          });
+          if (signal.aborted) return { ids: [], hasMore: false };
+        }
+        mergeChoices(res.items.map(toChoice));
+        return {
+          ids: res.items.map(x => x.id),
+          hasMore: page * 20 < res.exactTotal && res.items.length > 0,
+          total: res.exactTotal,
+        };
+      } catch (err) {
+        if (!signal.aborted && isAccessDeniedError(err)) p.denied(err);
+        throw err;
       }
-      mergeChoices(res.items.map(toChoice));
-      return {
-        ids: res.items.map(x => x.id),
-        hasMore: page * 20 < res.exactTotal && res.items.length > 0,
-        total: res.exactTotal,
-      };
-    } catch (err) {
-      if (!signal.aborted && isAccessDeniedError(err)) p.denied(err);
-      throw err;
-    }
-  }, [p.reader, p.scope, p.denied, mergeChoices]);
+    };
+    return Object.assign(fn, { instant: Boolean(catalogSnap) });
+  }, [catalogSnap, showSupplier, showYear, p.reader, p.scope, p.denied, mergeChoices]);
 
   const resolveBatchCodes = useCallback(async (codes: readonly string[], abortSignal: AbortSignal): Promise<UiProductBatchResolveResult> => {
+    if (catalogSnap) {
+      const { matchedChoices, matchedIds, unmatchedCodes } = resolveCatalogBatchChoices(catalogSnap, codes, true, showSupplier, showYear);
+      mergeChoices(matchedChoices);
+      if (unmatchedCodes.length > 0) {
+        p.onBatchFeedback?.(`${unmatchedCodes.length} 个款号未匹配，已跳过`);
+      }
+      return { matchedIds, unmatchedCodes };
+    }
     const signal = AbortSignal.any([p.scope.signal, abortSignal]);
     let requests = 0;
     const lookupExact = async (code: string, searchTerm: string, opSignal: AbortSignal): Promise<ProductManagementCandidate | null> => {
@@ -312,10 +342,14 @@ export function useProductManagementPicker(p: {
       if (!signal.aborted && isAccessDeniedError(err)) p.denied(err);
       throw err;
     }
-  }, [p.reader, p.scope, p.denied, p.onBatchFeedback, pool, mergeChoices]);
+  }, [catalogSnap, showSupplier, showYear, p.reader, p.scope, p.denied, p.onBatchFeedback, pool, mergeChoices]);
 
   const readDetail = useCallback(async (id: string, abortSignal: AbortSignal): Promise<ProductChoice> => {
     const signal = AbortSignal.any([p.scope.signal, abortSignal]);
+    if (catalogSnap) {
+      const fast = await readCatalogProductDetailFast(catalogSnap, id, p.productReader, p.scope, signal, showSupplier, showYear, groupRetouchedImages);
+      if (fast) return fast;
+    }
     const req = { parameters: { productId: id }, signal, identity: p.scope.identity, routeInstanceId: p.scope.routeInstanceId, entityId: id };
     try {
       const [basics, specs, images] = await Promise.all([
@@ -348,7 +382,7 @@ export function useProductManagementPicker(p: {
       if (!signal.aborted && isAccessDeniedError(err)) p.denied(err);
       throw err;
     }
-  }, [p.productReader, p.scope, p.denied, showSupplier, showYear]);
+  }, [catalogSnap, p.productReader, p.scope, p.denied, showSupplier, showYear]);
 
   const products = useMemo(() => [...cache.values()], [cache]);
   return { products, cacheRef, searchPage, resolveBatchCodes, readDetail };

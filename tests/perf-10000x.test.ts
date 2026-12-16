@@ -107,8 +107,8 @@ test("V2 production build splits route chunks, trims Arco CSS, preflights auth, 
     const v2Html = fs.readFileSync(path.join(outdir, "v2.html"), "utf8");
     const replenishMobileJs = fs.statSync(path.join(outdir, "replenish-mobile.js")).size;
     const replenishMobileHtml = fs.readFileSync(path.join(outdir, "replenish-mobile.html"), "utf8");
-    // Standalone mobile/guide builds no longer share chunks with v2, so esbuild inlines react-dom directly into v2.js (1 fewer desktop hop) while keeping all route chunks split.
-    assert.ok(v2Js < 220 * 1024, `Expected split v2.js < 220KB, got ${v2Js} bytes`);
+    // Core V2 shell (React + ConfigProvider + V2App + route-specs) is unified into a single <= 350KB entry (0 multi-wave chunk waterfall) while keeping all route & drawer chunks split.
+    assert.ok(v2Js <= 350 * 1024, `Expected unified core v2.js <= 350KB, got ${v2Js} bytes`);
     assert.ok(v2Css < 650 * 1024, `Expected trimmed v2.css < 650KB, got ${v2Css} bytes`);
     assert.ok(v2Html.includes("__njSessionPrefetch"), "Expected v2.html to start parallel /auth/session preflight");
     assert.ok(replenishMobileJs < 60 * 1024, `Expected zero-framework replenish-mobile.js < 60KB, got ${replenishMobileJs} bytes`);

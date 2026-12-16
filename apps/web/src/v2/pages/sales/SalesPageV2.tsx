@@ -1,18 +1,26 @@
+import './sales.css';
+import '../../../sales/historical-hall-note.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createInventoryHttpReader } from '../../../transport/inventory-http-reader.ts';
 import { createProductHttpReader } from '../../../transport/product-http-reader.ts';
 import { emptySalesFilter } from '../../../sales/contracts.ts';
 import { salesParameters } from '../../../sales/model.ts';
+import { createLazyV2Page, useIdlePreload } from '../../app/lazy-page.tsx';
 import type { V2RegisteredPageProps } from '../../app/registry.ts';
 import type { DocumentSubRouteState } from '../../app/route-registry-core.ts';
 import { getSalesRoleCapabilities } from './sales-v2-core.ts';
-import { SalesDetailDrawerV2 } from './SalesDetailDrawerV2.tsx';
 import { SalesListV2 } from './SalesListV2.tsx';
 import { canLeaveV2Sales, createV2SalesSession } from './session.ts';
+
+const SalesDetailDrawerV2 = createLazyV2Page(
+  () => import('./SalesDetailDrawerV2.tsx').then(m => m.SalesDetailDrawerV2),
+  { fallback: null },
+);
 
 export type SalesRouteState = DocumentSubRouteState;
 
 export function SalesPageV2(p: V2RegisteredPageProps<SalesRouteState>) {
+  useIdlePreload([SalesDetailDrawerV2]);
   const newRequestKey = useMemo(() => () => crypto.randomUUID(), []);
   const salesSession = useMemo(
     () => createV2SalesSession(p.session, { instanceId: `v2-sales:${p.principal.accountId}`, newRequestKey }),

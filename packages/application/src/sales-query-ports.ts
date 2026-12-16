@@ -128,7 +128,7 @@ export interface SalesHistoryPage { readonly salesId: EntityId<"sales">; readonl
 export interface TrustedSalesSnapshotReader {
   readTotals?(read: SalesScopedRead<OrdinarySalesTotalsQuery>): Promise<OrdinaryDocumentTotals<OrdinarySalesTotals>>;
   readReferences(read: SalesScopedRead<SalesFilterReferenceQuery>): Promise<SalesFilterReferencePage>;
-  readList(read: SalesScopedRead<SalesListQuery>): Promise<SalesListPage | SalesUnifiedListPage | OrdinaryDocumentPage<OrdinarySalesSummary>>;
+  readList(read: SalesScopedRead<SalesListQuery>, firstScreenBundle?: true): Promise<SalesListPage | SalesUnifiedListPage | OrdinaryDocumentPage<OrdinarySalesSummary, OrdinarySalesTotals>>;
   readDetail(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail>;
   readViewDetail?(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail>;
   readEditDetail?(read: SalesScopedRead<SalesDetailQuery>): Promise<SalesDetail>;

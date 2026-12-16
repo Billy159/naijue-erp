@@ -5,28 +5,42 @@ import { productCollarOptions, productShapeOptions, productThicknessOptions, pro
 import type { CategoryTreeIndex } from '../../../product-categories/tree-model.ts';
 import type { ProductSettingTab } from '../../../product-settings/size-groups/contracts.ts';
 import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
-import { canAccessRoute, type V2RouteDefinition, type V2UnsavedPrompts } from '../../app/route-registry-core.ts';
+import {
+  PRODUCTS_V2_ROUTE_SPECS,
+  createProductRoutePrompts,
+  formatBarcodeSchemesHash,
+  formatProductCategoriesHash,
+  formatProductSettingsHash,
+  formatProductsHash,
+  parseBarcodeSchemesHash,
+  parseProductCategoriesHash,
+  parseProductSettingsHash,
+  parseProductsHash,
+  type BarcodeSchemesRouteState,
+  type ProductCategoriesRouteState,
+  type ProductSettingsRouteState,
+  type ProductsRouteKey,
+  type ProductsRouteState,
+} from '../../app/route-specs.ts';
 import { formatPlainTableAmount } from '../../ui/size-matrix-math.ts';
 
-export type ProductsRouteKey = 'products' | 'product-categories' | 'product-settings' | 'barcode-schemes';
-
-export type ProductsRouteState =
-  | { readonly mode: 'list' }
-  | { readonly mode: 'create' }
-  | { readonly mode: 'view'; readonly id: string }
-  | { readonly mode: 'edit'; readonly id: string };
-
-export interface ProductCategoriesRouteState {
-  readonly selectedId?: string;
-}
-
-export interface ProductSettingsRouteState {
-  readonly tab: ProductSettingTab;
-}
-
-export interface BarcodeSchemesRouteState {
-  readonly schemeId?: string;
-}
+export {
+  PRODUCTS_V2_ROUTE_SPECS,
+  createProductRoutePrompts,
+  formatBarcodeSchemesHash,
+  formatProductCategoriesHash,
+  formatProductSettingsHash,
+  formatProductsHash,
+  parseBarcodeSchemesHash,
+  parseProductCategoriesHash,
+  parseProductSettingsHash,
+  parseProductsHash,
+  type BarcodeSchemesRouteState,
+  type ProductCategoriesRouteState,
+  type ProductSettingsRouteState,
+  type ProductsRouteKey,
+  type ProductsRouteState,
+};
 
 export const PRODUCT_SETTING_TABS: readonly { readonly key: ProductSettingTab; readonly label: string }[] = [
   { key: 'colors', label: '颜色' },
@@ -241,111 +255,3 @@ export function canMaintainCatalogue(
   const flag = kind === 'CATEGORY' ? flags?.categories : kind === 'COLOR' ? flags?.colors : flags?.fits;
   return Boolean(flag === true && principal && hasAnyStaffRole(principal, 'ADMIN', 'WAREHOUSE'));
 }
-
-export function createProductRoutePrompts(label: string): V2UnsavedPrompts {
-  return {
-    documentLabel: label,
-    leaveTitle: `${label}有未保存修改`,
-    leaveBody: '刚才改的内容还没保存，直接离开会丢失，要继续吗？',
-    passwordTitle: '修改密码前先确认',
-    passwordBody: `当前${label}还有未保存的内容，将先关闭当前编辑页并打开修改密码窗口，刚才改的内容会丢失，要继续吗？`,
-    logoutTitle: '退出登录前先确认',
-    logoutBody: `当前${label}还有未保存的内容，退出后会丢失，要继续退出吗？`,
-    forbiddenMessage: `当前账号无权查看${label}。`,
-  };
-}
-
-function splitHash(raw: string): { path: string; params: URLSearchParams } {
-  const clean = raw.replace(/^#/, '');
-  const qIndex = clean.indexOf('?');
-  const path = (qIndex >= 0 ? clean.slice(0, qIndex) : clean).replace(/^\/+/, '');
-  const params = new URLSearchParams(qIndex >= 0 ? clean.slice(qIndex + 1) : '');
-  return { path, params };
-}
-
-export function parseProductsHash(rawHash: string): ProductsRouteState {
-  const { path } = splitHash(rawHash);
-  if (path === 'products/new') return { mode: 'create' };
-  if (path.startsWith('products/view/')) {
-    try {
-      const id = decodeURIComponent(path.slice('products/view/'.length)).trim();
-      if (id) return { mode: 'view', id };
-    } catch {
-      return { mode: 'list' };
-    }
-  }
-  if (path.startsWith('products/edit/')) {
-    try {
-      const id = decodeURIComponent(path.slice('products/edit/'.length)).trim();
-      if (id) return { mode: 'edit', id };
-    } catch {
-      return { mode: 'list' };
-    }
-  }
-  return { mode: 'list' };
-}
-
-export function formatProductsHash(state: ProductsRouteState): string {
-  if (state.mode === 'create') return '#products/new';
-  if (state.mode === 'view') return `#products/view/${encodeURIComponent(state.id)}`;
-  if (state.mode === 'edit') return `#products/edit/${encodeURIComponent(state.id)}`;
-  return '#products';
-}
-
-export function parseProductCategoriesHash(rawHash: string): ProductCategoriesRouteState {
-  const { params } = splitHash(rawHash);
-  const selectedId = (params.get('id') ?? '').trim();
-  return selectedId ? { selectedId } : {};
-}
-
-export function formatProductCategoriesHash(state: ProductCategoriesRouteState): string {
-  return state.selectedId ? `#product-categories?id=${encodeURIComponent(state.selectedId)}` : '#product-categories';
-}
-
-export function parseProductSettingsHash(rawHash: string): ProductSettingsRouteState {
-  const { params } = splitHash(rawHash);
-  const raw = params.get('tab');
-  const tab: ProductSettingTab = raw === 'groups' || raw === 'fits' || raw === 'seasons' ? raw : 'colors';
-  return { tab };
-}
-
-export function formatProductSettingsHash(state: ProductSettingsRouteState): string {
-  return state.tab === 'colors' ? '#product-settings' : `#product-settings?tab=${state.tab}`;
-}
-
-export function parseBarcodeSchemesHash(rawHash: string): BarcodeSchemesRouteState {
-  const { params } = splitHash(rawHash);
-  const schemeId = (params.get('id') ?? '').trim();
-  return schemeId ? { schemeId } : {};
-}
-
-export function formatBarcodeSchemesHash(state: BarcodeSchemesRouteState): string {
-  return state.schemeId ? `#barcode-schemes?id=${encodeURIComponent(state.schemeId)}` : '#barcode-schemes';
-}
-
-function makeSpec<T>(
-  key: ProductsRouteKey,
-  label: string,
-  matchPath: (p: string) => boolean,
-  parseHash: (h: string) => T,
-  formatHash: (s: T) => string,
-): Omit<V2RouteDefinition<T, null>, 'component'> & { readonly key: ProductsRouteKey; readonly component: null } {
-  return {
-    key,
-    label,
-    defaultHash: `#${key}`,
-    matchPath,
-    parseHash,
-    formatHash,
-    canAccess: subject => canAccessRoute(key, subject),
-    prompts: createProductRoutePrompts(label),
-    component: null,
-  };
-}
-
-export const PRODUCTS_V2_ROUTE_SPECS = [
-  makeSpec('products', '商品信息', p => p === 'products' || p.startsWith('products/'), parseProductsHash, formatProductsHash),
-  makeSpec('product-categories', '商品分类', p => p === 'product-categories', parseProductCategoriesHash, formatProductCategoriesHash),
-  makeSpec('product-settings', '商品设置', p => p === 'product-settings', parseProductSettingsHash, formatProductSettingsHash),
-  makeSpec('barcode-schemes', '条码方案', p => p === 'barcode-schemes', parseBarcodeSchemesHash, formatBarcodeSchemesHash),
-] as const;

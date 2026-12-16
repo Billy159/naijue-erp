@@ -1,3 +1,4 @@
+import './sales-performance.css';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { beijingTodayIso, type WecomPushPreviewView, type PerformancePeriodMode, type SalesPerformanceHallDetail, type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStyleItem, type SaveWecomPerformanceSettingsInput, type WecomPerformanceSettingsView } from '../../../../../../packages/application/src/sales-performance-ports.ts';
 import { createSalesPerformanceHttpClient, SalesPerformanceHttpError } from '../../../sales-performance/client.ts';

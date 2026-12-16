@@ -1,6 +1,6 @@
 import { createRequestDiagnostic, withRequestDiagnostic } from './request-diagnostics.ts';
 import { createReadinessProbe } from './readiness-probe.ts';
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { PRODUCT_IMAGE_CODEC_LIMITS } from "../../../adapters/media/src/sharp-product-image-codec.ts";
 import { createServer } from "node:http";
@@ -44,8 +44,9 @@ function safeRelative(value: string, directory = false): boolean {
     && segments.every((segment, index) => segment.length > 0 && segment !== "." && segment !== ".."
       && (!forbidden(segment) || index === 0 && compiledStyles || index === 1 && compiledSourceHelper));
 }
-interface CapturedAsset { readonly bytes: Buffer; readonly type: string; readonly gzip?: Buffer; readonly br?: Buffer }
+interface CapturedAsset { readonly bytes: Buffer; readonly type: string; readonly hash8: string; readonly gzip?: Buffer; readonly br?: Buffer }
 const gzipAsset = promisify(gzip), brotliAsset = promisify(brotliCompress);
+const assetHash8 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex").slice(0, 8).toUpperCase();
 async function captureBuild(root: string, entry: string): Promise<ReadonlyMap<string, CapturedAsset>> {
   if (!path.isAbsolute(root) || path.resolve(root) !== root || !safeRelative(entry) || /synthetic|fixture|harness/i.test(entry)
     || path.extname(entry) !== ".html" || await realpath(root) !== root)
@@ -70,12 +71,13 @@ async function captureBuild(root: string, entry: string): Promise<ReadonlyMap<st
       if (await realpath(absolute) !== absolute) throw new TypeError("Build files must be canonical");
       const bytes = await readFile(absolute); total += bytes.byteLength;
       if (bytes.byteLength !== stat.size || total > 64 * 1024 * 1024) throw new TypeError("Build changed during capture");
+      const hash8 = assetHash8(bytes);
       if (/\.(?:html|js|css)$/i.test(relative)) {
         const gz = await gzipAsset(bytes);
         const br = await brotliAsset(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } });
-        result.set(relative, Object.freeze({ bytes, type,
+        result.set(relative, Object.freeze({ bytes, type, hash8,
           ...(gz.length < bytes.length ? { gzip: gz } : {}), ...(br.length < bytes.length ? { br } : {}) }));
-      } else result.set(relative, Object.freeze({ bytes, type }));
+      } else result.set(relative, Object.freeze({ bytes, type, hash8 }));
     }
   }
   await walk(root, "", 0);
@@ -166,8 +168,26 @@ export async function createProductionRequestHandler(options: ProductionApplicat
     let name: string;
     try { name = pathname === "/" ? entry : pathname === "/v2" || pathname.startsWith("/v2/") ? (assets.has("v2.html") ? "v2.html" : entry) : pathname.startsWith("/m/replenish/") ? (assets.has("replenish-mobile.html") ? "replenish-mobile.html" : assets.has("v2.html") ? "v2.html" : entry) : pathname === "/help/sales" || pathname === "/help/sales/" ? (assets.has("help-sales.html") ? "help-sales.html" : entry) : pathname.startsWith("/m/photo/") ? (assets.has("mobile-photo.html") ? "mobile-photo.html" : entry) : pathname.startsWith("/assets/") ? decodeURIComponent(pathname.slice(8)) : ""; }
     catch { return failure(response, 400); }
-    const buildPrefix = `${config.build.buildId}/`;
-    if (pathname.startsWith("/assets/") && name.startsWith(buildPrefix)) name = name.slice(buildPrefix.length);
+    const buildPrefix = `${config.build.buildId}/`, immutablePrefix = "immutable/";
+    let viaImmutablePrefix = false;
+    if (pathname.startsWith("/assets/")) {
+      if (name.startsWith(buildPrefix)) {
+        name = name.slice(buildPrefix.length);
+      } else if (name.startsWith(immutablePrefix)) {
+        const candidate = name.slice(immutablePrefix.length);
+        const rootHashed = /^([a-z0-9-]+)-([A-F0-9]{8})\.(js|css)$/.exec(candidate);
+        if (rootHashed) {
+          const baseName = `${rootHashed[1]}.${rootHashed[3]}`;
+          if (assets.get(baseName)?.hash8 === rootHashed[2]) {
+            name = baseName;
+            viaImmutablePrefix = true;
+          }
+        } else if (/^(?:chunks|assets)\/[A-Za-z0-9._-]+-[A-Za-z0-9]{8}\.(?:js|css|svg|png|jpg|jpeg|webp|woff2)$/i.test(candidate)) {
+          name = candidate;
+          viaImmutablePrefix = true;
+        }
+      }
+    }
     if (!safeRelative(name)) return failure(response, 404);
     const asset = assets.get(name); if (!asset) return failure(response, 404);
     const encoding = selectEncoding(request.headers["accept-encoding"], asset);
@@ -176,7 +196,7 @@ export async function createProductionRequestHandler(options: ProductionApplicat
       response.end(); return;
     }
     const bytes = encoding === "identity" ? asset.bytes : asset[encoding]!;
-    const immutable = /\.(?:js|css)$/i.test(name) && pathname === `/assets/${buildPrefix}${name}`;
+    const immutable = viaImmutablePrefix || (/\.(?:js|css)$/i.test(name) && pathname === `/assets/${buildPrefix}${name}`);
     response.writeHead(200, { "content-type": asset.type, "content-length": bytes.byteLength, "vary": "Accept-Encoding",
       ...(encoding === "identity" ? {} : { "content-encoding": encoding }),
       "cache-control": immutable ? "public,max-age=31536000,immutable" : "no-store", "x-content-type-options": "nosniff" });

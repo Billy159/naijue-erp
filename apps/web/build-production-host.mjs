@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, writeFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
+import { build, transform } from 'esbuild';
 import {
   parseProductionHostConfiguration,
   BUILD_VALIDATION_ORIGIN,
@@ -14,6 +14,7 @@ import {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+const hash8Upper = bytes => sha256(bytes).slice(0, 8).toUpperCase();
 const relative = filename => path.relative(root, filename).split(path.sep).join('/');
 const json = value => JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e').replaceAll('&', '\\u0026');
 const attribute = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
@@ -21,11 +22,37 @@ const attribute = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot
 const BRAND_FAVICON =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23165dff'/%3E%3Ctext x='16' y='22.5' text-anchor='middle' font-family='PingFang SC,Microsoft YaHei,sans-serif' font-size='18' font-weight='700' fill='%23fff'%3E%E6%9D%B0%3C/text%3E%3C/svg%3E";
 
-const STARTUP_STYLE =
-  '<style id="nj-startup-style">@keyframes nj-boot-spin{to{transform:rotate(360deg)}}@keyframes nj-boot-bar{0%{transform:translateX(-110%) scaleX(.45)}50%{transform:translateX(45%) scaleX(.75)}100%{transform:translateX(260%) scaleX(.45)}}#nj-startup-shell{position:fixed;top:0;right:0;bottom:0;left:0;z-index:10000;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 50% 32%,#ffffff 0%,#f4f7fc 58%,#eef2f8 100%);font:13px/1.5 Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:#232a36}.nj-startup-card{width:min(340px,92vw);padding:36px 32px 30px;background:#fff;border:1px solid #e5e8ee;border-radius:12px;box-shadow:0 12px 36px rgba(22,34,52,.08);display:flex;flex-direction:column;align-items:center;text-align:center}.nj-startup-logo{width:52px;height:52px;border-radius:12px;background:#1978ff;color:#fff;display:grid;place-items:center;font-size:28px;font-weight:700;line-height:1;box-shadow:0 6px 16px rgba(25,120,255,.24);margin-bottom:14px}.nj-startup-name{font-size:18px;font-weight:700;color:#232a36;line-height:1.3;margin-bottom:4px}.nj-startup-sub{font-size:12px;color:#626d7d;margin-bottom:24px}.nj-startup-progress{width:100%;height:4px;border-radius:999px;background:#edf1f7;overflow:hidden;margin-bottom:14px}.nj-startup-progress-fill{width:46%;height:100%;border-radius:999px;background:linear-gradient(90deg,#5ea2ff,#1978ff);animation:nj-boot-bar 1.4s cubic-bezier(.4,0,.2,1) infinite}.nj-startup-status{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#4f596b}.nj-startup-spinner{box-sizing:border-box;width:12px;height:12px;border-radius:50%;border:2px solid rgba(25,120,255,.22);border-top-color:#1978ff;animation:nj-boot-spin .75s linear infinite}</style>';
+const INSTANT_SHELL_STYLE =
+  '<style id="nj-instant-style">'
+  + '@keyframes nj-is-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}'
+  + '#nj-instant-shell{position:fixed;inset:0;z-index:9999;display:flex;background:#fff;font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#1d2129}'
+  + '.nj-is-side{width:200px;flex:none;background:#f7f8fa;border-right:1px solid #e5e6eb;display:flex;flex-direction:column;padding:14px 12px;box-sizing:border-box;gap:14px}'
+  + '.nj-is-brand{display:flex;align-items:center;gap:10px;padding:2px 4px}'
+  + '.nj-is-mark{width:28px;height:28px;border-radius:6px;background:#165dff;color:#fff;display:grid;place-items:center;font-size:15px;font-weight:700;line-height:1}'
+  + '.nj-is-title{font-size:15px;font-weight:700;color:#1d2129;letter-spacing:-.2px}'
+  + '.nj-is-nav{display:flex;flex-direction:column;gap:8px;padding:4px}'
+  + '.nj-is-main{flex:1;min-width:0;display:flex;flex-direction:column;background:#fff}'
+  + '.nj-is-head{height:60px;padding:0 20px;border-bottom:1px solid #e5e6eb;display:flex;align-items:center;justify-content:space-between}'
+  + '.nj-is-filters{padding:14px 20px;display:flex;gap:10px;flex-wrap:wrap}'
+  + '.nj-is-table{flex:1;margin:0 20px 16px;border:1px solid #e5e6eb;border-radius:6px;overflow:hidden}'
+  + '.nj-is-th{height:36px;background:#f7f8fa;border-bottom:1px solid #e5e6eb;display:grid;grid-template-columns:1.4fr repeat(5,1fr);align-items:center;gap:12px;padding:0 14px}'
+  + '.nj-is-tr{height:38px;border-bottom:1px solid #f2f3f5;display:grid;grid-template-columns:1.4fr repeat(5,1fr);align-items:center;gap:12px;padding:0 14px}'
+  + '.nj-is-bar{display:block;border-radius:4px;background:linear-gradient(90deg,#f2f3f5 25%,#e8ebf0 50%,#f2f3f5 75%);background-size:200% 100%;animation:nj-is-shimmer 1.4s ease-in-out infinite}'
+  + '@media (max-width:768px){.nj-is-side{display:none}}'
+  + '</style>';
 
-const STARTUP_MARKUP =
-  '<div id="nj-startup-shell" role="status"><div class="nj-startup-card"><div class="nj-startup-logo" aria-hidden="true">杰</div><div class="nj-startup-name">杰威亚服饰</div><div class="nj-startup-sub">业务管理系统</div><div class="nj-startup-progress" aria-hidden="true"><div class="nj-startup-progress-fill"></div></div><div class="nj-startup-status"><span class="nj-startup-spinner" aria-hidden="true"></span><span>正在加载系统…</span></div></div></div>';
+const INSTANT_SHELL_MARKUP =
+  '<div id="nj-instant-shell" role="status" aria-label="杰威亚服饰业务管理系统" aria-busy="true">'
+  + '<aside class="nj-is-side"><div class="nj-is-brand"><span class="nj-is-mark" aria-hidden="true">杰</span><span class="nj-is-title">杰威亚服饰</span></div>'
+  + '<div class="nj-is-nav"><span class="nj-is-bar" style="width:78%;height:26px"></span><span class="nj-is-bar" style="width:66%;height:26px"></span><span class="nj-is-bar" style="width:72%;height:26px"></span><span class="nj-is-bar" style="width:60%;height:26px"></span><span class="nj-is-bar" style="width:74%;height:26px"></span></div></aside>'
+  + '<main class="nj-is-main"><header class="nj-is-head"><span class="nj-is-bar" style="width:92px;height:22px"></span><span class="nj-is-bar" style="width:104px;height:32px"></span></header>'
+  + '<div class="nj-is-filters"><span class="nj-is-bar" style="width:210px;height:32px"></span><span class="nj-is-bar" style="width:164px;height:32px"></span><span class="nj-is-bar" style="width:164px;height:32px"></span><span class="nj-is-bar" style="width:152px;height:32px"></span></div>'
+  + '<div class="nj-is-table"><div class="nj-is-th"><span class="nj-is-bar" style="width:88px;height:13px"></span><span class="nj-is-bar" style="width:64px;height:13px"></span><span class="nj-is-bar" style="width:72px;height:13px"></span><span class="nj-is-bar" style="width:72px;height:13px"></span><span class="nj-is-bar" style="width:56px;height:13px"></span><span class="nj-is-bar" style="width:68px;height:13px"></span></div>'
+  + '<div class="nj-is-tr"><span class="nj-is-bar" style="width:118px;height:14px"></span><span class="nj-is-bar" style="width:74%;height:14px"></span><span class="nj-is-bar" style="width:68%;height:14px"></span><span class="nj-is-bar" style="width:62%;height:14px"></span><span class="nj-is-bar" style="width:48%;height:14px"></span><span class="nj-is-bar" style="width:58%;height:14px"></span></div>'
+  + '<div class="nj-is-tr"><span class="nj-is-bar" style="width:112px;height:14px"></span><span class="nj-is-bar" style="width:66%;height:14px"></span><span class="nj-is-bar" style="width:72%;height:14px"></span><span class="nj-is-bar" style="width:58%;height:14px"></span><span class="nj-is-bar" style="width:52%;height:14px"></span><span class="nj-is-bar" style="width:62%;height:14px"></span></div>'
+  + '<div class="nj-is-tr"><span class="nj-is-bar" style="width:120px;height:14px"></span><span class="nj-is-bar" style="width:70%;height:14px"></span><span class="nj-is-bar" style="width:64%;height:14px"></span><span class="nj-is-bar" style="width:68%;height:14px"></span><span class="nj-is-bar" style="width:46%;height:14px"></span><span class="nj-is-bar" style="width:54%;height:14px"></span></div>'
+  + '<div class="nj-is-tr"><span class="nj-is-bar" style="width:114px;height:14px"></span><span class="nj-is-bar" style="width:62%;height:14px"></span><span class="nj-is-bar" style="width:74%;height:14px"></span><span class="nj-is-bar" style="width:54%;height:14px"></span><span class="nj-is-bar" style="width:50%;height:14px"></span><span class="nj-is-bar" style="width:60%;height:14px"></span></div>'
+  + '</div></main></div>';
 
 const REPLENISH_MOBILE_INSTANT_SHELL =
   '<div class="nj-theme mrp-shell">'
@@ -50,6 +77,9 @@ const REPLENISH_MOBILE_INSTANT_SHELL =
   + '</div>'
   + '<div class="mrp-footer"><span class="mrp-footer-total">共 0 款 · 合计 0 件</span><button type="button" class="mrp-btn mrp-btn--primary" disabled>提交补货单</button></div>'
   + '</div>';
+
+const LAZY_PAGE_CSS_RE =
+  /apps[\\/]web[\\/]src[\\/](?:v2[\\/]pages[\\/](?:dispatch[\\/]dispatch|finance[\\/]finance-v2|inventory[\\/]inventory|labels[\\/]labels|products[\\/]products|purchase[\\/]purchase|replenish[\\/]replenish|sales[\\/]sales|sales-performance[\\/]sales-performance|settings[\\/]settings|transfer[\\/]transfer)|sales[\\/]historical-hall-note)\.css$/;
 
 /** Production frontend builder emitting the code-split V2 workbench and single-file standalone mobile/guide pages. */
 export async function buildProductionHost({ configuration, outdir, sourceCheckpoint }) {
@@ -78,6 +108,61 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     await input(filename);
   }
 
+  const makePlugin = ({ inlinePageCss = false } = {}) => ({
+    name: 'production-web-inputs',
+    setup(builder) {
+      builder.onResolve({ filter: /^\.\// }, args => {
+        if (!args.importer.endsWith('@arco-design/web-react/es/index.js')) return;
+        return { path: path.join(args.resolveDir, args.path, 'index.js'), sideEffects: false };
+      });
+      builder.onResolve({ filter: /react-19-adapter(?:\.js)?$/ }, args => {
+        if (!args.importer.includes('@arco-design/web-react')) return;
+        return { path: path.join(root, 'node_modules/@arco-design/web-react/es/_util/react-19-adapter.js'), sideEffects: false };
+      });
+      if (inlinePageCss) {
+        builder.onLoad({ filter: LAZY_PAGE_CSS_RE }, async args => {
+          const buf = await input(args.path);
+          const min = await transform(buf.toString('utf8'), {
+            loader: 'css',
+            minify: true,
+            target: ['chrome86', 'edge86', 'firefox86', 'safari14'],
+          });
+          const styleId = 'nj-pcss-' + sha256(args.path).slice(0, 8);
+          const js = `if(typeof document!=="undefined"&&!document.getElementById(${JSON.stringify(styleId)})){const s=document.createElement("style");s.id=${JSON.stringify(styleId)};s.textContent=${JSON.stringify(min.code)};document.head.appendChild(s);}`;
+          return { contents: js, loader: 'js', resolveDir: path.dirname(args.path) };
+        });
+      }
+      builder.onLoad({ filter: /apps[\\/]web[\\/]src[\\/].*\.(?:ts|tsx)$/ }, async args => {
+        const buf = await input(args.path);
+        const text = buf.toString();
+        if (!text.includes('@arco-design/web-react')) {
+          return { contents: buf, loader: args.path.endsWith('.tsx') ? 'tsx' : 'ts', resolveDir: path.dirname(args.path) };
+        }
+        const rewritten = text.replace(
+          /import\s+\{([^}]+)\}\s+from\s+(['"])@arco-design\/web-react\2\s*;?/g,
+          (full, specList) => {
+            const lines = [];
+            for (const raw of specList.split(',')) {
+              const s = raw.trim();
+              if (!s || s.startsWith('type ')) continue;
+              const m = /^([A-Z][A-Za-z0-9_]*)(?:\s+as\s+([A-Za-z0-9_$]+))?$/.exec(s);
+              if (!m) return full;
+              const comp = m[1], local = m[2] ?? comp;
+              if (!existsSync(path.join(root, 'node_modules/@arco-design/web-react/es', comp, 'index.js'))) return full;
+              lines.push(`import ${local} from '@arco-design/web-react/es/${comp}/index.js';`);
+            }
+            return lines.join(' ');
+          },
+        );
+        return { contents: rewritten, loader: args.path.endsWith('.tsx') ? 'tsx' : 'ts', resolveDir: path.dirname(args.path) };
+      });
+      builder.onLoad({ filter: /.*/, namespace: 'file' }, async args => {
+        await input(args.path);
+        return undefined;
+      });
+    },
+  });
+
   const sharedEsbuildOptions = {
     absWorkingDir: root,
     outdir,
@@ -96,52 +181,12 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     logLevel: 'warning',
     alias: Object.fromEntries(['react', 'react-dom', '@arco-design/web-react'].map(name => [name, path.join(root, 'node_modules', name)])),
     loader: { '.svg': 'file', '.png': 'file', '.jpg': 'file', '.webp': 'file', '.woff2': 'file' },
-    plugins: [{
-      name: 'production-web-inputs',
-      setup(builder) {
-        builder.onResolve({ filter: /^\.\// }, args => {
-          if (!args.importer.endsWith('@arco-design/web-react/es/index.js')) return;
-          return { path: path.join(args.resolveDir, args.path, 'index.js'), sideEffects: false };
-        });
-        builder.onResolve({ filter: /react-19-adapter(?:\.js)?$/ }, args => {
-          if (!args.importer.includes('@arco-design/web-react')) return;
-          return { path: path.join(root, 'node_modules/@arco-design/web-react/es/_util/react-19-adapter.js'), sideEffects: false };
-        });
-        builder.onLoad({ filter: /apps[\\/]web[\\/]src[\\/].*\.(?:ts|tsx)$/ }, async args => {
-          const buf = await input(args.path);
-          const text = buf.toString();
-          if (!text.includes('@arco-design/web-react')) {
-            return { contents: buf, loader: args.path.endsWith('.tsx') ? 'tsx' : 'ts', resolveDir: path.dirname(args.path) };
-          }
-          const rewritten = text.replace(
-            /import\s+\{([^}]+)\}\s+from\s+(['"])@arco-design\/web-react\2\s*;?/g,
-            (full, specList) => {
-              const lines = [];
-              for (const raw of specList.split(',')) {
-                const s = raw.trim();
-                if (!s || s.startsWith('type ')) continue;
-                const m = /^([A-Z][A-Za-z0-9_]*)(?:\s+as\s+([A-Za-z0-9_$]+))?$/.exec(s);
-                if (!m) return full;
-                const comp = m[1], local = m[2] ?? comp;
-                if (!existsSync(path.join(root, 'node_modules/@arco-design/web-react/es', comp, 'index.js'))) return full;
-                lines.push(`import ${local} from '@arco-design/web-react/es/${comp}/index.js';`);
-              }
-              return lines.join(' ');
-            },
-          );
-          return { contents: rewritten, loader: args.path.endsWith('.tsx') ? 'tsx' : 'ts', resolveDir: path.dirname(args.path) };
-        });
-        builder.onLoad({ filter: /.*/, namespace: 'file' }, async args => {
-          await input(args.path);
-          return undefined;
-        });
-      },
-    }],
   };
 
-  // Pass 1: Code-split V2 desktop workbench
+  // Pass 1: Code-split V2 desktop workbench (with per-route on-demand CSS injection)
   const v2Result = await build({
     ...sharedEsbuildOptions,
+    plugins: [makePlugin({ inlinePageCss: true })],
     entryPoints: {
       v2: 'apps/web/src/v2/bootstrap.tsx',
     },
@@ -151,6 +196,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
   // Pass 2: Single-file standalone bundles for public guide and mobile photo uploader (eliminates HTTP/1.1 multi-chunk waterfall)
   const standaloneResult = await build({
     ...sharedEsbuildOptions,
+    plugins: [makePlugin()],
     entryPoints: {
       'help-sales': 'apps/web/src/v2/help-sales-bootstrap.tsx',
       'mobile-photo': 'apps/web/src/mobile-photo/bootstrap.ts',
@@ -161,6 +207,7 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
   // Pass 3: Zero-framework standalone mobile replenishment page (single JS file + CSS inlined directly into replenish-mobile.html)
   const replenishMobileResult = await build({
     ...sharedEsbuildOptions,
+    plugins: [makePlugin()],
     entryPoints: {
       'replenish-mobile': 'apps/web/src/v2/mobile-replenish/bootstrap.ts',
     },
@@ -200,17 +247,34 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
   };
   await writeFile(path.join(outdir, 'metafile.json'), JSON.stringify(mergedMetafile, null, 2) + '\n');
 
+  const v2CssBytes = await readFile(path.join(outdir, 'v2.css'));
+  const v2JsBytes = await readFile(path.join(outdir, 'v2.js'));
+  const portable = checked.http.originMode === 'same-origin';
+  const v2CssHref = attribute(portable ? `/assets/immutable/v2-${hash8Upper(v2CssBytes)}.css` : releaseAssetReference(checked, 'v2.css'));
+  const v2JsHref = attribute(portable ? `/assets/immutable/v2-${hash8Upper(v2JsBytes)}.js` : releaseAssetReference(checked, 'v2.js'));
+
   const serializedConfig = json({ configuration: serializeHostConfiguration(checked) });
-  const v2CssHref = attribute(releaseAssetReference(checked, 'v2.css'));
-  const v2JsHref = attribute(releaseAssetReference(checked, 'v2.js'));
-  const v2Prefetch = `<script>if(!location.pathname.startsWith("/m/"))window.__njSessionPrefetch=fetch(location.origin+${json(`${checked.http.basePath}/auth/session`)},{method:"GET",mode:"same-origin",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{Accept:"application/json"}}).then(r=>({ok:true,r}),e=>({ok:false,e}));</script>`;
+  const apiBaseJson = json(checked.http.basePath);
+  const transferDefaultBody = JSON.stringify({ page: 1, pageSize: 20, filter: { startDate: null, endDate: null, statuses: [], fromWarehouseIds: [], toWarehouseIds: [], number: null } });
+  const salesDefaultBody = JSON.stringify({ page: 1, pageSize: 20, filter: { startDate: null, endDate: null, statuses: [], businessTypes: [], hallIds: [], salespersonIds: [], customerIds: [], warehouseIds: [], number: null } });
+  const v2Prefetch =
+    `<script>(function(){if(location.pathname.startsWith("/m/"))return;`
+    + `var b=location.origin+${apiBaseJson},w=function(p){return p.then(function(r){return{ok:true,r:r}},function(e){return{ok:false,e:e}})};`
+    + `window.__njSessionPrefetch=w(fetch(b+"/auth/session",{method:"GET",mode:"same-origin",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{Accept:"application/json"}}));`
+    + `var st=null;try{st=sessionStorage.getItem("nj.erp.catalog.activeStamp")||null}catch(e){}`
+    + `window.__njCatalogPrefetch={stamp:st,promise:w(fetch(b+"/catalog-bootstrap/query",{method:"POST",mode:"same-origin",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{Accept:"application/json","Content-Type":"application/json"},body:st?JSON.stringify({ifNoneMatchStamp:st}):"{}"}))};`
+    + `var h=(location.hash||"").replace(/^#\\/*/,"").split("?")[0];`
+    + `var ru=h==="transfer"||h==="transfers"?"/transfers/query":h==="sales"?"/sales/query":"";`
+    + `if(ru){var rb=ru==="/transfers/query"?${json(transferDefaultBody)}:${json(salesDefaultBody)};`
+    + `window.__njRoutePrefetch={url:ru,body:rb,promise:w(fetch(b+ru,{method:"POST",mode:"same-origin",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{Accept:"application/json","Content-Type":"application/json","x-naijue-document-list":"ordinary-v1","x-naijue-document-summary":"category-v2","x-naijue-sales-return-display":"pure-return-v1","x-naijue-sales-list-categories":"current-v1","x-naijue-document-approval-flags":"flags-v1","x-naijue-document-first-screen":"bundle-v1"},body:rb}))};}`
+    + `})();</script>`;
+
   const appHtml =
     `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
-    + `<title>杰威亚服饰 ERP</title><link rel="icon" href="${BRAND_FAVICON}"><link rel="stylesheet" href="${v2CssHref}">${STARTUP_STYLE}</head>`
-    + `<body>${STARTUP_MARKUP}<div id="root"></div>`
+    + `<title>杰威亚服饰 ERP</title><link rel="icon" href="${BRAND_FAVICON}">${v2Prefetch}${INSTANT_SHELL_STYLE}<link rel="stylesheet" href="${v2CssHref}"><link rel="modulepreload" href="${v2JsHref}"></head>`
+    + `<body>${INSTANT_SHELL_MARKUP}<div id="root"></div>`
     + `<script id="naijue-erp-v2-configuration" type="application/json">${serializedConfig}</script>`
     + `<script id="naijue-erp-production-configuration" type="application/json">${serializedConfig}</script>`
-    + `${v2Prefetch}`
     + `<script type="module" src="${v2JsHref}"></script></body></html>`;
 
   await writeFile(path.join(outdir, 'index.html'), appHtml);

@@ -1,17 +1,44 @@
 import type { FinanceDocumentDetail, FinanceDocumentDraftValues, FinanceDocumentListItem, FinanceReferencesResult, FundAccountLedgerEntry } from '../../../../../../packages/application/src/finance-ports.ts';
 import type { FinanceAdjustDirection, FinanceDocKind, FinancePartyKind, FinanceScopeKind } from '../../../../../../packages/domain/src/finance.ts';
 import { ADJUST_DIRECTION_LABELS, DOC_KIND_LABELS, todayIso } from '../../../finance/client.ts';
-import { canAccessRoute, type V2RouteDefinition, type V2UnsavedPrompts } from '../../app/route-registry-core.ts';
+import {
+  FINANCE_V2_ROUTE_SPECS,
+  createFinanceRoutePrompts,
+  formatAccountsHash,
+  formatBookkeepingHash,
+  formatReconciliationHash,
+  parseAccountsHash,
+  parseBookkeepingHash,
+  parseReconciliationHash,
+  type AccountsRouteState,
+  type BookkeepingDocKind,
+  type BookkeepingRouteState,
+  type BookkeepingTab,
+  type EmptyFinanceRouteState,
+  type FinanceRouteKey,
+  type ReconciliationRouteState,
+} from '../../app/route-specs.ts';
 
-export type FinanceRouteKey = 'finance/bookkeeping' | 'finance/profit' | 'finance/reconciliation' | 'finance/accounts';
-export type BookkeepingTab = 'expenses' | 'receipts' | 'transfers';
-export type BookkeepingDocKind = 'EXPENSE' | 'PAYMENT' | 'RECEIPT' | 'OTHER_INCOME' | 'ACCOUNT_TRANSFER';
+export {
+  FINANCE_V2_ROUTE_SPECS,
+  createFinanceRoutePrompts,
+  formatAccountsHash,
+  formatBookkeepingHash,
+  formatReconciliationHash,
+  parseAccountsHash,
+  parseBookkeepingHash,
+  parseReconciliationHash,
+  type AccountsRouteState,
+  type BookkeepingDocKind,
+  type BookkeepingRouteState,
+  type BookkeepingTab,
+  type EmptyFinanceRouteState,
+  type FinanceRouteKey,
+  type ReconciliationRouteState,
+};
+
 export type ProfitDatePreset = 'THIS_MONTH' | 'LAST_MONTH' | 'THIS_QUARTER' | 'YTD';
 export type FinanceCrossLinkKind = 'SALES' | 'PURCHASE' | 'PAYMENT' | 'RECEIPT' | 'EXPENSE' | 'OTHER_INCOME' | 'ACCOUNT_TRANSFER' | 'PRODUCT_EDIT';
-export interface BookkeepingRouteState { readonly tab: BookkeepingTab; readonly docId: string | null; readonly createKind: BookkeepingDocKind | null; }
-export interface ReconciliationRouteState { readonly tab: 'summary' | 'debts'; readonly partyKind: FinancePartyKind | null; readonly partyId: string | null; }
-export interface AccountsRouteState { readonly accountId: string | null; }
-export interface EmptyFinanceRouteState { readonly kind: 'default'; }
 export interface LineDraft { readonly key: string; readonly categoryId: string; readonly amount: string; readonly purpose: string; readonly clearedDisabledRef?: boolean; }
 export interface SettlementDraft { readonly key: string; readonly paymentAccountId: string; readonly paymentMethodId?: string | null | undefined; readonly amount: string; readonly clearedDisabledRef?: boolean; }
 export interface BookkeepingEditorState {
@@ -28,72 +55,6 @@ export interface BookkeepingEditorState {
 export interface FundLedgerDayGroup { readonly businessDate: string; readonly entries: readonly FundAccountLedgerEntry[]; readonly inflowMinor: bigint; readonly outflowMinor: bigint; readonly netMinor: bigint; readonly closingBalanceMinor: bigint; }
 
 export const nextDraftKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-const readHashPath = (raw: string) => (raw.replace(/^#/, '').split('?')[0] ?? '').replace(/^\/+/, '');
-
-export function parseBookkeepingHash(rawHash: string): BookkeepingRouteState {
-  const path = readHashPath(rawHash);
-  if (path === 'finance/bookkeeping/receipts') return { tab: 'receipts', docId: null, createKind: null };
-  if (path === 'finance/bookkeeping/transfers') return { tab: 'transfers', docId: null, createKind: null };
-  if (path === 'finance/bookkeeping/new/expense') return { tab: 'expenses', docId: null, createKind: 'EXPENSE' };
-  if (path === 'finance/bookkeeping/new/payment') return { tab: 'expenses', docId: null, createKind: 'PAYMENT' };
-  if (path === 'finance/bookkeeping/new/receipt') return { tab: 'receipts', docId: null, createKind: 'RECEIPT' };
-  if (path === 'finance/bookkeeping/new/income') return { tab: 'receipts', docId: null, createKind: 'OTHER_INCOME' };
-  if (path === 'finance/bookkeeping/new/transfer') return { tab: 'transfers', docId: null, createKind: 'ACCOUNT_TRANSFER' };
-  if (path.startsWith('finance/bookkeeping/doc/')) {
-    const rawId = path.slice('finance/bookkeeping/doc/'.length);
-    if (rawId) { try { const id = decodeURIComponent(rawId); if (id) return { tab: 'expenses', docId: id, createKind: null }; } catch { return { tab: 'expenses', docId: null, createKind: null }; } }
-  }
-  return { tab: 'expenses', docId: null, createKind: null };
-}
-export function formatBookkeepingHash(s: BookkeepingRouteState): string {
-  if (s.docId) return `#finance/bookkeeping/doc/${encodeURIComponent(s.docId)}`;
-  if (s.createKind === 'EXPENSE') return '#finance/bookkeeping/new/expense';
-  if (s.createKind === 'PAYMENT') return '#finance/bookkeeping/new/payment';
-  if (s.createKind === 'RECEIPT') return '#finance/bookkeeping/new/receipt';
-  if (s.createKind === 'OTHER_INCOME') return '#finance/bookkeeping/new/income';
-  if (s.createKind === 'ACCOUNT_TRANSFER') return '#finance/bookkeeping/new/transfer';
-  return s.tab === 'receipts' ? '#finance/bookkeeping/receipts' : s.tab === 'transfers' ? '#finance/bookkeeping/transfers' : '#finance/bookkeeping';
-}
-export const createFinanceRoutePrompts = (label: string, itemLabel = '财务单据'): V2UnsavedPrompts => ({
-  documentLabel: label, leaveTitle: `这张${itemLabel}还没保存`, leaveBody: '刚才填写的内容还没存，直接离开会丢失，要继续离开吗？',
-  passwordTitle: '修改密码前先确认', passwordBody: `当前${itemLabel}还有未保存的内容，将先关闭当前编辑页并打开修改密码窗口，刚才改的内容会丢失，要继续吗？`,
-  logoutTitle: '退出登录前先确认', logoutBody: `当前${itemLabel}还有未保存的内容，退出后会丢失，要继续退出吗？`, forbiddenMessage: `当前账号无权查看${label}。`,
-});
-export function parseReconciliationHash(rawHash: string): ReconciliationRouteState {
-  const path = readHashPath(rawHash);
-  if (path === 'finance/reconciliation/debts') return { tab: 'debts', partyKind: null, partyId: null };
-  if (path.startsWith('finance/reconciliation/party/')) {
-    const rest = path.slice('finance/reconciliation/party/'.length).split('/');
-    const rawKind = rest[0], rawId = rest[1];
-    if ((rawKind === 'SUPPLIER' || rawKind === 'CUSTOMER') && rawId) {
-      try { const id = decodeURIComponent(rawId); if (id) return { tab: 'summary', partyKind: rawKind, partyId: id }; }
-      catch { return { tab: 'summary', partyKind: null, partyId: null }; }
-    }
-  }
-  return { tab: 'summary', partyKind: null, partyId: null };
-}
-export function formatReconciliationHash(s: ReconciliationRouteState): string {
-  if (s.partyKind && s.partyId) return `#finance/reconciliation/party/${s.partyKind}/${encodeURIComponent(s.partyId)}`;
-  return s.tab === 'debts' ? '#finance/reconciliation/debts' : '#finance/reconciliation';
-}
-export function parseAccountsHash(rawHash: string): AccountsRouteState {
-  const path = readHashPath(rawHash);
-  if (path.startsWith('finance/accounts/ledger/')) {
-    const rawId = path.slice('finance/accounts/ledger/'.length);
-    if (rawId) { try { const id = decodeURIComponent(rawId); if (id) return { accountId: id }; } catch { return { accountId: null }; } }
-  }
-  return { accountId: null };
-}
-export function formatAccountsHash(s: AccountsRouteState): string {
-  return s.accountId ? `#finance/accounts/ledger/${encodeURIComponent(s.accountId)}` : '#finance/accounts';
-}
-const parseEmpty = (): EmptyFinanceRouteState => ({ kind: 'default' });
-export const FINANCE_V2_ROUTE_SPECS: readonly (Omit<V2RouteDefinition<any, null>, 'component'> & { readonly key: FinanceRouteKey; readonly component: null })[] = [
-  { key: 'finance/bookkeeping', label: '财务记账', defaultHash: '#finance/bookkeeping', matchPath: p => p === 'finance' || p === 'finance/bookkeeping' || p.startsWith('finance/bookkeeping/'), parseHash: parseBookkeepingHash, formatHash: formatBookkeepingHash, canAccess: s => canAccessRoute('finance/bookkeeping', s), prompts: createFinanceRoutePrompts('财务记账', '财务单据'), component: null },
-  { key: 'finance/profit', label: '经营利润表', defaultHash: '#finance/profit', matchPath: p => p === 'finance/profit', parseHash: parseEmpty, formatHash: () => '#finance/profit', canAccess: s => canAccessRoute('finance/profit', s), prompts: createFinanceRoutePrompts('经营利润表', '经营利润表'), component: null },
-  { key: 'finance/reconciliation', label: '往来对账表', defaultHash: '#finance/reconciliation', matchPath: p => p === 'finance/reconciliation' || p.startsWith('finance/reconciliation/'), parseHash: parseReconciliationHash, formatHash: formatReconciliationHash, canAccess: s => canAccessRoute('finance/reconciliation', s), prompts: createFinanceRoutePrompts('往来对账表', '欠账单'), component: null },
-  { key: 'finance/accounts', label: '资金余额与流水', defaultHash: '#finance/accounts', matchPath: p => p === 'finance/accounts' || p.startsWith('finance/accounts/'), parseHash: parseAccountsHash, formatHash: formatAccountsHash, canAccess: s => canAccessRoute('finance/accounts', s), prompts: createFinanceRoutePrompts('资金余额与流水', '资金流水'), component: null },
-];
 export function resolveCrossModuleHash(kind: FinanceCrossLinkKind, id: string | null | undefined, canViewPurchase: boolean): string | null {
   if (!id) return null;
   const enc = encodeURIComponent(id);

@@ -1,3 +1,4 @@
+import './finance-v2.css';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Tabs, Trigger } from '@arco-design/web-react';
 import type { FinanceReferencesResult } from '../../../../../../packages/application/src/finance-ports.ts';

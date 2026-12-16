@@ -37,9 +37,9 @@ export function createSalesQueryService(dependencies: SalesQueryDependencies) {
         statuses: [], businessTypes: [], hallIds: [], salespersonIds: [], customerIds: [], warehouseIds: [], number: null } });
       return read(actor, parameters, { kind: "list", parameters: list }, signal, reader.readReferences.bind(reader));
     },
-    readList(actor: ActorContext, input: unknown, signal: AbortSignal) {
+    readList(actor: ActorContext, input: unknown, signal: AbortSignal, firstScreenBundle?: true) {
       const parameters = parseSalesListQuery(input);
-      return read(actor, parameters, { kind: "list", parameters }, signal, reader.readList.bind(reader));
+      return read(actor, parameters, { kind: "list", parameters }, signal, scoped => firstScreenBundle ? reader.readList(scoped, true) : reader.readList(scoped));
     },
     readDetail(actor: ActorContext, input: unknown, signal: AbortSignal, mode: "FULL" | "VIEW" | "EDIT" = "FULL") {
       const parameters = parseSalesDetailQuery(input);
