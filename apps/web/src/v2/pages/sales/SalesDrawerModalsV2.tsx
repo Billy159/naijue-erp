@@ -1,10 +1,13 @@
+import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import type { SalesDetailDto } from '../../../sales/contracts.ts';
 import type { SalesHistoryReader } from '../../../sales/history-http-reader.ts';
 import type { HttpQueryError } from '../../../transport/http-query.ts';
-import { UiButton, UiModal } from '../../ui/index.ts';
-import { SalesHistoryModalV2 } from './SalesHistoryModalV2.tsx';
-import { SalesLabelModalHostV2, type SalesLabelModalRequest } from './SalesLabelModalV2.tsx';
+import { UiButton, UiDocumentHistoryModal, UiModal } from '../../ui/index.ts';
+import {
+  DocumentLabelModalHostV2,
+  type DocumentLabelModalRequest as SalesLabelModalRequest,
+} from '../labels/DocumentLabelModalHostV2.tsx';
 import { SalesSlipPrintModalV2 } from './SalesSlipPrintModalV2.tsx';
 import type { SalesNegativeStockModalState } from './sales-drawer-helpers.ts';
 import type { SalesBelowMinimumItem } from './sales-v2-core.ts';
@@ -21,6 +24,7 @@ export function SalesDrawerModalsV2(p: {
   isCreate: boolean;
   editing: boolean;
   existingDirty: boolean;
+  canEditDraft: boolean;
   docId: string | null;
   docNumber: string | undefined;
   data: SalesDetailDto | undefined;
@@ -141,7 +145,7 @@ export function SalesDrawerModalsV2(p: {
       >
         <p className="td-confirm-lead">
           {p.belowMinModal?.intent === 'BLOCK_APPROVE'
-            ? <>共 <strong>{p.belowMinModal.items.length}</strong> 款商品低于最低售价，营业员不可审核，可调整单价或先存草稿后联系管理员：</>
+            ? <>共 <strong>{p.belowMinModal.items.length}</strong> 款商品低于最低售价，营业员不可审核，可调整单价或先存草稿后联系仓库人员、财务或管理员：</>
             : <>共 <strong>{p.belowMinModal?.items.length ?? 0}</strong> 款商品成交单价低于最低售价，请核对后再继续：</>}
         </p>
         <div className="td-confirm-table-wrap">
@@ -195,7 +199,7 @@ export function SalesDrawerModalsV2(p: {
           p.negativeStockModal?.allowNegativeStock ? (
             <>
               <UiButton onClick={() => p.onCloseNegativeStockModal(p.negativeStockModal)}>
-                返回修改
+                {p.canEditDraft || p.negativeStockModal?.wasCreate ? '返回修改' : '取消'}
               </UiButton>
               <UiButton
                 type="primary"
@@ -215,7 +219,7 @@ export function SalesDrawerModalsV2(p: {
       >
         <p className="td-confirm-lead">
           {p.negativeStockModal?.allowNegativeStock
-            ? <>「<strong>{p.negativeStockModal.warehouseName}</strong>」共 <strong>{p.negativeStockModal.items.length}</strong> 款商品审核后将变为负库存，请核对后确认：</>
+            ? <>「<strong>{p.negativeStockModal.warehouseName}</strong>」共 <strong>{p.negativeStockModal.items.length}</strong> 款商品审核后将变为负库存，单据已保存，请核对当前库存后再确认审核：</>
             : <>「<strong>{p.negativeStockModal?.warehouseName ?? '当前出库仓'}</strong>」不允许负库存审核，单据已存为草稿，请补货或调整数量：</>}
         </p>
         <div className="td-confirm-table-wrap">
@@ -291,12 +295,24 @@ export function SalesDrawerModalsV2(p: {
         <p style={{ margin: 0 }}>刚才改的内容还没存，直接离开会丢失，要继续吗？</p>
       </UiModal>
 
-      <SalesHistoryModalV2
+      <UiDocumentHistoryModal
         visible={p.historyOpen}
-        salesId={p.docId}
-        {...(p.docNumber ? { docNumber: p.docNumber } : {})}
+        documentId={p.docId}
+        title={p.docNumber ? `操作历史 · ${p.docNumber}` : '销货单操作历史'}
+        subtitle="仅显示本系统已记录的保存、审核、弃审和作废；旧系统操作记录未必保留。"
         scope={p.scope}
-        {...(p.historyReader?.readHistory ? { reader: { readHistory: p.historyReader.readHistory } } : {})}
+        {...(p.historyReader?.readHistory && p.docId
+          ? {
+              readPage: (page, pageSize, signal) =>
+                p.historyReader!.readHistory!({
+                  parameters: { salesId: entityId('sales', p.docId!), page, pageSize },
+                  signal,
+                  identity: p.scope.identity,
+                  routeInstanceId: p.scope.routeInstanceId,
+                  entityId: p.docId!,
+                }),
+            }
+          : {})}
         onClose={p.onCloseHistory}
         denied={p.denied}
       />
@@ -307,7 +323,7 @@ export function SalesDrawerModalsV2(p: {
         onClose={p.onClosePrint}
       />
 
-      <SalesLabelModalHostV2
+      <DocumentLabelModalHostV2
         request={p.labelModal}
         onClose={p.onCloseLabelModal}
       />

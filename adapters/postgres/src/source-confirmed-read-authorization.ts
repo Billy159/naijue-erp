@@ -1,3 +1,4 @@
+import { loadActiveAccountIdentitySnapshot } from "./account-identity.ts";
 import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQuery, type PgQueryResult } from "./pg-transactions.ts";
 import { acquireReadClient, awaitRead } from "../../../packages/application/src/read-resource.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
@@ -15,7 +16,7 @@ import type { DictionaryReadAuthorization } from "../../../packages/application/
 import type { PartyReadAuthorization } from "../../../packages/application/src/party-read-service.ts";
 import type { ProductDetailsQueryAuthorization } from "../../../packages/application/src/product-details-query-ports.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import { hasAnyStaffRole, primaryStaffRole, requiresHallForRoles, tryNormalizeStaffRoles, type StaffRole } from "../../../packages/domain/src/roles.ts";
+import { hasAnyStaffRole, isSalespersonOnly, type StaffRole } from "../../../packages/domain/src/roles.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { EntityId } from "../../../packages/domain/src/values.ts";
 
@@ -43,21 +44,19 @@ function nativeId<K extends "account" | "staff" | "hall" | "warehouse">(kind: K,
 }
 
 export async function readActiveAccountIdentity(query: PgQuery, actor: ActorContext, tag = "read-authorization:identity"): Promise<CurrentIdentity> {
-  const rows = (await query(`/* ${tag} */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
-    s.role, s.roles, s.employment_status, s.hall_id, h.id AS native_hall_id, h.enabled AS hall_enabled
-    FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id
-    LEFT JOIN naijue_erp.hall h ON h.id = s.hall_id WHERE a.id = $1::uuid LIMIT 2`, [actor.accountId])).rows;
-  if (rows.length !== 1) denied();
-  const row = rows[0]!;
-  const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
-  if (nativeId("account", row.account_id) !== actor.accountId || row.login_enabled !== true || row.employment_status !== "在职"
-    || !roles) denied();
-  nativeId("staff", row.staff_id);
-  const hallId = row.hall_id === null ? null : nativeId("hall", row.hall_id);
-  if (hallId !== actor.hallId || (requiresHallForRoles(roles) && hallId === null)
-    || (hallId === null && (row.native_hall_id !== null || row.hall_enabled !== null))
-    || (hallId !== null && (nativeId("hall", row.native_hall_id) !== hallId || row.hall_enabled !== true))) denied();
-  return Object.freeze({ accountId: nativeId("account", row.account_id), role: primaryStaffRole(roles), roles, hallId });
+  const identity = await loadActiveAccountIdentitySnapshot(query, actor.accountId, {
+    tag,
+    expectedHallId: actor.hallId,
+    requireActorHallMatch: true,
+    requireNativeHallMatch: true,
+    requireHallWhenSalesperson: true,
+  });
+  return Object.freeze({
+    accountId: identity.accountId,
+    role: identity.primaryRole,
+    roles: identity.roles,
+    hallId: identity.hallId,
+  });
 }
 
 export async function sourceConfirmedReadIdentityOn(client: Pick<PgReadAuthorizationClient, "query">, actor: ActorContext, signal: AbortSignal): Promise<CurrentIdentity> {
@@ -112,7 +111,7 @@ export function createSourceConfirmedPostgresReadAuthorization(pool: PgReadAutho
       const trusted = checkedInventoryActor(actor);
       if (!["list", "detail", "history"].includes(intent?.kind)) throw new TypeError("Unsupported sales read intent");
       return snapshot(trusted, signal, activeSalesRead, async identity => {
-        if (identity.role !== "SALESPERSON") return Object.freeze({ kind: "all" as const });
+        if (!isSalespersonOnly(identity)) return Object.freeze({ kind: "all" as const });
         if (identity.hallId === null) denied();
         return Object.freeze({ kind: "restricted" as const, clauses: Object.freeze([Object.freeze({ hallId: identity.hallId }), Object.freeze({ createdByAccountId: identity.accountId })]) });
       });

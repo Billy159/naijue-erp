@@ -4,6 +4,7 @@ import {
   effectiveOperationalRole,
   hasAnyStaffRole,
   hasStaffRole,
+  isSalespersonOnly,
   normalizeStaffRoles,
   primaryStaffRole,
   requiresHallForRoles,
@@ -33,6 +34,10 @@ test("multi-role domain helpers enforce canonical ordering and union permissions
   assert.equal(primaryStaffRole(finSales), "FINANCE");
   assert.equal(effectiveOperationalRole({ role: "FINANCE", roles: finSales }), "SALESPERSON");
   assert.equal(requiresHallForRoles(finSales), true);
+  assert.equal(isSalespersonOnly({ role: "FINANCE", roles: finSales }), false);
+  assert.equal(isSalespersonOnly({ role: "SALESPERSON", roles: ["SALESPERSON"] }), true);
+  assert.equal(isSalespersonOnly({ role: "SALESPERSON" }), true);
+  assert.equal(isSalespersonOnly(null), false);
 });
 
 test("parseStaffMaintenanceCommand accepts multi-role arrays and enforces hall requirement when SALESPERSON is included", () => {

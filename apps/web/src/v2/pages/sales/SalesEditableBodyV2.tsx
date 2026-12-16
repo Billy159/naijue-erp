@@ -7,7 +7,7 @@ import { documentSpecOptions } from '../../../current-form/document-fit-default.
 import type { ProductReadOnlyReader } from '../../../inventory/product-contracts.ts';
 import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
 import type { SalesDetailDto } from '../../../sales/contracts.ts';
-import { salesDraftCategories } from '../../../sales/detail-summary.ts';
+import { salesDraftCategories } from '../../../documents/sales-detail-summary.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import {
   UiAlertBar,
@@ -21,7 +21,10 @@ import {
 import { groupSalesRetouchedImages } from './adapters.ts';
 import { SalesEditableHeaderMetaV2, type SalesHeaderFieldErrors } from './SalesEditableHeaderMetaV2.tsx';
 import { SalesEditableRowModalsV2, type SalesSpecMergePrompt } from './SalesEditableRowModalsV2.tsx';
-import type { SalesLabelLineInput, SalesLabelModalRequest } from './SalesLabelModalV2.tsx';
+import type {
+  DocumentLabelLineInput as SalesLabelLineInput,
+  DocumentLabelModalRequest as SalesLabelModalRequest,
+} from '../labels/DocumentLabelModalHostV2.tsx';
 import { SalesPriceInputWithPopover } from './SalesPriceInputV2.tsx';
 import type { SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import { SalesSpecMultiSelectV2 } from './SalesSpecMultiSelectV2.tsx';
@@ -758,9 +761,9 @@ export function SalesEditableBodyV2(p: {
                               <span
                                 className={`nj-err-bubble nj-err-bubble--bottom nj-err-bubble--right${stockHint.blocking ? '' : ' nj-err-bubble--warning'}`}
                                 role="status"
-                                title={`${draft.warehouse?.name ?? '当前出库仓'}库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件`}
+                                title={`${draft.warehouse?.name ?? '当前出库仓'}库存 ${stockHint.currentStock} 件，审核后预计 ${stockHint.afterStock} 件；负库存仍可正常保存草稿，审核时需二次确认`}
                               >
-                                当前库存 {stockHint.currentStock} 件
+                                库存 {stockHint.currentStock} 件（可保存）
                               </span>
                             ) : null}
                           </div>

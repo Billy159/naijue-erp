@@ -315,9 +315,9 @@ test('replica representative synthetic stream reports source bytes and row work 
     t.diagnostic(JSON.stringify({ environment: 'Node24 synthetic single operation; not browser or real HTTP', sourceBytes: bytes.byteLength, rows, maxRowBytes, elapsedMs: Math.round((performance.now() - started) * 100) / 100, heapMeasured: false, peakMemoryPass: false }));
 });
 test('replica async row seam produces the original XLSX with exact text identities after validated EOF', async () => {
-    const { createOriginalWorkbook } = await import('../components/xlsx-workbook.ts');
+    const { createOriginalWorkbook } = await import('../workbook/xlsx-workbook.ts');
     const { createRequire } = await import('node:module');
-    const JSZip = createRequire(new URL('../components/xlsx-workbook.ts', import.meta.url))('jszip');
+    const JSZip = createRequire(new URL('../workbook/xlsx-workbook.ts', import.meta.url))('jszip');
     const settings = { category: true, supplier: false, fit: true, sizeGroup: false, season: false, subtotal: true, total: true, sizeDescription: true };
     const signal = new AbortController().signal;
     const bytes = await createOriginalWorkbook(inventoryWorkbookRowsStream(reader(async () => response(frames())), read(signal), settings), '库存状况', signal);
@@ -330,9 +330,9 @@ test('replica async row seam produces the original XLSX with exact text identiti
     assert.equal((sheet.match(/<row r=/g) ?? []).length, 6);
 });
 test('createOriginalWorkbook handles 50,000 realistic 17-column rows without hitting XML budget crash', async () => {
-    const { createOriginalWorkbook } = await import('../components/xlsx-workbook.ts');
+    const { createOriginalWorkbook } = await import('../workbook/xlsx-workbook.ts');
     const { createRequire } = await import('node:module');
-    const JSZip = createRequire(new URL('../components/xlsx-workbook.ts', import.meta.url))('jszip');
+    const JSZip = createRequire(new URL('../workbook/xlsx-workbook.ts', import.meta.url))('jszip');
     const rows = Array.from({ length: 50_000 }, (_, i) => [
         `00637YR${String(5500000 + (i % 2500))}`, '男士商务休闲羊毛混纺羽绒服外套', '冬季', '杰威亚服饰有限公司',
         '上衣/羽绒服', '黑色', 'A版（标准）', '杭州多立方总仓',

@@ -11,8 +11,8 @@ import { TransferCommandWorkspace } from '../../../transfers/commands/controller
 import type { TransferListQuery } from '../../../transfers/contracts.ts';
 import { createTransferHttpReader, createTransferWarehouseHttpReader } from '../../../transfers/http-reader.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
-import { createOrdinaryListReader, type NormalTransferPage, type NormalTransferRow, type OrdinaryTransferPage } from '../../../components/document-list-reader.ts';
-import { createResponsibleCapability } from '../../../transfers/responsible-capability.ts';
+import { createOrdinaryListReader, type NormalTransferPage, type NormalTransferRow, type OrdinaryTransferPage } from '../../../documents/normal-list-reader.ts';
+import { createResponsibleCapability } from '../../../documents/responsible-capability.ts';
 import type { V2Session } from '../../app/runtime.ts';
 
 export type { NormalTransferRow };

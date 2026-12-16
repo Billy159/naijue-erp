@@ -9,42 +9,16 @@ import {
   type TransferProposalSnapshot,
 } from '../../../current-form/transfer-proposal.ts';
 import type { TransferDetailDto } from '../../../transfers/contracts.ts';
-import { UiAlertBar, UiButton, UiDetailTable, UiFilterInput } from '../../ui/index.ts';
+import {
+  playScanErrorBeep,
+  SCAN_BARCODE_PREFIX_ICON,
+  SCAN_CLOSE_ICON,
+  UiAlertBar,
+  UiButton,
+  UiDetailTable,
+  UiFilterInput,
+} from '../../ui/index.ts';
 import { normalizeTransferQuantityInput } from './adapters.ts';
-
-function playErrorBeep() {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = 320;
-    gain.gain.value = 0.06;
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.14);
-    osc.onended = () => { void ctx.close().catch(() => {}); };
-  } catch { /* audio optional */ }
-}
-
-const CLOSE_ICON = (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-    <path d="M4 4l8 8M12 4l-8 8" />
-  </svg>
-);
-
-const SCAN_PREFIX_ICON = (
-  <svg className="td-scan-input-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 7V5a2 2 0 0 1 2-2h2" />
-    <path d="M17 3h2a2 2 0 0 1 2 2v2" />
-    <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
-    <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
-    <path d="M7 12h10" />
-  </svg>
-);
 
 export function TransferScanEditablePaneV2(p: {
   controller: DocumentScanController;
@@ -104,7 +78,7 @@ export function TransferScanEditablePaneV2(p: {
     setFailedReason(reason);
     changeRaw('');
     setFeedback('error');
-    playErrorBeep();
+    playScanErrorBeep();
   };
 
   useLayoutEffect(() => {
@@ -305,7 +279,7 @@ export function TransferScanEditablePaneV2(p: {
           <span className="td-scan-doc">{p.number ?? '新增调拨单'}</span>
         </div>
         <UiButton type="text" className="nj-close-btn" disabled={pendingCount > 0} onClick={dismiss} aria-label="关闭扫码录入">
-          {CLOSE_ICON}
+          {SCAN_CLOSE_ICON}
         </UiButton>
       </div>
 
@@ -359,7 +333,7 @@ export function TransferScanEditablePaneV2(p: {
             value={raw}
             onChange={changeRaw}
             disabled={p.busy || failed || !p.session.canScan}
-            prefix={SCAN_PREFIX_ICON}
+            prefix={SCAN_BARCODE_PREFIX_ICON}
             placeholder={failed ? '扫码已暂停，请先处理异常' : '扫描条码回车自动录入，清空后可连续扫下一件'}
             onPressEnter={e => { if (!e.nativeEvent.isComposing && e.keyCode !== 229) scan(); }}
             aria-label="扫码条码输入"
@@ -515,7 +489,7 @@ export function TransferScanReadOnlyPaneV2(p: {
           <span className="td-scan-doc">{header.number}</span>
         </div>
         <UiButton type="text" className="nj-close-btn" onClick={p.onClose} aria-label="关闭扫码记录">
-          {CLOSE_ICON}
+          {SCAN_CLOSE_ICON}
         </UiButton>
       </div>
 

@@ -26,7 +26,10 @@ import {
   type SalesHeaderFieldErrors,
   type SalesSkuRowError,
 } from './SalesEditableBodyV2.tsx';
-import type { SalesLabelLineInput, SalesLabelModalRequest } from './SalesLabelModalV2.tsx';
+import type {
+  DocumentLabelLineInput as SalesLabelLineInput,
+  DocumentLabelModalRequest as SalesLabelModalRequest,
+} from '../labels/DocumentLabelModalHostV2.tsx';
 import { SalesProductSidePanelV2, type SalesViewedProductTarget } from './SalesProductSidePanelV2.tsx';
 import { SalesReadBodyV2 } from './SalesReadBodyV2.tsx';
 import { SalesScanEditablePaneV2, SalesScanReadOnlyPaneV2 } from './SalesScanPaneV2.tsx';
@@ -1054,6 +1057,7 @@ export function SalesDetailDrawerV2(p: {
     || editing
     || preservingEdit
     || (canEditDraft && h?.status === 'DRAFT' && (!unsupportedEdit || caps.canApprove))
+    || (!retiredExchange && caps.canApprove && h?.status === 'DRAFT')
     || (caps.canUnapprove && !retiredExchange && h?.status === 'APPROVED');
   const outputDisabledTitle = existingDirty ? '请先保存当前修改后再输出' : undefined;
   const belowMinBlockTitle = salespersonBelowMin ? '有商品成交单价低于最低售价，营业员无法审核，点击查看明细最低售价' : undefined;
@@ -1166,10 +1170,10 @@ export function SalesDetailDrawerV2(p: {
             </UiButton>
           ) : null}
         </>
-      ) : canEditDraft && h.status === 'DRAFT' ? (
+      ) : (canEditDraft || (caps.canApprove && !retiredExchange)) && h.status === 'DRAFT' ? (
         <>
-          {!unsupportedEdit ? <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton> : null}
-          {caps.canApprove ? (
+          {canEditDraft && !unsupportedEdit ? <UiButton disabled={busy} onClick={() => { if (data) void beginEditExisting(data); }}>重试编辑</UiButton> : null}
+          {caps.canApprove && !retiredExchange ? (
             <UiButton type="primary" disabled={busy} title={belowMinBlockTitle} onClick={requestExistingApprove}>审核</UiButton>
           ) : null}
         </>
@@ -1242,6 +1246,26 @@ export function SalesDetailDrawerV2(p: {
                 {displayNotice}
               </UiAlertBar>
             ) : null;
+          })()}
+
+          {(() => {
+            if (negativeStockModal) return null;
+            const activeHintCount = activeMatrix
+              ? Object.keys(stockHintsByRowId ?? {}).length
+              : (h?.status === 'DRAFT' ? Object.keys(stockHintsByLineId ?? {}).length : 0);
+            if (activeHintCount === 0) return null;
+            const hintText = activeMatrix
+              ? (caps.canApprove
+                  ? `当前有 ${activeHintCount} 款商品超出出库仓库存，仍可正常保存草稿；审核时将弹出二次确认。`
+                  : `当前有 ${activeHintCount} 款商品超出出库仓库存，仍可正常保存草稿；保存后由仓库人员、财务或管理员二次确认审核。`)
+              : (caps.canApprove
+                  ? `当前有 ${activeHintCount} 款商品超出出库仓库存，审核时将弹出二次确认。`
+                  : `当前有 ${activeHintCount} 款商品超出出库仓库存，已保存为草稿，需由仓库人员、财务或管理员二次确认审核。`);
+            return (
+              <UiAlertBar tone="warning" label="负库存提示">
+                {hintText}
+              </UiAlertBar>
+            );
           })()}
 
           {['submitting', 'checking', 'replaying'].includes(writeState.write.phase) ? (
@@ -1365,6 +1389,7 @@ export function SalesDetailDrawerV2(p: {
         isCreate={isCreate}
         editing={editing}
         existingDirty={existingDirty}
+        canEditDraft={canEditDraft}
         docId={docId}
         docNumber={h?.number}
         data={data}

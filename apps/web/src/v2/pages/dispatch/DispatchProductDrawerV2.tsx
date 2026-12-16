@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Popover, Radio } from '@arco-design/web-react';
 import type { AllocationRoute, AnalysisProduct, HallAnalysis, Option, StockCell } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
-import type { DispatchReferenceHttpClient } from './api.ts';
+import type { DispatchReferenceHttpClient } from '../../../dispatch/api.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiAlertBar, UiButton, UiDataTable, UiDrawer, type UiDataColumn } from '../../ui/index.ts';

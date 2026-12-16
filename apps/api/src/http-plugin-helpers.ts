@@ -1,7 +1,57 @@
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { PartyKind } from "../../../packages/application/src/party-maintenance-ports.ts";
+import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
+import { isStaffRole, type StaffRole } from "../../../packages/domain/src/roles.ts";
+import { entityId, type EntityId } from "../../../packages/domain/src/values.ts";
 import { observeRequestStage } from "./request-diagnostics.ts";
+
+export function exactJson(value: unknown): string {
+  const encoded = JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? item.toString() : item);
+  if (typeof encoded !== "string") throw new TypeError("Response must be JSON serializable");
+  return encoded;
+}
+
+export function checkedActorContext(value: ActorContext): ActorContext {
+  try {
+    if (!value || typeof value !== "object" || !Object.hasOwn(value, "hallId")) throw new Error("Invalid actor");
+    return Object.freeze({ accountId: entityId("account", value.accountId), hallId: value.hallId === null ? null : entityId("hall", value.hallId) });
+  } catch {
+    throw new Error("Invalid trusted authentication result");
+  }
+}
+
+export function checkedRoleActor<TRole extends StaffRole = StaffRole>(value: {
+  readonly accountId: string;
+  readonly hallId: string | null;
+  readonly role: TRole;
+}): { readonly accountId: EntityId<"account">; readonly hallId: EntityId<"hall"> | null; readonly role: TRole } {
+  try {
+    if (!value || typeof value !== "object" || !Object.hasOwn(value, "accountId") || !Object.hasOwn(value, "hallId") || !Object.hasOwn(value, "role") || !isStaffRole(value.role)) {
+      throw new Error("Invalid actor");
+    }
+    return Object.freeze({
+      accountId: entityId("account", value.accountId),
+      hallId: value.hallId === null ? null : entityId("hall", value.hallId),
+      role: value.role,
+    });
+  } catch {
+    throw new Error("Invalid trusted authentication result");
+  }
+}
+
+export function partyPricingWire(value: unknown, kind: PartyKind, version: unknown): unknown {
+  if (kind !== "CUSTOMER" || version === "customer-pricing-v1" || !value || typeof value !== "object" || Array.isArray(value)) return value;
+  const stripRecord = (item: unknown): unknown => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    const { priceTier: _pt, creditLimit: _cl, ...legacy } = item as Record<string, unknown>;
+    return legacy;
+  };
+  const row = value as Record<string, unknown>;
+  if ("items" in row && Array.isArray(row.items)) return { ...row, items: row.items.map(stripRecord) };
+  return stripRecord(row);
+}
 
 export const SESSION_REQUEST_RAW = Symbol.for("naijue.httpRequestRaw");
 

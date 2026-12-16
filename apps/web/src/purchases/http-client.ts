@@ -1,12 +1,73 @@
-import { createHttpJsonQuery, HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
+import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from '../../../../packages/application/src/document-payload-budget.ts';
+import { createCommandHttpTransport, type CommandErrorKind, type CommandOutcome } from '../transport/http-command.ts';
+import { createHttpJsonQuery, HttpQueryError, type HttpQueryErrorKind, type HttpQueryOptions } from '../transport/http-query.ts';
 import { cancelBody, resolveSameOriginBase } from '../transport/http-stream.ts';
 import { createPartyHttpClient } from '../parties/http-client.ts';
 import type { PartyPageSize } from '../parties/contracts.ts';
+import { validatedNegativeStockDiagnostic, type NegativeStockDiagnostic } from '../sales/commands/contracts.ts';
 import type {
   PurchaseCommandResultDto, PurchaseDetailDto, PurchaseFilterDraft, PurchaseHistoryPageDto,
   PurchaseListPageDto, PurchaseProductDefaultDto, PurchaseResponsibleStaffPageDto, PurchaseSaveInput,
   PurchaseSupplierCandidateDto, PurchaseTotalsDto, PurchaseWarehousePageDto,
 } from './contracts.ts';
+
+const purchaseCommandCodes: Readonly<Record<number, readonly string[]>> = {
+  400: ['INVALID_HTTP_INPUT', 'INVALID_ID', 'INVALID_QUANTITY', 'INVALID_MONEY', 'MONEY_PRECISION', 'INVALID_VERSION', 'INVALID_BUSINESS_DATE', 'INVALID_BUSINESS_TYPE', 'INVALID_REQUEST_KEY', 'INVALID_JSON'],
+  401: ['UNAUTHENTICATED'],
+  403: ['FORBIDDEN'],
+  404: ['PRODUCT_NOT_FOUND', 'DOCUMENT_NOT_FOUND', 'RECEIPT_NOT_FOUND'],
+  409: ['RESPONSIBLE_STAFF_UNAVAILABLE', 'PRODUCT_REFERENCE_UNAVAILABLE', 'PRODUCT_SIZE_GROUP_MISMATCH', 'PRODUCT_SPEC_CONFLICT', 'PRODUCT_DELETED', 'PRODUCT_EVIDENCE_CAPACITY_EXCEEDED', 'NATIVE_CATALOGUE_FACTS_UNAVAILABLE', 'VERSION_CONFLICT', 'IDEMPOTENCY_CONFLICT', 'INVALID_STATE', 'INVENTORY_NOT_READY', 'MISSING_POSTING_PROVENANCE', 'BASELINE_COVERAGE_UNKNOWN', 'INSUFFICIENT_STOCK', 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED', 'SUPPLIER_UNAVAILABLE', 'WAREHOUSE_UNAVAILABLE', 'SKU_UNAVAILABLE'],
+  413: ['BODY_TOO_LARGE', 'PRODUCT_MAINTENANCE_TOO_LARGE'],
+  415: ['UNSUPPORTED_MEDIA_TYPE'],
+  422: ['VERSION_STORAGE_OVERFLOW', 'QUANTITY_OVERFLOW', 'MONEY_OVERFLOW', 'EMPTY_DOCUMENT', 'INVALID_LINE', 'INVALID_LINES', 'INVALID_PURCHASE_QUANTITY', 'INVALID_RESPONSIBLE_STAFF', 'FOREIGN_LINE_ID'],
+  500: ['INTERNAL_ERROR'],
+  503: ['PRODUCT_EVIDENCE_CAPACITY_NOT_READY', 'DOCUMENT_BARCODE_SCHEMA_NOT_READY', 'SERVICE_NOT_READY', 'SERVICE_UNAVAILABLE'],
+};
+
+const purchaseCommandMessages: Readonly<Record<HttpQueryErrorKind, string>> = {
+  'invalid-request': '进货单填写内容有误，请核对后重试。',
+  unauthenticated: '登录已失效，请重新登录。',
+  forbidden: '无权执行当前进货单操作。',
+  'not-found': '未找到该进货单或提交记录。',
+  conflict: '单据版本、状态或库存已变化，请刷新核对后重试。',
+  'too-large': '单据内容超出大小限制，请拆单录入。',
+  network: '网络连接中断，请稍后重试。',
+  timeout: '请求响应超时，请稍后核查结果。',
+  aborted: '已停止等待当前请求。',
+  'malformed-response': '服务器返回数据异常，请重试。',
+  unavailable: '服务暂不可用，请稍后重试。',
+  'not-implemented': '当前操作暂未启用。',
+  http: '服务器暂未完成请求，请稍后重试。',
+};
+
+function mapCommandKind(kind: CommandErrorKind, status: number | null): HttpQueryErrorKind {
+  if (kind === 'server') return status === 503 ? 'unavailable' : 'http';
+  if (status === 413) return 'too-large';
+  return kind;
+}
+
+export class PurchaseCommandError extends HttpQueryError {
+  readonly outcome: CommandOutcome;
+  readonly negativeStock: NegativeStockDiagnostic | null;
+  constructor(
+    kind: CommandErrorKind,
+    code: string,
+    outcome: CommandOutcome,
+    status: number | null = null,
+    serverMessage?: string,
+    negativeStock: unknown = null,
+  ) {
+    const mappedKind = mapCommandKind(kind, status);
+    super(mappedKind, code, status);
+    this.outcome = outcome;
+    this.message = serverMessage && /[\u4e00-\u9fff]/.test(serverMessage)
+      ? serverMessage
+      : purchaseCommandMessages[mappedKind];
+    this.negativeStock = (code === 'INSUFFICIENT_STOCK' || code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED')
+      ? validatedNegativeStockDiagnostic(negativeStock)
+      : null;
+  }
+}
 
 function serializeFilter(f: PurchaseFilterDraft) {
   return {
@@ -21,7 +82,32 @@ function serializeFilter(f: PurchaseFilterDraft) {
 
 export function createPurchaseHttpClient(options: HttpQueryOptions) {
   const http = createHttpJsonQuery(options);
-  const commandHttp = createHttpJsonQuery(options, 512 * 1024);
+  const commandTransport = createCommandHttpTransport(options, {
+    label: 'purchase command',
+    defaultMaxResponseBytes: 512 * 1024,
+    maxMaxResponseBytes: 2 * 1024 * 1024,
+    maxRequestBytes: DOCUMENT_COMMAND_MAX_REQUEST_BYTES,
+    invalidInputCode: 'INVALID_PURCHASE_COMMAND_INPUT',
+    abortedCode: 'PURCHASE_COMMAND_ABORTED',
+    timeoutCode: 'PURCHASE_COMMAND_TIMEOUT',
+    earlyAuthFail: true,
+    commandCodes: purchaseCommandCodes,
+    allowErrorPayload: (_status, error, write) =>
+      Object.keys(error).length === 3 && write && Object.hasOwn(error, 'negativeStock')
+      && (error.code === 'INSUFFICIENT_STOCK' || error.code === 'NEGATIVE_STOCK_CONFIRMATION_REQUIRED'),
+    createError: (kind, code, outcome, status, errorBody) => {
+      const errObj = (errorBody as { error?: { message?: unknown; negativeStock?: unknown } } | undefined)?.error;
+      return new PurchaseCommandError(
+        kind,
+        code,
+        outcome,
+        status,
+        typeof errObj?.message === 'string' ? errObj.message : undefined,
+        errObj?.negativeStock,
+      );
+    },
+    isError: (error): error is PurchaseCommandError => error instanceof PurchaseCommandError,
+  });
   const parties = createPartyHttpClient(options);
   const base = resolveSameOriginBase(options.origin, options.basePath, {
     originMessage: 'An explicit HTTP application origin is required.',
@@ -55,7 +141,7 @@ export function createPurchaseHttpClient(options: HttpQueryOptions) {
       return http.post('/purchases/product-defaults/query', { productIds: [...new Set(productIds)] }, signal, v => v as { items: PurchaseProductDefaultDto[] });
     },
     save(requestKey: string, input: PurchaseSaveInput, signal: AbortSignal): Promise<PurchaseCommandResultDto> {
-      return commandHttp.post('/purchases/commands', {
+      return commandTransport.request('/purchases/commands', signal, v => v as PurchaseCommandResultDto, {
         action: 'SAVE', requestKey, expectedVersion: input.expectedVersion,
         proposal: {
           purchaseId: input.purchaseId, businessDate: input.businessDate, businessType: input.businessType,
@@ -63,10 +149,23 @@ export function createPurchaseHttpClient(options: HttpQueryOptions) {
           ...(input.responsibleStaffId !== undefined ? { responsibleStaffId: input.responsibleStaffId } : {}),
           note: input.note, lines: input.lines,
         },
-      }, signal, v => v as PurchaseCommandResultDto);
+      });
     },
-    transition(action: 'APPROVE' | 'UNAPPROVE' | 'VOID', requestKey: string, purchaseId: string, expectedVersion: number, signal: AbortSignal): Promise<PurchaseCommandResultDto> {
-      return commandHttp.post('/purchases/commands', { action, requestKey, purchaseId, expectedVersion }, signal, v => v as PurchaseCommandResultDto);
+    transition(
+      action: 'APPROVE' | 'UNAPPROVE' | 'VOID',
+      requestKey: string,
+      purchaseId: string,
+      expectedVersion: number,
+      signal: AbortSignal,
+      transitionOptions?: { readonly confirmNegativeStock?: true },
+    ): Promise<PurchaseCommandResultDto> {
+      return commandTransport.request('/purchases/commands', signal, v => v as PurchaseCommandResultDto, {
+        action,
+        requestKey,
+        purchaseId,
+        expectedVersion,
+        ...(action === 'APPROVE' && transitionOptions?.confirmNegativeStock ? { confirmNegativeStock: true } : {}),
+      });
     },
     async readReceipt(requestKey: string, signal: AbortSignal): Promise<PurchaseCommandResultDto | null> {
       const response = await options.fetch(`${base}/purchases/receipts/${encodeURIComponent(requestKey)}`, {

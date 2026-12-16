@@ -9,9 +9,8 @@ import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { entityId, version } from "../../../packages/domain/src/values.ts";
 import { executeBatchApprove, parseBatchApproveRequest, trackClientDisconnect } from "./batch-approve.ts";
 import { assertNoQuery, parseRequestKey } from "./input.ts";
-import { exactJson } from "./sales-http.ts";
 import { parseTransferCommand } from "./transfer-input.ts";
-import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { checkedRoleActor, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export type TransferAuthenticationInput = HttpAuthenticationInput;
 export interface TransferHttpOptions {
@@ -31,14 +30,6 @@ const statuses: Readonly<Record<string, number>> = {
   INVALID_LINES: 422, INVALID_LINE: 422, FOREIGN_LINE_ID: 422, INVALID_STOCK_EFFECT: 422, WAREHOUSE_UNAVAILABLE: 409, SKU_UNAVAILABLE: 409,
   NATIVE_TRANSFER_SNAPSHOT_UNAVAILABLE: 409, TRANSFER_SNAPSHOT_MISMATCH: 409,
 };
-function checkedActor(value: TransferActor): TransferActor {
-  try {
-    if (!value || typeof value !== "object" || !Object.hasOwn(value, "accountId") || !Object.hasOwn(value, "hallId") || !Object.hasOwn(value, "role")) throw new Error("Invalid actor");
-    const { accountId, hallId, role } = value;
-    if (!["ADMIN", "FINANCE", "WAREHOUSE", "SALESPERSON"].includes(role)) throw new Error("Invalid actor");
-    return Object.freeze({ accountId: entityId("account", accountId), hallId: hallId === null ? null : entityId("hall", hallId), role });
-  } catch { throw new Error("Invalid trusted authentication result"); }
-}
 export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyPluginAsync {
   const dependencies = options?.dependencies;
   if (typeof options?.authenticate !== "function" || typeof dependencies?.unitOfWork?.transaction !== "function"
@@ -53,7 +44,7 @@ export function createTransferHttpPlugin(options: TransferHttpOptions): FastifyP
   const prepareExisting = options.existingPreparation?.prepareExisting.bind(options.existingPreparation);
   return async function transferHttp(app) {
     const { getActor } = installAuthenticatedPlugin(app, {
-      authenticate: options.authenticate, mapActor: checkedActor, pragmaNoCache: false, statuses, exactSerialize: exactJson,
+      authenticate: options.authenticate, mapActor: checkedRoleActor, pragmaNoCache: false, statuses, exactSerialize: exactJson,
       authFailureMessage: "Trusted authentication failed",
       missingContextMessage: "Missing trusted actor",
       domainErrorMessage: (code, status) => status === 403 ? "Access denied" : code === "TRANSFER_PAYLOAD_TOO_LARGE" ? "Prepared transfer exceeds the supported payload size" : "Transfer request rejected",

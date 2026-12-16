@@ -2,16 +2,16 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import { PRODUCT_IMAGE_UPLOAD_MAX_BYTES } from "../../../packages/application/src/product-query-ports.ts";
 import type { ControlledProductMediaProvider, ProductMediaStage } from "../../../packages/application/src/product-query-ports.ts";
-import type { ProductQueryAuthenticationInput } from "./product-query-http.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
+import type { HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 import { assertNoQuery, parseRequestKey } from "./input.ts";
 import { CapacityAdmissionRejected } from './capacity-admission.ts';
 import type { CapacityAdmission, CapacityAdmissionLease } from './capacity-admission.ts';
 import { observeRequestStage } from "./request-diagnostics.ts";
 const uploadLimit = PRODUCT_IMAGE_UPLOAD_MAX_BYTES;
 export interface ProductMediaHttpOptions {
-  readonly authenticate: (input: ProductQueryAuthenticationInput) => Promise<ActorContext | null>;
+  readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly provider: Pick<ControlledProductMediaProvider, "deliver"> | null;
   readonly imageStage?: Pick<ProductMediaStage, "stage"> | null;
   readonly capacityAdmission?: CapacityAdmission;

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
-import { resolveInventorySourceRoute } from '../../../inventory/source-navigation.ts';
+import { resolveInventorySourceRoute } from '../../../documents/inventory-source-navigation.ts';
 import type { InventoryCellTarget } from '../../../inventory/contracts.ts';
 import { ledgerBalanceTransitionView } from '../../../inventory/ledger-balance-transition-view.ts';
 import { ledgerBusinessTypeLabel, ledgerBusinessTypeLabels } from '../../../inventory/ledger-business-type.ts';

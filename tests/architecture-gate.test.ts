@@ -274,9 +274,18 @@ test("architecture gate: strict layered import matrix (runtime and type imports)
         if (resolved.startsWith("apps/api/") || resolved.startsWith("adapters/") || resolved.startsWith("node:") || ["fastify", "pg", "sharp"].includes(resolved)) {
           violations.push(`${rel} -> ${resolved} (apps/web cannot import backend API, adapters, server packages, or node:* builtins)`);
         }
+        if (rel.startsWith("apps/web/src/v2/") && resolved.startsWith("apps/web/src/app/")) {
+          violations.push(`${rel} -> ${resolved} (apps/web/src/v2 must remain decoupled from legacy apps/web/src/app; place shared modules under apps/web/src/<domain>/)`);
+        }
+        if (!rel.startsWith("apps/web/src/app/") && !rel.startsWith("apps/web/src/v2/") && (resolved.startsWith("apps/web/src/app/") || resolved.startsWith("apps/web/src/v2/"))) {
+          violations.push(`${rel} -> ${resolved} (shared apps/web/src/<domain> modules cannot depend upward on app/ or v2/ UI shells)`);
+        }
       } else if (/^apps\/api\/src\/[^/]+-http\.ts$/.test(rel)) {
         if (resolved.startsWith("adapters/")) {
           violations.push(`${rel} -> ${resolved} (HTTP plugins in apps/api/src/*-http.ts must depend on packages/application ports, never adapters/*)`);
+        }
+        if (/^apps\/api\/src\/[^/]+-http\.ts$/.test(resolved) && resolved !== rel) {
+          violations.push(`${rel} -> ${resolved} (HTTP plugins in apps/api/src/*-http.ts must not laterally import other *-http.ts plugins; share transport primitives via http-plugin-helpers.ts)`);
         }
       }
     }
@@ -583,6 +592,40 @@ test("architecture gate: destructive ConfirmDialog and SettingsDialog actions re
     };
     visit(sf);
   }
+  const v2Files = collectFiles(
+    path.join(REPO_ROOT, "apps/web/src/v2"),
+    (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name),
+  );
+  for (const file of v2Files) {
+    const source = fs.readFileSync(file, "utf8");
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    const attrText = (attrs: ts.JsxAttributes, name: string): string | null => {
+      for (const prop of attrs.properties) {
+        if (ts.isJsxAttribute(prop) && prop.name.getText(sf) === name && prop.initializer) {
+          return prop.initializer.getText(sf);
+        }
+      }
+      return null;
+    };
+    const visitV2 = (node: ts.Node): void => {
+      if (ts.isJsxElement(node) && node.openingElement.tagName.getText(sf) === "UiModal") {
+        const footer = attrText(node.openingElement.attributes, "footer") ?? "";
+        if (/确认作废|确认删除|放弃修改|确认停用|确认离职/.test(footer)) {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+          if (!footer.includes("danger")) {
+            violations.push(`${rel}:${line}: destructive UiModal footer must set status="danger" on the confirm button`);
+          }
+          const hasChildren = node.children.some(child => child.getText(sf).trim().length > 0);
+          if (!hasChildren) {
+            violations.push(`${rel}:${line}: destructive UiModal must explain consequences in children`);
+          }
+        }
+      }
+      ts.forEachChild(node, visitV2);
+    };
+    visitV2(sf);
+  }
   assert.deepEqual(violations, [], `Found destructive confirmation UX violations:\n${violations.join("\n")}`);
 });
 
@@ -886,7 +929,10 @@ test("architecture gate: cross-layer module RBAC matrix (finance ADMIN|FINANCE, 
 });
 
 test("architecture gate: CUTOFF_HISTORY sales with empty sales_settlement are unconditionally counted as wholesale credit AR", () => {
-  const financeReaderSrc = fs.readFileSync(path.join(REPO_ROOT, "adapters/postgres/src/finance-query-reader.ts"), "utf8");
+  const financeReaderSrc = [
+    "adapters/postgres/src/finance-query-reader.ts",
+    "adapters/postgres/src/finance-query-shared.ts",
+  ].map(rel => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8")).join("\n");
   const salesArBlock = /SELECT 'CUSTOMER'::text,\s*h\.customer_id[\s\S]{0,1200}?FROM naijue_erp\.sales_header h[\s\S]{0,300}?UNION ALL/.exec(financeReaderSrc);
   assert.ok(salesArBlock, "finance-query-reader.ts partyMovementsCte must include CUSTOMER sales_header AR block");
   assert.doesNotMatch(salesArBlock[0]!, /stock_basis/, "partyMovementsCte CUSTOMER AR block must not filter out CUTOFF_HISTORY sales by stock_basis");
@@ -1101,4 +1147,106 @@ test("architecture gate: exact Arco V2 CSS closure, no to_jsonb deleted_at anti-
   ]) {
     assert.ok(m0028.includes(token), `Migration 0028 must include ${token}`);
   }
+});
+
+test("architecture gate: postgres account-staff identity loading stays centralized in account-identity.ts", () => {
+  const allowedIdentityQueryFiles = new Set([
+    "adapters/postgres/src/account-identity.ts",
+    "adapters/postgres/src/auth-store.ts",
+    "adapters/postgres/src/organization-maintenance-store.ts",
+    "adapters/postgres/src/staff-maintenance-store.ts",
+    "adapters/postgres/src/settings-audit-reader.ts",
+  ]);
+  const pgFiles = collectFiles(
+    path.join(REPO_ROOT, "adapters/postgres/src"),
+    (_rel, name) => /\.ts$/.test(name) && !isTestFile(name),
+  );
+  const violations: string[] = [];
+  const adHocIdentityJoin = /FROM\s+naijue_erp\.user_account\s+\w+\s+JOIN\s+naijue_erp\.staff\b/i;
+  for (const file of pgFiles) {
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    if (allowedIdentityQueryFiles.has(rel)) continue;
+    const source = fs.readFileSync(file, "utf8");
+    if (adHocIdentityJoin.test(source)) {
+      violations.push(`${rel}: use loadActiveAccountIdentitySnapshot or loadLockedAccountIdentityRecord from adapters/postgres/src/account-identity.ts instead of hand-writing user_account JOIN staff SQL`);
+    }
+  }
+  assert.deepEqual(violations, [], `Found decentralized Postgres account-staff identity query:\n${violations.join("\n")}`);
+});
+
+test("architecture gate: Postgres microsecond UTC timestamp SQL projection and READ COMMITTED runner stay centralized", async () => {
+  const pgDir = path.join(REPO_ROOT, "adapters/postgres/src");
+  const pgFiles = collectFiles(pgDir, (_rel, name) => name.endsWith(".ts") && !isTestFile(name));
+  const timestampViolations: string[] = [];
+  const txViolations: string[] = [];
+  for (const file of pgFiles) {
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    const source = fs.readFileSync(file, "utf8");
+    if (rel !== "adapters/postgres/src/codec.ts" && source.includes('YYYY-MM-DD"T"HH24:MI:SS.US"Z"')) {
+      timestampViolations.push(`${rel}: inline microsecond UTC timestamp SQL projection must use sqlUtcTimestamp() from codec.ts`);
+    }
+    if (/\b(?:async\s+function|function|const)\s+runTx\b/.test(source)) {
+      txViolations.push(`${rel}: local runTx helper must use runReadCommittedTransaction() from pg-transactions.ts`);
+    }
+  }
+  assert.deepEqual(timestampViolations, [], `Postgres timestamp projection drift:\n${timestampViolations.join("\n")}`);
+  assert.deepEqual(txViolations, [], `Postgres READ COMMITTED runner drift:\n${txViolations.join("\n")}`);
+
+  const { sqlUtcTimestamp, enumFromSql } = await import("../adapters/postgres/src/codec.ts");
+  const { runReadCommittedTransaction } = await import("../adapters/postgres/src/pg-transactions.ts");
+  assert.equal(sqlUtcTimestamp("h.updated_at"), `to_char(h.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`);
+  assert.equal(sqlUtcTimestamp("pg_postmaster_start_time()"), `to_char(pg_postmaster_start_time() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`);
+  assert.throws(() => sqlUtcTimestamp("updated_at) --"), /SQL timestamp projection requires a static column identifier/);
+  assert.equal(enumFromSql("APPROVED", ["DRAFT", "APPROVED"] as const), "APPROVED");
+
+  const sqlLog: string[] = [];
+  let releasedWith: unknown = "not-called";
+  const commitFailPool = {
+    async connect() {
+      return {
+        async query(sql: string) {
+          sqlLog.push(sql);
+          if (sql === "COMMIT") throw new Error("network lost during commit");
+          return { rows: [], rowCount: 0 };
+        },
+        release(err?: Error | boolean) { releasedWith = err; },
+      };
+    },
+  };
+  await assert.rejects(() => runReadCommittedTransaction(commitFailPool, async q => { await q("SELECT 1"); }), /network lost during commit/);
+  assert.deepEqual(sqlLog, ["BEGIN ISOLATION LEVEL READ COMMITTED", "SELECT 1", "COMMIT"]);
+  assert.ok(releasedWith instanceof Error);
+});
+
+test("architecture gate: V2 document modals, local print bridge shell, and scan feedback stay canonicalized", () => {
+  const violations: string[] = [];
+  const docPageDirs = [
+    "apps/web/src/v2/pages/transfer",
+    "apps/web/src/v2/pages/sales",
+    "apps/web/src/v2/pages/purchase",
+  ];
+  for (const dirRel of docPageDirs) {
+    const files = collectFiles(path.join(REPO_ROOT, dirRel), (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name));
+    for (const file of files) {
+      const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+      const base = path.basename(file);
+      if (/(?:HistoryModal|BatchDialogs|LabelModal)/.test(base)) {
+        violations.push(`${rel}: use canonical UiDocumentHistoryModal, UiBatchApproveModals, or DocumentLabelModalHostV2 instead of per-page duplicate modal files`);
+      }
+      const source = fs.readFileSync(file, "utf8");
+      if (/\b(?:probeLocalPrintBridge|sendToLocalPrintBridge)\b/.test(source)) {
+        violations.push(`${rel}: delegate local print bridge probing/dispatch to UiSlipPrintModalShell or LabelPrintModalV2`);
+      }
+    }
+  }
+  const v2Files = collectFiles(path.join(REPO_ROOT, "apps/web/src/v2"), (_rel, name) => /\.(ts|tsx)$/.test(name) && !isTestFile(name));
+  for (const file of v2Files) {
+    const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");
+    if (rel === "apps/web/src/v2/ui/scan-feedback.tsx") continue;
+    const source = fs.readFileSync(file, "utf8");
+    if (/\bfunction\s+playErrorBeep\b/.test(source)) {
+      violations.push(`${rel}: import playScanErrorBeep from v2/ui/scan-feedback.tsx instead of defining local playErrorBeep`);
+    }
+  }
+  assert.deepEqual(violations, [], `Found V2 document UI duplication regressions:\n${violations.join("\n")}`);
 });

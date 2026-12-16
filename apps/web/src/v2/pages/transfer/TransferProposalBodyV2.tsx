@@ -20,7 +20,10 @@ import {
   isSameResponsibleHall, normalizeTransferQuantityInput, orderedResponsibleStaff,
 } from './adapters.ts';
 import type { V2ResponsibleStaffOption, V2TransferSession } from './session.ts';
-import type { LabelModalRequest, V2LabelLineInput } from './TransferLabelModalV2.tsx';
+import type {
+  DocumentLabelLineInput as V2LabelLineInput,
+  DocumentLabelModalRequest as LabelModalRequest,
+} from '../labels/DocumentLabelModalHostV2.tsx';
 import type { ViewedProductTarget } from './TransferProductSidePanelV2.tsx';
 
 const DEFAULT_EMPTY_SIZES = ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL', '无尺码'].map(name => ({ id: name, name }));

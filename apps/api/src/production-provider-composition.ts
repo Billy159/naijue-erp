@@ -234,6 +234,16 @@ export function toProductionHostConfiguration(input: unknown, privateStage = fal
   return parseProductionRuntimeConfiguration({ ...base, profile: "source-confirmed-native-v1" }, privateStage);
 }
 
+export function parseProductionHostConfiguration(input: unknown, privateStage = false): ProductionRuntimeConfiguration {
+  if (input !== null && typeof input === "object" && !Array.isArray(input)) {
+    const profile = (input as { profile?: unknown }).profile;
+    if (profile === "production-v1" || profile === "source-confirmed-native-exact35-v1") {
+      return toProductionHostConfiguration(input, privateStage);
+    }
+  }
+  return parseProductionRuntimeConfiguration(input, privateStage);
+}
+
 function maintenanceOptions(config: MaintenanceSelection, staffCredentialRequestTag: CredentialRequestTag | null) {
   if (staffCredentialRequestTag !== null && (typeof staffCredentialRequestTag !== "function" || config.staffMaintenance !== true)) {
     throw new TypeError("Stable staff credential capability requires explicit staff maintenance selection");

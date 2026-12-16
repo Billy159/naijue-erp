@@ -31,7 +31,8 @@ export interface PurchaseSaveProposal {
 }
 export type PurchaseCommand =
   | { readonly actor: PurchaseActor; readonly requestKey: string; readonly action: "SAVE"; readonly expectedVersion: Version | null; readonly proposal: PurchaseSaveProposal }
-  | { readonly actor: PurchaseActor; readonly requestKey: string; readonly action: "APPROVE" | "UNAPPROVE" | "VOID"; readonly purchaseId: EntityId<"purchase">; readonly expectedVersion: Version };
+  | { readonly actor: PurchaseActor; readonly requestKey: string; readonly action: "APPROVE"; readonly purchaseId: EntityId<"purchase">; readonly expectedVersion: Version; readonly confirmNegativeStock?: boolean }
+  | { readonly actor: PurchaseActor; readonly requestKey: string; readonly action: "UNAPPROVE" | "VOID"; readonly purchaseId: EntityId<"purchase">; readonly expectedVersion: Version };
 export interface PurchaseResult {
   readonly operationId: EntityId<"operation">; readonly purchaseId: EntityId<"purchase">;
   readonly version: Version; readonly status: DocumentStatus; readonly ledgerEntryIds: readonly EntityId<"ledger">[];

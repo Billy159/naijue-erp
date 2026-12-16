@@ -12,14 +12,17 @@ import { transferMatrix } from '../../../transfers/matrix.ts';
 import { assertTransferDetailsUnchanged, createTransferYintaiWorkbook, triggerXlsxDownload } from '../../../transfers/yintai-export.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import {
-  UiActionMenu, UiAlertBar, UiButton, UiDocumentStatus, UiDrawer, UiModal, UiScanToggleButton,
+  UiActionMenu, UiAlertBar, UiButton, UiDocumentHistoryModal, UiDocumentStatus, UiDrawer, UiModal, UiScanToggleButton,
   type UiSizeMatrixCellHint, type UiSizeMatrixRowError,
 } from '../../ui/index.ts';
 import { TransferDetailCategoryFooter } from './CategorySummaryCell.tsx';
 import { canApproveTransfer, canUnapproveTransfer, ownsTransferDraft } from './permissions.ts';
 import { canLeaveV2Transfer, type V2TransferSession } from './session.ts';
-import { TransferHistoryModalV2 } from './TransferHistoryModalV2.tsx';
-import { TransferLabelModalHostV2, type LabelModalRequest, type V2LabelLineInput } from './TransferLabelModalV2.tsx';
+import {
+  DocumentLabelModalHostV2,
+  type DocumentLabelLineInput as V2LabelLineInput,
+  type DocumentLabelModalRequest as LabelModalRequest,
+} from '../labels/DocumentLabelModalHostV2.tsx';
 import { ProductArchiveSidePanelV2, TransferDetailSkeletonV2, type ViewedProductTarget } from './TransferProductSidePanelV2.tsx';
 import { resolveSectionSizesV2, sumRawQuantitiesV2, TransferProposalBodyV2, type FieldErrors } from './TransferProposalBodyV2.tsx';
 import { TransferReadBodyV2 } from './TransferReadBodyV2.tsx';
@@ -1413,12 +1416,23 @@ export function TransferDetailDrawerV2(p: {
         <p style={{ margin: 0 }}>刚才改的内容还没存，直接离开会丢失，要继续吗？</p>
       </UiModal>
 
-      <TransferHistoryModalV2
+      <UiDocumentHistoryModal
         visible={historyOpen}
-        transferId={docId}
-        {...(h?.number ? { docNumber: h.number } : {})}
+        documentId={docId}
+        title={h?.number ? `操作历史 · ${h.number}` : '调拨单操作历史'}
         scope={scope}
-        {...(session.reader.readHistory ? { reader: { readHistory: session.reader.readHistory } } : {})}
+        {...(session.reader.readHistory && docId
+          ? {
+              readPage: (page, pageSize, signal) =>
+                session.reader.readHistory!({
+                  parameters: { transferId: entityId('transfer', docId), page, pageSize },
+                  signal,
+                  identity: scope.identity,
+                  routeInstanceId: scope.routeInstanceId,
+                  entityId: docId,
+                }),
+            }
+          : {})}
         onClose={() => setHistoryOpen(false)}
         denied={denied}
       />
@@ -1429,7 +1443,7 @@ export function TransferDetailDrawerV2(p: {
         onClose={() => setPrintOpen(false)}
       />
 
-      <TransferLabelModalHostV2
+      <DocumentLabelModalHostV2
         request={labelModal}
         onClose={() => setLabelModal(null)}
       />

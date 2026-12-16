@@ -32,6 +32,7 @@ import type { V2Session } from './runtime.ts';
 
 const DEFAULT_V2_ROUTE = resolveDefaultV2Entry(V2_ROUTE_REGISTRY) ?? V2_ROUTE_REGISTRY[0]!;
 const MAX_KEEP_ALIVE_PAGES = 6;
+const KEEP_ALIVE_STALE_MS = 20_000;
 
 interface ActiveV2Location {
   readonly entry: V2RegisteredRoute;
@@ -46,6 +47,7 @@ interface KeepAliveSlot {
   readonly currentHash: string;
   readonly mountRev: number;
   readonly lastActiveSeq: number;
+  readonly hiddenAt: number | null;
 }
 
 function hasVisibleOverlayPortal(): boolean {
@@ -94,7 +96,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const [activeLoc, setActiveLoc] = useState<ActiveV2Location>(readInitialV2Location);
   const [keepAlive, setKeepAlive] = useState<{ readonly scopeKey: string; readonly items: readonly KeepAliveSlot[] }>(() => ({
     scopeKey: '',
-    items: [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: 1 }],
+    items: [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: 1, hiddenAt: null }],
   }));
   const [expandedGroups, setExpandedGroups] = useState<string[]>(() => readInitialExpandedNavGroups(activeLoc.entry.key));
   const activeEntryRef = useRef<V2RegisteredRoute>(activeLoc.entry);
@@ -120,24 +122,30 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
     const prevKey = activeEntryRef.current.key;
     const overlayOpen = evictOutgoing || hasVisibleOverlayPortal();
     void preloadV2Component(nextEntry.component);
+    const now = Date.now();
     setKeepAlive(prev => {
       const next = [...prev.items];
       if (prevKey !== nextEntry.key) {
         const prevIdx = next.findIndex(s => s.entry.key === prevKey);
-        if (prevIdx >= 0 && (overlayOpen || next[prevIdx]!.currentHash !== next[prevIdx]!.entry.defaultHash)) {
-          leaveGuardsRef.current.delete(prevKey);
-          next.splice(prevIdx, 1);
+        if (prevIdx >= 0) {
+          if (overlayOpen || next[prevIdx]!.currentHash !== next[prevIdx]!.entry.defaultHash) {
+            leaveGuardsRef.current.delete(prevKey);
+            next.splice(prevIdx, 1);
+          } else {
+            next[prevIdx] = { ...next[prevIdx]!, hiddenAt: now };
+          }
         }
       }
       const seq = ++keepAliveSeqRef.current;
       const targetIdx = next.findIndex(s => s.entry.key === nextEntry.key);
       if (targetIdx >= 0) {
         const existing = next[targetIdx]!;
-        if (!evictOutgoing && existing.currentHash === nextCanonicalHash) {
-          next[targetIdx] = { ...existing, lastActiveSeq: seq };
+        const isStale = existing.hiddenAt !== null && now - existing.hiddenAt >= KEEP_ALIVE_STALE_MS;
+        if (!evictOutgoing && !isStale && existing.currentHash === nextCanonicalHash) {
+          next[targetIdx] = { ...existing, lastActiveSeq: seq, hiddenAt: null };
         } else {
           leaveGuardsRef.current.delete(nextEntry.key);
-          next[targetIdx] = { entry: nextEntry, routeState: nextRouteState, currentHash: nextCanonicalHash, mountRev: existing.mountRev + 1, lastActiveSeq: seq };
+          next[targetIdx] = { entry: nextEntry, routeState: nextRouteState, currentHash: nextCanonicalHash, mountRev: existing.mountRev + 1, lastActiveSeq: seq, hiddenAt: null };
         }
       } else {
         if (next.length >= MAX_KEEP_ALIVE_PAGES) {
@@ -151,7 +159,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
             next.splice(lruIdx, 1);
           }
         }
-        next.push({ entry: nextEntry, routeState: nextRouteState, currentHash: nextCanonicalHash, mountRev: 0, lastActiveSeq: seq });
+        next.push({ entry: nextEntry, routeState: nextRouteState, currentHash: nextCanonicalHash, mountRev: 0, lastActiveSeq: seq, hiddenAt: null });
       }
       return { ...prev, items: next };
     });
@@ -169,7 +177,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
       scopeKey: activeScopeKey,
       items: !activeScopeKey
         ? []
-        : [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: seq }],
+        : [{ entry: activeLoc.entry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: seq, hiddenAt: null }],
     });
   }, [activeScopeKey, keepAlive.scopeKey, activeLoc]);
 
@@ -371,7 +379,7 @@ export function V2App(p: { session: V2Session; configuration: ProductionHostConf
   const defaultAllowedEntry = resolveDefaultV2Entry(V2_ROUTE_REGISTRY, principal) ?? DEFAULT_V2_ROUTE;
   const renderedSlots: readonly KeepAliveSlot[] = keepAlive.scopeKey === activeScopeKey && keepAlive.items.some(s => s.entry.key === activeEntry.key)
     ? keepAlive.items
-    : [{ entry: activeEntry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: 1 }];
+    : [{ entry: activeEntry, routeState: activeLoc.routeState, currentHash: activeLoc.canonicalHash, mountRev: 0, lastActiveSeq: 1, hiddenAt: null }];
 
   const performNavigate = (route: string, evictOutgoing = false) => {
     const targetEntry = findV2RouteByKey(V2_ROUTE_REGISTRY, route);

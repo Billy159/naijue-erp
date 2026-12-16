@@ -1,18 +1,14 @@
 import type { DocumentInventoryAnchor, DocumentInventorySnapshot } from '../../../packages/domain/src/document-inventory-effects.ts';
 import { canonicalDocumentInventorySnapshot, planDocumentInventoryMigration } from '../../../packages/domain/src/document-inventory-effects.ts';
 import { requireDomain } from '../../../packages/domain/src/errors.ts';
-import { businessDate, entityId } from '../../../packages/domain/src/values.ts';
-import type { EntityId, EntityKind } from '../../../packages/domain/src/values.ts';
-import { booleanValue, integerValue, jsonObject, quantityFromSql, stringValue, versionFromSql } from './codec.ts';
+import { businessDate } from '../../../packages/domain/src/values.ts';
+import type { EntityId } from '../../../packages/domain/src/values.ts';
+import { booleanValue, entityIdFromSql as id, enumFromSql, integerValue, jsonObject, quantityFromSql, sqlUtcTimestamp, stringValue, versionFromSql } from './codec.ts';
 import type { PgSalesResult } from './sales-unit-of-work.ts';
 
 type Query = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
-const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
-const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-function choice<T extends string>(value: unknown, choices: readonly T[]): T {
-  requireDomain(typeof value === 'string' && choices.includes(value as T), 'INVALID_BASELINE_ANCHOR', 'Unexpected sealed migration enum');
-  return value as T;
-}
+const choice = <T extends string>(value: unknown, choices: readonly T[]): T =>
+  enumFromSql(value, choices, 'INVALID_BASELINE_ANCHOR', 'Unexpected sealed migration enum');
 
 /** Verify the SEALED original ordinary snapshot, not the mutable current read
  * model. PostgreSQL computes SHA256 of its own UTF8 jsonb::text: JS JSON order,
@@ -31,7 +27,7 @@ export async function readVerifiedDocumentMigration(query: Query, kind: 'SALES' 
     FROM naijue_erp.operation_receipt r JOIN naijue_erp.audit_change a ON a.operation_id=r.id
     CROSS JOIN current_document c WHERE r.target_type=$1::text AND r.target_id=$2::uuid AND r.action='MIGRATE_DOCUMENT'
   ) SELECT r.id, r.target_type, r.target_id, r.actor_account_id, r.new_version AS target_version,
-    ${stamp('r.completed_at')} AS completed_at, ${stamp('r.occurred_at')} AS occurred_at,
+    ${sqlUtcTimestamp('r.completed_at')} AS completed_at, ${sqlUtcTimestamp('r.occurred_at')} AS occurred_at,
     r.audit_operation_id, r.audit_actor, r.old_version, r.new_version, r.snapshot,
     jsonb_build_object('header',r.snapshot->'header'||jsonb_build_object(
       'gross_amount',r.snapshot->'header'->>'gross_amount','order_discount',r.snapshot->'header'->>'order_discount','net_due',r.snapshot->'header'->>'net_due'),
@@ -40,7 +36,7 @@ export async function readVerifiedDocumentMigration(query: Query, kind: 'SALES' 
       'settlements',(SELECT COALESCE(jsonb_agg(item||jsonb_build_object('amount',item->>'amount')),'[]'::jsonb) FROM jsonb_array_elements(r.snapshot->'settlements') item)) AS financial_snapshot,
     b.id AS batch_id, s.id AS source_record_id, s.source_system, s.source_entity_type, s.source_key,
     s.source_record_hash, baseline.id AS baseline_batch_id, baseline.source_hash AS baseline_manifest_sha256,
-    ${stamp('baseline.cutoff_at')} AS cutoff_at,
+    ${sqlUtcTimestamp('baseline.cutoff_at')} AS cutoff_at,
     (EXISTS(SELECT 1 FROM naijue_erp.schema_migration WHERE version=27)
       AND EXISTS(SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid='naijue_erp.inventory_ledger'::regclass
         AND attname='baseline_anchor_operation_id' AND NOT attisdropped)

@@ -10,13 +10,15 @@ import type { RuntimeDocumentNumberInput } from "../../../packages/application/s
 import type { DocumentInventoryAnchor } from "../../../packages/domain/src/document-inventory-effects.ts";
 import type { DocumentStatus, PurchaseHeaderRow, PurchaseLineRow } from "../../../packages/domain/src/documents.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-import { effectiveOperationalRole, hasAnyStaffRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
+import { hasAnyStaffRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/domain/src/inventory.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
-import type { EntityId, EntityKind, Version } from "../../../packages/domain/src/values.ts";
+import type { EntityId, Version } from "../../../packages/domain/src/values.ts";
+import { loadLockedAccountIdentityRecord } from "./account-identity.ts";
 import {
-  auditJson, booleanValue, integerValue, jsonObject, moneyFromSql, moneyToSql, nullableString, quantityFromSql,
-  stringValue, versionFromSql, versionToSql,
+  auditJson, booleanValue, entityIdFromSql as id, enumFromSql as choice, integerValue, jsonObject, moneyFromSql,
+  moneyToSql, nullableEntityIdFromSql as nullableId, nullableString, quantityFromSql, sqlUtcTimestamp, stringValue,
+  versionFromSql, versionToSql,
 } from "./codec.ts";
 import { PostgresPostingBalances } from "./inventory-posting-balances.ts";
 import { readPublishedDocumentInventoryAnchor } from "./published-document-inventory-anchor-reader.ts";
@@ -25,14 +27,6 @@ import { assertRuntimeDocumentNumber, reserveRuntimeDocumentNumber } from "./run
 import { checkedDbRuntimeCapability, type DbRuntimeCapability } from "./db-runtime-capability.ts";
 import type { PgSalesClient, PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
 import { createCatalogueTransactionGuard } from "./catalogue-transaction-guard.ts";
-
-const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
-const nullableId = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> | null => value === null ? null : id(kind, value);
-const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-function choice<T extends string>(value: unknown, choices: readonly T[]): T {
-  requireDomain(typeof value === "string" && choices.includes(value as T), "INVALID_DATABASE_VALUE", "Unexpected persisted enum");
-  return value as T;
-}
 
 function decodeHeader(row: Record<string, unknown>): PurchaseHeaderRow {
   return {
@@ -77,16 +71,18 @@ function decodeResult(value: unknown): PurchaseResult {
 export class PostgresPurchaseUnitOfWork implements PurchaseUnitOfWork {
   private readonly pool: PgSalesPool;
   private readonly runtime27: DbRuntimeCapability | undefined;
-  constructor(pool: PgSalesPool, options?: { readonly runtime27: DbRuntimeCapability }) {
+  private readonly enforceNegativeStockPolicy: boolean;
+  constructor(pool: PgSalesPool, options?: { readonly runtime27?: DbRuntimeCapability; readonly enforceNegativeStockPolicy?: boolean }) {
     this.pool = pool;
-    if (options !== undefined) this.runtime27 = checkedDbRuntimeCapability(options.runtime27);
+    if (options?.runtime27 !== undefined) this.runtime27 = checkedDbRuntimeCapability(options.runtime27);
+    this.enforceNegativeStockPolicy = options?.enforceNegativeStockPolicy === true;
   }
   async transaction<T>(work: (tx: PurchaseTransaction) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     let tx: PostgresPurchaseTransaction | undefined;
     let began = false; let commitAttempted = false; let discard: Error | undefined;
     try {
-      tx = new PostgresPurchaseTransaction(client, this.pool, this.runtime27);
+      tx = new PostgresPurchaseTransaction(client, this.pool, this.runtime27, this.enforceNegativeStockPolicy);
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
       if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       const value = await work(tx);
@@ -132,9 +128,20 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
   private readonly pool: PgSalesPool;
   private readonly runtime27: DbRuntimeCapability | undefined;
   private readonly standardCatalogue: ReturnType<typeof createCatalogueTransactionGuard> | undefined;
+  readonly getWarehouseAllowNegativeStock?: (warehouseId: EntityId<"warehouse">) => Promise<boolean>;
 
-  constructor(client: PgSalesClient, pool: PgSalesPool, runtime27?: DbRuntimeCapability) {
+  constructor(client: PgSalesClient, pool: PgSalesPool, runtime27?: DbRuntimeCapability, enforceNegativeStockPolicy = false) {
     this.client = client; this.pool = pool; this.runtime27 = runtime27;
+    if (enforceNegativeStockPolicy) {
+      this.getWarehouseAllowNegativeStock = async (warehouseId: EntityId<"warehouse">): Promise<boolean> => {
+        requireDomain(this.active && this.loaded && this.balancesLocked, "TRANSACTION_SCOPE", "Lock balances before negative-stock policy lookup");
+        const rows = (await this.query(
+          "/* purchase:negative-stock-policy */ SELECT h.allow_negative_stock FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id = w.hall_id WHERE w.id = $1::uuid LIMIT 2",
+          [warehouseId],
+        )).rows;
+        return rows.length === 1 && rows[0]!.allow_negative_stock === true;
+      };
+    }
     this.standardCatalogue = runtime27 ? createCatalogueTransactionGuard(client, runtime27, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction closed")) : undefined;
     this.balances = runtime27
       ? PostgresPostingBalances.forRuntime27(client, runtime27, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction closed"))
@@ -234,21 +241,15 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
   async getCurrentPurchaseIdentity(accountId: EntityId<"account">): Promise<PurchaseCurrentIdentity | undefined> {
     requireDomain(this.active && this.receiptActor === accountId && this.loaded !== undefined, "TRANSACTION_SCOPE", "Bind actor and target first");
     if (this.identityLoaded) return this.identity;
-    const rows = (await this.query(`/* purchase-authorization:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
-      s.role, s.roles, s.employment_status, s.hall_id FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id
-      WHERE a.id = $1::uuid FOR SHARE OF a, s`, [accountId])).rows;
-    requireDomain(rows.length <= 1, "FORBIDDEN", "Ambiguous identity");
-    const row = rows[0];
-    if (!row) { this.identityLoaded = true; return undefined; }
-    const hallId = nullableId("hall", row.hall_id);
-    const halls = hallId === null ? [] : (await this.query("SELECT id, enabled FROM naijue_erp.hall WHERE id = $1::uuid FOR SHARE", [hallId])).rows;
-    const hallEnabled = hallId === null ? null : halls.length === 1 && booleanValue(halls[0]!.enabled);
-    const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
-    const effectiveRole = effectiveOperationalRole({ role: stringValue(row.role), roles: roles ?? undefined }) ?? stringValue(row.role);
+    const record = await loadLockedAccountIdentityRecord((sql, values) => this.query(sql, values), accountId, {
+      tagPrefix: "purchase-authorization",
+      ambiguousMessage: "Ambiguous identity",
+    });
+    if (!record) { this.identityLoaded = true; return undefined; }
     this.identity = Object.freeze({
-      accountId: id("account", row.account_id), staffId: id("staff", row.staff_id),
-      loginEnabled: booleanValue(row.login_enabled), role: effectiveRole,
-      employmentStatus: stringValue(row.employment_status), hallId, hallEnabled,
+      accountId: record.accountId, staffId: record.staffId,
+      loginEnabled: record.loginEnabled, role: record.operationalRole,
+      employmentStatus: record.employmentStatus, hallId: record.hallId, hallEnabled: record.hallEnabled,
     });
     this.identityLoaded = true;
     return this.identity;
@@ -259,7 +260,7 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     this.receiptKey = identity; this.receiptActor = actor;
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:receipt:${identity}`]);
     const row = (await this.query(`SELECT id, actor_account_id, request_key, request_hash, action, target_type, target_id, status, result_data,
-      ${stamp("completed_at")} AS completed_at FROM naijue_erp.operation_receipt WHERE actor_account_id = $1 AND request_key = $2`, [actor, requestKey])).rows[0];
+      ${sqlUtcTimestamp("completed_at")} AS completed_at FROM naijue_erp.operation_receipt WHERE actor_account_id = $1 AND request_key = $2`, [actor, requestKey])).rows[0];
     if (!row) return undefined;
     requireDomain(row.target_type === "PURCHASE", "IDEMPOTENCY_CONFLICT", "The original actor/key belongs to another document kind");
     return {
@@ -274,8 +275,8 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:purchase:${purchaseId}`]);
     const row = (await this.query(`SELECT id, number, business_type, to_char(business_date, 'YYYY-MM-DD') AS business_date,
       supplier_id, warehouse_id, status, version, total_amount::text, note, responsible_staff_id,
-      created_by_account_id, created_by_staff_id, created_hall_id, ${stamp("created_at")} AS created_at, ${stamp("updated_at")} AS updated_at,
-      approved_by_account_id, approved_by_staff_id, ${stamp("approved_at")} AS approved_at, stock_basis
+      created_by_account_id, created_by_staff_id, created_hall_id, ${sqlUtcTimestamp("created_at")} AS created_at, ${sqlUtcTimestamp("updated_at")} AS updated_at,
+      approved_by_account_id, approved_by_staff_id, ${sqlUtcTimestamp("approved_at")} AS approved_at, stock_basis
       FROM naijue_erp.purchase_header WHERE id = $1 FOR UPDATE`, [purchaseId])).rows[0];
     if (!row) { this.loaded = { id: purchaseId, version: null, stockBasis: "RUNTIME_LEDGER" }; return undefined; }
     const header = decodeHeader(row);
@@ -359,7 +360,7 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
     requireDomain(this.loaded?.id === purchaseId, "TRANSACTION_SCOPE", "Ledger must match loaded purchase");
     return (await this.query(`SELECT l.id, l.operation_id, l.event_kind, l.warehouse_id, l.sku_id, l.quantity_delta::text,
       pl.purchase_id, l.source_purchase_line_id, l.source_document_version, l.reverses_entry_id,
-      l.baseline_anchor_operation_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${stamp("l.posted_at")} AS posted_at
+      l.baseline_anchor_operation_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${sqlUtcTimestamp("l.posted_at")} AS posted_at
       FROM naijue_erp.inventory_ledger l JOIN naijue_erp.purchase_line pl ON pl.id = l.source_purchase_line_id
       WHERE pl.purchase_id = $1 ORDER BY l.source_document_version, l.id`, [purchaseId])).rows.map(row => ({
       id: id("ledger", row.id), operationId: id("operation", row.operation_id),

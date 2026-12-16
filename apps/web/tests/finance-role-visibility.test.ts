@@ -27,9 +27,9 @@ test("finance web shell: navigation exposes 4 finance routes + finance-categorie
   assert.equal(canAccessRouteForRole("finance/bookkeeping", "SALESPERSON"), false, "SALESPERSON must block finance/* routes");
 
   const financeCaps = getSalesRoleCapabilities({ role: "FINANCE", roles: ["FINANCE"] });
-  assert.equal(financeCaps.canCreate, false, "FINANCE must be read-only on V2 sales list");
-  assert.equal(financeCaps.canApprove, false, "FINANCE must not approve sales");
-  assert.equal(financeCaps.canUnapprove, false, "FINANCE must not unapprove sales");
+  assert.equal(financeCaps.canCreate, false, "FINANCE must not create sales drafts");
+  assert.equal(financeCaps.canApprove, true, "FINANCE can approve sales drafts");
+  assert.equal(financeCaps.canUnapprove, true, "FINANCE can unapprove sales");
   assert.equal(
     ownsSalesDraft(
       { hallId: "00000000-0000-4000-8000-000000000002" as never, createdByAccountId: "00000000-0000-4000-8000-000000000001" as never },

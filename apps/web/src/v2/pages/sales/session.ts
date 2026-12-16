@@ -12,7 +12,7 @@ import {
   type NormalSalesPage,
   type NormalSalesRow,
   type OrdinarySalesPage,
-} from '../../../components/document-list-reader.ts';
+} from '../../../documents/normal-list-reader.ts';
 import { DocumentScanController } from '../../../components/document-scan-controller.ts';
 import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
 import { salesBusinessType, type SalesBusinessMode } from '../../../current-form/sales-business-mode.ts';

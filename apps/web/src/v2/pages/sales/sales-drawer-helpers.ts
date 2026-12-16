@@ -119,7 +119,7 @@ export function computeSalesMatrixStockHints(
     if (curStr === undefined) continue;
     const after = BigInt(curStr) + netDelta;
     if (after < 0n) {
-      hints[item.rowId] = { currentStock: curStr, afterStock: after.toString(), blocking: !stockSnap.allowNegativeStock };
+      hints[item.rowId] = { currentStock: curStr, afterStock: after.toString(), blocking: false };
     }
   }
   return Object.keys(hints).length > 0 ? hints : undefined;
@@ -143,7 +143,7 @@ export function computeSalesDetailStockHints(
     if (curStr === undefined) continue;
     const after = BigInt(curStr) + netDelta;
     if (after < 0n) {
-      hints[line.id] = { currentStock: curStr, afterStock: after.toString(), blocking: !stockSnap.allowNegativeStock };
+      hints[line.id] = { currentStock: curStr, afterStock: after.toString(), blocking: false };
     }
   }
   return Object.keys(hints).length > 0 ? hints : undefined;

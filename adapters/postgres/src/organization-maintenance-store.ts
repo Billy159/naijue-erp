@@ -1,7 +1,7 @@
 import { historicalCustomerExclusionEnabled, EXACT_HISTORICAL_CUSTOMER_EXCLUSION, type HistoricalCustomerExclusionCapability } from "./party-read-reader.ts";
 import type { MaintenancePgContext, MaintenancePgUnitOfWork } from "./maintenance-command-unit-of-work.ts";
 import type { OrganizationWriteKind, OrganizationWriteRecord, OrganizationWriteTransaction, OrganizationWriteUnitOfWork } from "../../../packages/application/src/organization-maintenance-ports.ts";
-import { booleanValue, stringValue, versionFromSql } from "./codec.ts";
+import { booleanValue, sqlUtcTimestamp, stringValue, versionFromSql } from "./codec.ts";
 import type { OrganizationReadListQuery, OrganizationMaintenanceKind, OrganizationMaintenancePage, OrganizationMaintenanceRecord, OrganizationReadTransaction, OrganizationReadUnitOfWork } from "../../../packages/application/src/organization-maintenance-ports.ts";
 import { organizationKind, parseOrganizationListQuery, projectOrganizationRecord } from "../../../packages/application/src/organization-maintenance-validation.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
@@ -177,7 +177,7 @@ async function page(context: MaintenancePgContext, kind: OrganizationMaintenance
   const search = kind === "STAFF"
     ? "(strpos(lower(m.name),lower($1::text))>0 OR strpos(lower(COALESCE(a.login_name,'')),lower($1::text))>0)"
     : `strpos(lower(${s.display}),lower($1::text))>0`;
-  const timestamp = (column: "created_at" | "updated_at") => kind === "ACCOUNT" ? `to_char(m.${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')` : "NULL::text";
+  const timestamp = (column: "created_at" | "updated_at") => kind === "ACCOUNT" ? sqlUtcTimestamp(`m.${column}`) : "NULL::text";
   const values: unknown[] = [q.search, q.status, q.hallId, q.pageSize, (q.page - 1) * q.pageSize, targetId, ...(role === undefined ? [] : [role]), ...(loginStatus === undefined ? [] : [loginStatus]), ...(paymentMethodId === undefined ? [] : [paymentMethodId])];
   let corePredicate = "";
   if (scope !== null) {

@@ -169,6 +169,12 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     }
   };
   await walk(outdir);
+  const unexpectedCss = files
+    .map(file => file.path)
+    .filter(p => p.endsWith('.css') && p !== 'v2.css' && p !== 'help-sales.css' && !p.startsWith('source-styles/'));
+  if (unexpectedCss.length > 0) {
+    throw new Error('Unexpected unlinked CSS output bundle(s): ' + unexpectedCss.join(', '));
+  }
   const manifest = {
     format: 'naijue-production-web-v2',
     sourceCheckpoint,

@@ -9,27 +9,22 @@ import type { DocumentCategorySummary, DocumentProductSummary, SalesUnifiedListP
 import { runRepeatableReadSnapshot, type PgClient, type PgPool, type PgQueryResult } from "./pg-transactions.ts";
 import { decodeSalesHeader as decodeHeader, decodeSalesLine as decodeLine, decodeSalesSettlement as decodeSettlement } from "./sales-document-codec.ts";
 import type { SalesDocument } from "../../../packages/domain/src/documents.ts";
-import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
-import { businessDate, decimalToMinor, entityId } from "../../../packages/domain/src/values.ts";
+import type { EntityId } from "../../../packages/domain/src/values.ts";
+import { businessDate, decimalToMinor } from "../../../packages/domain/src/values.ts";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
+import { hasAnyStaffRole, isSalespersonOnly } from "../../../packages/domain/src/roles.ts";
 import { DEFAULT_CUSTOMER_PRICE_TIER, isCustomerPriceTier } from "../../../packages/application/src/customer-pricing.ts";
 import type { SalesDetail, SalesDetailCustomerPricing, SalesDetailQuery, SalesFilterReferencePage, SalesFilterReferenceQuery, SalesHistoryPage, SalesHistoryQuery, SalesListPage, SalesListQuery, SalesPrintCatalog, SalesPrintSizeGroup, SalesReadScope, SalesScopedRead, SalesSummary, SalesSummaryQuantities, TrustedSalesSnapshotReader } from "../../../packages/application/src/sales-query-ports.ts";
 import { activeSalesRead, checkedSalesReadScope, parseSalesDetailQuery, parseSalesHistoryQuery, parseSalesListQuery } from "../../../packages/application/src/sales-query-validation.ts";
 import { parseSalesFilterReferenceQuery } from "../../../packages/application/src/sales-query-validation.ts";
 import { sizeGroupRankSql } from "../../../packages/domain/src/size-group-order.ts";
-import { booleanValue, integerValue, moneyFromSql, nullableString, quantityFromSql, stringValue, versionFromSql } from "./codec.ts";
+import { booleanValue, entityIdFromSql as id, enumFromSql as choice, integerValue, moneyFromSql, nullableEntityIdFromSql as nullableId, nullableString, quantityFromSql, sqlUtcTimestamp, stringValue, versionFromSql } from "./codec.ts";
 
 export type PgSalesQueryResult = PgQueryResult;
 export type PgSalesQueryClient = PgClient;
 export type PgSalesQueryPool = PgPool;
 export const SALES_DETAIL_MAX_CURRENT_LINES = 2000;
 export const SALES_DETAIL_MAX_SETTLEMENTS = 2000;
-const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
-const nullableId = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> | null => value === null ? null : id(kind, value);
-function choice<T extends string>(value: unknown, choices: readonly T[]): T {
-  requireDomain(typeof value === "string" && choices.includes(value as T), "INVALID_DATABASE_VALUE", "Unexpected persisted sales enum"); return value as T;
-}
 function count(value: unknown): bigint {
   requireDomain(typeof value === "string" && /^(0|[1-9]\d*)$/.test(value), "INVALID_DATABASE_VALUE", "An exact nonnegative SQL count is required"); return BigInt(value);
 }
@@ -44,13 +39,12 @@ function summaryQuantities(row: Record<string, unknown>): SalesSummaryQuantities
   return { quantity, incomingQuantity, outgoingQuantity };
 }
 function aggregateMoney(value: unknown) { return decimalToMinor(stringValue(value), { scale: 2 }); }
-const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const SUMMARY_COLUMNS = `h.id, h.number, h.business_type, to_char(h.business_date, 'YYYY-MM-DD') AS business_date,
   h.hall_id, h.customer_id, h.salesperson_id, h.warehouse_id, h.status, h.version,
-  h.responsible_staff_id, responsible.name AS responsible_name, creator.name AS created_by_name, h.gross_amount::text, h.order_discount::text, h.net_due::text, ${stamp("h.updated_at")} AS updated_at`;
+  h.responsible_staff_id, responsible.name AS responsible_name, creator.name AS created_by_name, h.gross_amount::text, h.order_discount::text, h.net_due::text, ${sqlUtcTimestamp("h.updated_at")} AS updated_at`;
 const HEADER_COLUMNS = `${SUMMARY_COLUMNS}, h.note, h.created_by_account_id, h.created_hall_id,
-  ${stamp("h.created_at")} AS created_at,
-  h.approved_by_account_id, ${stamp("h.approved_at")} AS approved_at, h.stock_basis,
+  ${sqlUtcTimestamp("h.created_at")} AS created_at,
+  h.approved_by_account_id, ${sqlUtcTimestamp("h.approved_at")} AS approved_at, h.stock_basis,
   to_jsonb(h) ? 'created_by_staff_id' AS unified_staff_columns,
   to_jsonb(h)->>'created_by_staff_id' AS created_by_staff_id, to_jsonb(h)->>'approved_by_staff_id' AS approved_by_staff_id`;
 function decodeSummary(row: Record<string, unknown>, quantities: SalesSummaryQuantities): SalesSummary {
@@ -136,7 +130,7 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       if (this.ordinaryDetail?.profile === 'source-confirmed-unified-native-v1') {
         await this.ordinaryDetail.runtime27.assertReady(client, 'ORDINARY_DOCUMENT_READ');
         const identity = await sourceConfirmedReadIdentityOn({query}, read.actor, read.signal);
-        if (identity.role === 'SALESPERSON') { requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); p.parts.push(`(h.hall_id=${p.parameter(identity.hallId)}::uuid OR h.created_by_account_id=${p.parameter(identity.accountId)}::uuid)`); }
+        if (isSalespersonOnly(identity)) { requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); p.parts.push(`(h.hall_id=${p.parameter(identity.hallId)}::uuid OR h.created_by_account_id=${p.parameter(identity.accountId)}::uuid)`); }
       }
       const source = `FROM naijue_erp.${table} r WHERE ${activeFilter} AND EXISTS (SELECT 1 FROM naijue_erp.sales_header h WHERE ${p.where()} AND h.${column} = r.id) AND ${searched}`;
       const exactTotal = count(rowOf(await query(`SELECT COUNT(*)::text AS exact_total ${source}`, [...p.values])).exact_total);
@@ -340,14 +334,14 @@ export class PostgresSalesQueryReader implements TrustedSalesSnapshotReader {
       if (this.ordinaryDetail?.profile === 'source-confirmed-unified-native-v1') {
         await this.ordinaryDetail.runtime27.assertReady(client, 'ORDINARY_DOCUMENT_READ');
         const identity = await sourceConfirmedReadIdentityOn({query}, read.actor, read.signal);
-        if (identity.role === 'SALESPERSON') { requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); p.parts.push(`(h.hall_id=${p.parameter(identity.hallId)}::uuid OR h.created_by_account_id=${p.parameter(identity.accountId)}::uuid)`); }
+        if (isSalespersonOnly(identity)) { requireDomain(identity.hallId !== null, 'FORBIDDEN', 'Current salesperson hall required'); p.parts.push(`(h.hall_id=${p.parameter(identity.hallId)}::uuid OR h.created_by_account_id=${p.parameter(identity.accountId)}::uuid)`); }
       }
       requireDomain((await query(`SELECT h.id FROM naijue_erp.sales_header h WHERE ${p.where()}`, [...p.values])).rows.length === 1, "DOCUMENT_NOT_FOUND", "Sales document is unavailable");
       const businessActions = this.ordinaryDetail?.profile === 'source-confirmed-unified-native-v1' ? " AND a.action IN ('SAVE','APPROVE','UNAPPROVE','VOID')" : '';
       const source = `FROM naijue_erp.audit_change a JOIN naijue_erp.sales_header h ON h.id = a.object_id WHERE a.object_type = 'SALES'${businessActions} AND ${p.where()}`;
       const exactTotal = count(rowOf(await query(`SELECT COUNT(*)::text AS exact_total ${source}`, [...p.values])).exact_total);
       const paging = p.page(parameters.page, parameters.pageSize);
-      const rows = (await query(`SELECT a.id, a.operation_id, a.actor_account_id, a.action, ${stamp("a.occurred_at")} AS occurred_at,
+      const rows = (await query(`SELECT a.id, a.operation_id, a.actor_account_id, a.action, ${sqlUtcTimestamp("a.occurred_at")} AS occurred_at,
         a.old_version, a.new_version ${source} ORDER BY a.occurred_at DESC, a.id DESC ${paging}`, p.values)).rows;
       const remaining = exactTotal - (BigInt(parameters.page) - 1n) * BigInt(parameters.pageSize);
       const expected = remaining < 0n ? 0n : remaining > BigInt(parameters.pageSize) ? BigInt(parameters.pageSize) : remaining;

@@ -1,13 +1,12 @@
 import type { FastifyPluginAsync } from "fastify";
-import type { ProductQueryAuthenticationInput } from "./product-query-http.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import type { SettingsAuditReader } from "../../../packages/application/src/settings-audit-ports.ts";
 import { createSettingsAuditService } from "../../../packages/application/src/settings-audit-service.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
-import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType } from "./http-plugin-helpers.ts";
+import { hasUnexpectedQuery, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 
 export interface SettingsAuditHttpOptions {
-  readonly authenticate: (input: ProductQueryAuthenticationInput) => Promise<ActorContext | null>;
+  readonly authenticate: (input: HttpAuthenticationInput) => Promise<ActorContext | null>;
   readonly reader: SettingsAuditReader;
 }
 const statuses: Readonly<Record<string, number>> = { INVALID_SETTINGS_AUDIT_QUERY: 400, FORBIDDEN: 403, SETTINGS_AUDIT_ABORTED: 408 };

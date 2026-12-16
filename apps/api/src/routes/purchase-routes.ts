@@ -33,7 +33,7 @@ export function registerPurchaseRoutes(app: FastifyInstance, input: PurchaseRout
     app.register(createPurchaseHttpPlugin({
       authenticate: authenticateTransfer,
       dependencies: {
-        unitOfWork: new PostgresPurchaseUnitOfWork(pool, issuer ? { runtime27: issuer.runtime27 } : undefined),
+        unitOfWork: new PostgresPurchaseUnitOfWork(pool, { ...(issuer ? { runtime27: issuer.runtime27 } : {}), enforceNegativeStockPolicy: true }),
         now,
         newId: <K extends EntityKind>(kind: K): EntityId<K> => entityId(kind, randomUUID()),
       },

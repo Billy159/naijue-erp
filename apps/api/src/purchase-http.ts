@@ -3,11 +3,11 @@ import { DOCUMENT_COMMAND_MAX_REQUEST_BYTES } from "../../../packages/applicatio
 import type { PurchaseActor, PurchaseCommand, PurchaseDependencies } from "../../../packages/application/src/purchase-ports.ts";
 import { createPurchaseService, parsePurchaseSaveProposal } from "../../../packages/application/src/purchase-service.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
+import { NegativeStockError } from "../../../packages/domain/src/negative-stock-error.ts";
 import { entityId, version } from "../../../packages/domain/src/values.ts";
 import { executeBatchApprove, parseBatchApproveRequest, trackClientDisconnect } from "./batch-approve.ts";
-import { installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
+import { checkedRoleActor, exactJson, installAuthenticatedPlugin, isJsonContentType, replyUnsupportedMediaType, type HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 import { assertNoQuery, parseRequestKey } from "./input.ts";
-import { exactJson } from "./sales-http.ts";
 
 export interface PurchaseHttpOptions {
   readonly authenticate: (input: HttpAuthenticationInput) => Promise<PurchaseActor | null>;
@@ -24,19 +24,10 @@ const statuses: Readonly<Record<string, number>> = {
   INVALID_BUSINESS_TYPE: 400, INVALID_REQUEST_KEY: 400, FORBIDDEN: 403, DOCUMENT_NOT_FOUND: 404,
   RECEIPT_NOT_FOUND: 404, VERSION_CONFLICT: 409, IDEMPOTENCY_CONFLICT: 409, INVALID_STATE: 409,
   INVENTORY_NOT_READY: 409, MISSING_POSTING_PROVENANCE: 409, BASELINE_COVERAGE_UNKNOWN: 409,
+  INSUFFICIENT_STOCK: 409, NEGATIVE_STOCK_CONFIRMATION_REQUIRED: 409,
   EMPTY_DOCUMENT: 422, INVALID_LINE: 422, INVALID_LINES: 422, INVALID_PURCHASE_QUANTITY: 422,
   INVALID_RESPONSIBLE_STAFF: 422, FOREIGN_LINE_ID: 422, SUPPLIER_UNAVAILABLE: 409, WAREHOUSE_UNAVAILABLE: 409, SKU_UNAVAILABLE: 409,
 };
-
-function checkedActor(value: PurchaseActor): PurchaseActor {
-  try {
-    if (!value || typeof value !== "object" || !Object.hasOwn(value, "accountId") || !Object.hasOwn(value, "hallId") || !Object.hasOwn(value, "role")) {
-      throw new Error("Invalid actor");
-    }
-    if (!["ADMIN", "FINANCE", "WAREHOUSE", "SALESPERSON"].includes(value.role)) throw new Error("Invalid role");
-    return Object.freeze({ accountId: entityId("account", value.accountId), hallId: value.hallId === null ? null : entityId("hall", value.hallId), role: value.role });
-  } catch { throw new Error("Invalid trusted authentication result"); }
-}
 
 function parsePurchaseCommand(input: unknown, actor: PurchaseActor): PurchaseCommand {
   requireDomain(input !== null && typeof input === "object" && !Array.isArray(input) && Object.getPrototypeOf(input) === Object.prototype,
@@ -53,6 +44,12 @@ function parsePurchaseCommand(input: unknown, actor: PurchaseActor): PurchaseCom
   requireDomain(typeof body.purchaseId === "string", "INVALID_HTTP_INPUT", "缺少进货单编号");
   const purchaseId = entityId("purchase", body.purchaseId);
   const expectedVersion = version(Number(body.expectedVersion));
+  if (action === "APPROVE") {
+    const hasConfirm = Object.hasOwn(body, "confirmNegativeStock") && body.confirmNegativeStock !== undefined;
+    if (hasConfirm) requireDomain(body.confirmNegativeStock === true, "INVALID_HTTP_INPUT", "负库存确认标志无效");
+    return { actor, requestKey, action, purchaseId, expectedVersion, ...(hasConfirm ? { confirmNegativeStock: true as const } : {}) };
+  }
+  requireDomain(!Object.hasOwn(body, "confirmNegativeStock"), "INVALID_HTTP_INPUT", "仅审核动作支持负库存确认标志");
   return { actor, requestKey, action, purchaseId, expectedVersion };
 }
 
@@ -64,7 +61,7 @@ export function createPurchaseHttpPlugin(options: PurchaseHttpOptions): FastifyP
   const service = createPurchaseService(options.dependencies);
   return async function purchaseHttp(app) {
     const { getActor } = installAuthenticatedPlugin(app, {
-      authenticate: options.authenticate, mapActor: checkedActor, pragmaNoCache: false, statuses, exactSerialize: exactJson,
+      authenticate: options.authenticate, mapActor: checkedRoleActor, pragmaNoCache: false, statuses, exactSerialize: exactJson,
       authFailureMessage: "Trusted authentication failed",
       missingContextMessage: "Missing trusted actor",
       domainErrorMessage: (code, status, error) => {
@@ -74,6 +71,9 @@ export function createPurchaseHttpPlugin(options: PurchaseHttpOptions): FastifyP
         }
         return "进货单操作被拒绝";
       },
+      domainErrorExtra: error => error instanceof NegativeStockError
+        ? { negativeStock: { allowNegativeStock: error.allowNegativeStock, shortages: error.shortages } }
+        : undefined,
       internalErrorMessage: "进货单请求处理失败",
     });
     app.post("/purchases/commands", { bodyLimit: DOCUMENT_COMMAND_MAX_REQUEST_BYTES }, async (request, reply) => {

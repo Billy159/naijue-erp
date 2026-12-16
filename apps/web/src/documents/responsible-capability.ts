@@ -1,11 +1,16 @@
 import type {DocumentResponsibleStaffCapability,DocumentResponsibleStaffPage} from '../application/contracts.ts';
-import type {V2Session} from '../v2/app/runtime.ts';
+import type {AuthenticationController} from '../authentication/model.ts';
+import type {HttpQueryOptions} from '../transport/http-query.ts';
+export interface ResponsibleCapabilitySession {
+ readonly http: HttpQueryOptions;
+ readonly auth: Pick<AuthenticationController, 'getSnapshot'>;
+}
 import type {ReadScope} from '../loading/read-scope.ts';
 import {createStaffSettingsHttpReader} from '../staff-settings/http-client.ts';
 import {createCurrentFormHttpReader} from '../current-form/http-reader.ts';
 import {HttpQueryError} from '../transport/http-query.ts';
 import {effectiveOperationalRole} from '../../../../packages/domain/src/roles.ts';
-export function createResponsibleCapability(session:V2Session,parent:ReadScope):DocumentResponsibleStaffCapability{
+export function createResponsibleCapability(session:ResponsibleCapabilitySession,parent:ReadScope):DocumentResponsibleStaffCapability{
  const staff=createStaffSettingsHttpReader(session.http),current=createCurrentFormHttpReader(session.http);
  return Object.freeze({allowedRoles:Object.freeze(['ADMIN','WAREHOUSE','SALESPERSON'] as const),async readCandidates(read:Parameters<DocumentResponsibleStaffCapability['readCandidates']>[0]){
   const role=()=>{const auth=session.auth.getSnapshot();if(read.signal.aborted)throw new HttpQueryError('aborted','QUERY_ABORTED');if(auth.phase!=='authenticated'||!auth.principal)throw new HttpQueryError('unauthenticated','UNAUTHENTICATED');const op=effectiveOperationalRole(auth.principal);if(!parent.active||read.identity.accountId!==parent.identity.accountId||read.identity.sessionRevision!==parent.identity.sessionRevision||read.identity.permissionRevision!==parent.identity.permissionRevision||auth.principal.accountId!==parent.identity.accountId||!(op==='ADMIN'||op==='WAREHOUSE'||op==='SALESPERSON'))throw new HttpQueryError('forbidden','FORBIDDEN');return op;};

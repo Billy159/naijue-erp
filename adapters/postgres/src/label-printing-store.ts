@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
-import { effectiveOperationalRole, hasAnyStaffRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
+import { hasAnyStaffRole } from "../../../packages/domain/src/roles.ts";
 import { entityId } from "../../../packages/domain/src/values.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import {
@@ -13,14 +13,18 @@ import {
 import type { PgSalesClient, PgSalesPool } from "./sales-unit-of-work.ts";
 import type { DbRuntimeCapability } from "./db-runtime-capability.ts";
 import type { OrdinaryDocumentRuntime27Capability } from "./ordinary-document-list-reader.ts";
+import { loadActiveAccountIdentitySnapshot } from "./account-identity.ts";
 import { inspectBtwTemplateBytes } from "./btw-inspector.ts";
+import { sqlUtcTimestamp } from "./codec.ts";
+import { runReadCommittedTransaction } from "./pg-transactions.ts";
 
 type Row = Record<string, unknown>;
 type LabelActor = { readonly accountId: string; readonly staffName: string; readonly role: "ADMIN" | "WAREHOUSE" | "SALESPERSON" };
 type DefaultRec = { readonly sizeGroupId: string; readonly fitId: string | null; readonly garmentScope: GarmentScope; readonly sizeId: string; readonly offlineModel: string; readonly offlineSpec: string };
-type OverrideRec = { readonly productId: string; readonly fitId: string; readonly sizeId: string; readonly offlineModel: string; readonly offlineSpec: string };
+type OverrideRec = { readonly productId: string; readonly fitId: string; readonly sizeId: string; readonly offlineModel: string; readonly offlineSpec: string; readonly clearModel: boolean; readonly clearSpec: boolean };
+const CLEAR_OVERRIDE_TOKENS = new Set(["-", "—", "–", "无"]);
+const isModelLessSpecText = (spec: string) => spec === "均码" || spec.includes("无尺码");
 
-const stamp = (col: string) => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const escapeLike = (raw: string): string => raw.replace(/[\\%_]/g, "\\$&");
 const mapSchemaErr = (e: unknown): unknown => (e && typeof e === "object" && (e as { code?: unknown }).code === "42P01") ? new DomainError("SERVICE_UNAVAILABLE", "标签打印数据表尚未初始化，请联系管理员先执行 0010_label_printing.sql 数据库迁移") : e;
 function checkedPage(raw: number | undefined, fb: number, max: number): number {
@@ -37,7 +41,7 @@ function mapTemplateRow(r: Row): LabelTemplateMeta {
 }
 const mapOptTemplate = (r: Row): LabelTemplateMeta | null => (r.template_id ? mapTemplateRow(r) : null);
 const mapDefaultRow = (r: Row): DefaultRec => ({ sizeGroupId: String(r.size_group_id), fitId: r.fit_id === null ? null : String(r.fit_id), garmentScope: String(r.garment_scope) as GarmentScope, sizeId: String(r.size_id), offlineModel: String(r.offline_model ?? ""), offlineSpec: String(r.offline_spec ?? "") });
-const mapOverrideRow = (r: Row): OverrideRec => ({ productId: String(r.product_id), fitId: String(r.fit_id), sizeId: String(r.size_id), offlineModel: String(r.offline_model ?? ""), offlineSpec: String(r.offline_spec ?? "") });
+const mapOverrideRow = (r: Row): OverrideRec => ({ productId: String(r.product_id), fitId: String(r.fit_id), sizeId: String(r.size_id), offlineModel: String(r.offline_model ?? ""), offlineSpec: String(r.offline_spec ?? ""), clearModel: r.clear_model === true, clearSpec: r.clear_spec === true });
 
 function resolveSizeMapping(defaults: readonly DefaultRec[], overrides: readonly OverrideRec[], productId: string, sizeGroupId: string, fitId: string, scope: "TOP" | "BOTTOM", sizeId: string, sizeName: string): { offlineModel: string; offlineSpec: string; mappingSource: LabelSkuCell["mappingSource"]; isOverridden: boolean } {
   const fitMatch = defaults.find(d => d.sizeGroupId === sizeGroupId && d.fitId === fitId && d.garmentScope === scope && d.sizeId === sizeId) ?? defaults.find(d => d.sizeGroupId === sizeGroupId && d.fitId === fitId && d.garmentScope === "ALL" && d.sizeId === sizeId);
@@ -48,7 +52,15 @@ function resolveSizeMapping(defaults: readonly DefaultRec[], overrides: readonly
       ? { offlineModel: grpMatch.offlineModel, offlineSpec: grpMatch.offlineSpec, mappingSource: "GROUP_DEFAULT" as const }
       : { offlineModel: "", offlineSpec: sizeName, mappingSource: "FALLBACK" as const };
   const ov = overrides.find(o => o.productId === productId && o.fitId === fitId && o.sizeId === sizeId);
-  if (ov) return { offlineModel: ov.offlineModel || base.offlineModel, offlineSpec: ov.offlineSpec || base.offlineSpec, mappingSource: "PRODUCT_OVERRIDE", isOverridden: true };
+  if (ov) {
+    const suppressModel = ov.clearModel || (!ov.offlineModel && isModelLessSpecText(ov.offlineSpec));
+    return {
+      offlineModel: suppressModel ? "" : (ov.offlineModel || base.offlineModel),
+      offlineSpec: ov.clearSpec ? "" : (ov.offlineSpec || base.offlineSpec),
+      mappingSource: "PRODUCT_OVERRIDE",
+      isOverridden: true,
+    };
+  }
   return { ...base, isOverridden: false };
 }
 
@@ -67,18 +79,16 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
   }
 
   private async resolveActor(client: PgSalesClient, actor: ActorContext, requireManage: boolean): Promise<LabelActor> {
-    const row = (await client.query(`/* label:actor */ SELECT a.id, a.login_enabled, s.name AS staff_name, s.role, s.roles, s.employment_status, s.hall_id FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id WHERE a.id = $1::uuid`, [actor.accountId])).rows[0];
-    requireDomain(row && row.login_enabled === true && row.employment_status === "在职", "FORBIDDEN", "当前账号无权使用标签打印");
-    const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
-    const subject = { role: String(row.role), roles: roles ?? undefined };
-    const opRole = effectiveOperationalRole(subject);
-    requireDomain(opRole === "ADMIN" || opRole === "WAREHOUSE" || opRole === "SALESPERSON", "FORBIDDEN", "当前角色无权使用标签打印");
+    const loaded = await loadActiveAccountIdentitySnapshot((sql, values) => client.query(sql, values), actor.accountId, {
+      tag: "label:actor",
+      requireStaffId: false,
+      includeStaffName: true,
+      forbiddenMessage: "当前账号无权使用标签打印",
+    });
+    const subject = { role: loaded.primaryRole, roles: loaded.roles };
+    requireDomain(loaded.operationalRole === "ADMIN" || loaded.operationalRole === "WAREHOUSE" || loaded.operationalRole === "SALESPERSON", "FORBIDDEN", "当前角色无权使用标签打印");
     if (requireManage) requireDomain(hasAnyStaffRole(subject, "ADMIN", "WAREHOUSE"), "FORBIDDEN", "仅管理员和仓库人员可维护标签模板与号型对照");
-    if (row.hall_id !== null) {
-      const h = (await client.query(`SELECT enabled FROM naijue_erp.hall WHERE id = $1::uuid`, [String(row.hall_id)])).rows[0];
-      requireDomain(h && h.enabled === true, "FORBIDDEN", "所属营业厅已停用，无权操作");
-    }
-    return { accountId: String(row.id), staffName: String(row.staff_name ?? ""), role: opRole as LabelActor["role"] };
+    return { accountId: loaded.accountId, staffName: loaded.staffName ?? "", role: loaded.operationalRole as LabelActor["role"] };
   }
 
   private async runRead<T>(actor: ActorContext, work: (client: PgSalesClient, auth: LabelActor) => Promise<T>): Promise<T> {
@@ -92,14 +102,12 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
   }
 
   private async runWrite<T>(actor: ActorContext, requireManage: boolean, work: (client: PgSalesClient, auth: LabelActor) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect(); let began = false;
     try {
-      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
-      if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
-      const result = await work(client, await this.resolveActor(client, actor, requireManage));
-      await client.query("COMMIT"); began = false; return result;
-    } catch (error) { if (began) await client.query("ROLLBACK").catch(() => {}); throw mapSchemaErr(error); }
-    finally { client.release(began ? true : undefined); }
+      return await runReadCommittedTransaction(this.pool, async (_query, client) => {
+        if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
+        return work(client, await this.resolveActor(client, actor, requireManage));
+      });
+    } catch (error) { throw mapSchemaErr(error); }
   }
 
   async searchProducts(actor: ActorContext, input: { readonly search: string; readonly labelKind: LabelKind; readonly page: number; readonly pageSize: number }): Promise<{ readonly items: readonly LabelProductSearchItem[]; readonly total: number }> {
@@ -121,7 +129,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
          coalesce(se.name, '') AS season_name, coalesce(sg.name, '') AS size_group_name,
          CASE WHEN p.retail_price IS NULL THEN NULL ELSE p.retail_price::text END AS retail_price,
          lt.id AS template_id, lt.label_kind, lt.file_name, lt.care_width, lt.sha256, lt.byte_size, lt.version, lt.detected_fields,
-         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${stamp("lt.updated_at")} END AS updated_at
+         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${sqlUtcTimestamp("lt.updated_at")} END AS updated_at
          FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
          LEFT JOIN LATERAL (SELECT string_agg(d.name, '、' ORDER BY d.display_order, d.id) AS name FROM naijue_erp.season d WHERE d.id = ANY(coalesce(p.season_ids, CASE WHEN p.season_id IS NOT NULL THEN ARRAY[p.season_id] ELSE '{}'::uuid[] END))) se ON true
          LEFT JOIN naijue_erp.size_group sg ON sg.id = p.size_group_id
@@ -140,7 +148,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
         `/* label:workspace-product */ SELECT p.id AS product_id, p.product_code, p.name AS product_name, coalesce(pc.name, '') AS category_name,
          p.size_group_id, sg.name AS size_group_name, CASE WHEN p.retail_price IS NULL THEN NULL ELSE p.retail_price::text END AS retail_price,
          lt.id AS template_id, lt.label_kind, lt.file_name, lt.care_width, lt.sha256, lt.byte_size, lt.version, lt.detected_fields,
-         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${stamp("lt.updated_at")} END AS updated_at
+         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${sqlUtcTimestamp("lt.updated_at")} END AS updated_at
          FROM naijue_erp.product p JOIN naijue_erp.size_group sg ON sg.id = p.size_group_id
          LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
          LEFT JOIN naijue_erp.label_template lt ON lt.product_id = p.id AND lt.label_kind = $2::text
@@ -152,7 +160,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
       const sizes: LabelSizeColumn[] = (await client.query(`SELECT z.id AS size_id, coalesce(z.code, '') AS size_code, z.name AS size_name, m.display_order FROM naijue_erp.size_group_member m JOIN naijue_erp.size z ON z.id = m.size_id WHERE m.size_group_id = $1::uuid ORDER BY m.display_order ASC, z.name ASC`, [sizeGroupId])).rows.map(r => ({ sizeId: String(r.size_id), sizeCode: String(r.size_code ?? ""), sizeName: String(r.size_name), displayOrder: Number(r.display_order) }));
       const skuRows = (await client.query(`SELECT s.id AS sku_id, s.color_id, c.name AS color_name, s.fit_id, f.name AS fit_name, s.size_id, (SELECT sb.barcode FROM naijue_erp.sku_barcode sb WHERE sb.sku_id = s.id AND sb.barcode_kind = 'MAIN' AND sb.enabled = true ORDER BY sb.barcode ASC LIMIT 1) AS main_barcode FROM naijue_erp.sku s JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id WHERE s.product_id = $1::uuid AND s.enabled = true ORDER BY c.name ASC, f.name ASC`, [productId])).rows;
       const defaults = (await client.query(`SELECT size_group_id, fit_id, garment_scope, size_id, offline_model, offline_spec FROM naijue_erp.label_size_default_mapping WHERE size_group_id = $1::uuid`, [sizeGroupId])).rows.map(mapDefaultRow);
-      const overrides = (await client.query(`SELECT product_id, fit_id, size_id, offline_model, offline_spec FROM naijue_erp.label_product_size_override WHERE product_id = $1::uuid`, [productId])).rows.map(mapOverrideRow);
+      const overrides = (await client.query(`SELECT o.product_id, o.fit_id, o.size_id, o.offline_model, o.offline_spec, COALESCE((to_jsonb(o)->>'clear_model')::boolean, false) AS clear_model, COALESCE((to_jsonb(o)->>'clear_spec')::boolean, false) AS clear_spec FROM naijue_erp.label_product_size_override o WHERE o.product_id = $1::uuid`, [productId])).rows.map(mapOverrideRow);
       const sizeNameById = new Map(sizes.map(s => [s.sizeId, s.sizeName]));
       const rowMap = new Map<string, { colorId: string; colorName: string; fitId: string; fitName: string; cells: LabelSkuCell[] }>();
       const fitMap = new Map<string, string>(), sampleBc = new Map<string, string>();
@@ -173,7 +181,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
         items: sizes.map(sz => {
           const res = resolveSizeMapping(defaults, overrides, productId, sizeGroupId, fit.fitId, garmentScope, sz.sizeId, sz.sizeName);
           const ov = overrides.find(o => o.productId === productId && o.fitId === fit.fitId && o.sizeId === sz.sizeId);
-          return { sizeId: sz.sizeId, sizeName: sz.sizeName, offlineModel: res.offlineModel, offlineSpec: res.offlineSpec, overrideModel: ov?.offlineModel ?? "", overrideSpec: ov?.offlineSpec ?? "", isOverridden: res.isOverridden, sampleBarcode: sampleBc.get(`${fit.fitId}:${sz.sizeId}`) ?? null };
+          return { sizeId: sz.sizeId, sizeName: sz.sizeName, offlineModel: res.offlineModel, offlineSpec: res.offlineSpec, overrideModel: ov ? (ov.clearModel && !isModelLessSpecText(ov.offlineSpec) ? "-" : ov.offlineModel) : "", overrideSpec: ov ? (ov.clearSpec ? "-" : ov.offlineSpec) : "", isOverridden: res.isOverridden, sampleBarcode: sampleBc.get(`${fit.fitId}:${sz.sizeId}`) ?? null };
         }),
       }));
       return { productId, productCode: String(pRow.product_code), productName: String(pRow.product_name), categoryName, garmentScope, sizeGroupId, sizeGroupName: String(pRow.size_group_name), retailPrice: pRow.retail_price === null ? null : String(pRow.retail_price), labelKind, template: mapOptTemplate(pRow), sizes, rows: [...rowMap.values()], fits, fitSizeMappings };
@@ -194,7 +202,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
       const rows = (await client.query(
         `SELECT p.id AS product_id, p.product_code, p.name AS product_name, coalesce(pc.name, '') AS category_name,
          lt.id AS template_id, lt.label_kind, lt.file_name, lt.care_width, lt.sha256, lt.byte_size, lt.version, lt.detected_fields,
-         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${stamp("lt.updated_at")} END AS updated_at
+         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${sqlUtcTimestamp("lt.updated_at")} END AS updated_at
          FROM naijue_erp.product p LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
          LEFT JOIN naijue_erp.label_template lt ON lt.product_id = p.id AND lt.label_kind = $1::text
          LEFT JOIN naijue_erp.user_account ua ON ua.id = lt.updated_by_account_id LEFT JOIN naijue_erp.staff st ON st.id = ua.staff_id
@@ -227,8 +235,8 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
       const row = (await client.query(
         `INSERT INTO naijue_erp.label_template (id, product_id, label_kind, file_name, care_width, sha256, byte_size, btw_bytes, detected_fields, version, updated_by_account_id, updated_at)
          VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::integer, $8::bytea, $9::jsonb, 1, $10::uuid, $11::timestamptz)
-         ON CONFLICT (product_id, label_kind) DO UPDATE SET file_name = EXCLUDED.file_name, care_width = COALESCE(EXCLUDED.care_width, naijue_erp.label_template.care_width), sha256 = EXCLUDED.sha256, byte_size = EXCLUDED.byte_size, btw_bytes = EXCLUDED.btw_bytes, detected_fields = EXCLUDED.detected_fields, version = naijue_erp.label_template.version + 1, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = EXCLUDED.updated_at
-         RETURNING id AS template_id, product_id, label_kind, file_name, care_width, sha256, byte_size, version, detected_fields, ${stamp("updated_at")} AS updated_at`,
+         ON CONFLICT (product_id, label_kind) DO UPDATE SET file_name = EXCLUDED.file_name, care_width = EXCLUDED.care_width, sha256 = EXCLUDED.sha256, byte_size = EXCLUDED.byte_size, btw_bytes = EXCLUDED.btw_bytes, detected_fields = EXCLUDED.detected_fields, version = naijue_erp.label_template.version + 1, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = EXCLUDED.updated_at
+         RETURNING id AS template_id, product_id, label_kind, file_name, care_width, sha256, byte_size, version, detected_fields, ${sqlUtcTimestamp("updated_at")} AS updated_at`,
         [randomUUID(), productId, input.labelKind, fileName, careWidth, sha256, input.bytes.length, input.bytes, JSON.stringify(detected), auth.accountId, this.now()],
       )).rows[0]!;
       return mapTemplateRow({ ...row, updated_by_name: auth.staffName });
@@ -294,13 +302,21 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
     await this.runWrite(actor, true, async (client, auth) => {
       requireDomain((await client.query(`SELECT id FROM naijue_erp.product WHERE id = $1::uuid AND deleted_at IS NULL`, [productId])).rows[0], "NOT_FOUND", "商品不存在或已删除");
       const nowIso = this.now();
+      const hasClearCols = Boolean((await client.query(`SELECT 1 FROM information_schema.columns WHERE table_schema = 'naijue_erp' AND table_name = 'label_product_size_override' AND column_name = 'clear_model'`)).rows[0]);
       for (const item of input.items) {
-        const sizeId = entityId("size", item.sizeId), model = item.offlineModel.trim().slice(0, 64), spec = item.offlineSpec.trim().slice(0, 64);
-        if (!model && !spec) {
+        const sizeId = entityId("size", item.sizeId), rawModel = item.offlineModel.trim().slice(0, 64), rawSpec = item.offlineSpec.trim().slice(0, 64);
+        const explicitClearModel = CLEAR_OVERRIDE_TOKENS.has(rawModel), explicitClearSpec = CLEAR_OVERRIDE_TOKENS.has(rawSpec);
+        const model = explicitClearModel ? "" : rawModel, spec = explicitClearSpec ? "" : rawSpec;
+        const clearModel = explicitClearModel || (!rawModel && isModelLessSpecText(spec)), clearSpec = explicitClearSpec;
+        if (!model && !spec && !clearModel && !clearSpec) {
           await client.query(`DELETE FROM naijue_erp.label_product_size_override WHERE product_id = $1::uuid AND fit_id = $2::uuid AND size_id = $3::uuid`, [productId, fitId, sizeId]);
           continue;
         }
-        await client.query(`INSERT INTO naijue_erp.label_product_size_override (id, product_id, fit_id, size_id, offline_model, offline_spec, updated_by_account_id, updated_at) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::text, $6::text, $7::uuid, $8::timestamptz) ON CONFLICT (product_id, fit_id, size_id) DO UPDATE SET offline_model = EXCLUDED.offline_model, offline_spec = EXCLUDED.offline_spec, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = EXCLUDED.updated_at`, [randomUUID(), productId, fitId, sizeId, model, spec, auth.accountId, nowIso]);
+        if (hasClearCols) {
+          await client.query(`INSERT INTO naijue_erp.label_product_size_override (id, product_id, fit_id, size_id, offline_model, offline_spec, clear_model, clear_spec, updated_by_account_id, updated_at) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::text, $6::text, $7::boolean, $8::boolean, $9::uuid, $10::timestamptz) ON CONFLICT (product_id, fit_id, size_id) DO UPDATE SET offline_model = EXCLUDED.offline_model, offline_spec = EXCLUDED.offline_spec, clear_model = EXCLUDED.clear_model, clear_spec = EXCLUDED.clear_spec, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = EXCLUDED.updated_at`, [randomUUID(), productId, fitId, sizeId, model, spec, clearModel, clearSpec, auth.accountId, nowIso]);
+        } else {
+          await client.query(`INSERT INTO naijue_erp.label_product_size_override (id, product_id, fit_id, size_id, offline_model, offline_spec, updated_by_account_id, updated_at) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::text, $6::text, $7::uuid, $8::timestamptz) ON CONFLICT (product_id, fit_id, size_id) DO UPDATE SET offline_model = EXCLUDED.offline_model, offline_spec = EXCLUDED.offline_spec, updated_by_account_id = EXCLUDED.updated_by_account_id, updated_at = EXCLUDED.updated_at`, [randomUUID(), productId, fitId, sizeId, model, spec, auth.accountId, nowIso]);
+        }
       }
     });
   }
@@ -330,7 +346,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
          c.name AS color_name, s.fit_id, f.name AS fit_name, s.size_id, z.name AS size_name,
          (SELECT sb.barcode FROM naijue_erp.sku_barcode sb WHERE sb.sku_id = s.id AND sb.barcode_kind = 'MAIN' AND sb.enabled = true ORDER BY sb.barcode ASC LIMIT 1) AS main_barcode,
          lt.id AS template_id, lt.label_kind, lt.file_name, lt.care_width, lt.sha256, lt.byte_size, lt.version, lt.detected_fields,
-         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${stamp("lt.updated_at")} END AS updated_at
+         coalesce(st.name, '') AS updated_by_name, CASE WHEN lt.updated_at IS NULL THEN NULL ELSE ${sqlUtcTimestamp("lt.updated_at")} END AS updated_at
          FROM naijue_erp.sku s JOIN naijue_erp.product p ON p.id = s.product_id LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id
          JOIN naijue_erp.color c ON c.id = s.color_id JOIN naijue_erp.fit f ON f.id = s.fit_id JOIN naijue_erp.size z ON z.id = s.size_id
          LEFT JOIN naijue_erp.label_template lt ON lt.product_id = p.id AND lt.label_kind = $2::text
@@ -340,7 +356,7 @@ export class PostgresLabelPrintingStore implements LabelPrintingStorePort {
       const bySku = new Map<string, Row>(rows.map(r => [String(r.sku_id), r]));
       const sgIds = [...new Set(rows.map(r => String(r.size_group_id)))], pIds = [...new Set(rows.map(r => String(r.product_id)))];
       const defaults = sgIds.length === 0 ? [] : (await client.query(`SELECT size_group_id, fit_id, garment_scope, size_id, offline_model, offline_spec FROM naijue_erp.label_size_default_mapping WHERE size_group_id = ANY($1::uuid[])`, [sgIds])).rows.map(mapDefaultRow);
-      const overrides = pIds.length === 0 ? [] : (await client.query(`SELECT product_id, fit_id, size_id, offline_model, offline_spec FROM naijue_erp.label_product_size_override WHERE product_id = ANY($1::uuid[])`, [pIds])).rows.map(mapOverrideRow);
+      const overrides = pIds.length === 0 ? [] : (await client.query(`SELECT o.product_id, o.fit_id, o.size_id, o.offline_model, o.offline_spec, COALESCE((to_jsonb(o)->>'clear_model')::boolean, false) AS clear_model, COALESCE((to_jsonb(o)->>'clear_spec')::boolean, false) AS clear_spec FROM naijue_erp.label_product_size_override o WHERE o.product_id = ANY($1::uuid[])`, [pIds])).rows.map(mapOverrideRow);
       const readyItems: LabelPrintBatchReadyItem[] = [], missingTemplates = new Map<string, LabelPrintBatchMissingTemplate>(), missingBarcodes: LabelPrintBatchMissingBarcode[] = [];
       for (const skuId of orderedSkuIds) {
         const r = bySku.get(skuId);

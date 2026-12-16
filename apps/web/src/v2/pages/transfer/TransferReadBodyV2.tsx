@@ -2,7 +2,10 @@ import { useMemo } from 'react';
 import type { TransferDetailDto } from '../../../transfers/contracts.ts';
 import { transferMatrix } from '../../../transfers/matrix.ts';
 import { UiAlertBar, UiSizeMatrix, type UiSizeMatrixCellHint, type UiSizeMatrixRow, type UiSizeMatrixSection } from '../../ui/index.ts';
-import type { LabelModalRequest, V2LabelLineInput } from './TransferLabelModalV2.tsx';
+import type {
+  DocumentLabelLineInput as V2LabelLineInput,
+  DocumentLabelModalRequest as LabelModalRequest,
+} from '../labels/DocumentLabelModalHostV2.tsx';
 import type { ViewedProductTarget } from './TransferProductSidePanelV2.tsx';
 
 export function TransferReadBodyV2(p: {

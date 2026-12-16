@@ -10,4 +10,7 @@ export * from './Documents.tsx';
 export * from './Drawer.tsx';
 export * from './SizeMatrix.tsx';
 export * from './SlipPrint.tsx';
+export * from './slip-print-shell.tsx';
+export * from './document-modals.tsx';
+export * from './scan-feedback.tsx';
 export * from './shell.tsx';

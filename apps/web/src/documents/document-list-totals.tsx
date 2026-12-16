@@ -3,7 +3,7 @@ import type { ReadScope } from '../loading/read-scope.ts';
 import type { QueryRead } from '../loading/latest-query.ts';
 import { salesMoney } from '../sales/model.ts';
 import { HttpQueryError } from '../transport/http-query.ts';
-import type { OrdinarySalesTotalsPage, OrdinaryTransferTotalsPage } from './document-list-reader.ts';
+import type { OrdinarySalesTotalsPage, OrdinaryTransferTotalsPage } from './normal-list-reader.ts';
 
 const SNAPSHOT_SUFFIX_WIDTH = 14;
 

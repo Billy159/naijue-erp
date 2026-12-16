@@ -33,7 +33,7 @@ import {
 } from '../src/v2/pages/sales/sales-v2-core.ts';
 import { getSalesRowQuantity, V2SalesMatrixSession } from '../src/v2/pages/sales/session.ts';
 import { buildSalesHallChoices } from '../src/v2/pages/sales/adapters.ts';
-import { salesDraftCategories } from '../src/sales/detail-summary.ts';
+import { salesDraftCategories } from '../src/documents/sales-detail-summary.ts';
 import { ReadScope } from '../src/loading/read-scope.ts';
 import type { CurrentFormProduct, CurrentFormSku } from '../../../packages/application/src/current-form-ports.ts';
 
@@ -418,8 +418,18 @@ test('historical/legacy detection & role permission matrix match online source',
 
   const finCaps = getSalesRoleCapabilities({ role: 'FINANCE', roles: ['FINANCE'] });
   assert.equal(finCaps.canCreate, false);
-  assert.equal(finCaps.canBatchApprove, false);
+  assert.equal(finCaps.canApprove, true);
+  assert.equal(finCaps.canBatchApprove, true);
+  assert.equal(finCaps.canUnapprove, true);
   assert.equal(finCaps.canPrintLabels, false);
+  assert.equal(finCaps.blockBelowMinimumApprove, false);
+
+  const finSalesCaps = getSalesRoleCapabilities({ role: 'SALESPERSON', roles: ['FINANCE', 'SALESPERSON'] });
+  assert.equal(finSalesCaps.canCreate, true);
+  assert.equal(finSalesCaps.canApprove, true);
+  assert.equal(finSalesCaps.canBatchApprove, true);
+  assert.equal(finSalesCaps.canUnapprove, true);
+  assert.equal(finSalesCaps.blockBelowMinimumApprove, false);
 
   const hallId = entityId('hall', uid(2));
   const acct1 = entityId('account', uid(6));

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Radio, Tabs } from '@arco-design/web-react';
 import dayjs from 'dayjs';
 import type { AnalysisItem, AnalysisList, AnalysisMeta, AnalysisRole } from '../../../../../../packages/application/src/merchandise-analysis-contracts.ts';
-import { createDispatchReferenceHttpClient } from './api.ts';
+import { createDispatchReferenceHttpClient } from '../../../dispatch/api.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { createInventoryHttpReader } from '../../../transport/inventory-http-reader.ts';
 import { createProductHttpReader } from '../../../transport/product-http-reader.ts';

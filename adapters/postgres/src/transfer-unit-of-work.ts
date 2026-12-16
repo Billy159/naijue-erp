@@ -13,21 +13,14 @@ import type { TransferAuditRow, TransferDocument, TransferReceiptRow, TransferRe
 import type { TransferLineRow } from "../../../packages/domain/src/documents.ts";
 import type { InventoryBalanceRow, InventoryLedgerRow } from "../../../packages/domain/src/inventory.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
-import { effectiveOperationalRole, tryNormalizeStaffRoles } from "../../../packages/domain/src/roles.ts";
+import { loadLockedAccountIdentityRecord } from "./account-identity.ts";
 import { businessDate, entityId } from "../../../packages/domain/src/values.ts";
-import type { EntityId, EntityKind, Version } from "../../../packages/domain/src/values.ts";
+import type { EntityId, Version } from "../../../packages/domain/src/values.ts";
 import type { PgSalesClient, PgSalesPool, PgSalesResult } from "./sales-unit-of-work.ts";
-import { auditJson, booleanValue, integerValue, jsonObject, nullableString, quantityFromSql, stringValue, versionFromSql, versionToSql } from "./codec.ts";
+import { auditJson, booleanValue, entityIdFromSql as id, enumFromSql as choice, integerValue, jsonObject, nullableEntityIdFromSql as nullableId, nullableString, quantityFromSql, sqlUtcTimestamp, stringValue, versionFromSql, versionToSql } from "./codec.ts";
 
 type PgPoolCompatibility = Pool extends PgSalesPool ? true : never;
 const compatible: PgPoolCompatibility = true; void compatible;
-const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
-const nullableId = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> | null => value === null ? null : id(kind, value);
-const stamp = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-function choice<T extends string>(value: unknown, choices: readonly T[]): T {
-  requireDomain(typeof value === "string" && choices.includes(value as T), "INVALID_DATABASE_VALUE", "Unexpected persisted enum");
-  return value as T;
-}
 function header(row: Record<string, unknown>): RuntimeTransferHeader {
   return { id: id("transfer", row.id), number: stringValue(row.number), businessDate: businessDate(stringValue(row.business_date)),
     fromWarehouseId: id("warehouse", row.from_warehouse_id), toWarehouseId: id("warehouse", row.to_warehouse_id),
@@ -194,30 +187,17 @@ class PostgresTransferTransaction implements TransferTransaction {
     };
     check();
     if (this.identityLoaded) return this.identity;
-    // Match sales ordering: receipt key, document, account/staff, then hall.
-    const rows = (await this.query(`/* transfer-authorization:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
-      s.role, s.roles, s.employment_status, s.hall_id
-      FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id
-      WHERE a.id = $1::uuid FOR SHARE OF a, s`, [accountId])).rows;
-    check();
-    requireDomain(rows.length <= 1, "FORBIDDEN", "Current transfer identity is ambiguous");
-    const row = rows[0];
-    if (!row) { this.identityLoaded = true; return undefined; }
-    const nativeAccountId = id("account", row.account_id);
-    requireDomain(nativeAccountId === accountId, "FORBIDDEN", "Current identity must match the receipt account");
-    const hallId = nullableId("hall", row.hall_id);
-    // A fresh READ COMMITTED statement sees hall changes after identity lock
-    // waits, without trying to lock a nullable outer-join side.
-    const halls = hallId === null ? [] : (await this.query(`/* transfer-authorization:hall */ SELECT id, enabled
-      FROM naijue_erp.hall WHERE id = $1::uuid FOR SHARE`, [hallId])).rows;
-    check();
-    requireDomain(halls.length <= 1, "FORBIDDEN", "Current transfer hall is ambiguous");
-    const hall = halls[0];
-    const hallEnabled = hallId === null ? null : !!hall && id("hall", hall.id) === hallId && booleanValue(hall.enabled);
-    const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
-    const effectiveRole = effectiveOperationalRole({ role: stringValue(row.role), roles: roles ?? undefined }) ?? stringValue(row.role);
-    this.identity = Object.freeze({ accountId: nativeAccountId, staffId: id("staff", row.staff_id), loginEnabled: booleanValue(row.login_enabled),
-      role: effectiveRole, employmentStatus: stringValue(row.employment_status), hallId, hallEnabled });
+    const record = await loadLockedAccountIdentityRecord((sql, values) => this.query(sql, values), accountId, {
+      tagPrefix: "transfer-authorization",
+      ambiguousMessage: "Current transfer identity is ambiguous",
+      hallAmbiguousMessage: "Current transfer hall is ambiguous",
+      afterStep: check,
+    });
+    if (!record) { this.identityLoaded = true; return undefined; }
+    this.identity = Object.freeze({
+      accountId: record.accountId, staffId: record.staffId, loginEnabled: record.loginEnabled,
+      role: record.operationalRole, employmentStatus: record.employmentStatus, hallId: record.hallId, hallEnabled: record.hallEnabled,
+    });
     this.identityLoaded = true;
     return this.identity;
   }
@@ -229,7 +209,7 @@ class PostgresTransferTransaction implements TransferTransaction {
     // Deliberately shared with sales: actor/key uniqueness is global, not scoped by document kind.
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:receipt:${identity}`]);
     const row = (await this.query(`SELECT id, actor_account_id, request_key, request_hash, action, target_type, target_id, status, result_data,
-      ${stamp("completed_at")} AS completed_at FROM naijue_erp.operation_receipt WHERE actor_account_id = $1 AND request_key = $2`, [actor, requestKey])).rows[0];
+      ${sqlUtcTimestamp("completed_at")} AS completed_at FROM naijue_erp.operation_receipt WHERE actor_account_id = $1 AND request_key = $2`, [actor, requestKey])).rows[0];
     if (!row) return undefined;
     requireDomain(row.target_type === "TRANSFER", "IDEMPOTENCY_CONFLICT", "The original actor/key belongs to another document kind");
     return { id: id("operation", row.id), actorAccountId: id("account", row.actor_account_id), requestKey: stringValue(row.request_key), requestHash: stringValue(row.request_hash),
@@ -240,8 +220,8 @@ class PostgresTransferTransaction implements TransferTransaction {
     requireDomain(this.loaded === undefined, "TRANSACTION_SCOPE", "Load exactly one transfer per command");
     await this.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`naijue:transfer:${transferId}`]);
     const row = (await this.query(`SELECT id, number, to_char(business_date, 'YYYY-MM-DD') AS business_date, from_warehouse_id, to_warehouse_id, status, version, note, responsible_staff_id,
-      created_by_account_id, created_hall_id, created_role, ${stamp("created_at")} AS created_at, ${stamp("updated_at")} AS updated_at,
-      approved_by_account_id, ${stamp("approved_at")} AS approved_at, stock_basis,
+      created_by_account_id, created_hall_id, created_role, ${sqlUtcTimestamp("created_at")} AS created_at, ${sqlUtcTimestamp("updated_at")} AS updated_at,
+      approved_by_account_id, ${sqlUtcTimestamp("approved_at")} AS approved_at, stock_basis,
       to_jsonb(transfer_header) ? 'created_by_staff_id' AS unified_staff_columns,
       to_jsonb(transfer_header)->>'created_by_staff_id' AS created_by_staff_id, to_jsonb(transfer_header)->>'approved_by_staff_id' AS approved_by_staff_id FROM naijue_erp.transfer_header WHERE id = $1 FOR UPDATE`, [transferId])).rows[0];
     if (!row) { this.loaded = { id: transferId, version: null, stockBasis: "RUNTIME_LEDGER" }; return undefined; }
@@ -319,7 +299,7 @@ class PostgresTransferTransaction implements TransferTransaction {
   async listTransferLedger(transferId: EntityId<"transfer">): Promise<readonly InventoryLedgerRow[]> {
     requireDomain(this.loaded?.id === transferId, "TRANSACTION_SCOPE", "Ledger must match loaded transfer");
     return (await this.query(`SELECT l.id, l.operation_id, l.event_kind, l.warehouse_id, l.sku_id, l.quantity_delta::text, tl.transfer_id, l.source_transfer_line_id,
-      l.endpoint, l.source_document_version, l.reverses_entry_id, to_jsonb(l)->>'baseline_anchor_operation_id' AS baseline_anchor_operation_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${stamp("l.posted_at")} AS posted_at
+      l.endpoint, l.source_document_version, l.reverses_entry_id, to_jsonb(l)->>'baseline_anchor_operation_id' AS baseline_anchor_operation_id, to_char(l.business_date, 'YYYY-MM-DD') AS business_date, ${sqlUtcTimestamp("l.posted_at")} AS posted_at
       FROM naijue_erp.inventory_ledger l JOIN naijue_erp.transfer_line tl ON tl.id = l.source_transfer_line_id
       WHERE tl.transfer_id = $1 ORDER BY l.source_document_version, l.id`, [transferId])).rows.map(row => ({
         id: id("ledger", row.id), operationId: id("operation", row.operation_id), eventKind: choice(row.event_kind, ["APPROVE", "UNAPPROVE"]),

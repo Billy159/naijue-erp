@@ -581,7 +581,10 @@ test("perf-100x guard: migration 0022 enforces RLS, operation_receipt + master/d
   assert.match(sql, /CREATE CONSTRAINT TRIGGER zz_trg_perf_v2_flush AFTER INSERT OR UPDATE OR DELETE[\s\S]*DEFERRABLE INITIALLY DEFERRED/, "Summary locks and merchandise_state_touch updates must flush once at commit in global lock hierarchy order");
   assert.doesNotMatch(sql, /trg_perf_v2_doc_sync\(\)[\s\S]*?IF NOT naijue_erp\.standard_business_ready\(\) THEN RETURN NULL;/, "BEFORE DELETE triggers must return OLD instead of NULL when standard_business_ready() is false");
   assert.match(sql, /sh\.status = 'APPROVED' AND sh\.hall_id IS NOT NULL/, "Hall-keyed summaries must skip PENDING_REVIEW historical sales where hall_id IS NULL");
-  const finReaderSrc = fs.readFileSync(path.resolve(REPO_ROOT, "adapters/postgres/src/finance-query-reader.ts"), "utf8");
+  const finReaderSrc = [
+    "adapters/postgres/src/finance-query-reader.ts",
+    "adapters/postgres/src/finance-document-query-reader.ts",
+  ].map(rel => fs.readFileSync(path.resolve(REPO_ROOT, rel), "utf8")).join("\n");
   assert.doesNotMatch(finReaderSrc, /SELECT\s+d\.\*,\s*SELECT\s+d\.\*/i, "getDocumentDetail SQL must not duplicate SELECT clause");
   const dispatchStoreSrc = fs.readFileSync(path.resolve(REPO_ROOT, "adapters/postgres/src/dispatch-reference-store.ts"), "utf8");
   const readModelSrc = fs.readFileSync(path.resolve(REPO_ROOT, "adapters/postgres/src/merchandise-read-model.ts"), "utf8");

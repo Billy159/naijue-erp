@@ -5,14 +5,11 @@ import {decodeSealedSalesMigration} from './sales-migration-origin-codec.ts';
 import { SALES_RETAINED_APPROVAL_MAX_HISTORY } from '../../../packages/application/src/sales-retained-approval.ts';
 import type { SalesRetainedApprovalEvent, SalesRetainedApprovalHistory } from '../../../packages/application/src/sales-retained-approval.ts';
 import type { SalesAction, SalesResult } from '../../../packages/application/src/ports.ts';
-import type { EntityId, EntityKind, Version } from '../../../packages/domain/src/values.ts';
-import { entityId } from '../../../packages/domain/src/values.ts';
+import type { EntityId, Version } from '../../../packages/domain/src/values.ts';
 import { requireDomain } from '../../../packages/domain/src/errors.ts';
-import { jsonObject, stringValue, versionFromSql } from './codec.ts';
+import { entityIdFromSql as id, jsonObject, sqlUtcTimestamp, stringValue, versionFromSql } from './codec.ts';
 import type { PgSalesResult } from './sales-unit-of-work.ts';
 type Query=(sql:string,values?:unknown[])=>Promise<PgSalesResult>;
-const id=<K extends EntityKind>(kind:K,value:unknown):EntityId<K>=>entityId(kind,stringValue(value));
-const stamp=(column:string):string=>`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 function action(value:unknown):SalesAction {requireDomain(value==='SAVE'||value==='UNAPPROVE'||value==='APPROVE'||value==='VOID','INVALID_DATABASE_VALUE','Invalid retained approval action');return value;}
 function result(value:unknown):SalesResult {
  const r=jsonObject(value);requireDomain(Array.isArray(r.ledgerEntryIds)&&(r.status==='DRAFT'||r.status==='APPROVED'||r.status==='VOID'),'INVALID_DATABASE_VALUE','Incomplete committed approval result');
@@ -24,10 +21,10 @@ function result(value:unknown):SalesResult {
  * for fail-closed verification rather than silently shortening the chain. */
 export async function readSalesRetainedApprovalHistory(query:Query,salesId:EntityId<'sales'>,expectedVersion:Version):Promise<readonly SalesRetainedApprovalEvent[]> {
  const rows=(await query(`/* sales-retained-approval:history */ SELECT a.id AS audit_id, a.operation_id AS audit_operation_id, a.actor_account_id AS audit_actor,
-    a.object_type, a.object_id, a.action AS audit_action, ${stamp('a.occurred_at')} AS occurred_at,
+    a.object_type, a.object_id, a.action AS audit_action, ${sqlUtcTimestamp('a.occurred_at')} AS occurred_at,
     a.old_version, a.new_version, a.before_values, a.after_values,
     r.id AS receipt_id, r.actor_account_id AS receipt_actor, r.request_key, r.request_hash, r.action AS receipt_action,
-    r.target_type, r.target_id, r.status AS receipt_status, r.result_data, ${stamp('r.completed_at')} AS completed_at
+    r.target_type, r.target_id, r.status AS receipt_status, r.result_data, ${sqlUtcTimestamp('r.completed_at')} AS completed_at
     FROM naijue_erp.audit_change a
     LEFT JOIN naijue_erp.operation_receipt r ON r.id=a.operation_id
     WHERE a.object_type='SALES' AND a.object_id=$1::uuid AND a.action<>'MIGRATE_DOCUMENT' AND a.new_version BETWEEN 2 AND $2 ORDER BY a.new_version, a.id LIMIT $3`,[salesId,expectedVersion,SALES_RETAINED_APPROVAL_MAX_HISTORY+1])).rows;

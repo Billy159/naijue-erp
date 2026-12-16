@@ -4,10 +4,9 @@ import { hasStaffRole, requiresHallForRoles, tryNormalizeStaffRoles } from "../.
 import type { StaffMaintenanceAggregate, StaffMaintenanceRecord, StaffMaintenanceTransaction, StaffMaintenanceUnitOfWork } from "../../../packages/application/src/staff-maintenance-service.ts";
 import type { AccountMaintenanceRecord } from "../../../packages/application/src/account-maintenance-service.ts";
 import type { MaintenancePgContext, MaintenancePgUnitOfWork } from "./maintenance-command-unit-of-work.ts";
-import { booleanValue, nullableString, stringValue, versionFromSql } from "./codec.ts";
+import { booleanValue, nullableString, sqlUtcTimestamp, stringValue, versionFromSql } from "./codec.ts";
 const uuid = (v: unknown): string => entityId("staff", stringValue(v));
 const nullableId = (v: unknown): string | null => v === null ? null : uuid(v);
-const stamp = (v: "created_at" | "updated_at") => `to_char(${v} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ${v}`;
 function accountRecord(r: Record<string, unknown>): AccountMaintenanceRecord {
   const createdAt = stringValue(r.created_at), updatedAt = stringValue(r.updated_at);
   requireDomain(Number.isFinite(Date.parse(createdAt)) && Number.isFinite(Date.parse(updatedAt)), "INVALID_DATABASE_VALUE", "Actual account timestamps required");
@@ -37,7 +36,7 @@ class StaffSqlTransaction implements StaffMaintenanceTransaction {
     requireDomain(this.loaded === undefined, "TRANSACTION_SCOPE", "One staff root per command"); entityId("staff", id); this.loaded = id;
     // The shared administrator mutex is already held. Account -> staff matches
     // standalone account maintenance; a linked account cannot be rebound here.
-    const accounts = (await this.query(`SELECT id,staff_id,login_name,login_enabled,auth_version,version,${stamp("created_at")},${stamp("updated_at")}
+    const accounts = (await this.query(`SELECT id,staff_id,login_name,login_enabled,auth_version,version,${sqlUtcTimestamp("created_at")} AS created_at,${sqlUtcTimestamp("updated_at")} AS updated_at
       FROM naijue_erp.user_account WHERE staff_id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [[id]])).rows;
     const staff = (await this.query("SELECT id,name,role,roles,hall_id,contact,employment_status,to_jsonb(staff)->>'departure_date' AS departure_date,version FROM naijue_erp.staff WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE", [[id]])).rows;
     requireDomain(accounts.length <= 1 && staff.length <= 1 && (staff.length === 1 || accounts.length === 0), "INVALID_DATABASE_VALUE", "Actual staff/account ownership must be unique");

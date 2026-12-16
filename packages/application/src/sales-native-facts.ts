@@ -13,7 +13,8 @@ export const SALES_NATIVE_FACT_QUERY_BATCH_SIZE = 200;
 export type NativeSalesReferenceMode = "RETAIN_HISTORICAL_UNKNOWN_HALL_SAVE";
 export interface NativeSalesReferenceFacts {
   readonly salesId: EntityId<"sales">;
-  readonly actorRole?: "ADMIN" | "WAREHOUSE" | "SALESPERSON";
+  readonly actorRole?: "ADMIN" | "WAREHOUSE" | "FINANCE" | "SALESPERSON";
+  readonly actorHasFinanceRole?: boolean;
   readonly hall: { readonly id: EntityId<"hall">; readonly enabled: boolean; readonly defaultCustomerId?: EntityId<"customer"> | null } | null;
   readonly warehouse: { readonly id: EntityId<"warehouse">; readonly hallId: EntityId<"hall">; readonly enabled: boolean };
   readonly customer: { readonly id: EntityId<"customer">; readonly enabled: boolean; readonly priceTier?: CustomerPriceTier; readonly creditLimit?: MinorAmount | null; readonly existingBalance?: MinorAmount };
@@ -28,14 +29,14 @@ export interface NativeSalesReferenceFacts {
 }
 const fields = ["productCode", "productName", "colorName", "fitName", "sizeName", "barcode"] as const;
 function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesReferenceFacts, previous?: SalesDocument, owner?:SalesTransaction,
-  retainedHallProof?:()=>void, retainedReceiveAmount = false, priorApproved?: SalesDocument, enforceSalespersonDefaultCustomer = false): SalesRuleFactResolver {
+  retainedHallProof?:()=>void, retainedReceiveAmount = false, priorApproved?: SalesDocument, enforceSalespersonDefaultCustomer = false, historical = false, isApproval = false): SalesRuleFactResolver {
   const skus = new Map(facts.skus.map(row => [row.id, row])); const products = new Map(facts.products.map(row => [row.id, row]));
   const accounts = new Map(facts.paymentAccounts.map(row => [row.id, row])); const retained = new Map(facts.retainedLines.map(row => [row.id, row]));
   requireDomain(skus.size === facts.skus.length && products.size === facts.products.length && accounts.size === facts.paymentAccounts.length
     && retained.size === facts.retainedLines.length, "INVALID_NATIVE_SALES_FACTS", "Repeated native fact identities are not accepted");
   return {
     sku: id => skus.get(id), productPricing: id => products.get(id),
-    enforceMinimumPriceOnApprove: facts.actorRole === "SALESPERSON" || facts.actorRole === undefined,
+    enforceMinimumPriceOnApprove: (facts.actorRole === "SALESPERSON" && facts.actorHasFinanceRole !== true) || facts.actorRole === undefined,
     assertDocumentReferences(proposed) {
       const h = proposed.header;
       const retainedHall = retainedHallProof !== undefined && previous !== undefined && h.hallId === previous.header.hallId && h.warehouseId === previous.header.warehouseId;
@@ -56,9 +57,32 @@ function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesRefere
       "SALES_REFERENCE_UNAVAILABLE", "Optional native staff must remain in employment; no invented role or staff-hall restriction");
       const unchangedApprovedSettlements = priorApproved !== undefined && proposed.settlements.length === priorApproved.settlements.length
         && proposed.settlements.every((row, index) => sameSalesSettlementFacts(priorApproved.settlements[index]!, row));
-      if (facts.actorRole === "SALESPERSON" && !retainedHall && !unchangedApprovedSettlements && proposed.header.netDue !== 0n) {
-        requireDomain(proposed.settlements.length > 0 && proposed.settlements.every(row => row.amount > 0n),
-          "INVALID_SETTLEMENT", "Salespeople must provide nonzero settlement and cannot leave a nonzero sales document unpaid");
+      if (!historical && !retainedHall && !unchangedApprovedSettlements) {
+        const nonzeroSettlements = proposed.settlements.filter(row => row.amount > 0n);
+        const hasReceive = nonzeroSettlements.some(row => row.direction === "RECEIVE");
+        const hasRefund = nonzeroSettlements.some(row => row.direction === "REFUND");
+        requireDomain(!(hasReceive && hasRefund), "INVALID_SETTLEMENT", "同一张销货单禁止同时混填收款与退款账户");
+        if (isApproval || previous === undefined || facts.actorRole === "SALESPERSON") {
+          if (proposed.header.netDue > 0n) {
+            requireDomain(!hasRefund, "INVALID_SETTLEMENT", "应收净额为正数的单据不能填写退款结算");
+          } else if (proposed.header.netDue < 0n) {
+            requireDomain(!hasReceive, "INVALID_SETTLEMENT", "应退净额为负数的单据不能填写收款结算");
+          } else {
+            requireDomain(nonzeroSettlements.length === 0, "INVALID_SETTLEMENT", "应收净额为 0 的单据不能填写收退款金额");
+          }
+        }
+        if (facts.actorRole === "SALESPERSON" && facts.actorHasFinanceRole !== true) {
+          const settledNet = proposed.settlements.reduce((sum, row) => sum + (row.direction === "RECEIVE" ? row.amount : -row.amount), 0n);
+          if (proposed.header.netDue !== 0n) {
+            requireDomain(
+              proposed.settlements.length > 0 && proposed.settlements.every(row => row.amount > 0n) && settledNet === proposed.header.netDue,
+              "INVALID_SETTLEMENT",
+              "营业员开具散客单必须全额结清，实收或实退合计须等于单据应收净额",
+            );
+          } else {
+            requireDomain(proposed.settlements.every(row => row.amount === 0n), "INVALID_SETTLEMENT", "零净额换货单无需填写收退款金额");
+          }
+        }
       }
       for (const settlement of proposed.settlements) {
         const account = accounts.get(settlement.paymentAccountId);
@@ -121,7 +145,7 @@ export function createNativeTransactionSalesBusinessRules(): SalesBusinessRules 
         const hallProof = await historicalHallProof(previous, draft, undefined, tx, stockBasis);
         requireDomain(hallProof, "HISTORICAL_HALL_PROVENANCE_REQUIRED", "A retained unknown hall needs an exact sealed migration origin");
         const current = await facts(tx, draft, "RETAIN_HISTORICAL_UNKNOWN_HALL_SAVE");
-        await createCandidateSalesBusinessRules(resolver(draft, current, previous, tx, hallProof)).assertDraftChange(previous, draft, tx, stockBasis);
+        await createCandidateSalesBusinessRules(resolver(draft, current, previous, tx, hallProof, false, undefined, false, true)).assertDraftChange(previous, draft, tx, stockBasis);
         return;
       }
       const current = await facts(tx, draft);
@@ -132,14 +156,14 @@ export function createNativeTransactionSalesBusinessRules(): SalesBusinessRules 
       const retainedReceiveAmount=stockBasis==='CUTOFF_HISTORY'&&previous!==undefined&&tx!==undefined&&soleReceipt!==undefined
         && currentMethod!==undefined&&currentMethod!==soleReceipt.paymentMethodId
         && await provesHistoricalReceiveAmountSave(previous,draft,tx);
-      await createCandidateSalesBusinessRules(resolver(draft, current, previous, tx, hallProof, retainedReceiveAmount, undefined, true)).assertDraftChange(previous, draft, tx, stockBasis);
+      await createCandidateSalesBusinessRules(resolver(draft, current, previous, tx, hallProof, retainedReceiveAmount, undefined, true, stockBasis === "CUTOFF_HISTORY")).assertDraftChange(previous, draft, tx, stockBasis);
     },
     async assertReferencesAndEconomics(document, tx, retained, stockBasis) {
       const priorApproved = retained ? retainedSalesApprovalSnapshot(retained, document, tx) : undefined;
       const current = await facts(tx, document), previous=stockBasis === 'CUTOFF_HISTORY' ? document : priorApproved;
       const hallProof=await historicalHallProof(previous,document,current,tx,stockBasis);
       const retainedReceiveAmount=stockBasis==='CUTOFF_HISTORY'&&priorApproved!==undefined&&isHistoricalReceiveAmountCorrection(priorApproved,document);
-      await createCandidateSalesBusinessRules(resolver(document, current, previous,tx,hallProof,retainedReceiveAmount,priorApproved)).assertReferencesAndEconomics(document, tx, retained, stockBasis);
+      await createCandidateSalesBusinessRules(resolver(document, current, previous,tx,hallProof,retainedReceiveAmount,priorApproved,false,stockBasis === "CUTOFF_HISTORY",true)).assertReferencesAndEconomics(document, tx, retained, stockBasis);
     }
   });
 }

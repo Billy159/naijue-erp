@@ -2,18 +2,17 @@ import { historicalCustomerExclusionEnabled } from "./party-read-reader.ts";
 import type { HistoricalCustomerExclusionCapability } from "./party-read-reader.ts";
 import type { SalesDocument, SalesDraft, SalesLineRow } from "../../../packages/domain/src/documents.ts";
 import type { EntityId, EntityKind } from "../../../packages/domain/src/values.ts";
-import { entityId, version } from "../../../packages/domain/src/values.ts";
+import { version } from "../../../packages/domain/src/values.ts";
 import { requireDomain } from "../../../packages/domain/src/errors.ts";
 import { SALES_NATIVE_FACT_MAX_LINES, SALES_NATIVE_FACT_QUERY_BATCH_SIZE } from "../../../packages/application/src/sales-native-facts.ts";
 import type { NativeSalesReferenceFacts, NativeSalesReferenceMode } from "../../../packages/application/src/sales-native-facts.ts";
 import type { PgSalesResult } from "./sales-unit-of-work.ts";
-import { booleanValue, moneyFromSql, stringValue } from "./codec.ts";
+import { booleanValue, entityIdFromSql as id, moneyFromSql, stringValue } from "./codec.ts";
 
 export type NativeSalesFactQuery = (sql: string, values?: unknown[]) => Promise<PgSalesResult>;
 export interface NativeCatalogueCompletenessVerifier {
   assertComplete(context: { readonly productIds: readonly EntityId<"product">[]; readonly query: NativeSalesFactQuery }): Promise<void>;
 }
-const id = <K extends EntityKind>(kind: K, value: unknown): EntityId<K> => entityId(kind, stringValue(value));
 const unique = <T extends string>(values: readonly T[]): T[] => [...new Set(values)].sort();
 const label = (value: unknown): string => { const result = stringValue(value); requireDomain(result.trim().length > 0, "INVALID_DATABASE_VALUE", "Native snapshot label is missing"); return result; };
 function amount(value: unknown) {
@@ -78,12 +77,14 @@ export class PostgresNativeSalesFacts {
   private readonly retained: () => readonly Pick<SalesLineRow, "id" | "skuId" | "snapshot">[];
   private readonly verifier: NativeCatalogueCompletenessVerifier["assertComplete"] | undefined;
   private readonly getActorRole: (() => string | null) | undefined;
+  private readonly getActorHasFinanceRole: (() => boolean) | undefined;
   constructor(query: NativeSalesFactQuery, checkScope: (salesId: EntityId<"sales">) => void,
-    retained: () => readonly Pick<SalesLineRow, "id" | "skuId" | "snapshot">[], verifier?: NativeCatalogueCompletenessVerifier, historicalCustomers?: NativeSalesHistoricalCustomers, getActorRole?: () => string | null) {
+    retained: () => readonly Pick<SalesLineRow, "id" | "skuId" | "snapshot">[], verifier?: NativeCatalogueCompletenessVerifier, historicalCustomers?: NativeSalesHistoricalCustomers, getActorRole?: () => string | null, getActorHasFinanceRole?: () => boolean) {
     this.excludeHistoricalCustomers = historicalCustomers === undefined ? false : historicalCustomerExclusionEnabled(historicalCustomers.target, historicalCustomers.capability);
     this.query = query; this.checkScope = checkScope; this.retained = retained;
     this.verifier = verifier?.assertComplete.bind(verifier);
     this.getActorRole = getActorRole;
+    this.getActorHasFinanceRole = getActorHasFinanceRole;
   }
   private async targets<K extends EntityKind>(kind: K, wanted: readonly EntityId<K>[], columns: string, table: string): Promise<Map<EntityId<K>, Record<string, unknown>>> {
     const rows: Record<string, unknown>[] = [];
@@ -182,9 +183,11 @@ export class PostgresNativeSalesFacts {
     requireDomain((hall?.id ?? null) === h.hallId && warehouse.id === h.warehouseId && customer.id === h.customerId,
       "INVALID_DATABASE_VALUE", "Mismatched native header reference targets");
     const rawRole = this.getActorRole?.();
-    const actorRole = rawRole === "ADMIN" || rawRole === "WAREHOUSE" || rawRole === "SALESPERSON" ? rawRole : undefined;
+    const actorRole = rawRole === "ADMIN" || rawRole === "WAREHOUSE" || rawRole === "FINANCE" || rawRole === "SALESPERSON" ? rawRole : undefined;
+    const actorHasFinanceRole = this.getActorHasFinanceRole?.() === true;
     return Object.freeze({ salesId: h.id,
       ...(actorRole ? { actorRole } : {}),
+      ...(actorHasFinanceRole ? { actorHasFinanceRole: true } : {}),
       hall: hall === null ? null : Object.freeze({ id: id("hall", hall.id), enabled: booleanValue(hall.enabled), defaultCustomerId: hall.default_customer_id === null || hall.default_customer_id === undefined ? null : id("customer", hall.default_customer_id) }),
       warehouse: Object.freeze({ id: id("warehouse", warehouse.id), hallId: id("hall", warehouse.hall_id), enabled: booleanValue(warehouse.enabled) }),
       customer: Object.freeze({ id: id("customer", customer.id), enabled: booleanValue(customer.enabled), priceTier: customerTier, creditLimit: customerCreditLimit }), salesperson,

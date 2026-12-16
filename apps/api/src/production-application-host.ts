@@ -11,10 +11,10 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { gzip, brotliCompress, constants } from "node:zlib";
 import type { PostgresApplicationApi } from "./create-app.ts";
-import { parseProductionRuntimeConfiguration } from "./production-provider-composition.ts";
-import type { ProductionRuntimeConfiguration } from "./production-provider-composition.ts";
+import { parseProductionHostConfiguration } from "./production-provider-composition.ts";
+import type { ProductionRuntimeConfiguration, ProductionServerConfiguration } from "./production-provider-composition.ts";
 
-export interface ProductionApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntimeConfiguration; readonly writeLog?: (line: string) => void; readonly privateStage?: boolean }
+export interface ProductionApplicationHostOptions { readonly api: PostgresApplicationApi; readonly configuration: ProductionRuntimeConfiguration | ProductionServerConfiguration; readonly writeLog?: (line: string) => void; readonly privateStage?: boolean }
 export interface ProductionApplicationHost { readonly publicOrigin: string; close(): Promise<void> }
 function hostLog(write?: (line: string) => void) {
   let window = performance.now(), emitted = 0, dropped = 0;
@@ -112,7 +112,7 @@ function failure(response: ServerResponse, status: number): void {
 }
 export async function createProductionRequestHandler(options: ProductionApplicationHostOptions,
   isClosing: () => boolean = () => false): Promise<(request: IncomingMessage, response: ServerResponse) => void> {
-  const config = parseProductionRuntimeConfiguration(options.configuration, options.privateStage), api = options.api;
+  const config = parseProductionHostConfiguration(options.configuration, options.privateStage), api = options.api;
   if (typeof api?.close !== "function" || typeof api?.app?.routing !== "function" || api.app.server.listening
     || api.trustedOrigin !== config.publicOrigin) throw new TypeError("Explicit non-listening application with the exact public origin required");
   const routing = api.app.routing.bind(api.app), hosts = new Set(config.http.acceptedHosts), entry = config.assets.entry;
@@ -223,7 +223,7 @@ export async function startProductionApplicationHost(options: ProductionApplicat
     if (errors.length) throw new AggregateError(errors, "Production listener/API shutdown failed");
   })();
   try {
-    const config = parseProductionRuntimeConfiguration(options.configuration, options.privateStage);
+    const config = parseProductionHostConfiguration(options.configuration, options.privateStage);
     const p = config.postgres;
     drainMs = Math.max(config.inventoryOutputSpool?.maxDurationMs ?? 0,
       PRODUCT_IMAGE_CODEC_LIMITS.processingSecondsMax * 1000, p.queryTimeoutMillis)

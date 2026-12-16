@@ -408,7 +408,7 @@ export function SizeDefaultsDrawerV2({
             <UiButton onClick={() => setDiscardAction(null)}>继续编辑</UiButton>
             <UiButton
               type="primary"
-              status="warning"
+              status="danger"
               onClick={() => {
                 const run = discardAction;
                 setDiscardAction(null);

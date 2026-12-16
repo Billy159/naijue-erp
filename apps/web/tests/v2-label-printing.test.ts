@@ -18,6 +18,7 @@ import {
   formatLabelPrintingRouteHash,
   formatOverridePreviewText,
   getDefaultModelPlaceholder,
+  isExplicitLabelClearToken,
   isSizeDraftDirty,
   isValidQtyText,
   parseLabelPrintingRouteHash,
@@ -248,6 +249,22 @@ test('draft dirty detection, sample selection, and override preview work accurat
     formatOverridePreviewText('', '', { offlineModel: '170/88A', offlineSpec: '48', overrideModel: '170/90A', overrideSpec: '' }, '170/M'),
     '（沿用默认号型）(48)',
   );
+  // Bug 13 regression: one-size (均码 / 无尺码) automatically suppresses group-default height/chest offlineModel, and explicit '-' / '无' clear tokens blank out either field
+  assert.equal(
+    formatOverridePreviewText('', '均码', { offlineModel: '175/96A', offlineSpec: '50', overrideModel: '', overrideSpec: '' }, '175/L'),
+    '均码',
+  );
+  assert.equal(
+    formatOverridePreviewText('-', '50', { offlineModel: '175/96A', offlineSpec: '50', overrideModel: '', overrideSpec: '' }, '175/L'),
+    '50',
+  );
+  assert.equal(
+    formatOverridePreviewText('无', '无', { offlineModel: '175/96A', offlineSpec: '50', overrideModel: '', overrideSpec: '' }, '175/L'),
+    '（不打印号型规格）',
+  );
+  assert.equal(isExplicitLabelClearToken('-'), true);
+  assert.equal(isExplicitLabelClearToken('无'), true);
+  assert.equal(isExplicitLabelClearToken('均码'), false);
 
   // Scrambled row.cells from DB must still follow workspace.sizes displayOrder in both computeMatrixSummary and pickSampleForTemplate
   const scrambledWs = makeSampleWorkspace({
@@ -384,6 +401,8 @@ test('v2 label printing guards: registered route, zero legacy controls/brand nam
   assert.ok(pageSrc.includes('handleUploadTemplate') && pageSrc.includes('handleConfirmDeleteTemplate'), 'LabelPrintingPageV2 must manage template upload/replace/delete inline');
   assert.ok(pageSrc.includes('workspaceMatchesKind'), 'LabelPrintingPageV2 must gate upload/missing-template actions on workspaceMatchesKind');
   assert.ok(pageSrc.includes("activeTemplate ? (activeTemplate.careWidth ?? '') : pendingCareWidth"), 'LabelPrintingPageV2 must not let stale pendingCareWidth override an existing null-width template');
+  assert.ok(pageSrc.includes('careWidth: template.careWidth ?? null') && pageSrc.includes('careWidth: editSession.careWidth ?? null'), 'LabelPrintingPageV2 must preserve careWidth in LabelBarTenderEditSession across BarTender local edits');
+  assert.ok(pageSrc.includes('const nextWidth = rawVal === UNSET_CARE_WIDTH ? \'\' : rawVal.trim()') && pageSrc.includes('careWidth: nextWidth || null'), 'LabelPrintingPageV2 careWidth dropdown must allow selecting 未标注 to clear care_width');
   assert.doesNotMatch(pageSrc, /placeholder="0"/, 'Matrix quantity inputs must default to blank instead of placeholder 0');
   assert.ok(modalSrc.includes('showProductCol'), 'LabelPrintModalV2 must hide redundant product column on single-product batches');
   assert.match(cssSrc, /\.lbl-drawer\s+\.nj-select\.arco-select:not\(\.nj-select--inline\)\s+\.arco-select-view/, 'Drawer selects must use unified V2 white-bordered form surface');
@@ -405,13 +424,15 @@ test('v2 label printing guards: registered route, zero legacy controls/brand nam
   assert.equal(getDefaultModelPlaceholder('女装尺码组', 'TOP', '无尺码'), '可留空');
   assert.equal(getDefaultModelPlaceholder('男装上衣', 'TOP', '175/L'), '如 175/92A');
 
-  for (const docModal of [
+  const docModal = 'apps/web/src/v2/pages/labels/DocumentLabelModalHostV2.tsx';
+  const docModalSrc = fs.readFileSync(path.join(root, docModal), 'utf8');
+  assert.ok(docModalSrc.includes('LabelPrintModalV2'), `${docModal} must use LabelPrintModalV2`);
+  assert.ok(!docModalSrc.includes("from '../../../app/runtime/labels/label-print-modal.tsx'"), `${docModal} should not import legacy LabelPrintModal`);
+  for (const retiredDuplicate of [
     'apps/web/src/v2/pages/transfer/TransferLabelModalV2.tsx',
     'apps/web/src/v2/pages/purchase/PurchaseLabelModalV2.tsx',
     'apps/web/src/v2/pages/sales/SalesLabelModalV2.tsx',
   ]) {
-    const src = fs.readFileSync(path.join(root, docModal), 'utf8');
-    assert.ok(src.includes('LabelPrintModalV2'), `${docModal} must use LabelPrintModalV2`);
-    assert.ok(!src.includes("from '../../../app/runtime/labels/label-print-modal.tsx'"), `${docModal} should not import legacy LabelPrintModal`);
+    assert.equal(fs.existsSync(path.join(root, retiredDuplicate)), false, `${retiredDuplicate} must stay deleted in favor of DocumentLabelModalHostV2`);
   }
 });

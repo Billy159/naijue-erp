@@ -1,6 +1,6 @@
 import { salesInputMoney } from '../../../sales/commands/form-model.ts';
 import type { SalesDetailDto } from '../../../sales/contracts.ts';
-import { salesExchangeSummary, salesQuantitySummary, salesSignedFlowSummary } from '../../../sales/detail-summary.ts';
+import { salesExchangeSummary, salesQuantitySummary, salesSignedFlowSummary } from '../../../documents/sales-detail-summary.ts';
 import { SalesDetailCategoryFooter } from './SalesCategoryCell.tsx';
 import type { SalesEditableFooterStats } from './SalesEditableBodyV2.tsx';
 import { formatMinorToYuan, isCurrentPureReturn } from './sales-v2-core.ts';
