@@ -14,7 +14,6 @@ import {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-const hash8Upper = bytes => sha256(bytes).slice(0, 8).toUpperCase();
 const relative = filename => path.relative(root, filename).split(path.sep).join('/');
 const json = value => JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e').replaceAll('&', '\\u0026');
 const attribute = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
@@ -247,11 +246,8 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
   };
   await writeFile(path.join(outdir, 'metafile.json'), JSON.stringify(mergedMetafile, null, 2) + '\n');
 
-  const v2CssBytes = await readFile(path.join(outdir, 'v2.css'));
-  const v2JsBytes = await readFile(path.join(outdir, 'v2.js'));
-  const portable = checked.http.originMode === 'same-origin';
-  const v2CssHref = attribute(portable ? `/assets/immutable/v2-${hash8Upper(v2CssBytes)}.css` : releaseAssetReference(checked, 'v2.css'));
-  const v2JsHref = attribute(portable ? `/assets/immutable/v2-${hash8Upper(v2JsBytes)}.js` : releaseAssetReference(checked, 'v2.js'));
+  const v2CssHref = attribute(releaseAssetReference(checked, 'v2.css'));
+  const v2JsHref = attribute(releaseAssetReference(checked, 'v2.js'));
 
   const serializedConfig = json({ configuration: serializeHostConfiguration(checked) });
   const apiBaseJson = json(checked.http.basePath);
