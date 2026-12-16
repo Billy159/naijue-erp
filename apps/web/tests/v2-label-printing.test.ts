@@ -9,11 +9,15 @@ import {
   MAX_PRINT_BATCH_SKUS,
   applyExcelReferenceToDefaultDraft,
   applyStandardPresetToDraft,
+  buildEffectiveSizeDraft,
+  buildOverrideSaveItems,
   bumpAllActiveQtyByTwo,
   canManageLabelTemplates,
   computeMatrixSummary,
   countConfiguredDefaultSizes,
   detectActiveSizeScheme,
+  detectEffectiveSizeScheme,
+  formatEffectiveSizePreview,
   formatFitColumnHeading,
   formatLabelPrintingRouteHash,
   formatOverridePreviewText,
@@ -23,6 +27,7 @@ import {
   isValidQtyText,
   parseLabelPrintingRouteHash,
   pickSampleForTemplate,
+  resolveFitGroupDefaultDraft,
   sortLabelPrintBatchItems,
 } from '../src/v2/pages/labels/labels-core.ts';
 
@@ -311,6 +316,66 @@ test('draft dirty detection, sample selection, and override preview work accurat
     detectActiveSizeScheme(menSizes, 'A版', { ...alphaDraft, s160: { offlineModel: '160/82A', offlineSpec: 'XS' } }),
     'CUSTOM',
   );
+
+  // WYSIWYG effective-draft helpers: group-default resolution, scheme detection, and save payload diffing
+  const groupDef = {
+    s160: { offlineModel: '160/80A', offlineSpec: '44' },
+    s165: { offlineModel: '165/84A', offlineSpec: '46' },
+    sfree: { offlineModel: '', offlineSpec: '无尺码' },
+  };
+  assert.equal(detectEffectiveSizeScheme(menSizes, 'A版', groupDef, groupDef), 'GROUP_DEFAULT');
+  const alphaEffective = applyStandardPresetToDraft('MEN_TOP_ALPHA', 'A版', menSizes, { ...groupDef }).next;
+  assert.equal(detectEffectiveSizeScheme(menSizes, 'A版', alphaEffective, groupDef), 'MEN_TOP_ALPHA');
+  assert.equal(
+    detectEffectiveSizeScheme(menSizes, 'A版', { ...groupDef, s160: { offlineModel: '160/80A', offlineSpec: '' } }, groupDef),
+    'CUSTOM',
+  );
+  const saveSame = buildOverrideSaveItems(menSizes, groupDef, groupDef);
+  assert.equal(saveSame.allMatchDefault, true);
+  const saveCleared = buildOverrideSaveItems(
+    menSizes,
+    { ...groupDef, s160: { offlineModel: '160/80A', offlineSpec: '' }, s165: { offlineModel: '165/86A', offlineSpec: '46' } },
+    groupDef,
+  );
+  assert.equal(saveCleared.allMatchDefault, false);
+  assert.deepEqual(saveCleared.items[0], { sizeId: 's160', offlineModel: '', offlineSpec: '-' });
+  assert.deepEqual(saveCleared.items[1], { sizeId: 's165', offlineModel: '165/86A', offlineSpec: '' });
+  assert.deepEqual(saveCleared.items[2], { sizeId: 'sfree', offlineModel: '', offlineSpec: '' });
+  assert.equal(formatEffectiveSizePreview('160/80A', '44', '160/XS'), '160/80A(44)');
+  assert.equal(formatEffectiveSizePreview('160/80A', '', '160/XS'), '160/80A');
+  assert.equal(formatEffectiveSizePreview('', '', '160/XS'), '160/XS');
+
+  const resolvedDef = resolveFitGroupDefaultDraft(
+    makeSampleWorkspace({
+      sizeGroupId: 'sg-men-top',
+      garmentScope: 'TOP',
+      sizes: [{ sizeId: 'sz-170', sizeCode: '170', sizeName: '170/M', displayOrder: 1 }],
+    }),
+    [{
+      sizeGroupId: 'sg-men-top',
+      sizeGroupName: '男装上衣',
+      sizes: [{ sizeId: 'sz-170', sizeCode: '170', sizeName: '170/M', displayOrder: 1 }],
+      fits: [{ fitId: 'f-a', fitName: 'A版' }],
+      mappings: [
+        { fitId: null, garmentScope: 'ALL', sizeId: 'sz-170', offlineModel: '170/88A', offlineSpec: '48' },
+        { fitId: 'f-a', garmentScope: 'TOP', sizeId: 'sz-170', offlineModel: '170/90A', offlineSpec: '48T' },
+      ],
+    }],
+    'f-a',
+  );
+  assert.deepEqual(resolvedDef['sz-170'], { offlineModel: '170/90A', offlineSpec: '48T' });
+  const effBase = buildEffectiveSizeDraft(
+    makeSampleWorkspace({
+      sizes: [{ sizeId: 'sz-170', sizeCode: '170', sizeName: '170/M', displayOrder: 1 }],
+      fitSizeMappings: [{
+        fitId: 'f-a',
+        fitName: 'A版',
+        items: [{ sizeId: 'sz-170', sizeName: '170/M', offlineModel: '170/88A', offlineSpec: '48', overrideModel: '', overrideSpec: '', isOverridden: false, sampleBarcode: null }],
+      }],
+    }),
+    'f-a',
+  );
+  assert.deepEqual(effBase['sz-170'], { offlineModel: '170/88A', offlineSpec: '48' });
   assert.equal(
     countConfiguredDefaultSizes({
       sizeGroupId: 'sg-1',
@@ -394,10 +459,15 @@ test('v2 label printing guards: registered route, zero legacy controls/brand nam
   const tplDrawerSrc = fs.readFileSync(path.join(labelsDir, 'ProductTemplateDrawerV2.tsx'), 'utf8');
   assert.ok(tplDrawerSrc.includes('特例配置'), 'ProductTemplateDrawerV2 must act as the focused 特例配置 drawer');
   assert.ok(tplDrawerSrc.includes('GROUP_DEFAULT'), 'ProductTemplateDrawerV2 must include size-group default in the scheme selector');
-  assert.ok(tplDrawerSrc.includes('编辑特例'), 'ProductTemplateDrawerV2 must default to read-only table with 编辑特例 toggle');
+  assert.ok(tplDrawerSrc.includes('编辑特例'), 'ProductTemplateDrawerV2 must default to read-only table with 编辑特例 button in footer');
+  assert.ok(!tplDrawerSrc.includes('完成编辑'), 'ProductTemplateDrawerV2 must use clean 2-state 编辑特例 -> 取消/保存 flow without 完成编辑');
+  assert.ok(!tplDrawerSrc.includes('填 - 清空'), 'ProductTemplateDrawerV2 must use WYSIWYG blank clearing instead of - sentinel instructions');
   assert.ok(!tplDrawerSrc.includes('value=""'), 'ProductTemplateDrawerV2 must not render an empty-value UiSelect that looks unfilled');
   assert.ok(!tplDrawerSrc.includes('模板配置'), 'Template management must live directly on LabelPrintingPageV2, not inside the override drawer');
   assert.ok(pageSrc.includes('特例配置'), 'LabelPrintingPageV2 must expose 特例配置 drawer entry');
+  assert.ok(pageSrc.includes('打开模板') && pageSrc.includes('重新上传'), 'LabelPrintingPageV2 must label template actions 打开模板 and 重新上传');
+  assert.ok(!pageSrc.includes('查看模板'), 'LabelPrintingPageV2 must omit removed 查看模板 button');
+  assert.ok(pageSrc.includes('uploadBarTenderEdit') && pageSrc.includes('lastSyncedSha256'), 'LabelPrintingPageV2 must auto-upload debounced BarTender saves');
   assert.ok(pageSrc.includes('handleUploadTemplate') && pageSrc.includes('handleConfirmDeleteTemplate'), 'LabelPrintingPageV2 must manage template upload/replace/delete inline');
   assert.ok(pageSrc.includes('workspaceMatchesKind'), 'LabelPrintingPageV2 must gate upload/missing-template actions on workspaceMatchesKind');
   assert.ok(pageSrc.includes("activeTemplate ? (activeTemplate.careWidth ?? '') : pendingCareWidth"), 'LabelPrintingPageV2 must not let stale pendingCareWidth override an existing null-width template');
@@ -405,6 +475,11 @@ test('v2 label printing guards: registered route, zero legacy controls/brand nam
   assert.ok(pageSrc.includes('const nextWidth = rawVal === UNSET_CARE_WIDTH ? \'\' : rawVal.trim()') && pageSrc.includes('careWidth: nextWidth || null'), 'LabelPrintingPageV2 careWidth dropdown must allow selecting 未标注 to clear care_width');
   assert.doesNotMatch(pageSrc, /placeholder="0"/, 'Matrix quantity inputs must default to blank instead of placeholder 0');
   assert.ok(modalSrc.includes('showProductCol'), 'LabelPrintModalV2 must hide redundant product column on single-product batches');
+  assert.ok(modalSrc.includes('allVisibleCompleted') && modalSrc.includes('再次打印'), 'LabelPrintModalV2 must remain clickable for re-printing after a batch completes');
+  assert.match(modalSrc, /reconcileAttemptedJobs\(ctrl\.signal,\s*printedCounts,\s*activeSessionId\)[\s\S]*?if\s*\(isReprint\)/, 'LabelPrintModalV2 must reconcile attempted jobs before resetting counts for re-print');
+  assert.doesNotMatch(pageSrc, /setInterval\([\s\S]*?pollLabelBarTenderEdit/, 'LabelPrintingPageV2 must use non-overlapping setTimeout polling for BarTender auto-upload');
+  assert.doesNotMatch(tplDrawerSrc, /readDefaultSizeMappings\(\)\.catch/, 'ProductTemplateDrawerV2 must not swallow readDefaultSizeMappings failures');
+  assert.match(cssSrc, /\.lbl-matrix-surface\s*\{[^}]*border-bottom:\s*0/, 'Matrix frame must sit flush against bottom footer bar matching Inventory');
   assert.match(cssSrc, /\.lbl-drawer\s+\.nj-select\.arco-select:not\(\.nj-select--inline\)\s+\.arco-select-view/, 'Drawer selects must use unified V2 white-bordered form surface');
   const defaultsDrawerSrc = fs.readFileSync(path.join(labelsDir, 'SizeDefaultsDrawerV2.tsx'), 'utf8');
   assert.ok(defaultsDrawerSrc.includes('尺码组+版型+上下装'), 'SizeDefaultsDrawerV2 footer must document garmentScope priority');

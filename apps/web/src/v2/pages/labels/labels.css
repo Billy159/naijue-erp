@@ -52,12 +52,12 @@
 .lbl-status-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--nj-action-gap); flex-shrink: 0; }
 .lbl-toolbar-sep { width: 1px; height: 16px; background: var(--nj-color-border); margin: 0 2px; }
 .lbl-inline-warn-wrap { flex-shrink: 0; padding: 0 var(--nj-page-inset) var(--nj-space-10); }
-.lbl-matrix-stage { flex: 1; min-height: 0; padding: 0 var(--nj-page-inset) var(--nj-space-14); display: flex; flex-direction: column; overflow: hidden; }
-.lbl-matrix-surface { flex: 0 1 auto; max-height: 100%; min-width: 0; overflow: auto; scrollbar-gutter: stable; border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-control); background: var(--nj-color-surface); }
+.lbl-matrix-stage { flex: 1; min-height: 0; padding: 0 var(--nj-page-inset) 0; display: flex; flex-direction: column; overflow: hidden; }
+.lbl-matrix-surface { flex: 1; min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; border: 1px solid var(--nj-color-border); border-bottom: 0; border-radius: var(--nj-radius-control) var(--nj-radius-control) 0 0; background: var(--nj-color-surface); }
 .lbl-matrix-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--nj-font-size-body); font-variant-numeric: tabular-nums; }
 .lbl-matrix-table th,
 .lbl-matrix-table td { border-bottom: 1px solid var(--nj-color-border-row); border-right: 1px solid var(--nj-color-border-row); padding: 10px 6px; text-align: center; vertical-align: middle; white-space: nowrap; }
-.lbl-matrix-table tbody tr:last-child td { border-bottom: 0; }
+.lbl-matrix-table tbody tr:last-child td { border-bottom: 1px solid var(--nj-color-border-row); }
 .lbl-matrix-table th:last-child,
 .lbl-matrix-table td:last-child { border-right: 0; }
 .lbl-matrix-table thead th { position: sticky; top: 0; z-index: 2; background: var(--nj-color-surface-header); color: var(--nj-color-text-secondary); font-weight: var(--nj-font-weight-semibold); border-bottom: 1px solid var(--nj-color-border); height: 36px; padding-block: var(--nj-space-6); }
