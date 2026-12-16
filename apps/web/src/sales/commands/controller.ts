@@ -99,7 +99,7 @@ export class SalesCommandWorkspace {
       if (!editor.draft || header && header.status !== 'DRAFT' || editor.mode === 'EXISTING' && !header || editor.mode === 'EXISTING' && !this.hasDirtyDraft) return false;
     } else {
       if (!header || header.status !== (action === 'UNAPPROVE' ? 'APPROVED' : 'DRAFT')) return false;
-      if (this.hasDirtyDraft) { this.#notice('请先保存修改，再执行审核或作废。'); return false; }
+      if (this.hasDirtyDraft) { this.#notice('请先保存修改，再执行审核或删除。'); return false; }
       if (action === 'APPROVE') {
         try { draftFromSalesDetail(detail!, !this.ordinaryDocuments); } catch { this.#notice('已保存单据缺少明确价格事实或原付款方式编号，无法审核。'); return false; }
       }

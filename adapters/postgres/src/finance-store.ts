@@ -402,7 +402,7 @@ export class PostgresFinanceStore implements FinanceStore {
           )).rows;
           requireDomain(existingRows.length === 1, "FINANCE_NOT_FOUND", "单据不存在");
           const existing = existingRows[0]!;
-          requireDomain(existing.status !== "VOID", "FINANCE_STATUS_CONFLICT", "已作废单据不能修改");
+          requireDomain(existing.status !== "VOID", "FINANCE_STATUS_CONFLICT", "已删除单据不能修改");
           if (targetStatus === "DRAFT") {
             requireDomain(existing.status === "DRAFT", "FINANCE_STATUS_CONFLICT", "已入账单据不能退回草稿，请直接保存修改");
           }
@@ -601,7 +601,7 @@ export class PostgresFinanceStore implements FinanceStore {
         requireDomain(currentStatus === "DRAFT", "FINANCE_STATUS_CONFLICT", "仅草稿状态可以入账");
         nextStatus = "APPROVED";
       } else {
-        requireDomain(currentStatus !== "VOID", "FINANCE_STATUS_CONFLICT", "该单据已作废");
+        requireDomain(currentStatus !== "VOID", "FINANCE_STATUS_CONFLICT", "该单据已删除");
         nextStatus = "VOID";
       }
 

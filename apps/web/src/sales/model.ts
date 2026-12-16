@@ -4,7 +4,7 @@ import { LatestQuery } from '../loading/latest-query.ts';
 import type { ReadScope } from '../loading/read-scope.ts';
 import type { SalesDetailDto, SalesDetailQuery, SalesFilterDraft, SalesListDto, SalesListQuery, SalesQueryPageSize, SalesReader } from './contracts.ts';
 
-export const salesStatusLabels: Readonly<Record<DocumentStatus, string>> = { DRAFT: '未审核', APPROVED: '已审核', VOID: '已作废' };
+export const salesStatusLabels: Readonly<Record<DocumentStatus, string>> = { DRAFT: '未审核', APPROVED: '已审核', VOID: '已删除' };
 export const salesTypeLabels: Readonly<Record<SalesBusinessType, string>> = { SALE: '销售', RETURN: '退货', EXCHANGE: '换货' };
 export const salesTypeGroupLabels = { SALE: '销售', RETURN_EXCHANGE: '退货/换货' } as const;
 export const salesPageSizes = [20, 50, 100, 200] as const;

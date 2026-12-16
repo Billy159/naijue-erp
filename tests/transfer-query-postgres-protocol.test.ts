@@ -141,7 +141,7 @@ test("transfer pg query: explicit all and restrictive account/endpoint clauses r
             } }, { sql: /^SELECT h.id/, rows: [] }, commit()]);
     await reader(client).readList(read(parameters(), granted));
     client.done();
-    const all = new ProtocolClient([begin(), { sql: /WHERE TRUE$/, rows: [{ exact_total: "0" }], inspect(values) { assert.deepEqual(values, []); } }, { sql: /WHERE TRUE\s+ORDER BY/, rows: [] }, commit()]);
+    const all = new ProtocolClient([begin(), { sql: /WHERE TRUE AND h\.status <> 'VOID'$/, rows: [{ exact_total: "0" }], inspect(values) { assert.deepEqual(values, []); } }, { sql: /WHERE TRUE AND h\.status <> 'VOID'\s+ORDER BY/, rows: [] }, commit()]);
     await reader(all).readList(read(parameters(), { kind: "all" }));
     all.done();
 });

@@ -93,13 +93,7 @@ export function TransferReadBodyV2(p: {
       </div>
 
       <div className="td-alerts">
-        {isVoid ? (
-          <UiAlertBar tone="warning" label="已作废">
-            {p.canPrintLabels
-              ? '此单已作废，仅可查看与打印，不支持修改、审核、导出银泰模版或打印吊牌。'
-              : '此单已作废，仅可查看与打印，不支持修改、审核或导出银泰模版。'}
-          </UiAlertBar>
-        ) : null}
+        {isVoid ? <UiAlertBar tone="warning" label="已删除">{p.canPrintLabels ? '此单已删除，仅可查看历史记录，不支持修改、审核、导出银泰模版或打印吊牌。' : '此单已删除，仅可查看历史记录，不支持修改、审核或导出银泰模版。'}</UiAlertBar> : null}
       </div>
 
       <div className="td-stage">

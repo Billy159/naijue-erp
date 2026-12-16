@@ -274,7 +274,8 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
         if (!list.includes(sname)) list.push(sname);
       }
     }
-    const trDraft = !restrictHallId ? (await this.query(`SELECT id,number FROM naijue_erp.transfer_header WHERE status='DRAFT' AND (id=$1::uuid OR id IN (SELECT target_id FROM naijue_erp.operation_receipt WHERE request_key LIKE $2 AND target_id IS NOT NULL)) ORDER BY (id=$1::uuid) DESC,created_at DESC NULLS LAST,id DESC LIMIT 1`, [r.linked_transfer_id ? String(r.linked_transfer_id) : null, `replenish-transfer-${String(r.id)}-%`])).rows[0] : undefined;
+    const trLinked = !restrictHallId ? (await this.query(`SELECT id,number,status FROM naijue_erp.transfer_header WHERE status IN ('DRAFT','APPROVED') AND (id=$1::uuid OR id IN (SELECT target_id FROM naijue_erp.operation_receipt WHERE request_key LIKE $2 AND target_id IS NOT NULL)) ORDER BY (id=$1::uuid) DESC,(status='DRAFT') DESC,created_at DESC NULLS LAST,id DESC LIMIT 1`, [r.linked_transfer_id ? String(r.linked_transfer_id) : null, `replenish-transfer-${String(r.id)}-%`])).rows[0] : undefined;
+    const trDraft = trLinked && String(trLinked.status) === "DRAFT" ? trLinked : undefined;
     const lines: ReplenishmentLineDto[] = lr.rows.map(l => {
       const pid = String(l.product_id), sgSizes = sizesByProd.get(pid);
       return { id: String(l.id), lineNo: Number(l.line_no), skuId: String(l.sku_id), productId: pid, quantity: Number(l.quantity), productCode: String(l.product_code_snapshot), productName: String(l.product_name_snapshot), categoryName: l.category_name_snapshot ? String(l.category_name_snapshot) : null, colorName: String(l.color_name_snapshot), fitName: l.fit_name_snapshot ? String(l.fit_name_snapshot) : null, sizeName: String(l.size_name_snapshot), sourceStock: l.source_stock === null || l.source_stock === undefined ? null : String(l.source_stock), ...(sgSizes?.length ? { sizeGroupSizes: sgSizes } : {}) };
@@ -282,7 +283,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
     const st = String(r.status) as ReplenishmentOrderDetailDto["status"], ps = String(r.print_status) as ReplenishmentOrderDetailDto["printStatus"], readyAt = toIso(r.print_ready_at), nowMs = new Date(this.now()).getTime();
     const claimTtlMs = String(r.print_claim_source ?? "").startsWith("MANUAL_V2:") ? 900_000 : 120_000;
     const printClaimed = ps === "PENDING" && Boolean(r.print_claimed_at) && toMs(r.print_claimed_at) > nowMs - claimTtlMs;
-    return { id: String(r.id), number: String(r.number), businessDate: String(r.business_date), hallId: String(r.hall_id), storeName: String(r.store_name_snapshot), authorName: String(r.author_name), source: String(r.source) as ReplenishmentOrderDetailDto["source"], status: st, note: r.note ? String(r.note) : "", totalQuantity: lines.reduce((a, b) => a + b.quantity, 0), categories: sumCats(lines), printReadyAt: readyAt, printStatus: ps, printClaimed, printedAt: r.printed_at ? toIso(r.printed_at) : null, printCount: Number(r.print_count ?? 0), canWithdraw: st === "PENDING" && ps === "PENDING" && nowMs < toMs(r.print_ready_at), trackings: parseTrackings(r.trackings), createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at), sourceWarehouseId: cfg.sourceWarehouseId, sourceWarehouseName: cfg.sourceWarehouseName, targetWarehouseId: r.target_warehouse_id ? String(r.target_warehouse_id) : null, linkedTransferDraftId: trDraft ? String(trDraft.id) : null, linkedTransferDraftNumber: trDraft ? String(trDraft.number) : null, lines };
+    return { id: String(r.id), number: String(r.number), businessDate: String(r.business_date), hallId: String(r.hall_id), storeName: String(r.store_name_snapshot), authorName: String(r.author_name), source: String(r.source) as ReplenishmentOrderDetailDto["source"], status: st, note: r.note ? String(r.note) : "", totalQuantity: lines.reduce((a, b) => a + b.quantity, 0), categories: sumCats(lines), printReadyAt: readyAt, printStatus: ps, printClaimed, printedAt: r.printed_at ? toIso(r.printed_at) : null, printCount: Number(r.print_count ?? 0), canWithdraw: st === "PENDING" && ps === "PENDING" && nowMs < toMs(r.print_ready_at), trackings: parseTrackings(r.trackings), createdAt: toIso(r.created_at), updatedAt: toIso(r.updated_at), sourceWarehouseId: cfg.sourceWarehouseId, sourceWarehouseName: cfg.sourceWarehouseName, targetWarehouseId: r.target_warehouse_id ? String(r.target_warehouse_id) : null, linkedTransferDraftId: trDraft ? String(trDraft.id) : null, linkedTransferDraftNumber: trDraft ? String(trDraft.number) : null, linkedTransferNumber: trLinked ? String(trLinked.number) : null, lines };
   }
   async withdrawOrder(orderId: string, restrictHallId: string | null, requireSource?: "ERP" | "WECHAT"): Promise<ReplenishmentOrderDetailDto> {
     const detail = await this.getOrderDetail(orderId, restrictHallId, true);
@@ -298,6 +299,20 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       throw new ReplenishmentError("CANNOT_WITHDRAW", "仓库已开始打单配货或已过可撤回时间，无法撤回", 409);
     }
     return { ...detail, status: "WITHDRAWN", canWithdraw: false };
+  }
+  async deleteOrder(orderId: string): Promise<{ readonly id: string; readonly number: string }> {
+    if (this.activeTransferCreates.has(orderId)) throw new ReplenishmentError("TRANSFER_BUSY", "另一操作员正在为本补货单生成调拨草稿，请稍候再试", 409);
+    const nowIso = this.now(), client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const row = (await client.query(`SELECT id,number,status,transfer_claim_key,transfer_claim_at FROM naijue_erp.replenishment_order WHERE id=$1 FOR UPDATE`, [orderId])).rows[0];
+      if (!row || String(row.status) === "WITHDRAWN") throw new ReplenishmentError("NOT_FOUND", "补货单不存在或已删除", 404);
+      if (String(row.status) !== "PENDING") throw new ReplenishmentError("CANNOT_DELETE", "已发货的补货单请先退回待处理后再删除", 409);
+      if (row.transfer_claim_key && row.transfer_claim_at && toMs(row.transfer_claim_at) > new Date(nowIso).getTime() - 120_000) throw new ReplenishmentError("TRANSFER_BUSY", "另一操作员正在为本补货单生成调拨草稿，请稍候再试", 409);
+      await client.query(`UPDATE naijue_erp.replenishment_order SET status='WITHDRAWN',print_claimed_at=NULL,print_claim_source=NULL,transfer_claim_key=NULL,transfer_claim_at=NULL,updated_at=GREATEST($2::timestamptz,clock_timestamp()) WHERE id=$1 AND status='PENDING'`, [orderId, nowIso]);
+      await client.query("COMMIT");
+      return { id: String(row.id), number: String(row.number) };
+    } catch (err) { await client.query("ROLLBACK").catch(() => {}); throw err; } finally { client.release(); }
   }
   async shipOrders(orderIds: readonly string[], trackings: readonly ReplenishmentTrackingItem[], actorAccountId: string, expectedStatus?: "PENDING" | "COMPLETED", expectedTrackingNos?: readonly string[], expectedUpdatedAtById?: Readonly<Record<string, string>>): Promise<{ readonly updatedCount: number }> {
     const ids = [...new Set(orderIds.map(s => s.trim()).filter(Boolean))];
@@ -389,7 +404,7 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
       const draftRow = (await this.query(`SELECT h.id,h.number,h.status,h.business_date::text AS business_date,h.from_warehouse_id,h.to_warehouse_id,COALESCE((SELECT json_agg(json_build_object('sku_id',l.sku_id,'quantity',l.quantity)) FROM naijue_erp.transfer_line l WHERE l.transfer_id=h.id AND l.is_current=true),'[]'::json) AS lines_json FROM naijue_erp.transfer_header h WHERE h.status IN ('DRAFT','APPROVED') AND (h.id=$1::uuid OR h.id IN (SELECT target_id FROM naijue_erp.operation_receipt WHERE request_key LIKE $2 AND target_id IS NOT NULL)) ORDER BY (h.id=$1::uuid) DESC,h.created_at DESC NULLS LAST,h.id DESC LIMIT 1`, [storedLinkedId ?? fresh.linkedTransferDraftId ?? null, savePrefix])).rows[0];
       if (draftRow) {
         if (String(draftRow.status) === "APPROVED") {
-          throw new ReplenishmentError("TRANSFER_APPROVED", `本补货单已生成并审核调拨单（${String(draftRow.number)}），不可重复转调拨单；如需重做请先弃审并作废原调拨单`, 409);
+          throw new ReplenishmentError("TRANSFER_APPROVED", `本补货单已生成并审核调拨单（${String(draftRow.number)}），不可重复转调拨单；如需重做请先弃审并删除原调拨单`, 409);
         }
         const dl = Array.isArray(draftRow.lines_json) ? (draftRow.lines_json as readonly { sku_id?: unknown; quantity?: unknown }[]) : [];
         const dSig = dl.map(x => `${String(x.sku_id).trim().toLowerCase()}:${Number(x.quantity)}`).sort().join(",");
@@ -398,13 +413,13 @@ export class PostgresReplenishmentStore implements ReplenishmentStorePort {
           claimed = false;
           return { transferId: String(draftRow.id), reused: true };
         }
-        throw new ReplenishmentError("TRANSFER_EXISTS", `本补货单已有关联的未审核调拨草稿（${String(draftRow.number)}），请先在调拨单中修改或作废后再重新生成`, 409);
+        throw new ReplenishmentError("TRANSFER_EXISTS", `本补货单已有关联的未审核调拨草稿（${String(draftRow.number)}），请先在调拨单中修改或删除后再重新生成`, 409);
       }
       const note = `由补货单 ${fresh.number} 生成${fresh.note ? `；${fresh.note}` : ""}`.slice(0, 200);
       const res = await executeSave({ requestKey: saveKey, businessDate: fresh.businessDate, fromWarehouseId, toWarehouseId, note, lines: normLines });
       const liveSt = (await this.query(`SELECT status FROM naijue_erp.transfer_header WHERE id=$1`, [res.transferId])).rows[0]?.status;
       if (String(liveSt ?? "") === "VOID") {
-        throw new ReplenishmentError("TRANSFER_VOIDED", "原调拨单草稿已被作废，请重新点击生成", 409);
+        throw new ReplenishmentError("TRANSFER_VOIDED", "原调拨单草稿已被删除，请重新点击生成", 409);
       }
       await this.query(`UPDATE naijue_erp.replenishment_order SET linked_transfer_id=$2::uuid,transfer_claim_key=NULL,transfer_claim_at=NULL WHERE id=$1 AND status<>'WITHDRAWN'`, [orderId, res.transferId]);
       claimed = false;

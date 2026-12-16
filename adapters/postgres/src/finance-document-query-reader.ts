@@ -49,8 +49,8 @@ export async function listFinanceDocuments(query: PgQuery, q: FinanceDocumentLis
   if (q.docKinds && q.docKinds.length > 0) conds.push(`d.doc_kind = ANY(${add(q.docKinds)}::text[])`);
   else if (q.docKind !== "ALL") conds.push(`d.doc_kind = ${add(q.docKind)}`);
 
+  conds.push(`d.status <> 'VOID'`);
   if (q.status !== "ALL") conds.push(`d.status = ${add(q.status)}`);
-  else conds.push(`d.status <> 'VOID'`);
 
   if (q.dateFrom) conds.push(`d.business_date >= ${add(q.dateFrom)}::date`);
   if (q.dateTo) conds.push(`d.business_date <= ${add(q.dateTo)}::date`);

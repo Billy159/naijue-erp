@@ -22,7 +22,7 @@ export interface DocumentOutputSection {
   readonly title: string; readonly columns: readonly string[];
   readonly rows: readonly (readonly (string | null)[])[];
 }
-const statuses = { DRAFT: '未审核', APPROVED: '已审核', VOID: '已作废' } as const;
+const statuses = { DRAFT: '未审核', APPROVED: '已审核', VOID: '已删除' } as const;
 const types = { SALE: '销售', RETURN: '退货', EXCHANGE: '换货' } as const;
 function money(value: string): string {
   const n = BigInt(value), absolute = n < 0n ? -n : n;
@@ -65,7 +65,7 @@ export function salesDocumentOutput(data: SalesDetailDto): DocumentOutput {
         [row[4],row[5],row[6]].map(value=>value??'未记录').join(' / '),
         printSigned(row[7]),row[11]??null,printSigned(row[12])])}),
     slipPrint: buildSalesSlipPrint(data),
-    notes: ['商品与收退款名称为原保存记录；营业厅、客户、营业员和仓库名称为当前资料。', '金额单位：元；未记录的事实标为“未记录”。', ...(h.status === 'VOID' ? ['本单已作废，不计入有效销售。'] : [])],
+    notes: ['商品与收退款名称为原保存记录；营业厅、客户、营业员和仓库名称为当前资料。', '金额单位：元；未记录的事实标为“未记录”。', ...(h.status === 'VOID' ? ['本单已删除，不计入有效销售。'] : [])],
   };
 }
 export function transferDocumentOutput(data: TransferDetailDto): DocumentOutput {
@@ -108,6 +108,6 @@ export function purchaseDocumentOutput(data: PurchaseDetailDto): DocumentOutput 
     }],
     slipPrint: buildPurchaseSlipPrint(data),
     totals: [['进货件数', inQty.toString()], ['退货件数', retQty.toString()], ['净入库件数', netQty.toString()], ['应付净额', money(h.totalAmount)]],
-    notes: ['金额单位：元；供应商、仓库与人员名称为当前资料。', ...(h.status === 'VOID' ? ['本单已作废，不计入有效进货。'] : [])],
+    notes: ['金额单位：元；供应商、仓库与人员名称为当前资料。', ...(h.status === 'VOID' ? ['本单已删除，不计入有效进货。'] : [])],
   };
 }

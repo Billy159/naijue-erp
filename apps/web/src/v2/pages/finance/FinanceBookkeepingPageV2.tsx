@@ -179,7 +179,7 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
         scopeKind: scopeParams.scopeKind, hallId: scopeParams.hallId, search: applied.search, page: 1, pageSize: 0,
       });
       if (res.total > maxRows) showNotice(`当前筛选共 ${res.total} 条，已导出前 ${maxRows} 条；建议缩小日期范围分批导出`);
-      const statusText = (s: FinanceDocumentListItem['status']) => (s === 'DRAFT' ? '草稿' : s === 'VOID' ? '已作废' : '已入账');
+      const statusText = (s: FinanceDocumentListItem['status']) => (s === 'DRAFT' ? '草稿' : s === 'VOID' ? '已删除' : '已入账');
       const rows: string[][] = tab === 'transfers'
         ? [['日期', '单据编号', '状态', '转出账户', '转入账户', '转账金额', '备注'], ...res.items.map(i => [i.businessDate, i.number, statusText(i.status), i.fromAccountName ?? '', i.toAccountName ?? '', i.totalAmount, i.note ?? ''])]
         : [['日期', '单据编号', '状态', '类型', '归属/往来单位', tab === 'expenses' ? '费用项目' : '收入项目', '备注', tab === 'expenses' ? '付款账户' : '收款账户', tab === 'expenses' ? '实付金额' : '实收金额', '单据总额', '抹零'], ...res.items.map(i => [i.businessDate, i.number, statusText(i.status), DOC_KIND_LABELS[i.docKind], scopeDisplay(i), i.categorySummary, i.note ?? '', i.accountSummary, i.settledAmount, i.totalAmount, i.discountAmount])];
@@ -230,7 +230,7 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
     ++openReqSeqRef.current; writeLockRef.current = true; setSaving(true); setDrawerErr(null);
     try {
       await client.executeDocumentCommand({ action: 'VOID', requestKey: makeFinanceRequestKey(), id, expectedVersion: version });
-      showNotice(`已作废单据 ${number ?? ''}`); setConfirmVoid(null); closeEditorClean(tab); await loadRefs(); await latestLoadListRef.current();
+      showNotice(`已删除单据 ${number ?? ''}`); setConfirmVoid(null); closeEditorClean(tab); await loadRefs(); await latestLoadListRef.current();
     } catch (err) { handleErr(err, 'drawer'); } finally { writeLockRef.current = false; setSaving(false); }
   };
 
@@ -338,7 +338,7 @@ export function FinanceBookkeepingPageV2({ session, principal, initialRoute, reg
           onAbandonUncertain={() => { clearPendingDocKey(accountScope, `DOC:${editor.id ?? 'new'}:${editorDirtySnapshot(editor)}`); writeLockRef.current = false; setUncertainAction(null); closeEditorClean(tab); void loadRefs(); void loadList(); }}
         />
       ) : null}
-      <UiModal visible={confirmVoid !== null} unmountOnExit title="确认作废这张单据吗？" width={420} onCancel={() => { if (!saving) setConfirmVoid(null); }} footer={<><UiButton disabled={saving} onClick={() => setConfirmVoid(null)}>取消</UiButton><UiButton type="primary" status="danger" loading={saving} onClick={() => void executeVoid()}>{saving ? '处理中…' : '确认作废'}</UiButton></>}><p className="fin-v2-modal-copy">作废后将立即撤回单据 <strong>{confirmVoid?.number}</strong> 对资金账户余额、往来欠款和经营利润表的影响（后台保留操作留痕）。</p></UiModal>
+      <UiModal visible={confirmVoid !== null} unmountOnExit title="确认删除这张单据吗？" width={420} onCancel={() => { if (!saving) setConfirmVoid(null); }} footer={<><UiButton disabled={saving} onClick={() => setConfirmVoid(null)}>取消</UiButton><UiButton type="primary" status="danger" loading={saving} onClick={() => void executeVoid()}>{saving ? '处理中…' : '确认删除'}</UiButton></>}><p className="fin-v2-modal-copy">删除后将从列表移除单据 <strong>{confirmVoid?.number}</strong>，并立即扣回其对资金账户余额、往来欠款和经营利润表的影响，且不可恢复。</p></UiModal>
       <UiModal visible={discardConfirm !== null} unmountOnExit title="这张财务单据还没保存" width={420} onCancel={() => setDiscardConfirm(null)} footer={<><UiButton onClick={() => setDiscardConfirm(null)}>继续编辑</UiButton><UiButton type="primary" status="danger" onClick={() => { const fn = discardConfirm?.run; setDiscardConfirm(null); fn?.(); }}>放弃修改</UiButton></>}><p className="fin-v2-modal-copy">刚才填写的内容还没存，直接关闭或切换会丢失，要放弃修改吗？</p></UiModal>
     </UiListPage>
   );

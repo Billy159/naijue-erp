@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Message } from '@arco-design/web-react';
 import { effectiveOperationalRole, isSalespersonOnly } from '../../../../../../packages/domain/src/roles.ts';
 import { entityId, quantity } from '../../../../../../packages/domain/src/values.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
@@ -641,12 +642,15 @@ export function TransferDetailDrawerV2(p: {
         } finally {
           if (scope.active) setPreparing(false);
         }
+      } else if (after.result.status === 'VOID') {
+        approveAfterSavePending.current = false; workspace.discardEditor(); setEditing(false); onListChangedRef.current();
+        const num = detailQuery.getSnapshot().success?.data?.document.header.number; Message.success(num ? `调拨单 ${num} 已删除` : '调拨单已删除'); onCloseRef.current();
       } else {
         approveAfterSavePending.current = false;
         await refreshCommitted();
       }
     }
-  }, [scope, workspace, isCreate, approveNewlyCreated, finishCreatedToView, continueSavedApprove, refreshCommitted]);
+  }, [scope, workspace, isCreate, approveNewlyCreated, finishCreatedToView, continueSavedApprove, refreshCommitted, detailQuery]);
 
   const recoverRef = useRef(recover);
   recoverRef.current = recover;
@@ -785,8 +789,10 @@ export function TransferDetailDrawerV2(p: {
       }
       const result = await submitDisplayedAction(data, action);
       if (!scope.active) return;
-      if (result === 'committed') await refreshCommitted();
-      else if (result === 'changed') {
+      if (result === 'committed') {
+        if (action === 'VOID') { workspace.discardEditor(); setEditing(false); onListChangedRef.current(); Message.success(`调拨单 ${data.document.header.number} 已删除`); onCloseRef.current(); return; }
+        await refreshCommitted();
+      } else if (result === 'changed') {
         if (wasEditing) {
           autoEditVersion.current = null;
           setAutoEditRetryEpoch(n => n + 1);
@@ -990,7 +996,7 @@ export function TransferDetailDrawerV2(p: {
         ]
       : []),
     ...(!isCreate && session.reader.readHistory ? [{ key: 'history', label: '操作历史', dividerBefore: collapseOutputIntoMore }] : []),
-    ...(!isCreate && h?.status === 'DRAFT' && canEditDraft ? [{ key: 'void', label: '作废调拨单', danger: true, dividerBefore: true }] : []),
+    ...(!isCreate && h?.status === 'DRAFT' && canEditDraft ? [{ key: 'void', label: '删除调拨单', danger: true, dividerBefore: true }] : []),
   ];
 
   const hasRightPrimaryAction = isCreate
@@ -1153,7 +1159,7 @@ export function TransferDetailDrawerV2(p: {
     : confirm === 'UNAPPROVE'
       ? { title: '确认弃审调拨单', body: `弃审后「${h?.number}」将回滚双方库存变动并回到未审核状态，确认继续吗？`, confirmText: '确认弃审', danger: false }
       : confirm === 'VOID'
-        ? { title: '确认作废调拨单', body: `作废后「${h?.number}」不可恢复，也不可再修改或审核，确认继续吗？`, confirmText: '确认作废', danger: true }
+        ? { title: '确认删除调拨单', body: `删除后「${h?.number}」将从列表移除且不可恢复，确认继续吗？`, confirmText: '确认删除', danger: true }
         : null;
 
   return (

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { Message } from '@arco-design/web-react';
 import type { CurrentFormProduct, CurrentFormSku } from '../../../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
 import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
@@ -651,15 +652,16 @@ export function PurchaseDetailDrawerV2(p: {
   }))), [detail]);
   const handleTerminalRecovered = useCallback((id: string, status: 'APPROVED' | 'VOID') => {
     pendingApproveRef.current = null; pendingVoidRef.current = null; pendingSaveKeyRef.current = null; unconfirmedSaveKeyRef.current = null;
-    setRecoveryOpen(false); setConfirmAction(null);
+    setRecoveryOpen(false); setConfirmAction(null); onListChangedRef.current(isCreate);
     if (!dirtyRef.current) {
-      markClean(); onListChangedRef.current(isCreate);
-      setNotice(status === 'APPROVED' ? (businessTypeRef.current === 'RETURN' ? '采购退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。') : '进货单已作废。');
+      markClean();
+      if (status === 'VOID') { Message.success('进货单已删除'); p.onClose(); return; }
+      setNotice(businessTypeRef.current === 'RETURN' ? '采购退货单已审核，库存已扣减。' : '进货单已审核入库，库存已更新。');
       if (isCreate) onOpenDocumentRef.current(id); else setReloadTick(t => t + 1);
       return;
     }
     setCommittedTerminal({ id, status });
-    setBannerError(status === 'APPROVED' ? '原进货单此前已完成审核，刚才修改的内容未被保存；请先查看已审核单据并弃审后再修改。' : '原进货单此前已作废，刚才修改的内容未被保存。');
+    setBannerError(status === 'APPROVED' ? '原进货单此前已完成审核，刚才修改的内容未被保存；请先查看已审核单据并弃审后再修改。' : '原进货单此前已删除，刚才修改的内容未被保存。');
   }, [isCreate, markClean]);
   const collectDraftLines = () => {
     const loadedSkusByProduct = new Map<string, readonly CurrentFormSku[]>();
@@ -860,7 +862,7 @@ export function PurchaseDetailDrawerV2(p: {
   const doVoid = async () => {
     let target = savedDocRef.current;
     if (!target || busyRef.current || committedTerminal !== null) return;
-    if (scanGuardRef.current.blocked) { setBannerError(scanGuardRef.current.reason || '扫码区尚有未处理完成的条码，请先处理后再作废。'); return; }
+    if (scanGuardRef.current.blocked) { setBannerError(scanGuardRef.current.reason || '扫码区尚有未处理完成的条码，请先处理后再删除。'); return; }
     setBusy(true); busyRef.current = true; setSavingMode('void'); setBannerError(''); setNotice(''); pushLeaveState();
     try {
       if (pendingApproveRef.current) { const rec = await p.client.readReceipt(pendingApproveRef.current.requestKey, p.scope.signal); if (rec) { handleTerminalRecovered(rec.purchaseId, 'APPROVED'); return; } pendingApproveRef.current = null; }
@@ -883,7 +885,7 @@ export function PurchaseDetailDrawerV2(p: {
       await p.client.transition('VOID', voidKey, target.id, target.version, p.scope.signal);
       pendingVoidRef.current = null; pendingSaveKeyRef.current = null; unconfirmedSaveKeyRef.current = null; pendingApproveRef.current = null;
       setConfirmAction(null); setRecoveryOpen(false); setScanOpen(false); markClean(); onListChangedRef.current(false);
-      setNotice('进货单已作废。'); setReloadTick(t => t + 1);
+      Message.success(h?.number ? `进货单 ${h.number} 已删除` : '进货单已删除'); p.onClose();
     } catch (err) {
       if (err instanceof HttpQueryError && err.kind === 'conflict') {
         let existing: PurchaseDetailDto | null = null;
@@ -896,8 +898,8 @@ export function PurchaseDetailDrawerV2(p: {
         if (isDefiniteNonCommit(err)) pendingVoidRef.current = null;
         if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
         else {
-          setBannerError(err instanceof Error ? err.message : '作废失败，请重试。');
-          if (!isDefiniteNonCommit(err) && pendingVoidRef.current) { setRecoveryNotice('刚才网络波动，暂不确定作废是否已生效。可先查一下结果，确认未生效再重试作废。'); setRecoveryOpen(true); }
+          setBannerError(err instanceof Error ? err.message : '删除失败，请重试。');
+          if (!isDefiniteNonCommit(err) && pendingVoidRef.current) { setRecoveryNotice('刚才网络波动，暂不确定删除是否已生效。可先查一下结果，确认未生效再重试删除。'); setRecoveryOpen(true); }
         }
       }
     } finally { setBusy(false); busyRef.current = false; setSavingMode(null); pushLeaveState(); }
@@ -1003,7 +1005,7 @@ export function PurchaseDetailDrawerV2(p: {
     ] : []),
     ...(!isCreate && h && h.status !== 'VOID' ? [{ key: 'labels-care', label: '打印洗水唛', disabled: !canOutput || docLabelLines.length === 0, dividerBefore: collapseOutputIntoMore }] : []),
     ...(!isCreate && h ? [{ key: 'history', label: '操作历史', dividerBefore: collapseOutputIntoMore || h.status !== 'VOID' }] : []),
-    ...(!isCreate && h?.status === 'DRAFT' ? [{ key: 'void', label: '作废进货单', danger: true, dividerBefore: true }] : []),
+    ...(!isCreate && h?.status === 'DRAFT' ? [{ key: 'void', label: '删除进货单', danger: true, dividerBefore: true }] : []),
   ];
   const requestApproveConfirm = () => {
     if (busyRef.current || committedTerminal !== null) return;
@@ -1084,7 +1086,7 @@ export function PurchaseDetailDrawerV2(p: {
     : confirmAction === 'UNAPPROVE'
       ? { title: '确认弃审进货单', body: `弃审后「${h?.number}」将按原明细反向回滚「${detail?.references.warehouseName ?? ''}」库存，单据恢复为未审核草稿并可直接修改，确认继续吗？`, confirmText: '确认弃审', danger: false }
       : confirmAction === 'VOID'
-        ? { title: '确认作废进货单', body: `作废后「${h?.number}」不可恢复，也不能再修改或审核，且不影响当前库存，确认继续吗？`, confirmText: '确认作废', danger: true }
+        ? { title: '确认删除进货单', body: `删除后「${h?.number}」将从列表移除且不可恢复，不影响当前库存，确认继续吗？`, confirmText: '确认删除', danger: true }
         : null;
   return (
     <>
@@ -1122,7 +1124,7 @@ export function PurchaseDetailDrawerV2(p: {
               <div className="td-alerts">
                 {notice ? <UiAlertBar tone="success" label="提示" onClose={() => { setNotice(''); setBusinessTypeFlipUndo(null); }} actions={businessTypeFlipUndo ? <UiButton disabled={busy} onClick={() => { const prev = businessTypeFlipUndo.previousRows; setBusinessType('PURCHASE'); businessTypeRef.current = 'PURCHASE'; rowsRef.current = prev; setRows(prev); setBusinessTypeFlipUndo(null); setNotice('已撤销切换，恢复为「普通采购」及原进货数量。'); }}>撤销切换</UiButton> : undefined}>{notice}</UiAlertBar> : null}
                 {bannerError ? <UiAlertBar tone="danger" label="提示" onClose={() => setBannerError('')} actions={committedTerminal?.status === 'APPROVED' ? <UiButton type="primary" onClick={() => { markClean(); setCommittedTerminal(null); if (isCreate) onOpenDocumentRef.current(committedTerminal.id); else setReloadTick(t => t + 1); }}>查看已审核单据</UiButton> : committedTerminal?.status === 'VOID' ? <UiButton type="primary" onClick={() => { markClean(); setCommittedTerminal(null); p.onClose(); }}>返回进货单列表</UiButton> : undefined}>{bannerError}</UiAlertBar> : null}
-                {!isEditable && h?.status === 'VOID' ? <UiAlertBar tone="warning" label="已作废">此单已作废，仅可查看、打印与导出，不支持修改、审核或打印吊牌。</UiAlertBar> : null}
+                {!isEditable && h?.status === 'VOID' ? <UiAlertBar tone="warning" label="已删除">此单已删除，仅可查看历史记录，不支持修改、审核或打印吊牌。</UiAlertBar> : null}
                 {isEditable && supplierError ? <UiAlertBar tone="warning" label="供应商" actions={<UiButton onClick={retrySuppliers}>重试</UiButton>}>供应商候选读取失败，可点击重试重新加载。</UiAlertBar> : null}
                 {isEditable && warehouseError ? <UiAlertBar tone="warning" label="仓库列表" actions={<UiButton onClick={retryWarehouses}>重试</UiButton>}>仓库候选读取失败，可点击重试重新加载。</UiAlertBar> : null}
                 {isEditable && staffError ? <UiAlertBar tone="warning" label="负责人" actions={<UiButton onClick={retryStaff}>重试</UiButton>}>负责人候选读取失败，可点击重试重新加载。</UiAlertBar> : null}

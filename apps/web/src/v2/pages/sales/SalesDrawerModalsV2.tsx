@@ -71,7 +71,7 @@ export function SalesDrawerModalsV2(p: {
     : p.confirm === 'UNAPPROVE'
       ? { title: '确认弃审销货单', body: `弃审后「${p.docNumber}」将撤回本次库存与结算变动，恢复为未审核并可直接修改，确认继续吗？`, confirmText: '确认弃审', danger: false }
       : p.confirm === 'VOID'
-        ? { title: '确认作废销货单', body: `作废后「${p.docNumber}」不可恢复，也不可再修改或审核，但仍可查看，确认继续吗？`, confirmText: '确认作废', danger: true }
+        ? { title: '确认删除销货单', body: `删除后「${p.docNumber}」将从列表移除且不可恢复，确认继续吗？`, confirmText: '确认删除', danger: true }
         : null;
 
   return (
@@ -341,7 +341,7 @@ export function SalesDrawerModalsV2(p: {
         visible={p.historyOpen}
         documentId={p.docId}
         title={p.docNumber ? `操作历史 · ${p.docNumber}` : '销货单操作历史'}
-        subtitle="仅显示本系统已记录的保存、审核、弃审和作废；旧系统操作记录未必保留。"
+        subtitle="仅显示本系统已记录的保存、审核、弃审和删除；旧系统操作记录未必保留。"
         scope={p.scope}
         {...(p.historyReader?.readHistory && p.docId
           ? {

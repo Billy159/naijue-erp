@@ -163,7 +163,7 @@ test('createTransferYintaiWorkbook rejects VOID transfer details', async () => {
   const base = sampleTransfer(tr1Id, 'AL-2026-12-0132', []);
   const voided: TransferDetailDto = { ...base, document: { ...base.document, header: { ...base.document.header, status: 'VOID' } } };
   const scope = new ReadScope({ accountId: '00000000-0000-4000-8000-000000000081', sessionRevision: '1', permissionRevision: '1' }, 'route-1', null, () => {});
-  await assert.rejects(() => createTransferYintaiWorkbook([voided], scope, {}, scope.signal), /已作废单据不支持导出银泰模版/);
+  await assert.rejects(() => createTransferYintaiWorkbook([voided], scope, {}, scope.signal), /已删除单据不支持导出银泰模版/);
 });
 
 test('buildTransferYintaiRows does not fall back to disabled snapshot barcode when SKU barcodes were read', () => {
