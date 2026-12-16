@@ -503,3 +503,24 @@ test('public /help/sales route serves help-sales.html without auth and caches bu
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('public /m/replenish/ route serves standalone replenish-mobile.html without auth and pre-compresses HTML for gzip/br', async () => {
+  const root = await build(), p = apiDouble(), configuration = config(root);
+  try {
+    const html = `<!doctype html><title>杰威亚补货表</title><style>${'.mrp{color:red}'.repeat(40)}</style><div id="root">杰威亚补货表</div>`;
+    await writeFile(path.join(root, 'replenish-mobile.html'), html);
+    const handle = await createProductionRequestHandler({ api: p.api, configuration });
+    const rawRes = invoke(handle, '/m/replenish/demo-token-123');
+    assert.equal(rawRes.status, 200);
+    assert.equal(rawRes.body, html);
+    assert.equal(rawRes.headers['cache-control'], 'no-store');
+    assert.equal(rawRes.headers['content-encoding'], undefined);
+    const gzRes = invoke(handle, '/m/replenish/demo-token-123', 'GET', '1n5635n614.goho.co', { 'accept-encoding': 'gzip' });
+    assert.equal(gzRes.status, 200);
+    assert.equal(gzRes.headers['content-encoding'], 'gzip');
+    assert.equal(gzRes.headers['cache-control'], 'no-store');
+    assert.deepEqual(p.routed, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

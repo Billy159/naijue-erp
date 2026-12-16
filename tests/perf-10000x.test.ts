@@ -90,7 +90,7 @@ test("installDynamicCompression caches content-addressed Brotli buffers identica
   }
 });
 
-test("V2 production build splits route chunks (<120KB entry), trims Arco CSS, preflights auth, and serves 100% of chunks", async () => {
+test("V2 production build splits route chunks, trims Arco CSS, preflights auth, emits standalone <60KB mobile replenish, and serves 100% of chunks", async () => {
   const temp = await realpath(await mkdtemp(path.join(os.tmpdir(), "nj-perf-10000x-")));
   try {
     const outdir = path.join(temp, "web");
@@ -105,9 +105,14 @@ test("V2 production build splits route chunks (<120KB entry), trims Arco CSS, pr
     const v2Js = fs.statSync(path.join(outdir, "v2.js")).size;
     const v2Css = fs.statSync(path.join(outdir, "v2.css")).size;
     const v2Html = fs.readFileSync(path.join(outdir, "v2.html"), "utf8");
-    assert.ok(v2Js < 120 * 1024, `Expected split v2.js < 120KB, got ${v2Js} bytes`);
+    const replenishMobileJs = fs.statSync(path.join(outdir, "replenish-mobile.js")).size;
+    const replenishMobileHtml = fs.readFileSync(path.join(outdir, "replenish-mobile.html"), "utf8");
+    // Standalone mobile/guide builds no longer share chunks with v2, so esbuild inlines react-dom directly into v2.js (1 fewer desktop hop) while keeping all route chunks split.
+    assert.ok(v2Js < 220 * 1024, `Expected split v2.js < 220KB, got ${v2Js} bytes`);
     assert.ok(v2Css < 650 * 1024, `Expected trimmed v2.css < 650KB, got ${v2Css} bytes`);
     assert.ok(v2Html.includes("__njSessionPrefetch"), "Expected v2.html to start parallel /auth/session preflight");
+    assert.ok(replenishMobileJs < 60 * 1024, `Expected zero-framework replenish-mobile.js < 60KB, got ${replenishMobileJs} bytes`);
+    assert.ok(replenishMobileHtml.includes("__njReplenishPrefetch") && !replenishMobileHtml.includes("nj-startup-card"), "Expected replenish-mobile.html to prefetch without PC splash card");
 
     const hostCfg: ProductionRuntimeConfiguration = {
       schemaVersion: 1, profile: "source-confirmed-native-v1", documentCommands: "DISABLED", publicOrigin: PRODUCTION_PUBLIC_ORIGIN,

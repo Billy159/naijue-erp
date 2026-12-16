@@ -27,7 +27,31 @@ const STARTUP_STYLE =
 const STARTUP_MARKUP =
   '<div id="nj-startup-shell" role="status"><div class="nj-startup-card"><div class="nj-startup-logo" aria-hidden="true">杰</div><div class="nj-startup-name">杰威亚服饰</div><div class="nj-startup-sub">业务管理系统</div><div class="nj-startup-progress" aria-hidden="true"><div class="nj-startup-progress-fill"></div></div><div class="nj-startup-status"><span class="nj-startup-spinner" aria-hidden="true"></span><span>正在加载系统…</span></div></div></div>';
 
-/** Production frontend builder emitting the code-split V2 workbench, public guide, and mobile photo uploader. */
+const REPLENISH_MOBILE_INSTANT_SHELL =
+  '<div class="nj-theme mrp-shell">'
+  + '<div class="mrp-header"><div class="mrp-title">杰威亚补货表</div>'
+  + '<div class="mrp-tabs">'
+  + '<button type="button" class="mrp-tab is-active" onclick="window.__njInitTab=\'form\'"><span class="mrp-tab-title">填补货单</span></button>'
+  + '<button type="button" class="mrp-tab" onclick="window.__njInitTab=\'list\'"><span class="mrp-tab-title"><span>本店进度</span></span></button>'
+  + '</div></div>'
+  + '<div class="mrp-body">'
+  + '<div class="mrp-card"><div class="mrp-grid-2">'
+  + '<div class="mrp-field"><label class="mrp-field-label" for="mrp-store-select">门店 <em class="mrp-req">*</em></label>'
+  + '<div class="mrp-native-select-wrap"><select id="mrp-store-select" aria-label="选择所属门店" class="mrp-native-select is-placeholder" disabled><option value="">加载门店中…</option></select></div></div>'
+  + '<div class="mrp-field"><label class="mrp-field-label" for="mrp-staff-select">营业员（选填）</label>'
+  + '<div class="mrp-native-select-wrap"><select id="mrp-staff-select" aria-label="营业员（选填）" class="mrp-native-select is-placeholder" disabled><option value="">不选（选填）</option></select></div></div>'
+  + '</div></div>'
+  + '<div class="mrp-card"><div class="mrp-search-row">'
+  + '<div class="mrp-search-wrap"><div class="mrp-input-wrap"><input id="mrp-search-input" type="text" autocomplete="off" aria-label="搜索货号" class="mrp-input" placeholder="输入货号查多立方库存"></div></div>'
+  + '<button type="button" class="mrp-btn mrp-btn--secondary" disabled>扫吊牌</button>'
+  + '</div></div>'
+  + '<div class="mrp-card mrp-card--flush"><div class="mrp-cart-head"><strong>已添加补货</strong><span class="mrp-cart-summary">0 款 · 0 件</span></div><div class="mrp-cart-empty">暂未添加商品</div></div>'
+  + '<div class="mrp-card"><div class="mrp-field"><span class="mrp-field-label">备注</span><textarea class="mrp-textarea" rows="2" placeholder="输入备注或辅料需求（可选）" disabled></textarea></div></div>'
+  + '</div>'
+  + '<div class="mrp-footer"><span class="mrp-footer-total">共 0 款 · 合计 0 件</span><button type="button" class="mrp-btn mrp-btn--primary" disabled>提交补货单</button></div>'
+  + '</div>';
+
+/** Production frontend builder emitting the code-split V2 workbench and single-file standalone mobile/guide pages. */
 export async function buildProductionHost({ configuration, outdir, sourceCheckpoint }) {
   const checked = parseProductionHostConfiguration(configuration, BUILD_VALIDATION_ORIGIN);
   if (!path.isAbsolute(outdir ?? '') || !/^[a-f0-9]{40}$/.test(sourceCheckpoint ?? '')) {
@@ -54,17 +78,11 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
     await input(filename);
   }
 
-  const result = await build({
+  const sharedEsbuildOptions = {
     absWorkingDir: root,
-    entryPoints: {
-      v2: 'apps/web/src/v2/bootstrap.tsx',
-      'help-sales': 'apps/web/src/v2/help-sales-bootstrap.tsx',
-      'mobile-photo': 'apps/web/src/mobile-photo/bootstrap.ts',
-    },
     outdir,
     bundle: true,
     preserveSymlinks: true,
-    splitting: true,
     format: 'esm',
     platform: 'browser',
     target: ['chrome86', 'edge86', 'firefox86', 'safari14'],
@@ -119,9 +137,68 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
         });
       },
     }],
+  };
+
+  // Pass 1: Code-split V2 desktop workbench
+  const v2Result = await build({
+    ...sharedEsbuildOptions,
+    entryPoints: {
+      v2: 'apps/web/src/v2/bootstrap.tsx',
+    },
+    splitting: true,
   });
 
-  await writeFile(path.join(outdir, 'metafile.json'), JSON.stringify(result.metafile, null, 2) + '\n');
+  // Pass 2: Single-file standalone bundles for public guide and mobile photo uploader (eliminates HTTP/1.1 multi-chunk waterfall)
+  const standaloneResult = await build({
+    ...sharedEsbuildOptions,
+    entryPoints: {
+      'help-sales': 'apps/web/src/v2/help-sales-bootstrap.tsx',
+      'mobile-photo': 'apps/web/src/mobile-photo/bootstrap.ts',
+    },
+    splitting: false,
+  });
+
+  // Pass 3: Zero-framework standalone mobile replenishment page (single JS file + CSS inlined directly into replenish-mobile.html)
+  const replenishMobileResult = await build({
+    ...sharedEsbuildOptions,
+    entryPoints: {
+      'replenish-mobile': 'apps/web/src/v2/mobile-replenish/bootstrap.ts',
+    },
+    splitting: false,
+    write: false,
+  });
+
+  let replenishMobileCss = '';
+  let replenishMobileJsWritten = false;
+  for (const outFile of replenishMobileResult.outputFiles) {
+    const relOut = path.relative(outdir, outFile.path).split(path.sep).join('/');
+    if (relOut === 'replenish-mobile.css') {
+      replenishMobileCss = outFile.text;
+    } else {
+      await mkdir(path.dirname(outFile.path), { recursive: true });
+      await writeFile(outFile.path, outFile.contents);
+      if (relOut === 'replenish-mobile.js') replenishMobileJsWritten = true;
+    }
+  }
+  if (!replenishMobileJsWritten || !replenishMobileCss) {
+    throw new Error('Expected replenish-mobile build to emit both JS and inline CSS.');
+  }
+
+  const mergedMetafile = {
+    inputs: {
+      ...v2Result.metafile.inputs,
+      ...standaloneResult.metafile.inputs,
+      ...replenishMobileResult.metafile.inputs,
+    },
+    outputs: {
+      ...v2Result.metafile.outputs,
+      ...standaloneResult.metafile.outputs,
+      ...Object.fromEntries(
+        Object.entries(replenishMobileResult.metafile.outputs).filter(([k]) => !k.endsWith('replenish-mobile.css')),
+      ),
+    },
+  };
+  await writeFile(path.join(outdir, 'metafile.json'), JSON.stringify(mergedMetafile, null, 2) + '\n');
 
   const serializedConfig = json({ configuration: serializeHostConfiguration(checked) });
   const v2CssHref = attribute(releaseAssetReference(checked, 'v2.css'));
@@ -138,6 +215,25 @@ export async function buildProductionHost({ configuration, outdir, sourceCheckpo
 
   await writeFile(path.join(outdir, 'index.html'), appHtml);
   await writeFile(path.join(outdir, 'v2.html'), appHtml);
+
+  const replenishMobilePrefetch =
+    `<script>(function(){if(!location.pathname.startsWith("/m/replenish/"))return;`
+    + `var raw=location.pathname.slice(13).split("/")[0]||"",tok="";try{tok=decodeURIComponent(raw)}catch(e){}`
+    + `if(!tok)return;var pre=${json(`${checked.http.basePath}/replenishment/public/`)}+encodeURIComponent(tok);`
+    + `var opt={method:"GET",mode:"same-origin",cache:"no-store",headers:{Accept:"application/json"}};`
+    + `var bag=window.__njReplenishPrefetch={token:tok,stores:fetch(pre+"/stores",opt).then(function(r){return{ok:true,r:r}},function(e){return{ok:false,e:e}})};`
+    + `var hid="";try{hid=localStorage.getItem("naijue.replenish.public.hallId")||""}catch(e){}`
+    + `if(!hid){try{var m=document.cookie.match(/(?:^|;\\s*)nj_replenish_pub_hall=([^;]+)/);if(m)hid=decodeURIComponent(m[1])}catch(e){}}`
+    + `if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(hid)){`
+    + `bag.ordersHallId=hid;bag.orders=fetch(pre+"/orders?hallId="+encodeURIComponent(hid),opt).then(function(r){return{ok:true,r:r}},function(e){return{ok:false,e:e}});`
+    + `}})();</script>`;
+  const safeInlineCss = replenishMobileCss.replaceAll('</style', '<\\/style');
+  const replenishMobileHtml =
+    `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">`
+    + `<title>杰威亚补货表</title><link rel="icon" href="${BRAND_FAVICON}"><style>${safeInlineCss}</style>${replenishMobilePrefetch}</head>`
+    + `<body><div id="root">${REPLENISH_MOBILE_INSTANT_SHELL}</div>`
+    + `<script type="module" src="${attribute(releaseAssetReference(checked, 'replenish-mobile.js'))}"></script></body></html>`;
+  await writeFile(path.join(outdir, 'replenish-mobile.html'), replenishMobileHtml);
 
   const mobilePhotoHtml =
     `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">`

@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 
 const REPO_ROOT = process.cwd();
 
-test('production build emits unified V2 index.html, v2.html, mobile-photo.html, help-sales.html, code-split chunks, and zero jszip', async () => {
+test('production build emits unified V2 index.html, v2.html, replenish-mobile.html, mobile-photo.html, help-sales.html, single-file mobile bundles, and zero jszip', async () => {
   const temp = await mkdtemp(path.join(tmpdir(), 'naijue-prod-bundle-'));
   try {
     const outdir = path.join(temp, 'web');
@@ -52,6 +52,13 @@ test('production build emits unified V2 index.html, v2.html, mobile-photo.html, 
     const mobileHtml = fs.readFileSync(path.join(outdir, 'mobile-photo.html'), 'utf8');
     assert.ok(mobileHtml.includes('/assets/test-verify/mobile-photo.js'), 'Expected mobile-photo.html to reference mobile-photo.js');
 
+    const replenishHtml = fs.readFileSync(path.join(outdir, 'replenish-mobile.html'), 'utf8');
+    assert.ok(replenishHtml.includes('/assets/test-verify/replenish-mobile.js'), 'Expected replenish-mobile.html to reference replenish-mobile.js');
+    assert.ok(replenishHtml.includes('__njReplenishPrefetch'), 'Expected replenish-mobile.html to start parallel public replenishment prefetch');
+    assert.ok(replenishHtml.includes('<style>') && replenishHtml.includes('杰威亚补货表'), 'Expected replenish-mobile.html to inline critical CSS and instant shell');
+    assert.ok(!replenishHtml.includes('nj-startup-card') && !replenishHtml.includes('nj-startup-shell'), 'replenish-mobile.html must not render PC startup splash card');
+    assert.ok(!replenishHtml.includes('v2.css') && !replenishHtml.includes('v2.js'), 'replenish-mobile.html must not load desktop V2 assets');
+
     const meta = JSON.parse(fs.readFileSync(path.join(outdir, 'metafile.json'), 'utf8')) as {
       inputs: Record<string, unknown>;
       outputs: Record<string, { bytes: number; imports?: readonly { path: string; kind: string }[] }>;
@@ -89,6 +96,21 @@ test('production build emits unified V2 index.html, v2.html, mobile-photo.html, 
     const v2CssBytes = fs.statSync(path.join(outdir, 'v2.css')).size;
     assert.ok(v2EagerBytes <= 350 * 1024, `Expected v2.js bootstrap static closure <= 350KB, got ${v2EagerBytes}B`);
     assert.ok(v2CssBytes <= 650 * 1024, `Expected standalone v2.css <= 650KB, got ${v2CssBytes}B`);
+
+    // Mobile and public standalone entries must stay single-file (zero static chunk waterfall under HTTP/1.1)
+    for (const standaloneEntry of ['replenish-mobile.js', 'mobile-photo.js', 'help-sales.js']) {
+      const outKey = Object.keys(meta.outputs).find(k => path.relative(outdir, path.resolve(REPO_ROOT, k)).replace(/\\/g, '/') === standaloneEntry);
+      assert.ok(outKey, `Missing standalone entry ${standaloneEntry}`);
+      const staticDeps = (meta.outputs[outKey]!.imports ?? []).filter(i => i.kind === 'import-statement');
+      assert.deepEqual(staticDeps, [], `Expected ${standaloneEntry} to be a single standalone file with zero static chunk imports`);
+    }
+    const replenishJsKey = Object.keys(meta.outputs).find(k => path.relative(outdir, path.resolve(REPO_ROOT, k)).replace(/\\/g, '/') === 'replenish-mobile.js')!;
+    const replenishInputs = Object.keys((meta.outputs[replenishJsKey] as { inputs?: Record<string, unknown> }).inputs ?? {});
+    for (const bannedPkg of ['node_modules/react/', 'node_modules/react-dom/', 'node_modules/@arco-design/', 'node_modules/lodash/', 'node_modules/dayjs/']) {
+      assert.equal(replenishInputs.some(p => p.includes(bannedPkg)), false, `replenish-mobile.js must stay zero-framework and exclude ${bannedPkg}`);
+    }
+    const replenishJsBytes = fs.statSync(path.join(outdir, 'replenish-mobile.js')).size;
+    assert.ok(replenishJsBytes <= 60 * 1024, `Expected standalone zero-framework replenish-mobile.js <= 60KB, got ${replenishJsBytes}B`);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
