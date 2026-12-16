@@ -254,3 +254,21 @@ test('transfer explicit NULL clear preserves creator stock and original-key/CAS 
  await assert.rejects(f.service.execute(save(cleared,1,'stale-clear')),{code:'VERSION_CONFLICT'});
  await f.service.execute(save(draft(),2,'after-clear-omit'));assert.equal(f.document().header.responsibleStaffId,null);
 });
+
+test('salesperson transfer SAVE requires own-hall fromWarehouse while APPROVE still allows incoming transfer and WAREHOUSE stays unrestricted',async()=>{
+ const f=fixture();
+ f.store.seedWarehouse({id:ids.toWarehouse,hallId:ids.otherHall,enabled:true,hallEnabled:true,hasNonzeroInventory:false});
+ const sp={accountId:sid('account',8101),hallId:ids.hall,role:'SALESPERSON' as const};
+ f.store.seedIdentity({accountId:sp.accountId,staffId:sid('staff',8101),loginEnabled:true,role:'SALESPERSON',employmentStatus:'在职',hallId:ids.hall,hallEnabled:true});
+ const finSp={accountId:sid('account',8102),hallId:ids.hall,role:'SALESPERSON' as const};
+ f.store.seedIdentity({accountId:finSp.accountId,staffId:sid('staff',8102),loginEnabled:true,role:'SALESPERSON',roles:['FINANCE','SALESPERSON'],employmentStatus:'在职',hallId:ids.hall,hallEnabled:true});
+ const inboundDraft={...draft(),header:{...draft().header,fromWarehouseId:ids.toWarehouse,toWarehouseId:ids.fromWarehouse}};
+ await assert.rejects(f.service.execute({actor:sp,action:'SAVE',requestKey:'sp-foreign-from',expectedVersion:null,draft:inboundDraft}),{code:'FORBIDDEN'});
+ const finId=sid('transfer',8199);
+ const finCreated=await f.service.execute({actor:finSp,action:'SAVE',requestKey:'fin-sp-foreign-from',expectedVersion:null,draft:{header:{...inboundDraft.header,id:finId,number:'SYNTHETIC-FIN-SP'},lines:inboundDraft.lines.map(l=>({...l,id:sid('transferLine',8199),transferId:finId}))}});
+ assert.equal(finCreated.status,'DRAFT');
+ const created=await f.service.execute({actor:warehouseActor,action:'SAVE',requestKey:'wh-inbound',expectedVersion:null,draft:inboundDraft});
+ assert.equal(created.status,'DRAFT');
+ const approved=await f.service.execute({actor:sp,action:'APPROVE',requestKey:'sp-approve-in',expectedVersion:created.version,transferId:ids.transfer});
+ assert.equal(approved.status,'APPROVED');
+});

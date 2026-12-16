@@ -40,6 +40,7 @@ import {
   type ReplenishRoleCapabilities,
   type ReplenishStaffOption,
 } from './model.ts';
+import { isSalespersonOnly } from '../../../../../../packages/domain/src/roles.ts';
 import { ReplenishProductSidePanelV2, type ReplenishViewedProductTarget } from './ReplenishProductSidePanelV2.tsx';
 
 const RETAINED_STAFF_PREFIX = '__retained__:';
@@ -225,49 +226,28 @@ export function ReplenishCreateDrawerV2(p: {
   const { sections, rowByKey, skuIdsByRowAndSize } = useMemo(() => buildEditorMatrixSections(rows, qtyBySku), [rows, qtyBySku]);
   const focusProductInput = useCallback(() => { requestAnimationFrame(() => { entryInputRef.current?.focus({ preventScroll: true }); entryInputRef.current?.select(); }); }, []);
 
+  const isSalesOnly = isSalespersonOnly(p.principal);
+  const staffScope = useMemo(() => (isSalesOnly && p.principal.hallId ? staffList.filter(st => st.hallId === p.principal.hallId) : staffList), [staffList, isSalesOnly, p.principal.hallId]);
   const matchedStaff = useMemo(() => {
-    if (selectedStaffId) {
-      const byId = staffList.find(st => st.id === selectedStaffId);
-      if (byId) return byId;
-    }
-    return authorName ? staffList.find(st => st.name === authorName) ?? null : null;
-  }, [staffList, selectedStaffId, authorName]);
-
+    if (selectedStaffId) { const byId = staffScope.find(st => st.id === selectedStaffId); if (byId) return byId; }
+    return authorName ? staffScope.find(st => st.name === authorName) ?? null : null;
+  }, [staffScope, selectedStaffId, authorName]);
   const selectedStaffValue = matchedStaff ? matchedStaff.id : (authorName ? `${RETAINED_STAFF_PREFIX}${authorName}` : '');
   const staffChoices = useMemo(() => {
-    const empId = p.principal.staffId;
-    const myHallId = p.principal.hallId;
-    const sorted = orderedResponsibleStaff(staffList, { currentEmployeeId: empId, currentHallId: myHallId });
-    const mapped = sorted.map(st => {
-      const hallText = st.hallName?.trim() || '总部';
-      const recommended = isSameResponsibleHall(st, { currentEmployeeId: empId, currentHallId: myHallId });
-      return {
-        value: st.id,
-        label: st.name,
-        meta: hallText,
-        search: `${st.name} ${hallText}${recommended ? ' 本厅 推荐' : ''}`,
-        ...(recommended ? { badge: '本厅推荐' } : {}),
-      };
+    const empId = p.principal.staffId, myHallId = p.principal.hallId;
+    const mapped = orderedResponsibleStaff(staffScope, { currentEmployeeId: empId, currentHallId: myHallId }).map(st => {
+      const hallText = st.hallName?.trim() || '总部', recommended = isSameResponsibleHall(st, { currentEmployeeId: empId, currentHallId: myHallId });
+      return { value: st.id, label: st.name, meta: hallText, search: `${st.name} ${hallText}${recommended ? ' 本厅 推荐' : ''}`, ...(recommended ? { badge: '本厅推荐' } : {}) };
     });
-    if (!matchedStaff && authorName) {
-      return [{ value: `${RETAINED_STAFF_PREFIX}${authorName}`, label: authorName, meta: '已留存', search: authorName }, ...mapped];
-    }
-    return mapped;
-  }, [staffList, matchedStaff, authorName, p.principal.staffId, p.principal.hallId]);
+    return !matchedStaff && authorName ? [{ value: `${RETAINED_STAFF_PREFIX}${authorName}`, label: authorName, meta: '已留存', search: authorName }, ...mapped] : mapped;
+  }, [staffScope, matchedStaff, authorName, p.principal.staffId, p.principal.hallId]);
 
   const handleStaffChange = (val: string) => {
     setStaffFieldErr('');
     if (!val) return;
-    if (val.startsWith(RETAINED_STAFF_PREFIX)) {
-      setSelectedStaffId(null);
-      setAuthorName(val.slice(RETAINED_STAFF_PREFIX.length));
-      return;
-    }
-    const hit = staffList.find(st => st.id === val);
-    if (hit) {
-      setSelectedStaffId(hit.id);
-      setAuthorName(hit.name);
-    }
+    if (val.startsWith(RETAINED_STAFF_PREFIX)) { setSelectedStaffId(null); setAuthorName(val.slice(RETAINED_STAFF_PREFIX.length)); return; }
+    const hit = staffScope.find(st => st.id === val);
+    if (hit) { setSelectedStaffId(hit.id); setAuthorName(hit.name); }
   };
 
   const pickerProducts = useMemo<ProductChoice[]>(() => {

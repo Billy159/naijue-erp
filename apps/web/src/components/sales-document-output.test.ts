@@ -37,7 +37,7 @@ test('RETURN and EXCHANGE still show directional sections with magnitude quantit
     assert.deepEqual(printed[0]!.rows.map(row => [row[2], row[4]]), [['1', '30.00'], ['2', '0.00']]);
     assert.match(printed[0]!.rows[1]![0]!, /（赠品）$/);
     if (kind === 'EXCHANGE') {
-      assert.equal(printed[1]!.title, '换出商品');
+      assert.equal(printed[1]!.title, '售出商品');
       assert.deepEqual(printed[1]!.rows.map(row => [row[2], row[4]]), [['2', '60.00']]);
     }
   }
@@ -50,8 +50,8 @@ test('current pure return excludes exchange totals in print/export; history keep
   assert.equal(doc.printSections?.[0]?.title,'退货商品');
   assert.deepEqual(doc.sections[0]?.rows.map(row=>row[7]),['-1','-2']);
   assert.equal(doc.totals.find(([key])=>key==='退货数量（不含赠品）')?.[1],'1');
-  assert.equal(doc.totals.some(([key])=>key.startsWith('换出')),false);
-  assert.equal(salesDocumentOutput(fixture('RETURN')).totals.some(([key])=>key.startsWith('换出')),true);
+  assert.equal(doc.totals.some(([key])=>key.startsWith('售出')),false);
+  assert.equal(salesDocumentOutput(fixture('RETURN')).totals.some(([key])=>key.startsWith('售出')),true);
 });
 
 test('ordinary list LIVE marker alone cannot relabel an imported return',async()=>{

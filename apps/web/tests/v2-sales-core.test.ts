@@ -529,9 +529,9 @@ test('batch approve impact description & list cell formatting for sale / pure re
   assert.equal(formatSalesListQtyCell(saleRow), '5');
   assert.equal(formatSalesListQtyCell(retRow), '-2');
   assert.equal(formatSalesListQtyCell(importedRetRow), '-1');
-  assert.equal(formatSalesListQtyCell(mixRow), '退2 换1');
-  assert.equal(formatSalesListQtyCell(saleWithReturnRow), '退1 换2');
-  assert.equal(formatSalesListQtyCell(returnWithOutgoingOnly), '退0 换2');
+  assert.equal(formatSalesListQtyCell(mixRow), '售1 退2');
+  assert.equal(formatSalesListQtyCell(saleWithReturnRow), '售2 退1');
+  assert.equal(formatSalesListQtyCell(returnWithOutgoingOnly), '售2 退0');
 });
 
 test('regression: DISCOUNT row toggled to gift compiles valid UNIT_PRICE gift proposal & salesperson zero-net gift sale passes', async () => {

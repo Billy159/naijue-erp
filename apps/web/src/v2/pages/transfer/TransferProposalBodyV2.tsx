@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CurrentFormProduct, CurrentFormSku, CurrentTransferWarehouse } from '../../../../../../packages/application/src/current-form-ports.ts';
 import type { DictionarySizeGroup } from '../../../../../../packages/application/src/dictionary-read-ports.ts';
-import { effectiveOperationalRole } from '../../../../../../packages/domain/src/roles.ts';
+import { effectiveOperationalRole, isSalespersonOnly } from '../../../../../../packages/domain/src/roles.ts';
 import { compareSizeGroupRank } from '../../../../../../packages/domain/src/size-group-order.ts';
 import { entityId, quantity } from '../../../../../../packages/domain/src/values.ts';
 import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
@@ -100,6 +100,7 @@ export function TransferProposalBodyV2(p: {
   cellHints?: Readonly<Record<string, Readonly<Record<string, UiSizeMatrixCellHint>>>>;
 }) {
   const s = p.proposal;
+  const isSalesOnly = isSalespersonOnly(p.principal);
   const state = useSyncExternalStore(s.subscribe, s.getSnapshot, s.getSnapshot);
   const { draft, pendingRows } = state;
 
@@ -169,6 +170,7 @@ export function TransferProposalBodyV2(p: {
     };
     let hadErr = false;
     const handleErr = (err: unknown) => {
+      if (signal.aborted) return null;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else hadErr = true;
       return null;
@@ -179,16 +181,16 @@ export function TransferProposalBodyV2(p: {
     ]).then(([f, t]) => {
       if (signal.aborted) return;
       if (f) {
-        setFromList(f);
-        if (!p.docNumber && f.length === 1 && !s.getSnapshot().draft.from) {
-          s.applyDefaultFromWarehouse(f[0]!, s.getSnapshot().draft);
-        }
+        const scoped = isSalesOnly && p.principal.hallId ? f.filter(w => w.hallId === p.principal.hallId) : f;
+        setFromList(scoped);
+        const curDraft = s.getSnapshot().draft;
+        if (!p.docNumber && scoped.length === 1 && !curDraft.from && curDraft.to?.id !== scoped[0]!.id) s.applyDefaultFromWarehouse(scoped[0]!, curDraft);
       }
       if (t) setToList(t);
       setWhError(hadErr);
     });
     return () => ctrl.abort();
-  }, [p.session.current, p.session.scope, p.denied, p.docNumber, s, whRetry]);
+  }, [p.session.current, p.session.scope, p.denied, p.docNumber, p.principal.hallId, isSalesOnly, s, whRetry]);
 
   useEffect(() => {
     const scope = p.session.scope;
@@ -350,9 +352,10 @@ export function TransferProposalBodyV2(p: {
     return () => ctrl.abort();
   }, [s, p.session.scope, groupIdsWanted, groupRetry, p.denied]);
 
+  const scopedFromList = isSalesOnly && p.principal.hallId ? fromList.filter(w => w.hallId === p.principal.hallId) : fromList;
   const fromOptions = useMemo<WarehouseOptions>(() => {
     const merged: readonly { id: string; name: string; hallId?: string; hallName?: string }[] =
-      draft.from && !fromList.some(w => w.id === draft.from!.id) ? [draft.from, ...fromList] : fromList;
+      draft.from && !scopedFromList.some(w => w.id === draft.from!.id) ? [draft.from, ...scopedFromList] : scopedFromList;
     const empWh = p.principal.hallId ? merged.find(w => w.hallId === p.principal.hallId) : undefined;
     const mainWarehouseId = findMainWarehouseId(merged);
     return {
@@ -370,7 +373,7 @@ export function TransferProposalBodyV2(p: {
         };
       }),
     };
-  }, [fromList, draft.from, p.principal.hallId]);
+  }, [fromList, draft.from, p.principal.hallId, isSalesOnly]);
 
   const toOptions = useMemo<WarehouseOptions>(() => {
     const merged: readonly { id: string; name: string; hallId?: string; hallName?: string }[] =
@@ -409,35 +412,16 @@ export function TransferProposalBodyV2(p: {
   }, [resolvedToHallId, p.onToHallResolved]);
 
   const selectedResponsible = draft.responsible === undefined ? p.retainedResponsible ?? null : draft.responsible;
+  const staffScope = useMemo(() => (isSalesOnly && p.principal.hallId ? staffList.filter(st => st.hallId === p.principal.hallId) : staffList), [staffList, isSalesOnly, p.principal.hallId]);
   const staffChoices = useMemo(() => {
-    const empId = p.session.currentEmployee.id;
-    const myHallId = p.principal.hallId;
-    const inStaffList = Boolean(selectedResponsible && staffList.some(st => st.id === selectedResponsible.id));
-    const sorted = orderedResponsibleStaff(staffList, { currentEmployeeId: empId, currentHallId: myHallId });
-    const mapped = sorted.map(st => {
-      const hallText = st.hallName?.trim() || '总部';
-      const recommended = isSameResponsibleHall(st, { currentEmployeeId: empId, currentHallId: myHallId });
-      return {
-        value: st.id,
-        label: st.name,
-        meta: hallText,
-        search: `${st.name} ${hallText}${recommended ? ' 本厅 推荐' : ''}`,
-        ...(recommended ? { badge: '本厅推荐' } : {}),
-      };
+    const empId = p.session.currentEmployee.id, myHallId = p.principal.hallId;
+    const inStaffList = Boolean(selectedResponsible && staffScope.some(st => st.id === selectedResponsible.id));
+    const mapped = orderedResponsibleStaff(staffScope, { currentEmployeeId: empId, currentHallId: myHallId }).map(st => {
+      const hallText = st.hallName?.trim() || '总部', recommended = isSameResponsibleHall(st, { currentEmployeeId: empId, currentHallId: myHallId });
+      return { value: st.id, label: st.name, meta: hallText, search: `${st.name} ${hallText}${recommended ? ' 本厅 推荐' : ''}`, ...(recommended ? { badge: '本厅推荐' } : {}) };
     });
-    if (selectedResponsible && !inStaffList) {
-      return [
-        {
-          value: selectedResponsible.id,
-          label: selectedResponsible.name,
-          meta: '已留存',
-          search: selectedResponsible.name,
-        },
-        ...mapped,
-      ];
-    }
-    return mapped;
-  }, [staffList, selectedResponsible, p.session.currentEmployee.id, p.principal.hallId]);
+    return selectedResponsible && !inStaffList ? [{ value: selectedResponsible.id, label: selectedResponsible.name, meta: '已留存', search: selectedResponsible.name }, ...mapped] : mapped;
+  }, [staffScope, selectedResponsible, p.session.currentEmployee.id, p.principal.hallId]);
 
   const entryProductChoices = useMemo<ProductChoice[]>(() => {
     return [...entryProductMap.values()].map(prod => ({
@@ -816,7 +800,7 @@ export function TransferProposalBodyV2(p: {
                   p.onResponsibleIntent?.();
                   p.onClearFieldError('responsible');
                   if (!id) return;
-                  const hit = staffList.find(st => st.id === id) ?? (selectedResponsible?.id === id ? selectedResponsible : null);
+                  const hit = staffScope.find(st => st.id === id) ?? (selectedResponsible?.id === id ? selectedResponsible : null);
                   if (hit) s.selectResponsibleStaff({ id: hit.id, name: hit.name });
                 }}
               />
@@ -826,6 +810,9 @@ export function TransferProposalBodyV2(p: {
           <div className="td-meta-field td-col-4">
             <span className="td-meta-label">出库仓 <em className="td-req">*</em></span>
             <div className={`nj-field-err-wrap${p.fieldErrors.from ? ' is-field-error' : ''}`}>
+              {isSalesOnly && scopedFromList.length === 1 && draft.to?.id !== scopedFromList[0]!.id && (!draft.from || draft.from.id === scopedFromList[0]!.id) ? (
+                <div className="td-ro-val" style={{ minHeight: 32, display: 'flex', alignItems: 'center' }} aria-label="出库仓">{(draft.from ?? scopedFromList[0])?.name ?? '—'}</div>
+              ) : (
               <UiWarehousePicker
                 {...fromOptions}
                 mode="single"
@@ -839,10 +826,11 @@ export function TransferProposalBodyV2(p: {
                   p.onClearFieldError('from');
                   const id = ids[0];
                   if (!id) { s.clearWarehouse('FROM'); return; }
-                  const wh = fromList.find(w => w.id === id);
+                  const wh = scopedFromList.find(w => w.id === id);
                   if (wh) s.selectWarehouseDirect('FROM', wh);
                 }}
               />
+              )}
               {p.fieldErrors.from ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{p.fieldErrors.from}</span> : null}
             </div>
           </div>

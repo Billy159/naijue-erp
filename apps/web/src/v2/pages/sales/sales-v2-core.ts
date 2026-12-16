@@ -1164,7 +1164,7 @@ export function formatSalesListQtyCell(row: Pick<NormalSalesRow, 'businessType' 
     if (inc !== null && inc > 0n) return `-${inc.toString()}`;
     return row.quantity ?? '—';
   }
-  return `退${row.incomingQuantity ?? '—'} 换${row.outgoingQuantity ?? '—'}`;
+  return `售${row.outgoingQuantity ?? '—'} 退${row.incomingQuantity ?? '—'}`;
 }
 
 export function formatSalesBusinessTypeCell(row: Pick<NormalSalesRow, 'businessType' | 'incomingQuantity' | 'outgoingQuantity' | 'dataset' | 'currentPureReturn'>): string {

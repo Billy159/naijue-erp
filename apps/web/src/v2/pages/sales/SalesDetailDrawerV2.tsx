@@ -116,6 +116,7 @@ export function SalesDetailDrawerV2(p: {
   const [unsupportedEdit, setUnsupportedEdit] = useState(false);
   const [autoEditLoading, setAutoEditLoading] = useState(false);
   const [autoEditRetryEpoch, setAutoEditRetryEpoch] = useState(0);
+  const [defaultsLoading, setDefaultsLoading] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [approving, setApproving] = useState(false);
   const [notice, setNotice] = useState(p.initialNotice ?? '');
@@ -261,7 +262,8 @@ export function SalesDetailDrawerV2(p: {
 
   // Create mode initialization & automatic default chain (salesperson -> hall -> customer -> retail settlement)
   useEffect(() => {
-    if (!p.visible || !isCreate || !scope.active) return;
+    if (!p.visible || !isCreate || !scope.active) { setDefaultsLoading(false); return; }
+    setDefaultsLoading(true);
     matrix.reset(true);
     editor.discardEditor(true);
     defaultCtrlRef.current?.abort();
@@ -306,19 +308,23 @@ export function SalesDetailDrawerV2(p: {
         if (!hall || signal.aborted) return;
         const hallId = entityId('hall', hall.id);
 
-        const beforeCust = matrix.getSnapshot().draft;
-        const custs = await session.current.readSalesReferences({ kind: 'customer', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null);
+        const [custs, warehouses] = await Promise.all([
+          session.current.readSalesReferences({ kind: 'customer', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
+          session.current.readSalesReferences({ kind: 'warehouse', hallId, search: '', page: 1, pageSize: 20 }, signal).catch(() => null),
+        ]);
         if (signal.aborted || matrix.getSnapshot().draft.hall?.id !== hall.id) return;
+        if (!matrix.getSnapshot().draft.warehouse && warehouses?.items.length) {
+          const recWh = warehouses.recommendationAvailability === 'AVAILABLE' ? warehouses.items.filter(w => w.isRecommended === true) : [];
+          const pickWh = recWh.length === 1 ? recWh[0] : warehouses.items.length === 1 ? warehouses.items[0] : undefined;
+          if (pickWh) matrix.applyDefaultReference('warehouse', pickWh, matrix.getSnapshot().draft);
+        }
         if (custs) {
+          const beforeCust = matrix.getSnapshot().draft;
           const rec = custs.recommendationAvailability === 'AVAILABLE' ? custs.items.filter(r => r.isRecommended === true) : [];
           const pickCust = rec.length === 1 ? rec[0] : custs.items.length === 1 ? custs.items[0] : undefined;
-          if (pickCust) {
-            if (!matrix.applyDefaultReference('customer', pickCust, beforeCust) && caps.lockRetailCustomer) {
-              const latest = matrix.getSnapshot().draft;
-              if (!latest.customer && latest.hall?.id === hall.id) {
-                matrix.applyDefaultReference('customer', pickCust, latest);
-              }
-            }
+          if (pickCust && !matrix.applyDefaultReference('customer', pickCust, beforeCust) && caps.lockRetailCustomer) {
+            const latest = matrix.getSnapshot().draft;
+            if (!latest.customer && latest.hall?.id === hall.id) matrix.applyDefaultReference('customer', pickCust, latest);
           }
         }
 
@@ -345,12 +351,14 @@ export function SalesDetailDrawerV2(p: {
           if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) denied(err);
           else setNotice('当前登录员工资料读取失败，请手工选择营业员。');
         }
+      } finally {
+        if (!signal.aborted) setDefaultsLoading(false);
       }
     })();
 
     return () => {
       ctrl.abort();
-      if (defaultCtrlRef.current === ctrl) defaultCtrlRef.current = null;
+      if (defaultCtrlRef.current === ctrl) { defaultCtrlRef.current = null; setDefaultsLoading(false); }
     };
   }, [p.visible, isCreate, scope, matrix, editor, session, principal.hallId, caps.lockRetailCustomer, denied]);
 
@@ -1420,6 +1428,7 @@ export function SalesDetailDrawerV2(p: {
             productReader={productReader}
             denied={denied}
             busy={busy}
+            defaultsLoading={isCreate && defaultsLoading}
             {...(h?.number ? { docNumber: h.number } : {})}
             originalDetail={data ?? null}
             fieldErrors={fieldErrors}
