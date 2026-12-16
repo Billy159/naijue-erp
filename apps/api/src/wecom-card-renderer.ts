@@ -1,17 +1,15 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { existsSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
-import { formatExactMoney, type WecomCardBannerData } from '../../../packages/application/src/sales-performance-ports.ts';
+import { formatExactMoney, type WecomPosterData, type WecomPosterStoreRow } from '../../../packages/application/src/sales-performance-ports.ts';
 
-const keyFor = (url: string) => createHash('sha256').update('naijue-wecom-card-image-v1:' + url).digest();
 const xml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]!));
 const short = (s: string, n: number) => Array.from(s).length > n ? Array.from(s).slice(0, n - 1).join('') + '…' : s;
-const formatYuan = (formatted: string) => formatted.startsWith('-') ? `-¥${formatted.slice(1)}` : `¥${formatted}`;
+const yuan = (v: string, trimZero = false) => { const f = formatExactMoney(v), s = f.startsWith('-') ? `-¥${f.slice(1)}` : `¥${f}`; return trimZero ? s.replace(/\.00$/, '') : s; };
+const estW = (s: string, fs: number) => Array.from(s).reduce((w, ch) => w + (ch.charCodeAt(0) > 255 ? fs : fs * 0.56), 0);
+const txt = (x: number, y: number, fs: number, t: string, ex = '') => `<text x="${x}" y="${y}" font-size="${fs}" ${ex}>${xml(t)}</text>`;
 let fontReady = false, brand: Promise<Buffer> | undefined;
-const cache = new Map<string, Buffer>();
 function ensureFont(): void {
   if (fontReady) return;
   const here = dirname(fileURLToPath(import.meta.url));
@@ -21,47 +19,56 @@ function ensureFont(): void {
   writeFileSync(config, `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><dir>${xml(dirname(font))}</dir><cachedir>/tmp/naijue-wecom-fc-cache-${process.pid}</cachedir></fontconfig>`, { mode: 0o600 });
   process.env.FONTCONFIG_FILE = config; fontReady = true;
 }
-function validBanner(value: unknown): value is WecomCardBannerData {
-  if (!value || typeof value !== 'object') return false;
-  const d = value as WecomCardBannerData, text = (v: unknown, max = 100): v is string => typeof v === 'string' && v.length <= max && !/[\u0000-\u001f]/.test(v);
-  const money = (v: unknown) => text(v, 48) && /^-?\d{1,36}\.\d{2}$/.test(v), pct = (v: unknown) => v === null || (text(v, 48) && /^[+-]?\d{1,36}\.\d%$/.test(v)), count = (v: unknown) => Number.isSafeInteger(v) && Number(v) >= 0;
-  return ['DAY', 'WEEK', 'MONTH'].includes(d.mode) && text(d.displayLabel) && money(d.netSalesAmount) && money(d.returnAmount) && pct(d.returnRatePct) && pct(d.deltaPct) && count(d.activeHallCount) && count(d.totalHallCount) && d.activeHallCount <= d.totalHallCount && (d.mtdCompact === null || text(d.mtdCompact, 64)) && Array.isArray(d.bars) && d.bars.length <= 6 && d.bars.every(b => b && text(b.name, 80) && text(b.netMinor, 40) && /^-?\d+$/.test(b.netMinor) && text(b.netFormatted, 64) && /^-?[\d,]+\.\d{2}$/.test(b.netFormatted) && Number.isFinite(b.sharePct) && b.sharePct >= 0 && b.sharePct <= 100 && typeof b.highReturn === 'boolean');
+function storeChips(s: WecomPosterStoreRow, x0: number, y: number): string {
+  const items: [string, string, string][] = [];
+  if (s.mtdRank !== null) items.push(s.mtdIsNew ? [`本月第${s.mtdRank} · 新进榜`, '#E8F3FF', '#165DFF'] : s.mtdRankDelta && s.mtdRankDelta > 0 ? [`本月第${s.mtdRank} · 升${s.mtdRankDelta}位`, '#E8FFEA', '#009A29'] : s.mtdRankDelta && s.mtdRankDelta < 0 ? [`本月第${s.mtdRank} · 降${-s.mtdRankDelta}位`, '#FFF1F0', '#CB2634'] : [`本月第${s.mtdRank} · 持平`, '#F2F3F5', '#4E5969']);
+  for (const [p, v] of [['比上月同期', s.momPct], ['比去年同月', s.yoyPct]] as const) items.push(v ? [`${p} ${v}`, v.startsWith('-') ? '#FFF1F0' : '#E8FFEA', v.startsWith('-') ? '#CB2634' : '#009A29'] : [`${p} 暂无`, '#F7F8FA', '#86909C']);
+  let x = x0, out = '';
+  for (const [label, bg, fg] of items) { const w = Math.ceil(estW(label, 18)) + 20; out += `<rect x="${x}" y="${y}" width="${w}" height="32" rx="7" fill="${bg}"/>${txt(x + w / 2, y + 22, 18, label, `text-anchor="middle" font-weight="bold" fill="${fg}"`)}`; x += w + 8; }
+  return out;
 }
-export function encryptCardBannerToken(data: WecomCardBannerData, webhookUrl: string): string {
-  if (!webhookUrl || !validBanner(data)) throw new Error('Invalid card banner');
-  const compact = [1, data.mode, data.displayLabel, data.netSalesAmount, data.returnAmount, data.returnRatePct, data.activeHallCount, data.totalHallCount, data.mtdCompact, data.deltaPct, data.bars.map(b => [b.name, b.netMinor, b.netFormatted, b.sharePct, b.highReturn])];
-  const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', keyFor(webhookUrl), iv), encrypted = Buffer.concat([cipher.update(deflateRawSync(Buffer.from(JSON.stringify(compact), 'utf8'))), cipher.final()]);
-  const token = Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
-  if (token.length > 2048) throw new Error('Card banner token too large');
-  return token;
-}
-export function decryptCardBannerToken(token: string, webhookUrl: string): WecomCardBannerData | null {
-  try {
-    if (!webhookUrl || token.length < 40 || token.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(token)) return null;
-    const raw = Buffer.from(token, 'base64url'); if (raw.toString('base64url') !== token) return null;
-    const cipher = createDecipheriv('aes-256-gcm', keyFor(webhookUrl), raw.subarray(0, 12)); cipher.setAuthTag(raw.subarray(12, 28));
-    const a: unknown = JSON.parse(inflateRawSync(Buffer.concat([cipher.update(raw.subarray(28)), cipher.final()]), { maxOutputLength: 16 * 1024 }).toString('utf8'));
-    if (!Array.isArray(a) || a.length !== 11 || a[0] !== 1 || !Array.isArray(a[10])) return null;
-    const d: unknown = { mode: a[1], displayLabel: a[2], netSalesAmount: a[3], returnAmount: a[4], returnRatePct: a[5], activeHallCount: a[6], totalHallCount: a[7], mtdCompact: a[8], deltaPct: a[9], bars: a[10].map((b: unknown) => { if (!Array.isArray(b) || b.length !== 5) throw new Error('Invalid bar'); return { name: b[0], netMinor: b[1], netFormatted: b[2], sharePct: b[3], highReturn: b[4] }; }) };
-    return validBanner(d) ? d : null;
-  } catch { return null; }
-}
-export async function renderWecomCardBannerPng(data: WecomCardBannerData): Promise<Buffer> {
-  if (!validBanner(data)) throw new Error('Invalid card banner');
-  const key = JSON.stringify(data), hit = cache.get(key); if (hit) { cache.delete(key); cache.set(key, hit); return hit; }
+export async function renderWecomMobilePosterPng(d: WecomPosterData): Promise<Buffer> {
   ensureFont();
-  const money = formatYuan(formatExactMoney(data.netSalesAmount)), fontSize = Math.min(64, Math.max(26, Math.floor(660 / Math.max(money.length, 6))));
-  const returned = !/^-?0\.00$/.test(data.returnAmount), pill = returned ? `退 ${formatYuan(formatExactMoney(data.returnAmount))}${data.returnRatePct ? ` · ${data.returnRatePct}` : ''}` : '本期零退货';
-  const mtdDisplay = data.mtdCompact ? (data.mtdCompact.startsWith('-') ? `-¥${data.mtdCompact.slice(1)}` : `¥${data.mtdCompact}`) : null;
-  const meta = `${data.activeHallCount} / ${data.totalHallCount} 厅开单${mtdDisplay ? ` · 月累 ${mtdDisplay}` : data.deltaPct ? ` · 较上期 ${data.deltaPct}` : ''}`;
-  const text = (x: number, y: number, size: number, content: string, extra = '') => `<text x="${x}" y="${y}" font-size="${size}" ${extra}>${xml(content)}</text>`;
-  const pillFont = Math.min(22, Math.max(16, Math.floor(420 / Math.max(pill.length, 8)))), pillWidth = Math.min(390, Math.max(196, Math.ceil(pill.length * pillFont * 0.72) + 46)), pillX = 1000 - pillWidth;
-  const rows = data.bars.map((b, i) => { const y = 356 + i * 64, barW = Math.round(450 * b.sharePct) / 100, valStr = formatYuan(b.netFormatted), valSize = Math.min(24, Math.max(17, Math.floor(220 / Math.max(valStr.length, 5)))); return text(40, y, 24, `${i + 1}. ${short(b.name, 9)}`, 'fill="#1D2129"') + `<rect x="330" y="${y - 18}" width="450" height="20" rx="10" fill="#F2F3F5"/>` + (barW > 0 ? `<rect x="330" y="${y - 18}" width="${Math.max(14, barW)}" height="20" rx="10" fill="${b.highReturn ? '#F53F3F' : '#165DFF'}"/>` : '') + text(1000, y, valSize, valStr, `text-anchor="end" font-weight="bold" fill="${b.netFormatted.startsWith('-') ? '#CB2634' : '#1D2129'}"`); }).join('');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="748"><defs><linearGradient id="blue" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#165DFF"/><stop offset="100%" stop-color="#0E42D2"/></linearGradient></defs><rect width="1040" height="748" fill="#FFFFFF"/><rect width="1040" height="236" fill="url(#blue)"/><g font-family="Noto Sans SC" fill="#FFFFFF">${text(40, 62, 24, '全公司净销售额', 'fill-opacity="0.88"')}${text(40, 146, fontSize, money, 'font-weight="bold"')}${text(40, 198, 21, data.displayLabel, 'fill-opacity="0.82"')}<rect x="${pillX}" y="42" width="${pillWidth}" height="52" rx="26" fill="${returned ? '#FF4D4F' : '#00B42A'}" fill-opacity="0.28" stroke="${returned ? '#FFA39E' : '#B7EB8F'}" stroke-opacity="0.6" stroke-width="1.5"/>${text(pillX + pillWidth / 2, 76, pillFont, pill, 'text-anchor="middle" font-weight="bold"')}${text(1000, 154, Math.min(23, Math.max(17, Math.floor(540 / Math.max(meta.length, 10)))), meta, 'text-anchor="end" fill-opacity="0.94"')}</g><g font-family="Noto Sans SC">${text(40, 290, 21, data.bars.some(b => b.highReturn) ? '前 6 名净销售额占比（红条含大额退货）' : '前 6 名净销售额占比', 'fill="#86909C"')}${text(1000, 290, 21, '净销售额', 'text-anchor="end" fill="#86909C"')}<line x1="40" y1="310" x2="1000" y2="310" stroke="#F2F3F5" stroke-width="2"/>${rows || text(520, 510, 28, '本期暂无已审核销售记录', 'text-anchor="middle" fill="#86909C"')}</g></svg>`;
-  const png = await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
-  cache.set(key, png); while (cache.size > 32) cache.delete(cache.keys().next().value!); return png;
+  const W = 750, parts: string[] = [], modeShort = { DAY: '日报', WEEK: '周报', MONTH: '月报' }[d.mode], modePrefix = { DAY: '今日', WEEK: '本周', MONTH: '本月' }[d.mode], hasReturn = !/^-?0\.00$/.test(d.returnAmount), zeroCount = Math.max(0, d.retailTotalCount - d.retailActiveCount);
+  let y = 20; const heroH = d.mtdCompact ? 416 : 362;
+  const badgeW = Math.min(250, Math.max(150, Math.ceil(estW(d.dateBadge, 20)) + 28)), bigMoney = yuan(d.netSalesAmount), bigFs = Math.min(66, Math.max(36, Math.floor(490 / Math.max(bigMoney.length, 7))));
+  parts.push(`<rect x="22" y="${y}" width="706" height="${heroH}" rx="20" fill="#FFFFFF" stroke="#E2E7F0" stroke-width="1.5"/><path d="M42 ${y} H708 A20 20 0 0 1 728 ${y + 20} V${y + 10} H22 V${y + 20} A20 20 0 0 1 42 ${y} Z" fill="#165DFF"/><rect x="46" y="${y + 28}" width="30" height="30" rx="7" fill="#165DFF"/>${txt(61, y + 50, 19, '杰', 'text-anchor="middle" font-weight="bold" fill="#FFFFFF"')}${txt(86, y + 51, 22, `杰威亚服饰 · 业绩${modeShort}`, 'font-weight="bold" fill="#1D2129"')}<rect x="${704 - badgeW}" y="${y + 26}" width="${badgeW}" height="34" rx="17" fill="#F2F3F5"/>${txt(704 - badgeW / 2, y + 49, 20, d.dateBadge, 'text-anchor="middle" font-weight="bold" fill="#4E5969"')}${txt(46, y + 96, 21, '全公司净销售额', 'fill="#6B7280"')}${txt(46, y + 168, bigFs, bigMoney, 'font-weight="bold" fill="#111827"')}`);
+  if (d.periodDeltaPct) { const down = d.periodDeltaPct.startsWith('-'), dTxt = `${down ? '▼' : '▲'} ${d.periodDeltaLabel} ${d.periodDeltaPct}`, dw = Math.min(240, Math.ceil(estW(dTxt, 20)) + 26); parts.push(`<rect x="${704 - dw}" y="${y + 124}" width="${dw}" height="40" rx="10" fill="${down ? '#FFF1F0' : '#E8FFEA'}" stroke="${down ? '#FFCCC7' : '#B7EB8F'}" stroke-width="1"/>${txt(704 - dw / 2, y + 151, 20, dTxt, `text-anchor="middle" font-weight="bold" fill="${down ? '#CF1322' : '#009A29'}"`)}`); }
+  const hqLine = d.hqSummary ? `门店 ${yuan(d.retailNetSalesAmount, true)} + 总仓 ${yuan(d.hqSummary.netSalesAmount, true)} · ` : '', socksLine = BigInt(d.socksNetQty) !== 0n ? ` + 袜子 ${d.socksNetQty} 双` : '', my = y + 258, salesStr = yuan(d.salesAmount, true), retStr = yuan(d.returnAmount, true), mFs = Math.min(32, Math.max(24, Math.floor(295 / Math.max(salesStr.length, retStr.length, 7))));
+  parts.push(`${txt(46, y + 206, 20, `${hqLine}主装 ${d.mainNetQty} 件${d.mainUnitAvgPrice ? `（均价 ¥${d.mainUnitAvgPrice}）` : ''}${socksLine}`, 'fill="#4E5969"')}<line x1="46" y1="${y + 226}" x2="704" y2="${y + 226}" stroke="#F0F2F5" stroke-width="1.5"/>${txt(46, my, 19, `${modePrefix}销售`, 'fill="#86909C"')}${txt(46, my + 42, mFs, salesStr, 'font-weight="bold" fill="#1D2129"')}${txt(46, my + 72, 18, `售 ${d.salesQty} 件`, 'fill="#86909C"')}<line x1="262" y1="${y + 240}" x2="262" y2="${y + 340}" stroke="#F0F2F5" stroke-width="1.5"/>${txt(284, my, 19, `${modePrefix}退货`, 'fill="#86909C"')}${txt(284, my + 42, mFs, retStr, `font-weight="bold" fill="${hasReturn ? '#E53935' : '#86909C'}"`)}${txt(284, my + 72, 18, hasReturn ? `退 ${d.returnQty} 件${d.returnRatePct ? ` · ${d.returnRatePct}` : ''}` : '零退货', `fill="${hasReturn ? '#E53935' : '#86909C'}"`)}<line x1="496" y1="${y + 240}" x2="496" y2="${y + 340}" stroke="#F0F2F5" stroke-width="1.5"/>${txt(518, my, 19, '门店开单', 'fill="#86909C"')}${txt(518, my + 42, 32, `${d.retailActiveCount} / ${d.retailTotalCount}`, 'font-weight="bold" fill="#165DFF"')}${txt(518, my + 72, 18, `${zeroCount} 厅挂零`, 'fill="#86909C"')}`);
+  if (d.mtdCompact) { const sy = y + 360, mtdText = d.mtdCompact.startsWith('-') ? `-¥${d.mtdCompact.slice(1)}` : `¥${d.mtdCompact}`, mtdCmp = [d.mtdMomPct ? `比上月同期 ${d.mtdMomPct}` : '', d.mtdYoyPct ? `比去年同月 ${d.mtdYoyPct}` : ''].filter(Boolean).join(' · '); parts.push(`<path d="M22 ${sy} H728 V${y + heroH - 20} A20 20 0 0 1 708 ${y + heroH} H42 A20 20 0 0 1 22 ${y + heroH - 20} Z" fill="#F7F8FA"/><line x1="22" y1="${sy}" x2="728" y2="${sy}" stroke="#EDF0F5" stroke-width="1.5"/>${txt(46, sy + 36, 20, `本月累计 ${mtdText}`, 'font-weight="bold" fill="#111827"')}${mtdCmp ? txt(704, sy + 36, 20, mtdCmp, 'text-anchor="end" font-weight="bold" fill="#4E5969"') : ''}`); }
+  y += heroH + 20;
+  if (d.zeroStreakAlerts.length || d.highReturnAlerts.length) {
+    const lines: [string, string, string, string][] = [];
+    if (d.zeroStreakAlerts.length) lines.push(['连挂≥3天', '#FFE7BA', '#AD4E00', d.zeroStreakAlerts.slice(0, 3).map(a => `${a.hallName}(${a.zeroDays}天)`).join('、') + (d.zeroStreakAlerts.length > 3 ? ` 等${d.zeroStreakAlerts.length}厅` : '')]);
+    if (d.highReturnAlerts.length) lines.push(['大额退货', '#FFCCC7', '#CF1322', d.highReturnAlerts.slice(0, 2).map(a => `${a.hallName}${a.isHq ? '(总仓)' : ''} 退${yuan(a.returnAmount, true)}(${a.returnQty}件)`).join('、')]);
+    const boxH = 68 + lines.length * 46;
+    parts.push(`<rect x="22" y="${y}" width="706" height="${boxH}" rx="16" fill="#FFFBF4" stroke="#FFD591" stroke-width="1.5"/><rect x="22" y="${y}" width="7" height="${boxH}" rx="3" fill="#FA8C16"/>${txt(46, y + 40, 24, '重点预警', 'font-weight="bold" fill="#AD4E00"')}${txt(704, y + 39, 19, '连挂 & 退货', 'text-anchor="end" fill="#D46B08"')}` + lines.map(([tag, bg, fg, c], idx) => `<rect x="46" y="${y + 62 + idx * 46}" width="102" height="30" rx="7" fill="${bg}"/>${txt(97, y + 83 + idx * 46, 18, tag, `text-anchor="middle" font-weight="bold" fill="${fg}"`)}${txt(160, y + 84 + idx * 46, 21, short(c, 27), 'fill="#1D2129"')}`).join(''));
+    y += boxH + 22;
+  }
+  parts.push(`${txt(26, y + 26, 26, `有业绩门店排行（全部 ${d.stores.length} 厅）`, 'font-weight="bold" fill="#1D2129"')}${txt(724, y + 25, 19, '不含总仓与已闭店', 'text-anchor="end" fill="#86909C"')}<rect x="22" y="${y + 42}" width="706" height="44" rx="10" fill="#E8F3FF"/>${txt(38, y + 71, 19, '口径：下方为本月截至当日对比上月同期、去年同月及在营门店排名变化', 'fill="#165DFF"')}`);
+  y += 100;
+  if (d.stores.length === 0) { parts.push(`<rect x="22" y="${y}" width="706" height="100" rx="14" fill="#FFFFFF" stroke="#E5E8EF"/>${txt(375, y + 58, 23, '本期暂无零售门店开单记录', 'text-anchor="middle" fill="#86909C"')}`); y += 116; }
+  else for (let i = 0; i < d.stores.length; i++) {
+    const s = d.stores[i]!, cy = y, barW = Math.round(666 * s.sharePct / 100), mVal = yuan(s.netSalesAmount, true), qTxt = `${s.netQty}件`, qW = Math.ceil(estW(qTxt, 20));
+    const retPill = !/^-?0\.00$/.test(s.returnAmount) ? (() => { const rb = `退${yuan(s.returnAmount, true)}`, rx = 86 + Math.ceil(estW(short(s.hallName, 11), 25)) + 12, rw = Math.ceil(estW(rb, 17)) + 16; return rx + rw < 510 ? `<rect x="${rx}" y="${cy + 19}" width="${rw}" height="28" rx="6" fill="#FFF1F0" stroke="#FFA39E"/>${txt(rx + rw / 2, cy + 39, 17, rb, 'text-anchor="middle" font-weight="bold" fill="#CF1322"')}` : ''; })() : '';
+    parts.push(`<rect x="22" y="${cy}" width="706" height="148" rx="14" fill="#FFFFFF" stroke="#E5E8EF"/><rect x="42" y="${cy + 16}" width="34" height="34" rx="9" fill="${i < 3 ? '#E8F3FF' : '#F2F3F5'}"/>${txt(59, cy + 40, 20, String(i + 1), `text-anchor="middle" font-weight="bold" fill="${i < 3 ? '#165DFF' : '#4E5969'}"`)}${txt(86, cy + 41, 25, short(s.hallName, 11), 'font-weight="bold" fill="#1D2129"')}${retPill}${txt(708, cy + 41, 20, qTxt, 'text-anchor="end" fill="#86909C"')}${txt(708 - qW - 10, cy + 42, 28, mVal, `text-anchor="end" font-weight="bold" fill="${s.netSalesAmount.startsWith('-') ? '#CB2634' : '#111827'}"`)}<rect x="42" y="${cy + 64}" width="666" height="14" rx="7" fill="#F0F2F5"/>${barW > 0 ? `<rect x="42" y="${cy + 64}" width="${Math.max(16, barW)}" height="14" rx="7" fill="${s.highReturn ? '#F53F3F' : '#165DFF'}"/>` : ''}${storeChips(s, 42, cy + 96)}`);
+    y += 159;
+  }
+  if (d.zeroHalls.length > 0) {
+    y += 12; parts.push(`${txt(26, y + 26, 26, `${modePrefix}零业绩门店（全部 ${d.zeroHalls.length} 厅）`, 'font-weight="bold" fill="#1D2129"')}${txt(724, y + 25, 19, '红框为连挂 ≥3 天', 'text-anchor="end" fill="#86909C"')}`); y += 42;
+    for (let i = 0; i < d.zeroHalls.length; i += 2) {
+      for (let col = 0; col < 2; col++) { const z = d.zeroHalls[i + col]; if (!z) continue; const zx = col === 0 ? 22 : 381, danger = z.zeroDays !== null && z.zeroDays >= 3, dTxt = z.zeroDays === null ? `${modePrefix}挂零` : danger ? `连挂 ${z.zeroDays} 天` : `挂零 ${z.zeroDays} 天`; parts.push(`<rect x="${zx}" y="${y}" width="347" height="58" rx="12" fill="${danger ? '#FFF2F0' : '#FFFFFF'}" stroke="${danger ? '#FFCCC7' : '#E5E8EF'}" stroke-width="1.5"/>${txt(zx + 16, y + 36, 21, short(z.hallName, 9), `font-weight="${danger ? 'bold' : 'normal'}" fill="${danger ? '#CF1322' : '#1D2129'}"`)}${txt(zx + 331, y + 36, 18, dTxt, `text-anchor="end" font-weight="bold" fill="${danger ? '#CF1322' : '#86909C'}"`)}`); }
+      y += 69;
+    }
+  }
+  if (d.hqSummary) { y += 10; const hqTxt = `${d.hqSummary.hallName} 净${yuan(d.hqSummary.netSalesAmount, true)}（售${yuan(d.hqSummary.salesAmount, true)} 退${yuan(d.hqSummary.returnAmount, true)} · ${d.hqSummary.netQty}件）`; parts.push(`<rect x="22" y="${y}" width="706" height="56" rx="12" fill="#FFFFFF" stroke="#C9CDD4" stroke-dasharray="6,4" stroke-width="1.5"/><rect x="38" y="${y + 13}" width="168" height="30" rx="6" fill="#F2F3F5"/>${txt(122, y + 34, 16, '总仓 · 不参与门店排行', 'text-anchor="middle" font-weight="bold" fill="#4E5969"')}${txt(218, y + 35, 18, short(hqTxt, 42), 'fill="#1D2129"')}`); y += 72; }
+  const H = y + 54; parts.push(txt(375, H - 22, 19, `${d.cutoffLabel} · 杰威亚服饰 ERP`, 'text-anchor="middle" fill="#86909C"'));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" font-family="Noto Sans SC"><rect width="${W}" height="${H}" fill="#F2F4F8"/>${parts.join('')}</svg>`;
+  const svgBuf = Buffer.from(svg), MAX_BYTES = 1_900_000;
+  let out = await sharp(svgBuf, { density: 144 }).png({ compressionLevel: 9, palette: true, quality: 92 }).toBuffer();
+  if (out.byteLength <= MAX_BYTES) return out;
+  for (const [density, quality] of [[120, 86], [108, 76], [96, 66], [80, 56]] as const) { out = await sharp(svgBuf, { density }).jpeg({ quality, mozjpeg: true }).toBuffer(); if (out.byteLength <= MAX_BYTES) return out; }
+  throw new Error(`Wecom poster image exceeded 2MB limit (${out.byteLength} bytes)`);
 }
-export function renderWecomBrandIconPng(): Promise<Buffer> {
-  ensureFont();
-  return brand ??= sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" rx="24" fill="#165DFF"/><text x="64" y="91" text-anchor="middle" font-family="Noto Sans SC" font-weight="bold" font-size="80" fill="white">杰</text></svg>')).png({ compressionLevel: 9 }).toBuffer().catch(err => { brand = undefined; throw err; });
-}
+export function renderWecomBrandIconPng(): Promise<Buffer> { ensureFont(); return brand ??= sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" rx="24" fill="#165DFF"/><text x="64" y="91" text-anchor="middle" font-family="Noto Sans SC" font-weight="bold" font-size="80" fill="white">杰</text></svg>')).png({ compressionLevel: 9 }).toBuffer().catch(err => { brand = undefined; throw err; }); }

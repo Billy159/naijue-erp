@@ -1,4 +1,4 @@
-import { decryptCardBannerToken, renderWecomBrandIconPng, renderWecomCardBannerPng } from './wecom-card-renderer.ts';
+import { renderWecomBrandIconPng } from './wecom-card-renderer.ts';
 import type { FastifyPluginAsync } from "fastify";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import { checkedActor } from "../../../packages/application/src/validation-primitives.ts";
@@ -16,13 +16,6 @@ export function createSalesPerformanceHttpPlugin(options: SalesPerformanceHttpOp
   const { store } = options;
   return async function salesPerformanceHttp(app) {
     app.get('/sales/performance/wecom/brand-icon.png', async (request, reply) => hasUnexpectedQuery(request.query) ? reply.code(400).send({ error: { code: "INVALID_HTTP_INPUT", message: "Unexpected query string" } }) : reply.type('image/png').header('Cache-Control', 'public, max-age=86400').header('X-Content-Type-Options', 'nosniff').send(await renderWecomBrandIconPng()));
-    app.get('/sales/performance/wecom/card-image.png', async (request, reply) => {
-      const q = (request.query && typeof request.query === 'object' ? request.query : {}) as Record<string, unknown>, keys = Object.keys(q), token = typeof q.t === 'string' ? q.t : '';
-      if (keys.length !== 1 || keys[0] !== 't' || !token) return reply.code(404).header('X-Content-Type-Options', 'nosniff').send({ error: { code: "NOT_FOUND", message: "图片链接无效或已失效" } });
-      const webhook = await store.getWecomWebhookUrlForCardSigning(), data = webhook ? decryptCardBannerToken(token, webhook) : null;
-      if (!data) return reply.code(404).header('X-Content-Type-Options', 'nosniff').send({ error: { code: "NOT_FOUND", message: "图片链接无效或已失效" } });
-      return reply.type('image/png').header('Cache-Control', 'no-store').header('X-Content-Type-Options', 'nosniff').send(await renderWecomCardBannerPng(data));
-    });
     await app.register(async app => {
     const { getContext } = installAuthenticatedPlugin(app, {
       authenticate: options.authenticate, mapActor: actor => checkedActor(actor, "Invalid trusted performance actor"),

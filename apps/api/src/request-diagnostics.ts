@@ -110,7 +110,6 @@ const readRoutes = new Set([
   '/sales/performance/hall-detail/query',
   '/sales/performance/query',
   '/sales/performance/wecom/brand-icon.png',
-  '/sales/performance/wecom/card-image.png',
   '/sales/performance/wecom/preview/query',
   '/sales/performance/wecom/settings/query',
   '/sales/query',
