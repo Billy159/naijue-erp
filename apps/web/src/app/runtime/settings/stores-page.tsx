@@ -98,7 +98,7 @@ function StoreTabBody(props: Parameters<typeof StoreTab>[0] & { controller: Stor
         { title: '默认零售客户', render: (_: unknown, row: StoreSettingsEntry) => row.kind === 'stores' ? row.defaultCustomer?.name ?? (row.defaultCustomer ? '名称未提供' : '') : '' },
         { title: '默认出库仓', render: (_: unknown, row: StoreSettingsEntry) => row.kind === 'stores' ? row.defaultWarehouse?.name ?? (row.defaultWarehouse ? '名称未提供' : '') : '' },
         { title: '收银模式', width: 96, render: (_: unknown, row: StoreSettingsEntry) => row.kind === 'stores' ? (row.cashierMode === 'SELF' ? '自收银' : '商场收银') : '' },
-        { title: '审核负库存', width: 96, render: (_: unknown, row: StoreSettingsEntry) => row.kind === 'stores' ? (row.allowNegativeStock ? '允许' : '不允许') : '' },
+        { title: '调拨负库存', width: 96, render: (_: unknown, row: StoreSettingsEntry) => row.kind === 'stores' ? (row.allowNegativeStock ? '允许' : '不允许') : '' },
       ]
     : [{ title: '仓库名称', dataIndex: 'name' }, { title: '所属营业厅', render: (_: unknown, row: StoreSettingsEntry) => row.kind === 'warehouses' ? row.hall.name ?? '名称未提供' : '' }];
   return <section className="bs-page iw-workbench iw-arco-controls runtime-settings"><header className="bs-head iw-head"><h1>营业厅与仓库</h1><div className="bs-head-actions"><Button type="text" disabled={!props.audit} onClick={() => { capture(); setAuditOpen(true); }}>操作记录</Button><Button type="primary" onClick={() => { capture(); openEditor(null); }}>新增{names[kind]}</Button></div></header>

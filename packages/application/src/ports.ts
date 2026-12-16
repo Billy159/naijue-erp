@@ -42,7 +42,7 @@ export interface SalesAuditRow {
 export interface StoredSales { readonly document: SalesDocument; readonly stockBasis: "RUNTIME_LEDGER" | "CUTOFF_HISTORY" }
 export interface SalesCurrentIdentity {
   readonly accountId: EntityId<"account">; readonly staffId: EntityId<"staff">;
-  readonly loginEnabled: boolean; readonly role: string; readonly employmentStatus: string;
+  readonly loginEnabled: boolean; readonly role: string; readonly roles?: readonly string[] | undefined; readonly employmentStatus: string;
   readonly hallId: EntityId<"hall"> | null; readonly hallEnabled: boolean | null;
 }
 export interface SalesTransaction extends InventoryPostingTransaction, RuntimeDocumentNumberTransaction {

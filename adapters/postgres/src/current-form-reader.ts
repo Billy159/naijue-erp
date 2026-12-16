@@ -156,7 +156,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
     this.mvccCache = options?.mvccCache;
     this.pool = pool; this.authorize = authorization.authorize.bind(authorization); this.recommendationTimeoutMillis = timeout;
   }
-  private async identity(query: Query, actor: ActorContext): Promise<{ readonly identity: CurrentFormIdentity; readonly roles: readonly StaffRole[] }> {
+  private async identity(query: Query, actor: ActorContext, intent: CurrentFormIntent): Promise<{ readonly identity: CurrentFormIdentity; readonly roles: readonly StaffRole[] }> {
     const rows = (await query(`/* current-form:identity */ SELECT a.id AS account_id, a.staff_id, a.login_enabled,
       s.role, s.roles, s.employment_status, s.hall_id, h.id AS native_hall_id, h.enabled AS hall_enabled
       FROM naijue_erp.user_account a JOIN naijue_erp.staff s ON s.id = a.staff_id
@@ -164,14 +164,15 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
     if (rows.length !== 1) denied(); const row = rows[0]!;
     const roles = tryNormalizeStaffRoles(row.roles) ?? tryNormalizeStaffRoles([row.role]);
     const opRole = roles ? effectiveOperationalRole({ role: String(row.role), roles }) : null;
+    const financeStockLookup = opRole === "FINANCE" && intent.kind === "warehouse-stock";
     if (row.account_id !== actor.accountId || row.login_enabled !== true || row.employment_status !== "在职"
-      || (opRole !== "ADMIN" && opRole !== "WAREHOUSE" && opRole !== "SALESPERSON")) denied();
+      || (!financeStockLookup && opRole !== "ADMIN" && opRole !== "WAREHOUSE" && opRole !== "SALESPERSON")) denied();
     const hallId = row.hall_id === null ? null : id("hall", row.hall_id);
     if (hallId !== actor.hallId || (roles!.includes("SALESPERSON") && hallId === null)
       || (hallId === null && (row.native_hall_id !== null || row.hall_enabled !== null))
       || (hallId !== null && (row.native_hall_id !== hallId || row.hall_enabled !== true))) denied();
     return {
-      identity: Object.freeze({ accountId: id("account", row.account_id), staffId: id("staff", row.staff_id), role: opRole, hallId }),
+      identity: Object.freeze({ accountId: id("account", row.account_id), staffId: id("staff", row.staff_id), role: opRole!, hallId }),
       roles: roles!,
     };
   }
@@ -186,7 +187,7 @@ export class PostgresCurrentFormReader implements CurrentFormReader {
       checkAfterBegin: true,
       ...(needsOrdinary ? { beforeWork: client => this.runtime27Ordinary!.assertReady(client, "ORDINARY_DOCUMENT_READ") } : {}),
     }, async query => {
-      const { identity, roles } = await this.identity(query, trusted);
+      const { identity, roles } = await this.identity(query, trusted, intent);
       const grant = checkedCurrentFormGrant(await this.authorize(Object.freeze({ actor: trusted, identity }), Object.freeze(intent), signal));
       activeCurrentFormRead(signal);
       return work(query, identity, grant, roles);

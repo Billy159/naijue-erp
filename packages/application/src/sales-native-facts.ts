@@ -13,7 +13,8 @@ export const SALES_NATIVE_FACT_QUERY_BATCH_SIZE = 200;
 export type NativeSalesReferenceMode = "RETAIN_HISTORICAL_UNKNOWN_HALL_SAVE";
 export interface NativeSalesReferenceFacts {
   readonly salesId: EntityId<"sales">;
-  readonly actorRole?: "ADMIN" | "WAREHOUSE" | "SALESPERSON";
+  readonly actorRole?: "ADMIN" | "WAREHOUSE" | "FINANCE" | "SALESPERSON";
+  readonly actorHasFinanceRole?: boolean;
   readonly hall: { readonly id: EntityId<"hall">; readonly enabled: boolean; readonly defaultCustomerId?: EntityId<"customer"> | null } | null;
   readonly warehouse: { readonly id: EntityId<"warehouse">; readonly hallId: EntityId<"hall">; readonly enabled: boolean };
   readonly customer: { readonly id: EntityId<"customer">; readonly enabled: boolean; readonly priceTier?: CustomerPriceTier; readonly creditLimit?: MinorAmount | null; readonly existingBalance?: MinorAmount };
@@ -35,7 +36,7 @@ function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesRefere
     && retained.size === facts.retainedLines.length, "INVALID_NATIVE_SALES_FACTS", "Repeated native fact identities are not accepted");
   return {
     sku: id => skus.get(id), productPricing: id => products.get(id),
-    enforceMinimumPriceOnApprove: facts.actorRole === "SALESPERSON" || facts.actorRole === undefined,
+    enforceMinimumPriceOnApprove: (facts.actorRole === "SALESPERSON" && facts.actorHasFinanceRole !== true) || facts.actorRole === undefined,
     assertDocumentReferences(proposed) {
       const h = proposed.header;
       const retainedHall = retainedHallProof !== undefined && previous !== undefined && h.hallId === previous.header.hallId && h.warehouseId === previous.header.warehouseId;
@@ -70,7 +71,7 @@ function resolver(document: SalesDraft | SalesDocument, facts: NativeSalesRefere
             requireDomain(nonzeroSettlements.length === 0, "INVALID_SETTLEMENT", "应收净额为 0 的单据不能填写收退款金额");
           }
         }
-        if (facts.actorRole === "SALESPERSON") {
+        if (facts.actorRole === "SALESPERSON" && facts.actorHasFinanceRole !== true) {
           const settledNet = proposed.settlements.reduce((sum, row) => sum + (row.direction === "RECEIVE" ? row.amount : -row.amount), 0n);
           if (proposed.header.netDue !== 0n) {
             requireDomain(

@@ -38,6 +38,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0027_perf_10000x_summaries_and_indexes.sql"
   "adapters/postgres/migrations/0028_perf_line_sku_indexes_and_fast_triggers.sql"
   "adapters/postgres/migrations/0029_empirical_boundary_fixes.sql"
+  "adapters/postgres/migrations/0030_finance_sales_approve.sql"
 )
 
 remote() {

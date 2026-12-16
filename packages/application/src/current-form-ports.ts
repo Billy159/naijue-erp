@@ -93,7 +93,7 @@ export type CurrentFormBarcodeResult = { readonly state: "FOUND"; readonly barco
   | { readonly state: "NOT_FOUND" | "UNAVAILABLE"; readonly barcode: string; readonly binding: null; readonly sku: null };
 export interface CurrentFormIdentity {
   readonly accountId: EntityId<"account">; readonly staffId: EntityId<"staff">;
-  readonly role: "ADMIN" | "WAREHOUSE" | "SALESPERSON"; readonly hallId: EntityId<"hall"> | null;
+  readonly role: "ADMIN" | "WAREHOUSE" | "SALESPERSON" | "FINANCE"; readonly hallId: EntityId<"hall"> | null;
 }
 export interface CurrentFormWarehouseStockQuery {
   readonly warehouseId: EntityId<"warehouse">;
