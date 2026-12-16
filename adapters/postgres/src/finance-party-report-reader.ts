@@ -117,49 +117,51 @@ export async function queryFinancePartyStatement(
     let dueDelta = 0n;
     let paidDelta = 0n;
     let signedDisc = 0n;
+    let incDebtDelta = 0n;
+    let settledDelta = 0n;
     if (sk === "OPENING") {
       dueDelta = q.partyKind === "SUPPLIER" ? -delta : delta;
     } else if (q.partyKind === "CUSTOMER") {
       if (sk === "SALES") {
         const gross = delta + settledAmt;
-        if (gross > 0n) periodIncreaseDebt += gross;
-        periodSettled += settledAmt;
+        if (gross > 0n) incDebtDelta = gross;
+        settledDelta = settledAmt;
         dueDelta = gross;
         paidDelta = settledAmt;
       } else if (sk === "EXPENSE") {
         const gross = delta - settledAmt;
-        if (gross > 0n) periodIncreaseDebt += gross;
-        periodSettled -= settledAmt;
+        if (gross > 0n) incDebtDelta = gross;
+        settledDelta = -settledAmt;
         dueDelta = -(amt);
         paidDelta = -settledAmt;
       } else if (sk === "PARTY_ADJUST") {
-        if (delta > 0n) periodIncreaseDebt += delta;
+        if (delta > 0n) incDebtDelta = delta;
         dueDelta = delta;
       } else if (sk === "RECEIPT") {
-        periodSettled += amt;
+        settledDelta = amt;
         paidDelta = amt;
         signedDisc = disc;
       } else if (sk === "PAYMENT") {
-        periodSettled -= amt;
+        settledDelta = -amt;
         paidDelta = -amt;
         signedDisc = -disc;
       }
     } else {
       if (sk === "PURCHASE" || sk === "EXPENSE") {
         const gross = -(delta - settledAmt);
-        if (gross > 0n) periodIncreaseDebt += gross;
-        periodSettled += settledAmt;
+        if (gross > 0n) incDebtDelta = gross;
+        settledDelta = settledAmt;
         dueDelta = gross;
         paidDelta = settledAmt;
       } else if (sk === "PARTY_ADJUST") {
-        if (delta < 0n) periodIncreaseDebt += -delta;
+        if (delta < 0n) incDebtDelta = -delta;
         dueDelta = -delta;
       } else if (sk === "PAYMENT") {
-        periodSettled += amt;
+        settledDelta = amt;
         paidDelta = amt;
         signedDisc = disc;
       } else if (sk === "RECEIPT") {
-        periodSettled -= amt;
+        settledDelta = -amt;
         paidDelta = -amt;
         signedDisc = -disc;
       }
@@ -168,6 +170,8 @@ export async function queryFinancePartyStatement(
     const isCashOnlyZeroDelta = sk !== "OPENING" && delta === 0n && settledAmt !== 0n;
     if (q.hideCashSettled && isCashOnlyZeroDelta) continue;
 
+    periodIncreaseDebt += incDebtDelta;
+    periodSettled += settledDelta;
     periodDueTotal += dueDelta;
     periodPaidTotal += paidDelta;
     periodDiscountTotal += signedDisc;

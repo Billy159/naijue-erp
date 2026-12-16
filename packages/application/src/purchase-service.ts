@@ -7,7 +7,7 @@ import { businessDate, decimalToMinor, entityId, minorAmount, multiplyMoney, nex
 import type { BusinessDate, EntityId, MinorAmount } from "../../domain/src/values.ts";
 import { parseDocumentSkuSelection } from "./document-specification.ts";
 import { DOCUMENT_PREPARE_MAX_LINES, DOCUMENT_PREPARE_MAX_NOTE_LENGTH } from "./document-payload-budget.ts";
-import { advanceTimestampAfter, applyInventoryEntry, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
+import { advanceTimestampAfter, applyInventoryEntry, assertApprovalNegativeStockPolicy, assertPostingCoverage, resolvePostLockTimestamp } from "./inventory-posting.ts";
 import type {
   PurchaseActor, PurchaseAuditValues, PurchaseCommand, PurchaseCurrentIdentity, PurchaseDependencies,
   PurchaseDetailQuery, PurchaseDocument, PurchaseHistoryQuery, PurchaseListQuery, PurchaseProductDefaultsQuery,
@@ -117,6 +117,13 @@ export function parsePurchaseSaveProposal(input: unknown): PurchaseSaveProposal 
     const lineId = Object.hasOwn(line, "lineId") && line.lineId !== undefined ? entityId("purchaseLine", String(line.lineId)) : undefined;
     return { ...(lineId ? { lineId } : {}), ...parsedSelection, quantity: qty.toString(), unitPrice: line.unitPrice };
   });
+  if (businessType === "PURCHASE") {
+    requireDomain(
+      lines.some(line => quantity(line.quantity) > 0n),
+      "INVALID_PURCHASE_QUANTITY",
+      "采购进货单至少需包含一条正数入库明细，纯退货请使用采购退货单",
+    );
+  }
   return { purchaseId, businessDate: date, businessType, supplierId, warehouseId, ...(responsibleStaffId !== undefined ? { responsibleStaffId } : {}), note, lines };
 }
 
@@ -318,6 +325,9 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
           const ledgerIds = orderedIntents.map(() => newId("ledger")).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
           const effects: readonly InventoryLedgerRow[] = orderedIntents.map(({ intentKey: _intentKey, ...intent }, idx) => ({ ...intent, id: ledgerIds[idx]!, postedAt: timestamp }));
           await assertPostingCoverage(tx, effects);
+          if (submitted.action === "APPROVE") {
+            await assertApprovalNegativeStockPolicy(tx, effects, submitted.confirmNegativeStock === true);
+          }
           requireDomain(!options?.shouldAbort?.(), "BATCH_CLIENT_DISCONNECTED", "客户端已断开，停止继续过账");
           for (const effect of effects) { await applyInventoryEntry(tx, effect); ledgerEntryIds.push(effect.id); }
         } else if (isPostingAction) {

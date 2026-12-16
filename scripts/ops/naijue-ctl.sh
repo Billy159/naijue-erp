@@ -37,6 +37,7 @@ DEFAULT_IDEMPOTENT_MIGRATIONS=(
   "adapters/postgres/migrations/0026_fix_label_import_updater.sql"
   "adapters/postgres/migrations/0027_perf_10000x_summaries_and_indexes.sql"
   "adapters/postgres/migrations/0028_perf_line_sku_indexes_and_fast_triggers.sql"
+  "adapters/postgres/migrations/0029_empirical_boundary_fixes.sql"
 )
 
 remote() {

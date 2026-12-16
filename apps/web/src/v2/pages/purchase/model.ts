@@ -385,6 +385,9 @@ export function validateAndCollectPurchaseLines(input: {
   }
   if (Object.keys(fieldErrors).length > 0 || Object.keys(rowErrors).length > 0) return { ok: false, fieldErrors, rowErrors };
   if (lines.length === 0) return { ok: false, fieldErrors, rowErrors, bannerError: '请至少添加一款进货商品并填写数量。' };
+  if (input.businessType === 'PURCHASE' && !lines.some(line => BigInt(line.quantity) > 0n)) {
+    return { ok: false, fieldErrors, rowErrors, bannerError: '普通采购单至少需要一条正数入库明细；纯退货请将业务类型切换为「采购退货」。' };
+  }
   if (lines.length > MAX_PURCHASE_LINES) return { ok: false, fieldErrors, rowErrors, bannerError: `单张进货单最多支持 ${MAX_PURCHASE_LINES} 条非零规格明细，请拆单录入。` };
   if (totalMinor > MAX_ABS_MINOR || totalMinor < -MAX_ABS_MINOR) return { ok: false, fieldErrors, rowErrors, bannerError: '整单应付净额超出系统上限，请拆单录入。' };
   return { ok: true, fieldErrors, rowErrors, lines };

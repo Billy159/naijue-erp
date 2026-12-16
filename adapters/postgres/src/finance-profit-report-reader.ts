@@ -5,7 +5,7 @@ import { isoDate, mapDrillItem, toMinor } from "./finance-query-shared.ts";
 
 export async function queryFinanceProfitReport(query: PgQuery, q: ProfitReportQuery, usePerfSummary = false): Promise<ProfitReport> {
   const hallsRes = await query(`SELECT id, name, enabled FROM naijue_erp.hall ORDER BY enabled DESC, name COLLATE "C"`);
-  const effectiveUnitCostSql = `CASE WHEN snap.sales_line_id IS NOT NULL THEN snap.unit_cost ELSE COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0), 0) END`;
+  const effectiveUnitCostSql = `CASE WHEN snap.sales_line_id IS NOT NULL AND snap.cost_source IS DISTINCT FROM 'MISSING' THEN snap.unit_cost ELSE COALESCE(NULLIF(pcs.avg_purchase_cost, 0), NULLIF(pcs.latest_purchase_cost, 0), NULLIF(pcs.reference_cost, 0), NULLIF(p.purchase_price, 0), 0) END`;
   const salesRes = usePerfSummary
     ? await query(`SELECT hall_id, COALESCE(SUM(net_sales), 0)::text AS net_sales, COALESCE(SUM(sales_count), 0)::int AS sales_count FROM naijue_erp.hall_daily_performance_summary WHERE ($1::date IS NULL OR business_date >= $1::date) AND ($2::date IS NULL OR business_date <= $2::date) GROUP BY hall_id`, [q.dateFrom, q.dateTo])
     : await query(`SELECT h.hall_id, COALESCE(SUM(h.net_due), 0)::text AS net_sales, COUNT(*)::int AS sales_count FROM naijue_erp.sales_header h WHERE h.status = 'APPROVED' AND ($1::date IS NULL OR h.business_date >= $1::date) AND ($2::date IS NULL OR h.business_date <= $2::date) GROUP BY h.hall_id`, [q.dateFrom, q.dateTo]);

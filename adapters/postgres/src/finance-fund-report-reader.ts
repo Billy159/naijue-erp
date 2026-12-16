@@ -12,8 +12,8 @@ export async function queryFinanceFundAccountSummary(query: PgQuery, q: FundAcco
     ), agg AS (
       SELECT fm.account_id,
         COALESCE(SUM(fm.delta) FILTER (WHERE ${openingBucketSql("fm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS opening_bal,
-        COALESCE(SUM(fm.inflow) FILTER (WHERE ${periodBucketSql("fm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS period_in,
-        COALESCE(SUM(fm.outflow) FILTER (WHERE ${periodBucketSql("fm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS period_out,
+        COALESCE(SUM(fm.inflow) FILTER (WHERE fm.source_kind <> 'OPENING' AND ${periodBucketSql("fm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS period_in,
+        COALESCE(SUM(fm.outflow) FILTER (WHERE fm.source_kind <> 'OPENING' AND ${periodBucketSql("fm", "ft", "$1", "$2")}), 0)::numeric(18,2) AS period_out,
         COALESCE(SUM(fm.delta) FILTER (WHERE $2::date IS NULL OR fm.business_date <= $2::date), 0)::numeric(18,2) AS closing_bal
       FROM fund_movements fm LEFT JOIN first_tx ft ON ft.account_id = fm.account_id GROUP BY fm.account_id
     )
@@ -80,10 +80,11 @@ export async function queryFinanceFundAccountLedger(
       SELECT business_date, source_kind, document_id, number, summary, scope_label, doc_note, delta, sort_rank, tie_key
       FROM classified WHERE NOT is_opening AND ($2::date IS NULL OR business_date >= $2::date) AND ($3::date IS NULL OR business_date <= $3::date)
     ),
-    period_totals AS (SELECT COALESCE(SUM(GREATEST(delta, 0)), 0)::text AS period_inflow, COALESCE(SUM(GREATEST(-delta, 0)), 0)::text AS period_outflow FROM in_range),
+    period_totals AS (SELECT COALESCE(SUM(GREATEST(delta, 0)) FILTER (WHERE source_kind <> 'OPENING'), 0)::text AS period_inflow, COALESCE(SUM(GREATEST(-delta, 0)) FILTER (WHERE source_kind <> 'OPENING'), 0)::text AS period_outflow FROM in_range),
     collapsed AS (
       SELECT business_date, source_kind, document_id, number, summary, scope_label, doc_note, delta::numeric AS delta,
-             GREATEST(delta, 0)::numeric AS inflow, GREATEST(-delta, 0)::numeric AS outflow, sort_rank, tie_key, 1::int AS sales_count
+             CASE WHEN source_kind = 'OPENING' THEN 0::numeric ELSE GREATEST(delta, 0)::numeric END AS inflow,
+             CASE WHEN source_kind = 'OPENING' THEN 0::numeric ELSE GREATEST(-delta, 0)::numeric END AS outflow, sort_rank, tie_key, 1::int AS sales_count
       FROM in_range WHERE NOT $4::boolean OR source_kind <> 'SALES'
       UNION ALL
       SELECT business_date, 'SALES_DAILY'::text, NULL::uuid, '销货日合计'::text,

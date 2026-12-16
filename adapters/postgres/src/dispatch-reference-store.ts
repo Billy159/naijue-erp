@@ -212,7 +212,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     return runRepeatableReadSnapshot(this.pool, { assertActive: () => {}, label: "DispatchReferenceMeta" }, async q => {
       const compute = async () => {
         const src = await this.resolveSourceWarehouse(q);
-        const storesRes = await q(`SELECT h.id AS hall_id, h.name AS hall_name, COALESCE(dw.id, (SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id = h.id AND w.enabled = true ORDER BY w.name ASC LIMIT 1)) AS default_warehouse_id FROM naijue_erp.hall h LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true WHERE h.enabled = true AND ($1::uuid IS NULL OR h.id <> $1::uuid) ORDER BY h.name ASC`, [src.hallId]);
+        const storesRes = await q(`SELECT h.id AS hall_id, h.name AS hall_name, COALESCE(dw.id, (SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id = h.id AND w.enabled = true ORDER BY (w.name LIKE '%特卖%') ASC, w.name ASC LIMIT 1)) AS default_warehouse_id FROM naijue_erp.hall h LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.hall_id = h.id AND dw.enabled = true WHERE h.enabled = true AND ($1::uuid IS NULL OR h.id <> $1::uuid) ORDER BY h.name ASC`, [src.hallId]);
         const catsRes = await q(`SELECT id AS category_id, name AS category_name FROM naijue_erp.product_category WHERE deleted_at IS NULL ORDER BY display_order ASC, name ASC`);
         return { sourceWarehouseId: src.warehouseId, sourceWarehouseName: src.warehouseName, stores: storesRes.rows.map(r => ({ hallId: String(r.hall_id), hallName: String(r.hall_name), defaultWarehouseId: r.default_warehouse_id ? String(r.default_warehouse_id) : null })), categories: catsRes.rows.map(r => ({ categoryId: String(r.category_id), categoryName: String(r.category_name) })) };
       };
@@ -224,7 +224,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     if (!UUID_RE.test(hallId)) return null;
     const normHallId = hallId.toLowerCase(), src = await this.resolveSourceWarehouse();
     if (!src.warehouseId || (src.hallId && normHallId === src.hallId.toLowerCase())) return null;
-    const res = await this.query(`SELECT h.name AS hall_name, dw.id AS target_warehouse_id FROM naijue_erp.hall h LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true AND dw.hall_id = h.id WHERE h.id = $1::uuid AND h.enabled = true`, [hallId]);
+    const res = await this.query(`SELECT h.name AS hall_name, COALESCE(dw.id, (SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id = h.id AND w.enabled = true ORDER BY (w.name LIKE '%特卖%') ASC, w.name ASC LIMIT 1)) AS target_warehouse_id FROM naijue_erp.hall h LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true AND dw.hall_id = h.id WHERE h.id = $1::uuid AND h.enabled = true`, [hallId]);
     const row = res.rows[0];
     return row?.target_warehouse_id ? { fromWarehouseId: src.warehouseId, toWarehouseId: String(row.target_warehouse_id), hallName: String(row.hall_name) } : null;
   }
@@ -254,7 +254,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       expectedFromId = fbFrom.rows[0] ? String(fbFrom.rows[0].id) : null;
     }
     const fromValid = expectedFromId === fromWarehouseId && Boolean(fromWh?.enabled);
-    const hRes = await client.query(`SELECT default_sales_warehouse_id FROM naijue_erp.hall WHERE id = $1::uuid AND enabled = true FOR SHARE`, [hallId]);
+    const hRes = await client.query(`SELECT COALESCE((SELECT dw.id FROM naijue_erp.warehouse dw WHERE dw.id = h.default_sales_warehouse_id AND dw.hall_id = h.id AND dw.enabled = true), (SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id = h.id AND w.enabled = true ORDER BY (w.name LIKE '%特卖%') ASC, w.name ASC LIMIT 1)) AS default_sales_warehouse_id FROM naijue_erp.hall h WHERE h.id = $1::uuid AND h.enabled = true FOR SHARE`, [hallId]);
     const hRow = hRes.rows[0];
     if (!hRow || !fromWh?.enabled || !toWh?.enabled) {
       throw new DispatchReferenceError(isRetry ? "WAREHOUSE_UNAVAILABLE_RETRY" : "WAREHOUSE_UNAVAILABLE",
@@ -585,8 +585,8 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       const hRes = await q(
         `WITH ${fastZeroScopeCtes("p0.id = $2::uuid")},
          retail_halls AS (
-           SELECT h.id, h.name, COALESCE(dw.id, (SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id = h.id AND w.enabled = true ORDER BY w.name ASC LIMIT 1)) AS default_warehouse_id
-           FROM naijue_erp.hall h LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true
+           SELECT h.id, h.name, COALESCE(dw.id, (SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id = h.id AND w.enabled = true ORDER BY (w.name LIKE '%特卖%') ASC, w.name ASC LIMIT 1)) AS default_warehouse_id
+           FROM naijue_erp.hall h LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.hall_id = h.id AND dw.enabled = true
            WHERE h.enabled = true AND ($1::uuid IS NULL OR h.id <> $1::uuid)
          ),
          st_stock AS (
@@ -679,7 +679,7 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
     const validIds = [...new Set(productIds.filter(id => UUID_RE.test(id)).map(id => id.toLowerCase()))].slice(0, 200);
     const src = await this.resolveSourceWarehouse();
     if (src.hallId && hallId === src.hallId.toLowerCase()) return null;
-    const hallRes = await this.query(`SELECT h.id, h.name, dw.id AS target_warehouse_id FROM naijue_erp.hall h LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true AND dw.hall_id = h.id WHERE h.id = $1::uuid AND h.enabled = true`, [hallId]);
+    const hallRes = await this.query(`SELECT h.id, h.name, COALESCE(dw.id, (SELECT w.id FROM naijue_erp.warehouse w WHERE w.hall_id = h.id AND w.enabled = true ORDER BY (w.name LIKE '%特卖%') ASC, w.name ASC LIMIT 1)) AS target_warehouse_id FROM naijue_erp.hall h LEFT JOIN naijue_erp.warehouse dw ON dw.id = h.default_sales_warehouse_id AND dw.enabled = true AND dw.hall_id = h.id WHERE h.id = $1::uuid AND h.enabled = true`, [hallId]);
     const hRow = hallRes.rows[0];
     if (!hRow) return null;
     const targetWarehouseId = hRow.target_warehouse_id ? String(hRow.target_warehouse_id) : null;

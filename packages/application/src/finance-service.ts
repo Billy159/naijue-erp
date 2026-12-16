@@ -171,7 +171,15 @@ export function parseFinanceDocumentValues(input: unknown): FinanceDocumentDraft
   });
 
   const lineSum = sumMinor(lines.map(l => parseNonZeroMoney(l.amount)));
-  const settleSum = sumMinor(settlements.map(s => parseNonZeroMoney(s.amount)));
+  const settleMinors = settlements.map(s => parseNonZeroMoney(s.amount));
+  const settleSum = sumMinor(settleMinors);
+  if (settleMinors.length > 0) {
+    requireDomain(
+      settleMinors.every(m => (totalMinor > 0n ? m > 0n : m < 0n)),
+      "INVALID_FINANCE_INPUT",
+      "结算账户金额方向必须与单据总金额一致，禁止正负混填",
+    );
+  }
 
   if (docKind === "PAYMENT" || docKind === "RECEIPT") {
     requireDomain(partyKind !== null && partyId !== null, "INVALID_FINANCE_INPUT", "请选择往来单位");

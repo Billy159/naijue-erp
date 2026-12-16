@@ -243,13 +243,22 @@ test('Bookkeeping copy-as-new clears amounts/disabled refs and historical WAREHO
   const changedMethod = { ...editing, settlements: [{ ...editing.settlements[0]!, paymentMethodId: 'pm-new' }] };
   assert.notEqual(editorDirtySnapshot(changedMethod), editorDirtySnapshot(editing), 'Explicit paymentMethodId change must mark form dirty');
 
-  // Copy as new clears amounts, resets date, flags disabled category
+  // Copy as new clears amounts, resets date, flags disabled category, and explicitly informs user when historical WAREHOUSE scope migrates to HQ
   const copied = copyEditorAsNew(editing, refs);
   assert.equal(copied.id, null);
+  assert.equal(copied.scopeMode, 'HQ');
+  assert.equal(copied.originalScopeKind, null);
   assert.equal(copied.lines[0]?.amount, '');
   assert.equal(copied.lines[0]?.categoryId, '');
   assert.equal(copied.lines[0]?.clearedDisabledRef, true);
   assert.ok(copied.copyWarning?.includes('费用项目已停用'));
+  assert.ok(copied.copyWarning?.includes('原单归属历史总仓，新单已按现行口径归入总部公共'));
+  const enabledRefs: FinanceReferencesResult = {
+    ...refs,
+    categories: [{ ...refs.categories[0]!, enabled: true }],
+  };
+  const copiedClean = copyEditorAsNew(editing, enabledRefs);
+  assert.equal(copiedClean.copyWarning, '复制提示：原单归属历史总仓，新单已按现行口径归入总部公共');
   const copiedAttempt = buildBookkeepingDraftPayload(copied, refs);
   assert.equal(copiedAttempt.ok, false);
 });

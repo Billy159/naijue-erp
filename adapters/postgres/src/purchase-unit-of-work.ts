@@ -71,16 +71,18 @@ function decodeResult(value: unknown): PurchaseResult {
 export class PostgresPurchaseUnitOfWork implements PurchaseUnitOfWork {
   private readonly pool: PgSalesPool;
   private readonly runtime27: Runtime27CommandCapability | undefined;
-  constructor(pool: PgSalesPool, options?: { readonly runtime27: Runtime27CommandCapability }) {
+  private readonly enforceNegativeStockPolicy: boolean;
+  constructor(pool: PgSalesPool, options?: { readonly runtime27?: Runtime27CommandCapability; readonly enforceNegativeStockPolicy?: boolean }) {
     this.pool = pool;
-    if (options !== undefined) this.runtime27 = checkedRuntime27CommandCapability(options.runtime27);
+    if (options?.runtime27 !== undefined) this.runtime27 = checkedRuntime27CommandCapability(options.runtime27);
+    this.enforceNegativeStockPolicy = options?.enforceNegativeStockPolicy === true;
   }
   async transaction<T>(work: (tx: PurchaseTransaction) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     let tx: PostgresPurchaseTransaction | undefined;
     let began = false; let commitAttempted = false; let discard: Error | undefined;
     try {
-      tx = new PostgresPurchaseTransaction(client, this.pool, this.runtime27);
+      tx = new PostgresPurchaseTransaction(client, this.pool, this.runtime27, this.enforceNegativeStockPolicy);
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED"); began = true;
       if (this.runtime27) await this.runtime27.assertReady(client, "DOCUMENT_COMMAND");
       const value = await work(tx);
@@ -126,9 +128,20 @@ class PostgresPurchaseTransaction implements PurchaseTransaction {
   private readonly pool: PgSalesPool;
   private readonly runtime27: Runtime27CommandCapability | undefined;
   private readonly standardCatalogue: ReturnType<typeof createStandardCatalogue27TransactionProof> | undefined;
+  readonly getWarehouseAllowNegativeStock?: (warehouseId: EntityId<"warehouse">) => Promise<boolean>;
 
-  constructor(client: PgSalesClient, pool: PgSalesPool, runtime27?: Runtime27CommandCapability) {
+  constructor(client: PgSalesClient, pool: PgSalesPool, runtime27?: Runtime27CommandCapability, enforceNegativeStockPolicy = false) {
     this.client = client; this.pool = pool; this.runtime27 = runtime27;
+    if (enforceNegativeStockPolicy) {
+      this.getWarehouseAllowNegativeStock = async (warehouseId: EntityId<"warehouse">): Promise<boolean> => {
+        requireDomain(this.active && this.loaded && this.balancesLocked, "TRANSACTION_SCOPE", "Lock balances before negative-stock policy lookup");
+        const rows = (await this.query(
+          "/* purchase:negative-stock-policy */ SELECT h.allow_negative_stock FROM naijue_erp.warehouse w JOIN naijue_erp.hall h ON h.id = w.hall_id WHERE w.id = $1::uuid LIMIT 2",
+          [warehouseId],
+        )).rows;
+        return rows.length === 1 && rows[0]!.allow_negative_stock === true;
+      };
+    }
     this.standardCatalogue = runtime27 ? createStandardCatalogue27TransactionProof(client, runtime27, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction closed")) : undefined;
     this.balances = runtime27
       ? PostgresPostingBalances.forRuntime27(client, runtime27, () => requireDomain(this.active, "TRANSACTION_CLOSED", "Transaction closed"))
