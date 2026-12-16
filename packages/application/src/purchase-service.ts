@@ -274,7 +274,7 @@ export function createPurchaseService(dependencies: PurchaseDependencies): {
           } else if (submitted.action === "UNAPPROVE") {
             requireDomain(previous.header.status === "APPROVED", "INVALID_STATE", "只有已审核进货单可以弃审");
           } else {
-            requireDomain(previous.header.status === "DRAFT", "INVALID_STATE", "只有未审核草稿可以作废");
+            requireDomain(previous.header.status === "DRAFT", "INVALID_STATE", "只有未审核草稿可以删除");
           }
           next = {
             ...previous,

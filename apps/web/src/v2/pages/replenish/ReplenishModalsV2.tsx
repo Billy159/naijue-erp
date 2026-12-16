@@ -42,46 +42,24 @@ function OfflineQrSvg({ text }: { readonly text: string }) {
 
 export function ReplenishWithdrawConfirmModalV2(p: { target: { readonly id: string; readonly number: string; readonly storeName?: string } | null; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
   return (
-    <UiModal
-      visible={p.target !== null}
-      title="撤回补货单"
-      width={420}
-      maskClosable={!p.busy}
-      escToExit={!p.busy}
-      onCancel={() => { if (!p.busy) p.onCancel(); }}
-      footer={(
-        <>
-          <UiButton disabled={p.busy} onClick={p.onCancel}>先不撤回</UiButton>
-          <UiButton type="primary" status="danger" loading={p.busy} onClick={p.onConfirm}>确认撤回并重填</UiButton>
-        </>
-      )}
-    >
-      <p className="rp-modal-copy">
-        确定撤回补货单 <strong>{p.target?.number}</strong>{p.target?.storeName ? `（${p.target.storeName}）` : ''} 吗？撤回后原单将作废，已填货品与备注会自动带回新建表单供你修改重提。
-      </p>
+    <UiModal visible={p.target !== null} title="撤回补货单" width={420} maskClosable={!p.busy} escToExit={!p.busy} onCancel={() => { if (!p.busy) p.onCancel(); }} footer={<><UiButton disabled={p.busy} onClick={p.onCancel}>先不撤回</UiButton><UiButton type="primary" status="danger" loading={p.busy} onClick={p.onConfirm}>确认撤回并重填</UiButton></>}>
+      <p className="rp-modal-copy">确定撤回补货单 <strong>{p.target?.number}</strong>{p.target?.storeName ? `（${p.target.storeName}）` : ''} 吗？撤回后原单将被删除，已填货品与备注会自动带回新建表单供你修改重提。</p>
     </UiModal>
   );
 }
 
 export function ReplenishRevertConfirmModalV2(p: { orderNumber: string | null; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
   return (
-    <UiModal
-      visible={p.orderNumber !== null}
-      title="退回待处理"
-      width={420}
-      maskClosable={!p.busy}
-      escToExit={!p.busy}
-      onCancel={() => { if (!p.busy) p.onCancel(); }}
-      footer={(
-        <>
-          <UiButton disabled={p.busy} onClick={p.onCancel}>取消</UiButton>
-          <UiButton type="primary" status="danger" loading={p.busy} onClick={p.onConfirm}>确认退回</UiButton>
-        </>
-      )}
-    >
-      <p className="rp-modal-copy">
-        确定将 <strong>{p.orderNumber}</strong> 退回「待处理」状态吗？退回后将清空已登记的物流单号，需重新发货完成。
-      </p>
+    <UiModal visible={p.orderNumber !== null} title="退回待处理" width={420} maskClosable={!p.busy} escToExit={!p.busy} onCancel={() => { if (!p.busy) p.onCancel(); }} footer={<><UiButton disabled={p.busy} onClick={p.onCancel}>取消</UiButton><UiButton type="primary" status="danger" loading={p.busy} onClick={p.onConfirm}>确认退回</UiButton></>}>
+      <p className="rp-modal-copy">确定将 <strong>{p.orderNumber}</strong> 退回「待处理」状态吗？退回后将清空已登记的物流单号，需重新发货完成。</p>
+    </UiModal>
+  );
+}
+
+export function ReplenishDeleteConfirmModalV2(p: { target: { readonly number: string; readonly storeName?: string; readonly linkedTransferNumber?: string | null } | null; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+  return (
+    <UiModal visible={p.target !== null} title="确认删除补货单" width={420} maskClosable={!p.busy} escToExit={!p.busy} onCancel={() => { if (!p.busy) p.onCancel(); }} footer={<><UiButton disabled={p.busy} onClick={p.onCancel}>取消</UiButton><UiButton type="primary" status="danger" loading={p.busy} onClick={p.onConfirm}>确认删除</UiButton></>}>
+      <p className="rp-modal-copy">{p.target?.linkedTransferNumber ? <>该补货单已关联调拨单 <strong>{p.target.linkedTransferNumber}</strong>，删除补货单不会删除该调拨单。删除后 <strong>{p.target.number}</strong> 将从列表和打印队列中移除且不可恢复，确认继续吗？</> : <>删除后 <strong>{p.target?.number}</strong>{p.target?.storeName ? `（${p.target.storeName}）` : ''} 将从列表和打印队列中移除且不可恢复，确认继续吗？</>}</p>
     </UiModal>
   );
 }

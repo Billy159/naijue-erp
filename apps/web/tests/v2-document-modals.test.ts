@@ -65,7 +65,7 @@ test('document history formatters render canonical Beijing timestamps, action la
   assert.equal(DOCUMENT_HISTORY_ACTION_LABELS.SAVE, '保存修改');
   assert.equal(DOCUMENT_HISTORY_ACTION_LABELS.APPROVE, '审核');
   assert.equal(DOCUMENT_HISTORY_ACTION_LABELS.UNAPPROVE, '弃审');
-  assert.equal(DOCUMENT_HISTORY_ACTION_LABELS.VOID, '作废');
+  assert.equal(DOCUMENT_HISTORY_ACTION_LABELS.VOID, '删除');
 
   assert.equal(formatDocumentHistoryTime(null), '—');
   assert.equal(formatDocumentHistoryTime('not-a-date'), 'not-a-date');
@@ -112,4 +112,20 @@ test('V2 document modals stay canonicalized without duplicate per-page history, 
     assert.ok(src.includes('playScanErrorBeep'), `${scanPane} must use canonical playScanErrorBeep`);
     assert.ok(!src.includes('function playErrorBeep'), `${scanPane} must not define local duplicate playErrorBeep`);
   }
+});
+
+test('delete replaces void: web UI contains no 作废 copy and status choices exclude VOID', () => {
+  const docsSrc = fs.readFileSync(path.join(repoRoot, 'apps/web/src/v2/ui/Documents.tsx'), 'utf8');
+  assert.match(docsSrc, /return \['DRAFT','APPROVED'\]\.map/);
+  const offenders: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) { walk(full); continue; }
+      if (!/\.(ts|tsx|css)$/.test(entry.name) || /\.test\.ts$/.test(entry.name)) continue;
+      if (fs.readFileSync(full, 'utf8').includes('作废')) offenders.push(path.relative(repoRoot, full));
+    }
+  };
+  walk(path.join(repoRoot, 'apps/web/src'));
+  assert.deepEqual(offenders, [], `Found retired 作废 copy in web source: ${offenders.join(', ')}`);
 });

@@ -629,7 +629,7 @@ export function ReplenishMobileV2({ token, client: providedClient }: { readonly 
             <p className="mrp-modal-copy">
               {withdrawConfirm.isRetry
                 ? <>继续恢复 <strong className="mrp-search-code">{withdrawConfirm.number}</strong> 的原单明细将覆盖当前填单页草稿，确认继续吗？</>
-                : <>撤回 <strong className="mrp-search-code">{withdrawConfirm.number}</strong> 后，原单将作废，已填货品与备注会自动带回填单页方便修改重提。</>}
+                : <>撤回 <strong className="mrp-search-code">{withdrawConfirm.number}</strong> 后，原单将被删除，已填货品与备注会自动带回填单页方便修改重提。</>}
             </p>
             {hasDraft ? (
               <UiAlertBar tone="danger" label="注意">

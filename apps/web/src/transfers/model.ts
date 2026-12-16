@@ -8,7 +8,7 @@ import type { TransferPageSize } from './format.ts';
 import { transferPageSizes } from './format.ts';
 import { transferDetailResponse, transferListResponse } from './response-validation.ts';
 
-export const transferStatusLabels: Readonly<Record<DocumentStatus, string>> = { DRAFT: '未审核', APPROVED: '已审核', VOID: '已作废' };
+export const transferStatusLabels: Readonly<Record<DocumentStatus, string>> = { DRAFT: '未审核', APPROVED: '已审核', VOID: '已删除' };
 export function transferParameters(draft: TransferFilterDraft, pageSize: TransferPageSize): TransferListQuery {
   if (!transferPageSizes.includes(pageSize)) throw new TypeError('Unsupported transfer page size.');
   return parseTransferListQuery({ filter: { startDate: draft.startDate || null, endDate: draft.endDate || null,

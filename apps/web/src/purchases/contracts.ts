@@ -116,7 +116,7 @@ export interface PurchaseSaveInput {
   readonly note: string | null;
   readonly lines: readonly PurchaseSaveLineInput[];
 }
-export const purchaseStatusLabels: Readonly<Record<PurchaseStatus, string>> = { DRAFT: '未审核', APPROVED: '已审核', VOID: '已作废' };
+export const purchaseStatusLabels: Readonly<Record<PurchaseStatus, string>> = { DRAFT: '未审核', APPROVED: '已审核', VOID: '已删除' };
 export const purchaseBusinessTypeLabels: Readonly<Record<PurchaseBusinessType, string>> = { PURCHASE: '普通采购', RETURN: '采购退货' };
 
 export function formatPurchaseMoney(minor: string): string {

@@ -80,6 +80,7 @@ class Predicate {
   }
   filter(query: TransferListQuery): void {
     const f = query.filter;
+    this.parts.push("h.status <> 'VOID'");
     for (const [value, expression] of [[f.startDate, "h.business_date >="], [f.endDate, "h.business_date <="]] as const) {
       if (value !== null) this.parts.push(`${expression} ${this.parameter(value)}`);
     }

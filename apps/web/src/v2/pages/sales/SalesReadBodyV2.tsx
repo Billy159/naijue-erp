@@ -285,11 +285,7 @@ export function SalesReadBodyV2(p: {
             differsFromCurrent={p.data.historicalHallDiffersFromCurrent}
           />
         ) : null}
-        {isVoid ? (
-          <UiAlertBar tone="warning" label="已作废">
-            此销货单已作废，仅可查看与打印，不支持修改、审核或打印吊牌。
-          </UiAlertBar>
-        ) : null}
+        {isVoid ? <UiAlertBar tone="warning" label="已删除">此销货单已删除，仅可查看历史记录，不支持修改、审核或打印吊牌。</UiAlertBar> : null}
         {retiredExchange ? (
           <UiAlertBar tone="info" label="历史换货">
             旧版换货记录只能查看，原商品、数量和金额不变。补发商品请另开销售单。

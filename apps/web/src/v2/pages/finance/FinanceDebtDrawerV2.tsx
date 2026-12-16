@@ -29,11 +29,11 @@ export function FinanceDebtDrawerV2(p: FinanceDebtDrawerV2Props) {
   const locked = p.busy || p.uncertain, fieldDisabled = locked || p.viewOnly;
   const partyObj = p.refs?.parties.find(pt => `${pt.kind}:${pt.id}` === p.partyKey) ?? null;
   const previewAfter = computeDebtPreviewAfter({ partyNetReceivable: partyObj?.netReceivable, debtSide: p.side, debtAmount: p.amount, sameEditingParty: Boolean(p.editing && p.editing.origPartyKey === p.partyKey), origSignedMinor: p.editing?.origSignedMinor ?? 0n });
-  const statusTag = p.editing ? (p.editing.status === 'VOID' ? <UiStatusTag tone="neutral" label="已作废" /> : p.viewOnly ? <UiStatusTag tone="success" label="已入账" /> : <UiStatusTag tone="info" label="编辑中" />) : <UiStatusTag tone="neutral" label="不动资金账户" />;
+  const statusTag = p.editing ? (p.editing.status === 'VOID' ? <UiStatusTag tone="neutral" label="已删除" /> : p.viewOnly ? <UiStatusTag tone="success" label="已入账" /> : <UiStatusTag tone="info" label="编辑中" />) : <UiStatusTag tone="neutral" label="不动资金账户" />;
 
   const footerNode = (
     <div className="fin-v2-drawer-foot">
-      <div className="fin-v2-drawer-foot-left">{p.editing && p.editing.status !== 'VOID' ? <UiButton status="danger" disabled={locked} onClick={() => p.onRequestVoid({ id: p.editing!.id, version: p.editing!.version, number: p.editing!.number })}>作废单据</UiButton> : !p.editing ? <UiButton disabled={locked} onClick={p.onRequestClose}>取消</UiButton> : null}</div>
+      <div className="fin-v2-drawer-foot-left">{p.editing && p.editing.status !== 'VOID' ? <UiButton status="danger" disabled={locked} onClick={() => p.onRequestVoid({ id: p.editing!.id, version: p.editing!.version, number: p.editing!.number })}>删除单据</UiButton> : !p.editing ? <UiButton disabled={locked} onClick={p.onRequestClose}>取消</UiButton> : null}</div>
       <div className="fin-v2-drawer-foot-right">
         {p.editing && p.viewOnly ? (
           <>

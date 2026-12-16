@@ -7,11 +7,11 @@ export { formatPlainTableAmount } from './size-matrix-math.ts';
 const statuses: Record<string, UiStatusTagProps> = {
   APPROVED: { label: '已审核', tone: 'success' },
   DRAFT: { label: '未审核', tone: 'warning' },
-  VOID: { label: '已作废', tone: 'neutral' },
+  VOID: { label: '已删除', tone: 'neutral' },
 };
 
 export function documentStatusChoices(draftCount?:number){
-  return ['DRAFT','APPROVED','VOID'].map(value=>({
+  return ['DRAFT','APPROVED'].map(value=>({
     value,label:String(statuses[value]?.label ?? value),
     ...(value==='DRAFT' && draftCount!=null ? { meta: '全库 '+draftCount+' 张' } : {}),
   }));

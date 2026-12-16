@@ -179,7 +179,7 @@ export function PurchaseScanEditablePaneV2(p: {
 }
 export function PurchaseScanReadOnlyPaneV2(p: { detail: PurchaseDetailDto; onClose: () => void }) {
   const { header, lines } = p.detail.document;
-  const meta = header.status === 'APPROVED' ? { tone: 'success' as const, label: '已审核', text: '仅查看扫码录入记录，修改前请先弃审。' } : header.status === 'DRAFT' ? { tone: 'warning' as const, label: '未审核', text: '当前为只读状态，仅查看录入记录。' } : { tone: 'warning' as const, label: '已作废', text: '此单已作废，仅查看扫码录入记录。' };
+  const meta = header.status === 'APPROVED' ? { tone: 'success' as const, label: '已审核', text: '仅查看扫码录入记录，修改前请先弃审。' } : header.status === 'DRAFT' ? { tone: 'warning' as const, label: '未审核', text: '当前为只读状态，仅查看录入记录。' } : { tone: 'warning' as const, label: '已删除', text: '此单已删除，仅查看扫码录入记录。' };
   return (
     <aside className="td-scan-pane is-split" aria-label="查看扫码记录" onKeyDown={e => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); p.onClose(); } }}>
       <div className="td-scan-head"><div className="td-scan-head-title"><strong>查看扫码记录</strong><span className="td-scan-doc">{header.number}</span></div><UiButton type="text" className="nj-close-btn" onClick={p.onClose} aria-label="关闭扫码记录">{SCAN_CLOSE_ICON}</UiButton></div>

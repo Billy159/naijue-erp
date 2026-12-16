@@ -102,7 +102,7 @@ test("purchase slip print renders title, supplier/warehouse metadata, hidePurcha
   assert.doesNotMatch(hiddenPriceHtml, /1,000\.00/);
 
   const voidHtml = createDocumentPrintHtml(purchaseDocumentOutput(samplePurchase("VOID")));
-  assert.match(voidHtml, /【已作废】本单已作废，不计入有效进货/);
+  assert.match(voidHtml, /【已删除】本单已删除，不计入有效进货/);
 
   // Ordinary PURCHASE with only negative return lines prints 退货共 3 件, never 进货共 0 件
   const negOnlyBase = samplePurchase("APPROVED");

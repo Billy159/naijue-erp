@@ -299,11 +299,11 @@ test('voided documents carry explicit VOID banner on HTML and bridge payload, an
   assert.equal(pages[2]!.settlements[0]!.seq, '9');
 
   const html = createDocumentPrintHtml(voidSales, { salesRowsPerPage: 5 });
-  assert.match(html, /【已作废】本单已作废，不计入有效销售/);
+  assert.match(html, /【已删除】本单已删除，不计入有效销售/);
   assert.match(html, /收退款明细（续页）/);
 
   const req = buildLocalPrintBridgeRequest(voidSales.slipPrint!, pages, DEFAULT_SLIP_PRINT_CONFIG, 'EPSON');
-  assert.equal(req.pages[0]!.voidNotice, '【已作废】本单已作废，不计入有效销售');
+  assert.equal(req.pages[0]!.voidNotice, '【已删除】本单已删除，不计入有效销售');
   assert.equal(req.pages.reduce((sum, p) => sum + p.settlements.length, 0), 12);
 
   const voidTransfer = transferDocumentOutput({
@@ -313,7 +313,7 @@ test('voided documents carry explicit VOID banner on HTML and bridge payload, an
       header: { ...transferFixture().document.header, status: 'VOID' },
     },
   });
-  assert.match(createDocumentPrintHtml(voidTransfer), /【已作废】本单已作废，不计入有效调拨/);
+  assert.match(createDocumentPrintHtml(voidTransfer), /【已删除】本单已删除，不计入有效调拨/);
 });
 
 test('multi-chunk (>11 sizes) sales row attributes exact amount per chunk without emitting zero-qty ghost rows, and numeric cells wrap instead of truncating', () => {

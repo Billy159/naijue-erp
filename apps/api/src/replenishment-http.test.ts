@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
 import { effectiveOperationalRole } from "../../../packages/domain/src/roles.ts";
-import type {
-  InternalReplenishmentConfig,
-  ReplenishmentOrderDetailDto,
-  ReplenishmentStorePort,
+import {
+  ReplenishmentError,
+  type InternalReplenishmentConfig,
+  type ReplenishmentOrderDetailDto,
+  type ReplenishmentStorePort,
 } from "../../../packages/application/src/replenishment-contracts.ts";
 import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
 import { createReplenishmentHttpPlugin } from "./replenishment-http.ts";
@@ -113,6 +114,11 @@ function createFakeStore(): ReplenishmentStorePort {
       return order;
     },
     withdrawOrder: async () => ({ ...order, status: "WITHDRAWN", canWithdraw: false }),
+    deleteOrder: async orderId => {
+      if (orderId === "cccccccc-cccc-4ccc-8ccc-cccccccccccc") throw new ReplenishmentError("CANNOT_DELETE", "已发货的补货单请先退回待处理后再删除", 409);
+      if (orderId !== ORDER_A) throw new ReplenishmentError("NOT_FOUND", "补货单不存在或已删除", 404);
+      return { id: order.id, number: order.number };
+    },
     shipOrders: async () => ({ updatedCount: 1 }),
     revertToPending: async () => {},
     createTransferFromOrder: async () => ({ transferId: "88888888-8888-4888-8888-888888888888", reused: false }),
@@ -207,6 +213,7 @@ test("role boundaries enforce FINANCE block, SALESPERSON store isolation, and mu
   assert.equal((await app.inject({ method: "GET", url: "/replenishment/config" })).statusCode, 403);
   assert.equal((await app.inject({ method: "POST", url: "/replenishment/ship", payload: { orderIds: [ORDER_A], trackings: [] } })).statusCode, 403);
   assert.equal((await app.inject({ method: "POST", url: `/replenishment/${ORDER_A}/mark-printed`, payload: { mode: "claim" } })).statusCode, 403);
+  assert.equal((await app.inject({ method: "POST", url: `/replenishment/${ORDER_A}/delete`, payload: {} })).statusCode, 403);
   assert.equal((await app.inject({ method: "POST", url: "/replenishment/create", payload: { hallId: HALL_B, authorName: "A", note: "test", items: [] } })).statusCode, 403);
 
   // WAREHOUSE + SALESPERSON multi-role merges to WAREHOUSE with full access
@@ -216,6 +223,11 @@ test("role boundaries enforce FINANCE block, SALESPERSON store isolation, and mu
   assert.equal((whStores.json() as { stores: unknown[] }).stores.length, 2);
   assert.equal((await app.inject({ method: "GET", url: "/replenishment/config" })).statusCode, 200);
   assert.equal((await app.inject({ method: "POST", url: `/replenishment/${ORDER_A}/mark-printed`, payload: { mode: "claim" } })).statusCode, 200);
+  const delRes = await app.inject({ method: "POST", url: `/replenishment/${ORDER_A}/delete`, payload: {} });
+  assert.equal(delRes.statusCode, 200);
+  assert.deepEqual(delRes.json(), { deleted: { id: ORDER_A, number: "BH-202612-0001" } });
+  assert.equal((await app.inject({ method: "POST", url: "/replenishment/00000000-0000-4000-8000-000000000000/delete", payload: {} })).statusCode, 404);
+  assert.equal((await app.inject({ method: "POST", url: "/replenishment/cccccccc-cccc-4ccc-8ccc-cccccccccccc/delete", payload: {} })).statusCode, 409);
 
   // Explicit businessDate on ERP create is validated & forwarded
   const datedCreate = await app.inject({

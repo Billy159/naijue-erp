@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Message } from '@arco-design/web-react';
 import { entityId } from '../../../../../../packages/domain/src/values.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import type { DocumentScanController } from '../../../components/document-scan-controller.ts';
@@ -686,12 +687,15 @@ export function SalesDetailDrawerV2(p: {
         } finally {
           if (scope.active) setPreparing(false);
         }
+      } else if (after.result.status === 'VOID') {
+        approveAfterSavePending.current = false; autoEditVersion.current = null; setEditing(false); setPreservingEdit(false); setPendingHallNames(null); matrix.reset(true); editor.discardEditor(true); onListChangedRef.current();
+        const num = detailQuery.getSnapshot().success?.data?.document.header.number; Message.success(num ? `销货单 ${num} 已删除` : '销货单已删除'); onCloseRef.current();
       } else {
         approveAfterSavePending.current = false;
         await refreshCommitted();
       }
     }
-  }, [scope.active, commands, isCreate, approveNewlyCreated, finishCreatedToView, continueSavedApprove, refreshCommitted]);
+  }, [scope.active, commands, isCreate, approveNewlyCreated, finishCreatedToView, continueSavedApprove, refreshCommitted, matrix, editor, detailQuery]);
 
   const recoverRef = useRef(recover);
   recoverRef.current = recover;
@@ -918,6 +922,7 @@ export function SalesDetailDrawerV2(p: {
       const result = await submitDisplayedAction(data, action);
       if (!scope.active) return;
       if (result === 'committed') {
+        if (action === 'VOID') { autoEditVersion.current = null; setEditing(false); setPreservingEdit(false); setPendingHallNames(null); matrix.reset(true); editor.discardEditor(true); onListChangedRef.current(); Message.success(`销货单 ${data.document.header.number} 已删除`); onCloseRef.current(); return; }
         await refreshCommitted();
       } else if (result === 'changed') {
         autoEditVersion.current = null;
@@ -1084,7 +1089,7 @@ export function SalesDetailDrawerV2(p: {
       ? [{ key: 'labels', label: '打印吊牌', disabled: !canOutput || docLabelLines.length === 0 }]
       : []),
     ...(!isCreate && session.reader.readHistory ? [{ key: 'history', label: '操作历史', dividerBefore: collapseOutputIntoMore }] : []),
-    ...(!isCreate && h?.status === 'DRAFT' && canEditDraft ? [{ key: 'void', label: '作废销货单', danger: true, dividerBefore: true }] : []),
+    ...(!isCreate && h?.status === 'DRAFT' && canEditDraft ? [{ key: 'void', label: '删除销货单', danger: true, dividerBefore: true }] : []),
   ];
 
   const hasRightPrimaryAction = isCreate

@@ -9,27 +9,8 @@ import { ReplenishmentHttpError, type ReplenishmentHttpClient } from '../../../r
 import { formatBeijingTime } from '../../../replenishment/print-a4.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
 import { UiActionMenu, UiAlertBar, UiButton, UiCellLink, UiDrawer, UiSizeMatrix, UiStatusTag } from '../../ui/index.ts';
-import {
-  addErpRetryWithdraw,
-  buildDetailMatrixSections,
-  canonicalLineSig,
-  classifyDispatchHint,
-  formatBufferCountdown,
-  loadTransferReqKey,
-  removeErpRetryWithdraw,
-  saveTransferReqKey,
-  transferReqStorageKey,
-  type PendingTransferDraftReq,
-  type ReplenishRoleCapabilities,
-} from './model.ts';
-import {
-  ReplenishLogisticsModalV2,
-  ReplenishPrintModalV2,
-  ReplenishRevertConfirmModalV2,
-  ReplenishShipModalV2,
-  ReplenishTransferModalV2,
-  ReplenishWithdrawConfirmModalV2,
-} from './ReplenishModalsV2.tsx';
+import { addErpRetryWithdraw, buildDetailMatrixSections, canonicalLineSig, classifyDispatchHint, formatBufferCountdown, loadTransferReqKey, removeErpRetryWithdraw, saveTransferReqKey, transferReqStorageKey, type PendingTransferDraftReq, type ReplenishRoleCapabilities } from './model.ts';
+import { ReplenishDeleteConfirmModalV2, ReplenishLogisticsModalV2, ReplenishPrintModalV2, ReplenishRevertConfirmModalV2, ReplenishShipModalV2, ReplenishTransferModalV2, ReplenishWithdrawConfirmModalV2 } from './ReplenishModalsV2.tsx';
 import { ReplenishProductSidePanelV2, type ReplenishViewedProductTarget } from './ReplenishProductSidePanelV2.tsx';
 
 function ReplenishDetailSkeletonV2() {
@@ -127,6 +108,7 @@ export function ReplenishDetailDrawerV2(p: {
   const [transferOpen, setTransferOpen] = useState(false);
   const [withdrawConfirmOpen, setWithdrawConfirmOpen] = useState(false);
   const [revertConfirmOpen, setRevertConfirmOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [pendingTransfer, setPendingTransfer] = useState<PendingTransferDraftReq | null>(() => loadTransferReqKey(p.accountId, p.orderId));
   const transferKeyRef = useRef<PendingTransferDraftReq | null>(pendingTransfer);
@@ -286,6 +268,19 @@ export function ReplenishDetailDrawerV2(p: {
     }
   };
 
+  const handleDelete = async () => {
+    if (!order || busyAction) return;
+    setBusyAction(true); setActionError(''); p.onWritingChange?.(true);
+    try {
+      const r = await p.client.deleteOrder(order.id, p.scope.signal);
+      setDeleteConfirmOpen(false); p.onWritingChange?.(false); Message.success(`补货单 ${r.deleted.number} 已删除`); p.onMutated(); p.onClose();
+    } catch (e) {
+      setDeleteConfirmOpen(false);
+      if (e instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(e.kind)) { p.denied(e); return; }
+      setActionError(e instanceof Error ? e.message : '删除失败，请刷新后重试。');
+    } finally { setBusyAction(false); p.onWritingChange?.(false); }
+  };
+
   const handleGenTransfer = async (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => {
     if (!order) return;
     p.onWritingChange?.(true);
@@ -395,15 +390,7 @@ export function ReplenishDetailDrawerV2(p: {
                   </UiButton>
                 )
               ) : null}
-              {isDone ? (
-                <UiActionMenu
-                  label="更多"
-                  buttonType="secondary"
-                  disabled={busyAction}
-                  items={[{ key: 'revert', label: '退回待处理', danger: true }]}
-                  onSelect={key => { if (key === 'revert') setRevertConfirmOpen(true); }}
-                />
-              ) : null}
+              <UiActionMenu label="更多" buttonType="secondary" disabled={busyAction} items={isDone ? [{ key: 'revert', label: '退回待处理', danger: true }] : [{ key: 'delete', label: '删除补货单', danger: true }]} onSelect={key => { if (key === 'revert') setRevertConfirmOpen(true); else if (key === 'delete') setDeleteConfirmOpen(true); }} />
               <span className="td-head-sep" aria-hidden="true" />
               {!isDone ? (
                 <UiButton type="primary" onClick={() => setShipOpen(true)}>填单号完成</UiButton>
@@ -564,12 +551,8 @@ export function ReplenishDetailDrawerV2(p: {
         onCancel={() => setWithdrawConfirmOpen(false)}
         onConfirm={() => void handleWithdraw()}
       />
-      <ReplenishRevertConfirmModalV2
-        orderNumber={revertConfirmOpen && order ? order.number : null}
-        busy={busyAction}
-        onCancel={() => setRevertConfirmOpen(false)}
-        onConfirm={() => void handleRevert()}
-      />
+      <ReplenishRevertConfirmModalV2 orderNumber={revertConfirmOpen && order ? order.number : null} busy={busyAction} onCancel={() => setRevertConfirmOpen(false)} onConfirm={() => void handleRevert()} />
+      <ReplenishDeleteConfirmModalV2 target={deleteConfirmOpen && order ? { number: order.number, storeName: order.storeName, linkedTransferNumber: order.linkedTransferNumber ?? order.linkedTransferDraftNumber ?? null } : null} busy={busyAction} onCancel={() => setDeleteConfirmOpen(false)} onConfirm={() => void handleDelete()} />
     </>
   );
 }

@@ -160,7 +160,7 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
   async readList(actor: ActorContext, query: StocktakeListQuery): Promise<StocktakeListResponse> {
     const page = checkedPage(query.page, 1, 1_000_000), pageSize = checkedPage(query.pageSize, 50, 200), offset = (page - 1) * pageSize;
     return this.runRead(actor, async (client) => {
-      const where = `($1::text = '' OR strpos(lower(sh.number), lower($1)) > 0 OR strpos(lower(sh.notes), lower($1)) > 0 OR strpos(lower(w.name), lower($1)) > 0) AND ($2::text IS NULL OR sh.status = $2::text) AND ($3::uuid IS NULL OR sh.warehouse_id = $3::uuid) AND ($4::date IS NULL OR sh.business_date >= $4::date) AND ($5::date IS NULL OR sh.business_date <= $5::date)`;
+      const where = `sh.status <> 'VOID' AND ($1::text = '' OR strpos(lower(sh.number), lower($1)) > 0 OR strpos(lower(sh.notes), lower($1)) > 0 OR strpos(lower(w.name), lower($1)) > 0) AND ($2::text IS NULL OR sh.status = $2::text) AND ($3::uuid IS NULL OR sh.warehouse_id = $3::uuid) AND ($4::date IS NULL OR sh.business_date >= $4::date) AND ($5::date IS NULL OR sh.business_date <= $5::date)`;
       const params = [query.search.trim(), query.status, query.warehouseId ? entityId("warehouse", query.warehouseId) : null, query.dateFrom ? checkedDate(query.dateFrom) : null, query.dateTo ? checkedDate(query.dateTo) : null];
       const total = Number((await client.query(`SELECT count(*)::int AS total FROM naijue_erp.stocktake_header sh JOIN naijue_erp.warehouse w ON w.id = sh.warehouse_id WHERE ${where}`, params)).rows[0]!.total);
       const rows = (await client.query(
@@ -378,7 +378,7 @@ export class PostgresStocktakeStore implements StocktakeStorePort {
       const newVersion = oldVersion + 1, docNumber = String(header.number), bizDate = businessDate(String(header.business_date));
 
       if (command.action === "VOID") {
-        requireDomain(header.status === "DRAFT", "INVALID_STATE", "只有草稿盘点单允许作废");
+        requireDomain(header.status === "DRAFT", "INVALID_STATE", "只有草稿盘点单允许删除");
         const freshAuth = await this.resolveActor(client, actor, true);
         await this.assertWarehouseAuthorized(client, freshAuth, warehouseId, false, true);
         const voidIso = monotonicPostIso(this.now(), [String(header.updated_at)]);

@@ -233,6 +233,7 @@ class Predicate {
       this.parts.push(kind === 'sales' ? `(h.hall_id=${hall} OR h.created_by_account_id=${this.bind(identity.accountId)}::uuid)` : `(fw.hall_id=${hall} OR tw.hall_id=${hall} OR (h.created_hall_id=${hall} AND h.created_role='SALESPERSON'))`);
     }
     const filter = parameters.filter;
+    this.parts.push("h.status <> 'VOID'");
     for (const [date, operator] of [[filter.startDate, '>='], [filter.endDate, '<=']] as const) if (date !== null) this.parts.push(`h.business_date${operator}${this.bind(date)}::date`);
     const dimensions: readonly (readonly [readonly unknown[], string, string])[] = kind === 'sales'
       ? (() => { const f = filter as SalesQueryFilter; return [[f.statuses, 'status', 'text'], [f.businessTypes, 'business_type', 'text'], [f.hallIds, 'hall_id', 'uuid'], [f.salespersonIds, 'salesperson_id', 'uuid'], [f.customerIds, 'customer_id', 'uuid'], [f.warehouseIds, 'warehouse_id', 'uuid']] as const; })()

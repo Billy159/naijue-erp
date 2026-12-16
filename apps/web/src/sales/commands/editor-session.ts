@@ -163,7 +163,7 @@ export class SalesEditorSession {
       this.#notice(action === 'UNAPPROVE' ? '当前账号无权弃审该销货单。' : '当前账号无权执行该单据操作。');
       return Promise.resolve(false);
     }
-    if (this.hasDirtyDraft) { this.#notice('请先保存当前修改，再执行审核或作废。'); return Promise.resolve(false); }
+    if (this.hasDirtyDraft) { this.#notice('请先保存当前修改，再执行审核或删除。'); return Promise.resolve(false); }
     return this.commands.submit(action, options);
   }
   adoptCurrent(discardEdits = false): boolean {

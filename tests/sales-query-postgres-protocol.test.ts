@@ -290,7 +290,7 @@ test("sales query pg protocol: list/count and settlement rollup share identical 
 });
 test("sales query pg protocol: empty selections add no filter and malformed lists never acquire a client", async () => {
   const client = new ProtocolClient([begin(), { sql: /^SELECT COUNT/, rows: [{ exact_total: "0" }], inspect(values, sql) {
-    scoped(values, sql); assert.equal(sql.split(" WHERE ")[1], "((h.hall_id = $1::uuid AND h.warehouse_id = $2::uuid) OR (h.created_by_account_id = $3::uuid))");
+    scoped(values, sql); assert.equal(sql.split(" WHERE ")[1], "((h.hall_id = $1::uuid AND h.warehouse_id = $2::uuid) OR (h.created_by_account_id = $3::uuid)) AND h.status <> 'VOID'");
     assert.equal(values.length, 3); assert.doesNotMatch(sql, /ANY\(/);
   } }, { sql: /^(?:\/\* sales-detail:header(?:-proof)? \*\/ )?SELECT h\.id/, rows: [] }, commit()]);
   await reader(client).readList(read(parameters())); client.done();

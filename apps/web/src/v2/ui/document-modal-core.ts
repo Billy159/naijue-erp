@@ -3,7 +3,7 @@ export const DOCUMENT_HISTORY_ACTION_LABELS: Readonly<Record<string, string>> = 
   SAVE: '保存修改',
   APPROVE: '审核',
   UNAPPROVE: '弃审',
-  VOID: '作废',
+  VOID: '删除',
 });
 
 const BEIJING_SECONDS_FORMATTER = new Intl.DateTimeFormat('zh-CN', {

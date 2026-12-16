@@ -35,6 +35,7 @@ class PurchasePredicate {
   readonly parts: string[] = ["TRUE"];
   param(value: unknown): string { this.values.push(value); return `$${this.values.length}`; }
   filter(f: PurchaseQueryFilter): void {
+    this.parts.push("h.status <> 'VOID'");
     if (f.startDate !== null) this.parts.push(`h.business_date >= ${this.param(f.startDate)}::date`);
     if (f.endDate !== null) this.parts.push(`h.business_date <= ${this.param(f.endDate)}::date`);
     if (f.businessTypes.length) this.parts.push(`h.business_type = ANY(${this.param([...f.businessTypes])}::text[])`);

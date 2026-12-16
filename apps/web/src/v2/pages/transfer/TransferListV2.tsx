@@ -467,7 +467,7 @@ export function TransferListV2(p: {
       render: row => {
         const eligible = eligibleIdSet.has(row.id);
         const disabledReason = batchMode === 'export'
-          ? (row.status === 'VOID' ? '已作废单据不支持导出银泰模版' : undefined)
+          ? (row.status === 'VOID' ? '已删除单据不支持导出银泰模版' : undefined)
           : (row.status !== 'DRAFT' ? '仅未审核单据支持批量审核' : row.dataset === 'HISTORY' ? '历史归档单据不支持批量审核' : '当前账号无权审核此单');
         return (
           <span title={!eligible ? disabledReason : undefined} onClick={e => e.stopPropagation()}>

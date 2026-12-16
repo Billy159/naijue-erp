@@ -585,7 +585,7 @@ export function formatSlipSubtotalLabel(slip: SlipPrintDocument, page: SlipRende
   return '合 计';
 }
 export function slipVoidNotice(slip: SlipPrintDocument): string | null {
-  return slip.status !== 'VOID' ? null : slip.kind === 'sales' ? '【已作废】本单已作废，不计入有效销售' : slip.kind === 'purchase' ? '【已作废】本单已作废，不计入有效进货' : '【已作废】本单已作废，不计入有效调拨';
+  return slip.status !== 'VOID' ? null : slip.kind === 'sales' ? '【已删除】本单已删除，不计入有效销售' : slip.kind === 'purchase' ? '【已删除】本单已删除，不计入有效进货' : '【已删除】本单已删除，不计入有效调拨';
 }
 export function resolveSlipTitle(slip: SlipPrintDocument, config: SlipPrintConfig): string {
   if (slip.kind === 'sales') return config.salesTitle.trim() || DEFAULT_SLIP_PRINT_CONFIG.salesTitle;

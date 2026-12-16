@@ -130,7 +130,7 @@ export class TransferCommandWorkspace {
       if (!editor.draft || editor.inputError || header && header.status !== 'DRAFT' || editor.mode === 'EXISTING' && !header || editor.mode === 'EXISTING' && !this.hasDirtyDraft) return false;
     } else {
       if (!header || header.status !== (action === 'UNAPPROVE' ? 'APPROVED' : 'DRAFT')) return false;
-      if (this.hasDirtyDraft) { this.#notice('请先保存修改，再执行审核或作废。'); return false; }
+      if (this.hasDirtyDraft) { this.#notice('请先保存修改，再执行审核或删除。'); return false; }
 
     }
     let command: TransferCommandDto;

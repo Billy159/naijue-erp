@@ -117,10 +117,10 @@ export function FinanceBookkeepingDrawerV2(p: FinanceBookkeepingDrawerV2Props) {
     };
   });
 
-  const statusTag = editor.status === 'VOID' ? <UiStatusTag tone="neutral" label="已作废" /> : editor.status === 'DRAFT' ? <UiStatusTag tone="warning" label="草稿" /> : editor.id ? (isViewMode ? <UiStatusTag tone="success" label="已入账" /> : <UiStatusTag tone="info" label="编辑中" />) : null;
+  const statusTag = editor.status === 'VOID' ? <UiStatusTag tone="neutral" label="已删除" /> : editor.status === 'DRAFT' ? <UiStatusTag tone="warning" label="草稿" /> : editor.id ? (isViewMode ? <UiStatusTag tone="success" label="已入账" /> : <UiStatusTag tone="info" label="编辑中" />) : null;
   const footerNode = (
     <div className="fin-v2-drawer-foot">
-      <div className="fin-v2-drawer-foot-left">{editor.id ? (canEdit ? <UiButton status="danger" disabled={editorLocked} onClick={() => onRequestVoid(editor)}>作废单据</UiButton> : null) : <UiButton disabled={editorLocked} onClick={onRequestClose}>取消</UiButton>}</div>
+      <div className="fin-v2-drawer-foot-left">{editor.id ? (canEdit ? <UiButton status="danger" disabled={editorLocked} onClick={() => onRequestVoid(editor)}>删除单据</UiButton> : null) : <UiButton disabled={editorLocked} onClick={onRequestClose}>取消</UiButton>}</div>
       <div className="fin-v2-drawer-foot-right">
         {editor.id && isViewMode ? (
           <>
