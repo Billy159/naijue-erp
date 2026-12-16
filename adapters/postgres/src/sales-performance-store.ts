@@ -1,10 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DomainError, requireDomain } from "../../../packages/domain/src/errors.ts";
 import { hasAnyStaffRole, hasStaffRole } from "../../../packages/domain/src/roles.ts";
 import type { ActorContext } from "../../../packages/application/src/ports.ts";
 import {
-  beijingTodayIso, buildWecomBannerData, buildWecomNewsNoticeCard, buildWecomTextNoticeCard, publicWecomOrigin, wecomPercent,
-  type WecomPushInsights, type WecomPushPreviewView, type WecomWebhookMessage, type WecomCardBannerData, formatMinorToMoney, maskWecomWebhookUrl, parsePerformanceMode, resolvePerformancePeriod, validatePushTime, validateWecomWebhookUrl,
+  beijingTodayIso, buildWecomPosterData, buildWecomSummaryCard, isWecomActiveHall, publicWecomOrigin, shiftMonthClamped, wecomPercent,
+  type WecomHqSummary, type WecomPosterData, type WecomPosterStoreRow, type WecomPosterZeroHall, type WecomPushInsights, type WecomPushPreviewView, type WecomWebhookMessage, formatExactMoney, formatMinorToMoney, maskWecomWebhookUrl, parsePerformanceMode, resolvePerformancePeriod, validatePushTime, validateWecomWebhookUrl,
   type PerformancePeriodMode, type PerformancePeriodResolved, type PushWecomPerformanceInput, type PushWecomPerformanceResult, type SalesPerformanceHallDetail,
   type SalesPerformanceHallRow, type SalesPerformanceLineItem, type SalesPerformanceReport, type SalesPerformanceStorePort, type SalesPerformanceStyleItem,
   type SaveWecomPerformanceSettingsInput, type WecomLastLog, type WecomPerformanceSettingsView,
@@ -30,25 +30,30 @@ async function assertPerformanceActor(query: PgQuery, actor: ActorContext, admin
   if (!allowed) throw new DomainError("FORBIDDEN", forbiddenMessage);
   return { accountId: loaded.accountId, role: loaded.primaryRole as PerformanceActor["role"] };
 }
-export type WecomWebhookSender = (webhookUrl: string, markdownContent: string | WecomWebhookMessage) => Promise<{ ok: boolean; errorMessage: string | null }>;
-export async function defaultWecomWebhookSender(webhookUrl: string, markdownContent: string | WecomWebhookMessage): Promise<{ ok: boolean; errorMessage: string | null }> {
+export type WecomWebhookPayload = string | WecomWebhookMessage | readonly WecomWebhookMessage[];
+export type WecomWebhookSender = (webhookUrl: string, payload: WecomWebhookPayload) => Promise<{ ok: boolean; errorMessage: string | null }>;
+async function sendOneWecomMessage(webhookUrl: string, msg: WecomWebhookMessage): Promise<{ ok: boolean; errorMessage: string | null }> {
   try {
-    const res = await fetch(webhookUrl, { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(typeof markdownContent === "string" ? { msgtype: "markdown", markdown: { content: markdownContent } } : markdownContent), signal: AbortSignal.timeout(10_000) });
+    const res = await fetch(webhookUrl, { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify(msg), signal: AbortSignal.timeout(15_000) });
     if (!res.ok) return { ok: false, errorMessage: `企业微信接口返回 HTTP ${res.status}` };
     const body = (await res.json().catch(() => null)) as { errcode?: unknown; errmsg?: unknown } | null;
-    if (!body || body.errcode !== 0) return { ok: false, errorMessage: `企业微信返回错误 (${body?.errcode ?? "unknown"}): ${typeof body?.errmsg === "string" ? body.errmsg : "未知错误"}` };
-    return { ok: true, errorMessage: null };
+    return body && body.errcode === 0 ? { ok: true, errorMessage: null } : { ok: false, errorMessage: `企业微信返回错误 (${body?.errcode ?? "unknown"}): ${typeof body?.errmsg === "string" ? body.errmsg : "未知错误"}` };
   } catch (err) { return { ok: false, errorMessage: `发送失败：${(err instanceof Error ? err.message : "网络请求失败").slice(0, 180)}` }; }
 }
-export interface SalesPerformanceStoreOptions { readonly cardTokenEncoder?: ((data: WecomCardBannerData, webhookUrl: string) => string) | undefined; readonly appOrigin?: string | null | undefined; readonly sender?: WecomWebhookSender | undefined; readonly now?: (() => Date) | undefined; readonly mvccCache?: MvccDomainCache | undefined; }
+export async function defaultWecomWebhookSender(webhookUrl: string, payload: WecomWebhookPayload): Promise<{ ok: boolean; errorMessage: string | null }> {
+  const list: readonly WecomWebhookMessage[] = typeof payload === "string" ? [{ msgtype: "markdown", markdown: { content: payload } }] : Array.isArray(payload) ? payload : [payload as WecomWebhookMessage];
+  for (let i = 0; i < list.length; i++) { const res = await sendOneWecomMessage(webhookUrl, list[i]!); if (!res.ok) return { ok: false, errorMessage: i > 0 ? `摘要卡已发送，战报长图发送失败：${res.errorMessage}` : res.errorMessage }; }
+  return { ok: true, errorMessage: null };
+}
+export interface SalesPerformanceStoreOptions { readonly posterRenderer?: ((data: WecomPosterData) => Promise<Buffer>) | undefined; readonly appOrigin?: string | null | undefined; readonly sender?: WecomWebhookSender | undefined; readonly now?: (() => Date) | undefined; readonly mvccCache?: MvccDomainCache | undefined; }
 export interface WecomRawConfig { readonly webhookUrl: string | null; readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean; readonly pushTime: string; readonly updatedAt: string; }
 
 export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort {
-  readonly #cardTokenEncoder: SalesPerformanceStoreOptions["cardTokenEncoder"];
+  readonly #posterRenderer: SalesPerformanceStoreOptions["posterRenderer"];
   readonly #pool: PgPool; readonly #appOrigin: string | null; readonly #sender: WecomWebhookSender; readonly #now: () => Date; readonly #mvccCache: MvccDomainCache | undefined;
   readonly #pendingLogFinalizations = new Map<string, { readonly status: "SENT" | "FAILED"; readonly errorMessage: string | null }>();
   #staleSendingCleaned = false; #sendingWritesInFlight = 0; #sendingEpoch = 0;
-  constructor(pool: PgPool, options?: SalesPerformanceStoreOptions) { this.#cardTokenEncoder = options?.cardTokenEncoder; this.#pool = pool; this.#appOrigin = options?.appOrigin ?? null; this.#sender = options?.sender ?? defaultWecomWebhookSender; this.#now = options?.now ?? (() => new Date()); this.#mvccCache = options?.mvccCache; }
+  constructor(pool: PgPool, options?: SalesPerformanceStoreOptions) { this.#posterRenderer = options?.posterRenderer; this.#pool = pool; this.#appOrigin = options?.appOrigin ?? null; this.#sender = options?.sender ?? defaultWecomWebhookSender; this.#now = options?.now ?? (() => new Date()); this.#mvccCache = options?.mvccCache; }
   async #flushPendingLogFinalizations(): Promise<void> {
     for (const [id, entry] of this.#pendingLogFinalizations.entries()) {
       try {
@@ -152,24 +157,46 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
   async #computeWecomPushInsights(query: PgQuery, period: PerformancePeriodResolved, report: SalesPerformanceReport, snapshotAt: Date): Promise<WecomPushInsights> {
     const usePerfSummary = (await query(`/* sales_performance:wecom_summary_check */ SELECT to_regclass('naijue_erp.hall_daily_performance_summary') IS NOT NULL AS ready`)).rows[0]?.ready === true;
     const todayIso = beijingTodayIso(snapshotAt), effectiveAsOf = period.dateTo <= todayIso ? period.dateTo : todayIso;
+    const hallMetaRows = (await query(`/* sales_performance:wecom_halls */ SELECT h.id::text AS id, h.name, h.enabled, COALESCE(w.name LIKE '%总仓%' OR h.name LIKE '%总仓%' OR h.name LIKE '%多立方%', false) AS is_hq FROM naijue_erp.hall h LEFT JOIN naijue_erp.warehouse w ON w.id = h.default_sales_warehouse_id`)).rows;
+    const hqIds = new Set<string>(), enabledRetailIds = new Set<string>();
+    for (const h of hallMetaRows) { const id = String(h.id), isHq = h.is_hq === true; if (isHq) hqIds.add(id); else if (h.enabled === true) enabledRetailIds.add(id); }
+    const isHqRow = (r: SalesPerformanceHallRow) => (r.hallId !== null && hqIds.has(r.hallId)) || r.hallName.includes('总仓') || r.hallName.includes('多立方');
     const split = await query(`/* sales_performance:wecom_split */ SELECT h.hall_id, COALESCE(ha.name, '未指定营业厅') AS hall_name, COALESCE(pc.name = '袜子' OR p.name LIKE '%袜%' OR sl.product_name_snapshot LIKE '%袜%', false) AS socks, SUM(CASE WHEN sl.quantity > 0 THEN sl.quantity::numeric ELSE 0 END)::text AS sales_qty, SUM(CASE WHEN sl.quantity < 0 THEN -sl.quantity::numeric ELSE 0 END)::text AS return_qty, SUM(sl.line_amount - COALESCE(sl.allocated_discount, 0))::text AS net_amount FROM naijue_erp.sales_header h JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id LEFT JOIN naijue_erp.hall ha ON ha.id = h.hall_id LEFT JOIN naijue_erp.sku sk ON sk.id = sl.sku_id LEFT JOIN naijue_erp.product p ON p.id = sk.product_id LEFT JOIN naijue_erp.product_category pc ON pc.id = p.category_id WHERE h.status = 'APPROVED' AND sl.is_current = true AND sl.is_gift IS NOT TRUE AND h.business_date BETWEEN $1::date AND $2::date GROUP BY h.hall_id, ha.name, COALESCE(pc.name = '袜子' OR p.name LIKE '%袜%' OR sl.product_name_snapshot LIKE '%袜%', false)`, [period.dateFrom, period.dateTo]);
     let mainSales = 0n, mainReturns = 0n, socksSales = 0n, socksReturns = 0n, socksMinor = 0n;
-    const halls = new Map<string, { name: string; main: bigint; socks: bigint }>();
-    for (const r of split.rows) { const sales = BigInt(String(r.sales_qty ?? 0)), returns = BigInt(String(r.return_qty ?? 0)), key = String(r.hall_id ?? 'UNASSIGNED'), hall = halls.get(key) ?? { name: String(r.hall_name), main: 0n, socks: 0n }; if (r.socks === true) { socksSales += sales; socksReturns += returns; socksMinor += toMinor(r.net_amount); hall.socks += sales + returns; } else { mainSales += sales; mainReturns += returns; hall.main += sales + returns; } halls.set(key, hall); }
-    const netFor = async (from: string, to: string): Promise<bigint> => toMinor((await query(usePerfSummary ? `/* sales_performance:wecom_net */ SELECT COALESCE(SUM(sales_amount - return_amount), 0)::text AS net_amount FROM naijue_erp.hall_daily_performance_summary WHERE business_date BETWEEN $1::date AND $2::date` : `/* sales_performance:wecom_net */ SELECT COALESCE(SUM(net_due), 0)::text AS net_amount FROM naijue_erp.sales_header WHERE status = 'APPROVED' AND business_date BETWEEN $1::date AND $2::date`, [from, to])).rows[0]?.net_amount ?? '0');
-    const prevDt = new Date(`${period.dateFrom}T00:00:00Z`); prevDt.setUTCDate(prevDt.getUTCDate() - 1);
-    const prev = resolvePerformancePeriod(period.mode, prevDt.toISOString().slice(0, 10)), previousNet = await netFor(prev.dateFrom, prev.dateTo), mtd = period.mode === 'MONTH' ? null : await netFor(effectiveAsOf.slice(0, 7) + '-01', effectiveAsOf);
+    const sockHalls = new Map<string, { name: string; main: bigint; socks: bigint }>();
+    for (const r of split.rows) { const sales = BigInt(String(r.sales_qty ?? 0)), returns = BigInt(String(r.return_qty ?? 0)), key = String(r.hall_id ?? 'UNASSIGNED'), h = sockHalls.get(key) ?? { name: String(r.hall_name), main: 0n, socks: 0n }; if (r.socks === true) { socksSales += sales; socksReturns += returns; socksMinor += toMinor(r.net_amount); h.socks += sales + returns; } else { mainSales += sales; mainReturns += returns; h.main += sales + returns; } sockHalls.set(key, h); }
+    const netMapFor = async (from: string, to: string): Promise<Map<string, bigint>> => { const out = new Map<string, bigint>(); for (const r of (await query(usePerfSummary ? `/* sales_performance:wecom_net_map */ SELECT COALESCE(hall_id::text, 'UNASSIGNED') AS k, COALESCE(SUM(sales_amount - return_amount), 0)::text AS net FROM naijue_erp.hall_daily_performance_summary WHERE business_date BETWEEN $1::date AND $2::date GROUP BY hall_id` : `/* sales_performance:wecom_net_map */ SELECT COALESCE(hall_id::text, 'UNASSIGNED') AS k, COALESCE(SUM(net_due), 0)::text AS net FROM naijue_erp.sales_header WHERE status = 'APPROVED' AND business_date BETWEEN $1::date AND $2::date GROUP BY hall_id`, [from, to])).rows) out.set(String(r.k), toMinor(r.net ?? '0')); return out; };
+    const sumMap = (m: Map<string, bigint>) => { let s = 0n; for (const v of m.values()) s += v; return s; }, prevDt = new Date(`${period.dateFrom}T00:00:00Z`); prevDt.setUTCDate(prevDt.getUTCDate() - 1);
+    const prevPeriod = resolvePerformancePeriod(period.mode, prevDt.toISOString().slice(0, 10)), prevPeriodNet = sumMap(await netMapFor(prevPeriod.dateFrom, prevPeriod.dateTo));
+    const curMtdFrom = `${effectiveAsOf.slice(0, 7)}-01`, prevMtdTo = shiftMonthClamped(effectiveAsOf, -1), prevMtdFrom = `${prevMtdTo.slice(0, 7)}-01`, yoyMtdTo = shiftMonthClamped(effectiveAsOf, -12), yoyMtdFrom = `${yoyMtdTo.slice(0, 7)}-01`;
+    const [curMtdMap, prevMtdMap, yoyMtdMap] = await Promise.all([netMapFor(curMtdFrom, effectiveAsOf), netMapFor(prevMtdFrom, prevMtdTo), netMapFor(yoyMtdFrom, yoyMtdTo)]);
+    const curMtdTotal = sumMap(curMtdMap), prevMtdTotal = sumMap(prevMtdMap), yoyMtdTotal = sumMap(yoyMtdMap);
+    const rankRetail = (m: Map<string, bigint>) => { const rnk = new Map<string, number>(); [...m.entries()].filter(([k, v]) => v > 0n && !hqIds.has(k) && (enabledRetailIds.size === 0 || enabledRetailIds.has(k))).sort((a, b) => (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : a[0].localeCompare(b[0]))).forEach(([k], idx) => rnk.set(k, idx + 1)); return rnk; };
+    const curRank = rankRetail(curMtdMap), prevRank = rankRetail(prevMtdMap);
+    const lastSaleRows = (await query(`/* sales_performance:wecom_streak */ WITH positive_days AS (${usePerfSummary ? `SELECT hall_id, business_date FROM naijue_erp.hall_daily_performance_summary WHERE (sales_qty > 0 OR sales_amount > 0) AND business_date <= $1::date` : `SELECT h.hall_id, h.business_date FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true WHERE h.status = 'APPROVED' AND h.business_date <= $1::date GROUP BY h.id HAVING COALESCE(SUM(CASE WHEN sl.is_gift IS NOT TRUE AND sl.quantity > 0 THEN sl.quantity::numeric ELSE 0 END), 0) > 0 OR (CASE WHEN h.business_type = 'RETURN' THEN COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND sl.line_amount - COALESCE(sl.allocated_discount, 0) >= 0) THEN sl.line_amount - COALESCE(sl.allocated_discount, 0) ELSE 0 END), 0) ELSE h.net_due + COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND sl.line_amount - COALESCE(sl.allocated_discount, 0) < 0) THEN -(sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0) END) > 0`}) SELECT ha.id::text AS id, ha.name AS hall_name, MAX(p.business_date)::text AS last_sale_date, ($1::date - MAX(p.business_date))::int AS zero_days FROM naijue_erp.hall ha LEFT JOIN positive_days p ON p.hall_id = ha.id WHERE ha.enabled = true GROUP BY ha.id, ha.name`, [effectiveAsOf])).rows;
+    const zeroDaysById = new Map<string, { lastSaleDate: string | null; zeroDays: number | null }>();
+    for (const r of lastSaleRows) zeroDaysById.set(String(r.id), { lastSaleDate: r.last_sale_date ? isoDate(r.last_sale_date) : null, zeroDays: r.zero_days === null || r.zero_days === undefined ? null : Number(r.zero_days) });
     const totalReturns = toMinor(report.summary.returnAmount), totalNet = toMinor(report.summary.netSalesAmount);
-    const highReturnAlerts = report.rows.filter(r => { const ret = toMinor(r.returnAmount), sales = toMinor(r.salesAmount); return ret >= 200_000n || (sales > 0n && ret >= 50_000n && ret * 100n >= sales * 30n); }).sort((a, b) => { const d = toMinor(b.returnAmount) - toMinor(a.returnAmount); return d > 0n ? 1 : d < 0n ? -1 : a.hallName.localeCompare(b.hallName); }).map(r => ({ hallName: r.hallName, returnAmount: r.returnAmount, returnQty: r.returnQty, returnRatePct: wecomPercent(toMinor(r.returnAmount), toMinor(r.salesAmount)), shareOfTotalReturnPct: wecomPercent(toMinor(r.returnAmount), totalReturns) }));
-    const streaks = await query(`/* sales_performance:wecom_streak */ WITH positive_days AS (${usePerfSummary ? `SELECT hall_id, business_date FROM naijue_erp.hall_daily_performance_summary WHERE (sales_qty > 0 OR sales_amount > 0) AND business_date <= $1::date` : `SELECT h.hall_id, h.business_date FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.sales_line sl ON sl.sales_id = h.id AND sl.is_current = true WHERE h.status = 'APPROVED' AND h.business_date <= $1::date GROUP BY h.id HAVING COALESCE(SUM(CASE WHEN sl.is_gift IS NOT TRUE AND sl.quantity > 0 THEN sl.quantity::numeric ELSE 0 END), 0) > 0 OR (CASE WHEN h.business_type = 'RETURN' THEN COALESCE(SUM(CASE WHEN sl.quantity > 0 OR (sl.quantity = 0 AND sl.line_amount - COALESCE(sl.allocated_discount, 0) >= 0) THEN sl.line_amount - COALESCE(sl.allocated_discount, 0) ELSE 0 END), 0) ELSE h.net_due + COALESCE(SUM(CASE WHEN sl.quantity < 0 OR (sl.quantity = 0 AND sl.line_amount - COALESCE(sl.allocated_discount, 0) < 0) THEN -(sl.line_amount - COALESCE(sl.allocated_discount, 0)) ELSE 0 END), 0) END) > 0`}) SELECT ha.name AS hall_name, MAX(p.business_date)::text AS last_sale_date, ($1::date - MAX(p.business_date))::int AS zero_days FROM naijue_erp.hall ha JOIN positive_days p ON p.hall_id = ha.id WHERE ha.enabled = true GROUP BY ha.id, ha.name HAVING $1::date - MAX(p.business_date) >= 3 ORDER BY zero_days DESC, ha.name ASC`, [effectiveAsOf]);
-    const draftHalls = (await query(`/* sales_performance:wecom_drafts */ SELECT COALESCE(ha.name, '未指定营业厅') AS hall_name, COUNT(*)::int AS count FROM naijue_erp.sales_header h LEFT JOIN naijue_erp.hall ha ON ha.id = h.hall_id WHERE h.status = 'DRAFT' AND h.business_date BETWEEN $1::date AND $2::date GROUP BY h.hall_id, ha.name ORDER BY count DESC, hall_name ASC`, [period.dateFrom, period.dateTo])).rows.map(r => ({ hallName: String(r.hall_name), count: Number(r.count) }));
-    const mainNet = mainSales - mainReturns, mainMinor = totalNet - socksMinor;
-    return { mainSalesQty: String(mainSales), mainReturnQty: String(mainReturns), mainNetQty: String(mainNet), socksSalesQty: String(socksSales), socksReturnQty: String(socksReturns), socksNetQty: String(socksSales - socksReturns), socksNetAmount: formatMinorToMoney(socksMinor), mainUnitAvgPrice: mainNet > 0n && mainMinor >= 0n ? String((mainMinor + mainNet * 50n) / (mainNet * 100n)) : null, socksOnlyHalls: [...halls.values()].filter(h => h.socks > 0n && h.main === 0n).map(h => h.name), previousNetSalesAmount: formatMinorToMoney(previousNet), periodDeltaPct: wecomPercent(totalNet - previousNet, previousNet, true), mtdNetSalesAmount: mtd === null ? null : formatMinorToMoney(mtd), highReturnAlerts, zeroStreakAlerts: streaks.rows.map(r => ({ hallName: String(r.hall_name), lastSaleDate: isoDate(r.last_sale_date), zeroDays: Number(r.zero_days) })), draftHalls, draftTotalCount: draftHalls.reduce((n, r) => n + r.count, 0) };
+    const highReturnAlerts = report.rows.filter(r => { const ret = toMinor(r.returnAmount), sales = toMinor(r.salesAmount); return ret >= 200_000n || (sales > 0n && ret >= 50_000n && ret * 100n >= sales * 30n); }).sort((a, b) => { const d = toMinor(b.returnAmount) - toMinor(a.returnAmount); return d > 0n ? 1 : d < 0n ? -1 : a.hallName.localeCompare(b.hallName); }).map(r => ({ hallName: r.hallName, isHq: isHqRow(r), returnAmount: r.returnAmount, returnQty: r.returnQty, returnRatePct: wecomPercent(toMinor(r.returnAmount), toMinor(r.salesAmount)), shareOfTotalReturnPct: wecomPercent(toMinor(r.returnAmount), totalReturns) }));
+    const retailAll = report.rows.filter(r => r.enabled && !isHqRow(r)), hqRows = report.rows.filter(r => isHqRow(r) && isWecomActiveHall(r));
+    let hqSummary: WecomHqSummary | null = null;
+    if (hqRows.length > 0) { let hs = 0n, hr = 0n, hn = 0n, hq = 0n; for (const r of hqRows) { hs += toMinor(r.salesAmount); hr += toMinor(r.returnAmount); hn += toMinor(r.netSalesAmount); hq += BigInt(r.netQty); } hqSummary = { hallName: hqRows.map(r => r.hallName).join(' / '), salesAmount: formatMinorToMoney(hs), returnAmount: formatMinorToMoney(hr), netSalesAmount: formatMinorToMoney(hn), netQty: String(hq) }; }
+    const retailActiveSrc = retailAll.filter(isWecomActiveHall).sort((a, b) => { const d = toMinor(b.netSalesAmount) - toMinor(a.netSalesAmount); return d > 0n ? 1 : d < 0n ? -1 : a.hallName.localeCompare(b.hallName, 'zh-CN'); }), maxRetailNet = retailActiveSrc.reduce((m, r) => { const v = toMinor(r.netSalesAmount); return v > m ? v : m; }, 0n);
+    const retailActiveRows: WecomPosterStoreRow[] = retailActiveSrc.map(r => { const k = r.hallId ?? r.hallKey, netM = toMinor(r.netSalesAmount), curM = curMtdMap.get(k) ?? 0n, prevM = prevMtdMap.get(k) ?? 0n, yoyM = yoyMtdMap.get(k) ?? 0n, cr = curRank.get(k) ?? null, pr = prevRank.get(k) ?? null, rawPct = maxRetailNet > 0n && netM > 0n ? Number((netM * 10000n / maxRetailNet) > 10000n ? 10000n : netM * 10000n / maxRetailNet) / 100 : 0; return { hallName: r.hallName, netSalesAmount: r.netSalesAmount, netFormatted: formatExactMoney(r.netSalesAmount), netQty: r.netQty, returnAmount: r.returnAmount, highReturn: highReturnAlerts.some(a => a.hallName === r.hallName), sharePct: netM > 0n ? Math.max(5, rawPct) : 0, mtdRank: cr, mtdRankDelta: cr !== null && pr !== null ? pr - cr : null, mtdIsNew: cr !== null && pr === null, momPct: prevM > 0n ? wecomPercent(curM - prevM, prevM, true, 0) : null, yoyPct: yoyM > 0n ? wecomPercent(curM - yoyM, yoyM, true, 0) : null }; });
+    const retailZeroHalls: WecomPosterZeroHall[] = retailAll.filter(r => !isWecomActiveHall(r)).map(r => ({ hallName: r.hallName, zeroDays: r.hallId ? (zeroDaysById.get(r.hallId)?.zeroDays ?? null) : null })).sort((a, b) => (b.zeroDays ?? -1) - (a.zeroDays ?? -1) || a.hallName.localeCompare(b.hallName, 'zh-CN'));
+    const zeroStreakAlerts = lastSaleRows.filter(r => !hqIds.has(String(r.id)) && r.last_sale_date && Number(r.zero_days) >= 3).map(r => ({ hallName: String(r.hall_name), lastSaleDate: isoDate(r.last_sale_date), zeroDays: Number(r.zero_days) })).sort((a, b) => b.zeroDays - a.zeroDays || a.hallName.localeCompare(b.hallName, 'zh-CN'));
+    const retailNetMinor = totalNet - (hqSummary ? toMinor(hqSummary.netSalesAmount) : 0n), mainNet = mainSales - mainReturns, mainMinor = totalNet - socksMinor;
+    return { mainSalesQty: String(mainSales), mainReturnQty: String(mainReturns), mainNetQty: String(mainNet), socksSalesQty: String(socksSales), socksReturnQty: String(socksReturns), socksNetQty: String(socksSales - socksReturns), socksNetAmount: formatMinorToMoney(socksMinor), mainUnitAvgPrice: mainNet > 0n && mainMinor >= 0n ? String((mainMinor + mainNet * 50n) / (mainNet * 100n)) : null, socksOnlyHalls: [...sockHalls.values()].filter(h => h.socks > 0n && h.main === 0n).map(h => h.name), previousNetSalesAmount: formatMinorToMoney(prevPeriodNet), periodDeltaPct: wecomPercent(totalNet - prevPeriodNet, prevPeriodNet, true), mtdNetSalesAmount: period.mode === 'MONTH' ? null : formatMinorToMoney(curMtdTotal), mtdMomPct: prevMtdTotal > 0n ? wecomPercent(curMtdTotal - prevMtdTotal, prevMtdTotal, true, 0) : null, mtdYoyPct: yoyMtdTotal > 0n ? wecomPercent(curMtdTotal - yoyMtdTotal, yoyMtdTotal, true, 0) : null, retailNetSalesAmount: formatMinorToMoney(retailNetMinor), retailActiveCount: retailActiveRows.length, retailTotalCount: retailAll.length, hqSummary, highReturnAlerts, zeroStreakAlerts, retailActiveRows, retailZeroHalls };
   }
-  #buildPushCard(report: SalesPerformanceReport, insights: WecomPushInsights, cutoffNote: string, webhookUrl: string | null) {
-    const origin = publicWecomOrigin(this.#appOrigin), options = { appOrigin: origin ?? this.#appOrigin, cutoffNote };
-    if (origin && webhookUrl && this.#cardTokenEncoder) { const token = this.#cardTokenEncoder(buildWecomBannerData(report, insights), webhookUrl); return buildWecomNewsNoticeCard(report, insights, { ...options, cardImageUrl: `${origin}/api/sales/performance/wecom/card-image.png?t=${token}`, brandIconUrl: `${origin}/api/sales/performance/wecom/brand-icon.png` }); }
-    return buildWecomTextNoticeCard(report, insights, options);
+  #buildSummaryCard(report: SalesPerformanceReport, insights: WecomPushInsights, cutoffNote: string) {
+    const origin = publicWecomOrigin(this.#appOrigin);
+    return buildWecomSummaryCard(report, insights, { appOrigin: origin ?? this.#appOrigin, cutoffNote, ...(origin ? { brandIconUrl: `${origin}/api/sales/performance/wecom/brand-icon.png` } : {}) });
+  }
+  async #buildPushMessages(report: SalesPerformanceReport, insights: WecomPushInsights, cutoffNote: string): Promise<readonly WecomWebhookMessage[]> {
+    const card = this.#buildSummaryCard(report, insights, cutoffNote);
+    if (!this.#posterRenderer) return [card];
+    const posterBuf = await this.#posterRenderer(buildWecomPosterData(report, insights, cutoffNote));
+    return [card, { msgtype: 'image', image: { base64: posterBuf.toString('base64'), md5: createHash('md5').update(posterBuf).digest('hex') } }];
   }
   async queryWecomPreview(actor: ActorContext, input: { readonly mode?: unknown; readonly date?: unknown }, signal?: AbortSignal): Promise<WecomPushPreviewView> {
     const period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? 'DAY'), typeof input.date === 'string' ? input.date : null, this.#now());
@@ -177,12 +204,10 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
       await assertPerformanceActor(query, actor, true);
       const { report, snapshotAt } = await this.#computeReportWithSnapshot(query, period, signal);
       const insights = await this.#computeWecomPushInsights(query, period, report, snapshotAt);
-      const cutoffNote = `实时预览 · 截至 ${this.#beijingHhmm(snapshotAt)} 已审核数据`;
-      const cfg = await this.#readRawWecomConfig(query);
-      return { period, cutoffNote, insights, banner: buildWecomBannerData(report, insights), card: this.#buildPushCard(report, insights, cutoffNote, cfg.webhookUrl), hasPublicImageOrigin: Boolean(publicWecomOrigin(this.#appOrigin)) };
+      const cutoffNote = `截至 ${this.#beijingHhmm(snapshotAt)}`;
+      return { period, cutoffNote, insights, poster: buildWecomPosterData(report, insights, cutoffNote), card: this.#buildSummaryCard(report, insights, cutoffNote) };
     });
   }
-  async getWecomWebhookUrlForCardSigning(): Promise<string | null> { return this.#snapshot(undefined, async query => (await this.#readRawWecomConfig(query)).webhookUrl); }
   async queryHallDetail(actor: ActorContext, input: { readonly mode?: unknown; readonly date?: unknown; readonly hallKey?: unknown }, signal?: AbortSignal): Promise<SalesPerformanceHallDetail> {
     const period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? "DAY"), typeof input.date === "string" ? input.date : null, this.#now());
     const rawHallKey = typeof input.hallKey === "string" ? input.hallKey.trim() : "";
@@ -294,7 +319,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     }
     const hhmm = this.#beijingHhmm(snapshotAt);
     try {
-      const sendRes = await this.#sender(webhookUrl, this.#buildPushCard(report, insights, `${triggerKind === "TEST" ? "测试推送" : "手动补发"} · 截至 ${hhmm} 已审核数据`, webhookUrl)), status = sendRes.ok ? "SENT" : "FAILED";
+      const sendRes = await this.#sender(webhookUrl, await this.#buildPushMessages(report, insights, `截至 ${hhmm}`)), status = sendRes.ok ? "SENT" : "FAILED";
       const sentAt = this.#now().toISOString();
       await this.#finalizeWecomLog(logId, status, sendRes.errorMessage);
       return { ok: sendRes.ok, period, status, errorMessage: sendRes.errorMessage, sentAt };
@@ -335,7 +360,7 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     }
     if (!claim) return false;
     try {
-      const sendRes = await this.#sender(claim.webhookUrl, this.#buildPushCard(computed.report, computed.insights, `定时推送 · 截至 ${actualHhmm} 已审核数据`, claim.webhookUrl));
+      const sendRes = await this.#sender(claim.webhookUrl, await this.#buildPushMessages(computed.report, computed.insights, `截至 ${actualHhmm}`));
       await this.#finalizeWecomLog(claim.id, sendRes.ok ? "SENT" : "FAILED", sendRes.errorMessage);
       return sendRes.ok;
     } catch (err) {
