@@ -1171,7 +1171,7 @@ export function formatSalesBusinessTypeCell(row: Pick<NormalSalesRow, 'businessT
   const kind = classifySalesListRow(row);
   if (kind === 'SALE') return '销售';
   if (kind === 'RETURN') return '退货';
-  return '退换货';
+  return '销售含退';
 }
 
 const UPDATED_CLOCK = new Intl.DateTimeFormat('en-GB', {
