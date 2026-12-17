@@ -167,6 +167,7 @@
 .nj-prod-sku-table .nj-col-sku-ops { width: 72px; min-width: 72px; white-space: nowrap; }
 .nj-prod-barcode-cell { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .nj-prod-preview-badge { height: 20px; padding: 0 7px; border-radius: var(--nj-radius-small); background: var(--nj-color-primary-soft); color: var(--nj-color-primary); font: 500 11px/20px var(--nj-font-family); }
+.nj-prod-price-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 16px; row-gap: 14px; width: 100%; }
 
 /* 4. 商品图片页签：UiSegmented 分段 + 102px 精修大预览 + 96px 零空白实拍卡片 */
 .nj-prod-media-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -232,6 +233,7 @@
 @media (max-width: 960px) {
   .nj-prod-tree-aside { display: none; }
   .nj-prod-col-2, .nj-prod-col-4, .nj-prod-col-6 { grid-column: span 12; }
+  .nj-prod-price-grid-3 { grid-template-columns: 1fr; }
   .nj-prod-mobile-sep { display: none; }
   .nj-prod-dict-shell { grid-template-columns: 1fr; height: auto; }
   .nj-prod-dict-nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--nj-color-border); }
@@ -253,10 +255,4 @@
 .nj-prod-sku-table tbody tr:hover td { background: var(--nj-color-row-hover); }
 .nj-prod-barcode-panel > .nj-pagination-footer { height: 44px; min-height: 44px; padding: 0 20px; flex-shrink: 0; box-sizing: border-box; }
 .nj-prod-barcode-panel > .nj-alert-bar { margin: 0 20px 8px; flex-shrink: 0; }
-.nj-prod-price-cards { width: 100%; max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
-.nj-prod-price-card { border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-group); padding: 14px; }
-.nj-prod-price-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin-top: 12px; }
-.nj-prod-price-field { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 8px; }
-.nj-prod-price-field .nj-prod-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
-.nj-prod-price-field .nj-money-input { width: 168px; flex: 0 0 168px; }
 .nj-prod-tree-search .arco-input { font-size: 13px; }

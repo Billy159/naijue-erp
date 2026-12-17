@@ -147,16 +147,21 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
   const [drawerState, setDrawerState] = useState<ProductsRouteState>(p.initialRoute);
   const drawerDirtyRef = useRef(false);
   const drawerBusyBlockRef = useRef<{ readonly title: string; readonly reason: string } | null>(null);
+  const onRouteChangeRef = useRef(p.onRouteChange);
+  onRouteChangeRef.current = p.onRouteChange;
+  const prevInitialRouteRef = useRef<ProductsRouteState | null>(null);
 
   useEffect(() => {
+    if (prevInitialRouteRef.current === p.initialRoute) return;
+    prevInitialRouteRef.current = p.initialRoute;
     if (!canCreate && p.initialRoute.mode === 'create') {
       setDrawerState({ mode: 'list' });
-      p.onRouteChange({ mode: 'list' });
+      onRouteChangeRef.current({ mode: 'list' });
       setNotice({ tone: 'warning', text: '当前账号无权新增商品。' });
       return;
     }
     setDrawerState(p.initialRoute);
-  }, [p.initialRoute, canCreate, p.onRouteChange]);
+  }, [p.initialRoute, canCreate]);
 
   useEffect(() => {
     if (!p.registerLeaveGuard) return;
@@ -287,11 +292,11 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
 
   const openDrawer = (next: ProductsRouteState) => {
     setDrawerState(next);
-    p.onRouteChange(next);
+    onRouteChangeRef.current(next);
   };
 
   const openProduct = (id: string) => {
-    openDrawer(canCreate ? { mode: 'edit', id } : { mode: 'view', id });
+    openDrawer({ mode: 'view', id });
   };
 
   const handleCatalogueChanged = useCallback(() => {
@@ -583,8 +588,8 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
         headerClassName: 'nj-sticky-action-th',
         className: 'nj-sticky-action-td',
         render: row => (
-          <UiCellLink onClick={() => openProduct(row.id)}>
-            {canCreate ? '编辑' : '查看'}
+          <UiCellLink onClick={e => { e.stopPropagation(); openProduct(row.id); }}>
+            查看
           </UiCellLink>
         ),
       },
@@ -785,6 +790,7 @@ export function ProductsPageV2(p: V2RegisteredPageProps<ProductsRouteState>) {
             showToast('商品档案已保存。', 'success');
           }}
           onCatalogueChanged={handleCatalogueChanged}
+          {...(drawerState.mode === 'view' && canCreate ? { onSwitchToEdit: () => openDrawer({ mode: 'edit', id: drawerState.id }) } : {})}
           onClose={() => {
             drawerDirtyRef.current = false;
             drawerBusyBlockRef.current = null;
