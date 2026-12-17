@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Dropdown, Menu } from '@arco-design/web-react';
 import { BARCODE_SCHEMES } from '../../../../../../packages/application/src/barcode-generation.ts';
 import type {
-  ProductBarcodeQuery,
-  ProductBarcodeQueryResult,
+  ProductBarcodeDetails,
   ProductBarcodeSkuPage,
 } from '../../../../../../packages/application/src/product-details-query-ports.ts';
 import { PRODUCT_MAINTENANCE_MAX_SKUS } from '../../../../../../packages/application/src/product-maintenance-validation.ts';
@@ -19,6 +17,9 @@ import type { ProductFullPageReadOnlyReader } from '../../../products/product-pa
 import type { HttpQueryError, HttpQueryOptions } from '../../../transport/http-query.ts';
 import {
   UiAlertBar,
+  UiActionMenu,
+  UiCheckbox,
+  UiFilterSelect,
   UiButton,
   UiDataTable,
   UiEmpty,
@@ -29,8 +30,17 @@ import {
   type UiDataColumn,
 } from '../../ui/index.ts';
 import { isAccessDeniedError, readProductsErrorMessage } from './adapters.ts';
-import { previewSkuBarcode, resolveColorSwatchHex } from './routes-core.ts';
+import { previewSkuBarcode, resolveColorSwatchHex, matchesBarcodeFilters, type BarcodeFilters } from './routes-core.ts';
 
+const emptyFilters = (): BarcodeFilters => ({ colors: [], fits: [], sizes: [], search: '' });
+function BarcodeFilterBar(p: { filter: BarcodeFilters; onChange: (filter: BarcodeFilters) => void; rows: readonly { colorId: string; fitId: string; sizeId: string }[]; names: ReadonlyMap<string, string> }) {
+  return <div className="nj-prod-barcode-filters">{([['colors', 'colorId', '颜色'], ['fits', 'fitId', '版型'], ['sizes', 'sizeId', '尺码']] as const).map(([key, axis, label]) => <UiFilterSelect key={key} label={label} value={p.filter[key]} choices={[...new Set(p.rows.map(r => r[axis]))].map(id => ({ value: id, label: p.names.get(id) ?? id }))} onChange={value => p.onChange({ ...p.filter, [key]: value })} />)}
+    <UiFilterInput aria-label="搜索条码" placeholder="搜索主条码或历史旧码…" value={p.filter.search} onChange={search => p.onChange({ ...p.filter, search })} /><UiButton onClick={() => p.onChange(emptyFilters())}>重置</UiButton>
+  </div>;
+}
+function BarcodeHeading(p: { total: number; filtered: number; scheme: string; children?: React.ReactNode }) {
+  return <div className="td-section-bar"><div className="nj-prod-inline-row"><strong>规格与主条码</strong><span className="td-section-sub">{p.filtered === p.total ? `共 ${p.total} 条` : `筛选 ${p.filtered} / 共 ${p.total} 条`}</span></div><div className="nj-prod-scheme-inline"><span>条码规则：{p.scheme}</span>{p.children}</div></div>;
+}
 const sameSpec = (a: ProductBarcodeInput, b: ProductSkuInput) =>
   a.colorId === b.colorId && a.fitId === b.fitId && a.sizeId === b.sizeId;
 
@@ -64,7 +74,8 @@ export function ProductEditorBarcodesPanelV2(p: {
   draft: readonly ProductBarcodeInput[];
   names: ReadonlyMap<string, string>;
   sizeOrder?: readonly string[] | undefined;
-  filterColorId?: string | null;
+  schemeLabel: string;
+  onChangeScheme: () => void;
   missingSystemItemCode?: boolean;
   missingDefaultScheme?: boolean;
   onChangeDraft: (rows: ProductBarcodeInput[]) => void;
@@ -74,6 +85,7 @@ export function ProductEditorBarcodesPanelV2(p: {
   previewConfig?: DraftBarcodePreviewConfig;
 }) {
   const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState<BarcodeFilters>(emptyFilters);
   const [pageSize, setPageSize] = useState<20 | 50 | 100>(50);
   const [selectedSku, setSelectedSku] = useState<ProductSkuInput | null>(null);
   const [modalMode, setModalMode] = useState<'view' | 'old' | 'main'>('view');
@@ -81,20 +93,13 @@ export function ProductEditorBarcodesPanelV2(p: {
   const [inputError, setInputError] = useState('');
   const [copiedNotice, setCopiedNotice] = useState('');
 
-  useEffect(() => {
-    setPage(1);
-  }, [p.filterColorId]);
-
   const sizeRank = useMemo(() => new Map((p.sizeOrder ?? []).map((id, idx) => [id, idx])), [p.sizeOrder]);
   const allBarcodes = useMemo(() => [...p.barcodes, ...p.draft], [p.barcodes, p.draft]);
 
   const axes = useMemo(() => {
     if (!p.preview) return null;
-    const rawColors = p.filterColorId
-      ? p.preview.colorIds.filter(id => id === p.filterColorId)
-      : p.preview.colorIds;
     return {
-      colors: [...new Set(rawColors)].sort((a, b) => compareZhText(p.names.get(a) ?? a, p.names.get(b) ?? b)),
+      colors: [...new Set(p.preview.colorIds)].sort((a, b) => compareZhText(p.names.get(a) ?? a, p.names.get(b) ?? b)),
       fits: [...new Set(p.preview.fitIds)].sort((a, b) => {
         const fa = p.names.get(a) ?? a;
         const fb = p.names.get(b) ?? b;
@@ -103,39 +108,27 @@ export function ProductEditorBarcodesPanelV2(p: {
       }),
       sizes: [...new Set(p.preview.sizeIds)],
     };
-  }, [p.preview, p.filterColorId, p.names]);
+  }, [p.preview, p.names]);
 
   const sortedAllSkus = useMemo(
     () => (axes ? [] : [...p.skus].sort((a, b) => compareBarcodeSpec(a, b, p.names, sizeRank))),
     [axes, p.skus, p.names, sizeRank],
   );
 
-  const visibleSkus = useMemo(
-    () => (p.filterColorId ? sortedAllSkus.filter(s => s.colorId === p.filterColorId) : sortedAllSkus),
-    [sortedAllSkus, p.filterColorId],
-  );
-
+  const visibleSkus = useMemo(() => sortedAllSkus.filter(row => matchesBarcodeFilters(row, allBarcodes.filter(b => sameSpec(b, row)), filter)), [sortedAllSkus, allBarcodes, filter]);
   const fullRawCount = p.preview
     ? new Set(p.preview.colorIds).size * new Set(p.preview.fitIds).size * new Set(p.preview.sizeIds).size
     : sortedAllSkus.length;
   const tooLarge = fullRawCount > PRODUCT_MAINTENANCE_MAX_SKUS;
-  const filteredCount = axes ? axes.colors.length * axes.fits.length * axes.sizes.length : visibleSkus.length;
-  const total = tooLarge ? 0 : filteredCount;
+  const allPreviewRows = useMemo<readonly PreviewRow[]>(() => !axes || tooLarge ? [] : axes.colors.flatMap(colorId => axes.fits.flatMap(fitId => axes.sizes.map(sizeId => ({ key: `${colorId}:${fitId}:${sizeId}`, colorId, fitId, sizeId })))), [axes, tooLarge]);
+  const filteredPreview = useMemo(() => allPreviewRows.filter(row => {
+    const cfg = p.previewConfig;
+    const barcode = cfg ? previewSkuBarcode({ schemeId: cfg.schemeId, systemItemCode: cfg.systemItemCode, colorCode: cfg.colorCodes.get(row.colorId) ?? null, fitCode: cfg.fitCodes.get(row.fitId) ?? null, sizeCode: cfg.sizeCodes.get(row.sizeId) ?? null }) : null;
+    return matchesBarcodeFilters(row, barcode ? [{ barcode }] : [], filter);
+  }), [allPreviewRows, p.previewConfig, filter]);
+  const total = tooLarge ? 0 : axes ? filteredPreview.length : visibleSkus.length;
   const currentPage = Math.min(page, Math.max(1, Math.ceil(total / pageSize)));
-
-  const previewRows = useMemo<readonly PreviewRow[]>(() => {
-    if (!axes || tooLarge || total === 0) return [];
-    const start = (currentPage - 1) * pageSize;
-    const len = Math.min(pageSize, Math.max(0, total - start));
-    return Array.from({ length: len }, (_, offset) => {
-      const i = start + offset;
-      const colorId = axes.colors[Math.floor(i / (axes.fits.length * axes.sizes.length))]!;
-      const fitId = axes.fits[Math.floor(i / axes.sizes.length) % axes.fits.length]!;
-      const sizeId = axes.sizes[i % axes.sizes.length]!;
-      return { key: `${colorId}:${fitId}:${sizeId}`, colorId, fitId, sizeId };
-    });
-  }, [axes, tooLarge, total, currentPage, pageSize]);
-
+  const previewRows = filteredPreview.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const pageSkus = useMemo(
     () => visibleSkus.slice((currentPage - 1) * pageSize, currentPage * pageSize),
     [visibleSkus, currentPage, pageSize],
@@ -220,9 +213,12 @@ export function ProductEditorBarcodesPanelV2(p: {
         return <UiStatusTag tone="neutral" label="保存后生成" />;
       },
     },
+    { key: 'old', header: '历史兼容条码', render: () => '—' },
+    { key: 'ops', header: '操作', headerClassName: 'nj-sticky-action-th nj-col-sku-ops', className: 'nj-sticky-action-td nj-col-sku-ops', render: () => '—' },
   ], [p.names, p.previewConfig]);
 
   const skuColumns = useMemo<readonly UiDataColumn<ProductSkuInput>[]>(() => [
+    ...(eligibleIds.length ? [{ key: 'select', header: <UiCheckbox aria-label="选择全部缺主码规格" checked={allEligibleChecked} onChange={checked => p.onChangeGenerateSkuIds?.(checked ? eligibleIds : [])} />, render: (sku: ProductSkuInput) => sku.id && eligibleIds.includes(sku.id) ? <UiCheckbox aria-label={`补齐 ${sku.skuCode} 主条码`} checked={selectedGenSet.has(sku.id)} onChange={checked => p.onChangeGenerateSkuIds?.(checked ? [...selectedGenSet, sku.id!] : [...selectedGenSet].filter(id => id !== sku.id))} /> : null }] : []),
     { key: 'color', header: '颜色', headerClassName: 'nj-col-sku-color', className: 'nj-col-sku-color', render: sku => { const label = p.names.get(sku.colorId) ?? sku.colorId; return <span className="nj-prod-color-cell"><span className="nj-prod-swatch-dot" style={{ background: resolveColorSwatchHex(label) }} aria-hidden="true" /><span>{label}</span></span>; } },
     { key: 'fit', header: '版型', headerClassName: 'nj-col-sku-fit', className: 'nj-col-sku-fit', render: sku => p.names.get(sku.fitId) ?? sku.fitId },
     { key: 'size', header: '尺码', headerClassName: 'nj-col-sku-size', className: 'nj-col-sku-size', render: sku => p.names.get(sku.sizeId) ?? sku.sizeId },
@@ -231,32 +227,31 @@ export function ProductEditorBarcodesPanelV2(p: {
       render: sku => {
         const bound = allBarcodes.filter(x => sameSpec(x, sku));
         const main = bound.find(x => x.kind === 'MAIN' && x.enabled) ?? bound.find(x => x.kind === 'MAIN');
-        const olds = bound.filter(x => x.kind === 'CONFIRMED_OLD');
         const willGenerate = Boolean(sku.id && selectedGenSet.has(sku.id));
         return (
           <span className="nj-prod-barcode-cell">
             {main ? <span className="nj-prod-mono">{main.barcode}{!main.enabled ? <span className="nj-prod-hint">（停用）</span> : null}</span> : willGenerate ? <UiStatusTag tone="info" label="保存后补生成" /> : <UiStatusTag tone="warning" label="未生成" />}
-            {olds.length > 0 ? <button type="button" className="nj-prod-old-badge" onClick={() => { setSelectedSku(sku); setModalMode('view'); }}>含 {olds.length} 条旧码</button> : null}
           </span>
         );
       },
     },
+    { key: 'old', header: '历史兼容条码', render: sku => <span className="nj-prod-mono">{allBarcodes.filter(b => sameSpec(b, sku) && b.kind === 'CONFIRMED_OLD').map(b => b.barcode).join('、') || '—'}</span> },
     {
-      key: 'ops', header: '更多', headerClassName: 'nj-align-right nj-col-sku-ops', className: 'nj-align-right nj-col-sku-ops',
+      key: 'ops', header: '操作', headerClassName: 'nj-sticky-action-th nj-col-sku-ops', className: 'nj-sticky-action-td nj-col-sku-ops',
       render: sku => {
         const bound = allBarcodes.filter(x => sameSpec(x, sku));
         const enabledMain = bound.find(x => x.kind === 'MAIN' && x.enabled);
         const anyMain = enabledMain ?? bound.find(x => x.kind === 'MAIN');
         const canManualMain = Boolean(p.onAddMain && p.canAddMain && sku.id && sku.enabled && !enabledMain);
         const canAddOld = Boolean(p.canSupplement && sku.id);
-        return (
-          <Dropdown trigger="click" position="br" droplist={<Menu className="nj-theme nj-action-menu">{anyMain ? <Menu.Item key="copy" onClick={() => handleCopyBarcode(anyMain.barcode)}>复制主条码</Menu.Item> : null}<Menu.Item key="view" onClick={() => { setSelectedSku(sku); setModalMode('view'); }}>查看全部条码</Menu.Item>{canAddOld ? <Menu.Item key="old" onClick={() => { setSelectedSku(sku); setInputCode(''); setInputError(''); setModalMode('old'); }}>补充兼容旧码</Menu.Item> : null}{canManualMain ? <Menu.Item key="main" onClick={() => { setSelectedSku(sku); setInputCode(''); setInputError(''); setModalMode('main'); }}>手动指定主码</Menu.Item> : null}</Menu>}>
-            <button type="button" className="nj-prod-more-btn" aria-label="更多条码操作">···</button>
-          </Dropdown>
-        );
+        return <UiActionMenu label="操作" buttonType="text" items={[
+          ...(anyMain ? [{ key: 'copy', label: '复制主条码' }] : []), { key: 'view', label: '查看/管理历史条码' },
+          ...(canAddOld ? [{ key: 'old', label: '补充兼容旧码' }] : []), ...(canManualMain ? [{ key: 'main', label: '手动指定主码' }] : []),
+          ...(sku.id && eligibleIds.includes(sku.id) ? [{ key: 'generate', label: '补齐单条主条码' }] : []),
+        ]} onSelect={key => { if (key === 'copy' && anyMain) handleCopyBarcode(anyMain.barcode); else if (key === 'generate' && sku.id) p.onChangeGenerateSkuIds?.([...new Set([...selectedGenSet, sku.id])]); else { setSelectedSku(sku); setModalMode(key === 'old' ? 'old' : key === 'main' ? 'main' : 'view'); setInputCode(''); setInputError(''); } }} />;
       },
     },
-  ], [p, allBarcodes, selectedGenSet, handleCopyBarcode]);
+  ], [p, allBarcodes, selectedGenSet, handleCopyBarcode, eligibleIds, allEligibleChecked]);
 
   const recordColumns = useMemo<readonly UiDataColumn<ProductBarcodeInput>[]>(() => [
     { key: 'barcode', header: '条码', className: 'nj-prod-mono', render: r => `${r.barcode}${!r.enabled ? '（停用）' : ''}` },
@@ -265,7 +260,9 @@ export function ProductEditorBarcodesPanelV2(p: {
   ], [p, handleCopyBarcode]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="nj-prod-barcode-panel">
+      <BarcodeHeading total={fullRawCount} filtered={total} scheme={p.schemeLabel}><UiButton type="text" onClick={p.onChangeScheme}>更改</UiButton>{eligibleIds.length ? <UiButton type="text" onClick={() => p.onChangeGenerateSkuIds?.(eligibleIds)}>补齐缺失主条码</UiButton> : null}</BarcodeHeading>
+      <BarcodeFilterBar filter={filter} onChange={next => { setFilter(next); setPage(1); }} rows={axes ? allPreviewRows : sortedAllSkus} names={p.names} />
       {copiedNotice ? <UiAlertBar tone="success" label="已复制">{copiedNotice}</UiAlertBar> : null}
       {p.onChangeGenerateSkuIds && eligibleIds.length > 0 ? (
         <UiAlertBar tone="warning" label="缺主码" actions={<UiButton type={allEligibleChecked ? 'default' : 'primary'} onClick={() => p.onChangeGenerateSkuIds!(allEligibleChecked ? [] : eligibleIds)}>{allEligibleChecked ? `取消补码 (${eligibleIds.length})` : `一键补生成 (${eligibleIds.length})`}</UiButton>}>
@@ -273,14 +270,14 @@ export function ProductEditorBarcodesPanelV2(p: {
         </UiAlertBar>
       ) : null}
       {tooLarge ? <UiAlertBar tone="danger" label="超出上限">所选颜色 × 版型 × 尺码组合超出单款规格上限（{PRODUCT_MAINTENANCE_MAX_SKUS}），请减少选择后再保存。</UiAlertBar> : null}
-      <div className="nj-prod-table-box">
+      <div className="nj-prod-barcode-table">
         {axes ? (
           <UiDataTable<PreviewRow> ariaLabel="待生成规格条码预览" tableClassName="nj-prod-sku-table" rows={previewRows} columns={previewColumns} rowKey={r => r.key} empty={<UiEmpty message="先在上方选择颜色、版型与尺码组，即可实时预览预计生成的主条码。" />} />
         ) : (
           <UiDataTable<ProductSkuInput> ariaLabel="商品规格条码表" tableClassName="nj-prod-sku-table" rows={pageSkus} columns={skuColumns} rowKey={sku => sku.id ?? sku.skuCode} empty={<UiEmpty message="保存规格后即可查看主条码。" />} />
         )}
       </div>
-      {total > pageSize ? <UiPagination total={total} current={currentPage} pageSize={pageSize} pageSizes={[20, 50, 100]} unit="条" onPageChange={setPage} onPageSizeChange={s => { if (s === 20 || s === 50 || s === 100) { setPageSize(s); setPage(1); } }} /> : null}
+      <UiPagination total={total} current={currentPage} pageSize={pageSize} pageSizes={[20, 50, 100]} unit="条" onPageChange={setPage} onPageSizeChange={s => { if (s === 20 || s === 50 || s === 100) { setPageSize(s); setPage(1); } }} />
       <UiModal visible={selectedSku !== null} title={modalMode === 'main' ? '手动指定主条码' : modalMode === 'old' ? '补充历史兼容条码' : '查看全部条码'} width={480} onCancel={() => setSelectedSku(null)} footer={modalMode === 'view' ? <UiButton onClick={() => setSelectedSku(null)}>关闭</UiButton> : <><UiButton onClick={() => setSelectedSku(null)}>取消</UiButton><UiButton type="primary" onClick={handleConfirmAdd}>确定</UiButton></>}>
         {modalMode === 'view' ? (
           <div className="nj-prod-table-box"><UiDataTable<ProductBarcodeInput> ariaLabel="当前规格全部条码" rows={selectedRecords} columns={recordColumns} rowKey={r => r.id ?? r.barcode} empty={<UiEmpty message="当前规格暂无条码记录。" />} /></div>
@@ -300,190 +297,80 @@ export function ProductEditorBarcodesPanelV2(p: {
 }
 
 export function ProductReadOnlyBarcodesPanelV2(p: {
-  scope: ReadScope;
-  http: HttpQueryOptions;
-  productId: string;
+  scope: ReadScope; http: HttpQueryOptions; productId: string;
   reader: NonNullable<ProductFullPageReadOnlyReader['barcodes']> | undefined;
-  denied: (err: HttpQueryError) => void;
-  filterColorLabel?: string | null;
-  onViewScheme?: (schemeId: string) => void;
-  onCountChange?: (total: number) => void;
+  denied: (err: HttpQueryError) => void; onViewScheme?: (schemeId: string) => void; onCountChange?: (total: number) => void;
 }) {
   const dictReader = useMemo(() => createDictionaryHttpReader(p.http), [p.http]);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<20 | 50 | 100>(50);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1), [pageSize, setPageSize] = useState<20 | 50 | 100>(50);
+  const [filter, setFilter] = useState<BarcodeFilters>(emptyFilters);
+  const [loading, setLoading] = useState(false), [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<ProductBarcodeSkuPage | null>(null);
-  const [detailSkuId, setDetailSkuId] = useState<string | null>(null);
-  const [skuBindings, setSkuBindings] = useState<readonly { id: string; barcode: string; kind: string; enabled: boolean }[]>([]);
-  const [skuLoading, setSkuLoading] = useState(false);
-  const [copiedNotice, setCopiedNotice] = useState('');
-
+  const [records, setRecords] = useState<readonly ProductBarcodeDetails[]>([]);
+  const [detailSkuId, setDetailSkuId] = useState<string | null>(null), [copiedNotice, setCopiedNotice] = useState('');
   const [schemeName, setSchemeName] = useState<string | null>(null);
-  const [schemeNameErr, setSchemeNameErr] = useState(false);
-
-  const pageQuery = useMemo(
-    () => new LatestQuery<ProductBarcodeQuery, ProductBarcodeQueryResult | null>({
-      scope: p.scope,
-      execute: read => (p.reader ? p.reader.read(read) : Promise.resolve(null)),
-    }),
-    [p.scope, p.reader],
-  );
+  // Read every server page before local filtering/pagination; old-code search includes every binding, not just firstConfirmedOld.
+  const pageQuery = useMemo(() => new LatestQuery<{ productId: string }, { skus: ProductBarcodeSkuPage | null; records: ProductBarcodeDetails[] }>({
+    scope: p.scope, execute: async read => {
+      const skus: ProductBarcodeSkuPage['items'][number][] = [], records: ProductBarcodeDetails[] = [];
+      let first: ProductBarcodeSkuPage | null = null;
+      if (!p.reader) return { skus: null, records };
+      for (let page = 1; ; page++) {
+        const res = await p.reader.read({ ...read, parameters: { productId: entityId('product', read.parameters.productId), view: 'SKU', page, pageSize: 100 } });
+        if (!res || !('kind' in res)) break;
+        first ??= res; skus.push(...res.items);
+        if (skus.length >= res.totalSkus || !res.items.length) break;
+      }
+      for (let page = 1; ; page++) {
+        const res = await p.reader.read({ ...read, parameters: { productId: entityId('product', read.parameters.productId), page, pageSize: 100 } });
+        if (!res || 'kind' in res) break;
+        records.push(...res.items);
+        if (records.length >= res.total || !res.items.length) break;
+      }
+      return { skus: first ? { ...first, items: skus } : null, records };
+    },
+  }), [p.scope, p.reader]);
   useEffect(() => () => pageQuery.dispose(), [pageQuery]);
-
-  const schemeQuery = useMemo(
-    () => new LatestQuery<{ readonly schemeId: string }, DictionaryBarcodeScheme | null>({
-      scope: p.scope,
-      execute: read => dictReader.readBarcodeScheme(read),
-    }),
-    [p.scope, dictReader],
-  );
+  const load = useCallback(async () => {
+    setLoading(true); setError(null);
+    const res = await pageQuery.run({ productId: p.productId });
+    if (!p.scope.active) return;
+    if (res.status === 'success') { setData(res.data.skus); setRecords(res.data.records); p.onCountChange?.(res.data.skus?.totalSkus ?? 0); }
+    else if (res.status === 'error') { if (isAccessDeniedError(res.error)) p.denied(res.error); else setError(readProductsErrorMessage(res.error, '条码读取失败')); }
+    if (pageQuery.getSnapshot().phase !== 'loading') setLoading(false);
+  }, [pageQuery, p.productId, p.scope, p.denied, p.onCountChange]);
+  useEffect(() => { void load(); }, [load]);
+  const schemeId = data?.defaultScheme.state === 'AVAILABLE' ? data.defaultScheme.schemeId : null;
+  const schemeQuery = useMemo(() => new LatestQuery<{ readonly schemeId: string }, DictionaryBarcodeScheme | null>({ scope: p.scope, execute: read => dictReader.readBarcodeScheme(read) }), [p.scope, dictReader]);
   useEffect(() => () => schemeQuery.dispose(), [schemeQuery]);
-
-  const skuQuery = useMemo(
-    () => new LatestQuery<ProductBarcodeQuery, ProductBarcodeQueryResult | null>({
-      scope: p.scope,
-      execute: read => (p.reader ? p.reader.read(read) : Promise.resolve(null)),
-    }),
-    [p.scope, p.reader],
-  );
-  useEffect(() => () => skuQuery.dispose(), [skuQuery]);
-
-  const loadPage = useCallback(async (nextPage: number, nextSize: 20 | 50 | 100) => {
-    if (!p.reader || !p.scope.active) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const outcome = await pageQuery.run({ productId: entityId('product', p.productId), view: 'SKU', page: nextPage, pageSize: nextSize });
-      if (!p.scope.active) return;
-      if (outcome.status === 'success') {
-        const res = outcome.data;
-        if (res && 'kind' in res) {
-          setData(res);
-          p.onCountChange?.(res.totalSkus);
-        } else {
-          setData(null);
-        }
-      } else if (outcome.status === 'error') {
-        if (isAccessDeniedError(outcome.error)) {
-          p.denied(outcome.error);
-          p.scope.dispose();
-        } else {
-          setError(readProductsErrorMessage(outcome.error, '条码读取失败'));
-        }
-      }
-    } finally {
-      if (p.scope.active && pageQuery.getSnapshot().phase !== 'loading') setLoading(false);
-    }
-  }, [p.reader, p.scope, p.productId, p.denied, p.onCountChange, pageQuery]);
-
-  useEffect(() => {
-    void loadPage(page, pageSize);
-  }, [loadPage, page, pageSize]);
-
-  const schemeId = data?.defaultScheme?.state === 'AVAILABLE' ? data.defaultScheme.schemeId : null;
-
-  const loadSchemeName = useCallback(async () => {
-    if (!schemeId || !p.scope.active) return;
-    setSchemeNameErr(false);
-    try {
-      const res = await schemeQuery.run({ schemeId });
-      if (!p.scope.active) return;
-      if (res.status === 'success') setSchemeName(res.data?.name ?? null);
-      else if (res.status === 'error') {
-        if (isAccessDeniedError(res.error)) p.denied(res.error);
-        else setSchemeNameErr(true);
-      }
-    } catch {
-      /* handled via LatestQuery outcome */
-    }
-  }, [schemeId, p.scope, schemeQuery, p.denied]);
-
   useEffect(() => {
     setSchemeName(null);
-    setSchemeNameErr(false);
-    if (schemeId) void loadSchemeName();
-  }, [schemeId, loadSchemeName]);
-
-  useEffect(() => {
-    if (!detailSkuId || !p.reader || !p.scope.active) { setSkuBindings([]); return; }
-    setSkuLoading(true);
-    void skuQuery.run({ productId: entityId('product', p.productId), skuId: detailSkuId, page: 1, pageSize: 50 })
-      .then(outcome => {
-        if (!p.scope.active) return;
-        if (outcome.status === 'success' && outcome.data && !('kind' in outcome.data)) {
-          setSkuBindings(outcome.data.items);
-        }
-      })
-      .finally(() => {
-        if (p.scope.active && skuQuery.getSnapshot().phase !== 'loading') setSkuLoading(false);
-      });
-  }, [detailSkuId, p.reader, p.scope, p.productId, skuQuery]);
-
-  const handleCopy = useCallback((code: string) => {
-    void copyProductCode(code, () => {
-      setCopiedNotice(`已复制条码 ${code}`);
-      window.setTimeout(() => setCopiedNotice(prev => (prev === `已复制条码 ${code}` ? '' : prev)), 2000);
-    });
-  }, []);
-
-  const visibleItems = useMemo(() => {
-    const rows = data?.items ?? [];
-    if (!p.filterColorLabel) return rows;
-    return rows.filter(r => r.colorLabel === p.filterColorLabel);
-  }, [data?.items, p.filterColorLabel]);
-
+    if (schemeId) void schemeQuery.run({ schemeId }).then(res => { if (res.status === 'success') setSchemeName(res.data?.name ?? schemeId); else if (res.status === 'error') { if (isAccessDeniedError(res.error)) p.denied(res.error); else setSchemeName('规则名称读取失败'); } });
+  }, [schemeId, schemeQuery, p.denied]);
+  const names = useMemo(() => new Map((data?.items ?? []).flatMap(r => [[r.colorId, r.colorLabel ?? r.colorId], [r.fitId, r.fitLabel ?? r.fitId], [r.sizeId, r.sizeLabel ?? r.sizeId]] as [string, string][])), [data]);
+  const visibleItems = useMemo(() => (data?.items ?? []).filter(row => matchesBarcodeFilters(row, records.filter(b => b.skuId === row.skuId), filter)), [data, records, filter]);
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(visibleItems.length / pageSize)));
+  const handleCopy = useCallback((code: string) => { void copyProductCode(code, (_msg, ok) => { if (ok) setCopiedNotice(`已复制条码 ${code}`); }); }, []);
   type SkuRow = ProductBarcodeSkuPage['items'][number];
   const columns = useMemo<readonly UiDataColumn<SkuRow>[]>(() => [
-    { key: 'color', header: '颜色', headerClassName: 'nj-col-sku-color', className: 'nj-col-sku-color', render: r => <span className="nj-prod-color-cell">{r.colorLabel ? <span className="nj-prod-swatch-dot" style={{ background: resolveColorSwatchHex(r.colorLabel) }} aria-hidden="true" /> : null}<span>{r.colorLabel ?? '—'}</span></span> },
-    { key: 'fit', header: '版型', headerClassName: 'nj-col-sku-fit', className: 'nj-col-sku-fit', render: r => r.fitLabel ?? '—' },
-    { key: 'size', header: '尺码', headerClassName: 'nj-col-sku-size', className: 'nj-col-sku-size', render: r => r.sizeLabel ?? '—' },
-    {
-      key: 'main', header: '当前主条码', headerClassName: 'nj-col-sku-main', className: 'nj-col-sku-main',
-      render: r => (
-        <span className="nj-prod-barcode-cell">
-          {r.main ? <span className="nj-prod-mono">{r.main.barcode}{r.main.enabled ? '' : <span className="nj-prod-hint">（停用）</span>}</span> : <UiStatusTag tone="warning" label="未生成" />}
-          {r.confirmedOldCount > 0 ? <button type="button" className="nj-prod-old-badge" onClick={() => setDetailSkuId(r.skuId)}>含 {r.confirmedOldCount} 条旧码</button> : null}
-        </span>
-      ),
-    },
-    {
-      key: 'ops', header: '更多', headerClassName: 'nj-align-right nj-col-sku-ops', className: 'nj-align-right nj-col-sku-ops',
-      render: r => (
-        <Dropdown trigger="click" position="br" droplist={<Menu className="nj-theme nj-action-menu">{r.main ? <Menu.Item key="copy" onClick={() => handleCopy(r.main!.barcode)}>复制主条码</Menu.Item> : null}<Menu.Item key="view" onClick={() => setDetailSkuId(r.skuId)}>查看全部条码</Menu.Item></Menu>}>
-          <button type="button" className="nj-prod-more-btn" aria-label="更多条码操作">···</button>
-        </Dropdown>
-      ),
-    },
-  ], [handleCopy]);
-
-  const bindingCols = useMemo<readonly UiDataColumn<{ id: string; barcode: string; kind: string; enabled: boolean }>[]>(() => [
+    { key: 'color', header: '颜色', headerClassName: 'nj-col-sku-color', className: 'nj-col-sku-color', render: r => <span className="nj-prod-color-cell"><span className="nj-prod-swatch-dot" style={{ background: resolveColorSwatchHex(r.colorLabel ?? '') }} />{r.colorLabel ?? '—'}</span> },
+    { key: 'fit', header: '版型', render: r => r.fitLabel ?? '—' }, { key: 'size', header: '尺码', render: r => r.sizeLabel ?? '—' },
+    { key: 'main', header: '当前主条码', className: 'nj-prod-mono', render: r => r.main?.barcode ?? '—' },
+    { key: 'old', header: '历史兼容条码', className: 'nj-prod-mono', render: r => records.filter(b => b.skuId === r.skuId && b.kind === 'CONFIRMED_OLD').map(b => b.barcode).join('、') || '—' },
+    { key: 'ops', header: '操作', headerClassName: 'nj-sticky-action-th nj-col-sku-ops', className: 'nj-sticky-action-td nj-col-sku-ops', render: r => <UiActionMenu label="操作" buttonType="text" items={[...(r.main ? [{ key: 'copy', label: '复制主条码' }] : []), { key: 'view', label: '查看历史条码' }]} onSelect={key => { if (key === 'copy' && r.main) handleCopy(r.main.barcode); else setDetailSkuId(r.skuId); }} /> },
+  ], [records, handleCopy]);
+  const bindingCols: readonly UiDataColumn<ProductBarcodeDetails>[] = [
     { key: 'barcode', header: '条码', className: 'nj-prod-mono', render: r => r.barcode },
-    { key: 'kind', header: '类型', render: r => `${r.kind === 'MAIN' ? '主条码' : '历史兼容条码'}${!r.enabled ? '（停用）' : ''}` },
-    { key: 'copy', header: '操作', headerClassName: 'nj-align-right', className: 'nj-align-right', render: r => <UiButton type="text" onClick={() => handleCopy(r.barcode)}>复制</UiButton> },
-  ], [handleCopy]);
-
-  const schemeLabel = data?.defaultScheme?.state === 'AVAILABLE' ? (schemeName ?? (schemeNameErr ? '规则名称读取失败' : '正在读取…')) : data?.defaultScheme?.state === 'NOT_SET' ? '未设置' : '资料未提供';
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div className="nj-prod-sec-head">
-        <span className="nj-prod-hint">条码规则：<strong style={{ color: 'var(--nj-color-text)' }}>{schemeLabel}</strong></span>
-        <div className="nj-prod-inline-row">
-          {schemeNameErr ? <UiButton type="text" className="nj-prod-label-action" onClick={() => void loadSchemeName()}>重试名称</UiButton> : null}
-          {schemeId && p.onViewScheme ? <UiButton type="text" className="nj-prod-label-action" onClick={() => p.onViewScheme!(schemeId)}>查看规则</UiButton> : null}
-        </div>
-      </div>
-      {copiedNotice ? <UiAlertBar tone="success" label="已复制">{copiedNotice}</UiAlertBar> : null}
-      {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void loadPage(page, pageSize)}>重试</UiButton>}>{error}</UiAlertBar> : null}
-      <div className="nj-prod-table-box">
-        <UiDataTable<SkuRow> ariaLabel="商品规格条码只读表" tableClassName="nj-prod-sku-table" rows={visibleItems} columns={columns} rowKey={r => r.skuId} loading={loading} empty={<UiEmpty message="当前没有可展示的主条码记录。" />} />
-      </div>
-      {data && data.totalSkus > pageSize ? <UiPagination total={data.totalSkus} current={data.page} pageSize={data.pageSize} pageSizes={[20, 50, 100]} unit="条" onPageChange={setPage} onPageSizeChange={s => { if (s === 20 || s === 50 || s === 100) { setPageSize(s); setPage(1); } }} /> : null}
-      <UiModal visible={detailSkuId !== null} title="规格全部条码" width={480} onCancel={() => setDetailSkuId(null)} footer={<UiButton onClick={() => setDetailSkuId(null)}>关闭</UiButton>}>
-        <div className="nj-prod-table-box"><UiDataTable ariaLabel="规格条码明细" rows={skuBindings} columns={bindingCols} rowKey={r => r.id} loading={skuLoading} empty={<UiEmpty message="该规格暂无条码记录。" />} /></div>
-      </UiModal>
-    </div>
-  );
+    { key: 'kind', header: '类型', render: r => `${r.kind === 'MAIN' ? '主条码' : '历史兼容条码'}${r.enabled ? '' : '（停用）'}` },
+    { key: 'copy', header: '操作', render: r => <UiButton type="text" onClick={() => handleCopy(r.barcode)}>复制</UiButton> },
+  ];
+  return <div className="nj-prod-barcode-panel">
+    <BarcodeHeading total={data?.totalSkus ?? 0} filtered={visibleItems.length} scheme={schemeId ? schemeName ?? '正在读取…' : '未设置'}>{schemeId && p.onViewScheme ? <UiButton type="text" onClick={() => p.onViewScheme?.(schemeId)}>查看规则</UiButton> : null}</BarcodeHeading>
+    <BarcodeFilterBar filter={filter} onChange={next => { setFilter(next); setPage(1); }} rows={data?.items ?? []} names={names} />
+    {copiedNotice ? <UiAlertBar tone="success" label="已复制">{copiedNotice}</UiAlertBar> : null}
+    {error ? <UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void load()}>重试</UiButton>}>{error}</UiAlertBar> : null}
+    <div className="nj-prod-barcode-table"><UiDataTable<SkuRow> ariaLabel="商品规格条码只读表" tableClassName="nj-prod-sku-table" rows={visibleItems.slice((currentPage - 1) * pageSize, currentPage * pageSize)} columns={columns} rowKey={r => r.skuId} loading={loading} empty={<UiEmpty message="当前没有符合条件的规格。" />} /></div>
+    <UiPagination total={visibleItems.length} current={currentPage} pageSize={pageSize} pageSizes={[20, 50, 100]} unit="条" onPageChange={setPage} onPageSizeChange={s => { if (s === 20 || s === 50 || s === 100) { setPageSize(s); setPage(1); } }} />
+    <UiModal visible={detailSkuId !== null} title="规格全部条码" width={480} onCancel={() => setDetailSkuId(null)} footer={<UiButton onClick={() => setDetailSkuId(null)}>关闭</UiButton>}><UiDataTable ariaLabel="规格条码明细" rows={records.filter(b => b.skuId === detailSkuId)} columns={bindingCols} rowKey={r => r.id} /></UiModal>
+  </div>;
 }

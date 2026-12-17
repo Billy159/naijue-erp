@@ -12,6 +12,8 @@ import {
   resolveColorSwatchHex,
   validateCreateRequiredFields,
   validateEditRequiredFields,
+  historicalEmptyFields,
+  matchesBarcodeFilters,
   buildRetouchedDownloadList,
   previewSkuBarcode,
   PRODUCTS_V2_ROUTE_SPECS,
@@ -82,7 +84,7 @@ test('product create helpers normalize defaults and barcode previews', () => {
   assert.equal(previewSkuBarcode({ ...base, sizeCode: '900', schemeId: BARCODE_SCHEMES.y2023 }), null);
 });
 
-test('unified redesign guard: no custom grey inputs, no summary strip, 3-tab drawer, UiMoneyInput & UiSwitch adopted', () => {
+test('unified redesign guard: no custom grey inputs, no summary strip, 4-tab drawer, UiMoneyInput & UiSwitch adopted', () => {
   const prodDir = path.join(process.cwd(), 'apps/web/src/v2/pages/products');
   const cssSrc = fs.readFileSync(path.join(prodDir, 'products.css'), 'utf8');
   const drawerSrc = fs.readFileSync(path.join(prodDir, 'ProductWorkbenchDrawerV2.tsx'), 'utf8');
@@ -97,7 +99,7 @@ test('unified redesign guard: no custom grey inputs, no summary strip, 3-tab dra
   assert.ok(drawerSrc.includes('UiMoneyInput') && drawerSrc.includes('UiSwitch') && drawerSrc.includes('UiSegmented'), 'drawer must reuse public V2 controls');
   assert.ok(panelsSrc.includes('UiSwitch') && !panelsSrc.includes('UiCheckbox'), 'dictionary modal must use UiSwitch');
   assert.ok(!sidebarSrc.includes('nj-prod-tree-icon-btn'), 'category sidebar must use UiButton');
-  assert.ok(!barcodeSrc.includes('历史 / 兼容条码'), 'barcode table must not render a dedicated old-barcode column');
+  assert.ok(barcodeSrc.includes("header: '历史兼容条码'"), 'barcode table exposes retained codes');
   assert.ok(mediaSrc.includes('nj-prod-mobile-card'), 'mobile real photos must use compact per-color cards');
 });
 
@@ -295,12 +297,12 @@ test('Products prelaunch audit sweep: price formatting, container query, sticky 
   const barcodeSrc = fs.readFileSync(path.join(prodDir, 'ProductBarcodesStockV2.tsx'), 'utf8');
 
   assert.match(cssSrc, /\.nj-prod-main\s*\{[^}]*container-type:\s*inline-size/, 'products.css must attach container-type: inline-size to .nj-prod-main');
-  assert.match(cssSrc, /\.nj-prod-label\s*\{[^}]*height:\s*20px/, 'products.css must fix .nj-prod-label height to 20px so style code and product name inputs align');
+  assert.match(cssSrc, /\.nj-prod-label\s*\{[^}]*height:\s*22px/, 'products.css must fix .nj-prod-label height to 22px so style code and product name inputs align');
   assert.ok(listSrc.includes('nj-sticky-action-th') && listSrc.includes('nj-sticky-action-td'), 'ProductsPageV2 must use V2 sticky action column');
   assert.ok(listSrc.includes('formatProductPrice(row.retailPrice)'), 'ProductsPageV2 retail price cell must omit ¥ and format with 2 decimals');
   assert.ok(listSrc.includes('if (wasEdit && success) {') && listSrc.includes('runListQuery({ ...success.parameters })'), 'Editing a product must preserve current page instead of jumping back to page 1');
   assert.ok(listSrc.includes('drawerBusyBlockRef') && listSrc.includes('blockedReason:'), 'ProductsPageV2 leave guard must distinguish saving/uploading state and clean up on unmount');
-  assert.ok(!drawerSrc.includes('删除商品'), 'ProductWorkbenchDrawerV2 must not add a delete-product button (V04)');
+  assert.ok(drawerSrc.includes('删除商品') && drawerSrc.includes("action: 'DELETE'"), 'v4 restores explicit confirmed deletion');
   assert.ok(drawerSrc.includes('formatProductPrice(val)'), 'Read-only wholesale price table cells must omit ¥');
   assert.ok(mediaSrc.includes('nj-photo-zoom-wrap') && mediaSrc.includes('new AbortController()') && mediaSrc.includes('onAccessFailure'), 'RetouchedPhotosPanelV2 must provide 260x260 hover preview and MobileColorPhotosPanelV2 must use AbortController + onAccessFailure');
 
@@ -335,38 +337,88 @@ test('edit requires shared basics but permits historical empty system item code'
   }
 });
 
-test('drawer tabs stay title-only except missing-barcode warning; edit save blocks missing basics', () => {
+test('v4 four title-only tabs, ordered specs, inline field feedback and baseline-compatible validation', () => {
   const src = fs.readFileSync('apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx', 'utf8');
   const tabs = src.split('\n').filter(line => line.includes('<Tabs.TabPane'));
-  assert.equal(tabs.length, 6);
-  assert.equal(tabs.filter(line => line.includes('title="商品图片"')).length, 2);
-  assert.ok(tabs.every(line => !/nj-prod-tab-meta|previewSkuCount|skuCount|精修|实拍/.test(line)));
-  assert.match(tabs.join('\n'), /missingMainCount > 0.*缺 \{missingMainCount\} 码/);
-  for (const label of ['款号', '商品名称', '商品分类', '供应商', '年份', '季节', '颜色', '版型', '尺码组']) {
-    assert.ok(src.includes(`${label}<i className="nj-prod-req">*</i>`), `${label} must always show required star`);
-  }
-  assert.ok(src.includes('系统货号{isNew ? <i className="nj-prod-req">*</i> : null}'));
-  assert.match(src, /isNew \? validateCreateRequiredFields\(values, true\) : validateEditRequiredFields\(values\)/);
-  assert.match(src, /if \(missingBase.length \|\| missingSpec.length\) \{\s*setError\(`请补全必填资料：[\s\S]*?setActiveTab\('main'\);\s*return;/);
-  assert.doesNotMatch(src, /精修图 · 对外展示|手机实拍图 · 内部拍照/);
+  assert.equal(tabs.length, 8);
+  for (const title of ['基础资料', '规格与条码', '商品价格', '商品图片']) assert.equal(tabs.filter(line => line.includes(`title="${title}"`)).length, 2);
+  assert.ok(tabs.every(line => !/nj-prod-tab-meta|缺|\{/.test(line)));
+  const spec = src.slice(src.indexOf("{activeTab === 'specs' ? ("), src.indexOf('<ProductEditorBarcodesPanelV2 canSupplement'));
+  assert.ok(spec.indexOf('ariaLabel="颜色"') < spec.indexOf('ariaLabel="尺码组"'));
+  assert.ok(spec.indexOf('ariaLabel="尺码组"') < spec.indexOf('ariaLabel="版型"'));
+  assert.doesNotMatch(src, /maxTagCount|nj-prod-color-bar|nj-prod-color-chip/);
+  assert.match(src, /validateEditRequiredFields\(values, initialValues, visibility\)/);
+  assert.ok(src.includes('label="老款兼容"') && src.includes('老款原空允许暂存'));
+  assert.ok(src.includes('nj-field-err-wrap') && src.includes('nj-err-bubble nj-err-bubble--bottom nj-err-bubble--left'));
+  assert.ok(src.includes("setActiveTab(missingBase.length ? 'main' : 'specs')"));
+  assert.ok(src.includes('setFieldErrors(old => old.filter'));
 });
 
-test('product multiselect uses V2 filter resets, removable neutral tags and color swatches', () => {
+test('v4 neutral wrapping color tags, token-only compatible CSS, independent table scrolling and compact price cards', () => {
   const src = fs.readFileSync('apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx', 'utf8');
   const css = fs.readFileSync('apps/web/src/v2/pages/products/products.css', 'utf8');
-  assert.ok(src.includes('<div className="nj-theme nj-filter-control">'));
-  assert.match(src, /suffixIcon=\{[\s\S]*?nj-original-caret[\s\S]*?width="12" height="12"/);
-  assert.ok(src.includes('showColorSwatch maxTagCount={2}'));
   assert.ok(src.includes('renderTag:') && src.includes('closable={tag.closable} onClose={tag.onClose}'));
-  assert.ok(src.includes("'__arco_value_tag_placeholder'") && src.includes('!optionMap.has(key)'), 'color renderTag must render Arco overflow placeholder as plain label without swatch dot');
-  assert.doesNotMatch(src, /singleLineSummary|已选 \$\{n\} 色/);
-  assert.ok(src.includes('selection.colors.length >= 2 ? ('));
-  assert.ok(src.includes('specs && specs.colors.length >= 2 ? ('));
-  assert.match(css, /\.nj-prod-form-surface \.nj-filter-control \.arco-select-tag \.arco-tag-close-btn \{ display: inline-flex; align-items: center; color: var\(--nj-color-text-muted\)/);
-  assert.match(css, /\.nj-prod-form-surface \.nj-filter-control \.arco-select-tag \{ height: 20px; line-height: 18px;/);
-  assert.doesNotMatch(css, /:is\(|:not\([^)]*,/);
-  assert.doesNotMatch(css.split('\n').filter(line => line.includes('nj-prod-multiselect')).join('\n'), /height: auto/);
+  assert.ok(src.includes('showColorSwatch ariaLabel="颜色"'));
+  assert.match(css, /\.nj-prod-color-select \.arco-select-view \{ max-height: 118px; overflow-y: auto/);
+  assert.match(css, /box-shadow: inset 0 0 0 1px rgba\(0, 0, 0, 0.14\)/);
+  assert.doesNotMatch(css, /:is\(|:has\(|:not\([^)]*,/);
   assert.ok(css.includes('@supports not (container-type: inline-size)'));
+  assert.match(css, /\.nj-prod-tab-body.is-specs \{[^}]*overflow: hidden/);
+  assert.match(css, /\.nj-prod-barcode-panel \{[^}]*flex: 1 1 0%; min-height: 0/);
+  assert.match(css, /\.nj-prod-barcode-table > \.nj-table-surface \{[^}]*overflow: auto/);
+  assert.match(css, /\.nj-prod-barcode-panel > \.nj-pagination-footer \{ height: 44px/);
+  assert.match(css, /\.nj-prod-price-cards \{[^}]*max-width: 760px/);
+  assert.match(css, /\.nj-prod-price-field \.nj-money-input \{ width: 168px/);
+  assert.match(css, /\.nj-prod-tree-search \.arco-input-inner-wrapper \{ height: 32px; font-size: 13px/);
+  assert.ok(src.includes('PRODUCT_PRICE_FIELDS.slice(0, 2)') && src.includes('PRODUCT_PRICE_FIELDS.slice(2, 8)') && src.includes('PRODUCT_PRICE_FIELDS.slice(8)'));
+});
+
+test('v4 real garment swatches prioritize specific compound names before generic colors', () => {
+  const cases = { 花蓝色: '#4b74a6', 上青色: '#243b5c', 雅白: '#f7f6f2', 青花蓝: '#34639c', 黑湖蓝: '#1e465c', 灰蓝: '#6c859c', 灰绿: '#6e8273', 花驼: '#a88660', 黄咖: '#8f6438', 深灰: '#52565e', 燕麦米: '#ddd4c2', 靓红: '#d6323b', 大红: '#c2262a', 暖黄: '#e3b64b' };
+  for (const [name, hex] of Object.entries(cases)) assert.equal(resolveColorSwatchHex(name), hex);
+});
+
+test('v4 old empty supplier/year/seasons may remain empty, originally populated fields cannot be cleared, creation is strict', () => {
+  const old = { productCode: 'STYLE1234567', name: '针织衫', categoryId: 'cat', supplierId: null, year: null, seasonIds: [], systemItemCode: '1234567' };
+  const full = { ...old, supplierId: 'sup', year: 2026, seasonIds: ['spring'] };
+  assert.deepEqual(historicalEmptyFields(old), ['供应商', '年份', '季节']);
+  assert.deepEqual(validateEditRequiredFields(old, old), []);
+  assert.deepEqual(validateEditRequiredFields(old, full), ['年份', '供应商', '季节']);
+  assert.deepEqual(validateCreateRequiredFields(old, true), ['年份', '供应商', '季节']);
+  assert.deepEqual(validateEditRequiredFields({ ...old, name: '', categoryId: '' }, old), ['商品名称', '商品分类']);
+  assert.deepEqual(validateCreateRequiredFields(old, true, { supplier: false, year: false }), ['季节']);
+});
+
+test('v4 four barcode filters combine across all SKU pages and match every retained barcode before slicing', () => {
+  const rows = Array.from({ length: 121 }, (_, i) => ({ colorId: i > 99 ? 'blue' : 'black', fitId: i % 2 ? 'B' : 'A', sizeId: i % 3 ? 'L' : 'M', codes: [{ barcode: `MAIN-${i}` }, { barcode: `OLD-${i}` }, { barcode: `COMPAT-${i}` }] }));
+  const filter = { colors: ['blue'], fits: ['A'], sizes: ['L'], search: 'COMPAT-104' };
+  assert.deepEqual(rows.filter(r => matchesBarcodeFilters(r, r.codes, filter)), [rows[104]]);
+  assert.equal(rows.slice(0, 50).filter(r => matchesBarcodeFilters(r, r.codes, filter)).length, 0);
+  for (const mismatch of [{ colors: ['black'] }, { fits: ['B'] }, { sizes: ['M'] }, { search: 'none' }]) assert.equal(matchesBarcodeFilters(rows[104]!, rows[104]!.codes, { ...filter, ...mismatch }), false);
+  assert.equal(rows.filter(r => matchesBarcodeFilters(r, r.codes, { colors: [], fits: [], sizes: [], search: '' })).length, 121);
+  const src = fs.readFileSync('apps/web/src/v2/pages/products/ProductBarcodesStockV2.tsx', 'utf8');
+  assert.ok(src.includes('UiFilterSelect') && src.includes('搜索主条码或历史旧码…') && src.includes('>重置</UiButton>'));
+  assert.ok(src.includes('records.length >= res.total') && src.includes('skus.length >= res.totalSkus'));
+  assert.ok(src.includes("header: '历史兼容条码'") && src.includes('nj-sticky-action-th') && src.includes('nj-sticky-action-td'));
+  assert.ok(src.includes('UiCheckbox') && src.includes('补齐单条主条码') && src.includes('补齐缺失主条码'));
+  assert.ok(src.includes('UiActionMenu label="操作"') && src.includes('td-section-bar') && src.includes('td-section-sub'));
+});
+
+test('v4 header removes unrelated navigation, restores delete confirmation and online icon copy feedback; mobile uploads block leaving', () => {
+  const src = fs.readFileSync('apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx', 'utf8');
+  const media = fs.readFileSync('apps/web/src/v2/pages/products/ProductMediaPanelsV2.tsx', 'utf8');
+  const css = fs.readFileSync('apps/web/src/v2/pages/products/products.css', 'utf8');
+  assert.doesNotMatch(src, /查库存|去打吊牌|更多 ▾/);
+  assert.ok(src.includes('status="danger"') && src.includes('删除商品？') && src.includes("action: 'DELETE'"));
+  assert.ok(src.includes("if (deleteOpen && (writeState.phase === 'uncertain' || writeState.phase === 'checking' || needsBaseline)) setDeleteOpen(false)"));
+  assert.ok(src.includes("writeState.phase === 'rejected' && writeState.command?.action === 'DELETE' && !needsBaseline"));
+  assert.ok(src.includes("writeState.command?.action === 'DELETE' ? '重新删除' : '重新保存'"));
+  assert.ok(src.indexOf('>删除商品</UiButton>') < src.indexOf("'保存建档' : '保存修改'"));
+  assert.equal((src.match(/<ProductCodeCopy code=/g) ?? []).length, 2);
+  assert.ok(src.includes('1600') && src.includes('已复制款号') && src.includes('M3.5 8.5 6.5 11.5 12.5 4.5'));
+  assert.match(css, /\.nj-prod-copy-icon \{[^}]*width: 22px; height: 22px; padding: 0; border: 0/);
+  assert.ok(src.includes('onBusyChange={setMobileBusy}') && src.includes('|| mobileBusy'));
+  assert.ok(media.includes('p.onBusyChange?.(Boolean(busyKey))') && media.includes('p.onBusyChange?.(false)'));
 });
 
 test('retouched downloads include every role, color and unclassified image exactly once', () => {
