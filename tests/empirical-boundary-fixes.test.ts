@@ -759,6 +759,11 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
         [hqHallId, storeHallId],
       );
       await seedClient.query(
+        `INSERT INTO naijue_erp.staff (id, name, role, roles, hall_id, employment_status, version)
+         VALUES ($1::uuid, '店长', 'SALESPERSON', ARRAY['SALESPERSON'], $2::uuid, '在职', 1)`,
+        [randomUUID(), storeHallId],
+      );
+      await seedClient.query(
         `INSERT INTO naijue_erp.warehouse (id, name, hall_id, enabled, version) VALUES
            ($1::uuid, '多立方总仓', $4::uuid, true, 1),
            ($2::uuid, '0温岭特卖仓', $5::uuid, true, 1),
@@ -970,6 +975,18 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
     const repStore = new PostgresReplenishmentStore(issuer.pool as unknown as PgPool, () => "2026-12-15T12:00:00.000Z", mvccCache);
     const repStores = await repStore.listStores();
     assert.equal(repStores.find(s => s.hallId === storeHallId)?.defaultWarehouseId, storeMainWhId);
+    assert.deepEqual(repStores.find(s => s.hallId === storeHallId)?.staffNames, ["店长"]);
+    await assert.rejects(
+      () => repStore.createOrder({
+        hallId: storeHallId,
+        authorName: "不在名单",
+        note: "补货测试",
+        source: "ERP",
+        clientRequestKey: "emp-rep-invalid-author",
+        items: [{ skuId, quantity: 1 }],
+      }, adminAccId),
+      { code: "INVALID_AUTHOR" },
+    );
     const createdOrder = await repStore.createOrder({
       hallId: storeHallId,
       authorName: "店长",
@@ -979,6 +996,7 @@ test("Empirical PostgreSQL 0001..0028 end-to-end proof: Bugs 1, 8, 10, 12, 13 & 
       items: [{ skuId, quantity: 2 }],
     }, adminAccId);
     assert.equal(createdOrder.targetWarehouseId, storeMainWhId);
+    assert.deepEqual(await repStore.getReminders(), { pending: 1, unprinted: 1 });
 
     const dispMeta = await dispatchStore.getMeta();
     assert.equal(dispMeta.stores.find(s => s.hallId === storeHallId)?.defaultWarehouseId, storeMainWhId);
