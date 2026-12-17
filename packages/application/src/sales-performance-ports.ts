@@ -62,7 +62,7 @@ export function maskWecomWebhookUrl(url: string | null | undefined): string | nu
   if (!url) return null; const idx = url.indexOf("key="); if (idx === -1) return "已配置（已脱敏）";
   const key = url.slice(idx + 4); return key.length <= 6 ? `${WECOM_WEBHOOK_PREFIX}****` : `${WECOM_WEBHOOK_PREFIX}****${key.slice(-4)}`;
 }
-export function validatePushTime(raw: unknown): string { const s = typeof raw === "string" ? raw.trim() : ""; requireDomain(PUSH_TIME_RE.test(s), "INVALID_PERFORMANCE_INPUT", "推送时间格式应为 HH:mm（如 22:00）"); return s; }
+export function validatePushTime(raw: unknown): string { const s = typeof raw === "string" ? raw.trim() : ""; requireDomain(PUSH_TIME_RE.test(s), "INVALID_PERFORMANCE_INPUT", "推送时间格式应为 HH:mm（如 12:00）"); return s; }
 export const parsePushTimeMinutes = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number) as [number, number]; return h * 60 + m; };
 export function findDueScheduledPeriods(now: Date, pushTime: string, flags: { readonly dailyEnabled: boolean; readonly weeklyEnabled: boolean; readonly monthlyEnabled: boolean }, windowMinutes = 120): readonly PerformancePeriodResolved[] {
   const [hh, mm] = pushTime.split(":").map(Number) as [number, number], due: PerformancePeriodResolved[] = [], nowMs = now.getTime(), windowMs = windowMinutes * 60_000, bjNow = new Date(nowMs + 8 * 3600 * 1000);
@@ -70,10 +70,10 @@ export function findDueScheduledPeriods(now: Date, pushTime: string, flags: { re
     const c = new Date(Date.UTC(bjNow.getUTCFullYear(), bjNow.getUTCMonth(), bjNow.getUTCDate() + dayOffset)), y = c.getUTCFullYear(), m = c.getUTCMonth(), d = c.getUTCDate();
     const elapsedMs = nowMs - (Date.UTC(y, m, d, hh, mm, 0, 0) - 8 * 3600 * 1000);
     if (elapsedMs < 0 || elapsedMs > windowMs) continue;
-    const dateIso = `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    if (flags.dailyEnabled) due.push(resolvePerformancePeriod("DAY", dateIso, now));
-    if (flags.weeklyEnabled && c.getUTCDay() === 0) due.push(resolvePerformancePeriod("WEEK", dateIso, now));
-    if (flags.monthlyEnabled && d === new Date(Date.UTC(y, m + 1, 0)).getUTCDate()) due.push(resolvePerformancePeriod("MONTH", dateIso, now));
+    const prev = new Date(Date.UTC(y, m, d - 1)), prevIso = `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, "0")}-${String(prev.getUTCDate()).padStart(2, "0")}`;
+    if (flags.dailyEnabled) due.push(resolvePerformancePeriod("DAY", prevIso, now));
+    if (flags.weeklyEnabled && c.getUTCDay() === 1) due.push(resolvePerformancePeriod("WEEK", prevIso, now));
+    if (flags.monthlyEnabled && d === 1) due.push(resolvePerformancePeriod("MONTH", prevIso, now));
   }
   return due;
 }
