@@ -489,7 +489,6 @@ export function DictionaryEntryModalV2(p: {
               <div className="nj-prod-field">
                 <span className="nj-prod-label"><span>{label}名称<i className="nj-prod-req">*</i></span></span>
                 <UiFilterInput
-                  allowClear={false}
                   value={name}
                   maxLength={40}
                   placeholder={`请输入${label}名称`}
@@ -500,7 +499,6 @@ export function DictionaryEntryModalV2(p: {
               <div className="nj-prod-field">
                 <span className="nj-prod-label"><span>{label}代码<i className="nj-prod-req">*</i></span></span>
                 <UiFilterInput
-                  allowClear={false}
                   value={code}
                   maxLength={12}
                   placeholder={p.capability.kind === 'FIT' ? '请填写 3、5、6、7、8 或 9' : `请输入${label}代码`}
