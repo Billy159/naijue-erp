@@ -16,7 +16,7 @@ import type { ProductEditorController } from '../../../products/product-editor-s
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiAlertBar, UiButton, UiStatusTag } from '../../ui/index.ts';
 import { isAccessDeniedError, pickCoverThumbnailUrl, readProductsErrorMessage } from './adapters.ts';
-import { resolveColorSwatchHex } from './routes-core.ts';
+import { buildRetouchedDownloadList, resolveColorSwatchHex } from './routes-core.ts';
 
 const RETOUCHED_ROLE_LIST: readonly { readonly role: Exclude<ProductImageRole, 'COLOR'>; readonly label: string }[] = [
   { role: 'MAIN', label: '主图' },
@@ -446,16 +446,10 @@ export function RetouchedPhotosPanelV2(p: {
     }
   };
 
-  const retouchedDownloadList = useMemo(() => {
-    const out: { img: V2PhotoItem; filename: string }[] = [];
-    for (const { role, label } of RETOUCHED_ROLE_LIST) {
-      const matched = p.images.filter(x => x.role === role);
-      matched.forEach((img, idx) => {
-        out.push({ img, filename: `${p.styleCode || 'product'}_${label}_${idx + 1}.jpg` });
-      });
-    }
-    return out;
-  }, [p.images, p.styleCode]);
+  const retouchedDownloadList = useMemo(
+    () => buildRetouchedDownloadList(p.images, p.styleCode, p.colors),
+    [p.images, p.styleCode, p.colors],
+  );
 
   const handleDownloadAll = async () => {
     if (!retouchedDownloadList.length || downloading) return;
@@ -543,10 +537,6 @@ export function RetouchedPhotosPanelV2(p: {
   };
 
   const colors = p.colors ?? [];
-  const mainImages = p.images.filter(x => x.role === 'MAIN');
-  const whiteImages = p.images.filter(x => x.role === 'WHITE_BACKGROUND');
-  const tagImages = p.images.filter(x => x.role === 'HANG_TAG');
-  const detailImages = p.images.filter(x => x.role === 'DETAIL');
   const unclassified = p.images.filter(x => !x.role);
   const unmatchedColors = p.images.filter(x => x.role === 'COLOR' && !colors.some(c => c.id === x.colorId));
 
@@ -581,65 +571,27 @@ export function RetouchedPhotosPanelV2(p: {
       {previewError ? <UiAlertBar tone="danger" label="预览提示">{previewError}</UiAlertBar> : null}
       {p.unavailableEditReason && !p.edit ? <p className="nj-prod-hint">{p.unavailableEditReason}</p> : null}
 
-      <div className="nj-prod-retouched-top-grid">
-        <div className="nj-prod-media-card">
-          <div className="nj-prod-media-card-head">
-            <span className="nj-prod-media-card-title">主图</span>
-            <span className="nj-prod-hint">封面 · 限 1 张</span>
+      {RETOUCHED_ROLE_LIST.map(({ role, label }) => {
+        const images = p.images.filter(img => img.role === role);
+        return (
+          <div key={role} className="nj-prod-media-card">
+            <div className="nj-prod-media-card-head">
+              <span className="nj-prod-media-card-title">{label}</span>
+              <span className="nj-prod-hint">{images.length > 0 ? `已传 ${images.length} 张` : '暂无'}</span>
+            </div>
+            <div className="nj-prod-photo-row">
+              {images.map((img, i) => renderTile(img, role, `${label} ${i + 1}`))}
+              {renderAddTile(role, null, `添加${label}`)}
+            </div>
           </div>
-          <div className="nj-prod-photo-row" style={{ alignItems: 'center' }}>
-            {mainImages.map(img => renderTile(img, 'MAIN', '主图'))}
-            {mainImages.length === 0 ? renderAddTile('MAIN', null, '添加主图') : null}
-            {mainImages.length > 0 ? (
-              <span className="nj-prod-hint" style={{ maxWidth: 132 }}>点击放大预览，右上角可替换或删除</span>
-            ) : !p.edit ? (
-              <span className="nj-prod-hint">暂无主图</span>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="nj-prod-media-card">
-          <div className="nj-prod-media-card-head">
-            <span className="nj-prod-media-card-title">白底图</span>
-            <span className="nj-prod-hint">{whiteImages.length > 0 ? `已传 ${whiteImages.length} 张` : '支持多张'}</span>
-          </div>
-          <div className="nj-prod-photo-row">
-            {whiteImages.map((img, i) => renderTile(img, 'WHITE_BACKGROUND', `白底 ${i + 1}`))}
-            {renderAddTile('WHITE_BACKGROUND', null, '添加白底图')}
-            {!p.edit && whiteImages.length === 0 ? <span className="nj-prod-hint">暂无白底图</span> : null}
-          </div>
-        </div>
-
-        <div className="nj-prod-media-card">
-          <div className="nj-prod-media-card-head">
-            <span className="nj-prod-media-card-title">吊牌图</span>
-            <span className="nj-prod-hint">{tagImages.length > 0 ? `已传 ${tagImages.length} 张` : '支持多张'}</span>
-          </div>
-          <div className="nj-prod-photo-row">
-            {tagImages.map((img, i) => renderTile(img, 'HANG_TAG', `吊牌 ${i + 1}`))}
-            {renderAddTile('HANG_TAG', null, '添加吊牌图')}
-            {!p.edit && tagImages.length === 0 ? <span className="nj-prod-hint">暂无吊牌图</span> : null}
-          </div>
-        </div>
-      </div>
-
-      <div className="nj-prod-media-card">
-        <div className="nj-prod-media-card-head">
-          <span className="nj-prod-media-card-title">详情图</span>
-          <span className="nj-prod-hint">{detailImages.length > 0 ? `已传 ${detailImages.length} 张 · 按展示顺序排列` : '支持多选批量上传'}</span>
-        </div>
-        <div className="nj-prod-photo-row">
-          {detailImages.map((img, i) => renderTile(img, 'DETAIL', `详情 ${i + 1}`))}
-          {renderAddTile('DETAIL', null, '添加详情图', '支持多选上传')}
-          {!p.edit && detailImages.length === 0 ? <span className="nj-prod-hint">暂无详情图</span> : null}
-        </div>
-      </div>
+        );
+      })}
 
       {p.colors !== null ? (
         <div className="nj-prod-media-card">
           <div className="nj-prod-media-card-head">
             <span className="nj-prod-media-card-title">精修颜色图</span>
-            <span className="nj-prod-hint">按已选颜色 · 一色一图</span>
+            <span className="nj-prod-hint">{p.images.some(img => img.role === 'COLOR') ? `已传 ${p.images.filter(img => img.role === 'COLOR').length} 张` : '暂无'}</span>
           </div>
           {colors.length === 0 ? (
             <div className="nj-prod-inline-row">
