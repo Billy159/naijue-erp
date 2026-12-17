@@ -22,6 +22,7 @@ import {
   formatAccountsHash,
   formatBookkeepingHash,
   formatExactMoney,
+  formatExactQuantity,
   formatPlainMoneyExact,
   formatReconciliationHash,
   formatYuanExact,
@@ -32,6 +33,7 @@ import {
   monthDateRange,
   parseAccountsHash,
   parseBookkeepingHash,
+  parseExactInt,
   parseExactMoneyMinor,
   parseReconciliationHash,
   resolveCrossModuleHash,
@@ -99,6 +101,15 @@ test('BigInt money, discount offset, quick-fill debt, and debt preview formulas 
   // Large values beyond safe float precision for cents
   assert.equal(parseExactMoneyMinor('90071992547409.99'), 9007199254740999n);
   assert.equal(formatExactMoney(9007199254740999n), '90,071,992,547,409.99');
+  assert.equal(parseExactInt('9007199254740993'), 9007199254740993n);
+  assert.equal(parseExactInt('-58'), -58n);
+  assert.equal(parseExactInt('0'), 0n);
+  assert.equal(parseExactInt('12.5'), null);
+  assert.equal(parseExactInt(null), null);
+  assert.equal(formatExactQuantity('1250'), '1,250');
+  assert.equal(formatExactQuantity('-58'), '-58');
+  assert.equal(formatExactQuantity('0'), '0');
+  assert.equal(formatExactQuantity(null), '');
   assert.equal(formatYuanExact('-123456.7', true), '-¥123,456.70');
   assert.equal(formatYuanExact('123456.7', true), '+¥123,456.70');
   assert.equal(parseExactMoneyMinor('12.345'), null);
@@ -347,6 +358,12 @@ test('V2 finance pages adhere to clean V2 UI boundaries, copy hygiene, and uncer
   assert.ok(rcSrc.includes('onRouteChangeRef') && rcSrc.includes('pendingRetailSyncKeyRef'), 'Reconciliation route sync must keep stable callback identity across parent rerenders and reconcile retail deep-links');
   assert.ok(rcSrc.includes('FinanceSingleFilterSelect') && rcSrc.includes('<UiSwitch') && rcSrc.includes('label="隐藏已结清"') && rcSrc.includes('label="只看欠款变动（隐藏现结）"'), 'Reconciliation must use UiFilterSelect and UiSwitch toggles');
   assert.ok(rcSrc.includes('hasCashSettledEntries') && rcSrc.includes('只看欠款变动（隐藏现结）'), 'Reconciliation ledger must gate cash-settled filter by relevance with plain Chinese copy');
+  assert.ok(
+    rcSrc.includes("['序号', '日期', '单据类型', '单据编号', '数量', '归属', '备注'")
+      && rcSrc.indexOf("{ key: 'number', header: '单据编号'") < rcSrc.indexOf("{ key: 'qty', header: '数量'")
+      && rcSrc.indexOf("{ key: 'qty', header: '数量'") < rcSrc.indexOf("{ key: 'scope', header: '归属'"),
+    'Reconciliation ledger table and Excel export must include 数量 column immediately to the right of 单据编号',
+  );
   assert.ok(accSrc.includes('onRouteChangeRef'), 'Accounts route sync must keep stable callback identity across parent rerenders');
   assert.ok(accSrc.includes('<UiFilterSelect') && accSrc.includes('allLabel="全部账户分组"') && accSrc.includes('FinanceSingleFilterSelect') && accSrc.includes('allLabel="全部方式"') && accSrc.includes('<UiSegmented') && accSrc.includes('<UiSwitch') && accSrc.includes('label="隐藏无动账零余额"'), 'Accounts must align all filter controls with UiFilterSelect, UiSegmented, and UiSwitch');
   assert.ok(accSrc.includes("e.sourceKind !== 'PURCHASE'"), 'Fund ledger PURCHASE bridge rows must not link to #purchase/view/<bridge_id>');

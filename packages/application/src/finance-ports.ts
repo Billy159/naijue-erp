@@ -325,6 +325,7 @@ export interface PartyStatementEntry {
   readonly documentId: string | null;
   readonly hasDetailPage?: boolean;
   readonly number: string;
+  readonly quantity?: string | null;
   readonly summary: string;
   readonly scopeLabel?: string;
   readonly note?: string | null;
@@ -348,6 +349,7 @@ export interface PartyStatementReport {
   readonly periodDueTotal?: string;
   readonly periodPaidTotal?: string;
   readonly periodDiscountTotal?: string;
+  readonly periodQuantityTotal?: string | null;
   readonly periodNetDelta: string;
   readonly closingNetReceivable: string;
   readonly totalEntries?: number;
