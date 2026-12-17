@@ -18,6 +18,7 @@ import type { HttpQueryError, HttpQueryOptions } from '../../../transport/http-q
 import {
   UiAlertBar,
   UiActionMenu,
+  UiCellLink,
   UiCheckbox,
   UiFilterSelect,
   UiButton,
@@ -33,6 +34,19 @@ import { isAccessDeniedError, readProductsErrorMessage } from './adapters.ts';
 import { previewSkuBarcode, resolveColorSwatchHex, matchesBarcodeFilters, type BarcodeFilters } from './routes-core.ts';
 
 const emptyFilters = (): BarcodeFilters => ({ colors: [], fits: [], sizes: [], search: '' });
+function BarcodeCopyIcon({ code, onCopied }: { code: string; onCopied?: (code: string) => void }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button type="button" className={`nj-prod-copy-icon${copied ? ' is-copied' : ''}`} aria-label={copied ? '已复制主条码' : '复制主条码'} title={copied ? '已复制主条码' : '复制主条码'} onClick={e => {
+      e.stopPropagation();
+      void copyProductCode(code, (_msg, ok) => { if (!ok) return; setCopied(true); onCopied?.(code); window.setTimeout(() => setCopied(false), 1600); });
+    }}>
+      {copied
+        ? <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>
+        : <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2" /></svg>}
+    </button>
+  );
+}
 function BarcodeFilterBar(p: { filter: BarcodeFilters; onChange: (filter: BarcodeFilters) => void; rows: readonly { colorId: string; fitId: string; sizeId: string }[]; names: ReadonlyMap<string, string> }) {
   return <div className="nj-prod-barcode-filters">{([['colors', 'colorId', '颜色'], ['fits', 'fitId', '版型'], ['sizes', 'sizeId', '尺码']] as const).map(([key, axis, label]) => <UiFilterSelect key={key} label={label} placeholder={`全部${label}`} searchPlaceholder={`搜索${label}…`} allLabel={`全部${label}`} value={p.filter[key]} choices={[...new Set(p.rows.map(r => r[axis]))].map(id => ({ value: id, label: p.names.get(id) ?? id }))} onChange={value => p.onChange({ ...p.filter, [key]: value })} />)}
     <UiFilterInput aria-label="搜索条码" placeholder="搜索主条码或历史旧码…" value={p.filter.search} onChange={search => p.onChange({ ...p.filter, search })} /><UiButton onClick={() => p.onChange(emptyFilters())}>重置</UiButton>
@@ -230,7 +244,7 @@ export function ProductEditorBarcodesPanelV2(p: {
         const willGenerate = Boolean(sku.id && selectedGenSet.has(sku.id));
         return (
           <span className="nj-prod-barcode-cell">
-            {main ? <span className="nj-prod-mono">{main.barcode}{!main.enabled ? <span className="nj-prod-hint">（停用）</span> : null}</span> : willGenerate ? <UiStatusTag tone="info" label="保存后补生成" /> : <UiStatusTag tone="warning" label="未生成" />}
+            {main ? <><span className="nj-prod-mono">{main.barcode}{!main.enabled ? <span className="nj-prod-hint">（停用）</span> : null}</span><BarcodeCopyIcon code={main.barcode} /></> : willGenerate ? <UiStatusTag tone="info" label="保存后补生成" /> : <UiStatusTag tone="warning" label="未生成" />}
           </span>
         );
       },
@@ -241,14 +255,13 @@ export function ProductEditorBarcodesPanelV2(p: {
       render: sku => {
         const bound = allBarcodes.filter(x => sameSpec(x, sku));
         const enabledMain = bound.find(x => x.kind === 'MAIN' && x.enabled);
-        const anyMain = enabledMain ?? bound.find(x => x.kind === 'MAIN');
         const canManualMain = Boolean(p.onAddMain && p.canAddMain && sku.id && sku.enabled && !enabledMain);
         const canAddOld = Boolean(p.canSupplement && sku.id);
         return <UiActionMenu label="操作" buttonType="text" items={[
-          ...(anyMain ? [{ key: 'copy', label: '复制主条码' }] : []), { key: 'view', label: '查看/管理历史条码' },
+          { key: 'view', label: '查看/管理历史条码' },
           ...(canAddOld ? [{ key: 'old', label: '补充兼容旧码' }] : []), ...(canManualMain ? [{ key: 'main', label: '手动指定主码' }] : []),
           ...(sku.id && eligibleIds.includes(sku.id) ? [{ key: 'generate', label: '补齐单条主条码' }] : []),
-        ]} onSelect={key => { if (key === 'copy' && anyMain) handleCopyBarcode(anyMain.barcode); else if (key === 'generate' && sku.id) p.onChangeGenerateSkuIds?.([...new Set([...selectedGenSet, sku.id])]); else { setSelectedSku(sku); setModalMode(key === 'old' ? 'old' : key === 'main' ? 'main' : 'view'); setInputCode(''); setInputError(''); } }} />;
+        ]} onSelect={key => { if (key === 'generate' && sku.id) p.onChangeGenerateSkuIds?.([...new Set([...selectedGenSet, sku.id])]); else { setSelectedSku(sku); setModalMode(key === 'old' ? 'old' : key === 'main' ? 'main' : 'view'); setInputCode(''); setInputError(''); } }} />;
       },
     },
   ], [p, allBarcodes, selectedGenSet, handleCopyBarcode, eligibleIds, allEligibleChecked]);
@@ -355,10 +368,10 @@ export function ProductReadOnlyBarcodesPanelV2(p: {
   const columns = useMemo<readonly UiDataColumn<SkuRow>[]>(() => [
     { key: 'color', header: '颜色', headerClassName: 'nj-col-sku-color', className: 'nj-col-sku-color', render: r => <span className="nj-prod-color-cell"><span className="nj-prod-swatch-dot" style={{ background: resolveColorSwatchHex(r.colorLabel ?? '') }} />{r.colorLabel ?? '—'}</span> },
     { key: 'fit', header: '版型', render: r => r.fitLabel ?? '—' }, { key: 'size', header: '尺码', render: r => r.sizeLabel ?? '—' },
-    { key: 'main', header: '当前主条码', className: 'nj-prod-mono', render: r => r.main?.barcode ?? '—' },
+    { key: 'main', header: '当前主条码', headerClassName: 'nj-col-sku-main', className: 'nj-col-sku-main', render: r => r.main?.barcode ? <span className="nj-prod-barcode-cell"><span className="nj-prod-mono">{r.main.barcode}</span><BarcodeCopyIcon code={r.main.barcode} /></span> : '—' },
     { key: 'old', header: '历史兼容条码', className: 'nj-prod-mono', render: r => records.filter(b => b.skuId === r.skuId && b.kind === 'CONFIRMED_OLD').map(b => b.barcode).join('、') || '—' },
-    { key: 'ops', header: '操作', headerClassName: 'nj-sticky-action-th nj-col-sku-ops', className: 'nj-sticky-action-td nj-col-sku-ops', render: r => <UiActionMenu label="操作" buttonType="text" items={[...(r.main ? [{ key: 'copy', label: '复制主条码' }] : []), { key: 'view', label: '查看历史条码' }]} onSelect={key => { if (key === 'copy' && r.main) handleCopy(r.main.barcode); else setDetailSkuId(r.skuId); }} /> },
-  ], [records, handleCopy]);
+    { key: 'ops', header: '操作', headerClassName: 'nj-sticky-action-th nj-col-sku-ops', className: 'nj-sticky-action-td nj-col-sku-ops', render: r => <UiCellLink onClick={() => setDetailSkuId(r.skuId)}>历史条码</UiCellLink> },
+  ], [records]);
   const bindingCols: readonly UiDataColumn<ProductBarcodeDetails>[] = [
     { key: 'barcode', header: '条码', className: 'nj-prod-mono', render: r => r.barcode },
     { key: 'kind', header: '类型', render: r => `${r.kind === 'MAIN' ? '主条码' : '历史兼容条码'}${r.enabled ? '' : '（停用）'}` },
