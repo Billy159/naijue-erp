@@ -11,6 +11,8 @@ import {
   isSuitCategoryPath,
   resolveColorSwatchHex,
   validateCreateRequiredFields,
+  validateEditRequiredFields,
+  buildRetouchedDownloadList,
   previewSkuBarcode,
   PRODUCTS_V2_ROUTE_SPECS,
   PRODUCT_BASE_FIELD_ORDER,
@@ -318,4 +320,77 @@ test('Products prelaunch audit sweep: price formatting, container query, sticky 
       assert.ok(prefix.includes('useMemo('), `${name} must construct LatestQuery inside useMemo, not as a local ephemeral instance`);
     }
   }
+});
+
+
+test('edit requires shared basics but permits historical empty system item code', () => {
+  const valid = { name: '西裤', categoryId: 'cat', supplierId: 'sup', year: 2026, seasonIds: ['spring'], systemItemCode: null };
+  assert.deepEqual(validateEditRequiredFields(valid), []);
+  assert.deepEqual(validateEditRequiredFields({}), ['商品名称', '商品分类', '年份', '供应商', '季节']);
+  for (const [key, value, label] of [
+    ['name', '  ', '商品名称'], ['categoryId', '', '商品分类'], ['supplierId', null, '供应商'],
+    ['year', null, '年份'], ['seasonIds', [], '季节'],
+  ] as const) {
+    assert.deepEqual(validateEditRequiredFields({ ...valid, [key]: value }), [label]);
+  }
+});
+
+test('drawer tabs stay title-only except missing-barcode warning; edit save blocks missing basics', () => {
+  const src = fs.readFileSync('apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx', 'utf8');
+  const tabs = src.split('\n').filter(line => line.includes('<Tabs.TabPane'));
+  assert.equal(tabs.length, 6);
+  assert.equal(tabs.filter(line => line.includes('title="商品图片"')).length, 2);
+  assert.ok(tabs.every(line => !/nj-prod-tab-meta|previewSkuCount|skuCount|精修|实拍/.test(line)));
+  assert.match(tabs.join('\n'), /missingMainCount > 0.*缺 \{missingMainCount\} 码/);
+  for (const label of ['款号', '商品名称', '商品分类', '供应商', '年份', '季节', '颜色', '版型', '尺码组']) {
+    assert.ok(src.includes(`${label}<i className="nj-prod-req">*</i>`), `${label} must always show required star`);
+  }
+  assert.ok(src.includes('系统货号{isNew ? <i className="nj-prod-req">*</i> : null}'));
+  assert.match(src, /isNew \? validateCreateRequiredFields\(values, true\) : validateEditRequiredFields\(values\)/);
+  assert.match(src, /if \(missingBase.length \|\| missingSpec.length\) \{\s*setError\(`请补全必填资料：[\s\S]*?setActiveTab\('main'\);\s*return;/);
+  assert.doesNotMatch(src, /精修图 · 对外展示|手机实拍图 · 内部拍照/);
+});
+
+test('product multiselect uses V2 filter resets, removable neutral tags and color swatches', () => {
+  const src = fs.readFileSync('apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx', 'utf8');
+  const css = fs.readFileSync('apps/web/src/v2/pages/products/products.css', 'utf8');
+  assert.ok(src.includes('<div className="nj-theme nj-filter-control">'));
+  assert.match(src, /suffixIcon=\{[\s\S]*?nj-original-caret[\s\S]*?width="12" height="12"/);
+  assert.ok(src.includes('showColorSwatch maxTagCount={2}'));
+  assert.ok(src.includes('renderTag:') && src.includes('closable={tag.closable} onClose={tag.onClose}'));
+  assert.ok(src.includes("'__arco_value_tag_placeholder'") && src.includes('!optionMap.has(key)'), 'color renderTag must render Arco overflow placeholder as plain label without swatch dot');
+  assert.doesNotMatch(src, /singleLineSummary|已选 \$\{n\} 色/);
+  assert.ok(src.includes('selection.colors.length >= 2 ? ('));
+  assert.ok(src.includes('specs && specs.colors.length >= 2 ? ('));
+  assert.match(css, /\.nj-prod-form-surface \.nj-filter-control \.arco-select-tag \.arco-tag-close-btn \{ display: inline-flex; align-items: center; color: var\(--nj-color-text-muted\)/);
+  assert.match(css, /\.nj-prod-form-surface \.nj-filter-control \.arco-select-tag \{ height: 20px; line-height: 18px;/);
+  assert.doesNotMatch(css, /:is\(|:not\([^)]*,/);
+  assert.doesNotMatch(css.split('\n').filter(line => line.includes('nj-prod-multiselect')).join('\n'), /height: auto/);
+  assert.ok(css.includes('@supports not (container-type: inline-size)'));
+});
+
+test('retouched downloads include every role, color and unclassified image exactly once', () => {
+  const images = [
+    ...Array.from({ length: 5 }, (_, i) => ({ id: `main-${i}`, role: 'MAIN', colorId: null })),
+    { id: 'white', role: 'WHITE_BACKGROUND', colorId: null }, { id: 'tag', role: 'HANG_TAG', colorId: null },
+    { id: 'detail', role: 'DETAIL', colorId: null }, { id: 'blue-1', role: 'COLOR', colorId: 'blue' },
+    { id: 'blue-2', role: 'COLOR', colorId: 'blue' }, { id: 'old-color', role: 'COLOR', colorId: 'old' },
+    { id: 'no-color', role: 'COLOR', colorId: null }, { id: 'unclassified', role: null, colorId: null },
+  ];
+  const list = buildRetouchedDownloadList(images, 'STYLE', [{ id: 'blue', label: '蓝色' }]);
+  assert.equal(list.length, images.length);
+  assert.deepEqual(list.map(row => row.img), images);
+  assert.equal(new Set(list.map(row => row.filename)).size, images.length);
+  assert.equal(list[8]?.filename, 'STYLE_颜色图_蓝色_1.jpg');
+  assert.equal(list[9]?.filename, 'STYLE_颜色图_蓝色_2.jpg');
+  assert.equal(list[12]?.filename, 'STYLE_未分类_1.jpg');
+  assert.equal(buildRetouchedDownloadList(images, '', null).length, images.length);
+  assert.deepEqual(buildRetouchedDownloadList([], 'STYLE', null), []);
+  const src = fs.readFileSync('apps/web/src/v2/pages/products/ProductMediaPanelsV2.tsx', 'utf8');
+  const css = fs.readFileSync('apps/web/src/v2/pages/products/products.css', 'utf8');
+  assert.match(src, /const retouchedDownloadList = useMemo\([\s\S]*?buildRetouchedDownloadList\(p.images, p.styleCode, p.colors\)/);
+  assert.ok(src.includes('全部下载精修图（${retouchedDownloadList.length}）'));
+  assert.doesNotMatch(src + css, /nj-prod-retouched-top-grid|封面 · 限 1 张|点击放大预览，右上角可替换或删除/);
+  assert.match(src, /RETOUCHED_ROLE_LIST.map[\s\S]*?nj-prod-media-card[\s\S]*?renderAddTile\(role, null, `添加\$\{label\}`\)/);
+  assert.match(css, /\.nj-prod-photo-tile \{[^}]*width: 102px; height: 102px/);
 });

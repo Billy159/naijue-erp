@@ -74,6 +74,25 @@ export function validateCreateRequiredFields(
   ].filter(Boolean) as string[];
 }
 
+export function validateEditRequiredFields(values: Parameters<typeof validateCreateRequiredFields>[0]): string[] {
+  return validateCreateRequiredFields(values, true).filter(label => label !== '款号' && label !== '系统货号');
+}
+
+export function buildRetouchedDownloadList<T extends { readonly role?: string | null; readonly colorId?: string | null }>(
+  images: readonly T[], styleCode: string, colors: readonly { readonly id: string; readonly label: string }[] | null,
+): { img: T; filename: string }[] {
+  const roleLabels: Record<string, string> = { MAIN: '主图', WHITE_BACKGROUND: '白底图', HANG_TAG: '吊牌图', DETAIL: '详情图' };
+  const counts = new Map<string, number>();
+  return images.map(img => {
+    const label = img.role === 'COLOR'
+      ? `颜色图_${colors?.find(c => c.id === img.colorId)?.label ?? img.colorId ?? '未分组'}`
+      : roleLabels[img.role ?? ''] ?? '未分类';
+    const idx = counts.get(label) ?? 0;
+    counts.set(label, idx + 1);
+    return { img, filename: `${styleCode || 'product'}_${label}_${idx + 1}.jpg` };
+  });
+}
+
 export function resolveColorSwatchHex(colorName: string): string {
   const name = colorName.trim();
   const swatches: readonly [string, string][] = [

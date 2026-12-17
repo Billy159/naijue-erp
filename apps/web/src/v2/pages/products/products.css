@@ -115,11 +115,10 @@
 .nj-prod-form-surface .nj-filter-control > .arco-input:hover:not(:disabled) { background: var(--nj-color-surface); border-color: var(--nj-color-primary-border); }
 .nj-prod-form-surface .nj-filter-control > .arco-input:focus { background: var(--nj-color-surface); border-color: var(--nj-color-primary); box-shadow: var(--nj-focus-ring); }
 .nj-prod-form-surface .nj-filter-control > .arco-input:disabled { background: var(--nj-color-surface-header); border-color: var(--nj-color-border); }
-.nj-prod-form-surface .nj-prod-multiselect.arco-select .arco-select-view { min-height: var(--nj-control-height); height: auto; padding: 2px var(--nj-space-8); }
-.nj-prod-form-surface .nj-prod-multiselect.is-single-line.arco-select .arco-select-view { height: var(--nj-control-height); min-height: var(--nj-control-height); padding: 0 var(--nj-space-8) 0 var(--nj-space-9); overflow: hidden; }
-.nj-prod-form-surface .nj-prod-multiselect.arco-select .arco-select-tag, .nj-prod-form-surface .nj-prod-multiselect.arco-select .arco-tag { height: 22px; line-height: 20px; margin: 2px 4px 2px 0; padding: 0 7px; border-radius: var(--nj-radius-small); background: var(--nj-color-primary-soft) !important; border: 1px solid var(--nj-color-primary-border-soft) !important; color: var(--nj-color-primary) !important; font-size: var(--nj-font-size-small); font-weight: var(--nj-font-weight-medium); }
-.nj-prod-form-surface .nj-prod-multiselect.arco-select .arco-select-tag .arco-tag-close-btn, .nj-prod-form-surface .nj-prod-multiselect.arco-select .arco-tag .arco-tag-close-btn { color: var(--nj-color-primary); opacity: 0.72; }
-.nj-prod-form-surface .nj-prod-multiselect.arco-select .arco-select-tag .arco-tag-close-btn:hover, .nj-prod-form-surface .nj-prod-multiselect.arco-select .arco-tag .arco-tag-close-btn:hover { opacity: 1; background: transparent; }
+.nj-prod-form-surface .nj-filter-control .nj-prod-multiselect.arco-select .arco-select-view { height: var(--nj-control-height); min-height: var(--nj-control-height); padding: 0 var(--nj-space-8) 0 var(--nj-space-9); background: var(--nj-color-surface); border: 1px solid var(--nj-color-border-control); display: flex; align-items: center; overflow: hidden; }
+.nj-prod-form-surface .nj-filter-control .arco-select-tag { height: 20px; line-height: 18px; margin: 0; padding: 0 6px; border-radius: var(--nj-radius-small); background: var(--nj-color-surface-header); border: 1px solid var(--nj-color-border); color: var(--nj-color-text); font-size: var(--nj-font-size-small); font-weight: var(--nj-font-weight-regular); }
+.nj-prod-form-surface .nj-filter-control .arco-select-tag .arco-tag-close-btn { display: inline-flex; align-items: center; color: var(--nj-color-text-muted); }
+.nj-prod-form-surface .nj-filter-control .arco-select-tag .arco-tag-close-btn:hover { color: var(--nj-color-text); background: transparent; }
 
 /* 3. 商品抽屉（3 页签：商品与规格 / 商品价格 / 商品图片） */
 .nj-prod-drawer.arco-drawer { max-width: 100vw !important; }
@@ -157,7 +156,7 @@
 
 /* 已选颜色色点胶囊（不平铺全库 182 色） */
 .nj-prod-color-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.nj-prod-swatch-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 9px; border: 1px solid rgb(0 0 0 / 14%); box-sizing: border-box; display: inline-block; }
+.nj-prod-swatch-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; border: 1px solid rgb(0 0 0 / 14%); box-sizing: border-box; display: inline-block; }
 .nj-prod-color-chip { height: 26px; padding: 0 9px; border-radius: var(--nj-radius-control); border: 1px solid var(--nj-color-border-control); background: var(--nj-color-surface); color: var(--nj-color-text); font: 400 var(--nj-font-size-small)/1 var(--nj-font-family); display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
 .nj-prod-color-chip:hover { border-color: var(--nj-color-primary-border); background: var(--nj-color-primary-surface); }
 .nj-prod-color-chip.is-active { background: var(--nj-color-primary-soft); border-color: var(--nj-color-primary-border); color: var(--nj-color-primary); font-weight: var(--nj-font-weight-semibold); }
@@ -182,7 +181,6 @@
 /* 4. 商品图片页签：UiSegmented 分段 + 102px 精修大预览 + 96px 零空白实拍卡片 */
 .nj-prod-media-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .nj-prod-media-block { display: flex; flex-direction: column; gap: 14px; }
-.nj-prod-retouched-top-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .nj-prod-media-card { border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-group); background: var(--nj-color-surface); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .nj-prod-media-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .nj-prod-media-card-title { font-size: var(--nj-font-size-body); font-weight: var(--nj-font-weight-semibold); color: var(--nj-color-text); }
@@ -244,7 +242,7 @@
 @media (max-width: 960px) {
   .nj-prod-tree-aside { display: none; }
   .nj-prod-col-2, .nj-prod-col-4, .nj-prod-col-6 { grid-column: span 12; }
-  .nj-prod-price-grid-3, .nj-prod-retouched-top-grid { grid-template-columns: 1fr; }
+  .nj-prod-price-grid-3 { grid-template-columns: 1fr; }
   .nj-prod-mobile-sep { display: none; }
   .nj-prod-dict-shell { grid-template-columns: 1fr; height: auto; }
   .nj-prod-dict-nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--nj-color-border); }
