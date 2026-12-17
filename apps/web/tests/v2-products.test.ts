@@ -358,7 +358,7 @@ test('v4 neutral wrapping color tags, token-only compatible CSS, independent tab
   const src = fs.readFileSync('apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx', 'utf8');
   const css = fs.readFileSync('apps/web/src/v2/pages/products/products.css', 'utf8');
   assert.ok(src.includes('renderTag:') && src.includes('closable={tag.closable} onClose={tag.onClose}'));
-  assert.ok(src.includes('showColorSwatch ariaLabel="颜色"'));
+  assert.ok(src.includes('showColorSwatch showCode ariaLabel="颜色"'));
   assert.match(css, /\.nj-prod-color-select \.arco-select-view \{ max-height: 118px; overflow-y: auto/);
   assert.match(css, /box-shadow: inset 0 0 0 1px rgba\(0, 0, 0, 0.14\)/);
   assert.doesNotMatch(css, /:is\(|:has\(|:not\([^)]*,/);
@@ -419,6 +419,24 @@ test('v4 header removes unrelated navigation, restores delete confirmation and o
   assert.match(css, /\.nj-prod-copy-icon \{[^}]*width: 22px; height: 22px; padding: 0; border: 0/);
   assert.ok(src.includes('onBusyChange={setMobileBusy}') && src.includes('|| mobileBusy'));
   assert.ok(media.includes('p.onBusyChange?.(Boolean(busyKey))') && media.includes('p.onBusyChange?.(false)'));
+});
+
+test('v4 all controls align strictly to local v2/ui spec: filter placeholders, no double-indent, locked input padding, UiSelect supplier, clean season popup', () => {
+  const drawer = fs.readFileSync('apps/web/src/v2/pages/products/ProductWorkbenchDrawerV2.tsx', 'utf8');
+  const barcodes = fs.readFileSync('apps/web/src/v2/pages/products/ProductBarcodesStockV2.tsx', 'utf8');
+  const panels = fs.readFileSync('apps/web/src/v2/pages/products/CataloguePanelsV2.tsx', 'utf8');
+  const sidebar = fs.readFileSync('apps/web/src/v2/pages/products/ProductCategorySidebarV2.tsx', 'utf8');
+  const css = fs.readFileSync('apps/web/src/v2/pages/products/products.css', 'utf8');
+  assert.ok(barcodes.includes('placeholder={`全部${label}`}') && barcodes.includes('allLabel={`全部${label}`}'));
+  assert.doesNotMatch(drawer, /nj-prod-tab-body td-doc-meta/);
+  assert.doesNotMatch(css, /\.nj-prod-barcode-table \{[^}]*margin: 0 20px/);
+  for (const src of [drawer, barcodes, panels, sidebar]) assert.doesNotMatch(src, /<UiFilterInput[^>]*allowClear=\{(?:false|isNew)\}/);
+  assert.match(css, /\.nj-prod-form-surface \.nj-filter-control > \.arco-input \{[^}]*padding: 0 var\(--nj-space-8\) 0 var\(--nj-space-9\)/);
+  assert.ok(drawer.includes('<UiSelect ariaLabel="供应商"') && drawer.includes('popupMinWidth={360}'));
+  assert.ok(drawer.includes('kind="seasons" mode="multiple" popupPosition="br"'));
+  assert.ok(drawer.includes("isMulti ? 'nj-select-panel' : 'nj-select-panel nj-select-panel--single'"));
+  assert.ok(drawer.includes('p.showCode && it.code'));
+  assert.ok(drawer.includes('nj-prod-cascader-popup'));
 });
 
 test('retouched downloads include every role, color and unclassified image exactly once', () => {

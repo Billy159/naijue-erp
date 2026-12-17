@@ -34,7 +34,7 @@ import { previewSkuBarcode, resolveColorSwatchHex, matchesBarcodeFilters, type B
 
 const emptyFilters = (): BarcodeFilters => ({ colors: [], fits: [], sizes: [], search: '' });
 function BarcodeFilterBar(p: { filter: BarcodeFilters; onChange: (filter: BarcodeFilters) => void; rows: readonly { colorId: string; fitId: string; sizeId: string }[]; names: ReadonlyMap<string, string> }) {
-  return <div className="nj-prod-barcode-filters">{([['colors', 'colorId', '颜色'], ['fits', 'fitId', '版型'], ['sizes', 'sizeId', '尺码']] as const).map(([key, axis, label]) => <UiFilterSelect key={key} label={label} value={p.filter[key]} choices={[...new Set(p.rows.map(r => r[axis]))].map(id => ({ value: id, label: p.names.get(id) ?? id }))} onChange={value => p.onChange({ ...p.filter, [key]: value })} />)}
+  return <div className="nj-prod-barcode-filters">{([['colors', 'colorId', '颜色'], ['fits', 'fitId', '版型'], ['sizes', 'sizeId', '尺码']] as const).map(([key, axis, label]) => <UiFilterSelect key={key} label={label} placeholder={`全部${label}`} searchPlaceholder={`搜索${label}…`} allLabel={`全部${label}`} value={p.filter[key]} choices={[...new Set(p.rows.map(r => r[axis]))].map(id => ({ value: id, label: p.names.get(id) ?? id }))} onChange={value => p.onChange({ ...p.filter, [key]: value })} />)}
     <UiFilterInput aria-label="搜索条码" placeholder="搜索主条码或历史旧码…" value={p.filter.search} onChange={search => p.onChange({ ...p.filter, search })} /><UiButton onClick={() => p.onChange(emptyFilters())}>重置</UiButton>
   </div>;
 }
@@ -286,7 +286,7 @@ export function ProductEditorBarcodesPanelV2(p: {
             <p className="nj-prod-hint">{modalMode === 'main' ? '确认后立即提交该规格的主条码，商品现有资料与条码规则保持不变。' : '添加后会暂存到当前商品，点击「保存修改」后生效，原主条码保持不变。'}</p>
             <div className="nj-prod-field">
               <span className="nj-prod-label"><span>{modalMode === 'main' ? '主条码' : '历史兼容条码'}<i className="nj-prod-req">*</i></span></span>
-              <UiFilterInput allowClear={false} value={inputCode} placeholder={modalMode === 'main' ? '请输入主条码' : '请输入需要兼容扫码的旧条码'} onChange={v => { setInputCode(v); setInputError(''); }} onPressEnter={handleConfirmAdd} />
+              <UiFilterInput value={inputCode} placeholder={modalMode === 'main' ? '请输入主条码' : '请输入需要兼容扫码的旧条码'} onChange={v => { setInputCode(v); setInputError(''); }} onPressEnter={handleConfirmAdd} />
             </div>
             {inputError ? <p className="nj-prod-err-text" role="alert">{inputError}</p> : null}
           </div>

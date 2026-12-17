@@ -203,6 +203,8 @@ function RemoteCandidateSelect(p: {
   disabled?: boolean;
   refreshTick?: number;
   showColorSwatch?: boolean;
+  showCode?: boolean;
+  popupPosition?: 'bl' | 'br';
   onLabels: (pairs: readonly (readonly [string, string])[]) => void;
   onCodes?: (pairs: readonly (readonly [string, string | null])[]) => void;
   onChange: (next: string[]) => void;
@@ -227,7 +229,7 @@ function RemoteCandidateSelect(p: {
     if (append) setLoadingMore(true);
     else setLoading(true);
     void p.reader.readCandidates({
-      parameters: { kind: p.kind, search: q.trim(), page: nextPage, pageSize: 50 },
+      parameters: { kind: p.kind, search: q.trim(), page: nextPage, pageSize: 100 },
       signal,
       identity: p.scope.identity,
       routeInstanceId: p.scope.routeInstanceId,
@@ -322,18 +324,18 @@ function RemoteCandidateSelect(p: {
           classNames: 'nj-instant',
           duration: 0,
           popupAlign: POPUP_ALIGN,
-          position: 'bl',
+          position: p.popupPosition ?? 'bl',
           autoAlignPopupWidth: true,
           autoAlignPopupMinWidth: true,
         }}
         dropdownMenuClassName="nj-select-menu"
         dropdownMenuStyle={{ maxHeight: 'var(--nj-popup-max-height)' }}
         dropdownRender={menu => (
-          <div className="nj-select-panel nj-select-panel--single">
+          <div className={isMulti ? 'nj-select-panel' : 'nj-select-panel nj-select-panel--single'}>
             {menu}
-            {!loading && items.length > 0 && (hasMore || loadingMore || total > 50) ? (
+            {!loading && items.length > 0 && (hasMore || loadingMore) ? (
               <div className="nj-prod-select-foot">
-                <span>{loadingMore ? '正在加载更多…' : hasMore ? `已显示 ${items.length} / ${total} 项` : `已加载全部 ${total} 项`}</span>
+                <span>{loadingMore ? '正在加载更多…' : `已显示 ${items.length} / ${total} 项`}</span>
                 {hasMore && !loadingMore ? (
                   <UiButton type="text" onMouseDown={e => e.preventDefault()} onClick={() => load(queryRef.current, page + 1, true)}>
                     加载更多
@@ -354,17 +356,26 @@ function RemoteCandidateSelect(p: {
       >
         {items.map(it => (
           <Select.Option key={it.id} value={it.id}>
-            <span className="nj-choice">
-              {p.showColorSwatch ? (
-                <span className="nj-prod-color-cell">
-                  <span className="nj-prod-swatch-dot" style={{ background: resolveColorSwatchHex(it.name) }} aria-hidden="true" />
+            {p.showCode && it.code ? (
+              <span className="nj-choice">
+                {p.showColorSwatch ? (
+                  <span className="nj-prod-color-cell">
+                    <span className="nj-prod-swatch-dot" style={{ background: resolveColorSwatchHex(it.name) }} aria-hidden="true" />
+                    <span title={it.name}>{it.name}</span>
+                  </span>
+                ) : (
                   <span title={it.name}>{it.name}</span>
-                </span>
-              ) : (
+                )}
+                <small>{it.code}</small>
+              </span>
+            ) : p.showColorSwatch ? (
+              <span className="nj-prod-color-cell">
+                <span className="nj-prod-swatch-dot" style={{ background: resolveColorSwatchHex(it.name) }} aria-hidden="true" />
                 <span title={it.name}>{it.name}</span>
-              )}
-              {it.code ? <small>{it.code}</small> : null}
-            </span>
+              </span>
+            ) : (
+              it.name
+            )}
           </Select.Option>
         ))}
       </Select>
@@ -582,6 +593,7 @@ function EditableProductWorkbenchSession(p: {
   const [sizeGroupOptions, setSizeGroupOptions] = useState<readonly DictionarySizeGroup[]>([]);
   const [yearOptions, setYearOptions] = useState<readonly { id: string; name: string }[]>([]);
   const [schemeOptions, setSchemeOptions] = useState<readonly { id: string; name: string }[]>([]);
+  const [supplierOptions, setSupplierOptions] = useState<readonly { id: string; name: string; code: string | null }[]>([]);
 
   // 弹窗状态
   const [inlineModal, setInlineModal] = useState<'COLOR' | 'FIT' | null>(null);
@@ -716,12 +728,30 @@ function EditableProductWorkbenchSession(p: {
       });
       return res.items.map(it => ({ id: it.id, name: it.name, code: it.code ?? null }));
     };
+    const fetchAllCandidates = async (kind: ProductMaintenanceCandidateKind) => {
+      const all: { id: string; name: string; code: string | null }[] = [];
+      for (let page = 1; page <= 10; page++) {
+        const res = await reader.readCandidates({
+          parameters: { kind, search: '', page, pageSize: 100 },
+          signal,
+          identity: p.scope.identity,
+          routeInstanceId: p.scope.routeInstanceId,
+          entityId: null,
+        });
+        if (signal.aborted) return [];
+        all.push(...res.items.map(it => ({ id: it.id, name: it.name, code: it.code ?? null })));
+        if (all.length >= res.total || res.items.length === 0) break;
+      }
+      return all;
+    };
+    const showSupplierOpt = canViewProductSupplier(p.scope.identity);
     void (async () => {
       try {
-        const [years, schemes, fits, groups] = await Promise.all([
+        const [years, schemes, fits, suppliers, groups] = await Promise.all([
           fetchSmall('years'),
           fetchSmall('barcode-schemes'),
           fetchSmall('fits'),
+          showSupplierOpt ? fetchAllCandidates('suppliers') : Promise.resolve([]),
           (async () => {
             const all: DictionarySizeGroup[] = [];
             for (let page = 1; page <= 10; page++) {
@@ -743,12 +773,14 @@ function EditableProductWorkbenchSession(p: {
         setYearOptions(years);
         setSchemeOptions(schemes);
         setFitDefaultPool(fits);
+        setSupplierOptions(suppliers);
         setSizeGroupOptions(groups);
         mergeFitCodes(fits.map(x => [x.id, x.code] as const));
         const extra: [string, string][] = [
           ...years.map(x => [x.id, x.name] as [string, string]),
           ...schemes.map(x => [x.id, x.name] as [string, string]),
           ...fits.map(x => [x.id, x.name] as [string, string]),
+          ...suppliers.map(x => [x.id, x.name] as [string, string]),
         ];
         for (const g of groups) {
           extra.push([g.id, g.name]);
@@ -1051,6 +1083,15 @@ function EditableProductWorkbenchSession(p: {
     else p.onClose();
   };
 
+  const supplierChoices: UiSelectChoice[] = useMemo(() => {
+    const list: UiSelectChoice[] = supplierOptions.map(s => ({ value: s.id, label: s.name, search: `${s.name} ${s.code ?? ''}`.trim() }));
+    if (values.supplierId && !list.some(x => x.value === values.supplierId)) {
+      const label = labels.get(values.supplierId) ?? values.supplierId;
+      list.unshift({ value: values.supplierId, label, meta: '已留存', search: label });
+    }
+    return list;
+  }, [supplierOptions, values.supplierId, labels]);
+
   const yearChoices: UiSelectChoice[] = useMemo(() => {
     const list: UiSelectChoice[] = yearOptions.map(y => ({ value: y.id, label: y.name }));
     const cur = values.year !== null ? String(values.year) : '';
@@ -1162,14 +1203,14 @@ function EditableProductWorkbenchSession(p: {
               <Tabs.TabPane key="images" title="商品图片" />
             </Tabs>
 
-            <div ref={tabBodyRef} className={`nj-prod-tab-body td-doc-meta nj-prod-form-surface${activeTab === 'specs' ? ' is-specs' : ''}`}>
+            <div ref={tabBodyRef} className={`nj-prod-tab-body${activeTab === 'specs' ? ' is-specs' : ''}`}>
               {activeTab === 'main' ? (
                 <>
                   {legacyEmpty.length ? <UiAlertBar tone="info" label="老款兼容">该商品历史未填{legacyEmpty.join('、')}：编辑调价或传图可直接保存不卡住，也支持随时在此补齐。</UiAlertBar> : null}
-                  <div className="td-meta-grid-12 nj-prod-grid-12">
+                  <div className="td-doc-meta nj-prod-form-surface td-meta-grid-12 nj-prod-grid-12">
                     <ProductField error={fieldErrors.includes('款号')} className="nj-prod-field nj-prod-col-4">
                       <span className="nj-prod-label"><span>款号<i className="nj-prod-req">*</i></span></span>
-                      <UiFilterInput aria-label="款号" allowClear={isNew} value={values.productCode} readOnly={!isNew} disabled={!isNew || writeBusy} maxLength={40} placeholder="请输入款号（英文字母/数字/短横线）" onChange={handleProductCodeChange} onBlur={() => { if (!isNew) return; const norm = values.productCode.trim().toUpperCase(); if (norm !== values.productCode) updateValues(systemCodeTouchedRef.current ? { productCode: norm } : { productCode: norm, systemItemCode: extractDefaultSystemItemCode(norm) }); }} />
+                      <UiFilterInput aria-label="款号" value={values.productCode} readOnly={!isNew} disabled={!isNew || writeBusy} maxLength={40} placeholder="请输入款号（英文字母/数字/短横线）" onChange={handleProductCodeChange} onBlur={() => { if (!isNew) return; const norm = values.productCode.trim().toUpperCase(); if (norm !== values.productCode) updateValues(systemCodeTouchedRef.current ? { productCode: norm } : { productCode: norm, systemItemCode: extractDefaultSystemItemCode(norm) }); }} />
                     </ProductField>
                     <ProductField error={fieldErrors.includes('商品名称')} className="nj-prod-field nj-prod-col-4">
                       <span className="nj-prod-label"><span>商品名称<i className="nj-prod-req">*</i></span></span>
@@ -1181,11 +1222,11 @@ function EditableProductWorkbenchSession(p: {
                     </ProductField>
                     <ProductField error={fieldErrors.includes('商品分类')} className="nj-prod-field nj-prod-col-4">
                       <span className="nj-prod-label"><span>商品分类<i className="nj-prod-req">*</i></span></span>
-                      <Cascader aria-label="商品分类" className="nj-theme nj-prod-cascader" options={cascaderOptions} value={(categoryValuePath.length > 0 ? categoryValuePath : undefined) as any} changeOnSelect expandTrigger="hover" allowClear showSearch={{ retainInputValueWhileSelect: false }} disabled={writeBusy} placeholder="请选择商品分类" onChange={raw => { const path = (Array.isArray(raw) ? raw : [raw]).filter(Boolean).map(String); const nextCatId = path.at(-1) ?? ''; const nextShapes = shapeOptionsForCategoryPath(resolveCategoryNamePath(p.categories, nextCatId)); const keepShape = values.collarPantsType && nextShapes.some(([c]) => c === values.collarPantsType); updateValues({ categoryId: nextCatId, ...(keepShape ? {} : { collarPantsType: null }) }); }} />
+                      <Cascader aria-label="商品分类" className="nj-theme nj-prod-cascader" options={cascaderOptions} value={(categoryValuePath.length > 0 ? categoryValuePath : undefined) as any} changeOnSelect expandTrigger="hover" allowClear showSearch={{ retainInputValueWhileSelect: false }} disabled={writeBusy} placeholder="请选择商品分类" suffixIcon={<svg className="nj-original-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>} triggerProps={{ className: 'nj-popup nj-prod-cascader-popup', classNames: 'nj-instant', duration: 0, popupAlign: POPUP_ALIGN }} onChange={raw => { const path = (Array.isArray(raw) ? raw : [raw]).filter(Boolean).map(String); const nextCatId = path.at(-1) ?? ''; const nextShapes = shapeOptionsForCategoryPath(resolveCategoryNamePath(p.categories, nextCatId)); const keepShape = values.collarPantsType && nextShapes.some(([c]) => c === values.collarPantsType); updateValues({ categoryId: nextCatId, ...(keepShape ? {} : { collarPantsType: null }) }); }} />
                     </ProductField>
                     {visibility.supplier ? <ProductField error={fieldErrors.includes('供应商')} className="nj-prod-field nj-prod-col-4">
                       <span className="nj-prod-label"><span>供应商<i className="nj-prod-req">*</i></span>{legacyEmpty.includes('供应商') ? <small className="nj-prod-hint">老款原空允许暂存</small> : null}</span>
-                      <RemoteCandidateSelect scope={p.scope} reader={reader} kind="suppliers" mode="single" ariaLabel="供应商" placeholder="搜索或选择供应商" disabled={writeBusy} value={values.supplierId ?? ''} labels={labels} onLabels={mergeLabels} onChange={ids => updateValues({ supplierId: ids[0] ?? null })} denied={deniedHttp} />
+                      <UiSelect ariaLabel="供应商" allowClear showSearch popupMatchWidth={false} popupMinWidth={360} placeholder="搜索或选择供应商" disabled={writeBusy} value={values.supplierId ?? ''} choices={supplierChoices} onChange={id => updateValues({ supplierId: id || null })} />
                     </ProductField> : null}
                     {visibility.year ? <ProductField error={fieldErrors.includes('年份')} className="nj-prod-field nj-prod-col-2">
                       <span className="nj-prod-label"><span>年份<i className="nj-prod-req">*</i></span></span>
@@ -1193,7 +1234,7 @@ function EditableProductWorkbenchSession(p: {
                     </ProductField> : null}
                     <ProductField error={fieldErrors.includes('季节')} className="nj-prod-field nj-prod-col-2">
                       <span className="nj-prod-label"><span>季节<i className="nj-prod-req">*</i></span></span>
-                      <RemoteCandidateSelect scope={p.scope} reader={reader} kind="seasons" mode="multiple" ariaLabel="季节" placeholder="选择季节" disabled={writeBusy} value={values.seasonIds ?? []} labels={labels} onLabels={mergeLabels} onChange={ids => updateValues({ seasonIds: ids })} denied={deniedHttp} />
+                      <RemoteCandidateSelect scope={p.scope} reader={reader} kind="seasons" mode="multiple" popupPosition="br" ariaLabel="季节" placeholder="选择季节" disabled={writeBusy} value={values.seasonIds ?? []} labels={labels} onLabels={mergeLabels} onChange={ids => updateValues({ seasonIds: ids })} denied={deniedHttp} />
                     </ProductField>
                     <div className="nj-prod-field nj-prod-col-4">
                       <span className="nj-prod-label">厚薄</span>
@@ -1213,10 +1254,10 @@ function EditableProductWorkbenchSession(p: {
               ) : null}
               {activeTab === 'specs' ? (
                 <>
-                  <div className="td-meta-grid-12 nj-prod-grid-12 nj-prod-spec-config">
+                  <div className="td-doc-meta nj-prod-form-surface td-meta-grid-12 nj-prod-grid-12 nj-prod-spec-config">
                     <ProductField error={fieldErrors.includes('颜色')} className="nj-prod-field nj-prod-col-12">
                       <span className="nj-prod-label"><span>颜色<i className="nj-prod-req">*</i><small className="nj-prod-hint"> 已选 {selection.colors.length} 色</small></span>{colorCapability?.allowedActions.includes('CREATE') ? <UiButton type="text" className="nj-prod-label-action" disabled={writeBusy} onClick={() => setInlineModal('COLOR')}>+ 新增颜色</UiButton> : null}</span>
-                      <RemoteCandidateSelect scope={p.scope} reader={reader} kind="colors" mode="multiple" showColorSwatch ariaLabel="颜色" placeholder="搜索颜色名称或编码…" disabled={writeBusy} refreshTick={specRefreshTick} value={selection.colors} labels={labels} onLabels={mergeLabels} onCodes={mergeColorCodes} onChange={ids => { setSelection(prev => ({ ...prev, colors: ids })); setFieldErrors(old => old.filter(x => x !== '颜色')); setDirty(true); }} denied={deniedHttp} />
+                      <RemoteCandidateSelect scope={p.scope} reader={reader} kind="colors" mode="multiple" showColorSwatch showCode ariaLabel="颜色" placeholder="搜索颜色名称或编码…" disabled={writeBusy} refreshTick={specRefreshTick} value={selection.colors} labels={labels} onLabels={mergeLabels} onCodes={mergeColorCodes} onChange={ids => { setSelection(prev => ({ ...prev, colors: ids })); setFieldErrors(old => old.filter(x => x !== '颜色')); setDirty(true); }} denied={deniedHttp} />
                     </ProductField>
                     <ProductField error={fieldErrors.includes('尺码组')} className="nj-prod-field nj-prod-col-6">
                       <span className="nj-prod-label"><span>尺码组<i className="nj-prod-req">*</i></span>{!isNew ? <span className="nj-prod-hint">已建档锁定</span> : null}</span>
@@ -1231,7 +1272,7 @@ function EditableProductWorkbenchSession(p: {
                 </>
               ) : null}
 
-              {activeTab === 'prices' ? <div className="nj-prod-price-cards">{PRICE_GROUPS.map(group => <section key={group.title} className="nj-prod-price-card">
+              {activeTab === 'prices' ? <div className="td-doc-meta nj-prod-form-surface nj-prod-price-cards">{PRICE_GROUPS.map(group => <section key={group.title} className="nj-prod-price-card">
                 <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">{group.title}</h4>{group.title === '核心定价' ? <span className="nj-prod-hint">{priceNotice || '支持在采购价直接粘贴表格 9 行价格'}</span> : null}</div>
                 <div className="nj-prod-price-grid" role="group" aria-label={group.title}>{group.fields.map(pf => <div key={pf.key} className="nj-prod-price-field" onPaste={e => handlePricePaste(pf.key, e.clipboardData.getData('text/plain'), () => e.preventDefault())}>
                   <span className="nj-prod-label" title={pf.label}>{pf.shortLabel}</span><UiMoneyInput ariaLabel={pf.label} placeholder="未设置" disabled={writeBusy} value={values.prices[pf.key] ?? ''} onChange={v => updateValues({ prices: { ...values.prices, [pf.key]: v === '' ? null : v } })} />
@@ -1414,7 +1455,7 @@ function ReadOnlyProductWorkbench(p: {
               <Tabs.TabPane key="images" title="商品图片" />
             </Tabs>
 
-            <div ref={tabBodyRef} className={`nj-prod-tab-body td-doc-meta nj-prod-form-surface${activeTab === 'specs' ? ' is-specs' : ''}`}>
+            <div ref={tabBodyRef} className={`nj-prod-tab-body${activeTab === 'specs' ? ' is-specs' : ''}`}>
               {activeTab === 'main' ? (
                 <>
                   <div className="td-meta-grid-12 nj-prod-grid-12">

@@ -299,7 +299,6 @@ export function CategoryActionModalV2(p: {
             <div className="nj-prod-field">
               <span className="nj-prod-label"><span>分类名称<i className="nj-prod-req">*</i></span></span>
               <UiFilterInput
-                allowClear={false}
                 value={p.nameInput}
                 maxLength={40}
                 autoFocus
