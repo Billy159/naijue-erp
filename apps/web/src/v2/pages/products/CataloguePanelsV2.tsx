@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Input } from '@arco-design/web-react';
 import type { ProductionHostConfiguration } from '../../../production-host/configuration.ts';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import { LatestQuery, type QueryRead } from '../../../loading/latest-query.ts';
@@ -31,7 +30,6 @@ import type { HttpQueryOptions } from '../../../transport/http-query.ts';
 import {
   UiAlertBar,
   UiButton,
-  UiCheckbox,
   UiDataTable,
   UiDescriptions,
   UiEmpty,
@@ -40,6 +38,7 @@ import {
   UiPagination,
   UiSelect,
   UiStatusTag,
+  UiSwitch,
   type UiDataColumn,
 } from '../../ui/index.ts';
 import { isAccessDeniedError, readProductsErrorMessage } from './adapters.ts';
@@ -482,15 +481,15 @@ export function DictionaryEntryModalV2(p: {
           </div>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="td-doc-meta nj-prod-form-surface" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {confirmDelete ? (
             <p style={{ margin: 0 }}>还在商品中使用的{label}无法删除；如暂时不用，建议改为「已停用」。</p>
           ) : (
             <>
               <div className="nj-prod-field">
                 <span className="nj-prod-label"><span>{label}名称<i className="nj-prod-req">*</i></span></span>
-                <Input
-                  className="nj-prod-input"
+                <UiFilterInput
+                  allowClear={false}
                   value={name}
                   maxLength={40}
                   placeholder={`请输入${label}名称`}
@@ -500,8 +499,8 @@ export function DictionaryEntryModalV2(p: {
               </div>
               <div className="nj-prod-field">
                 <span className="nj-prod-label"><span>{label}代码<i className="nj-prod-req">*</i></span></span>
-                <Input
-                  className="nj-prod-input"
+                <UiFilterInput
+                  allowClear={false}
                   value={code}
                   maxLength={12}
                   placeholder={p.capability.kind === 'FIT' ? '请填写 3、5、6、7、8 或 9' : `请输入${label}代码`}
@@ -512,9 +511,12 @@ export function DictionaryEntryModalV2(p: {
               {p.entry ? (
                 <div className="nj-prod-field">
                   <span className="nj-prod-label">使用状态</span>
-                  <UiCheckbox checked={enabled} disabled={busy} onChange={setEnabled}>
-                    {enabled ? '正常（可在商品中使用）' : '已停用（新商品不可再选）'}
-                  </UiCheckbox>
+                  <UiSwitch
+                    checked={enabled}
+                    disabled={busy}
+                    label={enabled ? '正常（可在商品中使用）' : '已停用（新商品不可再选）'}
+                    onChange={setEnabled}
+                  />
                 </div>
               ) : null}
             </>
