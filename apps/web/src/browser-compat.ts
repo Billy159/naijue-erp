@@ -5,43 +5,42 @@
  * Every polyfill is strictly guarded so native implementations on modern browsers run untouched.
  */
 
-function createAbortError(message = 'The operation was aborted.'): Error {
+function createNamedError(name: string, message: string): Error {
   if (typeof DOMException === 'function') {
-    try {
-      return new DOMException(message, 'AbortError');
-    } catch {
-      /* Fallback below for older DOMException constructors. */
-    }
+    try { return new DOMException(message, name); } catch { /* Fallback below for older DOMException constructors. */ }
   }
   const error = new Error(message);
-  error.name = 'AbortError';
+  error.name = name;
   return error;
 }
+const createAbortError = (message = 'The operation was aborted.'): Error => createNamedError('AbortError', message);
+const createTimeoutError = (): Error => createNamedError('TimeoutError', 'The operation timed out.');
 
-function createTimeoutError(): Error {
-  if (typeof DOMException === 'function') {
-    try {
-      return new DOMException('The operation timed out.', 'TimeoutError');
-    } catch {
-      /* Fallback below. */
-    }
-  }
-  const error = new Error('The operation timed out.');
-  error.name = 'TimeoutError';
-  return error;
-}
+const fallbackAbortReasons = new WeakMap<AbortSignal, unknown>();
+const wrappedAbortMethods = new WeakSet<Function>();
 
 function signalReason(signal: AbortSignal): unknown {
-  if ('reason' in signal && signal.reason !== undefined) return signal.reason;
+  if (signal && typeof signal === 'object' && 'reason' in signal && signal.reason !== undefined) return signal.reason;
+  if (signal && typeof signal === 'object' && fallbackAbortReasons.has(signal)) return fallbackAbortReasons.get(signal);
   return createAbortError();
 }
 
 function abortControllerWithReason(controller: AbortController, reason: unknown): void {
-  try {
-    controller.abort(reason);
-  } catch {
-    controller.abort();
+  const effectiveReason = reason !== undefined ? reason : createAbortError();
+  if (!controller.signal.aborted && !fallbackAbortReasons.has(controller.signal)) {
+    fallbackAbortReasons.set(controller.signal, effectiveReason);
   }
+  try { controller.abort(effectiveReason); } catch { controller.abort(); }
+}
+
+function createAbortSignalAbortFallback(ControllerCtor?: typeof AbortController): (reason?: unknown) => AbortSignal {
+  return function abort(reason?: unknown): AbortSignal {
+    const Ctor = ControllerCtor ?? (typeof AbortController === 'function' ? AbortController : undefined);
+    if (typeof Ctor !== 'function') throw new TypeError('AbortController is not available.');
+    const controller = new Ctor();
+    abortControllerWithReason(controller, reason);
+    return controller.signal;
+  };
 }
 
 type CleanupEntry = {
@@ -204,12 +203,9 @@ function timeoutAbortSignalFallback(milliseconds: number): AbortSignal {
 }
 
 function defineMethod(target: object, name: PropertyKey, value: unknown): void {
-  Object.defineProperty(target, name, {
-    value,
-    writable: true,
-    enumerable: false,
-    configurable: true,
-  });
+  try {
+    Object.defineProperty(target, name, { value, writable: true, enumerable: false, configurable: true });
+  } catch { /* Ignore read-only or non-extensible targets on locked-down environments. */ }
 }
 
 function structuredCloneFallback<T>(value: T, seen = new WeakMap<object, unknown>()): T {
@@ -284,6 +280,7 @@ function randomUuidFallback(getRandomValues: (array: Uint8Array) => Uint8Array):
 }
 
 export interface BrowserCompatEnvironment {
+  AbortController?: typeof AbortController;
   AbortSignal?: typeof AbortSignal;
   Object?: typeof Object;
   Array?: typeof Array;
@@ -300,13 +297,45 @@ export interface BrowserCompatEnvironment {
  * Safe to call repeatedly; existing native implementations are never overwritten.
  */
 export function installBrowserCompat(env: BrowserCompatEnvironment = globalThis as unknown as BrowserCompatEnvironment): void {
-  const SignalCtor = env.AbortSignal as (typeof AbortSignal & { any?: unknown; timeout?: unknown }) | undefined;
+  const SignalCtor = env.AbortSignal as (typeof AbortSignal & { any?: unknown; timeout?: unknown; abort?: unknown }) | undefined;
   if (typeof SignalCtor === 'function') {
-    if (typeof SignalCtor.any !== 'function') {
-      defineMethod(SignalCtor, 'any', combineAbortSignalsFallback);
+    if (typeof SignalCtor.any !== 'function') defineMethod(SignalCtor, 'any', combineAbortSignalsFallback);
+    if (typeof SignalCtor.timeout !== 'function') defineMethod(SignalCtor, 'timeout', timeoutAbortSignalFallback);
+    if (typeof SignalCtor.abort !== 'function') defineMethod(SignalCtor, 'abort', createAbortSignalAbortFallback(env.AbortController));
+
+    const SignalProto = SignalCtor.prototype as (AbortSignal & Record<string, unknown>) | undefined;
+    if (SignalProto && !('reason' in SignalProto)) {
+      try {
+        Object.defineProperty(SignalProto, 'reason', {
+          get(this: AbortSignal): unknown {
+            if (!this.aborted) return undefined;
+            if (fallbackAbortReasons.has(this)) return fallbackAbortReasons.get(this);
+            const fallback = createAbortError();
+            fallbackAbortReasons.set(this, fallback);
+            return fallback;
+          },
+          enumerable: true,
+          configurable: true,
+        });
+      } catch { /* Ignore read-only prototypes. */ }
+
+      const abortProto = env.AbortController?.prototype as (AbortController & { abort: (...args: unknown[]) => void }) | undefined;
+      if (abortProto && typeof abortProto.abort === 'function' && !wrappedAbortMethods.has(abortProto.abort)) {
+        const originalAbort = abortProto.abort;
+        const wrappedAbort = function (this: AbortController, ...args: unknown[]): void {
+          if (this?.signal && !this.signal.aborted && !fallbackAbortReasons.has(this.signal)) {
+            fallbackAbortReasons.set(this.signal, args.length > 0 && args[0] !== undefined ? args[0] : createAbortError());
+          }
+          originalAbort.apply(this, args);
+        };
+        wrappedAbortMethods.add(wrappedAbort);
+        defineMethod(abortProto, 'abort', wrappedAbort);
+      }
     }
-    if (typeof SignalCtor.timeout !== 'function') {
-      defineMethod(SignalCtor, 'timeout', timeoutAbortSignalFallback);
+    if (SignalProto && typeof SignalProto.throwIfAborted !== 'function') {
+      defineMethod(SignalProto, 'throwIfAborted', function throwIfAborted(this: AbortSignal): void {
+        if (this.aborted) throw signalReason(this);
+      });
     }
   }
 

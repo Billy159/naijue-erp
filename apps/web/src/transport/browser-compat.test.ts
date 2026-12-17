@@ -10,8 +10,15 @@ import {
 } from '../browser-compat.ts';
 import { createAuthHttpClient } from '../authentication/http-client.ts';
 import { createDeadlineContext } from './http-stream.ts';
+import { fetchAllCandidates } from '../v2/pages/inventory/adapters.ts';
+import { BoundedReadPool, runBoundedReads } from '../loading/bounded-read-pool.ts';
 
 const REPO_ROOT = process.cwd();
+
+function restoreProperty(target: object, key: PropertyKey, descriptor: PropertyDescriptor | undefined): void {
+  if (descriptor) Object.defineProperty(target, key, descriptor);
+  else delete (target as Record<PropertyKey, unknown>)[key];
+}
 
 test('combineAbortSignalsFallback handles pre-aborted signals, first-to-abort propagation, and listener cleanup', () => {
   const preAborted = new AbortController();
@@ -86,7 +93,7 @@ test('combineAbortSignalsWithCleanup and createDeadlineContext detach callerSign
       assert.equal(deadline.signal.aborted, false);
     }
   } finally {
-    if (originalAny) Object.defineProperty(AbortSignal, 'any', originalAny);
+    restoreProperty(AbortSignal, 'any', originalAny);
   }
 });
 
@@ -128,13 +135,27 @@ test('combineAbortSignalsFallback propagates abort reason with and without WeakR
     assert.ok(weakFnMatch, 'createWeakAbortListener helper must exist');
     assert.doesNotMatch(weakFnMatch[0], /\bcontroller\b/, 'WeakRef abort handler must not capture controller strongly');
   } finally {
-    if (originalAny) Object.defineProperty(AbortSignal, 'any', originalAny);
-    if (originalWeakRef) Object.defineProperty(globalThis, 'WeakRef', originalWeakRef);
+    restoreProperty(AbortSignal, 'any', originalAny);
+    restoreProperty(globalThis, 'WeakRef', originalWeakRef);
   }
 });
 
 test('installBrowserCompat installs all legacy browser shims onto a bare Chrome-86-like environment', async () => {
-  class FakeSignal {}
+  class FakeSignal {
+    aborted = false;
+    listeners: ((this: FakeSignal) => void)[] = [];
+    addEventListener(_type: string, listener: EventListenerOrEventListenerObject) { this.listeners.push(listener as (this: FakeSignal) => void); }
+    removeEventListener(_type: string, listener: EventListenerOrEventListenerObject) { this.listeners = this.listeners.filter(item => item !== listener); }
+  }
+  class FakeController {
+    signal = new FakeSignal();
+    abort(reason?: unknown) {
+      if (this.signal.aborted) return;
+      this.signal.aborted = true;
+      (this.signal as unknown as { nativeReason?: unknown }).nativeReason = reason;
+      for (const listener of [...this.signal.listeners]) listener.call(this.signal);
+    }
+  }
   class FakeObject {}
   class FakeArray<T> extends Array<T> {}
   class FakeString extends String {}
@@ -149,7 +170,8 @@ test('installBrowserCompat installs all legacy browser shims onto a bare Chrome-
   const bareArrayProto = Object.create(null) as Record<string, unknown>;
   const bareStringProto = Object.create(null) as Record<string, unknown>;
   const fakeEnv = {
-    AbortSignal: FakeSignal,
+    AbortController: FakeController as unknown as typeof AbortController,
+    AbortSignal: FakeSignal as unknown as typeof AbortSignal,
     Object: FakeObject,
     Array: { prototype: bareArrayProto },
     String: { prototype: bareStringProto },
@@ -159,16 +181,47 @@ test('installBrowserCompat installs all legacy browser shims onto a bare Chrome-
 
   installBrowserCompat(fakeEnv);
 
-  const anyFn = (FakeSignal as unknown as { any?: (signals: Iterable<AbortSignal>) => AbortSignal }).any;
-  const timeoutFn = (FakeSignal as unknown as { timeout?: (ms: number) => AbortSignal }).timeout;
+  const FakeSignalCtor = FakeSignal as unknown as typeof AbortSignal & { abort?: (reason?: unknown) => AbortSignal };
+  const anyFn = FakeSignalCtor.any;
+  const timeoutFn = FakeSignalCtor.timeout;
   assert.equal(typeof anyFn, 'function');
   assert.equal(typeof timeoutFn, 'function');
+  assert.equal(typeof FakeSignalCtor.abort, 'function');
+  const active = new FakeController().signal as unknown as AbortSignal;
+  assert.equal(active.reason, undefined);
+  assert.doesNotThrow(() => active.throwIfAborted());
+  const zeroController = new FakeController();
+  (zeroController as unknown as AbortController).abort(0);
+  assert.equal((zeroController.signal as unknown as AbortSignal).reason, 0);
+  assert.throws(() => (zeroController.signal as unknown as AbortSignal).throwIfAborted(), value => value === 0);
+  const nullSignal = FakeSignalCtor.abort!(null);
+  assert.ok(nullSignal instanceof FakeSignal, 'AbortSignal.abort must use env.AbortController');
+  assert.equal(nullSignal.reason, null);
+  const defaultSignal = FakeSignalCtor.abort!();
+  assert.ok(defaultSignal instanceof FakeSignal);
+  assert.equal((defaultSignal.reason as Error).name, 'AbortError');
+  assert.equal(defaultSignal.reason, defaultSignal.reason, 'reason getter returns stable error instance');
+  const before = (FakeController.prototype as unknown as { abort: Function }).abort;
+  installBrowserCompat(fakeEnv);
+  assert.equal((FakeController.prototype as unknown as { abort: Function }).abort, before, 'reinstall must not wrap abort repeatedly');
 
-  const c1 = new AbortController();
-  const c2 = new AbortController();
-  const merged = anyFn!([c1.signal, c2.signal]);
+  // Frozen/non-writable AbortController.prototype must not crash installBrowserCompat.
+  class FrozenSignal { aborted = false; }
+  class FrozenController { signal = new FrozenSignal(); abort() { this.signal.aborted = true; } }
+  Object.freeze(FrozenController.prototype);
+  assert.doesNotThrow(() => installBrowserCompat({
+    AbortSignal: FrozenSignal as unknown as typeof AbortSignal,
+    AbortController: FrozenController as unknown as typeof AbortController,
+  }));
+
+  const c1 = new FakeController();
+  const c2 = new FakeController();
+  const merged = anyFn!([c1.signal as unknown as AbortSignal, c2.signal as unknown as AbortSignal]);
   c2.abort('stop');
   assert.equal(merged.aborted, true);
+  assert.equal(merged.reason, 'stop');
+  c2.abort('later');
+  assert.equal((c2.signal as unknown as AbortSignal).reason, 'stop', 'first abort reason is immutable');
 
   const timed = timeoutFn!(5);
   assert.equal(timed.aborted, false);
@@ -245,7 +298,75 @@ test('installBrowserCompat installs all legacy browser shims onto a bare Chrome-
   assert.ok(new FakeString('ok').length === 2);
 });
 
+test('legacy Chromium 86-99 bounded reads require throwIfAborted compatibility and preserve abort reasons', async () => {
+  const originalAny = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+  const originalThrow = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'throwIfAborted');
+  try {
+    Object.defineProperty(AbortSignal, 'any', { value: undefined, configurable: true, writable: true });
+    Object.defineProperty(AbortSignal.prototype, 'throwIfAborted', { value: undefined, configurable: true, writable: true });
+    const data = Array.from({ length: 45 }, (_, index) => ({ id: `candidate-${index + 1}` }));
+    const reader = { readCandidates: async ({ parameters }: { parameters: { page: number } }) => ({
+      items: data.slice((parameters.page - 1) * 20, parameters.page * 20), exactTotal: 45,
+    }) };
+    const scope = { identity: 'test', routeInstanceId: 'test' } as never;
+    await assert.rejects(fetchAllCandidates(reader as never, 'color', scope, new AbortController().signal), TypeError);
+
+    installBrowserCompat();
+    const candidates = await fetchAllCandidates(reader as never, 'color', scope, new AbortController().signal);
+    assert.deepEqual(candidates.map(candidate => candidate.id), data.map(candidate => candidate.id));
+    assert.deepEqual(await runBoundedReads([1, 2, 3], new AbortController().signal, async value => value * 2), [2, 4, 6]);
+    const pool = new BoundedReadPool();
+    assert.equal(await pool.read(new AbortController().signal, async () => 'ok'), 'ok');
+    const reason = new Error('cancelled');
+    const controller = new AbortController();
+    controller.abort(reason);
+    await assert.rejects(runBoundedReads([1], controller.signal, async value => value), error => error === reason);
+    await assert.rejects(pool.read(controller.signal, async () => 'never'), error => error === reason);
+  } finally {
+    restoreProperty(AbortSignal, 'any', originalAny);
+    restoreProperty(AbortSignal.prototype, 'throwIfAborted', originalThrow);
+  }
+});
+
+test('static guard: production source must avoid unsupported post-Chrome-86 APIs and compatibility shims stay guarded', () => {
+  const srcRoot = path.join(REPO_ROOT, 'apps/web/src');
+  const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return walk(full);
+    if (!entry.isFile() || !/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name) || entry.name === 'browser-compat.ts') return [];
+    return [full];
+  });
+  const forbidden = [
+    /\bObject\.groupBy\s*\(/,
+    /\bMap\.groupBy\s*\(/,
+    /\bPromise\.withResolvers\s*\(/,
+    /\bURL\.canParse\s*\(/,
+    /\bResponse\.json\s*\(/,
+    /\bArray\.fromAsync\s*\(/,
+    /\bnew\s+DecompressionStream\s*\(/,
+  ];
+  const files = walk(srcRoot);
+  assert.ok(files.length > 100, `Expected static guard to scan >100 production web files, got ${files.length}`);
+  for (const file of files) {
+    const source = fs.readFileSync(file, 'utf8');
+    for (const pattern of forbidden) assert.doesNotMatch(source, pattern,
+      `${path.relative(REPO_ROOT, file)} uses an unshimmed post-Chrome-86 API; add a guarded browser-compat shim before use.`);
+    if (/\bnew\s+CompressionStream\s*\(/.test(source)) {
+      assert.match(
+        source,
+        /typeof\s+(?:globalThis\.)?(?:CompressionStream|CS)\s*[!=]==?\s*['"]function['"]/,
+        `${path.relative(REPO_ROOT, file)} uses CompressionStream without feature detection (breaks legacy browsers).`,
+      );
+    }
+  }
+  const compat = fs.readFileSync(path.join(srcRoot, 'browser-compat.ts'), 'utf8');
+  for (const api of ['throwIfAborted', 'reason', 'SignalCtor.any', 'SignalCtor.timeout', 'SignalCtor.abort']) {
+    assert.ok(compat.includes(api), `browser-compat.ts must explicitly guard and shim ${api}.`);
+  }
+});
+
 test('auth HTTP client and deadline context succeed when native AbortSignal.any is missing (Windows 7 Chrome 109)', async () => {
+
   const originalAny = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
   Object.defineProperty(AbortSignal, 'any', { value: undefined, writable: true, configurable: true });
   try {
@@ -266,7 +387,7 @@ test('auth HTTP client and deadline context succeed when native AbortSignal.any 
     });
     assert.equal(await http.session(new AbortController().signal), null);
   } finally {
-    if (originalAny) Object.defineProperty(AbortSignal, 'any', originalAny);
+    restoreProperty(AbortSignal, 'any', originalAny);
   }
 });
 
