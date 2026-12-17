@@ -1,4 +1,4 @@
-import { BARCODE_SCHEMES } from '../../../../../../packages/application/src/barcode-generation.ts';
+import { BARCODE_SCHEMES, generateSkuBarcode } from '../../../../../../packages/application/src/barcode-generation.ts';
 import { CATALOGUE_PRICE_KEYS, type CataloguePriceKey } from '../../../../../../packages/application/src/catalogue-price-input.ts';
 import { hasAnyStaffRole, type RoleSubject } from '../../../../../../packages/domain/src/roles.ts';
 import { productCollarOptions, productShapeOptions, productThicknessOptions, productTrouserOptions } from '../../../products/attribute-options.ts';
@@ -41,6 +41,67 @@ export {
   type ProductsRouteKey,
   type ProductsRouteState,
 };
+
+export function extractDefaultSystemItemCode(productCode: string): string | null {
+  return /(\d{7})$/.exec(productCode.trim())?.[1] ?? null;
+}
+
+export function isSuitCategoryPath(categoryAncestorNames: readonly string[]): boolean {
+  return categoryAncestorNames.some(name => name === '西服' || name === '西裤');
+}
+
+export function validateCreateRequiredFields(
+  values: {
+    readonly productCode?: string | null;
+    readonly name?: string | null;
+    readonly categoryId?: string | null;
+    readonly year?: number | null;
+    readonly supplierId?: string | null;
+    readonly seasonIds?: readonly string[] | null;
+    readonly systemItemCode?: string | null;
+  },
+  isCreate: boolean,
+): string[] {
+  if (!isCreate) return [];
+  return [
+    !values.productCode?.trim() && '款号',
+    !values.name?.trim() && '商品名称',
+    !values.categoryId && '商品分类',
+    (values.year === null || values.year === undefined) && '年份',
+    !values.supplierId && '供应商',
+    (values.seasonIds ?? []).length === 0 && '季节',
+    !values.systemItemCode?.trim() && '系统货号',
+  ].filter(Boolean) as string[];
+}
+
+export function resolveColorSwatchHex(colorName: string): string {
+  const name = colorName.trim();
+  const swatches: readonly [string, string][] = [
+    ['藏青','#243b63'],['藏蓝','#243b63'],['深蓝','#234b78'],['牛仔蓝','#557b9b'],['宝蓝','#2455a4'],['天蓝','#79bce0'],['蓝','#3975b8'],
+    ['炭灰','#45484d'],['深灰','#55585e'],['浅灰','#c4c6c9'],['银灰','#b9bdc2'],['灰','#85888c'],
+    ['纯黑','#171717'],['深黑','#171717'],['黑','#222222'],['象牙白','#f1ead8'],['乳白','#f4f0e6'],['米白','#eee9dc'],['白','#ffffff'],
+    ['卡其','#b7a47a'],['驼','#b58b62'],['焦糖','#a86436'],['深咖','#493329'],['咖','#76513b'],['棕','#79533c'],
+    ['大红','#c62828'],['酒红','#722f3e'],['枣红','#7b2638'],['砖红','#a84e3c'],['红','#d33a36'],['粉','#e9a5b4'],['紫','#79549a'],
+    ['军绿','#59634a'],['墨绿','#315943'],['浅绿','#9dbc8a'],['绿','#4c8b58'],['姜黄','#c69b32'],['黄','#e5c447'],['橙','#e8873b'],
+    ['条纹','#8c9baa'],['格纹','#7e8f84'],['花','#bb8caa'],['米','#d9c8a5'],['杏','#e8c6a4'],
+  ];
+  const match = swatches.find(([keyword]) => name.includes(keyword));
+  if (match) return match[1];
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  return `hsl(${Math.abs(hash) % 360} 38% 55%)`;
+}
+
+export function previewSkuBarcode(input: {
+  schemeId: string | null; systemItemCode: string | null; colorCode: string | null;
+  fitCode: string | null; sizeCode: string | null;
+}): string | null {
+  if (!input.schemeId || !input.systemItemCode || !input.colorCode || !input.sizeCode) return null;
+  if (input.sizeCode === '900' && input.schemeId !== BARCODE_SCHEMES.y2026) return null;
+  try {
+    return generateSkuBarcode({ schemeId: input.schemeId, productSegment: input.systemItemCode, colorCode: input.colorCode, fitCode: input.fitCode, sizeCode: input.sizeCode });
+  } catch { return null; }
+}
 
 export const PRODUCT_SETTING_TABS: readonly { readonly key: ProductSettingTab; readonly label: string }[] = [
   { key: 'colors', label: '颜色' },

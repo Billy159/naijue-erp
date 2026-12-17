@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Dropdown, Image, Menu, Trigger } from '@arco-design/web-react';
 import type { ProductImageChange } from '../../../../../../packages/application/src/product-maintenance-ports.ts';
 import type { ProductImageSummary } from '../../../inventory/product-contracts.ts';
@@ -14,8 +14,9 @@ import {
 } from '../../../products/product-editor-contracts.ts';
 import type { ProductEditorController } from '../../../products/product-editor-state.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
-import { UiAlertBar, UiButton, UiDataTable, UiStatusTag, type UiDataColumn } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiStatusTag } from '../../ui/index.ts';
 import { isAccessDeniedError, pickCoverThumbnailUrl, readProductsErrorMessage } from './adapters.ts';
+import { resolveColorSwatchHex } from './routes-core.ts';
 
 const RETOUCHED_ROLE_LIST: readonly { readonly role: Exclude<ProductImageRole, 'COLOR'>; readonly label: string }[] = [
   { role: 'MAIN', label: '主图' },
@@ -392,6 +393,7 @@ export function RetouchedPhotosPanelV2(p: {
   scope: ReadScope;
   readOriginal: (id: string, signal: AbortSignal) => Promise<string>;
   denied: (err: HttpQueryError) => void;
+  topBarLeft?: ReactNode;
   loading?: boolean;
   loadError?: string | null;
   onRetryLoad?: () => void;
@@ -488,12 +490,14 @@ export function RetouchedPhotosPanelV2(p: {
     }
   };
 
-  const renderAddTile = (role: ProductImageRole, colorId: string | null = null) => {
+  const renderAddTile = (role: ProductImageRole, colorId: string | null = null, title = '添加图片', sub?: string) => {
     if (!p.edit) return null;
     const multiple = role !== 'MAIN' && role !== 'COLOR';
     return (
       <label className="nj-prod-photo-add">
-        <span>+ 添加</span>
+        <span className="nj-prod-photo-add-plus" aria-hidden="true">+</span>
+        <span>{title}</span>
+        {sub ? <span className="nj-prod-photo-add-sub">{sub}</span> : null}
         <input
           type="file"
           accept="image/png,image/jpeg,image/webp"
@@ -509,19 +513,21 @@ export function RetouchedPhotosPanelV2(p: {
     );
   };
 
-  const renderTile = (img: V2PhotoItem, role: ProductImageRole | null) => {
+  const renderTile = (img: V2PhotoItem, role: ProductImageRole | null, badgeText: string) => {
     const thumbImg = <img src={img.thumbnailUrl} alt={img.label} loading="lazy" onClick={() => void openOriginal(img)} />;
     return (
-      <div key={img.id} className="nj-prod-photo-tile">
+      <div key={img.id} className={`nj-prod-photo-tile${role === 'MAIN' ? ' is-main' : ''}`}>
         {img.thumbnailUrl ? (
-          <Trigger trigger="hover" position="top" popupAlign={{ top: 8, bottom: 8, left: 8, right: 8 }} duration={0} popupHoverStay={false} popup={() => <div className="nj-photo-zoom-wrap"><img className="nj-photo-zoom" src={img.thumbnailUrl} alt={img.label} width={260} height={260} />{img.label ? <span className="nj-photo-zoom-cap">{img.label}</span> : null}</div>}>
+          <Trigger trigger="hover" position="top" popupAlign={{ top: 8, bottom: 8, left: 8, right: 8 }} duration={0} popupHoverStay={false} popup={() => <div className="nj-photo-zoom-wrap"><img className="nj-photo-zoom" src={img.thumbnailUrl} alt={img.label} width={280} height={280} />{img.label ? <span className="nj-photo-zoom-cap">{img.label}</span> : null}</div>}>
             {thumbImg}
           </Trigger>
         ) : thumbImg}
+        <span className="nj-prod-photo-badge">{badgeText}</span>
         {img.uploading ? <span className="nj-prod-photo-uploading">上传中…</span> : null}
         {p.edit ? (
           <Dropdown trigger="click" position="br" droplist={
             <Menu className="nj-theme nj-action-menu">
+              <Menu.Item key="preview" onClick={() => void openOriginal(img)}>查看大图</Menu.Item>
               {role !== 'MAIN' ? <Menu.Item key="main" onClick={() => p.edit!.setMain(img.id)}>设为主图</Menu.Item> : null}
               <Menu.Item key="replace">
                 <label style={{ display: 'block', cursor: 'pointer', width: '100%' }}>替换图片<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e => { const files = e.target.files ? Array.from(e.target.files) : []; if (files.length) p.edit!.add(files, role, img.colorId ?? null, img.id); e.target.value = ''; }} /></label>
@@ -537,19 +543,25 @@ export function RetouchedPhotosPanelV2(p: {
   };
 
   const colors = p.colors ?? [];
+  const mainImages = p.images.filter(x => x.role === 'MAIN');
+  const whiteImages = p.images.filter(x => x.role === 'WHITE_BACKGROUND');
+  const tagImages = p.images.filter(x => x.role === 'HANG_TAG');
+  const detailImages = p.images.filter(x => x.role === 'DETAIL');
   const unclassified = p.images.filter(x => !x.role);
   const unmatchedColors = p.images.filter(x => x.role === 'COLOR' && !colors.some(c => c.id === x.colorId));
 
   return (
     <div className="nj-prod-media-block">
-      <div className="nj-prod-sec-head">
-        <div className="nj-prod-inline-row">
-          <h4 className="nj-prod-sec-title">精修图</h4>
-          <span className="nj-prod-hint">对外展示</span>
-        </div>
+      <div className="nj-prod-media-toolbar">
+        {p.topBarLeft ?? (
+          <div className="nj-prod-inline-row">
+            <h4 className="nj-prod-sec-title">精修图</h4>
+            <span className="nj-prod-hint">对外展示</span>
+          </div>
+        )}
         {retouchedDownloadList.length > 0 ? (
-          <UiButton type="secondary" loading={downloading} onClick={() => void handleDownloadAll()}>
-            {downloadedCount ? `已开始下载 ${downloadedCount} 张` : `全部下载（${retouchedDownloadList.length}）`}
+          <UiButton loading={downloading} onClick={() => void handleDownloadAll()}>
+            {downloadedCount ? `已开始下载 ${downloadedCount} 张` : `全部下载精修图（${retouchedDownloadList.length}）`}
           </UiButton>
         ) : null}
       </div>
@@ -569,44 +581,88 @@ export function RetouchedPhotosPanelV2(p: {
       {previewError ? <UiAlertBar tone="danger" label="预览提示">{previewError}</UiAlertBar> : null}
       {p.unavailableEditReason && !p.edit ? <p className="nj-prod-hint">{p.unavailableEditReason}</p> : null}
 
-      <div className="nj-prod-retouched-grid">
-        {RETOUCHED_ROLE_LIST.map(({ role, label }) => {
-          const list = p.images.filter(x => x.role === role);
-          return (
-            <div key={role} className={`nj-prod-photo-group${list.length >= 3 ? ' is-wide' : ''}`}>
-              <span className="nj-prod-photo-group-label">{label}{role === 'MAIN' ? '（单张）' : ''}</span>
-              <div className="nj-prod-photo-row">
-                {list.map(img => renderTile(img, role))}
-                {renderAddTile(role)}
-                {!p.edit && list.length === 0 ? <span className="nj-prod-hint">暂无</span> : null}
-              </div>
-            </div>
-          );
-        })}
+      <div className="nj-prod-retouched-top-grid">
+        <div className="nj-prod-media-card">
+          <div className="nj-prod-media-card-head">
+            <span className="nj-prod-media-card-title">主图</span>
+            <span className="nj-prod-hint">封面 · 限 1 张</span>
+          </div>
+          <div className="nj-prod-photo-row" style={{ alignItems: 'center' }}>
+            {mainImages.map(img => renderTile(img, 'MAIN', '主图'))}
+            {mainImages.length === 0 ? renderAddTile('MAIN', null, '添加主图') : null}
+            {mainImages.length > 0 ? (
+              <span className="nj-prod-hint" style={{ maxWidth: 132 }}>点击放大预览，右上角可替换或删除</span>
+            ) : !p.edit ? (
+              <span className="nj-prod-hint">暂无主图</span>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="nj-prod-media-card">
+          <div className="nj-prod-media-card-head">
+            <span className="nj-prod-media-card-title">白底图</span>
+            <span className="nj-prod-hint">{whiteImages.length > 0 ? `已传 ${whiteImages.length} 张` : '支持多张'}</span>
+          </div>
+          <div className="nj-prod-photo-row">
+            {whiteImages.map((img, i) => renderTile(img, 'WHITE_BACKGROUND', `白底 ${i + 1}`))}
+            {renderAddTile('WHITE_BACKGROUND', null, '添加白底图')}
+            {!p.edit && whiteImages.length === 0 ? <span className="nj-prod-hint">暂无白底图</span> : null}
+          </div>
+        </div>
+
+        <div className="nj-prod-media-card">
+          <div className="nj-prod-media-card-head">
+            <span className="nj-prod-media-card-title">吊牌图</span>
+            <span className="nj-prod-hint">{tagImages.length > 0 ? `已传 ${tagImages.length} 张` : '支持多张'}</span>
+          </div>
+          <div className="nj-prod-photo-row">
+            {tagImages.map((img, i) => renderTile(img, 'HANG_TAG', `吊牌 ${i + 1}`))}
+            {renderAddTile('HANG_TAG', null, '添加吊牌图')}
+            {!p.edit && tagImages.length === 0 ? <span className="nj-prod-hint">暂无吊牌图</span> : null}
+          </div>
+        </div>
+      </div>
+
+      <div className="nj-prod-media-card">
+        <div className="nj-prod-media-card-head">
+          <span className="nj-prod-media-card-title">详情图</span>
+          <span className="nj-prod-hint">{detailImages.length > 0 ? `已传 ${detailImages.length} 张 · 按展示顺序排列` : '支持多选批量上传'}</span>
+        </div>
+        <div className="nj-prod-photo-row">
+          {detailImages.map((img, i) => renderTile(img, 'DETAIL', `详情 ${i + 1}`))}
+          {renderAddTile('DETAIL', null, '添加详情图', '支持多选上传')}
+          {!p.edit && detailImages.length === 0 ? <span className="nj-prod-hint">暂无详情图</span> : null}
+        </div>
       </div>
 
       {p.colors !== null ? (
-        <div className="nj-prod-photo-group">
-          <span className="nj-prod-photo-group-label">精修颜色图</span>
+        <div className="nj-prod-media-card">
+          <div className="nj-prod-media-card-head">
+            <span className="nj-prod-media-card-title">精修颜色图</span>
+            <span className="nj-prod-hint">按已选颜色 · 一色一图</span>
+          </div>
           {colors.length === 0 ? (
             <div className="nj-prod-inline-row">
               <span className="nj-prod-hint">{p.edit ? '尚未选择颜色，' : '暂无颜色配置'}</span>
               {p.edit && p.onPickColors ? (
-                <UiButton type="text" onClick={p.onPickColors}>去「规格与条码」选颜色</UiButton>
+                <UiButton type="text" className="nj-prod-label-action" onClick={p.onPickColors}>去「商品与规格」选颜色</UiButton>
               ) : null}
             </div>
           ) : (
-            <div className="nj-prod-photo-row" style={{ gap: 12 }}>
+            <div className="nj-prod-photo-row">
               {colors.map(color => {
                 const list = p.images.filter(x => x.role === 'COLOR' && x.colorId === color.id);
-                return (
-                  <div key={color.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <span className="nj-prod-hint" style={{ color: 'var(--nj-color-text-secondary)', fontWeight: 500 }}>{color.label}</span>
-                    <div className="nj-prod-photo-row">
-                      {list.length > 0 ? list.map(img => renderTile(img, 'COLOR')) : (p.edit ? renderAddTile('COLOR', color.id) : <span className="nj-prod-hint">暂无</span>)}
-                    </div>
-                  </div>
-                );
+                return list.length > 0
+                  ? list.map(img => renderTile(img, 'COLOR', color.label))
+                  : (p.edit
+                      ? <div key={color.id}>{renderAddTile('COLOR', color.id, color.label, '上传精修色图')}</div>
+                      : (
+                        <div key={color.id} className="nj-prod-photo-add" style={{ cursor: 'default' }}>
+                          <span className="nj-prod-swatch-dot" style={{ background: resolveColorSwatchHex(color.label) }} aria-hidden="true" />
+                          <span>{color.label}</span>
+                          <span className="nj-prod-photo-add-sub">暂无</span>
+                        </div>
+                      ));
               })}
             </div>
           )}
@@ -614,16 +670,20 @@ export function RetouchedPhotosPanelV2(p: {
       ) : null}
 
       {unclassified.length > 0 ? (
-        <div className="nj-prod-photo-group">
-          <span className="nj-prod-photo-group-label">未分类图片</span>
-          <div className="nj-prod-photo-row">{unclassified.map(img => renderTile(img, null))}</div>
+        <div className="nj-prod-media-card">
+          <div className="nj-prod-media-card-head">
+            <span className="nj-prod-media-card-title">未分类图片</span>
+          </div>
+          <div className="nj-prod-photo-row">{unclassified.map((img, i) => renderTile(img, null, `未分类 ${i + 1}`))}</div>
         </div>
       ) : null}
 
       {unmatchedColors.length > 0 ? (
-        <div className="nj-prod-photo-group">
-          <span className="nj-prod-photo-group-label">{p.colors === null ? '颜色图（未分组）' : '未对应当前颜色的图片'}</span>
-          <div className="nj-prod-photo-row">{unmatchedColors.map(img => renderTile(img, 'COLOR'))}</div>
+        <div className="nj-prod-media-card">
+          <div className="nj-prod-media-card-head">
+            <span className="nj-prod-media-card-title">{p.colors === null ? '颜色图（未分组）' : '未对应当前颜色的图片'}</span>
+          </div>
+          <div className="nj-prod-photo-row">{unmatchedColors.map((img, i) => renderTile(img, 'COLOR', img.label || `颜色图 ${i + 1}`))}</div>
         </div>
       ) : null}
 
@@ -658,6 +718,7 @@ export function MobileColorPhotosPanelV2(p: {
   productId: string | null;
   baseUrl?: string;
   canEdit: boolean;
+  topBarLeft?: ReactNode;
   onAccessFailure?: (kind: 'unauthenticated' | 'forbidden') => void;
   onSummaryChange?: (summary: MobilePhotoSummary) => void;
 }) {
@@ -757,115 +818,18 @@ export function MobileColorPhotosPanelV2(p: {
   };
 
   const doneCount = data ? data.colors.filter(c => c.isComplete).length : 0;
-  type ColorRow = ProductColorPhotosDto['colors'][number];
-
-  const columns: UiDataColumn<ColorRow>[] = [
-    {
-      key: 'color',
-      header: '颜色',
-      render: c => {
-        const total = (c.front ? 1 : 0) + (c.back ? 1 : 0) + (c.hangTag ? 1 : 0) + c.details.length;
-        return (
-          <div>
-            <div style={{ fontWeight: 500 }}>{c.colorName}</div>
-            <div className="nj-prod-inline-row" style={{ marginTop: 4, gap: 4 }}>
-              <UiStatusTag
-                tone={c.isComplete ? 'success' : total > 0 ? 'warning' : 'neutral'}
-                label={c.isComplete ? '已拍齐' : total > 0 ? '待补拍' : '未拍'}
-              />
-              <span className="nj-prod-hint">{total}张</span>
-            </div>
-          </div>
-        );
-      },
-    },
-    ...FIXED_MOBILE_SLOTS.map(({ slot, label, key }): UiDataColumn<ColorRow> => ({
-      key: slot,
-      header: `${label} (1)`,
-      render: c => {
-        const photo = c[key];
-        const isBusy = busyKey === `${c.colorId}:${slot}` || (photo && busyKey === `del:${photo.id}`);
-        if (isBusy) {
-          return <div className="nj-prod-photo-add" style={{ width: 66, height: 66, cursor: 'default' }}>处理中…</div>;
-        }
-        if (photo) {
-          return (
-            <div className="nj-prod-photo-slot-col">
-              <div className="nj-prod-photo-slot-box">
-                <img src={photo.thumbnailUrl} alt={`${c.colorName} ${label}`} onClick={() => setPreviewUrl(photo.originalUrl)} />
-              </div>
-              {p.canEdit ? (
-                <div className="nj-prod-photo-slot-actions">
-                  <label style={{ color: 'var(--nj-color-primary)' }}>
-                    替换
-                    <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e => { void handleUpload(c.colorId, slot, e.target.files); e.target.value = ''; }} />
-                  </label>
-                  <button type="button" style={{ color: 'var(--nj-color-error-text)' }} onClick={() => void handleDelete(photo)}>删除</button>
-                </div>
-              ) : null}
-            </div>
-          );
-        }
-        if (p.canEdit) {
-          return (
-            <label className="nj-prod-photo-add" style={{ width: 66, height: 66 }}>
-              <span>+ 添加</span>
-              <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e => { void handleUpload(c.colorId, slot, e.target.files); e.target.value = ''; }} />
-            </label>
-          );
-        }
-        return <span className="nj-prod-hint">暂无</span>;
-      },
-    })),
-    {
-      key: 'details',
-      header: '细节图（3~5 张）',
-      render: c => (
-        <div className="nj-prod-photo-row">
-          {c.details.map((d, idx) => (
-            <div key={d.id} className="nj-prod-photo-slot-col">
-              <div className="nj-prod-photo-slot-box">
-                <img src={d.thumbnailUrl} alt={`${c.colorName} 细节图 ${idx + 1}`} onClick={() => setPreviewUrl(d.originalUrl)} />
-                {busyKey === `del:${d.id}` ? <span className="nj-prod-photo-uploading">删除中</span> : null}
-              </div>
-              {p.canEdit ? (
-                <div className="nj-prod-photo-slot-actions" style={{ justifyContent: 'center' }}>
-                  <button type="button" style={{ color: 'var(--nj-color-error-text)' }} onClick={() => void handleDelete(d)}>删除</button>
-                </div>
-              ) : null}
-            </div>
-          ))}
-          {busyKey === `${c.colorId}:DETAIL` ? (
-            <div className="nj-prod-photo-add" style={{ width: 66, height: 66, cursor: 'default' }}>上传中…</div>
-          ) : null}
-          {p.canEdit && c.details.length < 5 ? (
-            <label className="nj-prod-photo-add" style={{ width: 66, height: 66 }}>
-              <span>+ 添加</span>
-              <span style={{ fontSize: 10 }}>{c.details.length}/5</span>
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                multiple
-                hidden
-                onChange={e => { void handleUpload(c.colorId, 'DETAIL', e.target.files, 5 - c.details.length); e.target.value = ''; }}
-              />
-            </label>
-          ) : null}
-          {!p.canEdit && c.details.length === 0 ? <span className="nj-prod-hint">暂无细节图</span> : null}
-        </div>
-      ),
-    },
-  ];
 
   return (
     <div className="nj-prod-media-block">
-      <div className="nj-prod-sec-head">
-        <div className="nj-prod-inline-row">
-          <h4 className="nj-prod-sec-title">手机实拍图（按颜色）</h4>
-          <span className="nj-prod-hint">内部拍照{data ? ` · 共 ${data.colors.length} 色，${doneCount} 色已拍齐` : ''}</span>
-        </div>
+      <div className="nj-prod-media-toolbar">
+        {p.topBarLeft ?? (
+          <div className="nj-prod-inline-row">
+            <h4 className="nj-prod-sec-title">手机实拍图（按颜色）</h4>
+            <span className="nj-prod-hint">内部拍照{data ? ` · 共 ${data.colors.length} 色，${doneCount} 色已拍齐` : ''}</span>
+          </div>
+        )}
         {p.canEdit ? (
-          <UiButton type="secondary" onClick={() => void copyUniversalLink()}>
+          <UiButton onClick={() => void copyUniversalLink()}>
             {copyStatus || '复制通用手机拍照链接（发微信）'}
           </UiButton>
         ) : null}
@@ -878,15 +842,134 @@ export function MobileColorPhotosPanelV2(p: {
       ) : loading && !data ? (
         <p className="nj-prod-hint">正在读取手机实拍图…</p>
       ) : !data || !data.colors.length ? (
-        <p className="nj-prod-hint">当前商品尚未生成颜色规格，请先在上方选择颜色并保存。</p>
+        <p className="nj-prod-hint">当前商品尚未生成颜色规格，请先在「商品与规格」选择颜色并保存。</p>
       ) : (
-        <div className="nj-prod-table-box">
-          <UiDataTable<ColorRow>
-            ariaLabel="手机实拍图按颜色表"
-            columns={columns}
-            rows={data.colors}
-            rowKey={row => row.colorId}
-          />
+        <div className="nj-prod-mobile-list" aria-label="手机实拍图按颜色卡片">
+          {data.colors.map(c => {
+            const total = (c.front ? 1 : 0) + (c.back ? 1 : 0) + (c.hangTag ? 1 : 0) + c.details.length;
+            return (
+              <div key={c.colorId} className="nj-prod-mobile-card">
+                <div className="nj-prod-mobile-card-head">
+                  <div className="nj-prod-inline-row">
+                    <span className="nj-prod-swatch-dot" style={{ background: resolveColorSwatchHex(c.colorName) }} aria-hidden="true" />
+                    <span className="nj-prod-media-card-title">{c.colorName}</span>
+                    <UiStatusTag
+                      tone={c.isComplete ? 'success' : total > 0 ? 'warning' : 'neutral'}
+                      label={c.isComplete ? `已拍齐 ${total} 张` : total > 0 ? `待补拍 · ${total} 张` : '待拍照 · 0 张'}
+                    />
+                  </div>
+                  <span className="nj-prod-hint">
+                    {total === 0
+                      ? '可用微信打开右上角链接，手机拍完自动回传到这里'
+                      : `定拍 3 机位（正面 / 背面 / 吊牌） · 细节图 ${c.details.length}/5 张`}
+                  </span>
+                </div>
+
+                <div className="nj-prod-mobile-card-body">
+                  {FIXED_MOBILE_SLOTS.map(({ slot, label, key }) => {
+                    const photo = c[key];
+                    const isBusy = busyKey === `${c.colorId}:${slot}` || (photo && busyKey === `del:${photo.id}`);
+                    if (isBusy) {
+                      return <div key={slot} className="nj-prod-photo-add is-mobile" style={{ cursor: 'default' }}>处理中…</div>;
+                    }
+                    if (photo) {
+                      return (
+                        <div key={slot} className="nj-prod-photo-tile is-mobile">
+                          <img src={photo.thumbnailUrl} alt={`${c.colorName} ${label}`} onClick={() => setPreviewUrl(photo.originalUrl)} />
+                          <span className="nj-prod-photo-badge">{label}</span>
+                          {p.canEdit ? (
+                            <Dropdown
+                              trigger="click"
+                              position="br"
+                              droplist={
+                                <Menu className="nj-theme nj-action-menu">
+                                  <Menu.Item key="view" onClick={() => setPreviewUrl(photo.originalUrl)}>查看大图</Menu.Item>
+                                  <Menu.Item key="replace">
+                                    <label style={{ display: 'block', cursor: 'pointer', width: '100%' }}>
+                                      替换图片
+                                      <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e => { void handleUpload(c.colorId, slot, e.target.files); e.target.value = ''; }} />
+                                    </label>
+                                  </Menu.Item>
+                                  <Menu.Item key="del" className="nj-action-menu__danger" onClick={() => void handleDelete(photo)}>删除</Menu.Item>
+                                </Menu>
+                              }
+                            >
+                              <button type="button" className="nj-prod-photo-more" aria-label={`${c.colorName} ${label}操作`}>···</button>
+                            </Dropdown>
+                          ) : null}
+                        </div>
+                      );
+                    }
+                    if (p.canEdit) {
+                      return (
+                        <label key={slot} className="nj-prod-photo-add is-mobile">
+                          <span className="nj-prod-photo-add-plus" aria-hidden="true">+</span>
+                          <span>{label}</span>
+                          <span className="nj-prod-photo-add-sub">必拍 1 张</span>
+                          <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e => { void handleUpload(c.colorId, slot, e.target.files); e.target.value = ''; }} />
+                        </label>
+                      );
+                    }
+                    return (
+                      <div key={slot} className="nj-prod-photo-add is-mobile" style={{ cursor: 'default' }}>
+                        <span>{label}</span>
+                        <span className="nj-prod-photo-add-sub">未拍</span>
+                      </div>
+                    );
+                  })}
+
+                  <span className="nj-prod-mobile-sep" aria-hidden="true" />
+
+                  {c.details.map((d, idx) => (
+                    <div key={d.id} className="nj-prod-photo-tile is-mobile">
+                      <img src={d.thumbnailUrl} alt={`${c.colorName} 细节 ${idx + 1}`} onClick={() => setPreviewUrl(d.originalUrl)} />
+                      <span className="nj-prod-photo-badge">细节 {idx + 1}</span>
+                      {busyKey === `del:${d.id}` ? <span className="nj-prod-photo-uploading">删除中</span> : null}
+                      {p.canEdit ? (
+                        <Dropdown
+                          trigger="click"
+                          position="br"
+                          droplist={
+                            <Menu className="nj-theme nj-action-menu">
+                              <Menu.Item key="view" onClick={() => setPreviewUrl(d.originalUrl)}>查看大图</Menu.Item>
+                              <Menu.Item key="del" className="nj-action-menu__danger" onClick={() => void handleDelete(d)}>删除</Menu.Item>
+                            </Menu>
+                          }
+                        >
+                          <button type="button" className="nj-prod-photo-more" aria-label={`${c.colorName} 细节 ${idx + 1}操作`}>···</button>
+                        </Dropdown>
+                      ) : null}
+                    </div>
+                  ))}
+
+                  {busyKey === `${c.colorId}:DETAIL` ? (
+                    <div className="nj-prod-photo-add is-mobile" style={{ cursor: 'default' }}>上传中…</div>
+                  ) : null}
+
+                  {p.canEdit && c.details.length < 5 ? (
+                    <label className="nj-prod-photo-add is-mobile">
+                      <span className="nj-prod-photo-add-plus" aria-hidden="true">+</span>
+                      <span>细节图</span>
+                      <span className="nj-prod-photo-add-sub">{c.details.length} / 5</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        multiple
+                        hidden
+                        onChange={e => { void handleUpload(c.colorId, 'DETAIL', e.target.files, 5 - c.details.length); e.target.value = ''; }}
+                      />
+                    </label>
+                  ) : null}
+
+                  {c.details.length === 0 ? (
+                    <span className="nj-prod-hint" style={{ maxWidth: 280 }}>
+                      建议拍摄领口、面料纹理、袖口或五金拉链（3~5 张），方便门店看货与生成精修图。
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 

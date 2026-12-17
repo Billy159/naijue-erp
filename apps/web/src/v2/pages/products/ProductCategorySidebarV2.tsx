@@ -1,6 +1,6 @@
 import './products.css';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { Dropdown, Input, Menu } from '@arco-design/web-react';
+import { Dropdown, Menu } from '@arco-design/web-react';
 import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import {
@@ -284,7 +284,7 @@ export function CategoryActionModalV2(p: {
         </>
       }
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="td-doc-meta nj-prod-form-surface" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {p.modal?.kind === 'delete' ? (
           <p style={{ margin: 0 }}>
             分类「{p.modal.item.name}」若还有商品或下级分类将无法删除。确定删除吗？
@@ -298,8 +298,8 @@ export function CategoryActionModalV2(p: {
             ) : null}
             <div className="nj-prod-field">
               <span className="nj-prod-label"><span>分类名称<i className="nj-prod-req">*</i></span></span>
-              <Input
-                className="nj-prod-input"
+              <UiFilterInput
+                allowClear={false}
                 value={p.nameInput}
                 maxLength={40}
                 autoFocus
@@ -383,38 +383,38 @@ export function ProductCategorySidebarV2(p: {
           {managing ? (
             <>
               {maint.canCreate ? (
-                <button
-                  type="button"
-                  className="nj-prod-tree-icon-btn"
+                <UiButton
+                  type="text"
+                  className="nj-prod-tree-op"
                   disabled={maint.busy}
                   onClick={() => maint.openCreate(null)}
                 >
                   + 新增
-                </button>
+                </UiButton>
               ) : null}
               {maint.canUndoOrder ? (
-                <button
-                  type="button"
-                  className="nj-prod-tree-icon-btn"
+                <UiButton
+                  type="text"
+                  className="nj-prod-tree-op"
                   disabled={maint.busy}
                   onClick={maint.undoLastOrder}
                 >
                   撤销
-                </button>
+                </UiButton>
               ) : null}
-              <button
-                type="button"
-                className="nj-prod-tree-icon-btn is-done"
+              <UiButton
+                type="text"
+                className="nj-prod-tree-op is-done"
                 disabled={maint.busy}
                 onClick={() => { setManaging(false); maint.setNotice(null); maint.setDragId(null); maint.setDropHint(null); }}
               >
                 完成
-              </button>
+              </UiButton>
             </>
           ) : p.onCollapse ? (
-            <button
-              type="button"
-              className="nj-prod-tree-icon-btn is-muted"
+            <UiButton
+              type="text"
+              className="nj-prod-tree-op is-muted"
               title="收起分类树"
               aria-label="收起分类树"
               onClick={p.onCollapse}
@@ -422,7 +422,7 @@ export function ProductCategorySidebarV2(p: {
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="m15 18-6-6 6-6" />
               </svg>
-            </button>
+            </UiButton>
           ) : null}
         </div>
       </div>

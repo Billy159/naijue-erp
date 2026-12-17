@@ -7,6 +7,11 @@ import { CATALOGUE_PRICE_KEYS } from '../../../packages/application/src/catalogu
 import { categoryTreeIndex } from '../src/product-categories/tree-model.ts';
 import { resolveV2Hash } from '../src/v2/app/route-registry-core.ts';
 import {
+  extractDefaultSystemItemCode,
+  isSuitCategoryPath,
+  resolveColorSwatchHex,
+  validateCreateRequiredFields,
+  previewSkuBarcode,
   PRODUCTS_V2_ROUTE_SPECS,
   PRODUCT_BASE_FIELD_ORDER,
   PRODUCT_PRICE_FIELDS,
@@ -30,7 +35,70 @@ import {
   shapeOptionsForCategoryPath,
 } from '../src/v2/pages/products/routes-core.ts';
 
-test('PRODUCTS_V2_ROUTE_SPECS resolves products, categories, settings, and barcode-schemes without hijacking label-printing', () => {
+test('product create helpers normalize defaults and barcode previews', () => {
+  assert.equal(extractDefaultSystemItemCode(' ABC-1234567 '), '1234567');
+  assert.equal(extractDefaultSystemItemCode('123456'), null);
+  assert.equal(extractDefaultSystemItemCode('ABC123456X'), null);
+  assert.equal(isSuitCategoryPath(['男装', '西服', '单西']), true);
+  assert.equal(isSuitCategoryPath(['衬衫']), false);
+  assert.equal(resolveColorSwatchHex('藏青'), '#243b63');
+  assert.match(resolveColorSwatchHex('特别色'), /^hsl\(/);
+  assert.deepEqual(
+    validateCreateRequiredFields(
+      {
+        productCode: '968KZ5399265',
+        name: '修身西裤',
+        categoryId: 'cat-1',
+        year: 2026,
+        supplierId: 'sup-1',
+        seasonIds: [],
+        systemItemCode: '5399265',
+      },
+      true,
+    ),
+    ['季节'],
+  );
+  assert.deepEqual(
+    validateCreateRequiredFields(
+      {
+        productCode: '',
+        name: '',
+        categoryId: '',
+        year: null,
+        supplierId: null,
+        seasonIds: [],
+        systemItemCode: null,
+      },
+      true,
+    ),
+    ['款号', '商品名称', '商品分类', '年份', '供应商', '季节', '系统货号'],
+  );
+  assert.deepEqual(validateCreateRequiredFields({ seasonIds: [] }, false), []);
+  const base = { systemItemCode: '1234567', colorCode: '01', fitCode: '2', sizeCode: '165' };
+  assert.equal(previewSkuBarcode({ ...base, schemeId: BARCODE_SCHEMES.y2023 }), '9123456701165');
+  assert.equal(previewSkuBarcode({ ...base, schemeId: BARCODE_SCHEMES.y2026 }), '52123456701165');
+  assert.equal(previewSkuBarcode({ ...base, sizeCode: '900', schemeId: BARCODE_SCHEMES.y2023 }), null);
+});
+
+test('unified redesign guard: no custom grey inputs, no summary strip, 3-tab drawer, UiMoneyInput & UiSwitch adopted', () => {
+  const prodDir = path.join(process.cwd(), 'apps/web/src/v2/pages/products');
+  const cssSrc = fs.readFileSync(path.join(prodDir, 'products.css'), 'utf8');
+  const drawerSrc = fs.readFileSync(path.join(prodDir, 'ProductWorkbenchDrawerV2.tsx'), 'utf8');
+  const panelsSrc = fs.readFileSync(path.join(prodDir, 'CataloguePanelsV2.tsx'), 'utf8');
+  const sidebarSrc = fs.readFileSync(path.join(prodDir, 'ProductCategorySidebarV2.tsx'), 'utf8');
+  const barcodeSrc = fs.readFileSync(path.join(prodDir, 'ProductBarcodesStockV2.tsx'), 'utf8');
+  const mediaSrc = fs.readFileSync(path.join(prodDir, 'ProductMediaPanelsV2.tsx'), 'utf8');
+
+  assert.ok(!cssSrc.includes('.nj-prod-input'), 'custom grey .nj-prod-input must stay deleted');
+  assert.ok(!drawerSrc.includes('nj-prod-summary-strip'), 'redundant summary strip must stay deleted');
+  assert.ok(drawerSrc.includes('UiMoneyInput') && drawerSrc.includes('UiSwitch') && drawerSrc.includes('UiSegmented'), 'drawer must reuse public V2 controls');
+  assert.ok(panelsSrc.includes('UiSwitch') && !panelsSrc.includes('UiCheckbox'), 'dictionary modal must use UiSwitch');
+  assert.ok(!sidebarSrc.includes('nj-prod-tree-icon-btn'), 'category sidebar must use UiButton');
+  assert.ok(!barcodeSrc.includes('历史 / 兼容条码'), 'barcode table must not render a dedicated old-barcode column');
+  assert.ok(mediaSrc.includes('nj-prod-mobile-card'), 'mobile real photos must use compact per-color cards');
+});
+
+ test('PRODUCTS_V2_ROUTE_SPECS resolves products, categories, settings, and barcode-schemes without hijacking label-printing', () => {
   assert.deepEqual(parseProductsHash('#products'), { mode: 'list' });
   assert.deepEqual(parseProductsHash('#products/new'), { mode: 'create' });
   assert.deepEqual(parseProductsHash('#products/edit/prod-1'), { mode: 'edit', id: 'prod-1' });
