@@ -48,8 +48,56 @@ test("beijingClock identifies Sunday and last day of month in UTC+8", () => {
   assert.equal(sunClock.dayOfWeek, 0);
   assert.equal(sunClock.isLastDayOfMonth, false);
 
-  // Cross-midnight catch-up: pushTime=23:30, restart at next day 00:10 Beijing (40 min late)
-  const crossMidnightNow = new Date("2026-12-31T16:10:00.000Z"); // 2027-01-01 00:10 Beijing
+  // T+1 noon daily schedule: 2026-12-17 12:05 Beijing -> reports yesterday 2026-12-16
+  const thuNoon = new Date("2026-12-17T04:05:00.000Z"); // 2026-12-17 12:05 Beijing (Thursday)
+  const dailyOnly = findDueScheduledPeriods(thuNoon, "12:00", {
+    dailyEnabled: true,
+    weeklyEnabled: true,
+    monthlyEnabled: true,
+  }, 120);
+  assert.equal(dailyOnly.length, 1);
+  assert.equal(dailyOnly[0]?.mode, "DAY");
+  assert.equal(dailyOnly[0]?.periodKey, "2026-12-16");
+
+  // Monday 12:00 Beijing -> yesterday (Sunday) daily + last Mon..Sun weekly
+  const monNoon = new Date("2026-12-14T04:00:00.000Z"); // 2026-12-14 12:00 Beijing (Monday)
+  const monDue = findDueScheduledPeriods(monNoon, "12:00", {
+    dailyEnabled: true,
+    weeklyEnabled: true,
+    monthlyEnabled: true,
+  }, 120);
+  assert.equal(monDue.length, 2);
+  assert.equal(monDue[0]?.mode, "DAY");
+  assert.equal(monDue[0]?.periodKey, "2026-12-13");
+  assert.equal(monDue[1]?.mode, "WEEK");
+  assert.equal(monDue[1]?.dateFrom, "2026-12-07");
+  assert.equal(monDue[1]?.dateTo, "2026-12-13");
+
+  // 1st of month 12:00 Beijing (cross-year 2027-01-01) -> Dec 31 daily + full Dec monthly
+  const jan1Noon = new Date("2027-01-01T04:05:00.000Z"); // 2027-01-01 12:05 Beijing (Friday)
+  const jan1Due = findDueScheduledPeriods(jan1Noon, "12:00", {
+    dailyEnabled: true,
+    weeklyEnabled: true,
+    monthlyEnabled: true,
+  }, 120);
+  assert.equal(jan1Due.length, 2);
+  assert.equal(jan1Due[0]?.mode, "DAY");
+  assert.equal(jan1Due[0]?.periodKey, "2026-12-31");
+  assert.equal(jan1Due[1]?.mode, "MONTH");
+  assert.equal(jan1Due[1]?.periodKey, "2026-12");
+
+  // Leap year March 1st 12:00 -> Feb 29 daily + full 2024-02 monthly
+  const mar1Leap = new Date("2024-03-01T04:00:00.000Z");
+  const leapDue = findDueScheduledPeriods(mar1Leap, "12:00", {
+    dailyEnabled: true,
+    weeklyEnabled: false,
+    monthlyEnabled: true,
+  }, 120);
+  assert.equal(leapDue[0]?.periodKey, "2024-02-29");
+  assert.equal(leapDue[1]?.periodKey, "2024-02");
+
+  // Cross-midnight catch-up: pushTime=23:30 on 2027-01-01, restart at 2027-01-02 00:10 Beijing (40 min late) -> still reports T-1 (2026-12-31 & 2026-12)
+  const crossMidnightNow = new Date("2027-01-01T16:10:00.000Z"); // 2027-01-02 00:10 Beijing
   const due = findDueScheduledPeriods(crossMidnightNow, "23:30", {
     dailyEnabled: true,
     weeklyEnabled: false,
@@ -182,4 +230,28 @@ test("PostgresSalesPerformanceStore honors multi-role staff (FINANCE+SALESPERSON
   } as never, { now: () => new Date("2026-12-15T14:00:00.000Z") });
   await adminStore.queryWecomPreview({ accountId, hallId: null }, { mode: "MONTH", date: "2026-12" });
   assert.deepEqual(streakParams[0], ["2026-12-15"]);
+
+  // When posterRenderer is configured (production), pushManual sends ONLY 1 image message (no template_card)
+  const sentPayloads: unknown[] = [];
+  const imageOnlyStore = new PostgresSalesPerformanceStore({
+    connect: async () => ({
+      query: async (sql: string) => {
+        if (sql.includes("sales_performance:identity")) return { rows: [{ account_id: accountId, login_enabled: true, role: "ADMIN", roles: ["ADMIN"], employment_status: "在职", hall_id: null, hall_enabled: null }] };
+        if (sql.includes("sales_performance:ready") || sql.includes("standard_business_ready")) return { rows: [{ ready: true, snapshot_at: new Date("2026-12-17T04:00:00.000Z") }] };
+        if (sql.includes("sales_performance_wecom_config")) return { rows: [{ webhook_url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test12345678", daily_enabled: true, weekly_enabled: true, monthly_enabled: true, push_time: "12:00", updated_at: new Date().toISOString() }] };
+        if (sql.includes("sales_performance_wecom_log")) return { rows: [{ has_sending: false }], rowCount: 1 };
+        return { rows: [] };
+      },
+      release: () => {},
+    }),
+  } as never, {
+    now: () => new Date("2026-12-17T04:00:00.000Z"),
+    posterRenderer: async () => Buffer.from("fake-png-bytes"),
+    sender: async (_url, payload) => { sentPayloads.push(payload); return { ok: true, errorMessage: null }; },
+  });
+  const pushRes = await imageOnlyStore.pushManual({ accountId, hallId: null }, { mode: "DAY", date: "2026-12-16" });
+  assert.equal(pushRes.status, "SENT");
+  assert.equal(sentPayloads.length, 1);
+  assert.ok(Array.isArray(sentPayloads[0]) && sentPayloads[0].length === 1);
+  assert.equal((sentPayloads[0] as Array<{ msgtype: string }>)[0]?.msgtype, "image");
 });

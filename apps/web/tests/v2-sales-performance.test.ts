@@ -452,7 +452,7 @@ test('WeCom status description and manual push guard protect against unsaved web
   };
   const st = describeWecomStatus(settings);
   assert.equal(st.tone, 'danger');
-  assert.equal(st.scheduleText, '已启用（每日 / 月末 22:00）');
+  assert.equal(st.scheduleText, '已启用（每日 / 每月1日 22:00）');
   assert.equal(st.lastFailedReason, '网络超时');
 
   const report = makeReport([makeRow()]);

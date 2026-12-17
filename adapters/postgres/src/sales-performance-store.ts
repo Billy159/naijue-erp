@@ -42,7 +42,7 @@ async function sendOneWecomMessage(webhookUrl: string, msg: WecomWebhookMessage)
 }
 export async function defaultWecomWebhookSender(webhookUrl: string, payload: WecomWebhookPayload): Promise<{ ok: boolean; errorMessage: string | null }> {
   const list: readonly WecomWebhookMessage[] = typeof payload === "string" ? [{ msgtype: "markdown", markdown: { content: payload } }] : Array.isArray(payload) ? payload : [payload as WecomWebhookMessage];
-  for (let i = 0; i < list.length; i++) { const res = await sendOneWecomMessage(webhookUrl, list[i]!); if (!res.ok) return { ok: false, errorMessage: i > 0 ? `摘要卡已发送，战报长图发送失败：${res.errorMessage}` : res.errorMessage }; }
+  for (const msg of list) { const res = await sendOneWecomMessage(webhookUrl, msg); if (!res.ok) return res; }
   return { ok: true, errorMessage: null };
 }
 export interface SalesPerformanceStoreOptions { readonly posterRenderer?: ((data: WecomPosterData) => Promise<Buffer>) | undefined; readonly appOrigin?: string | null | undefined; readonly sender?: WecomWebhookSender | undefined; readonly now?: (() => Date) | undefined; readonly mvccCache?: MvccDomainCache | undefined; }
@@ -193,10 +193,9 @@ export class PostgresSalesPerformanceStore implements SalesPerformanceStorePort 
     return buildWecomSummaryCard(report, insights, { appOrigin: origin ?? this.#appOrigin, cutoffNote, ...(origin ? { brandIconUrl: `${origin}/api/sales/performance/wecom/brand-icon.png` } : {}) });
   }
   async #buildPushMessages(report: SalesPerformanceReport, insights: WecomPushInsights, cutoffNote: string): Promise<readonly WecomWebhookMessage[]> {
-    const card = this.#buildSummaryCard(report, insights, cutoffNote);
-    if (!this.#posterRenderer) return [card];
+    if (!this.#posterRenderer) return [this.#buildSummaryCard(report, insights, cutoffNote)];
     const posterBuf = await this.#posterRenderer(buildWecomPosterData(report, insights, cutoffNote));
-    return [card, { msgtype: 'image', image: { base64: posterBuf.toString('base64'), md5: createHash('md5').update(posterBuf).digest('hex') } }];
+    return [{ msgtype: 'image', image: { base64: posterBuf.toString('base64'), md5: createHash('md5').update(posterBuf).digest('hex') } }];
   }
   async queryWecomPreview(actor: ActorContext, input: { readonly mode?: unknown; readonly date?: unknown }, signal?: AbortSignal): Promise<WecomPushPreviewView> {
     const period = resolvePerformancePeriod(parsePerformanceMode(input.mode ?? 'DAY'), typeof input.date === 'string' ? input.date : null, this.#now());

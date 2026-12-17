@@ -23,7 +23,7 @@ export type SalesPerformanceSortDirection = 'descending' | 'ascending';
 export interface SalesPerformanceSortState { readonly key: SalesPerformanceSortKey; readonly direction: SalesPerformanceSortDirection; }
 export interface CachedHallChoiceInfo { readonly label: string; readonly display: string; readonly closed: boolean; }
 export const DEFAULT_SORT_STATE: SalesPerformanceSortState = Object.freeze({ key: 'netSalesAmount', direction: 'descending' });
-export const PUSH_TIME_OPTIONS = ['18:00', '18:30', '19:00', '19:30', '20:00', '20:30', '21:00', '21:30', '22:00', '22:30', '23:00', '23:30'] as const;
+export const PUSH_TIME_OPTIONS = ['09:00', '09:30', '10:00', '10:30', '11:00', '11:30', '12:00', '12:30', '13:00', '13:30', '14:00', '15:00', '18:00', '19:00', '20:00', '21:00', '22:00', '22:30', '23:00', '23:30'] as const;
 export const MODE_LABELS: Readonly<Record<PerformancePeriodMode, string>> = Object.freeze({ DAY: '每日业绩报告', WEEK: '每周业绩报告', MONTH: '每月业绩报告' });
 export const MODE_SHORT_LABELS: Readonly<Record<PerformancePeriodMode, string>> = Object.freeze({ DAY: '日报', WEEK: '周报', MONTH: '月报' });
 export const canAccessSalesPerformance = (subject: RoleSubject): boolean => canAccessRoute('sales-performance', subject);
@@ -100,7 +100,7 @@ export interface WecomStatusSummary { readonly tone: 'success' | 'neutral' | 'da
 export function describeWecomStatus(settings: WecomPerformanceSettingsView | null): WecomStatusSummary {
   if (!settings) return { tone: 'neutral', scheduleText: '读取中…', lastLogText: null, lastFailedReason: null };
   let scheduleText = '未配置群机器人', scheduled = false;
-  if (settings.webhookConfigured) { const parts = [settings.dailyEnabled && '每日', settings.weeklyEnabled && '周日', settings.monthlyEnabled && '月末'].filter(Boolean) as string[]; scheduled = parts.length > 0; scheduleText = scheduled ? `已启用（${parts.join(' / ')} ${settings.pushTime}）` : '已配置机器人（定时推送已关闭）'; }
+  if (settings.webhookConfigured) { const parts = [settings.dailyEnabled && '每日', settings.weeklyEnabled && '周一', settings.monthlyEnabled && '每月1日'].filter(Boolean) as string[]; scheduled = parts.length > 0; scheduleText = scheduled ? `已启用（${parts.join(' / ')} ${settings.pushTime}）` : '已配置机器人（定时推送已关闭）'; }
   const last = settings.lastLog, lastLogText = last ? `上次 ${formatWecomLogTime(last.createdAt)}（${last.status === 'SENT' ? '成功' : '失败'}）` : null;
   const lastFailedReason = last?.status === 'FAILED' ? (last.errorMessage?.trim() || '发送失败，请检查群机器人地址或网络') : null;
   return { tone: lastFailedReason ? 'danger' : scheduled ? 'success' : 'neutral', scheduleText, lastLogText, lastFailedReason };
