@@ -219,7 +219,7 @@ export async function createPostgresApplicationApi(
     registerPurchaseRoutes(app, { pool, auth, issuer, now: authConfig.now, documentCommands: options.documentCommands, mvccCache });
     registerStocktakeRoutes(app, { pool, auth, issuer, now: authConfig.now, documentCommands: options.documentCommands });
     registerLabelPrintingRoutes(app, { pool, auth, issuer, now: authConfig.now, mvccCache });
-    registerReplenishmentRoutes(app, { pool, auth, now: authConfig.now, transferDependencies, mvccCache });
+    registerReplenishmentRoutes(app, { pool, auth, now: authConfig.now, mvccCache });
     registerDispatchReferenceRoutes(app, { pool, auth, now: authConfig.now, transferDependencies, mvccCache });
     if (colorPhotoOptions !== null) {
       app.register(createProductColorPhotoHttpPlugin(colorPhotoOptions));

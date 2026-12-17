@@ -5,11 +5,10 @@ import type { ProductReadOnlyReader } from '../../../inventory/product-contracts
 import type { ReadScope } from '../../../loading/read-scope.ts';
 import { canViewProductSupplier, canViewProductYear } from '../../../products/product-supplier-visibility.ts';
 import { ReplenishmentHttpError, type ReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
-import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
+import { HttpQueryError } from '../../../transport/http-query.ts';
 import {
   UiAlertBar,
   UiButton,
-  UiDatePicker,
   UiDrawer,
   UiFilterInput,
   UiModal,
@@ -21,33 +20,24 @@ import {
   type UiProductSearchPageResult,
   type UiSizeMatrixRow,
 } from '../../ui/index.ts';
-import { isSameResponsibleHall, orderedResponsibleStaff } from '../../ui/warehouse-region.ts';
 import { groupRetouchedImages } from '../transfer/adapters.ts';
 import {
   buildEditorMatrixSections,
-  buildOrderedStoreChoices,
   countOverStockSizes,
   DEFAULT_EMPTY_SIZES,
   editorRowIdentity,
   formatStockSummaryAttributes,
   loadErpPendingCreate,
   mergeColorRow,
-  readReplenishStaffOptions,
   removeErpPendingCreate,
   saveErpPendingCreate,
-  todayBusinessDate,
   type ReplenishEditorRow,
   type ReplenishRoleCapabilities,
-  type ReplenishStaffOption,
 } from './model.ts';
-import { isSalespersonOnly } from '../../../../../../packages/domain/src/roles.ts';
 import { ReplenishProductSidePanelV2, type ReplenishViewedProductTarget } from './ReplenishProductSidePanelV2.tsx';
-
-const RETAINED_STAFF_PREFIX = '__retained__:';
 
 export function ReplenishCreateDrawerV2(p: {
   principal: AuthenticationPrincipal;
-  httpOptions: HttpQueryOptions;
   caps: ReplenishRoleCapabilities;
   initialPrefill: ReplenishmentOrderDetailDto | null;
   scope: ReadScope;
@@ -59,22 +49,16 @@ export function ReplenishCreateDrawerV2(p: {
   denied: (error: HttpQueryError) => void;
 }) {
   const accountId = p.principal.accountId;
-  const defaultHallId = p.principal.hallId;
-  const defaultAuthorName = p.principal.staffName ?? p.principal.loginName;
-  const isSales = p.caps.isSalesperson;
+  const hallId = p.principal.hallId ?? '';
   const savedPending = useRef(p.initialPrefill ? null : loadErpPendingCreate(accountId)).current;
-
-  const initAuthor = savedPending?.authorName
-    ?? (p.initialPrefill?.authorName && p.initialPrefill.authorName !== '未填写' ? p.initialPrefill.authorName : defaultAuthorName);
-
-  const [businessDate, setBusinessDate] = useState(savedPending?.businessDate ?? p.initialPrefill?.businessDate ?? todayBusinessDate());
-  const [stores, setStores] = useState<readonly ReplenishmentStoreOption[]>([]);
-  const [hallId, setHallId] = useState(savedPending?.hallId ?? p.initialPrefill?.hallId ?? defaultHallId ?? '');
-  const [staffList, setStaffList] = useState<readonly ReplenishStaffOption[]>([]);
+  const [store, setStore] = useState<ReplenishmentStoreOption | null>(null);
   const [staffError, setStaffError] = useState(false);
   const [staffRetry, setStaffRetry] = useState(0);
-  const [selectedStaffId, setSelectedStaffId] = useState<string | null>(() => (initAuthor === defaultAuthorName && p.principal.staffId ? p.principal.staffId : null));
-  const [authorName, setAuthorName] = useState(initAuthor);
+  const [selectedName, setSelectedName] = useState(savedPending?.authorName ?? p.initialPrefill?.authorName ?? p.principal.staffName ?? '');
+  const staffChoices = useMemo(() => (store?.hallId === hallId ? store.staffNames ?? [] : [])
+    .filter(name => name.trim()).map(name => ({ value: name, label: name })), [store, hallId]);
+  const authorName = staffChoices.some(choice => choice.value === selectedName) ? selectedName : '';
+  const canSubmit = p.caps.isSalesperson && Boolean(hallId && authorName) && (!savedPending || savedPending.hallId === hallId);
   const [note, setNote] = useState(savedPending?.note ?? p.initialPrefill?.note ?? '');
   const [rows, setRows] = useState<ReplenishEditorRow[]>(() => savedPending?.rows ?? []);
   const [qtyBySku, setQtyBySku] = useState<Record<string, number>>(() => savedPending?.qtyBySku ?? {});
@@ -83,8 +67,6 @@ export function ReplenishCreateDrawerV2(p: {
   const [submitting, setSubmitting] = useState(false);
   const [pendingSubmit, setPendingSubmit] = useState(() => Boolean(savedPending));
   const [notice, setNotice] = useState<{ tone: 'warning' | 'danger' | 'info'; text: string } | null>(null);
-  const [hallErr, setHallErr] = useState('');
-  const [staffFieldErr, setStaffFieldErr] = useState('');
   const [entryErr, setEntryErr] = useState('');
   const [autoFocusRowKey, setAutoFocusRowKey] = useState<string | undefined>(undefined);
   const [viewProduct, setViewProduct] = useState<ReplenishViewedProductTarget | null>(null);
@@ -105,6 +87,7 @@ export function ReplenishCreateDrawerV2(p: {
   qtyBySkuRef.current = qtyBySku;
   submitLockedRef.current = submitting || pendingSubmit;
 
+  const blockedRetry = pendingSubmit && !submitting && !canSubmit && Boolean(store || staffError);
   const formLocked = submitting || pendingSubmit || specSwitching || prefillLoading;
   const visibleSkus = useMemo(() => new Set(rows.flatMap(r => r.sizes.map(s => s.skuId))), [rows]);
   const totalQty = useMemo(() => Object.entries(qtyBySku).reduce((a, [id, q]) => a + (visibleSkus.has(id) ? q : 0), 0), [qtyBySku, visibleSkus]);
@@ -113,38 +96,24 @@ export function ReplenishCreateDrawerV2(p: {
   const isDirty = rows.length > 0 || note.trim().length > 0 || pendingSubmit;
 
   useEffect(() => { p.onGuardStateChange?.({ dirty: isDirty, writing: submitting || pendingSubmit }); }, [isDirty, submitting, pendingSubmit, p.onGuardStateChange]);
-  useEffect(() => { if (!pendingSubmit) submitKeyRef.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, businessDate, authorName, note, qtyBySku, pendingSubmit]);
+  useEffect(() => { if (!pendingSubmit) submitKeyRef.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }, [hallId, authorName, note, qtyBySku, pendingSubmit]);
 
   useEffect(() => {
-    const s = p.scope.signal;
-    void p.client.listStores(s).then(r => {
-      if (s.aborted) return;
-      setStores(r.stores);
-      setHallId(prev => (prev && (r.stores.some(st => st.hallId === prev) || pendingSubmit) ? prev : (r.stores[0]?.hallId ?? '')));
-    }, err => {
-      if (!s.aborted && err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
-    });
-  }, [p.scope, p.client, p.denied]);
-
-  useEffect(() => {
-    if (!p.scope.active) return;
     const ctrl = new AbortController();
     const signal = AbortSignal.any([p.scope.signal, ctrl.signal]);
     setStaffError(false);
-    void readReplenishStaffOptions(p.httpOptions, p.scope, p.principal, signal).then(items => {
+    void p.client.listStores(signal).then(r => {
       if (signal.aborted) return;
-      setStaffList(items);
-      if (!selectedStaffId && authorName) {
-        const hit = items.find(st => st.name === authorName);
-        if (hit) setSelectedStaffId(hit.id);
-      }
+      const current = r.stores.find(s => s.hallId === hallId);
+      setStore(current ?? null);
+      if (!current) setStaffError(true);
     }).catch(err => {
       if (signal.aborted) return;
       if (err instanceof HttpQueryError && ['unauthenticated', 'forbidden'].includes(err.kind)) p.denied(err);
       else setStaffError(true);
     });
     return () => ctrl.abort();
-  }, [p.httpOptions, p.scope, p.principal, p.denied, staffRetry]);
+  }, [p.client, p.scope, hallId, p.denied, staffRetry]);
 
   // Hydrate missing product specs for recovered pending drafts so inline color/fit selectors always show all options.
   useEffect(() => {
@@ -221,34 +190,8 @@ export function ReplenishCreateDrawerV2(p: {
     }, () => {});
   }, [formLocked, p.client, p.scope]);
 
-  const storeChoices = useMemo(() => buildOrderedStoreChoices(stores, defaultHallId), [stores, defaultHallId]);
-  const storeName = stores.find(s => s.hallId === hallId)?.hallName ?? '';
   const { sections, rowByKey, skuIdsByRowAndSize } = useMemo(() => buildEditorMatrixSections(rows, qtyBySku), [rows, qtyBySku]);
   const focusProductInput = useCallback(() => { requestAnimationFrame(() => { entryInputRef.current?.focus({ preventScroll: true }); entryInputRef.current?.select(); }); }, []);
-
-  const isSalesOnly = isSalespersonOnly(p.principal);
-  const staffScope = useMemo(() => (isSalesOnly && p.principal.hallId ? staffList.filter(st => st.hallId === p.principal.hallId) : staffList), [staffList, isSalesOnly, p.principal.hallId]);
-  const matchedStaff = useMemo(() => {
-    if (selectedStaffId) { const byId = staffScope.find(st => st.id === selectedStaffId); if (byId) return byId; }
-    return authorName ? staffScope.find(st => st.name === authorName) ?? null : null;
-  }, [staffScope, selectedStaffId, authorName]);
-  const selectedStaffValue = matchedStaff ? matchedStaff.id : (authorName ? `${RETAINED_STAFF_PREFIX}${authorName}` : '');
-  const staffChoices = useMemo(() => {
-    const empId = p.principal.staffId, myHallId = p.principal.hallId;
-    const mapped = orderedResponsibleStaff(staffScope, { currentEmployeeId: empId, currentHallId: myHallId }).map(st => {
-      const hallText = st.hallName?.trim() || '总部', recommended = isSameResponsibleHall(st, { currentEmployeeId: empId, currentHallId: myHallId });
-      return { value: st.id, label: st.name, meta: hallText, search: `${st.name} ${hallText}${recommended ? ' 本厅 推荐' : ''}`, ...(recommended ? { badge: '本厅推荐' } : {}) };
-    });
-    return !matchedStaff && authorName ? [{ value: `${RETAINED_STAFF_PREFIX}${authorName}`, label: authorName, meta: '已留存', search: authorName }, ...mapped] : mapped;
-  }, [staffScope, matchedStaff, authorName, p.principal.staffId, p.principal.hallId]);
-
-  const handleStaffChange = (val: string) => {
-    setStaffFieldErr('');
-    if (!val) return;
-    if (val.startsWith(RETAINED_STAFF_PREFIX)) { setSelectedStaffId(null); setAuthorName(val.slice(RETAINED_STAFF_PREFIX.length)); return; }
-    const hit = staffScope.find(st => st.id === val);
-    if (hit) { setSelectedStaffId(hit.id); setAuthorName(hit.name); }
-  };
 
   const pickerProducts = useMemo<ProductChoice[]>(() => {
     const byId = new Map<string, ProductChoice>(pickerMap);
@@ -492,21 +435,17 @@ export function ReplenishCreateDrawerV2(p: {
   };
 
   const submit = async () => {
-    if (submitting || specSwitchingRef.current || prefillLoading) return;
+    if (!canSubmit || submitting || specSwitchingRef.current || prefillLoading) return;
     const specBySku = new Map<string, { expectedProductId: string; expectedColorName: string; expectedFitName: string | null; expectedSizeName: string }>();
     for (const r of rows) for (const s of r.sizes) if (!specBySku.has(s.skuId)) specBySku.set(s.skuId, { expectedProductId: r.productId, expectedColorName: r.colorName, expectedFitName: r.fitName, expectedSizeName: s.sizeName });
     const items = Object.entries(qtyBySku).filter(([id, q]) => specBySku.has(id) && q > 0).map(([skuId, quantity]) => ({ skuId, quantity, ...specBySku.get(skuId)! }));
-    let hasErr = false;
-    if (!hallId) { setHallErr('请选择申请营业厅'); hasErr = true; } else setHallErr('');
-    if (!authorName.trim()) { setStaffFieldErr('请选择营业员'); hasErr = true; } else setStaffFieldErr('');
-    if (hasErr) return;
     if (!items.length && !note.trim()) { setEntryErr('请至少填写一件补货商品或备注'); return; }
     setEntryErr(''); setNotice(null); setSubmitting(true); setPendingSubmit(true);
     const reqKey = submitKeyRef.current;
-    saveErpPendingCreate(accountId, { key: reqKey, hallId, businessDate, authorName: authorName.trim(), note, rows, qtyBySku });
+    saveErpPendingCreate(accountId, { key: reqKey, hallId, authorName: authorName.trim(), note, rows, qtyBySku });
     let stillPending = true;
     try {
-      const r = await p.client.createOrder({ hallId, businessDate, authorName: authorName.trim(), note, clientRequestKey: reqKey, items });
+      const r = await p.client.createOrder({ hallId, authorName: authorName.trim(), note, clientRequestKey: reqKey, items });
       stillPending = false; removeErpPendingCreate(accountId, reqKey); setPendingSubmit(false);
       submitKeyRef.current = `erp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       p.onGuardStateChange?.({ dirty: false, writing: false }); p.onCreated(r.order);
@@ -520,6 +459,7 @@ export function ReplenishCreateDrawerV2(p: {
   const requestClose = () => {
     if (viewProduct) { setViewProduct(null); return; }
     if (submitting) return;
+    if (blockedRetry) { setCloseConfirmOpen(true); return; }
     if (pendingSubmit) { setNotice({ tone: 'warning', text: '上次提交尚未收到服务器确认，请先点击右上角「重试确认提交」核实结果，避免重复下单。' }); return; }
     if (isDirty) { setCloseConfirmOpen(true); return; }
     p.onClose();
@@ -567,7 +507,7 @@ export function ReplenishCreateDrawerV2(p: {
         }
         extra={
           <div className="td-head-actions">
-            <UiButton type="primary" loading={submitting} disabled={specSwitching || prefillLoading} onClick={() => void submit()}>
+            <UiButton type="primary" loading={submitting} disabled={!canSubmit || specSwitching || prefillLoading} onClick={() => void submit()}>
               {prefillLoading ? '加载原单中…' : specSwitching ? '切换规格中…' : submitting ? '提交中…' : pendingSubmit ? '重试确认提交' : '提交补货单'}
             </UiButton>
           </div>
@@ -587,29 +527,13 @@ export function ReplenishCreateDrawerV2(p: {
       >
         <div className="td-doc-meta is-editable">
           <div className="td-meta-grid-12">
-            <div className="td-meta-field td-col-2">
-              <span className="td-meta-label">单据日期 <em className="td-req">*</em></span>
-              <div className="nj-field-err-wrap">
-                <UiDatePicker ariaLabel="单据日期" value={businessDate} allowClear={false} disabled={formLocked} onChange={setBusinessDate} />
-              </div>
-            </div>
-            <div className="td-meta-field td-col-2">
-              <span className="td-meta-label">营业员 <em className="td-req">*</em></span>
-              <div className={`nj-field-err-wrap${staffFieldErr ? ' is-field-error' : ''}`}>
-                <UiSelect ariaLabel="营业员" placeholder="选择营业员" disabled={formLocked} allowClear={false} showSearch choices={staffChoices} value={selectedStaffValue} onChange={handleStaffChange} />
-                {staffFieldErr ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{staffFieldErr}</span> : null}
-              </div>
-            </div>
             <div className="td-meta-field td-col-4">
-              <span className="td-meta-label">申请营业厅{!isSales ? <> <em className="td-req">*</em></> : null}</span>
-              {isSales ? (
-                <div className="td-ro-val rp-ro-val--field">{storeName || '—'}</div>
-              ) : (
-                <div className={`nj-field-err-wrap${hallErr ? ' is-field-error' : ''}`}>
-                  <UiSelect ariaLabel="申请营业厅" placeholder="请选择申请营业厅" disabled={formLocked} showSearch choices={storeChoices} value={hallId} onChange={v => { setHallId(v); setHallErr(''); }} />
-                  {hallErr ? <span className="nj-err-bubble nj-err-bubble--bottom" role="alert">{hallErr}</span> : null}
-                </div>
-              )}
+              <span className="td-meta-label">营业员 <em className="td-req">*</em></span>
+              <UiSelect ariaLabel="营业员" placeholder={store && !staffChoices.length ? '暂无关联营业员' : '请选择营业员'} disabled={formLocked || !staffChoices.length} allowClear={false} choices={staffChoices} value={authorName} onChange={setSelectedName} />
+            </div>
+            <div className="td-meta-field td-col-8">
+              <span className="td-meta-label">申请营业厅</span>
+              <div className="td-ro-val rp-ro-val--field">{store?.hallName || '—'}</div>
             </div>
             <div className="td-meta-field td-col-12">
               <span className="td-meta-label">备注</span>
@@ -621,10 +545,14 @@ export function ReplenishCreateDrawerV2(p: {
         <div className="td-alerts">
           {staffError ? (
             <UiAlertBar tone="warning" label="营业员" actions={<UiButton onClick={() => setStaffRetry(n => n + 1)}>重试</UiButton>}>
-              营业员候选读取失败，可点击重试重新加载。
+              营业员名单读取失败，请重试。
             </UiAlertBar>
           ) : null}
-          {pendingSubmit && !submitting ? <UiAlertBar tone="warning" label="待确认提交结果">上次提交未收到服务器回复，已锁住当前内容防止重复下单；请直接点击右上角「重试确认提交」核实结果。</UiAlertBar> : null}
+          {blockedRetry ? (
+            <UiAlertBar tone="warning" label="无法重试">无法确认原营业员仍在本店名单中。请先核对补货记录，避免重复下单。</UiAlertBar>
+          ) : pendingSubmit && !submitting && canSubmit ? (
+            <UiAlertBar tone="warning" label="待确认提交结果">上次提交未收到服务器回复，请点击右上角「重试确认提交」核实结果。</UiAlertBar>
+          ) : null}
           {notice ? <UiAlertBar tone={notice.tone} label={notice.tone === 'danger' ? '请检查' : '提示'} onClose={() => setNotice(null)}>{notice.text}</UiAlertBar> : null}
         </div>
 
@@ -736,7 +664,7 @@ export function ReplenishCreateDrawerV2(p: {
 
       <UiModal
         visible={closeConfirmOpen}
-        title="这张补货单还没提交"
+        title={blockedRetry ? '放弃待确认的补货草稿？' : '这张补货单还没提交'}
         width={420}
         onCancel={() => setCloseConfirmOpen(false)}
         footer={
@@ -746,6 +674,7 @@ export function ReplenishCreateDrawerV2(p: {
               type="primary"
               status="danger"
               onClick={() => {
+                if (blockedRetry) removeErpPendingCreate(accountId, submitKeyRef.current);
                 setCloseConfirmOpen(false);
                 p.onGuardStateChange?.({ dirty: false, writing: false });
                 p.onClose();
@@ -756,7 +685,7 @@ export function ReplenishCreateDrawerV2(p: {
           </>
         }
       >
-        <p style={{ margin: 0 }}>刚才填的内容还没提交，直接离开会丢失，要继续吗？</p>
+        <p style={{ margin: 0 }}>{blockedRetry ? '放弃后会清除本机草稿，已提交的补货单仍保留。请先核对列表，再重新填单。' : '刚才填的内容还没提交，直接离开会丢失，要继续吗？'}</p>
       </UiModal>
     </>
   );

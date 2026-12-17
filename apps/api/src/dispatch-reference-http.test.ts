@@ -52,8 +52,6 @@ function projected(query: AnalysisQuery) {
   }, halls, { ...query, canViewProfit: true }, "总仓");
 }
 
-const hint = { productId: SKU_ID, storeSold: 2, storeStock: null, storeAvgPrice: 100, allAvgPrice: 101,
-  lastShipDate: null, daysSinceShip: null };
 const stubStore: DispatchReferenceStorePort = {
   async getAnalysisMeta() {
     return { sourceWarehouseId: WH_FROM, sourceWarehouseName: "总仓", canViewProfit: true, halls, seasons: [], categoryGroups };
@@ -93,12 +91,6 @@ const stubStore: DispatchReferenceStorePort = {
   },
   async getProductHalls() { return null; },
   async getSkuMatrix() { return null; },
-  async getReplenishmentHints(hallId, productIds, days) {
-    assert.equal(hallId, HALL_ID);
-    assert.deepEqual(productIds, [SKU_ID]);
-    assert.equal(days, 90);
-    return [hint];
-  },
   async resolveTransferWarehouses() {
     return { fromWarehouseId: WH_FROM, toWarehouseId: WH_TO, hallName: "舟山银泰ST" };
   },
@@ -232,11 +224,10 @@ test("货品分析参数校验、倒序日期、重复季节和未找到商品",
   assert.equal(res.json().endDate, "2026-12-09");
 });
 
-test("补货表提醒沿用原请求及 hints 合同，保留未知库存", async t => {
+test("原补货审单提示接口已关闭", async t => {
   const { app } = await buildApp("WAREHOUSE");
   t.after(() => app.close());
   const post = (productIds: string[]) => app.inject({ method: "POST", url: "/dispatch-reference/replenishment-hints",
     headers, payload: { hallId: HALL_ID, productIds } });
-  assert.deepEqual((await post([SKU_ID])).json(), { hints: [hint] });
-  assert.deepEqual((await post([])).json(), { hints: [] });
+  assert.equal((await post([SKU_ID])).statusCode, 404);
 });

@@ -37,16 +37,6 @@
 .rp-field-label { margin-bottom: 6px; }
 .rp-note-val { white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
 .rp-inline-spec-wrap { display: block; width: 100%; }
-.rp-transfer-matrix { display: flex; flex-direction: column; max-height: 52vh; min-height: 160px; }
-
-/* 详情明细行内审单标记：仅在压货预警 / 热销断货异常时渲染 */
-.rp-hint-row { display: flex; align-items: center; gap: 5px; margin-top: 4px; max-width: 192px; white-space: normal; line-height: 1.35; }
-.rp-hint-tag { display: inline-flex; align-items: center; padding: 0 5px; height: 17px; border-radius: var(--nj-radius-small); font-size: 10.5px; font-weight: var(--nj-font-weight-semibold); flex-shrink: 0; }
-.rp-hint-row--press .rp-hint-tag { background: var(--nj-color-error-bg); color: var(--nj-color-error-text); border: 1px solid var(--nj-color-error-border); }
-.rp-hint-row--press .rp-hint-text { color: var(--nj-color-error-text); font-size: var(--nj-font-size-micro); }
-.rp-hint-row--out .rp-hint-tag { background: var(--nj-color-success-bg); color: var(--nj-color-success-text); border: 1px solid var(--nj-color-success-border); }
-.rp-hint-row--out .rp-hint-text { color: var(--nj-color-success-text); font-size: var(--nj-font-size-micro); }
-
 .rp-footer-hint { font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); }
 .rp-footer-hint--warning { color: var(--nj-color-warning-text); font-weight: var(--nj-font-weight-medium); }
 .rp-settings-desc { font-size: var(--nj-font-size-small); color: var(--nj-color-text-muted); }

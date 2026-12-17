@@ -1,69 +1,8 @@
-import type { DispatchReplenishmentHintDto } from '../../../../../../packages/application/src/dispatch-reference-contracts.ts';
 import type { ReplenishmentLineDto, ReplenishmentListFilter, ReplenishmentProductStockColorDto, ReplenishmentProductStockDto, ReplenishmentStoreOption } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import { effectiveOperationalRole, type RoleSubject, type StaffRole } from '../../../../../../packages/domain/src/roles.ts';
-import type { AuthenticationPrincipal } from '../../../authentication/contracts.ts';
-import { createCurrentFormHttpReader } from '../../../current-form/http-reader.ts';
-import type { ReadScope } from '../../../loading/read-scope.ts';
 import { buildReplenishmentMatrixGroups } from '../../../replenishment/print-a4.ts';
-import { ReplenishmentHttpError } from '../../../replenishment/http-client.ts';
-import { createStaffSettingsHttpReader } from '../../../staff-settings/http-client.ts';
-import { HttpQueryError, type HttpQueryOptions } from '../../../transport/http-query.ts';
-import type { UiSelectChoice, UiSizeMatrixCellMeta, UiSizeMatrixRow, UiSizeMatrixSection, WarehouseOptions } from '../../ui/index.ts';
+import type { UiSizeMatrixCellMeta, UiSizeMatrixRow, UiSizeMatrixSection, WarehouseOptions } from '../../ui/index.ts';
 import { findMainWarehouseId, inferWarehouseCity, inferWarehouseInitials, inferWarehouseProvince } from '../../ui/warehouse-region.ts';
-
-export interface ReplenishStaffOption {
-  readonly id: string;
-  readonly name: string;
-  readonly hallId: string | null;
-  readonly hallName: string | null;
-}
-
-export function todayBusinessDate(): string {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
-export async function readReplenishStaffOptions(
-  http: HttpQueryOptions,
-  scope: ReadScope,
-  principal: AuthenticationPrincipal,
-  signal: AbortSignal,
-): Promise<readonly ReplenishStaffOption[]> {
-  if (signal.aborted) throw new HttpQueryError('aborted', 'QUERY_ABORTED');
-  const op = effectiveOperationalRole(principal);
-  if (!scope.active || !(op === 'ADMIN' || op === 'WAREHOUSE' || op === 'SALESPERSON')) {
-    throw new HttpQueryError('forbidden', 'FORBIDDEN');
-  }
-  const collected: ReplenishStaffOption[] = [];
-  const staffReader = createStaffSettingsHttpReader(http);
-  const currentReader = createCurrentFormHttpReader(http);
-  for (let page = 1; page <= 20; page++) {
-    if (op === 'ADMIN') {
-      const res = await staffReader.readList({
-        parameters: { search: '', page, pageSize: 20, employmentStatus: '在职', role: '', hallId: null, loginStatus: '' },
-        signal,
-        identity: scope.identity,
-        routeInstanceId: scope.routeInstanceId,
-        entityId: null,
-      });
-      if (signal.aborted) return [];
-      for (const item of res.items) {
-        collected.push({ id: item.id, name: item.name, hallId: item.hall?.id ?? null, hallName: item.hall?.name ?? null });
-      }
-      if (page * 20 >= res.total || res.items.length === 0) break;
-    } else {
-      const res = await currentReader.readSalesReferences({ kind: 'salesperson', hallId: null, search: '', page, pageSize: 20 }, signal);
-      if (signal.aborted) return [];
-      const total = Number(res.exactTotal);
-      for (const item of res.items) {
-        collected.push({ id: item.id, name: item.name, hallId: item.hallId ?? null, hallName: item.hallName ?? null });
-      }
-      if (!Number.isSafeInteger(total) || page * 20 >= total || res.items.length === 0) break;
-    }
-  }
-  return collected;
-}
 
 export function formatStockSummaryAttributes(stock: ReplenishmentProductStockDto): Record<string, string> {
   const attrs: Record<string, string> = {
@@ -135,17 +74,6 @@ export function formatBufferCountdown(printReadyAt: string, nowMs: number) {
   if (remainingMs <= 0) return { active: false, remainingMs: 0, shortText: '', longText: '' };
   const totalSec = Math.ceil(remainingMs / 1000), mins = Math.floor(totalSec / 60), secs = totalSec % 60;
   return { active: true, remainingMs, shortText: mins > 0 ? `${mins}:${String(secs).padStart(2, '0')}` : `${secs}秒`, longText: mins > 0 ? (secs > 0 ? `${mins} 分 ${secs} 秒` : `${mins} 分钟`) : `${secs} 秒` };
-}
-
-export interface ClassifiedDispatchHint { readonly kind: 'press' | 'out' | 'normal'; readonly badge: string; readonly text: string }
-export function classifyDispatchHint(h: DispatchReplenishmentHintDto): ClassifiedDispatchHint {
-  const isPress = h.storeStock !== null && h.storeStock >= 10 && h.storeSold === 0 && (h.daysSinceShip === null || h.daysSinceShip >= 30);
-  const isOut = h.storeStock === 0 && !h.storeHasPosSku && h.storeSold > 0;
-  const priceText = h.storeAvgPrice !== null ? ` · 均价 ¥${h.storeAvgPriceText ?? (Number.isInteger(h.storeAvgPrice) ? h.storeAvgPrice : h.storeAvgPrice.toFixed(1))}` : '';
-  const stockText = h.storeStock === null ? '现存未知' : `现存 ${h.storeStockText ?? h.storeStock} 件`;
-  if (isPress) return { kind: 'press', badge: '压货预警', text: `本店现压 ${h.storeStockText ?? h.storeStock} 件${h.daysSinceShip !== null ? `（${h.daysSinceShip}天前铺货）` : ''} · 近90天卖 0 件` };
-  if (isOut) return { kind: 'out', badge: '热销断货', text: `近90天卖 ${h.storeSoldText ?? h.storeSold} 件${priceText} · 本店现存 0 件` };
-  return { kind: 'normal', badge: '近90天', text: `卖 ${h.storeSoldText ?? h.storeSold} 件${priceText} · ${stockText}` };
 }
 
 export interface ReplenishEditorSize { readonly skuId: string; readonly sizeName: string; readonly stock: string | null }
@@ -247,7 +175,7 @@ export function readErpRetryWithdraws(aid: string): RetryWithdrawItem[] {
 export const addErpRetryWithdraw = (aid: string, item: RetryWithdrawItem) => { try { window.localStorage.setItem(`${erpRetryPrefix(aid)}${item.id}`, JSON.stringify(item)); } catch {} return readErpRetryWithdraws(aid); };
 export const removeErpRetryWithdraw = (aid: string, id: string) => { try { window.localStorage.removeItem(`${erpRetryPrefix(aid)}${id}`); } catch {} return readErpRetryWithdraws(aid); };
 
-export interface PendingErpCreate { readonly key: string; readonly hallId: string; readonly businessDate?: string; readonly authorName: string; readonly note: string; readonly rows: ReplenishEditorRow[]; readonly qtyBySku: Record<string, number> }
+export interface PendingErpCreate { readonly key: string; readonly hallId: string; readonly authorName: string; readonly note: string; readonly rows: ReplenishEditorRow[]; readonly qtyBySku: Record<string, number> }
 const erpPendingCreatePrefix = (aid: string) => `naijue.replenish.erp.pendingCreate.${aid}.`;
 export function loadErpPendingCreate(aid: string): PendingErpCreate | null {
   try {
@@ -255,7 +183,7 @@ export function loadErpPendingCreate(aid: string): PendingErpCreate | null {
     for (let i = 0; i < window.localStorage.length; i++) {
       const k = window.localStorage.key(i); if (!k || !k.startsWith(pre)) continue;
       const p = JSON.parse(window.localStorage.getItem(k) ?? 'null') as Partial<PendingErpCreate> | null;
-      if (p && typeof p.key === 'string' && p.key && typeof p.hallId === 'string' && typeof p.authorName === 'string' && typeof p.note === 'string' && Array.isArray(p.rows) && p.qtyBySku && typeof p.qtyBySku === 'object') return { key: p.key, hallId: p.hallId, ...(typeof p.businessDate === 'string' && p.businessDate ? { businessDate: p.businessDate } : {}), authorName: p.authorName, note: p.note, rows: p.rows as ReplenishEditorRow[], qtyBySku: p.qtyBySku as Record<string, number> };
+      if (p && typeof p.key === 'string' && p.key && typeof p.hallId === 'string' && typeof p.authorName === 'string' && typeof p.note === 'string' && Array.isArray(p.rows) && p.qtyBySku && typeof p.qtyBySku === 'object') return { key: p.key, hallId: p.hallId, authorName: p.authorName, note: p.note, rows: p.rows as ReplenishEditorRow[], qtyBySku: p.qtyBySku as Record<string, number> };
     }
   } catch {}
   return null;
@@ -272,18 +200,6 @@ export {
   type MobileCartItem,
   type PendingMobileCreate,
 } from './store-order.ts';
-
-export interface PendingTransferDraftReq { readonly ownerAccountId: string; readonly sig: string; readonly key: string; readonly lines: readonly { readonly skuId: string; readonly quantity: number }[] }
-export const transferReqStorageKey = (aid: string, oid: string) => `naijue.replenish.transfer.req.${aid}.${oid}`;
-export const canonicalLineSig = (lines: readonly { readonly skuId: string; readonly quantity: number | string }[]) => [...lines].map(l => `${l.skuId.trim().toLowerCase()}:${Number(l.quantity)}`).sort().join(',');
-export function loadTransferReqKey(aid: string, oid: string): PendingTransferDraftReq | null {
-  try {
-    const p = JSON.parse(window.localStorage.getItem(transferReqStorageKey(aid, oid)) ?? 'null') as Partial<PendingTransferDraftReq> | null;
-    const ok = p && Array.isArray(p.lines) && p.lines.every(l => l && typeof l.skuId === 'string' && typeof l.quantity === 'number' && l.quantity > 0);
-    return ok && p.ownerAccountId === aid && typeof p.sig === 'string' && typeof p.key === 'string' && p.key ? { ownerAccountId: p.ownerAccountId, sig: p.sig, key: p.key, lines: p.lines as { skuId: string; quantity: number }[] } : null;
-  } catch { return null; }
-}
-export const saveTransferReqKey = (aid: string, oid: string, val: PendingTransferDraftReq | null) => { try { const k = transferReqStorageKey(aid, oid); if (val) window.localStorage.setItem(k, JSON.stringify(val)); else window.localStorage.removeItem(k); } catch {} };
 
 export interface ReplenishListViewMemory {
   readonly draft: ReplenishmentListFilter;

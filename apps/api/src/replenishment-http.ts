@@ -1,12 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { ReplenishmentError, type ReplenishmentStorePort, type ReplenishmentTrackingResultDto } from "../../../packages/application/src/replenishment-contracts.ts";
-import type { TransferActor, TransferCommand, TransferResult } from "../../../packages/application/src/transfer-ports.ts";
+import type { TransferActor } from "../../../packages/application/src/transfer-ports.ts";
 import { DomainError } from "../../../packages/domain/src/errors.ts";
 import { businessDate } from "../../../packages/domain/src/values.ts";
 import type { HttpAuthenticationInput } from "./http-plugin-helpers.ts";
 import { buildDirectTrackingUrl, fetchUpstreamTracking, inferCourierCarrier } from "./replenishment-tracking.ts";
-export interface ReplenishmentHttpOptions { readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>; readonly store: ReplenishmentStorePort; readonly now: () => string; readonly executeTransferCommand?: (command: TransferCommand) => Promise<TransferResult> }
+export interface ReplenishmentHttpOptions { readonly authenticate: (input: HttpAuthenticationInput) => Promise<TransferActor | null>; readonly store: ReplenishmentStorePort; readonly now: () => string; }
 const eqToken = (a: string, b: string) => { const ba = Buffer.from(a, "utf8"), bb = Buffer.from(b, "utf8"); return ba.length === bb.length && timingSafeEqual(ba, bb); };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function reqUuid(raw: unknown, code: string, message: string): string {
@@ -82,7 +82,14 @@ const parseTrackings = (raw: unknown) => {
   for (const e of raw) { const no = (typeof e === "string" ? e : e && typeof e === "object" ? String((e as { no?: unknown }).no ?? "") : "").trim().toUpperCase(); if (!no) continue; if (no.length > 64) throw new ReplenishmentError("INVALID_TRACKING", "物流单号长度不能超过 64 位", 400); if (seen.has(no)) continue; seen.add(no); out.push({ no, carrier: inferCourierCarrier(no).name }); }
   return out;
 };
-const pubConfig = (cfg: Awaited<ReturnType<ReplenishmentStorePort["getConfig"]>>) => ({ publicPath: cfg.publicPath, printWindowStart: cfg.printWindowStart, printWindowEnd: cfg.printWindowEnd, bufferMinutes: cfg.bufferMinutes, sfSenderPhoneLast4: cfg.sfSenderPhoneLast4, sourceWarehouseId: cfg.sourceWarehouseId, sourceWarehouseName: cfg.sourceWarehouseName, printerName: cfg.printerName, printerStatus: cfg.printerStatus, printerErrorMessage: cfg.printerErrorMessage, printerHeartbeatAt: cfg.printerHeartbeatAt, printToken: cfg.printToken });
+function pubConfig(cfg: Awaited<ReturnType<ReplenishmentStorePort["getConfig"]>>) {
+  const { publicPath, bufferMinutes, sfSenderPhoneLast4, sourceWarehouseId, sourceWarehouseName } = cfg;
+  return { publicPath, bufferMinutes, sfSenderPhoneLast4, sourceWarehouseId, sourceWarehouseName };
+}
+function requireAuthor(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) throw new ReplenishmentError("INVALID_AUTHOR", "请选择本店在职营业员");
+  return value.trim();
+}
 export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions): FastifyPluginAsync {
   const { authenticate, store, now } = options, allowRead = limiter(600), allowWrite = limiter(60), allowProbe = limiter(600), allowBadToken = limiter(30);
   async function resolveTracking(trackingNo: string): Promise<ReplenishmentTrackingResultDto> {
@@ -138,13 +145,27 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
       }
       return true;
     };
-    const reqPrint = async (req: FastifyRequest, reply: FastifyReply) => {
-      const t = String(req.headers["x-naijue-print-token"] ?? "").trim(), cfg = await store.getConfig();
-      if (!t || !eqToken(t, cfg.printToken)) { await reply.code(401).send({ error: { code: "INVALID_PRINT_TOKEN", message: "打印守护密钥无效" } }); return false; }
-      return true;
-    };
     app.get("/replenishment/stores", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const stores = await store.listStores(); return { stores: a.role === "SALESPERSON" ? stores.filter(s => s.hallId === a.hallId) : stores }; });
     app.get("/replenishment/product-stock", async (req, reply) => { if (!(await reqActor(req, reply))) return; return { items: await store.searchProductStock(String((req.query as { q?: string }).q ?? ""), 12) }; });
+    app.get("/replenishment/reminders", async (req, reply) => {
+      if (!(await reqWh(req, reply))) return;
+      return store.getReminders();
+    });
+    app.post("/replenishment/create", async (req, reply) => {
+      const actor = await reqActor(req, reply);
+      if (!actor) return;
+      if (actor.role !== "SALESPERSON" || !actor.hallId) throw new ReplenishmentError("FORBIDDEN", "仅门店营业员可新建补货单", 403);
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const hallId = optUuid(b.hallId, "INVALID_STORE", "门店标识格式无效");
+      if (hallId && hallId.toLowerCase() !== actor.hallId.toLowerCase()) {
+        throw new ReplenishmentError("FORBIDDEN", "当前账号所属门店与原提交门店不一致，请刷新后重新填写", 403);
+      }
+      const order = await store.createOrder({
+        hallId: actor.hallId, authorName: requireAuthor(b.authorName), note: String(b.note ?? ""), source: "ERP",
+        clientRequestKey: typeof b.clientRequestKey === "string" ? b.clientRequestKey : null, items: parseItems(b.items),
+      }, actor.accountId);
+      return reply.code(201).send({ order });
+    });
     app.get("/replenishment/list", async (req, reply) => {
       const a = await reqActor(req, reply); if (!a) return;
       const q = (req.query ?? {}) as Record<string, string | undefined>;
@@ -156,41 +177,13 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
       if (startDate && endDate && startDate > endDate) throw new ReplenishmentError("INVALID_DATE", "开始日期不能晚于结束日期", 400);
       const hallId = optUuid(q.hallId, "INVALID_STORE", "门店标识格式无效");
       const productId = optUuid(q.productId, "INVALID_PRODUCT", "商品标识格式无效");
-      return store.listOrders({ startDate, endDate, status: q.status === "PENDING" || q.status === "COMPLETED" ? q.status : "ALL", hallId, productId, keyword: q.keyword || null, page: parsePage(q.page), pageSize: parsePageSize(q.pageSize) }, a.role === "SALESPERSON" ? a.hallId : null);
+      return store.listOrders({ startDate, endDate, unprintedOnly: q.unprintedOnly === "1", status: q.status === "PENDING" || q.status === "COMPLETED" ? q.status : "ALL", hallId, productId, keyword: q.keyword || null, page: parsePage(q.page), pageSize: parsePageSize(q.pageSize) }, a.role === "SALESPERSON" ? a.hallId : null);
     });
     app.get("/replenishment/detail/:id", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); const d = await store.getOrderDetail(id, a.role === "SALESPERSON" ? a.hallId : null); return d ? { order: d } : reply.code(404).send({ error: { code: "NOT_FOUND", message: "补货单不存在" } }); });
-    app.post("/replenishment/create", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>, reqHallId = optUuid(b.hallId, "INVALID_STORE", "门店标识格式无效"), bizDate = optDate(b.businessDate, "单据日期格式无效，须为 YYYY-MM-DD"); if (a.role === "SALESPERSON" && reqHallId && reqHallId.toLowerCase() !== String(a.hallId).toLowerCase()) throw new ReplenishmentError("FORBIDDEN", "当前账号所属门店与原提交门店不一致，请刷新后重新填写", 403); const hallId = a.role === "SALESPERSON" ? String(a.hallId) : (reqHallId ?? ""); if (!hallId) throw new ReplenishmentError("INVALID_STORE", "请选择申请门店", 400); return reply.code(201).send({ order: await store.createOrder({ hallId: reqUuid(hallId, "INVALID_STORE", "门店标识格式无效"), ...(bizDate ? { businessDate: bizDate } : {}), authorName: String(b.authorName ?? "").trim(), note: String(b.note ?? ""), source: "ERP", clientRequestKey: typeof b.clientRequestKey === "string" ? b.clientRequestKey : null, items: parseItems(b.items) }, a.accountId) }); });
     app.post("/replenishment/:id/withdraw", async (req, reply) => { const a = await reqActor(req, reply); if (!a) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); return { order: await store.withdrawOrder(id, a.role === "SALESPERSON" ? a.hallId : null) }; });
     app.post("/replenishment/:id/delete", async (req, reply) => { if (!(await reqWh(req, reply))) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); return { deleted: await store.deleteOrder(id) }; });
     app.post("/replenishment/ship", async (req, reply) => { const a = await reqWh(req, reply); if (!a) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; const rawIds = Array.isArray(b.orderIds) ? b.orderIds : []; const orderIds = rawIds.map(x => reqUuid(x, "INVALID_ID", "补货单标识格式无效")); const exp = b.expectedStatus === "PENDING" || b.expectedStatus === "COMPLETED" ? b.expectedStatus : undefined; const expNos = Array.isArray(b.expectedTrackingNos) ? b.expectedTrackingNos.map(v => String(v ?? "").trim().toUpperCase()).filter(Boolean) : undefined; const expUpdById: Record<string, string> = {}; if (b.expectedUpdatedAtById && typeof b.expectedUpdatedAtById === "object") { for (const [k, v] of Object.entries(b.expectedUpdatedAtById as Record<string, unknown>)) { if (typeof v === "string" && v.trim()) expUpdById[reqUuid(k, "INVALID_ID", "补货单标识格式无效")] = v.trim(); } } else if (typeof b.expectedUpdatedAt === "string" && b.expectedUpdatedAt.trim() && orderIds.length === 1 && orderIds[0]) { expUpdById[orderIds[0]] = b.expectedUpdatedAt.trim(); } return store.shipOrders(orderIds, parseTrackings(b.trackings), a.accountId, exp, expNos, Object.keys(expUpdById).length ? expUpdById : undefined); });
     app.post("/replenishment/:id/revert", async (req, reply) => { if (!(await reqWh(req, reply))) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; const expNos = Array.isArray(b.expectedTrackingNos) ? b.expectedTrackingNos.map(v => String(v ?? "").trim().toUpperCase()).filter(Boolean) : undefined; const expUpd = typeof b.expectedUpdatedAt === "string" && b.expectedUpdatedAt.trim() ? b.expectedUpdatedAt.trim() : undefined; await store.revertToPending(id, expNos, expUpd); return { ok: true }; });
-    app.post("/replenishment/:id/create-transfer", async (req, reply) => {
-      const a = await reqWh(req, reply);
-      if (!a) return;
-      if (!options.executeTransferCommand) throw new ReplenishmentError("TRANSFER_UNAVAILABLE", "当前环境未启用调拨单写入服务", 503);
-      const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效");
-      const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
-      const requestKey = typeof b.requestKey === "string" ? b.requestKey.trim() : "";
-      const lines = parseItems(b.lines);
-      const exec = options.executeTransferCommand;
-      return store.createTransferFromOrder(id, { requestKey, lines }, async proposal => {
-        const res = await exec({
-          actor: a,
-          action: "SAVE",
-          requestKey: proposal.requestKey,
-          expectedVersion: null,
-          proposal: {
-            transferId: null,
-            businessDate: proposal.businessDate,
-            fromWarehouseId: proposal.fromWarehouseId,
-            toWarehouseId: proposal.toWarehouseId,
-            note: proposal.note,
-            lines: proposal.lines.map(l => ({ existingLineId: null, skuId: l.skuId, quantity: String(l.quantity) })),
-          },
-        });
-        return { transferId: String(res.transferId) };
-      });
-    });
     app.post("/replenishment/:id/mark-printed", async (req, reply) => {
       if (!(await reqWh(req, reply))) return;
       const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效");
@@ -207,7 +200,7 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
     });
     app.get("/replenishment/tracking/:trackingNo", async (req, reply) => { if (!(await reqActor(req, reply))) return; return resolveTracking(String((req.params as { trackingNo?: string }).trackingNo ?? "")); });
     app.get("/replenishment/config", async (req, reply) => { if (!(await reqWh(req, reply))) return; return { config: pubConfig(await store.getConfig()) }; });
-    app.post("/replenishment/config", async (req, reply) => { if (!(await reqWh(req, reply))) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; return { config: pubConfig(await store.updateConfig({ ...(typeof b.printWindowStart === "string" ? { printWindowStart: b.printWindowStart } : {}), ...(typeof b.printWindowEnd === "string" ? { printWindowEnd: b.printWindowEnd } : {}), ...(typeof b.bufferMinutes === "number" ? { bufferMinutes: b.bufferMinutes } : {}), ...(typeof b.sfSenderPhoneLast4 === "string" ? { sfSenderPhoneLast4: b.sfSenderPhoneLast4 } : {}) })) }; });
+    app.post("/replenishment/config", async (req, reply) => { if (!(await reqWh(req, reply))) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; return { config: pubConfig(await store.updateConfig({ ...(typeof b.bufferMinutes === "number" ? { bufferMinutes: b.bufferMinutes } : {}), ...(typeof b.sfSenderPhoneLast4 === "string" ? { sfSenderPhoneLast4: b.sfSenderPhoneLast4 } : {}) })) }; });
     app.get("/replenishment/public/:token/stores", async (req, reply) => { if (!(await reqPub(req, reply))) return; return { stores: await store.listStores() }; });
     app.get("/replenishment/public/:token/product-stock", async (req, reply) => { if (!(await reqPub(req, reply))) return; return { items: await store.searchProductStock(String((req.query as { q?: string }).q ?? ""), 10) }; });
     app.get("/replenishment/public/:token/orders", async (req, reply) => { if (!(await reqPub(req, reply))) return; const h = optUuid((req.query as { hallId?: string })?.hallId, "INVALID_STORE", "门店标识格式无效"); return h ? store.listOrders({ hallId: h, page: 1, pageSize: 20 }, h) : { items: [], totalCount: 0, totalQuantity: 0, page: 1, pageSize: 20 }; });
@@ -232,10 +225,8 @@ export function createReplenishmentHttpPlugin(options: ReplenishmentHttpOptions)
         },
       };
     });
-    app.post("/replenishment/public/:token/orders", async (req, reply) => { if (!(await reqPub(req, reply, true))) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>, h = optUuid(b.hallId, "INVALID_STORE", "门店标识格式无效"); if (!h) throw new ReplenishmentError("INVALID_STORE", "请选择所属门店", 400); return reply.code(201).send({ order: await store.createOrder({ hallId: h, authorName: String(b.authorName ?? "").trim(), note: String(b.note ?? ""), source: "WECHAT", clientRequestKey: typeof b.clientRequestKey === "string" ? b.clientRequestKey : null, items: parseItems(b.items) }, null) }); });
+    app.post("/replenishment/public/:token/orders", async (req, reply) => { if (!(await reqPub(req, reply, true))) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>, h = optUuid(b.hallId, "INVALID_STORE", "门店标识格式无效"); if (!h) throw new ReplenishmentError("INVALID_STORE", "请选择所属门店", 400); return reply.code(201).send({ order: await store.createOrder({ hallId: h, authorName: requireAuthor(b.authorName), note: String(b.note ?? ""), source: "WECHAT", clientRequestKey: typeof b.clientRequestKey === "string" ? b.clientRequestKey : null, items: parseItems(b.items) }, null) }); });
     app.post("/replenishment/public/:token/orders/:id/withdraw", async (req, reply) => { if (!(await reqPub(req, reply, true))) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>, h = optUuid(b.hallId, "INVALID_STORE", "门店标识格式无效"); if (!h) throw new ReplenishmentError("INVALID_STORE", "缺少所属营业厅信息，无法撤回", 400); return { order: await store.withdrawOrder(id, h, "WECHAT") }; });
     app.get("/replenishment/public/:token/tracking/:trackingNo", async (req, reply) => { if (!(await reqPub(req, reply))) return; return resolveTracking(String((req.params as { trackingNo?: string }).trackingNo ?? "")); });
-    app.post("/replenishment/print-agent/poll", async (req, reply) => { if (!(await reqPrint(req, reply))) return; const b = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>; const parseIdList = (raw: unknown) => (Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : []).filter((x): x is string => typeof x === "string" && UUID_RE.test(x.trim())).map(x => x.trim()).slice(0, 200); return store.pollForPrintAgent({ printerName: typeof b.printerName === "string" ? b.printerName.slice(0, 200) : null, printerStatus: b.printerStatus === "ERROR" ? "ERROR" : "ONLINE", errorMessage: typeof b.errorMessage === "string" ? b.errorMessage.slice(0, 500) : null, pendingAckIds: parseIdList(b.pendingAckIds), interruptedIds: parseIdList(b.interruptedIds) }); });
-    app.post("/replenishment/print-agent/:id/ack", async (req, reply) => { if (!(await reqPrint(req, reply))) return; const id = reqUuid((req.params as { id?: string }).id, "INVALID_ID", "补货单标识格式无效"); return store.markPrinted(id, { idempotent: true }); });
   };
 }

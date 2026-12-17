@@ -7,7 +7,7 @@ import {
   DispatchReferenceError, type DispatchCategoryOption, type DispatchDays, type DispatchProductHallsDto,
   type DispatchProductSkuMatrixDto, type DispatchReferenceItemDto, type DispatchReferenceListDto,
   type DispatchReferenceListFilter, type DispatchReferenceMetaDto, type DispatchReferenceStorePort,
-  type DispatchReplenishmentHintDto, type DispatchSkuColorRowDto, type DispatchSkuMatrixResultDto,
+  type DispatchSkuColorRowDto, type DispatchSkuMatrixResultDto,
   type DispatchStoreOption, type DispatchTopStoreDto,
 } from "../../../packages/application/src/dispatch-reference-contracts.ts";
 
@@ -733,53 +733,5 @@ export class PostgresDispatchReferenceStore implements DispatchReferenceStorePor
       rows: [...entry.rows.values()],
     }));
     return { hallId, hallName: String(hRow.name), targetWarehouseId, sourceWarehouseId: src.warehouseId, sourceWarehouseName: src.warehouseName, products };
-  }
-
-  async getReplenishmentHints(hallId: string, productIds: readonly string[], days: DispatchDays): Promise<readonly DispatchReplenishmentHintDto[]> {
-    if (!UUID_RE.test(hallId)) return [];
-    const validIds = [...new Set(productIds.filter(id => UUID_RE.test(id)))].slice(0, 200);
-    if (!validIds.length) return [];
-    const src = await this.resolveSourceWarehouse();
-    const res = await this.query(
-      `WITH ${fastZeroScopeCtes("p0.id = ANY($3::uuid[])")},
-       retail_halls AS (SELECT id FROM naijue_erp.hall WHERE enabled = true AND ($1::uuid IS NULL OR id <> $1::uuid)),
-       st_stock AS (
-         SELECT product_id, SUM(sku_qty)::numeric AS qty, BOOL_OR(sku_qty > 0) AS has_pos_sku FROM (
-           SELECT s.product_id, ib.sku_id, SUM(ib.quantity) AS sku_qty FROM naijue_erp.inventory_balance ib
-           JOIN naijue_erp.warehouse w ON w.id = ib.warehouse_id AND w.enabled = true AND w.hall_id = $2::uuid
-           JOIN naijue_erp.sku s ON s.id = ib.sku_id AND s.enabled = true WHERE s.product_id = ANY($3::uuid[]) GROUP BY s.product_id, ib.sku_id
-         ) per_sku GROUP BY product_id
-       ),
-       ${salesNetLinesCte("$4")},
-       st_sales AS (SELECT sn.product_id, SUM(sn.quantity)::numeric AS sold, SUM(sn.net_line_amt) AS net_amt FROM sales_net_lines sn WHERE sn.hall_id = $2::uuid AND COALESCE(sn.is_gift, false) = false AND sn.product_id = ANY($3::uuid[]) GROUP BY sn.product_id),
-       all_sales AS (SELECT sn.product_id, SUM(sn.quantity)::numeric AS sold, SUM(sn.net_line_amt) AS net_amt FROM sales_net_lines sn JOIN retail_halls rh ON rh.id = sn.hall_id WHERE COALESCE(sn.is_gift, false) = false AND sn.product_id = ANY($3::uuid[]) GROUP BY sn.product_id),
-       last_ship AS (
-         SELECT s.product_id, MAX(th.business_date) AS last_ship_date FROM naijue_erp.transfer_header th
-         JOIN naijue_erp.warehouse tw ON tw.id = th.to_warehouse_id AND tw.hall_id = $2::uuid
-         JOIN naijue_erp.warehouse fw ON fw.id = th.from_warehouse_id AND fw.hall_id <> $2::uuid
-         JOIN naijue_erp.transfer_line tl ON tl.transfer_id = th.id AND tl.is_current = true JOIN naijue_erp.sku s ON s.id = tl.sku_id
-         WHERE th.status = 'APPROVED' AND tl.quantity > 0 AND s.product_id = ANY($3::uuid[]) GROUP BY s.product_id
-       )
-       SELECT pid AS product_id, COALESCE(sl.sold, 0)::numeric AS store_sold,
-         CASE WHEN NOT EXISTS (SELECT 1 FROM naijue_erp.warehouse w2 WHERE w2.hall_id = $2::uuid AND w2.enabled = true) THEN NULL
-              WHEN EXISTS (SELECT 1 FROM naijue_erp.sku s2 JOIN naijue_erp.warehouse w2 ON w2.hall_id = $2::uuid AND w2.enabled = true LEFT JOIN naijue_erp.inventory_balance ib2 ON ib2.warehouse_id = w2.id AND ib2.sku_id = s2.id WHERE s2.product_id = pid AND s2.enabled = true AND ib2.sku_id IS NULL AND ${isNotExplicitZeroSql("w2.id", "s2.id")}) THEN NULL
-              ELSE COALESCE(ss.qty, 0)::numeric END AS store_stock,
-         COALESCE(ss.has_pos_sku, false) AS store_has_pos_sku, COALESCE(sl.net_amt, 0) AS store_net_amt,
-         COALESCE(asl.net_amt, 0) AS all_net_amt, COALESCE(asl.sold, 0)::numeric AS all_sold, ls.last_ship_date,
-         CASE WHEN ls.last_ship_date IS NOT NULL THEN ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date - ls.last_ship_date)::int ELSE NULL END AS days_since_ship
-       FROM unnest($3::uuid[]) AS pid LEFT JOIN st_stock ss ON ss.product_id = pid LEFT JOIN st_sales sl ON sl.product_id = pid LEFT JOIN all_sales asl ON asl.product_id = pid LEFT JOIN last_ship ls ON ls.product_id = pid`,
-      [src.hallId, hallId, validIds, days],
-    );
-    return res.rows.map(r => {
-      const stAvg = roundRational1Decimal(makeAvgRational(r.store_net_amt, r.store_sold));
-      const allAvg = roundRational1Decimal(makeAvgRational(r.all_net_amt, r.all_sold));
-      return {
-        productId: String(r.product_id), storeSold: num(r.store_sold), storeSoldText: intText(r.store_sold),
-        storeStock: nullableNum(r.store_stock), storeStockText: nullableIntText(r.store_stock), storeHasPosSku: Boolean(r.store_has_pos_sku),
-        storeAvgPrice: stAvg?.value ?? null, storeAvgPriceText: stAvg?.text ?? null,
-        allAvgPrice: allAvg?.value ?? null, allAvgPriceText: allAvg?.text ?? null,
-        lastShipDate: dateStr(r.last_ship_date), daysSinceShip: nullableNum(r.days_since_ship),
-      };
-    });
   }
 }

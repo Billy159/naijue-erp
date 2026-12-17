@@ -12,8 +12,6 @@ import {
   buildDetailMatrixSections,
   buildEditorMatrixSections,
   buildOrderedStoreChoices,
-  canonicalLineSig,
-  classifyDispatchHint,
   countOverStockSizes,
   formatBufferCountdown,
   formatStockSummaryAttributes,
@@ -81,28 +79,6 @@ test('buildOrderedStoreChoices pins current hall first and sorts Zhejiang -> Han
   assert.equal(choices[1]?.meta, '杭州');
 });
 
-test('classifyDispatchHint distinguishes press-stock, hot out-of-stock, and normal sales hints', () => {
-  const press = classifyDispatchHint({
-    productId: 'p1', storeSold: 0, storeStock: 14, storeAvgPrice: null, allAvgPrice: null, lastShipDate: '2026-10-01', daysSinceShip: 45,
-  });
-  assert.equal(press.kind, 'press');
-  assert.equal(press.badge, '压货预警');
-  assert.ok(press.text.includes('14'));
-
-  const out = classifyDispatchHint({
-    productId: 'p2', storeSold: 12, storeStock: 0, storeHasPosSku: false, storeAvgPrice: 299, allAvgPrice: 280, lastShipDate: null, daysSinceShip: null,
-  });
-  assert.equal(out.kind, 'out');
-  assert.equal(out.badge, '热销断货');
-  assert.ok(out.text.includes('¥299'));
-
-  const normal = classifyDispatchHint({
-    productId: 'p3', storeSold: 5, storeStock: 4, storeAvgPrice: 199.5, allAvgPrice: 200, lastShipDate: null, daysSinceShip: null,
-  });
-  assert.equal(normal.kind, 'normal');
-  assert.ok(normal.text.includes('现存 4 件'));
-});
-
 test('formatBufferCountdown, stock summary attributes, and editor matrix helpers compute stock warnings accurately', () => {
   const active = formatBufferCountdown('2026-12-15T04:10:00.000Z', Date.parse('2026-12-15T04:01:30.000Z'));
   assert.equal(active.active, true);
@@ -148,12 +124,6 @@ test('formatBufferCountdown, stock summary attributes, and editor matrix helpers
   assert.deepEqual(detailSecs[0]?.sizes.map(s => s.name), ['160/XS', '165/S', '170/M', '175/L', '180/XL']);
   assert.equal(detailSecs[0]?.rows[0]?.quantities['170/M'], '3');
   assert.equal(detailSecs[0]?.rows[0]?.quantityDisplay?.['170/M'], '1+2');
-
-  // Canonical line signature is order-insensitive and case-insensitive
-  assert.equal(
-    canonicalLineSig([{ skuId: 'B', quantity: 2 }, { skuId: 'a', quantity: 1 }]),
-    canonicalLineSig([{ skuId: 'A', quantity: 1 }, { skuId: 'b', quantity: 2 }]),
-  );
 });
 
 test('offline QR code generator produces valid ISO-18004 matrix and SVG without external URLs', () => {
@@ -212,7 +182,7 @@ test('UiSizeMatrix optional sizeMeta, renderProductExtra, and quantityDisplay re
         return renderToStaticMarkup(
           <UiSizeMatrix
             editable={false}
-            renderProductExtra={() => <div data-probe="hint">压货预警</div>}
+            renderProductExtra={() => <div data-probe="hint">货品附注</div>}
             sections={[{
               sizeGroupId: 'tops', sizeGroupName: '常规尺码', sizes,
               rows: [{
@@ -249,7 +219,7 @@ test('UiSizeMatrix optional sizeMeta, renderProductExtra, and quantityDisplay re
 
     const readHtml = probe.renderReadWithHintAndMultiSku();
     assert.ok(readHtml.includes('has-product-extra'));
-    assert.ok(readHtml.includes('压货预警'));
+    assert.ok(readHtml.includes('货品附注'));
     assert.ok(readHtml.includes('>1+2<'));
     assert.ok(readHtml.includes('>3<'));
   } finally {
@@ -282,7 +252,9 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   assert.ok(mobileCssSrc.includes('env(safe-area-inset-bottom'), 'mobile must adapt bottom safe area');
   assert.ok(mobileSrc.includes('client.getOrderDetail'), 'mobile progress must support viewing order detail lines');
   assert.ok(mobileSrc.includes('naijue.replenish.public.hallId') && mobileSrc.includes('nj_replenish_pub_hall') && mobileSrc.includes('readMobilePref'), 'mobile must preserve localStorage keys with 1-year cookie dual backup');
-  assert.ok(mobileSrc.includes("storeSelect.id = 'mrp-store-select'") && mobileSrc.includes("sel.id = 'mrp-staff-select'") && mobileSrc.includes('营业员（选填）'), 'mobile must use native <select> pickers for 门店 and store-linked 营业员（选填）');
+  assert.ok(!mobileSrc.includes('营业员（选填）') && !mobileSrc.includes('useFreeTextStaff'), 'mobile staff selection is required and limited to the store roster');
+  const prodHostSrc = fs.readFileSync(path.join(root, 'apps/web/build-production-host.mjs'), 'utf8');
+  assert.ok(!prodHostSrc.includes('营业员（选填）') && !prodHostSrc.includes('不选（选填）') && prodHostSrc.includes('id="mrp-staff-select" aria-label="选择营业员"'), 'production instant mobile shell must require 营业员 selection');
   assert.ok(!mobileSrc.includes('mrp-native-select-caret'), 'mobile native <select> must not overlay a duplicate custom caret');
   assert.ok(mobileSrc.includes('q > 0 && stockNum !== null && BigInt(q) > stockNum'), 'mobile overstock check must ignore zero-quantity negative-stock sizes');
   assert.ok(mobileSrc.includes('staffNames') && mobileSrc.includes('handleHallChange'), 'mobile 营业员 picker must link to selected store staffNames');
@@ -312,8 +284,10 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   }
   const modalsSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishModalsV2.tsx'), 'utf8');
   assert.ok(modalsSrc.includes("addEventListener('pagehide'") && modalsSrc.includes("addEventListener('pageshow'"), 'print modal must release lease on pagehide and clear stale lease on bfcache pageshow');
-  assert.ok(modalsSrc.includes('<UiSizeMatrix'), 'transfer modal must reuse UiSizeMatrix instead of a hand-written table');
-  assert.ok(!modalsSrc.includes('nj-matrix__table'), 'transfer modal must not render a raw hand-written nj-matrix__table');
+  assert.doesNotMatch(modalsSrc, /转调拨单|自动打印|AutoPrint|1106/);
+  assert.match(modalsSrc, /确认已出纸/);
+  assert.match(modalsSrc, /二维码/);
+  assert.match(modalsSrc, /提交后可撤回时间/);
   assert.ok(modalsSrc.includes('<Tag') && modalsSrc.includes('<Timeline') && modalsSrc.includes('<UiFilterInput'), 'modals must use Arco Tag, Timeline, and V2 UiFilterInput');
   assert.ok(!modalsSrc.includes('rp-tracking-chip') && !modalsSrc.includes('rp-timeline'), 'modals must not keep hand-written tracking chips or timeline');
   assert.ok(!/#[0-9a-fA-F]{3,6}/.test(modalsSrc), 'ReplenishModalsV2.tsx must use --nj-* CSS variables without hardcoded hex colors');
@@ -323,13 +297,9 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
 
   // Desktop create drawer alignment with TransferDetailDrawerV2
   const createSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishCreateDrawerV2.tsx'), 'utf8');
-  assert.ok(createSrc.includes('<UiDatePicker') && createSrc.includes('单据日期'), 'create drawer must include editable 单据日期 defaulting to today');
-  assert.ok(createSrc.includes('ariaLabel="营业员"'), 'create drawer staff field must be named 营业员 with dropdown select');
-  assert.ok(
-    createSrc.indexOf('<span className="td-meta-label">单据日期') < createSrc.indexOf('<span className="td-meta-label">营业员')
-      && createSrc.indexOf('<span className="td-meta-label">营业员') < createSrc.indexOf('<span className="td-meta-label">申请营业厅'),
-    'create drawer field order must match Transfer: 单据日期 -> 营业员 -> 申请营业厅',
-  );
+  assert.doesNotMatch(createSrc, /<UiDatePicker|单据日期|businessDate/);
+  assert.match(createSrc, /<(?:UiSelect|select)\b[^>]*aria(?:Label|-label)="营业员"/);
+  assert.match(createSrc, /申请营业厅/);
   assert.ok(createSrc.includes('<UiProductPicker') && createSrc.includes('renderProductCell'), 'create drawer must use UiProductPicker for entry and inline product cells');
   assert.ok(createSrc.includes('readProductBasics') && createSrc.includes('readProductImages'), 'create drawer product preview must load product image and retail price');
   assert.ok(createSrc.includes('refreshRowSpecs'), 'create drawer inline color/fit selectors must refresh specs live');
@@ -348,6 +318,11 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   // Guardrail for batch ship mode parity with TransferListV2, Scheme A toast, single-pill status, Transfer filters, and kept 3 list actions
   const listSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishListV2.tsx'), 'utf8');
   assert.ok(listSrc.includes("batchMode === 'ship'"), 'ReplenishListV2 must use enter-mode batch ship pattern matching TransferListV2 batch approve');
+  assert.match(listSrc, /批量打印/);
+  assert.match(listSrc, /全选全部待处理未打印单/);
+  assert.match(listSrc, /创建时间/);
+  assert.match(listSrc, /createdAt/);
+  assert.doesNotMatch(listSrc, /自动打印|单据日期|businessDate/);
   assert.ok(!/(?:批量填单号|填单号完成|确认批量填单号)\s*\(\$\{/.test(listSrc), 'ReplenishListV2 batch ship buttons must not embed dynamic counts in button labels');
   assert.ok(listSrc.includes("header: '营业员'"), 'ReplenishListV2 staff column header must be 营业员');
   assert.ok(listSrc.includes('Message.success') && !/<UiAlertBar[^>]*tone="success"/.test(listSrc), 'ReplenishListV2 must use floating Message.success toast instead of green success banner');
@@ -357,17 +332,18 @@ test('source guardrails: route registry, brand name, V2 desktop/transfer alignme
   assert.ok(listSrc.includes('>查看<') && listSrc.includes("'填单号'") && listSrc.includes('>打印<'), 'ReplenishListV2 must keep 查看 + 填单号 + 打印 in warehouse/admin action column');
 
   const detailSrc = fs.readFileSync(path.join(root, 'apps/web/src/v2/pages/replenish/ReplenishDetailDrawerV2.tsx'), 'utf8');
-  assert.ok(detailSrc.includes('td-meta-grid-12') && detailSrc.includes('单据日期') && detailSrc.includes('营业员'), 'ReplenishDetailDrawerV2 must use shared 12-grid meta with 单据日期 and 营业员');
+  assert.ok(detailSrc.includes('td-meta-grid-12') && detailSrc.includes('创建时间') && detailSrc.includes('营业员'), 'detail header must show creation time and staff');
+  assert.match(detailSrc, /createdAt/);
+  assert.doesNotMatch(detailSrc, /单据日期|businessDate|转调拨单|DispatchHint|动销|近\s*90\s*天/);
   assert.ok(detailSrc.includes('Message.success') && detailSrc.includes('<UiActionMenu') && detailSrc.includes('td-skel-root') && detailSrc.includes('td-kbd-hint'), 'ReplenishDetailDrawerV2 must use floating toast, 更多 menu, Transfer skeleton, and footer metadata');
   assert.ok(!detailSrc.includes('rp-note-inline--highlight'), 'ReplenishDetailDrawerV2 must render 备注 as clean plain text without loud orange box');
-  assert.ok(!detailSrc.includes('缓冲中（') && detailSrc.includes('可撤回 · 剩'), 'ReplenishDetailDrawerV2 must use plain 可撤回 status copy and keep 一键转调拨单 button label stable');
-  assert.ok(detailSrc.includes("c.kind !== 'press' && c.kind !== 'out'"), 'ReplenishDetailDrawerV2 must only render inline dispatch badges for press/out anomalies');
+  assert.ok(!detailSrc.includes('缓冲中（') && detailSrc.includes('可撤回 · 剩'), 'detail must show remaining withdrawal time');
 
-  // Prelaunch audit sweep guardrails: mobile CSS vars, dropdown anchoring/click, pending store & free-text staff fallback, desktop 401/403 denied recovery
+  // Prelaunch audit sweep guardrails: mobile CSS vars, dropdown anchoring/click, pending store, desktop 401/403 denied recovery
   assert.ok(!mobileCssSrc.includes('var(--nj-color-bg)') && !mobileCssSrc.includes('var(--nj-radius-panel)'), 'replenish-mobile.css must not reference undefined --nj-color-bg or --nj-radius-panel');
   assert.ok(mobileCssSrc.includes('resize: none;') && mobileCssSrc.includes('.mrp-search-stock.is-unknown'), 'replenish-mobile.css must disable textarea resize and mute unknown stock');
   assert.ok(mobileSrc.includes("opt.addEventListener('click', () => pickProd(pr))"), 'mobile search options must use click listener instead of mousedown preventDefault');
-  assert.ok(mobileSrc.includes('原提交门店') && mobileSrc.includes('useFreeTextStaff') && mobileSrc.includes('searchRowEl'), 'mobile must support pendingSubmit fallback option, free-text staff fallback, and outside-click close');
+  assert.ok(mobileSrc.includes('原提交门店') && mobileSrc.includes('searchRowEl'), 'mobile must support pendingSubmit fallback option and outside-click close');
   assert.ok(detailSrc.includes("handleRevert") && detailSrc.includes("denied={p.denied}"), 'ReplenishDetailDrawerV2 must forward 401/403 to denied()');
   assert.ok(listSrc.includes('onAccessErr') && listSrc.includes('denied={p.denied}'), 'ReplenishListV2 must forward 401/403 to denied() for stores/config/modals');
   assert.ok(modalsSrc.includes('HttpQueryError') && modalsSrc.includes('p.denied?.(e)'), 'ReplenishModalsV2 must invoke denied() on 401/403');
@@ -453,6 +429,7 @@ test('zero-framework mobile replenish app consumes HTML prefetch once, preserves
   const HALL_HZ = '11111111-1111-4111-8111-111111111111';
   const HALL_SH = '22222222-2222-4222-8222-222222222222';
   const fetchCalls: string[] = [];
+  const submittedAuthors: string[] = [];
   const makeResp = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -519,7 +496,8 @@ test('zero-framework mobile replenish app consumes HTML prefetch once, preserves
       });
     }
     if (url.endsWith('/orders') && init?.method === 'POST') {
-      const body = JSON.parse(String(init.body)) as { hallId: string; note: string; items: { skuId: string; quantity: number }[] };
+      const body = JSON.parse(String(init.body)) as { hallId: string; authorName: string; note: string; items: { skuId: string; quantity: number }[] };
+      submittedAuthors.push(body.authorName);
       currentOrders = [
         {
           id: 'ord-2',
@@ -527,7 +505,7 @@ test('zero-framework mobile replenish app consumes HTML prefetch once, preserves
           businessDate: '2026-12-16',
           hallId: body.hallId,
           storeName: '杭州西湖店',
-          authorName: '张三',
+          authorName: body.authorName,
           source: 'WECHAT',
           status: 'PENDING',
           note: body.note,
@@ -595,12 +573,35 @@ test('zero-framework mobile replenish app consumes HTML prefetch once, preserves
     assert.equal(root.textContent?.includes('含超多立方总仓余量尺码'), true, 'qty=2 > stock=1 must warn');
     assert.ok(root.querySelector('.mrp-footer-total')?.textContent?.includes('共 1 款 · 合计 2 件'));
 
+    const staff = () => root.querySelector<HTMLSelectElement>('select#mrp-staff-select')!;
+    const submit = () => root.querySelector<HTMLButtonElement>('.mrp-footer .mrp-btn--primary')!;
+    const switchStore = (hallId: string) => {
+      storeSel.value = hallId;
+      storeSel.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    };
+    assert.deepEqual(Array.from(staff().options, o => o.value).filter(Boolean), ['张三', '李四']);
+    assert.equal(staff().value, '');
+    assert.equal(submit().disabled, true, '未选择营业员不得提交');
+    staff().value = '李四';
+    staff().dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    switchStore(HALL_SH);
+    assert.equal(root.querySelector('input#mrp-staff-select'), null, '无名单门店不得手输营业员');
+    assert.equal(staff().value, '');
+    assert.deepEqual(Array.from(staff().options, o => o.value).filter(Boolean), []);
+    assert.equal(submit().disabled, true, '已有商品也不能用上一家店的营业员提交');
+    submit().click();
+    assert.deepEqual(submittedAuthors, []);
+    switchStore(HALL_HZ);
+    staff().value = '张三';
+    staff().dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+
     // Add note & submit -> switches to list tab and fetches fresh orders
     const noteEl = root.querySelector<HTMLTextAreaElement>('.mrp-textarea')!;
     noteEl.value = '周四前发出';
     noteEl.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-    root.querySelector<HTMLButtonElement>('.mrp-footer .mrp-btn--primary')!.click();
+    submit().click();
     await new Promise(r => setTimeout(r, 40));
+    assert.deepEqual(submittedAuthors, ['张三']);
     assert.ok(fetchCalls.some(c => c.startsWith('POST ') && c.endsWith('/orders')));
     assert.ok(fetchCalls.some(c => c.startsWith('GET ') && c.includes('/orders?hallId=')), 'post-submit refresh must bypass consumed prefetch');
     assert.ok(root.textContent?.includes('BH20261216002'));
@@ -627,7 +628,7 @@ test('zero-framework mobile replenish app consumes HTML prefetch once, preserves
   }
 });
 
-test('mobile replenish locks free-text staff & retry banner under pendingSubmit and drops mismatched orders prefetch', async () => {
+test('mobile replenish disallows free-text staff and locks retry banner under pendingSubmit and drops mismatched orders prefetch', async () => {
   const { JSDOM } = createRequire(import.meta.url)('jsdom') as {
     JSDOM: new (html: string, opts: { url: string }) => {
       window: Window & typeof globalThis & { close: () => void };
@@ -655,7 +656,7 @@ test('mobile replenish locks free-text staff & retry banner under pendingSubmit 
   const makeResp = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-  // LS_HALL is HALL_A while pendingCreate is for HALL_B (free-text staffNames: []) + retry banner exists
+  // LS_HALL is HALL_A while pendingCreate is for HALL_B (empty staff roster) + retry banner exists
   dom.window.localStorage.setItem('naijue.replenish.public.hallId', HALL_A);
   saveMobilePendingCreate(mobilePendingTokenScope('tok-lock'), {
     key: 'wx-pending', hallId: HALL_B, authorName: '原营业员', note: '锁单备注', cart: {},
@@ -695,9 +696,8 @@ test('mobile replenish locks free-text staff & retry banner under pendingSubmit 
   const app = mountMobileReplenishApp(root, { token: 'tok-lock' });
   try {
     await new Promise(r => setTimeout(r, 40));
-    const staffInput = root.querySelector<HTMLInputElement>('input#mrp-staff-select')!;
-    assert.ok(staffInput, 'expected free-text staff input for store with empty staffNames');
-    assert.equal(staffInput.disabled, true, 'free-text staff input must be disabled while pendingSubmit locks form');
+    assert.equal(root.querySelector('input#mrp-staff-select'), null, 'pending draft must never enable manual staff entry');
+    assert.equal(root.querySelector<HTMLSelectElement>('#mrp-store-select')!.disabled, true);
     const retryBtn = Array.from(root.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === '重试恢复')!;
     assert.equal(retryBtn.disabled, true, 'retry withdraw banner button must be disabled while pendingSubmit locks form');
     // Mismatched HALL_A orders prefetch must have been discarded on first miss so later HALL_A read fetches fresh

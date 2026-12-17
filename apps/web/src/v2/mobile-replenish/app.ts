@@ -151,13 +151,13 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
   let searchTimer: number | undefined, searchSeq = 0, searchAbort: AbortController | null = null;
   const searchCache = new Map<string, SearchCacheEntry>();
   let ordersSeq = 0, toastTimer: number | undefined;
-  let lastStoreSig = '', lastStaffMode: 'select' | 'input' | null = null, lastStaffSig = '';
+  let lastStoreSig = '', lastStaffSig = '';
 
   const formLocked = () => busy || pendingSubmit;
   const rotateSubmitKey = () => { if (!pendingSubmit) submitKey = `wx-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; };
   const getOrderedStores = () => buildOrderedStoreChoices(stores, null);
-  const getActiveStoreStaff = () => stores.find(s => s.hallId === hallId)?.staffNames ?? [];
-  const getStaffOptions = () => { const staff = getActiveStoreStaff(), trimmed = authorName.trim(); return trimmed && !staff.includes(trimmed) ? [trimmed, ...staff] : staff; };
+  const getActiveStoreStaff = () => stores.find(s => s.hallId === hallId)?.staffNames?.filter(name => name.trim()) ?? [];
+  const hasValidStaff = () => Boolean(hallId && authorName && getActiveStoreStaff().includes(authorName));
   const getCartList = () => Object.values(cart);
   const hasDraft = () => getCartList().length > 0 || note.trim().length > 0;
 
@@ -190,9 +190,11 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
   storeSelect.id = 'mrp-store-select'; storeSelect.setAttribute('aria-label', '选择所属门店');
   const storeLabel = h('label', 'mrp-field-label', '门店 ', h('em', 'mrp-req', '*'));
   storeLabel.htmlFor = 'mrp-store-select';
-  const staffLabel = h('label', 'mrp-field-label', '营业员（选填）');
-  staffLabel.htmlFor = 'mrp-staff-select';
-  const staffWrap = h('div', 'mrp-native-select-wrap');
+  const staffLabel = h('label', 'mrp-field-label', '营业员 ', h('em', 'mrp-req', '*'));
+  const staffSelect = h('select', 'mrp-native-select');
+  staffSelect.id = 'mrp-staff-select'; staffSelect.required = true;
+  staffLabel.htmlFor = staffSelect.id;
+  const staffWrap = h('div', 'mrp-native-select-wrap', staffSelect);
   const storeCard = h('div', 'mrp-card', h('div', 'mrp-grid-2',
     h('div', 'mrp-field', storeLabel, h('div', 'mrp-native-select-wrap', storeSelect)),
     h('div', 'mrp-field', staffLabel, staffWrap),
@@ -287,39 +289,21 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
     storeSelect.value = hallId; storeSelect.disabled = locked || !ordered.length; storeSelect.classList.toggle('is-placeholder', !hallId);
 
     const activeStaff = getActiveStoreStaff();
-    const useFreeTextStaff = stores.length > 0 && activeStaff.length === 0;
-    if (useFreeTextStaff) {
-      if (lastStaffMode !== 'input') {
-        lastStaffMode = 'input'; lastStaffSig = '';
-        const inp = h('input', 'mrp-input');
-        inp.id = 'mrp-staff-select'; inp.type = 'text'; inp.setAttribute('aria-label', '营业员（选填）'); inp.placeholder = '输入姓名（选填）'; inp.value = authorName; inp.disabled = locked;
-        const clr = h('button', 'mrp-input-clear', '×');
-        clr.type = 'button'; clr.setAttribute('aria-label', '清空营业员'); clr.hidden = !authorName || locked;
-        inp.addEventListener('input', () => { if (formLocked()) return; authorName = inp.value; writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, authorName); rotateSubmitKey(); clr.hidden = !authorName || formLocked(); });
-        clr.addEventListener('click', () => { if (formLocked()) return; authorName = ''; inp.value = ''; writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, ''); rotateSubmitKey(); clr.hidden = true; inp.focus(); });
-        staffWrap.replaceChildren(h('div', 'mrp-input-wrap', inp, clr));
-      } else {
-        const inp = staffWrap.querySelector<HTMLInputElement>('#mrp-staff-select'), clr = staffWrap.querySelector<HTMLButtonElement>('.mrp-input-clear');
-        if (inp) { if (inp.value !== authorName) inp.value = authorName; inp.disabled = locked; }
-        if (clr) clr.hidden = !authorName || locked;
+    const sig = JSON.stringify(activeStaff);
+    if (sig !== lastStaffSig) {
+      lastStaffSig = sig;
+      const placeholder = h('option', '', activeStaff.length ? '请选择营业员' : '暂无关联营业员');
+      placeholder.value = ''; placeholder.disabled = true;
+      staffSelect.replaceChildren(placeholder);
+      for (const name of activeStaff) {
+        const option = h('option', '', name);
+        option.value = name; staffSelect.appendChild(option);
       }
-    } else {
-      const opts = getStaffOptions(), sig = opts.join('|');
-      let sel = staffWrap.querySelector<HTMLSelectElement>('select#mrp-staff-select');
-      if (lastStaffMode !== 'select' || !sel) {
-        lastStaffMode = 'select'; lastStaffSig = '';
-        sel = h('select', 'mrp-native-select');
-        sel.id = 'mrp-staff-select'; sel.setAttribute('aria-label', '营业员（选填）');
-        sel.addEventListener('change', () => { authorName = sel!.value; writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, authorName); rotateSubmitKey(); sel!.classList.toggle('is-placeholder', !authorName); });
-        staffWrap.replaceChildren(sel);
-      }
-      if (sig !== lastStaffSig) {
-        lastStaffSig = sig; sel.replaceChildren();
-        const emptyOpt = document.createElement('option'); emptyOpt.value = ''; emptyOpt.textContent = opts.length ? '不选（选填）' : '暂无关联营业员'; sel.appendChild(emptyOpt);
-        for (const name of opts) { const opt = document.createElement('option'); opt.value = name; opt.textContent = name; sel.appendChild(opt); }
-      }
-      sel.value = authorName; sel.disabled = locked; sel.classList.toggle('is-placeholder', !authorName);
     }
+    staffSelect.value = hasValidStaff() ? authorName : '';
+    staffSelect.disabled = locked || !activeStaff.length;
+    staffSelect.classList.toggle('is-placeholder', !staffSelect.value);
+    submitBtn.disabled = busy || !hasValidStaff();
   };
 
   const renderSuggestions = () => {
@@ -402,7 +386,7 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
       }
       cartBodyEl.replaceChildren(listEl);
     }
-    submitBtn.disabled = busy; submitBtn.replaceChildren();
+    submitBtn.disabled = busy || !hasValidStaff(); submitBtn.replaceChildren();
     if (busy) submitBtn.appendChild(h('span', 'mrp-btn-spin'));
     submitBtn.appendChild(document.createTextNode(busy ? '提交中…' : pendingSubmit ? '重试确认提交' : '提交补货单'));
   };
@@ -696,7 +680,9 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
 
   const submit = async () => {
     const items = getCartList().map(i => ({ skuId: i.skuId, quantity: i.quantity }));
+    if (busy) return;
     if (!hallId) { showToast('请选择所属门店', 'warning'); return; }
+    if (!hasValidStaff()) { showToast('请选择本店营业员', 'warning'); return; }
     if (!items.length && !note.trim()) { showToast('请先轻点尺码选货或填写备注', 'warning'); return; }
     busy = true; pendingSubmit = true;
     const reqKey = submitKey;
@@ -737,7 +723,7 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
       for (const l of r.order.lines) nextCart[l.skuId] = { skuId: l.skuId, productCode: l.productCode, productName: l.productName, colorName: colorLabelOf(l), sizeName: l.sizeName, quantity: l.quantity, stockRef: l.sourceStock ?? null };
       try { localStorage.removeItem(`${LS_RETRY_PREFIX}${target.id}`); } catch {}
       retryWithdraws = readMobileRetries(); hallId = r.order.hallId;
-      authorName = r.order.authorName === '未填写' ? '' : r.order.authorName; writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, authorName);
+      authorName = getActiveStoreStaff().includes(r.order.authorName) ? r.order.authorName : ''; writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, authorName);
       cart = nextCart; note = r.order.note; noteInput.value = note; syncNoteHeight(); rotateSubmitKey(); subTab = 'form';
       showToast(`已撤回 ${r.order.number}，原单明细已带回填单页`, 'success');
       renderActiveProduct(); loadOrders(hallId);
@@ -772,14 +758,19 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
   const handleHallChange = (nextHallId: string) => {
     if (formLocked()) return;
     hallId = nextHallId;
-    const nextStaff = getActiveStoreStaff();
-    if (nextStaff.length > 0 && authorName && !nextStaff.includes(authorName)) { authorName = ''; writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, ''); }
+    authorName = ''; writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, '');
     rotateSubmitKey(); syncStoreAndStaff(); loadOrders(nextHallId);
   };
 
   formTabBtn.addEventListener('click', () => { if (busy || subTab === 'form') return; subTab = 'form'; renderTabs(); if (hallId) loadOrders(hallId); });
   listTabBtn.addEventListener('click', () => { if (busy || subTab === 'list') return; subTab = 'list'; renderTabs(); if (hallId) loadOrders(hallId); });
   storeSelect.addEventListener('change', () => handleHallChange(storeSelect.value));
+  staffSelect.addEventListener('change', () => {
+    if (formLocked()) return;
+    authorName = staffSelect.value;
+    writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, authorName);
+    rotateSubmitKey(); syncStoreAndStaff();
+  });
   searchInput.addEventListener('input', () => onSearch(searchInput.value));
   searchInput.addEventListener('keydown', e => { if (e.key === 'Escape') { suggestions = []; renderSuggestions(); } });
   searchClearBtn.addEventListener('click', () => { searchInput.value = ''; onSearch(''); searchInput.focus(); });
@@ -815,9 +806,8 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
       if (!savedPending && !formLocked()) {
         const sorted = buildOrderedStoreChoices(r.stores, null), prev = hallId;
         const resolved = prev && r.stores.some(s => s.hallId === prev) ? prev : (sorted[0]?.value ?? r.stores[0]?.hallId ?? '');
-        const staff = r.stores.find(s => s.hallId === resolved)?.staffNames ?? [];
         hallId = resolved;
-        if (staff.length > 0 && (!authorName || !staff.includes(authorName))) { authorName = ''; writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, ''); }
+        if (resolved !== prev || !hasValidStaff()) { authorName = ''; writeMobilePref(LS_AUTHOR, COOKIE_AUTHOR, ''); }
         if (resolved && resolved !== initialLoadedHallId) loadOrders(resolved);
       }
       syncStoreAndStaff();

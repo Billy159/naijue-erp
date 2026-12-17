@@ -16,17 +16,26 @@ async function parseJson<T>(res: Response): Promise<T> {
   return data as T;
 }
 
+export const replenishmentChanged = 'replenishment:changed';
+
 export function createReplenishmentHttpClient(options: HttpQueryOptions) {
   const base = resolveSameOriginBase(options.origin, options.basePath, { originMessage: 'Explicit origin required.', clientMessage: 'Explicit same-origin required.' });
   const get = async <T>(path: string, signal?: AbortSignal) => parseJson<T>(await options.fetch(`${base}${path}`, { method: 'GET', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' }, ...(signal ? { signal } : {}) }));
-  const post = async <T>(path: string, body: unknown, signal?: AbortSignal, keepalive = false) => parseJson<T>(await options.fetch(`${base}${path}`, { method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...(signal ? { signal } : {}), ...(keepalive ? { keepalive: true } : {}) }));
+  const post = async <T>(path: string, body: unknown, signal?: AbortSignal, keepalive = false) => parseJson<T>(await options.fetch(`${base}${path}`, { method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...(signal ? { signal } : {}), ...(keepalive ? { keepalive: true } : {}) })).then(result => {
+    if (typeof window !== 'undefined' && (!path.endsWith('/mark-printed') || (body as { mode?: string }).mode === 'confirm')) {
+      window.dispatchEvent(new Event(replenishmentChanged));
+    }
+    return result;
+  });
   return Object.freeze({
+    reminders: (signal: AbortSignal) => get<{ pending: number; unprinted: number }>('/replenishment/reminders', signal),
     listStores: (signal?: AbortSignal) => get<{ readonly stores: readonly ReplenishmentStoreOption[] }>('/replenishment/stores', signal),
     searchProductStock: (q: string, signal?: AbortSignal) => get<{ readonly items: readonly ReplenishmentProductStockDto[] }>(`/replenishment/product-stock?q=${encodeURIComponent(q)}`, signal),
     listOrders: (f: ReplenishmentListFilter, signal?: AbortSignal) => {
       const qs = new URLSearchParams();
       if (f.startDate) qs.set('startDate', f.startDate); if (f.endDate) qs.set('endDate', f.endDate);
       if (f.status && f.status !== 'ALL') qs.set('status', f.status); if (f.hallId) qs.set('hallId', f.hallId);
+      if (f.unprintedOnly) qs.set('unprintedOnly', '1');
       if (f.productId) qs.set('productId', f.productId);
       if (f.keyword?.trim()) qs.set('keyword', f.keyword.trim());
       qs.set('page', String(f.page ?? 1)); qs.set('pageSize', String(f.pageSize ?? 20));
@@ -38,11 +47,10 @@ export function createReplenishmentHttpClient(options: HttpQueryOptions) {
     deleteOrder: (id: string, signal?: AbortSignal) => post<{ readonly deleted: { readonly id: string; readonly number: string } }>(`/replenishment/${encodeURIComponent(id)}/delete`, {}, signal),
     shipOrders: (orderIds: readonly string[], trackings: readonly string[], expectedStatus?: 'PENDING' | 'COMPLETED', signal?: AbortSignal, expectedTrackingNos?: readonly string[], expectedUpdatedAtById?: Readonly<Record<string, string>>) => post<{ readonly updatedCount: number }>('/replenishment/ship', { orderIds, trackings, ...(expectedStatus ? { expectedStatus } : {}), ...(expectedTrackingNos !== undefined ? { expectedTrackingNos } : {}), ...(expectedUpdatedAtById && Object.keys(expectedUpdatedAtById).length ? { expectedUpdatedAtById } : {}) }, signal),
     revertOrder: (id: string, signal?: AbortSignal, expectedTrackingNos?: readonly string[], expectedUpdatedAt?: string) => post<{ readonly ok: boolean }>(`/replenishment/${encodeURIComponent(id)}/revert`, { ...(expectedTrackingNos !== undefined ? { expectedTrackingNos } : {}), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}) }, signal),
-    createTransfer: (id: string, body: { readonly requestKey: string; readonly lines: readonly { readonly skuId: string; readonly quantity: number }[] }) => post<{ readonly transferId: string; readonly reused: boolean }>(`/replenishment/${encodeURIComponent(id)}/create-transfer`, body),
     markPrinted: (id: string, signal?: AbortSignal, mode?: 'claim' | 'confirm' | 'release', expectedClaimedAt?: string, keepalive = false) => post<{ readonly printCount: number; readonly printedAt: string; readonly claimedAt?: string }>(`/replenishment/${encodeURIComponent(id)}/mark-printed`, mode ? { mode, ...(expectedClaimedAt ? { expectedClaimedAt } : {}) } : {}, signal, keepalive),
     queryTracking: (no: string, signal?: AbortSignal) => get<ReplenishmentTrackingResultDto>(`/replenishment/tracking/${encodeURIComponent(no)}`, signal),
     getConfig: (signal?: AbortSignal) => get<{ readonly config: ReplenishmentConfigDto }>('/replenishment/config', signal),
-    updateConfig: (patch: { readonly printWindowStart?: string; readonly printWindowEnd?: string; readonly bufferMinutes?: number; readonly sfSenderPhoneLast4?: string }, signal?: AbortSignal) => post<{ readonly config: ReplenishmentConfigDto }>('/replenishment/config', patch, signal),
+    updateConfig: (patch: { readonly bufferMinutes?: number; readonly sfSenderPhoneLast4?: string }, signal?: AbortSignal) => post<{ readonly config: ReplenishmentConfigDto }>('/replenishment/config', patch, signal),
   });
 }
 export type ReplenishmentHttpClient = ReturnType<typeof createReplenishmentHttpClient>;

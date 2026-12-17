@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Tag, Timeline } from '@arco-design/web-react';
+import { Checkbox, Tag, Timeline } from '@arco-design/web-react';
 import type { ReplenishmentConfigDto, ReplenishmentOrderDetailDto, ReplenishmentOrderSummaryDto, ReplenishmentTrackingResultDto } from '../../../../../../packages/application/src/replenishment-contracts.ts';
 import { ReplenishmentHttpError, type ReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
-import { buildReplenishmentA4PrintHtml, buildReplenishmentMatrixGroups, buildWindowsAutoPrintAgentBat, formatBeijingTime, openReplenishmentPrintWindow } from '../../../replenishment/print-a4.ts';
+import { buildReplenishmentA4PrintHtml } from '../../../replenishment/print-a4.ts';
+import { PrintBatch } from '../../../replenishment/print-batch.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
-import { UiAlertBar, UiButton, UiFilterInput, UiModal, UiSelect, UiSizeMatrix, UiStatusTag, type UiSizeMatrixSection } from '../../ui/index.ts';
+import { UiAlertBar, UiButton, UiFilterInput, UiModal, UiSelect, UiStatusTag } from '../../ui/index.ts';
 import { inferCourierLabel } from './model.ts';
 import { downloadQrPng, encodeQrMatrix } from './qr-code.ts';
 
-const BUFFER_CHOICES = [{ value: '10', label: '10 分钟（默认）' }, { value: '5', label: '5 分钟' }, { value: '2', label: '2 分钟' }, { value: '0', label: '不可撤回，立即打印' }];
-const TIME_OPTS = Array.from({ length: 36 }, (_, i) => `${String(Math.floor((360 + i * 30) / 60)).padStart(2, '0')}:${String((360 + i * 30) % 60).padStart(2, '0')}`);
-
+const BUFFER_CHOICES = [{ value: '10', label: '10 分钟（默认）' }, { value: '5', label: '5 分钟' }, { value: '2', label: '2 分钟' }, { value: '0', label: '不可撤回' }];
 function handleModalDenied(e: unknown, p: { readonly onClose: () => void; readonly denied?: (error: HttpQueryError) => void }, onReset?: () => void): boolean {
   if (!(e instanceof HttpQueryError) || (e.kind !== 'unauthenticated' && e.kind !== 'forbidden')) return false;
   onReset?.();
@@ -59,214 +58,153 @@ export function ReplenishRevertConfirmModalV2(p: { orderNumber: string | null; b
 export function ReplenishDeleteConfirmModalV2(p: { target: { readonly number: string; readonly storeName?: string; readonly linkedTransferNumber?: string | null } | null; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
   return (
     <UiModal visible={p.target !== null} title="确认删除补货单" width={420} maskClosable={!p.busy} escToExit={!p.busy} onCancel={() => { if (!p.busy) p.onCancel(); }} footer={<><UiButton disabled={p.busy} onClick={p.onCancel}>取消</UiButton><UiButton type="primary" status="danger" loading={p.busy} onClick={p.onConfirm}>确认删除</UiButton></>}>
-      <p className="rp-modal-copy">{p.target?.linkedTransferNumber ? <>该补货单已关联调拨单 <strong>{p.target.linkedTransferNumber}</strong>，删除补货单不会删除该调拨单。删除后 <strong>{p.target.number}</strong> 将从列表和打印队列中移除且不可恢复，确认继续吗？</> : <>删除后 <strong>{p.target?.number}</strong>{p.target?.storeName ? `（${p.target.storeName}）` : ''} 将从列表和打印队列中移除且不可恢复，确认继续吗？</>}</p>
+      <p className="rp-modal-copy">{p.target?.linkedTransferNumber ? <>该补货单已关联调拨单 <strong>{p.target.linkedTransferNumber}</strong>，删除补货单不会删除该调拨单。删除后 <strong>{p.target.number}</strong> 将从列表中移除且不可恢复，确认继续吗？</> : <>删除后 <strong>{p.target?.number}</strong>{p.target?.storeName ? `（${p.target.storeName}）` : ''} 将从列表中移除且不可恢复，确认继续吗？</>}</p>
     </UiModal>
   );
 }
 
-export function ReplenishPrintModalV2(p: {
+interface PrintProps {
   order: ReplenishmentOrderDetailDto | null;
+  orders?: readonly ReplenishmentOrderDetailDto[];
   client: ReplenishmentHttpClient;
   onClose: () => void;
   onPrinted: (order: ReplenishmentOrderDetailDto, claimedAt: string) => Promise<{ readonly printCount: number; readonly printedAt: string }>;
+  onBatchDone?: () => void;
   denied?: (error: HttpQueryError) => void;
-}) {
+}
+
+export function ReplenishPrintModalV2(p: PrintProps) {
+  const selected = p.orders?.length ? p.orders : p.order ? [p.order] : [];
+  const orders = [...new Map(selected.map(o => [o.id, o])).values()];
+  return orders.length ? <PrintPreview key={JSON.stringify(orders.map(o => o.id))} {...p} orders={orders} /> : null;
+}
+
+function PrintPreview(p: PrintProps & { orders: readonly ReplenishmentOrderDetailDto[] }) {
+  const [orders, setOrders] = useState(p.orders);
+  const [separate, setSeparate] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(0);
   const [err, setErr] = useState('');
-  const [live, setLive] = useState<ReplenishmentOrderDetailDto | null>(null);
-  const [claimedAt, setClaimedAt] = useState<string | null>(null);
-  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
-  const claimedRef = useRef<{ orderId: string; claimedAt: string } | null>(null);
-  const mountedRef = useRef(true);
-  const confirmingRef = useRef(false);
+  const [leaving, setLeaving] = useState(false);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const batch = useRef<PrintBatch | null>(null);
+  const html = useMemo(() => buildReplenishmentA4PrintHtml(orders, separate), [orders, separate]);
+  const halls = new Set(orders.map(o => o.hallId)).size;
+  const bufferCount = orders.filter(o => o.canWithdraw).length;
 
+  const release = (keepalive = false) => {
+    batch.current?.close(keepalive);
+    batch.current = null;
+  };
   useEffect(() => {
-    const prev = claimedRef.current;
-    if (prev && prev.orderId !== p.order?.id && !confirmingRef.current) {
-      claimedRef.current = null;
-      void p.client.markPrinted(prev.orderId, undefined, 'release', prev.claimedAt).catch(() => {});
-    }
-    setErr('');
-    setLive(p.order);
-    setClaimedAt(null);
-    setConfirmLeaveOpen(false);
-  }, [p.order?.id, p.client]);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    const onPageHide = () => {
-      const a = claimedRef.current;
-      if (a && !confirmingRef.current) {
-        claimedRef.current = null;
-        if (mountedRef.current) setClaimedAt(null);
-        void p.client.markPrinted(a.orderId, undefined, 'release', a.claimedAt, true).catch(() => {});
-      }
+    const hide = () => {
+      release(true);
+      setPending(0);
+      setBusy(false);
+      setLeaving(false);
     };
-    const onPageShow = (ev: PageTransitionEvent) => {
-      if (ev.persisted && mountedRef.current) {
-        claimedRef.current = null;
-        setClaimedAt(null);
-      }
-    };
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('pageshow', onPageShow);
+    const show = (e: PageTransitionEvent) => { if (e.persisted) hide(); };
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', show);
+    const timer = window.setInterval(() => {
+      const active = batch.current;
+      if (!active) return;
+      void active.renew().catch(error => {
+        if (active !== batch.current) return;
+        hide();
+        if (!handleModalDenied(error, p)) setErr('无法保持打印占用，请核实已出纸的单据后重新选择。');
+      });
+    }, 45_000);
     return () => {
-      mountedRef.current = false;
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('pageshow', onPageShow);
-      onPageHide();
+      window.clearInterval(timer);
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pageshow', show);
+      release(true);
     };
   }, [p.client]);
 
-  useEffect(() => {
-    if (!claimedAt || !live?.id) return;
-    const oid = live.id;
-    const lease = claimedAt;
-    const iv = window.setInterval(() => {
-      if (confirmingRef.current || claimedRef.current?.claimedAt !== lease) return;
-      void p.client.markPrinted(oid, undefined, 'claim', lease).catch(e => {
-        if (!mountedRef.current || confirmingRef.current || claimedRef.current?.claimedAt !== lease) return;
-        if (handleModalDenied(e, p, () => { claimedRef.current = null; setClaimedAt(null); })) return;
-        const msg = e instanceof Error ? e.message : '';
-        if (msg.includes('PRINT_BUSY') || msg.includes('占用') || msg.includes('撤回')) {
-          claimedRef.current = null; setClaimedAt(null);
-          setErr('打印占用已超时或被其他任务接管，请核对是否已出纸后重新操作。');
-        }
-      });
-    }, 45_000);
-    return () => window.clearInterval(iv);
-  }, [claimedAt, live?.id, p.client]);
-
-  if (!live) return null;
-  const order = live;
-  const html = buildReplenishmentA4PrintHtml({ ...order, printCount: order.printCount + 1, printedAt: new Date().toISOString() });
-
-  const forceClose = () => {
-    if (busy) return;
-    const a = claimedRef.current;
-    claimedRef.current = null;
-    if (a) void p.client.markPrinted(a.orderId, undefined, 'release', a.claimedAt).catch(() => {});
-    setClaimedAt(null);
-    setConfirmLeaveOpen(false);
-    p.onClose();
+  const triggerPrint = async () => {
+    if (batch.current || busy) return;
+    setBusy(true);
+    setErr('');
+    const active = new PrintBatch(p.client);
+    batch.current = active;
+    try {
+      const fresh = await active.prepare(orders);
+      if (active !== batch.current) return;
+      if (buildReplenishmentA4PrintHtml(fresh, separate) !== html) {
+        setOrders(fresh);
+        throw new Error('单据内容已更新，请核对预览后再次打印。');
+      }
+      const preview = frame.current;
+      if (!preview?.contentWindow || preview.contentDocument?.readyState !== 'complete' || !preview.contentDocument.querySelector('section')) {
+        throw new Error('预览尚未加载完成，请稍后再试。');
+      }
+      setOrders(fresh);
+      preview.contentWindow.focus();
+      preview.contentWindow.print();
+      if (active === batch.current) setPending(active.pending);
+    } catch (error) {
+      if (active !== batch.current) return;
+      release();
+      if (!handleModalDenied(error, p)) setErr(error instanceof Error ? error.message : '打印失败，请重试。');
+    } finally { if (!batch.current || active === batch.current) setBusy(false); }
   };
+
+  const confirm = async () => {
+    const active = batch.current;
+    if (!active || !pending || busy) return;
+    setBusy(true);
+    setErr('');
+    try {
+      await active.confirm(orders, p.onPrinted);
+      if (active !== batch.current) return;
+      release();
+      setPending(0);
+      (p.onBatchDone ?? p.onClose)();
+    } catch (error) {
+      if (active !== batch.current) return;
+      if (handleModalDenied(error, p, release)) return;
+      if (error instanceof ReplenishmentHttpError && error.status === 409) {
+        release();
+        setPending(0);
+        setErr(`还有 ${active.pending || pending} 单未能确认，请核对已出纸的单据并刷新列表。`);
+      } else {
+        setPending(active.pending);
+        setErr(`还有 ${active.pending} 单未能确认，请再次点击「确认已出纸」，无需重打。`);
+      }
+    } finally { setBusy(false); }
+  };
+
   const requestClose = () => {
     if (busy) return;
-    if (claimedRef.current) {
-      setConfirmLeaveOpen(true);
-      return;
-    }
-    forceClose();
+    if (pending) setLeaving(true);
+    else p.onClose();
   };
-
-  const triggerPrint = async () => {
-    if (claimedRef.current?.orderId === order.id) return;
-    setBusy(true);
-    setErr('');
-    const prevLease = claimedRef.current?.orderId === order.id ? claimedRef.current.claimedAt : undefined;
-    let newlyAcquiredLease: string | null = null;
-    let renewed = false;
-    try {
-      const c = await p.client.markPrinted(order.id, undefined, 'claim', prevLease);
-      newlyAcquiredLease = c.claimedAt ?? null;
-      renewed = Boolean(prevLease && newlyAcquiredLease === prevLease);
-      if (!mountedRef.current) {
-        if (newlyAcquiredLease) void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
-        return;
-      }
-      claimedRef.current = newlyAcquiredLease ? { orderId: order.id, claimedAt: newlyAcquiredLease } : null;
-      if (renewed) setClaimedAt(newlyAcquiredLease);
-      const fresh = (await p.client.getDetail(order.id)).order;
-      if (!mountedRef.current) {
-        if (newlyAcquiredLease) void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
-        claimedRef.current = null;
-        return;
-      }
-      setLive(fresh);
-      setClaimedAt(newlyAcquiredLease);
-      openReplenishmentPrintWindow({ ...fresh, printCount: fresh.printCount + 1, printedAt: new Date().toISOString() });
-    } catch (e) {
-      if (newlyAcquiredLease && !renewed) {
-        if (claimedRef.current?.claimedAt === newlyAcquiredLease) claimedRef.current = null;
-        if (mountedRef.current) setClaimedAt(null);
-        void p.client.markPrinted(order.id, undefined, 'release', newlyAcquiredLease).catch(() => {});
-      } else if (!newlyAcquiredLease && e instanceof ReplenishmentHttpError && e.status === 409) {
-        claimedRef.current = null;
-        if (mountedRef.current) setClaimedAt(null);
-      }
-      if (handleModalDenied(e, p, () => { claimedRef.current = null; if (mountedRef.current) setClaimedAt(null); })) return;
-      if (mountedRef.current) setErr(e instanceof Error ? e.message : '补货单已被撤回或自动打印正在出纸中，请稍候。');
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
-  };
-
-  const markDone = async () => {
-    if (!claimedAt) return;
-    setBusy(true);
-    setErr('');
-    confirmingRef.current = true;
-    try {
-      const res = await p.onPrinted(order, claimedAt);
-      claimedRef.current = null;
-      if (mountedRef.current) {
-        setClaimedAt(null);
-        setLive({ ...order, printStatus: 'PRINTED', printCount: res.printCount, printedAt: res.printedAt });
-      }
-    } catch (e) {
-      if (handleModalDenied(e, p, () => { claimedRef.current = null; if (mountedRef.current) setClaimedAt(null); })) return;
-      if (e instanceof ReplenishmentHttpError && e.status === 409) { claimedRef.current = null; if (mountedRef.current) setClaimedAt(null); }
-      if (mountedRef.current) setErr(e instanceof Error ? e.message : '补货单已被撤回或无法标记打印。');
-    } finally {
-      confirmingRef.current = false;
-      if (mountedRef.current) setBusy(false);
-    }
-  };
-
-  return (
-    <>
-      <UiModal
-        visible
-        title={`配货单打印预览 · ${order.number}（${order.storeName}）`}
-        width={900}
-        maskClosable={!busy && !claimedAt}
-        escToExit={!busy}
-        onCancel={requestClose}
-        footer={(
-          <div className="rp-modal-footer-split">
-            <span className="rp-footer-hint">仅点「确认已出纸」才标记已打印；未确认直接关闭将释放占用，继续交由仓库自动打印。</span>
-            <div className="rp-modal-footer-actions">
-              <UiButton disabled={busy} onClick={requestClose}>{claimedAt ? '取消并关闭' : '关闭'}</UiButton>
-              <UiButton type={claimedAt ? 'primary' : 'secondary'} disabled={!claimedAt} loading={busy} onClick={() => void markDone()}>确认已出纸</UiButton>
-              <UiButton type={claimedAt ? 'secondary' : 'primary'} disabled={Boolean(claimedAt)} loading={busy} onClick={() => void triggerPrint()}>打印</UiButton>
-            </div>
-          </div>
-        )}
-      >
-        <div className="rp-modal-stack">
-          {err ? <UiAlertBar tone="danger" label="打印提示">{err}</UiAlertBar> : null}
-          {claimedAt ? <UiAlertBar tone="info" label="已占位">已暂停该单自动打印以防重打。请确认打印机实际出纸后点击「确认已出纸」。</UiAlertBar> : null}
-          <iframe title="杰威亚服饰补货配货单打印预览" srcDoc={html} className="rp-print-frame" />
+  return <>
+    <UiModal visible title={orders.length === 1 ? `配货单打印预览 · ${orders[0]!.storeName}` : `合并打印预览（${orders.length} 单）`}
+      width={900} maskClosable={!busy && !pending} escToExit={!busy && !leaving} onCancel={requestClose}
+      footer={<div className="rp-modal-footer-split">
+        <span className="rp-footer-hint">请在全部出纸后确认，取消打印可直接关闭。</span>
+        <div className="rp-modal-footer-actions">
+          <UiButton disabled={busy} onClick={requestClose}>关闭</UiButton>
+          <UiButton type={pending ? 'primary' : 'secondary'} disabled={!pending || busy} loading={busy && !!pending} onClick={() => void confirm()}>确认已出纸</UiButton>
+          <UiButton type={pending ? 'secondary' : 'primary'} disabled={!!pending || busy} loading={busy && !pending} onClick={() => void triggerPrint()}>打印</UiButton>
         </div>
-      </UiModal>
-      <UiModal
-        visible={confirmLeaveOpen}
-        title="尚未确认是否已出纸"
-        width={420}
-        onCancel={() => setConfirmLeaveOpen(false)}
-        footer={(
-          <>
-            <UiButton onClick={() => setConfirmLeaveOpen(false)}>留下来确认</UiButton>
-            <UiButton type="primary" status="warning" onClick={forceClose}>未出纸，释放并关闭</UiButton>
-          </>
-        )}
-      >
-        <p className="rp-modal-copy">
-          你已点击「打印」但尚未点击「确认已出纸」。直接关闭将释放本次打印占用，仓库自动打印守护可能会再次出纸；确认尚未出纸再关闭吗？
-        </p>
-      </UiModal>
-    </>
-  );
+      </div>}>
+      <div className="rp-modal-stack">
+        {halls > 1 && <Checkbox checked={separate} disabled={busy || !!pending} onChange={setSeparate}>每家营业厅独立分页</Checkbox>}
+        {err && <UiAlertBar tone="danger" label="打印提示">{err}</UiAlertBar>}
+        {!!bufferCount && !pending && <UiAlertBar tone="warning" label="含可撤回单据">有 {bufferCount} 单仍在撤回期内，确认需求后可继续打印。</UiAlertBar>}
+        <iframe key={String(separate)} title="配货单打印预览" ref={frame} srcDoc={html} className="rp-print-frame" />
+      </div>
+    </UiModal>
+    <UiModal visible={leaving} title="尚未确认是否已出纸" width={420} onCancel={() => setLeaving(false)}
+      footer={<><UiButton onClick={() => setLeaving(false)}>留下来确认</UiButton>
+        <UiButton type="primary" status="warning" onClick={() => { release(); p.onClose(); }}>关闭并释放占用</UiButton></>}>
+      <p className="rp-modal-copy">还有 {pending} 单未确认。关闭后不会为这些单据记录本次打印，确定关闭吗？</p>
+    </UiModal>
+  </>;
 }
 
 export function ReplenishShipModalV2(p: {
@@ -275,7 +213,7 @@ export function ReplenishShipModalV2(p: {
   onConfirm: (
     orderIds: readonly string[],
     trackings: readonly string[],
-    expectedStatus: 'PENDING' | 'COMPLETED',
+    expectedStatus: 'PENDING' | 'COMPLETED' | undefined,
     expectedTrackingNos?: readonly string[],
     expectedUpdatedAtById?: Readonly<Record<string, string>>,
   ) => Promise<void>;
@@ -307,12 +245,15 @@ export function ReplenishShipModalV2(p: {
   if (!p.targets.length) return null;
   const ids = p.targets.map(t => t.id);
   const hasBufferOrder = p.targets.some(t => t.canWithdraw);
+  const completed = p.targets.filter(t => t.status === 'COMPLETED');
+  const expectedStatus = completed.length === 0 ? 'PENDING' : completed.length === ids.length ? 'COMPLETED' : undefined;
 
   const commit = async (list: readonly string[]) => {
     setBusy(true);
     setErr('');
     try {
-      await p.onConfirm(ids, list, isEdit ? 'COMPLETED' : 'PENDING', isEdit ? initialNosRef.current : undefined, initialUpdRef.current);
+      if (ids.length > 1 && ids.some(id => !initialUpdRef.current[id])) throw new Error('单据版本不完整，请刷新后重新选择。');
+      await p.onConfirm(ids, list, expectedStatus, isEdit ? initialNosRef.current : undefined, initialUpdRef.current);
       p.onClose();
     } catch (e) {
       if (handleModalDenied(e, p)) return;
@@ -346,7 +287,7 @@ export function ReplenishShipModalV2(p: {
   return (
     <UiModal
       visible
-      title={p.targets.length > 1 ? `批量合箱填单号（共 ${p.targets.length} 单）` : isEdit ? '修改物流单号' : '填单号完成'}
+      title={p.targets.length > 1 ? `批量填单号（共 ${p.targets.length} 单）` : isEdit ? '修改物流单号' : '填单号完成'}
       width={520}
       maskClosable={!busy}
       escToExit={!busy}
@@ -366,6 +307,10 @@ export function ReplenishShipModalV2(p: {
       <div className="rp-modal-stack">
         {err ? <UiAlertBar tone="danger" label="保存未完成">{err}</UiAlertBar> : null}
         {hasBufferOrder ? <UiAlertBar tone="warning" label="含可撤回单据">所选单据中有刚提交、门店仍可撤回的补货单，请确认后再发货。</UiAlertBar> : null}
+        {completed.length > 0 && <UiAlertBar tone="warning" label="覆盖已完成单据">
+          保存后将替换以下单据的原单号，选择「无单号直接完成」会清空原单号。
+          {completed.map(t => <div key={t.id}>{t.storeName} · {t.number}　{t.trackings.map(item => item.no).join('、') || '原无单号'}</div>)}
+        </UiAlertBar>}
         <div className="rp-modal-list-box">
           {p.targets.map(t => (
             <div key={t.id} className="rp-modal-list-row">
@@ -481,198 +426,32 @@ export function ReplenishLogisticsModalV2(p: { order: ReplenishmentOrderSummaryD
   );
 }
 
-export function ReplenishTransferModalV2(p: {
-  order: ReplenishmentOrderDetailDto | null;
-  pendingLines?: readonly { readonly skuId: string; readonly quantity: number }[] | null;
-  onClose: () => void;
-  onGenerate: (lines: readonly { readonly skuId: string; readonly quantity: number }[]) => Promise<void>;
-}) {
-  const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
-  const [hiddenRows, setHiddenRows] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-
-  useEffect(() => {
-    if (!p.order) return;
-    const init: Record<string, number> = {};
-    for (const l of (p.pendingLines?.length ? p.pendingLines : p.order.lines)) init[l.skuId] = (init[l.skuId] ?? 0) + l.quantity;
-    setQtyMap(init);
-    setHiddenRows(new Set());
-    setErr('');
-  }, [p.order?.id]);
-
-  useEffect(() => {
-    if (!p.pendingLines?.length) return;
-    const next: Record<string, number> = {};
-    for (const l of p.pendingLines) next[l.skuId] = (next[l.skuId] ?? 0) + l.quantity;
-    setQtyMap(next);
-    setHiddenRows(new Set());
-  }, [p.pendingLines]);
-
-  if (!p.order) return null;
-  const order = p.order;
-  const groups = buildReplenishmentMatrixGroups(order.lines);
-  const activeLines: { skuId: string; quantity: number }[] = [];
-  const skuByRowAndSize = new Map<string, Map<string, readonly string[]>>();
-  const matrixSections: UiSizeMatrixSection[] = [];
-
-  for (const g of groups) {
-    const vRows = g.rows.filter(r => !hiddenRows.has(`${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`));
-    if (!vRows.length) continue;
-    matrixSections.push({
-      sizeGroupId: g.groupKey,
-      sizeGroupName: g.label,
-      sizes: g.sizes.map(sz => ({ id: sz, name: sz })),
-      rows: vRows.map(r => {
-        const rk = `${g.groupKey}|${r.productId}|${r.colorName}|${r.fitName ?? ''}`;
-        const quantities: Record<string, string> = {};
-        const availableSizeIds: string[] = [];
-        const szMap = new Map<string, readonly string[]>();
-        for (const sz of g.sizes) {
-          const ids = r.skusBySize[sz] ?? [];
-          if (!ids.length) continue;
-          availableSizeIds.push(sz);
-          szMap.set(sz, ids);
-          let sum = 0;
-          for (const id of ids) {
-            const q = qtyMap[id] ?? 0;
-            if (q > 0) {
-              activeLines.push({ skuId: id, quantity: q });
-              sum += q;
-            }
-          }
-          quantities[sz] = sum > 0 ? String(sum) : '';
-        }
-        skuByRowAndSize.set(rk, szMap);
-        return { key: rk, productId: r.productId, productCode: r.productCode, productName: r.productName, color: r.colorName, fit: r.fitName || '—', quantities, availableSizeIds, hideView: true };
-      }),
-    });
-  }
-
-  const locked = Boolean(p.pendingLines?.length);
-  const totalQty = activeLines.reduce((a, b) => a + b.quantity, 0);
-
-  const handleQtyChange = (rowKey: string, sizeId: string, value: string) => {
-    const ids = skuByRowAndSize.get(rowKey)?.get(sizeId);
-    if (!ids?.length) return;
-    const raw = value.trim();
-    if (raw === '' || raw === '0') {
-      setQtyMap(o => { const n = { ...o }; for (const id of ids) n[id] = 0; return n; });
-      return;
-    }
-    const stripped = raw.replace(/^0+/, '');
-    if (/^\d{1,4}$/.test(stripped)) {
-      setQtyMap(o => {
-        const n = { ...o };
-        n[ids[0]!] = Number(stripped);
-        for (let i = 1; i < ids.length; i++) n[ids[i]!] = 0;
-        return n;
-      });
-    }
-  };
-
-  const run = async () => {
-    if (!activeLines.length) return;
-    setBusy(true);
-    setErr('');
-    try {
-      await p.onGenerate(activeLines);
-      p.onClose();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : '生成调拨单草稿失败');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <UiModal
-      visible
-      title="一键生成调拨单草稿"
-      width={880}
-      maskClosable={!busy}
-      escToExit={!busy}
-      onCancel={() => { if (!busy) p.onClose(); }}
-      footer={(
-        <div className="rp-modal-footer-split">
-          <span className="rp-footer-hint">本次实配共 <strong className="rp-strong-text">{totalQty}</strong> 件，生成后将直接跳转新版调拨单</span>
-          <div className="rp-modal-footer-actions">
-            <UiButton disabled={busy} onClick={p.onClose}>取消</UiButton>
-            <UiButton type="primary" loading={busy} disabled={!activeLines.length} onClick={() => void run()}>
-              {locked ? '重试确认原草稿' : '生成并打开调拨单'}
-            </UiButton>
-          </div>
-        </div>
-      )}
-    >
-      <div className="rp-modal-stack">
-        {err ? <UiAlertBar tone="danger" label="生成失败">{err}</UiAlertBar> : null}
-        {locked ? <UiAlertBar tone="info" label="待确认上次请求">上次生成调拨草稿尚未收到服务器回复，已锁住上次填写的实配数量以防重复建单；点击「重试确认原草稿」即可安全核实结果。</UiAlertBar> : null}
-        <div className="rp-settings-desc">
-          调出仓库：<strong className="rp-strong-text">{order.sourceWarehouseName}</strong> → 调入门店：<strong className="rp-strong-text">{order.storeName}</strong>（可按仓库实际配货数调整下方各尺码件数）
-        </div>
-        <div className="rp-transfer-matrix">
-          <UiSizeMatrix
-            editable
-            disabled={busy || locked}
-            sections={matrixSections}
-            emptyText="已移除全部商品行，如需恢复请关闭弹窗后重新打开。"
-            onQuantityChange={handleQtyChange}
-            onDeleteRow={row => setHiddenRows(o => new Set(o).add(row.key))}
-          />
-        </div>
-      </div>
-    </UiModal>
-  );
-}
-
 export function ReplenishSettingsModalV2(p: {
   visible: boolean;
   config: ReplenishmentConfigDto | null;
   onClose: () => void;
-  onSave: (patch: { printWindowStart: string; printWindowEnd: string; bufferMinutes: number; sfSenderPhoneLast4: string }) => Promise<void>;
+  onSave: (patch: { bufferMinutes: number }) => Promise<void>;
   onNotify: (msg: string) => void;
   denied?: (error: HttpQueryError) => void;
 }) {
-  const [start, setStart] = useState('08:30');
-  const [end, setEnd] = useState('20:30');
   const [buffer, setBuffer] = useState('10');
-  const [sf4, setSf4] = useState('1881');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
   useEffect(() => {
     if (!p.config) return;
-    setStart(p.config.printWindowStart);
-    setEnd(p.config.printWindowEnd);
     setBuffer(String(p.config.bufferMinutes));
-    setSf4(p.config.sfSenderPhoneLast4);
     setErr('');
   }, [p.config, p.visible]);
 
-  const timeChoices = useMemo(() => [...new Set([start, end, ...TIME_OPTS])].sort().map(t => ({ value: t, label: t })), [start, end]);
   if (!p.visible || !p.config) return null;
 
   const fullUrl = `${window.location.origin}${p.config.publicPath}`;
-  const ps = p.config.printerStatus;
-
-  const downloadAgent = () => {
-    if (!p.config?.printToken) return;
-    const f = buildWindowsAutoPrintAgentBat(window.location.origin, p.config.printToken, '1106');
-    const u = URL.createObjectURL(new Blob([f.content], { type: 'text/plain;charset=utf-8' }));
-    const a = document.createElement('a');
-    a.href = u;
-    a.download = f.filename;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(u), 1000);
-    p.onNotify('已下载 HP 1106 自动打印守护安装包，在仓库电脑双击即可开机自启');
-  };
-
   const save = async () => {
     setBusy(true);
     setErr('');
     try {
-      await p.onSave({ printWindowStart: start, printWindowEnd: end, bufferMinutes: Number(buffer), sfSenderPhoneLast4: sf4.trim() });
+      await p.onSave({ bufferMinutes: Number(buffer) });
       p.onClose();
     } catch (e) {
       if (handleModalDenied(e, p)) return;
@@ -700,28 +479,10 @@ export function ReplenishSettingsModalV2(p: {
       <div className="rp-modal-stack">
         {err ? <UiAlertBar tone="danger" label="保存失败">{err}</UiAlertBar> : null}
         <div className="rp-settings-section">
-          <div>
-            <div className="rp-settings-title">打单时间与撤回规则</div>
-            <div className="rp-settings-desc">夜间提交的补货单将在次日打单时段按序自动出纸；可撤回时间内门店可自行撤回修改。</div>
-          </div>
-          <div className="rp-settings-grid">
-            <div className="rp-meta-item">
-              <span className="rp-meta-label">自动打印时段</span>
-              <div className="rp-time-range">
-                <UiSelect value={start} onChange={setStart} choices={timeChoices} showSearch={false} ariaLabel="自动打印开始时间" />
-                <span className="rp-settings-desc">至</span>
-                <UiSelect value={end} onChange={setEnd} choices={timeChoices} showSearch={false} ariaLabel="自动打印结束时间" />
-              </div>
-            </div>
             <div className="rp-meta-item">
               <span className="rp-meta-label">提交后可撤回时间</span>
               <UiSelect value={buffer} onChange={setBuffer} choices={BUFFER_CHOICES} showSearch={false} ariaLabel="提交后可撤回时间" />
             </div>
-          </div>
-          <div className="rp-meta-item rp-sf4-field">
-            <span className="rp-meta-label">仓库寄件手机号后 4 位（顺丰查轨迹自动附带）</span>
-            <UiFilterInput className="rp-mono-input" maxLength={4} value={sf4} onChange={setSf4} placeholder="如 1881" />
-          </div>
         </div>
         <div className="rp-settings-section">
           <div>
@@ -738,24 +499,6 @@ export function ReplenishSettingsModalV2(p: {
               </div>
             </div>
           </div>
-        </div>
-        <div className="rp-settings-section">
-          <div className="rp-settings-row">
-            <div>
-              <div className="rp-settings-title rp-settings-title-row">
-                <span>HP 1106 自动打印守护（Windows）</span>
-                <UiStatusTag tone={ps === 'ONLINE' ? 'success' : ps === 'ERROR' ? 'danger' : 'neutral'} label={ps === 'ONLINE' ? '在线' : ps === 'ERROR' ? '异常' : '未连机'} />
-              </div>
-              <div className="rp-settings-desc rp-settings-desc--spaced">
-                {p.config.printerName ? `打印机：${p.config.printerName}` : '尚未检测到连机打印机'}
-                {p.config.printerHeartbeatAt ? ` · 最近心跳 ${formatBeijingTime(p.config.printerHeartbeatAt)}` : ''}
-              </div>
-            </div>
-            <UiButton onClick={downloadAgent} disabled={!p.config.printToken}>下载安装包</UiButton>
-          </div>
-          {ps === 'ERROR' && p.config.printerErrorMessage ? (
-            <UiAlertBar tone="danger" label="异常原因">{p.config.printerErrorMessage}</UiAlertBar>
-          ) : null}
         </div>
       </div>
     </UiModal>

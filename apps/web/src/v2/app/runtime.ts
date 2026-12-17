@@ -8,7 +8,7 @@ import type { HttpQueryOptions } from '../../transport/http-query.ts';
 type PrefetchedSessionBox = Promise<{ readonly ok: true; readonly r: Response } | { readonly ok: false; readonly e: unknown }>;
 interface PrefetchedRouteEntry { readonly url: string; readonly body: string; readonly promise: PrefetchedSessionBox; accountId?: string; sessionRevision?: string }
 interface PrefetchedCatalogEntry { readonly stamp: string | null; readonly promise: PrefetchedSessionBox; accountId?: string; sessionRevision?: string }
-const NON_MUTATING_POST_RE = /\/(?:query|by-id|list|meta|sku-matrix|replenishment-hints|resolve|search|workspace|product-stock)(?:\?|$)/;
+const NON_MUTATING_POST_RE = /\/(?:query|by-id|list|meta|sku-matrix|resolve|search|workspace|product-stock)(?:\?|$)/;
 
 function clearBootstrapPrefetches(): void {
   const g = globalThis as { __njSessionPrefetch?: unknown; __njCatalogPrefetch?: unknown; __njRoutePrefetch?: PrefetchedRouteEntry };

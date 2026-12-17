@@ -1,4 +1,4 @@
-import type { DispatchDays, DispatchReferenceMetaDto, DispatchReplenishmentHintDto } from '../../../../packages/application/src/dispatch-reference-contracts.ts';
+import type { DispatchReferenceMetaDto } from '../../../../packages/application/src/dispatch-reference-contracts.ts';
 import type { AnalysisList, AnalysisListFilter, AnalysisMeta, AnalysisProduct } from '../../../../packages/application/src/merchandise-analysis-contracts.ts';
 import { HttpQueryError, type HttpQueryOptions } from '../transport/http-query.ts';
 import { resolveSameOriginBase } from '../transport/http-stream.ts';
@@ -69,8 +69,6 @@ export function createDispatchReferenceHttpClient(options: HttpQueryOptions) {
     },
     getAnalysisProduct: (id: string, f: Filters, signal: AbortSignal) =>
       get<AnalysisProduct>(`/dispatch-reference/analysis/product/${encodeURIComponent(id)}?${contextParams(f)}`, signal),
-    getReplenishmentHints: (hallId: string, productIds: readonly string[], days: DispatchDays = 90, signal?: AbortSignal) =>
-      post<{ readonly hints: readonly DispatchReplenishmentHintDto[] }>('/dispatch-reference/replenishment-hints', { hallId, productIds, days }, signal),
   });
 }
 

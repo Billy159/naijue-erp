@@ -105,6 +105,22 @@
   text-decoration: none;
   cursor: pointer;
 }
+.nj-sidebar .nj-nav-badge {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding-inline: var(--nj-space-5);
+  box-sizing: border-box;
+  border-radius: 9px;
+  background: var(--nj-color-error-text);
+  color: var(--nj-color-surface);
+  font-size: var(--nj-font-size-tag);
+  font-variant-numeric: tabular-nums;
+}
+.nj-nav-badge > span { text-box: trim-both cap alphabetic; }
 .nj-sidebar .nj-nav-items .nj-nav-link:hover {
   background: var(--nj-color-fill);
   color: var(--nj-color-text);

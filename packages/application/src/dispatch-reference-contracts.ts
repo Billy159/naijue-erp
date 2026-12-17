@@ -176,27 +176,11 @@ export interface DispatchSkuMatrixResultDto {
   readonly products: readonly DispatchProductSkuMatrixDto[];
 }
 
-export interface DispatchReplenishmentHintDto {
-  readonly productId: string;
-  readonly storeSold: number;
-  readonly storeSoldText?: string;
-  readonly storeStock: number | null;
-  readonly storeStockText?: string | null;
-  readonly storeHasPosSku?: boolean;
-  readonly storeAvgPrice: number | null;
-  readonly storeAvgPriceText?: string | null;
-  readonly allAvgPrice: number | null;
-  readonly allAvgPriceText?: string | null;
-  readonly lastShipDate: string | null;
-  readonly daysSinceShip: number | null;
-}
-
 export interface DispatchReferenceStorePort extends MerchandiseAnalysisPort {
   getMeta(): Promise<DispatchReferenceMetaDto>;
   queryList(filter: DispatchReferenceListFilter): Promise<DispatchReferenceListDto>;
   getProductHalls(productId: string, days: DispatchDays): Promise<DispatchProductHallsDto | null>;
   getSkuMatrix(hallId: string, productIds: readonly string[]): Promise<DispatchSkuMatrixResultDto | null>;
-  getReplenishmentHints(hallId: string, productIds: readonly string[], days: DispatchDays): Promise<readonly DispatchReplenishmentHintDto[]>;
   resolveTransferWarehouses(hallId: string): Promise<{
     readonly fromWarehouseId: string;
     readonly toWarehouseId: string;

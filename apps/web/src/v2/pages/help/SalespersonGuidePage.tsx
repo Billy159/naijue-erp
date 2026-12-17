@@ -79,18 +79,18 @@ const SECTIONS: readonly SectionSpec[] = [
     ],
   },
   {
-    id: 'sec-replenish', nav: '5. 新版补货表', num: '5', title: '新版补货表（明天起统一改用新链接）',
-    desc: '旧的补货链接后续停用，明天起统一使用新版补货表，支持手机微信免登录秒开与电脑端同步查看。',
-    tip: { warn: true, body: <>📢 <strong>重要切换提醒：</strong>请收藏或置顶微信群下发的<strong>新版补货链接</strong>，旧链接明天起停用。提交后 <strong>10 分钟内</strong>发现填错，可随时一键撤回重填！</> },
+    id: 'sec-replenish', nav: '5. 新版补货表', num: '5', title: '新版补货表（支持微信免登录与电脑端同步）',
+    desc: '支持手机微信免登录秒开与电脑端同步查看，提交时需选择本店营业员。',
+    tip: { warn: true, body: <>📢 <strong>使用提醒：</strong>请收藏或置顶微信群下发的<strong>新版补货链接</strong>。提交时请先选择<strong>所属门店与本人营业员</strong>；提交后在仓库未处理前的可撤回时间内发现填错，可一键撤回重填。</> },
     steps: [
       {
-        tag: '手机微信端', title: '免登录秒开下单、10 分钟内撤回重填、实时查物流', shots: [byId('10'), byId('11')], mobilePair: true,
+        tag: '手机微信端', title: '免登录秒开下单、可撤回时间内撤回重填、实时查物流', shots: [byId('10'), byId('11')], mobilePair: true,
         bullets: [
-          <><strong>下单 4 步（左图）：</strong>① 选<strong>自己门店</strong>（自动记住）；② 搜货号或点<strong>「扫吊牌」</strong>；③ 看<strong>多立方总仓各尺码余量</strong>，轻点尺码加件数；④ 点<strong>「提交补货单」</strong>。</>,
-          <><strong>查进度与撤回（右图）：</strong>① 切到<strong>「本店进度」</strong>；② 查看补货明细、状态与发货快递物流；③ 提交后 <strong>10 分钟内</strong>可随时点<strong>「撤回」</strong>自动带回明细重填。</>,
+          <><strong>下单 4 步（左图）：</strong>① 选<strong>自己门店</strong>（自动记住）并选择<strong>本人营业员（必选）</strong>；② 搜货号或点<strong>「扫吊牌」</strong>；③ 看<strong>多立方总仓各尺码余量</strong>，轻点尺码加件数；④ 点<strong>「提交补货单」</strong>。</>,
+          <><strong>查进度与撤回（右图）：</strong>① 切到<strong>「本店进度」</strong>；② 查看补货明细、状态与发货快递物流；③ 在仓库未处理前的<strong>可撤回时间内</strong>可点<strong>「撤回」</strong>自动带回明细重填。</>,
         ],
       },
-      { tag: '电脑端', title: '左侧「库存管理 → 补货表」同样支持下单、撤回与查物流', shots: [byId('12')], bullets: [<><strong>① 点左侧「补货表」进入</strong>；<strong>② 点「+ 新增补货单」</strong>可在电脑大屏下单；<strong>③ 点列表记录</strong>查明细、10 分钟内撤回重填以及看仓库发货物流单号。</>] },
+      { tag: '电脑端', title: '左侧「库存管理 → 补货表」同样支持下单、撤回与查物流', shots: [byId('12')], bullets: [<><strong>① 点左侧「补货表」进入</strong>；<strong>② 点「+ 新增补货单」</strong>选本人营业员后在电脑大屏下单；<strong>③ 点列表记录</strong>查明细、可撤回时间内撤回重填以及看仓库发货物流单号。</>] },
     ],
   },
   {
@@ -175,7 +175,7 @@ export function SalespersonGuidePage() {
           <div className="sg-notice__head"><span className="sg-notice__badge">置顶必读</span><span>上线重要通知（请每位门店同事先看这 3 条）</span></div>
           <ol className="sg-notice__list">
             <li className="sg-notice__item"><span className="sg-notice__num">1</span><div><strong>一人一号 &amp; 首次登录必改密码：</strong>账号是本人<strong>手机号</strong>，初始密码 <span className="sg-code">12345678</span>，首次登录必须先改密才能进入系统；请务必用本人账号操作，方便后续准确核算个人销售业绩。任何问题联系 <strong>陈泽浩</strong>。</div></li>
-            <li className="sg-notice__item"><span className="sg-notice__num">2</span><div><strong>补货链接切换：</strong><span className="sg-highlight">旧的补货链接后续停用，明天起统一使用新的补货链接</span>（也可在电脑端「库存管理 → 补货表」提交）。</div></li>
+            <li className="sg-notice__item"><span className="sg-notice__num">2</span><div><strong>补货表入口：</strong><span className="sg-highlight">微信群内新版补货链接与电脑端「库存管理 → 补货表」实时同步</span>，提交补货单时需选择本店营业员。</div></li>
             <li className="sg-notice__item"><span className="sg-notice__num">3</span><div><strong>销货单每日审结：</strong><span className="sg-highlight">每天晚上 22:00 前尽量把当天门店的销货单做完并审核</span>（核对无误点「保存并审核」，审核完库存才会变动；遇低价、非赠品 0 元或库存不足时仅保存草稿，交由仓库/财务/管理员审核）。</div></li>
           </ol>
         </section>
