@@ -367,10 +367,9 @@ test('v4 neutral wrapping color tags, token-only compatible CSS, independent tab
   assert.match(css, /\.nj-prod-barcode-panel \{[^}]*flex: 1 1 0%; min-height: 0/);
   assert.match(css, /\.nj-prod-barcode-table > \.nj-table-surface \{[^}]*overflow: auto/);
   assert.match(css, /\.nj-prod-barcode-panel > \.nj-pagination-footer \{ height: 44px/);
-  assert.match(css, /\.nj-prod-price-cards \{[^}]*max-width: 760px/);
-  assert.match(css, /\.nj-prod-price-field \.nj-money-input \{ width: 168px/);
+  assert.match(css, /\.nj-prod-price-grid-3 \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
   assert.match(css, /\.nj-prod-tree-search \.arco-input-inner-wrapper \{ height: 32px; font-size: 13px/);
-  assert.ok(src.includes('PRODUCT_PRICE_FIELDS.slice(0, 2)') && src.includes('PRODUCT_PRICE_FIELDS.slice(2, 8)') && src.includes('PRODUCT_PRICE_FIELDS.slice(8)'));
+  assert.ok(src.includes('CORE_PRICE_FIELDS') && src.includes('WHOLESALE_PRICE_FIELDS'));
 });
 
 test('v4 real garment swatches prioritize specific compound names before generic colors', () => {
@@ -437,6 +436,12 @@ test('v4 all controls align strictly to local v2/ui spec: filter placeholders, n
   assert.ok(drawer.includes("isMulti ? 'nj-select-panel' : 'nj-select-panel nj-select-panel--single'"));
   assert.ok(drawer.includes('p.showCode && it.code'));
   assert.ok(drawer.includes('nj-prod-cascader-popup'));
+  assert.ok(css.indexOf('.nj-prod-price-grid-3 { display: grid') < css.indexOf('@media (max-width: 960px)'));
+  const list = fs.readFileSync('apps/web/src/v2/pages/products/ProductsPageV2.tsx', 'utf8');
+  assert.ok(list.includes('prevInitialRouteRef') && !list.includes('[p.initialRoute, canCreate, p.onRouteChange]'));
+  assert.ok(list.includes("openDrawer({ mode: 'view', id })") && list.includes("e.stopPropagation(); openProduct(row.id)"));
+  assert.ok(list.includes("onSwitchToEdit: () => openDrawer({ mode: 'edit', id: drawerState.id })"));
+  assert.ok(drawer.includes('<ReadOnlyProductWorkbench\n        key={p.productId}') && drawer.includes('onClick={p.onSwitchToEdit}>编辑</UiButton>'));
 });
 
 test('retouched downloads include every role, color and unclassified image exactly once', () => {

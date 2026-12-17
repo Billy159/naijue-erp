@@ -95,7 +95,8 @@ function ProductCodeCopy({ code }: { code: string }) {
 function ProductField({ className, error, children }: { className: string; error: boolean; children: ReactNode }) {
   return <div className={`${className} nj-field-err-wrap${error ? ' is-field-error' : ''}`}>{children}{error ? <span role="alert" className="nj-err-bubble nj-err-bubble--bottom nj-err-bubble--left">此项为必填，请补齐</span> : null}</div>;
 }
-const PRICE_GROUPS = [{ title: '核心定价', fields: PRODUCT_PRICE_FIELDS.slice(0, 2) }, { title: '渠道批发价（五至十级）', fields: PRODUCT_PRICE_FIELDS.slice(2, 8) }, { title: '控价底线', fields: PRODUCT_PRICE_FIELDS.slice(8) }];
+const CORE_PRICE_FIELDS = PRODUCT_PRICE_FIELDS.filter(f => f.primary);
+const WHOLESALE_PRICE_FIELDS = PRODUCT_PRICE_FIELDS.filter(f => !f.primary);
 function mergeMapValues<V>(
   setter: React.Dispatch<React.SetStateAction<ReadonlyMap<string, V>>>,
   pairs: readonly (readonly [string, V])[],
@@ -400,11 +401,14 @@ export function ProductWorkbenchDrawerV2(p: {
   onBusyReasonChange?: (reason: { readonly title: string; readonly reason: string } | null) => void;
   onSaved: (productId: string) => void;
   onCatalogueChanged: () => void;
+  onSwitchToEdit?: () => void;
   onClose: () => void;
 }) {
   const canEdit = canMaintainProducts(p.principal, p.configuration);
   const useEditor = canEdit && (p.mode === 'create' || p.mode === 'edit');
   const targetEntityId = p.mode === 'create' ? null : p.productId;
+  const [sharedTab, setSharedTab] = useState<DrawerTab>('main');
+  useEffect(() => { setSharedTab('main'); }, [targetEntityId]);
   const drawerScope = useMemo(
     () => (p.visible ? p.reads.createScope(`v2-products-drawer:${p.principal.accountId}:${p.mode}`, targetEntityId) : null),
     [p.visible, p.reads, p.principal.accountId, p.mode, targetEntityId],
@@ -417,11 +421,16 @@ export function ProductWorkbenchDrawerV2(p: {
     if (!p.productId) return null;
     return (
       <ReadOnlyProductWorkbench
+        key={p.productId}
         productId={p.productId}
         scope={drawerScope}
         http={p.http}
         principal={p.principal}
         configuration={p.configuration}
+        canEdit={canEdit}
+        activeTab={sharedTab}
+        onTabChange={setSharedTab}
+        {...(p.onSwitchToEdit ? { onSwitchToEdit: p.onSwitchToEdit } : {})}
         onAccessFailure={p.onAccessFailure}
         onClose={p.onClose}
       />
@@ -437,6 +446,8 @@ export function ProductWorkbenchDrawerV2(p: {
       principal={p.principal}
       configuration={p.configuration}
       categories={p.categories}
+      activeTab={sharedTab}
+      onTabChange={setSharedTab}
       onAccessFailure={p.onAccessFailure}
       onDirtyChange={p.onDirtyChange}
       {...(p.onBusyReasonChange ? { onBusyReasonChange: p.onBusyReasonChange } : {})}
@@ -457,6 +468,8 @@ function EditableProductWorkbench(p: {
   principal: AuthenticationPrincipal;
   configuration: ProductionHostConfiguration;
   categories: readonly CatalogueSettingsCategory[];
+  activeTab: DrawerTab;
+  onTabChange: (tab: DrawerTab) => void;
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   onDirtyChange: (dirty: boolean) => void;
   onBusyReasonChange?: (reason: { readonly title: string; readonly reason: string } | null) => void;
@@ -489,6 +502,8 @@ function EditableProductWorkbenchSession(p: {
   principal: AuthenticationPrincipal;
   configuration: ProductionHostConfiguration;
   categories: readonly CatalogueSettingsCategory[];
+  activeTab: DrawerTab;
+  onTabChange: (tab: DrawerTab) => void;
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   onDirtyChange: (dirty: boolean) => void;
   onBusyReasonChange?: (reason: { readonly title: string; readonly reason: string } | null) => void;
@@ -571,7 +586,7 @@ function EditableProductWorkbenchSession(p: {
     originalCommand && 'generateBarcodeSkuIds' in originalCommand ? [...(originalCommand.generateBarcodeSkuIds ?? [])] : [],
   );
   const [dirty, setDirty] = useState(Boolean(restoredDraft));
-  const [activeTab, setActiveTab] = useState<DrawerTab>('main');
+  const { activeTab, onTabChange: setActiveTab } = p;
   const [mediaSubTab, setMediaSubTab] = useState<MediaSubTab>('retouched');
   const [schemeModalOpen, setSchemeModalOpen] = useState(false);
   const [colorCodes, setColorCodes] = useState<ReadonlyMap<string, string | null>>(() => new Map());
@@ -1272,12 +1287,29 @@ function EditableProductWorkbenchSession(p: {
                 </>
               ) : null}
 
-              {activeTab === 'prices' ? <div className="td-doc-meta nj-prod-form-surface nj-prod-price-cards">{PRICE_GROUPS.map(group => <section key={group.title} className="nj-prod-price-card">
-                <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">{group.title}</h4>{group.title === '核心定价' ? <span className="nj-prod-hint">{priceNotice || '支持在采购价直接粘贴表格 9 行价格'}</span> : null}</div>
-                <div className="nj-prod-price-grid" role="group" aria-label={group.title}>{group.fields.map(pf => <div key={pf.key} className="nj-prod-price-field" onPaste={e => handlePricePaste(pf.key, e.clipboardData.getData('text/plain'), () => e.preventDefault())}>
-                  <span className="nj-prod-label" title={pf.label}>{pf.shortLabel}</span><UiMoneyInput ariaLabel={pf.label} placeholder="未设置" disabled={writeBusy} value={values.prices[pf.key] ?? ''} onChange={v => updateValues({ prices: { ...values.prices, [pf.key]: v === '' ? null : v } })} />
-                </div>)}</div>
-              </section>)}</div> : null}
+              {activeTab === 'prices' ? (
+                <div className="td-doc-meta nj-prod-form-surface" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">核心定价</h4><span className="nj-prod-hint">{priceNotice || '支持从 Excel 复制 9 行价格直接粘贴'}</span></div>
+                  <div className="nj-prod-price-grid-3" role="group" aria-label="核心定价">
+                    {CORE_PRICE_FIELDS.map(pf => (
+                      <div key={pf.key} className="nj-prod-field" onPaste={e => handlePricePaste(pf.key, e.clipboardData.getData('text/plain'), () => e.preventDefault())}>
+                        <span className="nj-prod-label">{pf.label}</span>
+                        <UiMoneyInput ariaLabel={pf.label} placeholder="未设置" disabled={writeBusy} value={values.prices[pf.key] ?? ''} onChange={v => updateValues({ prices: { ...values.prices, [pf.key]: v === '' ? null : v } })} />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="nj-prod-divider" />
+                  <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">渠道批发价（五至十级）</h4></div>
+                  <div className="nj-prod-price-grid-3" role="group" aria-label="渠道批发价">
+                    {WHOLESALE_PRICE_FIELDS.map(pf => (
+                      <div key={pf.key} className="nj-prod-field" onPaste={e => handlePricePaste(pf.key, e.clipboardData.getData('text/plain'), () => e.preventDefault())}>
+                        <span className="nj-prod-label">{pf.label}</span>
+                        <UiMoneyInput ariaLabel={pf.label} placeholder="未设置" disabled={writeBusy} value={values.prices[pf.key] ?? ''} onChange={v => updateValues({ prices: { ...values.prices, [pf.key]: v === '' ? null : v } })} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
 
               <div style={{ display: activeTab === 'images' ? 'flex' : 'none', flexDirection: 'column', gap: 14 }}>
                 <div style={{ display: mediaSubTab === 'retouched' ? 'block' : 'none' }}>
@@ -1321,6 +1353,10 @@ function ReadOnlyProductWorkbench(p: {
   http: HttpQueryOptions;
   principal: AuthenticationPrincipal;
   configuration: ProductionHostConfiguration;
+  canEdit: boolean;
+  activeTab: DrawerTab;
+  onTabChange: (tab: DrawerTab) => void;
+  onSwitchToEdit?: () => void;
   onAccessFailure: (kind: 'unauthenticated' | 'forbidden') => void;
   onClose: () => void;
 }) {
@@ -1342,7 +1378,7 @@ function ReadOnlyProductWorkbench(p: {
   const [images, setImages] = useState<ProductImages | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<DrawerTab>('main');
+  const { activeTab, onTabChange: setActiveTab } = p;
   const [mediaSubTab, setMediaSubTab] = useState<MediaSubTab>('retouched');
   const tabBodyRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -1434,9 +1470,16 @@ function ReadOnlyProductWorkbench(p: {
             <span className="td-doc-no">{basics?.code ?? '商品档案'}</span>
             {basics?.code ? <ProductCodeCopy code={basics.code} /> : null}
             {basics?.name ? <span className="td-doc-no">· {basics.name}</span> : null}
-            <UiStatusTag tone="neutral" label="只读查看" />
+            {!p.canEdit ? <UiStatusTag tone="neutral" label="只读查看" /> : null}
           </div>
         }
+        {...(p.canEdit && p.onSwitchToEdit ? {
+          extra: (
+            <div className="td-head-actions">
+              <UiButton type="primary" onClick={p.onSwitchToEdit}>编辑</UiButton>
+            </div>
+          ),
+        } : {})}
       >
         {error ? <div className="nj-prod-drawer-alerts"><UiAlertBar tone="danger" label="读取失败" actions={<UiButton type="text" onClick={() => void loadAll()}>重试</UiButton>}>{error}</UiAlertBar></div> : null}
 
@@ -1489,12 +1532,29 @@ function ReadOnlyProductWorkbench(p: {
                 </>
               ) : null}
 
-              {activeTab === 'prices' ? <div className="nj-prod-price-cards">{PRICE_GROUPS.map(group => <section key={group.title} className="nj-prod-price-card">
-                <h4 className="nj-prod-sec-title">{group.title}</h4><div className="nj-prod-price-grid">{group.fields.filter(pf => visiblePriceFields.includes(pf)).map(pf => {
-                  const val = prices?.prices[pf.key] ?? (pf.key === 'retail_price' ? basics?.retailPrice ?? null : null);
-                  return <div key={pf.key} className="nj-prod-price-field"><span className="nj-prod-label" title={pf.label}>{pf.shortLabel}</span><span className="nj-prod-ro-val nj-tabular">{val !== null && val !== '' ? `¥${formatProductPrice(val)}` : '—'}</span></div>;
-                })}</div>
-              </section>)}</div> : null}
+              {activeTab === 'prices' ? (
+                <>
+                  <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">核心定价</h4></div>
+                  <div className="nj-prod-price-grid-3">
+                    {visiblePriceFields.filter(f => f.primary).map(pf => {
+                      const val = prices?.prices[pf.key] ?? (pf.key === 'retail_price' ? basics?.retailPrice ?? null : null);
+                      return <div key={pf.key} className="nj-prod-field"><span className="nj-prod-label">{pf.label}</span><span className="nj-prod-ro-val nj-tabular" style={{ fontWeight: pf.key === 'retail_price' ? 600 : 500 }}>{val !== null && val !== '' ? `¥${formatProductPrice(val)}` : '—'}</span></div>;
+                    })}
+                  </div>
+                  {showConfidentialPrices ? (
+                    <>
+                      <div className="nj-prod-divider" />
+                      <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">渠道批发价（五至十级）</h4></div>
+                      <div className="nj-prod-price-grid-3">
+                        {visiblePriceFields.filter(f => !f.primary).map(pf => {
+                          const val = prices?.prices[pf.key] ?? null;
+                          return <div key={pf.key} className="nj-prod-field"><span className="nj-prod-label">{pf.label}</span><span className="nj-prod-ro-val nj-tabular">{val !== null && val !== '' ? `¥${formatProductPrice(val)}` : '—'}</span></div>;
+                        })}
+                      </div>
+                    </>
+                  ) : null}
+                </>
+              ) : null}
 
               <div style={{ display: activeTab === 'images' ? 'flex' : 'none', flexDirection: 'column', gap: 14 }}>
                 <div style={{ display: mediaSubTab === 'retouched' ? 'block' : 'none' }}><RetouchedPhotosPanelV2 styleCode={basics?.code ?? ''} images={images?.images ?? []} colors={specs?.colors ?? null} scope={p.scope} readOriginal={readOriginal} denied={deniedHttp} topBarLeft={roMediaSegmented} /></div>
