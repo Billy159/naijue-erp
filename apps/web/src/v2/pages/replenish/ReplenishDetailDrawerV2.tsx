@@ -369,12 +369,11 @@ export function ReplenishDetailDrawerV2(p: {
         client={p.client}
         onClose={() => setPrintOpen(false)}
         denied={p.denied}
-        onPrinted={async (ord, ca) => {
-          const r = await p.client.markPrinted(ord.id, undefined, 'confirm', ca);
-          Message.success(`已确认 ${ord.number} 出纸并标记已打印`);
+        onPrinted={async (ord, ca) => p.client.markPrinted(ord.id, undefined, 'confirm', ca)}
+        onBatchDone={() => {
+          setPrintOpen(false);
           p.onMutated();
           setTick(v => v + 1);
-          return r;
         }}
       />
       <ReplenishLogisticsModalV2

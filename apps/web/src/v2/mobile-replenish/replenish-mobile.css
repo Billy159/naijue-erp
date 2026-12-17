@@ -172,7 +172,10 @@ body { background: var(--nj-color-surface-header); color: var(--nj-color-text); 
 .mrp-order-note { color: var(--nj-color-text-secondary); font-size: var(--nj-font-size-small); }
 .mrp-order-sep { padding-top: 8px; border-top: 1px solid var(--nj-color-border-row); }
 .mrp-order-track-wrap { display: flex; flex-direction: column; gap: 6px; }
+.mrp-track-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .mrp-track-no { font-size: var(--nj-font-size-small); }
+.mrp-copy-btn { height: 22px; padding: 0 8px; border: 1px solid var(--nj-color-border); border-radius: var(--nj-radius-small); background: var(--nj-color-fill); color: var(--nj-color-text-secondary); font-family: inherit; font-size: var(--nj-font-size-micro); line-height: 1; cursor: pointer; }
+.mrp-copy-btn:hover { background: var(--nj-color-fill-hover); color: var(--nj-color-text); }
 .mrp-track-box { background: var(--nj-color-surface-header); border-radius: var(--nj-radius-control); padding: 7px 9px; font-size: var(--nj-font-size-small); color: var(--nj-color-text-secondary); }
 
 /* 扫码浮层与异常页 */

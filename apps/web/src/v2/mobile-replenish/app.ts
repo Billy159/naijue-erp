@@ -447,9 +447,15 @@ export function mountMobileReplenishApp(root: HTMLElement, options: MobileReplen
           const tk = o.trackings[idx]!, tr = tracksByNo[tk.no];
           const fallbackUrl = `https://www.kuaidi100.com/chaxun?nu=${encodeURIComponent(tk.no)}`;
           const queryUrl = tr?.queryUrl && isSafeHttpUrl(tr.queryUrl) ? tr.queryUrl : fallbackUrl;
+          const copyBtn = h('button', 'mrp-copy-btn', '复制');
+          copyBtn.type = 'button';
+          copyBtn.addEventListener('click', () => { void navigator.clipboard?.writeText(tk.no).catch(() => {}); showToast(`已复制 ${tk.no}`, 'success'); });
+          const carrierLabel = tr?.carrier && tr.carrier !== '快递包裹' ? tr.carrier : tk.carrier;
           const trackWrap = h('div', 'mrp-order-sep mrp-order-track-wrap',
-            h('div', 'mrp-order-row-between', h('span', 'mrp-search-code mrp-track-no', `${o.trackings.length > 1 ? `箱${idx + 1} · ` : ''}${tk.carrier} ${tk.no}`),
-              makeLink('复制', () => { void navigator.clipboard?.writeText(tk.no).catch(() => {}); showToast(`已复制 ${tk.no}`, 'success'); })),
+            h('div', 'mrp-track-head',
+              h('span', 'mrp-search-code mrp-track-no', `${o.trackings.length > 1 ? `箱${idx + 1} · ` : ''}${carrierLabel} ${tk.no}`),
+              copyBtn,
+            ),
           );
           if (tr?.tracks.length) trackWrap.appendChild(h('div', 'mrp-track-box', `${tr.tracks[0]!.time} ${tr.tracks[0]!.description}`));
           else trackWrap.appendChild(h('div', 'mrp-track-box mrp-order-row-between', h('span', '', '点击直查完整物流'), makeLink('查轨迹 →', () => { window.open(queryUrl, '_blank', 'noopener,noreferrer'); })));

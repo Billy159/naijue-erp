@@ -913,7 +913,9 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
   for (const [y, width, height] of [['$y', '$w', '$headH'], ['$y', '$w', '$rowH'], ['$sy', '$sw', '$baseRowH'], ['$sy', '$sw', '$srH']]) {
     assert.ok(winPs1.includes(`$g.DrawLine($pen,$ox,${y}+${height},$ox+${width},${y}+${height})`));
   }
-  assert.match(winPs1, /version=14;canSelfUpdate=\$true;paperSize='241x140mm'/);
+  assert.match(winPs1, /version=15;canSelfUpdate=\$true;a4Ready=\$true;paperSize='241x140mm'/);
+  assert.ok(winPs1.includes("if($req.method -eq 'POST' -and $req.path -eq '/print-a4')"));
+  assert.ok(winPs1.includes('function Print-A4ReplenishJob($job)'));
   assert.ok(winPs1.includes("$iend=[byte[]]@(0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82)"));
   assert.ok(winPs1.includes("$reSizeLbl='(^|[\\r\\n])([ \\t]*(?:号型/规格|号型/尺码|规格/号型|号型|尺码|规格)[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'"));
   assert.ok(winPs1.includes("$reColor='(^|[\\r\\n])([ \\t]*颜色[ \\t]*[-:：;][ \\t]*)\\S[^\\r\\n]*'"));
@@ -940,7 +942,7 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
     for (const [version, paperSize, current] of [
       [undefined, undefined, false], [1, '241x140mm', false], [2, '241x93mm', false],
       [2, '241x140mm', false], [3, '241x140mm', false], [4, '241x140mm', false],
-      [5, '241x140mm', false], [6, '241x93mm', false], [6, '241x140mm', false], [7, '241x93mm', false], [7, '241x140mm', false], [8, '241x140mm', true], [9, '241x140mm', true], [10, '241x140mm', true], [11, '241x140mm', true], [12, '241x140mm', true], [13, '241x140mm', true], [14, '241x140mm', true],
+      [5, '241x140mm', false], [6, '241x93mm', false], [6, '241x140mm', false], [7, '241x93mm', false], [7, '241x140mm', false], [8, '241x140mm', true], [9, '241x140mm', true], [10, '241x140mm', true], [11, '241x140mm', true], [12, '241x140mm', true], [13, '241x140mm', true], [14, '241x140mm', true], [15, '241x140mm', true],
     ] as const) {
       const printers = [{ name: 'EPSON', isDefault: true }];
       globalThis.fetch = async () => Response.json({ ok: true, service: 'naijue-print-helper', version, paperSize, platform: 'win32', printers });
@@ -956,7 +958,9 @@ test('20-row transfer fits on one 241x140mm sheet and v7 helpers use a safe top 
   const plSource = Buffer.from(perlMatch![1]!, 'base64').toString('utf8');
   const jxa = Buffer.from(jxaMatch![1]!, 'base64').toString('utf8');
   assert.match(plSource, /media=Custom\.241x140mm/);
-  assert.match(plSource, /version => 8, paperSize => '241x140mm'/);
+  assert.match(plSource, /media=A4/);
+  assert.match(plSource, /version => 9, a4Ready => JSON::PP::true, paperSize => '241x140mm'/);
+  assert.match(jxa, /args\[0\] === "--a4"/);
   assert.match(jxa, /ox = \(17\.0 \+ offsetX\) \* ptPerMm/);
   assert.match(jxa, /oy = \(11\.5 \+ offsetY\) \* ptPerMm/);
   assert.match(jxa, /maxY = \(134\.5 \+ offsetY\) \* ptPerMm/);

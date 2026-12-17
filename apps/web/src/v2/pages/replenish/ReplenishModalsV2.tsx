@@ -1,8 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Checkbox, Tag, Timeline } from '@arco-design/web-react';
+import { Checkbox, Message, Tag, Timeline } from '@arco-design/web-react';
 import type { ReplenishmentConfigDto, ReplenishmentOrderDetailDto, ReplenishmentOrderSummaryDto, ReplenishmentTrackingResultDto } from '../../../../../../packages/application/src/replenishment-contracts.ts';
+import {
+  CURRENT_WIN_HELPER_VERSION,
+  downloadLocalPrintHelper,
+  MAC_HELPER_INSTALL_COMMAND,
+  probeLocalPrintBridge,
+  readReplenishPrintPrinter,
+  resolveLocalPrinterName,
+  saveReplenishPrintPrinter,
+  selfUpdateLocalPrintHelper,
+  sendA4ToLocalPrintBridge,
+  type LocalPrintBridgeStatus,
+} from '../../../components/local-print-bridge.ts';
 import { ReplenishmentHttpError, type ReplenishmentHttpClient } from '../../../replenishment/http-client.ts';
-import { buildReplenishmentA4PrintHtml } from '../../../replenishment/print-a4.ts';
+import { buildReplenishmentA4PrintHtml, buildReplenishmentA4Sections } from '../../../replenishment/print-a4.ts';
 import { PrintBatch } from '../../../replenishment/print-batch.ts';
 import { HttpQueryError } from '../../../transport/http-query.ts';
 import { UiAlertBar, UiButton, UiFilterInput, UiModal, UiSelect, UiStatusTag } from '../../ui/index.ts';
@@ -86,17 +98,44 @@ function PrintPreview(p: PrintProps & { orders: readonly ReplenishmentOrderDetai
   const [pending, setPending] = useState(0);
   const [err, setErr] = useState('');
   const [leaving, setLeaving] = useState(false);
-  const frame = useRef<HTMLIFrameElement>(null);
+  const [bridge, setBridge] = useState<LocalPrintBridgeStatus>({ connected: false, printers: [] });
+  const [detecting, setDetecting] = useState(true);
+  const [updating, setUpdating] = useState(false);
+  const [printerName, setPrinterName] = useState<string>(() => readReplenishPrintPrinter());
   const batch = useRef<PrintBatch | null>(null);
   const html = useMemo(() => buildReplenishmentA4PrintHtml(orders, separate), [orders, separate]);
   const halls = new Set(orders.map(o => o.hallId)).size;
   const bufferCount = orders.filter(o => o.canWithdraw).length;
+  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent);
+  const activePrinter = resolveLocalPrinterName(printerName, bridge);
+  const helperReady = bridge.connected && bridge.a4Ready === true;
+  const canSelfUpdate = bridge.connected && !bridge.a4Ready && bridge.canSelfUpdate === true && bridge.platform === 'win32';
+  const printerChoices = useMemo(() => bridge.printers.map(pr => ({ value: pr.name, label: pr.isDefault ? `${pr.name}（默认）` : pr.name })), [bridge.printers]);
 
   const release = (keepalive = false) => {
     batch.current?.close(keepalive);
     batch.current = null;
   };
+
+  const refreshBridge = async (signal?: AbortSignal) => {
+    setDetecting(true);
+    try {
+      const st = await probeLocalPrintBridge(signal);
+      if (signal?.aborted) return;
+      setBridge(st);
+      setPrinterName(prev => {
+        const next = resolveLocalPrinterName(prev, st);
+        if (next && next !== prev) saveReplenishPrintPrinter(next);
+        return next || prev;
+      });
+    } finally {
+      if (!signal?.aborted) setDetecting(false);
+    }
+  };
+
   useEffect(() => {
+    const ctrl = new AbortController();
+    void refreshBridge(ctrl.signal);
     const hide = () => {
       release(true);
       setPending(0);
@@ -112,10 +151,11 @@ function PrintPreview(p: PrintProps & { orders: readonly ReplenishmentOrderDetai
       void active.renew().catch(error => {
         if (active !== batch.current) return;
         hide();
-        if (!handleModalDenied(error, p)) setErr('无法保持打印占用，请核实已出纸的单据后重新选择。');
+        if (!handleModalDenied(error, p)) setErr('无法保持打印占用，请核实出纸情况后重新选择。');
       });
     }, 45_000);
     return () => {
+      ctrl.abort();
       window.clearInterval(timer);
       window.removeEventListener('pagehide', hide);
       window.removeEventListener('pageshow', show);
@@ -123,8 +163,59 @@ function PrintPreview(p: PrintProps & { orders: readonly ReplenishmentOrderDetai
     };
   }, [p.client]);
 
-  const triggerPrint = async () => {
-    if (batch.current || busy) return;
+  const handleSelfUpdate = async () => {
+    if (updating || busy) return;
+    setUpdating(true);
+    setErr('');
+    try {
+      const next = await selfUpdateLocalPrintHelper(bridge);
+      setBridge(next);
+      const resolved = resolveLocalPrinterName(printerName, next);
+      if (resolved) { setPrinterName(resolved); saveReplenishPrintPrinter(resolved); }
+      Message.success(`本机打印小助手已升级到 v${CURRENT_WIN_HELPER_VERSION}`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : '升级失败，请下载新版小助手重新运行');
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const confirmRemaining = async (active: PrintBatch, targetOrders: readonly ReplenishmentOrderDetailDto[], pageCount?: number) => {
+    try {
+      await active.confirm(targetOrders, p.onPrinted);
+      if (active !== batch.current) return;
+      release();
+      setPending(0);
+      const pageLabel = pageCount ? `（A4 共 ${pageCount} 页）` : '';
+      Message.success(`已发送到「${activePrinter}」${pageLabel}，自动标记 ${targetOrders.length} 单已打印`);
+      (p.onBatchDone ?? p.onClose)();
+    } catch (error) {
+      if (active !== batch.current) return;
+      if (handleModalDenied(error, p, release)) return;
+      if (error instanceof ReplenishmentHttpError && error.status === 409) {
+        release();
+        setPending(0);
+        setErr(`纸张已发往打印机，但有 ${active.pending || targetOrders.length} 单状态冲突未能自动标记，请刷新列表核对。`);
+      } else {
+        setPending(active.pending);
+        setErr(`纸张已发往打印机，但网络异常导致还有 ${active.pending} 单未更新状态，请点击「重传已打印状态」，无需重打。`);
+      }
+    }
+  };
+
+  const triggerDirectPrint = async () => {
+    if (busy || updating) return;
+    if (pending && batch.current) {
+      setBusy(true);
+      setErr('');
+      try { await confirmRemaining(batch.current, orders); } finally { setBusy(false); }
+      return;
+    }
+    if (!helperReady || !activePrinter) {
+      setErr('请先启动或升级本机打印小助手并选择 A4 打印机。');
+      return;
+    }
+    if (batch.current) return;
     setBusy(true);
     setErr('');
     const active = new PrintBatch(p.client);
@@ -136,73 +227,106 @@ function PrintPreview(p: PrintProps & { orders: readonly ReplenishmentOrderDetai
         setOrders(fresh);
         throw new Error('单据内容已更新，请核对预览后再次打印。');
       }
-      const preview = frame.current;
-      if (!preview?.contentWindow || preview.contentDocument?.readyState !== 'complete' || !preview.contentDocument.querySelector('section')) {
-        throw new Error('预览尚未加载完成，请稍后再试。');
-      }
       setOrders(fresh);
-      preview.contentWindow.focus();
-      preview.contentWindow.print();
-      if (active === batch.current) setPending(active.pending);
+      const sections = buildReplenishmentA4Sections(fresh);
+      const jobTitle = fresh.length === 1 ? `补货配货单-${fresh[0]!.storeName}` : `补货合并配货单-${fresh.length}单`;
+      const { pageCount } = await sendA4ToLocalPrintBridge({
+        printerName: activePrinter,
+        jobTitle,
+        separatePages: separate,
+        sections,
+      });
+      if (active !== batch.current) return;
+      await confirmRemaining(active, fresh, pageCount);
     } catch (error) {
       if (active !== batch.current) return;
       release();
-      if (!handleModalDenied(error, p)) setErr(error instanceof Error ? error.message : '打印失败，请重试。');
+      if (!handleModalDenied(error, p)) setErr(error instanceof Error ? error.message : '打印发送失败，请检查打印机后重试。');
     } finally { if (!batch.current || active === batch.current) setBusy(false); }
   };
 
-  const confirm = async () => {
-    const active = batch.current;
-    if (!active || !pending || busy) return;
-    setBusy(true);
-    setErr('');
-    try {
-      await active.confirm(orders, p.onPrinted);
-      if (active !== batch.current) return;
-      release();
-      setPending(0);
-      (p.onBatchDone ?? p.onClose)();
-    } catch (error) {
-      if (active !== batch.current) return;
-      if (handleModalDenied(error, p, release)) return;
-      if (error instanceof ReplenishmentHttpError && error.status === 409) {
-        release();
-        setPending(0);
-        setErr(`还有 ${active.pending || pending} 单未能确认，请核对已出纸的单据并刷新列表。`);
-      } else {
-        setPending(active.pending);
-        setErr(`还有 ${active.pending} 单未能确认，请再次点击「确认已出纸」，无需重打。`);
-      }
-    } finally { setBusy(false); }
-  };
-
   const requestClose = () => {
-    if (busy) return;
+    if (busy || updating) return;
     if (pending) setLeaving(true);
     else p.onClose();
   };
+
+  const statusText = detecting
+    ? '正在检测本机打印小助手…'
+    : helperReady
+      ? `打印小助手已就绪${bridge.version ? `（v${bridge.version}）` : ''}`
+      : bridge.connected
+        ? `打印小助手版本较旧（需升级以支持 A4 直打）`
+        : '未检测到本机打印小助手';
+
   return <>
     <UiModal visible title={orders.length === 1 ? `配货单打印预览 · ${orders[0]!.storeName}` : `合并打印预览（${orders.length} 单）`}
-      width={900} maskClosable={!busy && !pending} escToExit={!busy && !leaving} onCancel={requestClose}
+      width={920} maskClosable={!busy && !pending} escToExit={!busy && !leaving} onCancel={requestClose}
       footer={<div className="rp-modal-footer-split">
-        <span className="rp-footer-hint">请在全部出纸后确认，取消打印可直接关闭。</span>
+        <span className="rp-footer-hint">{pending ? '纸张已发送，请点击右侧按钮补传已打印状态（无需重打）。' : '通过本机打印小助手按 A4 竖向直接出纸，发送成功后自动标记已打印。'}</span>
         <div className="rp-modal-footer-actions">
-          <UiButton disabled={busy} onClick={requestClose}>关闭</UiButton>
-          <UiButton type={pending ? 'primary' : 'secondary'} disabled={!pending || busy} loading={busy && !!pending} onClick={() => void confirm()}>确认已出纸</UiButton>
-          <UiButton type={pending ? 'secondary' : 'primary'} disabled={!!pending || busy} loading={busy && !pending} onClick={() => void triggerPrint()}>打印</UiButton>
+          <UiButton disabled={busy || updating} onClick={requestClose}>关闭</UiButton>
+          <UiButton type="primary" disabled={busy || updating || (!pending && (!helperReady || !activePrinter))} loading={busy} onClick={() => void triggerDirectPrint()}>
+            {pending ? '重传已打印状态' : '直接打印'}
+          </UiButton>
         </div>
       </div>}>
       <div className="rp-modal-stack">
-        {halls > 1 && <Checkbox checked={separate} disabled={busy || !!pending} onChange={setSeparate}>每家营业厅独立分页</Checkbox>}
+        <div className="rp-print-bar">
+          <div className="rp-print-bar-left">
+            <span className={`rp-print-helper-dot${helperReady ? ' is-ok' : bridge.connected ? ' is-warn' : ''}`} aria-hidden="true" />
+            <span className="rp-print-status-text">{statusText}</span>
+            {helperReady && printerChoices.length > 0 ? (
+              <div className="rp-print-printer-select">
+                <UiSelect
+                  value={activePrinter}
+                  choices={printerChoices}
+                  showSearch={false}
+                  disabled={busy || !!pending}
+                  ariaLabel="选择 A4 打印机"
+                  onChange={val => { setPrinterName(val); saveReplenishPrintPrinter(val); }}
+                />
+              </div>
+            ) : null}
+            <UiButton className="rp-btn-compact" disabled={busy || updating || detecting} onClick={() => void refreshBridge()}>重新检测</UiButton>
+          </div>
+          {halls > 1 ? <Checkbox checked={separate} disabled={busy || !!pending} onChange={setSeparate}>每家营业厅独立分页</Checkbox> : null}
+        </div>
+        {!detecting && !helperReady ? (
+          <UiAlertBar tone="warning" label={bridge.connected ? '小助手需要升级' : '未连接本机打印小助手'}>
+            <div className="rp-print-helper-guide">
+              <span>
+                {canSelfUpdate
+                  ? `当前本机打印小助手为 v${bridge.version}，点击右侧按钮在线升级到 v${CURRENT_WIN_HELPER_VERSION} 后即可直接 A4 静默出纸并自动标记已打印。`
+                  : isMac
+                    ? 'Mac 请先在终端运行安装命令启动最新版小助手（支持 A4 直打），再点「重新检测」。'
+                    : `请下载并双击运行最新版 Windows 打印小助手（v${CURRENT_WIN_HELPER_VERSION}，开机后台自动运行），启动后点「重新检测」。`}
+              </span>
+              <span className="rp-print-helper-actions">
+                {canSelfUpdate ? (
+                  <UiButton className="rp-btn-compact" type="primary" loading={updating} onClick={() => void handleSelfUpdate()}>一键升级小助手</UiButton>
+                ) : isMac ? (
+                  <UiButton className="rp-btn-compact" onClick={() => {
+                    downloadLocalPrintHelper('macos');
+                    void navigator.clipboard?.writeText(MAC_HELPER_INSTALL_COMMAND).catch(() => {});
+                    Message.info('已下载 Mac 安装脚本并复制终端命令');
+                  }}>下载 Mac 小助手</UiButton>
+                ) : (
+                  <UiButton className="rp-btn-compact" type="primary" onClick={() => { downloadLocalPrintHelper('windows'); Message.info('已下载 Windows 一键安装包，双击运行后点重新检测'); }}>下载 Windows 小助手</UiButton>
+                )}
+              </span>
+            </div>
+          </UiAlertBar>
+        ) : null}
         {err && <UiAlertBar tone="danger" label="打印提示">{err}</UiAlertBar>}
         {!!bufferCount && !pending && <UiAlertBar tone="warning" label="含可撤回单据">有 {bufferCount} 单仍在撤回期内，确认需求后可继续打印。</UiAlertBar>}
-        <iframe key={String(separate)} title="配货单打印预览" ref={frame} srcDoc={html} className="rp-print-frame" />
+        <iframe key={String(separate)} title="配货单打印预览" srcDoc={html} className="rp-print-frame" />
       </div>
     </UiModal>
-    <UiModal visible={leaving} title="尚未确认是否已出纸" width={420} onCancel={() => setLeaving(false)}
-      footer={<><UiButton onClick={() => setLeaving(false)}>留下来确认</UiButton>
-        <UiButton type="primary" status="warning" onClick={() => { release(); p.onClose(); }}>关闭并释放占用</UiButton></>}>
-      <p className="rp-modal-copy">还有 {pending} 单未确认。关闭后不会为这些单据记录本次打印，确定关闭吗？</p>
+    <UiModal visible={leaving} title="还有单据未同步已打印状态" width={420} onCancel={() => setLeaving(false)}
+      footer={<><UiButton onClick={() => setLeaving(false)}>留下来重传</UiButton>
+        <UiButton type="primary" status="warning" onClick={() => { release(); p.onClose(); }}>直接关闭</UiButton></>}>
+      <p className="rp-modal-copy">纸张已发往打印机，但还有 {pending} 单因网络问题未更新状态。直接关闭后不会记录这些单据本次打印，确定关闭吗？</p>
     </UiModal>
   </>;
 }
@@ -398,10 +522,10 @@ export function ReplenishLogisticsModalV2(p: { order: ReplenishmentOrderSummaryD
                 <span className="rp-logistics-meta">
                   <strong>{results.length > 1 ? `箱 ${idx + 1} · ` : ''}{r.carrier}</strong>
                   <span className="rp-meta-value--mono">{r.trackingNo}</span>
+                  <UiButton className="rp-btn-compact" onClick={() => copyNo(r.trackingNo)}>复制</UiButton>
                   {r.isSigned ? <UiStatusTag tone="success" label="已签收" /> : null}
                 </span>
                 <span className="rp-logistics-actions">
-                  <UiButton type="text" onClick={() => copyNo(r.trackingNo)}>复制</UiButton>
                   <UiButton type="text" onClick={() => window.open(r.queryUrl, '_blank', 'noopener,noreferrer')}>快递100直查 →</UiButton>
                 </span>
               </div>
@@ -415,7 +539,7 @@ export function ReplenishLogisticsModalV2(p: { order: ReplenishmentOrderSummaryD
                     ))}
                   </Timeline>
                 ) : (
-                  <div className="rp-settings-desc">暂未获取到在线轨迹，可点右上角「复制」或「快递100直查」查看完整物流。</div>
+                  <div className="rp-settings-desc">暂未接入在线物流接口，可点单号旁「复制」或右侧「快递100直查」查看物流。</div>
                 )}
               </div>
             </div>

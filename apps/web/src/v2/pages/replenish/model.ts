@@ -57,7 +57,7 @@ export function buildStoreWarehouseOptions(stores: readonly ReplenishmentStoreOp
 export function inferCourierLabel(no: string): string {
   const u = no.trim().toUpperCase();
   if (/^SF\d{10,}/.test(u)) return '顺丰速运';
-  if (/^(?:ZT|75|78|73|54|37)\d{10,}/.test(u)) return '中通快递';
+  if (/^(?:ZT|75|76|78|79|73|54|37)\d{10,}/.test(u)) return '中通快递';
   if (/^(?:YT|YTO)\d{10,}/.test(u)) return '圆通速递';
   if (/^(?:YD|43|46|31)\d{11,}/.test(u)) return '韵达快递';
   if (/^(?:JD|JDV|JDVA)\d{10,}/.test(u)) return '京东物流';

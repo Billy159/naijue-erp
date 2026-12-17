@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ReplenishmentLineDto, ReplenishmentOrderDetailDto, ReplenishmentOrderSummaryDto } from '../../../packages/application/src/replenishment-contracts.ts';
 import { createReplenishmentHttpClient, replenishmentChanged } from '../src/replenishment/http-client.ts';
-import { buildReplenishmentA4PrintHtml } from '../src/replenishment/print-a4.ts';
+import { buildReplenishmentA4PrintHtml, buildReplenishmentA4Sections, formatReplenishSizeHeader } from '../src/replenishment/print-a4.ts';
 import { PrintBatch } from '../src/replenishment/print-batch.ts';
+import { inferCourierLabel } from '../src/v2/pages/replenish/model.ts';
 import { listUnprinted, loadPrintDetails } from '../src/v2/pages/replenish/print-selection.ts';
 
 const TOPS_SIZES = ['160/XS', '165/S', '170/M', '175/L', '180/XL', '185/2XL', '190/3XL', '195/4XL', '200/5XL', '205/6XL', '无尺码'] as const;
@@ -57,18 +58,26 @@ test('buildReplenishmentA4PrintHtml merges same-store SKUs, keeps mixed sizes on
   const continuous = buildReplenishmentA4PrintHtml([o1, o2, o3], false);
   assert.equal((continuous.match(/<section>/g) ?? []).length, 2, 'same hall merges into one section, second hall gets its own section');
   assert.ok(continuous.includes('金华银泰ST') && continuous.includes('舟山银泰ST'));
-  assert.ok(continuous.includes('2026-12-16 16:05') && continuous.includes('单莉莉'));
-  assert.ok(continuous.includes('2026-12-16 16:12') && continuous.includes('李丽'));
-  assert.ok(continuous.includes('门店备注 / 辅料需求　带10个衣架'));
-  assert.ok(continuous.includes('门店备注 / 辅料需求　只要手提袋20个'));
-  assert.ok(continuous.includes('营业员　未填写'), 'empty historical authorName falls back cleanly to 未填写');
+  assert.ok(continuous.includes('BH-2026-12-0001　单莉莉　2026-12-16 16:05'), 'order summary renders number, salesperson, and time directly without field labels');
+  assert.ok(continuous.includes('BH-2026-12-0001　李丽　2026-12-16 16:12'));
+  assert.ok(continuous.includes('门店备注 / 辅料需求：带10个衣架'));
+  assert.ok(continuous.includes('门店备注 / 辅料需求：只要手提袋20个'));
+  assert.ok(continuous.includes('BH-2026-12-0001　未填写　2026-12-16 16:20'), 'empty historical authorName falls back cleanly to 未填写');
   // Same product+color+fit with both 170/M (2+3=5) and 无尺码 (1) must stay on ONE table row, total 6
   assert.equal((continuous.match(/026MS5133001/g) ?? []).length, 1, 'same product/color/fit across regular size + 无尺码 must stay in one row');
   assert.ok(continuous.includes('<td>5</td>') && continuous.includes('<td>6</td>'), 'merged same-SKU quantity 2+3=5 and row total 6');
-  assert.ok(continuous.includes('<th scope="col">160/XS</th>') && continuous.includes('<th scope="col">无尺码</th>'), 'full size group headers rendered');
-  assert.ok(continuous.includes('<th scope="col">28</th>') && continuous.includes('<th scope="col">38</th>'), 'second size group rendered in its own table');
+  assert.ok(continuous.includes('<th scope="col" class="sz sz-2">160/\nXS</th>') && continuous.includes('<th scope="col" class="sz sz-1">无尺码</th>'), 'size headers split cleanly at slash and keep 无尺码 single-line');
+  assert.ok(continuous.includes('<th scope="col" class="sz sz-1">28</th>') && continuous.includes('<th scope="col" class="sz sz-1">38</th>'), 'second size group rendered in its own table');
+  assert.ok(continuous.includes('section{break-inside:avoid;page-break-inside:avoid}'), 'single hall sections stay unbroken across A4 page boundaries');
   assert.ok(continuous.includes('门店小计　7 件'), 'store subtotal reflects merged lines');
-  assert.doesNotMatch(continuous, /杰威亚服饰 · 补货配货单|杭州多立方总仓|BH-2026-12-0001|打印时间|打印次数|整单补货总数|配货人|复核 \/ 打包|快递单号|break-before:page/);
+  assert.doesNotMatch(continuous, /杰威亚服饰 · 补货配货单|杭州多立方总仓|创建时间|打印时间|打印次数|整单补货总数|配货人|复核 \/ 打包|快递单号|break-before:page/);
+
+  const sections = buildReplenishmentA4Sections([o1, o2, o3]);
+  assert.equal(sections.length, 2);
+  assert.equal(sections[0]!.tables[0]!.columns[3], '160/\nXS');
+  assert.equal(formatReplenishSizeHeader('185/2XL'), '185/\n2XL');
+  assert.equal(formatReplenishSizeHeader('无尺码'), '无尺码');
+  assert.equal(inferCourierLabel('79055744929344'), '中通快递');
 
   const separated = buildReplenishmentA4PrintHtml([o1, o3], true);
   assert.ok(separated.includes('break-before:page'), 'separatePages=true enables per-store page breaks');

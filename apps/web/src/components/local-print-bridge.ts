@@ -1,7 +1,9 @@
+import type { ReplenishmentA4SectionPayload } from '../replenishment/print-a4.ts';
 import type { SlipPrintConfig, SlipPrintDocument, SlipRenderedPage } from './slip-print.ts';
 import { clampSlipConfig, formatSlipSubtotalLabel, resolveSlipTitle, SLIP_PRINTABLE_WIDTH_MM, slipBodyFontPt, slipColumnWidths, slipMetadata, slipVoidNotice } from './slip-print.ts';
 export const LOCAL_PRINT_BRIDGE_URL = 'http://127.0.0.1:19877';
-export const CURRENT_WIN_HELPER_VERSION = 14;
+export const CURRENT_WIN_HELPER_VERSION = 15;
+export const REPLENISH_PRINT_PRINTER_KEY = 'naijue.erp.replenishPrintPrinter.v1';
 export interface LocalPrinterInfo { readonly name: string; readonly isDefault: boolean; }
 export interface LocalPrintBridgeStatus {
   readonly connected: boolean;
@@ -9,8 +11,25 @@ export interface LocalPrintBridgeStatus {
   readonly platform?: string;
   readonly version?: number;
   readonly bartenderReady?: boolean;
+  readonly a4Ready?: boolean;
   readonly canSelfUpdate?: boolean;
   readonly printers: readonly LocalPrinterInfo[];
+}
+export interface ReplenishmentA4BridgeRequest {
+  readonly printerName: string;
+  readonly jobTitle: string;
+  readonly separatePages: boolean;
+  readonly sections: readonly ReplenishmentA4SectionPayload[];
+}
+export function readReplenishPrintPrinter(): string {
+  try { return (globalThis.localStorage?.getItem(REPLENISH_PRINT_PRINTER_KEY) ?? '').trim(); } catch { return ''; }
+}
+export function saveReplenishPrintPrinter(printerName: string): void {
+  try {
+    const v = printerName.trim();
+    if (v) globalThis.localStorage?.setItem(REPLENISH_PRINT_PRINTER_KEY, v);
+    else globalThis.localStorage?.removeItem(REPLENISH_PRINT_PRINTER_KEY);
+  } catch { /* ignore */ }
 }
 // v11 为首个支持 /self-update 的 Windows 基线版本：v10 需手动升级一次至 v11，此后 v12+ 由网页一键在线自升级
 export function isLocalPrintHelperOutdated(bridge: LocalPrintBridgeStatus): boolean {
@@ -72,7 +91,7 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
   try {
     const response = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/health`, { method: 'GET', mode: 'cors', headers: { 'X-Naijue-Print': '1' }, signal: combined });
     if (!response.ok) return { connected: false, printers: [] };
-    const data = await response.json() as { ok?: boolean; service?: string; paperSize?: string; version?: unknown; platform?: string; bartenderReady?: unknown; canSelfUpdate?: unknown; printers?: unknown };
+    const data = await response.json() as { ok?: boolean; service?: string; paperSize?: string; version?: unknown; platform?: string; bartenderReady?: unknown; a4Ready?: unknown; canSelfUpdate?: unknown; printers?: unknown };
     if (!data?.ok || data.service !== 'naijue-print-helper' || !Array.isArray(data.printers)) return { connected: false, printers: [] };
     const ver = Number(data.version ?? 0);
     if (!(data.paperSize === '241x140mm' && ver >= 8)) return { connected: false, outdated: true, ...(typeof data.platform === 'string' ? { platform: data.platform } : {}), printers: [] };
@@ -86,6 +105,7 @@ export async function probeLocalPrintBridge(signal?: AbortSignal): Promise<Local
     return {
       connected: true,
       ...(ver >= 9 ? { version: ver, bartenderReady: Boolean(data.bartenderReady) } : {}),
+      ...(data.a4Ready === true ? { a4Ready: true } : {}),
       ...(data.canSelfUpdate === true ? { canSelfUpdate: true } : {}),
       ...(typeof data.platform === 'string' ? { platform: data.platform } : {}),
       printers,
@@ -127,6 +147,11 @@ export async function sendToLocalPrintBridge(payload: LocalPrintBridgeRequest, s
     const response = await fetch(`${LOCAL_PRINT_BRIDGE_URL}/print`, { method: 'POST', mode: 'cors', headers: { 'Content-Type': 'application/json', 'X-Naijue-Print': '1' }, body: JSON.stringify(payload), signal: combined });
     if (!response.ok) { const text = await response.text().catch(() => ''); throw new Error(text || `本机打印小助手返回错误（${response.status}）`); }
   } finally { clearTimeout(timer); }
+}
+export async function sendA4ToLocalPrintBridge(payload: ReplenishmentA4BridgeRequest, signal?: AbortSignal): Promise<{ readonly pageCount: number }> {
+  const res = await postLocalBridgeJson<{ pageCount?: unknown }>('/print-a4', payload, 30_000, signal);
+  const pc = Number(res.pageCount);
+  return { pageCount: Number.isSafeInteger(pc) && pc > 0 ? pc : 1 };
 }
 async function postLocalBridgeJson<T>(path: string, payload: unknown, timeoutMs: number, signal?: AbortSignal): Promise<T> {
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs), combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
@@ -273,6 +298,105 @@ function Print-SlipJob($job){
     $script:idx++; $e.HasMorePages=($script:idx -lt $pages.Count)
   })
   $doc.Print(); $doc.Dispose()
+}
+function Print-A4ReplenishJob($job){
+  $doc=[System.Drawing.Printing.PrintDocument]::new()
+  if($job.printerName){$doc.PrinterSettings.PrinterName=[string]$job.printerName}
+  if(-not $doc.PrinterSettings.IsValid){$doc.Dispose(); throw ('未找到可用的本机打印机：'+[string]$job.printerName)}
+  $doc.DocumentName=if($job.jobTitle){[string]$job.jobTitle}else{'补货配货单'}
+  $ps=$null
+  foreach($cand in $doc.PrinterSettings.PaperSizes){if($cand.Kind -eq [System.Drawing.Printing.PaperKind]::A4){$ps=$cand;break}}
+  if($null -eq $ps){$ps=[System.Drawing.Printing.PaperSize]::new('A4',827,1169)}
+  $mg=[System.Drawing.Printing.Margins]::new(0,0,0,0)
+  $doc.DefaultPageSettings.PaperSize=$ps; $doc.DefaultPageSettings.Margins=$mg; $doc.DefaultPageSettings.Landscape=$false
+  $doc.add_QueryPageSettings({ param($s,$e); $e.PageSettings.PaperSize=$ps; $e.PageSettings.Margins=$mg; $e.PageSettings.Landscape=$false })
+  $mmToUnit=100.0/25.4; $ox=10.0*$mmToUnit; $oy=10.0*$mmToUnit; $w=190.0*$mmToUnit; $maxY=287.0*$mmToUnit
+  $fTitle=[System.Drawing.Font]::new('Microsoft YaHei',15,[System.Drawing.FontStyle]::Bold)
+  $fMeta=[System.Drawing.Font]::new('Microsoft YaHei',9,[System.Drawing.FontStyle]::Regular)
+  $fNote=[System.Drawing.Font]::new('Microsoft YaHei',9,[System.Drawing.FontStyle]::Bold)
+  $fHead=[System.Drawing.Font]::new('Microsoft YaHei',8,[System.Drawing.FontStyle]::Bold)
+  $fSzHead=[System.Drawing.Font]::new('Microsoft YaHei',7.5,[System.Drawing.FontStyle]::Bold)
+  $fCell=[System.Drawing.Font]::new('Microsoft YaHei',8.5,[System.Drawing.FontStyle]::Regular)
+  $fQty=[System.Drawing.Font]::new('Microsoft YaHei',8.5,[System.Drawing.FontStyle]::Bold)
+  $sfLW=[System.Drawing.StringFormat]::new([System.Drawing.StringFormat]::GenericTypographic); $sfLW.Alignment='Near'; $sfLW.LineAlignment='Center'
+  $sfCW=[System.Drawing.StringFormat]::new([System.Drawing.StringFormat]::GenericTypographic); $sfCW.Alignment='Center'; $sfCW.LineAlignment='Center'
+  $sfRW=[System.Drawing.StringFormat]::new([System.Drawing.StringFormat]::GenericTypographic); $sfRW.Alignment='Far'; $sfRW.LineAlignment='Center'
+  $mgfx=$doc.PrinterSettings.CreateMeasurementGraphics(); $mgfx.PageUnit=[System.Drawing.GraphicsUnit]::Display
+  function Measure-A4H($txt,$font,$cw,$minH){if(!$txt){return $minH};$sz=$mgfx.MeasureString([string]$txt,$font,[System.Drawing.SizeF]::new([float][math]::Max(6.0,$cw),10000),$sfCW);return [math]::Max($minH,($sz.Height+3.0))}
+  function Measure-A4LH($txt,$font,$cw,$minH){if(!$txt){return $minH};$sz=$mgfx.MeasureString([string]$txt,$font,[System.Drawing.SizeF]::new([float][math]::Max(6.0,$cw),10000),$sfLW);return [math]::Max($minH,($sz.Height+2.0))}
+  $a4Pages=[System.Collections.ArrayList]::new(); $curOps=[System.Collections.ArrayList]::new(); $curY=$oy
+  $sepH=8.0*$mmToUnit; $titleH=8.0*$mmToUnit; $tblGap=2.2*$mmToUnit; $subH=5.5*$mmToUnit; $minHeadH=8.5*$mmToUnit; $minRowH=6.0*$mmToUnit
+  foreach($sec in @($job.sections)){
+    $ops=[System.Collections.ArrayList]::new(); $secH=0.0
+    [void]$ops.Add(@{kind='title';text=[string]$sec.storeName;h=$titleH}); $secH+=$titleH
+    foreach($en in @($sec.entries)){
+      $sh=Measure-A4LH ([string]$en.summary) $fMeta $w (4.8*$mmToUnit)
+      [void]$ops.Add(@{kind='entry';text=[string]$en.summary;h=$sh}); $secH+=$sh
+      if([string]$en.note){$nh=Measure-A4LH ([string]$en.note) $fNote $w (4.8*$mmToUnit); [void]$ops.Add(@{kind='note';text=[string]$en.note;h=$nh}); $secH+=$nh}
+    }
+    foreach($tbl in @($sec.tables)){
+      $cols=@($tbl.columns); $ratios=@($tbl.widthsRatio); $sizeEnd=$cols.Count-1
+      $hh=$minHeadH; for($c=0;$c -lt $cols.Count;$c++){$hf=if($c -ge 3 -and $c -lt $sizeEnd){$fSzHead}else{$fHead}; $hh=[math]::Max($hh,(Measure-A4H ([string]$cols[$c]) $hf (($w*[double]$ratios[$c])-1.2) $hh))}
+      [void]$ops.Add(@{kind='gap';h=$tblGap}); $secH+=$tblGap
+      $headOp=@{kind='thead';cols=$cols;ratios=$ratios;h=$hh}
+      [void]$ops.Add($headOp); $secH+=$hh
+      foreach($row in @($tbl.rows)){
+        $cells=@($row); $rh=$minRowH
+        for($c=0;$c -lt $cols.Count;$c++){$cf=if($c -ge 3){$fQty}else{$fCell}; if([string]$cells[$c]){$rh=[math]::Max($rh,(Measure-A4H ([string]$cells[$c]) $cf (($w*[double]$ratios[$c])-1.6) $rh))}}
+        [void]$ops.Add(@{kind='trow';cells=$cells;ratios=$ratios;colsCount=$cols.Count;h=$rh;head=$headOp}); $secH+=$rh
+      }
+    }
+    if([string]$sec.subtotal){[void]$ops.Add(@{kind='sub';text=[string]$sec.subtotal;h=$subH}); $secH+=$subH}
+    if($curOps.Count -gt 0 -and ([bool]$job.separatePages -or ($curY+$sepH+$secH -gt $maxY))){
+      [void]$a4Pages.Add($curOps); $curOps=[System.Collections.ArrayList]::new(); $curY=$oy
+    }elseif($curOps.Count -gt 0){
+      [void]$curOps.Add(@{kind='div';y=$curY+3.5*$mmToUnit}); $curY+=$sepH
+    }
+    foreach($op in $ops){
+      if($op.kind -eq 'gap'){if($curY -gt $oy){$curY+=$op.h}; continue}
+      if($curOps.Count -gt 0 -and ($curY+$op.h -gt $maxY)){
+        [void]$a4Pages.Add($curOps); $curOps=[System.Collections.ArrayList]::new(); $curY=$oy
+        if($op.kind -eq 'trow'){
+          $ho=$op.head; [void]$curOps.Add(@{kind='thead';cols=$ho.cols;ratios=$ho.ratios;y=$curY;h=$ho.h}); $curY+=$ho.h
+        }
+      }
+      $copy=$op.Clone(); $copy['y']=$curY; [void]$curOps.Add($copy); $curY+=$op.h
+    }
+  }
+  if($curOps.Count -gt 0){[void]$a4Pages.Add($curOps)}
+  $mgfx.Dispose()
+  if($a4Pages.Count -eq 0){$doc.Dispose(); return 0}
+  $script:a4Idx=0
+  $doc.add_PrintPage({
+    param($s,$e); $ops=$a4Pages[$script:a4Idx]; $g=$e.Graphics; $g.ResetTransform(); $g.PageUnit=[System.Drawing.GraphicsUnit]::Display
+    $hmx=[math]::Max(0.0,[double]$e.PageSettings.HardMarginX); $hmy=[math]::Max(0.0,[double]$e.PageSettings.HardMarginY); $g.TranslateTransform(-$hmx,-$hmy)
+    $pen=[System.Drawing.Pen]::new([System.Drawing.Color]::Black,0.6)
+    $dashPen=[System.Drawing.Pen]::new([System.Drawing.Color]::Black,0.6); $dashPen.DashStyle=[System.Drawing.Drawing2D.DashStyle]::Dash
+    $brush=[System.Drawing.Brushes]::Black
+    foreach($op in $ops){
+      $y=[double]$op.y
+      if($op.kind -eq 'div'){$g.DrawLine($dashPen,$ox,$y,$ox+$w,$y)}
+      elseif($op.kind -eq 'title'){$g.DrawString([string]$op.text,$fTitle,$brush,[System.Drawing.RectangleF]::new($ox,$y,$w,$op.h),$sfLW)}
+      elseif($op.kind -eq 'entry'){$g.DrawString([string]$op.text,$fMeta,$brush,[System.Drawing.RectangleF]::new($ox,$y,$w,$op.h),$sfLW)}
+      elseif($op.kind -eq 'note'){$g.DrawString([string]$op.text,$fNote,$brush,[System.Drawing.RectangleF]::new($ox,$y,$w,$op.h),$sfLW)}
+      elseif($op.kind -eq 'sub'){$g.DrawString([string]$op.text,$fNote,$brush,[System.Drawing.RectangleF]::new($ox,$y,$w,$op.h),$sfRW)}
+      elseif($op.kind -eq 'thead'){
+        $cols=$op.cols; $ratios=$op.ratios; $hh=[double]$op.h; $sizeEnd=$cols.Count-1
+        $g.DrawLine($pen,$ox,$y,$ox+$w,$y); $g.DrawLine($pen,$ox,$y,$ox,$y+$hh); $cx=$ox
+        for($c=0;$c -lt $cols.Count;$c++){$cw=$w*[double]$ratios[$c]; $hf=if($c -ge 3 -and $c -lt $sizeEnd){$fSzHead}else{$fHead}; $g.DrawString([string]$cols[$c],$hf,$brush,[System.Drawing.RectangleF]::new($cx+0.6,$y,$cw-1.2,$hh),$sfCW); $cx+=$cw; $g.DrawLine($pen,$cx,$y,$cx,$y+$hh)}
+        $g.DrawLine($pen,$ox,$y+$hh,$ox+$w,$y+$hh)
+      }elseif($op.kind -eq 'trow'){
+        $cells=$op.cells; $ratios=$op.ratios; $rh=[double]$op.h; $cnt=[int]$op.colsCount
+        $g.DrawLine($pen,$ox,$y,$ox,$y+$rh); $cx=$ox
+        for($c=0;$c -lt $cnt;$c++){$cw=$w*[double]$ratios[$c]; $cf=if($c -ge 3){$fQty}else{$fCell}; $g.DrawString([string]$cells[$c],$cf,$brush,[System.Drawing.RectangleF]::new($cx+0.8,$y,$cw-1.6,$rh),$sfCW); $cx+=$cw; $g.DrawLine($pen,$cx,$y,$cx,$y+$rh)}
+        $g.DrawLine($pen,$ox,$y+$rh,$ox+$w,$y+$rh)
+      }
+    }
+    $pen.Dispose(); $dashPen.Dispose()
+    $script:a4Idx++; $e.HasMorePages=($script:a4Idx -lt $a4Pages.Count)
+  })
+  try{$doc.Print()}finally{$doc.Dispose();$fTitle.Dispose();$fMeta.Dispose();$fNote.Dispose();$fHead.Dispose();$fSzHead.Dispose();$fCell.Dispose();$fQty.Dispose()}
+  return $a4Pages.Count
 }
 $script:BaseDir=if($PSScriptRoot){$PSScriptRoot}else{Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'NaijuePrintHelper'}
 $script:BtwCacheDir=Join-Path $script:BaseDir 'btw-cache'
@@ -483,10 +607,11 @@ while($true){
   try{
     $client.ReceiveTimeout=15000; $client.SendTimeout=15000; $stream=$client.GetStream(); $req=Read-HttpRequest $stream; if($null -eq $req){continue}; $origin=$req.headers['origin']
     if($req.method -eq 'OPTIONS'){if(-not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Write-Http $stream 204 'No Content' $origin $null; continue}
-    if($req.method -eq 'GET' -and $req.path -eq '/health'){if($origin -and -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=14;canSelfUpdate=$true;paperSize='241x140mm';platform='win32';bartenderReady=$script:BtSdkLoaded;pid=$PID;printers=$list}; continue}
-    if($req.method -eq 'POST' -and $req.path -eq '/self-update'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $targetVer=[int]$p.version; if($targetVer -le 14){ throw '当前本机小助手已是最新或更高版本，无需降级' }; $rawBytes=[Convert]::FromBase64String([string]$p.scriptBase64); if($rawBytes.Length -lt 256 -or $rawBytes.Length -gt 524288){ throw '升级脚本大小异常' }; if((Get-FileSha256Hex $rawBytes) -ne ([string]$p.sha256).ToLowerInvariant()){ throw '升级脚本校验和不匹配' }; $txt=[System.Text.Encoding]::UTF8.GetString($rawBytes); if(-not $txt.Contains('naijue-print-helper')){ throw '升级脚本标识无效' }; try{ [System.IO.File]::WriteAllLines((Join-Path $script:BaseDir 'allowed-origins.txt'),[string[]]$script:AllowedOrigins,[System.Text.Encoding]::ASCII) }catch{}; $dst=Join-Path $script:BaseDir 'print-helper.ps1'; $tmp=$dst+'.'+([Guid]::NewGuid().ToString('N'))+'.tmp'; try{ [System.IO.File]::WriteAllBytes($tmp,$rawBytes); [System.IO.File]::Copy($tmp,$dst,$true); Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }catch{ Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; throw }; Write-Http $stream 200 'OK' $origin @{ok=$true;restarting=$true}; $client.Close(); Stop-BtEngine; $listener.Stop(); $vbs=Join-Path ([Environment]::GetFolderPath('Startup')) 'NaijuePrintHelper.vbs'; if(Test-Path -LiteralPath $vbs){ Start-Process -WindowStyle Hidden -FilePath wscript.exe -ArgumentList ('"'+($vbs -replace '"','\\"')+'"') }else{ $psExe=Join-Path $env:WINDIR 'SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe'; if(-not (Test-Path -LiteralPath $psExe)){ $psExe='powershell' }; Start-Process -WindowStyle Hidden -FilePath $psExe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+($dst -replace '"','\\"')+'"') }; exit 0}
+    if($req.method -eq 'GET' -and $req.path -eq '/health'){if($origin -and -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $def=[System.Drawing.Printing.PrinterSettings]::new().PrinterName; $list=@(); foreach($n in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters){$list+=@{name=[string]$n;isDefault=([string]$n -eq $def)}}; Write-Http $stream 200 'OK' $origin @{ok=$true;service='naijue-print-helper';version=15;canSelfUpdate=$true;a4Ready=$true;paperSize='241x140mm';platform='win32';bartenderReady=$script:BtSdkLoaded;pid=$PID;printers=$list}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/self-update'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $targetVer=[int]$p.version; if($targetVer -le 15){ throw '当前本机小助手已是最新或更高版本，无需降级' }; $rawBytes=[Convert]::FromBase64String([string]$p.scriptBase64); if($rawBytes.Length -lt 256 -or $rawBytes.Length -gt 524288){ throw '升级脚本大小异常' }; if((Get-FileSha256Hex $rawBytes) -ne ([string]$p.sha256).ToLowerInvariant()){ throw '升级脚本校验和不匹配' }; $txt=[System.Text.Encoding]::UTF8.GetString($rawBytes); if(-not $txt.Contains('naijue-print-helper')){ throw '升级脚本标识无效' }; try{ [System.IO.File]::WriteAllLines((Join-Path $script:BaseDir 'allowed-origins.txt'),[string[]]$script:AllowedOrigins,[System.Text.Encoding]::ASCII) }catch{}; $dst=Join-Path $script:BaseDir 'print-helper.ps1'; $tmp=$dst+'.'+([Guid]::NewGuid().ToString('N'))+'.tmp'; try{ [System.IO.File]::WriteAllBytes($tmp,$rawBytes); [System.IO.File]::Copy($tmp,$dst,$true); Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }catch{ Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; throw }; Write-Http $stream 200 'OK' $origin @{ok=$true;restarting=$true}; $client.Close(); Stop-BtEngine; $listener.Stop(); $vbs=Join-Path ([Environment]::GetFolderPath('Startup')) 'NaijuePrintHelper.vbs'; if(Test-Path -LiteralPath $vbs){ Start-Process -WindowStyle Hidden -FilePath wscript.exe -ArgumentList ('"'+($vbs -replace '"','\\"')+'"') }else{ $psExe=Join-Path $env:WINDIR 'SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe'; if(-not (Test-Path -LiteralPath $psExe)){ $psExe='powershell' }; Start-Process -WindowStyle Hidden -FilePath $psExe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+($dst -replace '"','\\"')+'"') }; exit 0}
     if($req.method -eq 'POST' -and $req.path -eq '/shutdown'){if($req.headers['x-naijue-print'] -ne '1' -or ($origin -and -not (Test-AllowedOrigin $origin))){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; Stop-BtEngine; Write-Http $stream 200 'OK' $origin @{ok=$true}; $client.Close(); $listener.Stop(); exit 0}
     if($req.method -eq 'POST' -and $req.path -eq '/print'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; Print-SlipJob $job; Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
+    if($req.method -eq 'POST' -and $req.path -eq '/print-a4'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; $pc=Print-A4ReplenishJob $job; Write-Http $stream 200 'OK' $origin @{ok=$true;pageCount=[int]$pc}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/label-cache-check'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $cached=@(); foreach($h in @($p.hashes)){ if(Test-ValidSha256 ([string]$h)){ $fp=Join-Path $script:BtwCacheDir (([string]$h)+'.btw'); if(Test-Path -LiteralPath $fp){ try{ if((Get-FileSha256Hex ([System.IO.File]::ReadAllBytes($fp))) -eq [string]$h){ $cached+=[string]$h } else { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } }catch{ Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue } } } }; Write-Http $stream 200 'OK' $origin @{ok=$true;cached=$cached}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/label-cache-put'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $p=$req.body|ConvertFrom-Json; $fp=Get-BtwCachePath ([string]$p.sha256); $bytes=[Convert]::FromBase64String([string]$p.bytesBase64); if((Get-FileSha256Hex $bytes) -ne [string]$p.sha256){ throw '模板校验和不匹配' }; $tmpFp=$fp+'.'+([Guid]::NewGuid().ToString('N'))+'.tmp'; try{ [System.IO.File]::WriteAllBytes($tmpFp,$bytes); if(Test-Path -LiteralPath $fp){ Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue }; [System.IO.File]::Move($tmpFp,$fp) }catch{ Remove-Item -LiteralPath $tmpFp -Force -ErrorAction SilentlyContinue; throw }; Write-Http $stream 200 'OK' $origin @{ok=$true}; continue}
     if($req.method -eq 'POST' -and $req.path -eq '/print-labels'){if($req.headers['x-naijue-print'] -ne '1' -or -not (Test-AllowedOrigin $origin)){Write-Http $stream 403 'Forbidden' $null @{ok=$false;error='FORBIDDEN'}; continue}; $job=$req.body|ConvertFrom-Json; $cnt=Invoke-BtPrintBatch $job; Write-Http $stream 200 'OK' $origin @{ok=$true;printedCount=$cnt}; continue}
@@ -537,7 +662,7 @@ while (!$stopping) {
     local $SIG{ALRM} = sub { die 'Request timeout' }; alarm(15); my $req = read_req($client); alarm(0); return unless $req;
     $origin = defined $req->{headers}{origin} ? $req->{headers}{origin} : '';
     if ($req->{method} eq 'OPTIONS') { if (!allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 204, 'No Content', $origin, undef); return; }
-    if ($req->{method} eq 'GET' && $req->{path} eq '/health') { if (length($origin) && !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, service => 'naijue-print-helper', version => 8, paperSize => '241x140mm', platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
+    if ($req->{method} eq 'GET' && $req->{path} eq '/health') { if (length($origin) && !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, service => 'naijue-print-helper', version => 9, a4Ready => JSON::PP::true, paperSize => '241x140mm', platform => 'darwin', pid => 0 + $$, printers => list_printers() }); return; }
     if ($req->{method} eq 'POST' && $req->{path} eq '/shutdown') { if (($req->{headers}{'x-naijue-print'} || '') ne '1' || (length($origin) && !allowed_origin($origin))) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; } write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true }); $stopping = 1; return; }
     if ($req->{method} eq 'POST' && $req->{path} eq '/print') {
       if (($req->{headers}{'x-naijue-print'} || '') ne '1' || !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; }
@@ -551,6 +676,20 @@ while (!$stopping) {
       };
       my $err = $@; unlink $json_path, $pdf_path; die $err if $err; write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true }); return;
     }
+    if ($req->{method} eq 'POST' && $req->{path} eq '/print-a4') {
+      if (($req->{headers}{'x-naijue-print'} || '') ne '1' || !allowed_origin($origin)) { write_http($client, 403, 'Forbidden', '', { ok => JSON::PP::false, error => 'FORBIDDEN' }); return; }
+      my $job = decode_json($req->{body}); my ($jfh, $json_path) = tempfile('naijue_a4_XXXXXX', SUFFIX => '.json', DIR => '/tmp', UNLINK => 0);
+      binmode($jfh); print $jfh $req->{body}; close $jfh; my $pdf_path = "$json_path.pdf"; my $pc = 1;
+      eval {
+        open(my $ofh, '-|', '/usr/bin/osascript', '-l', 'JavaScript', $JXA, '--a4', $json_path, $pdf_path) or die "render_pdf spawn failed: $!";
+        while (my $ln = <$ofh>) { $pc = int($1) if $ln =~ /PAGES=(\\d+)/; }
+        close $ofh; die "render_pdf failed ($?)" if $? != 0;
+        my @cmd = ('/usr/bin/lp', '-o', 'media=A4', '-o', 'fit-to-page=false');
+        push @cmd, ('-d', encode_utf8("$job->{printerName}")) if defined $job->{printerName} && length "$job->{printerName}";
+        push @cmd, $pdf_path; my $lprc = system(@cmd); die "lp failed ($lprc)" if $lprc != 0;
+      };
+      my $err = $@; unlink $json_path, $pdf_path; die $err if $err; write_http($client, 200, 'OK', $origin, { ok => JSON::PP::true, pageCount => 0 + $pc }); return;
+    }
     write_http($client, 404, 'Not Found', $origin, { ok => JSON::PP::false, error => 'NOT_FOUND' });
   };
   alarm(0); if ($@) { my $msg = "$@"; $msg =~ s/\\s+$//; eval { write_http($client, 500, 'Internal Server Error', $origin, { ok => JSON::PP::false, error => $msg }); }; } close $client;
@@ -559,7 +698,104 @@ close $server; exit 0;
 `;
 const MAC_JXA = `ObjC.import("Foundation"); ObjC.import("AppKit"); ObjC.import("PDFKit");
 function run(argv) {
-  var args = Array.isArray(argv) && argv[0] === "--" ? argv.slice(1) : (argv || []); if (args.length < 2) throw new Error("Usage: render_pdf.js <job.json> <out.pdf>");
+  var args = Array.isArray(argv) && argv[0] === "--" ? argv.slice(1) : (argv || []);
+  if (args[0] === "--a4") {
+    if (args.length < 3) throw new Error("Usage: render_pdf.js --a4 <job.json> <out.pdf>");
+    var rawA4 = $.NSString.stringWithContentsOfFileEncodingError(args[1], $.NSUTF8StringEncoding, null);
+    if (!rawA4 || rawA4.isNil()) throw new Error("Cannot read job json");
+    var a4Job = JSON.parse(ObjC.unwrap(rawA4)), ptPerMmA4 = 72.0 / 25.4, a4W = 595.28, a4H = 841.89, a4Scale = 2, apw = Math.round(a4W * a4Scale), aph = Math.round(a4H * a4Scale);
+    var oxA = 10 * ptPerMmA4, oyA = 10 * ptPerMmA4, wA = 190 * ptPerMmA4, maxYA = 287 * ptPerMmA4;
+    function aRect(x, y, rw, rh) { return $.NSMakeRect(x, a4H - y - rh, Math.max(0, rw), Math.max(0, rh)); }
+    function aAttrs(size, bold, align, wrap) {
+      var st = $.NSMutableParagraphStyle.alloc.init; st.setAlignment(align === "left" ? $.NSTextAlignmentLeft : $.NSTextTab.alloc.initWithTypeLocation(align === "right" ? $.NSRightTabStopType : $.NSCenterTabStopType, 0).alignment);
+      st.setLineBreakMode(wrap ? $.NSLineBreakByWordWrapping : $.NSLineBreakByTruncatingTail); if (wrap) st.setMaximumLineHeight(size * 1.2);
+      var f = $.NSFont.fontWithNameSize(bold ? "PingFangSC-Semibold" : "PingFangSC-Regular", size) || (bold ? $.NSFont.boldSystemFontOfSize(size) : $.NSFont.systemFontOfSize(size));
+      var d = $.NSMutableDictionary.alloc.init; d.setObjectForKey(f, $.NSFontAttributeName); d.setObjectForKey($.NSColor.blackColor, $.NSForegroundColorAttributeName); d.setObjectForKey(st, $.NSParagraphStyleAttributeName); return d;
+    }
+    function aMeasure(text, width, size, bold, minH) {
+      var s = String(text || ""); if (!s) return minH;
+      var ns = $.NSString.stringWithString(s), opts = $.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading;
+      var box = ns.boundingRectWithSizeOptionsAttributes($.NSMakeSize(Math.max(4, width), a4H), opts, aAttrs(size, bold, "center", true));
+      return Math.max(minH, Math.ceil(box.size.height) + 2.5);
+    }
+    function aLine(x1, y1, x2, y2, dashed) {
+      var p = $.NSBezierPath.bezierPath; p.setLineWidth(0.5); if (dashed) p.setLineDashCountPhase([3, 2], 2, 0);
+      p.moveToPoint($.NSMakePoint(x1, a4H - y1)); p.lineToPoint($.NSMakePoint(x2, a4H - y2)); p.stroke;
+    }
+    function aTxt(text, x, y, rw, rh, size, bold, align) {
+      var s = String(text || ""); if (!s) return;
+      var attrs = aAttrs(size, bold, align, true), ns = $.NSString.stringWithString(s), opts = $.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading;
+      var box = ns.boundingRectWithSizeOptionsAttributes($.NSMakeSize(Math.max(4, rw), Math.max(rh, 400)), opts, attrs), th = Math.ceil(box.size.height), ty = y + (rh - th) / 2;
+      ns.drawWithRectOptionsAttributesContext(aRect(x, ty, rw, th), opts, attrs, $.NSStringDrawingContext.alloc.init);
+    }
+    var a4Pages = [], curOps = [], curY = oyA, sepH = 8 * ptPerMmA4, titleH = 8 * ptPerMmA4, tblGap = 2.2 * ptPerMmA4, subH = 5.5 * ptPerMmA4, minHeadH = 8.5 * ptPerMmA4, minRowH = 6 * ptPerMmA4;
+    var secs = Array.isArray(a4Job.sections) ? a4Job.sections : [];
+    for (var si = 0; si < secs.length; si++) {
+      var sec = secs[si] || {}, ops = [], secH = 0;
+      ops.push({ kind: "title", text: String(sec.storeName || ""), h: titleH }); secH += titleH;
+      var entries = Array.isArray(sec.entries) ? sec.entries : [];
+      for (var ei = 0; ei < entries.length; ei++) {
+        var en = entries[ei] || {}, sh = aMeasure(en.summary, wA, 9, false, 4.8 * ptPerMmA4);
+        ops.push({ kind: "entry", text: String(en.summary || ""), h: sh }); secH += sh;
+        if (en.note) { var nh = aMeasure(en.note, wA, 9, true, 4.8 * ptPerMmA4); ops.push({ kind: "note", text: String(en.note), h: nh }); secH += nh; }
+      }
+      var tbls = Array.isArray(sec.tables) ? sec.tables : [];
+      for (var ti = 0; ti < tbls.length; ti++) {
+        var tb = tbls[ti] || {}, cols = tb.columns || [], ratios = tb.widthsRatio || [], szEnd = cols.length - 1, hh = minHeadH;
+        for (var ci = 0; ci < cols.length; ci++) hh = Math.max(hh, aMeasure(cols[ci], wA * Number(ratios[ci] || 0) - 1.2, (ci >= 3 && ci < szEnd) ? 7.5 : 8, true, hh));
+        ops.push({ kind: "gap", h: tblGap }); secH += tblGap;
+        var headOp = { kind: "thead", cols: cols, ratios: ratios, h: hh }; ops.push(headOp); secH += hh;
+        var rows = Array.isArray(tb.rows) ? tb.rows : [];
+        for (var ri = 0; ri < rows.length; ri++) {
+          var cells = rows[ri] || [], rh = minRowH;
+          for (var c2 = 0; c2 < cols.length; c2++) if (cells[c2]) rh = Math.max(rh, aMeasure(cells[c2], wA * Number(ratios[c2] || 0) - 1.6, 8.5, c2 >= 3, rh));
+          ops.push({ kind: "trow", cells: cells, ratios: ratios, colsCount: cols.length, h: rh, head: headOp }); secH += rh;
+        }
+      }
+      if (sec.subtotal) { ops.push({ kind: "sub", text: String(sec.subtotal), h: subH }); secH += subH; }
+      if (curOps.length > 0 && (a4Job.separatePages || curY + sepH + secH > maxYA)) { a4Pages.push(curOps); curOps = []; curY = oyA; }
+      else if (curOps.length > 0) { curOps.push({ kind: "div", y: curY + 3.5 * ptPerMmA4 }); curY += sepH; }
+      for (var oi = 0; oi < ops.length; oi++) {
+        var op = ops[oi]; if (op.kind === "gap") { if (curY > oyA) curY += op.h; continue; }
+        if (curOps.length > 0 && curY + op.h > maxYA) {
+          a4Pages.push(curOps); curOps = []; curY = oyA;
+          if (op.kind === "trow") { curOps.push({ kind: "thead", cols: op.head.cols, ratios: op.head.ratios, y: curY, h: op.head.h }); curY += op.head.h; }
+        }
+        var cp = Object.assign({}, op, { y: curY }); curOps.push(cp); curY += op.h;
+      }
+    }
+    if (curOps.length > 0) a4Pages.push(curOps);
+    var aDoc = $.PDFDocument.alloc.init;
+    for (var piA = 0; piA < a4Pages.length; piA++) {
+      var pOps = a4Pages[piA], repA = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null, apw, aph, 8, 4, true, false, $.NSCalibratedRGBColorSpace, 0, 0);
+      repA.setSize($.NSMakeSize(a4W, a4H)); var ctxA = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(repA);
+      $.NSGraphicsContext.saveGraphicsState; $.NSGraphicsContext.setCurrentContext(ctxA); $.NSColor.whiteColor.setFill; $.NSBezierPath.fillRect($.NSMakeRect(0, 0, a4W, a4H)); $.NSColor.blackColor.setStroke;
+      for (var ki = 0; ki < pOps.length; ki++) {
+        var it = pOps[ki], y = it.y;
+        if (it.kind === "div") aLine(oxA, y, oxA + wA, y, true);
+        else if (it.kind === "title") aTxt(it.text, oxA, y, wA, it.h, 15, true, "left");
+        else if (it.kind === "entry") aTxt(it.text, oxA, y, wA, it.h, 9, false, "left");
+        else if (it.kind === "note") aTxt(it.text, oxA, y, wA, it.h, 9, true, "left");
+        else if (it.kind === "sub") aTxt(it.text, oxA, y, wA, it.h, 9, true, "right");
+        else if (it.kind === "thead") {
+          var hc = it.cols, hr = it.ratios, se = hc.length - 1, cx = oxA;
+          aLine(oxA, y, oxA + wA, y, false); aLine(oxA, y, oxA, y + it.h, false);
+          for (var hci = 0; hci < hc.length; hci++) { var hcw = wA * Number(hr[hci] || 0); aTxt(hc[hci], cx + 0.6, y, hcw - 1.2, it.h, (hci >= 3 && hci < se) ? 7.5 : 8, true, "center"); cx += hcw; aLine(cx, y, cx, y + it.h, false); }
+          aLine(oxA, y + it.h, oxA + wA, y + it.h, false);
+        } else if (it.kind === "trow") {
+          var rc = it.cells, rr = it.ratios, rcx = oxA;
+          aLine(oxA, y, oxA, y + it.h, false);
+          for (var rci = 0; rci < it.colsCount; rci++) { var rcw = wA * Number(rr[rci] || 0); aTxt(rc[rci] || "", rcx + 0.8, y, rcw - 1.6, it.h, 8.5, rci >= 3, "center"); rcx += rcw; aLine(rcx, y, rcx, y + it.h, false); }
+          aLine(oxA, y + it.h, oxA + wA, y + it.h, false);
+        }
+      }
+      $.NSGraphicsContext.restoreGraphicsState; var imgA = $.NSImage.alloc.initWithSize($.NSMakeSize(a4W, a4H)); imgA.addRepresentation(repA);
+      var pdfPageA = $.PDFPage.alloc.initWithImage(imgA); pdfPageA.setBoundsForBox($.NSMakeRect(0, 0, a4W, a4H), $.kPDFDisplayBoxMediaBox); aDoc.insertPageAtIndex(pdfPageA, piA);
+    }
+    var outA4 = aDoc.dataRepresentation; if (!outA4 || !outA4.writeToFileAtomically(args[2], true)) throw new Error("Failed to write A4 PDF");
+    return "PAGES=" + a4Pages.length;
+  }
+  if (args.length < 2) throw new Error("Usage: render_pdf.js <job.json> <out.pdf>");
   var raw = $.NSString.stringWithContentsOfFileEncodingError(args[0], $.NSUTF8StringEncoding, null); if (!raw || raw.isNil()) throw new Error("Cannot read job json");
   var job = JSON.parse(ObjC.unwrap(raw)), pages = Array.isArray(job.pages) ? job.pages : [], offsetX = Number(job.offsetXMm || 0), offsetY = Number(job.offsetYMm || 0), ptPerMm = 72.0 / 25.4;
   var pageW = 683.15, pageH = 396.85, scale = 3, pw = Math.round(pageW * scale), ph = Math.round(pageH * scale);

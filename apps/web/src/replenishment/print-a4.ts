@@ -27,8 +27,35 @@ export const formatBeijingTime = (iso: string | null) => { if (!iso) return '—
 
 type Order = ReplenishmentOrderDetailDto;
 
-function printTables(lines: readonly ReplenishmentLineDto[]): string {
-  if (!lines.length) return '';
+export interface ReplenishmentA4TablePayload {
+  readonly columns: readonly string[];
+  readonly widthsRatio: readonly number[];
+  readonly rows: readonly (readonly string[])[];
+}
+
+export interface ReplenishmentA4SectionPayload {
+  readonly storeName: string;
+  readonly entries: readonly { readonly summary: string; readonly note: string }[];
+  readonly tables: readonly ReplenishmentA4TablePayload[];
+  readonly subtotal: string;
+}
+
+export function formatReplenishSizeHeader(size: string): string {
+  const s = size.trim();
+  const slash = s.indexOf('/');
+  if (slash > 0 && slash < s.length - 1) return `${s.slice(0, slash + 1)}\n${s.slice(slash + 1)}`;
+  return s;
+}
+
+function tableWidthsRatio(sizeCount: number): readonly number[] {
+  const code = 0.13, name = 0.12, color = 0.10, total = 0.06;
+  const rem = 1 - code - name - color - total;
+  const each = sizeCount > 0 ? rem / sizeCount : 0;
+  return [code, name, color, ...Array.from({ length: sizeCount }, () => each), total];
+}
+
+function buildSectionTables(lines: readonly ReplenishmentLineDto[]): readonly ReplenishmentA4TablePayload[] {
+  if (!lines.length) return [];
   const productSizes = new Map<string, string[]>();
   for (const line of lines) {
     if (!line.sizeGroupSizes?.length) continue;
@@ -56,7 +83,7 @@ function printTables(lines: readonly ReplenishmentLineDto[]): string {
     if (!sl.includes(l.skuId)) sl.push(l.skuId);
     row.qtyDisplayBySize[l.sizeName] = sl.length > 1 ? sl.map(id => String(row.qtyBySku[id] ?? 0)).join('+') : String(row.qtyBySize[l.sizeName]);
   }
-  const html: string[] = [];
+  const out: ReplenishmentA4TablePayload[] = [];
   for (const b of buckets.values()) {
     const sizes = b.declared ? [...b.declared, ...[...b.extraSizes].sort(cmpSize)] : [...b.extraSizes].sort(cmpSize);
     const rows = [...b.rows.values()];
@@ -64,57 +91,87 @@ function printTables(lines: readonly ReplenishmentLineDto[]): string {
     const width = Math.ceil(sizes.length / bands);
     for (let i = 0; i < sizes.length; i += width) {
       const band = sizes.slice(i, i + width);
-      const header = band.map(size => `<th scope="col">${esc(size)}</th>`).join('');
-      const body = rows.map(row => {
+      const columns = ['款号', '品名', '颜色/版型', ...band.map(formatReplenishSizeHeader), bands > 1 ? '小计' : '数量'];
+      const tableRows = rows.map(row => {
         const fit = row.fitName && row.fitName !== '标准' && row.fitName !== '均码' ? `/${row.fitName}` : '';
-        const cells = band.map(size => `<td>${esc(row.qtyDisplayBySize[size] ?? '')}</td>`).join('');
         const subtotal = band.reduce((n, size) => n + (row.qtyBySize[size] ?? 0), 0);
-        return `<tr><th scope="row">${esc(row.productCode)}</th><td>${esc(row.productName)}</td><td>${esc(row.colorName + fit)}</td>${cells}<td>${subtotal || ''}</td></tr>`;
-      }).join('');
-      html.push(`<table><thead><tr><th scope="col" class="code">款号</th><th scope="col" class="name">品名</th><th scope="col" class="color">颜色/版型</th>${header}<th scope="col" class="total">${bands > 1 ? '小计' : '数量'}</th></tr></thead><tbody>${body}</tbody></table>`);
+        return [row.productCode, row.productName, row.colorName + fit, ...band.map(size => row.qtyDisplayBySize[size] ?? ''), subtotal ? String(subtotal) : ''];
+      });
+      out.push({ columns, widthsRatio: tableWidthsRatio(band.length), rows: tableRows });
     }
   }
-  return html.join('');
+  return out;
 }
 
-function hallSection(orders: readonly Order[]): string {
-  const title = esc(orders[0]!.storeName);
-  const meta = orders.map(order => {
-    const note = order.note ? `<div class="note">门店备注 / 辅料需求　${esc(order.note)}</div>` : '';
-    const author = order.authorName?.trim() || '未填写';
-    return `<div class="entry">创建时间　${esc(formatBeijingTime(order.createdAt))}　营业员　${esc(author)}${note}</div>`;
-  }).join('');
-  const bySku = new Map<string, ReplenishmentLineDto>();
-  let storeTotal = 0;
-  for (const order of orders) {
-    for (const line of order.lines) {
-      storeTotal += line.quantity;
-      const prev = bySku.get(line.skuId);
-      bySku.set(line.skuId, prev ? { ...prev, quantity: prev.quantity + line.quantity,
-        sizeGroupSizes: [...new Set([...(prev.sizeGroupSizes ?? []), ...(line.sizeGroupSizes ?? [])])] } : line);
-    }
-  }
-  const footer = storeTotal > 0 ? `<div class="subtotal">门店小计　${storeTotal} 件</div>` : '';
-  return `<section><h2>${title}</h2>${meta}${printTables([...bySku.values()])}${footer}</section>`;
-}
-
-export function buildReplenishmentA4PrintHtml(input: Order | readonly Order[], separatePages = false): string {
+export function buildReplenishmentA4Sections(input: Order | readonly Order[]): readonly ReplenishmentA4SectionPayload[] {
   const halls = new Map<string, Order[]>();
   for (const order of 'id' in input ? [input] : input) {
     const orders = halls.get(order.hallId) ?? [];
     orders.push(order);
     halls.set(order.hallId, orders);
   }
+  return [...halls.values()].map(orders => {
+    const entries = orders.map(order => {
+      const author = order.authorName?.trim() || '未填写';
+      return {
+        summary: `${order.number}　${author}　${formatBeijingTime(order.createdAt)}`,
+        note: order.note ? `门店备注 / 辅料需求：${order.note}` : '',
+      };
+    });
+    const bySku = new Map<string, ReplenishmentLineDto>();
+    let storeTotal = 0;
+    for (const order of orders) {
+      for (const line of order.lines) {
+        storeTotal += line.quantity;
+        const prev = bySku.get(line.skuId);
+        bySku.set(line.skuId, prev ? { ...prev, quantity: prev.quantity + line.quantity,
+          sizeGroupSizes: [...new Set([...(prev.sizeGroupSizes ?? []), ...(line.sizeGroupSizes ?? [])])] } : line);
+      }
+    }
+    return {
+      storeName: orders[0]!.storeName,
+      entries,
+      tables: buildSectionTables([...bySku.values()]),
+      subtotal: storeTotal > 0 ? `门店小计　${storeTotal} 件` : '',
+    };
+  });
+}
+
+function renderTableHtml(table: ReplenishmentA4TablePayload): string {
+  const cols = table.widthsRatio.map(r => `<col style="width:${(r * 100).toFixed(3)}%">`).join('');
+  const header = table.columns.map((col, idx) => {
+    const isSize = idx >= 3 && idx < table.columns.length - 1;
+    const cls = isSize ? (col.includes('\n') ? ' class="sz sz-2"' : ' class="sz sz-1"') : '';
+    return `<th scope="col"${cls}>${esc(col)}</th>`;
+  }).join('');
+  const body = table.rows.map(cells => `<tr><th scope="row">${esc(cells[0] ?? '')}</th>${cells.slice(1).map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('');
+  return `<table><colgroup>${cols}</colgroup><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+export function buildReplenishmentA4PrintHtml(input: Order | readonly Order[], separatePages = false): string {
+  const sections = buildReplenishmentA4Sections(input);
+  const bodyHtml = sections.map(sec => {
+    const meta = sec.entries.map(e => `<div class="entry"><div>${esc(e.summary)}</div>${e.note ? `<div class="note">${esc(e.note)}</div>` : ''}</div>`).join('');
+    const tables = sec.tables.map(renderTableHtml).join('');
+    const footer = sec.subtotal ? `<div class="subtotal">${esc(sec.subtotal)}</div>` : '';
+    return `<section><h2>${esc(sec.storeName)}</h2>${meta}${tables}${footer}</section>`;
+  }).join('');
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>配货单</title><style>
     @page{size:A4 portrait;margin:10mm}
-    body{margin:0;color:black;background:white;font:10pt/1.45 "PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+    *{box-sizing:border-box}
+    body{margin:0;color:black;background:white;font:9.5pt/1.45 "PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+    section{break-inside:avoid;page-break-inside:avoid}
     section+section{margin-top:6mm;padding-top:4mm;border-top:1px dashed black}
-    h2{font-size:18pt;margin:0 0 1mm;break-after:avoid}
-    .entry,tr{break-inside:avoid}.note{white-space:pre-wrap;font-weight:bold}.subtotal{margin-top:1.5mm;text-align:right;font-weight:bold;font-size:9.5pt}
-    table{border-collapse:collapse;width:100%;table-layout:fixed;margin-top:2mm;font-size:9pt}
-    thead{display:table-header-group;break-after:avoid}th,td{border:1px solid black;text-align:center;padding:1mm .4mm}
-    .code,.name{width:14%}.color{width:10%}.total{width:6%}thead th{font-size:8pt}td:nth-child(n+4){font-weight:bold}
-    @media screen{body{max-width:190mm;min-width:170mm;margin:auto;padding:4mm}thead{position:sticky;top:0;background:white}}
-    ${separatePages ? '@media print{section+section{break-before:page;margin:0;padding:0;border:0}}' : ''}
-  </style></head><body>${[...halls.values()].map(hallSection).join('')}</body></html>`;
+    h2{font-size:16pt;line-height:1.25;margin:0 0 1.2mm;break-after:avoid}
+    .entry,tr{break-inside:avoid}.entry{font-size:9pt;line-height:1.45}.note{white-space:pre-wrap;font-weight:bold;margin-top:.5mm}.subtotal{margin-top:1.5mm;text-align:right;font-weight:bold;font-size:9.5pt}
+    table{border-collapse:collapse;width:100%;table-layout:fixed;margin-top:2mm;font-size:8.5pt}
+    thead{display:table-header-group;break-after:avoid}
+    th,td{border:1px solid black;text-align:center;vertical-align:middle;padding:1.2mm .4mm;overflow-wrap:break-word;word-break:break-word}
+    thead th{font-size:8pt;line-height:1.2;word-break:keep-all}
+    thead th.sz{font-size:7.5pt;padding:1mm .2mm;white-space:pre-line;overflow-wrap:normal;word-break:keep-all}
+    thead th.sz-1{white-space:nowrap}
+    tbody td:nth-child(n+4){font-weight:bold}
+    @media screen{html{background:#f2f3f5;padding:12px 0}body{width:210mm;min-height:297mm;margin:0 auto;padding:10mm;background:white;box-shadow:0 1px 4px rgba(0,0,0,.12)}}
+    ${separatePages ? '@media print{section+section{break-before:page;page-break-before:always;margin:0;padding:0;border:0}}' : ''}
+  </style></head><body>${bodyHtml}</body></html>`;
 }
