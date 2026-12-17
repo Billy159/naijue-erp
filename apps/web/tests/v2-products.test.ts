@@ -367,9 +367,10 @@ test('v4 neutral wrapping color tags, token-only compatible CSS, independent tab
   assert.match(css, /\.nj-prod-barcode-panel \{[^}]*flex: 1 1 0%; min-height: 0/);
   assert.match(css, /\.nj-prod-barcode-table > \.nj-table-surface \{[^}]*overflow: auto/);
   assert.match(css, /\.nj-prod-barcode-panel > \.nj-pagination-footer \{ height: 44px/);
-  assert.match(css, /\.nj-prod-price-grid-3 \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
+  assert.match(css, /\.nj-prod-price-card \{ width: 100%; border: 1px solid var\(--nj-color-border\).*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(css, /\.nj-prod-price-row \.nj-money-input \{ width: 168px; flex: 0 0 168px/);
   assert.match(css, /\.nj-prod-tree-search \.arco-input-inner-wrapper \{ height: 32px; font-size: 13px/);
-  assert.ok(src.includes('CORE_PRICE_FIELDS') && src.includes('WHOLESALE_PRICE_FIELDS'));
+  assert.ok(src.includes('PRODUCT_PRICE_FIELDS.slice(0, 5)') && src.includes('PRODUCT_PRICE_FIELDS.slice(5)'));
 });
 
 test('v4 real garment swatches prioritize specific compound names before generic colors', () => {
@@ -436,7 +437,9 @@ test('v4 all controls align strictly to local v2/ui spec: filter placeholders, n
   assert.ok(drawer.includes("isMulti ? 'nj-select-panel' : 'nj-select-panel nj-select-panel--single'"));
   assert.ok(drawer.includes('p.showCode && it.code'));
   assert.ok(drawer.includes('nj-prod-cascader-popup'));
-  assert.ok(css.indexOf('.nj-prod-price-grid-3 { display: grid') < css.indexOf('@media (max-width: 960px)'));
+  assert.ok(css.indexOf('.nj-prod-price-card { width: 100%') < css.indexOf('@media (max-width: 960px)'));
+  assert.ok(barcodes.includes('function BarcodeCopyIcon') && barcodes.includes('<BarcodeCopyIcon code={main.barcode}') && barcodes.includes('<BarcodeCopyIcon code={r.main.barcode}'));
+  assert.ok(!barcodes.includes("label: '复制主条码'"));
   const list = fs.readFileSync('apps/web/src/v2/pages/products/ProductsPageV2.tsx', 'utf8');
   assert.ok(list.includes('prevInitialRouteRef') && !list.includes('[p.initialRoute, canCreate, p.onRouteChange]'));
   assert.ok(list.includes("openDrawer({ mode: 'view', id })") && list.includes("e.stopPropagation(); openProduct(row.id)"));

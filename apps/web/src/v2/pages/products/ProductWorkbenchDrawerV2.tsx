@@ -95,8 +95,10 @@ function ProductCodeCopy({ code }: { code: string }) {
 function ProductField({ className, error, children }: { className: string; error: boolean; children: ReactNode }) {
   return <div className={`${className} nj-field-err-wrap${error ? ' is-field-error' : ''}`}>{children}{error ? <span role="alert" className="nj-err-bubble nj-err-bubble--bottom nj-err-bubble--left">此项为必填，请补齐</span> : null}</div>;
 }
-const CORE_PRICE_FIELDS = PRODUCT_PRICE_FIELDS.filter(f => f.primary);
-const WHOLESALE_PRICE_FIELDS = PRODUCT_PRICE_FIELDS.filter(f => !f.primary);
+const PRICE_COLUMNS = [
+  PRODUCT_PRICE_FIELDS.slice(0, 5).map((pf, i) => ({ ...pf, index: i + 1 })),
+  PRODUCT_PRICE_FIELDS.slice(5).map((pf, i) => ({ ...pf, index: i + 6 })),
+] as const;
 function mergeMapValues<V>(
   setter: React.Dispatch<React.SetStateAction<ReadonlyMap<string, V>>>,
   pairs: readonly (readonly [string, V])[],
@@ -1288,23 +1290,17 @@ function EditableProductWorkbenchSession(p: {
               ) : null}
 
               {activeTab === 'prices' ? (
-                <div className="td-doc-meta nj-prod-form-surface" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                  <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">核心定价</h4><span className="nj-prod-hint">{priceNotice || '支持从 Excel 复制 9 行价格直接粘贴'}</span></div>
-                  <div className="nj-prod-price-grid-3" role="group" aria-label="核心定价">
-                    {CORE_PRICE_FIELDS.map(pf => (
-                      <div key={pf.key} className="nj-prod-field" onPaste={e => handlePricePaste(pf.key, e.clipboardData.getData('text/plain'), () => e.preventDefault())}>
-                        <span className="nj-prod-label">{pf.label}</span>
-                        <UiMoneyInput ariaLabel={pf.label} placeholder="未设置" disabled={writeBusy} value={values.prices[pf.key] ?? ''} onChange={v => updateValues({ prices: { ...values.prices, [pf.key]: v === '' ? null : v } })} />
-                      </div>
-                    ))}
-                  </div>
-                  <div className="nj-prod-divider" />
-                  <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">渠道批发价（五至十级）</h4></div>
-                  <div className="nj-prod-price-grid-3" role="group" aria-label="渠道批发价">
-                    {WHOLESALE_PRICE_FIELDS.map(pf => (
-                      <div key={pf.key} className="nj-prod-field" onPaste={e => handlePricePaste(pf.key, e.clipboardData.getData('text/plain'), () => e.preventDefault())}>
-                        <span className="nj-prod-label">{pf.label}</span>
-                        <UiMoneyInput ariaLabel={pf.label} placeholder="未设置" disabled={writeBusy} value={values.prices[pf.key] ?? ''} onChange={v => updateValues({ prices: { ...values.prices, [pf.key]: v === '' ? null : v } })} />
+                <div className="td-doc-meta nj-prod-form-surface" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">价格体系（按线上 9 项标准顺序）</h4><span className="nj-prod-hint">{priceNotice || '支持从 Excel 整列复制 9 行，在「1. 采购价」直接粘贴自动填满'}</span></div>
+                  <div className="nj-prod-price-card" role="group" aria-label="价格体系">
+                    {PRICE_COLUMNS.map((col, colIdx) => (
+                      <div key={colIdx} className="nj-prod-price-col">
+                        {col.map(pf => (
+                          <div key={pf.key} className={`nj-prod-price-row${pf.primary ? ' is-key' : ''}`} onPaste={e => handlePricePaste(pf.key, e.clipboardData.getData('text/plain'), () => e.preventDefault())}>
+                            <span className="nj-prod-price-name"><span className="nj-prod-price-idx">{pf.index}</span><span>{pf.label}</span></span>
+                            <UiMoneyInput ariaLabel={pf.label} placeholder="未设置" disabled={writeBusy} value={values.prices[pf.key] ?? ''} onChange={v => updateValues({ prices: { ...values.prices, [pf.key]: v === '' ? null : v } })} />
+                          </div>
+                        ))}
                       </div>
                     ))}
                   </div>
@@ -1534,25 +1530,26 @@ function ReadOnlyProductWorkbench(p: {
 
               {activeTab === 'prices' ? (
                 <>
-                  <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">核心定价</h4></div>
-                  <div className="nj-prod-price-grid-3">
-                    {visiblePriceFields.filter(f => f.primary).map(pf => {
-                      const val = prices?.prices[pf.key] ?? (pf.key === 'retail_price' ? basics?.retailPrice ?? null : null);
-                      return <div key={pf.key} className="nj-prod-field"><span className="nj-prod-label">{pf.label}</span><span className="nj-prod-ro-val nj-tabular" style={{ fontWeight: pf.key === 'retail_price' ? 600 : 500 }}>{val !== null && val !== '' ? `¥${formatProductPrice(val)}` : '—'}</span></div>;
-                    })}
-                  </div>
+                  <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">{showConfidentialPrices ? '价格体系（按线上 9 项标准顺序）' : '零售定价'}</h4></div>
                   {showConfidentialPrices ? (
-                    <>
-                      <div className="nj-prod-divider" />
-                      <div className="nj-prod-sec-head"><h4 className="nj-prod-sec-title">渠道批发价（五至十级）</h4></div>
-                      <div className="nj-prod-price-grid-3">
-                        {visiblePriceFields.filter(f => !f.primary).map(pf => {
-                          const val = prices?.prices[pf.key] ?? null;
-                          return <div key={pf.key} className="nj-prod-field"><span className="nj-prod-label">{pf.label}</span><span className="nj-prod-ro-val nj-tabular">{val !== null && val !== '' ? `¥${formatProductPrice(val)}` : '—'}</span></div>;
-                        })}
-                      </div>
-                    </>
-                  ) : null}
+                    <div className="nj-prod-price-card">
+                      {PRICE_COLUMNS.map((col, colIdx) => (
+                        <div key={colIdx} className="nj-prod-price-col">
+                          {col.map(pf => {
+                            const val = prices?.prices[pf.key] ?? (pf.key === 'retail_price' ? basics?.retailPrice ?? null : null);
+                            return <div key={pf.key} className={`nj-prod-price-row${pf.primary ? ' is-key' : ''}`}><span className="nj-prod-price-name"><span className="nj-prod-price-idx">{pf.index}</span><span>{pf.label}</span></span><span className="nj-prod-ro-val nj-tabular" style={{ fontWeight: pf.primary ? 600 : 500 }}>{val !== null && val !== '' ? `¥${formatProductPrice(val)}` : '—'}</span></div>;
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="nj-prod-price-card is-single">
+                      {visiblePriceFields.map(pf => {
+                        const val = prices?.prices[pf.key] ?? (pf.key === 'retail_price' ? basics?.retailPrice ?? null : null);
+                        return <div key={pf.key} className="nj-prod-price-row is-key"><span className="nj-prod-price-name"><span className="nj-prod-price-idx">1</span><span>{pf.label}</span></span><span className="nj-prod-ro-val nj-tabular" style={{ fontWeight: 600 }}>{val !== null && val !== '' ? `¥${formatProductPrice(val)}` : '—'}</span></div>;
+                      })}
+                    </div>
+                  )}
                 </>
               ) : null}
 
